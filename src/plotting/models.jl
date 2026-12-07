@@ -2086,3 +2086,182 @@ function plot_result(m::QuantileFactorPanelModel{T};
     save_path !== nothing && save_plot(p, save_path)
     return p
 end
+
+# =============================================================================
+# Quantile VAR & Quantile FAVAR (#968 / PDES-06)
+# =============================================================================
+
+"""
+    plot_result(m::QuantileVARModel; eq=1, var=nothing, conf_level=DEFAULT_CI_MACRO,
+                ncols=0, title="", save_path=nothing)
+
+Plot quantile-varying structural coefficients ``B(\\tau)`` with confidence ribbons
+across quantile levels ``\\tau`` for equation `var` / `eq` of a [`QuantileVARModel`](@ref).
+"""
+function plot_result(m::QuantileVARModel{T}; eq::Union{Int,String}=1,
+                     var::Union{Int,String,Nothing}=nothing,
+                     conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    eq_idx = _resolve_var(var === nothing ? eq : var, m.varnames)
+    k = 1 + length(m.varnames) * m.p
+    rnames = String["Intercept"]
+    for lag in 1:m.p, vn in m.varnames
+        push!(rnames, "$(vn)(t-$(lag))")
+    end
+    shown = min(length(rnames), k, 12)
+    cap_note = _cap_note("regressors", shown, length(rnames))
+    z = quantile(Normal(), 0.5 + Float64(conf_level) / 2.0)
+    nq = length(m.taus)
+
+    panels = _PanelSpec[]
+    b_json = "[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"color\":$(_json(_PLOT_SERIES[1])),\"alpha\":0.16,\"name\":\"$(round(Int, 100 * conf_level))% CI\"}]"
+    s_json = _series_json(["Estimate"], [_PLOT_SERIES[1]]; keys=["val"])
+    refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
+
+    for j in 1:shown
+        rows = Vector{Pair{String,String}}[]
+        for qi in 1:nq
+            est = Float64(m.B_list[qi][j, eq_idx])
+            se = qi <= length(m.se_list) && j <= size(m.se_list[qi], 1) ?
+                Float64(m.se_list[qi][j, eq_idx]) : 0.0
+            push!(rows, Pair{String,String}[
+                "x" => _json(Float64(m.taus[qi])),
+                "val" => _json(est),
+                "lo" => _json(est - z * abs(se)),
+                "hi" => _json(est + z * abs(se)),
+            ])
+        end
+        id = _next_plot_id("qvar_coef")
+        js = _render_line_js(id, _json_array_of_objects(rows), s_json;
+                             bands_json=b_json, ref_lines_json=refs,
+                             xlabel="Quantile (τ)", ylabel="Coefficient")
+        push!(panels, _PanelSpec(id, rnames[j], js))
+    end
+
+    ftitle = isempty(title) ? "Quantile VAR Coefficients — $(m.varnames[eq_idx])" : title
+    sub = "p = $(m.p), τ ∈ [$(round(minimum(m.taus); digits=2)), $(round(maximum(m.taus); digits=2))]"
+    p = _make_plot(panels; title=ftitle, subtitle=sub, ncols=ncols, note=cap_note)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end
+
+"""
+    plot_result(m::QuantileFAVAR; view=:factors, var=nothing, eq=1,
+                conf_level=DEFAULT_CI_MACRO, ncols=0, title="", save_path=nothing)
+
+Plot extracted quantile-specific factors (`:factors`) or quantile-VAR coefficients
+(`:coefficients`) from a [`QuantileFAVAR`](@ref).
+"""
+function plot_result(m::QuantileFAVAR{T}; view::Symbol=:factors,
+                     var::Union{Int,String,Nothing}=nothing, eq::Union{Int,String}=1,
+                     conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    view in (:factors, :coefficients) ||
+        throw(ArgumentError("view must be :factors or :coefficients, got :$view"))
+    if view === :coefficients
+        ft = isempty(title) ? "Quantile FAVAR Coefficients" : title
+        return plot_result(m.qvar; eq=eq, var=var, conf_level=conf_level,
+                           ncols=ncols, title=ft, save_path=save_path)
+    end
+
+    nq = min(length(m.taus), length(m.factors_list), 6)
+    q_cap = _cap_note("quantiles", nq, length(m.taus))
+    n_fac = min(m.n_factors, 9)
+    f_cap = _cap_note("factors", n_fac, m.n_factors)
+    q_names = ["τ = $(_fmt(m.taus[qi]; digits=2))" for qi in 1:nq]
+    keys = ["q$qi" for qi in 1:nq]
+    cols = _colors_for(q_names)
+    s_json = _series_json(q_names, cols; keys=keys)
+    refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
+
+    Tn = isempty(m.factors_list) ? 0 : size(m.factors_list[1], 1)
+    panels = _PanelSpec[]
+    for fi in 1:n_fac
+        rows = Vector{Pair{String,String}}[]
+        for t in 1:Tn
+            row = Pair{String,String}["x" => _json(t)]
+            for qi in 1:nq
+                push!(row, keys[qi] => _json(m.factors_list[qi][t, fi]))
+            end
+            push!(rows, row)
+        end
+        id = _next_plot_id("qfavar_f")
+        js = _render_line_js(id, _json_array_of_objects(rows), s_json;
+                             ref_lines_json=refs, integer_x=true,
+                             xlabel="Period", ylabel="Factor")
+        push!(panels, _PanelSpec(id, "Factor $fi", js))
+    end
+
+    note = isempty(q_cap) ? f_cap : (isempty(f_cap) ? q_cap : q_cap * " " * f_cap)
+    ftitle = isempty(title) ? "Quantile FAVAR Extracted Factors" : title
+    p = _make_plot(panels; title=ftitle, ncols=ncols, note=note)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end
+
+"""
+    plot_result(m::VBQuantileFAVAR; view=:factors, var=nothing, eq=1,
+                conf_level=DEFAULT_CI_MACRO, ncols=0, title="", save_path=nothing)
+
+Plot variational Bayes posterior mean factor paths (`:factors`, with credible bands
+when plotting a single quantile) or quantile-VAR coefficients (`:coefficients`) from a
+[`VBQuantileFAVAR`](@ref).
+"""
+function plot_result(m::VBQuantileFAVAR{T}; view::Symbol=:factors,
+                     var::Union{Int,String,Nothing}=nothing, eq::Union{Int,String}=1,
+                     conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    view in (:factors, :coefficients) ||
+        throw(ArgumentError("view must be :factors or :coefficients, got :$view"))
+    if view === :coefficients
+        ft = isempty(title) ? "VB Quantile FAVAR Coefficients" : title
+        return plot_result(m.qvar; eq=eq, var=var, conf_level=conf_level,
+                           ncols=ncols, title=ft, save_path=save_path)
+    end
+
+    nq = min(length(m.taus), length(m.factors_mean), 6)
+    q_cap = _cap_note("quantiles", nq, length(m.taus))
+    n_fac = min(m.n_factors, 9)
+    f_cap = _cap_note("factors", n_fac, m.n_factors)
+    q_names = ["τ = $(_fmt(m.taus[qi]; digits=2))" for qi in 1:nq]
+    keys = ["q$qi" for qi in 1:nq]
+    cols = _colors_for(q_names)
+    s_json = _series_json(q_names, cols; keys=keys)
+    refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
+    show_ci = nq == 1 && !isempty(m.factor_cov)
+    z = quantile(Normal(), 0.5 + Float64(conf_level) / 2.0)
+    b_json = show_ci ?
+        "[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"color\":$(_json(cols[1])),\"alpha\":0.16,\"name\":\"$(round(Int, 100 * conf_level))% CI\"}]" :
+        "[]"
+
+    Tn = isempty(m.factors_mean) ? 0 : size(m.factors_mean[1], 1)
+    panels = _PanelSpec[]
+    for fi in 1:n_fac
+        rows = Vector{Pair{String,String}}[]
+        for t in 1:Tn
+            row = Pair{String,String}["x" => _json(t)]
+            for qi in 1:nq
+                push!(row, keys[qi] => _json(m.factors_mean[qi][t, fi]))
+            end
+            if show_ci
+                fval = Float64(m.factors_mean[1][t, fi])
+                fc = m.factor_cov[1]
+                v_cov = t <= size(fc, 1) && fi <= size(fc, 2) ? max(0.0, Float64(fc[t, fi, fi])) : 0.0
+                se = sqrt(v_cov)
+                push!(row, "lo" => _json(fval - z * se), "hi" => _json(fval + z * se))
+            end
+            push!(rows, row)
+        end
+        id = _next_plot_id("vbqfavar_f")
+        js = _render_line_js(id, _json_array_of_objects(rows), s_json;
+                             bands_json=b_json, ref_lines_json=refs, integer_x=true,
+                             xlabel="Period", ylabel="Factor")
+        push!(panels, _PanelSpec(id, "Factor $fi", js))
+    end
+
+    note = isempty(q_cap) ? f_cap : (isempty(f_cap) ? q_cap : q_cap * " " * f_cap)
+    ftitle = isempty(title) ? "VB Quantile FAVAR Extracted Factors" : title
+    p = _make_plot(panels; title=ftitle, ncols=ncols, note=note)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end

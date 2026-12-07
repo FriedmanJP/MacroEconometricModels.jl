@@ -355,3 +355,224 @@ function plot_result(r::ForecastSufficiency{T}; ncols::Int=0, title::String="",
     save_path !== nothing && save_plot(p, save_path)
     p
 end
+
+# =============================================================================
+# PolicyCausalEffects, BaselinePath & PolicyForecast (#968 / PDES-06)
+# =============================================================================
+
+function _resolve_cf_sel(sel, names::Vector{String})
+    sel === nothing && return collect(1:length(names))
+    if sel isa AbstractVector
+        return Int[x isa Symbol ? _resolve_var(String(x), names) : _resolve_var(x, names) for x in sel]
+    else
+        return Int[sel isa Symbol ? _resolve_var(String(sel), names) : _resolve_var(sel, names)]
+    end
+end
+
+"""
+    plot_result(ce::PolicyCausalEffects; kind=:outcomes, outcome=nothing, shock=nothing,
+                conf_level=DEFAULT_CI_MACRO, share_y=:row, ncols=0, title="", save_path=nothing)
+
+Plot dynamic structural causal impulse effects `\\Theta_x` or instrument responses
+`\\Theta_z` ([`PolicyCausalEffects`](@ref)) on a `(variable × shock)` grid with optional
+posterior/bootstrap quantile intervals (`conf_level`) and `share_y=:row` scaling.
+"""
+function plot_result(ce::PolicyCausalEffects{T}; kind::Symbol=:outcomes,
+                     outcome=nothing, shock=nothing,
+                     conf_level::Real=DEFAULT_CI_MACRO, share_y::Symbol=:row,
+                     ncols::Int=0, title::String="",
+                     save_path::Union{String,Nothing}=nothing) where {T}
+    kind in (:outcomes, :instruments) ||
+        throw(ArgumentError("kind must be :outcomes or :instruments, got :$kind"))
+    0.0 < conf_level < 1.0 ||
+        throw(ArgumentError("conf_level must be in (0, 1), got $conf_level"))
+
+    if kind === :outcomes
+        vnames = String[string(s) for s in ce.outcomes]
+        mats = ce.Theta_x
+        dmats = ce.Theta_x_draws
+        ylab = "Outcome Response"
+        def_title = "Policy Causal Effects (Outcomes)"
+    else
+        isempty(ce.instruments) && throw(ArgumentError(
+            "PolicyCausalEffects has no instrument responses to plot"))
+        vnames = String[string(s) for s in ce.instruments]
+        mats = ce.Theta_z
+        dmats = ce.Theta_z_draws
+        ylab = "Instrument Response"
+        def_title = "Policy Causal Effects (Instruments)"
+    end
+
+    v_idx = _resolve_cf_sel(outcome, vnames)
+    s_idx = _resolve_cf_sel(shock, ce.shock_labels)
+    H = ce.H
+    xs = collect(0:(H - 1))
+    has_draws = dmats !== nothing
+    lo_q = 0.5 * (1.0 - Float64(conf_level))
+    hi_q = 1.0 - lo_q
+
+    nr = length(v_idx); nc = length(s_idx)
+    if ncols <= 0
+        ncols = nc == 1 ? min(nr, 3) : nc
+    end
+    ext = Matrix{Tuple{Float64,Float64}}(undef, nr, nc)
+    band_cache = Dict{Tuple{Int,Int},Tuple{Vector{Float64},Vector{Float64}}}()
+    for (ri, vi) in enumerate(v_idx), (ci, si) in enumerate(s_idx)
+        pt = Float64[Float64(mats[vi][h, si]) for h in 1:H]
+        if has_draws
+            dmat = dmats[vi][:, si, :] # H × nd
+            lo = Vector{Float64}(undef, H)
+            hi = Vector{Float64}(undef, H)
+            for h in 1:H
+                col = Float64[Float64(v) for v in @view(dmat[h, :]) if isfinite(v)]
+                if isempty(col)
+                    lo[h] = pt[h]; hi[h] = pt[h]
+                else
+                    lo[h] = quantile(col, lo_q); hi[h] = quantile(col, hi_q)
+                end
+            end
+            band_cache[(vi, si)] = (lo, hi)
+            ext[ri, ci] = _finite_minmax(pt, lo, hi, Float64[0.0])
+        else
+            ext[ri, ci] = _finite_minmax(pt, Float64[0.0])
+        end
+    end
+    ydoms = _compute_shared_ydomains(ext, share_y)
+    is_grid = nr > 1 && nc > 1 && ncols == nc
+
+    s_json = _series_json(["Causal Effect"], [_PLOT_SERIES[1]]; keys=["val"])
+    b_json = has_draws ?
+        "[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"color\":$(_json(_PLOT_SERIES[1])),\"alpha\":0.16,\"name\":\"$(round(Int, 100 * conf_level))% CI\"}]" :
+        "[]"
+    panels = _PanelSpec[]
+    for (ri, vi) in enumerate(v_idx), (ci, si) in enumerate(s_idx)
+        pt = @view(mats[vi][1:H, si])
+        rows = Vector{Pair{String,String}}[]
+        for h in 1:H
+            row = Pair{String,String}["x" => _json(xs[h]), "val" => _json(pt[h])]
+            if has_draws
+                lo, hi = band_cache[(vi, si)]
+                push!(row, "lo" => _json(lo[h]), "hi" => _json(hi[h]))
+            end
+            push!(rows, row)
+        end
+        id = _next_plot_id("pce")
+        xlab_p = (is_grid && ri < nr) ? "" : "Horizon"
+        ylab_p = (is_grid && ci > 1) ? "" : ylab
+        js = _render_line_js(id, _json_array_of_objects(rows), s_json;
+                             bands_json=b_json, ref_lines_json=_CF_ZERO_REF,
+                             integer_x=true, y_domain=ydoms[ri, ci],
+                             xlabel=xlab_p, ylabel=ylab_p)
+        push!(panels, _PanelSpec(id, "$(vnames[vi]) ← $(ce.shock_labels[si])", js))
+    end
+
+    ftitle = isempty(title) ? def_title : title
+    sub = "Source: :$(ce.source), H = $(ce.H)"
+    p = _make_plot(panels; title=ftitle, subtitle=sub, ncols=ncols, share_y=share_y)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end
+
+function _cf_series_panels(prefix::String, items::Vector{Tuple{String,Vector{T},Union{Nothing,Matrix{T}}}},
+                           H::Int, conf_level::Real) where {T}
+    0.0 < conf_level < 1.0 ||
+        throw(ArgumentError("conf_level must be in (0, 1), got $conf_level"))
+    xs = collect(0:(H - 1))
+    lo_q = 0.5 * (1.0 - Float64(conf_level))
+    hi_q = 1.0 - lo_q
+    s_json = _series_json(["Path"], [_PLOT_SERIES[1]]; keys=["val"])
+
+    panels = _PanelSpec[]
+    for (lbl, vals, dmat) in items
+        has_draws = dmat !== nothing
+        b_json = has_draws ?
+            "[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"color\":$(_json(_PLOT_SERIES[1])),\"alpha\":0.16,\"name\":\"$(round(Int, 100 * conf_level))% CI\"}]" :
+            "[]"
+        rows = Vector{Pair{String,String}}[]
+        for h in 1:H
+            row = Pair{String,String}["x" => _json(xs[h]), "val" => _json(vals[h])]
+            if has_draws
+                col = Float64[Float64(v) for v in @view(dmat[h, :]) if isfinite(v)]
+                if isempty(col)
+                    push!(row, "lo" => _json(vals[h]), "hi" => _json(vals[h]))
+                else
+                    push!(row, "lo" => _json(quantile(col, lo_q)), "hi" => _json(quantile(col, hi_q)))
+                end
+            end
+            push!(rows, row)
+        end
+        id = _next_plot_id(prefix)
+        js = _render_line_js(id, _json_array_of_objects(rows), s_json;
+                             bands_json=b_json, ref_lines_json=_CF_ZERO_REF,
+                             integer_x=true, xlabel="Horizon", ylabel="Level")
+        push!(panels, _PanelSpec(id, lbl, js))
+    end
+    return panels
+end
+
+"""
+    plot_result(bp::BaselinePath; kind=:all, vars=nothing,
+                conf_level=DEFAULT_CI_MACRO, ncols=0, title="", save_path=nothing)
+
+Plot baseline conditional paths (with uncertainty bands when posterior/bootstrap draws
+are present) for outcomes and policy instruments ([`BaselinePath`](@ref)).
+"""
+function plot_result(bp::BaselinePath{T}; kind::Symbol=:all, vars=nothing,
+                     conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    kind in (:all, :outcomes, :instruments) ||
+        throw(ArgumentError("kind must be :all, :outcomes, or :instruments, got :$kind"))
+    items = Tuple{String,Vector{T},Union{Nothing,Matrix{T}}}[]
+    if kind in (:all, :outcomes)
+        for i in eachindex(bp.outcomes)
+            dm = bp.x_draws === nothing ? nothing : bp.x_draws[i]
+            push!(items, (string(bp.outcomes[i]), bp.x[i], dm))
+        end
+    end
+    if kind in (:all, :instruments)
+        for i in eachindex(bp.instruments)
+            dm = bp.z_draws === nothing ? nothing : bp.z_draws[i]
+            push!(items, (string(bp.instruments[i]), bp.z[i], dm))
+        end
+    end
+    isempty(items) && throw(ArgumentError("BaselinePath has no series to plot for kind=:$kind"))
+
+    names = String[it[1] for it in items]
+    sel = _resolve_cf_sel(vars, names)
+    shown = min(length(sel), 9)
+    cap_note = _cap_note("series", shown, length(sel), "vars")
+    panels = _cf_series_panels("base_path", items[sel[1:shown]], bp.H, conf_level)
+
+    ftitle = isempty(title) ? "Baseline Forecast Path" : title
+    sub = isempty(strip(bp.label)) ? "" : bp.label
+    p = _make_plot(panels; title=ftitle, subtitle=sub, ncols=ncols, note=cap_note)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end
+
+"""
+    plot_result(pf::PolicyForecast; var=nothing, vars=nothing,
+                conf_level=DEFAULT_CI_MACRO, ncols=0, title="", save_path=nothing)
+
+Plot counterfactual policy-implied forecast paths ([`PolicyForecast`](@ref)) with
+uncertainty bands when draws are stored.
+"""
+function plot_result(pf::PolicyForecast{T}; var=nothing, vars=nothing,
+                     conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    items = Tuple{String,Vector{T},Union{Nothing,Matrix{T}}}[
+        (string(pf.outcomes[i]), pf.values[i], pf.draws === nothing ? nothing : pf.draws[i])
+        for i in eachindex(pf.outcomes)
+    ]
+    names = String[it[1] for it in items]
+    sel = _resolve_cf_sel(var !== nothing ? var : vars, names)
+    shown = min(length(sel), 9)
+    cap_note = _cap_note("variables", shown, length(sel), "vars")
+    panels = _cf_series_panels("pol_fc", items[sel[1:shown]], pf.H, conf_level)
+
+    ftitle = isempty(title) ? "Policy Counterfactual Forecast" : title
+    sub = isempty(strip(pf.origin)) ? "" : "Origin: $(pf.origin)"
+    p = _make_plot(panels; title=ftitle, subtitle=sub, ncols=ncols, note=cap_note)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end

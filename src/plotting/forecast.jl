@@ -764,3 +764,168 @@ function plot_result(g::GrowthAtRiskResult{T};
     save_path !== nothing && save_plot(p, save_path)
     return p
 end
+
+# =============================================================================
+# Univariate & Multi-Horizon Forecasts (#968 / PDES-06)
+# =============================================================================
+
+function _single_forecast_plot(prefix::String, fc_vec::AbstractVector, lo::AbstractVector,
+                               hi::AbstractVector; has_ci::Bool, fc_name::String,
+                               default_title::String, sub::String,
+                               history::Union{AbstractVector,Nothing}=nothing,
+                               n_history::Int=50,
+                               dates::Union{AbstractVector,Nothing}=nothing,
+                               shade::Union{AbstractVector,Nothing}=nothing,
+                               title::String="", save_path::Union{String,Nothing}=nothing)
+    id = _next_plot_id(prefix)
+    hist_vec = history === nothing ? nothing : vec(history)
+    js = _forecast_panel_js(id, fc_vec, lo, hi; has_ci=has_ci, fc_name=fc_name,
+                            history=hist_vec, n_history=n_history,
+                            dates=dates, shade=shade,
+                            xlabel="Horizon", ylabel="Value")
+    ftitle = isempty(title) ? default_title : title
+    p = _make_plot([_PanelSpec(id, "", js)]; title=ftitle, subtitle=sub)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end
+
+"""
+    plot_result(fc::MidasForecast; history=nothing, n_history=50, dates=nothing,
+                shade=nothing, title="", save_path=nothing)
+
+Plot a multi-horizon MIDAS forecast ([`MidasForecast`](@ref)) with confidence
+interval, optional trailing `history` context, forecast-origin divider, and
+calendar `dates` / `shade` bands.
+"""
+function plot_result(fc::MidasForecast{T};
+                     history::Union{AbstractVector,Nothing}=nothing,
+                     n_history::Int=50,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    sub = "h = $(fc.horizon), $(round(Int, 100 * fc.conf_level))% CI"
+    return _single_forecast_plot("midas_fc", fc.forecast, fc.ci_lower, fc.ci_upper;
+                                 has_ci=true, fc_name="MIDAS Forecast",
+                                 default_title="MIDAS Forecast", sub=sub,
+                                 history=history, n_history=n_history,
+                                 dates=dates, shade=shade,
+                                 title=title, save_path=save_path)
+end
+
+"""
+    plot_result(fc::ThresholdForecast; history=nothing, n_history=50, dates=nothing,
+                shade=nothing, title="", save_path=nothing)
+
+Plot a multi-horizon threshold-autoregressive forecast ([`ThresholdForecast`](@ref)).
+"""
+function plot_result(fc::ThresholdForecast{T};
+                     history::Union{AbstractVector,Nothing}=nothing,
+                     n_history::Int=50,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    sub = "h = $(fc.horizon), $(round(Int, 100 * fc.conf_level))% CI ($(fc.reps) reps)"
+    return _single_forecast_plot("tar_fc", fc.forecast, fc.ci_lower, fc.ci_upper;
+                                 has_ci=true, fc_name="Threshold Forecast",
+                                 default_title="Threshold AR Forecast", sub=sub,
+                                 history=history, n_history=n_history,
+                                 dates=dates, shade=shade,
+                                 title=title, save_path=save_path)
+end
+
+"""
+    plot_result(fc::STARForecast; history=nothing, n_history=50, dates=nothing,
+                shade=nothing, title="", save_path=nothing)
+
+Plot a multi-horizon smooth-transition autoregressive forecast ([`STARForecast`](@ref)).
+"""
+function plot_result(fc::STARForecast{T};
+                     history::Union{AbstractVector,Nothing}=nothing,
+                     n_history::Int=50,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    sub = "h = $(fc.horizon), $(round(Int, 100 * fc.conf_level))% CI ($(fc.reps) reps)"
+    return _single_forecast_plot("star_fc", fc.forecast, fc.ci_lower, fc.ci_upper;
+                                 has_ci=true, fc_name="STAR Forecast",
+                                 default_title="STAR Forecast", sub=sub,
+                                 history=history, n_history=n_history,
+                                 dates=dates, shade=shade,
+                                 title=title, save_path=save_path)
+end
+
+"""
+    plot_result(fc::NowcastForecast; var=nothing, vars=nothing, history=nothing,
+                n_history=50, dates=nothing, shade=nothing, ncols=0,
+                title="", save_path=nothing)
+
+Plot a multi-horizon nowcast forecast ([`NowcastForecast`](@ref)) — single panel
+for a scalar target or grid for multi-series panels (filterable by `var` / `vars`).
+"""
+function plot_result(fc::NowcastForecast{T};
+                     var=nothing, vars=nothing,
+                     history::Union{AbstractVecOrMat,Nothing}=nothing,
+                     n_history::Int=50,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
+                     ncols::Int=0, title::String="",
+                     save_path::Union{String,Nothing}=nothing) where {T}
+    if fc.values isa AbstractVector
+        tlabel = if fc.varnames !== nothing && fc.target_var !== nothing &&
+                    1 <= fc.target_var <= length(fc.varnames)
+            fc.varnames[fc.target_var]
+        elseif fc.target_var !== nothing
+            "Variable $(fc.target_var)"
+        else
+            "Target"
+        end
+        hvec = history === nothing ? nothing :
+               (history isa AbstractVector ? history :
+                @view(history[:, fc.target_var === nothing ? 1 : clamp(fc.target_var, 1, size(history, 2))]))
+        sub = "Target: $(tlabel), h = $(fc.h)"
+        return _single_forecast_plot("nc_fc", fc.values, fc.values, fc.values;
+                                     has_ci=false, fc_name=tlabel,
+                                     default_title="Nowcast Forecast", sub=sub,
+                                     history=hvec, n_history=n_history,
+                                     dates=dates, shade=shade,
+                                     title=title, save_path=save_path)
+    end
+
+    mat = fc.values::Matrix{T}
+    nv = size(mat, 2)
+    names = fc.varnames === nothing ? String["y$j" for j in 1:nv] : fc.varnames
+    sel = var !== nothing ? var : vars
+    vidxs = if sel === nothing
+        collect(1:nv)
+    elseif sel isa AbstractVector
+        Int[_resolve_var(s, names) for s in sel]
+    else
+        Int[_resolve_var(sel, names)]
+    end
+    shown = min(length(vidxs), 9)
+    cap_note = _cap_note("variables", shown, length(vidxs), "var")
+
+    panels = _PanelSpec[]
+    for vi in vidxs[1:shown]
+        fvec = @view(mat[:, vi])
+        hvec = if history === nothing
+            nothing
+        elseif history isa AbstractMatrix && vi <= size(history, 2)
+            @view(history[:, vi])
+        elseif history isa AbstractVector
+            history
+        else
+            nothing
+        end
+        id = _next_plot_id("nc_fc")
+        js = _forecast_panel_js(id, fvec, fvec, fvec; has_ci=false, fc_name=names[vi],
+                                history=hvec, n_history=n_history,
+                                dates=dates, shade=shade,
+                                xlabel="Horizon", ylabel="Value")
+        push!(panels, _PanelSpec(id, names[vi], js))
+    end
+    ftitle = isempty(title) ? "Nowcast Multi-Series Forecast" : title
+    p = _make_plot(panels; title=ftitle, ncols=ncols, note=cap_note)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end

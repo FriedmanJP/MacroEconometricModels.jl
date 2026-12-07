@@ -240,3 +240,151 @@ function _plot_dcegm_threshold(sol::DCEGMSolution{T}; title::String) where {T}
     isempty(title) && (title = "DCEGM — Switching Thresholds")
     _make_plot([p1]; title=title, ncols=1)
 end
+
+# =============================================================================
+# DCEGMDistribution, DCEGMEquilibrium & DCEGMTransition (#968 / PDES-06)
+# =============================================================================
+
+"""
+    plot_result(d::DCEGMDistribution; view=:aggregates, period=nothing,
+                ncols=0, title="", save_path=nothing)
+
+Plot simulated DCEGM population dynamics ([`DCEGMDistribution`](@ref)):
+- `:aggregates`: simulated mean consumption and end-of-period assets over periods.
+- `:shares`: stacked choice-option shares over periods.
+- `:wealth`: marginal cash-on-hand histogram distribution at `period` (default terminal).
+"""
+function plot_result(d::DCEGMDistribution{T}; view::Symbol=:aggregates,
+                     period::Union{Int,Nothing}=nothing, ncols::Int=0,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    view in (:aggregates, :shares, :wealth) ||
+        throw(ArgumentError("view must be :aggregates, :shares, or :wealth, got :$view"))
+
+    p = if view === :aggregates
+        ts = collect(1:d.n_periods)
+        panels = _PanelSpec[]
+        for (lbl, vec_v, ylab) in (("Mean Consumption", d.consumption, "Consumption"),
+                                   ("Mean Assets", d.assets, "Assets"))
+            rows = Vector{Pair{String,String}}[
+                Pair{String,String}["x" => _json(ts[i]), "v" => _json(vec_v[i])] for i in 1:min(length(ts), length(vec_v))
+            ]
+            id = _next_plot_id("dcegm_agg")
+            js = _render_line_js(id, _json_array_of_objects(rows),
+                                 _series_json([lbl], [_PLOT_SERIES[1]]; keys=["v"]);
+                                 integer_x=true, xlabel="Period", ylabel=ylab)
+            push!(panels, _PanelSpec(id, lbl, js))
+        end
+        isempty(title) && (title = "DCEGM Simulated Aggregates")
+        _make_plot(panels; title=title, ncols=(ncols <= 0 ? 2 : ncols))
+    elseif view === :shares
+        nT, n_opt = size(d.shares)
+        names = String["Option $k" for k in 1:n_opt]
+        keys = String["o$k" for k in 1:n_opt]
+        cols = _colors_for(names)
+        rows = Vector{Pair{String,String}}[]
+        for t in 1:nT
+            row = Pair{String,String}["x" => _json(t)]
+            for k in 1:n_opt
+                push!(row, keys[k] => _json(d.shares[t, k]))
+            end
+            push!(rows, row)
+        end
+        id = _next_plot_id("dcegm_shr")
+        js = _render_area_js(id, _json_array_of_objects(rows),
+                             _series_json(names, cols; keys=keys);
+                             integer_x=true, xlabel="Period", ylabel="Share")
+        isempty(title) && (title = "DCEGM Choice Option Shares")
+        _make_plot([_PanelSpec(id, "", js)]; title=title)
+    else
+        max_t = size(d.dist, 1)
+        t_idx = period === nothing ? max_t : period
+        1 <= t_idx <= max_t || throw(ArgumentError("period must be in 1:$max_t, got $t_idx"))
+        marg = vec(sum(@view(d.dist[t_idx, :, :, :]); dims=(2, 3)))
+        rows = Vector{Pair{String,String}}[
+            Pair{String,String}["x" => _json(d.grid[i]), "m" => _json(marg[i])] for i in eachindex(d.grid)
+        ]
+        id = _next_plot_id("dcegm_w")
+        js = _render_line_js(id, _json_array_of_objects(rows),
+                             _series_json(["Density Mass"], [_PLOT_SERIES[1]]; keys=["m"]);
+                             xlabel="Cash-on-hand", ylabel="Mass")
+        isempty(title) && (title = "DCEGM Wealth Distribution (t = $t_idx)")
+        _make_plot([_PanelSpec(id, "", js)]; title=title)
+    end
+
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end
+
+"""
+    plot_result(eq::DCEGMEquilibrium; view=:default, title="", save_path=nothing)
+
+Plot a stationary DCEGM general equilibrium ([`DCEGMEquilibrium`](@ref)):
+- `:default`: terminal wealth distribution + capital market balance bar summary.
+- `:policy`: delegates to `eq.solution`.
+- `:distribution`: delegates to `eq.distribution`.
+"""
+function plot_result(eq::DCEGMEquilibrium{T}; view::Symbol=:default, title::String="",
+                     save_path::Union{String,Nothing}=nothing) where {T}
+    view in (:default, :policy, :distribution) ||
+        throw(ArgumentError("view must be :default, :policy, or :distribution, got :$view"))
+    if view === :policy
+        return plot_result(eq.solution; title=title, save_path=save_path)
+    elseif view === :distribution
+        return plot_result(eq.distribution; title=title, save_path=save_path)
+    end
+
+    d = eq.distribution
+    t_idx = size(d.dist, 1)
+    marg = vec(sum(@view(d.dist[t_idx, :, :, :]); dims=(2, 3)))
+    rows_w = Vector{Pair{String,String}}[
+        Pair{String,String}["x" => _json(d.grid[i]), "m" => _json(marg[i])] for i in eachindex(d.grid)
+    ]
+    id1 = _next_plot_id("dcegm_eqw")
+    js1 = _render_line_js(id1, _json_array_of_objects(rows_w),
+                          _series_json(["Mass"], [_PLOT_SERIES[1]]; keys=["m"]);
+                          xlabel="Cash-on-hand", ylabel="Mass")
+
+    rows_b = Vector{Pair{String,String}}[
+        Pair{String,String}["x" => _json("Capital Supply (K)"), "v" => _json(eq.K)],
+        Pair{String,String}["x" => _json("Capital Demand (Kd)"), "v" => _json(eq.K_demand)],
+        Pair{String,String}["x" => _json("Output (Y)"), "v" => _json(eq.Y)],
+    ]
+    id2 = _next_plot_id("dcegm_eqb")
+    js2 = _render_bar_js(id2, _json_array_of_objects(rows_b),
+                         _series_json(["Value"], [_PLOT_SERIES[2]]; keys=["v"]);
+                         mode="grouped", orientation="h", xlabel="Level", ylabel="")
+
+    ftitle = isempty(title) ? "DCEGM Stationary General Equilibrium" : title
+    sub = "r = $(round(eq.r; digits=4)), w = $(round(eq.w; digits=4)), K = $(round(eq.K; digits=3)), " *
+          "excess = $(round(eq.excess_demand; sigdigits=3))"
+    p = _make_plot([_PanelSpec(id1, "Stationary Wealth Distribution", js1),
+                    _PanelSpec(id2, "Aggregate Market Quantities", js2)];
+                   title=ftitle, subtitle=sub, ncols=2)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end
+
+"""
+    plot_result(tr::DCEGMTransition; vars=nothing, ncols=0, title="", save_path=nothing)
+
+Plot aggregate MIT-shock transition paths around a [`DCEGMEquilibrium`](@ref)
+([`DCEGMTransition`](@ref)).
+"""
+function plot_result(tr::DCEGMTransition{T}; vars=nothing, ncols::Int=0,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    eq = tr.equilibrium
+    a_ss = isempty(eq.distribution.assets) ? NaN : Float64(eq.distribution.assets[end])
+    entries = Tuple{Symbol,String,Vector{T},Float64}[
+        (:Z, "TFP (Z)", tr.Z, 1.0),
+        (:Y, "Output (Y)", tr.Y, Float64(eq.Y)),
+        (:K, "Capital (K)", tr.K, Float64(eq.K)),
+        (:A, "Household Assets (A)", tr.A, a_ss),
+        (:r, "Interest Rate (r)", tr.r, Float64(eq.r)),
+        (:w, "Wage (w)", tr.w, Float64(eq.w)),
+    ]
+    xs = collect(0:(length(tr.K) - 1))
+    sub = "Method: $(tr.method), $(tr.converged ? "converged" : "not converged")"
+    return _plot_transition_paths("dcegm_tr", entries, xs; vars=vars, integer_x=true,
+                                  ncols=ncols, default_title="DCEGM Transition Paths",
+                                  subtitle=sub, title=title, save_path=save_path)
+end
