@@ -89,7 +89,7 @@ const _DIAG_TRADEMARK_RE = r"\bStata\b(?!\s+Journal)|\bEViews\b|\bMATLAB\b|\bGre
             first_chunk = first(head, 800)
             occursin("# Licensed under GPL-3.0-only. See LICENSE for details.", first_chunk) ||
                 push!(missing_headers, rel)
-            occursin("GPL-3.0-or-later", head) &&
+            occursin("GPL-3.0-or-" * "later", head) &&
                 push!(forbidden_or_later, rel)
         end
         @test isempty(missing_headers)
