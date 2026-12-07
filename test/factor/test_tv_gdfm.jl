@@ -288,8 +288,8 @@ using StatsAPI
         @test_throws ArgumentError estimate_tv_gdfm(X64, 2; varnames=["only_one"])
 
         X_nan = copy(X64); X_nan[4, 2] = NaN
-        @test_throws ArgumentError estimate_tv_gdfm(X_nan, 2)
+        @test_throws DataValidationError estimate_tv_gdfm(X_nan, 2)
         X_inf = copy(X64); X_inf[4, 2] = Inf
-        @test_throws ArgumentError estimate_tv_gdfm(X_inf, 2)
+        @test_throws DataValidationError estimate_tv_gdfm(X_inf, 2)
     end
 end

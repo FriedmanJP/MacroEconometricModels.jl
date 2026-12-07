@@ -158,7 +158,7 @@ the Doornik (1998) gamma approximation: the asymptotic distribution for
 surfaces, reproducing the MacKinnon-Haug-Michelis (1999) numerical
 distributions to simulation accuracy.
 
-Deterministic cases map to Doornik/gretl rows: `:none` -> no constant,
+Deterministic cases map to Doornik (1998) rows: `:none` -> no constant,
 `:constant` -> restricted constant, `:trend` -> restricted trend (matching the
 Osterwald-Lenum critical-value tables used for the rank decision).
 """

@@ -94,7 +94,7 @@ function _verify_download(url::AbstractString, path::AbstractString; registry=IO
         return path
     end
     actual = io_file_digest(path)
-    actual == expected || throw(ErrorException(
+    actual == expected || throw(DataValidationError(
         "SHA-256 checksum mismatch for $url\n" *
         "  expected: $expected\n" *
         "  actual:   $actual\n" *

@@ -252,8 +252,10 @@ function compute_posterior_quantiles!(quantile_out::AbstractArray{T}, mean_out::
     other_dims = size(samples)[2:end]
     n_q = length(q_vec)
 
-    @assert size(quantile_out) == (other_dims..., n_q) "quantile_out size mismatch"
-    @assert size(mean_out) == other_dims "mean_out size mismatch"
+    size(quantile_out) == (other_dims..., n_q) || throw(DimensionMismatch(
+        "compute_posterior_quantiles!: quantile_out shape $(size(quantile_out)) does not match expected $((other_dims..., n_q))."))
+    size(mean_out) == other_dims || throw(DimensionMismatch(
+        "compute_posterior_quantiles!: mean_out shape $(size(mean_out)) does not match expected $other_dims."))
 
     @inbounds for idx in CartesianIndices(other_dims)
         d = @view samples[:, idx]
@@ -281,8 +283,10 @@ function compute_posterior_quantiles_threaded!(quantile_out::AbstractArray{T}, m
     other_dims = size(samples)[2:end]
     n_q = length(q_vec)
 
-    @assert size(quantile_out) == (other_dims..., n_q) "quantile_out size mismatch"
-    @assert size(mean_out) == other_dims "mean_out size mismatch"
+    size(quantile_out) == (other_dims..., n_q) || throw(DimensionMismatch(
+        "compute_posterior_quantiles_threaded!: quantile_out shape $(size(quantile_out)) does not match expected $((other_dims..., n_q))."))
+    size(mean_out) == other_dims || throw(DimensionMismatch(
+        "compute_posterior_quantiles_threaded!: mean_out shape $(size(mean_out)) does not match expected $other_dims."))
 
     # Flatten to linear indices for threading
     indices = collect(CartesianIndices(other_dims))
@@ -360,9 +364,12 @@ function compute_weighted_quantiles!(quantile_out::AbstractArray{T}, mean_out::A
     other_dims = size(samples)[2:end]
     n_q = length(q_vec)
 
-    @assert size(quantile_out) == (other_dims..., n_q) "quantile_out size mismatch"
-    @assert size(mean_out) == other_dims "mean_out size mismatch"
-    @assert length(weights) == size(samples, 1) "weights length must match n_samples"
+    size(quantile_out) == (other_dims..., n_q) || throw(DimensionMismatch(
+        "compute_weighted_quantiles!: quantile_out shape $(size(quantile_out)) does not match expected $((other_dims..., n_q))."))
+    size(mean_out) == other_dims || throw(DimensionMismatch(
+        "compute_weighted_quantiles!: mean_out shape $(size(mean_out)) does not match expected $other_dims."))
+    length(weights) == size(samples, 1) || throw(DimensionMismatch(
+        "compute_weighted_quantiles!: weights length ($(length(weights))) must match sample count ($(size(samples, 1)))."))
 
     @inbounds for idx in CartesianIndices(other_dims)
         d = @view samples[:, idx]
@@ -388,9 +395,12 @@ function compute_weighted_quantiles_threaded!(quantile_out::AbstractArray{T}, me
     other_dims = size(samples)[2:end]
     n_q = length(q_vec)
 
-    @assert size(quantile_out) == (other_dims..., n_q) "quantile_out size mismatch"
-    @assert size(mean_out) == other_dims "mean_out size mismatch"
-    @assert length(weights) == size(samples, 1) "weights length must match n_samples"
+    size(quantile_out) == (other_dims..., n_q) || throw(DimensionMismatch(
+        "compute_weighted_quantiles_threaded!: quantile_out shape $(size(quantile_out)) does not match expected $((other_dims..., n_q))."))
+    size(mean_out) == other_dims || throw(DimensionMismatch(
+        "compute_weighted_quantiles_threaded!: mean_out shape $(size(mean_out)) does not match expected $other_dims."))
+    length(weights) == size(samples, 1) || throw(DimensionMismatch(
+        "compute_weighted_quantiles_threaded!: weights length ($(length(weights))) must match sample count ($(size(samples, 1)))."))
 
     indices = collect(CartesianIndices(other_dims))
 

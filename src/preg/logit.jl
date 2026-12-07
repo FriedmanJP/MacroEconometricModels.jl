@@ -330,7 +330,7 @@ function _xtlogit_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
               "unreliable. Raise maxiter or relax tol." maxlog=1
     end
 
-    # Covariance from the conditional information (Stata `clogit`), optionally sandwiched
+    # Covariance from the conditional logit information, optionally sandwiched
     # with the per-group score meat when entity-clustered SEs are requested. The
     # independent-Bernoulli matrix used previously is not the conditional information: it
     # scales with the LEVEL of X, which the conditional likelihood conditions away (#543).
@@ -946,7 +946,7 @@ default) forms the group-score sandwich
 
 carrying the pooled path's `G/(G−1)·(n−1)/(n−k)` finite-sample correction, so the dof
 convention does not silently change between `:pooled` and `:re`/`:cre` (#542). This is
-the standard panel-robust VCE (Stata `xtlogit, re vce(robust)`); the pure information
+the standard panel-robust random-effects logit VCE; the pure information
 inverse overstates precision on moderately long panels.
 """
 function _re_logit_vcov(info::Matrix{T}, group_scores::Matrix{T}, n::Int,

@@ -333,7 +333,7 @@ end
         model = estimate_var(Y, p)
 
         restrictions = SVARRestrictions(3; signs=[sign_restriction(1, 1, :positive)])
-        @test_throws AssertionError identify_uhlig(model, restrictions, 5)
+        @test_throws DimensionMismatch identify_uhlig(model, restrictions, 5)
     end
 
     @testset "Over-constrained zero restrictions" begin

@@ -372,7 +372,9 @@ function _parse_time_index(ex)
             return -Int(offset)
         end
     end
-    error("@dsge: unrecognized time index expression: $ex")
+    throw(SpecificationError(
+        "@dsge: unrecognized time index expression `$ex` — use `[t]`, `[t-k]`, or `[t+k]`.";
+        context="@dsge"))
 end
 
 """
@@ -381,13 +383,17 @@ end
 Transform `LHS = RHS` to `LHS - (RHS)`, creating a residual expression.
 """
 function _equation_to_residual(eq::Expr)
-    eq.head == :(=) || error("@dsge: equation must be LHS = RHS, got: $eq")
+    eq.head == :(=) || throw(SpecificationError(
+        "@dsge: equation must have form `LHS = RHS`, got `$eq` — write an equality expression.";
+        context="@dsge"))
     lhs = eq.args[1]
     rhs = eq.args[2]
     # Unwrap block wrapper if present
     if rhs isa Expr && rhs.head == :block
         inner = filter(a -> !(a isa LineNumberNode), rhs.args)
-        length(inner) == 1 || error("@dsge: malformed equation RHS")
+        length(inner) == 1 || throw(SpecificationError(
+            "@dsge: malformed equation RHS in `$eq` — supply a single expression after `=`.";
+            context="@dsge"))
         rhs = inner[1]
     end
     return Expr(:call, :(-), lhs, rhs)
@@ -422,7 +428,9 @@ function _substitute_vars(ex, endog::Vector{Symbol}, exog::Vector{Symbol}, param
                 jdx = findfirst(==(varname), exog)
                 # Shocks should only be [t]
                 offset = _parse_time_index(ex.args[2])
-                offset == 0 || error("@dsge: exogenous shock $varname can only be indexed at [t], got offset $offset")
+                offset == 0 || throw(SpecificationError(
+                    "@dsge: exogenous shock `$varname` can only be indexed at `[t]`, got offset $offset — use `[t]` or `[t-k]` (with lag augmentation).";
+                    context="@dsge"))
                 return Expr(:ref, :_ε_, jdx)
             end
             # Not a known variable — could be some other indexing; leave as is

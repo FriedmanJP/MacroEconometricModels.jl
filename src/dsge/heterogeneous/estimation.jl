@@ -104,20 +104,21 @@ function _build_ha_observation_equation(sol::HADSGESolution{T},
     # a unit loading — Z and d referenced incompatible coordinates and the
     # likelihood was meaningless. Instead, select the C_obs row whose aggregate name
     # matches each requested observable; if none matches, error loudly (this
-    # ErrorException correctly rethrows out of the likelihood rather than degrading
+    # ArgumentError correctly rethrows out of the likelihood rather than degrading
     # to -Inf) instead of silently assigning a wrong loading.
     C_obs = sol.C_obs
     agg_names = _ha_obs_names(sol)                 # one name per row of C_obs
-    @assert size(C_obs, 2) == n_states "C_obs column count must match the reduced state dimension"
-    @assert size(C_obs, 1) == length(agg_names) "C_obs row count must match the aggregate-name list"
+    size(C_obs, 2) == n_states || throw(DimensionMismatch(
+        "HA observation equation: C_obs has $(size(C_obs, 2)) columns, expected $n_states reduced states — align observation map with reduced state dimension."))
+    size(C_obs, 1) == length(agg_names) || throw(DimensionMismatch(
+        "HA observation equation: C_obs has $(size(C_obs, 1)) rows, expected $(length(agg_names)) aggregate outputs — align C_obs with aggregate output names."))
 
     Z = zeros(T, n_obs, n_states)
     for (i, obs) in enumerate(observables)
         row = findfirst(==(string(obs)), agg_names)
         if row === nothing
-            error("observable :$obs has no match in the reduced system's aggregate " *
-                  "outputs $(agg_names); cannot build a valid observation equation. " *
-                  "The reduced HA (SSJ/Reiter) system exposes only those aggregates.")
+            throw(ArgumentError(
+                "estimate_dsge_bayes (HA): observable :$obs has no match in the reduced system's aggregate outputs $(agg_names) — choose observables exposed by the reduced HA (SSJ/Reiter) system."))
         end
         Z[i, :] .= @view C_obs[row, :]
     end
@@ -256,7 +257,7 @@ function _build_ha_result_solution(spec::ModelSpec{T}, param_names::Vector{Symbo
     candidates = ((theta_mean, :posterior_mean), (theta_hpd, :highest_posterior_draw))
     for (theta_c, tag) in candidates
         # A bad-θ (e.g. NaN-mean) solve may THROW or return a NaN-filled solution; both are
-        # rejected. The final error() below guarantees no silent wrong result.
+        # rejected. The final ConvergenceError below guarantees no silent wrong result.
         sol_c = try
             solve(_update_ha_params(spec, param_names, theta_c); method=ha_method, ha_kwargs...)
         catch
@@ -276,10 +277,9 @@ function _build_ha_result_solution(spec::ModelSpec{T}, param_names::Vector{Symbo
             return linear_sol, ss_result, tag, theta_c
         end
     end
-    error("HA Bayesian estimation: neither the posterior mean nor the highest-posterior " *
-          "draw produced a valid (finite) reduced solution — check the prior support / " *
-          "model determinacy in that region, and that :ssj or :reiter was used " *
-          "(KrusellSmithSolution is unsupported).")
+    throw(ConvergenceError(
+        "estimate_dsge_bayes (HA): neither the posterior mean nor the highest-posterior draw produced a valid (finite) reduced solution under method=:$ha_method — check prior support, model determinacy, or use :ssj / :reiter.";
+        iters=length(post_log_posterior)))
 end
 
 # =============================================================================

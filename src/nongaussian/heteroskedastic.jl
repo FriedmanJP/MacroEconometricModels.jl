@@ -1630,7 +1630,8 @@ function identify_external_volatility(model::VARModel{T},
     T_obs = size(model.U, 1)
     K = regimes
 
-    @assert length(regime_indicator) >= T_obs "regime_indicator must have length ≥ T_obs"
+    length(regime_indicator) >= T_obs || throw(DimensionMismatch(
+        "identify_external_volatility: regime_indicator length ($(length(regime_indicator))) must be ≥ T_obs ($T_obs)."))
     K >= 2 || throw(ArgumentError("regimes must be ≥ 2, got $K"))
 
     regime_indices = [findall(regime_indicator[1:T_obs] .== k) for k in 1:K]

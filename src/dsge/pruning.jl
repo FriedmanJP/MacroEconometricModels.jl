@@ -56,7 +56,8 @@ function simulate(sol::PerturbationSolution{T}, T_periods::Int;
 
     # Draw or use provided shocks
     if shock_draws !== nothing
-        @assert size(shock_draws) == (T_periods, n_eps) "shock_draws must be ($T_periods, $n_eps)"
+        size(shock_draws) == (T_periods, n_eps) || throw(DimensionMismatch(
+            "simulate: shock_draws has size $(size(shock_draws)), expected ($T_periods, $n_eps) — supply a T_periods × n_shocks matrix."))
         e = T.(shock_draws)
     else
         e = randn(rng, T, T_periods, n_eps)
@@ -497,8 +498,8 @@ end
 Compute the innovation covariance matrix for the 2nd-order augmented state
 `z = [xf; xs; vec(xf⊗xf)]`.
 
-Follows `UnconditionalMoments_2nd_Lyap.m` from the GMM_ThirdOrder_v2 MATLAB
-reference code (Andreasen 2015).
+Follows the second-order Lyapunov unconditional moment formulation
+(`UnconditionalMoments_2nd_Lyap`) of Andreasen (2015).
 
 Arguments:
 - `hx_state`: nx × nx state transition

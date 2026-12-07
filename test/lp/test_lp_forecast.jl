@@ -161,14 +161,14 @@ end
         slp = structural_lp(Y, H; method=:cholesky, lags=4)
         shock_path = ones(H)
 
-        @test_throws AssertionError forecast(slp, 0, shock_path)
-        @test_throws AssertionError forecast(slp, n+1, shock_path)
+        @test_throws ArgumentError forecast(slp, 0, shock_path)
+        @test_throws ArgumentError forecast(slp, n+1, shock_path)
     end
 
     # =========================================================================
     @testset "Shock path length check" begin
-        @test_throws AssertionError forecast(lp, ones(H+1))
-        @test_throws AssertionError forecast(lp, ones(H-1))
+        @test_throws DimensionMismatch forecast(lp, ones(H+1))
+        @test_throws DimensionMismatch forecast(lp, ones(H-1))
     end
 
     # =========================================================================

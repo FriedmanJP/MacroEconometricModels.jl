@@ -45,10 +45,12 @@ struct GMMWeighting{T<:AbstractFloat}
     tol::T
 
     function GMMWeighting{T}(method::Symbol, max_iter::Int, tol::T) where {T<:AbstractFloat}
-        method ∉ (:identity, :optimal, :two_step, :iterated, :cue) &&
-            throw(ArgumentError("method must be :identity, :optimal, :two_step, :iterated, or :cue"))
-        @assert max_iter > 0
-        @assert tol > 0
+        method ∉ (:identity, :optimal, :two_step, :iterated, :cue) && throw(ArgumentError(
+            "GMMWeighting: unknown weighting method :$method — choose :identity, :optimal, :two_step, :iterated, or :cue."))
+        max_iter > 0 || throw(ArgumentError(
+            "GMMWeighting: max_iter must be positive, got max_iter=$max_iter — set max_iter ≥ 1."))
+        tol > 0 || throw(ArgumentError(
+            "GMMWeighting: tol must be positive, got tol=$tol — set tol > 0 (e.g., 1e-8)."))
         new{T}(method, max_iter, tol)
     end
 end
@@ -98,14 +100,22 @@ struct GMMModel{T<:AbstractFloat} <: AbstractGMMModel
                          n_obs::Int, weighting::GMMWeighting{T}, W::Matrix{T}, g_bar::Vector{T},
                          J_stat::T, J_pvalue::T, converged::Bool, iterations::Int,
                          first_stage_F::Real=T(NaN)) where {T<:AbstractFloat}
-        @assert length(theta) == n_params
-        @assert size(vcov) == (n_params, n_params)
-        @assert size(W) == (n_moments, n_moments)
-        @assert length(g_bar) == n_moments
-        @assert n_moments >= n_params "GMM requires at least as many moments as parameters"
-        @assert J_stat >= 0
+        length(theta) == n_params || throw(DimensionMismatch(
+            "GMMModel: length(theta)=$(length(theta)) does not match n_params=$n_params — supply a parameter vector of length $n_params."))
+        size(vcov) == (n_params, n_params) || throw(DimensionMismatch(
+            "GMMModel: size(vcov)=$(size(vcov)) does not match ($n_params, $n_params) — supply a $n_params × $n_params covariance matrix."))
+        size(W) == (n_moments, n_moments) || throw(DimensionMismatch(
+            "GMMModel: size(W)=$(size(W)) does not match ($n_moments, $n_moments) — supply an $n_moments × $n_moments weighting matrix."))
+        length(g_bar) == n_moments || throw(DimensionMismatch(
+            "GMMModel: length(g_bar)=$(length(g_bar)) does not match n_moments=$n_moments — supply a moment vector of length $n_moments."))
+        n_moments >= n_params || throw(IdentificationError(
+            "GMMModel: order condition fails with n_moments=$n_moments < n_params=$n_params — supply at least $n_params moment conditions.";
+            rank=n_moments, required_rank=n_params))
+        J_stat >= 0 || throw(ArgumentError(
+            "GMMModel: Hansen J-statistic must be non-negative, got J_stat=$J_stat — verify positive semi-definiteness of weighting matrix W."))
         # NaN marks an invalid p-value (J is not χ² under :identity weighting)
-        @assert isnan(J_pvalue) || 0 <= J_pvalue <= 1
+        (isnan(J_pvalue) || 0 <= J_pvalue <= 1) || throw(ArgumentError(
+            "GMMModel: J_pvalue must lie in [0, 1] or be NaN, got J_pvalue=$J_pvalue — supply a valid χ² tail probability."))
         new{T}(theta, vcov, n_moments, n_params, n_obs, weighting, W, g_bar,
                J_stat, J_pvalue, converged, iterations, T(first_stage_F))
     end
@@ -503,7 +513,9 @@ function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
     G0 = moment_fn(theta0, data)
     n_obs, n_moments = size(G0)
 
-    @assert n_moments >= n_params "GMM requires at least as many moments as parameters"
+    n_moments >= n_params || throw(IdentificationError(
+        "estimate_gmm: order condition fails with n_moments=$n_moments < n_params=$n_params — supply at least $n_params moment conditions.";
+        rank=n_moments, required_rank=n_params))
 
     # Set up parameter transform
     has_bounds = bounds !== nothing
@@ -592,7 +604,8 @@ function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
         iterations = res_cue.iterations
 
     else
-        throw(ArgumentError("weighting must be :identity, :optimal, :two_step, :iterated, or :cue"))
+        throw(ArgumentError(
+            "estimate_gmm: unknown weighting method :$weighting — choose :identity, :optimal, :two_step, :iterated, or :cue."))
     end
 
     # Map back to constrained space if bounded
@@ -666,7 +679,7 @@ function _gmm_first_stage_F(X, Z, endogenous, ::Type{T}) where {T<:AbstractFloat
     Xm = Matrix{T}(X)
     Zm = Matrix{T}(Z)
     size(Xm, 1) == size(Zm, 1) || throw(ArgumentError(
-        "X and Z must have the same number of rows, got $(size(Xm, 1)) and $(size(Zm, 1))"))
+        "estimate_gmm: X row count ($(size(Xm, 1))) must equal Z row count ($(size(Zm, 1))) — align regressor and instrument matrices."))
     idx = if endogenous === nothing
         Int[j for j in 1:size(Xm, 2) if maximum(abs, Xm[:, j] .- Xm[1, j]) > T(1e-12)]
     else
@@ -756,7 +769,8 @@ function lp_gmm_moments(Y::AbstractMatrix{T}, shock_var::Int, h::Int, theta,
     k = 2 + n * lags  # intercept + shock + lagged controls
 
     # theta is k-vector for single response variable
-    @assert length(theta) == k
+    length(theta) == k || throw(DimensionMismatch(
+        "lp_gmm_moments: length(theta)=$(length(theta)) does not match k=$k LP regressors (2 + n*lags with n=$n, lags=$lags) — supply a parameter vector of length $k."))
 
     # Construct moments: Z_t * ε_{t+h}
     # Z = X (exogenous instruments = regressors in LP)

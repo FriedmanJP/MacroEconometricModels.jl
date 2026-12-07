@@ -76,14 +76,22 @@ struct LPModel{T<:AbstractFloat} <: AbstractLPModel
                      T_eff::Vector{Int}, cov_estimator::AbstractCovarianceEstimator,
                      varnames::Vector{String}=["y$i" for i in 1:size(Y,2)]) where {T<:AbstractFloat}
         n = size(Y, 2)
-        @assert 1 <= shock_var <= n "shock_var must be in 1:$n"
-        @assert all(1 .<= response_vars .<= n) "response_vars must be in 1:$n"
-        @assert horizon >= 0 "horizon must be non-negative"
-        @assert lags >= 0 "lags must be non-negative"
-        @assert length(B) == horizon + 1 "B must have H+1 elements"
-        @assert length(residuals) == horizon + 1 "residuals must have H+1 elements"
-        @assert length(vcov) == horizon + 1 "vcov must have H+1 elements"
-        @assert length(T_eff) == horizon + 1 "T_eff must have H+1 elements"
+        1 <= shock_var <= n || throw(ArgumentError(
+            "LPModel: shock_var=$shock_var is out of bounds for $n variables — choose an index in 1:$n."))
+        all(1 .<= response_vars .<= n) || throw(ArgumentError(
+            "LPModel: response_vars=$response_vars contains indices outside 1:$n — pass indices within 1:$n."))
+        horizon >= 0 || throw(ArgumentError(
+            "LPModel: horizon must be non-negative, got horizon=$horizon — set horizon ≥ 0."))
+        lags >= 0 || throw(ArgumentError(
+            "LPModel: lags must be non-negative, got lags=$lags — set lags ≥ 0."))
+        length(B) == horizon + 1 || throw(DimensionMismatch(
+            "LPModel: length(B)=$(length(B)) does not match horizon + 1 = $(horizon + 1) — supply one coefficient matrix per horizon 0:$horizon."))
+        length(residuals) == horizon + 1 || throw(DimensionMismatch(
+            "LPModel: length(residuals)=$(length(residuals)) does not match horizon + 1 = $(horizon + 1) — supply one residual matrix per horizon 0:$horizon."))
+        length(vcov) == horizon + 1 || throw(DimensionMismatch(
+            "LPModel: length(vcov)=$(length(vcov)) does not match horizon + 1 = $(horizon + 1) — supply one covariance matrix per horizon 0:$horizon."))
+        length(T_eff) == horizon + 1 || throw(DimensionMismatch(
+            "LPModel: length(T_eff)=$(length(T_eff)) does not match horizon + 1 = $(horizon + 1) — supply one effective sample size per horizon 0:$horizon."))
         new{T}(Y, shock_var, response_vars, horizon, lags, B, residuals, vcov, T_eff, cov_estimator, varnames)
     end
 end
@@ -140,10 +148,14 @@ struct LPImpulseResponse{T<:AbstractFloat} <: AbstractLPImpulseResponse
     function LPImpulseResponse{T}(values::Matrix{T}, ci_lower::Matrix{T}, ci_upper::Matrix{T},
                                    se::Matrix{T}, horizon::Int, response_vars::Vector{String},
                                    shock_var::String, cov_type::Symbol, conf_level::T) where {T<:AbstractFloat}
-        @assert size(values) == size(ci_lower) == size(ci_upper) == size(se)
-        @assert size(values, 1) == horizon + 1
-        @assert length(response_vars) == size(values, 2)
-        @assert 0 < conf_level < 1
+        size(values) == size(ci_lower) == size(ci_upper) == size(se) || throw(DimensionMismatch(
+            "LPImpulseResponse: values $(size(values)), ci_lower $(size(ci_lower)), ci_upper $(size(ci_upper)), and se $(size(se)) must have identical dimensions."))
+        size(values, 1) == horizon + 1 || throw(DimensionMismatch(
+            "LPImpulseResponse: values row count ($(size(values, 1))) must equal horizon + 1 = $(horizon + 1) — align rows with horizons 0:$horizon."))
+        length(response_vars) == size(values, 2) || throw(DimensionMismatch(
+            "LPImpulseResponse: length(response_vars)=$(length(response_vars)) must equal values column count ($(size(values, 2)))."))
+        0 < conf_level < 1 || throw(ArgumentError(
+            "LPImpulseResponse: conf_level must lie strictly in (0, 1), got conf_level=$conf_level — choose e.g. 0.68 or 0.90."))
         new{T}(values, ci_lower, ci_upper, se, horizon, response_vars, shock_var, cov_type, conf_level)
     end
 end
@@ -247,12 +259,18 @@ struct LPForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
                         se::Matrix{T}, horizon::Int, response_vars::Vector{Int},
                         shock_var::Int, shock_path::Vector{T}, conf_level::T,
                         ci_method::Symbol, varnames::Vector{String}=["y$i" for i in 1:max(maximum(response_vars), shock_var)]) where {T<:AbstractFloat}
-        @assert size(forecast) == size(ci_lower) == size(ci_upper) == size(se)
-        @assert size(forecast, 1) == horizon
-        @assert size(forecast, 2) == length(response_vars)
-        @assert length(shock_path) == horizon
-        @assert 0 < conf_level < 1
-        @assert ci_method ∈ (:analytical, :bootstrap, :none)
+        size(forecast) == size(ci_lower) == size(ci_upper) == size(se) || throw(DimensionMismatch(
+            "LPForecast: forecast $(size(forecast)), ci_lower $(size(ci_lower)), ci_upper $(size(ci_upper)), and se $(size(se)) must have identical dimensions."))
+        size(forecast, 1) == horizon || throw(DimensionMismatch(
+            "LPForecast: forecast row count ($(size(forecast, 1))) must equal horizon=$horizon — align rows with horizons 1:$horizon."))
+        size(forecast, 2) == length(response_vars) || throw(DimensionMismatch(
+            "LPForecast: forecast column count ($(size(forecast, 2))) must equal length(response_vars)=$(length(response_vars))."))
+        length(shock_path) == horizon || throw(DimensionMismatch(
+            "LPForecast: shock_path length ($(length(shock_path))) must equal horizon=$horizon — supply a shock path of length $horizon."))
+        0 < conf_level < 1 || throw(ArgumentError(
+            "LPForecast: conf_level must lie strictly in (0, 1), got conf_level=$conf_level — choose e.g. 0.68 or 0.90."))
+        ci_method ∈ (:analytical, :bootstrap, :none) || throw(ArgumentError(
+            "LPForecast: unknown ci_method :$ci_method — choose :analytical, :bootstrap, or :none."))
         new{T}(forecast, ci_lower, ci_upper, se, horizon, response_vars,
                shock_var, shock_path, conf_level, ci_method, varnames)
     end

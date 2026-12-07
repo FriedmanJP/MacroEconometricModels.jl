@@ -54,7 +54,7 @@ function _zip_member_text(path::AbstractString; member::AbstractString="",
         end
         # Zip-bomb guard (#254 G-15): refuse to read a member whose declared
         # uncompressed size exceeds max_uncompressed (default 1 GB).
-        target.uncompressedsize > max_uncompressed && throw(ErrorException(
+        target.uncompressedsize > max_uncompressed && throw(DataValidationError(
             "zip member '$(target.name)' declares $(target.uncompressedsize) uncompressed " *
             "bytes, exceeding the $(max_uncompressed)-byte cap; pass max_uncompressed= to raise it."))
         return read(target, String)

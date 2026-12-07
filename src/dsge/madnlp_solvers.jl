@@ -209,7 +209,8 @@ function _madnlp_compute_steady_state(
     else
         ones(Float64, n)
     end
-    @assert length(x0) == n "initial_guess must have length $n"
+    length(x0) == n || throw(DimensionMismatch(
+        "compute_steady_state: initial_guess has length $(length(x0)), expected $n (matching endogenous variables) — supply a vector of length $n."))
     x0 .= clamp.(x0, lvar, uvar)
 
     nlp = _DSGESSNLPModel(spec, constraints, x0, lvar, uvar)

@@ -29,7 +29,7 @@ function _x13_period_to_daterange(start::Tuple{Int,Int}, t::Int, frequency::Int)
         m1 = (per - 1) * 3 + 1
         d1 = Date(yr, m1, 1); d2 = lastdayofmonth(Date(yr, m1 + 2, 1))
     else
-        error("Unsupported frequency: $frequency")
+        throw(ArgumentError("Unsupported frequency: $frequency"))
     end
     return d1, d2
 end

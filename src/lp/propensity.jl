@@ -31,7 +31,8 @@ function estimate_propensity_score(treatment::AbstractVector{Bool}, X::AbstractM
         elseif method == :probit
             (@. cdf(Normal(), eta), @. pdf(Normal(), eta))
         else
-            throw(ArgumentError("method must be :logit or :probit"))
+            throw(ArgumentError(
+                "estimate_propensity_score: unknown method :$method — choose :logit or :probit."))
         end
 
         p = clamp.(p, T(1e-10), T(1 - 1e-10))
@@ -91,7 +92,10 @@ function estimate_propensity_lp(Y::AbstractMatrix{T}, treatment::AbstractVector{
                                 cov_type::Symbol=:newey_west, bandwidth::Int=0,
                                 varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)]) where {T<:AbstractFloat}
     T_obs, n = size(Y)
-    @assert length(treatment) == T_obs
+    length(treatment) == T_obs || throw(DimensionMismatch(
+        "estimate_propensity_lp: treatment length ($(length(treatment))) must equal Y row count (T_obs=$T_obs) — align treatment with Y."))
+    size(covariates, 1) == T_obs || throw(DimensionMismatch(
+        "estimate_propensity_lp: covariates row count ($(size(covariates, 1))) must equal Y row count (T_obs=$T_obs) — align covariates with Y."))
 
     propensity = estimate_propensity_score(treatment, covariates; method=ps_method)
     ipw_weights = inverse_propensity_weights(treatment, propensity; trimming=trimming)
@@ -192,6 +196,10 @@ function doubly_robust_lp(Y::AbstractMatrix{T}, treatment::AbstractVector{Bool},
                           cov_type::Symbol=:newey_west, bandwidth::Int=0,
                           varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)]) where {T<:AbstractFloat}
     T_obs, n = size(Y)
+    length(treatment) == T_obs || throw(DimensionMismatch(
+        "doubly_robust_lp: treatment length ($(length(treatment))) must equal Y row count (T_obs=$T_obs) — align treatment with Y."))
+    size(covariates, 1) == T_obs || throw(DimensionMismatch(
+        "doubly_robust_lp: covariates row count ($(size(covariates, 1))) must equal Y row count (T_obs=$T_obs) — align covariates with Y."))
     n_response = length(response_vars)
     n_cov = size(covariates, 2)
 

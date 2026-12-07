@@ -449,7 +449,7 @@ const M_QF = MacroEconometricModels
         @test_throws ArgumentError estimate_qfavar(X, [1], 2, 1; key_names=["a", "b"])
         @test_throws ArgumentError estimate_qfavar(X[:, 1:3], [1, 2], 2, 1; method=:vb)
         X_nan = copy(X); X_nan[1, 1] = NaN
-        @test_throws ArgumentError estimate_qfavar(X_nan, [1], 2, 1)
+        @test_throws DataValidationError estimate_qfavar(X_nan, [1], 2, 1)
 
         @test_throws ArgumentError qfavar_panel_irf(qf, 0)
         @test_throws ArgumentError qfavar_panel_irf(qf, 5; ci_type=:credible)

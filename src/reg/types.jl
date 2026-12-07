@@ -206,7 +206,7 @@ function Base.show(io::IO, m::RobustRegModel{T}) where {T}
     k = dof(m)
     psi_str = m.psi == :huber ? "Huber" : "Tukey bisquare"
     method_str = m.method == :mm ? "MM-estimation" : "M-estimation"
-    # Downweighted-observation count: ψ-weight materially below one (Stata/rlm convention).
+    # Downweighted-observation count: ψ-weight materially below one (standard IRLS/rlm convention).
     n_down = count(w -> w < T(0.999), m.weights)
     n_zero = count(w -> w < T(1e-3), m.weights)
 
@@ -895,7 +895,7 @@ function Base.show(io::IO, me::MarginalEffects{T}) where {T}
                me.type == :mem ? "Marginal Effects at Mean" :
                "Marginal Effects at Representative"
 
-    # Intercept rows carry a NaN marginal effect (not defined) — omit them, like Stata,
+    # Intercept rows carry a NaN marginal effect (not defined) — omit them from display,
     # and label the estimate column dy/dx rather than "Coef.". (S3/T167)
     keep = findall(isfinite, me.effects)
     _coef_table(io, type_str, me.varnames[keep], me.effects[keep], me.se[keep];

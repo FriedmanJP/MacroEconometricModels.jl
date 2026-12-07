@@ -406,8 +406,8 @@ end
 
         X_nan = copy(X); X_nan[1, 1] = NaN
         X_inf = copy(X); X_inf[2, 2] = Inf
-        @test_throws ArgumentError estimate_qfm(X_nan, 2)
-        @test_throws ArgumentError estimate_qfm(X_inf, 2)
+        @test_throws DataValidationError estimate_qfm(X_nan, 2)
+        @test_throws DataValidationError estimate_qfm(X_inf, 2)
         @test_throws ArgumentError estimate_qfm(X, 0)
         @test_throws ArgumentError estimate_qfm(X, -1)
         @test_throws ArgumentError estimate_qfm(X, 13)

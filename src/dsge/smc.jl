@@ -299,7 +299,7 @@ end
     _check_tempering_progress(stage, max_stages, phi, phi_new, min_dphi)
 
 Guard the adaptive-tempering `while` loops against a degenerate likelihood that never
-advances φ to 1 (E-21 / #145). Throws an informative `ErrorException` when either the
+advances φ to 1 (E-21 / #145). Throws an informative `ConvergenceError` when either the
 stage count exceeds `max_stages` or the chosen step `phi_new - phi < min_dphi` while
 `phi_new < 1` (a legitimate final jump returns exactly `phi_new == 1`, never flagged).
 Herbst & Schorfheide (2016) use a fixed ~200–500-stage schedule; `max_stages` bounds
@@ -308,15 +308,14 @@ the adaptive analogue.
 function _check_tempering_progress(stage::Int, max_stages::Int, phi::T,
                                     phi_new::T, min_dphi::T) where {T<:AbstractFloat}
     if stage > max_stages
-        error("SMC tempering did not reach φ=1 within max_stages=$(max_stages) stages " *
-              "(stalled at φ=$(phi)). The likelihood likely degenerated (mis-specified " *
-              "model or bad data slice); raise max_stages only if the schedule is " *
-              "legitimately long.")
+        throw(ConvergenceError(
+            "estimate_dsge_bayes (SMC): adaptive tempering did not reach φ=1 within max_stages=$max_stages stages (stalled at φ=$phi) — check model/prior specification or increase max_stages.";
+            iters=stage, max_iter=max_stages, residual=one(T) - phi))
     end
     if phi_new < one(T) && (phi_new - phi) < min_dphi
-        error("SMC tempering stalled: adaptive step Δφ=$(phi_new - phi) < min_dphi=" *
-              "$(min_dphi) at φ=$(phi) (stage $(stage)). The likelihood degenerated — " *
-              "the model/data are likely mis-specified. Aborting rather than spinning.")
+        throw(ConvergenceError(
+            "estimate_dsge_bayes (SMC): adaptive tempering stalled at stage $stage (φ=$phi, Δφ=$(phi_new - phi) < min_dphi=$min_dphi) — likelihood likely degenerated; verify model determinacy, prior support, or data scaling.";
+            iters=stage, max_iter=max_stages, residual=phi_new - phi, tol=min_dphi))
     end
     return nothing
 end
@@ -764,8 +763,9 @@ function _smc_from_likelihood(ll_fn, param_names::Vector{Symbol},
     end
 
     if all(!isfinite, log_likelihoods)
-        error("SMC initialization failed: all $N prior particles produced non-finite " *
-              "log-likelihoods (-Inf). Check model determinacy, prior support, or data scaling.")
+        throw(ConvergenceError(
+            "estimate_dsge_bayes (SMC): initialization failed because all $N prior particles produced non-finite log-likelihoods (-Inf) — check model determinacy, prior support, or data scaling.";
+            iters=0))
     end
 
     # Initialize SMC state
@@ -795,8 +795,9 @@ function _smc_from_likelihood(ll_fn, param_names::Vector{Symbol},
     while phi < one(T)
         stage += 1
         if all(!isfinite, state.log_likelihoods)
-            error("SMC tempering failed at stage $stage (φ=$phi): all $N particles have " *
-                  "non-finite log-likelihoods (-Inf).")
+            throw(ConvergenceError(
+                "estimate_dsge_bayes (SMC): tempering failed at stage $stage (φ=$phi) because all $N particles have non-finite log-likelihoods (-Inf) — widen prior support or add measurement error.";
+                iters=stage, max_iter=max_stages, residual=one(T) - phi))
         end
 
         # Find next tempering parameter using true -Inf likelihoods (no -1e10 sentinel; #950)
@@ -1844,8 +1845,9 @@ function _smc2_sample(spec::ModelSpec{T}, data::AbstractMatrix,
         failures=lik_failures, evals=lik_evals)
 
     if all(!isfinite, log_likelihoods)
-        error("SMC² initialization failed: all $N prior particles produced non-finite " *
-              "log-likelihoods (-Inf). Check model determinacy, prior support, measurement_error, or data scaling.")
+        throw(ConvergenceError(
+            "estimate_dsge_bayes (SMC²): initialization failed because all $N prior particles produced non-finite log-likelihoods (-Inf) — check model determinacy, prior support, measurement_error, or data scaling.";
+            iters=0))
     end
 
     # Initialize SMC state
@@ -1875,8 +1877,9 @@ function _smc2_sample(spec::ModelSpec{T}, data::AbstractMatrix,
     while phi < one(T)
         stage += 1
         if all(!isfinite, state.log_likelihoods)
-            error("SMC² tempering failed at stage $stage (φ=$phi): all $N particles have " *
-                  "non-finite log-likelihoods (-Inf).")
+            throw(ConvergenceError(
+                "estimate_dsge_bayes (SMC²): tempering failed at stage $stage (φ=$phi) because all $N particles have non-finite log-likelihoods (-Inf) — widen prior support or increase measurement_error/n_particles.";
+                iters=stage, max_iter=max_stages, residual=one(T) - phi))
         end
 
         # Find next tempering parameter using true -Inf likelihoods (no -1e10 sentinel; #950)

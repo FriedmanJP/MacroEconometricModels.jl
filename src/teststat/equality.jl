@@ -5,9 +5,9 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 """
-Equality-of-distribution "Basic statistics" battery (EV-34, #442) — the EViews
-"Equality Tests by Classification" location and scale tests, plus convenience
-wrappers, exposed through `equality_test(y, g; test=...)`.
+Equality-of-distribution "Basic statistics" battery (EV-34, #442) — grouped
+location and scale tests by classification, plus convenience wrappers,
+exposed through `equality_test(y, g; test=...)`.
 
 **Location** (`H₀`: equal centers/distributions across groups):
 - `:t` one-/two-sample t (pooled or Welch/Satterthwaite; `equal_var` toggles);

@@ -33,7 +33,7 @@ function create_cov_estimator(cov_type::Symbol, ::Type{T}; bandwidth::Int=0) whe
     EstType = get(_COV_REGISTRY, cov_type, nothing)
     if EstType === nothing
         valid = join(sort(collect(keys(_COV_REGISTRY))), ", ")
-        throw(ArgumentError("Unknown cov_type :$cov_type. Available: $valid"))
+        throw(ArgumentError("create_cov_estimator: unknown cov_type :$cov_type — choose one of: $valid."))
     end
     if EstType <: NeweyWestEstimator
         NeweyWestEstimator{T}(bandwidth, :bartlett, false)
@@ -53,7 +53,8 @@ function compute_horizon_bounds(T_obs::Int, h::Int, lags::Int)
     t_start = lags + 1
     t_end = T_obs - h
     if t_end < t_start
-        throw(ArgumentError("Not enough observations for horizon $h with $lags lags"))
+        throw(ArgumentError(
+            "compute_horizon_bounds: insufficient observations (T_obs=$T_obs) for horizon=$h with lags=$lags — supply at least $(lags + h + 1) observations."))
     end
     (t_start, t_end)
 end
@@ -255,10 +256,19 @@ function estimate_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
     T_obs, n = size(Y)
 
     validate_positive(horizon, "horizon")
-    @assert 1 <= shock_var <= n "shock_var must be in 1:$n"
-    @assert all(1 .<= response_vars .<= n) "response_vars must be in 1:$n"
-    @assert lags >= 0 "lags must be non-negative"
-    @assert T_obs > lags + horizon + 1 "Not enough observations"
+    1 <= shock_var <= n || throw(ArgumentError(
+        "estimate_lp: shock_var=$shock_var is out of bounds for $n variables — choose an index in 1:$n."))
+    all(1 .<= response_vars .<= n) || throw(ArgumentError(
+        "estimate_lp: response_vars=$response_vars contains indices outside 1:$n — pass variable indices within 1:$n."))
+    lags >= 0 || throw(ArgumentError(
+        "estimate_lp: lags must be non-negative, got lags=$lags — set lags ≥ 0."))
+    if T_obs <= lags + horizon + 1
+        T_eff_H = T_obs - lags - horizon
+        n_params_H = 2 + n * lags
+        throw(SpecificationError(
+            "estimate_lp: insufficient effective observations (T_obs=$T_obs, T_eff=$T_eff_H at horizon=$horizon with lags=$lags, n_params=$n_params_H) — need T_obs > $(lags + horizon + 1); reduce horizon/lags or supply more observations.";
+            context="estimate_lp"))
+    end
 
     cov_estimator = create_cov_estimator(cov_type, T; bandwidth=bandwidth)
 
@@ -347,7 +357,8 @@ function estimate_lp_cholesky(Y::AbstractMatrix{T}, horizon::Int;
     eps = (inv(L) * U')'
 
     Y_eff = Y[(lags+1):end, :]
-    @assert size(eps, 1) == size(Y_eff, 1) "Dimension mismatch"
+    size(eps, 1) == size(Y_eff, 1) || throw(DimensionMismatch(
+        "estimate_lp_cholesky: VAR shock row count ($(size(eps, 1))) must equal effective Y row count ($(size(Y_eff, 1))) for lags=$lags."))
 
     models = Vector{LPModel{T}}(undef, n)
     for shock in 1:n
@@ -435,7 +446,13 @@ function structural_lp(Y::AbstractMatrix{T}, horizon::Int;
     p = isnothing(var_lags) ? lags : var_lags
 
     validate_positive(horizon, "horizon")
-    @assert T_obs > p + horizon + 1 "Not enough observations"
+    if T_obs <= p + horizon + 1
+        T_eff_H = T_obs - p - horizon
+        n_params_H = 2 + n * lags
+        throw(SpecificationError(
+            "structural_lp: insufficient effective observations (T_obs=$T_obs, T_eff=$T_eff_H at horizon=$horizon with var_lags=$p, lags=$lags, n_params=$n_params_H) — need T_obs > $(p + horizon + 1); reduce horizon/lags or supply more observations.";
+            context="structural_lp"))
+    end
 
     # Step 1: Estimate VAR for identification
     var_model = estimate_var(Y, p; varnames=varnames)
@@ -450,7 +467,8 @@ function structural_lp(Y::AbstractMatrix{T}, horizon::Int;
 
     # Step 4: Run LP for each shock
     Y_eff = Y[(p+1):end, :]
-    @assert size(eps, 1) == size(Y_eff, 1) "Dimension mismatch between shocks and effective Y"
+    size(eps, 1) == size(Y_eff, 1) || throw(DimensionMismatch(
+        "structural_lp: structural shock row count ($(size(eps, 1))) must equal effective Y row count ($(size(Y_eff, 1))) for var_lags=$p."))
 
     response_vars_aug = collect(2:(n+1))
     # Name the augmented [ε_j Y] columns so forecast/report can map back to the

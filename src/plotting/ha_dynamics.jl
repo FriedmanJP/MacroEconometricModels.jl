@@ -108,8 +108,8 @@ function _plot_ha_dist_dynamics(sol::HADSGESolution{T}; horizon::Int, shock_inde
                                 shock_size::Real, max_bins::Int, title::String) where {T}
     # `distribution_irf` itself re-raises for :ssj; guard here too so the view route
     # errors before building anything (plotrule C5, same message).
-    sol.method === :ssj && error("distribution IRFs are unavailable for method=:ssj " *
-        "(the Ho-Kalman realization has no distribution basis); use method=:reiter.")
+    sol.method === :ssj && throw(ArgumentError("distribution IRFs are unavailable for method=:ssj " *
+        "(the Ho-Kalman realization has no distribution basis); use method=:reiter."))
 
     dirf = distribution_irf(sol, horizon; shock_index=shock_index, shock_size=shock_size)
     n_a, n_e, H = size(dirf)
@@ -144,8 +144,8 @@ end
 """Gini (top panel) + p10…p90 wealth-percentile (bottom panel) response paths."""
 function _plot_ha_inequality(sol::HADSGESolution{T}; horizon::Int, shock_index::Int,
                              shock_size::Real, title::String) where {T}
-    sol.method === :ssj && error("distribution IRFs are unavailable for method=:ssj " *
-        "(the Ho-Kalman realization has no distribution basis); use method=:reiter.")
+    sol.method === :ssj && throw(ArgumentError("distribution IRFs are unavailable for method=:ssj " *
+        "(the Ho-Kalman realization has no distribution basis); use method=:reiter."))
 
     ineq = inequality_irf(sol, horizon; shock_index=shock_index, shock_size=shock_size)
     H = length(ineq[:gini])

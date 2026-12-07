@@ -70,7 +70,9 @@ function _validate_data(Y::AbstractMatrix, name::String="data")
         inf_rows = isempty(findall(isinf, Y)) ? Int[] : unique(getindex.(findall(isinf, Y), 1))
         bad_rows = sort(unique(vcat(nan_rows, inf_rows)))
         row_info = length(bad_rows) <= 5 ? " in rows $(bad_rows)" : " in $(length(bad_rows)) rows"
-        throw(ArgumentError("$name contains $nan_count NaN and $inf_count Inf values$row_info. Use `fix()` or remove missing data before estimation."))
+        throw(DataValidationError(
+            "_validate_data: $name contains $nan_count NaN and $inf_count Inf values$row_info — remove or impute non-finite entries before estimation.";
+            n_missing=nan_count + inf_count))
     end
 end
 
@@ -78,8 +80,9 @@ function _validate_data(y::AbstractVector, name::String="data")
     nan_count = count(isnan, y)
     inf_count = count(isinf, y)
     if nan_count > 0 || inf_count > 0
-        throw(ArgumentError(
-            "$name contains $nan_count NaN and $inf_count Inf values. Use `fix()` or remove missing data before estimation."))
+        throw(DataValidationError(
+            "_validate_data: $name contains $nan_count NaN and $inf_count Inf values — remove or impute non-finite entries before estimation.";
+            n_missing=nan_count + inf_count))
     end
     return nothing
 end
@@ -192,7 +195,7 @@ function safe_cholesky_jitter(A::AbstractMatrix{T}; rel_jitter::T=T(1e-10),
                 continue
             end
         end
-        error("Failed to compute Cholesky decomposition even with scale-relative regularization")
+        throw(SingularSystemError("safe_cholesky_jitter: Cholesky decomposition failed even with scale-relative regularization (max_jitter=$(T(100_000) * base))."))
     end
 end
 

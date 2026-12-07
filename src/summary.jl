@@ -31,7 +31,8 @@ Get the point estimate from an analysis result.
 
 Returns the main values/estimates (IRF values, FEVD proportions, HD contributions).
 """
-point_estimate(r::AbstractAnalysisResult) = error("point_estimate not implemented for $(typeof(r))")
+point_estimate(r::AbstractAnalysisResult) = throw(ArgumentError(
+    "point_estimate: not implemented for result type $(typeof(r))."))
 
 """
     has_uncertainty(result::AbstractAnalysisResult) -> Bool

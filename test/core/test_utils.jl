@@ -383,19 +383,19 @@ using Random
     @testset "NaN/Inf Validation" begin
         # Matrix with NaN
         Y_nan = [1.0 2.0; NaN 4.0; 5.0 6.0]
-        @test_throws ArgumentError MacroEconometricModels._validate_data(Y_nan)
+        @test_throws DataValidationError MacroEconometricModels._validate_data(Y_nan)
 
         # Matrix with Inf
         Y_inf = [1.0 2.0; Inf 4.0; 5.0 6.0]
-        @test_throws ArgumentError MacroEconometricModels._validate_data(Y_inf)
+        @test_throws DataValidationError MacroEconometricModels._validate_data(Y_inf)
 
         # Vector with NaN
         y_nan = [1.0, NaN, 3.0]
-        @test_throws ArgumentError MacroEconometricModels._validate_data(y_nan)
+        @test_throws DataValidationError MacroEconometricModels._validate_data(y_nan)
 
         # Vector with Inf
         y_inf = [1.0, Inf, 3.0]
-        @test_throws ArgumentError MacroEconometricModels._validate_data(y_inf)
+        @test_throws DataValidationError MacroEconometricModels._validate_data(y_inf)
 
         # Clean data should pass without error
         Y_clean = randn(rng, 10, 3)

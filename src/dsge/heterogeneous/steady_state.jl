@@ -241,7 +241,8 @@ function _ha_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
     # r_lo < r_hi and then returned the closest midpoint even when the interval
     # bracketed no root — a spurious rate (#240/H-18). The sign-change check is
     # done below, after the excess closure is defined.
-    @assert r_lo < r_hi "r_bounds must satisfy r_lo < r_hi"
+    r_lo < r_hi || throw(ArgumentError(
+        "compute_steady_state: r_bounds must satisfy r_lo < r_hi, got ($r_lo, $r_hi) — pass an increasing interest-rate bracket."))
 
     n_a = grid.n_points[1]
     n_e = grid.n_income
@@ -355,11 +356,9 @@ function _ha_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
         widen += 1
     end
     if !(res_lo.excess <= zero(T) <= res_hi.excess)
-        error("_ha_steady_state: could not bracket a market-clearing rate after " *
-              "widening r_bounds to ($r_lo, $r_hi) — excess demand K_s − K_d does " *
-              "not change sign (excess(r_lo) = $(res_lo.excess), " *
-              "excess(r_hi) = $(res_hi.excess)). The model may admit no interior " *
-              "stationary equilibrium.")
+        throw(ConvergenceError(
+            "compute_steady_state (HA): could not bracket a market-clearing interest rate after $widen expansions to ($r_lo, $r_hi) (excess(r_lo)=$(res_lo.excess), excess(r_hi)=$(res_hi.excess)) — widen r_bounds or verify calibration admits an interior stationary equilibrium.";
+            iters=widen, max_iter=60))
     end
     warm_c = res_lo.c_pol !== nothing ? res_lo.c_pol : res_hi.c_pol
     warm_V = res_lo.value_fn !== nothing ? res_lo.value_fn :

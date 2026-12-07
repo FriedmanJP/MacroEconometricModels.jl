@@ -407,12 +407,12 @@ using LinearAlgebra, Statistics, Random, Distributions
         y = randn(rng, n)
         y[10] = NaN
 
-        @test_throws ArgumentError estimate_reg(y, X)
+        @test_throws DataValidationError estimate_reg(y, X)
 
         y2 = randn(rng, n)
         X2 = hcat(ones(n), randn(rng, n))
         X2[5, 2] = NaN
-        @test_throws ArgumentError estimate_reg(y2, X2)
+        @test_throws DataValidationError estimate_reg(y2, X2)
     end
 
     @testset "Dimension mismatch" begin

@@ -190,8 +190,8 @@ function _panel_r2(y::Vector{T}, fitted::Vector{T},
     tss_w = max(tss_w, T(1e-300))
     r2_within = one(T) - ssr_w / tss_w
 
-    # Between R²: corr(ȳᵢ, x̄ᵢ'β̂)². Use the regressor prediction `xb` (Stata xtreg
-    # convention), EXCLUDING the entity fixed effect — otherwise mean(fitted)=ȳᵢ once α_i
+    # Between R²: corr(ȳᵢ, x̄ᵢ'β̂)². Use the regressor prediction `xb` (standard
+    # fixed/between-effects convention), EXCLUDING the entity fixed effect — otherwise mean(fitted)=ȳᵢ once α_i
     # is added back and the group-mean fit is trivially perfect (=1). (B3/T172)
     y_bar_g = zeros(T, N)
     xb_bar_g = zeros(T, N)
@@ -480,7 +480,7 @@ function _estimate_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     tss_within = max(tss_within, T(1e-300))
     r2_within = one(T) - ssr_within / tss_within
 
-    # Between/Overall R² use the regressor prediction xb = X·β̂ (Stata xtreg convention),
+    # Between/Overall R² use the regressor prediction xb = X·β̂ (standard fixed/between-effects convention),
     # EXCLUDING the entity fixed effect α_i — otherwise mean(fitted_full)=ȳᵢ and the
     # group-mean fit is trivially perfect (=1). (B3/T172)
     xb = X * beta

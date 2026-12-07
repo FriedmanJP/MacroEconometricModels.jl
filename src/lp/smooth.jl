@@ -42,7 +42,10 @@ Construct B-spline basis matrix for given horizons.
 """
 function bspline_basis(horizons::AbstractVector{Int}, degree::Int, n_interior_knots::Int;
                        T::Type{<:AbstractFloat}=Float64)
-    @assert degree >= 0 && n_interior_knots >= 0
+    degree >= 0 || throw(ArgumentError(
+        "bspline_basis: spline degree must be non-negative, got degree=$degree — pass degree ≥ 0."))
+    n_interior_knots >= 0 || throw(ArgumentError(
+        "bspline_basis: n_interior_knots must be non-negative, got n_interior_knots=$n_interior_knots — pass n_interior_knots ≥ 0."))
 
     h_min, h_max = T(minimum(horizons)), T(maximum(horizons))
     n_b = n_interior_knots + degree + 1
@@ -235,7 +238,8 @@ function _smooth_lp_cv_errors(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int
     # typos such as n_folds (the smoke test passed k_folds = 5 while asking 3).
     for key in keys(kwargs)
         key in (:lags, :response_vars, :cov_type, :bandwidth) ||
-            throw(ArgumentError("unknown keyword argument: $key"))
+            throw(ArgumentError(
+                "cross_validate_lambda: unknown keyword argument :$key — supported keywords are :lags, :response_vars, :cov_type, :bandwidth."))
     end
     lags = get(kwargs, :lags, 4)
     resp = get(kwargs, :response_vars, collect(1:size(Y, 2)))

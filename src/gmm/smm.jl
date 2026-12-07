@@ -62,12 +62,19 @@ struct SMMModel{T<:AbstractFloat} <: AbstractGMMModel
     function SMMModel{T}(theta, vcov, n_moments, n_params, n_obs, weighting, W,
                           g_bar, J_stat, J_pvalue, converged, iterations,
                           sim_ratio, manifest::Union{ReproManifest,Nothing}=nothing) where {T<:AbstractFloat}
-        @assert length(theta) == n_params
-        @assert size(vcov) == (n_params, n_params)
-        @assert size(W) == (n_moments, n_moments)
-        @assert length(g_bar) == n_moments
-        @assert n_moments >= n_params "SMM requires at least as many moments as parameters"
-        @assert sim_ratio >= 1
+        length(theta) == n_params || throw(DimensionMismatch(
+            "SMMModel: length(theta)=$(length(theta)) does not match n_params=$n_params — supply a parameter vector of length $n_params."))
+        size(vcov) == (n_params, n_params) || throw(DimensionMismatch(
+            "SMMModel: size(vcov)=$(size(vcov)) does not match ($n_params, $n_params) — supply a $n_params × $n_params covariance matrix."))
+        size(W) == (n_moments, n_moments) || throw(DimensionMismatch(
+            "SMMModel: size(W)=$(size(W)) does not match ($n_moments, $n_moments) — supply an $n_moments × $n_moments weighting matrix."))
+        length(g_bar) == n_moments || throw(DimensionMismatch(
+            "SMMModel: length(g_bar)=$(length(g_bar)) does not match n_moments=$n_moments — supply a moment vector of length $n_moments."))
+        n_moments >= n_params || throw(IdentificationError(
+            "SMMModel: order condition fails with n_moments=$n_moments < n_params=$n_params — supply at least $n_params moment conditions.";
+            rank=n_moments, required_rank=n_params))
+        sim_ratio >= 1 || throw(ArgumentError(
+            "SMMModel: sim_ratio must be ≥ 1, got sim_ratio=$sim_ratio — set sim_ratio to at least 1."))
         new{T}(theta, vcov, n_moments, n_params, n_obs, weighting, W,
                g_bar, J_stat, J_pvalue, converged, iterations, sim_ratio, manifest)
     end
@@ -422,7 +429,9 @@ function estimate_smm(simulator_fn::Function, moments_fn::Function,
     m_data = moments_fn(data_T)
     n_moments = length(m_data)
 
-    @assert n_moments >= n_params "SMM requires at least as many moments ($n_moments) as parameters ($n_params)"
+    n_moments >= n_params || throw(IdentificationError(
+        "estimate_smm: order condition fails with n_moments=$n_moments < n_params=$n_params — supply at least $n_params moment conditions.";
+        rank=n_moments, required_rank=n_params))
 
     # Set up parameter transform
     has_bounds = bounds !== nothing

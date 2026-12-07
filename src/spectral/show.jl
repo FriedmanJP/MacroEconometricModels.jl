@@ -49,7 +49,7 @@ function Base.show(io::IO, r::ACFResult{T}) where {T}
         return
     end
 
-    # ACF/PACF display (Stata-style correlogram)
+    # ACF/PACF display (publication-style correlogram)
     if has_acf && has_pacf
         title = "Correlogram (n=$(r.nobs))"
     elseif has_acf

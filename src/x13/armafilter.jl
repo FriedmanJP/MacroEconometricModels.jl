@@ -73,7 +73,7 @@ function _x13_armafl!(y::AbstractVector{Float64},
     # here (#205, false positive).
     n = length(y); ncols = size(X, 2); lndtcv = 0.0
     if ncols > 0 && size(X, 1) != n
-        error("X must have same number of rows as y")
+        throw(DimensionMismatch("X must have same number of rows as y"))
     end
     if spec.p == 0 && spec.d == 0 && spec.q == 0 &&
        spec.P == 0 && spec.D == 0 && spec.Q == 0

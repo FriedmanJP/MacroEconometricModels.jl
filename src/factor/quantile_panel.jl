@@ -1042,7 +1042,7 @@ end
 """
     report(m::QuantileFactorPanelModel; repro=false)
 
-Print a Stata-style specification and coefficient summary table for a panel quantile
+Print a specification and coefficient summary table for a panel quantile
 regression with interactive quantile factor effects ([`QuantileFactorPanelModel`](@ref)).
 Pass `repro=true` to include the reproducibility manifest footer.
 """

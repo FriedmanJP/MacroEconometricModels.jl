@@ -198,7 +198,7 @@ function _sargan_test(resid::Vector{T}, Z::Matrix{T},
         sigma2 = dot(resid, resid) / T(n)
         dot(resid, P_Z_e) / sigma2
     else
-        # Robust Hansen J (HC0 moment-covariance meat, matching Stata ivreg2):
+        # Robust Hansen J (HC0 moment-covariance meat, standard 2SLS/IV convention):
         # J = g' Ω̂⁻¹ g,  g = Z'e (length m),  Ω̂ = Σᵢ eᵢ² ZᵢZᵢ' = Z' diag(e²) Z.
         # No n/(n−m) or hc1 scaling — the small-sample factors cancel in N·ḡ'Ŵ⁻¹ḡ.
         g = Z' * resid

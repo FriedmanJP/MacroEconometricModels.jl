@@ -63,9 +63,12 @@ end
 
 function BlanchardOLG(; alpha::Real=0.36, beta::Real=0.96, delta::Real=0.08,
                         gamma::Real=0.98, Z::Real=1.0, b::Real=0.0)
-    @assert 0 < gamma <= 1 "survival probability gamma must be in (0, 1]"
-    @assert 0 < beta < 1 "beta must be in (0, 1)"
-    @assert 0 < alpha < 1 "alpha must be in (0, 1)"
+    0 < gamma <= 1 || throw(ArgumentError(
+        "BlanchardOLG: survival probability gamma must be in (0, 1], got $gamma."))
+    0 < beta < 1 || throw(ArgumentError(
+        "BlanchardOLG: discount factor beta must be in (0, 1), got $beta."))
+    0 < alpha < 1 || throw(ArgumentError(
+        "BlanchardOLG: capital share alpha must be in (0, 1), got $alpha."))
     T = promote_type(typeof(alpha), typeof(beta), typeof(delta),
                      typeof(gamma), typeof(Z), typeof(b), Float64)
     return BlanchardOLG{T}(T(alpha), T(beta), T(delta), T(gamma), T(Z), T(b))

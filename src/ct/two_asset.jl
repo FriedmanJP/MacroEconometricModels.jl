@@ -114,7 +114,8 @@ function CTTwoAsset(; sigma::Real=2.0, rho::Real=0.06, r_a::Real=0.05, r_b::Real
                       chi2::Real=0.40176, a_kink::Real=0.0219, dmax::Real=0.0,
                       a_power::Real=1.0, b_power::Real=1.0, tau::Real=0.0,
                       alpha::Real=0.36, delta::Real=0.05, Z::Real=1.0, B_supply::Real=1.0)
-    @assert r_a > r_b "illiquid return r_a must exceed liquid return r_b"
+    r_a > r_b || throw(ArgumentError(
+        "CTTwoAsset: illiquid return r_a ($r_a) must exceed liquid return r_b ($r_b)."))
     cost in (:quadratic, :kinked) || throw(ArgumentError(
         "CTTwoAsset: cost must be :quadratic or :kinked, got :$cost"))
     cost === :kinked && chi1 <= 0 && throw(ArgumentError(

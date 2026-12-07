@@ -38,7 +38,8 @@ function simulate(sol::DSGESolution{T}, T_periods::Int;
 
     # Draw or use provided shocks
     if shock_draws !== nothing
-        @assert size(shock_draws) == (T_periods, n_e) "shock_draws must be ($T_periods, $n_e)"
+        size(shock_draws) == (T_periods, n_e) || throw(DimensionMismatch(
+            "simulate: shock_draws has size $(size(shock_draws)), expected ($T_periods, $n_e) — supply a T_periods × n_shocks matrix."))
         e = T.(shock_draws)
     else
         e = randn(rng, T, T_periods, n_e)
@@ -214,7 +215,8 @@ function simulate(sol::ProjectionSolution{T}, T_periods::Int;
     ss = sol.steady_state
 
     if shock_draws !== nothing
-        @assert size(shock_draws) == (T_periods, n_eps) "shock_draws must be ($T_periods, $n_eps)"
+        size(shock_draws) == (T_periods, n_eps) || throw(DimensionMismatch(
+            "simulate: shock_draws has size $(size(shock_draws)), expected ($T_periods, $n_eps) — supply a T_periods × n_shocks matrix."))
         e = T.(shock_draws)
     else
         e = randn(rng, T, T_periods, n_eps)

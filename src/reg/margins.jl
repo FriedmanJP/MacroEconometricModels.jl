@@ -156,8 +156,8 @@ Continuous regressors:
 - MEM: f(X_bar beta) * beta_j
 - MER: f(x_0 beta) * beta_j at user-specified x_0
 
-Binary {0,1} regressors use the discrete change (Stata `margins, dydx(*)` factor
-variables): ME_j = F(eta | x_j = 1) - F(eta | x_j = 0), averaged over observations
+Binary {0,1} regressors use the discrete change (discrete marginal effects for
+indicator variables): ME_j = F(eta | x_j = 1) - F(eta | x_j = 0), averaged over observations
 for AME or evaluated at the point for MEM/MER, with F the link CDF.
 
 The intercept column (all ones) has no marginal effect: its entries are NaN.
@@ -298,7 +298,7 @@ Compute marginal effects from a logistic regression model with delta-method SEs.
 where f(eta) = logistic PDF = p(1-p) and p = 1/(1+exp(-eta)).
 
 Binary {0,1} regressors get the discrete change F(eta | x_j=1) - F(eta | x_j=0)
-(as Stata `margins, dydx(*)` for factor variables), with F the logistic CDF.
+(discrete marginal effects for indicator variables), with F the logistic CDF.
 The intercept column has no marginal effect: its entries are `NaN`.
 
 # Arguments
@@ -342,7 +342,7 @@ Compute marginal effects from a probit regression model with delta-method SEs.
 where phi(eta) = standard normal PDF.
 
 Binary {0,1} regressors get the discrete change Phi(eta | x_j=1) - Phi(eta | x_j=0)
-(as Stata `margins, dydx(*)` for factor variables).
+(discrete marginal effects for indicator variables).
 The intercept column has no marginal effect: its entries are `NaN`.
 
 # Arguments

@@ -164,7 +164,7 @@ using MacroEconometricModels
 
         X_nan = copy(X_small)
         X_nan[5, 3] = NaN
-        @test_throws ArgumentError estimate_gdfm_i1(X_nan, 2)
+        @test_throws DataValidationError estimate_gdfm_i1(X_nan, 2)
 
         m = estimate_gdfm_i1(X_small, 2; n_perm=4, p_max=2, irf_horizon=10, seed=1)
         @test_throws ArgumentError irf(m, 0)

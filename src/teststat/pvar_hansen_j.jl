@@ -24,8 +24,8 @@ Under the null and treating residual cross-equation correlation as negligible
     J = Σ_eq J_eq  ~  χ²(m · (n_instruments − K))
 
 where `K` is the per-equation parameter count and `m` is the number of
-equations. This matches Stata `xtabond2` for the single-equation (`m = 1`)
-case (`df = n_instruments − K`) and extends it to multi-equation PVAR under
+equations. This matches the standard single-equation (`m = 1`) dynamic-panel
+GMM J-test (`df = n_instruments − K`) and extends it to multi-equation PVAR under
 equation-independence. The reported `n_instruments` and `n_params` fields are
 both **system** counts (`m · q` and `m · K`), so `df == n_instruments − n_params`.
 

@@ -16,7 +16,7 @@ function _x13_olsreg!(Xy::AbstractMatrix{Float64}, nrxy::Integer, ncxy::Integer,
                       pcxy::Integer, b::AbstractVector{Float64},
                       chlxpx::AbstractVector{Float64}, pxpx::Integer)
     needed = ncxy * (ncxy + 1) ÷ 2
-    needed > pxpx && error("_x13_olsreg!: packed storage too small")
+    needed > pxpx && throw(DimensionMismatch("_x13_olsreg!: packed storage too small"))
     nb = ncxy - 1
     fill!(chlxpx, 0.0)
     ielt = 0

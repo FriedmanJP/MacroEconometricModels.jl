@@ -133,7 +133,8 @@ function simulate(sol::HADSGESolution{T}, T_periods::Int;
     n_out = size(C, 1)
 
     if shock_draws !== nothing
-        @assert size(shock_draws) == (T_periods, n_shocks) "shock_draws must be ($T_periods, $n_shocks)"
+        size(shock_draws) == (T_periods, n_shocks) || throw(DimensionMismatch(
+            "simulate: shock_draws has size $(size(shock_draws)), expected ($T_periods, $n_shocks) — pass a T_periods × n_shocks matrix."))
         e = T.(shock_draws)
     else
         e = randn(rng, T, T_periods, n_shocks)
@@ -314,15 +315,16 @@ function distribution_irf(sol::HADSGESolution{T}, horizon::Int;
     # SSJ/Ho-Kalman has no distribution reduction basis — its reduced coordinates are
     # abstract minimal-realization states (reduction_basis is genuinely identity in
     # those coords), so there is no map back to the (asset × income) histogram.
-    sol.method === :ssj && error("distribution IRFs are unavailable for method=:ssj " *
-        "(the Ho-Kalman realization has no distribution basis); use method=:reiter.")
+    sol.method === :ssj && throw(ArgumentError(
+        "distribution_irf: unavailable for method=:ssj (Ho-Kalman realization has no distribution basis) — solve with method=:reiter instead."))
     lsol = sol.linear_solution
     G1 = lsol.G1
     impact = lsol.impact
     n_state = size(G1, 1)
     n_shocks = size(impact, 2)
 
-    @assert 1 <= shock_index <= n_shocks "shock_index must be in 1:$n_shocks"
+    1 <= shock_index <= n_shocks || throw(ArgumentError(
+        "distribution_irf: shock_index=$shock_index out of bounds 1:$n_shocks — pass an integer index in 1:$n_shocks."))
 
     # Simulate the reduced state path after a one-time shock at t=1
     state = zeros(T, n_state)
@@ -509,7 +511,8 @@ function simulate_panel(ss::HASteadyState{T};
                          T_periods::Int=100,
                          rng=Random.default_rng()) where {T<:AbstractFloat}
     grid = ss.grid
-    @assert grid.n_dims == 1 "simulate_panel requires a one-asset model"
+    grid.n_dims == 1 || throw(ArgumentError(
+        "simulate_panel: requires a 1-asset steady state (got grid.n_dims=$(grid.n_dims)) — pass a 1-asset HASteadyState."))
 
     a_grid = grid.grids[1]
     n_a = grid.n_points[1]

@@ -7,7 +7,7 @@
 # =============================================================================
 # plot_result for nonparametric fits (EV-33, #441)
 #   - KernelDensity     → density curve over the grid
-#   - KernelRegression  → scatter of (x,y) + fitted line + SE band (EViews-style)
+#   - KernelRegression  → scatter of (x,y) + fitted line + SE band
 #   - LowessFit         → scatter of (x,y) + LOWESS line
 # =============================================================================
 
@@ -73,7 +73,7 @@ end
 
 Plot the scatter of `(x, y)` with the nonparametric fit and (optionally) the
 pointwise `conf_level` (default `0.90`, `DEFAULT_CI_MICRO`) confidence band —
-the EViews-style nonparametric-fit chart.
+the nonparametric-fit chart.
 """
 function plot_result(r::KernelRegression{T}; bands::Bool=true,
                      conf_level::Real=DEFAULT_CI_MICRO, title::String="",

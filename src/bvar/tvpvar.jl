@@ -671,8 +671,9 @@ function estimate_tvpvar(Y::AbstractMatrix{T}, p::Int;
         end
     end
 
-    kept == n_keep || throw(ErrorException(
-        "TVP-VAR Gibbs retained $kept of $n_keep draws — increase n_draws or reduce thin"))
+    kept == n_keep || throw(ConvergenceError(
+        "estimate_tvpvar: Gibbs sampler retained $kept of $n_keep requested draws — increase n_draws or reduce thinning.";
+        iters=kept, max_iter=n_keep))
 
     result = TVPVARPosterior{T}(B_out, A_out, H_out, Q_out, S_out, W_out,
                                Ym, p, n, T_eff, ntr, tvp, sv, vn)
@@ -762,7 +763,9 @@ function irf(post::TVPVARPosterior{T}, horizon::Int;
             sims[valid, hh, :, :] = acc * P
         end
     end
-    valid == 0 && error("All posterior draws were explosive at t=$t")
+    valid == 0 && throw(ConvergenceError(
+        "irf(::TVPVARPosterior): all $n_use posterior draws were explosive at time t=$t — check priors or stationary filtering.";
+        iters=n_use))
 
     sims = sims[1:valid, :, :, :]
     point = dropdims(mean(sims; dims=1); dims=1)

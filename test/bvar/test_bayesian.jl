@@ -452,7 +452,7 @@ end
         @test size(post, 1) == post.n_draws
 
         # size(post, 2) should error
-        @test_throws ErrorException size(post, 2)
+        @test_throws ArgumentError size(post, 2)
 
         _tprint("Base.size / Base.length tests passed.")
     end

@@ -579,8 +579,8 @@ function auto_sarima(y::AbstractVector{T}, s::Int;
             best_orders = (pp, qq, PP, QQ)
         end
     end
-    best_orders === nothing && throw(ErrorException(
-        "auto_sarima: no candidate model could be estimated on this series"))
+    best_orders === nothing && throw(ConvergenceError(
+        "auto_sarima: no candidate SARIMA model could be estimated on this series (length=$(length(y))) — relax search bounds or inspect series stationarity."))
 
     pp, qq, PP, QQ = best_orders
     return estimate_sarima(y_vec, pp, d_use, qq, PP, D_use, QQ, s;

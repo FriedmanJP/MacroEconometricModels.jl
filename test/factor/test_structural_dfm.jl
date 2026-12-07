@@ -465,28 +465,28 @@ using MacroEconometricModels
         @test_throws ArgumentError sdfm_legacy(X, 2; p=1, H=10, shock_names=["only_one"])
     end
 
-    @testset "NaN/Inf panel data throw ArgumentError" begin
+    @testset "NaN/Inf panel data throw DataValidationError" begin
         X, q = make_sdfm_data()
         Xnan = copy(X)
         Xnan[1, 1] = NaN
         err = try
             sdfm_legacy(Xnan, q; p=1, H=10)
-            error("expected ArgumentError")
+            error("expected DataValidationError")
         catch e
             e
         end
-        @test err isa ArgumentError
+        @test err isa DataValidationError
         @test occursin("NaN", err.msg) || occursin("Inf", err.msg)
 
         Xinf = copy(X)
         Xinf[2, 1] = Inf
         err2 = try
             sdfm_legacy(Xinf, q; p=1, H=10)
-            error("expected ArgumentError")
+            error("expected DataValidationError")
         catch e
             e
         end
-        @test err2 isa ArgumentError
+        @test err2 isa DataValidationError
         @test occursin("NaN", err2.msg) || occursin("Inf", err2.msg)
     end
 

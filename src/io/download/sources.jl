@@ -142,10 +142,8 @@ function download_eora26(folder; email, password, years=nothing,
     isempty(email) && throw(ArgumentError("EORA26 requires an email"))
     # Accept verify/fetch for download_io kwargs forwarding (#518); do not silently
     # return an empty metadata object that looks like a successful download.
-    error("EORA26 automated download is not implemented: worldmrio.com requires " *
-          "an interactive login session. Download tables manually from " *
-          "https://www.worldmrio.com/ for user $(email) into $(folder), then parse " *
-          "with parse_io. (verify=$verify is accepted for API parity but unused.)")
+    throw(ArgumentError(
+        "download_eora26: automated download is not supported (worldmrio.com requires interactive login for user '$(email)'). Download tables manually into '$(folder)' and parse via `parse_io` (verify=$verify accepted for API parity)."))
 end
 
 """

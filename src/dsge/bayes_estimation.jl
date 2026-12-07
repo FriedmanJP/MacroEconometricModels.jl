@@ -1800,8 +1800,7 @@ function _predictive_stats_loop(spec::ModelSpec{T}, thetas::AbstractMatrix{T},
             slot_names[s] = names
             slot_vals[s] = vals
         catch e
-            (e isa LinearAlgebra.SingularException || e isa DomainError ||
-             e isa ArgumentError || e isa ErrorException) || rethrow(e)
+            (_is_recoverable_draw_error(e) || e isa ArgumentError) || rethrow(e)
             slot_errs[s] = e
         end
         return nothing
@@ -2139,7 +2138,9 @@ function irf(result::BayesianDSGE{T}, horizon::Int;
     n_skipped = n_sim - n_valid
     n_skipped > 0 && @warn "Bayesian IRF: skipped $(n_skipped)/$(n_sim) posterior draws " *
         "($(round(100*n_skipped/n_sim; digits=1))%) that failed to solve; bands conditioned on $(n_valid) draws."
-    n_valid == 0 && error("All posterior draws failed to produce valid IRFs")
+    n_valid == 0 && throw(ConvergenceError(
+        "irf(::BayesianDSGE): all $n_sim posterior draws failed to produce valid IRFs — inspect posterior parameter support or solver convergence.";
+        iters=n_sim))
 
     # Stack into (n_valid x H x n_vars x n_shocks) array
     stacked = zeros(T, n_valid, horizon, n_vars, n_shocks)
@@ -2239,7 +2240,9 @@ function fevd(result::BayesianDSGE{T}, horizon::Int;
     n_skipped = n_sim - n_valid
     n_skipped > 0 && @warn "Bayesian FEVD: skipped $(n_skipped)/$(n_sim) posterior draws " *
         "($(round(100*n_skipped/n_sim; digits=1))%) that failed to solve; bands conditioned on $(n_valid) draws."
-    n_valid == 0 && error("All posterior draws failed to produce valid FEVDs")
+    n_valid == 0 && throw(ConvergenceError(
+        "fevd(::BayesianDSGE): all $n_sim posterior draws failed to produce valid FEVDs — inspect posterior parameter support or solver convergence.";
+        iters=n_sim))
 
     # Stack: FEVD proportions are (n_vars × n_shocks × horizon) — keep that order so
     # BayesianFEVD matches FEVD.proportions axis layout (#527).
@@ -2343,7 +2346,9 @@ function simulate(result::BayesianDSGE{T}, T_periods::Int;
     n_skipped = n_sim - n_valid
     n_skipped > 0 && @warn "Bayesian simulate: skipped $(n_skipped)/$(n_sim) posterior draws " *
         "($(round(100*n_skipped/n_sim; digits=1))%) that failed to solve; bands conditioned on $(n_valid) draws."
-    n_valid == 0 && error("All posterior draws failed to produce valid simulations")
+    n_valid == 0 && throw(ConvergenceError(
+        "simulate(::BayesianDSGE): all $n_sim posterior draws failed to produce valid simulations — inspect posterior parameter support or solver convergence.";
+        iters=n_sim))
 
     # Stack into (n_valid x T_periods x n_vars)
     stacked = zeros(T, n_valid, T_periods, n_vars)

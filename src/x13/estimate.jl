@@ -71,7 +71,7 @@ function _x13_estimate!(model::_X13ARIMAModel, y::Vector{Float64}, X::Matrix{Flo
         _, _, na_trial, _, _ = _x13_armafl!(yw_trial, model, Xw_trial)
     end
     na = na_trial
-    na <= 0 && error("_x13_estimate!: no effective observations after filtering")
+    na <= 0 && throw(DataValidationError("_x13_estimate!: no effective observations after filtering"))
     lndtcv_ref = Ref(0.0)
     function lm_callback!(m::Integer, n::Integer, x::AbstractVector{Float64},
                           fvec::AbstractVector{Float64}, iflag::Integer)

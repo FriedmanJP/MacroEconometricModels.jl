@@ -5,7 +5,7 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 """
-Panel data support for MacroEconometricModels.jl — Stata-style `xtset`,
+Panel data support for MacroEconometricModels.jl — `xtset`,
 balanced/unbalanced detection, group extraction.
 """
 
@@ -18,7 +18,7 @@ balanced/unbalanced detection, group extraction.
           varnames=nothing, frequency=Other, tcode=nothing,
           cohort=nothing) -> PanelData{Float64}
 
-Construct a `PanelData` container from a DataFrame, analogous to Stata's `xtset`.
+Construct a `PanelData` container from a DataFrame (`xtset`).
 
 Extracts all numeric columns (excluding `group_col`, `time_col`, and `cohort`),
 sorts by (group, time), validates no duplicate (group, time) pairs, and detects

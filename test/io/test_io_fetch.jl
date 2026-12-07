@@ -41,7 +41,7 @@ end
 
     @testset "mismatching digest throws, naming the URL" begin
         reg = Dict(url => "0"^64)                                  # wrong digest
-        err = @test_throws ErrorException _verify_download(url, path; registry=reg)
+        err = @test_throws DataValidationError _verify_download(url, path; registry=reg)
         @test occursin(url, err.value.msg)
         @test occursin("expected", err.value.msg) && occursin("actual", err.value.msg)
     end

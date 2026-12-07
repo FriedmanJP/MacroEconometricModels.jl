@@ -148,7 +148,9 @@ function _parse_heterogeneous!(stmt::Expr, het_info::Dict{Symbol,Any})
         het_info[:asset_min] = Float64(bounds_expr.args[1])
         het_info[:asset_max] = Float64(bounds_expr.args[2])
     else
-        error("@dsge heterogeneous: expected [lb, ub] bounds, got: $bounds_expr")
+        throw(SpecificationError(
+            "@dsge (HA): `heterogeneous:` requires `[lb, ub]` asset bounds, got `$bounds_expr` — write `heterogeneous: a in [lb, ub], ...`.";
+            context="@dsge"))
     end
 
     # Remaining key=value pairs: n_grid, utility, discount, borrowing
@@ -177,8 +179,9 @@ function _parse_heterogeneous!(stmt::Expr, het_info::Dict{Symbol,Any})
                 het_info[:utility] = :crra
                 het_info[:sigma_c] = v.args[2]
             else
-                error("@dsge heterogeneous: unrecognized utility '$v' " *
-                      "(use `log`, `crra`, or `crra(σ)`)")
+                throw(SpecificationError(
+                    "@dsge (HA): unrecognized `utility` value `$v` — use `log`, `crra`, or `crra(σ)`.";
+                    context="@dsge"))
             end
         elseif k === :crra || k === :sigma_c
             # `crra = σ` / `sigma_c = σ` also select CRRA with curvature σ.
@@ -193,11 +196,14 @@ function _parse_heterogeneous!(stmt::Expr, het_info::Dict{Symbol,Any})
         elseif k === :model
             m = v isa Symbol ? v : Symbol(v)
             (m === :aiyagari || m === :huggett) ||
-                error("@dsge heterogeneous: unknown model '$m' " *
-                      "(use `aiyagari` or `huggett`)")
+                throw(SpecificationError(
+                    "@dsge (HA): unknown `model` :$m — use `aiyagari` or `huggett`.";
+                    context="@dsge"))
             het_info[:model] = m
         else
-            error("@dsge heterogeneous: unknown key '$k'")
+            throw(SpecificationError(
+                "@dsge (HA): unknown `heterogeneous:` key `:$k` — supported keys are n_grid, utility, crra, sigma_c, discount, borrowing, budget, model.";
+                context="@dsge"))
         end
     end
 
@@ -279,7 +285,9 @@ function _parse_idiosyncratic!(stmt::Expr, idio_info::Dict{Symbol,Any})
         idio_info[:sigma] = Float64(rhs.args[3])
         idio_info[:n_states] = Int(rhs.args[4])
     else
-        error("@dsge idiosyncratic: expected Method(rho, sigma, n_states), got: $rhs")
+        throw(SpecificationError(
+            "@dsge (HA): `idiosyncratic:` expects `Method(rho, sigma, n_states)`, got `$rhs` — use `Rouwenhorst(rho, sigma, n)` or `Tauchen(rho, sigma, n)`.";
+            context="@dsge"))
     end
 
     return nothing
@@ -318,7 +326,9 @@ function _parse_aggregation!(stmt::Expr, agg_info::Dict{Symbol,Any})
         agg_info[:agg_fn] = rhs.args[1]::Symbol
         agg_info[:source_var] = rhs.args[2]::Symbol
     else
-        error("@dsge aggregation: expected fn(var), got: $rhs")
+        throw(SpecificationError(
+            "@dsge (HA): `aggregation:` expects `fn(var)`, got `$rhs` — write e.g. `aggregation: K = sum(a)`.";
+            context="@dsge"))
     end
 
     return nothing
@@ -404,21 +414,33 @@ function _parse_ha_dsge(block::Expr)
             elseif stmt isa Expr && stmt.head == :(=)
                 push!(raw_equations, stmt)
             else
-                error("@dsge (HA): unrecognized statement: $stmt")
+                throw(SpecificationError(
+                    "@dsge (HA): unrecognized statement `$stmt` — write a valid declaration or aggregate equation `LHS = RHS`.";
+                    context="@dsge"))
             end
         end
     end
 
     # Validate
-    isempty(params) && error("@dsge (HA): no parameters declared")
+    isempty(params) && throw(SpecificationError(
+        "@dsge (HA): no parameters declared (0 found) — add a `parameters: ...` declaration.";
+        context="@dsge"))
     # G-06: both aggregate lists empty ⇒ partial GE (no residual system).
     # One empty and the other not is still an error.
     if isempty(endog) ⊻ isempty(exog)
-        error("@dsge (HA): endogenous and exogenous must both be declared or both omitted")
+        throw(SpecificationError(
+            "@dsge (HA): `endogenous:` ($(length(endog))) and `exogenous:` ($(length(exog))) must both be declared or both omitted — supply both or omit both.";
+            context="@dsge"))
     end
-    isempty(het_info) && error("@dsge (HA): no heterogeneous block found")
-    isempty(idio_info) && error("@dsge (HA): no idiosyncratic shocks declared")
-    isempty(agg_info) && error("@dsge (HA): no aggregation rule declared")
+    isempty(het_info) && throw(SpecificationError(
+        "@dsge (HA): no `heterogeneous:` block found — add `heterogeneous: a in [lb, ub], ...`.";
+        context="@dsge"))
+    isempty(idio_info) && throw(SpecificationError(
+        "@dsge (HA): no `idiosyncratic:` shock declared — add `idiosyncratic: e ~ Rouwenhorst(rho, sigma, n)`.";
+        context="@dsge"))
+    isempty(agg_info) && throw(SpecificationError(
+        "@dsge (HA): no `aggregation:` rule declared — add `aggregation: K = sum(a)`.";
+        context="@dsge"))
 
     # Extract parsed values
     asset_name = het_info[:asset_name]
@@ -447,7 +469,9 @@ function _parse_ha_dsge(block::Expr)
     elseif discount_sym isa Number
         discount_sym
     else
-        error("@dsge (HA): discount factor '$discount_sym' not found in parameters")
+        throw(SpecificationError(
+            "@dsge (HA): discount factor `$discount_sym` not found in declared parameters $(params) — declare `$discount_sym` in `parameters:` or pass a numeric literal.";
+            context="@dsge"))
     end
 
     # Build het_params from all parameter defaults
@@ -463,11 +487,14 @@ function _parse_ha_dsge(block::Expr)
         elseif utility_sigma isa Number
             Float64(utility_sigma)
         else
-            error("@dsge (HA): `utility = crra` requires a curvature σ " *
-                  "(e.g. `utility = crra(2.0)` or `crra = 2.0`)")
+            throw(SpecificationError(
+                "@dsge (HA): `utility = crra` requires a numeric or parameter curvature σ (got `$utility_sigma`) — write e.g. `utility = crra(2.0)` or `crra = 2.0`.";
+                context="@dsge"))
         end
     else
-        error("@dsge (HA): unknown utility '$utility_type' (use `log` or `crra(σ)`)")
+        throw(SpecificationError(
+            "@dsge (HA): unknown utility `:$utility_type` — use `log` or `crra(σ)`.";
+            context="@dsge"))
     end
 
     # Select the household budget hook (#239); default is the KS/Aiyagari budget.
@@ -476,19 +503,22 @@ function _parse_ha_dsge(block::Expr)
     elseif budget_choice === :hank1
         :(MacroEconometricModels._hank1_budget)
     else
-        error("@dsge (HA): unknown budget '$budget_choice' (use `ks` or `hank1`)")
+        throw(SpecificationError(
+            "@dsge (HA): unknown budget `:$budget_choice` — use `ks` or `hank1`.";
+            context="@dsge"))
     end
+
+    income_method in (:Rouwenhorst, :Tauchen) || throw(SpecificationError(
+        "@dsge (HA): unknown idiosyncratic discretization method `:$income_method` — use `Rouwenhorst` or `Tauchen`.";
+        context="@dsge"))
+    income_call = income_method === :Rouwenhorst ?
+        :(rouwenhorst($income_rho, $income_sigma, $income_n)) :
+        :(tauchen($income_rho, $income_sigma, $income_n))
 
     # Build the constructor expression
     result = quote
         # Income process
-        local _income_ = if $(QuoteNode(income_method)) === :Rouwenhorst
-            rouwenhorst($income_rho, $income_sigma, $income_n)
-        elseif $(QuoteNode(income_method)) === :Tauchen
-            tauchen($income_rho, $income_sigma, $income_n)
-        else
-            error("Unknown income discretization method: " * string($(QuoteNode(income_method))))
-        end
+        local _income_ = $income_call
 
         # Grid
         local _grid_ = HAGrid(; assets=($asset_min, $asset_max, $n_grid),
@@ -832,6 +862,7 @@ function _ha_solve(spec::ModelSpec{T}; method::Symbol=:ssj,
                                         spec, raw.converged, raw.iterations;
                                         manifest=ks_manifest)
     else
-        error("Unknown HA-DSGE method: :$method. Use :ssj, :reiter, or :krusell_smith.")
+        throw(ArgumentError(
+            "solve: unknown HA-DSGE solution method :$method — use :ssj, :reiter, or :krusell_smith."))
     end
 end

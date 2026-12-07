@@ -38,12 +38,15 @@ borrowing limit is still dense at the constraint.
 """
 function _make_asset_grid(a_min::T, a_max::T, n::Int, grid_type::Symbol;
                           pivot::Real=T(0.25)) where {T<:AbstractFloat}
-    @assert n >= 3 "Need at least 3 grid points"
-    @assert a_max > a_min "Upper bound must exceed lower bound"
+    n >= 3 || throw(ArgumentError(
+        "HAGrid: asset grid requires at least 3 points, got n=$n — set n >= 3."))
+    a_max > a_min || throw(ArgumentError(
+        "HAGrid: upper asset bound a_max ($a_max) must exceed lower bound a_min ($a_min) — supply a_max > a_min."))
 
     if grid_type == :geometric
         piv = abs(a_min) + T(pivot)
-        @assert piv > zero(T) "pivot must be positive"
+        piv > zero(T) || throw(ArgumentError(
+            "HAGrid: geometric grid pivot must be positive (|a_min| + pivot = $piv <= 0) — pass a positive pivot."))
         # Geometric in (a + piv): lo = a_min + piv > 0 for any a_min.
         g = exp.(range(log(a_min + piv), log(a_max + piv); length=n)) .- piv
         g[1] = a_min      # exact endpoints (guard against roundoff)
@@ -96,7 +99,8 @@ Rows of `P` must sum to 1.
 """
 function _stationary_distribution(P::Matrix{T}) where {T<:AbstractFloat}
     n = size(P, 1)
-    @assert size(P, 2) == n "Transition matrix must be square"
+    size(P, 2) == n || throw(DimensionMismatch(
+        "IncomeProcess: Markov transition matrix must be square, got $(size(P)) — pass an n×n matrix."))
 
     # Power iteration on P'
     pi_vec = fill(one(T) / n, n)
@@ -142,12 +146,18 @@ struct HAGrid{T<:AbstractFloat}
     total_individual_states::Int
 
     function HAGrid{T}(grids, n_points, n_dims, n_income, bounds, labels) where {T<:AbstractFloat}
-        @assert n_dims == length(grids) "n_dims must match number of grid vectors"
-        @assert n_dims == length(n_points) "n_dims must match length of n_points"
-        @assert n_dims == length(bounds) "n_dims must match length of bounds"
-        @assert n_dims == length(labels) "n_dims must match length of labels"
-        @assert n_dims in (1, 2) "Only 1 or 2 asset dimensions supported"
-        @assert n_income >= 1 "Need at least 1 income state"
+        n_dims == length(grids) || throw(DimensionMismatch(
+            "HAGrid: n_dims ($n_dims) must match length(grids) ($(length(grids))) — supply one grid vector per asset dimension."))
+        n_dims == length(n_points) || throw(DimensionMismatch(
+            "HAGrid: n_dims ($n_dims) must match length(n_points) ($(length(n_points))) — supply one point count per asset dimension."))
+        n_dims == length(bounds) || throw(DimensionMismatch(
+            "HAGrid: n_dims ($n_dims) must match length(bounds) ($(length(bounds))) — supply one bound tuple per asset dimension."))
+        n_dims == length(labels) || throw(DimensionMismatch(
+            "HAGrid: n_dims ($n_dims) must match length(labels) ($(length(labels))) — supply one label per asset dimension."))
+        n_dims in (1, 2) || throw(ArgumentError(
+            "HAGrid: n_dims must be 1 or 2, got $n_dims — only 1- and 2-asset grids are supported."))
+        n_income >= 1 || throw(ArgumentError(
+            "HAGrid: n_income must be >= 1, got $n_income — pass at least 1 income state."))
         total = prod(n_points) * n_income
         new{T}(grids, n_points, n_dims, n_income, bounds, labels, total)
     end
@@ -228,8 +238,10 @@ struct IncomeProcess{T<:AbstractFloat}
 
     function IncomeProcess{T}(transition, states, stationary_dist, labels) where {T<:AbstractFloat}
         n = length(states)
-        @assert size(transition) == (n, n) "Transition matrix must be n×n"
-        @assert length(stationary_dist) == n "Stationary distribution must have n elements"
+        size(transition) == (n, n) || throw(DimensionMismatch(
+            "IncomeProcess: transition matrix has size $(size(transition)), expected ($n, $n) matching states — align matrix and state vector lengths."))
+        length(stationary_dist) == n || throw(DimensionMismatch(
+            "IncomeProcess: stationary_dist has length $(length(stationary_dist)), expected $n matching states — align stationary distribution length."))
         new{T}(transition, states, stationary_dist, labels)
     end
 end
@@ -274,9 +286,12 @@ function rouwenhorst(rho::Real, sigma::Real, n::Int; sigma_is::Symbol=:innovatio
     rho_T = T(rho)
     sigma_T = T(sigma)
 
-    @assert abs(rho_T) < one(T) "Persistence must satisfy |rho| < 1"
-    @assert sigma_T > zero(T) "Shock std dev must be positive"
-    @assert n >= 2 "Need at least 2 states"
+    abs(rho_T) < one(T) || throw(ArgumentError(
+        "rouwenhorst: persistence rho ($rho_T) must satisfy |rho| < 1 — pass a stationary AR(1) persistence."))
+    sigma_T > zero(T) || throw(ArgumentError(
+        "rouwenhorst: shock std dev sigma ($sigma_T) must be > 0 — pass a positive standard deviation."))
+    n >= 2 || throw(ArgumentError(
+        "rouwenhorst: number of states n ($n) must be >= 2 — pass n >= 2."))
 
     # Unconditional std dev of the AR(1) process
     sigma_y = _ar1_unconditional_sd(sigma_T, rho_T, sigma_is, :rouwenhorst)
@@ -359,10 +374,14 @@ function tauchen(rho::Real, sigma::Real, n::Int; m::Real=3, sigma_is::Symbol=:in
     sigma_T = T(sigma)
     m_T = T(m)
 
-    @assert abs(rho_T) < one(T) "Persistence must satisfy |rho| < 1"
-    @assert sigma_T > zero(T) "Shock std dev must be positive"
-    @assert n >= 2 "Need at least 2 states"
-    @assert m_T > zero(T) "Coverage parameter m must be positive"
+    abs(rho_T) < one(T) || throw(ArgumentError(
+        "tauchen: persistence rho ($rho_T) must satisfy |rho| < 1 — pass a stationary AR(1) persistence."))
+    sigma_T > zero(T) || throw(ArgumentError(
+        "tauchen: shock std dev sigma ($sigma_T) must be > 0 — pass a positive standard deviation."))
+    n >= 2 || throw(ArgumentError(
+        "tauchen: number of states n ($n) must be >= 2 — pass n >= 2."))
+    m_T > zero(T) || throw(ArgumentError(
+        "tauchen: grid coverage multiplier m ($m_T) must be > 0 — pass a positive m."))
 
     # Unconditional std dev
     sigma_y = _ar1_unconditional_sd(sigma_T, rho_T, sigma_is, :tauchen)
@@ -637,9 +656,12 @@ struct IndividualProblem{T<:AbstractFloat, FU, FUP, FUPI, FB, FA}
                                   budget_fn, borrowing_constraint, adjustment_cost,
                                   n_asset_dims;
                                   labor::Union{Nothing,LaborSupply{T}}=nothing) where {T<:AbstractFloat}
-        @assert zero(T) < beta < one(T) "Discount factor must be in (0, 1)"
-        @assert n_asset_dims in (1, 2) "Only 1 or 2 asset dimensions supported"
-        @assert length(borrowing_constraint) == n_asset_dims "Borrowing constraint length must match n_asset_dims"
+        zero(T) < beta < one(T) || throw(ArgumentError(
+            "IndividualProblem: discount factor beta ($beta) must lie in (0, 1) — pass 0 < beta < 1."))
+        n_asset_dims in (1, 2) || throw(ArgumentError(
+            "IndividualProblem: n_asset_dims ($n_asset_dims) must be 1 or 2 — only 1- and 2-asset problems are supported."))
+        length(borrowing_constraint) == n_asset_dims || throw(DimensionMismatch(
+            "IndividualProblem: borrowing_constraint length ($(length(borrowing_constraint))) must match n_asset_dims ($n_asset_dims) — supply one borrowing limit per asset dimension."))
         labor === nothing || n_asset_dims == 1 || throw(ArgumentError(
             "IndividualProblem: endogenous labor supply is implemented for one-asset " *
             "problems only (got n_asset_dims = $n_asset_dims)."))

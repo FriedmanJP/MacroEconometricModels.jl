@@ -104,7 +104,8 @@ function x13_filter(y::AbstractVector{T};
         irr_v = x.irregular
         adj_v = x.seasonally_adjusted
     else
-        throw(ErrorException("X-13 decomposition failed: neither X-11 nor SEATS produced results"))
+        throw(ConvergenceError(
+            "x13_filter: X-13 decomposition failed — neither X-11 nor SEATS produced results."))
     end
 
     X13FilterResult{T}(

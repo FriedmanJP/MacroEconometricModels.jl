@@ -892,10 +892,9 @@ function ssj_jacobian(model::SSJModel{T};
     end
 
     fact = lu(H_U; check=false)
-    issuccess(fact) || error(
-        "ssj_jacobian: the clearing Jacobian H_U is singular. Check that every " *
-        "target actually responds to the unknowns (targets=$G, unknowns=$U) and " *
-        "that the DAG closes the model.")
+    issuccess(fact) || throw(SingularSystemError(
+        "ssj_jacobian: clearing Jacobian H_U ($(size(H_U, 1))×$(size(H_U, 2))) is singular — check that every target responds to unknowns (targets=$G, unknowns=$U) and that the DAG closes the model.";
+        cond=(all(iszero, H_U) ? Inf : cond(H_U))))
 
     return SSJGEJacobian{T}(model, U, G, Z, Th, H_U, H_Z, curlyJ, fact)
 end

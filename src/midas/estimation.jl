@@ -203,7 +203,8 @@ function estimate_midas(y_lf::AbstractVector, X_hf::AbstractVector;
         end
     end
 
-    isfinite(best_ssr) || throw(ErrorException("MIDAS NLS failed to converge from any start"))
+    isfinite(best_ssr) || throw(ConvergenceError(
+        "estimate_midas: nonlinear least-squares optimization failed to converge from any starting value (best_ssr=$best_ssr)."))
 
     ssr, beta, resid, s, w, M = _midas_profile(best_theta, Xlags, Wlin, y, K, weights)
     theta = best_theta

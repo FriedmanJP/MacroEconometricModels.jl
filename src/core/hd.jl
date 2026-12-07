@@ -686,7 +686,8 @@ function historical_decomposition(model::VARModel{T}, restrictions::SVARRestrict
 ) where {T<:AbstractFloat}
 
     n = nvars(model)
-    @assert restrictions.n_vars == n "Restriction dimension must match model"
+    restrictions.n_vars == n || throw(DimensionMismatch(
+        "historical_decomposition: restriction dimension ($(restrictions.n_vars)) must match model variable count ($n)."))
 
     T_eff = effective_nobs(model)
     horizon = min(horizon, T_eff)
@@ -883,8 +884,10 @@ contrib_y1_s1 = contribution(hd, "Var 1", "Shock 1")
 ```
 """
 function contribution(hd::HistoricalDecomposition{T}, var::Int, shock::Int) where {T}
-    @assert 1 <= var <= length(hd.variables) "Variable index out of bounds"
-    @assert 1 <= shock <= length(hd.shock_names) "Shock index out of bounds"
+    1 <= var <= length(hd.variables) || throw(ArgumentError(
+        "contribution: variable index $var out of bounds (1:$(length(hd.variables)))."))
+    1 <= shock <= length(hd.shock_names) || throw(ArgumentError(
+        "contribution: shock index $shock out of bounds (1:$(length(hd.shock_names)))."))
     hd.contributions[:, var, shock]
 end
 
@@ -909,13 +912,16 @@ Get contribution time series for specific variable and shock (Bayesian).
 """
 function contribution(hd::BayesianHistoricalDecomposition{T}, var::Int, shock::Int;
                       stat::Union{Symbol,Int}=:mean) where {T}
-    @assert 1 <= var <= length(hd.variables) "Variable index out of bounds"
-    @assert 1 <= shock <= length(hd.shock_names) "Shock index out of bounds"
+    1 <= var <= length(hd.variables) || throw(ArgumentError(
+        "contribution: variable index $var out of bounds (1:$(length(hd.variables)))."))
+    1 <= shock <= length(hd.shock_names) || throw(ArgumentError(
+        "contribution: shock index $shock out of bounds (1:$(length(hd.shock_names)))."))
 
     if stat == :mean
         return hd.point_estimate[:, var, shock]
     elseif stat isa Int
-        @assert 1 <= stat <= length(hd.quantile_levels) "Quantile index out of bounds"
+        1 <= stat <= length(hd.quantile_levels) || throw(ArgumentError(
+            "contribution: quantile index $stat out of bounds (1:$(length(hd.quantile_levels)))."))
         return hd.quantiles[:, var, shock, stat]
     else
         throw(ArgumentError("stat must be :mean or a quantile index (Int)"))
@@ -936,7 +942,8 @@ end
 Get total contribution from all shocks to a variable over time.
 """
 function total_shock_contribution(hd::HistoricalDecomposition{T}, var::Int) where {T}
-    @assert 1 <= var <= length(hd.variables) "Variable index out of bounds"
+    1 <= var <= length(hd.variables) || throw(ArgumentError(
+        "total_shock_contribution: variable index $var out of bounds (1:$(length(hd.variables)))."))
     vec(sum(hd.contributions[:, var, :], dims=2))
 end
 
@@ -947,7 +954,8 @@ function total_shock_contribution(hd::HistoricalDecomposition, var::String)
 end
 
 function total_shock_contribution(hd::BayesianHistoricalDecomposition{T}, var::Int) where {T}
-    @assert 1 <= var <= length(hd.variables) "Variable index out of bounds"
+    1 <= var <= length(hd.variables) || throw(ArgumentError(
+        "total_shock_contribution: variable index $var out of bounds (1:$(length(hd.variables)))."))
     vec(sum(hd.point_estimate[:, var, :], dims=2))
 end
 

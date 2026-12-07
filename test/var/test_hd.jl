@@ -99,7 +99,7 @@ end
         # Test error handling
         @test_throws ArgumentError contribution(hd, "NonExistent", "y1")
         @test_throws ArgumentError contribution(hd, "y1", "NonExistent")
-        @test_throws AssertionError contribution(hd, 10, 1)
+        @test_throws ArgumentError contribution(hd, 10, 1)
     end
 
     @testset "Different Identification Methods" begin
@@ -417,9 +417,9 @@ end
         @test total_str == total
 
         # Invalid arguments
-        @test_throws AssertionError contribution(bhd, 10, 1)
-        @test_throws AssertionError contribution(bhd, 1, 10)
-        @test_throws AssertionError contribution(bhd, 1, 1; stat=10)
+        @test_throws ArgumentError contribution(bhd, 10, 1)
+        @test_throws ArgumentError contribution(bhd, 1, 10)
+        @test_throws ArgumentError contribution(bhd, 1, 1; stat=10)
         @test_throws ArgumentError contribution(bhd, 1, 1; stat=:invalid)
     end
 

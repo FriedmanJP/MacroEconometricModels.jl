@@ -261,8 +261,8 @@ end
 
 # Constants-only (intercept-only) null log-likelihood. The intercept-only MLE
 # probabilities equal the empirical category shares p̄ⱼ = nⱼ/n, so
-# LL₀ = Σⱼ nⱼ·log(nⱼ/n) exactly (no optimization needed) — the standard McFadden /
-# Stata `mlogit` baseline. `yint` is the remapped 1:J integer label vector.
+# LL₀ = Σⱼ nⱼ·log(nⱼ/n) exactly (no optimization needed) — the standard McFadden
+# multinomial logit baseline. `yint` is the remapped 1:J integer label vector.
 function _mlogit_null_loglik(yint::Vector{Int}, J::Int, ::Type{T}) where {T<:AbstractFloat}
     n = length(yint)
     ll = zero(T)
@@ -354,7 +354,7 @@ function estimate_mlogit(y::AbstractVector, X::AbstractMatrix{T};
     beta, loglik_val, converged, iterations = _nr_mlogit(
         yint, Xm, J; maxiter=maxiter, tol=tol)
 
-    # ---- Null model log-likelihood (constants-only, Stata-comparable) ----
+    # ---- Null model log-likelihood (constants-only, standard multinomial logit) ----
     loglik_null = _mlogit_null_loglik(yint, J, T)
 
     # ---- McFadden pseudo R-squared ----

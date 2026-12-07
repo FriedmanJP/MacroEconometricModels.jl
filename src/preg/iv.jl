@@ -227,7 +227,7 @@ function _estimate_fe_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
     end
 
     # R-squared variants. Between/overall use the regressor prediction X·β̂, excluding the
-    # entity fixed effect α_i (Stata xtreg convention) so between-R² is not trivially 1. (B3/T172)
+    # entity fixed effect α_i (standard fixed/between-effects convention) so between-R² is not trivially 1. (B3/T172)
     xb = X_full * beta
     r2_within, r2_between, r2_overall = _panel_r2(y, fitted_full, groups, unique_groups; xb=xb)
 

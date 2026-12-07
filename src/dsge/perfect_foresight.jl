@@ -63,8 +63,10 @@ function perfect_foresight(spec::ModelSpec{FT};
     shocks = if shock_path === nothing
         zeros(FT, T_periods, n_ε)
     else
-        @assert size(shock_path, 1) == T_periods "shock_path must have $T_periods rows"
-        @assert size(shock_path, 2) == n_ε "shock_path must have $n_ε columns"
+        size(shock_path, 1) == T_periods || throw(DimensionMismatch(
+            "perfect_foresight: shock_path has $(size(shock_path, 1)) rows, expected T_periods = $T_periods — pass a T_periods × n_exog shock matrix."))
+        size(shock_path, 2) == n_ε || throw(DimensionMismatch(
+            "perfect_foresight: shock_path has $(size(shock_path, 2)) columns, expected n_exog = $n_ε — pass a T_periods × n_exog shock matrix."))
         FT.(shock_path)
     end
 
@@ -345,11 +347,9 @@ function _projected_newton_pf(spec::ModelSpec{FT}, T_periods::Int,
 
     if !converged
         final_resid = _ncp_residual(x, F)
-        throw(ErrorException(
-            "Projected Newton PF did not converge after $max_iter iterations " *
-            "(||F||_NCP = $(final_resid)). A binding box constraint is a " *
-            "complementarity problem: try a larger max_iter, or solver=:path " *
-            "(PATH MCP solver, weak dependency)."))
+        throw(ConvergenceError(
+            "perfect_foresight: projected Newton solver did not converge within max_iter=$max_iter iterations (||F||_NCP = $(final_resid) > tol=$(abstol)) — increase max_iter or try solver=:path for binding complementarity constraints.";
+            iters=max_iter, max_iter=max_iter, residual=final_resid, tol=abstol))
     end
 
     # Reshape solution
@@ -454,15 +454,15 @@ function _nlopt_perfect_foresight(spec::ModelSpec{FT}, T_periods::Int,
     max_resid = maximum(abs, F_check)
 
     if ret ∉ (:SUCCESS, :FTOL_REACHED, :XTOL_REACHED, :STOPVAL_REACHED, :MAXEVAL_REACHED, :ROUNDOFF_LIMITED)
-        throw(ErrorException(
-            "NLopt PF solver failed (return code: $ret). " *
-            "Try solver=:madnlp for large-scale sparse interior-point NLP."))
+        throw(ConvergenceError(
+            "perfect_foresight: NLopt solver terminated with status :$ret (max |F| = $max_resid) — check initial guess/constraints or try solver=:madnlp.";
+            residual=max_resid))
     end
 
     if max_resid > 1e-4
-        throw(ErrorException(
-            "NLopt PF solver did not find a feasible solution (max |F| = $max_resid, return code: $ret). " *
-            "Try solver=:madnlp for large-scale sparse interior-point NLP."))
+        throw(ConvergenceError(
+            "perfect_foresight: NLopt solver failed to find a feasible transition path (max |F| = $max_resid > 1e-4, status=:$ret) — relax constraints or try solver=:madnlp.";
+            residual=max_resid, tol=1e-4))
     end
 
     converged = max_resid < FT(1e-6)

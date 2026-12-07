@@ -1175,10 +1175,10 @@ end
         ss, ip, grid, inc; n_reduced=nred, model=:aiyagari, het_params=params_lo)
     @test !(G1 ≈ G1b)
     # A missing required parameter errors informatively (no magic-number default).
-    @test_throws ErrorException MacroEconometricModels._reiter_linearize(
+    @test_throws SpecificationError MacroEconometricModels._reiter_linearize(
         ss, ip, grid, inc; n_reduced=nred, model=:aiyagari,
         het_params=Dict(:alpha => 0.36, :delta => 0.025, :Z => 1.0))   # no :rho_z
-    @test_throws ErrorException MacroEconometricModels._reiter_linearize(
+    @test_throws SpecificationError MacroEconometricModels._reiter_linearize(
         ss, ip, grid, inc; n_reduced=nred, model=:aiyagari,
         het_params=Dict(:delta => 0.025, :rho_z => 0.95, :Z => 1.0))   # no :alpha
 end
@@ -1305,8 +1305,8 @@ end
 
     # (d) SSJ/Ho-Kalman has no distribution basis → both throw informatively.
     ssj_sol = solve(spec; method=:ssj, ss=ss, T_horizon=16, n_reduced=12)
-    @test_throws ErrorException distribution_irf(ssj_sol, 10)
-    @test_throws ErrorException inequality_irf(ssj_sol, 10)
+    @test_throws ArgumentError distribution_irf(ssj_sol, 10)
+    @test_throws ArgumentError inequality_irf(ssj_sol, 10)
 end
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1369,7 +1369,7 @@ end
     end
 
     @testset "Invalid example" begin
-        @test_throws ErrorException load_ha_example(:nonexistent)
+        @test_throws ArgumentError load_ha_example(:nonexistent)
     end
 
     @testset "Income normalization (#231/T132)" begin
@@ -2060,7 +2060,7 @@ end
         @test _hh(spec).individual.labor.kind === :ghh
         @test _hh(spec).grid.bounds[1] == (0.0, 2000.0)
         @test _hh(spec).n_assets == 1
-        @test_throws ErrorException load_ha_example(:not_a_model)
+        @test_throws ArgumentError load_ha_example(:not_a_model)
         # ψ = 3 is calibrated so efficiency units land on the L = 1 normalization
         # the exogenous-labor examples impose, making the two comparable.
         FAST && return
@@ -2257,7 +2257,7 @@ end
         MacroEconometricModels._default_cobb_douglas_price_fn, _hh(spec).het_params;
         K_init=10.0, r_bounds=(-0.02, 0.04), max_iter=30, tol=1e-2
     )
-    @test_throws ErrorException solve(spec; method=:nonexistent, ss=ss)
+    @test_throws ArgumentError solve(spec; method=:nonexistent, ss=ss)
 
     # KS / one-asset production GE goes through combine_blocks (#636)
     sol = solve(spec; method=:ssj, ss=ss, T_horizon=16, n_reduced=6)

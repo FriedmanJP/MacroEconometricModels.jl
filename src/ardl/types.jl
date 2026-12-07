@@ -45,7 +45,7 @@ struct ARDLLongRun{T<:AbstractFloat}
     varnames::Vector{String}
 end
 
-"""Print long-run multipliers as a Stata-style coefficient table (#534)."""
+"""Print long-run multipliers as a publication-style coefficient table (#534)."""
 function Base.show(io::IO, lr::ARDLLongRun{T}) where {T}
     _coef_table(io, "ARDL Long-Run Multipliers", lr.varnames, lr.theta, lr.se;
                 dist=:z, level=DEFAULT_CI_MACRO)

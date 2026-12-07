@@ -665,10 +665,9 @@ function _dcegm_backward!(sol::DCEGMSolution{T}, t::Int, t_next::Int,
         # value is genuinely −∞; such a point carries no interpolable information and
         # would otherwise contaminate the envelope's max and every later interpolation.
         keep = [i for i in 1:n_a if isfinite(Mc[i]) && isfinite(cc[i]) && isfinite(vc[i])]
-        length(keep) >= 2 || error(
-            "DCEGM: option :$(prob.options[d]) in income state $j left " *
-            "$(length(keep)) usable grid points. Widen `asset_grid`, relax " *
-            "`credit_limit`, or give the option a positive income floor.")
+        length(keep) >= 2 || throw(ConvergenceError(
+            "dcegm_solve: option :$(prob.options[d]) in income state $j at period $t left $(length(keep)) usable grid point(s) (need ≥ 2) — widen asset_grid, relax credit_limit, or give the option a positive income floor.";
+            iters=t, max_iter=prob.n_periods))
         Me, ce, ve, nk = _upper_envelope(Mc[keep], cc[keep], vc[keep])
         new_M[d, j] = Me; new_c[d, j] = ce; new_v[d, j] = ve; new_k[d, j] = nk
     end

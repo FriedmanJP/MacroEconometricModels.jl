@@ -71,13 +71,13 @@ end
 
 @testset "DSGEPrior validation" begin
     # Mismatched lengths
-    @test_throws AssertionError MacroEconometricModels.DSGEPrior{Float64}(
+    @test_throws DimensionMismatch MacroEconometricModels.DSGEPrior{Float64}(
         [:a, :b], [Normal()], [0.0, 0.0], [1.0, 1.0]
     )
-    @test_throws AssertionError MacroEconometricModels.DSGEPrior{Float64}(
+    @test_throws DimensionMismatch MacroEconometricModels.DSGEPrior{Float64}(
         [:a], [Normal()], [0.0, 0.0], [1.0]
     )
-    @test_throws AssertionError MacroEconometricModels.DSGEPrior{Float64}(
+    @test_throws DimensionMismatch MacroEconometricModels.DSGEPrior{Float64}(
         [:a], [Normal()], [0.0], [1.0, 2.0]
     )
 end
@@ -113,19 +113,19 @@ end
 
 @testset "DSGEStateSpace validation" begin
     # Non-square G1
-    @test_throws AssertionError MacroEconometricModels.DSGEStateSpace{Float64}(
+    @test_throws DimensionMismatch MacroEconometricModels.DSGEStateSpace{Float64}(
         randn(Random.Xoshiro(1410), 3, 4), randn(Random.Xoshiro(1411), 3, 2),
         randn(Random.Xoshiro(1412), 2, 3), zeros(2),
         0.01 * Matrix{Float64}(I(2)), Matrix{Float64}(I(2))
     )
     # Z columns don't match G1
-    @test_throws AssertionError MacroEconometricModels.DSGEStateSpace{Float64}(
+    @test_throws DimensionMismatch MacroEconometricModels.DSGEStateSpace{Float64}(
         0.5 * Matrix{Float64}(I(3)), randn(Random.Xoshiro(1413), 3, 2),
         randn(Random.Xoshiro(1414), 2, 4), zeros(2),
         0.01 * Matrix{Float64}(I(2)), Matrix{Float64}(I(2))
     )
     # d length mismatch
-    @test_throws AssertionError MacroEconometricModels.DSGEStateSpace{Float64}(
+    @test_throws DimensionMismatch MacroEconometricModels.DSGEStateSpace{Float64}(
         0.5 * Matrix{Float64}(I(3)), randn(Random.Xoshiro(1415), 3, 2),
         randn(Random.Xoshiro(1416), 2, 3), zeros(3),
         0.01 * Matrix{Float64}(I(2)), Matrix{Float64}(I(2))
@@ -197,7 +197,7 @@ end
 
 @testset "NonlinearStateSpace validation" begin
     # Invalid order
-    @test_throws AssertionError MacroEconometricModels.NonlinearStateSpace{Float64}(
+    @test_throws ArgumentError MacroEconometricModels.NonlinearStateSpace{Float64}(
         randn(Random.Xoshiro(1418), 2, 3), randn(Random.Xoshiro(1419), 1, 3),
         zeros(3, 1), ones(3), [1, 2], [3], 4,
         nothing, nothing, nothing, nothing,
@@ -1275,7 +1275,7 @@ end
     prior = MacroEconometricModels.DSGEPrior(Dict(:ρ => Beta(2, 2));
         lower=Dict(:ρ => 0.01), upper=Dict(:ρ => 0.99))
     # An informative 200-obs AR(1) SMC needs many tempering stages; capping at 2 must raise.
-    @test_throws ErrorException MacroEconometricModels._smc_sample(
+    @test_throws ConvergenceError MacroEconometricModels._smc_sample(
         spec, data, [:ρ], prior, [0.5];
         n_smc=100, n_mh_steps=1, ess_target=0.5, observables=[:y],
         solver=:gensys, max_stages=2, rng=Random.Xoshiro(123))
@@ -1284,10 +1284,10 @@ end
 
 @testset "_check_tempering_progress: min_dphi + max_stages guards (#145 T046)" begin
     # A degenerate step Δφ < min_dphi while φ < 1 raises (stall).
-    @test_throws ErrorException MacroEconometricModels._check_tempering_progress(
+    @test_throws ConvergenceError MacroEconometricModels._check_tempering_progress(
         3, 500, 0.5, 0.5 + 1e-9, 1e-6)
     # Exceeding the stage cap raises.
-    @test_throws ErrorException MacroEconometricModels._check_tempering_progress(
+    @test_throws ConvergenceError MacroEconometricModels._check_tempering_progress(
         501, 500, 0.9, 0.95, 1e-6)
     # A legitimate final jump to exactly φ=1 is never flagged, even if the step is small.
     @test MacroEconometricModels._check_tempering_progress(10, 500, 0.9999, 1.0, 1e-6) === nothing
@@ -1317,7 +1317,7 @@ end
     data = simulate(solve(true_spec; method=:gensys), 100; rng=Random.Xoshiro(42))'
     prior = MacroEconometricModels.DSGEPrior(Dict(:ρ => Beta(2, 2));
         lower=Dict(:ρ => 0.01), upper=Dict(:ρ => 0.99))
-    @test_throws ErrorException MacroEconometricModels._smc2_sample(
+    @test_throws ConvergenceError MacroEconometricModels._smc2_sample(
         spec, data, [:ρ], prior, [0.5];
         n_smc=40, n_particles=20, n_mh_steps=1, ess_target=0.5,
         observables=[:y], measurement_error=[0.5], solver=:gensys,
@@ -5283,7 +5283,7 @@ end
     pr1 = M._build_bayes_prior(Dict(:x => Normal(0.0, 1.0)))
 
     # 1. All-failed SMC errors cleanly instead of silently finishing with -1e10 sentinel
-    @test_throws ErrorException M._smc_from_likelihood(
+    @test_throws ConvergenceError M._smc_from_likelihood(
         _ -> -Inf, [:x], pr1, [0.0]; n_smc=20, rng=Xoshiro(9501))
 
     # 2. High-indeterminacy SMC (70% -Inf prior region) recovers exact log-ML

@@ -591,7 +591,7 @@ using Random
         t_f = table(fc, 1; type=:factor)
         @test size(t_f) == (5, 4)
         # Bounds check
-        @test_throws AssertionError table(fc, 100)
+        @test_throws ArgumentError table(fc, 100)
     end
 
     @testset "print_table() for FactorForecast" begin

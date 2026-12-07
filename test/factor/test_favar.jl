@@ -256,12 +256,12 @@ end
         rng = Xoshiro(7103)  # DGP-01: explicit rng
         X_nan = randn(rng, 100, 20)
         X_nan[5, 3] = NaN
-        @test_throws ArgumentError estimate_favar(X_nan, [1, 2], 2, 1)
+        @test_throws DataValidationError estimate_favar(X_nan, [1, 2], 2, 1)
 
         X_ok = randn(rng, 100, 20)
         Y_key_inf = copy(X_ok[:, [1, 2]])
         Y_key_inf[1, 1] = Inf
-        @test_throws ArgumentError estimate_favar(X_ok, Y_key_inf, 2, 1)
+        @test_throws DataValidationError estimate_favar(X_ok, Y_key_inf, 2, 1)
     end
 
     # =========================================================================

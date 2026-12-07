@@ -134,7 +134,7 @@ using MacroEconometricModels
         @test_throws ArgumentError estimate_gdfm_fhlz(X, 2; irf_horizon=0)
         @test_throws ArgumentError estimate_gdfm_fhlz(X, 2; varnames=["a"])
         Xnan = copy(X); Xnan[3, 2] = NaN
-        @test_throws ArgumentError estimate_gdfm_fhlz(Xnan, 2)
+        @test_throws DataValidationError estimate_gdfm_fhlz(Xnan, 2)
         Xshort = randn(Random.Xoshiro(4), 4, 8)
         @test_throws ArgumentError estimate_gdfm_fhlz(Xshort, 3; p_max=5)
     end
@@ -362,7 +362,7 @@ using MacroEconometricModels
         obs_mask = .!miss_mask
 
         # Default allow_missing=false rejects NaN and Inf
-        @test_throws ArgumentError estimate_gdfm_fhlz(X_nan, q; n_perm=8, seed=42)
+        @test_throws DataValidationError estimate_gdfm_fhlz(X_nan, q; n_perm=8, seed=42)
         X_inf = copy(X); X_inf[3, 4] = Inf
         @test_throws ArgumentError estimate_gdfm_fhlz(X_inf, q; allow_missing=true, n_perm=8, seed=42)
 

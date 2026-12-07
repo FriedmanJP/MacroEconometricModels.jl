@@ -703,7 +703,9 @@ function intermediary_steady_state(sys::IntermediarySystem{T};
     end
 
     pe = pe_last[]
-    pe === nothing && throw(ErrorException("intermediary_steady_state: no PE evaluate"))
+    pe === nothing && throw(ConvergenceError(
+        "intermediary_steady_state: partial-equilibrium bank problem did not produce a valid evaluation over bracket [$lo, $hi] — widen r_bounds or verify calibration.";
+        iters=it, max_iter=max_iter))
     d = d_last[]
     aggs = _agg_from_policy(pe.l_policy, sys.grid.grids[1], d, sys.Z, sys.alpha)
     return IntermediarySteadyState{T}(

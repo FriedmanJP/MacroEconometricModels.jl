@@ -52,11 +52,17 @@ struct LPIVModel{T<:AbstractFloat} <: AbstractLPModel
                           cov_estimator::AbstractCovarianceEstimator,
                           varnames::Vector{String}=["y$i" for i in 1:size(Y,2)]) where {T<:AbstractFloat}
         n = size(Y, 2)
-        @assert 1 <= shock_var <= n "shock_var must be in 1:$n"
-        @assert all(1 .<= response_vars .<= n) "response_vars must be in 1:$n"
-        @assert size(instruments, 1) == size(Y, 1) "instruments must have same T as Y"
-        @assert size(instruments, 2) >= 1 "need at least one instrument"
-        @assert length(first_stage_F) == horizon + 1
+        1 <= shock_var <= n || throw(ArgumentError(
+            "LPIVModel: shock_var=$shock_var is out of bounds for $n variables — choose an index in 1:$n."))
+        all(1 .<= response_vars .<= n) || throw(ArgumentError(
+            "LPIVModel: response_vars=$response_vars contains indices outside 1:$n — pass indices within 1:$n."))
+        size(instruments, 1) == size(Y, 1) || throw(DimensionMismatch(
+            "LPIVModel: instruments row count ($(size(instruments, 1))) must equal Y row count ($(size(Y, 1))) — align instruments with Y."))
+        size(instruments, 2) >= 1 || throw(IdentificationError(
+            "LPIVModel: order condition fails with n_instruments=$(size(instruments, 2)) < 1 — supply at least 1 instrument column.";
+            rank=size(instruments, 2), required_rank=1))
+        length(first_stage_F) == horizon + 1 || throw(DimensionMismatch(
+            "LPIVModel: length(first_stage_F)=$(length(first_stage_F)) does not match horizon + 1 = $(horizon + 1)."))
         new{T}(Y, shock_var, response_vars, instruments, horizon, lags, B, residuals,
                vcov, first_stage_F, first_stage_coef, T_eff, cov_estimator, varnames)
     end
@@ -89,11 +95,15 @@ struct BSplineBasis{T<:AbstractFloat}
 
     function BSplineBasis{T}(degree::Int, n_interior_knots::Int, knots::Vector{T},
                              basis_matrix::Matrix{T}, horizons::Vector{Int}) where {T<:AbstractFloat}
-        @assert degree >= 0 "degree must be non-negative"
-        @assert n_interior_knots >= 0 "n_interior_knots must be non-negative"
+        degree >= 0 || throw(ArgumentError(
+            "BSplineBasis: degree must be non-negative, got degree=$degree — pass degree ≥ 0."))
+        n_interior_knots >= 0 || throw(ArgumentError(
+            "BSplineBasis: n_interior_knots must be non-negative, got n_interior_knots=$n_interior_knots — pass n_interior_knots ≥ 0."))
         n_basis = n_interior_knots + degree + 1
-        @assert size(basis_matrix, 2) == n_basis "basis_matrix columns must equal n_basis"
-        @assert size(basis_matrix, 1) == length(horizons) "basis_matrix rows must equal length(horizons)"
+        size(basis_matrix, 2) == n_basis || throw(DimensionMismatch(
+            "BSplineBasis: basis_matrix column count ($(size(basis_matrix, 2))) must equal n_basis=$n_basis (n_interior_knots + degree + 1)."))
+        size(basis_matrix, 1) == length(horizons) || throw(DimensionMismatch(
+            "BSplineBasis: basis_matrix row count ($(size(basis_matrix, 1))) must equal length(horizons)=$(length(horizons))."))
         new{T}(degree, n_interior_knots, knots, basis_matrix, horizons)
     end
 end
@@ -152,11 +162,16 @@ struct SmoothLPModel{T<:AbstractFloat} <: AbstractLPModel
                               T_eff::Int, cov_estimator::AbstractCovarianceEstimator,
                               varnames::Vector{String}=["y$i" for i in 1:size(Y,2)]) where {T<:AbstractFloat}
         n = size(Y, 2)
-        @assert 1 <= shock_var <= n
-        @assert all(1 .<= response_vars .<= n)
-        @assert lambda >= 0 "lambda must be non-negative"
-        @assert size(theta, 1) == n_basis(spline_basis)
-        @assert size(theta, 2) == length(response_vars)
+        1 <= shock_var <= n || throw(ArgumentError(
+            "SmoothLPModel: shock_var=$shock_var is out of bounds for $n variables — choose an index in 1:$n."))
+        all(1 .<= response_vars .<= n) || throw(ArgumentError(
+            "SmoothLPModel: response_vars=$response_vars contains indices outside 1:$n — pass indices within 1:$n."))
+        lambda >= 0 || throw(ArgumentError(
+            "SmoothLPModel: smoothing penalty lambda must be non-negative, got lambda=$lambda — set lambda ≥ 0."))
+        size(theta, 1) == n_basis(spline_basis) || throw(DimensionMismatch(
+            "SmoothLPModel: theta row count ($(size(theta, 1))) must equal n_basis(spline_basis)=$(n_basis(spline_basis))."))
+        size(theta, 2) == length(response_vars) || throw(DimensionMismatch(
+            "SmoothLPModel: theta column count ($(size(theta, 2))) must equal length(response_vars)=$(length(response_vars))."))
         new{T}(Y, shock_var, response_vars, horizon, lags, spline_basis, theta,
                vcov_theta, lambda, irf_values, irf_se, residuals, T_eff, cov_estimator, varnames)
     end
@@ -189,9 +204,10 @@ struct StateTransition{T<:AbstractFloat}
 
     function StateTransition(state_var::Vector{T}, gamma::T, threshold::T,
                              method::Symbol=:logistic) where {T<:AbstractFloat}
-        @assert gamma > 0 "gamma must be positive"
-        method ∉ (:logistic, :exponential, :indicator) &&
-            throw(ArgumentError("method must be :logistic, :exponential, or :indicator"))
+        gamma > 0 || throw(ArgumentError(
+            "StateTransition: smoothness parameter gamma must be positive, got gamma=$gamma — pass gamma > 0."))
+        method ∉ (:logistic, :exponential, :indicator) && throw(ArgumentError(
+            "StateTransition: unknown transition method :$method — choose :logistic, :exponential, or :indicator."))
 
         # Compute F values
         F_values = if method == :logistic
@@ -261,11 +277,16 @@ struct StateLPModel{T<:AbstractFloat} <: AbstractLPModel
                              T_eff::Vector{Int}, cov_estimator::AbstractCovarianceEstimator,
                              varnames::Vector{String}=["y$i" for i in 1:size(Y,2)]) where {T<:AbstractFloat}
         n = size(Y, 2)
-        @assert 1 <= shock_var <= n
-        @assert all(1 .<= response_vars .<= n)
-        @assert length(state.state_var) == size(Y, 1) "state_var must have same length as Y"
-        @assert length(B_expansion) == horizon + 1
-        @assert length(B_recession) == horizon + 1
+        1 <= shock_var <= n || throw(ArgumentError(
+            "StateLPModel: shock_var=$shock_var is out of bounds for $n variables — choose an index in 1:$n."))
+        all(1 .<= response_vars .<= n) || throw(ArgumentError(
+            "StateLPModel: response_vars=$response_vars contains indices outside 1:$n — pass indices within 1:$n."))
+        length(state.state_var) == size(Y, 1) || throw(DimensionMismatch(
+            "StateLPModel: state.state_var length ($(length(state.state_var))) must equal Y row count ($(size(Y, 1))) — align state_var with Y."))
+        length(B_expansion) == horizon + 1 || throw(DimensionMismatch(
+            "StateLPModel: length(B_expansion)=$(length(B_expansion)) does not match horizon + 1 = $(horizon + 1)."))
+        length(B_recession) == horizon + 1 || throw(DimensionMismatch(
+            "StateLPModel: length(B_recession)=$(length(B_recession)) does not match horizon + 1 = $(horizon + 1)."))
         new{T}(Y, shock_var, response_vars, horizon, lags, state, B_expansion,
                B_recession, residuals, vcov_expansion, vcov_recession, vcov_diff,
                T_eff, cov_estimator, varnames)
@@ -293,8 +314,10 @@ struct PropensityScoreConfig{T<:AbstractFloat}
 
     function PropensityScoreConfig{T}(method::Symbol, trimming::Tuple{T,T},
                                        normalize::Bool) where {T<:AbstractFloat}
-        method ∉ (:logit, :probit) && throw(ArgumentError("method must be :logit or :probit"))
-        @assert 0 <= trimming[1] < trimming[2] <= 1 "trimming must be in [0,1]"
+        method ∉ (:logit, :probit) && throw(ArgumentError(
+            "PropensityScoreConfig: unknown method :$method — choose :logit or :probit."))
+        (0 <= trimming[1] < trimming[2] <= 1) || throw(ArgumentError(
+            "PropensityScoreConfig: trimming=$trimming must satisfy 0 ≤ lower < upper ≤ 1 — provide a valid probability interval."))
         new{T}(method, trimming, normalize)
     end
 end
@@ -361,14 +384,22 @@ struct PropensityLPModel{T<:AbstractFloat} <: AbstractLPModel
                                   varnames::Vector{String}=["y$i" for i in 1:size(Y,2)],
                                   estimator::Symbol=:ipw) where {T<:AbstractFloat}
         n = size(Y, 2)
-        @assert length(treatment) == size(Y, 1)
-        @assert all(1 .<= response_vars .<= n)
-        @assert size(covariates, 1) == size(Y, 1)
-        @assert length(propensity_scores) == size(Y, 1)
-        @assert all(0 .<= propensity_scores .<= 1)
-        @assert size(ate, 1) == horizon + 1
-        @assert size(ate, 2) == length(response_vars)
-        @assert estimator in (:ipw, :doubly_robust) "estimator must be :ipw or :doubly_robust"
+        length(treatment) == size(Y, 1) || throw(DimensionMismatch(
+            "PropensityLPModel: treatment length ($(length(treatment))) must equal Y row count ($(size(Y, 1)))."))
+        all(1 .<= response_vars .<= n) || throw(ArgumentError(
+            "PropensityLPModel: response_vars=$response_vars contains indices outside 1:$n — pass indices within 1:$n."))
+        size(covariates, 1) == size(Y, 1) || throw(DimensionMismatch(
+            "PropensityLPModel: covariates row count ($(size(covariates, 1))) must equal Y row count ($(size(Y, 1)))."))
+        length(propensity_scores) == size(Y, 1) || throw(DimensionMismatch(
+            "PropensityLPModel: propensity_scores length ($(length(propensity_scores))) must equal Y row count ($(size(Y, 1)))."))
+        all(0 .<= propensity_scores .<= 1) || throw(ArgumentError(
+            "PropensityLPModel: propensity_scores must lie in [0, 1], got range ($(minimum(propensity_scores)), $(maximum(propensity_scores))) — clamp or validate propensity score estimates."))
+        size(ate, 1) == horizon + 1 || throw(DimensionMismatch(
+            "PropensityLPModel: ate row count ($(size(ate, 1))) must equal horizon + 1 = $(horizon + 1)."))
+        size(ate, 2) == length(response_vars) || throw(DimensionMismatch(
+            "PropensityLPModel: ate column count ($(size(ate, 2))) must equal length(response_vars)=$(length(response_vars))."))
+        estimator in (:ipw, :doubly_robust) || throw(ArgumentError(
+            "PropensityLPModel: unknown estimator :$estimator — choose :ipw or :doubly_robust."))
         new{T}(Y, collect(Bool, treatment), response_vars, covariates, horizon, propensity_scores,
                ipw_weights, B, residuals, vcov, ate, ate_se, config, T_eff, cov_estimator, varnames,
                estimator)

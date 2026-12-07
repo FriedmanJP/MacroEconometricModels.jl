@@ -234,7 +234,7 @@ const _CT = MacroEconometricModels
         @test_throws ArgumentError CTTwoAsset(; a_power=0.0)
         @test_throws ArgumentError CTTwoAsset(; a_power=1.5)
         @test_throws ArgumentError CTTwoAsset(; b_power=-0.2)
-        @test_throws AssertionError CTTwoAsset(; r_a=0.01, r_b=0.02)   # premium must be > 0
+        @test_throws ArgumentError CTTwoAsset(; r_a=0.01, r_b=0.02)   # premium must be > 0
     end
 
     @testset "stationarity diagnostic" begin

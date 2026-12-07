@@ -1614,7 +1614,8 @@ function _to_bvar_posterior(post::DSGEVARPosterior{T}) where {T<:AbstractFloat}
 end
 
 Base.size(post::DSGEVARPosterior, dim::Int) =
-    dim == 1 ? post.n_draws : error("DSGEVARPosterior has 1 dimension (n_draws)")
+    dim == 1 ? post.n_draws : throw(ArgumentError(
+        "size(::DSGEVARPosterior, dim): DSGEVARPosterior has 1 dimension (n_draws=$(post.n_draws)), got dim=$dim — pass dim=1."))
 Base.length(post::DSGEVARPosterior) = post.n_draws
 varnames(post::DSGEVARPosterior) = post.varnames
 marginal_likelihood(post::DSGEVARPosterior) = post.log_marginal_likelihood

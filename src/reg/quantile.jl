@@ -1016,7 +1016,7 @@ end
 """
     report(m::QuantileRegModel)
 
-Print one Stata-style coefficient table per quantile, plus the check-function loss and the
+Print one publication-style coefficient table per quantile, plus the check-function loss and the
 Koenker-Machado pseudo-`R¹`.
 """
 function report(io::IO, m::QuantileRegModel{T}) where {T}

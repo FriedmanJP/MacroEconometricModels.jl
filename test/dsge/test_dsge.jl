@@ -143,12 +143,12 @@ end
         0, Int[], Float64[]
     )
     # Wrong Gamma0 size
-    @test_throws AssertionError LinearDSGE{Float64}(
+    @test_throws DimensionMismatch LinearDSGE{Float64}(
         Matrix{Float64}(I, 3, 3), Matrix{Float64}(I, 2, 2),
         zeros(2), ones(2, 1), zeros(2, 0), spec
     )
     # Wrong C length
-    @test_throws AssertionError LinearDSGE{Float64}(
+    @test_throws DimensionMismatch LinearDSGE{Float64}(
         Matrix{Float64}(I, 2, 2), Matrix{Float64}(I, 2, 2),
         zeros(3), ones(2, 1), zeros(2, 0), spec
     )
@@ -314,11 +314,11 @@ end
         [1, 1], :gensys, [0.5+0.0im], spec, ld
     )
     # Wrong method
-    @test_throws AssertionError DSGEEstimation{Float64}(
+    @test_throws ArgumentError DSGEEstimation{Float64}(
         [0.9], [0.01;;], [:ρ], :invalid_method, 0.0, 1.0, sol, true, spec
     )
     # Mismatched theta/param_names length
-    @test_throws AssertionError DSGEEstimation{Float64}(
+    @test_throws DimensionMismatch DSGEEstimation{Float64}(
         [0.9, 0.1], [0.01;;], [:ρ], :irf_matching, 0.0, 1.0, sol, true, spec
     )
 end

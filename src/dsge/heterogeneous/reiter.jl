@@ -157,8 +157,10 @@ function _reiter_linearize(ss::HASteadyState{T}, ip::IndividualProblem{T},
             n_reduced=n_reduced, dx=dx, n_sim=n_sim, het_params=het_params,
             rng=rng, hh_solver=hh_solver)
     end
-    @assert grid.n_dims == 1 "Reiter linearization requires a one- or two-asset grid"
-    @assert ip.n_asset_dims == 1 "One-asset Reiter requires n_asset_dims == 1"
+    grid.n_dims == 1 || throw(ArgumentError(
+        "solve (Reiter): one-asset Reiter linearization requires a 1-D or 2-D grid, got grid.n_dims = $(grid.n_dims) — pass a 1-D or 2-D HAGrid."))
+    ip.n_asset_dims == 1 || throw(ArgumentError(
+        "solve (Reiter): one-asset Reiter linearization requires n_asset_dims == 1, got $(ip.n_asset_dims) — pass a matching IndividualProblem."))
 
     rng_actual = isnothing(rng) ? Random.Xoshiro(1234) : rng
     dx_T = T(dx)
@@ -307,7 +309,9 @@ function _reiter_linearize(ss::HASteadyState{T}, ip::IndividualProblem{T},
         A_w = sum((vec(a_pol_w) .- a_sav_ss) .* dist_ss) / dw_step
         sav_load = U_k' * a_sav_ss
 
-        @assert abs(A_r) > eps(T) "Huggett Reiter: ∂(asset demand)/∂r ≈ 0 (cannot pin rate)"
+        abs(A_r) > eps(T) || throw(SingularSystemError(
+            "solve (Reiter Huggett): asset demand sensitivity ∂(asset demand)/∂r = $A_r is numerically zero (|∂A/∂r| ≤ $(eps(T))) — cannot pin equilibrium interest rate; check grid bounds or discount factor.";
+            cond=(A_r == zero(T) ? Inf : abs(one(T) / A_r))))
 
         channel_w = gw_red .- gr_red .* (A_w / A_r)        # response of d̃ to a w shock
 
@@ -352,8 +356,9 @@ function _reiter_linearize(ss::HASteadyState{T}, ip::IndividualProblem{T},
     # these in agg_spec) and @dsge models (which store them in het_params) both work
     # (#236). A genuinely missing key errors informatively rather than defaulting.
     for k in (:alpha, :delta, :rho_z)
-        haskey(het_params, k) ||
-            error("Reiter (Aiyagari) linearization requires parameter :$k in spec params")
+        haskey(het_params, k) || throw(SpecificationError(
+            "solve (Reiter Aiyagari): model specification missing required parameter :$k (present keys: $(sort!(collect(keys(het_params))))) — declare :$k in model parameters.";
+            context="reiter"))
     end
     alpha_val = T(het_params[:alpha])
     delta_val = T(het_params[:delta])

@@ -6,7 +6,7 @@
 
 # Counterfactual module — report() displays (CF-21, #401)
 #
-# Every public result type speaks report() (Stata/EViews-style tables via
+# Every public result type speaks report() (publication-style tables via
 # _pretty_table/_coef_table) with the honesty diagnostics — implementation
 # error, spanning verdict, band polarity — carried into what users actually
 # read. Base.show stays the cheap one-liner (types.jl); the rich content

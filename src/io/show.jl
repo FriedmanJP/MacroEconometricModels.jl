@@ -4,7 +4,7 @@
 # This file is part of MacroEconometricModels.jl.
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
-# show.jl — display methods for IO types (Stata/EViews publication style)
+# show.jl — display methods for IO types (publication style)
 
 function Base.show(io::IO, d::IOData)
     println(io, "IOData: $(nsectors(d)) sector(s) × $(nregions(d)) region(s)")

@@ -113,7 +113,8 @@ function Base.show(io::IO, fc::BVARForecast{T}) where {T}
     end
 end
 
-Base.size(post::BVARPosterior, dim::Int) = dim == 1 ? post.n_draws : error("BVARPosterior has 1 dimension (n_draws)")
+Base.size(post::BVARPosterior, dim::Int) = dim == 1 ? post.n_draws : throw(ArgumentError(
+    "size(::BVARPosterior, dim): BVARPosterior is 1-dimensional (n_draws=$(post.n_draws)), got dim=$dim."))
 Base.length(post::BVARPosterior) = post.n_draws
 
 function _show_bvar_posterior(io::IO, post::BVARPosterior{T};

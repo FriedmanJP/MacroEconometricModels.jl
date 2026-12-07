@@ -1006,7 +1006,8 @@ Returns n_vars-vector of all endogenous variable levels.
 """
 function evaluate_policy(sol::ProjectionSolution{T}, x_state::AbstractVector) where {T}
     nx = nstates(sol)
-    @assert length(x_state) == nx "x_state must have $nx elements"
+    length(x_state) == nx || throw(DimensionMismatch(
+        "evaluate_policy: x_state has length $(length(x_state)), expected $nx state variable(s) — supply a vector matching nstates(sol) = $nx."))
 
     z = _scale_to_unit(Vector{T}(x_state), sol.state_bounds)
 

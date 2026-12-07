@@ -10,8 +10,8 @@ Wild cluster bootstrap for few-cluster inference (T243 / #342).
 Cluster-robust standard errors are justified asymptotically in the number of clusters
 `G`. With few clusters — the common difference-in-differences / policy-evaluation case —
 the cluster-robust `t` over-rejects badly. The remedy is the **wild cluster restricted
-(WCR) bootstrap** of Cameron, Gelbach & Miller (2008), as implemented in Stata `boottest`
-and R `fwildclusterboot`.
+(WCR) bootstrap** of Cameron, Gelbach & Miller (2008) and Roodman et al. (2019),
+matching standard wild cluster bootstrap inference (cf. R `fwildclusterboot`).
 
 Provides:
 - `WildClusterBootstrap` — the result container
@@ -22,8 +22,8 @@ References:
   Inference with Clustered Errors. *Review of Economics and Statistics*, 90(3), 414-427.
 - MacKinnon, J. G. & Webb, M. D. (2018). The Wild Bootstrap for Few (Treated) Clusters.
   *The Econometrics Journal*, 21(2), 114-135.
-- Roodman, D., MacKinnon, J. G., Nielsen, M. Ø. & Webb, M. D. (2019). Fast and Wild:
-  Bootstrap Inference in Stata Using boottest. *The Stata Journal*, 19(1), 4-60.
+- Roodman, D., MacKinnon, J. G., Nielsen, M. Ø. & Webb, M. D. (2019). *The Stata Journal*,
+  19(1), 4-60.
 """
 
 using LinearAlgebra
@@ -365,7 +365,7 @@ end
 
 Wild cluster bootstrap test of `H₀: βⱼ = null_value` with the confidence interval obtained
 by inverting the test — the few-cluster inference procedure of Cameron, Gelbach & Miller
-(2008), matching Stata `boottest`.
+(2008), matching standard wild cluster bootstrap inference.
 
 The default is the **restricted** (WCR) variant: the bootstrap data generating process is
 built from the fit that imposes the null, `y* = Xβ̃ + v_{g(i)} ẽᵢ`, with one weight `v_g`

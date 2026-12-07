@@ -597,7 +597,7 @@ function _estimate_ordered(y::AbstractVector, X::AbstractMatrix{T}, link::Symbol
 
     # ---- Covariance matrix ----
     if cov_type == :ols
-        # Classical MLE: V = (-H)^{-1} = observed-information inverse (Stata vce(oim))
+        # Classical MLE: V = (-H)^{-1} = observed-information inverse (OIM)
         _, _, H = _ordered_loglik_score_hessian(
             yint, Xm, beta, alpha, J, F_cdf, F_pdf, F_dpdf)
         vcov_mat = Matrix{T}(robust_inv(Hermitian(-H)))

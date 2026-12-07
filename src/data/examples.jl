@@ -18,10 +18,8 @@ using TOML
 function _data_dir()
     root = pkgdir(@__MODULE__)
     if root === nothing
-        throw(ErrorException(
-            "Cannot locate the MacroEconometricModels data directory " *
-            "(package path unavailable)",
-        ))
+        throw(DataValidationError(
+            "load_example: package data directory unavailable (pkgdir returned nothing)."))
     end
     return joinpath(root, "data")
 end
@@ -148,8 +146,8 @@ function load_example(name::Symbol)
 
     filename, dtype = _EXAMPLE_DATASETS[name]
     toml_file = joinpath(_data_dir(), filename)
-    isfile(toml_file) || throw(ErrorException(
-        "Dataset file not found: $toml_file"))
+    isfile(toml_file) || throw(DataValidationError(
+        "load_example: dataset file not found at '$toml_file'."))
 
     d = TOML.parsefile(toml_file)
 

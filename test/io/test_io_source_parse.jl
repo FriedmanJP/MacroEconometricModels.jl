@@ -246,7 +246,7 @@ end
         catch e
             e
         end
-        @test err isa ErrorException
+        @test err isa ArgumentError
         @test occursin("ZipFile", sprint(showerror, err))
     end
 end

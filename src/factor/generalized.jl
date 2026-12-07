@@ -732,7 +732,8 @@ function _onesided_Z(Γχ0::AbstractMatrix{T}, Γξ0::AbstractMatrix{T}, r::Int)
             continue
         end
     end
-    E === nothing && error("generalized eigenproblem (Γχ(0), Γξ(0)) failed even with jitter")
+    E === nothing && throw(SingularSystemError(
+        "estimate_gdfm_fhlz: generalized eigenproblem (Γχ(0), Γξ(0)) failed even after regularization jitter."))
     idx = sortperm(real.(E.values); rev=true)
     vecs = real.(E.vectors[:, idx[1:r]])
     ΓX0 = T.(real.((Γχ0 + Γξ0 + (Γχ0 + Γξ0)') / 2))

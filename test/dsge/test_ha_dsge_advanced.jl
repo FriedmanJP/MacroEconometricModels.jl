@@ -131,9 +131,9 @@ const _HUG_SS_M2 = compute_steady_state(_HUG_SPEC_M2; max_iter=FAST ? 80 : 200, 
         catch e
             e
         end
-        @test err isa ErrorException
+        @test err isa ArgumentError
         @test occursin("Y", err.msg)
-        @test_throws ErrorException MacroEconometricModels._build_ha_observation_equation(
+        @test_throws ArgumentError MacroEconometricModels._build_ha_observation_equation(
             sol, [:nonexistent], nothing)
     end
 
@@ -247,7 +247,7 @@ const _HUG_SS_M2 = compute_steady_state(_HUG_SPEC_M2; max_iter=FAST ? 80 : 200, 
 
         # No candidate solves (unsupported method ⇒ no HADSGESolution) ⇒ loud error, never a
         # silent original-spec substitution.
-        @test_throws ErrorException MacroEconometricModels._build_ha_result_solution(
+        @test_throws ConvergenceError MacroEconometricModels._build_ha_result_solution(
             spec, [:alpha], reshape([0.36], 1, 1), [0.0], [:K], nothing,
             :badmethod, NamedTuple())
     end
@@ -383,7 +383,7 @@ end
     ks_h = KrusellSmithSolution{Float64}(
         _HUG_SS_M2, Dict(:r => [_HUG_SS_M2.prices[:r], 0.0]), Dict(:r => 1.0),
         _HUG_SPEC_M2, false, 0)
-    @test_throws ErrorException den_haan_test(ks_h)
+    @test_throws ArgumentError den_haan_test(ks_h)
 end
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -723,7 +723,7 @@ end
     # A singular clearing Jacobian is reported, not silently inverted.
     dead = SimpleBlock(x -> [0.0 * x[1]]; inputs=[:a], outputs=[:b],
                        ss_inputs=Dict(:a => 1.0), name=:dead)
-    @test_throws ErrorException ssj_jacobian(combine_blocks(dead);
+    @test_throws SingularSystemError ssj_jacobian(combine_blocks(dead);
                                              unknowns=[:a], targets=[:b],
                                              shocks=Symbol[], T_horizon=4,
                                              target_tol=Inf)
@@ -1038,7 +1038,7 @@ end
         utility_prime_inv=(m, d) -> m > 0 ? 1 / m : Inf, income=(d, j) -> 0.0,
         options=[:only], absorbing=[true], asset_grid=[0.0, 1.0],
         income_process=inc, n_periods=3)
-    @test_throws ErrorException dcegm_solve(bad)
+    @test_throws ConvergenceError dcegm_solve(bad)
 end
 
 

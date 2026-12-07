@@ -5,7 +5,7 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 """
-LP-DiD engine matching Stata `lpdid` v1.0.2.
+LP-DiD engine matching Dube et al. (2025) `lpdid` specification.
 
 Dube, A., Girardi, D., Jordà, Ò. & Taylor, A.M. (2025).
 "A Local Projections Approach to Difference-in-Differences."
@@ -21,7 +21,7 @@ using LinearAlgebra, Statistics, Distributions
 """
     estimate_lp_did(pd::PanelData{T}, outcome, treatment, H; kwargs...) -> LPDiDResult{T}
 
-LP-DiD estimator with full feature parity to the Stata `lpdid` package v1.0.2.
+LP-DiD estimator with full feature parity to the Dube et al. (2025) `lpdid` specification.
 
 Uses the switching indicator (ΔD_{it}) as treatment, clean control samples (CCS),
 and time-only fixed effects (long differencing absorbs unit FE).
@@ -655,7 +655,7 @@ end
 # =============================================================================
 
 # With `w` supplied the period means are WEIGHTED: WLS with time dummies partials
-# out weighted period means (Stata `reghdfe [pw=]`), so unweighted demeaning would
+# out weighted period means (weighted within-group demeaning), so unweighted demeaning would
 # leave part of the time effect in the residual and change the estimand.
 function _lpdid_time_demean!(y::Vector{T}, time_ids::Vector{Int},
                              w::Union{Nothing,Vector{T}}=nothing) where {T}
@@ -690,7 +690,7 @@ function _lpdid_time_demean!(y::Vector{T}, time_ids::Vector{Int},
     end
 end
 
-# IPW weights for an equally-weighted ATE (Dube et al. 2025 / Stata lpdid
+# IPW weights for an equally-weighted ATE (Dube et al. 2025 `lpdid`
 # `reweight`): w_it = ΔD_it / p_t + (1 − ΔD_it) / (1 − p_t), with the
 # period-specific treatment propensity p_t = E[ΔD | t, CCS].
 function _lpdid_ipw_weights(d_vec::Vector{T}, time_ids::Vector{Int}) where {T}

@@ -34,8 +34,8 @@ struct VARModel{T<:AbstractFloat} <: AbstractVARModel
                       Sigma::Matrix{T}, aic::T, bic::T, hqic::T,
                       varnames::Vector{String}=["y$i" for i in 1:size(Y,2)]) where {T<:AbstractFloat}
         n = size(Y, 2)
-        @assert size(B, 1) == 1 + n*p && size(B, 2) == n "B dimensions mismatch"
-        @assert size(Sigma) == (n, n) "Sigma must be n × n"
+        size(B, 1) == 1 + n*p && size(B, 2) == n || throw(DimensionMismatch("B dimensions mismatch"))
+        size(Sigma) == (n, n) || throw(DimensionMismatch("Sigma must be n × n"))
         new{T}(Y, p, B, U, Sigma, aic, bic, hqic, varnames)
     end
 end

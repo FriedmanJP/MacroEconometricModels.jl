@@ -46,7 +46,7 @@ function estimate_var(Y::AbstractMatrix{T}, p::Int; check_stability::Bool=true, 
     Sigma = (U'U) / T_eff
 
     # Information criteria (ML estimate). Penalty uses the *system* parameter
-    # count n·k = n(1 + n p) (Lütkepohl 2005 eq. 4.3.2; Stata varsoc / EViews),
+    # count n·k = n(1 + n p) (Lütkepohl 2005 eq. 4.3.2),
     # not the per-equation regressor count k = 1+n p. The latter under-penalizes
     # by a factor ~n and makes select_lag_order return max_p on short samples (#522).
     Sigma_ml = (U'U) / T_eff
@@ -297,7 +297,7 @@ end
 """Select optimal lag order via information criterion (:aic, :bic, :hqic).
 
 All candidates are estimated on the common sample `t = max_p+1, …, T` (Lütkepohl
-2005 §4.3; Stata `varsoc`): each candidate `p` drops the same `max_p` initial
+2005 §4.3): each candidate `p` drops the same `max_p` initial
 conditions, so the `log det Σ̃` terms are computed on identical data and the
 criteria are comparable across `p`. Ragged per-candidate samples bias the
 selection toward `max_p` on short samples (#522).

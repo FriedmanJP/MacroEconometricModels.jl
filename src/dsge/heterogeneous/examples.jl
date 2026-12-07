@@ -350,8 +350,8 @@ function load_ha_example(name::Symbol; distribution::Symbol=:young)
     elseif name === :endogenous_labor
         _endogenous_labor_example()
     else
-        error("Unknown HA-DSGE example: :$name. Available: :krusell_smith, " *
-              ":one_asset_hank, :two_asset_hank, :huggett, :endogenous_labor")
+        throw(ArgumentError(
+            "load_ha_example: unknown example :$name — available examples: :krusell_smith, :one_asset_hank, :two_asset_hank, :huggett, :endogenous_labor."))
     end
     distribution === :young && return spec
     return _replace_household(spec; distribution=distribution)

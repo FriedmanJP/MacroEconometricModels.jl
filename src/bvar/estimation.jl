@@ -463,7 +463,9 @@ function forecast(post::BVARPosterior{T}, h::Int;
         end
     end
 
-    valid == 0 && error("All posterior draws are non-stationary")
+    valid == 0 && throw(ConvergenceError(
+        "irf(::BVARPosterior): all $n_use posterior draws were non-stationary (companion max |λ| ≥ 1) — inspect BVAR stability or increase prior shrinkage.";
+        iters=n_use))
     valid < n_use ÷ 2 && @warn "$(n_use - valid)/$n_use posterior draws non-stationary, skipped"
 
     # Compute posterior central tendency and credible intervals from valid draws

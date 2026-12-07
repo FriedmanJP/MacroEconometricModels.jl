@@ -227,9 +227,12 @@ function _ssj_jacobian(ss::HASteadyState{T}, ip::IndividualProblem{T},
         return _ssj_jacobian_two_asset(ss, ip, grid, income, input_var, output_var;
                                        T_horizon=T_horizon, dx=dx)
     end
-    @assert grid.n_dims == 1 "SSJ Jacobian requires a one- or two-asset grid"
-    @assert ip.n_asset_dims == 1 "One-asset SSJ Jacobian requires n_asset_dims == 1"
-    @assert haskey(ss.prices, input_var) "Input variable :$input_var not found in steady-state prices"
+    grid.n_dims == 1 || throw(ArgumentError(
+        "SSJ Jacobian: one-asset SSJ requires a 1-D or 2-D grid, got grid.n_dims = $(grid.n_dims) — pass a 1-D or 2-D HAGrid."))
+    ip.n_asset_dims == 1 || throw(ArgumentError(
+        "SSJ Jacobian: one-asset SSJ requires n_asset_dims == 1, got $(ip.n_asset_dims) — pass a matching IndividualProblem."))
+    haskey(ss.prices, input_var) || throw(ArgumentError(
+        "SSJ Jacobian: input variable :$input_var not found in steady-state prices $(sort!(collect(keys(ss.prices)))) — pass a valid steady-state price key."))
 
     dx_T = T(dx)
     Th = T_horizon
@@ -434,7 +437,8 @@ The output tuple is mapped to the DSGESolution format:
 function _ho_kalman(irf_sequence::Vector{Matrix{T}}, n_vars::Int,
                      n_shocks::Int, n_reduced::Int) where {T<:AbstractFloat}
     T_len = length(irf_sequence)
-    @assert T_len >= 2 "Need at least 2 IRF periods"
+    T_len >= 2 || throw(ArgumentError(
+        "solve (SSJ): Ho-Kalman realization requires at least 2 IRF periods, got T_horizon = $T_len — set T_horizon >= 2."))
 
     # Use h[1], h[2], ..., h[T-1] (skip h[0] which is the direct impact D)
     # Build block-Hankel matrix:

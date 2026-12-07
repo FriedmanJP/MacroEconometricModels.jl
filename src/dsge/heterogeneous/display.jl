@@ -85,7 +85,8 @@ Uses the marginal asset distribution (summed over income states) and
 finds the asset level at which cumulative mass reaches `p`.
 """
 function _wealth_percentile(d::Vector{T}, grid::HAGrid{T}, p::T) where {T<:AbstractFloat}
-    @assert zero(T) < p < one(T) "Percentile must be in (0, 1)"
+    zero(T) < p < one(T) || throw(ArgumentError(
+        "wealth percentile: p must lie in (0, 1), got $p — supply a strictly interior quantile fraction."))
 
     a_grid = grid.grids[1]
     n_a = grid.n_points[1]

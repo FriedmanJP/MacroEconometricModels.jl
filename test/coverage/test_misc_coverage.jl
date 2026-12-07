@@ -196,7 +196,7 @@
         post = estimate_bvar(Y, 2; n_draws=50, seed=1448)
         @test size(post, 1) == 50
         @test length(post) == 50
-        @test_throws ErrorException size(post, 3)
+        @test_throws ArgumentError size(post, 3)
     end
 
     # =========================================================================

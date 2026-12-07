@@ -93,9 +93,13 @@ function estimate_lp_iv(Y::AbstractMatrix{T}, shock_var::Int, instruments::Abstr
     T_obs, n = size(Y)
     n_inst = size(instruments, 2)
 
-    @assert size(instruments, 1) == T_obs "instruments must have same T as Y"
-    @assert n_inst >= 1 "need at least one instrument"
-    @assert 1 <= shock_var <= n "shock_var must be in 1:$n"
+    size(instruments, 1) == T_obs || throw(DimensionMismatch(
+        "estimate_lp_iv: instruments row count ($(size(instruments, 1))) must equal Y row count (T_obs=$T_obs) — align instruments with Y."))
+    n_inst >= 1 || throw(IdentificationError(
+        "estimate_lp_iv: order condition fails with n_instruments=$n_inst < 1 — supply at least 1 instrument column.";
+        rank=n_inst, required_rank=1))
+    1 <= shock_var <= n || throw(ArgumentError(
+        "estimate_lp_iv: shock_var=$shock_var is out of bounds for $n variables — choose an index in 1:$n."))
 
     cov_estimator = create_cov_estimator(cov_type, T; bandwidth=bandwidth)
     n_response = length(response_vars)

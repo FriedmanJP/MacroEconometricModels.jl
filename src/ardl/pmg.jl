@@ -19,7 +19,7 @@ All three methods build each unit's ARDL(p, q) in the conditional error-correcti
 References:
 - Pesaran, Shin & Smith (1999, JASA 94:621–634) — PMG.
 - Pesaran & Smith (1995, J.Econometrics 68:79–113) — MG.
-- Blackburne & Frank (2007, Stata Journal 7:197–208) — Stata `xtpmg`.
+- Blackburne & Frank (2007, Stata Journal 7:197–208) — PMG/MG/DFE panel ARDL.
 """
 
 using LinearAlgebra, Statistics, Distributions

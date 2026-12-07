@@ -778,10 +778,8 @@ function _from_serializable_ssjgejacobian(p::AbstractDict, ::Int)
     H_Z = Matrix{T}(_deser_field(p["H_Z"]))
     curlyJ = _ssj_curlyJ(T, _deser_field(p["curlyJ"]))
     fact = lu(H_U; check=false)
-    issuccess(fact) || error(
-        "ssj_jacobian: the clearing Jacobian H_U is singular. Check that every " *
-        "target actually responds to the unknowns (targets=$(p["targets"]), unknowns=$(p["unknowns"])) and " *
-        "that the DAG closes the model.")
+    issuccess(fact) || throw(SingularSystemError(
+        "load_model: clearing Jacobian H_U for SSJGEJacobian is singular — verify targets $(p["targets"]) respond to unknowns $(p["unknowns"])."))
     SSJGEJacobian{T}(
         _deser_field(p["model"]),
         Symbol[_as_symbol(s) for s in _deser_field(p["unknowns"])],

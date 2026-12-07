@@ -36,7 +36,7 @@ end
 
         Y_nan = copy(Y_ok)
         Y_nan[3, 1] = NaN
-        @test_throws ArgumentError estimate_ssvarma(Y_nan, 1, 1)
+        @test_throws DataValidationError estimate_ssvarma(Y_nan, 1, 1)
     end
 
     @testset "2. Dual Schur-Sylvester Gradient & Hessian Verification" begin

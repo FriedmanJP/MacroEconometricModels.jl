@@ -627,7 +627,7 @@ StatsAPI.pvalue(r::GregoryHansenResult) = r.adf_pvalue
 # =============================================================================
 # First-Generation Panel Unit Root Tests (EV-20, #428)
 # LLC / IPS / Breitung / Fisher / Hadri. Cross-sectional-independence battery
-# forming EViews' "Panel Unit Root Test" dialog. Result structs below; the
+# forming the standard panel unit-root test battery. Result structs below; the
 # estimator functions live in src/teststat/{llc,ips,breitung_panel,fisher_panel,
 # hadri}.jl and their show methods in src/teststat/show.jl (append-only blocks).
 # LLC/IPS/Breitung/Fisher share the UNIT-ROOT null; Hadri flips it (STATIONARITY

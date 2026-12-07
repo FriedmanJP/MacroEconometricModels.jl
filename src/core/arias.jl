@@ -800,7 +800,8 @@ function _draw_Q_with_zero_restrictions(r::SVARRestrictions, Phi::Vector{Matrix{
         ortho_constraints = [Vector{T}(Q[:, k]) for k in 1:j-1]
         Q[:, j] = _draw_null_space_vector(vcat(zero_constraints, ortho_constraints), n; rng=rng)
     end
-    @assert norm(Q' * Q - I) < 1e-10 "Q not orthogonal"
+    norm(Q' * Q - I) < 1e-10 || throw(IdentificationError(
+        "identify_arias: orthogonal draw Q failed orthogonality tolerance (‖Q'Q - I‖ = $(norm(Q' * Q - I)))."))
     Q
 end
 
@@ -931,7 +932,7 @@ function _compute_ZF(restrictions::SVARRestrictions, Phi::Vector{<:AbstractMatri
             push!(rows, Vector{T}((Phi[zr.horizon + 1] * L)[zr.variable, :]))
         elseif zr isa LongRunZeroRestriction
             if C1_local === nothing
-                B === nothing && error("long-run zero restrictions require the reduced-form B")
+                B === nothing && throw(ArgumentError("identify_arias: long-run zero restrictions require reduced-form VAR coefficient matrix B."))
                 p = (size(B, 1) - 1) ÷ n
                 C1_local = _C1_from_B(B, n, p)
             end
@@ -941,7 +942,7 @@ function _compute_ZF(restrictions::SVARRestrictions, Phi::Vector{<:AbstractMatri
             e[zr.variable] = one(T)
             push!(rows, Vector{T}(L \ e))
         elseif zr isa AplusZeroRestriction
-            B === nothing && error("A+ zero restrictions require the reduced-form B")
+            B === nothing && throw(ArgumentError("identify_arias: A+ zero restrictions require reduced-form VAR coefficient matrix B."))
             if LinvT === nothing
                 LinvT = Matrix{T}(L' \ I(n))
             end
@@ -1566,7 +1567,8 @@ function identify_arias(model::VARModel{T}, restrictions::SVARRestrictions, hori
                         ) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     n = nvars(model)
-    @assert restrictions.n_vars == n "Restriction dimension must match model"
+    restrictions.n_vars == n || throw(DimensionMismatch(
+        "identify_arias: restriction variable count ($(restrictions.n_vars)) does not match model variable count ($n)."))
     check_id && _assert_rwz_identified(restrictions, model; rng=rng)
 
     has_narrative = _has_narrative(restrictions)

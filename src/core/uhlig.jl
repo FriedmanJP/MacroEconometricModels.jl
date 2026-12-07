@@ -130,7 +130,8 @@ function _spherical_to_unit_vector(
     theta::AbstractVector{T}, m::Int,
 ) where {T<:AbstractFloat}
     m == 1 && return ones(T, 1)
-    @assert length(theta) == m - 1 "Need $(m - 1) angles for R^$m, got $(length(theta))"
+    length(theta) == m - 1 || throw(DimensionMismatch(
+        "_hypersphere_point: expected $(m - 1) angles for R^$m, got $(length(theta))."))
 
     x = zeros(T, m)
     x[1] = cos(theta[1])
@@ -531,9 +532,8 @@ function identify_uhlig(model::VARModel{T}, restrictions::SVARRestrictions, hori
     end
     rng = _resolve_repro_rng(rng, seed)
     n = nvars(model)
-    @assert restrictions.n_vars == n (
-        "Restriction dimension ($(restrictions.n_vars)) must match model ($n)"
-    )
+    restrictions.n_vars == n || throw(DimensionMismatch(
+        "identify_uhlig: restriction dimension ($(restrictions.n_vars)) must match model variable count ($n)."))
     sig = _uhlig_scale(model, scale)
 
     # Need sign restrictions for penalty function
@@ -605,7 +605,9 @@ function identify_uhlig(model::VARModel{T}, restrictions::SVARRestrictions, hori
 
         best_idx = argmin(first.(results_phase1))
         best_val, best_theta = results_phase1[best_idx]
-        best_val == T(Inf) && error("All starting points failed in Phase 1")
+        best_val == T(Inf) && throw(ConvergenceError(
+            "identify_uhlig: optimization failed from all $(length(results_phase1)) starting points in Phase 1 — check restrictions or increase n_starts.";
+            residual=Float64(best_val)))
 
         # =====================================================================
         # Phase 2: Local refinement from best solution (multi-threaded)

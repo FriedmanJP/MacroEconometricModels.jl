@@ -9,8 +9,8 @@ Empirical-distribution-function (EDF) goodness-of-fit battery (EV-26, #434).
 
 `edf_test(y; dist, test, params)` runs the Kolmogorov–Smirnov / Lilliefors /
 Cramér–von Mises (W²) / Anderson–Darling (A²) / Watson (U²) statistics against a
-specified or ML-estimated continuous distribution, mirroring EViews' "Empirical
-distribution tests".
+specified or ML-estimated continuous distribution (empirical distribution
+goodness-of-fit tests).
 
 For sorted probability-integral transforms `z₍ᵢ₎ = F(y₍ᵢ₎; θ̂)` the statistics are
 
