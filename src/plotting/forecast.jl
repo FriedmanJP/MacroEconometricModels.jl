@@ -96,13 +96,13 @@ function plot_result(fc::ARIMAForecast{T};
 
     if history !== nothing
         push!(series_keys, "hist"); push!(series_names, "History")
-        push!(series_colors, _PLOT_COLORS[1]); push!(series_dash, "")
+        push!(series_colors, _PLOT_SERIES[1]); push!(series_dash, "")
     end
     push!(series_keys, "fc"); push!(series_names, "Forecast")
-    push!(series_colors, _PLOT_COLORS[2]); push!(series_dash, "6,3")
+    push!(series_colors, _PLOT_SERIES[2]); push!(series_dash, "6,3")
 
     s_json = _series_json(series_names, series_colors; keys=series_keys, dash=series_dash)
-    bands = "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\",\"color\":\"$(_PLOT_COLORS[2])\",\"alpha\":$(_PLOT_CI_ALPHA)}]"
+    bands = "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\",\"color\":\"$(_PLOT_SERIES[2])\",\"alpha\":$(_PLOT_CI_ALPHA)}]"
 
     js = _render_line_js(id, data_json, s_json;
                          bands_json=bands, xlabel="Period", ylabel="Value")
@@ -141,13 +141,13 @@ function plot_result(fc::VolatilityForecast{T};
 
     if history !== nothing
         push!(series_keys, "hist"); push!(series_names, "History")
-        push!(series_colors, _PLOT_COLORS[1]); push!(series_dash, "")
+        push!(series_colors, _PLOT_SERIES[1]); push!(series_dash, "")
     end
     push!(series_keys, "fc"); push!(series_names, "Forecast σ²")
-    push!(series_colors, _PLOT_COLORS[2]); push!(series_dash, "6,3")
+    push!(series_colors, _PLOT_SERIES[2]); push!(series_dash, "6,3")
 
     s_json = _series_json(series_names, series_colors; keys=series_keys, dash=series_dash)
-    bands = "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\",\"color\":\"$(_PLOT_COLORS[2])\",\"alpha\":$(_PLOT_CI_ALPHA)}]"
+    bands = "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\",\"color\":\"$(_PLOT_SERIES[2])\",\"alpha\":$(_PLOT_CI_ALPHA)}]"
 
     js = _render_line_js(id, data_json, s_json;
                          bands_json=bands, xlabel="Horizon", ylabel="Conditional Variance")

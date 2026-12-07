@@ -93,12 +93,12 @@ function _dist_panels(data::AbstractMatrix, idxs::Vector{Int}, varnames::Vector{
         if density
             dens_json = _kde_line_json(col; n_grid=n_grid, bw=bw)
             s_json = _series_json([varnames[vi], "Density"],
-                                  [_palette(1), _palette(2)]; keys=["bar", "d"])
+                                  [_PLOT_SERIES[1], _PLOT_SERIES[2]]; keys=["bar", "d"])
             js = _render_histogram_js(id, bins_json, s_json;
                                       density_json=dens_json, xlabel=varnames[vi],
                                       ylabel="Density")
         else
-            s_json = _series_json([varnames[vi]], [_palette(1)]; keys=["bar"])
+            s_json = _series_json([varnames[vi]], [_PLOT_SERIES[1]]; keys=["bar"])
             js = _render_histogram_js(id, bins_json, s_json;
                                       xlabel=varnames[vi], ylabel="Frequency")
         end
@@ -124,7 +124,7 @@ function _scatter2_panel(xv::AbstractVector, yv::AbstractVector,
         "fit must be :ols or :none, got :$fit"))
     id = _next_plot_id(id_prefix)
     data_json = _xy_scatter_json(xv, yv; group=ylab)
-    groups_json = _series_json([ylab], [_palette(1)])
+    groups_json = _series_json([ylab], [_PLOT_SERIES[1]])
     overlays = fit === :ols ? _ols_fit_line(xv, yv; degree=1, color=_PLOT_ALERT) : "[]"
     js = _render_scatter_js(id, data_json, groups_json;
                             line_overlays_json=overlays, xlabel=xlab, ylabel=ylab)
@@ -301,7 +301,7 @@ function _ts_line(d::TimeSeriesData{T}; vars::Union{Vector,Nothing},
             push!(rows, ["x" => _json(d.time_index[t]), "v1" => _json(d.data[t, vi])])
         end
         data_json = _json_array_of_objects(rows)
-        s_json = _series_json([d.varnames[vi]], [_palette(vi)]; keys=["v1"])
+        s_json = _series_json([d.varnames[vi]], [_PLOT_SERIES[mod1(vi, length(_PLOT_SERIES))]]; keys=["v1"])
         js = _render_line_js(id, data_json, s_json; xlabel=xlabel, ylabel="",
                              x_ticks_json=x_ticks_json, regions_json=regions)
         ptitle = subtitle_tcode ? "$(d.varnames[vi]) [$(_tcode_label(d.tcode[vi]))]" :

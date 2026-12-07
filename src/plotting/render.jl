@@ -16,6 +16,14 @@ composition, save/display/show.
 # Dark-surface custom-property values, reused by the `prefers-color-scheme: dark`
 # media query AND the explicit `:root[data-theme="dark"]` block (the latter wins so
 # the docs Solarized toggle overrides the OS setting; plotrule Theming; PLT-14).
+const _MEM_SERIES_LIGHT_CSS = join(
+    ("        --mem-series-$(i): $(_PLOT_SERIES[i]);" for i in eachindex(_PLOT_SERIES)),
+    "\n")
+
+const _MEM_SERIES_DARK_CSS = join(
+    ("        --mem-series-$(i): $(_PLOT_SERIES_DARK[i]);" for i in eachindex(_PLOT_SERIES_DARK)),
+    "\n")
+
 const _MEM_DARK_VARS = """
         --mem-bg: #0f1419;
         --mem-panel-bg: #171d24;
@@ -28,6 +36,8 @@ const _MEM_DARK_VARS = """
         --mem-axis: #454d57;
         --mem-grid: #262c34;
         --mem-zero: #8a919b;
+        --mem-alert: $(_PLOT_ALERT_DARK);
+$(_MEM_SERIES_DARK_CSS)
         --mem-tooltip-bg: rgba(232,234,237,0.94);
         --mem-tooltip-ink: #0f1419;"""
 
@@ -42,7 +52,9 @@ const _MEM_LIGHT_VARS = """
         --mem-ink-faint: #888;
         --mem-axis: #ccc;
         --mem-grid: #f0f0f0;
-        --mem-zero: #333;
+        --mem-zero: #1F2937;
+        --mem-alert: $(_PLOT_ALERT);
+$(_MEM_SERIES_LIGHT_CSS)
         --mem-tooltip-bg: rgba(0,0,0,0.82);
         --mem-tooltip-ink: #fff;"""
 
@@ -204,6 +216,10 @@ _render_fragment(p::PlotOutput) = p.fragment
 # Shared D3.js Core
 # =============================================================================
 
+const _SERIES_VAR_JSON = "{" *
+    join(("\"$(lowercase(_PLOT_SERIES[i]))\":\"var(--mem-series-$(i))\"" for i in eachindex(_PLOT_SERIES)), ",") *
+    ",\"$(lowercase(_PLOT_ALERT))\":\"var(--mem-alert)\",\"#d62728\":\"var(--mem-alert)\",\"$(lowercase(_PLOT_ZERO))\":\"var(--mem-zero)\"}"
+
 function _render_js_core()
     """
 // Shared, embed-safe core. Guarded so two PlotOutputs on one page don't collide
@@ -212,6 +228,12 @@ function _render_js_core()
 if (typeof window.__mem_core === 'undefined') {
     window.__mem_core = {
         tip: d3.select('body').append('div').attr('class','tooltip'),
+        seriesMap: $(_SERIES_VAR_JSON),
+        seriesColor: function seriesColor(c) {
+            if (!c) return c;
+            var k = String(c).toLowerCase();
+            return window.__mem_core.seriesMap[k] || c;
+        },
         fmt: function fmt(v) {
             if (v === null || v === undefined) return '';
             return Math.abs(v) >= 1000 ? v.toFixed(1) : (Math.abs(v) >= 1 ? v.toFixed(3) : v.toFixed(4));
@@ -239,17 +261,18 @@ if (typeof window.__mem_core === 'undefined') {
             items.forEach(function(e) {
                 var full = (e.label == null) ? '' : String(e.label);
                 var shown = full.length > 22 ? full.slice(0,20)+'…' : full;
+                var ecol = window.__mem_core.seriesColor(e.color);
                 var gi = leg.append('g'), sw = 12;
                 if(e.type === 'line') {
                     gi.append('line').attr('x1',0).attr('x2',16).attr('y1',0).attr('y2',0)
-                        .attr('stroke', e.color).attr('stroke-width',2).attr('stroke-dasharray', e.dash||'');
+                        .attr('stroke', ecol).attr('stroke-width',2).attr('stroke-dasharray', e.dash||'');
                     sw = 16;
                 } else if(e.type === 'circle') {
                     gi.append('circle').attr('cx',6).attr('cy',0).attr('r',5)
-                        .attr('fill', e.color).attr('opacity',0.8);
+                        .attr('fill', ecol).attr('opacity',0.8);
                 } else {
                     gi.append('rect').attr('width',12).attr('height',12).attr('y',-6)
-                        .attr('fill', e.color).attr('opacity', e.alpha==null?1:e.alpha);
+                        .attr('fill', ecol).attr('opacity', e.alpha==null?1:e.alpha);
                 }
                 var txt = gi.append('text').attr('class','legend-label').attr('x', sw+gap).attr('y',4)
                     .attr('font-size','10px').text(shown);
@@ -266,10 +289,11 @@ if (typeof window.__mem_core === 'undefined') {
     };
 }
 // var aliases are redeclaration-safe across concatenated fragments (unlike const),
-// so renderer call sites keep using fmt()/showTip()/hideTip() unchanged.
+// so renderer call sites keep using fmt()/showTip()/hideTip()/seriesColor() unchanged.
 var fmt = window.__mem_core.fmt;
 var showTip = window.__mem_core.showTip;
 var hideTip = window.__mem_core.hideTip;
+var seriesColor = window.__mem_core.seriesColor;
 """
 end
 
@@ -378,7 +402,7 @@ function _render_line_js(id::String, data_json::String, series_json::String;
     regions.forEach(rg => {
         g.append('rect').attr('x', x(rg.x0)).attr('y', 0)
             .attr('width', Math.max(0, x(rg.x1) - x(rg.x0))).attr('height', h)
-            .attr('fill', rg.color || '#888').attr('opacity', rg.alpha || 0.12);
+            .attr('fill', seriesColor(rg.color || '#888')).attr('opacity', rg.alpha || 0.12);
     });
 
     // Bands
@@ -389,7 +413,7 @@ function _render_line_js(id::String, data_json::String, series_json::String;
             .y1(d => y(d[b.hi_key]!==null ? d[b.hi_key] : 0))
             .defined(d => d[b.lo_key]!==null && d[b.hi_key]!==null);
         g.append('path').datum(data).attr('d',area)
-            .attr('fill',b.color).attr('opacity',b.alpha||0.15);
+            .attr('fill',seriesColor(b.color)).attr('opacity',b.alpha||0.15);
     });
 
     // Reference lines (axis:"y" → horizontal at y(value); axis:"x" → vertical at x(value))
@@ -397,12 +421,12 @@ function _render_line_js(id::String, data_json::String, series_json::String;
         if((r.axis||'y') === 'x') {
             g.append('line').attr('x1',x(r.value)).attr('x2',x(r.value))
                 .attr('y1',0).attr('y2',h)
-                .attr('stroke',r.color||'#999').attr('stroke-width',1)
+                .attr('stroke',seriesColor(r.color||'#999')).attr('stroke-width',1)
                 .attr('stroke-dasharray',r.dash||'4,3');
         } else {
             g.append('line').attr('x1',0).attr('x2',w)
                 .attr('y1',y(r.value)).attr('y2',y(r.value))
-                .attr('stroke',r.color||'#999').attr('stroke-width',1)
+                .attr('stroke',seriesColor(r.color||'#999')).attr('stroke-width',1)
                 .attr('stroke-dasharray',r.dash||'4,3');
         }
     });
@@ -412,7 +436,7 @@ function _render_line_js(id::String, data_json::String, series_json::String;
         const line = d3.line().x(d=>x(d.x)).y(d=>y(d[s.key]))
             .defined(d=>d[s.key]!==null);
         g.append('path').datum(data).attr('d',line)
-            .attr('fill','none').attr('stroke',s.color).attr('stroke-width',1.8)
+            .attr('fill','none').attr('stroke',seriesColor(s.color)).attr('stroke-width',1.8)
             .attr('stroke-dasharray',s.dash||'');
     });
 
@@ -436,7 +460,7 @@ $(_axis_labels_js(xlabel, ylabel))
             const x0 = x.invert(mx);
             const idx = d3.minIndex(data, d => Math.abs(d.x - x0));
             const d = data[idx];
-            let html = '<b>x='+fmt(d.x)+'</b>';
+            let html = '<b>'+((typeof _xtm !== 'undefined' && _xtm.has(d.x)) ? _xtm.get(d.x) : 'x='+fmt(d.x))+'</b>';
             series.forEach(s => { if(d[s.key]!==null) html += '<br>'+s.name+': '+fmt(d[s.key]); });
             showTip(evt, html);
         })
@@ -502,7 +526,7 @@ function _render_area_js(id::String, data_json::String, series_json::String;
     g.selectAll('.layer').data(stacked).join('path')
         .attr('class','layer')
         .attr('d', area)
-        .attr('fill', (d,i) => series[i].color)
+        .attr('fill', (d,i) => seriesColor(series[i].color))
         .attr('opacity', 0.85);
 
     g.append('g').attr('class','grid').call(d3.axisLeft(y).tickSize(-w).tickFormat(''));
@@ -598,7 +622,7 @@ function _render_bar_js(id::String, data_json::String, series_json::String;
 
         if(mode === 'stacked') {
             g.selectAll('.layer').data(stacked).join('g').attr('class','layer')
-                .attr('fill', (d,i) => series[i].color)
+                .attr('fill', (d,i) => seriesColor(series[i].color))
                 .selectAll('rect').data(d => d).join('rect')
                 .attr('y', d => y(d.data.x))
                 .attr('x', d => x(Math.min(d[0], d[1])))
@@ -614,7 +638,7 @@ function _render_bar_js(id::String, data_json::String, series_json::String;
                 .attr('x', d => barX(d.val))
                 .attr('width', d => barW(d.val))
                 .attr('height', y1.bandwidth())
-                .attr('fill', d => series.find(s=>s.key===d.key).color);
+                .attr('fill', d => seriesColor(series.find(s=>s.key===d.key).color));
         }
 
         // Zero line (vertical) — omitted on a log scale (no zero)
@@ -673,11 +697,11 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-12)"))
         const yPad = (yMax - yMin) * 0.08 || 1;
         const y = logscale ?
             d3.scaleLog().domain([yMax>0?(yMin>0?yMin:yMax/1e6):1e-6, yMax>0?yMax:1]).range([h,0]).clamp(true) :
-            d3.scaleLinear().domain([yMin - yPad, yMax + yPad]).range([h, 0]);
+            d3.scaleLinear().domain([yMin - (yMin < 0 ? yPad : 0), yMax + yPad]).range([h, 0]);
 
         g.append('g').attr('class','grid').call(d3.axisLeft(y).tickSize(-w).tickFormat(''));
         g.selectAll('.layer').data(stacked).join('g').attr('class','layer')
-            .attr('fill', (d,i) => series[i].color)
+            .attr('fill', (d,i) => seriesColor(series[i].color))
             .selectAll('rect').data(d => d).join('rect')
             .attr('x', d => x(d.data.x))
             .attr('y', d => y(Math.max(d[0], d[1])))
@@ -704,7 +728,7 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-12)"))
         const yPad = (yMax - yMin) * 0.08 || 1;
         const y = logscale ?
             d3.scaleLog().domain([yMax>0?(yMin>0?yMin:yMax/1e6):1e-6, yMax>0?yMax:1]).range([h,0]).clamp(true) :
-            d3.scaleLinear().domain([yMin - yPad, yMax + yPad]).range([h, 0]);
+            d3.scaleLinear().domain([yMin - (yMin < 0 ? yPad : 0), yMax + yPad]).range([h, 0]);
         const yBase = logscale ? y.range()[0] : y(0);
         const x1 = d3.scaleBand().domain(keys).range([0, x.bandwidth()]).padding(0.05);
 
@@ -717,7 +741,7 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-12)"))
             .attr('y', d => logscale ? (d.val>0?y(d.val):h) : y(Math.max(0, d.val)))
             .attr('height', d => logscale ? Math.max(0,yBase-y(Math.max(d.val,y.domain()[0]))) : Math.abs(y(0) - y(d.val)))
             .attr('width', x1.bandwidth())
-            .attr('fill', d => series.find(s=>s.key===d.key).color);
+            .attr('fill', d => seriesColor(series.find(s=>s.key===d.key).color));
 
         if(!logscale) {
             g.append('line').attr('x1',0).attr('x2',w)
@@ -852,10 +876,10 @@ function _render_heatmap_js(id::String, data_json::String,
     if(bestCell !== null) {
         g.append('rect').attr('x', x(bestCell.x)).attr('y', y(bestCell.y))
             .attr('width', x.bandwidth()).attr('height', y.bandwidth())
-            .attr('fill','none').attr('stroke','$(_PLOT_ALERT)').attr('stroke-width',2.5).attr('rx',1);
+            .attr('fill','none').attr('stroke','var(--mem-alert)').attr('stroke-width',2.5).attr('rx',1);
         g.append('text').attr('x', x(bestCell.x)+x.bandwidth()/2)
             .attr('y', y(bestCell.y)+y.bandwidth()/2+4).attr('text-anchor','middle')
-            .attr('font-size','12px').attr('fill','$(_PLOT_ALERT)').attr('pointer-events','none').text('★');
+            .attr('font-size','12px').attr('fill','var(--mem-alert)').attr('pointer-events','none').text('★');
     }
 
     // Axes
@@ -1000,12 +1024,12 @@ function _render_scatter_js(id::String, data_json::String, groups_json::String;
         if(r.axis === 'x') {
             g.append('line').attr('x1', x(r.value)).attr('x2', x(r.value))
                 .attr('y1', 0).attr('y2', h)
-                .attr('stroke', r.color || '#999').attr('stroke-width', 1)
+                .attr('stroke', seriesColor(r.color || '#999')).attr('stroke-width', 1)
                 .attr('stroke-dasharray', r.dash || '4,3');
         } else {
             g.append('line').attr('x1', 0).attr('x2', w)
                 .attr('y1', y(r.value)).attr('y2', y(r.value))
-                .attr('stroke', r.color || '#999').attr('stroke-width', 1)
+                .attr('stroke', seriesColor(r.color || '#999')).attr('stroke-width', 1)
                 .attr('stroke-dasharray', r.dash || '4,3');
         }
     });
@@ -1017,7 +1041,7 @@ function _render_scatter_js(id::String, data_json::String, groups_json::String;
                 .attr('cx', x(s.cx)).attr('cy', y(s.cy))
                 .attr('rx', Math.abs(x(s.cx + s.r) - x(s.cx)))
                 .attr('ry', Math.abs(y(s.cy + s.r) - y(s.cy)))
-                .attr('fill', 'none').attr('stroke', s.color || '#999')
+                .attr('fill', 'none').attr('stroke', seriesColor(s.color || '#999'))
                 .attr('stroke-width', 1).attr('stroke-dasharray', s.dash || '4,3');
         }
     });
@@ -1027,7 +1051,7 @@ function _render_scatter_js(id::String, data_json::String, groups_json::String;
         g.append('line')
             .attr('x1', x(o.x1)).attr('y1', y(o.y1))
             .attr('x2', x(o.x2)).attr('y2', y(o.y2))
-            .attr('stroke', o.color || '#d62728').attr('stroke-width', 1.5)
+            .attr('stroke', seriesColor(o.color || 'var(--mem-alert)')).attr('stroke-width', 1.5)
             .attr('stroke-dasharray', o.dash || '');
     });
 
@@ -1040,7 +1064,7 @@ function _render_scatter_js(id::String, data_json::String, groups_json::String;
         .attr('cx', d => x(d.x))
         .attr('cy', d => y(d.y))
         .attr('r', 5)
-        .attr('fill', d => colorMap[d.group] || '#999')
+        .attr('fill', d => seriesColor(colorMap[d.group] || '#999'))
         .attr('opacity', 0.8)
         .attr('stroke', '#fff')
         .attr('stroke-width', 0.5)
@@ -1063,11 +1087,11 @@ function _render_scatter_js(id::String, data_json::String, groups_json::String;
                 .y1(d => y(d.hi !== null && d.hi !== undefined ? d.hi : d.y))
                 .defined(d => d.lo !== null && d.lo !== undefined && d.hi !== null && d.hi !== undefined);
             g.append('path').datum(pts).attr('d', area)
-                .attr('fill', c.color || '#ff7f0e').attr('opacity', c.alpha || 0.15);
+                .attr('fill', seriesColor(c.color || 'var(--mem-series-2)')).attr('opacity', c.alpha || 0.15);
         }
         const line = d3.line().x(d => x(d.x)).y(d => y(d.y)).defined(d => d.y !== null);
         g.append('path').datum(pts).attr('d', line)
-            .attr('fill', 'none').attr('stroke', c.color || '#ff7f0e')
+            .attr('fill', 'none').attr('stroke', seriesColor(c.color || 'var(--mem-series-2)'))
             .attr('stroke-width', 2.2).attr('stroke-dasharray', c.dash || '');
     });
 
@@ -1110,7 +1134,7 @@ optional horizontal reference lines (e.g. ACF ±CI bounds).
 - `xlabel`, `ylabel`: axis labels
 """
 function _render_vbar_js(id::String, data_json::String;
-                         bar_color::String=_PLOT_COLORS[1],
+                         bar_color::String=_PLOT_SERIES[1],
                          ref_lines_json::String="[]", tip_label::String="",
                          integer_x::Bool=false,
                          xlabel::String="", ylabel::String="")
@@ -1164,7 +1188,7 @@ function _render_vbar_js(id::String, data_json::String;
     refLines.forEach(r => {
         g.append('line').attr('x1',0).attr('x2',w)
             .attr('y1',y(r.value)).attr('y2',y(r.value))
-            .attr('stroke',r.color||'#d62728').attr('stroke-width',1)
+            .attr('stroke',seriesColor(r.color||'var(--mem-alert)')).attr('stroke-width',1)
             .attr('stroke-dasharray',r.dash||'5,4');
     });
 
@@ -1178,7 +1202,7 @@ function _render_vbar_js(id::String, data_json::String;
             .attr('y', yTop)
             .attr('width', barW)
             .attr('height', Math.max(0.5, yBot - yTop))
-            .attr('fill', '$(bar_color)')
+            .attr('fill', seriesColor('$(bar_color)'))
             .attr('opacity', 0.85);
     });
 
@@ -1254,7 +1278,7 @@ function _render_histogram_js(id::String, bins_json::String, series_json::String
     g.append('g').attr('class','grid').call(d3.axisLeft(y).tickSize(-w).tickFormat(''));
 
     // Bars (contiguous, no band gaps)
-    const barColor = (series[0] && series[0].color) || '#1f77b4';
+    const barColor = seriesColor((series[0] && series[0].color) || 'var(--mem-series-1)');
     g.selectAll('rect.bar').data(bins).join('rect').attr('class','bar')
         .attr('x', d => x(d.x0))
         .attr('y', d => y(d.y !== null ? d.y : 0))
@@ -1268,7 +1292,7 @@ function _render_histogram_js(id::String, bins_json::String, series_json::String
 
     // Density overlay
     if(density.length > 0) {
-        const dcolor = (series[1] && series[1].color) || '#d62728';
+        const dcolor = seriesColor((series[1] && series[1].color) || 'var(--mem-alert)');
         const dline = d3.line().x(d => x(d.x)).y(d => y(d.d)).defined(d => d.d !== null);
         g.append('path').datum(density).attr('d', dline)
             .attr('fill','none').attr('stroke', dcolor).attr('stroke-width', 1.8);
@@ -1278,10 +1302,10 @@ function _render_histogram_js(id::String, bins_json::String, series_json::String
     refLines.forEach(r => {
         if((r.axis||'y') === 'x') {
             g.append('line').attr('x1',x(r.value)).attr('x2',x(r.value)).attr('y1',0).attr('y2',h)
-                .attr('stroke',r.color||'#999').attr('stroke-width',1).attr('stroke-dasharray',r.dash||'4,3');
+                .attr('stroke',seriesColor(r.color||'#999')).attr('stroke-width',1).attr('stroke-dasharray',r.dash||'4,3');
         } else {
             g.append('line').attr('x1',0).attr('x2',w).attr('y1',y(r.value)).attr('y2',y(r.value))
-                .attr('stroke',r.color||'#999').attr('stroke-width',1).attr('stroke-dasharray',r.dash||'4,3');
+                .attr('stroke',seriesColor(r.color||'#999')).attr('stroke-width',1).attr('stroke-dasharray',r.dash||'4,3');
         }
     });
 
@@ -1359,14 +1383,14 @@ function _render_box_js(id::String, boxes_json::String;
 
         boxes.forEach(b => {
             const yc = band(b.group), mid = yc + bw/2;
-            g.append('line').attr('x1',val(b.whislo)).attr('x2',val(b.whishi)).attr('y1',mid).attr('y2',mid).attr('stroke','#555');
-            [b.whislo,b.whishi].forEach(v => g.append('line').attr('x1',val(v)).attr('x2',val(v)).attr('y1',mid-bw*0.2).attr('y2',mid+bw*0.2).attr('stroke','#555'));
+            g.append('line').attr('x1',val(b.whislo)).attr('x2',val(b.whishi)).attr('y1',mid).attr('y2',mid).attr('stroke','var(--mem-ink-muted)');
+            [b.whislo,b.whishi].forEach(v => g.append('line').attr('x1',val(v)).attr('x2',val(v)).attr('y1',mid-bw*0.2).attr('y2',mid+bw*0.2).attr('stroke','var(--mem-ink-muted)'));
             g.append('rect').attr('x',val(b.q1)).attr('y',yc).attr('width',Math.max(0,val(b.q3)-val(b.q1))).attr('height',bw)
-                .attr('fill','#1f77b4').attr('opacity',0.55).attr('stroke','#1f77b4')
+                .attr('fill','var(--mem-series-1)').attr('opacity',0.55).attr('stroke','var(--mem-series-1)')
                 .on('mouseover', function(evt){ boxTip(evt, b); }).on('mouseout', hideTip);
-            g.append('line').attr('x1',val(b.med)).attr('x2',val(b.med)).attr('y1',yc).attr('y2',yc+bw).attr('stroke','#08306b').attr('stroke-width',2);
-            if(b.mean!==null&&b.mean!==undefined) g.append('circle').attr('cx',val(b.mean)).attr('cy',mid).attr('r',2.5).attr('fill','#d62728');
-            (b.outliers||[]).forEach(v => g.append('circle').attr('cx',val(v)).attr('cy',mid).attr('r',2).attr('fill','none').attr('stroke','#d62728'));
+            g.append('line').attr('x1',val(b.med)).attr('x2',val(b.med)).attr('y1',yc).attr('y2',yc+bw).attr('stroke','var(--mem-ink-strong)').attr('stroke-width',2);
+            if(b.mean!==null&&b.mean!==undefined) g.append('circle').attr('cx',val(b.mean)).attr('cy',mid).attr('r',2.5).attr('fill','var(--mem-alert)');
+            (b.outliers||[]).forEach(v => g.append('circle').attr('cx',val(v)).attr('cy',mid).attr('r',2).attr('fill','none').attr('stroke','var(--mem-alert)'));
         });
 
         g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(d3.axisBottom(val).ticks(6));
@@ -1387,14 +1411,14 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-12)"))
 
         boxes.forEach(b => {
             const xc = band(b.group), mid = xc + bw/2;
-            g.append('line').attr('x1',mid).attr('x2',mid).attr('y1',val(b.whislo)).attr('y2',val(b.whishi)).attr('stroke','#555');
-            [b.whislo,b.whishi].forEach(v => g.append('line').attr('x1',mid-bw*0.2).attr('x2',mid+bw*0.2).attr('y1',val(v)).attr('y2',val(v)).attr('stroke','#555'));
+            g.append('line').attr('x1',mid).attr('x2',mid).attr('y1',val(b.whislo)).attr('y2',val(b.whishi)).attr('stroke','var(--mem-ink-muted)');
+            [b.whislo,b.whishi].forEach(v => g.append('line').attr('x1',mid-bw*0.2).attr('x2',mid+bw*0.2).attr('y1',val(v)).attr('y2',val(v)).attr('stroke','var(--mem-ink-muted)'));
             g.append('rect').attr('x',xc).attr('y',val(b.q3)).attr('width',bw).attr('height',Math.max(0,val(b.q1)-val(b.q3)))
-                .attr('fill','#1f77b4').attr('opacity',0.55).attr('stroke','#1f77b4')
+                .attr('fill','var(--mem-series-1)').attr('opacity',0.55).attr('stroke','var(--mem-series-1)')
                 .on('mouseover', function(evt){ boxTip(evt, b); }).on('mouseout', hideTip);
-            g.append('line').attr('x1',xc).attr('x2',xc+bw).attr('y1',val(b.med)).attr('y2',val(b.med)).attr('stroke','#08306b').attr('stroke-width',2);
-            if(b.mean!==null&&b.mean!==undefined) g.append('circle').attr('cx',mid).attr('cy',val(b.mean)).attr('r',2.5).attr('fill','#d62728');
-            (b.outliers||[]).forEach(v => g.append('circle').attr('cx',mid).attr('cy',val(v)).attr('r',2).attr('fill','none').attr('stroke','#d62728'));
+            g.append('line').attr('x1',xc).attr('x2',xc+bw).attr('y1',val(b.med)).attr('y2',val(b.med)).attr('stroke','var(--mem-ink-strong)').attr('stroke-width',2);
+            if(b.mean!==null&&b.mean!==undefined) g.append('circle').attr('cx',mid).attr('cy',val(b.mean)).attr('r',2.5).attr('fill','var(--mem-alert)');
+            (b.outliers||[]).forEach(v => g.append('circle').attr('cx',mid).attr('cy',val(v)).attr('r',2).attr('fill','none').attr('stroke','var(--mem-alert)'));
         });
 
         g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(d3.axisBottom(band).tickFormat(d => d.length>12 ? d.slice(0,10)+'..' : d));
@@ -1465,10 +1489,10 @@ function _render_fan_js(id::String, data_json::String, fan_json::String;
     refLines.forEach(r => {
         if((r.axis||'y') === 'x') {
             g.append('line').attr('x1',x(r.value)).attr('x2',x(r.value)).attr('y1',0).attr('y2',h)
-                .attr('stroke',r.color||'#999').attr('stroke-width',1).attr('stroke-dasharray',r.dash||'4,3');
+                .attr('stroke',seriesColor(r.color||'#999')).attr('stroke-width',1).attr('stroke-dasharray',r.dash||'4,3');
         } else {
             g.append('line').attr('x1',0).attr('x2',w).attr('y1',y(r.value)).attr('y2',y(r.value))
-                .attr('stroke',r.color||'#999').attr('stroke-width',1).attr('stroke-dasharray',r.dash||'4,3');
+                .attr('stroke',seriesColor(r.color||'#999')).attr('stroke-width',1).attr('stroke-dasharray',r.dash||'4,3');
         }
     });
 
@@ -1479,11 +1503,11 @@ function _render_fan_js(id::String, data_json::String, fan_json::String;
             .y1(d => y(d[b.hi_key]!==null ? d[b.hi_key] : 0))
             .defined(d => d[b.lo_key]!==null && d[b.lo_key]!==undefined && d[b.hi_key]!==null && d[b.hi_key]!==undefined);
         g.append('path').datum(data).attr('d', area)
-            .attr('fill', b.color || '#1f77b4').attr('opacity', b.alpha || 0.15);
+            .attr('fill', seriesColor(b.color || 'var(--mem-series-1)')).attr('opacity', b.alpha || 0.15);
     });
 
     // Central (median/mean) line
-    const medColor = fan.length > 0 ? (fan[fan.length-1].color || '#1f77b4') : '#1f77b4';
+    const medColor = seriesColor(fan.length > 0 ? (fan[fan.length-1].color || 'var(--mem-series-1)') : 'var(--mem-series-1)');
     const mline = d3.line().x(d => x(d.x)).y(d => y(d[medKey]))
         .defined(d => d[medKey]!==null && d[medKey]!==undefined);
     g.append('path').datum(data).attr('d', mline)
@@ -1496,7 +1520,7 @@ function _render_fan_js(id::String, data_json::String, fan_json::String;
 $(_axis_labels_js(xlabel, ylabel))
 
     // Legend — one entry per band (quantile pair) + the central line, width-aware (PLT-16)
-    const fanEntries = fan.map(b => ({label:b.label, color:b.color || '#1f77b4',
+    const fanEntries = fan.map(b => ({label:b.label, color:b.color || 'var(--mem-series-1)',
         type:'rect', alpha: b.alpha || 0.15}));
     fanEntries.push({label:centralLabel, color:medColor, type:'line'});
     window.__mem_core.legend(g, fanEntries, w, 0);
@@ -1509,7 +1533,7 @@ $(_axis_labels_js(xlabel, ylabel))
             const x0 = x.invert(mx);
             const idx = d3.minIndex(data, d => Math.abs(d.x - x0));
             const d = data[idx];
-            let html = '<b>x='+fmt(d.x)+'</b>';
+            let html = '<b>'+((typeof _xtm !== 'undefined' && _xtm.has(d.x)) ? _xtm.get(d.x) : 'x='+fmt(d.x))+'</b>';
             if(d[medKey]!==null && d[medKey]!==undefined) html += '<br>'+centralLabel+': '+fmt(d[medKey]);
             fan.forEach(b => {
                 if(d[b.lo_key]!==null && d[b.hi_key]!==null && d[b.lo_key]!==undefined && d[b.hi_key]!==undefined)
@@ -1587,23 +1611,24 @@ function _render_whisker_js(id::String, data_json::String;
     refLines.forEach(r => {
         if((r.axis||'y') === 'x') {
             g.append('line').attr('x1',x(r.value)).attr('x2',x(r.value)).attr('y1',0).attr('y2',h)
-                .attr('stroke',r.color||'#999').attr('stroke-width',1).attr('stroke-dasharray',r.dash||'4,3');
+                .attr('stroke',seriesColor(r.color||'#999')).attr('stroke-width',1).attr('stroke-dasharray',r.dash||'4,3');
         } else {
             g.append('line').attr('x1',0).attr('x2',w).attr('y1',y(r.value)).attr('y2',y(r.value))
-                .attr('stroke',r.color||'#999').attr('stroke-width',1).attr('stroke-dasharray',r.dash||'4,3');
+                .attr('stroke',seriesColor(r.color||'#999')).attr('stroke-width',1).attr('stroke-dasharray',r.dash||'4,3');
         }
     });
 
     // Whiskers (+ caps) — skipped at the reference period (no CI there)
     const capW = Math.max(3, Math.min(9, w / Math.max(data.length,1) * 0.3));
+    const wcol = seriesColor('$(color)');
     data.forEach(d => {
         if(d.ref === 1 || d.lo===null || d.hi===null) return;
         g.append('line').attr('x1',x(d.x)).attr('x2',x(d.x)).attr('y1',y(d.lo)).attr('y2',y(d.hi))
-            .attr('stroke','$(color)').attr('stroke-width',1.5);
+            .attr('stroke',wcol).attr('stroke-width',1.5);
         g.append('line').attr('x1',x(d.x)-capW/2).attr('x2',x(d.x)+capW/2).attr('y1',y(d.lo)).attr('y2',y(d.lo))
-            .attr('stroke','$(color)').attr('stroke-width',1.5);
+            .attr('stroke',wcol).attr('stroke-width',1.5);
         g.append('line').attr('x1',x(d.x)-capW/2).attr('x2',x(d.x)+capW/2).attr('y1',y(d.hi)).attr('y2',y(d.hi))
-            .attr('stroke','$(color)').attr('stroke-width',1.5);
+            .attr('stroke',wcol).attr('stroke-width',1.5);
     });
 
     // Points: filled dot per event time; HOLLOW marker at the reference period
@@ -1611,10 +1636,10 @@ function _render_whisker_js(id::String, data_json::String;
         if(d.y===null) return;
         if(d.ref === 1) {
             g.append('circle').attr('cx',x(d.x)).attr('cy',y(d.y)).attr('r',5)
-                .attr('fill','none').attr('stroke','$(color)').attr('stroke-width',1.6);
+                .attr('fill','none').attr('stroke',wcol).attr('stroke-width',1.6);
         } else {
             g.append('circle').attr('cx',x(d.x)).attr('cy',y(d.y)).attr('r',4)
-                .attr('fill','$(color)').attr('stroke','#fff').attr('stroke-width',0.8);
+                .attr('fill',wcol).attr('stroke','#fff').attr('stroke-width',0.8);
         }
     });
 
@@ -1653,14 +1678,14 @@ error bars.
 
 - `id`: SVG container element ID
 - `data_json`: JSON array of {name, effect, ci_lo, ci_hi} objects
-- `color`: dot / whisker / bar color (default `_PLOT_COLORS[1]`)
+- `color`: dot / whisker / bar color (default `_PLOT_SERIES[1]`)
 - `logx`: log-scale the x (effect) axis and suppress the from-reference bars — a
   forest plot of ratios (odds/hazard/risk); requires positive effects and CI ends.
 - `ref_value`: x-position of the dashed reference line (0 for effects, 1 for ratios).
 - `xlabel`, `ylabel`: axis labels
 """
 function _render_coef_plot_js(id::String, data_json::String;
-                              color::String=_PLOT_COLORS[1],
+                              color::String=_PLOT_SERIES[1],
                               logx::Bool=false, ref_value::Real=0,
                               xlabel::String="", ylabel::String="")
     """
@@ -1700,11 +1725,13 @@ function _render_coef_plot_js(id::String, data_json::String;
         .call(d3.axisBottom(x).tickSize(h).tickFormat(''))
         .attr('transform','translate(0,0)');
 
+    const ccol = seriesColor('$(color)');
+
     // Reference line (0 for effects, 1 for ratios) — the reserved alert color
     g.append('line')
         .attr('x1', x(refValue)).attr('x2', x(refValue))
         .attr('y1', 0).attr('y2', h)
-        .attr('stroke', '#d62728').attr('stroke-width', 1)
+        .attr('stroke', 'var(--mem-alert)').attr('stroke-width', 1)
         .attr('stroke-dasharray', '6,3');
 
     // CI whiskers (horizontal lines)
@@ -1714,7 +1741,7 @@ function _render_coef_plot_js(id::String, data_json::String;
         .attr('x2', d => x(d.ci_hi))
         .attr('y1', d => y(d.name) + y.bandwidth()/2)
         .attr('y2', d => y(d.name) + y.bandwidth()/2)
-        .attr('stroke', '$(color)')
+        .attr('stroke', ccol)
         .attr('stroke-width', 1.5);
 
     // CI caps (vertical lines at ends)
@@ -1724,13 +1751,13 @@ function _render_coef_plot_js(id::String, data_json::String;
         .attr('x1', d => x(d.ci_lo)).attr('x2', d => x(d.ci_lo))
         .attr('y1', d => y(d.name) + y.bandwidth()/2 - capH/2)
         .attr('y2', d => y(d.name) + y.bandwidth()/2 + capH/2)
-        .attr('stroke', '$(color)').attr('stroke-width', 1.5);
+        .attr('stroke', ccol).attr('stroke-width', 1.5);
     g.selectAll('.ci-cap-hi').data(data).join('line')
         .attr('class', 'ci-cap-hi')
         .attr('x1', d => x(d.ci_hi)).attr('x2', d => x(d.ci_hi))
         .attr('y1', d => y(d.name) + y.bandwidth()/2 - capH/2)
         .attr('y2', d => y(d.name) + y.bandwidth()/2 + capH/2)
-        .attr('stroke', '$(color)').attr('stroke-width', 1.5);
+        .attr('stroke', ccol).attr('stroke-width', 1.5);
 
     // Effect bars (from the reference to the effect) — linear scale only
     if(!logx) {
@@ -1740,7 +1767,7 @@ function _render_coef_plot_js(id::String, data_json::String;
             .attr('y', d => y(d.name) + y.bandwidth() * 0.15)
             .attr('width', d => Math.abs(x(d.effect) - x(refValue)))
             .attr('height', y.bandwidth() * 0.7)
-            .attr('fill', '$(color)')
+            .attr('fill', ccol)
             .attr('opacity', 0.7);
     }
 
@@ -1750,7 +1777,7 @@ function _render_coef_plot_js(id::String, data_json::String;
         .attr('cx', d => x(d.effect))
         .attr('cy', d => y(d.name) + y.bandwidth()/2)
         .attr('r', 4)
-        .attr('fill', '$(color)')
+        .attr('fill', ccol)
         .attr('stroke', '#fff')
         .attr('stroke-width', 1);
 
@@ -1798,9 +1825,9 @@ function _render_occbin_panel_js(id::String, data_json::String;
                                  lin_label::String="Linear",
                                  pw_label::String="Piecewise",
                                  bind_label::String="Binding",
-                                 lin_color::String=_PLOT_COLORS[3],
-                                 pw_color::String=_PLOT_COLORS[1],
-                                 bind_color::String="#d62728")
+                                 lin_color::String=_PLOT_SERIES[3],
+                                 pw_color::String=_PLOT_SERIES[1],
+                                 bind_color::String=_PLOT_ALERT)
     """
 (function() {
     const data = $(data_json);
@@ -1832,6 +1859,10 @@ function _render_occbin_panel_js(id::String, data_json::String;
     // Grid
     g.append('g').attr('class','grid').call(d3.axisLeft(y).tickSize(-w).tickFormat(''));
 
+    const bcol = seriesColor('$(bind_color)');
+    const lcol = seriesColor('$(lin_color)');
+    const pcol = seriesColor('$(pw_color)');
+
     // Binding-period shaded rectangles
     const xStep = w / Math.max(xVals.length - 1, 1);
     data.forEach(d => {
@@ -1841,25 +1872,25 @@ function _render_occbin_panel_js(id::String, data_json::String;
             g.append('rect')
                 .attr('x', Math.max(0, x0)).attr('y', 0)
                 .attr('width', Math.min(x1, w) - Math.max(0, x0)).attr('height', h)
-                .attr('fill', '$(bind_color)').attr('opacity', 0.08);
+                .attr('fill', bcol).attr('opacity', 0.08);
         }
     });
 
     // Zero reference line
     g.append('line').attr('x1', 0).attr('x2', w)
         .attr('y1', y(0)).attr('y2', y(0))
-        .attr('stroke', '#999').attr('stroke-width', 1).attr('stroke-dasharray', '4,3');
+        .attr('stroke', 'var(--mem-zero)').attr('stroke-width', 1).attr('stroke-dasharray', '4,3');
 
     // Linear line (dashed)
     const linLine = d3.line().x(d => x(d.h)).y(d => y(d.lin)).defined(d => d.lin !== null);
     g.append('path').datum(data).attr('d', linLine)
-        .attr('fill', 'none').attr('stroke', '$(lin_color)')
+        .attr('fill', 'none').attr('stroke', lcol)
         .attr('stroke-width', 1.8).attr('stroke-dasharray', '6,3');
 
     // Piecewise line (solid)
     const pwLine = d3.line().x(d => x(d.h)).y(d => y(d.pw)).defined(d => d.pw !== null);
     g.append('path').datum(data).attr('d', pwLine)
-        .attr('fill', 'none').attr('stroke', '$(pw_color)').attr('stroke-width', 1.8);
+        .attr('fill', 'none').attr('stroke', pcol).attr('stroke-width', 1.8);
 
     // Axes
     g.append('g').attr('class','axis').attr('transform', 'translate(0,'+h+')')
@@ -1886,7 +1917,7 @@ $(_axis_labels_js(xlabel, ylabel))
             let html = '<b>'+(tipLabel ? tipLabel+' ' : '')+d.h+'</b>';
             if(d.lin!==null) html += '<br>'+linLabel+': '+fmt(d.lin);
             if(d.pw!==null) html += '<br>'+pwLabel+': '+fmt(d.pw);
-            if(d.bind===1) html += '<br><span style="color:$(bind_color)">'+bindLabel+'</span>';
+            if(d.bind===1) html += '<br><span style="color:'+bcol+'">'+bindLabel+'</span>';
             showTip(evt, html);
         })
         .on('mouseout', hideTip);

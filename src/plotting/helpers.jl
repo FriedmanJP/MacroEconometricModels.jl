@@ -29,8 +29,9 @@ Figure-level note for a truncation (plotrule C7): `"Showing <shown> of <total>
 <kind> (raise with <kw>=)."` — used when the cap applies across every panel of a
 multi-panel figure rather than to one panel's title. Empty when nothing is capped.
 """
-_cap_note(kind::AbstractString, shown::Integer, total::Integer, kw::AbstractString) =
-    shown < total ? "Showing $(shown) of $(total) $(kind) (raise with $(kw)=)." : ""
+_cap_note(kind::AbstractString, shown::Integer, total::Integer, kw::AbstractString="") =
+    shown < total ? (isempty(kw) ? "Showing $(shown) of $(total) $(kind)." :
+                                   "Showing $(shown) of $(total) $(kind) (raise with $(kw)=).") : ""
 
 """Resolve a variable name or index to an integer index."""
 function _resolve_var(var::Union{Int,String,Nothing}, names::Vector{String}, default::Int=1)
@@ -553,7 +554,7 @@ function _fan_data_json(quantiles::AbstractMatrix, levels::AbstractVector,
 end
 
 """
-    _fan_bands_json(levels; color=_PLOT_COLORS[1], alpha_min=0.12, alpha_max=0.35) -> String
+    _fan_bands_json(levels; color=_PLOT_SERIES[1], alpha_min=0.12, alpha_max=0.35) -> String
 
 Build the `fan_json` nested-band specs for `_render_fan_js` from `levels`: each
 symmetric pair `(levels[i], levels[k+1-i])` becomes a band keyed `q{i}`/`q{k+1-i}`
@@ -561,7 +562,7 @@ symmetric pair `(levels[i], levels[k+1-i])` becomes a band keyed `q{i}`/`q{k+1-i
 (e.g. "5–95%"), in one `color` with alpha ramped from `alpha_min` (outer, widest)
 to `alpha_max` (inner). The median level is not a band.
 """
-function _fan_bands_json(levels::AbstractVector; color::String=_PLOT_COLORS[1],
+function _fan_bands_json(levels::AbstractVector; color::String=_PLOT_SERIES[1],
                          alpha_min::Real=0.12, alpha_max::Real=0.35)
     ls = sort(Float64[Float64(l) for l in levels])
     k = length(ls)
@@ -580,7 +581,7 @@ function _fan_bands_json(levels::AbstractVector; color::String=_PLOT_COLORS[1],
 end
 
 """
-    _ols_fit_line(x, y; degree=1, color="#d62728", dash="", n_seg=60) -> String
+    _ols_fit_line(x, y; degree=1, color=_PLOT_ALERT, dash="", n_seg=60) -> String
 
 Fit a degree-`degree` polynomial of `y` on `x` by OLS (non-finite pairs dropped)
 and emit `line_overlays_json` rows `[{x1, y1, x2, y2, color, dash}, …]` for the
@@ -588,7 +589,7 @@ scatter renderer's data-coordinate overlay (A4). `degree == 1` returns one segme
 higher degrees return an `n_seg`-segment polyline across the x-range.
 """
 function _ols_fit_line(x::AbstractVector, y::AbstractVector; degree::Int=1,
-                       color::String="#d62728", dash::String="", n_seg::Int=60)
+                       color::String=_PLOT_ALERT, dash::String="", n_seg::Int=60)
     idx = [i for i in eachindex(x) if isfinite(x[i]) && isfinite(y[i])]
     length(idx) < degree + 1 && return "[]"
     xv = Float64[Float64(x[i]) for i in idx]
@@ -701,8 +702,8 @@ function _residual_diagnostics_panels(resid::AbstractVector, fitted::AbstractVec
     for i in eachindex(rv)
         push!(rows1, ["x" => _json(fv[i]), "y" => _json(rv[i]), "group" => _json("resid")])
     end
-    groups1 = "[{\"name\":\"resid\",\"color\":$(_json(_PLOT_COLORS[1]))}]"
-    refs1 = "[{\"value\":0,\"color\":\"#d62728\",\"dash\":\"4,3\"}]"
+    groups1 = "[{\"name\":\"resid\",\"color\":$(_json(_PLOT_SERIES[1]))}]"
+    refs1 = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
     js1 = _render_scatter_js(id1, _json_array_of_objects(rows1), groups1;
                              ref_lines_json=refs1, xlabel="Fitted", ylabel=rlabel)
     push!(panels, _PanelSpec(id1, "Residual vs Fitted", js1))
@@ -724,8 +725,8 @@ function _residual_diagnostics_panels(resid::AbstractVector, fitted::AbstractVec
             dens2 = _json_array_of_objects(rows2)
         end
     end
-    series2 = "[{\"name\":\"Residuals\",\"color\":$(_json(_PLOT_COLORS[1]))}," *
-              "{\"name\":\"Normal\",\"color\":\"#d62728\"}]"
+    series2 = "[{\"name\":\"Residuals\",\"color\":$(_json(_PLOT_SERIES[1]))}," *
+              "{\"name\":\"Normal\",\"color\":$(_json(_PLOT_SERIES[2]))}]"
     js2 = _render_histogram_js(id2, bins2, series2; density_json=dens2,
                                xlabel=rlabel, ylabel="Density")
     push!(panels, _PanelSpec(id2, "Residual Distribution", js2))
@@ -743,10 +744,10 @@ function _residual_diagnostics_panels(resid::AbstractVector, fitted::AbstractVec
             push!(rows3, ["x" => _json(theo), "y" => _json(samp), "group" => _json("qq")])
         end
     end
-    groups3 = "[{\"name\":\"qq\",\"color\":$(_json(_PLOT_COLORS[1]))}]"
+    groups3 = "[{\"name\":\"qq\",\"color\":$(_json(_PLOT_SERIES[1]))}]"
     a = 3.5
     overlay3 = "[{\"x1\":$(_json(-a)),\"y1\":$(_json(-a)),\"x2\":$(_json(a)),\"y2\":$(_json(a))," *
-               "\"color\":\"#d62728\",\"dash\":\"4,3\"}]"
+               "\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"}]"
     js3 = _render_scatter_js(id3, _json_array_of_objects(rows3), groups3;
                              line_overlays_json=overlay3,
                              xlabel="Theoretical Quantiles", ylabel="Sample Quantiles")
@@ -763,11 +764,11 @@ function _residual_diagnostics_panels(resid::AbstractVector, fitted::AbstractVec
             push!(rows4, ["x" => _json(ar.lags[i]), "y" => _json(ar.acf[i])])
         end
         data4 = _json_array_of_objects(rows4)
-        ci4 = "[{\"value\":$(_json(ar.ci)),\"color\":\"#d62728\",\"dash\":\"5,4\"}," *
-              "{\"value\":$(_json(-ar.ci)),\"color\":\"#d62728\",\"dash\":\"5,4\"}]"
+        ci4 = "[{\"value\":$(_json(ar.ci)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,4\"}," *
+              "{\"value\":$(_json(-ar.ci)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,4\"}]"
     end
     js4 = _render_vbar_js(id4, data4;
-                          bar_color=_PLOT_COLORS[1], ref_lines_json=ci4,
+                          bar_color=_PLOT_SERIES[1], ref_lines_json=ci4,
                           xlabel="Lag", ylabel="Residual ACF")
     push!(panels, _PanelSpec(id4, "Residual ACF", js4))
 
@@ -818,3 +819,43 @@ function _matrix_heat_json(M::AbstractMatrix, row_labels::Vector{String},
     end
     _json_array_of_objects(rows)
 end
+
+# Consolidated domain JSON converters (Rule A6 / #963)
+_matrix_heatmap_json(M::AbstractMatrix, row_labels::Vector{String}, col_labels::Vector{String}) =
+    _matrix_heat_json(M, row_labels, col_labels)
+
+_plot_ic_grid_json(M::AbstractMatrix, row_labels::Vector{String}, col_labels::Vector{String}) =
+    _matrix_heat_json(M, row_labels, col_labels)
+
+_cf_tick_json(labels::Vector{String}) =
+    "[" * join(("{\"v\":$(i),\"label\":$(_json(labels[i]))}" for i in eachindex(labels)), ",") * "]"
+
+function _np_scatter_json(x::AbstractVector, y::AbstractVector, group::String)
+    rows = String[]
+    for i in eachindex(x)
+        push!(rows, "{\"x\":$(_json(x[i])),\"y\":$(_json(y[i])),\"group\":$(_json(group))}")
+    end
+    "[" * join(rows, ",\n") * "]"
+end
+
+function _ri_coef_data_json(names::AbstractVector{<:AbstractString},
+                            ests::AbstractVector{<:Real},
+                            ses::AbstractVector{<:Real},
+                            z::Real)
+    rows = Vector{Pair{String,String}}[]
+    for i in eachindex(names)
+        est = ests[i]
+        se = ses[i]
+        push!(rows, [
+            "name"   => _json(String(names[i])),
+            "effect" => _json(est),
+            "ci_lo"  => _json(est - z * se),
+            "ci_hi"  => _json(est + z * se),
+        ])
+    end
+    _json_array_of_objects(rows)
+end
+
+_dsge_coef_json(names::AbstractVector, est::AbstractVector, se::AbstractVector;
+                 z::Real=_conf_z(DEFAULT_CI_MACRO)) =
+    _ri_coef_data_json(String[string(nm) for nm in names], est, se, z)

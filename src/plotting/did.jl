@@ -37,7 +37,7 @@ function plot_result(did::DIDResult{T};
 
     # Reference lines: horizontal zero + vertical treatment line at event time 0
     # (the renderer's axis:"x" ref-line option — plotrule A4, no scale-clone).
-    refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}," *
+    refs = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}," *
            "{\"value\":0,\"color\":\"$(_PLOT_ALERT)\",\"dash\":\"6,3\",\"axis\":\"x\"}]"
 
     if style == :whisker
@@ -90,6 +90,62 @@ end
 # EventStudyLP — LP-based Event Study Plot
 # =============================================================================
 
+function _plot_event_study_whisker(coefficients::AbstractVector,
+                                   ci_lower::AbstractVector,
+                                   ci_upper::AbstractVector,
+                                   event_times::AbstractVector{<:Integer},
+                                   reference_period::Integer;
+                                   clean_controls::Bool,
+                                   outcome_var::AbstractString,
+                                   style::Symbol=:whisker,
+                                   ptitle::String="",
+                                   title::String="",
+                                   save_path::Union{String,Nothing}=nothing)
+    style in (:whisker, :ribbon) ||
+        throw(ArgumentError("style must be :whisker or :ribbon, got :$style"))
+    id = _next_plot_id("eslp")
+    label = clean_controls ? "LP-DiD" : "LP"
+    method_label = clean_controls ? "LP-DiD" : "Event Study LP"
+
+    # horizontal zero + vertical treatment line at event time 0 (axis:"x" ref-line
+    # option — plotrule A4, no scale-clone).
+    refs = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}," *
+           "{\"value\":0,\"color\":\"$(_PLOT_ALERT)\",\"dash\":\"6,3\",\"axis\":\"x\"}]"
+
+    if style == :whisker
+        data_json = _whisker_data_json(event_times, coefficients,
+                                       ci_lower, ci_upper, reference_period)
+        js = _render_whisker_js(id, data_json; color=_PLOT_SERIES[1], point_label=label,
+                                ref_lines_json=refs, integer_x=true,
+                                xlabel="Event Time", ylabel="Coefficient")
+    else
+        rows = Vector{Pair{String,String}}[]
+        for i in 1:length(event_times)
+            push!(rows, [
+                "x" => _json(event_times[i]),
+                "coef" => _json(coefficients[i]),
+                "ci_lo" => _json(ci_lower[i]),
+                "ci_hi" => _json(ci_upper[i]),
+                "zero" => "0"
+            ])
+        end
+        data_json = _json_array_of_objects(rows)
+        s_json = _series_json([label], [_PLOT_SERIES[1]]; keys=["coef"])
+        bands = "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\",\"color\":\"$(_PLOT_SERIES[1])\",\"alpha\":$(_PLOT_CI_ALPHA)}]"
+        js = _render_line_js(id, data_json, s_json;
+                             bands_json=bands, ref_lines_json=refs, integer_x=true,
+                             xlabel="Event Time", ylabel="Coefficient")
+    end
+
+    panel_title = isempty(ptitle) ? "Dynamic Treatment Effects ($method_label)" : ptitle
+    panel = _PanelSpec(id, panel_title, js)
+    fig_title = isempty(title) ? "$(outcome_var) ($(method_label))" : title
+
+    p = _make_plot([panel]; title=fig_title, ncols=1)
+    save_path !== nothing && save_plot(p, save_path)
+    p
+end
+
 """
     plot_result(eslp::EventStudyLP; style=:whisker, title="", save_path=nothing)
 
@@ -104,68 +160,23 @@ zero line, and integer event-time ticks. Title includes "(LP-DiD)" if
 function plot_result(eslp::EventStudyLP{T};
                      style::Symbol=:whisker,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
-    style in (:whisker, :ribbon) ||
-        throw(ArgumentError("style must be :whisker or :ribbon, got :$style"))
-    id = _next_plot_id("eslp")
-    label = eslp.clean_controls ? "LP-DiD" : "LP"
-
-    # horizontal zero + vertical treatment line at event time 0 (axis:"x" ref-line
-    # option — plotrule A4, no scale-clone).
-    refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}," *
-           "{\"value\":0,\"color\":\"$(_PLOT_ALERT)\",\"dash\":\"6,3\",\"axis\":\"x\"}]"
-
-    if style == :whisker
-        data_json = _whisker_data_json(eslp.event_times, eslp.coefficients,
-                                       eslp.ci_lower, eslp.ci_upper, eslp.reference_period)
-        js = _render_whisker_js(id, data_json; color=_PLOT_SERIES[1], point_label=label,
-                                ref_lines_json=refs, integer_x=true,
-                                xlabel="Event Time", ylabel="Coefficient")
-    else
-        rows = Vector{Pair{String,String}}[]
-        for i in 1:length(eslp.event_times)
-            push!(rows, [
-                "x" => _json(eslp.event_times[i]),
-                "coef" => _json(eslp.coefficients[i]),
-                "ci_lo" => _json(eslp.ci_lower[i]),
-                "ci_hi" => _json(eslp.ci_upper[i]),
-                "zero" => "0"
-            ])
-        end
-        data_json = _json_array_of_objects(rows)
-        s_json = _series_json([label], [_PLOT_SERIES[1]]; keys=["coef"])
-        bands = "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\",\"color\":\"$(_PLOT_SERIES[1])\",\"alpha\":$(_PLOT_CI_ALPHA)}]"
-        js = _render_line_js(id, data_json, s_json;
-                             bands_json=bands, ref_lines_json=refs, integer_x=true,
-                             xlabel="Event Time", ylabel="Coefficient")
-    end
-
-    method_label = eslp.clean_controls ? "LP-DiD" : "Event Study LP"
-    ptitle = "Dynamic Treatment Effects ($method_label)"
-    panel = _PanelSpec(id, ptitle, js)
-
-    if isempty(title)
-        title = "$(eslp.outcome_var) ($(method_label))"
-    end
-
-    p = _make_plot([panel]; title=title, ncols=1)
-    save_path !== nothing && save_plot(p, save_path)
-    p
+    _plot_event_study_whisker(eslp.coefficients, eslp.ci_lower, eslp.ci_upper,
+                              eslp.event_times, eslp.reference_period;
+                              clean_controls=eslp.clean_controls,
+                              outcome_var=eslp.outcome_var,
+                              style=style, title=title, save_path=save_path)
 end
 
 function plot_result(r::LPDiDResult{T};
                      style::Symbol=:whisker,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
-    eslp = EventStudyLP{T}(r.coefficients, r.se, r.ci_lower, r.ci_upper,
-                           r.event_times, r.reference_period,
-                           [zeros(T,1,1) for _ in r.event_times],
-                           [zeros(T,0,1) for _ in r.event_times],
-                           r.vcov, r.nobs_per_horizon,
-                           r.outcome_var, r.treatment_var,
-                           r.T_obs, r.n_groups, r.ylags, r.pre_window, r.post_window,
-                           true, r.cluster, r.conf_level, r.data)
-    plot_result(eslp; style=style,
-                title=isempty(title) ? "LP-DiD (Dube et al. 2025)" : title,
-                save_path=save_path)
+    _plot_event_study_whisker(r.coefficients, r.ci_lower, r.ci_upper,
+                              r.event_times, r.reference_period;
+                              clean_controls=true,
+                              outcome_var=r.outcome_var,
+                              style=style,
+                              title=isempty(title) ? "LP-DiD (Dube et al. 2025)" : title,
+                              save_path=save_path)
 end
 
 # =============================================================================
@@ -178,7 +189,7 @@ end
 Plot Bacon decomposition as a scatter plot.
 
 X-axis = 2x2 DiD estimate, Y-axis = weight, colored by comparison type.
-Horizontal dashed line at the overall TWFE estimate.
+Vertical dashed line at the overall TWFE estimate.
 """
 function plot_result(bd::BaconDecomposition{T};
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
@@ -207,7 +218,7 @@ function plot_result(bd::BaconDecomposition{T};
     for (gi, gt) in enumerate(unique_types)
         gname = get(type_names, gt, string(gt))
         push!(group_names_list, gname)
-        push!(group_colors, _PLOT_COLORS[mod1(gi, length(_PLOT_COLORS))])
+        push!(group_colors, _PLOT_SERIES[mod1(gi, length(_PLOT_SERIES))])
     end
     groups_parts = String[]
     for (gi, gname) in enumerate(group_names_list)
@@ -215,8 +226,8 @@ function plot_result(bd::BaconDecomposition{T};
     end
     groups_json = "[" * join(groups_parts, ",") * "]"
 
-    # Reference line at overall ATT (horizontal)
-    refs = "[{\"value\":$(_json(bd.overall_att)),\"color\":\"#d62728\",\"dash\":\"6,3\",\"axis\":\"x\"}]"
+    # Reference line at overall ATT (vertical)
+    refs = "[{\"value\":$(_json(bd.overall_att)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"6,3\",\"axis\":\"x\"}]"
 
     js = _render_scatter_js(id, data_json, groups_json;
                             ref_lines_json=refs,
@@ -273,7 +284,7 @@ function plot_result(hd::HonestDiDResult{T};
     # narrower/darker blue (the parent ATT line's hue).
     bands = "[{\"lo_key\":\"robust_lo\",\"hi_key\":\"robust_hi\",\"name\":\"Robust CI\",\"color\":\"$(_PLOT_SERIES[2])\",\"alpha\":0.12}," *
             "{\"lo_key\":\"orig_lo\",\"hi_key\":\"orig_hi\",\"name\":\"Original CI\",\"color\":\"$(_PLOT_SERIES[1])\",\"alpha\":0.3}]"
-    refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
+    refs = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
 
     js = _render_line_js(id, data_json, s_json;
                          bands_json=bands, ref_lines_json=refs,
@@ -314,7 +325,7 @@ function plot_result(r::NegativeWeightResult{T}; title::String="",
             for i in 1:nshow]
     id = _next_plot_id("negw")
     js = _render_bar_js(id, _json_array_of_objects(rows),
-                        _series_json(["Weight"], [_PLOT_COLORS[1]]; keys=["w"]);
+                        _series_json(["Weight"], [_PLOT_SERIES[1]]; keys=["w"]);
                         xlabel="Cohort, time", ylabel="Weight")
     capnote = length(r.weights) > nshow ?
         " (showing $(nshow) of $(length(r.weights)) pairs)" : ""

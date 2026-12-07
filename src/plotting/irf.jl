@@ -59,11 +59,11 @@ function plot_result(r::ImpulseResponse{T};
             ci_hi = r.ci_upper[1:H, vi, si]
             data_json = _irf_data_json(vals, ci_lo, ci_hi, H)
 
-            s_json = _series_json(["IRF"], [_PLOT_COLORS[1]]; keys=["irf"])
+            s_json = _series_json(["IRF"], [_PLOT_SERIES[1]]; keys=["irf"])
             has_ci = r.ci_type != :none
             bands = has_ci ?
                 "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\"," *
-                "\"color\":\"$(_PLOT_COLORS[1])\",\"alpha\":$(_PLOT_CI_ALPHA)}]" : "[]"
+                "\"color\":\"$(_PLOT_SERIES[1])\",\"alpha\":$(_PLOT_CI_ALPHA)}]" : "[]"
             refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
 
             js = _render_line_js(id, data_json, s_json;
@@ -196,9 +196,9 @@ function plot_result(r::LPImpulseResponse{T};
         ci_hi = r.ci_upper[1:H, vi]
         data_json = _irf_data_json(vals, ci_lo, ci_hi, H)
 
-        s_json = _series_json(["LP-IRF"], [_PLOT_COLORS[1]]; keys=["irf"])
+        s_json = _series_json(["LP-IRF"], [_PLOT_SERIES[1]]; keys=["irf"])
         bands = "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\"," *
-            "\"color\":\"$(_PLOT_COLORS[1])\",\"alpha\":$(_PLOT_CI_ALPHA)}]"
+            "\"color\":\"$(_PLOT_SERIES[1])\",\"alpha\":$(_PLOT_CI_ALPHA)}]"
         refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
 
         js = _render_line_js(id, data_json, s_json;

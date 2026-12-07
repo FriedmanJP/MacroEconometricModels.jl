@@ -11,15 +11,6 @@
 #   - LowessFit         → scatter of (x,y) + LOWESS line
 # =============================================================================
 
-# Build a JSON array of {x, y, group} scatter rows.
-function _np_scatter_json(x::AbstractVector, y::AbstractVector, group::String)
-    rows = String[]
-    for i in eachindex(x)
-        push!(rows, "{\"x\":$(_json(x[i])),\"y\":$(_json(y[i])),\"group\":$(_json(group))}")
-    end
-    "[" * join(rows, ",\n") * "]"
-end
-
 # Build a JSON array of {x, y, lo, hi} for the fitted line (band optional).
 function _np_fit_json(x::AbstractVector, fit::AbstractVector,
                       lo::Union{AbstractVector,Nothing},
@@ -37,7 +28,7 @@ end
 # (+ optional [lo,hi] band) from the `_np_fit_json` points. The relocated scatter
 # renderer draws the polyline and band through its OWN scales (plotrule A1/A4) —
 # no post-hoc scale-clone.
-function _np_curve_overlay_json(fit_json::String; color::String=_PLOT_COLORS[2],
+function _np_curve_overlay_json(fit_json::String; color::String=_PLOT_SERIES[2],
                                 band::Bool=false)
     "[{\"points\":$(fit_json),\"color\":$(_json(color)),\"band\":$(band ? "true" : "false"),\"alpha\":0.15}]"
 end
@@ -55,7 +46,7 @@ function plot_result(r::KernelDensity{T}; title::String="",
         push!(rows, ["x" => _json(r.x[i]), "density" => _json(r.density[i])])
     end
     data_json = _json_array_of_objects(rows)
-    s_json = _series_json(["Density"], [_PLOT_COLORS[1]]; keys=["density"])
+    s_json = _series_json(["Density"], [_PLOT_SERIES[1]]; keys=["density"])
     js = _render_line_js(id, data_json, s_json; xlabel="x", ylabel="Density")
     klab = get(_NP_KERNEL_LABEL, r.kernel, string(r.kernel))
     panels = [_PanelSpec(id, "Kernel Density ($klab, h=$(_fmt(r.bandwidth)))", js)]
@@ -82,11 +73,11 @@ function plot_result(r::KernelRegression{T}; bands::Bool=true,
     z = _conf_z(lv)
     id = _next_plot_id("kreg")
     scatter_json = _np_scatter_json(r.xdata, r.ydata, "Data")
-    groups = _series_json(["Data"], [_PLOT_COLORS[1]])
+    groups = _series_json(["Data"], [_PLOT_SERIES[1]])
     lo = bands ? (r.fitted .- z .* r.se) : nothing
     hi = bands ? (r.fitted .+ z .* r.se) : nothing
     fit_json = _np_fit_json(r.x, r.fitted, lo, hi)
-    curve = _np_curve_overlay_json(fit_json; color=_PLOT_COLORS[2], band=bands)
+    curve = _np_curve_overlay_json(fit_json; color=_PLOT_SERIES[2], band=bands)
     js = _render_scatter_js(id, scatter_json, groups;
                             curve_overlays_json=curve, xlabel="x", ylabel="y")
     mlab = get(_NP_METHOD_LABEL, r.method, string(r.method))
@@ -109,9 +100,9 @@ function plot_result(r::LowessFit{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
     id = _next_plot_id("lowess")
     scatter_json = _np_scatter_json(r.x, r.ydata, "Data")
-    groups = _series_json(["Data"], [_PLOT_COLORS[1]])
+    groups = _series_json(["Data"], [_PLOT_SERIES[1]])
     fit_json = _np_fit_json(r.x, r.fitted, nothing, nothing)
-    curve = _np_curve_overlay_json(fit_json; color=_PLOT_COLORS[2], band=false)
+    curve = _np_curve_overlay_json(fit_json; color=_PLOT_SERIES[2], band=false)
     js = _render_scatter_js(id, scatter_json, groups;
                             curve_overlays_json=curve, xlabel="x", ylabel="y")
     panels = [_PanelSpec(id, "LOWESS (f=$(_fmt(r.span)), iter=$(r.iter))", js)]

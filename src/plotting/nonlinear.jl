@@ -31,7 +31,7 @@ end
 Visualise a fitted [`ThresholdModel`](@ref).
 
 - `view=:regimes` (default): the dependent series coloured by regime
-  (`q ≤ γ̂` vs `q > γ̂`), a shared reference line at the split.
+  (`q ≤ γ̂` vs `q > γ̂`, with a horizontal reference line at `γ̂` for SETAR models).
 - `view=:ssr`: the concentrated SSR profile `S(γ)` over the threshold grid, with a
   reference line marking the SSR-minimising γ̂.
 - `view=:diagnostics`: the shared four-panel residual diagnostics (PLT-24).
@@ -68,8 +68,11 @@ function _plot_threshold_regimes(m::ThresholdModel{T}; title::String="") where {
     id = _next_plot_id("thr_reg")
     s = _series_json(["Regime 1 ($(m.qname) ≤ $(_fmt(m.gamma)))",
                       "Regime 2 ($(m.qname) > $(_fmt(m.gamma)))"],
-                     [_PLOT_COLORS[1], _PLOT_COLORS[4]]; keys=["r1", "r2"])
-    js = _render_line_js(id, data_json, s; xlabel="t", ylabel="y")
+                     [_PLOT_SERIES[1], _PLOT_SERIES[2]]; keys=["r1", "r2"])
+    refs = m.is_setar ?
+        "[{\"value\":$(_json(m.gamma)),\"axis\":\"y\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,3\"}]" :
+        "[]"
+    js = _render_line_js(id, data_json, s; ref_lines_json=refs, xlabel="t", ylabel="y")
     panel = _PanelSpec(id, "Series by Regime", js)
 
     ttl = isempty(title) ?
@@ -90,10 +93,11 @@ function _plot_threshold_ssr(m::ThresholdModel{T}; title::String="") where {T}
     data_json = _json_array_of_objects(rows)
 
     id = _next_plot_id("thr_ssr")
-    s = _series_json(["S(γ)"], [_PLOT_COLORS[2]]; keys=["ssr"])
-    # γ̂ is a vertical marker; _render_line_js only draws horizontal ref lines, so
-    # annotate γ̂ in the axis label instead of passing a value that would skew the y-range.
-    js = _render_line_js(id, data_json, s; xlabel="γ (threshold, γ̂=$(_fmt(m.gamma)))",
+    s = _series_json(["S(γ)"], [_PLOT_SERIES[2]]; keys=["ssr"])
+    # Vertical reference line marking the SSR-minimising threshold γ̂.
+    refs = "[{\"value\":$(_json(m.gamma)),\"axis\":\"x\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,3\"}]"
+    js = _render_line_js(id, data_json, s; ref_lines_json=refs,
+                         xlabel="γ (threshold, γ̂=$(_fmt(m.gamma)))",
                          ylabel="Concentrated SSR")
     panel = _PanelSpec(id, "SSR Profile", js)
 
@@ -142,7 +146,7 @@ function _plot_star_transition(m::STARModel{T}; title::String="") where {T}
     data_json = _json_array_of_objects(rows)
 
     id = _next_plot_id("star_g")
-    s = _series_json(["G(s; γ̂, ĉ)"], [_PLOT_COLORS[1]]; keys=["G"])
+    s = _series_json(["G(s; γ̂, ĉ)"], [_PLOT_SERIES[1]]; keys=["G"])
     js = _render_line_js(id, data_json, s;
                          xlabel="$(m.sname)  (transition variable)",
                          ylabel="G  (regime-2 weight)")
@@ -161,7 +165,7 @@ function _plot_star_weights(m::STARModel{T}; title::String="") where {T}
     data_json = _json_array_of_objects(rows)
 
     id = _next_plot_id("star_w")
-    s = _series_json(["G(sₜ)"], [_PLOT_COLORS[4]]; keys=["G"])
+    s = _series_json(["G(sₜ)"], [_PLOT_SERIES[2]]; keys=["G"])
     js = _render_line_js(id, data_json, s; xlabel="t", ylabel="G  (regime-2 weight)")
     panel = _PanelSpec(id, "Transition Weights over Time", js)
 
@@ -217,7 +221,7 @@ function _plot_ms_probs(m::MSRegModel{T}, probs::Matrix{T}, kind::String;
 
     id = _next_plot_id("ms_prob")
     labels = ["Regime $k (μ=$(_fmt(m.mu[k])))" for k in 1:K]
-    colors = [_PLOT_COLORS[mod1(k, length(_PLOT_COLORS))] for k in 1:K]
+    colors = [_PLOT_SERIES[mod1(k, length(_PLOT_SERIES))] for k in 1:K]
     s = _series_json(labels, colors; keys=keys)
     js = _render_area_js(id, data_json, s; xlabel="t",
                          ylabel="$kind Pr(regime)")

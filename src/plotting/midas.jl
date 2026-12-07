@@ -54,7 +54,7 @@ function _midas_weight_plot(m::MidasModel{T}, title::String) where {T}
         ])
     end
     data_json = _json_array_of_objects(rows)
-    s_json = _series_json(["Weight wₖ"], [_PLOT_COLORS[1]]; keys=["w"])
+    s_json = _series_json(["Weight wₖ"], [_PLOT_SERIES[1]]; keys=["w"])
     refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
     js = _render_line_js(id, data_json, s_json;
                          ref_lines_json=refs,
@@ -76,7 +76,7 @@ function _midas_fit_plot(m::MidasModel{T}, title::String) where {T}
     end
     data_json = _json_array_of_objects(rows)
     s_json = _series_json(["Actual", "Fitted"],
-                          [_PLOT_COLORS[1], _PLOT_COLORS[2]];
+                          [_PLOT_SERIES[1], _PLOT_SERIES[2]];
                           keys=["actual", "fitted"], dash=["", "6,3"])
     js = _render_line_js(id, data_json, s_json;
                          xlabel="Low-frequency period", ylabel="Value")

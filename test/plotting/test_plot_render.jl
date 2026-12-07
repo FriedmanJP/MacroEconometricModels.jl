@@ -784,10 +784,11 @@ end
     # PLT-13 — role-split palette, entity-stable color map, reserved red
     # -------------------------------------------------------------------------
     @testset "PLT-13 color roles + entity stability" begin
-        @test M._PLOT_ALERT == "#d62728"
-        @test !("#d62728" in M._PLOT_SERIES)                       # red excluded from series
+        @test M._PLOT_ALERT == "#C0262D"
+        @test !(M._PLOT_ALERT in M._PLOT_SERIES)                    # red excluded from series
+        @test !("#d62728" in M._PLOT_SERIES)                       # legacy red excluded too
         @test !("#ff9896" in M._PLOT_SERIES)                       # desaturated red excluded too
-        @test length(M._PLOT_SERIES) == length(M._PLOT_SERIES_DARK)
+        @test length(M._PLOT_SERIES) == length(M._PLOT_SERIES_DARK) == 16
         @test M._PLOT_SEQUENTIAL == "Blues" && M._PLOT_DIVERGING == "RdBu"
 
         cm = M._color_map(["a", "b", "c"])                         # first-seen order
@@ -1084,5 +1085,56 @@ end
         pf = plot_result(forecast(fm, 6); type=:observable, history=randn(50, 6))
         @test occursin("History", pf.html)
         @test_throws ArgumentError plot_result(forecast(fm, 6); type=:observable, history=randn(50, 3))
+    end
+
+    @testset "PDES-01/02 bugfixes & dynamic dark palette (#963, #964)" begin
+        rng = Xoshiro(5502)
+
+        # _cap_note with empty kw never emits "(raise with =)"
+        @test M._cap_note("factors", 5, 8, "") == "Showing 5 of 8 factors."
+        @test M._cap_note("factors", 8, 8, "") == ""
+        @test M._cap_note("variables", 4, 8, "max_vars") == "Showing 4 of 8 variables (raise with max_vars=)."
+
+        # Nonnegative vertical bar guard in stacked & grouped branches
+        jb = M._render_bar_js("pb_nonneg", "[{\"x\":\"A\",\"v\":1.0}]",
+                              M._series_json(["v"], [M._PLOT_SERIES[1]]; keys=["v"]))
+        @test count("yMin < 0 ? yPad : 0", jb) == 2
+
+        # Dark-surface CSS vars and live seriesColor mapping
+        css = M._render_css(1)
+        for (i, c) in enumerate(M._PLOT_SERIES_DARK)
+            @test occursin("--mem-series-$(i): $(c);", css)
+        end
+        @test occursin("--mem-alert: $(M._PLOT_ALERT_DARK);", css)
+        jsc = M._render_js_core()
+        @test occursin("seriesColor", jsc)
+        @test occursin(lowercase(M._PLOT_SERIES[1]), jsc)
+
+        # Theme-aware boxplot strokes/fills
+        jbox = M._render_box_js("bx_t", M._boxes_json(["A"], [randn(rng, 20)]))
+        @test occursin("var(--mem-series-1)", jbox)
+        @test occursin("var(--mem-ink-strong)", jbox)
+        @test occursin("var(--mem-alert)", jbox)
+
+        # CGARCH :components uses free-scale line plot (not 0..1 area plot)
+        cg = M._suppress_warnings() do
+            estimate_cgarch(simulate_garch11(n=300, seed=5502))
+        end
+        pcg = plot_result(cg; view=:components)
+        check_plot(pcg)
+        @test occursin("\"Volatility\"", pcg.html)
+        @test !occursin("d3.format('.0%')", pcg.html)
+
+        # LifeCycleSteadyState :distribution uses valid lo_key/hi_key bands (no undefined/NaN)
+        inc = M.IncomeProcess{Float64}(ones(1, 1), [1.0], [1.0], :income)
+        lc = LifeCycleOLG(; J=16, J_retire=12, survival=0.995,
+                          income=inc, a_max=40.0, n_a=30, beta=0.97, sigma=2.0,
+                          replacement=0.0, n_pop=0.0, annuities=true)
+        ss_lc = lifecycle_steady_state(lc; r_bounds=(-0.01, 0.15), tol=1e-4, max_iter=35)
+        plc = plot_result(ss_lc; view=:distribution)
+        check_plot(plc)
+        @test occursin("\"lo_key\":\"lo\"", plc.html)
+        @test occursin("\"hi_key\":\"hi\"", plc.html)
+        @test !occursin("\"lower\":[", plc.html)
     end
 end

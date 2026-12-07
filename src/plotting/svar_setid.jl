@@ -75,7 +75,7 @@ function _setid_fan_panel(id::String, data_json::String,
             "\"label\":$(_json(band_label)),\"alpha\":0.35," *
             "\"color\":$(_json(_PLOT_SERIES[1]))}]"
     end
-    refs = "[{\"value\":0,\"axis\":\"y\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"}]"
+    refs = "[{\"value\":0,\"axis\":\"y\",\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
     js = _render_fan_js(id, data_json, fan_json; median_key="med",
                         central_label=central_label, ref_lines_json=refs,
                         xlabel="Horizon", ylabel="Response")
@@ -230,7 +230,7 @@ function _plot_signset_median_target(s::SignIdentifiedSet{T};
         [_resolve_var(shock, s.shocks)]
     end
     mt = median_target(s)
-    refs = "[{\"value\":0,\"axis\":\"y\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"}]"
+    refs = "[{\"value\":0,\"axis\":\"y\",\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
     panels = _PanelSpec[]
     for vi in vars_to_plot
         for sj in shocks_to_plot
@@ -330,7 +330,7 @@ function plot_result(r::RobustBayesResult{T};
         "\"alpha\":0.20,\"color\":$(_json(_PLOT_SERIES[1]))}," *
         "{\"lo_key\":\"q2\",\"hi_key\":\"q3\",\"label\":$(_json("Single-prior $(pct)%"))," *
         "\"alpha\":0.40,\"color\":$(_json(_PLOT_SERIES[2]))}]"
-    refs = "[{\"value\":0,\"axis\":\"y\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"}]"
+    refs = "[{\"value\":0,\"axis\":\"y\",\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
 
     panels = _PanelSpec[]
     for vi in vars_to_plot
@@ -465,7 +465,7 @@ function plot_result(r::UhligSVARResult{T};
         [_resolve_var(shock, shocknames)]
     end
 
-    refs = "[{\"value\":0,\"axis\":\"y\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"}]"
+    refs = "[{\"value\":0,\"axis\":\"y\",\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
     panels = _PanelSpec[]
     for vi in vars_to_plot
         for sj in shocks_to_plot

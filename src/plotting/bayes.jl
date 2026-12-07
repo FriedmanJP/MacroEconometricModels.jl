@@ -22,8 +22,8 @@ function _predictive_hist_panel(prefix::String, ptitle::String, vals::AbstractVe
                                 bw::Real=0, n_grid::Int=200)
     bins = _histogram_bins(vals; density=true)
     dens = _kde_line_json(vals; n_grid=n_grid, bw=bw)
-    series = "[{\"name\":$(_json(barname)),\"color\":$(_json(_PLOT_COLORS[1]))}," *
-             "{\"name\":$(_json("Density")),\"color\":$(_json(_PLOT_COLORS[2]))}]"
+    series = "[{\"name\":$(_json(barname)),\"color\":$(_json(_PLOT_SERIES[1]))}," *
+             "{\"name\":$(_json("Density")),\"color\":$(_json(_PLOT_SERIES[2]))}]"
     refs = "[]"
     if observed !== nothing && isfinite(observed)
         refs = "[{\"value\":$(_json(Float64(observed))),\"axis\":\"x\"," *

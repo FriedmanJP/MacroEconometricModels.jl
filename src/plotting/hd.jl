@@ -66,7 +66,7 @@ function plot_result(hd::HistoricalDecomposition{T};
         end
         data_line = _json_array_of_objects(rows)
         s_line = _series_json(["Actual", "Reconstructed"],
-                              [_PLOT_COLORS[1], _PLOT_COLORS[2]];
+                              [_PLOT_SERIES[1], _PLOT_SERIES[2]];
                               keys=["actual", "recon"],
                               dash=["", "6,3"])
         ref_json = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
@@ -186,7 +186,7 @@ function plot_result(hd::BayesianHistoricalDecomposition{T};
             ref_json = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
             js_line = _render_line_js(id_line, _json_array_of_objects(rows),
                 _series_json(["Actual", "Reconstructed"],
-                             [_PLOT_COLORS[1], _PLOT_COLORS[2]];
+                             [_PLOT_SERIES[1], _PLOT_SERIES[2]];
                              keys=["actual", "recon"], dash=["", "6,3"]);
                 ref_lines_json=ref_json,
                 xlabel="Period", ylabel="Value")

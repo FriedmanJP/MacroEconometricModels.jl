@@ -71,7 +71,7 @@ function _mcmc_trace_panel(label::String, draws::AbstractVector, thin::Int)
     data = _json_array_of_objects(rows)
     fin = Float64[Float64(v) for v in draws if isfinite(v)]
     pm = isempty(fin) ? 0.0 : mean(fin)
-    s = "[{\"name\":$(_json("draw")),\"color\":$(_json(_PLOT_COLORS[1])),\"key\":\"val\",\"dash\":\"\"}]"
+    s = "[{\"name\":$(_json("draw")),\"color\":$(_json(_PLOT_SERIES[1])),\"key\":\"val\",\"dash\":\"\"}]"
     refs = "[{\"value\":$(_json(pm)),\"axis\":\"y\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"}]"
     id = _next_plot_id("mcmc_trace")
     js = _render_line_js(id, data, s; ref_lines_json=refs, integer_x=true,
@@ -94,7 +94,7 @@ function _mcmc_running_panel(label::String, draws::AbstractVector, thin::Int)
     data = _json_array_of_objects(rows)
     fin = Float64[Float64(v) for v in draws if isfinite(v)]
     pm = isempty(fin) ? 0.0 : mean(fin)
-    ser = "[{\"name\":$(_json("running mean")),\"color\":$(_json(_PLOT_COLORS[1])),\"key\":\"val\",\"dash\":\"\"}]"
+    ser = "[{\"name\":$(_json("running mean")),\"color\":$(_json(_PLOT_SERIES[1])),\"key\":\"val\",\"dash\":\"\"}]"
     refs = "[{\"value\":$(_json(pm)),\"axis\":\"y\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"}]"
     id = _next_plot_id("mcmc_run")
     js = _render_line_js(id, data, ser; ref_lines_json=refs, integer_x=true,
@@ -180,8 +180,8 @@ function _bayesdsge_density_panels(result::BayesianDSGE, sel::Vector{Int}, label
         data = _json_array_of_objects(rows)
         fin = Float64[v for v in draws if isfinite(v)]
         pm = isempty(fin) ? 0.0 : mean(fin)
-        s = "[{\"name\":$(_json("Posterior")),\"color\":$(_json(_PLOT_COLORS[1])),\"key\":\"post\",\"dash\":\"\"}," *
-            "{\"name\":$(_json("Prior")),\"color\":$(_json(_PLOT_COLORS[2])),\"key\":\"prior\",\"dash\":\"6,3\"}]"
+        s = "[{\"name\":$(_json("Posterior")),\"color\":$(_json(_PLOT_SERIES[1])),\"key\":\"post\",\"dash\":\"\"}," *
+            "{\"name\":$(_json("Prior")),\"color\":$(_json(_PLOT_SERIES[2])),\"key\":\"prior\",\"dash\":\"6,3\"}]"
         refs = "[{\"value\":$(_json(pm)),\"axis\":\"x\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"}]"
         id = _next_plot_id("bayes_dens")
         js = _render_line_js(id, data, s; ref_lines_json=refs, xlabel=labels[i], ylabel="Density")
@@ -252,7 +252,7 @@ function _bvar_density_panels(sel::Vector{Int}, drawfun, labels::Vector{String})
         data = _json_array_of_objects(rows)
         fin = Float64[v for v in draws if isfinite(v)]
         pm = isempty(fin) ? 0.0 : mean(fin)
-        s = "[{\"name\":$(_json("Posterior")),\"color\":$(_json(_PLOT_COLORS[1])),\"key\":\"post\",\"dash\":\"\"}]"
+        s = "[{\"name\":$(_json("Posterior")),\"color\":$(_json(_PLOT_SERIES[1])),\"key\":\"post\",\"dash\":\"\"}]"
         refs = "[{\"value\":$(_json(pm)),\"axis\":\"x\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"}]"
         id = _next_plot_id("bvar_dens")
         js = _render_line_js(id, data, s; ref_lines_json=refs, xlabel=labels[i], ylabel="Density")

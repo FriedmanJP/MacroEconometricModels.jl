@@ -10,11 +10,7 @@ PolicyCounterfactual, OPPResult, OPPSequence, CounterfactualMoments,
 SpanningDiagnostic, CounterfactualHistory, ForecastSufficiency.
 """
 
-const _CF_ZERO_REF = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
-
-# date-label tick map [{v, label}] for integer x positions
-_cf_tick_json(labels::Vector{String}) =
-    "[" * join(("{\"v\":$(i),\"label\":$(_json(labels[i]))}" for i in eachindex(labels)), ",") * "]"
+const _CF_ZERO_REF = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
 
 """
     plot_result(r::PolicyCounterfactual; vars=:all, ncols=0, title="",
@@ -48,11 +44,11 @@ function plot_result(r::PolicyCounterfactual{T};
         if bands !== nothing
             push!(cols, "lo" => Vector{Float64}(bands[bi][:, 1]))
             push!(cols, "hi" => Vector{Float64}(bands[bi][:, end]))
-            bjson = "[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"color\":\"$(_PLOT_COLORS[1])\",\"alpha\":$(_PLOT_CI_ALPHA)}]"
+            bjson = "[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"color\":\"$(_PLOT_SERIES[1])\",\"alpha\":$(_PLOT_CI_ALPHA)}]"
         end
         data = _keyed_rows_json(1:r.H, cols)
         s_json = _series_json(["Baseline", "Counterfactual"],
-                              [_PLOT_COLORS[2], _PLOT_COLORS[1]];
+                              [_PLOT_SERIES[2], _PLOT_SERIES[1]];
                               keys=["base", "cf"], dash=["5,3", ""])
         js = _render_line_js(id, data, s_json; bands_json=bjson,
                              ref_lines_json=_CF_ZERO_REF, integer_x=true,
@@ -96,7 +92,7 @@ function plot_result(r::OPPResult{T}; view::Symbol=:delta, ncols::Int=0,
         if r.bands === nothing
             data = _keyed_rows_json([string(l) for l in r.shock_labels],
                                     ["delta" => Vector{Float64}(r.delta)])
-            s_json = _series_json(["δ*"], [_PLOT_COLORS[1]]; keys=["delta"])
+            s_json = _series_json(["δ*"], [_PLOT_SERIES[1]]; keys=["delta"])
             js = _render_bar_js(id, data, s_json; mode="grouped",
                                 xlabel="Shock direction", ylabel="δ")
             push!(panels, _PanelSpec(id, "OPP δ* (plug-in)", js))
@@ -119,7 +115,7 @@ function plot_result(r::OPPResult{T}; view::Symbol=:delta, ncols::Int=0,
             data = _keyed_rows_json(1:r.H, ["base" => Vector{Float64}(r.Y_base[j]),
                                             "opp" => Vector{Float64}(r.Y_opp[j])])
             s_json = _series_json(["Announced", "Perturbed"],
-                                  [_PLOT_COLORS[2], _PLOT_COLORS[1]];
+                                  [_PLOT_SERIES[2], _PLOT_SERIES[1]];
                                   keys=["base", "opp"], dash=["5,3", ""])
             js = _render_line_js(id, data, s_json; ref_lines_json=_CF_ZERO_REF,
                                  integer_x=true, xlabel="Horizon", ylabel="Gap")
@@ -132,7 +128,7 @@ function plot_result(r::OPPResult{T}; view::Symbol=:delta, ncols::Int=0,
                                         ["base" => Vector{Float64}(r.P_base[k]),
                                          "opp" => Vector{Float64}(r.P_opp[k])])
                 s_json = _series_json(["Announced", "Recommended"],
-                                      [_PLOT_COLORS[2], _PLOT_COLORS[1]];
+                                      [_PLOT_SERIES[2], _PLOT_SERIES[1]];
                                       keys=["base", "opp"], dash=["5,3", ""])
                 js = _render_line_js(id, data, s_json; integer_x=true,
                                      xlabel="Horizon", ylabel="Instrument")
@@ -169,7 +165,7 @@ function plot_result(r::OPPSequence{T}; view::Symbol=:fan, shock::Int=1,
         if r.bands === nothing
             id = _next_plot_id("oppseq")
             data = _keyed_rows_json(1:n_d, ["delta" => Vector{Float64}(r.delta[shock, :])])
-            s_json = _series_json(["δ"], [_PLOT_COLORS[1]]; keys=["delta"])
+            s_json = _series_json(["δ"], [_PLOT_SERIES[1]]; keys=["delta"])
             js = _render_line_js(id, data, s_json; ref_lines_json=_CF_ZERO_REF,
                                  x_ticks_json=ticks, xlabel="Date", ylabel="δ")
             push!(panels, _PanelSpec(id, r.shock_labels[shock], js))
@@ -203,8 +199,7 @@ function plot_result(r::OPPSequence{T}; view::Symbol=:fan, shock::Int=1,
                                  "pref" => Vector{Float64}(r.pref_part[shock, :]),
                                  "aging" => Vector{Float64}(r.aging_part[shock, :])])
         s_json = _series_json(["δ", "δ (time-consistent)", "news", "preference", "aging"],
-                              [_PLOT_COLORS[1], _PLOT_COLORS[2], _PLOT_COLORS[3],
-                               _PLOT_COLORS[4], _PLOT_COLORS[5]];
+                              [_PLOT_SERIES[mod1(i, length(_PLOT_SERIES))] for i in 1:5];
                               keys=["delta", "tc", "news", "pref", "aging"],
                               dash=["", "5,3", "2,2", "2,2", "2,2"])
         js = _render_line_js(id, data, s_json; ref_lines_json=_CF_ZERO_REF,
@@ -237,7 +232,7 @@ function plot_result(r::CounterfactualMoments{T}; view::Symbol=:sd, ncols::Int=0
         data = _keyed_rows_json(labels, ["base" => Vector{Float64}(r.sd_base),
                                          "cf" => Vector{Float64}(r.sd_cf)])
         s_json = _series_json(["Baseline", "Counterfactual"],
-                              [_PLOT_COLORS[2], _PLOT_COLORS[1]]; keys=["base", "cf"])
+                              [_PLOT_SERIES[2], _PLOT_SERIES[1]]; keys=["base", "cf"])
         js = _render_bar_js(id, data, s_json; mode="grouped",
                             xlabel="Variable", ylabel="Std. dev.")
         push!(panels, _PanelSpec(id, "Unconditional volatility", js))
@@ -274,7 +269,7 @@ function plot_result(r::SpanningDiagnostic{T}; ncols::Int=0, title::String="",
         data = _keyed_rows_json(1:H, ["emp" => Vector{Float64}(r.x_cf_emp[i]),
                                       "full" => Vector{Float64}(r.x_cf_full[i])])
         s_json = _series_json(["Empirics only", "Model extrapolated"],
-                              [_PLOT_COLORS[1], _PLOT_COLORS[2]];
+                              [_PLOT_SERIES[1], _PLOT_SERIES[2]];
                               keys=["emp", "full"], dash=["", "5,3"])
         js = _render_line_js(id, data, s_json; ref_lines_json=_CF_ZERO_REF,
                              integer_x=true, xlabel="Horizon", ylabel="Path")
@@ -316,11 +311,11 @@ function plot_result(r::CounterfactualHistory{T};
         if r.cf_bands !== nothing
             push!(cols, "lo" => Vector{Float64}(r.cf_bands[:, v, 1]))
             push!(cols, "hi" => Vector{Float64}(r.cf_bands[:, v, end]))
-            bjson = "[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"color\":\"$(_PLOT_COLORS[1])\",\"alpha\":$(_PLOT_CI_ALPHA)}]"
+            bjson = "[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"color\":\"$(_PLOT_SERIES[1])\",\"alpha\":$(_PLOT_CI_ALPHA)}]"
         end
         data = _keyed_rows_json(1:n_d, cols)
         s_json = _series_json(["Realized", "Counterfactual"],
-                              [_PLOT_COLORS[2], _PLOT_COLORS[1]];
+                              [_PLOT_SERIES[2], _PLOT_SERIES[1]];
                               keys=["real", "cf"], dash=["", "5,3"])
         js = _render_line_js(id, data, s_json; bands_json=bjson,
                              ref_lines_json=_CF_ZERO_REF, x_ticks_json=ticks,
@@ -347,7 +342,7 @@ function plot_result(r::ForecastSufficiency{T}; ncols::Int=0, title::String="",
                                         for j in 1:n_obs]
     data = _keyed_rows_json(1:r.H, cols)
     s_json = _series_json(String.(r.observables),
-                          [_PLOT_COLORS[mod1(j, length(_PLOT_COLORS))] for j in 1:n_obs];
+                          [_PLOT_SERIES[mod1(j, length(_PLOT_SERIES))] for j in 1:n_obs];
                           keys=["v$j" for j in 1:n_obs])
     refs = "[{\"value\":1,\"color\":\"#999\",\"dash\":\"4,3\"}]"
     js = _render_line_js(id, data, s_json; ref_lines_json=refs, integer_x=true,

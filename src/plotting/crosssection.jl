@@ -104,7 +104,7 @@ function _cs_pairs(d::CrossSectionData{T}, idxs::Vector{Int},
             if ix == iy
                 id = _next_plot_id("csp")
                 bins_json = _histogram_bins(@view d.data[:, ix])
-                s_json = _series_json([d.varnames[ix]], [_palette(1)]; keys=["bar"])
+                s_json = _series_json([d.varnames[ix]], [_PLOT_SERIES[1]]; keys=["bar"])
                 js = _render_histogram_js(id, bins_json, s_json;
                                           xlabel=d.varnames[ix], ylabel="Frequency")
                 push!(panels, _PanelSpec(id, d.varnames[ix], js))

@@ -184,10 +184,10 @@ function _plot_binary_classification(y::AbstractVector, fitted::AbstractVector,
         ["x" => _json("FN"), "s1" => _json(fn)],
     ]
     data1 = _json_array_of_objects(rows1)
-    s1 = _series_json(["Count"], [_PLOT_COLORS[1]]; keys=["s1"])
+    s1 = _series_json(["Count"], [_PLOT_SERIES[1]]; keys=["s1"])
     js1 = _render_bar_js(id1, data1, s1; mode="stacked", xlabel="Cell", ylabel="Count")
     acc0 = (tp + tn) / max(n, 1)
-    p1 = _PanelSpec(id1, "Confusion @ $(thr0) (acc=$(round(acc0; digits=3)))", js1)
+    p1 = _PanelSpec(id1, "Confusion @ $(_fmt(thr0; digits=2)) (acc=$(_fmt(acc0; digits=3)))", js1)
 
     # Threshold sweep
     sweep = thresholds === nothing ? range(0.05, 0.95; length=19) : thresholds
@@ -289,7 +289,7 @@ function plot_result(r::StabilityResult{T};
     lvl_pct = round(Int, 100 * r.level)
     series = _series_json(
         [stat_name, "$(lvl_pct)% bound", "$(lvl_pct)% bound"],
-        [_PLOT_COLORS[1], "#d62728", "#d62728"];
+        [_PLOT_SERIES[1], _PLOT_ALERT, _PLOT_ALERT];
         keys = ["stat", "upper", "lower"],
         dash = ["", "6,3", "6,3"])
     ylabel = r.kind == :cusum ? "CUSUM statistic" : "CUSUM of squares"
@@ -330,7 +330,7 @@ function plot_result(s::InfluenceStats{T};
     # legitimately keeps the reserved alert red; "Leverage" uses a series hue (PLT-13).
     groups1 = "[{\"name\":\"Leverage\",\"color\":\"$(_PLOT_SERIES[1])\"}," *
               "{\"name\":\"High leverage\",\"color\":\"$(_PLOT_ALERT)\"}]"
-    refs1 = "[{\"value\":$(_json(hi_cut)),\"color\":\"#d62728\",\"dash\":\"6,3\"}]"
+    refs1 = "[{\"value\":$(_json(hi_cut)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"6,3\"}]"
     js1 = _render_scatter_js(id1, data1, groups1; ref_lines_json = refs1,
                              xlabel = "Observation", ylabel = "Leverage (h_ii)")
     p1 = _PanelSpec(id1, "Leverage (2k/n cutoff)", js1)
@@ -342,7 +342,7 @@ function plot_result(s::InfluenceStats{T};
         push!(bar_rows, ["x" => _json(i), "s1" => _json(s.cooksd[i])])
     end
     data2 = _json_array_of_objects(bar_rows)
-    s2 = _series_json(["Cook's D"], [_PLOT_COLORS[2]]; keys = ["s1"])
+    s2 = _series_json(["Cook's D"], [_PLOT_SERIES[2]]; keys = ["s1"])
     js2 = _render_bar_js(id2, data2, s2; mode = "stacked",
                          xlabel = "Observation", ylabel = "Cook's distance")
     p2 = _PanelSpec(id2, "Cook's Distance", js2)
@@ -370,7 +370,7 @@ function plot_result(m::PoissonModel{T}; title::String="",
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
     z = _conf_z(conf_level)
     panel = _coef_panel("pois_coef", m.varnames, m.beta, _diag_se(m.vcov_mat);
-                        z=z, ptitle="Coefficients ($(_ci_pct(conf_level))% CI)")
+                        z=z, ptitle="Coefficients ($(m.cov_type), $(_ci_pct(conf_level))% CI, pseudo-R²=$(_fmt(m.pseudo_r2; digits=3)))")
     ftitle = isempty(title) ? "Poisson Regression Coefficients" : title
     p = _make_plot([panel]; title=ftitle, ncols=1)
     save_path !== nothing && save_plot(p, save_path)
@@ -392,7 +392,7 @@ function plot_result(m::NegBinModel{T}; title::String="",
     K = length(m.beta)
     se_beta = _diag_se(m.vcov_mat)[1:K]
     panel = _coef_panel("nb_coef", m.varnames, m.beta, se_beta;
-                        z=z, ptitle="Coefficients ($(_ci_pct(conf_level))% CI)")
+                        z=z, ptitle="Coefficients ($(_ci_pct(conf_level))% CI, α=$(_fmt(m.alpha; digits=3)), pseudo-R²=$(_fmt(m.pseudo_r2; digits=3)))")
     ftitle = isempty(title) ? "Negative-Binomial Coefficients" : title
     p = _make_plot([panel]; title=ftitle, ncols=1)
     save_path !== nothing && save_plot(p, save_path)
@@ -422,7 +422,7 @@ function plot_result(m::QuantileRegModel{T}; title::String="",
         push!(rows, row)
     end
     data = _json_array_of_objects(rows)
-    colors = [_PLOT_COLORS[mod1(j, length(_PLOT_COLORS))] for j in 1:K]
+    colors = [_PLOT_SERIES[mod1(j, length(_PLOT_SERIES))] for j in 1:K]
     series = _series_json(m.varnames, colors; keys=["s$j" for j in 1:K])
     js = _render_line_js(id, data, series; xlabel="Quantile τ", ylabel="Coefficient")
     panel = _PanelSpec(id, "Coefficient Paths", js)
@@ -451,7 +451,7 @@ function plot_result(m::RobustRegModel{T}; title::String="",
     rows = [["x" => _json(i), "w" => _json(m.weights[i])]
             for i in eachindex(m.weights)]
     js2 = _render_line_js(id2, _json_array_of_objects(rows),
-                          _series_json(["Weight"], [_PLOT_COLORS[2]]; keys=["w"]);
+                          _series_json(["Weight"], [_PLOT_SERIES[2]]; keys=["w"]);
                           xlabel="Observation", ylabel="Weight")
     p2 = _PanelSpec(id2, "Estimation Weights", js2)
     ftitle = isempty(title) ? "Robust Regression" : title

@@ -35,7 +35,7 @@ function plot_result(m::AbstractGMMModel;
         push!(rows, ["x" => _json(i), "y" => _json(g[i])])
     end
     data = _json_array_of_objects(rows)
-    js = _render_vbar_js(id, data; bar_color=_PLOT_COLORS[1], integer_x=true,
+    js = _render_vbar_js(id, data; bar_color=_PLOT_SERIES[1], integer_x=true,
                          tip_label="Moment", xlabel="Moment condition",
                          ylabel="Sample moment ḡ")
 

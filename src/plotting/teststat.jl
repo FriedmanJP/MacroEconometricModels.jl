@@ -52,9 +52,9 @@ function plot_result(r::BubbleResult{T};
 
     seq_name = r.kind == :sadf ? "Recursive ADF" : "BSADF"
     s_json = _series_json([seq_name, "95% Critical Value"],
-                          [_PLOT_COLORS[1], _PLOT_COLORS[2]];
+                          [_PLOT_SERIES[1], _PLOT_SERIES[2]];
                           keys=["bsadf", "cv95"], dash=["", "6,3"])
-    bands = "[{\"lo_key\":\"ep_lo\",\"hi_key\":\"ep_hi\",\"color\":\"$(_PLOT_COLORS[4])\",\"alpha\":0.18}]"
+    bands = "[{\"lo_key\":\"ep_lo\",\"hi_key\":\"ep_hi\",\"color\":\"$(_PLOT_ALERT)\",\"alpha\":0.18}]"
 
     js = _render_line_js(id, data_json, s_json;
                          bands_json=bands,

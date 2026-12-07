@@ -100,7 +100,7 @@ function _plot_nowcast_default(nr::NowcastResult{T}; ncols::Int=0, title::String
     ])
     data_json = _json_array_of_objects(rows)
     s_json = _series_json(["Smoothed", "Nowcast/Forecast"],
-                          [_PLOT_COLORS[1], _PLOT_COLORS[2]]; keys=["v1", "v2"])
+                          [_PLOT_SERIES[1], _PLOT_SERIES[2]]; keys=["v1", "v2"])
     js = _render_line_js(id, data_json, s_json; xlabel="Period", ylabel="Value")
     push!(panels, _PanelSpec(id, ptitle, js))
 
@@ -117,7 +117,7 @@ function _plot_nowcast_default(nr::NowcastResult{T}; ncols::Int=0, title::String
             ])
         end
         data_v = _json_array_of_objects(rows_v)
-        s_v = _series_json(["Smoothed $(vlab(vi))"], [_PLOT_COLORS[mod1(vi, length(_PLOT_COLORS))]];
+        s_v = _series_json(["Smoothed $(vlab(vi))"], [_PLOT_SERIES[mod1(vi, length(_PLOT_SERIES))]];
                            keys=["v1"])
         js_v = _render_line_js(id_v, data_v, s_v; xlabel="Period", ylabel="")
         push!(panels, _PanelSpec(id_v, vlab(vi), js_v))
@@ -140,7 +140,7 @@ function _plot_nowcast_default(nr::NowcastResult{T}; ncols::Int=0, title::String
                 ])
             end
             data_f = _json_array_of_objects(rows_f)
-            s_f = _series_json(["Factor $fi"], [_PLOT_COLORS[mod1(fi + 2, length(_PLOT_COLORS))]];
+            s_f = _series_json(["Factor $fi"], [_PLOT_SERIES[mod1(fi + 2, length(_PLOT_SERIES))]];
                                keys=["v1"])
             js_f = _render_line_js(id_f, data_f, s_f; xlabel="Period", ylabel="")
             push!(panels, _PanelSpec(id_f, "Factor $fi", js_f))
@@ -338,7 +338,7 @@ function _plot_nowcast_contributions(nr::NowcastResult{T};
     keys_arr = String[]
     for g in 1:n_groups
         push!(names, g <= length(gnames) ? gnames[g] : "Block $g")
-        push!(colors, _PLOT_COLORS[mod1(g, length(_PLOT_COLORS))])
+        push!(colors, _PLOT_SERIES[mod1(g, length(_PLOT_SERIES))])
         push!(keys_arr, "g$g")
     end
     s_json = _series_json(names, colors; keys=keys_arr)
@@ -403,7 +403,7 @@ function _plot_news_releases(nn::NowcastNews{T}; title::String="") where {T}
         ])
     end
     data_json = _json_array_of_objects(rows)
-    s_json = _series_json(["News Impact"], [_PLOT_COLORS[1]]; keys=["impact"])
+    s_json = _series_json(["News Impact"], [_PLOT_SERIES[1]]; keys=["impact"])
 
     js = _render_bar_js(id, data_json, s_json; mode="grouped", orientation="h",
                         xlabel="Impact", ylabel="")
@@ -445,7 +445,7 @@ function _plot_news_groups(nn::NowcastNews{T}; title::String="") where {T}
     keys_arr = String[]
     for g in 1:n_groups
         push!(names, g <= length(nn.group_names) ? nn.group_names[g] : "Group $g")
-        push!(colors, _PLOT_COLORS[mod1(g, length(_PLOT_COLORS))])
+        push!(colors, _PLOT_SERIES[mod1(g, length(_PLOT_SERIES))])
         push!(keys_arr, "g$g")
     end
     s_json = _series_json(names, colors; keys=keys_arr)
@@ -472,7 +472,7 @@ function _plot_news_individual(nn::NowcastNews{T}; title::String="") where {T}
         ])
     end
     data_json = _json_array_of_objects(rows)
-    s_json = _series_json(["News Impact"], [_PLOT_COLORS[1]]; keys=["impact"])
+    s_json = _series_json(["News Impact"], [_PLOT_SERIES[1]]; keys=["impact"])
 
     # sorted_idx is largest-|impact| first; the y-band runs top→bottom, so the
     # largest impact sits at the top of the horizontal chart.

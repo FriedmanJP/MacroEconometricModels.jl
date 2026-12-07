@@ -66,10 +66,10 @@ function _plot_filter_panels(tr::AbstractVector, cyc::AbstractVector,
     id1 = _next_plot_id("filt_tc")
     if has_original
         orig_label = reconstructed ? "Original (reconstructed)" : "Original"
-        s1 = _series_json([orig_label, "Trend"], [_PLOT_COLORS[1], _PLOT_COLORS[2]];
+        s1 = _series_json([orig_label, "Trend"], [_PLOT_SERIES[1], _PLOT_SERIES[2]];
                           keys=["orig", "trend"], dash=["", "6,3"])
     else
-        s1 = _series_json(["Trend"], [_PLOT_COLORS[2]]; keys=["trend"], dash=["6,3"])
+        s1 = _series_json(["Trend"], [_PLOT_SERIES[2]]; keys=["trend"], dash=["6,3"])
     end
     js1 = _render_line_js(id1, data_json, s1; xlabel=xlabel, ylabel="Value",
                           x_ticks_json=x_ticks_json)
@@ -84,7 +84,7 @@ function _plot_filter_panels(tr::AbstractVector, cyc::AbstractVector,
 
     # Panel 2: Cycle + zero line
     id2 = _next_plot_id("filt_cy")
-    s2 = _series_json(["Cycle"], [_PLOT_COLORS[3]]; keys=["cycle"])
+    s2 = _series_json(["Cycle"], [_PLOT_SERIES[3]]; keys=["cycle"])
     refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
     js2 = _render_line_js(id2, data_json, s2;
                           ref_lines_json=refs, xlabel=xlabel, ylabel="Cycle",
@@ -236,7 +236,7 @@ function plot_result(r::X13FilterResult{T};
     data1 = _json_array_of_objects(rows1)
     id1 = _next_plot_id("x13_tc")
     s1 = _series_json(["Original", "Trend", "Seasonally Adjusted"],
-                       [_PLOT_COLORS[1], _PLOT_COLORS[2], _PLOT_COLORS[4]];
+                       [_PLOT_SERIES[1], _PLOT_SERIES[2], _PLOT_SERIES[3]];
                        keys=["orig", "trend", "sa"], dash=["", "6,3", "3,3"])
     js1 = _render_line_js(id1, data1, s1; xlabel="Period", ylabel="Value")
     p1 = _PanelSpec(id1, "Trend-Cycle Decomposition", js1)
@@ -248,7 +248,7 @@ function plot_result(r::X13FilterResult{T};
     end
     data2 = _json_array_of_objects(rows2)
     id2 = _next_plot_id("x13_seas")
-    s2 = _series_json(["Seasonal"], [_PLOT_COLORS[3]]; keys=["seasonal"])
+    s2 = _series_json(["Seasonal"], [_PLOT_SERIES[4]]; keys=["seasonal"])
     ref_val = r.transform == :log ? "1" : "0"
     refs2 = "[{\"value\":$ref_val,\"color\":\"#999\",\"dash\":\"4,3\"}]"
     js2 = _render_line_js(id2, data2, s2; ref_lines_json=refs2,
@@ -262,7 +262,7 @@ function plot_result(r::X13FilterResult{T};
     end
     data3 = _json_array_of_objects(rows3)
     id3 = _next_plot_id("x13_irr")
-    s3 = _series_json(["Irregular"], [_PLOT_COLORS[5]]; keys=["irregular"])
+    s3 = _series_json(["Irregular"], [_PLOT_SERIES[5]]; keys=["irregular"])
     js3 = _render_line_js(id3, data3, s3; ref_lines_json=refs2,
                           xlabel="Period", ylabel="Irregular")
     p3 = _PanelSpec(id3, "Irregular Component", js3)
@@ -284,25 +284,6 @@ end
 function _ri_conf_crit(conf_level::Real)
     lv = _validate_conf_level(conf_level)
     return _conf_z(lv), _ci_pct(lv)
-end
-
-# Build [{name, effect, ci_lo, ci_hi}] JSON rows for _render_coef_plot_js.
-function _ri_coef_data_json(names::AbstractVector{<:AbstractString},
-                            ests::AbstractVector{<:Real},
-                            ses::AbstractVector{<:Real},
-                            z::Real)
-    rows = Vector{Pair{String,String}}[]
-    for i in eachindex(names)
-        est = ests[i]
-        se = ses[i]
-        push!(rows, [
-            "name"   => _json(String(names[i])),
-            "effect" => _json(est),
-            "ci_lo"  => _json(est - z * se),
-            "ci_hi"  => _json(est + z * se),
-        ])
-    end
-    _json_array_of_objects(rows)
 end
 
 # Build scatter rows for complex closed-loop eigenvalues relative to the unit circle.

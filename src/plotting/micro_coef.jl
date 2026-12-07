@@ -11,7 +11,7 @@ coefficient names read horizontally, via the frozen `_render_coef_plot_js` (A1):
 
 - `PanelRegModel`, `PanelIVModel`, `PMGModel` — coefficient plot from the slope
   vector, its standard errors, and the coefficient names.
-- `OrderedModel` (ordered logit/probit) — slope coefficients; cutpoints in a note.
+- `OrderedModel` (ordered logit/probit) — slope coefficients and cutpoints in two panels.
 - `MultinomialLogitModel` — one coefficient facet per non-base outcome (or a single
   chosen `category`).
 - `MultinomialMarginalEffects` — per-outcome AME facets; **dots only** when standard
@@ -478,7 +478,7 @@ function plot_result(m::PanelLogitModel{T}; title::String="",
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
     z = _conf_z(conf_level)
     panel = _coef_panel("plogit_coef", m.varnames, m.beta, _diag_se(m.vcov_mat);
-                        z=z, ptitle="Coefficients ($(m.method), $(_ci_pct(conf_level))% CI)")
+                        z=z, ptitle="Coefficients ($(m.method), $(_ci_pct(conf_level))% CI, pseudo-R²=$(_fmt(m.pseudo_r2; digits=3)))")
     ftitle = isempty(title) ? "Panel Logit Coefficients" : title
     p = _make_plot([panel]; title=ftitle, ncols=1)
     save_path !== nothing && save_plot(p, save_path)
@@ -498,7 +498,7 @@ function plot_result(m::PanelProbitModel{T}; title::String="",
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
     z = _conf_z(conf_level)
     panel = _coef_panel("pprobit_coef", m.varnames, m.beta, _diag_se(m.vcov_mat);
-                        z=z, ptitle="Coefficients ($(m.method), $(_ci_pct(conf_level))% CI)")
+                        z=z, ptitle="Coefficients ($(m.method), $(_ci_pct(conf_level))% CI, pseudo-R²=$(_fmt(m.pseudo_r2; digits=3)))")
     ftitle = isempty(title) ? "Panel Probit Coefficients" : title
     p = _make_plot([panel]; title=ftitle, ncols=1)
     save_path !== nothing && save_plot(p, save_path)

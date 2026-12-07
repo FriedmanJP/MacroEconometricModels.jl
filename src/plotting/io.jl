@@ -20,7 +20,7 @@ function plot_result(r::ExtractionResult; title::String="",
     data_json = _json_array_of_objects(rows)
     series_json = "[" * _json_obj(Pair{String,String}[
         "key" => _json("Loss"), "name" => _json("Output loss"),
-        "color" => _json(_PLOT_COLORS[1])]) * "]"
+        "color" => _json(_PLOT_SERIES[1])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
                         mode="grouped", xlabel="Sector", ylabel="Output loss")
     ttl = isempty(title) ?
@@ -44,7 +44,7 @@ function plot_result(r::PriceModelResult; title::String="",
     data_json = _json_array_of_objects(rows)
     series_json = "[" * _json_obj(Pair{String,String}[
         "key" => _json("Δp"), "name" => _json("Δp"),
-        "color" => _json(_PLOT_COLORS[1])]) * "]"
+        "color" => _json(_PLOT_SERIES[1])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
                         mode="grouped", xlabel="Sector", ylabel="Δp")
     ttl = isempty(title) ? "Price model ($(r.mode))" : title
@@ -68,7 +68,7 @@ function plot_result(r::ImpactResult; title::String="",
     data_json = _json_array_of_objects(rows)
     series_json = "[" * _json_obj(Pair{String,String}[
         "key" => _json("Impact"), "name" => _json("Impact"),
-        "color" => _json(_PLOT_COLORS[1])]) * "]"
+        "color" => _json(_PLOT_SERIES[1])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
                         mode="grouped", xlabel="Sector", ylabel="Impact")
     ttl = isempty(title) ?
@@ -93,7 +93,7 @@ function plot_result(r::NetworkStatsResult; title::String="",
     data_json = _json_array_of_objects(rows)
     series_json = "[" * _json_obj(Pair{String,String}[
         "key" => _json("Domar"), "name" => _json("Domar λ"),
-        "color" => _json(_PLOT_COLORS[1])]) * "]"
+        "color" => _json(_PLOT_SERIES[1])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
                         mode="grouped", xlabel="Sector", ylabel="Domar weight")
     ttl = isempty(title) ?
@@ -116,7 +116,7 @@ function plot_result(m::IOMultipliers; title::String="", save_path::Union{String
     data_json = _json_array_of_objects(rows)
     series_json = "[" * _json_obj(Pair{String,String}[
         "key" => _json("Multiplier"), "name" => _json("Multiplier"),
-        "color" => _json(_PLOT_COLORS[1])]) * "]"
+        "color" => _json(_PLOT_SERIES[1])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
                         mode="grouped", xlabel="Sector", ylabel="Multiplier")
     ttl = isempty(title) ? "$(m.type) $(m.kind) multipliers" : title
@@ -139,8 +139,9 @@ function plot_result(lk::LinkageResult; title::String="Rasmussen linkages",
                                 "group" => _json(lk.sectors[i])]
             for i in 1:length(lk.sectors)]
     data_json = _json_array_of_objects(rows)
+    sec_cols = _colors_for(lk.sectors)
     grows = [Pair{String,String}["name" => _json(lk.sectors[i]),
-             "color" => _json(_PLOT_COLORS[mod1(i, length(_PLOT_COLORS))])]
+             "color" => _json(sec_cols[i])]
              for i in 1:length(lk.sectors)]
     groups_json = _json_array_of_objects(grows)
     ref = "[" *
@@ -200,10 +201,10 @@ function plot_result(eq::BFEquilibrium; title::String="",
     data_json = _json_array_of_objects(rows)
     series_json = "[" * _json_obj(Pair{String,String}[
         "key" => _json("dlog x"), "name" => _json("dlog x"),
-        "color" => _json(_PLOT_COLORS[1])]) * "]"
+        "color" => _json(_PLOT_SERIES[1])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
                         mode="grouped", xlabel="Sector", ylabel="dlog x")
-    ttl = isempty(title) ? "B&F equilibrium: sectoral dlog x (dlogY=$(eq.dlogY))" : title
+    ttl = isempty(title) ? "B&F equilibrium: sectoral dlog x (dlogY=$(_fmt(eq.dlogY)))" : title
     panel = _PanelSpec(id, ttl, js)
     p = _make_plot([panel]; title=ttl, ncols=1)
     save_path !== nothing && save_plot(p, save_path)
@@ -232,17 +233,17 @@ function plot_result(net::ProductionNetwork; title::String="",
         series_json = "[" *
             _json_obj(Pair{String,String}[
                 "key" => _json("Cost-based λ̃"), "name" => _json("Cost-based λ̃"),
-                "color" => _json(_PLOT_COLORS[1])]) * "," *
+                "color" => _json(_PLOT_SERIES[1])]) * "," *
             _json_obj(Pair{String,String}[
                 "key" => _json("Revenue-based λ"), "name" => _json("Revenue-based λ"),
-                "color" => _json(_PLOT_COLORS[2])]) * "]"
+                "color" => _json(_PLOT_SERIES[2])]) * "]"
     else
         rows = [Pair{String,String}["x" => _json(secs[i]), "Domar" => _json(λ[i])]
                 for i in 1:length(secs)]
         data_json = _json_array_of_objects(rows)
         series_json = "[" * _json_obj(Pair{String,String}[
             "key" => _json("Domar"), "name" => _json("Domar λ̃"),
-            "color" => _json(_PLOT_COLORS[1])]) * "]"
+            "color" => _json(_PLOT_SERIES[1])]) * "]"
     end
     js = _render_bar_js(id, data_json, series_json;
                         mode="grouped", xlabel="Sector", ylabel="Domar weight")
@@ -269,10 +270,10 @@ function plot_result(w::BFWedgeDecomp; title::String="",
     series_json = "[" *
         _json_obj(Pair{String,String}[
             "key" => _json("Cost-based λ̃"), "name" => _json("Cost-based λ̃"),
-            "color" => _json(_PLOT_COLORS[1])]) * "," *
+            "color" => _json(_PLOT_SERIES[1])]) * "," *
         _json_obj(Pair{String,String}[
             "key" => _json("Revenue-based λ"), "name" => _json("Revenue-based λ"),
-            "color" => _json(_PLOT_COLORS[2])]) * "]"
+            "color" => _json(_PLOT_SERIES[2])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
                         mode="grouped", xlabel="Sector", ylabel="Domar weight")
     ttl = isempty(title) ?
@@ -303,14 +304,14 @@ function plot_result(m::BFMisallocation; title::String="",
     series_json = "[" *
         _json_obj(Pair{String,String}[
             "key" => _json("Exact L"), "name" => _json("Exact L"),
-            "color" => _json(_PLOT_COLORS[1])]) * "," *
+            "color" => _json(_PLOT_SERIES[1])]) * "," *
         _json_obj(Pair{String,String}[
             "key" => _json("Second-order"), "name" => _json("Second-order"),
-            "color" => _json(_PLOT_COLORS[2])])
+            "color" => _json(_PLOT_SERIES[2])])
     if show_fo
         series_json *= "," * _json_obj(Pair{String,String}[
             "key" => _json("First-order"), "name" => _json("First-order"),
-            "color" => _json(_PLOT_COLORS[3])])
+            "color" => _json(_PLOT_SERIES[3])])
     end
     series_json *= "]"
     js = _render_bar_js(id, data_json, series_json;
@@ -339,7 +340,7 @@ function plot_result(bf::BFLocal; title::String="",
     data_json = _json_array_of_objects(rows)
     series_json = "[" * _json_obj(Pair{String,String}[
         "key" => _json("Hulten"), "name" => _json("Hulten λ̃"),
-        "color" => _json(_PLOT_COLORS[1])]) * "]"
+        "color" => _json(_PLOT_SERIES[1])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
                         mode="grouped", xlabel="Sector", ylabel="∂logY/∂logA")
     ttl = isempty(title) ? "BFLocal Hulten elasticities ($(bf.nests))" : title
@@ -395,13 +396,13 @@ function plot_result(sc::BFShockCurve; title::String="",
     series_json = "[" *
         _json_obj(Pair{String,String}[
             "key" => _json("Exact"), "name" => _json("Exact"),
-            "color" => _json(_PLOT_COLORS[1])]) * "," *
+            "color" => _json(_PLOT_SERIES[1])]) * "," *
         _json_obj(Pair{String,String}[
             "key" => _json("Hulten"), "name" => _json("Hulten"),
-            "color" => _json(_PLOT_COLORS[2])]) * "," *
+            "color" => _json(_PLOT_SERIES[2])]) * "," *
         _json_obj(Pair{String,String}[
             "key" => _json("Second-order"), "name" => _json("Second-order"),
-            "color" => _json(_PLOT_COLORS[3])]) * "]"
+            "color" => _json(_PLOT_SERIES[3])]) * "]"
     js = _render_line_js(id, data_json, series_json;
                          xlabel="Δ log A ($(sc.sector))", ylabel="Δ log Y")
     ttl = isempty(title) ? "B&F shock curve: $(sc.sector)" : title
@@ -414,7 +415,7 @@ end
 """
     plot_result(ed::ExportDecomposition; title="", save_path=nothing) -> PlotOutput
 
-Stacked bar of KWW (2014) DVA / RDV / FVA / PDC components of gross exports.
+Grouped bar chart of KWW (2014) DVA / RDV / FVA / PDC components of gross exports.
 """
 function plot_result(ed::ExportDecomposition; title::String="",
                      save_path::Union{String,Nothing}=nothing)
@@ -426,7 +427,7 @@ function plot_result(ed::ExportDecomposition; title::String="",
     data_json = _json_array_of_objects(rows)
     series_json = "[" * _json_obj(Pair{String,String}[
         "key" => _json("Value"), "name" => _json("Value"),
-        "color" => _json(_PLOT_COLORS[1])]) * "]"
+        "color" => _json(_PLOT_SERIES[1])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
                         mode="grouped", xlabel="Component", ylabel="Value")
     ttl = isempty(title) ?
@@ -453,7 +454,7 @@ function plot_result(vs::VerticalSpecialization; title::String="",
     data_json = _json_array_of_objects(rows)
     series_json = "[" * _json_obj(Pair{String,String}[
         "key" => _json("VS"), "name" => _json("Foreign content"),
-        "color" => _json(_PLOT_COLORS[1])]) * "]"
+        "color" => _json(_PLOT_SERIES[1])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
                         mode="grouped", xlabel="Sector", ylabel="Foreign content")
     ttl = isempty(title) ?
@@ -468,11 +469,9 @@ end
 """
     plot_result(r::SDAResult; title="", save_path=nothing) -> PlotOutput
 
-Grouped bar of per-factor structural-decomposition effects (first element of
-each effect vector when the indicator is multi-dimensional — typically sector 1
-for output SDA, stressor 1 for emission SDA). For a full multi-sector view the
-stacked contributions across all components of `total` are shown when
-`length(total) ≤ 24`.
+Stacked bar chart of structural-decomposition factor effects across all
+components `c1..cn` of `total` (one bar per component, stacked by factor in
+`r.factors`).
 """
 function plot_result(r::SDAResult; title::String="",
                      save_path::Union{String,Nothing}=nothing)
@@ -496,7 +495,7 @@ function plot_result(r::SDAResult; title::String="",
         haskey(r.effects, f) || continue
         push!(series_parts, _json_obj(Pair{String,String}[
             "key" => _json(string(f)), "name" => _json(string(f)),
-            "color" => _json(_PLOT_COLORS[mod1(k, length(_PLOT_COLORS))])]))
+            "color" => _json(_PLOT_SERIES[mod1(k, length(_PLOT_SERIES))])]))
     end
     series_json = "[" * join(series_parts, ",") * "]"
     js = _render_bar_js(id, data_json, series_json;
@@ -558,10 +557,10 @@ function plot_result(fp::RegionalFootprintResult; title::String="",
     series_json = "[" *
         _json_obj(Pair{String,String}[
             "key" => _json("Production"), "name" => _json("Production"),
-            "color" => _json(_PLOT_COLORS[1])]) * "," *
+            "color" => _json(_PLOT_SERIES[1])]) * "," *
         _json_obj(Pair{String,String}[
             "key" => _json("Consumption"), "name" => _json("Consumption"),
-            "color" => _json(_PLOT_COLORS[2])]) * "]"
+            "color" => _json(_PLOT_SERIES[2])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
                         mode="grouped", xlabel="Region", ylabel=fp.stressors[s])
     ttl = isempty(title) ?

@@ -36,13 +36,13 @@ function _plot_nardl_multiplier_panel(mm::NARDLMultipliers{T}, i::Int) where {T}
     data = _json_array_of_objects(rows)
 
     series = _series_json(["m⁺ (positive)", "m⁻ (negative)", "asymmetry m⁺−m⁻"],
-                          [_PLOT_COLORS[1], _PLOT_COLORS[2], _PLOT_COLORS[3]];
+                          [_PLOT_SERIES[1], _PLOT_SERIES[2], _PLOT_SERIES[3]];
                           keys=["pos", "neg", "diff"], dash=["", "", "6,3"])
     bands = has_ci ?
-        "[{\"lo_key\":\"plo\",\"hi_key\":\"phi\",\"color\":\"$(_PLOT_COLORS[1])\"}," *
-        "{\"lo_key\":\"nlo\",\"hi_key\":\"nhi\",\"color\":\"$(_PLOT_COLORS[2])\"}]" :
+        "[{\"lo_key\":\"plo\",\"hi_key\":\"phi\",\"color\":$(_json(_PLOT_SERIES[1]))}," *
+        "{\"lo_key\":\"nlo\",\"hi_key\":\"nhi\",\"color\":$(_json(_PLOT_SERIES[2]))}]" :
         "[]"
-    refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
+    refs = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
 
     js = _render_line_js(id, data, series; bands_json=bands, ref_lines_json=refs,
                          xlabel="Horizon h", ylabel="Cumulative response of y")
@@ -153,7 +153,7 @@ function plot_result(b::ARDLBoundsTest{T}; title::String="",
     js = _render_bar_js(id, data_json, s_json; mode="grouped", orientation="v",
                         xlabel="Statistic", ylabel="Value")
     isempty(title) && (title = "ARDL Bounds Test (case $(b.case))")
-    ptitle = "k=$(b.k), level=$(b.level): F $(b.f_decision), t $(b.t_decision)"
+    ptitle = "k=$(b.k), level=$(_fmt(b.level; digits=2)): F $(b.f_decision), t $(b.t_decision)"
     p = _make_plot([_PanelSpec(id, ptitle, js)]; title=title)
     save_path !== nothing && save_plot(p, save_path)
     p

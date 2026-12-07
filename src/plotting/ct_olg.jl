@@ -410,7 +410,7 @@ end
 _lc_retire_ref(ss::LifeCycleSteadyState) =
     ss.spec.J_retire <= ss.spec.J ?
     "[{\"axis\":\"x\",\"value\":$(_json(float(ss.spec.J_retire)))," *
-    "\"color\":\"#999999\",\"dash\":\"5,4\",\"label\":\"retirement\"}]" : "[]"
+    "\"color\":\"#999999\",\"dash\":\"5,4\"}]" : "[]"
 
 function _plot_lc_profiles(ss::LifeCycleSteadyState{T}; title::String) where {T}
     J = ss.spec.J
@@ -463,10 +463,10 @@ function _plot_lc_distribution(ss::LifeCycleSteadyState{T}; title::String) where
     id = _next_plot_id("lc_dist")
     rows = [Pair{String,String}["x" => _json(float(j)),
                                 "mean" => _json(float(ss.asset_profile[j])),
-                                "med" => _json(med[j])] for j in 1:J]
-    bands = "[{\"key\":\"mean\",\"lower\":[" *
-            join((_json(lo[j]) for j in 1:J), ",") * "],\"upper\":[" *
-            join((_json(hi[j]) for j in 1:J), ",") * "]}]"
+                                "med" => _json(med[j]),
+                                "lo" => _json(lo[j]),
+                                "hi" => _json(hi[j])] for j in 1:J]
+    bands = "[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"color\":$(_json(_PLOT_SERIES[1])),\"alpha\":0.18,\"name\":\"IQR (25–75%)\"}]"
     s_json = _series_json(["Mean wealth", "Median wealth"],
                           [_PLOT_SERIES[1], _PLOT_SERIES[2]]; keys=["mean", "med"],
                           dash=["", "5,3"])
@@ -501,7 +501,7 @@ function _plot_lc_policy(ss::LifeCycleSteadyState{T}; title::String) where {T}
         push!(rows, row)
     end
     id = _next_plot_id("lc_pol")
-    s_json = _series_json(labels, [_PLOT_SERIES[k] for k in 1:length(sel)];
+    s_json = _series_json(labels, [_PLOT_SERIES[mod1(k, length(_PLOT_SERIES))] for k in 1:length(sel)];
                           keys=["a$k" for k in 1:length(sel)])
     js = _render_line_js(id, _json_array_of_objects(rows), s_json;
                          xlabel="Assets", ylabel="Consumption")

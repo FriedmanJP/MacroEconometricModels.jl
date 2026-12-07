@@ -73,7 +73,7 @@ end
 
 # Nested-band specs `{lo_key,hi_key,name,alpha,color}` for the LINE renderer (which
 # legends on `name`, unlike the fan renderer's `label`). Mirrors `_fan_bands_json`.
-function _fan_bands_named_json(levels::AbstractVector; color::String=_PLOT_COLORS[1],
+function _fan_bands_named_json(levels::AbstractVector; color::String=_PLOT_SERIES[1],
                                alpha_min::Real=0.12, alpha_max::Real=0.35)
     ls = sort(Float64[Float64(l) for l in levels])
     k = length(ls)
@@ -108,7 +108,7 @@ function _bayes_fan_panel(prefix::String, ptitle::String, xs::AbstractVector,
             m = size(paths_sub, 1)
             data = _bayes_draws_data_json(xs, qmat, levels, central, paths_sub)
             names = String[central_label]
-            colors = String[_PLOT_COLORS[1]]
+            colors = String[_PLOT_SERIES[1]]
             keys = String["med"]
             dash = String[""]
             for d in 1:m

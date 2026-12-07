@@ -56,26 +56,6 @@ function _regime_prob_json(P::AbstractMatrix)
     _json_array_of_objects(rows)
 end
 
-"""
-    _matrix_heatmap_json(M, row_labels, col_labels) -> String
-
-Heatmap-cell `data_json` `[{x, y, v}, …]` for a dense matrix `M`, with `x` the
-column label and `y` the row label (matching `_render_heatmap_js`'s band scales).
-Non-finite entries serialize to `null` (rendered as the neutral "missing" grey).
-"""
-function _matrix_heatmap_json(M::AbstractMatrix, row_labels::Vector{String},
-                              col_labels::Vector{String})
-    nr, nc = size(M)
-    (length(row_labels) == nr && length(col_labels) == nc) || throw(ArgumentError(
-        "label lengths ($(length(row_labels))×$(length(col_labels))) must match matrix size ($nr×$nc)"))
-    rows = Vector{Pair{String,String}}[]
-    for i in 1:nr, j in 1:nc
-        push!(rows, ["x" => _json(col_labels[j]), "y" => _json(row_labels[i]),
-                     "v" => _json(M[i, j])])
-    end
-    _json_array_of_objects(rows)
-end
-
 # One line panel of a T×n series matrix (conditional variances, structural shocks):
 # columns become entity-stable series keyed v1..vn over an integer time index.
 function _statid_line_panel(id::String, M::AbstractMatrix, names::Vector{String};
@@ -1160,7 +1140,7 @@ function plot_result(d::NonGaussianDiagnostics{T};
                          xlabel="p-value", ylabel="")
     p3 = _PanelSpec(id3, "JB (Holm) & System Diagnostics", js3)
 
-    note = _cap_note("shocks", shown, n, "ncols")
+    note = _cap_note("shocks", shown, n, "")
     ft = isempty(title) ?
          "Non-Gaussian SVAR Diagnostics (n=$(d.nvars), T=$(d.nobs), lags=$(d.lags))" : title
     res = _make_plot([p1, p2, p3]; title=ft, ncols=ncols, note=note)

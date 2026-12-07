@@ -152,7 +152,7 @@ function _panel_lines(d::PanelData{T}, vars, dates, max_vars::Int, max_groups::I
         data_json = _json_array_of_objects(rows)
         gnames = [gi <= length(d.group_names) ? d.group_names[gi] : "Group $gid"
                   for (gi, gid) in enumerate(groups_to_plot)]
-        s_json = _series_json(gnames, _palette_take(n_groups_plot);
+        s_json = _series_json(gnames, _colors_for(gnames);
                               keys=["g$i" for i in 1:n_groups_plot])
         js = _render_line_js(id, data_json, s_json; xlabel=xlabel, ylabel="",
                              x_ticks_json=x_ticks_json)
@@ -212,7 +212,7 @@ function _panel_quantiles(d::PanelData{T}, vars, qs::Vector{Float64}, max_vars::
         end
         id = _next_plot_id("pdq")
         fan_data = _fan_data_json(Q, qs, central; xvals=unique_times)
-        fan_bands = _fan_bands_json(qs; color=_palette(1))
+        fan_bands = _fan_bands_json(qs; color=_PLOT_SERIES[1])
         js = _render_fan_js(id, fan_data, fan_bands; central_label="Median",
                             xlabel="Time", ylabel=d.varnames[vi])
         push!(panels, _PanelSpec(id, d.varnames[vi], js))
@@ -263,7 +263,8 @@ function _panel_spaghetti(d::PanelData{T}, vars, highlight, dates, max_groups::I
         data_json = _json_array_of_objects(rows)
         gnames = String[gpos <= length(d.group_names) ? d.group_names[gpos] :
                         "Group $(unique_groups[gpos])" for gpos in order]
-        colors = String[gpos in hl_pos ? _palette(findfirst(==(gpos), hl_pos)) :
+        colors = String[gpos in hl_pos ?
+                        _PLOT_SERIES[mod1(findfirst(==(gpos), hl_pos), length(_PLOT_SERIES))] :
                         "#cccccc" for gpos in order]
         s_json = _series_json(gnames, colors; keys=["g$i" for i in 1:length(order)])
         js = _render_line_js(id, data_json, s_json; xlabel=xlabel, ylabel="",
@@ -290,7 +291,7 @@ function _panel_groups(d::PanelData{T}, vars, dates, max_vars::Int, max_groups::
 
     x_ticks_json, xlabel = _panel_date_axis(dates, unique_times)
     vnames = String[d.varnames[vi] for vi in var_idxs]
-    vcolors = _palette_take(length(var_idxs))
+    vcolors = _colors_for(vnames)
 
     panels = _PanelSpec[]
     for (gi, gid) in enumerate(groups_to_plot)

@@ -49,7 +49,7 @@ function plot_result(ev::ForecastEvaluation{T};
             push!(rows, ["x" => _json(ev.models[j]), "s1" => _json(ev.values[j, k])])
         end
         data = _json_array_of_objects(rows)
-        s = _series_json([metric], [_PLOT_COLORS[2]]; keys=["s1"])
+        s = _series_json([metric], [_PLOT_SERIES[2]]; keys=["s1"])
         js = _render_bar_js(id, data, s; mode="stacked", xlabel="Model", ylabel=metric)
         isempty(title) && (title = "Forecast Accuracy — $metric (n=$(ev.n))")
         p = _make_plot([_PanelSpec(id, title, js)]; title=title)
@@ -67,7 +67,7 @@ function plot_result(ev::ForecastEvaluation{T};
                 push!(rows, ["x" => _json(ev.models[j]), "s1" => _json(ev.values[j, mi])])
             end
             data = _json_array_of_objects(rows)
-            s = _series_json([mname], [_PLOT_COLORS[mod1(mi, length(_PLOT_COLORS))]]; keys=["s1"])
+            s = _series_json([mname], [_PLOT_SERIES[mod1(mi, length(_PLOT_SERIES))]]; keys=["s1"])
             js = _render_bar_js(id, data, s; mode="stacked", xlabel="Model", ylabel=mname)
             push!(panels, _PanelSpec(id, mname, js))
         end
@@ -121,7 +121,7 @@ function plot_result(r::MincerZarnowitzResult{T};
     end
     data = _json_array_of_objects(rows)
     s = _series_json(["Efficiency a+b·fc", "45° (a=0, b=1)"],
-                     [_PLOT_COLORS[1], _PLOT_ALERT]; keys=["eff", "ident"], dash=["", "6,3"])
+                     [_PLOT_SERIES[1], _PLOT_ALERT]; keys=["eff", "ident"], dash=["", "6,3"])
     js = _render_line_js(id, data, s; xlabel="Forecast (normalized)", ylabel="Actual")
     ann = "a=$(_fmt(r.a)), b=$(_fmt(r.b)), Wald p=$(_format_pvalue(r.pvalue_wald))"
     isempty(title) && (title = "Mincer–Zarnowitz Efficiency")
@@ -206,7 +206,7 @@ function plot_result(fc::ForecastCombination{T};
         push!(rows1, ["x" => _json(fc.models[j]), "s1" => _json(fc.weights[j])])
     end
     data1 = _json_array_of_objects(rows1)
-    s1 = _series_json(["Weight"], [_PLOT_COLORS[1]]; keys=["s1"])
+    s1 = _series_json(["Weight"], [_PLOT_SERIES[1]]; keys=["s1"])
     js1 = _render_bar_js(id1, data1, s1; mode="stacked", orientation="h",
                          xlabel="Combination weight", ylabel="")
     p1 = _PanelSpec(id1, "Combination Weights ($(fc.method))", js1)
@@ -218,7 +218,7 @@ function plot_result(fc::ForecastCombination{T};
         push!(rows2, ["x" => _json(fc.models[j]), "s1" => _json(fc.mse[j])])
     end
     data2 = _json_array_of_objects(rows2)
-    s2 = _series_json(["MSE"], [_PLOT_COLORS[2]]; keys=["s1"])
+    s2 = _series_json(["MSE"], [_PLOT_SERIES[2]]; keys=["s1"])
     js2 = _render_bar_js(id2, data2, s2; mode="stacked", orientation="h",
                          xlabel="Standalone MSE", ylabel="")
     p2 = _PanelSpec(id2, "Standalone MSE", js2)
@@ -254,7 +254,7 @@ function plot_result(m::StateLPModel{T};
     resp_names = String[m.varnames[m.response_vars[j]] for j in 1:length(m.response_vars)]
     vars_to_plot = var === nothing ? (1:length(resp_names)) : [_resolve_var(var, resp_names)]
     H1 = m.horizon + 1
-    refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
+    refs = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
 
     panels = _PanelSpec[]
     for vi in vars_to_plot

@@ -146,7 +146,7 @@ function _plot_binscatter(data::AbstractMatrix, varnames::Vector{String}, x, y;
 
     id = _next_plot_id("bins")
     data_json = _xy_scatter_json(res.xbar, res.ybar; group=varnames[iy])
-    groups_json = _series_json([varnames[iy]], [_palette(1)])
+    groups_json = _series_json([varnames[iy]], [_PLOT_SERIES[1]])
     overlays = if fitn === :none
         "[]"
     else
