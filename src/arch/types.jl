@@ -194,24 +194,28 @@ function _show_volatility_model(io::IO, header::String, m;
         push!(se, T_float(NaN))
     end
 
-    # Publication-quality coefficient table
-    _coef_table(io, header, param_names, param_vals, se; dist=:z, level=DEFAULT_CI_MACRO)
-
+    n_obs = length(m.y)
     pers = persistence(m)
     uv = unconditional_variance(m)
-    fit_data = Any[
-        "Observations"     length(m.y);
-        "Log-likelihood"   _fmt(m.loglik; digits=4);
-        "AIC"              _fmt(m.aic; digits=4);
-        "BIC"              _fmt(m.bic; digits=4);
-        "Persistence"      _fmt(pers);
-        "Unconditional σ²" (isfinite(uv) ? _fmt(uv) : "∞");
-        "Converged"        _yesno(m.converged)
+    banner = m.converged ? nothing :
+        "Warning: Optimization did not converge; parameter estimates may not reflect the optimum."
+    left_spec = Pair[
+        "Sample"           => "1 – $(n_obs)",
+        "Observations"     => n_obs,
+        "Persistence"      => _fmt(pers),
+        "Unconditional σ²" => (isfinite(uv) ? _fmt(uv) : "∞"),
+        "Converged"        => _yesno(m.converged),
     ]
-    _pretty_table(io, fit_data;
-        column_labels = ["Fit", "Value"],
-        alignment = [:l, :r],
-    )
+    right_spec = Pair[
+        "Log-likelihood" => _fmt(m.loglik; digits=4),
+        "AIC"            => _fmt(m.aic; digits=4),
+        "BIC"            => _fmt(m.bic; digits=4),
+    ]
+    _estimation_header(io, header, left_spec, right_spec; banner_warning=banner)
+
+    # Publication-quality coefficient table
+    _coef_table(io, "Parameter Estimates", param_names, param_vals, se;
+                dist=:z, level=DEFAULT_CI_MACRO)
 
     _sig_legend(io)
 end
@@ -220,29 +224,19 @@ Base.show(io::IO, m::ARCHModel) = _show_volatility_model(io, "ARCH($(m.q)) Model
 
 function Base.show(io::IO, f::VolatilityForecast)
     h = f.horizon
-    ci_pct = round(Int, 100 * f.conf_level)
     n_show = min(10, h)
-    nrows = h > n_show ? n_show + 1 : n_show
-    data = Matrix{Any}(undef, nrows, 5)
-    for i in 1:n_show
-        data[i, 1] = i
-        data[i, 2] = _fmt(f.forecast[i])
-        data[i, 3] = _fmt(f.se[i])
-        data[i, 4] = _fmt(f.ci_lower[i])
-        data[i, 5] = _fmt(f.ci_upper[i])
-    end
+    ci_pct = _ci_pct(f.conf_level)
+    _forecast_horizon_table(io, "Volatility Forecast ($(f.model_type), h=$h, $(ci_pct)% CI)",
+                            1:n_show, @view(f.forecast[1:n_show]);
+                            se = @view(f.se[1:n_show]),
+                            lower = @view(f.ci_lower[1:n_show]),
+                            upper = @view(f.ci_upper[1:n_show]),
+                            conf_level = f.conf_level,
+                            point_label = "σ² Forecast",
+                            digits = 4)
     if h > n_show
-        data[nrows, 1] = "..."
-        data[nrows, 2] = "($(h - n_show) more)"
-        data[nrows, 3] = ""
-        data[nrows, 4] = ""
-        data[nrows, 5] = ""
+        _show_note(io, "... ($(h - n_show) more horizons)")
     end
-    _pretty_table(io, data;
-        title = "Volatility Forecast ($(f.model_type), h=$h, $(ci_pct)% CI)",
-        column_labels = ["h", "σ² Forecast", "Std. Err.", "Lower", "Upper"],
-        alignment = [:r, :r, :r, :r, :r],
-    )
-    println(io, "Note: CI bounds are empirical quantiles of the simulated σ² paths " *
-                "(asymmetric); Std. Err. is the path std. dev., not a symmetric ±z·SE band.")  # (S9/T170)
+    _show_note(io, "CI bounds are empirical quantiles of the simulated σ² paths " *
+                   "(asymmetric); Std. Err. is the path std. dev., not a symmetric ±z·SE band.")
 end

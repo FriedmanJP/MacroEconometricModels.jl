@@ -154,8 +154,23 @@ function _show_mgarch(io::IO, m::MGARCHModel{T}) where {T}
     kindlabel = m.kind === :ccc ? "CCC (Bollerslev 1990)" :
                 m.kind === :dcc ? (m.correction === :aielli ? "cDCC (Aielli 2013)" : "DCC (Engle 2002)") :
                 "BEKK-$(m.bekk_kind) (Engle-Kroner 1995)"
-    println(io, "Multivariate GARCH — $(kindlabel)")
-    println(io, "  Series: $(m.n)   Observations: $(size(m.Y, 1))")
+    n_obs = size(m.Y, 1)
+    banner = m.converged ? nothing :
+        "Warning: Optimization did not converge; parameter estimates may not reflect the optimum."
+    left_spec = Pair[
+        "Series"       => m.n,
+        "Sample"       => "1 – $(n_obs)",
+        "Observations" => n_obs,
+        "Model"        => string(m.kind),
+        "Converged"    => _yesno(m.converged),
+    ]
+    right_spec = Pair[
+        "Log-likelihood" => _fmt(m.loglik; digits=4),
+        "AIC"            => _fmt(m.aic; digits=4),
+        "BIC"            => _fmt(m.bic; digits=4),
+    ]
+    _estimation_header(io, "Multivariate GARCH — $(kindlabel)", left_spec, right_spec;
+                       banner_warning=banner)
 
     # Margin summaries (CCC/DCC)
     if !isempty(m.margins)
@@ -181,13 +196,5 @@ function _show_mgarch(io::IO, m::MGARCHModel{T}) where {T}
                     dist=:z, level=DEFAULT_CI_MACRO)
     end
 
-    fit_data = Any[
-        "Model"           string(m.kind);
-        "Log-likelihood"  _fmt(m.loglik; digits=4);
-        "AIC"             _fmt(m.aic; digits=4);
-        "BIC"             _fmt(m.bic; digits=4);
-        "Converged"       _yesno(m.converged)
-    ]
-    _pretty_table(io, fit_data; column_labels=["Fit", "Value"], alignment=[:l, :r])
     isempty(m.params) || _sig_legend(io)
 end

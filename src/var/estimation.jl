@@ -27,10 +27,14 @@ Estimate VAR(p) via OLS: Yₜ = c + A₁Yₜ₋₁ + ... + AₚYₜ₋ₚ + uₜ
 # Returns
 `VARModel` with estimated coefficients, residuals, covariance matrix, and information criteria.
 """
-function estimate_var(Y::AbstractMatrix{T}, p::Int; check_stability::Bool=true, varnames::Union{Vector{String},Nothing}=nothing) where {T<:AbstractFloat}
+function estimate_var(Y::AbstractMatrix{T}, p::Int; check_stability::Bool=true,
+                      varnames::Union{Vector{String},Nothing}=nothing,
+                      dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     _validate_data(Y, "Y")
     T_obs, n = size(Y)
     validate_var_inputs(T_obs, n, p)
+    dates !== nothing && length(dates) != T_obs && throw(ArgumentError(
+        "dates length ($(length(dates))) must equal number of observations ($T_obs)"))
 
     Y_eff, X = construct_var_matrices(Y, p)
     T_eff, k = size(Y_eff, 1), size(X, 2)
@@ -57,7 +61,8 @@ function estimate_var(Y::AbstractMatrix{T}, p::Int; check_stability::Bool=true, 
     hqic = log_det + 2k_sys * log(log(T_eff)) / T_eff
 
     vn = something(varnames, ["y$i" for i in 1:n])
-    model = VARModel(Y, p, B, U, Sigma, aic, bic, hqic, vn)
+    dts = dates === nothing ? nothing : copy(dates)
+    model = VARModel(Y, p, B, U, Sigma, aic, bic, hqic, vn, dts)
 
     # Check stationarity via companion matrix eigenvalues
     if check_stability

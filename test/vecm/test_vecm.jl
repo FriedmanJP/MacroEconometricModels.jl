@@ -919,3 +919,30 @@ end
     @test err_svec_indef isa SingularSystemError
     @test err_svec_indef.cond !== nothing
 end
+
+@testset "RPT-03 VECM dates propagation and VECMForecast CIs" begin
+    rng = Xoshiro(9732)
+    Y = dgp_vecm(rng; T=120).Y
+    dates_vec = ["$(1990 + div(t - 1, 4))Q$(mod1(t, 4))" for t in 1:120]
+    ts = TimeSeriesData(Y; varnames=["GDP", "INF", "FFR"], dates=dates_vec)
+    vecm = estimate_vecm(ts, 2; rank=1)
+    @test vecm.dates == dates_vec
+
+    s_show = sprint(show, vecm)
+    @test occursin("Sample (adjusted)", s_show)
+    @test occursin("1990Q3 – 2019Q4", s_show)
+
+    rpt = sprint(report, vecm)
+    @test occursin("EC1", rpt)
+    @test occursin("L1.D.GDP", rpt)
+    @test occursin("1990Q3 – 2019Q4", rpt)
+
+    v_var = to_var(vecm)
+    @test v_var.dates == dates_vec
+
+    fc_ci = forecast(vecm, 4; ci_method=:simulation, reps=40, conf_level=0.90, rng=rng)
+    s_fc = sprint(show, fc_ci)
+    @test occursin("VECM Forecast", s_fc)
+    @test occursin("90% Lower", s_fc)
+    @test occursin("90% Upper", s_fc)
+end

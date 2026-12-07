@@ -129,6 +129,7 @@ mutable struct ARDLModel{T<:AbstractFloat}
     ic::Symbol
     longrun::Union{Nothing,ARDLLongRun{T}}
     omitted::Vector{Bool}
+    dates::Union{Nothing,Vector{String}}
 end
 
 ARDLModel{T}(y, X, coef, vcov, residuals, fitted, p, q, case, trend,
@@ -138,7 +139,16 @@ ARDLModel{T}(y, X, coef, vcov, residuals, fitted, p, q, case, trend,
     ARDLModel{T}(y, X, coef, vcov, residuals, fitted, p, q, case, trend,
                  ssr, sigma2, loglik, aic, bic, n, K, ar_idx, x_idx, det_idx,
                  intercept_col, trend_col, coefnames, xnames, yname,
-                 selected, ic, longrun, fill(false, length(coef)))
+                 selected, ic, longrun, fill(false, length(coef)), nothing)
+
+ARDLModel{T}(y, X, coef, vcov, residuals, fitted, p, q, case, trend,
+             ssr, sigma2, loglik, aic, bic, n, K, ar_idx, x_idx, det_idx,
+             intercept_col, trend_col, coefnames, xnames, yname,
+             selected, ic, longrun, omitted) where {T<:AbstractFloat} =
+    ARDLModel{T}(y, X, coef, vcov, residuals, fitted, p, q, case, trend,
+                 ssr, sigma2, loglik, aic, bic, n, K, ar_idx, x_idx, det_idx,
+                 intercept_col, trend_col, coefnames, xnames, yname,
+                 selected, ic, longrun, omitted, nothing)
 
 # =============================================================================
 # ARDLBoundsTest — Pesaran–Shin–Smith (2001) bounds test

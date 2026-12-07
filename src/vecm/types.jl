@@ -59,7 +59,16 @@ struct VECMModel{T<:AbstractFloat} <: AbstractVARModel
     method::Symbol
     johansen_result::Union{Nothing,JohansenResult{T}}
     varnames::Vector{String}
+    dates::Union{Nothing,Vector{String}}
 end
+
+# Backward-compatible constructor (pre-RPT-03 dates field).
+VECMModel{T}(Y, p, rank, alpha, beta, Pi, Gamma, mu, U, Sigma,
+             aic, bic, hqic, loglik, deterministic, method, johansen_result,
+             varnames) where {T<:AbstractFloat} =
+    VECMModel{T}(Y, p, rank, alpha, beta, Pi, Gamma, mu, U, Sigma,
+                 aic, bic, hqic, loglik, deterministic, method, johansen_result,
+                 varnames, nothing)
 
 function Base.getproperty(m::VECMModel, s::Symbol)
     if s === :eigenvalues
@@ -98,25 +107,25 @@ varnames(m::VECMModel) = m.varnames
 # =============================================================================
 
 function Base.show(io::IO, m::VECMModel{T}) where {T}
-    n = nvars(m)
     p_diff = m.p - 1
-    spec = Any[
-        "Variables"             n;
-        "VAR order (p)"         m.p;
-        "Lagged differences"    p_diff;
-        "Cointegrating rank"    m.rank;
-        "Observations"          size(m.Y, 1);
-        "Effective obs"         effective_nobs(m);
-        "Deterministic"         string(m.deterministic);
-        "Method"                string(m.method);
-        "AIC"                   _fmt(m.aic; digits=2);
-        "BIC"                   _fmt(m.bic; digits=2)
+    T_obs = size(m.Y, 1)
+    left = Pair[
+        "Endogenous variables"  => join(m.varnames, ", "),
+        "VAR order (p)"         => m.p,
+        "Lagged differences"    => p_diff,
+        "Cointegrating rank"    => m.rank,
+        "Sample (adjusted)"     => _sample_span_str(m.dates, m.p, T_obs),
+        "Included observations" => effective_nobs(m),
+        "Deterministic"         => string(m.deterministic),
+        "Method"                => string(m.method),
     ]
-    _pretty_table(io, spec;
-        title = "VECM($(p_diff)) — Rank $(m.rank)",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
+    right = Pair[
+        "Log-likelihood" => _fmt(m.loglik; digits=2),
+        "AIC"            => _fmt(m.aic; digits=2),
+        "BIC"            => _fmt(m.bic; digits=2),
+        "HQIC"           => _fmt(m.hqic; digits=2),
+    ]
+    _estimation_header(io, "VECM($(p_diff)) — Rank $(m.rank)", left, right)
 end
 
 # =============================================================================
@@ -152,19 +161,26 @@ point_forecast(f::VECMForecast) = f.levels
 
 function Base.show(io::IO, f::VECMForecast{T}) where {T}
     h, n = size(f.levels)
-    horizons = _select_horizons(h)
-    data = Matrix{Any}(undef, length(horizons), n + 1)
-    for (row, hi) in enumerate(horizons)
-        data[row, 1] = "h=$hi"
-        for j in 1:n
-            data[row, j+1] = _fmt(f.levels[hi, j])
-        end
+    has_ci = f.ci_method != :none
+    ci_pct = has_ci ? _ci_pct(f.conf_level) : 0
+    left = Pair[
+        "Horizon"   => f.horizon,
+        "Variables" => n,
+    ]
+    right = Pair[
+        "CI method"   => string(f.ci_method),
+        "Conf. level" => has_ci ? "$(ci_pct)%" : "—",
+    ]
+    _estimation_header(io, "VECM Forecast", left, right)
+
+    for j in 1:n
+        _forecast_horizon_table(io, "$(f.varnames[j]) (levels)", 1:h, @view(f.levels[:, j]);
+            lower = has_ci ? @view(f.ci_lower[:, j]) : nothing,
+            upper = has_ci ? @view(f.ci_upper[:, j]) : nothing,
+            conf_level = f.conf_level,
+            point_label = "Level",
+            digits = 4)
     end
-    _pretty_table(io, data;
-        title = "VECM Forecast — levels ($(f.ci_method == :none ? "no CI" : "$(f.ci_method) CI"))",
-        column_labels = vcat(["Horizon"], [f.varnames[j] for j in 1:n]),
-        alignment = vcat([:l], fill(:r, n)),
-    )
 end
 
 # =============================================================================

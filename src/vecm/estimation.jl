@@ -45,6 +45,7 @@ function estimate_vecm(
     method::Symbol=:johansen,
     significance::Real=0.05,
     varnames::AbstractVector{<:AbstractString}=["y$i" for i in 1:size(Y, 2)],
+    dates::Union{Nothing,Vector{String}}=nothing,
 ) where {T<:AbstractFloat}
     vnames = String.(varnames)
     case, det_sym = _parse_deterministic(deterministic)
@@ -56,6 +57,9 @@ function estimate_vecm(
     T_obs < n + p + 10 && throw(ArgumentError(
         "Not enough observations for VECM estimation"
     ))
+    dates !== nothing && length(dates) != T_obs && throw(ArgumentError(
+        "dates length ($(length(dates))) must equal number of observations ($T_obs)"))
+    dts = dates === nothing ? nothing : copy(dates)
     if rank !== :auto
         r_chk = rank::Int
         r_chk < 0 && throw(ArgumentError("rank must be non-negative"))
@@ -66,7 +70,7 @@ function estimate_vecm(
     _vecm_validate_noncollinear(Y, vnames, "estimate_vecm")
 
     if method == :engle_granger
-        return _estimate_vecm_engle_granger(Y, p, det_sym, rank, vnames)
+        return _estimate_vecm_engle_granger(Y, p, det_sym, rank, vnames, dts)
     end
 
     # === Johansen MLE ===
@@ -86,7 +90,7 @@ function estimate_vecm(
 
     # Handle edge case: r == 0
     if r == 0
-        return _vecm_rank_zero(Matrix{T}(Y), p, n, det_sym, joh, vnames)
+        return _vecm_rank_zero(Matrix{T}(Y), p, n, det_sym, joh, vnames, dts)
     end
 
     mom = _johansen_moments(Y, p, det_sym)
@@ -215,7 +219,7 @@ function estimate_vecm(
     return VECMModel{T}(
         Matrix{T}(Y), p, r, alpha, beta, Pi, Gamma, mu, U, Sigma,
         aic_val, bic_val, hqic_val, loglik,
-        det_sym, :johansen, joh, vnames,
+        det_sym, :johansen, joh, vnames, dts,
     )
 end
 
@@ -318,7 +322,7 @@ function to_var(vecm::VECMModel{T}) where {T}
     bic_val = log_det + k_sys * log(T_eff) / T_eff
     hqic_val = log_det + 2 * k_sys * log(log(T_eff)) / T_eff
 
-    VARModel(vecm.Y, p, B, U, Sigma, aic_val, bic_val, hqic_val, vecm.varnames)
+    VARModel(vecm.Y, p, B, U, Sigma, aic_val, bic_val, hqic_val, vecm.varnames, vecm.dates)
 end
 
 # =============================================================================
@@ -432,6 +436,7 @@ function _vecm_rank_zero(
     deterministic::Union{Symbol,Int},
     joh::JohansenResult{T},
     varnames::Vector{String},
+    dates::Union{Nothing,Vector{String}}=nothing,
 ) where {T}
     case, det_sym = _parse_deterministic(deterministic)
     # No cointegration: model in first differences
@@ -488,7 +493,7 @@ function _vecm_rank_zero(
         zeros(T, n, 0), zeros(T, n, 0), zeros(T, n, n),
         Gamma, mu, U, Sigma,
         aic_val, bic_val, hqic_val, loglik,
-        det_sym, :johansen, joh, varnames,
+        det_sym, :johansen, joh, varnames, dates,
     )
 end
 
@@ -498,6 +503,7 @@ function _estimate_vecm_engle_granger(
     deterministic::Union{Symbol,Int},
     rank_input::Union{Symbol,Int},
     varnames::Vector{String},
+    dates::Union{Nothing,Vector{String}}=nothing,
 ) where {T}
     case, det_sym = _parse_deterministic(deterministic)
     T_obs, n = size(Y)
@@ -577,6 +583,6 @@ function _estimate_vecm_engle_granger(
     return VECMModel{T}(
         Y, p, 1, alpha, beta, Pi, Gamma, mu, U, Sigma,
         aic_val, bic_val, hqic_val, loglik,
-        det_sym, :engle_granger, nothing, varnames,
+        det_sym, :engle_granger, nothing, varnames, dates,
     )
 end

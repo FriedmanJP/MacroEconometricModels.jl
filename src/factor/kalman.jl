@@ -48,32 +48,33 @@ upper_bound(f::FactorForecast) = f.observables_upper
 function Base.show(io::IO, fc::FactorForecast{T}) where {T}
     h, r = size(fc.factors)
     N = size(fc.observables, 2)
-    ci_str = fc.ci_method == :none ? "none" : "$(fc.ci_method) ($(round(100*fc.conf_level, digits=1))%)"
-    data = Any[
-        "Horizon"     h;
-        "Factors"     r;
-        "Observables" N;
-        "CI method"   ci_str
+    has_ci = fc.ci_method != :none
+    ci_str = !has_ci ? "none" : "$(fc.ci_method) ($(round(100*fc.conf_level, digits=1))%)"
+    left_spec = Pair[
+        "Horizon"     => h,
+        "Factors"     => r,
+        "Observables" => N,
     ]
-    _pretty_table(io, data;
-        title = "Factor Forecast",
-        column_labels = ["", ""],
-        alignment = [:l, :r],
-    )
-    # Append the observable forecast values (was spec-table only). (S4/T168)
-    hs = _select_horizons(h)
-    nshow = min(N, 8)
-    fdata = Matrix{Any}(undef, nshow, length(hs) + 1)
+    right_spec = Pair[
+        "CI method"   => ci_str,
+        "Conf. level" => has_ci ? _fmt_pct(fc.conf_level) : "—",
+    ]
+    _estimation_header(io, "Factor Forecast", left_spec, right_spec)
+
+    nshow = min(N, 4)
     for i in 1:nshow
-        fdata[i, 1] = "obs$i"
-        for (c, hh) in enumerate(hs)
-            fdata[i, c+1] = _fmt(fc.observables[hh, i])
-        end
+        _forecast_horizon_table(io, "Observable $i Forecast",
+                                1:h, @view(fc.observables[:, i]);
+                                se = has_ci ? @view(fc.observables_se[:, i]) : nothing,
+                                lower = has_ci ? @view(fc.observables_lower[:, i]) : nothing,
+                                upper = has_ci ? @view(fc.observables_upper[:, i]) : nothing,
+                                conf_level = fc.conf_level,
+                                point_label = "obs$i",
+                                digits = 4)
     end
-    _pretty_table(io, fdata;
-        title = "Observable Forecasts" * (N > nshow ? " (first $nshow of $N)" : ""),
-        column_labels = vcat([""], ["h=$hh" for hh in hs]),
-        alignment = vcat([:l], fill(:r, length(hs))))
+    if N > nshow
+        _show_note(io, "... ($(N - nshow) more observables)")
+    end
 end
 
 # =============================================================================

@@ -920,22 +920,28 @@ end
 
 function Base.show(io::IO, pm::PosteriorMode{T}) where {T}
     d = length(pm.param_names)
-    spec_data = Any[
-        "Parameters"           d;
-        "Log posterior"        round(pm.log_posterior; digits=4);
-        "Log likelihood"       round(pm.log_likelihood; digits=4);
-        "Laplace log-ML"       round(pm.laplace_log_ml; digits=4);
-        "Converged"            pm.converged;
-        "Iterations"           pm.n_iterations;
+    left_pairs = Pair{String,Any}[
+        "Parameters" => d,
+        "Converged"  => _yesno(pm.converged),
+        "Iterations" => pm.n_iterations,
     ]
-    _pretty_table(io, spec_data;
-        title="DSGE Posterior Mode (Laplace)",
-        column_labels=["", ""],
-        alignment=[:l, :r])
+    right_pairs = Pair{String,Any}[
+        "Log posterior"  => _fmt(pm.log_posterior),
+        "Log likelihood" => _fmt(pm.log_likelihood),
+        "Laplace log-ML" => _fmt(pm.laplace_log_ml),
+    ]
+    banner = pm.converged ? nothing :
+        "Warning: Posterior mode optimization did not converge after $(pm.n_iterations) iterations."
+    _estimation_header(io, "DSGE Posterior Mode (Laplace)", left_pairs, right_pairs;
+                       banner_warning=banner)
 
     sds = [pm.inv_hessian[i, i] > 0 ? sqrt(pm.inv_hessian[i, i]) : T(NaN) for i in 1:d]
-    mode_data = hcat([string(p) for p in pm.param_names],
-                     round.(pm.mode; digits=4), round.(sds; digits=4))
+    mode_data = Matrix{Any}(undef, d, 3)
+    for i in 1:d
+        mode_data[i, 1] = string(pm.param_names[i])
+        mode_data[i, 2] = _fmt(pm.mode[i])
+        mode_data[i, 3] = _fmt(sds[i])
+    end
     _pretty_table(io, mode_data;
         title="Posterior Mode",
         column_labels=["Parameter", "Mode", "Std (Laplace)"],
@@ -2399,17 +2405,17 @@ function _show_bayesian_dsge(io::IO, result::BayesianDSGE{T};
 
     # Summary table
     fail_share = result.n_lik_evals > 0 ?
-        round(100 * result.n_failed_draws / result.n_lik_evals; digits=1) : 0.0
+        _fmt_pct(result.n_failed_draws / result.n_lik_evals; digits=1) : "0.0%"
     spec_data = Any[
         "Method"                string(result.method);
         "Parameters"            n_params;
         "Posterior draws"       n_draws;
-        "Log marginal lik."    round(result.log_marginal_likelihood; digits=4);
-        "Acceptance rate"      round(result.acceptance_rate; digits=4);
-        "Tempering stages"     length(result.phi_schedule);
-        "Failed lik. evals"    string(result.n_failed_draws, " / ", result.n_lik_evals,
-                                        " (", fail_share, "%)");
-        "Solution built at"    string(result.solved_at);
+        "Log marginal lik."     _fmt(result.log_marginal_likelihood);
+        "Acceptance rate"       _fmt(result.acceptance_rate);
+        "Tempering stages"      length(result.phi_schedule);
+        "Failed lik. evals"     string(result.n_failed_draws, " / ", result.n_lik_evals,
+                                       " (", fail_share, ")");
+        "Solution built at"     string(result.solved_at);
     ]
     _pretty_table(io, spec_data;
         title="Bayesian DSGE Estimation",
@@ -2425,16 +2431,11 @@ function _show_bayesian_dsge(io::IO, result::BayesianDSGE{T};
     ci_lo = [ps[n][:ci_lower] for n in result.param_names]
     ci_hi = [ps[n][:ci_upper] for n in result.param_names]
 
-    post_data = hcat(pnames, round.(means; digits=4), round.(stds; digits=4),
-                     round.(medians; digits=4), round.(ci_lo; digits=4),
-                     round.(ci_hi; digits=4))
-    _pretty_table(io, post_data;
-        title="Posterior Summary",
-        column_labels=["Parameter", "Mean", "Std", "Median", lo_lbl, hi_lbl],
-        alignment=[:l, :r, :r, :r, :r, :r])
+    _bayesian_summary_table(io, "Posterior Summary", pnames, means, stds,
+                            ci_lo, medians, ci_hi; conf_level=lv)
 
     if any(get(ps[s], :low_ess, zero(T)) == one(T) for s in result.param_names)
-        println(io, "† bulk ESS below threshold — credible intervals may be unreliable.")
+        _show_note(io, "† bulk ESS below threshold — credible intervals may be unreliable.")
     end
 
     # Prior vs posterior table (min_ess=0: the ESS warning already fired above)
@@ -2445,12 +2446,12 @@ function _show_bayesian_dsge(io::IO, result::BayesianDSGE{T};
         for (ri, row) in enumerate(pt)
             pp_data[ri, 1] = string(row.param)
             pp_data[ri, 2] = row.prior_dist
-            pp_data[ri, 3] = round(row.prior_mean; digits=4)
-            pp_data[ri, 4] = round(row.prior_std; digits=4)
-            pp_data[ri, 5] = round(row.post_mean; digits=4)
-            pp_data[ri, 6] = round(row.post_std; digits=4)
-            pp_data[ri, 7] = round(row.ci_lower; digits=4)
-            pp_data[ri, 8] = round(row.ci_upper; digits=4)
+            pp_data[ri, 3] = _fmt(row.prior_mean)
+            pp_data[ri, 4] = _fmt(row.prior_std)
+            pp_data[ri, 5] = _fmt(row.post_mean)
+            pp_data[ri, 6] = _fmt(row.post_std)
+            pp_data[ri, 7] = _fmt(row.ci_lower)
+            pp_data[ri, 8] = _fmt(row.ci_upper)
         end
         _pretty_table(io, pp_data;
             title="Prior vs Posterior",

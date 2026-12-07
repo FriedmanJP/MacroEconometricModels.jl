@@ -865,4 +865,41 @@ end
         @test med_w[1, 1, 1] ≈ MacroEconometricModels._weighted_quantile(
             view(s.irf_draws, :, 1, 1, 1), w, 0.5)
     end
+
+    @testset "RPT-03 VAR dates propagation, conf_level forwarding, and canonical labels" begin
+        rng = Xoshiro(9731)
+        A_var = [0.5 0.1; 0.0 0.4]
+        Y = zeros(80, 2)
+        for t in 2:80
+            Y[t, :] = A_var * Y[t - 1, :] + 0.3 .* randn(rng, 2)
+        end
+        dates_vec = ["$(2000 + div(t - 1, 4))Q$(mod1(t, 4))" for t in 1:80]
+        ts = TimeSeriesData(Y; varnames=["GDP", "INF"], dates=dates_vec)
+        m = estimate_var(ts, 2)
+        @test m.dates == dates_vec
+        s_show = sprint(show, m)
+        @test occursin("VAR(2) Model", s_show)
+        @test occursin("Sample (adjusted)", s_show)
+        @test occursin("2000Q3 – 2019Q4", s_show)
+
+        hd = historical_decomposition(m, 10)
+        @test hd.dates == dates_vec[3:end]
+        s_hd = sprint(show, hd)
+        @test occursin("2000Q3 – 2019Q4", s_hd)
+
+        rpt90 = sprint(io -> report(io, m; conf_level=0.90))
+        @test occursin("90% CI Low", rpt90)
+        @test occursin("90% CI High", rpt90)
+        @test occursin("S.E. of eq. (dfk)", rpt90)
+        @test occursin("Log-likelihood", rpt90)
+        @test occursin("L1.GDP", rpt90)
+        @test occursin("2000Q3 – 2019Q4", rpt90)
+
+        fc = forecast(m, 4; ci_method=:analytic, conf_level=0.90)
+        s_fc = sprint(show, fc)
+        @test occursin("90% Lower", s_fc)
+        @test occursin("90% Upper", s_fc)
+
+        @test "L1.GDP" in MacroEconometricModels._coef_nt(m).term
+    end
 end

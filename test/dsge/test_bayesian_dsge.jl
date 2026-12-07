@@ -2333,8 +2333,30 @@ end
     @test occursin("Posterior Summary", output)
     @test occursin("Parameter", output)
     @test occursin("Mean", output)
-    @test occursin("Std", output)
+    @test occursin("Std.Dev.", output)
+    @test occursin("16%", output)
+    @test occursin("50%", output)
+    @test occursin("84%", output)
     @test occursin("Prior vs Posterior", output)
+
+    # Canonical column order in Posterior Summary: Parameter | Mean | Std.Dev. | 16% | 50% | 84%
+    hdr_lines = filter(l -> occursin("Parameter", l) && occursin("Std.Dev.", l), split(output, '\n'))
+    @test !isempty(hdr_lines)
+    hdr = first(hdr_lines)
+    idxs = [findfirst(tok, hdr).start for tok in ("Parameter", "Mean", "Std.Dev.", "16%", "50%", "84%")]
+    @test issorted(idxs)
+
+    # Fixed-decimal _fmt formatting and no raw negative zero
+    @test occursin(r"\d+\.\d{4}", output)
+    @test !occursin(r"-0\.0+(?![0-9])", output)
+
+    # conf_level=0.95 override via report()
+    rep95 = sprint(io -> report(io, result; conf_level=0.95))
+    hdr95_lines = filter(l -> occursin("Parameter", l) && occursin("Std.Dev.", l), split(rep95, '\n'))
+    @test !isempty(hdr95_lines)
+    hdr95 = first(hdr95_lines)
+    idxs95 = [findfirst(tok, hdr95).start for tok in ("Parameter", "Mean", "Std.Dev.", "2.5%", "50%", "97.5%")]
+    @test issorted(idxs95)
     end
 end
 
@@ -3739,11 +3761,21 @@ end
         n_smc=300, rng=Random.Xoshiro(11))
     @test abs(pm.laplace_log_ml - marginal_likelihood(smc_fit)) < 1.0
 
-    # show does not error
+    # show does not error and uses Yes/No via _yesno (no raw true/false)
     io = IOBuffer()
     show(io, pm)
     out = String(take!(io))
     @test occursin("Posterior Mode", out)
+    @test occursin("Yes", out)
+    @test !occursin(r"\b(?:true|false)\b", out)
+
+    pm_nc = PosteriorMode{Float64}(pm.mode, pm.inv_hessian, pm.hessian,
+        pm.log_posterior, pm.log_likelihood, pm.laplace_log_ml,
+        pm.param_names, false, 1)
+    out_nc = sprint(show, pm_nc)
+    @test occursin("No", out_nc)
+    @test !occursin(r"\b(?:true|false)\b", out_nc)
+    @test occursin(r"\d+\.\d{4}", out_nc)
     end
 end
 
@@ -5524,4 +5556,35 @@ end
                             n_smc=30, observables=[:y], rng=Xoshiro(98204))
     end
     @test !any(l -> occursin("MCMC convergence diagnostics", string(l.message)), logs_smc)
+end
+
+@testset "RPT-03: BayesianDSGE low-ESS note uses _show_note across backends" begin
+    rng = Xoshiro(97301)
+    spec = compute_steady_state(@dsge begin
+        parameters: ρ = 0.5, σ = 0.5
+        endogenous: y
+        exogenous: ε
+        y[t] = ρ * y[t-1] + σ * ε[t]
+        steady_state = [0.0]
+    end)
+    sol = solve(spec; method=:gensys)
+    sim_data = simulate(sol, 120; rng=rng)
+    priors = Dict(:ρ => Beta(2, 2))
+    mh_low = _suppress_warnings() do
+        estimate_dsge_bayes(spec, sim_data, [0.5]; priors=priors, method=:mh,
+                            n_draws=25, burnin=10, observables=[:y], rng=Xoshiro(97302))
+    end
+    txt = _suppress_warnings() do
+        with_display_backend(:text) do; sprint(show, mh_low); end
+    end
+    ltx = _suppress_warnings() do
+        with_display_backend(:latex) do; sprint(show, mh_low); end
+    end
+    htm = _suppress_warnings() do
+        with_display_backend(:html) do; sprint(show, mh_low); end
+    end
+    @test occursin("† bulk ESS below threshold", txt)
+    @test occursin("% † bulk ESS below threshold", ltx)
+    @test occursin("<p class=\"table-note\">", htm)
+    @test occursin("† bulk ESS below threshold", htm)
 end

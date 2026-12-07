@@ -284,25 +284,21 @@ Base.eltype(::Type{NowcastForecast{T}}) where {T} = T
 function Base.show(io::IO, f::NowcastForecast{T}) where {T}
     v = f.values
     if f.target_var !== nothing
-        _pretty_table(io, Any["Horizons" f.h; "Target variable" f.target_var];
-            title = "Nowcast Forecast", column_labels = ["", ""], alignment = [:l, :r])
-        data = Matrix{Any}(undef, length(v), 2)
-        for i in 1:length(v)
-            data[i, 1] = "h=$i"; data[i, 2] = _fmt(v[i])
-        end
-        _pretty_table(io, data; title = "Forecast Path",
-            column_labels = ["", "Value"], alignment = [:r, :r])
+        _estimation_header(io, "Nowcast Forecast",
+                           Pair["Horizons" => f.h],
+                           Pair["Target variable" => f.target_var])
+        _forecast_horizon_table(io, "Forecast Path", 1:length(v), v;
+                                point_label="Value", digits=4)
     else
         hh, N = size(v)
-        _pretty_table(io, Any["Horizons" hh; "Variables" N];
-            title = "Nowcast Forecast", column_labels = ["", ""], alignment = [:l, :r])
         labels = f.varnames === nothing ? ["y$j" for j in 1:N] : f.varnames
-        data = Matrix{Any}(undef, hh, N + 1)
-        for i in 1:hh
-            data[i, 1] = "h=$i"
-            for j in 1:N; data[i, j+1] = _fmt(v[i, j]); end
+        _estimation_header(io, "Nowcast Forecast",
+                           Pair["Horizons" => hh],
+                           Pair["Variables" => N])
+        for j in 1:N
+            _forecast_horizon_table(io, "Forecast Path — $(labels[j])",
+                                    1:hh, @view(v[:, j]);
+                                    point_label="Value", digits=4)
         end
-        _pretty_table(io, data; title = "Forecast Path",
-            column_labels = vcat([""], labels), alignment = vcat([:r], fill(:r, N)))
     end
 end

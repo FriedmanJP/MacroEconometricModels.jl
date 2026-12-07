@@ -152,7 +152,8 @@ sandwich `robust_inv(Hermitian(J'J))·σ̂²`.
 function estimate_midas(y_lf::AbstractVector, X_hf::AbstractVector;
                         m::Int, K::Int, weights::Symbol=:expalmon,
                         p_ar::Int=0, poly_degree::Int=2, h::Int=1,
-                        max_iter::Int=500)
+                        max_iter::Int=500,
+                        dates::Union{Nothing,Vector{String}}=nothing)
     T = float(promote_type(eltype(y_lf), eltype(X_hf), Float64))
     yv = convert(Vector{T}, collect(y_lf))
     xv = convert(Vector{T}, collect(X_hf))
@@ -160,13 +161,16 @@ function estimate_midas(y_lf::AbstractVector, X_hf::AbstractVector;
     p_ar >= 0 || throw(ArgumentError("p_ar must be ≥ 0"))
 
     h >= 1 || throw(ArgumentError("h must be ≥ 1 (got h=$h)"))
+    dates !== nothing && length(dates) != length(yv) && throw(ArgumentError(
+        "dates length ($(length(dates))) must equal low-frequency series length ($(length(yv)))"))
     Xlags_all, retained = _align_hf(yv, xv; m=m, K=K)
     Wlin, keep, y = _ar_block(yv, retained, p_ar; h=h)
     Xlags = Xlags_all[keep, :]
     n = length(y)
+    dts = dates === nothing ? nothing : String[dates[retained[i] + h - 1] for i in keep]
 
     if weights === :umidas
-        return _estimate_umidas(y, Xlags, Wlin, m, K, p_ar, h)
+        return _estimate_umidas(y, Xlags, Wlin, m, K, p_ar, h; dates=dts)
     end
 
     # ---- restricted MIDAS: NLS by profiling ----
@@ -225,12 +229,13 @@ function estimate_midas(y_lf::AbstractVector, X_hf::AbstractVector;
     best_conv || _warn_nonconvergence("estimate_midas", best_iters, max_iter; metric=best_ssr)
     return _finalize_midas(y, Xlags, Wlin, theta, beta, vcov, weights, m, K,
                            p_ar, poly_degree, h, w, fitted, resid, ssr, sigma2,
-                           best_conv, n, p)
+                           best_conv, n, p; dates=dts)
 end
 
 # --- U-MIDAS: plain OLS on the K stacked lags (+ AR) --------------------------
 function _estimate_umidas(y::Vector{T}, Xlags::Matrix{T}, Wlin::Matrix{T},
-                          m::Int, K::Int, p_ar::Int, h::Int) where {T<:AbstractFloat}
+                          m::Int, K::Int, p_ar::Int, h::Int;
+                          dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     n = length(y)
     # design: [const, x_lag1…x_lagK, AR…]
     M = hcat(Wlin[:, 1], Xlags, Wlin[:, 2:end])
@@ -245,7 +250,7 @@ function _estimate_umidas(y::Vector{T}, Xlags::Matrix{T}, Wlin::Matrix{T},
     # realized "weight curve" = the K unrestricted lag coefficients
     w = beta[2:(1 + K)]
     return _finalize_midas(y, Xlags, Wlin, T[], beta, vcov, :umidas, m, K,
-                           p_ar, 0, h, w, fitted, resid, ssr, sigma2, true, n, p)
+                           p_ar, 0, h, w, fitted, resid, ssr, sigma2, true, n, p; dates=dates)
 end
 
 # --- shared finalizer: names, R², IC, construct MidasModel --------------------
@@ -253,7 +258,8 @@ function _finalize_midas(y::Vector{T}, Xlags::Matrix{T}, Wlin::Matrix{T},
                          theta::Vector{T}, beta::Vector{T}, vcov::Matrix{T},
                          kind::Symbol, m::Int, K::Int, p_ar::Int, poly_degree::Int,
                          h::Int, w::Vector{T}, fitted::Vector{T}, resid::Vector{T},
-                         ssr::T, sigma2::T, converged::Bool, n::Int, p::Int) where {T<:AbstractFloat}
+                         ssr::T, sigma2::T, converged::Bool, n::Int, p::Int;
+                         dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     ybar = mean(y)
     tss = sum(abs2, y .- ybar)
     r2 = tss > 0 ? one(T) - ssr / tss : zero(T)
@@ -264,18 +270,18 @@ function _finalize_midas(y::Vector{T}, Xlags::Matrix{T}, Wlin::Matrix{T},
 
     varnames = String[]
     if kind === :umidas
-        push!(varnames, "const")
+        push!(varnames, _INTERCEPT_LABEL)
         for k in 1:K
-            push!(varnames, "HF lag $k")
+            push!(varnames, "L$k.HF")
         end
         for j in 1:p_ar
-            push!(varnames, "AR($j)")
+            push!(varnames, "L$j.y")
         end
     else
-        push!(varnames, "const")
+        push!(varnames, _INTERCEPT_LABEL)
         push!(varnames, "β₁ (HF loading)")
         for j in 1:p_ar
-            push!(varnames, "AR($j)")
+            push!(varnames, "L$j.y")
         end
         for l in 1:length(theta)
             push!(varnames, "θ$l")
@@ -284,7 +290,7 @@ function _finalize_midas(y::Vector{T}, Xlags::Matrix{T}, Wlin::Matrix{T},
 
     return MidasModel{T}(y, Xlags, Wlin, theta, beta, vcov, kind, m, K, p_ar,
                          poly_degree, h, w, fitted, resid, ssr, sigma2, r2,
-                         adj_r2, loglik, aic, bic, varnames, converged)
+                         adj_r2, loglik, aic, bic, varnames, converged, dates)
 end
 
 # =============================================================================
@@ -307,27 +313,31 @@ function Base.show(io::IO, m::MidasModel{T}) where {T}
 
     conv_label = m.weights_kind === :umidas ? "Method" : "Converged"
     conv_value = m.weights_kind === :umidas ? "OLS (closed form)" :
-                 (m.converged ? "Yes" : "No")  # U-MIDAS is closed-form OLS (#575)
-    spec = Any[
-        "Weight scheme"  kind_str;
-        "Frequency (m)"  m.m;
-        "HF lags (K)"    m.K;
-        "AR lags"        m.p_ar;
-        "Horizon (h)"    m.h;
-        "Observations"   n;
-        "Parameters"     p;
-        "R-squared"      _fmt(m.r2);
-        "Adj. R-sq."     _fmt(m.adj_r2);
-        "SSR"            _fmt(m.ssr; digits=4);
-        "AIC"            _fmt(m.aic; digits=2);
-        "BIC"            _fmt(m.bic; digits=2);
-        conv_label       conv_value
+                 _yesno(m.converged)  # U-MIDAS is closed-form OLS (#575)
+    banner = (m.weights_kind !== :umidas && !m.converged) ?
+        "Warning: NLS optimization did not converge; parameter estimates may not reflect the optimum." :
+        nothing
+    sample_span = (m.dates !== nothing && length(m.dates) >= n && n > 0) ?
+        "$(m.dates[1]) – $(m.dates[n])" : "1 – $(n)"
+    left_spec = Pair[
+        "Weight scheme"         => kind_str,
+        "Frequency (m) / K"     => "$(m.m) / $(m.K)",
+        "AR lags / Horizon (h)" => "$(m.p_ar) / $(m.h)",
+        "Sample (adjusted)"     => sample_span,
+        "Included observations" => n,
+        "Parameters"            => p,
+        conv_label              => conv_value,
     ]
-    _pretty_table(io, spec;
-        title = "MIDAS Regression",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
+    right_spec = Pair[
+        "R-squared"      => _fmt(m.r2),
+        "Adj. R-sq."     => _fmt(m.adj_r2),
+        "SSR"            => _fmt(m.ssr; digits=4),
+        "Log-likelihood" => _fmt(m.loglik; digits=2),
+        "AIC"            => _fmt(m.aic; digits=2),
+        "BIC"            => _fmt(m.bic; digits=2),
+    ]
+    _estimation_header(io, "MIDAS Regression", left_spec, right_spec;
+                       banner_warning=banner)
 
     se = stderror(m)
     dofr = dof_residual(m)

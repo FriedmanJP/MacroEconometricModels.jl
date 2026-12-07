@@ -86,7 +86,15 @@ struct MidasModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     bic::T
     varnames::Vector{String}
     converged::Bool
+    dates::Union{Nothing,Vector{String}}
 end
+
+MidasModel{T}(y, Xlags, Wlin, theta, beta, vcov_mat, weights_kind, m, K, p_ar,
+              poly_degree, h, w, fitted, residuals, ssr, sigma2, r2, adj_r2,
+              loglik, aic, bic, varnames, converged) where {T<:AbstractFloat} =
+    MidasModel{T}(y, Xlags, Wlin, theta, beta, vcov_mat, weights_kind, m, K, p_ar,
+                  poly_degree, h, w, fitted, residuals, ssr, sigma2, r2, adj_r2,
+                  loglik, aic, bic, varnames, converged, nothing)
 
 # --- StatsAPI interface -------------------------------------------------------
 

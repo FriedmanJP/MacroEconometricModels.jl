@@ -304,10 +304,28 @@ end
         out = String(take!(io))
         @test length(out) > 0
         @test occursin("Bayesian VAR", out)
+        @test occursin("Parameter", out)
         @test occursin("Mean", out)
+        @test occursin("Std.Dev.", out)
         @test occursin("16%", out)
+        @test occursin("50%", out)
         @test occursin("84%", out)
         @test occursin("Posterior Mean", out)
+
+        # Canonical column order: Parameter | Mean | Std.Dev. | 16% | 50% | 84%
+        hdr_lines = filter(l -> occursin("Parameter", l) && occursin("Std.Dev.", l), split(out, '\n'))
+        @test !isempty(hdr_lines)
+        hdr = first(hdr_lines)
+        @test issorted([findfirst(tok, hdr).start for tok in ("Parameter", "Mean", "Std.Dev.", "16%", "50%", "84%")])
+        @test occursin(r"\d+\.\d{4}", out)
+        @test !occursin(r"-0\.0+(?![0-9])", out)
+
+        # conf_level=0.95 override via report()
+        rep95 = sprint(io -> report(io, post; conf_level=0.95))
+        hdr95_lines = filter(l -> occursin("Parameter", l) && occursin("Std.Dev.", l), split(rep95, '\n'))
+        @test !isempty(hdr95_lines)
+        hdr95 = first(hdr95_lines)
+        @test issorted([findfirst(tok, hdr95).start for tok in ("Parameter", "Mean", "Std.Dev.", "2.5%", "50%", "97.5%")])
         _tprint("BVARPosterior show test passed.")
     end
 

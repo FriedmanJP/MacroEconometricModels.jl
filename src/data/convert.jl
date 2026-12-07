@@ -72,13 +72,30 @@ end
 # Multivariate dispatch wrappers (TimeSeriesData → Matrix)
 # =============================================================================
 
+_ts_dates(d::TimeSeriesData) = isempty(d.dates) ? nothing : copy(d.dates)
+
 # VAR
 estimate_var(d::TimeSeriesData, p::Int; kwargs...) =
-    estimate_var(to_matrix(d), p; varnames=d.varnames, kwargs...)
+    estimate_var(to_matrix(d), p; varnames=d.varnames, dates=_ts_dates(d), kwargs...)
 
 # VECM
 estimate_vecm(d::TimeSeriesData, p::Int; kwargs...) =
-    estimate_vecm(to_matrix(d), p; varnames=d.varnames, kwargs...)
+    estimate_vecm(to_matrix(d), p; varnames=d.varnames, dates=_ts_dates(d), kwargs...)
+
+# ARDL
+estimate_ardl(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
+    estimate_ardl(to_vector(y), to_matrix(X); xnames=X.varnames, yname=y.varnames[1],
+                  dates=_ts_dates(y), kwargs...)
+estimate_ardl(y::TimeSeriesData, X::AbstractMatrix; kwargs...) =
+    estimate_ardl(to_vector(y), X; yname=y.varnames[1], dates=_ts_dates(y), kwargs...)
+estimate_ardl(y::TimeSeriesData, x::AbstractVector; kwargs...) =
+    estimate_ardl(to_vector(y), x; yname=y.varnames[1], dates=_ts_dates(y), kwargs...)
+
+# MIDAS
+estimate_midas(y_lf::TimeSeriesData, X_hf::TimeSeriesData; kwargs...) =
+    estimate_midas(to_vector(y_lf), to_vector(X_hf); dates=_ts_dates(y_lf), kwargs...)
+estimate_midas(y_lf::TimeSeriesData, X_hf::AbstractVector; kwargs...) =
+    estimate_midas(to_vector(y_lf), X_hf; dates=_ts_dates(y_lf), kwargs...)
 
 # BVAR
 estimate_bvar(d::TimeSeriesData, p::Int; kwargs...) =
@@ -253,16 +270,75 @@ johansen_test(d::TimeSeriesData, p::Int; kwargs...) =
 
 # ARIMA family
 estimate_ar(d::TimeSeriesData, p::Int; kwargs...) =
-    estimate_ar(to_vector(d), p; kwargs...)
+    estimate_ar(to_vector(d), p; dates=_ts_dates(d), kwargs...)
 
 estimate_ma(d::TimeSeriesData, q::Int; kwargs...) =
-    estimate_ma(to_vector(d), q; kwargs...)
+    estimate_ma(to_vector(d), q; dates=_ts_dates(d), kwargs...)
 
 estimate_arma(d::TimeSeriesData, p::Int, q::Int; kwargs...) =
-    estimate_arma(to_vector(d), p, q; kwargs...)
+    estimate_arma(to_vector(d), p, q; dates=_ts_dates(d), kwargs...)
 
 estimate_arima(d::TimeSeriesData, p::Int, dd::Int, q::Int; kwargs...) =
-    estimate_arima(to_vector(d), p, dd, q; kwargs...)
+    estimate_arima(to_vector(d), p, dd, q; dates=_ts_dates(d), kwargs...)
+
+estimate_sarima(d::TimeSeriesData, p::Int, dd::Int, q::Int, P::Int, D::Int, Q::Int, s::Int; kwargs...) =
+    estimate_sarima(to_vector(d), p, dd, q, P, D, Q, s; dates=_ts_dates(d), kwargs...)
+
+auto_sarima(d::TimeSeriesData, s::Int; kwargs...) =
+    auto_sarima(to_vector(d), s; dates=_ts_dates(d), kwargs...)
+
+estimate_arfima(d::TimeSeriesData, p::Int, q::Int; kwargs...) =
+    estimate_arfima(to_vector(d), p, q; dates=_ts_dates(d), kwargs...)
+
+# Nonlinear time-series models
+function estimate_threshold(y::TimeSeriesData, X::AbstractMatrix, q::AbstractVector; kwargs...)
+    m = estimate_threshold(to_vector(y), X, q; kwargs...)
+    dts = _ts_dates(y)
+    dts === nothing ? m : _with_dates(m, dts)
+end
+
+function estimate_threshold(y::TimeSeriesData, X::TimeSeriesData, q::TimeSeriesData; kwargs...)
+    m = estimate_threshold(to_vector(y), to_matrix(X), to_vector(q);
+                           xnames=X.varnames, qname=q.varnames[1], kwargs...)
+    dts = _ts_dates(y)
+    dts === nothing ? m : _with_dates(m, dts)
+end
+
+function estimate_setar(d::TimeSeriesData, p::Int, delay=1; kwargs...)
+    m = estimate_setar(to_vector(d), p, delay; kwargs...)
+    dts = _ts_dates(d)
+    dts === nothing ? m : _with_dates(m, dts)
+end
+
+function estimate_star(d::TimeSeriesData, p::Int; kwargs...)
+    m = estimate_star(to_vector(d), p; kwargs...)
+    dts = _ts_dates(d)
+    dts === nothing ? m : _with_dates(m, dts)
+end
+
+function estimate_ms(y::TimeSeriesData, X::AbstractMatrix; kwargs...)
+    m = estimate_ms(to_vector(y), X; kwargs...)
+    dts = _ts_dates(y)
+    dts === nothing ? m : _with_dates(m, dts)
+end
+
+function estimate_ms(y::TimeSeriesData, X::TimeSeriesData; kwargs...)
+    m = estimate_ms(to_vector(y), to_matrix(X); xnames=X.varnames, kwargs...)
+    dts = _ts_dates(y)
+    dts === nothing ? m : _with_dates(m, dts)
+end
+
+function estimate_ms(d::TimeSeriesData; kwargs...)
+    m = estimate_ms(to_vector(d); kwargs...)
+    dts = _ts_dates(d)
+    dts === nothing ? m : _with_dates(m, dts)
+end
+
+function estimate_ms_ar(d::TimeSeriesData, p::Int; kwargs...)
+    m = estimate_ms_ar(to_vector(d), p; yname=d.varnames[1], kwargs...)
+    dts = _ts_dates(d)
+    dts === nothing ? m : _with_dates(m, dts)
+end
 
 # Volatility models
 estimate_arch(d::TimeSeriesData, q::Int; kwargs...) =

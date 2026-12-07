@@ -107,6 +107,7 @@ struct PVARModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     boot_lower::Union{Nothing,Array{T,3}}
     boot_upper::Union{Nothing,Array{T,3}}
     boot_draws::Union{Nothing,Array{T,4}}
+    dates::Union{Nothing,Vector{String}}
     manifest::Union{ReproManifest,Nothing}
 end
 
@@ -116,13 +117,13 @@ PVARModel{T}(Phi, Sigma, se, pvalues, m, p, n_predet, n_exog, varnames, predet_n
              n_periods, n_obs, obs_per_group, instruments, residuals_transformed,
              weighting_matrix, n_instruments, data, coef_vcov;
              boot_irf=nothing, boot_lower=nothing, boot_upper=nothing, boot_draws=nothing,
-             manifest=nothing) where {T<:AbstractFloat} =
+             dates=nothing, manifest=nothing) where {T<:AbstractFloat} =
     PVARModel{T}(Phi, Sigma, se, pvalues, m, p, n_predet, n_exog, varnames, predet_names,
                  exog_names, method, transformation, steps, system_constant, min_lag_endo,
                  max_lag_endo, collapse, pca_instruments, pca_max_components, n_groups,
                  n_periods, n_obs, obs_per_group, instruments, residuals_transformed,
                  weighting_matrix, n_instruments, data, coef_vcov,
-                 boot_irf, boot_lower, boot_upper, boot_draws, manifest)
+                 boot_irf, boot_lower, boot_upper, boot_draws, dates, manifest)
 
 # StatsAPI interface
 StatsAPI.coef(m::PVARModel) = vec(m.Phi)
@@ -203,29 +204,36 @@ function Base.show(io::IO, model::PVARModel{T}) where {T}
                 model.transformation == :fod ? "Forward Orthogonal Deviations" : "Within Demeaning"
     steps_str = model.method == :fe_ols ? "—" : string(model.steps)
 
-    spec = Any[
-        "Method"          method_str;
-        "Transformation"  trans_str;
-        "Steps"           steps_str;
-        "Endogenous vars" model.m;
-        "Lags"            model.p;
-        "Parameters"      model.m * K;
-        "Groups"          model.n_groups;
-        "Obs/group"       "$(model.obs_per_group.min)/$(round(model.obs_per_group.avg, digits=1))/$(model.obs_per_group.max)";
-        "Observations"    model.n_obs;
+    left_spec = Pair[
+        "Method"              => method_str,
+        "Transformation"      => trans_str,
+        "Steps"               => steps_str,
+        "Endogenous vars"     => join(model.varnames, ", "),
+        "Lags"                => model.p,
     ]
+    sample_span = if model.dates !== nothing && length(model.dates) >= model.n_periods && model.n_periods > model.p
+        "$(model.dates[model.p + 1]) – $(model.dates[model.n_periods])"
+    else
+        model.n_periods > model.p ? "$(model.p + 1) – $(model.n_periods)" : "1 – $(model.n_periods)"
+    end
+    right_spec = Pair[
+        "Sample (adjusted)"     => sample_span,
+        "Groups"                => model.n_groups,
+        "Obs/group"             => "$(model.obs_per_group.min)/$(round(model.obs_per_group.avg, digits=1))/$(model.obs_per_group.max)",
+        "Included observations" => model.n_obs,
+        "Parameters"            => model.m * K,
+    ]
+    banner = nothing
     if model.method != :fe_ols
-        inst_str = model.n_instruments > model.n_groups ?
-            "$(model.n_instruments) (groups: $(model.n_groups)) ⚠ too many" :
-            "$(model.n_instruments) (groups: $(model.n_groups))"
-        spec = vcat(spec, Any["Instruments" inst_str])
+        inst_str = "$(model.n_instruments) (groups: $(model.n_groups))"
+        push!(right_spec, "Instruments" => inst_str)
+        if model.n_instruments > model.n_groups
+            banner = "Warning: Instrument count ($(model.n_instruments)) exceeds panel groups ($(model.n_groups)); consider collapsing instruments."
+        end
     end
 
-    _pretty_table(io, spec;
-        title = "Panel VAR($( model.p)) — $method_str",
-        column_labels = ["", ""],
-        alignment = [:l, :r],
-    )
+    _estimation_header(io, "Panel VAR($(model.p)) — $method_str", left_spec, right_spec;
+                       banner_warning=banner)
 
     # Coefficient table per equation
     regressor_names = String[]
@@ -237,7 +245,7 @@ function Base.show(io::IO, model::PVARModel{T}) where {T}
     for v in model.predet_names; push!(regressor_names, v); end
     for v in model.exog_names; push!(regressor_names, v); end
     if model.system_constant && K > model.m * model.p + model.n_predet + model.n_exog
-        push!(regressor_names, "_cons")
+        push!(regressor_names, _INTERCEPT_LABEL)
     end
     # Pad if needed
     while length(regressor_names) < K
@@ -250,6 +258,7 @@ function Base.show(io::IO, model::PVARModel{T}) where {T}
         _coef_table(io, "Equation: $(model.varnames[eq])", regressor_names, coef_vals, se_vals;
                     dist=:z, level=DEFAULT_CI_MACRO)
     end
+    _sig_legend(io)
 end
 
 function Base.show(io::IO, s::PVARStability{T}) where {T}

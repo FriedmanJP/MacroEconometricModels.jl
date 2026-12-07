@@ -330,4 +330,19 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
         @test coef(m_col)[1:length(coef(m_ref))] ≈ coef(m_ref) atol = 1e-12
         @test_throws SingularSystemError estimate_ardl(y, X_col; p=1, q=0, case=3, collinearity=:error)
     end
+
+    @testset "RPT-03 ARDL dates propagation and header" begin
+        y, x = _ardl_ec_dgp(; T=120)
+        dates_vec = ["$(1990 + div(t - 1, 4))Q$(mod1(t, 4))" for t in 1:120]
+        tsy = TimeSeriesData(y; varname="cons", dates=dates_vec)
+        tsx = TimeSeriesData(reshape(x, :, 1); varnames=["inc"], dates=dates_vec)
+        m = estimate_ardl(tsy, tsx; p=1, q=1, case=3)
+        @test m.dates == dates_vec
+        s = sprint(show, m)
+        @test occursin("Sample (adjusted)", s)
+        @test occursin("1990Q2 – 2019Q4", s)
+        @test occursin("L1.cons", s)
+        @test occursin("L1.inc", s)
+        @test occursin("EC1", s)
+    end
 end

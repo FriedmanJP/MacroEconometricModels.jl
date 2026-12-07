@@ -109,29 +109,39 @@ end
 # =============================================================================
 
 """
-    report(model::VARModel)
+    report(model::VARModel; conf_level=DEFAULT_CI_MACRO)
 
 Print comprehensive VAR model summary including specification, per-equation
 coefficient estimates with standard errors and significance, information
 criteria, residual covariance, and stationarity check.
 """
-report(model::VARModel) = report(stdout, model)
-function report(io::IO, model::VARModel{T}) where {T}
+report(model::VARModel; conf_level::Real=DEFAULT_CI_MACRO) =
+    report(stdout, model; conf_level=conf_level)
+function report(io::IO, model::VARModel{T};
+                conf_level::Real=DEFAULT_CI_MACRO) where {T}
+    lv = _validate_conf_level(conf_level)
     n, p = nvars(model), model.p
+    T_obs = size(model.Y, 1)
     T_eff = effective_nobs(model)
     k = ncoefs(model)
 
-    spec_data = [
-        "Variables" n;
-        "Lags" p;
-        "Observations (effective)" T_eff;
-        "Parameters per equation" k
+    logdet_Sigma = logdet_safe(model.Sigma)
+    loglik_val = -T(T_eff * n) / 2 * log(T(2π)) - T(T_eff) / 2 * logdet_Sigma - T(T_eff * n) / 2
+
+    left_spec = Pair[
+        "Endogenous variables"    => join(model.varnames, ", "),
+        "Lags"                    => p,
+        "Sample (adjusted)"       => _sample_span_str(model.dates, p, T_obs),
+        "Included observations"   => T_eff,
+        "Parameters per equation" => k,
     ]
-    _pretty_table(io, spec_data;
-        title = "Vector Autoregression — VAR($p)",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
+    right_spec = Pair[
+        "Log-likelihood" => _fmt(loglik_val; digits=4),
+        "AIC (per obs.)" => _fmt(model.aic; digits=4),
+        "BIC (per obs.)" => _fmt(model.bic; digits=4),
+        "HQIC (per obs.)" => _fmt(model.hqic; digits=4),
+    ]
+    _estimation_header(io, "Vector Autoregression — VAR($p)", left_spec, right_spec)
 
     # --- Per-equation fit summary ---
     _, X = construct_var_matrices(model.Y, p)
@@ -144,20 +154,20 @@ function report(io::IO, model::VARModel{T}) where {T}
         sst = sum(abs2, model.U[:, j] .+ (X * model.B[:, j]) .- mean(model.Y[(p+1):end, j]))
         r2 = sst > 0 ? one(T) - ssr / sst : zero(T)
         adj_r2 = one(T) - (one(T) - r2) * (T_eff - 1) / max(dof_r, 1)
-        rmse = sqrt(ssr / T_eff)
+        se_eq = sqrt(ssr / max(dof_r, 1))
         # F-statistic: (SSR_restricted - SSR_unrestricted) / (k-1) / (SSR_unrestricted / dof_r)
         # Restricted = constant only
         f_stat = dof_r > 0 && (k - 1) > 0 ? (r2 / (k - 1)) / ((one(T) - r2) / dof_r) : zero(T)
         eq_data[j, 1] = model.varnames[j]
         eq_data[j, 2] = k
-        eq_data[j, 3] = _fmt(rmse)
+        eq_data[j, 3] = _fmt(se_eq)
         eq_data[j, 4] = _fmt(r2)
         eq_data[j, 5] = _fmt(adj_r2)
         eq_data[j, 6] = _fmt(f_stat; digits=3)
     end
     _pretty_table(io, eq_data;
         title = "Equation Summary",
-        column_labels = ["Equation", "Parms", "RMSE", "R²", "Adj. R²", "F-stat"],
+        column_labels = ["Equation", "Parms", "S.E. of eq. (dfk)", "R²", "Adj. R²", "F-stat"],
         alignment = [:l, :r, :r, :r, :r, :r],
     )
 
@@ -165,7 +175,7 @@ function report(io::IO, model::VARModel{T}) where {T}
     coef_names = String[_INTERCEPT_LABEL]
     for l in 1:p
         for v in 1:n
-            push!(coef_names, "$(model.varnames[v]).L$l")
+            push!(coef_names, "L$l.$(model.varnames[v])")
         end
     end
 
@@ -173,22 +183,8 @@ function report(io::IO, model::VARModel{T}) where {T}
         se_j = sqrt.(max.(diag(XtX_inv) .* model.Sigma[j, j], zero(T)))
         coef_vals = model.B[:, j]
         _coef_table(io, "Equation: $(model.varnames[j])", coef_names, coef_vals, se_j;
-                    dist=:t, dof_r=dof_r, level=DEFAULT_CI_MACRO)
+                    dist=:t, dof_r=dof_r, level=lv)
     end
-
-    # --- Information Criteria ---
-    # Compute log-likelihood: -(T_eff*n/2)*log(2π) - (T_eff/2)*logdet(Σ) - T_eff*n/2
-    logdet_Sigma = logdet(model.Sigma)
-    loglik_val = -T(T_eff * n) / 2 * log(T(2π)) - T(T_eff) / 2 * logdet_Sigma - T(T_eff * n) / 2
-    ic_data = ["Log-likelihood" _fmt(loglik_val; digits=4);
-               "AIC (per obs.)" _fmt(model.aic; digits=4);
-               "BIC (per obs.)" _fmt(model.bic; digits=4);
-               "HQIC (per obs.)" _fmt(model.hqic; digits=4)]
-    _pretty_table(io, ic_data;
-        title = "Information Criteria",
-        column_labels = ["Criterion", "Value"],
-        alignment = [:l, :r],
-    )
 
     # --- Residual Covariance ---
     _matrix_table(io, model.Sigma, "Residual Covariance (Σ)";
@@ -205,8 +201,7 @@ function report(io::IO, model::VARModel{T}) where {T}
     # --- Stationarity ---
     F = companion_matrix(model.B, n, p)
     max_mod = maximum(abs.(eigvals(F)))
-    stable = max_mod < 1 ? "Yes" : "No"
-    stab_data = Any["Stationary" stable; "Max |λ|" _fmt(max_mod)]
+    stab_data = Any["Stationary" _yesno(max_mod < 1); "Max |λ|" _fmt(max_mod)]
     _pretty_table(io, stab_data;
         title = "Stationarity",
         column_labels = ["", ""],
@@ -241,34 +236,40 @@ function report(io::IO, m::VECMModel{T}) where {T}
     n = nvars(m)
     r = m.rank
     p_diff = m.p - 1
+    T_obs = size(m.Y, 1)
     T_eff = effective_nobs(m)
 
     # --- Specification ---
-    spec_data = [
-        "Variables" n;
-        "VAR order (p)" m.p;
-        "Lagged differences" p_diff;
-        "Cointegrating rank (r)" r;
-        "Observations (effective)" T_eff;
-        "Deterministic" string(m.deterministic);
-        "Method" string(m.method)
+    left_spec = Pair[
+        "Endogenous variables"   => join(m.varnames, ", "),
+        "VAR order (p)"          => m.p,
+        "Lagged differences"     => p_diff,
+        "Cointegrating rank (r)" => r,
+        "Sample (adjusted)"      => _sample_span_str(m.dates, m.p, T_obs),
+        "Included observations"  => T_eff,
+        "Deterministic"          => string(m.deterministic),
+        "Method"                 => string(m.method),
     ]
-    _pretty_table(io, spec_data;
-        title = "Vector Error Correction Model — VECM($p_diff), Rank $r",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
+    right_spec = Pair[
+        "Log-likelihood"  => _fmt(m.loglik; digits=4),
+        "AIC (per obs.)"  => _fmt(m.aic; digits=4),
+        "BIC (per obs.)"  => _fmt(m.bic; digits=4),
+        "HQIC (per obs.)" => _fmt(m.hqic; digits=4),
+    ]
+    _estimation_header(io, "Vector Error Correction Model — VECM($p_diff), Rank $r",
+                       left_spec, right_spec)
 
     # --- Cointegrating vectors (β) ---
     if r > 0
+        ec_labels = ["EC$j" for j in 1:r]
         _matrix_table(io, m.beta, "Cointegrating Vectors (β)";
             row_labels=m.varnames,
-            col_labels=["β$j" for j in 1:r])
+            col_labels=ec_labels)
 
         # --- Adjustment coefficients (α) ---
         _matrix_table(io, m.alpha, "Adjustment Coefficients (α)";
             row_labels=m.varnames,
-            col_labels=["α$j" for j in 1:r])
+            col_labels=ec_labels)
 
         # --- Long-run matrix (Π = αβ') ---
         _matrix_table(io, m.Pi, "Long-Run Matrix (Π = αβ')";
@@ -280,7 +281,7 @@ function report(io::IO, m::VECMModel{T}) where {T}
     for (i, Gi) in enumerate(m.Gamma)
         _matrix_table(io, Gi, "Short-Run Dynamics Γ$i";
             row_labels=m.varnames,
-            col_labels=m.varnames)
+            col_labels=["L$i.D.$v" for v in m.varnames])
     end
 
     # --- Intercept ---
@@ -292,17 +293,6 @@ function report(io::IO, m::VECMModel{T}) where {T}
     _pretty_table(io, mu_data;
         title = "Intercept (μ)",
         column_labels = ["Variable", "Value"],
-        alignment = [:l, :r],
-    )
-
-    # --- Information Criteria ---
-    ic_data = ["Log-likelihood" _fmt(m.loglik; digits=4);
-               "AIC (per obs.)" _fmt(m.aic; digits=4);
-               "BIC (per obs.)" _fmt(m.bic; digits=4);
-               "HQIC (per obs.)" _fmt(m.hqic; digits=4)]
-    _pretty_table(io, ic_data;
-        title = "Information Criteria",
-        column_labels = ["Criterion", "Value"],
         alignment = [:l, :r],
     )
 
@@ -319,7 +309,7 @@ function report(io::IO, m::VECMModel{T}) where {T}
         col_labels=m.varnames)
 
     # --- Notes ---
-    println(io, "Note: Standard errors for α/β not available (asymptotic SEs: future release)")
+    _show_note(io, "Standard errors for α/β not available (asymptotic SEs: future release)")
 end
 
 """

@@ -291,9 +291,13 @@ println(m.d)          # ≈ long-memory parameter
 """
 function estimate_arfima(y::AbstractVector{T}, p::Int, q::Int;
                          method::Symbol=:css, d0::Union{Nothing,Real}=nothing,
-                         trunc::Int=200, max_iter::Int=500) where {T<:AbstractFloat}
+                         trunc::Int=200, max_iter::Int=500,
+                         dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     _validate_data(y, "y")
     _validate_arima_inputs(y, p, 0, q)
+    dates !== nothing && length(dates) != length(y) && throw(ArgumentError(
+        "dates length ($(length(dates))) must equal series length ($(length(y)))"))
+    dts = dates === nothing ? nothing : copy(dates)
     (method == :css || method == :mle) ||
         throw(ArgumentError("Unknown method: $method. Use :css or :mle."))
     y_vec = Vector{T}(y)
@@ -351,7 +355,7 @@ function estimate_arfima(y::AbstractVector{T}, p::Int, q::Int;
     _check_arima_boundary_roots("estimate_arfima", phi, theta)
 
     ARFIMAModel(y_vec, p, d, q, c, phi, theta, sigma2, d_se, residuals, fitted,
-                loglik, aic, bic, method, converged, iterations)
+                loglik, aic, bic, method, converged, iterations, dts)
 end
 
 estimate_arfima(y::AbstractVector, p::Int, q::Int; kwargs...) =

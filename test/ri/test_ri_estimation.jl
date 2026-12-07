@@ -304,9 +304,20 @@ using MacroEconometricModels: dof_residual
         # Display & backends
         @test occursin("Rational Inattention Econometric Estimation", sprint(show, r_mle))
         @test occursin("Parameter Estimates", sprint(report, r_mle))
-        @test occursin("Posterior Parameter Summary", sprint(report, r_bayes))
+        rep_b68 = sprint(report, r_bayes)
+        @test occursin("Posterior Parameter Summary", rep_b68)
         @test occursin("Coibion–Gorodnichenko", sprint(show, cg))
         @test occursin("CG Regression", sprint(report, cg))
+
+        # RPT-03 canonical Bayesian summary table: Parameter | Mean | Std.Dev. | 16% | 50% | 84%
+        hdr_b68 = only(filter(l -> occursin("Parameter", l) && occursin("Std.Dev.", l), split(rep_b68, '\n')))
+        @test issorted([findfirst(tok, hdr_b68).start for tok in ("Parameter", "Mean", "Std.Dev.", "16%", "50%", "84%")])
+        @test occursin(r"\d+\.\d{4}", rep_b68)
+        @test !occursin(r"-0\.0+(?![0-9])", rep_b68)
+
+        rep_b95 = sprint(io -> report(io, r_bayes; conf_level=0.95))
+        hdr_b95 = only(filter(l -> occursin("Parameter", l) && occursin("Std.Dev.", l), split(rep_b95, '\n')))
+        @test issorted([findfirst(tok, hdr_b95).start for tok in ("Parameter", "Mean", "Std.Dev.", "2.5%", "50%", "97.5%")])
 
         latex_r = with_display_backend(:latex) do; sprint(report, r_mle); end
         html_r = with_display_backend(:html) do; sprint(report, r_bayes); end

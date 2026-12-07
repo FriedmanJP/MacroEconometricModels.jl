@@ -356,8 +356,12 @@ m = estimate_sarima(y, 0, 1, 1, 0, 1, 1, 12)
 function estimate_sarima(y::AbstractVector{T}, p::Int, d::Int, q::Int,
                          P::Int, D::Int, Q::Int, s::Int;
                          method::Symbol=:css_mle, include_intercept::Bool=true,
-                         max_iter::Int=500) where {T<:AbstractFloat}
+                         max_iter::Int=500,
+                         dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     _validate_data(y, "y")
+    dates !== nothing && length(dates) != length(y) && throw(ArgumentError(
+        "dates length ($(length(dates))) must equal series length ($(length(y)))"))
+    dts = dates === nothing ? nothing : copy(dates)
     all(>=(0), (p, d, q, P, D, Q)) ||
         throw(ArgumentError("orders p,d,q,P,D,Q must be non-negative"))
     if P > 0 || D > 0 || Q > 0
@@ -389,7 +393,7 @@ function estimate_sarima(y::AbstractVector{T}, p::Int, d::Int, q::Int,
 
     SARIMAModel(y_vec, y_diff, p, d, q, P, D, Q, s, c, phi, theta, Phi, Theta,
                 phi_e, theta_e, sigma2, residuals, fitted, loglik, aic, bic,
-                method, converged, iterations)
+                method, converged, iterations, dts)
 end
 
 estimate_sarima(y::AbstractVector, p::Int, d::Int, q::Int, P::Int, D::Int, Q::Int, s::Int;
@@ -554,7 +558,8 @@ function auto_sarima(y::AbstractVector{T}, s::Int;
                      d::Union{Nothing,Int}=nothing, D::Union{Nothing,Int}=nothing,
                      max_p::Int=2, max_q::Int=2, max_P::Int=1, max_Q::Int=1,
                      criterion::Symbol=:aic, method::Symbol=:css_mle,
-                     include_intercept::Bool=true) where {T<:AbstractFloat}
+                     include_intercept::Bool=true,
+                     dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     criterion in (:aic, :bic) ||
         throw(ArgumentError("criterion must be :aic or :bic, got :$criterion"))
     s >= 1 || throw(ArgumentError("seasonal period s must be ≥ 1, got $s"))
@@ -586,7 +591,7 @@ function auto_sarima(y::AbstractVector{T}, s::Int;
 
     pp, qq, PP, QQ = best_orders
     return estimate_sarima(y_vec, pp, d_use, qq, PP, D_use, QQ, s;
-                           method=method, include_intercept=include_intercept)
+                           method=method, include_intercept=include_intercept, dates=dates)
 end
 
 auto_sarima(y::AbstractVector, s::Int; kwargs...) = auto_sarima(Float64.(y), s; kwargs...)

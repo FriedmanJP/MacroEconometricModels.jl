@@ -60,7 +60,19 @@ struct ARModel{T<:AbstractFloat} <: AbstractARIMAModel{T}
     method::Symbol
     converged::Bool
     iterations::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+ARModel(y::Vector{T}, p::Int, c::T, phi::Vector{T}, sigma2::T,
+        residuals::Vector{T}, fitted::Vector{T}, loglik::T, aic::T, bic::T,
+        method::Symbol, converged::Bool, iterations::Int) where {T<:AbstractFloat} =
+    ARModel{T}(y, p, c, phi, sigma2, residuals, fitted, loglik, aic, bic,
+               method, converged, iterations, nothing)
+
+ARModel{T}(y, p, c, phi, sigma2, residuals, fitted, loglik, aic, bic,
+           method, converged, iterations) where {T<:AbstractFloat} =
+    ARModel{T}(y, p, c, phi, sigma2, residuals, fitted, loglik, aic, bic,
+               method, converged, iterations, nothing)
 
 # =============================================================================
 # MA Model
@@ -100,7 +112,19 @@ struct MAModel{T<:AbstractFloat} <: AbstractARIMAModel{T}
     method::Symbol
     converged::Bool
     iterations::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+MAModel(y::Vector{T}, q::Int, c::T, theta::Vector{T}, sigma2::T,
+        residuals::Vector{T}, fitted::Vector{T}, loglik::T, aic::T, bic::T,
+        method::Symbol, converged::Bool, iterations::Int) where {T<:AbstractFloat} =
+    MAModel{T}(y, q, c, theta, sigma2, residuals, fitted, loglik, aic, bic,
+               method, converged, iterations, nothing)
+
+MAModel{T}(y, q, c, theta, sigma2, residuals, fitted, loglik, aic, bic,
+           method, converged, iterations) where {T<:AbstractFloat} =
+    MAModel{T}(y, q, c, theta, sigma2, residuals, fitted, loglik, aic, bic,
+               method, converged, iterations, nothing)
 
 # =============================================================================
 # ARMA Model
@@ -145,7 +169,19 @@ struct ARMAModel{T<:AbstractFloat} <: AbstractARIMAModel{T}
     method::Symbol
     converged::Bool
     iterations::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+ARMAModel(y::Vector{T}, p::Int, q::Int, c::T, phi::Vector{T}, theta::Vector{T},
+          sigma2::T, residuals::Vector{T}, fitted::Vector{T}, loglik::T,
+          aic::T, bic::T, method::Symbol, converged::Bool, iterations::Int) where {T<:AbstractFloat} =
+    ARMAModel{T}(y, p, q, c, phi, theta, sigma2, residuals, fitted, loglik,
+                 aic, bic, method, converged, iterations, nothing)
+
+ARMAModel{T}(y, p, q, c, phi, theta, sigma2, residuals, fitted, loglik,
+             aic, bic, method, converged, iterations) where {T<:AbstractFloat} =
+    ARMAModel{T}(y, p, q, c, phi, theta, sigma2, residuals, fitted, loglik,
+                 aic, bic, method, converged, iterations, nothing)
 
 # =============================================================================
 # ARIMA Model
@@ -194,7 +230,20 @@ struct ARIMAModel{T<:AbstractFloat} <: AbstractARIMAModel{T}
     method::Symbol
     converged::Bool
     iterations::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+ARIMAModel(y::Vector{T}, y_diff::Vector{T}, p::Int, d::Int, q::Int, c::T,
+           phi::Vector{T}, theta::Vector{T}, sigma2::T, residuals::Vector{T},
+           fitted::Vector{T}, loglik::T, aic::T, bic::T, method::Symbol,
+           converged::Bool, iterations::Int) where {T<:AbstractFloat} =
+    ARIMAModel{T}(y, y_diff, p, d, q, c, phi, theta, sigma2, residuals,
+                  fitted, loglik, aic, bic, method, converged, iterations, nothing)
+
+ARIMAModel{T}(y, y_diff, p, d, q, c, phi, theta, sigma2, residuals,
+              fitted, loglik, aic, bic, method, converged, iterations) where {T<:AbstractFloat} =
+    ARIMAModel{T}(y, y_diff, p, d, q, c, phi, theta, sigma2, residuals,
+                  fitted, loglik, aic, bic, method, converged, iterations, nothing)
 
 # =============================================================================
 # SARIMA Model
@@ -260,7 +309,25 @@ struct SARIMAModel{T<:AbstractFloat} <: AbstractARIMAModel{T}
     method::Symbol
     converged::Bool
     iterations::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+SARIMAModel(y::Vector{T}, y_diff::Vector{T}, p::Int, d::Int, q::Int,
+            P::Int, D::Int, Q::Int, s::Int, c::T, phi::Vector{T},
+            theta::Vector{T}, Phi::Vector{T}, Theta::Vector{T},
+            phi_expanded::Vector{T}, theta_expanded::Vector{T}, sigma2::T,
+            residuals::Vector{T}, fitted::Vector{T}, loglik::T, aic::T,
+            bic::T, method::Symbol, converged::Bool, iterations::Int) where {T<:AbstractFloat} =
+    SARIMAModel{T}(y, y_diff, p, d, q, P, D, Q, s, c, phi, theta, Phi, Theta,
+                   phi_expanded, theta_expanded, sigma2, residuals, fitted,
+                   loglik, aic, bic, method, converged, iterations, nothing)
+
+SARIMAModel{T}(y, y_diff, p, d, q, P, D, Q, s, c, phi, theta, Phi, Theta,
+               phi_expanded, theta_expanded, sigma2, residuals, fitted,
+               loglik, aic, bic, method, converged, iterations) where {T<:AbstractFloat} =
+    SARIMAModel{T}(y, y_diff, p, d, q, P, D, Q, s, c, phi, theta, Phi, Theta,
+                   phi_expanded, theta_expanded, sigma2, residuals, fitted,
+                   loglik, aic, bic, method, converged, iterations, nothing)
 
 # =============================================================================
 # Forecast Result
@@ -442,33 +509,37 @@ function _show_arima_model(io::IO, header::String, m::AbstractARIMAModel;
         push!(se, T_float(NaN))
     end
 
-    # Publication-quality coefficient table
-    _coef_table(io, header, param_names, param_vals, se; dist=:z, level=DEFAULT_CI_MACRO)
-
-    # σ² row (separate — not a regression coefficient)
-    sigma_data = Any["σ²" _fmt(m.sigma2)]
-    _pretty_table(io, sigma_data;
-        column_labels = ["", "Estimate"],
-        alignment = [:l, :r],
-    )
-
-    # Fit statistics table
-    n_obs = length(m.y)
+    # Two-column specification header
+    T_obs = length(m.y)
+    n_eff = length(m.residuals)
+    offset = max(T_obs - n_eff, 0)
+    sample_span = if m.dates !== nothing && length(m.dates) >= T_obs && T_obs > offset
+        "$(m.dates[offset + 1]) – $(m.dates[T_obs])"
+    else
+        T_obs > offset ? "$(offset + 1) – $(T_obs)" : "—"
+    end
     r2_val = r2(m)
-    fit_data = Any[
-        "Observations"   n_obs;
-        "Log-likelihood" _fmt(m.loglik; digits=4);
-        "AIC"            _fmt(m.aic; digits=4);
-        "BIC"            _fmt(m.bic; digits=4);
-        "R²"             _fmt(r2_val);
-        "S.E. of regression" _fmt(sqrt(m.sigma2));
-        "Method"         _label(m.method);
-        "Converged"      m.converged ? "Yes" : "No"
+    banner = m.converged ? nothing :
+        "Warning: Optimization did not converge; parameter estimates may not reflect the optimum."
+    left_spec = Pair[
+        "Sample (adjusted)"     => sample_span,
+        "Included observations" => n_eff,
+        "Method"                => _label(m.method),
+        "S.E. of regression"    => _fmt(sqrt(m.sigma2)),
+        "Converged"             => _yesno(m.converged),
     ]
-    _pretty_table(io, fit_data;
-        column_labels = ["Fit", "Value"],
-        alignment = [:l, :r],
-    )
+    right_spec = Pair[
+        "Log-likelihood" => _fmt(m.loglik; digits=4),
+        "AIC"            => _fmt(m.aic; digits=4),
+        "BIC"            => _fmt(m.bic; digits=4),
+        "R²"             => _fmt(r2_val),
+        "σ²"             => _fmt(m.sigma2),
+    ]
+    _estimation_header(io, header, left_spec, right_spec; banner_warning=banner)
+
+    # Publication-quality coefficient table
+    _coef_table(io, "Parameter Estimates", param_names, param_vals, se;
+                dist=:z, level=DEFAULT_CI_MACRO)
 
     _sig_legend(io)
 end
@@ -483,29 +554,18 @@ Base.show(io::IO, m::SARIMAModel) = _show_arima_model(
 
 function Base.show(io::IO, f::ARIMAForecast)
     h = f.horizon
-    ci_pct = round(Int, 100 * f.conf_level)
     n_show = min(10, h)
-    nrows = h > n_show ? n_show + 1 : n_show
-    data = Matrix{Any}(undef, nrows, 5)
-    for i in 1:n_show
-        data[i, 1] = i
-        data[i, 2] = _fmt(f.forecast[i])
-        data[i, 3] = _fmt(f.se[i])
-        data[i, 4] = _fmt(f.ci_lower[i])
-        data[i, 5] = _fmt(f.ci_upper[i])
-    end
+    ci_pct = _ci_pct(f.conf_level)
+    _forecast_horizon_table(io, "ARIMA Forecast (h=$h, $(ci_pct)% CI)",
+                            1:n_show, @view(f.forecast[1:n_show]);
+                            se = @view(f.se[1:n_show]),
+                            lower = @view(f.ci_lower[1:n_show]),
+                            upper = @view(f.ci_upper[1:n_show]),
+                            conf_level = f.conf_level,
+                            digits = 4)
     if h > n_show
-        data[nrows, 1] = "..."
-        data[nrows, 2] = "($(h - n_show) more)"
-        data[nrows, 3] = ""
-        data[nrows, 4] = ""
-        data[nrows, 5] = ""
+        _show_note(io, "... ($(h - n_show) more horizons)")
     end
-    _pretty_table(io, data;
-        title = "ARIMA Forecast (h=$h, $(ci_pct)% CI)",
-        column_labels = ["h", "Forecast", "Std. Err.", "Lower", "Upper"],
-        alignment = [:r, :r, :r, :r, :r],
-    )
 end
 
 function Base.show(io::IO, r::ARIMAOrderSelection)
@@ -584,7 +644,20 @@ struct ARFIMAModel{T<:AbstractFloat} <: AbstractARIMAModel{T}
     method::Symbol
     converged::Bool
     iterations::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+ARFIMAModel(y::Vector{T}, p::Int, d::T, q::Int, c::T, phi::Vector{T},
+            theta::Vector{T}, sigma2::T, d_se::T, residuals::Vector{T},
+            fitted::Vector{T}, loglik::T, aic::T, bic::T, method::Symbol,
+            converged::Bool, iterations::Int) where {T<:AbstractFloat} =
+    ARFIMAModel{T}(y, p, d, q, c, phi, theta, sigma2, d_se, residuals,
+                   fitted, loglik, aic, bic, method, converged, iterations, nothing)
+
+ARFIMAModel{T}(y, p, d, q, c, phi, theta, sigma2, d_se, residuals,
+               fitted, loglik, aic, bic, method, converged, iterations) where {T<:AbstractFloat} =
+    ARFIMAModel{T}(y, p, d, q, c, phi, theta, sigma2, d_se, residuals,
+                   fitted, loglik, aic, bic, method, converged, iterations, nothing)
 
 ar_order(m::ARFIMAModel) = m.p
 ma_order(m::ARFIMAModel) = m.q
@@ -613,22 +686,33 @@ function Base.show(io::IO, m::ARFIMAModel)
         push!(se, T(NaN))
     end
     header = "ARFIMA($(m.p),$(round(m.d; digits=4)),$(m.q)) Model"
-    _coef_table(io, header, param_names, param_vals, se; dist=:z, level=DEFAULT_CI_MACRO)
-
-    sigma_data = Any["σ²" _fmt(m.sigma2)]
-    _pretty_table(io, sigma_data; column_labels=["", "Estimate"], alignment=[:l, :r])
-
-    fit_data = Any[
-        "Observations"       length(m.y);
-        "d (frac. integ.)"   _fmt(m.d; digits=4);
-        "Log-likelihood"     _fmt(m.loglik; digits=4);
-        "AIC"                _fmt(m.aic; digits=4);
-        "BIC"                _fmt(m.bic; digits=4);
-        "S.E. of regression" _fmt(sqrt(m.sigma2));
-        "Method"             _label(m.method);
-        "Converged"          m.converged ? "Yes" : "No"
+    T_obs = length(m.y)
+    n_eff = length(m.residuals)
+    offset = max(T_obs - n_eff, 0)
+    sample_span = if m.dates !== nothing && length(m.dates) >= T_obs && T_obs > offset
+        "$(m.dates[offset + 1]) – $(m.dates[T_obs])"
+    else
+        T_obs > offset ? "$(offset + 1) – $(T_obs)" : "—"
+    end
+    banner = m.converged ? nothing :
+        "Warning: Optimization did not converge; parameter estimates may not reflect the optimum."
+    left_spec = Pair[
+        "Sample (adjusted)"     => sample_span,
+        "Included observations" => n_eff,
+        "d (frac. integ.)"      => _fmt(m.d; digits=4),
+        "Method"                => _label(m.method),
+        "S.E. of regression"    => _fmt(sqrt(m.sigma2)),
+        "Converged"             => _yesno(m.converged),
     ]
-    _pretty_table(io, fit_data; column_labels=["Fit", "Value"], alignment=[:l, :r])
+    right_spec = Pair[
+        "Log-likelihood" => _fmt(m.loglik; digits=4),
+        "AIC"            => _fmt(m.aic; digits=4),
+        "BIC"            => _fmt(m.bic; digits=4),
+        "σ²"             => _fmt(m.sigma2),
+    ]
+    _estimation_header(io, header, left_spec, right_spec; banner_warning=banner)
+    _coef_table(io, "Parameter Estimates", param_names, param_vals, se;
+                dist=:z, level=DEFAULT_CI_MACRO)
     _sig_legend(io)
 end
 

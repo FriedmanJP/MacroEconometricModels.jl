@@ -94,23 +94,17 @@ StatsAPI.islinear(::SVModel) = false
 # Display
 # =============================================================================
 
-function Base.show(io::IO, m::SVModel{T}) where {T}
-    mu_m = mean(m.mu_post)
-    phi_m = mean(m.phi_post)
-    se_m = mean(m.sigma_eta_post)
+function Base.show(io::IO, m::SVModel{T}; conf_level::Real=DEFAULT_CI_MACRO) where {T}
+    lv = _validate_conf_level(conf_level)
+    q_lo, q_med, q_hi = _conf_level_to_quantiles(lv)
 
-    mu_s = std(m.mu_post)
-    phi_s = std(m.phi_post)
-    se_s = std(m.sigma_eta_post)
-
-    ql = m.quantile_levels
-    q_lo = isempty(ql) ? Float64(DEFAULT_QUANTILES_MACRO[1]) : Float64(first(ql))
-    q_hi = isempty(ql) ? Float64(DEFAULT_QUANTILES_MACRO[end]) : Float64(last(ql))
-    q_vec = [q_lo, 0.5, q_hi]
-
-    mu_q = quantile(m.mu_post, q_vec)
-    phi_q = quantile(m.phi_post, q_vec)
-    se_q = quantile(m.sigma_eta_post, q_vec)
+    posts = (m.mu_post, m.phi_post, m.sigma_eta_post)
+    pnames = String["μ", "φ", "σ_η"]
+    means = T[mean(p) for p in posts]
+    stds = T[std(p) for p in posts]
+    q_lo_vals = T[quantile(p, q_lo) for p in posts]
+    q_med_vals = T[quantile(p, q_med) for p in posts]
+    q_hi_vals = T[quantile(p, q_hi) for p in posts]
 
     title = "Stochastic Volatility Model"
     m.leverage && (title *= " (with leverage)")
@@ -131,14 +125,12 @@ function Base.show(io::IO, m::SVModel{T}) where {T}
         alignment = [:l, :r],
     )
 
-    data = Any[
-        "μ"   _fmt(mu_m)  _fmt(mu_s)  _fmt(mu_q[1])  _fmt(mu_q[2])  _fmt(mu_q[3]);
-        "φ"   _fmt(phi_m) _fmt(phi_s) _fmt(phi_q[1])  _fmt(phi_q[2])  _fmt(phi_q[3]);
-        "σ_η" _fmt(se_m)  _fmt(se_s)  _fmt(se_q[1])  _fmt(se_q[2])  _fmt(se_q[3])
-    ]
-    _pretty_table(io, data;
-        title = "Parameters",
-        column_labels = ["Parameter", "Mean", "Std", _quantile_pct_label(q_lo), "50%", _quantile_pct_label(q_hi)],
-        alignment = [:l, :r, :r, :r, :r, :r],
-    )
+    _bayesian_summary_table(io, "Parameters", pnames, means, stds,
+                            q_lo_vals, q_med_vals, q_hi_vals; conf_level=lv)
+    _manifest_footer(io, m.manifest)
 end
+
+report(io::IO, m::SVModel; conf_level::Real=DEFAULT_CI_MACRO) =
+    (show(io, m; conf_level=conf_level); nothing)
+report(m::SVModel; conf_level::Real=DEFAULT_CI_MACRO) =
+    report(stdout, m; conf_level=conf_level)

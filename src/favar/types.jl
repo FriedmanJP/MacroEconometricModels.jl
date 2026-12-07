@@ -221,9 +221,6 @@ function _show_bayesian_favar(io::IO, post::BayesianFAVAR{T};
                               conf_level::Real=DEFAULT_CI_MACRO) where {T}
     lv = _validate_conf_level(conf_level)
     q_lo, q_med, q_hi = _conf_level_to_quantiles(lv)
-    lo_lbl = _quantile_pct_label(q_lo)
-    med_lbl = _quantile_pct_label(q_med)
-    hi_lbl = _quantile_pct_label(q_hi)
 
     k = size(post.B_draws, 2)
     N = size(post.X_panel, 2)
@@ -244,7 +241,7 @@ function _show_bayesian_favar(io::IO, post::BayesianFAVAR{T};
     )
 
     # Per-equation posterior summary (like BVARPosterior)
-    coef_names = String["const"]
+    coef_names = String[_INTERCEPT_LABEL]
     for l in 1:post.p
         for v in 1:post.n
             push!(coef_names, "$(post.varnames[v]).L$l")
@@ -257,27 +254,24 @@ function _show_bayesian_favar(io::IO, post::BayesianFAVAR{T};
     for eq in 1:post.n
         draws_eq = post.B_draws[:, :, eq]
         n_show = min(k, size(draws_eq, 2))
-        data = Matrix{Any}(undef, n_show, 6)
+        means = Vector{T}(undef, n_show)
+        stds = Vector{T}(undef, n_show)
+        q_lo_vals = Vector{T}(undef, n_show)
+        q_med_vals = Vector{T}(undef, n_show)
+        q_hi_vals = Vector{T}(undef, n_show)
         for i in 1:n_show
             col_draws = @view draws_eq[:, i]
-            m = mean(col_draws)
-            s = std(col_draws)
-            ql = T(quantile(col_draws, q_lo))
-            qm = T(quantile(col_draws, q_med))
-            qh = T(quantile(col_draws, q_hi))
-            data[i, 1] = coef_names[i]
-            data[i, 2] = _fmt(m)
-            data[i, 3] = _fmt(s)
-            data[i, 4] = _fmt(ql)
-            data[i, 5] = _fmt(qm)
-            data[i, 6] = _fmt(qh)
+            means[i] = T(mean(col_draws))
+            stds[i] = T(std(col_draws))
+            q_lo_vals[i] = T(quantile(col_draws, q_lo))
+            q_med_vals[i] = T(quantile(col_draws, q_med))
+            q_hi_vals[i] = T(quantile(col_draws, q_hi))
         end
-        _pretty_table(io, data;
-            title = "Equation: $(post.varnames[eq])",
-            column_labels = ["", "Mean", "Std", lo_lbl, med_lbl, hi_lbl],
-            alignment = [:l, :r, :r, :r, :r, :r],
-        )
+        _bayesian_summary_table(io, "Equation: $(post.varnames[eq])",
+                                coef_names[1:n_show], means, stds,
+                                q_lo_vals, q_med_vals, q_hi_vals; conf_level=lv)
     end
+    _manifest_footer(io, post.manifest)
 end
 
 Base.show(io::IO, post::BayesianFAVAR) = _show_bayesian_favar(io, post)

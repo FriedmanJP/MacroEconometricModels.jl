@@ -427,6 +427,7 @@ print_table(slp::StructuralLP, var::Int, shock::Int; kwargs...) =
 function Base.show(io::IO, fc::LPForecast{T}) where {T}
     H = fc.horizon
     n_resp = length(fc.response_vars)
+    has_ci = fc.ci_method != :none
 
     # Prefer real variable names over bare indices (#531, #532).
     function _lp_fc_label(idx::Int)
@@ -437,43 +438,28 @@ function Base.show(io::IO, fc::LPForecast{T}) where {T}
     end
     shock_label = _lp_fc_label(fc.shock_var)
 
-    _show_spec_table(io, "LP Forecast",
-        ["Forecast horizon" => H, "Response variables" => n_resp,
-         "Shock variable" => shock_label, "CI method" => string(fc.ci_method),
-         "Confidence level" => _fmt_pct(fc.conf_level)];
-        left_label="Specification")
-
-    # Forecast table
-    data = Matrix{Any}(undef, H, 1 + n_resp * (fc.ci_method == :none ? 1 : 3))
-    col_labels = String["h"]
+    left_spec = Pair[
+        "Forecast horizon"   => H,
+        "Response variables" => n_resp,
+        "Shock variable"     => shock_label,
+    ]
+    right_spec = Pair[
+        "CI method"        => string(fc.ci_method),
+        "Confidence level" => has_ci ? _fmt_pct(fc.conf_level) : "—",
+    ]
+    _estimation_header(io, "LP Forecast", left_spec, right_spec)
 
     for (j, rv) in enumerate(fc.response_vars)
         rlabel = _lp_fc_label(rv)
-        if fc.ci_method == :none
-            push!(col_labels, rlabel)
-            for h in 1:H
-                data[h, 1] = h
-                data[h, 1 + j] = _fmt(fc.forecast[h, j])
-            end
-        else
-            push!(col_labels, rlabel)
-            push!(col_labels, "Lower")
-            push!(col_labels, "Upper")
-            col_offset = 1 + (j - 1) * 3
-            for h in 1:H
-                data[h, 1] = h
-                data[h, col_offset + 1] = _fmt(fc.forecast[h, j])
-                data[h, col_offset + 2] = _fmt(fc.ci_lower[h, j])
-                data[h, col_offset + 3] = _fmt(fc.ci_upper[h, j])
-            end
-        end
+        _forecast_horizon_table(io, "Forecast — $(rlabel)",
+                                1:H, @view(fc.forecast[:, j]);
+                                se = has_ci ? @view(fc.se[:, j]) : nothing,
+                                lower = has_ci ? @view(fc.ci_lower[:, j]) : nothing,
+                                upper = has_ci ? @view(fc.ci_upper[:, j]) : nothing,
+                                conf_level = fc.conf_level,
+                                point_label = "Forecast",
+                                digits = 4)
     end
-
-    _pretty_table(io, data;
-        title = "Forecasts",
-        column_labels = col_labels,
-        alignment = fill(:r, length(col_labels)),
-    )
 end
 
 """

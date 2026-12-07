@@ -162,7 +162,9 @@ end
 # ── explicit overrides where the constructor is not a plain positional call ──
 
 function _from_serializable(::Type{VARModel}, p::AbstractDict, ::Int)
-    VARModel(p["Y"], p["p"], p["B"], p["U"], p["Sigma"], p["aic"], p["bic"], p["hqic"], p["varnames"])
+    dates_raw = get(p, "dates", nothing)
+    dates = dates_raw === nothing ? nothing : String[string(d) for d in dates_raw]
+    VARModel(p["Y"], p["p"], p["B"], p["U"], p["Sigma"], p["aic"], p["bic"], p["hqic"], p["varnames"], dates)
 end
 
 # `manifest` is a keyword-defaulted constructor argument, not a positional field.
@@ -259,6 +261,8 @@ end
 # Keyword inner constructor: 29 positionals + `fitted` / `fitted_filtered`.
 function _from_serializable(::Type{MSRegModel}, p::AbstractDict, ::Int)
     Tf = eltype(p["y"])
+    dates_raw = get(p, "dates", nothing)
+    dates_val = dates_raw === nothing ? nothing : String[string(d) for d in dates_raw]
     MSRegModel{Tf}(
         _as_symbol(p["model_type"]),
         p["y"], p["X"], p["k_regimes"], p["p"],
@@ -270,6 +274,7 @@ function _from_serializable(::Type{MSRegModel}, p::AbstractDict, ::Int)
         p["converged"], p["iterations"], p["xnames"], p["yname"];
         fitted=p["fitted"],
         fitted_filtered=p["fitted_filtered"],
+        dates=dates_val,
     )
 end
 

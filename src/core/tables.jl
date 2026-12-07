@@ -177,7 +177,7 @@ function _coef_nt(model::VARModel; level::Real=default_ci_level(model))
     p = model.p
     coef_names = vcat(
         _INTERCEPT_LABEL,
-        ["$(model.varnames[v]).L$l" for l in 1:p for v in 1:n],
+        ["L$l.$(model.varnames[v])" for l in 1:p for v in 1:n],
     )
     _, X = construct_var_matrices(model.Y, p)
     XtX_inv = robust_inv(Matrix(X' * X))

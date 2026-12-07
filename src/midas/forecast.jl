@@ -83,20 +83,13 @@ end
 
 function Base.show(io::IO, f::MidasForecast{T}) where {T}
     hz = length(f.forecast)
-    data = Matrix{Any}(undef, hz, 5)
-    for i in 1:hz
-        data[i, 1] = i
-        data[i, 2] = _fmt(f.forecast[i])
-        data[i, 3] = _fmt(f.se[i])
-        data[i, 4] = _fmt(f.ci_lower[i])
-        data[i, 5] = _fmt(f.ci_upper[i])
-    end
-    pct = round(Int, 100 * f.conf_level)
-    _pretty_table(io, data;
-        title = "MIDAS Forecast (direct h=$(f.horizon))",
-        column_labels = ["Step", "Forecast", "Std.Err.", "$(pct)% lower", "$(pct)% upper"],
-        alignment = [:r, :r, :r, :r, :r],
-    )
+    _forecast_horizon_table(io, "MIDAS Forecast (direct h=$(f.horizon))",
+                            1:hz, f.forecast;
+                            se = f.se,
+                            lower = f.ci_lower,
+                            upper = f.ci_upper,
+                            conf_level = f.conf_level,
+                            digits = 4)
 end
 
 report(f::MidasForecast) = report(stdout, f)
