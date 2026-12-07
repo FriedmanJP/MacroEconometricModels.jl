@@ -57,16 +57,16 @@ p = plot_result(r; save_path="irf.html")   # p is still a PlotOutput
 
 ## The `plot_result` contract
 
-Users plot any result with `plot_result(result; kwargs...)`. The exported plotting surface is exactly `plot_result`, `PlotOutput`, `save_plot`, and `display_plot`; every other plotting name is internal.
+Users plot any result with `plot_result(result; kwargs...)`. The exported plotting surface is `plot_result`, `PlotOutput`, `save_plot`, `display_plot`, `render_svg`, `render_png`, and `render_pdf`; every other plotting name is internal.
 
-A `PlotOutput` carries a complete HTML document in its `html` field and displays itself according to context:
+A `PlotOutput` wraps a self-contained HTML document (`html`), an embeddable DOM fragment (`fragment`), and a typed scene specification (`spec`) used for zero-dependency static export:
 
 | Context | Behavior |
 |---------|----------|
-| **Jupyter / IJulia** | Automatic inline display via `MIME"text/html"` |
-| **REPL** | `display_plot(p)` opens the document in the default browser |
-| **File** | `save_plot(p, "path.html")` writes the document to disk |
-| **Programmatic** | Access `p.html` directly |
+| **Jupyter / IJulia / Pluto / Quarto** | Automatic inline display via `MIME"text/html"`, `MIME"image/svg+xml"`, `MIME"image/png"`, or `MIME"application/pdf"` |
+| **REPL** | `display_plot(p)` opens the HTML document in the default browser |
+| **File export** | `save_plot(p, path)` dispatches by extension: `.html`/`.htm`, `.svg`, `.png` (default `dpi=300`), or `.pdf` |
+| **Programmatic** | `render_svg(p)`, `render_png(p; dpi=300)`, `render_pdf(p)`, or `p.html` |
 
 The keyword vocabulary is standardized — these names carry these exact meanings on every dispatch that accepts them:
 
@@ -74,13 +74,15 @@ The keyword vocabulary is standardized — these names carry these exact meaning
 |---------|------|---------|-----------|
 | `var` | `Int` / `String` / `nothing` | `nothing` | Select one response variable; `nothing` plots all |
 | `shock` | `Int` / `String` / `nothing` | `nothing` | Select one shock; `nothing` plots all |
-| `vars` | `Vector` / `nothing` | `nothing` | Select several columns (data containers) |
+| `vars` | `Vector` / `nothing` | `nothing` | Select several columns (data containers / transitions) |
 | `view` | `Symbol` | type-specific | Switch between named views of one result |
+| `share_y` | `Symbol` | `:row` | Matrix grid y-axis sharing (`:row`, `:col`, `:all`, `:none`) |
 | `ncols` | `Int` | `0` (auto) | Columns in a multi-panel grid |
 | `title` | `String` | `""` | Override the auto-generated figure title |
-| `save_path` | `String` / `nothing` | `nothing` | Also write the HTML to this path |
+| `save_path` | `String` / `nothing` | `nothing` | Write `.html`, `.svg`, `.png`, or `.pdf` directly to disk |
 | `history` / `n_history` | `Vector` / `Int` | `nothing` / `50` | Prepend observed history to a forecast fan |
-| `stat` | `Symbol` | type-specific | Posterior central line (`:mean` or `:median`) on Bayesian IRF/FEVD/HD |
+| `dates` / `shade` | `Vector` / `nothing` | `nothing` | Calendar tick labels and shaded recession/event regions |
+| `stat` | `Symbol` | type-specific | Posterior central line (`:mean` or `:median`) on Bayesian fans |
 
 **Name-and-index selection.** `var`, `shock`, and `vars` accept an `Int` position or a `String` name wherever the result stores names. An out-of-range index or an unknown name raises an `ArgumentError` rather than a downstream `BoundsError`.
 
@@ -110,6 +112,28 @@ Layout width is scoped dynamically per figure container using CSS custom propert
 ```
 
 This isolates column widths per `.panel-grid` so multiple figures embedded on the same page never collide. Inlined JavaScript includes a single-injection guard (`if (typeof window.d3 === 'undefined')`) to prevent duplicate D3 loading across fragments.
+
+### Static Export (`.svg`, `.png`, `.pdf`) and Publication Themes
+
+Every `plot_result` dispatch populates a pure-Julia scene specification (`PlotOutput.spec`), enabling offline static export with bundled DejaVu Sans typography and zero browser or external system library requirements:
+
+```julia
+p = plot_result(irf_result)
+save_plot(p, "irf.svg")                          # Pure-Julia SVG 1.1
+save_plot(p, "irf.png"; dpi=300)                 # High-res PNG via resvg_jll (with pHYs DPI metadata)
+save_plot(p, "irf.pdf")                          # Vector PDF via svg2pdf_jll
+save_plot(p, "irf_dark.svg"; theme=:dark)        # Dark-surface publication palette
+svg_str   = render_svg(p; width=920)
+png_bytes = render_png(p; dpi=300, theme=:default)
+pdf_bytes = render_pdf(p)
+```
+
+Passing an unsupported extension to `save_plot` raises an `ArgumentError` listing the supported extensions (`.html`, `.svg`, `.png`, `.pdf`). Vector and tuple overloads (`save_plot([p1, p2], "batch.pdf")`, `save_plot((p1, p2), "batch.svg")`) work across all four formats.
+
+The publication default scheme (`theme = :default`) adapts frame and uncertainty grammar to the model domain:
+- **`:cross_section` profile** (regressions, micro/panel models, DiD event studies, IO rankings): pure `#FFFFFF` surface, open two-spine L-frame with outward ticks, capped dot-and-whisker intervals, and hollow markers at omitted reference periods.
+- **`:time_series` profile** (VAR/BVAR/SVAR/LP IRFs, forecasts, filters, state-space, DSGE/HA paths): pure `#FFFFFF` surface, closed four-spine inner box with inward mirrored ticks, dual-channel confidence ribbons (`0.16` alpha fill plus `0.85px` dashed perimeter strokes), external centered bottom legends below the x-axis label, and solid `y = 0` reference baselines.
+- **Explicit overrides**: `frame = :auto | :open | :box`, `ci_style = :auto | :band_dashed | :band | :dashed | :whisker`, and `theme = :default | :dark` work on `render_svg`, `render_png`, `render_pdf`, and `save_plot`.
 
 ### Multi-Plot Batch Saving and Display
 
@@ -184,6 +208,11 @@ Results that carry more than one natural exhibit dispatch on `view::Symbol`. Pas
 | `CrossSectionData` | `:hist` (default), `:density`, `:scatter`, `:corr`, `:pairs`, `:binscatter` |
 | `PanelData` | `:lines` (default), `:quantiles`, `:spaghetti`, `:groups`, `:scatter`, `:binscatter` |
 | `BVARPosterior`, `BayesianDSGE` | `:trace` (default), `:density`, `:running`, `:acf` |
+| `TVPVARPosterior` | `:volatility` (default), `:coefficients` |
+| `QuantileFAVAR`, `VBQuantileFAVAR` | `:factors` (default), `:coefficients` |
+| `DCEGMDistribution` | `:aggregates` (default), `:shares`, `:wealth` |
+| `DCEGMEquilibrium` | `:default`, `:policy`, `:distribution` |
+| `SelectionResult` | `:path` (default), `:final` |
 
 Reduced-form and estimated models additionally expose `view=:diagnostics`, a shared four-panel residual figure (residual-vs-fitted, residual histogram with a fitted normal, Normal Q-Q, and residual ACF), so a model's specification can be screened without leaving the plotting API. On the multi-equation families — `VARModel` and `VECMModel` — `eq=` selects the equation by index or name, and `acf_lags=` sets the correlogram length.
 
@@ -234,11 +263,13 @@ _cat = Dict(
     "svar_statid" => "Structural ID, HA/DSGE dynamics & tests",
     "ha_dynamics" => "Structural ID, HA/DSGE dynamics & tests",
     "ct_olg" => "Structural ID, HA/DSGE dynamics & tests",
+    "dcegm" => "Structural ID, HA/DSGE dynamics & tests",
     "dsge_extra" => "Structural ID, HA/DSGE dynamics & tests",
     "fceval" => "Structural ID, HA/DSGE dynamics & tests",
     "teststat" => "Structural ID, HA/DSGE dynamics & tests",
     "teststat_breaks" => "Structural ID, HA/DSGE dynamics & tests",
     "did" => "Structural ID, HA/DSGE dynamics & tests",
+    "counterfactual" => "Structural ID, HA/DSGE dynamics & tests",
 )
 _tn(t) = string((t isa UnionAll ? Base.unwrap_unionall(t) : t).name.name)
 
@@ -440,6 +471,18 @@ Panel VAR structural analysis, set-identified and statistically-identified SVARs
 
 ```@raw html
 <iframe src="../assets/plots/state_lp.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
+```
+
+```@raw html
+<iframe src="../assets/plots/tvpvar_volatility.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
+```
+
+```@raw html
+<iframe src="../assets/plots/qvar_coefficients.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
+```
+
+```@raw html
+<iframe src="../assets/plots/anderson_rubin_ci.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
 ```
 
 ---

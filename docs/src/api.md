@@ -1093,8 +1093,11 @@ D3.js visualizations for every model family, plus backend and file-export helper
 
 | Function | Description |
 |----------|-------------|
-| `plot_result(obj; ...)` | Render a fitted model or result as an interactive plot |
-| `save_plot(p, path)` | Write a `PlotOutput` to an HTML file |
+| `plot_result(obj; ...)` | Render a fitted model or result as an interactive/exportable plot |
+| `save_plot(p, path; ...)` | Write a `PlotOutput` to `.html`, `.svg`, `.png`, or `.pdf` |
+| `render_svg(p; ...)` | Render a `PlotOutput` as a standalone SVG 1.1 XML string |
+| `render_png(p; dpi=300, ...)` | Rasterize a `PlotOutput` to PNG bytes with physical `pHYs` DPI metadata |
+| `render_pdf(p; ...)` | Export a `PlotOutput` as vector PDF bytes |
 | `display_plot(p)` | Show a `PlotOutput` in the active display |
 | `with_display_backend(f, backend)` | Run `f()` with a scoped display backend |
 

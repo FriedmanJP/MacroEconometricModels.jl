@@ -237,6 +237,8 @@ const TEST_GROUPS = [
         "plotting/test_plot_abcd.jl",       # v1.1.0 (#915): ABCD, Invertibility & DSGE-VAR
         "plotting/test_plot_ri.jl",         # v1.1.0 (#923): Rational Inattention & Discrete Choice
         "plotting/test_plot_new_dispatches.jl", # v1.1.5 (#968): PDES-06 priority plot_result dispatches
+        "plotting/test_plotrule_lint.jl",       # v1.1.5 (#969): PDES-07 plotrule lint gate
+        "plotting/test_static_export.jl",       # v1.1.5 (#960): PX-07 SVG/PNG/PDF export suite
         "dsge/test_dcegm_plot.jl",
     ]),
     # Nonlinear time series (EV-05 threshold/SETAR; EV-06 STAR & EV-07 Markov

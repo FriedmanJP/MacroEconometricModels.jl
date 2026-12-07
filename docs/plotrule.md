@@ -13,17 +13,23 @@ Terminology used throughout:
 
 ## Architecture
 
-The plotting module is a strict four-layer stack. Data flows down, never up or sideways:
+The plotting module follows a layered pipeline from typed scene IR down to interactive D3.js HTML and static SVG/PNG/PDF export:
 
 ```
-types.jl     PlotOutput, _PanelSpec, theme constants (_PLOT_COLORS, _PLOT_FONT,
-             _PLOT_CI_ALPHA), _next_plot_id, the _json serializer
-render.jl    CSS, HTML skeleton, shared JS core, ALL chart renderers,
-             panel composition (_make_plot), save/display/show
-helpers.jl   ALL data converters (_irf_data_json, _fevd_data_json, ...),
-             _resolve_var, _series_json
-<domain>.jl  plot_result methods only (irf.jl, fevd.jl, hd.jl, filters.jl,
-             forecast.jl, models.jl, nowcast.jl, did.jl, reg.jl, spectral.jl, io.jl)
+types.jl        PlotOutput, _PanelSpec, _RenderedJS, theme palettes (_PLOT_SERIES,
+                _PLOT_SERIES_DARK, _PLOT_ALERT, _PLOT_ZERO), _next_plot_id, _json
+font_metrics.jl Precomputed DejaVu Sans / Bold Unicode advance-width tables
+scene.jl        12 immutable concrete <: _AbstractPanelSpec structs + _FigureSpec
+svg_core.jl     _SVGTheme, _resolve_svg_color, XML escaping, scales, ColorBrewer LUTs,
+                uniform-decimal tick generation, RFC 8259 JSON parser
+render.jl       CSS, HTML skeleton, shared JS core, 12 _render_*_js renderers returning
+                _RenderedJS, _make_plot, extension-dispatched save_plot, display_plot
+svg_panels_a.jl Pure-Julia Batch-1 SVG panel renderers (line, area, bar, vbar, fan, occbin)
+svg_panels_b.jl Pure-Julia Batch-2 SVG panel renderers (scatter, heatmap, hist, box, whisker, coef)
+svg_compose.jl  Multi-panel SVG grid composer, external bottom legends, render_svg, MIME SVG
+raster.jl       resvg_jll PNG (with pHYs DPI chunk) & svg2pdf_jll PDF pipelines, MIME PNG/PDF
+helpers.jl      ALL data converters (_irf_data_json, _fevd_data_json, _resolve_var, ...)
+<domain>.jl     plot_result methods only (irf.jl, fevd.jl, hd.jl, forecast.jl, dcegm.jl, ...)
 ```
 
 **A1 — Renderers live in `render.jl` and nowhere else.** A domain file must never define a `_render_*_js` function. If a domain file needs a chart form that doesn't exist, add the renderer to `render.jl` with full generic parameterization, then call it. (Historical violations to migrate: `_render_vbar_js` in spectral.jl, `_render_scatter_js` in did.jl, `_render_coef_plot_js` in reg.jl, `_render_occbin_panel_js` in models.jl.)
@@ -66,11 +72,13 @@ A variable named `GDP's "core"` or `x<y` must render, not break the document.
 
 **A12 — Self-contained output.** A saved plot must render offline. D3 must be vendored (inlined into the HTML from a copy shipped with the package or an artifact), not loaded from a CDN `<script src>`. If a CDN fallback is kept for size reasons, it requires an SRI `integrity` attribute and a documented offline limitation — but vendoring is the rule. This also protects the Documenter site (iframes) from third-party outages.
 
+**A13 — Static Export & Scene IR Parity.** Every `_render_*_js` function in `render.jl` must return `_RenderedJS(js, spec)` so `_PanelSpec.spec` and `_FigureSpec` are populated automatically for every `plot_result` dispatch without domain-file boilerplate. Any option or chart element added to `_render_*_js` must have exact parity in `_render_*_svg` (`svg_panels_a.jl` / `svg_panels_b.jl`) and `svg_compose.jl`. Emitted SVG 1.1 XML must resolve every color token via `_resolve_svg_color` (`var(--mem-*)`, `<script>`, external URLs, and `NaN` coordinate values are forbidden).
+
 ---
 
 ## API Contract
 
-**C1 — One entry point.** Users plot any result with `plot_result(result; kwargs...)` returning a `PlotOutput`. Exported names are exactly: `plot_result`, `PlotOutput`, `save_plot`, `display_plot`. Everything else is internal (`_`-prefixed). Multi-plot batch operations are supported via vector and tuple overloads: `save_plot([p1, p2], path; title=...)` / `save_plot((p1, p2), path)` and `display_plot([p1, p2])` / `display_plot((p1, p2))` for saving and displaying multiple panels in a single unified HTML document.
+**C1 — One plot entry point and clean export surface.** Users plot any result with `plot_result(result; kwargs...)` returning a `PlotOutput`. Exported plotting names are `plot_result`, `PlotOutput`, `save_plot`, `display_plot`, `render_svg`, `render_png`, and `render_pdf`. Everything else is internal (`_`-prefixed). Multi-plot batch operations support vector and tuple overloads across `.html`, `.svg`, `.png`, and `.pdf`: `save_plot([p1, p2], path; ...)` / `save_plot((p1, p2), path; ...)` and `display_plot([p1, p2])` / `display_plot((p1, p2))`.
 
 **C2 — Standard keyword vocabulary.** Use these names with these exact semantics; never invent synonyms:
 
@@ -193,9 +201,18 @@ Performance rule of thumb: data-assembly loops in Julia must be O(total points d
 
 ## Theming & Accessibility
 
-- The HTML theme (background, ink colors, grid) is defined once in `_render_css` as CSS custom properties. Dark mode ships via `@media (prefers-color-scheme: dark)` overrides of those properties so docs iframes match the site's Solarized light/dark toggle; series colors get dark-surface-validated variants, not an automatic inversion.
+- **Publication default (`theme = :default`)**: Pure `#FFFFFF` paper sheet with domain-adaptive framing — `:cross_section` (open L-spine, outward ticks, whiskers) and `:time_series` (closed four-spine inner box, inward ticks, dual-channel ribbon with `0.16` fill plus dashed perimeter stroke, external centered bottom legends, solid neutral `y = 0` baseline).
+- **Dark surface (`theme = :dark`)**: `#0f1419` canvas / `#171d24` panel surface in HTML via CSS custom properties (`@media (prefers-color-scheme: dark)` overrides) and resolved hex tokens in `render_svg` / `render_png` / `render_pdf` via `_PLOT_SERIES_DARK` and `_PLOT_ALERT_DARK`.
 - Contrast: axis/label ink ≥ WCAG AA against both surfaces.
-- Print/export: the layout must not depend on hover; `svg { overflow: visible }` keeps legends printable.
+- Print/export: layout never depends on hover; `svg { overflow: visible }` keeps legends printable, and static `.svg`/`.png`/`.pdf` output renders deterministically offline using bundled DejaVu Sans fonts (`--skip-system-fonts` for PNG, `XDG_DATA_HOME` for PDF).
+
+---
+
+## `Friedman-cli` Downstream Integration Contract
+
+Downstream CLI applications (such as `Friedman-cli`) integrate with MacroEconometricModels plotting through `save_plot`:
+- **Format routing**: forward `--save-plot <path>` / `--output <path>` directly to `save_plot(p, path; dpi=..., width=..., height=..., theme=...)`; unrecognized extensions raise `ArgumentError` listing `.html`, `.svg`, `.png`, `.pdf`.
+- **Self-contained relocatability**: `resvg_jll` (`~4.7 MB`) + `svg2pdf_jll` (`~4.5 MB`) + bundled DejaVu Sans `.ttf` fonts (`~1.5 MB`) total `< 15 MB` uncompressed with zero Cairo/Pango/Glib/X11 C dependencies and zero host font-config assumptions.
 
 ---
 
@@ -210,6 +227,7 @@ Every new or changed plot method requires tests in `test/plotting/`:
 5. **Escaping:** a variable named `a"b<c>` round-trips into valid HTML (no unescaped `<` inside the panel title element, no unescaped `"` inside script strings).
 6. **JSON validity:** embedded `const data = [...]` blocks parse as strict JSON (extract-and-parse in the test; duplicate keys fail).
 7. **Caps:** whatever C7 note the method emits is asserted.
+8. **Static export & lint parity (`test_static_export.jl`, `test_plotrule_lint.jl`):** `render_svg(p)` emits balanced XML free of `var(--mem-`, `<script`, or `NaN`; `test_static_export.jl` enforces PNG `IHDR`/`pHYs` DPI scaling, headless DejaVu Sans glyph ink, and `%PDF-1.` output; `test_plotrule_lint.jl` enforces source-level headers, trademark hygiene, zero bare `error()`/`@assert`, and valid band keys across `src/plotting/`.
 
 Renderer changes additionally require one test per option (bands, ref lines incl. `axis:"x"`, overlays, modes).
 

@@ -13,11 +13,14 @@ vendored (inline) D3.js.
 # Output Types
 # =============================================================================
 
+abstract type _AbstractPanelSpec end
+abstract type _AbstractFigureSpec end
+
 """
     PlotOutput
 
-Self-contained HTML visualization with **vendored (inline) D3.js** — it renders
-offline, with no CDN dependency.
+Self-contained HTML visualization with **vendored (inline) D3.js** and typed scene
+representation (`spec`) for static `.svg`, `.png`, and `.pdf` export (#955–#959).
 
 # Fields
 - `html::String`: complete standalone HTML document (used by `save_plot` /
@@ -26,17 +29,19 @@ offline, with no CDN dependency.
   `<body>`), emitted by `show(::MIME"text/html")` so multiple plots can be embedded
   in one notebook/Documenter page without nesting whole documents. Empty for
   directly-constructed outputs (falls back to `html` on show).
+- `spec::Union{Nothing,_AbstractFigureSpec}`: structured pure-Julia scene
+  specification backing `render_svg`, `render_png`, and `render_pdf`.
 
 # Usage
 ```julia
 p = plot_result(irf_result)
-save_plot(p, "irf.html")       # save to file
-display_plot(p)                 # open in browser
+save_plot(p, "irf.html")       # interactive HTML
+save_plot(p, "irf.svg")        # pure-Julia SVG 1.1
+save_plot(p, "irf.png")        # 300 DPI PNG via resvg_jll
+save_plot(p, "irf.pdf")        # vector PDF via svg2pdf_jll
+display_plot(p)                # open in browser
 ```
 """
-abstract type _AbstractPanelSpec end
-abstract type _AbstractFigureSpec end
-
 struct PlotOutput
     html::String
     fragment::String
