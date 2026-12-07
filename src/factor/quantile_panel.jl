@@ -673,19 +673,21 @@ function _qfm_pan_vcov_boot(Y_mat::Matrix{T}, W_arr::Array{T,3}, r::Int, tau::T,
         W_pool = [Array{T,3}(undef, N, T_obs, p) for _ in 1:nw]
         idx_pool = [Vector{Int}(undef, N) for _ in 1:nw]
         base, rem = divrem(n_boot, nw)
-        Threads.@threads for c in 1:nw
-            s = (c - 1) * base + min(c - 1, rem) + 1
-            len = base + (c <= rem ? 1 : 0)
-            for b in s:(s + len - 1)
-                _run_unit_boot!(b, Y_pool[c], W_pool[c], idx_pool[c])
+        _with_single_blas_thread() do
+            Threads.@threads for c in 1:nw
+                s = (c - 1) * base + min(c - 1, rem) + 1
+                len = base + (c <= rem ? 1 : 0)
+                for b in s:(s + len - 1)
+                    _run_unit_boot!(b, Y_pool[c], W_pool[c], idx_pool[c])
+                end
             end
         end
     else
-        Y_b = Matrix{T}(undef, N, T_obs)
-        W_b = Array{T,3}(undef, N, T_obs, p)
-        idx = Vector{Int}(undef, N)
+        Y_b_ser = Matrix{T}(undef, N, T_obs)
+        W_b_ser = Array{T,3}(undef, N, T_obs, p)
+        idx_ser = Vector{Int}(undef, N)
         for b in 1:n_boot
-            _run_unit_boot!(b, Y_b, W_b, idx)
+            _run_unit_boot!(b, Y_b_ser, W_b_ser, idx_ser)
         end
     end
 
