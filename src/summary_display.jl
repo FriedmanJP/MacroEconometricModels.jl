@@ -26,16 +26,7 @@ function _show_spec_table(io::IO, title::String, pairs::Vector{<:Pair};
         column_labels=[left_label, right_label], alignment=[:l, :r])
 end
 
-"""
-    _show_note(io, text)
-
-Print a note as a plain text line — not a 2-column table, so it cannot inherit the
-stray empty-header band or the horizontal-crop truncation that tables suffer. Callers
-pass a complete sentence (e.g. "* CI excludes zero"). (S7/T162)
-"""
-function _show_note(io::IO, text::String)
-    println(io, text)
-end
+# `_show_note` is defined in `src/core/display.jl` (backend-aware for :text/:latex/:html).
 
 # =============================================================================
 # print_table() - Formatted table output

@@ -1596,8 +1596,8 @@ end
 
 Print the discrete-choice shares, mean consumption, and mean assets by period.
 """
-function report(d::DCEGMDistribution{T}) where {T}
-    io = stdout
+report(d::DCEGMDistribution) = report(stdout, d)
+function report(io::IO, d::DCEGMDistribution{T}) where {T}
     n_d = size(d.shares, 2)
     rows = min(d.n_periods, 25)
     data = Matrix{Any}(undef, rows, 3 + n_d)

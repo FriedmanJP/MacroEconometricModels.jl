@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Spectral density and autocovariance for ARMA models (X-13 internal)
 
 function _x13_spectral_density(ar::Vector{Float64}, ma::Vector{Float64},

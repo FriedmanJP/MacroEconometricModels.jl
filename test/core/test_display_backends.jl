@@ -470,8 +470,12 @@ end
     @test MEM._label("normal") == "Normal"                          # String dispatch
     # Yes/No booleans (no raw true/false)
     @test MEM._yesno(true) == "Yes" && MEM._yesno(false) == "No"
-    # one canonical p-value formatter
-    @test MEM._fmt_pvalue(0.0001) == "<0.001"
+    # one canonical p-value formatter (RPT-01: 4-decimal alignment, <0.0001 / >0.9999)
+    @test MEM._fmt_pvalue(0.0001) == "0.0001"
+    @test MEM._fmt_pvalue(0.05) == "0.0500"
+    @test MEM._fmt_pvalue(1e-6) == "<0.0001"
+    @test MEM._fmt_pvalue(0.99999) == ">0.9999"
+    @test MEM._fmt_pvalue(NaN) == "NaN"
     @test MEM._fmt_pvalue === MEM._format_pvalue
     # intercept convention: internal tokens map to (Intercept), others pass through
     @test MEM._INTERCEPT_LABEL == "(Intercept)"
@@ -637,7 +641,71 @@ end
     @test occursin("\\midrule", s) && occursin("\\bottomrule", s)  # booktabs rules
     @test !occursin("\\hline", s) && !occursin("|r|", s)  # no grid rules / vertical bars
     @test occursin("\$P>|", s)  # P>|z| header math-moded
-    @test occursin("\$<0.001\$", s)  # p-value cell math-moded
+    @test occursin("\$<0.0001\$", s)  # p-value cell math-moded
+end
+
+@testset "RPT-01 core display primitives across backends (#971)" begin
+    MEM = MacroEconometricModels
+    for be in (:text, :latex, :html)
+        with_display_backend(be) do
+            # _show_note
+            sn = sprint(io -> MEM._show_note(io, "Note: sample test < 0.05"))
+            if be === :latex
+                @test startswith(strip(sn), "%")
+            elseif be === :html
+                @test occursin("<p class=\"table-note\">", sn) && occursin("&lt;", sn)
+            else
+                @test occursin("Note: sample test < 0.05", sn)
+            end
+
+            # _estimation_header (unequal pairs + banner warning)
+            sh = sprint(io -> MEM._estimation_header(
+                io, "OLS Estimation",
+                ["Dependent variable" => "y", "Cov. type" => "HC1 (robust)", "Log-likelihood" => "-12.3400"],
+                ["Number of obs" => 100, "R-squared" => "0.8500"];
+                banner_warning="Warning: Convergence not achieved after 50 iterations.",
+            ))
+            @test occursin("Dependent variable", sh)
+            @test occursin("Warning: Convergence not achieved", sh)
+
+            # _coef_table with omitted_rows
+            sc = sprint(io -> MEM._coef_table(
+                io, "Coefficients", ["(Intercept)", "x1", "x2"], [1.0, 2.0, 0.0], [0.1, 0.2, NaN];
+                omitted_rows=[3],
+            ))
+            @test occursin("x2 (omitted)", sc)
+            @test occursin("—", sc)
+
+            # _hypothesis_test_table
+            st = sprint(io -> MEM._hypothesis_test_table(
+                io, "Unit Root Test";
+                h0="Unit root", h1="Stationary",
+                statistic=-4.12, stat_label="τ statistic",
+                pvalue=0.002,
+                critical_values=["10%" => -2.58, "5%" => -2.89, "1%" => -3.50],
+                reject_direction=:less,
+            ))
+            @test occursin("H₀", st)
+            @test occursin(be === :latex ? "Reject H₀ at 1\\% significance level" : "Reject H₀ at 1% significance level", st)
+
+            # _forecast_horizon_table
+            sf = sprint(io -> MEM._forecast_horizon_table(
+                io, "Forecast", [1, 2], [1.1, 1.2];
+                se=[0.1, 0.2], lower=[0.9, 0.8], upper=[1.3, 1.6], conf_level=0.68,
+            ))
+            @test occursin("Horizon", sf)
+            @test occursin(be === :latex ? "68\\% Lower" : "68% Lower", sf)
+
+            # _bayesian_summary_table
+            sb = sprint(io -> MEM._bayesian_summary_table(
+                io, "Posterior", ["alpha", "beta"], [0.5, 0.8], [0.1, 0.05],
+                [0.4, 0.75], [0.5, 0.8], [0.6, 0.85]; conf_level=0.68,
+                ess=[500.0, 620.0], rhat=[1.001, 1.002],
+            ))
+            @test occursin("Std.Dev.", sb) && occursin("R-hat", sb)
+            @test occursin(be === :latex ? "16\\%" : "16%", sb)
+        end
+    end
 end
 
 @testset "Display one-offs (T174)" begin

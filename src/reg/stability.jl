@@ -461,7 +461,8 @@ function Base.show(io::IO, r::StabilityResult{T}) where {T}
                   column_labels = ["", ""], alignment = [:l, :r])
 end
 
-report(r::StabilityResult) = show(stdout, r)
+report(r::StabilityResult) = report(stdout, r)
+report(io::IO, r::StabilityResult) = (show(io, r); nothing)
 
 # =============================================================================
 # Display — InfluenceStats
@@ -496,4 +497,5 @@ function Base.show(io::IO, s::InfluenceStats{T}) where {T}
                   alignment = [:r, :r, :r, :r, :r])
 end
 
-report(s::InfluenceStats) = show(stdout, s)
+report(s::InfluenceStats) = report(stdout, s)
+report(io::IO, s::InfluenceStats) = (show(io, s); nothing)

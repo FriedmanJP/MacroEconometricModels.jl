@@ -341,4 +341,5 @@ function Base.show(io::IO, m::MidasModel{T}) where {T}
     _sig_legend(io)
 end
 
-report(m::MidasModel) = show(stdout, m)
+report(m::MidasModel) = report(stdout, m)
+report(io::IO, m::MidasModel) = (show(io, m); nothing)

@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Automatic ARIMA model identification (TRAMO-style search)
 
 function _x13_auto_model(y::Vector{Float64}, frequency::Int;

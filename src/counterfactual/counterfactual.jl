@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Counterfactual module — McKay-Wolf rule counterfactuals (CF-10, #390)
 #
 # Given baseline paths of (x, z) to a non-policy shock and causal effects of

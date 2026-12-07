@@ -99,4 +99,5 @@ function Base.show(io::IO, f::MidasForecast{T}) where {T}
     )
 end
 
-report(f::MidasForecast) = show(stdout, f)
+report(f::MidasForecast) = report(stdout, f)
+report(io::IO, f::MidasForecast) = (show(io, f); nothing)

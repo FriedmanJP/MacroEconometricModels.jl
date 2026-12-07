@@ -26,6 +26,7 @@ const TEST_GROUPS = [
     # Group 1: Core & VAR (lightweight tests, many files)
     ("Core & VAR" => [
         "core/test_aqua.jl",
+        "core/test_exceptions.jl",
         "core/test_kalman.jl",
         "core/test_quadrature.jl",
         "var/test_core_var.jl",

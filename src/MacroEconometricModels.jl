@@ -1169,6 +1169,7 @@ export point_estimate, has_uncertainty, uncertainty_bounds
 export set_display_backend, get_display_backend, with_display_backend
 export default_abstol, default_reltol
 export MacroModelError, ConvergenceError, IdentificationError, SingularSystemError, SerializationError
+export SpecificationError, DataValidationError, DSGESolveError, StochasticSingularityError
 
 # =============================================================================
 # Exports - Factor Models

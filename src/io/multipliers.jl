@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # multipliers.jl — output/income/employment multipliers (Type I & II)
 
 "Sectoral IO multipliers of a given `kind` (`:output`/`:income`/`:employment`) and `type` (`:I`/`:II`)."

@@ -17,7 +17,7 @@ using MacroEconometricModels
 isdefined(@__MODULE__, :build_display_fixtures) || include(joinpath(@__DIR__, "display_helpers.jl"))
 
 # S1 — non-TTY cropping is disabled: no PrettyTables "… columns/rows omitted" footer.
-_no_crop(s)     = !occursin("omitted", s)
+_no_crop(s)     = !occursin(r"\d+\s+(?:column|row)s?\s+omitted", s)
 # S2 — `_fmt` normalizes negative zero: no `-0.0`, `-0.00`, `-0.0000` cell (a value
 # like `-0.0283` is fine — only an all-zero-after-the-point token is a defect).
 _no_neg_zero(s) = !occursin(r"-0\.0+(?![0-9])", s)

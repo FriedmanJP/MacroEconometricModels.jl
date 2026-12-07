@@ -910,8 +910,10 @@ function _show_ordered(io::IO, m, model_name::String)
 end
 
 # report dispatches
-report(m::OrderedLogitModel) = show(stdout, m)
-report(m::OrderedProbitModel) = show(stdout, m)
+report(m::OrderedLogitModel) = report(stdout, m)
+report(io::IO, m::OrderedLogitModel) = (show(io, m); nothing)
+report(m::OrderedProbitModel) = report(stdout, m)
+report(io::IO, m::OrderedProbitModel) = (show(io, m); nothing)
 
 # =============================================================================
 # Marginal Effects (AME) for Ordered Models

@@ -168,6 +168,9 @@ end
 
 Print comprehensive nowcasting model summary.
 """
-report(m::AbstractNowcastModel) = show(stdout, m)
-report(r::NowcastResult) = show(stdout, r)
-report(n::NowcastNews) = show(stdout, n)
+report(m::AbstractNowcastModel) = report(stdout, m)
+report(io::IO, m::AbstractNowcastModel) = (show(io, m); nothing)
+report(r::NowcastResult) = report(stdout, r)
+report(io::IO, r::NowcastResult) = (show(io, r); nothing)
+report(n::NowcastNews) = report(stdout, n)
+report(io::IO, n::NowcastNews) = (show(io, n); nothing)

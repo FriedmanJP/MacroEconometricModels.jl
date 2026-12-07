@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # bf_wedges.jl — Baqaee–Farhi (2020) wedges, cost vs revenue Domar, Theorem 1
 #
 # Orientation: ROW (B&F). Cost shares Ω̃; revenue shares Ω = diag(1/μ) Ω̃ on

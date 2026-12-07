@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # X-11 Seasonal Decomposition ported from X-13ARIMA-SEATS
 
 function _x13_resolve_mode(y::AbstractVector{<:Real}, mode::Symbol)

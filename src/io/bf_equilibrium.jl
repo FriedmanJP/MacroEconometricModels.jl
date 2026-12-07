@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # bf_equilibrium.jl — exact nonlinear CES equilibrium (Baqaee–Farhi 2019/2020)
 #
 # Orientation: ROW (B&F). All linear algebra is sparse. Numéraire: nominal GDP

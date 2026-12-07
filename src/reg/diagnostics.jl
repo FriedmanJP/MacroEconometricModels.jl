@@ -612,6 +612,7 @@ end
 """
     report(r::RegDiagnosticResult)
 
-Print an OLS residual-diagnostic test result to stdout.
+Print an OLS residual-diagnostic test result.
 """
-report(r::RegDiagnosticResult) = show(stdout, r)
+report(r::RegDiagnosticResult) = report(stdout, r)
+report(io::IO, r::RegDiagnosticResult) = (show(io, r); nothing)

@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Counterfactual module — report() displays (CF-21, #401)
 #
 # Every public result type speaks report() (Stata/EViews-style tables via
@@ -7,6 +13,7 @@
 # lives on report(io, x).
 
 report(x::AbstractCounterfactual) = report(stdout, x)
+report(io::IO, x::AbstractCounterfactual) = (show(io, x); nothing)
 
 _cf_hsel(H::Int) = sort(unique(filter(<=(H), [1, 4, 8, 16, H])))
 

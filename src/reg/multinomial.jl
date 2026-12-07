@@ -538,7 +538,8 @@ function Base.show(io::IO, m::MultinomialLogitModel{T}) where {T}
 end
 
 # report dispatch
-report(m::MultinomialLogitModel) = show(stdout, m)
+report(m::MultinomialLogitModel) = report(stdout, m)
+report(io::IO, m::MultinomialLogitModel) = (show(io, m); nothing)
 
 # =============================================================================
 # Marginal Effects (AME) for Multinomial Logit

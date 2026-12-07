@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Counterfactual module — HA sequence-space policy effects (CF-08, #388)
 #
 # SPEC RECONCILIATION (#388 was written against v0.6.5): v0.7.x already

@@ -13,34 +13,39 @@
 """
     report(m::PanelRegModel)
 
-Print a Stata-style regression table for a panel linear model to stdout.
+Print a regression table for a panel linear model.
 """
-report(m::PanelRegModel) = show(stdout, m)
+report(m::PanelRegModel) = report(stdout, m)
+report(io::IO, m::PanelRegModel) = (show(io, m); nothing)
 
 """
     report(m::PanelIVModel)
 
-Print a Stata-style regression table for a panel IV model to stdout.
+Print a regression table for a panel IV model.
 """
-report(m::PanelIVModel) = show(stdout, m)
+report(m::PanelIVModel) = report(stdout, m)
+report(io::IO, m::PanelIVModel) = (show(io, m); nothing)
 
 """
     report(m::PanelLogitModel)
 
-Print a Stata-style regression table for a panel logit model to stdout.
+Print a regression table for a panel logit model.
 """
-report(m::PanelLogitModel) = show(stdout, m)
+report(m::PanelLogitModel) = report(stdout, m)
+report(io::IO, m::PanelLogitModel) = (show(io, m); nothing)
 
 """
     report(m::PanelProbitModel)
 
-Print a Stata-style regression table for a panel probit model to stdout.
+Print a regression table for a panel probit model.
 """
-report(m::PanelProbitModel) = show(stdout, m)
+report(m::PanelProbitModel) = report(stdout, m)
+report(io::IO, m::PanelProbitModel) = (show(io, m); nothing)
 
 """
     report(t::PanelTestResult)
 
-Print a specification test result to stdout.
+Print a specification test result.
 """
-report(t::PanelTestResult) = show(stdout, t)
+report(t::PanelTestResult) = report(stdout, t)
+report(io::IO, t::PanelTestResult) = (show(io, t); nothing)
