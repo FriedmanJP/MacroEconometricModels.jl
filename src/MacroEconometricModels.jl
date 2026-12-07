@@ -83,6 +83,8 @@ import SuiteSparse
 import NLPModels
 using Logging
 import Tables
+import resvg_jll
+import svg2pdf_jll
 
 # =============================================================================
 # Include Source Files (Order Matters)

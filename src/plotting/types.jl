@@ -225,6 +225,22 @@ function _d3_source()
     _D3_SOURCE[]
 end
 
+"""
+    _plot_fonts_dir() -> String
+
+Return the path to the vendored DejaVu Sans TrueType font directory
+(`src/plotting/assets/fonts/`) for deterministic headless SVG→PNG/PDF rendering.
+"""
+_plot_fonts_dir() = joinpath(@__DIR__, "assets", "fonts")
+
+"""
+    _plot_xdg_dir() -> String
+
+Return an `XDG_DATA_HOME`-compatible parent directory whose `fonts/` subdirectory
+contains the vendored DejaVu Sans `.ttf` files (for headless `svg2pdf` font discovery).
+"""
+_plot_xdg_dir() = joinpath(@__DIR__, "assets")
+
 # =============================================================================
 # HTML / JSON escaping (plotrule A7/A8)
 # =============================================================================

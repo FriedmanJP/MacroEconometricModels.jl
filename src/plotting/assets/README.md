@@ -31,3 +31,22 @@ To bump the D3 version: download the matching `d3.min.js`, replace this file,
 and update the version / size / SHA-256 above. Verify the new file still defines
 `d3` and carries the `// https://d3js.org v<version>` header banner (the inline
 self-containment test keys on `d3js.org`).
+
+---
+
+## `fonts/DejaVuSans.ttf` & `fonts/DejaVuSans-Bold.ttf`
+
+- **Family**: DejaVu Sans (Regular & Bold, TrueType `.ttf`)
+- **Upstream URL**: <https://dejavu-fonts.github.io/>
+- **`DejaVuSans.ttf`**: 756,072 bytes — SHA-256 `3fdf69cabf06049ea70a00b5919340e2ce1e6d02b0cc3c4b44fb6801bd1e0d22`
+- **`DejaVuSans-Bold.ttf`**: 704,128 bytes — SHA-256 `b184b89e3c1075f22f6b71575b6fc20d4972b3cfd3b23322ca6fd596dcaef167`
+- **License**: **Bitstream Vera Fonts License** (Copyright (c) 2003 by Bitstream, Inc.) + DejaVu modifications in the public domain. Permissive, GPL-3.0-only compatible; not relicensed under GPL-3.0-only.
+
+### Why vendored?
+
+Headless containers and minimal CI images frequently lack system sans-serif fonts
+or suffer ~250 ms OS font-directory scan penalties. `src/plotting/types.jl` exposes
+`_plot_fonts_dir()` (`src/plotting/assets/fonts/`) for `resvg --skip-system-fonts --use-fonts-dir`
+and `_plot_xdg_dir()` (`src/plotting/assets/`, whose `fonts/` subdirectory provides an
+`XDG_DATA_HOME`-compatible layout) for `svg2pdf`, guaranteeing deterministic cross-platform
+Latin, Greek, arrow, and econometric glyph metrics across `.svg`, `.png`, and `.pdf` exports.
