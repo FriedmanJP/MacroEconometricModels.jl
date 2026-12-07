@@ -34,6 +34,7 @@ const TEST_GROUPS = [
         "core/test_summary.jl",
         "core/test_tables.jl",
         "core/test_logging.jl",
+        "core/test_diagnostic_lint.jl",
         "core/test_repro.jl",
         "core/test_utils.jl",
         "core/test_edge_cases.jl",
