@@ -28,21 +28,21 @@ function _plot_volatility_diagnostics(y::AbstractVector, cond_var::AbstractVecto
     id1 = _next_plot_id("vol_ret")
     s1 = _series_json(["Returns"], [_PLOT_SERIES[1]]; keys=["ret"])
     refs1 = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
-    js1 = _render_line_js(id1, data_json, s1;
+    js1 = _render_line_js(id1, data_json, s1; integer_x=true,
                           ref_lines_json=refs1, xlabel="", ylabel="Returns")
     p1 = _PanelSpec(id1, "Returns", js1)
 
     # Panel 2: Conditional volatility
     id2 = _next_plot_id("vol_sig")
     s2 = _series_json(["Cond. Volatility (σ)"], [_PLOT_SERIES[2]]; keys=["vol"])
-    js2 = _render_line_js(id2, data_json, s2; xlabel="", ylabel="σₜ")
+    js2 = _render_line_js(id2, data_json, s2; integer_x=true, xlabel="", ylabel="σₜ")
     p2 = _PanelSpec(id2, "Conditional Volatility", js2)
 
     # Panel 3: Standardized residuals
     id3 = _next_plot_id("vol_zr")
     s3 = _series_json(["Std. Residuals"], [_PLOT_SERIES[3]]; keys=["std_resid"])
     refs3 = "[{\"value\":2,\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"},{\"value\":-2,\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"},{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
-    js3 = _render_line_js(id3, data_json, s3;
+    js3 = _render_line_js(id3, data_json, s3; integer_x=true,
                           ref_lines_json=refs3, xlabel="Period",
                           ylabel="zₜ = εₜ/σₜ")
     p3 = _PanelSpec(id3, "Standardized Residuals", js3)
@@ -96,8 +96,9 @@ function _news_impact_plot(m, model_name::String; title::String="",
     refs = "[{\"value\":0,\"color\":\"$(_PLOT_ALERT)\",\"dash\":\"5,3\",\"axis\":\"x\"}]"
     js = _render_line_js(id, data, s; ref_lines_json=refs,
                          xlabel="Shock εₜ₋₁", ylabel="Conditional variance σ²ₜ")
+    sub = "Conditional variance σ²ₜ as a function of lagged shock εₜ₋₁"
     isempty(title) && (title = "$model_name — News Impact Curve")
-    p = _make_plot([_PanelSpec(id, title, js)]; title=title)
+    p = _make_plot([_PanelSpec(id, "", js)]; title=title, subtitle=sub)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -319,10 +320,11 @@ function _cgarch_components_plot(m::CGARCHModel{T}, title::String) where {T}
     data_json = _json_array_of_objects(rows)
     s_json = _series_json(["Permanent √q", "Transitory √(σ²−q)"],
                           [_PLOT_SERIES[1], _PLOT_SERIES[2]]; keys=["permanent", "transitory"])
-    js = _render_line_js(id, data_json, s_json;
+    js = _render_line_js(id, data_json, s_json; integer_x=true,
                          xlabel="Observation", ylabel="Volatility")
+    sub = "Permanent √q vs transitory √(σ² − q) conditional volatility"
     isempty(title) && (title = "Component-GARCH Volatility Decomposition")
-    _make_plot([_PanelSpec(id, title, js)]; title=title)
+    _make_plot([_PanelSpec(id, "", js)]; title=title, subtitle=sub)
 end
 
 # =============================================================================
@@ -369,10 +371,11 @@ function _garch_midas_components_plot(m::GarchMidasModel{T}, title::String) wher
     s_json = _series_json(["Total √σ²", "Long-run √τ"],
                           [_PLOT_SERIES[1], _PLOT_SERIES[2]];
                           keys=["total", "longrun"], dash=["", "6,3"])
-    js = _render_line_js(id, data_json, s_json;
+    js = _render_line_js(id, data_json, s_json; integer_x=true,
                          xlabel="Retained HF observation", ylabel="Volatility")
+    sub = "Total conditional volatility √σ² vs low-frequency component √τ"
     isempty(title) && (title = "GARCH-MIDAS Volatility Components")
-    _make_plot([_PanelSpec(id, title, js)]; title=title)
+    _make_plot([_PanelSpec(id, "", js)]; title=title, subtitle=sub)
 end
 
 function _garch_midas_weight_plot(m::GarchMidasModel{T}, title::String) where {T}
@@ -384,10 +387,11 @@ function _garch_midas_weight_plot(m::GarchMidasModel{T}, title::String) where {T
     data_json = _json_array_of_objects(rows)
     s_json = _series_json(["Weight φₖ"], [_PLOT_SERIES[1]]; keys=["w"])
     refs = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
-    js = _render_line_js(id, data_json, s_json;
+    js = _render_line_js(id, data_json, s_json; integer_x=true,
                          ref_lines_json=refs, xlabel="MIDAS lag k", ylabel="Weight")
+    sub = "Beta weighting scheme across high-frequency lags (K=$(m.K))"
     isempty(title) && (title = "GARCH-MIDAS Beta Weights (K=$(m.K))")
-    _make_plot([_PanelSpec(id, title, js)]; title=title)
+    _make_plot([_PanelSpec(id, "", js)]; title=title, subtitle=sub)
 end
 
 # =============================================================================
@@ -426,7 +430,7 @@ function plot_result(m::SVModel{T}; view::Symbol=:default,
     id1 = _next_plot_id("sv_ret")
     s1 = _series_json(["Returns"], [_PLOT_SERIES[1]]; keys=["ret"])
     refs1 = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
-    js1 = _render_line_js(id1, data_json, s1;
+    js1 = _render_line_js(id1, data_json, s1; integer_x=true,
                           ref_lines_json=refs1, xlabel="", ylabel="Returns")
     p1 = _PanelSpec(id1, "Returns", js1)
 
@@ -435,7 +439,7 @@ function plot_result(m::SVModel{T}; view::Symbol=:default,
     s2 = _series_json(["Posterior mean σ"], [_PLOT_SERIES[2]]; keys=["vol_mean"])
     bands2 = nq >= 2 ?
         "[{\"lo_key\":\"q1\",\"hi_key\":\"q$(nq)\",\"color\":\"$(_PLOT_SERIES[2])\",\"alpha\":$(_PLOT_CI_ALPHA)}]" : "[]"
-    js2 = _render_line_js(id2, data_json, s2;
+    js2 = _render_line_js(id2, data_json, s2; integer_x=true,
                           bands_json=bands2, xlabel="", ylabel="σₜ")
     p2 = _PanelSpec(id2, "Stochastic Volatility", js2)
 
@@ -443,7 +447,7 @@ function plot_result(m::SVModel{T}; view::Symbol=:default,
     id3 = _next_plot_id("sv_zr")
     s3 = _series_json(["Std. Residuals"], [_PLOT_SERIES[3]]; keys=["std_resid"])
     refs3 = "[{\"value\":2,\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"},{\"value\":-2,\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"},{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
-    js3 = _render_line_js(id3, data_json, s3;
+    js3 = _render_line_js(id3, data_json, s3; integer_x=true,
                           ref_lines_json=refs3, xlabel="Period", ylabel="zₜ")
     p3 = _PanelSpec(id3, "Standardized Residuals", js3)
 
@@ -492,7 +496,7 @@ function plot_result(fm::FactorModel{T};
     fac_colors = _colors_for(fac_names)
     data2 = _timeseries_data_json(fm.factors[:, 1:n_plot], fac_names)
     s2 = _series_json(fac_names, fac_colors; keys=["v$i" for i in 1:n_plot])
-    js2 = _render_line_js(id2, data2, s2; xlabel="Period", ylabel="Factor Value")
+    js2 = _render_line_js(id2, data2, s2; integer_x=true, xlabel="Period", ylabel="Factor Value")
     p2 = _PanelSpec(id2, _cap_title("Extracted Factors", n_plot, r), js2)
 
     if isempty(title)
@@ -539,7 +543,7 @@ function plot_result(fm::DynamicFactorModel{T};
     fac_names = ["Factor $i" for i in 1:n_plot]
     data2 = _timeseries_data_json(fm.factors[:, 1:n_plot], fac_names)
     s2 = _series_json(fac_names, _colors_for(fac_names); keys=["v$i" for i in 1:n_plot])
-    js2 = _render_line_js(id2, data2, s2; xlabel="Period", ylabel="Factor Value")
+    js2 = _render_line_js(id2, data2, s2; integer_x=true, xlabel="Period", ylabel="Factor Value")
     p2 = _PanelSpec(id2, _cap_title("Extracted Factors (VAR($(fm.p)))", n_plot, r), js2)
 
     if isempty(title)
@@ -758,7 +762,7 @@ function plot_result(m::FAVARModel{T};
     s2 = _series_json(fac_names, fac_colors; keys=["v$i" for i in 1:n_plot])
 
     id = _next_plot_id("favar_fac")
-    js = _render_line_js(id, data2, s2; xlabel="Period", ylabel="Factor Value")
+    js = _render_line_js(id, data2, s2; integer_x=true, xlabel="Period", ylabel="Factor Value")
     p1 = _PanelSpec(id, _cap_title("Extracted Factors", n_plot, r), js)
 
     if isempty(title)
@@ -811,7 +815,7 @@ function plot_result(m::BayesianFAVAR{T};
         c = _PLOT_SERIES[mod1(j, length(_PLOT_SERIES))]
         s_json = _series_json([fname], [c]; keys=["mean"])
         bands_json = "[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"color\":$(_json(c)),\"alpha\":$(_PLOT_CI_ALPHA)}]"
-        js = _render_line_js(id, data_json, s_json;
+        js = _render_line_js(id, data_json, s_json; integer_x=true,
                              bands_json=bands_json, xlabel="Period", ylabel="")
         push!(panels, _PanelSpec(id, "$fname (68% CI)", js))
     end
@@ -914,7 +918,7 @@ function _plot_sdfm_factors(m::StructuralDFM; max_factors::Int, title::String)
     id = _next_plot_id("sdfm_fac")
     data = _timeseries_data_json(F[:, 1:n_plot], names)
     s = _series_json(names, _colors_for(names); keys=["v$i" for i in 1:n_plot])
-    js = _render_line_js(id, data, s; xlabel="Period", ylabel="Factor")
+    js = _render_line_js(id, data, s; integer_x=true, xlabel="Period", ylabel="Factor")
     ptitle = _cap_title("Factors", n_plot, r)
     fig = isempty(title) ? "Structural DFM factors" : title
     _make_plot([_PanelSpec(id, ptitle, js)]; title=fig, ncols=1,
@@ -929,7 +933,7 @@ function _plot_sdfm_shocks(m::StructuralDFM; title::String)
     data = _timeseries_data_json(ε, names)
     s = _series_json(names, _colors_for(names); keys=["v$i" for i in 1:q])
     refs = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
-    js = _render_line_js(id, data, s; xlabel="Period", ylabel="Shock",
+    js = _render_line_js(id, data, s; integer_x=true, xlabel="Period", ylabel="Shock",
                          ref_lines_json=refs)
     fig = isempty(title) ? "Structural DFM shocks" : title
     _make_plot([_PanelSpec(id, "Structural shocks", js)]; title=fig, ncols=1)
@@ -1022,7 +1026,7 @@ function _plot_gdfm_common(m::GeneralizedDynamicFactorModel; var, title::String)
     id = _next_plot_id("gdfm_com")
     data = _timeseries_data_json(Y, names)
     s = _series_json(names, [_PLOT_SERIES[1], _PLOT_SERIES[2]]; keys=["v1", "v2"])
-    js = _render_line_js(id, data, s; xlabel="Period", ylabel=m.varnames[i])
+    js = _render_line_js(id, data, s; integer_x=true, xlabel="Period", ylabel=m.varnames[i])
     fig = isempty(title) ? "GDFM common component" : title
     _make_plot([_PanelSpec(id, names[1], js)]; title=fig, ncols=1)
 end
@@ -1038,7 +1042,7 @@ function _plot_gdfm_variance(m::GeneralizedDynamicFactorModel; max_vars::Int, ti
     id = _next_plot_id("gdfm_var")
     data = _json_array_of_objects(rows)
     s = _series_json(["Common share"], [_PLOT_SERIES[1]]; keys=["share"])
-    js = _render_bar_js(id, data, s; mode="grouped", ylabel="Share")
+    js = _render_bar_js(id, data, s; mode="grouped", orientation="h", xlabel="Share", ylabel="")
     ptitle = _cap_title("Common-variance share", shown, N)
     fig = isempty(title) ? "GDFM variance shares" : title
     _make_plot([_PanelSpec(id, ptitle, js)]; title=fig, ncols=1,
@@ -1344,7 +1348,7 @@ function plot_result(ss::StateSpaceModel{T}; obs::Int=1, state::Union{Int,Nothin
                           [_PLOT_SERIES[1], _PLOT_SERIES[3], _PLOT_SERIES[2]];
                           keys=["obs", "filt", "smth"], dash=["", "4,3", ""])
     bands = "[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"color\":\"$(_PLOT_SERIES[2])\",\"name\":\"$(pct)% CI\"}]"
-    js = _render_line_js(id, data_json, series; bands_json=bands,
+    js = _render_line_js(id, data_json, series; bands_json=bands, integer_x=true,
                          xlabel="Period", ylabel=ss.n_obs == 1 ? "Value" : "Series $obs")
     panel = _PanelSpec(id, "Filtered vs smoothed level ($(pct)% band)", js)
     isempty(title) && (title = "State-Space Model — level estimates")

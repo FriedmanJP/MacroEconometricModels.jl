@@ -64,7 +64,8 @@ function x13_filter(y::AbstractVector{T};
                     easter::Bool=false,
                     easter_window::Int=8,
                     outliers::Bool=true,
-                    critical_value::Float64=0.0) where {T<:AbstractFloat}
+                    critical_value::Float64=0.0,
+                    dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     n = length(y)
     n < 3 * frequency && throw(ArgumentError(
         "x13_filter requires at least 3 × frequency = $(3 * frequency) observations, got $n"))
@@ -112,7 +113,7 @@ function x13_filter(y::AbstractVector{T};
         T.(trend_v), T.(seas_v), T.(irr_v), T.(adj_v), Vector{T}(y),
         used_method, arima_order, frequency, trans_sym,
         T(result.model.sigma2), T(result.model.aic),
-        length(result.outliers), n
+        length(result.outliers), n, dates === nothing ? nothing : copy(dates)
     )
 end
 

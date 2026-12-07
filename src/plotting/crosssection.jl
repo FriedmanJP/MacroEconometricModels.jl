@@ -63,7 +63,7 @@ function plot_result(d::CrossSectionData{T};
                                 d.varnames[ix], d.varnames[iy]; fit=fit, id_prefix="cs")
         # Figure title must differ from the "y vs x" panel title (plotrule Axes/titles).
         isempty(title) && (title = isempty(desc(d)) ? "Scatter" : desc(d))
-        p = _make_plot([panel]; title=title, ncols=ncols)
+        p = _make_plot([panel]; title=title, ncols=ncols, profile=:cross_section)
         save_path !== nothing && save_plot(p, save_path)
         return p
     elseif view === :hist || view === :density
@@ -73,14 +73,14 @@ function plot_result(d::CrossSectionData{T};
                               density=(view === :density), n_bins=n_bins, id_prefix="cs", bw=bw, n_grid=n_grid)
         isempty(title) && (title = view === :density ? "Densities" : "Distributions")
         note = _cap_note("variables", shown, total, "vars")
-        p = _make_plot(panels; title=title, ncols=ncols, note=note)
+        p = _make_plot(panels; title=title, ncols=ncols, note=note, profile=:cross_section)
         save_path !== nothing && save_plot(p, save_path)
         return p
     elseif view === :corr
         idxs = _resolve_vars(vars, d.varnames)
         panel, _, _ = _corr_panel(d.data, idxs, d.varnames; id_prefix="cs")
         isempty(title) && (title = "Correlation Matrix")
-        p = _make_plot([panel]; title=title, ncols=ncols)
+        p = _make_plot([panel]; title=title, ncols=ncols, profile=:cross_section)
         save_path !== nothing && save_plot(p, save_path)
         return p
     else  # :pairs
@@ -121,7 +121,7 @@ function _cs_pairs(d::CrossSectionData{T}, idxs::Vector{Int},
     end
     # Force the grid to be the scatter-matrix (shown × shown) layout.
     ncols == 0 && (ncols = shown)
-    p = _make_plot(panels; title=title, ncols=ncols)
+    p = _make_plot(panels; title=title, ncols=ncols, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end

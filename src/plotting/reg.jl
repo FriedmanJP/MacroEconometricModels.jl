@@ -35,7 +35,7 @@ function plot_result(m::RegModel{T}; view::Symbol=:diagnostics, acf_lags::Int=0,
         title = "$method_str Regression Diagnostics"
     end
 
-    p = _make_plot(panels; title=title, ncols=2)
+    p = _make_plot(panels; title=title, ncols=2, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -104,7 +104,7 @@ function _plot_binary_choice(y::AbstractVector{T}, fitted_probs::AbstractVector{
         title = "$model_name Model Diagnostics"
     end
 
-    p = _make_plot([p1, p2]; title=title, ncols=1)
+    p = _make_plot([p1, p2]; title=title, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -211,11 +211,11 @@ function _plot_binary_classification(y::AbstractVector, fitted::AbstractVector,
     s2 = _series_json(["Accuracy", "Sensitivity", "Specificity"],
                       _colors_for(["Accuracy", "Sensitivity", "Specificity"]);
                       keys=["acc", "sens", "spec"])
-    js2 = _render_line_js(id2, data2, s2; xlabel="Threshold", ylabel="Rate")
+    js2 = _render_line_js(id2, data2, s2; frame=:open, xlabel="Threshold", ylabel="Rate")
     p2 = _PanelSpec(id2, "Metrics vs Threshold", js2)
 
     isempty(title) && (title = "$model_name Classification Diagnostics")
-    p = _make_plot([p1, p2]; title=title, ncols=1)
+    p = _make_plot([p1, p2]; title=title, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -256,7 +256,7 @@ function plot_result(me::MarginalEffects{T};
         title = type_str
     end
 
-    p = _make_plot([panel]; title=title, ncols=1)
+    p = _make_plot([panel]; title=title, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -293,13 +293,13 @@ function plot_result(r::StabilityResult{T};
         keys = ["stat", "upper", "lower"],
         dash = ["", "6,3", "6,3"])
     ylabel = r.kind == :cusum ? "CUSUM statistic" : "CUSUM of squares"
-    js = _render_line_js(id, data, series; xlabel = "Observation", ylabel = ylabel)
+    js = _render_line_js(id, data, series; integer_x=true, frame=:open, xlabel = "Observation", ylabel = ylabel)
     ptitle = (r.kind == :cusum ? "CUSUM Test" : "CUSUM of Squares Test") *
              (r.crossed ? " — bound crossed" : " — stable")
     panel = _PanelSpec(id, ptitle, js)
     isempty(title) && (title = r.kind == :cusum ? "CUSUM Stability Test" :
                                                   "CUSUM of Squares Stability Test")
-    p = _make_plot([panel]; title = title, ncols = 1)
+    p = _make_plot([panel]; title = title, ncols = 1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -348,7 +348,7 @@ function plot_result(s::InfluenceStats{T};
     p2 = _PanelSpec(id2, "Cook's Distance", js2)
 
     isempty(title) && (title = "Influence Diagnostics")
-    p = _make_plot([p1, p2]; title = title, ncols = 1)
+    p = _make_plot([p1, p2]; title = title, ncols = 1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -372,7 +372,7 @@ function plot_result(m::PoissonModel{T}; title::String="",
     panel = _coef_panel("pois_coef", m.varnames, m.beta, _diag_se(m.vcov_mat);
                         z=z, ptitle="Coefficients ($(m.cov_type), $(_ci_pct(conf_level))% CI, pseudo-R²=$(_fmt(m.pseudo_r2; digits=3)))")
     ftitle = isempty(title) ? "Poisson Regression Coefficients" : title
-    p = _make_plot([panel]; title=ftitle, ncols=1)
+    p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -394,7 +394,7 @@ function plot_result(m::NegBinModel{T}; title::String="",
     panel = _coef_panel("nb_coef", m.varnames, m.beta, se_beta;
                         z=z, ptitle="Coefficients ($(_ci_pct(conf_level))% CI, α=$(_fmt(m.alpha; digits=3)), pseudo-R²=$(_fmt(m.pseudo_r2; digits=3)))")
     ftitle = isempty(title) ? "Negative-Binomial Coefficients" : title
-    p = _make_plot([panel]; title=ftitle, ncols=1)
+    p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -424,10 +424,10 @@ function plot_result(m::QuantileRegModel{T}; title::String="",
     data = _json_array_of_objects(rows)
     colors = [_PLOT_SERIES[mod1(j, length(_PLOT_SERIES))] for j in 1:K]
     series = _series_json(m.varnames, colors; keys=["s$j" for j in 1:K])
-    js = _render_line_js(id, data, series; xlabel="Quantile τ", ylabel="Coefficient")
+    js = _render_line_js(id, data, series; frame=:open, xlabel="Quantile τ", ylabel="Coefficient")
     panel = _PanelSpec(id, "Coefficient Paths", js)
     isempty(title) && (title = "Quantile Regression Coefficient Paths")
-    p = _make_plot([panel]; title=title, ncols=1)
+    p = _make_plot([panel]; title=title, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -452,10 +452,11 @@ function plot_result(m::RobustRegModel{T}; title::String="",
             for i in eachindex(m.weights)]
     js2 = _render_line_js(id2, _json_array_of_objects(rows),
                           _series_json(["Weight"], [_PLOT_SERIES[2]]; keys=["w"]);
+                          integer_x=true, frame=:open,
                           xlabel="Observation", ylabel="Weight")
     p2 = _PanelSpec(id2, "Estimation Weights", js2)
     ftitle = isempty(title) ? "Robust Regression" : title
-    p = _make_plot([p1, p2]; title=ftitle, ncols=1)
+    p = _make_plot([p1, p2]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -486,7 +487,7 @@ function plot_result(r::RDDResult{T}; title::String="",
     fs = r.first_stage === nothing ? "" : ", first-stage=$(_fmt(r.first_stage; digits=3))"
     ftitle = isempty(title) ?
         "RDD Treatment Effect (cutoff=$(_fmt(r.cutoff; digits=3))$(fs))" : title
-    p = _make_plot([panel]; title=ftitle, ncols=1)
+    p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end

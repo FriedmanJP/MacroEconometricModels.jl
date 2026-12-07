@@ -32,7 +32,8 @@ function gregory_hansen_test(Y::AbstractMatrix{T};
                               model::Symbol=:C,
                               lags::Union{Int,Symbol}=:aic,
                               max_lags::Union{Int,Nothing}=nothing,
-                              trim::Real=0.15) where {T<:AbstractFloat}
+                              trim::Real=0.15,
+                              dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     model ∈ (:C, :CT, :CS) || throw(ArgumentError("model must be :C, :CT, or :CS"))
 
     n_obs, n_vars = size(Y)
@@ -111,9 +112,10 @@ function gregory_hansen_test(Y::AbstractMatrix{T};
     zt_pval = _gh_pvalue(min_zt, adf_cv)
     za_pval = _gh_pvalue(min_za, za_cv)
 
-    GregoryHansenResult(min_adf, adf_pval, min_zt, zt_pval, min_za, za_pval,
-                        best_adf_break, best_zt_break, best_za_break,
-                        model, m, adf_cv, za_cv, n_obs)
+    GregoryHansenResult{T}(min_adf, adf_pval, min_zt, zt_pval, min_za, za_pval,
+                           best_adf_break, best_zt_break, best_za_break,
+                           model, m, adf_cv, za_cv, n_obs,
+                           dates === nothing ? nothing : copy(dates))
 end
 
 function _gh_adf_on_residuals(resid_vec::AbstractVector{T}, n::Int, max_p::Int,

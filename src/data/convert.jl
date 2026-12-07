@@ -203,7 +203,7 @@ estimate_tv_gdfm(d::TimeSeriesData, q::Int; kwargs...) =
     estimate_tv_gdfm(to_matrix(d), q; varnames=d.varnames, kwargs...)
 
 nowcast_gdfm(gdfm::GeneralizedDynamicFactorModel, d::TimeSeriesData, h::Int=0; kwargs...) =
-    nowcast_gdfm(gdfm, to_matrix(d), h; kwargs...)
+    nowcast_gdfm(gdfm, to_matrix(d), h; dates=_ts_dates(d), kwargs...)
 
 dsge_var_logml(prior::DSGEVARPrior, d::TimeSeriesData) =
     dsge_var_logml(prior, to_matrix(d))
@@ -372,7 +372,10 @@ baxter_king(d::TimeSeriesData; kwargs...) =
 boosted_hp(d::TimeSeriesData; kwargs...) =
     boosted_hp(to_vector(d); kwargs...)
 
-# Unit root tests
+x13_filter(d::TimeSeriesData; kwargs...) =
+    x13_filter(to_vector(d); dates=_ts_dates(d), kwargs...)
+
+# Unit root & structural break tests
 adf_test(d::TimeSeriesData; kwargs...) =
     adf_test(to_vector(d); kwargs...)
 
@@ -383,23 +386,47 @@ pp_test(d::TimeSeriesData; kwargs...) =
     pp_test(to_vector(d); kwargs...)
 
 za_test(d::TimeSeriesData; kwargs...) =
-    za_test(to_vector(d); kwargs...)
+    za_test(to_vector(d); dates=_ts_dates(d), kwargs...)
 
 ngperron_test(d::TimeSeriesData; kwargs...) =
     ngperron_test(to_vector(d); kwargs...)
+
+sadf_test(d::TimeSeriesData; kwargs...) =
+    sadf_test(to_vector(d); dates=_ts_dates(d), kwargs...)
+
+gsadf_test(d::TimeSeriesData; kwargs...) =
+    gsadf_test(to_vector(d); dates=_ts_dates(d), kwargs...)
+
+adf_2break_test(d::TimeSeriesData; kwargs...) =
+    adf_2break_test(to_vector(d); dates=_ts_dates(d), kwargs...)
+
+gregory_hansen_test(d::TimeSeriesData; kwargs...) =
+    gregory_hansen_test(to_matrix(d); dates=_ts_dates(d), kwargs...)
+
+andrews_test(d::TimeSeriesData, X::AbstractMatrix; kwargs...) =
+    andrews_test(to_vector(d), X; dates=_ts_dates(d), kwargs...)
+
+andrews_test(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
+    andrews_test(to_vector(y), to_matrix(X); dates=_ts_dates(y), kwargs...)
+
+bai_perron_test(d::TimeSeriesData, X::AbstractMatrix; kwargs...) =
+    bai_perron_test(to_vector(d), X; dates=_ts_dates(d), kwargs...)
+
+bai_perron_test(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
+    bai_perron_test(to_vector(y), to_matrix(X); dates=_ts_dates(y), kwargs...)
 
 # =============================================================================
 # Nowcast dispatch wrappers (TimeSeriesData → Matrix)
 # =============================================================================
 
 nowcast_dfm(d::TimeSeriesData, nM::Int, nQ::Int; kwargs...) =
-    nowcast_dfm(to_matrix(d), nM, nQ; kwargs...)
+    nowcast_dfm(to_matrix(d), nM, nQ; dates=_ts_dates(d), kwargs...)
 
 nowcast_bvar(d::TimeSeriesData, nM::Int, nQ::Int; kwargs...) =
-    nowcast_bvar(to_matrix(d), nM, nQ; kwargs...)
+    nowcast_bvar(to_matrix(d), nM, nQ; dates=_ts_dates(d), kwargs...)
 
 nowcast_bridge(d::TimeSeriesData, nM::Int, nQ::Int; kwargs...) =
-    nowcast_bridge(to_matrix(d), nM, nQ; kwargs...)
+    nowcast_bridge(to_matrix(d), nM, nQ; dates=_ts_dates(d), kwargs...)
 
 # =============================================================================
 # Bayesian DSGE dispatch wrapper (TimeSeriesData → Matrix)

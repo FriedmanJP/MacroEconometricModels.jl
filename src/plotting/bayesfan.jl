@@ -99,9 +99,14 @@ function _bayes_fan_panel(prefix::String, ptitle::String, xs::AbstractVector,
                           qmat::AbstractMatrix, levels::AbstractVector,
                           central::AbstractVector, central_label::String,
                           draw_paths, requested_draws::Int;
-                          xlabel::String, ylabel::String)
+                          xlabel::String, ylabel::String,
+                          y_domain::Union{Nothing,Tuple{<:Real,<:Real}}=nothing,
+                          integer_x::Bool=true,
+                          x_ticks_json::String="null",
+                          regions_json::String="[]")
     id = _next_plot_id(prefix)
     refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
+    eff_int_x = integer_x && x_ticks_json == "null"
     if requested_draws > 0 && draw_paths !== nothing
         paths_sub, nd = _subsample_draw_paths(draw_paths, requested_draws)
         if size(paths_sub, 1) > 0
@@ -118,6 +123,8 @@ function _bayes_fan_panel(prefix::String, ptitle::String, xs::AbstractVector,
             s_json = _series_json(names, colors; keys=keys, dash=dash)
             bands = _fan_bands_named_json(levels)
             js = _render_line_js(id, data, s_json; bands_json=bands, ref_lines_json=refs,
+                                 regions_json=regions_json, x_ticks_json=x_ticks_json,
+                                 integer_x=eff_int_x, y_domain=y_domain,
                                  xlabel=xlabel, ylabel=ylabel)
             note = _cap_title(ptitle, m, nd)  # "<title> (m of nd)" when subsampled
             ptitle2 = m < nd ? "$(ptitle) — $(m)/$(nd) draws" : "$(ptitle) — $(m) draws"
@@ -127,7 +134,9 @@ function _bayes_fan_panel(prefix::String, ptitle::String, xs::AbstractVector,
     fan_data = _fan_data_json(qmat, levels, central; xvals=xs)
     fan_bands = _fan_bands_json(levels)
     js = _render_fan_js(id, fan_data, fan_bands; central_label=central_label,
-                        ref_lines_json=refs, xlabel=xlabel, ylabel=ylabel)
+                        ref_lines_json=refs, regions_json=regions_json,
+                        x_ticks_json=x_ticks_json, integer_x=eff_int_x,
+                        y_domain=y_domain, xlabel=xlabel, ylabel=ylabel)
     (_PanelSpec(id, ptitle, js), "")
 end
 
@@ -181,7 +190,7 @@ function plot_result(sim::BayesianDSGESimulation{T};
         draw_paths = draws > 0 ? sim.all_paths[:, 1:Tn, vi] : nothing
         panel, n = _bayes_fan_panel("bsim", sim.variables[vi], xs, qmat, levels,
                                     central, central_label, draw_paths, draws;
-                                    xlabel="Period", ylabel="Value")
+                                    integer_x=true, xlabel="Period", ylabel="Value")
         push!(panels, panel)
         isempty(draw_note) && (draw_note = n)
     end

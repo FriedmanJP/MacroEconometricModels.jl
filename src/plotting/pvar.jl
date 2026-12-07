@@ -63,7 +63,7 @@ function plot_result(m::PVARModel{T}; view::Symbol=:oirf,
                      var::Union{Int,String,Nothing}=nothing,
                      shock::Union{Int,String,Nothing}=nothing,
                      H::Int=20, ci::Union{Nothing,NamedTuple}=nothing,
-                     ncols::Int=0, title::String="",
+                     share_y::Symbol=:row, ncols::Int=0, title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
     if view === :oirf || view === :girf
         r = pvar_irf(m, H; irf_type=view, ci=ci)
@@ -72,7 +72,7 @@ function plot_result(m::PVARModel{T}; view::Symbol=:oirf,
             band = ci === nothing ? "" : " (bootstrap CI)"
             title = "Panel VAR $(flavor) Impulse Responses$(band)"
         end
-        return plot_result(r; var=var, shock=shock, ncols=ncols,
+        return plot_result(r; var=var, shock=shock, share_y=share_y, ncols=ncols,
                            title=title, save_path=save_path)
     elseif view === :fevd
         shock === nothing ||
@@ -116,7 +116,7 @@ function plot_result(s::PVARStability{T}; title::String="",
                 "{\"value\":0,\"axis\":\"y\",\"color\":\"#bbb\",\"dash\":\"2,2\"}]"
     js = _render_scatter_js(id, data_json, groups_json;
                             ref_lines_json=ref_lines, ref_shapes_json=ref_shapes,
-                            xlabel="Real", ylabel="Imaginary")
+                            aspect=:equal, xlabel="Real", ylabel="Imaginary")
 
     mx = isempty(s.moduli) ? zero(T) : maximum(s.moduli)
     status = s.is_stable ? "STABLE" : "UNSTABLE"

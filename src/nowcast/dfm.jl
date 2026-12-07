@@ -47,7 +47,8 @@ are quarterly variables (observed every 3rd month, NaN otherwise).
 function nowcast_dfm(Y::AbstractMatrix, nM::Int, nQ::Int;
                      r::Int=2, p::Int=1, idio::Symbol=:ar1,
                      blocks::Union{Matrix{Int},Nothing}=nothing,
-                     max_iter::Int=100, thresh::Real=1e-4)
+                     max_iter::Int=100, thresh::Real=1e-4,
+                     dates::Union{Nothing,Vector{String}}=nothing)
     T_obs, N = size(Y)
     N == nM + nQ || throw(ArgumentError("nM ($nM) + nQ ($nQ) must equal number of columns ($N)"))
     r >= 1 || throw(ArgumentError("r must be >= 1, got $r"))
@@ -138,7 +139,7 @@ function nowcast_dfm(Y::AbstractMatrix, nM::Int, nQ::Int;
     converged || _warn_nonconvergence("nowcast_dfm", n_iter, max_iter; metric=loglik)
     NowcastDFM{Tf}(X_sm, F, C, A, Q, R, Mx, Wx, Z_0, V_0,
                    r, p, blocks, loglik, n_iter, nM, nQ, idio, Ymat,
-                   converged, n_iter)
+                   converged, n_iter, dates === nothing ? nothing : copy(dates))
 end
 
 # =============================================================================

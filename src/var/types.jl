@@ -105,11 +105,15 @@ struct VARForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     # Optional raw bootstrap draws (reps × h × n) for consumers that must push
     # uncertainty through a linear map (e.g. favar_panel_forecast; #524).
     _draws::Union{Nothing,Array{T,3}}
+    dates::Union{Nothing,Vector{String}}
 end
 
-# Backward-compatible constructor (no draws)
+# Backward-compatible constructors (no draws / pre-#967 dates)
 VARForecast{T}(forecast, ci_lower, ci_upper, horizon, ci_method, conf_level, varnames) where {T} =
-    VARForecast{T}(forecast, ci_lower, ci_upper, horizon, ci_method, conf_level, varnames, nothing)
+    VARForecast{T}(forecast, ci_lower, ci_upper, horizon, ci_method, conf_level, varnames, nothing, nothing)
+
+VARForecast{T}(forecast, ci_lower, ci_upper, horizon, ci_method, conf_level, varnames, _draws) where {T} =
+    VARForecast{T}(forecast, ci_lower, ci_upper, horizon, ci_method, conf_level, varnames, _draws, nothing)
 
 function _sample_span_str(dates::Union{Nothing,Vector{String}}, offset::Int, T_obs::Int)
     T_obs <= offset && return "—"

@@ -76,7 +76,8 @@ function nowcast_bvar(Y::AbstractMatrix, nM::Int, nQ::Int;
                       lambda0::Real=0.2, theta0::Real=1.0,
                       miu0::Real=1.0, alpha0::Real=2.0,
                       prior::Symbol=:conjugate,
-                      theta_cross0::Union{Real,Nothing}=nothing)
+                      theta_cross0::Union{Real,Nothing}=nothing,
+                      dates::Union{Nothing,Vector{String}}=nothing)
     T_obs, N = size(Y)
     if N != nM + nQ
         throw(ArgumentError("nM ($nM) + nQ ($nQ) must equal number of columns ($N)"))
@@ -189,7 +190,8 @@ function nowcast_bvar(Y::AbstractMatrix, nM::Int, nQ::Int;
 
     return NowcastBVAR{Tf}(X_sm, beta, sigma, lambda_opt, theta_opt, miu_opt,
                            alpha_opt, lags, ml, nM, nQ, Ymat, converged,
-                           Tf(theta_cross_opt), prior)
+                           Tf(theta_cross_opt), prior,
+                           dates === nothing ? nothing : copy(dates))
 end
 
 # =============================================================================

@@ -119,7 +119,7 @@ function plot_result(pf::PerfectForesightPath{T};
         else
             refs = "[{\"value\":0,\"axis\":\"y\",\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
         end
-        js = _render_line_js(id, data_json, series_json; ref_lines_json=refs,
+        js = _render_line_js(id, data_json, series_json; ref_lines_json=refs, integer_x=true,
                              xlabel="Period", ylabel=view === :levels ? "Level" : "Deviation")
         push!(panels, _PanelSpec(id, names[j], js))
     end
@@ -341,7 +341,7 @@ function _abcd_unit_circle_scatter(prefix::String, ptitle::String,
     id = _next_plot_id(prefix)
     js = _render_scatter_js(id, data_json, groups_json;
                             ref_lines_json=ref_lines, ref_shapes_json=ref_shapes,
-                            xlabel="Real", ylabel="Imaginary")
+                            aspect=:equal, xlabel="Real", ylabel="Imaginary")
     _PanelSpec(id, ptitle, js)
 end
 

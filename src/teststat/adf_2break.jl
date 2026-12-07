@@ -47,7 +47,8 @@ function adf_2break_test(y::AbstractVector{T};
                           model::Symbol=:level,
                           lags::Union{Int,Symbol}=:aic,
                           max_lags::Union{Int,Nothing}=nothing,
-                          trim::Real=0.10) where {T<:AbstractFloat}
+                          trim::Real=0.10,
+                          dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     model in (:level, :both) || throw(ArgumentError("model must be :level or :both"))
 
     n = length(y)
@@ -89,8 +90,9 @@ function adf_2break_test(y::AbstractVector{T};
     cv = _cv_dict(cv_row, T)
     pval = _break_test_pvalue(min_stat, cv_row)
 
-    ADF2BreakResult(min_stat, pval, best_tb1, best_tb2,
-                    T(best_tb1) / n, T(best_tb2) / n, best_lags_used, model, cv, nobs)
+    ADF2BreakResult{T}(min_stat, pval, best_tb1, best_tb2,
+                       T(best_tb1) / n, T(best_tb2) / n, best_lags_used, model, cv, nobs,
+                       dates === nothing ? nothing : copy(dates))
 end
 
 function _adf_2break_at(y::AbstractVector{T}, dy::AbstractVector{T}, tb1::Int, tb2::Int,

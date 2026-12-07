@@ -62,7 +62,7 @@ function _statid_line_panel(id::String, M::AbstractMatrix, names::Vector{String}
                             ylabel::String, xlabel::String="Time")
     data_json = _timeseries_data_json(M, names)
     series_json = _series_json(names, _colors_for(names); keys=["v$j" for j in 1:length(names)])
-    _render_line_js(id, data_json, series_json; xlabel=xlabel, ylabel=ylabel)
+    _render_line_js(id, data_json, series_json; integer_x=true, xlabel=xlabel, ylabel=ylabel)
 end
 
 # One heatmap panel for a matrix view (B0/W diverging; transition sequential).
@@ -110,7 +110,7 @@ function plot_result(r::MarkovSwitchingSVARResult{T};
         data_json = _regime_prob_json(r.regime_probs)
         series_json = _series_json(names, _colors_for(names))
         js = _render_area_js(id, data_json, series_json; tip_label="t",
-                             xlabel="Time", ylabel="Regime probability")
+                             integer_x=true, xlabel="Time", ylabel="Regime probability")
         ptitle = "Smoothed Regime Probabilities ($K regimes)"
         panel = _PanelSpec(id, ptitle, js)
         ftitle = isempty(title) ? "Markov-Switching SVAR — regime probabilities" : title
@@ -860,7 +860,7 @@ function _plot_svarma_roots(m::SVARMAModel{T}; title::String="", ncols::Int=0) w
     id = _next_plot_id("svarma_roots")
     js = _render_scatter_js(id, _json_array_of_objects(rows), groups_json;
                             ref_lines_json=refs, ref_shapes_json=shapes,
-                            xlabel="Real", ylabel="Imaginary")
+                            aspect=:equal, xlabel="Real", ylabel="Imaginary")
     ptitle = "AR & MA Companion Eigenvalues — $(m.regime) (nonfund=$(m.nonfundamental_order))"
     ft = isempty(title) ? "SVARMA($(m.p), $(m.q)) — Companion Roots" : title
     _make_plot([_PanelSpec(id, ptitle, js)]; title=ft, ncols=ncols)

@@ -154,7 +154,15 @@ struct VECMForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     ci_method::Symbol
     conf_level::T
     varnames::Vector{String}
+    dates::Union{Nothing,Vector{String}}
 end
+
+VECMForecast{T}(levels, differences, ci_lower, ci_upper, horizon, ci_method, conf_level, varnames) where {T} =
+    VECMForecast{T}(levels, differences, ci_lower, ci_upper, horizon, ci_method, conf_level, varnames, nothing)
+
+VECMForecast(levels::Matrix{T}, differences::Matrix{T}, ci_lower::Matrix{T}, ci_upper::Matrix{T},
+             horizon::Int, ci_method::Symbol, conf_level::T, varnames::Vector{String}) where {T<:AbstractFloat} =
+    VECMForecast{T}(levels, differences, ci_lower, ci_upper, horizon, ci_method, conf_level, varnames, nothing)
 
 # VECMForecast stores its point forecast in `.levels`, not `.forecast`
 point_forecast(f::VECMForecast) = f.levels

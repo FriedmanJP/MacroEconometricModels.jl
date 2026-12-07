@@ -54,7 +54,8 @@ result.break_dates # Approximately [100]
 function bai_perron_test(y::AbstractVector{T}, X::AbstractMatrix{T};
                          max_breaks::Int=5, trimming::Real=0.15,
                          criterion::Symbol=:bic,
-                         conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
+                         conf_level::Real=DEFAULT_CI_MACRO,
+                         dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
 
     # -------------------------------------------------------------------------
     # Input validation
@@ -85,7 +86,8 @@ function bai_perron_test(y::AbstractVector{T}, X::AbstractMatrix{T};
             [coefs_0], [ses_0],
             T[], T[], T[], T[],
             [bic_0], [lwz_0],
-            T(trimming), n, T(lv)
+            T(trimming), n, T(lv),
+            dates === nothing ? nothing : copy(dates)
         )
     end
 
@@ -246,7 +248,8 @@ function bai_perron_test(y::AbstractVector{T}, X::AbstractMatrix{T};
         supf_stats, supf_pvalues,
         sequential_stats, sequential_pvalues,
         bic_values, lwz_values,
-        T(trimming), n, T(lv)
+        T(trimming), n, T(lv),
+        dates === nothing ? nothing : copy(dates)
     )
 end
 

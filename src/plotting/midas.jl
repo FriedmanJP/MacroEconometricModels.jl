@@ -57,10 +57,11 @@ function _midas_weight_plot(m::MidasModel{T}, title::String) where {T}
     s_json = _series_json(["Weight wₖ"], [_PLOT_SERIES[1]]; keys=["w"])
     refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
     js = _render_line_js(id, data_json, s_json;
-                         ref_lines_json=refs,
+                         ref_lines_json=refs, integer_x=true,
                          xlabel="HF lag k (most-recent-first)", ylabel="Weight")
+    sub = "Weight scheme: $(m.weights_kind), K = $K lags"
     isempty(title) && (title = "MIDAS Weight Curve ($(m.weights_kind), K=$K)")
-    _make_plot([_PanelSpec(id, title, js)]; title=title)
+    _make_plot([_PanelSpec(id, "", js)]; title=title, subtitle=sub)
 end
 
 function _midas_fit_plot(m::MidasModel{T}, title::String) where {T}
@@ -78,8 +79,9 @@ function _midas_fit_plot(m::MidasModel{T}, title::String) where {T}
     s_json = _series_json(["Actual", "Fitted"],
                           [_PLOT_SERIES[1], _PLOT_SERIES[2]];
                           keys=["actual", "fitted"], dash=["", "6,3"])
-    js = _render_line_js(id, data_json, s_json;
+    js = _render_line_js(id, data_json, s_json; integer_x=true,
                          xlabel="Low-frequency period", ylabel="Value")
+    sub = "Low-frequency observations (n = $n)"
     isempty(title) && (title = "MIDAS Actual vs Fitted")
-    _make_plot([_PanelSpec(id, title, js)]; title=title)
+    _make_plot([_PanelSpec(id, "", js)]; title=title, subtitle=sub)
 end

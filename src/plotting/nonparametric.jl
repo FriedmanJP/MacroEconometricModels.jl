@@ -47,13 +47,13 @@ function plot_result(r::KernelDensity{T}; title::String="",
     end
     data_json = _json_array_of_objects(rows)
     s_json = _series_json(["Density"], [_PLOT_SERIES[1]]; keys=["density"])
-    js = _render_line_js(id, data_json, s_json; xlabel="x", ylabel="Density")
+    js = _render_line_js(id, data_json, s_json; frame=:open, xlabel="x", ylabel="Density")
     klab = get(_NP_KERNEL_LABEL, r.kernel, string(r.kernel))
     panels = [_PanelSpec(id, "Kernel Density ($klab, h=$(_fmt(r.bandwidth)))", js)]
     if isempty(title)
         title = "Kernel Density Estimate (n=$(r.nobs))"
     end
-    p = _make_plot(panels; title=title, ncols=1)
+    p = _make_plot(panels; title=title, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -86,7 +86,7 @@ function plot_result(r::KernelRegression{T}; bands::Bool=true,
     if isempty(title)
         title = "Nonparametric Regression (n=$(r.nobs))"
     end
-    p = _make_plot(panels; title=title, ncols=1)
+    p = _make_plot(panels; title=title, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -109,7 +109,7 @@ function plot_result(r::LowessFit{T}; title::String="",
     if isempty(title)
         title = "LOWESS Smoother (n=$(r.nobs))"
     end
-    p = _make_plot(panels; title=title, ncols=1)
+    p = _make_plot(panels; title=title, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end

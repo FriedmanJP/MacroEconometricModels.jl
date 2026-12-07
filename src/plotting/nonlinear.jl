@@ -72,7 +72,7 @@ function _plot_threshold_regimes(m::ThresholdModel{T}; title::String="") where {
     refs = m.is_setar ?
         "[{\"value\":$(_json(m.gamma)),\"axis\":\"y\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,3\"}]" :
         "[]"
-    js = _render_line_js(id, data_json, s; ref_lines_json=refs, xlabel="t", ylabel="y")
+    js = _render_line_js(id, data_json, s; ref_lines_json=refs, integer_x=true, xlabel="t", ylabel="y")
     panel = _PanelSpec(id, "Series by Regime", js)
 
     ttl = isempty(title) ?
@@ -166,7 +166,7 @@ function _plot_star_weights(m::STARModel{T}; title::String="") where {T}
 
     id = _next_plot_id("star_w")
     s = _series_json(["G(sₜ)"], [_PLOT_SERIES[2]]; keys=["G"])
-    js = _render_line_js(id, data_json, s; xlabel="t", ylabel="G  (regime-2 weight)")
+    js = _render_line_js(id, data_json, s; integer_x=true, xlabel="t", ylabel="G  (regime-2 weight)")
     panel = _PanelSpec(id, "Transition Weights over Time", js)
 
     ttl = isempty(title) ? "STAR($(m.p)) — Transition Weights" : title
@@ -223,7 +223,7 @@ function _plot_ms_probs(m::MSRegModel{T}, probs::Matrix{T}, kind::String;
     labels = ["Regime $k (μ=$(_fmt(m.mu[k])))" for k in 1:K]
     colors = [_PLOT_SERIES[mod1(k, length(_PLOT_SERIES))] for k in 1:K]
     s = _series_json(labels, colors; keys=keys)
-    js = _render_area_js(id, data_json, s; xlabel="t",
+    js = _render_area_js(id, data_json, s; integer_x=true, xlabel="t",
                          ylabel="$kind Pr(regime)")
     panel = _PanelSpec(id, "$kind Regime Probabilities", js)
 

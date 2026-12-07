@@ -60,9 +60,11 @@ function _mgarch_corr_plot(m::MGARCHModel{T}, title::String) where {T}
     s_json = _series_json(names, _colors_for(names); keys=keys)
     refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
     js = _render_line_js(id, data_json, s_json;
-                         ref_lines_json=refs, xlabel="Time", ylabel="Conditional correlation")
+                         ref_lines_json=refs, integer_x=true,
+                         xlabel="Time", ylabel="Conditional correlation")
+    sub = "Pairwise dynamic conditional correlations (n=$(m.n), T=$Tn)"
     isempty(title) && (title = "Conditional Correlations ($(m.kind))")
-    _make_plot([_PanelSpec(id, title, js)]; title=title)
+    _make_plot([_PanelSpec(id, "", js)]; title=title, subtitle=sub)
 end
 
 function _mgarch_cov_heatmap(m::MGARCHModel{T}, at::Union{Int,Nothing}, title::String) where {T}

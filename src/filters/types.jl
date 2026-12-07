@@ -200,7 +200,19 @@ struct X13FilterResult{T<:AbstractFloat} <: AbstractFilterResult
     aic::T
     n_outliers::Int
     T_obs::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+X13FilterResult{T}(trend, seasonal, irregular, adjusted, original, method,
+                   arima_order, frequency, transform, sigma2, aic, n_outliers, T_obs) where {T} =
+    X13FilterResult{T}(trend, seasonal, irregular, adjusted, original, method,
+                       arima_order, frequency, transform, sigma2, aic, n_outliers, T_obs, nothing)
+
+X13FilterResult(trend::Vector{T}, seasonal::Vector{T}, irregular::Vector{T}, adjusted::Vector{T},
+                original::Vector{T}, method::Symbol, arima_order::NTuple{6,Int}, frequency::Int,
+                transform::Symbol, sigma2::T, aic::T, n_outliers::Int, T_obs::Int) where {T<:AbstractFloat} =
+    X13FilterResult{T}(trend, seasonal, irregular, adjusted, original, method,
+                       arima_order, frequency, transform, sigma2, aic, n_outliers, T_obs, nothing)
 
 # =============================================================================
 # Unified Accessors

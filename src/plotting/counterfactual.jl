@@ -93,8 +93,8 @@ function plot_result(r::OPPResult{T}; view::Symbol=:delta, ncols::Int=0,
             data = _keyed_rows_json([string(l) for l in r.shock_labels],
                                     ["delta" => Vector{Float64}(r.delta)])
             s_json = _series_json(["δ*"], [_PLOT_SERIES[1]]; keys=["delta"])
-            js = _render_bar_js(id, data, s_json; mode="grouped",
-                                xlabel="Shock direction", ylabel="δ")
+            js = _render_bar_js(id, data, s_json; mode="grouped", orientation="h",
+                                xlabel="δ", ylabel="")
             push!(panels, _PanelSpec(id, "OPP δ* (plug-in)", js))
         else
             lmax = maximum(keys(r.bands))
@@ -185,6 +185,7 @@ function plot_result(r::OPPSequence{T}; view::Symbol=:fan, shock::Int=1,
             js = _render_fan_js(id, data, fan; median_key="med",
                                 central_label="δ (median)",
                                 ref_lines_json=_CF_ZERO_REF,
+                                x_ticks_json=ticks, integer_x=(ticks == "null"),
                                 xlabel="Date", ylabel="δ")
             push!(panels, _PanelSpec(id,
                 "$(r.shock_labels[shock]) — rejection at LOWER levels is the conservative choice", js))
@@ -233,8 +234,8 @@ function plot_result(r::CounterfactualMoments{T}; view::Symbol=:sd, ncols::Int=0
                                          "cf" => Vector{Float64}(r.sd_cf)])
         s_json = _series_json(["Baseline", "Counterfactual"],
                               [_PLOT_SERIES[2], _PLOT_SERIES[1]]; keys=["base", "cf"])
-        js = _render_bar_js(id, data, s_json; mode="grouped",
-                            xlabel="Variable", ylabel="Std. dev.")
+        js = _render_bar_js(id, data, s_json; mode="grouped", orientation="h",
+                            xlabel="Std. dev.", ylabel="")
         push!(panels, _PanelSpec(id, "Unconditional volatility", js))
         isempty(title) && (title = "Second-moment counterfactual: $(r.policy_name)")
     else

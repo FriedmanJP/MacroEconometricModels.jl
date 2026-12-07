@@ -21,9 +21,25 @@ is the level index of `y` (`r2_index`), so shaded regions line up with the
 user's calendar.
 """
 function plot_result(r::BubbleResult{T};
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
     id = _next_plot_id("bubble")
+    max_idx = isempty(r.r2_index) ? r.nobs : maximum(r.r2_index)
+    eff_dates = if dates !== nothing
+        length(dates) >= max_idx || throw(ArgumentError(
+            "dates length ($(length(dates))) must be >= $max_idx"))
+        String[String(d) for d in dates]
+    elseif r.dates !== nothing && length(r.dates) >= max_idx
+        String[String(d) for d in r.dates]
+    else
+        nothing
+    end
+    r2_labels = eff_dates === nothing ? nothing : String[eff_dates[idx] for idx in r.r2_index]
+    x_ticks_json = r2_labels === nothing ? "null" : _x_ticks_json(r.r2_index, r2_labels)
+    regions_json = _resolve_shade_regions(shade, r.r2_index, r2_labels)
+    xlabel = eff_dates === nothing ? "Observation index" : "Date"
 
     # Vertical shading extent for episodes (span the plotted y-range).
     yall = vcat(collect(r.bsadf), collect(r.cv_seq))
@@ -57,8 +73,9 @@ function plot_result(r::BubbleResult{T};
     bands = "[{\"lo_key\":\"ep_lo\",\"hi_key\":\"ep_hi\",\"color\":\"$(_PLOT_ALERT)\",\"alpha\":0.18}]"
 
     js = _render_line_js(id, data_json, s_json;
-                         bands_json=bands,
-                         xlabel="Observation index", ylabel="sup-ADF statistic")
+                         bands_json=bands, regions_json=regions_json,
+                         x_ticks_json=x_ticks_json, integer_x=(eff_dates === nothing),
+                         xlabel=xlabel, ylabel="sup-ADF statistic")
     kind_name = r.kind == :sadf ? "SADF" : "GSADF"
     panels = [_PanelSpec(id, "$(kind_name) Bubble Monitor", js)]
 
@@ -399,7 +416,7 @@ function _pvalue_bar_plot(prefix::String, labels::AbstractVector,
         _grouped_stat_cv_json(labels, pvalues, fill(α, length(pvalues))),
         _series_json(["p-value", "α = $(α)"], [_PLOT_SERIES[1], _PLOT_ALERT];
                      keys=["stat", "cv"]);
-        mode="grouped", orientation="v", xlabel="Test", ylabel="p-value")
+        mode="grouped", orientation="h", xlabel="p-value", ylabel="")
     nrej = count(pv -> pv < α, pvalues)
     ft = isempty(title) ? ftitle : title
     p = _make_plot([_PanelSpec(id, "$(ptitle) — $(nrej)/$(length(pvalues)) reject at $(level)%", js)];
@@ -930,7 +947,7 @@ function plot_result(r::VARStationarityResult{T,E}; title::String="",
                 "{\"value\":0,\"axis\":\"y\",\"color\":\"#bbb\",\"dash\":\"2,2\"}]"
     js = _render_scatter_js(id, data_json, groups_json;
                             ref_lines_json=ref_lines, ref_shapes_json=ref_shapes,
-                            xlabel="Real", ylabel="Imaginary")
+                            aspect=:equal, xlabel="Real", ylabel="Imaginary")
     status = r.is_stationary ? "STATIONARY" : "NON-STATIONARY"
     ptitle = "Companion eigenvalues ($(status) — max |λ| = $(_fmt(r.max_modulus; digits=3)))"
     isempty(title) && (title = "VAR Stationarity Check")

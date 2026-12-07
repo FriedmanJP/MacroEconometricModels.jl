@@ -353,7 +353,15 @@ struct ARIMAForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     se::Vector{T}
     horizon::Int
     conf_level::T
+    dates::Union{Nothing,Vector{String}}
 end
+
+ARIMAForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level) where {T} =
+    ARIMAForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level, nothing)
+
+ARIMAForecast(forecast::Vector{T}, ci_lower::Vector{T}, ci_upper::Vector{T}, se::Vector{T},
+              horizon::Int, conf_level::T) where {T<:AbstractFloat} =
+    ARIMAForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level, nothing)
 
 # =============================================================================
 # Order Selection Result

@@ -1301,4 +1301,204 @@ end
         @test occursin("\"x0\":0", oreg) && occursin("\"x1\":4", oreg)
         @test occursin("var(--mem-forecast-tint)", oreg)
     end
+
+    @testset "PDES-04 & PDES-05 domain sweep (#966, #967)" begin
+        rng = Xoshiro(966967)
+
+        # Matrix IRF share_y=:row, edge axis labels, :none, and validation
+        Y_irf = randn(rng, 80, 2)
+        vd = estimate_var(Y_irf, 2)
+        irf_pt = irf(vd, 6)
+        p_irf = plot_result(irf_pt; ncols=2)
+        check_plot(p_irf); assert_all_json_valid(p_irf)
+        doms = collect(eachmatch(r"const fixedYDom = (\[[^\]]+\]|null);", p_irf.html))
+        @test length(doms) == 4
+        @test all(m -> m.captures[1] != "null", doms)
+        @test doms[1].captures[1] == doms[2].captures[1]
+        @test doms[3].captures[1] == doms[4].captures[1]
+        @test count(".text(\"Horizon\")", p_irf.html) == 2
+        @test count(".text(\"Response\")", p_irf.html) == 2
+
+        p_irf_none = plot_result(irf_pt; ncols=2, share_y=:none)
+        @test count("const fixedYDom = null;", p_irf_none.html) == 4
+        @test_throws ArgumentError plot_result(irf_pt; share_y=:bogus)
+
+        bvd = estimate_bvar(Y_irf, 2; n_draws=30)
+        birf = irf(bvd, 6)
+        p_birf = plot_result(birf; ncols=2)
+        check_plot(p_birf); assert_all_json_valid(p_birf)
+        bdoms = collect(eachmatch(r"const fixedYDom = (\[[^\]]+\]|null);", p_birf.html))
+        @test length(bdoms) == 4
+        @test all(m -> m.captures[1] != "null", bdoms)
+        @test bdoms[1].captures[1] == bdoms[2].captures[1]
+        @test bdoms[3].captures[1] == bdoms[4].captures[1]
+        @test count(".text(\"Horizon\")", p_birf.html) == 2
+        @test count(".text(\"Response\")", p_birf.html) == 2
+        @test occursin("d3.format('d')", p_birf.html)
+        @test_throws ArgumentError plot_result(birf; share_y=:bogus)
+
+        # aspect=:equal complex-plane root scatters
+        ar = estimate_arima(cumsum(randn(rng, 80)) .+ 0.2 .* randn(rng, 80), 2, 0, 0)
+        p_ar_roots = plot_result(ar; view=:roots)
+        check_plot(p_ar_roots); assert_all_json_valid(p_ar_roots)
+        @test occursin("const aspect = \"equal\";", p_ar_roots.html)
+
+        pst = PVARStability{Float64}([0.5 + 0.2im, 0.5 - 0.2im],
+                                     [hypot(0.5, 0.2), hypot(0.5, 0.2)], true)
+        p_pst = plot_result(pst)
+        check_plot(p_pst); assert_all_json_valid(p_pst)
+        @test occursin("const aspect = \"equal\";", p_pst.html)
+
+        abcd = ABCDSystem([0.5 0.0; 0.0 0.4], [1.0; 0.5;;], [1.0 0.0], [1.0;;])
+        p_abcd = plot_result(abcd; view=:eigenvalues)
+        check_plot(p_abcd); assert_all_json_valid(p_abcd)
+        @test occursin("const aspect = \"equal\";", p_abcd.html)
+
+        # Integer x-ticks across discrete domains
+        p_fevd = plot_result(fevd(vd, 6))
+        check_plot(p_fevd); assert_all_json_valid(p_fevd)
+        @test occursin("d3.format('d')", p_fevd.html)
+
+        oirf = OccBinIRF{Float64}(zeros(10, 2), zeros(10, 2), zeros(Int, 10, 1), ["y", "pi"], "eps")
+        p_oirf = plot_result(oirf)
+        check_plot(p_oirf); assert_all_json_valid(p_oirf)
+        @test occursin("d3.format('d')", p_oirf.html)
+
+        p_fc_und = plot_result(forecast(vd, 4))
+        check_plot(p_fc_und); assert_all_json_valid(p_fc_und)
+        @test occursin("d3.format('d')", p_fc_und.html)
+
+        # Single-panel duplicate title suppression, .figure-subtitle, horizontal bars, & RASResult
+        io = load_example(:wiot)
+        pm = plot_result(multipliers(io))
+        check_plot(pm); assert_all_json_valid(pm)
+        @test !occursin("<div class=\"panel-title\">", pm.html)
+        @test occursin("<div class=\"figure-title\">", pm.html)
+        @test occursin("const orientation = 'h';", pm.html)
+
+        pras = plot_result(ras([2.0 1.0; 1.0 2.0], [4.0, 5.0], [3.0, 6.0]))
+        check_plot(pras); assert_all_json_valid(pras)
+        @test !occursin("<div class=\"panel-title\">", pras.html)
+        @test occursin("const scaleType = \"sequential\";", pras.html)
+
+        pras_neg = plot_result(M.RASResult{Float64}([2.0 -1.0; 0.5 3.0], [1.0, 1.0],
+                                                  [1.0, 1.0], 1, true, :gras, [0.0, 0.0], [0.0, 0.0]))
+        check_plot(pras_neg); assert_all_json_valid(pras_neg)
+        @test occursin("const scaleType = \"diverging\";", pras_neg.html)
+
+        p_af = plot_result(forecast(ar, 4))
+        check_plot(p_af); assert_all_json_valid(p_af)
+        @test !occursin("<div class=\"panel-title\">", p_af.html)
+        @test occursin("<div class=\"figure-subtitle\">", p_af.html)
+
+        p_mu = plot_result(estimate_midas(randn(rng, 80), randn(rng, 240); m=3, K=6, weights=:umidas, p_ar=0))
+        check_plot(p_mu); assert_all_json_valid(p_mu)
+        @test !occursin("<div class=\"panel-title\">", p_mu.html)
+
+        nwr = NegativeWeightResult{Float64}(true, 1, -0.1, [0.4, -0.1, 0.7], [(1, 2), (2, 3), (3, 4)])
+        p_nwr = plot_result(nwr)
+        check_plot(p_nwr); assert_all_json_valid(p_nwr)
+        @test occursin("const orientation = 'h';", p_nwr.html)
+        @test p_nwr.spec.profile === :cross_section
+
+        actual = randn(rng, 50)
+        ev = forecast_evaluate(actual, hcat(actual .+ 0.3 .* randn(rng, 50),
+                                            actual .+ 0.5 .* randn(rng, 50)))
+        p_ev = plot_result(ev)
+        check_plot(p_ev); assert_all_json_valid(p_ev)
+        @test occursin("const orientation = 'h';", p_ev.html)
+
+        I3 = [1.0 0.0 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0]
+        cm = CounterfactualMoments{Float64}([:y, :pi, :r], I3, I3,
+                                            [1.0, 0.5, 0.25], [0.8, 0.4, 0.2],
+                                            I3, I3, nothing, zeros(4, 3, 3),
+                                            "Taylor Rule", 4, 0.001, nothing)
+        p_cm = plot_result(cm; view=:sd)
+        check_plot(p_cm); assert_all_json_valid(p_cm)
+        @test occursin("const orientation = 'h';", p_cm.html)
+
+        did = M.DIDResult{Float64}(
+            [0.1, 0.5, 0.4, 0.3], [0.1, 0.1, 0.1, 0.1],
+            [-0.1, 0.3, 0.2, 0.1], [0.3, 0.7, 0.6, 0.5], [-2, 0, 1, 2], -1,
+            nothing, nothing, 0.35, 0.05, 500, 50, 25, 25, :twfe,
+            "y", "d", :notyettreated, :unit, 0.95, nothing)
+        p_did = plot_result(did)
+        check_plot(p_did); assert_all_json_valid(p_did)
+        @test occursin("\"value\":-0.5", p_did.html)
+        @test p_did.spec.profile === :cross_section
+
+        # End-to-end #967 calendar dates, shade=, forecast-origin dividers, breaks/filters/nowcasts/OPP
+        T_cal = 72
+        qdates = ["$(2000 + (k - 1) ÷ 4)Q$(mod1(k, 4))" for k in 1:T_cal]
+        Y_cal = randn(rng, T_cal, 2)
+        ts = TimeSeriesData(Y_cal; varnames=["GDP", "CPI"], frequency=Quarterly, dates=qdates)
+        p_ts = plot_result(ts; shade=[("2007Q4", "2009Q2")])
+        check_plot(p_ts); assert_all_json_valid(p_ts)
+        @test occursin("2007Q4", p_ts.html)
+        @test_throws ArgumentError plot_result(TimeSeriesData(Y_cal); shade=[("2007Q4", "2009Q2")])
+
+        vd_cal = estimate_var(ts, 2)
+        hd_cal = historical_decomposition(vd_cal, T_cal - 2)
+        p_hd = plot_result(hd_cal; var=1, shade=[("2007Q4", "2009Q2")])
+        check_plot(p_hd); assert_all_json_valid(p_hd)
+        @test occursin("2007Q4", p_hd.html)
+
+        fc_cal = forecast(vd_cal, 4)
+        p_fc = plot_result(fc_cal; history=vd_cal.Y, n_history=16, shade=[("2015Q1", "2018Q2")])
+        check_plot(p_fc); assert_all_json_valid(p_fc)
+        @test occursin("2018Q1", p_fc.html)
+        @test occursin("var(--mem-forecast-tint)", p_fc.html)
+        @test occursin("\"value\":0", p_fc.html)
+
+        ts1 = TimeSeriesData(cumsum(randn(rng, T_cal)); varname="GDP", frequency=Quarterly, dates=qdates)
+        hp = hp_filter(ts1)
+        p_hp = plot_result(hp; dates=qdates, shade=[("2007Q4", "2009Q2")])
+        check_plot(p_hp); assert_all_json_valid(p_hp)
+        @test occursin("2007Q4", p_hp.html)
+
+        bub = sadf_test(ts1; mc_reps=49)
+        p_bub = plot_result(bub)
+        check_plot(p_bub); assert_all_json_valid(p_bub)
+        @test occursin("Q", p_bub.html)
+
+        za = za_test(ts1)
+        p_za = plot_result(za)
+        check_plot(p_za); assert_all_json_valid(p_za)
+        @test occursin("Q", p_za.html)
+
+        X_bp = ones(T_cal, 1)
+        p_and = plot_result(andrews_test(ts1, X_bp))
+        check_plot(p_and); assert_all_json_valid(p_and)
+        @test occursin("Q", p_and.html)
+
+        p_bp = plot_result(bai_perron_test(ts1, X_bp; max_breaks=2))
+        check_plot(p_bp); assert_all_json_valid(p_bp)
+        @test occursin("Q", p_bp.html)
+
+        orig_x13 = 100.0 .+ cumsum(randn(rng, 24))
+        x13 = X13FilterResult{Float64}(orig_x13 .- 0.2, fill(0.1, 24), fill(0.1, 24),
+                                       orig_x13 .- 0.1, orig_x13, :x13, (0, 1, 1, 0, 1, 1),
+                                       4, :none, 0.1, 10.0, 0, 24, qdates[1:24])
+        p_x13 = plot_result(x13; shade=[("2001Q1", "2002Q4")])
+        check_plot(p_x13); assert_all_json_valid(p_x13)
+        @test occursin("2000Q1", p_x13.html)
+
+        X_nc = randn(rng, 24, 4)
+        nc_mod = nowcast_dfm(X_nc, 3, 1; r=1, p=1)
+        nr = NowcastResult{Float64}(nc_mod, X_nc, 4, 0.5, 0.6, :dfm, qdates[1:24])
+        p_nr = plot_result(nr)
+        check_plot(p_nr); assert_all_json_valid(p_nr)
+        @test occursin("2000Q1", p_nr.html)
+
+        opp_seq = OPPSequence{Float64}(
+            ["2020Q1", "2020Q2", "2020Q3", "2020Q4"],
+            zeros(1, 4), zeros(1, 4), zeros(1, 4), zeros(1, 4), zeros(1, 4),
+            Dict(0.90 => cat(fill(-0.1, 1, 1, 4), fill(0.1, 1, 1, 4); dims=2)),
+            Dict(0.90 => falses(1, 4)),
+            ["mp"], "Loss")
+        p_opp = plot_result(opp_seq; view=:fan)
+        check_plot(p_opp); assert_all_json_valid(p_opp)
+        @test occursin("2020Q1", p_opp.html)
+        @test !occursin("d3.format('d')", p_opp.html)
+    end
 end

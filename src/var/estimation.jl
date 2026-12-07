@@ -296,7 +296,8 @@ function forecast(model::VARModel{T}, h::Int;
         end
     end
 
-    VARForecast{T}(point, ci_lower, ci_upper, h, ci_method, T(conf_level), model.varnames, sim_draws)
+    fc_dates = model.dates === nothing ? nothing : copy(model.dates)
+    VARForecast{T}(point, ci_lower, ci_upper, h, ci_method, T(conf_level), model.varnames, sim_draws, fc_dates)
 end
 
 """Select optimal lag order via information criterion (:aic, :bic, :hqic).

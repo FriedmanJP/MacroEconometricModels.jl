@@ -461,7 +461,7 @@ function forecast(model::SARIMAModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MAC
 
     fc_diff = _forecast_arma(model.y_diff, model.residuals, model.c,
                              model.phi_expanded, model.theta_expanded,
-                             model.sigma2, h, conf_level)
+                             model.sigma2, h, conf_level; dates=model.dates)
     (model.d == 0 && model.D == 0) && return fc_diff
 
     delta = _sarima_diff_poly(model.d, model.D, model.s, T)   # [1, δ₁, …]
@@ -472,7 +472,8 @@ function forecast(model::SARIMAModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MAC
     se = sqrt.(_forecast_variance(model.sigma2, psi, h))
     ci_lower, ci_upper = _confidence_band(forecasts, se, conf_level)
 
-    ARIMAForecast(forecasts, ci_lower, ci_upper, se, h, conf_level)
+    fc_dates = model.dates === nothing ? nothing : copy(model.dates)
+    ARIMAForecast{T}(forecasts, ci_lower, ci_upper, se, h, conf_level, fc_dates)
 end
 
 """

@@ -291,7 +291,7 @@ function _ts_line(d::TimeSeriesData{T}; vars::Union{Vector,Nothing},
     labels = _date_axis_labels(d)
     x_ticks_json = _x_ticks_json(d.time_index, labels)
     xlabel = labels === nothing ? "Time" : "Date"
-    regions = _regions_json(shade)
+    regions = _resolve_shade_regions(shade, d.time_index, labels; color="#d9d9d9", alpha=0.35)
 
     panels = _PanelSpec[]
     for vi in idxs
@@ -303,7 +303,8 @@ function _ts_line(d::TimeSeriesData{T}; vars::Union{Vector,Nothing},
         data_json = _json_array_of_objects(rows)
         s_json = _series_json([d.varnames[vi]], [_PLOT_SERIES[mod1(vi, length(_PLOT_SERIES))]]; keys=["v1"])
         js = _render_line_js(id, data_json, s_json; xlabel=xlabel, ylabel="",
-                             x_ticks_json=x_ticks_json, regions_json=regions)
+                             x_ticks_json=x_ticks_json, regions_json=regions,
+                             integer_x=(labels === nothing))
         ptitle = subtitle_tcode ? "$(d.varnames[vi]) [$(_tcode_label(d.tcode[vi]))]" :
                                   d.varnames[vi]
         push!(panels, _PanelSpec(id, ptitle, js))

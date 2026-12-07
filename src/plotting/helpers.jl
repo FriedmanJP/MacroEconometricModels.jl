@@ -108,11 +108,14 @@ end
 # =============================================================================
 
 """Convert HD contributions to JSON data array with x + shock columns."""
-function _hd_data_json(contributions::AbstractMatrix, shock_names::Vector{String}, T_eff::Int)
+function _hd_data_json(contributions::AbstractMatrix, shock_names::Vector{String}, T_eff::Int;
+                       date_labels::Union{Nothing,AbstractVector{<:AbstractString}}=nothing)
     # contributions: T_eff × n_shocks (for a single variable)
     rows = Vector{Pair{String,String}}[]
+    use_dates = date_labels !== nothing && length(date_labels) >= T_eff
     for t in 1:T_eff
-        row = Pair{String,String}["x" => _json(t)]
+        xv = use_dates ? _json(String(date_labels[t])) : _json(t)
+        row = Pair{String,String}["x" => xv]
         for (j, name) in enumerate(shock_names)
             push!(row, "s$j" => _json(contributions[t, j]))
         end
@@ -971,4 +974,88 @@ function _forecast_origin_json(H::Int)::Tuple{String,String}
     ref = "{\"value\":0,\"axis\":\"x\",\"color\":\"#6B7280\",\"dash\":\"3,3\"}"
     reg = "{\"x0\":0,\"x1\":$(_json(H)),\"color\":\"var(--mem-forecast-tint)\",\"alpha\":0.65}"
     return ref, reg
+end
+
+"""
+    _merge_regions_json(r1, r2) -> String
+
+Concatenate two JSON array strings of region objects cleanly.
+"""
+function _merge_regions_json(r1::String, r2::String)::String
+    s1 = strip(r1); s2 = strip(r2)
+    (isempty(s1) || s1 == "[]") && return isempty(s2) ? "[]" : String(s2)
+    (isempty(s2) || s2 == "[]") && return String(s1)
+    if startswith(s1, "[") && endswith(s1, "]") && startswith(s2, "[") && endswith(s2, "]")
+        inner1 = strip(s1[2:end-1])
+        inner2 = strip(s2[2:end-1])
+        isempty(inner1) && return String(s2)
+        isempty(inner2) && return String(s1)
+        return "[" * inner1 * "," * inner2 * "]"
+    end
+    return String(s1)
+end
+
+"""
+    _compute_shared_ydomains(ext, share_y) -> Matrix{Union{Nothing,Tuple{Float64,Float64}}}
+
+Given an `n_rows × n_cols` matrix of finite `(y_min, y_max)` panel extents, compute
+shared padded y-domains according to `share_y ∈ (:row, :all, :none)`.
+"""
+function _compute_shared_ydomains(ext::Matrix{Tuple{Float64,Float64}},
+                                  share_y::Symbol)::Matrix{Union{Nothing,Tuple{Float64,Float64}}}
+    share_y in (:row, :all, :none) || throw(ArgumentError(
+        "share_y must be :row, :all, or :none, got :$share_y"))
+    nr, nc = size(ext)
+    out = Matrix{Union{Nothing,Tuple{Float64,Float64}}}(nothing, nr, nc)
+    (share_y === :none || (nr == 1 && nc == 1) || (share_y === :row && nc <= 1)) && return out
+
+    _pad_dom(lo::Float64, hi::Float64) = begin
+        lo2 = min(lo, 0.0)
+        hi2 = max(hi, 0.0)
+        pad = (hi2 - lo2) * 0.08
+        pad <= 0 && (pad = 1.0)
+        (lo2 - pad, hi2 + pad)
+    end
+
+    if share_y === :all
+        gl_lo = Inf; gl_hi = -Inf
+        for j in 1:nc, i in 1:nr
+            lo, hi = ext[i, j]
+            isfinite(lo) && (gl_lo = min(gl_lo, lo))
+            isfinite(hi) && (gl_hi = max(gl_hi, hi))
+        end
+        if isfinite(gl_lo) && isfinite(gl_hi)
+            fill!(out, _pad_dom(gl_lo, gl_hi))
+        end
+    else
+        for i in 1:nr
+            r_lo = Inf; r_hi = -Inf
+            for j in 1:nc
+                lo, hi = ext[i, j]
+                isfinite(lo) && (r_lo = min(r_lo, lo))
+                isfinite(hi) && (r_hi = max(r_hi, hi))
+            end
+            if isfinite(r_lo) && isfinite(r_hi)
+                dom = _pad_dom(r_lo, r_hi)
+                for j in 1:nc
+                    out[i, j] = dom
+                end
+            end
+        end
+    end
+    return out
+end
+
+function _finite_minmax(arrays...)::Tuple{Float64,Float64}
+    lo = Inf; hi = -Inf
+    for a in arrays
+        a === nothing && continue
+        for x in a
+            v = Float64(x)
+            isfinite(v) || continue
+            lo = min(lo, v)
+            hi = max(hi, v)
+        end
+    end
+    return (lo, hi)
 end

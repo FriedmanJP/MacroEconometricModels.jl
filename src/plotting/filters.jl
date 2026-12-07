@@ -32,7 +32,8 @@ function _plot_filter_panels(tr::AbstractVector, cyc::AbstractVector,
                              filter_name::String;
                              original::Union{AbstractVector,Nothing}=nothing,
                              offset::Int=0, T_obs::Int=0,
-                             dates::Union{AbstractVector,Nothing}=nothing)
+                             dates::Union{AbstractVector,Nothing}=nothing,
+                             shade::Union{AbstractVector,Nothing}=nothing)
     n = length(tr)
     reconstructed = false
     if original !== nothing
@@ -52,15 +53,18 @@ function _plot_filter_panels(tr::AbstractVector, cyc::AbstractVector,
     # Date axis: label calendar positions offset+1 .. offset+n with dates.
     xlabel = "Period"
     x_ticks_json = "null"
+    xvals = collect((1:n) .+ offset)
+    dlabels = nothing
     if dates !== nothing
         if length(dates) < offset + n
             throw(ArgumentError("dates has length $(length(dates)); expected at least " *
                 "$(offset + n) to cover the filter's calendar range (offset=$offset, n=$n)"))
         end
-        xvals = collect((1:n) .+ offset)
-        x_ticks_json = _x_ticks_json(xvals, dates[(1:n) .+ offset])
+        dlabels = String[String(d) for d in dates[(1:n) .+ offset]]
+        x_ticks_json = _x_ticks_json(xvals, dlabels)
         xlabel = "Date"
     end
+    regions_json = _resolve_shade_regions(shade, xvals, dlabels)
 
     # Panel 1: Original (or reconstructed) + Trend
     id1 = _next_plot_id("filt_tc")
@@ -72,7 +76,8 @@ function _plot_filter_panels(tr::AbstractVector, cyc::AbstractVector,
         s1 = _series_json(["Trend"], [_PLOT_SERIES[2]]; keys=["trend"], dash=["6,3"])
     end
     js1 = _render_line_js(id1, data_json, s1; xlabel=xlabel, ylabel="Value",
-                          x_ticks_json=x_ticks_json)
+                          regions_json=regions_json, x_ticks_json=x_ticks_json,
+                          integer_x=(dates === nothing))
     subtitle1 = if !has_original
         "Trend-Cycle Decomposition (original not supplied; pass original= to overlay it)"
     elseif reconstructed
@@ -87,8 +92,9 @@ function _plot_filter_panels(tr::AbstractVector, cyc::AbstractVector,
     s2 = _series_json(["Cycle"], [_PLOT_SERIES[3]]; keys=["cycle"])
     refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
     js2 = _render_line_js(id2, data_json, s2;
-                          ref_lines_json=refs, xlabel=xlabel, ylabel="Cycle",
-                          x_ticks_json=x_ticks_json)
+                          ref_lines_json=refs, regions_json=regions_json,
+                          x_ticks_json=x_ticks_json, integer_x=(dates === nothing),
+                          xlabel=xlabel, ylabel="Cycle")
     p2 = _PanelSpec(id2, "Cyclical Component", js2)
 
     [p1, p2]
@@ -105,9 +111,10 @@ Plot HP filter: original+trend and cycle.
 """
 function plot_result(r::HPFilterResult{T};
                      dates::Union{Vector{String},Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
     panels = _plot_filter_panels(r.trend, r.cycle, "HP Filter";
-                                 original=r.trend .+ r.cycle, dates=dates)
+                                 original=r.trend .+ r.cycle, dates=dates, shade=shade)
     if isempty(title)
         title = "Hodrick-Prescott Filter (λ=$(round(r.lambda, sigdigits=4)))"
     end
@@ -131,11 +138,12 @@ doesn't store it.
 function plot_result(r::HamiltonFilterResult{T};
                      original::Union{AbstractVector,Nothing}=nothing,
                      dates::Union{Vector{String},Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
     offset = r.valid_range.start - 1
     panels = _plot_filter_panels(r.trend, r.cycle, "Hamilton Filter";
                                  original=original, offset=offset,
-                                 T_obs=r.T_obs, dates=dates)
+                                 T_obs=r.T_obs, dates=dates, shade=shade)
     if isempty(title)
         title = "Hamilton (2018) Filter (h=$(r.h), p=$(r.p))"
     end
@@ -155,9 +163,10 @@ Plot BN decomposition: permanent+original and transitory.
 """
 function plot_result(r::BeveridgeNelsonResult{T};
                      dates::Union{Vector{String},Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
     panels = _plot_filter_panels(r.permanent, r.transitory, "BN Decomposition";
-                                 original=r.permanent .+ r.transitory, dates=dates)
+                                 original=r.permanent .+ r.transitory, dates=dates, shade=shade)
     if isempty(title)
         p, d, q = r.arima_order
         title = "Beveridge-Nelson Decomposition (ARIMA($p,$d,$q))"
@@ -179,11 +188,12 @@ Plot BK band-pass filter.
 function plot_result(r::BaxterKingResult{T};
                      original::Union{AbstractVector,Nothing}=nothing,
                      dates::Union{Vector{String},Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
     offset = r.valid_range.start - 1
     panels = _plot_filter_panels(r.trend, r.cycle, "BK Filter";
                                  original=original, offset=offset,
-                                 T_obs=r.T_obs, dates=dates)
+                                 T_obs=r.T_obs, dates=dates, shade=shade)
     if isempty(title)
         title = "Baxter-King Band-Pass Filter ([$(r.pl), $(r.pu)], K=$(r.K))"
     end
@@ -203,9 +213,10 @@ Plot boosted HP filter.
 """
 function plot_result(r::BoostedHPResult{T};
                      dates::Union{Vector{String},Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
     panels = _plot_filter_panels(r.trend, r.cycle, "Boosted HP";
-                                 original=r.trend .+ r.cycle, dates=dates)
+                                 original=r.trend .+ r.cycle, dates=dates, shade=shade)
     if isempty(title)
         title = "Boosted HP Filter ($(r.stopping), $(r.iterations) iter)"
     end
@@ -219,13 +230,28 @@ end
 # =============================================================================
 
 """
-    plot_result(r::X13FilterResult; title="", save_path=nothing)
+    plot_result(r::X13FilterResult; dates=nothing, shade=nothing, title="", save_path=nothing)
 
 Plot X-13 seasonal adjustment: (1) Original + Trend + SA, (2) Seasonal, (3) Irregular.
 """
 function plot_result(r::X13FilterResult{T};
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
     n = r.T_obs
+    eff_dates = if dates !== nothing
+        length(dates) >= n || throw(ArgumentError(
+            "dates length ($(length(dates))) must be >= T_obs ($n)"))
+        String[String(d) for d in dates[1:n]]
+    elseif r.dates !== nothing && length(r.dates) >= n
+        String[String(d) for d in r.dates[1:n]]
+    else
+        nothing
+    end
+    xs = collect(1:n)
+    x_ticks_json = eff_dates === nothing ? "null" : _x_ticks_json(xs, eff_dates)
+    regions_json = _resolve_shade_regions(shade, xs, eff_dates)
+    xlabel = eff_dates === nothing ? "Period" : "Date"
 
     # Panel 1: Original + Trend + SA
     rows1 = Vector{Pair{String,String}}[]
@@ -238,7 +264,9 @@ function plot_result(r::X13FilterResult{T};
     s1 = _series_json(["Original", "Trend", "Seasonally Adjusted"],
                        [_PLOT_SERIES[1], _PLOT_SERIES[2], _PLOT_SERIES[3]];
                        keys=["orig", "trend", "sa"], dash=["", "6,3", "3,3"])
-    js1 = _render_line_js(id1, data1, s1; xlabel="Period", ylabel="Value")
+    js1 = _render_line_js(id1, data1, s1; regions_json=regions_json,
+                          x_ticks_json=x_ticks_json, integer_x=(eff_dates === nothing),
+                          xlabel=xlabel, ylabel="Value")
     p1 = _PanelSpec(id1, "Trend-Cycle Decomposition", js1)
 
     # Panel 2: Seasonal component
@@ -252,7 +280,9 @@ function plot_result(r::X13FilterResult{T};
     ref_val = r.transform == :log ? "1" : "0"
     refs2 = "[{\"value\":$ref_val,\"color\":\"#999\",\"dash\":\"4,3\"}]"
     js2 = _render_line_js(id2, data2, s2; ref_lines_json=refs2,
-                          xlabel="Period", ylabel="Seasonal")
+                          regions_json=regions_json, x_ticks_json=x_ticks_json,
+                          integer_x=(eff_dates === nothing),
+                          xlabel=xlabel, ylabel="Seasonal")
     p2 = _PanelSpec(id2, "Seasonal Component", js2)
 
     # Panel 3: Irregular component
@@ -264,7 +294,9 @@ function plot_result(r::X13FilterResult{T};
     id3 = _next_plot_id("x13_irr")
     s3 = _series_json(["Irregular"], [_PLOT_SERIES[5]]; keys=["irregular"])
     js3 = _render_line_js(id3, data3, s3; ref_lines_json=refs2,
-                          xlabel="Period", ylabel="Irregular")
+                          regions_json=regions_json, x_ticks_json=x_ticks_json,
+                          integer_x=(eff_dates === nothing),
+                          xlabel=xlabel, ylabel="Irregular")
     p3 = _PanelSpec(id3, "Irregular Component", js3)
 
     if isempty(title)
@@ -530,7 +562,7 @@ function plot_result(ssk::SteadyStateKalman{T};
     id = _next_plot_id("ssk_eigs")
     js = _render_scatter_js(id, data_json, groups_json;
                             ref_lines_json=refs, ref_shapes_json=shapes,
-                            xlabel="Real", ylabel="Imaginary")
+                            aspect=:equal, xlabel="Real", ylabel="Imaginary")
 
     finite_mods = Float64[abs(z) for z in ssk.closed_loop_eigs if isfinite(abs(z))]
     rho_str = isempty(finite_mods) ? "NaN" : _fmt(maximum(finite_mods); digits=4)

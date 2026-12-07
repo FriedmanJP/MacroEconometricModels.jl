@@ -274,7 +274,7 @@ function plot_result(dh::DenHaanAccuracy{T};
                           [_PLOT_SERIES[1], _PLOT_SERIES[2]];
                           keys=["ref", "plm"], dash=["", "6,3"])
     js = _render_line_js(id, data_json, s_json;
-                         xlabel="Period", ylabel=string(dh.aggregate))
+                         integer_x=true, xlabel="Period", ylabel=string(dh.aggregate))
     ptitle = "Den Haan: max err = $(_fmt(float(dh.dh_max); digits=3)), " *
              "mean = $(_fmt(float(dh.dh_mean); digits=3))"
     ptitle = _cap_title(ptitle, length(idx), total)

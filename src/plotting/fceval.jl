@@ -50,9 +50,10 @@ function plot_result(ev::ForecastEvaluation{T};
         end
         data = _json_array_of_objects(rows)
         s = _series_json([metric], [_PLOT_SERIES[2]]; keys=["s1"])
-        js = _render_bar_js(id, data, s; mode="stacked", xlabel="Model", ylabel=metric)
+        js = _render_bar_js(id, data, s; mode="stacked", orientation="h", xlabel=metric, ylabel="")
         isempty(title) && (title = "Forecast Accuracy — $metric (n=$(ev.n))")
-        p = _make_plot([_PanelSpec(id, title, js)]; title=title)
+        sub = "Ranked lower-is-better ($(ev.n) out-of-sample evaluations)"
+        p = _make_plot([_PanelSpec(id, "", js)]; title=title, subtitle=sub)
         save_path !== nothing && save_plot(p, save_path)
         return p
     elseif view === :metrics
@@ -68,7 +69,7 @@ function plot_result(ev::ForecastEvaluation{T};
             end
             data = _json_array_of_objects(rows)
             s = _series_json([mname], [_PLOT_SERIES[mod1(mi, length(_PLOT_SERIES))]]; keys=["s1"])
-            js = _render_bar_js(id, data, s; mode="stacked", xlabel="Model", ylabel=mname)
+            js = _render_bar_js(id, data, s; mode="stacked", orientation="h", xlabel=mname, ylabel="")
             push!(panels, _PanelSpec(id, mname, js))
         end
         isempty(title) && (title = "Forecast Accuracy Metrics (n=$(ev.n))")
@@ -87,10 +88,11 @@ function plot_result(ev::ForecastEvaluation{T};
         end
         data = _json_array_of_objects(rows)
         s = _series_json(comp, _colors_for(comp); keys=["s1", "s2", "s3"])
-        js = _render_bar_js(id, data, s; mode="stacked", xlabel="Model",
-                            ylabel="Theil MSE proportion")
+        js = _render_bar_js(id, data, s; mode="stacked", orientation="h",
+                            xlabel="Theil MSE proportion", ylabel="")
         isempty(title) && (title = "Theil MSE Decomposition (n=$(ev.n))")
-        p = _make_plot([_PanelSpec(id, title, js)]; title=title)
+        sub = "Bias, variance, and covariance proportions (sum = 1.0, n=$(ev.n))"
+        p = _make_plot([_PanelSpec(id, "", js)]; title=title, subtitle=sub)
         save_path !== nothing && save_plot(p, save_path)
         return p
     end

@@ -473,7 +473,8 @@ function favar_panel_forecast(favar::FAVARModel{T}, fc::VARForecast{T}) where {T
         fc.ci_method,
         fc.conf_level,
         copy(favar.panel_varnames),
-        panel_draws
+        panel_draws,
+        fc.dates === nothing ? nothing : copy(fc.dates)
     )
 end
 

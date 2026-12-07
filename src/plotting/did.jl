@@ -35,10 +35,11 @@ function plot_result(did::DIDResult{T};
         throw(ArgumentError("style must be :whisker or :ribbon, got :$style"))
     id = _next_plot_id("did_es")
 
-    # Reference lines: horizontal zero + vertical treatment line at event time 0
-    # (the renderer's axis:"x" ref-line option — plotrule A4, no scale-clone).
+    # Reference lines: horizontal zero + vertical treatment cutoff between ref_period and treatment
+    # (offset ref_period + 0.5 separates pre/post without bisecting a marker; plotrule #965).
+    treat_x = Float64(did.reference_period) + 0.5
     refs = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}," *
-           "{\"value\":0,\"color\":\"$(_PLOT_ALERT)\",\"dash\":\"6,3\",\"axis\":\"x\"}]"
+           "{\"value\":$(_json(treat_x)),\"color\":\"$(_PLOT_ALERT)\",\"dash\":\"6,3\",\"axis\":\"x\"}]"
 
     if style == :whisker
         # Under base_period=:varying the e=−1 coefficient is estimated, so it is drawn
@@ -47,7 +48,7 @@ function plot_result(did::DIDResult{T};
                                        did.ci_upper, did.reference_period;
                                        mark_reference=did.base_period != :varying)
         js = _render_whisker_js(id, data_json; color=_PLOT_SERIES[1], point_label="ATT",
-                                ref_lines_json=refs, integer_x=true,
+                                ref_lines_json=refs, integer_x=true, frame=:open,
                                 xlabel="Event Time", ylabel="ATT")
     else
         rows = Vector{Pair{String,String}}[]
@@ -65,7 +66,7 @@ function plot_result(did::DIDResult{T};
         bands = "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\",\"color\":\"$(_PLOT_SERIES[1])\",\"alpha\":$(_PLOT_CI_ALPHA)}]"
         js = _render_line_js(id, data_json, s_json;
                              bands_json=bands, ref_lines_json=refs, integer_x=true,
-                             xlabel="Event Time", ylabel="ATT")
+                             frame=:open, xlabel="Event Time", ylabel="ATT")
     end
 
     ptitle = "Event Study"
@@ -81,7 +82,7 @@ function plot_result(did::DIDResult{T};
         title = "DiD Event Study: $(did.outcome_var) ($method_str)"
     end
 
-    p = _make_plot([panel]; title=title, ncols=1)
+    p = _make_plot([panel]; title=title, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -107,16 +108,16 @@ function _plot_event_study_whisker(coefficients::AbstractVector,
     label = clean_controls ? "LP-DiD" : "LP"
     method_label = clean_controls ? "LP-DiD" : "Event Study LP"
 
-    # horizontal zero + vertical treatment line at event time 0 (axis:"x" ref-line
-    # option — plotrule A4, no scale-clone).
+    # horizontal zero + vertical treatment cutoff at reference_period + 0.5
+    treat_x = Float64(reference_period) + 0.5
     refs = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}," *
-           "{\"value\":0,\"color\":\"$(_PLOT_ALERT)\",\"dash\":\"6,3\",\"axis\":\"x\"}]"
+           "{\"value\":$(_json(treat_x)),\"color\":\"$(_PLOT_ALERT)\",\"dash\":\"6,3\",\"axis\":\"x\"}]"
 
     if style == :whisker
         data_json = _whisker_data_json(event_times, coefficients,
                                        ci_lower, ci_upper, reference_period)
         js = _render_whisker_js(id, data_json; color=_PLOT_SERIES[1], point_label=label,
-                                ref_lines_json=refs, integer_x=true,
+                                ref_lines_json=refs, integer_x=true, frame=:open,
                                 xlabel="Event Time", ylabel="Coefficient")
     else
         rows = Vector{Pair{String,String}}[]
@@ -134,14 +135,14 @@ function _plot_event_study_whisker(coefficients::AbstractVector,
         bands = "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\",\"color\":\"$(_PLOT_SERIES[1])\",\"alpha\":$(_PLOT_CI_ALPHA)}]"
         js = _render_line_js(id, data_json, s_json;
                              bands_json=bands, ref_lines_json=refs, integer_x=true,
-                             xlabel="Event Time", ylabel="Coefficient")
+                             frame=:open, xlabel="Event Time", ylabel="Coefficient")
     end
 
     panel_title = isempty(ptitle) ? "Dynamic Treatment Effects ($method_label)" : ptitle
     panel = _PanelSpec(id, panel_title, js)
     fig_title = isempty(title) ? "$(outcome_var) ($(method_label))" : title
 
-    p = _make_plot([panel]; title=fig_title, ncols=1)
+    p = _make_plot([panel]; title=fig_title, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -240,7 +241,7 @@ function plot_result(bd::BaconDecomposition{T};
         title = "Bacon Decomposition (TWFE = $(_fmt(bd.overall_att; digits=3)))"
     end
 
-    p = _make_plot([panel]; title=title, ncols=1)
+    p = _make_plot([panel]; title=title, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -288,6 +289,7 @@ function plot_result(hd::HonestDiDResult{T};
 
     js = _render_line_js(id, data_json, s_json;
                          bands_json=bands, ref_lines_json=refs,
+                         integer_x=true, frame=:open,
                          xlabel="Event Time", ylabel="ATT")
 
     ptitle = hd.restriction == :sd ?
@@ -299,7 +301,7 @@ function plot_result(hd::HonestDiDResult{T};
         title = "Honest DiD: Robust CI (breakdown = $(_fmt(hd.breakdown_value; digits=3)))"
     end
 
-    p = _make_plot([panel]; title=title, ncols=1)
+    p = _make_plot([panel]; title=title, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -326,13 +328,14 @@ function plot_result(r::NegativeWeightResult{T}; title::String="",
     id = _next_plot_id("negw")
     js = _render_bar_js(id, _json_array_of_objects(rows),
                         _series_json(["Weight"], [_PLOT_SERIES[1]]; keys=["w"]);
-                        xlabel="Cohort, time", ylabel="Weight")
+                        mode="grouped", orientation="h",
+                        xlabel="Weight", ylabel="")
     capnote = length(r.weights) > nshow ?
         " (showing $(nshow) of $(length(r.weights)) pairs)" : ""
     verdict = r.has_negative_weights ? "NEGATIVE ($(r.n_negative), total $(_fmt(r.total_negative_weight; digits=3)))" : "none"
-    ptitle = "TWFE weights$(capnote) — negative: $(verdict)"
+    sub = "TWFE weights$(capnote) — negative: $(verdict)"
     isempty(title) && (title = "Negative-Weights Diagnostic")
-    p = _make_plot([_PanelSpec(id, ptitle, js)]; title=title)
+    p = _make_plot([_PanelSpec(id, "", js)]; title=title, subtitle=sub, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -355,7 +358,7 @@ function plot_result(r::PretrendTestResult{T}; title::String="",
                         "χ²=$(_fmt(r.statistic; digits=3)), " *
                         "p=$(_fmt(r.pvalue; digits=3)), $(_ci_pct(conf_level))% CI)")
     ftitle = isempty(title) ? "Pretrend Placebo Test" : title
-    p = _make_plot([panel]; title=ftitle, ncols=1)
+    p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end

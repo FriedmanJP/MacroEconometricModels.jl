@@ -47,7 +47,8 @@ function za_test(y::AbstractVector{T};
                  trim::Real=0.15,
                  lags::Union{Int,Symbol}=:aic,
                  max_lags::Union{Int,Nothing}=nothing,
-                 outlier::Symbol=:io) where {T<:AbstractFloat}
+                 outlier::Symbol=:io,
+                 dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
 
     regression ∈ (:constant, :trend, :both) ||
         throw(ArgumentError("regression must be :constant, :trend, or :both"))
@@ -97,7 +98,8 @@ function za_test(y::AbstractVector{T};
     pval = za_pvalue(min_stat, regression)
     break_frac = T(best_break) / n
 
-    ZAResult(min_stat, pval, best_break, break_frac, regression, cv, best_lags, n - 1 - best_lags)
+    ZAResult{T}(min_stat, pval, best_break, break_frac, regression, cv, best_lags, n - 1 - best_lags,
+                dates === nothing ? nothing : copy(dates))
 end
 
 """

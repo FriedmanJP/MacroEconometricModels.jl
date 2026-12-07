@@ -164,7 +164,7 @@ function _plot_binscatter(data::AbstractMatrix, varnames::Vector{String}, x, y;
     ptitle = "$(varnames[iy]) vs $(varnames[ix]) — " * join(parts, "; ")
 
     isempty(title) && (title = "Binscatter")
-    p = _make_plot([_PanelSpec(id, ptitle, js)]; title=title, ncols=ncols)
+    p = _make_plot([_PanelSpec(id, ptitle, js)]; title=title, ncols=ncols, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end

@@ -45,7 +45,7 @@ function _plot_nardl_multiplier_panel(mm::NARDLMultipliers{T}, i::Int) where {T}
     refs = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
 
     js = _render_line_js(id, data, series; bands_json=bands, ref_lines_json=refs,
-                         xlabel="Horizon h", ylabel="Cumulative response of y")
+                         integer_x=true, xlabel="Horizon h", ylabel="Cumulative response of y")
     _PanelSpec(id, "Dynamic multipliers: $(mm.reg_names[i])", js)
 end
 

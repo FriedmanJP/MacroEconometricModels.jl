@@ -111,7 +111,18 @@ struct ZAResult{T<:AbstractFloat} <: AbstractUnitRootTest
     critical_values::Dict{Int,T}
     lags::Int
     nobs::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+ZAResult{T}(statistic, pvalue, break_index, break_fraction, regression,
+            critical_values, lags, nobs) where {T<:AbstractFloat} =
+    ZAResult{T}(statistic, pvalue, break_index, break_fraction, regression,
+                critical_values, lags, nobs, nothing)
+
+ZAResult(statistic::T, pvalue::T, break_index::Int, break_fraction::T,
+         regression::Symbol, critical_values::Dict{Int,T}, lags::Int, nobs::Int) where {T<:AbstractFloat} =
+    ZAResult{T}(statistic, pvalue, break_index, break_fraction, regression,
+                critical_values, lags, nobs, nothing)
 
 """
     NgPerronResult{T} <: AbstractUnitRootTest
@@ -227,7 +238,19 @@ struct AndrewsResult{T<:AbstractFloat} <: AbstractUnitRootTest
     trimming::T
     nobs::Int
     n_params::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+AndrewsResult{T}(statistic, pvalue, break_index, break_fraction, test_type,
+                 critical_values, stat_sequence, trimming, nobs, n_params) where {T<:AbstractFloat} =
+    AndrewsResult{T}(statistic, pvalue, break_index, break_fraction, test_type,
+                     critical_values, stat_sequence, trimming, nobs, n_params, nothing)
+
+AndrewsResult(statistic::T, pvalue::T, break_index::Int, break_fraction::T, test_type::Symbol,
+              critical_values::Dict{Int,T}, stat_sequence::Vector{T},
+              trimming::T, nobs::Int, n_params::Int) where {T<:AbstractFloat} =
+    AndrewsResult{T}(statistic, pvalue, break_index, break_fraction, test_type,
+                     critical_values, stat_sequence, trimming, nobs, n_params, nothing)
 
 """
     BaiPerronResult{T} <: AbstractUnitRootTest
@@ -269,15 +292,23 @@ struct BaiPerronResult{T<:AbstractFloat} <: AbstractUnitRootTest
     trimming::T
     nobs::Int
     conf_level::T
+    dates::Union{Nothing,Vector{String}}
 end
 
-# Backward-compatible 13-arg positional constructors (default conf_level to DEFAULT_CI_MACRO)
+# Backward-compatible 13-arg and 14-arg positional constructors
 BaiPerronResult{T}(n_breaks, break_dates, break_cis, regime_coefs, regime_ses,
                    supf_stats, supf_pvalues, sequential_stats, sequential_pvalues,
                    bic_values, lwz_values, trimming, nobs) where {T<:AbstractFloat} =
     BaiPerronResult{T}(n_breaks, break_dates, break_cis, regime_coefs, regime_ses,
                        supf_stats, supf_pvalues, sequential_stats, sequential_pvalues,
-                       bic_values, lwz_values, trimming, nobs, T(DEFAULT_CI_MACRO))
+                       bic_values, lwz_values, trimming, nobs, T(DEFAULT_CI_MACRO), nothing)
+
+BaiPerronResult{T}(n_breaks, break_dates, break_cis, regime_coefs, regime_ses,
+                   supf_stats, supf_pvalues, sequential_stats, sequential_pvalues,
+                   bic_values, lwz_values, trimming, nobs, conf_level) where {T<:AbstractFloat} =
+    BaiPerronResult{T}(n_breaks, break_dates, break_cis, regime_coefs, regime_ses,
+                       supf_stats, supf_pvalues, sequential_stats, sequential_pvalues,
+                       bic_values, lwz_values, trimming, nobs, conf_level, nothing)
 
 BaiPerronResult(n_breaks::Int, break_dates::Vector{Int}, break_cis::Vector{Tuple{Int,Int}},
                 regime_coefs::Vector{Vector{T}}, regime_ses::Vector{Vector{T}},
@@ -287,7 +318,17 @@ BaiPerronResult(n_breaks::Int, break_dates::Vector{Int}, break_cis::Vector{Tuple
                 trimming::T, nobs::Int) where {T<:AbstractFloat} =
     BaiPerronResult{T}(n_breaks, break_dates, break_cis, regime_coefs, regime_ses,
                        supf_stats, supf_pvalues, sequential_stats, sequential_pvalues,
-                       bic_values, lwz_values, trimming, nobs, T(DEFAULT_CI_MACRO))
+                       bic_values, lwz_values, trimming, nobs, T(DEFAULT_CI_MACRO), nothing)
+
+BaiPerronResult(n_breaks::Int, break_dates::Vector{Int}, break_cis::Vector{Tuple{Int,Int}},
+                regime_coefs::Vector{Vector{T}}, regime_ses::Vector{Vector{T}},
+                supf_stats::Vector{T}, supf_pvalues::Vector{T},
+                sequential_stats::Vector{T}, sequential_pvalues::Vector{T},
+                bic_values::Vector{T}, lwz_values::Vector{T},
+                trimming::T, nobs::Int, conf_level::T) where {T<:AbstractFloat} =
+    BaiPerronResult{T}(n_breaks, break_dates, break_cis, regime_coefs, regime_ses,
+                       supf_stats, supf_pvalues, sequential_stats, sequential_pvalues,
+                       bic_values, lwz_values, trimming, nobs, conf_level, nothing)
 
 # =============================================================================
 # Panel Unit Root Test Types
@@ -527,7 +568,19 @@ struct ADF2BreakResult{T<:AbstractFloat} <: AbstractUnitRootTest
     model::Symbol
     critical_values::Dict{Int,T}
     nobs::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+ADF2BreakResult{T}(statistic, pvalue, break1, break2, break1_fraction, break2_fraction,
+                   lags, model, critical_values, nobs) where {T<:AbstractFloat} =
+    ADF2BreakResult{T}(statistic, pvalue, break1, break2, break1_fraction, break2_fraction,
+                       lags, model, critical_values, nobs, nothing)
+
+ADF2BreakResult(statistic::T, pvalue::T, break1::Int, break2::Int,
+                break1_fraction::T, break2_fraction::T, lags::Int, model::Symbol,
+                critical_values::Dict{Int,T}, nobs::Int) where {T<:AbstractFloat} =
+    ADF2BreakResult{T}(statistic, pvalue, break1, break2, break1_fraction, break2_fraction,
+                       lags, model, critical_values, nobs, nothing)
 
 """
     GregoryHansenResult{T} <: AbstractUnitRootTest
@@ -549,7 +602,24 @@ struct GregoryHansenResult{T<:AbstractFloat} <: AbstractUnitRootTest
     adf_critical_values::Dict{Int,T}
     za_critical_values::Dict{Int,T}
     nobs::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+GregoryHansenResult{T}(adf_statistic, adf_pvalue, zt_statistic, zt_pvalue, za_statistic, za_pvalue,
+                       adf_break, zt_break, za_break, model, n_regressors,
+                       adf_critical_values, za_critical_values, nobs) where {T<:AbstractFloat} =
+    GregoryHansenResult{T}(adf_statistic, adf_pvalue, zt_statistic, zt_pvalue, za_statistic, za_pvalue,
+                           adf_break, zt_break, za_break, model, n_regressors,
+                           adf_critical_values, za_critical_values, nobs, nothing)
+
+GregoryHansenResult(adf_statistic::T, adf_pvalue::T, zt_statistic::T, zt_pvalue::T,
+                    za_statistic::T, za_pvalue::T, adf_break::Int, zt_break::Int,
+                    za_break::Int, model::Symbol, n_regressors::Int,
+                    adf_critical_values::Dict{Int,T}, za_critical_values::Dict{Int,T},
+                    nobs::Int) where {T<:AbstractFloat} =
+    GregoryHansenResult{T}(adf_statistic, adf_pvalue, zt_statistic, zt_pvalue, za_statistic, za_pvalue,
+                           adf_break, zt_break, za_break, model, n_regressors,
+                           adf_critical_values, za_critical_values, nobs, nothing)
 
 # =============================================================================
 # StatsAPI Interface for Unit Root Tests
@@ -1433,7 +1503,20 @@ struct BubbleResult{T<:AbstractFloat} <: AbstractUnitRootTest
     cv_method::Symbol
     mc_reps::Int
     nobs::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+BubbleResult{T}(kind, statistic, pvalue, critical_values, bsadf, cv_seq,
+                r2_index, episodes, r0, adflag, cv_method, mc_reps, nobs) where {T<:AbstractFloat} =
+    BubbleResult{T}(kind, statistic, pvalue, critical_values, bsadf, cv_seq,
+                    r2_index, episodes, r0, adflag, cv_method, mc_reps, nobs, nothing)
+
+BubbleResult(kind::Symbol, statistic::T, pval::T, critical_values::Dict{Int,T},
+             bsadf::Vector{T}, cv_seq::Vector{T}, r2_index::Vector{Int},
+             episodes::Vector{Tuple{Int,Int}}, r0::T, adflag::Int,
+             cv_method::Symbol, mc_reps::Int, nobs::Int) where {T<:AbstractFloat} =
+    BubbleResult{T}(kind, statistic, pval, critical_values, bsadf, cv_seq,
+                    r2_index, episodes, r0, adflag, cv_method, mc_reps, nobs, nothing)
 
 # --- StatsAPI interface (EV-30) ---
 StatsAPI.nobs(r::BubbleResult) = r.nobs

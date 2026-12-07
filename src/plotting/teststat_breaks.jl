@@ -96,12 +96,25 @@ reference line (alert color) at the `level`% critical value (default 5; nearest
 stored level via `_cv_at`). The x-axis spans exactly the trimmed candidate range,
 so trimming is implicit. Integer x ticks.
 """
+function _break_date_label(eff_dates, idx::Int)::String
+    eff_dates !== nothing && 1 <= idx <= length(eff_dates) &&
+        return "$(eff_dates[idx]) (obs $idx)"
+    return "obs $idx"
+end
+
 function plot_result(r::AndrewsResult{T}; title::String="",
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      save_path::Union{String,Nothing}=nothing,
                      level::Int=5) where {T}
     seq = r.stat_sequence
     amax = isempty(seq) ? 1 : argmax(seq)
     xstart = r.break_index - (amax - 1)          # sample index of the first candidate
+    eff_dates = dates !== nothing ? String[String(d) for d in dates] : r.dates
+    cand_x = collect(xstart:(xstart + length(seq) - 1))
+    use_dates = eff_dates !== nothing && !isempty(seq) && length(eff_dates) >= cand_x[end] && cand_x[1] >= 1
+    x_ticks_json = use_dates ? _x_ticks_json(cand_x, eff_dates[cand_x]) : "null"
+    xlabel = use_dates ? "Date" : "Candidate break index"
+
     id = _next_plot_id("andrews")
     data_json = _teststat_seq_json(seq; xstart=xstart, key="stat")
     s_json = _series_json(["$(_andrews_label(r.test_type)) statistic"],
@@ -115,10 +128,11 @@ function plot_result(r::AndrewsResult{T}; title::String="",
         "{\"value\":$(_json(r.break_index)),\"axis\":\"x\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"0\"}")
     refs = "[" * join(reflist, ",") * "]"
 
-    js = _render_line_js(id, data_json, s_json; ref_lines_json=refs, integer_x=true,
-                         xlabel="Candidate break index", ylabel="Wald statistic")
+    js = _render_line_js(id, data_json, s_json; ref_lines_json=refs,
+                         x_ticks_json=x_ticks_json, integer_x=!use_dates,
+                         xlabel=xlabel, ylabel="Wald statistic")
     isempty(title) && (title = "Andrews Structural-Break Test ($(_andrews_label(r.test_type)))")
-    ptitle = "Break at obs $(r.break_index) (fraction $(_fmt(r.break_fraction; digits=3)))"
+    ptitle = "Break at $(_break_date_label(eff_dates, r.break_index)) (fraction $(_fmt(r.break_fraction; digits=3)))"
     p = _make_plot([_PanelSpec(id, ptitle, js)]; title=title)
     save_path !== nothing && save_plot(p, save_path)
     p
@@ -141,8 +155,11 @@ Bai–Perron (1998, 2003) multiple-break test. `view`:
 
 Unknown `view` throws an `ArgumentError` naming both.
 """
-function plot_result(r::BaiPerronResult{T}; view::Symbol=:criteria, title::String="",
+function plot_result(r::BaiPerronResult{T}; view::Symbol=:criteria,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
+    eff_dates = dates !== nothing ? String[String(d) for d in dates] : r.dates
     if view === :criteria
         id = _next_plot_id("bpcrit")
         nb = length(r.bic_values)
@@ -167,6 +184,10 @@ function plot_result(r::BaiPerronResult{T}; view::Symbol=:criteria, title::Strin
     elseif view === :breaks
         id = _next_plot_id("bpbreaks")
         n = max(r.nobs, 2)
+        xs = collect(1:n)
+        use_dates = eff_dates !== nothing && length(eff_dates) >= n
+        x_ticks_json = use_dates ? _x_ticks_json(xs, eff_dates[1:n]) : "null"
+        xlabel = use_dates ? "Date" : "Observation"
         data_json = "[{\"x\":$(_json(1)),\"base\":0},{\"x\":$(_json(n)),\"base\":0}]"
         s_json = _series_json(["Sample"], ["#bbb"]; keys=["base"])
         reflist = String[]; regionlist = String[]
@@ -182,11 +203,14 @@ function plot_result(r::BaiPerronResult{T}; view::Symbol=:criteria, title::Strin
         refs = "[" * join(reflist, ",") * "]"
         regions = "[" * join(regionlist, ",") * "]"
         js = _render_line_js(id, data_json, s_json; ref_lines_json=refs,
-                             regions_json=regions, integer_x=true,
-                             xlabel="Observation", ylabel="")
+                             regions_json=regions, x_ticks_json=x_ticks_json,
+                             integer_x=!use_dates,
+                             xlabel=xlabel, ylabel="")
         isempty(title) && (title = "Bai–Perron Estimated Break Dates")
+        bd_str = isempty(r.break_dates) ? "" :
+            " (" * join([_break_date_label(eff_dates, bd) for bd in r.break_dates], ", ") * ")"
         ptitle = r.n_breaks == 0 ? "No structural breaks detected" :
-                 "$(r.n_breaks) break(s) with $(_ci_pct(r.conf_level))% confidence intervals"
+                 "$(r.n_breaks) break(s)$(bd_str) with $(_ci_pct(r.conf_level))% CIs"
         p = _make_plot([_PanelSpec(id, ptitle, js)]; title=title)
         save_path !== nothing && save_plot(p, save_path)
         return p
@@ -216,14 +240,16 @@ date and the reject decision at the `level`% critical value (default 5) are stat
 in the panel subtitle (no phantom series; plotrule C6).
 """
 function plot_result(r::ZAResult{T}; title::String="",
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      save_path::Union{String,Nothing}=nothing,
                      level::Int=5) where {T}
+    eff_dates = dates !== nothing ? String[String(d) for d in dates] : r.dates
     id = _next_plot_id("za")
     js = _teststat_bar_panel(id, "ZA statistic", r.statistic, r.critical_values)
     cv = _cv_at(r.critical_values, level)
     rej = cv === nothing ? "n/a" : (r.statistic < cv ? "reject H₀" : "fail to reject H₀")
     isempty(title) && (title = "Zivot–Andrews Unit-Root Test")
-    ptitle = "Break at obs $(r.break_index) (fraction $(_fmt(r.break_fraction; digits=3))) — $(level)%: $(rej)"
+    ptitle = "Break at $(_break_date_label(eff_dates, r.break_index)) (fraction $(_fmt(r.break_fraction; digits=3))) — $(level)%: $(rej)"
     p = _make_plot([_PanelSpec(id, ptitle, js)]; title=title)
     save_path !== nothing && save_plot(p, save_path)
     p
@@ -238,14 +264,16 @@ reject decision at the `level`% critical value (default 5) stated in the subtitl
 (no stored statistic path; plotrule C6).
 """
 function plot_result(r::ADF2BreakResult{T}; title::String="",
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      save_path::Union{String,Nothing}=nothing,
                      level::Int=5) where {T}
+    eff_dates = dates !== nothing ? String[String(d) for d in dates] : r.dates
     id = _next_plot_id("adf2b")
     js = _teststat_bar_panel(id, "ADF statistic", r.statistic, r.critical_values)
     cv = _cv_at(r.critical_values, level)
     rej = cv === nothing ? "n/a" : (r.statistic < cv ? "reject H₀" : "fail to reject H₀")
     isempty(title) && (title = "ADF Two-Break Unit-Root Test")
-    ptitle = "Breaks at obs $(r.break1), $(r.break2) — $(level)%: $(rej)"
+    ptitle = "Breaks at $(_break_date_label(eff_dates, r.break1)), $(_break_date_label(eff_dates, r.break2)) — $(level)%: $(rej)"
     p = _make_plot([_PanelSpec(id, ptitle, js)]; title=title)
     save_path !== nothing && save_plot(p, save_path)
     p
@@ -309,8 +337,10 @@ the ADF and Zt statistics share the ADF critical-value table; Za uses its own).
 The estimated break date is annotated in the subtitle.
 """
 function plot_result(r::GregoryHansenResult{T}; title::String="",
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      save_path::Union{String,Nothing}=nothing,
                      level::Int=5) where {T}
+    eff_dates = dates !== nothing ? String[String(d) for d in dates] : r.dates
     id = _next_plot_id("gh")
     adf_cv = _cv_at(r.adf_critical_values, level)
     za_cv = _cv_at(r.za_critical_values, level)
@@ -323,7 +353,7 @@ function plot_result(r::GregoryHansenResult{T}; title::String="",
     js = _render_bar_js(id, data_json, s_json; mode="grouped", orientation="v",
                         xlabel="Statistic", ylabel="Value")
     isempty(title) && (title = "Gregory–Hansen Cointegration Test")
-    ptitle = "Break at obs $(r.adf_break)"
+    ptitle = "Break at $(_break_date_label(eff_dates, r.adf_break))"
     p = _make_plot([_PanelSpec(id, ptitle, js)]; title=title)
     save_path !== nothing && save_plot(p, save_path)
     p

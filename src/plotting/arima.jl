@@ -189,7 +189,8 @@ function _plot_arima_roots(m::AbstractARIMAModel; title::String, ncols::Int)
            "{\"value\":0,\"axis\":\"y\",\"color\":\"#ccc\",\"dash\":\"2,2\"}]"
     id = _next_plot_id("arima_roots")
     js = _render_scatter_js(id, data_json, groups_json; ref_lines_json=refs,
-                            ref_shapes_json=shapes, xlabel="Real", ylabel="Imaginary")
+                            ref_shapes_json=shapes, aspect=:equal,
+                            xlabel="Real", ylabel="Imaginary")
     ptitle = "Inverse Roots" * (outside[] ? " — UNSTABLE" : "")
     ft = isempty(title) ? _arima_label(m) : title
     _make_plot([_PanelSpec(id, ptitle, js)]; title=ft, ncols=ncols)
