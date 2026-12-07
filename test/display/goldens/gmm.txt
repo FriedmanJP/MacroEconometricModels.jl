@@ -1,8 +1,7 @@
 GMM Estimation Result
 
-Parameters N
-Moments N
-Observations N
+Parameters N Number of obs N
+Moments N Overid. df N
 Weighting two_step
 Converged Yes
 Iterations N
@@ -13,3 +12,5 @@ Coef. Std.Err. z P>|z| N% CI Low N% CI High
 
 θ[N] N N N N N N
 θ[N] N N N N N N
+
+Significance: pN, pN, pN

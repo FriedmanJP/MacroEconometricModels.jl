@@ -354,7 +354,7 @@ function _coef_table(io::IO, title::String, names::Vector{String},
                          is_omit ? names[i] * " (omitted)" : names[i]
             # ref/omitted rows carry no estimate; keep raw dust otherwise
             data[i, 2] = (is_ref || is_omit) ? "—" : _fmt(est)
-            data[i, 3] = (is_ref || is_omit) ? "—" : _fmt(se_i)
+            data[i, 3] = (is_ref || is_omit || !isfinite(se_i)) ? "—" : _fmt(se_i)
             data[i, 4] = "—"        # stat
             data[i, 5] = "—"        # p-value
             data[i, 6] = "—"        # CI lower (meaningless here)

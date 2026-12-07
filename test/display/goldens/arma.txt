@@ -1,26 +1,17 @@
 ARMA(N,N) Model
 
+Sample (adjusted) N – N Log-likelihood N
+Included observations N AIC N
+Method CSS-MLE BIC N
+S.E. of regression N R² N
+Converged Yes σ² N
+
+Parameter Estimates
+
 Coef. Std.Err. z P>|z| N% CI Low N% CI High
 
 (Intercept) N N N N N N
 φ[N] N N N N N N
 θ[N] N N N N N N
-
-
-Estimate
-
-σ² N
-
-
-Fit Value
-
-Observations N
-Log-likelihood N
-AIC N
-BIC N
-R² N
-S.E. of regression N
-Method CSS-MLE
-Converged Yes
 
 Significance: pN, pN, pN

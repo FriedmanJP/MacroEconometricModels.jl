@@ -1,19 +1,13 @@
 Ordered Logit Regression
 
-Specification
-
-Model Ordered Logit
-Observations N
-Covariates N
-Categories N
-Parameters N
-Log-lik. N
-Log-lik. null N
-Pseudo R-sq. N
-AIC N
-BIC N
-Converged Yes
+Dependent variable y Number of obs N
+Estimator Ordered Logit (MLE) LR χ²(N) N
+Cov. type OLS Prob > χ² N
+Categories N Pseudo R² (McFadden) N
+Converged Yes AIC / BIC N / N
 Iterations N
+Log-likelihood N
+Null log-likelihood N
 
 Coefficients
 

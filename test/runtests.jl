@@ -345,6 +345,7 @@ const TEST_GROUPS = [
     ("Display" => [
         "display/test_display_invariants.jl",
         "display/test_display_goldens.jl",
+        "display/test_display_parity.jl",
     ]),
     # Group 12: Policy counterfactuals (CF-01, #381). Later CF tasks append their
     # test files here. Lightest group; ranked last in _expected_rank.

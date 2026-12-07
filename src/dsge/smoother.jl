@@ -980,3 +980,5 @@ function Base.show(io::IO, r::KalmanSmootherResult{T}) where {T}
         column_labels=["", ""],
         alignment=[:l, :r])
 end
+report(r::KalmanSmootherResult) = report(stdout, r)
+report(io::IO, r::KalmanSmootherResult) = (show(io, r); nothing)

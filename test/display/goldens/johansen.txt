@@ -1,7 +1,7 @@
 Johansen Cointegration Test
 
-Specification
-
+Null hypothesis (H₀) No cointegration (rank ≤ r)
+Alternative (H₁) Cointegration (rank > r)
 Deterministic terms Constant in cointegrating equation
 Lags in VECM N
 Observations N
@@ -9,19 +9,19 @@ Number of variables N
 
 Trace Test
 
-H₀: rank ≤ r Statistic N% CV P-value Decision
+H₀: rank ≤ r Statistic N% CV N% CV N% CV P-value Decision
 
-N N N N Reject
-N N N N
-N N N N
+N N N N N N Reject (N%)
+N N N N N N Fail to reject
+N N N N N N Fail to reject
 
 Maximum Eigenvalue Test
 
-H₀: rank = r Statistic N% CV P-value Decision
+H₀: rank = r Statistic N% CV N% CV N% CV P-value Decision
 
-N N N N Reject
-N N N N
-N N N N
+N N N N N N Reject (N%)
+N N N N N N Fail to reject
+N N N N N N Fail to reject
 
 Eigenvalues
 
@@ -30,5 +30,6 @@ Eigenvalues
 N N N
 
 
-Conclusion Estimated cointegration rank = N
-Note pN, pN, pN
+Conclusion Reject H₀ at N% significance level (H₀: rank ≤ N) — estimated cointegration rank = N
+
+pN, pN, pN

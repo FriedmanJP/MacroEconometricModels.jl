@@ -1,20 +1,13 @@
 Panel Regression — Fixed Effects
 
-Specification
-
-Method Fixed Effects
-Observations N
-Groups N
-Avg. periods N
-R-sq. within N
-R-sq. between N
-R-sq. overall N
-sigma_u N
-sigma_e N
-rho N
-F-statistic N
-F p-value N
-Cov. type Cluster-robust
+Dependent variable y Number of obs N
+Estimator Fixed Effects Number of groups N
+Sample N – N Obs per group (min/avg/max) N / N / N
+Balanced Yes F(N, N) N
+Cov. type Cluster-robust Prob > F N
+Log-likelihood N Within / Between / Overall R² N / N / N
+Root MSE N
+sigma_u / rho N / N
 
 Coefficients
 

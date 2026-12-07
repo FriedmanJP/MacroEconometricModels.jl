@@ -1,11 +1,13 @@
 Multivariate Normality Test Suite (n=N, k=N)
 
-Test Statistic P-value H₀ (N%)
+Test Statistic P-value Conclusion
 
-Jarque–Bera (multivariate) N N Reject
-Jarque–Bera (component-wise) N N Reject
-Mardia skewness N N Reject
-Mardia kurtosis N N Reject
-Mardia Both N N Reject
-Doornik–Hansen N N Reject
-Henze–Zirkler N N Reject
+Jarque–Bera (multivariate) N N Reject H₀ at N% significance level
+Jarque–Bera (component-wise) N N Reject H₀ at N% significance level
+Mardia skewness N N Reject H₀ at N% significance level
+Mardia kurtosis N N Reject H₀ at N% significance level
+Mardia Both N N Reject H₀ at N% significance level
+Doornik–Hansen N N Reject H₀ at N% significance level
+Henze–Zirkler N N Reject H₀ at N% significance level
+
+H₀: Residuals are multivariate normal | H₁: Residuals are non-normal | pN, pN, pN

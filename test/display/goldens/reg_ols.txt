@@ -1,17 +1,11 @@
 OLS Regression
 
-Specification
-
-Method OLS
-Observations N
-Covariates N
-R-squared N
-Adj. R-sq. N
-F-statistic N
-F p-value N
-AIC N
-BIC N
-Cov. type HCN (robust)
+Dependent variable y Number of obs N
+Estimator OLS F(N, N) N
+Cov. type HCN (robust) Prob > F N
+Log-likelihood N R-squared N
+AIC / BIC N / N Adj. R-squared N
+Root MSE N
 
 Coefficients
 

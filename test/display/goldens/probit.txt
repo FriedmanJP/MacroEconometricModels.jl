@@ -1,17 +1,12 @@
 Probit Regression
 
-Specification
-
-Model Probit
-Observations N
-Covariates N
-Log-lik. N
-Log-lik. null N
-Pseudo R-sq. N
-AIC N
-BIC N
-Converged Yes
-Iterations N
+Dependent variable y Number of obs N
+Estimator Probit (MLE) LR χ²(N) N
+Cov. type OLS Prob > χ² N
+Converged Yes Pseudo R² (McFadden) N
+Iterations N AIC / BIC N / N
+Log-likelihood N
+Null log-likelihood N
 
 Coefficients
 

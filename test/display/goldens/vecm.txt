@@ -1,25 +1,24 @@
 Vector Error Correction Model — VECM(N), Rank N
 
-Specification
-
-Variables N
-VAR order (p) N
-Lagged differences N
-Cointegrating rank (r) N
-Observations (effective) N
+Endogenous variables yN, yN Log-likelihood N
+VAR order (p) N AIC (per obs.) N
+Lagged differences N BIC (per obs.) N
+Cointegrating rank (r) N HQIC (per obs.) N
+Sample (adjusted) N – N
+Included observations N
 Deterministic constant
 Method johansen
 
 Cointegrating Vectors (β)
 
-βN
+ECN
 
 yN N
 yN N
 
 Adjustment Coefficients (α)
 
-αN
+ECN
 
 yN N
 yN N
@@ -33,7 +32,7 @@ yN N N
 
 Short-Run Dynamics ΓN
 
-yN yN
+LN.D.yN LN.D.yN
 
 yN N N
 yN N N
@@ -44,15 +43,6 @@ Variable Value
 
 yN N
 yN N
-
-Information Criteria
-
-Criterion Value
-
-Log-likelihood N
-AIC (per obs.) N
-BIC (per obs.) N
-HQIC (per obs.) N
 
 Residual Covariance (Σ)
 
@@ -68,4 +58,4 @@ yN yN
 yN N N
 yN N N
 
-Note: Standard errors for α/β not available (asymptotic SEs: future release)
+Standard errors for α/β not available (asymptotic SEs: future release)
