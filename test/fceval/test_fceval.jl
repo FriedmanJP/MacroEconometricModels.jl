@@ -260,4 +260,43 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
         @test err_enc isa SingularSystemError
         @test err_enc.cond !== nothing
     end
+
+    @testset "RPT-04 unified forecast test displays (#974)" begin
+        dm = diebold_mariano(e1, e2; h=1, loss=:se)
+        mz = mincer_zarnowitz(actual, fc; lags=4, kernel=:bartlett)
+        enc = forecast_encompassing(actual, f1, f2; lags=4, kernel=:bartlett)
+        rng = Random.Xoshiro(97403)
+        x = randn(rng, 200)
+        y = 0.5 .* x .+ randn(rng, 200)
+        f_s = fill(mean(y), 200)
+        f_b = 0.5 .* x
+        cw = clark_west(y .- f_s, y .- f_b, f_s .- f_b; h=1)
+
+        for obj in (dm, cw, mz, enc)
+            s = sprint(show, obj)
+            @test occursin("Null hypothesis (H₀)", s)
+            @test occursin("Alternative (H₁)", s)
+            @test occursin("P-value", s)
+            @test occursin("Conclusion", s)
+            @test !occursin(r"-0\.0+(?![0-9])", s)
+            @test !occursin(r"\b(?:true|false)\b", s)
+            for be in (:text, :latex, :html)
+                out_be = with_display_backend(be) do
+                    sprint(show, obj)
+                end
+                @test !isempty(strip(out_be))
+            end
+        end
+
+        for (pv, star_tok, lvl_tok) in (
+            (0.002, "***", "1% significance level"),
+            (0.030, "**",  "5% significance level"),
+            (0.075, "*",   "10% significance level"),
+            (0.550, "",    "Fail to reject H₀ at 10% significance level"),
+        )
+            s_dm = sprint(show, MacroEconometricModels.DMTestResult{Float64}(2.5, pv, 0.1, 0.2, 1, :se, true, :two_sided, 100))
+            @test occursin(lvl_tok, s_dm)
+            !isempty(star_tok) && @test occursin(star_tok, s_dm)
+        end
+    end
 end

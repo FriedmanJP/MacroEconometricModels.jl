@@ -2465,11 +2465,26 @@ end
 Base.show(io::IO, result::BayesianDSGE) = _show_bayesian_dsge(io, result)
 
 function Base.show(io::IO, result::BayesianDSGESimulation{T}) where {T}
-    println(io, "BayesianDSGESimulation{$T}")
-    println(io, "  Periods:    $(result.T_periods)")
-    println(io, "  Variables:  $(length(result.variables))")
-    println(io, "  Draws:      $(size(result.all_paths, 1))")
-    println(io, "  Quantiles:  $(result.quantile_levels)")
+    if get(io, :compact, false)
+        print(io, "BayesianDSGESimulation{$T}(T=$(result.T_periods), vars=$(length(result.variables)), draws=$(size(result.all_paths, 1)))")
+        return
+    end
+    n_v = length(result.variables)
+    v_str = n_v <= 6 ? join(result.variables, ", ") :
+        string(join(result.variables[1:6], ", "), ", … ($n_v total)")
+    q_str = isempty(result.quantile_levels) ? "—" :
+        join(_fmt_pct.(result.quantile_levels; digits=1), ", ")
+    spec = Any[
+        "Periods"        result.T_periods;
+        "Variables"      n_v;
+        "Variable names" v_str;
+        "Draws"          size(result.all_paths, 1);
+        "Quantiles"      q_str;
+    ]
+    _pretty_table(io, spec;
+        title="Bayesian DSGE Simulation",
+        column_labels=["", ""],
+        alignment=[:l, :r])
     _manifest_footer(io, result.manifest)
 end
 

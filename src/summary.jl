@@ -489,14 +489,30 @@ report(io::IO, x::LowessFit) = (show(io, x); nothing)
 report(ss::StateSpaceModel) = report(stdout, ss)
 function report(io::IO, ss::StateSpaceModel{T}) where {T}
     if !isfitted(ss)
-        println(io, "State-Space Model (unfitted spec)")
-        println(io, "  n_obs = $(ss.n_obs), n_state = $(ss.n_state), init = :$(ss.init_mode)")
+        spec = Any[
+            "Obs dim"        ss.n_obs;
+            "State dim"      ss.n_state;
+            "Initialization" string(ss.init_mode);
+        ]
+        _pretty_table(io, spec;
+            title="State-Space Model (unfitted spec)",
+            column_labels=["", ""],
+            alignment=[:l, :r])
         return nothing
     end
-    println(io, "State-Space Model — Maximum Likelihood (prediction-error decomposition)")
-    println(io, "  Observations: $(ss.T_obs)   State dim: $(ss.n_state)   Obs dim: $(ss.n_obs)")
-    println(io, "  Log-likelihood: $(round(ss.loglik, digits=4))   Converged: $(ss.converged)   Init: :$(ss.init_mode)")
-    println(io)
+    left = Pair[
+        "Observations" => ss.T_obs,
+        "State dim"    => ss.n_state,
+        "Obs dim"      => ss.n_obs,
+    ]
+    right = Pair[
+        "Log-likelihood" => _fmt(ss.loglik),
+        "Converged"      => _yesno(ss.converged),
+        "Initialization" => string(ss.init_mode),
+    ]
+    _estimation_header(io,
+        "State-Space Model — Maximum Likelihood (prediction-error decomposition)",
+        left, right)
     if !isempty(ss.theta)
         # Hyper-parameters (variances / builder θ̂) printed as a plain estimate table.
         # Standard errors are not delta-propagated here; the "—" columns are intentional.
@@ -509,9 +525,15 @@ function report(io::IO, ss::StateSpaceModel{T}) where {T}
     r = r[.!isnan.(r)]
     if length(r) > 8
         lb = ljung_box_test(r; lags=min(10, length(r) ÷ 2))
-        println(io)
-        println(io, "  Std. residual Ljung–Box(", lb.lags, "): Q = ", round(lb.statistic, digits=3),
-                "  p = ", round(lb.pvalue, digits=4))
+        diag = Any[
+            "Lags"        lb.lags;
+            "Q statistic" _fmt(lb.statistic; digits=3);
+            "P-value"     _format_pvalue(lb.pvalue);
+        ]
+        _pretty_table(io, diag;
+            title="Standardized Residual Diagnostics (Ljung–Box)",
+            column_labels=["", ""],
+            alignment=[:l, :r])
     end
     return nothing
 end

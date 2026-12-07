@@ -454,81 +454,43 @@ end
 # =============================================================================
 
 function Base.show(io::IO, r::LRTestResult)
-    stars = _significance_stars(r.pvalue)
-    spec_data = Any[
-        "H₀"  "Restricted model is adequate";
-        "H₁"  "Unrestricted model fits significantly better";
-        "Restricted dof"    r.dof_restricted;
-        "Unrestricted dof"  r.dof_unrestricted;
-        "Restricted nobs"   r.nobs_restricted;
-        "Unrestricted nobs" r.nobs_unrestricted
-    ]
-    _pretty_table(io, spec_data;
-        title = "Likelihood Ratio Test",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
+    _hypothesis_test_table(io, "Likelihood Ratio Test";
+        h0 = "Restricted model is adequate",
+        h1 = "Unrestricted model fits significantly better",
+        spec_rows = Pair{String,Any}[
+            "Restricted dof" => r.dof_restricted,
+            "Unrestricted dof" => r.dof_unrestricted,
+            "Restricted nobs" => r.nobs_restricted,
+            "Unrestricted nobs" => r.nobs_unrestricted,
+        ],
+        statistic = r.statistic,
+        stat_label = "LR statistic",
+        dist_label = "χ²($(r.df))",
+        pvalue = r.pvalue,
+        extra_rows = Pair{String,Any}[
+            "Degrees of freedom" => r.df,
+            "Log-likelihood (restricted)" => _fmt(r.loglik_restricted; digits=4),
+            "Log-likelihood (unrestricted)" => _fmt(r.loglik_unrestricted; digits=4),
+        ],
+        reject_direction = :greater,
     )
-
-    results_data = Any[
-        "Log-likelihood (restricted)"    _fmt(r.loglik_restricted; digits=4);
-        "Log-likelihood (unrestricted)"  _fmt(r.loglik_unrestricted; digits=4);
-        "LR statistic"    string(_fmt(r.statistic), " ", stars);
-        "Degrees of freedom"  r.df;
-        "P-value"          _format_pvalue(r.pvalue)
-    ]
-    _pretty_table(io, results_data;
-        title = "Results",
-        column_labels = ["", "Value"],
-        alignment = [:l, :r],
-    )
-
-    conclusion = if r.pvalue < 0.01
-        "Reject H₀ at 1% level — unrestricted model preferred"
-    elseif r.pvalue < 0.05
-        "Reject H₀ at 5% level — unrestricted model preferred"
-    elseif r.pvalue < 0.10
-        "Reject H₀ at 10% level — unrestricted model preferred"
-    else
-        "Fail to reject H₀ — restricted model is adequate"
-    end
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
 end
 
 function Base.show(io::IO, r::LMTestResult)
-    stars = _significance_stars(r.pvalue)
-    spec_data = Any[
-        "H₀"  "Restricted model is adequate";
-        "H₁"  "Unrestricted model fits significantly better";
-        "Observations"  r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "Lagrange Multiplier (Score) Test",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
+    _hypothesis_test_table(io, "Lagrange Multiplier (Score) Test";
+        h0 = "Restricted model is adequate",
+        h1 = "Unrestricted model fits significantly better",
+        spec_rows = Pair{String,Any}[
+            "Observations" => r.nobs,
+        ],
+        statistic = r.statistic,
+        stat_label = "LM statistic",
+        dist_label = "χ²($(r.df))",
+        pvalue = r.pvalue,
+        extra_rows = Pair{String,Any}[
+            "Degrees of freedom" => r.df,
+            "Score norm (‖s‖₂)" => _fmt(r.score_norm),
+        ],
+        reject_direction = :greater,
     )
-
-    results_data = Any[
-        "LM statistic"       string(_fmt(r.statistic), " ", stars);
-        "Degrees of freedom"  r.df;
-        "P-value"             _format_pvalue(r.pvalue);
-        "Score norm (‖s‖₂)"  _fmt(r.score_norm)
-    ]
-    _pretty_table(io, results_data;
-        title = "Results",
-        column_labels = ["", "Value"],
-        alignment = [:l, :r],
-    )
-
-    conclusion = if r.pvalue < 0.01
-        "Reject H₀ at 1% level — unrestricted model preferred"
-    elseif r.pvalue < 0.05
-        "Reject H₀ at 5% level — unrestricted model preferred"
-    elseif r.pvalue < 0.10
-        "Reject H₀ at 10% level — unrestricted model preferred"
-    else
-        "Fail to reject H₀ — restricted model is adequate"
-    end
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
 end

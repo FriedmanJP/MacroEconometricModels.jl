@@ -965,10 +965,18 @@ end
 function Base.show(io::IO, r::KalmanSmootherResult{T}) where {T}
     n_states, T_obs = size(r.smoothed_states)
     n_shocks = size(r.smoothed_shocks, 1)
-    println(io, "Kalman Smoother Result")
-    println(io, "═" ^ 40)
-    println(io, "  States:         $n_states")
-    println(io, "  Shocks:         $n_shocks")
-    println(io, "  Periods:        $T_obs")
-    println(io, "  Log-likelihood: $(round(r.log_likelihood; digits=4))")
+    if get(io, :compact, false)
+        print(io, "KalmanSmootherResult{$T}(states=$n_states, shocks=$n_shocks, T=$T_obs, loglik=$(_fmt(r.log_likelihood)))")
+        return
+    end
+    spec = Any[
+        "States"         n_states;
+        "Shocks"         n_shocks;
+        "Periods"        T_obs;
+        "Log-likelihood" _fmt(r.log_likelihood);
+    ]
+    _pretty_table(io, spec;
+        title="Kalman Smoother Result",
+        column_labels=["", ""],
+        alignment=[:l, :r])
 end

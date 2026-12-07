@@ -66,8 +66,8 @@ end
 
         s_opp = sprint(report, r_opp)
         @test occursin("LOWER levels is the conservative choice", s_opp)
-        @test occursin("δ (median)", s_opp)
-        @test occursin("δ (plug-in)", s_opp)
+        @test occursin("δ (Median)", s_opp)
+        @test occursin("δ (Plug-in)", s_opp)
 
         s_cm = sprint(report, cm)
         @test occursin("tail share", s_cm)
@@ -101,7 +101,7 @@ end
                                                 "peg", 6, [0.16, 0.5, 0.84], 0, 0)
         s = sprint(report, ch)
         @test occursin("Historical Counterfactual", s)
-        @test occursin("max |gap|", s)
+        @test occursin("Max |Gap|", s)
 
         # bank member fixture (hand-built)
         mb = MEM.ModelBankMember{Float64}("RE", [:kappa], randn(rng, 30, 1),
@@ -154,5 +154,53 @@ end
         @test occursin("McKay", sprint(refs, pc))
         @test occursin("Caravello", sprint(refs, sdg))
         @test occursin("Geweke", sprint(refs, mb))
+    end
+
+    @testset "RPT-05 counterfactual tri-backend & Title Case (#975)" begin
+        spec = @dsge begin
+            parameters: ρ = 0.8
+            endogenous: y
+            exogenous: ε
+            y[t] = ρ * y[t-1] + ε[t]
+        end
+        fs = forecast_sufficiency(solve(spec), [:y]; H=6)
+        ch = MEM.CounterfactualHistory{Float64}(["a", "b"], [:x, :z],
+                                                ones(2, 2), ones(2, 2),
+                                                nothing, ones(2, 2), [0.01, 0.02],
+                                                "peg", 4, [0.16, 0.5, 0.84], 0, 0)
+        mb = MEM.ModelBankMember{Float64}("RE", [:kappa], randn(rng, 20, 1),
+                                          randn(rng, 20), -1.0, [ce], 0.3, 2)
+        objs = Any[ce, pc, po, r_opp, sq, cm, sdg, fs, ch, mb, [mb, mb]]
+
+        for obj in objs, be in (:text, :latex, :html)
+            s = with_display_backend(be) do
+                sprint(report, obj)
+            end
+            @test !isempty(strip(s))
+            @test !occursin("═", s)
+            @test !occursin(r"\b(?:true|false)\b", s)
+            @test !occursin(r"\.\d{8,}", s)
+            if be === :latex
+                @test occursin("\\begin{tabular}", s)
+            elseif be === :html
+                @test occursin("<table", s)
+            else
+                @test !occursin("\\begin{tabular}", s)
+                @test !occursin("<table", s)
+            end
+        end
+
+        # Title Case column headers across counterfactual reports
+        @test occursin("Horizon", sprint(report, pc))
+        @test occursin("Shock", sprint(report, pc))
+        @test occursin("Shock Direction", sprint(report, r_opp))
+        @test occursin("Band Level", sprint(report, sq))
+        @test occursin("Date", sprint(report, sq))
+        @test occursin("SD Baseline", sprint(report, cm))
+        @test occursin("Relative L2 Gap", sprint(report, sdg))
+        @test occursin("Observable", sprint(report, fs))
+        @test occursin("Parameter", sprint(report, mb))
+        @test occursin("Probability", sprint(io -> report(io, [mb, mb])))
+        @test occursin("Mean Realized", sprint(report, ch))
     end
 end

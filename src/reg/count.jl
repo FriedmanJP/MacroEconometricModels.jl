@@ -848,26 +848,33 @@ function Base.show(io::IO, m::NegBinModel{T};
 end
 
 function Base.show(io::IO, r::DispersionTest{T}) where {T}
-    rows = Any[
-        "H0"                    "Equidispersion (alpha = 0)";
-        "Observations"          r.n;
-        "NB2  Var = mu+a*mu^2"  "";
-        "  alpha"               _fmt(r.nb2.alpha);
-        "  std. error"          _fmt(r.nb2.se);
-        "  t"                   _fmt(r.nb2.t_stat; digits=3);
-        "  p-value"             _format_pvalue(r.nb2.p_value);
-        "NB1  Var = (1+a)*mu"   "";
-        "  alpha"               _fmt(r.nb1.alpha);
-        "  std. error"          _fmt(r.nb1.se);
-        "  t"                   _fmt(r.nb1.t_stat; digits=3);
-        "  p-value"             _format_pvalue(r.nb1.p_value)
-    ]
-    _pretty_table(io, rows; title="Cameron-Trivedi (1990) Overdispersion Test",
-                  column_labels=["", ""], alignment=[:l, :r])
-    verdict = r.nb2.p_value < T(0.05) ?
-        (r.nb2.alpha > zero(T) ?
-            "Reject equidispersion: overdispersion detected — prefer estimate_nbreg." :
-            "Reject equidispersion: UNDERdispersion — neither Poisson nor NegBin2 fits the variance.") :
-        "Fail to reject equidispersion — Poisson is adequate."
-    println(io, verdict)
+    nb1_stars = _significance_stars(r.nb1.p_value)
+    nb1_t_cell = isempty(nb1_stars) ? _fmt(r.nb1.t_stat) : string(_fmt(r.nb1.t_stat), " ", nb1_stars)
+    base_concl = _graded_test_conclusion(pvalue=r.nb2.p_value)
+    concl = if r.nb2.p_value < T(0.10)
+        r.nb2.alpha > zero(T) ?
+            string(base_concl, " — overdispersion detected; prefer estimate_nbreg") :
+            string(base_concl, " — underdispersion detected")
+    else
+        string(base_concl, " — Poisson is adequate")
+    end
+    _hypothesis_test_table(io, "Cameron-Trivedi (1990) Overdispersion Test";
+        h0 = "Equidispersion (α = 0, Var[y|x] = μ)",
+        h1 = "Over- or underdispersion (α ≠ 0)",
+        spec_rows = Pair{String,Any}[
+            "Observations" => r.n,
+        ],
+        statistic = r.nb2.t_stat,
+        stat_label = "NB2 t statistic (Var = μ + αμ²)",
+        dist_label = "N(0,1)",
+        pvalue = r.nb2.p_value,
+        extra_rows = Pair{String,Any}[
+            "NB2 α̂ (Std.Err.)" => string(_fmt(r.nb2.alpha), " (", _fmt(r.nb2.se), ")"),
+            "NB1 t statistic (Var = (1+α)μ)" => nb1_t_cell,
+            "NB1 α̂ (Std.Err.)" => string(_fmt(r.nb1.alpha), " (", _fmt(r.nb1.se), ")"),
+            "NB1 P-value" => _format_pvalue(r.nb1.p_value),
+        ],
+        conclusion = concl,
+        reject_direction = :abs,
+    )
 end

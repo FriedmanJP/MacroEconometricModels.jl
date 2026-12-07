@@ -843,12 +843,19 @@ function Base.show(io::IO, ss::IntermediarySteadyState{T}) where {T}
 end
 
 function report(io::IO, ss::IntermediarySteadyState{T}) where {T}
-    println(io, "IntermediarySteadyState{$T}")
-    println(io, "  Converged            ", ss.converged ? "Yes" : "No")
-    println(io, "  Iterations           ", ss.iterations)
-    println(io, "  r^k                  ", ss.prices[:rk])
-    println(io, "  L                    ", ss.aggregates[:L])
-    println(io, "  Excess demand        ", ss.excess_demand)
+    spec = Any[
+        "Converged"     _yesno(ss.converged);
+        "Iterations"    ss.iterations;
+        "rᵏ"            _fmt(ss.prices[:rk]; digits=6);
+        "L"             _fmt(ss.aggregates[:L]);
+        "Leverage"      _fmt(get(ss.aggregates, :leverage, T(NaN)));
+        "Excess demand" _fmt(ss.excess_demand; digits=6);
+    ]
+    _pretty_table(io, spec;
+        title="Intermediary Steady State (Bewley Banks)",
+        column_labels=["", ""],
+        alignment=[:l, :r])
+    return nothing
 end
 report(ss::IntermediarySteadyState) = report(stdout, ss)
 

@@ -51,26 +51,23 @@ struct NormalityTestResult{T<:AbstractFloat} <: AbstractNormalityTest
 end
 
 function Base.show(io::IO, r::NormalityTestResult{T}) where {T}
-    stars = _significance_stars(r.pvalue)
-    reject_5 = r.pvalue < 0.05
-    conclusion = reject_5 ? "Reject H₀ (residuals are non-normal)" :
-                            "Fail to reject H₀ (no evidence against normality)"
-    data = Any[
-        "H₀"                "Residuals are multivariate normal";
-        "H₁"                "Residuals are non-normal";
-        "Test Statistic"     string(_fmt(r.statistic), " ", stars);
-        "P-value"            _format_pvalue(r.pvalue);
-        "Degrees of freedom" r.df;
-        "Variables"          r.n_vars;
-        "Observations"       r.n_obs
-    ]
-    _pretty_table(io, data;
-        title = "Normality Test: $(_label(r.test_name))",
-        column_labels = ["", ""],
-        alignment = [:l, :r],
+    dist_lbl = r.df > 0 ? (r.test_name === :mardia_kurtosis ? "N(0,1)" : "χ²($(r.df))") :
+               "Log-normal approx."
+    extra = r.df > 0 ? Pair{String,Any}["Degrees of freedom" => r.df] : Pair{String,Any}[]
+    _hypothesis_test_table(io, "Normality Test: $(_label(r.test_name))";
+        h0 = "Residuals are multivariate normal",
+        h1 = "Residuals are non-normal",
+        spec_rows = Pair{String,Any}[
+            "Variables" => r.n_vars,
+            "Observations" => r.n_obs,
+        ],
+        statistic = r.statistic,
+        stat_label = "Test Statistic",
+        dist_label = dist_lbl,
+        pvalue = r.pvalue,
+        extra_rows = extra,
+        reject_direction = :greater,
     )
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
 end
 
 # StatsAPI interface
@@ -104,16 +101,18 @@ end
 function Base.show(io::IO, s::NormalityTestSuite{T}) where {T}
     data = Matrix{Any}(undef, length(s.results), 4)
     for (i, r) in enumerate(s.results)
+        stars = _significance_stars(r.pvalue)
         data[i, 1] = _normality_test_label(r)
-        data[i, 2] = _fmt(r.statistic)
+        data[i, 2] = isempty(stars) ? _fmt(r.statistic) : string(_fmt(r.statistic), " ", stars)
         data[i, 3] = _format_pvalue(r.pvalue)
-        data[i, 4] = r.pvalue < 0.05 ? "Reject" : "Fail to reject"
+        data[i, 4] = _graded_test_conclusion(pvalue=r.pvalue)
     end
     _pretty_table(io, data;
         title = "Multivariate Normality Test Suite (n=$(s.n_obs), k=$(s.n_vars))",
-        column_labels = ["Test", "Statistic", "P-value", "H₀ (5%)"],
+        column_labels = ["Test", "Statistic", "P-value", "Conclusion"],
         alignment = [:l, :r, :r, :l],
     )
+    _show_note(io, "H₀: Residuals are multivariate normal | H₁: Residuals are non-normal | *** p<0.01, ** p<0.05, * p<0.10")
 end
 
 # =============================================================================

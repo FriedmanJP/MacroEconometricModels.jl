@@ -97,9 +97,17 @@ end
         @test StatsAPI.dof(ers_test(y; trend=true)) == 2
         @test r.P_T == dfgls_test(y; regression=:constant).pt_statistic   # T159: bit-for-bit identity (cf. L79)
         @test haskey(r.critical_values, 5)
-        # renders without error
+        # renders without error + unified RPT-04 invariants
         io = IOBuffer(); show(io, r); s = String(take!(io))
         @test occursin("Point-Optimal", s)
+        @test occursin("H₀", s) && occursin("H₁", s)
+        @test occursin("P-value", s) && occursin("Conclusion", s)
+        @test occursin("1%", s) && occursin("5%", s) && occursin("10%", s)
+        cv_ers = Dict(1 => 1.99, 5 => 3.26, 10 => 4.48)
+        s_ers_1 = sprint(show, MacroEconometricModels.ERSResult(1.20, 0.001, :constant, cv_ers, 100))
+        @test occursin("<0.01", s_ers_1) && occursin("***", s_ers_1) && occursin("1% significance level", s_ers_1)
+        s_ers_no = sprint(show, MacroEconometricModels.ERSResult(6.50, 0.20, :constant, cv_ers, 100))
+        @test occursin(">0.10", s_ers_no) && occursin("Fail to reject H₀ at 10% significance level", s_ers_no)
         io2 = IOBuffer(); refs(io2, r); @test occursin("Elliott", String(take!(io2)))
         # integer input path
         @test ers_test(round.(Int, y .* 10)) isa ERSResult
@@ -179,6 +187,11 @@ end
         @test 0 <= StatsAPI.pvalue(r) <= 1
         io = IOBuffer(); show(io, r); s = String(take!(io))
         @test occursin("HEGY", s)
+        @test occursin("H₀", s) && occursin("H₁", s)
+        @test occursin("1% CV", s) && occursin("5% CV", s) && occursin("10% CV", s)
+        @test occursin("Conclusion", s)
+        hdr = only(filter(l -> occursin("1% CV", l), split(s, '\n')))
+        @test first(findfirst("1% CV", hdr)) < first(findfirst("5% CV", hdr)) < first(findfirst("10% CV", hdr))
         io2 = IOBuffer(); refs(io2, r); @test occursin("Hylleberg", String(take!(io2)))
     end
 

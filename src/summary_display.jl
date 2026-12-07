@@ -1019,19 +1019,33 @@ function Base.show(io::IO, s::IdentificationStatus)
 end
 
 function Base.show(io::IO, r::SVARRestrictions)
-    println(io, "SVAR Restrictions ($(r.n_vars) variables, $(r.n_shocks) shocks)")
-    items = AbstractSVARRestriction[r.zeros...; r.signs...]
-    if isempty(items)
-        print(io, "  (none)")
+    if get(io, :compact, false)
+        print(io, "SVARRestrictions($(r.n_vars) vars, $(r.n_shocks) shocks, $(length(r.zeros)) zeros, $(length(r.signs)) signs)")
         return
     end
-    for (i, item) in enumerate(items)
-        if i == length(items)
-            print(io, "  ", _restriction_words(item))
-        else
-            println(io, "  ", _restriction_words(item))
-        end
+    items = AbstractSVARRestriction[r.zeros...; r.signs...]
+    spec = Any[
+        "Variables"    r.n_vars;
+        "Shocks"       r.n_shocks;
+        "Restrictions" length(items);
+    ]
+    _pretty_table(io, spec;
+        title="SVAR Restrictions",
+        column_labels=["", ""],
+        alignment=[:l, :r])
+    if isempty(items)
+        _show_note(io, "(none)")
+        return
     end
+    rows = Matrix{Any}(undef, length(items), 2)
+    for (i, item) in enumerate(items)
+        rows[i, 1] = i
+        rows[i, 2] = _restriction_words(item)
+    end
+    _pretty_table(io, rows;
+        title="Restriction Schedule",
+        column_labels=["#", "Restriction"],
+        alignment=[:r, :l])
 end
 
 # =============================================================================

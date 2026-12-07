@@ -858,18 +858,23 @@ function Base.show(io::IO, tr::KhanThomasTransition{T}) where {T}
 end
 
 function report(io::IO, ss::KhanThomasSteadyState{T}) where {T}
-    println(io, "Khan–Thomas (2008) Plant Economy — Steady State")
-    println(io, "  method               :", ss.method)
-    println(io, "  Converged            ", ss.converged)
-    println(io, "  Capital K            ", ss.K)
-    println(io, "  Output Y             ", ss.Y)
-    println(io, "  Investment I         ", ss.I)
-    println(io, "  I/K                  ", ss.I / max(ss.K, eps(T)))
-    println(io, "  Inaction             ", ss.inaction)
-    println(io, "  Labor N              ", ss.N)
-    println(io, "  Consumption C        ", ss.C)
-    println(io, "  Wage w               ", ss.w)
-    println(io, "  Converged            ", ss.converged)
+    spec = Any[
+        "Method"        string(ss.method);
+        "Converged"     _yesno(ss.converged);
+        "Iterations"    ss.iterations;
+        "Capital K"     _fmt(ss.K);
+        "Output Y"      _fmt(ss.Y);
+        "Investment I"  _fmt(ss.I);
+        "I/K"           _fmt(ss.I / max(ss.K, eps(T)));
+        "Inaction"      _fmt(ss.inaction);
+        "Labor N"       _fmt(ss.N);
+        "Consumption C" _fmt(ss.C);
+        "Wage w"        _fmt(ss.w);
+    ]
+    _pretty_table(io, spec;
+        title="Khan–Thomas (2008) Plant Economy — Steady State",
+        column_labels=["", ""],
+        alignment=[:l, :r])
     return nothing
 end
 report(ss::KhanThomasSteadyState) = report(stdout, ss)

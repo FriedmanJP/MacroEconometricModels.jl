@@ -39,7 +39,7 @@ function report(io::IO, ce::PolicyCausalEffects{T}) where {T}
     end
     note = n_show < n_shocks(ce) ? " (first $n_show of $(n_shocks(ce)))" : ""
     _pretty_table(io, data; title="Impact responses (h = 1)$note",
-                  column_labels=vcat([""], [ce.shock_labels[k] for k in 1:n_show]),
+                  column_labels=vcat(["Variable"], [ce.shock_labels[k] for k in 1:n_show]),
                   alignment=vcat([:l], fill(:r, n_show)))
     return nothing
 end
@@ -70,8 +70,8 @@ function report(io::IO, pc::PolicyCounterfactual{T}) where {T}
             end
         end
         _pretty_table(io, data; title="$(sym)",
-                      column_labels=has_b ? ["h", "Baseline", "Counterfactual", "Lower", "Upper"] :
-                                    ["h", "Baseline", "Counterfactual"],
+                      column_labels=has_b ? ["Horizon", "Baseline", "Counterfactual", "Lower", "Upper"] :
+                                    ["Horizon", "Baseline", "Counterfactual"],
                       alignment=fill(:r, ncol))
     end
     for (k, sym) in enumerate(pc.instruments)
@@ -82,7 +82,7 @@ function report(io::IO, pc::PolicyCounterfactual{T}) where {T}
             data[r, 3] = _fmt(pc.z_cf[k][h])
         end
         _pretty_table(io, data; title="$(sym) (instrument)",
-                      column_labels=["h", "Baseline", "Counterfactual"],
+                      column_labels=["Horizon", "Baseline", "Counterfactual"],
                       alignment=[:r, :r, :r])
     end
 
@@ -96,10 +96,10 @@ function report(io::IO, pc::PolicyCounterfactual{T}) where {T}
     _pretty_table(io, nud;
                   title="Enforcing shock vector ν*" *
                         (n_show < length(pc.nu) ? " (first $n_show of $(length(pc.nu)))" : ""),
-                  column_labels=["shock", "ν"], alignment=[:l, :r])
-    verdict = pc.spanned ? "yes" : "NO"
-    println(io, "Rule enforceable within shock span: $verdict (rel. residual = $(_fmt(pc.rel_residual)))")
-    pc.spanned || println(io, "⚠ the counterfactual is a best approximation — inspect error_path")
+                  column_labels=["Shock", "ν"], alignment=[:l, :r])
+    verdict = _yesno(pc.spanned)
+    _show_note(io, "Rule enforceable within shock span: $verdict (rel. residual = $(_fmt(pc.rel_residual)))")
+    pc.spanned || _show_note(io, "Warning: the counterfactual is a best approximation — inspect error_path.")
     return nothing
 end
 
@@ -119,7 +119,7 @@ function report(io::IO, r::OPPResult{T}) where {T}
             data[k, 2] = _fmt(r.delta[k])
         end
         _pretty_table(io, data; title="OPP δ* (plug-in)",
-                      column_labels=["shock direction", "δ"], alignment=[:l, :r])
+                      column_labels=["Shock Direction", "δ"], alignment=[:l, :r])
     else
         lv = sort(collect(keys(r.bands)))
         data = Matrix{Any}(undef, n_s, 3 + 2 * length(lv) + 1)
@@ -133,12 +133,12 @@ function report(io::IO, r::OPPResult{T}) where {T}
             end
             data[k, end] = join([string(round(Int, 100l)) for l in lv if r.reject[l][k]], "/")
         end
-        labels = vcat(["shock direction", "δ (median)", "δ (plug-in)"],
-                      reduce(vcat, [["$(round(Int, 100l))% lo", "$(round(Int, 100l))% hi"] for l in lv]),
-                      ["rejects at"])
+        labels = vcat(["Shock Direction", "δ (Median)", "δ (Plug-in)"],
+                      reduce(vcat, [["$(round(Int, 100l))% Low", "$(round(Int, 100l))% High"] for l in lv]),
+                      ["Rejects At"])
         _pretty_table(io, data; title="OPP δ* with credible bands ($(size(r.delta_draws, 2)) sims, $(r.n_failed) failed)",
                       column_labels=labels, alignment=vcat([:l], fill(:r, size(data, 2) - 2), [:l]))
-        println(io, "Note: ", _OPP_POLARITY_NOTE, ".")
+        _show_note(io, string("Note: ", _OPP_POLARITY_NOTE, "."))
     end
     return nothing
 end
@@ -160,8 +160,8 @@ function report(io::IO, sq::OPPSequence{T}) where {T}
             data[j, 2] = _fmt(100 * share) * "%"
         end
         _pretty_table(io, data; title="Share of dates rejecting optimality",
-                      column_labels=["band level", "share"], alignment=[:l, :r])
-        println(io, "Note: ", _OPP_POLARITY_NOTE, ".")
+                      column_labels=["Band Level", "Share"], alignment=[:l, :r])
+        _show_note(io, string("Note: ", _OPP_POLARITY_NOTE, "."))
     end
     if !isempty(ok)
         mags = [(maximum(abs, @view(sq.delta[:, t])), t) for t in ok]
@@ -172,7 +172,7 @@ function report(io::IO, sq::OPPSequence{T}) where {T}
             data[j, 2] = _fmt(m)
         end
         _pretty_table(io, data; title="Largest |δ| episodes",
-                      column_labels=["date", "max |δ|"], alignment=[:l, :r])
+                      column_labels=["Date", "Max |δ|"], alignment=[:l, :r])
     end
     return nothing
 end
@@ -189,7 +189,7 @@ function report(io::IO, cm::CounterfactualMoments{T}) where {T}
     band = cm.freq_band === nothing ? "" :
            " (band ω ∈ [$(_fmt(cm.freq_band[1])), $(_fmt(cm.freq_band[2]))])"
     _pretty_table(io, data; title="Second-Moment Counterfactual \"$(cm.policy_name)\"$band",
-                  column_labels=["variable", "sd baseline", "sd counterfactual", "ratio"],
+                  column_labels=["Variable", "SD Baseline", "SD Counterfactual", "Ratio"],
                   alignment=[:l, :r, :r, :r])
     if cm.sd_cf_bands !== nothing
         bd = Matrix{Any}(undef, n, 3)
@@ -198,18 +198,18 @@ function report(io::IO, cm::CounterfactualMoments{T}) where {T}
             bd[v, 2] = _fmt(cm.sd_cf_bands[v, 1])
             bd[v, 3] = _fmt(cm.sd_cf_bands[v, end])
         end
-        _pretty_table(io, bd; title="sd bands",
-                      column_labels=["variable", "lower", "upper"],
+        _pretty_table(io, bd; title="SD Bands",
+                      column_labels=["Variable", "Lower", "Upper"],
                       alignment=[:l, :r, :r])
     end
     tail = "VMA tail share (last 10 rows): $(_fmt(100 * cm.tail_share))%"
-    println(io, cm.tail_share > T(0.01) ?
-                "⚠ $tail — the VMA sum has NOT converged; increase H" : tail)
+    _show_note(io, cm.tail_share > T(0.01) ?
+        "Warning: $tail — the VMA sum has NOT converged; increase H." : tail)
     return nothing
 end
 
 function report(io::IO, sd::SpanningDiagnostic{T}) where {T}
-    verdict = sd.spanned ? "data suffice — the model choice does not matter for this counterfactual" :
+    verdict = sd.spanned ? "Data suffice — the model choice does not matter for this counterfactual" :
               "NOT spanned — the counterfactual loads on directions outside the empirical span"
     spec = Any["Verdict" verdict;
                "Loading inside empirical span" _fmt(sd.loading_inside);
@@ -223,13 +223,13 @@ function report(io::IO, sd::SpanningDiagnostic{T}) where {T}
         data[i, 3] = _fmt(sd.gap_rel[i])
     end
     _pretty_table(io, data; title="Empirical-vs-model counterfactual gap",
-                  column_labels=["outcome", "max |gap|", "relative L2 gap"],
+                  column_labels=["Outcome", "Max |Gap|", "Relative L2 Gap"],
                   alignment=[:l, :r, :r])
     return nothing
 end
 
 function report(io::IO, fs::ForecastSufficiency{T}) where {T}
-    spec = Any["Invertible (exact one-step)" (fs.invertible ? "yes" : "no");
+    spec = Any["Invertible (exact one-step)" _yesno(fs.invertible);
                "Max FEV ratio over h ≤ $(fs.H)" _fmt(maximum(fs.fev_ratio))]
     _pretty_table(io, spec; title="Forecast Sufficiency (invertibility laboratory)",
                   column_labels=["", ""], alignment=[:l, :r])
@@ -239,8 +239,8 @@ function report(io::IO, fs::ForecastSufficiency{T}) where {T}
         data[j, 2] = _fmt(fs.one_step_ratio[j])
     end
     _pretty_table(io, data; title="One-step FEV ratios (Wold / full information)",
-                  column_labels=["observable", "ratio"], alignment=[:l, :r])
-    println(io, "Invertibility is sufficient, not necessary: ratios ≈ 1 are what counterfactuals require.")
+                  column_labels=["Observable", "Ratio"], alignment=[:l, :r])
+    _show_note(io, "Invertibility is sufficient, not necessary: ratios ≈ 1 are what counterfactuals require.")
     return nothing
 end
 
@@ -262,7 +262,7 @@ function report(io::IO, mb::ModelBankMember{T}) where {T}
         data[p, 4] = _fmt(quantile(v, 0.84))
     end
     _pretty_table(io, data; title="Posterior (limited-information)",
-                  column_labels=["parameter", "median", "16%", "84%"],
+                  column_labels=["Parameter", "Median", "16%", "84%"],
                   alignment=[:l, :r, :r, :r])
     return nothing
 end
@@ -284,7 +284,7 @@ function report(io::IO, members::AbstractVector{<:ModelBankMember};
         data[j, 3] = _fmt(probs[j])
     end
     _pretty_table(io, data; title="Posterior Model Probabilities",
-                  column_labels=["model", "log ML", "probability"],
+                  column_labels=["Model", "Log ML", "Probability"],
                   alignment=[:l, :r, :r])
     return nothing
 end
@@ -306,7 +306,7 @@ function report(io::IO, ch::CounterfactualHistory{T}) where {T}
         data[v, 4] = _fmt(maximum(abs, gapv))
     end
     _pretty_table(io, data; title="Realized vs counterfactual (window means)",
-                  column_labels=["variable", "mean realized", "mean counterfactual", "max |gap|"],
+                  column_labels=["Variable", "Mean Realized", "Mean Counterfactual", "Max |Gap|"],
                   alignment=[:l, :r, :r, :r])
     return nothing
 end

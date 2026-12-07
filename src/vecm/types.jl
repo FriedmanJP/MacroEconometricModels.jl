@@ -213,16 +213,35 @@ struct VECMGrangerResult{T<:AbstractFloat}
 end
 
 function Base.show(io::IO, g::VECMGrangerResult{T}) where {T}
-    data = Any[
-        "Short-run (Γ)"  _fmt(g.short_run_stat)  g.short_run_df  _format_pvalue(g.short_run_pvalue)  _significance_stars(g.short_run_pvalue);
-        "Long-run (α)"   _fmt(g.long_run_stat)   g.long_run_df   _format_pvalue(g.long_run_pvalue)   _significance_stars(g.long_run_pvalue);
-        "Strong (joint)"  _fmt(g.strong_stat)     g.strong_df     _format_pvalue(g.strong_pvalue)     _significance_stars(g.strong_pvalue)
+    spec_data = Any[
+        "Null hypothesis (H₀)" "Var $(g.cause_var) does not Granger-cause Var $(g.effect_var)";
+        "Alternative (H₁)"     "Var $(g.cause_var) Granger-causes Var $(g.effect_var)"
     ]
-    _pretty_table(io, data;
+    _pretty_table(io, spec_data;
         title = "VECM Granger Causality: Var $(g.cause_var) → Var $(g.effect_var)",
-        column_labels = ["Test", "Wald χ²", "df", "P-value", ""],
+        column_labels = ["", ""],
+        alignment = [:l, :r],
+    )
+    rows = (
+        ("Short-run (Γ)",  g.short_run_stat, g.short_run_df, g.short_run_pvalue),
+        ("Long-run (α)",   g.long_run_stat,  g.long_run_df,  g.long_run_pvalue),
+        ("Strong (joint)", g.strong_stat,    g.strong_df,    g.strong_pvalue),
+    )
+    data = Matrix{Any}(undef, 3, 5)
+    for (i, (lbl, stat, df, pval)) in enumerate(rows)
+        stars = _significance_stars(pval)
+        data[i, 1] = lbl
+        data[i, 2] = isempty(stars) ? _fmt(stat) : string(_fmt(stat), " ", stars)
+        data[i, 3] = df
+        data[i, 4] = _format_pvalue(pval)
+        data[i, 5] = _graded_test_conclusion(pvalue=pval)
+    end
+    _pretty_table(io, data;
+        title = "Results",
+        column_labels = ["Test", "Wald χ²", "df", "P-value", "Conclusion"],
         alignment = [:l, :r, :r, :r, :l],
     )
+    _show_note(io, "*** p<0.01, ** p<0.05, * p<0.10")
 end
 
 # =============================================================================
@@ -274,12 +293,21 @@ struct VECMRestrictionTest{T<:AbstractFloat}
 end
 
 function Base.show(io::IO, res::VECMRestrictionTest{T}) where {T}
-    data = Any[
-        _fmt(res.lr_stat)  res.df  _format_pvalue(res.pvalue)  _significance_stars(res.pvalue)
-    ]
-    _pretty_table(io, data;
-        title = "VECM Restriction Test — $(res.description)",
-        column_labels = ["LR χ²", "df", "P-value", ""],
-        alignment = [:r, :r, :r, :l],
+    _hypothesis_test_table(io, "VECM Restriction Test — $(res.description)";
+        h0 = res.description,
+        h1 = "Restriction on cointegrating structure violated",
+        spec_rows = Pair{String,Any}[
+            "Restriction type" => string(res.kind),
+            "Cointegrating rank" => res.rank,
+            "Converged" => _yesno(res.converged),
+        ],
+        statistic = res.lr_stat,
+        stat_label = "LR χ² statistic",
+        dist_label = "χ²($(res.df))",
+        pvalue = res.pvalue,
+        extra_rows = Pair{String,Any}[
+            "Degrees of freedom" => res.df,
+        ],
+        reject_direction = :greater,
     )
 end

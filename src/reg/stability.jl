@@ -441,24 +441,33 @@ end
 function Base.show(io::IO, r::StabilityResult{T}) where {T}
     test_name = r.kind == :cusum ? "CUSUM test (recursive residuals)" :
                                     "CUSUM of squares test"
-    lvl_pct = round(Int, 100 * r.level)
+    lvl_pct = _fmt_pct(r.level; digits=0)
     decision = r.crossed ?
-        "Reject stability — path crosses the $(lvl_pct)% bound" *
+        "Reject H₀ at $(lvl_pct) significance level — path crosses bound" *
             (r.first_crossing === nothing ? "" : " at obs $(r.first_crossing)") :
-        "Fail to reject stability — path within the $(lvl_pct)% bounds"
+        "Fail to reject H₀ at $(lvl_pct) significance level — path within bounds"
     max_abs = isempty(r.stat_path) ? zero(T) : maximum(abs, r.stat_path)
-    rows = Any[
-        "Test"             test_name;
-        "Recursive resid." length(r.recursive_resid);
-        "Observations"     r.n;
-        "Regressors"       r.k;
-        "Level"            "$(lvl_pct)%";
-        (r.kind == :cusum ? "max |W_t|" : "max |S_t|")  _fmt(max_abs);
-        "Crosses bound"    (r.crossed ? "Yes" : "No");
-        "Conclusion"       decision;
-    ]
-    _pretty_table(io, rows; title = test_name,
-                  column_labels = ["", ""], alignment = [:l, :r])
+    extra = Pair{String,Any}["Crosses bound" => _yesno(r.crossed)]
+    r.first_crossing !== nothing && push!(extra, "First crossing" => string("obs ", r.first_crossing))
+    _hypothesis_test_table(io, test_name;
+        h0 = (r.kind == :cusum ? "Regression coefficients are constant over time" :
+                                 "Error variance is constant over time"),
+        h1 = (r.kind == :cusum ? "Coefficient instability (parameter drift)" :
+                                 "Variance / parameter instability"),
+        spec_rows = Pair{String,Any}[
+            "Recursive resid." => length(r.recursive_resid),
+            "Observations" => r.n,
+            "Regressors" => r.k,
+            "Significance level" => lvl_pct,
+        ],
+        statistic = max_abs,
+        stat_label = (r.kind == :cusum ? "max |W_t|" : "max |S_t|"),
+        pvalue = nothing,
+        stars = "",
+        extra_rows = extra,
+        conclusion = decision,
+        note = "Brown–Durbin–Evans $(lvl_pct) boundary test",
+    )
 end
 
 report(r::StabilityResult) = report(stdout, r)

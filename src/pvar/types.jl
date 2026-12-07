@@ -275,20 +275,34 @@ function Base.show(io::IO, s::PVARStability{T}) where {T}
         column_labels = ["#", "|λ|", "Unit Circle"],
         alignment = [:r, :r, :l],
     )
+    max_mod = isempty(s.moduli) ? zero(T) : maximum(s.moduli)
+    summary_data = Any[
+        "Maximum modulus"  _fmt(max_mod);
+        "Stable"           _yesno(s.is_stable);
+    ]
+    _pretty_table(io, summary_data;
+        title = "Summary",
+        column_labels = ["", ""],
+        alignment = [:l, :r],
+    )
 end
 
 function Base.show(io::IO, t::PVARTestResult{T}) where {T}
-    data = Any[
-        "Test"          t.test_name;
-        "Statistic"     _fmt(t.statistic);
-        "P-value"       _format_pvalue(t.pvalue);
-        "DF"                     t.df;
-        "Instruments (system)"   t.n_instruments;
-        "Parameters (system)"    t.n_params;
-    ]
-    _pretty_table(io, data;
-        title = t.test_name,
-        column_labels = ["", ""],
-        alignment = [:l, :r],
+    is_hansen = occursin("Hansen", t.test_name)
+    _hypothesis_test_table(io, t.test_name;
+        h0 = (is_hansen ? "All overidentifying moment conditions are valid" : "Null hypothesis holds"),
+        h1 = (is_hansen ? "Some moment conditions are invalid" : "Null hypothesis violated"),
+        spec_rows = Pair{String,Any}[
+            "Instruments (system)" => t.n_instruments,
+            "Parameters (system)" => t.n_params,
+        ],
+        statistic = t.statistic,
+        stat_label = "Test Statistic",
+        dist_label = "χ²($(t.df))",
+        pvalue = t.pvalue,
+        extra_rows = Pair{String,Any}[
+            "Degrees of freedom" => t.df,
+        ],
+        reject_direction = :greater,
     )
 end

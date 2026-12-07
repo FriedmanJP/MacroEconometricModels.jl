@@ -372,11 +372,21 @@ function SignIdentifiedSet{T}(Q_draws, irf_draws, n_accepted::Integer, n_total::
 end
 
 function Base.show(io::IO, s::SignIdentifiedSet{T}) where {T}
-    println(io, "Sign-Identified Set")
-    println(io, "  Accepted draws: $(s.n_accepted) / $(s.n_total) ($(round(s.acceptance_rate * 100, digits=1))%)")
-    println(io, "  Variables: $(length(s.variables))")
+    if get(io, :compact, false)
+        print(io, "SignIdentifiedSet{$T}(accepted=$(s.n_accepted)/$(s.n_total), vars=$(length(s.variables)))")
+        return
+    end
+    spec = Any[
+        "Accepted draws"  "$(s.n_accepted) / $(s.n_total)";
+        "Acceptance rate" _fmt_pct(s.acceptance_rate; digits=1);
+        "Variables"       length(s.variables);
+    ]
     if s.n_accepted > 0
         H = size(s.irf_draws, 2)
-        println(io, "  IRF horizon: $H")
+        spec = vcat(spec, Any["IRF horizon" H])
     end
+    _pretty_table(io, spec;
+        title="Sign-Identified Set",
+        column_labels=["", ""],
+        alignment=[:l, :r])
 end

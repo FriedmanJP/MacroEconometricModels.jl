@@ -215,6 +215,26 @@ end
         buf = IOBuffer(); show(buf, g); str = String(take!(buf))
         @test occursin("GSADF", str)
         @test occursin("Critical", str)
+        @test occursin("H₀", str) && occursin("H₁", str)
+        @test occursin("P-value", str) && occursin("Conclusion", str)
+        cv_hdr = only(filter(l -> occursin("1%", l) && occursin("5%", l) && occursin("10%", l), split(str, '\n')))
+        @test first(findfirst("1%", cv_hdr)) < first(findfirst("5%", cv_hdr)) < first(findfirst("10%", cv_hdr))
+        # Graded conclusion matching stars
+        cv_b = Dict(1 => 2.50, 5 => 1.90, 10 => 1.50)
+        for (st, pv, star_tok, lvl_tok) in (
+            (3.0, 0.002, "***", "1% significance level"),
+            (2.1, 0.030, "**",  "5% significance level"),
+            (1.6, 0.080, "*",   "10% significance level"),
+            (0.5, 0.500, "",    "Fail to reject H₀ at 10% significance level"),
+        )
+            rb = MacroEconometricModels.BubbleResult{Float64}(
+                :gsadf, st, pv, cv_b, Float64[st], Float64[1.9], Int[20],
+                Tuple{Int,Int}[], 0.2, 0, :asymptotic, 99, 100,
+            )
+            sb = sprint(show, rb)
+            @test occursin(lvl_tok, sb)
+            !isempty(star_tok) && @test occursin(star_tok, sb)
+        end
         # report() forwards to show for AbstractUnitRootTest
         rbuf = IOBuffer(); refs(rbuf, g); @test occursin("Phillips", String(take!(rbuf)))
         p = plot_result(g)

@@ -742,18 +742,79 @@ Base.show(io::IO, m::PanelProbitModel{T}; conf_level::Real=DEFAULT_CI_MICRO) whe
 # Base.show — PanelTestResult
 # =============================================================================
 
+function _panel_test_hypotheses(t::PanelTestResult)
+    nm = lowercase(t.test_name)
+    df_str = t.df isa Tuple ? "($(t.df[1]), $(t.df[2]))" : string(t.df)
+    if occursin("hausman", nm)
+        return (
+            "Random effects is consistent (both FE and RE consistent)",
+            "Random effects is inconsistent (use fixed effects)",
+            "χ² statistic",
+            "χ²($(df_str))",
+        )
+    elseif occursin("breusch-pagan", nm)
+        return (
+            "Zero random-effects variance (σ²_u = 0; pooled OLS adequate)",
+            "Random effects variance nonzero (σ²_u > 0)",
+            "χ² statistic",
+            "χ²($(df_str))",
+        )
+    elseif occursin("fixed effects", nm)
+        return (
+            "All entity fixed effects are zero (α_i = 0)",
+            "At least one entity fixed effect is nonzero",
+            "F statistic",
+            "F$(df_str)",
+        )
+    elseif occursin("pesaran", nm)
+        return (
+            "No cross-sectional dependence in residuals",
+            "Cross-sectional dependence present",
+            "CD statistic",
+            "N(0,1)",
+        )
+    elseif occursin("wooldridge", nm)
+        return (
+            "No first-order serial correlation in idiosyncratic errors",
+            "AR(1) serial correlation present",
+            "F statistic",
+            "F$(df_str)",
+        )
+    elseif occursin("wald", nm)
+        return (
+            "Homoskedasticity across groups (σ²_i = σ²)",
+            "Groupwise heteroskedasticity present",
+            "χ² statistic",
+            "χ²($(df_str))",
+        )
+    else
+        return (
+            "Null hypothesis holds",
+            "Null hypothesis violated",
+            (t.df isa Tuple ? "F statistic" : "Test statistic"),
+            (t.df isa Tuple ? "F$(df_str)" : "χ²($(df_str))"),
+        )
+    end
+end
+
 function Base.show(io::IO, t::PanelTestResult{T}) where {T}
     df_str = t.df isa Tuple ? "($(t.df[1]), $(t.df[2]))" : string(t.df)
-    data = Any[
-        "Test"        t.test_name;
-        "Statistic"   _fmt(t.statistic);
-        "P-value"     _format_pvalue(t.pvalue);
-        "DF"          df_str;
-        "Result"      t.description
-    ]
-    _pretty_table(io, data;
-        title = t.test_name,
-        column_labels = ["", ""],
-        alignment = [:l, :r],
+    h0, h1, stat_lbl, dist_lbl = _panel_test_hypotheses(t)
+    nonpsd = occursin("non-PSD", t.description)
+    extra = Pair{String,Any}["Degrees of freedom" => df_str]
+    nonpsd && push!(extra, "Covariance check" => "non-PSD (V_FE − V_RE); generalized inverse used")
+    note = nonpsd ?
+        "Note: V_FE − V_RE is non-PSD (generalized-inverse statistic); *** p<0.01, ** p<0.05, * p<0.10" :
+        "*** p<0.01, ** p<0.05, * p<0.10"
+    _hypothesis_test_table(io, t.test_name;
+        h0 = h0,
+        h1 = h1,
+        statistic = t.statistic,
+        stat_label = stat_lbl,
+        dist_label = dist_lbl,
+        pvalue = t.pvalue,
+        extra_rows = extra,
+        reject_direction = (occursin("pesaran", lowercase(t.test_name)) ? :abs : :greater),
+        note = note,
     )
 end

@@ -649,17 +649,23 @@ function Base.show(io::IO, r::BaconDecomposition{T}) where {T}
 end
 
 function Base.show(io::IO, r::PretrendTestResult{T}) where {T}
-    data = Any[
-        "Test"           r.test_type == :f_test ? "Joint F-test" : "Wald test";
-        "Statistic"      _fmt(r.statistic);
-        "P-value"        _format_pvalue(r.pvalue);
-        "DF"             r.df;
-        "Pre-periods"    length(r.pre_coefficients);
-    ]
-    _pretty_table(io, data;
-        title = "Pre-Trend Test",
-        column_labels = ["", ""],
-        alignment = [:l, :r],
+    is_f = r.test_type == :f_test
+    dist_lbl = r.df > 0 ? (is_f ? "F (df₁=$(r.df))" : "χ²($(r.df))") : "—"
+    _hypothesis_test_table(io, "Pre-Trend Test";
+        h0 = "All pre-treatment event-time coefficients are jointly zero",
+        h1 = "Pre-treatment violation of parallel trends",
+        spec_rows = Pair{String,Any}[
+            "Test type" => (is_f ? "Joint F-test" : "Joint Wald test"),
+            "Pre-periods" => length(r.pre_coefficients),
+        ],
+        statistic = r.statistic,
+        stat_label = (is_f ? "F statistic" : "Wald χ² statistic"),
+        dist_label = dist_lbl,
+        pvalue = r.pvalue,
+        extra_rows = Pair{String,Any}[
+            "Degrees of freedom" => r.df,
+        ],
+        reject_direction = :greater,
     )
 end
 
@@ -709,5 +715,5 @@ function Base.show(io::IO, r::HonestDiDResult{T}) where {T}
         column_labels = ["", ""],
         alignment = [:l, :r],
     )
-    println(io, "Sig: *** = robust CI excludes 0.")  # legend for the (already-populated) Sig column (S9/T170)
+    _show_note(io, "Sig: *** = robust CI excludes 0.")  # legend for the (already-populated) Sig column (S9/T170)
 end

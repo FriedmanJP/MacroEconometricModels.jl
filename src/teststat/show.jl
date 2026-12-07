@@ -5,353 +5,314 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 """
-Publication-quality show methods for unit root test results using PrettyTables.
+Publication-quality show methods for unit root, cointegration, independence,
+and equality test results using shared `_hypothesis_test_table` and PrettyTables utilities.
 """
 
-# _significance_stars, _format_pvalue are defined in display_utils.jl
+# =============================================================================
+# Shared Internal Helpers for Test Displays
+# =============================================================================
 
-function Base.show(io::IO, r::ADFResult)
-    spec_data = Any[
-        "H₀" "Series has a unit root (non-stationary)";
-        "H₁" "Series is stationary";
-        "Deterministic terms" _regression_name(r.regression);
-        "Lag length" r.lags;
-        "Observations" r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "Augmented Dickey-Fuller Unit Root Test",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
-    stars = _significance_stars(r.pvalue)
-    results_data = Any[
-        "Test statistic (τ)" string(round(r.statistic, digits=4), " ", stars);
-        "P-value" _format_pvalue(r.pvalue)
-    ]
-    _pretty_table(io, results_data;
-        title = "Results",
-        column_labels = ["", "Value"],
-        alignment = [:l, :r],
-    )
-    cv_data = Matrix{Any}(undef, 1, 3)
-    cv_data[1, :] = [round(r.critical_values[1], digits=3),
-                     round(r.critical_values[5], digits=3),
-                     round(r.critical_values[10], digits=3)]
-    _pretty_table(io, cv_data;
+"""
+    _cv_bounded_display(stat, pval, cv; reject_direction=:less) -> (pval_str, stars)
+
+Format a CV-interpolated p-value and matching significance stars against 1%/5%/10%
+critical values so that bounded strings (`"<0.01"`, `">0.10"`), stars, and
+`_graded_test_conclusion` always agree.
+"""
+function _cv_bounded_display(stat::Real, pval::Real, cv::Dict{Int,<:Real};
+                             reject_direction::Symbol=:less)
+    c1, c5, c10 = cv[1], cv[5], cv[10]
+    if reject_direction === :less
+        stars = stat < c1 ? "***" : (stat < c5 ? "**" : (stat < c10 ? "*" : ""))
+        pval_str = stat < c1 ? "<0.01" : (stat > c10 ? ">0.10" : _format_pvalue(pval))
+    else
+        stars = stat > c1 ? "***" : (stat > c5 ? "**" : (stat > c10 ? "*" : ""))
+        pval_str = stat > c1 ? "<0.01" : (stat < c10 ? ">0.10" : _format_pvalue(pval))
+    end
+    return pval_str, stars
+end
+
+"""Canonical `1% | 5% | 10%` critical-value Pair vector from a Dict{Int}."""
+_cv_pairs(cv::Dict{Int,<:Real}) = Pair{String,Any}[
+    "1%" => cv[1],
+    "5%" => cv[5],
+    "10%" => cv[10],
+]
+
+"""Compute `(stars, decision_label)` for a row in a multi-statistic CV table."""
+function _cv_decision(stat::Real, cv1::Real, cv5::Real, cv10::Real;
+                      reject_direction::Symbol=:greater)
+    s = float(stat)
+    r1  = reject_direction === :less ? (s < float(cv1))  : (s > float(cv1))
+    r5  = reject_direction === :less ? (s < float(cv5))  : (s > float(cv5))
+    r10 = reject_direction === :less ? (s < float(cv10)) : (s > float(cv10))
+    r1  && return ("***", "Reject (1%)")
+    r5  && return ("**",  "Reject (5%)")
+    r10 && return ("*",   "Reject (10%)")
+    return ("", "Fail to reject")
+end
+
+"""Render a two-row `1% | 5% | 10%` critical-value table and standard significance note."""
+function _two_row_cv_table(io::IO, cv1::Dict{Int,<:Real}, cv2::Dict{Int,<:Real},
+                           row_labels::Vector{String})
+    cv_mat = Matrix{Any}(undef, 2, 3)
+    for (i, cv) in enumerate((cv1, cv2))
+        cv_mat[i, 1] = _fmt(cv[1]; digits=4)
+        cv_mat[i, 2] = _fmt(cv[5]; digits=4)
+        cv_mat[i, 3] = _fmt(cv[10]; digits=4)
+    end
+    _pretty_table(io, cv_mat;
         title = "Critical Values",
         column_labels = ["1%", "5%", "10%"],
         alignment = :r,
+        row_labels = row_labels,
     )
-    reject_1 = r.statistic < r.critical_values[1]
-    reject_5 = r.statistic < r.critical_values[5]
-    reject_10 = r.statistic < r.critical_values[10]
-    conclusion = if reject_1
-        "Reject H₀ at 1% significance level"
-    elseif reject_5
-        "Reject H₀ at 5% significance level"
-    elseif reject_10
-        "Reject H₀ at 10% significance level"
-    else
-        "Fail to reject H₀ (series appears non-stationary)"
+    _show_note(io, "*** p<0.01, ** p<0.05, * p<0.10")
+    return nothing
+end
+
+"""Render the specification block for multi-statistic hypothesis tests."""
+function _multi_test_spec_table(io::IO, title::AbstractString, h0::AbstractString,
+                                h1::AbstractString, spec_rows::AbstractVector{<:Pair})
+    spec = Vector{Pair{String,Any}}()
+    push!(spec, "Null hypothesis (H₀)" => String(h0))
+    !isempty(h1) && push!(spec, "Alternative (H₁)" => String(h1))
+    for p in spec_rows
+        push!(spec, string(first(p)) => last(p))
     end
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
+    mat = Matrix{Any}(undef, length(spec), 2)
+    for (i, p) in enumerate(spec)
+        mat[i, 1] = first(p)
+        mat[i, 2] = last(p)
+    end
+    _pretty_table(io, mat; title=String(title), column_labels=["", ""], alignment=[:l, :r])
+    return nothing
+end
+
+"""Render conclusion row + backend-aware note for multi-statistic hypothesis tests."""
+function _multi_test_footer(io::IO, conclusion::AbstractString;
+                            note::AbstractString="*** p<0.01, ** p<0.05, * p<0.10")
+    _pretty_table(io, Any["Conclusion" String(conclusion)];
+                  column_labels=["", ""], alignment=[:l, :l])
+    !isempty(note) && _show_note(io, note)
+    return nothing
+end
+
+"""Format a statistic value with trailing significance stars."""
+_stat_with_stars(val::Real, stars::AbstractString; digits::Int=4) =
+    isempty(stars) ? _fmt(val; digits=digits) : string(_fmt(val; digits=digits), " ", stars)
+
+function _johansen_det_name(d::Symbol)
+    d === :none ? "No deterministic terms" :
+    d === :constant ? "Constant in cointegrating equation" :
+    d === :unrestricted_constant ? "Unrestricted constant" :
+    d === :trend ? "Linear trend in cointegrating equation" :
+    d === :unrestricted_trend ? "Unrestricted linear trend" : string(d)
+end
+
+# =============================================================================
+# Single-Series Unit Root & Stationarity Tests
+# =============================================================================
+
+function Base.show(io::IO, r::ADFResult)
+    _hypothesis_test_table(io, "Augmented Dickey-Fuller Unit Root Test";
+        h0 = "Series has a unit root (non-stationary)",
+        h1 = "Series is stationary",
+        spec_rows = Pair{String,Any}[
+            "Deterministic terms" => _regression_name(r.regression),
+            "Lag length" => r.lags,
+            "Observations" => r.nobs,
+        ],
+        statistic = r.statistic,
+        stat_label = "Test statistic (τ)",
+        dist_label = "Dickey-Fuller (MacKinnon)",
+        pvalue = r.pvalue,
+        critical_values = _cv_pairs(r.critical_values),
+        reject_direction = :less,
+    )
 end
 
 function Base.show(io::IO, r::KPSSResult)
     stationarity_type = r.regression == :constant ? "level" : "trend"
-    spec_data = Any[
-        "H₀" string("Series is ", stationarity_type, " stationary");
-        "H₁" "Series has a unit root";
-        "Deterministic terms" _regression_name(r.regression);
-        "Bandwidth (Bartlett)" r.bandwidth;
-        "Observations" r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "KPSS Stationarity Test",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
+    pval_str, stars = _cv_bounded_display(r.statistic, r.pvalue, r.critical_values;
+                                          reject_direction=:greater)
+    _hypothesis_test_table(io, "KPSS Stationarity Test";
+        h0 = string("Series is ", stationarity_type, " stationary"),
+        h1 = "Series has a unit root",
+        spec_rows = Pair{String,Any}[
+            "Deterministic terms" => _regression_name(r.regression),
+            "Bandwidth (Bartlett)" => r.bandwidth,
+            "Observations" => r.nobs,
+        ],
+        statistic = r.statistic,
+        stat_label = "LM statistic",
+        dist_label = "KPSS asymptotic",
+        pvalue = pval_str,
+        stars = stars,
+        critical_values = _cv_pairs(r.critical_values),
+        reject_direction = :greater,
     )
-    stars = _significance_stars(r.pvalue)
-    pval_display = r.pvalue < 0.01 ? "<0.01" : (r.pvalue > 0.10 ? ">0.10" : string(round(r.pvalue, digits=4)))
-    results_data = Any[
-        "LM statistic" string(round(r.statistic, digits=4), " ", stars);
-        "P-value" pval_display
-    ]
-    _pretty_table(io, results_data;
-        title = "Results",
-        column_labels = ["", "Value"],
-        alignment = [:l, :r],
-    )
-    cv_data = Matrix{Any}(undef, 1, 3)
-    # Critical-value order standardized to 1% / 5% / 10% package-wide (S8/T166).
-    cv_data[1, :] = [_fmt(r.critical_values[1]; digits=3),
-                     _fmt(r.critical_values[5]; digits=3),
-                     _fmt(r.critical_values[10]; digits=3)]
-    _pretty_table(io, cv_data;
-        title = "Critical Values",
-        column_labels = ["1%", "5%", "10%"],
-        alignment = :r,
-    )
-    reject_1 = r.statistic > r.critical_values[1]
-    reject_5 = r.statistic > r.critical_values[5]
-    reject_10 = r.statistic > r.critical_values[10]
-    conclusion = if reject_1
-        "Reject H₀ at 1% level (series is non-stationary)"
-    elseif reject_5
-        "Reject H₀ at 5% level (series is non-stationary)"
-    elseif reject_10
-        "Reject H₀ at 10% level (series is non-stationary)"
-    else
-        "Fail to reject H₀ (series appears stationary)"
-    end
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
 end
 
 function Base.show(io::IO, r::PPResult)
-    spec_data = Any[
-        "H₀" "Series has a unit root (non-stationary)";
-        "H₁" "Series is stationary";
-        "Deterministic terms" _regression_name(r.regression);
-        "Bandwidth (Newey-West)" r.bandwidth;
-        "Observations" r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "Phillips-Perron Unit Root Test",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
+    _hypothesis_test_table(io, "Phillips-Perron Unit Root Test";
+        h0 = "Series has a unit root (non-stationary)",
+        h1 = "Series is stationary",
+        spec_rows = Pair{String,Any}[
+            "Deterministic terms" => _regression_name(r.regression),
+            "Bandwidth (Newey-West)" => r.bandwidth,
+            "Observations" => r.nobs,
+        ],
+        statistic = r.statistic,
+        stat_label = "Adj. t-statistic (Zₜ)",
+        dist_label = "Dickey-Fuller (MacKinnon)",
+        pvalue = r.pvalue,
+        critical_values = _cv_pairs(r.critical_values),
+        reject_direction = :less,
     )
-    stars = _significance_stars(r.pvalue)
-    results_data = Any[
-        "Adj. t-statistic (Zₜ)" string(round(r.statistic, digits=4), " ", stars);
-        "P-value" _format_pvalue(r.pvalue)
-    ]
-    _pretty_table(io, results_data;
-        title = "Results",
-        column_labels = ["", "Value"],
-        alignment = [:l, :r],
-    )
-    cv_data = Matrix{Any}(undef, 1, 3)
-    cv_data[1, :] = [round(r.critical_values[1], digits=3),
-                     round(r.critical_values[5], digits=3),
-                     round(r.critical_values[10], digits=3)]
-    _pretty_table(io, cv_data;
-        title = "Critical Values",
-        column_labels = ["1%", "5%", "10%"],
-        alignment = :r,
-    )
-    reject_1 = r.statistic < r.critical_values[1]
-    reject_5 = r.statistic < r.critical_values[5]
-    reject_10 = r.statistic < r.critical_values[10]
-    conclusion = if reject_1
-        "Reject H₀ at 1% significance level"
-    elseif reject_5
-        "Reject H₀ at 5% significance level"
-    elseif reject_10
-        "Reject H₀ at 10% significance level"
-    else
-        "Fail to reject H₀ (series appears non-stationary)"
-    end
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l], )
 end
 
 function Base.show(io::IO, r::ZAResult)
-    break_type = r.regression == :constant ? "intercept" : (r.regression == :trend ? "trend" : "intercept and trend")
-    spec_data = Any[
-        "H₀" "Series has a unit root without structural break";
-        "H₁" string("Series is stationary with break in ", break_type);
-        "Break type" _regression_name(r.regression);
-        "Lag length" r.lags;
-        "Observations" r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "Zivot-Andrews Unit Root Test with Structural Break",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
+    break_type = r.regression == :constant ? "intercept" :
+                 r.regression == :trend ? "trend" : "intercept and trend"
+    pval_str, stars = _cv_bounded_display(r.statistic, r.pvalue, r.critical_values;
+                                          reject_direction=:less)
+    _hypothesis_test_table(io, "Zivot-Andrews Unit Root Test with Structural Break";
+        h0 = "Series has a unit root without structural break",
+        h1 = string("Series is stationary with break in ", break_type),
+        spec_rows = Pair{String,Any}[
+            "Break type" => _regression_name(r.regression),
+            "Lag length" => r.lags,
+            "Observations" => r.nobs,
+            "Break index" => r.break_index,
+            "Break location" => string(_fmt_pct(r.break_fraction; digits=1), " of sample"),
+        ],
+        statistic = r.statistic,
+        stat_label = "Minimum t-statistic",
+        dist_label = "Zivot-Andrews (1992)",
+        pvalue = pval_str,
+        stars = stars,
+        critical_values = _cv_pairs(r.critical_values),
+        reject_direction = :less,
     )
-    break_pct = string(round(r.break_fraction * 100, digits=1), "% of sample")
-    break_data = Any[
-        "Break index" r.break_index;
-        "Break location" break_pct
-    ]
-    _pretty_table(io, break_data;
-        title = "Estimated Break Point",
-        column_labels = ["", ""],
-        alignment = [:l, :r],
-    )
-    stars = _significance_stars(r.pvalue)
-    pval_display = r.pvalue < 0.01 ? "<0.01" : string(round(r.pvalue, digits=4))
-    results_data = Any[
-        "Minimum t-statistic" string(round(r.statistic, digits=4), " ", stars);
-        "P-value" pval_display
-    ]
-    _pretty_table(io, results_data;
-        title = "Results",
-        column_labels = ["", "Value"],
-        alignment = [:l, :r],
-    )
-    cv_data = Matrix{Any}(undef, 1, 3)
-    cv_data[1, :] = [round(r.critical_values[1], digits=2),
-                     round(r.critical_values[5], digits=2),
-                     round(r.critical_values[10], digits=2)]
-    _pretty_table(io, cv_data;
-        title = "Critical Values",
-        column_labels = ["1%", "5%", "10%"],
-        alignment = :r,
-    )
-    reject_1 = r.statistic < r.critical_values[1]
-    reject_5 = r.statistic < r.critical_values[5]
-    reject_10 = r.statistic < r.critical_values[10]
-    conclusion = if reject_1
-        "Reject H₀ at 1% level (stationary with break)"
-    elseif reject_5
-        "Reject H₀ at 5% level (stationary with break)"
-    elseif reject_10
-        "Reject H₀ at 10% level (stationary with break)"
-    else
-        "Fail to reject H₀ (unit root, no significant break)"
-    end
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
 end
 
 function Base.show(io::IO, r::NgPerronResult)
-    spec_data = Any[
-        "H₀" "Series has a unit root (non-stationary)";
-        "H₁" "Series is stationary";
-        "Deterministic terms" _regression_name(r.regression);
-        "Observations" r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "Ng-Perron Unit Root Tests (GLS Detrended)",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
+    _multi_test_spec_table(io, "Ng-Perron Unit Root Tests (GLS Detrended)",
+        "Series has a unit root (non-stationary)",
+        "Series is stationary",
+        Pair{String,Any}[
+            "Deterministic terms" => _regression_name(r.regression),
+            "Observations" => r.nobs,
+        ])
+
+    specs = (
+        ("MZα", r.MZa, r.critical_values[:MZa]),
+        ("MZₜ", r.MZt, r.critical_values[:MZt]),
+        ("MSB", r.MSB, r.critical_values[:MSB]),
+        ("MPT", r.MPT, r.critical_values[:MPT]),
     )
-    mza_reject_5 = r.MZa < r.critical_values[:MZa][5]
-    mza_reject_1 = r.MZa < r.critical_values[:MZa][1]
-    mza_reject_10 = r.MZa < r.critical_values[:MZa][10]
-    mza_stars = mza_reject_1 ? "***" : (mza_reject_5 ? "**" : (mza_reject_10 ? "*" : ""))
-    mzt_reject_5 = r.MZt < r.critical_values[:MZt][5]
-    mzt_reject_1 = r.MZt < r.critical_values[:MZt][1]
-    mzt_reject_10 = r.MZt < r.critical_values[:MZt][10]
-    mzt_stars = mzt_reject_1 ? "***" : (mzt_reject_5 ? "**" : (mzt_reject_10 ? "*" : ""))
-    msb_reject_5 = r.MSB < r.critical_values[:MSB][5]
-    msb_reject_1 = r.MSB < r.critical_values[:MSB][1]
-    msb_reject_10 = r.MSB < r.critical_values[:MSB][10]
-    msb_stars = msb_reject_1 ? "***" : (msb_reject_5 ? "**" : (msb_reject_10 ? "*" : ""))
-    mpt_reject_5 = r.MPT < r.critical_values[:MPT][5]
-    mpt_reject_1 = r.MPT < r.critical_values[:MPT][1]
-    mpt_reject_10 = r.MPT < r.critical_values[:MPT][10]
-    mpt_stars = mpt_reject_1 ? "***" : (mpt_reject_5 ? "**" : (mpt_reject_10 ? "*" : ""))
-    stats_data = Any[
-        "MZα" string(round(r.MZa, digits=4), " ", mza_stars) round(r.critical_values[:MZa][1], digits=2) round(r.critical_values[:MZa][5], digits=2) round(r.critical_values[:MZa][10], digits=2);
-        "MZₜ" string(round(r.MZt, digits=4), " ", mzt_stars) round(r.critical_values[:MZt][1], digits=2) round(r.critical_values[:MZt][5], digits=2) round(r.critical_values[:MZt][10], digits=2);
-        "MSB" string(round(r.MSB, digits=4), " ", msb_stars) round(r.critical_values[:MSB][1], digits=3) round(r.critical_values[:MSB][5], digits=3) round(r.critical_values[:MSB][10], digits=3);
-        "MPT" string(round(r.MPT, digits=4), " ", mpt_stars) round(r.critical_values[:MPT][1], digits=2) round(r.critical_values[:MPT][5], digits=2) round(r.critical_values[:MPT][10], digits=2)
-    ]
+    stats_data = Matrix{Any}(undef, 4, 6)
+    n_reject_5 = 0
+    for (i, (lbl, val, cv)) in enumerate(specs)
+        stars, dec = _cv_decision(val, cv[1], cv[5], cv[10]; reject_direction=:less)
+        val < cv[5] && (n_reject_5 += 1)
+        stats_data[i, 1] = lbl
+        stats_data[i, 2] = _stat_with_stars(val, stars)
+        stats_data[i, 3] = _fmt(cv[1]; digits=4)
+        stats_data[i, 4] = _fmt(cv[5]; digits=4)
+        stats_data[i, 5] = _fmt(cv[10]; digits=4)
+        stats_data[i, 6] = dec
+    end
     _pretty_table(io, stats_data;
         title = "Test Statistics",
-        column_labels = ["Statistic", "Value", "1% CV", "5% CV", "10% CV"],
-        alignment = [:l, :r, :r, :r, :r],
+        column_labels = ["Statistic", "Value", "1% CV", "5% CV", "10% CV", "Decision"],
+        alignment = [:l, :r, :r, :r, :r, :l],
     )
-    n_reject_5 = sum([mza_reject_5, mzt_reject_5, msb_reject_5, mpt_reject_5])
-    conclusion = if n_reject_5 >= 3
-        "Strong evidence against unit root (reject H₀)"
-    elseif n_reject_5 >= 2
-        "Moderate evidence against unit root"
-    elseif n_reject_5 >= 1
-        "Weak evidence against unit root"
-    else
-        "Fail to reject H₀ (series appears non-stationary)"
-    end
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
+    mzt_cv = r.critical_values[:MZt]
+    concl = string(_graded_test_conclusion(
+        statistic = r.MZt,
+        cv_1 = mzt_cv[1], cv_5 = mzt_cv[5], cv_10 = mzt_cv[10],
+        reject_direction = :less,
+    ), " (MZₜ; ", n_reject_5, "/4 statistics reject at 5%)")
+    _multi_test_footer(io, concl)
 end
 
 function Base.show(io::IO, r::JohansenResult)
     n = length(r.trace_stats)
-    det_name = r.deterministic == :none ? "No deterministic terms" :
-               r.deterministic == :constant ? "Constant in cointegrating equation" :
-               "Linear trend in data"
-    spec_data = Any[
-        "Deterministic terms" det_name;
-        "Lags in VECM" r.lags;
-        "Observations" r.nobs;
-        "Number of variables" n
-    ]
-    _pretty_table(io, spec_data;
-        title = "Johansen Cointegration Test",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
+    _multi_test_spec_table(io, "Johansen Cointegration Test",
+        "No cointegration (rank ≤ r)",
+        "Cointegration (rank > r)",
+        Pair{String,Any}[
+            "Deterministic terms" => _johansen_det_name(r.deterministic),
+            "Lags in VECM" => r.lags,
+            "Observations" => r.nobs,
+            "Number of variables" => n,
+        ])
+
+    for (title, hdr, stats, pvals, cvs) in (
+        ("Trace Test", "H₀: rank ≤ r", r.trace_stats, r.trace_pvalues, r.critical_values_trace),
+        ("Maximum Eigenvalue Test", "H₀: rank = r", r.max_eigen_stats, r.max_eigen_pvalues, r.critical_values_max),
     )
-    trace_data = Matrix{Any}(undef, n, 5)
-    for i in 1:n
-        rank = i - 1
-        stat = r.trace_stats[i]
-        cv = r.critical_values_trace[i, 2]
-        pval = r.trace_pvalues[i]
-        reject_5 = stat > cv
-        reject_1 = stat > r.critical_values_trace[i, 3]
-        reject_10 = stat > r.critical_values_trace[i, 1]
-        stars = reject_1 ? "***" : (reject_5 ? "**" : (reject_10 ? "*" : ""))
-        pval_str = _format_pvalue(pval)
-        trace_data[i, 1] = rank
-        # _fmt (not round): numerical-noise stats (e.g. -1e-14) must not
-        # render as "-0.00" (display invariant S2; DGP-01 #790).
-        trace_data[i, 2] = string(_fmt(stat; digits=2), " ", stars)
-        trace_data[i, 3] = round(cv, digits=2)
-        trace_data[i, 4] = pval_str
-        trace_data[i, 5] = reject_5 ? "Reject" : ""
+        tbl = Matrix{Any}(undef, n, 7)
+        for i in 1:n
+            rank = i - 1
+            stat = stats[i]
+            cv10, cv5, cv1 = cvs[i, 1], cvs[i, 2], cvs[i, 3]
+            stars, dec = _cv_decision(stat, cv1, cv5, cv10; reject_direction=:greater)
+            tbl[i, 1] = rank
+            tbl[i, 2] = _stat_with_stars(stat, stars)
+            tbl[i, 3] = _fmt(cv1; digits=4)
+            tbl[i, 4] = _fmt(cv5; digits=4)
+            tbl[i, 5] = _fmt(cv10; digits=4)
+            tbl[i, 6] = _format_pvalue(pvals[i])
+            tbl[i, 7] = dec
+        end
+        _pretty_table(io, tbl;
+            title = title,
+            column_labels = [hdr, "Statistic", "1% CV", "5% CV", "10% CV", "P-value", "Decision"],
+            alignment = [:r, :r, :r, :r, :r, :r, :l],
+        )
     end
-    _pretty_table(io, trace_data;
-        title = "Trace Test",
-        column_labels = ["H₀: rank ≤ r", "Statistic", "5% CV", "P-value", "Decision"],
-        alignment = [:r, :r, :r, :r, :l],
-    )
-    max_data = Matrix{Any}(undef, n, 5)
-    for i in 1:n
-        rank = i - 1
-        stat = r.max_eigen_stats[i]
-        cv = r.critical_values_max[i, 2]
-        pval = r.max_eigen_pvalues[i]
-        reject_5 = stat > cv
-        reject_1 = stat > r.critical_values_max[i, 3]
-        reject_10 = stat > r.critical_values_max[i, 1]
-        stars = reject_1 ? "***" : (reject_5 ? "**" : (reject_10 ? "*" : ""))
-        pval_str = _format_pvalue(pval)
-        max_data[i, 1] = rank
-        max_data[i, 2] = string(_fmt(stat; digits=2), " ", stars)
-        max_data[i, 3] = round(cv, digits=2)
-        max_data[i, 4] = pval_str
-        max_data[i, 5] = reject_5 ? "Reject" : ""
-    end
-    _pretty_table(io, max_data;
-        title = "Maximum Eigenvalue Test",
-        column_labels = ["H₀: rank = r", "Statistic", "5% CV", "P-value", "Decision"],
-        alignment = [:r, :r, :r, :r, :l],
-    )
+
     eig_data = Matrix{Any}(undef, 1, n)
     for i in 1:n
-        # _fmt (not round): normalises numerical-noise -0.0 (DGP-01 #790).
         eig_data[1, i] = _fmt(r.eigenvalues[i]; digits=4)
     end
     _pretty_table(io, eig_data;
         title = "Eigenvalues",
         column_labels = ["λ$i" for i in 1:n],
         alignment = :r,
-        row_labels = [""]
+        row_labels = [""],
     )
+
     conclusion = if r.rank == 0
-        "No cointegrating relationships found"
+        string(_graded_test_conclusion(
+            statistic = r.trace_stats[1],
+            cv_1 = r.critical_values_trace[1, 3],
+            cv_5 = r.critical_values_trace[1, 2],
+            cv_10 = r.critical_values_trace[1, 1],
+            reject_direction = :greater,
+        ), " (rank = 0; no cointegrating relationships)")
     elseif r.rank == n
-        "All variables are stationary (full rank)"
+        string(_graded_test_conclusion(
+            statistic = r.trace_stats[n],
+            cv_1 = r.critical_values_trace[n, 3],
+            cv_5 = r.critical_values_trace[n, 2],
+            cv_10 = r.critical_values_trace[n, 1],
+            reject_direction = :greater,
+        ), " — all variables stationary (full rank = ", n, ")")
     else
-        string("Estimated cointegration rank = ", r.rank)
+        string(_graded_test_conclusion(
+            statistic = r.trace_stats[r.rank],
+            cv_1 = r.critical_values_trace[r.rank, 3],
+            cv_5 = r.critical_values_trace[r.rank, 2],
+            cv_10 = r.critical_values_trace[r.rank, 1],
+            reject_direction = :greater,
+        ), " (H₀: rank ≤ ", r.rank - 1, ") — estimated cointegration rank = ", r.rank)
     end
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
+    _multi_test_footer(io, conclusion)
 end
 
 function Base.show(io::IO, r::VARStationarityResult)
@@ -367,12 +328,12 @@ function Base.show(io::IO, r::VARStationarityResult)
         mod = moduli[idx]
         eig_data[i, 1] = i
         if imag(λ) ≈ 0
-            eig_data[i, 2] = round(real(λ), digits=4)
+            eig_data[i, 2] = _fmt(real(λ); digits=4)
         else
             sign_str = imag(λ) >= 0 ? "+" : "-"
-            eig_data[i, 2] = string(round(real(λ), digits=4), sign_str, round(abs(imag(λ)), digits=4), "i")
+            eig_data[i, 2] = string(_fmt(real(λ); digits=4), sign_str, _fmt(abs(imag(λ)); digits=4), "i")
         end
-        eig_data[i, 3] = round(mod, digits=4)
+        eig_data[i, 3] = _fmt(mod; digits=4)
     end
     if n_eigs > 10
         eig_data[nrows, 1] = "..."
@@ -388,9 +349,9 @@ function Base.show(io::IO, r::VARStationarityResult)
         "VAR is STATIONARY (all eigenvalue moduli < 1)" :
         "VAR is NON-STATIONARY (maximum eigenvalue modulus ≥ 1)"
     summary_data = Any[
-        "Maximum modulus" round(r.max_modulus, digits=6);
+        "Maximum modulus" _fmt(r.max_modulus; digits=6);
         "Number of eigenvalues" n_eigs;
-        "Stationary" (r.is_stationary ? "Yes" : "No");
+        "Stationary" _yesno(r.is_stationary);
         "Result" result_str
     ]
     _pretty_table(io, summary_data;
@@ -401,591 +362,415 @@ function Base.show(io::IO, r::VARStationarityResult)
 end
 
 function Base.show(io::IO, r::FourierADFResult)
-    spec_data = Any[
-        "H₀" "Series has a unit root";
-        "H₁" "Series is stationary (with smooth breaks)";
-        "Deterministic terms" _regression_name(r.regression);
-        "Fourier frequency (k)" r.frequency;
-        "Lag length" r.lags;
-        "Observations" r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "Fourier ADF Unit Root Test (Enders & Lee 2012)",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
+    pval_str, stars = _cv_bounded_display(r.statistic, r.pvalue, r.critical_values;
+                                          reject_direction=:less)
+    f_pval_str, f_stars = _cv_bounded_display(r.f_statistic, r.f_pvalue, r.f_critical_values;
+                                              reject_direction=:greater)
+    concl = _graded_test_conclusion(
+        statistic = r.statistic,
+        cv_1 = r.critical_values[1],
+        cv_5 = r.critical_values[5],
+        cv_10 = r.critical_values[10],
+        reject_direction = :less,
     )
-    stars = _significance_stars(r.pvalue)
-    f_stars = _significance_stars(r.f_pvalue)
-    results_data = Any[
-        "ADF statistic (τ)" string(round(r.statistic, digits=4), " ", stars);
-        "P-value" _format_pvalue(r.pvalue);
-        "F-statistic (Fourier terms)" string(round(r.f_statistic, digits=4), " ", f_stars);
-        "F p-value" _format_pvalue(r.f_pvalue)
-    ]
-    _pretty_table(io, results_data;
-        title = "Results",
-        column_labels = ["", "Value"],
-        alignment = [:l, :r],
+    _hypothesis_test_table(io, "Fourier ADF Unit Root Test (Enders & Lee 2012)";
+        h0 = "Series has a unit root",
+        h1 = "Series is stationary (with smooth breaks)",
+        spec_rows = Pair{String,Any}[
+            "Deterministic terms" => _regression_name(r.regression),
+            "Fourier frequency (k)" => r.frequency,
+            "Lag length" => r.lags,
+            "Observations" => r.nobs,
+        ],
+        statistic = r.statistic,
+        stat_label = "ADF statistic (τ)",
+        dist_label = "Enders & Lee (2012)",
+        pvalue = pval_str,
+        stars = stars,
+        extra_rows = Pair{String,Any}[
+            "F-statistic (Fourier terms)" => _stat_with_stars(r.f_statistic, f_stars),
+            "F P-value" => f_pval_str,
+        ],
+        conclusion = concl,
+        reject_direction = :less,
+        note = nothing,
     )
-    cv_data = Matrix{Any}(undef, 2, 3)
-    cv_data[1, :] = [round(r.critical_values[1], digits=3),
-                     round(r.critical_values[5], digits=3),
-                     round(r.critical_values[10], digits=3)]
-    cv_data[2, :] = [round(r.f_critical_values[1], digits=3),
-                     round(r.f_critical_values[5], digits=3),
-                     round(r.f_critical_values[10], digits=3)]
-    _pretty_table(io, cv_data;
-        title = "Critical Values",
-        column_labels = ["1%", "5%", "10%"],
-        alignment = :r,
-        row_labels = ["ADF τ", "F-test"]
-    )
-    reject_5 = r.statistic < r.critical_values[5]
-    conclusion = reject_5 ? "Reject H₀ at 5% level (stationary with smooth breaks)" :
-                            "Fail to reject H₀ (unit root)"
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
+    _two_row_cv_table(io, r.critical_values, r.f_critical_values, ["ADF τ", "F-test"])
 end
 
 function Base.show(io::IO, r::FourierKPSSResult)
     stationarity_type = r.regression == :constant ? "level" : "trend"
-    spec_data = Any[
-        "H₀" string("Series is ", stationarity_type, " stationary (with smooth breaks)");
-        "H₁" "Series has a unit root";
-        "Deterministic terms" _regression_name(r.regression);
-        "Fourier frequency (k)" r.frequency;
-        "Bandwidth (Bartlett)" r.bandwidth;
-        "Observations" r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "Fourier KPSS Stationarity Test (Becker, Enders & Lee 2006)",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
+    pval_str, stars = _cv_bounded_display(r.statistic, r.pvalue, r.critical_values;
+                                          reject_direction=:greater)
+    f_pval_str, f_stars = _cv_bounded_display(r.f_statistic, r.f_pvalue, r.f_critical_values;
+                                              reject_direction=:greater)
+    concl = _graded_test_conclusion(
+        statistic = r.statistic,
+        cv_1 = r.critical_values[1],
+        cv_5 = r.critical_values[5],
+        cv_10 = r.critical_values[10],
+        reject_direction = :greater,
     )
-    stars = _significance_stars(r.pvalue)
-    results_data = Any[
-        "KPSS statistic" string(round(r.statistic, digits=4), " ", stars);
-        "P-value" _format_pvalue(r.pvalue);
-        "F-statistic (Fourier terms)" string(round(r.f_statistic, digits=4));
-        "F p-value" _format_pvalue(r.f_pvalue)
-    ]
-    _pretty_table(io, results_data;
-        title = "Results",
-        column_labels = ["", "Value"],
-        alignment = [:l, :r],
+    _hypothesis_test_table(io, "Fourier KPSS Stationarity Test (Becker, Enders & Lee 2006)";
+        h0 = string("Series is ", stationarity_type, " stationary (with smooth breaks)"),
+        h1 = "Series has a unit root",
+        spec_rows = Pair{String,Any}[
+            "Deterministic terms" => _regression_name(r.regression),
+            "Fourier frequency (k)" => r.frequency,
+            "Bandwidth (Bartlett)" => r.bandwidth,
+            "Observations" => r.nobs,
+        ],
+        statistic = r.statistic,
+        stat_label = "KPSS statistic",
+        dist_label = "Becker, Enders & Lee (2006)",
+        pvalue = pval_str,
+        stars = stars,
+        extra_rows = Pair{String,Any}[
+            "F-statistic (Fourier terms)" => _stat_with_stars(r.f_statistic, f_stars),
+            "F P-value" => f_pval_str,
+        ],
+        conclusion = concl,
+        reject_direction = :greater,
+        note = nothing,
     )
-    cv_data = Matrix{Any}(undef, 1, 3)
-    cv_data[1, :] = [round(r.critical_values[1], digits=4),
-                     round(r.critical_values[5], digits=4),
-                     round(r.critical_values[10], digits=4)]
-    _pretty_table(io, cv_data;
-        title = "Critical Values",
-        column_labels = ["1%", "5%", "10%"],
-        alignment = :r,
-    )
-    # Report the tightest level at which H₀ is rejected (issue #579: was
-    # hardcoded "at 5% level" even when the 1% CV was crossed).
-    conclusion = if r.statistic > r.critical_values[1]
-        "Reject H₀ at 1% level (unit root)"
-    elseif r.statistic > r.critical_values[5]
-        "Reject H₀ at 5% level (unit root)"
-    elseif r.statistic > r.critical_values[10]
-        "Reject H₀ at 10% level (unit root)"
-    else
-        "Fail to reject H₀ (series appears stationary)"
-    end
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
+    _two_row_cv_table(io, r.critical_values, r.f_critical_values, ["KPSS", "F-test"])
 end
 
 function Base.show(io::IO, r::DFGLSResult)
-    spec_data = Any[
-        "H₀" "Series has a unit root";
-        "H₁" "Series is stationary";
-        "Deterministic terms" _regression_name(r.regression);
-        "Lag length" r.lags;
-        "Observations" r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "DF-GLS Unit Root Test (Elliott, Rothenberg & Stock 1996)",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
+    pval_str, stars = _cv_bounded_display(r.statistic, r.pvalue, r.critical_values;
+                                          reject_direction=:less)
+    pt_pval_str, pt_stars = _cv_bounded_display(r.pt_statistic, r.pt_pvalue, r.pt_critical_values;
+                                                reject_direction=:less)
+    concl = _graded_test_conclusion(
+        statistic = r.statistic,
+        cv_1 = r.critical_values[1],
+        cv_5 = r.critical_values[5],
+        cv_10 = r.critical_values[10],
+        reject_direction = :less,
     )
-    stars = _significance_stars(r.pvalue)
-    pt_stars = _significance_stars(r.pt_pvalue)
-    results_data = Any[
-        "DF-GLS τ statistic" string(round(r.statistic, digits=4), " ", stars);
-        "DF-GLS p-value" _format_pvalue(r.pvalue);
-        "ERS Pt statistic" string(round(r.pt_statistic, digits=4), " ", pt_stars);
-        "Pt p-value" _format_pvalue(r.pt_pvalue);
-        "MZα" string(round(r.MZa, digits=4));
-        "MZt" string(round(r.MZt, digits=4));
-        "MSB" string(round(r.MSB, digits=4));
-        "MPT" string(round(r.MPT, digits=4))
-    ]
-    _pretty_table(io, results_data;
-        title = "Results",
-        column_labels = ["", "Value"],
-        alignment = [:l, :r],
+    _hypothesis_test_table(io, "DF-GLS Unit Root Test (Elliott, Rothenberg & Stock 1996)";
+        h0 = "Series has a unit root",
+        h1 = "Series is stationary",
+        spec_rows = Pair{String,Any}[
+            "Deterministic terms" => _regression_name(r.regression),
+            "Lag length" => r.lags,
+            "Observations" => r.nobs,
+        ],
+        statistic = r.statistic,
+        stat_label = "DF-GLS τ statistic",
+        dist_label = "Elliott-Rothenberg-Stock (1996)",
+        pvalue = pval_str,
+        stars = stars,
+        extra_rows = Pair{String,Any}[
+            "ERS Pt statistic" => _stat_with_stars(r.pt_statistic, pt_stars),
+            "Pt P-value" => pt_pval_str,
+            "MZα" => _fmt(r.MZa),
+            "MZt" => _fmt(r.MZt),
+            "MSB" => _fmt(r.MSB),
+            "MPT" => _fmt(r.MPT),
+        ],
+        conclusion = concl,
+        reject_direction = :less,
+        note = nothing,
     )
-    cv_data = Matrix{Any}(undef, 2, 3)
-    cv_data[1, :] = [round(r.critical_values[1], digits=3),
-                     round(r.critical_values[5], digits=3),
-                     round(r.critical_values[10], digits=3)]
-    cv_data[2, :] = [round(r.pt_critical_values[1], digits=3),
-                     round(r.pt_critical_values[5], digits=3),
-                     round(r.pt_critical_values[10], digits=3)]
-    _pretty_table(io, cv_data;
-        title = "Critical Values",
-        column_labels = ["1%", "5%", "10%"],
-        alignment = :r,
-        row_labels = ["DF-GLS τ", "ERS Pt"]
-    )
-    reject_5 = r.statistic < r.critical_values[5]
-    conclusion = reject_5 ? "Reject H₀ at 5% level (stationary)" :
-                            "Fail to reject H₀ (unit root)"
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
+    _two_row_cv_table(io, r.critical_values, r.pt_critical_values, ["DF-GLS τ", "ERS Pt"])
 end
 
 function Base.show(io::IO, r::LMUnitRootResult)
     break_desc = r.breaks == 0 ? "None" : string(r.breaks)
     reg_desc = r.regression == :level ? "Level shift" : "Level + trend shift"
-    spec_data = Any[
-        "H₀" "Series has a unit root (breaks under H₀)";
-        "H₁" "Series is stationary";
-        "Structural breaks" break_desc;
-        "Break type" reg_desc;
-        "Lag length" r.lags;
-        "Observations" r.nobs
+    pval_str, stars = _cv_bounded_display(r.statistic, r.pvalue, r.critical_values;
+                                          reject_direction=:less)
+    spec_rows = Pair{String,Any}[
+        "Structural breaks" => break_desc,
+        "Break type" => reg_desc,
+        "Lag length" => r.lags,
+        "Observations" => r.nobs,
     ]
-    _pretty_table(io, spec_data;
-        title = "LM Unit Root Test (Lee & Strazicich)",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
-    if r.breaks > 0
-        break_data = Matrix{Any}(undef, r.breaks, 2)
-        for i in 1:r.breaks
-            break_data[i, 1] = r.break_dates[i]
-            break_data[i, 2] = string(round(r.break_fractions[i] * 100, digits=1), "% of sample")
-        end
-        _pretty_table(io, break_data;
-            title = "Estimated Break Points",
-            column_labels = ["Index", "Location"],
-            alignment = [:r, :r],
-        )
+    for i in 1:r.breaks
+        push!(spec_rows, "Break $i" => string("obs ", r.break_dates[i], " (", _fmt_pct(r.break_fractions[i]; digits=1), ")"))
     end
-    stars = _significance_stars(r.pvalue)
-    results_data = Any[
-        "LM statistic (τ)" string(round(r.statistic, digits=4), " ", stars);
-        "P-value" _format_pvalue(r.pvalue)
-    ]
-    _pretty_table(io, results_data;
-        title = "Results",
-        column_labels = ["", "Value"],
-        alignment = [:l, :r],
+    _hypothesis_test_table(io, "LM Unit Root Test (Lee & Strazicich)";
+        h0 = "Series has a unit root (breaks under H₀)",
+        h1 = "Series is stationary",
+        spec_rows = spec_rows,
+        statistic = r.statistic,
+        stat_label = "LM statistic (τ)",
+        dist_label = "Lee & Strazicich",
+        pvalue = pval_str,
+        stars = stars,
+        critical_values = _cv_pairs(r.critical_values),
+        reject_direction = :less,
     )
-    cv_data = Matrix{Any}(undef, 1, 3)
-    cv_data[1, :] = [round(r.critical_values[1], digits=3),
-                     round(r.critical_values[5], digits=3),
-                     round(r.critical_values[10], digits=3)]
-    _pretty_table(io, cv_data;
-        title = "Critical Values",
-        column_labels = ["1%", "5%", "10%"],
-        alignment = :r,
-    )
-    reject_5 = r.statistic < r.critical_values[5]
-    conclusion = reject_5 ? "Reject H₀ at 5% level (stationary)" :
-                            "Fail to reject H₀ (unit root)"
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
 end
 
 function Base.show(io::IO, r::ADF2BreakResult)
     model_desc = r.model == :level ? "level shifts" : "level + trend shifts"
-    spec_data = Any[
-        "H₀" "Series has a unit root with two breaks";
-        "H₁" string("Series is stationary with two breaks (", model_desc, ")");
-        "Model" (r.model == :level ? "A (level shifts)" : "C (level + trend shifts)");
-        "Lag length" r.lags;
-        "Observations" r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "Two-Break ADF Unit Root Test (Narayan & Popp 2010)",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
+    pval_str, stars = _cv_bounded_display(r.statistic, r.pvalue, r.critical_values;
+                                          reject_direction=:less)
+    _hypothesis_test_table(io, "Two-Break ADF Unit Root Test (Narayan & Popp 2010)";
+        h0 = "Series has a unit root with two breaks",
+        h1 = string("Series is stationary with two breaks (", model_desc, ")"),
+        spec_rows = Pair{String,Any}[
+            "Model" => (r.model == :level ? "A (level shifts)" : "C (level + trend shifts)"),
+            "Lag length" => r.lags,
+            "Observations" => r.nobs,
+            "Break 1" => string("obs ", r.break1, " (", _fmt_pct(r.break1_fraction; digits=1), ")"),
+            "Break 2" => string("obs ", r.break2, " (", _fmt_pct(r.break2_fraction; digits=1), ")"),
+        ],
+        statistic = r.statistic,
+        stat_label = "Minimum t-statistic",
+        dist_label = "Narayan & Popp (2010)",
+        pvalue = pval_str,
+        stars = stars,
+        critical_values = _cv_pairs(r.critical_values),
+        reject_direction = :less,
     )
-    break1_pct = string(round(r.break1_fraction * 100, digits=1), "% of sample")
-    break2_pct = string(round(r.break2_fraction * 100, digits=1), "% of sample")
-    break_data = Any[
-        "Break 1 index" r.break1;
-        "Break 1 location" break1_pct;
-        "Break 2 index" r.break2;
-        "Break 2 location" break2_pct
-    ]
-    _pretty_table(io, break_data;
-        title = "Estimated Break Points",
-        column_labels = ["", ""],
-        alignment = [:l, :r],
-    )
-    stars = _significance_stars(r.pvalue)
-    results_data = Any[
-        "Minimum t-statistic" string(round(r.statistic, digits=4), " ", stars);
-        "P-value" _format_pvalue(r.pvalue)
-    ]
-    _pretty_table(io, results_data;
-        title = "Results",
-        column_labels = ["", "Value"],
-        alignment = [:l, :r],
-    )
-    cv_data = Matrix{Any}(undef, 1, 3)
-    cv_data[1, :] = [round(r.critical_values[1], digits=3),
-                     round(r.critical_values[5], digits=3),
-                     round(r.critical_values[10], digits=3)]
-    _pretty_table(io, cv_data;
-        title = "Critical Values",
-        column_labels = ["1%", "5%", "10%"],
-        alignment = :r,
-    )
-    reject_1 = r.statistic < r.critical_values[1]
-    reject_5 = r.statistic < r.critical_values[5]
-    reject_10 = r.statistic < r.critical_values[10]
-    conclusion = if reject_1
-        "Reject H₀ at 1% level (stationary with two breaks)"
-    elseif reject_5
-        "Reject H₀ at 5% level (stationary with two breaks)"
-    elseif reject_10
-        "Reject H₀ at 10% level (stationary with two breaks)"
-    else
-        "Fail to reject H₀ (unit root, no significant breaks)"
-    end
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
 end
 
 function Base.show(io::IO, r::GregoryHansenResult)
     model_desc = r.model == :C ? "C (level shift)" :
                  r.model == :CT ? "C/T (level + trend shift)" : "C/S (regime shift)"
-    spec_data = Any[
-        "H₀" "No cointegration";
-        "H₁" "Cointegration with a structural break";
-        "Model" model_desc;
-        "Regressors (m)" r.n_regressors;
-        "Observations" r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "Gregory-Hansen Cointegration Test with Structural Break",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
-    adf_stars = _significance_stars(r.adf_pvalue)
-    zt_stars = _significance_stars(r.zt_pvalue)
-    za_stars = _significance_stars(r.za_pvalue)
+    _multi_test_spec_table(io, "Gregory-Hansen Cointegration Test with Structural Break",
+        "No cointegration",
+        "Cointegration with a structural break",
+        Pair{String,Any}[
+            "Model" => model_desc,
+            "Regressors (m)" => r.n_regressors,
+            "Observations" => r.nobs,
+        ])
+
+    adf_pval, adf_stars = _cv_bounded_display(r.adf_statistic, r.adf_pvalue, r.adf_critical_values; reject_direction=:less)
+    zt_pval, zt_stars = _cv_bounded_display(r.zt_statistic, r.zt_pvalue, r.adf_critical_values; reject_direction=:less)
+    za_pval, za_stars = _cv_bounded_display(r.za_statistic, r.za_pvalue, r.za_critical_values; reject_direction=:less)
     stats_data = Any[
-        "ADF*" string(round(r.adf_statistic, digits=4), " ", adf_stars) r.adf_break _format_pvalue(r.adf_pvalue);
-        "Zt*" string(round(r.zt_statistic, digits=4), " ", zt_stars) r.zt_break _format_pvalue(r.zt_pvalue);
-        "Za*" string(round(r.za_statistic, digits=4), " ", za_stars) r.za_break _format_pvalue(r.za_pvalue)
+        "ADF*" _stat_with_stars(r.adf_statistic, adf_stars) r.adf_break adf_pval;
+        "Zt*"  _stat_with_stars(r.zt_statistic, zt_stars)   r.zt_break  zt_pval;
+        "Za*"  _stat_with_stars(r.za_statistic, za_stars)   r.za_break  za_pval
     ]
     _pretty_table(io, stats_data;
         title = "Test Statistics",
         column_labels = ["Statistic", "Value", "Break", "P-value"],
         alignment = [:l, :r, :r, :r],
     )
-    cv_data = Matrix{Any}(undef, 2, 3)
-    cv_data[1, :] = [round(r.adf_critical_values[1], digits=3),
-                     round(r.adf_critical_values[5], digits=3),
-                     round(r.adf_critical_values[10], digits=3)]
-    cv_data[2, :] = [round(r.za_critical_values[1], digits=2),
-                     round(r.za_critical_values[5], digits=2),
-                     round(r.za_critical_values[10], digits=2)]
-    _pretty_table(io, cv_data;
-        title = "Critical Values",
-        column_labels = ["1%", "5%", "10%"],
-        alignment = :r,
-        row_labels = ["ADF*/Zt*", "Za*"]
+    _two_row_cv_table(io, r.adf_critical_values, r.za_critical_values, ["ADF*/Zt*", "Za*"])
+    n_reject_5 = count((
+        r.adf_statistic < r.adf_critical_values[5],
+        r.zt_statistic < r.adf_critical_values[5],
+        r.za_statistic < r.za_critical_values[5],
+    ))
+    base_concl = _graded_test_conclusion(
+        statistic = r.adf_statistic,
+        cv_1 = r.adf_critical_values[1],
+        cv_5 = r.adf_critical_values[5],
+        cv_10 = r.adf_critical_values[10],
+        reject_direction = :less,
     )
-    reject_adf = r.adf_statistic < r.adf_critical_values[5]
-    reject_zt = r.zt_statistic < r.adf_critical_values[5]
-    reject_za = r.za_statistic < r.za_critical_values[5]
-    n_reject = sum([reject_adf, reject_zt, reject_za])
-    conclusion = if n_reject >= 2
-        "Reject H₀ (cointegration with structural break)"
-    elseif n_reject == 1
-        "Mixed evidence for cointegration with break"
-    else
-        "Fail to reject H₀ (no cointegration)"
-    end
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
+    _pretty_table(io, Any["Conclusion" string(base_concl, " (ADF*; ", n_reject_5, "/3 statistics reject at 5%)")];
+                  column_labels=["", ""], alignment=[:l, :l])
 end
 
 # =============================================================================
 # First-Generation Panel Unit Root Tests (EV-20, #428)
-# LLC / IPS / Breitung / Fisher share the UNIT-ROOT null (left-tailed N(0,1));
-# Hadri flips it (STATIONARITY null, right-tailed). Do not copy conclusions.
 # =============================================================================
 
-# Standard-normal critical values for a left-tailed test.
 const _NORMAL_LEFT_CV = Dict(1 => -2.326, 5 => -1.645, 10 => -1.282)
-# ... and right-tailed (Hadri).
 const _NORMAL_RIGHT_CV = Dict(1 => 2.326, 5 => 1.645, 10 => 1.282)
 
-function _panel_ur_cv_table(io::IO, cv::Dict)
-    cv_data = Matrix{Any}(undef, 1, 3)
-    cv_data[1, :] = [round(cv[1], digits=3), round(cv[5], digits=3), round(cv[10], digits=3)]
-    _pretty_table(io, cv_data;
-        title = "Critical Values (N(0,1))",
-        column_labels = ["1%", "5%", "10%"],
-        alignment = :r,
+function Base.show(io::IO, r::LLCResult{T}) where {T}
+    _hypothesis_test_table(io, "Levin-Lin-Chu (2002) Panel Unit Root Test";
+        h0 = "All panels have a unit root (non-stationary)",
+        h1 = "All panels are stationary",
+        spec_rows = Pair{String,Any}[
+            "Deterministic" => _regression_name(r.deterministic),
+            "Avg. lags (p̄)" => _fmt(mean(r.lags); digits=2),
+            "Adj. sample (T̃)" => _fmt(r.T_tilde; digits=2),
+            "Units (N)" => r.n_units,
+            "Time (T)" => r.nobs,
+        ],
+        statistic = r.statistic,
+        stat_label = "Adjusted t*",
+        dist_label = "N(0,1)",
+        pvalue = r.pvalue,
+        extra_rows = Pair{String,Any}[
+            "Unadjusted t" => _fmt(r.t_unadjusted),
+        ],
+        critical_values = _cv_pairs(_NORMAL_LEFT_CV),
+        reject_direction = :less,
     )
 end
 
-function Base.show(io::IO, r::LLCResult{T}) where {T}
-    spec_data = Any[
-        "H0"          "All panels have a unit root (non-stationary)";
-        "H1"          "All panels are stationary";
-        "Deterministic" _regression_name(r.deterministic);
-        "Avg. lags (p̄)" round(mean(r.lags), digits=2);
-        "Adj. sample (T̃)" round(r.T_tilde, digits=2);
-        "Units (N)"    r.n_units;
-        "Time (T)"     r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "Levin-Lin-Chu (2002) Panel Unit Root Test",
-        column_labels = ["Specification", ""], alignment = [:l, :r])
-    stars = _significance_stars(r.pvalue)
-    results_data = Any[
-        "Unadjusted t"       round(r.t_unadjusted, digits=4);
-        "Adjusted t* (N(0,1))" string(round(r.statistic, digits=4), " ", stars);
-        "P-value"            _format_pvalue(r.pvalue)
-    ]
-    _pretty_table(io, results_data; title = "Results",
-        column_labels = ["", "Value"], alignment = [:l, :r])
-    _panel_ur_cv_table(io, _NORMAL_LEFT_CV)
-    reject = r.statistic < _NORMAL_LEFT_CV[5]
-    conclusion = reject ?
-        "Reject H0 at 5%: evidence panels are stationary" :
-        "Fail to reject H0: panels appear non-stationary"
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
-end
-
 function Base.show(io::IO, r::IPSResult{T}) where {T}
-    spec_data = Any[
-        "H0"          "All panels have a unit root (non-stationary)";
-        "H1"          "Some panels are stationary";
-        "Deterministic" _regression_name(r.deterministic);
-        "Avg. lags (p̄)" round(mean(r.lags), digits=2);
-        "Units (N)"    r.n_units;
-        "Time (T)"     r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "Im-Pesaran-Shin (2003) Panel Unit Root Test",
-        column_labels = ["Specification", ""], alignment = [:l, :r])
-    stars = _significance_stars(r.pvalue)
-    results_data = Any[
-        "t-bar"                round(r.tbar, digits=4);
-        "W_t-bar (N(0,1))"     string(round(r.statistic, digits=4), " ", stars);
-        "P-value"              _format_pvalue(r.pvalue)
-    ]
-    _pretty_table(io, results_data; title = "Results",
-        column_labels = ["", "Value"], alignment = [:l, :r])
-    _panel_ur_cv_table(io, _NORMAL_LEFT_CV)
-    reject = r.statistic < _NORMAL_LEFT_CV[5]
-    conclusion = reject ?
-        "Reject H0 at 5%: evidence some panels are stationary" :
-        "Fail to reject H0: panels appear non-stationary"
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
+    _hypothesis_test_table(io, "Im-Pesaran-Shin (2003) Panel Unit Root Test";
+        h0 = "All panels have a unit root (non-stationary)",
+        h1 = "Some panels are stationary",
+        spec_rows = Pair{String,Any}[
+            "Deterministic" => _regression_name(r.deterministic),
+            "Avg. lags (p̄)" => _fmt(mean(r.lags); digits=2),
+            "Units (N)" => r.n_units,
+            "Time (T)" => r.nobs,
+        ],
+        statistic = r.statistic,
+        stat_label = "W_t-bar",
+        dist_label = "N(0,1)",
+        pvalue = r.pvalue,
+        extra_rows = Pair{String,Any}[
+            "t-bar" => _fmt(r.tbar),
+        ],
+        critical_values = _cv_pairs(_NORMAL_LEFT_CV),
+        reject_direction = :less,
+    )
 end
 
 function Base.show(io::IO, r::BreitungPanelResult{T}) where {T}
-    spec_data = Any[
-        "H0"          "All panels have a unit root (non-stationary)";
-        "H1"          "All panels are stationary";
-        "Deterministic" _regression_name(r.deterministic);
-        "Prewhitening lags" r.lags;
-        "Units (N)"    r.n_units;
-        "Time (T)"     r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "Breitung (2000) Panel Unit Root Test",
-        column_labels = ["Specification", ""], alignment = [:l, :r])
-    stars = _significance_stars(r.pvalue)
-    results_data = Any[
-        "lambda (N(0,1))" string(round(r.statistic, digits=4), " ", stars);
-        "P-value"         _format_pvalue(r.pvalue)
-    ]
-    _pretty_table(io, results_data; title = "Results",
-        column_labels = ["", "Value"], alignment = [:l, :r])
-    _panel_ur_cv_table(io, _NORMAL_LEFT_CV)
-    reject = r.statistic < _NORMAL_LEFT_CV[5]
-    conclusion = reject ?
-        "Reject H0 at 5%: evidence panels are stationary" :
-        "Fail to reject H0: panels appear non-stationary"
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
+    _hypothesis_test_table(io, "Breitung (2000) Panel Unit Root Test";
+        h0 = "All panels have a unit root (non-stationary)",
+        h1 = "All panels are stationary",
+        spec_rows = Pair{String,Any}[
+            "Deterministic" => _regression_name(r.deterministic),
+            "Prewhitening lags" => r.lags,
+            "Units (N)" => r.n_units,
+            "Time (T)" => r.nobs,
+        ],
+        statistic = r.statistic,
+        stat_label = "λ statistic",
+        dist_label = "N(0,1)",
+        pvalue = r.pvalue,
+        critical_values = _cv_pairs(_NORMAL_LEFT_CV),
+        reject_direction = :less,
+    )
 end
 
 function Base.show(io::IO, r::FisherPanelResult{T}) where {T}
     base_name = r.base == :adf ? "ADF (Dickey-Fuller)" : "Phillips-Perron"
-    spec_data = Any[
-        "H0"          "All panels have a unit root (non-stationary)";
-        "H1"          "Some panels are stationary";
-        "Per-unit test" base_name;
-        "Units (N)"    r.n_units;
-        "Time (T)"     r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "Fisher-type (Maddala-Wu / Choi) Panel Unit Root Test",
-        column_labels = ["Specification", ""], alignment = [:l, :r])
+    _multi_test_spec_table(io, "Fisher-type (Maddala-Wu / Choi) Panel Unit Root Test",
+        "All panels have a unit root (non-stationary)",
+        "Some panels are stationary",
+        Pair{String,Any}[
+            "Per-unit test" => base_name,
+            "Primary combination" => string(":", r.combine),
+            "Units (N)" => r.n_units,
+            "Time (T)" => r.nobs,
+        ])
     results_data = Any[
-        "P (Maddala-Wu, χ²(2N))"  string(round(r.P, digits=4), " ", _significance_stars(r.P_pvalue))  _format_pvalue(r.P_pvalue);
-        "Z (Choi inv-normal)"     string(round(r.Z, digits=4), " ", _significance_stars(r.Z_pvalue))  _format_pvalue(r.Z_pvalue);
-        "L* (Choi logit, t)"      string(round(r.Lstar, digits=4), " ", _significance_stars(r.Lstar_pvalue))  _format_pvalue(r.Lstar_pvalue);
-        "Pm (Choi modified)"      string(round(r.Pm, digits=4), " ", _significance_stars(r.Pm_pvalue))  _format_pvalue(r.Pm_pvalue)
+        "P (Maddala-Wu, χ²(2N))"  _stat_with_stars(r.P, _significance_stars(r.P_pvalue))          _format_pvalue(r.P_pvalue);
+        "Z (Choi inv-normal)"     _stat_with_stars(r.Z, _significance_stars(r.Z_pvalue))          _format_pvalue(r.Z_pvalue);
+        "L* (Choi logit, t)"      _stat_with_stars(r.Lstar, _significance_stars(r.Lstar_pvalue))  _format_pvalue(r.Lstar_pvalue);
+        "Pm (Choi modified)"      _stat_with_stars(r.Pm, _significance_stars(r.Pm_pvalue))        _format_pvalue(r.Pm_pvalue)
     ]
     _pretty_table(io, results_data;
         title = "Combination Statistics (primary: :$(r.combine))",
-        column_labels = ["Statistic", "Value", "P-value"], alignment = [:l, :r, :r])
-    reject = r.pvalue < 0.05
-    conclusion = reject ?
-        "Reject H0 at 5% ($(r.combine)): evidence some panels are stationary" :
-        "Fail to reject H0 ($(r.combine)): panels appear non-stationary"
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
+        column_labels = ["Statistic", "Value", "P-value"],
+        alignment = [:l, :r, :r],
+    )
+    concl = string(_graded_test_conclusion(pvalue=r.pvalue), " (:", r.combine, ")")
+    _multi_test_footer(io, concl)
 end
 
 function Base.show(io::IO, r::HadriResult{T}) where {T}
-    spec_data = Any[
-        "H0"          "All panels are stationary";
-        "H1"          "Some panels have a unit root (non-stationary)";
-        "Deterministic" _regression_name(r.deterministic);
-        "Variance"     (r.hetero ? "Heteroskedastic (per-unit σ̂²)" : "Homoskedastic (pooled σ̂²)");
-        "Units (N)"    r.n_units;
-        "Time (T)"     r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "Hadri (2000) LM Panel Stationarity Test",
-        column_labels = ["Specification", ""], alignment = [:l, :r])
-    stars = _significance_stars(r.pvalue)
-    results_data = Any[
-        "LM-bar"          round(r.LM, digits=4);
-        "Z (N(0,1))"      string(round(r.statistic, digits=4), " ", stars);
-        "P-value"         _format_pvalue(r.pvalue)
-    ]
-    _pretty_table(io, results_data; title = "Results (right-tailed)",
-        column_labels = ["", "Value"], alignment = [:l, :r])
-    _panel_ur_cv_table(io, _NORMAL_RIGHT_CV)
-    reject = r.statistic > _NORMAL_RIGHT_CV[5]
-    conclusion = reject ?
-        "Reject H0 at 5%: evidence some panels have a unit root" :
-        "Fail to reject H0: panels appear stationary"
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
+    _hypothesis_test_table(io, "Hadri (2000) LM Panel Stationarity Test";
+        h0 = "All panels are stationary",
+        h1 = "Some panels have a unit root (non-stationary)",
+        spec_rows = Pair{String,Any}[
+            "Deterministic" => _regression_name(r.deterministic),
+            "Variance" => (r.hetero ? "Heteroskedastic (per-unit σ̂²)" : "Homoskedastic (pooled σ̂²)"),
+            "Units (N)" => r.n_units,
+            "Time (T)" => r.nobs,
+        ],
+        statistic = r.statistic,
+        stat_label = "Z statistic",
+        dist_label = "N(0,1) (right-tailed)",
+        pvalue = r.pvalue,
+        extra_rows = Pair{String,Any}[
+            "LM-bar" => _fmt(r.LM),
+        ],
+        critical_values = _cv_pairs(_NORMAL_RIGHT_CV),
+        reject_direction = :greater,
+    )
 end
 
 # =============================================================================
 # Panel Cointegration Tests (EV-21, #429)
-# H0: no cointegration (except: no direct H0 flip — all four share the null).
-# Pedroni panel-v is RIGHT-tailed (large positive rejects); the other six
-# Pedroni stats + Kao + Westerlund are LEFT-tailed.
 # =============================================================================
 
 function Base.show(io::IO, r::PedroniResult{T}) where {T}
-    spec_data = Any[
-        "H0"          "No cointegration in any panel";
-        "H1"          "Cointegration (homogeneous / heterogeneous)";
-        "Deterministic" _regression_name(r.trend);
-        "Regressors (k)" r.n_regressors;
-        "NW bandwidth" r.bandwidth;
-        "ADF lags"     r.adf_lags;
-        "Units (N)"    r.n_units;
-        "Time (T)"     r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "Pedroni (1999, 2004) Residual-Based Panel Cointegration Test",
-        column_labels = ["Specification", ""], alignment = [:l, :r])
+    _multi_test_spec_table(io, "Pedroni (1999, 2004) Residual-Based Panel Cointegration Test",
+        "No cointegration in any panel",
+        "Cointegration (homogeneous / heterogeneous)",
+        Pair{String,Any}[
+            "Deterministic" => _regression_name(r.trend),
+            "Regressors (k)" => r.n_regressors,
+            "NW bandwidth" => r.bandwidth,
+            "ADF lags" => r.adf_lags,
+            "Units (N)" => r.n_units,
+            "Time (T)" => r.nobs,
+        ])
     nstat = length(r.names)
     results_data = Matrix{Any}(undef, nstat, 4)
     for s in 1:nstat
         tail = s == 1 ? "right" : "left"
         results_data[s, 1] = r.names[s]
-        results_data[s, 2] = round(r.raw[s], digits=4)
-        results_data[s, 3] = string(round(r.statistics[s], digits=4), " ",
-                                    _significance_stars(r.pvalues[s]))
+        results_data[s, 2] = _fmt(r.raw[s])
+        results_data[s, 3] = _stat_with_stars(r.statistics[s], _significance_stars(r.pvalues[s]))
         results_data[s, 4] = string(_format_pvalue(r.pvalues[s]), " (", tail, ")")
     end
     _pretty_table(io, results_data;
         title = "Statistics (standardized N(0,1); panel-v right-tailed)",
         column_labels = ["Statistic", "Raw", "Std (z)", "P-value"],
-        alignment = [:l, :r, :r, :r])
-    reject = r.pvalues[4] < 0.05      # panel-ADF is the workhorse
-    conclusion = reject ?
-        "Reject H0 at 5% (panel-ADF): evidence of cointegration" :
-        "Fail to reject H0 (panel-ADF): no evidence of cointegration"
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
+        alignment = [:l, :r, :r, :r],
+    )
+    concl = string(_graded_test_conclusion(pvalue=r.pvalues[4]), " (panel-ADF)")
+    _multi_test_footer(io, concl)
 end
 
 function Base.show(io::IO, r::KaoResult{T}) where {T}
-    spec_data = Any[
-        "H0"          "No cointegration (unit root in pooled residual)";
-        "H1"          "Cointegration (homogeneous vector)";
-        "Regressors (k)" r.n_regressors;
-        "ADF lags (p)" r.lags;
-        "Kernel lags"  r.kernel_lags;
-        "ρ̂ (pooled)"   round(r.rho, digits=4);
-        "Units (N)"    r.n_units;
-        "Time (T)"     r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "Kao (1999) Residual-Based Panel Cointegration Test",
-        column_labels = ["Specification", ""], alignment = [:l, :r])
+    _multi_test_spec_table(io, "Kao (1999) Residual-Based Panel Cointegration Test",
+        "No cointegration (unit root in pooled residual)",
+        "Cointegration (homogeneous vector)",
+        Pair{String,Any}[
+            "Regressors (k)" => r.n_regressors,
+            "ADF lags (p)" => r.lags,
+            "Kernel lags" => r.kernel_lags,
+            "ρ̂ (pooled)" => _fmt(r.rho),
+            "Units (N)" => r.n_units,
+            "Time (T)" => r.nobs,
+        ])
     nstat = length(r.names)
     results_data = Matrix{Any}(undef, nstat, 3)
     for s in 1:nstat
         results_data[s, 1] = r.names[s]
-        results_data[s, 2] = string(round(r.statistics[s], digits=4), " ",
-                                    _significance_stars(r.pvalues[s]))
+        results_data[s, 2] = _stat_with_stars(r.statistics[s], _significance_stars(r.pvalues[s]))
         results_data[s, 3] = _format_pvalue(r.pvalues[s])
     end
     _pretty_table(io, results_data;
         title = "Statistics (all N(0,1), left-tailed)",
         column_labels = ["Statistic", "Value", "P-value"],
-        alignment = [:l, :r, :r])
-    reject = r.pvalues[end] < 0.05    # ADF
-    conclusion = reject ?
-        "Reject H0 at 5% (ADF): evidence of cointegration" :
-        "Fail to reject H0 (ADF): no evidence of cointegration"
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
+        alignment = [:l, :r, :r],
+    )
+    concl = string(_graded_test_conclusion(pvalue=r.pvalues[end]), " (ADF)")
+    _multi_test_footer(io, concl)
 end
 
 function Base.show(io::IO, r::WesterlundResult{T}) where {T}
     has_boot = r.bootstrap > 0
-    spec_data = Any[
-        "H0"          "No error correction (no cointegration)";
-        "H1"          "Error correction (cointegration)";
-        "Deterministic" _regression_name(r.trend);
-        "Regressors (k)" r.n_regressors;
-        "Lags / Leads" string(r.lags, " / ", r.leads);
-        "LR window"    r.lrwindow;
-        "Bootstrap"    (has_boot ? "$(r.bootstrap) reps (seed $(r.seed))" : "none");
-        "Units (N)"    r.n_units;
-        "Time (T)"     r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "Westerlund (2007) ECM Panel Cointegration Test",
-        column_labels = ["Specification", ""], alignment = [:l, :r])
+    _multi_test_spec_table(io, "Westerlund (2007) ECM Panel Cointegration Test",
+        "No error correction (no cointegration)",
+        "Error correction (cointegration)",
+        Pair{String,Any}[
+            "Deterministic" => _regression_name(r.trend),
+            "Regressors (k)" => r.n_regressors,
+            "Lags / Leads" => string(r.lags, " / ", r.leads),
+            "LR window" => r.lrwindow,
+            "Bootstrap" => (has_boot ? "$(r.bootstrap) reps (seed $(r.seed))" : "none"),
+            "Units (N)" => r.n_units,
+            "Time (T)" => r.nobs,
+        ])
     nstat = length(r.names)
     ncol = has_boot ? 4 : 3
     results_data = Matrix{Any}(undef, nstat, ncol)
     for s in 1:nstat
         results_data[s, 1] = r.names[s]
-        results_data[s, 2] = string(round(r.statistics[s], digits=4), " ",
-                                    _significance_stars(r.pvalues[s]))
+        results_data[s, 2] = _stat_with_stars(r.statistics[s], _significance_stars(r.pvalues[s]))
         results_data[s, 3] = _format_pvalue(r.pvalues[s])
         if has_boot
             results_data[s, 4] = _format_pvalue(r.bootstrap_pvalues[s])
@@ -996,48 +781,49 @@ function Base.show(io::IO, r::WesterlundResult{T}) where {T}
     align = has_boot ? [:l, :r, :r, :r] : [:l, :r, :r]
     _pretty_table(io, results_data;
         title = "Statistics (Gt/Ga group-mean, Pt/Pa pooled; left-tailed)",
-        column_labels = labels, alignment = align)
-    reject = r.pvalues[1] < 0.05      # Gt
-    conclusion = reject ?
-        "Reject H0 at 5% (Gt): evidence of cointegration" :
-        "Fail to reject H0 (Gt): no evidence of cointegration"
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
+        column_labels = labels,
+        alignment = align,
+    )
+    concl = string(_graded_test_conclusion(pvalue=r.pvalues[1]), " (Gt)")
+    _multi_test_footer(io, concl)
 end
 
 function Base.show(io::IO, r::FisherJohansenResult{T}) where {T}
     combine_name = r.combine == :mw ? "Maddala-Wu (χ²(2N))" : "Choi (inv-normal Z)"
-    spec_data = Any[
-        "H0(r)"       "rank ≤ r (against rank > r)";
-        "Combination" combine_name;
-        "Deterministic" _regression_name(r.deterministic);
-        "VAR lags (p)" r.lags;
-        "Series (n)"   r.n_series;
-        "Units (N)"    r.n_units;
-        "Est. rank"    r.rank
-    ]
-    _pretty_table(io, spec_data;
-        title = "Fisher-Type (Maddala-Wu / Choi) Panel Johansen Cointegration Test",
-        column_labels = ["Specification", ""], alignment = [:l, :r])
+    _multi_test_spec_table(io, "Fisher-Type (Maddala-Wu / Choi) Panel Johansen Cointegration Test",
+        "rank ≤ r",
+        "rank > r",
+        Pair{String,Any}[
+            "Combination" => combine_name,
+            "Deterministic" => _johansen_det_name(r.deterministic),
+            "VAR lags (p)" => r.lags,
+            "Series (n)" => r.n_series,
+            "Units (N)" => r.n_units,
+            "Est. rank" => r.rank,
+        ])
     nr = length(r.ranks)
     results_data = Matrix{Any}(undef, nr, 5)
     for j in 1:nr
         results_data[j, 1] = "r ≤ $(r.ranks[j])"
-        results_data[j, 2] = round(r.trace_statistics[j], digits=4)
+        results_data[j, 2] = _fmt(r.trace_statistics[j])
         results_data[j, 3] = string(_format_pvalue(r.trace_pvalues[j]), " ",
                                     _significance_stars(r.trace_pvalues[j]))
-        results_data[j, 4] = round(r.max_statistics[j], digits=4)
+        results_data[j, 4] = _fmt(r.max_statistics[j])
         results_data[j, 5] = string(_format_pvalue(r.max_pvalues[j]), " ",
                                     _significance_stars(r.max_pvalues[j]))
     end
     _pretty_table(io, results_data;
         title = "Combined Statistics per Rank Hypothesis (primary: :$(r.combine))",
-        column_labels = ["H0", "Trace stat", "Trace p", "Max stat", "Max p"],
-        alignment = [:l, :r, :r, :r, :r])
-    conc_data = Any[
-        "Conclusion" "Estimated cointegration rank = $(r.rank) (first non-rejected trace test at 5%)";
-        "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
+        column_labels = ["H₀", "Trace stat", "Trace p", "Max stat", "Max p"],
+        alignment = [:l, :r, :r, :r, :r],
+    )
+    concl = if r.rank == 0
+        string(_graded_test_conclusion(pvalue=r.trace_pvalues[1]), " (rank = 0)")
+    else
+        string(_graded_test_conclusion(pvalue=r.trace_pvalues[min(r.rank, nr)]),
+               " — estimated cointegration rank = $(r.rank) (first non-rejected trace test at 5%)")
+    end
+    _multi_test_footer(io, concl)
 end
 
 # =============================================================================
@@ -1045,133 +831,114 @@ end
 # =============================================================================
 
 function Base.show(io::IO, r::EngleGrangerResult)
-    spec_data = Any[
-        "H₀" "No cointegration (unit root in residuals)";
-        "H₁" "Cointegration";
-        "Deterministic terms" _regression_name(r.regression);
-        "I(1) series (N=k+1)" r.N;
-        "Augmenting lags" r.lags;
-        "Observations" r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "Engle-Granger Two-Step Cointegration Test",
-        column_labels = ["Specification", ""], alignment = [:l, :r])
-    stars = _significance_stars(r.pvalue)
-    results_data = Any[
-        "ADF statistic (τ)" string(round(r.statistic, digits=4), " ", stars);
-        "P-value (MacKinnon)" _format_pvalue(r.pvalue)
-    ]
-    _pretty_table(io, results_data;
-        title = "Results", column_labels = ["", "Value"], alignment = [:l, :r])
-    conc = r.pvalue < 0.01 ? "Reject H₀ at 1% (cointegration)" :
-           r.pvalue < 0.05 ? "Reject H₀ at 5% (cointegration)" :
-           r.pvalue < 0.10 ? "Reject H₀ at 10% (cointegration)" :
-                             "Fail to reject H₀ (no cointegration)"
-    _pretty_table(io, Any["Conclusion" conc; "Note" "*** p<0.01, ** p<0.05, * p<0.10"];
-        column_labels=["",""], alignment=[:l,:l])
+    _hypothesis_test_table(io, "Engle-Granger Two-Step Cointegration Test";
+        h0 = "No cointegration (unit root in residuals)",
+        h1 = "Cointegration",
+        spec_rows = Pair{String,Any}[
+            "Deterministic terms" => _regression_name(r.regression),
+            "I(1) series (N=k+1)" => r.N,
+            "Augmenting lags" => r.lags,
+            "Observations" => r.nobs,
+        ],
+        statistic = r.statistic,
+        stat_label = "ADF statistic (τ)",
+        dist_label = "MacKinnon cointegration",
+        pvalue = r.pvalue,
+        reject_direction = :less,
+    )
 end
 
 function Base.show(io::IO, r::PhillipsOuliarisResult)
-    spec_data = Any[
-        "H₀" "No cointegration";
-        "H₁" "Cointegration";
-        "Deterministic terms" _regression_name(r.regression);
-        "I(1) series (N=k+1)" r.N;
-        "Kernel / bandwidth" string(r.kernel, " / ", round(r.bandwidth, digits=2));
-        "Observations" r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "Phillips-Ouliaris Cointegration Test",
-        column_labels = ["Specification", ""], alignment = [:l, :r])
-    results_data = Any[
-        "Ẑ_t statistic" string(round(r.statistic, digits=4), " ", _significance_stars(r.pvalue));
-        "Ẑ_t p-value (MacKinnon)" _format_pvalue(r.pvalue);
-        "Ẑ_α statistic" string(round(r.z_alpha, digits=4), " ", _significance_stars(r.z_alpha_pvalue));
-        "Ẑ_α p-value (MC table)" _format_pvalue(r.z_alpha_pvalue)
-    ]
-    _pretty_table(io, results_data;
-        title = "Results", column_labels = ["", "Value"], alignment = [:l, :r])
-    conc = r.pvalue < 0.05 ? "Reject H₀ at 5% (cointegration)" :
-           r.pvalue < 0.10 ? "Reject H₀ at 10% (cointegration)" :
-                             "Fail to reject H₀ (no cointegration)"
-    _pretty_table(io, Any["Conclusion" conc; "Note" "*** p<0.01, ** p<0.05, * p<0.10"];
-        column_labels=["",""], alignment=[:l,:l])
+    _hypothesis_test_table(io, "Phillips-Ouliaris Cointegration Test";
+        h0 = "No cointegration",
+        h1 = "Cointegration",
+        spec_rows = Pair{String,Any}[
+            "Deterministic terms" => _regression_name(r.regression),
+            "I(1) series (N=k+1)" => r.N,
+            "Kernel / bandwidth" => string(r.kernel, " / ", _fmt(r.bandwidth; digits=2)),
+            "Observations" => r.nobs,
+        ],
+        statistic = r.statistic,
+        stat_label = "Ẑ_t statistic",
+        dist_label = "MacKinnon cointegration",
+        pvalue = r.pvalue,
+        extra_rows = Pair{String,Any}[
+            "Ẑ_α statistic" => _stat_with_stars(r.z_alpha, _significance_stars(r.z_alpha_pvalue)),
+            "Ẑ_α P-value (MC table)" => _format_pvalue(r.z_alpha_pvalue),
+        ],
+        reject_direction = :less,
+    )
 end
 
 function Base.show(io::IO, r::HansenInstabilityResult)
-    spec_data = Any[
-        "H₀" "Cointegration with stable coefficients";
-        "H₁" "Parameter instability / no cointegration";
-        "Deterministic terms" _regression_name(r.regression);
-        "Parameters (p=d+k)" r.nparam;
-        "Observations" r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "Hansen (1992) Lc Parameter-Instability Test",
-        column_labels = ["Specification", ""], alignment = [:l, :r])
-    results_data = Any[
-        "Lc statistic" string(round(r.statistic, digits=4), " ", _significance_stars(r.pvalue));
-        "P-value (MC table)" _format_pvalue(r.pvalue)
-    ]
-    _pretty_table(io, results_data;
-        title = "Results", column_labels = ["", "Value"], alignment = [:l, :r])
-    conc = r.pvalue < 0.01 ? "Reject H₀ at 1% (unstable / no cointegration)" :
-           r.pvalue < 0.05 ? "Reject H₀ at 5% (unstable / no cointegration)" :
-           r.pvalue < 0.10 ? "Reject H₀ at 10% (unstable / no cointegration)" :
-                             "Fail to reject H₀ (stable cointegration)"
-    _pretty_table(io, Any["Conclusion" conc; "Note" "*** p<0.01, ** p<0.05, * p<0.10"];
-        column_labels=["",""], alignment=[:l,:l])
+    kc = clamp(r.k, 1, 5)
+    cv_tup = HANSEN_LC_CV[r.regression][kc]   # (cv10, cv5, cv1)
+    cv_dict = Dict{Int,Float64}(1 => cv_tup[3], 5 => cv_tup[2], 10 => cv_tup[1])
+    pval_str, stars = _cv_bounded_display(r.statistic, r.pvalue, cv_dict;
+                                          reject_direction=:greater)
+    concl = _graded_test_conclusion(
+        statistic = r.statistic,
+        cv_1 = cv_dict[1], cv_5 = cv_dict[5], cv_10 = cv_dict[10],
+        reject_direction = :greater,
+    )
+    _hypothesis_test_table(io, "Hansen (1992) Lc Parameter-Instability Test";
+        h0 = "Cointegration with stable coefficients",
+        h1 = "Parameter instability / no cointegration",
+        spec_rows = Pair{String,Any}[
+            "Deterministic terms" => _regression_name(r.regression),
+            "Parameters (p=d+k)" => r.nparam,
+            "Observations" => r.nobs,
+        ],
+        statistic = r.statistic,
+        stat_label = "Lc statistic",
+        dist_label = "Hansen (1992) MC table",
+        pvalue = pval_str,
+        stars = stars,
+        conclusion = concl,
+        reject_direction = :greater,
+    )
 end
 
 function Base.show(io::IO, r::ParkAddedResult)
-    spec_data = Any[
-        "H₀" "Genuine cointegration (I(0) errors)";
-        "H₁" "Spurious regression (I(1) errors)";
-        "Deterministic terms" _regression_name(r.regression);
-        "Superfluous trends (q_add)" r.q_add;
-        "Base trend order (p)" r.base_order;
-        "Observations" r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "Park (1990) Added-Variables H(p,q) Test",
-        column_labels = ["Specification", ""], alignment = [:l, :r])
-    results_data = Any[
-        "H(p,q) statistic" string(round(r.statistic, digits=4), " ", _significance_stars(r.pvalue));
-        "P-value (χ²($(r.q_add)))" _format_pvalue(r.pvalue)
-    ]
-    _pretty_table(io, results_data;
-        title = "Results", column_labels = ["", "Value"], alignment = [:l, :r])
-    conc = r.pvalue < 0.01 ? "Reject H₀ at 1% (spurious)" :
-           r.pvalue < 0.05 ? "Reject H₀ at 5% (spurious)" :
-           r.pvalue < 0.10 ? "Reject H₀ at 10% (spurious)" :
-                             "Fail to reject H₀ (cointegration)"
-    _pretty_table(io, Any["Conclusion" conc; "Note" "*** p<0.01, ** p<0.05, * p<0.10"];
-        column_labels=["",""], alignment=[:l,:l])
+    _hypothesis_test_table(io, "Park (1990) Added-Variables H(p,q) Test";
+        h0 = "Genuine cointegration (I(0) errors)",
+        h1 = "Spurious regression (I(1) errors)",
+        spec_rows = Pair{String,Any}[
+            "Deterministic terms" => _regression_name(r.regression),
+            "Superfluous trends (q_add)" => r.q_add,
+            "Base trend order (p)" => r.base_order,
+            "Observations" => r.nobs,
+        ],
+        statistic = r.statistic,
+        stat_label = "H(p,q) statistic",
+        dist_label = "χ²($(r.q_add))",
+        pvalue = r.pvalue,
+        reject_direction = :greater,
+    )
 end
 
+# =============================================================================
 # Dumitrescu-Hurlin panel Granger non-causality test (EV-24, #432)
 # =============================================================================
 
 function Base.show(io::IO, r::DumitrescuHurlinResult{T}) where {T}
     has_boot = r.bootstrap > 0 && isfinite(r.bootstrap_pvalue)
-    spec_data = Any[
-        "H₀"           "$(r.cause) does not Granger-cause $(r.effect) for any unit";
-        "H₁"           "$(r.cause) Granger-causes $(r.effect) for some units";
-        "Lag order (p)" r.p;
-        "Units used (N)" r.N;
-        "Eff. sample (T̄)" r.nobs;
-        "Units skipped"  r.n_skipped;
-        "Bootstrap"      (has_boot ? "$(r.bootstrap) reps (seed $(r.seed))" : "none")
-    ]
-    _pretty_table(io, spec_data;
-        title = "Dumitrescu-Hurlin (2012) Panel Granger Non-Causality Test",
-        column_labels = ["Specification", ""], alignment = [:l, :r])
+    _multi_test_spec_table(io, "Dumitrescu-Hurlin (2012) Panel Granger Non-Causality Test",
+        "$(r.cause) does not Granger-cause $(r.effect) for any unit",
+        "$(r.cause) Granger-causes $(r.effect) for some units",
+        Pair{String,Any}[
+            "Lag order (p)" => r.p,
+            "Units used (N)" => r.N,
+            "Eff. sample (T̄)" => r.nobs,
+            "Units skipped" => r.n_skipped,
+            "Bootstrap" => (has_boot ? "$(r.bootstrap) reps (seed $(r.seed))" : "none"),
+        ])
 
     results_data = Any[
         "W̄ (avg Wald, χ²(p))"  _fmt(r.Wbar);
-        "Z̄ (asymptotic)"       string(_fmt(r.Zbar), " ", _significance_stars(r.Zbar_pvalue));
+        "Z̄ (asymptotic)"       _stat_with_stars(r.Zbar, _significance_stars(r.Zbar_pvalue));
         "  P-value (Z̄)"        _format_pvalue(r.Zbar_pvalue);
-        "Z̃ (small-T)"          string(_fmt(r.Ztilde), " ", _significance_stars(r.Ztilde_pvalue));
+        "Z̃ (small-T)"          _stat_with_stars(r.Ztilde, _significance_stars(r.Ztilde_pvalue));
         "  P-value (Z̃)"        _format_pvalue(r.Ztilde_pvalue)
     ]
     if has_boot
@@ -1180,84 +947,70 @@ function Base.show(io::IO, r::DumitrescuHurlinResult{T}) where {T}
     end
     _pretty_table(io, results_data;
         title = "Results (right-tailed)",
-        column_labels = ["Statistic", "Value"], alignment = [:l, :r])
+        column_labels = ["Statistic", "Value"],
+        alignment = [:l, :r],
+    )
 
-    pv = r.Ztilde_pvalue
-    conclusion = if pv < 0.01
-        "Reject H₀ at 1% — $(r.cause) Granger-causes $(r.effect) for some units"
-    elseif pv < 0.05
-        "Reject H₀ at 5% — $(r.cause) Granger-causes $(r.effect) for some units"
-    elseif pv < 0.10
-        "Reject H₀ at 10% — $(r.cause) Granger-causes $(r.effect) for some units"
-    else
-        "Fail to reject H₀ — no evidence that $(r.cause) Granger-causes $(r.effect)"
-    end
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10 (on Z̃)"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
+    concl = string(_graded_test_conclusion(pvalue=r.Ztilde_pvalue), " (on Z̃)")
+    _multi_test_footer(io, concl; note="*** p<0.01, ** p<0.05, * p<0.10 (on Z̃)")
 end
 
 # =============================================================================
 # EDF goodness-of-fit battery (EV-26, #434)
-# H₀: data follow the (specified/estimated) distribution; large statistic rejects.
 # =============================================================================
 
 function Base.show(io::IO, r::EDFTestResult{T}) where {T}
     param_mode = r.params == :estimate ? "estimated (ML)" : "specified"
     theta_str = isempty(r.theta) ? "—" :
         join([_fmt(t; digits=4) for t in r.theta], ", ")
-    spec_data = Any[
-        "H₀" "Data follow the $(_EDF_DIST_LABEL[r.dist]) distribution";
-        "H₁" "Data do not follow the $(_EDF_DIST_LABEL[r.dist]) distribution";
-        "Statistic" _EDF_TEST_LABEL[r.test];
-        "Distribution" _EDF_DIST_LABEL[r.dist];
-        "Parameters" "$param_mode: $theta_str";
-        "Null case" r.case;
-        "Observations" r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "EDF Goodness-of-Fit Test",
-        column_labels = ["Specification", ""], alignment = [:l, :r])
-
     has_p = isfinite(r.pvalue)
-    stars = has_p ? _significance_stars(r.pvalue) : ""
-    stat_label = r.statistic == r.raw_statistic ? "Statistic" : "Modified statistic"
-    results_data = Any[
-        stat_label            string(_fmt(r.statistic), " ", stars);
-        "Raw EDF statistic"   _fmt(r.raw_statistic);
-        "P-value"             (has_p ? _format_pvalue(r.pvalue) : "n/a (no null table)")
-    ]
-    _pretty_table(io, results_data;
-        title = "Results (right-tailed)",
-        column_labels = ["", "Value"], alignment = [:l, :r])
-
-    if !isempty(r.critical_values)
-        cv_data = Matrix{Any}(undef, 1, 3)
-        cv_data[1, :] = [_fmt(r.critical_values[1]; digits=4),
-                         _fmt(r.critical_values[5]; digits=4),
-                         _fmt(r.critical_values[10]; digits=4)]
-        _pretty_table(io, cv_data;
-            title = "Critical Values",
-            column_labels = ["1%", "5%", "10%"], alignment = :r)
-    end
-
-    conclusion = if !has_p
-        "No published null table for this estimated family — inspect the statistic"
-    elseif r.pvalue < 0.01
-        "Reject H₀ at 1% — data do not follow the $(_EDF_DIST_LABEL[r.dist]) distribution"
-    elseif r.pvalue < 0.05
-        "Reject H₀ at 5% — data do not follow the $(_EDF_DIST_LABEL[r.dist]) distribution"
-    elseif r.pvalue < 0.10
-        "Reject H₀ at 10% — data do not follow the $(_EDF_DIST_LABEL[r.dist]) distribution"
+    has_cv = !isempty(r.critical_values)
+    is_bounded_interp = has_p && has_cv && (
+        (r.params === :specified && r.test in (:cvm, :watson)) ||
+        (r.params === :estimate && r.dist === :normal && r.test === :watson)
+    )
+    pval_arg, stars_arg, concl_arg = if !has_p
+        ("n/a (no null table)", "", "Inconclusive — no published null table for this estimated family")
+    elseif is_bounded_interp
+        pstr, st = _cv_bounded_display(r.statistic, r.pvalue, r.critical_values; reject_direction=:greater)
+        cc = _graded_test_conclusion(
+            statistic = r.statistic,
+            cv_1 = r.critical_values[1],
+            cv_5 = r.critical_values[5],
+            cv_10 = r.critical_values[10],
+            reject_direction = :greater,
+        )
+        (pstr, st, cc)
     else
-        "Fail to reject H₀ — no evidence against the $(_EDF_DIST_LABEL[r.dist]) fit"
+        (r.pvalue, _significance_stars(r.pvalue), _graded_test_conclusion(pvalue=r.pvalue))
     end
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
+
+    _hypothesis_test_table(io, "EDF Goodness-of-Fit Test";
+        h0 = "Data follow the $(_EDF_DIST_LABEL[r.dist]) distribution",
+        h1 = "Data do not follow the $(_EDF_DIST_LABEL[r.dist]) distribution",
+        spec_rows = Pair{String,Any}[
+            "Statistic" => _EDF_TEST_LABEL[r.test],
+            "Distribution" => _EDF_DIST_LABEL[r.dist],
+            "Parameters" => "$param_mode: $theta_str",
+            "Null case" => r.case,
+            "Observations" => r.nobs,
+        ],
+        statistic = r.statistic,
+        stat_label = (r.statistic == r.raw_statistic ? "Statistic" : "Modified statistic"),
+        dist_label = "EDF (right-tailed)",
+        pvalue = pval_arg,
+        stars = stars_arg,
+        extra_rows = Pair{String,Any}[
+            "Raw EDF statistic" => _fmt(r.raw_statistic),
+        ],
+        critical_values = (has_cv ? _cv_pairs(r.critical_values) : nothing),
+        conclusion = concl_arg,
+        reject_direction = :greater,
+    )
 end
 
 # =============================================================================
-# Equality-of-distribution + rank-correlation "Basic statistics" battery
-# (EV-34, #442)
+# Equality-of-distribution + rank-correlation "Basic statistics" battery (EV-34, #442)
 # =============================================================================
 
 const _EQ_TEST_LABELS = Dict{Symbol,String}(
@@ -1298,44 +1051,28 @@ const _EQ_STAT_LABELS = Dict{Symbol,String}(
     :siegel_tukey         => "Rank-sum (group 1)",
 )
 
-# Tests whose primary statistic is on an F distribution (two df values).
 _eq_is_ftest(name::Symbol) = name in (:anova, :welch_anova, :variance_f, :levene, :brown_forsythe)
 
 function Base.show(io::IO, ::MIME"text/plain", r::EqualityTestResult{T}) where {T}
-    stars = _significance_stars(r.pvalue)
     isf = _eq_is_ftest(r.test_name)
     df_str = isf ? string("(", _fmt(r.df1), ", ", _fmt(r.df2), ")") : _fmt(r.df1)
-    spec_data = Any[
-        "H₀"            "Groups share a common distribution / parameter";
-        "H₁"            "Groups differ";
-        "Method"        r.detail;
-        "Groups"        r.n_groups;
-        "Group sizes"   string(r.group_sizes);
-        "Null"          (r.exact ? "exact" : "asymptotic approximation")
-    ]
-    _pretty_table(io, spec_data;
-        title = "Equality Test: $(get(_EQ_TEST_LABELS, r.test_name, string(r.test_name)))",
-        column_labels = ["Specification", ""], alignment = [:l, :r])
-
-    results_data = Any[
-        get(_EQ_STAT_LABELS, r.test_name, "Statistic")  string(_fmt(r.statistic), " ", stars);
-        "Degrees of freedom"                             df_str;
-        "P-value"                                        _format_pvalue(r.pvalue)
-    ]
-    _pretty_table(io, results_data;
-        title = "Results", column_labels = ["", "Value"], alignment = [:l, :r])
-
-    conclusion = if r.pvalue < 0.01
-        "Reject H₀ at 1% significance level"
-    elseif r.pvalue < 0.05
-        "Reject H₀ at 5% significance level"
-    elseif r.pvalue < 0.10
-        "Reject H₀ at 10% significance level"
-    else
-        "Fail to reject H₀"
-    end
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
+    _hypothesis_test_table(io, "Equality Test: $(get(_EQ_TEST_LABELS, r.test_name, string(r.test_name)))";
+        h0 = "Groups share a common distribution / parameter",
+        h1 = "Groups differ",
+        spec_rows = Pair{String,Any}[
+            "Method" => r.detail,
+            "Groups" => r.n_groups,
+            "Group sizes" => string(r.group_sizes),
+            "Null" => (r.exact ? "exact" : "asymptotic approximation"),
+        ],
+        statistic = r.statistic,
+        stat_label = get(_EQ_STAT_LABELS, r.test_name, "Statistic"),
+        pvalue = r.pvalue,
+        extra_rows = Pair{String,Any}[
+            "Degrees of freedom" => df_str,
+        ],
+        reject_direction = :greater,
+    )
 end
 
 # =============================================================================
@@ -1344,27 +1081,24 @@ end
 
 function Base.show(io::IO, r::VarianceRatioResult{T}) where {T}
     has_boot = r.bootstrap > 0 && isfinite(r.cd_boot_pvalue)
-    spec_data = Any[
-        "H₀"              "Series is a random walk (VR(q)=1 ∀ q)";
-        "H₁"              "Increments serially dependent (VR(q)≠1)";
-        "Method"          (r.method === :wright ? "Lo-MacKinlay + Wright ranks/signs" : "Lo-MacKinlay");
-        "Aggregations (q)" string(r.q);
-        "Observations"    r.nobs;
-        "Bootstrap"       (has_boot ? "$(r.bootstrap) reps, $(r.boot_weights) (seed $(r.seed))" : "none")
-    ]
-    _pretty_table(io, spec_data;
-        title = "Variance-Ratio (Random-Walk) Test",
-        column_labels = ["Specification", ""], alignment = [:l, :r])
+    _multi_test_spec_table(io, "Variance-Ratio (Random-Walk) Test",
+        "Series is a random walk (VR(q)=1 ∀ q)",
+        "Increments serially dependent (VR(q)≠1)",
+        Pair{String,Any}[
+            "Method" => (r.method === :wright ? "Lo-MacKinlay + Wright ranks/signs" : "Lo-MacKinlay"),
+            "Aggregations (q)" => string(r.q),
+            "Observations" => r.nobs,
+            "Bootstrap" => (has_boot ? "$(r.bootstrap) reps, $(r.boot_weights) (seed $(r.seed))" : "none"),
+        ])
 
-    # Per-q Lo-MacKinlay table.
     nq = length(r.q)
     ncol = has_boot ? 6 : 5
     vr_data = Matrix{Any}(undef, nq, ncol)
     for i in 1:nq
         vr_data[i, 1] = r.q[i]
         vr_data[i, 2] = _fmt(r.vr[i])
-        vr_data[i, 3] = string(_fmt(r.z[i]), " ", _significance_stars(r.z_pvalue[i]))
-        vr_data[i, 4] = string(_fmt(r.z_star[i]), " ", _significance_stars(r.z_star_pvalue[i]))
+        vr_data[i, 3] = _stat_with_stars(r.z[i], _significance_stars(r.z_pvalue[i]))
+        vr_data[i, 4] = _stat_with_stars(r.z_star[i], _significance_stars(r.z_star_pvalue[i]))
         vr_data[i, 5] = _format_pvalue(r.z_star_pvalue[i])
         has_boot && (vr_data[i, 6] = _format_pvalue(r.z_star_boot_pvalue[i]))
     end
@@ -1374,32 +1108,32 @@ function Base.show(io::IO, r::VarianceRatioResult{T}) where {T}
     _pretty_table(io, vr_data;
         title = "Lo-MacKinlay Variance Ratios",
         column_labels = vr_labels,
-        alignment = [:r, :r, :r, :r, :r, :r][1:ncol])
+        alignment = fill(:r, ncol),
+    )
 
-    # Wright rank / sign statistics.
     if r.wright
         w_data = Matrix{Any}(undef, nq, 7)
         for i in 1:nq
             w_data[i, 1] = r.q[i]
-            w_data[i, 2] = string(_fmt(r.R1[i]), " ", _significance_stars(r.R1_pvalue[i]))
+            w_data[i, 2] = _stat_with_stars(r.R1[i], _significance_stars(r.R1_pvalue[i]))
             w_data[i, 3] = _format_pvalue(r.R1_pvalue[i])
-            w_data[i, 4] = string(_fmt(r.R2[i]), " ", _significance_stars(r.R2_pvalue[i]))
+            w_data[i, 4] = _stat_with_stars(r.R2[i], _significance_stars(r.R2_pvalue[i]))
             w_data[i, 5] = _format_pvalue(r.R2_pvalue[i])
-            w_data[i, 6] = string(_fmt(r.S1[i]), " ", _significance_stars(r.S1_pvalue[i]))
+            w_data[i, 6] = _stat_with_stars(r.S1[i], _significance_stars(r.S1_pvalue[i]))
             w_data[i, 7] = _format_pvalue(r.S1_pvalue[i])
         end
         _pretty_table(io, w_data;
             title = "Wright (2000) Rank / Sign Statistics (simulated null)",
             column_labels = ["q", "R1", "P(R1)", "R2", "P(R2)", "S1", "P(S1)"],
-            alignment = [:r, :r, :r, :r, :r, :r, :r])
+            alignment = fill(:r, 7),
+        )
     end
 
-    # Chow-Denning joint test.
     primary_asy = r.robust ? r.cd_star_pvalue : r.cd_pvalue
     joint_data = Any[
-        "CD (homoskedastic)"  string(_fmt(r.cd_stat), " ", _significance_stars(r.cd_pvalue));
+        "CD (homoskedastic)"  _stat_with_stars(r.cd_stat, _significance_stars(r.cd_pvalue));
         "  P-value (SMM)"     _format_pvalue(r.cd_pvalue);
-        "CD* (robust)"        string(_fmt(r.cd_star_stat), " ", _significance_stars(r.cd_star_pvalue));
+        "CD* (robust)"        _stat_with_stars(r.cd_star_stat, _significance_stars(r.cd_star_pvalue));
         "  P-value (SMM)"     _format_pvalue(r.cd_star_pvalue)
     ]
     if has_boot
@@ -1408,21 +1142,14 @@ function Base.show(io::IO, r::VarianceRatioResult{T}) where {T}
     end
     _pretty_table(io, joint_data;
         title = "Chow-Denning Joint Test (max|Z|)",
-        column_labels = ["Statistic", "Value"], alignment = [:l, :r])
+        column_labels = ["Statistic", "Value"],
+        alignment = [:l, :r],
+    )
 
     pv = has_boot ? r.cd_boot_pvalue : primary_asy
     branch = r.robust ? "robust" : "homoskedastic"
-    conclusion = if pv < 0.01
-        "Reject H₀ at 1% — series is not a random walk ($branch Chow-Denning)"
-    elseif pv < 0.05
-        "Reject H₀ at 5% — series is not a random walk ($branch Chow-Denning)"
-    elseif pv < 0.10
-        "Reject H₀ at 10% — series is not a random walk ($branch Chow-Denning)"
-    else
-        "Fail to reject H₀ — series consistent with a random walk"
-    end
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10 (two-sided)"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
+    concl = string(_graded_test_conclusion(pvalue=pv), " ($branch Chow-Denning)")
+    _multi_test_footer(io, concl; note="*** p<0.01, ** p<0.05, * p<0.10 (two-sided)")
 end
 
 # =============================================================================
@@ -1431,18 +1158,16 @@ end
 
 function Base.show(io::IO, r::BDSResult{T}) where {T}
     has_boot = r.bootstrap > 0
-    spec_data = Any[
-        "H₀"                 "Observations are iid (independent)";
-        "H₁"                 "Observations are not iid (nonlinear dependence / chaos)";
-        "Embedding dims (m)" string(collect(r.m));
-        "ε multipliers"      string("[", join(_fmt.(r.eps_frac), ", "), "] × sd");
-        "Sample sd"          _fmt(r.sd);
-        "Observations (T)"   r.nobs;
-        "Bootstrap"          (has_boot ? "$(r.bootstrap) reps (seed $(r.seed))" : "none")
-    ]
-    _pretty_table(io, spec_data;
-        title = "BDS Independence Test (Brock-Dechert-Scheinkman-LeBaron 1996)",
-        column_labels = ["Specification", ""], alignment = [:l, :r])
+    _multi_test_spec_table(io, "BDS Independence Test (Brock-Dechert-Scheinkman-LeBaron 1996)",
+        "Observations are iid (independent)",
+        "Observations are not iid (nonlinear dependence / chaos)",
+        Pair{String,Any}[
+            "Embedding dims (m)" => string(collect(r.m)),
+            "ε multipliers" => string("[", join(_fmt.(r.eps_frac), ", "), "] × sd"),
+            "Sample sd" => _fmt(r.sd),
+            "Observations (T)" => r.nobs,
+            "Bootstrap" => (has_boot ? "$(r.bootstrap) reps (seed $(r.seed))" : "none"),
+        ])
 
     ncol = has_boot ? 6 : 5
     rows = length(r.m) * length(r.eps)
@@ -1456,7 +1181,7 @@ function Base.show(io::IO, r::BDSResult{T}) where {T}
             data[ri, 1] = m
             data[ri, 2] = _fmt(eps)
             data[ri, 3] = _fmt(r.C[im, je])
-            data[ri, 4] = isfinite(w) ? string(_fmt(w), " ", _significance_stars(p)) : "NaN"
+            data[ri, 4] = isfinite(w) ? _stat_with_stars(w, _significance_stars(p)) : "NaN"
             data[ri, 5] = isfinite(p) ? _format_pvalue(p) : "NaN"
             if has_boot
                 pb = r.boot_pvalue[im, je]
@@ -1466,20 +1191,17 @@ function Base.show(io::IO, r::BDSResult{T}) where {T}
     end
     labels = has_boot ? ["m", "ε", "C_m", "w (z)", "P-value", "Boot P"] :
                         ["m", "ε", "C_m", "w (z)", "P-value"]
-    align = has_boot ? [:r, :r, :r, :r, :r, :r] : [:r, :r, :r, :r, :r]
     _pretty_table(io, data;
         title = "Results (two-sided N(0,1); one row per (m, ε))",
-        column_labels = labels, alignment = align)
+        column_labels = labels,
+        alignment = fill(:r, ncol),
+    )
 
     pmin = minimum(r.pvalue)
-    conclusion = pmin < 0.01 ? "Reject H₀ at 1% — series is not iid" :
-                 pmin < 0.05 ? "Reject H₀ at 5% — series is not iid" :
-                 pmin < 0.10 ? "Reject H₀ at 10% — series is not iid" :
-                               "Fail to reject H₀ — no evidence against iid"
-    note = r.small_sample ? "T<200: asymptotic p-values unreliable — prefer bootstrap" :
+    concl = string(_graded_test_conclusion(pvalue=pmin), " (min P-value across (m, ε))")
+    note = r.small_sample ? "T<200: asymptotic p-values unreliable — prefer bootstrap; *** p<0.01, ** p<0.05, * p<0.10" :
                             "*** p<0.01, ** p<0.05, * p<0.10"
-    conc_data = Any["Conclusion" conclusion; "Note" note]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
+    _multi_test_footer(io, concl; note=note)
 end
 
 # =============================================================================
@@ -1487,7 +1209,6 @@ end
 # =============================================================================
 
 function Base.show(io::IO, ::MIME"text/plain", r::CorTestResult{T}) where {T}
-    stars = _significance_stars(r.pvalue)
     method_name = r.method === :pearson ? "Pearson product-moment" :
                   r.method === :spearman ? "Spearman rank" : "Kendall rank"
     coef_label = r.method === :pearson ? "Correlation r" :
@@ -1496,101 +1217,63 @@ function Base.show(io::IO, ::MIME"text/plain", r::CorTestResult{T}) where {T}
     stat_label = r.method === :pearson ? "t statistic" :
                  r.method === :spearman ? "S statistic" :
                  (r.exact ? "T (concordant)" : "z statistic")
-    spec_data = Any[
-        "H₀"           "No association (coefficient = 0)";
-        "H₁"           "Nonzero association";
-        "Method"       r.detail;
-        "Observations" r.n;
-        "Null"         (r.exact ? "exact" : "asymptotic approximation")
-    ]
-    _pretty_table(io, spec_data;
-        title = "Correlation Test: $(method_name)",
-        column_labels = ["Specification", ""], alignment = [:l, :r])
-
-    results_data = Any[
-        coef_label   string(_fmt(r.estimate), " ", stars);
-        stat_label   _fmt(r.statistic);
-        "P-value"    _format_pvalue(r.pvalue)
+    extra_rows = Pair{String,Any}[
+        coef_label => _fmt(r.estimate),
     ]
     if r.method === :pearson && isfinite(r.ci_lower)
-        results_data = vcat(results_data,
-            Any["$(_ci_pct(r.conf_level))% CI" string("[", _fmt(r.ci_lower), ", ", _fmt(r.ci_upper), "]")])
+        push!(extra_rows, "$(_ci_pct(r.conf_level))% CI" =>
+            string("[", _fmt(r.ci_lower), ", ", _fmt(r.ci_upper), "]"))
     end
-    _pretty_table(io, results_data;
-        title = "Results", column_labels = ["", "Value"], alignment = [:l, :r])
-
-    conclusion = if r.pvalue < 0.01
-        "Reject H₀ at 1% — significant association"
-    elseif r.pvalue < 0.05
-        "Reject H₀ at 5% — significant association"
-    elseif r.pvalue < 0.10
-        "Reject H₀ at 10% — marginal association"
-    else
-        "Fail to reject H₀ — no significant association"
-    end
-    conc_data = Any["Conclusion" conclusion; "Note" "*** p<0.01, ** p<0.05, * p<0.10"]
-    _pretty_table(io, conc_data; column_labels=["",""], alignment=[:l,:l])
+    _hypothesis_test_table(io, "Correlation Test: $(method_name)";
+        h0 = "No association (coefficient = 0)",
+        h1 = "Nonzero association",
+        spec_rows = Pair{String,Any}[
+            "Method" => r.detail,
+            "Observations" => r.n,
+            "Null" => (r.exact ? "exact" : "asymptotic approximation"),
+        ],
+        statistic = r.statistic,
+        stat_label = stat_label,
+        pvalue = r.pvalue,
+        extra_rows = extra_rows,
+        reject_direction = :abs,
+    )
 end
 
-# Plain 2-arg forwarders so report()/print render the same table (EV-34).
 Base.show(io::IO, r::EqualityTestResult) = show(io, MIME"text/plain"(), r)
 Base.show(io::IO, r::CorTestResult) = show(io, MIME"text/plain"(), r)
 
 # =============================================================================
-# Explosive / rational-bubble detection (EV-30, #438). RIGHT-TAILED sup-ADF:
-# reject the unit-root null for a LARGE statistic (stat > CV), upper quantiles.
-# Unique trailing section (episode roster) — do not rely on shared trailing
-# lines when cherry-picking this branch.
+# Explosive / rational-bubble detection (EV-30, #438)
 # =============================================================================
+
 function Base.show(io::IO, r::BubbleResult)
     kind_name = r.kind == :sadf ? "Supremum ADF (SADF)" : "Generalized Supremum ADF (GSADF)"
     provenance = r.kind == :sadf ? "Phillips-Wu-Yu (2011)" : "Phillips-Shi-Yu (2015)"
     cv_label = r.cv_method == :wildboot ? "wild bootstrap (Phillips-Shi 2020)" : "asymptotic MC"
-    spec_data = Any[
-        "H₀" "Unit root (no explosive behaviour)";
-        "H₁" "Mildly explosive root (bubble) — right-tailed";
-        "Statistic" kind_name;
-        "Min. window r₀" string(round(r.r0, digits=4));
-        "Augmenting lags" r.adflag;
-        "Critical values" string(cv_label, ", ", r.mc_reps, " reps");
-        "Observations" r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = string(kind_name, " Bubble Test — ", provenance),
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
+    _hypothesis_test_table(io, string(kind_name, " Bubble Test — ", provenance);
+        h0 = "Unit root (no explosive behaviour)",
+        h1 = "Mildly explosive root (bubble) — right-tailed",
+        spec_rows = Pair{String,Any}[
+            "Statistic" => kind_name,
+            "Min. window r₀" => _fmt(r.r0),
+            "Augmenting lags" => r.adflag,
+            "Critical values" => string(cv_label, ", ", r.mc_reps, " reps"),
+            "Observations" => r.nobs,
+        ],
+        statistic = r.statistic,
+        stat_label = "Sup statistic",
+        dist_label = string("Right-tailed (", cv_label, ")"),
+        pvalue = r.pvalue,
+        critical_values = _cv_pairs(r.critical_values),
+        reject_direction = :greater,
+        note = "Reject when statistic > CV (right-tailed); *** p<0.01, ** p<0.05, * p<0.10",
     )
-    stars = _significance_stars(r.pvalue)
-    results_data = Any[
-        "Sup statistic" string(round(r.statistic, digits=4), " ", stars);
-        "P-value" _format_pvalue(r.pvalue)
-    ]
-    _pretty_table(io, results_data;
-        title = "Results", column_labels = ["", "Value"], alignment = [:l, :r])
-    cv_data = Matrix{Any}(undef, 1, 3)
-    cv_data[1, :] = [round(r.critical_values[10], digits=3),
-                     round(r.critical_values[5], digits=3),
-                     round(r.critical_values[1], digits=3)]
-    _pretty_table(io, cv_data;
-        title = "Right-Tailed Critical Values (upper quantiles)",
-        column_labels = ["10%", "5%", "1%"], alignment = :r)
-    decision = if r.statistic > r.critical_values[1]
-        "Reject H₀ at 1% — explosive behaviour detected"
-    elseif r.statistic > r.critical_values[5]
-        "Reject H₀ at 5% — explosive behaviour detected"
-    elseif r.statistic > r.critical_values[10]
-        "Reject H₀ at 10% — explosive behaviour detected"
-    else
-        "Fail to reject H₀ — no evidence of a bubble"
-    end
-    dec_data = Any["Decision" decision; "Note" "reject when statistic > CV (right-tailed)"]
-    _pretty_table(io, dec_data; column_labels=["",""], alignment=[:l,:l])
 
-    # Unique trailing section: stamped bubble episode roster.
     if isempty(r.episodes)
         ep_data = Any["No bubble episodes stamped" string("(min duration ", max(1, ceil(Int, log(r.nobs))), " obs)")]
         _pretty_table(io, ep_data; title="Date-Stamped Bubble Episodes",
-            column_labels=["",""], alignment=[:l,:r])
+            column_labels=["", ""], alignment=[:l, :r])
     else
         ep_rows = Matrix{Any}(undef, length(r.episodes), 3)
         for (i, (s, e)) in enumerate(r.episodes)
@@ -1601,15 +1284,14 @@ function Base.show(io::IO, r::BubbleResult)
         _pretty_table(io, ep_rows;
             title = string("Date-Stamped Bubble Episodes (", length(r.episodes), ")"),
             column_labels = ["#", "Index range", "Duration"],
-            alignment = [:r, :c, :r])
+            alignment = [:r, :c, :r],
+        )
     end
     return nothing
 end
 
 # =============================================================================
 # Seasonal unit roots (HEGY) + ERS point-optimal test — EV-29 (#437)
-# Self-contained show methods with a UNIQUE trailing "HEGY/ERS note" section
-# (see the src/teststat/show.jl collapsed-end hazard for this series).
 # =============================================================================
 
 function _hegy_deterministic_name(d::Symbol)
@@ -1622,79 +1304,76 @@ end
 
 function Base.show(io::IO, r::HEGYResult)
     label = r.frequency == 4 ? "Quarterly (HEGY 1990)" : "Monthly (Beaulieu-Miron 1993)"
-    spec_data = Any[
-        "H₀ (each freq.)" "Unit root present at that frequency";
-        "Periodicity" label;
-        "Deterministic terms" _hegy_deterministic_name(r.deterministic);
-        "Augmenting lags" r.lags;
-        "Observations" r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "HEGY Seasonal Unit Root Test",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r])
+    _multi_test_spec_table(io, "HEGY Seasonal Unit Root Test",
+        "Unit root present at each frequency",
+        "Stationary at each frequency",
+        Pair{String,Any}[
+            "Periodicity" => label,
+            "Deterministic terms" => _hegy_deterministic_name(r.deterministic),
+            "Augmenting lags" => r.lags,
+            "Observations" => r.nobs,
+        ])
 
-    # Frequency-by-frequency table: zero, Nyquist (t-tests), harmonic pairs (F).
     nrows = 2 + length(r.pair_F) + 2
-    tbl = Matrix{Any}(undef, nrows, 5)
-    tz_reject = r.t_zero < r.t_zero_cv[5]
-    tn_reject = r.t_nyquist < r.t_nyquist_cv[5]
-    tbl[1, :] = ["ω = 0 (zero)", "t(π₁)", round(r.t_zero, digits=4),
-                 round(r.t_zero_cv[5], digits=3), tz_reject ? "reject" : "fail"]
-    tbl[2, :] = ["ω = π (Nyquist)", "t(π₂)", round(r.t_nyquist, digits=4),
-                 round(r.t_nyquist_cv[5], digits=3), tn_reject ? "reject" : "fail"]
-    for (i, F) in enumerate(r.pair_F)
-        rej = F > r.pair_F_cv[5]
-        tbl[2 + i, :] = [string("ω = ", round(r.pair_freqs[i], digits=3)),
-                         "F(pair)", round(F, digits=4),
-                         round(r.pair_F_cv[5], digits=3), rej ? "reject" : "fail"]
-    end
-    tbl[end-1, :] = ["all seasonal", "F₍seas₎", round(r.F_seasonal, digits=4), "—", "—"]
-    tbl[end, :]   = ["all frequencies", "F₍all₎", round(r.F_all, digits=4), "—", "—"]
-    _pretty_table(io, tbl;
-        title = "Frequency-by-frequency statistics (5% CV)",
-        column_labels = ["Frequency", "Stat", "Value", "CV(5%)", "Decision"],
-        alignment = [:l, :l, :r, :r, :r])
+    tbl = Matrix{Any}(undef, nrows, 7)
 
-    note = Any[
-        "Reject rule" "t < CV (left tail); F > CV (right tail)";
-        "Note" "Seasonal difference Δ_$(r.frequency) is over-differencing if all nulls reject"
-    ]
-    _pretty_table(io, note; column_labels=["HEGY note", ""], alignment=[:l, :l])
+    function fill_cv_row!(row_idx::Int, freq_lbl::String, stat_lbl::String,
+                          val::Real, cv::Dict{Int,<:Real}, dir::Symbol)
+        stars, dec = _cv_decision(val, cv[1], cv[5], cv[10]; reject_direction=dir)
+        tbl[row_idx, 1] = freq_lbl
+        tbl[row_idx, 2] = stat_lbl
+        tbl[row_idx, 3] = _stat_with_stars(val, stars)
+        tbl[row_idx, 4] = _fmt(cv[1]; digits=4)
+        tbl[row_idx, 5] = _fmt(cv[5]; digits=4)
+        tbl[row_idx, 6] = _fmt(cv[10]; digits=4)
+        tbl[row_idx, 7] = dec
+    end
+
+    fill_cv_row!(1, "ω = 0 (zero)", "t(π₁)", r.t_zero, r.t_zero_cv, :less)
+    fill_cv_row!(2, "ω = π (Nyquist)", "t(π₂)", r.t_nyquist, r.t_nyquist_cv, :less)
+    n_seas_rej = Int(r.t_nyquist < r.t_nyquist_cv[5])
+    for (i, F) in enumerate(r.pair_F)
+        fill_cv_row!(2 + i, string("ω = ", _fmt(r.pair_freqs[i]; digits=3)),
+                     "F(pair)", F, r.pair_F_cv, :greater)
+        F > r.pair_F_cv[5] && (n_seas_rej += 1)
+    end
+    tbl[end-1, :] = ["all seasonal", "F₍seas₎", _fmt(r.F_seasonal), "—", "—", "—", "—"]
+    tbl[end, :]   = ["all frequencies", "F₍all₎", _fmt(r.F_all), "—", "—", "—", "—"]
+
+    _pretty_table(io, tbl;
+        title = "Frequency-by-frequency statistics",
+        column_labels = ["Frequency", "Stat", "Value", "1% CV", "5% CV", "10% CV", "Decision"],
+        alignment = [:l, :l, :r, :r, :r, :r, :l],
+    )
+
+    zero_concl = _graded_test_conclusion(
+        statistic = r.t_zero,
+        cv_1 = r.t_zero_cv[1], cv_5 = r.t_zero_cv[5], cv_10 = r.t_zero_cv[10],
+        reject_direction = :less,
+    )
+    n_seas_total = 1 + length(r.pair_F)
+    concl = string("Zero freq.: ", zero_concl, "; seasonal: ", n_seas_rej, "/", n_seas_total, " reject at 5%")
+    _multi_test_footer(io, concl;
+        note = "t < CV (left tail) for ω = 0, π; F > CV (right tail) for pairs; *** p<0.01, ** p<0.05, * p<0.10. Seasonal Δ_$(r.frequency) over-differences if all nulls reject.")
 end
 
 function Base.show(io::IO, r::ERSResult)
-    spec_data = Any[
-        "H₀" "Series has a unit root";
-        "H₁" "Series is stationary";
-        "Detrending" _regression_name(r.regression);
-        "Observations" r.nobs
-    ]
-    _pretty_table(io, spec_data;
-        title = "ERS Point-Optimal Unit Root Test (Elliott-Rothenberg-Stock 1996)",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r])
-
-    stars = _significance_stars(r.pvalue)
-    results_data = Any[
-        "Point-optimal Pₜ" string(round(r.P_T, digits=4), " ", stars);
-        "p-value" _format_pvalue(r.pvalue)
-    ]
-    _pretty_table(io, results_data;
-        title = "Results", column_labels = ["", "Value"], alignment = [:l, :r])
-
-    cv_data = Matrix{Any}(undef, 1, 3)
-    cv_data[1, :] = [round(r.critical_values[1], digits=3),
-                     round(r.critical_values[5], digits=3),
-                     round(r.critical_values[10], digits=3)]
-    _pretty_table(io, cv_data;
-        title = "Critical Values", column_labels = ["1%", "5%", "10%"],
-        alignment = :r, row_labels = ["Pₜ"])
-
-    reject_5 = r.P_T < r.critical_values[5]
-    note = Any[
-        "Conclusion" (reject_5 ? "Reject H₀ at 5% (stationary)" : "Fail to reject H₀ (unit root)");
-        "ERS note" "Small Pₜ ⇒ reject; *** p<0.01, ** p<0.05, * p<0.10"
-    ]
-    _pretty_table(io, note; column_labels=["", ""], alignment=[:l, :l])
+    pval_str, stars = _cv_bounded_display(r.P_T, r.pvalue, r.critical_values;
+                                          reject_direction=:less)
+    _hypothesis_test_table(io, "ERS Point-Optimal Unit Root Test (Elliott-Rothenberg-Stock 1996)";
+        h0 = "Series has a unit root",
+        h1 = "Series is stationary",
+        spec_rows = Pair{String,Any}[
+            "Detrending" => _regression_name(r.regression),
+            "Observations" => r.nobs,
+        ],
+        statistic = r.P_T,
+        stat_label = "Point-optimal Pₜ",
+        dist_label = "Elliott-Rothenberg-Stock (1996)",
+        pvalue = pval_str,
+        stars = stars,
+        critical_values = _cv_pairs(r.critical_values),
+        reject_direction = :less,
+        note = "Small Pₜ rejects H₀ (left-tailed); *** p<0.01, ** p<0.05, * p<0.10",
+    )
 end

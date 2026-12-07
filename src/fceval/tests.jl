@@ -248,65 +248,104 @@ end
 
 function Base.show(io::IO, r::DMTestResult{T}) where {T}
     dname = r.hln ? "t($(r.T_obs - 1))" : "N(0,1)"
-    data = Any[
-        "DM statistic"        _fmt(r.statistic);
-        "p-value"             _format_pvalue(r.pvalue);
-        "Mean loss diff (d̄)"  _fmt(r.dbar);
-        "Horizon h"           string(r.h);
-        "Loss"                string(r.loss);
-        "HLN correction"      (r.hln ? "yes" : "no");
-        "Reference dist"      dname;
-        "Alternative"         string(r.alternative);
-        "Observations"        string(r.T_obs);
-    ]
-    _pretty_table(io, data; title = "Diebold–Mariano Test (H₀: equal predictive accuracy)",
-        column_labels = ["", ""], alignment = [:l, :r])
-    return nothing
+    h1_str = r.alternative === :two_sided ? "Unequal predictive accuracy (E[d_t] ≠ 0)" :
+             r.alternative === :greater   ? "Model 1 has larger loss (E[d_t] > 0)" :
+                                            "Model 1 has smaller loss (E[d_t] < 0)"
+    dir = r.alternative === :two_sided ? :abs :
+          r.alternative === :greater   ? :greater : :less
+    _hypothesis_test_table(io, "Diebold–Mariano Test";
+        h0 = "Equal predictive accuracy (E[d_t] = 0)",
+        h1 = h1_str,
+        spec_rows = Pair{String,Any}[
+            "Horizon h" => r.h,
+            "Loss" => string(r.loss),
+            "HLN correction" => _yesno(r.hln),
+            "Alternative" => string(r.alternative),
+            "Observations" => r.T_obs,
+        ],
+        statistic = r.statistic,
+        stat_label = "DM statistic",
+        dist_label = dname,
+        pvalue = r.pvalue,
+        extra_rows = Pair{String,Any}[
+            "Mean loss diff (d̄)" => _fmt(r.dbar),
+            "Long-run var (V̂)" => _fmt(r.lrvar),
+        ],
+        reject_direction = dir,
+    )
 end
 
 function Base.show(io::IO, r::ClarkWestResult{T}) where {T}
-    data = Any[
-        "CW statistic"       _fmt(r.statistic);
-        "p-value (1-sided)"  _format_pvalue(r.pvalue);
-        "Mean adj. diff"     _fmt(r.fbar);
-        "Horizon h"          string(r.h);
-        "Reference dist"     "N(0,1)";
-        "Observations"       string(r.T_obs);
-    ]
-    _pretty_table(io, data; title = "Clark–West Test (nested models; H₀: no MSPE improvement)",
-        column_labels = ["", ""], alignment = [:l, :r])
-    return nothing
+    h1_str = r.alternative === :greater ? "Unrestricted model improves MSPE (E[f̂_t] > 0)" :
+             r.alternative === :less    ? "E[f̂_t] < 0" : "E[f̂_t] ≠ 0"
+    dir = r.alternative === :two_sided ? :abs :
+          r.alternative === :greater   ? :greater : :less
+    _hypothesis_test_table(io, "Clark–West Test (nested models)";
+        h0 = "No MSPE improvement (E[f̂_t] ≤ 0)",
+        h1 = h1_str,
+        spec_rows = Pair{String,Any}[
+            "Horizon h" => r.h,
+            "Alternative" => string(r.alternative),
+            "Observations" => r.T_obs,
+        ],
+        statistic = r.statistic,
+        stat_label = "CW statistic",
+        dist_label = "N(0,1)",
+        pvalue = r.pvalue,
+        extra_rows = Pair{String,Any}[
+            "Mean adj. diff (f̄)" => _fmt(r.fbar),
+            "Long-run var (V̂)" => _fmt(r.lrvar),
+        ],
+        reject_direction = dir,
+    )
 end
 
 function Base.show(io::IO, r::MincerZarnowitzResult{T}) where {T}
     _coef_table(io, "Mincer–Zarnowitz Efficiency Regression (actual = a + b·fc)",
                 ["a (intercept)", "b (slope)"], T[r.a, r.b], r.se;
                 dist=:z, level=DEFAULT_CI_MACRO)
-    data = Any[
-        "Joint H₀: (a,b)=(0,1)"  "";
-        "Wald χ²(2)"             string(_fmt(r.wald), "  [p=", _format_pvalue(r.pvalue_wald), "]");
-        "F(2, $(r.T_obs-2))"     string(_fmt(r.fstat), "  [p=", _format_pvalue(r.pvalue_f), "]");
-        "HAC lags"               string(r.lags);
-        "Observations"           string(r.T_obs);
-    ]
-    _pretty_table(io, data; title = "", column_labels = ["", ""], alignment = [:l, :r])
-    return nothing
+    f_stars = _significance_stars(r.pvalue_f)
+    f_cell = isempty(f_stars) ? _fmt(r.fstat) : string(_fmt(r.fstat), " ", f_stars)
+    _hypothesis_test_table(io, "Mincer–Zarnowitz Joint Efficiency Test";
+        h0 = "(a, b) = (0, 1) (unbiased and efficient forecast)",
+        h1 = "(a, b) ≠ (0, 1) (biased or inefficient forecast)",
+        spec_rows = Pair{String,Any}[
+            "HAC lags" => r.lags,
+            "Kernel" => string(r.kernel),
+            "Observations" => r.T_obs,
+        ],
+        statistic = r.wald,
+        stat_label = "Wald χ²(2)",
+        dist_label = "χ²(2)",
+        pvalue = r.pvalue_wald,
+        extra_rows = Pair{String,Any}[
+            "F(2, $(r.T_obs - 2))" => f_cell,
+            "F P-value" => _format_pvalue(r.pvalue_f),
+        ],
+        reject_direction = :greater,
+    )
 end
 
 function Base.show(io::IO, r::ForecastEncompassingResult{T}) where {T}
-    data = Any[
-        "b₁ (fc1 weight)"        _fmt(r.b1);
-        "b₂ (fc2 weight)"        _fmt(r.b2);
-        "se(b₂)"                 _fmt(r.se_b2);
-        "t (H₀: b₂=0)"           _fmt(r.tstat);
-        "p-value"                _format_pvalue(r.pvalue);
-        "HAC lags"               string(r.lags);
-        "Observations"           string(r.T_obs);
-    ]
-    _pretty_table(io, data;
-        title = "Forecast Encompassing (H₀: fc1 encompasses fc2, b₂=0)",
-        column_labels = ["", ""], alignment = [:l, :r])
-    return nothing
+    _hypothesis_test_table(io, "Forecast Encompassing Test";
+        h0 = "fc1 encompasses fc2 (b₂ = 0)",
+        h1 = "fc2 contains incremental information (b₂ ≠ 0)",
+        spec_rows = Pair{String,Any}[
+            "HAC lags" => r.lags,
+            "Kernel" => string(r.kernel),
+            "Observations" => r.T_obs,
+        ],
+        statistic = r.tstat,
+        stat_label = "t statistic (b₂ = 0)",
+        dist_label = "t($(r.T_obs - 3))",
+        pvalue = r.pvalue,
+        extra_rows = Pair{String,Any}[
+            "b₁ (fc1 weight)" => _fmt(r.b1),
+            "b₂ (fc2 weight)" => _fmt(r.b2),
+            "Std.Err. (b₂)" => _fmt(r.se_b2),
+        ],
+        reject_direction = :abs,
+    )
 end
 
 for TT in (:DMTestResult, :ClarkWestResult, :MincerZarnowitzResult, :ForecastEncompassingResult)

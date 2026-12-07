@@ -586,27 +586,34 @@ function Base.show(io::IO, r::RegDiagnosticResult{T}) where {T}
     is_f = r.df isa Tuple
     stat_label = is_f ? "F statistic" : "χ² statistic (nR²)"
     df_str = is_f ? "($(r.df[1]), $(r.df[2]))" : string(r.df)
-    reject = r.pvalue < T(0.05)
-    concl = reject ?
-        "Reject H0 (p=$(_format_pvalue(r.pvalue)))" :
-        "Fail to reject H0 (p=$(_format_pvalue(r.pvalue)))"
-    rows = Any[
-        "Test"        r.test_name;
-        "H0"          r.h0;
-        stat_label    _fmt(r.statistic);
-        "df"          df_str;
-        "p-value"     _format_pvalue(r.pvalue);
-    ]
+    dist_lbl = is_f ? "F$(df_str)" : "χ²($(df_str))"
+    h0_low = lowercase(r.h0)
+    h1 = occursin("homoskedasticity", h0_low) ? "Heteroskedasticity present" :
+         occursin("serial correlation", h0_low) ? "Serial correlation present" :
+         occursin("functional form", h0_low) ? "Functional form misspecified" :
+         "Parameter instability / predictive failure"
+    extra = Pair{String,Any}["Degrees of freedom" => df_str]
+    r.aux_r2 > zero(T) && push!(extra, "Auxiliary R²" => _fmt(r.aux_r2))
     if r.f_stat !== nothing
-        rows = vcat(rows, Any[
-            "F statistic"  _fmt(r.f_stat);
-            "F df"         "($(r.f_df[1]), $(r.f_df[2]))";
-            "F p-value"    _format_pvalue(r.f_pvalue);
-        ])
+        f_stars = _significance_stars(r.f_pvalue)
+        f_cell = isempty(f_stars) ? _fmt(r.f_stat) : string(_fmt(r.f_stat), " ", f_stars)
+        push!(extra, "F statistic" => f_cell)
+        push!(extra, "F df" => "($(r.f_df[1]), $(r.f_df[2]))")
+        push!(extra, "F P-value" => _format_pvalue(r.f_pvalue))
     end
-    rows = vcat(rows, Any["Conclusion"  concl])
-    _pretty_table(io, rows; title = r.test_name,
-                  column_labels = ["", ""], alignment = [:l, :r])
+    _hypothesis_test_table(io, r.test_name;
+        h0 = r.h0,
+        h1 = h1,
+        spec_rows = Pair{String,Any}[
+            "Observations" => r.n,
+        ],
+        statistic = r.statistic,
+        stat_label = stat_label,
+        dist_label = dist_lbl,
+        pvalue = r.pvalue,
+        extra_rows = extra,
+        reject_direction = :greater,
+    )
 end
 
 """

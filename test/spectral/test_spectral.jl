@@ -1117,3 +1117,49 @@ end
     @test isfinite(ft.pvalue)
     @test 0.0 <= ft.pvalue <= 1.0
 end
+
+@testset "RPT-04 unified spectral test displays (#974)" begin
+    rng = Random.Xoshiro(97402)
+    y_wn = randn(rng, 200)
+    y_ar = dgp_arima(rng; phi=[0.85], T=200).y
+    y_sin = [3.0 * sin(2π * 0.2 * t) + 0.2 * randn(rng) for t in 1:200]
+
+    for obj in (
+        ljung_box_test(y_wn; lags=5),
+        ljung_box_test(y_ar; lags=5),
+        box_pierce_test(y_wn; lags=5),
+        box_pierce_test(y_ar; lags=5),
+        durbin_watson_test(y_wn),
+        fisher_test(y_sin),
+        bartlett_white_noise_test(y_ar),
+    )
+        s = sprint(show, obj)
+        @test occursin("Null hypothesis (H₀)", s)
+        @test occursin("Alternative (H₁)", s)
+        @test occursin("P-value", s)
+        @test occursin("Conclusion", s)
+        @test !occursin("\"H0\"", s)
+        @test !occursin(r"-0\.0+(?![0-9])", s)
+        for be in (:text, :latex, :html)
+            out_be = with_display_backend(be) do
+                sprint(show, obj)
+            end
+            @test !isempty(strip(out_be))
+        end
+    end
+
+    # Graded 1%/5%/10% conclusions matching printed significance stars
+    for (pv, star_tok, lvl_tok) in (
+        (0.002, "***", "1% significance level"),
+        (0.030, "**",  "5% significance level"),
+        (0.075, "*",   "10% significance level"),
+        (0.600, "",    "Fail to reject H₀ at 10% significance level"),
+    )
+        s_lb = sprint(show, MacroEconometricModels.LjungBoxResult{Float64}(12.0, pv, 5, 5, 100))
+        @test occursin(lvl_tok, s_lb)
+        !isempty(star_tok) && @test occursin(star_tok, s_lb)
+        s_bp = sprint(show, MacroEconometricModels.BoxPierceResult{Float64}(11.0, pv, 5, 5, 100))
+        @test occursin(lvl_tok, s_bp)
+        !isempty(star_tok) && @test occursin(star_tok, s_bp)
+    end
+end
