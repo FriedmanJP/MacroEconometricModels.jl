@@ -196,6 +196,10 @@ function _estimate_fe_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
 
     # Also demean just endogenous part for first-stage F
     X_endog_dm, _ = _within_demean_matrix(X_endog, groups, unique_groups)
+    X_exog_dm = X_dm[:, 1:size(X_exog, 2)]
+
+    # Strict rank condition check (#980)
+    _check_iv_rank(X_exog_dm, X_endog_dm, Z_dm; caller="estimate_xtiv")
 
     # 2SLS on demeaned data (no intercept)
     beta, XhXinv, resid_dm, _, X_hat = _tsls(y_dm, X_dm, Z_dm)
@@ -345,6 +349,10 @@ function _estimate_fd_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
     dZ_c = hcat(ones(T, n_fd), dZ)
     k_full = k + 1
 
+    # Strict rank condition check (#980)
+    dX_exog_c = hcat(ones(T, n_fd), dX[:, 1:k_exog])
+    _check_iv_rank(dX_exog_c, dX_endog, dZ_c; caller="estimate_xtiv")
+
     # 2SLS
     beta_full, XhXinv, resid_fd, fitted_fd, X_hat = _tsls(dy, dX_c, dZ_c)
     beta = beta_full[2:end]
@@ -413,6 +421,8 @@ function _estimate_re_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
     y_dm, y_gm = _within_demean(y, groups, unique_groups)
     X_dm, X_gm = _within_demean_matrix(X_full, groups, unique_groups)
     Z_dm, _ = _within_demean_matrix(Z_full, groups, unique_groups)
+    X_endog_dm, _ = _within_demean_matrix(X_endog, groups, unique_groups)
+    _check_iv_rank(X_dm[:, 1:size(X_exog, 2)], X_endog_dm, Z_dm; caller="estimate_xtiv")
 
     beta_fe, _, resid_fe, _, _ = _tsls(y_dm, X_dm, Z_dm)
     ssr_fe = dot(resid_fe, resid_fe)
@@ -691,6 +701,14 @@ function _estimate_hausman_taylor(pd::PanelData{T}, y::Vector{T},
     Z_qd_c = hcat(ones(T, n), Z_ht_qd)
     k_full = k + 1
 
+    # Strict rank condition check (#980)
+    k_tv_ex = length(tv_exog_names); k_tv_en = length(tv_endog_names)
+    k_ti_ex = length(ti_exog_names); k_ti_en = length(ti_endog_names)
+    endog_idx_ht = vcat(collect(2 + k_tv_ex:1 + k_tv_ex + k_tv_en),
+                        collect(2 + k_tv_ex + k_tv_en + k_ti_ex:1 + k_tv_ex + k_tv_en + k_ti_ex + k_ti_en))
+    exog_idx_ht = setdiff(1:k_full, endog_idx_ht)
+    _check_iv_rank(X_qd_c[:, exog_idx_ht], X_qd_c[:, endog_idx_ht], Z_qd_c; caller="estimate_xtiv")
+
     # 2SLS
     beta_full, XhXinv, resid_qd, _, X_hat = _tsls(y_qd, X_qd_c, Z_qd_c)
     beta = beta_full[2:end]
@@ -715,11 +733,6 @@ function _estimate_hausman_taylor(pd::PanelData{T}, y::Vector{T},
     # Hausman-Taylor instrument set is non-standard; partial out only the leading intercept
     # (a demeaning) as a conservative heuristic first-stage F.
     first_stage_f = _panel_first_stage_f(X_endog_qd, Z_qd_c; n_incl=1)
-    # Endogenous block in X_full_qd_c = [1 | tv_exog | tv_endog | ti_exog | ti_endog]
-    k_tv_ex = length(tv_exog_names); k_tv_en = length(tv_endog_names)
-    k_ti_ex = length(ti_exog_names); k_ti_en = length(ti_endog_names)
-    endog_idx_ht = vcat(collect(2 + k_tv_ex:1 + k_tv_ex + k_tv_en),
-                        collect(2 + k_tv_ex + k_tv_en + k_ti_ex:1 + k_tv_ex + k_tv_en + k_ti_ex + k_ti_en))
     # As for RE: quasi-demeaning retains the constant and absorbs no unit effects.
     cd_f, kp_f, sy_cv = _panel_weak_iv_diagnostics(X_qd_c, Z_qd_c, endog_idx_ht; cov_type=cov_type)
 
@@ -823,27 +836,29 @@ function estimate_xtiv(pd::PanelData{T}, depvar::Symbol, exog::Vector{Symbol},
     cov_type in (:ols, :cluster, :twoway, :driscoll_kraay) ||
         throw(ArgumentError("cov_type must be :ols, :cluster, :twoway, or :driscoll_kraay; got :$cov_type"))
 
-    # ---- Extract data columns ----
-    function _get_col(v::Symbol)
+    # ---- Extract data columns & listwise filter (#980) ----
+    function _resolve_col(v::Symbol)
         idx = findfirst(==(String(v)), pd.varnames)
         idx === nothing && throw(ArgumentError("Variable :$v not found in panel data. Available: $(pd.varnames)"))
-        pd.data[:, idx]
+        idx
     end
 
-    y = _get_col(depvar)
-    n = length(y)
-
-    groups = pd.group_id
-    time_ids = pd.time_id
-    unique_groups = sort(unique(groups))
-    N = length(unique_groups)
-
     if model == :hausman_taylor
-        # Hausman-Taylor: exog/endog are time-varying, plus time-invariant kwargs
-        X_tv_exog = length(exog) > 0 ? hcat([_get_col(v) for v in exog]...) : zeros(T, n, 0)
-        X_tv_endog = length(endog) > 0 ? hcat([_get_col(v) for v in endog]...) : zeros(T, n, 0)
-        X_ti_exog = length(time_invariant_exog) > 0 ? hcat([_get_col(v) for v in time_invariant_exog]...) : zeros(T, n, 0)
-        X_ti_endog = length(time_invariant_endog) > 0 ? hcat([_get_col(v) for v in time_invariant_endog]...) : zeros(T, n, 0)
+        needed_cols = Int[_resolve_col(depvar)]
+        for list in (exog, endog, time_invariant_exog, time_invariant_endog), v in list
+            push!(needed_cols, _resolve_col(v))
+        end
+        pd, _ = _panel_listwise_filter(pd, unique(needed_cols); caller="estimate_xtiv")
+        n = pd.T_obs
+        groups = pd.group_id
+        time_ids = pd.time_id
+        unique_groups = sort(unique(groups))
+        N = length(unique_groups)
+        y = pd.data[:, _resolve_col(depvar)]
+        X_tv_exog = length(exog) > 0 ? hcat([pd.data[:, _resolve_col(v)] for v in exog]...) : zeros(T, n, 0)
+        X_tv_endog = length(endog) > 0 ? hcat([pd.data[:, _resolve_col(v)] for v in endog]...) : zeros(T, n, 0)
+        X_ti_exog = length(time_invariant_exog) > 0 ? hcat([pd.data[:, _resolve_col(v)] for v in time_invariant_exog]...) : zeros(T, n, 0)
+        X_ti_endog = length(time_invariant_endog) > 0 ? hcat([pd.data[:, _resolve_col(v)] for v in time_invariant_endog]...) : zeros(T, n, 0)
 
         return _estimate_hausman_taylor(pd, y, X_tv_exog, X_tv_endog,
                                         X_ti_exog, X_ti_endog,
@@ -857,9 +872,22 @@ function estimate_xtiv(pd::PanelData{T}, depvar::Symbol, exog::Vector{Symbol},
     isempty(instruments) && throw(ArgumentError("instruments must be non-empty for IV estimation"))
     isempty(endog) && throw(ArgumentError("endog must be non-empty for IV estimation"))
 
-    X_exog = length(exog) > 0 ? hcat([_get_col(v) for v in exog]...) : zeros(T, n, 0)
-    X_endog = hcat([_get_col(v) for v in endog]...)
-    Z_excl = hcat([_get_col(v) for v in instruments]...)
+    needed_cols = Int[_resolve_col(depvar)]
+    for list in (exog, endog, instruments), v in list
+        push!(needed_cols, _resolve_col(v))
+    end
+    pd, _ = _panel_listwise_filter(pd, unique(needed_cols); caller="estimate_xtiv")
+
+    y = pd.data[:, _resolve_col(depvar)]
+    n = length(y)
+    groups = pd.group_id
+    time_ids = pd.time_id
+    unique_groups = sort(unique(groups))
+    N = length(unique_groups)
+
+    X_exog = length(exog) > 0 ? hcat([pd.data[:, _resolve_col(v)] for v in exog]...) : zeros(T, n, 0)
+    X_endog = hcat([pd.data[:, _resolve_col(v)] for v in endog]...)
+    Z_excl = hcat([pd.data[:, _resolve_col(v)] for v in instruments]...)
 
     # Order condition
     size(Z_excl, 2) + size(X_exog, 2) >= size(X_exog, 2) + size(X_endog, 2) ||

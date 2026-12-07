@@ -86,6 +86,7 @@ struct DIDResult{T<:AbstractFloat} <: AbstractFrequentistResult
     conf_level::T
     att_vcov::Union{Matrix{T}, Nothing}
     base_period::Symbol
+    omitted::Vector{Bool}
     manifest::Union{ReproManifest,Nothing}
 end
 
@@ -93,19 +94,16 @@ function DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period
                       group_time_att, cohorts, overall_att, overall_se, n_obs,
                       n_groups, n_treated, n_control, method, outcome_var,
                       treatment_var, control_group, cluster, conf_level,
-                      att_vcov, base_period; manifest=nothing) where {T<:AbstractFloat}
+                      att_vcov, base_period;
+                      omitted=fill(false, length(att)), manifest=nothing) where {T<:AbstractFloat}
     DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
                  group_time_att, cohorts, overall_att, overall_se, n_obs,
                  n_groups, n_treated, n_control, method, outcome_var,
                  treatment_var, control_group, cluster, conf_level, att_vcov,
-                 base_period, manifest)
+                 base_period, omitted, manifest)
 end
 
-# Back-compat outer constructors: legacy 20-arg positional calls (through `conf_level`)
-# default `att_vcov` to `nothing`, so estimators that do not supply a cross-horizon
-# covariance (and any hand-built DIDResult) compile UNCHANGED. Both short forms default
-# `base_period` to `:universal` — every estimator except Callaway-Sant'Anna normalizes
-# the reference period to an exact zero.
+# Back-compat outer constructors: legacy 20-arg & 22-arg positional calls.
 function DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
                       group_time_att, cohorts, overall_att, overall_se, n_obs,
                       n_groups, n_treated, n_control, method, outcome_var,
@@ -113,7 +111,8 @@ function DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period
     DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
                  group_time_att, cohorts, overall_att, overall_se, n_obs,
                  n_groups, n_treated, n_control, method, outcome_var,
-                 treatment_var, control_group, cluster, conf_level, nothing, :universal)
+                 treatment_var, control_group, cluster, conf_level, nothing, :universal,
+                 fill(false, length(att)), nothing)
 end
 
 function DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
@@ -124,7 +123,8 @@ function DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period
     DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
                  group_time_att, cohorts, overall_att, overall_se, n_obs,
                  n_groups, n_treated, n_control, method, outcome_var,
-                 treatment_var, control_group, cluster, conf_level, att_vcov, :universal)
+                 treatment_var, control_group, cluster, conf_level, att_vcov, :universal,
+                 fill(false, length(att)), nothing)
 end
 
 function _did_confint_rescale(est::Vector{T}, se::Vector{T}, ci_lo::Vector{T},
@@ -479,7 +479,8 @@ function Base.show(io::IO, r::DIDResult{T}) where {T}
     ref_rows = r.base_period == :varying ? Int[] :
                findall(==(r.reference_period), r.event_times)
     _coef_table(io, "Event-Study Coefficients", evt_names,
-                T.(r.att), T.(r.se); dist=:z, level=r.conf_level, ref_rows=ref_rows)
+                T.(r.att), T.(r.se); dist=:z, level=r.conf_level, ref_rows=ref_rows,
+                omitted_rows=isempty(r.omitted) ? nothing : findall(r.omitted))
 
     # Overall ATT
     println(io)

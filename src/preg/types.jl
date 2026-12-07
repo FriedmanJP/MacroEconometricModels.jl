@@ -94,10 +94,11 @@ struct PanelRegModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     ar1_rho::Union{Nothing,T,Vector{T}}
     # HDFE absorption diagnostics (T272, #371); `nothing` unless `absorb` was used.
     hdfe::Union{Nothing,NamedTuple}
+    # Collinearity-omitted regressor flags (#980).
+    omitted::Vector{Bool}
 end
 
-# Back-compatible arity: every pre-HDFE construction site omits the trailing
-# `hdfe` field, which defaults to `nothing`.
+# Back-compatible arity: pre-HDFE (29-arg) and pre-#980 (30-arg) call sites.
 PanelRegModel{T}(beta, vcov_mat, residuals, fitted, y, X,
                  r2_within, r2_between, r2_overall, sigma_u, sigma_e, rho, theta,
                  f_stat, f_pval, loglik, aic, bic, varnames, method, twoway,
@@ -107,7 +108,18 @@ PanelRegModel{T}(beta, vcov_mat, residuals, fitted, y, X,
                      r2_within, r2_between, r2_overall, sigma_u, sigma_e, rho, theta,
                      f_stat, f_pval, loglik, aic, bic, varnames, method, twoway,
                      cov_type, n_obs, n_groups, n_periods_avg, group_effects, data,
-                     dynamic_diagnostics, ar1_rho, nothing)
+                     dynamic_diagnostics, ar1_rho, nothing, fill(false, length(beta)))
+
+PanelRegModel{T}(beta, vcov_mat, residuals, fitted, y, X,
+                 r2_within, r2_between, r2_overall, sigma_u, sigma_e, rho, theta,
+                 f_stat, f_pval, loglik, aic, bic, varnames, method, twoway,
+                 cov_type, n_obs, n_groups, n_periods_avg, group_effects, data,
+                 dynamic_diagnostics, ar1_rho, hdfe) where {T<:AbstractFloat} =
+    PanelRegModel{T}(beta, vcov_mat, residuals, fitted, y, X,
+                     r2_within, r2_between, r2_overall, sigma_u, sigma_e, rho, theta,
+                     f_stat, f_pval, loglik, aic, bic, varnames, method, twoway,
+                     cov_type, n_obs, n_groups, n_periods_avg, group_effects, data,
+                     dynamic_diagnostics, ar1_rho, hdfe, fill(false, length(beta)))
 
 # =============================================================================
 # PanelIVModel — Panel IV
@@ -308,7 +320,7 @@ StatsAPI.vcov(m::PanelRegModel) = m.vcov_mat
 StatsAPI.residuals(m::PanelRegModel) = m.residuals
 StatsAPI.predict(m::PanelRegModel) = m.fitted
 StatsAPI.nobs(m::PanelRegModel) = m.n_obs
-StatsAPI.dof(m::PanelRegModel) = length(m.beta)
+StatsAPI.dof(m::PanelRegModel) = isempty(m.omitted) ? length(m.beta) : count(.!m.omitted)
 StatsAPI.loglikelihood(m::PanelRegModel) = m.loglik
 StatsAPI.aic(m::PanelRegModel) = m.aic
 StatsAPI.bic(m::PanelRegModel) = m.bic
@@ -318,8 +330,9 @@ StatsAPI.r2(m::PanelRegModel) = m.r2_within
 function StatsAPI.dof_residual(m::PanelRegModel)
     # HDFE absorption reports the exact rank of the dummy design (one-way: G;
     # two-way: G₁+G₂−components), which subsumes the `n_groups` shortcut.
-    m.hdfe !== nothing && return m.n_obs - length(m.beta) - m.hdfe.n_absorbed
-    m.n_obs - length(m.beta) - (m.method == :fe ? m.n_groups : 0)
+    k_eff = StatsAPI.dof(m)
+    m.hdfe !== nothing && return m.n_obs - k_eff - m.hdfe.n_absorbed
+    m.n_obs - k_eff - (m.method == :fe ? m.n_groups : 0)
 end
 
 function StatsAPI.stderror(m::PanelRegModel{T}) where {T}
@@ -491,7 +504,8 @@ function Base.show(io::IO, m::PanelRegModel{T}) where {T}
     )
 
     _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
-        dist = :t, dof_r = dof_residual(m))
+        dist = :t, dof_r = dof_residual(m),
+        omitted_rows = isempty(m.omitted) ? nothing : findall(m.omitted))
     _sig_legend(io)
 end
 

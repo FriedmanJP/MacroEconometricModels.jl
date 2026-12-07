@@ -252,4 +252,9 @@ const TSLS_OI_SE  = [30.985759302, 0.015573021, 0.023105637, 7.356168244, 0.0144
         @test_throws ArgumentError estimate_3sls(grunfeld_eqs(),
             [hcat(ones(_T), _GE.data[:, 3], _WH.data[:, 3])]; instruments = :perequation)
     end
+
+    @testset "DIAG-03 (#980) 3SLS rank check" begin
+        Z_rank_def = hcat(ones(_T), zeros(_T), zeros(_T))
+        @test_throws IdentificationError estimate_3sls(grunfeld_eqs(), Z_rank_def)
+    end
 end

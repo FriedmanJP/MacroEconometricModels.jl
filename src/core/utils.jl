@@ -444,3 +444,149 @@ function _parallel_for_worksteal(f::F, N::Int; n_workers::Int=Threads.nthreads()
     end
     return nothing
 end
+
+# =============================================================================
+# Collinearity Detection & IV Rank Condition (#980)
+# =============================================================================
+
+"""
+    _detect_collinear_columns(X, varnames; rtol=1e-10) -> (keep_mask, omitted_names, cond_est)
+
+Order-preserving two-pass modified Gram–Schmidt collinearity detection. Columns
+are orthogonalized sequentially in user order `1:k`, so earlier columns (such
+as an intercept and primary regressors) are retained while trailing zero or
+linearly dependent columns are flagged in `keep_mask` (`false`).
+"""
+function _detect_collinear_columns(X::AbstractMatrix{T},
+                                   varnames::AbstractVector{<:AbstractString};
+                                   rtol::Real=T(1e-10)) where {T<:AbstractFloat}
+    n, k = size(X)
+    k == 0 && return trues(0), String[], 1.0
+    length(varnames) == k || throw(DimensionMismatch(
+        "_detect_collinear_columns: expected $k varnames, got $(length(varnames))."))
+    col_norms = T[norm(@view X[:, j]) for j in 1:k]
+    max_norm = maximum(col_norms)
+    zero_tol = eps(T) * max(max_norm, one(T))
+    keep_mask = trues(k)
+    Q = Matrix{T}(undef, n, k)
+    ncols = 0
+    rtol_T = T(rtol)
+    v = Vector{T}(undef, n)
+
+    for j in 1:k
+        cnorm = col_norms[j]
+        if !isfinite(cnorm) || cnorm <= zero_tol
+            keep_mask[j] = false
+            continue
+        end
+        copyto!(v, @view(X[:, j]))
+        # Second pass preserves orthogonality under finite-precision arithmetic
+        for _pass in 1:2
+            for i in 1:ncols
+                qi = @view Q[:, i]
+                v .-= dot(qi, v) .* qi
+            end
+        end
+        res_norm = norm(v)
+        if !isfinite(res_norm) || res_norm <= rtol_T * cnorm
+            keep_mask[j] = false
+        else
+            ncols += 1
+            @views Q[:, ncols] .= v ./ res_norm
+        end
+    end
+
+    omitted_names = String[String(varnames[j]) for j in 1:k if !keep_mask[j]]
+    cond_est = if n == 0
+        Inf
+    else
+        sv = svdvals(Matrix{Float64}(X))
+        isempty(sv) ? 1.0 : (sv[end] > 0.0 ? sv[1] / sv[end] : Inf)
+    end
+    return keep_mask, omitted_names, cond_est
+end
+
+"""
+    _resolve_collinearity(X, varnames, collinearity; caller="estimation", rtol=1e-10, emit_notes=true)
+
+Validate `collinearity` (`:omit` or `:error`), run order-preserving QR detection
+on `X`, and either emit diagnostic notes (`:omit`) or throw `SingularSystemError` (`:error`).
+"""
+function _resolve_collinearity(X::AbstractMatrix{T},
+                               varnames::AbstractVector{<:AbstractString},
+                               collinearity::Symbol;
+                               caller::AbstractString="estimation",
+                               rtol::Real=T(1e-10),
+                               emit_notes::Bool=true) where {T<:AbstractFloat}
+    collinearity in (:omit, :error) || throw(ArgumentError(
+        "$caller: collinearity must be :omit or :error, got :$collinearity."))
+    keep_mask, omitted_names, cond_est = _detect_collinear_columns(X, varnames; rtol=rtol)
+    if !isempty(omitted_names)
+        if collinearity === :error
+            throw(SingularSystemError(
+                "$caller: design matrix is rank-deficient (collinear columns: " *
+                "$(join(omitted_names, ", "))); remove redundant regressors or pass collinearity=:omit.";
+                cond=cond_est, collinear_vars=omitted_names))
+        elseif emit_notes
+            for nm in omitted_names
+                @info "Note: '$nm' omitted due to collinearity."
+            end
+        end
+    end
+    return keep_mask, omitted_names, cond_est
+end
+
+"""
+    _check_iv_rank(W, X_endog, Z; caller="IV estimation", rtol=1e-10) -> (rank_endog, Z_eff, keep_z)
+
+Drop zero/collinear columns of `Z`, project `X_endog` onto `col(Z_eff)` partialed
+out by `W`, and verify full numerical rank (`>= size(X_endog, 2)`). Throws
+`IdentificationError` on rank deficiency.
+"""
+function _check_iv_rank(W::AbstractMatrix{T}, X_endog::AbstractMatrix{T},
+                        Z::AbstractMatrix{T};
+                        caller::AbstractString="IV estimation",
+                        rtol::Real=T(1e-10)) where {T<:AbstractFloat}
+    k_endog = size(X_endog, 2)
+    znames = String["z$i" for i in 1:size(Z, 2)]
+    keep_z, omit_z, _ = _detect_collinear_columns(Z, znames; rtol=rtol)
+    Z_eff = Matrix{T}(Z[:, keep_z])
+    if size(Z_eff, 2) == 0
+        throw(IdentificationError(
+            "$caller: all instrument columns have zero norm or are collinear; " *
+            "cannot identify $k_endog endogenous regressor(s).";
+            rank=0, required_rank=k_endog))
+    end
+    sv_z = svd(Z_eff)
+    tol_z = T(rtol) * max(maximum(sv_z.S; init=zero(T)), one(T))
+    rz = count(>(tol_z), sv_z.S)
+    Q_z = sv_z.U[:, 1:rz]
+    X_hat_endog = Q_z * (Q_z' * X_endog)
+
+    if size(W, 2) > 0
+        sv_w = svd(Matrix{T}(W))
+        tol_w = T(rtol) * max(maximum(sv_w.S; init=zero(T)), one(T))
+        rw = count(>(tol_w), sv_w.S)
+        if rw > 0
+            X_hat_w = Q_z * (Q_z' * W)
+            sv_wh = svd(X_hat_w)
+            rwh = count(>(tol_w), sv_wh.S)
+            if rwh > 0
+                Q_wh = sv_wh.U[:, 1:rwh]
+                X_hat_endog = X_hat_endog - Q_wh * (Q_wh' * X_hat_endog)
+            end
+        end
+    end
+
+    sv_r = svdvals(X_hat_endog)
+    tol_r = T(rtol) * max(norm(X_endog), one(T))
+    r_endog = count(>(tol_r), sv_r)
+    if r_endog < k_endog
+        detail = isempty(omit_z) ? "" : " Zero/collinear instrument column(s): $(join(omit_z, ", "))."
+        throw(IdentificationError(
+            "$caller: rank condition violated — projected endogenous design has numerical rank " *
+            "$r_endog < $k_endog endogenous regressor(s).$detail Provide linearly independent relevant instruments.";
+            rank=r_endog, required_rank=k_endog))
+    end
+    return r_endog, Z_eff, keep_z
+end

@@ -310,4 +310,24 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
         rs = sprint(io -> refs(io, m)); @test occursin("Pesaran", rs)
         rb = sprint(io -> refs(io, bt)); @test occursin("Pesaran", rb)
     end
+
+    @testset "DIAG-03 (#980) ARDL collinearity" begin
+        rng = Xoshiro(9804)
+        T_len = 120
+        x1 = cumsum(randn(rng, T_len))
+        x2 = cumsum(randn(rng, T_len))
+        X_ref = hcat(x1, x2)
+        X_col = hcat(x1, x2, x1 .+ x2)
+        y = zeros(T_len)
+        for t in 2:T_len
+            y[t] = 0.4 * y[t-1] + 0.8 * x1[t] - 0.5 * x2[t] + 0.3 * randn(rng)
+        end
+        m_ref = estimate_ardl(y, X_ref; p=1, q=0, case=3)
+        m_col = estimate_ardl(y, X_col; p=1, q=0, case=3)
+        @test count(m_col.omitted) == 1
+        @test m_col.omitted[end] == true
+        @test MacroEconometricModels.dof_residual(m_col) == MacroEconometricModels.dof_residual(m_ref)
+        @test coef(m_col)[1:length(coef(m_ref))] ≈ coef(m_ref) atol = 1e-12
+        @test_throws SingularSystemError estimate_ardl(y, X_col; p=1, q=0, case=3, collinearity=:error)
+    end
 end

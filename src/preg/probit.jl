@@ -71,6 +71,7 @@ function estimate_xtprobit(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{S
         push!(x_idxs, idx)
     end
 
+    pd, _ = _panel_listwise_filter(pd, vcat([y_idx], x_idxs); caller="estimate_xtprobit")
     y = pd.data[:, y_idx]
     X = pd.data[:, x_idxs]
     n = length(y)

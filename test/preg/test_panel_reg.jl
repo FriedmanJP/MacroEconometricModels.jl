@@ -1119,3 +1119,82 @@ end
     # unregistered type degrades to "Some New Type" rather than dumping the symbol.
     @test MacroEconometricModels._label(:some_new_type) == "Some New Type"
 end
+
+@testset "DIAG-03 (#980) panel collinearity, NaN filter, HDFE singletons, xtiv rank" begin
+    rng = Random.Xoshiro(9802)
+    N_g = 12; T_p = 8; n = N_g * T_p
+    ids = repeat(1:N_g, inner=T_p)
+    ts = repeat(1:T_p, N_g)
+    x1 = randn(rng, n)
+    x2 = randn(rng, n)
+    x3 = x1 .+ x2
+    alpha = repeat(randn(rng, N_g), inner=T_p)
+    y = alpha .+ 1.2 .* x1 .- 0.7 .* x2 .+ 0.25 .* randn(rng, n)
+
+    df = DataFrame(id=ids, t=ts, y=y, x1=x1, x2=x2, x3=x3)
+    pd = xtset(df, :id, :t)
+
+    m_ref = estimate_xtreg(pd, :y, [:x1, :x2]; model=:fe)
+    m_col = estimate_xtreg(pd, :y, [:x1, :x2, :x3]; model=:fe)
+    @test m_col.omitted == [false, false, true]
+    @test coef(m_col)[3] == 0.0
+    @test stderror(m_col)[3] == 0.0
+    @test coef(m_col)[1:2] ≈ coef(m_ref) atol = 1e-12
+    @test stderror(m_col)[1:2] ≈ stderror(m_ref) atol = 1e-12
+    @test_throws SingularSystemError estimate_xtreg(pd, :y, [:x1, :x2, :x3]; model=:fe, collinearity=:error)
+
+    # Panel listwise filter handles missing values cleanly
+    df_miss = DataFrame(id=ids, t=ts, y=Vector{Union{Float64,Missing}}(y), x1=Vector{Union{Float64,Missing}}(x1), x2=x2)
+    df_miss.y[1] = missing
+    df_miss.x1[5] = missing
+    pd_miss = xtset(df_miss, :id, :t)
+    m_miss = estimate_xtreg(pd_miss, :y, [:x1, :x2]; model=:fe)
+    @test all(isfinite, coef(m_miss))
+    @test m_miss.n_obs == n - 2
+
+    df_all_miss = DataFrame(id=ids, t=ts, y=Vector{Union{Float64,Missing}}(fill(missing, n)), x1=x1)
+    pd_all_miss = xtset(df_all_miss, :id, :t)
+    @test_throws DataValidationError estimate_xtreg(pd_all_miss, :y, [:x1]; model=:fe)
+
+    # Multi-way FE iterative singleton dropping matches non-singleton reference + explicit dummy OLS
+    rows_kept = [(g, t) for g in 1:5 for t in 1:4]
+    rows_s = vcat(rows_kept, [(5, 5), (6, 5)]) # entity 6 is singleton -> t=5 becomes singleton -> both dropped!
+    ns = length(rows_s)
+    id_s = [r[1] for r in rows_s]
+    t_s = [r[2] for r in rows_s]
+    xs1 = randn(rng, ns); xs2 = randn(rng, ns)
+    ys = 0.5 .* id_s .- 0.3 .* t_s .+ 1.5 .* xs1 .- 0.8 .* xs2 .+ 0.2 .* randn(rng, ns)
+    pd_s = xtset(DataFrame(id=id_s, t=t_s, y=ys, x1=xs1, x2=xs2), :id, :t)
+    pd_kept = xtset(DataFrame(id=id_s[1:length(rows_kept)], t=t_s[1:length(rows_kept)],
+                              y=ys[1:length(rows_kept)], x1=xs1[1:length(rows_kept)], x2=xs2[1:length(rows_kept)]), :id, :t)
+    m_s = estimate_xtreg(pd_s, :y, [:x1, :x2]; absorb=[:entity, :time], drop_singletons=true, cov_type=:cluster)
+    m_kept = estimate_xtreg(pd_kept, :y, [:x1, :x2]; absorb=[:entity, :time], drop_singletons=true, cov_type=:cluster)
+    @test m_s.n_obs == length(rows_kept)
+    @test m_s.n_groups == 5
+    @test coef(m_s) ≈ coef(m_kept) atol = 1e-12
+    @test stderror(m_s) ≈ stderror(m_kept) atol = 1e-12
+
+    # Explicit-dummy OLS and classic two-way FE cross-checks on non-singleton rows:
+    # - exact match to classic two-way FE (`model=:fe, twoway=true`) on the filtered data
+    # - cluster SEs match explicit-dummy OLS adjusted for nested entity-FE cluster DoF
+    nk = length(rows_kept)
+    D_g = [Float64(id_s[i] == g) for i in 1:nk, g in 1:5]
+    D_t = [Float64(t_s[i] == t) for i in 1:nk, t in 2:4]
+    X_dum = hcat(xs1[1:nk], xs2[1:nk], D_g, D_t)
+    m_tw = estimate_xtreg(pd_kept, :y, [:x1, :x2]; model=:fe, twoway=true, cov_type=:cluster)
+    @test coef(m_s) ≈ coef(m_tw) atol = 1e-10
+    @test stderror(m_s) ≈ stderror(m_tw) atol = 1e-10
+    m_ols_cl = estimate_reg(ys[1:nk], X_dum; cov_type=:cluster, clusters=id_s[1:nk])
+    @test coef(m_s) ≈ coef(m_ols_cl)[1:2] atol = 1e-10
+    @test stderror(m_s) .* sqrt((nk - 5) / (nk - 10)) ≈ stderror(m_ols_cl)[1:2] atol = 1e-10
+    @test m_s.sigma_e ≈ sqrt(sum(residuals(m_ols_cl) .^ 2) / (nk - 10)) atol = 1e-10
+    @test MacroEconometricModels.dof_residual(m_s) == nk - 2 - 8
+
+    # Panel IV rank check throws IdentificationError when m >= k fails rank
+    z_zero = zeros(n)
+    x_end = 0.5 .* x1 .+ randn(rng, n)
+    df_iv = DataFrame(id=ids, t=ts, y=y, x1=x1, x_end=x_end, z_zero=z_zero)
+    pd_iv = xtset(df_iv, :id, :t)
+    @test_throws IdentificationError estimate_xtiv(pd_iv, :y, [:x1], [:x_end]; instruments=[:z_zero], model=:fe)
+    @test_throws IdentificationError estimate_xtiv(pd_iv, :y, [:x1], [:x_end]; instruments=[:z_zero], model=:re)
+end

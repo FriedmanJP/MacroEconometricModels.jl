@@ -297,6 +297,8 @@ function estimate_xtreg(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{Symb
                         absorb::Vector{Symbol}=Symbol[],
                         hdfe_tol::Real=1e-8, hdfe_maxiter::Int=1000,
                         hdfe_accel::Bool=true,
+                        collinearity::Symbol=:omit,
+                        drop_singletons::Bool=true,
                         cov_type::Symbol=:cluster,
                         bandwidth::Union{Nothing,Int}=nothing,
                         pcse_unbalanced::Symbol=:casewise,
@@ -309,6 +311,8 @@ function estimate_xtreg(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{Symb
                         pca_max_components::Int=0) where {T<:AbstractFloat}
     model in (:fe, :re, :fd, :between, :cre, :ab, :bb) ||
         throw(ArgumentError("model must be :fe, :re, :fd, :between, :cre, :ab, or :bb; got :$model"))
+    collinearity in (:omit, :error) ||
+        throw(ArgumentError("estimate_xtreg: collinearity must be :omit or :error, got :$collinearity."))
     if !isempty(absorb)
         model === :fe || throw(ArgumentError(
             "absorb= is supported only for model=:fe (the within estimator); got :$model"))
@@ -335,6 +339,9 @@ function estimate_xtreg(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{Symb
         idx === nothing && throw(ArgumentError("Variable :$v not found in panel data. Available: $(pd.varnames)"))
         push!(x_idxs, idx)
     end
+
+    # ---- Automatic listwise NaN exclusion (#980) ----
+    pd, _ = _panel_listwise_filter(pd, vcat([y_idx], x_idxs); caller="estimate_xtreg")
 
     y = pd.data[:, y_idx]
     X = pd.data[:, x_idxs]
@@ -372,26 +379,32 @@ function estimate_xtreg(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{Symb
                                  N, n, k, indepvars, dims, cov_type, bandwidth,
                                  hdfe_tol, hdfe_maxiter, hdfe_accel;
                                  pcse_unbalanced=pcse_unbalanced, ar1_rho=ar1_rho,
-                                 twoway=twoway)
+                                 twoway=twoway, collinearity=collinearity,
+                                 drop_singletons=drop_singletons)
     elseif model == :fe
         return _estimate_fe(pd, y, X, groups, time_ids, unique_groups, unique_times,
                             N, n_times, n, k, indepvars, twoway, cov_type, bandwidth;
-                            pcse_unbalanced=pcse_unbalanced, ar1_rho=ar1_rho)
+                            pcse_unbalanced=pcse_unbalanced, ar1_rho=ar1_rho,
+                            collinearity=collinearity)
     elseif model == :re
         return _estimate_re(pd, y, X, groups, time_ids, unique_groups, unique_times,
                             N, n_times, n, k, indepvars, cov_type, bandwidth;
-                            pcse_unbalanced=pcse_unbalanced, ar1_rho=ar1_rho)
+                            pcse_unbalanced=pcse_unbalanced, ar1_rho=ar1_rho,
+                            collinearity=collinearity)
     elseif model == :fd
         return _estimate_fd(pd, y, X, groups, time_ids, unique_groups,
                             N, n, k, indepvars, cov_type, bandwidth;
-                            pcse_unbalanced=pcse_unbalanced)
+                            pcse_unbalanced=pcse_unbalanced,
+                            collinearity=collinearity)
     elseif model == :between
         return _estimate_between(pd, y, X, groups, time_ids, unique_groups,
-                                  N, n, k, indepvars, cov_type, bandwidth)
+                                  N, n, k, indepvars, cov_type, bandwidth;
+                                  collinearity=collinearity)
     elseif model == :cre
         return _estimate_cre(pd, y, X, groups, time_ids, unique_groups, unique_times,
                              N, n_times, n, k, indepvars, cov_type, bandwidth;
-                             pcse_unbalanced=pcse_unbalanced, ar1_rho=ar1_rho)
+                             pcse_unbalanced=pcse_unbalanced, ar1_rho=ar1_rho,
+                             collinearity=collinearity)
     elseif model == :ab
         return _estimate_ab(pd, depvar, indepvars, n, N, k;
                             collapse=collapse, min_lag_endo=min_lag_endo,
@@ -416,13 +429,34 @@ end
 # as well. The `twoway` branch below is retained because it is correct on balanced
 # panels and is exercised directly by the `_twoway_demean!` unit tests, but it is
 # not reachable from the public API.
+function _solve_with_intercept_collinearity(X_c::Matrix{T}, y_vec::Vector{T},
+                                            slope_names::Vector{String},
+                                            collinearity::Symbol;
+                                            caller::AbstractString="estimate_xtreg") where {T}
+    k_full = size(X_c, 2)
+    names_c = vcat(["(Intercept)"], slope_names)
+    keep_mask, omit_names, cond_est = _resolve_collinearity(X_c, names_c, collinearity; caller=caller)
+    keep_idx = findall(keep_mask)
+    isempty(keep_idx) && throw(SingularSystemError(
+        "$caller: all regressors are zero or linearly dependent.";
+        cond=cond_est, collinear_vars=omit_names))
+    X_red = X_c[:, keep_idx]
+    XtXinv_red = Matrix{T}(robust_inv(X_red' * X_red))
+    beta_red = XtXinv_red * (X_red' * y_vec)
+    beta_full = zeros(T, k_full)
+    beta_full[keep_idx] .= beta_red
+    omitted_slopes = collect(.!keep_mask[2:end])
+    return beta_full, XtXinv_red, keep_idx, X_red, omitted_slopes
+end
+
 function _estimate_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                       groups::Vector{Int}, time_ids::Vector{Int},
                       unique_groups::Vector{Int}, unique_times::Vector{Int},
                       N::Int, n_times::Int, n::Int, k::Int,
                       indepvars::Vector{Symbol}, twoway::Bool,
                       cov_type::Symbol, bandwidth;
-                      pcse_unbalanced::Symbol=:casewise, ar1_rho=nothing) where {T}
+                      pcse_unbalanced::Symbol=:casewise, ar1_rho=nothing,
+                      collinearity::Symbol=:omit) where {T}
 
     n > k + N || throw(ArgumentError("Need more observations than parameters (n=$n, k=$k, N=$N)"))
 
@@ -437,13 +471,25 @@ function _estimate_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         X_dm, X_group_means = _within_demean_matrix(X, groups, unique_groups)
     end
 
-    # ---- OLS on demeaned data (no intercept) ----
-    XtX = X_dm' * X_dm
-    XtXinv = robust_inv(XtX)
-    beta = XtXinv * (X_dm' * y_dm)
+    # ---- OLS on demeaned kept columns (no intercept) ----
+    vn = [String(v) for v in indepvars]
+    keep_mask, omit_names, cond_est = _resolve_collinearity(X_dm, vn, collinearity;
+                                                            caller="estimate_xtreg")
+    keep_idx = findall(keep_mask)
+    k_eff = length(keep_idx)
+    k_eff == 0 && throw(SingularSystemError(
+        "estimate_xtreg: all regressors are zero or collinear with fixed effects after within-demeaning.";
+        cond=cond_est, collinear_vars=omit_names))
+    X_dm_red = X_dm[:, keep_idx]
+    XtX = X_dm_red' * X_dm_red
+    XtXinv_red = robust_inv(XtX)
+    beta_red = XtXinv_red * (X_dm_red' * y_dm)
+    beta = zeros(T, k)
+    beta[keep_idx] .= beta_red
+    omitted = collect(.!keep_mask)
 
     # ---- Residuals (from demeaned regression) ----
-    resid_dm = y_dm .- X_dm * beta
+    resid_dm = y_dm .- X_dm_red * beta_red
 
     # ---- Recover entity fixed effects ----
     # alpha_i = y_bar_i - x_bar_i' * beta
@@ -507,7 +553,7 @@ function _estimate_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
 
     # ---- Variance components ----
     # sigma_e^2 = SSR / (NT - N - K)  [or NT - N - K - n_times + 1 for twoway]
-    dof_fe = twoway ? n - N - k - n_times + 1 : n - N - k
+    dof_fe = twoway ? n - N - k_eff - n_times + 1 : n - N - k_eff
     dof_fe = max(dof_fe, 1)
     sigma_e2 = ssr_within / T(dof_fe)
     sigma_e = sqrt(sigma_e2)
@@ -522,17 +568,19 @@ function _estimate_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     rho = total_var > zero(T) ? sigma_u2 / total_var : zero(T)
 
     # ---- F-test for joint significance ----
-    vcov_mat = _panel_vcov(X_dm, resid_dm, XtXinv, groups, time_ids, cov_type;
+    vcov_red = _panel_vcov(X_dm_red, resid_dm, XtXinv_red, groups, time_ids, cov_type;
                            bandwidth=bandwidth, pcse_unbalanced=pcse_unbalanced)
+    vcov_mat = zeros(T, k, k)
+    vcov_mat[keep_idx, keep_idx] .= vcov_red
 
     f_stat = try
-        T(dot(beta, robust_inv(vcov_mat) * beta) / k)
+        T(dot(beta_red, robust_inv(vcov_red) * beta_red) / k_eff)
     catch
         zero(T)
     end
     f_pval = if f_stat > zero(T) && isfinite(f_stat)
         df2 = N - 1  # cluster-corrected df
-        df2 > 0 ? T(1 - cdf(FDist(k, df2), f_stat)) : one(T)
+        df2 > 0 ? T(1 - cdf(FDist(k_eff, df2), f_stat)) : one(T)
     else
         one(T)
     end
@@ -540,14 +588,11 @@ function _estimate_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     # ---- Log-likelihood, AIC, BIC ----
     sigma2_ml = ssr_within / T(n)
     loglik = -T(n) / 2 * log(T(2) * T(pi)) - T(n) / 2 * log(max(sigma2_ml, T(1e-300))) - T(n) / 2
-    aic_val = -2 * loglik + 2 * T(k)
-    bic_val = -2 * loglik + log(T(n)) * T(k)
+    aic_val = -2 * loglik + 2 * T(k_eff)
+    bic_val = -2 * loglik + log(T(n)) * T(k_eff)
 
     # ---- Average periods per group ----
     n_periods_avg = T(n) / T(N)
-
-    # ---- Variable names ----
-    vn = [String(v) for v in indepvars]
 
     PanelRegModel{T}(
         beta, vcov_mat, resid_full, fitted_full, y, X,
@@ -558,7 +603,7 @@ function _estimate_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         loglik, aic_val, bic_val,
         vn, :fe, twoway, cov_type,
         n, N, n_periods_avg,
-        group_effects, pd, nothing, ar1_rho
+        group_effects, pd, nothing, ar1_rho, nothing, omitted
     )
 end
 
@@ -585,29 +630,56 @@ function _estimate_fe_hdfe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                            cov_type::Symbol, bandwidth,
                            hdfe_tol::Real, hdfe_maxiter::Int, hdfe_accel::Bool;
                            pcse_unbalanced::Symbol=:casewise, ar1_rho=nothing,
-                           twoway::Bool=false) where {T}
+                           twoway::Bool=false, collinearity::Symbol=:omit,
+                           drop_singletons::Bool=true) where {T}
 
     # `AbstractVector[...]`, not `Any[...]`: dimensions come back as `Vector{T}`
     # (data column) or `Vector{Int}` (panel index), and only an element type that
     # is itself `<:AbstractVector` matches `absorb_fe`'s signature.
     fe_ids = AbstractVector[_hdfe_dimension(pd, d) for d in absorb]
 
-    ab = absorb_fe(y, X, fe_ids; tol=hdfe_tol, maxiter=hdfe_maxiter, accel=hdfe_accel)
+    ab = absorb_fe(y, X, fe_ids; tol=hdfe_tol, maxiter=hdfe_maxiter, accel=hdfe_accel,
+                   drop_singletons=drop_singletons)
     ab.converged || @warn(
         "HDFE absorption did not converge in $(ab.iterations) iterations " *
         "(relative movement $(ab.change) > tol $(hdfe_tol)). Coefficients may be " *
         "biased toward the un-absorbed fit; raise hdfe_maxiter or loosen hdfe_tol.")
 
-    n > k + ab.n_absorbed || throw(ArgumentError(
-        "Need more observations than parameters (n=$n, k=$k, absorbed FE=$(ab.n_absorbed))"))
+    if ab.n_singletons_dropped > 0
+        pd = _panel_subset_rows(pd, ab.keep_mask)
+        y = y[ab.keep_mask]
+        X = X[ab.keep_mask, :]
+        fe_ids = AbstractVector[f[ab.keep_mask] for f in fe_ids]
+        groups = pd.group_id
+        time_ids = pd.time_id
+        unique_groups = sort(unique(groups))
+        N = length(unique_groups)
+        n = length(y)
+    end
 
+    vn = [String(v) for v in indepvars]
     y_dm, X_dm = ab.y, ab.X
+    keep_mask, omit_names, cond_est = _resolve_collinearity(X_dm, vn, collinearity;
+                                                            caller="estimate_xtreg")
+    keep_idx = findall(keep_mask)
+    k_eff = length(keep_idx)
+    k_eff == 0 && throw(SingularSystemError(
+        "estimate_xtreg: all regressors are zero or collinear with absorbed fixed effects.";
+        cond=cond_est, collinear_vars=omit_names))
 
-    # ---- OLS on absorbed data (no intercept — absorbed by the first dimension) ----
-    XtX = X_dm' * X_dm
-    XtXinv = robust_inv(XtX)
-    beta = XtXinv * (X_dm' * y_dm)
-    resid_dm = y_dm .- X_dm * beta
+    n > k_eff + ab.n_absorbed || throw(ArgumentError(
+        "Need more observations than parameters (n=$n, k=$k_eff, absorbed FE=$(ab.n_absorbed))"))
+
+    X_dm_red = X_dm[:, keep_idx]
+
+    # ---- OLS on absorbed kept columns (no intercept — absorbed by the first dimension) ----
+    XtX = X_dm_red' * X_dm_red
+    XtXinv_red = robust_inv(XtX)
+    beta_red = XtXinv_red * (X_dm_red' * y_dm)
+    beta = zeros(T, k)
+    beta[keep_idx] .= beta_red
+    omitted = collect(.!keep_mask)
+    resid_dm = y_dm .- X_dm_red * beta_red
 
     # ---- Entity effects: the entity component of the combined fixed effect ----
     xb = X * beta
@@ -650,7 +722,7 @@ function _estimate_fe_hdfe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     end
 
     # ---- Variance components ----
-    dof_fe = max(n - ab.n_absorbed - k, 1)
+    dof_fe = max(n - ab.n_absorbed - k_eff, 1)
     sigma_e2 = ssr_within / T(dof_fe)
     sigma_e = sqrt(sigma_e2)
     sigma_u2 = var(group_effects; corrected=true)
@@ -663,26 +735,28 @@ function _estimate_fe_hdfe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     # (reghdfe convention): entity FE clustered on entity contributes nothing,
     # so absorb=[:entity] reproduces the plain one-way FE standard errors.
     n_abs_cluster = _hdfe_cluster_absorbed(fe_ids, ab.marginal, groups)
-    vcov_mat = _panel_vcov(X_dm, resid_dm, XtXinv, groups, time_ids, cov_type;
+    vcov_red = _panel_vcov(X_dm_red, resid_dm, XtXinv_red, groups, time_ids, cov_type;
                            bandwidth=bandwidth, n_absorbed=n_abs_cluster,
                            pcse_unbalanced=pcse_unbalanced)
+    vcov_mat = zeros(T, k, k)
+    vcov_mat[keep_idx, keep_idx] .= vcov_red
 
     f_stat = try
-        T(dot(beta, robust_inv(vcov_mat) * beta) / k)
+        T(dot(beta_red, robust_inv(vcov_red) * beta_red) / k_eff)
     catch
         zero(T)
     end
     f_pval = if f_stat > zero(T) && isfinite(f_stat)
         df2 = N - 1
-        df2 > 0 ? T(1 - cdf(FDist(k, df2), f_stat)) : one(T)
+        df2 > 0 ? T(1 - cdf(FDist(k_eff, df2), f_stat)) : one(T)
     else
         one(T)
     end
 
     sigma2_ml = ssr_within / T(n)
     loglik = -T(n) / 2 * log(T(2) * T(pi)) - T(n) / 2 * log(max(sigma2_ml, T(1e-300))) - T(n) / 2
-    aic_val = -2 * loglik + 2 * T(k)
-    bic_val = -2 * loglik + log(T(n)) * T(k)
+    aic_val = -2 * loglik + 2 * T(k_eff)
+    bic_val = -2 * loglik + log(T(n)) * T(k_eff)
 
     hdfe_info = (absorb = copy(absorb),
                  n_absorbed = ab.n_absorbed,
@@ -695,7 +769,8 @@ function _estimate_fe_hdfe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                  sweeps = ab.sweeps,
                  change = ab.change,
                  tol = T(hdfe_tol),
-                 accel = hdfe_accel)
+                 accel = hdfe_accel,
+                 n_singletons_dropped = ab.n_singletons_dropped)
 
     PanelRegModel{T}(
         beta, vcov_mat, resid_full, fitted_full, y, X,
@@ -704,9 +779,9 @@ function _estimate_fe_hdfe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         nothing,
         f_stat, f_pval,
         loglik, aic_val, bic_val,
-        [String(v) for v in indepvars], :fe, twoway, cov_type,
+        vn, :fe, twoway, cov_type,
         n, N, T(n) / T(N),
-        group_effects, pd, nothing, ar1_rho, hdfe_info
+        group_effects, pd, nothing, ar1_rho, hdfe_info, omitted
     )
 end
 
@@ -720,7 +795,8 @@ function _estimate_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                       N::Int, n_times::Int, n::Int, k::Int,
                       indepvars::Vector{Symbol},
                       cov_type::Symbol, bandwidth;
-                      pcse_unbalanced::Symbol=:casewise, ar1_rho=nothing) where {T}
+                      pcse_unbalanced::Symbol=:casewise, ar1_rho=nothing,
+                      collinearity::Symbol=:omit) where {T}
 
     # Step 1: Run FE internally to get sigma_e^2
     y_dm, y_group_means = _within_demean(y, groups, unique_groups)
@@ -782,11 +858,13 @@ function _estimate_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     end
 
     # Step 6: OLS on quasi-demeaned data WITH intercept
+    vn = [String(v) for v in indepvars]
     X_qd_c = hcat(ones(T, n), X_qd)
-    k_full = k + 1  # includes intercept
-    XtX = X_qd_c' * X_qd_c
-    XtXinv = robust_inv(XtX)
-    beta_full = XtXinv * (X_qd_c' * y_qd)
+    beta_full, XtXinv_red, keep_idx, X_qd_red, omitted = _solve_with_intercept_collinearity(
+        X_qd_c, y_qd, vn, collinearity; caller="estimate_xtreg")
+    k_eff_full = length(keep_idx)
+    keep_slopes = findall(.!omitted)
+    k_eff = length(keep_slopes)
 
     # Separate intercept and slopes
     intercept = beta_full[1]
@@ -809,21 +887,25 @@ function _estimate_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     rho = total_var > zero(T) ? sigma_u2 / total_var : zero(T)
 
     # ---- Covariance matrix ----
-    # Use the quasi-demeaned X (with intercept) for vcov
-    vcov_full = _panel_vcov(X_qd_c, resid_qd, XtXinv, groups, time_ids, cov_type;
-                            bandwidth=bandwidth, pcse_unbalanced=pcse_unbalanced)
-    # Extract slope portion (drop intercept row/col)
+    vcov_red = _panel_vcov(X_qd_red, resid_qd, XtXinv_red, groups, time_ids, cov_type;
+                           bandwidth=bandwidth, pcse_unbalanced=pcse_unbalanced)
+    vcov_full = zeros(T, k + 1, k + 1)
+    vcov_full[keep_idx, keep_idx] .= vcov_red
     vcov_mat = vcov_full[2:end, 2:end]
 
-    # ---- F-test for joint significance (slopes only) ----
-    f_stat = try
-        T(dot(beta, robust_inv(vcov_mat) * beta) / k)
-    catch
+    # ---- F-test for joint significance (non-omitted slopes) ----
+    f_stat = if k_eff == 0
         zero(T)
+    else
+        try
+            T(dot(beta[keep_slopes], robust_inv(vcov_mat[keep_slopes, keep_slopes]) * beta[keep_slopes]) / k_eff)
+        catch
+            zero(T)
+        end
     end
-    f_pval = if f_stat > zero(T) && isfinite(f_stat)
+    f_pval = if f_stat > zero(T) && isfinite(f_stat) && k_eff > 0
         df2 = N - 1
-        df2 > 0 ? T(1 - cdf(FDist(k, df2), f_stat)) : one(T)
+        df2 > 0 ? T(1 - cdf(FDist(k_eff, df2), f_stat)) : one(T)
     else
         one(T)
     end
@@ -832,11 +914,10 @@ function _estimate_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     ssr = dot(resid_full, resid_full)
     sigma2_ml = ssr / T(n)
     loglik = -T(n) / 2 * log(T(2) * T(pi)) - T(n) / 2 * log(max(sigma2_ml, T(1e-300))) - T(n) / 2
-    aic_val = -2 * loglik + 2 * T(k_full)
-    bic_val = -2 * loglik + log(T(n)) * T(k_full)
+    aic_val = -2 * loglik + 2 * T(k_eff_full)
+    bic_val = -2 * loglik + log(T(n)) * T(k_eff_full)
 
     n_periods_avg = T(n) / T(N)
-    vn = [String(v) for v in indepvars]
 
     PanelRegModel{T}(
         beta, vcov_mat, resid_full, fitted_full, y, X,
@@ -847,7 +928,7 @@ function _estimate_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         loglik, aic_val, bic_val,
         vn, :re, false, cov_type,
         n, N, n_periods_avg,
-        nothing, pd, nothing, ar1_rho  # no group_effects for RE
+        nothing, pd, nothing, ar1_rho, nothing, omitted
     )
 end
 
@@ -861,7 +942,8 @@ function _estimate_fd(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                       N::Int, n::Int, k::Int,
                       indepvars::Vector{Symbol},
                       cov_type::Symbol, bandwidth;
-                      pcse_unbalanced::Symbol=:casewise) where {T}
+                      pcse_unbalanced::Symbol=:casewise,
+                      collinearity::Symbol=:omit) where {T}
 
     # Compute first differences within each group
     # Only difference consecutive time periods (handle gaps)
@@ -904,11 +986,13 @@ function _estimate_fd(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     end
 
     # OLS on (Δy, ΔX) WITH intercept (captures trend)
+    vn = [String(v) for v in indepvars]
     dX_c = hcat(ones(T, n_fd), dX)
-    k_full = k + 1
-    XtX = dX_c' * dX_c
-    XtXinv = robust_inv(XtX)
-    beta_full = XtXinv * (dX_c' * dy)
+    beta_full, XtXinv_red, keep_idx, dX_red, omitted = _solve_with_intercept_collinearity(
+        dX_c, dy, vn, collinearity; caller="estimate_xtreg")
+    k_eff_full = length(keep_idx)
+    keep_slopes = findall(.!omitted)
+    k_eff = length(keep_slopes)
 
     intercept = beta_full[1]
     beta = beta_full[2:end]
@@ -948,25 +1032,31 @@ function _estimate_fd(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     end
 
     # ---- Variance components ----
-    sigma_e2 = ssr / T(max(n_fd - k_full, 1))
+    sigma_e2 = ssr / T(max(n_fd - k_eff_full, 1))
     sigma_e = sqrt(sigma_e2)
     sigma_u = zero(T)
     rho = zero(T)
 
     # ---- Covariance ----
-    vcov_full = _panel_vcov(dX_c, resid_fd, XtXinv, dgroups, dtimes, cov_type;
-                            bandwidth=bandwidth, pcse_unbalanced=pcse_unbalanced)
+    vcov_red = _panel_vcov(dX_red, resid_fd, XtXinv_red, dgroups, dtimes, cov_type;
+                           bandwidth=bandwidth, pcse_unbalanced=pcse_unbalanced)
+    vcov_full = zeros(T, k + 1, k + 1)
+    vcov_full[keep_idx, keep_idx] .= vcov_red
     vcov_mat = vcov_full[2:end, 2:end]
 
     # ---- F-test ----
-    f_stat = try
-        T(dot(beta, robust_inv(vcov_mat) * beta) / k)
-    catch
+    f_stat = if k_eff == 0
         zero(T)
+    else
+        try
+            T(dot(beta[keep_slopes], robust_inv(vcov_mat[keep_slopes, keep_slopes]) * beta[keep_slopes]) / k_eff)
+        catch
+            zero(T)
+        end
     end
-    f_pval = if f_stat > zero(T) && isfinite(f_stat)
+    f_pval = if f_stat > zero(T) && isfinite(f_stat) && k_eff > 0
         df2 = N_fd - 1
-        df2 > 0 ? T(1 - cdf(FDist(k, df2), f_stat)) : one(T)
+        df2 > 0 ? T(1 - cdf(FDist(k_eff, df2), f_stat)) : one(T)
     else
         one(T)
     end
@@ -974,11 +1064,10 @@ function _estimate_fd(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     # ---- Log-likelihood, AIC, BIC ----
     sigma2_ml = ssr / T(n_fd)
     loglik = -T(n_fd) / 2 * log(T(2) * T(pi)) - T(n_fd) / 2 * log(max(sigma2_ml, T(1e-300))) - T(n_fd) / 2
-    aic_val = -2 * loglik + 2 * T(k_full)
-    bic_val = -2 * loglik + log(T(n_fd)) * T(k_full)
+    aic_val = -2 * loglik + 2 * T(k_eff_full)
+    bic_val = -2 * loglik + log(T(n_fd)) * T(k_eff_full)
 
     n_periods_avg = T(n_fd) / T(N_fd)
-    vn = [String(v) for v in indepvars]
 
     PanelRegModel{T}(
         beta, vcov_mat, resid_fd, fitted_fd, dy, dX,
@@ -989,7 +1078,7 @@ function _estimate_fd(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         loglik, aic_val, bic_val,
         vn, :fd, false, cov_type,
         n_fd, N_fd, n_periods_avg,
-        nothing, pd, nothing, nothing
+        nothing, pd, nothing, nothing, nothing, omitted
     )
 end
 
@@ -1002,10 +1091,24 @@ function _estimate_between(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                             unique_groups::Vector{Int},
                             N::Int, n::Int, k::Int,
                             indepvars::Vector{Symbol},
-                            cov_type::Symbol, bandwidth) where {T}
+                            cov_type::Symbol, bandwidth;
+                            collinearity::Symbol=:omit) where {T}
 
-    beta_full, sigma2_between, y_bar, X_bar, X_bar_c, XtXinv, resid_between =
-        _between_regression(y, X, groups, unique_groups)
+    vn = [String(v) for v in indepvars]
+    y_bar = zeros(T, N)
+    X_bar = zeros(T, N, k)
+    gmap = _group_index_map(groups)
+    for (j, g) in enumerate(unique_groups)
+        idx = gmap[g]
+        y_bar[j] = mean(@view y[idx])
+        X_bar[j, :] .= vec(mean(@view(X[idx, :]); dims=1))
+    end
+    X_bar_c = hcat(ones(T, N), X_bar)
+    beta_full, XtXinv_red, keep_idx, _, omitted = _solve_with_intercept_collinearity(
+        X_bar_c, y_bar, vn, collinearity; caller="estimate_xtreg")
+    k_eff_full = length(keep_idx)
+    keep_slopes = findall(.!omitted)
+    k_eff = length(keep_slopes)
 
     intercept = beta_full[1]
     beta = beta_full[2:end]
@@ -1025,7 +1128,7 @@ function _estimate_between(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     r2_overall = r2_between  # between = overall at group level
 
     # ---- Variance components ----
-    k_full = k + 1
+    sigma2_between = ssr / T(max(N - k_eff_full, 1))
     sigma_e = sqrt(sigma2_between)
     sigma_u = zero(T)
     rho = zero(T)
@@ -1035,19 +1138,25 @@ function _estimate_between(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     if cov_type != :ols
         @warn "between estimator uses classical (OLS) standard errors on the group-means regression; requested cov_type=:$cov_type is ignored"
     end
-    sigma2_ols = ssr / T(max(N - k_full, 1))
-    vcov_full = sigma2_ols .* XtXinv
+    sigma2_ols = ssr / T(max(N - k_eff_full, 1))
+    vcov_red = sigma2_ols .* XtXinv_red
+    vcov_full = zeros(T, k + 1, k + 1)
+    vcov_full[keep_idx, keep_idx] .= vcov_red
     vcov_mat = vcov_full[2:end, 2:end]
 
     # ---- F-test ----
-    f_stat = try
-        T(dot(beta, robust_inv(vcov_mat) * beta) / k)
-    catch
+    f_stat = if k_eff == 0
         zero(T)
+    else
+        try
+            T(dot(beta[keep_slopes], robust_inv(vcov_mat[keep_slopes, keep_slopes]) * beta[keep_slopes]) / k_eff)
+        catch
+            zero(T)
+        end
     end
-    f_pval = if f_stat > zero(T) && isfinite(f_stat)
-        df2 = max(N - k_full, 1)
-        T(1 - cdf(FDist(k, df2), f_stat))
+    f_pval = if f_stat > zero(T) && isfinite(f_stat) && k_eff > 0
+        df2 = max(N - k_eff_full, 1)
+        T(1 - cdf(FDist(k_eff, df2), f_stat))
     else
         one(T)
     end
@@ -1055,11 +1164,10 @@ function _estimate_between(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     # ---- Log-likelihood, AIC, BIC ----
     sigma2_ml = ssr / T(N)
     loglik = -T(N) / 2 * log(T(2) * T(pi)) - T(N) / 2 * log(max(sigma2_ml, T(1e-300))) - T(N) / 2
-    aic_val = -2 * loglik + 2 * T(k_full)
-    bic_val = -2 * loglik + log(T(N)) * T(k_full)
+    aic_val = -2 * loglik + 2 * T(k_eff_full)
+    bic_val = -2 * loglik + log(T(N)) * T(k_eff_full)
 
     n_periods_avg = T(n) / T(N)
-    vn = [String(v) for v in indepvars]
 
     PanelRegModel{T}(
         beta, vcov_mat, resid_be, fitted_between, y_bar, X_bar,
@@ -1070,7 +1178,7 @@ function _estimate_between(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         loglik, aic_val, bic_val,
         vn, :between, false, cov_type,
         N, N, n_periods_avg,  # n_obs = N for between
-        nothing, pd, nothing, nothing
+        nothing, pd, nothing, nothing, nothing, omitted
     )
 end
 
@@ -1084,7 +1192,8 @@ function _estimate_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                        N::Int, n_times::Int, n::Int, k::Int,
                        indepvars::Vector{Symbol},
                        cov_type::Symbol, bandwidth;
-                       pcse_unbalanced::Symbol=:casewise, ar1_rho=nothing) where {T}
+                       pcse_unbalanced::Symbol=:casewise, ar1_rho=nothing,
+                       collinearity::Symbol=:omit) where {T}
 
     # Step 1: Compute group means X̄ᵢ for all regressors
     X_group_means = Dict{Int,Vector{T}}()
@@ -1165,12 +1274,18 @@ function _estimate_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         end
     end
 
+    # Variable names: original + mean variables
+    vn = [String(v) for v in indepvars]
+    vn_mean = [String(v) * "_mean" for v in indepvars]
+    vn_all = vcat(vn, vn_mean)
+
     # OLS on quasi-demeaned augmented data WITH intercept
     X_aug_qd_c = hcat(ones(T, n), X_aug_qd)
-    k_aug = 2k + 1  # intercept + k slopes + k means
-    XtX = X_aug_qd_c' * X_aug_qd_c
-    XtXinv = robust_inv(XtX)
-    beta_full = XtXinv * (X_aug_qd_c' * y_qd)
+    beta_full, XtXinv_red, keep_idx, X_aug_qd_red, omitted = _solve_with_intercept_collinearity(
+        X_aug_qd_c, y_qd, vn_all, collinearity; caller="estimate_xtreg")
+    k_eff_full = length(keep_idx)
+    keep_slopes = findall(.!omitted)
+    k_eff = length(keep_slopes)
 
     # Separate intercept + original slopes + mean slopes
     intercept = beta_full[1]
@@ -1193,19 +1308,25 @@ function _estimate_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     rho = total_var > zero(T) ? sigma_u2 / total_var : zero(T)
 
     # ---- Covariance ----
-    vcov_full = _panel_vcov(X_aug_qd_c, resid_qd, XtXinv, groups, time_ids, cov_type;
-                            bandwidth=bandwidth, pcse_unbalanced=pcse_unbalanced)
+    vcov_red = _panel_vcov(X_aug_qd_red, resid_qd, XtXinv_red, groups, time_ids, cov_type;
+                           bandwidth=bandwidth, pcse_unbalanced=pcse_unbalanced)
+    vcov_full = zeros(T, 2k + 1, 2k + 1)
+    vcov_full[keep_idx, keep_idx] .= vcov_red
     vcov_mat = vcov_full[2:end, 2:end]  # drop intercept
 
-    # ---- F-test (on all slopes) ----
-    f_stat = try
-        T(dot(beta_all, robust_inv(vcov_mat) * beta_all) / (2k))
-    catch
+    # ---- F-test (on non-omitted slopes) ----
+    f_stat = if k_eff == 0
         zero(T)
+    else
+        try
+            T(dot(beta_all[keep_slopes], robust_inv(vcov_mat[keep_slopes, keep_slopes]) * beta_all[keep_slopes]) / k_eff)
+        catch
+            zero(T)
+        end
     end
-    f_pval = if f_stat > zero(T) && isfinite(f_stat)
+    f_pval = if f_stat > zero(T) && isfinite(f_stat) && k_eff > 0
         df2 = N - 1
-        df2 > 0 ? T(1 - cdf(FDist(2k, df2), f_stat)) : one(T)
+        df2 > 0 ? T(1 - cdf(FDist(k_eff, df2), f_stat)) : one(T)
     else
         one(T)
     end
@@ -1214,15 +1335,10 @@ function _estimate_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     ssr = dot(resid_full, resid_full)
     sigma2_ml = ssr / T(n)
     loglik = -T(n) / 2 * log(T(2) * T(pi)) - T(n) / 2 * log(max(sigma2_ml, T(1e-300))) - T(n) / 2
-    aic_val = -2 * loglik + 2 * T(k_aug)
-    bic_val = -2 * loglik + log(T(n)) * T(k_aug)
+    aic_val = -2 * loglik + 2 * T(k_eff_full)
+    bic_val = -2 * loglik + log(T(n)) * T(k_eff_full)
 
     n_periods_avg = T(n) / T(N)
-
-    # Variable names: original + mean variables
-    vn = [String(v) for v in indepvars]
-    vn_mean = [String(v) * "_mean" for v in indepvars]
-    vn_all = vcat(vn, vn_mean)
 
     PanelRegModel{T}(
         beta_all, vcov_mat, resid_full, fitted_full, y, X_aug,
@@ -1233,7 +1349,7 @@ function _estimate_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         loglik, aic_val, bic_val,
         vn_all, :cre, false, cov_type,
         n, N, n_periods_avg,
-        nothing, pd, nothing, ar1_rho
+        nothing, pd, nothing, ar1_rho, nothing, omitted
     )
 end
 

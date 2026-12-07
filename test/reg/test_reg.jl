@@ -2666,4 +2666,45 @@ end
         @test_throws ArgumentError estimate_rdd(y, x; cutoff=99.0)     # nothing above
         @test_throws ArgumentError estimate_rdd(y, x; cutoff=-99.0)    # nothing below
     end
+
+    @testset "DIAG-03 (#980)" begin
+        rng = Xoshiro(9801)
+        n = 80
+        d1 = randn(rng, n)
+        d2 = randn(rng, n)
+        X_ref = hcat(ones(n), d1, d2)
+        X_col = hcat(ones(n), d1, d2, d1 .+ d2)
+        y = 1.5 .+ 2.0 .* d1 .- 1.0 .* d2 .+ 0.3 .* randn(rng, n)
+
+        m_ref = estimate_reg(y, X_ref; varnames=["const", "x1", "x2"])
+        m_full = estimate_reg(y, X_col; varnames=["const", "x1", "x2", "x3"])
+        @test m_full.omitted == [false, false, false, true]
+        @test coef(m_full)[4] == 0.0
+        @test stderror(m_full)[4] == 0.0
+        @test dof_residual(m_full) == n - 3
+        @test coef(m_full)[1:3] ≈ coef(m_ref) atol = 1e-12
+        @test stderror(m_full)[1:3] ≈ stderror(m_ref) atol = 1e-12
+        @test m_full.r2 ≈ m_ref.r2 atol = 1e-12
+        @test m_full.adj_r2 ≈ m_ref.adj_r2 atol = 1e-12
+        @test m_full.f_stat ≈ m_ref.f_stat atol = 1e-12
+        @test m_full.f_pval ≈ m_ref.f_pval atol = 1e-12
+
+        rep = sprint(report, m_full)
+        @test occursin("x3 (omitted)", rep)
+        @test occursin("—", rep)
+
+        @test_throws SingularSystemError estimate_reg(y, X_col; collinearity=:error)
+
+        # IV rank check (order condition passes, excluded rank fails)
+        z1 = randn(rng, n)
+        x_end1 = 0.8 .* z1 .+ randn(rng, n)
+        x_end2 = randn(rng, n)
+        X_iv1 = hcat(ones(n), d1, x_end1)
+        Z_zero = hcat(ones(n), d1, zeros(n))
+        @test_throws IdentificationError estimate_iv(y, X_iv1, Z_zero; endogenous=[3])
+
+        X_iv2 = hcat(ones(n), d1, x_end1, x_end2)
+        Z_dup = hcat(ones(n), d1, z1, 2.0 .* z1)
+        @test_throws IdentificationError estimate_iv(y, X_iv2, Z_dup; endogenous=[3, 4])
+    end
 end

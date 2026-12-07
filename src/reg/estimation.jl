@@ -99,7 +99,8 @@ function estimate_reg(y::AbstractVector{T}, X::AbstractMatrix{T};
                       cutoff::Real=0.0, conley_kernel::Symbol=:bartlett,
                       conley_metric::Symbol=:euclidean,
                       time::Union{Nothing,AbstractVector}=nothing,
-                      time_cutoff::Int=0, conley_psd::Bool=true) where {T<:AbstractFloat}
+                      time_cutoff::Int=0, conley_psd::Bool=true,
+                      collinearity::Symbol=:omit) where {T<:AbstractFloat}
     # ---- Input validation ----
     _validate_data(y, "y")
     _validate_data(X, "X")
@@ -132,72 +133,89 @@ function estimate_reg(y::AbstractVector{T}, X::AbstractMatrix{T};
     vn = something(varnames, ["x$i" for i in 1:k])
     length(vn) == k || throw(ArgumentError("varnames must have length $k"))
 
-    # ---- Estimation ----
+    # ---- Order-preserving QR collinearity check (#980) ----
+    Xm = Matrix{T}(X)
+    yv = Vector{T}(y)
+    keep_mask, omitted_names, cond_est = _resolve_collinearity(Xm, vn, collinearity;
+                                                               caller="estimate_reg")
+    keep_idx = findall(keep_mask)
+    k_eff = length(keep_idx)
+    k_eff == 0 && throw(SingularSystemError(
+        "estimate_reg: all regressor columns are zero or linearly dependent.";
+        cond=cond_est, collinear_vars=omitted_names))
+
+    # ---- Estimation on kept columns ----
     method = weights === nothing ? :ols : :wls
+    X_red = Xm[:, keep_idx]
 
     if method == :wls
         sqrtW = Diagonal(sqrt.(Vector{T}(weights)))
-        Xw = sqrtW * Matrix{T}(X)
-        yw = sqrtW * Vector{T}(y)
-        XtXinv = robust_inv(Xw' * Xw)
-        beta = XtXinv * (Xw' * yw)
+        Xw_red = sqrtW * X_red
+        yw = sqrtW * yv
+        XtXinv_red = robust_inv(Xw_red' * Xw_red)
+        beta_red = XtXinv_red * (Xw_red' * yw)
     else
-        Xm = Matrix{T}(X)
-        XtXinv = robust_inv(Xm' * Xm)
-        beta = XtXinv * (Xm' * Vector{T}(y))
+        XtXinv_red = robust_inv(X_red' * X_red)
+        beta_red = XtXinv_red * (X_red' * yv)
     end
 
     # ---- Residuals and fitted values ----
-    fitted_vals = Vector{T}(X * beta)
-    resid = Vector{T}(y) .- fitted_vals
+    fitted_vals = Vector{T}(X_red * beta_red)
+    resid = yv .- fitted_vals
 
-    # ---- Fit statistics ----
+    # ---- Fit statistics (exact reduced DoF k_eff) ----
     ssr = dot(resid, resid)
     y_bar = mean(y)
     tss = sum((yi - y_bar)^2 for yi in y)
     tss = max(tss, T(1e-300))  # avoid division by zero for constant y
 
     r2_val = one(T) - ssr / tss
-    adj_r2_val = one(T) - (one(T) - r2_val) * T(n - 1) / T(n - k)
+    adj_r2_val = one(T) - (one(T) - r2_val) * T(n - 1) / T(n - k_eff)
 
     # ---- F-test ----
-    f_stat, f_pval = _ols_f_test(beta, XtXinv, ssr, n, k)
+    f_stat, f_pval = _ols_f_test(beta_red, XtXinv_red, ssr, n, k_eff)
 
     # ---- Log-likelihood, AIC, BIC ----
     sigma2_ml = ssr / T(n)
     loglik = -T(n) / 2 * log(T(2) * T(pi)) - T(n) / 2 * log(sigma2_ml) - T(n) / 2
-    aic_val = -2 * loglik + 2 * T(k + 1)   # +1 for sigma^2
-    bic_val = -2 * loglik + log(T(n)) * T(k + 1)
+    aic_val = -2 * loglik + 2 * T(k_eff + 1)   # +1 for sigma^2
+    bic_val = -2 * loglik + log(T(n)) * T(k_eff + 1)
 
     # ---- Covariance matrix ----
     # WLS is OLS on the √W-transformed data (Xw = √W·X, yw = √W·y). Routing the
     # transformed design Xw, transformed residuals √W·e, and XtXinv = (X'WX)⁻¹ through
-    # _reg_vcov automatically carries the weights into every branch: classical
-    # σ̂² = (e'We)/(n−k); HC meat Σ wᵢ² eᵢ² xᵢxᵢ'; leverage hᵢ = wᵢ xᵢ'(X'WX)⁻¹xᵢ;
-    # cluster scores Σ √wᵢ xᵢ · √wᵢ eᵢ. The stored `resid` stays raw (√W·e is vcov-only).
+    # _reg_vcov automatically carries the weights into every branch.
     if method == :wls
         resid_t = sqrtW * resid
-        vcov_mat = _reg_vcov(Xw, resid_t, cov_type, XtXinv; clusters=clusters, coords=coords, cutoff=cutoff,
+        vcov_red = _reg_vcov(Xw_red, resid_t, cov_type, XtXinv_red; clusters=clusters, coords=coords, cutoff=cutoff,
                              conley_kernel=conley_kernel, conley_metric=conley_metric,
                              time=time, time_cutoff=time_cutoff, conley_psd=conley_psd)
     else
-        vcov_mat = _reg_vcov(Matrix{T}(X), resid, cov_type, XtXinv; clusters=clusters, coords=coords, cutoff=cutoff,
+        vcov_red = _reg_vcov(X_red, resid, cov_type, XtXinv_red; clusters=clusters, coords=coords, cutoff=cutoff,
                              conley_kernel=conley_kernel, conley_metric=conley_metric,
                              time=time, time_cutoff=time_cutoff, conley_psd=conley_psd)
     end
+
+    # ---- Embed reduced estimates into full k-width arrays ----
+    beta = zeros(T, k)
+    beta[keep_idx] .= beta_red
+    vcov_mat = zeros(T, k, k)
+    vcov_mat[keep_idx, keep_idx] .= vcov_red
+    omitted = collect(.!keep_mask)
 
     # ---- Weights ----
     w = weights === nothing ? nothing : Vector{T}(weights)
 
     RegModel{T}(
-        Vector{T}(y), Matrix{T}(X), beta, vcov_mat,
+        yv, Xm, beta, vcov_mat,
         resid, fitted_vals,
         ssr, tss, r2_val, adj_r2_val, f_stat, f_pval,
         loglik, aic_val, bic_val,
         vn, method, cov_type, w,
         nothing, nothing,     # Z, endogenous (not IV)
         nothing, nothing, nothing,  # first_stage_f, sargan_stat, sargan_pval
-        nothing, nothing, nothing   # cragg_donald_f, kleibergen_paap_f, stock_yogo_10pct
+        nothing, nothing, nothing,  # cragg_donald_f, kleibergen_paap_f, stock_yogo_10pct
+        nothing, nothing, omitted   # kclass_k, kappa_hat, omitted
     )
 end
 

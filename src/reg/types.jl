@@ -92,10 +92,11 @@ struct RegModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     stock_yogo_10pct::Union{Nothing,T}
     kclass_k::Union{Nothing,T}          # k-class scalar (IV k-class only) — EV-36 (#444)
     kappa_hat::Union{Nothing,T}         # LIML minimum eigenvalue κ̂ — EV-36 (#444)
+    omitted::Vector{Bool}               # collinearity-omitted regressor flags (#980)
 end
 
 # Back-compat outer constructor: legacy 24-arg positional calls (through `sargan_pval`)
-# default the weak-instrument diagnostic + k-class fields to `nothing`.
+# default the weak-instrument diagnostic, k-class, and omitted fields.
 function RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_r2,
                      f_stat, f_pval, loglik, aic, bic, varnames, method, cov_type,
                      weights, Z, endogenous, first_stage_f, sargan_stat,
@@ -103,11 +104,11 @@ function RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_
     RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_r2,
                 f_stat, f_pval, loglik, aic, bic, varnames, method, cov_type,
                 weights, Z, endogenous, first_stage_f, sargan_stat, sargan_pval,
-                nothing, nothing, nothing, nothing, nothing)
+                nothing, nothing, nothing, nothing, nothing, fill(false, length(beta)))
 end
 
 # Back-compat outer constructor: 27-arg positional calls (through `stock_yogo_10pct`,
-# i.e. the pre-EV-36 IV constructor) default the two k-class fields to `nothing`.
+# i.e. the pre-EV-36 IV constructor) default the two k-class fields and `omitted`.
 function RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_r2,
                      f_stat, f_pval, loglik, aic, bic, varnames, method, cov_type,
                      weights, Z, endogenous, first_stage_f, sargan_stat, sargan_pval,
@@ -115,7 +116,21 @@ function RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_
     RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_r2,
                 f_stat, f_pval, loglik, aic, bic, varnames, method, cov_type,
                 weights, Z, endogenous, first_stage_f, sargan_stat, sargan_pval,
-                cragg_donald_f, kleibergen_paap_f, stock_yogo_10pct, nothing, nothing)
+                cragg_donald_f, kleibergen_paap_f, stock_yogo_10pct, nothing, nothing,
+                fill(false, length(beta)))
+end
+
+# Back-compat outer constructor: 29-arg positional calls (through `kappa_hat`, pre-#980).
+function RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_r2,
+                     f_stat, f_pval, loglik, aic, bic, varnames, method, cov_type,
+                     weights, Z, endogenous, first_stage_f, sargan_stat, sargan_pval,
+                     cragg_donald_f, kleibergen_paap_f, stock_yogo_10pct,
+                     kclass_k, kappa_hat) where {T<:AbstractFloat}
+    RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_r2,
+                f_stat, f_pval, loglik, aic, bic, varnames, method, cov_type,
+                weights, Z, endogenous, first_stage_f, sargan_stat, sargan_pval,
+                cragg_donald_f, kleibergen_paap_f, stock_yogo_10pct,
+                kclass_k, kappa_hat, fill(false, length(beta)))
 end
 
 # =============================================================================
@@ -665,8 +680,8 @@ StatsAPI.vcov(m::RegModel) = m.vcov_mat
 StatsAPI.residuals(m::RegModel) = m.residuals
 StatsAPI.predict(m::RegModel) = m.fitted
 StatsAPI.nobs(m::RegModel) = length(m.y)
-StatsAPI.dof(m::RegModel) = length(m.beta)
-StatsAPI.dof_residual(m::RegModel) = length(m.y) - length(m.beta)
+StatsAPI.dof(m::RegModel) = count(.!m.omitted)
+StatsAPI.dof_residual(m::RegModel) = length(m.y) - StatsAPI.dof(m)
 StatsAPI.loglikelihood(m::RegModel) = m.loglik
 StatsAPI.aic(m::RegModel) = m.aic
 StatsAPI.bic(m::RegModel) = m.bic
@@ -807,7 +822,8 @@ function Base.show(io::IO, m::RegModel{T}) where {T}
     )
 
     _coef_table(io, "Coefficients", m.varnames, m.beta, stderror(m);
-        dist = :t, dof_r = dof_residual(m))
+        dist = :t, dof_r = dof_residual(m),
+        omitted_rows = isempty(m.omitted) ? nothing : findall(m.omitted))
 
     # Weak-instrument guidance (T244): the Wald interval printed above is the one that
     # fails under weak identification. Point at the Anderson-Rubin set, which does not.

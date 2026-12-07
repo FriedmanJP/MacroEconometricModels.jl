@@ -152,6 +152,10 @@ function fix(d::TimeSeriesData{T}; method::Symbol=:listwise) where {T}
 
     if method == :listwise
         good_rows = [!any(isnan, @view(mat[i, :])) for i in 1:T_obs]
+        n_dropped = count(!, good_rows)
+        if n_dropped > 0
+            @info "Note: $n_dropped observations with missing values excluded (effective sample N = $(T_obs - n_dropped))."
+        end
         mat = mat[good_rows, :]
         ti = d.time_index[good_rows]
         new_dates = isempty(d.dates) ? nothing : d.dates[good_rows]
@@ -276,6 +280,10 @@ function fix(d::PanelData{T}; method::Symbol=:listwise) where {T}
         good = [all(x -> !isnan(x), @view(mat[i, :])) for i in 1:T_obs]
         idx = findall(good)
         isempty(idx) && throw(ArgumentError("No rows remaining after listwise deletion"))
+        n_dropped = T_obs - length(idx)
+        if n_dropped > 0
+            @info "Note: $n_dropped observations with missing values excluded (effective sample N = $(length(idx)))."
+        end
         new_mat = mat[idx, :]
         new_gid = d.group_id[idx]
         new_tid = d.time_id[idx]
@@ -366,6 +374,10 @@ function fix(d::CrossSectionData{T}; method::Symbol=:listwise) where {T}
         good = [all(x -> !isnan(x), @view(mat[i, :])) for i in 1:N_obs]
         idx = findall(good)
         isempty(idx) && throw(ArgumentError("No rows remaining after listwise deletion"))
+        n_dropped = N_obs - length(idx)
+        if n_dropped > 0
+            @info "Note: $n_dropped observations with missing values excluded (effective sample N = $(length(idx)))."
+        end
         new_mat = mat[idx, :]
         new_oid = d.obs_id[idx]
     elseif effective == :mean

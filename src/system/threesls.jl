@@ -100,12 +100,31 @@ function estimate_3sls(eqs::AbstractVector, Z;
             "equation $j order condition violated: $(size(Zs[j], 2)) instruments < $(size(Xs[j], 2)) regressors"))
     end
 
-    # ---- Stage 1: project regressors onto the instrument space, X̂ᵢ = P_{Zᵢ} Xᵢ ----
-    # `Zj \ Xs[j]` is the QR least-squares solve (Zᵢ'Zᵢ)⁻¹Zᵢ'Xᵢ, so P_Z X = Z·(Z\X) avoids
-    # squaring the (large-scale Grunfeld) condition number that inv(Z'Z) would incur.
+    # ---- Stage 1: rank verification & projection onto instrument space, X̂ᵢ = P_{Zᵢ} Xᵢ ----
     Xhat = Vector{Matrix{T}}(undef, M)
     for j in 1:M
         Zj = Zs[j]
+        sv_z = svd(Zj)
+        tol_z = 1e-10 * max(maximum(sv_z.S; init=0.0), 1.0)
+        rz = count(>(tol_z), sv_z.S)
+        k_j = size(Xs[j], 2)
+        if rz == 0
+            throw(IdentificationError(
+                "estimate_3sls: equation $j instrument matrix has zero numerical rank; " *
+                "cannot identify $k_j regressor(s).";
+                rank=0, required_rank=k_j))
+        end
+        Q_z = sv_z.U[:, 1:rz]
+        Xhat_j = Q_z * (Q_z' * Xs[j])
+        sv_x = svdvals(Xhat_j)
+        tol_x = 1e-10 * max(norm(Xs[j]), 1.0)
+        rank_j = count(>(tol_x), sv_x)
+        if rank_j < k_j
+            throw(IdentificationError(
+                "estimate_3sls: equation $j rank condition violated — rank(P_Z X_$j) = $rank_j < $k_j regressors " *
+                "(check for zero, duplicate, or collinear instruments).";
+                rank=rank_j, required_rank=k_j))
+        end
         Xhat[j] = Zj * (Zj \ Xs[j])
     end
 

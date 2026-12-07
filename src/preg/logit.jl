@@ -72,6 +72,7 @@ function estimate_xtlogit(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{Sy
         push!(x_idxs, idx)
     end
 
+    pd, _ = _panel_listwise_filter(pd, vcat([y_idx], x_idxs); caller="estimate_xtlogit")
     y = pd.data[:, y_idx]
     X = pd.data[:, x_idxs]
     n = length(y)

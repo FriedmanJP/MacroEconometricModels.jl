@@ -122,6 +122,17 @@ function _from_serializable(::Type{T}, p::AbstractDict, ::Int) where {T}
                 push!(args, T <: BaiPerronResult ? DEFAULT_CI_MACRO : 0.95)  # added in v1.1.2 (#939, #940)
                 continue
             end
+            if f === :omitted && (T <: PanelRegModel || T <: ARDLModel || T <: DIDResult)
+                len = if T <: PanelRegModel
+                    length(_deser_field(p["beta"]))
+                elseif T <: ARDLModel
+                    length(_deser_field(p["coef"]))
+                else
+                    length(_deser_field(p["att"]))
+                end
+                push!(args, fill(false, len))  # added in v1.1.5 (#980)
+                continue
+            end
             throw(SerializationError(
                 "field '$key' of $(nameof(T)) is missing from the payload — the file " *
                 "was saved by an older package version, before this field existed. " *
@@ -149,12 +160,15 @@ end
 
 function _from_serializable(::Type{RegModel}, p::AbstractDict, ::Int)
     T = eltype(p["y"])
+    omitted_raw = get(p, "omitted", nothing)
+    omitted = omitted_raw === nothing ? fill(false, length(p["beta"])) : Bool.(omitted_raw)
     RegModel{T}(p["y"], p["X"], p["beta"], p["vcov_mat"], p["residuals"], p["fitted"],
                 p["ssr"], p["tss"], p["r2"], p["adj_r2"], p["f_stat"], p["f_pval"],
                 p["loglik"], p["aic"], p["bic"], p["varnames"], _as_symbol(p["method"]),
                 _as_symbol(p["cov_type"]), p["weights"], p["Z"], p["endogenous"],
                 p["first_stage_f"], p["sargan_stat"], p["sargan_pval"],
-                p["cragg_donald_f"], p["kleibergen_paap_f"], p["stock_yogo_10pct"])
+                p["cragg_donald_f"], p["kleibergen_paap_f"], p["stock_yogo_10pct"],
+                get(p, "kclass_k", nothing), get(p, "kappa_hat", nothing), omitted)
 end
 
 function _from_serializable(::Type{LogitModel}, p::AbstractDict, ::Int)

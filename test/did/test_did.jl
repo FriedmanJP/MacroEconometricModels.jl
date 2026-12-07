@@ -8,7 +8,7 @@
 # Tests for: estimate_did (TWFE, CS), estimate_event_study_lp, estimate_lp_did,
 #            bacon_decomposition, pretrend_test, negative_weight_check, plotting, refs
 
-using Test, Random, Statistics, LinearAlgebra
+using Test, Random, Statistics, LinearAlgebra, DataFrames
 using MacroEconometricModels
 
 # =============================================================================
@@ -1906,6 +1906,26 @@ const _MPDTA = load_example(:mpdta)
         for m in (:callaway_santanna, :sun_abraham, :bjs, :did_multiplegt)
             @test_throws ArgumentError estimate_did(pd_none, "y", "d"; method=m)
         end
+    end
+
+    @testset "DIAG-03 (#980) DiD missing cell listwise filter" begin
+        rng = Random.Xoshiro(9803)
+        N_g = 20; T_p = 8; n = N_g * T_p
+        ids = repeat(1:N_g, inner=T_p)
+        ts = repeat(1:T_p, N_g)
+        treat = [ids[i] <= 10 ? 5.0 : 0.0 for i in 1:n]
+        y = Vector{Union{Float64,Missing}}(randn(rng, n) .+ [(ids[i] <= 10 && ts[i] >= 5) ? 1.5 : 0.0 for i in 1:n])
+        y[3] = missing
+        y[45] = missing
+        df = DataFrame(id=ids, t=ts, y=y, treat=treat)
+        pd_m = xtset(df, :id, :t)
+        res = estimate_did(pd_m, "y", "treat"; method=:twfe)
+        @test res.n_obs == n - 2
+        @test isfinite(res.att[1])
+        @test isfinite(res.se[1])
+
+        df_empty = DataFrame(id=ids, t=ts, y=Vector{Union{Float64,Missing}}(fill(missing, n)), treat=treat)
+        @test_throws DataValidationError estimate_did(xtset(df_empty, :id, :t), "y", "treat"; method=:twfe)
     end
 
 end  # @testset "Difference-in-Differences"

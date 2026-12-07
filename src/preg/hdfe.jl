@@ -317,7 +317,8 @@ a.n_absorbed                 # 40 + 10 - (components)
 function absorb_fe(y::AbstractVector{T}, X::AbstractMatrix{T},
                    fe_groups::AbstractVector{<:AbstractVector};
                    tol::Real=1e-8, maxiter::Int=1000,
-                   accel::Bool=true) where {T<:AbstractFloat}
+                   accel::Bool=true,
+                   drop_singletons::Bool=true) where {T<:AbstractFloat}
     n = length(y)
     size(X, 1) == n || throw(DimensionMismatch(
         "X has $(size(X, 1)) rows but y has $n elements"))
@@ -335,21 +336,69 @@ function absorb_fe(y::AbstractVector{T}, X::AbstractMatrix{T},
         length(fe_groups[d]) == n || throw(DimensionMismatch(
             "FE dimension $d has $(length(fe_groups[d])) ids but y has $n elements"))
         c, G = _hdfe_codes(fe_groups[d])
-        G == n && throw(ArgumentError(
-            "FE dimension $d has one level per observation ($n levels) — absorbing it " *
-            "would remove all variation. Pass a categorical dimension, not a continuous one."))
         codes[d] = c
         levels[d] = G
-        idxsets[d] = _hdfe_index_sets(c, G)
+    end
+
+    # ---- Iterative singleton fixed-effect observation dropping (Correia 2015) ----
+    keep_obs = trues(n)
+    n_dropped = 0
+    if drop_singletons
+        changed = true
+        while changed
+            changed = false
+            for d in 1:D
+                cd = codes[d]
+                counts = zeros(Int, levels[d])
+                @inbounds for i in 1:n
+                    keep_obs[i] && (counts[cd[i]] += 1)
+                end
+                @inbounds for i in 1:n
+                    if keep_obs[i] && counts[cd[i]] == 1
+                        keep_obs[i] = false
+                        changed = true
+                    end
+                end
+            end
+        end
+        n_dropped = count(!, keep_obs)
+        n_kept = n - n_dropped
+        n_kept == 0 && throw(ArgumentError(
+            "absorb_fe: all $n observations belong to singleton fixed-effect groups — " *
+            "no within-group variation remains."))
+        if n_dropped > 0
+            @info "Note: $n_dropped singleton fixed-effect observations dropped (effective sample N = $n_kept)."
+            for d in 1:D
+                cd_kept, Gd = _hdfe_codes(codes[d][keep_obs])
+                codes[d] = cd_kept
+                levels[d] = Gd
+            end
+        end
+    else
+        for d in 1:D
+            levels[d] == n && throw(ArgumentError(
+                "FE dimension $d has one level per observation ($n levels) — absorbing it " *
+                "would remove all variation. Pass a categorical dimension, not a continuous one."))
+        end
+        n_kept = n
+    end
+
+    for d in 1:D
+        idxsets[d] = _hdfe_index_sets(codes[d], levels[d])
     end
 
     # ---- Column-standardize so `tol` is scale-free ----
     # Demeaning acts on each column independently, so scaling commutes exactly
     # with absorption; only the (joint) extrapolation coefficient sees it.
     k = size(X, 2)
-    V = Matrix{T}(undef, n, k + 1)
-    @views V[:, 1] .= y
-    @views V[:, 2:end] .= X
+    V = Matrix{T}(undef, n_kept, k + 1)
+    if n_dropped == 0
+        @views V[:, 1] .= y
+        @views V[:, 2:end] .= X
+    else
+        @views V[:, 1] .= y[keep_obs]
+        @views V[:, 2:end] .= X[keep_obs, :]
+    end
     scales = ones(T, k + 1)
     for j in 1:(k + 1)
         nj = norm(@view V[:, j])
@@ -440,7 +489,9 @@ function absorb_fe(y::AbstractVector{T}, X::AbstractMatrix{T},
      converged = converged,
      iterations = iters,
      sweeps = sweeps,
-     change = change)
+     change = change,
+     keep_mask = keep_obs,
+     n_singletons_dropped = n_dropped)
 end
 
 # Promote mixed / non-float inputs to a common float type.
