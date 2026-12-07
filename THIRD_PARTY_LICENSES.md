@@ -28,12 +28,12 @@ For the 13 bundled example datasets in `data/`, see [DATA_LICENSES.md](DATA_LICE
 
 All required `[deps]` and their default transitive libraries are compatible with `GPL-3.0-only`:
 
-- **MIT / BSD-2 / BSD-3 / ISC / Apache-2.0 / Zlib / Public Domain**: `DataFrames`, `Distributions`, `ForwardDiff`, `JLD2`, `MadNLP` (`0.8.x`), `NonlinearSolve`, `Optim`, `PrecompileTools`, `PrettyTables`, `ScopedValues`, `SpecialFunctions`, `StatsAPI`, `Tables`, `OpenBLAS_jll`, `OpenSpecFun_jll`, etc.
+- **MIT / BSD-2 / BSD-3 / ISC / Apache-2.0 / Zlib / Public Domain**: `DataFrames`, `Distributions`, `ForwardDiff`, `JLD2`, `MadCore` / `MadNLPCore` (`0.12+`), `NonlinearSolve`, `Optim`, `PrecompileTools`, `PrettyTables`, `ScopedValues`, `SpecialFunctions`, `StatsAPI`, `Tables`, `OpenBLAS_jll`, `OpenSpecFun_jll`, etc.
 - **MPL-2.0 (no Exhibit B "Incompatible With Secondary Licenses" clause)**: `JuMP`, `NLPModels`, `SolverCore`, `LinearOperators`, `AMD`, `Krylov`, `MutableArithmetics`.
-- **LGPL-2.1-or-later / LGPL-3.0-or-later**: `LDLFactorizations`, `NLopt_jll` (`luksan` routines; MIT otherwise), `PureKLU` (LGPL-2.1+ / BSD-3).
+- **LGPL-2.1-or-later / LGPL-3.0-or-later**: `NLopt_jll` (`luksan` routines; MIT otherwise), `PureKLU` (LGPL-2.1+ / BSD-3).
 - **GPL-2.0-or-later**: `FFTW_jll` (`libfftw3`), `Rmath_jll` (`libRmath-julia`), `SuiteSparse_jll` (`libcholmod`, `libumfpack`, `libspqr`).
 
-> **Note on `MadNLP` compat (`0.8`)**: `Project.toml` intentionally pins `MadNLP = "0.8"` (resolving `v0.8.12`, MIT, using `LDLFactorizations` and `SuiteSparse`). `MadNLP` versions `0.9`–`0.11` add `MUMPS_seq_jll` (`CeCILL-C`, GPL-incompatible) to `[deps]` and must not be added to default dependencies until `MadNLPCore` (`v0.12+`) makes MUMPS optional.
+> **Note on `MadNLPCore` + `SuiteSparse` (`0.12+`)**: `Project.toml` depends on the modular `MadNLPCore` (`0.12+`, MIT, backed by `MadCore`) together with Julia's stdlib `SuiteSparse` (`SuiteSparse_jll`, GPL-2.0+), which activates `MadCoreSuiteSparseExt` (`UmfpackSolver`) with zero external GPL-incompatible JLLs. The `MadNLP` umbrella package (`0.9`–`0.12+`) hard-depends on `MUMPS_seq_jll` (`CeCILL-C`, GPL-incompatible) and `HSL` in `[deps]` and must not be added to default dependencies.
 
 ---
 

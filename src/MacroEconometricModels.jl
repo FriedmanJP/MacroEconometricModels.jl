@@ -78,7 +78,8 @@ import NonlinearSolve
 import Optim
 import JLD2
 import JuMP
-import MadNLP
+import MadNLPCore
+import SuiteSparse
 import NLPModels
 using Logging
 import Tables
@@ -365,7 +366,7 @@ include("dsge/anderson.jl")
 include("dsge/vfi_smolyak.jl")   # Smolyak grid + collocation interpolant for VFI (#817)
 include("dsge/vfi.jl")
 include("dsge/perfect_foresight.jl")
-include("dsge/madnlp_solvers.jl") # Built-in GPL-3.0-compatible MadNLP constrained solvers (#930)
+include("dsge/madnlp_solvers.jl") # Built-in GPL-3.0-compatible MadNLPCore + SuiteSparse constrained solvers (#930, #944)
 include("dsge/occbin.jl")
 
 # GMM

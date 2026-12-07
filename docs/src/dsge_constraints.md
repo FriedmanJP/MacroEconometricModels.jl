@@ -1,6 +1,6 @@
 # [Constraints and Occasionally Binding Models](@id dsge_constraints)
 
-Standard linearized DSGE models assume all equilibrium conditions hold with equality at all times. Occasionally binding constraints --- such as the zero lower bound on nominal interest rates, borrowing limits, or irreversible investment --- require specialized solution methods. This page covers three approaches: deterministic perfect foresight with built-in constrained solvers (Optim.jl, NLopt.jl, MadNLP.jl), optional Ipopt (NLP) and PATH (MCP) weak-dependency backends, and the piecewise-linear OccBin algorithm (Guerrieri & Iacoviello 2015). For model specification and linearization, see [DSGE Models](@ref dsge_page). For first-order solvers, see [Linear Solvers](@ref dsge_linear).
+Standard linearized DSGE models assume all equilibrium conditions hold with equality at all times. Occasionally binding constraints --- such as the zero lower bound on nominal interest rates, borrowing limits, or irreversible investment --- require specialized solution methods. This page covers three approaches: deterministic perfect foresight with built-in constrained solvers (Optim.jl, NLopt.jl, MadNLPCore.jl), optional Ipopt (NLP) and PATH (MCP) weak-dependency backends, and the piecewise-linear OccBin algorithm (Guerrieri & Iacoviello 2015). For model specification and linearization, see [DSGE Models](@ref dsge_page). For first-order solvers, see [Linear Solvers](@ref dsge_linear).
 
 
 ```@setup dsge_constraints
@@ -167,10 +167,10 @@ When variable bounds or nonlinear inequality constraints are present, the solver
 | 1 | NonlinearSolve.jl | Unconstrained, non-binding box | Default |
 | 2 | Projected Newton | Box-constrained PF | Auto-escalation when bounds violated |
 | 3 | Optim.jl `Fminbox(LBFGS())` | Box-constrained SS | Auto-escalation when SS bounds violated |
-| 4 | MadNLP.jl (sparse IPM) | Large-scale nonlinear inequality constraints | Auto-selected for `NonlinearConstraint` |
+| 4 | MadNLPCore.jl (sparse IPM) | Large-scale nonlinear inequality constraints | Auto-selected for `NonlinearConstraint` |
 | 5 | NLopt.jl `LD_SLSQP` / optional JuMP + Ipopt or PATH | Dense NLP / optional NLP or MCP | Explicit `solver=:nlopt`, `:ipopt`, or `:path` |
 
-The backend is auto-detected from the constraint types. Pure `VariableBound` constraints start with NonlinearSolve and escalate to projected Newton (perfect foresight) or Optim.jl (steady state) if the bounds are violated. Any `NonlinearConstraint` in the list selects `:madnlp` (the built-in MIT-licensed sparse interior-point solver using `LDLFactorizations` and exact `ForwardDiff` block-tridiagonal Jacobians and block-pentadiagonal Hessians); `:nlopt` is reached by asking for it explicitly, and `:ipopt` / `:path` are optional weak-dependency extensions. Override any of this with the `solver` keyword.
+The backend is auto-detected from the constraint types. Pure `VariableBound` constraints start with NonlinearSolve and escalate to projected Newton (perfect foresight) or Optim.jl (steady state) if the bounds are violated. Any `NonlinearConstraint` in the list selects `:madnlp` (the built-in MIT-licensed `MadNLPCore.jl` sparse interior-point solver using `SuiteSparse` UMFPACK and exact `ForwardDiff` block-tridiagonal Jacobians and block-pentadiagonal Hessians); `:nlopt` is reached by asking for it explicitly, and `:ipopt` / `:path` are optional weak-dependency extensions. Override any of this with the `solver` keyword.
 
 ### Box Constraints (Built-in)
 
@@ -191,7 +191,7 @@ The unconstrained rate bottoms out at ``-0.038``; with the bound in place the pa
 
 ### Nonlinear Constraints
 
-For general nonlinear inequality constraints the auto-selected backend is `MadNLP.jl` (`solver=:madnlp`), a pure-Julia sparse interior-point solver implementing the Wächter–Biegler filter line-search algorithm with exact sparse `ForwardDiff` derivatives. NLopt's `LD_SLSQP` remains available through `solver=:nlopt`. Neither needs an extra install:
+For general nonlinear inequality constraints the auto-selected backend is `MadNLPCore.jl` (`solver=:madnlp`), a pure-Julia sparse interior-point solver implementing the Wächter–Biegler filter line-search algorithm with `SuiteSparse` UMFPACK and exact sparse `ForwardDiff` derivatives. NLopt's `LD_SLSQP` remains available through `solver=:nlopt`. Neither needs an extra install:
 
 ```julia
 # Variable bound + nonlinear constraint
