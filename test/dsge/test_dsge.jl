@@ -7986,8 +7986,13 @@ end
     @test all(pf.path[:, 1] .<= 1.0 + 1e-3)
 end
 
-@testset "Constrained SS & PF via built-in MadNLP (#930)" begin
+@testset "Constrained SS & PF via built-in MadNLPCore (#930, #944)" begin
     _suppress_warnings() do
+    # Verify MadCoreSuiteSparseExt activated automatically and UmfpackSolver is available
+    @test Base.get_extension(MacroEconometricModels.MadNLPCore.MadCore, :MadCoreSuiteSparseExt) !== nothing
+    @test MacroEconometricModels.MadNLPCore.is_supported(
+        MacroEconometricModels.MadNLPCore.UmfpackSolver, Float64)
+
     spec = @dsge begin
         parameters: ρ = 0.9, σ = 1.0
         endogenous: y
@@ -8001,9 +8006,15 @@ end
     spec_b = compute_steady_state(spec; constraints=[variable_bound(:y, lower=0.5)], solver=:madnlp)
     @test spec_b.steady_state[1] ≈ 0.5 atol=1e-4
 
-    # NonlinearConstraint auto-selects :madnlp
+    # Fixed-variable bound (lower == upper) with NonlinearConstraint exercises
+    # MadCore MakeParameter + NLPModels.jtprod!
     nlc_nb = nonlinear_constraint((y, yl, yld, e, th) -> y[1] - 1.5; label="cap_y")
     nlc_bind = nonlinear_constraint((y, yl, yld, e, th) -> -(y[1] - 0.3); label="floor_y")
+    spec_fix = compute_steady_state(spec;
+        constraints=[variable_bound(:y, lower=0.25, upper=0.25), nlc_nb], solver=:madnlp)
+    @test spec_fix.steady_state[1] ≈ 0.25 atol=1e-6
+
+    # NonlinearConstraint auto-selects :madnlp
     spec_nb = compute_steady_state(spec; constraints=[nlc_nb])
     @test abs(spec_nb.steady_state[1]) < 1e-4
     spec_fl = compute_steady_state(spec; constraints=[nlc_bind])
@@ -8026,6 +8037,63 @@ end
                    constraints=[variable_bound(:y, lower=0.0)], solver=:madnlp)
     @test pf_inf isa PerfectForesightPath
     @test !pf_inf.converged
+
+    # Multi-equation nonlinear RBC model constrained SS & PF via MadNLPCore
+    spec_rbc = @dsge begin
+        parameters: alpha = 0.36, beta_disc = 0.99, delta = 0.025, gamma = 2.0, sigma_e = 0.01
+        endogenous: k, c
+        exogenous: epsilon
+        steady_state = begin
+            k_ss = (alpha / (1 / beta_disc - 1 + delta))^(1 / (1 - alpha))
+            c_ss = k_ss^alpha - delta * k_ss
+            [k_ss, c_ss]
+        end
+        c[t]^(-gamma) - beta_disc * c[t+1]^(-gamma) * (alpha * k[t]^(alpha - 1) + 1 - delta) = 0
+        k[t] - k[t-1]^alpha - (1 - delta) * k[t-1] + c[t] - sigma_e * epsilon[t] = 0
+    end
+    spec_rbc = compute_steady_state(spec_rbc)
+    k_ss, c_ss = spec_rbc.steady_state
+    nlc_rbc = nonlinear_constraint((y, yl, yld, e, th) -> y[2] / y[1] - 0.5; label="c_k_ratio")
+    spec_rbc_c = compute_steady_state(spec_rbc;
+        constraints=[variable_bound(:k, lower=0.1), variable_bound(:c, lower=0.1), nlc_rbc])
+    @test spec_rbc_c.steady_state[1] ≈ k_ss rtol=1e-4
+    @test spec_rbc_c.steady_state[2] ≈ c_ss rtol=1e-4
+
+    shocks_rbc = zeros(15, 1)
+    shocks_rbc[1, 1] = 1.0
+    pf_rbc_unc = solve(spec_rbc; method=:perfect_foresight, T_periods=15, shock_path=shocks_rbc)
+    pf_rbc_nl = solve(spec_rbc; method=:perfect_foresight, T_periods=15, shock_path=shocks_rbc,
+                      constraints=[variable_bound(:k, lower=0.1), variable_bound(:c, lower=0.1), nlc_rbc])
+    @test pf_rbc_nl.converged
+    @test maximum(abs.(pf_rbc_nl.path .- pf_rbc_unc.path)) < 1e-4
+
+    # Direct jtprod! accuracy & dimension-check verification on SS and PF NLPModels
+    NLPModels = MacroEconometricModels.NLPModels
+    ss_nlp = MacroEconometricModels._DSGESSNLPModel(
+        spec_rbc, [nlc_rbc], copy(spec_rbc.steady_state), [0.1, 0.1], [Inf, Inf])
+    jtv_ss = zeros(2)
+    NLPModels.jtprod!(ss_nlp, spec_rbc.steady_state, [2.0], jtv_ss)
+    @test jtv_ss ≈ [2.0 * (-c_ss / k_ss^2), 2.0 * (1.0 / k_ss)] rtol=1e-6
+    @test_throws DimensionMismatch NLPModels.jtprod!(ss_nlp, [1.0], [1.0], jtv_ss)
+
+    pf_nlp = MacroEconometricModels._DSGEPFNLPModel(spec, 3, zeros(3, 1), [nlc_nb])
+    jtv_pf = zeros(3)
+    v_pf = [1.0, 2.0, 3.0, 0.5, -0.5, 1.5]
+    NLPModels.jtprod!(pf_nlp, [0.1, 0.2, 0.3], v_pf, jtv_pf)
+    # Equations: y_1 - 0 = 0, y_2 - 0.9 y_1 = 0, y_3 - 0.9 y_2 = 0; NL cons: y_t - 1.5 <= 0
+    @test jtv_pf ≈ [1.0 - 0.9 * 2.0 + 0.5, 2.0 - 0.9 * 3.0 - 0.5, 3.0 + 1.5] atol=1e-10
+    @test_throws DimensionMismatch NLPModels.jtprod!(pf_nlp, [0.1, 0.2], v_pf, jtv_pf)
+
+    # BLAS thread count is preserved across MadNLPCore.madnlp calls (#944)
+    prev_blas = BLAS.get_num_threads()
+    try
+        BLAS.set_num_threads(2)
+        target_blas = BLAS.get_num_threads()
+        compute_steady_state(spec; constraints=[nlc_nb])
+        @test BLAS.get_num_threads() == target_blas
+    finally
+        BLAS.set_num_threads(prev_blas)
+    end
     end
 end
 

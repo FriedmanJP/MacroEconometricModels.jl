@@ -6,6 +6,29 @@ output, not just documentation.
 
 ---
 
+## v1.1.4
+
+Constrained DSGE solver engine upgrade release (closes `#944`), migrating the built-in GPL-3.0-only
+interior-point NLP backend from the pinned `MadNLP` `0.8.x` package to the modular `MadNLPCore` +
+`MadCore` (`0.12+`, MIT) engine paired with Julia's stdlib `SuiteSparse` (`UmfpackSolver`, GPL-2.0+).
+
+**Dependencies & Solver Engine**
+
+- **Modular `MadNLPCore` `0.12+` + `SuiteSparse` Migration (`#944`)**: Replaced `MadNLP = "0.8"` in
+  `[deps]`/`[compat]` with `MadNLPCore = "0.12"` and `SuiteSparse = "1"`, activating
+  `MadCoreSuiteSparseExt` (`MadNLPCore.UmfpackSolver`) automatically while keeping `MUMPS_seq_jll`
+  (CeCILL-C), `HSL`, and `OpenBLAS32_jll` completely out of the default dependency graph (and
+  dropping `LDLFactorizations` from default installs). The public `solver=:madnlp` API is unchanged.
+- **Fixed-Variable `jtprod!` & BLAS Thread Hygiene**: Implemented `NLPModels.jtprod!` on
+  `_DSGESSNLPModel` and `_DSGEPFNLPModel` so fixed-variable bounds (`lower == upper`) work cleanly
+  under `MadCore`'s `MakeParameter` multiplier recovery, and wrapped `MadNLPCore.madnlp` calls in
+  `_with_single_blas_thread` so OpenBLAS thread counts are restored after constrained solves.
+- **License Compliance CI Gate**: Tightened `.github/workflows/CI.yml` (`license-compliance`) to
+  assert `MadNLPCore` and `SuiteSparse` in `[deps]` and forbid `MadNLP`, `HSL`, and
+  `OpenBLAS32_jll` alongside `Ipopt`/`MUMPS_seq_jll`/`PATHSolver` in the default resolved manifest.
+
+---
+
 ## v1.1.3
 
 Bayesian DSGE / SMC``^2`` / particle-smoother correctness, multi-threaded scalability, and SMC

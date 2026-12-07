@@ -102,13 +102,14 @@ end
 # =============================================================================
 # Constrained-solver dispatch
 # =============================================================================
-# MadNLP (MIT) + NLPModels (MPL-2.0) are built-in GPL-3.0-compatible
-# dependencies (#930): `_madnlp_*` methods live in src/dsge/madnlp_solvers.jl
-# and handle `solver=:madnlp` (the default when `NonlinearConstraint` is
-# present). Ipopt (EPL-2.0 / MUMPS CeCILL-C) and PATHSolver (proprietary) are
-# optional weak dependencies whose `_jump_*` and `_path_*` methods are loaded
-# by ext/MacroEconometricModelsIpoptExt.jl and ext/MacroEconometricModelsPATHExt.jl
-# when the user explicitly opts in (`import Ipopt` / `import PATHSolver`).
+# MadNLPCore (0.12+, MIT) + SuiteSparse (GPL-2.0+) + NLPModels (MPL-2.0) are
+# built-in GPL-3.0-compatible dependencies (#930, #944): `_madnlp_*` methods
+# live in src/dsge/madnlp_solvers.jl and handle `solver=:madnlp` (the default
+# when `NonlinearConstraint` is present). Ipopt (EPL-2.0 / MUMPS CeCILL-C) and
+# PATHSolver (proprietary) are optional weak dependencies whose `_jump_*` and
+# `_path_*` methods are loaded by ext/MacroEconometricModelsIpoptExt.jl and
+# ext/MacroEconometricModelsPATHExt.jl when the user explicitly opts in
+# (`import Ipopt` / `import PATHSolver`).
 
 const _JUMP_INSTALL_MSG = "Ipopt not loaded. Ipopt is an optional weak dependency " *
     "(EPL-2.0 / MUMPS CeCILL-C; not bundled in default GPL-3.0-only builds).\n" *

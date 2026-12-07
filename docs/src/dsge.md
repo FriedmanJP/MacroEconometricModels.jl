@@ -251,7 +251,7 @@ bound = variable_bound(:R, lower=0.0)
 spec = compute_steady_state(spec; constraints=[bound])
 ```
 
-For nonlinear inequality constraints, the built-in sparse interior-point solver `MadNLP.jl` (`solver=:madnlp`) is the default --- no additional packages required (`NLopt.jl` `LD_SLSQP` is also built in via `solver=:nlopt`):
+For nonlinear inequality constraints, the built-in sparse interior-point solver `MadNLPCore.jl` (`solver=:madnlp`) is the default --- no additional packages required (`NLopt.jl` `LD_SLSQP` is also built in via `solver=:nlopt`):
 
 ```julia
 # Debt-to-GDP ceiling: fn(y, ...) <= 0
@@ -377,7 +377,7 @@ The estimation pipeline is validated separately in `test/dynare_replication/esti
 
 4. **Numerical steady state converges to wrong equilibrium**: For models with multiple equilibria, the default initial guess (vector of ones) may converge to an economically irrelevant solution. Provide `initial_guess` close to the desired equilibrium, or use the analytical `steady_state` block.
 
-5. **Constrained steady state**: Box constraints (variable bounds) are handled by NonlinearSolve.jl (with automatic Optim.jl escalation when binding). Nonlinear inequality constraints use the built-in GPL-compatible MadNLP sparse interior-point backend (`solver=:madnlp`, default) or `solver=:nlopt`. Optional weak-dependency backends `:ipopt` (`import Ipopt`) and `:path` (`import PATHSolver`) remain available for local use.
+5. **Constrained steady state**: Box constraints (variable bounds) are handled by NonlinearSolve.jl (with automatic Optim.jl escalation when binding). Nonlinear inequality constraints use the built-in GPL-compatible MadNLPCore sparse interior-point backend (`solver=:madnlp`, default) or `solver=:nlopt`. Optional weak-dependency backends `:ipopt` (`import Ipopt`) and `:path` (`import PATHSolver`) remain available for local use.
 
 6. **Programmatic closures cannot be saved.** A `ModelSpec` whose residuals were written as Julia functions without `NamedEquation.expr` raises `SerializationError` at `save_model`. Use `@dsge` (or keep the expressions) so the loader can recompile. `to_spec(::BlanchardOLG)` is the same trap --- persist the [`BlanchardOLG`](@ref) and rebuild the spec after load.
 

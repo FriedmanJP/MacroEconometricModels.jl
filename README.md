@@ -146,7 +146,7 @@
 
 ### Dynamic Stochastic General Equilibrium (DSGE) Models
 - **Model Specification & Steady-State Solvers**
-  - Symbolic rational-expectations model specification with automatic lead/lag handling, analytical or numerical Newton steady-state computation, and box- or inequality-constrained steady-state solvers via built-in GPL-compatible interior-point (MadNLP) and sequential quadratic programming (NLopt) methods, plus optional Ipopt NLP and PATH mixed complementarity weak-dependency extensions
+  - Symbolic rational-expectations model specification with automatic lead/lag handling, analytical or numerical Newton steady-state computation, and box- or inequality-constrained steady-state solvers via built-in GPL-compatible interior-point (MadNLPCore) and sequential quadratic programming (NLopt) methods, plus optional Ipopt NLP and PATH mixed complementarity weak-dependency extensions
   - Native support for pre-linearized DSGE specifications such as Smets & Wouters (2007)
 - **First-Order & Higher-Order Perturbation Solvers**
   - Linear rational-expectations solvers: Sims (2002) Gensys QZ decomposition, Blanchard & Kahn (1980) eigenvalue counting, and Klein (2000) generalized Schur decomposition

@@ -255,7 +255,9 @@ jobs:
             @assert haskey(proj["weakdeps"], "Ipopt") "Ipopt must be declared in [weakdeps]"
             @assert !haskey(proj["deps"], "PATHSolver") "PATHSolver must remain in [weakdeps], not [deps]"
             @assert haskey(proj["weakdeps"], "PATHSolver") "PATHSolver must be declared in [weakdeps]"
-            @assert haskey(proj["deps"], "MadNLP") "MadNLP must be declared in [deps] (#930)"
+            @assert !haskey(proj["deps"], "MadNLP") "MadNLP umbrella package must not be in [deps]; use MadNLPCore + SuiteSparse (#944)"
+            @assert haskey(proj["deps"], "MadNLPCore") "MadNLPCore must be declared in [deps] (#944)"
+            @assert haskey(proj["deps"], "SuiteSparse") "SuiteSparse must be declared in [deps] to activate MadCoreSuiteSparseExt (#944)"
             @assert haskey(proj["deps"], "NLPModels") "NLPModels must be declared in [deps] (#930)"
             isempty(Pkg.Registry.reachable_registries()) && Pkg.Registry.add("General")
             mktempdir() do dir
@@ -265,11 +267,11 @@ jobs:
                 Pkg.activate(dir)
                 Pkg.resolve()
                 m = Pkg.Types.read_manifest(joinpath(dir, "Manifest.toml"))
-                forbidden = Set(["Ipopt", "Ipopt_jll", "MUMPS_seq_jll", "MUMPS_jll",
-                                 "SPRAL_jll", "METIS_jll", "ASL_jll", "HSL_jll",
-                                 "PATHSolver", "PATH_jll"])
+                forbidden = Set(["MadNLP", "Ipopt", "Ipopt_jll", "MUMPS_seq_jll", "MUMPS_jll",
+                                 "SPRAL_jll", "METIS_jll", "ASL_jll", "HSL", "HSL_jll",
+                                 "OpenBLAS32_jll", "PATHSolver", "PATH_jll"])
                 hits = [p.second.name for p in m.deps if p.second.name in forbidden]
-                @assert isempty(hits) "GPL-incompatible packages found in default Manifest: $hits (#930)"
+                @assert isempty(hits) "GPL-incompatible packages found in default Manifest: $hits (#930, #944)"
                 # 2. Verify downstream LocalPreferences.toml pins disable MKL_jll and keep FFTW on
                 #    GPL-compatible fftw. Preferences.jl only reads [LinearSolve] when LinearSolve
                 #    is listed in [deps] or [extras] of the active Project.toml, so add it to

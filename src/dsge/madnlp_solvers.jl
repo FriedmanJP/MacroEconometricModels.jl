@@ -5,10 +5,10 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 # Built-in GPL-3.0-compatible interior-point constrained DSGE solvers via
-# MadNLP (MIT) + NLPModels (MPL-2.0) + LDLFactorizations (LGPL-3.0+) / SuiteSparse (GPL-2.0+).
+# MadNLPCore / MadCore (0.12+, MIT) + SuiteSparse UMFPACK (GPL-2.0+) + NLPModels (MPL-2.0).
 #
 # Replaces Ipopt (EPL-2.0) / MUMPS_seq (CeCILL-C) as the default large-scale
-# constrained NLP backend (issue #930). Formulates constrained steady state and
+# constrained NLP backend (issues #930, #944). Formulates constrained steady state and
 # perfect foresight directly as sparse `NLPModels.AbstractNLPModel` instances
 # with exact ForwardDiff Jacobians and block-pentadiagonal Lagrangian Hessians,
 # eliminating JuMP operator construction and C-callback trampoline overhead.
@@ -132,6 +132,22 @@ function NLPModels.jac_coord!(nlp::_DSGESSNLPModel, x::AbstractVector, vals::Abs
     return vals
 end
 
+function NLPModels.jtprod!(nlp::_DSGESSNLPModel, x::AbstractVector, v::AbstractVector,
+                           Jtv::AbstractVector)
+    length(x) == nlp.n || throw(DimensionMismatch("expected x of length $(nlp.n), got $(length(x))"))
+    length(v) == nlp.m || throw(DimensionMismatch("expected v of length $(nlp.m), got $(length(v))"))
+    length(Jtv) == nlp.n || throw(DimensionMismatch("expected Jtv of length $(nlp.n), got $(length(Jtv))"))
+    fill!(Jtv, 0.0)
+    nlp.m == 0 && return Jtv
+    try
+        J = ForwardDiff.jacobian(z -> [nlp.con_fns[k](z) for k in 1:nlp.m], x)
+        mul!(Jtv, transpose(J), v)
+    catch e
+        (e isa DomainError || e isa InexactError) ? fill!(Jtv, NaN) : rethrow(e)
+    end
+    return Jtv
+end
+
 function NLPModels.hess_structure!(nlp::_DSGESSNLPModel, rows::AbstractVector{<:Integer},
                                    cols::AbstractVector{<:Integer})
     idx = 0
@@ -197,17 +213,19 @@ function _madnlp_compute_steady_state(
     x0 .= clamp.(x0, lvar, uvar)
 
     nlp = _DSGESSNLPModel(spec, constraints, x0, lvar, uvar)
-    stats = MadNLP.madnlp(nlp;
-        linear_solver=MadNLP.UmfpackSolver,
-        print_level=MadNLP.ERROR,
-        max_iter=3000,
-        tol=1e-12,
-        acceptable_tol=1e-10,
-        rethrow_error=false,
-    )
+    stats = _with_single_blas_thread() do
+        MadNLPCore.madnlp(nlp;
+            linear_solver=MadNLPCore.UmfpackSolver,
+            print_level=MadNLPCore.ERROR,
+            max_iter=3000,
+            tol=1e-12,
+            acceptable_tol=1e-10,
+            rethrow_error=false,
+        )
+    end
 
-    if stats.status != MadNLP.SOLVE_SUCCEEDED &&
-       stats.status != MadNLP.SOLVED_TO_ACCEPTABLE_LEVEL
+    if stats.status != MadNLPCore.SOLVE_SUCCEEDED &&
+       stats.status != MadNLPCore.SOLVED_TO_ACCEPTABLE_LEVEL
         @warn "Constrained steady state (MadNLP): solver status = $(stats.status)"
     end
 
@@ -530,6 +548,14 @@ function NLPModels.jac_coord!(nlp::_DSGEPFNLPModel, x::AbstractVector, vals::Abs
     return vals
 end
 
+function NLPModels.jtprod!(nlp::_DSGEPFNLPModel, x::AbstractVector, v::AbstractVector,
+                           Jtv::AbstractVector)
+    length(x) == nlp.meta.nvar || throw(DimensionMismatch("expected x of length $(nlp.meta.nvar), got $(length(x))"))
+    vals = Vector{Float64}(undef, nlp.meta.nnzj)
+    NLPModels.jac_coord!(nlp, x, vals)
+    return NLPModels.jtprod!(nlp, nlp.jac_rows, nlp.jac_cols, vals, v, Jtv)
+end
+
 function NLPModels.hess_structure!(nlp::_DSGEPFNLPModel, rows::AbstractVector{<:Integer},
                                    cols::AbstractVector{<:Integer})
     copyto!(rows, nlp.hess_rows)
@@ -627,17 +653,19 @@ function _madnlp_perfect_foresight(
     shocks_f = Matrix{Float64}(shocks)
 
     nlp = _DSGEPFNLPModel(spec, T_periods, shocks_f, constraints)
-    stats = MadNLP.madnlp(nlp;
-        linear_solver=MadNLP.UmfpackSolver,
-        print_level=MadNLP.ERROR,
-        max_iter=3000,
-        tol=1e-8,
-        acceptable_tol=1e-6,
-        rethrow_error=false,
-    )
+    stats = _with_single_blas_thread() do
+        MadNLPCore.madnlp(nlp;
+            linear_solver=MadNLPCore.UmfpackSolver,
+            print_level=MadNLPCore.ERROR,
+            max_iter=3000,
+            tol=1e-8,
+            acceptable_tol=1e-6,
+            rethrow_error=false,
+        )
+    end
 
-    converged = (stats.status == MadNLP.SOLVE_SUCCEEDED ||
-                 stats.status == MadNLP.SOLVED_TO_ACCEPTABLE_LEVEL)
+    converged = (stats.status == MadNLPCore.SOLVE_SUCCEEDED ||
+                 stats.status == MadNLPCore.SOLVED_TO_ACCEPTABLE_LEVEL)
     if !converged
         @warn "Constrained perfect foresight (MadNLP): solver status = $(stats.status)"
     end
