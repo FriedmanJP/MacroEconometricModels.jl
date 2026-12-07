@@ -48,11 +48,8 @@ Linear regression model estimated via OLS, WLS, or IV/2SLS.
 - `cragg_donald_f::Union{Nothing,T}` — Cragg-Donald weak-instrument F (IV only)
 - `kleibergen_paap_f::Union{Nothing,T}` — Kleibergen-Paap rk Wald F, robust (IV only)
 - `stock_yogo_10pct::Union{Nothing,T}` — Stock-Yogo 10% maximal-size critical value (IV only)
-- `kclass_k::Union{Nothing,T}` — k-class scalar `k` actually used (IV k-class only; `nothing` for
-  the plain `:tsls`/`:2sls` path). `k=0` is OLS, `k=1` is 2SLS, `k=κ̂` is LIML,
-  `k=κ̂−a/(n−m)` is Fuller.
-- `kappa_hat::Union{Nothing,T}` — LIML minimum-eigenvalue `κ̂` (IV `:liml`/`:fuller` only;
-  `nothing` otherwise). The implied Anderson (1949) LR overidentification statistic is `n·ln(κ̂)`.
+- `omitted::Vector{Bool}` — collinearity-omitted regressor flags
+- `depvar::String` — dependent variable name
 
 # References
 - White, H. (1980). *Econometrica* 48(4), 817-838.
@@ -93,10 +90,11 @@ struct RegModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     kclass_k::Union{Nothing,T}          # k-class scalar (IV k-class only) — EV-36 (#444)
     kappa_hat::Union{Nothing,T}         # LIML minimum eigenvalue κ̂ — EV-36 (#444)
     omitted::Vector{Bool}               # collinearity-omitted regressor flags (#980)
+    depvar::String                      # dependent variable name (#972)
 end
 
 # Back-compat outer constructor: legacy 24-arg positional calls (through `sargan_pval`)
-# default the weak-instrument diagnostic, k-class, and omitted fields.
+# default the weak-instrument diagnostic, k-class, omitted, and depvar fields.
 function RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_r2,
                      f_stat, f_pval, loglik, aic, bic, varnames, method, cov_type,
                      weights, Z, endogenous, first_stage_f, sargan_stat,
@@ -104,11 +102,11 @@ function RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_
     RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_r2,
                 f_stat, f_pval, loglik, aic, bic, varnames, method, cov_type,
                 weights, Z, endogenous, first_stage_f, sargan_stat, sargan_pval,
-                nothing, nothing, nothing, nothing, nothing, fill(false, length(beta)))
+                nothing, nothing, nothing, nothing, nothing, fill(false, length(beta)), "y")
 end
 
 # Back-compat outer constructor: 27-arg positional calls (through `stock_yogo_10pct`,
-# i.e. the pre-EV-36 IV constructor) default the two k-class fields and `omitted`.
+# i.e. the pre-EV-36 IV constructor) default the two k-class fields, `omitted`, and `depvar`.
 function RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_r2,
                      f_stat, f_pval, loglik, aic, bic, varnames, method, cov_type,
                      weights, Z, endogenous, first_stage_f, sargan_stat, sargan_pval,
@@ -117,7 +115,7 @@ function RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_
                 f_stat, f_pval, loglik, aic, bic, varnames, method, cov_type,
                 weights, Z, endogenous, first_stage_f, sargan_stat, sargan_pval,
                 cragg_donald_f, kleibergen_paap_f, stock_yogo_10pct, nothing, nothing,
-                fill(false, length(beta)))
+                fill(false, length(beta)), "y")
 end
 
 # Back-compat outer constructor: 29-arg positional calls (through `kappa_hat`, pre-#980).
@@ -130,7 +128,20 @@ function RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_
                 f_stat, f_pval, loglik, aic, bic, varnames, method, cov_type,
                 weights, Z, endogenous, first_stage_f, sargan_stat, sargan_pval,
                 cragg_donald_f, kleibergen_paap_f, stock_yogo_10pct,
-                kclass_k, kappa_hat, fill(false, length(beta)))
+                kclass_k, kappa_hat, fill(false, length(beta)), "y")
+end
+
+# Back-compat outer constructor: 30-arg positional calls (through `omitted`, pre-#972).
+function RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_r2,
+                     f_stat, f_pval, loglik, aic, bic, varnames, method, cov_type,
+                     weights, Z, endogenous, first_stage_f, sargan_stat, sargan_pval,
+                     cragg_donald_f, kleibergen_paap_f, stock_yogo_10pct,
+                     kclass_k, kappa_hat, omitted) where {T<:AbstractFloat}
+    RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_r2,
+                f_stat, f_pval, loglik, aic, bic, varnames, method, cov_type,
+                weights, Z, endogenous, first_stage_f, sargan_stat, sargan_pval,
+                cragg_donald_f, kleibergen_paap_f, stock_yogo_10pct,
+                kclass_k, kappa_hat, omitted, "y")
 end
 
 # =============================================================================
@@ -165,6 +176,7 @@ points with `wᵢ ≈ 0` are effectively discarded.
 - `varnames::Vector{String}` — coefficient names.
 - `converged::Bool` — whether the IRLS M-step converged.
 - `iterations::Int` — number of IRLS iterations in the (final) M-step.
+- `depvar::String` — dependent variable name.
 
 # References
 - Huber, P. J. (1964). *Annals of Mathematical Statistics* 35(1), 73-101.
@@ -188,14 +200,27 @@ struct RobustRegModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     varnames::Vector{String}
     converged::Bool
     iterations::Int
+    depvar::String
     manifest::Union{ReproManifest,Nothing}
 end
 
 RobustRegModel{T}(y, X, beta, vcov_mat, scale, weights, residuals, fitted, psi, method,
                   tuning, robust_r2, varnames, converged, iterations;
-                  manifest=nothing) where {T<:AbstractFloat} =
+                  depvar::String="y", manifest=nothing) where {T<:AbstractFloat} =
     RobustRegModel{T}(y, X, beta, vcov_mat, scale, weights, residuals, fitted, psi, method,
-                      tuning, robust_r2, varnames, converged, iterations, manifest)
+                      tuning, robust_r2, varnames, converged, iterations, depvar, manifest)
+
+RobustRegModel{T}(y, X, beta, vcov_mat, scale, weights, residuals, fitted, psi, method,
+                  tuning, robust_r2, varnames, converged, iterations,
+                  manifest::Union{ReproManifest,Nothing}) where {T<:AbstractFloat} =
+    RobustRegModel{T}(y, X, beta, vcov_mat, scale, weights, residuals, fitted, psi, method,
+                      tuning, robust_r2, varnames, converged, iterations, "y", manifest)
+
+RobustRegModel{T}(y, X, beta, vcov_mat, scale, weights, residuals, fitted, psi, method,
+                  tuning, robust_r2, varnames, converged, iterations,
+                  depvar::String) where {T<:AbstractFloat} =
+    RobustRegModel{T}(y, X, beta, vcov_mat, scale, weights, residuals, fitted, psi, method,
+                      tuning, robust_r2, varnames, converged, iterations, depvar, nothing)
 
 StatsAPI.coef(m::RobustRegModel) = m.beta
 StatsAPI.vcov(m::RobustRegModel) = m.vcov_mat
@@ -216,36 +241,39 @@ function StatsAPI.confint(m::RobustRegModel{T}; level::Real=DEFAULT_CI_MICRO) wh
     hcat(m.beta .- crit .* se, m.beta .+ crit .* se)
 end
 
-function Base.show(io::IO, m::RobustRegModel{T}) where {T}
+function Base.show(io::IO, m::RobustRegModel{T};
+                   conf_level::Real=DEFAULT_CI_MICRO) where {T}
     n = nobs(m)
-    k = dof(m)
     psi_str = m.psi == :huber ? "Huber" : "Tukey bisquare"
     method_str = m.method == :mm ? "MM-estimation" : "M-estimation"
     # Downweighted-observation count: ψ-weight materially below one (standard IRLS/rlm convention).
     n_down = count(w -> w < T(0.999), m.weights)
     n_zero = count(w -> w < T(1e-3), m.weights)
+    rmse = sqrt(max(sum(abs2, m.residuals), zero(T)) / max(dof_residual(m), 1))
+    banner = m.converged ? nothing :
+        "Warning: Convergence not achieved after $(m.iterations) iterations."
 
-    spec = Any[
-        "Method"          method_str;
-        "Influence fn."   psi_str;
-        "Tuning const."   _fmt(m.tuning; digits=3);
-        "Observations"    n;
-        "Covariates"      k;
-        "Robust scale"    _fmt(m.scale; digits=4);
-        "Robust R-sq."    _fmt(m.robust_r2);
-        "Downweighted"    "$n_down of $n";
-        "Rejected (w≈0)"  n_zero;
-        "Converged"       m.converged ? "Yes" : "No";
-        "Iterations"      m.iterations
+    left_pairs = Pair{String,Any}[
+        "Dependent variable" => m.depvar,
+        "Estimator"          => "$method_str ($psi_str)",
+        "Cov. type"          => "Huber–Ronchetti sandwich",
+        "Tuning const."      => _fmt(m.tuning; digits=3),
+        "Converged"          => _yesno(m.converged),
+        "Iterations"         => m.iterations,
     ]
-    _pretty_table(io, spec;
-        title = "Robust Regression ($method_str, $psi_str)",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
+    right_pairs = Pair{String,Any}[
+        "Number of obs"      => n,
+        "Robust scale"       => _fmt(m.scale),
+        "Robust R-sq."       => _fmt(m.robust_r2),
+        "Root MSE"           => _fmt(rmse),
+        "Downweighted"       => "$n_down of $n",
+        "Rejected (w≈0)"     => n_zero,
+    ]
+    _estimation_header(io, "Robust Regression ($method_str, $psi_str)",
+                       left_pairs, right_pairs; banner_warning=banner)
 
-    _coef_table(io, "Coefficients", m.varnames, m.beta, stderror(m);
-        dist = :t, dof_r = dof_residual(m))
+    _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
+        dist = :t, dof_r = dof_residual(m), level = conf_level)
     _sig_legend(io)
 end
 
@@ -286,6 +314,7 @@ sparsity conditions this package does not verify.
 - `adaptive::Bool`, `post::Bool`, `standardize::Bool` — variant flags.
 - `xbar`, `xsd`, `ybar` — standardization stats (for prediction on new data).
 - `varnames::Vector{String}` — regressor names.
+- `depvar::String` — dependent variable name.
 
 # References
 - Hoerl, A. E. & Kennard, R. W. (1970). *Technometrics* 12(1), 55-67.
@@ -332,34 +361,50 @@ struct PenalizedRegModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     xsd::Vector{T}
     ybar::T
     varnames::Vector{String}
+    depvar::String
 end
 
-function Base.show(io::IO, m::PenalizedRegModel{T}) where {T}
+PenalizedRegModel{T}(y, X, beta, beta0, beta_std, alpha, lambda, lambda_path, coef_path,
+                     beta0_path, active_set, df_path, df_star, fitted, residuals, ssr, tss,
+                     r2, loglik, aic, bic, ebic, cv_mse, cv_se, lambda_min, lambda_1se,
+                     select, cv, nfolds, adaptive, post, standardize, xbar, xsd, ybar,
+                     varnames) where {T<:AbstractFloat} =
+    PenalizedRegModel{T}(y, X, beta, beta0, beta_std, alpha, lambda, lambda_path, coef_path,
+                         beta0_path, active_set, df_path, df_star, fitted, residuals, ssr, tss,
+                         r2, loglik, aic, bic, ebic, cv_mse, cv_se, lambda_min, lambda_1se,
+                         select, cv, nfolds, adaptive, post, standardize, xbar, xsd, ybar,
+                         varnames, "y")
+
+function Base.show(io::IO, m::PenalizedRegModel{T};
+                   conf_level::Real=DEFAULT_CI_MICRO) where {T}
+    _validate_conf_level(conf_level)
     kind = m.alpha == one(T) ? "LASSO" :
            m.alpha == zero(T) ? "Ridge" : "Elastic Net"
     m.adaptive && (kind = "Adaptive " * kind)
     m.post && (kind *= " + post-OLS")
     sel_str = m.select == :cv ? "CV ($(m.cv), $(m.nfolds)-fold)" :
               m.select == :fixed ? "fixed" : uppercase(string(m.select))
+    n = length(m.y)
+    df_res = max(n - round(Int, m.df_star) - 1, 1)
+    rmse = sqrt(max(m.ssr, zero(T)) / df_res)
 
-    spec = Any[
-        "Method"        kind;
-        "alpha"         _fmt(m.alpha; digits=3);
-        "Observations"  length(m.y);
-        "Regressors"    length(m.beta);
-        "lambda"        _fmt(m.lambda; digits=5);
-        "Selection"     sel_str;
-        "Nonzero coef." length(m.active_set);
-        "Eff. df"       _fmt(m.df_star; digits=2);
-        "R-squared"     _fmt(m.r2);
-        "AIC"           _fmt(m.aic; digits=2);
-        "BIC"           _fmt(m.bic; digits=2)
+    left_pairs = Pair{String,Any}[
+        "Dependent variable" => m.depvar,
+        "Estimator"          => kind,
+        "Selection"          => sel_str,
+        "alpha / lambda"     => "$(_fmt(m.alpha; digits=3)) / $(_fmt(m.lambda; digits=5))",
+        "Log-likelihood"     => _fmt(m.loglik),
+        "AIC / BIC"          => "$(_fmt(m.aic)) / $(_fmt(m.bic))",
     ]
-    _pretty_table(io, spec;
-        title = "$kind Regression",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
+    right_pairs = Pair{String,Any}[
+        "Number of obs"      => n,
+        "Regressors (nz)"    => "$(length(m.beta)) ($(length(m.active_set)))",
+        "Eff. df"            => _fmt(m.df_star; digits=2),
+        "R-squared"          => _fmt(m.r2),
+        "Root MSE"           => _fmt(rmse),
+        "EBIC"               => _fmt(m.ebic),
+    ]
+    _estimation_header(io, "$kind Regression", left_pairs, right_pairs)
 
     # Coefficient table (no SEs / p-values for shrinkage estimators): intercept + nonzero coefs.
     names = vcat("(Intercept)", m.varnames[m.active_set])
@@ -374,7 +419,7 @@ function Base.show(io::IO, m::PenalizedRegModel{T}) where {T}
         column_labels = ["", "Coef."],
         alignment = [:l, :r],
     )
-    println(io, "Note: penalized estimates carry no valid standard errors or p-values.")
+    _show_note(io, "Note: penalized estimates carry no valid standard errors or p-values.")
 end
 
 # =============================================================================
@@ -580,6 +625,7 @@ Binary logistic regression model estimated via maximum likelihood (IRLS).
 - `converged::Bool` — whether IRLS converged
 - `iterations::Int` — number of IRLS iterations
 - `cov_type::Symbol` — covariance estimator (:ols, :hc1, etc.)
+- `depvar::String` — dependent variable name
 
 # References
 - McCullagh, P. & Nelder, J. A. (1989). *Generalized Linear Models*. Chapman & Hall.
@@ -601,7 +647,13 @@ struct LogitModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     converged::Bool
     iterations::Int
     cov_type::Symbol
+    depvar::String
 end
+
+LogitModel{T}(y, X, beta, vcov_mat, residuals, fitted, loglik, loglik_null, pseudo_r2,
+              aic, bic, varnames, converged, iterations, cov_type) where {T<:AbstractFloat} =
+    LogitModel{T}(y, X, beta, vcov_mat, residuals, fitted, loglik, loglik_null, pseudo_r2,
+                  aic, bic, varnames, converged, iterations, cov_type, "y")
 
 # =============================================================================
 # ProbitModel
@@ -634,7 +686,13 @@ struct ProbitModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     converged::Bool
     iterations::Int
     cov_type::Symbol
+    depvar::String
 end
+
+ProbitModel{T}(y, X, beta, vcov_mat, residuals, fitted, loglik, loglik_null, pseudo_r2,
+               aic, bic, varnames, converged, iterations, cov_type) where {T<:AbstractFloat} =
+    ProbitModel{T}(y, X, beta, vcov_mat, residuals, fitted, loglik, loglik_null, pseudo_r2,
+                   aic, bic, varnames, converged, iterations, cov_type, "y")
 
 # =============================================================================
 # MarginalEffects
@@ -760,79 +818,137 @@ function StatsAPI.confint(me::MarginalEffects{T};
 end
 
 # =============================================================================
+# Shared chi-squared Wald / LR header helpers (RPT-02 / #972)
+# =============================================================================
+
+function _reg_wald_chi2(beta::AbstractVector{T}, V::AbstractMatrix{T},
+                        X::AbstractMatrix{T};
+                        has_const_check::Bool=true) where {T<:AbstractFloat}
+    k = length(beta)
+    slope_idx = has_const_check ?
+        Int[j for j in 1:min(k, size(X, 2))
+            if let c = @view X[:, j]; isempty(c) || !all(==(first(c)), c) end] :
+        collect(1:k)
+    df_m = length(slope_idx)
+    df_m == 0 && return (0, T(NaN), T(NaN))
+    b_s = beta[slope_idx]
+    V_s = V[slope_idx, slope_idx]
+    if !all(isfinite, b_s) || !all(isfinite, V_s) || all(iszero, V_s)
+        return (df_m, T(NaN), T(NaN))
+    end
+    stat = try
+        max(T(dot(b_s, robust_inv(Symmetric(Matrix{T}(V_s)); silent=true) * b_s)), zero(T))
+    catch
+        T(NaN)
+    end
+    pval = isfinite(stat) ? T(ccdf(Chisq(df_m), stat)) : T(NaN)
+    return (df_m, stat, pval)
+end
+
+function _reg_lr_or_wald(beta::AbstractVector{T}, V::AbstractMatrix{T},
+                         X::AbstractMatrix{T}, cov_type::Symbol,
+                         loglik::T, loglik_null::T;
+                         has_const_check::Bool=true) where {T<:AbstractFloat}
+    k = length(beta)
+    slope_idx = has_const_check ?
+        Int[j for j in 1:min(k, size(X, 2))
+            if let c = @view X[:, j]; isempty(c) || !all(==(first(c)), c) end] :
+        collect(1:k)
+    df_m = length(slope_idx)
+    df_m == 0 && return ("LR χ²(0)", "—", "—")
+    if cov_type in (:ols, :mle)
+        stat = (isfinite(loglik) && isfinite(loglik_null)) ?
+               max(T(2) * (loglik - loglik_null), zero(T)) : T(NaN)
+        pval = isfinite(stat) ? T(ccdf(Chisq(df_m), stat)) : T(NaN)
+        return ("LR χ²($df_m)", _fmt(stat), _format_pvalue(pval))
+    end
+    _, stat, pval = _reg_wald_chi2(beta, V, X; has_const_check=has_const_check)
+    return ("Wald χ²($df_m)", _fmt(stat), _format_pvalue(pval))
+end
+
+# =============================================================================
 # Base.show — RegModel
 # =============================================================================
 
-function Base.show(io::IO, m::RegModel{T}) where {T}
+function Base.show(io::IO, m::RegModel{T};
+                   conf_level::Real=DEFAULT_CI_MICRO) where {T}
     n = nobs(m)
     k = dof(m)
-    method_str = m.method == :ols ? "OLS" : m.method == :wls ? "WLS" : "IV/2SLS"
+    df_r = max(dof_residual(m), 1)
+    df_m = k - 1
+    is_iv = m.method in (:iv, :tsls, :liml, :fuller, :kclass) || m.Z !== nothing
 
-    spec = Any[
-        "Method"       method_str;
-        "Observations" n;
-        "Covariates"   k;
-        "R-squared"    _fmt(m.r2);
-        "Adj. R-sq."   _fmt(m.adj_r2);
-        "F-statistic"  _fmt(m.f_stat; digits=2);
-        "F p-value"    _format_pvalue(m.f_pval);
-        "AIC"          _fmt(m.aic; digits=2);
-        "BIC"          _fmt(m.bic; digits=2);
-        "Cov. type"    _label(m.cov_type)
+    est_str = if !is_iv
+        m.method == :wls ? "WLS" : "OLS"
+    elseif m.kappa_hat !== nothing && m.kclass_k !== nothing
+        isapprox(m.kclass_k, m.kappa_hat; atol=1e-12) ? "IV (LIML)" : "IV (Fuller)"
+    elseif m.method == :liml
+        "IV (LIML)"
+    elseif m.method == :fuller
+        "IV (Fuller)"
+    elseif m.kclass_k !== nothing || m.method == :kclass
+        "IV (k-class)"
+    else
+        "IV/2SLS"
+    end
+    title = is_iv && est_str == "IV/2SLS" ? "IV/2SLS Regression" : "$est_str Regression"
+
+    rmse = sqrt(max(m.ssr, zero(T)) / df_r)
+
+    left_pairs = Pair{String,Any}[
+        "Dependent variable" => m.depvar,
+        "Estimator"          => est_str,
+        "Cov. type"          => _label(m.cov_type),
+        "Log-likelihood"     => _fmt(m.loglik),
+        "AIC / BIC"          => "$(_fmt(m.aic)) / $(_fmt(m.bic))",
     ]
+    right_pairs = Pair{String,Any}[
+        "Number of obs"      => n,
+    ]
+    if df_m >= 1
+        push!(right_pairs, "F($df_m, $df_r)" => _fmt(m.f_stat))
+        push!(right_pairs, "Prob > F" => _format_pvalue(m.f_pval))
+    end
+    push!(right_pairs, "R-squared" => _fmt(m.r2))
+    push!(right_pairs, "Adj. R-squared" => _fmt(m.adj_r2))
+    push!(right_pairs, "Root MSE" => _fmt(rmse))
 
-    if m.method == :iv && m.first_stage_f !== nothing
-        spec = vcat(spec, Any[
-            "1st-stage F" _fmt(m.first_stage_f; digits=2)
-        ])
-        m.cragg_donald_f !== nothing && (spec = vcat(spec, Any[
-            "Cragg-Donald F" _fmt(m.cragg_donald_f; digits=2)]))
-        m.kleibergen_paap_f !== nothing && (spec = vcat(spec, Any[
-            "Kleibergen-Paap F" _fmt(m.kleibergen_paap_f; digits=2)]))
-        m.stock_yogo_10pct !== nothing && (spec = vcat(spec, Any[
-            "Stock-Yogo 10%" _fmt(m.stock_yogo_10pct; digits=2)]))
-        # k-class family (EV-36): report the k-class scalar and, for LIML/Fuller, κ̂ plus
-        # the Anderson (1949) LR overidentification statistic n·ln(κ̂) ~ χ²(m − k_reg).
-        if m.kclass_k !== nothing
-            spec = vcat(spec, Any["k-class k" _fmt(m.kclass_k; digits=4)])
-        end
+    if is_iv
+        m.kclass_k !== nothing && push!(left_pairs, "k-class k" => _fmt(m.kclass_k))
         if m.kappa_hat !== nothing
-            spec = vcat(spec, Any["LIML κ̂" _fmt(m.kappa_hat; digits=4)])
-            n_iv = size(m.Z, 2)
-            dof_ar = n_iv - k
-            if dof_ar > 0 && m.kappa_hat > zero(T)
-                ar_stat = T(n) * log(m.kappa_hat)
-                ar_p = T(1 - cdf(Chisq(dof_ar), max(ar_stat, zero(T))))
-                spec = vcat(spec, Any["Anderson LR" _fmt(ar_stat; digits=2)])
-                spec = vcat(spec, Any["Anderson LR p" _format_pvalue(ar_p)])
+            push!(left_pairs, "LIML κ̂" => _fmt(m.kappa_hat))
+            if m.Z !== nothing
+                dof_ar = size(m.Z, 2) - k
+                if dof_ar > 0 && m.kappa_hat > zero(T)
+                    ar_stat = T(n) * log(m.kappa_hat)
+                    ar_p = T(1 - cdf(Chisq(dof_ar), max(ar_stat, zero(T))))
+                    push!(right_pairs, "Anderson LR" => _fmt(ar_stat))
+                    push!(right_pairs, "Anderson LR p" => _format_pvalue(ar_p))
+                end
             end
         end
-        # Sargan-Hansen J overidentification (populated for overidentified IV fits)
-        if m.sargan_stat !== nothing
-            spec = vcat(spec, Any["Sargan-Hansen J" _fmt(m.sargan_stat; digits=2)])
-            m.sargan_pval !== nothing && (spec = vcat(spec, Any[
-                "Sargan-Hansen p" _format_pvalue(m.sargan_pval)]))
-        end
+        m.sargan_stat !== nothing && push!(left_pairs, "Sargan/Hansen J" => _fmt(m.sargan_stat))
+        m.sargan_pval !== nothing && push!(left_pairs, "Sargan/Hansen J p" => _format_pvalue(m.sargan_pval))
+        m.first_stage_f !== nothing && push!(right_pairs, "First-stage F" => _fmt(m.first_stage_f))
+        m.cragg_donald_f !== nothing && push!(right_pairs, "Cragg-Donald F" => _fmt(m.cragg_donald_f))
+        m.kleibergen_paap_f !== nothing && push!(right_pairs, "Kleibergen-Paap F" => _fmt(m.kleibergen_paap_f))
+        m.stock_yogo_10pct !== nothing && push!(right_pairs, "Stock-Yogo 10%" => _fmt(m.stock_yogo_10pct))
     end
 
-    _pretty_table(io, spec;
-        title = "$method_str Regression",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
+    _estimation_header(io, title, left_pairs, right_pairs)
 
-    _coef_table(io, "Coefficients", m.varnames, m.beta, stderror(m);
-        dist = :t, dof_r = dof_residual(m),
+    _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
+        dist = :t, dof_r = dof_residual(m), level = conf_level,
         omitted_rows = isempty(m.omitted) ? nothing : findall(m.omitted))
 
     # Weak-instrument guidance (T244): the Wald interval printed above is the one that
     # fails under weak identification. Point at the Anderson-Rubin set, which does not.
-    if m.method == :iv && m.first_stage_f !== nothing && m.stock_yogo_10pct !== nothing &&
+    if is_iv && m.first_stage_f !== nothing && m.stock_yogo_10pct !== nothing &&
        isfinite(m.first_stage_f) && m.first_stage_f < m.stock_yogo_10pct
-        println(io, "Weak instruments: 1st-stage F = $(_fmt(m.first_stage_f; digits=2)) is " *
-                    "below the Stock-Yogo 10% critical value $(_fmt(m.stock_yogo_10pct; digits=2)). " *
-                    "The coefficient CIs above are Wald intervals and under-cover; use " *
-                    "`anderson_rubin_ci(model)` for a weak-instrument-robust confidence set.")
+        _show_note(io, "Weak instruments: First-stage F = $(_fmt(m.first_stage_f; digits=2)) is " *
+                       "below the Stock-Yogo 10% critical value $(_fmt(m.stock_yogo_10pct; digits=2)). " *
+                       "The coefficient CIs above are Wald intervals and under-cover; use " *
+                       "`anderson_rubin_ci(model)` for a weak-instrument-robust confidence set.")
     end
 
     _sig_legend(io)
@@ -842,30 +958,33 @@ end
 # Base.show — LogitModel
 # =============================================================================
 
-function Base.show(io::IO, m::LogitModel{T}) where {T}
-    n = nobs(m)
-    k = dof(m)
-
-    spec = Any[
-        "Model"         "Logit";
-        "Observations"  n;
-        "Covariates"    k;
-        "Log-lik."      _fmt(m.loglik; digits=2);
-        "Log-lik. null" _fmt(m.loglik_null; digits=2);
-        "Pseudo R-sq."  _fmt(m.pseudo_r2);
-        "AIC"           _fmt(m.aic; digits=2);
-        "BIC"           _fmt(m.bic; digits=2);
-        "Converged"     m.converged ? "Yes" : "No";
-        "Iterations"    m.iterations
+function Base.show(io::IO, m::LogitModel{T};
+                   conf_level::Real=DEFAULT_CI_MICRO) where {T}
+    banner = m.converged ? nothing :
+        "Warning: Convergence not achieved after $(m.iterations) iterations."
+    chi_lbl, chi_val, chi_p = _reg_lr_or_wald(
+        m.beta, vcov(m), m.X, m.cov_type, m.loglik, m.loglik_null)
+    left_pairs = Pair{String,Any}[
+        "Dependent variable"  => m.depvar,
+        "Estimator"           => "Logit (MLE)",
+        "Cov. type"           => _label(m.cov_type),
+        "Converged"           => _yesno(m.converged),
+        "Iterations"          => m.iterations,
+        "Log-likelihood"      => _fmt(m.loglik),
+        "Null log-likelihood" => _fmt(m.loglik_null),
     ]
-    _pretty_table(io, spec;
-        title = "Logit Regression",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
+    right_pairs = Pair{String,Any}[
+        "Number of obs"          => nobs(m),
+        chi_lbl                  => chi_val,
+        "Prob > χ²"              => chi_p,
+        "Pseudo R² (McFadden)"   => _fmt(m.pseudo_r2),
+        "AIC / BIC"              => "$(_fmt(m.aic)) / $(_fmt(m.bic))",
+    ]
+    _estimation_header(io, "Logit Regression", left_pairs, right_pairs;
+                       banner_warning=banner)
 
-    _coef_table(io, "Coefficients", m.varnames, m.beta, stderror(m);
-        dist = :z)
+    _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
+        dist = :z, level = conf_level)
     _degenerate_fit_banner(io, m.beta)
     _sig_legend(io)
 end
@@ -874,30 +993,33 @@ end
 # Base.show — ProbitModel
 # =============================================================================
 
-function Base.show(io::IO, m::ProbitModel{T}) where {T}
-    n = nobs(m)
-    k = dof(m)
-
-    spec = Any[
-        "Model"         "Probit";
-        "Observations"  n;
-        "Covariates"    k;
-        "Log-lik."      _fmt(m.loglik; digits=2);
-        "Log-lik. null" _fmt(m.loglik_null; digits=2);
-        "Pseudo R-sq."  _fmt(m.pseudo_r2);
-        "AIC"           _fmt(m.aic; digits=2);
-        "BIC"           _fmt(m.bic; digits=2);
-        "Converged"     m.converged ? "Yes" : "No";
-        "Iterations"    m.iterations
+function Base.show(io::IO, m::ProbitModel{T};
+                   conf_level::Real=DEFAULT_CI_MICRO) where {T}
+    banner = m.converged ? nothing :
+        "Warning: Convergence not achieved after $(m.iterations) iterations."
+    chi_lbl, chi_val, chi_p = _reg_lr_or_wald(
+        m.beta, vcov(m), m.X, m.cov_type, m.loglik, m.loglik_null)
+    left_pairs = Pair{String,Any}[
+        "Dependent variable"  => m.depvar,
+        "Estimator"           => "Probit (MLE)",
+        "Cov. type"           => _label(m.cov_type),
+        "Converged"           => _yesno(m.converged),
+        "Iterations"          => m.iterations,
+        "Log-likelihood"      => _fmt(m.loglik),
+        "Null log-likelihood" => _fmt(m.loglik_null),
     ]
-    _pretty_table(io, spec;
-        title = "Probit Regression",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
+    right_pairs = Pair{String,Any}[
+        "Number of obs"          => nobs(m),
+        chi_lbl                  => chi_val,
+        "Prob > χ²"              => chi_p,
+        "Pseudo R² (McFadden)"   => _fmt(m.pseudo_r2),
+        "AIC / BIC"              => "$(_fmt(m.aic)) / $(_fmt(m.bic))",
+    ]
+    _estimation_header(io, "Probit Regression", left_pairs, right_pairs;
+                       banner_warning=banner)
 
-    _coef_table(io, "Coefficients", m.varnames, m.beta, stderror(m);
-        dist = :z)
+    _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
+        dist = :z, level = conf_level)
     _degenerate_fit_banner(io, m.beta)
     _sig_legend(io)
 end
@@ -906,7 +1028,8 @@ end
 # Base.show — MarginalEffects
 # =============================================================================
 
-function Base.show(io::IO, me::MarginalEffects{T}) where {T}
+function Base.show(io::IO, me::MarginalEffects{T};
+                   conf_level::Real=me.conf_level) where {T}
     type_str = me.type == :ame ? "Average Marginal Effects" :
                me.type == :mem ? "Marginal Effects at Mean" :
                "Marginal Effects at Representative"
@@ -915,7 +1038,7 @@ function Base.show(io::IO, me::MarginalEffects{T}) where {T}
     # and label the estimate column dy/dx rather than "Coef.". (S3/T167)
     keep = findall(isfinite, me.effects)
     _coef_table(io, type_str, me.varnames[keep], me.effects[keep], me.se[keep];
-        dist = :z, level = me.conf_level, coef_label = "dy/dx")
+        dist = :z, level = conf_level, coef_label = "dy/dx")
     _sig_legend(io)
 end
 
@@ -958,23 +1081,48 @@ function StatsAPI.confint(r::OddsRatio{T}; level::Real=default_ci_level(r)) wher
     return hcat(r.or .* exp.(-crit .* se_log), r.or .* exp.(crit .* se_log))
 end
 
-function Base.show(io::IO, r::OddsRatio{T}) where {T}
-    ci_pct = round(Int, 100 * r.conf_level)
+function Base.show(io::IO, r::OddsRatio{T}; conf_level::Real=r.conf_level) where {T}
+    lv = _validate_conf_level(conf_level)
+    pct = _ci_pct(lv)
+    same_lvl = isapprox(lv, Float64(r.conf_level); atol=1e-12)
+    crit = same_lvl ? zero(T) : T(_conf_z(lv))
+    tol = sqrt(eps(T))
     # omit the intercept row (its odds ratio is not interpretable)
     keep = findall(v -> _display_intercept(v) != _INTERCEPT_LABEL, r.varnames)
     isempty(keep) && (keep = collect(eachindex(r.varnames)))
-    data = Matrix{Any}(undef, length(keep), 5)
+    data = Matrix{Any}(undef, length(keep), 8)
     for (row, i) in enumerate(keep)
+        or_i = r.or[i]
+        se_i = r.se[i]
         data[row, 1] = r.varnames[i]
-        data[row, 2] = _fmt(r.or[i])
-        data[row, 3] = _fmt(r.se[i])
-        data[row, 4] = _fmt(r.ci_lower[i])
-        data[row, 5] = _fmt(r.ci_upper[i])
+        data[row, 2] = _fmt(or_i)
+        data[row, 3] = _fmt(se_i)
+        degen = !isfinite(or_i) || !isfinite(se_i) || or_i <= zero(T) ||
+                se_i <= tol * max(abs(or_i), one(T))
+        if degen
+            data[row, 4] = "—"
+            data[row, 5] = "—"
+            data[row, 6] = "—"
+            data[row, 7] = "—"
+            data[row, 8] = ""
+        else
+            se_log = se_i / or_i
+            z = log(or_i) / se_log
+            pval = T(2) * ccdf(Normal(), abs(z))
+            lo_i = same_lvl ? r.ci_lower[i] : or_i * exp(-crit * se_log)
+            hi_i = same_lvl ? r.ci_upper[i] : or_i * exp(crit * se_log)
+            data[row, 4] = _fmt(z)
+            data[row, 5] = _format_pvalue(pval)
+            data[row, 6] = _fmt(lo_i)
+            data[row, 7] = _fmt(hi_i)
+            data[row, 8] = _significance_stars(pval)
+        end
     end
     _pretty_table(io, data;
         title = r.title,
-        column_labels = ["", r.ratio_label, "Std.Err.", "[$ci_pct%", "CI]"],
-        alignment = [:l, :r, :r, :r, :r])
+        column_labels = ["", r.ratio_label, "Std.Err.", "z", "P>|z|", "$(pct)% CI Low", "$(pct)% CI High", ""],
+        alignment = [:l, :r, :r, :r, :r, :r, :r, :l])
+    _sig_legend(io)
 end
 
 # =============================================================================
@@ -1011,6 +1159,7 @@ Heckman (1979) sample-selection model for incidentally truncated data: the conti
 - `n_selected::Int`, `n_total::Int` — selected-subsample and full-sample counts.
 - `y::Vector{T}`, `X::Matrix{T}` — outcome and outcome-regressors over the SELECTED subsample.
 - `converged::Bool` — optimizer convergence (`true` for `:twostep`).
+- `depvar::String` — dependent variable name.
 
 See also [`estimate_heckman`](@ref).
 """
@@ -1037,4 +1186,13 @@ struct HeckmanModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     y::Vector{T}
     X::Matrix{T}
     converged::Bool
+    depvar::String
 end
+
+HeckmanModel{T}(beta, vcov_beta, outcome_names, gamma, vcov_gamma, select_names,
+                rho, sigma, lambda, rho_se, sigma_se, lambda_se, mills, method,
+                loglik, aic, bic, n_selected, n_total, y, X,
+                converged) where {T<:AbstractFloat} =
+    HeckmanModel{T}(beta, vcov_beta, outcome_names, gamma, vcov_gamma, select_names,
+                    rho, sigma, lambda, rho_se, sigma_se, lambda_se, mills, method,
+                    loglik, aic, bic, n_selected, n_total, y, X, converged, "y")

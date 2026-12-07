@@ -1908,6 +1908,98 @@ const _MPDTA = load_example(:mpdta)
         end
     end
 
+    @testset "RPT-02 (#972): DIDResult header, conf_level & compat constructors" begin
+        pd, _ = _make_did_panel(seed=9724, n_units=30, n_periods=14)
+
+        for method in (:twfe, :callaway_santanna, :sun_abraham, :bjs, :did_multiplegt)
+            kw = method == :did_multiplegt ? (; n_boot=10, rng=Random.Xoshiro(9725)) : (;)
+            r = estimate_did(pd, "outcome", "treat_time"; method=method, leads=2, horizon=3, kw...)
+            @test r.depvar == "outcome"
+            s = sprint(show, r)
+            @test occursin("Dependent variable", s)
+            @test occursin("outcome", s)
+            @test occursin("Estimator", s)
+            @test occursin("Control group", s)
+            @test occursin("Cov. type", s)
+            @test occursin("Number of obs", s)
+            @test occursin("Treated units", s)
+            @test occursin("Control units", s)
+            @test occursin("Cohorts", s)
+            @test occursin("Cross-horizon VCV", s)
+            @test occursin("Yes", s) || occursin("No", s)
+            @test !occursin(r"\b(?:true|false)\b", s)
+        end
+
+        # conf_level forwarding on show() and r.conf_level via report()
+        r90 = estimate_did(pd, "outcome", "treat_time"; method=:twfe, leads=2, horizon=3, conf_level=0.90)
+        s_def = sprint(report, r90)
+        @test occursin("90% CI Low", s_def)
+        @test occursin("90% CI", s_def)
+        s_95 = sprint(io_d -> show(io_d, r90; conf_level=0.95))
+        @test occursin("95% CI Low", s_95)
+        @test occursin("95% CI High", s_95)
+        @test occursin("95% CI", s_95)
+        @test_throws ArgumentError show(IOBuffer(), r90; conf_level=1.2)
+
+        # Multi-backend rendering
+        for be in (:text, :latex, :html)
+            out = with_display_backend(be) do
+                sprint(io_d -> show(io_d, r90))
+            end
+            @test !isempty(strip(out))
+        end
+
+        # EventStudyLP and LPDiDResult headers
+        eslp = estimate_event_study_lp(pd, "outcome", "treat_time", 3; leads=2, lags=1)
+        s_es = sprint(show, eslp)
+        @test occursin("Dependent variable", s_es)
+        @test occursin("Clean controls", s_es)
+        @test occursin("No", s_es)
+
+        lpd = estimate_lp_did(pd, "outcome", "treat_time", 3; pre_window=2, ylags=1)
+        s_lp = sprint(show, lpd)
+        @test occursin("Dependent variable", s_lp)
+        @test occursin("Reweighted (IPW)", s_lp)
+
+        # Backward-compatible 20-, 21-, 23-, and 24-arg positional constructors
+        r_20 = DIDResult{Float64}(
+            r90.att, r90.se, r90.ci_lower, r90.ci_upper, r90.event_times, r90.reference_period,
+            r90.group_time_att, r90.cohorts, r90.overall_att, r90.overall_se,
+            r90.n_obs, r90.n_groups, r90.n_treated, r90.n_control,
+            r90.method, r90.outcome_var, r90.treatment_var, r90.control_group,
+            r90.cluster, r90.conf_level)
+        @test r_20.depvar == "y"
+        @test r_20.att_vcov === nothing
+        s_20 = sprint(show, r_20)
+        @test occursin("Dependent variable", s_20)
+        @test occursin("No", s_20)  # Cross-horizon VCV == No
+
+        r_21 = DIDResult{Float64}(
+            r90.att, r90.se, r90.ci_lower, r90.ci_upper, r90.event_times, r90.reference_period,
+            r90.group_time_att, r90.cohorts, r90.overall_att, r90.overall_se,
+            r90.n_obs, r90.n_groups, r90.n_treated, r90.n_control,
+            r90.method, r90.outcome_var, r90.treatment_var, r90.control_group,
+            r90.cluster, r90.conf_level, r90.att_vcov)
+        @test r_21.depvar == "y"
+        @test r_21.base_period == :universal
+
+        r_23 = DIDResult{Float64}(
+            r90.att, r90.se, r90.ci_lower, r90.ci_upper, r90.event_times, r90.reference_period,
+            r90.group_time_att, r90.cohorts, r90.overall_att, r90.overall_se,
+            r90.n_obs, r90.n_groups, r90.n_treated, r90.n_control,
+            r90.method, r90.outcome_var, r90.treatment_var, r90.control_group,
+            r90.cluster, r90.conf_level, r90.att_vcov, :universal, r90.omitted)
+        @test r_23.depvar == "y"
+
+        r_24 = DIDResult{Float64}(
+            r90.att, r90.se, r90.ci_lower, r90.ci_upper, r90.event_times, r90.reference_period,
+            r90.group_time_att, r90.cohorts, r90.overall_att, r90.overall_se,
+            r90.n_obs, r90.n_groups, r90.n_treated, r90.n_control,
+            r90.method, r90.outcome_var, r90.treatment_var, r90.control_group,
+            r90.cluster, r90.conf_level, r90.att_vcov, :universal, r90.omitted, nothing)
+        @test r_24.depvar == "y"
+    end
+
     @testset "DIAG-03 (#980) DiD missing cell listwise filter" begin
         rng = Random.Xoshiro(9803)
         N_g = 20; T_p = 8; n = N_g * T_p

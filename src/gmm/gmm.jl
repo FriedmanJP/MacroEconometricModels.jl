@@ -124,55 +124,49 @@ end
 is_overidentified(model::GMMModel) = model.n_moments > model.n_params
 overid_df(model::GMMModel) = model.n_moments - model.n_params
 
-function Base.show(io::IO, m::GMMModel{T}) where {T}
-    spec = Any[
-        "Parameters"  m.n_params;
-        "Moments"     m.n_moments;
-        "Observations" m.n_obs;
-        "Weighting"   string(m.weighting.method);
-        "Converged"   m.converged ? "Yes" : "No";
-        "Iterations"  m.iterations
+function Base.show(io::IO, m::GMMModel{T};
+                   conf_level::Real=DEFAULT_CI_MICRO) where {T}
+    banner = m.converged ? nothing :
+        "Warning: Convergence not achieved after $(m.iterations) iterations."
+    left_pairs = Pair{String,Any}[
+        "Parameters" => m.n_params,
+        "Moments"    => m.n_moments,
+        "Weighting"  => string(m.weighting.method),
+        "Converged"  => _yesno(m.converged),
+        "Iterations" => m.iterations,
     ]
-    _pretty_table(io, spec;
-        title = "GMM Estimation Result",
-        column_labels = ["", ""],
-        alignment = [:l, :r],
-    )
+    right_pairs = Pair{String,Any}[
+        "Number of obs" => m.n_obs,
+    ]
+    if is_overidentified(m)
+        pv_str = isnan(m.J_pvalue) ? "n/a" : _format_pvalue(m.J_pvalue)
+        push!(right_pairs, "Hansen J($(overid_df(m)))" => _fmt(m.J_stat))
+        push!(right_pairs, "Prob > J" => pv_str)
+    else
+        push!(right_pairs, "Overid. df" => 0)
+    end
+    if isfinite(m.first_stage_F)
+        push!(right_pairs, "1st-stage F" => _fmt(m.first_stage_F; digits=2))
+    end
+    _estimation_header(io, "GMM Estimation Result", left_pairs, right_pairs;
+                       banner_warning=banner)
+
     # Coefficient table
     se = sqrt.(max.(diag(m.vcov), zero(T)))
     param_names = ["θ[$i]" for i in 1:m.n_params]
-    _coef_table(io, "Coefficients", param_names, m.theta, se; dist=:z)
+    _coef_table(io, "Coefficients", param_names, m.theta, se;
+                dist=:z, level=conf_level)
     _degenerate_fit_banner(io, m.theta)
-    # J-test
-    if is_overidentified(m)
-        pv_str = isnan(m.J_pvalue) ? "n/a" : _format_pvalue(m.J_pvalue)
-        j_data = Any[
-            "J-statistic" _fmt(m.J_stat);
-            "P-value"     pv_str;
-            "DF"          overid_df(m)
-        ]
-        _pretty_table(io, j_data;
-            title = "Hansen J-test",
-            column_labels = ["", ""],
-            alignment = [:l, :r],
-        )
-        if isnan(m.J_pvalue)
-            println(io, "Note: the J-statistic under identity weighting is not χ²-distributed;")
-            println(io, "the p-value is invalid — use two-step/optimal weighting for the J-test.")
-        end
+
+    if is_overidentified(m) && isnan(m.J_pvalue)
+        _show_note(io, "Note: the J-statistic under identity weighting is not χ²-distributed; " *
+                       "the p-value is invalid — use two-step/optimal weighting for the J-test.")
     end
-    if isfinite(m.first_stage_F)
-        fs_data = Any["1st-stage F" _fmt(m.first_stage_F; digits=2)]
-        _pretty_table(io, fs_data;
-            title = "Weak-identification diagnostic",
-            column_labels = ["", ""],
-            alignment = [:l, :r],
-        )
-        if m.first_stage_F < T(10)
-            println(io, "Weak instruments: 1st-stage F = $(_fmt(m.first_stage_F; digits=2)) < 10 ",
-                        "(Stock & Yogo 2005).")
-        end
+    if isfinite(m.first_stage_F) && m.first_stage_F < T(10)
+        _show_note(io, "Weak instruments: 1st-stage F = $(_fmt(m.first_stage_F; digits=2)) < 10 " *
+                       "(Stock & Yogo 2005).")
     end
+    _sig_legend(io)
 end
 
 # StatsAPI interface for GMMModel

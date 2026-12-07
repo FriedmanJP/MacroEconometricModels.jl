@@ -840,3 +840,35 @@ end
     @test -2.0 < res_cue_hac.theta[2] < 2.0
     @test isfinite(res_cue_hac.J_pvalue)
 end
+
+@testset "RPT-02 (#972) GMMModel display header, banner & conf_level" begin
+    rng = Random.Xoshiro(97203)
+    n = 150
+    X = randn(rng, n, 2)
+    Z = hcat(X, randn(rng, n))
+    y = X * [1.0, -0.5] .+ 0.5 .* randn(rng, n)
+    dat = hcat(y, X, Z)
+    mom(th, dd) = dd[:, 4:6] .* (dd[:, 1] .- dd[:, 2:3] * th)
+
+    res = estimate_gmm(mom, [0.0, 0.0], dat; weighting=:two_step, hac=false)
+    s90 = sprint(show, res)
+    @test occursin("Converged", s90) && occursin("Yes", s90)
+    @test occursin("Prob > J", s90) && occursin("90% CI Low", s90)
+    s95 = sprint(io -> show(io, res; conf_level=0.95))
+    @test occursin("95% CI Low", s95) && occursin("95% CI High", s95)
+
+    res_nc = GMMModel{Float64}(
+        res.theta, res.vcov, res.n_moments, res.n_params, res.n_obs,
+        res.weighting, res.W, res.g_bar, res.J_stat, res.J_pvalue,
+        false, 100, NaN,
+    )
+    s_nc = @test_logs min_level=Test.Logging.Warn sprint(show, res_nc)
+    @test occursin("Warning: Convergence not achieved", s_nc)
+    @test occursin("No", s_nc)
+
+    for be in (:text, :latex, :html)
+        with_display_backend(be) do
+            @test !isempty(strip(sprint(show, res)))
+        end
+    end
+end

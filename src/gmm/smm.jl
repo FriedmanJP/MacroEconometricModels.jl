@@ -105,37 +105,41 @@ end
 # Display
 # =============================================================================
 
-function Base.show(io::IO, m::SMMModel{T}) where {T}
-    spec = Any[
-        "Parameters"    m.n_params;
-        "Moments"       m.n_moments;
-        "Observations"  m.n_obs;
-        "Sim ratio (τ)" m.sim_ratio;
-        "Weighting"     string(m.weighting.method);
-        "Converged"     m.converged ? "Yes" : "No";
-        "Iterations"    m.iterations
+function Base.show(io::IO, m::SMMModel{T};
+                   conf_level::Real=DEFAULT_CI_MICRO) where {T}
+    banner = m.converged ? nothing :
+        "Warning: Convergence not achieved after $(m.iterations) iterations."
+    left_pairs = Pair{String,Any}[
+        "Parameters" => m.n_params,
+        "Moments"    => m.n_moments,
+        "Weighting"  => string(m.weighting.method),
+        "Converged"  => _yesno(m.converged),
+        "Iterations" => m.iterations,
     ]
-    _pretty_table(io, spec;
-        title = "SMM Estimation Result",
-        column_labels = ["", ""],
-        alignment = [:l, :r],
-    )
+    right_pairs = Pair{String,Any}[
+        "Number of obs"  => m.n_obs,
+        "Sim ratio (τ)"  => m.sim_ratio,
+    ]
+    if is_overidentified(m)
+        pv_str = isnan(m.J_pvalue) ? "n/a" : _format_pvalue(m.J_pvalue)
+        push!(right_pairs, "Hansen J($(overid_df(m)))" => _fmt(m.J_stat))
+        push!(right_pairs, "Prob > J" => pv_str)
+    else
+        push!(right_pairs, "Overid. df" => 0)
+    end
+    _estimation_header(io, "SMM Estimation Result", left_pairs, right_pairs;
+                       banner_warning=banner)
+
     se = stderror(m)
     param_names = ["θ[$i]" for i in 1:m.n_params]
-    _coef_table(io, "Coefficients", param_names, m.theta, se; dist=:z)
+    _coef_table(io, "Coefficients", param_names, m.theta, se;
+                dist=:z, level=conf_level)
     _degenerate_fit_banner(io, m.theta)
-    if is_overidentified(m)
-        j_data = Any[
-            "J-statistic" _fmt(m.J_stat);
-            "P-value"     _format_pvalue(m.J_pvalue);
-            "DF"          overid_df(m)
-        ]
-        _pretty_table(io, j_data;
-            title = "Hansen J-test",
-            column_labels = ["", ""],
-            alignment = [:l, :r],
-        )
+    if is_overidentified(m) && isnan(m.J_pvalue)
+        _show_note(io, "Note: the J-statistic under identity weighting is not χ²-distributed; " *
+                       "the p-value is invalid — use two-step weighting for the J-test.")
     end
+    _sig_legend(io)
 end
 
 # =============================================================================

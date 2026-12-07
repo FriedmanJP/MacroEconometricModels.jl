@@ -71,6 +71,7 @@ WLS: beta = (X'WX)^{-1} X'Wy where W = diag(weights)
 - `weights::Union{Nothing,AbstractVector}` — WLS weights (nothing for OLS)
 - `varnames::Union{Nothing,Vector{String}}` — coefficient names (auto-generated if nothing)
 - `clusters::Union{Nothing,AbstractVector}` — cluster assignments (required for `:cluster`)
+- `depvar::String` — dependent variable name (default `"y"`)
 
 # Returns
 `RegModel{T}` with estimated coefficients, robust covariance matrix, fit statistics.
@@ -100,7 +101,8 @@ function estimate_reg(y::AbstractVector{T}, X::AbstractMatrix{T};
                       conley_metric::Symbol=:euclidean,
                       time::Union{Nothing,AbstractVector}=nothing,
                       time_cutoff::Int=0, conley_psd::Bool=true,
-                      collinearity::Symbol=:omit) where {T<:AbstractFloat}
+                      collinearity::Symbol=:omit,
+                      depvar::String="y") where {T<:AbstractFloat}
     # ---- Input validation ----
     _validate_data(y, "y")
     _validate_data(X, "X")
@@ -215,7 +217,8 @@ function estimate_reg(y::AbstractVector{T}, X::AbstractMatrix{T};
         nothing, nothing,     # Z, endogenous (not IV)
         nothing, nothing, nothing,  # first_stage_f, sargan_stat, sargan_pval
         nothing, nothing, nothing,  # cragg_donald_f, kleibergen_paap_f, stock_yogo_10pct
-        nothing, nothing, omitted   # kclass_k, kappa_hat, omitted
+        nothing, nothing, omitted,  # kclass_k, kappa_hat, omitted
+        depvar
     )
 end
 

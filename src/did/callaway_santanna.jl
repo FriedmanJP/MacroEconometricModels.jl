@@ -251,5 +251,6 @@ function _estimate_callaway_santanna(pd::PanelData{T}, outcome_col::Int, treat_c
                  pd.T_obs, pd.n_groups, n_treated, n_control,
                  :callaway_santanna,
                  pd.varnames[outcome_col], pd.varnames[treat_col],
-                 control_group, cluster, T(conf_level), att_vcov, base_period)
+                 control_group, cluster, T(conf_level), att_vcov, base_period;
+                 depvar=pd.varnames[outcome_col])
 end

@@ -345,7 +345,7 @@ function estimate_reg(d::CrossSectionData{T}, depvar::Symbol,
     any(isnothing, X_cols) && throw(ArgumentError("Variable not found in $(d.varnames)"))
     X = hcat(ones(T, d.N_obs), d.data[:, X_cols])
     names = ["(Intercept)"; String.(indepvars)]
-    estimate_reg(y, X; varnames=names, kwargs...)
+    estimate_reg(y, X; varnames=names, depvar=string(depvar), kwargs...)
 end
 
 function estimate_logit(d::CrossSectionData{T}, depvar::Symbol,
@@ -357,7 +357,7 @@ function estimate_logit(d::CrossSectionData{T}, depvar::Symbol,
     any(isnothing, X_cols) && throw(ArgumentError("Variable not found in $(d.varnames)"))
     X = hcat(ones(T, d.N_obs), d.data[:, X_cols])
     names = ["(Intercept)"; String.(indepvars)]
-    estimate_logit(y, X; varnames=names, kwargs...)
+    estimate_logit(y, X; varnames=names, depvar=string(depvar), kwargs...)
 end
 
 function estimate_probit(d::CrossSectionData{T}, depvar::Symbol,
@@ -369,7 +369,7 @@ function estimate_probit(d::CrossSectionData{T}, depvar::Symbol,
     any(isnothing, X_cols) && throw(ArgumentError("Variable not found in $(d.varnames)"))
     X = hcat(ones(T, d.N_obs), d.data[:, X_cols])
     names = ["(Intercept)"; String.(indepvars)]
-    estimate_probit(y, X; varnames=names, kwargs...)
+    estimate_probit(y, X; varnames=names, depvar=string(depvar), kwargs...)
 end
 
 function estimate_iv(d::CrossSectionData{T}, depvar::Symbol,
@@ -393,7 +393,7 @@ function estimate_iv(d::CrossSectionData{T}, depvar::Symbol,
     # Map endogenous symbols to column indices in X (offset by 1 for intercept)
     endog_idx = [findfirst(==(e), indepvars) + 1 for e in endogenous]  # +1 for intercept
     names = ["(Intercept)"; String.(indepvars)]
-    estimate_iv(y, X, Z; endogenous=endog_idx, varnames=names, kwargs...)
+    estimate_iv(y, X, Z; endogenous=endog_idx, varnames=names, depvar=string(depvar), kwargs...)
 end
 
 # =============================================================================

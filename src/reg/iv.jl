@@ -289,6 +289,7 @@ fall *below 1* — that is the intended finite-sample correction and is **not** 
 - `fuller_a::Real` — Fuller constant `a` (default `1.0`); ignored unless `method=:fuller`
 - `cov_type::Symbol` — covariance estimator: `:ols`, `:hc0`, `:hc1` (default), `:hc2`, `:hc3`
 - `varnames::Union{Nothing,Vector{String}}` — coefficient names (auto-generated if nothing)
+- `depvar::String` — dependent variable name (default `"y"`)
 
 # Returns
 `RegModel{T}` with `method=:iv`, the first-stage F, Cragg-Donald / Kleibergen-Paap F, Sargan
@@ -333,7 +334,8 @@ function estimate_iv(y::AbstractVector{T}, X::AbstractMatrix{T},
                      k::Union{Nothing,Real}=nothing,
                      fuller_a::Real=1.0,
                      cov_type::Symbol=:hc1,
-                     varnames::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+                     varnames::Union{Nothing,Vector{String}}=nothing,
+                     depvar::String="y") where {T<:AbstractFloat}
     # ---- Input validation ----
     _validate_data(y, "y")
     _validate_data(X, "X")
@@ -513,7 +515,8 @@ function estimate_iv(y::AbstractVector{T}, X::AbstractMatrix{T},
         fs_f, sargan_s, sargan_p,       # first_stage_f, sargan_stat, sargan_pval
         cd_val, kp_val, sy_val,         # cragg_donald_f, kleibergen_paap_f, stock_yogo_10pct
         kclass_k_val, kappa_hat_val,    # kclass_k, kappa_hat (EV-36)
-        omitted
+        omitted,
+        depvar
     )
 end
 

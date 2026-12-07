@@ -312,4 +312,49 @@ using Test, MacroEconometricModels, DataFrames, Distributions, Random, LinearAlg
         @test m_re.first_stage_f < 10.0
     end
 
+    @testset "RPT-02 (#972): PanelIVModel header, conf_level forwarding & compat constructor" begin
+        rng = Random.Xoshiro(9722)
+        N, Ti = 25, 10
+        n = N * Ti
+        id = repeat(1:N, inner=Ti)
+        t = repeat(1:Ti, N)
+        z1 = randn(rng, n); z2 = randn(rng, n); x = randn(rng, n); u = randn(rng, n)
+        x_endog = 0.7 .* z1 .+ 0.5 .* z2 .+ 0.4 .* u .+ 0.2 .* randn(rng, n)
+        lwage = repeat(randn(rng, N), inner=Ti) .+ 1.2 .* x .+ 1.5 .* x_endog .+ u
+        pd = xtset(DataFrame(id=id, t=t, lwage=lwage, x=x, x_endog=x_endog, z1=z1, z2=z2), :id, :t)
+
+        m = estimate_xtiv(pd, :lwage, [:x], [:x_endog]; instruments=[:z1, :z2], model=:fe)
+        @test m.depvar == "lwage"
+
+        s = sprint(show, m)
+        @test occursin("Dependent variable", s)
+        @test occursin("lwage", s)
+        @test occursin("Sample", s)
+        @test occursin("1 – 10", s)
+        @test occursin("Obs per group", s)
+        @test occursin("10 / 10.0 / 10", s)
+        @test occursin("Root MSE", s)
+        @test occursin("Prob > F", s)
+        @test occursin("Within / Between / Overall R²", s)
+        @test occursin("Yes", s)
+        @test !occursin(r"\b(?:true|false)\b", s)
+
+        io_rep = IOBuffer()
+        report(io_rep, m; conf_level=0.95)
+        s_95 = String(take!(io_rep))
+        @test occursin("95% CI Low", s_95)
+        @test occursin("95% CI High", s_95)
+
+        # Backward-compatible 27-arg positional constructor
+        m_27 = PanelIVModel{Float64}(
+            m.beta, m.vcov_mat, m.residuals, m.fitted, m.y, m.X, m.Z,
+            m.r2_within, m.r2_between, m.r2_overall, m.sigma_u, m.sigma_e, m.rho,
+            m.first_stage_f, m.sargan_stat, m.sargan_pval,
+            m.cragg_donald_f, m.kleibergen_paap_f, m.stock_yogo_10pct,
+            m.varnames, m.endog_names, m.instrument_names,
+            m.method, m.cov_type, m.n_obs, m.n_groups, m.data)
+        @test m_27.depvar == "y"
+        @test occursin("Dependent variable", sprint(show, m_27))
+    end
+
 end

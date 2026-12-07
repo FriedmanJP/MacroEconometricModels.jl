@@ -105,7 +105,8 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
                           method::Symbol=:twostep,
                           outcome_names::Union{Nothing,Vector{String}}=nothing,
                           select_names::Union{Nothing,Vector{String}}=nothing,
-                          maxiter::Int=1000, tol::T=T(1e-10)) where {T<:AbstractFloat}
+                          maxiter::Int=1000, tol::T=T(1e-10),
+                          depvar::String="y") where {T<:AbstractFloat}
     method in (:twostep, :mle) ||
         throw(ArgumentError("method must be :twostep or :mle; got :$method"))
     n = length(y)
@@ -187,7 +188,7 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
         bic = -2 * loglik + log(T(n)) * T(npar)
         return HeckmanModel{T}(β, vcov_beta, on, γ, Vγ, sn, ρ, σ, λ,
                                T(NaN), T(NaN), λ_se, mills_s, :twostep,
-                               loglik, aic, bic, n1, n, ys, Xs, true)
+                               loglik, aic, bic, n1, n, ys, Xs, true, depvar)
     end
 
     # ---- Full-information ML, started at the two-step estimates ----
@@ -226,7 +227,7 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
     bic = -2 * loglik + log(T(n)) * T(npar)
     return HeckmanModel{T}(β̂, vcov_beta_ml, on, γ̂, vcov_gamma_ml, sn, ρ̂, σ̂, λ̂,
                            ρ_se, σ_se, λ_se_ml, mills_ml, :mle,
-                           loglik, aic, bic, n1, n, ys, Xs, converged)
+                           loglik, aic, bic, n1, n, ys, Xs, converged, depvar)
 end
 
 # Float fallback
@@ -289,39 +290,47 @@ _selection_stderror(m::HeckmanModel{T}) where {T} =
 # Display
 # =============================================================================
 
-function Base.show(io::IO, m::HeckmanModel{T}) where {T}
+function Base.show(io::IO, m::HeckmanModel{T};
+                   conf_level::Real=DEFAULT_CI_MICRO) where {T}
     meth = m.method === :twostep ? "Two-step (Heckit)" : "Maximum likelihood"
-    spec = Any[
-        "Model"          "Heckman selection";
-        "Method"         meth;
-        "Total obs."     m.n_total;
-        "Selected obs."  m.n_selected;
-        "Censored obs."  m.n_total - m.n_selected;
-        "rho"            _fmt(m.rho);
-        "sigma"          _fmt(m.sigma);
-        "lambda (rho*sigma)" _fmt(m.lambda);
-        "Log-lik."       _fmt(m.loglik; digits=2);
-        "AIC"            _fmt(m.aic; digits=2);
-        "BIC"            _fmt(m.bic; digits=2);
-        "Converged"      m.converged ? "Yes" : "No"
+    cov_str = m.method === :twostep ? "Greene two-step" : _label(:mle)
+    banner = m.converged ? nothing : "Warning: Optimization did not converge."
+    df_m, w_stat, w_pval = _reg_wald_chi2(m.beta, vcov(m), m.X)
+
+    left_pairs = Pair{String,Any}[
+        "Dependent variable" => m.depvar,
+        "Estimator"          => meth,
+        "Cov. type"          => cov_str,
+        "Converged"          => _yesno(m.converged),
+        "Log-likelihood"     => _fmt(m.loglik),
+        "AIC / BIC"          => "$(_fmt(m.aic)) / $(_fmt(m.bic))",
     ]
-    _pretty_table(io, spec; title="Heckman Selection Model",
-                  column_labels=["Specification", ""], alignment=[:l, :r])
-    _coef_table(io, "Selection equation (probit)", m.select_names, m.gamma,
-                _selection_stderror(m); dist=:z)
-    _coef_table(io, "Outcome equation", m.outcome_names, m.beta, stderror(m); dist=:z)
+    right_pairs = Pair{String,Any}[
+        "Number of obs"       => m.n_total,
+        "Selected / Censored" => "$(m.n_selected) / $(m.n_total - m.n_selected)",
+        "Wald χ²($df_m)"      => _fmt(w_stat),
+        "Prob > χ²"           => _format_pvalue(w_pval),
+        "rho / sigma"         => "$(_fmt(m.rho)) / $(_fmt(m.sigma))",
+        "lambda (rho*sigma)"  => _fmt(m.lambda),
+    ]
+    _estimation_header(io, "Heckman Selection Model", left_pairs, right_pairs;
+                       banner_warning=banner)
+    _coef_table(io, "Selection equation (probit)", _display_intercept.(m.select_names), m.gamma,
+                _selection_stderror(m); dist=:z, level=conf_level)
+    _coef_table(io, "Outcome equation", _display_intercept.(m.outcome_names), m.beta, stderror(m);
+                dist=:z, level=conf_level)
 
     # Selection footer: ρ/σ/λ and the H₀: no selection test.
     if m.method === :mle && isfinite(m.rho_se) && m.rho_se > 0
         w = m.rho / m.rho_se
         pw = 2 * (1 - cdf(Normal(), abs(w)))
-        println(io, "Selection: rho = ", _fmt(m.rho), " (se ", _fmt(m.rho_se),
-                "), Wald H0: rho=0  z = ", _fmt(w), ", p = ", _format_pvalue(T(pw)))
+        _show_note(io, "Selection: rho = $(_fmt(m.rho)) (se $(_fmt(m.rho_se))), " *
+                       "Wald H0: rho=0  z = $(_fmt(w)), p = $(_format_pvalue(T(pw)))")
     elseif isfinite(m.lambda_se) && m.lambda_se > 0
         tl = m.lambda / m.lambda_se
         pl = 2 * (1 - cdf(Normal(), abs(tl)))
-        println(io, "Selection: lambda = ", _fmt(m.lambda), " (se ", _fmt(m.lambda_se),
-                "), H0: no selection  z = ", _fmt(tl), ", p = ", _format_pvalue(T(pl)))
+        _show_note(io, "Selection: lambda = $(_fmt(m.lambda)) (se $(_fmt(m.lambda_se))), " *
+                       "H0: no selection  z = $(_fmt(tl)), p = $(_format_pvalue(T(pl)))")
     end
     _sig_legend(io)
 end

@@ -380,31 +380,32 @@ function estimate_xtreg(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{Symb
                                  hdfe_tol, hdfe_maxiter, hdfe_accel;
                                  pcse_unbalanced=pcse_unbalanced, ar1_rho=ar1_rho,
                                  twoway=twoway, collinearity=collinearity,
-                                 drop_singletons=drop_singletons)
+                                 drop_singletons=drop_singletons,
+                                 depvar_name=string(depvar))
     elseif model == :fe
         return _estimate_fe(pd, y, X, groups, time_ids, unique_groups, unique_times,
                             N, n_times, n, k, indepvars, twoway, cov_type, bandwidth;
                             pcse_unbalanced=pcse_unbalanced, ar1_rho=ar1_rho,
-                            collinearity=collinearity)
+                            collinearity=collinearity, depvar_name=string(depvar))
     elseif model == :re
         return _estimate_re(pd, y, X, groups, time_ids, unique_groups, unique_times,
                             N, n_times, n, k, indepvars, cov_type, bandwidth;
                             pcse_unbalanced=pcse_unbalanced, ar1_rho=ar1_rho,
-                            collinearity=collinearity)
+                            collinearity=collinearity, depvar_name=string(depvar))
     elseif model == :fd
         return _estimate_fd(pd, y, X, groups, time_ids, unique_groups,
                             N, n, k, indepvars, cov_type, bandwidth;
                             pcse_unbalanced=pcse_unbalanced,
-                            collinearity=collinearity)
+                            collinearity=collinearity, depvar_name=string(depvar))
     elseif model == :between
         return _estimate_between(pd, y, X, groups, time_ids, unique_groups,
                                   N, n, k, indepvars, cov_type, bandwidth;
-                                  collinearity=collinearity)
+                                  collinearity=collinearity, depvar_name=string(depvar))
     elseif model == :cre
         return _estimate_cre(pd, y, X, groups, time_ids, unique_groups, unique_times,
                              N, n_times, n, k, indepvars, cov_type, bandwidth;
                              pcse_unbalanced=pcse_unbalanced, ar1_rho=ar1_rho,
-                             collinearity=collinearity)
+                             collinearity=collinearity, depvar_name=string(depvar))
     elseif model == :ab
         return _estimate_ab(pd, depvar, indepvars, n, N, k;
                             collapse=collapse, min_lag_endo=min_lag_endo,
@@ -456,7 +457,7 @@ function _estimate_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                       indepvars::Vector{Symbol}, twoway::Bool,
                       cov_type::Symbol, bandwidth;
                       pcse_unbalanced::Symbol=:casewise, ar1_rho=nothing,
-                      collinearity::Symbol=:omit) where {T}
+                      collinearity::Symbol=:omit, depvar_name::String="y") where {T}
 
     n > k + N || throw(ArgumentError("Need more observations than parameters (n=$n, k=$k, N=$N)"))
 
@@ -603,7 +604,7 @@ function _estimate_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         loglik, aic_val, bic_val,
         vn, :fe, twoway, cov_type,
         n, N, n_periods_avg,
-        group_effects, pd, nothing, ar1_rho, nothing, omitted
+        group_effects, pd, nothing, ar1_rho, nothing, omitted, depvar_name
     )
 end
 
@@ -631,7 +632,7 @@ function _estimate_fe_hdfe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                            hdfe_tol::Real, hdfe_maxiter::Int, hdfe_accel::Bool;
                            pcse_unbalanced::Symbol=:casewise, ar1_rho=nothing,
                            twoway::Bool=false, collinearity::Symbol=:omit,
-                           drop_singletons::Bool=true) where {T}
+                           drop_singletons::Bool=true, depvar_name::String="y") where {T}
 
     # `AbstractVector[...]`, not `Any[...]`: dimensions come back as `Vector{T}`
     # (data column) or `Vector{Int}` (panel index), and only an element type that
@@ -777,7 +778,7 @@ function _estimate_fe_hdfe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         loglik, aic_val, bic_val,
         vn, :fe, twoway, cov_type,
         n, N, T(n) / T(N),
-        group_effects, pd, nothing, ar1_rho, hdfe_info, omitted
+        group_effects, pd, nothing, ar1_rho, hdfe_info, omitted, depvar_name
     )
 end
 
@@ -792,7 +793,7 @@ function _estimate_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                       indepvars::Vector{Symbol},
                       cov_type::Symbol, bandwidth;
                       pcse_unbalanced::Symbol=:casewise, ar1_rho=nothing,
-                      collinearity::Symbol=:omit) where {T}
+                      collinearity::Symbol=:omit, depvar_name::String="y") where {T}
 
     # Step 1: Run FE internally to get sigma_e^2
     y_dm, y_group_means = _within_demean(y, groups, unique_groups)
@@ -924,7 +925,7 @@ function _estimate_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         loglik, aic_val, bic_val,
         vn, :re, false, cov_type,
         n, N, n_periods_avg,
-        nothing, pd, nothing, ar1_rho, nothing, omitted
+        nothing, pd, nothing, ar1_rho, nothing, omitted, depvar_name
     )
 end
 
@@ -939,7 +940,7 @@ function _estimate_fd(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                       indepvars::Vector{Symbol},
                       cov_type::Symbol, bandwidth;
                       pcse_unbalanced::Symbol=:casewise,
-                      collinearity::Symbol=:omit) where {T}
+                      collinearity::Symbol=:omit, depvar_name::String="y") where {T}
 
     # Compute first differences within each group
     # Only difference consecutive time periods (handle gaps)
@@ -1074,7 +1075,7 @@ function _estimate_fd(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         loglik, aic_val, bic_val,
         vn, :fd, false, cov_type,
         n_fd, N_fd, n_periods_avg,
-        nothing, pd, nothing, nothing, nothing, omitted
+        nothing, pd, nothing, nothing, nothing, omitted, depvar_name
     )
 end
 
@@ -1088,7 +1089,7 @@ function _estimate_between(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                             N::Int, n::Int, k::Int,
                             indepvars::Vector{Symbol},
                             cov_type::Symbol, bandwidth;
-                            collinearity::Symbol=:omit) where {T}
+                            collinearity::Symbol=:omit, depvar_name::String="y") where {T}
 
     vn = [String(v) for v in indepvars]
     y_bar = zeros(T, N)
@@ -1174,7 +1175,7 @@ function _estimate_between(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         loglik, aic_val, bic_val,
         vn, :between, false, cov_type,
         N, N, n_periods_avg,  # n_obs = N for between
-        nothing, pd, nothing, nothing, nothing, omitted
+        nothing, pd, nothing, nothing, nothing, omitted, depvar_name
     )
 end
 
@@ -1189,7 +1190,7 @@ function _estimate_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                        indepvars::Vector{Symbol},
                        cov_type::Symbol, bandwidth;
                        pcse_unbalanced::Symbol=:casewise, ar1_rho=nothing,
-                       collinearity::Symbol=:omit) where {T}
+                       collinearity::Symbol=:omit, depvar_name::String="y") where {T}
 
     # Step 1: Compute group means X̄ᵢ for all regressors
     X_group_means = Dict{Int,Vector{T}}()
@@ -1345,7 +1346,7 @@ function _estimate_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         loglik, aic_val, bic_val,
         vn_all, :cre, false, cov_type,
         n, N, n_periods_avg,
-        nothing, pd, nothing, ar1_rho, nothing, omitted
+        nothing, pd, nothing, ar1_rho, nothing, omitted, depvar_name
     )
 end
 
@@ -1471,6 +1472,6 @@ function _estimate_dynamic_panel(pd::PanelData{T}, depvar::Symbol, indepvars::Ve
         zero(T), zero(T), zero(T),  # loglik, aic, bic
         vn, method, false, :cluster,
         m_pvar.n_obs, N, n_periods_avg,
-        nothing, pd, dynamic_diagnostics, nothing
+        nothing, pd, dynamic_diagnostics, nothing, nothing, fill(false, k_total), string(depvar)
     )
 end

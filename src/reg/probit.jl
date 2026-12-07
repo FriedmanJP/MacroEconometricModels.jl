@@ -115,6 +115,7 @@ in log-likelihood is below `tol * (|loglik| + 1)`.
 - `clusters::Union{Nothing,AbstractVector}` — cluster assignments (required for `:cluster`)
 - `maxiter::Int` — maximum IRLS iterations (default 100)
 - `tol` — convergence tolerance (default 1e-8)
+- `depvar::String` — dependent variable name (default `"y"`)
 
 # Returns
 `ProbitModel{T}` with estimated coefficients, McFadden pseudo-R-squared, deviance residuals.
@@ -142,7 +143,8 @@ function estimate_probit(y::AbstractVector{T}, X::AbstractMatrix{T};
                          varnames::Union{Nothing,Vector{String}}=nothing,
                          clusters::Union{Nothing,AbstractVector}=nothing,
                          maxiter::Int=100,
-                         tol::T=T(1e-8)) where {T<:AbstractFloat}
+                         tol::T=T(1e-8),
+                         depvar::String="y") where {T<:AbstractFloat}
     # ---- Input validation ----
     _validate_data(y, "y")
     _validate_data(X, "X")
@@ -225,7 +227,7 @@ function estimate_probit(y::AbstractVector{T}, X::AbstractMatrix{T};
         dev_resid, mu,
         loglik_val, loglik_null, pseudo_r2,
         aic_val, bic_val,
-        vn, converged, iterations, cov_type
+        vn, converged, iterations, cov_type, depvar
     )
 end
 

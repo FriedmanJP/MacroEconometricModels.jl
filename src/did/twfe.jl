@@ -230,7 +230,7 @@ function _estimate_twfe(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
                  N_obs, pd.n_groups, n_treated, n_control,
                  :twfe, pd.varnames[outcome_col], pd.varnames[treat_col],
                  control_group, cluster, T(conf_level), att_vcov, :universal,
-                 omitted_evt, nothing)
+                 omitted_evt, pd.varnames[outcome_col], nothing)
 end
 
 # =============================================================================

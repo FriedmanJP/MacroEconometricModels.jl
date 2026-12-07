@@ -190,7 +190,7 @@ function _estimate_fe_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
                          N::Int, n::Int, exog_names::Vector{Symbol},
                          endog_names::Vector{Symbol},
                          instrument_names::Vector{Symbol},
-                         cov_type::Symbol) where {T}
+                         cov_type::Symbol; depvar_name::String="y") where {T}
     # Combine exogenous + endogenous into full X, and exogenous + excluded instruments into Z
     X_full = hcat(X_exog, X_endog)
     Z_full = hcat(X_exog, Z_excl)
@@ -273,7 +273,7 @@ function _estimate_fe_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
         first_stage_f, sargan_s, sargan_p,
         cd_f, kp_f, sy_cv,
         vn, en, in_,
-        :fe_iv, cov_type, n, N, pd
+        :fe_iv, cov_type, n, N, pd, depvar_name
     )
 end
 
@@ -288,7 +288,7 @@ function _estimate_fd_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
                          N::Int, n::Int, exog_names::Vector{Symbol},
                          endog_names::Vector{Symbol},
                          instrument_names::Vector{Symbol},
-                         cov_type::Symbol) where {T}
+                         cov_type::Symbol; depvar_name::String="y") where {T}
     X_full = hcat(X_exog, X_endog)
     Z_full = hcat(X_exog, Z_excl)
     k_exog = size(X_exog, 2)
@@ -404,7 +404,7 @@ function _estimate_fd_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
         first_stage_f, sargan_s, sargan_p,
         cd_f, kp_f, sy_cv,
         vn, en, in_,
-        :fd_iv, cov_type, n_fd, N_fd, pd
+        :fd_iv, cov_type, n_fd, N_fd, pd, depvar_name
     )
 end
 
@@ -419,7 +419,7 @@ function _estimate_re_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
                          N::Int, n::Int, exog_names::Vector{Symbol},
                          endog_names::Vector{Symbol},
                          instrument_names::Vector{Symbol},
-                         cov_type::Symbol) where {T}
+                         cov_type::Symbol; depvar_name::String="y") where {T}
     X_full = hcat(X_exog, X_endog)
     Z_full = hcat(X_exog, Z_excl)
     k = size(X_full, 2)
@@ -551,7 +551,7 @@ function _estimate_re_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
         first_stage_f, sargan_s, sargan_p,
         cd_f, kp_f, sy_cv,
         vn, en, in_,
-        :re_iv, cov_type, n, N, pd
+        :re_iv, cov_type, n, N, pd, depvar_name
     )
 end
 
@@ -569,7 +569,7 @@ function _estimate_hausman_taylor(pd::PanelData{T}, y::Vector{T},
                                    tv_endog_names::Vector{Symbol},
                                    ti_exog_names::Vector{Symbol},
                                    ti_endog_names::Vector{Symbol},
-                                   cov_type::Symbol) where {T}
+                                   cov_type::Symbol; depvar_name::String="y") where {T}
     k_tv_exog = size(X_tv_exog, 2)
     k_tv_endog = size(X_tv_endog, 2)
     k_ti_exog = size(X_ti_exog, 2)
@@ -775,7 +775,7 @@ function _estimate_hausman_taylor(pd::PanelData{T}, y::Vector{T},
         first_stage_f, sargan_s, sargan_p,
         cd_f, kp_f, sy_cv,
         vn, en, in_,
-        :hausman_taylor, cov_type, n, N, pd
+        :hausman_taylor, cov_type, n, N, pd, depvar_name
     )
 end
 
@@ -872,7 +872,7 @@ function estimate_xtiv(pd::PanelData{T}, depvar::Symbol, exog::Vector{Symbol},
                                        groups, time_ids, unique_groups,
                                        N, n, exog, endog,
                                        time_invariant_exog, time_invariant_endog,
-                                       cov_type)
+                                       cov_type; depvar_name=string(depvar))
         _warn_weak_panel_iv(res.first_stage_f, model)
         return res
     end
@@ -905,15 +905,15 @@ function estimate_xtiv(pd::PanelData{T}, depvar::Symbol, exog::Vector{Symbol},
     res = if model == :fe
         _estimate_fe_iv(pd, y, X_exog, X_endog, Z_excl,
                         groups, time_ids, unique_groups, N, n,
-                        exog, endog, instruments, cov_type)
+                        exog, endog, instruments, cov_type; depvar_name=string(depvar))
     elseif model == :fd
         _estimate_fd_iv(pd, y, X_exog, X_endog, Z_excl,
                         groups, time_ids, unique_groups, N, n,
-                        exog, endog, instruments, cov_type)
+                        exog, endog, instruments, cov_type; depvar_name=string(depvar))
     else
         _estimate_re_iv(pd, y, X_exog, X_endog, Z_excl,
                         groups, time_ids, unique_groups, N, n,
-                        exog, endog, instruments, cov_type)
+                        exog, endog, instruments, cov_type; depvar_name=string(depvar))
     end
     _warn_weak_panel_iv(res.first_stage_f, model)
     return res

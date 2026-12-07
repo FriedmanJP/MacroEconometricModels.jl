@@ -97,7 +97,7 @@ end
 # knows exactly the v1 field set via `fieldnames(T)`.
 function _from_serializable(::Type{T}, p::AbstractDict, ::Int) where {T}
     args = Any[]
-    for f in fieldnames(T)
+    for (i, f) in enumerate(fieldnames(T))
         key = String(f)
         # A field added to the struct after the file was written must surface as
         # the format's typed error, not a raw KeyError (#538). Trailing `manifest`
@@ -128,6 +128,14 @@ function _from_serializable(::Type{T}, p::AbstractDict, ::Int) where {T}
             end
             if f === :iterations && T <: NowcastDFM
                 push!(args, Int(_deser_field(p["n_iter"])))
+                continue
+            end
+            if f === :depvar && i <= fieldcount(T) && fieldtype(T, i) <: AbstractString
+                push!(args, "y")  # added in v1.1.5 (#972)
+                continue
+            end
+            if f === :dates && i <= fieldcount(T)
+                push!(args, fieldtype(T, i) >: Nothing ? nothing : String[])  # added in v1.1.5 (#973)
                 continue
             end
             if f === :omitted && (T <: PanelRegModel || T <: ARDLModel || T <: DIDResult)
@@ -176,21 +184,24 @@ function _from_serializable(::Type{RegModel}, p::AbstractDict, ::Int)
                 _as_symbol(p["cov_type"]), p["weights"], p["Z"], p["endogenous"],
                 p["first_stage_f"], p["sargan_stat"], p["sargan_pval"],
                 p["cragg_donald_f"], p["kleibergen_paap_f"], p["stock_yogo_10pct"],
-                get(p, "kclass_k", nothing), get(p, "kappa_hat", nothing), omitted)
+                get(p, "kclass_k", nothing), get(p, "kappa_hat", nothing), omitted,
+                get(p, "depvar", "y"))
 end
 
 function _from_serializable(::Type{LogitModel}, p::AbstractDict, ::Int)
     T = eltype(p["y"])
     LogitModel{T}(p["y"], p["X"], p["beta"], p["vcov_mat"], p["residuals"], p["fitted"],
                   p["loglik"], p["loglik_null"], p["pseudo_r2"], p["aic"], p["bic"],
-                  p["varnames"], p["converged"], p["iterations"], _as_symbol(p["cov_type"]))
+                  p["varnames"], p["converged"], p["iterations"], _as_symbol(p["cov_type"]),
+                  get(p, "depvar", "y"))
 end
 
 function _from_serializable(::Type{ProbitModel}, p::AbstractDict, ::Int)
     T = eltype(p["y"])
     ProbitModel{T}(p["y"], p["X"], p["beta"], p["vcov_mat"], p["residuals"], p["fitted"],
                    p["loglik"], p["loglik_null"], p["pseudo_r2"], p["aic"], p["bic"],
-                   p["varnames"], p["converged"], p["iterations"], _as_symbol(p["cov_type"]))
+                   p["varnames"], p["converged"], p["iterations"], _as_symbol(p["cov_type"]),
+                   get(p, "depvar", "y"))
 end
 
 function _from_serializable(::Type{LPModel}, p::AbstractDict, ::Int)

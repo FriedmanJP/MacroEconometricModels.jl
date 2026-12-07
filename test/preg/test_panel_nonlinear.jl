@@ -697,3 +697,90 @@ end
     @test isapprox(coef(m)[2], 1.85; atol=0.2)
     @test isapprox(m.sigma_u, 4.82; atol=0.3)
 end
+
+@testset "RPT-02 (#972): PanelLogitModel / PanelProbitModel header, banners & compat constructors" begin
+    rng = Random.Xoshiro(9723)
+    N_g = 25; T_p = 6; n = N_g * T_p
+    ids = repeat(1:N_g, inner=T_p)
+    ts = repeat(1:T_p, N_g)
+    x1 = randn(rng, n)
+    p = 1.0 ./ (1.0 .+ exp.(-(0.8 .* x1)))
+    adopted = Float64.(rand(rng, n) .< p)
+    df = DataFrame(id=ids, t=ts, x1=x1, adopted=adopted)
+    pd = xtset(df, :id, :t)
+
+    # Pooled logit (:cluster => Wald χ²) and (:ols => LR χ²)
+    m_log_cl = estimate_xtlogit(pd, :adopted, [:x1]; model=:pooled, cov_type=:cluster)
+    m_log_ols = estimate_xtlogit(pd, :adopted, [:x1]; model=:pooled, cov_type=:ols)
+    @test m_log_cl.depvar == "adopted"
+    @test m_log_ols.depvar == "adopted"
+
+    s_cl = sprint(show, m_log_cl)
+    @test occursin("Dependent variable", s_cl)
+    @test occursin("adopted", s_cl)
+    @test occursin("Sample", s_cl)
+    @test occursin("1 – 6", s_cl)
+    @test occursin("Obs per group", s_cl)
+    @test occursin("6 / 6.0 / 6", s_cl)
+    @test occursin("Log-likelihood", s_cl)
+    @test occursin("Wald χ²", s_cl)
+    @test occursin("Prob > χ²", s_cl)
+    @test occursin("Yes", s_cl)
+    @test !occursin(r"\b(?:true|false)\b", s_cl)
+
+    s_ols = sprint(show, m_log_ols)
+    @test occursin("LR χ²", s_ols)
+    @test occursin("Prob > χ²", s_ols)
+
+    # conf_level forwarding via report()
+    io_log = IOBuffer()
+    report(io_log, m_log_cl; conf_level=0.95)
+    s_log_95 = String(take!(io_log))
+    @test occursin("95% CI Low", s_log_95)
+    @test occursin("95% CI High", s_log_95)
+
+    # Probit with custom depvar + conf_level forwarding + non-convergence warning banner
+    m_prob = estimate_xtprobit(pd, :adopted, [:x1]; model=:pooled, cov_type=:cluster)
+    @test m_prob.depvar == "adopted"
+    io_pr = IOBuffer()
+    report(io_pr, m_prob; conf_level=0.95)
+    s_pr_95 = String(take!(io_pr))
+    @test occursin("Dependent variable", s_pr_95)
+    @test occursin("adopted", s_pr_95)
+    @test occursin("Log-likelihood", s_pr_95)
+    @test occursin("Wald χ²", s_pr_95)
+    @test occursin("Prob > χ²", s_pr_95)
+    @test occursin("95% CI Low", s_pr_95)
+
+    # Non-convergence banner warning + _yesno "No"
+    m_nc_log = @test_logs (:warn, r"did not converge") match_mode=:any estimate_xtlogit(
+        pd, :adopted, [:x1]; model=:pooled, maxiter=1, tol=1e-15)
+    @test !m_nc_log.converged
+    s_nc_log = sprint(show, m_nc_log)
+    @test occursin("Warning: Convergence not achieved", s_nc_log)
+    @test occursin("No", s_nc_log)
+
+    m_nc_pr = @test_logs (:warn, r"did not converge") match_mode=:any estimate_xtprobit(
+        pd, :adopted, [:x1]; model=:pooled, maxiter=1, tol=1e-15)
+    @test !m_nc_pr.converged
+    s_nc_pr = sprint(show, m_nc_pr)
+    @test occursin("Warning: Convergence not achieved", s_nc_pr)
+    @test occursin("No", s_nc_pr)
+
+    # Backward-compatible 20-arg positional constructors
+    m_log_20 = PanelLogitModel{Float64}(
+        m_log_cl.beta, m_log_cl.vcov_mat, m_log_cl.y, m_log_cl.X, m_log_cl.fitted,
+        m_log_cl.loglik, m_log_cl.loglik_null, m_log_cl.pseudo_r2, m_log_cl.aic, m_log_cl.bic,
+        m_log_cl.sigma_u, m_log_cl.rho, m_log_cl.varnames, m_log_cl.method, m_log_cl.cov_type,
+        m_log_cl.converged, m_log_cl.iterations, m_log_cl.n_obs, m_log_cl.n_groups, m_log_cl.data)
+    @test m_log_20.depvar == "y"
+    @test occursin("Dependent variable", sprint(show, m_log_20))
+
+    m_pr_20 = PanelProbitModel{Float64}(
+        m_prob.beta, m_prob.vcov_mat, m_prob.y, m_prob.X, m_prob.fitted,
+        m_prob.loglik, m_prob.loglik_null, m_prob.pseudo_r2, m_prob.aic, m_prob.bic,
+        m_prob.sigma_u, m_prob.rho, m_prob.varnames, m_prob.method, m_prob.cov_type,
+        m_prob.converged, m_prob.iterations, m_prob.n_obs, m_prob.n_groups, m_prob.data)
+    @test m_pr_20.depvar == "y"
+    @test occursin("Dependent variable", sprint(show, m_pr_20))
+end

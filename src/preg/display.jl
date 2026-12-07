@@ -11,36 +11,44 @@
 # This file adds report() convenience wrappers.
 
 """
-    report(m::PanelRegModel)
+    report(m::PanelRegModel; conf_level=DEFAULT_CI_MICRO)
 
 Print a regression table for a panel linear model.
 """
-report(m::PanelRegModel) = report(stdout, m)
-report(io::IO, m::PanelRegModel) = (show(io, m); nothing)
+report(m::PanelRegModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    report(stdout, m; conf_level=conf_level)
+report(io::IO, m::PanelRegModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    (show(io, m; conf_level=conf_level); nothing)
 
 """
-    report(m::PanelIVModel)
+    report(m::PanelIVModel; conf_level=DEFAULT_CI_MICRO)
 
 Print a regression table for a panel IV model.
 """
-report(m::PanelIVModel) = report(stdout, m)
-report(io::IO, m::PanelIVModel) = (show(io, m); nothing)
+report(m::PanelIVModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    report(stdout, m; conf_level=conf_level)
+report(io::IO, m::PanelIVModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    (show(io, m; conf_level=conf_level); nothing)
 
 """
-    report(m::PanelLogitModel)
+    report(m::PanelLogitModel; conf_level=DEFAULT_CI_MICRO)
 
 Print a regression table for a panel logit model.
 """
-report(m::PanelLogitModel) = report(stdout, m)
-report(io::IO, m::PanelLogitModel) = (show(io, m); nothing)
+report(m::PanelLogitModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    report(stdout, m; conf_level=conf_level)
+report(io::IO, m::PanelLogitModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    (show(io, m; conf_level=conf_level); nothing)
 
 """
-    report(m::PanelProbitModel)
+    report(m::PanelProbitModel; conf_level=DEFAULT_CI_MICRO)
 
 Print a regression table for a panel probit model.
 """
-report(m::PanelProbitModel) = report(stdout, m)
-report(io::IO, m::PanelProbitModel) = (show(io, m); nothing)
+report(m::PanelProbitModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    report(stdout, m; conf_level=conf_level)
+report(io::IO, m::PanelProbitModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    (show(io, m; conf_level=conf_level); nothing)
 
 """
     report(t::PanelTestResult)

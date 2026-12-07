@@ -1031,22 +1031,37 @@ end
 Print one publication-style coefficient table per quantile, plus the check-function loss and the
 Koenker-Machado pseudo-`R¹`.
 """
-function report(io::IO, m::QuantileRegModel{T}) where {T}
+function report(io::IO, m::QuantileRegModel{T};
+                conf_level::Real=default_ci_level(m)) where {T}
     n, k = size(m.X)
-    se_label = m.se_type === :iid ? "sparsity (iid)" :
+    se_label = m.se_type === :iid ? "Sparsity (i.i.d.)" :
                m.se_type === :robust ? "Powell kernel (robust)" : "xy-pair bootstrap"
-    _show_spec_table(io, "Quantile Regression (Koenker-Bassett)",
-        ["Observations" => string(n), "Coefficients" => string(k),
-         "Quantiles" => join(string.(round.(m.taus; digits=3)), ", "),
-         "Std. errors" => se_label])
+    banner = all(m.converged) ? nothing :
+        "WARNING: Quantile regression did not converge at tau = " *
+        join(string.(round.(m.taus[.!m.converged]; digits=3)), ", ") * "."
+    left_pairs = Pair{String,Any}[
+        "Estimator"   => "Quantile Regression (Koenker–Bassett)",
+        "Std. errors" => se_label,
+        "Converged"   => _yesno(all(m.converged)),
+    ]
+    right_pairs = Pair{String,Any}[
+        "Number of obs" => n,
+        "Coefficients"  => k,
+        "Quantiles"     => join(string.(round.(m.taus; digits=3)), ", "),
+    ]
+    _estimation_header(io, "Quantile Regression (Koenker-Bassett)",
+                       left_pairs, right_pairs; banner_warning=banner)
     for (j, t) in enumerate(m.taus)
         m.converged[j] || _show_note(io,
             "WARNING: Quantile regression at tau = $(round(t; digits=3)) did not converge; results may be unreliable.")
         _coef_table(io, "tau = $(round(t; digits=3))  (loss = $(_fmt(m.objective[j]; digits=4)), " *
                         "pseudo R1 = $(_fmt(m.pseudo_r2[j]; digits=4)))",
-                    m.varnames, Vector{T}(m.beta[:, j]), Vector{T}(m.stderr[:, j]);
-                    dist=:t, dof_r=n - k, level=default_ci_level(m))
+                    _display_intercept.(m.varnames), Vector{T}(m.beta[:, j]),
+                    Vector{T}(m.stderr[:, j]);
+                    dist=:t, dof_r=max(n - k, 1), level=conf_level)
     end
+    _sig_legend(io)
     return nothing
 end
-report(m::QuantileRegModel) = report(stdout, m)
+report(m::QuantileRegModel; conf_level::Real=default_ci_level(m)) =
+    report(stdout, m; conf_level=conf_level)

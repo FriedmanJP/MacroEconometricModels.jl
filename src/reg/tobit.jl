@@ -77,7 +77,7 @@ Type-I Tobit (censored) regression estimated by maximum likelihood. See [`estima
 - `n_censored_left::Int`, `n_censored_right::Int` — censored-observation counts.
 - `dist::Symbol` — latent error law: `:normal` (default, Olsen-reparameterized), `:logistic`,
   or `:extreme_value`.
-- `varnames::Vector{String}`, `method::Symbol` (`:tobit`), `converged::Bool`.
+- `varnames::Vector{String}`, `method::Symbol` (`:tobit`), `converged::Bool`, `depvar::String`.
 
 # References
 - Tobin, J. (1958). *Econometrica* 26(1), 24-36.
@@ -104,7 +104,15 @@ struct TobitModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     varnames::Vector{String}
     method::Symbol
     converged::Bool
+    depvar::String
 end
+
+TobitModel{T}(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, loglik,
+              aic, bic, lower, upper, n_censored_left, n_censored_right, dist,
+              varnames, method, converged) where {T<:AbstractFloat} =
+    TobitModel{T}(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, loglik,
+                  aic, bic, lower, upper, n_censored_left, n_censored_right, dist,
+                  varnames, method, converged, "y")
 
 """
     TruncRegModel{T} <: StatsAPI.RegressionModel
@@ -139,7 +147,15 @@ struct TruncRegModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     varnames::Vector{String}
     method::Symbol
     converged::Bool
+    depvar::String
 end
+
+TruncRegModel{T}(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, loglik,
+                 aic, bic, lower, upper, n_truncated, dist, varnames, method,
+                 converged) where {T<:AbstractFloat} =
+    TruncRegModel{T}(y, X, beta, sigma, vcov_mat, sigma_se, residuals, fitted, loglik,
+                     aic, bic, lower, upper, n_truncated, dist, varnames, method,
+                     converged, "y")
 
 # =============================================================================
 # Log-likelihoods
@@ -297,7 +313,8 @@ report(m)
 function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
                         lower::Real=0.0, upper::Real=Inf, dist::Symbol=:normal,
                         varnames::Union{Nothing,Vector{String}}=nothing,
-                        maxiter::Int=1000, tol::T=T(1e-10)) where {T<:AbstractFloat}
+                        maxiter::Int=1000, tol::T=T(1e-10),
+                        depvar::String="y") where {T<:AbstractFloat}
     _validate_data(y, "y")
     _validate_data(X, "X")
     n = length(y)
@@ -377,7 +394,7 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
     sigma_se = sqrt(max(Vfull[k+1, k+1], zero(T)))
 
     TobitModel{T}(yv, Xm, β̂, σ̂, Vfull, sigma_se, resid, fitted,
-                  loglik, aic, bic, L, U, n_left, n_right, dist, vn, :tobit, converged)
+                  loglik, aic, bic, L, U, n_left, n_right, dist, vn, :tobit, converged, depvar)
 end
 
 estimate_tobit(y::AbstractVector, X::AbstractMatrix; kwargs...) =
@@ -413,7 +430,8 @@ report(m)
 function estimate_truncreg(y::AbstractVector{T}, X::AbstractMatrix{T};
                            lower::Real=0.0, upper::Real=Inf,
                            varnames::Union{Nothing,Vector{String}}=nothing,
-                           maxiter::Int=1000, tol::T=T(1e-10)) where {T<:AbstractFloat}
+                           maxiter::Int=1000, tol::T=T(1e-10),
+                           depvar::String="y") where {T<:AbstractFloat}
     _validate_data(y, "y")
     _validate_data(X, "X")
     n = length(y)
@@ -460,7 +478,7 @@ function estimate_truncreg(y::AbstractVector{T}, X::AbstractMatrix{T};
     sigma_se = sqrt(max(Vfull[k+1, k+1], zero(T)))
 
     TruncRegModel{T}(yv, Xm, β̂, σ̂, Vfull, sigma_se, resid, fitted,
-                     loglik, aic, bic, L, U, n, :normal, vn, :truncreg, converged)
+                     loglik, aic, bic, L, U, n, :normal, vn, :truncreg, converged, depvar)
 end
 
 estimate_truncreg(y::AbstractVector, X::AbstractMatrix; kwargs...) =
@@ -602,49 +620,68 @@ end
 # Display
 # =============================================================================
 
-function Base.show(io::IO, m::TobitModel{T}) where {T}
+function Base.show(io::IO, m::TobitModel{T};
+                   conf_level::Real=DEFAULT_CI_MICRO) where {T}
     dist_str = m.dist === :normal ? "Normal" :
                m.dist === :logistic ? "Logistic" : "Extreme-value"
     lo = isfinite(m.lower) ? _fmt(m.lower) : "-Inf"
     up = isfinite(m.upper) ? _fmt(m.upper) : "Inf"
-    spec = Any[
-        "Model"           "Tobit ($dist_str)";
-        "Observations"    nobs(m);
-        "Covariates"      length(m.beta);
-        "Censoring"       "[$lo, $up]";
-        "Left-censored"   m.n_censored_left;
-        "Right-censored"  m.n_censored_right;
-        "Uncensored"      nobs(m) - m.n_censored_left - m.n_censored_right;
-        "sigma"           _fmt(m.sigma);
-        "Log-lik."        _fmt(m.loglik; digits=2);
-        "AIC"             _fmt(m.aic; digits=2);
-        "BIC"             _fmt(m.bic; digits=2);
-        "Converged"       m.converged ? "Yes" : "No"
+    banner = m.converged ? nothing : "Warning: Optimization did not converge."
+    df_m, w_stat, w_pval = _reg_wald_chi2(m.beta, vcov(m), m.X)
+
+    left_pairs = Pair{String,Any}[
+        "Dependent variable" => m.depvar,
+        "Estimator"          => "Tobit ($dist_str)",
+        "Cov. type"          => _label(:mle),
+        "Censoring"          => "[$lo, $up]",
+        "Converged"          => _yesno(m.converged),
+        "Log-likelihood"     => _fmt(m.loglik),
     ]
-    _pretty_table(io, spec; title="Tobit Regression",
-                  column_labels=["Specification", ""], alignment=[:l, :r])
-    _coef_table(io, "Coefficients", m.varnames, m.beta, stderror(m); dist=:z)
-    _coef_table(io, "Scale", ["sigma"], [m.sigma], [m.sigma_se]; dist=:z)
+    right_pairs = Pair{String,Any}[
+        "Number of obs"      => nobs(m),
+        "Wald χ²($df_m)"     => _fmt(w_stat),
+        "Prob > χ²"          => _format_pvalue(w_pval),
+        "Left-censored"      => m.n_censored_left,
+        "Right-censored"     => m.n_censored_right,
+        "Uncensored"         => nobs(m) - m.n_censored_left - m.n_censored_right,
+        "AIC / BIC"          => "$(_fmt(m.aic)) / $(_fmt(m.bic))",
+    ]
+    _estimation_header(io, "Tobit Regression", left_pairs, right_pairs;
+                       banner_warning=banner)
+    _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
+                dist=:z, level=conf_level)
+    _coef_table(io, "Scale", ["sigma"], [m.sigma], [m.sigma_se];
+                dist=:z, level=conf_level)
     _sig_legend(io)
 end
 
-function Base.show(io::IO, m::TruncRegModel{T}) where {T}
+function Base.show(io::IO, m::TruncRegModel{T};
+                   conf_level::Real=DEFAULT_CI_MICRO) where {T}
     lo = isfinite(m.lower) ? _fmt(m.lower) : "-Inf"
     up = isfinite(m.upper) ? _fmt(m.upper) : "Inf"
-    spec = Any[
-        "Model"         "Truncated regression (Normal)";
-        "Observations"  nobs(m);
-        "Covariates"    length(m.beta);
-        "Truncation"    "($lo, $up)";
-        "sigma"         _fmt(m.sigma);
-        "Log-lik."      _fmt(m.loglik; digits=2);
-        "AIC"           _fmt(m.aic; digits=2);
-        "BIC"           _fmt(m.bic; digits=2);
-        "Converged"     m.converged ? "Yes" : "No"
+    banner = m.converged ? nothing : "Warning: Optimization did not converge."
+    df_m, w_stat, w_pval = _reg_wald_chi2(m.beta, vcov(m), m.X)
+
+    left_pairs = Pair{String,Any}[
+        "Dependent variable" => m.depvar,
+        "Estimator"          => "Truncated regression (Normal)",
+        "Cov. type"          => _label(:mle),
+        "Truncation"         => "($lo, $up)",
+        "Converged"          => _yesno(m.converged),
+        "Log-likelihood"     => _fmt(m.loglik),
     ]
-    _pretty_table(io, spec; title="Truncated Regression",
-                  column_labels=["Specification", ""], alignment=[:l, :r])
-    _coef_table(io, "Coefficients", m.varnames, m.beta, stderror(m); dist=:z)
-    _coef_table(io, "Scale", ["sigma"], [m.sigma], [m.sigma_se]; dist=:z)
+    right_pairs = Pair{String,Any}[
+        "Number of obs"      => nobs(m),
+        "Wald χ²($df_m)"     => _fmt(w_stat),
+        "Prob > χ²"          => _format_pvalue(w_pval),
+        "sigma"              => _fmt(m.sigma),
+        "AIC / BIC"          => "$(_fmt(m.aic)) / $(_fmt(m.bic))",
+    ]
+    _estimation_header(io, "Truncated Regression", left_pairs, right_pairs;
+                       banner_warning=banner)
+    _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
+                dist=:z, level=conf_level)
+    _coef_table(io, "Scale", ["sigma"], [m.sigma], [m.sigma_se];
+                dist=:z, level=conf_level)
     _sig_legend(io)
 end

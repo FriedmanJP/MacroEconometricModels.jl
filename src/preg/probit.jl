@@ -85,11 +85,11 @@ function estimate_xtprobit(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{S
     N = length(unique_groups)
 
     if model == :pooled
-        return _xtprobit_pooled(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol))
+        return _xtprobit_pooled(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol); depvar_name=string(depvar))
     elseif model == :re
-        return _xtprobit_re(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol), n_quadrature)
+        return _xtprobit_re(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol), n_quadrature; depvar_name=string(depvar))
     elseif model == :cre
-        return _xtprobit_cre(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol), n_quadrature)
+        return _xtprobit_cre(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol), n_quadrature; depvar_name=string(depvar))
     end
 end
 
@@ -100,7 +100,8 @@ end
 function _xtprobit_pooled(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                           groups::Vector{Int}, unique_groups::Vector{Int},
                           N::Int, n::Int, k::Int, indepvars::Vector{Symbol},
-                          cov_type::Symbol, maxiter::Int, tol::T) where {T}
+                          cov_type::Symbol, maxiter::Int, tol::T;
+                          depvar_name::String="y") where {T}
     X_c = hcat(ones(T, n), X)
     k_full = k + 1
     vn = vcat(["_cons"], [String(v) for v in indepvars])
@@ -130,7 +131,7 @@ function _xtprobit_pooled(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         beta, vcov_mat, y, X_c, mu,
         loglik_val, loglik_null, pseudo_r2, aic_val, bic_val,
         nothing, nothing,
-        vn, :pooled, cov_type, converged, iterations, n, N, pd
+        vn, :pooled, cov_type, converged, iterations, n, N, pd, depvar_name
     )
 end
 
@@ -205,7 +206,7 @@ function _xtprobit_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                       groups::Vector{Int}, unique_groups::Vector{Int},
                       N::Int, n::Int, k::Int, indepvars::Vector{Symbol},
                       cov_type::Symbol, maxiter::Int, tol::T,
-                      n_quadrature::Int) where {T}
+                      n_quadrature::Int; depvar_name::String="y") where {T}
     X_c = hcat(ones(T, n), X)
     k_full = k + 1
     vn = vcat(["_cons"], [String(v) for v in indepvars])
@@ -292,7 +293,7 @@ function _xtprobit_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         beta, vcov_mat, y, X_c, fitted,
         loglik_final, loglik_null, pseudo_r2, aic_val, bic_val,
         sigma_u, rho,
-        vn, :re, cov_type, converged, iterations, n, N, pd
+        vn, :re, cov_type, converged, iterations, n, N, pd, depvar_name
     )
 end
 
@@ -353,7 +354,7 @@ function _xtprobit_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                        groups::Vector{Int}, unique_groups::Vector{Int},
                        N::Int, n::Int, k::Int, indepvars::Vector{Symbol},
                        cov_type::Symbol, maxiter::Int, tol::T,
-                       n_quadrature::Int) where {T}
+                       n_quadrature::Int; depvar_name::String="y") where {T}
     # Compute group means
     X_means = zeros(T, n, k)
     for g in unique_groups
@@ -454,6 +455,6 @@ function _xtprobit_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         beta, vcov_mat, y, X_c, fitted,
         loglik_final, loglik_null, pseudo_r2, aic_val, bic_val,
         sigma_u, rho,
-        vn, :cre, cov_type, converged, iterations, n, N, pd
+        vn, :cre, cov_type, converged, iterations, n, N, pd, depvar_name
     )
 end

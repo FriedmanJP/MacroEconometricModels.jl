@@ -58,6 +58,9 @@ group-time ATTs for Callaway-Sant'Anna. All DiD methods return this type.
   masked as "(ref) —" and dropped from the pre-trend test) or `:varying`
   (Callaway-Sant'Anna only: the e=−1 cell is the estimable adjacent-period placebo
   ATT(g,g−1) vs base g−2 and is reported like any other event time)
+- `omitted::Vector{Bool}` — collinearity-omitted event-time flags
+- `depvar::String` — dependent variable name
+- `manifest::Union{ReproManifest,Nothing}` — reproducibility manifest (trailing)
 
 # References
 - Callaway, B. & Sant'Anna, P. H. C. (2021). *JoE* 225(2), 200-230.
@@ -87,6 +90,7 @@ struct DIDResult{T<:AbstractFloat} <: AbstractFrequentistResult
     att_vcov::Union{Matrix{T}, Nothing}
     base_period::Symbol
     omitted::Vector{Bool}
+    depvar::String
     manifest::Union{ReproManifest,Nothing}
 end
 
@@ -95,15 +99,16 @@ function DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period
                       n_groups, n_treated, n_control, method, outcome_var,
                       treatment_var, control_group, cluster, conf_level,
                       att_vcov, base_period;
-                      omitted=fill(false, length(att)), manifest=nothing) where {T<:AbstractFloat}
+                      omitted=fill(false, length(att)), depvar="y",
+                      manifest=nothing) where {T<:AbstractFloat}
     DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
                  group_time_att, cohorts, overall_att, overall_se, n_obs,
                  n_groups, n_treated, n_control, method, outcome_var,
                  treatment_var, control_group, cluster, conf_level, att_vcov,
-                 base_period, omitted, manifest)
+                 base_period, omitted, depvar, manifest)
 end
 
-# Back-compat outer constructors: legacy 20-arg & 22-arg positional calls.
+# Back-compat outer constructors: legacy 20-arg, 21-arg, 23-arg & 24-arg positional calls.
 function DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
                       group_time_att, cohorts, overall_att, overall_se, n_obs,
                       n_groups, n_treated, n_control, method, outcome_var,
@@ -112,7 +117,7 @@ function DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period
                  group_time_att, cohorts, overall_att, overall_se, n_obs,
                  n_groups, n_treated, n_control, method, outcome_var,
                  treatment_var, control_group, cluster, conf_level, nothing, :universal,
-                 fill(false, length(att)), nothing)
+                 fill(false, length(att)), "y", nothing)
 end
 
 function DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
@@ -124,7 +129,31 @@ function DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period
                  group_time_att, cohorts, overall_att, overall_se, n_obs,
                  n_groups, n_treated, n_control, method, outcome_var,
                  treatment_var, control_group, cluster, conf_level, att_vcov, :universal,
-                 fill(false, length(att)), nothing)
+                 fill(false, length(att)), "y", nothing)
+end
+
+function DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
+                      group_time_att, cohorts, overall_att, overall_se, n_obs,
+                      n_groups, n_treated, n_control, method, outcome_var,
+                      treatment_var, control_group, cluster, conf_level,
+                      att_vcov, base_period, omitted) where {T<:AbstractFloat}
+    DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
+                 group_time_att, cohorts, overall_att, overall_se, n_obs,
+                 n_groups, n_treated, n_control, method, outcome_var,
+                 treatment_var, control_group, cluster, conf_level, att_vcov, base_period,
+                 omitted, "y", nothing)
+end
+
+function DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
+                      group_time_att, cohorts, overall_att, overall_se, n_obs,
+                      n_groups, n_treated, n_control, method, outcome_var,
+                      treatment_var, control_group, cluster, conf_level,
+                      att_vcov, base_period, omitted, manifest) where {T<:AbstractFloat}
+    DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
+                 group_time_att, cohorts, overall_att, overall_se, n_obs,
+                 n_groups, n_treated, n_control, method, outcome_var,
+                 treatment_var, control_group, cluster, conf_level, att_vcov, base_period,
+                 omitted, "y", manifest)
 end
 
 function _did_confint_rescale(est::Vector{T}, se::Vector{T}, ci_lo::Vector{T},
@@ -444,125 +473,138 @@ end
 # Display
 # =============================================================================
 
-function Base.show(io::IO, r::DIDResult{T}) where {T}
+function _did_cluster_label(cluster::Symbol)
+    cluster == :twoway ? "Two-way (unit + time)" :
+    cluster == :unit ? "Unit-clustered" :
+    cluster == :time ? "Time-clustered" : _label(cluster)
+end
+
+function Base.show(io::IO, r::DIDResult{T}; conf_level::Real=r.conf_level) where {T}
+    lv = _validate_conf_level(conf_level)
     method_str = r.method == :twfe ? "Two-Way Fixed Effects" :
                  r.method == :callaway_santanna ? "Callaway-Sant'Anna (2021)" :
                  r.method == :sun_abraham ? "Sun-Abraham (2021)" :
                  r.method == :bjs ? "Borusyak-Jaravel-Spiess (2024)" :
                  r.method == :did_multiplegt ? "de Chaisemartin-D'Haultfoeuille (2020)" :
                  string(r.method)
-    cluster_str = r.cluster == :twoway ? "Two-way (unit + time)" :
-                  r.cluster == :unit ? "Unit-clustered" : "Time-clustered"
+    ctrl_str = r.control_group == :never_treated ? "Never treated" :
+               r.control_group == :not_yet_treated ? "Not yet treated" :
+               _label(r.control_group)
+    base_str = r.base_period == :varying ? "Varying (adjacent)" :
+               "Universal (e=$(r.reference_period))"
 
-    spec = Any[
-        "Method"          method_str;
-        "Outcome"         r.outcome_var;
-        "Treatment"       r.treatment_var;
-        "Clustering"      cluster_str;
-        "Control group"   string(r.control_group);
-        "Groups"          r.n_groups;
-        "Treated units"   r.n_treated;
-        "Control units"   r.n_control;
-        "Observations"    r.n_obs;
+    left = Pair{String,Any}[
+        "Dependent variable" => r.depvar,
+        "Estimator"          => method_str,
+        "Outcome"            => r.outcome_var,
+        "Treatment"          => r.treatment_var,
+        "Control group"      => ctrl_str,
+        "Cov. type"          => _did_cluster_label(r.cluster),
+        "Base period"        => base_str,
+    ]
+    right = Pair{String,Any}[
+        "Number of obs"     => r.n_obs,
+        "Number of groups"  => r.n_groups,
+        "Treated units"     => r.n_treated,
+        "Control units"     => r.n_control,
+        "Cohorts"           => (r.cohorts !== nothing ? length(r.cohorts) : "—"),
+        "Overall ATT"       => _fmt(r.overall_att),
+        "Cross-horizon VCV" => _yesno(r.att_vcov !== nothing),
     ]
 
-    _pretty_table(io, spec;
-        title = "Difference-in-Differences — $method_str",
-        column_labels = ["", ""],
-        alignment = [:l, :r],
-    )
+    _estimation_header(io, "Difference-in-Differences — $method_str", left, right)
 
     # Event-study coefficient table. Under :varying the e=−1 row is an estimated
     # adjacent-period placebo, not a normalization, so it is printed (#548).
-    n_evt = length(r.event_times)
     evt_names = ["e=" * string(e) for e in r.event_times]
     ref_rows = r.base_period == :varying ? Int[] :
                findall(==(r.reference_period), r.event_times)
     _coef_table(io, "Event-Study Coefficients", evt_names,
-                T.(r.att), T.(r.se); dist=:z, level=r.conf_level, ref_rows=ref_rows,
+                T.(r.att), T.(r.se); dist=:z, level=lv, ref_rows=ref_rows,
                 omitted_rows=isempty(r.omitted) ? nothing : findall(r.omitted))
 
     # Overall ATT
     println(io)
-    z_ov = r.overall_se > 0 ? r.overall_att / r.overall_se : T(NaN)
+    has_ov_se = r.overall_se > 0 && isfinite(r.overall_se)
+    z_ov = has_ov_se ? r.overall_att / r.overall_se : T(NaN)
     p_ov = isnan(z_ov) ? T(NaN) : 2 * (1 - cdf(Normal(), abs(z_ov)))
+    z_crit = T(_conf_z(lv))
+    ov_lo = has_ov_se ? r.overall_att - z_crit * r.overall_se : T(NaN)
+    ov_hi = has_ov_se ? r.overall_att + z_crit * r.overall_se : T(NaN)
+    pct = _ci_pct(lv)
     overall = Any[
         "Overall ATT"  _fmt(r.overall_att);
         "SE"           _fmt(r.overall_se);
         "z"            _fmt(z_ov);
         "P>|z|"        _format_pvalue(p_ov);
+        "$(pct)% CI"   (has_ov_se ? "[$(_fmt(ov_lo)), $(_fmt(ov_hi))]" : "—");
     ]
     _pretty_table(io, overall;
         title = "Aggregate Treatment Effect",
         column_labels = ["", ""],
         alignment = [:l, :r],
     )
+    _sig_legend(io)
 end
 
-function Base.show(io::IO, r::EventStudyLP{T}) where {T}
+function Base.show(io::IO, r::EventStudyLP{T}; conf_level::Real=r.conf_level) where {T}
+    lv = _validate_conf_level(conf_level)
     lp_str = r.clean_controls ? "LP-DiD (Dube et al. 2025)" : "Event Study LP"
-    cluster_str = r.cluster == :twoway ? "Two-way (unit + time)" :
-                  r.cluster == :unit ? "Unit-clustered" : "Time-clustered"
 
-    spec = Any[
-        "Method"          lp_str;
-        "Outcome"         r.outcome_var;
-        "Treatment"       r.treatment_var;
-        "Clustering"      cluster_str;
-        "Leads"           r.leads;
-        "Lags"            r.lags;
-        "Horizon"         r.horizon;
-        "Groups"          r.n_groups;
-        "Observations"    r.n_obs;
+    left = Pair{String,Any}[
+        "Dependent variable" => r.outcome_var,
+        "Estimator"          => lp_str,
+        "Treatment"          => r.treatment_var,
+        "Cov. type"          => _did_cluster_label(r.cluster),
+        "Clean controls"     => _yesno(r.clean_controls),
+    ]
+    right = Pair{String,Any}[
+        "Number of obs"    => r.n_obs,
+        "Number of groups" => r.n_groups,
+        "Leads / Lags"     => "$(r.leads) / $(r.lags)",
+        "Horizon"          => r.horizon,
     ]
 
-    _pretty_table(io, spec;
-        title = "$lp_str Estimation",
-        column_labels = ["", ""],
-        alignment = [:l, :r],
-    )
+    _estimation_header(io, "$lp_str Estimation", left, right)
 
     evt_names = ["h=" * string(e) for e in r.event_times]
     _coef_table(io, "Dynamic Treatment Effects", evt_names,
-                T.(r.coefficients), T.(r.se); dist=:z, level=r.conf_level,
+                T.(r.coefficients), T.(r.se); dist=:z, level=lv,
                 ref_rows=findall(==(r.reference_period), r.event_times))
+    _sig_legend(io)
 end
 
-function Base.show(io::IO, r::LPDiDResult{T}) where {T}
+function Base.show(io::IO, r::LPDiDResult{T}; conf_level::Real=r.conf_level) where {T}
+    lv = _validate_conf_level(conf_level)
     spec_str = r.specification == :absorbing ? "Absorbing" :
                r.specification == :nonabsorbing ? "Non-absorbing" :
                r.specification == :oneoff ? "One-off" : string(r.specification)
     pmd_str = r.pmd === nothing ? "Standard (long diff)" :
               r.pmd == :max ? "PMD (all pre-treatment)" :
               "PMD (MA k=$(r.pmd))"
-    cluster_str = r.cluster == :twoway ? "Two-way (unit + time)" :
-                  r.cluster == :unit ? "Unit-clustered" : "Time-clustered"
 
-    spec = Any[
-        "Method"          "LP-DiD (Dube et al. 2025)";
-        "Treatment"       spec_str;
-        "LHS"             pmd_str;
-        "Outcome"         r.outcome_var;
-        "Treatment var"   r.treatment_var;
-        "Clustering"      cluster_str;
-        "Reweighted"      r.reweight ? "Yes (IPW)" : "No";
-        "Y lags"          r.ylags;
-        "ΔY lags"         r.dylags;
-        "Pre-window"      r.pre_window;
-        "Post-window"     r.post_window;
-        "Groups"          r.n_groups;
-        "Observations"    r.T_obs;
+    left = Pair{String,Any}[
+        "Dependent variable" => r.outcome_var,
+        "Estimator"          => "LP-DiD (Dube et al. 2025)",
+        "Treatment"          => r.treatment_var,
+        "Specification"      => spec_str,
+        "LHS"                => pmd_str,
+        "Cov. type"          => _did_cluster_label(r.cluster),
+        "Reweighted (IPW)"   => _yesno(r.reweight),
+    ]
+    right = Pair{String,Any}[
+        "Number of obs"         => r.T_obs,
+        "Number of groups"      => r.n_groups,
+        "Y lags / ΔY lags"      => "$(r.ylags) / $(r.dylags)",
+        "Pre / Post window"     => "$(r.pre_window) / $(r.post_window)",
+        "No composition change" => _yesno(r.nocomp),
     ]
 
-    _pretty_table(io, spec;
-        title = "LP-DiD Estimation — Dube, Girardi, Jorda & Taylor (2025)",
-        column_labels = ["", ""],
-        alignment = [:l, :r],
-    )
+    _estimation_header(io, "LP-DiD Estimation — Dube, Girardi, Jorda & Taylor (2025)", left, right)
 
     evt_names = ["h=" * string(e) for e in r.event_times]
     _coef_table(io, "Dynamic Treatment Effects", evt_names,
-                T.(r.coefficients), T.(r.se); dist=:z, level=r.conf_level,
+                T.(r.coefficients), T.(r.se); dist=:z, level=lv,
                 ref_rows=findall(==(r.reference_period), r.event_times))
 
     if r.pooled_post !== nothing || r.pooled_pre !== nothing
@@ -581,8 +623,9 @@ function Base.show(io::IO, r::LPDiDResult{T}) where {T}
             push!(pooled_ses, r.pooled_post.se)
         end
         _coef_table(io, "Pooled Estimates", pooled_names,
-                    pooled_coefs, pooled_ses; dist=:z, level=r.conf_level)
+                    pooled_coefs, pooled_ses; dist=:z, level=lv)
     end
+    _sig_legend(io)
 end
 
 function Base.show(io::IO, r::BaconDecomposition{T}) where {T}

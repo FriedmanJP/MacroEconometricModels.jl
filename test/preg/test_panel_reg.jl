@@ -184,8 +184,8 @@ end
         show(io, m)
         output = String(take!(io))
         @test occursin("Fixed Effects", output)
-        @test occursin("R-sq. within", output)
-        @test occursin("Groups", output)
+        @test occursin("Within", output)
+        @test occursin("Number of groups", output)
         @test occursin("x1", output)
     end
 
@@ -1233,4 +1233,106 @@ end
     end
     @test m_ab_col.dynamic_diagnostics.n_instruments <= m_ab_col.n_groups
     @test !any(r -> r.level >= Test.Logging.Warn && occursin("instrument proliferation", string(r.message)), logs_col)
+end
+
+@testset "RPT-02 (#972): PanelRegModel display header, conf_level forwarding & compat constructors" begin
+    rng = Random.Xoshiro(9721)
+    N_g = 12; T_p = 8; n = N_g * T_p
+    ids = repeat(1:N_g, inner=T_p)
+    ts = repeat(1:T_p, N_g)
+    x1 = randn(rng, n)
+    x2 = randn(rng, n)
+    alpha = repeat(randn(rng, N_g), inner=T_p)
+    wage = alpha .+ 1.2 .* x1 .- 0.6 .* x2 .+ 0.3 .* randn(rng, n)
+
+    df = DataFrame(id=ids, t=ts, x1=x1, x2=x2, wage=wage)
+    # Drop one row to create an unbalanced panel (7 vs 8 obs/group)
+    df = df[1:(end - 1), :]
+    pd = xtset(df, :id, :t)
+
+    m_fe = estimate_xtreg(pd, :wage, [:x1, :x2]; model=:fe)
+    @test m_fe.depvar == "wage"
+
+    io = IOBuffer()
+    show(io, m_fe)
+    s = String(take!(io))
+    @test occursin("Dependent variable", s)
+    @test occursin("wage", s)
+    @test occursin("Sample", s)
+    @test occursin("1 – 8", s)
+    @test occursin("Obs per group", s)
+    @test occursin("7 /", s)
+    @test occursin("/ 8", s)
+    @test occursin("Root MSE", s)
+    @test occursin("Log-likelihood", s)
+    @test occursin("Within / Between / Overall R²", s)
+    @test occursin("Prob > F", s)
+    @test occursin("No", s)       # Balanced == No
+    @test !occursin(r"\b(?:true|false)\b", s)
+    @test occursin("90% CI Low", s)
+
+    # conf_level forwarding via report() and show()
+    io_rep = IOBuffer()
+    report(io_rep, m_fe; conf_level=0.95)
+    s_95 = String(take!(io_rep))
+    @test occursin("95% CI Low", s_95)
+    @test occursin("95% CI High", s_95)
+
+    io_sh = IOBuffer()
+    show(io_sh, m_fe; conf_level=0.99)
+    s_99 = String(take!(io_sh))
+    @test occursin("99% CI Low", s_99)
+
+    @test_throws ArgumentError report(IOBuffer(), m_fe; conf_level=1.5)
+
+    # Multi-backend rendering
+    for be in (:text, :latex, :html)
+        out = with_display_backend(be) do
+            sprint(io_b -> report(io_b, m_fe; conf_level=0.95))
+        end
+        @test !isempty(strip(out))
+    end
+
+    # HDFE uses Yes/No via _yesno (no "yes"/"NO")
+    m_hdfe = estimate_xtreg(pd, :wage, [:x1, :x2]; absorb=[:entity, :time])
+    @test m_hdfe.depvar == "wage"
+    s_hd = sprint(show, m_hdfe)
+    @test occursin("MAP converged", s_hd)
+    @test occursin("Yes", s_hd)
+    @test !occursin("NO", s_hd)
+
+    # Backward-compatible 29-, 30-, and 31-arg positional constructors + empty PanelData guard
+    pd_empty = PanelData{Float64}(zeros(0, 1), ["y"], Other, [1], Int[], Int[], nothing,
+                                  String[], 0, 1, 0, true, [""], Dict{String,String}(), Symbol[])
+    m_29 = PanelRegModel{Float64}(
+        m_fe.beta, m_fe.vcov_mat, m_fe.residuals, m_fe.fitted, m_fe.y, m_fe.X,
+        m_fe.r2_within, m_fe.r2_between, m_fe.r2_overall, m_fe.sigma_u, m_fe.sigma_e,
+        m_fe.rho, m_fe.theta, m_fe.f_stat, m_fe.f_pval, m_fe.loglik, m_fe.aic, m_fe.bic,
+        m_fe.varnames, m_fe.method, m_fe.twoway, m_fe.cov_type, m_fe.n_obs, m_fe.n_groups,
+        m_fe.n_periods_avg, m_fe.group_effects, pd_empty, nothing, nothing)
+    @test m_29.depvar == "y"
+    @test m_29.hdfe === nothing
+    @test m_29.omitted == [false, false]
+    s_empty = sprint(show, m_29)
+    @test occursin("Dependent variable", s_empty)
+    @test occursin("Sample", s_empty)
+    @test occursin("Obs per group", s_empty)
+
+    m_30 = PanelRegModel{Float64}(
+        m_fe.beta, m_fe.vcov_mat, m_fe.residuals, m_fe.fitted, m_fe.y, m_fe.X,
+        m_fe.r2_within, m_fe.r2_between, m_fe.r2_overall, m_fe.sigma_u, m_fe.sigma_e,
+        m_fe.rho, m_fe.theta, m_fe.f_stat, m_fe.f_pval, m_fe.loglik, m_fe.aic, m_fe.bic,
+        m_fe.varnames, m_fe.method, m_fe.twoway, m_fe.cov_type, m_fe.n_obs, m_fe.n_groups,
+        m_fe.n_periods_avg, m_fe.group_effects, m_fe.data, nothing, nothing, nothing)
+    @test m_30.depvar == "y"
+    @test m_30.omitted == [false, false]
+
+    m_31 = PanelRegModel{Float64}(
+        m_fe.beta, m_fe.vcov_mat, m_fe.residuals, m_fe.fitted, m_fe.y, m_fe.X,
+        m_fe.r2_within, m_fe.r2_between, m_fe.r2_overall, m_fe.sigma_u, m_fe.sigma_e,
+        m_fe.rho, m_fe.theta, m_fe.f_stat, m_fe.f_pval, m_fe.loglik, m_fe.aic, m_fe.bic,
+        m_fe.varnames, m_fe.method, m_fe.twoway, m_fe.cov_type, m_fe.n_obs, m_fe.n_groups,
+        m_fe.n_periods_avg, m_fe.group_effects, m_fe.data, nothing, nothing, nothing,
+        m_fe.omitted)
+    @test m_31.depvar == "y"
 end
