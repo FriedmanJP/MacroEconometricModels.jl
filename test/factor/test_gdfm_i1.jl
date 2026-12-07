@@ -389,4 +389,29 @@ using MacroEconometricModels
                                   irf_horizon=15, seed=9002)
         @test m_auto.n_permanent == 1
     end
+
+    @testset "DIAG-04 singular identification guards" begin
+        rng = Random.Xoshiro(98103)
+        X_i1 = cumsum(randn(rng, 80, 10); dims=1)
+
+        err_chol = try
+            estimate_gdfm_i1(X_i1, 2; identification=:cholesky, order=[1, 1],
+                             n_perm=2, p_max=2, seed=1)
+            nothing
+        catch e
+            e
+        end
+        @test err_chol isa SingularSystemError
+        @test err_chol.cond !== nothing
+
+        err_lr = try
+            estimate_gdfm_i1(X_i1, 2; identification=:long_run, target_vars=[1, 1],
+                             n_perm=2, p_max=2, seed=1)
+            nothing
+        catch e
+            e
+        end
+        @test err_lr isa SingularSystemError
+        @test err_lr.cond !== nothing
+    end
 end

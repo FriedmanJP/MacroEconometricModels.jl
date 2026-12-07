@@ -314,16 +314,27 @@ function identify_svec(vecm::VECMModel{T};
     else
         _svec_default_shock_names(n_perm, n - n_perm)
     end
+    isempty(vecm.Y) || _vecm_validate_noncollinear(vecm.Y, vecm.varnames, "identify_svec")
+    Sigma = Matrix{T}(vecm.Sigma)
+    _validate_data(Sigma, "Sigma")
+    all(iszero, Sigma) && throw(SingularSystemError(
+        "identify_svec: residual covariance matrix Sigma is identically zero";
+        cond=Inf,
+    ))
     Psi = _svec_psi(vecm)
     Xi = _svec_xi(vecm.alpha, vecm.beta, Psi)
-    Sigma = Matrix{T}(vecm.Sigma)
     use_default = pattern === nothing && long_run_zeros === nothing &&
                   short_run_zeros === nothing
 
     if use_default
         B0 = _svec_kpsw_B0(vecm.alpha, vecm.beta, Sigma, Xi)
         L = safe_cholesky(Sigma)
-        Q = L \ B0
+        Q = _singular_guard(
+            () -> L \ B0,
+            L,
+            "identify_svec",
+            "Cholesky factor L is singular",
+        )
         return SVECResult{T}(
             Matrix{T}(B0), Matrix{T}(Q), Matrix{T}(Xi),
             n_perm, vecm, _svec_default_status(n, n_perm), snames,
@@ -335,7 +346,12 @@ function identify_svec(vecm::VECMModel{T};
     var = to_var(vecm)
     svar = estimate_svar(var, pat; n_starts=n_starts, max_iter=max_iter,
                          rng=rng, long_run_matrix=Xi)
-    B0 = svar.A \ svar.B
+    B0 = _singular_guard(
+        () -> svar.A \ svar.B,
+        svar.A,
+        "identify_svec",
+        "SVAR impact matrix A is singular",
+    )
     return SVECResult{T}(
         Matrix{T}(B0), Matrix{T}(svar.Q), Matrix{T}(Xi),
         n_perm, vecm, svar.identification, snames,

@@ -207,7 +207,23 @@ function _dfm_init_cond(xNaN::Matrix{T}, r::Int, p::Int, blocks::Matrix{Int},
             for lag in 1:p
                 X_f = hcat(X_f, F0[(p + 1 - lag):(end - lag), 1:n_f])
             end
-            B_f = (X_f' * X_f) \ (X_f' * Y_f)
+            rtol_f = T === Float64 ? 1e-10 : Float64(max(T(1e-10), T(100) * eps(T)))
+            sv_f = svdvals(Matrix{Float64}(X_f))
+            if size(X_f, 1) < size(X_f, 2) || isempty(sv_f) || sv_f[1] == 0.0 ||
+               !isfinite(sv_f[1]) || sv_f[end] <= rtol_f * sv_f[1]
+                c_f = (size(X_f, 1) < size(X_f, 2) || isempty(sv_f) || sv_f[end] == 0.0) ? Inf : sv_f[1] / sv_f[end]
+                throw(SingularSystemError(
+                    "nowcast_dfm: initial factor VAR design matrix X_f is rank-deficient or singular";
+                    cond=c_f,
+                ))
+            end
+            XtX_f = X_f' * X_f
+            B_f = _singular_guard(
+                () -> XtX_f \ (X_f' * Y_f),
+                XtX_f,
+                "nowcast_dfm",
+                "initial factor VAR design matrix X_f'X_f is singular",
+            )
             for lag in 1:p
                 row_start = (lag - 1) * n_f + 1
                 row_end = lag * n_f
@@ -390,7 +406,12 @@ function _dfm_em_step(xNaN::Matrix{T}, A::Matrix{T}, C::Matrix{T},
             EZZ_lag_f = EZZ_lag[fi, fi_var]
             EZZ_prev_f = EZZ_prev[fi_var, fi_var]
             EZZ_prev_reg = EZZ_prev_f + T(1e-8) * I(length(fi_var))
-            A_new_f = EZZ_lag_f / EZZ_prev_reg
+            A_new_f = _singular_guard(
+                () -> EZZ_lag_f / EZZ_prev_reg,
+                EZZ_prev_reg,
+                "_dfm_em_step",
+                "factor VAR covariance matrix EZZ_prev is singular",
+            )
             A[fi, fi_var] = A_new_f
         end
     end
@@ -473,7 +494,12 @@ function _dfm_em_step(xNaN::Matrix{T}, A::Matrix{T}, C::Matrix{T},
                 zz += P_smooth[load_idx, load_idx, t] + z_t * z_t'
             end
             zz_reg = zz + T(1e-8) * I(length(load_idx))
-            C[i, load_idx] = zz_reg \ xz
+            C[i, load_idx] = _singular_guard(
+                () -> zz_reg \ xz,
+                zz_reg,
+                "_dfm_em_step",
+                "monthly loading normal-equation matrix is singular",
+            )
         else
             # Quarterly variable: Mariano-Murasawa [1,2,3,2,1] constrained loadings
             # Estimate base loading Lambda_i via OLS on aggregated factor
@@ -518,7 +544,12 @@ function _dfm_em_step(xNaN::Matrix{T}, A::Matrix{T}, C::Matrix{T},
                 zz += P_agg + z_agg * z_agg'
             end
             zz_reg = zz + T(1e-8) * I(n_load)
-            Lambda_i = zz_reg \ xz
+            Lambda_i = _singular_guard(
+                () -> zz_reg \ xz,
+                zz_reg,
+                "_dfm_em_step",
+                "quarterly loading normal-equation matrix is singular",
+            )
 
             # Write structured loadings: C[i, k*n_f + c] = w_k * Lambda_i[c]
             # First clear old factor loadings

@@ -929,3 +929,27 @@ end
     # magnitude below the O(1) channel truth.
     @test maximum(abs, Lymean[setdiff(nonkey, [5]), 1]) < 0.075
 end
+
+@testset "DIAG-04 _sdfm_structural_shocks singular B0 guard" begin
+    rng = Random.Xoshiro(98105)
+    X_s = dgp_dynamic_factors(rng; A=0.5 * Matrix{Float64}(I, 2, 2), N=10, T=80, idio_sd=0.3).X
+    sdfm_ok = estimate_structural_dfm(X_s, 2; r=2, method=:fglr, p=1, H=6, standardize=false)
+    B0_sing = [1.0 1.0; 1.0 1.0]
+    sdfm_sing = StructuralDFM{Float64}(
+        sdfm_ok.gdfm, sdfm_ok.factor_var, B0_sing, sdfm_ok.Q, sdfm_ok.identification,
+        sdfm_ok.structural_irf, sdfm_ok.loadings_td, sdfm_ok.p_var, sdfm_ok.shock_names,
+        sdfm_ok.varnames, sdfm_ok.K, sdfm_ok.r, sdfm_ok.method, sdfm_ok.static_factors,
+        sdfm_ok.loadings_static, sdfm_ok.shock_variance_share, sdfm_ok.units,
+        sdfm_ok.identified_set, sdfm_ok.acceptance_rate, sdfm_ok.id_order,
+        sdfm_ok.lag_criterion, sdfm_ok.max_eigenvalue_modulus, sdfm_ok.instrument,
+        sdfm_ok.first_stage_F, sdfm_ok.manifest,
+    )
+    err = try
+        MacroEconometricModels._sdfm_structural_shocks(sdfm_sing)
+        nothing
+    catch e
+        e
+    end
+    @test err isa SingularSystemError
+    @test err.cond !== nothing
+end

@@ -52,6 +52,8 @@ function adf_2break_test(y::AbstractVector{T};
 
     n = length(y)
     n < 50 && throw(ArgumentError("Need at least 50 observations, got $n"))
+    _validate_data(y, "y")
+    _validate_nonconstant_series(y, "adf_2break_test")
 
     max_p = isnothing(max_lags) ? floor(Int, 12 * (n / 100)^0.25) : max_lags
 
@@ -77,6 +79,10 @@ function adf_2break_test(y::AbstractVector{T};
             end
         end
     end
+
+    isinf(min_stat) && throw(SingularSystemError(
+        "adf_2break_test: all candidate break/lag regressions produced singular design matrices";
+        cond=Inf))
 
     nobs = n - 1 - best_lags_used
     cv_row = _adf_2break_cv_row(model, n)
@@ -127,10 +133,12 @@ function _adf_2break_at(y::AbstractVector{T}, dy::AbstractVector{T}, tb1::Int, t
             X = X_base
         end
 
+        nobs <= size(X, 2) && continue
         XtX = X'X
         cond(XtX) > 1e12 && continue
 
-        B = XtX \ (X'Y)
+        B = _singular_guard(() -> XtX \ (X'Y), XtX, "adf_2break_test",
+                            "design matrix is singular in two-break ADF regression")
         resid_vec = Y - X * B
         sigma2 = sum(resid_vec.^2) / (nobs - size(X, 2))
 
@@ -143,12 +151,16 @@ function _adf_2break_at(y::AbstractVector{T}, dy::AbstractVector{T}, tb1::Int, t
 
             if ic < best_ic
                 best_ic = ic
-                se = sqrt.(max.(sigma2 * diag(inv(XtX)), zero(T)))
+                XtX_inv = _singular_guard(() -> inv(XtX), XtX, "adf_2break_test",
+                                          "Gram matrix is singular in two-break ADF regression")
+                se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
                 best_stat = se[gamma_idx] > zero(T) ? B[gamma_idx] / se[gamma_idx] : T(Inf)
                 best_p = p
             end
         else
-            se = sqrt.(max.(sigma2 * diag(inv(XtX)), zero(T)))
+            XtX_inv = _singular_guard(() -> inv(XtX), XtX, "adf_2break_test",
+                                      "Gram matrix is singular in two-break ADF regression")
+            se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
             best_stat = se[gamma_idx] > zero(T) ? B[gamma_idx] / se[gamma_idx] : T(Inf)
             best_p = p
         end

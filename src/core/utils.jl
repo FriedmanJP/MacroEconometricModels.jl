@@ -195,7 +195,8 @@ function safe_cholesky_jitter(A::AbstractMatrix{T}; rel_jitter::T=T(1e-10),
                 continue
             end
         end
-        throw(SingularSystemError("safe_cholesky_jitter: Cholesky decomposition failed even with scale-relative regularization (max_jitter=$(T(100_000) * base))."))
+        c = try Float64(cond(A)) catch; Inf end
+        throw(SingularSystemError("safe_cholesky_jitter: Cholesky decomposition failed even with scale-relative regularization (max_jitter=$(T(100_000) * base))."; cond=c))
     end
 end
 
@@ -210,7 +211,75 @@ end
 
 function safe_cholesky(A::AbstractMatrix{D}; jitter=nothing,
                        silent::Bool=false, kwargs...) where {D<:ForwardDiff.Dual}
-    cholesky(Symmetric(A)).L
+    try
+        return cholesky(Symmetric(A)).L
+    catch
+        n = size(A, 1)
+        A_val = ForwardDiff.value.(A)
+        T_val = float(eltype(A_val))
+        s = T_val(tr(A_val)) / n
+        rel = jitter === nothing ? T_val(1e-10) : T_val(jitter)
+        base = s > zero(T_val) ? rel * s : rel
+        s_ref = s > zero(T_val) ? s : one(T_val)
+        for scale in (1, 10, 100, 1_000, 10_000, 100_000, 1_000_000)
+            applied = T_val(scale) * base
+            try
+                L = cholesky(Symmetric(A + applied * I)).L
+                silent || @warn "Covariance matrix required jitter (absolute=$(applied), relative=$(applied / s_ref), mean diagonal=$(s)) for Cholesky decomposition. Results may be affected by near-collinearity."
+                return L
+            catch
+                continue
+            end
+        end
+        c = try Float64(cond(A_val)) catch; Inf end
+        throw(SingularSystemError(
+            "safe_cholesky (Dual): Cholesky decomposition failed even with scale-relative regularization (max_jitter=$(T_val(1_000_000) * base)).";
+            cond=c))
+    end
+end
+
+"""
+    _validate_nonconstant_series(y::AbstractVector{<:Real}, caller::AbstractString)
+
+Throw `DataValidationError` when `y` has zero variance (all elements identical or
+range within floating-point rounding of `first(y)`), so unit-root tests and
+regression estimators fail clearly instead of leaking `SingularException`.
+"""
+function _validate_nonconstant_series(y::AbstractVector{<:Real}, caller::AbstractString)
+    length(y) < 2 && return nothing
+    y0 = first(y)
+    ymin, ymax = extrema(y)
+    tol = 10 * eps(float(max(one(eltype(y)), abs(float(y0)))))
+    if all(==(y0), y) || (ymax - ymin) <= tol
+        throw(DataValidationError(
+            "$caller: input series has zero variance (constant value = $(y0)) — requires time-varying data."))
+    end
+    return nothing
+end
+
+"""
+    _singular_guard(f, A, caller::AbstractString, msg::AbstractString)
+
+Execute linear-algebra operation `f()`, catching `SingularException`, `PosDefException`,
+or `LAPACKException` and rethrowing a typed `SingularSystemError` with estimated `cond(A)`.
+"""
+function _singular_guard(f, A, caller::AbstractString, msg::AbstractString)
+    try
+        return f()
+    catch e
+        if e isa LinearAlgebra.SingularException ||
+           e isa LinearAlgebra.PosDefException ||
+           e isa LinearAlgebra.LAPACKException
+            c = try
+                A_num = eltype(A) <: ForwardDiff.Dual ? ForwardDiff.value.(A) : A
+                Float64(cond(A_num))
+            catch
+                Inf
+            end
+            throw(SingularSystemError("$caller: $msg"; cond=c))
+        end
+        rethrow(e)
+    end
 end
 
 """Log determinant with eigenvalue fallback for numerical issues."""

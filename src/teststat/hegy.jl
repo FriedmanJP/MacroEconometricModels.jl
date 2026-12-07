@@ -121,7 +121,8 @@ function _wald_F(beta::AbstractVector{T}, covb::AbstractMatrix{T},
     b = beta[idx]
     V = covb[idx, idx]
     q = length(idx)
-    return (b' * (V \ b)) / q
+    return _singular_guard(() -> (b' * (V \ b)) / q, V, "hegy_test",
+                           "covariance submatrix is singular in Wald F-test")
 end
 
 """
@@ -172,6 +173,8 @@ function hegy_test(y::AbstractVector{T};
     n = length(y)
     n < 3 * s + 5 &&
         throw(ArgumentError("Need at least $(3s + 5) observations for frequency $s, got $n"))
+    _validate_data(y, "y")
+    _validate_nonconstant_series(y, "hegy_test")
 
     freqs, transforms, is_pair = _hegy_transforms(s, T)
     # Seasonal difference Δ_s = 1 − L^s (dependent variable).
@@ -225,7 +228,8 @@ function hegy_test(y::AbstractVector{T};
         best_ic = T(Inf); best_p = 0
         for p in 0:max_p
             f = _fit(p, common_start)
-            beta = f.X \ f.Y
+            beta = _singular_guard(() -> f.X \ f.Y, f.X, "hegy_test",
+                                   "design matrix is singular in HEGY lag selection")
             resid = f.Y - f.X * beta
             ssr = sum(resid .^ 2)
             k = size(f.X, 2)
@@ -244,14 +248,18 @@ function hegy_test(y::AbstractVector{T};
 
     f = _fit(p_final, s + p_final + 1)
     X, Y = f.X, f.Y
-    beta = X \ Y
-    resid = Y - X * beta
     k = size(X, 2)
     dof = f.nrow - k
     dof <= 0 && throw(ArgumentError("Insufficient degrees of freedom; reduce lags"))
+    _assert_full_rank_qr(X, "hegy_test")
+    beta = _singular_guard(() -> X \ Y, X, "hegy_test",
+                           "design matrix is singular in HEGY regression")
+    resid = Y - X * beta
     sigma2 = sum(resid .^ 2) / dof
     XtX = X'X
-    covb = sigma2 * inv(XtX)
+    XtX_inv = _singular_guard(() -> inv(XtX), XtX, "hegy_test",
+                              "Gram matrix is singular in HEGY regression")
+    covb = sigma2 * XtX_inv
     se = sqrt.(max.(diag(covb), zero(T)))
 
     off = f.pi_offset

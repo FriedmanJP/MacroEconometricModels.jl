@@ -502,11 +502,12 @@ function _fhlz_fit_block_var(
         T_p_sym = Matrix{T}((T_p + T_p') / T(2))
         T_reg = Symmetric(T_p_sym + reg * I)
 
-        A_stack = try
-            cholesky(T_reg) \ R_rhs'
-        catch
-            robust_inv(T_p_sym + reg * I; silent=true) * R_rhs'
-        end
+        A_stack = _singular_guard(
+            () -> cholesky(T_reg) \ R_rhs',
+            T_reg,
+            "_fhlz_fit_block_var",
+            "regularized block-Toeplitz matrix T_reg is singular or not positive definite",
+        )
         Phi_all = Matrix{T}(A_stack')
 
         Σ_r_raw = Γ_b[1] - Phi_all * R_rhs' - R_rhs * Phi_all' + Phi_all * T_p_sym * Phi_all'

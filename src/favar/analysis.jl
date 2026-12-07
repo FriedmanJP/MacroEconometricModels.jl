@@ -645,11 +645,19 @@ function _sdfm_one_boot_irf(sdfm::StructuralDFM{T}, fv::VARModel{T}, U, F_init, 
             _sdfm_proxy_H(B_boot[1, :, :], Matrix{T}(I, q, q), mstar, z_boot, (order[1], 1.0), sdfm.varnames)[1]
         elseif sdfm.identification === :cholesky
             P = B_boot[1, order, :]
-            Matrix{T}(P \ safe_cholesky(P * P'; silent=true))
+            L_b = safe_cholesky(P * P'; silent=true)
+            Matrix{T}(_sdfm_solve_guarded(
+                P, L_b, "_sdfm_one_boot_irf",
+                "bootstrap impact submatrix P is singular",
+            ))
         elseif sdfm.identification === :long_run
             C_lr = dropdims(sum(B_boot; dims=1); dims=1)
             P = C_lr[order, :]
-            Hlr = Matrix{T}(P \ safe_cholesky(P * P'; silent=true))
+            L_b = safe_cholesky(P * P'; silent=true)
+            Hlr = Matrix{T}(_sdfm_solve_guarded(
+                P, L_b, "_sdfm_one_boot_irf",
+                "bootstrap long-run submatrix P is singular",
+            ))
             (C_lr * Hlr)[order[1], 1] < zero(T) && (Hlr[:, 1] .*= -one(T))
             Hlr
         else
@@ -671,7 +679,11 @@ function _sdfm_one_boot_irf(sdfm::StructuralDFM{T}, fv::VARModel{T}, U, F_init, 
         else
             C0 = Lambda * Kstar
             P = C0[order, :]
-            Hstar = Matrix{T}(P \ safe_cholesky(P * P'))
+            L_b = safe_cholesky(P * P')
+            Hstar = Matrix{T}(_sdfm_solve_guarded(
+                P, L_b, "_sdfm_one_boot_irf",
+                "bootstrap impact submatrix P is singular",
+            ))
             B0star = Kstar * Hstar
         end
         return _fglr_panel_irf(mstar, Lambda, B0star, horizon;
@@ -887,7 +899,10 @@ function _sdfm_structural_shocks(sdfm::StructuralDFM{T}) where {T<:AbstractFloat
     B0 = sdfm.B0                          # r × q
     r, q = size(B0)
     if r == q
-        return Matrix{T}((B0 \ U')')
+        return Matrix{T}(_sdfm_solve_guarded(
+            B0, U', "_sdfm_structural_shocks",
+            "structural impact matrix B0 is singular",
+        )')
     end
     Matrix{T}((robust_inv(B0' * B0) * (B0' * U'))')
 end

@@ -45,6 +45,8 @@ function pp_test(y::AbstractVector{T};
 
     n = length(y)
     n < 20 && throw(ArgumentError("Time series too short (n=$n), need at least 20 observations"))
+    _validate_data(y, "y")
+    _validate_nonconstant_series(y, "pp_test")
 
     # Build regression: y_t = α + β*t + ρ*y_{t-1} + u_t
     y_lag = y[1:end-1]
@@ -62,10 +64,7 @@ function pp_test(y::AbstractVector{T};
 
     # OLS via QR (same conditioning hazard as adf_test; #584): normal equations
     # square cond(X) and a pinv fallback would silently corrupt the statistic.
-    qrX = qr(X)
-    B = qrX \ y_curr
-    Rinv = inv(UpperTriangular(Matrix(qrX.R)))
-    XtX_inv = Rinv * Rinv'
+    B, XtX_inv = _guarded_qr_ols(X, y_curr, "pp_test")
     resid = y_curr - X * B
 
     # Standard error under homoskedasticity

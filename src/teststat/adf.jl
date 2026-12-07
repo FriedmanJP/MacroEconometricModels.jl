@@ -47,6 +47,8 @@ function adf_test(y::AbstractVector{T};
 
     n = length(y)
     n < 20 && throw(ArgumentError("Time series too short (n=$n), need at least 20 observations"))
+    _validate_data(y, "y")
+    _validate_nonconstant_series(y, "adf_test")
 
     # Determine maximum lags for selection
     max_p = isnothing(max_lags) ? floor(Int, 12 * (n / 100)^0.25) : max_lags
@@ -73,18 +75,8 @@ function adf_test(y::AbstractVector{T};
     # genuine singular direction — a pure rescaling of y flipped the ADF stat
     # from −2.47 to +0.51. QR solves the least-squares problem at cond(X),
     # and R⁻¹R⁻ᵀ gives (X'X)⁻¹ for the standard errors without the squared
-    # conditioning; silencing the old warning would have hidden real corruption.
-    qrX = qr(X)
-    Rdiag = abs.(diag(qrX.R))
-    if minimum(Rdiag) < sqrt(eps(T)) * maximum(Rdiag)
-        # Genuinely degenerate design: keep the (warned) robust fallback.
-        XtX_inv = Matrix{T}(robust_inv(Hermitian(X'X)))
-        B = XtX_inv * (X'Y)
-    else
-        B = qrX \ Y
-        Rinv = inv(UpperTriangular(Matrix(qrX.R)))
-        XtX_inv = Rinv * Rinv'
-    end
+    # conditioning; rank-deficient/singular designs throw SingularSystemError.
+    B, XtX_inv = _guarded_qr_ols(X, Y, "adf_test")
     resid = Y - X * B
 
     # Compute standard error of γ coefficient

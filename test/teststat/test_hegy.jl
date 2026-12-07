@@ -257,5 +257,7 @@ end
         @test_throws ArgumentError hegy_test(y; frequency=5)     # unsupported period
         @test_throws ArgumentError hegy_test(y; frequency=4, deterministic=:bogus)
         @test_throws ArgumentError hegy_test(randn(Random.Xoshiro(95), 10); frequency=4)  # too few obs
+        @test_throws DataValidationError hegy_test(ones(100))
+        @test_throws SingularSystemError hegy_test(repeat([1.0, 0.0, 0.0, 0.0], 25); lags=0)
     end
 end

@@ -46,6 +46,8 @@ function fourier_adf_test(y::AbstractVector{T};
 
     n = length(y)
     n < 50 && throw(ArgumentError("Need at least 50 observations, got $n"))
+    _validate_data(y, "y")
+    _validate_nonconstant_series(y, "fourier_adf_test")
 
     max_p = isnothing(max_lags) ? floor(Int, 12 * (n / 100)^0.25) : max_lags
     dy = diff(y)
@@ -103,12 +105,17 @@ function _fourier_adf_regression(y::AbstractVector, dy::AbstractVector, n::Int,
     Y = dy[(p_use+1):end]
     X = _build_fourier_adf_X(y, dy, n, p_use, regression, k, T)
 
-    B = (X'X) \ (X'Y)
+    _assert_full_rank_qr(X, "fourier_adf_test")
+    XtX = X'X
+    B = _singular_guard(() -> XtX \ (X'Y), XtX, "fourier_adf_test",
+                        "design matrix is singular in Fourier ADF regression")
     resid_vec = Y - X * B
     ssr = sum(resid_vec.^2)
 
     sigma2 = ssr / (nobs - size(X, 2))
-    se = sqrt.(sigma2 * diag(inv(X'X)))
+    XtX_inv = _singular_guard(() -> inv(XtX), XtX, "fourier_adf_test",
+                              "Gram matrix is singular in Fourier ADF regression")
+    se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
     gamma_idx = regression == :trend ? 3 : 2
     t_stat = B[gamma_idx] / se[gamma_idx]
 
@@ -135,7 +142,8 @@ function _select_fourier_adf_lags(y::AbstractVector, dy::AbstractVector, n::Int,
 
         XtX = X'X
         det(XtX) == 0 && continue
-        B = XtX \ (X'Y)
+        B = _singular_guard(() -> XtX \ (X'Y), XtX, "fourier_adf_test",
+                            "Gram matrix is singular in Fourier ADF lag selection")
         resid_vec = Y - X * B
         ssr = sum(resid_vec.^2)
 
@@ -216,6 +224,8 @@ function fourier_kpss_test(y::AbstractVector{T};
 
     n = length(y)
     n < 50 && throw(ArgumentError("Need at least 50 observations, got $n"))
+    _validate_data(y, "y")
+    _validate_nonconstant_series(y, "fourier_kpss_test")
 
     bw = isnothing(bandwidth) ? floor(Int, 4 * (n / 100)^0.25) : bandwidth
     fmax_use = min(fmax, 3)  # KPSS tables only go to k=3
@@ -223,7 +233,8 @@ function fourier_kpss_test(y::AbstractVector{T};
     # Baseline SSR without Fourier terms
     t_vec = T.(1:n)
     X0 = regression == :constant ? ones(T, n, 1) : hcat(ones(T, n), t_vec)
-    B0 = X0 \ y
+    B0 = _singular_guard(() -> X0 \ y, X0, "fourier_kpss_test",
+                         "baseline design matrix is singular")
     resid0 = y - X0 * B0
     ssr_no_fourier = sum(resid0.^2)
 
@@ -237,7 +248,8 @@ function fourier_kpss_test(y::AbstractVector{T};
         else
             hcat(ones(T, n), t_vec, sin.(2 * T(pi) * k .* t_vec ./ n), cos.(2 * T(pi) * k .* t_vec ./ n))
         end
-        B = X \ y
+        B = _singular_guard(() -> X \ y, X, "fourier_kpss_test",
+                            "Fourier design matrix is singular")
         resid_vec = y - X * B
         ssr = sum(resid_vec.^2)
 
@@ -253,7 +265,8 @@ function fourier_kpss_test(y::AbstractVector{T};
     else
         hcat(ones(T, n), t_vec, sin.(2 * T(pi) * best_k .* t_vec ./ n), cos.(2 * T(pi) * best_k .* t_vec ./ n))
     end
-    B = X \ y
+    B = _singular_guard(() -> X \ y, X, "fourier_kpss_test",
+                        "Fourier design matrix is singular")
     resid_vec = y - X * B
 
     # Partial sum of residuals

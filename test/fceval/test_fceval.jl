@@ -232,4 +232,32 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
         @test_throws ArgumentError combine_forecasts(hcat(f1, f2), actual; method=:bogus)
         @test_throws DimensionMismatch forecast_evaluate(actual, f1[1:end-1])
     end
+
+    @testset "DIAG-04 constant and collinear forecast guards" begin
+        @test_throws DataValidationError mincer_zarnowitz(actual, fill(1.5, length(actual)))
+        @test_throws DataValidationError mincer_zarnowitz(actual, zeros(length(actual)))
+
+        err_mz = try
+            mincer_zarnowitz([1.0], [1.0])
+            nothing
+        catch e
+            e
+        end
+        @test err_mz isa SingularSystemError
+        @test err_mz.cond !== nothing
+
+        @test_throws DataValidationError forecast_encompassing(actual, fill(1.0, length(actual)), f2)
+        @test_throws DataValidationError forecast_encompassing(actual, f1, fill(2.0, length(actual)))
+        @test_throws DataValidationError forecast_encompassing(actual, f1, f1)
+        @test_throws DataValidationError forecast_encompassing(actual, f1, f1 .+ 3.0)
+
+        err_enc = try
+            forecast_encompassing(actual, f1, 2.0 .* f1 .+ 1.0)
+            nothing
+        catch e
+            e
+        end
+        @test err_enc isa SingularSystemError
+        @test err_enc.cond !== nothing
+    end
 end

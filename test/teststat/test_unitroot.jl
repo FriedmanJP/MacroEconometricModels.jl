@@ -764,3 +764,89 @@ end
         @test all(isfinite.(res.trace_pvalues)) && all(isfinite.(res.max_eigen_pvalues))  # T159: (see note above)
     end
 end
+
+@testset "DIAG-04 (#981) Constant-series & singular-system guards" begin
+    rng = Random.Xoshiro(981)
+
+    @testset "Constant series (ones(100)) throws DataValidationError across all 11 tests" begin
+        c100 = ones(100)
+        @test_throws DataValidationError adf_test(c100)
+        @test_throws DataValidationError pp_test(c100)
+        @test_throws DataValidationError dfgls_test(c100)
+        @test_throws DataValidationError za_test(c100)
+        @test_throws DataValidationError kpss_test(c100)
+        @test_throws DataValidationError adf_2break_test(c100)
+        @test_throws DataValidationError fourier_adf_test(c100)
+        @test_throws DataValidationError fourier_kpss_test(c100)
+        @test_throws DataValidationError gregory_hansen_test(ones(100, 2))
+        @test_throws DataValidationError hegy_test(c100)
+        @test_throws DataValidationError lm_unitroot_test(c100)
+        @test_throws DataValidationError ers_test(c100)
+    end
+
+    @testset "NaN/Inf validation throws DataValidationError" begin
+        y_nan = randn(rng, 100)
+        y_nan[10] = NaN
+        @test_throws DataValidationError adf_test(y_nan)
+        @test_throws DataValidationError pp_test(y_nan)
+        @test_throws DataValidationError kpss_test(y_nan)
+        Y_inf = randn(rng, 100, 3)
+        Y_inf[5, 2] = Inf
+        @test_throws DataValidationError johansen_test(Y_inf, 2)
+    end
+
+    @testset "Johansen exact column identity throws SingularSystemError with cond" begin
+        Y_id = randn(rng, 100, 3)
+        Y_id[:, 3] = Y_id[:, 1] + Y_id[:, 2]
+        for (p, det) in ((2, :constant), (1, :none), (2, :unrestricted_trend))
+            err = try
+                johansen_test(Y_id, p; deterministic=det)
+                nothing
+            catch e
+                e
+            end
+            @test err isa SingularSystemError
+            @test err.cond !== nothing
+        end
+
+        Y_const_col = randn(rng, 100, 3)
+        Y_const_col[:, 3] .= 4.0
+        err_c = try
+            johansen_test(Y_const_col, 2; deterministic=:none)
+            nothing
+        catch e
+            e
+        end
+        @test err_c isa SingularSystemError
+        @test err_c.cond !== nothing
+    end
+
+    @testset "Singular OLS/QR fallback in teststat helpers throws SingularSystemError" begin
+        y_step = vcat(ones(49), 2.0)
+        y_zero_step = vcat(zeros(49), 1.0)
+        y_per2 = repeat([1.0, -1.0], 30)
+        y_per4 = repeat([1.0, 0.0, 0.0, 0.0], 25)
+
+        for fn in (
+            () -> adf_test(y_zero_step; regression=:none, lags=0),
+            () -> adf_test(y_step; regression=:constant, lags=0),
+            () -> adf_test(y_per2; lags=2),
+            () -> pp_test(y_step; regression=:constant),
+            () -> pp_test(y_zero_step; regression=:none),
+            () -> fourier_adf_test(y_step; lags=0),
+            () -> hegy_test(y_per4; lags=0),
+            () -> MacroEconometricModels._guarded_qr_ols(hcat(ones(25), ones(25)), randn(rng, 25), "test"),
+            () -> MacroEconometricModels._guarded_qr_ols(zeros(25, 2), randn(rng, 25), "test"),
+            () -> MacroEconometricModels._singular_guard(() -> [1.0 1.0; 1.0 1.0] \ [1.0, 2.0], [1.0 1.0; 1.0 1.0], "adf_select_lags", "singular"),
+        )
+            err = try
+                fn()
+                nothing
+            catch e
+                e
+            end
+            @test err isa SingularSystemError
+            @test err.cond !== nothing
+        end
+    end
+end

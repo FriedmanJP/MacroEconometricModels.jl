@@ -46,6 +46,8 @@ function kpss_test(y::AbstractVector{T};
 
     n = length(y)
     n < 10 && throw(ArgumentError("Time series too short (n=$n), need at least 10 observations"))
+    _validate_data(y, "y")
+    _validate_nonconstant_series(y, "kpss_test")
 
     # Detrend the series
     if regression == :constant
@@ -53,7 +55,8 @@ function kpss_test(y::AbstractVector{T};
     else  # :trend
         t = T.(1:n)
         X = hcat(ones(T, n), t)
-        B = X \ y
+        B = _singular_guard(() -> X \ y, X, "kpss_test",
+                            "detrending design matrix is singular")
         resid = y - X * B
     end
 

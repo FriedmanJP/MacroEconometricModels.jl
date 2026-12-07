@@ -1438,4 +1438,33 @@ end
         @test m isa NowcastDFM{Float32}
         @test !any(isnan, m.X_sm)
     end
+
+    @testset "DIAG-04 singular DFM initialization guard" begin
+        rng = Random.Xoshiro(98102)
+        for Y_bad in (zeros(40, 4), ones(40, 4))
+            err = try
+                nowcast_dfm(Y_bad, 4, 0; r=2, p=1, max_iter=5)
+                nothing
+            catch e
+                e
+            end
+            @test err isa SingularSystemError
+            @test err.cond !== nothing
+        end
+
+        x = randn(rng, 40)
+        Y_rank1 = hcat(x, 2 .* x, 3 .* x, 4 .* x)
+        err_r2 = try
+            nowcast_dfm(Y_rank1, 4, 0; r=2, p=1, max_iter=5)
+            nothing
+        catch e
+            e
+        end
+        @test err_r2 isa SingularSystemError
+        @test err_r2.cond !== nothing
+
+        # r=1 on rank-1 panel remains valid
+        m_r1 = nowcast_dfm(Y_rank1, 4, 0; r=1, p=1, max_iter=5)
+        @test m_r1 isa NowcastDFM{Float64}
+    end
 end

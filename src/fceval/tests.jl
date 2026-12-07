@@ -168,8 +168,18 @@ function mincer_zarnowitz(actual::AbstractVector{<:Real}, fc::AbstractVector{<:R
     n == length(fc) || throw(DimensionMismatch("actual and fc must have equal length"))
     lags >= 0 || throw(ArgumentError("lags must be ≥ 0"))
     y = collect(T, actual)
-    X = hcat(ones(T, n), collect(T, fc))
-    beta = (X' * X) \ (X' * y)
+    fc_v = collect(T, fc)
+    _validate_data(y, "actual")
+    _validate_data(fc_v, "fc")
+    _validate_nonconstant_series(fc_v, "mincer_zarnowitz")
+    X = hcat(ones(T, n), fc_v)
+    XtX = X' * X
+    beta = _singular_guard(
+        () -> XtX \ (X' * y),
+        XtX,
+        "mincer_zarnowitz",
+        "regression design matrix X'X is singular",
+    )
     u = y .- X * beta
     V = _mz_vcov(X, u, lags, kernel)
     a, b = beta[1], beta[2]
@@ -201,8 +211,30 @@ function forecast_encompassing(actual::AbstractVector{<:Real}, fc1::AbstractVect
         throw(DimensionMismatch("actual, fc1, fc2 must have equal length"))
     lags >= 0 || throw(ArgumentError("lags must be ≥ 0"))
     y = collect(T, actual)
-    X = hcat(ones(T, n), collect(T, fc1), collect(T, fc2))
-    beta = (X' * X) \ (X' * y)
+    f1_v = collect(T, fc1)
+    f2_v = collect(T, fc2)
+    _validate_data(y, "actual")
+    _validate_data(f1_v, "fc1")
+    _validate_data(f2_v, "fc2")
+    _validate_nonconstant_series(f1_v, "forecast_encompassing")
+    _validate_nonconstant_series(f2_v, "forecast_encompassing")
+    _validate_nonconstant_series(f2_v .- f1_v, "forecast_encompassing")
+    X = hcat(ones(T, n), f1_v, f2_v)
+    rtol = max(T(1e-10), T(100) * eps(T))
+    _, omitted, cond_est = _detect_collinear_columns(X, ["intercept", "fc1", "fc2"]; rtol=rtol)
+    if !isempty(omitted)
+        throw(SingularSystemError(
+            "forecast_encompassing: forecasts are collinear (redundant columns: $(join(omitted, ", ")))";
+            cond=cond_est, collinear_vars=omitted,
+        ))
+    end
+    XtX = X' * X
+    beta = _singular_guard(
+        () -> XtX \ (X' * y),
+        XtX,
+        "forecast_encompassing",
+        "regression design matrix X'X is singular",
+    )
     u = y .- X * beta
     V = _mz_vcov(X, u, lags, kernel)
     b1, b2 = beta[2], beta[3]

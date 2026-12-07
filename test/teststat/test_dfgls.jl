@@ -101,5 +101,7 @@ using Test, MacroEconometricModels, Random, StatsAPI
     @testset "Error handling" begin
         @test_throws ArgumentError dfgls_test(randn(rng, 10))
         @test_throws ArgumentError dfgls_test(y_stat; regression=:none)
+        @test_throws DataValidationError dfgls_test(ones(100))
+        @test_throws DataValidationError ers_test(ones(100))
     end
 end

@@ -112,6 +112,7 @@ using Test, MacroEconometricModels, Random, StatsAPI
         @test_throws ArgumentError lm_unitroot_test(randn(rng, 10); breaks=0)
         @test_throws ArgumentError lm_unitroot_test(y_stat; breaks=3)
         @test_throws ArgumentError lm_unitroot_test(y_stat; breaks=0, regression=:trend)
+        @test_throws DataValidationError lm_unitroot_test(ones(100))
     end
 
     # Issue #577: the shipped tables were computed for other statistics, leaving
