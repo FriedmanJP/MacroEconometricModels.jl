@@ -84,7 +84,6 @@ Base.iterate(r::_RenderedJS) = iterate(r.code)
 Base.iterate(r::_RenderedJS, i::Integer) = iterate(r.code, i)
 Base.String(r::_RenderedJS) = r.code
 Base.print(io::IO, r::_RenderedJS) = print(io, r.code)
-Base.write(io::IO, r::_RenderedJS) = write(io, r.code)
 Base.occursin(re::Regex, r::_RenderedJS) = occursin(re, r.code)
 Base.occursin(sub::AbstractString, r::_RenderedJS) = occursin(sub, r.code)
 Base.match(re::Regex, r::_RenderedJS, idx::Integer=firstindex(r.code),
