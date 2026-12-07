@@ -60,6 +60,36 @@ end
 _PanelSpec(id::AbstractString, title::AbstractString, js::AbstractString) =
     _PanelSpec(String(id), String(title), String(js), nothing)
 
+"""
+Wrapper returned by the 12 `_render_*_js` panel renderers combining the generated
+D3/HTML JavaScript snippet with the parsed concrete `<: _AbstractPanelSpec` IR.
+Implements the `AbstractString` interface so existing JS tests and string
+operations keep working seamlessly while `_PanelSpec` captures `spec`.
+"""
+struct _RenderedJS <: AbstractString
+    code::String
+    spec::_AbstractPanelSpec
+end
+
+Base.ncodeunits(r::_RenderedJS) = ncodeunits(r.code)
+Base.codeunit(r::_RenderedJS) = codeunit(r.code)
+Base.codeunit(r::_RenderedJS, i::Integer) = codeunit(r.code, i)
+Base.isvalid(r::_RenderedJS, i::Integer) = isvalid(r.code, i)
+Base.iterate(r::_RenderedJS) = iterate(r.code)
+Base.iterate(r::_RenderedJS, i::Integer) = iterate(r.code, i)
+Base.String(r::_RenderedJS) = r.code
+Base.print(io::IO, r::_RenderedJS) = print(io, r.code)
+Base.write(io::IO, r::_RenderedJS) = write(io, r.code)
+Base.occursin(re::Regex, r::_RenderedJS) = occursin(re, r.code)
+Base.occursin(sub::AbstractString, r::_RenderedJS) = occursin(sub, r.code)
+Base.match(re::Regex, r::_RenderedJS, idx::Integer=firstindex(r.code),
+           add_opts::UInt32=UInt32(0)) = match(re, r.code, idx, add_opts)
+Base.eachmatch(re::Regex, r::_RenderedJS; overlap::Bool=false) =
+    eachmatch(re, r.code; overlap=overlap)
+
+_PanelSpec(id::AbstractString, title::AbstractString, js::_RenderedJS) =
+    _PanelSpec(String(id), String(title), js.code, js.spec)
+
 # =============================================================================
 # Theme Constants
 # =============================================================================

@@ -435,6 +435,85 @@ function _xaxis_js(x_ticks_json::String, integer_x::Bool;
     end
 end
 
+function _pj_float(v, default::Float64=NaN)::Float64
+    v isa Real && !(v isa Bool) && return Float64(v)
+    return default
+end
+
+function _pj_str(v, default::String="")::String
+    v === nothing && return default
+    v isa AbstractString && return String(v)
+    return string(v)
+end
+
+function _pj_bool(v, default::Bool=false)::Bool
+    v isa Bool && return v
+    v isa Real && return v != 0
+    return default
+end
+
+function _pj_series(s_json::String)::Vector{_SeriesSpec}
+    raw = _parse_plot_json(s_json)
+    raw isa AbstractVector || return _SeriesSpec[]
+    out = _SeriesSpec[]
+    for o in raw
+        o isa AbstractDict || continue
+        nm = _pj_str(get(o, "name", "Series"), "Series")
+        ky = _pj_str(get(o, "key", nm), nm)
+        col = _pj_str(get(o, "color", _PLOT_SERIES[1]), _PLOT_SERIES[1])
+        dsh = _pj_str(get(o, "dash", ""), "")
+        push!(out, _SeriesSpec(nm, ky, col, dsh))
+    end
+    return out
+end
+
+function _pj_ref_lines(rl_json::String)::Vector{_RefLineSpec}
+    raw = _parse_plot_json(rl_json)
+    raw isa AbstractVector || return _RefLineSpec[]
+    out = _RefLineSpec[]
+    for o in raw
+        o isa AbstractDict || continue
+        val = _pj_float(get(o, "value", nothing))
+        isfinite(val) || continue
+        ax = Symbol(_pj_str(get(o, "axis", "y"), "y"))
+        col = _pj_str(get(o, "color", "#999"), "#999")
+        dsh = _pj_str(get(o, "dash", "4,3"), "4,3")
+        push!(out, _RefLineSpec(val, ax, col, dsh))
+    end
+    return out
+end
+
+function _pj_regions(rg_json::String)::Vector{_RegionSpec}
+    raw = _parse_plot_json(rg_json)
+    raw isa AbstractVector || return _RegionSpec[]
+    out = _RegionSpec[]
+    for o in raw
+        o isa AbstractDict || continue
+        x0 = _pj_float(get(o, "x0", nothing))
+        x1 = _pj_float(get(o, "x1", nothing))
+        (isfinite(x0) && isfinite(x1)) || continue
+        col = _pj_str(get(o, "color", "#94A3B8"), "#94A3B8")
+        alp = _pj_float(get(o, "alpha", 0.14), 0.14)
+        push!(out, _RegionSpec(x0, x1, col, alp))
+    end
+    return out
+end
+
+function _pj_ticks(xt_json::String)::Vector{_TickSpec}
+    s = strip(xt_json)
+    (isempty(s) || s == "null") && return _TickSpec[]
+    raw = _parse_plot_json(s)
+    raw isa AbstractVector || return _TickSpec[]
+    out = _TickSpec[]
+    for o in raw
+        o isa AbstractDict || continue
+        v = _pj_float(get(o, "v", nothing))
+        isfinite(v) || continue
+        push!(out, _TickSpec(v, _pj_str(get(o, "label", ""), "")))
+    end
+    return out
+end
+
 function _render_line_js(id::String, data_json::String, series_json::String;
                          bands_json::String="[]", ref_lines_json::String="[]",
                          x_ticks_json::String="null", regions_json::String="[]",
@@ -444,7 +523,7 @@ function _render_line_js(id::String, data_json::String, series_json::String;
                          xlabel::String="", ylabel::String="")
     xaxis_js = _xaxis_js(x_ticks_json, integer_x)
     ydom_js = y_domain === nothing ? "null" : "[$(_json(float(y_domain[1]))), $(_json(float(y_domain[2])))]"
-    """
+    js = """
 (function() {
     const data = $(data_json);
     const series = $(series_json);
@@ -571,6 +650,35 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
         .on('mouseout', hideTip);
 })();
 """
+    raw_d = _parse_plot_json(data_json)
+    dvec = raw_d isa AbstractVector ? raw_d : Any[]
+    xs = Float64[_pj_float(get(d, "x", nothing)) for d in dvec]
+    s_specs = _pj_series(series_json)
+    yvals = Dict{String,Vector{Float64}}(
+        s.key => Float64[_pj_float(get(d, s.key, nothing)) for d in dvec] for s in s_specs
+    )
+    raw_b = _parse_plot_json(bands_json)
+    b_specs = _BandSpec[]
+    b_vals = Tuple{Vector{Float64},Vector{Float64}}[]
+    if raw_b isa AbstractVector
+        for b in raw_b
+            b isa AbstractDict || continue
+            lk = _pj_str(get(b, "lo_key", "lo"), "lo")
+            hk = _pj_str(get(b, "hi_key", "hi"), "hi")
+            col = _pj_str(get(b, "color", _PLOT_SERIES[1]), _PLOT_SERIES[1])
+            alp = _pj_float(get(b, "alpha", 0.16), 0.16)
+            nm = _pj_str(get(b, "name", ""), "")
+            push!(b_specs, _BandSpec(lk, hk, col, alp, nm))
+            push!(b_vals, (Float64[_pj_float(get(d, lk, nothing)) for d in dvec],
+                           Float64[_pj_float(get(d, hk, nothing)) for d in dvec]))
+        end
+    end
+    yd = y_domain === nothing ? nothing : (Float64(y_domain[1]), Float64(y_domain[2]))
+    spec = _LinePanelSpec(id, xs, s_specs, yvals, b_specs, b_vals,
+                          _pj_ref_lines(ref_lines_json), _pj_regions(regions_json),
+                          _pj_ticks(x_ticks_json), integer_x, xlabel, ylabel,
+                          yd, frame, ci_style)
+    return _RenderedJS(js, spec)
 end
 
 # =============================================================================
@@ -591,7 +699,7 @@ function _render_area_js(id::String, data_json::String, series_json::String;
                          xlabel::String="", ylabel::String="Proportion")
     tip = isempty(tip_label) ? xlabel : tip_label
     xaxis_js = _xaxis_js(x_ticks_json, integer_x; auto_expr="ticks(Math.min(data.length,8))")
-    """
+    js = """
 (function() {
     const data = $(data_json);
     const series = $(series_json);
@@ -654,6 +762,16 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
         .on('mouseout', hideTip);
 })();
 """
+    raw_d = _parse_plot_json(data_json)
+    dvec = raw_d isa AbstractVector ? raw_d : Any[]
+    xs = Float64[_pj_float(get(d, "x", nothing)) for d in dvec]
+    s_specs = _pj_series(series_json)
+    yvals = Vector{Float64}[
+        Float64[_pj_float(get(d, s.key, 0.0), 0.0) for d in dvec] for s in s_specs
+    ]
+    spec = _AreaPanelSpec(id, xs, s_specs, yvals, _pj_ticks(x_ticks_json),
+                          integer_x, xlabel, ylabel, frame)
+    return _RenderedJS(js, spec)
 end
 
 # =============================================================================
@@ -674,7 +792,7 @@ function _render_bar_js(id::String, data_json::String, series_json::String;
                         logscale::Bool=false, frame::Symbol=:auto,
                         xlabel::String="", ylabel::String="")
     eff_frame = frame === :auto ? (orientation == "h" ? :open : :box) : frame
-    """
+    js = """
 (function() {
     const data = $(data_json);
     const series = $(series_json);
@@ -883,6 +1001,17 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
         .on('mouseout', hideTip);
 })();
 """
+    raw_d = _parse_plot_json(data_json)
+    dvec = raw_d isa AbstractVector ? raw_d : Any[]
+    s_specs = _pj_series(series_json)
+    cats = String[_pj_str(get(d, "x", ""), "") for d in dvec]
+    vals = Matrix{Float64}(undef, length(dvec), length(s_specs))
+    for i in eachindex(dvec), j in eachindex(s_specs)
+        vals[i, j] = _pj_float(get(dvec[i], s_specs[j].key, 0.0), 0.0)
+    end
+    spec = _BarPanelSpec(id, cats, s_specs, vals, Symbol(mode), Symbol(orientation),
+                         logscale, xlabel, ylabel, eff_frame)
+    return _RenderedJS(js, spec)
 end
 
 # =============================================================================
@@ -919,7 +1048,7 @@ function _render_heatmap_js(id::String, data_json::String,
     tip = isempty(tip_label) ? xlabel : tip_label
     provided = color_domain === nothing ? "null" :
         "[$(_json(float(color_domain[1]))), $(_json(float(color_domain[2])))]"
-    """
+    js = """
 (function() {
     const data = $(data_json);
     const rowLabels = $(row_labels_json);
@@ -1024,6 +1153,34 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-maxLabelW+10"))
         .attr('class','plot-note').attr('font-size','9px').text('missing');
 })();
 """
+    raw_rl = _parse_plot_json(row_labels_json)
+    rlabels = raw_rl isa AbstractVector ? String[_pj_str(s) for s in raw_rl] : String[]
+    raw_cl = _parse_plot_json(col_labels_json)
+    clabels = raw_cl isa AbstractVector ? String[_pj_str(s) for s in raw_cl] : String[]
+    rmap = Dict(rlabels[i] => i for i in eachindex(rlabels))
+    cmap = Dict(clabels[j] => j for j in eachindex(clabels))
+    vals = fill(NaN, length(rlabels), length(clabels))
+    raw_d = _parse_plot_json(data_json)
+    if raw_d isa AbstractVector
+        for d in raw_d
+            d isa AbstractDict || continue
+            ri = get(rmap, _pj_str(get(d, "y", ""), ""), 0)
+            ci = get(cmap, _pj_str(get(d, "x", ""), ""), 0)
+            (ri > 0 && ci > 0) && (vals[ri, ci] = _pj_float(get(d, "v", nothing)))
+        end
+    end
+    cdom = color_domain === nothing ? nothing : (Float64(color_domain[1]), Float64(color_domain[2]))
+    bc_s = strip(best_cell_json)
+    bcell = nothing
+    if !isempty(bc_s) && bc_s != "null"
+        bc = _parse_plot_json(bc_s)
+        if bc isa AbstractDict
+            bcell = (_pj_str(get(bc, "x", ""), ""), _pj_str(get(bc, "y", ""), ""))
+        end
+    end
+    spec = _HeatmapPanelSpec(id, rlabels, clabels, vals, scale, Float64(midpoint),
+                             cdom, bcell, xlabel, ylabel)
+    return _RenderedJS(js, spec)
 end
 
 # =============================================================================
@@ -1065,7 +1222,7 @@ function _render_scatter_js(id::String, data_json::String, groups_json::String;
                             aspect::Symbol=:auto, frame::Symbol=:open,
                             xlabel::String="", ylabel::String="")
     xaxis_js = _xaxis_js("null", integer_x; auto_expr="ticks(8)")
-    """
+    js = """
 (function() {
     const data = $(data_json);
     const groups = $(groups_json);
@@ -1236,6 +1393,59 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
     }
 })();
 """
+    raw_d = _parse_plot_json(data_json)
+    dvec = raw_d isa AbstractVector ? raw_d : Any[]
+    xs = Float64[_pj_float(get(d, "x", nothing)) for d in dvec]
+    ys = Float64[_pj_float(get(d, "y", nothing)) for d in dvec]
+    grps = String[_pj_str(get(d, "group", ""), "") for d in dvec]
+    gspecs = _pj_series(groups_json)
+    raw_lo = _parse_plot_json(line_overlays_json)
+    lov = _LineOverlaySpec[]
+    if raw_lo isa AbstractVector
+        for o in raw_lo
+            o isa AbstractDict || continue
+            push!(lov, _LineOverlaySpec(
+                _pj_float(get(o, "x1", 0.0), 0.0), _pj_float(get(o, "y1", 0.0), 0.0),
+                _pj_float(get(o, "x2", 0.0), 0.0), _pj_float(get(o, "y2", 0.0), 0.0),
+                _pj_str(get(o, "color", _PLOT_ALERT), _PLOT_ALERT),
+                _pj_str(get(o, "dash", ""), "")))
+        end
+    end
+    raw_co = _parse_plot_json(curve_overlays_json)
+    cov = _CurveOverlaySpec[]
+    if raw_co isa AbstractVector
+        for c in raw_co
+            c isa AbstractDict || continue
+            pts = get(c, "points", Any[])
+            pts isa AbstractVector || continue
+            cxs = Float64[_pj_float(get(p, "x", nothing)) for p in pts]
+            cys = Float64[_pj_float(get(p, "y", nothing)) for p in pts]
+            clos = Float64[_pj_float(get(p, "lo", nothing)) for p in pts]
+            chis = Float64[_pj_float(get(p, "hi", nothing)) for p in pts]
+            push!(cov, _CurveOverlaySpec(
+                cxs, cys, clos, chis,
+                _pj_str(get(c, "color", _PLOT_SERIES[2]), _PLOT_SERIES[2]),
+                _pj_str(get(c, "dash", ""), ""),
+                _pj_bool(get(c, "band", false)),
+                _pj_float(get(c, "alpha", 0.16), 0.16)))
+        end
+    end
+    raw_rs = _parse_plot_json(ref_shapes_json)
+    rsh = _RefShapeSpec[]
+    if raw_rs isa AbstractVector
+        for s in raw_rs
+            s isa AbstractDict || continue
+            push!(rsh, _RefShapeSpec(
+                Symbol(_pj_str(get(s, "type", "circle"), "circle")),
+                _pj_float(get(s, "cx", 0.0), 0.0), _pj_float(get(s, "cy", 0.0), 0.0),
+                _pj_float(get(s, "r", 1.0), 1.0),
+                _pj_str(get(s, "color", "#999"), "#999"),
+                _pj_str(get(s, "dash", "4,3"), "4,3")))
+        end
+    end
+    spec = _ScatterPanelSpec(id, xs, ys, grps, gspecs, _pj_ref_lines(ref_lines_json),
+                             lov, cov, rsh, integer_x, aspect, xlabel, ylabel, frame)
+    return _RenderedJS(js, spec)
 end
 
 # =============================================================================
@@ -1262,7 +1472,7 @@ function _render_vbar_js(id::String, data_json::String;
                          xlabel::String="", ylabel::String="")
     tip = isempty(tip_label) ? xlabel : tip_label
     xaxis_js = _xaxis_js("null", integer_x; auto_expr="ticks(Math.min(xVals.length, 10))")
-    """
+    js = """
 (function() {
     const data = $(data_json);
     const refLines = $(ref_lines_json);
@@ -1346,6 +1556,13 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
         .on('mouseout', hideTip);
 })();
 """
+    raw_d = _parse_plot_json(data_json)
+    dvec = raw_d isa AbstractVector ? raw_d : Any[]
+    xs = Float64[_pj_float(get(d, "x", nothing)) for d in dvec]
+    ys = Float64[_pj_float(get(d, "y", nothing)) for d in dvec]
+    spec = _VBarPanelSpec(id, xs, ys, bar_color, _pj_ref_lines(ref_lines_json),
+                          integer_x, xlabel, ylabel, frame)
+    return _RenderedJS(js, spec)
 end
 
 # =============================================================================
@@ -1369,7 +1586,7 @@ function _render_histogram_js(id::String, bins_json::String, series_json::String
                               density_json::String="[]", ref_lines_json::String="[]",
                               frame::Symbol=:open,
                               xlabel::String="", ylabel::String="Frequency")
-    """
+    js = """
 (function() {
     const bins = $(bins_json);
     const series = $(series_json);
@@ -1455,6 +1672,23 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
     }
 })();
 """
+    raw_b = _parse_plot_json(bins_json)
+    bvec = raw_b isa AbstractVector ? raw_b : Any[]
+    x0s = Float64[_pj_float(get(b, "x0", nothing)) for b in bvec]
+    x1s = Float64[_pj_float(get(b, "x1", nothing)) for b in bvec]
+    ys = Float64[_pj_float(get(b, "y", nothing)) for b in bvec]
+    ser = _pj_series(series_json)
+    b_name = isempty(ser) ? "Frequency" : ser[1].name
+    b_col = isempty(ser) ? _PLOT_SERIES[1] : ser[1].color
+    raw_dn = _parse_plot_json(density_json)
+    dvec = raw_dn isa AbstractVector ? raw_dn : Any[]
+    dxs = Float64[_pj_float(get(d, "x", nothing)) for d in dvec]
+    dys = Float64[_pj_float(get(d, "d", nothing)) for d in dvec]
+    d_name = length(ser) >= 2 ? ser[2].name : ""
+    d_col = length(ser) >= 2 ? ser[2].color : _PLOT_ALERT
+    spec = _HistogramPanelSpec(id, x0s, x1s, ys, b_name, b_col, dxs, dys, d_name, d_col,
+                               _pj_ref_lines(ref_lines_json), xlabel, ylabel, frame)
+    return _RenderedJS(js, spec)
 end
 
 # =============================================================================
@@ -1475,7 +1709,7 @@ function _render_box_js(id::String, boxes_json::String;
                         orientation::Symbol=:v, frame::Symbol=:open,
                         xlabel::String="", ylabel::String="", tip_label::String="")
     horiz = orientation == :h ? "true" : "false"
-    """
+    js = """
 (function() {
     const boxes = $(boxes_json);
     const horiz = $(horiz);
@@ -1568,6 +1802,25 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
     }
 })();
 """
+    raw_bx = _parse_plot_json(boxes_json)
+    bxvec = raw_bx isa AbstractVector ? raw_bx : Any[]
+    boxes = _BoxSpec[]
+    for b in bxvec
+        b isa AbstractDict || continue
+        out_raw = get(b, "outliers", Any[])
+        outs = out_raw isa AbstractVector ? Float64[_pj_float(v) for v in out_raw] : Float64[]
+        push!(boxes, _BoxSpec(
+            _pj_str(get(b, "group", ""), ""),
+            _pj_float(get(b, "whislo", nothing)),
+            _pj_float(get(b, "q1", nothing)),
+            _pj_float(get(b, "med", nothing)),
+            _pj_float(get(b, "q3", nothing)),
+            _pj_float(get(b, "whishi", nothing)),
+            _pj_float(get(b, "mean", nothing)),
+            outs))
+    end
+    spec = _BoxPanelSpec(id, boxes, orientation, xlabel, ylabel, frame)
+    return _RenderedJS(js, spec)
 end
 
 # =============================================================================
@@ -1599,7 +1852,7 @@ function _render_fan_js(id::String, data_json::String, fan_json::String;
                         xlabel::String="", ylabel::String="")
     xaxis_js = _xaxis_js(x_ticks_json, integer_x)
     ydom_js = y_domain === nothing ? "null" : "[$(_json(float(y_domain[1]))), $(_json(float(y_domain[2])))]"
-    """
+    js = """
 (function() {
     const data = $(data_json);
     const fan = $(fan_json);
@@ -1723,6 +1976,32 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
         .on('mouseout', hideTip);
 })();
 """
+    raw_d = _parse_plot_json(data_json)
+    dvec = raw_d isa AbstractVector ? raw_d : Any[]
+    xs = Float64[_pj_float(get(d, "x", nothing)) for d in dvec]
+    central = Float64[_pj_float(get(d, median_key, nothing)) for d in dvec]
+    raw_f = _parse_plot_json(fan_json)
+    fbs = _FanBandSpec[]
+    bvals = Tuple{Vector{Float64},Vector{Float64}}[]
+    if raw_f isa AbstractVector
+        for b in raw_f
+            b isa AbstractDict || continue
+            lk = _pj_str(get(b, "lo_key", "lo"), "lo")
+            hk = _pj_str(get(b, "hi_key", "hi"), "hi")
+            lbl = _pj_str(get(b, "label", ""), "")
+            alp = _pj_float(get(b, "alpha", 0.15), 0.15)
+            col = _pj_str(get(b, "color", _PLOT_SERIES[1]), _PLOT_SERIES[1])
+            push!(fbs, _FanBandSpec(lk, hk, lbl, alp, col))
+            push!(bvals, (Float64[_pj_float(get(d, lk, nothing)) for d in dvec],
+                          Float64[_pj_float(get(d, hk, nothing)) for d in dvec]))
+        end
+    end
+    yd = y_domain === nothing ? nothing : (Float64(y_domain[1]), Float64(y_domain[2]))
+    spec = _FanPanelSpec(id, xs, central, fbs, bvals, central_label,
+                         _pj_ref_lines(ref_lines_json), _pj_regions(regions_json),
+                         _pj_ticks(x_ticks_json), integer_x, xlabel, ylabel,
+                         yd, frame, ci_style)
+    return _RenderedJS(js, spec)
 end
 
 # =============================================================================
@@ -1749,7 +2028,7 @@ function _render_whisker_js(id::String, data_json::String;
                             frame::Symbol=:open,
                             xlabel::String="", ylabel::String="")
     xaxis_js = _xaxis_js("null", integer_x; max_int_ticks=12)
-    """
+    js = """
 (function() {
     const data = $(data_json);
     const refLines = $(ref_lines_json);
@@ -1846,6 +2125,20 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
         .on('mouseout', hideTip);
 })();
 """
+    raw_d = _parse_plot_json(data_json)
+    dvec = raw_d isa AbstractVector ? raw_d : Any[]
+    pts = _WhiskerPoint[
+        _WhiskerPoint(
+            _pj_float(get(d, "x", nothing)),
+            _pj_float(get(d, "y", nothing)),
+            _pj_float(get(d, "lo", nothing)),
+            _pj_float(get(d, "hi", nothing)),
+            _pj_bool(get(d, "ref", 0)),
+        ) for d in dvec if d isa AbstractDict
+    ]
+    spec = _WhiskerPanelSpec(id, pts, color, point_label,
+                             _pj_ref_lines(ref_lines_json), integer_x, xlabel, ylabel, frame)
+    return _RenderedJS(js, spec)
 end
 
 # =============================================================================
@@ -1869,7 +2162,7 @@ function _render_coef_plot_js(id::String, data_json::String;
                               logx::Bool=false, ref_value::Real=0,
                               frame::Symbol=:open,
                               xlabel::String="", ylabel::String="")
-    """
+    js = """
 (function() {
     const data = $(data_json);
     const logx = $(logx ? "true" : "false");
@@ -1983,6 +2276,18 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
         .on('mouseout', hideTip);
 })();
 """
+    raw_d = _parse_plot_json(data_json)
+    dvec = raw_d isa AbstractVector ? raw_d : Any[]
+    items = _CoefItem[
+        _CoefItem(
+            _pj_str(get(d, "name", ""), ""),
+            _pj_float(get(d, "effect", nothing)),
+            _pj_float(get(d, "ci_lo", nothing)),
+            _pj_float(get(d, "ci_hi", nothing)),
+        ) for d in dvec if d isa AbstractDict
+    ]
+    spec = _CoefPanelSpec(id, items, color, logx, Float64(ref_value), xlabel, ylabel, frame)
+    return _RenderedJS(js, spec)
 end
 
 # =============================================================================
@@ -2010,7 +2315,7 @@ function _render_occbin_panel_js(id::String, data_json::String;
                                  integer_x::Bool=true,
                                  frame::Symbol=:box)
     xaxis_js = _xaxis_js("null", integer_x)
-    """
+    js = """
 (function() {
     const data = $(data_json);
     const linLabel = $(_json(lin_label));
@@ -2114,6 +2419,15 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
         .on('mouseout', hideTip);
 })();
 """
+    raw_d = _parse_plot_json(data_json)
+    dvec = raw_d isa AbstractVector ? raw_d : Any[]
+    hs = Float64[_pj_float(get(d, "h", nothing)) for d in dvec]
+    lin = Float64[_pj_float(get(d, "lin", nothing)) for d in dvec]
+    pw = Float64[_pj_float(get(d, "pw", nothing)) for d in dvec]
+    bind = Bool[_pj_bool(get(d, "bind", 0)) for d in dvec]
+    spec = _OccBinPanelSpec(id, hs, lin, pw, bind, lin_label, pw_label, bind_label,
+                            lin_color, pw_color, bind_color, integer_x, xlabel, ylabel, frame)
+    return _RenderedJS(js, spec)
 end
 
 # =============================================================================
@@ -2210,21 +2524,58 @@ end
 # =============================================================================
 
 """
-    save_plot(p::PlotOutput, path::String)
+    save_plot(p::PlotOutput, path::AbstractString; dpi=300, width=0, height=0,
+              theme=:default, frame=:auto, ci_style=:auto, background=nothing)
 
-Write the HTML visualization to a file.
+Save a `PlotOutput` figure to `path`, dispatching by file extension:
+- `.html` / `.htm`: self-contained HTML with vendored D3.js
+- `.svg`: pure-Julia static SVG 1.1 document (`render_svg`)
+- `.png`: high-resolution raster PNG via `resvg_jll` (`render_png`)
+- `.pdf`: vector PDF via `svg2pdf_jll` (`render_pdf`)
 
 # Example
 ```julia
 p = plot_result(irf_result)
 save_plot(p, "irf_plot.html")
+save_plot(p, "irf_plot.svg")
+save_plot(p, "irf_plot.png"; dpi=300)
+save_plot(p, "irf_plot.pdf")
 ```
 """
-function save_plot(p::PlotOutput, path::String)
-    open(path, "w") do f
-        write(f, p.html)
+function save_plot(p::PlotOutput, path::AbstractString;
+                   dpi::Real=300, width::Int=0, height::Int=0,
+                   theme::Symbol=:default, frame::Symbol=:auto,
+                   ci_style::Symbol=:auto,
+                   background::Union{String,Nothing}=nothing)
+    ext = lowercase(splitext(String(path))[2])
+    if ext in (".html", ".htm")
+        open(path, "w") do f
+            write(f, p.html)
+        end
+    elseif ext == ".svg"
+        svg = render_svg(p; width=width, height=height, theme=theme,
+                         frame=frame, ci_style=ci_style)
+        open(path, "w") do f
+            write(f, svg)
+        end
+    elseif ext == ".png"
+        bytes = render_png(p; dpi=dpi, width=width, height=height, theme=theme,
+                           frame=frame, ci_style=ci_style, background=background)
+        open(path, "w") do f
+            write(f, bytes)
+        end
+    elseif ext == ".pdf"
+        bytes = render_pdf(p; width=width, height=height, theme=theme,
+                           frame=frame, ci_style=ci_style)
+        open(path, "w") do f
+            write(f, bytes)
+        end
+    else
+        throw(ArgumentError(
+            "Unsupported plot output extension '$ext' for '$path'. " *
+            "Supported extensions: .html, .svg, .png, .pdf"))
     end
-    return path
+    return String(path)
 end
 
 function _extract_plot_body_and_scripts(p::PlotOutput)
@@ -2288,23 +2639,53 @@ $(_render_theme_sync_js())
 end
 
 """
-    save_plot(plots::AbstractVector{PlotOutput}, path::String;
-              title::String="MacroEconometricModels Plots")
+    save_plot(plots::AbstractVector{PlotOutput}, path::AbstractString;
+              title="MacroEconometricModels Plots", dpi=300, width=0, height=0,
+              theme=:default, frame=:auto, ci_style=:auto, background=nothing)
 
-Save multiple PlotOutput figures into a single self-contained HTML document.
-D3.js and stylesheet are bundled once, preventing duplication and isolating
-per-figure panel layouts.
+Save multiple `PlotOutput` figures into a single HTML, SVG, PNG, or PDF file
+based on the file extension of `path` (`.html`/`.htm`, `.svg`, `.png`, `.pdf`).
 """
-function save_plot(plots::AbstractVector{PlotOutput}, path::String;
-                   title::String="MacroEconometricModels Plots")
-    doc = _render_multi_plot_html(plots; title=title)
-    open(path, "w") do f
-        write(f, doc)
+function save_plot(plots::AbstractVector{PlotOutput}, path::AbstractString;
+                   title::String="MacroEconometricModels Plots",
+                   dpi::Real=300, width::Int=0, height::Int=0,
+                   theme::Symbol=:default, frame::Symbol=:auto,
+                   ci_style::Symbol=:auto,
+                   background::Union{String,Nothing}=nothing)
+    isempty(plots) && throw(ArgumentError("plots vector cannot be empty"))
+    ext = lowercase(splitext(String(path))[2])
+    if ext in (".html", ".htm")
+        doc = _render_multi_plot_html(plots; title=title)
+        open(path, "w") do f
+            write(f, doc)
+        end
+    elseif ext == ".svg"
+        svg = render_svg(plots; width=width, height=height, theme=theme,
+                         frame=frame, ci_style=ci_style)
+        open(path, "w") do f
+            write(f, svg)
+        end
+    elseif ext == ".png"
+        bytes = render_png(plots; dpi=dpi, width=width, height=height, theme=theme,
+                           frame=frame, ci_style=ci_style, background=background)
+        open(path, "w") do f
+            write(f, bytes)
+        end
+    elseif ext == ".pdf"
+        bytes = render_pdf(plots; width=width, height=height, theme=theme,
+                           frame=frame, ci_style=ci_style)
+        open(path, "w") do f
+            write(f, bytes)
+        end
+    else
+        throw(ArgumentError(
+            "Unsupported plot output extension '$ext' for '$path'. " *
+            "Supported extensions: .html, .svg, .png, .pdf"))
     end
-    return path
+    return String(path)
 end
 
-function save_plot(plots::Tuple{Vararg{PlotOutput}}, path::String; kwargs...)
+function save_plot(plots::Tuple{Vararg{PlotOutput}}, path::AbstractString; kwargs...)
     return save_plot(PlotOutput[plots...], path; kwargs...)
 end
 

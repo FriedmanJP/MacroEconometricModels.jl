@@ -704,6 +704,10 @@ include("plotting/font_metrics.jl")
 include("plotting/scene.jl")
 include("plotting/svg_core.jl")
 include("plotting/render.jl")
+include("plotting/svg_panels_a.jl")
+include("plotting/svg_panels_b.jl")
+include("plotting/svg_compose.jl")
+include("plotting/raster.jl")
 include("plotting/helpers.jl")
 include("plotting/irf.jl")
 include("plotting/fevd.jl")
@@ -1680,7 +1684,7 @@ export GrowthAtRiskResult, growth_at_risk
 # Exports - Plotting
 # =============================================================================
 
-export plot_result, PlotOutput, save_plot, display_plot
+export plot_result, PlotOutput, save_plot, display_plot, render_svg, render_png, render_pdf
 
 # =============================================================================
 # Exports - License

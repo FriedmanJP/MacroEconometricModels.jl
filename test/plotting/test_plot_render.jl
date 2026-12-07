@@ -1501,4 +1501,268 @@ end
         @test occursin("2020Q1", p_opp.html)
         @test !occursin("d3.format('d')", p_opp.html)
     end
+
+    @testset "PX-03..06 Static SVG/PNG/PDF Export (#956-#959)" begin
+        rng = Xoshiro(956959)
+
+        function _assert_valid_svg(svg::AbstractString)
+            @test startswith(svg, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+            @test occursin("xmlns=\"http://www.w3.org/2000/svg\"", svg)
+            @test occursin(r"<svg[^>]*width=\"\d+\"[^>]*height=\"\d+\"[^>]*viewBox=\"0 0 \d+ \d+\"", svg)
+            @test !occursin("var(--mem-", svg)
+            @test !occursin("<script", svg)
+            @test !occursin("NaN", svg)
+        end
+
+        function _parse_svg_dims(svg::AbstractString)
+            mw = match(r"<svg[^>]*width=\"(\d+)\"", svg)
+            mh = match(r"<svg[^>]*height=\"(\d+)\"", svg)
+            return (parse(Int, mw.captures[1]), parse(Int, mh.captures[1]))
+        end
+
+        # All 12 panel renderers populate _PanelSpec.spec & produce valid SVG
+        # 1. Line (NaN gaps, single-obs, flat-series, regions, dates, CI modes)
+        ld_nan = "[{\"x\":1,\"a\":1.0,\"b\":1.5,\"lo\":0.5,\"hi\":1.5},{\"x\":2,\"a\":null,\"b\":null,\"lo\":null,\"hi\":null},{\"x\":3,\"a\":2.0,\"b\":null,\"lo\":1.5,\"hi\":2.5}]"
+        ls_nan = M._series_json(["A", "Single"], [M._PLOT_SERIES[1], M._PLOT_SERIES[2]]; keys=["a", "b"])
+        lb_nan = "[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"name\":\"90% CI\",\"color\":\"#1B4F8A\",\"alpha\":0.18}]"
+        xt_cal = "[{\"v\":1,\"label\":\"2020Q1\"},{\"v\":3,\"label\":\"2020Q3\"}]"
+        sp_line = M._PanelSpec("pl_1", "Gap Line", M._render_line_js(
+            "pl_1", ld_nan, ls_nan; bands_json=lb_nan, x_ticks_json=xt_cal,
+            regions_json="[{\"x0\":1,\"x1\":2,\"color\":\"#94A3B8\",\"alpha\":0.15}]",
+            ref_lines_json="[{\"value\":0,\"axis\":\"y\",\"dash\":\"\"}]",
+            xlabel="Date", ylabel="Value"))
+        @test sp_line.spec isa M._LinePanelSpec
+        p_line = M._make_plot([sp_line]; title="Gap Line")
+        svg_line = render_svg(p_line)
+        _assert_valid_svg(svg_line)
+        @test count("Gap Line", svg_line) == 1
+        @test occursin("2020Q1", svg_line) && occursin("2020Q3", svg_line)
+        @test occursin("4,2.5", svg_line)
+        @test occursin("<circle", svg_line) # single finite observation marker
+        _assert_valid_svg(render_svg(p_line; ci_style=:band))
+        _assert_valid_svg(render_svg(p_line; ci_style=:dashed))
+
+        ld_flat = "[{\"x\":1,\"a\":2.0},{\"x\":2,\"a\":2.0},{\"x\":3,\"a\":2.0}]"
+        p_flat = M._make_plot([M._PanelSpec("pf", "Flat", M._render_line_js("pf", ld_flat,
+            M._series_json(["A"], [M._PLOT_SERIES[1]]; keys=["a"])))]; title="Flat")
+        _assert_valid_svg(render_svg(p_flat))
+
+        # 2. Area
+        p_area = M._make_plot([M._PanelSpec("pa", "FEVD", M._render_area_js(
+            "pa", "[{\"x\":0,\"s1\":0.6,\"s2\":0.4},{\"x\":1,\"s1\":0.5,\"s2\":0.5}]",
+            M._series_json(["S1", "S2"], M._PLOT_SERIES[1:2]; keys=["s1", "s2"]);
+            integer_x=true, xlabel="Horizon"))]; title="Area")
+        @test p_area.spec.panels[1].spec isa M._AreaPanelSpec
+        svg_area = render_svg(p_area)
+        _assert_valid_svg(svg_area)
+        @test occursin("0%", svg_area) && occursin("100%", svg_area)
+
+        # 3. Bar (vertical grouped, horizontal stacked diverging, logscale)
+        p_bh = M._make_plot([M._PanelSpec("pbh", "Signed", M._render_bar_js(
+            "pbh", "[{\"x\":\"Shock A\",\"s1\":-0.4,\"s2\":0.7},{\"x\":\"Shock B\",\"s1\":0.3,\"s2\":-0.2}]",
+            M._series_json(["S1", "S2"], M._PLOT_SERIES[1:2]; keys=["s1", "s2"]);
+            mode="stacked", orientation="h", xlabel="Share"))]; title="Signed Bars")
+        @test p_bh.spec.panels[1].spec isa M._BarPanelSpec
+        _assert_valid_svg(render_svg(p_bh))
+
+        p_blog = M._make_plot([M._PanelSpec("pbl", "Log Bar", M._render_bar_js(
+            "pbl", "[{\"x\":\"1\",\"v\":0.01},{\"x\":\"2\",\"v\":10.0}]",
+            M._series_json(["Val"], [M._PLOT_SERIES[1]]; keys=["v"]);
+            mode="grouped", orientation="v", logscale=true, xlabel="Comp"))]; title="Log Bars")
+        _assert_valid_svg(render_svg(p_blog))
+
+        # 4. VBar
+        p_vb = M._make_plot([M._PanelSpec("pvb", "ACF", M._render_vbar_js(
+            "pvb", "[{\"x\":1,\"y\":0.6},{\"x\":2,\"y\":-0.3}]";
+            ref_lines_json="[{\"value\":0.2,\"color\":\"#C0262D\",\"dash\":\"5,4\"}]",
+            integer_x=true, xlabel="Lag"))]; title="ACF"
+        )
+        @test p_vb.spec.panels[1].spec isa M._VBarPanelSpec
+        svg_vb = render_svg(p_vb)
+        _assert_valid_svg(svg_vb)
+        @test occursin(">1<", svg_vb) && occursin(">2<", svg_vb)
+
+        # 5. Fan
+        p_fan = M._make_plot([M._PanelSpec("pfn", "Fan", M._render_fan_js(
+            "pfn", "[{\"x\":0,\"q1\":-1.0,\"q2\":1.0,\"med\":0.1},{\"x\":1,\"q1\":-1.5,\"q2\":1.5,\"med\":0.2}]",
+            "[{\"lo_key\":\"q1\",\"hi_key\":\"q2\",\"label\":\"90%\",\"alpha\":0.2,\"color\":\"#1B4F8A\"}]";
+            integer_x=true, xlabel="Horizon"))]; title="Fan")
+        @test p_fan.spec.panels[1].spec isa M._FanPanelSpec
+        _assert_valid_svg(render_svg(p_fan))
+
+        # 6. OccBin
+        p_ob = M._make_plot([M._PanelSpec("pob", "OccBin", M._render_occbin_panel_js(
+            "pob", "[{\"h\":0,\"lin\":0.0,\"pw\":0.1,\"bind\":1},{\"h\":1,\"lin\":0.2,\"pw\":0.3,\"bind\":1},{\"h\":2,\"lin\":0.1,\"pw\":0.1,\"bind\":0},{\"h\":3,\"lin\":0.0,\"pw\":0.05,\"bind\":1}]";
+            xlabel="Horizon", ylabel="Rate"))]; title="OccBin")
+        @test p_ob.spec.panels[1].spec isa M._OccBinPanelSpec
+        svg_ob = render_svg(p_ob)
+        _assert_valid_svg(svg_ob)
+        @test occursin("Linear", svg_ob) && occursin("Piecewise", svg_ob) && occursin("Binding", svg_ob)
+
+        # 7. Scatter (2500-point subsample note + 1:1 unit-circle aspect)
+        big_pts = "[" * join(["{\"x\":$(round(cos(i * 0.01), digits=3)),\"y\":$(round(sin(i * 0.01), digits=3)),\"group\":\"G\"}" for i in 1:2500], ",") * "]"
+        p_sc_big = M._make_plot([M._PanelSpec("psb", "Big Scatter", M._render_scatter_js(
+            "psb", big_pts, M._series_json(["G"], [M._PLOT_SERIES[1]])))]; title="Big Scatter")
+        @test p_sc_big.spec.panels[1].spec isa M._ScatterPanelSpec
+        svg_sc_big = render_svg(p_sc_big)
+        _assert_valid_svg(svg_sc_big)
+        @test occursin("showing 2000 of 2500 points", svg_sc_big)
+
+        p_sc_eq = M._make_plot([M._PanelSpec("pseq", "Roots", M._render_scatter_js(
+            "pseq", "[{\"x\":0.5,\"y\":0.2,\"group\":\"G\"}]",
+            M._series_json(["G"], [M._PLOT_SERIES[1]]);
+            ref_shapes_json="[{\"type\":\"circle\",\"cx\":0,\"cy\":0,\"r\":1,\"color\":\"#999\",\"dash\":\"4,3\"}]",
+            aspect=:equal, xlabel="Real", ylabel="Imaginary"))]; title="Roots")
+        svg_eq = render_svg(p_sc_eq)
+        _assert_valid_svg(svg_eq)
+        m_ell = match(r"<ellipse[^>]*rx=\"([0-9.]+)\"[^>]*ry=\"([0-9.]+)\"", svg_eq)
+        @test m_ell !== nothing
+        @test abs(parse(Float64, m_ell.captures[1]) - parse(Float64, m_ell.captures[2])) < 0.05
+
+        # 8. Heatmap (unique linearGradient IDs, ★ best_cell, missing swatch)
+        hm1 = M._PanelSpec("hm_a", "H1", M._render_heatmap_js(
+            "hm_a", "[{\"x\":\"c1\",\"y\":\"r1\",\"v\":1.0},{\"x\":\"c2\",\"y\":\"r1\",\"v\":null}]",
+            "[\"r1\"]", "[\"c1\",\"c2\"]"; scale=:sequential, best_cell_json="{\"x\":\"c1\",\"y\":\"r1\"}"))
+        hm2 = M._PanelSpec("hm_b", "H2", M._render_heatmap_js(
+            "hm_b", "[{\"x\":\"c1\",\"y\":\"r1\",\"v\":-0.5},{\"x\":\"c2\",\"y\":\"r1\",\"v\":0.5}]",
+            "[\"r1\"]", "[\"c1\",\"c2\"]"; scale=:diverging))
+        @test hm1.spec isa M._HeatmapPanelSpec
+        p_hm2 = M._make_plot([hm1, hm2]; ncols=2, title="Heatmaps")
+        svg_hm2 = render_svg(p_hm2)
+        _assert_valid_svg(svg_hm2)
+        gids = [m.captures[1] for m in eachmatch(r"<linearGradient id=\"([^\"]+)\"", svg_hm2)]
+        @test length(gids) == 2 && length(unique(gids)) == 2
+        @test occursin("★", svg_hm2)
+        @test occursin("missing", svg_hm2)
+        svg_hmbatch = render_svg([M._make_plot([hm1]; title="A"), M._make_plot([hm1]; title="B")])
+        bgids = [m.captures[1] for m in eachmatch(r"<linearGradient id=\"([^\"]+)\"", svg_hmbatch)]
+        @test length(bgids) == 2 && length(unique(bgids)) == 2
+
+        # 9. Histogram
+        p_hist = M._make_plot([M._PanelSpec("ph", "Hist", M._render_histogram_js(
+            "ph", "[{\"x0\":0,\"x1\":1,\"y\":0.4},{\"x0\":1,\"x1\":2,\"y\":0.6}]",
+            M._series_json(["Hist", "Density"], [M._PLOT_SERIES[1], M._PLOT_ALERT]);
+            density_json="[{\"x\":0.5,\"d\":0.35},{\"x\":1.5,\"d\":0.55}]"))]; title="Hist")
+        @test p_hist.spec.panels[1].spec isa M._HistogramPanelSpec
+        svg_hist = render_svg(p_hist)
+        _assert_valid_svg(svg_hist)
+        @test occursin("Density", svg_hist)
+
+        # 10. Box (:v & :h in :default and :dark)
+        box_j = "[{\"group\":\"A\",\"whislo\":0.1,\"q1\":0.3,\"med\":0.5,\"q3\":0.7,\"whishi\":0.9,\"mean\":0.52,\"outliers\":[1.1]}]"
+        p_bxv = M._make_plot([M._PanelSpec("pbv", "Box V", M._render_box_js("pbv", box_j; orientation=:v))]; title="Box V")
+        p_bxh = M._make_plot([M._PanelSpec("pbh2", "Box H", M._render_box_js("pbh2", box_j; orientation=:h))]; title="Box H")
+        @test p_bxv.spec.panels[1].spec isa M._BoxPanelSpec
+        _assert_valid_svg(render_svg(p_bxv; theme=:default))
+        svg_bx_dark = render_svg(p_bxh; theme=:dark)
+        _assert_valid_svg(svg_bx_dark)
+        @test occursin("#0f1419", svg_bx_dark)
+
+        # 11. Whisker (hollow marker at ref == 1)
+        p_wh = M._make_plot([M._PanelSpec("pwh", "Event", M._render_whisker_js(
+            "pwh", "[{\"x\":-1,\"y\":0.0,\"lo\":null,\"hi\":null,\"ref\":1},{\"x\":0,\"y\":0.3,\"lo\":0.1,\"hi\":0.5,\"ref\":0}]";
+            ref_lines_json="[{\"value\":0,\"axis\":\"y\"},{\"value\":-0.5,\"axis\":\"x\",\"color\":\"#C0262D\"}]"))];
+            profile=:cross_section, title="Event Study")
+        @test p_wh.spec.panels[1].spec isa M._WhiskerPanelSpec
+        svg_wh = render_svg(p_wh)
+        _assert_valid_svg(svg_wh)
+        @test occursin("fill=\"#FFFFFF\" stroke=", svg_wh)
+
+        # 12. Coef (linear & logx)
+        p_cf = M._make_plot([M._PanelSpec("pcf", "Coef", M._render_coef_plot_js(
+            "pcf", "[{\"name\":\"x1\",\"effect\":1.4,\"ci_lo\":1.1,\"ci_hi\":1.8}]";
+            logx=true, ref_value=1, xlabel="Odds Ratio"))];
+            profile=:cross_section, title="Forest")
+        @test p_cf.spec.panels[1].spec isa M._CoefPanelSpec
+        _assert_valid_svg(render_svg(p_cf))
+
+        # Composer: multi-panel IRF & residual diagnostics, batching, overrides
+        Y_sv = randn(rng, 80, 2)
+        vd_sv = estimate_var(Y_sv, 2)
+        irf_sv = irf(vd_sv, 6)
+        p_irf_sv = plot_result(irf_sv; ncols=2)
+        svg_irf = render_svg(p_irf_sv)
+        _assert_valid_svg(svg_irf)
+        @test count("<linearGradient", svg_irf) == 0
+
+        svg_diag = render_svg(plot_result(vd_sv; view=:diagnostics))
+        _assert_valid_svg(svg_diag)
+
+        svg_batch = render_svg([p_line, p_fan]; width=800, theme=:default, frame=:open)
+        _assert_valid_svg(svg_batch)
+        _assert_valid_svg(render_svg((p_line, p_fan); height=700))
+
+        @test startswith(repr(MIME("image/svg+xml"), p_line), "<?xml version=\"1.0\"")
+        @test_throws ArgumentError render_svg(PlotOutput("<div>raw</div>"))
+        @test_throws ArgumentError render_svg(PlotOutput[])
+        @test_throws ArgumentError render_svg(p_line; theme=:bogus)
+
+        # Rasterizer (#959): PNG (resvg_jll + pHYs DPI) & PDF (svg2pdf_jll), MIME & save_plot
+        for test_dpi in (150, 300)
+            png_bytes = test_dpi == 300 ? render_png(p_irf_sv) : render_png(p_irf_sv; dpi=test_dpi)
+            @test length(png_bytes) > 64
+            @test png_bytes[1:8] == UInt8[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+
+            svg_w, svg_h = _parse_svg_dims(render_svg(p_irf_sv))
+            ihdr_w = Int(M._read_be_u32(png_bytes, 17))
+            ihdr_h = Int(M._read_be_u32(png_bytes, 21))
+            @test abs(ihdr_w - round(Int, svg_w * test_dpi / 96)) <= 1
+            @test abs(ihdr_h - round(Int, svg_h * test_dpi / 96)) <= 1
+
+            # Verify pHYs chunk immediately after IHDR (byte 34..54)
+            @test Int(M._read_be_u32(png_bytes, 34)) == 9
+            @test String(png_bytes[38:41]) == "pHYs"
+            expected_ppm = round(UInt32, Float64(test_dpi) / 0.0254)
+            @test M._read_be_u32(png_bytes, 42) == expected_ppm
+            @test M._read_be_u32(png_bytes, 46) == expected_ppm
+            @test png_bytes[50] == 0x01
+            @test M._read_be_u32(png_bytes, 51) == M._png_crc32(png_bytes[38:50])
+        end
+        @test_throws ArgumentError render_png(p_line; dpi=5)
+        @test_throws ArgumentError render_png(p_line; dpi=3000)
+
+        pdf_bytes = render_pdf(p_irf_sv)
+        @test length(pdf_bytes) > 200
+        @test startswith(String(pdf_bytes[1:min(16, length(pdf_bytes))]), "%PDF-1.")
+
+        mktempdir() do d
+            f_svg = joinpath(d, "out.svg")
+            f_png = joinpath(d, "out.png")
+            f_pdf = joinpath(d, "out.pdf")
+            plot_result(irf_sv; save_path=f_svg)
+            plot_result(irf_sv; save_path=f_png)
+            plot_result(irf_sv; save_path=f_pdf)
+            @test startswith(read(f_svg, String), "<?xml version=\"1.0\"")
+            @test read(f_png)[1:8] == UInt8[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+            @test startswith(String(read(f_pdf)[1:8]), "%PDF-1.")
+
+            f_bsvg = joinpath(d, "batch.svg")
+            f_bpng = joinpath(d, "batch.png")
+            f_bpdf = joinpath(d, "batch.pdf")
+            save_plot([p_line, p_fan], f_bsvg)
+            save_plot((p_line, p_fan), f_bpng; dpi=120)
+            save_plot((p_line, p_fan), f_bpdf)
+            @test startswith(read(f_bsvg, String), "<?xml version=\"1.0\"")
+            @test read(f_bpng)[1:8] == UInt8[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+            @test startswith(String(read(f_bpdf)[1:8]), "%PDF-1.")
+
+            err = try
+                save_plot(p_line, joinpath(d, "fig.bmp"))
+                nothing
+            catch e
+                e
+            end
+            @test err isa ArgumentError
+            msg = sprint(showerror, err)
+            @test occursin(".bmp", msg) && occursin(".html", msg) &&
+                  occursin(".svg", msg) && occursin(".png", msg) && occursin(".pdf", msg)
+        end
+
+        io_png = IOBuffer()
+        show(io_png, MIME("image/png"), p_line)
+        @test take!(io_png)[1:8] == UInt8[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+        io_pdf = IOBuffer()
+        show(io_pdf, MIME("application/pdf"), p_line)
+        @test startswith(String(take!(io_pdf)[1:8]), "%PDF-1.")
+    end
 end
