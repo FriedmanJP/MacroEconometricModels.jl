@@ -859,3 +859,116 @@ end
 _dsge_coef_json(names::AbstractVector, est::AbstractVector, se::AbstractVector;
                  z::Real=_conf_z(DEFAULT_CI_MACRO)) =
     _ri_coef_data_json(String[string(nm) for nm in names], est, se, z)
+
+# =============================================================================
+# Calendar Date Extrapolation, Origin Divider & Date-Pair Shading (PDES-05)
+# =============================================================================
+
+function _find_shade_endpoint(ep, xvals::AbstractVector, dls::Vector{String}, is_end::Bool)
+    ep isa Real && return Float64(ep)
+    s = ep isa Dates.AbstractTime ? string(ep) : String(ep)
+    idx = is_end ? findlast(==(s), dls) : findfirst(==(s), dls)
+    if idx === nothing
+        idx = is_end ? findlast(d -> startswith(d, s), dls) : findfirst(d -> startswith(d, s), dls)
+    end
+    if idx === nothing
+        if is_end
+            idx = findlast(d -> d <= s, dls)
+            (idx === nothing || s < dls[1]) && throw(ArgumentError(
+                "Calendar shade endpoint '$s' precedes earliest date $(dls[1])."))
+        else
+            idx = findfirst(d -> d >= s, dls)
+            (idx === nothing || s > dls[end]) && throw(ArgumentError(
+                "Calendar shade endpoint '$s' exceeds latest date $(dls[end])."))
+        end
+    end
+    return Float64(xvals[idx])
+end
+
+"""
+    _resolve_shade_regions(shade, xvals, date_labels; color="#94A3B8", alpha=0.14) -> String
+
+Resolve a sequence of `(start, stop[, color[, alpha]])` shade tuples into
+`regions_json`. Accepts numeric index/x endpoints `[(t0, t1)]` or calendar date
+strings / `Date` endpoints `[("2007Q4", "2009Q2")]` matched against `date_labels`.
+Throws an `ArgumentError` if string/`Date` endpoints are passed without `date_labels`.
+"""
+function _resolve_shade_regions(shade, xvals::AbstractVector,
+                                date_labels::Union{Nothing,AbstractVector{<:AbstractString}}=nothing;
+                                color::String="#94A3B8", alpha::Real=0.14)::String
+    (shade === nothing || isempty(shade)) && return "[]"
+    dls = date_labels === nothing ? nothing : String[String(d) for d in date_labels]
+    parts = String[]
+    for item in shade
+        (2 <= length(item) <= 4) || throw(ArgumentError(
+            "Each shade specification must be a 2-, 3-, or 4-tuple (start, stop[, color[, alpha]]), got $item"))
+        s0, s1 = item[1], item[2]
+        col = length(item) >= 3 ? String(item[3]) : color
+        alp = length(item) >= 4 ? Float64(item[4]) : Float64(alpha)
+        needs_dates = !(s0 isa Real && s1 isa Real)
+        if needs_dates && (dls === nothing || isempty(dls))
+            throw(ArgumentError("Calendar date shade endpoints require dated series or `dates=` labels."))
+        end
+        x0 = s0 isa Real ? Float64(s0) : _find_shade_endpoint(s0, xvals, dls, false)
+        x1 = s1 isa Real ? Float64(s1) : _find_shade_endpoint(s1, xvals, dls, true)
+        x0 > x1 && ((x0, x1) = (x1, x0))
+        push!(parts, "{\"x0\":$(_json(x0)),\"x1\":$(_json(x1)),\"color\":$(_json(col)),\"alpha\":$(_json(alp))}")
+    end
+    return "[" * join(parts, ",") * "]"
+end
+
+"""
+    _extrapolate_forecast_dates(hist_dates, H) -> Vector{String}
+
+Extrapolate `H` future period labels following `hist_dates[end]` for quarterly
+(`YYYYQ1`/`YYYY-Q1`), monthly (`YYYY-MM`/`YYYYM01`/`YYYY-MM-DD`), or annual
+(`YYYY`) strings, falling back to `"+1".."+H"` when no calendar pattern matches.
+"""
+function _extrapolate_forecast_dates(hist_dates::AbstractVector{<:AbstractString}, H::Int)::Vector{String}
+    H <= 0 && return String[]
+    isempty(hist_dates) && return String["+$h" for h in 1:H]
+    last_d = strip(String(hist_dates[end]))
+    m_q = match(r"^(\d{4})(-?)Q([1-4])$"i, last_d)
+    if m_q !== nothing
+        yr = parse(Int, m_q.captures[1])
+        sep = m_q.captures[2]
+        q = parse(Int, m_q.captures[3])
+        return String[let total_q = (yr * 4 + (q - 1)) + h
+            "$(fld(total_q, 4))$(sep)Q$(mod1(total_q + 1, 4))"
+        end for h in 1:H]
+    end
+    m_ymd = match(r"^(\d{4})-(\d{2})-(\d{2})$", last_d)
+    if m_ymd !== nothing
+        dt = Dates.Date(parse(Int, m_ymd.captures[1]),
+                        parse(Int, m_ymd.captures[2]),
+                        parse(Int, m_ymd.captures[3]))
+        return String[Dates.format(dt + Dates.Month(h), "yyyy-mm-dd") for h in 1:H]
+    end
+    m_ym = match(r"^(\d{4})(-|M)(\d{2})$"i, last_d)
+    if m_ym !== nothing
+        yr = parse(Int, m_ym.captures[1])
+        sep = m_ym.captures[2]
+        mo = parse(Int, m_ym.captures[3])
+        return String[let total_m = (yr * 12 + (mo - 1)) + h
+            "$(fld(total_m, 12))$(sep)$(lpad(mod1(total_m + 1, 12), 2, '0'))"
+        end for h in 1:H]
+    end
+    m_y = match(r"^(\d{4})$", last_d)
+    if m_y !== nothing
+        yr = parse(Int, m_y.captures[1])
+        return String[string(yr + h) for h in 1:H]
+    end
+    return String["+$h" for h in 1:H]
+end
+
+"""
+    _forecast_origin_json(H) -> (ref_line_json::String, region_json::String)
+
+Build the canonical dotted vertical forecast-origin divider at `x = 0` and subtle
+forecast-zone tint region over `[0, H]` when `history` context is present.
+"""
+function _forecast_origin_json(H::Int)::Tuple{String,String}
+    ref = "{\"value\":0,\"axis\":\"x\",\"color\":\"#6B7280\",\"dash\":\"3,3\"}"
+    reg = "{\"x0\":0,\"x1\":$(_json(H)),\"color\":\"var(--mem-forecast-tint)\",\"alpha\":0.65}"
+    return ref, reg
+end

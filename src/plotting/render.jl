@@ -33,32 +33,35 @@ const _MEM_DARK_VARS = """
         --mem-ink-title: #c3c7cc;
         --mem-ink-muted: #9aa0a8;
         --mem-ink-faint: #7f858d;
-        --mem-axis: #454d57;
+        --mem-axis: #6b7280;
         --mem-grid: #262c34;
         --mem-zero: #8a919b;
+        --mem-forecast-tint: #1e2630;
         --mem-alert: $(_PLOT_ALERT_DARK);
 $(_MEM_SERIES_DARK_CSS)
         --mem-tooltip-bg: rgba(232,234,237,0.94);
         --mem-tooltip-ink: #0f1419;"""
 
 const _MEM_LIGHT_VARS = """
-        --mem-bg: #fff;
-        --mem-panel-bg: #fff;
-        --mem-panel-border: #e0e0e0;
-        --mem-ink: #333;
-        --mem-ink-strong: #222;
-        --mem-ink-title: #444;
-        --mem-ink-muted: #666;
-        --mem-ink-faint: #888;
-        --mem-axis: #ccc;
-        --mem-grid: #f0f0f0;
+        --mem-bg: #FFFFFF;
+        --mem-panel-bg: #FFFFFF;
+        --mem-panel-border: #E5E7EB;
+        --mem-ink: #1F2937;
+        --mem-ink-strong: #111827;
+        --mem-ink-title: #111827;
+        --mem-ink-muted: #4B5563;
+        --mem-ink-faint: #6B7280;
+        --mem-axis: #1F2937;
+        --mem-grid: #E5E7EB;
         --mem-zero: #1F2937;
+        --mem-forecast-tint: #F8FAFC;
         --mem-alert: $(_PLOT_ALERT);
 $(_MEM_SERIES_LIGHT_CSS)
-        --mem-tooltip-bg: rgba(0,0,0,0.82);
-        --mem-tooltip-ink: #fff;"""
+        --mem-tooltip-bg: rgba(17,24,39,0.88);
+        --mem-tooltip-ink: #FFFFFF;"""
 
 function _render_css(ncols::Int=0)
+    nc = ncols <= 1 ? 1 : ncols
     col_width = ncols <= 1 ? "100%" : "$(round(Int, 100 / ncols))%"
     return """
     /* Theme surface + ink are CSS custom properties (plotrule Theming; PLT-14): one
@@ -81,48 +84,57 @@ $(_MEM_LIGHT_VARS)
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
         font-family: $(_PLOT_FONT);
+        font-variant-numeric: tabular-nums;
         background: var(--mem-bg);
         color: var(--mem-ink);
         padding: 20px;
     }
     .figure-title {
-        font-size: 18px;
+        font-size: 14.5px;
         font-weight: 600;
-        text-align: center;
-        margin-bottom: 16px;
+        text-align: left;
+        margin-bottom: 4px;
         color: var(--mem-ink-strong);
     }
+    .figure-subtitle {
+        font-size: 11.5px;
+        font-weight: 400;
+        text-align: left;
+        margin-bottom: 14px;
+        color: var(--mem-ink-muted);
+    }
     .figure-source {
-        font-size: 11px;
+        font-size: 10.5px;
         color: var(--mem-ink-faint);
-        text-align: center;
+        text-align: left;
         margin-top: 8px;
     }
     .panel-grid {
-        display: flex;
-        flex-wrap: wrap;
+        display: grid;
+        grid-template-columns: repeat(var(--mem-ncols, $(nc)), minmax(0, 1fr));
         gap: 16px;
-        justify-content: center;
+        --mem-ncols: $(nc);
         --mem-panel-width: $(col_width);
     }
     .panel {
-        width: calc(var(--mem-panel-width, 100%) - 16px);
-        min-width: 300px;
+        width: 100%;
+        min-width: 0;
         background: var(--mem-panel-bg);
-        border: 1px solid var(--mem-panel-border);
-        border-radius: 4px;
-        padding: 12px;
+        padding: 8px 4px;
+    }
+    @supports not (display: grid) {
+        .panel { width: calc(var(--mem-panel-width, 100%) - 16px); min-width: 300px; }
     }
     .panel-title {
-        font-size: 13px;
+        font-size: 12.5px;
         font-weight: 600;
-        text-align: center;
-        margin-bottom: 8px;
+        text-align: left;
+        margin-bottom: 6px;
         color: var(--mem-ink-title);
     }
-    .axis text { font-size: 11px; fill: var(--mem-ink-muted); }
-    .axis line, .axis path { stroke: var(--mem-axis); }
-    .grid line { stroke: var(--mem-grid); stroke-dasharray: 2,2; }
+    .axis text { font-size: 10.5px; fill: var(--mem-ink-muted); }
+    .axis line, .axis path { stroke: var(--mem-axis); stroke-width: 0.95px; }
+    .grid line { stroke: var(--mem-grid); stroke-width: 0.75px; }
     .grid .domain { stroke: none; }
     /* Inline SVG inks migrated to themed classes (plotrule Theming rule 2): CSS
        properties override the low-specificity presentation attributes. */
@@ -141,9 +153,9 @@ $(_MEM_LIGHT_VARS)
         transition: opacity 0.15s;
         z-index: 1000;
     }
-    .legend { font-size: 11px; }
+    .legend { font-size: 10.5px; }
     .legend rect { rx: 2; }
-    svg { overflow: visible; }
+    svg { overflow: visible; font-variant-numeric: tabular-nums; }
     """
 end
 
@@ -243,21 +255,76 @@ if (typeof window.__mem_core === 'undefined') {
                 .style('left',(evt.pageX+12)+'px').style('top',(evt.pageY-28)+'px');
         },
         hideTip: function hideTip() { window.__mem_core.tip.style('opacity',0); },
+        uniformTickFormat: function uniformTickFormat(ticks) {
+            if (!ticks || !ticks.length) return function(v) { return String(v); };
+            var maxAbs = 0, minNz = Infinity;
+            for (var i = 0; i < ticks.length; i++) {
+                var av = Math.abs(ticks[i]);
+                if (av > maxAbs) maxAbs = av;
+                if (av > 1e-15 && av < minNz) minNz = av;
+            }
+            if (maxAbs >= 1e6 || (minNz < Infinity && maxAbs < 1e-3)) {
+                return function(v) { return (Math.abs(v) < 1e-15 ? 0 : v).toExponential(2); };
+            }
+            var dec = 0;
+            var allInt = ticks.every(function(v) { return Math.abs(v - Math.round(v)) < 1e-9; });
+            if (!allInt) {
+                for (var d = 0; d <= 4; d++) {
+                    var sc = Math.pow(10, d);
+                    var ok = ticks.every(function(v) { return Math.abs(v * sc - Math.round(v * sc)) < 0.05; });
+                    dec = d;
+                    if (ok) break;
+                }
+            }
+            return function(v) {
+                var vc = Math.abs(v) < 0.5 * Math.pow(10, -(dec + 2)) ? 0 : v;
+                var s = vc.toFixed(dec);
+                return Number(s) === 0 ? s.replace('-', '') : s;
+            };
+        },
+        leftMargin: function leftMargin(ticks, fmtFn, minPx) {
+            var maxLen = 1;
+            for (var i = 0; i < ticks.length; i++) {
+                var l = String(fmtFn(ticks[i])).length;
+                if (l > maxLen) maxLen = l;
+            }
+            return Math.max(minPx || 54, Math.ceil(24 + maxLen * 6.8 + 14));
+        },
+        drawBoxFrame: function drawBoxFrame(g, w, h, x, y, frame) {
+            if (frame !== 'box') return;
+            g.append('line').attr('x1', 0).attr('x2', w).attr('y1', 0).attr('y2', 0)
+                .attr('stroke', 'var(--mem-axis)').attr('stroke-width', 0.9);
+            g.append('line').attr('x1', w).attr('x2', w).attr('y1', 0).attr('y2', h)
+                .attr('stroke', 'var(--mem-axis)').attr('stroke-width', 0.9);
+            if (x && typeof x.ticks === 'function') {
+                x.ticks(5).forEach(function(t) {
+                    var px = x(t);
+                    g.append('line').attr('x1', px).attr('x2', px).attr('y1', 0).attr('y2', 3.5)
+                        .attr('stroke', 'var(--mem-axis)').attr('stroke-width', 0.8);
+                });
+            }
+            if (y && typeof y.ticks === 'function') {
+                y.ticks(6).forEach(function(t) {
+                    var py = y(t);
+                    g.append('line').attr('x1', w - 3.5).attr('x2', w).attr('y1', py).attr('y2', py)
+                        .attr('stroke', 'var(--mem-axis)').attr('stroke-width', 0.8);
+                });
+            }
+        },
         // Width-aware wrapping legend (plotrule Legend policy; PLT-16). `entries` are
-        // {label, color, type:'line'|'circle'|'rect', dash?, alpha?}. Each label is
-        // truncated with an ellipsis (full name kept in a <title> tooltip); rows wrap
-        // when the next entry would overflow `w`. `cap>0` folds the tail into a grey
-        // "Other (k more)" entry (line/scatter forms); `cap=0` wraps every entry
-        // (stacked FEVD/HD layers). Returns the pixel height the legend consumed.
-        legend: function legend(g, entries, w, cap) {
+        // {label, color, type:'line'|'circle'|'rect', dash?, alpha?}. Positioned
+        // externally below the x-axis when `yOff > 0` so it never occludes data peaks.
+        legend: function legend(g, entries, w, cap, yOff) {
             cap = cap || 0;
+            var y0 = (yOff === undefined) ? -5 : yOff;
             var items = entries;
             if(cap > 0 && entries.length > cap) {
                 items = entries.slice(0, cap);
                 items.push({label:'Other ('+(entries.length - cap)+' more)', color:'#bbb', type:'rect'});
             }
-            var leg = g.append('g').attr('class','legend').attr('transform','translate(5,-5)');
-            var rowH = 14, gap = 4, interGap = 14, cx = 0, cy = 0;
+            var leg = g.append('g').attr('class','legend').attr('transform','translate(0,'+y0+')');
+            var rowH = 16, gap = 4, interGap = 14, cx = 0, cy = 0;
+            var placed = [], rowWidths = [0], curRow = 0;
             items.forEach(function(e) {
                 var full = (e.label == null) ? '' : String(e.label);
                 var shown = full.length > 22 ? full.slice(0,20)+'…' : full;
@@ -268,8 +335,8 @@ if (typeof window.__mem_core === 'undefined') {
                         .attr('stroke', ecol).attr('stroke-width',2).attr('stroke-dasharray', e.dash||'');
                     sw = 16;
                 } else if(e.type === 'circle') {
-                    gi.append('circle').attr('cx',6).attr('cy',0).attr('r',5)
-                        .attr('fill', ecol).attr('opacity',0.8);
+                    gi.append('circle').attr('cx',6).attr('cy',0).attr('r',4.5)
+                        .attr('fill', ecol).attr('opacity',0.85);
                 } else {
                     gi.append('rect').attr('width',12).attr('height',12).attr('y',-6)
                         .attr('fill', ecol).attr('opacity', e.alpha==null?1:e.alpha);
@@ -280,11 +347,16 @@ if (typeof window.__mem_core === 'undefined') {
                 var tw = full.length * 6;
                 try { var mm = txt.node().getComputedTextLength(); if(mm > 0) tw = mm; } catch(err) {}
                 var ew = sw + gap + tw + interGap;
-                if(cx > 0 && cx + ew > w) { cx = 0; cy += rowH; }
-                gi.attr('transform','translate('+cx+','+cy+')');
+                if(cx > 0 && cx + ew > w) { cx = 0; cy += rowH; curRow++; rowWidths.push(0); }
+                placed.push({gi: gi, x: cx, y: cy, row: curRow});
                 cx += ew;
+                rowWidths[curRow] = Math.max(0, cx - interGap);
             });
-            return cy + rowH;
+            placed.forEach(function(p) {
+                var dx = (y0 > 0) ? Math.max(0, (w - rowWidths[p.row]) / 2) : 5;
+                p.gi.attr('transform','translate('+(dx + p.x)+','+p.y+')');
+            });
+            return cy + rowH + (y0 > 0 ? 6 : 0);
         }
     };
 }
@@ -337,32 +409,41 @@ Generate D3.js code for a line chart with optional CI bands and reference lines.
   `x_ticks_json` date map is supplied — no fractional tick at h = 2.5 (PLT-17)
 - `xlabel`, `ylabel`: axis labels
 """
+function _xaxis_js(x_ticks_json::String, integer_x::Bool;
+                   auto_expr::String="ticks(Math.min(xVals.length,8))",
+                   max_int_ticks::Int=10, tick_sz::String="tickSz")
+    if x_ticks_json != "null"
+        return "const _xt = $(x_ticks_json);\n" *
+               "    const _xtm = new Map(_xt.map(t => [t.v, t.label]));\n" *
+               "    const _xtv = _xt.map(t => t.v);\n" *
+               "    const _xtk = Math.max(1, Math.ceil(_xtv.length / 8));\n" *
+               "    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')\n" *
+               "        .call(d3.axisBottom(x).tickValues(_xtv.filter((_,i) => i % _xtk === 0)).tickFormat(v => { const l = _xtm.get(v); return l === undefined ? '' : l; }).tickSize($(tick_sz)).tickSizeOuter(0));"
+    elseif integer_x
+        return "const _xd = x.domain();\n" *
+               "    const _ixv = [];\n" *
+               "    for (let _v = Math.ceil(_xd[0]); _v <= Math.floor(_xd[1]); _v++) _ixv.push(_v);\n" *
+               "    const _ixs = Math.max(1, Math.ceil(_ixv.length / $(max_int_ticks)));\n" *
+               "    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')\n" *
+               "        .call(d3.axisBottom(x).tickValues(_ixv.filter((_,i) => i % _ixs === 0)).tickFormat(d3.format('d')).tickSize($(tick_sz)).tickSizeOuter(0));"
+    else
+        return "const _xAxT = x.$(auto_expr);\n" *
+               "    const _xFmt = (typeof _xAxT === 'object' && Array.isArray(_xAxT)) ? window.__mem_core.uniformTickFormat(_xAxT) : null;\n" *
+               "    const _xAx = d3.axisBottom(x).$(auto_expr).tickSize($(tick_sz)).tickSizeOuter(0);\n" *
+               "    if (_xFmt) _xAx.tickFormat(_xFmt);\n" *
+               "    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(_xAx);"
+    end
+end
+
 function _render_line_js(id::String, data_json::String, series_json::String;
                          bands_json::String="[]", ref_lines_json::String="[]",
                          x_ticks_json::String="null", regions_json::String="[]",
                          integer_x::Bool=false,
+                         y_domain::Union{Nothing,Tuple{<:Real,<:Real}}=nothing,
+                         frame::Symbol=:box, ci_style::Symbol=:band_dashed,
                          xlabel::String="", ylabel::String="")
-    # Emit the x-axis call. A supplied `x_ticks_json` date map wins; else `integer_x`
-    # forces integer ticks; else this is byte-identical to the historical auto-tick
-    # axis (PLT-08 date axes / PLT-17 integer axes).
-    xaxis_js = if x_ticks_json != "null"
-        "const _xt = $(x_ticks_json);\n" *
-        "    const _xtm = new Map(_xt.map(t => [t.v, t.label]));\n" *
-        "    const _xtv = _xt.map(t => t.v);\n" *
-        "    const _xtk = Math.max(1, Math.ceil(_xtv.length / 8));\n" *
-        "    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')\n" *
-        "        .call(d3.axisBottom(x).tickValues(_xtv.filter((_,i) => i % _xtk === 0)).tickFormat(v => { const l = _xtm.get(v); return l === undefined ? '' : l; }));"
-    elseif integer_x
-        "const _xd = x.domain();\n" *
-        "    const _ixv = [];\n" *
-        "    for (let _v = Math.ceil(_xd[0]); _v <= Math.floor(_xd[1]); _v++) _ixv.push(_v);\n" *
-        "    const _ixs = Math.max(1, Math.ceil(_ixv.length / 10));\n" *
-        "    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')\n" *
-        "        .call(d3.axisBottom(x).tickValues(_ixv.filter((_,i) => i % _ixs === 0)).tickFormat(d3.format('d')));"
-    else
-        "g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')\n" *
-        "        .call(d3.axisBottom(x).ticks(Math.min(xVals.length,8)));"
-    end
+    xaxis_js = _xaxis_js(x_ticks_json, integer_x)
+    ydom_js = y_domain === nothing ? "null" : "[$(_json(float(y_domain[1]))), $(_json(float(y_domain[2])))]"
     """
 (function() {
     const data = $(data_json);
@@ -370,15 +451,10 @@ function _render_line_js(id::String, data_json::String, series_json::String;
     const bands = $(bands_json);
     const refLines = $(ref_lines_json);
     const regions = $(regions_json);
-
-    const container = d3.select('#$(id)');
-    const W = Math.max(container.node().clientWidth - 24, 280);
-    const margin = {top:10, right:15, bottom:35, left:55};
-    const w = W - margin.left - margin.right;
-    const h = Math.min(w * 0.6, 250);
-
-    const svg = container.append('svg').attr('width', W).attr('height', h + margin.top + margin.bottom);
-    const g = svg.append('g').attr('transform', 'translate('+margin.left+','+margin.top+')');
+    const frame = $(_json(String(frame)));
+    const ciStyle = $(_json(String(ci_style)));
+    const fixedYDom = $(ydom_js);
+    const tickSz = frame === 'box' ? -3.5 : 4;
 
     // Compute domains
     const xVals = data.map(d => d.x);
@@ -389,31 +465,55 @@ function _render_line_js(id::String, data_json::String, series_json::String;
         if(d[b.hi_key]!==null) allYVals.push(d[b.hi_key]);
     }));
     refLines.forEach(r => { if((r.axis||'y') !== 'x') allYVals.push(r.value); });
-
-    const x = d3.scaleLinear().domain(d3.extent(xVals)).range([0,w]);
     const yExt = d3.extent(allYVals);
     const yPad = (yExt[1]-yExt[0])*0.08 || 1;
-    const y = d3.scaleLinear().domain([yExt[0]-yPad, yExt[1]+yPad]).range([h,0]);
+    const yDom = fixedYDom || [yExt[0]-yPad, yExt[1]+yPad];
+
+    const container = d3.select('#$(id)');
+    const W = Math.max(container.node().clientWidth - 24, 280);
+    const _yPre = d3.scaleLinear().domain(yDom).range([240, 0]);
+    const _yT = _yPre.ticks(6);
+    const yFmt = window.__mem_core.uniformTickFormat(_yT);
+    const margin = {top:12, right:16, bottom:38, left:window.__mem_core.leftMargin(_yT, yFmt, 54)};
+    const w = W - margin.left - margin.right;
+    const h = Math.min(w * 0.6, 250);
+
+    const svg = container.append('svg').attr('width', W).attr('height', h + margin.top + margin.bottom);
+    const g = svg.append('g').attr('transform', 'translate('+margin.left+','+margin.top+')');
+
+    const x = d3.scaleLinear().domain(d3.extent(xVals)).range([0,w]);
+    const y = d3.scaleLinear().domain(yDom).range([h,0]);
 
     // Grid
     g.append('g').attr('class','grid').call(d3.axisLeft(y).tickSize(-w).tickFormat(''));
 
-    // Shaded x-regions (e.g. recession bands) — drawn behind series
+    // Shaded x-regions (e.g. recession bands, forecast zones) — drawn behind series
     regions.forEach(rg => {
         g.append('rect').attr('x', x(rg.x0)).attr('y', 0)
             .attr('width', Math.max(0, x(rg.x1) - x(rg.x0))).attr('height', h)
-            .attr('fill', seriesColor(rg.color || '#888')).attr('opacity', rg.alpha || 0.12);
+            .attr('fill', seriesColor(rg.color || '#94A3B8')).attr('opacity', rg.alpha || 0.14);
     });
 
-    // Bands
+    // Bands (shaded fill + optional dashed perimeter for monochrome print parity)
     bands.forEach(b => {
-        const area = d3.area()
-            .x(d => x(d.x))
-            .y0(d => y(d[b.lo_key]!==null ? d[b.lo_key] : 0))
-            .y1(d => y(d[b.hi_key]!==null ? d[b.hi_key] : 0))
-            .defined(d => d[b.lo_key]!==null && d[b.hi_key]!==null);
-        g.append('path').datum(data).attr('d',area)
-            .attr('fill',seriesColor(b.color)).attr('opacity',b.alpha||0.15);
+        const bcol = seriesColor(b.color);
+        if(ciStyle !== 'dashed') {
+            const area = d3.area()
+                .x(d => x(d.x))
+                .y0(d => y(d[b.lo_key]!==null ? d[b.lo_key] : 0))
+                .y1(d => y(d[b.hi_key]!==null ? d[b.hi_key] : 0))
+                .defined(d => d[b.lo_key]!==null && d[b.hi_key]!==null);
+            g.append('path').datum(data).attr('d',area)
+                .attr('fill',bcol).attr('opacity',b.alpha||0.16);
+        }
+        if(ciStyle === 'band_dashed' || ciStyle === 'dashed') {
+            const hiLine = d3.line().x(d=>x(d.x)).y(d=>y(d[b.hi_key])).defined(d=>d[b.hi_key]!==null);
+            const loLine = d3.line().x(d=>x(d.x)).y(d=>y(d[b.lo_key])).defined(d=>d[b.lo_key]!==null);
+            g.append('path').datum(data).attr('d',hiLine).attr('fill','none')
+                .attr('stroke',bcol).attr('stroke-width',0.85).attr('stroke-dasharray','4,2.5').attr('opacity',0.75);
+            g.append('path').datum(data).attr('d',loLine).attr('fill','none')
+                .attr('stroke',bcol).attr('stroke-width',0.85).attr('stroke-dasharray','4,2.5').attr('opacity',0.75);
+        }
     });
 
     // Reference lines (axis:"y" → horizontal at y(value); axis:"x" → vertical at x(value))
@@ -440,17 +540,21 @@ function _render_line_js(id::String, data_json::String, series_json::String;
             .attr('stroke-dasharray',s.dash||'');
     });
 
-    // Axes
+    // Axes + optional closed 4-spine box
     $(xaxis_js)
-    g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(6));
+    g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(6).tickFormat(yFmt).tickSize(tickSz).tickSizeOuter(0));
+    window.__mem_core.drawBoxFrame(g, w, h, $(x_ticks_json == "null" ? "x" : "null"), y, frame);
 
-$(_axis_labels_js(xlabel, ylabel))
+$(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
 
-    // Legend — series lines + any NAMED bands (overlapping CI bands must each be
-    // legended; plotrule Color/Legend policy, PLT-16). Width-aware shared engine.
+    // External centered bottom legend — expands SVG height, never overlaps [0,h] canvas
     const legEntries = series.map(s => ({label:s.name, color:s.color, type:'line', dash:s.dash||''}));
-    bands.forEach(b => { if(b.name) legEntries.push({label:b.name, color:b.color, type:'rect', alpha:b.alpha==null?0.15:b.alpha}); });
-    if(legEntries.length > 1) window.__mem_core.legend(g, legEntries, w, 8);
+    bands.forEach(b => { if(b.name) legEntries.push({label:b.name, color:b.color, type:'rect', alpha:b.alpha==null?0.16:b.alpha}); });
+    if(legEntries.length > 1) {
+        const legY = h + ($(_json(xlabel)) ? 42 : 28);
+        const legH = window.__mem_core.legend(g, legEntries, w, 8, legY);
+        svg.attr('height', h + margin.top + margin.bottom + legH + 4);
+    }
 
     // Tooltip overlay
     svg.append('rect').attr('width',W).attr('height',h+margin.top+margin.bottom)
@@ -483,28 +587,21 @@ Generate D3.js code for a stacked area chart (proportions 0–1).
 """
 function _render_area_js(id::String, data_json::String, series_json::String;
                          x_ticks_json::String="null", tip_label::String="",
+                         integer_x::Bool=false, frame::Symbol=:box,
                          xlabel::String="", ylabel::String="Proportion")
     tip = isempty(tip_label) ? xlabel : tip_label
-    xaxis_js = if x_ticks_json == "null"
-        "g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')\n" *
-        "        .call(d3.axisBottom(x).ticks(Math.min(data.length,8)));"
-    else
-        "const _xt = $(x_ticks_json);\n" *
-        "    const _xtm = new Map(_xt.map(t => [t.v, t.label]));\n" *
-        "    const _xtv = _xt.map(t => t.v);\n" *
-        "    const _xtk = Math.max(1, Math.ceil(_xtv.length / 8));\n" *
-        "    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')\n" *
-        "        .call(d3.axisBottom(x).tickValues(_xtv.filter((_,i) => i % _xtk === 0)).tickFormat(v => { const l = _xtm.get(v); return l === undefined ? '' : l; }));"
-    end
+    xaxis_js = _xaxis_js(x_ticks_json, integer_x; auto_expr="ticks(Math.min(data.length,8))")
     """
 (function() {
     const data = $(data_json);
     const series = $(series_json);
     const tipLabel = $(_json(tip));
+    const frame = $(_json(String(frame)));
+    const tickSz = frame === 'box' ? -3.5 : 4;
 
     const container = d3.select('#$(id)');
     const W = Math.max(container.node().clientWidth - 24, 280);
-    const margin = {top:10, right:15, bottom:35, left:55};
+    const margin = {top:12, right:16, bottom:38, left:56};
     const w = W - margin.left - margin.right;
     const h = Math.min(w * 0.6, 250);
 
@@ -531,12 +628,15 @@ function _render_area_js(id::String, data_json::String, series_json::String;
 
     g.append('g').attr('class','grid').call(d3.axisLeft(y).tickSize(-w).tickFormat(''));
     $(xaxis_js)
-    g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(5).tickFormat(d3.format('.0%')));
+    g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(5).tickFormat(d3.format('.0%')).tickSize(tickSz).tickSizeOuter(0));
+    window.__mem_core.drawBoxFrame(g, w, h, $(x_ticks_json == "null" ? "x" : "null"), y, frame);
 
-$(_axis_labels_js(xlabel, ylabel))
+$(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
 
-    // Legend — stacked layers wrap across rows (no fold; shared engine, PLT-16)
-    window.__mem_core.legend(g, series.map(s => ({label:s.name, color:s.color, type:'rect', alpha:0.85})), w, 0);
+    // External bottom legend — stacked layers wrap cleanly below x-axis (PLT-16)
+    const legY = h + ($(_json(xlabel)) ? 42 : 28);
+    const legH = window.__mem_core.legend(g, series.map(s => ({label:s.name, color:s.color, type:'rect', alpha:0.85})), w, 0, legY);
+    if(legH > 0) svg.attr('height', h + margin.top + margin.bottom + legH + 4);
 
     // Tooltip
     svg.append('rect').attr('width',W).attr('height',h+margin.top+margin.bottom)
@@ -546,7 +646,8 @@ $(_axis_labels_js(xlabel, ylabel))
             const x0 = x.invert(mx);
             const idx = d3.minIndex(data, d => Math.abs(d.x - x0));
             const d = data[idx];
-            let html = '<b>'+(tipLabel ? tipLabel+' ' : '')+d.x+'</b>';
+            const xl = (typeof _xtm !== 'undefined' && _xtm.has(d.x)) ? _xtm.get(d.x) : d.x;
+            let html = '<b>'+(tipLabel ? tipLabel+' ' : '')+xl+'</b>';
             series.forEach(s => { html += '<br>'+s.name+': '+(d[s.key]*100).toFixed(1)+'%'; });
             showTip(evt, html);
         })
@@ -570,7 +671,9 @@ Generate D3.js code for a stacked or grouped bar chart.
 """
 function _render_bar_js(id::String, data_json::String, series_json::String;
                         mode::String="stacked", orientation::String="v",
-                        logscale::Bool=false, xlabel::String="", ylabel::String="")
+                        logscale::Bool=false, frame::Symbol=:auto,
+                        xlabel::String="", ylabel::String="")
+    eff_frame = frame === :auto ? (orientation == "h" ? :open : :box) : frame
     """
 (function() {
     const data = $(data_json);
@@ -578,6 +681,8 @@ function _render_bar_js(id::String, data_json::String, series_json::String;
     const mode = '$(mode)';
     const orientation = '$(orientation)';
     const logscale = $(logscale ? "true" : "false");
+    const frame = $(_json(String(eff_frame)));
+    const tickSz = frame === 'box' ? -3.5 : 4;
 
     const container = d3.select('#$(id)');
     const W = Math.max(container.node().clientWidth - 24, 280);
@@ -585,7 +690,8 @@ function _render_bar_js(id::String, data_json::String, series_json::String;
 
     if(orientation === 'h') {
         // ---- Horizontal: named categories on the y-band, values on x -------
-        const margin = {top:10, right:20, bottom:35, left:120};
+        const maxLbl = d3.max(data, d => String(d.x||'').length) || 6;
+        const margin = {top:12, right:20, bottom:38, left:Math.min(160, Math.max(72, Math.ceil(maxLbl * 6.8 + 22)))};
         const w = W - margin.left - margin.right;
         const rowStep = 26;
         const h = Math.max(data.length * rowStep, 60);
@@ -613,6 +719,7 @@ function _render_bar_js(id::String, data_json::String, series_json::String;
             const vPad = (vMax - vMin) * 0.08 || 1;
             x = d3.scaleLinear().domain([vMin - (vMin<0?vPad:0), vMax + vPad]).range([0,w]);
         }
+        const xFmt = window.__mem_core.uniformTickFormat(x.ticks(6));
         const barBase = logscale ? x.range()[0] : x(0);
         const barX = v => logscale ? Math.min(barBase, x(v)) : Math.min(x(0), x(v));
         const barW = v => logscale ? Math.abs(x(v) - barBase) : Math.abs(x(v) - x(0));
@@ -644,19 +751,23 @@ function _render_bar_js(id::String, data_json::String, series_json::String;
         // Zero line (vertical) — omitted on a log scale (no zero)
         if(!logscale) {
             g.append('line').attr('x1',x(0)).attr('x2',x(0)).attr('y1',0).attr('y2',h)
-                .attr('class','zero-line').attr('stroke-width',0.8);
+                .attr('class','zero-line').attr('stroke-width',0.95);
         }
 
-        g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')
-            .call(d3.axisBottom(x).ticks(6));
+        const _axBx = d3.axisBottom(x).ticks(6).tickSize(tickSz).tickSizeOuter(0);
+        if(!logscale) _axBx.tickFormat(xFmt);
+        g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(_axBx);
         g.append('g').attr('class','axis')
-            .call(d3.axisLeft(y).tickFormat(d => d.length > 16 ? d.slice(0,14)+'..' : d));
+            .call(d3.axisLeft(y).tickSize(tickSz).tickSizeOuter(0).tickFormat(d => d.length > 20 ? d.slice(0,18)+'…' : d));
+        window.__mem_core.drawBoxFrame(g, w, h, x, null, frame);
 
-$(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-12)"))
+$(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
 
-        // Legend (shared width-aware engine, PLT-16)
+        // External bottom legend (shared width-aware engine, PLT-16)
         if(series.length > 1) {
-            window.__mem_core.legend(g, series.map(s => ({label:s.name, color:s.color, type:'rect'})), w, 0);
+            const legY = h + ($(_json(xlabel)) ? 42 : 28);
+            const legH = window.__mem_core.legend(g, series.map(s => ({label:s.name, color:s.color, type:'rect'})), w, 0, legY);
+            svg.attr('height', h + margin.top + margin.bottom + legH + 4);
         }
 
         // Tooltip (per y-band)
@@ -677,7 +788,28 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-12)"))
     }
 
     // ---- Vertical (default): categories on the x-band, values on y ---------
-    const margin = {top:10, right:15, bottom:35, left:55};
+    let yMin = 0, yMax = 0, stacked = null;
+    if(mode === 'stacked') {
+        const stack = d3.stack().keys(keys).order(d3.stackOrderNone).offset(d3.stackOffsetDiverging);
+        stacked = stack(data);
+        stacked.forEach(layer => layer.forEach(d => {
+            yMin = Math.min(yMin, d[0], d[1]);
+            yMax = Math.max(yMax, d[0], d[1]);
+        }));
+    } else {
+        data.forEach(d => keys.forEach(k => {
+            yMin = Math.min(yMin, d[k]||0);
+            yMax = Math.max(yMax, d[k]||0);
+        }));
+    }
+    const yPad = (yMax - yMin) * 0.08 || 1;
+    const yDomV = logscale ?
+        [yMax>0?(yMin>0?yMin:yMax/1e6):1e-6, yMax>0?yMax:1] :
+        [yMin - (yMin < 0 ? yPad : 0), yMax + yPad];
+    const _yPreV = (logscale ? d3.scaleLog() : d3.scaleLinear()).domain(yDomV).range([240, 0]);
+    const _yTV = _yPreV.ticks(6);
+    const yFmtV = window.__mem_core.uniformTickFormat(_yTV);
+    const margin = {top:12, right:16, bottom:38, left:window.__mem_core.leftMargin(_yTV, yFmtV, 54)};
     const w = W - margin.left - margin.right;
     const h = Math.min(w * 0.6, 250);
 
@@ -685,20 +817,9 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-12)"))
     const g = svg.append('g').attr('transform', 'translate('+margin.left+','+margin.top+')');
 
     const x = d3.scaleBand().domain(data.map(d=>d.x)).range([0,w]).padding(0.15);
+    const y = (logscale ? d3.scaleLog().clamp(true) : d3.scaleLinear()).domain(yDomV).range([h, 0]);
 
-    let yMin = 0, yMax = 0;
     if(mode === 'stacked') {
-        const stack = d3.stack().keys(keys).order(d3.stackOrderNone).offset(d3.stackOffsetDiverging);
-        const stacked = stack(data);
-        stacked.forEach(layer => layer.forEach(d => {
-            yMin = Math.min(yMin, d[0], d[1]);
-            yMax = Math.max(yMax, d[0], d[1]);
-        }));
-        const yPad = (yMax - yMin) * 0.08 || 1;
-        const y = logscale ?
-            d3.scaleLog().domain([yMax>0?(yMin>0?yMin:yMax/1e6):1e-6, yMax>0?yMax:1]).range([h,0]).clamp(true) :
-            d3.scaleLinear().domain([yMin - (yMin < 0 ? yPad : 0), yMax + yPad]).range([h, 0]);
-
         g.append('g').attr('class','grid').call(d3.axisLeft(y).tickSize(-w).tickFormat(''));
         g.selectAll('.layer').data(stacked).join('g').attr('class','layer')
             .attr('fill', (d,i) => seriesColor(series[i].color))
@@ -707,28 +828,7 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-12)"))
             .attr('y', d => y(Math.max(d[0], d[1])))
             .attr('height', d => Math.abs(y(d[0]) - y(d[1])))
             .attr('width', x.bandwidth());
-
-        // Zero line
-        if(!logscale) {
-            g.append('line').attr('x1',0).attr('x2',w)
-                .attr('y1',y(0)).attr('y2',y(0))
-                .attr('class','zero-line').attr('stroke-width',0.8);
-        }
-
-        g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')
-            .call(d3.axisBottom(x).tickValues(x.domain().filter((d,i) =>
-                i % Math.max(1,Math.floor(data.length/8)) === 0)));
-        g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(6));
     } else {
-        // Grouped
-        data.forEach(d => keys.forEach(k => {
-            yMin = Math.min(yMin, d[k]||0);
-            yMax = Math.max(yMax, d[k]||0);
-        }));
-        const yPad = (yMax - yMin) * 0.08 || 1;
-        const y = logscale ?
-            d3.scaleLog().domain([yMax>0?(yMin>0?yMin:yMax/1e6):1e-6, yMax>0?yMax:1]).range([h,0]).clamp(true) :
-            d3.scaleLinear().domain([yMin - (yMin < 0 ? yPad : 0), yMax + yPad]).range([h, 0]);
         const yBase = logscale ? y.range()[0] : y(0);
         const x1 = d3.scaleBand().domain(keys).range([0, x.bandwidth()]).padding(0.05);
 
@@ -742,24 +842,29 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-12)"))
             .attr('height', d => logscale ? Math.max(0,yBase-y(Math.max(d.val,y.domain()[0]))) : Math.abs(y(0) - y(d.val)))
             .attr('width', x1.bandwidth())
             .attr('fill', d => seriesColor(series.find(s=>s.key===d.key).color));
-
-        if(!logscale) {
-            g.append('line').attr('x1',0).attr('x2',w)
-                .attr('y1',y(0)).attr('y2',y(0))
-                .attr('class','zero-line').attr('stroke-width',0.8);
-        }
-
-        g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')
-            .call(d3.axisBottom(x).tickValues(x.domain().filter((d,i) =>
-                i % Math.max(1,Math.floor(data.length/8)) === 0)));
-        g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(6));
     }
 
-$(_axis_labels_js(xlabel, ylabel))
+    if(!logscale) {
+        g.append('line').attr('x1',0).attr('x2',w)
+            .attr('y1',y(0)).attr('y2',y(0))
+            .attr('class','zero-line').attr('stroke-width',0.95);
+    }
 
-    // Legend (shared width-aware engine, PLT-16)
+    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')
+        .call(d3.axisBottom(x).tickValues(x.domain().filter((d,i) =>
+            i % Math.max(1,Math.floor(data.length/8)) === 0)).tickSize(tickSz).tickSizeOuter(0));
+    const _axLy = d3.axisLeft(y).ticks(6).tickSize(tickSz).tickSizeOuter(0);
+    if(!logscale) _axLy.tickFormat(yFmtV);
+    g.append('g').attr('class','axis').call(_axLy);
+    window.__mem_core.drawBoxFrame(g, w, h, null, y, frame);
+
+$(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
+
+    // External bottom legend (shared width-aware engine, PLT-16)
     if(series.length > 1) {
-        window.__mem_core.legend(g, series.map(s => ({label:s.name, color:s.color, type:'rect'})), w, 0);
+        const legY = h + ($(_json(xlabel)) ? 42 : 28);
+        const legH = window.__mem_core.legend(g, series.map(s => ({label:s.name, color:s.color, type:'rect'})), w, 0, legY);
+        svg.attr('height', h + margin.top + margin.bottom + legH + 4);
     }
 
     // Tooltip
@@ -957,16 +1062,9 @@ function _render_scatter_js(id::String, data_json::String, groups_json::String;
                             curve_overlays_json::String="[]",
                             ref_shapes_json::String="[]",
                             integer_x::Bool=false,
+                            aspect::Symbol=:auto, frame::Symbol=:open,
                             xlabel::String="", ylabel::String="")
-    xaxis_js = integer_x ?
-        ("const _xd = x.domain();\n" *
-         "    const _ixv = [];\n" *
-         "    for (let _v = Math.ceil(_xd[0]); _v <= Math.floor(_xd[1]); _v++) _ixv.push(_v);\n" *
-         "    const _ixs = Math.max(1, Math.ceil(_ixv.length / 10));\n" *
-         "    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')\n" *
-         "        .call(d3.axisBottom(x).tickValues(_ixv.filter((_,i) => i % _ixs === 0)).tickFormat(d3.format('d')));") :
-        ("g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')\n" *
-         "        .call(d3.axisBottom(x).ticks(8));")
+    xaxis_js = _xaxis_js("null", integer_x; auto_expr="ticks(8)")
     """
 (function() {
     const data = $(data_json);
@@ -975,6 +1073,9 @@ function _render_scatter_js(id::String, data_json::String, groups_json::String;
     const lineOverlays = $(line_overlays_json);
     const curveOverlays = $(curve_overlays_json);
     const refShapes = $(ref_shapes_json);
+    const aspect = $(_json(String(aspect)));
+    const frame = $(_json(String(frame)));
+    const tickSz = frame === 'box' ? -3.5 : 4;
 
     // Big-N cap: subsample the drawn MARKS to <= 2000 (plotrule C7 / Robustness
     // "Huge N"); domains still span the full `data` so nothing is clipped.
@@ -985,15 +1086,6 @@ function _render_scatter_js(id::String, data_json::String, groups_json::String;
         drawn = data.filter((_, i) => i % step === 0);
         subN = data.length;
     }
-
-    const container = d3.select('#$(id)');
-    const W = Math.max(container.node().clientWidth - 24, 280);
-    const margin = {top:10, right:15, bottom:35, left:55};
-    const w = W - margin.left - margin.right;
-    const h = Math.min(w * 0.6, 250);
-
-    const svg = container.append('svg').attr('width', W).attr('height', h + margin.top + margin.bottom);
-    const g = svg.append('g').attr('transform', 'translate('+margin.left+','+margin.top+')');
 
     // Domains — include ref-lines, overlay endpoints and shape bounds so nothing clips
     const xVals = data.map(d => d.x).filter(v => v !== null);
@@ -1009,12 +1101,39 @@ function _render_scatter_js(id::String, data_json::String, groups_json::String;
     refShapes.forEach(s => { if(s.type === 'circle') { xVals.push(s.cx - s.r, s.cx + s.r); yVals.push(s.cy - s.r, s.cy + s.r); } });
 
     const xExt = d3.extent(xVals);
-    const xPad = (xExt[1] - xExt[0]) * 0.08 || 1;
-    const x = d3.scaleLinear().domain([xExt[0] - xPad, xExt[1] + xPad]).range([0, w]);
-
     const yExt = d3.extent(yVals);
-    const yPad = (yExt[1] - yExt[0]) * 0.08 || 0.01;
-    const y = d3.scaleLinear().domain([yExt[0] - yPad, yExt[1] + yPad]).range([h, 0]);
+    let xDom, yDom;
+    if(aspect === 'equal') {
+        const x0 = xExt[0] === undefined ? -1 : xExt[0], x1 = xExt[1] === undefined ? 1 : xExt[1];
+        const y0 = yExt[0] === undefined ? -1 : yExt[0], y1 = yExt[1] === undefined ? 1 : yExt[1];
+        const cx = 0.5 * (x0 + x1), cy = 0.5 * (y0 + y1);
+        const span = Math.max(x1 - x0, y1 - y0) * 1.16 || 2.2;
+        const half = span * 0.5;
+        xDom = [cx - half, cx + half];
+        yDom = [cy - half, cy + half];
+    } else {
+        const xPad = (xExt[1] - xExt[0]) * 0.08 || 1;
+        const yPad = (yExt[1] - yExt[0]) * 0.08 || 0.01;
+        xDom = [xExt[0] - xPad, xExt[1] + xPad];
+        yDom = [yExt[0] - yPad, yExt[1] + yPad];
+    }
+
+    const container = d3.select('#$(id)');
+    const W = Math.max(container.node().clientWidth - 24, 280);
+    const _yPre = d3.scaleLinear().domain(yDom).range([240, 0]);
+    const _yT = _yPre.ticks(6);
+    const yFmt = window.__mem_core.uniformTickFormat(_yT);
+    const margin = {top:12, right:16, bottom:38, left:window.__mem_core.leftMargin(_yT, yFmt, 54)};
+    const rawW = W - margin.left - margin.right;
+    const w = aspect === 'equal' ? Math.max(180, Math.min(rawW, 300)) : rawW;
+    const h = aspect === 'equal' ? w : Math.min(w * 0.6, 250);
+    const xShift = aspect === 'equal' ? Math.max(0, (rawW - w) / 2) : 0;
+
+    const svg = container.append('svg').attr('width', W).attr('height', h + margin.top + margin.bottom);
+    const g = svg.append('g').attr('transform', 'translate('+(margin.left+xShift)+','+margin.top+')');
+
+    const x = d3.scaleLinear().domain(xDom).range([0, w]);
+    const y = d3.scaleLinear().domain(yDom).range([h, 0]);
 
     // Grid
     g.append('g').attr('class','grid').call(d3.axisLeft(y).tickSize(-w).tickFormat(''));
@@ -1034,7 +1153,7 @@ function _render_scatter_js(id::String, data_json::String, groups_json::String;
         }
     });
 
-    // Reference shapes (data-coord circle → ellipse through independent x/y scales)
+    // Reference shapes (data-coord circle → true 1:1 circle when aspect==='equal')
     refShapes.forEach(s => {
         if(s.type === 'circle') {
             g.append('ellipse')
@@ -1063,17 +1182,17 @@ function _render_scatter_js(id::String, data_json::String, groups_json::String;
     g.selectAll('circle').data(drawn).join('circle')
         .attr('cx', d => x(d.x))
         .attr('cy', d => y(d.y))
-        .attr('r', 5)
+        .attr('r', 4.5)
         .attr('fill', d => seriesColor(colorMap[d.group] || '#999'))
         .attr('opacity', 0.8)
-        .attr('stroke', '#fff')
-        .attr('stroke-width', 0.5)
+        .attr('stroke', 'var(--mem-panel-bg)')
+        .attr('stroke-width', 0.6)
         .on('mouseover', function(evt, d) {
-            d3.select(this).attr('r', 7).attr('opacity', 1);
+            d3.select(this).attr('r', 6.5).attr('opacity', 1);
             showTip(evt, '<b>'+d.group+'</b><br>x: '+fmt(d.x)+'<br>y: '+fmt(d.y));
         })
         .on('mouseout', function() {
-            d3.select(this).attr('r', 5).attr('opacity', 0.8);
+            d3.select(this).attr('r', 4.5).attr('opacity', 0.8);
             hideTip();
         });
 
@@ -1087,23 +1206,26 @@ function _render_scatter_js(id::String, data_json::String, groups_json::String;
                 .y1(d => y(d.hi !== null && d.hi !== undefined ? d.hi : d.y))
                 .defined(d => d.lo !== null && d.lo !== undefined && d.hi !== null && d.hi !== undefined);
             g.append('path').datum(pts).attr('d', area)
-                .attr('fill', seriesColor(c.color || 'var(--mem-series-2)')).attr('opacity', c.alpha || 0.15);
+                .attr('fill', seriesColor(c.color || 'var(--mem-series-2)')).attr('opacity', c.alpha || 0.16);
         }
         const line = d3.line().x(d => x(d.x)).y(d => y(d.y)).defined(d => d.y !== null);
         g.append('path').datum(pts).attr('d', line)
             .attr('fill', 'none').attr('stroke', seriesColor(c.color || 'var(--mem-series-2)'))
-            .attr('stroke-width', 2.2).attr('stroke-dasharray', c.dash || '');
+            .attr('stroke-width', 2.0).attr('stroke-dasharray', c.dash || '');
     });
 
     // Axes
     $(xaxis_js)
-    g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(6));
+    g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(6).tickFormat(yFmt).tickSize(tickSz).tickSizeOuter(0));
+    window.__mem_core.drawBoxFrame(g, w, h, x, y, frame);
 
-$(_axis_labels_js(xlabel, ylabel))
+$(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
 
-    // Legend — group swatches, width-aware shared engine (PLT-16)
+    // External bottom legend — group swatches, width-aware shared engine (PLT-16)
     if(groups.length > 1) {
-        window.__mem_core.legend(g, groups.map(gr => ({label:gr.name, color:gr.color, type:'circle'})), w, 8);
+        const legY = h + ($(_json(xlabel)) ? 42 : 28);
+        const legH = window.__mem_core.legend(g, groups.map(gr => ({label:gr.name, color:gr.color, type:'circle'})), w, 8, legY);
+        svg.attr('height', h + margin.top + margin.bottom + legH + 4);
     }
 
     // Big-N subsample note (C7)
@@ -1136,32 +1258,17 @@ optional horizontal reference lines (e.g. ACF ±CI bounds).
 function _render_vbar_js(id::String, data_json::String;
                          bar_color::String=_PLOT_SERIES[1],
                          ref_lines_json::String="[]", tip_label::String="",
-                         integer_x::Bool=false,
+                         integer_x::Bool=false, frame::Symbol=:box,
                          xlabel::String="", ylabel::String="")
     tip = isempty(tip_label) ? xlabel : tip_label
-    xaxis_js = integer_x ?
-        ("const _xd = x.domain();\n" *
-         "    const _ixv = [];\n" *
-         "    for (let _v = Math.ceil(_xd[0]); _v <= Math.floor(_xd[1]); _v++) _ixv.push(_v);\n" *
-         "    const _ixs = Math.max(1, Math.ceil(_ixv.length / 10));\n" *
-         "    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')\n" *
-         "        .call(d3.axisBottom(x).tickValues(_ixv.filter((_,i) => i % _ixs === 0)).tickFormat(d3.format('d')));") :
-        ("g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')\n" *
-         "        .call(d3.axisBottom(x).ticks(Math.min(xVals.length, 10)));")
+    xaxis_js = _xaxis_js("null", integer_x; auto_expr="ticks(Math.min(xVals.length, 10))")
     """
 (function() {
     const data = $(data_json);
     const refLines = $(ref_lines_json);
     const tipLabel = $(_json(tip));
-
-    const container = d3.select('#$(id)');
-    const W = Math.max(container.node().clientWidth - 24, 280);
-    const margin = {top:10, right:15, bottom:35, left:55};
-    const w = W - margin.left - margin.right;
-    const h = Math.min(w * 0.6, 250);
-
-    const svg = container.append('svg').attr('width', W).attr('height', h + margin.top + margin.bottom);
-    const g = svg.append('g').attr('transform', 'translate('+margin.left+','+margin.top+')');
+    const frame = $(_json(String(frame)));
+    const tickSz = frame === 'box' ? -3.5 : 4;
 
     const xVals = data.map(d => d.x);
     const yVals = data.map(d => d.y);
@@ -1170,11 +1277,24 @@ function _render_vbar_js(id::String, data_json::String;
 
     const xExt = d3.extent(xVals);
     const xPad = xVals.length > 1 ? (xVals[1] - xVals[0]) * 0.5 : 0.5;
-    const x = d3.scaleLinear().domain([xExt[0] - xPad, xExt[1] + xPad]).range([0, w]);
-
     const yExt = d3.extent(yVals);
     const yPad = (yExt[1] - yExt[0]) * 0.08 || 0.1;
-    const y = d3.scaleLinear().domain([yExt[0] - yPad, yExt[1] + yPad]).range([h, 0]);
+    const yDom = [yExt[0] - yPad, yExt[1] + yPad];
+
+    const container = d3.select('#$(id)');
+    const W = Math.max(container.node().clientWidth - 24, 280);
+    const _yPre = d3.scaleLinear().domain(yDom).range([240, 0]);
+    const _yT = _yPre.ticks(6);
+    const yFmt = window.__mem_core.uniformTickFormat(_yT);
+    const margin = {top:12, right:16, bottom:38, left:window.__mem_core.leftMargin(_yT, yFmt, 54)};
+    const w = W - margin.left - margin.right;
+    const h = Math.min(w * 0.6, 250);
+
+    const svg = container.append('svg').attr('width', W).attr('height', h + margin.top + margin.bottom);
+    const g = svg.append('g').attr('transform', 'translate('+margin.left+','+margin.top+')');
+
+    const x = d3.scaleLinear().domain([xExt[0] - xPad, xExt[1] + xPad]).range([0, w]);
+    const y = d3.scaleLinear().domain(yDom).range([h, 0]);
 
     // Grid
     g.append('g').attr('class','grid').call(d3.axisLeft(y).tickSize(-w).tickFormat(''));
@@ -1182,7 +1302,7 @@ function _render_vbar_js(id::String, data_json::String;
     // Zero line
     g.append('line').attr('x1',0).attr('x2',w)
         .attr('y1',y(0)).attr('y2',y(0))
-        .attr('class','zero-line').attr('stroke-width',0.8);
+        .attr('class','zero-line').attr('stroke-width',0.95);
 
     // Reference lines (CI bounds)
     refLines.forEach(r => {
@@ -1208,9 +1328,10 @@ function _render_vbar_js(id::String, data_json::String;
 
     // Axes
     $(xaxis_js)
-    g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(6));
+    g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(6).tickFormat(yFmt).tickSize(tickSz).tickSizeOuter(0));
+    window.__mem_core.drawBoxFrame(g, w, h, x, y, frame);
 
-$(_axis_labels_js(xlabel, ylabel))
+$(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
 
     // Tooltip
     svg.append('rect').attr('width',W).attr('height',h+margin.top+margin.bottom)
@@ -1246,6 +1367,7 @@ density-curve overlay (KDE / fitted normal) and reference lines.
 """
 function _render_histogram_js(id::String, bins_json::String, series_json::String;
                               density_json::String="[]", ref_lines_json::String="[]",
+                              frame::Symbol=:open,
                               xlabel::String="", ylabel::String="Frequency")
     """
 (function() {
@@ -1253,26 +1375,32 @@ function _render_histogram_js(id::String, bins_json::String, series_json::String
     const series = $(series_json);
     const density = $(density_json);
     const refLines = $(ref_lines_json);
+    const frame = $(_json(String(frame)));
+    const tickSz = frame === 'box' ? -3.5 : 4;
+
+    const xLo = d3.min(bins, d => d.x0);
+    const xHi = d3.max(bins, d => d.x1);
+    const yVals = [0];
+    bins.forEach(d => { if(d.y !== null) yVals.push(d.y); });
+    density.forEach(d => { if(d.d !== null) yVals.push(d.d); });
+    refLines.forEach(r => { if((r.axis||'y') !== 'x' && r.value !== null) yVals.push(r.value); });
+    const yMax = d3.max(yVals) || 1;
+    const yDom = [0, yMax * 1.08];
 
     const container = d3.select('#$(id)');
     const W = Math.max(container.node().clientWidth - 24, 280);
-    const margin = {top:10, right:15, bottom:35, left:55};
+    const _yPre = d3.scaleLinear().domain(yDom).range([240, 0]);
+    const _yT = _yPre.ticks(6);
+    const yFmt = window.__mem_core.uniformTickFormat(_yT);
+    const margin = {top:12, right:16, bottom:38, left:window.__mem_core.leftMargin(_yT, yFmt, 54)};
     const w = W - margin.left - margin.right;
     const h = Math.min(w * 0.6, 250);
 
     const svg = container.append('svg').attr('width', W).attr('height', h + margin.top + margin.bottom);
     const g = svg.append('g').attr('transform', 'translate('+margin.left+','+margin.top+')');
 
-    const xLo = d3.min(bins, d => d.x0);
-    const xHi = d3.max(bins, d => d.x1);
     const x = d3.scaleLinear().domain([xLo !== undefined ? xLo : 0, xHi !== undefined ? xHi : 1]).range([0, w]);
-
-    const yVals = [0];
-    bins.forEach(d => { if(d.y !== null) yVals.push(d.y); });
-    density.forEach(d => { if(d.d !== null) yVals.push(d.d); });
-    refLines.forEach(r => { if((r.axis||'y') !== 'x' && r.value !== null) yVals.push(r.value); });
-    const yMax = d3.max(yVals) || 1;
-    const y = d3.scaleLinear().domain([0, yMax * 1.08]).range([h, 0]);
+    const y = d3.scaleLinear().domain(yDom).range([h, 0]);
 
     // Grid
     g.append('g').attr('class','grid').call(d3.axisLeft(y).tickSize(-w).tickFormat(''));
@@ -1310,16 +1438,20 @@ function _render_histogram_js(id::String, bins_json::String, series_json::String
     });
 
     // Axes
-    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(d3.axisBottom(x).ticks(8));
-    g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(6));
+    const xFmt = window.__mem_core.uniformTickFormat(x.ticks(8));
+    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(d3.axisBottom(x).ticks(8).tickFormat(xFmt).tickSize(tickSz).tickSizeOuter(0));
+    g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(6).tickFormat(yFmt).tickSize(tickSz).tickSizeOuter(0));
+    window.__mem_core.drawBoxFrame(g, w, h, x, y, frame);
 
-$(_axis_labels_js(xlabel, ylabel))
+$(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
 
-    // Legend (bars vs curve) — shared width-aware engine (PLT-16)
+    // External bottom legend (bars vs curve) — shared width-aware engine (PLT-16)
     if(series.length > 1) {
         const he = series.map((s,i) => ({label:s.name, color:s.color,
             type: i === 0 ? 'rect' : 'line', alpha: i === 0 ? 0.75 : 1}));
-        window.__mem_core.legend(g, he, w, 0);
+        const legY = h + ($(_json(xlabel)) ? 42 : 28);
+        const legH = window.__mem_core.legend(g, he, w, 0, legY);
+        svg.attr('height', h + margin.top + margin.bottom + legH + 4);
     }
 })();
 """
@@ -1340,14 +1472,16 @@ Generate D3.js code for a box-and-whisker chart comparing group distributions.
 - `tip_label`: tooltip prefix (A2) — prepended to the group name in the tooltip
 """
 function _render_box_js(id::String, boxes_json::String;
-                        orientation::Symbol=:v, xlabel::String="",
-                        ylabel::String="", tip_label::String="")
+                        orientation::Symbol=:v, frame::Symbol=:open,
+                        xlabel::String="", ylabel::String="", tip_label::String="")
     horiz = orientation == :h ? "true" : "false"
     """
 (function() {
     const boxes = $(boxes_json);
     const horiz = $(horiz);
     const tipLabel = $(_json(tip_label));
+    const frame = $(_json(String(frame)));
+    const tickSz = frame === 'box' ? -3.5 : 4;
 
     const container = d3.select('#$(id)');
     const W = Math.max(container.node().clientWidth - 24, 280);
@@ -1361,6 +1495,10 @@ function _render_box_js(id::String, boxes_json::String;
     let vExt = d3.extent(vals);
     if(vExt[0] === undefined) vExt = [0,1];
     const vPad = (vExt[1]-vExt[0])*0.08 || 1;
+    const vDom = [vExt[0]-vPad, vExt[1]+vPad];
+    const _vPre = d3.scaleLinear().domain(vDom).range([240, 0]);
+    const _vT = _vPre.ticks(6);
+    const vFmt = window.__mem_core.uniformTickFormat(_vT);
 
     function boxTip(evt, b) {
         showTip(evt, '<b>'+(tipLabel ? tipLabel+' ' : '')+b.group+'</b>'
@@ -1368,14 +1506,15 @@ function _render_box_js(id::String, boxes_json::String;
     }
 
     if(horiz) {
-        const margin = {top:10, right:20, bottom:35, left:120};
+        const maxLbl = d3.max(boxes, b => String(b.group||'').length) || 6;
+        const margin = {top:12, right:20, bottom:38, left:Math.min(160, Math.max(72, Math.ceil(maxLbl * 6.8 + 22)))};
         const w = W - margin.left - margin.right;
         const h = Math.max(boxes.length*34, 60);
         const svg = container.append('svg').attr('width', W).attr('height', h + margin.top + margin.bottom);
         const g = svg.append('g').attr('transform', 'translate('+margin.left+','+margin.top+')');
 
         const band = d3.scaleBand().domain(boxes.map(b=>b.group)).range([0,h]).padding(0.3);
-        const val = d3.scaleLinear().domain([vExt[0]-vPad, vExt[1]+vPad]).range([0,w]);
+        const val = d3.scaleLinear().domain(vDom).range([0,w]);
         const bw = band.bandwidth();
 
         g.append('g').attr('class','grid').attr('transform','translate(0,'+h+')')
@@ -1393,18 +1532,19 @@ function _render_box_js(id::String, boxes_json::String;
             (b.outliers||[]).forEach(v => g.append('circle').attr('cx',val(v)).attr('cy',mid).attr('r',2).attr('fill','none').attr('stroke','var(--mem-alert)'));
         });
 
-        g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(d3.axisBottom(val).ticks(6));
-        g.append('g').attr('class','axis').call(d3.axisLeft(band).tickFormat(d => d.length>16 ? d.slice(0,14)+'..' : d));
-$(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-12)"))
+        g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(d3.axisBottom(val).ticks(6).tickFormat(vFmt).tickSize(tickSz).tickSizeOuter(0));
+        g.append('g').attr('class','axis').call(d3.axisLeft(band).tickSize(tickSz).tickSizeOuter(0).tickFormat(d => d.length>20 ? d.slice(0,18)+'…' : d));
+        window.__mem_core.drawBoxFrame(g, w, h, val, null, frame);
+$(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
     } else {
-        const margin = {top:10, right:15, bottom:35, left:55};
+        const margin = {top:12, right:16, bottom:38, left:window.__mem_core.leftMargin(_vT, vFmt, 54)};
         const w = W - margin.left - margin.right;
         const h = Math.min(w*0.6, 250);
         const svg = container.append('svg').attr('width', W).attr('height', h + margin.top + margin.bottom);
         const g = svg.append('g').attr('transform', 'translate('+margin.left+','+margin.top+')');
 
         const band = d3.scaleBand().domain(boxes.map(b=>b.group)).range([0,w]).padding(0.3);
-        const val = d3.scaleLinear().domain([vExt[0]-vPad, vExt[1]+vPad]).range([h,0]);
+        const val = d3.scaleLinear().domain(vDom).range([h,0]);
         const bw = band.bandwidth();
 
         g.append('g').attr('class','grid').call(d3.axisLeft(val).tickSize(-w).tickFormat(''));
@@ -1421,9 +1561,10 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-12)"))
             (b.outliers||[]).forEach(v => g.append('circle').attr('cx',mid).attr('cy',val(v)).attr('r',2).attr('fill','none').attr('stroke','var(--mem-alert)'));
         });
 
-        g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(d3.axisBottom(band).tickFormat(d => d.length>12 ? d.slice(0,10)+'..' : d));
-        g.append('g').attr('class','axis').call(d3.axisLeft(val).ticks(6));
-$(_axis_labels_js(xlabel, ylabel))
+        g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(d3.axisBottom(band).tickSize(tickSz).tickSizeOuter(0).tickFormat(d => d.length>14 ? d.slice(0,12)+'…' : d));
+        g.append('g').attr('class','axis').call(d3.axisLeft(val).ticks(6).tickFormat(vFmt).tickSize(tickSz).tickSizeOuter(0));
+        window.__mem_core.drawBoxFrame(g, w, h, null, val, frame);
+$(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
     }
 })();
 """
@@ -1450,23 +1591,26 @@ at ramped alpha (outer→inner), a solid central line, and one legend entry per 
 function _render_fan_js(id::String, data_json::String, fan_json::String;
                         median_key::String="med", central_label::String="Median",
                         ref_lines_json::String="[]",
+                        regions_json::String="[]",
+                        x_ticks_json::String="null",
+                        integer_x::Bool=false,
+                        y_domain::Union{Nothing,Tuple{<:Real,<:Real}}=nothing,
+                        frame::Symbol=:box, ci_style::Symbol=:band_dashed,
                         xlabel::String="", ylabel::String="")
+    xaxis_js = _xaxis_js(x_ticks_json, integer_x)
+    ydom_js = y_domain === nothing ? "null" : "[$(_json(float(y_domain[1]))), $(_json(float(y_domain[2])))]"
     """
 (function() {
     const data = $(data_json);
     const fan = $(fan_json);
     const refLines = $(ref_lines_json);
+    const regions = $(regions_json);
     const medKey = $(_json(median_key));
     const centralLabel = $(_json(central_label));
-
-    const container = d3.select('#$(id)');
-    const W = Math.max(container.node().clientWidth - 24, 280);
-    const margin = {top:10, right:15, bottom:35, left:55};
-    const w = W - margin.left - margin.right;
-    const h = Math.min(w * 0.6, 250);
-
-    const svg = container.append('svg').attr('width', W).attr('height', h + margin.top + margin.bottom);
-    const g = svg.append('g').attr('transform', 'translate('+margin.left+','+margin.top+')');
+    const frame = $(_json(String(frame)));
+    const ciStyle = $(_json(String(ci_style)));
+    const fixedYDom = $(ydom_js);
+    const tickSz = frame === 'box' ? -3.5 : 4;
 
     const xVals = data.map(d => d.x);
     const allY = [];
@@ -1477,13 +1621,55 @@ function _render_fan_js(id::String, data_json::String, fan_json::String;
     data.forEach(d => { if(d[medKey]!==null && d[medKey]!==undefined) allY.push(d[medKey]); });
     refLines.forEach(r => { if((r.axis||'y') !== 'x') allY.push(r.value); });
 
-    const x = d3.scaleLinear().domain(d3.extent(xVals)).range([0,w]);
     const yExt = d3.extent(allY);
     const yPad = (yExt[1]-yExt[0])*0.08 || 1;
-    const y = d3.scaleLinear().domain([yExt[0]-yPad, yExt[1]+yPad]).range([h,0]);
+    const yDom = fixedYDom || [yExt[0]-yPad, yExt[1]+yPad];
+
+    const container = d3.select('#$(id)');
+    const W = Math.max(container.node().clientWidth - 24, 280);
+    const _yPre = d3.scaleLinear().domain(yDom).range([240, 0]);
+    const _yT = _yPre.ticks(6);
+    const yFmt = window.__mem_core.uniformTickFormat(_yT);
+    const margin = {top:12, right:16, bottom:38, left:window.__mem_core.leftMargin(_yT, yFmt, 54)};
+    const w = W - margin.left - margin.right;
+    const h = Math.min(w * 0.6, 250);
+
+    const svg = container.append('svg').attr('width', W).attr('height', h + margin.top + margin.bottom);
+    const g = svg.append('g').attr('transform', 'translate('+margin.left+','+margin.top+')');
+
+    const x = d3.scaleLinear().domain(d3.extent(xVals)).range([0,w]);
+    const y = d3.scaleLinear().domain(yDom).range([h,0]);
 
     // Grid
     g.append('g').attr('class','grid').call(d3.axisLeft(y).tickSize(-w).tickFormat(''));
+
+    // Shaded x-regions (e.g. forecast zone, recession bands)
+    regions.forEach(rg => {
+        g.append('rect').attr('x', x(rg.x0)).attr('y', 0)
+            .attr('width', Math.max(0, x(rg.x1) - x(rg.x0))).attr('height', h)
+            .attr('fill', seriesColor(rg.color || '#94A3B8')).attr('opacity', rg.alpha || 0.14);
+    });
+
+    // Nested bands (outer→inner, ramped alpha)
+    fan.forEach((b, bi) => {
+        const bcol = seriesColor(b.color || 'var(--mem-series-1)');
+        if(ciStyle !== 'dashed') {
+            const area = d3.area().x(d => x(d.x))
+                .y0(d => y(d[b.lo_key]!==null ? d[b.lo_key] : 0))
+                .y1(d => y(d[b.hi_key]!==null ? d[b.hi_key] : 0))
+                .defined(d => d[b.lo_key]!==null && d[b.lo_key]!==undefined && d[b.hi_key]!==null && d[b.hi_key]!==undefined);
+            g.append('path').datum(data).attr('d', area)
+                .attr('fill', bcol).attr('opacity', b.alpha || 0.15);
+        }
+        if(bi === 0 && (ciStyle === 'band_dashed' || ciStyle === 'dashed')) {
+            const hiLine = d3.line().x(d=>x(d.x)).y(d=>y(d[b.hi_key])).defined(d=>d[b.hi_key]!==null && d[b.hi_key]!==undefined);
+            const loLine = d3.line().x(d=>x(d.x)).y(d=>y(d[b.lo_key])).defined(d=>d[b.lo_key]!==null && d[b.lo_key]!==undefined);
+            g.append('path').datum(data).attr('d',hiLine).attr('fill','none')
+                .attr('stroke',bcol).attr('stroke-width',0.85).attr('stroke-dasharray','4,2.5').attr('opacity',0.75);
+            g.append('path').datum(data).attr('d',loLine).attr('fill','none')
+                .attr('stroke',bcol).attr('stroke-width',0.85).attr('stroke-dasharray','4,2.5').attr('opacity',0.75);
+        }
+    });
 
     // Reference lines
     refLines.forEach(r => {
@@ -1496,16 +1682,6 @@ function _render_fan_js(id::String, data_json::String, fan_json::String;
         }
     });
 
-    // Nested bands (outer→inner, ramped alpha)
-    fan.forEach(b => {
-        const area = d3.area().x(d => x(d.x))
-            .y0(d => y(d[b.lo_key]!==null ? d[b.lo_key] : 0))
-            .y1(d => y(d[b.hi_key]!==null ? d[b.hi_key] : 0))
-            .defined(d => d[b.lo_key]!==null && d[b.lo_key]!==undefined && d[b.hi_key]!==null && d[b.hi_key]!==undefined);
-        g.append('path').datum(data).attr('d', area)
-            .attr('fill', seriesColor(b.color || 'var(--mem-series-1)')).attr('opacity', b.alpha || 0.15);
-    });
-
     // Central (median/mean) line
     const medColor = seriesColor(fan.length > 0 ? (fan[fan.length-1].color || 'var(--mem-series-1)') : 'var(--mem-series-1)');
     const mline = d3.line().x(d => x(d.x)).y(d => y(d[medKey]))
@@ -1513,17 +1689,20 @@ function _render_fan_js(id::String, data_json::String, fan_json::String;
     g.append('path').datum(data).attr('d', mline)
         .attr('fill','none').attr('stroke', medColor).attr('stroke-width', 2);
 
-    // Axes
-    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(d3.axisBottom(x).ticks(Math.min(xVals.length,8)));
-    g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(6));
+    // Axes + optional closed 4-spine box
+    $(xaxis_js)
+    g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(6).tickFormat(yFmt).tickSize(tickSz).tickSizeOuter(0));
+    window.__mem_core.drawBoxFrame(g, w, h, $(x_ticks_json == "null" ? "x" : "null"), y, frame);
 
-$(_axis_labels_js(xlabel, ylabel))
+$(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
 
-    // Legend — one entry per band (quantile pair) + the central line, width-aware (PLT-16)
+    // External centered bottom legend
     const fanEntries = fan.map(b => ({label:b.label, color:b.color || 'var(--mem-series-1)',
         type:'rect', alpha: b.alpha || 0.15}));
     fanEntries.push({label:centralLabel, color:medColor, type:'line'});
-    window.__mem_core.legend(g, fanEntries, w, 0);
+    const legY = h + ($(_json(xlabel)) ? 42 : 28);
+    const legH = window.__mem_core.legend(g, fanEntries, w, 0, legY);
+    if(legH > 0) svg.attr('height', h + margin.top + margin.bottom + legH + 4);
 
     // Tooltip (crosshair nearest)
     svg.append('rect').attr('width',W).attr('height',h+margin.top+margin.bottom)
@@ -1567,30 +1746,16 @@ event study — a continuous ribbon over-smooths discrete coefficients; PLT-17).
 function _render_whisker_js(id::String, data_json::String;
                             color::String=_PLOT_SERIES[1], point_label::String="Estimate",
                             ref_lines_json::String="[]", integer_x::Bool=true,
+                            frame::Symbol=:open,
                             xlabel::String="", ylabel::String="")
-    xaxis_js = integer_x ?
-        ("const _xd = x.domain();\n" *
-         "    const _ixv = [];\n" *
-         "    for (let _v = Math.ceil(_xd[0]); _v <= Math.floor(_xd[1]); _v++) _ixv.push(_v);\n" *
-         "    const _ixs = Math.max(1, Math.ceil(_ixv.length / 12));\n" *
-         "    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')\n" *
-         "        .call(d3.axisBottom(x).tickValues(_ixv.filter((_,i) => i % _ixs === 0)).tickFormat(d3.format('d')));") :
-        ("g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')\n" *
-         "        .call(d3.axisBottom(x).ticks(Math.min(data.length,10)));")
+    xaxis_js = _xaxis_js("null", integer_x; max_int_ticks=12)
     """
 (function() {
     const data = $(data_json);
     const refLines = $(ref_lines_json);
     const pointLabel = $(_json(point_label));
-
-    const container = d3.select('#$(id)');
-    const W = Math.max(container.node().clientWidth - 24, 280);
-    const margin = {top:10, right:15, bottom:35, left:55};
-    const w = W - margin.left - margin.right;
-    const h = Math.min(w * 0.6, 250);
-
-    const svg = container.append('svg').attr('width', W).attr('height', h + margin.top + margin.bottom);
-    const g = svg.append('g').attr('transform', 'translate('+margin.left+','+margin.top+')');
+    const frame = $(_json(String(frame)));
+    const tickSz = frame === 'box' ? -3.5 : 4;
 
     const xVals = data.map(d => d.x);
     const allY = [];
@@ -1599,10 +1764,24 @@ function _render_whisker_js(id::String, data_json::String;
 
     const xExt = d3.extent(xVals);
     const xPad = (xExt[1]-xExt[0])*0.06 || 0.5;
-    const x = d3.scaleLinear().domain([xExt[0]-xPad, xExt[1]+xPad]).range([0,w]);
     const yExt = d3.extent(allY);
     const yPad = (yExt[1]-yExt[0])*0.08 || 1;
-    const y = d3.scaleLinear().domain([yExt[0]-yPad, yExt[1]+yPad]).range([h,0]);
+    const yDom = [yExt[0]-yPad, yExt[1]+yPad];
+
+    const container = d3.select('#$(id)');
+    const W = Math.max(container.node().clientWidth - 24, 280);
+    const _yPre = d3.scaleLinear().domain(yDom).range([240, 0]);
+    const _yT = _yPre.ticks(6);
+    const yFmt = window.__mem_core.uniformTickFormat(_yT);
+    const margin = {top:12, right:16, bottom:38, left:window.__mem_core.leftMargin(_yT, yFmt, 54)};
+    const w = W - margin.left - margin.right;
+    const h = Math.min(w * 0.6, 250);
+
+    const svg = container.append('svg').attr('width', W).attr('height', h + margin.top + margin.bottom);
+    const g = svg.append('g').attr('transform', 'translate('+margin.left+','+margin.top+')');
+
+    const x = d3.scaleLinear().domain([xExt[0]-xPad, xExt[1]+xPad]).range([0,w]);
+    const y = d3.scaleLinear().domain(yDom).range([h,0]);
 
     // Grid
     g.append('g').attr('class','grid').call(d3.axisLeft(y).tickSize(-w).tickFormat(''));
@@ -1611,43 +1790,44 @@ function _render_whisker_js(id::String, data_json::String;
     refLines.forEach(r => {
         if((r.axis||'y') === 'x') {
             g.append('line').attr('x1',x(r.value)).attr('x2',x(r.value)).attr('y1',0).attr('y2',h)
-                .attr('stroke',seriesColor(r.color||'#999')).attr('stroke-width',1).attr('stroke-dasharray',r.dash||'4,3');
+                .attr('stroke',seriesColor(r.color||'#999')).attr('stroke-width',1.1).attr('stroke-dasharray',r.dash||'4,3');
         } else {
             g.append('line').attr('x1',0).attr('x2',w).attr('y1',y(r.value)).attr('y2',y(r.value))
-                .attr('stroke',seriesColor(r.color||'#999')).attr('stroke-width',1).attr('stroke-dasharray',r.dash||'4,3');
+                .attr('stroke',seriesColor(r.color||'#999')).attr('stroke-width',1.0).attr('stroke-dasharray',r.dash||'4,3');
         }
     });
 
     // Whiskers (+ caps) — skipped at the reference period (no CI there)
-    const capW = Math.max(3, Math.min(9, w / Math.max(data.length,1) * 0.3));
+    const capW = Math.min(6, Math.max(3, w / Math.max(data.length,1) * 0.3));
     const wcol = seriesColor('$(color)');
     data.forEach(d => {
         if(d.ref === 1 || d.lo===null || d.hi===null) return;
         g.append('line').attr('x1',x(d.x)).attr('x2',x(d.x)).attr('y1',y(d.lo)).attr('y2',y(d.hi))
-            .attr('stroke',wcol).attr('stroke-width',1.5);
+            .attr('stroke',wcol).attr('stroke-width',1.4);
         g.append('line').attr('x1',x(d.x)-capW/2).attr('x2',x(d.x)+capW/2).attr('y1',y(d.lo)).attr('y2',y(d.lo))
-            .attr('stroke',wcol).attr('stroke-width',1.5);
+            .attr('stroke',wcol).attr('stroke-width',1.4);
         g.append('line').attr('x1',x(d.x)-capW/2).attr('x2',x(d.x)+capW/2).attr('y1',y(d.hi)).attr('y2',y(d.hi))
-            .attr('stroke',wcol).attr('stroke-width',1.5);
+            .attr('stroke',wcol).attr('stroke-width',1.4);
     });
 
     // Points: filled dot per event time; HOLLOW marker at the reference period
     data.forEach(d => {
         if(d.y===null) return;
         if(d.ref === 1) {
-            g.append('circle').attr('cx',x(d.x)).attr('cy',y(d.y)).attr('r',5)
-                .attr('fill','none').attr('stroke',wcol).attr('stroke-width',1.6);
+            g.append('circle').attr('cx',x(d.x)).attr('cy',y(d.y)).attr('r',4.5)
+                .attr('fill','var(--mem-panel-bg)').attr('stroke',wcol).attr('stroke-width',1.6);
         } else {
-            g.append('circle').attr('cx',x(d.x)).attr('cy',y(d.y)).attr('r',4)
-                .attr('fill',wcol).attr('stroke','#fff').attr('stroke-width',0.8);
+            g.append('circle').attr('cx',x(d.x)).attr('cy',y(d.y)).attr('r',3.8)
+                .attr('fill',wcol).attr('stroke','var(--mem-panel-bg)').attr('stroke-width',0.8);
         }
     });
 
     // Axes
     $(xaxis_js)
-    g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(6));
+    g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(6).tickFormat(yFmt).tickSize(tickSz).tickSizeOuter(0));
+    window.__mem_core.drawBoxFrame(g, w, h, x, y, frame);
 
-$(_axis_labels_js(xlabel, ylabel))
+$(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
 
     // Tooltip (nearest event time)
     svg.append('rect').attr('width',W).attr('height',h+margin.top+margin.bottom)
@@ -1687,16 +1867,20 @@ error bars.
 function _render_coef_plot_js(id::String, data_json::String;
                               color::String=_PLOT_SERIES[1],
                               logx::Bool=false, ref_value::Real=0,
+                              frame::Symbol=:open,
                               xlabel::String="", ylabel::String="")
     """
 (function() {
     const data = $(data_json);
     const logx = $(logx ? "true" : "false");
     const refValue = $(_json(float(ref_value)));
+    const frame = $(_json(String(frame)));
+    const tickSz = frame === 'box' ? -3.5 : 4;
 
     const container = d3.select('#$(id)');
     const W = Math.max(container.node().clientWidth - 24, 280);
-    const margin = {top:10, right:15, bottom:35, left:100};
+    const maxLbl = d3.max(data, d => (d.name||'').length) || 6;
+    const margin = {top:12, right:16, bottom:38, left:Math.min(160, Math.max(70, Math.ceil(maxLbl * 6.8 + 20)))};
     const w = W - margin.left - margin.right;
     const h = Math.max(data.length * 28, 120);
 
@@ -1720,10 +1904,15 @@ function _render_coef_plot_js(id::String, data_json::String;
     }
     const y = d3.scaleBand().domain(data.map(d => d.name)).range([0, h]).padding(0.3);
 
-    // Grid
+    // Subtle vertical grid + horizontal row guide rules
     g.append('g').attr('class','grid')
         .call(d3.axisBottom(x).tickSize(h).tickFormat(''))
         .attr('transform','translate(0,0)');
+    data.forEach(d => {
+        const ym = y(d.name) + y.bandwidth()/2;
+        g.append('line').attr('x1', 0).attr('x2', w).attr('y1', ym).attr('y2', ym)
+            .attr('stroke', 'var(--mem-grid)').attr('stroke-width', 0.5);
+    });
 
     const ccol = seriesColor('$(color)');
 
@@ -1731,7 +1920,7 @@ function _render_coef_plot_js(id::String, data_json::String;
     g.append('line')
         .attr('x1', x(refValue)).attr('x2', x(refValue))
         .attr('y1', 0).attr('y2', h)
-        .attr('stroke', 'var(--mem-alert)').attr('stroke-width', 1)
+        .attr('stroke', 'var(--mem-alert)').attr('stroke-width', 1.1)
         .attr('stroke-dasharray', '6,3');
 
     // CI whiskers (horizontal lines)
@@ -1742,52 +1931,42 @@ function _render_coef_plot_js(id::String, data_json::String;
         .attr('y1', d => y(d.name) + y.bandwidth()/2)
         .attr('y2', d => y(d.name) + y.bandwidth()/2)
         .attr('stroke', ccol)
-        .attr('stroke-width', 1.5);
+        .attr('stroke-width', 1.4);
 
     // CI caps (vertical lines at ends)
-    const capH = y.bandwidth() * 0.4;
+    const capH = Math.min(6, y.bandwidth() * 0.4);
     g.selectAll('.ci-cap-lo').data(data).join('line')
         .attr('class', 'ci-cap-lo')
         .attr('x1', d => x(d.ci_lo)).attr('x2', d => x(d.ci_lo))
         .attr('y1', d => y(d.name) + y.bandwidth()/2 - capH/2)
         .attr('y2', d => y(d.name) + y.bandwidth()/2 + capH/2)
-        .attr('stroke', ccol).attr('stroke-width', 1.5);
+        .attr('stroke', ccol).attr('stroke-width', 1.4);
     g.selectAll('.ci-cap-hi').data(data).join('line')
         .attr('class', 'ci-cap-hi')
         .attr('x1', d => x(d.ci_hi)).attr('x2', d => x(d.ci_hi))
         .attr('y1', d => y(d.name) + y.bandwidth()/2 - capH/2)
         .attr('y2', d => y(d.name) + y.bandwidth()/2 + capH/2)
-        .attr('stroke', ccol).attr('stroke-width', 1.5);
+        .attr('stroke', ccol).attr('stroke-width', 1.4);
 
-    // Effect bars (from the reference to the effect) — linear scale only
-    if(!logx) {
-        g.selectAll('.effect-bar').data(data).join('rect')
-            .attr('class', 'effect-bar')
-            .attr('x', d => x(Math.min(refValue, d.effect)))
-            .attr('y', d => y(d.name) + y.bandwidth() * 0.15)
-            .attr('width', d => Math.abs(x(d.effect) - x(refValue)))
-            .attr('height', y.bandwidth() * 0.7)
-            .attr('fill', ccol)
-            .attr('opacity', 0.7);
-    }
-
-    // Effect dots (circles at effect value)
+    // Effect dots (clean dot-and-whisker markers without translucent bar overlay)
     g.selectAll('.effect-dot').data(data).join('circle')
         .attr('class', 'effect-dot')
         .attr('cx', d => x(d.effect))
         .attr('cy', d => y(d.name) + y.bandwidth()/2)
-        .attr('r', 4)
+        .attr('r', 3.8)
         .attr('fill', ccol)
-        .attr('stroke', '#fff')
-        .attr('stroke-width', 1);
+        .attr('stroke', 'var(--mem-panel-bg)')
+        .attr('stroke-width', 0.9);
 
     // Axes
-    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')
-        .call(d3.axisBottom(x).ticks(8));
-    g.append('g').attr('class','axis')
-        .call(d3.axisLeft(y));
+    const xFmt = window.__mem_core.uniformTickFormat(x.ticks(8));
+    const _cAx = d3.axisBottom(x).ticks(8).tickSize(tickSz).tickSizeOuter(0);
+    if(!logx) _cAx.tickFormat(xFmt);
+    g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')').call(_cAx);
+    g.append('g').attr('class','axis').call(d3.axisLeft(y).tickSize(tickSz).tickSizeOuter(0));
+    window.__mem_core.drawBoxFrame(g, w, h, x, null, frame);
 
-$(_axis_labels_js(xlabel, ylabel; yl_y="-85"))
+$(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
 
     // Tooltip
     svg.append('rect').attr('width',W).attr('height',h+margin.top+margin.bottom)
@@ -1827,7 +2006,10 @@ function _render_occbin_panel_js(id::String, data_json::String;
                                  bind_label::String="Binding",
                                  lin_color::String=_PLOT_SERIES[3],
                                  pw_color::String=_PLOT_SERIES[1],
-                                 bind_color::String=_PLOT_ALERT)
+                                 bind_color::String=_PLOT_ALERT,
+                                 integer_x::Bool=true,
+                                 frame::Symbol=:box)
+    xaxis_js = _xaxis_js("null", integer_x)
     """
 (function() {
     const data = $(data_json);
@@ -1835,15 +2017,8 @@ function _render_occbin_panel_js(id::String, data_json::String;
     const pwLabel = $(_json(pw_label));
     const bindLabel = $(_json(bind_label));
     const tipLabel = $(_json(xlabel));
-
-    const container = d3.select('#$(id)');
-    const W = Math.max(container.node().clientWidth - 24, 280);
-    const margin = {top:10, right:15, bottom:35, left:55};
-    const w = W - margin.left - margin.right;
-    const h = Math.min(w * 0.6, 250);
-
-    const svg = container.append('svg').attr('width', W).attr('height', h + margin.top + margin.bottom);
-    const g = svg.append('g').attr('transform', 'translate('+margin.left+','+margin.top+')');
+    const frame = $(_json(String(frame)));
+    const tickSz = frame === 'box' ? -3.5 : 4;
 
     // Compute domains
     const xVals = data.map(d => d.h);
@@ -1851,10 +2026,24 @@ function _render_occbin_panel_js(id::String, data_json::String;
     data.forEach(d => { if(d.lin!==null) allY.push(d.lin); if(d.pw!==null) allY.push(d.pw); });
     allY.push(0);
 
-    const x = d3.scaleLinear().domain(d3.extent(xVals)).range([0, w]);
     const yExt = d3.extent(allY);
     const yPad = (yExt[1] - yExt[0]) * 0.08 || 0.1;
-    const y = d3.scaleLinear().domain([yExt[0] - yPad, yExt[1] + yPad]).range([h, 0]);
+    const yDom = [yExt[0] - yPad, yExt[1] + yPad];
+
+    const container = d3.select('#$(id)');
+    const W = Math.max(container.node().clientWidth - 24, 280);
+    const _yPre = d3.scaleLinear().domain(yDom).range([240, 0]);
+    const _yT = _yPre.ticks(6);
+    const yFmt = window.__mem_core.uniformTickFormat(_yT);
+    const margin = {top:12, right:16, bottom:38, left:window.__mem_core.leftMargin(_yT, yFmt, 54)};
+    const w = W - margin.left - margin.right;
+    const h = Math.min(w * 0.6, 250);
+
+    const svg = container.append('svg').attr('width', W).attr('height', h + margin.top + margin.bottom);
+    const g = svg.append('g').attr('transform', 'translate('+margin.left+','+margin.top+')');
+
+    const x = d3.scaleLinear().domain(d3.extent(xVals)).range([0, w]);
+    const y = d3.scaleLinear().domain(yDom).range([h, 0]);
 
     // Grid
     g.append('g').attr('class','grid').call(d3.axisLeft(y).tickSize(-w).tickFormat(''));
@@ -1879,7 +2068,7 @@ function _render_occbin_panel_js(id::String, data_json::String;
     // Zero reference line
     g.append('line').attr('x1', 0).attr('x2', w)
         .attr('y1', y(0)).attr('y2', y(0))
-        .attr('stroke', 'var(--mem-zero)').attr('stroke-width', 1).attr('stroke-dasharray', '4,3');
+        .attr('stroke', 'var(--mem-zero)').attr('stroke-width', 0.95);
 
     // Linear line (dashed)
     const linLine = d3.line().x(d => x(d.h)).y(d => y(d.lin)).defined(d => d.lin !== null);
@@ -1893,18 +2082,20 @@ function _render_occbin_panel_js(id::String, data_json::String;
         .attr('fill', 'none').attr('stroke', pcol).attr('stroke-width', 1.8);
 
     // Axes
-    g.append('g').attr('class','axis').attr('transform', 'translate(0,'+h+')')
-        .call(d3.axisBottom(x).ticks(Math.min(xVals.length, 8)));
-    g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(6));
+    $(xaxis_js)
+    g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(6).tickFormat(yFmt).tickSize(tickSz).tickSizeOuter(0));
+    window.__mem_core.drawBoxFrame(g, w, h, x, y, frame);
 
-$(_axis_labels_js(xlabel, ylabel))
+$(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
 
-    // Legend — shared width-aware engine (PLT-16)
-    window.__mem_core.legend(g, [
+    // External centered bottom legend — shared width-aware engine (PLT-16)
+    const legY = h + ($(_json(xlabel)) ? 42 : 28);
+    const legH = window.__mem_core.legend(g, [
         {label:linLabel, color:'$(lin_color)', type:'line', dash:'6,3'},
         {label:pwLabel, color:'$(pw_color)', type:'line'},
         {label:bindLabel, color:'$(bind_color)', type:'rect', alpha:0.15}
-    ], w, 0);
+    ], w, 0, legY);
+    if(legH > 0) svg.attr('height', h + margin.top + margin.bottom + legH + 4);
 
     // Tooltip
     svg.append('rect').attr('width', W).attr('height', h + margin.top + margin.bottom)
@@ -1930,20 +2121,21 @@ end
 # =============================================================================
 
 function _render_body_single(panel::_PanelSpec; title::String="",
-                             source::String="", note::String="")
+                             subtitle::String="", source::String="", note::String="")
     html = ""
     if !isempty(title)
         html *= "<div class=\"figure-title\">$(_esc_html(title))</div>\n"
     end
-    html *= """<div class="panel-grid" style="--mem-panel-width: 100%;">
+    if !isempty(subtitle)
+        html *= "<div class=\"figure-subtitle\">$(_esc_html(subtitle))</div>\n"
+    end
+    show_ptitle = !isempty(strip(panel.title)) && strip(panel.title) != strip(title)
+    ptitle_html = show_ptitle ? "<div class=\"panel-title\">$(_esc_html(panel.title))</div>\n" : ""
+    html *= """<div class="panel-grid" style="--mem-ncols: 1; --mem-panel-width: 100%;">
 <div class="panel">
-<div class="panel-title">$(_esc_html(panel.title))</div>
-<div id="$(panel.id)"></div>
+$(ptitle_html)<div id="$(panel.id)"></div>
 </div>
 </div>"""
-    # C7: a cap/figure note must stay visible even on a single-panel figure —
-    # _render_body_figure already appends it; the single-panel path must too, or
-    # any "showing k of N" truncation note silently vanishes.
     if !isempty(source)
         html *= "\n<div class=\"figure-source\">$(_esc_html(source))</div>"
     end
@@ -1954,17 +2146,21 @@ function _render_body_single(panel::_PanelSpec; title::String="",
 end
 
 function _render_body_figure(panels::Vector{_PanelSpec}; title::String="",
-                             source::String="", note::String="", ncols::Int=0)
+                             subtitle::String="", source::String="", note::String="", ncols::Int=0)
+    nc = ncols <= 1 ? 1 : ncols
     col_width = ncols <= 1 ? "100%" : "$(round(Int, 100 / ncols))%"
     html = ""
     if !isempty(title)
         html *= "<div class=\"figure-title\">$(_esc_html(title))</div>\n"
     end
-    html *= "<div class=\"panel-grid\" style=\"--mem-panel-width: $(col_width);\">\n"
+    if !isempty(subtitle)
+        html *= "<div class=\"figure-subtitle\">$(_esc_html(subtitle))</div>\n"
+    end
+    html *= "<div class=\"panel-grid\" style=\"--mem-ncols: $(nc); --mem-panel-width: $(col_width);\">\n"
     for p in panels
+        ptitle_html = isempty(strip(p.title)) ? "" : "<div class=\"panel-title\">$(_esc_html(p.title))</div>\n"
         html *= """<div class="panel">
-<div class="panel-title">$(_esc_html(p.title))</div>
-<div id="$(p.id)"></div>
+$(ptitle_html)<div id="$(p.id)"></div>
 </div>\n"""
     end
     html *= "</div>\n"
@@ -1985,7 +2181,9 @@ end
 Compose multiple panels into a single PlotOutput HTML document.
 """
 function _make_plot(panels::Vector{_PanelSpec}; title::String="",
-                    ncols::Int=0, source::String="", note::String="")
+                    subtitle::String="", ncols::Int=0,
+                    source::String="", note::String="",
+                    profile::Symbol=:time_series, share_y::Symbol=:none)
     # Auto-determine columns
     if ncols <= 0
         ncols = length(panels) <= 2 ? 1 : min(length(panels), 3)
@@ -1993,9 +2191,9 @@ function _make_plot(panels::Vector{_PanelSpec}; title::String="",
 
     css = _render_css(ncols)
     if length(panels) == 1
-        body = _render_body_single(panels[1]; title=title, source=source, note=note)
+        body = _render_body_single(panels[1]; title=title, subtitle=subtitle, source=source, note=note)
     else
-        body = _render_body_figure(panels; title=title, source=source,
+        body = _render_body_figure(panels; title=title, subtitle=subtitle, source=source,
                                    note=note, ncols=ncols)
     end
     scripts = join([p.js for p in panels], "\n")
@@ -2003,7 +2201,8 @@ function _make_plot(panels::Vector{_PanelSpec}; title::String="",
     doc_title = isempty(title) ? "MacroEconometricModels Plot" : title
     html = _render_html(; title=doc_title, css=css, body=body, scripts=scripts)
     fragment = _render_fragment(; css=css, body=body, scripts=scripts)
-    return PlotOutput(html, fragment)
+    fig_spec = _FigureSpec(panels, title, subtitle, ncols, source, note, profile, share_y)
+    return PlotOutput(html, fragment, fig_spec)
 end
 
 # =============================================================================

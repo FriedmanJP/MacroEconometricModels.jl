@@ -1095,10 +1095,11 @@ end
         @test M._cap_note("factors", 8, 8, "") == ""
         @test M._cap_note("variables", 4, 8, "max_vars") == "Showing 4 of 8 variables (raise with max_vars=)."
 
-        # Nonnegative vertical bar guard in stacked & grouped branches
+        # Nonnegative bar guards in horizontal (vMin) and vertical (yMin) branches
         jb = M._render_bar_js("pb_nonneg", "[{\"x\":\"A\",\"v\":1.0}]",
                               M._series_json(["v"], [M._PLOT_SERIES[1]]; keys=["v"]))
-        @test count("yMin < 0 ? yPad : 0", jb) == 2
+        @test occursin("vMin<0?vPad:0", jb)
+        @test occursin("yMin < 0 ? yPad : 0", jb)
 
         # Dark-surface CSS vars and live seriesColor mapping
         css = M._render_css(1)
@@ -1136,5 +1137,168 @@ end
         @test occursin("\"lo_key\":\"lo\"", plc.html)
         @test occursin("\"hi_key\":\"hi\"", plc.html)
         @test !occursin("\"lower\":[", plc.html)
+    end
+
+    # -------------------------------------------------------------------------
+    # PX-02 (#955) — scene IR, DejaVu font metrics, SVG core primitives
+    # -------------------------------------------------------------------------
+    @testset "PX-02 scene IR, font metrics, ticks, scales, LUTs, theme (#955)" begin
+        # Vendored font path & font metrics
+        fdir = M._plot_fonts_dir()
+        @test isdir(fdir)
+        @test isfile(joinpath(fdir, "DejaVuSans.ttf"))
+        @test isfile(joinpath(fdir, "DejaVuSans-Bold.ttf"))
+
+        @test M._measure_text_px("GDP", 12) > 0
+        @test M._measure_text_px("GDP", 12) < M._measure_text_px("WWW", 12)
+        @test M._measure_text_px("α θ Δ", 12) > 0
+        @test M._measure_text_px("β\u0302", 12) ≈ M._measure_text_px("β", 12)
+        @test M._measure_text_px("GDP", 12; bold=true) > M._measure_text_px("GDP", 12; bold=false)
+
+        # Nice ticks (integer + uniform fixed-decimal + flat fallback)
+        ivals, ilabs = M._svg_nice_ticks(0, 10, 6; integer=true)
+        @test all(v -> isapprox(v, round(v); atol=1e-9), ivals)
+        @test all(l -> !occursin('.', l), ilabs)
+
+        cvals, clabs = M._svg_nice_ticks(0.0, 0.75, 5; integer=false)
+        @test length(cvals) == length(clabs) >= 2
+        decs = [occursin('.', l) ? length(split(l, '.')[2]) : 0 for l in clabs]
+        @test length(unique(decs)) == 1
+
+        fvals, flabs = M._svg_nice_ticks(5.0, 5.0, 5)
+        @test !isempty(fvals) && all(isfinite, fvals) && length(fvals) == length(flabs)
+
+        # Scales
+        ls = M._LinearScale(0.0, 10.0, 0.0, 100.0)
+        @test ls(0.0) ≈ 0.0 && ls(5.0) ≈ 50.0 && ls(10.0) ≈ 100.0
+        lgs = M._LogScale(1.0, 100.0, 0.0, 200.0)
+        @test lgs(1.0) ≈ 0.0 && lgs(10.0) ≈ 100.0 && lgs(100.0) ≈ 200.0
+        bs = M._BandScale(["A", "B", "C"], 0.0, 300.0, 0.2)
+        @test M._bandwidth(bs) > 0
+        @test M._band_center(bs, "A") < M._band_center(bs, "B") < M._band_center(bs, "C")
+
+        # XML escaping & NaN-splitting path builders
+        escaped = M._esc_xml("a & b < c > \"d\" 'e'\x01\t\n")
+        @test escaped == "a &amp; b &lt; c &gt; &quot;d&quot; &#39;e&#39;\t\n"
+
+        slin = M._LinearScale(1.0, 5.0, 0.0, 40.0)
+        sy = M._LinearScale(0.0, 4.0, 40.0, 0.0)
+        p_nan = M._svg_polyline_path([1.0, 2.0, 3.0, 4.0, 5.0], [1.0, 2.0, NaN, 3.0, 4.0], slin, sy)
+        @test count(==('M'), p_nan) == 2
+
+        b_nan = M._svg_band_path([1.0, 2.0, 3.0, 4.0, 5.0],
+                                 [0.0, 0.5, NaN, 1.0, 1.5],
+                                 [2.0, 2.5, NaN, 3.0, 3.5], slin, sy)
+        @test count(==('M'), b_nan) == 2
+        @test count(==('Z'), b_nan) == 2
+
+        # 33-stop ColorBrewer LUTs
+        @test M._svg_color_blues(0.0) != M._svg_color_blues(1.0)
+        @test M._svg_color_rdbu(0.5) == "#f7f7f7"
+        @test M._svg_color_rdbu(0.0) != M._svg_color_rdbu(1.0)
+
+        # Theme resolver & color variable resolution
+        th_cs = M._svg_theme(:default; profile=:cross_section)
+        @test th_cs.frame === :open && th_cs.ci_style === :whisker && th_cs.bg == "#FFFFFF"
+        th_ts = M._svg_theme(:default; profile=:time_series)
+        @test th_ts.frame === :box && th_ts.ci_style === :band_dashed
+        th_dk = M._svg_theme(:dark; frame=:open, ci_style=:band)
+        @test th_dk.frame === :open && th_dk.ci_style === :band && th_dk.bg == "#0f1419"
+        @test_throws ArgumentError M._svg_theme(:bogus)
+        @test_throws ArgumentError M._svg_theme(:default; profile=:bogus)
+        @test_throws ArgumentError M._svg_theme(:default; frame=:bogus)
+        @test_throws ArgumentError M._svg_theme(:default; ci_style=:bogus)
+
+        @test M._resolve_svg_color("var(--mem-alert)", th_dk) == M._PLOT_ALERT_DARK
+        @test M._resolve_svg_color("var(--mem-series-1)", th_dk) == M._PLOT_SERIES_DARK[1]
+        @test M._resolve_svg_color(M._PLOT_SERIES[1], th_dk) == M._PLOT_SERIES_DARK[1]
+
+        # Minimal RFC 8259 JSON parser
+        parsed = M._parse_plot_json("{\"a\":[1,-2.5,true,false,null,\"hi\\n\\u0041\"]}")
+        @test parsed["a"][1] == 1.0 && parsed["a"][2] == -2.5
+        @test parsed["a"][3] === true && parsed["a"][4] === false && parsed["a"][5] === nothing
+        @test parsed["a"][6] == "hi\nA"
+        @test_throws ArgumentError M._parse_plot_json("{bad}")
+        @test_throws ArgumentError M._parse_plot_json("{\"a\":1} trailing")
+
+        # Back-compat PlotOutput & _PanelSpec constructors + _make_plot FigureSpec
+        p1 = PlotOutput("<html>1</html>")
+        p2 = PlotOutput("<html>2</html>", "<div>2</div>")
+        ps_old = M._PanelSpec("id1", "Title", "")
+        @test p1.spec === nothing && p2.spec === nothing && ps_old.spec === nothing
+        pfig = M._make_plot([ps_old]; title="Fig Title", subtitle="Sample 2000–2020",
+                            source="Fred", note="Note text", profile=:cross_section, share_y=:row)
+        @test pfig.spec isa M._FigureSpec
+        @test pfig.spec.subtitle == "Sample 2000–2020"
+        @test pfig.spec.profile === :cross_section
+        @test pfig.spec.share_y === :row
+    end
+
+    # -------------------------------------------------------------------------
+    # PDES-03..05 (#965, #966, #967 core) — publication scheme, CSS Grid, dates
+    # -------------------------------------------------------------------------
+    @testset "PDES-03..05 core scheme, layout, calendar dates & origin (#965, #966, #967)" begin
+        css3 = M._render_css(3)
+        @test occursin("display: grid", css3)
+        @test occursin("--mem-ncols: 3", css3)
+        @test occursin("--mem-panel-width: 33%", css3)
+        @test occursin(".figure-subtitle", css3)
+        @test occursin("tabular-nums", css3)
+        @test !occursin("border: 1px solid", css3)
+
+        # Single-panel duplicate title suppression & distinct panel title retention
+        p_dup = M._make_plot([M._PanelSpec("d1", "Same Title", "")];
+                             title="Same Title", subtitle="Sub Info")
+        @test occursin("<div class=\"figure-title\">Same Title</div>", p_dup.html)
+        @test occursin("<div class=\"figure-subtitle\">Sub Info</div>", p_dup.html)
+        @test !occursin("<div class=\"panel-title\">Same Title</div>", p_dup.html)
+
+        p_diff = M._make_plot([M._PanelSpec("d2", "Inner Title", "")]; title="Outer Title")
+        @test occursin("<div class=\"panel-title\">Inner Title</div>", p_diff.html)
+
+        # Dashed-perimeter CI band, dynamic left margin, uniform ticks, external legend
+        jl = M._render_line_js("p_ci", "[{\"x\":1,\"v\":1.0,\"lo\":0.5,\"hi\":1.5}]",
+                               M._series_json(["Est"], [M._PLOT_SERIES[1]]; keys=["v"]);
+                               bands_json="[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"name\":\"95% CI\",\"color\":\"#1B4F8A\",\"alpha\":0.16}]",
+                               ci_style=:band_dashed)
+        @test occursin("4,2.5", jl)
+        @test occursin("leftMargin", jl)
+        @test occursin("uniformTickFormat", jl)
+        @test occursin("svg.attr('height'", jl)
+
+        # Integer x ticks on fan, area, occbin; equal aspect scatter; clean coef plot
+        jf = M._render_fan_js("p_fi", "[{\"x\":0,\"q1\":0,\"q2\":2,\"med\":1}]",
+                              "[{\"lo_key\":\"q1\",\"hi_key\":\"q2\",\"label\":\"68%\"}]"; integer_x=true)
+        @test occursin("d3.format('d')", jf)
+        ja = M._render_area_js("p_ai", "[{\"x\":1,\"s1\":1.0}]",
+                               M._series_json(["S1"], [M._PLOT_SERIES[1]]; keys=["s1"]); integer_x=true)
+        @test occursin("d3.format('d')", ja)
+        jo = M._render_occbin_panel_js("p_oi", "[{\"h\":0,\"lin\":0.1,\"pw\":0.2,\"bind\":1}]"; integer_x=true)
+        @test occursin("d3.format('d')", jo)
+
+        jsc_eq = M._render_scatter_js("p_eq", "[{\"x\":0.5,\"y\":0.2,\"group\":\"G\"}]",
+                                      M._series_json(["G"], [M._PLOT_SERIES[1]]); aspect=:equal)
+        @test occursin("aspect === 'equal'", jsc_eq)
+        jcoef = M._render_coef_plot_js("p_cf", "[{\"name\":\"x1\",\"effect\":0.5,\"ci_lo\":0.1,\"ci_hi\":0.9}]")
+        @test !occursin("effect-bar", jcoef)
+
+        # Shade resolution (numeric 2/3/4-tuples + calendar strings + undated error)
+        r_num = M._resolve_shade_regions([(2, 5), (7, 9, "#d9d9d9", 0.3)], 1:10)
+        @test occursin("\"x0\":2.0", r_num) && occursin("\"x1\":9.0", r_num) && occursin("#d9d9d9", r_num)
+        qdates = ["2007Q3", "2007Q4", "2008Q1", "2009Q1", "2009Q2", "2009Q3"]
+        r_cal = M._resolve_shade_regions([("2007Q4", "2009Q2")], 1:6, qdates)
+        @test occursin("\"x0\":2.0", r_cal) && occursin("\"x1\":5.0", r_cal)
+        @test_throws ArgumentError M._resolve_shade_regions([("2007Q4", "2009Q2")], 1:6, nothing)
+
+        # Calendar date extrapolation + forecast-origin helper
+        @test M._extrapolate_forecast_dates(["2024Q4"], 2) == ["2025Q1", "2025Q2"]
+        @test M._extrapolate_forecast_dates(["2024-12"], 1) == ["2025-01"]
+        @test M._extrapolate_forecast_dates(["2024"], 1) == ["2025"]
+        @test M._extrapolate_forecast_dates(["obs1"], 2) == ["+1", "+2"]
+
+        oref, oreg = M._forecast_origin_json(4)
+        @test occursin("\"value\":0", oref) && occursin("\"axis\":\"x\"", oref)
+        @test occursin("\"x0\":0", oreg) && occursin("\"x1\":4", oreg)
+        @test occursin("var(--mem-forecast-tint)", oreg)
     end
 end

@@ -34,21 +34,31 @@ save_plot(p, "irf.html")       # save to file
 display_plot(p)                 # open in browser
 ```
 """
+abstract type _AbstractPanelSpec end
+abstract type _AbstractFigureSpec end
+
 struct PlotOutput
     html::String
     fragment::String
+    spec::Union{Nothing,_AbstractFigureSpec}
 end
 
-# Back-compatible single-argument constructor: no embeddable fragment (show falls
-# back to the full document). Keeps `PlotOutput(html)` call sites working.
-PlotOutput(html::AbstractString) = PlotOutput(String(html), "")
+# Back-compatible single- and two-argument constructors: keeps existing PlotOutput(html)
+# and PlotOutput(html, fragment) call sites working when no structured scene spec exists.
+PlotOutput(html::AbstractString) = PlotOutput(String(html), "", nothing)
+PlotOutput(html::AbstractString, fragment::AbstractString) =
+    PlotOutput(String(html), String(fragment), nothing)
 
 """Internal panel specification for multi-panel figures."""
 struct _PanelSpec
     id::String
     title::String
     js::String
+    spec::Union{Nothing,_AbstractPanelSpec}
 end
+
+_PanelSpec(id::AbstractString, title::AbstractString, js::AbstractString) =
+    _PanelSpec(String(id), String(title), String(js), nothing)
 
 # =============================================================================
 # Theme Constants
