@@ -242,7 +242,7 @@ function forecast(model::VARModel{T}, h::Int;
             # Bootstrap-B: rebuild a pseudo-sample from the point estimate, re-estimate.
             U_boot = model.U[rand(rng, 1:T_eff, T_eff), :]
             Y_boot = _simulate_var(Y_init, model.B, U_boot, T_eff + p)
-            m_star = estimate_var(Y_boot, p; check_stability=false)
+            m_star = _suppress_warnings(() -> estimate_var(Y_boot, p; check_stability=false))
             if stationary_only
                 max_mod = maximum(abs.(eigvals(companion_matrix(m_star.B, n, p))))
                 max_mod >= one(T) && continue        # discard explosive re-estimate
@@ -307,7 +307,7 @@ function select_lag_order(Y::AbstractMatrix{T}, max_p::Int; criterion::Symbol=:b
     size(Y, 1) <= max_p + 2 && throw(ArgumentError("Not enough observations"))
 
     ic = map(1:max_p) do p
-        m = estimate_var(@view(Y[(max_p - p + 1):end, :]), p)
+        m = _suppress_warnings(() -> estimate_var(@view(Y[(max_p - p + 1):end, :]), p; check_stability=false))
         criterion == :aic ? m.aic : criterion == :bic ? m.bic :
         criterion == :hqic ? m.hqic : throw(ArgumentError("Unknown criterion: $criterion"))
     end

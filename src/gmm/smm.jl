@@ -482,7 +482,7 @@ function estimate_smm(simulator_fn::Function, moments_fn::Function,
     # Step 2: Optimal weighting (if two_step AND contributions_fn available)
     # ------------------------------------------------------------------
     if weighting == :two_step && contributions_fn === nothing
-        @warn "estimate_smm: two-step weighting requires `contributions_fn` (per-observation moment contributions whose column-mean equals moments_fn(data)) for a valid Ω; falling back to identity weighting." maxlog=1
+        @warn "estimate_smm: two-step weighting requires `contributions_fn` (per-observation moment contributions whose column-mean equals moments_fn(data)) for a valid Ω; falling back to identity weighting."
     end
     use_optimal = weighting == :two_step && contributions_fn !== nothing
     # The stored weighting honestly records what W was: any non-efficient path
@@ -510,6 +510,7 @@ function estimate_smm(simulator_fn::Function, moments_fn::Function,
     else
         W_final = W1
     end
+    converged || _warn_nonconvergence("estimate_smm", iterations, max_iter)
 
     # Map back to constrained space
     theta_hat = has_bounds ? to_constrained(bounds, phi_hat) : phi_hat

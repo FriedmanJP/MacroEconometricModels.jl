@@ -353,6 +353,7 @@ function estimate_mlogit(y::AbstractVector, X::AbstractMatrix{T};
     # ---- Newton-Raphson estimation ----
     beta, loglik_val, converged, iterations = _nr_mlogit(
         yint, Xm, J; maxiter=maxiter, tol=tol)
+    converged || _warn_nonconvergence("estimate_mlogit", iterations, maxiter)
 
     # ---- Null model log-likelihood (constants-only, standard multinomial logit) ----
     loglik_null = _mlogit_null_loglik(yint, J, T)

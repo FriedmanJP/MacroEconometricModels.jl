@@ -105,29 +105,31 @@ function pvar_bootstrap_irf(model::PVARModel{T}, H::Int;
 
         # Re-estimate
         try
-            model_b = if model.method == :fe_ols
-                estimate_pvar_feols(d_boot, model.p;
-                                    dependent_vars=dep_names,
-                                    predet_vars=predet_names,
-                                    exog_vars=exog_names)
-            else
-                estimate_pvar(d_boot, model.p;
-                              dependent_vars=dep_names,
-                              predet_vars=predet_names,
-                              exog_vars=exog_names,
-                              transformation=model.transformation,
-                              steps=model.steps,
-                              system_instruments=(model.method == :system_gmm),
-                              system_constant=model.system_constant,
-                              min_lag_endo=model.min_lag_endo,
-                              max_lag_endo=model.max_lag_endo,
-                              collapse=model.collapse,
-                              pca_instruments=model.pca_instruments,
-                              pca_max_components=model.pca_max_components)
-            end
+            _suppress_warnings() do
+                model_b = if model.method == :fe_ols
+                    estimate_pvar_feols(d_boot, model.p;
+                                        dependent_vars=dep_names,
+                                        predet_vars=predet_names,
+                                        exog_vars=exog_names)
+                else
+                    estimate_pvar(d_boot, model.p;
+                                  dependent_vars=dep_names,
+                                  predet_vars=predet_names,
+                                  exog_vars=exog_names,
+                                  transformation=model.transformation,
+                                  steps=model.steps,
+                                  system_instruments=(model.method == :system_gmm),
+                                  system_constant=model.system_constant,
+                                  min_lag_endo=model.min_lag_endo,
+                                  max_lag_endo=model.max_lag_endo,
+                                  collapse=model.collapse,
+                                  pca_instruments=model.pca_instruments,
+                                  pca_max_components=model.pca_max_components)
+                end
 
-            irf_b = irf_type == :oirf ? pvar_oirf(model_b, H) : pvar_girf(model_b, H)
-            draws[b, :, :, :] = irf_b
+                irf_b = irf_type == :oirf ? pvar_oirf(model_b, H) : pvar_girf(model_b, H)
+                draws[b, :, :, :] = irf_b
+            end
         catch
             # On failure, use point estimate (conservative)
             draws[b, :, :, :] = irf_point

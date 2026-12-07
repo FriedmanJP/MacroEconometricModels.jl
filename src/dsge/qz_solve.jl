@@ -282,7 +282,7 @@ function _solve_qz_quadratic(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
                                         rank_rtol, sp_info)
         end
         sparse === true && @warn "Sparse Klein did not certify ($(sp_info.reason), relative " *
-            "residual $(sp_info.residual)); falling back to the dense companion-QZ core." maxlog = 1
+            "residual $(sp_info.residual)); falling back to the dense companion-QZ core."
     end
     N = 2n
     Z0 = zeros(T, n, n)

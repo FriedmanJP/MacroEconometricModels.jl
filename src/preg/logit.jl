@@ -113,6 +113,7 @@ function _xtlogit_pooled(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
 
     # IRLS logit
     beta, mu, w, loglik_val, converged, iterations = _irls_logit(y, X_c; maxiter=maxiter, tol=tol)
+    converged || _warn_nonconvergence("estimate_xtlogit (:pooled)", iterations, maxiter)
 
     # Null log-likelihood
     p_bar = clamp(mean(y), T(1e-10), one(T) - T(1e-10))
@@ -325,11 +326,7 @@ function _xtlogit_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         beta .+= t_step .* step
     end
 
-    if !converged
-        @warn "FE conditional logit did not converge in $iterations iterations " *
-              "(maxiter=$maxiter, score tolerance $gtol). Coefficient estimates may be " *
-              "unreliable. Raise maxiter or relax tol." maxlog=1
-    end
+    converged || _warn_nonconvergence("estimate_xtlogit (:fe)", iterations, maxiter)
 
     # Covariance from the conditional logit information, optionally sandwiched
     # with the per-group score meat when entity-clustered SEs are requested. The
@@ -889,10 +886,7 @@ function _xtlogit_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     # information metric (stiff surfaces float the raw gradient on rounding noise > 1e-5).
     converged = isfinite(gnorm) && (gnorm < T(1e-5) ||
                                     _agh_foc_stationary(g_pol, info_L, theta))
-    if !converged
-        @warn "RE logit did not reach a stationary point (‖∇nll‖=$gnorm after " *
-              "$iterations LBFGS iterations + Newton polish). Raise maxiter/tol." maxlog=1
-    end
+    converged || _warn_nonconvergence("estimate_xtlogit (:re)", iterations, maxiter; metric=gnorm)
 
     # Covariance: Louis observed-information bread, optionally sandwich-clustered by entity.
     n_params = k_full + 1
@@ -1032,10 +1026,7 @@ function _xtlogit_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                                                        group_obs, nodes, weights)
     converged = isfinite(gnorm) && (gnorm < T(1e-5) ||
                                     _agh_foc_stationary(g_pol, info_L, theta))
-    if !converged
-        @warn "CRE logit did not reach a stationary point (‖∇nll‖=$gnorm after " *
-              "$iterations LBFGS iterations + Newton polish). Raise maxiter/tol." maxlog=1
-    end
+    converged || _warn_nonconvergence("estimate_xtlogit (:cre)", iterations, maxiter; metric=gnorm)
 
     n_params = k_full + 1
     vcov_full = _re_logit_vcov(info_L, group_scores, n, cov_type)

@@ -357,7 +357,7 @@ function estimate_rdd(y::AbstractVector{T}, running::AbstractVector{T};
     wr_c, wr_bc, okr = _rd_side_linear(xv, c, h_use, b_use, p, q, kernel, true, n)
     (okl && okr) || @warn "estimate_rdd: the pilot window contains too few observations " *
                           "for the bias estimate on at least one side; the bias-corrected " *
-                          "and robust results fall back to the conventional ones." maxlog = 1
+                          "and robust results fall back to the conventional ones."
 
     w_conv = wr_c .- wl_c
     w_bc = wr_bc .- wl_bc

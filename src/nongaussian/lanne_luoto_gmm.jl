@@ -2000,7 +2000,7 @@ function estimate_lanne_luoto_gmm(model::VARModel{T};
 
     if !est.rank_ok
         @warn "Lanne–Luoto GMM Jacobian is rank-deficient ($(est.jacobian_rank) < $(est.n_params)); " *
-              "shock identification may fail (e.g. a Gaussian shock enters only in third power)." maxlog=1
+              "shock identification may fail (e.g. a Gaussian shock enters only in third power)."
     end
 
     manifest = capture_manifest(; seed=seed,

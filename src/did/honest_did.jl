@@ -476,7 +476,7 @@ function _honest_assemble(att::Vector{T}, se::Vector{T}, event_times::Vector{Int
     betahat = att[ord]
     if att_vcov === nothing
         @warn "no joint event-study covariance available; using a diagonal Σ from the " *
-              "per-period standard errors — cross-period covariance is ignored" maxlog = 1
+              "per-period standard errors — cross-period covariance is ignored"
         sigma = Matrix{T}(Diagonal(se[ord] .^ 2))
     else
         sigma = att_vcov[ord, ord]
@@ -560,7 +560,7 @@ function honest_did(result::DIDResult{T}; restriction::Symbol=:rm,
               "normalize all pre-period coefficients against ONE reference period, which " *
               "a varying base does not provide. pretrend_test does include it, so the two " *
               "use different pre-periods. Use base_period=:universal for a common " *
-              "normalization." maxlog = 1
+              "normalization."
     end
     _honest_did_eventstudy(result.att, result.se, result.event_times,
                            result.reference_period, result.att_vcov;

@@ -94,6 +94,50 @@ _is_stationary(phi::Vector{<:AbstractFloat}) = _roots_inside_unit_circle(phi)
 """Check if MA polynomial is invertible (all roots outside unit circle)."""
 _is_invertible(theta::Vector{<:AbstractFloat}) = _roots_inside_unit_circle(theta)
 
+"""Maximum eigenvalue modulus of the companion matrix for polynomial coefficients."""
+function _max_companion_modulus(coeffs::AbstractVector{T}) where {T<:AbstractFloat}
+    isempty(coeffs) && return zero(T)
+    all(isfinite, coeffs) || return T(Inf)
+    n = length(coeffs)
+    n == 1 && return abs(coeffs[1])
+    F = zeros(T, n, n)
+    F[1, :] = coeffs
+    F[2:n, 1:n-1] = I(n - 1)
+    return maximum(abs.(eigvals(F)))
+end
+
+"""Emit boundary / unit-root warning when any AR or MA root satisfies |λ| >= 0.999."""
+function _check_arima_boundary_roots(fn::AbstractString, phi::AbstractVector{T},
+                                      theta::AbstractVector{T};
+                                      Phi::AbstractVector{T}=T[],
+                                      Theta::AbstractVector{T}=T[]) where {T<:AbstractFloat}
+    if !isempty(phi)
+        mod_ar = _max_companion_modulus(phi)
+        if !isfinite(mod_ar) || mod_ar >= T(0.999)
+            @warn "$fn: AR polynomial has a root on or near the unit circle (max |λ| = $(round(mod_ar; digits=4)) >= 0.999); model may be non-stationary."
+        end
+    end
+    if !isempty(Phi)
+        mod_sar = _max_companion_modulus(Phi)
+        if !isfinite(mod_sar) || mod_sar >= T(0.999)
+            @warn "$fn: seasonal AR polynomial has a root on or near the unit circle (max |λ| = $(round(mod_sar; digits=4)) >= 0.999); model may be non-stationary."
+        end
+    end
+    if !isempty(theta)
+        mod_ma = _max_companion_modulus(-theta)
+        if !isfinite(mod_ma) || mod_ma >= T(0.999)
+            @warn "$fn: MA polynomial has a root on or near the unit circle (max |λ| = $(round(mod_ma; digits=4)) >= 0.999); model may be non-invertible."
+        end
+    end
+    if !isempty(Theta)
+        mod_sma = _max_companion_modulus(-Theta)
+        if !isfinite(mod_sma) || mod_sma >= T(0.999)
+            @warn "$fn: seasonal MA polynomial has a root on or near the unit circle (max |λ| = $(round(mod_sma; digits=4)) >= 0.999); model may be non-invertible."
+        end
+    end
+    return nothing
+end
+
 # =============================================================================
 # Kalman Filter for Log-Likelihood
 # =============================================================================

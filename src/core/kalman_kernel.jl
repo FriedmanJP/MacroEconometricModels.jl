@@ -212,6 +212,7 @@ function _kalman_filter!(store, y::AbstractMatrix{T}, Z::AbstractMatrix{T},
     keep_innov = store !== nothing && store.v !== nothing
 
     if G === nothing
+        n_reg = 0
         for t in 1:T_obs
             # --- predict (skipped at t=1 when predict_first=false: a0/P0 are the prior
             #     a_{1|0}/P_{1|0} directly, e.g. filters that seed the state at the first obs) ---
@@ -234,7 +235,8 @@ function _kalman_filter!(store, y::AbstractMatrix{T}, Z::AbstractMatrix{T},
                     PZv = P_pred * Zv
                     f = dot(Zv, PZv) + @inbounds Hobs[1, 1]
                     if f <= zero(T)
-                        @warn "Kalman kernel: non-positive scalar innovation variance; regularized." maxlog = 3
+                        n_reg += 1
+                        n_reg == 1 && @warn "Kalman kernel: non-positive scalar innovation variance; regularized."
                         f = max(f, eps(T))
                     end
                     vi = yi - di - dot(Zv, x_pred)
@@ -304,6 +306,7 @@ function _kalman_filter!(store, y::AbstractMatrix{T}, Z::AbstractMatrix{T},
         P_pred = (P + P') / 2
     end
 
+    n_reg_corr = 0
     for t in 1:T_obs
         yt = view(y, :, t)
         x_pred_next = x_pred
@@ -326,7 +329,8 @@ function _kalman_filter!(store, y::AbstractMatrix{T}, Z::AbstractMatrix{T},
                 PZv = P_pred * Zv
                 f = dot(Zv, PZv) + h11
                 if f <= zero(T)
-                    @warn "Kalman kernel: non-positive scalar innovation variance; regularized." maxlog = 3
+                    n_reg_corr += 1
+                    n_reg_corr == 1 && @warn "Kalman kernel: non-positive scalar innovation variance; regularized."
                     f = max(f, eps(T))
                 end
                 vi = yi - di - dot(Zv, x_pred)
@@ -468,7 +472,7 @@ function _rts_smoother(store::KalmanFilterStore{T}, Tt::AbstractMatrix{T};
                     mask = .!isnan.(view(y, :, t))
                     Gm[:, mask]
                 end
-                P_pred_inv = Matrix{T}(robust_inv(Hermitian(store.P_pred[:, :, t+1])))
+                P_pred_inv = Matrix{T}(robust_inv(Hermitian(store.P_pred[:, :, t+1]); silent=true))
                 Jt = (Pf * Tt' - Kt * Gt') * P_pred_inv
             end
             nlag > 0 && (@inbounds J[:, :, t] = Jt)

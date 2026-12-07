@@ -184,6 +184,9 @@ function nowcast_bvar(Y::AbstractMatrix, nM::Int, nQ::Int;
     # Use Kalman smoother to fill missing data
     X_sm = _bvar_smooth_missing(Ymat, beta, sigma, lags, t_complete)
 
+    (!converged || !Optim.converged(result)) && _warn_nonconvergence(
+        "nowcast_bvar", Optim.iterations(result), iters; metric=ml)
+
     return NowcastBVAR{Tf}(X_sm, beta, sigma, lambda_opt, theta_opt, miu_opt,
                            alpha_opt, lags, ml, nM, nQ, Ymat, converged,
                            Tf(theta_cross_opt), prior)

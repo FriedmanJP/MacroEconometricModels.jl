@@ -282,6 +282,9 @@ function _copp_slsqp(obj, grad!, _violations, constraints, p_syms, P0_64,
     end
     best = nothing
     best_f = Inf
+    best_ret = :SUCCESS
+    any_nonconv = false
+    last_bad_ret = :FAILURE
     for s0 in starts
         opt = NLopt.Opt(:LD_SLSQP, n_s)
         NLopt.min_objective!(opt, (x, g) -> begin
@@ -320,16 +323,30 @@ function _copp_slsqp(obj, grad!, _violations, constraints, p_syms, P0_64,
         fval, xopt, ret = try
             NLopt.optimize(opt, s0)
         catch
+            any_nonconv = true
+            last_bad_ret = :FAILURE
             continue
+        end
+        if !(ret in (:SUCCESS, :FTOL_REACHED, :XTOL_REACHED, :STOPVAL_REACHED, :ROUNDOFF_LIMITED))
+            any_nonconv = true
+            last_bad_ret = ret
         end
         v, _ = _violations(Vector{Float64}(xopt))
         feasible = isempty(v) || minimum(v) >= -1e-6
         if feasible && fval < best_f
             best = Vector{Float64}(xopt)
             best_f = fval
+            best_ret = ret
         end
     end
-    return best === nothing ? x0 : best
+    if best === nothing
+        any_nonconv && @warn "constrained_opp: NLopt SLSQP did not find a converged feasible solution (last status: :$last_bad_ret; maxeval=3000)."
+        return x0
+    end
+    if !(best_ret in (:SUCCESS, :FTOL_REACHED, :XTOL_REACHED, :STOPVAL_REACHED, :ROUNDOFF_LIMITED))
+        @warn "constrained_opp: best NLopt SLSQP iterate did not converge (status: :$best_ret; maxeval=3000)."
+    end
+    return best
 end
 
 # CF-14-style simulation with the constrained solve per draw.

@@ -6,6 +6,7 @@
 
 using Test
 using MacroEconometricModels
+using Logging
 
 @testset "G-02: to_spec(::DCEGMProblem) (#639)" begin
     prob = dcegm_retirement_model(; n_a=40, n_periods=6)
@@ -175,4 +176,18 @@ end
     # T159: kept — the n_sim agreement below guards simulation stability.
     @test isfinite(eq1.r) && isfinite(eq2.r)
     @test abs(eq1.r - eq2.r) < 1e-4
+end
+
+@testset "DIAG-05: DCEGM verbose uses @debug (no bare println)" begin
+    prob = dcegm_retirement_model(; n_a=20, n_periods=0)
+    logs_v, _ = Test.collect_test_logs(min_level=Logging.Info) do
+        dcegm_solve(prob; max_iter=3, verbose=true)
+    end
+    @test !isempty(logs_v)
+    @test all(l -> l.level == Logging.Debug && occursin("DCEGM iter", string(l.message)), logs_v)
+
+    logs_q, _ = Test.collect_test_logs(min_level=Logging.Info) do
+        dcegm_solve(prob; max_iter=3, verbose=false)
+    end
+    @test isempty(logs_q)
 end

@@ -284,7 +284,7 @@ function historical_decomposition(model::VARModel{T}, horizon::Int=effective_nob
         model.varnames
     end
     if _is_partial(method)
-        @warn "historical_decomposition: method=:$method is partially identified; contributions of unidentified shocks are not identified." maxlog = 1
+        @warn "historical_decomposition: method=:$method is partially identified; contributions of unidentified shocks are not identified."
     end
 
     # SID-05/19: HD of each accepted rotation, then pointwise median. The adding-up

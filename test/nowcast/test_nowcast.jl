@@ -1467,4 +1467,24 @@ end
         m_r1 = nowcast_dfm(Y_rank1, 4, 0; r=1, p=1, max_iter=5)
         @test m_r1 isa NowcastDFM{Float64}
     end
+
+    @testset "DIAG-05 nowcast_dfm convergence & EM guard" begin
+        rng = Random.Xoshiro(98201)
+        Y = randn(rng, 60, 3)
+        Y[55:60, 3] .= NaN
+
+        for _ in 1:5
+            m_nc = @test_logs (:warn, r"nowcast_dfm did not converge") match_mode=:any nowcast_dfm(
+                Y, 3, 0; r=1, p=1, max_iter=2, thresh=1e-12)
+            @test !m_nc.converged
+            @test m_nc.iterations == 2
+        end
+
+        m_conv = nowcast_dfm(Y, 3, 0; r=1, p=1, max_iter=200, thresh=1e-3)
+        @test m_conv.converged
+        @test m_conv.iterations <= 200
+
+        @test !(@test_logs (:warn, r"decreased") MacroEconometricModels._em_converged(90.0, 100.0, 1e-4))
+        @test MacroEconometricModels._em_converged(100.001, 100.0, 1e-4)
+    end
 end

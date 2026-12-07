@@ -538,7 +538,7 @@ the same backward step to a stationary fixed point and reports convergence.
 |---|---|---|---|
 | `max_iter` | `Int` | `500` | Infinite-horizon iteration cap |
 | `tol` | `Real` | ``10^{-8}`` | Sup-norm policy tolerance (infinite horizon) |
-| `verbose` | `Bool` | `false` | Print iteration diagnostics |
+| `verbose` | `Bool` | `false` | Emit per-iteration `@debug` diagnostics |
 
 # Returns
 [`DCEGMSolution{T}`](@ref).
@@ -604,7 +604,13 @@ function dcegm_solve(prob::DCEGMProblem{T}; max_iter::Int=500, tol::Real=1e-8,
                 prev_M[d, j] = copy(M[1, d, j])
                 prev_c[d, j] = copy(c[1, d, j])
             end
-            verbose && println("DCEGM iter $it: sup|Δc| = $diff")
+            if verbose
+                let _msg = "DCEGM iter $it: sup|Δc| = $diff"
+                    with_min_level(() -> @debug(_msg), Logging.Debug)
+                end
+            else
+                @debug "DCEGM iter $it: sup|Δc| = $diff"
+            end
             if diff < T(tol)
                 converged = true
                 break
@@ -1188,7 +1194,7 @@ problem is read as a stationary overlapping-generations cross-section
 | `tol` | `Real` | ``10^{-4}`` | Absolute tolerance on `|A − K^d|` |
 | `max_iter` | `Int` | `40` | Bisection cap |
 | `hh_max_iter`, `hh_tol` | | `200`, ``10^{-8}`` | Forwarded to [`dcegm_solve`](@ref) (infinite horizon) |
-| `verbose` | `Bool` | `false` | Print bisection diagnostics |
+| `verbose` | `Bool` | `false` | Emit per-iteration `@debug` diagnostics |
 
 Non-convergence is reported in `converged` / `excess_demand`, never silently
 accepted. `R` remains a primitive on [`DCEGMProblem`](@ref); this helper is
@@ -1277,7 +1283,13 @@ function dcegm_steady_state(source::Union{DCEGMProblem,Function,ModelSpec},
             if abs(fm) < abs(best.excess)
                 best = res
             end
-            verbose && println("DCEGM GE $it: r = $mid, A = $(res.A), K^d = $(res.Kd), excess = $fm")
+            if verbose
+                let _msg = "DCEGM GE $it: r = $mid, A = $(res.A), K^d = $(res.Kd), excess = $fm"
+                    with_min_level(() -> @debug(_msg), Logging.Debug)
+                end
+            else
+                @debug "DCEGM GE $it: r = $mid, A = $(res.A), K^d = $(res.Kd), excess = $fm"
+            end
             if abs(fm) < FT(tol)
                 converged = true
                 best = res

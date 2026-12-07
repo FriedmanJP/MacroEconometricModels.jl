@@ -160,9 +160,10 @@ model = estimate_arch(y, 1)
 println("ω = ", model.omega, ", α₁ = ", model.alpha[1])
 ```
 """
-function estimate_arch(y::AbstractVector{T}, q::Int; method::Symbol=:mle) where {T<:AbstractFloat}
+function estimate_arch(y::AbstractVector{T}, q::Int; method::Symbol=:mle, max_iter::Int=500) where {T<:AbstractFloat}
     _validate_data(y, "y")
     _validate_volatility_inputs(y, 0, q)
+    max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     y_vec = Vector{T}(y)
     n = length(y_vec)
 
@@ -176,13 +177,14 @@ function estimate_arch(y::AbstractVector{T}, q::Int; method::Symbol=:mle) where 
     params_init = _sanitize_init_params(vcat(mu_init, log(omega_init), log.(alpha_init)))
 
     # Stage 1: NelderMead
+    nm_iters = max_iter >= 500 ? 2 * max_iter : max_iter
     obj = p -> _arch_negloglik(p, y_vec, q)
     result1 = Optim.optimize(obj, params_init, Optim.NelderMead(),
-        Optim.Options(iterations=1000, show_trace=false))
+        Optim.Options(iterations=nm_iters, show_trace=false))
 
     # Stage 2: LBFGS refinement
     result = Optim.optimize(obj, Optim.minimizer(result1), Optim.LBFGS(),
-        Optim.Options(iterations=500, g_tol=T(1e-8), show_trace=false))
+        Optim.Options(iterations=max_iter, g_tol=T(1e-8), show_trace=false))
 
     params_opt = Optim.minimizer(result)
     mu = params_opt[1]
@@ -201,6 +203,7 @@ function estimate_arch(y::AbstractVector{T}, q::Int; method::Symbol=:mle) where 
 
     converged = Optim.converged(result)
     iterations = Optim.iterations(result)
+    converged || _warn_nonconvergence("estimate_arch", iterations, max_iter; metric=loglik)
 
     ARCHModel(y_vec, q, mu, omega, alpha, h, z, resid, fill(mu, n), loglik,
               aic_val, bic_val, method, converged, iterations)

@@ -365,6 +365,7 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
 
     Vfull = Matrix{T}(V)
     converged = Optim.converged(res)
+    converged || _warn_nonconvergence("estimate_tobit", Optim.iterations(res), maxiter)
     fitted = Xm * β̂
     resid = yv .- fitted
 
@@ -449,6 +450,7 @@ function estimate_truncreg(y::AbstractVector{T}, X::AbstractMatrix{T};
     Vfull = Matrix{T}(Symmetric(J * Vp * J'))
 
     converged = Optim.converged(res)
+    converged || _warn_nonconvergence("estimate_truncreg", Optim.iterations(res), maxiter)
     fitted = Xm * β̂
     resid = yv .- fitted
     loglik = -Optim.minimum(res)

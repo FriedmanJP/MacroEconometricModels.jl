@@ -106,6 +106,7 @@ function _xtprobit_pooled(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     vn = vcat(["_cons"], [String(v) for v in indepvars])
 
     beta, mu, w, loglik_val, converged, iterations = _irls_probit(y, X_c; maxiter=maxiter, tol=tol)
+    converged || _warn_nonconvergence("estimate_xtprobit (:pooled)", iterations, maxiter)
 
     p_bar = clamp(mean(y), T(1e-10), one(T) - T(1e-10))
     loglik_null = T(n) * (p_bar * log(p_bar) + (one(T) - p_bar) * log(one(T) - p_bar))
@@ -252,10 +253,7 @@ function _xtprobit_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     sigma_u = exp(theta[k_full + 1])
     loglik_final = loglik_old
 
-    if !converged
-        @warn "RE probit did not converge in $iterations iterations (maxiter=$maxiter). " *
-              "Raise maxiter or relax tol." maxlog=1
-    end
+    converged || _warn_nonconvergence("estimate_xtprobit (:re)", iterations, maxiter)
 
     vcov_full = _re_probit_vcov(theta, y, X_c, groups, unique_groups, group_obs,
                                 nodes, weights, cov_type)
@@ -417,10 +415,7 @@ function _xtprobit_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     sigma_u = exp(theta[k_full + 1])
     loglik_final = loglik_old
 
-    if !converged
-        @warn "CRE probit did not converge in $iterations iterations (maxiter=$maxiter). " *
-              "Raise maxiter or relax tol." maxlog=1
-    end
+    converged || _warn_nonconvergence("estimate_xtprobit (:cre)", iterations, maxiter)
 
     n_params = k_full + 1
     vcov_full = _re_probit_vcov(theta, y, X_c, groups, unique_groups, group_obs,

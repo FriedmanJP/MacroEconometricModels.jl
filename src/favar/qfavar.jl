@@ -279,9 +279,10 @@ function _estimate_qfavar_twostep(X_mat::Matrix{T}, Y_key_mat::Matrix{T},
     slot_seeds = rand(rng_use, UInt64, M)
     for m in 1:M
         slot_rng = Random.Xoshiro(slot_seeds[m])
-        qfm_models[m] = estimate_qfm(X_mat, r, taus_T[m];
-                                     standardize=standardize, robust_scale=false,
-                                     se=:none, threaded=false, rng=slot_rng, seed=nothing)
+        qfm_models[m] = _suppress_warnings(() -> estimate_qfm(
+            X_mat, r, taus_T[m];
+            standardize=standardize, robust_scale=false,
+            se=:none, threaded=false, rng=slot_rng, seed=nothing))
     end
 
     # Align quantile factors across taus to BBE-oriented reference factors at τ ≈ 0.50 via Procrustes
@@ -347,6 +348,7 @@ function _estimate_qfavar_twostep(X_mat::Matrix{T}, Y_key_mat::Matrix{T},
         "standardize" => standardize, "se" => String(se)))
     qvar = QuantileVARModel{T}(A0_list, B_list, resid_list, se_list,
                                taus_T, ord, Y_aug_ref, p, aug_varnames, mani)
+    _qfavar_check_boundary_roots("estimate_qfavar", qvar)
 
     return QuantileFAVAR{T}(
         qvar, factors_list, loadings_list, lambda_y_list, intercept_list,
@@ -872,6 +874,7 @@ function _estimate_qfavar_vb(X_mat::Matrix{T}, Y_key_mat::Matrix{T},
 
     qvar = QuantileVARModel{T}(A0_list, B_list, resid_list, se_list,
                                taus_T, ord, Y_aug_ref, p, aug_varnames, mani)
+    _qfavar_check_boundary_roots("estimate_qfavar", qvar)
 
     return VBQuantileFAVAR{T}(
         qvar, factors_mean, loadings_mean, lambda_y_mean, intercept_mean,
@@ -879,6 +882,37 @@ function _estimate_qfavar_vb(X_mat::Matrix{T}, Y_key_mat::Matrix{T},
         taus_T, X_mat, Y_key_mat, Y_key_indices, r, n_key, p, standardize,
         vb_converged, vb_iterations, pvn, aug_varnames, mani
     )
+end
+
+function _qfavar_check_boundary_roots(fn::AbstractString,
+                                      qvar::QuantileVARModel{T}) where {T<:AbstractFloat}
+    n = nvars(qvar)
+    p = qvar.p
+    (p > 0 && n > 0) || return nothing
+    np = n * p
+    worst = zero(T)
+    for m in eachindex(qvar.taus)
+        A0_m = qvar.A0_list[m]
+        B_m = qvar.B_list[m]
+        (all(isfinite, A0_m) && all(isfinite, B_m)) || continue
+        A0_inv = Matrix{T}(robust_inv(A0_m; silent=true))
+        all(isfinite, A0_inv) || continue
+        A_struct = extract_ar_coefficients(B_m, n, p)
+        F = zeros(T, np, np)
+        for lag in 1:p
+            F[1:n, ((lag - 1) * n + 1):(lag * n)] .= A0_inv * A_struct[lag]
+        end
+        if p > 1
+            F[(n + 1):end, 1:(n * (p - 1))] .= Matrix{T}(I, n * (p - 1), n * (p - 1))
+        end
+        all(isfinite, F) || continue
+        mm = maximum(abs, eigvals(F))
+        isfinite(mm) && mm > worst && (worst = mm)
+    end
+    if worst >= T(0.999)
+        @warn "$fn: Quantile FAVAR companion matrix has maximum eigenvalue modulus $(round(worst; digits=5)) (>= 0.999) across quantiles; dynamics may be non-stationary or near unit root."
+    end
+    return nothing
 end
 
 # =============================================================================
@@ -1328,26 +1362,30 @@ function qfavar_panel_irf(m::Union{QuantileFAVAR{T},VBQuantileFAVAR{T}}, H::Int;
             R_b_list = Vector{Matrix{T}}(undef, M_b)
             se_b_list = Vector{Matrix{T}}(undef, M_b)
             ok = true
-            for mi in 1:M_b
-                A0_bm, B_bm, R_bm, se_bm = _qvar_fit_single_point(Yb, Xb, n_aug, m.p, boot_taus[mi], m.qvar.ordering)
-                if !(all(isfinite, A0_bm) && all(isfinite, B_bm))
-                    ok = false
-                    break
+            _suppress_warnings() do
+                for mi in 1:M_b
+                    A0_bm, B_bm, R_bm, se_bm = _qvar_fit_single_point(Yb, Xb, n_aug, m.p, boot_taus[mi], m.qvar.ordering)
+                    if !(all(isfinite, A0_bm) && all(isfinite, B_bm))
+                        ok = false
+                        break
+                    end
+                    A0_b_list[mi] = A0_bm
+                    B_b_list[mi] = B_bm
+                    R_b_list[mi] = R_bm
+                    se_b_list[mi] = se_bm
                 end
-                A0_b_list[mi] = A0_bm
-                B_b_list[mi] = B_bm
-                R_b_list[mi] = R_bm
-                se_b_list[mi] = se_bm
             end
             ok || continue
 
             qv_b = QuantileVARModel{T}(A0_b_list, B_b_list, R_b_list, se_b_list,
                                        boot_taus, m.qvar.ordering, m.qvar.Y, m.p, m.varnames, nothing)
-            aug_b = if method === :analytical
-                _qirf_analytical(qv_b, H, aug_qirf.tau_profile, shock, aug_qirf.shock_size)
-            else
-                _qirf_simulation(qv_b, H, aug_qirf.tau_profile, aug_qirf.baseline_tau,
-                                 shock, aug_qirf.shock_size, 60, rng_use)
+            aug_b = _suppress_warnings() do
+                if method === :analytical
+                    _qirf_analytical(qv_b, H, aug_qirf.tau_profile, shock, aug_qirf.shock_size)
+                else
+                    _qirf_simulation(qv_b, H, aug_qirf.tau_profile, aug_qirf.baseline_tau,
+                                     shock, aug_qirf.shock_size, 60, rng_use)
+                end
             end
             if all(isfinite, aug_b)
                 kept += 1

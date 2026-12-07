@@ -902,7 +902,7 @@ affordable. At fixed prices the household block reduces exactly to
 - `max_iter::Int=60`, `tol::Real=1e-4` — market-clearing iterations and tolerance
 - `relax_K::Real=0.3`, `relax_rb::Real=0.02` — damping on the two updates
 - `hjb_max_iter`, `hjb_tol`, `Delta` — passed to [`ct_two_asset_solve`](@ref)
-- `verbose::Bool=false` — log each iteration's residuals through `@info`
+- `verbose::Bool=false` — log each iteration's residuals through `@debug`
 
 # Returns
 A [`CTTwoAssetGE`](@ref). Check `converged` and the two residuals before using the result.
@@ -965,9 +965,15 @@ function ct_two_asset_ge(m::CTTwoAsset{T};
         resid_b = sol.B - m.B_supply
 
         if verbose
-            @info "GE iteration $it: r_a=$(round(r_a; sigdigits=5)) r_b=$(round(r_b; sigdigits=5)) " *
-                  "K=$(round(K; sigdigits=6)) A−K=$(round(resid_a; sigdigits=3)) " *
-                  "B−B̄=$(round(resid_b; sigdigits=3))"
+            let _msg = "GE iteration $it: r_a=$(round(r_a; sigdigits=5)) r_b=$(round(r_b; sigdigits=5)) " *
+                       "K=$(round(K; sigdigits=6)) A−K=$(round(resid_a; sigdigits=3)) " *
+                       "B−B̄=$(round(resid_b; sigdigits=3))"
+                with_min_level(() -> @debug(_msg), Logging.Debug)
+            end
+        else
+            @debug "GE iteration $it: r_a=$(round(r_a; sigdigits=5)) r_b=$(round(r_b; sigdigits=5)) " *
+                   "K=$(round(K; sigdigits=6)) A−K=$(round(resid_a; sigdigits=3)) " *
+                   "B−B̄=$(round(resid_b; sigdigits=3))"
         end
 
         if abs(resid_a) < tol && abs(resid_b) < tol
@@ -983,7 +989,7 @@ function ct_two_asset_ge(m::CTTwoAsset{T};
     if !converged
         @warn "ct_two_asset_ge did not fully converge in $iters iterations: markets cleared = " *
               "$cleared (illiquid residual A−K = $resid_a, liquid residual B−B_supply = " *
-              "$resid_b), household block converged = $(sol.hjb_converged)." maxlog = 1
+              "$resid_b), household block converged = $(sol.hjb_converged)."
     end
 
     return CTTwoAssetGE{T}(ra_used, rb_used, w_used, tau_used, K_used, sol.B, L,
@@ -1116,8 +1122,13 @@ function ct_two_asset_mit(m::CTTwoAsset{T}, ge0::CTTwoAssetGE{T}, Z_path::Abstra
         diff_K = maximum(abs.(K_new .- K))
         diff_B = maximum(abs.(B_new .- m.B_supply))
         if verbose
-            @info "MIT iteration $outer_it: ‖ΔK‖∞ = $(round(diff_K; sigdigits=3)), " *
-                  "‖B − B̄‖∞ = $(round(diff_B; sigdigits=3))"
+            let _msg = "MIT iteration $outer_it: ‖ΔK‖∞ = $(round(diff_K; sigdigits=3)), " *
+                       "‖B − B̄‖∞ = $(round(diff_B; sigdigits=3))"
+                with_min_level(() -> @debug(_msg), Logging.Debug)
+            end
+        else
+            @debug "MIT iteration $outer_it: ‖ΔK‖∞ = $(round(diff_K; sigdigits=3)), " *
+                   "‖B − B̄‖∞ = $(round(diff_B; sigdigits=3))"
         end
 
         # K_0 and B_0 are pinned by the predetermined distribution; relax the rest.
@@ -1151,7 +1162,7 @@ function ct_two_asset_mit(m::CTTwoAsset{T}, ge0::CTTwoAssetGE{T}, Z_path::Abstra
     end
 
     if !converged
-        @warn "ct_two_asset_mit did not converge in $iters shooting iterations." maxlog = 1
+        @warn "ct_two_asset_mit did not converge in $iters shooting iterations."
     end
 
     tgrid = collect(T, range(zero(T); step=dt_T, length=Np1))

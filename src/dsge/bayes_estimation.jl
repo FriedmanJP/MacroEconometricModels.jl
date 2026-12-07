@@ -658,13 +658,15 @@ function estimate_dsge_bayes(spec::ModelSpec{T}, data::AbstractMatrix,
                 draws = draws[keep+1:end, :]
                 log_posterior = log_posterior[keep+1:end]
             end
-            return _mh_to_bayesian_dsge(draws, log_posterior, acceptance_rate,
-                                         prior, param_names, spec,
-                                         observables, measurement_error,
-                                         solver, solver_kwargs,
-                                         _mh_diag.n_failed, _mh_diag.n_evals, data_mat,
-                                         prefilter_spec, trends_record;
-                                         n_chains=1, manifest=manifest)
+            res_obj = _mh_to_bayesian_dsge(draws, log_posterior, acceptance_rate,
+                                           prior, param_names, spec,
+                                           observables, measurement_error,
+                                           solver, solver_kwargs,
+                                           _mh_diag.n_failed, _mh_diag.n_evals, data_mat,
+                                           prefilter_spec, trends_record;
+                                           n_chains=1, manifest=manifest)
+            _check_mcmc_health(draws, "estimate_dsge_bayes"; n_chains=1)
+            return res_obj
         else
             # Multi-chain parallel RWMH with deterministic per-chain seeding (#948)
             chain_seeds = rand(rng, UInt64, n_chains)
@@ -728,13 +730,15 @@ function estimate_dsge_bayes(spec::ModelSpec{T}, data::AbstractMatrix,
             draws = reduce(vcat, chain_draws)
             log_posterior = reduce(vcat, chain_lps)
             acceptance_rate = mean(chain_accs)
-            return _mh_to_bayesian_dsge(draws, log_posterior, acceptance_rate,
-                                         prior, param_names, spec,
-                                         observables, measurement_error,
-                                         solver, solver_kwargs,
-                                         sum(chain_fails), sum(chain_evals), data_mat,
-                                         prefilter_spec, trends_record;
-                                         n_chains=n_chains, manifest=manifest)
+            res_obj = _mh_to_bayesian_dsge(draws, log_posterior, acceptance_rate,
+                                           prior, param_names, spec,
+                                           observables, measurement_error,
+                                           solver, solver_kwargs,
+                                           sum(chain_fails), sum(chain_evals), data_mat,
+                                           prefilter_spec, trends_record;
+                                           n_chains=n_chains, manifest=manifest)
+            _check_mcmc_health(draws, "estimate_dsge_bayes"; n_chains=n_chains)
+            return res_obj
         end
     end
 end
@@ -903,9 +907,15 @@ function posterior_mode(spec::ModelSpec{T}, data::AbstractMatrix,
         laplace_log_ml = T(NaN)
     end
 
+    conv = Optim.converged(res)
+    iters = Optim.iterations(res)
+    if !conv
+        _warn_nonconvergence("posterior_mode", iters, max_iter; metric=Optim.minimum(res))
+    end
+
     return PosteriorMode{T}(theta_star, inv_H, H, lpost_star, ll_star,
                             laplace_log_ml, param_names,
-                            Optim.converged(res), Optim.iterations(res))
+                            conv, iters)
 end
 
 function Base.show(io::IO, pm::PosteriorMode{T}) where {T}

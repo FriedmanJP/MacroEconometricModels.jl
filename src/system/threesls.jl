@@ -100,6 +100,9 @@ function estimate_3sls(eqs::AbstractVector, Z;
             "equation $j order condition violated: $(size(Zs[j], 2)) instruments < $(size(Xs[j], 2)) regressors"))
     end
 
+    enames = eqnames === nothing ? ["eq$(j)" for j in 1:M] : String.(collect(eqnames))
+    length(enames) == M || throw(ArgumentError("eqnames must have length $M"))
+
     # ---- Stage 1: rank verification & projection onto instrument space, X̂ᵢ = P_{Zᵢ} Xᵢ ----
     Xhat = Vector{Matrix{T}}(undef, M)
     for j in 1:M
@@ -125,6 +128,42 @@ function estimate_3sls(eqs::AbstractVector, Z;
                 "(check for zero, duplicate, or collinear instruments).";
                 rank=rank_j, required_rank=k_j))
         end
+        # Weak-IV check: partial first-stage F for excluded instruments on endogenous regressors
+        incl_j = Int[]
+        endog_j = Int[]
+        for c in 1:k_j
+            xc = @view Xs[j][:, c]
+            resid_c = xc .- Q_z * (Q_z' * xc)
+            if norm(resid_c) <= 1e-10 * max(norm(xc), 1.0)
+                push!(incl_j, c)
+            else
+                push!(endog_j, c)
+            end
+        end
+        if !isempty(endog_j)
+            q_j = rz - length(incl_j)
+            df2_j = Tn - rz
+            if q_j > 0 && df2_j > 0
+                W_j = Xs[j][:, incl_j]
+                f_min_j = T(Inf)
+                for e in endog_j
+                    xe = @view Xs[j][:, e]
+                    resid_u = xe .- Q_z * (Q_z' * xe)
+                    ssr_u = dot(resid_u, resid_u)
+                    if ssr_u > zero(T)
+                        resid_r = isempty(incl_j) ? xe : (xe .- W_j * (W_j \ xe))
+                        ssr_r = dot(resid_r, resid_r)
+                        f_e = ((ssr_r - ssr_u) / T(q_j)) / (ssr_u / T(df2_j))
+                        f_min_j = min(f_min_j, f_e)
+                    end
+                end
+                if isfinite(f_min_j) && f_min_j < T(10)
+                    @warn "estimate_3sls: weak instruments in equation $(enames[j]) " *
+                          "(first-stage F = $(round(f_min_j, digits=2)) < 10; Stock & Yogo 2005). " *
+                          "3SLS estimates may be biased and standard errors unreliable."
+                end
+            end
+        end
         Xhat[j] = Zj * (Zj \ Xs[j])
     end
 
@@ -143,9 +182,6 @@ function estimate_3sls(eqs::AbstractVector, Z;
     resids = [ys[j] .- Xs[j] * betablk[j] for j in 1:M]   # residuals from ORIGINAL X
     fitted = [Xs[j] * betablk[j] for j in 1:M]
     ses = [sqrt.(max.(diag(A)[_block_range(Xs, j)], zero(T))) for j in 1:M]
-
-    enames = eqnames === nothing ? ["eq$(j)" for j in 1:M] : String.(collect(eqnames))
-    length(enames) == M || throw(ArgumentError("eqnames must have length $M"))
 
     det_sigma = det(Sigma)
     mcr2 = _mcelroy_r2(resids, ys, Sinv)

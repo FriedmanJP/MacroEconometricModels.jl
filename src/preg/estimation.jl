@@ -640,10 +640,6 @@ function _estimate_fe_hdfe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
 
     ab = absorb_fe(y, X, fe_ids; tol=hdfe_tol, maxiter=hdfe_maxiter, accel=hdfe_accel,
                    drop_singletons=drop_singletons)
-    ab.converged || @warn(
-        "HDFE absorption did not converge in $(ab.iterations) iterations " *
-        "(relative movement $(ab.change) > tol $(hdfe_tol)). Coefficients may be " *
-        "biased toward the un-absorbed fit; raise hdfe_maxiter or loosen hdfe_tol.")
 
     if ab.n_singletons_dropped > 0
         pd = _panel_subset_rows(pd, ab.keep_mask)
@@ -1456,6 +1452,9 @@ function _estimate_dynamic_panel(pd::PanelData{T}, depvar::Symbol, indepvars::Ve
         pvar_hansen_j(m_pvar)
     catch
         nothing
+    end
+    if m_pvar.n_instruments > N
+        @warn "estimate_xtreg ($method): instrument proliferation (n_instruments = $(m_pvar.n_instruments) > n_groups = $N; Roodman 2009). Over-fitting endogenous variables can bias estimates and weaken the Hansen J test; consider `collapse=true`, `max_lag_endo`, or `pca_instruments=true`."
     end
     dynamic_diagnostics = (ar1=ar.m1, ar1_p=ar.p1, ar2=ar.m2, ar2_p=ar.p2,
                            hansen = hj === nothing ? T(NaN) : hj.statistic,

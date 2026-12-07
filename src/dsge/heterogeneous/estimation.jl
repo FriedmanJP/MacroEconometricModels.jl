@@ -637,7 +637,7 @@ function _ha_estimate_dsge_bayes(spec::ModelSpec{T}, data::AbstractMatrix,
     # short to build the truncated-normal weighting density.
     log_ml = _geweke_mhm(post_draws, post_log_posterior)
 
-    return BayesianDSGE{T}(
+    res_obj = BayesianDSGE{T}(
         post_draws, post_log_posterior, param_names, prior,
         log_ml, :rwmh, acceptance_rate,
         T[], T[],  # no ESS history or phi schedule for MH
@@ -646,4 +646,6 @@ function _ha_estimate_dsge_bayes(spec::ModelSpec{T}, data::AbstractMatrix,
         data_mat, observables, measurement_error, ha_method, ha_kwargs;
         n_chains=n_chains, manifest=manifest
     )
+    _check_mcmc_health(post_draws, "estimate_dsge_bayes"; n_chains=n_chains)
+    return res_obj
 end

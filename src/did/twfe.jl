@@ -237,20 +237,18 @@ end
 # Double-demeaning helpers
 # =============================================================================
 
-"""
-    _double_demean(y::Vector{T}, group_id::Vector{Int}, time_id::Vector{Int}) where {T}
-
-Remove unit and time fixed effects via iterative demeaning (Frisch-Waugh).
-Converges in a few iterations for balanced panels, more for unbalanced.
-"""
-function _double_demean(y::Vector{T}, group_id::Vector{Int},
-                        time_id::Vector{Int}; max_iter::Int=100,
-                        tol::Real=1e-10) where {T<:AbstractFloat}
+function _double_demean_impl(y::Vector{T}, group_id::Vector{Int},
+                             time_id::Vector{Int}; max_iter::Int=100,
+                             tol::Real=1e-10) where {T<:AbstractFloat}
     y_dm = copy(y)
     groups = unique(group_id)
     times = unique(time_id)
 
+    converged = false
+    iters = 0
+    delta = T(Inf)
     for iter in 1:max_iter
+        iters = iter
         y_prev = copy(y_dm)
 
         # Demean by unit
@@ -266,13 +264,27 @@ function _double_demean(y::Vector{T}, group_id::Vector{Int},
         end
 
         # Check convergence
-        if maximum(abs.(y_dm .- y_prev)) < tol
+        delta = maximum(abs.(y_dm .- y_prev))
+        if delta < tol
+            converged = true
             break
         end
-        if iter == max_iter
-            @warn "Double-demeaning did not converge in $max_iter iterations" maxlog=1
-        end
     end
+    return y_dm, converged, iters, delta
+end
+
+"""
+    _double_demean(y::Vector{T}, group_id::Vector{Int}, time_id::Vector{Int}) where {T}
+
+Remove unit and time fixed effects via iterative demeaning (Frisch-Waugh).
+Converges in a few iterations for balanced panels, more for unbalanced.
+"""
+function _double_demean(y::Vector{T}, group_id::Vector{Int},
+                        time_id::Vector{Int}; max_iter::Int=100,
+                        tol::Real=1e-10) where {T<:AbstractFloat}
+    y_dm, converged, iters, delta = _double_demean_impl(y, group_id, time_id;
+                                                        max_iter=max_iter, tol=tol)
+    converged || _warn_nonconvergence("_double_demean", iters, max_iter; metric=delta)
     y_dm
 end
 
@@ -283,11 +295,24 @@ end
 Apply double-demeaning to each column of X.
 """
 function _double_demean_matrix(X::Matrix{T}, group_id::Vector{Int},
-                               time_id::Vector{Int}) where {T<:AbstractFloat}
+                               time_id::Vector{Int}; max_iter::Int=100,
+                               tol::Real=1e-10) where {T<:AbstractFloat}
     K = size(X, 2)
     X_dm = similar(X)
+    any_nonconv = false
+    worst_iters = 0
+    worst_delta = zero(T)
     for k in 1:K
-        X_dm[:, k] = _double_demean(X[:, k], group_id, time_id)
+        col_dm, conv, iters, delta = _double_demean_impl(X[:, k], group_id, time_id;
+                                                         max_iter=max_iter, tol=tol)
+        X_dm[:, k] = col_dm
+        if !conv
+            any_nonconv = true
+            worst_iters = max(worst_iters, iters)
+            worst_delta = max(worst_delta, delta)
+        end
     end
+    any_nonconv && _warn_nonconvergence("_double_demean_matrix", worst_iters, max_iter;
+                                        metric=worst_delta)
     X_dm
 end

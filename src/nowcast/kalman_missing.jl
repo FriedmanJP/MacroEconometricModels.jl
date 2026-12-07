@@ -121,7 +121,7 @@ function _kalman_smoother_missing(y::AbstractMatrix{T}, A::AbstractMatrix{T},
     for t in 2:T_obs
         PP_smooth[:, :, t] = Plag[1][:, :, t] + x_smooth[:, t] * x_smooth[:, t-1]'
     end
-    J_0 = Matrix{T}(P0) * A' * robust_inv(store.P_pred[:, :, 1])
+    J_0 = Matrix{T}(P0) * A' * robust_inv(store.P_pred[:, :, 1]; silent=true)
     PP_smooth[:, :, 1] = P_smooth[:, :, 1] * J_0' + x_smooth[:, 1] * x0'
 
     return x_smooth, P_smooth, PP_smooth, loglik

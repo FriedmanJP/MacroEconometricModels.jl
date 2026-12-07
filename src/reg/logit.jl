@@ -236,6 +236,7 @@ function estimate_logit(y::AbstractVector{T}, X::AbstractMatrix{T};
     # ---- IRLS estimation ----
     beta, mu, w, loglik_val, converged, iterations = _irls_logit(yv, Xm;
                                                                   maxiter=maxiter, tol=tol)
+    converged || _warn_nonconvergence("estimate_logit", iterations, maxiter)
 
     # ---- Separation check (Albert & Anderson 1984) ----
     if _detect_separation(yv, Xm * beta, mu, beta)

@@ -382,7 +382,7 @@ function estimate_poisson(y::AbstractVector{T}, X::AbstractMatrix{T};
 
     beta, mu, w, loglik_val, converged, iterations =
         _irls_poisson(yv, Xm, offv; maxiter=maxiter, tol=tol)
-    converged || @warn "Poisson IRLS did not converge in $maxiter iterations; results are unreliable"
+    converged || _warn_nonconvergence("estimate_poisson", iterations, maxiter)
 
     # ---- Null model (intercept only, same offset) ----
     _, mu0, _, loglik_null, _, _ = _irls_poisson(yv, ones(T, n, 1), offv;
@@ -465,7 +465,7 @@ function estimate_nbreg(y::AbstractVector{T}, X::AbstractMatrix{T};
     beta = Vector{T}(p̂[1:k])
     alpha = max(exp(p̂[k+1]), T(1e-10))
     converged = Optim.converged(res)
-    converged || @warn "NegBin2 optimization did not converge; results are unreliable"
+    converged || _warn_nonconvergence("estimate_nbreg", Optim.iterations(res), maxiter)
 
     # Covariance in (β, log α), then delta to (β, α): ∂α/∂logα = α.
     H = ForwardDiff.hessian(obj, p̂)

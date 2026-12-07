@@ -384,6 +384,8 @@ function estimate_sarima(y::AbstractVector{T}, p::Int, d::Int, q::Int,
     N_ic = method === :css ? length(residuals) - max(length(phi_e), length(theta_e)) :
                              length(residuals)
     aic, bic = _compute_aic_bic(loglik, k, N_ic)
+    converged || _warn_nonconvergence("estimate_sarima", iterations, max_iter; metric=loglik)
+    _check_arima_boundary_roots("estimate_sarima", phi, theta; Phi=Phi, Theta=Theta)
 
     SARIMAModel(y_vec, y_diff, p, d, q, P, D, Q, s, c, phi, theta, Phi, Theta,
                 phi_e, theta_e, sigma2, residuals, fitted, loglik, aic, bic,

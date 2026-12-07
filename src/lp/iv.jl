@@ -145,6 +145,17 @@ function estimate_lp_iv(Y::AbstractMatrix{T}, shock_var::Int, instruments::Abstr
         vcov[h + 1] = ss.vcov
     end
 
+    weak_idx = findall(f -> isfinite(f) && f < T(10), first_stage_F)
+    if !isempty(weak_idx)
+        weak_hs = weak_idx .- 1
+        h_range = length(weak_hs) == 1 ? "h = $(weak_hs[1])" :
+                  (weak_hs == collect(first(weak_hs):last(weak_hs)) ?
+                   "h = $(first(weak_hs)):$(last(weak_hs))" :
+                   "h in $(weak_hs)")
+        min_f = minimum(first_stage_F[weak_idx])
+        @warn "estimate_lp_iv: weak instruments detected ($h_range; min first-stage F = $(round(min_f, digits=2)) < 10; Stock & Yogo 2005 / Montiel Olea & Pflueger 2013). Consider `montiel_olea_pflueger_f` and `lp_iv_ar_band`."
+    end
+
     LPIVModel{T}(Matrix{T}(Y), shock_var, response_vars, Matrix{T}(instruments),
                  horizon, lags, B, residuals_store, vcov, first_stage_F,
                  first_stage_coef, T_eff, cov_estimator, varnames)

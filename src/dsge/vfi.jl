@@ -130,7 +130,7 @@ This is not Euler time iteration; that algorithm is [`pfi_solver`](@ref).
 - `damping::Real=1.0`: mixing factor on ``V`` (1 = no damping)
 - `howard_steps::Int=20`: Howard policy-evaluation steps per iteration
 - `threaded::Bool=false`: multi-thread the per-node maximization
-- `verbose::Bool=false`: print iteration info
+- `verbose::Bool=false`: emit per-iteration `@debug` progress
 """
 function vfi_solver(spec::ModelSpec{T};
                     utility=nothing,
@@ -374,7 +374,9 @@ function vfi_solver(spec::ModelSpec{T};
         copyto!(V, V_new)
 
         if verbose
-            @info "VFI iteration $k: ||ΔV||_∞ = $sup_norm"
+            let _msg = "VFI iteration $k: ||ΔV||_∞ = $sup_norm"
+                with_min_level(() -> @debug(_msg), Logging.Debug)
+            end
         else
             @debug "VFI iteration $k: ||ΔV||_∞ = $sup_norm"
         end
@@ -386,7 +388,7 @@ function vfi_solver(spec::ModelSpec{T};
     end
 
     if !converged
-        @warn "VFI solver did not converge after $max_iter iterations (||ΔV||_∞ = $sup_norm, tol = $tol)"
+        _warn_nonconvergence("vfi_solver", iter, max_iter; metric=sup_norm)
     end
 
     if use_smolyak

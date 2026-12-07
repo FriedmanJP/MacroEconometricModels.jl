@@ -266,7 +266,7 @@ function _check_grid_adequacy(d::HAGridDiagnostics{T}, mode::Symbol;
               "because it is measured on the clamped aggregate. Raise a_max — e.g. " *
               "HAGrid(; assets=($(d.a_min), $(2 * d.a_max), $(d.n_a)), " *
               "grid_type=:geometric) — or silence this with grid_check=:none."
-        mode === :error ? throw(ArgumentError(msg)) : @warn msg maxlog = 1
+        mode === :error ? throw(ArgumentError(msg)) : @warn msg
     end
 
     if d.n_cells_below > 0
@@ -275,7 +275,7 @@ function _check_grid_adequacy(d::HAGridDiagnostics{T}, mode::Symbol;
               "CREATING $(round(d.truncation_flux_down; sigdigits=4)) units of assets " *
               "per period out of nothing. The grid lower bound must equal the borrowing " *
               "constraint."
-        mode === :error ? throw(ArgumentError(msg)) : @warn msg maxlog = 1
+        mode === :error ? throw(ArgumentError(msg)) : @warn msg
     end
 
     return d

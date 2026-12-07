@@ -182,7 +182,7 @@ function lrcov(U::AbstractMatrix; kernel::Symbol=:bartlett, bandwidth=:andrews,
     bw = _resolve_bandwidth(Ud, ki, bandwidth; prewhiten=prewhiten)
     if prewhiten
         Ω, _, ok = _lrv_prewhitened(Ud, bw, ki)
-        ok || (@warn "Andrews–Monahan prewhitening skipped: moment VAR(1) is non-stable (near unit root); falling back to no prewhitening." maxlog=1)
+        ok || @warn "Andrews–Monahan prewhitening skipped: moment VAR(1) is non-stable (near unit root); falling back to no prewhitening."
         ok && return _psd_project(Ω)
     end
     Ω, _, _ = _lrv_accumulate(Ud, bw, ki)
@@ -211,7 +211,7 @@ function lrcov_oneside(U::AbstractMatrix; kernel::Symbol=:bartlett, bandwidth=:a
     bw = _resolve_bandwidth(Ud, ki, bandwidth; prewhiten=prewhiten)
     if prewhiten
         _, Λ, ok = _lrv_prewhitened(Ud, bw, ki)
-        ok || (@warn "Andrews–Monahan prewhitening skipped: moment VAR(1) is non-stable (near unit root); falling back to no prewhitening." maxlog=1)
+        ok || @warn "Andrews–Monahan prewhitening skipped: moment VAR(1) is non-stable (near unit root); falling back to no prewhitening."
         ok && return Λ
     end
     _, Λ, _ = _lrv_accumulate(Ud, bw, ki)

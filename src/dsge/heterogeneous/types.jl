@@ -721,7 +721,7 @@ struct HouseholdSystem{T<:AbstractFloat} <: AbstractAgentSystem{T}
             elseif bc > lo + sqrt(eps(T)) * scale
                 @warn "HouseholdSystem: borrowing_constraint[$d] = $bc lies above the grid " *
                       "lower bound $lo on dimension :$(grid.labels[d]); grid nodes below " *
-                      "the constraint are unreachable (wasted resolution)." maxlog = 1
+                      "the constraint are unreachable (wasted resolution)."
             end
         end
         new{T}(individual, income, grid, aggregation, het_params,

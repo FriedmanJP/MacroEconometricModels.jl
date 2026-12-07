@@ -835,3 +835,18 @@ end
     @test !any(r -> occursin("Too many instruments", r.message), tl2.logs)
     @test m2.n_instruments <= m2.n_groups
 end
+
+@testset "DIAG-05 no maxlog repeat warning & companion boundary check" begin
+    dgp = _make_panel_dgp(N=8, T_total=14, m=2, p=1, rng=Xoshiro(4086))
+    tl = Test.TestLogger()  # default respect_maxlog=true
+    with_logger(tl) do
+        for _ in 1:5
+            estimate_pvar(dgp.pd, 1; steps=:twostep)
+        end
+    end
+    @test count(r -> occursin("Too many instruments", r.message), tl.logs) == 5
+    @test_logs (:warn, r"companion matrix") MacroEconometricModels._pvar_check_boundary_roots(
+        "estimate_pvar", [0.9995 0.0; 0.0 0.4], 2, 1)
+    @test_nowarn MacroEconometricModels._pvar_check_boundary_roots(
+        "estimate_pvar", [0.6 0.1; 0.0 0.4], 2, 1)
+end

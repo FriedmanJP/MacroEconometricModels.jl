@@ -122,6 +122,14 @@ function _from_serializable(::Type{T}, p::AbstractDict, ::Int) where {T}
                 push!(args, T <: BaiPerronResult ? DEFAULT_CI_MACRO : 0.95)  # added in v1.1.2 (#939, #940)
                 continue
             end
+            if f === :converged && T <: NowcastDFM
+                push!(args, true)
+                continue
+            end
+            if f === :iterations && T <: NowcastDFM
+                push!(args, Int(_deser_field(p["n_iter"])))
+                continue
+            end
             if f === :omitted && (T <: PanelRegModel || T <: ARDLModel || T <: DIDResult)
                 len = if T <: PanelRegModel
                     length(_deser_field(p["beta"]))

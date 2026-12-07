@@ -11,6 +11,7 @@ using LinearAlgebra
 using Random
 using Statistics
 using Distributions
+using Logging
 
 if !@isdefined(FAST)
     const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
@@ -5488,4 +5489,39 @@ end
         rng=Xoshiro(9512))
     @test isfinite(r_da_b2.log_marginal_likelihood)
     @test size(r_da_b2.theta_draws) == (24, 3)
+end
+
+@testset "DIAG-05: posterior_mode non-convergence & estimate_dsge_bayes MCMC health" begin
+    rng = Xoshiro(98202)
+    spec = compute_steady_state(@dsge begin
+        parameters: ρ = 0.5, σ = 0.5
+        endogenous: y
+        exogenous: ε
+        y[t] = ρ * y[t-1] + σ * ε[t]
+        steady_state = [0.0]
+    end)
+    sol = solve(spec; method=:gensys)
+    sim_data = simulate(sol, 120; rng=rng)
+    priors = Dict(:ρ => Uniform(0.1, 0.8))
+
+    # posterior_mode warns via _warn_nonconvergence when !Optim.converged
+    logs_pm, pm = Test.collect_test_logs() do
+        posterior_mode(spec, sim_data, [0.2]; priors=priors, observables=[:y], max_iter=1)
+    end
+    @test !pm.converged
+    @test any(l -> l.level == Logging.Warn && occursin("posterior_mode did not converge", string(l.message)), logs_pm)
+
+    # estimate_dsge_bayes(:mh) emits single summary MCMC health warning on short chain
+    logs_mh, _ = Test.collect_test_logs() do
+        estimate_dsge_bayes(spec, sim_data, [0.5]; priors=priors, method=:mh,
+                            n_draws=30, burnin=10, observables=[:y], rng=Xoshiro(98203))
+    end
+    @test count(l -> l.level == Logging.Warn && occursin("MCMC convergence diagnostics", string(l.message)), logs_mh) == 1
+
+    # SMC keeps existing semantics (no MCMC autocorrelation warning)
+    logs_smc, _ = Test.collect_test_logs() do
+        estimate_dsge_bayes(spec, sim_data, [0.5]; priors=priors, method=:smc,
+                            n_smc=30, observables=[:y], rng=Xoshiro(98204))
+    end
+    @test !any(l -> occursin("MCMC convergence diagnostics", string(l.message)), logs_smc)
 end

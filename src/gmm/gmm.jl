@@ -332,7 +332,8 @@ Returns:
 - iterations: Number of iterations
 """
 function minimize_gmm(moment_fn::Function, theta0::AbstractVector{T}, data,
-                      W::AbstractMatrix{T}; max_iter::Int=100, tol::T=T(1e-8)) where {T<:AbstractFloat}
+                      W::AbstractMatrix{T}; max_iter::Int=100, tol::T=T(1e-8),
+                      warn_nonconv::Bool=true) where {T<:AbstractFloat}
     obj(t) = gmm_objective(t, moment_fn, data, W)
 
     # Primary: LBFGS
@@ -348,8 +349,12 @@ function minimize_gmm(moment_fn::Function, theta0::AbstractVector{T}, data,
         end
     end
 
+    conv = Optim.converged(result)
+    iters = Optim.iterations(result)
+    warn_nonconv && (conv || _warn_nonconvergence("minimize_gmm", iters, max_iter))
+
     (theta=Optim.minimizer(result), objective=Optim.minimum(result),
-     converged=Optim.converged(result), iterations=Optim.iterations(result))
+     converged=conv, iterations=iters)
 end
 
 # =============================================================================
@@ -402,13 +407,13 @@ function _minimize_gmm_cue(moment_fn::Function, theta0::AbstractVector{T}, data;
     n_obs, n_moments = size(G0)
     if n_obs <= 1
         W1 = identity_weighting(n_moments, T)
-        r1 = minimize_gmm(moment_fn, theta0, data, W1; max_iter=max_iter, tol=tol)
+        r1 = minimize_gmm(moment_fn, theta0, data, W1; max_iter=max_iter, tol=tol, warn_nonconv=false)
         return (theta=r1.theta, objective=r1.objective, converged=r1.converged, iterations=r1.iterations)
     end
 
     # Warm-start from 1-step identity GMM (avoids |θ| -> ∞ CUE plateaus) unless theta0 is already better
     W1 = identity_weighting(n_moments, T)
-    r1 = minimize_gmm(moment_fn, theta0, data, W1; max_iter=max_iter, tol=tol)
+    r1 = minimize_gmm(moment_fn, theta0, data, W1; max_iter=max_iter, tol=tol, warn_nonconv=false)
     q_init = _gmm_cue_objective(theta0, moment_fn, data; hac=hac, bandwidth=bandwidth)
     q_step1 = _gmm_cue_objective(r1.theta, moment_fn, data; hac=hac, bandwidth=bandwidth)
     theta_curr = (isfinite(q_step1) && q_step1 <= q_init) ? copy(r1.theta) : copy(theta0)
@@ -535,45 +540,50 @@ function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
     if weighting == :identity
         # One-step GMM with identity weighting
         W = identity_weighting(n_moments, T)
-        result = minimize_gmm(working_fn, working_theta0, data, W; max_iter=max_iter, tol=tol)
+        result = minimize_gmm(working_fn, working_theta0, data, W; max_iter=max_iter, tol=tol, warn_nonconv=false)
         theta_hat = result.theta
         W_final = W
         converged = result.converged
         iterations = result.iterations
+        converged || _warn_nonconvergence("estimate_gmm (:identity)", iterations, max_iter)
 
     elseif weighting == :optimal
         # Optimal GMM assuming consistent initial estimate available
         W = optimal_weighting_matrix(working_fn, working_theta0, data; hac=hac, bandwidth=bandwidth)
-        result = minimize_gmm(working_fn, working_theta0, data, W; max_iter=max_iter, tol=tol)
+        result = minimize_gmm(working_fn, working_theta0, data, W; max_iter=max_iter, tol=tol, warn_nonconv=false)
         theta_hat = result.theta
         W_final = W
         converged = result.converged
         iterations = result.iterations
+        converged || _warn_nonconvergence("estimate_gmm (:optimal)", iterations, max_iter)
 
     elseif weighting == :two_step
         # Two-step efficient GMM
         # Step 1: Identity weighting
         W1 = identity_weighting(n_moments, T)
-        result1 = minimize_gmm(working_fn, working_theta0, data, W1; max_iter=max_iter, tol=tol)
+        result1 = minimize_gmm(working_fn, working_theta0, data, W1; max_iter=max_iter, tol=tol, warn_nonconv=false)
 
         # Step 2: Optimal weighting based on step 1
         W2 = optimal_weighting_matrix(working_fn, result1.theta, data; hac=hac, bandwidth=bandwidth)
-        result2 = minimize_gmm(working_fn, result1.theta, data, W2; max_iter=max_iter, tol=tol)
+        result2 = minimize_gmm(working_fn, result1.theta, data, W2; max_iter=max_iter, tol=tol, warn_nonconv=false)
 
         theta_hat = result2.theta
         W_final = W2
         converged = result2.converged
         iterations = result1.iterations + result2.iterations
+        converged || _warn_nonconvergence("estimate_gmm (:two_step)", result2.iterations, max_iter)
 
     elseif weighting == :iterated
         # Iterated GMM (alternate θ and W(θ) until convergence)
         theta_curr = copy(working_theta0)
         converged = false
         total_iter = 0
+        outer_iters = 0
 
         for iter in 1:max_iter
+            outer_iters = iter
             W_curr = optimal_weighting_matrix(working_fn, theta_curr, data; hac=hac, bandwidth=bandwidth)
-            result = minimize_gmm(working_fn, theta_curr, data, W_curr; max_iter=max_iter, tol=tol)
+            result = minimize_gmm(working_fn, theta_curr, data, W_curr; max_iter=max_iter, tol=tol, warn_nonconv=false)
 
             total_iter += result.iterations
 
@@ -590,6 +600,7 @@ function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
 
         theta_hat = theta_curr
         iterations = total_iter
+        converged || _warn_nonconvergence("estimate_gmm (:iterated)", outer_iters, max_iter)
 
     elseif weighting == :cue
         # Continuous Updating Estimator (Hansen, Heaton & Yaron 1996):
@@ -602,6 +613,7 @@ function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
             optimal_weighting_matrix(working_fn, theta_hat, data; hac=hac, bandwidth=bandwidth)
         converged = res_cue.converged
         iterations = res_cue.iterations
+        converged || _warn_nonconvergence("estimate_gmm (:cue)", iterations, max_iter)
 
     else
         throw(ArgumentError(

@@ -1125,3 +1125,25 @@ end
     @test isfinite(ll_m1)
     @test ll_m1 < 0   # Gaussian ll ≈-138 here; reporting the min-objective flips the sign
 end
+
+@testset "DIAG-05 ARIMA non-convergence & boundary root warnings" begin
+    rng = Xoshiro(98210)
+    y_diag = dgp_arima(rng; phi=[0.5, -0.2], theta=[0.4, 0.2], T=250).y
+    tl = Test.TestLogger()  # default respect_maxlog=true
+    Base.CoreLogging.with_logger(tl) do
+        for _ in 1:5
+            m = estimate_arima(y_diag, 2, 0, 2; max_iter=2)
+            @test !m.converged
+            @test m.iterations <= 2
+        end
+    end
+    @test count(r -> occursin("did not converge", r.message), tl.logs) == 5
+
+    # Stationary estimation stays silent; near-unit AR/MA triggers boundary warning
+    y_stat = dgp_arima(Xoshiro(98211); phi=[0.5], T=200).y
+    @test_nowarn estimate_ar(y_stat, 1; method=:ols)
+    @test_logs (:warn, r"near the unit circle|boundary") MacroEconometricModels._check_arima_boundary_roots(
+        "estimate_ar", [0.9995], Float64[])
+    @test_logs (:warn, r"near the unit circle|boundary") MacroEconometricModels._check_arima_boundary_roots(
+        "estimate_ma", Float64[], [0.9995])
+end

@@ -658,9 +658,9 @@ function _qfm_pan_vcov_boot(Y_mat::Matrix{T}, W_arr::Array{T,3}, r::Int, tau::T,
                 end
             end
         end
-        b_hat, _, _, _, _, _, _, _, _ = _qfm_pan_solve_fixed(
+        b_hat, _, _, _, _, _, _, _, _ = _suppress_warnings(() -> _qfm_pan_solve_fixed(
             Y_b, W_b, r, tau, slope, sub_maxiter, tol_sub;
-            beta_init=beta_ref, F_init=F_ref)
+            beta_init=beta_ref, F_init=F_ref))
         @inbounds for j in 1:p
             draws[j, b] = b_hat[j]
         end
@@ -764,14 +764,14 @@ function _qfm_pan_estimate(Y_mat::Matrix{T}, W_arr::Array{T,3},
 
     if r === :auto
         r_cap = min(r_max, max_feasible)
-        b_init, bi_init, F_init, _, _, _, _, _, _ = _qfm_pan_solve_fixed(
-            Y_mat, W_arr, r_cap, tau_T, slope, maxiter, tol_T)
+        b_init, bi_init, F_init, _, _, _, _, _, _ = _suppress_warnings(() -> _qfm_pan_solve_fixed(
+            Y_mat, W_arr, r_cap, tau_T, slope, maxiter, tol_T))
         R_nt = Matrix{T}(undef, N, T_obs)
         _qfm_pan_partial_resid!(R_nt, Y_mat, W_arr, b_init, bi_init, slope)
         R_tn = Matrix{T}(transpose(R_nt))
-        ic = ic_criteria_qfm(R_tn, r_cap, tau_T;
+        ic = _suppress_warnings(() -> ic_criteria_qfm(R_tn, r_cap, tau_T;
                              warn_boundary=false, init=:quantile_svd,
-                             se=:none, threaded=threaded, seed=seed)
+                             se=:none, threaded=threaded, seed=seed))
         r_sel = min(r_cap, ic.r_rank >= 1 ? ic.r_rank : max(1, ic.r_IC2))
         beta, beta_i, F_hat, L_hat, resid, fitted, obj, converged, iters = _qfm_pan_solve_fixed(
             Y_mat, W_arr, r_sel, tau_T, slope, maxiter, tol_T;
@@ -788,7 +788,7 @@ function _qfm_pan_estimate(Y_mat::Matrix{T}, W_arr::Array{T,3},
 
     # Ando & Bai (2020) split-panel jackknife bias correction for homogeneous slopes
     if slope === :homogeneous && bias_correct && min(N ÷ 2, T_obs ÷ 2) >= max(r_sel + p + 2, 6)
-        beta_bc = _qfm_pan_jackknife(Y_mat, W_arr, r_sel, tau_T, beta, F_hat, maxiter, tol_T)
+        beta_bc = _suppress_warnings(() -> _qfm_pan_jackknife(Y_mat, W_arr, r_sel, tau_T, beta, F_hat, maxiter, tol_T))
         if maximum(abs.(beta_bc .- beta)) < T(0.5) * max(one(T), maximum(abs, beta))
             beta .= beta_bc
             R_nt = Matrix{T}(undef, N, T_obs)
@@ -812,6 +812,9 @@ function _qfm_pan_estimate(Y_mat::Matrix{T}, W_arr::Array{T,3},
                            n_boot, maxiter, tol_T, threaded, rng_use)
     end
     stderr = sqrt.(max.(diag(vcov_mat), zero(T)))
+
+    converged || _warn_nonconvergence(
+        "estimate_xtqreg_factors", iters, maxiter; metric=obj)
 
     model = QuantileFactorPanelModel{T}(
         beta, beta_i, vcov_mat, stderr, F_hat, L_hat,
@@ -1030,7 +1033,8 @@ function Base.show(io::IO, m::QuantileFactorPanelModel{T}) where {T}
         alignment = [:l, :r],
     )
 
-    m.converged || @warn "Panel quantile factor optimization did not converge within $(m.iterations) iterations." maxlog = 1
+    m.converged || _show_note(
+        io, "WARNING: Panel quantile factor optimization did not converge within $(m.iterations) iterations.")
     tbl_title = m.slope === :heterogeneous ? "Mean Group Slope Estimates" : "Slope Estimates"
     _coef_table(io, tbl_title, m.varnames, m.beta, m.stderr;
                 dist=:t, dof_r=StatsAPI.dof_residual(m))

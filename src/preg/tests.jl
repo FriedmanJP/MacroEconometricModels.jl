@@ -131,7 +131,7 @@ function hausman_test(fe::PanelRegModel{T}, re::PanelRegModel{T}) where {T}
         @warn "Hausman test: V_FE - V_RE is not positive semidefinite (a common finite-sample " *
               "outcome; the asymptotic assumption that RE is efficient under H0 may be violated). " *
               "Reporting the generalized-inverse statistic with df = rank(dV) = $(df); the statistic " *
-              "may be negative — interpret with caution." maxlog=1
+              "may be negative — interpret with caution."
     end
     pval = chi2 > zero(T) ? T(1 - cdf(Chisq(df), chi2)) : one(T)
 

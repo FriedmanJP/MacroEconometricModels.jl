@@ -580,6 +580,9 @@ function estimate_mfvar(data::AbstractMatrix{T}, p::Int;
         end
     end
 
+    _check_mcmc_health(_bvar_mcmc_draw_matrix(B_out, S_out), "estimate_mfvar")
+    _bvar_check_boundary_roots("estimate_mfvar", B_out, n, p)
+
     result = MFVARPosterior{T}(B_out, S_out, Z_out, dm, p, n, T_hf,
                               copy(low_freq), freq_ratio, aggs, vn)
     return _with_manifest(result, capture_manifest(; seed=seed,

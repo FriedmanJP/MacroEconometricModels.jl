@@ -91,7 +91,7 @@ function _diffuse_initial_covariance(G1::AbstractMatrix{T}, RQR::AbstractMatrix{
     end
     @warn "Diffuse Kalman init: $d nonstationary direction(s) (|eig|≥1); κ=$(kappa) diffuse " *
           "prior on that subspace (P0=10*I removed; exact diffuse à la Durbin-Koopman 2012 " *
-          "ch.5 deferred to [T147])." maxlog=1
+          "ch.5 deferred to [T147])."
     ordschur!(Sch, nonstat)           # nonstationary block first
     U = Sch.Z
     Qrot = U' * RQR * U

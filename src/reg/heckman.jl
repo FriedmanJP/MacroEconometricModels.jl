@@ -202,6 +202,7 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
     res = Optim.optimize(obj, g!, par0, Optim.BFGS(), opts)
     p̂ = Optim.minimizer(res)
     converged = Optim.converged(res)
+    converged || _warn_nonconvergence("estimate_heckman", Optim.iterations(res), maxiter)
 
     γ̂ = p̂[1:p]; β̂ = p̂[p+1:p+k]; ŝ = p̂[p+k+1]; â = p̂[p+k+2]
     σ̂ = exp(ŝ); ρ̂ = tanh(â); λ̂ = ρ̂ * σ̂

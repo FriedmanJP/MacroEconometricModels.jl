@@ -174,6 +174,7 @@ function estimate_midas(y_lf::AbstractVector, X_hf::AbstractVector;
     best_ssr = T(Inf)
     best_theta = convert(Vector{T}, starts[1])
     best_conv = false
+    best_iters = 0
 
     for st in starts
         theta0 = convert(Vector{T}, st)
@@ -189,9 +190,9 @@ function estimate_midas(y_lf::AbstractVector, X_hf::AbstractVector;
         end
         local res
         try
-            res = Optim.optimize(f, g!, theta0, Optim.LBFGS(),
-                                 Optim.Options(iterations=max_iter, g_tol=1e-8,
-                                               show_trace=false))
+            res = _suppress_warnings(() -> Optim.optimize(
+                f, g!, theta0, Optim.LBFGS(),
+                Optim.Options(iterations=max_iter, g_tol=1e-8, show_trace=false)))
         catch
             continue
         end
@@ -200,6 +201,7 @@ function estimate_midas(y_lf::AbstractVector, X_hf::AbstractVector;
             best_ssr = ssr_st
             best_theta = convert(Vector{T}, Optim.minimizer(res))
             best_conv = Optim.converged(res)
+            best_iters = Optim.iterations(res)
         end
     end
 
@@ -220,6 +222,7 @@ function estimate_midas(y_lf::AbstractVector, X_hf::AbstractVector;
     vcov = Matrix{T}(robust_inv(Hermitian(Jfull' * Jfull)) .* sigma2)
 
     fitted = M * beta
+    best_conv || _warn_nonconvergence("estimate_midas", best_iters, max_iter; metric=best_ssr)
     return _finalize_midas(y, Xlags, Wlin, theta, beta, vcov, weights, m, K,
                            p_ar, poly_degree, h, w, fitted, resid, ssr, sigma2,
                            best_conv, n, p)

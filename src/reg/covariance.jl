@@ -328,7 +328,7 @@ function _conley_vcov(X::Matrix{T}, resid::Vector{T}, XtXinv::Matrix{T},
             @warn "Conley covariance: the spatial-HAC meat was not positive semi-definite " *
                   "(min eigenvalue $(minimum(F.values))); clipping negative eigenvalues to " *
                   "zero. This is a known finite-sample property of the Conley (1999) " *
-                  "estimator — see `acreg`. Pass `psd=false` to keep the raw matrix." maxlog = 1
+                  "estimator — see `acreg`. Pass `psd=false` to keep the raw matrix."
             S = Matrix{T}(F.vectors * Diagonal(max.(F.values, zero(T))) * F.vectors')
             S = (S .+ S') ./ 2
         end

@@ -394,13 +394,16 @@ function _ha_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
         warm_V = res.value_fn
         excess = res.excess
 
-        _bisect_msg = "Bisection iter $iter: r = $(round(r_mid; digits=6)), " *
-                      "K_s = $(round(res.K_s; digits=4)), K_d = $(round(res.K_d; digits=4)), " *
-                      "excess = $(round(excess; digits=6))"
         if verbose
-            @info _bisect_msg
+            let _bisect_msg = "Bisection iter $iter: r = $(round(r_mid; digits=6)), " *
+                              "K_s = $(round(res.K_s; digits=4)), K_d = $(round(res.K_d; digits=4)), " *
+                              "excess = $(round(excess; digits=6))"
+                with_min_level(() -> @debug(_bisect_msg), Logging.Debug)
+            end
         else
-            @debug _bisect_msg
+            @debug "Bisection iter $iter: r = $(round(r_mid; digits=6)), " *
+                   "K_s = $(round(res.K_s; digits=4)), K_d = $(round(res.K_d; digits=4)), " *
+                   "excess = $(round(excess; digits=6))"
         end
 
         # Store best solution
@@ -517,7 +520,7 @@ function _ha_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
         stat.converged || @warn "compute_steady_state(distribution=:winberry): the " *
             "moment fixed point did not reach its tolerance; treat " *
             "aggregates[:K_winberry] and any :reiter solution built on it as " *
-            "provisional." maxlog = 1
+            "provisional."
     end
 
     # Aiyagari (1994) existence condition. With β(1+r) ≥ 1 an infinite-horizon
@@ -527,7 +530,7 @@ function _ha_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
     if bR >= one(T) - T(1e-10)
         @warn "beta*(1+r) = $bR ≥ 1 at the computed steady state: household wealth " *
               "diverges, so no stationary distribution exists and no finite a_max " *
-              "will produce one. Check beta, the clearing rule, or r_bounds." maxlog = 1
+              "will produce one. Check beta, the clearing rule, or r_bounds."
     end
 
     grid_check === :none ||

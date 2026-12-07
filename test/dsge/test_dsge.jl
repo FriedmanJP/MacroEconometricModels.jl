@@ -10,6 +10,7 @@ using StatsAPI
 using LinearAlgebra
 using Random
 using Statistics
+import Logging
 import Distributions   # qualified: `quantile` would clash with Statistics
 import NonlinearSolve
 
@@ -8311,5 +8312,92 @@ end
 end
 
 end # Linear model support
+
+@testset "DIAG-05 logging, non-convergence & extrapolation warnings" begin
+    M = MacroEconometricModels
+    spec_ar = compute_steady_state(@dsge begin
+        parameters: ρ = 0.9, σ = 0.5
+        endogenous: y
+        exogenous: ε
+        y[t] = ρ * y[t-1] + σ * ε[t]
+        steady_state = [0.0]
+    end)
+
+    # 1. Non-convergence @warn decoupled from verbose in PFI and Projection
+    logs_pfi_nc, _ = Test.collect_test_logs() do
+        pfi_solver(spec_ar; degree=3, max_iter=1, tol=1e-20, verbose=false)
+    end
+    @test any(l -> l.level == Logging.Warn && occursin("did not converge", string(l.message)), logs_pfi_nc)
+
+    logs_proj_nc, _ = Test.collect_test_logs() do
+        collocation_solver(spec_ar; degree=3, max_iter=0, tol=1e-20, verbose=false)
+    end
+    @test any(l -> l.level == Logging.Warn && occursin("did not converge", string(l.message)), logs_proj_nc)
+
+    # 2. Per-iteration traces use @debug (even when verbose=true under Info min_level)
+    logs_pfi_v, _ = Test.collect_test_logs(min_level=Logging.Info) do
+        pfi_solver(spec_ar; degree=3, max_iter=5, tol=1e-4, verbose=true)
+    end
+    @test !isempty(logs_pfi_v)
+    @test all(l -> l.level == Logging.Debug, logs_pfi_v)
+
+    logs_pfi_q, _ = Test.collect_test_logs(min_level=Logging.Info) do
+        pfi_solver(spec_ar; degree=3, max_iter=5, tol=1e-4, verbose=false)
+    end
+    @test isempty(logs_pfi_q)
+
+    logs_proj_v, _ = Test.collect_test_logs(min_level=Logging.Info) do
+        collocation_solver(spec_ar; degree=3, max_iter=5, tol=1e-4, verbose=true)
+    end
+    @test !isempty(logs_proj_v)
+    @test all(l -> l.level == Logging.Debug, logs_proj_v)
+
+    # VFI verbose=true emits @debug (no @info) and non-convergence warns via _warn_nonconvergence
+    spec_vfi = _vfi_rbc_spec()
+    kw_vfi = _vfi_rbc_bellman(spec_vfi)
+    logs_vfi_v, _ = Test.collect_test_logs(min_level=Logging.Info) do
+        vfi_solver(spec_vfi; kw_vfi..., degree=3, n_grid=5, max_iter=2, howard_steps=0,
+                   n_choice=9, tol=1e-20, verbose=true)
+    end
+    @test any(l -> l.level == Logging.Debug && occursin("VFI iteration", string(l.message)), logs_vfi_v)
+    @test any(l -> l.level == Logging.Warn && occursin("vfi_solver did not converge", string(l.message)), logs_vfi_v)
+    @test !any(l -> l.level == Logging.Info, logs_vfi_v)
+
+    # 3. Extrapolation warning: no maxlog=1 on single calls, once per matrix/simulate/irf call
+    sol_proj = collocation_solver(spec_ar; degree=3, max_iter=10, tol=1e-6, verbose=false)
+    big_x = [sol_proj.state_bounds[1, 2] * 2.0]
+    X_big = repeat(reshape(big_x, 1, 1), 4, 1)
+
+    logs_2x, _ = Test.collect_test_logs() do
+        evaluate_policy(sol_proj, big_x)
+        evaluate_policy(sol_proj, big_x)
+    end
+    @test count(l -> l.level == Logging.Warn && occursin("extrapolating", string(l.message)), logs_2x) == 2
+
+    logs_mat, _ = Test.collect_test_logs() do
+        evaluate_policy(sol_proj, X_big)
+    end
+    @test count(l -> l.level == Logging.Warn && occursin("extrapolating", string(l.message)), logs_mat) == 1
+
+    # Shifted state_bounds so initial steady state is out of domain: simulate and irf warn at most once per call
+    shifted_bounds = sol_proj.state_bounds .+ 100.0
+    sol_shifted = M.ProjectionSolution{Float64}(
+        sol_proj.coefficients, shifted_bounds, sol_proj.grid_type, sol_proj.degree,
+        sol_proj.collocation_nodes, sol_proj.residual_norm, sol_proj.n_basis,
+        sol_proj.multi_indices, sol_proj.quadrature, sol_proj.spec, sol_proj.linear,
+        sol_proj.impact, sol_proj.steady_state, sol_proj.state_indices,
+        sol_proj.control_indices, sol_proj.converged, sol_proj.iterations, sol_proj.method
+    )
+    rng = Random.Xoshiro(98201)
+    logs_sim, _ = Test.collect_test_logs() do
+        simulate(sol_shifted, 10; rng=rng)
+    end
+    @test count(l -> l.level == Logging.Warn && occursin("extrapolating", string(l.message)), logs_sim) == 1
+
+    logs_irf, _ = Test.collect_test_logs() do
+        irf(sol_shifted, 5; n_sim=10, rng=rng)
+    end
+    @test count(l -> l.level == Logging.Warn && occursin("extrapolating", string(l.message)), logs_irf) == 1
+end
 
 end # top-level @testset

@@ -430,6 +430,6 @@ function _dlyap(A::AbstractMatrix{T}, Qm::AbstractMatrix{T};
           "$rd, Bartels-Stewart relative residual " *
           "$(P === nothing ? "failed ($(info.reason))" : string(info.residual)). " *
           "Returning the more accurate of the two; the unconditional covariance may be " *
-          "inaccurate (near-unit-root transition?)." maxlog = 1
+          "inaccurate (near-unit-root transition?)."
     return best_is_bs ? P : Pd
 end

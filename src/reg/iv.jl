@@ -487,6 +487,9 @@ function estimate_iv(y::AbstractVector{T}, X::AbstractMatrix{T},
     # ---- Weak-instrument diagnostics ----
     m_use = size(Zm_use, 2)
     fs_f = _first_stage_f(X_use, Zm_use, endog_eff)
+    if isfinite(fs_f) && fs_f < T(10)
+        @warn "estimate_iv: weak instruments detected (first-stage F = $(round(fs_f, digits=2)) < 10; Staiger & Stock 1997 / Stock & Yogo 2005). 2SLS estimates may be biased and standard errors unreliable; consider `method=:liml`, `method=:fuller`, or `anderson_rubin_ci`."
+    end
     cd_f = _cragg_donald_f(X_use, Zm_use, endog_eff)
     kp_cov = cov_type == :ols ? :hc1 : cov_type
     kp_f = _kleibergen_paap_f(X_use, Zm_use, endog_eff; cov_type=kp_cov)

@@ -321,7 +321,7 @@ function balance(io::IOData{T};
         ras(io.Z, u, v; tol=tol, maxiter=maxiter) :
         gras(io.Z, u, v; tol=tol, maxiter=maxiter)
 
-    res.converged || @warn "balance: $method did not converge in $(res.iterations) iterations" maxlog=1
+    res.converged || _warn_nonconvergence("balance ($method)", res.iterations, Int(maxiter))
 
     # Rebuild: Z meets intermediate margins of the original x, so both
     # accounting identities hold with the original Y, va, and x.

@@ -123,7 +123,7 @@ function counterfactual_moments(wold::WoldRepresentation{T}, ce::PolicyCausalEff
     end
 
     warn_invertibility &&
-        @warn "counterfactual_moments assumes the Wold innovations span the structural shocks (invertibility / forecast-sufficiency, CF-19); level counterfactuals do not need this. Pass warn_invertibility=false to silence." maxlog = 1
+        @warn "counterfactual_moments assumes the Wold innovations span the structural shocks (invertibility / forecast-sufficiency, CF-19); level counterfactuals do not need this. Pass warn_invertibility=false to silence."
 
     n_innov = size(wold.Theta, 3)
     vars = vcat(ce.outcomes, ce.instruments)

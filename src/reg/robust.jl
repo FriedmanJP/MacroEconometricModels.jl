@@ -299,6 +299,7 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
         beta = Vector{T}(beta)
         converged = false
         iters = 0
+        delta = T(Inf)
         r = yv .- Xm * beta
         for it in 1:maxiter
             iters = it
@@ -313,6 +314,7 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
                 break
             end
         end
+        converged || _warn_nonconvergence("estimate_robust (:mm)", iters, maxiter; metric=delta)
         scale = s_scale
         tuning = c
         u = r ./ scale
@@ -331,6 +333,7 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
         rwfun = psi == :huber ? (uu -> _rw_huber(uu, c)) : (uu -> _rw_bisq(uu, c))
         converged = false
         iters = 0
+        delta = T(Inf)
         r = yv .- Xm * beta
         s = _mad_scale(r)
         for it in 1:maxiter
@@ -347,6 +350,7 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
                 break
             end
         end
+        converged || _warn_nonconvergence("estimate_robust (:m)", iters, maxiter; metric=delta)
         scale = scale_update == :proposal2 ? _prop2_scale(r, s, c, n, p) : _mad_scale(r)
         tuning = c
         u = r ./ scale

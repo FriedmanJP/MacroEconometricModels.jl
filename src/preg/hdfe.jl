@@ -472,6 +472,7 @@ function absorb_fe(y::AbstractVector{T}, X::AbstractMatrix{T},
             break
         end
     end
+    converged || _warn_nonconvergence("absorb_fe", iters, maxiter; metric=change)
 
     # ---- Undo the standardization ----
     for j in 1:(k + 1)

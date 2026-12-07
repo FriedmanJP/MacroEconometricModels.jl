@@ -246,9 +246,9 @@ function optimize_hyperparameters_glp(Y::AbstractMatrix{T}, p::Int;
     best_conv = false
     best_iters = 0
     for x0 in inits
-        res = Optim.optimize(obj, x0, Optim.NelderMead(),
-                             Optim.Options(iterations=max_iter, f_reltol=f_reltol,
-                                           show_trace=false))
+        res = _suppress_warnings(() -> Optim.optimize(
+            obj, x0, Optim.NelderMead(),
+            Optim.Options(iterations=max_iter, f_reltol=f_reltol, show_trace=false)))
         f = T(Optim.minimum(res))
         if f < best_f
             best_f = f
@@ -278,7 +278,7 @@ function optimize_hyperparameters_glp(Y::AbstractMatrix{T}, p::Int;
     end
 
     if verbose && !converged
-        @warn "GLP hyperparameter optimization did not converge" tau lambda mu at_bound
+        _warn_nonconvergence("optimize_hyperparameters_glp", best_iters, max_iter; metric=best_f)
     end
     return GLPHyperparameters{T}(hyper, log_ml, log_post, converged, at_bound,
                                  best_iters, log_ml_default)

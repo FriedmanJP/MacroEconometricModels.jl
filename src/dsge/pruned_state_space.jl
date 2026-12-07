@@ -604,6 +604,6 @@ function _pss_augmented_3rd(pss::PrunedStateSpace{T}, A::AbstractMatrix{T},
         delta < tol && return (Var_z, BCov, Xbar, S1)
     end
     @warn "Third-order pruned variance fixed point did not converge in $maxiter iterations; " *
-          "the unconditional moments may be inaccurate." maxlog = 1
+          "the unconditional moments may be inaccurate."
     return (Var_z, BCov, Xbar, S1)
 end

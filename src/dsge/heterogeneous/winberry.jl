@@ -1179,7 +1179,7 @@ function _winberry_linearize(ss::HASteadyState{T}, ip::IndividualProblem{T},
     M_ss, mass, lam_ss = stat.moments, stat.mass, stat.lambdas
     stat.converged ||
         @warn "Winberry linearization: the moment steady state did not fully " *
-              "converge; the linearization point carries residual drift." maxlog = 1
+              "converge; the linearization point carries residual drift."
 
     s_scale = _winberry_scales(M_ss)
     n_dist = n_e * n_moments

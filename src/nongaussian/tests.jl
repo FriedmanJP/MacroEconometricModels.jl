@@ -1207,6 +1207,8 @@ function _nongaussian_cayley_slsqp_zeros(Z_chol::Matrix{T}, logdet_inv::T,
     ub = vcat(fill(4.0, n_angles), fill(Inf, n_dp))
     tol_vec = fill(1e-9, q)
 
+    last_ret = :SUCCESS
+    had_opt = false
     for _ in 1:max_recenter
         Q_base = Q_cur
         nll_fn = x -> begin
@@ -1260,12 +1262,16 @@ function _nongaussian_cayley_slsqp_zeros(Z_chol::Matrix{T}, logdet_inv::T,
         NLopt.maxeval!(opt, 400)
 
         p0 = vcat(zeros(Float64, n_angles), dp_cur)
+        opt_ret = :FAILURE
         minx = try
-            _, xopt, _ = NLopt.optimize(opt, p0)
+            _, xopt, ret = NLopt.optimize(opt, p0)
+            opt_ret = ret
             Vector{Float64}(xopt)
         catch
             break
         end
+        had_opt = true
+        last_ret = opt_ret
 
         k_star = minx[1:n_angles]
         dp_cur = minx[(n_angles + 1):n_p]
@@ -1295,6 +1301,9 @@ function _nongaussian_cayley_slsqp_zeros(Z_chol::Matrix{T}, logdet_inv::T,
             end
         end
         (maximum(abs, k_star) <= 0.20 && cmax <= 1e-8) && break
+    end
+    if had_opt && !(last_ret in (:SUCCESS, :FTOL_REACHED, :XTOL_REACHED, :STOPVAL_REACHED, :ROUNDOFF_LIMITED))
+        @warn "Non-Gaussian Cayley SLSQP did not converge (NLopt status: :$last_ret; maxeval=400)."
     end
     (best_ll, best_Q, best_dp, best_cmax)
 end

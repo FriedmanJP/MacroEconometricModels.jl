@@ -42,6 +42,8 @@ using EM algorithm + Kalman smoother.
 - `nQ::Int` — number of quarterly variables
 - `idio::Symbol` — idiosyncratic spec (:ar1 or :iid)
 - `data::Matrix{T}` — original data with NaN (the vintage `nowcast_news` needs)
+- `converged::Bool` — whether EM log-likelihood converged
+- `iterations::Int` — EM iterations run
 
 `X_sm` and `data` both store the panel, so a serialized `NowcastDFM` duplicates it
 on disk; rely on `compress=` (DSER-14) when persisting large vintages.
@@ -66,7 +68,13 @@ struct NowcastDFM{T<:AbstractFloat} <: AbstractNowcastModel
     nQ::Int
     idio::Symbol
     data::Matrix{T}
+    converged::Bool
+    iterations::Int
 end
+NowcastDFM{T}(X_sm, F, C, A, Q, R, Mx, Wx, Z_0, V_0,
+              r, p, blocks, loglik, n_iter, nM, nQ, idio, data) where {T<:AbstractFloat} =
+    NowcastDFM{T}(X_sm, F, C, A, Q, R, Mx, Wx, Z_0, V_0,
+                  r, p, blocks, loglik, n_iter, nM, nQ, idio, data, true, Int(n_iter))
 
 # =============================================================================
 # Large BVAR Nowcasting Result

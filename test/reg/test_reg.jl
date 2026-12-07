@@ -2707,4 +2707,40 @@ end
         Z_dup = hcat(ones(n), d1, z1, 2.0 .* z1)
         @test_throws IdentificationError estimate_iv(y, X_iv2, Z_dup; endogenous=[3, 4])
     end
+
+    @testset "DIAG-05 (#982) non-convergence & weak-IV warnings" begin
+        rng = Xoshiro(9821)
+        n = 120
+        X = hcat(ones(n), randn(rng, n, 2))
+        y = X * [1.0, 0.5, -0.3] .+ randn(rng, n)
+        p = 1.0 ./ (1.0 .+ exp.(-(0.3 .* X[:, 2] .- 0.2 .* X[:, 3])))
+        y_bin = Float64.(rand(rng, n) .< p)
+
+        # Repeated non-convergence calls 1..5 all emit @warn (no maxlog suppression)
+        mq_nc = nothing
+        for _ in 1:5
+            mq_nc = @test_logs (:warn, r"did not converge") estimate_qreg(y, X, 0.5; maxiter=1)
+            @test !mq_nc.converged[1]
+            ml = @test_logs (:warn, r"did not converge") estimate_logit(y_bin, X; maxiter=1)
+            @test !ml.converged
+            mp = @test_logs (:warn, r"did not converge") estimate_probit(y_bin, X; maxiter=1)
+            @test !mp.converged
+        end
+
+        # show / report on non-convergent QuantileRegModel emit 0 @warn and print banner
+        show_str = @test_logs min_level=Test.Logging.Warn sprint(show, mq_nc)
+        @test occursin("did not converge", show_str)
+        rep_str = @test_logs min_level=Test.Logging.Warn sprint(report, mq_nc)
+        @test occursin("WARNING", rep_str)
+        @test occursin("did not converge", rep_str)
+
+        # Weak IV (Z uncorrelated with X_endog) triggers weak-IV @warn
+        x_end = randn(rng, n)
+        z_uncorr = randn(rng, n)
+        X_w = hcat(ones(n), x_end)
+        Z_w = hcat(ones(n), z_uncorr)
+        y_w = 1.0 .+ 2.0 .* x_end .+ randn(rng, n)
+        m_w = @test_logs (:warn, r"weak instruments"i) estimate_iv(y_w, X_w, Z_w; endogenous=[2])
+        @test m_w.first_stage_f < 10.0
+    end
 end

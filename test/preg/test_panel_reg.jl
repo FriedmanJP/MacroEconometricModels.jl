@@ -1198,3 +1198,39 @@ end
     @test_throws IdentificationError estimate_xtiv(pd_iv, :y, [:x1], [:x_end]; instruments=[:z_zero], model=:fe)
     @test_throws IdentificationError estimate_xtiv(pd_iv, :y, [:x1], [:x_end]; instruments=[:z_zero], model=:re)
 end
+
+@testset "DIAG-05 (#982) HDFE non-convergence & AB/BB instrument proliferation warnings" begin
+    rng = Random.Xoshiro(9823)
+    worker = repeat(1:150, inner=6)
+    frm = [1 + ((w - 1) ÷ 3 + (j % 2)) % 50 for w in 1:150 for j in 1:6]
+    Xs = randn(rng, length(worker), 1)
+    for _ in 1:5
+        ab = @test_logs (:warn, r"did not converge") absorb_fe(Xs[:, 1], Xs, [worker, frm]; maxiter=3, accel=false)
+        @test !ab.converged
+    end
+
+    # Instrument proliferation: small N, large T without collapse -> n_instruments > n_groups
+    N_p = 15; T_p = 12; n_p = N_p * T_p
+    ids_p = repeat(1:N_p, inner=T_p)
+    ts_p = repeat(1:T_p, N_p)
+    xp = randn(rng, n_p)
+    yp = zeros(n_p)
+    for g in 1:N_p
+        base = (g - 1) * T_p
+        yp[base + 1] = 0.5 * xp[base + 1] + 0.3 * randn(rng)
+        for tt in 2:T_p
+            yp[base + tt] = 0.3 * yp[base + tt - 1] + 0.5 * xp[base + tt] + 0.3 * randn(rng)
+        end
+    end
+    pd_p = xtset(DataFrame(id=ids_p, t=ts_p, x=xp, y=yp), :id, :t)
+    m_ab = @test_logs (:warn, r"instrument proliferation") match_mode=:any estimate_xtreg(
+        pd_p, :y, [:x]; model=:ab)
+    @test m_ab.dynamic_diagnostics.n_instruments > m_ab.n_groups
+
+    # Collapsing instruments keeps n_instruments <= n_groups and avoids proliferation warning
+    logs_col, m_ab_col = Test.collect_test_logs() do
+        estimate_xtreg(pd_p, :y, [:x]; model=:ab, collapse=true)
+    end
+    @test m_ab_col.dynamic_diagnostics.n_instruments <= m_ab_col.n_groups
+    @test !any(r -> r.level >= Test.Logging.Warn && occursin("instrument proliferation", string(r.message)), logs_col)
+end

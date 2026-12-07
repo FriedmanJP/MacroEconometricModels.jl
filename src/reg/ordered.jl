@@ -583,6 +583,8 @@ function _estimate_ordered(y::AbstractVector, X::AbstractMatrix{T}, link::Symbol
     # ---- Newton-Raphson estimation ----
     beta, alpha, loglik_val, converged, iterations = _nr_ordered(
         yint, Xm, J, F_cdf, F_pdf, F_dpdf; maxiter=maxiter, tol=tol)
+    converged || _warn_nonconvergence(link == :logit ? "estimate_ologit" : "estimate_oprobit",
+                                      iterations, maxiter)
 
     # ---- Null model log-likelihood ----
     loglik_null = _ordered_null_loglik(yint, J, T)

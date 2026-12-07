@@ -151,6 +151,8 @@ function estimate_bvar(Y::AbstractMatrix{T}, p::Int;
         throw(ArgumentError("Unknown sampler: $sampler. Use :direct or :gibbs"))
     end
 
+    _bvar_check_boundary_roots("estimate_bvar", post.B_draws, post.n, post.p)
+
     return BVARPosterior{T}(post.B_draws, post.Sigma_draws, post.n_draws, post.p, post.n,
                             post.data, post.prior, post.sampler, post.varnames; manifest=manifest)
 end
@@ -251,7 +253,36 @@ function _sample_gibbs(Y::Matrix{T}, p::Int, n::Int, k::Int,
         end
     end
 
+    _check_mcmc_health(_bvar_mcmc_draw_matrix(B_draws, Sigma_draws), "estimate_bvar")
+
     BVARPosterior{T}(B_draws, Sigma_draws, n_draws, p, n, Matrix{T}(Y), prior, :gibbs, varnames)
+end
+
+function _bvar_mcmc_draw_matrix(B_draws::Array{T,3}, Sigma_draws::Array{T,3};
+                                max_cols::Int=50) where {T<:AbstractFloat}
+    n_draws, k, n = size(B_draws)
+    B_flat = reshape(B_draws, n_draws, k * n)
+    n_sig = min(size(Sigma_draws, 2), max_cols)
+    S_diag = Matrix{T}(undef, n_draws, n_sig)
+    @inbounds for j in 1:n_sig, d in 1:n_draws
+        S_diag[d, j] = Sigma_draws[d, j, j]
+    end
+    n_b = min(size(B_flat, 2), max(0, max_cols - n_sig))
+    return n_b > 0 ? hcat(S_diag, @view(B_flat[:, 1:n_b])) : S_diag
+end
+
+function _bvar_check_boundary_roots(fn::AbstractString, B_draws::Array{T,3},
+                                    n::Int, p::Int) where {T<:AbstractFloat}
+    (p > 0 && n > 0 && size(B_draws, 1) >= 1) || return nothing
+    B_mean = Matrix{T}(dropdims(mean(B_draws; dims=1); dims=1))
+    all(isfinite, B_mean) || return nothing
+    F = companion_matrix(B_mean, n, p)
+    all(isfinite, F) || return nothing
+    max_mod = maximum(abs, eigvals(F))
+    if isfinite(max_mod) && max_mod >= one(T)
+        @warn "$fn: posterior mean VAR companion matrix has maximum eigenvalue modulus $(round(max_mod; digits=5)) (>= 1.0); system may be non-stationary or explosive."
+    end
+    return nothing
 end
 
 # =============================================================================

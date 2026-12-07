@@ -437,10 +437,17 @@ function _ha_two_asset_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
         else
             since_best += 1
         end
-        _msg = "two-asset GE $it: r_a=$(round(e.r_a; sigdigits=5)) " *
-               "r_b=$(round(r_b; sigdigits=5)) K=$(round(K; sigdigits=6)) " *
-               "A−K=$(round(resid_a; sigdigits=3)) B−B̄=$(round(resid_b; sigdigits=3))"
-        verbose ? (@info _msg) : (@debug _msg)
+        if verbose
+            let _msg = "two-asset GE $it: r_a=$(round(e.r_a; sigdigits=5)) " *
+                       "r_b=$(round(r_b; sigdigits=5)) K=$(round(K; sigdigits=6)) " *
+                       "A−K=$(round(resid_a; sigdigits=3)) B−B̄=$(round(resid_b; sigdigits=3))"
+                with_min_level(() -> @debug(_msg), Logging.Debug)
+            end
+        else
+            @debug "two-asset GE $it: r_a=$(round(e.r_a; sigdigits=5)) " *
+                   "r_b=$(round(r_b; sigdigits=5)) K=$(round(K; sigdigits=6)) " *
+                   "A−K=$(round(resid_a; sigdigits=3)) B−B̄=$(round(resid_b; sigdigits=3))"
+        end
         if joint <= tol_T
             cleared = true
             break
@@ -465,14 +472,14 @@ function _ha_two_asset_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
               "r_a=$r_a_best > r_b=$best_r_b (positive premium) — the " *
               "a=0 drainage-trap signature. Not reporting converged; the " *
               "discretized model admits a spurious no-illiquid equilibrium " *
-              "here (see #709)." maxlog = 1
+              "here (see #709)."
         cleared = false
     end
     if !cleared
         @warn "_ha_two_asset_steady_state did not clear in $final_iter outer " *
               "iterations: |A−K| = $(abs(best_resid_a)), " *
               "|B−B_supply| = $(abs(best_resid_b)) (tol $tol_T). Returning " *
-              "the best evaluated point." maxlog = 1
+              "the best evaluated point."
     end
 
     Y_val = firm_Y(best_K)

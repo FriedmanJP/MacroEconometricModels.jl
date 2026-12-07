@@ -291,4 +291,25 @@ using Test, MacroEconometricModels, DataFrames, Distributions, Random, LinearAlg
         @test m_x.sargan_stat === nothing
     end
 
+    @testset "DIAG-05 (#982) weak-IV warning in estimate_xtiv" begin
+        rng = Random.Xoshiro(9822)
+        N, Ti = 25, 10
+        n = N * Ti
+        id = repeat(1:N, inner=Ti)
+        t = repeat(1:Ti, N)
+        x_ex = randn(rng, n)
+        x_en = randn(rng, n)
+        z_uncorr = randn(rng, n)
+        y = repeat(randn(rng, N), inner=Ti) .+ 1.0 .* x_ex .+ 0.5 .* x_en .+ randn(rng, n)
+        pd_w = xtset(DataFrame(id=id, t=t, y=y, x=x_ex, x_endog=x_en, z=z_uncorr), :id, :t)
+
+        m_fe = @test_logs (:warn, r"weak instruments"i) match_mode=:any estimate_xtiv(
+            pd_w, :y, [:x], [:x_endog]; instruments=[:z], model=:fe)
+        @test m_fe.first_stage_f < 10.0
+
+        m_re = @test_logs (:warn, r"weak instruments"i) match_mode=:any estimate_xtiv(
+            pd_w, :y, [:x], [:x_endog]; instruments=[:z], model=:re)
+        @test m_re.first_stage_f < 10.0
+    end
+
 end

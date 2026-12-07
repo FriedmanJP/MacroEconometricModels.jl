@@ -222,9 +222,11 @@ errors are the Gauss–Newton delta-method SEs `robust_inv(Hermitian(J'J))·σ̂
 Returns a [`STARModel`](@ref).
 """
 function estimate_star(y::AbstractVector, p::Int; s=nothing, d::Int=1,
-                       type::Symbol=:auto, n_gamma::Int=15, n_c::Int=15)
+                       type::Symbol=:auto, n_gamma::Int=15, n_c::Int=15,
+                       max_iter::Int=1000)
     p >= 1 || throw(ArgumentError("STAR order p must be ≥ 1; got $p."))
     d >= 1 || throw(ArgumentError("delay d must be ≥ 1; got $d."))
+    max_iter >= 1 || throw(ArgumentError("max_iter must be ≥ 1; got $max_iter."))
     T = float(eltype(y))
     yv = Vector{T}(y)
 
@@ -257,11 +259,13 @@ function estimate_star(y::AbstractVector, p::Int; s=nothing, d::Int=1,
     g!(G, theta) = ForwardDiff.gradient!(G, obj, theta)
 
     converged = false
+    iters = 0
     theta_hat = theta0
     try
         res = Optim.optimize(obj, g!, theta0, Optim.LBFGS(),
-                             Optim.Options(f_reltol=1e-10, g_tol=1e-8, iterations=1000))
+                             Optim.Options(f_reltol=1e-10, g_tol=1e-8, iterations=max_iter))
         theta_hat = Optim.minimizer(res)
+        iters = Optim.iterations(res)
         converged = Optim.converged(res)
     catch err
         err isa InterruptException && rethrow()
@@ -271,6 +275,7 @@ function estimate_star(y::AbstractVector, p::Int; s=nothing, d::Int=1,
     if obj(theta_hat) > obj(theta0)
         theta_hat = theta0
     end
+    converged || _warn_nonconvergence("estimate_star", iters, max_iter; metric=obj(theta_hat))
 
     phi1 = theta_hat[1:k]
     phi2 = theta_hat[(k + 1):(2k)]

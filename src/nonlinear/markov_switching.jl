@@ -395,6 +395,7 @@ function estimate_ms(y::AbstractVector, X::AbstractMatrix; k_regimes::Int=2,
     bic = -2 * loglik + log(T(n)) * n_params
     xnms = xnames === nothing ? _ms_default_xnames(kx) : collect(String.(xnames))
 
+    converged || _warn_nonconvergence("estimate_ms", iters, max_iter; metric=loglik)
     return MSRegModel{T}(:regression, yv, Xm, K, 0, means, B, se_B, T[], T[],
         Vector{T}(sig2), Vector{T}(se_sig2), P, ergodic, durations,
         filtered, smoothed, resid, loglik, aic, bic, n, n_params,
@@ -637,12 +638,15 @@ function estimate_ms_ar(y::AbstractVector, p::Int; k_regimes::Int=2,
     coefs = reshape(Vector{T}(mu), 1, K)
     se_coefs = reshape(Vector{T}(se_mu), 1, K)
 
+    fitted = Vector{T}(fitmean)
+    fitted_filtered = Vector{T}(fitmean_filt)
+    converged || _warn_nonconvergence("estimate_ms_ar", iters, max_iter; metric=loglik)
     return MSRegModel{T}(:ms_ar, yv[(p + 1):n_full], X_eff, K, p, Vector{T}(mu),
         coefs, se_coefs, Vector{T}(phi), Vector{T}(se_phi),
         Vector{T}(sig2), Vector{T}(se_sig2), P, ergodic, durations,
         filtered, smoothed, resid, loglik, aic, bic, n, n_params,
         switching_variance, false, converged, iters, xnms, yname;
-        fitted=Vector{T}(fitmean), fitted_filtered=Vector{T}(fitmean_filt))
+        fitted=fitted, fitted_filtered=fitted_filtered)
 end
 
 # Marginalise expanded-state probabilities (n × M) to regime marginals (n × K).

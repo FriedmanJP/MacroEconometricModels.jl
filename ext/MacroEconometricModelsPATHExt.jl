@@ -88,7 +88,7 @@ function MacroEconometricModels._path_perfect_foresight(
     total_vars = n * T_periods
     if total_vars > 300
         @warn "PATH free-tier limit: 300 variables, this problem has $total_vars. " *
-              "Obtain a PATH license for larger problems." maxlog=1
+              "Obtain a PATH license for larger problems."
     end
 
     model = JuMP.Model(PATHSolver.Optimizer)

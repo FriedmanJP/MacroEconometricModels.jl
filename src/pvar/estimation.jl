@@ -242,7 +242,7 @@ function estimate_pvar(d::PanelData{T}, p::Int;
     n_inst = size(group_Z[1], 2)
 
     if n_inst > N
-        @warn "Too many instruments: PVAR GMM has n_inst=$(n_inst) moment conditions > N=$(N) groups (ratio $(round(n_inst / N, digits=2))). Instrument proliferation overfits the endogenous regressors, biases the two-step weighting matrix toward singularity, and pushes the Hansen J-test toward non-rejection (Roodman 2009, OBES 71(1):135-158). Consider collapse=true or a smaller max_lag_endo." maxlog=1
+        @warn "Too many instruments: PVAR GMM has n_inst=$(n_inst) moment conditions > N=$(N) groups (ratio $(round(n_inst / N, digits=2))). Instrument proliferation overfits the endogenous regressors, biases the two-step weighting matrix toward singularity, and pushes the Hansen J-test toward non-rejection (Roodman 2009, OBES 71(1):135-158). Consider collapse=true or a smaller max_lag_endo."
     end
 
     # Aggregate cross-products for equation-by-equation GMM
@@ -412,6 +412,8 @@ function estimate_pvar(d::PanelData{T}, p::Int;
     max_obs = maximum(eff_obs)
     avg_obs = mean(eff_obs)
     n_periods_max = maximum(obs_counts)
+
+    _pvar_check_boundary_roots("estimate_pvar", Phi, m_dim, p)
 
     PVARModel{T}(
         Phi, Sigma, SE, PVAL,
@@ -686,6 +688,8 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
     empty_Z = [zeros(T, 0, 0) for _ in 1:N]
     empty_E = [zeros(T, 0, 0) for _ in 1:N]
 
+    _pvar_check_boundary_roots("estimate_pvar_feols", Phi, m_dim, p)
+
     PVARModel{T}(
         Phi, Sigma, SE, PVAL,
         m_dim, p, n_predet, n_exog,
@@ -697,4 +701,27 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
         empty_Z, empty_E, zeros(T, 0, 0), 0,
         d, coef_vcov
     )
+end
+
+function _pvar_check_boundary_roots(fn::AbstractString, Phi::AbstractMatrix{T},
+                                    m_dim::Int, p::Int) where {T<:AbstractFloat}
+    p > 0 && m_dim > 0 || return nothing
+    A_block = @view Phi[:, 1:(m_dim * p)]
+    all(isfinite, A_block) || return nothing
+    np = m_dim * p
+    F = zeros(T, np, np)
+    for l in 1:p
+        cols = ((l - 1) * m_dim + 1):(l * m_dim)
+        F[1:m_dim, cols] .= @view A_block[:, cols]
+    end
+    if p > 1
+        for i in 1:(p - 1)
+            F[(i * m_dim + 1):((i + 1) * m_dim), ((i - 1) * m_dim + 1):(i * m_dim)] .= I(m_dim)
+        end
+    end
+    max_mod = maximum(abs, eigvals(F))
+    if isfinite(max_mod) && max_mod >= 0.999
+        @warn "$fn: PVAR companion matrix has maximum eigenvalue modulus $(round(max_mod; digits=5)) (>= 0.999); model may be non-stationary or near unit root."
+    end
+    return nothing
 end

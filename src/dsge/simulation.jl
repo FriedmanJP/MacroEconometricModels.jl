@@ -228,9 +228,10 @@ function simulate(sol::ProjectionSolution{T}, T_periods::Int;
     # Cached first-order shock-impact matrix (companion-QZ); no per-call re-solve (#225).
     impact = sol.impact
 
+    warned = Ref(false)
     for t in 1:T_periods
         # Evaluate policy at current state
-        y_t = evaluate_policy(sol, x_state)
+        y_t = _evaluate_policy(sol, x_state, warned)
         levels[t, :] = y_t
 
         # Next-period state: policy state components + linear shock propagation
@@ -286,6 +287,7 @@ function irf(sol::ProjectionSolution{T}, horizon::Int;
 
     point_irf = zeros(T, horizon, n, n_eps)
     base_seed = rand(rng, UInt64)          # one entropy draw ⇒ reproducible per (shock, rep)
+    warned = Ref(false)
 
     # Simulate the policy `horizon` periods from initial state `x0`, propagating the shared
     # future shocks `e` through the linear impact rows (mirrors `simulate`).
@@ -293,7 +295,7 @@ function irf(sol::ProjectionSolution{T}, horizon::Int;
         x = copy(x0)
         path = zeros(T, horizon, n)
         for t in 1:horizon
-            y = evaluate_policy(sol, x)
+            y = _evaluate_policy(sol, x, warned)
             path[t, :] = y
             x = y[sol.state_indices]
             for (ii, si) in enumerate(sol.state_indices), k in 1:n_eps

@@ -433,8 +433,10 @@ function wild_cluster_bootstrap(model::PanelRegModel{T}, coefficient, null_value
         # Reusing the fit's own iteration count matters when it did NOT converge:
         # the bootstrap must then reproduce the same truncated design, not a
         # better-converged one.
-        ab = absorb_fe(Vector{T}(model.y), Matrix{T}(model.X), fe_ids;
-                       tol=h.tol, maxiter=max(h.iterations, 1), accel=h.accel)
+        ab = _suppress_warnings() do
+            absorb_fe(Vector{T}(model.y), Matrix{T}(model.X), fe_ids;
+                      tol=h.tol, maxiter=max(h.iterations, 1), accel=h.accel)
+        end
         y_dm, X_dm = ab.y, ab.X
     else
         y_dm, _ = _within_demean(Vector{T}(model.y), groups, unique_groups)

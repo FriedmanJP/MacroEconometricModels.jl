@@ -185,7 +185,7 @@ function xtset(df::DataFrame, group_col::Symbol, time_col::Symbol;
             @warn "Cohort value 0 is the never-treated sentinel, but 0 is also a period of " *
                   "this panel, so units adopting at period 0 are indistinguishable from " *
                   "never-treated ones and DiD estimators will treat them as controls. " *
-                  "Shift the time axis (e.g. periods 1:T) so that 0 is reserved." maxlog = 1
+                  "Shift the time axis (e.g. periods 1:T) so that 0 is reserved."
         end
         mapped
     else

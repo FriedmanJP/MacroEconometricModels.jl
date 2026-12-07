@@ -148,7 +148,7 @@ function _estimate_dfm_twostep(X::AbstractMatrix{T}, r::Int, p::Int;
     F, Λ = static.factors, static.loadings
 
     # Estimate VAR on factors
-    var_model = estimate_var(F, p)
+    var_model = estimate_var(F, p; check_stability=false)
     A = [var_model.B[(2+(lag-1)*r):(1+lag*r), :]' for lag in 1:p]
     factor_residuals, Sigma_eta = var_model.U, var_model.Sigma
 
@@ -158,6 +158,7 @@ function _estimate_dfm_twostep(X::AbstractMatrix{T}, r::Int, p::Int;
     Sigma_e = diagonal_idio ? diagm(vec(var(e, dims=1))) : (e'e) / T_obs
 
     loglik = _compute_dfm_loglikelihood(X, F, Λ, Sigma_e, standardize)
+    _dfm_check_boundary_roots("estimate_dynamic_factors", A, r, p)
 
     DynamicFactorModel{T}(copy(X), F, Λ, A, factor_residuals, Sigma_eta, Sigma_e,
         static.eigenvalues, static.explained_variance, static.cumulative_variance,
@@ -177,7 +178,7 @@ function _estimate_dfm_em(X::AbstractMatrix{T}, r::Int, p::Int;
     Y = standardize ? _standardize(X) : copy(X)
 
     # Initialize from two-step
-    init = _estimate_dfm_twostep(X, r, p; standardize, diagonal_idio)
+    init = _suppress_warnings(() -> _estimate_dfm_twostep(X, r, p; standardize, diagonal_idio))
     Λ, A, Sigma_eta, Sigma_e = copy(init.loadings), deepcopy(init.A), copy(init.Sigma_eta), copy(init.Sigma_e)
 
     prev_loglik, converged, iter = -Inf, false, 0
@@ -214,6 +215,9 @@ function _estimate_dfm_em(X::AbstractMatrix{T}, r::Int, p::Int;
     full_expl = zeros(T, N); full_expl[1:r] = expl
     cumul = cumsum(expl)
     full_cumul = zeros(T, N); full_cumul[1:r] = cumul; full_cumul[(r+1):end] .= 1.0
+
+    converged || _warn_nonconvergence("estimate_dynamic_factors", iter, max_iter; metric=loglik)
+    _dfm_check_boundary_roots("estimate_dynamic_factors", A, r, p)
 
     DynamicFactorModel{T}(copy(X), F, Λ, A, factor_residuals, Sigma_eta, Sigma_e,
         full_λ, full_expl, full_cumul, r, p, :em, standardize, converged, iter, loglik)
@@ -487,13 +491,29 @@ function ic_criteria_dynamic(X::AbstractMatrix{T}, max_r::Int, max_p::Int;
     for r in 1:max_r, p in 1:max_p
         p >= T_obs - r - 10 && continue
         try
-            m = estimate_dynamic_factors(X, r, p; method, standardize)
+            m = _suppress_warnings(() -> estimate_dynamic_factors(X, r, p; method, standardize))
             AIC_mat[r, p], BIC_mat[r, p] = aic(m), bic(m)
         catch; continue; end
     end
 
     aic_idx, bic_idx = argmin(AIC_mat), argmin(BIC_mat)
     (AIC=AIC_mat, BIC=BIC_mat, r_AIC=aic_idx[1], p_AIC=aic_idx[2], r_BIC=bic_idx[1], p_BIC=bic_idx[2])
+end
+
+function _dfm_check_boundary_roots(fn::AbstractString, A::AbstractVector{<:AbstractMatrix{T}},
+                                   r::Int, p::Int) where {T<:AbstractFloat}
+    p > 0 && r > 0 || return nothing
+    C = zeros(T, r * p, r * p)
+    for lag in 1:p
+        C[1:r, ((lag - 1) * r + 1):(lag * r)] = A[lag]
+    end
+    p > 1 && (C[(r + 1):end, 1:(r * (p - 1))] = I(r * (p - 1)))
+    all(isfinite, C) || return nothing
+    max_mod = maximum(abs, eigvals(C))
+    if isfinite(max_mod) && max_mod >= 0.999
+        @warn "$fn: factor VAR companion matrix has maximum eigenvalue modulus $(round(max_mod; digits=5)) (>= 0.999); factor dynamics are non-stationary or near unit root."
+    end
+    return nothing
 end
 
 # =============================================================================

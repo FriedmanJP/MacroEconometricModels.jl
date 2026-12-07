@@ -385,7 +385,7 @@ function newey_west(X::AbstractMatrix{T}, residuals::AbstractVector{T};
     if prewhiten
         Ghat, A = _prewhiten_moments(G)
         if Ghat === nothing
-            @warn "Andrews–Monahan prewhitening skipped: moment VAR(1) is non-stable (near unit root); falling back to no prewhitening." maxlog=1
+            @warn "Andrews–Monahan prewhitening skipped: moment VAR(1) is non-stable (near unit root); falling back to no prewhitening."
         else
             M = Ghat
             recolor_A = A

@@ -258,10 +258,11 @@ println("Persistence: ", persistence(model))
 ```
 """
 function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol=:mle,
-                        dist::Symbol=:normal) where {T<:AbstractFloat}
+                        dist::Symbol=:normal, max_iter::Int=1000) where {T<:AbstractFloat}
     _vol_dist_check(dist)
     _validate_data(y, "y")
     _validate_volatility_inputs(y, p, q)
+    max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     y_vec = Vector{T}(y)
     n = length(y_vec)
 
@@ -278,11 +279,12 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
     dist === :normal || (params_init = vcat(params_init, _vol_shape_init(dist, T)))
 
     # Two-stage optimization
+    nm_iters = max_iter >= 1000 ? 2 * max_iter : max_iter
     obj = params -> _garch_negloglik(params, y_vec, p, q; dist=dist)
     result1 = Optim.optimize(obj, params_init, Optim.NelderMead(),
-        Optim.Options(iterations=2000, show_trace=false))
+        Optim.Options(iterations=nm_iters, show_trace=false))
     result = Optim.optimize(obj, Optim.minimizer(result1), Optim.LBFGS(),
-        Optim.Options(iterations=1000, g_tol=T(1e-8), show_trace=false))
+        Optim.Options(iterations=max_iter, g_tol=T(1e-8), show_trace=false))
 
     params_opt = Optim.minimizer(result)
     mu = params_opt[1]
@@ -335,8 +337,11 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
         end
     end
 
+    iters = Optim.iterations(result)
+    converged || _warn_nonconvergence("estimate_garch", iters, max_iter; metric=loglik)
+
     GARCHModel{T}(y_vec, p, q, mu, omega, alpha, beta, h, z, resid, fill(mu, n),
-                  loglik, aic_val, bic_val, method, converged, Optim.iterations(result),
+                  loglik, aic_val, bic_val, method, converged, iters,
                   param_vcov; dist=dist, shape=shape)
 end
 
@@ -418,10 +423,11 @@ println("Leverage: ", model.gamma[1])
 ```
 """
 function estimate_egarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol=:mle,
-                        dist::Symbol=:normal) where {T<:AbstractFloat}
+                        dist::Symbol=:normal, max_iter::Int=1000) where {T<:AbstractFloat}
     _vol_dist_check(dist)
     _validate_data(y, "y")
     _validate_volatility_inputs(y, p, q)
+    max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     y_vec = Vector{T}(y)
     n = length(y_vec)
 
@@ -435,11 +441,12 @@ function estimate_egarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
     params_init = _sanitize_init_params(vcat(mu_init, omega_init, alpha_init, gamma_init, beta_init))
     dist === :normal || (params_init = vcat(params_init, _vol_shape_init(dist, T)))
 
+    nm_iters = max_iter >= 1000 ? 2 * max_iter : max_iter
     obj = params -> _egarch_negloglik(params, y_vec, p, q; dist=dist)
     result1 = Optim.optimize(obj, params_init, Optim.NelderMead(),
-        Optim.Options(iterations=2000, show_trace=false))
+        Optim.Options(iterations=nm_iters, show_trace=false))
     result = Optim.optimize(obj, Optim.minimizer(result1), Optim.LBFGS(),
-        Optim.Options(iterations=1000, g_tol=T(1e-8), show_trace=false))
+        Optim.Options(iterations=max_iter, g_tol=T(1e-8), show_trace=false))
 
     params_opt = Optim.minimizer(result)
     mu = params_opt[1]
@@ -469,8 +476,12 @@ function estimate_egarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
         fill(T(NaN), k, k)
     end
 
+    converged = Optim.converged(result)
+    iters = Optim.iterations(result)
+    converged || _warn_nonconvergence("estimate_egarch", iters, max_iter; metric=loglik)
+
     EGARCHModel{T}(y_vec, p, q, mu, omega, alpha, gamma, beta, h, z, resid, fill(mu, n),
-                loglik, aic_val, bic_val, method, Optim.converged(result), Optim.iterations(result),
+                loglik, aic_val, bic_val, method, converged, iters,
                 param_vcov; dist=dist, shape=shape)
 end
 
@@ -540,10 +551,11 @@ println("Asymmetry: ", model.gamma[1])
 ```
 """
 function estimate_gjr_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol=:mle,
-                        dist::Symbol=:normal) where {T<:AbstractFloat}
+                        dist::Symbol=:normal, max_iter::Int=1000) where {T<:AbstractFloat}
     _vol_dist_check(dist)
     _validate_data(y, "y")
     _validate_volatility_inputs(y, p, q)
+    max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     y_vec = Vector{T}(y)
     n = length(y_vec)
 
@@ -557,11 +569,12 @@ function estimate_gjr_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Sy
     params_init = _sanitize_init_params(vcat(mu_init, log(omega_init), log.(alpha_init), log.(gamma_init), log.(beta_init)))
     dist === :normal || (params_init = vcat(params_init, _vol_shape_init(dist, T)))
 
+    nm_iters = max_iter >= 1000 ? 2 * max_iter : max_iter
     obj = params -> _gjr_negloglik(params, y_vec, p, q; dist=dist)
     result1 = Optim.optimize(obj, params_init, Optim.NelderMead(),
-        Optim.Options(iterations=2000, show_trace=false))
+        Optim.Options(iterations=nm_iters, show_trace=false))
     result = Optim.optimize(obj, Optim.minimizer(result1), Optim.LBFGS(),
-        Optim.Options(iterations=1000, g_tol=T(1e-8), show_trace=false))
+        Optim.Options(iterations=max_iter, g_tol=T(1e-8), show_trace=false))
 
     params_opt = Optim.minimizer(result)
     mu = params_opt[1]
@@ -591,8 +604,12 @@ function estimate_gjr_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Sy
         fill(T(NaN), k, k)
     end
 
+    converged = Optim.converged(result)
+    iters = Optim.iterations(result)
+    converged || _warn_nonconvergence("estimate_gjr_garch", iters, max_iter; metric=loglik)
+
     GJRGARCHModel{T}(y_vec, p, q, mu, omega, alpha, gamma, beta, h, z, resid, fill(mu, n),
-                  loglik, aic_val, bic_val, method, Optim.converged(result), Optim.iterations(result),
+                  loglik, aic_val, bic_val, method, converged, iters,
                   param_vcov; dist=dist, shape=shape)
 end
 
@@ -721,10 +738,12 @@ m = estimate_igarch(y, 1, 1)
 persistence(m)  # == 1.0 exactly
 ```
 """
-function estimate_igarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol=:mle) where {T<:AbstractFloat}
+function estimate_igarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol=:mle,
+                         max_iter::Int=1000) where {T<:AbstractFloat}
     _validate_data(y, "y")
     _validate_volatility_inputs(y, p, q)
     p < 1 && throw(ArgumentError("IGARCH requires GARCH order p ≥ 1, got $p"))
+    max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     y_vec = Vector{T}(y)
     n = length(y_vec)
 
@@ -739,11 +758,12 @@ function estimate_igarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
     theta0 = [log(w0[i] / w0[end]) for i in 1:(m_w - 1)]
     params_init = _sanitize_init_params(vcat(mu_init, log(omega_init), theta0))
 
+    nm_iters = max_iter >= 1000 ? 2 * max_iter : max_iter
     obj = params -> _igarch_negloglik(params, y_vec, p, q)
     result1 = Optim.optimize(obj, params_init, Optim.NelderMead(),
-        Optim.Options(iterations=2000, show_trace=false))
+        Optim.Options(iterations=nm_iters, show_trace=false))
     result = Optim.optimize(obj, Optim.minimizer(result1), Optim.LBFGS(),
-        Optim.Options(iterations=1000, g_tol=T(1e-8), show_trace=false))
+        Optim.Options(iterations=max_iter, g_tol=T(1e-8), show_trace=false))
 
     params_opt = Optim.minimizer(result)
     mu, omega, alpha, beta = _igarch_unpack(params_opt, p, q)
@@ -766,9 +786,13 @@ function estimate_igarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
         fill(T(NaN), k, k)
     end
 
+    converged = Optim.converged(result)
+    iters = Optim.iterations(result)
+    converged || _warn_nonconvergence("estimate_igarch", iters, max_iter; metric=loglik)
+
     IGARCHModel{T}(y_vec, p, q, mu, omega, alpha, beta, h, z, resid, fill(mu, n),
-                   loglik, aic_val, bic_val, method, Optim.converged(result),
-                   Optim.iterations(result), param_vcov)
+                   loglik, aic_val, bic_val, method, converged,
+                   iters, param_vcov)
 end
 
 estimate_igarch(y::AbstractVector, p::Int=1, q::Int=1; kwargs...) = estimate_igarch(Float64.(y), p, q; kwargs...)
@@ -920,9 +944,10 @@ m = estimate_cgarch(y)
 comp = component_variances(m)   # (permanent, transitory, total)
 ```
 """
-function estimate_cgarch(y::AbstractVector{T}; method::Symbol=:mle) where {T<:AbstractFloat}
+function estimate_cgarch(y::AbstractVector{T}; method::Symbol=:mle, max_iter::Int=1000) where {T<:AbstractFloat}
     _validate_data(y, "y")
     _validate_volatility_inputs(y, 1, 1)
+    max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     y_vec = Vector{T}(y)
     n = length(y_vec)
 
@@ -932,11 +957,12 @@ function estimate_cgarch(y::AbstractVector{T}; method::Symbol=:mle) where {T<:Ab
     params_init = _sanitize_init_params(T[mu_init, log(var_init),
         log(T(0.99) / (one(T) - T(0.99))), log(T(0.05)), log(T(0.05)), log(T(0.85))])
 
+    nm_iters = max_iter >= 1000 ? 3 * max_iter : max_iter
     obj = params -> _cgarch_negloglik(params, y_vec)
     result1 = Optim.optimize(obj, params_init, Optim.NelderMead(),
-        Optim.Options(iterations=3000, show_trace=false))
+        Optim.Options(iterations=nm_iters, show_trace=false))
     result = Optim.optimize(obj, Optim.minimizer(result1), Optim.LBFGS(),
-        Optim.Options(iterations=1000, g_tol=T(1e-8), show_trace=false))
+        Optim.Options(iterations=max_iter, g_tol=T(1e-8), show_trace=false))
 
     params_opt = Optim.minimizer(result)
     mu, omega, rho, phi, alpha, beta = _cgarch_unpack(params_opt)
@@ -961,10 +987,14 @@ function estimate_cgarch(y::AbstractVector{T}; method::Symbol=:mle) where {T<:Ab
         fill(T(NaN), k, k)
     end
 
+    converged = Optim.converged(result)
+    iters = Optim.iterations(result)
+    converged || _warn_nonconvergence("estimate_cgarch", iters, max_iter; metric=loglik)
+
     CGARCHModel{T}(y_vec, T(mu), T(omega), T(rho), T(phi), T(alpha), T(beta),
                    qperm, transitory, h, z, resid, fill(T(mu), n),
-                   loglik, aic_val, bic_val, method, Optim.converged(result),
-                   Optim.iterations(result), param_vcov)
+                   loglik, aic_val, bic_val, method, converged,
+                   iters, param_vcov)
 end
 
 estimate_cgarch(y::AbstractVector; kwargs...) = estimate_cgarch(Float64.(y); kwargs...)
@@ -1112,9 +1142,11 @@ g = estimate_aparch(y, 1, 1; fix_delta=2.0, fix_gamma=0.0)  # ≡ GARCH(1,1)
 function estimate_aparch(y::AbstractVector{T}, p::Int=1, q::Int=1;
                          fix_delta::Union{Nothing,Real}=nothing,
                          fix_gamma::Union{Nothing,Real}=nothing,
-                         method::Symbol=:mle) where {T<:AbstractFloat}
+                         method::Symbol=:mle,
+                         max_iter::Int=1500) where {T<:AbstractFloat}
     _validate_data(y, "y")
     _validate_volatility_inputs(y, p, q)
+    max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     fix_delta !== nothing && fix_delta <= 0 && throw(ArgumentError("fix_delta must be > 0"))
     fix_gamma !== nothing && abs(fix_gamma) >= 1 && throw(ArgumentError("fix_gamma must be in (-1, 1)"))
     y_vec = Vector{T}(y)
@@ -1134,11 +1166,12 @@ function estimate_aparch(y::AbstractVector{T}, p::Int=1, q::Int=1;
     fix_delta === nothing && (init = vcat(init, log(d0)))
     params_init = _sanitize_init_params(Vector{T}(init))
 
+    nm_iters = max_iter >= 1500 ? max(4000, 2 * max_iter) : max_iter
     obj = params -> _aparch_negloglik(params, y_vec, lay)
     result1 = Optim.optimize(obj, params_init, Optim.NelderMead(),
-        Optim.Options(iterations=4000, show_trace=false))
+        Optim.Options(iterations=nm_iters, show_trace=false))
     result = Optim.optimize(obj, Optim.minimizer(result1), Optim.LBFGS(),
-        Optim.Options(iterations=1500, g_tol=T(1e-8), show_trace=false))
+        Optim.Options(iterations=max_iter, g_tol=T(1e-8), show_trace=false))
 
     params_opt = Optim.minimizer(result)
     mu, omega, alpha, gamma, beta, delta = _aparch_unpack(params_opt, lay)
@@ -1161,10 +1194,14 @@ function estimate_aparch(y::AbstractVector{T}, p::Int=1, q::Int=1;
         fill(T(NaN), n_params, n_params)
     end
 
+    converged = Optim.converged(result)
+    iters = Optim.iterations(result)
+    converged || _warn_nonconvergence("estimate_aparch", iters, max_iter; metric=loglik)
+
     APARCHModel{T}(y_vec, p, q, T(mu), T(omega), alpha, gamma, beta, T(delta),
                    s, h, z, resid, fill(T(mu), n), loglik, aic_val, bic_val,
                    fix_delta !== nothing, fix_gamma !== nothing, n_params,
-                   method, Optim.converged(result), Optim.iterations(result), param_vcov)
+                   method, converged, iters, param_vcov)
 end
 
 estimate_aparch(y::AbstractVector, p::Int=1, q::Int=1; kwargs...) = estimate_aparch(Float64.(y), p, q; kwargs...)

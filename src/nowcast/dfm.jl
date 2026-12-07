@@ -89,6 +89,8 @@ function nowcast_dfm(Y::AbstractMatrix, nM::Int, nQ::Int;
     prev_loglik = Tf(-Inf)
     loglik = Tf(-Inf)
     n_iter = 0
+    converged = false
+    warned_dec = false
 
     for iter in 1:max_iter
         # E-step: Kalman smoother
@@ -97,10 +99,15 @@ function nowcast_dfm(Y::AbstractMatrix, nM::Int, nQ::Int;
             xNaN, A, C, Q, R, Z_0, V_0, r, p, nQ, i_idio, blocks, idio)
 
         # Check convergence
-        if iter > 1 && _em_converged(loglik_new, prev_loglik, Tf(thresh))
-            loglik = loglik_new
-            n_iter = iter
-            break
+        if iter > 1
+            if _em_converged(loglik_new, prev_loglik, Tf(thresh); warn=!warned_dec)
+                loglik = loglik_new
+                n_iter = iter
+                converged = true
+                break
+            elseif loglik_new < prev_loglik - Tf(1e-6) * max(one(Tf), abs(prev_loglik))
+                warned_dec = true
+            end
         end
         prev_loglik = loglik_new
         loglik = loglik_new
@@ -128,8 +135,10 @@ function nowcast_dfm(Y::AbstractMatrix, nM::Int, nQ::Int;
         end
     end
 
+    converged || _warn_nonconvergence("nowcast_dfm", n_iter, max_iter; metric=loglik)
     NowcastDFM{Tf}(X_sm, F, C, A, Q, R, Mx, Wx, Z_0, V_0,
-                   r, p, blocks, loglik, n_iter, nM, nQ, idio, Ymat)
+                   r, p, blocks, loglik, n_iter, nM, nQ, idio, Ymat,
+                   converged, n_iter)
 end
 
 # =============================================================================
@@ -137,8 +146,12 @@ end
 # =============================================================================
 
 """Check EM convergence via relative log-likelihood change."""
-function _em_converged(loglik::T, prev_loglik::T, thresh::T) where {T}
+function _em_converged(loglik::T, prev_loglik::T, thresh::T; warn::Bool=true) where {T}
     prev_loglik == T(-Inf) && return false
+    if loglik < prev_loglik - T(1e-6) * max(one(T), abs(prev_loglik))
+        warn && @warn "nowcast_dfm: EM log-likelihood decreased from $(round(prev_loglik; digits=4)) to $(round(loglik; digits=4)); ignoring step for convergence."
+        return false
+    end
     denom = abs(prev_loglik)
     denom < T(1e-10) && (denom = one(T))
     return abs((loglik - prev_loglik) / denom) < thresh

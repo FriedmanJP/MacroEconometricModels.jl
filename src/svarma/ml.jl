@@ -560,8 +560,9 @@ function _svarma_ml_estimate(Y::Matrix{T}, p::Int, q::Int;
     end
 
     gmm_model = try
-        _svarma_gmm_estimate(Y, p, q; k_iv=k_iv_eff, max_iter=min(max_iter, 300),
-                             tol=max(tol_T, T(1e-6)), rng=rng).model
+        _suppress_warnings(() -> _svarma_gmm_estimate(
+            Y, p, q; k_iv=k_iv_eff, max_iter=min(max_iter, 300),
+            tol=max(tol_T, T(1e-6)), rng=rng).model)
     catch
         nothing
     end
@@ -665,7 +666,7 @@ function _svarma_ml_estimate(Y::Matrix{T}, p::Int, q::Int;
             ch_g = length(p0) >= 4 ? ForwardDiff.Chunk{4}() : ForwardDiff.Chunk{max(length(p0), 1)}()
             cfg = ForwardDiff.GradientConfig(neg_ll_fn, p0, ch_g)
             g! = (G, x) -> ForwardDiff.gradient!(G, neg_ll_fn, x, cfg)
-            Optim.optimize(neg_ll_fn, g!, p0, Optim.LBFGS(), opts)
+            _suppress_warnings(() -> Optim.optimize(neg_ll_fn, g!, p0, Optim.LBFGS(), opts))
         catch
             nothing
         end
@@ -773,6 +774,9 @@ function _svarma_ml_estimate(Y::Matrix{T}, p::Int, q::Int;
     dists_vec = fill(distribution === :pml ? :pearson_iv : dist_canon, n)
     vn_vec = varnames === nothing ? default_var_names(n) : String[string(v) for v in varnames]
     sn_vec = shock_names === nothing ? default_shock_names(n) : String[string(s) for s in shock_names]
+
+    best_conv || _warn_nonconvergence("estimate_ssvarma", best_iters, max_iter; metric=loglik)
+    _svarma_check_boundary_roots("estimate_ssvarma", Phi_3d, Theta_norm)
 
     return SVARMAModel{T}(
         Y, p, q, mu_hat, Phi_3d, Theta_norm, C_norm, f_res.shocks,

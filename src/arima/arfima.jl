@@ -347,6 +347,8 @@ function estimate_arfima(y::AbstractVector{T}, p::Int, q::Int;
     k = p + q + 3                       # c/μ + d + φ + θ + σ²
     N_ic = method == :css ? (n - max(p, q)) : n
     aic, bic = _compute_aic_bic(loglik, k, N_ic)
+    converged || _warn_nonconvergence("estimate_arfima", iterations, max_iter; metric=loglik)
+    _check_arima_boundary_roots("estimate_arfima", phi, theta)
 
     ARFIMAModel(y_vec, p, d, q, c, phi, theta, sigma2, d_se, residuals, fitted,
                 loglik, aic, bic, method, converged, iterations)
@@ -459,7 +461,8 @@ Robinson (1995) semiparametric (local Whittle) estimator of d. Minimizes
 over the first `m` Fourier frequencies (default m = ⌊√T⌋) via a bounded 1-D search.
 Asymptotic SE = 1/(2√m). Tests H₀: d = 0 with a two-sided normal z.
 """
-function local_whittle(y::AbstractVector{T}; m::Union{Symbol,Int}=:default) where {T<:AbstractFloat}
+function local_whittle(y::AbstractVector{T}; m::Union{Symbol,Int}=:default,
+                       max_iter::Int=1000) where {T<:AbstractFloat}
     yv = Vector{T}(y)
     n = length(yv)
     n < 8 && throw(ArgumentError("Series too short for local Whittle (n=$n)."))
@@ -473,7 +476,9 @@ function local_whittle(y::AbstractVector{T}; m::Union{Symbol,Int}=:default) wher
     loglam = log.(λ)
     mlogl = mean(loglam)
     R = d -> log(mean(λ .^ (2d) .* Ij)) - 2 * d * mlogl
-    res = Optim.optimize(R, -0.49, 0.99)
+    res = Optim.optimize(R, -0.49, 0.99; iterations=max_iter)
+    Optim.converged(res) || _warn_nonconvergence("local_whittle", Optim.iterations(res), max_iter;
+                                                 metric=Optim.minimum(res))
     dhat = T(Optim.minimizer(res))
     se = one(T) / (2 * sqrt(T(mm)))
     tstat = dhat / se

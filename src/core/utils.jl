@@ -135,13 +135,13 @@ function robust_inv(A::AbstractMatrix{T}; silent::Bool=false,
         # Near-singularity guard: reuse Ai for a cheap 1-norm condition estimate.
         kappa = opnorm(A, 1) * opnorm(Ai, 1)
         if !isfinite(kappa) || kappa > one(T) / rcond_tol
-            silent || @warn "Matrix near-singular (1-norm cond ≈ $(kappa)). Using pseudo-inverse." maxlog=3
+            silent || @warn "Matrix near-singular (1-norm cond ≈ $(kappa)). Using pseudo-inverse."
             return pinv(A; rtol=rcond_tol)
         end
         return Ai   # preserves the inverse's type (e.g. inv(Hermitian)::Hermitian)
     catch e
         if e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException
-            silent || @warn "Matrix singular. Using pseudo-inverse." maxlog=3
+            silent || @warn "Matrix singular. Using pseudo-inverse."
             return pinv(A; rtol=rcond_tol)
         else
             rethrow(e)
@@ -157,7 +157,7 @@ function robust_inv(A::AbstractMatrix{D}; silent::Bool=false,
         return inv(A)
     catch e
         if e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException
-            silent || @warn "Matrix singular. Using pseudo-inverse." maxlog=3
+            silent || @warn "Matrix singular. Using pseudo-inverse."
             return pinv(A)
         else
             rethrow(e)
@@ -189,7 +189,7 @@ function safe_cholesky_jitter(A::AbstractMatrix{T}; rel_jitter::T=T(1e-10),
             applied = T(scale) * base
             try
                 L = cholesky(Hermitian(A + applied * I)).L
-                silent || @warn "Covariance matrix required jitter (absolute=$(applied), relative=$(applied / s_ref), mean diagonal=$(s)) for Cholesky decomposition. Results may be affected by near-collinearity." maxlog=3
+                silent || @warn "Covariance matrix required jitter (absolute=$(applied), relative=$(applied / s_ref), mean diagonal=$(s)) for Cholesky decomposition. Results may be affected by near-collinearity."
                 return L, applied
             catch
                 continue
@@ -287,7 +287,7 @@ function logdet_safe(A::AbstractMatrix{T}) where {T<:AbstractFloat}
     try
         logdet(A)
     catch
-        @warn "logdet_safe: matrix not positive-definite; returning pseudo-logdet (sum of logs of positive eigenvalues only); downstream likelihood values are approximate." maxlog=3
+        @warn "logdet_safe: matrix not positive-definite; returning pseudo-logdet (sum of logs of positive eigenvalues only); downstream likelihood values are approximate."
         eigenvals = eigvals(Hermitian(A))
         pos = filter(x -> x > zero(T), eigenvals)
         isempty(pos) ? T(-Inf) : sum(log, pos)

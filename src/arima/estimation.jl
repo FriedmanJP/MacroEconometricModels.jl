@@ -355,7 +355,7 @@ function _estimate_arma_internal(y::Vector{T}, p::Int, q::Int;
         return _estimate_mle(y, p, q; include_intercept=include_intercept, max_iter=max_iter)
     elseif method == :css_mle
         css_c, css_phi, css_theta, css_sigma2, _, _, _, _, _ =
-            _estimate_css(y, p, q; include_intercept=include_intercept)
+            _estimate_css(y, p, q; include_intercept=include_intercept, max_iter=max_iter)
         init_params = _pack_arma_params(css_c, css_phi, css_theta; include_intercept=include_intercept)
         return _estimate_mle(y, p, q; include_intercept=include_intercept,
                             init_params=init_params, init_sigma2=css_sigma2, max_iter=max_iter)
@@ -389,18 +389,22 @@ model = estimate_ar(y, 2)
 println(model.phi)  # AR coefficients
 ```
 """
-function estimate_ar(y::AbstractVector{T}, p::Int; method::Symbol=:ols, include_intercept::Bool=true) where {T<:AbstractFloat}
+function estimate_ar(y::AbstractVector{T}, p::Int; method::Symbol=:ols, include_intercept::Bool=true, max_iter::Int=500) where {T<:AbstractFloat}
     _validate_data(y, "y")
     _validate_arima_inputs(y, p, 0, 0)
     y_vec = Vector{T}(y)
 
     if method == :ols
-        return _estimate_ar_ols(y_vec, p; include_intercept=include_intercept)
+        m = _estimate_ar_ols(y_vec, p; include_intercept=include_intercept)
+        _check_arima_boundary_roots("estimate_ar", m.phi, T[])
+        return m
     elseif method == :mle
         c, phi, _, sigma2, loglik, residuals, fitted, converged, iterations =
-            _estimate_arma_internal(y_vec, p, 0; method=:mle, include_intercept=include_intercept)
+            _estimate_arma_internal(y_vec, p, 0; method=:mle, include_intercept=include_intercept, max_iter=max_iter)
         k = _count_params(p, 0; include_intercept=include_intercept)
         aic, bic = _compute_aic_bic(loglik, k, length(residuals))
+        converged || _warn_nonconvergence("estimate_ar", iterations, max_iter; metric=loglik)
+        _check_arima_boundary_roots("estimate_ar", phi, T[])
         return ARModel(y_vec, p, c, phi, sigma2, residuals, fitted, loglik, aic, bic, :mle, converged, iterations)
     else
         throw(ArgumentError("Unknown method: $method. Use :ols or :mle."))
@@ -491,6 +495,8 @@ function estimate_ma(y::AbstractVector{T}, q::Int; method::Symbol=:css_mle, incl
     # For :css the loglik is conditional on the first max(p,q)=q obs, so BIC's N must match.
     N_ic = method == :css ? length(residuals) - q : length(residuals)
     aic, bic = _compute_aic_bic(loglik, k, N_ic)
+    converged || _warn_nonconvergence("estimate_ma", iterations, max_iter; metric=loglik)
+    _check_arima_boundary_roots("estimate_ma", T[], theta)
     MAModel(y_vec, q, c, theta, sigma2, residuals, fitted, loglik, aic, bic, method, converged, iterations)
 end
 
@@ -533,6 +539,8 @@ function estimate_arma(y::AbstractVector{T}, p::Int, q::Int; method::Symbol=:css
     k = _count_params(p, q; include_intercept=include_intercept)
     N_ic = method == :css ? length(residuals) - max(p, q) : length(residuals)
     aic, bic = _compute_aic_bic(loglik, k, N_ic)
+    converged || _warn_nonconvergence("estimate_arma", iterations, max_iter; metric=loglik)
+    _check_arima_boundary_roots("estimate_arma", phi, theta)
     ARMAModel(y_vec, p, q, c, phi, theta, sigma2, residuals, fitted, loglik, aic, bic, method, converged, iterations)
 end
 
@@ -579,6 +587,8 @@ function estimate_arima(y::AbstractVector{T}, p::Int, d::Int, q::Int;
     k = _count_params(p, q; include_intercept=include_intercept)
     N_ic = method == :css ? length(residuals) - max(p, q) : length(residuals)
     aic, bic = _compute_aic_bic(loglik, k, N_ic)
+    converged || _warn_nonconvergence("estimate_arima", iterations, max_iter; metric=loglik)
+    _check_arima_boundary_roots("estimate_arima", phi, theta)
 
     ARIMAModel(y_vec, y_diff, p, d, q, c, phi, theta, sigma2, residuals, fitted,
                loglik, aic, bic, method, converged, iterations)

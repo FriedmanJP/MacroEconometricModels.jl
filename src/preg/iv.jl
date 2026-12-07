@@ -104,6 +104,13 @@ function _panel_weak_iv_diagnostics(X::Matrix{T}, Z::Matrix{T}, endogenous::Vect
     (cd, kp, sy)
 end
 
+function _warn_weak_panel_iv(fs_f::T, model::Symbol) where {T<:AbstractFloat}
+    if isfinite(fs_f) && fs_f < T(10)
+        @warn "estimate_xtiv ($model): weak instruments detected (first-stage F = $(round(fs_f, digits=2)) < 10; Staiger & Stock 1997 / Stock & Yogo 2005). 2SLS estimates may be biased and standard errors unreliable."
+    end
+    return nothing
+end
+
 # =============================================================================
 # Panel Sargan-Hansen Test
 # =============================================================================
@@ -860,12 +867,14 @@ function estimate_xtiv(pd::PanelData{T}, depvar::Symbol, exog::Vector{Symbol},
         X_ti_exog = length(time_invariant_exog) > 0 ? hcat([pd.data[:, _resolve_col(v)] for v in time_invariant_exog]...) : zeros(T, n, 0)
         X_ti_endog = length(time_invariant_endog) > 0 ? hcat([pd.data[:, _resolve_col(v)] for v in time_invariant_endog]...) : zeros(T, n, 0)
 
-        return _estimate_hausman_taylor(pd, y, X_tv_exog, X_tv_endog,
-                                        X_ti_exog, X_ti_endog,
-                                        groups, time_ids, unique_groups,
-                                        N, n, exog, endog,
-                                        time_invariant_exog, time_invariant_endog,
-                                        cov_type)
+        res = _estimate_hausman_taylor(pd, y, X_tv_exog, X_tv_endog,
+                                       X_ti_exog, X_ti_endog,
+                                       groups, time_ids, unique_groups,
+                                       N, n, exog, endog,
+                                       time_invariant_exog, time_invariant_endog,
+                                       cov_type)
+        _warn_weak_panel_iv(res.first_stage_f, model)
+        return res
     end
 
     # Standard IV models: need instruments
@@ -893,18 +902,20 @@ function estimate_xtiv(pd::PanelData{T}, depvar::Symbol, exog::Vector{Symbol},
     size(Z_excl, 2) + size(X_exog, 2) >= size(X_exog, 2) + size(X_endog, 2) ||
         throw(ArgumentError("Order condition violated: need at least as many instruments as endogenous variables"))
 
-    if model == :fe
-        return _estimate_fe_iv(pd, y, X_exog, X_endog, Z_excl,
-                               groups, time_ids, unique_groups, N, n,
-                               exog, endog, instruments, cov_type)
+    res = if model == :fe
+        _estimate_fe_iv(pd, y, X_exog, X_endog, Z_excl,
+                        groups, time_ids, unique_groups, N, n,
+                        exog, endog, instruments, cov_type)
     elseif model == :fd
-        return _estimate_fd_iv(pd, y, X_exog, X_endog, Z_excl,
-                               groups, time_ids, unique_groups, N, n,
-                               exog, endog, instruments, cov_type)
-    elseif model == :re
-        return _estimate_re_iv(pd, y, X_exog, X_endog, Z_excl,
-                               groups, time_ids, unique_groups, N, n,
-                               exog, endog, instruments, cov_type)
+        _estimate_fd_iv(pd, y, X_exog, X_endog, Z_excl,
+                        groups, time_ids, unique_groups, N, n,
+                        exog, endog, instruments, cov_type)
+    else
+        _estimate_re_iv(pd, y, X_exog, X_endog, Z_excl,
+                        groups, time_ids, unique_groups, N, n,
+                        exog, endog, instruments, cov_type)
     end
+    _warn_weak_panel_iv(res.first_stage_f, model)
+    return res
 end
 
