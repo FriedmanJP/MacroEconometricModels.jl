@@ -88,7 +88,7 @@ function dsge_smoother(ss::DSGEStateSpace{T}, data::Matrix{T}) where {T<:Abstrac
     P = if maximum(abs, eigvals(ss.G1)) >= one(T) - T(1e-6)
         _diffuse_initial_covariance(ss.G1, RQR)
     else
-        solve_lyapunov(ss.G1, ss.impact)
+        _dlyap(ss.G1, RQR)
     end
 
     # =====================================================================

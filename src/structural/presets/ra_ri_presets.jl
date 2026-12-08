@@ -174,6 +174,15 @@ function sims_2003(; rho::Real=0.9, sigma::Real=1.0, beta::Real=0.99,
     sh = capacity !== nothing ?
          Shannon(; capacity=Float64(capacity), units=units, noise=noise) :
          Shannon(; cost=Float64(cost === nothing ? 0.1 : cost), units=units, noise=noise)
+    info_decl = capacity !== nothing ?
+        InformationDecl(:ri, sh; param_bindings=Pair{Symbol,SymExpr}[:capacity => sym_ident(:kappa)]) :
+        InformationDecl(:ri, sh; param_bindings=Pair{Symbol,SymExpr}[:cost => sym_ident(:omega)])
+    p_list = Pair{Symbol,Any}[:rho => Float64(rho), :sigma => Float64(sigma), :beta => Float64(beta)]
+    if capacity !== nothing
+        push!(p_list, :kappa => Float64(capacity))
+    else
+        push!(p_list, :omega => Float64(cost === nothing ? 0.1 : cost))
+    end
     opt = OptimizeIR(
         parse_symexpr(:beta),
         parse_symexpr(:(-0.5 * (u[t] - x[t])^2)),
@@ -183,10 +192,10 @@ function sims_2003(; rho::Real=0.9, sigma::Real=1.0, beta::Real=0.99,
     )
     blk = EquationBlock(
         :sims_2003;
-        params=[:rho => Float64(rho), :sigma => Float64(sigma), :beta => Float64(beta)],
+        params=p_list,
         variables=[:x, :u],
         shocks=[:eps => :sigma],
-        information=[InformationDecl(:ri, sh)],
+        information=[info_decl],
         equations=[:state => :(x[t] = rho * x[t - 1] + eps[t])],
         steady_state=[:x => :(0.0), :u => :(0.0)],
         optimize=opt,

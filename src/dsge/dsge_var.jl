@@ -1136,6 +1136,22 @@ function _dsgevar_solve_at_theta(
     solver::Symbol,
     solver_kwargs::NamedTuple,
 ) where {Ts<:AbstractFloat}
+    if _spec_has_household(spec)
+        new_spec = _update_ha_params(spec, param_names, Ts[Ts(x) for x in theta])
+        ha_m = solver === :gensys ? :ssj : solver
+        sol = try
+            solve(new_spec; method=ha_m, solver_kwargs...)
+        catch e
+            if _benign_solve_error(e)
+                return nothing
+            end
+            rethrow(e)
+        end
+        if !(sol isa HADSGESolution) || !is_determined(sol)
+            return nothing
+        end
+        return sol
+    end
     new_pv = copy(spec.param_values)
     for (i, pn) in enumerate(param_names)
         new_pv[pn] = Ts(theta[i])
@@ -1214,6 +1230,18 @@ function _dsgevar_check_spec_estimable(spec::ModelSpec)
     return nothing
 end
 
+function _dsgevar_param_value(spec::ModelSpec{Ts}, pn::Symbol) where {Ts<:AbstractFloat}
+    haskey(spec.param_values, pn) && return spec.param_values[pn]
+    if _spec_has_household(spec)
+        hh = _hh(spec)
+        haskey(hh.het_params, pn) && return hh.het_params[pn]
+        (pn === :beta || pn === :beta_hh) && return hh.individual.beta
+        (pn === :b_min || pn === :credit_limit) && !isempty(hh.individual.borrowing_constraint) &&
+            return hh.individual.borrowing_constraint[1]
+    end
+    throw(KeyError(pn))
+end
+
 function estimate_dsge_var(
     spec::ModelSpec{Ts},
     Y::AbstractMatrix,
@@ -1259,16 +1287,33 @@ function estimate_dsge_var(
     d = length(param_names)
     d >= 1 || throw(ArgumentError("priors must contain at least one parameter"))
     for pn in param_names
-        haskey(spec.param_values, pn) || throw(ArgumentError(
-            "Prior parameter :$pn not found in spec.param_values"))
+        if _spec_has_household(spec)
+            hh = _hh(spec)
+            found = haskey(spec.param_values, pn) || haskey(hh.het_params, pn) ||
+                    pn in (:beta, :beta_hh, :sigma, :gamma_crra, :rho_e, :sigma_e, :b_min, :credit_limit)
+            found || throw(ArgumentError(
+                "Prior parameter :$pn not found in HA spec parameters or household het_params"))
+        else
+            haskey(spec.param_values, pn) || throw(ArgumentError(
+                "Prior parameter :$pn not found in spec.param_values"))
+        end
     end
 
     # Resolve & validate observables eagerly before running any sampler
-    default_obs = spec.augmented ? spec.original_endog : spec.endog
-    obs_sel = observables === nothing ? default_obs :
-        (observables isa AbstractVector ? observables : [observables])
-    _, obs_str_names = _resolve_abcd_observables(spec.endog, default_obs, obs_sel)
-    obs_syms = Symbol.(obs_str_names)
+    if _spec_has_household(spec)
+        hh_aggs = first.(_hh(spec).aggregation)
+        default_obs = !isempty(hh_aggs) ? Symbol[hh_aggs...] :
+                      (spec.augmented ? spec.original_endog : spec.endog)
+        obs_sel = observables === nothing ? default_obs :
+            (observables isa AbstractVector ? observables : [observables])
+        obs_syms = Symbol[Symbol(o) for o in obs_sel]
+    else
+        default_obs = spec.augmented ? spec.original_endog : spec.endog
+        obs_sel = observables === nothing ? default_obs :
+            (observables isa AbstractVector ? observables : [observables])
+        _, obs_str_names = _resolve_abcd_observables(spec.endog, default_obs, obs_sel)
+        obs_syms = Symbol.(obs_str_names)
+    end
     n = length(obs_syms)
     n_y == n || throw(ArgumentError(
         "Data matrix Y has $n_y columns, expected n=$n observables"))
@@ -1279,7 +1324,7 @@ function estimate_dsge_var(
     # Resolve lambda
     if lambda isa Symbol
         lambda === :auto || throw(ArgumentError("lambda Symbol must be :auto; got :$lambda"))
-        sol0 = _dsgevar_solve_at_theta(spec, param_names, [spec.param_values[pn] for pn in param_names], solver, solver_kwargs)
+        sol0 = _dsgevar_solve_at_theta(spec, param_names, [_dsgevar_param_value(spec, pn) for pn in param_names], solver, solver_kwargs)
         sol0 === nothing && throw(ArgumentError(
             "Cannot resolve lambda=:auto: baseline ModelSpec failed to solve or is indeterminate"))
         lam_w = WT(select_dsge_var_lambda(sol0, Y, p;
@@ -1306,7 +1351,7 @@ function estimate_dsge_var(
     end
 
     # Initial theta inside prior support and determinacy region
-    theta_init = WT[WT(spec.param_values[pn]) for pn in param_names]
+    theta_init = WT[WT(_dsgevar_param_value(spec, pn)) for pn in param_names]
     pt = ParameterTransform(prior_W.lower, prior_W.upper)
     for i in 1:d
         lo, hi = prior_W.lower[i], prior_W.upper[i]

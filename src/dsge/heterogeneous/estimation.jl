@@ -43,28 +43,57 @@ Create a new `ModelSpec` with updated parameter values. Parameters may live in:
 """
 function _update_ha_params(spec::ModelSpec{T}, param_names::Vector{Symbol},
                             theta::Vector{T}) where {T<:AbstractFloat}
-    # Copy mutable containers
+    hh = _hh(spec)
     new_agg_pv = copy(spec.param_values)
-    new_het_pv = copy(_hh(spec).het_params)
-    new_beta = _hh(spec).individual.beta
+    new_het_pv = copy(hh.het_params)
+    ip = hh.individual
+    new_beta = ip.beta
+    new_u = ip.utility
+    new_up = ip.utility_prime
+    new_upi = ip.utility_prime_inv
+    new_bc = copy(ip.borrowing_constraint)
+    new_inc = hh.income
+    inc_dirty = false
 
     for (i, pn) in enumerate(param_names)
+        val = theta[i]
+        # Keep BOTH aggregate and het_params in sync whenever a key exists in either
+        if haskey(new_agg_pv, pn)
+            new_agg_pv[pn] = val
+        end
+        if haskey(new_het_pv, pn) || !haskey(new_agg_pv, pn)
+            new_het_pv[pn] = val
+        end
         if pn === :beta || pn === :beta_hh
-            new_beta = theta[i]
-        elseif haskey(new_agg_pv, pn)
-            new_agg_pv[pn] = theta[i]
-        else
-            new_het_pv[pn] = theta[i]
+            new_beta = val
+        elseif (pn === :sigma || pn === :gamma_crra) && ip.utility isa CRRAUtility
+            val > zero(T) || throw(DomainError(val, "_update_ha_params: CRRA sigma must be positive"))
+            u_new, up_new, upi_new = _crra_utility(val)
+            new_u, new_up, new_upi = u_new, up_new, upi_new
+        elseif pn === :b_min || pn === :credit_limit
+            if !isempty(new_bc)
+                new_bc[1] = val
+            end
+        elseif pn === :rho_e || pn === :sigma_e
+            inc_dirty = true
         end
     end
 
-    ip = _hh(spec).individual
+    if inc_dirty && length(new_inc.states) >= 2
+        rho_e = get(new_het_pv, :rho_e, get(new_agg_pv, :rho_e, T(0.95)))
+        sig_e = get(new_het_pv, :sigma_e, get(new_agg_pv, :sigma_e, T(0.2)))
+        if abs(rho_e) < one(T) && sig_e > zero(T)
+            new_inc = _unit_mean_lognormal_income(Float64(rho_e), Float64(sig_e),
+                                                  length(new_inc.states))
+        end
+    end
+
     new_ip = IndividualProblem{T}(
-        ip.utility, ip.utility_prime, ip.utility_prime_inv,
-        new_beta, ip.budget_fn, ip.borrowing_constraint,
+        new_u, new_up, new_upi,
+        new_beta, ip.budget_fn, new_bc,
         ip.adjustment_cost, ip.n_asset_dims; labor=ip.labor
     )
-    spec2 = _replace_household(spec; individual=new_ip, het_params=new_het_pv)
+    spec2 = _replace_household(spec; individual=new_ip, income=new_inc, het_params=new_het_pv)
     return _respec(spec2, new_agg_pv)
 end
 
@@ -156,6 +185,50 @@ function _build_ha_observation_equation(sol::HADSGESolution{T},
     return Z, d, H
 end
 
+"""
+    _build_ha_state_space(sol::HADSGESolution{T}, observables, measurement_error) -> DSGEStateSpace{T}
+
+Build the exact linear Gaussian state space for a reduced HA solution
+`x_{t+1} = A x_t + B ε_t`, `y_t = C_obs x_t + D_obs ε_t + d + v_t`.
+When the selected rows of `sol.D_obs` are non-zero (contemporaneous shock
+feed-through, e.g. output `Y` responding on impact to TFP `Z`), augments the
+state with `ε_t` (`s_t = [x_t; ε_t]`) so the Kalman filter preserves the exact
+impact variance `D_obs Q D_obs'` and cross-covariance `B Q D_obs'` (#1000).
+"""
+function _build_ha_state_space(sol::HADSGESolution{T},
+                               observables::Vector{Symbol},
+                               measurement_error) where {T<:AbstractFloat}
+    Z, d, H = _build_ha_observation_equation(sol, observables, measurement_error)
+    linear = sol.linear_solution
+    agg_names = _ha_obs_names(sol)
+    n_obs = length(observables)
+    n_shocks = size(linear.impact, 2)
+    D_sel = zeros(T, n_obs, n_shocks)
+    if size(sol.D_obs, 1) == length(agg_names) && size(sol.D_obs, 2) == n_shocks
+        for (i, obs) in enumerate(observables)
+            row = findfirst(==(string(obs)), agg_names)
+            if row !== nothing
+                D_sel[i, :] .= @view sol.D_obs[row, :]
+            end
+        end
+    end
+    if all(iszero, D_sel)
+        return _build_state_space(linear, Z, d, H)
+    end
+    n_x = size(linear.G1, 1)
+    n_aug = n_x + n_shocks
+    G1_aug = zeros(T, n_aug, n_aug)
+    G1_aug[1:n_x, 1:n_x] .= linear.G1
+    G1_aug[1:n_x, (n_x + 1):n_aug] .= linear.impact
+    impact_aug = zeros(T, n_aug, n_shocks)
+    for j in 1:n_shocks
+        impact_aug[n_x + j, j] = one(T)
+    end
+    Z_aug = hcat(Z, D_sel)
+    Q = Matrix{T}(I, n_shocks, n_shocks)
+    return DSGEStateSpace{T}(G1_aug, impact_aug, Z_aug, d, H, Q)
+end
+
 # =============================================================================
 # _build_ha_likelihood_fn — HA-specific likelihood closure
 # =============================================================================
@@ -209,9 +282,8 @@ function _build_ha_likelihood_fn(spec::ModelSpec{T}, param_names::Vector{Symbol}
                 return T(-Inf)
             end
 
-            # Build observation equation from the reduced state space
-            Z, d, H = _build_ha_observation_equation(sol, observables, measurement_error)
-            ss = _build_state_space(linear_sol, Z, d, H)
+            # Build exact HA state space (preserving D_obs feed-through when non-zero)
+            ss = _build_ha_state_space(sol, observables, measurement_error)
 
             # Evaluate Kalman log-likelihood
             ll = _kalman_loglikelihood(ss, data_mat)
@@ -271,10 +343,8 @@ function _build_ha_result_solution(spec::ModelSpec{T}, param_names::Vector{Symbo
                       "built at the highest-posterior draw (θ index $best_idx). IRFs/FEVD " *
                       "reflect that draw, not the posterior mean — see result.solved_at."
             end
-            linear_sol = sol_c.linear_solution
-            Z, d, H = _build_ha_observation_equation(sol_c, observables, measurement_error)
-            ss_result = _build_state_space(linear_sol, Z, d, H)
-            return linear_sol, ss_result, tag, theta_c
+            ss_result = _build_ha_state_space(sol_c, observables, measurement_error)
+            return sol_c, ss_result, tag, theta_c
         end
     end
     throw(ConvergenceError(
@@ -295,14 +365,14 @@ function _ha_smc_to_bayesian_dsge(state::SMCState{T}, spec::ModelSpec{T},
         n_failed::Int, n_evals::Int,
         data::AbstractMatrix{T}; manifest=nothing) where {T<:AbstractFloat}
     acceptance_rate = isempty(state.acceptance_rates) ? zero(T) : last(state.acceptance_rates)
-    linear_sol, ss_result, solved_at, _theta_used = _build_ha_result_solution(
+    sol_result, ss_result, solved_at, _theta_used = _build_ha_result_solution(
         spec, param_names, post_draws, post_log_posterior,
         observables, measurement_error, ha_method, ha_kwargs)
     return BayesianDSGE{T}(
         post_draws, post_log_posterior, param_names, prior,
         state.log_marginal_likelihood, :smc, acceptance_rate,
         state.ess_history, state.phi_schedule,
-        linear_sol.spec, linear_sol, ss_result,
+        spec, sol_result, ss_result,
         n_failed, n_evals, solved_at,
         data, observables, measurement_error, ha_method, ha_kwargs;
         manifest=manifest
@@ -329,7 +399,8 @@ prior bounds before sampling.
 function _ha_mh_single_chain(ll_fn, prior::DSGEPrior{T}, theta0_sorted::Vector{T},
                              n_draws::Int, burnin::Int, proposal_scale::Float64,
                              adapt_interval::Int, chain_rng::AbstractRNG,
-                             perturb_init::Bool) where {T<:AbstractFloat}
+                             perturb_init::Bool;
+                             transform::Bool=true) where {T<:AbstractFloat}
     n_params = length(theta0_sorted)
     theta_current = copy(theta0_sorted)
 
@@ -364,6 +435,21 @@ function _ha_mh_single_chain(ll_fn, prior::DSGEPrior{T}, theta0_sorted::Vector{T
         end
     end
 
+    # Ensure strictly interior start when transforming to unconstrained space
+    if transform
+        for i in 1:n_params
+            lo, hi = prior.lower[i], prior.upper[i]
+            span = isfinite(lo) && isfinite(hi) ? hi - lo : one(T)
+            margin = T(1e-8) * span
+            if isfinite(lo) && theta_current[i] <= lo
+                theta_current[i] = lo + margin
+            end
+            if isfinite(hi) && theta_current[i] >= hi
+                theta_current[i] = hi - margin
+            end
+        end
+    end
+
     ll_current = ll_fn(theta_current)
     lp_current = _log_prior(theta_current, prior)
 
@@ -372,7 +458,12 @@ function _ha_mh_single_chain(ll_fn, prior::DSGEPrior{T}, theta0_sorted::Vector{T
         for _ in 1:50
             theta_try = theta_current + T(0.01) * randn(chain_rng, T, n_params)
             for i in 1:n_params
-                theta_try[i] = clamp(theta_try[i], prior.lower[i], prior.upper[i])
+                lo, hi = prior.lower[i], prior.upper[i]
+                span = isfinite(lo) && isfinite(hi) ? hi - lo : one(T)
+                margin = T(1e-8) * span
+                lo_eff = isfinite(lo) ? lo + margin : lo
+                hi_eff = isfinite(hi) ? hi - margin : hi
+                theta_try[i] = clamp(theta_try[i], lo_eff, hi_eff)
             end
             ll_try = ll_fn(theta_try)
             lp_try = _log_prior(theta_try, prior)
@@ -385,8 +476,13 @@ function _ha_mh_single_chain(ll_fn, prior::DSGEPrior{T}, theta0_sorted::Vector{T
         end
     end
 
-    # Storage
+    pt = transform ? ParameterTransform(prior.lower, prior.upper) : nothing
+    y_current = transform ? to_unconstrained(pt, theta_current) : copy(theta_current)
+    lj_current = transform ? log_jacobian(pt, y_current) : zero(T)
+
+    # Storage (natural space in `draws`, walk space in `walk_draws` for adaptation)
     draws = zeros(T, n_draws, n_params)
+    walk_draws = zeros(T, n_draws, n_params)
     log_posterior = zeros(T, n_draws)
 
     # Proposal covariance: scale * I, adapted during sampling
@@ -399,25 +495,29 @@ function _ha_mh_single_chain(ll_fn, prior::DSGEPrior{T}, theta0_sorted::Vector{T
     window_accepted = 0
 
     for draw in 1:n_draws
-        # Propose
+        # Propose in walk space (unconstrained y if transform=true, else natural θ)
         z = randn(chain_rng, T, n_params)
-        theta_star = theta_current + scale_factor * proposal_L * z
+        y_star = y_current + scale_factor * proposal_L * z
+        theta_star = transform ? to_constrained(pt, y_star) : y_star
+        lj_star = transform ? log_jacobian(pt, y_star) : zero(T)
 
         # Evaluate prior
-        lp_star = _log_prior(theta_star, prior)
+        lp_star = all(isfinite, theta_star) && isfinite(lj_star) ? _log_prior(theta_star, prior) : T(-Inf)
 
         if isfinite(lp_star)
             # Evaluate likelihood (expensive: full HA solve)
             ll_star = ll_fn(theta_star)
 
             if isfinite(ll_star)
-                # MH acceptance ratio
-                log_alpha = (ll_star + lp_star) - (ll_current + lp_current)
+                # MH acceptance ratio (including Jacobian correction under transform=true)
+                log_alpha = (ll_star + lp_star + lj_star) - (ll_current + lp_current + lj_current)
 
                 if log(rand(chain_rng, T)) < log_alpha
                     theta_current = theta_star
+                    y_current = y_star
                     ll_current = ll_star
                     lp_current = lp_star
+                    lj_current = lj_star
                     total_accepted += 1
                     window_accepted += 1
                 end
@@ -426,6 +526,7 @@ function _ha_mh_single_chain(ll_fn, prior::DSGEPrior{T}, theta0_sorted::Vector{T
 
         # Store
         draws[draw, :] = theta_current
+        walk_draws[draw, :] = y_current
         log_posterior[draw] = ll_current + lp_current
 
         # Adapt proposal covariance and scale — ONLY during burn-in (frozen after), so the
@@ -437,7 +538,7 @@ function _ha_mh_single_chain(ll_fn, prior::DSGEPrior{T}, theta0_sorted::Vector{T
 
             if draw >= 2 * adapt_interval
                 recent_start = max(1, draw - 5 * adapt_interval)
-                recent_draws = draws[recent_start:draw, :]
+                recent_draws = walk_draws[recent_start:draw, :]
 
                 if size(recent_draws, 1) > n_params + 1
                     sample_cov = cov(recent_draws)
@@ -500,6 +601,7 @@ function _ha_estimate_dsge_bayes(spec::ModelSpec{T}, data::AbstractMatrix,
                               ha_kwargs::NamedTuple=(T_horizon=_HA_DEFAULT_T_HORIZON, n_reduced=15),
                               proposal_scale::Float64=0.01,
                               adapt_interval::Int=100,
+                              transform::Bool=true,
                               seed::Union{Nothing,Integer}=nothing,
                               rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     if method ∉ (:mh, :smc)
@@ -531,8 +633,19 @@ function _ha_estimate_dsge_bayes(spec::ModelSpec{T}, data::AbstractMatrix,
 
     # ── 2. Handle observables ────────────────────────────────────────────
     if isempty(observables)
-        # Default: use first few aggregate endogenous variables
-        observables = spec.endog[1:min(3, length(spec.endog))]
+        # Default: match the reduced HA system's canonical primary aggregate
+        # (never slice spec.endog[1:3], which fails on partial-GE empty endog
+        # or triggers stochastic singularity on 1-shock HA systems).
+        hh = _hh(spec)
+        if hh.model === :huggett
+            observables = Symbol[:r]
+        elseif !isempty(hh.aggregation)
+            observables = Symbol[first(hh.aggregation).first]
+        elseif !isempty(spec.endog)
+            observables = Symbol[spec.endog[1]]
+        else
+            observables = Symbol[:K]
+        end
     end
     n_obs = length(observables)
 
@@ -555,10 +668,13 @@ function _ha_estimate_dsge_bayes(spec::ModelSpec{T}, data::AbstractMatrix,
     manifest = _dsge_bayes_manifest(; seed=seed, method=method,
         n_particles=0, n_draws=n_draws, n_smc=n_smc, n_mh_steps=n_mh_steps,
         burnin=burnin, ess_target=ess_target, solver=ha_method,
-        solver_kwargs=ha_kwargs, theta0=theta0_sorted,
+        solver_kwargs=ha_kwargs, theta0=theta0_sorted, transform=transform,
         extra=Dict{String,Any}("ha_method" => String(ha_method),
                                "ha_kwargs" => _plain_nt_settings(ha_kwargs),
-                               "n_chains" => n_chains))
+                               "n_blocks" => n_blocks,
+                               "n_chains" => n_chains,
+                               "proposal_scale" => proposal_scale,
+                               "adapt_interval" => adapt_interval))
 
     # ── 5. Build HA likelihood function (tracking failed/total likelihood evals) ──
     lik_failures = Threads.Atomic{Int}(0)
@@ -590,7 +706,7 @@ function _ha_estimate_dsge_bayes(spec::ModelSpec{T}, data::AbstractMatrix,
     if n_chains == 1
         post_draws, post_log_posterior, acceptance_rate = _ha_mh_single_chain(
             ll_fn, prior, theta0_sorted, n_draws, burnin,
-            proposal_scale, adapt_interval, rng, false)
+            proposal_scale, adapt_interval, rng, false; transform=transform)
     else
         chain_seeds = rand(rng, UInt64, n_chains)
         chain_draws = Vector{Matrix{T}}(undef, n_chains)
@@ -600,7 +716,7 @@ function _ha_estimate_dsge_bayes(spec::ModelSpec{T}, data::AbstractMatrix,
             local_rng = Xoshiro(chain_seeds[c])
             d_c, lp_c, acc_c = _ha_mh_single_chain(
                 ll_fn, prior, theta0_sorted, n_draws, burnin,
-                proposal_scale, adapt_interval, local_rng, c > 1)
+                proposal_scale, adapt_interval, local_rng, c > 1; transform=transform)
             chain_draws[c] = d_c
             chain_lp[c] = lp_c
             chain_acc[c] = acc_c
@@ -613,7 +729,7 @@ function _ha_estimate_dsge_bayes(spec::ModelSpec{T}, data::AbstractMatrix,
     # ── 7. Build solution at posterior mean (else the highest-posterior draw, marked) ──
     # No longer silently re-solves the ORIGINAL spec on failure (the E-25/#149 bug); the
     # helper marks which θ the stored solution was built at and errors loudly if none solve.
-    linear_sol, ss_result, solved_at, _theta_used = _build_ha_result_solution(
+    sol_result, ss_result, solved_at, _theta_used = _build_ha_result_solution(
         spec, param_names, post_draws, post_log_posterior,
         observables, measurement_error, ha_method, ha_kwargs)
 
@@ -627,7 +743,7 @@ function _ha_estimate_dsge_bayes(spec::ModelSpec{T}, data::AbstractMatrix,
         post_draws, post_log_posterior, param_names, prior,
         log_ml, :rwmh, acceptance_rate,
         T[], T[],  # no ESS history or phi schedule for MH
-        linear_sol.spec, linear_sol, ss_result,
+        spec, sol_result, ss_result,
         lik_failures[], lik_evals[], solved_at,
         data_mat, observables, measurement_error, ha_method, ha_kwargs;
         n_chains=n_chains, manifest=manifest

@@ -233,7 +233,7 @@ function _pf_initialize_stationary!(ws::PFWorkspace{T},
     P0 = if maximum(abs, eigvals(ss.G1)) >= one(T) - T(1e-6)
         _diffuse_initial_covariance(ss.G1, RQR)
     else
-        solve_lyapunov(ss.G1, ss.impact)
+        _dlyap(ss.G1, RQR)
     end
 
     # Ensure symmetry and positive definiteness

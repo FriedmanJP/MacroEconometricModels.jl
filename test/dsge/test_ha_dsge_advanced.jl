@@ -49,7 +49,7 @@ const _HUG_SS_M2 = compute_steady_state(_HUG_SPEC_M2; max_iter=FAST ? 80 : 200, 
         new_spec = MacroEconometricModels._update_ha_params(spec, param_names, theta)
         @test new_spec isa ModelSpec
         @test new_spec.param_values[:alpha] ≈ 0.30
-        @test _hh(new_spec).het_params[:alpha] ≈ 0.36  # het_params has its own copy
+        @test _hh(new_spec).het_params[:alpha] ≈ 0.30  # synced across agg & het_params (#1000)
         @test _hh(new_spec).individual.beta ≈ 0.99  # unchanged
 
         # Update beta
@@ -245,14 +245,15 @@ const _HUG_SS_M2 = compute_steady_state(_HUG_SPEC_M2; max_iter=FAST ? 80 : 200, 
         # helper errors LOUDLY rather than silently substituting.
         post_draws = reshape([0.4, 0.5, 0.6], 3, 1)   # mean = 0.5 (≠ spec's alpha=0.36)
         post_lp    = [-3.0, -1.0, -2.0]
-        linear_sol, ss_result, solved_at, theta_used =
+        ha_sol, ss_result, solved_at, theta_used =
             MacroEconometricModels._build_ha_result_solution(
                 spec, [:alpha], post_draws, post_lp, [:K], nothing,
                 :ssj, (T_horizon=30, n_reduced=10))
         @test solved_at === :posterior_mean
         @test theta_used ≈ [0.5]                    # built at the mean, not spec's 0.36
         # T159: kept — provenance marking above is the test's pin; G1 smoke only.
-        @test all(isfinite, linear_sol.G1)
+        @test ha_sol isa HADSGESolution{Float64}
+        @test all(isfinite, ha_sol.linear_solution.G1)
 
         # No candidate solves (unsupported method ⇒ no HADSGESolution) ⇒ loud error, never a
         # silent original-spec substitution.

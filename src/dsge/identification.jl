@@ -317,12 +317,25 @@ function learning_rate_check(result::BayesianDSGE{T};
     post_vars = zeros(T, d, length(fr))
     for (k, Tk) in enumerate(sizes)
         sub = result.data[:, 1:Tk]
-        fit = estimate_dsge_bayes(result.spec, sub, theta0;
-                                  priors=priors_dict, method=:smc, n_smc=n_smc,
-                                  observables=result.observables,
-                                  measurement_error=result.measurement_error,
-                                  solver=result.solver,
-                                  solver_kwargs=result.solver_kwargs, rng=rng)
+        fit = if !(result.spec isa ModelSpec)
+            _learning_rate_subsample_fit(result, sub, theta0, n_smc, rng)
+        elseif _spec_has_household(result.spec)
+            estimate_dsge_bayes(result.spec, sub, theta0;
+                                priors=priors_dict, method=:smc, n_smc=n_smc,
+                                observables=result.observables,
+                                measurement_error=result.measurement_error,
+                                ha_method=result.solver,
+                                ha_kwargs=result.solver_kwargs, rng=rng)
+        else
+            estimate_dsge_bayes(result.spec, sub, theta0;
+                                priors=priors_dict, method=:smc, n_smc=n_smc,
+                                observables=result.observables,
+                                measurement_error=result.measurement_error,
+                                solver=result.solver,
+                                solver_kwargs=result.solver_kwargs,
+                                observation_trends=result.trends,
+                                warn_trends=false, rng=rng)
+        end
         post_vars[:, k] = [var(fit.theta_draws[:, i]) for i in 1:d]
     end
 

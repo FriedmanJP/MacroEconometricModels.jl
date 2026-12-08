@@ -54,8 +54,9 @@ Distributions.maximum(::InverseGamma1{T}) where {T} = T(Inf)
 Distributions.insupport(::InverseGamma1, x::Real) = x > 0
 
 function Distributions.logpdf(d::InverseGamma1{T}, x::Real) where {T}
-    x > 0 || return T(-Inf)
-    return logpdf(d.v, x^2) + log(2 * T(x))
+    R = promote_type(T, typeof(x))
+    x > 0 || return R(-Inf)
+    return logpdf(d.v, x^2) + log(2 * x)
 end
 Distributions.pdf(d::InverseGamma1, x::Real) = exp(logpdf(d, x))
 Distributions.cdf(d::InverseGamma1{T}, x::Real) where {T} =
@@ -148,55 +149,29 @@ function dynare_prior(dist::Symbol, mean_v::Real, std_v::Real;
     sd = Float64(std_v)
 
     if dist == :normal
-        sd > 0 || throw(ArgumentError("normal prior needs std > 0"))
-        return Normal(m, sd)
+        return NormalMS(m, sd)
 
     elseif dist == :gamma
-        (m > 0 && sd > 0) || throw(ArgumentError("gamma prior needs mean > 0, std > 0"))
-        k = m^2 / sd^2
-        th = sd^2 / m
-        return Gamma(k, th)
+        return GammaMS(m, sd)
 
     elseif dist == :beta
         a = lower === nothing ? 0.0 : Float64(lower)
         b = upper === nothing ? 1.0 : Float64(upper)
-        b > a || throw(ArgumentError("beta prior needs upper > lower"))
-        mu = (m - a) / (b - a)
-        sig = sd / (b - a)
-        (0 < mu < 1) ||
-            throw(ArgumentError("beta prior mean must lie strictly inside ($a, $b)"))
-        sig^2 < mu * (1 - mu) ||
-            throw(ArgumentError("beta prior std too large: needs std² < mean(1−mean) " *
-                                "on the (lower, upper) scale"))
-        k0 = mu * (1 - mu) / sig^2 - 1
-        alpha = mu * k0
-        beta = (1 - mu) * k0
-        base = Beta(alpha, beta)
-        return (a == 0.0 && b == 1.0) ? base : a + (b - a) * base
+        return BetaMS(m, sd; lower=a, upper=b)
 
     elseif dist == :inv_gamma || dist == :inv_gamma1
-        (m > 0 && sd > 0) ||
-            throw(ArgumentError("inverse-gamma prior needs mean > 0, std > 0"))
-        return _ig1_from_moments(m, sd)
+        return InvGamma1MS(m, sd)
 
     elseif dist == :inv_gamma2
-        (m > 0 && sd > 0) ||
-            throw(ArgumentError("inverse-gamma-2 prior needs mean > 0, std > 0"))
-        alpha = m^2 / sd^2 + 2
-        beta = m * (alpha - 1)
-        return InverseGamma(alpha, beta)
+        return InvGamma2MS(m, sd)
 
     elseif dist == :uniform
         if lower !== nothing || upper !== nothing
             (lower !== nothing && upper !== nothing) ||
                 throw(ArgumentError("uniform prior needs both lower and upper"))
-            Float64(upper) > Float64(lower) ||
-                throw(ArgumentError("uniform prior needs upper > lower"))
-            return Uniform(Float64(lower), Float64(upper))
+            return UniformMS(lower, upper)
         end
-        sd > 0 || throw(ArgumentError("uniform prior needs std > 0"))
-        half = sqrt(3.0) * sd
-        return Uniform(m - half, m + half)
+        return UniformMS(; mean=m, std=sd)
 
     else
         throw(ArgumentError("unknown Dynare prior :$dist — use :normal, :gamma, " *

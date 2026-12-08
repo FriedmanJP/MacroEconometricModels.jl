@@ -107,10 +107,13 @@ Construct a `DSGEStateSpace{T}` from a linear DSGE solution and observation equa
 Shock covariance Q defaults to identity (unit-variance structural shocks).
 """
 function _build_state_space(sol::DSGESolution{T}, Z::Matrix{T}, d::Vector{T},
-                             H::Matrix{T}) where {T<:AbstractFloat}
+                             H::Matrix{T};
+                             Q::Union{Nothing,AbstractMatrix{T}}=nothing) where {T<:AbstractFloat}
     n_shocks = size(sol.impact, 2)
-    Q = Matrix{T}(I, n_shocks, n_shocks)
-    DSGEStateSpace{T}(sol.G1, sol.impact, Z, d, H, Q)
+    Q_mat = Q === nothing ? Matrix{T}(I, n_shocks, n_shocks) : Matrix{T}(Q)
+    size(Q_mat) == (n_shocks, n_shocks) || throw(DimensionMismatch(
+        "_build_state_space: Q must be $(n_shocks)×$(n_shocks), got $(size(Q_mat))."))
+    DSGEStateSpace{T}(sol.G1, sol.impact, Z, d, H, Q_mat)
 end
 
 """
@@ -354,7 +357,7 @@ function _kalman_loglikelihood(ss::DSGEStateSpace{T}, data::Matrix{T}) where {T<
     P = if maximum(abs, eigvals(ss.G1)) >= one(T) - T(1e-6)
         _diffuse_initial_covariance(ss.G1, RQR)
     else
-        solve_lyapunov(ss.G1, ss.impact)
+        _dlyap(ss.G1, RQR)
     end
 
     # --- Pre-allocate workspace (zero inner-loop allocation for full obs) ---
@@ -576,4 +579,163 @@ function _kalman_loglikelihood(ss::DSGEStateSpace{T}, data::Matrix{T}) where {T<
     end
 
     return ll
+end
+
+# =============================================================================
+# Dual-Compatible Generic Linear Gaussian Kalman Kernel & State-Space Adapters
+# =============================================================================
+
+"""
+    _dlyap_generic(A, Qm) -> Matrix
+
+Discrete Lyapunov solver `P = A * P * A' + Qm` supporting both `AbstractFloat`
+(delegating to `_dlyap`) and `ForwardDiff.Dual` (via exact implicit differentiation
+of `P - A * P * A' = Qm`: `dP - A * dP * A' = dQm + dA * P * A' + A * P * dA'`).
+"""
+function _dlyap_generic(A::AbstractMatrix{T}, Qm::AbstractMatrix{T}) where {T<:AbstractFloat}
+    return _dlyap(Matrix{T}(A), Matrix{T}(Qm))
+end
+
+function _dlyap_generic(A::AbstractMatrix{D}, Qm::AbstractMatrix{D}) where {D<:ForwardDiff.Dual}
+    n = size(A, 1)
+    T = ForwardDiff.valtype(D)
+    Tag = ForwardDiff.tagtype(D)
+    N = ForwardDiff.npartials(D)
+    A0 = ForwardDiff.value.(A)
+    Q0 = ForwardDiff.value.(Qm)
+    P0 = _dlyap(Matrix{T}(A0), Matrix{T}(Q0))
+    dP = Vector{Matrix{T}}(undef, N)
+    for k in 1:N
+        dAk = Matrix{T}(ForwardDiff.partials.(A, k))
+        dQk = Matrix{T}(ForwardDiff.partials.(Qm, k))
+        rhs = dQk + dAk * P0 * A0' + A0 * P0 * dAk'
+        rhs = (rhs + rhs') / 2
+        dP[k] = _dlyap(Matrix{T}(A0), rhs)
+    end
+    out = Matrix{D}(undef, n, n)
+    @inbounds for j in 1:n, i in 1:n
+        pt = ForwardDiff.Partials{N,T}(ntuple(k -> dP[k][i, j], Val(N)))
+        out[i, j] = ForwardDiff.Dual{Tag}(P0[i, j], pt)
+    end
+    return out
+end
+
+"""
+    _kalman_loglikelihood_generic(G1, impact, Z, d, H, Q, data) -> Real
+
+Generic prediction-error-decomposition Kalman log-likelihood over `T<:Real`
+(including `ForwardDiff.Dual` for exact parameter AD in `posterior_mode` and
+`identify`), sharing the exact Lyapunov stationary initialization and NaN
+missing-data semantics of [`_kalman_loglikelihood`](@ref).
+"""
+function _kalman_loglikelihood_generic(G1::AbstractMatrix, impact::AbstractMatrix,
+                                       Z::AbstractMatrix, d::AbstractVector,
+                                       H::AbstractMatrix, Q::AbstractMatrix,
+                                       data::AbstractMatrix)
+    T = promote_type(eltype(G1), eltype(impact), eltype(Z), eltype(d),
+                     eltype(H), eltype(Q), float(eltype(data)))
+    if T <: AbstractFloat
+        ss = DSGEStateSpace{T}(Matrix{T}(G1), Matrix{T}(impact), Matrix{T}(Z),
+                               Vector{T}(d), Matrix{T}(H), Matrix{T}(Q))
+        return _kalman_loglikelihood(ss, Matrix{T}(data))
+    end
+
+    # Dual / generic Real path
+    G1_T = Matrix{T}(G1)
+    R_T = Matrix{T}(impact)
+    Z_T = Matrix{T}(Z)
+    d_T = Vector{T}(d)
+    H_T = Matrix{T}(H)
+    Q_T = Matrix{T}(Q)
+
+    n_obs, T_obs = size(data)
+    n_states = size(G1_T, 1)
+    RQR = R_T * Q_T * R_T'
+    G1_val = ForwardDiff.value.(G1_T)
+    P = if maximum(abs, eigvals(Matrix{Float64}(G1_val))) >= 1.0 - 1e-6
+        T.(_diffuse_initial_covariance(Matrix{Float64}(G1_val),
+                                       Matrix{Float64}(ForwardDiff.value.(RQR))))
+    else
+        _dlyap_generic(G1_T, RQR)
+    end
+    x = zeros(T, n_states)
+    ll = zero(T)
+    log2pi = T(log(2 * pi))
+    has_nan = any(isnan, data)
+
+    for t in 1:T_obs
+        x_pred = G1_T * x
+        P_pred = G1_T * P * G1_T' + RQR
+        y_t = @view data[:, t]
+        if has_nan && any(isnan, y_t)
+            mask = .!isnan.(y_t)
+            k = count(mask)
+            if k == 0
+                x = x_pred
+                P = (P_pred + P_pred') / 2
+                continue
+            end
+            Z_sub = Z_T[mask, :]
+            H_sub = H_T[mask, mask]
+            v = T.(y_t[mask]) .- Z_sub * x_pred .- d_T[mask]
+            F = Z_sub * P_pred * Z_sub' + H_sub
+            F = (F + F') / 2
+            F_inv = inv(F)
+            ld = log(det(F))
+            ll += -T(0.5) * (k * log2pi + ld + dot(v, F_inv * v))
+            K = P_pred * Z_sub' * F_inv
+            x = x_pred + K * v
+            P = P_pred - K * Z_sub * P_pred
+            P = (P + P') / 2
+        else
+            v = T.(y_t) .- Z_T * x_pred .- d_T
+            F = Z_T * P_pred * Z_T' + H_T
+            F = (F + F') / 2
+            if n_obs == 1
+                f11 = F[1, 1]
+                ld = log(f11)
+                ll += -T(0.5) * (log2pi + ld + v[1] * v[1] / f11)
+                K = (P_pred * Z_T') ./ f11
+            else
+                F_inv = inv(F)
+                ld = log(det(F))
+                ll += -T(0.5) * (n_obs * log2pi + ld + dot(v, F_inv * v))
+                K = P_pred * Z_T' * F_inv
+            end
+            x = x_pred + K * v
+            P = P_pred - K * Z_T * P_pred
+            P = (P + P') / 2
+        end
+    end
+    return ll
+end
+
+"""
+    to_state_space_model(ss::DSGEStateSpace{T}) -> StateSpaceModel{T}
+
+Convert a [`DSGEStateSpace`](@ref) into a public [`StateSpaceModel`](@ref)
+sharing the same `(G1, impact, Z, d, H, Q)` linear Gaussian representation.
+"""
+function to_state_space_model(ss::DSGEStateSpace{T}) where {T<:AbstractFloat}
+    n_states = size(ss.G1, 1)
+    RQR = ss.impact * ss.Q * ss.impact'
+    P1 = if maximum(abs, eigvals(ss.G1)) >= one(T) - T(1e-6)
+        _diffuse_initial_covariance(ss.G1, RQR)
+    else
+        _dlyap(ss.G1, RQR)
+    end
+    return StateSpaceModel(ss.Z, ss.H, ss.G1, ss.Q;
+                           d=ss.d, c=zeros(T, n_states), R=ss.impact,
+                           a1=zeros(T, n_states), P1=P1, init_mode=:explicit)
+end
+
+"""
+    to_dsge_state_space(ssm::StateSpaceModel{T}) -> DSGEStateSpace{T}
+
+Convert a [`StateSpaceModel`](@ref) into a [`DSGEStateSpace`](@ref) so both
+linear Gaussian containers share the exact same Lyapunov/Kalman engine.
+"""
+function to_dsge_state_space(ssm::StateSpaceModel{T}) where {T<:AbstractFloat}
+    return DSGEStateSpace{T}(Matrix{T}(ssm.Tt), Matrix{T}(ssm.R), Matrix{T}(ssm.Z),
+                             Vector{T}(ssm.d), Matrix{T}(ssm.H), Matrix{T}(ssm.Q))
 end

@@ -681,6 +681,10 @@ include("counterfactual/behavioral.jl")
 include("structural/dsl/agent_blocks.jl")
 include("structural/dsl/agent_solvers.jl")
 include("structural/presets/Presets.jl")
+# Pillar 8 Orthogonal Empirical Layer: @priors, @observe & EstimationProblem (DSL-04, #1000)
+include("structural/estimation/priors.jl")
+include("structural/estimation/observation.jl")
+include("structural/estimation/problem.jl")
 include("counterfactual/counterfactual.jl")
 include("counterfactual/optimal_policy.jl")
 include("counterfactual/moments.jl")
@@ -891,6 +895,14 @@ export EGM, TwoAssetEGM, DCEGM, HowardVFI, UpwindHJB, LifeCycleEGM
 export SSJ, Reiter, KrusellSmith, Perturbation, Projection, PFI, VFI, RationalInattention
 export MultiBlockSteadyState, SSJEconomySolution, EconomyTransition
 export Presets
+# Pillar 8 Orthogonal Empirical Layer: @priors, @observe & EstimationProblem (DSL-04, #1000)
+export NormalMS, BetaMS, GammaMS, InvGamma1MS, InvGamma2MS, UniformMS
+export JointPrior, PriorSpec, @priors, logprior, sample_prior, prior_mean, to_dsge_prior
+export ObsEquationIR, ObservationModel, @observe, bind_data, compile_observation, observation_param_defaults
+export EstimationProblem, PartitionedLikelihood
+export MLE, SMC, SMC2, RWMH, DSGEVAR, IRFMatching, SMM, AnalyticalGMM
+export estimate, estimate_mode, identify, check_invertibility, invertibility, smooth, smoother
+export to_state_space_model, to_dsge_state_space
 
 # Types
 export ModelSpec, NamedEquation, NoAgents, AbstractAgentSystem, ModelIR, HouseholdSystem

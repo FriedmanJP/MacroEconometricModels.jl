@@ -575,7 +575,7 @@ Fields:
 - `manifest::Union{Nothing,ReproManifest}` — seed and environment recorded when
   `estimate_dsge_bayes` was called with `seed=`; `nothing` unless a seed was owned
 """
-struct BayesianDSGE{T<:AbstractFloat} <: AbstractDSGEModel
+struct BayesianDSGE{T<:AbstractFloat, S, Sol} <: AbstractDSGEModel
     theta_draws::Matrix{T}
     log_posterior::Vector{T}
     param_names::Vector{Symbol}
@@ -585,9 +585,9 @@ struct BayesianDSGE{T<:AbstractFloat} <: AbstractDSGEModel
     acceptance_rate::T
     ess_history::Vector{T}
     phi_schedule::Vector{T}
-    spec::ModelSpec{T,NoAgents}
-    solution::Union{DSGESolution{T}, PerturbationSolution{T}, ProjectionSolution{T}}
-    state_space::Union{DSGEStateSpace{T}, NonlinearStateSpace{T}, ProjectionStateSpace{T}}
+    spec::S
+    solution::Sol
+    state_space::Union{DSGEStateSpace{T}, NonlinearStateSpace{T}, ProjectionStateSpace{T}, Nothing}
     n_failed_draws::Int
     n_lik_evals::Int
     solved_at::Symbol
@@ -601,17 +601,17 @@ struct BayesianDSGE{T<:AbstractFloat} <: AbstractDSGEModel
     n_chains::Int
     manifest::Union{Nothing,ReproManifest}
 
-    function BayesianDSGE{T}(theta_draws, log_posterior, param_names, priors,
-                              log_marginal_likelihood, method, acceptance_rate,
-                              ess_history, phi_schedule, spec, solution,
-                              state_space, n_failed_draws, n_lik_evals,
-                              solved_at,
-                              data=zeros(T, 0, 0), observables=Symbol[],
-                              measurement_error=nothing, solver=:gensys,
-                              solver_kwargs=NamedTuple(),
-                              prefilter=nothing, trends=nothing;
-                              n_chains::Int=1,
-                              manifest=nothing) where {T<:AbstractFloat}
+    function BayesianDSGE{T,S,Sol}(theta_draws, log_posterior, param_names, priors,
+                                   log_marginal_likelihood, method, acceptance_rate,
+                                   ess_history, phi_schedule, spec::S, solution::Sol,
+                                   state_space, n_failed_draws, n_lik_evals,
+                                   solved_at,
+                                   data=zeros(T, 0, 0), observables=Symbol[],
+                                   measurement_error=nothing, solver=:gensys,
+                                   solver_kwargs=NamedTuple(),
+                                   prefilter=nothing, trends=nothing;
+                                   n_chains::Int=1,
+                                   manifest=nothing) where {T<:AbstractFloat, S, Sol}
         n_draws, n_params = size(theta_draws)
         length(log_posterior) == n_draws || throw(DimensionMismatch(
             "BayesianDSGE: log_posterior length ($(length(log_posterior))) must match n_draws ($n_draws) — align posterior log-density vector with draw rows."))
@@ -624,13 +624,34 @@ struct BayesianDSGE{T<:AbstractFloat} <: AbstractDSGEModel
         n_chains >= 1 || throw(ArgumentError(
             "BayesianDSGE: n_chains must be >= 1, got $n_chains — pass a positive chain count."))
         me = measurement_error === nothing ? nothing : Vector{T}(measurement_error)
-        new{T}(theta_draws, log_posterior, param_names, priors,
-               log_marginal_likelihood, method, acceptance_rate,
-               ess_history, phi_schedule, spec, solution, state_space,
-               n_failed_draws, n_lik_evals, solved_at,
-               Matrix{T}(data), Vector{Symbol}(observables), me,
-               solver, solver_kwargs, prefilter, trends, n_chains, manifest)
+        new{T,S,Sol}(theta_draws, log_posterior, param_names, priors,
+                     log_marginal_likelihood, method, acceptance_rate,
+                     ess_history, phi_schedule, spec, solution, state_space,
+                     n_failed_draws, n_lik_evals, solved_at,
+                     Matrix{T}(data), Vector{Symbol}(observables), me,
+                     solver, solver_kwargs, prefilter, trends, n_chains, manifest)
     end
+end
+
+function BayesianDSGE{T}(theta_draws, log_posterior, param_names, priors,
+                         log_marginal_likelihood, method, acceptance_rate,
+                         ess_history, phi_schedule, spec, solution,
+                         state_space, n_failed_draws, n_lik_evals,
+                         solved_at,
+                         data=zeros(T, 0, 0), observables=Symbol[],
+                         measurement_error=nothing, solver=:gensys,
+                         solver_kwargs=NamedTuple(),
+                         prefilter=nothing, trends=nothing;
+                         n_chains::Int=1,
+                         manifest=nothing) where {T<:AbstractFloat}
+    return BayesianDSGE{T,typeof(spec),typeof(solution)}(
+        theta_draws, log_posterior, param_names, priors,
+        log_marginal_likelihood, method, acceptance_rate,
+        ess_history, phi_schedule, spec, solution,
+        state_space, n_failed_draws, n_lik_evals,
+        solved_at, data, observables, measurement_error,
+        solver, solver_kwargs, prefilter, trends;
+        n_chains=n_chains, manifest=manifest)
 end
 
 # =============================================================================

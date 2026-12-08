@@ -340,8 +340,10 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
 
         abcd_ha = abcd_representation(ha_sol)
         @test abcd_ha isa ABCDSystem{Float64}
-        @test abcd_ha.obs_names == ["K"]
-        @test is_square(abcd_ha) == true
+        @test abcd_ha.obs_names == ["K", "r", "w", "Y"]
+        abcd_ha_K = abcd_representation(ha_sol, [:K])
+        @test abcd_ha_K.obs_names == ["K"]
+        @test is_square(abcd_ha_K) == true
         @test nstates(abcd_ha) == size(ha_sol.linear_solution.G1, 1)
 
         ir_ha = irf(ha_sol, 20)
@@ -1783,7 +1785,7 @@ end
         ha_sol = solve(ha_spec; method=:ssj, ss=ha_ss, T_horizon=50, n_reduced=10)
         r_ha = search_invertible_observables(ha_sol, 1)
         @test r_ha isa ObservableSearchResult{Float64}
-        @test r_ha.observables == [[:K]]
+        @test Set(r_ha.observables) == Set([[:K], [:r], [:w], [:Y]])
 
         # Float32 precision preservation
         sys32 = ABCDSystem(Float32[0.7;;], Float32[1.0;;], Float32[1.1; 0.2;;], Float32[1.0; 0.0;;];

@@ -1705,6 +1705,12 @@ function _smc2_sample(spec::ModelSpec{T}, data::AbstractMatrix,
     if n_screen !== nothing && n_screen < 1
         throw(ArgumentError("n_screen must be >= 1, got $n_screen"))
     end
+    if measurement_error === nothing || (measurement_error isa AbstractVector && any(x -> x <= 0, measurement_error))
+        throw(ArgumentError(
+            "_smc2_sample: particle filter requires strictly positive measurement_error " *
+            "(H must be positive definite even when n_obs <= n_exog); pass measurement_error=:auto " *
+            "or a positive SD vector."))
+    end
     n_screen_eff = delayed_acceptance ? _resolve_n_screen(n_screen, n_particles) : 0
     data = Matrix{T}(data)
     n_params = length(param_names)

@@ -30,7 +30,7 @@ module Presets
 import ..MacroEconometricModels:
     AbstractInformationStructure, FullInformation, Shannon,
     EquationBlock, Economy, InformationDecl, OptimizeIR, ConstraintIR,
-    SymExpr, parse_symexpr, sym_const,
+    SymExpr, parse_symexpr, sym_const, sym_ident,
     IndividualProblem, HAGrid, IncomeProcess,
     _crra_utility, _unit_mean_lognormal_income, _huggett_income,
     _ks_budget, _hank1_budget, _hank2_budget, _hank2_adjustment_cost,

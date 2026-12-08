@@ -455,13 +455,12 @@ function estimate_dsge_bayes(spec::ModelSpec{T}, data::AbstractMatrix,
             "estimate_dsge_bayes: `delayed_acceptance` is not supported for HA specs."))
         proposal === :adaptive || throw(ArgumentError(
             "estimate_dsge_bayes: `proposal` is not supported for HA specs."))
-        transform || throw(ArgumentError(
-            "estimate_dsge_bayes: `transform=false` is not supported for HA specs."))
         return _ha_estimate_dsge_bayes(spec, data, theta0;
             priors=priors, method=ha_method_est, observables=observables,
             n_draws=defs.n_draws, burnin=defs.burnin, n_chains=n_chains,
             n_smc=defs.n_smc, n_mh_steps=n_mh_steps, n_blocks=n_blocks,
             ess_target=ess_target, measurement_error=measurement_error,
+            transform=transform,
             max_stages=max_stages, min_dphi=min_dphi, rng=rng, seed=seed, kwargs...)
     end
 
@@ -556,13 +555,24 @@ function estimate_dsge_bayes(spec::ModelSpec{T}, data::AbstractMatrix,
         trends = nothing
     end
 
+    # :smc2 particle filter requires strictly positive-definite H even when n_obs <= n_exog (#1000)
+    if method == :smc2 && (measurement_error === nothing || any(x -> x <= 0, measurement_error))
+        throw(ArgumentError(
+            "estimate_dsge_bayes: method=:smc2 (bootstrap particle filter) requires strictly " *
+            "positive measurement_error (H must be positive definite even when n_obs <= n_exog). " *
+            "Pass measurement_error=:auto or a vector of positive SDs."))
+    end
+
     # ── 6. Dispatch to sampler ───────────────────────────────────────────
     manifest = _dsge_bayes_manifest(; seed=seed, method=method,
         n_particles=n_particles, n_draws=n_draws, n_smc=n_smc,
         n_mh_steps=n_mh_steps, burnin=burnin, ess_target=ess_target,
         solver=solver, solver_kwargs=solver_kwargs, theta0=theta0_sorted,
         keep_burnin=keep_burnin, transform=transform, proposal=proposal,
-        extra=Dict{String,Any}("n_blocks" => n_blocks, "n_chains" => n_chains))
+        extra=Dict{String,Any}("n_blocks" => n_blocks,
+                               "n_chains" => n_chains,
+                               "delayed_acceptance" => delayed_acceptance,
+                               "n_screen" => n_screen))
 
     if method == :smc
         state = _smc_sample(spec, data_mat, param_names, prior, theta0_sorted;
@@ -794,6 +804,14 @@ function posterior_mode(spec::ModelSpec{T}, data::AbstractMatrix,
         observables = copy(spec.endog)
     end
     data_mat = _orient_data(data, length(observables), T)
+
+    # Resolve measurement_error=:auto before building likelihood (#1000)
+    measurement_error = _resolve_measurement_error(measurement_error, data_mat, observables)
+    if measurement_error === nothing && length(observables) > spec.n_exog
+        throw(StochasticSingularityError(
+            "$(length(observables)) observables exceed $(spec.n_exog) structural shocks; " *
+            "add measurement_error=:auto or a vector of positive SDs, or reduce observables."))
+    end
 
     # Same likelihood closure the samplers use, so mode and chain see identical evaluations
     ll_fn = _build_likelihood_fn(spec, param_names, data_mat, observables,
@@ -1124,6 +1142,14 @@ function _build_solution_at_theta(spec::ModelSpec{T}, param_names::Vector{Symbol
                                     solver::Symbol,
                                     solver_kwargs::NamedTuple;
                                     build_observation::Bool=true) where {T<:AbstractFloat}
+    if _spec_has_household(spec)
+        new_spec = _update_ha_params(spec, param_names, theta)
+        ha_m = solver === :gensys ? :ssj : solver
+        sol = solve(new_spec; method=ha_m, solver_kwargs...)
+        build_observation || return (sol, nothing)
+        ss = _build_ha_state_space(sol, observables, measurement_error)
+        return sol, ss
+    end
     # Update spec parameters
     new_pv = copy(spec.param_values)
     for (i, pn) in enumerate(param_names)
@@ -1441,10 +1467,19 @@ function bridge_sampling_ml(result::BayesianDSGE{T};
     end
 
     # ℓ₂: posterior-kernel over proposal at fresh g draws — evaluated through the
-    # same likelihood closure the samplers used
-    ll_fn = _build_likelihood_fn(result.spec, result.param_names, result.data,
-                                 result.observables, result.measurement_error,
-                                 result.solver, result.solver_kwargs)
+    # same likelihood closure the samplers used (preserving trends and HA/Economy dispatch)
+    ll_fn = if result.spec isa ModelSpec && _spec_has_household(result.spec)
+        _build_ha_likelihood_fn(result.spec, result.param_names, result.data,
+                                result.observables, result.measurement_error,
+                                result.solver, result.solver_kwargs)
+    elseif result.spec isa ModelSpec
+        _build_likelihood_fn(result.spec, result.param_names, result.data,
+                             result.observables, result.measurement_error,
+                             result.solver, result.solver_kwargs;
+                             trends=result.trends)
+    else
+        _bridge_likelihood_for_model(result)
+    end
     phi_g = rand(rng, g, n2)                       # d × n2
     l2 = fill(T(-Inf), n2)
     function _eval_bridge_j!(j::Int)
@@ -2422,12 +2457,23 @@ function reproduce(result::BayesianDSGE)
     keep_burnin = Bool(get(s, "keep_burnin", false))
     transform = Bool(get(s, "transform", true))
     proposal = Symbol(get(s, "proposal", "adaptive"))
-    fresh = if _spec_has_household(result.spec)
+    n_blocks = Int(get(s, "n_blocks", 1))
+    n_chains = Int(get(s, "n_chains", result.n_chains))
+    delayed_acceptance = Bool(get(s, "delayed_acceptance", false))
+    n_screen_raw = get(s, "n_screen", nothing)
+    n_screen = n_screen_raw === nothing ? nothing : Int(n_screen_raw)
+    proposal_scale = Float64(get(s, "proposal_scale", 0.01))
+    adapt_interval = Int(get(s, "adapt_interval", 100))
+    fresh = if !(result.spec isa ModelSpec)
+        _reproduce_estimation_result(result)
+    elseif _spec_has_household(result.spec)
         estimate_dsge_bayes(result.spec, result.data, theta0;
             priors=priors, method=est_method, observables=result.observables,
             measurement_error=result.measurement_error, seed=m.seed,
             n_smc=n_smc, n_mh_steps=n_mh_steps, n_draws=n_draws,
             n_particles=n_particles, burnin=burnin, ess_target=ess_target,
+            n_blocks=n_blocks, n_chains=n_chains, transform=transform,
+            proposal_scale=proposal_scale, adapt_interval=adapt_interval,
             ha_method=result.solver, ha_kwargs=result.solver_kwargs)
     else
         estimate_dsge_bayes(result.spec, result.data, theta0;
@@ -2435,6 +2481,8 @@ function reproduce(result::BayesianDSGE)
             measurement_error=result.measurement_error, seed=m.seed,
             n_smc=n_smc, n_mh_steps=n_mh_steps, n_draws=n_draws,
             n_particles=n_particles, burnin=burnin, ess_target=ess_target,
+            n_blocks=n_blocks, n_chains=n_chains,
+            delayed_acceptance=delayed_acceptance, n_screen=n_screen,
             keep_burnin=keep_burnin, transform=transform, proposal=proposal,
             solver=result.solver, solver_kwargs=result.solver_kwargs,
             prefilter=:none, observation_trends=result.trends, warn_trends=false)
