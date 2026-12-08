@@ -127,17 +127,12 @@ function _compute_static_env()
             git_dirty = dirty)
 end
 
-const _REPRO_ENV_CACHE = Ref{Any}(nothing)
-function _repro_static_env()
-    # Never memoize during precompilation — a value baked into the sysimage would
-    # freeze the build-time git/version state. Recompute (uncached) there.
-    ccall(:jl_generating_output, Cint, ()) == 1 && return _compute_static_env()
-    c = _REPRO_ENV_CACHE[]
-    c === nothing || return c
-    env = _compute_static_env()
-    _REPRO_ENV_CACHE[] = env
-    return env
-end
+const _ReproStaticEnv = NamedTuple{
+    (:julia_version, :package_version, :dependency_versions, :os, :machine, :git_sha, :git_dirty),
+    Tuple{String, String, Dict{String,String}, String, String, String, Bool},
+}
+const _REPRO_ENV_CACHE = Base.OncePerProcess{_ReproStaticEnv}(_compute_static_env)
+_repro_static_env() = _REPRO_ENV_CACHE()
 
 _repro_timestamp() = try
     Dates.format(Dates.now(Dates.UTC), dateformat"yyyy-mm-dd\THH:MM:SS\Z")

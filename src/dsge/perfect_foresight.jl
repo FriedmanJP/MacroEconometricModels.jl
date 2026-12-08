@@ -601,15 +601,21 @@ end
 
 """Per-thread workspace for colored finite differences of one intra-period block."""
 struct _PFThreadWS{T}
-    y_plus::Vector{T}
-    y_minus::Vector{T}
-    F_plus::Vector{T}
-    F_minus::Vector{T}
-    h::Vector{T}
+    y_plus::Memory{T}
+    y_minus::Memory{T}
+    F_plus::Memory{T}
+    F_minus::Memory{T}
+    h::Memory{T}
 end
 
 function _pf_thread_ws(n::Int, ::Type{T}) where {T}
-    _PFThreadWS{T}(zeros(T, n), zeros(T, n), zeros(T, n), zeros(T, n), zeros(T, n))
+    _PFThreadWS{T}(
+        fill!(Memory{T}(undef, n), zero(T)),
+        fill!(Memory{T}(undef, n), zero(T)),
+        fill!(Memory{T}(undef, n), zero(T)),
+        fill!(Memory{T}(undef, n), zero(T)),
+        fill!(Memory{T}(undef, n), zero(T)),
+    )
 end
 
 """

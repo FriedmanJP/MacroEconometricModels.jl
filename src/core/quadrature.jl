@@ -14,8 +14,17 @@ Compute Gauss-Hermite quadrature nodes and weights for ∫ f(x) exp(-x²) dx.
 Uses the Golub-Welsch algorithm: eigenvalues of the tridiagonal Jacobi matrix
 give nodes, and first component of eigenvectors squared × √π gives weights.
 """
+const _GH_CACHE = Base.Lockable(Dict{Int,Tuple{Vector{Float64},Vector{Float64}}}(), ReentrantLock())
+
 function _gauss_hermite_nodes_weights(n::Int)
     n >= 1 || throw(ArgumentError("n must be ≥ 1"))
+
+    cached = lock(_GH_CACHE) do d
+        get(d, n, nothing)
+    end
+    if cached !== nothing
+        return copy(cached[1]), copy(cached[2])
+    end
 
     J = zeros(n, n)
     for i in 1:(n - 1)
@@ -29,7 +38,12 @@ function _gauss_hermite_nodes_weights(n::Int)
     weights = F.vectors[1, :].^2 .* sqrt(π)
 
     perm = sortperm(nodes)
-    return nodes[perm], weights[perm]
+    ns = nodes[perm]
+    ws = weights[perm]
+    lock(_GH_CACHE) do d
+        d[n] = (ns, ws)
+    end
+    return copy(ns), copy(ws)
 end
 
 """

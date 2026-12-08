@@ -241,28 +241,29 @@ available. Within one figure `_color_map` (order-based, collision-free) wins.
 _color_for(name::AbstractString)::String =
     _PLOT_SERIES[mod1(1 + Int(abs(hash(String(name))) % length(_PLOT_SERIES)), length(_PLOT_SERIES))]
 
-# Global counter for unique SVG/HTML element IDs. Increment is lock-protected so
-# concurrent `plot_result` calls (threaded test runner, JULIA_NUM_THREADS=auto)
-# cannot interleave IDs. Tests that rewind the counter to compare two plots must
-# hold `_with_plot_id_lock` around the rewind + both renders.
-const _plot_counter = Ref(0)
-const _PLOT_ID_LOCK = ReentrantLock()
+# Global counter for unique SVG/HTML element IDs guarded by Base.Lockable (#988).
+# Concurrent `plot_result` calls cannot interleave IDs; tests that rewind the
+# counter to compare two plots hold `_with_plot_id_lock` around rewind + renders.
+const _PLOT_COUNTER = Base.Lockable(Ref(0), ReentrantLock())
 function _next_plot_id(prefix::String)
-    lock(_PLOT_ID_LOCK) do
-        _plot_counter[] += 1
-        "$(prefix)_$(_plot_counter[])"
+    lock(_PLOT_COUNTER) do c
+        c[] += 1
+        "$(prefix)_$(c[])"
     end
 end
-_with_plot_id_lock(f) = lock(f, _PLOT_ID_LOCK)
+_with_plot_id_lock(f) = lock(_ -> f(), _PLOT_COUNTER)
+_get_plot_counter() = lock(c -> c[], _PLOT_COUNTER)
+_set_plot_counter!(n::Int) = lock(c -> (c[] = n), _PLOT_COUNTER)
 
 # =============================================================================
 # Vendored D3.js (self-contained output — plotrule A12)
 # =============================================================================
 
-# Cache the vendored D3 blob in a Ref, populated LAZILY on first use — never at
-# precompile/module-init time, since const-Ref caches filled during precompilation
-# do not survive into the running session.
-const _D3_SOURCE = Ref{String}("")
+# Lazily read the vendored D3.js runtime once per process (never serialized into
+# pkgimage codegen; thread-safe and precompile-safe via Base.OncePerProcess, #988).
+const _D3_SOURCE_CACHE = Base.OncePerProcess{String}() do
+    read(joinpath(@__DIR__, "assets", "d3.v7.min.js"), String)
+end
 
 """
     _d3_source() -> String
@@ -271,12 +272,7 @@ Return the vendored D3.js v7.8.5 UMD source (read once from
 `src/plotting/assets/d3.v7.min.js`, then cached). Inlined into every `PlotOutput`
 so plots render offline (plotrule A12).
 """
-function _d3_source()
-    if isempty(_D3_SOURCE[])
-        _D3_SOURCE[] = read(joinpath(@__DIR__, "assets", "d3.v7.min.js"), String)
-    end
-    _D3_SOURCE[]
-end
+_d3_source() = _D3_SOURCE_CACHE()
 
 """
     _plot_fonts_dir() -> String

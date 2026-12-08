@@ -120,9 +120,9 @@ end
 # Render two plots with the same element IDs (counter rewind under the plot-id lock).
 function _paired_plot_result(fa::Function, fb::Function)
     _MEM._with_plot_id_lock() do
-        c0 = _MEM._plot_counter[]
+        c0 = _MEM._get_plot_counter()
         pa = fa()
-        _MEM._plot_counter[] = c0
+        _MEM._set_plot_counter!(c0)
         pb = fb()
         pa, pb
     end

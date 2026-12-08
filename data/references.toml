@@ -1,0 +1,6157 @@
+
+[references.acemoglu_naidu_restrepo_robinson2019]
+authors = "Acemoglu, Daron and Naidu, Suresh and Restrepo, Pascual and Robinson, James A."
+doi = "10.1086/700936"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Political Economy"
+pages = "47--100"
+publisher = ""
+title = "Democracy Does Cause Growth"
+volume = "127"
+year = 2019
+
+[references.adrian_boyarchenko_giannone2019]
+authors = "Adrian, Tobias and Boyarchenko, Nina and Giannone, Domenico"
+doi = "10.1257/aer.20161923"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "American Economic Review"
+pages = "1263--1289"
+publisher = ""
+title = "Vulnerable Growth"
+volume = "109"
+year = 2019
+
+[references.afrouzi_yang2021]
+authors = "Afrouzi, Hassan and Yang, Choongryul"
+doi = ""
+entry_type = "techreport"
+isbn = ""
+issue = ""
+journal = "CESifo Working Paper"
+pages = ""
+publisher = "CESifo"
+title = "Dynamic Rational Inattention and the Phillips Curve"
+volume = "8840"
+year = 2021
+
+[references.ahn_horenstein2013]
+authors = "Ahn, Seung C. and Horenstein, Alex R."
+doi = "10.3982/ECTA8968"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Econometrica"
+pages = "1203--1227"
+publisher = ""
+title = "Eigenvalue Ratio Test for the Number of Factors"
+volume = "81"
+year = 2013
+
+[references.aielli2013]
+authors = "Aielli, Gian Piero"
+doi = "10.1080/07350015.2013.771027"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Business \\& Economic Statistics"
+pages = "282--299"
+publisher = ""
+title = "Dynamic Conditional Correlation: On Properties and Estimation"
+volume = "31"
+year = 2013
+
+[references.altissimo2010]
+authors = "Altissimo, Filippo and Cristadoro, Riccardo and Forni, Mario and Lippi, Marco and Veronese, Giovanni"
+doi = "10.1162/REST_a_00045"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Review of Economics and Statistics"
+pages = "1024--1034"
+publisher = ""
+title = "New Eurocoin: Tracking Economic Growth in Real Time"
+volume = "92"
+year = 2010
+
+[references.amengual_watson2007]
+authors = "Amengual, Dante and Watson, Mark W."
+doi = "10.1198/073500106000000613"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Business \\& Economic Statistics"
+pages = "91--96"
+publisher = ""
+title = "Consistent Estimation of the Number of Dynamic Factors in a Large N and T Panel"
+volume = "25"
+year = 2007
+
+[references.amisano_giannini1997]
+authors = "Amisano, Gianni and Giannini, Carlo"
+doi = "10.1007/978-3-642-60623-6"
+entry_type = "book"
+isbn = "978-3-540-61942-0"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Springer"
+title = "Topics in Structural VAR Econometrics"
+volume = ""
+year = 1997
+
+[references.an_schorfheide2007]
+authors = "An, Sungbae and Schorfheide, Frank"
+doi = "10.1080/07474930701220071"
+entry_type = "article"
+isbn = ""
+issue = "2-4"
+journal = "Econometric Reviews"
+pages = "113--172"
+publisher = ""
+title = "Bayesian Analysis of DSGE Models"
+volume = "26"
+year = 2007
+
+[references.anderson_darling1954]
+authors = "Anderson, Theodore W. and Darling, Donald A."
+doi = "10.1080/01621459.1954.10501232"
+entry_type = "article"
+isbn = ""
+issue = "268"
+journal = "Journal of the American Statistical Association"
+pages = "765--769"
+publisher = ""
+title = "A Test of Goodness of Fit"
+volume = "49"
+year = 1954
+
+[references.anderson_rubin1949]
+authors = "Anderson, T. W. and Rubin, Herman"
+doi = "10.1214/aoms/1177730090"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Annals of Mathematical Statistics"
+pages = "46--63"
+publisher = ""
+title = "Estimation of the Parameters of a Single Equation in a Complete System of Stochastic Equations"
+volume = "20"
+year = 1949
+
+[references.ando_bai2020]
+authors = "Ando, Tomohiro and Bai, Jushan"
+doi = "10.1080/01621459.2018.1543598"
+entry_type = "article"
+isbn = ""
+issue = "529"
+journal = "Journal of the American Statistical Association"
+pages = "266--279"
+publisher = ""
+title = "Quantile Co-Movement in Financial Markets: A Panel Quantile Model With Unobserved Heterogeneity"
+volume = "115"
+year = 2020
+
+[references.andreasen_etal2018]
+authors = "Andreasen, Martin M. and Fernández-Villaverde, Jesús and Rubio-Ramírez, Juan F."
+doi = "10.1093/restud/rdx037"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Review of Economic Studies"
+pages = "1--49"
+publisher = ""
+title = "The Pruned State-Space System for Non-Linear DSGE Models: Theory and Empirical Applications"
+volume = "85"
+year = 2018
+
+[references.andreou2010]
+authors = "Andreou, Elena and Ghysels, Eric and Kourtellos, Andros"
+doi = "10.1016/j.jeconom.2010.01.004"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Econometrics"
+pages = "246--261"
+publisher = ""
+title = "Regression Models with Mixed Sampling Frequencies"
+volume = "158"
+year = 2010
+
+[references.andrews1991]
+authors = "Andrews, Donald W. K."
+doi = "10.2307/2938229"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Econometrica"
+pages = "817--858"
+publisher = ""
+title = "Heteroskedasticity and Autocorrelation Consistent Covariance Matrix Estimation"
+volume = "59"
+year = 1991
+
+[references.andrews1993]
+authors = "Andrews, Donald W. K."
+doi = "10.2307/2951764"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Econometrica"
+pages = "821--856"
+publisher = ""
+title = "Tests for Parameter Instability and Structural Change with Unknown Change Point"
+volume = "61"
+year = 1993
+
+[references.andrews1999_msc]
+authors = "Andrews, Donald W. K."
+doi = "10.1111/1468-0262.00036"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Econometrica"
+pages = "543--564"
+publisher = ""
+title = "Consistent Moment Selection Procedures for Generalized Method of Moments Estimation"
+volume = "67"
+year = 1999
+
+[references.andrews_lu2001]
+authors = "Andrews, Donald W. K. and Lu, Biao"
+doi = "10.1016/S0304-4076(00)00077-4"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "123--164"
+publisher = ""
+title = "Consistent Model and Moment Selection Procedures for GMM Estimation with Application to Dynamic Panel Data Models"
+volume = "101"
+year = 2001
+
+[references.andrews_monahan1992]
+authors = "Andrews, Donald W. K. and Monahan, J. Christopher"
+doi = "10.2307/2951574"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Econometrica"
+pages = "953--966"
+publisher = ""
+title = "An Improved Heteroskedasticity and Autocorrelation Consistent Covariance Matrix Estimator"
+volume = "60"
+year = 1992
+
+[references.andrews_ploberger1994]
+authors = "Andrews, Donald W. K. and Ploberger, Werner"
+doi = "10.2307/2951753"
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "Econometrica"
+pages = "1383--1414"
+publisher = ""
+title = "Optimal Tests When a Nuisance Parameter Is Present Only Under the Alternative"
+volume = "62"
+year = 1994
+
+[references.andrieu_doucet_holenstein2010]
+authors = "Andrieu, Christophe and Doucet, Arnaud and Holenstein, Roman"
+doi = "10.1111/j.1467-9868.2009.00736.x"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of the Royal Statistical Society: Series B"
+pages = "269--342"
+publisher = ""
+title = "Particle Markov Chain Monte Carlo Methods"
+volume = "72"
+year = 2010
+
+[references.angeletos_collard_dellas2020]
+authors = "Angeletos, George-Marios and Collard, Fabrice and Dellas, Harris"
+doi = "10.1257/aer.20181080"
+entry_type = "article"
+isbn = ""
+issue = "10"
+journal = "American Economic Review"
+pages = "3030--3070"
+publisher = ""
+title = "Business-Cycle Anatomy"
+volume = "110"
+year = 2020
+
+[references.angrist_jorda_kuersteiner2018]
+authors = "Angrist, Joshua D. and Jord\\`a, \\`Oscar and Kuersteiner, Guido M."
+doi = "10.1080/07350015.2016.1204919"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Business \\& Economic Statistics"
+pages = "371--387"
+publisher = ""
+title = "Semiparametric Estimates of Monetary Policy Effects: String Theory Revisited"
+volume = "36"
+year = 2018
+
+[references.antolin_diaz_petrella_rubio_ramirez2021]
+authors = "Antol{\\'\\i}n-D{\\'\\i}az, Juan and Petrella, Ivan and Rubio-Ram{\\'\\i}rez, Juan F."
+doi = "10.1016/j.jmoneco.2020.06.001"
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "Journal of Monetary Economics"
+pages = "798--815"
+publisher = ""
+title = "Structural Scenario Analysis with SVARs"
+volume = "117"
+year = 2021
+
+[references.antolin_diaz_rubio_ramirez2018]
+authors = "Antol{\\'\\i}n-D{\\'\\i}az, Juan and Rubio-Ram{\\'\\i}rez, Juan F."
+doi = "10.1257/aer.20161852"
+entry_type = "article"
+isbn = ""
+issue = "10"
+journal = "American Economic Review"
+pages = "2802--2829"
+publisher = ""
+title = "Narrative Sign Restrictions for SVARs"
+volume = "108"
+year = 2018
+
+[references.arellano_bond1991]
+authors = "Arellano, Manuel and Bond, Stephen"
+doi = "10.2307/2297968"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Review of Economic Studies"
+pages = "277--297"
+publisher = ""
+title = "Some Tests of Specification for Panel Data: Monte Carlo Evidence and an Application to Employment Equations"
+volume = "58"
+year = 1991
+
+[references.arias_rubio_ramirez_waggoner2018]
+authors = "Arias, Jonas E. and Rubio-Ram{\\'\\i}rez, Juan F. and Waggoner, Daniel F."
+doi = "10.3982/ECTA14468"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Econometrica"
+pages = "685--720"
+publisher = ""
+title = "Inference Based on Structural Vector Autoregressions Identified with Sign and Zero Restrictions: Theory and Applications"
+volume = "86"
+year = 2018
+
+[references.armstrong_kolesar2018]
+authors = "Armstrong, Timothy B. and Kolesár, Michal"
+doi = "10.3982/ECTA14434"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Econometrica"
+pages = "655--683"
+publisher = ""
+title = "Optimal Inference in a Class of Regression Models"
+volume = "86"
+year = 2018
+
+[references.aruoba_drechsel2024]
+authors = "Aruoba, S. Boragan and Drechsel, Thomas"
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "CEPR Discussion Paper DP17133"
+pages = ""
+publisher = ""
+title = "Identifying Monetary Policy Shocks: A Natural Language Approach"
+volume = ""
+year = 2024
+
+[references.atalay_2017]
+authors = "Atalay, Enghin"
+doi = "10.1257/mac.20160353"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "American Economic Journal: Macroeconomics"
+pages = "254--280"
+publisher = ""
+title = "How Important Are Sectoral Shocks?"
+volume = "9"
+year = 2017
+
+[references.auclert_etal2021]
+authors = "Auclert, Adrien and Bard{\\'o}czy, Bence and Rognlie, Matthew and Straub, Ludwig"
+doi = "10.3982/ECTA17434"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "Econometrica"
+pages = "2375--2408"
+publisher = ""
+title = "Using the Sequence-Space Jacobian to Solve and Estimate Heterogeneous-Agent Models"
+volume = "89"
+year = 2021
+
+[references.auclert_rognlie_straub2020]
+authors = "Auclert, Adrien and Rognlie, Matthew and Straub, Ludwig"
+doi = "10.3386/w26647"
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "NBER Working Paper 26647"
+pages = ""
+publisher = ""
+title = "Micro Jumps, Macro Humps: Monetary Policy and Business Cycles in an Estimated HANK Model"
+volume = ""
+year = 2020
+
+[references.auerbach_gorodnichenko2012]
+authors = "Auerbach, Alan J. and Gorodnichenko, Yuriy"
+doi = "10.1257/pol.4.2.1"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "American Economic Journal: Economic Policy"
+pages = "1--27"
+publisher = ""
+title = "Measuring the Output Responses to Fiscal Policy"
+volume = "4"
+year = 2012
+
+[references.azzalini1985]
+authors = "Azzalini, Adelchi"
+doi = "10.2307/4615982"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Scandinavian Journal of Statistics"
+pages = "171--178"
+publisher = ""
+title = "A Class of Distributions Which Includes the Normal Ones"
+volume = "12"
+year = 1985
+
+[references.bacharach1970]
+authors = "Bacharach, Michael"
+doi = ""
+entry_type = "book"
+isbn = "978-0-521-07942-6"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Cambridge University Press"
+title = "Biproportional Matrices and Input-Output Change"
+volume = ""
+year = 1970
+
+[references.bai_ng2002]
+authors = "Bai, Jushan and Ng, Serena"
+doi = "10.1111/1468-0262.00273"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Econometrica"
+pages = "191--221"
+publisher = ""
+title = "Determining the Number of Factors in Approximate Factor Models"
+volume = "70"
+year = 2002
+
+[references.bai_ng2004]
+authors = "Bai, Jushan and Ng, Serena"
+doi = "10.1111/j.1468-0262.2004.00528.x"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Econometrica"
+pages = "1127--1177"
+publisher = ""
+title = "A PANIC Attack on Unit Roots and Cointegration"
+volume = "72"
+year = 2004
+
+[references.bai_ng2007]
+authors = "Bai, Jushan and Ng, Serena"
+doi = "10.1198/073500106000000413"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Business \\& Economic Statistics"
+pages = "52--60"
+publisher = ""
+title = "Determining the Number of Primitive Shocks in Factor Models"
+volume = "25"
+year = 2007
+
+[references.bai_ng2010]
+authors = "Bai, Jushan and Ng, Serena"
+doi = "10.1017/S0266466609990478"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Econometric Theory"
+pages = "1088--1114"
+publisher = ""
+title = "Panel Unit Root Tests with Cross-Section Dependence: A Further Investigation"
+volume = "26"
+year = 2010
+
+[references.bai_perron1998]
+authors = "Bai, Jushan and Perron, Pierre"
+doi = "10.2307/2998540"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Econometrica"
+pages = "47--78"
+publisher = ""
+title = "Estimating and Testing Linear Models with Multiple Structural Changes"
+volume = "66"
+year = 1998
+
+[references.bai_perron2003]
+authors = "Bai, Jushan and Perron, Pierre"
+doi = "10.1002/jae.659"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Applied Econometrics"
+pages = "1--22"
+publisher = ""
+title = "Computation and Analysis of Multiple Structural Change Models"
+volume = "18"
+year = 2003
+
+[references.baillie_bollerslev_mikkelsen1996]
+authors = "Baillie, Richard T. and Bollerslev, Tim and Mikkelsen, Hans Ole"
+doi = "10.1016/S0304-4076(95)01749-6"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "3--30"
+publisher = ""
+title = "Fractionally Integrated Generalized Autoregressive Conditional Heteroskedasticity"
+volume = "74"
+year = 1996
+
+[references.baltagi2021]
+authors = "Baltagi, Badi H."
+doi = ""
+entry_type = "book"
+isbn = "978-3-030-53952-8"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Springer"
+title = "Econometric Analysis of Panel Data"
+volume = ""
+year = 2021
+
+[references.banbura2023]
+authors = "Ba{\\'n}bura, Marta and Belousova, Irina and Bodn\\'ar, Katalin and T\\'oth, M\\'at\\'e Barnab\\'as"
+doi = ""
+entry_type = "techreport"
+isbn = ""
+issue = ""
+journal = "Working Paper Series"
+pages = ""
+publisher = "European Central Bank"
+title = "Nowcasting Employment in the Euro Area"
+volume = "No 2815"
+year = 2023
+
+[references.banbura_modugno2014]
+authors = "Ba{\\'n}bura, Marta and Modugno, Michele"
+doi = "10.1002/jae.2306"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Applied Econometrics"
+pages = "133--160"
+publisher = ""
+title = "Maximum Likelihood Estimation of Factor Models on Datasets with Arbitrary Pattern of Missing Data"
+volume = "29"
+year = 2014
+
+[references.baqaee_farhi_2019]
+authors = "Baqaee, David Rezza and Farhi, Emmanuel"
+doi = "10.3982/ECTA15202"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Econometrica"
+pages = "1155--1203"
+publisher = ""
+title = "The Macroeconomic Impact of Microeconomic Shocks: Beyond Hulten's Theorem"
+volume = "87"
+year = 2019
+
+[references.baqaee_farhi_2020]
+authors = "Baqaee, David Rezza and Farhi, Emmanuel"
+doi = "10.1093/qje/qjz030"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "The Quarterly Journal of Economics"
+pages = "105--163"
+publisher = ""
+title = "Productivity and Misallocation in General Equilibrium"
+volume = "135"
+year = 2020
+
+[references.barigozzi_hallin_soccorsi_vonsachs2021]
+authors = "Barigozzi, Matteo and Hallin, Marc and Soccorsi, Stefano and von Sachs, Rainer"
+doi = "10.1016/j.jeconom.2020.07.004"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "324--343"
+publisher = ""
+title = "Time-Varying General Dynamic Factor Models and the Measurement of Financial Connectedness"
+volume = "222"
+year = 2021
+
+[references.barigozzi_lippi_luciani2021]
+authors = "Barigozzi, Matteo and Lippi, Marco and Luciani, Matteo"
+doi = "10.1016/j.jeconom.2020.05.004"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Econometrics"
+pages = "455--482"
+publisher = ""
+title = "Large-Dimensional Dynamic Factor Models: Estimation of Impulse-Response Functions with I(1) Cointegrated Factors"
+volume = "221"
+year = 2021
+
+[references.barnichon_brownlees2019]
+authors = "Barnichon, Regis and Brownlees, Christian"
+doi = "10.1162/rest_a_00778"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Review of Economics and Statistics"
+pages = "522--530"
+publisher = ""
+title = "Impulse Response Estimation by Smooth Local Projections"
+volume = "101"
+year = 2019
+
+[references.barnichon_mesters2023]
+authors = "Barnichon, Regis and Mesters, Geert"
+doi = "10.1257/aer.20220581"
+entry_type = "article"
+isbn = ""
+issue = "11"
+journal = "American Economic Review"
+pages = "2809--2845"
+publisher = ""
+title = "A Sufficient Statistics Approach for Macroeconomic Policy"
+volume = "113"
+year = 2023
+
+[references.barsky_sims2011]
+authors = "Barsky, Robert B. and Sims, Eric R."
+doi = "10.1016/j.jmoneco.2011.03.001"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Monetary Economics"
+pages = "273--289"
+publisher = ""
+title = "News Shocks and Business Cycles"
+volume = "58"
+year = 2011
+
+[references.bartels_stewart1972]
+authors = "Bartels, Richard H. and Stewart, G. W."
+doi = "10.1145/361573.361582"
+entry_type = "article"
+isbn = ""
+issue = "9"
+journal = "Communications of the ACM"
+pages = "820--826"
+publisher = ""
+title = "Solution of the Matrix Equation AX + XB = C"
+volume = "15"
+year = 1972
+
+[references.bartlett1937]
+authors = "Bartlett, Maurice S."
+doi = "10.1098/rspa.1937.0109"
+entry_type = "article"
+isbn = ""
+issue = "901"
+journal = "Proceedings of the Royal Society A"
+pages = "268--282"
+publisher = ""
+title = "Properties of Sufficiency and Statistical Tests"
+volume = "160"
+year = 1937
+
+[references.bates_granger1969]
+authors = "Bates, J. M. and Granger, C. W. J."
+doi = "10.1057/jors.1969.103"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Operational Research Quarterly"
+pages = "451--468"
+publisher = ""
+title = "The Combination of Forecasts"
+volume = "20"
+year = 1969
+
+[references.baumeister_hamilton2015]
+authors = "Baumeister, Christiane and Hamilton, James D."
+doi = "10.3982/ECTA12356"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "Econometrica"
+pages = "1963--1999"
+publisher = ""
+title = "Sign Restrictions, Structural Vector Autoregressions, and Useful Prior Information"
+volume = "83"
+year = 2015
+
+[references.baxter_king1999]
+authors = "Baxter, Marianne and King, Robert G."
+doi = "10.1162/003465399558454"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Review of Economics and Statistics"
+pages = "575--593"
+publisher = ""
+title = "Measuring Business Cycles: Approximate Band-Pass Filters for Economic Time Series"
+volume = "81"
+year = 1999
+
+[references.bds1996]
+authors = "Brock, William A. and Dechert, W. Davis and Scheinkman, Jos\\'e A. and LeBaron, Blake"
+doi = "10.1080/07474939608800353"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Econometric Reviews"
+pages = "197--235"
+publisher = ""
+title = "A Test for Independence Based on the Correlation Dimension"
+volume = "15"
+year = 1996
+
+[references.beaulieu_miron1993]
+authors = "Beaulieu, J. Joseph and Miron, Jeffrey A."
+doi = "10.1016/0304-4076(93)90018-Z"
+entry_type = "article"
+isbn = ""
+issue = "1-2"
+journal = "Journal of Econometrics"
+pages = "305--328"
+publisher = ""
+title = "Seasonal Unit Roots in Aggregate U.S. Data"
+volume = "55"
+year = 1993
+
+[references.beck_katz1995]
+authors = "Beck, Nathaniel and Katz, Jonathan N."
+doi = "10.2307/2082979"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "American Political Science Review"
+pages = "634--647"
+publisher = ""
+title = "What to Do (and Not to Do) with Time-Series Cross-Section Data"
+volume = "89"
+year = 1995
+
+[references.bekker1994]
+authors = "Bekker, Paul A."
+doi = "10.2307/2951662"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Econometrica"
+pages = "657--681"
+publisher = ""
+title = "Alternative Approximations to the Distributions of Instrumental Variable Estimators"
+volume = "62"
+year = 1994
+
+[references.belloni_chernozhukov2013]
+authors = "Belloni, Alexandre and Chernozhukov, Victor"
+doi = "10.3150/11-BEJ410"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Bernoulli"
+pages = "521--547"
+publisher = ""
+title = "Least Squares After Model Selection in High-Dimensional Sparse Models"
+volume = "19"
+year = 2013
+
+[references.belouchrani1997]
+authors = "Belouchrani, Adel and Abed-Meraim, Karim and Cardoso, Jean-Fran{\\c{c}}ois and Moulines, Eric"
+doi = "10.1109/78.554307"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "IEEE Transactions on Signal Processing"
+pages = "434--444"
+publisher = ""
+title = "A Blind Source Separation Technique Using Second-Order Statistics"
+volume = "45"
+year = 1997
+
+[references.belsley_kuh_welsch1980]
+authors = "Belsley, David A. and Kuh, Edwin and Welsch, Roy E."
+doi = "10.1002/0471725153"
+entry_type = "book"
+isbn = "978-0471058564"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Wiley"
+title = "Regression Diagnostics: Identifying Influential Data and Sources of Collinearity"
+volume = ""
+year = 1980
+
+[references.ben_zeev_khan2016]
+authors = "Ben Zeev, Nadav and Khan, Hashmat"
+doi = "10.1111/jmcb.12345"
+entry_type = "article"
+isbn = ""
+issue = "7"
+journal = "Journal of Money, Credit and Banking"
+pages = "1543--1573"
+publisher = ""
+title = "Investment-Specific News Shocks and U.S. Business Cycles"
+volume = "48"
+year = 2016
+
+[references.bernanke_boivin_eliasz2005]
+authors = "Bernanke, Ben S. and Boivin, Jean and Eliasz, Piotr"
+doi = "10.1162/0033553053970344"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Quarterly Journal of Economics"
+pages = "387--422"
+publisher = ""
+title = "Measuring the Effects of Monetary Policy: A Factor-Augmented Vector Autoregressive (FAVAR) Approach"
+volume = "120"
+year = 2005
+
+[references.bertsche_braun2022]
+authors = "Bertsche, Dominik and Braun, Robin"
+doi = "10.1080/07350015.2020.1813588"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Business \\& Economic Statistics"
+pages = "328--341"
+publisher = ""
+title = "Identification of Structural Vector Autoregressions by Stochastic Volatility"
+volume = "40"
+year = 2022
+
+[references.beveridge_nelson1981]
+authors = "Beveridge, Stephen and Nelson, Charles R."
+doi = "10.1016/0304-3932(81)90040-4"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Monetary Economics"
+pages = "151--174"
+publisher = ""
+title = "A New Approach to Decomposition of Economic Time Series into Permanent and Transitory Components with Particular Attention to Measurement of the `Business Cycle'"
+volume = "7"
+year = 1981
+
+[references.binder_hsiao_pesaran2005]
+authors = "Binder, Michael and Hsiao, Cheng and Pesaran, M. Hashem"
+doi = "10.1017/S0266466605050413"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Econometric Theory"
+pages = "795--837"
+publisher = ""
+title = "Estimation and Inference in Short Panel Vector Autoregressions with Unit Roots and Cointegration"
+volume = "21"
+year = 2005
+
+[references.blackburne_frank2007]
+authors = "Blackburne, Edward F. and Frank, Mark W."
+doi = "10.1177/1536867X0700700204"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Stata Journal"
+pages = "197--208"
+publisher = ""
+title = "Estimation of Nonstationary Heterogeneous Panels"
+volume = "7"
+year = 2007
+
+[references.blanchard_kahn1980]
+authors = "Blanchard, Olivier Jean and Kahn, Charles M."
+doi = "10.2307/1912186"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "Econometrica"
+pages = "1305--1311"
+publisher = ""
+title = "The Solution of Linear Difference Models Under Rational Expectations"
+volume = "48"
+year = 1980
+
+[references.blanchard_quah1989]
+authors = "Blanchard, Olivier Jean and Quah, Danny"
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "American Economic Review"
+pages = "655--673"
+publisher = ""
+title = "The Dynamic Effects of Aggregate Demand and Supply Disturbances"
+volume = "79"
+year = 1989
+
+[references.blundell_bond1998]
+authors = "Blundell, Richard and Bond, Stephen"
+doi = "10.1016/S0304-4076(98)00009-8"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "115--143"
+publisher = ""
+title = "Initial Conditions and Moment Restrictions in Dynamic Panel Data Models"
+volume = "87"
+year = 1998
+
+[references.bollerslev1986]
+authors = "Bollerslev, Tim"
+doi = "10.1016/0304-4076(86)90063-1"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Econometrics"
+pages = "307--327"
+publisher = ""
+title = "Generalized Autoregressive Conditional Heteroskedasticity"
+volume = "31"
+year = 1986
+
+[references.bollerslev1990]
+authors = "Bollerslev, Tim"
+doi = "10.2307/2109358"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Review of Economics and Statistics"
+pages = "498--505"
+publisher = ""
+title = "Modelling the Coherence in Short-Run Nominal Exchange Rates: A Multivariate Generalized ARCH Model"
+volume = "72"
+year = 1990
+
+[references.bollerslev_mikkelsen1996]
+authors = "Bollerslev, Tim and Mikkelsen, Hans Ole"
+doi = "10.1016/0304-4076(95)01736-4"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "151--184"
+publisher = ""
+title = "Modeling and Pricing Long Memory in Stock Market Volatility"
+volume = "73"
+year = 1996
+
+[references.borusyak_jaravel_spiess2024]
+authors = "Borusyak, Kirill and Jaravel, Xavier and Spiess, Jann"
+doi = "10.1093/restud/rdae007"
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "Review of Economic Studies"
+pages = "3253--3285"
+publisher = ""
+title = "Revisiting Event-Study Designs: Robust and Efficient Estimation"
+volume = "91"
+year = 2024
+
+[references.box_jenkins1970]
+authors = "Box, George E. P. and Jenkins, Gwilym M."
+doi = ""
+entry_type = "book"
+isbn = "978-0-8162-1094-7"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Holden-Day"
+title = "Time Series Analysis: Forecasting and Control"
+volume = ""
+year = 1970
+
+[references.brant1990]
+authors = "Brant, Rollin"
+doi = "10.2307/2532457"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Biometrics"
+pages = "1171--1178"
+publisher = ""
+title = "Assessing Proportionality in the Proportional Odds Model"
+volume = "46"
+year = 1990
+
+[references.breitung2000]
+authors = "Breitung, Jorg"
+doi = "10.1016/S0731-9053(00)15006-6"
+entry_type = "incollection"
+isbn = ""
+issue = ""
+journal = "Advances in Econometrics"
+pages = "161--178"
+publisher = "JAI Press"
+title = "The Local Power of Some Unit Root Tests for Panel Data"
+volume = "15"
+year = 2000
+
+[references.breitung_eickmeier2011]
+authors = "Breitung, Jorg and Eickmeier, Sandra"
+doi = "10.1016/j.jeconom.2010.11.008"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "71--84"
+publisher = ""
+title = "Testing for Structural Breaks in Dynamic Factor Models"
+volume = "163"
+year = 2011
+
+[references.breusch1978]
+authors = "Breusch, Trevor S."
+doi = "10.1111/j.1467-8454.1978.tb00635.x"
+entry_type = "article"
+isbn = ""
+issue = "31"
+journal = "Australian Economic Papers"
+pages = "334--355"
+publisher = ""
+title = "Testing for Autocorrelation in Dynamic Linear Models"
+volume = "17"
+year = 1978
+
+[references.breusch_pagan1979]
+authors = "Breusch, Trevor S. and Pagan, Adrian R."
+doi = "10.2307/1911963"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "Econometrica"
+pages = "1287--1294"
+publisher = ""
+title = "A Simple Test for Heteroscedasticity and Random Coefficient Variation"
+volume = "47"
+year = 1979
+
+[references.breusch_pagan1980]
+authors = "Breusch, Trevor S. and Pagan, Adrian R."
+doi = "10.2307/2297111"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Review of Economic Studies"
+pages = "239--253"
+publisher = ""
+title = "The Lagrange Multiplier Test and Its Applications to Model Specification in Econometrics"
+volume = "47"
+year = 1980
+
+[references.brock_hsieh_lebaron1991]
+authors = "Brock, William A. and Hsieh, David A. and LeBaron, Blake"
+doi = ""
+entry_type = "book"
+isbn = "9780262023290"
+issue = ""
+journal = ""
+pages = ""
+publisher = "MIT Press, Cambridge, MA"
+title = "Nonlinear Dynamics, Chaos, and Instability: Statistical Theory and Economic Evidence"
+volume = ""
+year = 1991
+
+[references.brown_durbin_evans1975]
+authors = "Brown, Robert L. and Durbin, James and Evans, J. M."
+doi = "10.1111/j.2517-6161.1975.tb01532.x"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of the Royal Statistical Society, Series B"
+pages = "149--192"
+publisher = ""
+title = "Techniques for Testing the Constancy of Regression Relationships over Time"
+volume = "37"
+year = 1975
+
+[references.brown_forsythe1974]
+authors = "Brown, Morton B. and Forsythe, Alan B."
+doi = "10.1080/01621459.1974.10482955"
+entry_type = "article"
+isbn = ""
+issue = "346"
+journal = "Journal of the American Statistical Association"
+pages = "364--367"
+publisher = ""
+title = "Robust Tests for the Equality of Variances"
+volume = "69"
+year = 1974
+
+[references.brownlee1965]
+authors = "Brownlee, Kenneth A."
+doi = ""
+entry_type = "book"
+isbn = ""
+issue = ""
+journal = ""
+pages = "491--500"
+publisher = "Wiley (2nd ed.)"
+title = "Statistical Theory and Methodology in Science and Engineering"
+volume = ""
+year = 1965
+
+[references.callaway_santanna2021]
+authors = "Callaway, Brantly and Sant'Anna, Pedro H. C."
+doi = "10.1016/j.jeconom.2020.12.001"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Econometrics"
+pages = "200--230"
+publisher = ""
+title = "Difference-in-Differences with Multiple Time Periods"
+volume = "225"
+year = 2021
+
+[references.cameron_gelbach_miller2011]
+authors = "Cameron, A. Colin and Gelbach, Jonah B. and Miller, Douglas L."
+doi = "10.1198/jbes.2010.07136"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Business \\& Economic Statistics"
+pages = "238--249"
+publisher = ""
+title = "Robust Inference with Multiway Clustering"
+volume = "29"
+year = 2011
+
+[references.cameron_trivedi1986]
+authors = "Cameron, A. Colin and Trivedi, Pravin K."
+doi = "10.1002/jae.3950010104"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Applied Econometrics"
+pages = "29--53"
+publisher = ""
+title = "Econometric Models Based on Count Data: Comparisons and Applications of Some Estimators and Tests"
+volume = "1"
+year = 1986
+
+[references.cameron_trivedi1990]
+authors = "Cameron, A. Colin and Trivedi, Pravin K."
+doi = "10.1016/0304-4076(90)90014-K"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Econometrics"
+pages = "347--364"
+publisher = ""
+title = "Regression-Based Tests for Overdispersion in the Poisson Model"
+volume = "46"
+year = 1990
+
+[references.cameron_trivedi2005]
+authors = "Cameron, A. Colin and Trivedi, Pravin K."
+doi = ""
+entry_type = "book"
+isbn = "978-0-521-84805-3"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Cambridge University Press"
+title = "Microeconometrics: Methods and Applications"
+volume = ""
+year = 2005
+
+[references.cameron_trivedi2013]
+authors = "Cameron, A. Colin and Trivedi, Pravin K."
+doi = "10.1017/CBO9781139013567"
+entry_type = "book"
+isbn = "978-1107667273"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Cambridge University Press (2nd ed.)"
+title = "Regression Analysis of Count Data"
+volume = ""
+year = 2013
+
+[references.caplin_dean_leahy2019]
+authors = "Caplin, Andrew and Dean, Mark and Leahy, John"
+doi = "10.1093/restud/rdy037"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "The Review of Economic Studies"
+pages = "1061--1094"
+publisher = ""
+title = "Rational Inattention, Optimal Consideration Sets, and Stochastic Choice"
+volume = "86"
+year = 2019
+
+[references.caravello_mckay_wolf2025]
+authors = "Caravello, Tomas E. and McKay, Alisdair and Wolf, Christian K."
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "Working Paper (MIT)"
+pages = ""
+publisher = ""
+title = "Evaluating Policy Counterfactuals: A VAR-Plus Approach"
+volume = ""
+year = 2025
+
+[references.cardoso_souloumiac1993]
+authors = "Cardoso, Jean-Fran{\\c{c}}ois and Souloumiac, Antoine"
+doi = "10.1049/ip-f-2.1993.0054"
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "IEE Proceedings F --- Radar and Signal Processing"
+pages = "362--370"
+publisher = ""
+title = "Blind Beamforming for Non-Gaussian Signals"
+volume = "140"
+year = 1993
+
+[references.chamberlain1980]
+authors = "Chamberlain, Gary"
+doi = "10.2307/2297110"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Review of Economic Studies"
+pages = "225--238"
+publisher = ""
+title = "Analysis of Covariance with Qualitative Data"
+volume = "47"
+year = 1980
+
+[references.chavleishvili_manganelli2024]
+authors = "Chavleishvili, Sulkhan and Manganelli, Simone"
+doi = "10.1002/jae.3009"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Applied Econometrics"
+pages = "66--85"
+publisher = ""
+title = "Forecasting and Stress Testing with Quantile Vector Autoregression"
+volume = "39"
+year = 2024
+
+[references.chen_choi_escanciano2017]
+authors = "Chen, Bin and Choi, Jinho and Escanciano, Juan Carlos"
+doi = "10.3982/QE393"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Quantitative Economics"
+pages = "149--180"
+publisher = ""
+title = "Testing for Fundamental Vector Moving Average Representations"
+volume = "8"
+year = 2017
+
+[references.chen_dolado_gonzalo2014]
+authors = "Chen, Liang and Dolado, Juan J. and Gonzalo, Jesus"
+doi = "10.1016/j.jeconom.2014.01.006"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "30--48"
+publisher = ""
+title = "Detecting Big Structural Breaks in Large Factor Models"
+volume = "180"
+year = 2014
+
+[references.chen_dolado_gonzalo2021]
+authors = "Chen, Liang and Dolado, Juan J. and Gonzalo, Jes\\'us"
+doi = "10.3982/ECTA16881"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Econometrica"
+pages = "875--910"
+publisher = ""
+title = "Quantile Factor Models"
+volume = "89"
+year = 2021
+
+[references.chernozhukov_fernandez_val_galichon2010]
+authors = "Chernozhukov, Victor and Fern{\\'a}ndez-Val, Iv{\\'a}n and Galichon, Alfred"
+doi = "10.3982/ECTA7880"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Econometrica"
+pages = "1093--1125"
+publisher = ""
+title = "Quantile and Probability Curves Without Crossing"
+volume = "78"
+year = 2010
+
+[references.chesher_irish1987]
+authors = "Chesher, Andrew and Irish, Margaret"
+doi = "10.1016/0304-4076(87)90067-2"
+entry_type = "article"
+isbn = ""
+issue = "1-2"
+journal = "Journal of Econometrics"
+pages = "33--61"
+publisher = ""
+title = "Residual Analysis in the Grouped and Censored Normal Linear Model"
+volume = "34"
+year = 1987
+
+[references.choi2001]
+authors = "Choi, In"
+doi = "10.1016/S0261-5606(00)00048-6"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of International Money and Finance"
+pages = "249--272"
+publisher = ""
+title = "Unit Root Tests for Panel Data"
+volume = "20"
+year = 2001
+
+[references.chopin_jacob_papaspiliopoulos2013]
+authors = "Chopin, Nicolas and Jacob, Pierre E. and Papaspiliopoulos, Omiros"
+doi = "10.1111/j.1467-9868.2012.01046.x"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of the Royal Statistical Society: Series B"
+pages = "397--426"
+publisher = ""
+title = "SMC2: An Efficient Algorithm for Sequential Analysis of State Space Models"
+volume = "75"
+year = 2013
+
+[references.chow1960]
+authors = "Chow, Gregory C."
+doi = "10.2307/1910133"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Econometrica"
+pages = "591--605"
+publisher = ""
+title = "Tests of Equality Between Sets of Coefficients in Two Linear Regressions"
+volume = "28"
+year = 1960
+
+[references.chow_denning1993]
+authors = "Chow, K. Victor and Denning, Karen C."
+doi = "10.1016/0304-4076(93)90051-6"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Econometrics"
+pages = "385--401"
+publisher = ""
+title = "A Simple Multiple Variance Ratio Test"
+volume = "58"
+year = 1993
+
+[references.christiano_eichenbaum_evans2005]
+authors = "Christiano, Lawrence J. and Eichenbaum, Martin and Evans, Charles L."
+doi = "10.1086/426038"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Political Economy"
+pages = "1--45"
+publisher = ""
+title = "Nominal Rigidities and the Dynamic Effects of a Shock to Monetary Policy"
+volume = "113"
+year = 2005
+
+[references.christiano_trabandt_walentin2010]
+authors = "Christiano, Lawrence J. and Trabandt, Mathias and Walentin, Karl"
+doi = "10.1016/B978-0-444-53238-1.00007-7"
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "Handbook of Monetary Economics"
+pages = "285--367"
+publisher = ""
+title = "DSGE Models for Monetary Policy Analysis"
+volume = "3"
+year = 2010
+
+[references.cimadomo2022]
+authors = "Cimadomo, Jacopo and Giannone, Domenico and Lenza, Michele and Monti, Francesca and Sokol, Andrej"
+doi = "10.1016/j.jeconom.2021.04.012"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Econometrics"
+pages = "500--519"
+publisher = ""
+title = "Nowcasting with Large Bayesian Vector Autoregressions"
+volume = "231"
+year = 2022
+
+[references.clark_west2007]
+authors = "Clark, Todd E. and West, Kenneth D."
+doi = "10.1016/j.jeconom.2006.05.023"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "291--311"
+publisher = ""
+title = "Approximately Normal Tests for Equal Predictive Accuracy in Nested Models"
+volume = "138"
+year = 2007
+
+[references.cleveland1979]
+authors = "Cleveland, William S."
+doi = "10.1080/01621459.1979.10481038"
+entry_type = "article"
+isbn = ""
+issue = "368"
+journal = "Journal of the American Statistical Association"
+pages = "829--836"
+publisher = ""
+title = "Robust Locally Weighted Regression and Smoothing Scatterplots"
+volume = "74"
+year = 1979
+
+[references.coibion_gorodnichenko2015]
+authors = "Coibion, Olivier and Gorodnichenko, Yuriy"
+doi = "10.1257/aer.20110306"
+entry_type = "article"
+isbn = ""
+issue = "8"
+journal = "American Economic Review"
+pages = "2644--2678"
+publisher = ""
+title = "Information Rigidity and the Expectations Formation Process: A Simple Framework and New Facts"
+volume = "105"
+year = 2015
+
+[references.coleman1990]
+authors = "Coleman, Wilbur John, II"
+doi = "10.1080/07350015.1990.10509769"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Business \\& Economic Statistics"
+pages = "27--29"
+publisher = ""
+title = "Solving the Stochastic Growth Model by Policy-Function Iteration"
+volume = "8"
+year = 1990
+
+[references.comon1994]
+authors = "Comon, Pierre"
+doi = "10.1016/0165-1684(94)90029-9"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Signal Processing"
+pages = "287--314"
+publisher = ""
+title = "Independent Component Analysis, A New Concept?"
+volume = "36"
+year = 1994
+
+[references.cook1977]
+authors = "Cook, R. Dennis"
+doi = "10.2307/1268249"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Technometrics"
+pages = "15--18"
+publisher = ""
+title = "Detection of Influential Observation in Linear Regression"
+volume = "19"
+year = 1977
+
+[references.cristadoro2005]
+authors = "Cristadoro, Riccardo and Forni, Mario and Reichlin, Lucrezia and Veronese, Giovanni"
+doi = "10.1353/mcb.2005.0028"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Money, Credit and Banking"
+pages = "539--560"
+publisher = ""
+title = "A Core Inflation Indicator for the Euro Area"
+volume = "37"
+year = 2005
+
+[references.dagum_bianconcini2016]
+authors = "Dagum, Estela Bee and Bianconcini, Silvia"
+doi = "10.1007/978-3-319-31822-6"
+entry_type = "book"
+isbn = "978-3-319-31820-2"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Springer"
+title = "Seasonal Adjustment Methods and Real Time Trend-Cycle Estimation"
+volume = ""
+year = 2016
+
+[references.dallal_wilkinson1986]
+authors = "Dallal, Gerard E. and Wilkinson, Leland"
+doi = "10.1080/00031305.1986.10475419"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "The American Statistician"
+pages = "294--296"
+publisher = ""
+title = "An Analytic Approximation to the Distribution of Lilliefors's Test Statistic for Normality"
+volume = "40"
+year = 1986
+
+[references.dechaisemartin_dhaultfoeuille2020]
+authors = "de Chaisemartin, Clément and D'Haultfœuille, Xavier"
+doi = "10.1257/aer.20181169"
+entry_type = "article"
+isbn = ""
+issue = "9"
+journal = "American Economic Review"
+pages = "2964--2996"
+publisher = ""
+title = "Two-Way Fixed Effects Estimators with Heterogeneous Treatment Effects"
+volume = "110"
+year = 2020
+
+[references.del_negro_etal2007]
+authors = "Del Negro, Marco and Schorfheide, Frank and Smets, Frank and Wouters, Raf"
+doi = "10.1198/073500107000000016"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Business & Economic Statistics"
+pages = "123--143"
+publisher = ""
+title = "On the Fit of New Keynesian Models"
+volume = "25"
+year = 2007
+
+[references.del_negro_schorfheide2004]
+authors = "Del Negro, Marco and Schorfheide, Frank"
+doi = "10.1111/j.1468-2354.2004.00294.x"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "International Economic Review"
+pages = "643--673"
+publisher = ""
+title = "Priors from General Equilibrium Models for VARs"
+volume = "45"
+year = 2004
+
+[references.delle_chiaie2022]
+authors = "Delle Chiaie, Simona and Ferrara, Laurent and Giannone, Domenico"
+doi = "10.1002/jae.2887"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Applied Econometrics"
+pages = "461--476"
+publisher = ""
+title = "Common Factors of Commodity Prices"
+volume = "37"
+year = 2022
+
+[references.den_haan_levin1997]
+authors = "Den Haan, Wouter J. and Levin, Andrew T."
+doi = "10.1016/S0169-7161(97)15014-3"
+entry_type = "incollection"
+isbn = ""
+issue = ""
+journal = "Handbook of Statistics"
+pages = "299--342"
+publisher = "Elsevier"
+title = "A Practitioner's Guide to Robust Covariance Matrix Estimation"
+volume = "15"
+year = 1997
+
+[references.dickey_fuller1979]
+authors = "Dickey, David A. and Fuller, Wayne A."
+doi = "10.1080/01621459.1979.10482531"
+entry_type = "article"
+isbn = ""
+issue = "366a"
+journal = "Journal of the American Statistical Association"
+pages = "427--431"
+publisher = ""
+title = "Distribution of the Estimators for Autoregressive Time Series with a Unit Root"
+volume = "74"
+year = 1979
+
+[references.diebold_mariano1995]
+authors = "Diebold, Francis X. and Mariano, Roberto S."
+doi = "10.1080/07350015.1995.10524599"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Business \\& Economic Statistics"
+pages = "253--263"
+publisher = ""
+title = "Comparing Predictive Accuracy"
+volume = "13"
+year = 1995
+
+[references.dietzenbacher_lahr2013]
+authors = "Dietzenbacher, Erik and Lahr, Michael L."
+doi = "10.1080/09535314.2013.774266"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Economic Systems Research"
+pages = "341--360"
+publisher = ""
+title = "Expanding Extractions"
+volume = "25"
+year = 2013
+
+[references.dietzenbacher_los1998]
+authors = "Dietzenbacher, Erik and Los, Bart"
+doi = "10.1080/09535319800000023"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Economic Systems Research"
+pages = "307--324"
+publisher = ""
+title = "Structural Decomposition Techniques: Sense and Sensitivity"
+volume = "10"
+year = 1998
+
+[references.dietzenbacher_romero_bosma2005]
+authors = "Dietzenbacher, Erik and Romero Luna, Isidoro and Bosma, Niels S."
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Estudios de Econom{\\'i}a Aplicada"
+pages = "405--422"
+publisher = ""
+title = "Using Average Propagation Lengths to Identify Production Chains in the Andalusian Economy"
+volume = "23"
+year = 2005
+
+[references.ding_granger_engle1993]
+authors = "Ding, Zhuanxin and Granger, Clive W. J. and Engle, Robert F."
+doi = "10.1016/0927-5398(93)90006-D"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Empirical Finance"
+pages = "83--106"
+publisher = ""
+title = "A Long Memory Property of Stock Market Returns and a New Model"
+volume = "1"
+year = 1993
+
+[references.doornik_hansen2008]
+authors = "Doornik, Jurgen A. and Hansen, Henrik"
+doi = "10.1111/j.1468-0084.2008.00537.x"
+entry_type = "article"
+isbn = ""
+issue = "s1"
+journal = "Oxford Bulletin of Economics and Statistics"
+pages = "927--939"
+publisher = ""
+title = "An Omnibus Test for Univariate and Multivariate Normality"
+volume = "70"
+year = 2008
+
+[references.driscoll_kraay1998]
+authors = "Driscoll, John C. and Kraay, Aart C."
+doi = "10.1162/003465398557825"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Review of Economics and Statistics"
+pages = "549--560"
+publisher = ""
+title = "Consistent Covariance Matrix Estimation with Spatially Dependent Panel Data"
+volume = "80"
+year = 1998
+
+[references.dube_girardi_jorda_taylor2023]
+authors = "Dube, Arindrajit and Girardi, Daniele and Jordà, Òscar and Taylor, Alan M."
+doi = "10.1002/jae.3117"
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "Journal of Applied Econometrics"
+pages = ""
+publisher = ""
+title = "A Local Projections Approach to Difference-in-Differences"
+volume = ""
+year = 2025
+
+[references.duffie_singleton1993]
+authors = "Duffie, Darrell and Singleton, Kenneth J."
+doi = "10.2307/2951768"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Econometrica"
+pages = "929--952"
+publisher = ""
+title = "Simulated Moments Estimation of Markov Models of Asset Prices"
+volume = "61"
+year = 1993
+
+[references.dumitrescu_hurlin2012]
+authors = "Dumitrescu, Elena-Ivona and Hurlin, Christophe"
+doi = "10.1016/j.econmod.2012.02.014"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Economic Modelling"
+pages = "1450--1460"
+publisher = ""
+title = "Testing for Granger Non-causality in Heterogeneous Panels"
+volume = "29"
+year = 2012
+
+[references.durbin_koopman2012]
+authors = "Durbin, James and Koopman, Siem Jan"
+doi = "10.1093/acprof:oso/9780199641178.001.0001"
+entry_type = "book"
+isbn = "978-0-19-964117-8"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Oxford University Press"
+title = "Time Series Analysis by State Space Methods"
+volume = ""
+year = 2012
+
+[references.edgerton_wells1994]
+authors = "Edgerton, David and Wells, Curt"
+doi = "10.1111/j.1468-0084.1994.mp56003008.x"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Oxford Bulletin of Economics and Statistics"
+pages = "355--365"
+publisher = ""
+title = "Critical Values for the CUSUMSQ Statistic in Medium and Large Sized Samples"
+volume = "56"
+year = 1994
+
+[references.eichler_motta_vonsachs2011]
+authors = "Eichler, Michael and Motta, Giovanni and von Sachs, Rainer"
+doi = "10.1016/j.jeconom.2010.11.007"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "51--70"
+publisher = ""
+title = "Fitting Dynamic Factor Models to Non-Stationary Time Series"
+volume = "163"
+year = 2011
+
+[references.engle1982]
+authors = "Engle, Robert F."
+doi = "10.2307/1912773"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Econometrica"
+pages = "987--1007"
+publisher = ""
+title = "Autoregressive Conditional Heteroscedasticity with Estimates of the Variance of United Kingdom Inflation"
+volume = "50"
+year = 1982
+
+[references.engle2002dcc]
+authors = "Engle, Robert F."
+doi = "10.1198/073500102288618487"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Business \\& Economic Statistics"
+pages = "339--350"
+publisher = ""
+title = "Dynamic Conditional Correlation: A Simple Class of Multivariate Generalized Autoregressive Conditional Heteroskedasticity Models"
+volume = "20"
+year = 2002
+
+[references.engle_bollerslev1986]
+authors = "Engle, Robert F. and Bollerslev, Tim"
+doi = "10.1080/07474938608800095"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Econometric Reviews"
+pages = "1--50"
+publisher = ""
+title = "Modelling the Persistence of Conditional Variances"
+volume = "5"
+year = 1986
+
+[references.engle_ghysels_sohn2013]
+authors = "Engle, Robert F. and Ghysels, Eric and Sohn, Bumjean"
+doi = "10.1162/REST_a_00300"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Review of Economics and Statistics"
+pages = "776--797"
+publisher = ""
+title = "Stock Market Volatility and Macroeconomic Fundamentals"
+volume = "95"
+year = 2013
+
+[references.engle_granger1987]
+authors = "Engle, Robert F. and Granger, Clive W. J."
+doi = "10.2307/1913236"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Econometrica"
+pages = "251--276"
+publisher = ""
+title = "Co-Integration and Error Correction: Representation, Estimation, and Testing"
+volume = "55"
+year = 1987
+
+[references.engle_kroner1995]
+authors = "Engle, Robert F. and Kroner, Kenneth F."
+doi = "10.1017/S0266466600009063"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Econometric Theory"
+pages = "122--150"
+publisher = ""
+title = "Multivariate Simultaneous Generalized ARCH"
+volume = "11"
+year = 1995
+
+[references.engle_lee1999]
+authors = "Engle, Robert F. and Lee, Gary G. J."
+doi = ""
+entry_type = "incollection"
+isbn = "978-0-19-510944-7"
+issue = ""
+journal = ""
+pages = "475--497"
+publisher = "Oxford University Press (in Cointegration, Causality, and Forecasting, Engle & White, eds.)"
+title = "A Permanent and Transitory Component Model of Stock Return Volatility"
+volume = ""
+year = 1999
+
+[references.engle_ng1993]
+authors = "Engle, Robert F. and Ng, Victor K."
+doi = "10.1111/j.1540-6261.1993.tb05127.x"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "Journal of Finance"
+pages = "1749--1778"
+publisher = ""
+title = "Measuring and Testing the Impact of News on Volatility"
+volume = "48"
+year = 1993
+
+[references.ers1996]
+authors = "Elliott, Graham and Rothenberg, Thomas J. and Stock, James H."
+doi = "10.2307/2171846"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Econometrica"
+pages = "813--836"
+publisher = ""
+title = "Efficient Tests for an Autoregressive Unit Root"
+volume = "64"
+year = 1996
+
+[references.fan_gijbels1996]
+authors = "Fan, Jianqing and Gijbels, Irène"
+doi = "10.1201/9780203748725"
+entry_type = "book"
+isbn = "978-0-412-98321-4"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Chapman \\& Hall"
+title = "Local Polynomial Modelling and Its Applications"
+volume = ""
+year = 1996
+
+[references.feenstra_etal2015]
+authors = "Feenstra, Robert C. and Inklaar, Robert and Timmer, Marcel P."
+doi = "10.1257/aer.20130954"
+entry_type = "article"
+isbn = ""
+issue = "10"
+journal = "American Economic Review"
+pages = "3150--3182"
+publisher = ""
+title = "The Next Generation of the Penn World Table"
+volume = "105"
+year = 2015
+
+[references.fernandez_villaverde_rubio_ramirez_sargent_watson2007]
+authors = "Fern\\'andez-Villaverde, Jes\\'us and Rubio-Ram\\'irez, Juan F. and Sargent, Thomas J. and Watson, Mark W."
+doi = "10.1257/aer.97.3.1021"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "American Economic Review"
+pages = "1021--1026"
+publisher = ""
+title = "ABCs (and Ds) of Understanding VARs"
+volume = "97"
+year = 2007
+
+[references.fernandez_villaverde_rubio_schorfheide2016]
+authors = "Fernández-Villaverde, Jesús and Rubio-Ramírez, Juan F. and Schorfheide, Frank"
+doi = "10.1016/bs.hesmac.2016.03.006"
+entry_type = "incollection"
+isbn = ""
+issue = ""
+journal = "Handbook of Macroeconomics"
+pages = "527--724"
+publisher = "Elsevier"
+title = "Solution and Estimation Methods for DSGE Models"
+volume = "2"
+year = 2016
+
+[references.findley1998]
+authors = "Findley, David F. and Monsell, Brian C. and Bell, William R. and Otto, Mark C. and Chen, Bor-Chung"
+doi = "10.1080/07350015.1998.10524743"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Business and Economic Statistics"
+pages = "127--152"
+publisher = ""
+title = "New Capabilities and Methods of the X-12-ARIMA Seasonal-Adjustment Program"
+volume = "16"
+year = 1998
+
+[references.forni_gambetti2010]
+authors = "Forni, Mario and Gambetti, Luca"
+doi = "10.1016/j.jmoneco.2009.11.009"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Monetary Economics"
+pages = "203--216"
+publisher = ""
+title = "The Dynamic Effects of Monetary Policy: A Structural Factor Model Approach"
+volume = "57"
+year = 2010
+
+[references.forni_gambetti2014]
+authors = "Forni, Mario and Gambetti, Luca"
+doi = "10.1016/j.jmoneco.2014.04.005"
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "Journal of Monetary Economics"
+pages = "124--136"
+publisher = ""
+title = "Sufficient Information in Structural VARs"
+volume = "66"
+year = 2014
+
+[references.forni_giannone_lippi_reichlin2009]
+authors = "Forni, Mario and Giannone, Domenico and Lippi, Marco and Reichlin, Lucrezia"
+doi = "10.1017/S026646660809052X"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "Econometric Theory"
+pages = "1319--1347"
+publisher = ""
+title = "Opening the Black Box: Structural Factor Models with Large Cross Sections"
+volume = "25"
+year = 2009
+
+[references.forni_hallin_lippi_reichlin2000]
+authors = "Forni, Mario and Hallin, Marc and Lippi, Marco and Reichlin, Lucrezia"
+doi = "10.1162/003465300559037"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Review of Economics and Statistics"
+pages = "540--554"
+publisher = ""
+title = "The Generalized Dynamic-Factor Model: Identification and Estimation"
+volume = "82"
+year = 2000
+
+[references.forni_hallin_lippi_reichlin2005]
+authors = "Forni, Mario and Hallin, Marc and Lippi, Marco and Reichlin, Lucrezia"
+doi = "10.1198/016214504000002050"
+entry_type = "article"
+isbn = ""
+issue = "471"
+journal = "Journal of the American Statistical Association"
+pages = "830--840"
+publisher = ""
+title = "The Generalized Dynamic Factor Model: One-Sided Estimation and Forecasting"
+volume = "100"
+year = 2005
+
+[references.forni_hallin_lippi_zaffaroni2015]
+authors = "Forni, Mario and Hallin, Marc and Lippi, Marco and Zaffaroni, Paolo"
+doi = "10.1016/j.jeconom.2013.10.017"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Econometrics"
+pages = "359--371"
+publisher = ""
+title = "Dynamic Factor Models with Infinite-Dimensional Factor Spaces: One-Sided Representations"
+volume = "185"
+year = 2015
+
+[references.forni_hallin_lippi_zaffaroni2017]
+authors = "Forni, Mario and Hallin, Marc and Lippi, Marco and Zaffaroni, Paolo"
+doi = "10.1016/j.jeconom.2017.04.002"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "74--92"
+publisher = ""
+title = "Dynamic Factor Models with Infinite-Dimensional Factor Space: Asymptotic Analysis"
+volume = "199"
+year = 2017
+
+[references.foroni2015]
+authors = "Foroni, Claudia and Marcellino, Massimiliano and Schumacher, Christian"
+doi = "10.1111/rssa.12043"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of the Royal Statistical Society: Series A"
+pages = "57--82"
+publisher = ""
+title = "Unrestricted Mixed Data Sampling (MIDAS): MIDAS Regressions with Unrestricted Lag Polynomials"
+volume = "178"
+year = 2015
+
+[references.francis_owyang_roush_dicecio2014]
+authors = "Francis, Neville and Owyang, Michael T. and Roush, Jennifer E. and DiCecio, Riccardo"
+doi = "10.1111/jmcb.12105"
+entry_type = "article"
+isbn = ""
+issue = "2-3"
+journal = "Journal of Money, Credit and Banking"
+pages = "343--370"
+publisher = ""
+title = "A Flexible Finite-Horizon Alternative to Long-Run Restrictions with an Application to Technology Shocks"
+volume = "46"
+year = 2014
+
+[references.friedman2010]
+authors = "Friedman, Jerome and Hastie, Trevor and Tibshirani, Robert"
+doi = "10.18637/jss.v033.i01"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Statistical Software"
+pages = "1--22"
+publisher = ""
+title = "Regularization Paths for Generalized Linear Models via Coordinate Descent"
+volume = "33"
+year = 2010
+
+[references.fry_pagan2011]
+authors = "Fry, Ren\\'ee and Pagan, Adrian"
+doi = "10.1257/jel.49.4.938"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Journal of Economic Literature"
+pages = "938--960"
+publisher = ""
+title = "Sign Restrictions in Structural Vector Autoregressions: A Critical Review"
+volume = "49"
+year = 2011
+
+[references.fuller1977]
+authors = "Fuller, Wayne A."
+doi = "10.2307/1912683"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Econometrica"
+pages = "939--953"
+publisher = ""
+title = "Some Properties of a Modification of the Limited Information Estimator"
+volume = "45"
+year = 1977
+
+[references.gabaix2011]
+authors = "Gabaix, Xavier"
+doi = "10.3982/ECTA8769"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Econometrica"
+pages = "733--772"
+publisher = ""
+title = "The Granular Origins of Aggregate Fluctuations"
+volume = "79"
+year = 2011
+
+[references.gabaix2020]
+authors = "Gabaix, Xavier"
+doi = "10.1257/aer.20162005"
+entry_type = "article"
+isbn = ""
+issue = "8"
+journal = "American Economic Review"
+pages = "2271--2327"
+publisher = ""
+title = "A Behavioral New Keynesian Model"
+volume = "110"
+year = 2020
+
+[references.gafarov_meier_montiel_olea2018]
+authors = "Gafarov, Bulat and Meier, Matthias and Montiel Olea, Jos\\'e L."
+doi = "10.1016/j.jeconom.2017.12.004"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Econometrics"
+pages = "316--327"
+publisher = ""
+title = "Delta-Method Inference for a Class of Set-Identified SVARs"
+volume = "203"
+year = 2018
+
+[references.gertler_karadi2015]
+authors = "Gertler, Mark and Karadi, Peter"
+doi = "10.1257/mac.20130329"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "American Economic Journal: Macroeconomics"
+pages = "44--76"
+publisher = ""
+title = "Monetary Policy Surprises, Credit Costs, and Economic Activity"
+volume = "7"
+year = 2015
+
+[references.geweke1999]
+authors = "Geweke, John"
+doi = "10.1080/07474939908800428"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Econometric Reviews"
+pages = "1--73"
+publisher = ""
+title = "Using Simulation Methods for Bayesian Econometric Models: Inference, Development, and Communication"
+volume = "18"
+year = 1999
+
+[references.geweke_porter_hudak1983]
+authors = "Geweke, John and Porter-Hudak, Susan"
+doi = "10.1111/j.1467-9892.1983.tb00371.x"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Journal of Time Series Analysis"
+pages = "221--238"
+publisher = ""
+title = "The Estimation and Application of Long Memory Time Series Models"
+volume = "4"
+year = 1983
+
+[references.ghosh1958]
+authors = "Ghosh, Ambica"
+doi = "10.2307/2550694"
+entry_type = "article"
+isbn = ""
+issue = "97"
+journal = "Economica"
+pages = "58--64"
+publisher = ""
+title = "Input-Output Approach in an Allocation System"
+volume = "25"
+year = 1958
+
+[references.ghysels2007]
+authors = "Ghysels, Eric and Sinko, Arthur and Valkanov, Rossen"
+doi = "10.1080/07474930600972467"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Econometric Reviews"
+pages = "53--90"
+publisher = ""
+title = "MIDAS Regressions: Further Results and New Directions"
+volume = "26"
+year = 2007
+
+[references.giacomini_kitagawa2021]
+authors = "Giacomini, Raffaella and Kitagawa, Toru"
+doi = "10.3982/ECTA16773"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Econometrica"
+pages = "1519--1556"
+publisher = ""
+title = "Robust Bayesian Inference for Set-Identified Models"
+volume = "89"
+year = 2021
+
+[references.giannone_lenza_primiceri2015]
+authors = "Giannone, Domenico and Lenza, Michele and Primiceri, Giorgio E."
+doi = "10.1162/REST_a_00483"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Review of Economics and Statistics"
+pages = "436--451"
+publisher = ""
+title = "Prior Selection for Vector Autoregressions"
+volume = "97"
+year = 2015
+
+[references.giannone_reichlin2006]
+authors = "Giannone, Domenico and Reichlin, Lucrezia"
+doi = "10.1162/jeea.2006.4.2-3.455"
+entry_type = "article"
+isbn = ""
+issue = "2--3"
+journal = "Journal of the European Economic Association"
+pages = "455--465"
+publisher = ""
+title = "Does Information Help Recovering Structural Shocks from Past Observations?"
+volume = "4"
+year = 2006
+
+[references.glejser1969]
+authors = "Glejser, Herbert"
+doi = "10.1080/01621459.1969.10500976"
+entry_type = "article"
+isbn = ""
+issue = "325"
+journal = "Journal of the American Statistical Association"
+pages = "316--323"
+publisher = ""
+title = "A New Test for Heteroskedasticity"
+volume = "64"
+year = 1969
+
+[references.glosten_jagannathan_runkle1993]
+authors = "Glosten, Lawrence R. and Jagannathan, Ravi and Runkle, David E."
+doi = "10.1111/j.1540-6261.1993.tb05128.x"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "Journal of Finance"
+pages = "1779--1801"
+publisher = ""
+title = "On the Relation Between the Expected Value and the Volatility of the Nominal Excess Return on Stocks"
+volume = "48"
+year = 1993
+
+[references.godfrey1978]
+authors = "Godfrey, Leslie G."
+doi = "10.2307/1913829"
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "Econometrica"
+pages = "1293--1301"
+publisher = ""
+title = "Testing Against General Autoregressive and Moving Average Error Models when the Regressors Include Lagged Dependent Variables"
+volume = "46"
+year = 1978
+
+[references.gomez_maravall1996]
+authors = "Gómez, Víctor and Maravall, Agustín"
+doi = ""
+entry_type = "techreport"
+isbn = ""
+issue = ""
+journal = "Banco de España Working Papers"
+pages = ""
+publisher = "Banco de España"
+title = "Programs TRAMO and SEATS: Instructions for the User"
+volume = "9628"
+year = 1996
+
+[references.gonzalo_ng2001]
+authors = "Gonzalo, Jes\\'us and Ng, Serena"
+doi = "10.1016/S0165-1889(99)00062-7"
+entry_type = "article"
+isbn = ""
+issue = "10"
+journal = "Journal of Economic Dynamics and Control"
+pages = "1527--1546"
+publisher = ""
+title = "A Systematic Framework for Analyzing the Dynamic Effects of Permanent and Transitory Shocks"
+volume = "25"
+year = 2001
+
+[references.goodman_bacon2021]
+authors = "Goodman-Bacon, Andrew"
+doi = "10.1016/j.jeconom.2021.03.014"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Econometrics"
+pages = "254--277"
+publisher = ""
+title = "Difference-in-Differences with Variation in Treatment Timing"
+volume = "225"
+year = 2021
+
+[references.gordon_salmond_smith1993]
+authors = "Gordon, Neil J. and Salmond, David J. and Smith, Adrian F. M."
+doi = "10.1049/ip-f-2.1993.0015"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "IEE Proceedings F - Radar and Signal Processing"
+pages = "107--113"
+publisher = ""
+title = "Novel Approach to Nonlinear/Non-Gaussian Bayesian State Estimation"
+volume = "140"
+year = 1993
+
+[references.gorodnichenko_lee2020]
+authors = "Gorodnichenko, Yuriy and Lee, Byoungchan"
+doi = "10.1080/07350015.2019.1610661"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Journal of Business \\& Economic Statistics"
+pages = "921--933"
+publisher = ""
+title = "Forecast Error Variance Decompositions with Local Projections"
+volume = "38"
+year = 2020
+
+[references.gourieroux_etal1987]
+authors = "Gourieroux, Christian and Monfort, Alain and Renault, Eric and Trognon, Alain"
+doi = "10.1016/0304-4076(87)90065-9"
+entry_type = "article"
+isbn = ""
+issue = "1-2"
+journal = "Journal of Econometrics"
+pages = "5--32"
+publisher = ""
+title = "Generalised Residuals"
+volume = "34"
+year = 1987
+
+[references.gourieroux_monfort_renne2017]
+authors = "Gourieroux, Christian and Monfort, Alain and Renne, Jean-Paul"
+doi = "10.1016/j.jeconom.2016.09.007"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "111--126"
+publisher = ""
+title = "Statistical Inference for Independent Component Analysis: Application to Structural VAR Models"
+volume = "196"
+year = 2017
+
+[references.gourieroux_monfort_renne2020]
+authors = "Gourieroux, Christian and Monfort, Alain and Renne, Jean-Paul"
+doi = "10.1093/restud/rdz028"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Review of Economic Studies"
+pages = "1915--1953"
+publisher = ""
+title = "Identification and Estimation in Non-Fundamental Structural VARMA Models"
+volume = "87"
+year = 2020
+
+[references.gourieroux_monfort_trognon1984]
+authors = "Gourieroux, Christian and Monfort, Alain and Trognon, Alain"
+doi = "10.2307/1913472"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Econometrica"
+pages = "701--720"
+publisher = ""
+title = "Pseudo Maximum Likelihood Methods: Applications to Poisson Models"
+volume = "52"
+year = 1984
+
+[references.granger1969]
+authors = "Granger, C. W. J."
+doi = "10.2307/1912791"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Econometrica"
+pages = "424--438"
+publisher = ""
+title = "Investigating Causal Relations by Econometric Models and Cross-spectral Methods"
+volume = "37"
+year = 1969
+
+[references.granger_ramanathan1984]
+authors = "Granger, C. W. J. and Ramanathan, Ramu"
+doi = "10.1002/for.3980030207"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Forecasting"
+pages = "197--204"
+publisher = ""
+title = "Improved Methods of Combining Forecasts"
+volume = "3"
+year = 1984
+
+[references.greene2018]
+authors = "Greene, William H."
+doi = ""
+entry_type = "book"
+isbn = "978-0134461366"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Pearson (8th ed.)"
+title = "Econometric Analysis"
+volume = ""
+year = 2018
+
+[references.gretton2005]
+authors = "Gretton, Arthur and Bousquet, Olivier and Smola, Alex and Sch\\\"olkopf, Bernhard"
+doi = "10.1007/11564089_7"
+entry_type = "incollection"
+isbn = ""
+issue = ""
+journal = "Algorithmic Learning Theory"
+pages = "63--77"
+publisher = ""
+title = "Measuring Statistical Dependence with Hilbert-Schmidt Norms"
+volume = "3734"
+year = 2005
+
+[references.grunfeld1958]
+authors = "Grunfeld, Yehuda"
+doi = ""
+entry_type = "book"
+isbn = ""
+issue = ""
+journal = ""
+pages = ""
+publisher = "Ph.D. thesis, University of Chicago"
+title = "The Determinants of Corporate Investment"
+volume = ""
+year = 1958
+
+[references.guerrieri_iacoviello2015]
+authors = "Guerrieri, Luca and Iacoviello, Matteo"
+doi = "10.1016/j.jmoneco.2014.08.005"
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "Journal of Monetary Economics"
+pages = "22--38"
+publisher = ""
+title = "OccBin: A Toolkit for Solving Dynamic Models with Occasionally Binding Constraints Easily"
+volume = "70"
+year = 2015
+
+[references.hadri2000]
+authors = "Hadri, Kaddour"
+doi = "10.1111/1368-423X.00043"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Econometrics Journal"
+pages = "148--161"
+publisher = ""
+title = "Testing for Stationarity in Heterogeneous Panel Data"
+volume = "3"
+year = 2000
+
+[references.hall_inoue_jana_shin2007]
+authors = "Hall, Alastair R. and Inoue, Atsushi and Jana, Kalidas and Shin, Chiho"
+doi = "10.1016/j.jeconom.2006.05.006"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Econometrics"
+pages = "488--512"
+publisher = ""
+title = "Information in Generalized Method of Moments Estimation and Entropy-Based Moment Selection"
+volume = "138"
+year = 2007
+
+[references.hallin_liska2007]
+authors = "Hallin, Marc and Liska, Roman"
+doi = "10.1198/016214506000001275"
+entry_type = "article"
+isbn = ""
+issue = "478"
+journal = "Journal of the American Statistical Association"
+pages = "603--617"
+publisher = ""
+title = "Determining the Number of Factors in the General Dynamic Factor Model"
+volume = "102"
+year = 2007
+
+[references.hamilton1989]
+authors = "Hamilton, James D."
+doi = "10.2307/1912559"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Econometrica"
+pages = "357--384"
+publisher = ""
+title = "A New Approach to the Economic Analysis of Nonstationary Time Series and the Business Cycle"
+volume = "57"
+year = 1989
+
+[references.hamilton1994]
+authors = "Hamilton, James D."
+doi = ""
+entry_type = "book"
+isbn = "0-691-04289-6"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Princeton University Press"
+title = "Time Series Analysis"
+volume = ""
+year = 1994
+
+[references.hamilton2018filter]
+authors = "Hamilton, James D."
+doi = "10.1162/rest_a_00706"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "Review of Economics and Statistics"
+pages = "831--843"
+publisher = ""
+title = "Why You Should Never Use the Hodrick-Prescott Filter"
+volume = "100"
+year = 2018
+
+[references.han_inoue2015]
+authors = "Han, Xu and Inoue, Atsushi"
+doi = "10.1017/S0266466614000413"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "Econometric Theory"
+pages = "1117--1152"
+publisher = ""
+title = "Tests for Parameter Instability in Dynamic Factor Models"
+volume = "31"
+year = 2015
+
+[references.hansen1982]
+authors = "Hansen, Lars Peter"
+doi = "10.2307/1912775"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Econometrica"
+pages = "1029--1054"
+publisher = ""
+title = "Large Sample Properties of Generalized Method of Moments Estimators"
+volume = "50"
+year = 1982
+
+[references.hansen1992_instability]
+authors = "Hansen, Bruce E."
+doi = "10.1080/07350015.1992.10509908"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Business & Economic Statistics"
+pages = "321--335"
+publisher = ""
+title = "Tests for Parameter Instability in Regressions with I(1) Processes"
+volume = "10"
+year = 1992
+
+[references.hansen1996]
+authors = "Hansen, Bruce E."
+doi = "10.2307/2171789"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Econometrica"
+pages = "413--430"
+publisher = ""
+title = "Inference When a Nuisance Parameter Is Not Identified Under the Null Hypothesis"
+volume = "64"
+year = 1996
+
+[references.hansen1997]
+authors = "Hansen, Bruce E."
+doi = "10.1080/07350015.1997.10524687"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Business \\& Economic Statistics"
+pages = "60--67"
+publisher = ""
+title = "Approximate Asymptotic P Values for Structural-Change Tests"
+volume = "15"
+year = 1997
+
+[references.hansen2000]
+authors = "Hansen, Bruce E."
+doi = "10.1111/1468-0262.00124"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Econometrica"
+pages = "575--603"
+publisher = ""
+title = "Sample Splitting and Threshold Estimation"
+volume = "68"
+year = 2000
+
+[references.hansen_singleton1982]
+authors = "Hansen, Lars Peter and Singleton, Kenneth J."
+doi = "10.2307/1911873"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "Econometrica"
+pages = "1269--1286"
+publisher = ""
+title = "Generalized Instrumental Variables Estimation of Nonlinear Rational Expectations Models"
+volume = "50"
+year = 1982
+
+[references.harvey1976]
+authors = "Harvey, Andrew C."
+doi = "10.2307/1913974"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Econometrica"
+pages = "461--465"
+publisher = ""
+title = "Estimating Regression Models with Multiplicative Heteroscedasticity"
+volume = "44"
+year = 1976
+
+[references.harvey1989]
+authors = "Harvey, Andrew C."
+doi = "10.1017/CBO9781107049994"
+entry_type = "book"
+isbn = "978-0-521-40573-7"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Cambridge University Press"
+title = "Forecasting, Structural Time Series Models and the Kalman Filter"
+volume = ""
+year = 1989
+
+[references.harvey_leybourne_newbold1997]
+authors = "Harvey, David and Leybourne, Stephen and Newbold, Paul"
+doi = "10.1016/S0169-2070(96)00719-4"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "International Journal of Forecasting"
+pages = "281--291"
+publisher = ""
+title = "Testing the Equality of Prediction Mean Squared Errors"
+volume = "13"
+year = 1997
+
+[references.harvey_leybourne_newbold1998]
+authors = "Harvey, David I. and Leybourne, Stephen J. and Newbold, Paul"
+doi = "10.1080/07350015.1998.10524759"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Business \\& Economic Statistics"
+pages = "254--259"
+publisher = ""
+title = "Tests for Forecast Encompassing"
+volume = "16"
+year = 1998
+
+[references.hausman_mcfadden1984]
+authors = "Hausman, Jerry and McFadden, Daniel"
+doi = "10.2307/1910997"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "Econometrica"
+pages = "1219--1240"
+publisher = ""
+title = "Specification Tests for the Multinomial Logit Model"
+volume = "52"
+year = 1984
+
+[references.hausman_taylor1981]
+authors = "Hausman, Jerry A. and Taylor, William E."
+doi = "10.2307/1911406"
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "Econometrica"
+pages = "1377--1398"
+publisher = ""
+title = "Panel Data and Unobservable Individual Effects"
+volume = "49"
+year = 1981
+
+[references.hausman_wise1977]
+authors = "Hausman, Jerry A. and Wise, David A."
+doi = "10.2307/1912682"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Econometrica"
+pages = "919--938"
+publisher = ""
+title = "Social Experimentation, Truncated Distributions, and Efficient Estimation"
+volume = "45"
+year = 1977
+
+[references.he_kong_yu_zhang2022]
+authors = "He, Yong and Kong, Xinbing and Yu, Long and Zhang, Xinsheng"
+doi = "10.1080/07350015.2020.1811101"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Business & Economic Statistics"
+pages = "302--312"
+publisher = ""
+title = "Large-Dimensional Factor Analysis Without Moment Constraints"
+volume = "40"
+year = 2022
+
+[references.he_pan_tan_zhou2023]
+authors = "He, Xuming and Pan, Xiaoou and Tan, Kean Ming and Zhou, Wen-Xin"
+doi = "10.1016/j.jeconom.2021.07.010"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Econometrics"
+pages = "367--388"
+publisher = ""
+title = "Smoothed Quantile Regression with Large-Scale Inference"
+volume = "232"
+year = 2023
+
+[references.heckman1979]
+authors = "Heckman, James J."
+doi = "10.2307/1912352"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Econometrica"
+pages = "153--161"
+publisher = ""
+title = "Sample Selection Bias as a Specification Error"
+volume = "47"
+year = 1979
+
+[references.hegy1990]
+authors = "Hylleberg, Svend and Engle, Robert F. and Granger, Clive W. J. and Yoo, Byung Sam"
+doi = "10.1016/0304-4076(90)90080-D"
+entry_type = "article"
+isbn = ""
+issue = "1-2"
+journal = "Journal of Econometrics"
+pages = "215--238"
+publisher = ""
+title = "Seasonal Integration and Cointegration"
+volume = "44"
+year = 1990
+
+[references.hendry_krolzig2005]
+authors = "Hendry, David F. and Krolzig, Hans-Martin"
+doi = "10.1111/j.0013-0133.2005.00979.x"
+entry_type = "article"
+isbn = ""
+issue = "502"
+journal = "Economic Journal"
+pages = "C32--C61"
+publisher = ""
+title = "The Properties of Automatic Gets Modelling"
+volume = "115"
+year = 2005
+
+[references.henningsen_hamann2007]
+authors = "Henningsen, Arne and Hamann, Jeff D."
+doi = "10.18637/jss.v023.i04"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Journal of Statistical Software"
+pages = "1--40"
+publisher = ""
+title = "systemfit: A Package for Estimating Systems of Simultaneous Equations in R"
+volume = "23"
+year = 2007
+
+[references.henze_zirkler1990]
+authors = "Henze, Norbert and Zirkler, Bernhard"
+doi = "10.1080/03610929008830400"
+entry_type = "article"
+isbn = ""
+issue = "10"
+journal = "Communications in Statistics --- Theory and Methods"
+pages = "3595--3617"
+publisher = ""
+title = "A Class of Invariant Consistent Tests for Multivariate Normality"
+volume = "19"
+year = 1990
+
+[references.herbst_schorfheide2014]
+authors = "Herbst, Edward and Schorfheide, Frank"
+doi = "10.1002/jae.2397"
+entry_type = "article"
+isbn = ""
+issue = "7"
+journal = "Journal of Applied Econometrics"
+pages = "1073--1098"
+publisher = ""
+title = "Sequential Monte Carlo Sampling for DSGE Models"
+volume = "29"
+year = 2014
+
+[references.herbst_schorfheide2015]
+authors = "Herbst, Edward P. and Schorfheide, Frank"
+doi = "10.1515/9781400873739"
+entry_type = "book"
+isbn = "978-0-691-16108-2"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Princeton University Press"
+title = "Bayesian Estimation of DSGE Models"
+volume = ""
+year = 2015
+
+[references.herwartz_plodt2016]
+authors = "Herwartz, Helmut and Pl{\\\"o}dt, Martin"
+doi = "10.1016/j.jimonfin.2015.11.001"
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "Journal of International Money and Finance"
+pages = "30--44"
+publisher = ""
+title = "The Macroeconomic Effects of Oil Price Shocks: Evidence from a Statistical Identification Approach"
+volume = "61"
+year = 2016
+
+[references.hirschman1958]
+authors = "Hirschman, Albert O."
+doi = ""
+entry_type = "book"
+isbn = ""
+issue = ""
+journal = ""
+pages = ""
+publisher = "Yale University Press"
+title = "The Strategy of Economic Development"
+volume = ""
+year = 1958
+
+[references.hodrick_prescott1997]
+authors = "Hodrick, Robert J. and Prescott, Edward C."
+doi = "10.2307/2953682"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Money, Credit and Banking"
+pages = "1--16"
+publisher = ""
+title = "Postwar U.S. Business Cycles: An Empirical Investigation"
+volume = "29"
+year = 1997
+
+[references.hoerl_kennard1970]
+authors = "Hoerl, Arthur E. and Kennard, Robert W."
+doi = "10.1080/00401706.1970.10488634"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Technometrics"
+pages = "55--67"
+publisher = ""
+title = "Ridge Regression: Biased Estimation for Nonorthogonal Problems"
+volume = "12"
+year = 1970
+
+[references.holtz_eakin1988]
+authors = "Holtz-Eakin, Douglas and Newey, Whitney and Rosen, Harvey S."
+doi = "10.2307/1913103"
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "Econometrica"
+pages = "1371--1395"
+publisher = ""
+title = "Estimating Vector Autoregressions with Panel Data"
+volume = "56"
+year = 1988
+
+[references.hoover_perez1999]
+authors = "Hoover, Kevin D. and Perez, Stephen J."
+doi = "10.1111/1368-423X.00025"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Econometrics Journal"
+pages = "167--191"
+publisher = ""
+title = "Data Mining Reconsidered: Encompassing and the General-to-Specific Approach to Specification Search"
+volume = "2"
+year = 1999
+
+[references.hosking1981]
+authors = "Hosking, J. R. M."
+doi = "10.1093/biomet/68.1.165"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Biometrika"
+pages = "165--176"
+publisher = ""
+title = "Fractional Differencing"
+volume = "68"
+year = 1981
+
+[references.howard1960]
+authors = "Howard, Ronald A."
+doi = ""
+entry_type = "book"
+isbn = ""
+issue = ""
+journal = ""
+pages = ""
+publisher = "MIT Press"
+title = "Dynamic Programming and Markov Processes"
+volume = ""
+year = 1960
+
+[references.huber1964]
+authors = "Huber, Peter J."
+doi = "10.1214/aoms/1177703732"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "The Annals of Mathematical Statistics"
+pages = "73--101"
+publisher = ""
+title = "Robust Estimation of a Location Parameter"
+volume = "35"
+year = 1964
+
+[references.huber_ronchetti2009]
+authors = "Huber, Peter J. and Ronchetti, Elvezio M."
+doi = "10.1002/9780470434697"
+entry_type = "book"
+isbn = "978-0-470-12990-6"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Wiley (2nd ed.)"
+title = "Robust Statistics"
+volume = ""
+year = 2009
+
+[references.hummels_ishii_yi2001]
+authors = "Hummels, David and Ishii, Jun and Yi, Kei-Mu"
+doi = "10.1016/S0022-1996(00)00093-3"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of International Economics"
+pages = "75--96"
+publisher = ""
+title = "The Nature and Growth of Vertical Specialization in World Trade"
+volume = "54"
+year = 2001
+
+[references.hyndman_khandakar2008]
+authors = "Hyndman, Rob J. and Khandakar, Yeasmin"
+doi = "10.18637/jss.v027.i03"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Statistical Software"
+pages = "1--22"
+publisher = ""
+title = "Automatic Time Series Forecasting: The forecast Package for R"
+volume = "27"
+year = 2008
+
+[references.hyndman_koehler2006]
+authors = "Hyndman, Rob J. and Koehler, Anne B."
+doi = "10.1016/j.ijforecast.2006.03.001"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "International Journal of Forecasting"
+pages = "679--688"
+publisher = ""
+title = "Another Look at Measures of Forecast Accuracy"
+volume = "22"
+year = 2006
+
+[references.hyvarinen1999]
+authors = "Hyv\\\"arinen, Aapo"
+doi = "10.1109/72.761722"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "IEEE Transactions on Neural Networks"
+pages = "626--634"
+publisher = ""
+title = "Fast and Robust Fixed-Point Algorithms for Independent Component Analysis"
+volume = "10"
+year = 1999
+
+[references.im_pesaran_shin2003]
+authors = "Im, Kyung So and Pesaran, M. Hashem and Shin, Yongcheol"
+doi = "10.1016/S0304-4076(03)00092-7"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "53--74"
+publisher = ""
+title = "Testing for Unit Roots in Heterogeneous Panels"
+volume = "115"
+year = 2003
+
+[references.inoue_kilian2013]
+authors = "Inoue, Atsushi and Kilian, Lutz"
+doi = "10.1016/j.jeconom.2013.02.009"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "1--13"
+publisher = ""
+title = "Inference on Impulse Response Functions in Structural VAR Models"
+volume = "177"
+year = 2013
+
+[references.inoue_kilian2022]
+authors = "Inoue, Atsushi and Kilian, Lutz"
+doi = "10.1016/j.jeconom.2021.03.008"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Econometrics"
+pages = "457--476"
+publisher = ""
+title = "Joint Bayesian Inference about Impulse Responses in VAR Models"
+volume = "231"
+year = 2022
+
+[references.jarque_bera1980]
+authors = "Jarque, Carlos M. and Bera, Anil K."
+doi = "10.1016/0165-1765(80)90024-5"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Economics Letters"
+pages = "255--259"
+publisher = ""
+title = "Efficient Tests for Normality, Homoscedasticity and Serial Independence of Regression Residuals"
+volume = "6"
+year = 1980
+
+[references.jensen_nielsen2014]
+authors = "Jensen, Andreas Noack and Nielsen, Morten \\O{}rregaard"
+doi = "10.1111/jtsa.12074"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "Journal of Time Series Analysis"
+pages = "428--436"
+publisher = ""
+title = "A Fast Fractional Difference Algorithm"
+volume = "35"
+year = 2014
+
+[references.jentsch_lunsford2019]
+authors = "Jentsch, Carsten and Lunsford, Kurt G."
+doi = "10.1257/aer.20162011"
+entry_type = "article"
+isbn = ""
+issue = "7"
+journal = "American Economic Review"
+pages = "2655--2678"
+publisher = ""
+title = "The Dynamic Effects of Personal and Corporate Income Tax Changes in the United States: Comment"
+volume = "109"
+year = 2019
+
+[references.johansen1991]
+authors = "Johansen, S{\\o}ren"
+doi = "10.2307/2938278"
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "Econometrica"
+pages = "1551--1580"
+publisher = ""
+title = "Estimation and Hypothesis Testing of Cointegration Vectors in Gaussian Vector Autoregressive Models"
+volume = "59"
+year = 1991
+
+[references.johansen1995]
+authors = "Johansen, S{\\o}ren"
+doi = "10.1093/0198774508.001.0001"
+entry_type = "book"
+isbn = "978-0-19-877450-1"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Oxford University Press"
+title = "Likelihood-Based Inference in Cointegrated Vector Autoregressive Models"
+volume = ""
+year = 1995
+
+[references.johansen_juselius1990]
+authors = "Johansen, S{\\o}ren and Juselius, Katarina"
+doi = "10.1111/j.1468-0084.1990.mp52002003.x"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Oxford Bulletin of Economics and Statistics"
+pages = "169--210"
+publisher = ""
+title = "Maximum Likelihood Estimation and Inference on Cointegration --- with Applications to the Demand for Money"
+volume = "52"
+year = 1990
+
+[references.jorda2005]
+authors = "Jord\\`a, \\`Oscar"
+doi = "10.1257/0002828053828518"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "American Economic Review"
+pages = "161--182"
+publisher = ""
+title = "Estimation and Inference of Impulse Responses by Local Projections"
+volume = "95"
+year = 2005
+
+[references.judd1992]
+authors = "Judd, Kenneth L."
+doi = "10.1016/0022-0531(92)90061-L"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Economic Theory"
+pages = "410--452"
+publisher = ""
+title = "Projection Methods for Solving Aggregate Growth Models"
+volume = "58"
+year = 1992
+
+[references.judd1998]
+authors = "Judd, Kenneth L."
+doi = ""
+entry_type = "book"
+isbn = "0-262-10071-1"
+issue = ""
+journal = ""
+pages = ""
+publisher = "MIT Press"
+title = "Numerical Methods in Economics"
+volume = ""
+year = 1998
+
+[references.judd_maliar_maliar_valero2014]
+authors = "Judd, Kenneth L. and Maliar, Lilia and Maliar, Serguei and Valero, Rafael"
+doi = "10.1016/j.jedc.2014.03.003"
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "Journal of Economic Dynamics and Control"
+pages = "92--123"
+publisher = ""
+title = "Smolyak Method for Solving Dynamic Economic Models: Lagrange Interpolation, Anisotropic Grid and Adaptive Domain"
+volume = "44"
+year = 2014
+
+[references.junius_oosterhaven2003]
+authors = "Junius, Thomas and Oosterhaven, Jan"
+doi = "10.1080/0953531032000056954"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Economic Systems Research"
+pages = "87--96"
+publisher = ""
+title = "The Solution of Updating or Regionalizing a Matrix with both Positive and Negative Entries"
+volume = "15"
+year = 2003
+
+[references.kadiyala_karlsson1997]
+authors = "Kadiyala, K. Rao and Karlsson, Sune"
+doi = "10.1002/(SICI)1099-1255(199703)12:2<99::AID-JAE429>3.0.CO;2-A"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Applied Econometrics"
+pages = "99--132"
+publisher = ""
+title = "Numerical Methods for Estimation and Inference in Bayesian VAR-Models"
+volume = "12"
+year = 1997
+
+[references.kamenik2005]
+authors = "Kameník, Ondřej"
+doi = "10.1007/s10614-005-6280-y"
+entry_type = "article"
+isbn = ""
+issue = "1--2"
+journal = "Computational Economics"
+pages = "167--187"
+publisher = ""
+title = "Solving SDGE Models: A New Algorithm for the Sylvester Equation"
+volume = "25"
+year = 2005
+
+[references.kao1999]
+authors = "Kao, Chihwa"
+doi = "10.1016/S0304-4076(98)00023-2"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "1--44"
+publisher = ""
+title = "Spurious Regression and Residual-Based Tests for Cointegration in Panel Data"
+volume = "90"
+year = 1999
+
+[references.kao_chiang2000]
+authors = "Kao, Chihwa and Chiang, Min-Hsien"
+doi = "10.1016/S0731-9053(00)15007-8"
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "Advances in Econometrics"
+pages = "179--222"
+publisher = ""
+title = "On the Estimation and Inference of a Cointegrated Regression in Panel Data"
+volume = "15"
+year = 2000
+
+[references.kendall1938]
+authors = "Kendall, Maurice G."
+doi = "10.1093/biomet/30.1-2.81"
+entry_type = "article"
+isbn = ""
+issue = "1/2"
+journal = "Biometrika"
+pages = "81--93"
+publisher = ""
+title = "A New Measure of Rank Correlation"
+volume = "30"
+year = 1938
+
+[references.keweloh2021]
+authors = "Keweloh, Sascha A."
+doi = "10.1080/07350015.2020.1730858"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Business \\& Economic Statistics"
+pages = "772--882"
+publisher = ""
+title = "A Generalized Method of Moments Estimator for Structural Vector Autoregressions Based on Higher Moments"
+volume = "39"
+year = 2021
+
+[references.kilian1998]
+authors = "Kilian, Lutz"
+doi = "10.1162/003465398557465"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Review of Economics and Statistics"
+pages = "218--230"
+publisher = ""
+title = "Small-Sample Confidence Intervals for Impulse Response Functions"
+volume = "80"
+year = 1998
+
+[references.kilian_lutkepohl2017]
+authors = "Kilian, Lutz and L\\\"utkepohl, Helmut"
+doi = ""
+entry_type = "book"
+isbn = "978-1-107-19657-5"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Cambridge University Press"
+title = "Structural Vector Autoregressive Analysis"
+volume = ""
+year = 2017
+
+[references.kim1994]
+authors = "Kim, Chang-Jin"
+doi = "10.1016/0304-4076(94)90036-1"
+entry_type = "article"
+isbn = ""
+issue = "1--2"
+journal = "Journal of Econometrics"
+pages = "1--22"
+publisher = ""
+title = "Dynamic Linear Models with Markov-Switching"
+volume = "60"
+year = 1994
+
+[references.kim2006]
+authors = "Kim, Jae H."
+doi = "10.1016/j.econlet.2006.01.007"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Economics Letters"
+pages = "38--43"
+publisher = ""
+title = "Wild Bootstrapping Variance Ratio Tests"
+volume = "92"
+year = 2006
+
+[references.kim_kim_schaumburg_sims2008]
+authors = "Kim, Jinill and Kim, Sunghyun Henry and Schaumburg, Ernst and Sims, Christopher A."
+doi = "10.1016/j.jedc.2008.02.003"
+entry_type = "article"
+isbn = ""
+issue = "11"
+journal = "Journal of Economic Dynamics and Control"
+pages = "3397--3414"
+publisher = ""
+title = "Calculating and Using Second-Order Accurate Solutions of Discrete Time Dynamic Equilibrium Models"
+volume = "32"
+year = 2008
+
+[references.kim_shephard_chib1998]
+authors = "Kim, Sangjoon and Shephard, Neil and Chib, Siddhartha"
+doi = "10.1111/1467-937X.00050"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Review of Economic Studies"
+pages = "361--393"
+publisher = ""
+title = "Stochastic Volatility: Likelihood Inference and Comparison with ARCH Models"
+volume = "65"
+year = 1998
+
+[references.king_plosser_stock_watson1991]
+authors = "King, Robert G. and Plosser, Charles I. and Stock, James H. and Watson, Mark W."
+doi = "10.2307/2006644"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "American Economic Review"
+pages = "819--840"
+publisher = ""
+title = "Stochastic Trends and Economic Fluctuations"
+volume = "81"
+year = 1991
+
+[references.klein2000]
+authors = "Klein, Paul"
+doi = "10.1016/S0165-1889(99)00045-7"
+entry_type = "article"
+isbn = ""
+issue = "10"
+journal = "Journal of Economic Dynamics and Control"
+pages = "1405--1423"
+publisher = ""
+title = "Using the Generalized Schur Form to Solve a Multivariate Linear Rational Expectations Model"
+volume = "24"
+year = 2000
+
+[references.knight1966]
+authors = "Knight, William R."
+doi = "10.1080/01621459.1966.10480879"
+entry_type = "article"
+isbn = ""
+issue = "314"
+journal = "Journal of the American Statistical Association"
+pages = "436--439"
+publisher = ""
+title = "A Computer Method for Calculating Kendall's Tau with Ungrouped Data"
+volume = "61"
+year = 1966
+
+[references.koenker1981]
+authors = "Koenker, Roger"
+doi = "10.1016/0304-4076(81)90062-2"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "107--112"
+publisher = ""
+title = "A Note on Studentizing a Test for Heteroscedasticity"
+volume = "17"
+year = 1981
+
+[references.koenker_bassett1978]
+authors = "Koenker, Roger and Bassett, Gilbert"
+doi = "10.2307/1913643"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Econometrica"
+pages = "33--50"
+publisher = ""
+title = "Regression Quantiles"
+volume = "46"
+year = 1978
+
+[references.komunjer_ng2011]
+authors = "Komunjer, Ivana and Ng, Serena"
+doi = "10.3982/ECTA8916"
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "Econometrica"
+pages = "1995--2032"
+publisher = ""
+title = "Dynamic Identification of Dynamic Stochastic General Equilibrium Models"
+volume = "79"
+year = 2011
+
+[references.koop_pesaran_potter1996]
+authors = "Koop, Gary and Pesaran, M. Hashem and Potter, Simon M."
+doi = "10.1016/0304-4076(95)01753-4"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "119--147"
+publisher = ""
+title = "Impulse Response Analysis in Nonlinear Multivariate Models"
+volume = "74"
+year = 1996
+
+[references.koopman_wang_wei2014]
+authors = "Koopman, Robert and Wang, Zhi and Wei, Shang-Jin"
+doi = "10.1257/aer.104.2.459"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "American Economic Review"
+pages = "459--494"
+publisher = ""
+title = "Tracing Value-Added and Double Counting in Gross Exports"
+volume = "104"
+year = 2014
+
+[references.korobilis_schroder2025]
+authors = "Korobilis, Dimitris and Schr{\\\"o}der, Maximilian"
+doi = "10.1016/j.jeconom.2024.105730"
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "Journal of Econometrics"
+pages = "105730"
+publisher = ""
+title = "Monitoring Multi-Country Macroeconomic Risk: A Quantile Factor-Augmented Vector Autoregressive (QFAVAR) Approach"
+volume = "249"
+year = 2025
+
+[references.kpss1992]
+authors = "Kwiatkowski, Denis and Phillips, Peter C. B. and Schmidt, Peter and Shin, Yongcheol"
+doi = "10.1016/0304-4076(92)90104-Y"
+entry_type = "article"
+isbn = ""
+issue = "1--3"
+journal = "Journal of Econometrics"
+pages = "159--178"
+publisher = ""
+title = "Testing the Null Hypothesis of Stationarity Against the Alternative of a Unit Root"
+volume = "54"
+year = 1992
+
+[references.kripfganz_schneider2023]
+authors = "Kripfganz, Sebastian and Schneider, Daniel C."
+doi = "10.1177/1536867X231212434"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Stata Journal"
+pages = "983--1019"
+publisher = ""
+title = "ARDL: Estimating Autoregressive Distributed Lag and Equilibrium Correction Models"
+volume = "23"
+year = 2023
+
+[references.kruskal1968]
+authors = "Kruskal, William"
+doi = "10.1214/aoms/1177698505"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "The Annals of Mathematical Statistics"
+pages = "70--75"
+publisher = ""
+title = "When Are Gauss-Markov and Least Squares Estimators Identical? A Coordinate-Free Approach"
+volume = "39"
+year = 1968
+
+[references.kruskal_wallis1952]
+authors = "Kruskal, William H. and Wallis, W. Allen"
+doi = "10.1080/01621459.1952.10483441"
+entry_type = "article"
+isbn = ""
+issue = "260"
+journal = "Journal of the American Statistical Association"
+pages = "583--621"
+publisher = ""
+title = "Use of Ranks in One-Criterion Variance Analysis"
+volume = "47"
+year = 1952
+
+[references.lanne_luoto2021]
+authors = "Lanne, Markku and Luoto, Jani"
+doi = "10.1080/07350015.2019.1629940"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Business \\& Economic Statistics"
+pages = "69--81"
+publisher = ""
+title = "GMM Estimation of Non-Gaussian Structural Vector Autoregression"
+volume = "39"
+year = 2021
+
+[references.lanne_lutkepohl2008]
+authors = "Lanne, Markku and L\\\"utkepohl, Helmut"
+doi = "10.1111/j.1538-4616.2008.00151.x"
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "Journal of Money, Credit and Banking"
+pages = "1131--1149"
+publisher = ""
+title = "Identifying Monetary Policy Shocks via Changes in Volatility"
+volume = "40"
+year = 2008
+
+[references.lanne_lutkepohl2010]
+authors = "Lanne, Markku and L\\\"utkepohl, Helmut"
+doi = "10.1198/jbes.2009.06003"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Business \\& Economic Statistics"
+pages = "159--168"
+publisher = ""
+title = "Structural Vector Autoregressions With Nonnormal Residuals"
+volume = "28"
+year = 2010
+
+[references.lanne_meitz_saikkonen2017]
+authors = "Lanne, Markku and Meitz, Mika and Saikkonen, Pentti"
+doi = "10.1016/j.jeconom.2016.06.002"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Econometrics"
+pages = "288--304"
+publisher = ""
+title = "Identification and Estimation of Non-Gaussian Structural Vector Autoregressions"
+volume = "196"
+year = 2017
+
+[references.lawless1987]
+authors = "Lawless, Jerald F."
+doi = "10.2307/3314912"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "The Canadian Journal of Statistics"
+pages = "209--225"
+publisher = ""
+title = "Negative Binomial and Mixed Poisson Regression"
+volume = "15"
+year = 1987
+
+[references.lee_ingram1991]
+authors = "Lee, Bong-Soo and Ingram, Beth Fisher"
+doi = "10.1016/0304-4076(91)90098-X"
+entry_type = "article"
+isbn = ""
+issue = "2--3"
+journal = "Journal of Econometrics"
+pages = "197--205"
+publisher = ""
+title = "Simulation Estimation of Time-Series Models"
+volume = "47"
+year = 1991
+
+[references.lenzen_wood_gallego2007]
+authors = "Lenzen, Manfred and Wood, Richard and Gallego, Blanca"
+doi = "10.1080/09535310701698613"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Economic Systems Research"
+pages = "461--465"
+publisher = ""
+title = "Some Comments on the GRAS Method"
+volume = "19"
+year = 2007
+
+[references.leontief1936]
+authors = "Leontief, Wassily W."
+doi = "10.2307/1927837"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Review of Economics and Statistics"
+pages = "105--125"
+publisher = ""
+title = "Quantitative Input and Output Relations in the Economic System of the United States"
+volume = "18"
+year = 1936
+
+[references.levin_lin_chu2002]
+authors = "Levin, Andrew and Lin, Chien-Fu and Chu, Chia-Shang James"
+doi = "10.1016/S0304-4076(01)00098-7"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "1--24"
+publisher = ""
+title = "Unit Root Tests in Panel Data: Asymptotic and Finite-Sample Properties"
+volume = "108"
+year = 2002
+
+[references.lewis2021]
+authors = "Lewis, Daniel J."
+doi = "10.1093/restud/rdab009"
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "Review of Economic Studies"
+pages = "3086--3124"
+publisher = ""
+title = "Identifying Shocks via Time-Varying Volatility"
+volume = "88"
+year = 2021
+
+[references.lewis2022]
+authors = "Lewis, Daniel J."
+doi = "10.1162/rest_a_00977"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Review of Economics and Statistics"
+pages = "510--524"
+publisher = ""
+title = "Robust Inference in Models Identified via Heteroskedasticity"
+volume = "104"
+year = 2022
+
+[references.lewis2025]
+authors = "Lewis, Daniel J."
+doi = "10.1146/annurev-economics-070124-051419"
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "Annual Review of Economics"
+pages = "665--693"
+publisher = ""
+title = "Identification Based on Higher Moments in Macroeconometrics"
+volume = "17"
+year = 2025
+
+[references.lilliefors1967]
+authors = "Lilliefors, Hubert W."
+doi = "10.1080/01621459.1967.10482916"
+entry_type = "article"
+isbn = ""
+issue = "318"
+journal = "Journal of the American Statistical Association"
+pages = "399--402"
+publisher = ""
+title = "On the Kolmogorov-Smirnov Test for Normality with Mean and Variance Unknown"
+volume = "62"
+year = 1967
+
+[references.lippi_reichlin1994]
+authors = "Lippi, Marco and Reichlin, Lucrezia"
+doi = "10.1016/0304-4076(93)01570-C"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "307--325"
+publisher = ""
+title = "VAR Analysis, Nonfundamental Representations, Blaschke Matrices"
+volume = "63"
+year = 1994
+
+[references.litterman1986]
+authors = "Litterman, Robert B."
+doi = "10.1080/07350015.1986.10509491"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Business \\& Economic Statistics"
+pages = "25--38"
+publisher = ""
+title = "Forecasting with Bayesian Vector Autoregressions---Five Years of Experience"
+volume = "4"
+year = 1986
+
+[references.lo_mackinlay1988]
+authors = "Lo, Andrew W. and MacKinlay, A. Craig"
+doi = "10.1093/rfs/1.1.41"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Review of Financial Studies"
+pages = "41--66"
+publisher = ""
+title = "Stock Market Prices Do Not Follow Random Walks: Evidence from a Simple Specification Test"
+volume = "1"
+year = 1988
+
+[references.luo2008]
+authors = "Luo, Yulei"
+doi = "10.1016/j.red.2007.07.003"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Review of Economic Dynamics"
+pages = "366--385"
+publisher = ""
+title = "Consumption Dynamics under Information Processing Constraints"
+volume = "11"
+year = 2008
+
+[references.lutkepohl2005]
+authors = "L\\\"utkepohl, Helmut"
+doi = ""
+entry_type = "book"
+isbn = "978-3-540-40172-8"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Springer"
+title = "New Introduction to Multiple Time Series Analysis"
+volume = ""
+year = 2005
+
+[references.lutkepohl_netsunajev2017]
+authors = "L\\\"utkepohl, Helmut and Netsunajev, Aleksei"
+doi = "10.1016/j.jedc.2017.09.001"
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "Journal of Economic Dynamics and Control"
+pages = "43--57"
+publisher = ""
+title = "Structural Vector Autoregressions with Smooth Transition in Variances"
+volume = "84"
+year = 2017
+
+[references.luukkonen1988]
+authors = "Luukkonen, Ritva and Saikkonen, Pentti and Teräsvirta, Timo"
+doi = "10.1093/biomet/75.3.491"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Biometrika"
+pages = "491--499"
+publisher = ""
+title = "Testing Linearity Against Smooth Transition Autoregressive Models"
+volume = "75"
+year = 1988
+
+[references.mackinnon2010]
+authors = "MacKinnon, James G."
+doi = ""
+entry_type = "techreport"
+isbn = ""
+issue = ""
+journal = "Queen's University Department of Economics Working Paper"
+pages = ""
+publisher = ""
+title = "Critical Values for Cointegration Tests"
+volume = "1227"
+year = 2010
+
+[references.mackowiak_wiederholt2009]
+authors = "Ma{\\'c}kowiak, Bartosz and Wiederholt, Mirko"
+doi = "10.1257/aer.99.3.769"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "American Economic Review"
+pages = "769--803"
+publisher = ""
+title = "Optimal Sticky Prices under Rational Inattention"
+volume = "99"
+year = 2009
+
+[references.mackowiak_wiederholt2015]
+authors = "Ma{\\'c}kowiak, Bartosz and Wiederholt, Mirko"
+doi = "10.1093/restud/rdv027"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Review of Economic Studies"
+pages = "1502--1532"
+publisher = ""
+title = "Business Cycle Dynamics under Rational Inattention"
+volume = "82"
+year = 2015
+
+[references.maddala_wu1999]
+authors = "Maddala, G. S. and Wu, Shaowen"
+doi = "10.1111/1468-0084.61.s1.13"
+entry_type = "article"
+isbn = ""
+issue = "S1"
+journal = "Oxford Bulletin of Economics and Statistics"
+pages = "631--652"
+publisher = ""
+title = "A Comparative Study of Unit Root Tests with Panel Data and a New Simple Test"
+volume = "61"
+year = 1999
+
+[references.mann_whitney1947]
+authors = "Mann, Henry B. and Whitney, Donald R."
+doi = "10.1214/aoms/1177730491"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "The Annals of Mathematical Statistics"
+pages = "50--60"
+publisher = ""
+title = "On a Test of Whether one of Two Random Variables is Stochastically Larger than the Other"
+volume = "18"
+year = 1947
+
+[references.mardia1970]
+authors = "Mardia, Kanti V."
+doi = "10.1093/biomet/57.3.519"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Biometrika"
+pages = "519--530"
+publisher = ""
+title = "Measures of Multivariate Skewness and Kurtosis with Applications"
+volume = "57"
+year = 1970
+
+[references.mark_sul2003]
+authors = "Mark, Nelson C. and Sul, Donggyu"
+doi = "10.1111/j.1468-0084.2003.00066.x"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "Oxford Bulletin of Economics and Statistics"
+pages = "655--680"
+publisher = ""
+title = "Cointegration Vector Estimation by Panel DOLS and Long-Run Money Demand"
+volume = "65"
+year = 2003
+
+[references.marsaglia_tsang_wang2003]
+authors = "Marsaglia, George and Tsang, Wai Wan and Wang, Jingbo"
+doi = "10.18637/jss.v008.i18"
+entry_type = "article"
+isbn = ""
+issue = "18"
+journal = "Journal of Statistical Software"
+pages = "1--4"
+publisher = ""
+title = "Evaluating Kolmogorov's Distribution"
+volume = "8"
+year = 2003
+
+[references.matejka_mckay2015]
+authors = "Mat\\v{e}jka, Filip and McKay, Alisdair"
+doi = "10.1257/aer.20130047"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "American Economic Review"
+pages = "272--298"
+publisher = ""
+title = "Rational Inattention to Discrete Choices: A New Foundation for the Multinomial Logit Model"
+volume = "105"
+year = 2015
+
+[references.matteson_tsay2017]
+authors = "Matteson, David S. and Tsay, Ruey S."
+doi = "10.1080/01621459.2016.1150851"
+entry_type = "article"
+isbn = ""
+issue = "518"
+journal = "Journal of the American Statistical Association"
+pages = "623--637"
+publisher = ""
+title = "Independent Component Analysis via Distance Covariance"
+volume = "112"
+year = 2017
+
+[references.mccracken_ng2016]
+authors = "McCracken, Michael W. and Ng, Serena"
+doi = "10.1080/07350015.2015.1086655"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Journal of Business \\& Economic Statistics"
+pages = "574--589"
+publisher = ""
+title = "FRED-MD: A Monthly Database for Macroeconomic Research"
+volume = "34"
+year = 2016
+
+[references.mccracken_ng2020]
+authors = "McCracken, Michael W. and Ng, Serena"
+doi = "10.20955/r.103.1-44"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Federal Reserve Bank of St. Louis Review"
+pages = "1--44"
+publisher = ""
+title = "FRED-QD: A Quarterly Database for Macroeconomic Research"
+volume = "103"
+year = 2021
+
+[references.mccullagh1980]
+authors = "McCullagh, Peter"
+doi = "10.1111/j.2517-6161.1980.tb01109.x"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of the Royal Statistical Society: Series B"
+pages = "109--142"
+publisher = ""
+title = "Regression Models for Ordinal Data"
+volume = "42"
+year = 1980
+
+[references.mcdonald_moffitt1980]
+authors = "McDonald, John F. and Moffitt, Robert A."
+doi = "10.2307/1924766"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "The Review of Economics and Statistics"
+pages = "318--321"
+publisher = ""
+title = "The Uses of Tobit Analysis"
+volume = "62"
+year = 1980
+
+[references.mcelroy1977]
+authors = "McElroy, Marjorie B."
+doi = "10.1016/0304-4076(77)90008-1"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Econometrics"
+pages = "381--387"
+publisher = ""
+title = "Goodness of Fit for Seemingly Unrelated Regressions: Glahn's R²yx and Hooper's r̄²"
+volume = "6"
+year = 1977
+
+[references.mcfadden1974]
+authors = "McFadden, Daniel"
+doi = ""
+entry_type = "incollection"
+isbn = ""
+issue = ""
+journal = "Frontiers in Econometrics"
+pages = "105--142"
+publisher = "Academic Press"
+title = "Conditional Logit Analysis of Qualitative Choice Behavior"
+volume = ""
+year = 1974
+
+[references.mckay_wolf2023]
+authors = "McKay, Alisdair and Wolf, Christian K."
+doi = "10.3982/ECTA21045"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "Econometrica"
+pages = "1695--1725"
+publisher = ""
+title = "What Can Time-Series Regressions Tell Us About Policy Counterfactuals?"
+volume = "91"
+year = 2023
+
+[references.mei_phillips_shi2024]
+authors = "Mei, Ziwei and Phillips, Peter C. B. and Shi, Zhentao"
+doi = "10.1002/jae.3086"
+entry_type = "article"
+isbn = ""
+issue = "7"
+journal = "Journal of Applied Econometrics"
+pages = "1260--1281"
+publisher = ""
+title = "The boosted Hodrick-Prescott filter is more general than you might think"
+volume = "39"
+year = 2024
+
+[references.mertens_ravn2013]
+authors = "Mertens, Karel and Ravn, Morten O."
+doi = "10.1257/aer.103.4.1212"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "American Economic Review"
+pages = "1212--1247"
+publisher = ""
+title = "The Dynamic Effects of Personal and Corporate Income Tax Changes in the United States"
+volume = "103"
+year = 2013
+
+[references.miao_wu_young2022]
+authors = "Miao, Jianjun and Wu, Jieran and Young, Eric R."
+doi = "10.3982/ECTA17921"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Econometrica"
+pages = "907--945"
+publisher = ""
+title = "Multivariate Rational Inattention"
+volume = "90"
+year = 2022
+
+[references.miller_blair_2009]
+authors = "Miller, Ronald E. and Blair, Peter D."
+doi = "10.1017/CBO9780511626982"
+entry_type = "book"
+isbn = "978-0-521-51713-3"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Cambridge University Press"
+title = "Input-Output Analysis: Foundations and Extensions"
+volume = ""
+year = 2009
+
+[references.mincer_zarnowitz1969]
+authors = "Mincer, Jacob A. and Zarnowitz, Victor"
+doi = ""
+entry_type = "incollection"
+isbn = "0-870-14202-X"
+issue = ""
+journal = ""
+pages = "3--46"
+publisher = "NBER (Mincer, ed., Economic Forecasts and Expectations)"
+title = "The Evaluation of Economic Forecasts"
+volume = ""
+year = 1969
+
+[references.montiel_olea_plagborg_moller2019]
+authors = "Montiel Olea, Jos\\'e L. and Plagborg-M{\\o}ller, Mikkel"
+doi = "10.1002/jae.2656"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Applied Econometrics"
+pages = "1--17"
+publisher = ""
+title = "Simultaneous Confidence Bands: Theory, Implementation, and an Application to SVARs"
+volume = "34"
+year = 2019
+
+[references.montiel_olea_stock_watson2021]
+authors = "Montiel Olea, Jos\\'e L. and Stock, James H. and Watson, Mark W."
+doi = "10.1016/j.jeconom.2020.05.014"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "74--87"
+publisher = ""
+title = "Inference in Structural Vector Autoregressions Identified with an External Instrument"
+volume = "225"
+year = 2021
+
+[references.moon_perron2004]
+authors = "Moon, Hyungsik Roger and Perron, Benoit"
+doi = "10.1016/j.jeconom.2003.10.020"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "81--126"
+publisher = ""
+title = "Testing for a Unit Root in Panels with Dynamic Factors"
+volume = "122"
+year = 2004
+
+[references.morley_nelson_zivot2003]
+authors = "Morley, James C. and Nelson, Charles R. and Zivot, Eric"
+doi = "10.1162/003465303765299882"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Review of Economics and Statistics"
+pages = "235--243"
+publisher = ""
+title = "Why Are the Beveridge-Nelson and Unobserved-Components Decompositions of GDP So Different?"
+volume = "85"
+year = 2003
+
+[references.mountford_uhlig2009]
+authors = "Mountford, Andrew and Uhlig, Harald"
+doi = "10.1002/jae.1079"
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "Journal of Applied Econometrics"
+pages = "960--992"
+publisher = ""
+title = "What Are the Effects of Fiscal Policy Shocks?"
+volume = "24"
+year = 2009
+
+[references.mroz1987]
+authors = "Mroz, Thomas A."
+doi = "10.2307/1911029"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Econometrica"
+pages = "765--799"
+publisher = ""
+title = "The Sensitivity of an Empirical Model of Married Women's Hours of Work to Economic and Statistical Assumptions"
+volume = "55"
+year = 1987
+
+[references.mundlak1978]
+authors = "Mundlak, Yair"
+doi = "10.2307/1913646"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Econometrica"
+pages = "69--85"
+publisher = ""
+title = "On the Pooling of Time Series and Cross Section Data"
+volume = "46"
+year = 1978
+
+[references.nadaraya1964]
+authors = "Nadaraya, Elizbar A."
+doi = "10.1137/1109020"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Theory of Probability and Its Applications"
+pages = "141--142"
+publisher = ""
+title = "On Estimating Regression"
+volume = "9"
+year = 1964
+
+[references.narayan2005]
+authors = "Narayan, Paresh Kumar"
+doi = "10.1080/00036840500278103"
+entry_type = "article"
+isbn = ""
+issue = "17"
+journal = "Applied Economics"
+pages = "1979--1990"
+publisher = ""
+title = "The Saving and Investment Nexus for China: Evidence from Cointegration Tests"
+volume = "37"
+year = 2005
+
+[references.nelson1991]
+authors = "Nelson, Daniel B."
+doi = "10.2307/2938260"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Econometrica"
+pages = "347--370"
+publisher = ""
+title = "Conditional Heteroskedasticity in Asset Returns: A New Approach"
+volume = "59"
+year = 1991
+
+[references.newey_west1987]
+authors = "Newey, Whitney K. and West, Kenneth D."
+doi = "10.2307/1913610"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Econometrica"
+pages = "703--708"
+publisher = ""
+title = "A Simple, Positive Semi-Definite, Heteroskedasticity and Autocorrelation Consistent Covariance Matrix"
+volume = "55"
+year = 1987
+
+[references.newey_west1994]
+authors = "Newey, Whitney K. and West, Kenneth D."
+doi = "10.2307/2297912"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Review of Economic Studies"
+pages = "631--653"
+publisher = ""
+title = "Automatic Lag Selection in Covariance Matrix Estimation"
+volume = "61"
+year = 1994
+
+[references.neyman_pearson1933]
+authors = "Neyman, Jerzy and Pearson, Egon S."
+doi = "10.1098/rsta.1933.0009"
+entry_type = "article"
+isbn = ""
+issue = "694--706"
+journal = "Philosophical Transactions of the Royal Society A"
+pages = "289--337"
+publisher = ""
+title = "On the Problem of the Most Efficient Tests of Statistical Hypotheses"
+volume = "231"
+year = 1933
+
+[references.ng_perron2001]
+authors = "Ng, Serena and Perron, Pierre"
+doi = "10.1111/1468-0262.00256"
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "Econometrica"
+pages = "1519--1554"
+publisher = ""
+title = "Lag Length Selection and the Construction of Unit Root Tests with Good Size and Power"
+volume = "69"
+year = 2001
+
+[references.normandin_phaneuf2004]
+authors = "Normandin, Michel and Phaneuf, Louis"
+doi = "10.1016/j.jmoneco.2003.11.002"
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "Journal of Monetary Economics"
+pages = "1217--1243"
+publisher = ""
+title = "Monetary Policy Shocks: Testing Identification Conditions under Time-Varying Conditional Volatility"
+volume = "51"
+year = 2004
+
+[references.nyblom1989]
+authors = "Nyblom, Jukka"
+doi = "10.1080/01621459.1989.10478759"
+entry_type = "article"
+isbn = ""
+issue = "405"
+journal = "Journal of the American Statistical Association"
+pages = "223--230"
+publisher = ""
+title = "Testing for the Constancy of Parameters Over Time"
+volume = "84"
+year = 1989
+
+[references.oberhofer_kmenta1974]
+authors = "Oberhofer, Walter and Kmenta, Jan"
+doi = "10.2307/1911789"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Econometrica"
+pages = "579--590"
+publisher = ""
+title = "A General Procedure for Obtaining Maximum Likelihood Estimates in Generalized Regression Models"
+volume = "42"
+year = 1974
+
+[references.olsen1978]
+authors = "Olsen, Randall J."
+doi = "10.2307/1911445"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "Econometrica"
+pages = "1211--1215"
+publisher = ""
+title = "Note on the Uniqueness of the Maximum Likelihood Estimator for the Tobit Model"
+volume = "46"
+year = 1978
+
+[references.omori2007]
+authors = "Omori, Yasuhiro and Chib, Siddhartha and Shephard, Neil and Nakajima, Jouchi"
+doi = "10.1016/j.jeconom.2006.07.008"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Econometrics"
+pages = "425--449"
+publisher = ""
+title = "Stochastic Volatility with Leverage: Fast and Efficient Likelihood Inference"
+volume = "140"
+year = 2007
+
+[references.onatski2009]
+authors = "Onatski, Alexei"
+doi = "10.3982/ECTA6964"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "Econometrica"
+pages = "1447--1479"
+publisher = ""
+title = "Testing Hypotheses About the Number of Factors in Large Factor Models"
+volume = "77"
+year = 2009
+
+[references.onatski2010]
+authors = "Onatski, Alexei"
+doi = "10.1162/REST_a_00043"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Review of Economics and Statistics"
+pages = "1004--1016"
+publisher = ""
+title = "Determining the Number of Factors from Empirical Distribution of Eigenvalues"
+volume = "92"
+year = 2010
+
+[references.oosterhaven1988]
+authors = "Oosterhaven, Jan"
+doi = "10.1111/j.1467-9787.1988.tb01208.x"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Regional Science"
+pages = "203--217"
+publisher = ""
+title = "On the Plausibility of the Supply-Driven Input-Output Model"
+volume = "28"
+year = 1988
+
+[references.park1990_added]
+authors = "Park, Joon Y."
+doi = ""
+entry_type = "techreport"
+isbn = ""
+issue = ""
+journal = "Center for Analytic Economics Working Paper, Cornell University"
+pages = ""
+publisher = ""
+title = "Testing for Unit Roots and Cointegration by Adding Superfluous Regressors"
+volume = ""
+year = 1990
+
+[references.park1992]
+authors = "Park, Joon Y."
+doi = "10.2307/2951679"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Econometrica"
+pages = "119--143"
+publisher = ""
+title = "Canonical Cointegrating Regressions"
+volume = "60"
+year = 1992
+
+[references.pedroni1999]
+authors = "Pedroni, Peter"
+doi = "10.1111/1468-0084.61.s1.14"
+entry_type = "article"
+isbn = ""
+issue = "S1"
+journal = "Oxford Bulletin of Economics and Statistics"
+pages = "653--670"
+publisher = ""
+title = "Critical Values for Cointegration Tests in Heterogeneous Panels with Multiple Regressors"
+volume = "61"
+year = 1999
+
+[references.pedroni2000]
+authors = "Pedroni, Peter"
+doi = "10.1016/S0731-9053(00)15004-2"
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "Advances in Econometrics"
+pages = "93--130"
+publisher = ""
+title = "Fully Modified OLS for Heterogeneous Cointegrated Panels"
+volume = "15"
+year = 2000
+
+[references.pedroni2001]
+authors = "Pedroni, Peter"
+doi = "10.1162/003465301753237803"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "The Review of Economics and Statistics"
+pages = "727--731"
+publisher = ""
+title = "Purchasing Power Parity Tests in Cointegrated Panels"
+volume = "83"
+year = 2001
+
+[references.pedroni2004]
+authors = "Pedroni, Peter"
+doi = "10.1017/S0266466604203073"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Econometric Theory"
+pages = "597--625"
+publisher = ""
+title = "Panel Cointegration: Asymptotic and Finite Sample Properties of Pooled Time Series Tests with an Application to the PPP Hypothesis"
+volume = "20"
+year = 2004
+
+[references.persyn_westerlund2008]
+authors = "Persyn, Damiaan and Westerlund, Joakim"
+doi = "10.1177/1536867X0800800205"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Stata Journal"
+pages = "232--241"
+publisher = ""
+title = "Error-Correction-Based Cointegration Tests for Panel Data"
+volume = "8"
+year = 2008
+
+[references.pesaran2007]
+authors = "Pesaran, M. Hashem"
+doi = "10.1002/jae.951"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Applied Econometrics"
+pages = "265--312"
+publisher = ""
+title = "A Simple Panel Unit Root Test in the Presence of Cross-Section Dependence"
+volume = "22"
+year = 2007
+
+[references.pesaran_shin1998]
+authors = "Pesaran, M. Hashem and Shin, Yongcheol"
+doi = "10.1016/S0165-1765(97)00214-0"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Economics Letters"
+pages = "17--29"
+publisher = ""
+title = "Generalized Impulse Response Analysis in Linear Multivariate Models"
+volume = "58"
+year = 1998
+
+[references.pesaran_shin1999]
+authors = "Pesaran, M. Hashem and Shin, Yongcheol"
+doi = ""
+entry_type = "incollection"
+isbn = "978-0-521-63323-9"
+issue = ""
+journal = ""
+pages = "371--413"
+publisher = "Cambridge University Press (Strom, ed., Econometrics and Economic Theory in the 20th Century)"
+title = "An Autoregressive Distributed Lag Modelling Approach to Cointegration Analysis"
+volume = ""
+year = 1999
+
+[references.pesaran_shin_smith1999]
+authors = "Pesaran, M. Hashem and Shin, Yongcheol and Smith, Ron P."
+doi = "10.1080/01621459.1999.10474156"
+entry_type = "article"
+isbn = ""
+issue = "446"
+journal = "Journal of the American Statistical Association"
+pages = "621--634"
+publisher = ""
+title = "Pooled Mean Group Estimation of Dynamic Heterogeneous Panels"
+volume = "94"
+year = 1999
+
+[references.pesaran_shin_smith2001]
+authors = "Pesaran, M. Hashem and Shin, Yongcheol and Smith, Richard J."
+doi = "10.1002/jae.616"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Applied Econometrics"
+pages = "289--326"
+publisher = ""
+title = "Bounds Testing Approaches to the Analysis of Level Relationships"
+volume = "16"
+year = 2001
+
+[references.pesaran_smith1995]
+authors = "Pesaran, M. Hashem and Smith, Ron"
+doi = "10.1016/0304-4076(94)01644-F"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "79--113"
+publisher = ""
+title = "Estimating Long-Run Relationships from Dynamic Heterogeneous Panels"
+volume = "68"
+year = 1995
+
+[references.phillips_hansen1990]
+authors = "Phillips, Peter C. B. and Hansen, Bruce E."
+doi = "10.2307/2297545"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "The Review of Economic Studies"
+pages = "99--125"
+publisher = ""
+title = "Statistical Inference in Instrumental Variables Regression with I(1) Processes"
+volume = "57"
+year = 1990
+
+[references.phillips_ouliaris1990]
+authors = "Phillips, Peter C. B. and Ouliaris, Sam"
+doi = "10.2307/2938339"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Econometrica"
+pages = "165--193"
+publisher = ""
+title = "Asymptotic Properties of Residual Based Tests for Cointegration"
+volume = "58"
+year = 1990
+
+[references.phillips_perron1988]
+authors = "Phillips, Peter C. B. and Perron, Pierre"
+doi = "10.1093/biomet/75.2.335"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Biometrika"
+pages = "335--346"
+publisher = ""
+title = "Testing for a Unit Root in Time Series Regression"
+volume = "75"
+year = 1988
+
+[references.phillips_shi2020]
+authors = "Phillips, Peter C. B. and Shi, Shuping"
+doi = "10.1016/bs.host.2018.12.002"
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "Handbook of Statistics"
+pages = "61--80"
+publisher = "Elsevier"
+title = "Real-Time Monitoring of Asset Markets: Bubbles and Crises"
+volume = "42"
+year = 2020
+
+[references.phillips_shi2021]
+authors = "Phillips, Peter C. B. and Shi, Zhentao"
+doi = "10.1111/iere.12495"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "International Economic Review"
+pages = "521--570"
+publisher = ""
+title = "Boosting: Why You Can Use the HP Filter"
+volume = "62"
+year = 2021
+
+[references.pitt_shephard1999]
+authors = "Pitt, Michael K. and Shephard, Neil"
+doi = "10.1080/01621459.1999.10474153"
+entry_type = "article"
+isbn = ""
+issue = "446"
+journal = "Journal of the American Statistical Association"
+pages = "590--599"
+publisher = ""
+title = "Filtering via Simulation: Auxiliary Particle Filters"
+volume = "94"
+year = 1999
+
+[references.plagborg_moller_wolf2021]
+authors = "Plagborg-M{\\o}ller, Mikkel and Wolf, Christian K."
+doi = "10.3982/ECTA17813"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Econometrica"
+pages = "955--980"
+publisher = ""
+title = "Local Projections and VARs Estimate the Same Impulse Responses"
+volume = "89"
+year = 2021
+
+[references.portnoy_koenker1997]
+authors = "Portnoy, Stephen and Koenker, Roger"
+doi = "10.1214/ss/1030037960"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Statistical Science"
+pages = "279--300"
+publisher = ""
+title = "The Gaussian Hare and the Laplacian Tortoise: Computability of Squared-Error versus Absolute-Error Estimators"
+volume = "12"
+year = 1997
+
+[references.prais_winsten1954]
+authors = "Prais, S. J. and Winsten, C. B."
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "Cowles Commission Discussion Paper"
+pages = "1--26"
+publisher = "Cowles Commission for Research in Economics"
+title = "Trend Estimators and Serial Correlation"
+volume = "383"
+year = 1954
+
+[references.pretis2018]
+authors = "Pretis, Felix and Reade, J. James and Sucarrat, Genaro"
+doi = "10.18637/jss.v086.i03"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Statistical Software"
+pages = "1--44"
+publisher = ""
+title = "Automated General-to-Specific (GETS) Regression Modeling and Indicator Saturation for Outliers and Structural Breaks"
+volume = "86"
+year = 2018
+
+[references.psy2011]
+authors = "Phillips, Peter C. B. and Wu, Yangru and Yu, Jun"
+doi = "10.1111/j.1468-2354.2010.00625.x"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "International Economic Review"
+pages = "201--226"
+publisher = ""
+title = "Explosive Behavior in the 1990s Nasdaq: When Did Exuberance Escalate Asset Values?"
+volume = "52"
+year = 2011
+
+[references.psy2015]
+authors = "Phillips, Peter C. B. and Shi, Shuping and Yu, Jun"
+doi = "10.1111/iere.12132"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "International Economic Review"
+pages = "1043--1078"
+publisher = ""
+title = "Testing for Multiple Bubbles: Historical Episodes of Exuberance and Collapse in the S\\&P 500"
+volume = "56"
+year = 2015
+
+[references.rambachan_roth2023]
+authors = "Rambachan, Ashesh and Roth, Jonathan"
+doi = "10.1093/restud/rdad018"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "Review of Economic Studies"
+pages = "2555--2591"
+publisher = ""
+title = "A More Credible Approach to Parallel Trends"
+volume = "90"
+year = 2023
+
+[references.ramsey1969]
+authors = "Ramsey, James B."
+doi = "10.1111/j.2517-6161.1969.tb00796.x"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of the Royal Statistical Society, Series B"
+pages = "350--371"
+publisher = ""
+title = "Tests for Specification Errors in Classical Linear Least-Squares Regression Analysis"
+volume = "31"
+year = 1969
+
+[references.rao1948]
+authors = "Rao, C. Radhakrishna"
+doi = "10.1017/S0305004100023987"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Mathematical Proceedings of the Cambridge Philosophical Society"
+pages = "50--57"
+publisher = ""
+title = "Large Sample Tests of Statistical Hypotheses Concerning Several Parameters with Applications to Problems of Estimation"
+volume = "44"
+year = 1948
+
+[references.rasmussen1956]
+authors = "Rasmussen, Poul Norregaard"
+doi = ""
+entry_type = "book"
+isbn = ""
+issue = ""
+journal = ""
+pages = ""
+publisher = "North-Holland"
+title = "Studies in Inter-Sectoral Relations"
+volume = ""
+year = 1956
+
+[references.ravenna2007]
+authors = "Ravenna, Federico"
+doi = "10.1016/j.jmoneco.2006.09.002"
+entry_type = "article"
+isbn = ""
+issue = "7"
+journal = "Journal of Monetary Economics"
+pages = "2048--2064"
+publisher = ""
+title = "Vector Autoregressions and Reduced Form Representations of DSGE Models"
+volume = "54"
+year = 2007
+
+[references.rigobon2003]
+authors = "Rigobon, Roberto"
+doi = "10.1162/003465303772815727"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Review of Economics and Statistics"
+pages = "777--792"
+publisher = ""
+title = "Identification Through Heteroskedasticity"
+volume = "85"
+year = 2003
+
+[references.robinson1995]
+authors = "Robinson, Peter M."
+doi = "10.1214/aos/1176324317"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "Annals of Statistics"
+pages = "1630--1661"
+publisher = ""
+title = "Gaussian Semiparametric Estimation of Long Range Dependence"
+volume = "23"
+year = 1995
+
+[references.romer_romer2004]
+authors = "Romer, Christina D. and Romer, David H."
+doi = "10.1257/0002828042002651"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "American Economic Review"
+pages = "1055--1084"
+publisher = ""
+title = "A New Measure of Monetary Shocks: Derivation and Implications"
+volume = "94"
+year = 2004
+
+[references.rubio_ramirez2010]
+authors = "Rubio-Ram{\\'\\i}rez, Juan F. and Waggoner, Daniel F. and Zha, Tao"
+doi = "10.1111/j.1467-937X.2009.00578.x"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Review of Economic Studies"
+pages = "665--696"
+publisher = ""
+title = "Structural Vector Autoregressions: Theory of Identification and Algorithms for Inference"
+volume = "77"
+year = 2010
+
+[references.ruge_murcia2012]
+authors = "Ruge-Murcia, Francisco J."
+doi = "10.1016/j.jedc.2012.01.008"
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "Journal of Economic Dynamics and Control"
+pages = "914--938"
+publisher = ""
+title = "Estimating Nonlinear DSGE Models by the Simulated Method of Moments"
+volume = "36"
+year = 2012
+
+[references.saikkonen1991]
+authors = "Saikkonen, Pentti"
+doi = "10.1017/S0266466600004217"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Econometric Theory"
+pages = "1--21"
+publisher = ""
+title = "Asymptotically Efficient Estimation of Cointegration Regressions"
+volume = "7"
+year = 1991
+
+[references.salibian_yohai2006]
+authors = "Salibian-Barrera, Matías and Yohai, Víctor J."
+doi = "10.1198/106186006X113629"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Computational and Graphical Statistics"
+pages = "414--427"
+publisher = ""
+title = "A Fast Algorithm for S-Regression Estimates"
+volume = "15"
+year = 2006
+
+[references.santos_rust2003]
+authors = "Santos, Manuel S. and Rust, John"
+doi = "10.1137/S0363012902399824"
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "SIAM Journal on Control and Optimization"
+pages = "2094--2115"
+publisher = ""
+title = "Convergence Properties of Policy Iteration"
+volume = "42"
+year = 2003
+
+[references.schmitt_grohe_uribe2004]
+authors = "Schmitt-Grohé, Stephanie and Uribe, Martín"
+doi = "10.1016/S0165-1889(03)00043-5"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Journal of Economic Dynamics and Control"
+pages = "755--775"
+publisher = ""
+title = "Solving Dynamic General Equilibrium Models Using a Second-Order Approximation to the Policy Function"
+volume = "28"
+year = 2004
+
+[references.sentana_fiorentini2001]
+authors = "Sentana, Enrique and Fiorentini, Gabriele"
+doi = "10.1016/S0304-4076(01)00051-3"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Econometrics"
+pages = "143--164"
+publisher = ""
+title = "Identification, Estimation and Testing of Conditionally Heteroskedastic Factor Models"
+volume = "102"
+year = 2001
+
+[references.sheather_jones1991]
+authors = "Sheather, Simon J. and Jones, Michael C."
+doi = "10.1111/j.2517-6161.1991.tb01857.x"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of the Royal Statistical Society, Series B"
+pages = "683--690"
+publisher = ""
+title = "A Reliable Data-Based Bandwidth Selection Method for Kernel Density Estimation"
+volume = "53"
+year = 1991
+
+[references.shin_yu_greenwood_nimmo2014]
+authors = "Shin, Yongcheol and Yu, Byungchul and Greenwood-Nimmo, Matthew"
+doi = "10.1007/978-1-4899-8008-3_9"
+entry_type = "incollection"
+isbn = "978-1-4899-8007-6"
+issue = ""
+journal = ""
+pages = "281--314"
+publisher = "Springer (Sickles and Horrace, eds., Festschrift in Honor of Peter Schmidt)"
+title = "Modelling Asymmetric Cointegration and Dynamic Multipliers in a Nonlinear ARDL Framework"
+volume = ""
+year = 2014
+
+[references.silverman1986]
+authors = "Silverman, Bernard W."
+doi = "10.1201/9781315140919"
+entry_type = "book"
+isbn = "978-0-412-24620-3"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Chapman \\& Hall"
+title = "Density Estimation for Statistics and Data Analysis"
+volume = ""
+year = 1986
+
+[references.silvey1959]
+authors = "Silvey, S. D."
+doi = "10.1214/aoms/1177706259"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Annals of Mathematical Statistics"
+pages = "389--407"
+publisher = ""
+title = "The Lagrangian Multiplier Test"
+volume = "30"
+year = 1959
+
+[references.sims1980]
+authors = "Sims, Christopher A."
+doi = "10.2307/1912017"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Econometrica"
+pages = "1--48"
+publisher = ""
+title = "Macroeconomics and Reality"
+volume = "48"
+year = 1980
+
+[references.sims1986]
+authors = "Sims, Christopher A."
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Federal Reserve Bank of Minneapolis Quarterly Review"
+pages = "2--16"
+publisher = ""
+title = "Are Forecasting Models Usable for Policy Analysis?"
+volume = "10"
+year = 1986
+
+[references.sims2002]
+authors = "Sims, Christopher A."
+doi = "10.1023/A:1020517101123"
+entry_type = "article"
+isbn = ""
+issue = "1--2"
+journal = "Computational Economics"
+pages = "1--20"
+publisher = ""
+title = "Solving Linear Rational Expectations Models"
+volume = "20"
+year = 2002
+
+[references.sims2003]
+authors = "Sims, Christopher A."
+doi = "10.1016/S0304-3932(03)00029-1"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Monetary Economics"
+pages = "665--690"
+publisher = ""
+title = "Implications of Rational Inattention"
+volume = "50"
+year = 2003
+
+[references.sims2010]
+authors = "Sims, Christopher A."
+doi = "10.1016/B978-0-444-53238-1.00004-1"
+entry_type = "incollection"
+isbn = ""
+issue = ""
+journal = "Handbook of Monetary Economics"
+pages = "155--181"
+publisher = "Elsevier"
+title = "Rational Inattention and Monetary Economics"
+volume = "3"
+year = 2010
+
+[references.sims2012_news]
+authors = "Sims, Eric R."
+doi = "10.1108/S0731-9053(2012)0000028006"
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "Advances in Econometrics"
+pages = "81--135"
+publisher = ""
+title = "News, Non-Invertibility, and Structural VARs"
+volume = "28"
+year = 2012
+
+[references.sims_zha1995]
+authors = "Sims, Christopher A. and Zha, Tao"
+doi = "10.2307/2527347"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "International Economic Review"
+pages = "949--968"
+publisher = ""
+title = "Bayesian Methods for Dynamic Multivariate Models"
+volume = "39"
+year = 1998
+
+[references.smets_wouters2007]
+authors = "Smets, Frank and Wouters, Rafael"
+doi = "10.1257/aer.97.3.586"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "American Economic Review"
+pages = "586--606"
+publisher = ""
+title = "Shocks and Frictions in US Business Cycles: A Bayesian DSGE Approach"
+volume = "97"
+year = 2007
+
+[references.sowell1992]
+authors = "Sowell, Fallaw"
+doi = "10.1016/0304-4076(92)90084-5"
+entry_type = "article"
+isbn = ""
+issue = "1--3"
+journal = "Journal of Econometrics"
+pages = "165--188"
+publisher = ""
+title = "Maximum Likelihood Estimation of Stationary Univariate Fractionally Integrated Time Series Models"
+volume = "53"
+year = 1992
+
+[references.spearman1904]
+authors = "Spearman, Charles"
+doi = "10.2307/1412159"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "The American Journal of Psychology"
+pages = "72--101"
+publisher = ""
+title = "The Proof and Measurement of Association between Two Things"
+volume = "15"
+year = 1904
+
+[references.staiger_stock1997]
+authors = "Staiger, Douglas and Stock, James H."
+doi = "10.2307/2171753"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Econometrica"
+pages = "557--586"
+publisher = ""
+title = "Instrumental Variables Regression with Weak Instruments"
+volume = "65"
+year = 1997
+
+[references.stephens1974]
+authors = "Stephens, Michael A."
+doi = "10.1080/01621459.1974.10480196"
+entry_type = "article"
+isbn = ""
+issue = "347"
+journal = "Journal of the American Statistical Association"
+pages = "730--737"
+publisher = ""
+title = "EDF Statistics for Goodness of Fit and Some Comparisons"
+volume = "69"
+year = 1974
+
+[references.stock_watson1993]
+authors = "Stock, James H. and Watson, Mark W."
+doi = "10.2307/2951763"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Econometrica"
+pages = "783--820"
+publisher = ""
+title = "A Simple Estimator of Cointegrating Vectors in Higher Order Integrated Systems"
+volume = "61"
+year = 1993
+
+[references.stock_watson2002]
+authors = "Stock, James H. and Watson, Mark W."
+doi = "10.1198/016214502388618960"
+entry_type = "article"
+isbn = ""
+issue = "460"
+journal = "Journal of the American Statistical Association"
+pages = "1167--1179"
+publisher = ""
+title = "Forecasting Using Principal Components from a Large Number of Predictors"
+volume = "97"
+year = 2002
+
+[references.stock_watson2005]
+authors = "Stock, James H. and Watson, Mark W."
+doi = "10.3386/w11467"
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "NBER Working Paper 11467"
+pages = ""
+publisher = ""
+title = "Implications of Dynamic Factor Models for VAR Analysis"
+volume = ""
+year = 2005
+
+[references.stock_watson2016]
+authors = "Stock, James H. and Watson, Mark W."
+doi = "10.1016/bs.hesmac.2016.03.002"
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "Handbook of Macroeconomics"
+pages = "415--525"
+publisher = ""
+title = "Dynamic Factor Models, Factor-Augmented Vector Autoregressions, and Structural Vector Autoregressions in Macroeconomics"
+volume = "2A"
+year = 2016
+
+[references.stock_watson2018]
+authors = "Stock, James H. and Watson, Mark W."
+doi = "10.1111/ecoj.12593"
+entry_type = "article"
+isbn = ""
+issue = "610"
+journal = "Economic Journal"
+pages = "917--948"
+publisher = ""
+title = "Identification and Estimation of Dynamic Causal Effects in Macroeconomics Using External Instruments"
+volume = "128"
+year = 2018
+
+[references.stokey_lucas_prescott1989]
+authors = "Stokey, Nancy L. and Lucas, Robert E. and Prescott, Edward C."
+doi = ""
+entry_type = "book"
+isbn = "0-674-75096-9"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Harvard University Press"
+title = "Recursive Methods in Economic Dynamics"
+volume = ""
+year = 1989
+
+[references.sun_abraham2021]
+authors = "Sun, Liyang and Abraham, Sarah"
+doi = "10.1016/j.jeconom.2020.09.006"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Econometrics"
+pages = "175--199"
+publisher = ""
+title = "Estimating Dynamic Treatment Effects in Event Studies with Heterogeneous Treatment Effects"
+volume = "225"
+year = 2021
+
+[references.szekely_rizzo_bakirov2007]
+authors = "Sz{\\'e}kely, G{\\'a}bor J. and Rizzo, Maria L. and Bakirov, Nail K."
+doi = "10.1214/009053607000000505"
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "Annals of Statistics"
+pages = "2769--2794"
+publisher = ""
+title = "Measuring and Testing Dependence by Correlation of Distances"
+volume = "35"
+year = 2007
+
+[references.taylor1986]
+authors = "Taylor, Stephen J."
+doi = ""
+entry_type = "book"
+isbn = "978-0-471-90993-4"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Wiley"
+title = "Modelling Financial Time Series"
+volume = ""
+year = 1986
+
+[references.temurshoev_miller_bouwmeester2013]
+authors = "Temurshoev, Umed and Miller, Ronald E. and Bouwmeester, Maaike C."
+doi = "10.1080/09535314.2012.746645"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Economic Systems Research"
+pages = "361--367"
+publisher = ""
+title = "A Note on the GRAS Method"
+volume = "25"
+year = 2013
+
+[references.terasvirta1994]
+authors = "Teräsvirta, Timo"
+doi = "10.1080/01621459.1994.10476462"
+entry_type = "article"
+isbn = ""
+issue = "425"
+journal = "Journal of the American Statistical Association"
+pages = "208--218"
+publisher = ""
+title = "Specification, Estimation, and Evaluation of Smooth Transition Autoregressive Models"
+volume = "89"
+year = 1994
+
+[references.theil1966]
+authors = "Theil, Henri"
+doi = ""
+entry_type = "book"
+isbn = ""
+issue = ""
+journal = ""
+pages = ""
+publisher = "North-Holland, Amsterdam"
+title = "Applied Economic Forecasting"
+volume = ""
+year = 1966
+
+[references.tibshirani1996]
+authors = "Tibshirani, Robert"
+doi = "10.1111/j.2517-6161.1996.tb02080.x"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of the Royal Statistical Society, Series B"
+pages = "267--288"
+publisher = ""
+title = "Regression Shrinkage and Selection via the Lasso"
+volume = "58"
+year = 1996
+
+[references.tobin1958]
+authors = "Tobin, James"
+doi = "10.2307/1907382"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Econometrica"
+pages = "24--36"
+publisher = ""
+title = "Estimation of Relationships for Limited Dependent Variables"
+volume = "26"
+year = 1958
+
+[references.tong1990]
+authors = "Tong, Howell"
+doi = ""
+entry_type = "book"
+isbn = "978-0-19-852300-6"
+issue = ""
+journal = ""
+pages = ""
+publisher = "Oxford University Press"
+title = "Non-linear Time Series: A Dynamical System Approach"
+volume = ""
+year = 1990
+
+[references.uhlig2004gnp]
+authors = "Uhlig, Harald"
+doi = "10.1162/154247604323068041"
+entry_type = "article"
+isbn = ""
+issue = "2-3"
+journal = "Journal of the European Economic Association"
+pages = "361--371"
+publisher = ""
+title = "Do Technology Shocks Lead to a Fall in Total Hours Worked?"
+volume = "2"
+year = 2004
+
+[references.uhlig2005]
+authors = "Uhlig, Harald"
+doi = "10.1016/j.jmoneco.2004.05.007"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Monetary Economics"
+pages = "381--419"
+publisher = ""
+title = "What Are the Effects of Monetary Policy on Output? Results from an Agnostic Identification Procedure"
+volume = "52"
+year = 2005
+
+[references.vanderwaerden1952]
+authors = "van der Waerden, Bartel L."
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "Indagationes Mathematicae"
+pages = "453--458"
+publisher = ""
+title = "Order Tests for the Two-Sample Problem and Their Power"
+volume = "14"
+year = 1952
+
+[references.waggoner_zha1999]
+authors = "Waggoner, Daniel F. and Zha, Tao"
+doi = "10.1162/003465399558508"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Review of Economics and Statistics"
+pages = "639--651"
+publisher = ""
+title = "Conditional Forecasts in Dynamic Multivariate Models"
+volume = "81"
+year = 1999
+
+[references.walker_ni2011]
+authors = "Walker, Homer F. and Ni, Peng"
+doi = "10.1137/10078356X"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "SIAM Journal on Numerical Analysis"
+pages = "1715--1735"
+publisher = ""
+title = "Anderson Acceleration for Fixed-Point Iterations"
+volume = "49"
+year = 2011
+
+[references.warne1993]
+authors = "Warne, Anders"
+doi = ""
+entry_type = "techreport"
+isbn = ""
+issue = ""
+journal = "IIES Seminar Paper"
+pages = ""
+publisher = "Institute for International Economic Studies, Stockholm University"
+title = "A Common Trends Model: Identification, Estimation and Inference"
+volume = "555"
+year = 1993
+
+[references.watson1964]
+authors = "Watson, Geoffrey S."
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Sankhyā: The Indian Journal of Statistics, Series A"
+pages = "359--372"
+publisher = ""
+title = "Smooth Regression Analysis"
+volume = "26"
+year = 1964
+
+[references.westerlund2007]
+authors = "Westerlund, Joakim"
+doi = "10.1111/j.1468-0084.2007.00477.x"
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "Oxford Bulletin of Economics and Statistics"
+pages = "709--748"
+publisher = ""
+title = "Testing for Error Correction in Panel Data"
+volume = "69"
+year = 2007
+
+[references.white1980]
+authors = "White, Halbert"
+doi = "10.2307/1912934"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Econometrica"
+pages = "817--838"
+publisher = ""
+title = "A Heteroskedasticity-Consistent Covariance Matrix Estimator and a Direct Test for Heteroskedasticity"
+volume = "48"
+year = 1980
+
+[references.wieland_yang2020]
+authors = "Wieland, Johannes F. and Yang, Mu-Jeung"
+doi = "10.1111/jmcb.12681"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Money, Credit and Banking"
+pages = "79--113"
+publisher = ""
+title = "Financial Dampening"
+volume = "52"
+year = 2020
+
+[references.wilcoxon1945]
+authors = "Wilcoxon, Frank"
+doi = "10.2307/3001968"
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "Biometrics Bulletin"
+pages = "80--83"
+publisher = ""
+title = "Individual Comparisons by Ranking Methods"
+volume = "1"
+year = 1945
+
+[references.wilks1938]
+authors = "Wilks, Samuel S."
+doi = "10.1214/aoms/1177732360"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Annals of Mathematical Statistics"
+pages = "60--62"
+publisher = ""
+title = "The Large-Sample Distribution of the Likelihood Ratio for Testing Composite Hypotheses"
+volume = "9"
+year = 1938
+
+[references.windmeijer2005]
+authors = "Windmeijer, Frank"
+doi = "10.1016/j.jeconom.2004.02.005"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "25--51"
+publisher = ""
+title = "A Finite Sample Correction for the Variance of Linear Efficient Two-Step GMM Estimators"
+volume = "126"
+year = 2005
+
+[references.wooldridge2010]
+authors = "Wooldridge, Jeffrey M."
+doi = ""
+entry_type = "book"
+isbn = "978-0-262-23258-6"
+issue = ""
+journal = ""
+pages = ""
+publisher = "MIT Press"
+title = "Econometric Analysis of Cross Section and Panel Data"
+volume = ""
+year = 2010
+
+[references.wright2000]
+authors = "Wright, Jonathan H."
+doi = "10.1080/07350015.2000.10524842"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Business & Economic Statistics"
+pages = "1--9"
+publisher = ""
+title = "Alternative Variance-Ratio Tests Using Ranks and Signs"
+volume = "18"
+year = 2000
+
+[references.yohai1987]
+authors = "Yohai, Víctor J."
+doi = "10.1214/aos/1176350366"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "The Annals of Statistics"
+pages = "642--656"
+publisher = ""
+title = "High Breakdown-Point and High Efficiency Robust Estimates for Regression"
+volume = "15"
+year = 1987
+
+[references.zellner1962]
+authors = "Zellner, Arnold"
+doi = "10.1080/01621459.1962.10480664"
+entry_type = "article"
+isbn = ""
+issue = "298"
+journal = "Journal of the American Statistical Association"
+pages = "348--368"
+publisher = ""
+title = "An Efficient Method of Estimating Seemingly Unrelated Regressions and Tests for Aggregation Bias"
+volume = "57"
+year = 1962
+
+[references.zellner_theil1962]
+authors = "Zellner, Arnold and Theil, Henri"
+doi = "10.2307/1911287"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Econometrica"
+pages = "54--78"
+publisher = ""
+title = "Three-Stage Least Squares: Simultaneous Estimation of Simultaneous Equations"
+volume = "30"
+year = 1962
+
+[references.zivot_andrews1992]
+authors = "Zivot, Eric and Andrews, Donald W. K."
+doi = "10.1080/07350015.1992.10509904"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Business \\& Economic Statistics"
+pages = "251--270"
+publisher = ""
+title = "Further Evidence on the Great Crash, the Oil-Price Shock, and the Unit-Root Hypothesis"
+volume = "10"
+year = 1992
+
+[references.zou2006]
+authors = "Zou, Hui"
+doi = "10.1198/016214506000000735"
+entry_type = "article"
+isbn = ""
+issue = "476"
+journal = "Journal of the American Statistical Association"
+pages = "1418--1429"
+publisher = ""
+title = "The Adaptive Lasso and Its Oracle Properties"
+volume = "101"
+year = 2006
+
+[references.zou_hastie2005]
+authors = "Zou, Hui and Hastie, Trevor"
+doi = "10.1111/j.1467-9868.2005.00503.x"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of the Royal Statistical Society, Series B"
+pages = "301--320"
+publisher = ""
+title = "Regularization and Variable Selection via the Elastic Net"
+volume = "67"
+year = 2005
+[type_refs]
+ABCDSystem = ["fernandez_villaverde_rubio_ramirez_sargent_watson2007"]
+ADFResult = ["dickey_fuller1979"]
+APARCHModel = ["ding_granger_engle1993", "glosten_jagannathan_runkle1993"]
+ARCHModel = ["engle1982"]
+ARDLBoundsTest = ["pesaran_shin_smith2001", "narayan2005"]
+ARDLModel = ["pesaran_shin1999", "pesaran_shin_smith2001", "kripfganz_schneider2023"]
+ARFIMAModel = ["sowell1992", "hosking1981", "jensen_nielsen2014"]
+ARIMAForecast = ["box_jenkins1970"]
+ARIMAModel = ["box_jenkins1970"]
+ARIMAOrderSelection = ["hyndman_khandakar2008"]
+ARMAModel = ["box_jenkins1970"]
+ARModel = ["box_jenkins1970"]
+AhnHorensteinResult = ["ahn_horenstein2013"]
+AmengualWatsonResult = ["amengual_watson2007"]
+AndrewsResult = ["andrews1993", "andrews_ploberger1994", "hansen1997"]
+AriasSVARResult = ["arias_rubio_ramirez_waggoner2018"]
+BDSResult = ["bds1996", "brock_hsieh_lebaron1991"]
+BFElasticities = ["baqaee_farhi_2019"]
+BFEquilibrium = ["baqaee_farhi_2019", "baqaee_farhi_2020", "atalay_2017"]
+BFLocal = ["baqaee_farhi_2019", "atalay_2017"]
+BFMisallocation = ["baqaee_farhi_2020", "baqaee_farhi_2019"]
+BFShockCurve = ["baqaee_farhi_2019"]
+BFWedgeDecomp = ["baqaee_farhi_2020", "baqaee_farhi_2019"]
+BVARPosterior = ["litterman1986", "kadiyala_karlsson1997", "giannone_lenza_primiceri2015"]
+BaconDecomposition = ["goodman_bacon2021"]
+BaiNgQResult = ["bai_ng2007"]
+BaiPerronResult = ["bai_perron1998", "bai_perron2003"]
+BandPassGDFMResult = ["cristadoro2005", "altissimo2010"]
+BaqaeeFarhiResult = ["baqaee_farhi_2019", "miller_blair_2009"]
+BaxterKingResult = ["baxter_king1999"]
+BayesianDSGE = ["herbst_schorfheide2015", "herbst_schorfheide2014", "an_schorfheide2007"]
+BayesianFAVAR = ["bernanke_boivin_eliasz2005", "stock_watson2002"]
+BayesianFEVD = ["lutkepohl2005"]
+BayesianHistoricalDecomposition = ["kilian_lutkepohl2017"]
+BayesianImpulseResponse = ["lutkepohl2005", "kilian1998"]
+BayesianSetIdentifiedSVAR = ["arias_rubio_ramirez_waggoner2018"]
+BeveridgeNelsonResult = ["beveridge_nelson1981", "morley_nelson_zivot2003"]
+BoostedHPResult = ["phillips_shi2021", "mei_phillips_shi2024"]
+BreitungPanelResult = ["breitung2000"]
+BubbleResult = ["psy2011", "psy2015", "phillips_shi2020"]
+CGARCHModel = ["engle_lee1999", "bollerslev1986"]
+CGTestResult = ["coibion_gorodnichenko2015"]
+ClarkWestResult = ["clark_west2007"]
+CointRegModel = ["phillips_hansen1990", "park1992", "saikkonen1991", "stock_watson1993"]
+CointegratedGDFM = ["barigozzi_lippi_luciani2021"]
+ConditionalForecast = ["waggoner_zha1999", "antolin_diaz_petrella_rubio_ramirez2021"]
+CorTestResult = ["kendall1938", "spearman1904", "knight1966"]
+CounterfactualHistory = ["caravello_mckay_wolf2025", "sims_zha1995"]
+CounterfactualMoments = ["mckay_wolf2023", "caravello_mckay_wolf2025"]
+DIDResult = ["callaway_santanna2021", "goodman_bacon2021"]
+DMTestResult = ["diebold_mariano1995", "harvey_leybourne_newbold1997"]
+DSGEEstimation = ["sims2002", "christiano_eichenbaum_evans2005", "hansen_singleton1982", "smets_wouters2007"]
+DSGESolution = ["sims2002", "blanchard_kahn1980"]
+DSGEVARIRFAudit = ["ravenna2007", "sims2012_news", "fernandez_villaverde_rubio_ramirez_sargent_watson2007"]
+DSGEVARLambdaProfile = ["del_negro_schorfheide2004", "del_negro_etal2007"]
+DSGEVARPosterior = ["del_negro_schorfheide2004", "del_negro_etal2007"]
+DSGEVARPrior = ["del_negro_schorfheide2004", "del_negro_etal2007"]
+DispersionTest = ["cameron_trivedi1990", "cameron_trivedi2013"]
+DumitrescuHurlinResult = ["dumitrescu_hurlin2012", "granger1969"]
+DynamicFactorModel = ["stock_watson2002"]
+DynamicRISolution = ["afrouzi_yang2021", "sims2003"]
+EDFTestResult = ["anderson_darling1954", "stephens1974", "lilliefors1967", "dallal_wilkinson1986", "marsaglia_tsang_wang2003"]
+EGARCHModel = ["nelson1991"]
+ERSResult = ["ers1996"]
+EngleGrangerResult = ["engle_granger1987", "mackinnon2010"]
+EqualityTestResult = ["mann_whitney1947", "kruskal_wallis1952", "wilcoxon1945", "bartlett1937", "brown_forsythe1974", "vanderwaerden1952"]
+EurocoinResult = ["altissimo2010", "cristadoro2005"]
+EventStudyLP = ["jorda2005", "dube_girardi_jorda_taylor2023"]
+ExportDecomposition = ["koopman_wang_wei2014", "hummels_ishii_yi2001", "miller_blair_2009"]
+ExternalVolatilitySVARResult = ["rigobon2003", "lewis2025"]
+ExtractionResult = ["dietzenbacher_lahr2013", "miller_blair_2009"]
+FAVARModel = ["bernanke_boivin_eliasz2005", "stock_watson2002"]
+FEVD = ["lutkepohl2005"]
+FHLZModel = ["forni_hallin_lippi_zaffaroni2015", "forni_hallin_lippi_zaffaroni2017"]
+FIEGARCHModel = ["bollerslev_mikkelsen1996", "nelson1991"]
+FIGARCHModel = ["baillie_bollerslev_mikkelsen1996", "bollerslev1986"]
+FactorBreakResult = ["breitung_eickmeier2011", "chen_dolado_gonzalo2014", "han_inoue2015"]
+FactorForecast = ["stock_watson2002"]
+FactorModel = ["bai_ng2002", "stock_watson2002"]
+FisherJohansenResult = ["maddala_wu1999", "choi2001", "johansen1991"]
+FisherPanelResult = ["maddala_wu1999", "choi2001"]
+FootprintResult = ["leontief1936", "miller_blair_2009"]
+ForecastCombination = ["bates_granger1969", "granger_ramanathan1984"]
+ForecastEncompassingResult = ["harvey_leybourne_newbold1998"]
+ForecastEvaluation = ["theil1966", "hyndman_koehler2006"]
+ForecastSufficiency = ["caravello_mckay_wolf2025", "plagborg_moller_wolf2021"]
+FundamentalnessTestResult = ["chen_choi_escanciano2017"]
+GARCHModel = ["bollerslev1986"]
+GARCHSVARResult = ["rigobon2003", "normandin_phaneuf2004", "lewis2025"]
+GDFMNowcastResult = ["altissimo2010", "forni_hallin_lippi_reichlin2005"]
+GJRGARCHModel = ["glosten_jagannathan_runkle1993"]
+GMMModel = ["hansen1982"]
+GMMMomentSelectionResult = ["andrews1999_msc", "hall_inoue_jana_shin2007", "lanne_luoto2021"]
+GPHResult = ["geweke_porter_hudak1983"]
+GarchMidasModel = ["engle_ghysels_sohn2013", "ghysels2007", "bollerslev1986"]
+GeneralizedDynamicFactorModel = ["forni_hallin_lippi_reichlin2000", "forni_hallin_lippi_reichlin2005"]
+GhoshModel = ["ghosh1958", "miller_blair_2009"]
+GrangerCausalityResult = ["granger1969", "lutkepohl2005"]
+GrowthAtRiskResult = ["adrian_boyarchenko_giannone2019", "chernozhukov_fernandez_val_galichon2010", "chen_dolado_gonzalo2021"]
+HEGYResult = ["hegy1990", "beaulieu_miron1993"]
+HPFilterResult = ["hodrick_prescott1997"]
+HadriResult = ["hadri2000"]
+HallinLiskaResult = ["hallin_liska2007"]
+HamiltonFilterResult = ["hamilton2018filter"]
+HansenInstabilityResult = ["hansen1992_instability"]
+HansenLinearityTest = ["hansen1996"]
+HeckmanModel = ["heckman1979", "greene2018", "mroz1987", "wooldridge2010"]
+HistoricalDecomposition = ["kilian_lutkepohl2017"]
+HonestDiDResult = ["rambachan_roth2023", "armstrong_kolesar2018"]
+ICASVARResult = ["lewis2025"]
+IGARCHModel = ["engle_bollerslev1986", "bollerslev1986"]
+IOData = ["leontief1936", "ghosh1958", "miller_blair_2009"]
+IOMultipliers = ["miller_blair_2009"]
+IPSResult = ["im_pesaran_shin2003"]
+IdentificationStatus = ["rubio_ramirez2010", "arias_rubio_ramirez_waggoner2018"]
+ImpactResult = ["miller_blair_2009"]
+ImpulseResponse = ["lutkepohl2005", "kilian1998"]
+InfluenceStats = ["belsley_kuh_welsch1980", "cook1977"]
+InnovationsRepresentation = ["fernandez_villaverde_rubio_ramirez_sargent_watson2007"]
+InvertibilityResult = ["fernandez_villaverde_rubio_ramirez_sargent_watson2007", "komunjer_ng2011"]
+JohansenResult = ["johansen1991"]
+KPSSResult = ["kpss1992"]
+KaoResult = ["kao1999"]
+KernelDensity = ["silverman1986", "sheather_jones1991"]
+KernelRegression = ["nadaraya1964", "watson1964", "fan_gijbels1996"]
+LLCResult = ["levin_lin_chu2002"]
+LMSSVARResult = ["lanne_meitz_saikkonen2017", "lewis2025"]
+LMTestResult = ["rao1948", "silvey1959"]
+LPDiDResult = ["dube_girardi_jorda_taylor2023", "jorda2005"]
+LPFEVD = ["gorodnichenko_lee2020"]
+LPForecast = ["jorda2005"]
+LPIVModel = ["stock_watson2018"]
+LPImpulseResponse = ["jorda2005"]
+LPModel = ["jorda2005"]
+LRTestResult = ["wilks1938", "neyman_pearson1933"]
+LanneLuotoGMMResult = ["lanne_luoto2021", "andrews1999_msc", "hall_inoue_jana_shin2007", "newey_west1987"]
+LeontiefModel = ["leontief1936", "miller_blair_2009"]
+LewisTVVResult = ["lewis2021", "lewis2025"]
+LinearDSGE = ["sims2002"]
+LinkageResult = ["rasmussen1956", "hirschman1958", "miller_blair_2009"]
+LocalWhittleResult = ["robinson1995"]
+LogitModel = ["wooldridge2010", "cameron_trivedi2005", "mcfadden1974"]
+LowessFit = ["cleveland1979"]
+MAModel = ["box_jenkins1970"]
+MGARCHModel = ["bollerslev1990", "engle2002dcc", "aielli2013", "engle_kroner1995"]
+MSRegModel = ["hamilton1989", "kim1994", "hamilton1994"]
+MWAttentionResult = ["mackowiak_wiederholt2009", "mackowiak_wiederholt2015", "sims2003", "sims2010"]
+MarginalEffects = ["cameron_trivedi2005"]
+MarkovSwitchingSVARResult = ["rigobon2003", "lanne_lutkepohl2008", "lewis2025"]
+MaxShareResult = ["francis_owyang_roush_dicecio2014", "barsky_sims2011", "angeletos_collard_dellas2020", "uhlig2004gnp"]
+MidasForecast = ["ghysels2007", "andreou2010"]
+MidasModel = ["ghysels2007", "andreou2010", "foroni2015"]
+MincerZarnowitzResult = ["mincer_zarnowitz1969"]
+MinnesotaHyperparameters = ["litterman1986", "kadiyala_karlsson1997"]
+ModelBankMember = ["caravello_mckay_wolf2025", "christiano_trabandt_walentin2010", "geweke1999"]
+ModelSpec = ["sims2002", "fernandez_villaverde_rubio_schorfheide2016"]
+MoonPerronResult = ["moon_perron2004"]
+MultinomialLogitModel = ["mcfadden1974", "hausman_mcfadden1984", "wooldridge2010"]
+NARDLModel = ["shin_yu_greenwood_nimmo2014", "pesaran_shin_smith2001"]
+NARDLMultipliers = ["shin_yu_greenwood_nimmo2014"]
+NARDLSymmetryTest = ["shin_yu_greenwood_nimmo2014"]
+NegBinModel = ["cameron_trivedi1986", "lawless1987", "cameron_trivedi2013"]
+NegativeWeightResult = ["dechaisemartin_dhaultfoeuille2020"]
+NetworkStatsResult = ["dietzenbacher_romero_bosma2005", "gabaix2011", "miller_blair_2009"]
+NeweyWestEstimator = ["newey_west1987"]
+NgPerronResult = ["ng_perron2001"]
+NonGaussianDiagnostics = ["lanne_meitz_saikkonen2017", "jarque_bera1980"]
+NonGaussianGMMResult = ["keweloh2021", "lanne_luoto2021", "lewis2025"]
+NonGaussianMLResult = ["lanne_meitz_saikkonen2017", "lewis2025"]
+NormalityTestResult = ["jarque_bera1980", "mardia1970"]
+NormalityTestSuite = ["jarque_bera1980", "mardia1970", "doornik_hansen2008", "henze_zirkler1990"]
+NowcastBVAR = ["cimadomo2022"]
+NowcastBridge = ["banbura2023"]
+NowcastDFM = ["banbura_modugno2014", "delle_chiaie2022"]
+NowcastNews = ["banbura_modugno2014"]
+NowcastResult = ["banbura_modugno2014"]
+OPPResult = ["barnichon_mesters2023"]
+OPPSequence = ["barnichon_mesters2023"]
+ObservableSearchResult = ["giannone_reichlin2006", "forni_gambetti2014", "fernandez_villaverde_rubio_ramirez_sargent_watson2007"]
+OccBinIRF = ["guerrieri_iacoviello2015"]
+OccBinSolution = ["guerrieri_iacoviello2015"]
+OnatskiEDResult = ["onatski2010"]
+OnatskiQTestResult = ["onatski2009"]
+OrderedLogitModel = ["mccullagh1980", "brant1990", "wooldridge2010", "chesher_irish1987", "gourieroux_etal1987"]
+OrderedProbitModel = ["mccullagh1980", "wooldridge2010", "chesher_irish1987", "gourieroux_etal1987"]
+PANICResult = ["bai_ng2004", "bai_ng2010"]
+PMGModel = ["pesaran_shin_smith1999", "pesaran_smith1995", "blackburne_frank2007"]
+PPResult = ["phillips_perron1988"]
+PVARModel = ["holtz_eakin1988", "arellano_bond1991", "blundell_bond1998"]
+PVARStability = ["holtz_eakin1988"]
+PVARTestResult = ["hansen1982"]
+PanelCointRegModel = ["pedroni2000", "pedroni2001", "kao_chiang2000", "mark_sul2003"]
+PanelIVModel = ["baltagi2021", "wooldridge2010", "hausman_taylor1981"]
+PanelLogitModel = ["chamberlain1980", "wooldridge2010"]
+PanelProbitModel = ["wooldridge2010"]
+PanelRegModel = ["baltagi2021", "wooldridge2010", "beck_katz1995", "prais_winsten1954"]
+PanelTestResult = ["baltagi2021"]
+ParameterTransform = ["hansen1982"]
+ParkAddedResult = ["park1990_added", "park1992"]
+PedroniResult = ["pedroni1999", "pedroni2004"]
+PenalizedRegModel = ["tibshirani1996", "zou_hastie2005", "friedman2010", "hoerl_kennard1970", "zou2006", "belloni_chernozhukov2013"]
+PerfectForesightPath = ["sims2002"]
+PerturbationSolution = ["schmitt_grohe_uribe2004", "kim_kim_schaumburg_sims2008"]
+PesaranCIPSResult = ["pesaran2007"]
+PhillipsOuliarisResult = ["phillips_ouliaris1990", "mackinnon2010"]
+PoissonModel = ["gourieroux_monfort_trognon1984", "cameron_trivedi2013", "wooldridge2010"]
+PolicyCausalEffects = ["mckay_wolf2023", "barnichon_mesters2023", "caravello_mckay_wolf2025"]
+PolicyCounterfactual = ["mckay_wolf2023", "caravello_mckay_wolf2025"]
+PretrendTestResult = ["callaway_santanna2021"]
+PriceModelResult = ["miller_blair_2009", "oosterhaven1988"]
+ProbitModel = ["wooldridge2010", "cameron_trivedi2005"]
+ProductionNetwork = ["baqaee_farhi_2019", "baqaee_farhi_2020", "atalay_2017", "miller_blair_2009"]
+ProjectionSolution = ["judd1998", "judd_maliar_maliar_valero2014"]
+PropensityLPModel = ["angrist_jorda_kuersteiner2018"]
+ProxySVARResult = ["mertens_ravn2013", "stock_watson2018", "jentsch_lunsford2019", "montiel_olea_stock_watson2021"]
+QFMICResult = ["chen_dolado_gonzalo2021", "bai_ng2002"]
+QFMLoadingConstancyTest = ["chen_dolado_gonzalo2021"]
+QFMSpanningResult = ["chen_dolado_gonzalo2021"]
+QuantileFAVAR = ["korobilis_schroder2025", "chavleishvili_manganelli2024", "chen_dolado_gonzalo2021", "bernanke_boivin_eliasz2005"]
+QuantileFactorGrid = ["chen_dolado_gonzalo2021"]
+QuantileFactorModel = ["chen_dolado_gonzalo2021", "he_kong_yu_zhang2022", "koenker_bassett1978"]
+QuantileFactorPanelModel = ["ando_bai2020", "chen_dolado_gonzalo2021"]
+QuantileImpulseResponse = ["chavleishvili_manganelli2024"]
+QuantileRegModel = ["koenker_bassett1978", "portnoy_koenker1997", "he_pan_tan_zhou2023"]
+QuantileVARModel = ["chavleishvili_manganelli2024", "koenker_bassett1978"]
+RASResult = ["junius_oosterhaven2003", "lenzen_wood_gallego2007", "temurshoev_miller_bouwmeester2013", "bacharach1970", "miller_blair_2009"]
+RIDiscreteChoiceSolution = ["matejka_mckay2015", "caplin_dean_leahy2019"]
+RIEstimationResult = ["coibion_gorodnichenko2015", "sims2003"]
+RIIIADiagnostic = ["matejka_mckay2015"]
+RILogitModel = ["matejka_mckay2015", "caplin_dean_leahy2019"]
+RationalInattentionProblem = ["sims2003", "sims2010", "afrouzi_yang2021"]
+RegDiagnosticResult = ["white1980", "breusch_pagan1979", "koenker1981", "glejser1969", "harvey1976", "godfrey1978", "ramsey1969", "chow1960"]
+RegModel = ["wooldridge2010", "white1980"]
+RegionalFootprintResult = ["leontief1936", "miller_blair_2009"]
+RobustBayesResult = ["giacomini_kitagawa2021", "gafarov_meier_montiel_olea2018", "baumeister_hamilton2015"]
+RobustRegModel = ["huber1964", "yohai1987", "salibian_yohai2006", "huber_ronchetti2009", "brownlee1965"]
+SARIMAModel = ["box_jenkins1970", "hyndman_khandakar2008"]
+SDAResult = ["dietzenbacher_los1998", "miller_blair_2009"]
+SMMModel = ["ruge_murcia2012", "lee_ingram1991", "hansen1982"]
+STARModel = ["luukkonen1988", "terasvirta1994"]
+SURModel = ["zellner1962", "kruskal1968", "mcelroy1977", "oberhofer_kmenta1974", "henningsen_hamann2007", "grunfeld1958"]
+SVARHypothesisTest = ["lanne_meitz_saikkonen2017"]
+SVARMAModel = ["gourieroux_monfort_renne2020", "lippi_reichlin1994"]
+SVARModel = ["amisano_giannini1997", "lutkepohl2005", "sims1986"]
+SVARPattern = ["amisano_giannini1997", "lutkepohl2005", "sims1986"]
+SVARRestrictions = ["arias_rubio_ramirez_waggoner2018"]
+SVECResult = ["king_plosser_stock_watson1991", "gonzalo_ng2001", "lutkepohl2005", "warne1993"]
+SVModel = ["taylor1986", "kim_shephard_chib1998", "omori2007"]
+SVSVARResult = ["bertsche_braun2022", "lewis2025"]
+SelectionResult = ["hoover_perez1999", "hendry_krolzig2005", "pretis2018"]
+ShockRecoverabilityResult = ["forni_gambetti2014", "ravenna2007", "fernandez_villaverde_rubio_ramirez_sargent_watson2007"]
+SignIdentifiedSet = ["rubio_ramirez2010", "baumeister_hamilton2015", "fry_pagan2011", "inoue_kilian2013", "inoue_kilian2022", "montiel_olea_plagborg_moller2019"]
+SimsKalmanSolution = ["sims2003", "sims2010", "afrouzi_yang2021", "miao_wu_young2022"]
+SmoothLPModel = ["barnichon_brownlees2019"]
+SmoothTransitionSVARResult = ["lutkepohl_netsunajev2017", "lewis2025"]
+SpanningDiagnostic = ["caravello_mckay_wolf2025", "mckay_wolf2023"]
+SpectralFEVDResult = ["altissimo2010", "cristadoro2005"]
+StabilityResult = ["brown_durbin_evans1975", "edgerton_wells1994"]
+StateLPModel = ["auerbach_gorodnichenko2012"]
+StateSpaceModel = ["durbin_koopman2012", "harvey1989"]
+SteadyStateKalman = ["sims2003", "hamilton1994"]
+StructuralDFM = ["forni_giannone_lippi_reichlin2009", "forni_hallin_lippi_reichlin2005"]
+StructuralLP = ["plagborg_moller_wolf2021", "jorda2005"]
+SufficientInformationTestResult = ["forni_gambetti2014"]
+ThreeSLSModel = ["zellner_theil1962", "mcelroy1977", "henningsen_hamann2007", "grunfeld1958"]
+ThresholdModel = ["tong1990", "hansen1996", "hansen2000"]
+TimeVaryingGDFM = ["barigozzi_hallin_soccorsi_vonsachs2021", "eichler_motta_vonsachs2011"]
+TobitModel = ["tobin1958", "olsen1978", "mcdonald_moffitt1980", "wooldridge2010"]
+TruncRegModel = ["hausman_wise1977", "wooldridge2010"]
+UhligSVARResult = ["mountford_uhlig2009", "uhlig2005"]
+VARModel = ["sims1980", "lutkepohl2005"]
+VBQuantileFAVAR = ["korobilis_schroder2025", "bernanke_boivin_eliasz2005"]
+VECMForecast = ["johansen1991", "lutkepohl2005"]
+VECMGrangerResult = ["johansen1991", "lutkepohl2005"]
+VECMModel = ["johansen1991", "engle_granger1987", "lutkepohl2005", "king_plosser_stock_watson1991"]
+VECMRestrictionTest = ["johansen1991", "johansen1995", "johansen_juselius1990"]
+VarianceRatioResult = ["lo_mackinlay1988", "chow_denning1993", "wright2000", "kim2006"]
+VerticalSpecialization = ["hummels_ishii_yi2001", "koopman_wang_wei2014", "miller_blair_2009"]
+VolatilityForecast = ["engle1982", "bollerslev1986"]
+WesterlundResult = ["westerlund2007", "persyn_westerlund2008"]
+WhiteEstimator = ["white1980"]
+X13FilterResult = ["dagum_bianconcini2016", "findley1998", "gomez_maravall1996"]
+ZAResult = ["zivot_andrews1992"]
+_anderson_step = ["walker_ni2011"]
+ab = ["amisano_giannini1997", "lutkepohl2005", "sims1986"]
+abcd_representation = ["fernandez_villaverde_rubio_ramirez_sargent_watson2007"]
+adf = ["dickey_fuller1979"]
+ahn_horenstein = ["ahn_horenstein2013"]
+amengual_watson_q = ["amengual_watson2007"]
+analytical_gmm = ["hamilton1994", "hansen1982"]
+analytical_moments = ["hamilton1994", "fernandez_villaverde_rubio_schorfheide2016"]
+andrews_lu = ["andrews_lu2001"]
+andrews_test = ["andrews1993", "andrews_ploberger1994", "hansen1997"]
+arch = ["engle1982"]
+ardl = ["pesaran_shin1999", "pesaran_shin_smith2001", "narayan2005", "kripfganz_schneider2023"]
+arias = ["arias_rubio_ramirez_waggoner2018"]
+auto_arima = ["hyndman_khandakar2008"]
+bai_ng_q = ["bai_ng2007"]
+bai_perron_test = ["bai_perron1998", "bai_perron2003"]
+balance_panel = ["banbura_modugno2014"]
+bandpass_gdfm = ["cristadoro2005", "altissimo2010"]
+baxter_king = ["baxter_king1999"]
+bds_test = ["bds1996", "brock_hsieh_lebaron1991"]
+beveridge_nelson = ["beveridge_nelson1981", "morley_nelson_zivot2003"]
+bjs = ["borusyak_jaravel_spiess2024"]
+blanchard_kahn = ["blanchard_kahn1980"]
+blaschke_representations = ["lippi_reichlin1994", "gourieroux_monfort_renne2020"]
+boosted_hp = ["phillips_shi2021", "mei_phillips_shi2024"]
+breitung_eickmeier = ["breitung_eickmeier2011"]
+breitung_panel_test = ["breitung2000"]
+bvar = ["litterman1986", "kadiyala_karlsson1997", "giannone_lenza_primiceri2015"]
+callaway_santanna = ["callaway_santanna2021"]
+chen_dolado_gonzalo = ["chen_dolado_gonzalo2014"]
+cholesky = ["sims1980", "lutkepohl2005"]
+chow_test = ["chow1960"]
+coibion_gorodnichenko_test = ["coibion_gorodnichenko2015"]
+collocation_solver = ["judd1998", "judd_maliar_maliar_valero2014"]
+compare_dsge_svar_irf = ["ravenna2007", "sims2012_news", "fernandez_villaverde_rubio_ramirez_sargent_watson2007"]
+cor_test = ["kendall1938", "spearman1904", "knight1966"]
+counterfactual = ["mckay_wolf2023", "barnichon_mesters2023", "caravello_mckay_wolf2025", "auclert_etal2021", "gabaix2020", "auclert_rognlie_straub2020"]
+cusum_test = ["brown_durbin_evans1975"]
+cusumsq_test = ["brown_durbin_evans1975", "edgerton_wells1994"]
+dcov = ["szekely_rizzo_bakirov2007", "matteson_tsay2017", "lewis2025"]
+dh_causality_test = ["dumitrescu_hurlin2012", "granger1969"]
+diagnose_nongaussian_svar = ["lanne_meitz_saikkonen2017", "jarque_bera1980"]
+did_multiplegt = ["dechaisemartin_dhaultfoeuille2020"]
+dispersion_test = ["cameron_trivedi1990"]
+doornik_hansen = ["doornik_hansen2008"]
+dsge_var_logml = ["del_negro_schorfheide2004", "del_negro_etal2007"]
+dsge_var_prior = ["del_negro_schorfheide2004", "del_negro_etal2007"]
+edf_test = ["anderson_darling1954", "stephens1974", "lilliefors1967", "dallal_wilkinson1986", "marsaglia_tsang_wang2003"]
+egarch = ["nelson1991"]
+engle_granger = ["engle_granger1987"]
+engle_granger_test = ["engle_granger1987", "mackinnon2010"]
+equality_test = ["mann_whitney1947", "kruskal_wallis1952", "wilcoxon1945", "bartlett1937", "brown_forsythe1974", "vanderwaerden1952"]
+ers_test = ["ers1996"]
+estimate_3sls = ["zellner_theil1962", "mcelroy1977"]
+estimate_arfima = ["sowell1992", "hosking1981", "jensen_nielsen2014"]
+estimate_cointreg = ["phillips_hansen1990", "park1992", "saikkonen1991", "stock_watson1993"]
+estimate_dsge_bayes = ["herbst_schorfheide2015", "herbst_schorfheide2014", "an_schorfheide2007"]
+estimate_dsge_var = ["del_negro_schorfheide2004", "del_negro_etal2007"]
+estimate_elastic_net = ["zou_hastie2005", "friedman2010", "zou2006"]
+estimate_gdfm = ["forni_hallin_lippi_reichlin2000", "forni_hallin_lippi_reichlin2005"]
+estimate_gdfm_fhlz = ["forni_hallin_lippi_zaffaroni2015", "forni_hallin_lippi_zaffaroni2017"]
+estimate_gdfm_i1 = ["barigozzi_lippi_luciani2021"]
+estimate_heckman = ["heckman1979", "greene2018", "wooldridge2010"]
+estimate_iv = ["wooldridge2010", "staiger_stock1997"]
+estimate_lanne_luoto_gmm = ["lanne_luoto2021", "andrews1999_msc", "hall_inoue_jana_shin2007", "newey_west1987"]
+estimate_lasso = ["tibshirani1996", "friedman2010"]
+estimate_lms_svar = ["lanne_meitz_saikkonen2017"]
+estimate_logit = ["wooldridge2010", "cameron_trivedi2005", "mcfadden1974"]
+estimate_mlogit = ["mcfadden1974", "hausman_mcfadden1984", "wooldridge2010"]
+estimate_nbreg = ["cameron_trivedi1986", "lawless1987"]
+estimate_ologit = ["mccullagh1980", "brant1990", "wooldridge2010"]
+estimate_oprobit = ["mccullagh1980", "wooldridge2010"]
+estimate_pmg = ["pesaran_shin_smith1999", "pesaran_smith1995", "blackburne_frank2007"]
+estimate_poisson = ["gourieroux_monfort_trognon1984", "cameron_trivedi2013"]
+estimate_probit = ["wooldridge2010", "cameron_trivedi2005"]
+estimate_qfavar = ["korobilis_schroder2025", "chavleishvili_manganelli2024", "bernanke_boivin_eliasz2005"]
+estimate_qfm = ["chen_dolado_gonzalo2021", "he_kong_yu_zhang2022"]
+estimate_qreg = ["koenker_bassett1978", "portnoy_koenker1997", "he_pan_tan_zhou2023"]
+estimate_qvar = ["chavleishvili_manganelli2024"]
+estimate_reg = ["wooldridge2010", "white1980"]
+estimate_ri = ["coibion_gorodnichenko2015", "sims2003"]
+estimate_ri_logit = ["matejka_mckay2015", "caplin_dean_leahy2019"]
+estimate_ridge = ["hoerl_kennard1970", "friedman2010"]
+estimate_robust = ["huber1964", "yohai1987", "salibian_yohai2006", "huber_ronchetti2009"]
+estimate_ssvarma = ["gourieroux_monfort_renne2020", "gourieroux_monfort_renne2017", "lippi_reichlin1994"]
+estimate_statespace = ["durbin_koopman2012", "harvey1989"]
+estimate_structural_dfm = ["forni_giannone_lippi_reichlin2009", "forni_hallin_lippi_reichlin2005"]
+estimate_sur = ["zellner1962", "kruskal1968", "mcelroy1977", "oberhofer_kmenta1974"]
+estimate_tobit = ["tobin1958", "olsen1978", "mcdonald_moffitt1980"]
+estimate_truncreg = ["hausman_wise1977", "wooldridge2010"]
+estimate_tv_gdfm = ["barigozzi_hallin_soccorsi_vonsachs2021", "eichler_motta_vonsachs2011"]
+estimate_tvp_reg = ["harvey1989", "durbin_koopman2012"]
+estimate_xtqreg_factors = ["ando_bai2020", "chen_dolado_gonzalo2021"]
+euler_gmm = ["hansen_singleton1982", "hansen1982"]
+eurocoin_indicator = ["altissimo2010", "cristadoro2005"]
+external_volatility = ["rigobon2003", "lewis2025"]
+factor_break_test = ["breitung_eickmeier2011", "chen_dolado_gonzalo2014", "han_inoue2015"]
+fastica = ["hyvarinen1999", "lewis2025"]
+favar = ["bernanke_boivin_eliasz2005", "stock_watson2002"]
+fd_gmm = ["arellano_bond1991"]
+fisher_johansen_test = ["maddala_wu1999", "choi2001", "johansen1991"]
+fisher_panel_test = ["maddala_wu1999", "choi2001"]
+fred_md = ["mccracken_ng2016"]
+fred_qd = ["mccracken_ng2020"]
+fundamentalness_regime = ["gourieroux_monfort_renne2020", "lippi_reichlin1994"]
+garch = ["bollerslev1986"]
+garch_midas = ["engle_ghysels_sohn2013", "ghysels2007", "bollerslev1986"]
+gensys = ["sims2002"]
+girf = ["pesaran_shin1998"]
+gjr_garch = ["glosten_jagannathan_runkle1993"]
+gmm = ["hansen1982"]
+gmm_moments = ["keweloh2021", "lanne_luoto2021", "lewis2025"]
+gph_test = ["geweke_porter_hudak1983"]
+granger = ["granger1969", "lutkepohl2005"]
+granger_test = ["granger1969", "lutkepohl2005"]
+growth_at_risk = ["adrian_boyarchenko_giannone2019", "chernozhukov_fernandez_val_galichon2010", "chen_dolado_gonzalo2021"]
+gsadf_test = ["psy2015", "psy2011", "phillips_shi2020"]
+hadri_test = ["hadri2000"]
+hallin_liska = ["hallin_liska2007"]
+hamilton_filter = ["hamilton2018filter"]
+han_inoue = ["han_inoue2015"]
+hansen_instability_test = ["hansen1992_instability"]
+hegy_test = ["hegy1990", "beaulieu_miron1993"]
+henze_zirkler = ["henze_zirkler1990"]
+hp_filter = ["hodrick_prescott1997"]
+hsic = ["gretton2005", "lewis2025"]
+ic_criteria_gdfm = ["forni_hallin_lippi_reichlin2000", "hallin_liska2007"]
+ic_criteria_qfm = ["chen_dolado_gonzalo2021", "bai_ng2002"]
+identify_cvm = ["herwartz_plodt2016"]
+implied_cg_slope = ["coibion_gorodnichenko2015"]
+influence_stats = ["belsley_kuh_welsch1980", "cook1977"]
+innovations_representation = ["fernandez_villaverde_rubio_ramirez_sargent_watson2007"]
+io = ["leontief1936", "ghosh1958", "miller_blair_2009", "baqaee_farhi_2019"]
+ips_test = ["im_pesaran_shin2003"]
+irf_matching = ["christiano_eichenbaum_evans2005"]
+is_invertible = ["fernandez_villaverde_rubio_ramirez_sargent_watson2007", "komunjer_ng2011"]
+jade = ["cardoso_souloumiac1993", "lewis2025"]
+jarque_bera = ["jarque_bera1980"]
+johansen = ["johansen1991"]
+kao_test = ["kao1999"]
+kernel_density = ["silverman1986", "sheather_jones1991"]
+kernel_reg = ["nadaraya1964", "watson1964", "fan_gijbels1996"]
+klein = ["klein2000"]
+kpss = ["kpss1992"]
+lewis_tvv = ["lewis2021", "lewis2025"]
+llc_test = ["levin_lin_chu2002"]
+lm_test = ["rao1948", "silvey1959"]
+lms = ["lanne_meitz_saikkonen2017", "lewis2025"]
+lms_project_B = ["lanne_meitz_saikkonen2017"]
+local_level = ["durbin_koopman2012"]
+local_linear_trend = ["harvey1989"]
+local_whittle = ["robinson1995"]
+long_run = ["blanchard_quah1989"]
+lowess = ["cleveland1979"]
+lp_did = ["dube_girardi_jorda_taylor2023", "jorda2005"]
+lr_test = ["wilks1938", "neyman_pearson1933"]
+lrvar = ["andrews1991", "newey_west1994", "andrews_monahan1992", "den_haan_levin1997"]
+mardia = ["mardia1970"]
+markov_switching = ["rigobon2003", "lanne_lutkepohl2008", "lewis2025"]
+max_share = ["francis_owyang_roush_dicecio2014", "barsky_sims2011", "angeletos_collard_dellas2020", "uhlig2004gnp"]
+midas = ["ghysels2007", "andreou2010", "foroni2015"]
+mixture_normal = ["lanne_meitz_saikkonen2017", "lewis2025"]
+mixture_normal_asym = ["lanne_meitz_saikkonen2017", "gourieroux_monfort_renne2020", "lewis2025"]
+moon_perron_test = ["moon_perron2004"]
+ms = ["hamilton1989", "kim1994"]
+ms_ar = ["hamilton1989", "kim1994"]
+nardl = ["shin_yu_greenwood_nimmo2014", "pesaran_shin_smith2001"]
+narrative = ["antolin_diaz_rubio_ramirez2018"]
+newey_west = ["newey_west1987"]
+ngperron = ["ng_perron2001"]
+nongaussian_ml = ["lanne_meitz_saikkonen2017", "lewis2025"]
+nowcast_bridge = ["banbura2023"]
+nowcast_bvar = ["cimadomo2022"]
+nowcast_dfm = ["banbura_modugno2014", "delle_chiaie2022"]
+nowcast_gdfm = ["altissimo2010", "forni_hallin_lippi_reichlin2005"]
+nowcast_news = ["banbura_modugno2014"]
+occbin = ["guerrieri_iacoviello2015"]
+occbin_irf = ["guerrieri_iacoviello2015"]
+occbin_solve = ["guerrieri_iacoviello2015"]
+onatski_ed = ["onatski2010"]
+onatski_q_select = ["onatski2009"]
+onatski_q_test = ["onatski2009"]
+panel_between = ["baltagi2021", "wooldridge2010"]
+panel_cre = ["baltagi2021", "mundlak1978"]
+panel_fd = ["baltagi2021", "wooldridge2010"]
+panel_fe = ["baltagi2021", "wooldridge2010"]
+panel_iv = ["baltagi2021", "wooldridge2010", "hausman_taylor1981"]
+panel_logit = ["chamberlain1980", "wooldridge2010"]
+panel_probit = ["wooldridge2010"]
+panel_re = ["baltagi2021", "wooldridge2010", "mundlak1978"]
+panic_test = ["bai_ng2004", "bai_ng2010"]
+park_added_test = ["park1990_added", "park1992"]
+pedroni_test = ["pedroni1999", "pedroni2004"]
+perfect_foresight = ["sims2002"]
+perturbation_solver = ["schmitt_grohe_uribe2004", "kim_kim_schaumburg_sims2008", "kamenik2005"]
+pesaran_cips_test = ["pesaran2007"]
+pfi_solver = ["coleman1990", "judd1998"]
+phillips_ouliaris_test = ["phillips_ouliaris1990", "mackinnon2010"]
+pml = ["lanne_meitz_saikkonen2017", "lewis2025"]
+poor_mans_invertibility = ["fernandez_villaverde_rubio_ramirez_sargent_watson2007", "komunjer_ng2011"]
+population_var = ["ravenna2007", "fernandez_villaverde_rubio_ramirez_sargent_watson2007"]
+pp = ["phillips_perron1988"]
+proxy = ["mertens_ravn2013", "stock_watson2018", "jentsch_lunsford2019", "montiel_olea_stock_watson2021"]
+pvar = ["holtz_eakin1988", "arellano_bond1991", "blundell_bond1998"]
+pwt = ["feenstra_etal2015"]
+qfavar_panel_forecast = ["korobilis_schroder2025", "chernozhukov_fernandez_val_galichon2010"]
+qfavar_panel_irf = ["korobilis_schroder2025", "bernanke_boivin_eliasz2005"]
+qirf = ["chavleishvili_manganelli2024"]
+rational_inattention_jacobian = ["sims2003", "auclert_rognlie_straub2020"]
+recursive_residuals = ["brown_durbin_evans1975"]
+ri_iia_diagnostic = ["matejka_mckay2015"]
+sadf_test = ["psy2011", "psy2015"]
+sdfm_panel_irf = ["forni_giannone_lippi_reichlin2009", "forni_hallin_lippi_reichlin2005"]
+search_invertible_observables = ["giannone_reichlin2006", "forni_gambetti2014", "fernandez_villaverde_rubio_ramirez_sargent_watson2007"]
+select_dsge_var_lambda = ["del_negro_schorfheide2004", "del_negro_etal2007"]
+select_gmm_moments = ["andrews1999_msc", "hall_inoue_jana_shin2007", "lanne_luoto2021"]
+select_variables = ["hoover_perez1999", "hendry_krolzig2005", "pretis2018"]
+setar = ["tong1990", "hansen2000"]
+shock_recoverability = ["forni_gambetti2014", "ravenna2007", "fernandez_villaverde_rubio_ramirez_sargent_watson2007"]
+sign = ["uhlig2005"]
+skew_normal = ["lanne_meitz_saikkonen2017", "lewis2025"]
+smm = ["ruge_murcia2012", "lee_ingram1991", "hansen1982"]
+smooth_transition = ["lutkepohl_netsunajev2017", "lewis2025"]
+sobi = ["belouchrani1997", "lewis2025"]
+solve_lyapunov = ["hamilton1994", "fernandez_villaverde_rubio_schorfheide2016", "bartels_stewart1972"]
+solve_mw_attention = ["mackowiak_wiederholt2009", "mackowiak_wiederholt2015", "sims2003"]
+solve_ri_discrete = ["matejka_mckay2015", "caplin_dean_leahy2019"]
+solve_ri_kalman = ["sims2003", "sims2010", "afrouzi_yang2021", "miao_wu_young2022"]
+solve_ri_transition = ["afrouzi_yang2021", "sims2003"]
+spectral_fevd = ["altissimo2010", "cristadoro2005"]
+ssvarma_filter_shocks = ["gourieroux_monfort_renne2020"]
+star = ["luukkonen1988", "terasvirta1994"]
+steady_state_kalman = ["sims2003", "hamilton1994"]
+structural_dfm = ["forni_giannone_lippi_reichlin2009", "forni_hallin_lippi_reichlin2005"]
+student_t = ["lanne_meitz_saikkonen2017", "lewis2025"]
+sun_abraham = ["sun_abraham2021"]
+sv = ["taylor1986", "kim_shephard_chib1998", "omori2007"]
+sv_em = ["bertsche_braun2022", "lewis2025"]
+svec = ["king_plosser_stock_watson1991", "gonzalo_ng2001", "lutkepohl2005", "warne1993"]
+system_gmm = ["blundell_bond1998"]
+test_fundamentalness = ["chen_choi_escanciano2017"]
+test_qfm_loading_constancy = ["chen_dolado_gonzalo2021"]
+test_qfm_spanning = ["chen_dolado_gonzalo2021"]
+test_sufficient_information = ["forni_gambetti2014"]
+test_svar_hypothesis = ["lanne_meitz_saikkonen2017"]
+threshold = ["tong1990", "hansen2000"]
+to_abcd = ["fernandez_villaverde_rubio_ramirez_sargent_watson2007", "sims2003"]
+to_statespace = ["sims2003", "luo2008"]
+twfe = ["goodman_bacon2021"]
+variance_ratio_test = ["lo_mackinlay1988", "chow_denning1993", "wright2000", "kim2006"]
+vecm = ["johansen1991", "engle_granger1987", "lutkepohl2005"]
+vfi_solver = ["stokey_lucas_prescott1989", "howard1960", "judd1998", "santos_rust2003"]
+westerlund_test = ["westerlund2007", "persyn_westerlund2008"]
+white = ["white1980"]
+windmeijer = ["windmeijer2005"]
+x13_filter = ["dagum_bianconcini2016", "findley1998", "gomez_maravall1996"]
+za = ["zivot_andrews1992"]

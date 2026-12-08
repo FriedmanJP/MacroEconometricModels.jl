@@ -442,44 +442,70 @@ function _weights_are_uniform(w::AbstractVector)
 end
 
 # =============================================================================
-# Scoped Single-Thread BLAS & Dynamic Work-Stealing Pool (#945, #947, #948)
+# Lazy Process-Scoped Dictionaries (OncePerProcess-backed, #988)
 # =============================================================================
 
-const _BLAS_PIN_LOCK = ReentrantLock()
-const _BLAS_PIN_DEPTH = Ref(0)
-const _BLAS_PREV_THREADS = Ref(1)
+"""
+    _LazyDict{K,V,F} <: AbstractDict{K,V}
+
+Read-only dictionary backed by a `Base.OncePerProcess{Dict{K,V},F}` loader so
+large static lookup tables (bibliographic references, critical values) live in
+`data/*.toml` and are parsed on first access without bloating pkgimage `.dylib`.
+"""
+struct _LazyDict{K,V,F} <: AbstractDict{K,V}
+    loader::Base.OncePerProcess{Dict{K,V},F}
+end
+_LazyDict{K,V}(f::F) where {K,V,F} = _LazyDict{K,V,F}(Base.OncePerProcess{Dict{K,V}}(f))
+
+@inline _materialize(d::_LazyDict) = d.loader()
+Base.getindex(d::_LazyDict, k) = _materialize(d)[k]
+Base.get(d::_LazyDict, k, default) = get(_materialize(d), k, default)
+Base.get(f::Base.Callable, d::_LazyDict, k) = get(f, _materialize(d), k)
+Base.haskey(d::_LazyDict, k) = haskey(_materialize(d), k)
+Base.keys(d::_LazyDict) = keys(_materialize(d))
+Base.values(d::_LazyDict) = values(_materialize(d))
+Base.length(d::_LazyDict) = length(_materialize(d))
+Base.isempty(d::_LazyDict) = isempty(_materialize(d))
+Base.iterate(d::_LazyDict) = iterate(_materialize(d))
+Base.iterate(d::_LazyDict, state) = iterate(_materialize(d), state)
+Base.pairs(d::_LazyDict) = pairs(_materialize(d))
+Base.copy(d::_LazyDict) = copy(_materialize(d))
+
+# =============================================================================
+# Scoped Single-Thread BLAS & Dynamic Work-Stealing Pool (#945, #947, #948, #988)
+# =============================================================================
+
+mutable struct _BlasPinState
+    depth::Int
+    prev_threads::Int
+end
+const _BLAS_PIN_STATE = Base.Lockable(_BlasPinState(0, 1), ReentrantLock())
 
 """
     _with_single_blas_thread(f)
 
 Execute `f()` with `BLAS.set_num_threads(1)` whenever `Threads.nthreads() > 1`,
 restoring the previous BLAS thread count on exit. Reentrant and safe under
-concurrent tasks (refcounted behind a lock) so nested or parallel callers never
-race on `BLAS.set_num_threads`.
+concurrent tasks (refcounted behind `Base.Lockable`) so nested or parallel
+callers never race on `BLAS.set_num_threads`.
 """
 function _with_single_blas_thread(f::F) where {F}
-    lock(_BLAS_PIN_LOCK)
-    try
-        if _BLAS_PIN_DEPTH[] == 0
+    lock(_BLAS_PIN_STATE) do st
+        if st.depth == 0
             prev = BLAS.get_num_threads()
-            _BLAS_PREV_THREADS[] = prev
+            st.prev_threads = prev
             prev > 1 && BLAS.set_num_threads(1)
         end
-        _BLAS_PIN_DEPTH[] += 1
-    finally
-        unlock(_BLAS_PIN_LOCK)
+        st.depth += 1
     end
     try
         return f()
     finally
-        lock(_BLAS_PIN_LOCK)
-        try
-            _BLAS_PIN_DEPTH[] -= 1
-            if _BLAS_PIN_DEPTH[] == 0 && _BLAS_PREV_THREADS[] > 1
-                BLAS.set_num_threads(_BLAS_PREV_THREADS[])
+        lock(_BLAS_PIN_STATE) do st
+            st.depth -= 1
+            if st.depth == 0 && st.prev_threads > 1
+                BLAS.set_num_threads(st.prev_threads)
             end
-        finally
-            unlock(_BLAS_PIN_LOCK)
         end
     end
 end

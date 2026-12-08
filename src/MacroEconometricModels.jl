@@ -71,6 +71,7 @@ using Dates
 using Printf
 using Downloads
 import SHA
+import TOML
 using DelimitedFiles
 import ForwardDiff
 import NLopt
