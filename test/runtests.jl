@@ -38,6 +38,7 @@ const TEST_GROUPS = [
         "core/test_logging.jl",
         "core/test_diagnostic_lint.jl",
         "core/test_keyword_lint.jl",
+        "harness/api_lint.jl",
         "core/test_repro.jl",
         "core/test_utils.jl",
         "core/test_edge_cases.jl",
