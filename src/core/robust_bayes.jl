@@ -491,15 +491,7 @@ function _draws_identified_set_bounds(model::VARModel{T}, restrictions::SVARRest
         nothing
     end
 
-    if threaded && n_draws > 1 && Threads.nthreads() > 1
-        Threads.@threads for d in 1:n_draws
-            draw_one(d)
-        end
-    else
-        for d in 1:n_draws
-            draw_one(d)
-        end
-    end
+    _parallel_for(draw_one, n_draws; threaded=threaded, greedy=true)
 
     any(accepted) || throw(IdentificationError(
         "Identified set is empty (no admissible Q in $n_draws draws)"))
@@ -870,15 +862,7 @@ function identify_robust_bayes(
         nothing
     end
 
-    if threaded && n_samples > 1 && Threads.nthreads() > 1
-        Threads.@threads for s in 1:n_samples
-            process_draw(s)
-        end
-    else
-        for s in 1:n_samples
-            process_draw(s)
-        end
-    end
+    _parallel_for(process_draw, n_samples; threaded=threaded, greedy=true)
     if nlopt_nonconv[] > 0
         @warn "identify_robust_bayes: NLopt did not converge in $(nlopt_nonconv[]) optimization solve(s) across posterior draws (maxeval=400); identified-set bounds may be conservative."
     end

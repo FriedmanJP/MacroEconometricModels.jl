@@ -667,14 +667,14 @@ function _qfm_pan_vcov_boot(Y_mat::Matrix{T}, W_arr::Array{T,3}, r::Int, tau::T,
         return nothing
     end
 
-    if threaded && Threads.nthreads() > 1 && n_boot > 1
+    if _should_thread(threaded) && n_boot > 1
         nw = min(n_boot, Threads.nthreads())
         Y_pool = [Matrix{T}(undef, N, T_obs) for _ in 1:nw]
         W_pool = [Array{T,3}(undef, N, T_obs, p) for _ in 1:nw]
         idx_pool = [Vector{Int}(undef, N) for _ in 1:nw]
         base, rem = divrem(n_boot, nw)
-        _with_single_blas_thread() do
-            Threads.@threads for c in 1:nw
+        _with_parallel_region() do
+            Threads.@threads :dynamic for c in 1:nw
                 s = (c - 1) * base + min(c - 1, rem) + 1
                 len = base + (c <= rem ? 1 : 0)
                 for b in s:(s + len - 1)

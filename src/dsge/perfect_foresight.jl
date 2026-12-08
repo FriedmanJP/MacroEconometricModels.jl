@@ -565,17 +565,8 @@ function _pf_residual_packed!(F::AbstractVector, x::AbstractVector, spec::ModelS
     y_ss = spec.steady_state
     θ = spec.param_values
     fns = spec.residual_fns
-    if _pf_use_threads(Tp)
-        # :dynamic: :static cannot nest or run concurrently (Windows CI
-        # is one process with @spawn workers; NonlinearSolve may also
-        # evaluate f from a worker).
-        Threads.@threads :dynamic for t in 1:Tp
-            _pf_residual_at!(F, x, t, n, Tp, y_ss, θ, fns, shocks)
-        end
-    else
-        @inbounds for t in 1:Tp
-            _pf_residual_at!(F, x, t, n, Tp, y_ss, θ, fns, shocks)
-        end
+    _parallel_for(Tp; threaded=_pf_use_threads(Tp)) do t
+        _pf_residual_at!(F, x, t, n, Tp, y_ss, θ, fns, shocks)
     end
     return nothing
 end
@@ -983,18 +974,9 @@ end
 
 function _pf_compute_blocks!(cache::_PFJacCache{T}, x::AbstractVector, spec::ModelSpec{T},
                              shocks::AbstractMatrix, Tp::Int) where {T}
-    if _pf_use_threads(Tp)
-        # Private workspace per period: threadid() is not 1:nthreads() on
-        # Julia 1.11+ (interactive pool), so a shared workspaces[tid] races.
-        Threads.@threads :dynamic for t in 1:Tp
-            ws = _pf_thread_ws(cache.n, T)
-            _pf_period_blocks!(cache, x, t, spec, shocks, ws)
-        end
-    else
-        ws = cache.workspaces[1]
-        @inbounds for t in 1:Tp
-            _pf_period_blocks!(cache, x, t, spec, shocks, ws)
-        end
+    _parallel_for_worksteal(Tp; n_workers=length(cache.workspaces),
+                            threaded=_pf_use_threads(Tp)) do t, w
+        _pf_period_blocks!(cache, x, t, spec, shocks, cache.workspaces[w])
     end
     return nothing
 end

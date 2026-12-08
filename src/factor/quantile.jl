@@ -892,13 +892,13 @@ function _qfm_se_bootstrap(X_proc::Matrix{T}, F_hat::Matrix{T}, Λ_hat::Matrix{T
         return nothing
     end
 
-    if threaded && Threads.nthreads() > 1 && n_boot > 1
+    if _should_thread(threaded) && n_boot > 1
         n_workers = min(n_boot, Threads.nthreads())
         X_pool = [Matrix{T}(undef, T_obs, N) for _ in 1:n_workers]
         Xt_pool = [Matrix{T}(undef, N, T_obs) for _ in 1:n_workers]
         base, rem = divrem(n_boot, n_workers)
-        _with_single_blas_thread() do
-            Threads.@threads for c in 1:n_workers
+        _with_parallel_region() do
+            Threads.@threads :dynamic for c in 1:n_workers
                 local X_w = X_pool[c]
                 local X_wt = Xt_pool[c]
                 start_b = (c - 1) * base + min(c - 1, rem) + 1
@@ -1907,8 +1907,8 @@ function estimate_qfm(X::AbstractMatrix{T},
         return nothing
     end
 
-    if threaded && Threads.nthreads() > 1 && M > 1
-        Threads.@threads for j in 1:M
+    if _should_thread(threaded) && M > 1
+        _parallel_for(M; threaded=true) do j
             _fit_slot(j, false)
         end
     else
@@ -2506,7 +2506,7 @@ function _qfm_grid_constancy_core(m1::QuantileFactorModel{T}, m2::QuantileFactor
         return nothing
     end
 
-    if threaded && Threads.nthreads() > 1 && n_boot > 1
+    if _should_thread(threaded) && n_boot > 1
         n_workers = min(n_boot, Threads.nthreads())
         X_pool = [Matrix{T}(undef, T_obs, N) for _ in 1:n_workers]
         Xt_pool = [Matrix{T}(undef, N, T_obs) for _ in 1:n_workers]
@@ -2514,8 +2514,8 @@ function _qfm_grid_constancy_core(m1::QuantileFactorModel{T}, m2::QuantileFactor
         F1_pool = [Matrix{T}(undef, T_obs, r1) for _ in 1:n_workers]
         F2_pool = [Matrix{T}(undef, T_obs, r2) for _ in 1:n_workers]
         base, rem = divrem(n_boot, n_workers)
-        _with_single_blas_thread() do
-            Threads.@threads for c in 1:n_workers
+        _with_parallel_region() do
+            Threads.@threads :dynamic for c in 1:n_workers
                 start_b = (c - 1) * base + min(c - 1, rem) + 1
                 len_b = base + (c <= rem ? 1 : 0)
                 for b in start_b:(start_b + len_b - 1)

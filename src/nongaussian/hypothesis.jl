@@ -1374,7 +1374,7 @@ function _lmshyp_bootstrap_pvalue(hyp::_SVARHypothesisSpec, stat_obs::T,
     boot_stats = fill(T(NaN), n_boot)
     boot_max_iter = min(max_iter, 250)
 
-    Threads.@threads for b in 1:n_boot
+    _parallel_for(n_boot) do b
         local_rng = Random.Xoshiro(seeds[b])
         boot_stats[b] = _suppress_warnings() do
             try

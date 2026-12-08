@@ -484,7 +484,7 @@ const _BLAS_PIN_STATE = Base.Lockable(_BlasPinState(0, 1), ReentrantLock())
 """
     _with_single_blas_thread(f)
 
-Execute `f()` with `BLAS.set_num_threads(1)` whenever `Threads.nthreads() > 1`,
+Execute `f()` with `BLAS.set_num_threads(1)` whenever `BLAS.get_num_threads() > 1`,
 restoring the previous BLAS thread count on exit. Reentrant and safe under
 concurrent tasks (refcounted behind `Base.Lockable`) so nested or parallel
 callers never race on `BLAS.set_num_threads`.
@@ -510,30 +510,96 @@ function _with_single_blas_thread(f::F) where {F}
     end
 end
 
+const _IN_PARALLEL_REGION = Base.ScopedValues.ScopedValue(false)
+
 """
-    _parallel_for_worksteal(f, N::Int; n_workers::Int=Threads.nthreads())
+    _should_thread(threaded::Bool=true) -> Bool
+
+Return `true` when outer parallelism should be used: `threaded` is requested,
+multiple Julia threads are available, and the current task is not already
+inside a parallel region (`_IN_PARALLEL_REGION[] == false`).
+"""
+@inline _should_thread(threaded::Bool=true) =
+    threaded && Threads.nthreads() > 1 && !_IN_PARALLEL_REGION[]
+
+"""
+    _with_parallel_region(f)
+
+Execute `f()` with `BLAS.set_num_threads(1)` and `_IN_PARALLEL_REGION => true`
+(propagated dynamically via `Base.ScopedValues` to all child tasks), preventing
+BLAS oversubscription and nested thread-pool contention.
+"""
+function _with_parallel_region(f::F) where {F}
+    _with_single_blas_thread() do
+        Base.ScopedValues.with(_IN_PARALLEL_REGION => true) do
+            f()
+        end
+    end
+end
+
+"""
+    _parallel_for(f, indices; threaded=true, greedy=false)
+    _parallel_for(f, N::Int; threaded=true, greedy=false)
+
+Execute `f(idx)` for each `idx` in `indices` (or `1:N`). Runs serially whenever
+`!_should_thread(threaded)` or `length(indices) <= 1`; otherwise wraps execution
+in `_with_parallel_region()` using `Threads.@threads :greedy` (for skewed /
+variable-cost iterations) or `Threads.@threads :dynamic`.
+"""
+function _parallel_for(f::F, indices::AbstractVector;
+                       threaded::Bool=true, greedy::Bool=false) where {F}
+    if !_should_thread(threaded) || length(indices) <= 1
+        for idx in indices
+            f(idx)
+        end
+        return nothing
+    end
+    _with_parallel_region() do
+        if greedy
+            Threads.@threads :greedy for idx in indices
+                f(idx)
+            end
+        else
+            Threads.@threads :dynamic for idx in indices
+                f(idx)
+            end
+        end
+    end
+    return nothing
+end
+
+@inline _parallel_for(f::F, N::Int; threaded::Bool=true, greedy::Bool=false) where {F} =
+    _parallel_for(f, 1:N; threaded=threaded, greedy=greedy)
+
+"""
+    _parallel_for_worksteal(f, N::Int; n_workers::Int=Threads.nthreads(), threaded::Bool=true)
 
 Dynamic work-stealing loop over `1:N`. Calls `f(j, w)`
 where `j ∈ 1:N` is the item index and `w ∈ 1:nw` is a stable worker-slot index
 owned exclusively by one task for the entire run (never `Threads.threadid()`),
-eliminating static-chunk stragglers and `threadid()` migration hazards.
+eliminating static-chunk stragglers and `threadid()` migration hazards. Respects
+`_should_thread(threaded)` and wraps worker execution in `_with_parallel_region()`.
 """
-function _parallel_for_worksteal(f::F, N::Int; n_workers::Int=Threads.nthreads()) where {F}
+function _parallel_for_worksteal(f::F, N::Int;
+                                 n_workers::Int=Threads.nthreads(),
+                                 threaded::Bool=true) where {F}
     N <= 0 && return nothing
     nw = min(max(n_workers, 1), N)
-    if nw <= 1
+    if !_should_thread(threaded) || nw <= 1
         for j in 1:N
             f(j, 1)
         end
         return nothing
     end
-    next_j = Threads.Atomic{Int}(1)
-    @sync for w in 1:nw
-        Threads.@spawn begin
-            while true
-                j = Threads.atomic_add!(next_j, 1)
-                j > N && break
-                f(j, w)
+    _with_parallel_region() do
+        next_j = Threads.Atomic{Int}(1)
+        @sync for w in 1:nw
+            Threads.@spawn begin
+                while true
+                    j = Threads.atomic_add!(next_j, 1)
+                    j > N && break
+                    f(j, w)
+                end
             end
         end
     end

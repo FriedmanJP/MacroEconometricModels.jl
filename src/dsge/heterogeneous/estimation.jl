@@ -596,28 +596,14 @@ function _ha_estimate_dsge_bayes(spec::ModelSpec{T}, data::AbstractMatrix,
         chain_draws = Vector{Matrix{T}}(undef, n_chains)
         chain_lp = Vector{Vector{T}}(undef, n_chains)
         chain_acc = Vector{T}(undef, n_chains)
-        _with_single_blas_thread() do
-            if Threads.nthreads() > 1
-                Threads.@threads :dynamic for c in 1:n_chains
-                    local_rng = Xoshiro(chain_seeds[c])
-                    d_c, lp_c, acc_c = _ha_mh_single_chain(
-                        ll_fn, prior, theta0_sorted, n_draws, burnin,
-                        proposal_scale, adapt_interval, local_rng, c > 1)
-                    chain_draws[c] = d_c
-                    chain_lp[c] = lp_c
-                    chain_acc[c] = acc_c
-                end
-            else
-                for c in 1:n_chains
-                    local_rng = Xoshiro(chain_seeds[c])
-                    d_c, lp_c, acc_c = _ha_mh_single_chain(
-                        ll_fn, prior, theta0_sorted, n_draws, burnin,
-                        proposal_scale, adapt_interval, local_rng, c > 1)
-                    chain_draws[c] = d_c
-                    chain_lp[c] = lp_c
-                    chain_acc[c] = acc_c
-                end
-            end
+        _parallel_for(n_chains) do c
+            local_rng = Xoshiro(chain_seeds[c])
+            d_c, lp_c, acc_c = _ha_mh_single_chain(
+                ll_fn, prior, theta0_sorted, n_draws, burnin,
+                proposal_scale, adapt_interval, local_rng, c > 1)
+            chain_draws[c] = d_c
+            chain_lp[c] = lp_c
+            chain_acc[c] = acc_c
         end
         post_draws = reduce(vcat, chain_draws)
         post_log_posterior = reduce(vcat, chain_lp)

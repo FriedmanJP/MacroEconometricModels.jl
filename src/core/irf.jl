@@ -391,56 +391,76 @@ function _simulate_irfs(model::VARModel{T}, method::Symbol, horizon::Int,
         end
 
         if stationary_only
-            # Rejection sampling with DETERMINISTIC slot assignment (C-02): seed each of the
-            # 1:max_iter iterations by its index, write each passing draw into a staging buffer
-            # at its iteration index, then keep the first `reps` passing draws IN INDEX ORDER.
-            # Result is invariant to thread scheduling / JULIA_NUM_THREADS.
+            # Batched rejection sampling with DETERMINISTIC slot assignment (C-02, #990):
+            # pre-draw all `max_iter` seeds upfront, evaluate in batches in ascending index
+            # order, and stop as soon as `reps` stationary draws are collected. Bit-identical
+            # across JULIA_NUM_THREADS without doing 10x wasted work.
             max_iter = 10 * reps
-            staging = zeros(T, max_iter, horizon, n, n)
-            passed = fill(false, max_iter)
-            relabeled = fill(false, max_iter)
             seeds = rand(rng, UInt64, max_iter)
-            Threads.@threads for it in 1:max_iter
-                local_rng = Random.Xoshiro(seeds[it])
-                _suppress_warnings() do
-                    U_boot, kw_boot = _resample_for_method(U, Z_eff, bootstrap, local_rng, kwargs;
-                                                           block_length=block_length, wild_dist=wild_dist)
-                    Y_boot = _simulate_var(Y_init, B_dgp, U_boot, T_eff + p)
-                    m = estimate_var(Y_boot, p; check_stability=false)
-                    m = _apply_boot_bias_correction(m, Psi, n, p, bias_correct)
-                    F = companion_matrix(m.B, n, p)
-                    maximum(abs.(eigvals(F))) >= one(T) && return  # reject non-stationary draw
-                    try
-                        Q = compute_Q(m, method; horizon=horizon, check_func=check_func,
-                                      narrative_check=narrative_check, restrictions=restrictions,
-                                      max_draws=max_draws, transition_var=transition_var,
-                                      regime_indicator=regime_indicator, rng=local_rng, kw_boot...)
-                        Q, was_relabeled = _maybe_match_Q(Q, m, P_ref)
-                        Q = _apply_irf_scale(Q, m, irf_scale)
-                        staging[it, :, :, :] = compute_irf(m, Q, horizon)
-                        relabeled[it] = was_relabeled
-                        passed[it] = true
-                    catch e
-                        method === :proxy && _is_skippable_proxy_boot_error(e) && return
-                        rethrow()
+            sim_irfs = zeros(T, reps, horizon, n, n)
+            n_valid = 0
+            n_relabeled = 0
+            start_idx = 1
+            while n_valid < reps && start_idx <= max_iter
+                remaining = reps - n_valid
+                b_len = min(max_iter - start_idx + 1,
+                            max(ceil(Int, 1.25 * remaining), min(32, max_iter - start_idx + 1)))
+                batch_irfs = zeros(T, b_len, horizon, n, n)
+                batch_passed = fill(false, b_len)
+                batch_relabeled = fill(false, b_len)
+                let start_idx = start_idx, batch_irfs = batch_irfs,
+                    batch_passed = batch_passed, batch_relabeled = batch_relabeled
+                    _parallel_for(b_len; greedy=true) do bi
+                        it = start_idx + bi - 1
+                        local_rng = Random.Xoshiro(seeds[it])
+                        _suppress_warnings() do
+                            U_boot, kw_boot = _resample_for_method(U, Z_eff, bootstrap, local_rng, kwargs;
+                                                                   block_length=block_length, wild_dist=wild_dist)
+                            Y_boot = _simulate_var(Y_init, B_dgp, U_boot, T_eff + p)
+                            m = estimate_var(Y_boot, p; check_stability=false)
+                            m = _apply_boot_bias_correction(m, Psi, n, p, bias_correct)
+                            F = companion_matrix(m.B, n, p)
+                            maximum(abs.(eigvals(F))) >= one(T) && return  # reject non-stationary draw
+                            try
+                                Q = compute_Q(m, method; horizon=horizon, check_func=check_func,
+                                              narrative_check=narrative_check, restrictions=restrictions,
+                                              max_draws=max_draws, transition_var=transition_var,
+                                              regime_indicator=regime_indicator, rng=local_rng, kw_boot...)
+                                Q, was_relabeled = _maybe_match_Q(Q, m, P_ref)
+                                Q = _apply_irf_scale(Q, m, irf_scale)
+                                batch_irfs[bi, :, :, :] = compute_irf(m, Q, horizon)
+                                batch_relabeled[bi] = was_relabeled
+                                batch_passed[bi] = true
+                            catch e
+                                method === :proxy && _is_skippable_proxy_boot_error(e) && return
+                                rethrow()
+                            end
+                        end
                     end
                 end
+                @inbounds for bi in 1:b_len
+                    batch_passed[bi] || continue
+                    n_valid += 1
+                    sim_irfs[n_valid, :, :, :] = @view batch_irfs[bi, :, :, :]
+                    n_relabeled += batch_relabeled[bi]
+                    n_valid == reps && break
+                end
+                start_idx += b_len
             end
-            kept = findall(passed)
-            n_valid = min(length(kept), reps)
             n_valid < reps && @warn "Only $n_valid/$reps stationary bootstrap draws obtained after $max_iter iterations"
-            sim_irfs = zeros(T, max(n_valid, 1), horizon, n, n)
-            @inbounds for j in 1:n_valid
-                sim_irfs[j, :, :, :] = staging[kept[j], :, :, :]
+            if n_valid == 0
+                sim_irfs = zeros(T, 1, horizon, n, n)
+            elseif n_valid < reps
+                sim_irfs = sim_irfs[1:n_valid, :, :, :]
             end
-            frac = n_valid == 0 ? zero(T) : T(count(j -> relabeled[kept[j]], 1:n_valid)) / T(n_valid)
+            frac = n_valid == 0 ? zero(T) : T(n_relabeled) / T(n_valid)
             return sim_irfs, frac
         else
             sim_irfs = zeros(T, reps, horizon, n, n)
             relabeled = fill(false, reps)
             passed = method === :proxy ? fill(false, reps) : nothing
             seeds = rand(rng, UInt64, reps)
-            Threads.@threads for r in 1:reps
+            _parallel_for(reps; greedy=true) do r
                 local_rng = Random.Xoshiro(seeds[r])
                 _suppress_warnings() do
                     U_boot, kw_boot = _resample_for_method(U, Z_eff, bootstrap, local_rng, kwargs;
@@ -482,43 +502,63 @@ function _simulate_irfs(model::VARModel{T}, method::Symbol, horizon::Int,
 
         if stationary_only
             max_iter = 10 * reps
-            staging = zeros(T, max_iter, horizon, n, n)
-            passed = fill(false, max_iter)
-            relabeled = fill(false, max_iter)
             seeds = rand(rng, UInt64, max_iter)
-            Threads.@threads for it in 1:max_iter
-                local_rng = Random.Xoshiro(seeds[it])
-                _suppress_warnings() do
-                    B_star = model.B + L_V * randn(local_rng, T, k, n) * L_S'
-                    F = companion_matrix(B_star, n, p)
-                    maximum(abs.(eigvals(F))) >= one(T) && return  # reject non-stationary draw
-                    # Keep Y so residual-free ID (e.g. :ab) can recover effective_nobs; U stays empty.
-                    m = VARModel(model.Y, p, B_star, zeros(T, 0, n), model.Sigma, zero(T), zero(T), zero(T))
-                    Q = compute_Q(m, method; horizon=horizon, check_func=check_func,
-                                  narrative_check=narrative_check, restrictions=restrictions,
-                                  max_draws=max_draws, transition_var=transition_var,
-                                  regime_indicator=regime_indicator, rng=local_rng, kwargs...)
-                    Q, was_relabeled = _maybe_match_Q(Q, m, P_ref)
-                    Q = _apply_irf_scale(Q, m, irf_scale)
-                    staging[it, :, :, :] = compute_irf(m, Q, horizon)
-                    relabeled[it] = was_relabeled
-                    passed[it] = true
+            sim_irfs = zeros(T, reps, horizon, n, n)
+            n_valid = 0
+            n_relabeled = 0
+            start_idx = 1
+            while n_valid < reps && start_idx <= max_iter
+                remaining = reps - n_valid
+                b_len = min(max_iter - start_idx + 1,
+                            max(ceil(Int, 1.25 * remaining), min(32, max_iter - start_idx + 1)))
+                batch_irfs = zeros(T, b_len, horizon, n, n)
+                batch_passed = fill(false, b_len)
+                batch_relabeled = fill(false, b_len)
+                let start_idx = start_idx, batch_irfs = batch_irfs,
+                    batch_passed = batch_passed, batch_relabeled = batch_relabeled
+                    _parallel_for(b_len; greedy=true) do bi
+                        it = start_idx + bi - 1
+                        local_rng = Random.Xoshiro(seeds[it])
+                        _suppress_warnings() do
+                            B_star = model.B + L_V * randn(local_rng, T, k, n) * L_S'
+                            F = companion_matrix(B_star, n, p)
+                            maximum(abs.(eigvals(F))) >= one(T) && return  # reject non-stationary draw
+                            # Keep Y so residual-free ID (e.g. :ab) can recover effective_nobs; U stays empty.
+                            m = VARModel(model.Y, p, B_star, zeros(T, 0, n), model.Sigma, zero(T), zero(T), zero(T))
+                            Q = compute_Q(m, method; horizon=horizon, check_func=check_func,
+                                          narrative_check=narrative_check, restrictions=restrictions,
+                                          max_draws=max_draws, transition_var=transition_var,
+                                          regime_indicator=regime_indicator, rng=local_rng, kwargs...)
+                            Q, was_relabeled = _maybe_match_Q(Q, m, P_ref)
+                            Q = _apply_irf_scale(Q, m, irf_scale)
+                            batch_irfs[bi, :, :, :] = compute_irf(m, Q, horizon)
+                            batch_relabeled[bi] = was_relabeled
+                            batch_passed[bi] = true
+                        end
+                    end
                 end
+                @inbounds for bi in 1:b_len
+                    batch_passed[bi] || continue
+                    n_valid += 1
+                    sim_irfs[n_valid, :, :, :] = @view batch_irfs[bi, :, :, :]
+                    n_relabeled += batch_relabeled[bi]
+                    n_valid == reps && break
+                end
+                start_idx += b_len
             end
-            kept = findall(passed)
-            n_valid = min(length(kept), reps)
             n_valid < reps && @warn "Only $n_valid/$reps stationary theoretical draws obtained after $max_iter iterations"
-            sim_irfs = zeros(T, max(n_valid, 1), horizon, n, n)
-            @inbounds for j in 1:n_valid
-                sim_irfs[j, :, :, :] = staging[kept[j], :, :, :]
+            if n_valid == 0
+                sim_irfs = zeros(T, 1, horizon, n, n)
+            elseif n_valid < reps
+                sim_irfs = sim_irfs[1:n_valid, :, :, :]
             end
-            frac = n_valid == 0 ? zero(T) : T(count(j -> relabeled[kept[j]], 1:n_valid)) / T(n_valid)
+            frac = n_valid == 0 ? zero(T) : T(n_relabeled) / T(n_valid)
             return sim_irfs, frac
         else
             sim_irfs = zeros(T, reps, horizon, n, n)
             relabeled = fill(false, reps)
             seeds = rand(rng, UInt64, reps)
-            Threads.@threads for r in 1:reps
+            _parallel_for(reps; greedy=true) do r
                 local_rng = Random.Xoshiro(seeds[r])
                 _suppress_warnings() do
                     B_star = model.B + L_V * randn(local_rng, T, k, n) * L_S'
@@ -782,13 +822,15 @@ function _lp_irf_bootstrap_bands(model::LPModel{T}, conf_level::T, reps::Int,
         XtX_inv = robust_inv(X_h' * X_h)
         draws = zeros(T, reps, nr)
         seeds = rand(rng, UInt64, reps)
-        Threads.@threads for r in 1:reps
-            local_rng = Random.Xoshiro(seeds[r])
-            U_star = _resample_residuals(U_h, scheme, local_rng;
-                                         block_length=block_length, wild_dist=wild_dist)
-            B_star = XtX_inv * (X_h' * (fitted + U_star))
-            @inbounds for j in 1:nr
-                draws[r, j] = B_star[2, j]     # row 2 is the shock coefficient
+        let X_h = X_h, U_h = U_h, fitted = fitted, XtX_inv = XtX_inv, draws = draws, seeds = seeds
+            _parallel_for(reps; greedy=true) do r
+                local_rng = Random.Xoshiro(seeds[r])
+                U_star = _resample_residuals(U_h, scheme, local_rng;
+                                             block_length=block_length, wild_dist=wild_dist)
+                B_star = XtX_inv * (X_h' * (fitted + U_star))
+                @inbounds for j in 1:nr
+                    draws[r, j] = B_star[2, j]     # row 2 is the shock coefficient
+                end
             end
         end
         @inbounds for j in 1:nr

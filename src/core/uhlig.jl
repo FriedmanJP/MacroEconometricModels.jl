@@ -582,7 +582,7 @@ function identify_uhlig(model::VARModel{T}, restrictions::SVARRestrictions, hori
         fill!(results_phase1, (T(Inf), zeros(T, n_params)))
 
         seeds1 = rand(rng, UInt64, n_starts)
-        Threads.@threads for i in 1:n_starts
+        _parallel_for(n_starts; greedy=true) do i
             local_rng = Random.Xoshiro(seeds1[i])
             theta0 = rand(local_rng, T, n_params) .* T(2π)
 
@@ -615,7 +615,7 @@ function identify_uhlig(model::VARModel{T}, restrictions::SVARRestrictions, hori
         best_theta_snap = copy(best_theta)
 
         seeds2 = rand(rng, UInt64, n_refine)
-        Threads.@threads for i in 1:n_refine
+        _parallel_for(n_refine; greedy=true) do i
             local_rng = Random.Xoshiro(seeds2[i])
             theta0 = if i == 1
                 copy(best_theta_snap)

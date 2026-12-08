@@ -121,17 +121,18 @@ function _simulate_bubble_null(kind::Symbol, Tn::Int, swindow0::Int, p::Int,
     # Wild-bootstrap innovations (Phillips & Shi 2020): resample the sample's own
     # driftless first-difference residuals with N(0,1) multipliers to preserve
     # heteroskedasticity while imposing the unit-root null.
-    local wb_resid::Vector{Float64}
-    if cv_method == :wildboot
+    wb_resid = if cv_method == :wildboot
         y_sample === nothing && throw(ArgumentError("wildboot null requires the sample series"))
         dy = diff(y_sample)
-        wb_resid = dy .- mean(dy)          # driftless null residuals
+        dy .- mean(dy)          # driftless null residuals
+    else
+        Float64[]
     end
 
     boot_rng = Xoshiro(seed)
     draw_seeds = rand(boot_rng, UInt64, mc_reps)
 
-    Threads.@threads for b in 1:mc_reps
+    _parallel_for(mc_reps) do b
         rng = Xoshiro(draw_seeds[b])
         ystar = Vector{Float64}(undef, Tn)
         if cv_method == :wildboot

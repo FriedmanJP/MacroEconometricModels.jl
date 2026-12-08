@@ -1204,7 +1204,7 @@ function _median_target_distances(irf_draws::Array{T,4}, med::Array{T,3}, σ::Ar
     n_d = size(irf_draws, 1)
     H, nv, ns = size(med)
     dists = zeros(T, n_d)
-    Threads.@threads for d in 1:n_d
+    _parallel_for(n_d) do d
         acc = zero(T)
         @inbounds for h in 1:H, i in 1:nv, j in 1:ns
             s = σ[h, i, j]
@@ -1263,7 +1263,7 @@ function _kde_at_draws(X::AbstractMatrix{T}, weights::AbstractVector, h::T) wher
     n = size(X, 1)
     dens = zeros(T, n)
     inv2h2 = one(T) / (T(2) * h * h)
-    Threads.@threads for i in 1:n
+    _parallel_for(n) do i
         s = zero(T)
         @inbounds for j in 1:n
             d2 = zero(T)
@@ -1328,7 +1328,7 @@ function joint_band(s::_SetIdentifiedSVAR{T}; level::Real=0.68,
     H, nv, ns = size(med)
     n_d == 1 && return (s.irf_draws[1, :, :, :], s.irf_draws[1, :, :, :])
     losses = zeros(T, n_d)
-    Threads.@threads for d in 1:n_d
+    _parallel_for(n_d) do d
         acc = zero(T)
         @inbounds for h in 1:H, i in 1:nv, j in 1:ns
             acc += abs(s.irf_draws[d, h, i, j] - med[h, i, j])
@@ -1383,7 +1383,7 @@ function sup_t_band(s::_SetIdentifiedSVAR{T}; level::Real=0.68) where {T<:Abstra
         σ[h, i, j] = _setid_std(view(s.irf_draws, :, h, i, j), s.weights; uniform_unweighted=uw)
     end
     supt = zeros(T, n_d)
-    Threads.@threads for d in 1:n_d
+    _parallel_for(n_d) do d
         m = zero(T)
         @inbounds for h in 1:H, i in 1:nv, j in 1:ns
             s_ij = σ[h, i, j]
@@ -1408,7 +1408,7 @@ function _setid_irfs_at_horizon(model::VARModel{T}, Q_draws, irf_draws::Array{T,
         return irf_draws[:, 1:H, :, :]
     end
     draws = zeros(T, n_acc, H, n, n)
-    Threads.@threads for i in 1:n_acc
+    _parallel_for(n_acc) do i
         draws[i, :, :, :] = compute_irf(model, Q_draws[i], H)
     end
     draws
@@ -1424,7 +1424,7 @@ function _structural_shocks_from_Qs(model::VARModel{T}, Q_draws, weights;
     T_eff, n = size(s1)
     all_shocks = zeros(T, n_d, T_eff, n)
     all_shocks[1, :, :] = s1
-    Threads.@threads for i in 2:n_d
+    _parallel_for(2:n_d) do i
         all_shocks[i, :, :] = compute_structural_shocks(model, Q_draws[i])
     end
     qv = T.(quantiles)

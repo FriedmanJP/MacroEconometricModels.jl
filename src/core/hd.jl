@@ -556,8 +556,8 @@ function historical_decomposition(post::BVARPosterior, horizon::Int=0;
         return nothing
     end
 
-    if use_parallel
-        _with_single_blas_thread() do
+    if use_parallel && _should_thread()
+        _with_parallel_region() do
             Threads.@threads :dynamic for s in 1:samples
                 _run_hd_draw!(s)
             end
@@ -600,22 +600,24 @@ function historical_decomposition(post::BVARPosterior, horizon::Int=0;
     shocks_m = zeros(ET, T_eff, n)
 
     _central = point_estimate == :median ? median : mean
-    if threaded && Threads.nthreads() > 1 && T_eff * n * n > 1000
+    if _should_thread(threaded) && T_eff * n * n > 1000
         ti_pairs = [(t, i) for t in 1:T_eff for i in 1:n]
-        Threads.@threads :dynamic for idx in eachindex(ti_pairs)
-            t, i = ti_pairs[idx]
-            @inbounds begin
-                d_init = @view all_initial[1:valid_count, t, i]
-                initial_q[t, i, :] = quantile(d_init, q_vec)
-                initial_m[t, i] = _central(d_init)
+        _with_parallel_region() do
+            Threads.@threads :dynamic for idx in eachindex(ti_pairs)
+                t, i = ti_pairs[idx]
+                @inbounds begin
+                    d_init = @view all_initial[1:valid_count, t, i]
+                    initial_q[t, i, :] = quantile(d_init, q_vec)
+                    initial_m[t, i] = _central(d_init)
 
-                d_shock = @view all_shocks[1:valid_count, t, i]
-                shocks_m[t, i] = _central(d_shock)
+                    d_shock = @view all_shocks[1:valid_count, t, i]
+                    shocks_m[t, i] = _central(d_shock)
 
-                for j in 1:n
-                    d = @view all_contributions[1:valid_count, t, i, j]
-                    contrib_q[t, i, j, :] = quantile(d, q_vec)
-                    contrib_m[t, i, j] = _central(d)
+                    for j in 1:n
+                        d = @view all_contributions[1:valid_count, t, i, j]
+                        contrib_q[t, i, j, :] = quantile(d, q_vec)
+                        contrib_m[t, i, j] = _central(d)
+                    end
                 end
             end
         end
@@ -799,7 +801,7 @@ function _bayesian_hd_from_Qs(model::VARModel{T}, Qs, weights, horizon::Int,
     all_contributions = zeros(T, n_acc, T_eff, n, n)
     all_initial = zeros(T, n_acc, T_eff, n)
     all_shocks = zeros(T, n_acc, T_eff, n)
-    Threads.@threads for idx in 1:n_acc
+    _parallel_for(n_acc) do idx
         contrib, init, shk = _hd_from_Q(model, Qs[idx], horizon, actual)
         all_contributions[idx, :, :, :] = contrib
         all_initial[idx, :, :] = init

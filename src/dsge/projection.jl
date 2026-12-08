@@ -618,19 +618,8 @@ function _collocation_newton(coeffs_vec::Vector{T}, n_vars::Int, n_basis::Int,
             J = zeros(T, n_residuals, n_unknowns)
             h_fd = max(T(1e-7), sqrt(eps(T)))
 
-            if threaded && Threads.nthreads() > 1
-                Threads.@threads for i in 1:n_unknowns
-                    c_plus = copy(coeffs_vec)
-                    c_plus[i] += h_fd
-                    R_plus = _collocation_residual(c_plus, n_vars, n_basis,
-                                                    basis_matrix, nodes_phys,
-                                                    state_idx, control_idx, spec,
-                                                    quad_nodes, quad_weights,
-                                                    state_bounds, multi_indices, ss, impact_mat)
-                    J[:, i] = (R_plus .- R) ./ h_fd
-                end
-            else
-                for i in 1:n_unknowns
+            let coeffs_vec = coeffs_vec, R = R, J = J, h_fd = h_fd
+                _parallel_for(n_unknowns; threaded=threaded, greedy=true) do i
                     c_plus = copy(coeffs_vec)
                     c_plus[i] += h_fd
                     R_plus = _collocation_residual(c_plus, n_vars, n_basis,
@@ -714,7 +703,7 @@ Solve DSGE model via Chebyshev collocation (projection method).
 - `scale::Real=3.0`: state bounds = SS +/- scale * sigma
 - `tol::Real=1e-8`: Newton convergence tolerance
 - `max_iter::Int=100`: maximum Newton iterations
-- `threaded::Bool=false`: enable multi-threaded Jacobian evaluation
+- `threaded::Bool=true`: enable multi-threaded Jacobian evaluation
 - `verbose::Bool=false`: emit per-iteration `@debug` progress
 - `initial_coeffs::Union{Nothing,AbstractMatrix{<:Real}}=nothing`: warm-start coefficients (n_vars x n_basis)
 - `adaptive::Bool=false`: enable dimension-adaptive Smolyak refinement (requires a Smolyak
@@ -743,7 +732,7 @@ function collocation_solver(spec::ModelSpec{T};
                             scale::Real=3.0,
                             tol::Real=1e-8,
                             max_iter::Int=100,
-                            threaded::Bool=false,
+                            threaded::Bool=true,
                             verbose::Bool=false,
                             initial_coeffs::Union{Nothing,AbstractMatrix{<:Real}}=nothing,
                             adaptive::Bool=false,

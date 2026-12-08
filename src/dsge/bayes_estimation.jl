@@ -715,17 +715,7 @@ function estimate_dsge_bayes(spec::ModelSpec{T}, data::AbstractMatrix,
                 chain_evals[c] = diag_c.n_evals
             end
 
-            _with_single_blas_thread() do
-                if Threads.nthreads() > 1
-                    Threads.@threads :dynamic for c in 1:n_chains
-                        _run_mh_chain!(c)
-                    end
-                else
-                    for c in 1:n_chains
-                        _run_mh_chain!(c)
-                    end
-                end
-            end
+            _parallel_for(_run_mh_chain!, n_chains)
 
             draws = reduce(vcat, chain_draws)
             log_posterior = reduce(vcat, chain_lps)
@@ -1493,17 +1483,7 @@ function bridge_sampling_ml(result::BayesianDSGE{T};
         l2[j] = ll + lp + log_jac(phiv) - T(logpdf(g, phiv))
         return nothing
     end
-    _with_single_blas_thread() do
-        if threaded && Threads.nthreads() > 1 && n2 > 1
-            Threads.@threads :dynamic for j in 1:n2
-                _eval_bridge_j!(j)
-            end
-        else
-            for j in 1:n2
-                _eval_bridge_j!(j)
-            end
-        end
-    end
+    _parallel_for(_eval_bridge_j!, n2; threaded=threaded)
     n2_finite = count(isfinite, l2)
     if n2_finite < max(10, n2 ÷ 20)
         @warn "bridge_sampling_ml: only $n2_finite of $n2 proposal draws yield a " *
@@ -1648,17 +1628,7 @@ function posterior_predictive(result::BayesianDSGE{T}, n_sim::Int;
         return nothing
     end
 
-    _with_single_blas_thread() do
-        if threaded && Threads.nthreads() > 1 && n_sim > 1
-            Threads.@threads :dynamic for s in 1:n_sim
-                _run_pp_draw!(s)
-            end
-        else
-            for s in 1:n_sim
-                _run_pp_draw!(s)
-            end
-        end
-    end
+    _parallel_for(_run_pp_draw!, n_sim; threaded=threaded)
 
     paths_list = Matrix{T}[p for p in slots if p !== nothing]
     n_valid = length(paths_list)
@@ -1823,17 +1793,7 @@ function _predictive_stats_loop(spec::ModelSpec{T}, thetas::AbstractMatrix{T},
         return nothing
     end
 
-    _with_single_blas_thread() do
-        if threaded && Threads.nthreads() > 1 && n > 1
-            Threads.@threads :dynamic for s in 1:n
-                _run_pred_stat!(s)
-            end
-        else
-            for s in 1:n
-                _run_pred_stat!(s)
-            end
-        end
-    end
+    _parallel_for(_run_pred_stat!, n; threaded=threaded)
 
     stat_names = String[]
     rows = Vector{Vector{Float64}}()
@@ -2138,17 +2098,7 @@ function irf(result::BayesianDSGE{T}, horizon::Int;
         return nothing
     end
 
-    _with_single_blas_thread() do
-        if threaded && Threads.nthreads() > 1 && n_sim > 1
-            Threads.@threads :dynamic for s in 1:n_sim
-                _run_irf_draw!(s)
-            end
-        else
-            for s in 1:n_sim
-                _run_irf_draw!(s)
-            end
-        end
-    end
+    _parallel_for(_run_irf_draw!, n_sim; threaded=threaded)
 
     all_irfs = Array{T,3}[arr for arr in slots if arr !== nothing]
     n_valid = length(all_irfs)
@@ -2240,17 +2190,7 @@ function fevd(result::BayesianDSGE{T}, horizon::Int;
         return nothing
     end
 
-    _with_single_blas_thread() do
-        if threaded && Threads.nthreads() > 1 && n_sim > 1
-            Threads.@threads :dynamic for s in 1:n_sim
-                _run_fevd_draw!(s)
-            end
-        else
-            for s in 1:n_sim
-                _run_fevd_draw!(s)
-            end
-        end
-    end
+    _parallel_for(_run_fevd_draw!, n_sim; threaded=threaded)
 
     all_fevds = Array{T,3}[arr for arr in slots if arr !== nothing]
     n_valid = length(all_fevds)
@@ -2346,17 +2286,7 @@ function simulate(result::BayesianDSGE{T}, T_periods::Int;
         return nothing
     end
 
-    _with_single_blas_thread() do
-        if threaded && Threads.nthreads() > 1 && n_sim > 1
-            Threads.@threads :dynamic for s in 1:n_sim
-                _run_sim_draw!(s)
-            end
-        else
-            for s in 1:n_sim
-                _run_sim_draw!(s)
-            end
-        end
-    end
+    _parallel_for(_run_sim_draw!, n_sim; threaded=threaded)
 
     all_paths_list = Matrix{T}[p for p in slots if p !== nothing]
     n_valid = length(all_paths_list)

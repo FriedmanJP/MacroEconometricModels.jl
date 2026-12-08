@@ -520,17 +520,7 @@ function historical_decomposition(post::BayesianDSGE{T}, data::AbstractMatrix,
         return nothing
     end
 
-    _with_single_blas_thread() do
-        if threaded && Threads.nthreads() > 1 && n_sim > 1
-            Threads.@threads :dynamic for k in 1:n_sim
-                _eval_one_hd(k)
-            end
-        else
-            for k in 1:n_sim
-                _eval_one_hd(k)
-            end
-        end
-    end
+    _parallel_for(_eval_one_hd, n_sim; threaded=threaded)
 
     # Compact valid draws in deterministic index order 1:n_sim
     all_contributions = Array{T,3}[]
@@ -589,15 +579,7 @@ function historical_decomposition(post::BayesianDSGE{T}, data::AbstractMatrix,
         return nothing
     end
 
-    if threaded && Threads.nthreads() > 1 && T_obs * n_vars > 64
-        Threads.@threads :dynamic for t in 1:T_obs
-            _reduce_hd_t!(t)
-        end
-    else
-        for t in 1:T_obs
-            _reduce_hd_t!(t)
-        end
-    end
+    _parallel_for(_reduce_hd_t!, T_obs; threaded=(threaded && T_obs * n_vars > 64))
 
     return BayesianHistoricalDecomposition{T}(
         contrib_q, contrib_m, initial_q, initial_m, shocks_m, actual, T_obs,

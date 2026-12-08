@@ -567,7 +567,7 @@ function _structural_lp_bootstrap(Y::AbstractMatrix{T}, horizon::Int, n::Int, p:
     seeds = rand(rng, UInt64, reps)
     n_failed = Threads.Atomic{Int}(0)     # dropped draws (#244 MC honesty count; atomic total
                                           # is thread-count invariant like the seeded slots)
-    Threads.@threads for r in 1:reps
+    _parallel_for(reps) do r
         local_rng = Random.Xoshiro(seeds[r])
         # Block bootstrap on Y
         Y_boot = _block_bootstrap(Y, block_size, local_rng)
@@ -595,7 +595,7 @@ function _structural_lp_bootstrap(Y::AbstractMatrix{T}, horizon::Int, n::Int, p:
             # programming error (MethodError/BoundsError/…) propagates (T145/#244).
             _is_recoverable_draw_error(e) || rethrow(e)
             Threads.atomic_add!(n_failed, 1)
-            continue
+            return nothing
         end
     end
 

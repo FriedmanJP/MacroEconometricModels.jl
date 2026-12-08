@@ -129,7 +129,7 @@ This is not Euler time iteration; that algorithm is [`pfi_solver`](@ref).
 - `max_iter::Int=500`: maximum VFI iterations
 - `damping::Real=1.0`: mixing factor on ``V`` (1 = no damping)
 - `howard_steps::Int=20`: Howard policy-evaluation steps per iteration
-- `threaded::Bool=false`: multi-thread the per-node maximization
+- `threaded::Bool=true`: multi-thread the per-node maximization
 - `verbose::Bool=false`: emit per-iteration `@debug` progress
 """
 function vfi_solver(spec::ModelSpec{T};
@@ -156,7 +156,7 @@ function vfi_solver(spec::ModelSpec{T};
                     max_iter::Int=500,
                     damping::Real=1.0,
                     howard_steps::Int=20,
-                    threaded::Bool=false,
+                    threaded::Bool=true,
                     verbose::Bool=false,
                     initial_coeffs::Union{Nothing,AbstractMatrix{<:Real}}=nothing) where {T<:AbstractFloat}
 
@@ -326,17 +326,8 @@ function vfi_solver(spec::ModelSpec{T};
         # BEFORE the threaded node loop (collocation refit on the Smolyak
         # path, read-only multilinear closure on the tensor path).
         Veval = _vfi_make_veval(smolyak_cache, V, grids, state_bounds_T)
-        if threaded && Threads.nthreads() > 1
-            Threads.@threads for j in 1:n_nodes
-                V_new[j], a_pol[j, :] = _vfi_maximize(
-                    nodes_phys[j, :], a_pol[j, :], spec, utility, consumption,
-                    transition, control_bounds, outcome, ctrl_idx, state_idx,
-                    β, θ, ε_zero, Veval,
-                    quad_nodes, quad_weights, n_choice;
-                    optimizer=optimizer, optimizer_opts=optimizer_opts)
-            end
-        else
-            for j in 1:n_nodes
+        let Veval = Veval
+            _parallel_for(n_nodes; threaded=threaded, greedy=true) do j
                 V_new[j], a_pol[j, :] = _vfi_maximize(
                     nodes_phys[j, :], a_pol[j, :], spec, utility, consumption,
                     transition, control_bounds, outcome, ctrl_idx, state_idx,

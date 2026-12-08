@@ -313,7 +313,7 @@ function _fevd_from_irf_draws(irf_draws::Array{T,4}, weights::AbstractVector, H:
     n_acc = size(irf_draws, 1)
     n = size(irf_draws, 3)
     props_draws = zeros(T, n_acc, n, n, H)
-    Threads.@threads for i in 1:n_acc
+    _parallel_for(n_acc) do i
         _, p = _compute_fevd(irf_draws[i, :, :, :], n, H)
         props_draws[i, :, :, :] = p
     end
@@ -505,7 +505,7 @@ function generalized_fevd(post::BVARPosterior, horizon::Int;
                           quantiles::Vector{<:Real}=[0.16, 0.5, 0.84],
                           point_estimate::Symbol=:mean,
                           shock_names::Union{Nothing,Vector{String}}=nothing,
-                          max_draws::Int=1000, threaded::Bool=false)
+                          max_draws::Int=1000, threaded::Bool=true)
     horizon > 0 || throw(ArgumentError("horizon must be positive, got $horizon"))
     n = post.n
     p = post.p

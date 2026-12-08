@@ -136,7 +136,7 @@ function _pfi_compute_expectations(coeffs::Matrix{T}, n_vars::Int, n_basis::Int,
                                     impact::Matrix{T},
                                     nodes_phys::Matrix{T};
                                     next_state::Symbol=:linear,
-                                    threaded::Bool=false) where {T}
+                                    threaded::Bool=true) where {T}
     n_nodes = size(y_current_nodes, 1)
     n_eq = spec.n_endog
     n_eps = spec.n_exog
@@ -172,15 +172,7 @@ function _pfi_compute_expectations(coeffs::Matrix{T}, n_vars::Int, n_basis::Int,
         return nothing
     end
 
-    if threaded && Threads.nthreads() > 1
-        Threads.@threads for j in 1:n_nodes
-            one_node!(j)
-        end
-    else
-        for j in 1:n_nodes
-            one_node!(j)
-        end
-    end
+    _parallel_for(one_node!, n_nodes; threaded=threaded, greedy=true)
 
     return E_y_lead
 end
@@ -211,7 +203,7 @@ coefficients via least squares.
 - `next_state::Symbol=:linear`: map from current policy + shock to `x'`
   (`:linear` = policy states + gensys `impact`; `:policy` = policy states only;
   `:nonlinear` = Newton-solve the residuals at the quadrature shock)
-- `threaded::Bool=false`: multi-thread the per-node Euler solve **and** the
+- `threaded::Bool=true`: multi-thread the per-node Euler solve **and** the
   expectation quadrature
 - `verbose::Bool=false`: emit per-iteration `@debug` progress
 - `initial_coeffs`: optional `n_vars × n_basis` warm-start coefficients
@@ -229,7 +221,7 @@ function pfi_solver(spec::ModelSpec{T};
                     anderson_m::Int=0,
                     howard_steps::Int=0,
                     next_state::Symbol=:linear,
-                    threaded::Bool=false,
+                    threaded::Bool=true,
                     verbose::Bool=false,
                     initial_coeffs::Union{Nothing,AbstractMatrix{<:Real}}=nothing) where {T<:AbstractFloat}
     next_state in (:linear, :policy, :nonlinear) || throw(ArgumentError(
@@ -354,17 +346,8 @@ function pfi_solver(spec::ModelSpec{T};
                                               threaded=threaded)
 
         # (c) Solve Euler equation at each grid point
-        if threaded && Threads.nthreads() > 1
-            Threads.@threads for j in 1:n_nodes
-                y_lag = copy(ss)
-                for (ii, si) in enumerate(state_idx)
-                    y_lag[si] = nodes_phys_T[j, ii]
-                end
-                y_new = _pfi_euler_step(y_current_nodes[j, :], y_lag, E_y_lead[j, :], spec)
-                y_new_nodes[j, :] = y_new
-            end
-        else
-            for j in 1:n_nodes
+        let E_y_lead = E_y_lead
+            _parallel_for(n_nodes; threaded=threaded, greedy=true) do j
                 y_lag = copy(ss)
                 for (ii, si) in enumerate(state_idx)
                     y_lag[si] = nodes_phys_T[j, ii]
@@ -401,17 +384,8 @@ function pfi_solver(spec::ModelSpec{T};
                                             nodes_phys_T;
                                             next_state=next_state,
                                             threaded=threaded)
-            if threaded && Threads.nthreads() > 1
-                Threads.@threads for j in 1:n_nodes
-                    y_lag = copy(ss)
-                    for (ii, si) in enumerate(state_idx)
-                        y_lag[si] = nodes_phys_T[j, ii]
-                    end
-                    y_new_nodes[j, :] = _pfi_euler_step(y_current_nodes[j, :], y_lag,
-                                                        E_h[j, :], spec)
-                end
-            else
-                for j in 1:n_nodes
+            let E_h = E_h
+                _parallel_for(n_nodes; threaded=threaded, greedy=true) do j
                     y_lag = copy(ss)
                     for (ii, si) in enumerate(state_idx)
                         y_lag[si] = nodes_phys_T[j, ii]

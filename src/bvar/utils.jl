@@ -139,13 +139,13 @@ function process_posterior_samples(post::BVARPosterior, compute_func::Function;
     statuses = fill(Int8(2), samples)
     slots = Vector{Any}(undef, samples)
 
-    use_parallel = threaded && Threads.nthreads() > 1 && samples > 1 &&
+    use_parallel = _should_thread(threaded) && samples > 1 &&
                    _is_parallel_safe_bvar_id_method(method) &&
                    !(match_columns && P_ref === nothing)
 
     if use_parallel
         P_ref_fixed = P_ref
-        _with_single_blas_thread() do
+        _with_parallel_region() do
             Threads.@threads :dynamic for s in 1:samples
                 local_rng = Random.Xoshiro(seeds[s])
                 m = parameters_to_model(b_vecs[s, :], sigmas[s, :], p, n, use_data)
@@ -291,7 +291,7 @@ function compute_posterior_quantiles_threaded!(quantile_out::AbstractArray{T}, m
     # Flatten to linear indices for threading
     indices = collect(CartesianIndices(other_dims))
 
-    Threads.@threads for idx in indices
+    _parallel_for(indices) do idx
         @inbounds begin
             d = @view samples[:, idx]
             mean_out[idx] = central == :median ? median(d) : mean(d)
@@ -306,7 +306,7 @@ end
 
 """
     compute_posterior_quantiles(samples::AbstractArray{T}, q_vec::AbstractVector;
-                                 threaded::Bool=false) where {T}
+                                 threaded::Bool=true) where {T}
 
 Compute quantiles and means from posterior samples (allocating version).
 
@@ -320,7 +320,7 @@ Compute quantiles and means from posterior samples (allocating version).
 - `means`: Array of shape (other_dims...)
 """
 function compute_posterior_quantiles(samples::AbstractArray{T}, q_vec::AbstractVector;
-                                      threaded::Bool=false,
+                                      threaded::Bool=true,
                                       central::Symbol=:mean) where {T<:AbstractFloat}
     other_dims = size(samples)[2:end]
     n_q = length(q_vec)
@@ -404,7 +404,7 @@ function compute_weighted_quantiles_threaded!(quantile_out::AbstractArray{T}, me
 
     indices = collect(CartesianIndices(other_dims))
 
-    Threads.@threads for idx in indices
+    _parallel_for(indices) do idx
         @inbounds begin
             d = @view samples[:, idx]
             mean_out[idx] = sum(weights .* d)

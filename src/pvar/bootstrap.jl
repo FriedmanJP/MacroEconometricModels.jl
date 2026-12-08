@@ -77,23 +77,30 @@ function pvar_bootstrap_irf(model::PVARModel{T}, H::Int;
     # Pre-generate seeds for thread-safe RNG (must be done before threaded loop)
     boot_seeds = rand(rng, UInt64, n_draws)
 
-    Threads.@threads for b in 1:n_draws
+    _parallel_for(n_draws) do b
         local_rng = Random.Xoshiro(boot_seeds[b])
 
         # Resample groups with replacement
         sampled_groups = rand(local_rng, 1:N, N)
 
-        # Build new PanelData from resampled groups
-        new_data = Matrix{T}(undef, 0, nvars(d))
-        new_gid = Int[]
-        new_tid = Int[]
+        # Build new PanelData from resampled groups (O(total_rows) preallocation, #990)
+        total_rows = 0
+        @inbounds for orig_g in sampled_groups
+            total_rows += length(group_rows[orig_g])
+        end
+        new_data = Matrix{T}(undef, total_rows, d.n_vars)
+        new_gid = Vector{Int}(undef, total_rows)
+        new_tid = Vector{Int}(undef, total_rows)
 
-        for (new_g, orig_g) in enumerate(sampled_groups)
-            rows = d.data[group_rows[orig_g], :]
-            tids = d.time_id[group_rows[orig_g]]
-            new_data = vcat(new_data, rows)
-            append!(new_gid, fill(new_g, size(rows, 1)))
-            append!(new_tid, tids)
+        pos = 1
+        @inbounds for (new_g, orig_g) in enumerate(sampled_groups)
+            ridx = group_rows[orig_g]
+            nr = length(ridx)
+            rng_slice = pos:(pos + nr - 1)
+            @views new_data[rng_slice, :] .= d.data[ridx, :]
+            @views new_gid[rng_slice] .= new_g
+            @views new_tid[rng_slice] .= d.time_id[ridx]
+            pos += nr
         end
 
         d_boot = PanelData{T}(

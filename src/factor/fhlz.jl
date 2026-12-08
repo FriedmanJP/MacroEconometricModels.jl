@@ -245,16 +245,9 @@ function _fhlz_core(
     perm_results = Vector{PermResultT}(undef, n_perm)
 
     # Steps 3–7: Blockwise VAR Yule–Walker, causal filtering, whitening, and MA inversion
-    if threaded && Threads.nthreads() > 1 && n_perm > 1
-        Threads.@threads for m in 1:n_perm
-            perm_results[m] = _fhlz_run_permutation(
-                X_proc, Γ_chi_pos, q, p_max_use, lag_criterion, irf_horizon, seeds[m])
-        end
-    else
-        for m in 1:n_perm
-            perm_results[m] = _fhlz_run_permutation(
-                X_proc, Γ_chi_pos, q, p_max_use, lag_criterion, irf_horizon, seeds[m])
-        end
+    _parallel_for(n_perm; threaded=threaded) do m
+        perm_results[m] = _fhlz_run_permutation(
+            X_proc, Γ_chi_pos, q, p_max_use, lag_criterion, irf_horizon, seeds[m])
     end
 
     # Step 8: Procrustes alignment to permutation 1, averaging, re-orthonormalization, unstandardizing

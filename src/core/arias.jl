@@ -1616,7 +1616,7 @@ function identify_arias(model::VARModel{T}, restrictions::SVARRestrictions, hori
     wtime_slot = zeros(Float64, n_draws)
 
     t0 = time_ns()
-    Threads.@threads for d in 1:n_draws
+    _parallel_for(n_draws; greedy=true) do d
         local_rng = Random.Xoshiro(seeds[d])
         try
             for _rot in 1:n_rotations

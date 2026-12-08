@@ -571,7 +571,7 @@ end
 """Compute numerical Hessian via central finite differences (optionally parallelized across upper-triangular pairs; #948)."""
 function _numerical_hessian(f::Function, x::Vector{T};
                             eps_step::T=T(1e-5),
-                            threaded::Bool=false) where {T<:AbstractFloat}
+                            threaded::Bool=true) where {T<:AbstractFloat}
     n = length(x)
     H = zeros(T, n, n)
     pairs = Tuple{Int,Int}[(i, j) for i in 1:n for j in i:n]
@@ -587,17 +587,7 @@ function _numerical_hessian(f::Function, x::Vector{T};
         vals[idx] = (f(xpp) - f(xpm) - f(xmp) + f(xmm)) * inv_denom
     end
 
-    if threaded && Threads.nthreads() > 1 && length(pairs) > 1
-        _with_single_blas_thread() do
-            Threads.@threads :dynamic for idx in eachindex(pairs)
-                _eval_pair(idx)
-            end
-        end
-    else
-        for idx in eachindex(pairs)
-            _eval_pair(idx)
-        end
-    end
+    _parallel_for(_eval_pair, eachindex(pairs); threaded=threaded)
 
     @inbounds for (idx, (i, j)) in enumerate(pairs)
         H[i, j] = vals[idx]

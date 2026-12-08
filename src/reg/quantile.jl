@@ -591,17 +591,19 @@ function _qreg_batch!(B_out::AbstractMatrix{T}, X::AbstractMatrix{T},
     tol > 0 || throw(ArgumentError("tol must be > 0, got $tol"))
     M == 0 && return B_out
 
-    if threaded && Threads.nthreads() > 1 && M > 1
+    if _should_thread(threaded) && M > 1
         n_workers = min(M, Threads.nthreads())
         pool = [_QRegWorkspace{T}(n, k) for _ in 1:n_workers]
         base, rem = divrem(M, n_workers)
-        Threads.@threads for c in 1:n_workers
-            local ws_c = pool[c]
-            start_j = (c - 1) * base + min(c - 1, rem) + 1
-            len_j = base + (c <= rem ? 1 : 0)
-            for j in start_j:(start_j + len_j - 1)
-                _qreg_ipm!(@view(B_out[:, j]), X, @view(Y_mat[:, j]), tau_T, ws_c;
-                           tol=tol, maxit=maxit)
+        _with_parallel_region() do
+            Threads.@threads :dynamic for c in 1:n_workers
+                local ws_c = pool[c]
+                start_j = (c - 1) * base + min(c - 1, rem) + 1
+                len_j = base + (c <= rem ? 1 : 0)
+                for j in start_j:(start_j + len_j - 1)
+                    _qreg_ipm!(@view(B_out[:, j]), X, @view(Y_mat[:, j]), tau_T, ws_c;
+                               tol=tol, maxit=maxit)
+                end
             end
         end
     else

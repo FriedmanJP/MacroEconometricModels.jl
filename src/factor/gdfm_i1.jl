@@ -249,18 +249,10 @@ function estimate_gdfm_i1(
     }
     perm_results = Vector{PermResT}(undef, n_perm)
 
-    if threaded && Threads.nthreads() > 1 && n_perm > 1
-        Threads.@threads for m in 1:n_perm
-            perm_results[m] = _gdfmi1_run_permutation(
-                X_proc, chi_proc, q, n_perm_use, p_max_use,
-                vecm_det, lag_criterion, irf_horizon, seeds[m])
-        end
-    else
-        for m in 1:n_perm
-            perm_results[m] = _gdfmi1_run_permutation(
-                X_proc, chi_proc, q, n_perm_use, p_max_use,
-                vecm_det, lag_criterion, irf_horizon, seeds[m])
-        end
+    _parallel_for(n_perm; threaded=threaded) do m
+        perm_results[m] = _gdfmi1_run_permutation(
+            X_proc, chi_proc, q, n_perm_use, p_max_use,
+            vecm_det, lag_criterion, irf_horizon, seeds[m])
     end
 
     # Step 3: Procrustes alignment to permutation 1, averaging, re-whitening, unscaling

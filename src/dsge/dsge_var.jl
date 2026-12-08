@@ -1476,17 +1476,7 @@ function estimate_dsge_var(
         return nothing
     end
 
-    _with_single_blas_thread() do
-        if threaded && Threads.nthreads() > 1 && n_uniq > 1
-            Threads.@threads :dynamic for u in 1:n_uniq
-                _eval_unique_theta!(u)
-            end
-        else
-            for u in 1:n_uniq
-                _eval_unique_theta!(u)
-            end
-        end
-    end
+    _parallel_for(_eval_unique_theta!, n_uniq; threaded=threaded)
 
     first_eval = uniq_evals[1]
     first_eval === nothing && throw(ArgumentError(
@@ -1722,17 +1712,7 @@ function irf(post::DSGEVARPosterior{T}, horizon::Int;
         return nothing
     end
 
-    _with_single_blas_thread() do
-        if threaded && Threads.nthreads() > 1 && n_req > 1
-            Threads.@threads :dynamic for s in 1:n_req
-                _eval_irf_draw!(s)
-            end
-        else
-            for s in 1:n_req
-                _eval_irf_draw!(s)
-            end
-        end
-    end
+    _parallel_for(_eval_irf_draw!, n_req; threaded=threaded)
 
     valid = count(slot_valid)
     valid == 0 && throw(IdentificationError("All DSGE-VAR posterior draws yielded non-finite IRFs"))
@@ -1819,17 +1799,7 @@ function fevd(post::DSGEVARPosterior{T}, horizon::Int;
         return nothing
     end
 
-    _with_single_blas_thread() do
-        if threaded && Threads.nthreads() > 1 && n_req > 1
-            Threads.@threads :dynamic for s in 1:n_req
-                _eval_fevd_draw!(s)
-            end
-        else
-            for s in 1:n_req
-                _eval_fevd_draw!(s)
-            end
-        end
-    end
+    _parallel_for(_eval_fevd_draw!, n_req; threaded=threaded)
 
     valid = count(slot_valid)
     valid == 0 && throw(IdentificationError("All DSGE-VAR posterior draws yielded non-finite FEVDs"))
@@ -1938,17 +1908,7 @@ function historical_decomposition(
         return nothing
     end
 
-    _with_single_blas_thread() do
-        if threaded && Threads.nthreads() > 1 && n_req > 1
-            Threads.@threads :dynamic for s in 1:n_req
-                _eval_hd_draw!(s)
-            end
-        else
-            for s in 1:n_req
-                _eval_hd_draw!(s)
-            end
-        end
-    end
+    _parallel_for(_eval_hd_draw!, n_req; threaded=threaded)
 
     valid = count(slot_valid)
     valid == 0 && throw(IdentificationError("All DSGE-VAR posterior draws failed historical decomposition"))
@@ -1998,15 +1958,7 @@ function historical_decomposition(
         return nothing
     end
 
-    if threaded && Threads.nthreads() > 1 && T_eff * n > 64
-        Threads.@threads :dynamic for t in 1:T_eff
-            _reduce_dsgevar_hd_t!(t)
-        end
-    else
-        for t in 1:T_eff
-            _reduce_dsgevar_hd_t!(t)
-        end
-    end
+    _parallel_for(_reduce_dsgevar_hd_t!, T_eff; threaded=(threaded && T_eff * n > 64))
 
     snames = if shock_names !== nothing
         length(shock_names) == n || throw(ArgumentError(

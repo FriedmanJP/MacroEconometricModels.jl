@@ -105,7 +105,7 @@ point.
   knife-edge classification is controllable ([T123])
 - `rank_rtol::Real=1e-8` — relative tolerance of the Sims rank tests ([T267])
 - `method::Symbol=:gensys` — linear solver (`:gensys`, `:klein`, `:blanchard_kahn`)
-- `threaded::Bool=false` — evaluate grid points on all available threads. Each point builds
+- `threaded::Bool=true` — evaluate grid points on all available threads. Each point builds
   its own spec and solution, so there is no shared mutable state; results are written to
   disjoint indices and are therefore identical to the serial sweep.
 - `quiet::Bool=true` — suppress per-point solver warnings. A 40×40 sweep crosses the
@@ -132,7 +132,7 @@ function determinacy_region(spec::ModelSpec{T},
                             div::Real=1.0 + 1e-8,
                             rank_rtol::Real=1e-8,
                             method::Symbol=:gensys,
-                            threaded::Bool=false,
+                            threaded::Bool=true,
                             quiet::Bool=true) where {T<:AbstractFloat}
     pnames = params isa Symbol ? [params] : collect(Symbol.(params))
     (1 <= length(pnames) <= 2) || throw(ArgumentError(
@@ -189,15 +189,7 @@ function determinacy_region(spec::ModelSpec{T},
         return nothing
     end
 
-    run_sweep() = if threaded
-        Threads.@threads for idx in 1:(n1 * n2)
-            evaluate!(idx)
-        end
-    else
-        for idx in 1:(n1 * n2)
-            evaluate!(idx)
-        end
-    end
+    run_sweep() = _parallel_for(evaluate!, n1 * n2; threaded=threaded, greedy=true)
     quiet ? _suppress_warnings(run_sweep) : run_sweep()
 
     failures = Dict{Tuple{Int,Int},String}()
