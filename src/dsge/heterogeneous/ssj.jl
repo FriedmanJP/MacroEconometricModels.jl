@@ -601,7 +601,7 @@ Ho-Kalman observation map `(C_obs, D_obs)` into the `DSGESolution`/`HADSGESoluti
 types so the standard `irf`/`fevd`/`simulate` dispatch reports aggregate outputs.
 Used by the Huggett SSJ general-equilibrium path.
 """
-function _wrap_hadsge_solution(spec::ModelSpec{T}, ss::HASteadyState{T},
+function _wrap_hadsge_solution(spec::_CompiledSpec{T}, ss::HASteadyState{T},
                                G1::Matrix{T}, impact::Matrix{T}, C_sol::Vector{T},
                                eu::Vector{Int}, eigenvalues::AbstractVector,
                                C_obs::Matrix{T}, D_obs::Matrix{T},
@@ -612,7 +612,7 @@ function _wrap_hadsge_solution(spec::ModelSpec{T}, ss::HASteadyState{T},
     eigenvalues = ComplexF64.(eigenvalues)
     n_red = size(G1, 1)
     endog_names = [Symbol("x_$i") for i in 1:n_red]
-    dummy_spec = ModelSpec{T}(
+    dummy_spec = _CompiledSpec{T}(
         endog_names, [:epsilon], Symbol[], Dict{Symbol,T}(),
         [:(0 + 0) for _ in 1:n_red],
         [((yt, yl, yle, eps, th) -> zero(T)) for _ in 1:n_red],
@@ -639,7 +639,7 @@ end
 Full Sequence-Space Jacobian solution. One-asset GE closes go through
 [`combine_blocks`](@ref): each `HouseholdSystem` is a [`HetBlock`](@ref)
 named by its agent key (several households: `#651`); aggregate
-`NamedEquation`s that define `:r`/`:w`/`:Y` become a firm [`SimpleBlock`](@ref);
+`_NamedEquation`s that define `:r`/`:w`/`:Y` become a firm [`SimpleBlock`](@ref);
 market clearing is a residual `SimpleBlock`. Huggett is the household + bond
 market special case.
 
@@ -648,7 +648,7 @@ cannot close two asset markets. That is an explicit restriction, not a silent
 drop of `:two_asset_hank`.
 
 # Arguments
-- `spec::ModelSpec{T}` — HA-DSGE specification
+- `spec::_CompiledSpec{T}` — HA-DSGE specification
 - `ss::HASteadyState{T}` — pre-computed steady state
 - `T_horizon::Int` — Jacobian sequence length (default 300)
 - `n_reduced::Int` — number of reduced states in Ho-Kalman (default 30)
@@ -658,7 +658,7 @@ drop of `:two_asset_hank`.
   sequence-space Jacobian to solve and estimate heterogeneous-agent models.
   *Econometrica*, 89(5), 2375–2408.
 """
-function _ssj_solve(spec::ModelSpec{T}, ss::HASteadyState{T};
+function _ssj_solve(spec::_CompiledSpec{T}, ss::HASteadyState{T};
                      T_horizon::Int=300,
                      n_reduced::Int=30) where {T<:AbstractFloat}
     if count(a -> a isa HouseholdSystem, values(spec.agents)) > 1
@@ -674,7 +674,7 @@ function _ssj_solve(spec::ModelSpec{T}, ss::HASteadyState{T};
     end
 end
 
-function _ssj_solve_two_asset(spec::ModelSpec{T}, ss::HASteadyState{T};
+function _ssj_solve_two_asset(spec::_CompiledSpec{T}, ss::HASteadyState{T};
                               T_horizon::Int, n_reduced::Int) where {T<:AbstractFloat}
     # Two-asset GE needs two unknowns (r_a, r_b). HetBlock + a one-unknown
     # capital DAG cannot close both markets; keep the fake-news helper.
@@ -727,7 +727,7 @@ function _ssj_require_jrA_column(J::AbstractMatrix{T}) where {T<:AbstractFloat}
     return col1
 end
 
-function _ssj_solve_huggett(spec::ModelSpec{T}, ss::HASteadyState{T};
+function _ssj_solve_huggett(spec::_CompiledSpec{T}, ss::HASteadyState{T};
                             T_horizon::Int, n_reduced::Int,
                             observables::Union{Nothing,AbstractVector{Symbol}}=nothing) where {T<:AbstractFloat}
     hh_name = only(keys(spec.agents))
@@ -760,7 +760,7 @@ function _ssj_solve_huggett(spec::ModelSpec{T}, ss::HASteadyState{T};
                         jacobians, T_horizon, n_reduced)
 end
 
-function _ssj_solve_production(spec::ModelSpec{T}, ss::HASteadyState{T};
+function _ssj_solve_production(spec::_CompiledSpec{T}, ss::HASteadyState{T};
                                T_horizon::Int, n_reduced::Int) where {T<:AbstractFloat}
     household, firm, mkt, has_labor = _ssj_production_blocks(spec, ss)
     # Household prices are the SS prices; firm residuals are evaluated at the
@@ -793,7 +793,7 @@ function _ssj_solve_production(spec::ModelSpec{T}, ss::HASteadyState{T};
                         explained_variance=ev)
 end
 
-function _ssj_realize(spec::ModelSpec{T}, ss::HASteadyState{T},
+function _ssj_realize(spec::_CompiledSpec{T}, ss::HASteadyState{T},
                       irf_mat::AbstractMatrix{T},
                       obs_names::Vector{String},
                       jacobians::Dict{Symbol,Matrix{T}},
@@ -815,7 +815,7 @@ function _ssj_realize(spec::ModelSpec{T}, ss::HASteadyState{T},
                                  obs_names=obs_names)
 end
 
-function _ssj_realize(spec::ModelSpec{T}, ss::HASteadyState{T},
+function _ssj_realize(spec::_CompiledSpec{T}, ss::HASteadyState{T},
                       irf_col::AbstractVector{T},
                       jacobians::Dict{Symbol,Matrix{T}},
                       T_horizon::Int, n_reduced::Int;
@@ -834,7 +834,7 @@ function _ssj_explained_variance(J::AbstractMatrix{T}, n_red::Int) where {T<:Abs
 end
 
 """Pack HA steady-state levels into the residual `y` order `spec.endog`."""
-function _ha_level_vector(spec::ModelSpec{T}, ss::HASteadyState{T}) where {T<:AbstractFloat}
+function _ha_level_vector(spec::_CompiledSpec{T}, ss::HASteadyState{T}) where {T<:AbstractFloat}
     y = zeros(T, spec.n_endog)
     hp = _hh(spec).het_params
     for (i, v) in enumerate(spec.endog)
@@ -852,13 +852,13 @@ function _ha_level_vector(spec::ModelSpec{T}, ss::HASteadyState{T}) where {T<:Ab
 end
 
 """Firm / identity `SimpleBlock` from residuals whose `defines` are `outputs`."""
-function _simple_block_from_equations(spec::ModelSpec{T}, ss::HASteadyState{T},
+function _simple_block_from_equations(spec::_CompiledSpec{T}, ss::HASteadyState{T},
                                       outputs::Vector{Symbol},
                                       inputs::Vector{Symbol};
                                       lags::Dict{Symbol,Vector{Int}}=Dict{Symbol,Vector{Int}}(),
                                       ss_inputs::Dict{Symbol,T},
                                       name::Symbol) where {T<:AbstractFloat}
-    eqs = NamedEquation[]
+    eqs = _NamedEquation[]
     out_idx = Int[]
     for o in outputs
         j = findfirst(eq -> eq.defines === o, spec.equations)
@@ -900,7 +900,7 @@ function _simple_block_from_equations(spec::ModelSpec{T}, ss::HASteadyState{T},
                        ss_inputs=ss_inputs, name=name)
 end
 
-function _ssj_production_blocks(spec::ModelSpec{T}, ss::HASteadyState{T}) where {T<:AbstractFloat}
+function _ssj_production_blocks(spec::_CompiledSpec{T}, ss::HASteadyState{T}) where {T<:AbstractFloat}
     hh_name = only(keys(spec.agents))
     hh_inputs = Symbol[v for v in (:r, :w) if haskey(ss.prices, v)]
     isempty(hh_inputs) && throw(ArgumentError(
@@ -976,7 +976,7 @@ end
 # Distinct HetBlock output aliases (G-16 closed set). Assigned in agent-key order.
 const _MULTIPOP_ASSET_ALIASES = (:A, :B, :assets, :a, :savings, :K)
 
-function _named_households(spec::ModelSpec)
+function _named_households(spec::_CompiledSpec)
     out = Tuple{Symbol,HouseholdSystem}[]
     for (k, v) in pairs(spec.agents)
         v isa HouseholdSystem && push!(out, (k, v))
@@ -984,7 +984,7 @@ function _named_households(spec::ModelSpec)
     return out
 end
 
-function _multipop_named_households(spec::ModelSpec)
+function _multipop_named_households(spec::_CompiledSpec)
     named = _named_households(spec)
     n = length(named)
     n == 0 && throw(ArgumentError(
@@ -994,7 +994,7 @@ function _multipop_named_households(spec::ModelSpec)
             "solve: mixed agent kinds (" *
             join(string.(keys(spec.agents)), ", ") *
             ") are not supported yet (#651). " *
-            "Use agents_of(spec, HouseholdSystem) to address household populations."))
+            "Compose mixed-agent populations in an Economy with explicit @agent blocks."))
     end
     n > length(_MULTIPOP_ASSET_ALIASES) && throw(ArgumentError(
         "solve: at most $(length(_MULTIPOP_ASSET_ALIASES)) HouseholdSystems " *
@@ -1008,7 +1008,7 @@ function _multipop_named_households(spec::ModelSpec)
     if length(models) > 1 && (:huggett in models)
         throw(ArgumentError(
             "solve: mixed :huggett and production HouseholdSystems (#651). " *
-            "Use agents_of(spec, HouseholdSystem) per population."))
+            "Compose distinct populations in an Economy with explicit @agent blocks."))
     end
     return named
 end
@@ -1083,7 +1083,7 @@ function _multipop_clearing(others, huggett::Bool, hh_solver::Symbol)
     end
 end
 
-function _multipop_steady_states(spec::ModelSpec{T}, named;
+function _multipop_steady_states(spec::_CompiledSpec{T}, named;
                                  ss=nothing,
                                  hh_solver::Symbol=:egm,
                                  r_bounds=nothing,
@@ -1204,11 +1204,11 @@ end
 # Named aggregate equations close a production-economy firm only when they
 # define :r (households price off r). Y-only or empty-of-r leftovers throw so
 # Huggett specs and incomplete firm blocks do not silently drop the equations.
-function _ssj_multipop_firm_outputs(spec::ModelSpec)
+function _ssj_multipop_firm_outputs(spec::_CompiledSpec)
     return Symbol[v for v in (:r, :w, :Y) if any(eq -> eq.defines === v, spec.equations)]
 end
 
-function _ssj_multipop_require_firm_or_empty(spec::ModelSpec)
+function _ssj_multipop_require_firm_or_empty(spec::_CompiledSpec)
     outs = _ssj_multipop_firm_outputs(spec)
     (:r in outs || isempty(spec.equations)) && return outs
     throw(ArgumentError(
@@ -1217,7 +1217,7 @@ function _ssj_multipop_require_firm_or_empty(spec::ModelSpec)
         "built-in Cobb–Douglas firm (#651)."))
 end
 
-function _ssj_multipop_firm(named, spec::ModelSpec{T}, ss::HASteadyState{T},
+function _ssj_multipop_firm(named, spec::_CompiledSpec{T}, ss::HASteadyState{T},
                             K_ss::T) where {T<:AbstractFloat}
     firm_outputs = _ssj_multipop_require_firm_or_empty(spec)
     if :r in firm_outputs
@@ -1259,7 +1259,7 @@ population is a [`HetBlock`](@ref) named by its agent key (free names; not
 `:household`). Market clearing is a [`SimpleBlock`](@ref); the DAG is assembled
 by [`combine_blocks`](@ref). Agent FOCs never enter gensys.
 """
-function _ssj_solve_multipop(spec::ModelSpec{T};
+function _ssj_solve_multipop(spec::_CompiledSpec{T};
                              T_horizon::Int=300,
                              n_reduced::Int=30,
                              ss=nothing,

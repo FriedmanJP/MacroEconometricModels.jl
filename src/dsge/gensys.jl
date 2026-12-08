@@ -109,7 +109,7 @@ function gensys(Gamma0::AbstractMatrix{T}, Gamma1::AbstractMatrix{T},
 end
 
 """
-    _solve_undetermined_coefficients(spec::ModelSpec{T}) -> (G1, impact, eigenvalues)
+    _solve_undetermined_coefficients(spec::_CompiledSpec{T}) -> (G1, impact, eigenvalues)
 
 Solve the first-order DSGE system via iterative undetermined coefficients.
 
@@ -122,7 +122,7 @@ Guessing ŷ_t = G1·ŷ_{t-1} + M·ε_t and matching coefficients:
 The iteration G1_{k+1} = -(f₀ + f_lead·G1_k)⁻¹·f₁ converges to the unique stable
 solution. This method is robust to models with many static variables.
 """
-function _solve_undetermined_coefficients(spec::ModelSpec{T};
+function _solve_undetermined_coefficients(spec::_CompiledSpec{T};
         maxiter::Int=10000, tol::Real=1e-13,
         f_0::Union{Nothing,AbstractMatrix{T}}=nothing,
         f_1::Union{Nothing,AbstractMatrix{T}}=nothing,
@@ -159,64 +159,22 @@ function _solve_undetermined_coefficients(spec::ModelSpec{T};
     (G1=G1, impact=impact, eigenvalues=ev, converged=converged)
 end
 
-"""
-    _solve_by_agent_kind(spec; kwargs...)
-
-Route `solve` / `compute_steady_state` to a family solver when `spec` carries a
-known non-HA [`AbstractAgentSystem`](@ref). Returns `nothing` for `NoAgents`
-(RA / Blanchard residuals) and for any [`HouseholdSystem`](@ref) (the caller
-uses `_ha_solve` / `_ha_compute_steady_state`, including several households).
-Several non-household populations error naming `#651` and [`agents_of`](@ref);
-an unknown kind errors naming the type.
-"""
-function _solve_by_agent_kind(spec::ModelSpec; kwargs...)
-    n_agents = length(spec.agents)
-    n_agents == 0 && return nothing
-    # Household GE (one or many) is `_ha_solve`, never this single-agent dispatcher.
-    _spec_has_household(spec) && return nothing
-    if n_agents > 1
-        throw(ArgumentError(
-            "solve: multiple agent populations (" *
-            join(string.(keys(spec.agents)), ", ") *
-            ") are not supported yet (#651). " *
-            "Use agents_of(spec, S) to address each kind."))
-    end
-    return _agent_solve_dispatch(only(values(spec.agents)), spec; kwargs...)
-end
-
-"""
-    solve(spec::ModelSpec{T}; method=:gensys, kwargs...) -> DSGESolution or PerfectForesightPath or PerturbationSolution
-
-Solve a DSGE model via open-world trait dispatch on [`AbstractAgentSystem`](@ref).
-One or more `HouseholdSystem`s → `_ha_solve` (SSJ DAG via [`combine_blocks`](@ref);
-agent FOCs never enter gensys); other agent systems dispatch through
-`_agent_solve_dispatch`; `NoAgents` uses the linear / global methods below.
-
-# Methods
-- `:gensys` -- Sims (2002) QZ decomposition (default)
-- `:blanchard_kahn` -- Blanchard-Kahn (1980) eigenvalue counting
-- `:klein` -- Klein (2000) generalized Schur decomposition
-- `:perturbation` -- Higher-order perturbation (Schmitt-Grohe & Uribe 2004); pass `order=2` for second-order
-- `:projection` -- Chebyshev collocation (Judd 1998); pass `degree=5` for polynomial degree
-- `:pfi` -- Policy Function Iteration / Time Iteration (Coleman 1990); pass `degree=5`, `damping=1.0`
-- `:vfi` -- Bellman value-function iteration (Howard 1960); requires `utility` and `beta` (from `@dsge` or keywords). `transition` / `control_bounds` are inferred when omitted.
-- `:perfect_foresight` -- deterministic Newton solver
-"""
-function solve(spec::ModelSpec{T}; method::Symbol=:gensys, kwargs...) where {T<:AbstractFloat}
+function solve(spec::_CompiledSpec{T}; method::Symbol=:gensys, kwargs...) where {T<:AbstractFloat}
     if _spec_has_household(spec)
-        if any(a -> !_agent_is_household(a), values(spec.agents))
+        if any(a -> !(a isa HouseholdSystem), values(spec.agents))
             throw(ArgumentError(
                 "solve: mixed agent kinds (" *
                 join(string.(keys(spec.agents)), ", ") *
-                ") are not supported yet (#651). " *
-                "Use agents_of(spec, HouseholdSystem) to address household " *
-                "populations; agent FOCs never enter gensys."))
+                ") should be composed in a multi-block Economy."))
         end
         ha_method = method === :gensys ? :ssj : method
         return _ha_solve(spec; method=ha_method, kwargs...)
     end
-    kind_sol = _solve_by_agent_kind(spec; kwargs...)
-    kind_sol !== nothing && return kind_sol
+    if !isempty(spec.agents)
+        throw(ArgumentError(
+            "solve: unsupported non-household agent payload on internal _CompiledSpec; " *
+            "solve the domain model or multi-block Economy directly."))
+    end
     if isempty(spec.steady_state)
         if spec.linear
             # Linear models: steady state is all zeros (variables are deviations)

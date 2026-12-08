@@ -57,12 +57,12 @@ const M = MacroEconometricModels
         @test mean(d_u2) ≈ 0.5 atol=1e-10
         @test std(d_u2) ≈ 0.1 atol=1e-10
 
-        # Parity with legacy dynare_prior (Bug 8)
-        @test mean(dynare_prior(:normal, 1.5, 0.25)) ≈ mean(NormalMS(1.5, 0.25))
-        @test mean(dynare_prior(:beta, 0.7, 0.1)) ≈ mean(BetaMS(0.7, 0.1))
-        @test mean(dynare_prior(:gamma, 2.0, 0.5)) ≈ mean(GammaMS(2.0, 0.5))
-        @test mean(dynare_prior(:inv_gamma, 0.02, 0.05)) ≈ mean(InvGamma1MS(0.02, 0.05))
-        @test mean(dynare_prior(:inv_gamma2, 0.04, 0.02)) ≈ mean(InvGamma2MS(0.04, 0.02))
+        # Exact moment-matched mean/std identities across all *MS constructors
+        @test mean(NormalMS(1.5, 0.25)) ≈ 1.5 && std(NormalMS(1.5, 0.25)) ≈ 0.25
+        @test mean(BetaMS(0.7, 0.1)) ≈ 0.7 && std(BetaMS(0.7, 0.1)) ≈ 0.1
+        @test mean(GammaMS(2.0, 0.5)) ≈ 2.0 && std(GammaMS(2.0, 0.5)) ≈ 0.5
+        @test mean(InvGamma1MS(0.02, 0.05)) ≈ 0.02 atol=1e-6
+        @test mean(InvGamma2MS(0.04, 0.02)) ≈ 0.04 atol=1e-10
 
         # 1b. @priors macro with explicit truncation bounds (exact log-normalizing constant!)
         ps = @priors begin
@@ -580,13 +580,17 @@ const M = MacroEconometricModels
         @test rep_ha.matched
 
         # Bug 3: posterior_mode works cleanly with measurement_error=:auto
-        spec_pm = @dsge begin
-            parameters: ρ = 0.7, σ = 0.1
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t - 1] + σ * ε[t]
+        spec_pm = @model pm_ar1_bug3 begin
+            @parameters begin
+                ρ = 0.7
+                σ = 0.1
+            end
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t - 1] + σ * ε[t]
+            end
         end
-        spec_pm = compute_steady_state(spec_pm)
         sim_pm = simulate(solve(spec_pm; method=:gensys), 50; rng=Random.Xoshiro(6003))
         pm_auto = posterior_mode(spec_pm, sim_pm, Dict(:ρ => 0.6);
                                  priors=Dict(:ρ => BetaMS(0.6, 0.15)),

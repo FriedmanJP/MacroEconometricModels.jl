@@ -31,32 +31,51 @@ isdefined(Main, :check_plot) || include(joinpath(@__DIR__, "plot_test_helpers.jl
 @testset "ABCD & DSGE-VAR Plotting (#915 / ABCD-07)" begin
 
     # Shared canonical fixtures (FVRSW Permanent Income + 3-eq NK DSGE)
-    spec_fv = @dsge begin
-        parameters: R_gross = 1.2, sigma_w = 1.0
-        endogenous: y, c, surplus
-        exogenous: w
-
-        c[t] = c[t-1] + sigma_w * (1 - 1/R_gross) * w[t]
-        surplus[t] = -c[t-1] + sigma_w * (1/R_gross) * w[t]
-        surplus[t] = y[t] - c[t]
-
-        steady_state = [0.0, 0.0, 0.0]
+    spec_fv = @model PlotABCDFVRSW begin
+        @parameters R_gross = 1.2 sigma_w = 1.0
+        @variables y, c, surplus
+        @shocks w
+        @equations begin
+            c[t] = c[t-1] + sigma_w * (1 - 1 / R_gross) * w[t]
+            surplus[t] = -c[t-1] + sigma_w * (1 / R_gross) * w[t]
+            surplus[t] = y[t] - c[t]
+        end
+        @steady_state begin
+            y = 0.0
+            c = 0.0
+            surplus = 0.0
+        end
     end
     sol_fv = solve(spec_fv; method=:gensys)
     abcd_fv_ni = abcd_representation(sol_fv, [:surplus])
     abcd_fv_inv = abcd_representation(sol_fv, [:c])
 
-    nk_spec = @dsge begin
-        parameters: beta = 0.99, kappa = 0.30, psi1 = 1.50, psi2 = 0.25,
-                    rho_r = 0.50, rho_d = 0.70, sig_r = 0.01, sig_d = 0.01, sig_pi = 0.01
-        endogenous: y, pi, r, xd
-        exogenous: e_r, e_d, e_pi
-        steady_state: [0.0, 0.0, 0.0, 0.0]
-
-        y[t] = y[t+1] - (r[t] - pi[t+1]) + xd[t]
-        pi[t] = beta * pi[t+1] + kappa * y[t] + sig_pi * e_pi[t]
-        r[t] = rho_r * r[t-1] + (1 - rho_r) * (psi1 * pi[t] + psi2 * y[t]) + sig_r * e_r[t]
-        xd[t] = rho_d * xd[t-1] + sig_d * e_d[t]
+    nk_spec = @model PlotABCDNK begin
+        @parameters begin
+            beta = 0.99
+            kappa = 0.30
+            psi1 = 1.50
+            psi2 = 0.25
+            rho_r = 0.50
+            rho_d = 0.70
+            sig_r = 0.01
+            sig_d = 0.01
+            sig_pi = 0.01
+        end
+        @variables y, pi, r, xd
+        @shocks e_r, e_d, e_pi
+        @equations begin
+            y[t] = y[t+1] - (r[t] - pi[t+1]) + xd[t]
+            pi[t] = beta * pi[t+1] + kappa * y[t] + sig_pi * e_pi[t]
+            r[t] = rho_r * r[t-1] + (1 - rho_r) * (psi1 * pi[t] + psi2 * y[t]) + sig_r * e_r[t]
+            xd[t] = rho_d * xd[t-1] + sig_d * e_d[t]
+        end
+        @steady_state begin
+            y = 0.0
+            pi = 0.0
+            r = 0.0
+            xd = 0.0
+        end
     end
     sol_nk = solve(nk_spec)
     obs_nk = [:y, :pi, :r]

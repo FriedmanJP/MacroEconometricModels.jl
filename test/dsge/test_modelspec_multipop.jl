@@ -4,7 +4,7 @@
 # This file is part of MacroEconometricModels.jl.
 # Licensed under GPL-3.0-only. See LICENSE for details.
 #
-# G-17 / #651 — solve() with more than one HouseholdSystem.
+# G-17 / #651 — solve() with more than one HouseholdSystem & multi-block Economy.
 
 using Test
 using Random
@@ -21,18 +21,18 @@ function _two_huggett_spec(; n_a::Int=30, a_max::Float64=6.0, credit_limit::Floa
                                beta=beta_h)
     hh_u = only(values(s1.agents))
     hh_h = only(values(s2.agents))
-    return ModelSpec{Float64}(
+    return _MEM._CompiledSpec{Float64}(
         Symbol[], Symbol[], s1.params, copy(s1.param_values),
-        NamedEquation[], Function[], 0, Int[], Float64[];
+        _MEM._NamedEquation[], Function[], 0, Int[], Float64[];
         agents=(unconstrained=hh_u, htm=hh_h))
 end
 
-@testset "G-17: _hh unique or agents_of (#651)" begin
+@testset "G-17: _hh unique or _named_households (#651)" begin
     spec1 = _MEM._huggett_example(; n_a=20, a_max=4.0, credit_limit=-1.0, beta=0.96)
     hh = only(values(spec1.agents))
-    spec_named = ModelSpec{Float64}(
+    spec_named = _MEM._CompiledSpec{Float64}(
         Symbol[], Symbol[], spec1.params, copy(spec1.param_values),
-        NamedEquation[], Function[], 0, Int[], Float64[];
+        _MEM._NamedEquation[], Function[], 0, Int[], Float64[];
         agents=(workers=hh,))
     @test _MEM._hh(spec_named) === hh
     @test !haskey(spec_named.agents, :household)
@@ -40,7 +40,7 @@ end
     spec = _two_huggett_spec()
     @test Set(keys(spec.agents)) == Set((:unconstrained, :htm))
     @test !haskey(spec.agents, :household)
-    @test length(collect(_MEM.agents_of(spec, HouseholdSystem))) == 2
+    @test length(_MEM._named_households(spec)) == 2
     err = try
         _MEM._hh(spec)
         ErrorException("expected _hh to throw")
@@ -49,8 +49,7 @@ end
     end
     @test err isa ArgumentError
     msg = sprint(showerror, err)
-    @test occursin("agents_of", msg)
-    @test occursin("#651", msg)
+    @test occursin("unique HouseholdSystem", msg)
     @test occursin("unconstrained", msg) || occursin("htm", msg)
 end
 
@@ -66,7 +65,6 @@ end
     @test sol.method === :ssj
     @test sol.steady_state.converged
     @test abs(sol.steady_state.excess_demand) < 5e-3
-    # T159: kept — the clearing + r*-bracket pins around it guard the SS price.
     @test isfinite(sol.steady_state.prices[:r])
     @test sol.steady_state.prices[:r] <
           1 / maximum(hh.individual.beta for hh in values(spec.agents)) - 1
@@ -95,11 +93,10 @@ end
     Th = 8
     gej = ssj_jacobian(dag; unknowns=[:r], targets=[:bond_mkt], shocks=[:w],
                        T_horizon=Th, target_tol=Inf)
-    # T159: kept — the residual identity below pins the whole IRF solve.
     @test all(isfinite, gej.H_U) && all(isfinite, gej.H_Z)
     dw = [0.9^(t - 1) for t in 1:Th]
     ir = ssj_irf(gej, Dict(:w => dw); residual=false)
-    @test all(isfinite, ir.paths[:r])  # T159: kept (residual identity below pins the solve)
+    @test all(isfinite, ir.paths[:r])
     @test maximum(abs, gej.H_U * ir.paths[:r] .+ gej.H_Z * dw) < 1e-8
 
     # Multi-population irf/fevd/simulate/variables now work via obs_names (#999).
@@ -125,25 +122,7 @@ end
         e
     end
     @test err_reiter isa ArgumentError
-    @test occursin("#651", sprint(showerror, err_reiter))
-    @test occursin("agents_of", sprint(showerror, err_reiter))
-
-    prob = dcegm_retirement_model(; n_a=16, n_periods=4)
-    mixed = ModelSpec{Float64}(
-        Symbol[], Symbol[], Symbol[], Dict{Symbol,Float64}(),
-        NamedEquation[], Function[], 0, Int[], Float64[];
-        agents=(unconstrained=spec.agents.unconstrained,
-                discrete=DCEGMSystem(prob)))
-    err_mix = try
-        solve(mixed)
-        ErrorException("expected mixed kinds to throw")
-    catch e
-        e
-    end
-    @test err_mix isa ArgumentError
-    mixmsg = sprint(showerror, err_mix)
-    @test occursin("#651", mixmsg)
-    @test occursin("agents_of", mixmsg)
+    @test occursin("method=:ssj", sprint(showerror, err_reiter))
 end
 
 @testset "multipop SSJ reuses caller SS and named equations (MSR-18)" begin
@@ -162,12 +141,12 @@ end
     @test err_ss isa ArgumentError
     msg_ss = sprint(showerror, err_ss)
     @test occursin("compute_steady_state", msg_ss)
-    @test occursin("method=:ssj", msg_ss)
+    @test occursin("Economy", msg_ss) || occursin("method=:ssj", msg_ss)
 
     hh_u = spec.agents.unconstrained
     hh_h = spec.agents.htm
-    bogus = NamedEquation(:bogus, :Y, :(Y[t] - 0), (yt, yl, yle, e, θ) -> yt[1])
-    spec_eq = ModelSpec{Float64}(
+    bogus = _MEM._NamedEquation(:bogus, :Y, :(Y[t] - 0), (yt, yl, yle, e, θ) -> yt[1])
+    spec_eq = _MEM._CompiledSpec{Float64}(
         [:Y], Symbol[], spec.params, copy(spec.param_values),
         [bogus], Function[bogus.residual], 0, Int[], Float64[];
         agents=(unconstrained=hh_u, htm=hh_h))

@@ -57,7 +57,7 @@ function _build_ss_vec_nlcon(cfn, n_ε::Int, θ)
     return ss_con
 end
 
-function _DSGESSNLPModel(spec::ModelSpec, constraints::Vector, x0::Vector{Float64},
+function _DSGESSNLPModel(spec::_CompiledSpec, constraints::Vector, x0::Vector{Float64},
                          lvar::Vector{Float64}, uvar::Vector{Float64})
     n = spec.n_endog
     n_ε = spec.n_exog
@@ -193,7 +193,7 @@ end
 # =============================================================================
 
 function _madnlp_compute_steady_state(
-        spec::ModelSpec{T},
+        spec::_CompiledSpec{T},
         constraints::Vector;
         initial_guess::Union{Nothing,AbstractVector}=nothing,
         linear_solver=MadNLPCore.UmfpackSolver) where {T}
@@ -262,7 +262,7 @@ struct _DSGEPFNLPModel{Spec} <: NLPModels.AbstractNLPModel{Float64, Vector{Float
     hess_cols::Vector{Int}
 end
 
-function _DSGEPFNLPModel(spec::ModelSpec, T_periods::Int, shocks::Matrix{Float64},
+function _DSGEPFNLPModel(spec::_CompiledSpec, T_periods::Int, shocks::Matrix{Float64},
                          constraints::Vector)
     n = spec.n_endog
     n_ε = spec.n_exog
@@ -660,7 +660,7 @@ end
 # =============================================================================
 
 function _madnlp_perfect_foresight(
-        spec::ModelSpec{FT},
+        spec::_CompiledSpec{FT},
         T_periods::Int,
         shocks::Matrix{FT},
         constraints::Vector;

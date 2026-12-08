@@ -5,35 +5,32 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 """
-Dynare prior-convention shims.
-
-Published DSGE priors are almost always declared in Dynare's (mean, std)
-parameterization. `dynare_prior` converts those inputs into correctly
-parameterized `Distributions.jl` objects — including the inverse-gamma-on-σ
-(`InverseGamma1`) that naive use of `Distributions.InverseGamma` silently gets
-wrong.
+Type-1 inverse-gamma prior distribution (`InverseGamma1`) on standard deviations
+``\\sigma`` and moment-matching helper `_ig1_from_moments` used by
+[`InvGamma1MS`](@ref) and [`@priors`](@ref).
 """
 
 using Distributions: loggamma
 
 # =============================================================================
-# InverseGamma1 — Dynare's inv_gamma_pdf: inverse gamma on σ (not σ²)
+# InverseGamma1 — type-1 inverse gamma on σ (not σ²)
 # =============================================================================
 
 """
     InverseGamma1(s, ν)
 
-Dynare's **type-1 inverse gamma**: the distribution of `σ` when
-`σ² ~ InverseGamma(ν/2, s/2)` (type-2 on the variance). This is the density
-behind Dynare's `inv_gamma_pdf` — it lives on the **standard deviation σ, not
-the variance σ²**. Passing Dynare `inv_gamma` numbers to
-`Distributions.InverseGamma` produces a completely different prior; use this
-type (or [`dynare_prior`](@ref)`(:inv_gamma, mean, std)`) instead.
+Type-1 inverse-gamma distribution: the distribution of a standard deviation
+``\\sigma`` when ``\\sigma^2 \\sim \\mathrm{InverseGamma}(\\nu/2, s/2)``
+(type-2 on the variance). Unlike `Distributions.InverseGamma`, which lives on
+the variance ``\\sigma^2``, `InverseGamma1` lives directly on ``\\sigma > 0``.
+Use [`InvGamma1MS`](@ref)`(mean, std)` to construct from target `(mean, std)`
+moments.
 
-Density: `p(σ) ∝ σ^{-(ν+1)} exp(−s/(2σ²))` on `σ > 0`.
+Density: ``p(\\sigma) \\propto \\sigma^{-(\\nu+1)} \\exp(-s / (2\\sigma^2))`` on ``\\sigma > 0``.
 
-Moments (for `ν > 2`):
-`E[σ] = √(s/2)·Γ((ν−1)/2)/Γ(ν/2)`, `E[σ²] = s/(ν−2)`.
+Moments (for ``\\nu > 2``):
+``E[\\sigma] = \\sqrt{s/2}\\,\\Gamma((\\nu-1)/2)/\\Gamma(\\nu/2)``,
+``E[\\sigma^2] = s / (\\nu - 2)``.
 """
 struct InverseGamma1{T<:Real} <: ContinuousUnivariateDistribution
     s::T
@@ -75,23 +72,21 @@ end
 Statistics.std(d::InverseGamma1) = sqrt(var(d))
 
 # =============================================================================
-# dynare_prior — (mean, std) constructors matching Dynare's pdf conventions
+# _ig1_from_moments — solve (s, ν) from target mean & std of σ
 # =============================================================================
 
 """
     _ig1_from_moments(m, sd) → InverseGamma1
 
-Solve Dynare's `(s, ν)` from the target mean `m` and std `sd` of σ. Uses
-`E[σ²] = s/(ν−2) = m² + sd²` to eliminate `s`, then bisects on `ν` so that
-`E[σ] = m`.
+Solve `(s, ν)` from target mean `m` and std `sd` of ``\\sigma``. Uses
+``E[\\sigma^2] = s/(\\nu-2) = m^2 + \\mathrm{sd}^2`` to eliminate `s`, then
+bisects on `ν` so that ``E[\\sigma] = m``.
 """
 function _ig1_from_moments(m::Float64, sd::Float64)
     c = m^2 + sd^2
-    # E[σ](ν) with s = c(ν−2); monotone in ν from 0 (ν→2⁺) to √c (ν→∞)
     mean_at = nu -> exp(log(c * (nu - 2) / 2) / 2 +
                         loggamma((nu - 1) / 2) - loggamma(nu / 2))
     lo, hi = 2.0 + 1e-10, 1e10
-    # expand hi is unnecessary: mean_at(hi) → √c > m guaranteed
     for _ in 1:500
         mid = (lo + hi) / 2
         if mean_at(mid) < m
@@ -104,77 +99,4 @@ function _ig1_from_moments(m::Float64, sd::Float64)
     nu = (lo + hi) / 2
     s = c * (nu - 2)
     return InverseGamma1(s, nu)
-end
-
-"""
-    dynare_prior(dist::Symbol, mean, std; lower=nothing, upper=nothing) → Distribution
-
-Construct a prior from Dynare's (mean, std) convention, returning a correctly
-parameterized `Distributions.jl` object usable directly in the `priors` dict of
-[`estimate_dsge_bayes`](@ref) / [`posterior_mode`](@ref).
-
-| Dynare pdf | `dist` | Returns |
-|---|---|---|
-| `normal_pdf` | `:normal` | `Normal(mean, std)` |
-| `gamma_pdf` | `:gamma` | `Gamma(mean²/std², std²/mean)` |
-| `beta_pdf` | `:beta` | `Beta(α, β)` moment-matched; `(lower, upper)` gives Dynare's generalized `(p3, p4)` beta |
-| `inv_gamma_pdf` / `inv_gamma1_pdf` | `:inv_gamma` / `:inv_gamma1` | [`InverseGamma1`](@ref) **on σ** with the requested mean/std |
-| `inv_gamma2_pdf` | `:inv_gamma2` | `InverseGamma(α, β)` **on σ²** with the requested mean/std |
-| `uniform_pdf` | `:uniform` | `Uniform(a, b)`; pass `lower`/`upper` directly or derive from (mean, std) |
-
-!!! warning "Dynare's inverse gamma is on σ, not σ²"
-    Dynare's `inv_gamma_pdf` is the type-1 inverse gamma on the **standard
-    deviation**. `Distributions.InverseGamma` is on the **variance**. Feeding
-    Dynare's numbers to `Distributions.InverseGamma` — the natural-looking
-    thing to do — silently produces a completely different prior. This
-    constructor exists to prevent exactly that bug: `dynare_prior(:inv_gamma,
-    m, s)` returns a distribution whose draws are σ values with mean `m` and
-    std `s`.
-
-# Examples
-```julia
-priors = Dict(
-    :rho    => dynare_prior(:beta, 0.7, 0.1),          # persistence
-    :sigma  => dynare_prior(:inv_gamma, 0.02, 0.05),   # shock SD (σ-space!)
-    :phi    => dynare_prior(:gamma, 1.5, 0.25),        # elasticity
-    :alpha  => dynare_prior(:normal, 0.3, 0.05),
-    :theta  => dynare_prior(:beta, 0.5, 0.1; lower=0.0, upper=0.9),
-)
-```
-"""
-function dynare_prior(dist::Symbol, mean_v::Real, std_v::Real;
-                      lower::Union{Nothing,Real}=nothing,
-                      upper::Union{Nothing,Real}=nothing)
-    m = Float64(mean_v)
-    sd = Float64(std_v)
-
-    if dist == :normal
-        return NormalMS(m, sd)
-
-    elseif dist == :gamma
-        return GammaMS(m, sd)
-
-    elseif dist == :beta
-        a = lower === nothing ? 0.0 : Float64(lower)
-        b = upper === nothing ? 1.0 : Float64(upper)
-        return BetaMS(m, sd; lower=a, upper=b)
-
-    elseif dist == :inv_gamma || dist == :inv_gamma1
-        return InvGamma1MS(m, sd)
-
-    elseif dist == :inv_gamma2
-        return InvGamma2MS(m, sd)
-
-    elseif dist == :uniform
-        if lower !== nothing || upper !== nothing
-            (lower !== nothing && upper !== nothing) ||
-                throw(ArgumentError("uniform prior needs both lower and upper"))
-            return UniformMS(lower, upper)
-        end
-        return UniformMS(; mean=m, std=sd)
-
-    else
-        throw(ArgumentError("unknown Dynare prior :$dist — use :normal, :gamma, " *
-                            ":beta, :inv_gamma (σ), :inv_gamma2 (σ²), or :uniform"))
-    end
 end

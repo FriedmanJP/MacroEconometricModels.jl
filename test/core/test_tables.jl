@@ -931,12 +931,14 @@ end
 
     # ── DSGE / HA-DSGE solutions and simulations (#861) ─────────────────────────
     @testset "DataFrame(DSGE solutions) (#861)" begin
-        lin = @dsge begin
-            parameters: ρ = 0.8, κ = 0.5, σ = 1.0
-            endogenous: x, y
-            exogenous: ε
-            x[t] = ρ * x[t-1] + σ * ε[t]
-            y[t] = κ * x[t-1]
+        lin = @model TablesTestLin2 begin
+            @parameters ρ = 0.8 κ = 0.5 σ = 1.0
+            @variables x, y
+            @shocks ε
+            @equations begin
+                x[t] = ρ * x[t-1] + σ * ε[t]
+                y[t] = κ * x[t-1]
+            end
         end
         lin = compute_steady_state(lin)
         sg = solve(lin; method=:gensys)
@@ -981,13 +983,16 @@ end
         @test nrow(dsim) == 12
         @test dsim.lower ≈ dsim.value .- 1
         @test dsim.upper ≈ dsim.value .+ 1
-        lin = @dsge begin
-            parameters: ρ = 0.8
-            endogenous: x
-            exogenous: ε
-            x[t] = ρ * x[t-1] + ε[t]
+        lin_econ = @model TablesTestLin1 begin
+            @parameters ρ = 0.8
+            @variables x
+            @shocks ε
+            @equations begin
+                x[t] = ρ * x[t-1] + ε[t]
+            end
         end
-        lin = compute_steady_state(lin)
+        lin_ss = compute_steady_state(lin_econ)
+        lin = MEM._economy_to_compiled_spec(lin_econ, lin_ss)
         pf = MEM.PerfectForesightPath{Float64}(
             reshape([1.0, 3.0], 2, 1), reshape([0.1, 0.3], 2, 1), true, 5, lin)
         dpf = DataFrame(pf)

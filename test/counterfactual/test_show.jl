@@ -113,11 +113,13 @@ end
         s3 = sprint(io -> report(io, [mb, mb]))
         @test occursin("Posterior Model Probabilities", s3)
 
-        spec = @dsge begin
-            parameters: ρ = 0.8
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + ε[t]
+        spec = @model testshow1 begin
+            @parameters ρ = 0.8
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + ε[t]
+            end
         end
         fs = forecast_sufficiency(solve(spec), [:y]; H=8)
         s4 = sprint(report, fs)
@@ -132,11 +134,13 @@ end
     end
 
     @testset "refs for every type in all formats" begin
-        spec = @dsge begin
-            parameters: ρ = 0.8
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + ε[t]
+        spec = @model testshow2 begin
+            @parameters ρ = 0.8
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + ε[t]
+            end
         end
         fs = forecast_sufficiency(solve(spec), [:y]; H=6)
         ch = MEM.CounterfactualHistory{Float64}(["a"], [:x], ones(1, 1), ones(1, 1),
@@ -157,11 +161,13 @@ end
     end
 
     @testset "RPT-05 counterfactual tri-backend & Title Case (#975)" begin
-        spec = @dsge begin
-            parameters: ρ = 0.8
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + ε[t]
+        spec = @model testshow3 begin
+            @parameters ρ = 0.8
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + ε[t]
+            end
         end
         fs = forecast_sufficiency(solve(spec), [:y]; H=6)
         ch = MEM.CounterfactualHistory{Float64}(["a", "b"], [:x, :z],

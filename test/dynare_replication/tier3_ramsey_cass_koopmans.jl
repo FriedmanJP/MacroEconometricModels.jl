@@ -53,49 +53,47 @@ const _k_init = 0.9 * _k_ss   # initial capital (90% of SS)
 # eps_k: additive shock in accumulation (corrects (1-delta)*k[t-1] boundary).
 # eps_y: additive shock in production (corrects k[t-1]^alpha boundary).
 
-spec = @dsge begin
-    parameters: alpha = 0.3, delta = 0.1, beta_disc = 0.99,
-                npop = 0.01, gtech = 0.02
-    endogenous: c, k, y, invest, log_c, log_k, log_y, log_invest
-    exogenous: eps_k, eps_y
+econ = @model RamseyCassKoopmans begin
+    @parameters alpha = 0.3 delta = 0.1 beta_disc = 0.99 npop = 0.01 gtech = 0.02
+    @variables c, k, y, invest, log_c, log_k, log_y, log_invest
+    @shocks eps_k, eps_y
 
-    # (1) Capital accumulation (intensive form)
-    (1 + npop + gtech + npop * gtech) * k[t] = (1 - delta) * k[t-1] + invest[t] + eps_k[t]
+    @equations begin
+        # (1) Capital accumulation (intensive form)
+        (1 + npop + gtech + npop * gtech) * k[t] = (1 - delta) * k[t - 1] + invest[t] + eps_k[t]
 
-    # (2) Resource constraint
-    invest[t] + c[t] = y[t]
+        # (2) Resource constraint
+        invest[t] + c[t] = y[t]
 
-    # (3) Euler equation (intensive form, log utility sigma=1)
-    # Return on capital decided at t: alpha*k[t]^(alpha-1)+(1-delta)
-    1/c[t] = beta_disc / (1 + npop + gtech + npop * gtech) * (1/c[t+1]) * (alpha * k[t]^(alpha - 1) + (1 - delta))
+        # (3) Euler equation (intensive form, log utility sigma=1)
+        1 / c[t] = beta_disc / (1 + npop + gtech + npop * gtech) * (1 / c[t + 1]) * (alpha * k[t]^(alpha - 1) + (1 - delta))
 
-    # (4) Production function (predetermined capital: y uses k from last period)
-    y[t] = k[t-1]^alpha + eps_y[t]
+        # (4) Production function (predetermined capital: y uses k from last period)
+        y[t] = k[t - 1]^alpha + eps_y[t]
 
-    # (5-8) Log definitions
-    log_c[t] = log(c[t])
-    log_k[t] = log(k[t])
-    log_y[t] = log(y[t])
-    log_invest[t] = log(invest[t])
+        # (5-8) Log definitions
+        log_c[t] = log(c[t])
+        log_k[t] = log(k[t])
+        log_y[t] = log(y[t])
+        log_invest[t] = log(invest[t])
+    end
 
-    steady_state = begin
-        gamma_val = (1 + npop + gtech + npop * gtech)
-        k_ss_val = ((gamma_val / beta_disc - (1 - delta)) / alpha)^(1 / (alpha - 1))
-        y_ss_val = k_ss_val^alpha
-        inv_ss_val = (gamma_val - 1 + delta) * k_ss_val
-        c_ss_val = y_ss_val - inv_ss_val
-        log_c_ss = log(c_ss_val)
-        log_k_ss = log(k_ss_val)
-        log_y_ss = log(y_ss_val)
-        log_inv_ss = log(inv_ss_val)
-        [c_ss_val, k_ss_val, y_ss_val, inv_ss_val,
-         log_c_ss, log_k_ss, log_y_ss, log_inv_ss]
+    @steady_state begin
+        local gamma_val = (1 + npop + gtech + npop * gtech)
+        k = ((gamma_val / beta_disc - (1 - delta)) / alpha)^(1 / (alpha - 1))
+        y = k^alpha
+        invest = (gamma_val - 1 + delta) * k
+        c = y - invest
+        log_c = log(c)
+        log_k = log(k)
+        log_y = log(y)
+        log_invest = log(invest)
     end
 end
 
 # ── Compute steady state ─────────────────────────────────────────────────────
-spec = compute_steady_state(spec)
-ss = spec.steady_state
+ss_obj = steady_state(econ)
+ss = ss_obj.values
 println("=" ^ 70)
 println("  Ramsey-Cass-Koopmans Model (Perfect Foresight Transition)")
 println("=" ^ 70)
@@ -133,7 +131,7 @@ shock_path[1, 2] = _k_init^_alpha - _k_ss^_alpha
 println("\n=== Perfect Foresight Solve (T=$T_periods) ===")
 @printf("  Shock eps_k[1] = %.8f  (capital accumulation correction)\n", shock_path[1, 1])
 @printf("  Shock eps_y[1] = %.8f  (production function correction)\n", shock_path[1, 2])
-pf = perfect_foresight(spec; T_periods=T_periods, shock_path=shock_path, tol=1e-10)
+pf = perfect_foresight(econ; ss=ss_obj, T_periods=T_periods, shock_path=shock_path, tol=1e-10)
 println("  Converged: ", pf.converged)
 println("  Iterations: ", pf.iterations)
 println("  Path size: ", size(pf.path))

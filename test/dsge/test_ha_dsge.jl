@@ -1316,7 +1316,7 @@ end
 @testset "Built-in examples" begin
     @testset "Krusell-Smith" begin
         spec = load_ha_example(:krusell_smith)
-        @test spec isa ModelSpec
+        @test spec isa MacroEconometricModels._CompiledSpec
         @test _hh(spec).grid.n_dims == 1
         @test _hh(spec).grid.n_income == 7
         @test _hh(spec).individual.beta ≈ 0.99
@@ -1335,7 +1335,7 @@ end
 
     @testset "One-asset HANK" begin
         spec = load_ha_example(:one_asset_hank)
-        @test spec isa ModelSpec
+        @test spec isa MacroEconometricModels._CompiledSpec
         @test _hh(spec).grid.n_dims == 1
         @test _hh(spec).individual.borrowing_constraint[1] ≈ -2.0
         @test _hh(spec).individual.beta ≈ 0.986
@@ -1349,7 +1349,7 @@ end
 
     @testset "Two-asset HANK" begin
         spec = load_ha_example(:two_asset_hank)
-        @test spec isa ModelSpec
+        @test spec isa MacroEconometricModels._CompiledSpec
         @test _hh(spec).grid.n_dims == 2
         @test _hh(spec).individual.adjustment_cost !== nothing
         @test _hh(spec).individual.n_asset_dims == 2
@@ -1648,7 +1648,7 @@ end
         @test any(l -> occursin("unreachable", string(l.message)), logs)
         # All shipped examples satisfy the check.
         for name in (:krusell_smith, :one_asset_hank, :two_asset_hank, :huggett)
-            @test load_ha_example(name) isa ModelSpec
+            @test load_ha_example(name) isa MacroEconometricModels._CompiledSpec
         end
     end
 
@@ -1848,7 +1848,7 @@ end
 
         # spec method returns a solvable specification
         spec2 = adapt_ha_grid(spec, ss)
-        @test spec2 isa ModelSpec
+        @test spec2 isa MacroEconometricModels._CompiledSpec
         @test _hh(spec2).model == _hh(spec).model
         @test _hh(spec2).distribution == _hh(spec).distribution
         @test _hh(spec2).grid.grids[1] == g_new.grids[1]
@@ -2055,7 +2055,7 @@ end
 
     @testset "built-in :endogenous_labor example" begin
         spec = load_ha_example(:endogenous_labor)
-        @test spec isa ModelSpec
+        @test spec isa MacroEconometricModels._CompiledSpec
         @test _hh(spec).individual.labor isa LaborSupply{Float64}
         @test _hh(spec).individual.labor.kind === :ghh
         @test _hh(spec).grid.bounds[1] == (0.0, 2000.0)
@@ -2118,124 +2118,93 @@ end
 end
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Section 20: @dsge macro parser extensions
+# Section 20: v2 @agent & Presets heterogeneous-agent economies
 # ─────────────────────────────────────────────────────────────────────────────
 
-@testset "@dsge with heterogeneous" begin
-    @testset "Rouwenhorst parser" begin
-        spec = @dsge begin
-            parameters: alpha = 0.36, beta_hh = 0.99, delta = 0.025, rho_z = 0.95, sigma_z = 0.007
-            endogenous: Y, K, r, w, Z
-            exogenous: eps_Z
-
-            heterogeneous: a in [0.0, 200.0], n_grid = 100, utility = log, discount = beta_hh, borrowing = 0.0
-
-            idiosyncratic: e ~ Rouwenhorst(0.966, 0.5, 5)
-
-            aggregation: K = sum(a)
-
-            Y[t] = Z[t] * K[t-1]^alpha
-            r[t] = alpha * Z[t] * K[t-1]^(alpha-1) - delta
-            w[t] = (1 - alpha) * Z[t] * K[t-1]^alpha
-            Z[t] = rho_z * Z[t-1] + sigma_z * eps_Z[t]
-        end
-
-        @test spec isa ModelSpec
-        @test _hh(spec).grid.n_dims == 1
-        @test _hh(spec).grid.n_points == [100]
-        @test _hh(spec).grid.bounds[1] == (0.0, 200.0)
-        @test _hh(spec).n_income == 5
-        @test _hh(spec).individual.beta ≈ 0.99
-        @test _hh(spec).individual.borrowing_constraint[1] ≈ 0.0
-        @test _hh(spec).individual.n_asset_dims == 1
-        @test _hh(spec).n_assets == 1
-        @test _hh(spec).het_params[:alpha] ≈ 0.36
-        @test _hh(spec).het_params[:delta] ≈ 0.025
-        @test :Y in spec.endog
-        @test :K in spec.endog
-        @test length(_hh(spec).income.states) == 5
-        @test size(_hh(spec).income.transition) == (5, 5)
+@testset "v2 @agent & Presets heterogeneous economies" begin
+    @testset "Krusell-Smith preset & DiscreteHAAgentBlock" begin
+        econ = Presets.krusell_smith(; n_a=100, a_max=200.0, n_e=5, rho_e=0.966, sd_log_e=0.5,
+                                     sigma=1.0, beta=0.99, alpha=0.36, delta=0.025)
+        @test econ isa Economy
+        blk = only(b for b in econ.blocks if b isa DiscreteHAAgentBlock)
+        @test blk.grid.n_dims == 1
+        @test blk.grid.n_points == [100]
+        @test blk.grid.bounds[1] == (0.0, 200.0)
+        @test blk.grid.n_income == 5
+        @test blk.individual.beta ≈ 0.99
+        @test blk.individual.borrowing_constraint[1] ≈ 0.0
+        @test blk.individual.n_asset_dims == 1
+        @test length(blk.income.states) == 5
+        @test size(blk.income.transition) == (5, 5)
     end
 
-    @testset "Tauchen parser" begin
-        spec = @dsge begin
-            parameters: alpha = 0.36, beta_hh = 0.99, delta = 0.025, rho_z = 0.95, sigma_z = 0.007
-            endogenous: Y, K, r, w, Z
-            exogenous: eps_Z
-
-            heterogeneous: a in [0.0, 150.0], n_grid = 80, utility = log, discount = beta_hh, borrowing = 0.0
-
-            idiosyncratic: e ~ Tauchen(0.9, 0.3, 7)
-
-            aggregation: K = sum(a)
-
-            Y[t] = Z[t] * K[t-1]^alpha
-            r[t] = alpha * Z[t] * K[t-1]^(alpha-1) - delta
-            w[t] = (1 - alpha) * Z[t] * K[t-1]^alpha
-            Z[t] = rho_z * Z[t-1] + sigma_z * eps_Z[t]
+    @testset "Tauchen income process in @agent" begin
+        hh = @agent TauchenHH begin
+            @time discrete infinite
+            @inputs r, w
+            @outputs A, C
+            @parameters begin
+                beta = 0.99
+            end
+            @states begin
+                @state a ∈ [0.0, 150.0] grid=DoubleExpGrid(80)
+            end
+            @shocks begin
+                e ~ Tauchen(0.9, 0.3, 7)
+            end
+            @controls c
+            @objective discount=beta flow=log(c)
+            @transition begin
+                a' = (1.0 + r) * a + w * e - c
+            end
+            @constraints begin
+                a' >= 0.0
+            end
+            @aggregate begin
+                A = mean(a)
+                C = mean(c)
+            end
         end
-
-        @test spec isa ModelSpec
-        @test _hh(spec).grid.n_points == [80]
-        @test _hh(spec).grid.bounds[1] == (0.0, 150.0)
-        @test _hh(spec).n_income == 7
-        @test length(_hh(spec).income.states) == 7
+        @test hh isa AgentBlock
+        @test hh.ir.states[1].n_points == 80
+        @test hh.ir.states[1].bounds == (0.0, 150.0)
+        @test any(p -> p[2] isa MacroEconometricModels.TauchenProcess && p[2].n == 7,
+                  hh.ir.processes)
     end
 
-    @testset "Standard @dsge unaffected" begin
-        spec_std = @dsge begin
-            parameters: rho = 0.9, sigma = 0.01
-            endogenous: Y, A
-            exogenous: eps_A
-
-            Y[t] = A[t]
-            A[t] = rho * A[t-1] + sigma * eps_A[t]
+    @testset "Standard RA @model unaffected" begin
+        econ_std = @model HaTestStdRA linear=true begin
+            @parameters rho = 0.9 sigma = 0.01
+            @variables Y, A
+            @shocks eps_A
+            @equations begin
+                Y[t] = A[t]
+                A[t] = rho * A[t - 1] + sigma * eps_A[t]
+            end
         end
-        @test spec_std isa ModelSpec{Float64,NoAgents}
+        @test econ_std isa Economy
+        @test !any(b -> b isa AbstractAgentBlock, econ_std.blocks)
     end
 
-    @testset "CRRA curvature and model routing (#239/T140)" begin
-        # σ ≠ 1 CRRA is parsed (old code always forced σ = 1.0 / log utility)
-        spec = @dsge begin
-            parameters: alpha = 0.36, beta_hh = 0.99, delta = 0.025, rho_z = 0.95, sigma_z = 0.007
-            endogenous: Y, K, r, w, Z
-            exogenous: eps_Z
-            heterogeneous: a in [0.0, 200.0], n_grid = 60, utility = crra(1.5), discount = beta_hh, borrowing = 0.0
-            idiosyncratic: e ~ Rouwenhorst(0.966, 0.5, 5)
-            aggregation: K = sum(a)
-            Y[t] = Z[t] * K[t-1]^alpha
-            r[t] = alpha * Z[t] * K[t-1]^(alpha-1) - delta
-            w[t] = (1 - alpha) * Z[t] * K[t-1]^alpha
-            Z[t] = rho_z * Z[t-1] + sigma_z * eps_Z[t]
-        end
-        @test _hh(spec).individual.utility_prime(2.0) ≈ 2.0^(-1.5)
-        @test _hh(spec).individual.utility(2.0) ≈ 2.0^(1 - 1.5) / (1 - 1.5)
-        @test _hh(spec).model == :aiyagari    # default model field
+    @testset "CRRA curvature and Huggett preset (#239/T140)" begin
+        econ_ks = Presets.krusell_smith(; n_a=60, a_max=200.0, sigma=1.5, beta=0.99)
+        blk_ks = only(b for b in econ_ks.blocks if b isa DiscreteHAAgentBlock)
+        @test blk_ks.individual.utility_prime(2.0) ≈ 2.0^(-1.5)
+        @test blk_ks.individual.utility(2.0) ≈ 2.0^(1 - 1.5) / (1 - 1.5)
+        @test blk_ks.model === :aiyagari
 
-        # model = huggett routes into the ctor; macro-controlled fields match
-        spec_h = @dsge begin
-            parameters: alpha = 0.36, beta_hh = 0.99322, delta = 0.025, rho_z = 0.9, sigma_z = 0.01
-            endogenous: Y, K, r, w, Z
-            exogenous: eps_Z
-            heterogeneous: a in [-2.0, 4.0], n_grid = 80, utility = crra(1.5), discount = beta_hh, borrowing = -2.0, model = huggett
-            idiosyncratic: e ~ Rouwenhorst(0.9, 0.1, 3)
-            aggregation: K = sum(a)
-            Y[t] = Z[t] * K[t-1]^alpha
-            r[t] = alpha * Z[t] * K[t-1]^(alpha-1) - delta
-            w[t] = (1 - alpha) * Z[t] * K[t-1]^alpha
-            Z[t] = rho_z * Z[t-1] + sigma_z * eps_Z[t]
-        end
-        @test _hh(spec_h).model == :huggett
-        @test _hh(spec_h).grid.bounds[1] == (-2.0, 4.0)
-        @test _hh(spec_h).individual.borrowing_constraint[1] ≈ -2.0
-        @test _hh(spec_h).individual.beta ≈ 0.99322
-        @test _hh(spec_h).individual.utility_prime(2.0) ≈ 2.0^(-1.5)
+        econ_h = Presets.huggett(; credit_limit=-2.0, a_max=4.0, n_a=80,
+                                 sigma=1.5, beta=0.99322)
+        blk_h = only(b for b in econ_h.blocks if b isa DiscreteHAAgentBlock)
+        @test blk_h.model === :huggett
+        @test blk_h.grid.bounds[1] == (-2.0, 4.0)
+        @test blk_h.individual.borrowing_constraint[1] ≈ -2.0
+        @test blk_h.individual.beta ≈ 0.99322
+        @test blk_h.individual.utility_prime(2.0) ≈ 2.0^(-1.5)
 
-        # the built Huggett spec solves
-        ss = compute_steady_state(spec_h; max_iter=80, tol=1e-3)
-        sol = solve(spec_h; method=:ssj, ss=ss, T_horizon=24, n_reduced=8)
-        @test sol isa HADSGESolution
-        @test sol.method === :ssj
+        ss = steady_state(econ_h; max_iter=80, tol=1e-3)
+        sol = solve(econ_h; ss=ss, T_horizon=24, n_reduced=8)
+        @test sol isa SSJEconomySolution
     end
 end
 
@@ -2245,26 +2214,25 @@ end
 
 @testset "solve dispatch" begin
     spec = load_ha_example(:krusell_smith)
-    # Verify method dispatch exists and does not conflict
-    @test hasmethod(solve, Tuple{ModelSpec{Float64}})
-    @test MacroEconometricModels.has_kind(spec, HouseholdSystem)
+    @test hasmethod(solve, Tuple{Economy})
+    @test any(a -> a isa HouseholdSystem, values(spec.agents))
 
-    FAST && return
+    if !FAST
+        # Verify unknown method raises error
+        ss = MacroEconometricModels._ha_steady_state(
+            _hh(spec).individual, _hh(spec).grid, _hh(spec).income,
+            MacroEconometricModels._default_cobb_douglas_price_fn, _hh(spec).het_params;
+            K_init=10.0, r_bounds=(-0.02, 0.04), max_iter=30, tol=1e-2
+        )
+        @test_throws ArgumentError solve(spec; method=:nonexistent, ss=ss)
 
-    # Verify unknown method raises error
-    ss = MacroEconometricModels._ha_steady_state(
-        _hh(spec).individual, _hh(spec).grid, _hh(spec).income,
-        MacroEconometricModels._default_cobb_douglas_price_fn, _hh(spec).het_params;
-        K_init=10.0, r_bounds=(-0.02, 0.04), max_iter=30, tol=1e-2
-    )
-    @test_throws ArgumentError solve(spec; method=:nonexistent, ss=ss)
-
-    # KS / one-asset production GE goes through combine_blocks (#636)
-    sol = solve(spec; method=:ssj, ss=ss, T_horizon=16, n_reduced=6)
-    @test sol.method === :ssj
-    @test haskey(sol.jacobians, :H_U)
-    @test haskey(sol.jacobians, :H_Z)
-    @test size(sol.jacobians[:H_U], 1) == 16
+        # KS / one-asset production GE goes through combine_blocks (#636)
+        sol = solve(spec; method=:ssj, ss=ss, T_horizon=16, n_reduced=6)
+        @test sol.method === :ssj
+        @test haskey(sol.jacobians, :H_U)
+        @test haskey(sol.jacobians, :H_Z)
+        @test size(sol.jacobians[:H_U], 1) == 16
+    end
 end
 
 @testset "HA multi-chain MH and blocked SMC (#948, #951)" begin

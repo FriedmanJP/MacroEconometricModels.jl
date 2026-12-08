@@ -18,8 +18,7 @@ function _bb_sys(; n_xi=3, zeta1=0.02, n_n=21)
         R=1.01, rk=0.05, Z=0.25, alpha=0.33)
 end
 
-@testset "G-19: IntermediarySystem kind (#653)" begin
-    @test IntermediarySystem <: AbstractAgentSystem
+@testset "G-19: IntermediarySystem & Presets.bewley_banks (#653)" begin
     sys = _bb_sys()
     @test sys isa IntermediarySystem{Float64}
     @test sys.model === :bewley_banks
@@ -32,18 +31,12 @@ end
     @test MacroEconometricModels.ssj_inputs(sys) == [:R, :rk]
     @test :L in MacroEconometricModels.ssj_outputs(sys)
 
-    spec = to_spec(sys)
-    @test spec isa ModelSpec
-    @test spec.n_endog == 0
-    @test isempty(spec.equations)
-    @test MacroEconometricModels.has_kind(spec, IntermediarySystem)
-    @test !MacroEconometricModels.has_kind(spec, HouseholdSystem)
-    @test keys(spec.agents) == (:banks,)
-    @test only(values(spec.agents)) === sys
-
-    spec2 = to_spec(sys; agent_name=:dealers)
-    @test keys(spec2.agents) == (:dealers,)
-    @test spec2.agents.dealers isa IntermediarySystem
+    econ = Presets.bewley_banks(; n_n=21, n_xi=3)
+    @test econ isa Economy
+    @test any(b -> b isa IntermediaryAgentBlock, econ.blocks)
+    blk = only(b for b in econ.blocks if b isa IntermediaryAgentBlock)
+    @test blk isa AbstractAgentBlock
+    @test blk.system isa IntermediarySystem
     @test occursin("Jamilov", string(@doc IntermediarySystem))
 end
 
@@ -67,17 +60,15 @@ end
 
 @testset "G-19: stationary credit clearing, leverage, n dispersion" begin
     sys = _bb_sys()
-    spec = to_spec(sys)
     ss = intermediary_steady_state(sys; tol=2e-3, max_iter=18,
                                    pe_max_iter=140, pe_tol=1e-5)
     @test ss isa IntermediarySteadyState
-    # T159: kept — the > 0 pins below guard aggregates.
     @test isfinite(ss.aggregates[:leverage])
     @test isfinite(ss.aggregates[:L])
     @test ss.aggregates[:L] > 0
     @test ss.aggregates[:leverage] > 0
     @test all(isfinite, ss.V)
-    @test all(ss.V .> 0)  # T159: franchise value positive at SS, mirroring the PE pin (observed min 0.61)
+    @test all(ss.V .> 0)
     @test isapprox(sum(ss.distribution), 1; atol=1e-8)
 
     # n distribution has positive dispersion when ξ is on
@@ -87,14 +78,11 @@ end
     vn = sum((n_grid .- μn).^2 .* mass_n)
     @test vn > 1e-6
 
-    # solve / compute_steady_state dispatch on the kind
-    sol = solve(spec; tol=2e-3, max_iter=18, pe_max_iter=140, pe_tol=1e-5)
-    @test sol isa IntermediarySteadyState
-    # T159: kept — dispatch smoke; the identical ss solve above pins L > 0.
-    @test isfinite(sol.aggregates[:L])
-    css = compute_steady_state(spec; tol=2e-3, max_iter=18,
-                               pe_max_iter=140, pe_tol=1e-5)
-    @test css isa IntermediarySteadyState
+    # Economy steady_state via Presets.bewley_banks
+    econ = Presets.bewley_banks(; n_n=15, n_xi=3)
+    mb_ss = steady_state(econ; tol=5e-3, max_iter=15)
+    @test mb_ss isa MultiBlockSteadyState
+    @test isfinite(mb_ss.aggregates[:L])
 end
 
 @testset "G-19: TFP IRF of L via MIT" begin
@@ -103,21 +91,15 @@ end
                                    pe_max_iter=120, pe_tol=1e-5)
     resp = irf(ss, 8; shock_size=0.02, persist=0.5, pe_max_iter=50, pe_tol=1e-4)
     @test resp isa ImpulseResponse
-    # T159: kept — the Z-impact ≈ + L-impact > 0 pins below guard the IRF.
     @test all(isfinite, resp.values)
     @test resp.variables == ["L", "Y", "Z"]
     @test size(resp.values, 1) == 8
-    # impact on Z is the shock; L path is finite (may be small)
     @test resp.values[1, 3, 1] ≈ ss.system.Z * 0.02 atol=1e-10
-    @test resp.values[1, 1, 1] > 0  # T159: TFP+ raises lending on impact (observed 0.056)
+    @test resp.values[1, 1, 1] > 0
 
-    spec = to_spec(sys)
-    # façade: irf(spec) → solve → irf(::IntermediarySteadyState)
-    resp2 = irf(ss, 6; shock_size=0.01, persist=0.0,
+    resp2 = irf(sys, 6; ss=ss, shock_size=0.01, persist=0.0,
                 pe_max_iter=40, pe_tol=1e-4)
-    # T159: kept — façade smoke; the Z-impact ≈ + L-impact > 0 pins above guard IRF machinery.
     @test all(isfinite, resp2.values)
-    @test MacroEconometricModels.has_kind(spec, IntermediarySystem)
 end
 
 @testset "G-19: GK 2011 is the nested representative case" begin

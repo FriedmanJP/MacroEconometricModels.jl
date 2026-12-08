@@ -47,7 +47,7 @@ const _HUG_SS_M2 = compute_steady_state(_HUG_SPEC_M2; max_iter=FAST ? 80 : 200, 
         param_names = [:alpha]
         theta = [0.30]
         new_spec = MacroEconometricModels._update_ha_params(spec, param_names, theta)
-        @test new_spec isa ModelSpec
+        @test new_spec isa MacroEconometricModels._CompiledSpec
         @test new_spec.param_values[:alpha] ≈ 0.30
         @test _hh(new_spec).het_params[:alpha] ≈ 0.30  # synced across agg & het_params (#1000)
         @test _hh(new_spec).individual.beta ≈ 0.99  # unchanged

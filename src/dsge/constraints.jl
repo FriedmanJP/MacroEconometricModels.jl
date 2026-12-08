@@ -42,7 +42,7 @@ end
 
 Nonlinear inequality constraint: `fn(y, y_lag, y_lead, e, theta) <= 0`.
 
-The function signature matches `@dsge` residual functions.
+The function signature matches compiled `@model` residual functions.
 For steady state: evaluated with `y_lag = y_lead = y`, `e = 0`.
 For perfect foresight: evaluated at each period `t`.
 
@@ -137,7 +137,7 @@ function _nonlinearsolve_perfect_foresight end
 """Check if the optional NonlinearSolve extension is loaded."""
 function _nonlinearsolve_available()
     return hasmethod(_nonlinearsolve_steady_state,
-                     Tuple{ModelSpec{Float64}, Vector{Float64}, Vector{Float64}})
+                     Tuple{_CompiledSpec{Float64}, Vector{Float64}, Vector{Float64}})
 end
 
 """Throw an informative error if the optional NonlinearSolve extension is not loaded."""
@@ -150,7 +150,7 @@ end
 
 """Check if the optional Ipopt extension is loaded."""
 function _ipopt_available()
-    return hasmethod(_jump_compute_steady_state, Tuple{ModelSpec, Vector})
+    return hasmethod(_jump_compute_steady_state, Tuple{_CompiledSpec, Vector})
 end
 
 """Throw an informative error if the optional Ipopt extension is not loaded."""
@@ -163,7 +163,7 @@ end
 
 """Check if PATHSolver is loaded (extension adds method to `_path_compute_steady_state`)."""
 function _path_available()
-    return hasmethod(_path_compute_steady_state, Tuple{ModelSpec, Vector})
+    return hasmethod(_path_compute_steady_state, Tuple{_CompiledSpec, Vector})
 end
 
 """Throw an informative error if the optional PATHSolver extension is not loaded."""
@@ -202,7 +202,7 @@ end
 
 Check that all variable names in constraints exist in `spec.endog`.
 """
-function _validate_constraints(spec::ModelSpec{T}, constraints::Vector) where {T}
+function _validate_constraints(spec::_CompiledSpec{T}, constraints::Vector) where {T}
     for c in constraints
         if c isa VariableBound
             idx = findfirst(==(c.var_name), spec.endog)
@@ -324,7 +324,7 @@ function _build_pf_nlcon(cfn, n, n_ε, θ)
 end
 
 """Extract variable bounds from constraints as lower/upper vectors."""
-function _extract_bounds(spec::ModelSpec{T}, constraints::Vector) where {T}
+function _extract_bounds(spec::_CompiledSpec{T}, constraints::Vector) where {T}
     n = spec.n_endog
     FT = isempty(spec.steady_state) ? Float64 : eltype(spec.steady_state)
     lower = fill(FT(-Inf), n)

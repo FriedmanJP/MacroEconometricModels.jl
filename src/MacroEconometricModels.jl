@@ -356,11 +356,10 @@ include("structural/dsl/block_macro.jl")
 include("structural/dsl/agent_macro.jl")
 
 # DSGE models
-include("dsge/ir.jl")             # ModelSpec + IR first — solution structs in types.jl hold ModelSpec
-include("dsge/types.jl")          # solution structs; ModelSpec lives in dsge/ir.jl
+include("dsge/ir.jl")             # internal _CompiledSpec backend — solution structs in types.jl hold _CompiledSpec
+include("dsge/types.jl")          # solution structs; _CompiledSpec lives in dsge/ir.jl
 include("dsge/constraints.jl")
 include("dsge/display.jl")
-include("dsge/parser.jl")
 include("dsge/steady_state.jl")
 include("dsge/linearize.jl")
 include("dsge/qz_solve.jl")
@@ -609,7 +608,7 @@ include("dsge/pruning.jl")
 # DSGE estimation (after estimate_var, irf, estimate_gmm)
 include("dsge/estimation.jl")
 
-# DSGE Bayesian estimation (after estimation.jl, needs ModelSpec, solve, ParameterTransform)
+# DSGE Bayesian estimation (after estimation.jl, needs _CompiledSpec, solve, ParameterTransform)
 include("dsge/prefilter.jl")
 include("dsge/bayes_types.jl")
 include("dsge/priors.jl")
@@ -639,7 +638,6 @@ include("dsge/heterogeneous/reiter.jl")
 include("dsge/heterogeneous/winberry.jl")
 include("dsge/heterogeneous/examples.jl")
 include("dsge/heterogeneous/firms.jl")
-include("dsge/heterogeneous/parser.jl")
 include("dsge/heterogeneous/display.jl")
 include("dsge/heterogeneous/analysis.jl")
 include("dsge/heterogeneous/estimation.jl")
@@ -906,15 +904,14 @@ export estimate, estimate_mode, identify, check_invertibility, invertibility, sm
 export to_state_space_model, to_dsge_state_space
 
 # Types
-export ModelSpec, NamedEquation, NoAgents, AbstractAgentSystem, ModelIR, HouseholdSystem
-export DCEGMSystem, LifeCycleSystem, ContinuousHouseholdSystem, FirmSystem, IntermediarySystem
+export HouseholdSystem, FirmSystem, IntermediarySystem
 export IntermediarySteadyState, IntermediaryPE, IntermediaryTransition
 export intermediary_pe, intermediary_steady_state, intermediary_mit
-export to_spec, has_kind, agents_of
 export KhanThomasSteadyState, KhanThomasTransition
 export khan_thomas_example, khan_thomas_steady_state, khan_thomas_mit
 export LinearDSGE, DSGESolution, PerturbationSolution, ProjectionSolution, PerfectForesightPath, DSGEEstimation
 export DeterminacyMap, PrunedStateSpace
+export update_params
 
 # Bayesian DSGE
 export BayesianDSGE, BayesianDSGESimulation
@@ -928,12 +925,9 @@ export learning_rate_check, LearningRateCheck
 export prior_posterior_overlap, PriorPosteriorOverlap
 export prior_predictive, PriorPredictiveResult
 export posterior_predictive_check, PosteriorPredictiveCheck
-export dynare_prior, InverseGamma1
+export InverseGamma1
 export PrefilterSpec, apply_prefilter, invert_prefilter
 export ObservationTrends, observation_trends, detect_trend
-
-# Macro
-export @dsge
 
 # Functions
 export compute_steady_state, linearize, solve, gensys, blanchard_kahn, klein, perturbation_solver

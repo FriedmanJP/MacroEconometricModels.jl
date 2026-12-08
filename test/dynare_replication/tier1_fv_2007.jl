@@ -14,22 +14,14 @@ using MacroEconometricModels, MAT, Printf
 const _R = 1.2
 const _sigma_w = 1.0
 
-spec = @dsge begin
-    parameters: R_gross = 1.2, sigma_w = 1.0
-    endogenous: y, c, y_m_c
-    exogenous: w
-
-    # (1) Consumption follows a random walk plus permanent income innovation
-    c[t] = c[t-1] + sigma_w * (1 - 1/R_gross) * w[t]
-
-    # (2) Income minus consumption (savings)
-    y_m_c[t] = -c[t-1] + sigma_w * (1/R_gross) * w[t]
-
-    # (3) Identity: y - c = y_m_c
-    y_m_c[t] = y[t] - c[t]
-
-    steady_state = begin
-        [0.0, 0.0, 0.0]
+spec = @model FV2007 linear=true begin
+    @parameters R_gross=1.2 sigma_w=1.0
+    @variables y, c, y_m_c
+    @shocks w ~ Normal(0, 1)
+    @equations begin
+        :cons => c[t] = c[t - 1] + sigma_w * (1 - 1 / R_gross) * w[t]
+        :sav  => y_m_c[t] = -c[t - 1] + sigma_w * (1 / R_gross) * w[t]
+        :id   => y_m_c[t] = y[t] - c[t]
     end
 end
 

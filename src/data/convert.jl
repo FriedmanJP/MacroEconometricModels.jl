@@ -221,15 +221,15 @@ nowcast_gdfm(gdfm::GeneralizedDynamicFactorModel, d::TimeSeriesData, h::Int=0; k
 dsge_var_logml(prior::DSGEVARPrior, d::TimeSeriesData) =
     dsge_var_logml(prior, to_matrix(d))
 
-dsge_var_logml(sys_or_sol::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,StateSpaceModel,ModelSpec},
+dsge_var_logml(sys_or_sol::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,StateSpaceModel,_CompiledSpec},
                d::TimeSeriesData, p::Int, lambda::Real; kwargs...) =
     dsge_var_logml(sys_or_sol, to_matrix(d), p, lambda; kwargs...)
 
-select_dsge_var_lambda(sol_or_sys::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,StateSpaceModel,ModelSpec},
+select_dsge_var_lambda(sol_or_sys::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,StateSpaceModel,_CompiledSpec},
                        d::TimeSeriesData, p::Int; kwargs...) =
     select_dsge_var_lambda(sol_or_sys, to_matrix(d), p; kwargs...)
 
-estimate_dsge_var(sol_or_sys::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,StateSpaceModel,ModelSpec},
+estimate_dsge_var(sol_or_sys::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,StateSpaceModel,_CompiledSpec},
                   d::TimeSeriesData, p::Int; kwargs...) =
     estimate_dsge_var(sol_or_sys, to_matrix(d), p; kwargs...)
 
@@ -445,8 +445,10 @@ nowcast_bridge(d::TimeSeriesData, nM::Int, nQ::Int; kwargs...) =
 # Bayesian DSGE dispatch wrapper (TimeSeriesData → Matrix)
 # =============================================================================
 
-estimate_dsge_bayes(spec::ModelSpec, d::TimeSeriesData, θ0::Vector; kwargs...) =
+estimate_dsge_bayes(spec::_CompiledSpec, d::TimeSeriesData, θ0::Vector; kwargs...) =
     estimate_dsge_bayes(spec, to_matrix(d), θ0; kwargs...)
+estimate_dsge_bayes(econ::Economy, d::TimeSeriesData, θ0::Vector; kwargs...) =
+    estimate_dsge_bayes(_economy_to_compiled_spec(econ), to_matrix(d), θ0; kwargs...)
 
 # =============================================================================
 # CrossSectionData dispatch wrappers for cross-sectional models

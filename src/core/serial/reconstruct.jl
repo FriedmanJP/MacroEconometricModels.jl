@@ -96,7 +96,16 @@ function _generic_construct(T, args)
             end
         end
     end
-    return T(args...)
+    try
+        return T(args...)
+    catch e
+        e isa MethodError || rethrow()
+        fnames = fieldnames(T)
+        if length(fnames) == length(args)
+            return T(; (f => v for (f, v) in zip(fnames, args))...)
+        end
+        rethrow()
+    end
 end
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -219,33 +228,664 @@ function _from_serializable(::Type{MSRegModel}, p::AbstractDict, ::Int)
     )
 end
 
-# Nested `NamedEquation.residual` is ignored — recompiled from `expr` once the
-# owning `ModelSpec` has `endog` / `exog` / `params`. Standalone load uses a
-# placeholder; `ModelSpec` reconstruction replaces it.
-function _from_serializable(::Type{NamedEquation}, p::AbstractDict, ::Int)
-    name = _as_symbol(p["name"])
-    defines = p["defines"] === nothing ? nothing : _as_symbol(_deser_field(p["defines"]))
-    expr = _deser_field(p["expr"])
-    expr isa Expr || throw(SerializationError("NamedEquation.expr is not an Expr"))
-    timing = _deser_field(p["timing"])
-    timing isa TimingInfo || throw(SerializationError("NamedEquation.timing is not a TimingInfo"))
-    regimes_raw = _deser_field(_req_key(p, "regimes", "NamedEquation"))
-    regimes = Dict{Symbol,NamedEquation}()
-    if regimes_raw isa AbstractDict
-        for (k, v) in regimes_raw
-            v isa NamedEquation || continue
-            regimes[_as_symbol(k)] = v
-        end
+# ── v2.0 Pure-Data DSL / IR / _CompiledSpec (zero Core.eval / invokelatest) ──
+
+_vec_as(::Type{E}, v) where {E} = E[x for x in v]
+
+const _SYMEXPR_ALLOWED_KINDS = (:const, :var, :shock, :param, :ident, :ref, :call, :expect)
+const _SYMEXPR_ALLOWED_CALLS = (
+    :+, :-, :*, :/, :^,
+    :exp, :log, :sqrt, :abs, :sin, :cos, :tan, :tanh, :sinh, :cosh,
+    :max, :min, :<, :<=, :>, :>=, :(==), :ifelse, :clamp,
+)
+
+function _from_serializable(::Type{SymExpr}, p::AbstractDict, ::Int)
+    kind = _as_symbol(p["kind"])
+    kind in _SYMEXPR_ALLOWED_KINDS || throw(SerializationError("invalid SymExpr kind :$kind"))
+    val = _deser_field(p["val"])
+    if (kind === :var || kind === :shock || kind === :ref) && val isa Tuple && length(val) == 2
+        val = (_as_symbol(val[1]), Int(val[2]))
+    elseif (kind === :param || kind === :ident || kind === :call) && !(val isa Symbol)
+        val = _as_symbol(val)
     end
-    NamedEquation(name, defines, expr, identity; timing=timing, regimes=regimes)
+    if kind === :call
+        (val isa Symbol && val in _SYMEXPR_ALLOWED_CALLS) ||
+            throw(SerializationError("disallowed SymExpr call operator :$val"))
+    end
+    args_raw = _deser_field(p["args"])
+    return SymExpr(kind, val, SymExpr[a for a in args_raw])
 end
 
-function _from_serializable(::Type{ModelSpec}, p::AbstractDict, ver::Int)
-    _from_serializable_modelspec(p, ver)
+function _from_serializable(::Type{ExpectationNode}, p::AbstractDict, ::Int)
+    return ExpectationNode(_as_symbol(p["info"]), Int(p["vintage"]), _as_symbol(p["mode"]))
 end
-function _from_serializable(::Type{<:ModelSpec}, p::AbstractDict, ver::Int)
-    _from_serializable_modelspec(p, ver)
+
+function _from_serializable(::Type{ParameterDecl}, p::AbstractDict, ::Int)
+    b = _deser_field(p["bounds"])
+    return ParameterDecl(
+        _as_symbol(p["name"]), Float64(p["value"]);
+        bounds=(Float64(b[1]), Float64(b[2])),
+        derived_expr=_deser_field(p["derived_expr"]),
+        role=_as_symbol(p["role"]),
+        description=String(p["description"]),
+    )
 end
+
+function _from_serializable(::Type{VariableDecl}, p::AbstractDict, ::Int)
+    b = _deser_field(p["bounds"])
+    return VariableDecl(
+        _as_symbol(p["name"]);
+        bounds=(Float64(b[1]), Float64(b[2])),
+        scale=_as_symbol(p["scale"]),
+        init=Float64(p["init"]),
+        auxiliary=Bool(p["auxiliary"]),
+        description=String(p["description"]),
+    )
+end
+
+function _from_serializable(::Type{ShockDecl}, p::AbstractDict, ::Int)
+    sp = _deser_field(p["std_param"])
+    return ShockDecl(
+        _as_symbol(p["name"]);
+        std=Float64(p["std"]),
+        distribution=_as_symbol(p["distribution"]),
+        std_param=(sp === nothing ? nothing : _as_symbol(sp)),
+        description=String(p["description"]),
+    )
+end
+
+function _from_serializable(::Type{InformationDecl}, p::AbstractDict, ::Int)
+    pb = Pair{Symbol,SymExpr}[_as_symbol(pr.first) => pr.second for pr in _deser_field(p["param_bindings"])]
+    bl = Pair{Symbol,SymExpr}[_as_symbol(pr.first) => pr.second for pr in _deser_field(p["blocks"])]
+    return InformationDecl(
+        _as_symbol(p["name"]),
+        _as_symbol(p["kind"]),
+        _deser_field(p["structure"]),
+        pb,
+        _as_symbol(p["noise"]),
+        _deser_field(p["discount"]),
+        bl,
+    )
+end
+
+function _from_serializable(::Type{EquationIR}, p::AbstractDict, ::Int)
+    def = _deser_field(p["defines"])
+    regs = Pair{Symbol,Tuple{SymExpr,SymExpr}}[
+        _as_symbol(pr.first) => (pr.second[1], pr.second[2])
+        for pr in _deser_field(p["regimes"])
+    ]
+    return EquationIR(
+        _as_symbol(p["label"]),
+        _deser_field(p["lhs"]),
+        _deser_field(p["rhs"]);
+        defines=(def === nothing ? nothing : _as_symbol(def)),
+        auxiliary=Bool(p["auxiliary"]),
+        regimes=regs,
+    )
+end
+
+function _from_serializable(::Type{ConstraintIR}, p::AbstractDict, ::Int)
+    te = _deser_field(p["target_eq"])
+    return ConstraintIR(
+        _as_symbol(p["label"]),
+        _as_symbol(p["kind"]),
+        _deser_field(p["lhs"]),
+        _as_symbol(p["op"]),
+        _deser_field(p["rhs"]);
+        target_eq=(te === nothing ? nothing : _as_symbol(te)),
+    )
+end
+
+function _from_serializable(::Type{CalibrationTargetIR}, p::AbstractDict, ::Int)
+    return CalibrationTargetIR(_deser_field(p["expr"]), _as_symbol(p["param"]))
+end
+
+function _from_serializable(::Type{OptimizeIR}, p::AbstractDict, ::Int)
+    inf = _deser_field(p["info"])
+    return OptimizeIR(
+        _deser_field(p["discount"]),
+        _deser_field(p["flow"]),
+        Symbol[_as_symbol(c) for c in _deser_field(p["choices"])],
+        ConstraintIR[c for c in _deser_field(p["constraints"])];
+        info=(inf === nothing ? nothing : _as_symbol(inf)),
+    )
+end
+
+function _from_serializable(::Type{BlockIR}, p::AbstractDict, ::Int)
+    ss_pairs = Pair{Symbol,SymExpr}[
+        _as_symbol(pr.first) => pr.second for pr in _deser_field(p["steady_state_exprs"])
+    ]
+    return BlockIR(
+        _as_symbol(p["name"]);
+        inputs=Symbol[_as_symbol(s) for s in _deser_field(p["inputs"])],
+        outputs=Symbol[_as_symbol(s) for s in _deser_field(p["outputs"])],
+        parameters=ParameterDecl[x for x in _deser_field(p["parameters"])],
+        variables=VariableDecl[x for x in _deser_field(p["variables"])],
+        shocks=ShockDecl[x for x in _deser_field(p["shocks"])],
+        information=InformationDecl[x for x in _deser_field(p["information"])],
+        equations=EquationIR[x for x in _deser_field(p["equations"])],
+        constraints=ConstraintIR[x for x in _deser_field(p["constraints"])],
+        steady_state_exprs=ss_pairs,
+        calibrations=CalibrationTargetIR[x for x in _deser_field(p["calibrations"])],
+        optimize=_deser_field(p["optimize"]),
+    )
+end
+
+function _from_serializable(::Type{AgentStateDecl}, p::AbstractDict, ::Int)
+    b = _deser_field(p["bounds"])
+    return AgentStateDecl(
+        _as_symbol(p["name"]);
+        bounds=(Float64(b[1]), Float64(b[2])),
+        grid=_as_symbol(p["grid"]),
+        n_points=Int(p["n_points"]),
+        discrete=Bool(p["discrete"]),
+        values=Symbol[_as_symbol(s) for s in _deser_field(p["values"])],
+        absorbing=Symbol[_as_symbol(s) for s in _deser_field(p["absorbing"])],
+        taste_scale=Float64(p["taste_scale"]),
+    )
+end
+
+function _from_serializable(::Type{AgentBlockIR}, p::AbstractDict, ::Int)
+    tr_p = Pair{Symbol,SymExpr}[_as_symbol(pr.first) => pr.second for pr in _deser_field(p["transitions"])]
+    ag_p = Pair{Symbol,SymExpr}[_as_symbol(pr.first) => pr.second for pr in _deser_field(p["aggregates"])]
+    dm_p = Pair{Symbol,Any}[_as_symbol(pr.first) => pr.second for pr in _deser_field(p["demographics"])]
+    pr_p = Pair{Symbol,Any}[_as_symbol(pr.first) => pr.second for pr in _deser_field(p["processes"])]
+    return AgentBlockIR(
+        _as_symbol(p["name"]);
+        clock=_as_symbol(p["clock"]),
+        horizon=_as_symbol(p["horizon"]),
+        ages=_deser_field(p["ages"]),
+        inputs=Symbol[_as_symbol(s) for s in _deser_field(p["inputs"])],
+        outputs=Symbol[_as_symbol(s) for s in _deser_field(p["outputs"])],
+        parameters=ParameterDecl[x for x in _deser_field(p["parameters"])],
+        states=AgentStateDecl[x for x in _deser_field(p["states"])],
+        shocks=ShockDecl[x for x in _deser_field(p["shocks"])],
+        controls=Symbol[_as_symbol(s) for s in _deser_field(p["controls"])],
+        discount=_deser_field(p["discount"]),
+        flow=_deser_field(p["flow"]),
+        transitions=tr_p,
+        terminal=_deser_field(p["terminal"]),
+        constraints=ConstraintIR[x for x in _deser_field(p["constraints"])],
+        aggregates=ag_p,
+        information=_deser_field(p["information"]),
+        demographics=dm_p,
+        processes=pr_p,
+    )
+end
+
+function _from_serializable(::Type{EconomyIR}, p::AbstractDict, ::Int)
+    sc = Tuple{Symbol,Symbol,Any}[
+        (_as_symbol(t[1]), _as_symbol(t[2]), t[3])
+        for t in _deser_field(p["shock_correlations"])
+    ]
+    ss_p = Pair{Symbol,SymExpr}[
+        _as_symbol(pr.first) => pr.second
+        for pr in _deser_field(p["steady_state_exprs"])
+    ]
+    md = Pair{Symbol,Any}[
+        _as_symbol(pr.first) => pr.second
+        for pr in _deser_field(p["metadata"])
+    ]
+    return EconomyIR(
+        _as_symbol(p["name"]);
+        blocks=BlockIR[x for x in _deser_field(p["blocks"])],
+        agents=AgentBlockIR[x for x in _deser_field(p["agents"])],
+        parameters=ParameterDecl[x for x in _deser_field(p["parameters"])],
+        variables=VariableDecl[x for x in _deser_field(p["variables"])],
+        shocks=ShockDecl[x for x in _deser_field(p["shocks"])],
+        shock_correlations=sc,
+        information=InformationDecl[x for x in _deser_field(p["information"])],
+        constraints=ConstraintIR[x for x in _deser_field(p["constraints"])],
+        steady_state_exprs=ss_p,
+        calibrations=CalibrationTargetIR[x for x in _deser_field(p["calibrations"])],
+        metadata=md,
+    )
+end
+
+function _to_serializable(e::Economy)
+    return Dict{String,Any}(
+        "name" => e.name,
+        "blocks" => Any[_ser_field(b) for b in e.blocks],
+        "ir" => _ser_field(e.ir),
+    )
+end
+
+function _from_serializable(::Type{Economy}, p::AbstractDict, ::Int)
+    name = _as_symbol(p["name"])
+    blks_vec = _deser_field(p["blocks"])
+    blks = Tuple(blks_vec)
+    ir = _deser_field(p["ir"])
+    ir isa EconomyIR || throw(SerializationError("Economy.ir is not an EconomyIR"))
+    ce = isempty(ir.agents) && all(b -> b isa EquationBlock, blks) ? compile(ir) : nothing
+    return Economy(name, blks, ir, ce)
+end
+_from_serializable(::Type{<:Economy}, p::AbstractDict, ver::Int) =
+    _from_serializable(Economy, p, ver)
+
+function _from_serializable(::Type{ObsEquationIR}, p::AbstractDict, ::Int)
+    return ObsEquationIR(_as_symbol(p["name"]), _deser_field(p["expr"]), _deser_field(p["noise_sd"]))
+end
+
+function _from_serializable(::Type{ObservationModel}, p::AbstractDict, ::Int)
+    hp = _deser_field(p["hp_lambda"])
+    T = hp isa AbstractFloat ? typeof(hp) : Float64
+    eqs = ObsEquationIR[x for x in _deser_field(p["equations"])]
+    params = ParameterDecl[x for x in _deser_field(p["params"])]
+    cov_raw = _deser_field(p["cov_exprs"])
+    cov_exprs = isempty(cov_raw) ? Matrix{SymExpr}(undef, 0, 0) : Matrix{SymExpr}(cov_raw)
+    return ObservationModel{T}(
+        _as_symbol(p["name"]),
+        eqs,
+        params,
+        _as_symbol(p["cov_mode"]),
+        cov_exprs,
+        Bool(p["cov_is_cholesky"]),
+        _as_symbol(p["prefilter"]),
+        T(hp),
+    )
+end
+_from_serializable(::Type{<:ObservationModel}, p::AbstractDict, ver::Int) =
+    _from_serializable(ObservationModel, p, ver)
+
+function _from_serializable(::Type{JointPrior}, p::AbstractDict, ::Int)
+    pnames = Symbol[_as_symbol(s) for s in _deser_field(p["param_names"])]
+    dist = _deser_field(p["dist"])
+    lower = _deser_field(p["lower"])
+    T = eltype(lower) <: AbstractFloat ? eltype(lower) : Float64
+    return JointPrior{T,typeof(dist)}(pnames, dist, Vector{T}(lower), Vector{T}(_deser_field(p["upper"])))
+end
+_from_serializable(::Type{<:JointPrior}, p::AbstractDict, ver::Int) =
+    _from_serializable(JointPrior, p, ver)
+
+function _from_serializable(::Type{PriorSpec}, p::AbstractDict, ::Int)
+    pnames = Symbol[_as_symbol(s) for s in _deser_field(p["param_names"])]
+    margs = Union{Nothing,UnivariateDistribution}[x for x in _deser_field(p["marginals"])]
+    lower = _deser_field(p["lower"])
+    T = eltype(lower) <: AbstractFloat ? eltype(lower) : Float64
+    jts = JointPrior{T}[x for x in _deser_field(p["joints"])]
+    return PriorSpec{T}(pnames, margs, jts, Vector{T}(lower), Vector{T}(_deser_field(p["upper"])))
+end
+_from_serializable(::Type{<:PriorSpec}, p::AbstractDict, ver::Int) =
+    _from_serializable(PriorSpec, p, ver)
+
+function _from_serializable(::Type{EstimationProblem}, p::AbstractDict, ::Int)
+    model = _deser_field(p["model"])
+    obs = _deser_field(p["observation"])
+    data = _deser_field(p["data"])
+    T = eltype(data) <: AbstractFloat ? eltype(data) : Float64
+    raw_data = _deser_field(p["raw_data"])
+    dates = _deser_field(p["dates"])
+    priors = _deser_field(p["priors"])
+    moments = _deser_field(p["moments"])
+    prefilter = _deser_field(p["prefilter"])
+    solver = _deser_field(p["solver"])
+    theta0 = Vector{T}(_deser_field(p["theta0"]))
+    pnames = Symbol[_as_symbol(s) for s in _deser_field(p["param_names"])]
+    part = _deser_field(p["partition"])
+    rib = _deser_field(p["ri_param_builder"])
+    riep = _as_symbol(p["ri_estimate_param"])
+    return EstimationProblem{T,typeof(model),typeof(obs),typeof(priors),typeof(solver)}(
+        model, obs, Matrix{T}(data), raw_data, dates, priors, moments,
+        prefilter, solver, theta0, pnames, part, rib, riep,
+    )
+end
+_from_serializable(::Type{<:EstimationProblem}, p::AbstractDict, ver::Int) =
+    _from_serializable(EstimationProblem, p, ver)
+
+function _from_serializable(::Type{EconomySteadyState}, p::AbstractDict, ::Int)
+    vals = _deser_field(p["values"])
+    T = eltype(vals) <: AbstractFloat ? eltype(vals) : Float64
+    econ = _deser_field(p["economy"])
+    return EconomySteadyState{T,typeof(econ)}(
+        Vector{T}(vals),
+        Vector{T}(_deser_field(p["original"])),
+        Vector{T}(_deser_field(p["params"])),
+        T(p["residual_norm"]),
+        Bool(p["converged"]),
+        econ,
+    )
+end
+_from_serializable(::Type{<:EconomySteadyState}, p::AbstractDict, ver::Int) =
+    _from_serializable(EconomySteadyState, p, ver)
+
+function _from_serializable(::Type{MultiBlockSteadyState}, p::AbstractDict, ::Int)
+    rn = _deser_field(p["residual_norm"])
+    T = rn isa AbstractFloat ? typeof(rn) : Float64
+    aggs = Dict{Symbol,T}(_as_symbol(k) => T(v) for (k, v) in _deser_field(p["aggregates"]))
+    prs = Dict{Symbol,T}(_as_symbol(k) => T(v) for (k, v) in _deser_field(p["prices"]))
+    bst = Dict{Symbol,Any}(_as_symbol(k) => v for (k, v) in _deser_field(p["block_states"]))
+    pms = Dict{Symbol,T}(_as_symbol(k) => T(v) for (k, v) in _deser_field(p["params"]))
+    econ = _deser_field(p["economy"])
+    return MultiBlockSteadyState{T,typeof(econ)}(aggs, prs, bst, pms, T(rn), Bool(p["converged"]), econ)
+end
+_from_serializable(::Type{<:MultiBlockSteadyState}, p::AbstractDict, ver::Int) =
+    _from_serializable(MultiBlockSteadyState, p, ver)
+
+function _from_serializable(::Type{SSJEconomySolution}, p::AbstractDict, ::Int)
+    G1 = _deser_field(p["G1"])
+    T = eltype(G1) <: AbstractFloat ? eltype(G1) : Float64
+    econ = _deser_field(p["economy"])
+    ss = _deser_field(p["steady_state"])
+    tj_raw = _deser_field(p["total_J"])
+    tj = Dict{Tuple{Symbol,Symbol},Matrix{T}}(
+        (_as_symbol(k[1]), _as_symbol(k[2])) => Matrix{T}(v) for (k, v) in tj_raw
+    )
+    ip_raw = _deser_field(p["irf_paths"])
+    ip = Dict{Symbol,Dict{Symbol,Vector{T}}}(
+        _as_symbol(sk) => Dict{Symbol,Vector{T}}(_as_symbol(vk) => Vector{T}(vv) for (vk, vv) in sv)
+        for (sk, sv) in ip_raw
+    )
+    return SSJEconomySolution{T,typeof(econ)}(
+        econ, ss,
+        Symbol[_as_symbol(s) for s in _deser_field(p["unknowns"])],
+        Symbol[_as_symbol(s) for s in _deser_field(p["targets"])],
+        Symbol[_as_symbol(s) for s in _deser_field(p["shocks"])],
+        Int(p["T_horizon"]),
+        Matrix{T}(_deser_field(p["H_U"])),
+        Matrix{T}(_deser_field(p["H_Z"])),
+        Matrix{T}(_deser_field(p["G_U"])),
+        tj,
+        Matrix{T}(G1),
+        Matrix{T}(_deser_field(p["impact"])),
+        Matrix{T}(_deser_field(p["C_obs"])),
+        Matrix{T}(_deser_field(p["D_obs"])),
+        String[string(s) for s in _deser_field(p["obs_names"])],
+        String[string(s) for s in _deser_field(p["shock_names"])],
+        Vector{ComplexF64}(_deser_field(p["eigenvalues"])),
+        Vector{Int}(_deser_field(p["eu"])),
+        T(p["explained_variance"]),
+        ip,
+    )
+end
+_from_serializable(::Type{<:SSJEconomySolution}, p::AbstractDict, ver::Int) =
+    _from_serializable(SSJEconomySolution, p, ver)
+
+function _from_serializable(::Type{EconomyTransition}, p::AbstractDict, ::Int)
+    mr = _deser_field(p["max_residual"])
+    T = mr isa AbstractFloat ? typeof(mr) : Float64
+    econ = _deser_field(p["economy"])
+    ss = _deser_field(p["steady_state"])
+    paths = Dict{Symbol,Vector{T}}(_as_symbol(k) => Vector{T}(v) for (k, v) in _deser_field(p["paths"]))
+    shocks = Dict{Symbol,Vector{T}}(_as_symbol(k) => Vector{T}(v) for (k, v) in _deser_field(p["shocks"]))
+    return EconomyTransition{T,typeof(econ)}(
+        econ, ss, paths, shocks, Int(p["T_periods"]), T(mr), Bool(p["converged"]), _deser_field(p["native"]))
+end
+_from_serializable(::Type{<:EconomyTransition}, p::AbstractDict, ver::Int) =
+    _from_serializable(EconomyTransition, p, ver)
+
+function _from_serializable(::Type{DiscreteHAAgentBlock}, p::AbstractDict, ::Int)
+    dx = _deser_field(p["dx"])
+    T = dx isa AbstractFloat ? typeof(dx) : Float64
+    info = _deser_field(p["information"])
+    pms = Dict{Symbol,T}(_as_symbol(k) => T(v) for (k, v) in _deser_field(p["params"]))
+    return DiscreteHAAgentBlock{T,typeof(info)}(
+        _as_symbol(p["name"]),
+        Symbol[_as_symbol(s) for s in _deser_field(p["inputs"])],
+        Symbol[_as_symbol(s) for s in _deser_field(p["outputs"])],
+        _deser_field(p["individual"]),
+        _deser_field(p["grid"]),
+        _deser_field(p["income"]),
+        pms,
+        _as_symbol(p["model"]),
+        _as_symbol(p["distribution"]),
+        info,
+        T(dx),
+    )
+end
+_from_serializable(::Type{<:DiscreteHAAgentBlock}, p::AbstractDict, ver::Int) =
+    _from_serializable(DiscreteHAAgentBlock, p, ver)
+
+function _from_serializable(::Type{ContinuousTimeAgentBlock}, p::AbstractDict, ::Int)
+    dx = _deser_field(p["dx"])
+    T = dx isa AbstractFloat ? typeof(dx) : Float64
+    m = _deser_field(p["model"])
+    info = _deser_field(p["information"])
+    pms = Dict{Symbol,T}(_as_symbol(k) => T(v) for (k, v) in _deser_field(p["params"]))
+    return ContinuousTimeAgentBlock{T,typeof(m),typeof(info)}(
+        _as_symbol(p["name"]),
+        Symbol[_as_symbol(s) for s in _deser_field(p["inputs"])],
+        Symbol[_as_symbol(s) for s in _deser_field(p["outputs"])],
+        m, pms, info, T(p["dt"]), T(dx),
+    )
+end
+_from_serializable(::Type{<:ContinuousTimeAgentBlock}, p::AbstractDict, ver::Int) =
+    _from_serializable(ContinuousTimeAgentBlock, p, ver)
+
+function _from_serializable(::Type{LifeCycleAgentBlock}, p::AbstractDict, ::Int)
+    dx = _deser_field(p["dx"])
+    T = dx isa AbstractFloat ? typeof(dx) : Float64
+    info = _deser_field(p["information"])
+    pms = Dict{Symbol,T}(_as_symbol(k) => T(v) for (k, v) in _deser_field(p["params"]))
+    return LifeCycleAgentBlock{T,typeof(info)}(
+        _as_symbol(p["name"]),
+        Symbol[_as_symbol(s) for s in _deser_field(p["inputs"])],
+        Symbol[_as_symbol(s) for s in _deser_field(p["outputs"])],
+        _deser_field(p["model"]), pms, info, T(dx),
+    )
+end
+_from_serializable(::Type{<:LifeCycleAgentBlock}, p::AbstractDict, ver::Int) =
+    _from_serializable(LifeCycleAgentBlock, p, ver)
+
+function _from_serializable(::Type{DCEGMAgentBlock}, p::AbstractDict, ::Int)
+    info = _deser_field(p["information"])
+    prob = _deser_field(p["problem"])
+    T = eltype(prob.asset_grid) <: AbstractFloat ? eltype(prob.asset_grid) : Float64
+    pms = Dict{Symbol,T}(_as_symbol(k) => T(v) for (k, v) in _deser_field(p["params"]))
+    return DCEGMAgentBlock{T,typeof(prob),typeof(info)}(
+        _as_symbol(p["name"]),
+        Symbol[_as_symbol(s) for s in _deser_field(p["inputs"])],
+        Symbol[_as_symbol(s) for s in _deser_field(p["outputs"])],
+        prob, _deser_field(p["firm"]), pms, info,
+    )
+end
+_from_serializable(::Type{<:DCEGMAgentBlock}, p::AbstractDict, ver::Int) =
+    _from_serializable(DCEGMAgentBlock, p, ver)
+
+function _from_serializable(::Type{LumpyFirmAgentBlock}, p::AbstractDict, ::Int)
+    dx = _deser_field(p["dx"])
+    T = dx isa AbstractFloat ? typeof(dx) : Float64
+    info = _deser_field(p["information"])
+    pms = Dict{Symbol,T}(_as_symbol(k) => T(v) for (k, v) in _deser_field(p["params"]))
+    return LumpyFirmAgentBlock{T,typeof(info)}(
+        _as_symbol(p["name"]),
+        Symbol[_as_symbol(s) for s in _deser_field(p["inputs"])],
+        Symbol[_as_symbol(s) for s in _deser_field(p["outputs"])],
+        _deser_field(p["firm"]), pms, info, T(dx),
+    )
+end
+_from_serializable(::Type{<:LumpyFirmAgentBlock}, p::AbstractDict, ver::Int) =
+    _from_serializable(LumpyFirmAgentBlock, p, ver)
+
+function _from_serializable(::Type{IntermediaryAgentBlock}, p::AbstractDict, ::Int)
+    dx = _deser_field(p["dx"])
+    T = dx isa AbstractFloat ? typeof(dx) : Float64
+    info = _deser_field(p["information"])
+    pms = Dict{Symbol,T}(_as_symbol(k) => T(v) for (k, v) in _deser_field(p["params"]))
+    return IntermediaryAgentBlock{T,typeof(info)}(
+        _as_symbol(p["name"]),
+        Symbol[_as_symbol(s) for s in _deser_field(p["inputs"])],
+        Symbol[_as_symbol(s) for s in _deser_field(p["outputs"])],
+        _deser_field(p["system"]), pms, info, T(dx),
+    )
+end
+_from_serializable(::Type{<:IntermediaryAgentBlock}, p::AbstractDict, ver::Int) =
+    _from_serializable(IntermediaryAgentBlock, p, ver)
+
+_from_serializable(::Type{InformationDecoratedBlock}, p::AbstractDict, ::Int) =
+    InformationDecoratedBlock(_deser_field(p["block"]), _deser_field(p["info"]))
+_from_serializable(::Type{<:InformationDecoratedBlock}, p::AbstractDict, ver::Int) =
+    _from_serializable(InformationDecoratedBlock, p, ver)
+
+_from_serializable(::Type{AgentInformationBlock}, p::AbstractDict, ::Int) =
+    AgentInformationBlock(_deser_field(p["block"]), _deser_field(p["info"]))
+_from_serializable(::Type{<:AgentInformationBlock}, p::AbstractDict, ver::Int) =
+    _from_serializable(AgentInformationBlock, p, ver)
+
+# ── Internal _CompiledSpec (nested inside DSGESolution / LinearDSGE / etc.) ──
+
+function _to_serializable(m::_CompiledSpec)
+    d = Dict{String,Any}(
+        "endog" => m.endog,
+        "exog" => m.exog,
+        "params" => m.params,
+        "param_values" => _ser_field(m.param_values),
+        "n_expect" => m.n_expect,
+        "forward_indices" => m.forward_indices,
+        "original_endog" => m.original_endog,
+        "augmented" => m.augmented,
+        "max_lag" => m.max_lag,
+        "max_lead" => m.max_lead,
+        "linear" => m.linear,
+        "steady_state" => m.steady_state,
+        "varnames" => m.varnames,
+        "bellman_utility" => _ser_field(m.bellman_utility),
+        "bellman_beta" => _ser_field(m.bellman_beta),
+        "bellman_consumption" => m.bellman_consumption,
+        "bellman_controls" => m.bellman_controls,
+        "agents" => _ser_field(m.agents),
+        "ir" => _ser_field(m.ir),
+        "shock_L" => _ser_field(m.shock_L),
+    )
+    if m.ir === nothing
+        d["eq_meta"] = Any[
+            Dict{String,Any}(
+                "name" => eq.name,
+                "defines" => eq.defines,
+                "expr" => _ser_field(eq.expr),
+                "timing" => _ser_field(eq.timing),
+            )
+            for eq in m.equations
+        ]
+    end
+    return d
+end
+
+function _from_serializable_compiled_spec(p::AbstractDict, ::Int)
+    T = Float64
+    ss_raw = p["steady_state"]
+    if ss_raw isa AbstractArray && eltype(ss_raw) <: AbstractFloat
+        T = eltype(ss_raw)
+    else
+        pv0 = p["param_values"]
+        if pv0 isa AbstractDict
+            for v in values(pv0)
+                if v isa AbstractFloat
+                    T = typeof(v)
+                    break
+                end
+            end
+        end
+    end
+
+    endog = Symbol[_as_symbol(s) for s in _deser_field(p["endog"])]
+    exog = Symbol[_as_symbol(s) for s in _deser_field(p["exog"])]
+    params = Symbol[_as_symbol(s) for s in _deser_field(p["params"])]
+    pv = _deser_field(p["param_values"])
+    param_values = Dict{Symbol,T}(_as_symbol(k) => convert(T, v) for (k, v) in pv)
+    ss_vec = _deser_field(p["steady_state"])
+    steady_state = isempty(ss_vec) ? T[] : T[convert(T, x) for x in ss_vec]
+    varnames = String[string(s) for s in _deser_field(p["varnames"])]
+    bellman_controls = Symbol[_as_symbol(s) for s in _deser_field(p["bellman_controls"])]
+    bellman_consumption = let c = _deser_field(p["bellman_consumption"])
+        c === nothing ? nothing : _as_symbol(c)
+    end
+    bellman_utility = _deser_field(p["bellman_utility"])
+    bellman_beta = _deser_field(p["bellman_beta"])
+    agents = _deser_field(p["agents"])
+    agents isa NamedTuple || throw(SerializationError("_CompiledSpec.agents is not a NamedTuple"))
+    ir = _deser_field(p["ir"])
+    linear = Bool(p["linear"])
+
+    # Pure-data EconomyIR path: recompile live TapeKernel closures with ZERO Core.eval / invokelatest
+    if ir isa EconomyIR && isempty(agents) && !isempty(ir.blocks)
+        ce = compile(ir)
+        n_free = length(ce.partition.free_params)
+        θ_free = Float64[
+            haskey(param_values, ce.partition.free_params[j]) ?
+                Float64(param_values[ce.partition.free_params[j]]) :
+                ce.param_values[j]
+            for j in 1:n_free
+        ]
+        spec64 = _compiled_spec_from_ir(
+            ir, ce, θ_free, Float64.(steady_state);
+            linear=linear,
+            include_steady_state=!isempty(steady_state),
+            varnames=varnames,
+            bellman_utility=bellman_utility,
+            bellman_beta=bellman_beta,
+            bellman_consumption=bellman_consumption,
+            bellman_controls=bellman_controls,
+        )
+        T === Float64 && return spec64
+        pv_T = Dict{Symbol,T}(k => convert(T, v) for (k, v) in spec64.param_values)
+        return _CompiledSpec{T}(
+            spec64.endog, spec64.exog, spec64.params, pv_T,
+            spec64.equations, spec64.residual_fns,
+            spec64.n_expect, spec64.forward_indices,
+            T[convert(T, x) for x in spec64.steady_state], spec64.ss_fn;
+            original_endog=spec64.original_endog,
+            original_equations=spec64.original_equations,
+            augmented=spec64.augmented,
+            max_lag=spec64.max_lag,
+            max_lead=spec64.max_lead,
+            linear=spec64.linear,
+            bellman_utility=bellman_utility,
+            bellman_beta=bellman_beta,
+            bellman_consumption=bellman_consumption,
+            bellman_controls=bellman_controls,
+            agents=agents,
+            ir=ir,
+            shock_L=spec64.shock_L,
+            compiled=ce,
+            varnames=varnames,
+        )
+    end
+
+    # Agent-only or non-IR placeholder _CompiledSpec (e.g. HASteadyState / HADSGESolution)
+    original_endog = Symbol[_as_symbol(s) for s in _deser_field(p["original_endog"])]
+    n_expect = Int(p["n_expect"])
+    forward_indices = Int[Int(i) for i in _deser_field(p["forward_indices"])]
+    n_endog = length(endog)
+    eqs = if haskey(p, "eq_meta")
+        meta = p["eq_meta"]
+        _NamedEquation[
+            let nm = _as_symbol(em["name"]),
+                def = (em["defines"] === nothing ? nothing : _as_symbol(em["defines"])),
+                ex = _deser_field(em["expr"]),
+                tm = (haskey(em, "timing") && em["timing"] !== nothing ? _deser_field(em["timing"]) : _TimingInfo())
+                _NamedEquation(nm, def, ex, (a, b, c, e, th) -> zero(T); timing=tm)
+            end
+            for em in meta
+        ]
+    elseif !isempty(agents) && n_endog == 0
+        _NamedEquation[]
+    else
+        _NamedEquation[_NamedEquation(Symbol("eq_", i), nothing, :(0 + 0), (a, b, c, e, th) -> zero(T)) for i in 1:n_endog]
+    end
+    rfns = Function[eq.residual for eq in eqs]
+    return _CompiledSpec{T}(
+        endog, exog, params, param_values, eqs, rfns,
+        n_expect, forward_indices, steady_state, nothing;
+        original_endog=original_endog,
+        augmented=Bool(p["augmented"]),
+        max_lag=Int(p["max_lag"]),
+        max_lead=Int(p["max_lead"]),
+        linear=linear,
+        bellman_utility=bellman_utility,
+        bellman_beta=bellman_beta,
+        bellman_consumption=bellman_consumption,
+        bellman_controls=bellman_controls,
+        agents=agents,
+        ir=(ir isa EconomyIR ? ir : nothing),
+        shock_L=_deser_field(p["shock_L"]),
+        varnames=varnames,
+    )
+end
+
+_from_serializable(::Type{_CompiledSpec}, p::AbstractDict, ver::Int) =
+    _from_serializable_compiled_spec(p, ver)
+_from_serializable(::Type{<:_CompiledSpec}, p::AbstractDict, ver::Int) =
+    _from_serializable_compiled_spec(p, ver)
 
 # 18 positionals + keyword accuracy / value-function fields. A generic
 # 23-positional call misses the inner constructor.
@@ -277,87 +917,6 @@ function _from_serializable(::Type{ProjectionSolution}, p::AbstractDict, ::Int)
         refinements=Int(p["refinements"]),
         value_fn=_deser_field(p["value_fn"]),
         value_coefficients=_deser_field(p["value_coefficients"]),
-    )
-end
-
-function _to_serializable(m::ModelSpec)
-    d = _capture_fields(m)
-    d["had_ss_fn"] = m.ss_fn !== nothing
-    return d
-end
-
-function _from_serializable_modelspec(p::AbstractDict, ver::Int)
-    T = Float64
-    ss_raw = p["steady_state"]
-    if ss_raw isa AbstractArray && eltype(ss_raw) <: AbstractFloat
-        T = eltype(ss_raw)
-    else
-        pv0 = p["param_values"]
-        if pv0 isa AbstractDict
-            for v in values(pv0)
-                if v isa AbstractFloat
-                    T = typeof(v)
-                    break
-                end
-            end
-        end
-    end
-
-    endog = Symbol[_as_symbol(s) for s in _deser_field(p["endog"])]
-    exog = Symbol[_as_symbol(s) for s in _deser_field(p["exog"])]
-    params = Symbol[_as_symbol(s) for s in _deser_field(p["params"])]
-    pv = _deser_field(p["param_values"])
-    param_values = Dict{Symbol,T}(_as_symbol(k) => convert(T, v) for (k, v) in pv)
-
-    function _as_named_eq(eq)
-        eq isa NamedEquation && return eq
-        eq isa AbstractDict && return _from_serializable(NamedEquation, eq, ver)
-        throw(SerializationError("ModelSpec equation payload is not a NamedEquation"))
-    end
-
-    equations = NamedEquation[_recompile_named_equation(_as_named_eq(eq), endog, exog, params)
-                              for eq in _deser_field(p["equations"])]
-    residual_fns = Function[eq.residual for eq in equations]
-
-    original_endog = Symbol[_as_symbol(s) for s in _deser_field(p["original_endog"])]
-    # Parser stores `identity` residuals on `original_equations` (pre-augmentation
-    # AST, including deep exog news lags). Display uses `.expr`, not `.residual`.
-    original_equations = NamedEquation[_as_named_eq(eq)
-                                       for eq in _deser_field(p["original_equations"])]
-
-    n_expect = Int(p["n_expect"])
-    forward_indices = Int[Int(i) for i in _deser_field(p["forward_indices"])]
-    ss_vec = _deser_field(p["steady_state"])
-    steady_state = isempty(ss_vec) ? T[] : T[convert(T, x) for x in ss_vec]
-    varnames = String[string(s) for s in _deser_field(p["varnames"])]
-    bellman_controls = Symbol[_as_symbol(s) for s in _deser_field(p["bellman_controls"])]
-    bellman_consumption = let c = _deser_field(p["bellman_consumption"])
-        c === nothing ? nothing : _as_symbol(c)
-    end
-    ir = _deser_field(p["ir"])
-    ir isa ModelIR || throw(SerializationError("ModelSpec.ir is not a ModelIR"))
-    linear = Bool(p["linear"])
-    had_ss_fn = Bool(_req_key(p, "had_ss_fn", "ModelSpec"))
-    ss_fn = _recompile_ss_fn_from_ir(ir, params, length(endog), linear, had_ss_fn)
-    agents = _deser_field(p["agents"])
-    agents isa NamedTuple || throw(SerializationError("ModelSpec.agents is not a NamedTuple"))
-
-    return ModelSpec{T}(
-        endog, exog, params, param_values, equations, residual_fns,
-        n_expect, forward_indices, steady_state, ss_fn;
-        original_endog=original_endog,
-        original_equations=original_equations,
-        augmented=Bool(p["augmented"]),
-        max_lag=Int(p["max_lag"]),
-        max_lead=Int(p["max_lead"]),
-        linear=linear,
-        bellman_utility=_deser_field(p["bellman_utility"]),
-        bellman_beta=_deser_field(p["bellman_beta"]),
-        bellman_consumption=bellman_consumption,
-        bellman_controls=bellman_controls,
-        agents=agents,
-        ir=ir,
-        varnames=varnames,
     )
 end
 
@@ -832,11 +1391,7 @@ _from_serializable(::Type{DCEGMProblem}, p::AbstractDict, ver::Int) =
 _from_serializable(::Type{<:DCEGMProblem}, p::AbstractDict, ver::Int) =
     _from_serializable_dcegmproblem(p, ver)
 
-function _from_serializable(::Type{DCEGMSystem}, p::AbstractDict, ::Int)
-    DCEGMSystem(_deser_field(p["problem"]))
-end
-_from_serializable(::Type{<:DCEGMSystem}, p::AbstractDict, ver::Int) =
-    _from_serializable(DCEGMSystem, p, ver)
+# DCEGMSystem removed in v2.0 (DSL-05 #1001); DCEGMProblem round-trips directly.
 
 function _from_serializable_dcegmsolution(p::AbstractDict, ::Int)
     M_raw = _deser_field(p["M"])

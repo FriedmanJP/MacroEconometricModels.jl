@@ -20,7 +20,7 @@ For a model `f(y_t, y_{t-1}, y_{t+1}, ε_t, θ) = 0`:
 using SparseArrays
 
 """
-    perfect_foresight(spec::ModelSpec{FT}; T_periods=100, shock_path=nothing,
+    perfect_foresight(spec::_CompiledSpec{FT}; T_periods=100, shock_path=nothing,
                        max_iter=100, tol=1e-8, constraints=DSGEConstraint[],
                        solver=nothing, algorithm=nothing) → PerfectForesightPath{FT}
 
@@ -40,7 +40,7 @@ and O(T n³) Thomas kernel by default (optional NonlinearSolve.jl extension avai
 - `solver::Symbol` — `:native` (default pure-Julia damped Newton; escalates to projected Newton on binding box bounds), `:nlopt` (SLSQP), `:madnlp` (built-in sparse IPM, default for nonlinear inequalities), or optional weakdeps `:nonlinearsolve` / `:ipopt` (NLP) / `:path` (MCP); auto-detected
 - `algorithm` — optional algorithm passed to chosen backend (passing a SciML `NonlinearSolve` algorithm routes to the optional `NonlinearSolve` extension)
 """
-function perfect_foresight(spec::ModelSpec{FT};
+function perfect_foresight(spec::_CompiledSpec{FT};
         T_periods::Int=100,
         shock_path::Union{Nothing,AbstractMatrix}=nothing,
         max_iter::Int=100,
@@ -173,7 +173,7 @@ Solve the stacked perfect foresight system using a built-in pure-Julia damped
 Newton solver over the cached colored block-tridiagonal Jacobian (`_PFStackedJac`)
 and the O(T n³) Thomas kernel (`_pf_bt_solve!`), with CSC sparse LU fallback.
 """
-function _native_perfect_foresight(spec::ModelSpec{FT}, T_periods::Int,
+function _native_perfect_foresight(spec::_CompiledSpec{FT}, T_periods::Int,
         shocks::Matrix{FT};
         max_iter::Int=100, tol::Real=1e-8, abstol::Real=tol,
         sparsity::Symbol=:auto) where {FT<:AbstractFloat}
@@ -282,7 +282,7 @@ with complementarity — a full step `-(J \\ F)` followed by clamping stalls as
 soon as a bound genuinely binds (#556). Preserves the block-tridiagonal
 sparsity of `_pf_jacobian`.
 """
-function _projected_newton_pf(spec::ModelSpec{FT}, T_periods::Int,
+function _projected_newton_pf(spec::_CompiledSpec{FT}, T_periods::Int,
         shocks::Matrix{FT}, lower::Vector{FT}, upper::Vector{FT};
         max_iter::Int=100, tol::Real=1e-8, abstol::Real=tol) where {FT<:AbstractFloat}
 
@@ -419,7 +419,7 @@ Perfect foresight with nonlinear inequality constraints via NLopt LD_SLSQP.
 Formulates as a feasibility problem with equality constraints (model equations)
 and inequality constraints (NonlinearConstraint). Box bounds from VariableBound.
 """
-function _nlopt_perfect_foresight(spec::ModelSpec{FT}, T_periods::Int,
+function _nlopt_perfect_foresight(spec::_CompiledSpec{FT}, T_periods::Int,
         shocks::Matrix{FT}, constraints::Vector;
         algorithm=nothing) where {FT<:AbstractFloat}
 
@@ -563,7 +563,7 @@ end
 Stacked residual using views into `x` (no per-period n-vector copies). Threads
 over `t` when `Threads.nthreads() > 1`.
 """
-function _pf_residual_packed!(F::AbstractVector, x::AbstractVector, spec::ModelSpec,
+function _pf_residual_packed!(F::AbstractVector, x::AbstractVector, spec::_CompiledSpec,
                               shocks::AbstractMatrix, Tp::Int)
     n = spec.n_endog
     y_ss = spec.steady_state
@@ -585,7 +585,7 @@ For each period t = 1, ..., T_periods:
 
 where y_0 = y_ss (initial) and y_{T+1} = y_ss (terminal).
 """
-function _pf_residual!(F::AbstractVector, x::AbstractVector, spec::ModelSpec,
+function _pf_residual!(F::AbstractVector, x::AbstractVector, spec::_CompiledSpec,
                        shocks::AbstractMatrix, Tp::Int)
     _pf_residual_packed!(F, x, spec, shocks, Tp)
 end
@@ -753,7 +753,7 @@ function _pf_mark_pattern!(pat::AbstractMatrix{Bool}, F0::AbstractVector{T},
 end
 
 """Union structural sparsity of ∂F/∂y_lag, ∂F/∂y_t, ∂F/∂y_lead at several probes."""
-function _pf_detect_sparsity(spec::ModelSpec{T}) where {T}
+function _pf_detect_sparsity(spec::_CompiledSpec{T}) where {T}
     n = spec.n_endog
     n_ε = spec.n_exog
     fns = spec.residual_fns
@@ -881,7 +881,7 @@ function _pf_build_csc_pattern(n::Int, Tp::Int, pat_lag, pat_t, pat_lead, ::Type
     return sparse(rows, cols, ones(T, length(rows)), N, N)
 end
 
-function _pf_make_cache(spec::ModelSpec{T}, Tp::Int; sparsity::Symbol=:auto) where {T}
+function _pf_make_cache(spec::_CompiledSpec{T}, Tp::Int; sparsity::Symbol=:auto) where {T}
     n = spec.n_endog
     if sparsity === :dense
         pat_lag = trues(n, n)
@@ -949,7 +949,7 @@ function _pf_color_fd!(Jblock::AbstractMatrix{T}, groups, rows_of,
 end
 
 function _pf_period_blocks!(cache::_PFJacCache{T}, x::AbstractVector, t::Int,
-                            spec::ModelSpec{T}, shocks::AbstractMatrix,
+                            spec::_CompiledSpec{T}, shocks::AbstractMatrix,
                             ws::_PFThreadWS{T}) where {T}
     n = cache.n
     Tp = cache.Tp
@@ -976,7 +976,7 @@ function _pf_period_blocks!(cache::_PFJacCache{T}, x::AbstractVector, t::Int,
     return nothing
 end
 
-function _pf_compute_blocks!(cache::_PFJacCache{T}, x::AbstractVector, spec::ModelSpec{T},
+function _pf_compute_blocks!(cache::_PFJacCache{T}, x::AbstractVector, spec::_CompiledSpec{T},
                              shocks::AbstractMatrix, Tp::Int) where {T}
     _parallel_for_worksteal(Tp; n_workers=length(cache.workspaces),
                             threaded=_pf_use_threads(Tp)) do t, w
@@ -1010,14 +1010,14 @@ function _pf_scatter_blocks!(J::SparseMatrixCSC{T}, cache::_PFJacCache{T}) where
     return nothing
 end
 
-function _pf_assemble_jacobian!(J::SparseMatrixCSC, x::AbstractVector, spec::ModelSpec,
+function _pf_assemble_jacobian!(J::SparseMatrixCSC, x::AbstractVector, spec::_CompiledSpec,
                                 shocks::AbstractMatrix, Tp::Int, cache::_PFJacCache)
     _pf_compute_blocks!(cache, x, spec, shocks, Tp)
     _pf_scatter_blocks!(J, cache)
     return J
 end
 
-function _pf_assemble_jacobian!(J::_PFStackedJac, x::AbstractVector, spec::ModelSpec,
+function _pf_assemble_jacobian!(J::_PFStackedJac, x::AbstractVector, spec::_CompiledSpec,
                                 shocks::AbstractMatrix, Tp::Int, cache::_PFJacCache)
     _pf_compute_blocks!(cache, x, spec, shocks, Tp)
     _pf_scatter_blocks!(J.J, cache)
@@ -1104,7 +1104,7 @@ Each period t contributes three n×n blocks:
 Uses colored central differences on the probed intra-period sparsity; the CSC
 pattern is allocated once and `nonzeros` are written in place.
 """
-function _pf_jacobian(x::AbstractVector{FT}, spec::ModelSpec{FT},
+function _pf_jacobian(x::AbstractVector{FT}, spec::_CompiledSpec{FT},
                       shocks::AbstractMatrix{FT}, Tp::Int) where {FT}
     cache = _pf_make_cache(spec, Tp)
     _pf_assemble_jacobian!(cache.J, x, spec, shocks, Tp, cache)

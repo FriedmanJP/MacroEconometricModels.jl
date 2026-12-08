@@ -22,107 +22,83 @@ using MacroEconometricModels, MAT, Printf
 # Mexico: mu_g = log(1.0066), rho_z = 0.95, rho_g = 0.01
 # Derived: r_star = 0.02916638148458217, b_star = 0.06451768392329356
 
-spec = @dsge begin
-    parameters: mu_g = 0.006578315360122507, sigma_risk = 2.0, rho_g = 0.01, delta = 0.05,
-                phi = 4.0, psi_debt = 0.001, alpha = 0.68, rho_z = 0.95,
-                gamma_util = 0.36, beta_disc = 0.9803921568627451,
-                b_star = 0.06451768392329356, r_star = 0.02916638148458217
-    endogenous: c, k, y, b, q, g, l, u, z, uc, ul, c_y, i_y, invest, nx,
-                i_y_pct, c_y_pct, log_y, log_c, log_i, delta_y
-    exogenous: eps_z, eps_g
-
-    # (1) Production function: y = exp(z)*k^(1-alpha)*(exp(g)*l)^alpha
-    # With predetermined k: Dynare k → our k[t-1]
-    y[t] = exp(z[t]) * k[t-1]^(1-alpha) * (exp(g[t]) * l[t])^alpha
-
-    # (2) Transitory shock: z = rho_z*z(-1) + eps_z
-    z[t] = rho_z * z[t-1] + eps_z[t]
-
-    # (3) Trend shock: g = (1-rho_g)*mu_g + rho_g*g(-1) + eps_g
-    g[t] = (1-rho_g)*mu_g + rho_g*g[t-1] + eps_g[t]
-
-    # (4) Utility: u = (c^gamma*(1-l)^(1-gamma))^(1-sigma)/(1-sigma)
-    u[t] = (c[t]^gamma_util * (1-l[t])^(1-gamma_util))^(1-sigma_risk) / (1-sigma_risk)
-
-    # (5) Marginal utility of consumption: uc = gamma*u/c*(1-sigma)
-    uc[t] = gamma_util * u[t] / c[t] * (1-sigma_risk)
-
-    # (6) Disutility of labor: ul = -(1-gamma)*u/(1-l)*(1-sigma)
-    ul[t] = -(1-gamma_util) * u[t] / (1-l[t]) * (1-sigma_risk)
-
-    # (7) Resource constraint:
-    # c + exp(g)*k(+1) = y + (1-delta)*k - phi/2*(exp(g)*k(+1)/k - exp(mu_g))^2*k - b + q*exp(g)*b(+1)
-    # With predetermined: k(+1)→k[t], k→k[t-1], b→b[t-1], b(+1)→b[t]
-    c[t] + exp(g[t])*k[t] = y[t] + (1-delta)*k[t-1] - phi/2*(exp(g[t])*k[t]/k[t-1] - exp(mu_g))^2*k[t-1] - b[t-1] + q[t]*exp(g[t])*b[t]
-
-    # (8) Price of debt: 1/q = 1 + r_star + psi*(exp(b(+1) - b_star) - 1)
-    # With predetermined: b(+1)→b[t]
-    1/q[t] = 1 + r_star + psi_debt*(exp(b[t] - b_star) - 1)
-
-    # (9) FOC capital (Euler):
-    # uc*(1+phi*(exp(g)*k(+1)/k-exp(mu_g)))*exp(g)
-    #   = beta*exp(g*(gamma*(1-sigma)))*uc(+1)*(1-delta+(1-alpha)*y(+1)/k(+1)
-    #     - phi/2*(2*(exp(g(+1))*k(+2)/k(+1)-exp(mu_g))*(-1)*exp(g(+1))*k(+2)/k(+1)
-    #            + (exp(g(+1))*k(+2)/k(+1)-exp(mu_g))^2))
-    # With predetermined: k(+1)→k[t], k(+2)→k[t+1], k→k[t-1], g(+1)→g[t+1]
-    # y(+1)/k(+1) → y[t+1]/k[t]
-    uc[t] * (1 + phi*(exp(g[t])*k[t]/k[t-1] - exp(mu_g))) * exp(g[t]) = beta_disc * exp(g[t]*(gamma_util*(1-sigma_risk))) * uc[t+1] * (1-delta + (1-alpha)*y[t+1]/k[t] - phi/2*(2*(exp(g[t+1])*k[t+1]/k[t] - exp(mu_g))*(-1)*exp(g[t+1])*k[t+1]/k[t] + (exp(g[t+1])*k[t+1]/k[t] - exp(mu_g))^2))
-
-    # (10) FOC labor: ul + uc*alpha*y/l = 0
-    ul[t] + uc[t]*alpha*y[t]/l[t] = 0
-
-    # (11) Euler for bonds: uc*exp(g)*q = beta*exp(g*(gamma*(1-sigma)))*uc(+1)
-    uc[t]*exp(g[t])*q[t] = beta_disc*exp(g[t]*(gamma_util*(1-sigma_risk)))*uc[t+1]
-
-    # (12) Investment: invest = exp(g)*k(+1)-(1-delta)*k+phi/2*(exp(g)*k(+1)/k-exp(mu_g))^2*k
-    # With predetermined: k(+1)→k[t], k→k[t-1]
-    invest[t] = exp(g[t])*k[t] - (1-delta)*k[t-1] + phi/2*(exp(g[t])*k[t]/k[t-1] - exp(mu_g))^2*k[t-1]
-
-    # (13-17) Definitional equations
-    c_y[t] = c[t] / y[t]
-    i_y[t] = invest[t] / y[t]
-    # nx = (b - exp(g)*q*b(+1))/y  →  with predetermined: b→b[t-1], b(+1)→b[t]
-    nx[t] = (b[t-1] - exp(g[t])*q[t]*b[t]) / y[t]
-
-    i_y_pct[t] = log(i_y[t])
-    c_y_pct[t] = log(c_y[t])
-    log_y[t] = log(y[t])
-    log_c[t] = log(c[t])
-    log_i[t] = log(invest[t])
-
-    # (21) Growth rate of output: delta_y = log(y) - log(y(-1)) + g(-1)
-    delta_y[t] = log(y[t]) - log(y[t-1]) + g[t-1]
-
-    steady_state = begin
-        q_ss = beta_disc * exp(mu_g)^(gamma_util*(1-sigma_risk)-1)
-        YKbar = ((1/q_ss) - (1-delta)) / (1-alpha)
-        c_y_ss = 1 + (1-exp(mu_g)-delta)*(1/YKbar) - (1-exp(mu_g)*q_ss)*0.1
-        l_ss = (alpha*gamma_util) / (c_y_ss - gamma_util*c_y_ss + alpha*gamma_util)
-        k_ss = (((exp(mu_g)^alpha)*(l_ss^alpha))/YKbar)^(1/alpha)
-        y_ss = k_ss^(1-alpha) * (l_ss*exp(mu_g))^alpha
-        c_ss = c_y_ss * y_ss
-        invest_ss = (exp(mu_g) - 1 + delta) * k_ss
-        nx_ss = (y_ss - c_ss - invest_ss) / y_ss
-
-        b_ss = 0.1 * y_ss  # b_star
-        z_ss = 0.0
-        g_ss = mu_g
-        u_ss = (c_ss^gamma_util * (1-l_ss)^(1-gamma_util))^(1-sigma_risk) / (1-sigma_risk)
-        uc_ss = gamma_util * u_ss / c_ss * (1-sigma_risk)
-        ul_ss = -(1-gamma_util) * u_ss / (1-l_ss) * (1-sigma_risk)
-        i_y_ss = invest_ss / y_ss
-        i_y_pct_ss = log(i_y_ss)
-        c_y_pct_ss = log(c_y_ss)
-        log_y_ss = log(y_ss)
-        log_c_ss = log(c_ss)
-        log_i_ss = log(invest_ss)
-        delta_y_ss = mu_g
-
-        # Order: c, k, y, b, q, g, l, u, z, uc, ul, c_y, i_y, invest, nx,
-        #        i_y_pct, c_y_pct, log_y, log_c, log_i, delta_y
-        [c_ss, k_ss, y_ss, b_ss, q_ss, g_ss, l_ss, u_ss, z_ss, uc_ss, ul_ss,
-         c_y_ss, i_y_ss, invest_ss, nx_ss, i_y_pct_ss, c_y_pct_ss,
-         log_y_ss, log_c_ss, log_i_ss, delta_y_ss]
+spec = @model AguiarGopinath2007 begin
+    @parameters begin
+        mu_g = 0.006578315360122507
+        sigma_risk = 2.0
+        rho_g = 0.01
+        delta = 0.05
+        phi = 4.0
+        psi_debt = 0.001
+        alpha = 0.68
+        rho_z = 0.95
+        gamma_util = 0.36
+        beta_disc = 0.9803921568627451
+        b_star = 0.06451768392329356
+        r_star = 0.02916638148458217
+    end
+    @variables c, k, y, b, q, g, l, u, z, uc, ul, c_y, i_y, invest, nx,
+               i_y_pct, c_y_pct, log_y, log_c, log_i, delta_y
+    @shocks begin
+        eps_z ~ Normal(0, 1)
+        eps_g ~ Normal(0, 1)
+    end
+    @equations begin
+        :prod    => y[t] = exp(z[t]) * k[t - 1]^(1 - alpha) * (exp(g[t]) * l[t])^alpha
+        :z_proc  => z[t] = rho_z * z[t - 1] + eps_z[t]
+        :g_proc  => g[t] = (1 - rho_g) * mu_g + rho_g * g[t - 1] + eps_g[t]
+        :util    => u[t] = (c[t]^gamma_util * (1 - l[t])^(1 - gamma_util))^(1 - sigma_risk) / (1 - sigma_risk)
+        :uc_eq   => uc[t] = gamma_util * u[t] / c[t] * (1 - sigma_risk)
+        :ul_eq   => ul[t] = -(1 - gamma_util) * u[t] / (1 - l[t]) * (1 - sigma_risk)
+        :res     => c[t] + exp(g[t]) * k[t] = y[t] + (1 - delta) * k[t - 1] - phi / 2 * (exp(g[t]) * k[t] / k[t - 1] - exp(mu_g))^2 * k[t - 1] - b[t - 1] + q[t] * exp(g[t]) * b[t]
+        :debt_q  => 1 / q[t] = 1 + r_star + psi_debt * (exp(b[t] - b_star) - 1)
+        :k_euler => uc[t] * (1 + phi * (exp(g[t]) * k[t] / k[t - 1] - exp(mu_g))) * exp(g[t]) = beta_disc * exp(g[t] * (gamma_util * (1 - sigma_risk))) * 𝔼[uc[t + 1] * (1 - delta + (1 - alpha) * y[t + 1] / k[t] - phi / 2 * (2 * (exp(g[t + 1]) * k[t + 1] / k[t] - exp(mu_g)) * (-1) * exp(g[t + 1]) * k[t + 1] / k[t] + (exp(g[t + 1]) * k[t + 1] / k[t] - exp(mu_g))^2))]
+        :l_foc   => ul[t] + uc[t] * alpha * y[t] / l[t] = 0
+        :b_euler => uc[t] * exp(g[t]) * q[t] = beta_disc * exp(g[t] * (gamma_util * (1 - sigma_risk))) * 𝔼[uc[t + 1]]
+        :inv_eq  => invest[t] = exp(g[t]) * k[t] - (1 - delta) * k[t - 1] + phi / 2 * (exp(g[t]) * k[t] / k[t - 1] - exp(mu_g))^2 * k[t - 1]
+        :cy_eq   => c_y[t] = c[t] / y[t]
+        :iy_eq   => i_y[t] = invest[t] / y[t]
+        :nx_eq   => nx[t] = (b[t - 1] - exp(g[t]) * q[t] * b[t]) / y[t]
+        :iyp_eq  => i_y_pct[t] = log(i_y[t])
+        :cyp_eq  => c_y_pct[t] = log(c_y[t])
+        :ly_eq   => log_y[t] = log(y[t])
+        :lc_eq   => log_c[t] = log(c[t])
+        :li_eq   => log_i[t] = log(invest[t])
+        :dy_eq   => delta_y[t] = log(y[t]) - log(y[t - 1]) + g[t - 1]
+    end
+    @steady_state begin
+        local q_ss = beta_disc * exp(mu_g)^(gamma_util * (1 - sigma_risk) - 1)
+        local YKbar = ((1 / q_ss) - (1 - delta)) / (1 - alpha)
+        local c_y_ss = 1 + (1 - exp(mu_g) - delta) * (1 / YKbar) - (1 - exp(mu_g) * q_ss) * 0.1
+        local l_ss = (alpha * gamma_util) / (c_y_ss - gamma_util * c_y_ss + alpha * gamma_util)
+        local k_ss = (((exp(mu_g)^alpha) * (l_ss^alpha)) / YKbar)^(1 / alpha)
+        local y_ss = k_ss^(1 - alpha) * (l_ss * exp(mu_g))^alpha
+        local c_ss = c_y_ss * y_ss
+        local invest_ss = (exp(mu_g) - 1 + delta) * k_ss
+        local nx_ss = (y_ss - c_ss - invest_ss) / y_ss
+        local u_ss = (c_ss^gamma_util * (1 - l_ss)^(1 - gamma_util))^(1 - sigma_risk) / (1 - sigma_risk)
+        local i_y_ss = invest_ss / y_ss
+        c = c_ss
+        k = k_ss
+        y = y_ss
+        b = 0.1 * y_ss
+        q = q_ss
+        g = mu_g
+        l = l_ss
+        u = u_ss
+        z = 0.0
+        uc = gamma_util * u_ss / c_ss * (1 - sigma_risk)
+        ul = -(1 - gamma_util) * u_ss / (1 - l_ss) * (1 - sigma_risk)
+        c_y = c_y_ss
+        i_y = i_y_ss
+        invest = invest_ss
+        nx = nx_ss
+        i_y_pct = log(i_y_ss)
+        c_y_pct = log(c_y_ss)
+        log_y = log(y_ss)
+        log_c = log(c_ss)
+        log_i = log(invest_ss)
+        delta_y = mu_g
     end
 end
 

@@ -26,63 +26,54 @@ const _W_real_ss = (1 - _alppha) * _N_ss^(-_alppha)
 const _R_ss = 1 / _betta
 const _Q_ss = _betta
 
-spec = @dsge begin
-    parameters: alppha = 0.25, betta = 0.99, rho_a = 0.9, rho_z = 0.5, rho_nu = 0.5,
-                siggma = 1.0, varphi = 5.0, phi_pi = 1.5, eta_money = 3.77
-    endogenous: C, W_real, Pi, A, N, R, realinterest, Y, nu, m_growth_ann, Q, Z
-    exogenous: eps_a, eps_z, eps_nu
-
-    # (1) FOC Wages, eq. (7)
-    W_real[t] = C[t]^siggma * N[t]^varphi
-
-    # (2) Euler equation eq. (8)
-    Q[t] = betta * (C[t+1]/C[t])^(-siggma) * (Z[t+1]/Z[t]) / Pi[t+1]
-
-    # (3) Definition nominal interest rate
-    R[t] = 1/Q[t]
-
-    # (4) Production function eq. (12)
-    Y[t] = A[t] * N[t]^(1 - alppha)
-
-    # (5) FOC wages firm, eq. (14)
-    W_real[t] = (1 - alppha) * A[t] * N[t]^(-alppha)
-
-    # (6) Definition Real interest rate
-    R[t] = realinterest[t] * Pi[t+1]
-
-    # (7) Monetary Policy Rule
-    R[t] = (1/betta) * Pi[t]^phi_pi * exp(nu[t])
-
-    # (8) Market Clearing
-    C[t] = Y[t]
-
-    # (9) Technology Shock
-    log(A[t]) = rho_a * log(A[t-1]) + eps_a[t]
-
-    # (10) Preference Shock
-    log(Z[t]) = rho_z * log(Z[t-1]) + eps_z[t]
-
-    # (11) Monetary policy shock
-    nu[t] = rho_nu * nu[t-1] + eps_nu[t]
-
-    # (12) Money growth
-    m_growth_ann[t] = 4*(log(C[t]) - log(C[t-1]) - eta_money*(log(R[t]) - log(R[t-1])) + log(Pi[t]))
-
-    steady_state = begin
-        A_ss = 1.0
-        Z_ss = 1.0
-        R_ss = 1.0 / betta
-        Pi_ss = 1.0
-        Q_ss = betta
-        ri_ss = R_ss
-        N_ss = (1 - alppha)^(1 / ((1 - siggma) * alppha + varphi + siggma))
-        C_ss = A_ss * N_ss^(1 - alppha)
-        W_ss = (1 - alppha) * A_ss * N_ss^(-alppha)
-        Y_ss = C_ss
-        nu_ss = 0.0
-        mg_ss = 0.0
-        # Order: C, W_real, Pi, A, N, R, realinterest, Y, nu, m_growth_ann, Q, Z
-        [C_ss, W_ss, Pi_ss, A_ss, N_ss, R_ss, ri_ss, Y_ss, nu_ss, mg_ss, Q_ss, Z_ss]
+spec = @model Gali2015Ch2 begin
+    @parameters begin
+        alppha = 0.25
+        betta = 0.99
+        rho_a = 0.9
+        rho_z = 0.5
+        rho_nu = 0.5
+        siggma = 1.0
+        varphi = 5.0
+        phi_pi = 1.5
+        eta_money = 3.77
+    end
+    @variables C, W_real, Pi, A, N, R, realinterest, Y, nu, m_growth_ann, Q, Z
+    @shocks begin
+        eps_a ~ Normal(0, 1)
+        eps_z ~ Normal(0, 1)
+        eps_nu ~ Normal(0, 1)
+    end
+    @equations begin
+        :wage    => W_real[t] = C[t]^siggma * N[t]^varphi
+        :euler   => Q[t] = betta * 𝔼[(C[t + 1] / C[t])^(-siggma) * (Z[t + 1] / Z[t]) / Pi[t + 1]]
+        :rate    => R[t] = 1 / Q[t]
+        :prod    => Y[t] = A[t] * N[t]^(1 - alppha)
+        :mpl     => W_real[t] = (1 - alppha) * A[t] * N[t]^(-alppha)
+        :ri_eq   => R[t] = realinterest[t] * 𝔼[Pi[t + 1]]
+        :taylor  => R[t] = (1 / betta) * Pi[t]^phi_pi * exp(nu[t])
+        :mkt     => C[t] = Y[t]
+        :a_proc  => log(A[t]) = rho_a * log(A[t - 1]) + eps_a[t]
+        :z_proc  => log(Z[t]) = rho_z * log(Z[t - 1]) + eps_z[t]
+        :nu_proc => nu[t] = rho_nu * nu[t - 1] + eps_nu[t]
+        :money   => m_growth_ann[t] = 4 * (log(C[t]) - log(C[t - 1]) - eta_money * (log(R[t]) - log(R[t - 1])) + log(Pi[t]))
+    end
+    @steady_state begin
+        local R_ss = 1.0 / betta
+        local N_ss = (1 - alppha)^(1 / ((1 - siggma) * alppha + varphi + siggma))
+        local C_ss = N_ss^(1 - alppha)
+        C = C_ss
+        W_real = (1 - alppha) * N_ss^(-alppha)
+        Pi = 1.0
+        A = 1.0
+        N = N_ss
+        R = R_ss
+        realinterest = R_ss
+        Y = C_ss
+        nu = 0.0
+        m_growth_ann = 0.0
+        Q = betta
+        Z = 1.0
     end
 end
 

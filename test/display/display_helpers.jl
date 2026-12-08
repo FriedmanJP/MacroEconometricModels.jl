@@ -302,11 +302,13 @@ function _dsge_est_fixture()
     for t in 2:T_obs
         y[t] = 0.8 * y[t-1] + randn(rng)
     end
-    spec = @dsge begin
-        parameters: ρ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
+    spec = @model DisplayHelperAR1 begin
+        @parameters ρ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + ε[t]
+        end
     end
     # `:irf_matching` bootstraps the target-IRF sampling covariance from the GLOBAL RNG
     # (not the seeded `rng` above), so the estimate — and thus the J-statistic, the

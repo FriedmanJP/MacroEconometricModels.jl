@@ -10,7 +10,7 @@ using MacroEconometricModels
 using NonlinearSolve
 using LinearAlgebra
 
-import MacroEconometricModels: ModelSpec, PerfectForesightPath,
+import MacroEconometricModels: _CompiledSpec, PerfectForesightPath,
     _PFStackedJac, _pf_make_cache, _pf_residual_packed!,
     _pf_assemble_jacobian!, _original_var_indices, _pf_terminal_warn
 
@@ -19,7 +19,7 @@ import MacroEconometricModels: ModelSpec, PerfectForesightPath,
 # =============================================================================
 
 function MacroEconometricModels._nonlinearsolve_steady_state(
-        spec::ModelSpec{T}, lower::Vector{T}, upper::Vector{T};
+        spec::_CompiledSpec{T}, lower::Vector{T}, upper::Vector{T};
         initial_guess::Union{Nothing,AbstractVector}=nothing,
         algorithm=nothing) where {T<:AbstractFloat}
 
@@ -99,7 +99,7 @@ end
 # =============================================================================
 
 function MacroEconometricModels._nonlinearsolve_perfect_foresight(
-        spec::ModelSpec{FT}, T_periods::Int, shocks::Matrix{FT};
+        spec::_CompiledSpec{FT}, T_periods::Int, shocks::Matrix{FT};
         max_iter::Int=100, tol::Real=1e-8, abstol::Real=tol, algorithm=nothing,
         sparsity::Symbol=:auto) where {FT<:AbstractFloat}
 

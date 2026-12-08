@@ -8,35 +8,22 @@ using Test
 using MacroEconometricModels
 using Logging
 
-@testset "G-02: to_spec(::DCEGMProblem) (#639)" begin
+@testset "G-02: DCEGMProblem & Presets.dcegm_retirement (#639)" begin
     prob = dcegm_retirement_model(; n_a=40, n_periods=6)
-    spec = to_spec(prob)
+    econ = Presets.dcegm_retirement(; n_a=40, n_periods=6)
 
-    @test spec isa ModelSpec
-    @test spec.n_endog == 0
-    @test spec.n_exog == 0
-    @test isempty(spec.equations)
-    @test isempty(spec.residual_fns)
-    @test MacroEconometricModels._has_agents(spec)
-    @test MacroEconometricModels.has_kind(spec, DCEGMSystem)
-    @test keys(spec.agents) == (:household,)
-    @test only(values(spec.agents)) isa DCEGMSystem
-    @test only(values(spec.agents)).problem === prob
-
-    spec_named = to_spec(prob; agent_name=:retirees)
-    @test keys(spec_named.agents) == (:retirees,)
-    @test spec_named.agents.retirees.problem === prob
-
-    wrapped = only(values(spec.agents)).problem
-    @test wrapped.options == [:retire, :work]
-    @test wrapped.absorbing == [true, false]
-    @test wrapped.asset_grid[1] == prob.asset_grid[1]
-    @test wrapped.asset_grid[end] == prob.asset_grid[end]
-    @test wrapped.n_periods == 6
+    @test econ isa Economy
+    @test any(b -> b isa DCEGMAgentBlock, econ.blocks)
+    blk = only(b for b in econ.blocks if b isa DCEGMAgentBlock)
+    @test blk isa AbstractAgentBlock
+    @test blk.problem.options == [:retire, :work]
+    @test blk.problem.absorbing == [true, false]
+    @test blk.problem.asset_grid[1] == prob.asset_grid[1]
+    @test blk.problem.asset_grid[end] == prob.asset_grid[end]
+    @test blk.problem.n_periods == 6
 
     sol1 = dcegm_solve(prob)
-    sol2 = dcegm_solve(wrapped)
-    sol3 = solve(spec)
+    sol2 = dcegm_solve(blk.problem)
     @test sol1.n_periods == sol2.n_periods
     @test sol1.converged && sol2.converged
     for t in (1, 3, 6), d in 1:2, M in (5.0, 20.0, 40.0)
@@ -44,11 +31,8 @@ using Logging
         c2, v2 = dcegm_policy(sol2, t, d, 1, M)
         @test c1 ≈ c2 atol=0 rtol=0
         @test v1 ≈ v2 atol=0 rtol=0
-        c3, v3 = dcegm_policy(sol3, t, d, 1, M)
-        @test c1 ≈ c3 atol=0 rtol=0
-        @test v1 ≈ v3 atol=0 rtol=0
     end
-    @test sol3 isa DCEGMSolution
+    @test sol1 isa DCEGMSolution
 end
 
 @testset "G-10: DCEGM market clearing (#644)" begin
@@ -97,13 +81,7 @@ end
     @test occursin("r=", sprint(show, eq))
     @test occursin("K=", sprint(show, eq))
 
-    # Same clearing from a ModelSpec and from a (R, w) factory.
-    spec = to_spec(prob)
-    eq_spec = dcegm_steady_state(spec, firm; r_bounds=(0.06, 0.14), tol=1e-3, max_iter=30)
-    @test eq_spec.converged
-    @test eq_spec.r ≈ eq.r atol=2e-3
-    @test eq_spec.K ≈ eq.K atol=5e-3
-
+    # Same clearing from a (R, w) factory.
     make = (R, w) -> dcegm_retirement_model(; n_periods=6, n_a=30, a_max=40.0,
                                               beta=0.96, R=R, wage=20.0,
                                               pension=2.0, disutility=0.5)

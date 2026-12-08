@@ -37,40 +37,39 @@ const _L22 = 0.008954886933959579   # 0.009 * sqrt(1 - phi^2)
 #   (5') a = rho*a(-1)+tau*b(-1) + L11*e1
 #   (6') b = tau*a(-1)+rho*b(-1) + L21*e1 + L22*e2
 
-spec = @dsge begin
-    parameters: alpha = 0.36, rho_a = 0.95, tau = 0.025, beta_disc = 0.99,
-                delta = 0.025, psi = 0.0, theta = 2.95,
-                L11 = 0.009, L21 = 0.0009, L22 = 0.008954886933959579
-    endogenous: y, c, k, a, h, b
-    exogenous: e1, e2
-
-    # (1) Intratemporal FOC
-    c[t] * theta * h[t]^(1 + psi) = (1 - alpha) * y[t]
-
-    # (2) Euler equation (capital)
-    k[t] = beta_disc * ((exp(b[t]) * c[t]) / (exp(b[t+1]) * c[t+1])) * (exp(b[t+1]) * alpha * y[t+1] + (1 - delta) * k[t])
-
-    # (3) Production function
-    y[t] = exp(a[t]) * k[t-1]^alpha * h[t]^(1 - alpha)
-
-    # (4) Resource constraint
-    k[t] = exp(b[t]) * (y[t] - c[t]) + (1 - delta) * k[t-1]
-
-    # (5) Technology shock a (orthogonalized)
-    a[t] = rho_a * a[t-1] + tau * b[t-1] + L11 * e1[t]
-
-    # (6) Technology shock b (orthogonalized)
-    b[t] = tau * a[t-1] + rho_a * b[t-1] + L21 * e1[t] + L22 * e2[t]
-
-    steady_state = begin
-        a_ss = 0.0
-        b_ss = 0.0
-        # From initval (verified analytically)
-        y_ss = 1.08068253095672
-        c_ss = 0.80359242014163
-        h_ss = 0.29175631001732
-        k_ss = 11.08360443260358
-        [y_ss, c_ss, k_ss, a_ss, h_ss, b_ss]
+spec = @model Collard2001 begin
+    @parameters begin
+        alpha = 0.36
+        rho_a = 0.95
+        tau = 0.025
+        beta_disc = 0.99
+        delta = 0.025
+        psi = 0.0
+        theta = 2.95
+        L11 = 0.009
+        L21 = 0.0009
+        L22 = 0.008954886933959579
+    end
+    @variables y, c, k, a, h, b
+    @shocks begin
+        e1 ~ Normal(0, 1)
+        e2 ~ Normal(0, 1)
+    end
+    @equations begin
+        :labor  => c[t] * theta * h[t]^(1 + psi) = (1 - alpha) * y[t]
+        :euler  => k[t] = beta_disc * 𝔼[((exp(b[t]) * c[t]) / (exp(b[t + 1]) * c[t + 1])) * (exp(b[t + 1]) * alpha * y[t + 1] + (1 - delta) * k[t])]
+        :prod   => y[t] = exp(a[t]) * k[t - 1]^alpha * h[t]^(1 - alpha)
+        :res    => k[t] = exp(b[t]) * (y[t] - c[t]) + (1 - delta) * k[t - 1]
+        :a_proc => a[t] = rho_a * a[t - 1] + tau * b[t - 1] + L11 * e1[t]
+        :b_proc => b[t] = tau * a[t - 1] + rho_a * b[t - 1] + L21 * e1[t] + L22 * e2[t]
+    end
+    @steady_state begin
+        y = 1.08068253095672
+        c = 0.80359242014163
+        k = 11.08360443260358
+        a = 0.0
+        h = 0.29175631001732
+        b = 0.0
     end
 end
 

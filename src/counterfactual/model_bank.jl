@@ -73,7 +73,7 @@ Estimate one model-bank member by limited-information IRF matching (CMW §4):
 
 - `menu_builder(ψ) -> PolicyCausalEffects` — a user closure composing the
   model's **square** news menu at parameter ψ (e.g. CF-07's
-  `policy_news_matrix` on a re-parameterized `@dsge` spec, optionally through
+  `policy_news_matrix` on a re-parameterized `@model` `Economy`, optionally through
   CF-09's `behavioral`). The bank is model-agnostic by design.
 - `target = (; theta_hat, V_bar, index)` from [`stacked_irf_target`](@ref)
   (+ [`ctw_covariance`](@ref)); the **non-diagonal** V is load-bearing — a

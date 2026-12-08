@@ -6,50 +6,60 @@ using MacroEconometricModels
 const MEM = MacroEconometricModels
 
 # Backward-looking toy: news columns must be exact time-shifts of column 1.
-const CF07_AR1 = @dsge begin
-    parameters: ρ = 0.8
-    endogenous: y
-    exogenous: eps_i
-    y[t] = ρ * y[t-1] + eps_i[t]
+const CF07_AR1 = @model testmodeldsge1 begin
+    @parameters ρ = 0.8
+    @variables y
+    @shocks eps_i
+    @equations begin
+        y[t] = ρ * y[t-1] + eps_i[t]
+    end
 end
 
 # Fisher-equation model with Taylor closure i = φπ + ε:
 #   φ·π[t] + ε_total[t] = E[π[t+1]]  ⇒  π[t] = (1/φ)·π[t+1] − (1/φ)·ε_total[t].
 # Forward solution: a shock announced at 1, hitting at date c, gives
 #   π_t = −φ^{−(c−t+1)} for t ≤ c and 0 after — a full analytic news menu.
-const CF07_FISHER = @dsge begin
-    parameters: φ = 1.5
-    endogenous: π
-    exogenous: eps_i
-    π[t] = (1 / φ) * π[t+1] - (1 / φ) * eps_i[t]
+const CF07_FISHER = @model testmodeldsge2 begin
+    @parameters φ = 1.5
+    @variables π
+    @shocks eps_i
+    @equations begin
+        π[t] = (1 / φ) * π[t+1] - (1 / φ) * eps_i[t]
+    end
 end
 
-const CF07_FISHER_INDET = @dsge begin
-    parameters: φ = 0.5
-    endogenous: π
-    exogenous: eps_i
-    π[t] = (1 / φ) * π[t+1] - (1 / φ) * eps_i[t]
+const CF07_FISHER_INDET = @model testmodeldsge3 begin
+    @parameters φ = 0.5
+    @variables π
+    @shocks eps_i
+    @equations begin
+        π[t] = (1 / φ) * π[t+1] - (1 / φ) * eps_i[t]
+    end
 end
 
 # 3-eq NK for the closure-dependence assertion.
 function _cf07_nk(phi_pi)
     if phi_pi == 1.5
-        return @dsge begin
-            parameters: β = 0.99, κ = 0.1, σ = 1.0, φπ = 1.5
-            endogenous: π, y, i
-            exogenous: eps_i
-            π[t] = β * π[t+1] + κ * y[t]
-            y[t] = y[t+1] - σ * (i[t] - π[t+1])
-            i[t] = φπ * π[t] + eps_i[t]
+        return @model testmodeldsge4 begin
+            @parameters β = 0.99 κ = 0.1 σ = 1.0 φπ = 1.5
+            @variables π, y, i
+            @shocks eps_i
+            @equations begin
+                π[t] = β * π[t+1] + κ * y[t]
+                y[t] = y[t+1] - σ * (i[t] - π[t+1])
+                i[t] = φπ * π[t] + eps_i[t]
+            end
         end
     else
-        return @dsge begin
-            parameters: β = 0.99, κ = 0.1, σ = 1.0, φπ = 3.0
-            endogenous: π, y, i
-            exogenous: eps_i
-            π[t] = β * π[t+1] + κ * y[t]
-            y[t] = y[t+1] - σ * (i[t] - π[t+1])
-            i[t] = φπ * π[t] + eps_i[t]
+        return @model testmodeldsge5 begin
+            @parameters β = 0.99 κ = 0.1 σ = 1.0 φπ = 3.0
+            @variables π, y, i
+            @shocks eps_i
+            @equations begin
+                π[t] = β * π[t+1] + κ * y[t]
+                y[t] = y[t+1] - σ * (i[t] - π[t+1])
+                i[t] = φπ * π[t] + eps_i[t]
+            end
         end
     end
 end

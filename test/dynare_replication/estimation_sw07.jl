@@ -1,4 +1,4 @@
-# DSGE Bayesian Estimation Suite
+# DSGE Bayesian Estimation Suite (v2.0 @model + @observe + @priors)
 #
 # Part A: SW07 full-scale estimation (3 params, SMC)
 # Part B: Toy model estimation (all methods: SMC, MH, SMC²)
@@ -21,13 +21,12 @@ println("  " * "-" ^ 50)
 
 include(joinpath(@__DIR__, "sw07_model.jl"))
 
-Sigma_e = diagm([stderr_ea, stderr_eb, stderr_eg, stderr_eqs,
-                  stderr_em, stderr_epinf, stderr_ew].^2)
 effective_ss = (I - sol.G1) \ sol.C_sol
 
-# Generate synthetic observables
+# Generate synthetic observables (sol.impact already includes @shocks stds)
 T_obs = 150
-sim_raw = simulate(sol, T_obs; rng=Xoshiro(2007))
+rng = Xoshiro(2007)
+sim_raw = simulate(sol, T_obs; rng=rng)
 
 obs_vars = [:dy, :dc, :dinve, :dw, :pinfobs, :robs, :labobs]
 obs_idx = [vi[v] for v in obs_vars]
@@ -46,9 +45,10 @@ for (oi, si) in enumerate(obs_idx)
 end
 d_k = Float64[effective_ss[si] for si in obs_idx]
 H_k = 1e-8 * Matrix{Float64}(I, 7, 7)
+Q_k = Matrix{Float64}(I, 7, 7)
 
 ss_k = MacroEconometricModels.DSGEStateSpace{Float64}(
-    sol.G1, sol.impact, Z_k, d_k, H_k, Sigma_e
+    sol.G1, sol.impact, Z_k, d_k, H_k, Q_k
 )
 ll_mode = MacroEconometricModels._kalman_loglikelihood(ss_k, Y_obs)
 println("  logL at mode:  $(round(ll_mode, digits=2))")
@@ -66,16 +66,16 @@ ll_wrong = ll_fn([0.5, 0.1, 0.5])
 @assert isfinite(ll_true) && ll_true > ll_wrong
 println("  logL(true) > logL(wrong): PASS")
 
-# SMC estimation
+# SMC estimation on Economy
 priors_sw = Dict(
-    :crhoa_p => Beta(5.0, 1.0),
-    :crhob_p => Beta(1.5, 5.0),
-    :crr_p   => Beta(5.0, 2.0),
+    :crhoa_p => BetaMS(0.83, 0.14),
+    :crhob_p => BetaMS(0.23, 0.15),
+    :crr_p   => BetaMS(0.71, 0.16),
 )
 
 println("  Running SMC (N=500, 3 params)...")
 result_sw = estimate_dsge_bayes(
-    spec, Y_obs', true_vals_sw;
+    sw07_econ, Y_obs', true_vals_sw;
     priors=priors_sw, method=:smc, observables=obs_vars,
     n_smc=500, n_mh_steps=2, ess_target=0.5,
     rng=Xoshiro(42)
@@ -103,30 +103,21 @@ println("\n\n" * "=" ^ 70)
 println("  Part B: Toy Model (all methods)")
 println("=" ^ 70)
 
-toy_spec = _sw() do
-    @dsge begin
-        parameters: rho_y = 0.5, rho_pi = 0.5, phi = 0.5, sigma_y = 1.0, sigma_pi = 1.0
-        endogenous: y, pi_v
-        exogenous: eps_y, eps_pi
-        y[t] = rho_y * y[t-1] + sigma_y * eps_y[t]
-        pi_v[t] = rho_pi * pi_v[t-1] + phi * y[t-1] + sigma_pi * eps_pi[t]
-        steady_state = [0.0, 0.0]
+toy_econ = @model ToyEstModel linear=true begin
+    @parameters rho_y=0.5 rho_pi=0.5 phi=0.5 sigma_y=1.0 sigma_pi=1.0
+    @variables y, pi_v
+    @shocks begin
+        eps_y  ~ Normal(0, sigma_y)
+        eps_pi ~ Normal(0, sigma_pi)
+    end
+    @equations begin
+        :y_eq  => y[t] = rho_y * y[t - 1] + eps_y[t]
+        :pi_eq => pi_v[t] = rho_pi * pi_v[t - 1] + phi * y[t - 1] + eps_pi[t]
     end
 end
-toy_spec = compute_steady_state(toy_spec)
 
-true_toy_spec = _sw() do
-    @dsge begin
-        parameters: rho_y = 0.8, rho_pi = 0.6, phi = 0.5, sigma_y = 1.0, sigma_pi = 1.0
-        endogenous: y, pi_v
-        exogenous: eps_y, eps_pi
-        y[t] = rho_y * y[t-1] + sigma_y * eps_y[t]
-        pi_v[t] = rho_pi * pi_v[t-1] + phi * y[t-1] + sigma_pi * eps_pi[t]
-        steady_state = [0.0, 0.0]
-    end
-end
-true_toy_spec = compute_steady_state(true_toy_spec)
-toy_sol = _sw() do; solve(true_toy_spec; method=:gensys); end
+true_toy_econ = update_params(toy_econ; rho_y=0.8, rho_pi=0.6)
+toy_sol = _sw() do; solve(true_toy_econ; method=:gensys); end
 
 toy_data = simulate(toy_sol, 400; rng=Xoshiro(123))
 toy_priors = Dict(:rho_y => Beta(2, 2), :rho_pi => Beta(2, 2))
@@ -149,7 +140,7 @@ end
 # B1: SMC
 println("\n  B1: SMC + Kalman")
 result_smc = _sw() do
-    estimate_dsge_bayes(toy_spec, toy_data, [0.5, 0.5];
+    estimate_dsge_bayes(toy_econ, toy_data, [0.5, 0.5];
         priors=toy_priors, method=:smc, observables=[:y, :pi_v],
         n_smc=500, n_mh_steps=2, ess_target=0.5, rng=Xoshiro(42))
 end
@@ -158,7 +149,7 @@ smc_pass = _check_recovery(result_smc, toy_true, "SMC")
 # B2: MH
 println("\n  B2: RWMH")
 result_mh = _sw() do
-    estimate_dsge_bayes(toy_spec, toy_data, [0.5, 0.5];
+    estimate_dsge_bayes(toy_econ, toy_data, [0.5, 0.5];
         priors=toy_priors, method=:mh, observables=[:y, :pi_v],
         n_draws=5000, burnin=1000, rng=Xoshiro(42))
 end
@@ -168,7 +159,7 @@ println("      Acceptance: $(round(result_mh.acceptance_rate * 100, digits=1))%"
 # B3: SMC²
 println("\n  B3: SMC²")
 result_smc2 = _sw() do
-    estimate_dsge_bayes(toy_spec, toy_data, [0.5, 0.5];
+    estimate_dsge_bayes(toy_econ, toy_data, [0.5, 0.5];
         priors=toy_priors, method=:smc2, observables=[:y, :pi_v],
         n_smc=200, n_particles=100, n_mh_steps=1, ess_target=0.5,
         measurement_error=[0.1, 0.1], rng=Xoshiro(42))
@@ -187,7 +178,7 @@ birf  = _sw() do; irf(result_smc, 20; n_draws=10, rng=Xoshiro(1)); end
 bfevd = _sw() do; fevd(result_smc, 20; n_draws=10, rng=Xoshiro(1)); end
 bsim  = _sw() do; simulate(result_smc, 50; n_draws=10, rng=Xoshiro(1)); end
 @assert birf isa BayesianImpulseResponse && all(isfinite.(birf.point_estimate))
-@assert bfevd isa BayesianFEVD && all(x -> 0 <= x <= 1+1e-6, bfevd.point_estimate)
+@assert bfevd isa BayesianFEVD && all(x -> 0 <= x <= 1 + 1e-6, bfevd.point_estimate)
 @assert bsim isa BayesianDSGESimulation
 println("      Posterior IRF/FEVD/Simulate: PASS")
 

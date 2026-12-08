@@ -73,7 +73,7 @@ _laneD_ml() = _MEM.NonGaussianMLResult([1.0 0.2; 0.3 1.0], Matrix(1.0I, 2, 2),
 function _laneD_spec(varnames::Vector{Symbol}, ss::Vector{Float64})
     n = length(varnames)
     eqs = Expr[:($(v)[t] = $(v)[t]) for v in varnames]
-    _MEM.ModelSpec{Float64}(varnames, [:e], Symbol[], Dict{Symbol,Float64}(),
+    _MEM._CompiledSpec{Float64}(varnames, [:e], Symbol[], Dict{Symbol,Float64}(),
         eqs, Function[identity for _ in 1:n], 0, Int[], ss)
 end
 
@@ -102,16 +102,18 @@ end
 
 # DSGEEstimation needs a real solution object for its Union-typed field.
 function _laneD_est(; hostile=false)
-    spec = @dsge begin
-        parameters: rho = 0.5
-        endogenous: y
-        exogenous: eps
-        y[t] = rho * y[t-1] + eps[t]
+    econ = @model PlotLaneDAR1 begin
+        @parameters rho = 0.5
+        @variables y
+        @shocks eps
+        @equations begin
+            y[t] = rho * y[t-1] + eps[t]
+        end
     end
-    sol = solve(spec)
+    sol = solve(econ)
     names = hostile ? [Symbol(HOSTILE_NAME), :beta] : [:rho, :beta]
     _MEM.DSGEEstimation{Float64}([0.5, 0.9], [0.01 0.0; 0.0 0.02], names,
-        :euler_gmm, 3.2, 0.35, sol, true, spec)
+        :euler_gmm, 3.2, 0.35, sol, true, sol.spec)
 end
 
 # Small panels / cross-sections for the micro coefficient plots.
@@ -267,15 +269,24 @@ end
         # its authoritative test lives in the Lane E file (test_plot_wave2_laneE.jl).
 
         @testset "DeterminacyMap heatmap (T268)" begin
-            nk = @dsge begin
-                parameters: β = 0.99, σ_c = 1.0, κ = 0.3, φ_π = 1.5, φ_y = 0.5,
-                            ρ_d = 0.8, σ_d = 0.01
-                endogenous: y, π, R, d
-                exogenous: ε_d
-                y[t] = y[t+1] - (1 / σ_c) * (R[t] - π[t+1]) + d[t]
-                R[t] = φ_π * π[t] + φ_y * y[t]
-                π[t] = β * π[t+1] + κ * y[t]
-                d[t] = ρ_d * d[t-1] + σ_d * ε_d[t]
+            nk = @model PlotLaneDNK begin
+                @parameters begin
+                    β = 0.99
+                    σ_c = 1.0
+                    κ = 0.3
+                    φ_π = 1.5
+                    φ_y = 0.5
+                    ρ_d = 0.8
+                    σ_d = 0.01
+                end
+                @variables y, π, R, d
+                @shocks ε_d
+                @equations begin
+                    y[t] = y[t+1] - (1 / σ_c) * (R[t] - π[t+1]) + d[t]
+                    R[t] = φ_π * π[t] + φ_y * y[t]
+                    π[t] = β * π[t+1] + κ * y[t]
+                    d[t] = ρ_d * d[t-1] + σ_d * ε_d[t]
+                end
             end
             nk = compute_steady_state(nk)
 
@@ -301,13 +312,21 @@ end
 
             # Failed grid points serialize as JSON null (grey "Missing" cell), never as a
             # fourth region code and never as NaN.
-            rbc = @dsge begin
-                parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.95, σ = 0.01
-                endogenous: k, c, z
-                exogenous: ε
-                z[t] = ρ * z[t-1] + σ * ε[t]
-                k[t] = exp(z[t]) * k[t-1]^α + (1 - δ) * k[t-1] - c[t]
-                1 / c[t] = β * (1 / c[t+1]) * (α * exp(z[t+1]) * k[t]^(α - 1) + 1 - δ)
+            rbc = @model PlotLaneDRBC begin
+                @parameters begin
+                    β = 0.99
+                    α = 0.36
+                    δ = 0.025
+                    ρ = 0.95
+                    σ = 0.01
+                end
+                @variables k, c, z
+                @shocks ε
+                @equations begin
+                    z[t] = ρ * z[t-1] + σ * ε[t]
+                    k[t] = exp(z[t]) * k[t-1]^α + (1 - δ) * k[t-1] - c[t]
+                    1 / c[t] = β * (1 / c[t+1]) * (α * exp(z[t+1]) * k[t]^(α - 1) + 1 - δ)
+                end
             end
             rbc = compute_steady_state(rbc)
             mf = determinacy_region(rbc; params=:α, grids=[-0.5, 0.36, 1.5])

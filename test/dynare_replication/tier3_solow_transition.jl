@@ -60,57 +60,57 @@ const _k_init   = 0.9 * _k_ss  # initial capital (90% of SS)
 #   eps_y[1] = k_init^alpha - k_ss^alpha   (correction to production)
 #   eps_k[1] = (1-delta)*(k_init - k_ss)   (correction to capital accumulation)
 
-spec = @dsge begin
-    parameters: s_rate = 0.2, alpha = 0.3, delta = 0.1, npop = 0.01, gtech = 0.02
-    endogenous: k, y, c, invest, log_k, log_y, log_c, log_invest,
-                g_k_intensive, g_k_per_capita, g_k_aggregate
-    exogenous: eps_k, eps_y
+econ = @model SolowTransition begin
+    @parameters s_rate = 0.2 alpha = 0.3 delta = 0.1 npop = 0.01 gtech = 0.02
+    @variables begin
+        k, y, c, invest, log_k, log_y, log_c, log_invest,
+        g_k_intensive, g_k_per_capita, g_k_aggregate
+    end
+    @shocks eps_k, eps_y
 
-    # Law of motion capital (intensive form)
-    # k[t] is capital decided today = (1-delta)*k[t-1] + invest[t]
-    (1 + npop + gtech + npop * gtech) * k[t] = (1 - delta) * k[t-1] + invest[t] + eps_k[t]
+    @equations begin
+        # Law of motion capital (intensive form)
+        (1 + npop + gtech + npop * gtech) * k[t] = (1 - delta) * k[t - 1] + invest[t] + eps_k[t]
 
-    # Resource constraint
-    invest[t] + c[t] = y[t]
+        # Resource constraint
+        invest[t] + c[t] = y[t]
 
-    # Behavioral rule (Solow saving)
-    c[t] = (1 - s_rate) * y[t]
+        # Behavioral rule (Solow saving)
+        c[t] = (1 - s_rate) * y[t]
 
-    # Production function (intensive form: y = k(-1)^alpha, predetermined k)
-    y[t] = k[t-1]^alpha + eps_y[t]
+        # Production function (intensive form: y = k(-1)^alpha, predetermined k)
+        y[t] = k[t - 1]^alpha + eps_y[t]
 
-    # Log definitions
-    log_y[t] = log(y[t])
-    log_c[t] = log(c[t])
-    log_invest[t] = log(invest[t])
-    log_k[t] = log(k[t])
+        # Log definitions
+        log_y[t] = log(y[t])
+        log_c[t] = log(c[t])
+        log_invest[t] = log(invest[t])
+        log_k[t] = log(k[t])
 
-    # Growth rates
-    g_k_intensive[t] = log(k[t]) - log(k[t-1])
-    g_k_per_capita[t] = g_k_intensive[t] + gtech
-    g_k_aggregate[t] = g_k_intensive[t] + gtech + npop
+        # Growth rates
+        g_k_intensive[t] = log(k[t]) - log(k[t - 1])
+        g_k_per_capita[t] = g_k_intensive[t] + gtech
+        g_k_aggregate[t] = g_k_intensive[t] + gtech + npop
+    end
 
-    steady_state = begin
-        k_ss_val = ((delta + npop + gtech + npop * gtech) / s_rate)^(1 / (alpha - 1))
-        y_ss_val = k_ss_val^alpha
-        c_ss_val = (1 - s_rate) * y_ss_val
-        inv_ss_val = s_rate * y_ss_val
-        log_k_ss = log(k_ss_val)
-        log_y_ss = log(y_ss_val)
-        log_c_ss = log(c_ss_val)
-        log_inv_ss = log(inv_ss_val)
-        g_k_int_ss = 0.0
-        g_k_pc_ss = gtech
-        g_k_agg_ss = gtech + npop
-        [k_ss_val, y_ss_val, c_ss_val, inv_ss_val,
-         log_k_ss, log_y_ss, log_c_ss, log_inv_ss,
-         g_k_int_ss, g_k_pc_ss, g_k_agg_ss]
+    @steady_state begin
+        k = ((delta + npop + gtech + npop * gtech) / s_rate)^(1 / (alpha - 1))
+        y = k^alpha
+        c = (1 - s_rate) * y
+        invest = s_rate * y
+        log_k = log(k)
+        log_y = log(y)
+        log_c = log(c)
+        log_invest = log(invest)
+        g_k_intensive = 0.0
+        g_k_per_capita = gtech
+        g_k_aggregate = gtech + npop
     end
 end
 
 # ── Compute steady state ─────────────────────────────────────────────────────
-spec = compute_steady_state(spec)
-ss = spec.steady_state
+ss_obj = steady_state(econ)
+ss = ss_obj.values
 println("=" ^ 70)
 println("  Solow Model Steady-State Transition (Perfect Foresight)")
 println("=" ^ 70)
@@ -144,7 +144,7 @@ shock_path[1, 2] = _k_init^_alpha - _k_ss^_alpha              # eps_y correction
 println("\n=== Perfect Foresight Solve (T=$T_periods) ===")
 @printf("  Shock eps_k[1] = %.8f  (capital accumulation correction)\n", shock_path[1, 1])
 @printf("  Shock eps_y[1] = %.8f  (production function correction)\n", shock_path[1, 2])
-pf = perfect_foresight(spec; T_periods=T_periods, shock_path=shock_path, tol=1e-10)
+pf = perfect_foresight(econ; ss=ss_obj, T_periods=T_periods, shock_path=shock_path, tol=1e-10)
 println("  Converged: ", pf.converged)
 println("  Iterations: ", pf.iterations)
 println("  Path size: ", size(pf.path))

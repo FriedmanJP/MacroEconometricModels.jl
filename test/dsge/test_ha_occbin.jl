@@ -37,9 +37,9 @@ end
 function _empty_endog_ha()
     T = Float64
     hh = _tiny_household()
-    ModelSpec{T}(
+    M._CompiledSpec{T}(
         Symbol[], Symbol[], Symbol[], Dict{Symbol,T}(),
-        M.NamedEquation[], Function[],
+        M._NamedEquation[], Function[],
         0, Int[], T[];
         agents=NamedTuple{(:household,)}((hh,)))
 end
@@ -62,13 +62,13 @@ function _nk_hank_fixture()
         (yt, yl, yle, ε, θ) -> yt[2] - θ[:beta] * yle[2] - θ[:kappa] * yt[1],
         (yt, yl, yle, ε, θ) -> yt[3] - θ[:i_bar] - θ[:phi_pi] * yt[2] - θ[:phi_y] * yt[1],
     ]
-    eqs = M.NamedEquation[
-        M.NamedEquation(:y, :y, :(y[t] - rho * y[t-1] - e[t]), fns[1]),
-        M.NamedEquation(:nkpc, :pi, :(pi[t] - beta * pi[t+1] - kappa * y[t]), fns[2];
-                        timing=M.TimingInfo(0, 1, true)),
-        M.NamedEquation(:taylor, :i, :(i[t] - i_bar - phi_pi * pi[t] - phi_y * y[t]), fns[3]),
+    eqs = M._NamedEquation[
+        M._NamedEquation(:y, :y, :(y[t] - rho * y[t-1] - e[t]), fns[1]),
+        M._NamedEquation(:nkpc, :pi, :(pi[t] - beta * pi[t+1] - kappa * y[t]), fns[2];
+                         timing=M._TimingInfo(0, 1, true)),
+        M._NamedEquation(:taylor, :i, :(i[t] - i_bar - phi_pi * pi[t] - phi_y * y[t]), fns[3]),
     ]
-    ModelSpec{T}(
+    M._CompiledSpec{T}(
         [:y, :pi, :i], [:e],
         [:beta, :kappa, :phi_pi, :phi_y, :rho, :i_bar], pv,
         eqs, fns, 1, [2], T[],
@@ -96,7 +96,7 @@ end
     @testset "n_endog == 0 throws ArgumentError #654" begin
         spec0 = _empty_endog_ha()
         @test spec0.n_endog == 0
-        @test M.has_kind(spec0, HouseholdSystem)
+        @test any(a -> a isa HouseholdSystem, values(spec0.agents))
         _throws_654(() -> occbin_solve(spec0, :(i[t] >= 0)))
         c = OccBinConstraint{Float64}(:(i[t] >= 0), :i, 0.0, :geq, :(i[t] = 0.0))
         _throws_654(() -> occbin_solve(spec0, c))
@@ -105,7 +105,7 @@ end
     @testset "shipped real-HANK throws ArgumentError #654" begin
         for name in (:one_asset_hank, :krusell_smith)
             spec = load_ha_example(name)
-            @test M.has_kind(spec, HouseholdSystem)
+            @test any(a -> a isa HouseholdSystem, values(spec.agents))
             @test :i ∉ spec.endog
             @test :r in spec.endog
             _throws_654(() -> occbin_solve(spec, :(i[t] >= 0)))
@@ -115,7 +115,7 @@ end
 
     @testset "NK-HANK ELB piecewise path differs when bound binds" begin
         spec = _nk_hank_fixture()
-        @test M.has_kind(spec, HouseholdSystem)
+        @test any(a -> a isa HouseholdSystem, values(spec.agents))
         @test :i in spec.endog
         @test any(eq -> eq.defines === :i, spec.equations)
         @test any(eq -> eq.defines === :pi, spec.equations)
@@ -140,5 +140,29 @@ end
         @test minimum(i_pw) >= -1e-8
         @test sol.linear_path != sol.piecewise_path
         @test maximum(abs, sol.linear_path .- sol.piecewise_path) > 1e-8
+    end
+
+    @testset "v2 Economy with @constraints OccBin ZLB" begin
+        econ = @model OccBinELBv2 linear=true begin
+            @parameters beta=0.99 kappa=0.10 phi_pi=1.5 phi_y=0.5 rho=0.5 i_bar=0.01
+            @variables y, pi_v, i_v
+            @shocks e
+            @equations begin
+                :y_eq   => y[t] = rho * y[t - 1] + e[t]
+                :nkpc   => pi_v[t] = beta * 𝔼[pi_v[t + 1]] + kappa * y[t]
+                :taylor => i_v[t] = i_bar + phi_pi * pi_v[t] + phi_y * y[t]
+            end
+            @constraints begin
+                :zlb => i_v[t] >= 0.0
+            end
+        end
+        shock_path = zeros(40, 1)
+        shock_path[1, 1] = -2.0
+        sol = _suppress_warnings() do
+            occbin_solve(econ, shock_path; nperiods=40)
+        end
+        @test sol isa OccBinSolution{Float64}
+        @test sol.converged
+        @test any(sol.regime_history[:, 1] .== 1)
     end
 end

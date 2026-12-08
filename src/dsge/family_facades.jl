@@ -140,7 +140,7 @@ end
 function irf(::DCEGMSolution, ::Int; kwargs...)
     throw(ArgumentError(
         "irf(::DCEGMSolution) needs a DCEGMEquilibrium; use irf(dcegm_steady_state(prob, firm), H) " *
-        "or irf(to_spec(prob), H; firm=...) (method=:mit, #645)"))
+        "or irf(prob, H; firm=...)"))
 end
 function fevd(::DCEGMSolution, ::Int; kwargs...)
     throw(ArgumentError(
@@ -176,36 +176,17 @@ function simulate(ss::LifeCycleSteadyState{T}, T_periods::Int;
     return hcat(tr.K[1:n], tr.r[1:n], tr.w[1:n], tr.Y[1:n], tr.Z[1:n])
 end
 
-"""
-    irf(spec::ModelSpec, horizon; kwargs...)
-
-Kind-dispatching façade. Blanchard / RA residuals go through `solve` then the
-linear IRF. Continuous-time households wrap the MIT path. DCEGM uses
-`dcegm_mit` (`method=:mit`); life-cycle uses `lifecycle_transition`.
-"""
-function irf(spec::ModelSpec, horizon::Int; kwargs...)
-    if length(spec.agents) == 1
-        res = _agent_irf_dispatch(only(values(spec.agents)), spec, horizon; kwargs...)
-        res !== nothing && return res
-    end
+function irf(spec::_CompiledSpec, horizon::Int; kwargs...)
     sk, rest = _split_solve_kwargs(kwargs)
     return irf(solve(spec; sk...), horizon; rest...)
 end
 
-function fevd(spec::ModelSpec, horizon::Int; kwargs...)
-    if length(spec.agents) == 1
-        res = _agent_fevd_dispatch(only(values(spec.agents)), spec, horizon; kwargs...)
-        res !== nothing && return res
-    end
+function fevd(spec::_CompiledSpec, horizon::Int; kwargs...)
     sk, rest = _split_solve_kwargs(kwargs)
     return fevd(solve(spec; sk...), horizon; rest...)
 end
 
-function simulate(spec::ModelSpec, T_periods::Int; kwargs...)
-    if length(spec.agents) == 1
-        res = _agent_simulate_dispatch(only(values(spec.agents)), spec, T_periods; kwargs...)
-        res !== nothing && return res
-    end
+function simulate(spec::_CompiledSpec, T_periods::Int; kwargs...)
     sk, rest = _split_solve_kwargs(kwargs)
     return simulate(solve(spec; sk...), T_periods; rest...)
 end

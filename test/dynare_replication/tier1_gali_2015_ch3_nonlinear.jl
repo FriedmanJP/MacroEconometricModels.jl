@@ -46,135 +46,100 @@ const _x_aux_2_ss = _C_ss^(-_siggma) * _Y_ss / (1 - _betta * _theta)
 const _M_real_ss = _Y_ss / _R_ss^_eta
 const _P_ss = 1.0
 
-spec = @dsge begin
-    parameters: siggma = 1.0, varphi = 5.0, theta = 0.75, betta = 0.99,
-                eta_money = 3.77, alppha = 0.25, epsilon_d = 9.0, tau = 0.0,
-                rho_m = 0.5, rho_z = 0.5, rho_a = 0.9,
-                sigma_m = 0.0025, sigma_z = 0.005, sigma_a = 0.01
-    endogenous: C, W_real, Pi, A, N, R, realinterest, Y, Q, Z,
-                S, Pi_star, x_aux_1, x_aux_2, MC, M_real,
-                i_ann, pi_ann, r_real_ann, P, log_m_nominal,
-                log_y, log_W_real, log_N, log_P, log_A, log_Z,
-                money_growth, money_growth_ann
-    exogenous: eps_a, eps_z, eps_m
-
-    # (1) FOC Wages
-    W_real[t] = C[t]^siggma * N[t]^varphi
-
-    # (2) Euler equation
-    Q[t] = betta * (C[t+1]/C[t])^(-siggma) * (Z[t+1]/Z[t]) / Pi[t+1]
-
-    # (3) Nominal interest rate
-    R[t] = 1/Q[t]
-
-    # (4) Aggregate output (with price dispersion)
-    Y[t] = A[t] * (N[t] / S[t])^(1 - alppha)
-
-    # (5) Real interest rate
-    R[t] = realinterest[t] * Pi[t+1]
-
-    # (6) Market clearing
-    C[t] = Y[t]
-
-    # (7) Technology shock
-    log(A[t]) = rho_a * log(A[t-1]) + sigma_a * eps_a[t]
-
-    # (8) Preference shock (MINUS sign as in Dynare .mod)
-    log(Z[t]) = rho_z * log(Z[t-1]) - sigma_z * eps_z[t]
-
-    # (9) Money growth definition
-    money_growth[t] = log(M_real[t] / M_real[t-1] * Pi[t])
-
-    # (10) Money growth exogenous process
-    money_growth[t] = rho_m * money_growth[t-1] + sigma_m * eps_m[t]
-
-    # (11) Annualized money growth
-    money_growth_ann[t] = 4 * money_growth[t]
-
-    # (12) Marginal cost
-    MC[t] = W_real[t] / ((1 - alppha) * Y[t] / N[t] * S[t])
-
-    # (13) LOM prices
-    1 = theta * Pi[t]^(epsilon_d - 1) + (1 - theta) * Pi_star[t]^(1 - epsilon_d)
-
-    # (14) LOM price dispersion
-    S[t] = (1 - theta) * Pi_star[t]^(-epsilon_d/(1 - alppha)) + theta * Pi[t]^(epsilon_d/(1 - alppha)) * S[t-1]
-
-    # (15) FOC price setting
-    Pi_star[t]^(1 + epsilon_d * alppha / (1 - alppha)) = x_aux_1[t] / x_aux_2[t] * (1 - tau) * epsilon_d / (epsilon_d - 1)
-
-    # (16) Auxiliary recursion 1
-    x_aux_1[t] = Z[t] * C[t]^(-siggma) * Y[t] * MC[t] + betta * theta * Pi[t+1]^(epsilon_d + alppha * epsilon_d / (1 - alppha)) * x_aux_1[t+1]
-
-    # (17) Auxiliary recursion 2
-    x_aux_2[t] = Z[t] * C[t]^(-siggma) * Y[t] + betta * theta * Pi[t+1]^(epsilon_d - 1) * x_aux_2[t+1]
-
-    # (18) log output
-    log_y[t] = log(Y[t])
-
-    # (19) log real wage
-    log_W_real[t] = log(W_real[t])
-
-    # (20) log hours
-    log_N[t] = log(N[t])
-
-    # (21) Annualized inflation
-    pi_ann[t] = 4 * log(Pi[t])
-
-    # (22) Annualized nominal interest rate
-    i_ann[t] = 4 * log(R[t])
-
-    # (23) Annualized real interest rate
-    r_real_ann[t] = 4 * log(realinterest[t])
-
-    # (24) Real money demand
-    M_real[t] = Y[t] / R[t]^eta_money
-
-    # (25) Log nominal money stock
-    log_m_nominal[t] = log(M_real[t] * P[t])
-
-    # (26) Price level definition
-    Pi[t] = P[t] / P[t-1]
-
-    # (27) Log price level
-    log_P[t] = log(P[t])
-
-    # (28) Log TFP
-    log_A[t] = log(A[t])
-
-    # (29) Log preference
-    log_Z[t] = log(Z[t])
-
-    steady_state = begin
-        A_ss = 1.0; Z_ss = 1.0; S_ss = 1.0; Pi_star_ss = 1.0; P_ss = 1.0
-        MC_val = (epsilon_d - 1) / epsilon_d / (1 - tau)
-        R_ss = 1.0 / betta; Pi_ss = 1.0; Q_ss = betta; ri_ss = R_ss
-        N_ss = ((1 - alppha) * MC_val)^(1 / ((1 - siggma) * alppha + varphi + siggma))
-        C_ss = A_ss * N_ss^(1 - alppha)
-        W_ss = C_ss^siggma * N_ss^varphi
-        Y_ss = C_ss
-        mg_ss = 0.0; mga_ss = 0.0
-        x1_ss = C_ss^(-siggma) * Y_ss * MC_val / (1 - betta * theta * Pi_ss^(epsilon_d / (1 - alppha)))
-        x2_ss = C_ss^(-siggma) * Y_ss / (1 - betta * theta * Pi_ss^(epsilon_d - 1))
-        M_real_ss = Y_ss / R_ss^eta_money
-        log_y_ss = log(Y_ss)
-        log_W_real_ss = log(W_ss)
-        log_N_ss = log(N_ss)
-        pi_ann_ss = 4 * log(Pi_ss)
-        i_ann_ss = 4 * log(R_ss)
-        r_real_ann_ss = 4 * log(ri_ss)
-        log_m_nominal_ss = log(M_real_ss * P_ss)
-        log_P_ss = 0.0; log_A_ss = 0.0; log_Z_ss = 0.0
-        # C, W_real, Pi, A, N, R, realinterest, Y, Q, Z,
-        # S, Pi_star, x_aux_1, x_aux_2, MC, M_real,
-        # i_ann, pi_ann, r_real_ann, P, log_m_nominal,
-        # log_y, log_W_real, log_N, log_P, log_A, log_Z,
-        # money_growth, money_growth_ann
-        [C_ss, W_ss, Pi_ss, A_ss, N_ss, R_ss, ri_ss, Y_ss, Q_ss, Z_ss,
-         S_ss, Pi_star_ss, x1_ss, x2_ss, MC_val, M_real_ss,
-         i_ann_ss, pi_ann_ss, r_real_ann_ss, P_ss, log_m_nominal_ss,
-         log_y_ss, log_W_real_ss, log_N_ss, log_P_ss, log_A_ss, log_Z_ss,
-         mg_ss, mga_ss]
+spec = @model Gali2015Ch3NL begin
+    @parameters begin
+        siggma = 1.0
+        varphi = 5.0
+        theta = 0.75
+        betta = 0.99
+        eta_money = 3.77
+        alppha = 0.25
+        epsilon_d = 9.0
+        tau = 0.0
+        rho_m = 0.5
+        rho_z = 0.5
+        rho_a = 0.9
+        sigma_m = 0.0025
+        sigma_z = 0.005
+        sigma_a = 0.01
+    end
+    @variables C, W_real, Pi, A, N, R, realinterest, Y, Q, Z,
+               S, Pi_star, x_aux_1, x_aux_2, MC, M_real,
+               i_ann, pi_ann, r_real_ann, P, log_m_nominal,
+               log_y, log_W_real, log_N, log_P, log_A, log_Z,
+               money_growth, money_growth_ann
+    @shocks begin
+        eps_a ~ Normal(0, 1)
+        eps_z ~ Normal(0, 1)
+        eps_m ~ Normal(0, 1)
+    end
+    @equations begin
+        :wage    => W_real[t] = C[t]^siggma * N[t]^varphi
+        :euler   => Q[t] = betta * 𝔼[(C[t + 1] / C[t])^(-siggma) * (Z[t + 1] / Z[t]) / Pi[t + 1]]
+        :rate    => R[t] = 1 / Q[t]
+        :prod    => Y[t] = A[t] * (N[t] / S[t])^(1 - alppha)
+        :ri_eq   => R[t] = realinterest[t] * 𝔼[Pi[t + 1]]
+        :mkt     => C[t] = Y[t]
+        :a_proc  => log(A[t]) = rho_a * log(A[t - 1]) + sigma_a * eps_a[t]
+        :z_proc  => log(Z[t]) = rho_z * log(Z[t - 1]) - sigma_z * eps_z[t]
+        :mg_def  => money_growth[t] = log(M_real[t] / M_real[t - 1] * Pi[t])
+        :mg_proc => money_growth[t] = rho_m * money_growth[t - 1] + sigma_m * eps_m[t]
+        :mga_def => money_growth_ann[t] = 4 * money_growth[t]
+        :mc_eq   => MC[t] = W_real[t] / ((1 - alppha) * Y[t] / N[t] * S[t])
+        :pi_lom  => 1 = theta * Pi[t]^(epsilon_d - 1) + (1 - theta) * Pi_star[t]^(1 - epsilon_d)
+        :s_lom   => S[t] = (1 - theta) * Pi_star[t]^(-epsilon_d / (1 - alppha)) + theta * Pi[t]^(epsilon_d / (1 - alppha)) * S[t - 1]
+        :pstar   => Pi_star[t]^(1 + epsilon_d * alppha / (1 - alppha)) = x_aux_1[t] / x_aux_2[t] * (1 - tau) * epsilon_d / (epsilon_d - 1)
+        :x1_eq   => x_aux_1[t] = Z[t] * C[t]^(-siggma) * Y[t] * MC[t] + betta * theta * 𝔼[Pi[t + 1]^(epsilon_d + alppha * epsilon_d / (1 - alppha)) * x_aux_1[t + 1]]
+        :x2_eq   => x_aux_2[t] = Z[t] * C[t]^(-siggma) * Y[t] + betta * theta * 𝔼[Pi[t + 1]^(epsilon_d - 1) * x_aux_2[t + 1]]
+        :ly_eq   => log_y[t] = log(Y[t])
+        :lw_eq   => log_W_real[t] = log(W_real[t])
+        :ln_eq   => log_N[t] = log(N[t])
+        :pia_eq  => pi_ann[t] = 4 * log(Pi[t])
+        :ia_eq   => i_ann[t] = 4 * log(R[t])
+        :ra_eq   => r_real_ann[t] = 4 * log(realinterest[t])
+        :md_eq   => M_real[t] = Y[t] / R[t]^eta_money
+        :lmn_eq  => log_m_nominal[t] = log(M_real[t] * P[t])
+        :p_eq    => Pi[t] = P[t] / P[t - 1]
+        :lp_eq   => log_P[t] = log(P[t])
+        :la_eq   => log_A[t] = log(A[t])
+        :lz_eq   => log_Z[t] = log(Z[t])
+    end
+    @steady_state begin
+        local MC_val = (epsilon_d - 1) / epsilon_d / (1 - tau)
+        local R_ss = 1.0 / betta
+        local N_ss = ((1 - alppha) * MC_val)^(1 / ((1 - siggma) * alppha + varphi + siggma))
+        local C_ss = N_ss^(1 - alppha)
+        local W_ss = C_ss^siggma * N_ss^varphi
+        local M_real_ss = C_ss / R_ss^eta_money
+        C = C_ss
+        W_real = W_ss
+        Pi = 1.0
+        A = 1.0
+        N = N_ss
+        R = R_ss
+        realinterest = R_ss
+        Y = C_ss
+        Q = betta
+        Z = 1.0
+        S = 1.0
+        Pi_star = 1.0
+        x_aux_1 = C_ss^(-siggma) * C_ss * MC_val / (1 - betta * theta)
+        x_aux_2 = C_ss^(-siggma) * C_ss / (1 - betta * theta)
+        MC = MC_val
+        M_real = M_real_ss
+        i_ann = 4 * log(R_ss)
+        pi_ann = 0.0
+        r_real_ann = 4 * log(R_ss)
+        P = 1.0
+        log_m_nominal = log(M_real_ss)
+        log_y = log(C_ss)
+        log_W_real = log(W_ss)
+        log_N = log(N_ss)
+        log_P = 0.0
+        log_A = 0.0
+        log_Z = 0.0
+        money_growth = 0.0
+        money_growth_ann = 0.0
     end
 end
 

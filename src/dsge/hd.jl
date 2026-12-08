@@ -35,7 +35,7 @@ Resolve `measurement_error=:auto` against the observable columns of `data`
 `historical_decomposition` methods accept the same `:auto` convention as
 `estimate_dsge_bayes`. `nothing` and explicit vectors pass through unchanged.
 """
-function _resolve_me_hd(measurement_error, spec::ModelSpec{T}, data::AbstractMatrix,
+function _resolve_me_hd(measurement_error, spec::_CompiledSpec{T}, data::AbstractMatrix,
                          observables::Vector{Symbol}) where {T<:AbstractFloat}
     measurement_error isa Symbol || return measurement_error
     obs_indices = [findfirst(==(obs), spec.endog) for obs in observables]
@@ -75,13 +75,15 @@ using the Kalman smoother to extract smoothed shocks and the structural MA repre
 
 # Example
 ```julia
-spec = @dsge begin
-    parameters: rho = 0.8
-    endogenous: y
-    exogenous: eps
-    y[t] = rho * y[t-1] + eps[t]
+econ = @model HDExample begin
+    @parameters rho = 0.8
+    @variables y
+    @shocks eps
+    @equations begin
+        y[t] = rho * y[t-1] + eps[t]
+    end
 end
-sol = solve(spec)
+sol = solve(econ)
 sim_data = simulate(sol, 100)
 hd = historical_decomposition(sol, sim_data, [:y])
 verify_decomposition(hd)

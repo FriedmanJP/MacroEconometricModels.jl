@@ -343,7 +343,7 @@ function _dsgevar_to_abcd(ss::StateSpaceModel; observables=nothing,
     return abcd_representation(ss, obs_arg; reduction=reduction, tol=abcd_tol)
 end
 
-function _dsgevar_to_abcd(spec::ModelSpec; observables=nothing, measurement_error=nothing,
+function _dsgevar_to_abcd(spec::_CompiledSpec; observables=nothing, measurement_error=nothing,
                           reduction::Symbol=:predetermined, abcd_tol::Real=1e-10,
                           solver::Symbol=:gensys, solver_kwargs::NamedTuple=NamedTuple())
     spec_ss = isempty(spec.steady_state) ? compute_steady_state(spec) : spec
@@ -632,7 +632,7 @@ where:
 Throws `ArgumentError` if ``\\lambda < \\lambda_{\\min} = (n + k + 1) / T_{\\text{obs}}`` (unless `isinf(lambda)`).
 
 # Arguments
-- `sys_or_sol`: `ABCDSystem`, `DSGESolution`, `PerturbationSolution`, `HADSGESolution`, `StateSpaceModel`, or `ModelSpec`
+- `sys_or_sol`: `ABCDSystem`, `DSGESolution`, `PerturbationSolution`, `HADSGESolution`, `StateSpaceModel`, or `_CompiledSpec`
 - `p::Int`: VAR lag order (`p >= 1`)
 - `lambda::Real`: DSGE prior weight (finite ``\\ge \\lambda_{\\min}`` or `Inf`)
 - `T_obs::Int`: effective VAR sample size ``T_{\\text{eff}}``
@@ -647,7 +647,7 @@ Throws `ArgumentError` if ``\\lambda < \\lambda_{\\min} = (n + k + 1) / T_{\\tex
   *International Economic Review*, 45(2), 643–673.
 """
 function dsge_var_prior(
-    sys_or_sol::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,StateSpaceModel,ModelSpec},
+    sys_or_sol::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,StateSpaceModel,_CompiledSpec},
     p::Int,
     lambda::Real,
     T_obs::Int;
@@ -751,7 +751,7 @@ function dsge_var_logml(prior::DSGEVARPrior{Tp}, Y::AbstractMatrix) where {Tp<:A
 end
 
 function dsge_var_logml(
-    sys_or_sol::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,StateSpaceModel,ModelSpec},
+    sys_or_sol::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,StateSpaceModel,_CompiledSpec},
     Y::AbstractMatrix,
     p::Int,
     lambda::Real;
@@ -791,7 +791,7 @@ where:
 - ``\\log p_\\lambda(Y \\mid \\theta)`` is evaluated by [`dsge_var_logml`](@ref)
 
 # Arguments
-- `sol_or_sys`: `ABCDSystem`, `DSGESolution`, `PerturbationSolution`, `HADSGESolution`, `StateSpaceModel`, or `ModelSpec`
+- `sol_or_sys`: `ABCDSystem`, `DSGESolution`, `PerturbationSolution`, `HADSGESolution`, `StateSpaceModel`, or `_CompiledSpec`
 - `Y::AbstractMatrix`: `T_raw × n` data matrix
 - `p::Int`: VAR lag order
 
@@ -807,7 +807,7 @@ where:
 `lambda_hat`, `logml_hat`, and dogmatic `logml_inf`.
 """
 function select_dsge_var_lambda(
-    sol_or_sys::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,StateSpaceModel,ModelSpec},
+    sol_or_sys::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,StateSpaceModel,_CompiledSpec},
     Y::AbstractMatrix,
     p::Int;
     lambda_grid=nothing,
@@ -925,7 +925,7 @@ end
                       include_intercept::Bool=true, measurement_jitter::Real=1e-8,
                       n_draws::Int=1000, rng=Random.default_rng(), seed=nothing) -> DSGEVARPosterior
 
-    estimate_dsge_var(spec::ModelSpec, Y::AbstractMatrix, p::Int;
+    estimate_dsge_var(spec::_CompiledSpec, Y::AbstractMatrix, p::Int;
                       priors::Union{DSGEPrior,Dict}, lambda::Union{Symbol,Real}=1.0,
                       method::Symbol=:rwmh, observables=nothing,
                       include_intercept::Bool=true, measurement_jitter::Real=1e-8,
@@ -952,7 +952,7 @@ where:
 - ``B_0^{(s)}`` is the `n × m` structural impact matrix rotated via the DSGE QR matrix ``\\Omega^*``
 - ``B_1, K_1, S_1, \\nu_1`` are the conjugate Normal-Inverse-Wishart posterior parameters
 
-2. **Joint ``(\\theta, \\Phi, \\Sigma_u)`` hierarchical Bayes mode** (given a `ModelSpec` and
+2. **Joint ``(\\theta, \\Phi, \\Sigma_u)`` hierarchical Bayes mode** (given a `_CompiledSpec` and
    `priors`): samples structural parameters from the marginal posterior
    ``p(\\theta \\mid Y, \\lambda) \\propto p_\\lambda(Y \\mid \\theta)\\, p(\\theta)`` via
    `:rwmh` or `:smc`, then draws conditional ``(\\Phi^{(s)}, \\Sigma_u^{(s)}, B_0^{(s)})`` for
@@ -967,7 +967,7 @@ where:
 - `rng::AbstractRNG=Random.default_rng()`: random number generator
 - `seed::Union{Integer,Nothing}=nothing`: optional RNG seed recorded in `manifest`
 
-# Additional Keywords (Joint ``(\\theta, \\Phi, \\Sigma_u)`` on `ModelSpec`)
+# Additional Keywords (Joint ``(\\theta, \\Phi, \\Sigma_u)`` on `_CompiledSpec`)
 - `priors::Union{DSGEPrior,Dict}`: prior specification over estimated DSGE parameters
 - `method::Symbol=:rwmh`: posterior sampler over ``\\theta`` (`:rwmh` or `:smc`)
 - `burnin::Int=150`: burn-in draws discarded by `:rwmh`
@@ -1125,12 +1125,12 @@ function estimate_dsge_var(
 end
 
 # -----------------------------------------------------------------------------
-# Joint (θ, Φ, Σ_u) Hierarchical Bayes Mode on ModelSpec
+# Joint (θ, Φ, Σ_u) Hierarchical Bayes Mode on _CompiledSpec
 # -----------------------------------------------------------------------------
 
 """Solve `spec` at `theta` catching only benign numerical/solve errors."""
 function _dsgevar_solve_at_theta(
-    spec::ModelSpec{Ts},
+    spec::_CompiledSpec{Ts},
     param_names::Vector{Symbol},
     theta::AbstractVector,
     solver::Symbol,
@@ -1175,7 +1175,7 @@ end
 
 """Evaluate `(prior_moments, logml)` at `theta`; return `nothing` if solve/determinacy/stability fails."""
 function _dsgevar_eval_theta(
-    spec::ModelSpec{Ts},
+    spec::_CompiledSpec{Ts},
     param_names::Vector{Symbol},
     theta::AbstractVector,
     obs_syms::Vector{Symbol},
@@ -1219,18 +1219,19 @@ function _dsgevar_normalize_prior(priors::DSGEPrior, ::Type{T}) where {T<:Abstra
                         Vector{T}(priors.lower), Vector{T}(priors.upper))
 end
 
-function _dsgevar_check_spec_estimable(spec::ModelSpec)
+function _dsgevar_check_spec_estimable(spec::_CompiledSpec)
     for a in values(spec.agents)
-        _agent_check_dsge_var(a, spec)
+        a isa HouseholdSystem || throw(ArgumentError(
+            "estimate_dsge_var does not support agent payload $(typeof(a))."))
     end
     if spec.n_endog == 0 && !_spec_has_household(spec)
         throw(ArgumentError(
-            "estimate_dsge_var does not support empty-residual ModelSpec (n_endog == 0)"))
+            "estimate_dsge_var does not support empty-residual _CompiledSpec (n_endog == 0)"))
     end
     return nothing
 end
 
-function _dsgevar_param_value(spec::ModelSpec{Ts}, pn::Symbol) where {Ts<:AbstractFloat}
+function _dsgevar_param_value(spec::_CompiledSpec{Ts}, pn::Symbol) where {Ts<:AbstractFloat}
     haskey(spec.param_values, pn) && return spec.param_values[pn]
     if _spec_has_household(spec)
         hh = _hh(spec)
@@ -1243,7 +1244,7 @@ function _dsgevar_param_value(spec::ModelSpec{Ts}, pn::Symbol) where {Ts<:Abstra
 end
 
 function estimate_dsge_var(
-    spec::ModelSpec{Ts},
+    spec::_CompiledSpec{Ts},
     Y::AbstractMatrix,
     p::Int;
     priors::Union{DSGEPrior,Dict},
@@ -1326,7 +1327,7 @@ function estimate_dsge_var(
         lambda === :auto || throw(ArgumentError("lambda Symbol must be :auto; got :$lambda"))
         sol0 = _dsgevar_solve_at_theta(spec, param_names, [_dsgevar_param_value(spec, pn) for pn in param_names], solver, solver_kwargs)
         sol0 === nothing && throw(ArgumentError(
-            "Cannot resolve lambda=:auto: baseline ModelSpec failed to solve or is indeterminate"))
+            "Cannot resolve lambda=:auto: baseline _CompiledSpec failed to solve or is indeterminate"))
         lam_w = WT(select_dsge_var_lambda(sol0, Y, p;
                                           observables=obs_syms,
                                           include_intercept=include_intercept,

@@ -99,214 +99,192 @@ const _R_E_ss = (_D_E_ss + _P_E_ss)/_P_E_ss
 #   E_M_tp1, E_R_E_risk_neutral, E_M_tp1_R_E, E_M_tp1_R_E_squared,
 #   cond_var_R_E_risk_neutral,
 #   M_sdf (model-local SDF made explicit)
-spec = @dsge begin
-    parameters: siggma = 80.0, theta_v = 1501.0000000000016, psii = 0.95,
-                eta_p = 0.3466744155782053, betta = 0.994, theta_mu = 6.0,
-                alppha = 0.333, Psi_p = 0.19999999999999993,
-                delta_0 = 0.025, delta_1 = 0.031036217303822868, delta_2 = 0.00031,
-                phi_k = 2.0901, phi_p = 100.0, Pi_bar = 1.005, nu_p = 0.9,
-                rho_r = 0.0, rho_pi = 1.5, rho_y = 0.2,
-                log_R_bar = 0.011005613836601888,
-                sigma_a_bar = 0.0026251, sigma_sigma_a = 0.0025022,
-                rho_a = 0.93564, rho_sigma_a = 0.74227,
-                a_bar = 1.0, sigma_z_bar = 0.0012857, rho_z = 0.98793,
-                PF_norm = 1.1499755173399646, V_norm_p = 0.00588552318299202,
-                sigma_eps_m = 0.0
-    endogenous: C, N, P_E, D_E, R_R, W, V, EV1ms,
-                Y, K, I_v, D_v, Pi_v, R_K, q_v, mu_v,
-                sigma_a, a_v, Z, R_v, Xi_v, u_v, PHI_v, R_E,
-                E_R_E, E_R_E_sq, cond_var, E_M, E_R_E_rn,
-                E_M_R_E, E_M_R_E_sq, cond_var_rn, M_sdf
-    exogenous: eps_a, eps_sigma_a, eps_z, eps_m
+econ = @model BasuBundick2017 begin
+    @parameters begin
+        siggma = 80.0
+        theta_v = 1501.0000000000016
+        psii = 0.95
+        eta_p = 0.3466744155782053
+        betta = 0.994
+        theta_mu = 6.0
+        alppha = 0.333
+        Psi_p = 0.19999999999999993
+        delta_0 = 0.025
+        delta_1 = 0.031036217303822868
+        delta_2 = 0.00031
+        phi_k = 2.0901
+        phi_p = 100.0
+        Pi_bar = 1.005
+        nu_p = 0.9
+        rho_r = 0.0
+        rho_pi = 1.5
+        rho_y = 0.2
+        log_R_bar = 0.011005613836601888
+        sigma_a_bar = 0.0026251
+        sigma_sigma_a = 0.0025022
+        rho_a = 0.93564
+        rho_sigma_a = 0.74227
+        a_bar = 1.0
+        sigma_z_bar = 0.0012857
+        rho_z = 0.98793
+        PF_norm = 1.1499755173399646
+        V_norm_p = 0.00588552318299202
+        sigma_eps_m = 0.0
+    end
+    @variables begin
+        C, N, P_E, D_E, R_R, W, V, EV1ms,
+        Y, K, I_v, D_v, Pi_v, R_K, q_v, mu_v,
+        sigma_a, a_v, Z, R_v, Xi_v, u_v, PHI_v, R_E,
+        E_R_E, E_R_E_sq, cond_var, E_M, E_R_E_rn,
+        E_M_R_E, E_M_R_E_sq, cond_var_rn, M_sdf
+    end
+    @shocks eps_a, eps_sigma_a, eps_z, eps_m
 
-    # Eq 1: Epstein-Zin value function
-    # V = (V_norm*a*(C^eta*(1-N)^(1-eta))^((1-sig)/theta_v) + betta*(EV1ms)^(1/theta_v))^(theta_v/(1-sig))
-    V[t] - (V_norm_p * a_v[t] * (C[t]^eta_p * (1.0 - N[t])^(1.0 - eta_p))^((1.0 - siggma) / theta_v) + betta * EV1ms[t]^(1.0 / theta_v))^(theta_v / (1.0 - siggma)) = 0.0
+    @equations begin
+        # Eq 1: Epstein-Zin value function
+        V[t] - (V_norm_p * a_v[t] * (C[t]^eta_p * (1.0 - N[t])^(1.0 - eta_p))^((1.0 - siggma) / theta_v) + betta * EV1ms[t]^(1.0 / theta_v))^(theta_v / (1.0 - siggma)) = 0.0
 
-    # Eq 2: Auxiliary EZ variable
-    # E_t_V_tp1_1_minus_sigma = V(+1)^(1-sigma)
-    EV1ms[t] - V[t+1]^(1.0 - siggma) = 0.0
+        # Eq 2: Auxiliary EZ variable
+        EV1ms[t] - V[t + 1]^(1.0 - siggma) = 0.0
 
-    # Eq 3: SDF definition (model-local #M made explicit)
-    # M = betta*(a(+1)/a)*((C(+1)^eta*(1-N(+1))^(1-eta))/(C^eta*(1-N)^(1-eta)))^((1-sig)/theta_v)*(C/C(+1))*(V(+1)^(1-sig)/EV1ms)^(1-1/theta_v)
-    M_sdf[t] - betta * (a_v[t+1] / a_v[t]) * ((C[t+1]^eta_p * (1.0 - N[t+1])^(1.0 - eta_p)) / (C[t]^eta_p * (1.0 - N[t])^(1.0 - eta_p)))^((1.0 - siggma) / theta_v) * (C[t] / C[t+1]) * (V[t+1]^(1.0 - siggma) / EV1ms[t])^(1.0 - 1.0 / theta_v) = 0.0
+        # Eq 3: SDF definition (model-local #M made explicit)
+        M_sdf[t] - betta * (a_v[t + 1] / a_v[t]) * ((C[t + 1]^eta_p * (1.0 - N[t + 1])^(1.0 - eta_p)) / (C[t]^eta_p * (1.0 - N[t])^(1.0 - eta_p)))^((1.0 - siggma) / theta_v) * (C[t] / C[t + 1]) * (V[t + 1]^(1.0 - siggma) / EV1ms[t])^(1.0 - 1.0 / theta_v) = 0.0
 
-    # Eq 4: Budget constraint
-    # C + P_E + 1/R_R*nu*K(+1) = W*N + (D_E+P_E) + nu*K
-    # K predetermined: K(+1)→K[t], K→K[t-1]
-    C[t] + P_E[t] + 1.0 / R_R[t] * nu_p * K[t] - W[t] * N[t] - (D_E[t] + P_E[t]) - nu_p * K[t-1] = 0.0
+        # Eq 4: Budget constraint
+        C[t] + P_E[t] + 1.0 / R_R[t] * nu_p * K[t] - W[t] * N[t] - (D_E[t] + P_E[t]) - nu_p * K[t - 1] = 0.0
 
-    # Eq 5: Labor FOC
-    # (1-eta)/eta * C/(1-N) = W
-    (1.0 - eta_p) / eta_p * C[t] / (1.0 - N[t]) - W[t] = 0.0
+        # Eq 5: Labor FOC
+        (1.0 - eta_p) / eta_p * C[t] / (1.0 - N[t]) - W[t] = 0.0
 
-    # Eq 6: Stock FOC
-    # P_E = M*(D_E(+1) + P_E(+1))
-    P_E[t] - M_sdf[t] * (D_E[t+1] + P_E[t+1]) = 0.0
+        # Eq 6: Stock FOC
+        P_E[t] - M_sdf[t] * (D_E[t + 1] + P_E[t + 1]) = 0.0
 
-    # Eq 7: Bond FOC
-    # 1 = R_R * M
-    1.0 - R_R[t] * M_sdf[t] = 0.0
+        # Eq 7: Bond FOC
+        1.0 - R_R[t] * M_sdf[t] = 0.0
 
-    # Eq 8: Production function
-    # Y = PF_norm*(u*K)^alpha*(Z*N)^(1-alpha) - Psi
-    # K predetermined: K→K[t-1]
-    Y[t] - PF_norm * (u_v[t] * K[t-1])^alppha * (Z[t] * N[t])^(1.0 - alppha) + Psi_p = 0.0
+        # Eq 8: Production function
+        Y[t] - PF_norm * (u_v[t] * K[t - 1])^alppha * (Z[t] * N[t])^(1.0 - alppha) + Psi_p = 0.0
 
-    # Eq 9: LOM Capital
-    # K(+1) = (1-(delta_0+delta_1*(u-1)+delta_2/2*(u-1)^2) - phi_k/2*(I/K-delta_0)^2)*K + I
-    # K(+1)→K[t], K→K[t-1]
-    K[t] - (1.0 - (delta_0 + delta_1 * (u_v[t] - 1.0) + delta_2 / 2.0 * (u_v[t] - 1.0)^2) - phi_k / 2.0 * (I_v[t] / K[t-1] - delta_0)^2) * K[t-1] - I_v[t] = 0.0
+        # Eq 9: LOM Capital
+        K[t] - (1.0 - (delta_0 + delta_1 * (u_v[t] - 1.0) + delta_2 / 2.0 * (u_v[t] - 1.0)^2) - phi_k / 2.0 * (I_v[t] / K[t - 1] - delta_0)^2) * K[t - 1] - I_v[t] = 0.0
 
-    # Eq 10: Cash flows
-    # D = Y - W*N - I - phi_p/2*(Pi/Pi_bar-1)^2*Y
-    D_v[t] - Y[t] + W[t] * N[t] + I_v[t] + phi_p / 2.0 * (Pi_v[t] / Pi_bar - 1.0)^2 * Y[t] = 0.0
+        # Eq 10: Cash flows
+        D_v[t] - Y[t] + W[t] * N[t] + I_v[t] + phi_p / 2.0 * (Pi_v[t] / Pi_bar - 1.0)^2 * Y[t] = 0.0
 
-    # Eq 11: Labor FOC (W*N)
-    # W*N = (1-alpha)*Xi*PF_norm*(u*K)^alpha*(Z*N)^(1-alpha)
-    W[t] * N[t] - (1.0 - alppha) * Xi_v[t] * PF_norm * (u_v[t] * K[t-1])^alppha * (Z[t] * N[t])^(1.0 - alppha) = 0.0
+        # Eq 11: Labor FOC (W*N)
+        W[t] * N[t] - (1.0 - alppha) * Xi_v[t] * PF_norm * (u_v[t] * K[t - 1])^alppha * (Z[t] * N[t])^(1.0 - alppha) = 0.0
 
-    # Eq 12: Capital FOC (R_K)
-    # R_K*(u*K) = alpha*Xi*PF_norm*(u*K)^alpha*(Z*N)^(1-alpha)
-    R_K[t] * (u_v[t] * K[t-1]) - alppha * Xi_v[t] * PF_norm * (u_v[t] * K[t-1])^alppha * (Z[t] * N[t])^(1.0 - alppha) = 0.0
+        # Eq 12: Capital FOC (R_K)
+        R_K[t] * (u_v[t] * K[t - 1]) - alppha * Xi_v[t] * PF_norm * (u_v[t] * K[t - 1])^alppha * (Z[t] * N[t])^(1.0 - alppha) = 0.0
 
-    # Eq 13: Utilization FOC
-    # q*(delta_1+delta_2*(u-1))*u*K = alpha*Xi*PF_norm*(u*K)^alpha*(Z*N)^(1-alpha)
-    q_v[t] * (delta_1 + delta_2 * (u_v[t] - 1.0)) * u_v[t] * K[t-1] - alppha * Xi_v[t] * PF_norm * (u_v[t] * K[t-1])^alppha * (Z[t] * N[t])^(1.0 - alppha) = 0.0
+        # Eq 13: Utilization FOC
+        q_v[t] * (delta_1 + delta_2 * (u_v[t] - 1.0)) * u_v[t] * K[t - 1] - alppha * Xi_v[t] * PF_norm * (u_v[t] * K[t - 1])^alppha * (Z[t] * N[t])^(1.0 - alppha) = 0.0
 
-    # Eq 14: Pricing FOC (Rotemberg)
-    # phi_p*(Pi/Pi_bar-1)*(Pi/Pi_bar) = (1-theta_mu)+theta_mu*Xi + phi_p*M*(Y(+1)/Y)*(Pi(+1)/Pi_bar-1)*(Pi(+1)/Pi_bar)
-    phi_p * (Pi_v[t] / Pi_bar - 1.0) * (Pi_v[t] / Pi_bar) - (1.0 - theta_mu) - theta_mu * Xi_v[t] - phi_p * M_sdf[t] * (Y[t+1] / Y[t]) * (Pi_v[t+1] / Pi_bar - 1.0) * (Pi_v[t+1] / Pi_bar) = 0.0
+        # Eq 14: Pricing FOC (Rotemberg)
+        phi_p * (Pi_v[t] / Pi_bar - 1.0) * (Pi_v[t] / Pi_bar) - (1.0 - theta_mu) - theta_mu * Xi_v[t] - phi_p * M_sdf[t] * (Y[t + 1] / Y[t]) * (Pi_v[t + 1] / Pi_bar - 1.0) * (Pi_v[t + 1] / Pi_bar) = 0.0
 
-    # Eq 15: FOC capital
-    # q = M*(u(+1)*R_K(+1) + q(+1)*(1-(delta_0+delta_1*(u(+1)-1)+delta_2/2*(u(+1)-1)^2) - phi_k/2*(I(+1)/K(+1)-delta_0)^2 + phi_k*(I(+1)/K(+1)-delta_0)*(I(+1)/K(+1))))
-    q_v[t] - M_sdf[t] * (u_v[t+1] * R_K[t+1] + q_v[t+1] * (1.0 - (delta_0 + delta_1 * (u_v[t+1] - 1.0) + delta_2 / 2.0 * (u_v[t+1] - 1.0)^2) - phi_k / 2.0 * (I_v[t+1] / K[t] - delta_0)^2 + phi_k * (I_v[t+1] / K[t] - delta_0) * (I_v[t+1] / K[t]))) = 0.0
+        # Eq 15: FOC capital
+        q_v[t] - M_sdf[t] * (u_v[t + 1] * R_K[t + 1] + q_v[t + 1] * (1.0 - (delta_0 + delta_1 * (u_v[t + 1] - 1.0) + delta_2 / 2.0 * (u_v[t + 1] - 1.0)^2) - phi_k / 2.0 * (I_v[t + 1] / K[t] - delta_0)^2 + phi_k * (I_v[t + 1] / K[t] - delta_0) * (I_v[t + 1] / K[t]))) = 0.0
 
-    # Eq 16: FOC investment
-    # 1/q = 1 - phi_k*(I/K - delta_0)
-    1.0 / q_v[t] - 1.0 + phi_k * (I_v[t] / K[t-1] - delta_0) = 0.0
+        # Eq 16: FOC investment
+        1.0 / q_v[t] - 1.0 + phi_k * (I_v[t] / K[t - 1] - delta_0) = 0.0
 
-    # Eq 17: Dividends
-    # D_E = D - nu*(K - 1/R_R*K(+1))
-    D_E[t] - D_v[t] + nu_p * (K[t-1] - 1.0 / R_R[t] * K[t]) = 0.0
+        # Eq 17: Dividends
+        D_E[t] - D_v[t] + nu_p * (K[t - 1] - 1.0 / R_R[t] * K[t]) = 0.0
 
-    # Eq 18: Taylor Rule
-    # log(R) = rho_r*log(R(-1)) + (1-rho_r)*(log_R_bar + rho_pi*(log(Pi)-log(Pi_bar)) + rho_y*(log(Y)-log(Y(-1)))) + sigma_eps_m*eps_m
-    R_v[t] - exp(rho_r * log(R_v[t-1]) + (1.0 - rho_r) * (log_R_bar + rho_pi * (log(Pi_v[t]) - log(Pi_bar)) + rho_y * (log(Y[t]) - log(Y[t-1]))) + sigma_eps_m * eps_m[t]) = 0.0
+        # Eq 18: Taylor Rule
+        R_v[t] - exp(rho_r * log(R_v[t - 1]) + (1.0 - rho_r) * (log_R_bar + rho_pi * (log(Pi_v[t]) - log(Pi_bar)) + rho_y * (log(Y[t]) - log(Y[t - 1]))) + sigma_eps_m * eps_m[t]) = 0.0
 
-    # Eq 19: Bond Euler (redundant but needed — eq 212 in mod file)
-    # 1 = betta*(a(+1)/a)*((C(+1)^eta*(1-N(+1))^(1-eta))/(C^eta*(1-N)^(1-eta)))^((1-sig)/theta_v)*(C/C(+1))*(V(+1)^(1-sig)/EV1ms)^(1-1/theta_v)*(R/Pi(+1))
-    # This is: 1 = M_sdf * R / Pi(+1), which should hold by construction.
-    # Instead we use the equivalent: mu = 1/Xi (markup definition)
-    mu_v[t] - 1.0 / Xi_v[t] = 0.0
+        # Eq 19: Markup definition
+        mu_v[t] - 1.0 / Xi_v[t] = 0.0
 
-    # Eq 20: Rotemberg cost
-    # PHI = 1 + phi_p/2*(Pi/Pi_bar-1)^2*Y
-    PHI_v[t] - 1.0 - phi_p / 2.0 * (Pi_v[t] / Pi_bar - 1.0)^2 * Y[t] = 0.0
+        # Eq 20: Rotemberg cost
+        PHI_v[t] - 1.0 - phi_p / 2.0 * (Pi_v[t] / Pi_bar - 1.0)^2 * Y[t] = 0.0
 
-    # Eq 21: Return to equity
-    # R_E = (D_E + P_E)/P_E(-1)
-    R_E[t] - (D_E[t] + P_E[t]) / P_E[t-1] = 0.0
+        # Eq 21: Return to equity
+        R_E[t] - (D_E[t] + P_E[t]) / P_E[t - 1] = 0.0
 
-    # Eq 22: Expected equity return
-    # E_R_E = R_E(+1)
-    E_R_E[t] - R_E[t+1] = 0.0
+        # Eq 22: Expected equity return
+        E_R_E[t] - R_E[t + 1] = 0.0
 
-    # Eq 23: Expected squared return
-    # E_R_E_squared = R_E(+1)^2
-    E_R_E_sq[t] - R_E[t+1]^2 = 0.0
+        # Eq 23: Expected squared return
+        E_R_E_sq[t] - R_E[t + 1]^2 = 0.0
 
-    # Eq 24: Conditional variance
-    # cond_var_R_E = E_R_E_squared - E_R_E^2
-    cond_var[t] - E_R_E_sq[t] + E_R_E[t]^2 = 0.0
+        # Eq 24: Conditional variance
+        cond_var[t] - E_R_E_sq[t] + E_R_E[t]^2 = 0.0
 
-    # Eq 25: Expected SDF
-    # E_M_tp1 = M
-    E_M[t] - M_sdf[t] = 0.0
+        # Eq 25: Expected SDF
+        E_M[t] - M_sdf[t] = 0.0
 
-    # Eq 26: Risk-neutral expected return
-    # E_R_E_risk_neutral = R_E(+1)/E_M_tp1
-    E_R_E_rn[t] - R_E[t+1] / E_M[t] = 0.0
+        # Eq 26: Risk-neutral expected return
+        E_R_E_rn[t] - R_E[t + 1] / E_M[t] = 0.0
 
-    # Eq 27: E[M*R_E]
-    # E_M_tp1_R_E = M*R_E(+1)
-    E_M_R_E[t] - M_sdf[t] * R_E[t+1] = 0.0
+        # Eq 27: E[M*R_E]
+        E_M_R_E[t] - M_sdf[t] * R_E[t + 1] = 0.0
 
-    # Eq 28: E[M*R_E^2]
-    # E_M_tp1_R_E_squared = M*R_E(+1)^2
-    E_M_R_E_sq[t] - M_sdf[t] * R_E[t+1]^2 = 0.0
+        # Eq 28: E[M*R_E^2]
+        E_M_R_E_sq[t] - M_sdf[t] * R_E[t + 1]^2 = 0.0
 
-    # Eq 29: Risk-neutral conditional variance
-    # cond_var_R_E_risk_neutral = E_M_R_E_sq/E_M - (E_M_R_E/E_M)^2
-    cond_var_rn[t] - E_M_R_E_sq[t] / E_M[t] + (E_M_R_E[t] / E_M[t])^2 = 0.0
+        # Eq 29: Risk-neutral conditional variance
+        cond_var_rn[t] - E_M_R_E_sq[t] / E_M[t] + (E_M_R_E[t] / E_M[t])^2 = 0.0
 
-    # Eq 30: Preference shock level
-    # a = (1-rho_a)*a_bar + rho_a*a(-1) + sigma_a(-1)*eps_a
-    a_v[t] - (1.0 - rho_a) * a_bar - rho_a * a_v[t-1] - sigma_a[t-1] * eps_a[t] = 0.0
+        # Eq 30: Preference shock level
+        a_v[t] - (1.0 - rho_a) * a_bar - rho_a * a_v[t - 1] - sigma_a[t - 1] * eps_a[t] = 0.0
 
-    # Eq 31: Preference volatility
-    # sigma_a = (1-rho_sigma_a)*sigma_a_bar + rho_sigma_a*sigma_a(-1) + sigma_sigma_a*eps_sigma_a
-    sigma_a[t] - (1.0 - rho_sigma_a) * sigma_a_bar - rho_sigma_a * sigma_a[t-1] - sigma_sigma_a * eps_sigma_a[t] = 0.0
+        # Eq 31: Preference volatility
+        sigma_a[t] - (1.0 - rho_sigma_a) * sigma_a_bar - rho_sigma_a * sigma_a[t - 1] - sigma_sigma_a * eps_sigma_a[t] = 0.0
 
-    # Eq 32: TFP shock
-    # Z = (1-rho_z)*1 + rho_z*Z(-1) - sigma_z_bar*eps_z
-    Z[t] - (1.0 - rho_z) - rho_z * Z[t-1] + sigma_z_bar * eps_z[t] = 0.0
+        # Eq 32: TFP shock
+        Z[t] - (1.0 - rho_z) - rho_z * Z[t - 1] + sigma_z_bar * eps_z[t] = 0.0
 
-    # Eq 33: Bond Euler consistency (from eq 212)
-    # 1 = M_sdf * R / Pi(+1)
-    # This ensures internal consistency of the monetary policy block
-    1.0 - M_sdf[t] * R_v[t] / Pi_v[t+1] = 0.0
+        # Eq 33: Bond Euler consistency
+        1.0 - M_sdf[t] * R_v[t] / Pi_v[t + 1] = 0.0
+    end
 
-    steady_state = begin
-        # N solved numerically (bisection on SS equation)
-        ss_N = 0.3259942466211687
-        ss_C = 0.7317649918962719
-        ss_K = 10.729400324149125
-        ss_I = 0.26823500810372813
-        ss_Y = 1.0
-        ss_W = 2.046048379421577
-        ss_D = 0.06476499189627172
-        ss_R_R = 1.0060362173038229
-        ss_D_E = 0.00682623014586746
-        ss_P_E = 1.1308787941653748
-        ss_V = 1.0
-        ss_Pi = 1.005
-        ss_R = 1.0110663983903418
-        ss_R_K = 0.03103621730382289
-        ss_q = 1.0
-        ss_mu = 1.2
-        ss_Xi = 0.8333333333333334
-        ss_u = 1.0
-        ss_a = 1.0
-        ss_Z = 1.0
-        ss_sigma_a = 0.0026251
-        ss_PHI = 1.0
-        ss_EV1ms = 1.0  # V^(1-siggma) = 1^(1-80) = 1
-        ss_R_E = 1.0060362173038229
-        ss_M = 0.994  # betta
-        ss_E_R_E = ss_R_E
-        ss_E_R_E_sq = ss_R_E^2
-        ss_cond_var = 0.0
-        ss_E_M = 0.994
-        ss_E_R_E_rn = ss_R_E / ss_E_M
-        ss_E_M_R_E = 1.0
-        ss_E_M_R_E_sq = 0.994 * ss_R_E^2
-        ss_cond_var_rn = ss_E_M_R_E_sq / ss_E_M - (ss_E_M_R_E / ss_E_M)^2
-
-        # Order: C, N, P_E, D_E, R_R, W, V, EV1ms,
-        #         Y, K, I_v, D_v, Pi_v, R_K, q_v, mu_v,
-        #         sigma_a, a_v, Z, R_v, Xi_v, u_v, PHI_v, R_E,
-        #         E_R_E, E_R_E_sq, cond_var, E_M, E_R_E_rn,
-        #         E_M_R_E, E_M_R_E_sq, cond_var_rn, M_sdf
-        [ss_C, ss_N, ss_P_E, ss_D_E, ss_R_R, ss_W, ss_V, ss_EV1ms,
-         ss_Y, ss_K, ss_I, ss_D, ss_Pi, ss_R_K, ss_q, ss_mu,
-         ss_sigma_a, ss_a, ss_Z, ss_R, ss_Xi, ss_u, ss_PHI, ss_R_E,
-         ss_E_R_E, ss_E_R_E_sq, ss_cond_var, ss_E_M, ss_E_R_E_rn,
-         ss_E_M_R_E, ss_E_M_R_E_sq, ss_cond_var_rn, ss_M]
+    @steady_state begin
+        N = 0.3259942466211687
+        C = 0.7317649918962719
+        K = 10.729400324149125
+        I_v = 0.26823500810372813
+        Y = 1.0
+        W = 2.046048379421577
+        D_v = 0.06476499189627172
+        R_R = 1.0060362173038229
+        D_E = 0.00682623014586746
+        P_E = 1.1308787941653748
+        V = 1.0
+        Pi_v = 1.005
+        R_v = 1.0110663983903418
+        R_K = 0.03103621730382289
+        q_v = 1.0
+        mu_v = 1.2
+        Xi_v = 0.8333333333333334
+        u_v = 1.0
+        a_v = 1.0
+        Z = 1.0
+        sigma_a = 0.0026251
+        PHI_v = 1.0
+        EV1ms = 1.0
+        R_E = 1.0060362173038229
+        M_sdf = 0.994
+        E_R_E = R_E
+        E_R_E_sq = R_E^2
+        cond_var = 0.0
+        E_M = 0.994
+        E_R_E_rn = R_E / E_M
+        E_M_R_E = 1.0
+        E_M_R_E_sq = 0.994 * R_E^2
+        cond_var_rn = E_M_R_E_sq / E_M - (E_M_R_E / E_M)^2
     end
 end
 
-spec = compute_steady_state(spec)
+ss_obj = steady_state(econ)
+ss = ss_obj.values
+var_names = string.(econ.compiled.endog)
+orig_names = [string(v.name) for v in econ.ir.blocks[1].variables]
+n_endog = length(econ.compiled.endog)
+n_exog = length(econ.ir.blocks[1].shocks)
+is_augmented = n_endog > length(orig_names)
 
 println("=" ^ 60)
 println("  Basu & Bundick 2017 — Uncertainty Shocks (EZ preferences)")
@@ -316,8 +294,6 @@ println("=" ^ 60)
 
 # ── Steady State ──────────────────────────────────────────────────────────
 println("\n=== Steady State ===")
-ss = spec.steady_state
-var_names = string.(spec.endog)
 @printf("  %-20s %14s\n", "Variable", "Value")
 println("  ", "-" ^ 36)
 for (i, n) in enumerate(var_names)
@@ -328,13 +304,13 @@ end
 println("\n=== First-Order Solution ===")
 sol1 = nothing
 try
-    global sol1 = solve(spec; method=:gensys)
+    global sol1 = solve(econ; ss=ss_obj, method=:gensys)
     println("  Determined: ", sol1.eu[1] == 1 && sol1.eu[2] == 1)
     println("  eu = ", sol1.eu)
-    println("  n_vars = ", spec.n_endog, " (augmented = ", spec.augmented, ")")
+    println("  n_vars = ", n_endog, " (augmented = ", is_augmented, ")")
 
-    if spec.augmented
-        println("  original_endog = ", length(spec.original_endog))
+    if is_augmented
+        println("  original_endog = ", length(orig_names))
     end
 
     # IRFs to eps_sigma_a (uncertainty shock) — should be zero at order=1
@@ -375,11 +351,11 @@ end
 println("\n=== Second-Order Solution ===")
 sol2 = nothing
 try
-    global sol2 = perturbation_solver(spec; order=2)
+    global sol2 = perturbation_solver(econ; ss=ss_obj, order=2)
     println("  order = ", sol2.order)
     nx = length(sol2.state_indices)
     ny = length(sol2.control_indices)
-    nv = nx + spec.n_exog
+    nv = nx + n_exog
     println("  nx=$nx, ny=$ny, nv=$nv, nv^2=$(nv^2)")
 
     if sol2.hσσ !== nothing
@@ -399,8 +375,8 @@ if sol1 !== nothing || sol2 !== nothing
     sol_ref = sol2 !== nothing ? sol2 : nothing
     if sol_ref !== nothing
         nx = length(sol_ref.state_indices)
-        nv = nx + spec.n_exog
-        n = spec.n_endog
+        nv = nx + n_exog
+        n = n_endog
         nv3 = nv^3
         lhs = n * nv3
         mem = lhs^2 * 8 / 1e9
@@ -416,12 +392,12 @@ if sol2 !== nothing
     try
         ir2 = irf(sol2, 20; irf_type=:girf, n_draws=200, shock_size=1.0)
         shock_idx = 2  # eps_sigma_a
-        orig_names = spec.augmented ? string.(spec.original_endog) : var_names
-        ci = findfirst(==("C"), orig_names)
-        yi = findfirst(==("Y"), orig_names)
-        ni = findfirst(==("N"), orig_names)
-        ii_v = findfirst(==("I_v"), orig_names)
-        mui = findfirst(==("mu_v"), orig_names)
+        girf_names = is_augmented ? orig_names : var_names
+        ci = findfirst(==("C"), girf_names)
+        yi = findfirst(==("Y"), girf_names)
+        ni = findfirst(==("N"), girf_names)
+        ii_v = findfirst(==("I_v"), girf_names)
+        mui = findfirst(==("mu_v"), girf_names)
 
         @printf("  %4s %12s %12s %12s %12s %12s\n", "h", "C", "Y", "N", "I", "Markup")
         for h in [1, 2, 4, 8, 12, 20]

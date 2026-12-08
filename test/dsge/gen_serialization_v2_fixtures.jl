@@ -12,15 +12,23 @@ using MacroEconometricModels
 const _DIR = joinpath(@__DIR__, "..", "fixtures", "serialization", "v2")
 mkpath(_DIR)
 
-spec = @dsge begin
-    parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.9, σ = 0.03
-    endogenous: k, c, z
-    exogenous: ε
-    z[t] = ρ * z[t-1] + σ * ε[t]
-    k[t] = exp(z[t]) * k[t-1]^α + (1 - δ) * k[t-1] - c[t]
-    1 / c[t] = β * (1 / c[t+1]) * (α * exp(z[t+1]) * k[t]^(α - 1) + 1 - δ)
+econ = @model dsge_rbc_fixture begin
+    @parameters begin
+        β = 0.99
+        α = 0.36
+        δ = 0.025
+        ρ = 0.9
+        σ = 0.03
+    end
+    @variables k c z
+    @shocks ε
+    @equations begin
+        z[t] = ρ * z[t - 1] + σ * ε[t]
+        k[t] = exp(z[t]) * k[t - 1]^α + (1 - δ) * k[t - 1] - c[t]
+        1 / c[t] = β * (1 / c[t + 1]) * (α * exp(z[t + 1]) * k[t]^(α - 1) + 1 - δ)
+    end
 end
-sol = solve(compute_steady_state(spec))
+sol = solve(econ)
 save_model(sol, joinpath(_DIR, "dsge_rbc.jld2"))
 
 hh = only(values(MacroEconometricModels._huggett_example(;

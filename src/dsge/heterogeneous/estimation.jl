@@ -8,7 +8,7 @@
 Bayesian estimation dispatch for Heterogeneous Agent DSGE models.
 
 Provides:
-- `estimate_dsge_bayes(::ModelSpec, ...)` — Bayesian estimation via Random-Walk MH
+- `estimate_dsge_bayes(::_CompiledSpec, ...)` — Bayesian estimation via Random-Walk MH
 - `_build_ha_likelihood_fn` — HA-specific likelihood closure (Kalman on reduced system)
 - `_update_ha_params` — update parameters across aggregate and heterogeneous blocks
 - `_build_ha_observation_equation` — map observables to the reduced state space
@@ -34,14 +34,14 @@ using Distributions
 # =============================================================================
 
 """
-    _update_ha_params(spec, param_names, theta) → ModelSpec{T}
+    _update_ha_params(spec, param_names, theta) → _CompiledSpec{T}
 
-Create a new `ModelSpec` with updated parameter values. Parameters may live in:
+Create a new `_CompiledSpec` with updated parameter values. Parameters may live in:
 - `spec.param_values` (aggregate model params like alpha, rho_z)
 - `_hh(spec).het_params` (HA-specific params)
 - `_hh(spec).individual.beta` (discount factor, matched by `:beta` or `:beta_hh`)
 """
-function _update_ha_params(spec::ModelSpec{T}, param_names::Vector{Symbol},
+function _update_ha_params(spec::_CompiledSpec{T}, param_names::Vector{Symbol},
                             theta::Vector{T}) where {T<:AbstractFloat}
     hh = _hh(spec)
     new_agg_pv = copy(spec.param_values)
@@ -240,7 +240,7 @@ end
 Build a closure `θ → log p(Y|θ)` for Bayesian HA-DSGE estimation.
 
 For each parameter vector:
-1. Update the `ModelSpec` parameters via `_update_ha_params`.
+1. Update the `_CompiledSpec` parameters via `_update_ha_params`.
 2. Solve the HA model (steady state + linearize via SSJ/Reiter).
 3. Extract the reduced linear system from `HADSGESolution.linear_solution`.
 4. Build the observation equation mapping observables to the reduced states.
@@ -248,7 +248,7 @@ For each parameter vector:
 
 Returns `-Inf` on any failure (non-convergence, singular matrices, etc.).
 """
-function _build_ha_likelihood_fn(spec::ModelSpec{T}, param_names::Vector{Symbol},
+function _build_ha_likelihood_fn(spec::_CompiledSpec{T}, param_names::Vector{Symbol},
                                   data::AbstractMatrix, observables::Vector{Symbol},
                                   measurement_error, ha_method::Symbol,
                                   ha_kwargs::NamedTuple;
@@ -319,7 +319,7 @@ solution is not newly demoted to the fallback; it also rejects a NaN-filled solu
 returned without throwing. Errors loudly if neither candidate solves. Aligns the
 `solved_at` convention with the aggregate fallback ([T044]/#143).
 """
-function _build_ha_result_solution(spec::ModelSpec{T}, param_names::Vector{Symbol},
+function _build_ha_result_solution(spec::_CompiledSpec{T}, param_names::Vector{Symbol},
         post_draws::AbstractMatrix{<:Real}, post_log_posterior::AbstractVector{<:Real},
         observables::Vector{Symbol}, measurement_error, ha_method::Symbol,
         ha_kwargs::NamedTuple) where {T<:AbstractFloat}
@@ -357,7 +357,7 @@ end
 # =============================================================================
 # Tempering loop is `_smc_from_likelihood` in dsge/smc.jl (shared with RA).
 
-function _ha_smc_to_bayesian_dsge(state::SMCState{T}, spec::ModelSpec{T},
+function _ha_smc_to_bayesian_dsge(state::SMCState{T}, spec::_CompiledSpec{T},
         param_names::Vector{Symbol}, prior::DSGEPrior{T},
         post_draws::AbstractMatrix{T}, post_log_posterior::AbstractVector{T},
         observables::Vector{Symbol}, measurement_error,
@@ -582,7 +582,7 @@ steady state and linearizes at each draw; Kalman filter on the reduced system.
 Public HA keywords (`ha_method`, `ha_kwargs`, `proposal_scale`, `adapt_interval`)
 and measurement-error semantics are documented on the public entry.
 """
-function _ha_estimate_dsge_bayes(spec::ModelSpec{T}, data::AbstractMatrix,
+function _ha_estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
                               theta0::Union{AbstractVector{<:Real},
                                             AbstractDict{Symbol,<:Real},NamedTuple};
                               priors::Dict{Symbol,<:Distribution},

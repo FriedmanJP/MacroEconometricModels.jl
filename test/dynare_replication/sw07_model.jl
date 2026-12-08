@@ -1,5 +1,10 @@
+# Smets & Wouters (2007) — Native v2.0 @model + @observe + @priors Specification
+# Reference: Smets, Frank and Wouters, Rafael (2007): "Shocks and Frictions
+#   in US Business Cycles: A Bayesian DSGE Approach",
+#   American Economic Review, 97(3), 586-606.
+
 # ═══════════════════════════════════════════════════════════════════════════
-# Parameters — posterior mode values from usmodel_mode.mat
+# Parameters — posterior mode values from SW07 Table 1A/1B
 # ═══════════════════════════════════════════════════════════════════════════
 
 # Fixed parameters
@@ -54,386 +59,297 @@ const stderr_epinf  = 0.141123850778673
 const stderr_ew     = 0.24439160123349973
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Derived compound parameters (Dynare #-variables)
+# 1. Pure 33-variable Structural Core (@model) + Decoupled @observe + @priors
 # ═══════════════════════════════════════════════════════════════════════════
-const cpie     = 1.0 + constepinf / 100.0
-const cgamma   = 1.0 + ctrend / 100.0
-const cbeta    = 1.0 / (1.0 + constebeta / 100.0)
 
-const clandap  = cfc
-const cbetabar = cbeta * cgamma^(-csigma)
-const cr       = cpie / (cbeta * cgamma^(-csigma))
-const crk      = cbeta^(-1) * cgamma^csigma - (1.0 - ctou)
-const cw       = (calfa^calfa * (1.0 - calfa)^(1.0 - calfa) /
-                  (clandap * crk^calfa))^(1.0 / (1.0 - calfa))
-const cikbar   = 1.0 - (1.0 - ctou) / cgamma
-const cik      = (1.0 - (1.0 - ctou) / cgamma) * cgamma
-const clk      = ((1.0 - calfa) / calfa) * (crk / cw)
-const cky      = cfc * clk^(calfa - 1.0)
-const ciy      = cik * cky
-const ccy      = 1.0 - cg - cik * cky
-const crkky    = crk * cky
-const cwhlc    = (1.0 / clandaw) * (1.0 - calfa) / calfa * crk * cky / ccy
-const cwly     = 1.0 - crk * cky
-const conster  = (cr - 1.0) * 100.0
+sw07_core = @model SmetsWouters2007Core linear=true begin
+    @parameters begin
+        ctou_p       = 0.025
+        clandaw_p    = 1.5
+        cg_p         = 0.18
+        curvp_p      = 10.0
+        curvw_p      = 10.0
+        calfa_p      = 0.19280045641815527
+        csigma_p     = 1.3951928979514387
+        cfc_p        = 1.6149795879763305
+        cgy_p        = 0.5261212194708431
+        csadjcost_p  = 5.488197009060616
+        chabb_p      = 0.7124006351787524
+        cprobw_p     = 0.737541323772002
+        csigl_p      = 1.9198838416864004
+        cprobp_p     = 0.6562662602975502
+        cindw_p      = 0.5919983094973862
+        cindp_p      = 0.22835401911534914
+        czcap_p      = 0.5472131292389921
+        crpi_p       = 2.029467403441132
+        crr_p        = 0.8153248720213849
+        cry_p        = 0.08468690532858184
+        crdy_p       = 0.22292570806394757
+        crhoa_p      = 0.9587740953362461
+        crhob_p      = 0.18243934512556007
+        crhog_p      = 0.9761614150464989
+        crhoqs_p     = 0.7095693238736019
+        crhoms_p     = 0.1271314763130675
+        crhopinf_p   = 0.9038073405580113
+        crhow_p      = 0.9718537740244471
+        cmap_p       = 0.7448718466831306
+        cmaw_p       = 0.8881459266182488
+        constepinf_p = 0.8179822205381722
+        constebeta_p = 0.16065411471321542
+        constelab_p  = -0.10306516698580762
+        ctrend_p     = 0.43202637481051603
+        sig_ea       = 0.45178828166212176
+        sig_eb       = 0.24246070101377046
+        sig_eg       = 0.5200103192082884
+        sig_eqs      = 0.45010690608083065
+        sig_em       = 0.23983932548400175
+        sig_epinf    = 0.141123850778673
+        sig_ew       = 0.24439160123349973
+        # Derived steady-state ratios (:= DAG)
+        cpie_p     := 1.0 + constepinf_p / 100.0
+        cgamma_p   := 1.0 + ctrend_p / 100.0
+        cbeta_p    := 1.0 / (1.0 + constebeta_p / 100.0)
+        clandap_p  := cfc_p
+        cbetabar_p := cbeta_p * cgamma_p^(-csigma_p)
+        cr_p       := cpie_p / (cbeta_p * cgamma_p^(-csigma_p))
+        crk_p      := cbeta_p^(-1.0) * cgamma_p^csigma_p - (1.0 - ctou_p)
+        cw_p       := (calfa_p^calfa_p * (1.0 - calfa_p)^(1.0 - calfa_p) / (clandap_p * crk_p^calfa_p))^(1.0 / (1.0 - calfa_p))
+        cikbar_p   := 1.0 - (1.0 - ctou_p) / cgamma_p
+        cik_p      := (1.0 - (1.0 - ctou_p) / cgamma_p) * cgamma_p
+        clk_p      := ((1.0 - calfa_p) / calfa_p) * (crk_p / cw_p)
+        cky_p      := cfc_p * clk_p^(calfa_p - 1.0)
+        ciy_p      := cik_p * cky_p
+        ccy_p      := 1.0 - cg_p - cik_p * cky_p
+        crkky_p    := crk_p * cky_p
+        cwhlc_p    := (1.0 / clandaw_p) * (1.0 - calfa_p) / calfa_p * crk_p * cky_p / ccy_p
+        conster_p  := (cr_p - 1.0) * 100.0
+        cbg_p      := cbetabar_p * cgamma_p
+        hab_p      := chabb_p / cgamma_p
+    end
 
-# ═══════════════════════════════════════════════════════════════════════════
-# Build DSGESpec programmatically (40 vars, 7 shocks)
-# ═══════════════════════════════════════════════════════════════════════════
-#
-# We build the spec directly because the @dsge macro cannot interpolate
-# runtime values. The equations are the same as in the .mod file.
+    @variables ewma, epinfma,
+               zcapf, rkf, kf, pkf, cf, invef, yf, labf, wf, rrf,
+               mc, zcap, rk, k, pk, c, inve, y, lab, pinf, w, r,
+               a, b, g, qs, ms, spinf, sw,
+               kpf, kp
 
-# Variable ordering (must match Dynare for easy comparison)
-endog = [:labobs, :robs, :pinfobs, :dy, :dc, :dinve, :dw,
-         :ewma, :epinfma,
-         :zcapf, :rkf, :kf, :pkf, :cf, :invef, :yf, :labf, :wf, :rrf,
-         :mc, :zcap, :rk, :k, :pk, :c, :inve, :y, :lab, :pinf, :w, :r,
-         :a, :b, :g, :qs, :ms, :spinf, :sw,
-         :kpf, :kp]
+    @shocks begin
+        ea       ~ Normal(0, sig_ea)
+        eb       ~ Normal(0, sig_eb)
+        eg       ~ Normal(0, sig_eg)
+        eqs      ~ Normal(0, sig_eqs)
+        em       ~ Normal(0, sig_em)
+        epinf_sh ~ Normal(0, sig_epinf)
+        ew_sh    ~ Normal(0, sig_ew)
+    end
 
-exog = [:ea, :eb, :eg, :eqs, :em, :epinf_sh, :ew_sh]
-
-# Parameter names and values — include both deep and derived params
-param_names = [:ctou_p, :clandaw_p, :cg_p, :curvp_p, :curvw_p,
-               :calfa_p, :csigma_p, :cfc_p, :cgy_p,
-               :csadjcost_p, :chabb_p, :cprobw_p, :csigl_p, :cprobp_p,
-               :cindw_p, :cindp_p, :czcap_p,
-               :crpi_p, :crr_p, :cry_p, :crdy_p,
-               :crhoa_p, :crhob_p, :crhog_p, :crhoqs_p, :crhoms_p,
-               :crhopinf_p, :crhow_p,
-               :cmap_p, :cmaw_p,
-               :constepinf_p, :constebeta_p, :constelab_p, :ctrend_p,
-               :cbetabar_p, :cgamma_p, :crk_p, :cikbar_p,
-               :ccy_p, :ciy_p, :crkky_p, :cwhlc_p, :conster_p]
-
-param_values = Dict{Symbol,Float64}(
-    :ctou_p => ctou, :clandaw_p => clandaw, :cg_p => cg,
-    :curvp_p => curvp, :curvw_p => curvw,
-    :calfa_p => calfa, :csigma_p => csigma, :cfc_p => cfc, :cgy_p => cgy,
-    :csadjcost_p => csadjcost, :chabb_p => chabb,
-    :cprobw_p => cprobw, :csigl_p => csigl, :cprobp_p => cprobp,
-    :cindw_p => cindw, :cindp_p => cindp, :czcap_p => czcap,
-    :crpi_p => crpi, :crr_p => crr, :cry_p => cry, :crdy_p => crdy,
-    :crhoa_p => crhoa, :crhob_p => crhob, :crhog_p => crhog,
-    :crhoqs_p => crhoqs, :crhoms_p => crhoms,
-    :crhopinf_p => crhopinf, :crhow_p => crhow,
-    :cmap_p => cmap, :cmaw_p => cmaw,
-    :constepinf_p => constepinf, :constebeta_p => constebeta,
-    :constelab_p => constelab, :ctrend_p => ctrend,
-    :cbetabar_p => cbetabar, :cgamma_p => cgamma,
-    :crk_p => crk, :cikbar_p => cikbar,
-    :ccy_p => ccy, :ciy_p => ciy, :crkky_p => crkky,
-    :cwhlc_p => cwhlc, :conster_p => conster
-)
-
-# Variable index helpers
-vi = Dict(s => i for (i, s) in enumerate(endog))
-ei = Dict(s => i for (i, s) in enumerate(exog))
-
-# Build residual functions: f_i(y_t, y_lag, y_lead, eps, theta) -> scalar
-# Each equation is written as LHS - RHS = 0
-
-function _build_sw07_residual_fns(vi, ei)
-    fns = Function[]
-
-    # Helper to access parameter values
-    θ(p, th) = th[p]
-
-    # ── (1) Production function: a = calfa*rkf + (1-calfa)*wf ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:a]] - th[:calfa_p] * yt[vi[:rkf]] - (1.0 - th[:calfa_p]) * yt[vi[:wf]])
-
-    # ── (2) Capital utilization (flex): zcapf = (1/(czcap/(1-czcap)))*rkf ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:zcapf]] - (1.0 / (th[:czcap_p] / (1.0 - th[:czcap_p]))) * yt[vi[:rkf]])
-
-    # ── (3) Rental rate (flex): rkf = wf + labf - kf ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:rkf]] - yt[vi[:wf]] - yt[vi[:labf]] + yt[vi[:kf]])
-
-    # ── (4) Effective capital (flex): kf = kpf(-1) + zcapf ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:kf]] - yl[vi[:kpf]] - yt[vi[:zcapf]])
-
-    # ── (5) Investment Euler (flex) ──
-    push!(fns, (yt, yl, yle, eps, th) -> begin
-        cbg = th[:cbetabar_p] * th[:cgamma_p]
-        yt[vi[:invef]] -
-        (1.0 / (1.0 + cbg)) * yl[vi[:invef]] -
-        (cbg / (1.0 + cbg)) * yle[vi[:invef]] -
-        (1.0 / (th[:cgamma_p]^2 * th[:csadjcost_p])) / (1.0 + cbg) * yt[vi[:pkf]] -
-        yt[vi[:qs]]
-    end)
-
-    # ── (6) Value of capital (flex) ──
-    push!(fns, (yt, yl, yle, eps, th) -> begin
-        hab = th[:chabb_p] / th[:cgamma_p]
-        c3inv = 1.0 / ((1.0 - hab) / (th[:csigma_p] * (1.0 + hab)))
-        crk_val = th[:crk_p]
-        yt[vi[:pkf]] + yt[vi[:rrf]] -
-        c3inv * yt[vi[:b]] -
-        (crk_val / (crk_val + 1.0 - th[:ctou_p])) * yle[vi[:rkf]] -
-        ((1.0 - th[:ctou_p]) / (crk_val + 1.0 - th[:ctou_p])) * yle[vi[:pkf]]
-    end)
-
-    # ── (7) Consumption Euler (flex) ──
-    push!(fns, (yt, yl, yle, eps, th) -> begin
-        hab = th[:chabb_p] / th[:cgamma_p]
-        yt[vi[:cf]] -
-        hab / (1.0 + hab) * yl[vi[:cf]] -
-        (1.0 / (1.0 + hab)) * yle[vi[:cf]] -
-        ((th[:csigma_p] - 1.0) * th[:cwhlc_p] / (th[:csigma_p] * (1.0 + hab))) * (yt[vi[:labf]] - yle[vi[:labf]]) +
-        (1.0 - hab) / (th[:csigma_p] * (1.0 + hab)) * yt[vi[:rrf]] -
-        yt[vi[:b]]
-    end)
-
-    # ── (8) Resource constraint (flex): yf = ccy*cf + ciy*invef + g + crkky*zcapf ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:yf]] - th[:ccy_p] * yt[vi[:cf]] - th[:ciy_p] * yt[vi[:invef]] -
-        yt[vi[:g]] - th[:crkky_p] * yt[vi[:zcapf]])
-
-    # ── (9) Production function (flex): yf = cfc*(calfa*kf + (1-calfa)*labf + a) ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:yf]] - th[:cfc_p] * (th[:calfa_p] * yt[vi[:kf]] +
-        (1.0 - th[:calfa_p]) * yt[vi[:labf]] + yt[vi[:a]]))
-
-    # ── (10) Real wage (flex) ──
-    push!(fns, (yt, yl, yle, eps, th) -> begin
-        hab = th[:chabb_p] / th[:cgamma_p]
-        yt[vi[:wf]] - th[:csigl_p] * yt[vi[:labf]] -
-        (1.0 / (1.0 - hab)) * yt[vi[:cf]] +
-        (hab / (1.0 - hab)) * yl[vi[:cf]]
-    end)
-
-    # ── (11) Capital accumulation (flex): kpf = (1-cikbar)*kpf(-1) + cikbar*invef + cikbar*cgamma^2*csadjcost*qs ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:kpf]] - (1.0 - th[:cikbar_p]) * yl[vi[:kpf]] -
-        th[:cikbar_p] * yt[vi[:invef]] -
-        th[:cikbar_p] * th[:cgamma_p]^2 * th[:csadjcost_p] * yt[vi[:qs]])
-
-    # ── (12) Marginal cost: mc = calfa*rk + (1-calfa)*w - a ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:mc]] - th[:calfa_p] * yt[vi[:rk]] - (1.0 - th[:calfa_p]) * yt[vi[:w]] + yt[vi[:a]])
-
-    # ── (13) Capital utilization: zcap = (1/(czcap/(1-czcap)))*rk ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:zcap]] - (1.0 / (th[:czcap_p] / (1.0 - th[:czcap_p]))) * yt[vi[:rk]])
-
-    # ── (14) Rental rate: rk = w + lab - k ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:rk]] - yt[vi[:w]] - yt[vi[:lab]] + yt[vi[:k]])
-
-    # ── (15) Effective capital: k = kp(-1) + zcap ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:k]] - yl[vi[:kp]] - yt[vi[:zcap]])
-
-    # ── (16) Investment Euler (sticky) ──
-    push!(fns, (yt, yl, yle, eps, th) -> begin
-        cbg = th[:cbetabar_p] * th[:cgamma_p]
-        yt[vi[:inve]] -
-        (1.0 / (1.0 + cbg)) * yl[vi[:inve]] -
-        (cbg / (1.0 + cbg)) * yle[vi[:inve]] -
-        (1.0 / (th[:cgamma_p]^2 * th[:csadjcost_p])) / (1.0 + cbg) * yt[vi[:pk]] -
-        yt[vi[:qs]]
-    end)
-
-    # ── (17) Value of capital (sticky) ──
-    push!(fns, (yt, yl, yle, eps, th) -> begin
-        hab = th[:chabb_p] / th[:cgamma_p]
-        c3inv = 1.0 / ((1.0 - hab) / (th[:csigma_p] * (1.0 + hab)))
-        crk_val = th[:crk_p]
-        yt[vi[:pk]] + yt[vi[:r]] - yle[vi[:pinf]] -
-        c3inv * yt[vi[:b]] -
-        (crk_val / (crk_val + 1.0 - th[:ctou_p])) * yle[vi[:rk]] -
-        ((1.0 - th[:ctou_p]) / (crk_val + 1.0 - th[:ctou_p])) * yle[vi[:pk]]
-    end)
-
-    # ── (18) Consumption Euler (sticky) ──
-    push!(fns, (yt, yl, yle, eps, th) -> begin
-        hab = th[:chabb_p] / th[:cgamma_p]
-        yt[vi[:c]] -
-        hab / (1.0 + hab) * yl[vi[:c]] -
-        (1.0 / (1.0 + hab)) * yle[vi[:c]] -
-        ((th[:csigma_p] - 1.0) * th[:cwhlc_p] / (th[:csigma_p] * (1.0 + hab))) * (yt[vi[:lab]] - yle[vi[:lab]]) +
-        (1.0 - hab) / (th[:csigma_p] * (1.0 + hab)) * (yt[vi[:r]] - yle[vi[:pinf]]) -
-        yt[vi[:b]]
-    end)
-
-    # ── (19) Resource constraint (sticky): y = ccy*c + ciy*inve + g + crkky*zcap ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:y]] - th[:ccy_p] * yt[vi[:c]] - th[:ciy_p] * yt[vi[:inve]] -
-        yt[vi[:g]] - th[:crkky_p] * yt[vi[:zcap]])
-
-    # ── (20) Production function (sticky): y = cfc*(calfa*k + (1-calfa)*lab + a) ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:y]] - th[:cfc_p] * (th[:calfa_p] * yt[vi[:k]] +
-        (1.0 - th[:calfa_p]) * yt[vi[:lab]] + yt[vi[:a]]))
-
-    # ── (21) NKPC (inflation) ──
-    push!(fns, (yt, yl, yle, eps, th) -> begin
-        cbg = th[:cbetabar_p] * th[:cgamma_p]
-        denom = 1.0 + cbg * th[:cindp_p]
-        slope = ((1.0 - th[:cprobp_p]) * (1.0 - cbg * th[:cprobp_p]) / th[:cprobp_p]) /
-                ((th[:cfc_p] - 1.0) * th[:curvp_p] + 1.0)
-        yt[vi[:pinf]] -
-        (1.0 / denom) * (cbg * yle[vi[:pinf]] + th[:cindp_p] * yl[vi[:pinf]] + slope * yt[vi[:mc]]) -
-        yt[vi[:spinf]]
-    end)
-
-    # ── (22) Wage Phillips curve ──
-    push!(fns, (yt, yl, yle, eps, th) -> begin
-        cbg = th[:cbetabar_p] * th[:cgamma_p]
-        hab = th[:chabb_p] / th[:cgamma_p]
-        wage_slope = (1.0 - th[:cprobw_p]) * (1.0 - cbg * th[:cprobw_p]) /
-                     ((1.0 + cbg) * th[:cprobw_p]) *
-                     (1.0 / ((th[:clandaw_p] - 1.0) * th[:curvw_p] + 1.0))
-        yt[vi[:w]] -
-        (1.0 / (1.0 + cbg)) * yl[vi[:w]] -
-        (cbg / (1.0 + cbg)) * yle[vi[:w]] -
-        (th[:cindw_p] / (1.0 + cbg)) * yl[vi[:pinf]] +
-        (1.0 + cbg * th[:cindw_p]) / (1.0 + cbg) * yt[vi[:pinf]] -
-        (cbg / (1.0 + cbg)) * yle[vi[:pinf]] -
-        wage_slope * (th[:csigl_p] * yt[vi[:lab]] +
-                      (1.0 / (1.0 - hab)) * yt[vi[:c]] -
-                      (hab / (1.0 - hab)) * yl[vi[:c]] -
-                      yt[vi[:w]]) -
-        yt[vi[:sw]]
-    end)
-
-    # ── (23) Taylor rule ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:r]] -
-        th[:crpi_p] * (1.0 - th[:crr_p]) * yt[vi[:pinf]] -
-        th[:cry_p] * (1.0 - th[:crr_p]) * (yt[vi[:y]] - yt[vi[:yf]]) -
-        th[:crdy_p] * (yt[vi[:y]] - yt[vi[:yf]] - yl[vi[:y]] + yl[vi[:yf]]) -
-        th[:crr_p] * yl[vi[:r]] -
-        yt[vi[:ms]])
-
-    # ── (24) Capital accumulation (sticky): kp = (1-cikbar)*kp(-1) + cikbar*inve + cikbar*cgamma^2*csadjcost*qs ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:kp]] - (1.0 - th[:cikbar_p]) * yl[vi[:kp]] -
-        th[:cikbar_p] * yt[vi[:inve]] -
-        th[:cikbar_p] * th[:cgamma_p]^2 * th[:csadjcost_p] * yt[vi[:qs]])
-
-    # ── (25) Technology: a = crhoa*a(-1) + ea ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:a]] - th[:crhoa_p] * yl[vi[:a]] - eps[ei[:ea]])
-
-    # ── (26) Risk premium: b = crhob*b(-1) + eb ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:b]] - th[:crhob_p] * yl[vi[:b]] - eps[ei[:eb]])
-
-    # ── (27) Government spending: g = crhog*g(-1) + eg + cgy*ea ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:g]] - th[:crhog_p] * yl[vi[:g]] - eps[ei[:eg]] - th[:cgy_p] * eps[ei[:ea]])
-
-    # ── (28) Investment-specific technology: qs = crhoqs*qs(-1) + eqs ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:qs]] - th[:crhoqs_p] * yl[vi[:qs]] - eps[ei[:eqs]])
-
-    # ── (29) Monetary policy: ms = crhoms*ms(-1) + em ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:ms]] - th[:crhoms_p] * yl[vi[:ms]] - eps[ei[:em]])
-
-    # ── (30) Price markup (ARMA): spinf = crhopinf*spinf(-1) + epinf - cmap*epinfma(-1) ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:spinf]] - th[:crhopinf_p] * yl[vi[:spinf]] -
-        eps[ei[:epinf_sh]] + th[:cmap_p] * yl[vi[:epinfma]])
-
-    # ── (31) Price markup MA auxiliary: epinfma = epinf ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:epinfma]] - eps[ei[:epinf_sh]])
-
-    # ── (32) Wage markup (ARMA): sw = crhow*sw(-1) + ew - cmaw*ewma(-1) ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:sw]] - th[:crhow_p] * yl[vi[:sw]] -
-        eps[ei[:ew_sh]] + th[:cmaw_p] * yl[vi[:ewma]])
-
-    # ── (33) Wage markup MA auxiliary: ewma = ew ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:ewma]] - eps[ei[:ew_sh]])
-
-    # ── (34) Output growth: dy = y - y(-1) + ctrend ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:dy]] - yt[vi[:y]] + yl[vi[:y]] - th[:ctrend_p])
-
-    # ── (35) Consumption growth: dc = c - c(-1) + ctrend ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:dc]] - yt[vi[:c]] + yl[vi[:c]] - th[:ctrend_p])
-
-    # ── (36) Investment growth: dinve = inve - inve(-1) + ctrend ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:dinve]] - yt[vi[:inve]] + yl[vi[:inve]] - th[:ctrend_p])
-
-    # ── (37) Wage growth: dw = w - w(-1) + ctrend ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:dw]] - yt[vi[:w]] + yl[vi[:w]] - th[:ctrend_p])
-
-    # ── (38) Inflation observation: pinfobs = pinf + constepinf ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:pinfobs]] - yt[vi[:pinf]] - th[:constepinf_p])
-
-    # ── (39) Interest rate observation: robs = r + conster ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:robs]] - yt[vi[:r]] - th[:conster_p])
-
-    # ── (40) Hours observation: labobs = lab + constelab ──
-    push!(fns, (yt, yl, yle, eps, th) ->
-        yt[vi[:labobs]] - yt[vi[:lab]] - th[:constelab_p])
-
-    return fns
-end
-
-residual_fns = _build_sw07_residual_fns(vi, ei)
-
-# Verify equation count
-@assert length(residual_fns) == length(endog) "Need $(length(endog)) equations, got $(length(residual_fns))"
-
-# ── Determine forward-looking variables (#223: distinct lead variables) ──
-forward_vars = Set{Int}()
-n = length(endog)
-y_test = zeros(n)
-ε_test = zeros(length(exog))
-for fn in residual_fns
-    # Check which y_lead entries move the residual
-    r1 = fn(y_test, y_test, y_test, ε_test, param_values)
-    for j in 1:n
-        y_lead_plus = copy(y_test)
-        y_lead_plus[j] = 1.0
-        r2 = fn(y_test, y_test, y_lead_plus, ε_test, param_values)
-        if abs(r2 - r1) > 1e-12
-            push!(forward_vars, j)
-        end
+    @equations begin
+        :mc_flex    => a[t] = calfa_p * rkf[t] + (1.0 - calfa_p) * wf[t]
+        :zcap_flex  => zcapf[t] = (1.0 / (czcap_p / (1.0 - czcap_p))) * rkf[t]
+        :rk_flex    => rkf[t] = wf[t] + labf[t] - kf[t]
+        :k_flex     => kf[t] = kpf[t - 1] + zcapf[t]
+        :inv_flex   => invef[t] = (1.0 / (1.0 + cbg_p)) * invef[t - 1] + (cbg_p / (1.0 + cbg_p)) * 𝔼[invef[t + 1]] + (1.0 / (cgamma_p^2 * csadjcost_p)) / (1.0 + cbg_p) * pkf[t] + qs[t]
+        :q_flex     => pkf[t] + rrf[t] = (1.0 / ((1.0 - hab_p) / (csigma_p * (1.0 + hab_p)))) * b[t] + (crk_p / (crk_p + 1.0 - ctou_p)) * 𝔼[rkf[t + 1]] + ((1.0 - ctou_p) / (crk_p + 1.0 - ctou_p)) * 𝔼[pkf[t + 1]]
+        :c_flex     => cf[t] = (hab_p / (1.0 + hab_p)) * cf[t - 1] + (1.0 / (1.0 + hab_p)) * 𝔼[cf[t + 1]] + ((csigma_p - 1.0) * cwhlc_p / (csigma_p * (1.0 + hab_p))) * (labf[t] - 𝔼[labf[t + 1]]) - ((1.0 - hab_p) / (csigma_p * (1.0 + hab_p))) * rrf[t] + b[t]
+        :res_flex   => yf[t] = ccy_p * cf[t] + ciy_p * invef[t] + g[t] + crkky_p * zcapf[t]
+        :prod_flex  => yf[t] = cfc_p * (calfa_p * kf[t] + (1.0 - calfa_p) * labf[t] + a[t])
+        :w_flex     => wf[t] = csigl_p * labf[t] + (1.0 / (1.0 - hab_p)) * cf[t] - (hab_p / (1.0 - hab_p)) * cf[t - 1]
+        :kp_flex    => kpf[t] = (1.0 - cikbar_p) * kpf[t - 1] + cikbar_p * invef[t] + cikbar_p * cgamma_p^2 * csadjcost_p * qs[t]
+        :mc_sticky  => mc[t] = calfa_p * rk[t] + (1.0 - calfa_p) * w[t] - a[t]
+        :zcap_st    => zcap[t] = (1.0 / (czcap_p / (1.0 - czcap_p))) * rk[t]
+        :rk_st      => rk[t] = w[t] + lab[t] - k[t]
+        :k_st       => k[t] = kp[t - 1] + zcap[t]
+        :inv_st     => inve[t] = (1.0 / (1.0 + cbg_p)) * inve[t - 1] + (cbg_p / (1.0 + cbg_p)) * 𝔼[inve[t + 1]] + (1.0 / (cgamma_p^2 * csadjcost_p)) / (1.0 + cbg_p) * pk[t] + qs[t]
+        :q_st       => pk[t] + r[t] - 𝔼[pinf[t + 1]] = (1.0 / ((1.0 - hab_p) / (csigma_p * (1.0 + hab_p)))) * b[t] + (crk_p / (crk_p + 1.0 - ctou_p)) * 𝔼[rk[t + 1]] + ((1.0 - ctou_p) / (crk_p + 1.0 - ctou_p)) * 𝔼[pk[t + 1]]
+        :c_st       => c[t] = (hab_p / (1.0 + hab_p)) * c[t - 1] + (1.0 / (1.0 + hab_p)) * 𝔼[c[t + 1]] + ((csigma_p - 1.0) * cwhlc_p / (csigma_p * (1.0 + hab_p))) * (lab[t] - 𝔼[lab[t + 1]]) - ((1.0 - hab_p) / (csigma_p * (1.0 + hab_p))) * (r[t] - 𝔼[pinf[t + 1]]) + b[t]
+        :res_st     => y[t] = ccy_p * c[t] + ciy_p * inve[t] + g[t] + crkky_p * zcap[t]
+        :prod_st    => y[t] = cfc_p * (calfa_p * k[t] + (1.0 - calfa_p) * lab[t] + a[t])
+        :nkpc       => pinf[t] = (1.0 / (1.0 + cbg_p * cindp_p)) * (cbg_p * 𝔼[pinf[t + 1]] + cindp_p * pinf[t - 1] + (((1.0 - cprobp_p) * (1.0 - cbg_p * cprobp_p) / cprobp_p) / ((cfc_p - 1.0) * curvp_p + 1.0)) * mc[t]) + spinf[t]
+        :wpc        => w[t] = (1.0 / (1.0 + cbg_p)) * w[t - 1] + (cbg_p / (1.0 + cbg_p)) * 𝔼[w[t + 1]] + (cindw_p / (1.0 + cbg_p)) * pinf[t - 1] - ((1.0 + cbg_p * cindw_p) / (1.0 + cbg_p)) * pinf[t] + (cbg_p / (1.0 + cbg_p)) * 𝔼[pinf[t + 1]] + ((1.0 - cprobw_p) * (1.0 - cbg_p * cprobw_p) / ((1.0 + cbg_p) * cprobw_p) * (1.0 / ((clandaw_p - 1.0) * curvw_p + 1.0))) * (csigl_p * lab[t] + (1.0 / (1.0 - hab_p)) * c[t] - (hab_p / (1.0 - hab_p)) * c[t - 1] - w[t]) + sw[t]
+        :taylor     => r[t] = crpi_p * (1.0 - crr_p) * pinf[t] + cry_p * (1.0 - crr_p) * (y[t] - yf[t]) + crdy_p * (y[t] - yf[t] - y[t - 1] + yf[t - 1]) + crr_p * r[t - 1] + ms[t]
+        :kp_st      => kp[t] = (1.0 - cikbar_p) * kp[t - 1] + cikbar_p * inve[t] + cikbar_p * cgamma_p^2 * csadjcost_p * qs[t]
+        :a_proc     => a[t] = crhoa_p * a[t - 1] + ea[t]
+        :b_proc     => b[t] = crhob_p * b[t - 1] + eb[t]
+        :g_proc     => g[t] = crhog_p * g[t - 1] + eg[t] + cgy_p * ea[t]
+        :qs_proc    => qs[t] = crhoqs_p * qs[t - 1] + eqs[t]
+        :ms_proc    => ms[t] = crhoms_p * ms[t - 1] + em[t]
+        :spinf_proc => spinf[t] = crhopinf_p * spinf[t - 1] + epinf_sh[t] - cmap_p * epinfma[t - 1]
+        :epinf_ma   => epinfma[t] = epinf_sh[t]
+        :sw_proc    => sw[t] = crhow_p * sw[t - 1] + ew_sh[t] - cmaw_p * ewma[t - 1]
+        :ew_ma      => ewma[t] = ew_sh[t]
     end
 end
-forward_indices = sort!(collect(forward_vars))
-n_expect = length(forward_indices)
+
+const _sw07_cpie    = 1.0 + constepinf / 100.0
+const _sw07_cgamma  = 1.0 + ctrend / 100.0
+const _sw07_cbeta   = 1.0 / (1.0 + constebeta / 100.0)
+const _sw07_conster = (_sw07_cpie / (_sw07_cbeta * _sw07_cgamma^(-csigma)) - 1.0) * 100.0
+
+sw07_obs = @observe SW07Obs begin
+    @parameters begin
+        ctrend_obs     = 0.43202637481051603
+        constepinf_obs = 0.8179822205381722
+        conster_obs    = 1.584478051588351
+        constelab_obs  = -0.10306516698580762
+        sigma_me       = 1e-4
+    end
+    dy_obs[t]      ~ y[t] - y[t - 1] + ctrend_obs + Normal(0, sigma_me)
+    dc_obs[t]      ~ c[t] - c[t - 1] + ctrend_obs + Normal(0, sigma_me)
+    dinve_obs[t]   ~ inve[t] - inve[t - 1] + ctrend_obs + Normal(0, sigma_me)
+    dw_obs[t]      ~ w[t] - w[t - 1] + ctrend_obs + Normal(0, sigma_me)
+    pinfobs_obs[t] ~ pinf[t] + constepinf_obs + Normal(0, sigma_me)
+    robs_obs[t]    ~ r[t] + conster_obs + Normal(0, sigma_me)
+    labobs_obs[t]  ~ lab[t] + constelab_obs + Normal(0, sigma_me)
+end
+
+sw07_priors = @priors begin
+    crhoa_p ~ BetaMS(0.5, 0.2) in (0.01, 0.999)
+    crhob_p ~ BetaMS(0.5, 0.2) in (0.01, 0.999)
+    crr_p   ~ BetaMS(0.75, 0.1) in (0.01, 0.999)
+end
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 2. Full 40-variable SW07 @model (includes observation identities for
+#    1-to-1 comparison against reference steady_state / IRFs / VD)
+# ═══════════════════════════════════════════════════════════════════════════
+
+sw07_econ = @model SmetsWouters2007 linear=true begin
+    @parameters begin
+        ctou_p       = 0.025
+        clandaw_p    = 1.5
+        cg_p         = 0.18
+        curvp_p      = 10.0
+        curvw_p      = 10.0
+        calfa_p      = 0.19280045641815527
+        csigma_p     = 1.3951928979514387
+        cfc_p        = 1.6149795879763305
+        cgy_p        = 0.5261212194708431
+        csadjcost_p  = 5.488197009060616
+        chabb_p      = 0.7124006351787524
+        cprobw_p     = 0.737541323772002
+        csigl_p      = 1.9198838416864004
+        cprobp_p     = 0.6562662602975502
+        cindw_p      = 0.5919983094973862
+        cindp_p      = 0.22835401911534914
+        czcap_p      = 0.5472131292389921
+        crpi_p       = 2.029467403441132
+        crr_p        = 0.8153248720213849
+        cry_p        = 0.08468690532858184
+        crdy_p       = 0.22292570806394757
+        crhoa_p      = 0.9587740953362461
+        crhob_p      = 0.18243934512556007
+        crhog_p      = 0.9761614150464989
+        crhoqs_p     = 0.7095693238736019
+        crhoms_p     = 0.1271314763130675
+        crhopinf_p   = 0.9038073405580113
+        crhow_p      = 0.9718537740244471
+        cmap_p       = 0.7448718466831306
+        cmaw_p       = 0.8881459266182488
+        constepinf_p = 0.8179822205381722
+        constebeta_p = 0.16065411471321542
+        constelab_p  = -0.10306516698580762
+        ctrend_p     = 0.43202637481051603
+        sig_ea       = 0.45178828166212176
+        sig_eb       = 0.24246070101377046
+        sig_eg       = 0.5200103192082884
+        sig_eqs      = 0.45010690608083065
+        sig_em       = 0.23983932548400175
+        sig_epinf    = 0.141123850778673
+        sig_ew       = 0.24439160123349973
+        # Derived steady-state ratios (:= DAG)
+        cpie_p     := 1.0 + constepinf_p / 100.0
+        cgamma_p   := 1.0 + ctrend_p / 100.0
+        cbeta_p    := 1.0 / (1.0 + constebeta_p / 100.0)
+        clandap_p  := cfc_p
+        cbetabar_p := cbeta_p * cgamma_p^(-csigma_p)
+        cr_p       := cpie_p / (cbeta_p * cgamma_p^(-csigma_p))
+        crk_p      := cbeta_p^(-1.0) * cgamma_p^csigma_p - (1.0 - ctou_p)
+        cw_p       := (calfa_p^calfa_p * (1.0 - calfa_p)^(1.0 - calfa_p) / (clandap_p * crk_p^calfa_p))^(1.0 / (1.0 - calfa_p))
+        cikbar_p   := 1.0 - (1.0 - ctou_p) / cgamma_p
+        cik_p      := (1.0 - (1.0 - ctou_p) / cgamma_p) * cgamma_p
+        clk_p      := ((1.0 - calfa_p) / calfa_p) * (crk_p / cw_p)
+        cky_p      := cfc_p * clk_p^(calfa_p - 1.0)
+        ciy_p      := cik_p * cky_p
+        ccy_p      := 1.0 - cg_p - cik_p * cky_p
+        crkky_p    := crk_p * cky_p
+        cwhlc_p    := (1.0 / clandaw_p) * (1.0 - calfa_p) / calfa_p * crk_p * cky_p / ccy_p
+        conster_p  := (cr_p - 1.0) * 100.0
+        cbg_p      := cbetabar_p * cgamma_p
+        hab_p      := chabb_p / cgamma_p
+    end
+
+    @variables labobs, robs, pinfobs, dy, dc, dinve, dw,
+               ewma, epinfma,
+               zcapf, rkf, kf, pkf, cf, invef, yf, labf, wf, rrf,
+               mc, zcap, rk, k, pk, c, inve, y, lab, pinf, w, r,
+               a, b, g, qs, ms, spinf, sw,
+               kpf, kp
+
+    @shocks begin
+        ea       ~ Normal(0, sig_ea)
+        eb       ~ Normal(0, sig_eb)
+        eg       ~ Normal(0, sig_eg)
+        eqs      ~ Normal(0, sig_eqs)
+        em       ~ Normal(0, sig_em)
+        epinf_sh ~ Normal(0, sig_epinf)
+        ew_sh    ~ Normal(0, sig_ew)
+    end
+
+    @equations begin
+        :mc_flex    => a[t] = calfa_p * rkf[t] + (1.0 - calfa_p) * wf[t]
+        :zcap_flex  => zcapf[t] = (1.0 / (czcap_p / (1.0 - czcap_p))) * rkf[t]
+        :rk_flex    => rkf[t] = wf[t] + labf[t] - kf[t]
+        :k_flex     => kf[t] = kpf[t - 1] + zcapf[t]
+        :inv_flex   => invef[t] = (1.0 / (1.0 + cbg_p)) * invef[t - 1] + (cbg_p / (1.0 + cbg_p)) * 𝔼[invef[t + 1]] + (1.0 / (cgamma_p^2 * csadjcost_p)) / (1.0 + cbg_p) * pkf[t] + qs[t]
+        :q_flex     => pkf[t] + rrf[t] = (1.0 / ((1.0 - hab_p) / (csigma_p * (1.0 + hab_p)))) * b[t] + (crk_p / (crk_p + 1.0 - ctou_p)) * 𝔼[rkf[t + 1]] + ((1.0 - ctou_p) / (crk_p + 1.0 - ctou_p)) * 𝔼[pkf[t + 1]]
+        :c_flex     => cf[t] = (hab_p / (1.0 + hab_p)) * cf[t - 1] + (1.0 / (1.0 + hab_p)) * 𝔼[cf[t + 1]] + ((csigma_p - 1.0) * cwhlc_p / (csigma_p * (1.0 + hab_p))) * (labf[t] - 𝔼[labf[t + 1]]) - ((1.0 - hab_p) / (csigma_p * (1.0 + hab_p))) * rrf[t] + b[t]
+        :res_flex   => yf[t] = ccy_p * cf[t] + ciy_p * invef[t] + g[t] + crkky_p * zcapf[t]
+        :prod_flex  => yf[t] = cfc_p * (calfa_p * kf[t] + (1.0 - calfa_p) * labf[t] + a[t])
+        :w_flex     => wf[t] = csigl_p * labf[t] + (1.0 / (1.0 - hab_p)) * cf[t] - (hab_p / (1.0 - hab_p)) * cf[t - 1]
+        :kp_flex    => kpf[t] = (1.0 - cikbar_p) * kpf[t - 1] + cikbar_p * invef[t] + cikbar_p * cgamma_p^2 * csadjcost_p * qs[t]
+        :mc_sticky  => mc[t] = calfa_p * rk[t] + (1.0 - calfa_p) * w[t] - a[t]
+        :zcap_st    => zcap[t] = (1.0 / (czcap_p / (1.0 - czcap_p))) * rk[t]
+        :rk_st      => rk[t] = w[t] + lab[t] - k[t]
+        :k_st       => k[t] = kp[t - 1] + zcap[t]
+        :inv_st     => inve[t] = (1.0 / (1.0 + cbg_p)) * inve[t - 1] + (cbg_p / (1.0 + cbg_p)) * 𝔼[inve[t + 1]] + (1.0 / (cgamma_p^2 * csadjcost_p)) / (1.0 + cbg_p) * pk[t] + qs[t]
+        :q_st       => pk[t] + r[t] - 𝔼[pinf[t + 1]] = (1.0 / ((1.0 - hab_p) / (csigma_p * (1.0 + hab_p)))) * b[t] + (crk_p / (crk_p + 1.0 - ctou_p)) * 𝔼[rk[t + 1]] + ((1.0 - ctou_p) / (crk_p + 1.0 - ctou_p)) * 𝔼[pk[t + 1]]
+        :c_st       => c[t] = (hab_p / (1.0 + hab_p)) * c[t - 1] + (1.0 / (1.0 + hab_p)) * 𝔼[c[t + 1]] + ((csigma_p - 1.0) * cwhlc_p / (csigma_p * (1.0 + hab_p))) * (lab[t] - 𝔼[lab[t + 1]]) - ((1.0 - hab_p) / (csigma_p * (1.0 + hab_p))) * (r[t] - 𝔼[pinf[t + 1]]) + b[t]
+        :res_st     => y[t] = ccy_p * c[t] + ciy_p * inve[t] + g[t] + crkky_p * zcap[t]
+        :prod_st    => y[t] = cfc_p * (calfa_p * k[t] + (1.0 - calfa_p) * lab[t] + a[t])
+        :nkpc       => pinf[t] = (1.0 / (1.0 + cbg_p * cindp_p)) * (cbg_p * 𝔼[pinf[t + 1]] + cindp_p * pinf[t - 1] + (((1.0 - cprobp_p) * (1.0 - cbg_p * cprobp_p) / cprobp_p) / ((cfc_p - 1.0) * curvp_p + 1.0)) * mc[t]) + spinf[t]
+        :wpc        => w[t] = (1.0 / (1.0 + cbg_p)) * w[t - 1] + (cbg_p / (1.0 + cbg_p)) * 𝔼[w[t + 1]] + (cindw_p / (1.0 + cbg_p)) * pinf[t - 1] - ((1.0 + cbg_p * cindw_p) / (1.0 + cbg_p)) * pinf[t] + (cbg_p / (1.0 + cbg_p)) * 𝔼[pinf[t + 1]] + ((1.0 - cprobw_p) * (1.0 - cbg_p * cprobw_p) / ((1.0 + cbg_p) * cprobw_p) * (1.0 / ((clandaw_p - 1.0) * curvw_p + 1.0))) * (csigl_p * lab[t] + (1.0 / (1.0 - hab_p)) * c[t] - (hab_p / (1.0 - hab_p)) * c[t - 1] - w[t]) + sw[t]
+        :taylor     => r[t] = crpi_p * (1.0 - crr_p) * pinf[t] + cry_p * (1.0 - crr_p) * (y[t] - yf[t]) + crdy_p * (y[t] - yf[t] - y[t - 1] + yf[t - 1]) + crr_p * r[t - 1] + ms[t]
+        :kp_st      => kp[t] = (1.0 - cikbar_p) * kp[t - 1] + cikbar_p * inve[t] + cikbar_p * cgamma_p^2 * csadjcost_p * qs[t]
+        :a_proc     => a[t] = crhoa_p * a[t - 1] + ea[t]
+        :b_proc     => b[t] = crhob_p * b[t - 1] + eb[t]
+        :g_proc     => g[t] = crhog_p * g[t - 1] + eg[t] + cgy_p * ea[t]
+        :qs_proc    => qs[t] = crhoqs_p * qs[t - 1] + eqs[t]
+        :ms_proc    => ms[t] = crhoms_p * ms[t - 1] + em[t]
+        :spinf_proc => spinf[t] = crhopinf_p * spinf[t - 1] + epinf_sh[t] - cmap_p * epinfma[t - 1]
+        :epinf_ma   => epinfma[t] = epinf_sh[t]
+        :sw_proc    => sw[t] = crhow_p * sw[t - 1] + ew_sh[t] - cmaw_p * ewma[t - 1]
+        :ew_ma      => ewma[t] = ew_sh[t]
+        :dy_obs     => dy[t] = y[t] - y[t - 1] + ctrend_p
+        :dc_obs     => dc[t] = c[t] - c[t - 1] + ctrend_p
+        :dinve_obs  => dinve[t] = inve[t] - inve[t - 1] + ctrend_p
+        :dw_obs     => dw[t] = w[t] - w[t - 1] + ctrend_p
+        :pinf_obs   => pinfobs[t] = pinf[t] + constepinf_p
+        :r_obs      => robs[t] = r[t] + conster_p
+        :lab_obs    => labobs[t] = lab[t] + constelab_p
+    end
+end
+
+econ = sw07_econ
+sol = solve(sw07_econ; method=:gensys)
+spec = sol.spec
+endog = spec.endog
+exog = spec.exog
+vi = Dict(s => i for (i, s) in enumerate(endog))
+ei = Dict(s => i for (i, s) in enumerate(exog))
+param_values = spec.param_values
+n_expect = spec.n_expect
+
+println("\nSW07 v2 @model built: $(length(endog)) endogenous, $(length(exog)) exogenous")
 println("Forward-looking variables: $n_expect")
-println("  Indices: $forward_indices")
-
-# Equations as placeholder expressions (not used for linear models)
-equations = Expr[:(0 + 0) for _ in 1:n]
-
-# Build spec
-spec = MacroEconometricModels.ModelSpec{Float64}(
-    endog, exog, param_names, param_values,
-    equations, residual_fns,
-    n_expect, forward_indices, Float64[], nothing;
-    linear=true
-)
-
-println("\nModel built: $(spec.n_endog) endogenous, $(spec.n_exog) exogenous")
-println("linear = ", spec.linear)
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Solve
-# ═══════════════════════════════════════════════════════════════════════════
-sol = solve(spec; method=:gensys)
-println("\nis_determined = ", is_determined(sol))
+println("is_determined = ", is_determined(sol))
 println("is_stable     = ", is_stable(sol))
-
-# Check that model variables have zero SS
-model_var_start = vi[:zcapf]  # first model variable after obs/aux
-model_ss = sol.spec.steady_state[model_var_start:end]
-println("All model-variable SS = 0? ", all(model_ss .== 0.0))

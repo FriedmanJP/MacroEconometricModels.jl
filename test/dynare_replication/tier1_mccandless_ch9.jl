@@ -26,68 +26,48 @@ using MacroEconometricModels, MAT, Printf
 # y_ss = 1.2354253034478417
 # m_ss = p*D*g*c/(g-beta) = 0.9186587004630856
 
-spec = @dsge begin
-    parameters: beta_disc = 0.99, delta = 0.025, theta = 0.36,
-                B_param = -2.5804987621875424,
-                gamma_ar = 0.95, pi_ar = 0.48, D_coef = 0.01
-    endogenous: w, r, c, k, h, m, p, log_g, log_lam, y
-    exogenous: eps_g, eps_lambda
-
-    # (9.1) Budget constraint:
-    # Dynare: c + k(+1) + m/p = w*h + r*k + (1-delta)*k + m(-1)/p + (g-1)*m(-1)/p
-    # Our timing: k(+1)→k[t], k→k[t-1], m→m[t], m(-1)→m[t-1]
-    c[t] + k[t] + m[t]/p[t] = w[t]*h[t] + r[t]*k[t-1] + (1-delta)*k[t-1] + m[t-1]/p[t] + (exp(log_g[t])-1)*m[t-1]/p[t]
-
-    # (9.2) Euler equation money:
-    # 1/c = beta*p/(c(+1)*p(+1)) + D*p/m
-    1/c[t] = beta_disc * p[t] / (c[t+1]*p[t+1]) + D_coef * p[t] / m[t]
-
-    # (9.3) FOC hours:
-    # 1/c = -B/w  →  w/c = -B  →  1/c = -B_param/w
-    1/c[t] = -B_param / w[t]
-
-    # (9.4) FOC capital:
-    # 1/c = beta/c(+1)*(r(+1)+1-delta)
-    # With predetermined k: r(+1) uses k(+1) which is our k[t]
-    1/c[t] = beta_disc / c[t+1] * (r[t+1] + 1 - delta)
-
-    # Money growth definition: m = g*m(-1)
-    # Our timing: m[t] = g[t] * m[t-1]
-    m[t] = exp(log_g[t]) * m[t-1]
-
-    # Production function: y = lambda*k^theta*h^(1-theta)
-    # With predetermined k: uses k which is our k[t-1]
-    y[t] = exp(log_lam[t]) * k[t-1]^theta * h[t]^(1-theta)
-
-    # Firm FOC labor: w = (1-theta)*lambda*k^theta*h^(-theta)
-    w[t] = (1-theta) * exp(log_lam[t]) * k[t-1]^theta * h[t]^(-theta)
-
-    # Firm FOC capital: r = theta*lambda*(k/h)^(theta-1)
-    r[t] = theta * exp(log_lam[t]) * (k[t-1] / h[t])^(theta-1)
-
-    # Money growth process: log(g) = (1-pi)*log(g_bar) + pi*log(g(-1)) + eps_g
-    # g_bar=1 → log(g_bar)=0, so: log_g[t] = pi*log_g[t-1] + 0.01*eps_g[t]
-    log_g[t] = pi_ar * log_g[t-1] + 0.01 * eps_g[t]
-
-    # TFP process: log(lambda) = gamma*log(lambda(-1)) + eps_lambda
-    # log_lam[t] = gamma*log_lam[t-1] + 0.01*eps_lambda[t]
-    log_lam[t] = gamma_ar * log_lam[t-1] + 0.01 * eps_lambda[t]
-
-    steady_state = begin
-        r_ss = 1/beta_disc - 1 + delta
-        w_ss = (1-theta)*(r_ss/theta)^(theta/(theta-1))
-        c_ss = -w_ss/B_param
-        k_ss = c_ss / ((r_ss*(1-theta)/(w_ss*theta))^(1-theta) - delta)
-        h_ss = r_ss*(1-theta)/(w_ss*theta)*k_ss
-        y_ss = k_ss*(r_ss*(1-theta)/(w_ss*theta))^(1-theta)
-        g_ss = 1.0
-        lambda_ss = 1.0
-        p_ss = 1.0
-        m_ss = p_ss * D_coef * g_ss * c_ss / (g_ss - beta_disc)
-        log_g_ss = 0.0     # log(1) = 0
-        log_lam_ss = 0.0   # log(1) = 0
-        # Order: w, r, c, k, h, m, p, log_g, log_lam, y
-        [w_ss, r_ss, c_ss, k_ss, h_ss, m_ss, p_ss, log_g_ss, log_lam_ss, y_ss]
+spec = @model McCandlessCh9 begin
+    @parameters begin
+        beta_disc = 0.99
+        delta = 0.025
+        theta = 0.36
+        B_param = -2.5804987621875424
+        gamma_ar = 0.95
+        pi_ar = 0.48
+        D_coef = 0.01
+    end
+    @variables w, r, c, k, h, m, p, log_g, log_lam, y
+    @shocks begin
+        eps_g ~ Normal(0, 1)
+        eps_lambda ~ Normal(0, 1)
+    end
+    @equations begin
+        :budget   => c[t] + k[t] + m[t] / p[t] = w[t] * h[t] + r[t] * k[t - 1] + (1 - delta) * k[t - 1] + m[t - 1] / p[t] + (exp(log_g[t]) - 1) * m[t - 1] / p[t]
+        :m_euler  => 1 / c[t] = beta_disc * 𝔼[p[t] / (c[t + 1] * p[t + 1])] + D_coef * p[t] / m[t]
+        :hours    => 1 / c[t] = -B_param / w[t]
+        :k_euler  => 1 / c[t] = beta_disc * 𝔼[(1 / c[t + 1]) * (r[t + 1] + 1 - delta)]
+        :money    => m[t] = exp(log_g[t]) * m[t - 1]
+        :prod     => y[t] = exp(log_lam[t]) * k[t - 1]^theta * h[t]^(1 - theta)
+        :mpl      => w[t] = (1 - theta) * exp(log_lam[t]) * k[t - 1]^theta * h[t]^(-theta)
+        :mpk      => r[t] = theta * exp(log_lam[t]) * (k[t - 1] / h[t])^(theta - 1)
+        :g_proc   => log_g[t] = pi_ar * log_g[t - 1] + 0.01 * eps_g[t]
+        :lam_proc => log_lam[t] = gamma_ar * log_lam[t - 1] + 0.01 * eps_lambda[t]
+    end
+    @steady_state begin
+        local r_ss = 1 / beta_disc - 1 + delta
+        local w_ss = (1 - theta) * (r_ss / theta)^(theta / (theta - 1))
+        local c_ss = -w_ss / B_param
+        local k_ss = c_ss / ((r_ss * (1 - theta) / (w_ss * theta))^(1 - theta) - delta)
+        w = w_ss
+        r = r_ss
+        c = c_ss
+        k = k_ss
+        h = r_ss * (1 - theta) / (w_ss * theta) * k_ss
+        m = D_coef * c_ss / (1.0 - beta_disc)
+        p = 1.0
+        log_g = 0.0
+        log_lam = 0.0
+        y = k_ss * (r_ss * (1 - theta) / (w_ss * theta))^(1 - theta)
     end
 end
 

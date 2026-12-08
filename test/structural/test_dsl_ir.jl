@@ -478,18 +478,22 @@ const _MEM = MacroEconometricModels
     # 7. Static Sparsity vs _pf_detect_sparsity, Tarjan SCC & Parameter Partition
     # =========================================================================
     @testset "Static sparsity parity, Tarjan SCC & ParameterPartition" begin
-        # Compare static StructuralSparsity against legacy _pf_detect_sparsity on canonical NK
-        nk_legacy = @dsge begin
-            parameters: β = 0.99, κ = 0.15, φ_π = 1.5, φ_y = 0.125, ρ_a = 0.8, ρ_m = 0.5
-            endogenous: y, π_inf, i_nom, a, m
-            exogenous: ε_a, ε_m
-            y[t] = y[t+1] - (i_nom[t] - π_inf[t+1]) + a[t]
-            π_inf[t] = β * π_inf[t+1] + κ * y[t]
-            i_nom[t] = φ_π * π_inf[t] + φ_y * y[t] + m[t]
-            a[t] = ρ_a * a[t-1] + ε_a[t]
-            m[t] = ρ_m * m[t-1] + ε_m[t]
+        # Compare static StructuralSparsity against _pf_detect_sparsity on canonical NK
+        nk_econ = @model nk_sparsity_ref begin
+            @parameters begin
+                β = 0.99; κ = 0.15; φ_π = 1.5; φ_y = 0.125; ρ_a = 0.8; ρ_m = 0.5
+            end
+            @variables y π_inf i_nom a m
+            @shocks ε_a ε_m
+            @equations begin
+                y[t] = y[t + 1] - (i_nom[t] - π_inf[t + 1]) + a[t]
+                π_inf[t] = β * π_inf[t + 1] + κ * y[t]
+                i_nom[t] = φ_π * π_inf[t] + φ_y * y[t] + m[t]
+                a[t] = ρ_a * a[t - 1] + ε_a[t]
+                m[t] = ρ_m * m[t - 1] + ε_m[t]
+            end
         end
-        pat_lag_fd, pat_cur_fd, pat_lead_fd = _MEM._pf_detect_sparsity(nk_legacy)
+        pat_lag_fd, pat_cur_fd, pat_lead_fd = _MEM._pf_detect_sparsity(_MEM._economy_to_compiled_spec(nk_econ))
 
         nk_ir = EconomyIR(:nk; blocks=[
             EquationBlock(:nk;

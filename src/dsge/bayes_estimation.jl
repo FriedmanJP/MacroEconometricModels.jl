@@ -187,22 +187,22 @@ end
 Named `#649` error for families with no residual / Kalman observation equation
 (DCEGM MIT, life-cycle shooting, continuous-time HA).
 """
-function _empty_residual_bayes_msg(spec::ModelSpec)
-    families = String[_agent_family_name(a) for a in values(spec.agents) if !_agent_supports_bayes(a)]
+function _empty_residual_bayes_msg(spec::_CompiledSpec)
+    families = String[string(typeof(a)) for a in values(spec.agents) if !(a isa HouseholdSystem)]
     fam = isempty(families) ? "empty-residual (n_endog == 0)" : join(unique(families), "/")
     return "estimate_dsge_bayes has no Kalman / particle-filter likelihood for " *
-           "$fam models (n_endog=$(spec.n_endog)). DCEGM MIT shocks and " *
-           "life-cycle shooting do not define a state-space likelihood. See #649."
+           "$fam models (n_endog=$(spec.n_endog))."
 end
 
-"""
-    _require_estimable_spec(fn, spec)
-
-Open-world trait guard for ModelSpec estimation entry points.
-"""
-function _require_estimable_spec(fn::Symbol, spec::ModelSpec)
+function _require_estimable_spec(fn::Symbol, spec::_CompiledSpec)
     for a in values(spec.agents)
-        _agent_check_estimable(a, fn, spec)
+        if a isa HouseholdSystem
+            fn === :estimate_dsge_bayes || throw(ArgumentError(
+                "HA $fn is not supported; use estimate_dsge_bayes for HouseholdSystem specs."))
+        else
+            throw(ArgumentError(
+                "$fn has no estimation support for agent payload $(typeof(a))."))
+        end
     end
     if spec.n_endog == 0 && !_spec_has_household(spec)
         if fn === :estimate_dsge_bayes
@@ -210,7 +210,7 @@ function _require_estimable_spec(fn::Symbol, spec::ModelSpec)
         end
         throw(ArgumentError(
             "$fn has no residual / state-space likelihood for empty-residual " *
-            "(n_endog == 0) models (n_endog=$(spec.n_endog)). See #649."))
+            "(n_endog == 0) models (n_endog=$(spec.n_endog))."))
     end
     return nothing
 end
@@ -257,7 +257,7 @@ Bayesian estimation of DSGE model parameters via Sequential Monte Carlo (SMC),
 SMC², or Random-Walk Metropolis-Hastings (RWMH).
 
 # Arguments
-- `spec::ModelSpec{T}` — model specification from `@dsge` macro
+- `spec::_CompiledSpec{T}` — compiled model specification from `@model` macro
 - `data::AbstractMatrix` — observed data in `T×n` (time in rows, variables in columns),
   the package convention; orientation is resolved by matching a dimension to the number
   of observables (an `n×T` matrix is accepted and transposed internally).
@@ -387,7 +387,7 @@ eagerly at entry (HA has no cheap pre-solve shock count). HA does not support
   sequence-space Jacobian to solve and estimate heterogeneous-agent models.
   *Econometrica*, 89(5), 2375-2408.
 """
-function estimate_dsge_bayes(spec::ModelSpec{T}, data::AbstractMatrix,
+function estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
                               theta0::Union{AbstractVector{<:Real},
                                             AbstractDict{Symbol,<:Real},NamedTuple};
                               priors::Dict{Symbol,<:Distribution},
@@ -429,7 +429,7 @@ function estimate_dsge_bayes(spec::ModelSpec{T}, data::AbstractMatrix,
     rng = _resolve_repro_rng(rng, seed)
 
     if _spec_has_household(spec)
-        (count(_agent_is_household, values(spec.agents)) == 1 &&
+        (count(a -> a isa HouseholdSystem, values(spec.agents)) == 1 &&
          length(spec.agents) == 1) || throw(ArgumentError(
             "estimate_dsge_bayes: estimation supports exactly one household population; " *
             "this spec has $(length(spec.agents)) agent systems. Multi-population " *
@@ -748,7 +748,7 @@ finite and positive definite, `laplace_log_ml` is `NaN`, a warning is emitted,
 and `inv_hessian` falls back to a diagonal matrix.
 
 # Arguments
-- `spec::ModelSpec{T}` — model specification from `@dsge`
+- `spec::_CompiledSpec{T}` — compiled model specification from `@model`
 - `data::AbstractMatrix` — observed data in the package `T×n` convention (time in rows).
   Orientation is resolved by matching a dimension to `n_obs`; ambiguous or mismatched
   shapes throw an `ArgumentError` rather than being silently transposed (#142).
@@ -779,7 +779,7 @@ the mode, and the Laplace log marginal likelihood.
 - Roberts, G. O. & Rosenthal, J. S. (2001). Optimal Scaling for Various
   Metropolis-Hastings Algorithms. *Statistical Science*, 16(4), 351-367.
 """
-function posterior_mode(spec::ModelSpec{T}, data::AbstractMatrix,
+function posterior_mode(spec::_CompiledSpec{T}, data::AbstractMatrix,
                         theta0::Union{AbstractVector{<:Real},AbstractDict{Symbol,<:Real},NamedTuple};
                         priors::Dict{Symbol,<:Distribution},
                         observables::Vector{Symbol}=Symbol[],
@@ -943,7 +943,7 @@ Convert an `SMCState{T}` into a `BayesianDSGE{T}` result container.
 """
 function _smc_state_to_bayesian_dsge(state::SMCState{T}, prior::DSGEPrior{T},
                                        param_names::Vector{Symbol},
-                                       spec::ModelSpec{T}, method_sym::Symbol,
+                                       spec::_CompiledSpec{T}, method_sym::Symbol,
                                        observables::Vector{Symbol},
                                        measurement_error,
                                        solver::Symbol,
@@ -1086,7 +1086,7 @@ function _mh_to_bayesian_dsge(draws::Matrix{T}, log_posterior::Vector{T},
                                 acceptance_rate::T,
                                 prior::DSGEPrior{T},
                                 param_names::Vector{Symbol},
-                                spec::ModelSpec{T},
+                                spec::_CompiledSpec{T},
                                 observables::Vector{Symbol},
                                 measurement_error,
                                 solver::Symbol,
@@ -1135,7 +1135,7 @@ end
 Build the DSGE solution and state space at a given parameter vector.
 Returns `(solution, state_space)`.
 """
-function _build_solution_at_theta(spec::ModelSpec{T}, param_names::Vector{Symbol},
+function _build_solution_at_theta(spec::_CompiledSpec{T}, param_names::Vector{Symbol},
                                     theta::Vector{T},
                                     observables::Vector{Symbol},
                                     measurement_error,
@@ -1190,7 +1190,7 @@ failure — a benign per-θ numeric error (`_benign_solve_error`) OR a returned-
 indeterminate linear solution (an indeterminate model does NOT throw; `solve` returns
 a `DSGESolution` with `is_determined == false`). Non-benign exceptions propagate.
 """
-function _try_build_solution(spec::ModelSpec{T}, param_names::Vector{Symbol},
+function _try_build_solution(spec::_CompiledSpec{T}, param_names::Vector{Symbol},
                               theta::Vector{T}, observables::Vector{Symbol},
                               measurement_error, solver::Symbol,
                               solver_kwargs::NamedTuple) where {T<:AbstractFloat}
@@ -1220,7 +1220,7 @@ back to the **highest-posterior draw** — the whole estimation no longer errors
 sampling succeeded. Returns the solution, state space, and a `solved_at` marker
 (`:posterior_mean` or `:highest_posterior_draw`).
 """
-function _build_solution_mean_or_hpd(spec::ModelSpec{T}, param_names::Vector{Symbol},
+function _build_solution_mean_or_hpd(spec::_CompiledSpec{T}, param_names::Vector{Symbol},
                                       theta_mean::Vector{T}, theta_draws::Matrix{T},
                                       log_posterior::Vector{T}, observables::Vector{Symbol},
                                       measurement_error, solver::Symbol,
@@ -1468,11 +1468,11 @@ function bridge_sampling_ml(result::BayesianDSGE{T};
 
     # ℓ₂: posterior-kernel over proposal at fresh g draws — evaluated through the
     # same likelihood closure the samplers used (preserving trends and HA/Economy dispatch)
-    ll_fn = if result.spec isa ModelSpec && _spec_has_household(result.spec)
+    ll_fn = if result.spec isa _CompiledSpec && _spec_has_household(result.spec)
         _build_ha_likelihood_fn(result.spec, result.param_names, result.data,
                                 result.observables, result.measurement_error,
                                 result.solver, result.solver_kwargs)
-    elseif result.spec isa ModelSpec
+    elseif result.spec isa _CompiledSpec
         _build_likelihood_fn(result.spec, result.param_names, result.data,
                              result.observables, result.measurement_error,
                              result.solver, result.solver_kwargs;
@@ -1750,7 +1750,7 @@ Shared loop for predictive simulation: for each parameter draw (row of
 and compute the summary statistics. Failed solves/simulations are **dropped and
 counted**, never zero-filled.
 """
-function _predictive_stats_loop(spec::ModelSpec{T}, thetas::AbstractMatrix{T},
+function _predictive_stats_loop(spec::_CompiledSpec{T}, thetas::AbstractMatrix{T},
                                 param_names::Vector{Symbol},
                                 observables::Vector{Symbol}, T_periods::Int,
                                 stats_fn, solver::Symbol,
@@ -1850,7 +1850,7 @@ a warning reports the skipped fraction when it exceeds 10%.
 - `solver`, `solver_kwargs`, `rng` — as in [`estimate_dsge_bayes`](@ref)
 - `seed::Union{Nothing,Integer}=nothing` — owns the RNG when given (`seed` wins over `rng`)
 """
-function prior_predictive(spec::ModelSpec{T},
+function prior_predictive(spec::_CompiledSpec{T},
                           priors::Dict{Symbol,<:Distribution};
                           n_draws::Int=500,
                           T_periods::Int=200,
@@ -2464,7 +2464,7 @@ function reproduce(result::BayesianDSGE)
     n_screen = n_screen_raw === nothing ? nothing : Int(n_screen_raw)
     proposal_scale = Float64(get(s, "proposal_scale", 0.01))
     adapt_interval = Int(get(s, "adapt_interval", 100))
-    fresh = if !(result.spec isa ModelSpec)
+    fresh = if !(result.spec isa _CompiledSpec)
         _reproduce_estimation_result(result)
     elseif _spec_has_household(result.spec)
         estimate_dsge_bayes(result.spec, result.data, theta0;

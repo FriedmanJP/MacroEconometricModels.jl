@@ -114,16 +114,15 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
     # 2. FVRSW (2007, §II eqs. 13-14) Permanent Income Model
     # =========================================================================
     @testset "FVRSW (2007) Permanent Income Model" begin
-        spec_fv = @dsge begin
-            parameters: R_gross = 1.2, sigma_w = 1.0
-            endogenous: y, c, y_m_c
-            exogenous: w
-
-            c[t] = c[t-1] + sigma_w * (1 - 1/R_gross) * w[t]
-            y_m_c[t] = -c[t-1] + sigma_w * (1/R_gross) * w[t]
-            y_m_c[t] = y[t] - c[t]
-
-            steady_state = [0.0, 0.0, 0.0]
+        spec_fv = @model ABCDFVRSW1 linear=true begin
+            @parameters R_gross = 1.2 sigma_w = 1.0
+            @variables y, c, y_m_c
+            @shocks w
+            @equations begin
+                c[t] = c[t - 1] + sigma_w * (1 - 1 / R_gross) * w[t]
+                y_m_c[t] = -c[t - 1] + sigma_w * (1 / R_gross) * w[t]
+                y_m_c[t] = y[t] - c[t]
+            end
         end
         sol_fv = solve(spec_fv; method=:gensys)
         @test is_determined(sol_fv)
@@ -143,16 +142,15 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         @test abcd.D ≈ [1.0/1.2;;] atol=1e-10
 
         # Also test :surplus naming variant
-        spec_surplus = @dsge begin
-            parameters: R_gross = 1.2, sigma_w = 1.0
-            endogenous: y, c, surplus
-            exogenous: w
-
-            c[t] = c[t-1] + sigma_w * (1 - 1/R_gross) * w[t]
-            surplus[t] = -c[t-1] + sigma_w * (1/R_gross) * w[t]
-            surplus[t] = y[t] - c[t]
-
-            steady_state = [0.0, 0.0, 0.0]
+        spec_surplus = @model ABCDFVRSWSurplus linear=true begin
+            @parameters R_gross = 1.2 sigma_w = 1.0
+            @variables y, c, surplus
+            @shocks w
+            @equations begin
+                c[t] = c[t - 1] + sigma_w * (1 - 1 / R_gross) * w[t]
+                surplus[t] = -c[t - 1] + sigma_w * (1 / R_gross) * w[t]
+                surplus[t] = y[t] - c[t]
+            end
         end
         sol_surplus = solve(spec_surplus; method=:gensys)
         abcd_surplus = abcd_representation(sol_surplus, [:surplus])
@@ -189,21 +187,20 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
     end
 
     # =========================================================================
-    # 3. Pre-linearized ModelSpec(...; linear=true) (Smets-Wouters style)
+    # 3. Pre-linearized @model(...; linear=true) (Smets-Wouters style)
     # =========================================================================
-    @testset "Pre-linearized ModelSpec (linear=true)" begin
+    @testset "Pre-linearized Economy (linear=true)" begin
         ctrend = 0.45
-        spec_lin = ModelSpec{Float64}(
-            [:y, :dy, :a], [:eps], [:rho, :ctrend_p],
-            Dict{Symbol,Float64}(:rho => 0.85, :ctrend_p => ctrend),
-            Expr[:(0 + 0) for _ in 1:3],
-            Function[
-                (yt, yl, yle, e, th) -> yt[1] - th[:rho] * yl[1] - e[1],
-                (yt, yl, yle, e, th) -> yt[2] - yt[1] + yl[1] - th[:ctrend_p],
-                (yt, yl, yle, e, th) -> yt[3] - th[:rho] * yl[3] - e[1],
-            ],
-            0, Int[], Float64[], nothing; linear=true
-        )
+        spec_lin = @model ABCDLinTrend linear=true begin
+            @parameters rho = 0.85 ctrend_p = 0.45
+            @variables y, dy, a
+            @shocks eps
+            @equations begin
+                y[t] = rho * y[t - 1] + eps[t]
+                dy[t] = y[t] - y[t - 1] + ctrend_p
+                a[t] = rho * a[t - 1] + eps[t]
+            end
+        end
         sol_lin = solve(spec_lin; method=:gensys)
         @test is_determined(sol_lin)
 
@@ -226,13 +223,14 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
               analytical_moments(abcd_lin; lags=2, format=:matrices) atol=1e-10
 
         # Forward-looking linear=true model with constant
-        spec_fwd = ModelSpec{Float64}(
-            [:y], [:eps], [:a, :b, :c],
-            Dict{Symbol,Float64}(:a => 0.4, :b => 0.35, :c => 1.2),
-            Expr[:(0 + 0)],
-            Function[(yt, yl, yle, e, th) -> yt[1] - th[:a] * yle[1] - th[:b] * yl[1] - th[:c] - e[1]],
-            1, [1], Float64[], nothing; linear=true,
-        )
+        spec_fwd = @model ABCDFwdConst linear=true begin
+            @parameters a = 0.4 b = 0.35 c = 1.2
+            @variables y
+            @shocks eps
+            @equations begin
+                y[t] = a * 𝔼[y[t + 1]] + b * y[t - 1] + c + eps[t]
+            end
+        end
         sol_fwd = solve(spec_fwd; method=:gensys)
         abcd_fwd = abcd_representation(sol_fwd)
         @test nstates(abcd_fwd) == 1
@@ -248,15 +246,15 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
     # =========================================================================
     @testset "NK 3-equation: DSGESolution and PerturbationSolution (order 1)" begin
         # 4a. Purely forward-looking 3-eq NK (zero predetermined states)
-        spec_nk3 = compute_steady_state(@dsge begin
-            parameters: sigma_y = 1.0, beta = 0.99, kappa = 0.15, phi_pi = 1.5
-            endogenous: y, pi_v, i_rate
-            exogenous: eps_m
-            linear: true
-
-            y[t] = y[t+1] - sigma_y * (i_rate[t] - pi_v[t+1])
-            pi_v[t] = beta * pi_v[t+1] + kappa * y[t]
-            i_rate[t] = phi_pi * pi_v[t] + eps_m[t]
+        spec_nk3 = steady_state(@model ABCDNK3 linear=true begin
+            @parameters sigma_y = 1.0 beta = 0.99 kappa = 0.15 phi_pi = 1.5
+            @variables y, pi_v, i_rate
+            @shocks eps_m
+            @equations begin
+                y[t] = 𝔼[y[t + 1]] - sigma_y * (i_rate[t] - 𝔼[pi_v[t + 1]])
+                pi_v[t] = beta * 𝔼[pi_v[t + 1]] + kappa * y[t]
+                i_rate[t] = phi_pi * pi_v[t] + eps_m[t]
+            end
         end)
         sol_nk3 = solve(spec_nk3; method=:gensys)
         psol_nk3 = perturbation_solver(spec_nk3; order=1)
@@ -272,16 +270,16 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         @test analytical_moments(abcd_p3; lags=2) ≈ analytical_moments(psol_nk3; lags=2) atol=1e-10
 
         # 4b. NK with persistence + interest-rate smoothing (2 predetermined states)
-        spec_nk = compute_steady_state(@dsge begin
-            parameters: rho = 0.9, sigma_y = 0.5, kappa = 0.3, phi_pi = 1.5, rho_r = 0.7
-            endogenous: y, pi_v, i_rate, a
-            exogenous: eps_y
-            linear: true
-
-            y[t] = y[t+1] - sigma_y * (i_rate[t] - pi_v[t+1])
-            pi_v[t] = 0.99 * pi_v[t+1] + kappa * y[t]
-            i_rate[t] = rho_r * i_rate[t-1] + (1.0 - rho_r) * phi_pi * pi_v[t] + a[t]
-            a[t] = rho * a[t-1] + eps_y[t]
+        spec_nk = steady_state(@model ABCDNK4 linear=true begin
+            @parameters rho = 0.9 sigma_y = 0.5 kappa = 0.3 phi_pi = 1.5 rho_r = 0.7
+            @variables y, pi_v, i_rate, a
+            @shocks eps_y
+            @equations begin
+                y[t] = 𝔼[y[t + 1]] - sigma_y * (i_rate[t] - 𝔼[pi_v[t + 1]])
+                pi_v[t] = 0.99 * 𝔼[pi_v[t + 1]] + kappa * y[t]
+                i_rate[t] = rho_r * i_rate[t - 1] + (1.0 - rho_r) * phi_pi * pi_v[t] + a[t]
+                a[t] = rho * a[t - 1] + eps_y[t]
+            end
         end)
         sol_nk = solve(spec_nk; method=:gensys)
         psol_nk = perturbation_solver(spec_nk; order=1)
@@ -311,14 +309,14 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         @test irf(abcd_pert_none, 10).values ≈ irf(psol_nk, 10).values atol=1e-10
 
         # Augmented (2-lag) model defaults to original_endog
-        spec_aug = compute_steady_state(@dsge begin
-            parameters: rho1 = 0.6, rho2 = 0.2
-            endogenous: y, c
-            exogenous: eps
-            linear: true
-
-            y[t] = rho1 * y[t-1] + rho2 * y[t-2] + eps[t]
-            c[t] = 0.5 * y[t]
+        spec_aug = steady_state(@model ABCDAug2 linear=true begin
+            @parameters rho1 = 0.6 rho2 = 0.2
+            @variables y, c
+            @shocks eps
+            @equations begin
+                y[t] = rho1 * y[t - 1] + rho2 * y[t - 2] + eps[t]
+                c[t] = 0.5 * y[t]
+            end
         end)
         sol_aug = solve(spec_aug; method=:gensys)
         psol_aug = perturbation_solver(spec_aug; order=1)
@@ -369,7 +367,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
 
         # Synthetic HA lag-1 feedthrough test (C_obs nonzero where G1 column is zero)
         n_syn = 2
-        dummy_spec = ModelSpec{Float64}(
+        dummy_spec = MacroEconometricModels._CompiledSpec{Float64}(
             [:x_1, :x_2], [:eps], Symbol[], Dict{Symbol,Float64}(),
             [:(0+0), :(0+0)], [((yt, yl, yle, e, th) -> 0.0) for _ in 1:2],
             0, Int[], zeros(2), nothing
@@ -547,16 +545,16 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
     # 8. Measurement Error Augmentation
     # =========================================================================
     @testset "Measurement error augmentation" begin
-        spec_nk = compute_steady_state(@dsge begin
-            parameters: rho = 0.85, sigma_y = 0.5, kappa = 0.3, phi_pi = 1.5, rho_r = 0.6
-            endogenous: y, pi_v, i_rate, a
-            exogenous: eps_y
-            linear: true
-
-            y[t] = y[t+1] - sigma_y * (i_rate[t] - pi_v[t+1])
-            pi_v[t] = 0.99 * pi_v[t+1] + kappa * y[t]
-            i_rate[t] = rho_r * i_rate[t-1] + (1.0 - rho_r) * phi_pi * pi_v[t] + a[t]
-            a[t] = rho * a[t-1] + eps_y[t]
+        spec_nk = steady_state(@model ABCDNKME linear=true begin
+            @parameters rho = 0.85 sigma_y = 0.5 kappa = 0.3 phi_pi = 1.5 rho_r = 0.6
+            @variables y, pi_v, i_rate, a
+            @shocks eps_y
+            @equations begin
+                y[t] = 𝔼[y[t + 1]] - sigma_y * (i_rate[t] - 𝔼[pi_v[t + 1]])
+                pi_v[t] = 0.99 * 𝔼[pi_v[t + 1]] + kappa * y[t]
+                i_rate[t] = rho_r * i_rate[t - 1] + (1.0 - rho_r) * phi_pi * pi_v[t] + a[t]
+                a[t] = rho * a[t - 1] + eps_y[t]
+            end
         end)
         sol_nk = solve(spec_nk; method=:gensys)
         psol_nk = perturbation_solver(spec_nk; order=1)
@@ -639,7 +637,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         @test analytical_moments(sys32; lags=1) isa Vector{Float32}
         @test analytical_moments(sys32; lags=1, format=:matrices) isa Vector{Matrix{Float32}}
 
-        spec32 = ModelSpec{Float32}(
+        spec32 = MacroEconometricModels._CompiledSpec{Float32}(
             [:y, :pi_v, :i_rate, :a], [:eps_y],
             [:rho, :sigma_y, :kappa, :phi_pi, :rho_r],
             Dict{Symbol,Float32}(:rho => 0.9f0, :sigma_y => 0.5f0, :kappa => 0.3f0, :phi_pi => 1.5f0, :rho_r => 0.7f0),
@@ -686,16 +684,15 @@ end
     # 1. FVRSW (2007, pp. 1023-1024) Permanent Income Model
     # =========================================================================
     @testset "FVRSW (2007) Permanent Income: square non-invertible, invertible, tall" begin
-        spec_fv = @dsge begin
-            parameters: R_gross = 1.2, sigma_w = 1.0
-            endogenous: y, c, y_m_c
-            exogenous: w
-
-            c[t] = c[t-1] + sigma_w * (1 - 1/R_gross) * w[t]
-            y_m_c[t] = -c[t-1] + sigma_w * (1/R_gross) * w[t]
-            y_m_c[t] = y[t] - c[t]
-
-            steady_state = [0.0, 0.0, 0.0]
+        spec_fv = @model ABCDFVRSW2 linear=true begin
+            @parameters R_gross = 1.2 sigma_w = 1.0
+            @variables y, c, y_m_c
+            @shocks w
+            @equations begin
+                c[t] = c[t - 1] + sigma_w * (1 - 1 / R_gross) * w[t]
+                y_m_c[t] = -c[t - 1] + sigma_w * (1 / R_gross) * w[t]
+                y_m_c[t] = y[t] - c[t]
+            end
         end
         sol_fv = solve(spec_fv; method=:gensys)
 
@@ -907,16 +904,16 @@ end
     # 5. Convenience dispatches, Float32, display/report, RSER-01, error paths
     # =========================================================================
     @testset "Convenience dispatches, Float32, display, RSER-01, and validation" begin
-        spec_nk = compute_steady_state(@dsge begin
-            parameters: rho = 0.9, sigma_y = 0.5, kappa = 0.3, phi_pi = 1.5, rho_r = 0.7
-            endogenous: y, pi_v, i_rate, a
-            exogenous: eps_y
-            linear: true
-
-            y[t] = y[t+1] - sigma_y * (i_rate[t] - pi_v[t+1])
-            pi_v[t] = 0.99 * pi_v[t+1] + kappa * y[t]
-            i_rate[t] = rho_r * i_rate[t-1] + (1.0 - rho_r) * phi_pi * pi_v[t] + a[t]
-            a[t] = rho * a[t-1] + eps_y[t]
+        spec_nk = steady_state(@model ABCDNKConv1 linear=true begin
+            @parameters rho = 0.9 sigma_y = 0.5 kappa = 0.3 phi_pi = 1.5 rho_r = 0.7
+            @variables y, pi_v, i_rate, a
+            @shocks eps_y
+            @equations begin
+                y[t] = 𝔼[y[t + 1]] - sigma_y * (i_rate[t] - 𝔼[pi_v[t + 1]])
+                pi_v[t] = 0.99 * 𝔼[pi_v[t + 1]] + kappa * y[t]
+                i_rate[t] = rho_r * i_rate[t - 1] + (1.0 - rho_r) * phi_pi * pi_v[t] + a[t]
+                a[t] = rho * a[t - 1] + eps_y[t]
+            end
         end)
         sol_nk = solve(spec_nk; method=:gensys)
         psol_nk = perturbation_solver(spec_nk; order=1)
@@ -1021,16 +1018,15 @@ end
     # 1. FVRSW (2007, §II eqs. 15-16) Permanent Income analytical benchmark
     # =========================================================================
     @testset "FVRSW (2007) Permanent Income closed-form DARE & forecast_sufficiency" begin
-        spec_fv = @dsge begin
-            parameters: R_gross = 1.2, sigma_w = 1.0
-            endogenous: y, c, y_m_c
-            exogenous: w
-
-            c[t] = c[t-1] + sigma_w * (1 - 1/R_gross) * w[t]
-            y_m_c[t] = -c[t-1] + sigma_w * (1/R_gross) * w[t]
-            y_m_c[t] = y[t] - c[t]
-
-            steady_state = [0.0, 0.0, 0.0]
+        spec_fv = @model ABCDFVRSW3 linear=true begin
+            @parameters R_gross = 1.2 sigma_w = 1.0
+            @variables y, c, y_m_c
+            @shocks w
+            @equations begin
+                c[t] = c[t - 1] + sigma_w * (1 - 1 / R_gross) * w[t]
+                y_m_c[t] = -c[t - 1] + sigma_w * (1 / R_gross) * w[t]
+                y_m_c[t] = y[t] - c[t]
+            end
         end
         sol_fv = solve(spec_fv; method=:gensys)
         abcd_fv = abcd_representation(sol_fv, [:y_m_c])
@@ -1139,16 +1135,16 @@ end
     # 3. Convenience dispatches, n==0, Float32, display/report, RSER-01, errors
     # =========================================================================
     @testset "Convenience dispatches, Float32, display, RSER-01, and validation" begin
-        spec_nk = compute_steady_state(@dsge begin
-            parameters: rho = 0.9, sigma_y = 0.5, kappa = 0.3, phi_pi = 1.5, rho_r = 0.7
-            endogenous: y, pi_v, i_rate, a
-            exogenous: eps_y
-            linear: true
-
-            y[t] = y[t+1] - sigma_y * (i_rate[t] - pi_v[t+1])
-            pi_v[t] = 0.99 * pi_v[t+1] + kappa * y[t]
-            i_rate[t] = rho_r * i_rate[t-1] + (1.0 - rho_r) * phi_pi * pi_v[t] + a[t]
-            a[t] = rho * a[t-1] + eps_y[t]
+        spec_nk = steady_state(@model ABCDNKConv2 linear=true begin
+            @parameters rho = 0.9 sigma_y = 0.5 kappa = 0.3 phi_pi = 1.5 rho_r = 0.7
+            @variables y, pi_v, i_rate, a
+            @shocks eps_y
+            @equations begin
+                y[t] = 𝔼[y[t + 1]] - sigma_y * (i_rate[t] - 𝔼[pi_v[t + 1]])
+                pi_v[t] = 0.99 * 𝔼[pi_v[t + 1]] + kappa * y[t]
+                i_rate[t] = rho_r * i_rate[t - 1] + (1.0 - rho_r) * phi_pi * pi_v[t] + a[t]
+                a[t] = rho * a[t - 1] + eps_y[t]
+            end
         end)
         sol_nk = solve(spec_nk; method=:gensys)
         psol_nk = perturbation_solver(spec_nk; order=1)
@@ -1251,16 +1247,15 @@ end
     # 1. Sims (2012) shock_recoverability: invertible, FVRSW, partial, LWY
     # =========================================================================
     @testset "Sims (2012) shock_recoverability R²_j(ℓ)" begin
-        spec_fv = @dsge begin
-            parameters: R_gross = 1.2, sigma_w = 1.0
-            endogenous: y, c, surplus
-            exogenous: w
-
-            c[t] = c[t-1] + sigma_w * (1 - 1/R_gross) * w[t]
-            surplus[t] = -c[t-1] + sigma_w * (1/R_gross) * w[t]
-            surplus[t] = y[t] - c[t]
-
-            steady_state = [0.0, 0.0, 0.0]
+        spec_fv = @model ABCDFVRSW4 linear=true begin
+            @parameters R_gross = 1.2 sigma_w = 1.0
+            @variables y, c, surplus
+            @shocks w
+            @equations begin
+                c[t] = c[t - 1] + sigma_w * (1 - 1 / R_gross) * w[t]
+                surplus[t] = -c[t - 1] + sigma_w * (1 / R_gross) * w[t]
+                surplus[t] = y[t] - c[t]
+            end
         end
         sol_fv = solve(spec_fv; method=:gensys)
 
@@ -1344,16 +1339,15 @@ end
     # =========================================================================
     @testset "FVRSW Figure 1 vs Figure 2 PV budget balance" begin
         R_gross = 1.2
-        spec_fv = @dsge begin
-            parameters: R_gross = 1.2, sigma_w = 1.0
-            endogenous: y, c, surplus
-            exogenous: w
-
-            c[t] = c[t-1] + sigma_w * (1 - 1/R_gross) * w[t]
-            surplus[t] = -c[t-1] + sigma_w * (1/R_gross) * w[t]
-            surplus[t] = y[t] - c[t]
-
-            steady_state = [0.0, 0.0, 0.0]
+        spec_fv = @model ABCDFVRSW5 linear=true begin
+            @parameters R_gross = 1.2 sigma_w = 1.0
+            @variables y, c, surplus
+            @shocks w
+            @equations begin
+                c[t] = c[t - 1] + sigma_w * (1 - 1 / R_gross) * w[t]
+                surplus[t] = -c[t - 1] + sigma_w * (1 / R_gross) * w[t]
+                surplus[t] = y[t] - c[t]
+            end
         end
         sol_fv = solve(spec_fv; method=:gensys)
         abcd_s = abcd_representation(sol_fv, [:surplus])
@@ -1429,16 +1423,15 @@ end
     @testset "compare_dsge_svar_irf 3-way distortion decomposition" begin
         # 4a. FVRSW Permanent Income (non-invertible, R = 1.2):
         # Lag-truncation wedge -> 0 monotonically across p = 1, 4, 12, 30
-        spec_fv = @dsge begin
-            parameters: R_gross = 1.2, sigma_w = 1.0
-            endogenous: y, c, surplus
-            exogenous: w
-
-            c[t] = c[t-1] + sigma_w * (1 - 1/R_gross) * w[t]
-            surplus[t] = -c[t-1] + sigma_w * (1/R_gross) * w[t]
-            surplus[t] = y[t] - c[t]
-
-            steady_state = [0.0, 0.0, 0.0]
+        spec_fv = @model ABCDFVRSW6 linear=true begin
+            @parameters R_gross = 1.2 sigma_w = 1.0
+            @variables y, c, surplus
+            @shocks w
+            @equations begin
+                c[t] = c[t - 1] + sigma_w * (1 - 1 / R_gross) * w[t]
+                surplus[t] = -c[t - 1] + sigma_w * (1 / R_gross) * w[t]
+                surplus[t] = y[t] - c[t]
+            end
         end
         sol_fv = solve(spec_fv; method=:gensys)
 
@@ -1507,16 +1500,16 @@ end
     # 5. Convenience dispatches, Float32, display/report, RSER-01, validation
     # =========================================================================
     @testset "Convenience dispatches, Float32, display, RSER-01, and errors (#912)" begin
-        spec_nk = compute_steady_state(@dsge begin
-            parameters: rho = 0.9, sigma_y = 0.5, kappa = 0.3, phi_pi = 1.5, rho_r = 0.7
-            endogenous: y, pi_v, i_rate, a
-            exogenous: eps_y
-            linear: true
-
-            y[t] = y[t+1] - sigma_y * (i_rate[t] - pi_v[t+1])
-            pi_v[t] = 0.99 * pi_v[t+1] + kappa * y[t]
-            i_rate[t] = rho_r * i_rate[t-1] + (1.0 - rho_r) * phi_pi * pi_v[t] + a[t]
-            a[t] = rho * a[t-1] + eps_y[t]
+        spec_nk = steady_state(@model ABCDNKConv3 linear=true begin
+            @parameters rho = 0.9 sigma_y = 0.5 kappa = 0.3 phi_pi = 1.5 rho_r = 0.7
+            @variables y, pi_v, i_rate, a
+            @shocks eps_y
+            @equations begin
+                y[t] = 𝔼[y[t + 1]] - sigma_y * (i_rate[t] - 𝔼[pi_v[t + 1]])
+                pi_v[t] = 0.99 * 𝔼[pi_v[t + 1]] + kappa * y[t]
+                i_rate[t] = rho_r * i_rate[t - 1] + (1.0 - rho_r) * phi_pi * pi_v[t] + a[t]
+                a[t] = rho * a[t - 1] + eps_y[t]
+            end
         end)
         sol_nk = solve(spec_nk; method=:gensys)
         psol_nk = perturbation_solver(spec_nk; order=1)
@@ -1610,16 +1603,15 @@ end
     # 1. FVRSW (2007) Permanent Income observable search & Tables.jl / DataFrame
     # =========================================================================
     @testset "FVRSW Permanent Income search & Tables/DataFrame interface" begin
-        spec_fv = @dsge begin
-            parameters: R_gross = 1.2, sigma_w = 1.0
-            endogenous: y, c, surplus
-            exogenous: w
-
-            c[t] = c[t-1] + sigma_w * (1 - 1/R_gross) * w[t]
-            surplus[t] = -c[t-1] + sigma_w * (1/R_gross) * w[t]
-            surplus[t] = y[t] - c[t]
-
-            steady_state = [0.0, 0.0, 0.0]
+        spec_fv = @model ABCDFVRSW7 linear=true begin
+            @parameters R_gross = 1.2 sigma_w = 1.0
+            @variables y, c, surplus
+            @shocks w
+            @equations begin
+                c[t] = c[t - 1] + sigma_w * (1 - 1 / R_gross) * w[t]
+                surplus[t] = -c[t - 1] + sigma_w * (1 / R_gross) * w[t]
+                surplus[t] = y[t] - c[t]
+            end
         end
         sol_fv = solve(spec_fv; method=:gensys)
 
@@ -1667,20 +1659,20 @@ end
     end
 
     # =========================================================================
-    # 2. Fiscal-foresight / news-shock @dsge search with must_include
+    # 2. Fiscal-foresight / news-shock @model search with must_include
     # =========================================================================
     @testset "Fiscal foresight news-shock search (must_include=[:output])" begin
-        spec_ff = @dsge begin
-            parameters: rho_a = 0.7, rho_tau = 0.5, phi_y = 0.3, psi_c = 0.4, theta_n = 0.6
-            endogenous: output, tax, news_lag, consum, bond
-            exogenous: eps_y, eps_news
-            linear: true
-
-            news_lag[t] = eps_news[t]
-            tax[t] = rho_tau * tax[t-1] + news_lag[t-1]
-            output[t] = rho_a * output[t-1] - phi_y * tax[t] + eps_y[t]
-            consum[t] = 0.8 * consum[t-1] + 0.5 * output[t] - 0.1 * tax[t]
-            bond[t] = 0.5 * bond[t-1] + theta_n * tax[t+1] + psi_c * output[t]
+        spec_ff = @model ABCDFiscalNews linear=true begin
+            @parameters rho_a = 0.7 rho_tau = 0.5 phi_y = 0.3 psi_c = 0.4 theta_n = 0.6
+            @variables output, tax, news_lag, consum, bond
+            @shocks eps_y, eps_news
+            @equations begin
+                news_lag[t] = eps_news[t]
+                tax[t] = rho_tau * tax[t - 1] + news_lag[t - 1]
+                output[t] = rho_a * output[t - 1] - phi_y * tax[t] + eps_y[t]
+                consum[t] = 0.8 * consum[t - 1] + 0.5 * output[t] - 0.1 * tax[t]
+                bond[t] = 0.5 * bond[t - 1] + theta_n * 𝔼[tax[t + 1]] + psi_c * output[t]
+            end
         end
         sol_ff = solve(spec_ff; method=:gensys)
         @test is_determined(sol_ff)
@@ -1752,16 +1744,16 @@ end
     # 4. Dispatches, Float32, display/report, RSER-01, and validation
     # =========================================================================
     @testset "Dispatches, Float32, display/report, RSER-01, and errors (#913)" begin
-        spec_nk = compute_steady_state(@dsge begin
-            parameters: rho = 0.9, sigma_y = 0.5, kappa = 0.3, phi_pi = 1.5, rho_r = 0.7
-            endogenous: y, pi_v, i_rate, a
-            exogenous: eps_y
-            linear: true
-
-            y[t] = y[t+1] - sigma_y * (i_rate[t] - pi_v[t+1])
-            pi_v[t] = 0.99 * pi_v[t+1] + kappa * y[t]
-            i_rate[t] = rho_r * i_rate[t-1] + (1.0 - rho_r) * phi_pi * pi_v[t] + a[t]
-            a[t] = rho * a[t-1] + eps_y[t]
+        spec_nk = steady_state(@model ABCDNKConv4 linear=true begin
+            @parameters rho = 0.9 sigma_y = 0.5 kappa = 0.3 phi_pi = 1.5 rho_r = 0.7
+            @variables y, pi_v, i_rate, a
+            @shocks eps_y
+            @equations begin
+                y[t] = 𝔼[y[t + 1]] - sigma_y * (i_rate[t] - 𝔼[pi_v[t + 1]])
+                pi_v[t] = 0.99 * 𝔼[pi_v[t + 1]] + kappa * y[t]
+                i_rate[t] = rho_r * i_rate[t - 1] + (1.0 - rho_r) * phi_pi * pi_v[t] + a[t]
+                a[t] = rho * a[t - 1] + eps_y[t]
+            end
         end)
         sol_nk = solve(spec_nk; method=:gensys)
         psol_nk = perturbation_solver(spec_nk; order=1)
@@ -1839,20 +1831,18 @@ end
 end
 
 @testset "Canonical FVRSW (2007) PIH End-to-End Integration (#915)" begin
-    spec_pih_base = @dsge begin
-        parameters: R_gross = 1.2, sigma_w = 1.0
-        endogenous: y, c, surplus
-        exogenous: w
-
-        c[t] = c[t-1] + sigma_w * (1 - 1/R_gross) * w[t]
-        surplus[t] = -c[t-1] + sigma_w * (1/R_gross) * w[t]
-        surplus[t] = y[t] - c[t]
-
-        steady_state = [0.0, 0.0, 0.0]
+    spec_pih_base = @model ABCDFVRSWPIH linear=true begin
+        @parameters R_gross = 1.2 sigma_w = 1.0
+        @variables y, c, surplus
+        @shocks w
+        @equations begin
+            c[t] = c[t - 1] + sigma_w * (1 - 1 / R_gross) * w[t]
+            surplus[t] = -c[t - 1] + sigma_w * (1 / R_gross) * w[t]
+            surplus[t] = y[t] - c[t]
+        end
     end
     for R_val in (1.05, 1.2, 1.5)
-        spec_pih = MacroEconometricModels._respec(
-            spec_pih_base, Dict(:R_gross => R_val, :sigma_w => 1.0))
+        spec_pih = update_params(spec_pih_base, :R_gross => R_val, :sigma_w => 1.0)
         sol_pih = solve(spec_pih; method=:gensys)
         abcd_s = abcd_representation(sol_pih, [:surplus])
 

@@ -153,11 +153,13 @@ end
         @test occursin("\"label\":\"1990Q1\"", p2.html)    # real date labels, no fake axis
         check_plot(p2)
 
-        spec = @dsge begin
-            parameters: ρ = 0.8
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + ε[t]
+        spec = @model testplotting1 begin
+            @parameters ρ = 0.8
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + ε[t]
+            end
         end
         fs = forecast_sufficiency(solve(spec), [:y]; H=10)
         p3 = plot_result(fs)

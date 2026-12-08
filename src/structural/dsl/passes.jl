@@ -712,7 +712,7 @@ function _lower_expectations_expr!(
             # Non-FIRE information-channel expectation 𝔼[inner | :info, ...]
             decl = info_map[node.info]
             eff_mode = node.mode === :default ?
-                       (decl.noise === :idiosyncratic ? :consensus : :common) : node.mode
+                       (decl.noise === :idiosyncratic ? :consensus : :default) : node.mode
             eff_node = ExpectationNode(node.info, node.vintage, eff_mode)
             counter[] += 1
             idx = counter[]

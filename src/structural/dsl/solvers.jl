@@ -257,10 +257,26 @@ function _economy_is_multi_block_dag(econ::Economy)::Bool
     return false
 end
 
+function _is_linear_economy(econ::Economy)::Bool
+    for (k, v) in econ.ir.metadata
+        k === :linear && return v === true
+    end
+    return false
+end
+
+function _is_linear_ir(ir::EconomyIR)::Bool
+    for (k, v) in ir.metadata
+        k === :linear && return v === true
+    end
+    return false
+end
+
 function steady_state(
     econ::Economy;
     initial_guess::Union{Nothing,AbstractVector{<:Real}}=nothing,
     solver::Union{Nothing,Symbol,AbstractSolver}=nothing,
+    constraints=nothing,
+    algorithm=nothing,
     validate::Bool=true,
     tol::Real=1e-10,
     kwargs...,
@@ -270,9 +286,13 @@ function steady_state(
             initial_guess=initial_guess, solver=solver, tol=tol, kwargs...)
     end
     solver_sym = solver isa Symbol || solver === nothing ? solver :
-        throw(ArgumentError("steady_state: RA residual model expects Symbol solver (:native, :madnlp, :optim, :nlopt), got $(typeof(solver))."))
+        throw(ArgumentError("steady_state: RA residual model expects Symbol solver (:native, :madnlp, :optim, :nlopt, :ipopt, :path, :nonlinearsolve), got $(typeof(solver))."))
     ce = _ensure_compiled(econ)
     ny = length(ce.endog)
+    n_eq = length(ce.lowered_ir.blocks[1].equations)
+    n_eq == ny || throw(SpecificationError(
+        "steady_state: equation count ($n_eq) does not match endogenous variable count ($ny) for `:$(econ.name)`.";
+        context="steady_state"))
     ne = length(ce.exog)
     n_free = length(ce.partition.free_params)
     θ_free = copy(ce.param_values[1:n_free])
@@ -282,11 +302,20 @@ function steady_state(
     cals = ce.lowered_ir.blocks[1].calibrations
     cons_ir = ce.lowered_ir.blocks[1].constraints
     has_noncomp_cons = any(c -> c.kind !== :complementarity, cons_ir)
+    has_explicit_solver = (constraints !== nothing && !isempty(constraints)) ||
+                          algorithm !== nothing ||
+                          (solver_sym !== nothing && solver_sym !== :native)
 
-    # Case 1: Analytical @steady_state override covering all original variables (and no @calibrate)
+    # Case 0: Pre-linearized model (`@model Name linear=true`) with no explicit @steady_state, @calibrate, or constrained solver
+    if _is_linear_economy(econ) && isempty(cals) && ce.ss_override_kernel === nothing && initial_guess === nothing && !has_explicit_solver && !has_noncomp_cons
+        y_ss = zeros(Float64, ny)
+        return EconomySteadyState(y_ss, _extract_original_levels(ce, y_ss), θ_free, 0.0, true, econ)
+    end
+
+    # Case 1: Analytical @steady_state override covering all original variables (and no @calibrate or constrained solver)
     orig_set = Set{Int}(i for i in eachindex(ce.is_auxiliary) if !ce.is_auxiliary[i])
     ov_set = Set{Int}(ce.ss_override_var_indices)
-    if isempty(cals) && ce.ss_override_kernel !== nothing && issubset(orig_set, ov_set)
+    if isempty(cals) && ce.ss_override_kernel !== nothing && issubset(orig_set, ov_set) && !has_explicit_solver && !has_noncomp_cons
         y_ss = _eval_ss_override(ce, θ_full)
         aux_idx = Int[i for i in 1:ny if ce.is_auxiliary[i]]
         if !isempty(aux_idx)
@@ -400,13 +429,15 @@ function steady_state(
         return EconomySteadyState(y_ss, _extract_original_levels(ce, y_ss), θ_free, rnorm, res.converged, econ)
     end
 
-    # Case 3: Constrained steady state (box bounds / nonlinear inequalities via MadNLPCore / Optim / NLopt)
-    if has_noncomp_cons || solver_sym !== nothing
-        cons_dsge = _constraints_to_dsge(ce, θ_full; include_complementarity_as_bound=false)
-        if !isempty(cons_dsge)
+    # Case 3: Constrained / explicit-solver steady state (box bounds / nonlinear inequalities / extension solvers)
+    if has_noncomp_cons || has_explicit_solver
+        cons_dsge = constraints !== nothing ? constraints :
+            _constraints_to_dsge(ce, θ_full; include_complementarity_as_bound=false)
+        if !isempty(cons_dsge) || has_explicit_solver
             tmp_ss = EconomySteadyState(x0, _extract_original_levels(ce, x0), θ_free, Inf, false, econ)
-            spec = _economy_to_modelspec(econ, tmp_ss; include_steady_state=false)
-            spec_ss = compute_steady_state(spec; initial_guess=x0, constraints=cons_dsge, solver=solver_sym)
+            spec = _economy_to_compiled_spec(econ, tmp_ss; include_steady_state=false)
+            spec_ss = compute_steady_state(spec; initial_guess=x0, constraints=cons_dsge,
+                                           solver=solver_sym, algorithm=algorithm)
             y_ss = spec_ss.steady_state
             F_chk = residual(ce.kernel, y_ss, y_ss, y_ss, ε0, θ_full)
             rnorm = isempty(F_chk) ? 0.0 : maximum(abs, F_chk)
@@ -436,6 +467,7 @@ function steady_state(
 end
 
 compute_steady_state(econ::Economy; kwargs...) = steady_state(econ; kwargs...)
+compute_steady_state(ss::EconomySteadyState; kwargs...) = steady_state(ss.economy; kwargs...)
 
 # =============================================================================
 # Exact Implicit Function Theorem Steady-State Parameter Sensitivities
@@ -465,29 +497,70 @@ function steady_state_sensitivity(
 end
 
 # =============================================================================
-# Zero-eval TapeKernel Adapter: Economy -> ModelSpec{Float64,NoAgents}
+# Zero-eval TapeKernel Adapter: Economy / EconomyIR -> _CompiledSpec{Float64,_NoAgents}
 # =============================================================================
 
-function _economy_to_modelspec(
-    econ::Economy,
-    ss::EconomySteadyState;
+function _shock_covariance_from_ce(ce::CompiledEconomy, θ_full::Vector{Float64})
+    n_e = length(ce.exog)
+    n_e == 0 && return (zeros(Float64, 0, 0), zeros(Float64, 0, 0))
+    shocks = ce.lowered_ir.blocks[1].shocks
+    stds = Vector{Float64}(undef, n_e)
+    for i in 1:n_e
+        sh = shocks[i]
+        stds[i] = sh.std_param === nothing ? sh.std : θ_full[ce.param_index[sh.std_param]]
+        stds[i] >= 0.0 || throw(ArgumentError(
+            "shock_covariance: standard deviation for shock `:$(sh.name)` must be non-negative, got $(stds[i])."))
+    end
+    Sigma = Matrix{Float64}(Diagonal(stds .^ 2))
+    for (s1, s2, val) in ce.lowered_ir.shock_correlations
+        i1 = ce.exog_index[s1]
+        i2 = ce.exog_index[s2]
+        rho = val isa SymExpr ? _eval_param_symexpr(val, ce, θ_full) : Float64(val)
+        rho = clamp(rho, -1.0, 1.0)
+        cov12 = rho * stds[i1] * stds[i2]
+        Sigma[i1, i2] = cov12
+        Sigma[i2, i1] = cov12
+    end
+    L = Matrix{Float64}(undef, n_e, n_e)
+    if all(>(0.0), stds)
+        F_chol = cholesky(Symmetric(Sigma); check=false)
+        if issuccess(F_chol)
+            L .= Matrix(F_chol.L)
+            return (Sigma=Sigma, L=L)
+        end
+    end
+    eig = eigen(Symmetric(Sigma))
+    sv = sqrt.(max.(eig.values, 0.0))
+    L .= eig.vectors * Diagonal(sv) * eig.vectors'
+    return (Sigma=Sigma, L=L)
+end
+
+function _compiled_spec_from_ir(
+    ir::EconomyIR,
+    ce::CompiledEconomy,
+    θ_free::AbstractVector{<:Real},
+    y_ss_in::AbstractVector{<:Real};
+    linear::Bool=_is_linear_ir(ir),
     include_steady_state::Bool=true,
+    varnames::Union{Nothing,Vector{String}}=nothing,
+    bellman_utility=nothing,
+    bellman_beta=nothing,
+    bellman_consumption::Union{Nothing,Symbol}=nothing,
+    bellman_controls::AbstractVector=Symbol[],
 )
-    ce = _ensure_compiled(econ)
     ny = length(ce.endog)
     ne = length(ce.exog)
-    θ_full = Float64.(_build_full_params(ce, ss.params))
-    _, L_ε = shock_covariance(econ; θ_free=ss.params)
+    θ_free_f = Float64[Float64(x) for x in θ_free]
+    θ_full = Float64.(_build_full_params(ce, θ_free_f))
+    _, L_ε = _shock_covariance_from_ce(ce, θ_full)
     L_const = Matrix{Float64}(L_ε)
     k = ce.kernel
     is_identity_L = (ne == 0) || (L_const == Matrix{Float64}(I, ne, ne))
 
-    # Build zero-eval Dual-safe residual_fns backed by TapeKernel
     eqs_ir = ce.lowered_ir.blocks[1].equations
-    named_eqs = Vector{NamedEquation}(undef, ny)
+    named_eqs = Vector{_NamedEquation}(undef, ny)
     rfns = Vector{Function}(undef, ny)
 
-    # Index complementarity constraints by target_eq label so OccBin finds :binding regimes automatically
     comp_by_eq = Dict{Symbol,ConstraintIR}()
     for c in ce.lowered_ir.blocks[1].constraints
         if c.kind === :complementarity && c.target_eq !== nothing
@@ -505,7 +578,7 @@ function _economy_to_modelspec(
         end
         rfns[i] = fn_i
 
-        regimes = Dict{Symbol,NamedEquation}()
+        regimes = Dict{Symbol,_NamedEquation}()
         if haskey(comp_by_eq, eq_i.label)
             cc = comp_by_eq[eq_i.label]
             vname = if cc.lhs.kind === :var
@@ -522,22 +595,63 @@ function _economy_to_modelspec(
                 bval = is_log_v ? log(bval_raw) : bval_raw
                 bind_fn = (y_t, y_lag, y_lead, ε, _θ) -> y_t[vidx] - bval
                 bind_ex = Expr(:(=), Expr(:ref, vname, :t), bval)
-                regimes[:binding] = NamedEquation(eq_i.label, vname, bind_ex, bind_fn)
+                regimes[:binding] = _NamedEquation(eq_i.label, vname, bind_ex, bind_fn)
             end
         end
 
         has_l = any(@view ce.sparsity.S_lead[i, :])
-        timing = TimingInfo(any(@view ce.sparsity.S_lag[i, :]) ? 1 : 0, has_l ? 1 : 0, has_l)
+        timing = _TimingInfo(any(@view ce.sparsity.S_lag[i, :]) ? 1 : 0, has_l ? 1 : 0, has_l)
         ex_i = Expr(:call, :-, to_expr(eq_i.lhs), to_expr(eq_i.rhs))
-        named_eqs[i] = NamedEquation(eq_i.label, eq_i.defines, ex_i, fn_i;
-                                     timing=timing, regimes=regimes)
+        named_eqs[i] = _NamedEquation(eq_i.label, eq_i.defines, ex_i, fn_i;
+                                      timing=timing, regimes=regimes)
+    end
+
+    orig_set = Set{Int}(i for i in eachindex(ce.is_auxiliary) if !ce.is_auxiliary[i])
+    ov_set = Set{Int}(ce.ss_override_var_indices)
+    ss_fn_use = if ce.ss_override_kernel !== nothing && issubset(orig_set, ov_set)
+        let ce_c = ce
+            θ_dict -> begin
+                n_fr = length(ce_c.partition.free_params)
+                θ_fr = Float64[haskey(θ_dict, ce_c.partition.free_params[j]) ?
+                               Float64(θ_dict[ce_c.partition.free_params[j]]) :
+                               ce_c.param_values[j] for j in 1:n_fr]
+                θ_fl = Float64.(_build_full_params(ce_c, θ_fr))
+                y_s = _eval_ss_override(ce_c, θ_fl)
+                aux_idx = Int[j for j in eachindex(ce_c.is_auxiliary) if ce_c.is_auxiliary[j]]
+                if !isempty(aux_idx)
+                    ε0 = zeros(Float64, length(ce_c.exog))
+                    res_f = _solve_nonlinear_dogleg(
+                        (F, y) -> residual!(F, ce_c.kernel, y, y, y, ε0, θ_fl), y_s; abstol=1e-10)
+                    @inbounds for ai in aux_idx
+                        y_s[ai] = res_f.u[ai]
+                    end
+                end
+                return y_s
+            end
+        end
+    else
+        nothing
     end
 
     p_dict = Dict{Symbol,Float64}(ce.partition.all_params[i] => θ_full[i] for i in eachindex(θ_full))
-    y_ss_vec = include_steady_state ? copy(ss.values) : Float64[]
-    orig_eqs = NamedEquation[named_eqs[i] for i in 1:ny if !eqs_ir[i].auxiliary]
+    y_ss_vec = include_steady_state ? Float64[Float64(x) for x in y_ss_in] : Float64[]
+    non_aux_idx = Int[i for i in 1:ny if !eqs_ir[i].auxiliary]
+    raw_eqs = (!isempty(ir.blocks) && length(ir.blocks[1].equations) == length(non_aux_idx)) ?
+              ir.blocks[1].equations : nothing
+    orig_eqs = if raw_eqs !== nothing
+        _NamedEquation[
+            let neq = named_eqs[non_aux_idx[k]], req = raw_eqs[k]
+                _NamedEquation(neq.name, neq.defines,
+                               Expr(:call, :-, to_expr(req.lhs), to_expr(req.rhs)),
+                               neq.residual; timing=neq.timing, regimes=neq.regimes)
+            end
+            for k in eachindex(non_aux_idx)
+        ]
+    else
+        _NamedEquation[named_eqs[i] for i in non_aux_idx]
+    end
 
-    return ModelSpec{Float64}(
+    return _CompiledSpec{Float64}(
         copy(ce.endog),
         copy(ce.exog),
         copy(ce.partition.all_params),
@@ -547,15 +661,125 @@ function _economy_to_modelspec(
         length(ce.forward_indices),
         copy(ce.forward_indices),
         y_ss_vec,
-        nothing;
+        ss_fn_use;
         original_endog=copy(ce.original_endog),
         original_equations=orig_eqs,
         augmented=any(ce.is_auxiliary),
         max_lag=max(1, ce.max_lag),
         max_lead=max(1, ce.max_lead),
-        linear=false,
+        linear=linear,
+        bellman_utility=bellman_utility,
+        bellman_beta=bellman_beta,
+        bellman_consumption=bellman_consumption,
+        bellman_controls=bellman_controls,
+        ir=ir,
+        shock_L=L_const,
+        compiled=ce,
+        varnames=varnames,
     )
 end
+
+function _economy_to_compiled_spec(
+    econ::Economy,
+    ss::Union{Nothing,EconomySteadyState}=nothing;
+    include_steady_state::Bool=true,
+)
+    ce = _ensure_compiled(econ)
+    ss_use = ss === nothing ? steady_state(econ) : ss
+    return _compiled_spec_from_ir(
+        econ.ir, ce, ss_use.params, ss_use.values;
+        linear=_is_linear_economy(econ),
+        include_steady_state=include_steady_state,
+    )
+end
+
+function _respec_from_ir(spec::_CompiledSpec{T}, new_pv) where {T<:AbstractFloat}
+    ir = spec.ir::EconomyIR
+    ce = spec.compiled === nothing ? compile(ir) : spec.compiled::CompiledEconomy
+    n_free = length(ce.partition.free_params)
+    θ_free = Float64[
+        haskey(new_pv, ce.partition.free_params[j]) ?
+            Float64(new_pv[ce.partition.free_params[j]]) :
+            ce.param_values[j]
+        for j in 1:n_free
+    ]
+    return _compiled_spec_from_ir(
+        ir, ce, θ_free, Float64[];
+        linear=spec.linear,
+        include_steady_state=false,
+        varnames=spec.varnames,
+        bellman_utility=spec.bellman_utility,
+        bellman_beta=spec.bellman_beta,
+        bellman_consumption=spec.bellman_consumption,
+        bellman_controls=spec.bellman_controls,
+    )
+end
+
+"""
+    update_params(econ::Economy, updates::AbstractDict{Symbol,<:Real}) -> Economy
+    update_params(econ::Economy, pairs::Pair{Symbol,<:Real}...) -> Economy
+    update_params(econ::Economy; kwargs...) -> Economy
+
+Return a freshly compiled copy of `econ` with updated free parameter values
+(automatically recomputing all `:=` derived parameters and shock covariances).
+"""
+function update_params(econ::Economy, updates::AbstractDict{Symbol,<:Real})
+    upd = Dict{Symbol,Float64}(Symbol(k) => Float64(v) for (k, v) in updates)
+    new_blocks = AbstractBlock[]
+    new_blk_irs = BlockIR[]
+    for blk in econ.blocks
+        if blk isa EquationBlock
+            bir = blk.ir
+            new_ps = ParameterDecl[
+                (p.derived_expr === nothing && haskey(upd, p.name)) ?
+                    ParameterDecl(p.name, upd[p.name]; bounds=p.bounds, role=p.role, description=p.description) :
+                    p
+                for p in bir.parameters
+            ]
+            new_bir = BlockIR(
+                bir.name;
+                inputs=copy(bir.inputs), outputs=copy(bir.outputs),
+                parameters=new_ps, variables=copy(bir.variables),
+                shocks=copy(bir.shocks), information=copy(bir.information),
+                equations=copy(bir.equations), constraints=copy(bir.constraints),
+                steady_state_exprs=copy(bir.steady_state_exprs),
+                calibrations=copy(bir.calibrations), optimize=bir.optimize,
+            )
+            push!(new_blocks, EquationBlock(new_bir))
+            push!(new_blk_irs, new_bir)
+        else
+            push!(new_blocks, blk)
+        end
+    end
+    new_ir_params = ParameterDecl[
+        (p.derived_expr === nothing && haskey(upd, p.name)) ?
+            ParameterDecl(p.name, upd[p.name]; bounds=p.bounds, role=p.role, description=p.description) :
+            p
+        for p in econ.ir.parameters
+    ]
+    new_ir = EconomyIR(
+        econ.ir.name;
+        blocks=isempty(new_blk_irs) ? econ.ir.blocks : new_blk_irs,
+        agents=econ.ir.agents,
+        parameters=new_ir_params,
+        variables=econ.ir.variables,
+        shocks=econ.ir.shocks,
+        shock_correlations=econ.ir.shock_correlations,
+        information=econ.ir.information,
+        constraints=econ.ir.constraints,
+        steady_state_exprs=econ.ir.steady_state_exprs,
+        calibrations=econ.ir.calibrations,
+        metadata=econ.ir.metadata,
+    )
+    blks_tup = Tuple(new_blocks)
+    ce_new = isempty(econ.ir.agents) && all(b -> b isa EquationBlock, new_blocks) ? compile(new_ir) : nothing
+    return Economy(econ.name, blks_tup, new_ir, ce_new)
+end
+
+update_params(econ::Economy, pairs::Pair{Symbol,<:Real}...) =
+    update_params(econ, Dict{Symbol,Float64}(pairs...))
+update_params(econ::Economy; kwargs...) =
+    update_params(econ, Dict{Symbol,Float64}(k => Float64(v) for (k, v) in kwargs))
 
 # =============================================================================
 # Exact AD linearize(::Economy)
@@ -564,16 +788,21 @@ end
 function _linearize_with_lead(econ::Economy; ss::Union{Nothing,EconomySteadyState}=nothing)
     ce = _ensure_compiled(econ)
     ss_use = ss === nothing ? steady_state(econ) : ss
-    spec = _economy_to_modelspec(econ, ss_use)
+    spec = _economy_to_compiled_spec(econ, ss_use)
     _, L_ε = shock_covariance(econ; θ_free=ss_use.params)
     ε0 = zeros(Float64, length(ce.exog))
+    θ_full = Float64.(_build_full_params(ce, ss_use.params))
     jacs = kernel_jacobians(ce, ss_use.values, ε0, ss_use.params)
 
     Gamma0 = Matrix{Float64}(jacs.J_cur)
     Gamma1 = Matrix{Float64}(-jacs.J_lag)
     f_lead = Matrix{Float64}(jacs.J_lead)
     Psi = isempty(L_ε) ? zeros(Float64, length(ce.endog), 0) : Matrix{Float64}(-jacs.J_shock * L_ε)
-    C = zeros(Float64, length(ce.endog))
+    C = if _is_linear_economy(econ)
+        -Float64.(residual(ce.kernel, ss_use.values, ss_use.values, ss_use.values, ε0, θ_full))
+    else
+        zeros(Float64, length(ce.endog))
+    end
     fwd_idx = _forward_variable_indices(spec, f_lead)
     Pi = isempty(fwd_idx) ? zeros(Float64, length(ce.endog), 0) : Matrix{Float64}(-f_lead[:, fwd_idx])
     return LinearDSGE{Float64}(Gamma0, Gamma1, C, Psi, Pi, spec), f_lead
@@ -851,7 +1080,7 @@ function solve(
     if method === :vfi
         return vfi_solver(econ; ss=ss_use, kwargs...)
     end
-    spec = _economy_to_modelspec(econ, ss_use)
+    spec = _economy_to_compiled_spec(econ, ss_use)
     eff_method = method === :auto ? (order > 1 ? :perturbation : :gensys) : method
     if eff_method === :perturbation
         return perturbation_solver(spec; order=order, kwargs...)
@@ -879,7 +1108,7 @@ function transition(
     end
     ce = _ensure_compiled(econ)
     ss_use = ss === nothing ? steady_state(econ) : ss
-    spec = _economy_to_modelspec(econ, ss_use)
+    spec = _economy_to_compiled_spec(econ, ss_use)
     θ_full = Float64.(_build_full_params(ce, ss_use.params))
     cons = _constraints_to_dsge(ce, θ_full; include_complementarity_as_bound=true)
     sp = shock_path isa AbstractVector ? reshape(Float64.(shock_path), :, 1) : Matrix{Float64}(shock_path)
@@ -900,7 +1129,7 @@ function occbin_solve(
     end
     ce = _ensure_compiled(econ)
     ss_use = ss === nothing ? steady_state(econ) : ss
-    spec = _economy_to_modelspec(econ, ss_use)
+    spec = _economy_to_compiled_spec(econ, ss_use)
     θ_full = Float64.(_build_full_params(ce, ss_use.params))
 
     comp_cons = ConstraintIR[c for c in ce.lowered_ir.blocks[1].constraints
@@ -953,7 +1182,7 @@ function vfi_solver(
 )
     ce = _ensure_compiled(econ)
     ss_use = ss === nothing ? steady_state(econ) : ss
-    spec = _economy_to_modelspec(econ, ss_use)
+    spec = _economy_to_compiled_spec(econ, ss_use)
     θ_full = Float64.(_build_full_params(ce, ss_use.params))
     _, L_ε = shock_covariance(econ; θ_free=ss_use.params)
     L_const = Matrix{Float64}(L_ε)
@@ -1041,7 +1270,7 @@ function vfi_solver(
     end
 
     u_fn === nothing && throw(ArgumentError(
-        "vfi_solver(::Economy): provide `@optimize` in `@model` or pass `utility=` explicitly."))
+        "vfi_solver(::Economy): provide `@optimize` in `@model` or pass `utility=` explicitly (for Euler-only models without an explicit objective, use `pfi_solver`)."))
     β_val === nothing && throw(ArgumentError(
         "vfi_solver(::Economy): provide `@optimize` in `@model` or pass `beta=` explicitly."))
 
@@ -1054,3 +1283,280 @@ function vfi_solver(
                       constraints=cons_use,
                       kwargs...)
 end
+
+# =============================================================================
+# Public EconomySteadyState & Economy Convenience Dispatches
+# =============================================================================
+
+solve(ss::EconomySteadyState; kwargs...) = solve(ss.economy; ss=ss, kwargs...)
+linearize(ss::EconomySteadyState) = linearize(ss.economy; ss=ss)
+perturbation_solver(ss::EconomySteadyState; kwargs...) = perturbation_solver(ss.economy; ss=ss, kwargs...)
+collocation_solver(ss::EconomySteadyState; kwargs...) = collocation_solver(ss.economy; ss=ss, kwargs...)
+pfi_solver(ss::EconomySteadyState; kwargs...) = pfi_solver(ss.economy; ss=ss, kwargs...)
+vfi_solver(ss::EconomySteadyState; kwargs...) = vfi_solver(ss.economy; ss=ss, kwargs...)
+perfect_foresight(ss::EconomySteadyState; kwargs...) = perfect_foresight(ss.economy; ss=ss, kwargs...)
+transition(ss::EconomySteadyState, shock_path::AbstractVecOrMat{<:Real}; kwargs...) =
+    transition(ss.economy, shock_path; ss=ss, kwargs...)
+parse_constraint(expr::Expr, ss::EconomySteadyState) =
+    parse_constraint(expr, _economy_to_compiled_spec(ss.economy, ss))
+occbin_solve(ss::EconomySteadyState, args...; kwargs...) =
+    occbin_solve(ss.economy, args...; ss=ss, kwargs...)
+occbin_irf(ss::EconomySteadyState, args...; kwargs...) =
+    occbin_irf(ss.economy, args...; ss=ss, kwargs...)
+determinacy_region(ss::EconomySteadyState, args...; kwargs...) =
+    determinacy_region(ss.economy, args...; ss=ss, kwargs...)
+estimate_dsge(ss::EconomySteadyState, args...; kwargs...) =
+    estimate_dsge(ss.economy, args...; kwargs...)
+estimate_dsge_bayes(ss::EconomySteadyState, args...; kwargs...) =
+    estimate_dsge_bayes(ss.economy, args...; kwargs...)
+posterior_mode(ss::EconomySteadyState, args...; kwargs...) =
+    posterior_mode(ss.economy, args...; kwargs...)
+prior_predictive(ss::EconomySteadyState, args...; kwargs...) =
+    prior_predictive(ss.economy, args...; kwargs...)
+identification_diagnostics(ss::EconomySteadyState, args...; kwargs...) =
+    identification_diagnostics(ss.economy, args...; kwargs...)
+estimate_dsge_var(ss::EconomySteadyState, args...; kwargs...) =
+    estimate_dsge_var(ss.economy, args...; kwargs...)
+select_dsge_var_lambda(ss::EconomySteadyState, args...; kwargs...) =
+    select_dsge_var_lambda(ss.economy, args...; kwargs...)
+
+parse_constraint(expr::Expr, econ::Economy; ss::Union{Nothing,EconomySteadyState}=nothing) =
+    parse_constraint(expr, _economy_to_compiled_spec(econ, ss))
+
+perturbation_solver(econ::Economy; ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
+    perturbation_solver(_economy_to_compiled_spec(econ, ss); kwargs...)
+
+collocation_solver(econ::Economy; ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
+    collocation_solver(_economy_to_compiled_spec(econ, ss); kwargs...)
+
+pfi_solver(econ::Economy; ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
+    pfi_solver(_economy_to_compiled_spec(econ, ss); kwargs...)
+
+function perfect_foresight(
+    econ::Economy;
+    ss::Union{Nothing,EconomySteadyState}=nothing,
+    constraints=nothing,
+    kwargs...,
+)
+    ce = _ensure_compiled(econ)
+    ss_use = ss === nothing ? steady_state(econ) : ss
+    spec = _economy_to_compiled_spec(econ, ss_use)
+    cons_use = if constraints === nothing
+        θ_full = Float64.(_build_full_params(ce, ss_use.params))
+        _constraints_to_dsge(ce, θ_full; include_complementarity_as_bound=true)
+    else
+        constraints
+    end
+    return perfect_foresight(spec; constraints=cons_use, kwargs...)
+end
+
+function _alt_economy_to_compiled_spec(alt_econ::Economy, ss_ref::EconomySteadyState)
+    ce_alt = _ensure_compiled(alt_econ)
+    ref_endog = _ensure_compiled(ss_ref.economy).endog
+    # Match alternative regime steady-state vector to the reference steady state
+    # (OccBin linearizes the binding regime around the reference steady state so d_alt != 0)
+    y_ss_alt = if ce_alt.endog == ref_endog
+        copy(ss_ref.values)
+    else
+        val_map = Dict{Symbol,Float64}(zip(ref_endog, ss_ref.values))
+        Float64[get(val_map, v, 0.0) for v in ce_alt.endog]
+    end
+    return _compiled_spec_from_ir(
+        alt_econ.ir, ce_alt, ce_alt.param_values, y_ss_alt;
+        linear=_is_linear_economy(alt_econ),
+        include_steady_state=true,
+    )
+end
+
+occbin_solve(econ::Economy, constraint::OccBinConstraint;
+             ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
+    occbin_solve(_economy_to_compiled_spec(econ, ss), constraint; kwargs...)
+
+function occbin_solve(econ::Economy, constraint::OccBinConstraint, alt_econ::Economy;
+                      ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...)
+    ss_use = ss === nothing ? steady_state(econ) : ss
+    return occbin_solve(_economy_to_compiled_spec(econ, ss_use), constraint,
+                        _alt_economy_to_compiled_spec(alt_econ, ss_use); kwargs...)
+end
+
+occbin_solve(econ::Economy, constraint::OccBinConstraint, alt_ss::EconomySteadyState;
+             kwargs...) =
+    occbin_solve(econ, constraint, alt_ss.economy; kwargs...)
+
+occbin_solve(econ::Economy, expr::Expr;
+             ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
+    occbin_solve(_economy_to_compiled_spec(econ, ss), expr; kwargs...)
+
+function occbin_solve(econ::Economy, expr::Expr, alt_econ::Economy;
+                      ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...)
+    ss_use = ss === nothing ? steady_state(econ) : ss
+    return occbin_solve(_economy_to_compiled_spec(econ, ss_use), expr,
+                        _alt_economy_to_compiled_spec(alt_econ, ss_use); kwargs...)
+end
+
+occbin_solve(econ::Economy, c1::OccBinConstraint, c2::OccBinConstraint;
+             ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
+    occbin_solve(_economy_to_compiled_spec(econ, ss), c1, c2; kwargs...)
+
+function occbin_solve(econ::Economy, c1::OccBinConstraint, c2::OccBinConstraint,
+                      alt_econs::Dict;
+                      ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...)
+    ss_use = ss === nothing ? steady_state(econ) : ss
+    alt_specs = Dict(
+        k => (v isa Economy ? _alt_economy_to_compiled_spec(v, ss_use) : v)
+        for (k, v) in alt_econs
+    )
+    return occbin_solve(_economy_to_compiled_spec(econ, ss_use), c1, c2, alt_specs; kwargs...)
+end
+
+occbin_solve(econ::Economy, e1::Expr, e2::Expr;
+             ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
+    occbin_solve(_economy_to_compiled_spec(econ, ss), e1, e2; kwargs...)
+
+occbin_irf(econ::Economy, constraint::OccBinConstraint, shock_idx::Int, horizon::Int;
+           ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
+    occbin_irf(_economy_to_compiled_spec(econ, ss), constraint, shock_idx, horizon; kwargs...)
+
+occbin_irf(econ::Economy, c1::OccBinConstraint, c2::OccBinConstraint, shock_idx::Int, horizon::Int;
+           ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
+    occbin_irf(_economy_to_compiled_spec(econ, ss), c1, c2, shock_idx, horizon; kwargs...)
+
+function determinacy_region(
+    econ::Economy,
+    theta_base::Union{Nothing,AbstractDict{Symbol,<:Real}}=nothing;
+    ss::Union{Nothing,EconomySteadyState}=nothing,
+    kwargs...,
+)
+    spec = _economy_to_compiled_spec(econ, ss)
+    return determinacy_region(spec, theta_base === nothing ? spec.param_values : theta_base; kwargs...)
+end
+
+blanchard_kahn(ld::LinearDSGE, econ::Economy;
+               ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
+    blanchard_kahn(ld, _economy_to_compiled_spec(econ, ss); kwargs...)
+
+klein(ld::LinearDSGE, econ::Economy;
+      ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
+    klein(ld, _economy_to_compiled_spec(econ, ss); kwargs...)
+
+function irf(econ::Economy, horizon::Int; kwargs...)
+    sk, rest = _split_solve_kwargs(kwargs)
+    return irf(solve(econ; sk...), horizon; rest...)
+end
+
+function fevd(econ::Economy, horizon::Int; kwargs...)
+    sk, rest = _split_solve_kwargs(kwargs)
+    return fevd(solve(econ; sk...), horizon; rest...)
+end
+
+function simulate(econ::Economy, T_periods::Int; kwargs...)
+    sk, rest = _split_solve_kwargs(kwargs)
+    return simulate(solve(econ; sk...), T_periods; rest...)
+end
+
+function _require_estimable_economy(fn::Symbol, econ::Economy)
+    for b in econ.blocks
+        if b isa DiscreteHAAgentBlock
+            fn === :estimate_dsge_bayes || throw(ArgumentError(
+                "HA $fn is not supported; use estimate_dsge_bayes or EstimationProblem for heterogeneous-agent economies."))
+        elseif b isa DCEGMAgentBlock
+            throw(ArgumentError(
+                "$fn has no Kalman / particle-filter likelihood for DCEGM / empty-residual economies (#649)."))
+        elseif b isa LifeCycleAgentBlock
+            throw(ArgumentError(
+                "$fn has no Kalman / particle-filter likelihood for life-cycle OLG / empty-residual economies (#649)."))
+        elseif b isa ContinuousTimeAgentBlock
+            throw(ArgumentError(
+                "$fn has no Kalman / particle-filter likelihood for continuous-time / empty-residual economies (#649)."))
+        elseif b isa LumpyFirmAgentBlock
+            throw(ArgumentError(
+                "$fn has no estimation support for FirmSystem (LumpyFirmAgentBlock) economies (#649)."))
+        elseif b isa IntermediaryAgentBlock
+            throw(ArgumentError(
+                "$fn has no estimation support for IntermediarySystem (IntermediaryAgentBlock) economies (#649)."))
+        end
+    end
+    return nothing
+end
+
+function estimate_dsge(econ::Economy, data::AbstractMatrix, args...; kwargs...)
+    _require_estimable_economy(:estimate_dsge, econ)
+    return estimate_dsge(_economy_to_compiled_spec(econ), data, args...; kwargs...)
+end
+
+function estimate_dsge_bayes(econ::Economy, data::AbstractMatrix, args...; kwargs...)
+    _require_estimable_economy(:estimate_dsge_bayes, econ)
+    return estimate_dsge_bayes(_economy_to_compiled_spec(econ), data, args...; kwargs...)
+end
+
+function posterior_mode(econ::Economy, data::AbstractMatrix, args...; kwargs...)
+    _require_estimable_economy(:posterior_mode, econ)
+    return posterior_mode(_economy_to_compiled_spec(econ), data, args...; kwargs...)
+end
+
+function prior_predictive(econ::Economy, args...; kwargs...)
+    _require_estimable_economy(:prior_predictive, econ)
+    return prior_predictive(_economy_to_compiled_spec(econ), args...; kwargs...)
+end
+
+function identification_diagnostics(econ::Economy, param_names::Vector{Symbol}; kwargs...)
+    _require_estimable_economy(:identification_diagnostics, econ)
+    return identification_diagnostics(_economy_to_compiled_spec(econ), param_names; kwargs...)
+end
+
+to_abcd(econ::Economy; kwargs...) = to_abcd(solve(econ); kwargs...)
+check_invertibility(econ::Economy; kwargs...) = check_invertibility(to_abcd(econ); kwargs...)
+innovations_representation(econ::Economy; kwargs...) = innovations_representation(to_abcd(econ); kwargs...)
+shock_recoverability(econ::Economy; kwargs...) = shock_recoverability(to_abcd(econ); kwargs...)
+search_invertible_observables(econ::Economy, args...; kwargs...) =
+    search_invertible_observables(solve(econ), args...; kwargs...)
+estimate_dsge_var(econ::Economy, Y::AbstractMatrix, p::Int; kwargs...) =
+    estimate_dsge_var(_economy_to_compiled_spec(econ), Y, p; kwargs...)
+select_dsge_var_lambda(econ::Economy, Y::AbstractMatrix, p::Int; kwargs...) =
+    select_dsge_var_lambda(solve(econ), Y, p; kwargs...)
+_dsgevar_to_abcd(econ::Economy; kwargs...) =
+    _dsgevar_to_abcd(_economy_to_compiled_spec(econ); kwargs...)
+dsge_var_prior(econ::Economy, p::Int, lambda::Real, T_obs::Int; kwargs...) =
+    dsge_var_prior(solve(econ), p, lambda, T_obs; kwargs...)
+abcd_representation(econ::Economy, args...; kwargs...) =
+    abcd_representation(solve(econ), args...; kwargs...)
+_build_observation_equation(econ::Economy, observables, me) =
+    _build_observation_equation(_economy_to_compiled_spec(econ), observables, me)
+_build_observation_equation(ss::EconomySteadyState, observables, me) =
+    _build_observation_equation(_economy_to_compiled_spec(ss.economy, ss), observables, me)
+
+const _EconOrSS = Union{Economy,EconomySteadyState}
+_as_compiled_spec(s::_CompiledSpec) = s
+_as_compiled_spec(e::Economy) = _economy_to_compiled_spec(e)
+_as_compiled_spec(ss::EconomySteadyState) = _economy_to_compiled_spec(ss.economy, ss)
+
+_build_likelihood_fn(x::_EconOrSS, args...; kwargs...) =
+    _build_likelihood_fn(_as_compiled_spec(x), args...; kwargs...)
+_build_pf_likelihood_fn(x::_EconOrSS, args...; kwargs...) =
+    _build_pf_likelihood_fn(_as_compiled_spec(x), args...; kwargs...)
+_build_solution_at_theta(x::_EconOrSS, args...; kwargs...) =
+    _build_solution_at_theta(_as_compiled_spec(x), args...; kwargs...)
+_build_solution_mean_or_hpd(x::_EconOrSS, args...; kwargs...) =
+    _build_solution_mean_or_hpd(_as_compiled_spec(x), args...; kwargs...)
+_smc_sample(x::_EconOrSS, args...; kwargs...) =
+    _smc_sample(_as_compiled_spec(x), args...; kwargs...)
+_smc2_sample(x::_EconOrSS, args...; kwargs...) =
+    _smc2_sample(_as_compiled_spec(x), args...; kwargs...)
+_smc2_init_likelihoods!(log_liks::Vector, sol_cache::Vector, thetas::AbstractMatrix,
+                        x::_EconOrSS, args...; kwargs...) =
+    _smc2_init_likelihoods!(log_liks, sol_cache, thetas, _as_compiled_spec(x), args...; kwargs...)
+_mh_sample(x::_EconOrSS, args...; kwargs...) =
+    _mh_sample(_as_compiled_spec(x), args...; kwargs...)
+_exchange_step!(state::SMCState, x::_EconOrSS, args...; kwargs...) =
+    _exchange_step!(state, _as_compiled_spec(x), args...; kwargs...)
+_pf_estimator_variance(x::_EconOrSS, args...; kwargs...) =
+    _pf_estimator_variance(_as_compiled_spec(x), args...; kwargs...)
+_solve_and_run_pf(x::_EconOrSS, args...; kwargs...) =
+    _solve_and_run_pf(_as_compiled_spec(x), args...; kwargs...)
+_mh_to_bayesian_dsge(draws::Matrix, log_posterior::Vector, acceptance_rate,
+                     prior::DSGEPrior, param_names::Vector{Symbol},
+                     x::_EconOrSS, args...; kwargs...) =
+    _mh_to_bayesian_dsge(draws, log_posterior, acceptance_rate, prior, param_names,
+                         _as_compiled_spec(x), args...; kwargs...)
+_validate_trend_params(tr::Union{Nothing,ObservationTrends}, x::_EconOrSS) =
+    _validate_trend_params(tr, _as_compiled_spec(x))

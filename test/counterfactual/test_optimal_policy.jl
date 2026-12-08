@@ -5,13 +5,15 @@ using MacroEconometricModels
 
 const MEM = MacroEconometricModels
 
-const CF11_NK = @dsge begin
-    parameters: β = 0.99, κ = 0.1, σ = 1.0, φπ = 1.5
-    endogenous: π, y, i
-    exogenous: eps_i, eps_d
-    π[t] = β * π[t+1] + κ * y[t]
-    y[t] = y[t+1] - σ * (i[t] - π[t+1]) + eps_d[t]
-    i[t] = φπ * π[t] + eps_i[t]
+const CF11_NK = @model testoptimalpolicy1 begin
+    @parameters β = 0.99 κ = 0.1 σ = 1.0 φπ = 1.5
+    @variables π, y, i
+    @shocks eps_i, eps_d
+    @equations begin
+        π[t] = β * π[t+1] + κ * y[t]
+        y[t] = y[t+1] - σ * (i[t] - π[t+1]) + eps_d[t]
+        i[t] = φπ * π[t] + eps_i[t]
+    end
 end
 
 # Deterministic thin container + baseline for property tests.

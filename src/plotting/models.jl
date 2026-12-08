@@ -598,18 +598,18 @@ function OccBinSolution{T}(linear_path::AbstractMatrix, piecewise_path::Abstract
         reshape(Int.(regime_history), :, 1) : Matrix{Int}(regime_history)
     n_vars = length(varnames)
     syms = Symbol[Symbol(v) for v in varnames]
-    spec = ModelSpec{T,NoAgents}(
+    spec = _CompiledSpec{T,_NoAgents}(
         syms, Symbol[], Symbol[], Dict{Symbol,T}(),
         n_vars, 0, 0,
-        NamedEquation[], Function[],
+        _NamedEquation[], Function[],
         0, Int[],
-        syms, NamedEquation[],
+        syms, _NamedEquation[],
         n_vars, 0,
         false, 0, 0, false,
         nothing, zeros(T, n_vars), varnames,
         nothing, nothing, nothing, Symbol[],
         NamedTuple(),
-        ModelIR(),
+        nothing, nothing, nothing,
     )
     return OccBinSolution{T}(
         Matrix{T}(linear_path), Matrix{T}(piecewise_path), zeros(T, n_vars),

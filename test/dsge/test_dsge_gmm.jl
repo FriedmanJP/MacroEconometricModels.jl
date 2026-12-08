@@ -16,14 +16,16 @@ using Test
 
 @testset "DSGE Analytical Moments & GMM Observable Subsetting (#874)" begin
     # Setup standard 2-variable model: y, pi
-    spec_dsge = @dsge begin
-        parameters: rho = 0.7, phi = 0.5
-        endogenous: y, pi
-        exogenous: e_y, e_pi
-        y[t] = rho * y[t-1] + e_y[t]
-        pi[t] = phi * y[t] + e_pi[t]
+    spec_dsge = @model DSGEGMMTest2Var linear=true begin
+        @parameters rho = 0.7 phi = 0.5
+        @variables y, pi
+        @shocks e_y, e_pi
+        @equations begin
+            y[t] = rho * y[t - 1] + e_y[t]
+            pi[t] = phi * y[t] + e_pi[t]
+        end
     end
-    spec_ss = compute_steady_state(spec_dsge)
+    spec_ss = steady_state(spec_dsge)
     sol = solve(spec_ss; method=:gensys)
 
     @testset "sol.Sigma Dynamic Property Access" begin

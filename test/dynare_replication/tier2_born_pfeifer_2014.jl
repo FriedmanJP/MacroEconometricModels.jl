@@ -11,7 +11,7 @@
 #
 # NOTE on predetermined_variables K D:
 #   In Dynare, when K and D are declared predetermined, K in the model
-#   block means K(t-1) and K(+1) means K(t). In our @dsge macro:
+#   block means K(t-1) and K(+1) means K(t). In our @model macro:
 #     Dynare K     →  K[t-1]
 #     Dynare K(+1) →  K[t]
 #     Dynare D     →  D[t-1]   (but D is NOT logged, used in levels)
@@ -25,98 +25,123 @@ using MacroEconometricModels, Printf, Statistics, Random
 
 # ── Model Specification ───────────────────────────────────────────────────
 # Steady state values from FGRU Mathematica code (initval block in Dynare)
-spec = @dsge begin
-    parameters: r_bar = -3.912023005428146, rho_eps_r = 0.97, sigma_r_bar = -5.71,
-                rho_sigma_r = 0.94, eta_r = 0.46,
-                rho_eps_tb = 0.95, sigma_tb_bar = -8.06,
-                rho_sigma_tb = 0.94, eta_tb = 0.13,
-                delta = 0.014, alppha = 0.32, nu = 5.0,
-                rho_x = 0.95, betta = 0.9803921568627451,
-                Phi_p = 0.001, phipar = 95.0, sigma_x = -4.199705077879927,
-                D_bar = 4.0, thetheta = 1.0, eta_labor = 1000.0
-    endogenous: sigma_r, sigma_tb, eps_r, eps_tb, X, D, K,
-                lam, C, H, Y, I_v, phi_v, r_v, NX, NX_Y, CA, CA_Y, NX_Y_q
-    exogenous: u_x, u_tb, u_r, u_sigma_tb, u_sigma_r
+econ = @model BornPfeifer2014 begin
+    @parameters begin
+        r_bar = -3.912023005428146
+        rho_eps_r = 0.97
+        sigma_r_bar = -5.71
+        rho_sigma_r = 0.94
+        eta_r = 0.46
+        rho_eps_tb = 0.95
+        sigma_tb_bar = -8.06
+        rho_sigma_tb = 0.94
+        eta_tb = 0.13
+        delta = 0.014
+        alppha = 0.32
+        nu = 5.0
+        rho_x = 0.95
+        betta = 0.9803921568627451
+        Phi_p = 0.001
+        phipar = 95.0
+        sigma_x = -4.199705077879927
+        D_bar = 4.0
+        thetheta = 1.0
+        eta_labor = 1000.0
+    end
+    @variables begin
+        sigma_r, sigma_tb, eps_r, eps_tb, X, D, K,
+        lam, C, H, Y, I_v, phi_v, r_v, NX, NX_Y, CA, CA_Y, NX_Y_q
+    end
+    @shocks u_x, u_tb, u_r, u_sigma_tb, u_sigma_r
 
-    # Eq 1: Marginal utility (C in logs)
-    exp(C[t])^(-nu) - exp(lam[t]) = 0.0
+    @equations begin
+        # Eq 1: Marginal utility (C in logs)
+        exp(C[t])^(-nu) - exp(lam[t]) = 0.0
 
-    # Eq 2: Bond Euler equation (D predetermined: D(+1)→D[t], D→D[t-1])
-    exp(lam[t]) / (1.0 + r_v[t]) - exp(lam[t]) * Phi_p * (D[t] - D_bar) - betta * exp(lam[t+1]) = 0.0
+        # Eq 2: Bond Euler equation (D predetermined: D(+1)→D[t], D→D[t-1])
+        exp(lam[t]) / (1.0 + r_v[t]) - exp(lam[t]) * Phi_p * (D[t] - D_bar) - betta * exp(lam[t + 1]) = 0.0
 
-    # Eq 3: Capital FOC (K predetermined: K(+1)→K[t])
-    -exp(phi_v[t]) + betta * ((1.0 - delta) * exp(phi_v[t+1]) + alppha * exp(Y[t+1]) / exp(K[t]) * exp(lam[t+1])) = 0.0
+        # Eq 3: Capital FOC (K predetermined: K(+1)→K[t])
+        -exp(phi_v[t]) + betta * ((1.0 - delta) * exp(phi_v[t + 1]) + alppha * exp(Y[t + 1]) / exp(K[t]) * exp(lam[t + 1])) = 0.0
 
-    # Eq 4: Labor FOC
-    thetheta * exp(H[t])^eta_labor - (1.0 - alppha) * exp(Y[t]) / exp(H[t]) * exp(lam[t]) = 0.0
+        # Eq 4: Labor FOC
+        thetheta * exp(H[t])^eta_labor - (1.0 - alppha) * exp(Y[t]) / exp(H[t]) * exp(lam[t]) = 0.0
 
-    # Eq 5: Investment FOC (capital adjustment costs)
-    exp(phi_v[t]) * (1.0 - phipar / 2.0 * ((exp(I_v[t]) - exp(I_v[t-1])) / exp(I_v[t-1]))^2 - phipar * exp(I_v[t]) / exp(I_v[t-1]) * ((exp(I_v[t]) - exp(I_v[t-1])) / exp(I_v[t-1]))) + betta * exp(phi_v[t+1]) * phipar * (exp(I_v[t+1]) / exp(I_v[t]))^2 * ((exp(I_v[t+1]) - exp(I_v[t])) / exp(I_v[t])) - exp(lam[t]) = 0.0
+        # Eq 5: Investment FOC (capital adjustment costs)
+        exp(phi_v[t]) * (1.0 - phipar / 2.0 * ((exp(I_v[t]) - exp(I_v[t - 1])) / exp(I_v[t - 1]))^2 - phipar * exp(I_v[t]) / exp(I_v[t - 1]) * ((exp(I_v[t]) - exp(I_v[t - 1])) / exp(I_v[t - 1]))) + betta * exp(phi_v[t + 1]) * phipar * (exp(I_v[t + 1]) / exp(I_v[t]))^2 * ((exp(I_v[t + 1]) - exp(I_v[t])) / exp(I_v[t])) - exp(lam[t]) = 0.0
 
-    # Eq 6: Production function (K predetermined: K→K[t-1])
-    exp(Y[t]) - exp(K[t-1])^alppha * (exp(X[t]) * exp(H[t]))^(1.0 - alppha) = 0.0
+        # Eq 6: Production function (K predetermined: K→K[t-1])
+        exp(Y[t]) - exp(K[t - 1])^alppha * (exp(X[t]) * exp(H[t]))^(1.0 - alppha) = 0.0
 
-    # Eq 7: TFP shock
-    X[t] - rho_x * X[t-1] - exp(sigma_x) * u_x[t] = 0.0
+        # Eq 7: TFP shock
+        X[t] - rho_x * X[t - 1] - exp(sigma_x) * u_x[t] = 0.0
 
-    # Eq 8: Capital accumulation (K(+1)→K[t], K→K[t-1])
-    exp(K[t]) - (1.0 - delta) * exp(K[t-1]) - (1.0 - phipar / 2.0 * (exp(I_v[t]) / exp(I_v[t-1]) - 1.0)^2) * exp(I_v[t]) = 0.0
+        # Eq 8: Capital accumulation (K(+1)→K[t], K→K[t-1])
+        exp(K[t]) - (1.0 - delta) * exp(K[t - 1]) - (1.0 - phipar / 2.0 * (exp(I_v[t]) / exp(I_v[t - 1]) - 1.0)^2) * exp(I_v[t]) = 0.0
 
-    # Eq 9: Net exports
-    NX[t] - exp(Y[t]) + exp(C[t]) + exp(I_v[t]) = 0.0
+        # Eq 9: Net exports
+        NX[t] - exp(Y[t]) + exp(C[t]) + exp(I_v[t]) = 0.0
 
-    # Eq 10: NX/Y ratio
-    NX_Y[t] - NX[t] / exp(Y[t]) = 0.0
+        # Eq 10: NX/Y ratio
+        NX_Y[t] - NX[t] / exp(Y[t]) = 0.0
 
-    # Eq 11: Current account (D predetermined: D→D[t-1], D(+1)→D[t])
-    CA[t] - D[t-1] + D[t] = 0.0
+        # Eq 11: Current account (D predetermined: D→D[t-1], D(+1)→D[t])
+        CA[t] - D[t - 1] + D[t] = 0.0
 
-    # Eq 12: CA/Y ratio
-    CA_Y[t] - CA[t] / exp(Y[t]) = 0.0
+        # Eq 12: CA/Y ratio
+        CA_Y[t] - CA[t] / exp(Y[t]) = 0.0
 
-    # Eq 13: NX_Y_quarterly (3-month rolling average)
-    NX_Y_q[t] - (NX[t] + NX[t-1] + NX[t-2]) / (exp(Y[t]) + exp(Y[t-1]) + exp(Y[t-2])) = 0.0
+        # Eq 13: NX_Y_quarterly (3-month rolling average; auto-augmented lag-2)
+        NX_Y_q[t] - (NX[t] + NX[t - 1] + NX[t - 2]) / (exp(Y[t]) + exp(Y[t - 1]) + exp(Y[t - 2])) = 0.0
 
-    # Eq 14: Budget constraint
-    exp(Y[t]) - exp(C[t]) - exp(I_v[t]) - D[t-1] + D[t] / (1.0 + r_v[t]) - Phi_p / 2.0 * (D[t] - D_bar)^2 = 0.0
+        # Eq 14: Budget constraint
+        exp(Y[t]) - exp(C[t]) - exp(I_v[t]) - D[t - 1] + D[t] / (1.0 + r_v[t]) - Phi_p / 2.0 * (D[t] - D_bar)^2 = 0.0
 
-    # Eq 15: Interest rate
-    r_v[t] - exp(r_bar) - eps_tb[t] - eps_r[t] = 0.0
+        # Eq 15: Interest rate
+        r_v[t] - exp(r_bar) - eps_tb[t] - eps_r[t] = 0.0
 
-    # Eq 16: Trade balance shock
-    eps_tb[t] - rho_eps_tb * eps_tb[t-1] - exp(sigma_tb[t]) * u_tb[t] = 0.0
+        # Eq 16: Trade balance shock
+        eps_tb[t] - rho_eps_tb * eps_tb[t - 1] - exp(sigma_tb[t]) * u_tb[t] = 0.0
 
-    # Eq 17: Trade balance volatility
-    sigma_tb[t] - (1.0 - rho_sigma_tb) * sigma_tb_bar - rho_sigma_tb * sigma_tb[t-1] - eta_tb * u_sigma_tb[t] = 0.0
+        # Eq 17: Trade balance volatility
+        sigma_tb[t] - (1.0 - rho_sigma_tb) * sigma_tb_bar - rho_sigma_tb * sigma_tb[t - 1] - eta_tb * u_sigma_tb[t] = 0.0
 
-    # Eq 18: Country risk shock
-    eps_r[t] - rho_eps_r * eps_r[t-1] - exp(sigma_r[t]) * u_r[t] = 0.0
+        # Eq 18: Country risk shock
+        eps_r[t] - rho_eps_r * eps_r[t - 1] - exp(sigma_r[t]) * u_r[t] = 0.0
 
-    # Eq 19: Country risk volatility
-    sigma_r[t] - (1.0 - rho_sigma_r) * sigma_r_bar - rho_sigma_r * sigma_r[t-1] - eta_r * u_sigma_r[t] = 0.0
+        # Eq 19: Country risk volatility
+        sigma_r[t] - (1.0 - rho_sigma_r) * sigma_r_bar - rho_sigma_r * sigma_r[t - 1] - eta_r * u_sigma_r[t] = 0.0
+    end
 
-    steady_state = begin
-        ss_sigma_r = -5.71; ss_sigma_tb = -8.06
-        ss_eps_r = 0.0; ss_eps_tb = 0.0; ss_X = 0.0
-        ss_D = 4.0; ss_K = 3.293280327636415
-        ss_lambda = -4.389743012664954
-        ss_C = 0.8779486025329908; ss_H = -0.0037203652717462993
-        ss_Y = 1.0513198564588924; ss_I = -0.9754176217303792
-        ss_phi = -4.389743012664954
-        r_bar_val = -3.912023005428146
-        ss_r = exp(r_bar_val)
-        ss_NX = exp(ss_Y) - exp(ss_C) - exp(ss_I)
-        ss_NX_Y = ss_NX / exp(ss_Y)
-        ss_CA = 0.0; ss_CA_Y = 0.0; ss_NX_Y_q = ss_NX_Y
-        # 21 variables: 19 original + 2 augmented (__lag_NX_1, __lag_Y_1)
-        [ss_sigma_r, ss_sigma_tb, ss_eps_r, ss_eps_tb, ss_X,
-         ss_D, ss_K, ss_lambda, ss_C, ss_H, ss_Y, ss_I, ss_phi,
-         ss_r, ss_NX, ss_NX_Y, ss_CA, ss_CA_Y, ss_NX_Y_q,
-         ss_NX, ss_Y]
+    @steady_state begin
+        sigma_r = -5.71
+        sigma_tb = -8.06
+        eps_r = 0.0
+        eps_tb = 0.0
+        X = 0.0
+        D = 4.0
+        K = 3.293280327636415
+        lam = -4.389743012664954
+        C = 0.8779486025329908
+        H = -0.0037203652717462993
+        Y = 1.0513198564588924
+        I_v = -0.9754176217303792
+        phi_v = -4.389743012664954
+        r_v = exp(r_bar)
+        NX = exp(Y) - exp(C) - exp(I_v)
+        NX_Y = NX / exp(Y)
+        CA = 0.0
+        CA_Y = 0.0
+        NX_Y_q = NX_Y
     end
 end
 
-spec = compute_steady_state(spec)
+ss_obj = steady_state(econ)
+ss = ss_obj.values
+var_names = string.(econ.compiled.endog)
+orig_names = [string(v.name) for v in econ.ir.blocks[1].variables]
+n_endog = length(econ.compiled.endog)
+n_exog = length(econ.ir.blocks[1].shocks)
 
 println("=" ^ 60)
 println("  Born & Pfeifer 2014 — Risk Matters: A Comment")
@@ -126,8 +151,6 @@ println("=" ^ 60)
 
 # ── Steady State ──────────────────────────────────────────────────────────
 println("\n=== Steady State ===")
-ss = spec.steady_state
-var_names = string.(spec.endog)
 @printf("  %-20s %14s\n", "Variable", "Value")
 println("  ", "-" ^ 36)
 for (i, n) in enumerate(var_names)
@@ -138,7 +161,7 @@ end
 println("\n=== First-Order Solution ===")
 sol1 = nothing
 try
-    global sol1 = solve(spec; method=:gensys)
+    global sol1 = solve(econ; ss=ss_obj, method=:gensys)
     println("  Determined: ", sol1.eu[1] == 1 && sol1.eu[2] == 1)
     println("  eu = ", sol1.eu)
 
@@ -174,11 +197,11 @@ end
 println("\n=== Second-Order Solution ===")
 sol2 = nothing
 try
-    global sol2 = perturbation_solver(spec; order=2)
+    global sol2 = perturbation_solver(econ; ss=ss_obj, order=2)
     println("  order = ", sol2.order)
     nx = length(sol2.state_indices)
     ny = length(sol2.control_indices)
-    nv = nx + spec.n_exog
+    nv = nx + n_exog
     println("  nx=$nx, ny=$ny, nv=$nv, nv^2=$(nv^2)")
 
     # Sigma correction (non-zero means risk affects steady state)
@@ -195,7 +218,6 @@ try
     println("  Simulation size: ", size(sim2))
 
     # Filter to original 19 variables
-    orig_names = string.(spec.original_endog)
     @printf("  %-12s %12s %12s %12s\n", "Variable", "Mean-SS", "Std", "SS")
     for (i, n) in enumerate(orig_names[1:min(12, length(orig_names))])
         @printf("  %-12s %12.6f %12.6f %12.6f\n",
@@ -210,8 +232,8 @@ end
 println("\n=== Third-Order Feasibility ===")
 if sol2 !== nothing
     nx = length(sol2.state_indices)
-    nv = nx + spec.n_exog
-    n = spec.n_endog
+    nv = nx + n_exog
+    n = n_endog
     nv3 = nv^3
     lhs_size = n * nv3
     mem_gb = lhs_size^2 * 8 / 1e9
@@ -231,7 +253,6 @@ if sol2 !== nothing
     try
         ir2 = irf(sol2, 20; irf_type=:girf, n_draws=200, shock_size=1.0)
         shock_idx = 5  # u_sigma_r
-        orig_names = string.(spec.original_endog)
         ci = findfirst(==("C"), orig_names)
         ii = findfirst(==("I_v"), orig_names)
         yi = findfirst(==("Y"), orig_names)

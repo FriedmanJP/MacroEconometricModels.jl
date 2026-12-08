@@ -60,9 +60,9 @@ const MEM_EX = MacroEconometricModels
     xe = SerializationError("bad version")
     @test sprint(showerror, xe) == "SerializationError: bad version"
 
-    spe = SpecificationError("invalid DSL equation"; context="@dsge")
-    @test spe isa MacroModelError && spe.context == "@dsge"
-    @test occursin("context=@dsge", sprint(showerror, spe))
+    spe = SpecificationError("invalid DSL equation"; context="@model")
+    @test spe isa MacroModelError && spe.context == "@model"
+    @test occursin("context=@model", sprint(showerror, spe))
 
     dve = DataValidationError("missing values"; n_missing=4, columns=["gdp", "cpi"])
     @test dve isa MacroModelError && dve.n_missing == 4 && dve.columns == ["gdp", "cpi"]

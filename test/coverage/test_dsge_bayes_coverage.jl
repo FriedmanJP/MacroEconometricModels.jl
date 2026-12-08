@@ -27,23 +27,27 @@ const _suppress_warnings = M._suppress_warnings
 # Helper: shared RBC-style model for reuse
 # =====================================================================
 function _make_rbc_spec()
-    spec = @dsge begin
-        parameters: rho = 0.9, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = phi * y[t]
+    spec = @model testdsgebayescoverage1 begin
+        @parameters rho = 0.9 phi = 1.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = phi * y[t]
+        end
     end
     compute_steady_state(spec)
 end
 
 function _make_fwd_spec()
-    spec = @dsge begin
-        parameters: beta = 0.99, rho = 0.9
-        endogenous: c, k
-        exogenous: e
-        c[t] = beta * c[t+1] + e[t]
-        k[t] = rho * k[t-1] + c[t]
+    spec = @model testdsgebayescoverage2 begin
+        @parameters beta = 0.99 rho = 0.9
+        @variables c, k
+        @shocks e
+        @equations begin
+            c[t] = beta * c[t+1] + e[t]
+            k[t] = rho * k[t-1] + c[t]
+        end
     end
     compute_steady_state(spec)
 end
@@ -244,12 +248,16 @@ end
 
 @testset "smc: _build_likelihood_fn returns closure" begin
     _suppress_warnings() do
-        spec = @dsge begin
-            parameters: rho = 0.5
-            endogenous: y
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
-            steady_state = [0.0]
+        spec = @model testdsgebayescoverage3 begin
+            @parameters rho = 0.5
+            @variables y
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+            end
+            @steady_state begin
+                y = 0.0
+            end
         end
         spec = compute_steady_state(spec)
         sol = solve(spec; method=:gensys)
@@ -382,12 +390,16 @@ end
 @testset "bayes_estimation: StatsAPI interface" begin
     _suppress_warnings() do
         rng = Random.Xoshiro(8001)
-        spec = @dsge begin
-            parameters: rho = 0.5
-            endogenous: y
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
-            steady_state = [0.0]
+        spec = @model testdsgebayescoverage4 begin
+            @parameters rho = 0.5
+            @variables y
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+            end
+            @steady_state begin
+                y = 0.0
+            end
         end
         spec = compute_steady_state(spec)
         sol = solve(spec; method=:gensys)
@@ -412,12 +424,16 @@ end
 @testset "bayes_estimation: prior_posterior_table" begin
     _suppress_warnings() do
         rng = Random.Xoshiro(8003)
-        spec = @dsge begin
-            parameters: rho = 0.5
-            endogenous: y
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
-            steady_state = [0.0]
+        spec = @model testdsgebayescoverage5 begin
+            @parameters rho = 0.5
+            @variables y
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+            end
+            @steady_state begin
+                y = 0.0
+            end
         end
         spec = compute_steady_state(spec)
         sol = solve(spec; method=:gensys)
@@ -443,12 +459,16 @@ end
 @testset "bayes_estimation: show method" begin
     _suppress_warnings() do
         rng = Random.Xoshiro(8005)
-        spec = @dsge begin
-            parameters: rho = 0.5
-            endogenous: y
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
-            steady_state = [0.0]
+        spec = @model testdsgebayescoverage6 begin
+            @parameters rho = 0.5
+            @variables y
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+            end
+            @steady_state begin
+                y = 0.0
+            end
         end
         spec = compute_steady_state(spec)
         sol = solve(spec; method=:gensys)
@@ -474,12 +494,16 @@ end
 @testset "bayes_estimation: estimate_dsge_bayes with :mh (small)" begin
     _suppress_warnings() do
         rng = Random.Xoshiro(8007)
-        spec = @dsge begin
-            parameters: rho = 0.5
-            endogenous: y
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
-            steady_state = [0.0]
+        spec = @model testdsgebayescoverage7 begin
+            @parameters rho = 0.5
+            @variables y
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+            end
+            @steady_state begin
+                y = 0.0
+            end
         end
         spec = compute_steady_state(spec)
         sol = solve(spec; method=:gensys)
@@ -513,12 +537,16 @@ end
 @testset "bayes_estimation: data transpose (T_obs x n_obs input)" begin
     _suppress_warnings() do
         rng = Random.Xoshiro(8009)
-        spec = @dsge begin
-            parameters: rho = 0.5
-            endogenous: y
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
-            steady_state = [0.0]
+        spec = @model testdsgebayescoverage8 begin
+            @parameters rho = 0.5
+            @variables y
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+            end
+            @steady_state begin
+                y = 0.0
+            end
         end
         spec = compute_steady_state(spec)
         sol = solve(spec; method=:gensys)
@@ -655,11 +683,13 @@ end
 @testset "pruning: analytical_moments order 3 GMM format" begin
     FAST && return
     _suppress_warnings() do
-        spec = @dsge begin
-            parameters: rho = 0.9
-            endogenous: y
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
+        spec = @model testdsgebayescoverage9 begin
+            @parameters rho = 0.9
+            @variables y
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+            end
         end
         spec = compute_steady_state(spec)
         sol = perturbation_solver(spec; order=3)
@@ -737,14 +767,16 @@ end
 # =====================================================================
 
 @testset "derivatives: _slot_dim all 4 which values" begin
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y, k
-        exogenous: e1, e2
-        y[t] = rho * y[t-1] + e1[t]
-        k[t] = y[t] + e2[t]
+    spec = @model testdsgebayescoverage10 begin
+        @parameters rho = 0.9
+        @variables y, k
+        @shocks e1, e2
+        @equations begin
+            y[t] = rho * y[t-1] + e1[t]
+            k[t] = y[t] + e2[t]
+        end
     end
-    spec = compute_steady_state(spec)
+    spec = M._economy_to_compiled_spec(spec, compute_steady_state(spec))
 
     @test M._slot_dim(spec, :current) == 2
     @test M._slot_dim(spec, :lag) == 2
@@ -773,36 +805,42 @@ end
 end
 
 @testset "derivatives: _compute_hessian" begin
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model testdsgebayescoverage11 begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
-    spec = compute_steady_state(spec)
-    y_ss = spec.steady_state
+    spec_ss = compute_steady_state(spec)
+    cspec = M._economy_to_compiled_spec(spec, spec_ss)
+    y_ss = cspec.steady_state
 
-    H_cc = M._compute_hessian(spec, y_ss, :current, :current)
+    H_cc = M._compute_hessian(cspec, y_ss, :current, :current)
     @test size(H_cc) == (1, 1, 1)
     # Linear model => Hessians should be ~0
     @test abs(H_cc[1, 1, 1]) < 1e-4
 
-    H_cs = M._compute_hessian(spec, y_ss, :current, :shock)
+    H_cs = M._compute_hessian(cspec, y_ss, :current, :shock)
     @test size(H_cs) == (1, 1, 1)
     @test abs(H_cs[1, 1, 1]) < 1e-4
 end
 
 @testset "derivatives: _compute_all_hessians" begin
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model testdsgebayescoverage12 begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
-    spec = compute_steady_state(spec)
-    y_ss = spec.steady_state
+    spec_ss = compute_steady_state(spec)
+    cspec = M._economy_to_compiled_spec(spec, spec_ss)
+    y_ss = cspec.steady_state
 
-    all_H = M._compute_all_hessians(spec, y_ss)
+    all_H = M._compute_all_hessians(cspec, y_ss)
 
     # Should have 10 unique pairs (4 choose 2 with replacement)
     @test length(all_H) == 10
@@ -819,22 +857,25 @@ end
 end
 
 @testset "derivatives: _third_derivative" begin
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model testdsgebayescoverage13 begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
-    spec = compute_steady_state(spec)
-    y_ss = spec.steady_state
+    spec_ss = compute_steady_state(spec)
+    cspec = M._economy_to_compiled_spec(spec, spec_ss)
+    y_ss = cspec.steady_state
 
-    D3 = M._third_derivative(spec, y_ss, :current, :current, :current)
+    D3 = M._third_derivative(cspec, y_ss, :current, :current, :current)
     @test size(D3) == (1, 1, 1, 1)
     # Linear model => third derivatives should be ~0
     @test abs(D3[1, 1, 1, 1]) < 1e-2
 
     # Mixed slots
-    D3_mixed = M._third_derivative(spec, y_ss, :current, :lag, :shock)
+    D3_mixed = M._third_derivative(cspec, y_ss, :current, :lag, :shock)
     @test size(D3_mixed) == (1, 1, 1, 1)
     @test abs(D3_mixed[1, 1, 1, 1]) < 1e-2
 end
@@ -955,7 +996,8 @@ end
 
 @testset "occbin: _derive_alternative_regime" begin
     _suppress_warnings() do
-        spec = _make_rbc_spec()
+        spec_ss = _make_rbc_spec()
+        spec = M._economy_to_compiled_spec(spec_ss.economy, spec_ss)
         constraint = parse_constraint(:(i[t] >= 0), spec)
 
         alt_spec = M._derive_alternative_regime(spec, constraint)
@@ -996,7 +1038,8 @@ end
 
 @testset "occbin: occbin_solve with explicit alt_spec" begin
     _suppress_warnings() do
-        spec = _make_rbc_spec()
+        spec_ss = _make_rbc_spec()
+        spec = M._economy_to_compiled_spec(spec_ss.economy, spec_ss)
         constraint = parse_constraint(:(i[t] >= 0), spec)
 
         alt_spec = M._derive_alternative_regime(spec, constraint)
@@ -1078,13 +1121,15 @@ end
 
 @testset "occbin: two-constraint with both LEQ and GEQ" begin
     _suppress_warnings() do
-        spec = @dsge begin
-            parameters: rho = 0.9, phi = 1.5
-            endogenous: y, i, cap
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
-            i[t] = phi * y[t]
-            cap[t] = y[t]
+        spec = @model testdsgebayescoverage14 begin
+            @parameters rho = 0.9 phi = 1.5
+            @variables y, i, cap
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+                i[t] = phi * y[t]
+                cap[t] = y[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -1149,7 +1194,8 @@ end
 
 @testset "occbin: _regime_constant" begin
     _suppress_warnings() do
-        spec = _make_rbc_spec()
+        spec_ss = _make_rbc_spec()
+        spec = M._economy_to_compiled_spec(spec_ss.economy, spec_ss)
 
         # Reference regime constant should be ~0 at steady state
         d_ref = M._regime_constant(spec)
@@ -1169,7 +1215,8 @@ end
 
 @testset "occbin: _extract_regime" begin
     _suppress_warnings() do
-        spec = _make_rbc_spec()
+        spec_ss = _make_rbc_spec()
+        spec = M._economy_to_compiled_spec(spec_ss.economy, spec_ss)
         regime = M._extract_regime(spec)
 
         @test size(regime.A) == (2, 2)
@@ -1180,14 +1227,17 @@ end
 end
 
 @testset "occbin: _extract_regime without steady state errors" begin
-    spec = @dsge begin
-        parameters: rho = 0.5
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model testdsgebayescoverage15 begin
+        @parameters rho = 0.5
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     # Do NOT compute steady state
-    @test_throws ArgumentError M._extract_regime(spec)
+    cspec = M._economy_to_compiled_spec(spec; include_steady_state=false)
+    @test_throws ArgumentError M._extract_regime(cspec)
 end
 
 # =====================================================================
@@ -1198,21 +1248,29 @@ end
     FAST && return
     _suppress_warnings() do
         rng = Random.Xoshiro(10001)
-        spec = @dsge begin
-            parameters: rho = 0.5, sigma = 0.5
-            endogenous: y
-            exogenous: e
-            y[t] = rho * y[t-1] + sigma * e[t]
-            steady_state = [0.0]
+        spec = @model testdsgebayescoverage16 begin
+            @parameters rho = 0.5 sigma = 0.5
+            @variables y
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + sigma * e[t]
+            end
+            @steady_state begin
+                y = 0.0
+            end
         end
         spec = compute_steady_state(spec)
 
-        true_spec = @dsge begin
-            parameters: rho = 0.8, sigma = 0.3
-            endogenous: y
-            exogenous: e
-            y[t] = rho * y[t-1] + sigma * e[t]
-            steady_state = [0.0]
+        true_spec = @model testdsgebayescoverage17 begin
+            @parameters rho = 0.8 sigma = 0.3
+            @variables y
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + sigma * e[t]
+            end
+            @steady_state begin
+                y = 0.0
+            end
         end
         true_spec = compute_steady_state(true_spec)
         sol_true = solve(true_spec; method=:gensys)

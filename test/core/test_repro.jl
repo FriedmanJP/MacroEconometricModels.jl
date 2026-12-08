@@ -196,12 +196,16 @@ const _MEM = MacroEconometricModels
     end
 
     @testset "DSER-11 Bayesian DSGE seed=/manifest/reproduce" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
-            steady_state: [0.0]
+        spec = @model ReproTestAR1 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
+            @steady_state begin
+                y = 0.0
+            end
         end
         sol = solve(spec)
         @test simulate(sol, 20; seed=3) == simulate(sol, 20; seed=3)

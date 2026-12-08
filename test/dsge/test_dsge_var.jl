@@ -16,17 +16,26 @@ using MacroEconometricModels
     # -------------------------------------------------------------------------
     # Canonical 3-equation New Keynesian DSGE (3 observables, 3 structural shocks)
     # -------------------------------------------------------------------------
-    nk_spec = @dsge begin
-        parameters: beta = 0.99, kappa = 0.30, psi1 = 1.50, psi2 = 0.25,
-                    rho_r = 0.50, rho_d = 0.70, sig_r = 0.01, sig_d = 0.01, sig_pi = 0.01
-        endogenous: y, pi, r, xd
-        exogenous: e_r, e_d, e_pi
-        steady_state: [0.0, 0.0, 0.0, 0.0]
-
-        y[t] = y[t+1] - (r[t] - pi[t+1]) + xd[t]
-        pi[t] = beta * pi[t+1] + kappa * y[t] + sig_pi * e_pi[t]
-        r[t] = rho_r * r[t-1] + (1 - rho_r) * (psi1 * pi[t] + psi2 * y[t]) + sig_r * e_r[t]
-        xd[t] = rho_d * xd[t-1] + sig_d * e_d[t]
+    nk_spec = @model DSGEVARTestNK linear=true begin
+        @parameters begin
+            beta = 0.99
+            kappa = 0.30
+            psi1 = 1.50
+            psi2 = 0.25
+            rho_r = 0.50
+            rho_d = 0.70
+            sig_r = 0.01
+            sig_d = 0.01
+            sig_pi = 0.01
+        end
+        @variables y, pi, r, xd
+        @shocks e_r, e_d, e_pi
+        @equations begin
+            y[t] = 𝔼[y[t + 1]] - (r[t] - 𝔼[pi[t + 1]]) + xd[t]
+            pi[t] = beta * 𝔼[pi[t + 1]] + kappa * y[t] + sig_pi * e_pi[t]
+            r[t] = rho_r * r[t - 1] + (1 - rho_r) * (psi1 * pi[t] + psi2 * y[t]) + sig_r * e_r[t]
+            xd[t] = rho_d * xd[t - 1] + sig_d * e_d[t]
+        end
     end
 
     sol_nk = solve(nk_spec)
@@ -54,7 +63,7 @@ using MacroEconometricModels
         prior_sol = dsge_var_prior(sol_nk, p, 1.5, T_eff; observables=obs_nk)
         prior_abcd = dsge_var_prior(abcd_nk, p, 1.5, T_eff)
         prior_spec = dsge_var_prior(nk_spec, p, 1.5, T_eff; observables=obs_nk)
-        pert_nk = perturbation_solver(compute_steady_state(nk_spec); order=1)
+        pert_nk = perturbation_solver(steady_state(nk_spec); order=1)
         prior_pert = dsge_var_prior(pert_nk, p, 1.5, T_eff; observables=obs_nk)
         ssm_nk = StateSpaceModel(
             abcd_nk.C, Matrix{Float64}(0.01 * I, 3, 3), abcd_nk.A, Matrix{Float64}(I, 3, 3);
@@ -78,7 +87,7 @@ using MacroEconometricModels
         @test prior_sol.obs_names == ["y", "pi", "r"]
         @test prior_sol.shock_names == ["e_r", "e_d", "e_pi"]
 
-        # Consistency across ABCD / ModelSpec / PerturbationSolution / StateSpaceModel
+        # Consistency across ABCD / Economy / PerturbationSolution / StateSpaceModel
         for alt in (prior_abcd, prior_spec, prior_pert)
             @test alt.Phi_star ≈ prior_sol.Phi_star atol=1e-10
             @test alt.Sigma_u_star ≈ prior_sol.Sigma_u_star atol=1e-10
@@ -509,7 +518,7 @@ using MacroEconometricModels
         @test fevd(post32, 6) isa BayesianFEVD{Float32}
         @test forecast(post32, 4; seed=9) isa BVARForecast{Float32}
 
-        # Joint Float32 via ModelSpec + Float32 Y
+        # Joint via Economy + Float64 Y
         priors_j = Dict{Symbol,Distribution}(:psi1 => Distributions.Uniform(1.2, 2.3))
         post_joint = estimate_dsge_var(nk_spec, Y_true, p;
                                        priors=priors_j, lambda=1.5, method=:rwmh,
@@ -582,20 +591,35 @@ using MacroEconometricModels
     # =========================================================================
     @testset "An-Schorfheide / Smets-Wouters Style DSGE-VAR Recovery & Plots" begin
         # Pre-linearized AR(1)+Phillips+Taylor NK model (An-Schorfheide 2007 style)
-        as_spec = @dsge begin
-            parameters: beta = 0.99, tau = 1.0, kappa = 0.35, psi1 = 1.65,
-                        rho_r = 0.65, rho_g = 0.75, rho_z = 0.70,
-                        sig_r = 0.01, sig_g = 0.01, sig_z = 0.01
-            endogenous: y, pi, r, g, z
-            exogenous: e_r, e_g, e_z
-            steady_state: [0.0, 0.0, 0.0, 0.0, 0.0]
-            linear: true
-
-            y[t] = y[t+1] - (1 / tau) * (r[t] - pi[t+1]) + (1 - rho_g) * g[t] + rho_z * z[t]
-            pi[t] = beta * pi[t+1] + kappa * (y[t] - g[t])
-            r[t] = rho_r * r[t-1] + (1 - rho_r) * (psi1 * pi[t]) + sig_r * e_r[t]
-            g[t] = rho_g * g[t-1] + sig_g * e_g[t]
-            z[t] = rho_z * z[t-1] + sig_z * e_z[t]
+        as_spec = @model AnSchorfheideVAR linear=true begin
+            @parameters begin
+                beta = 0.99
+                tau = 1.0
+                kappa = 0.35
+                psi1 = 1.65
+                rho_r = 0.65
+                rho_g = 0.75
+                rho_z = 0.70
+                sig_r = 0.01
+                sig_g = 0.01
+                sig_z = 0.01
+            end
+            @variables y, pi, r, g, z
+            @shocks e_r, e_g, e_z
+            @equations begin
+                y[t] = y[t+1] - (1 / tau) * (r[t] - pi[t+1]) + (1 - rho_g) * g[t] + rho_z * z[t]
+                pi[t] = beta * pi[t+1] + kappa * (y[t] - g[t])
+                r[t] = rho_r * r[t-1] + (1 - rho_r) * (psi1 * pi[t]) + sig_r * e_r[t]
+                g[t] = rho_g * g[t-1] + sig_g * e_g[t]
+                z[t] = rho_z * z[t-1] + sig_z * e_z[t]
+            end
+            @steady_state begin
+                y = 0.0
+                pi = 0.0
+                r = 0.0
+                g = 0.0
+                z = 0.0
+            end
         end
         sol_as = solve(as_spec; method=:gensys)
         @test is_determined(sol_as)

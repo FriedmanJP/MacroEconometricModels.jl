@@ -31,42 +31,38 @@ const _y_ss   = _k_ss^_alpha * _l_ss^(1 - _alpha)
 const _c_ss   = _y_ss - _i_ss
 const _psi    = (1 - _alpha) * (_k_ss / _l_ss)^_alpha * (1 - _l_ss) / _c_ss
 
-spec = @dsge begin
-    parameters: alpha = 0.33, rho_z = 0.97,
-                beta_disc = 0.9923664122137404, delta = 0.024038461538461536,
-                psi_d = 1.8137373737373732
-    endogenous: y, c, k, l, z, invest
-    exogenous: eps_z, eps_cap
-
-    # (1) Labor FOC: psi*exp(c)/(1-exp(l)) = (1-alpha)*exp(z)*(exp(k)/exp(l))^alpha
-    psi_d * exp(c[t]) / (1 - exp(l[t])) = (1 - alpha) * exp(z[t]) * (exp(k[t]) / exp(l[t]))^alpha
-
-    # (2) Euler equation
-    1 / exp(c[t]) = beta_disc / exp(c[t+1]) * (alpha * exp(z[t+1]) * (exp(k[t+1]) / exp(l[t+1]))^(alpha - 1) + (1 - delta))
-
-    # (3) Capital accumulation with capital stock shock
-    exp(k[t]) = exp(-eps_cap[t]) * (exp(invest[t-1]) + (1 - delta) * exp(k[t-1]))
-
-    # (4) Production function
-    exp(y[t]) = exp(z[t]) * exp(k[t])^alpha * exp(l[t])^(1 - alpha)
-
-    # (5) TFP process
-    z[t] = rho_z * z[t-1] + eps_z[t]
-
-    # (6) Market clearing
-    exp(invest[t]) = exp(y[t]) - exp(c[t])
-
-    steady_state = begin
-        alpha_v = alpha
-        delta_v = delta
-        beta_v = beta_disc
-        l_ss_v = 0.33
-        k_ss_v = ((1/beta_v - (1 - delta_v)) / alpha_v)^(1/(alpha_v - 1)) * l_ss_v
-        i_ss_v = delta_v * k_ss_v
-        y_ss_v = k_ss_v^alpha_v * l_ss_v^(1 - alpha_v)
-        c_ss_v = y_ss_v - i_ss_v
-        # Return log values matching endogenous order: y, c, k, l, z, invest
-        [log(y_ss_v), log(c_ss_v), log(k_ss_v), log(l_ss_v), 0.0, log(i_ss_v)]
+spec = @model RBCCapitalStock begin
+    @parameters begin
+        alpha = 0.33
+        rho_z = 0.97
+        beta_disc = 0.9923664122137404
+        delta = 0.024038461538461536
+        psi_d = 1.8137373737373732
+    end
+    @variables y, c, k, l, z, invest
+    @shocks begin
+        eps_z ~ Normal(0, 1)
+        eps_cap ~ Normal(0, 1)
+    end
+    @equations begin
+        :labor => psi_d * exp(c[t]) / (1 - exp(l[t])) = (1 - alpha) * exp(z[t]) * (exp(k[t]) / exp(l[t]))^alpha
+        :euler => 1 / exp(c[t]) = beta_disc * 𝔼[(1 / exp(c[t + 1])) * (alpha * exp(z[t + 1]) * (exp(k[t + 1]) / exp(l[t + 1]))^(alpha - 1) + (1 - delta))]
+        :cap   => exp(k[t]) = exp(-eps_cap[t]) * (exp(invest[t - 1]) + (1 - delta) * exp(k[t - 1]))
+        :prod  => exp(y[t]) = exp(z[t]) * exp(k[t])^alpha * exp(l[t])^(1 - alpha)
+        :tfp   => z[t] = rho_z * z[t - 1] + eps_z[t]
+        :mkt   => exp(invest[t]) = exp(y[t]) - exp(c[t])
+    end
+    @steady_state begin
+        local l_ss_v = 0.33
+        local k_ss_v = ((1 / beta_disc - (1 - delta)) / alpha)^(1 / (alpha - 1)) * l_ss_v
+        local i_ss_v = delta * k_ss_v
+        local y_ss_v = k_ss_v^alpha * l_ss_v^(1 - alpha)
+        y = log(y_ss_v)
+        c = log(y_ss_v - i_ss_v)
+        k = log(k_ss_v)
+        l = log(l_ss_v)
+        z = 0.0
+        invest = log(i_ss_v)
     end
 end
 

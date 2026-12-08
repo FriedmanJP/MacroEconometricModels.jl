@@ -13,34 +13,35 @@
 using MacroEconometricModels, MAT, Printf
 
 # ── Model specification (level variables) ──────────────────────────────────
-spec = @dsge begin
-    parameters: BETTA = 0.95, DELTA = 1.0, ALFA = 0.3, RHO = 0.0, SIG = 2.0
-    endogenous: CC, KK, a
-    exogenous: epsilon
+econ = @model SGU2004 begin
+    @parameters BETTA = 0.95 DELTA = 1.0 ALFA = 0.3 RHO = 0.0 SIG = 2.0
+    @variables CC, KK, a
+    @shocks epsilon
 
-    # Resource constraint (delta=1 = full depreciation)
-    CC[t] + KK[t] - (1.0 - DELTA) * KK[t-1] - exp(a[t]) * KK[t-1]^ALFA = 0.0
+    @equations begin
+        # Resource constraint (delta=1 = full depreciation)
+        CC[t] + KK[t] - (1.0 - DELTA) * KK[t - 1] - exp(a[t]) * KK[t - 1]^ALFA = 0.0
 
-    # Euler equation
-    CC[t]^(-SIG) - BETTA * CC[t+1]^(-SIG) * (ALFA * exp(a[t+1]) * KK[t]^(ALFA - 1.0) + 1.0 - DELTA) = 0.0
+        # Euler equation
+        CC[t]^(-SIG) - BETTA * CC[t + 1]^(-SIG) * (ALFA * exp(a[t + 1]) * KK[t]^(ALFA - 1.0) + 1.0 - DELTA) = 0.0
 
-    # Technology shock (iid when RHO=0)
-    a[t] - RHO * a[t-1] - epsilon[t] = 0.0
+        # Technology shock (iid when RHO=0)
+        a[t] - RHO * a[t - 1] - epsilon[t] = 0.0
+    end
 
-    steady_state = begin
-        K_ss = ((1.0 / BETTA + DELTA - 1.0) / ALFA)^(1.0 / (ALFA - 1.0))
-        C_ss = K_ss^ALFA - DELTA * K_ss
-        a_ss = 0.0
-        [C_ss, K_ss, a_ss]
+    @steady_state begin
+        KK = ((1.0 / BETTA + DELTA - 1.0) / ALFA)^(1.0 / (ALFA - 1.0))
+        CC = KK^ALFA - DELTA * KK
+        a = 0.0
     end
 end
 
-spec = compute_steady_state(spec)
-sol  = solve(spec; method=:gensys)   # uses UC solver internally for correct first-order
+ss_obj = steady_state(econ)
+sol = solve(econ; ss=ss_obj, method=:gensys)   # uses UC solver internally for correct first-order
 
-C_ss = spec.steady_state[1]
-K_ss = spec.steady_state[2]
-a_ss = spec.steady_state[3]
+C_ss = ss_obj.values[1]
+K_ss = ss_obj.values[2]
+a_ss = ss_obj.values[3]
 
 # Dynare log-level steady state
 c_ss_log = log(C_ss)

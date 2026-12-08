@@ -47,135 +47,126 @@ const _r_an_ss = 400.0 * (_r_ss - _ZLB)
 const _pie_an_ss = 0.0
 const _yhat_ss = 0.0
 
-# ── Reference spec (Taylor rule regime) ──────────────────────────────────
-spec = @dsge begin
-    parameters: BETA_p = 0.994, THETA_p = 0.90, PHI_Y_p = 0.25, PHI_PI_p = 2.5,
-                RHO_p = 0.8, EPSILON_p = 6.0, G_Y_p = 0.20, PI_p = 1.005,
-                PHI_L_p = 1.0, PSI_p = 0.8198517655505303,
-                ZLB_p = 1.0,
-                r_ss_p = 1.0110663983903418,
-                y_ss_p = 1.0,
-                pie_ss_p = 1.005
-    endogenous: bet, c, y, l, w, mc, r, g, pie, pie_star, x1, x2, v, pie_an, r_an, yhat
-    exogenous: epsi
+# ── Reference economy (Taylor rule regime) ───────────────────────────────
+econ = @model GI2015NK begin
+    @parameters begin
+        BETA_p = 0.994
+        THETA_p = 0.90
+        PHI_Y_p = 0.25
+        PHI_PI_p = 2.5
+        RHO_p = 0.8
+        EPSILON_p = 6.0
+        G_Y_p = 0.20
+        PI_p = 1.005
+        PHI_L_p = 1.0
+        PSI_p = 1.0257403703805803
+        ZLB_p = 1.0
+        r_ss_p = 1.0110663983903418
+        y_ss_p = 1.0
+        pie_ss_p = 1.005
+    end
+    @variables bet, c, y, l, w, mc, r, g, pie, pie_star, x1, x2, v, pie_an, r_an, yhat
+    @shocks epsi
 
-    # (A.2) Euler
-    c[t]^(-1.0) = bet[t] * c[t+1]^(-1.0) * r[t] / pie[t+1]
-    # (A.3)
-    mc[t] = w[t]
-    # (A.4) Labor supply
-    w[t] = PSI_p * l[t]^PHI_L_p * c[t]
-    # (A.5) Price setting
-    EPSILON_p * x1[t] = (EPSILON_p - 1.0) * x2[t]
-    # (A.6)
-    x1[t] = mc[t] * y[t] / c[t] + THETA_p * bet[t] * pie[t+1]^EPSILON_p * x1[t+1]
-    # (A.7)
-    x2[t] / pie_star[t] = y[t] / c[t] + THETA_p * bet[t] * pie[t+1]^(EPSILON_p - 1.0) * x2[t+1] / pie_star[t+1]
-    # (A.8) Taylor rule [relax regime]
-    r[t] = r_ss_p * (pie[t] / PI_p)^PHI_PI_p * (y[t] / y_ss_p)^PHI_Y_p
-    # (A.10) Gov spending
-    g[t] = G_Y_p * y[t]
-    # (A.11) Reset price
-    1.0 = THETA_p * pie[t]^(EPSILON_p - 1.0) + (1.0 - THETA_p) * pie_star[t]^(1.0 - EPSILON_p)
-    # (A.12) Price dispersion
-    v[t] = THETA_p * pie[t]^EPSILON_p * v[t-1] + (1.0 - THETA_p) * pie_star[t]^(-EPSILON_p)
-    # (A.13) Demand
-    y[t] = c[t] + g[t]
-    # (A.14) Supply
-    y[t] = l[t] / v[t]
-    # (A.15) Discount factor
-    log(bet[t]) = (1.0 - RHO_p) * log(BETA_p) + RHO_p * log(bet[t-1]) + epsi[t]
-    # Reporting
-    r_an[t] = 400.0 * (r[t] - ZLB_p)
-    pie_an[t] = 400.0 * (pie[t] - pie_ss_p)
-    yhat[t] = 100.0 * (y[t] / y_ss_p - 1.0)
+    @equations begin
+        # (A.2) Euler
+        c[t]^(-1.0) = bet[t] * c[t + 1]^(-1.0) * r[t] / pie[t + 1]
+        # (A.3)
+        mc[t] = w[t]
+        # (A.4) Labor supply
+        w[t] = PSI_p * l[t]^PHI_L_p * c[t]
+        # (A.5) Price setting
+        EPSILON_p * x1[t] = (EPSILON_p - 1.0) * x2[t]
+        # (A.6)
+        x1[t] = mc[t] * y[t] / c[t] + THETA_p * bet[t] * pie[t + 1]^EPSILON_p * x1[t + 1]
+        # (A.7)
+        x2[t] / pie_star[t] = y[t] / c[t] + THETA_p * bet[t] * pie[t + 1]^(EPSILON_p - 1.0) * x2[t + 1] / pie_star[t + 1]
+        # (A.8) Taylor rule [relax regime]
+        r[t] = r_ss_p * (pie[t] / PI_p)^PHI_PI_p * (y[t] / y_ss_p)^PHI_Y_p
+        # (A.10) Gov spending
+        g[t] = G_Y_p * y[t]
+        # (A.11) Reset price
+        1.0 = THETA_p * pie[t]^(EPSILON_p - 1.0) + (1.0 - THETA_p) * pie_star[t]^(1.0 - EPSILON_p)
+        # (A.12) Price dispersion
+        v[t] = THETA_p * pie[t]^EPSILON_p * v[t - 1] + (1.0 - THETA_p) * pie_star[t]^(-EPSILON_p)
+        # (A.13) Demand
+        y[t] = c[t] + g[t]
+        # (A.14) Supply
+        y[t] = l[t] / v[t]
+        # (A.15) Discount factor
+        log(bet[t]) = (1.0 - RHO_p) * log(BETA_p) + RHO_p * log(bet[t - 1]) + epsi[t]
+        # Reporting
+        r_an[t] = 400.0 * (r[t] - ZLB_p)
+        pie_an[t] = 400.0 * (pie[t] - pie_ss_p)
+        yhat[t] = 100.0 * (y[t] / y_ss_p - 1.0)
+    end
 
-    steady_state = begin
-        bet_s = BETA_p
-        pie_s = PI_p
-        pie_star_s = ((1.0 - THETA_p * pie_s^(EPSILON_p - 1.0)) / (1.0 - THETA_p))^(1.0 / (1.0 - EPSILON_p))
-        mc_s = (EPSILON_p - 1.0) / EPSILON_p * pie_star_s *
-               (1.0 - bet_s * THETA_p * pie_s^EPSILON_p) /
-               (1.0 - bet_s * THETA_p * pie_s^(EPSILON_p - 1.0))
-        v_s = (1.0 - THETA_p) * pie_star_s^(-EPSILON_p) / (1.0 - THETA_p * pie_s^EPSILON_p)
-        r_s = pie_s / BETA_p
-        w_s = mc_s
-        y_c_val = 1.0 / (1.0 - G_Y_p)
-        x2_s = pie_star_s * y_c_val / (1.0 - THETA_p * bet_s * pie_s^(EPSILON_p - 1.0))
-        x1_s = (EPSILON_p - 1.0) / EPSILON_p * x2_s
-        y_s = 1.0
-        l_s = v_s * y_s
-        c_s = (1.0 - G_Y_p) * y_s
-        g_s = G_Y_p * y_s
-        r_an_s = 400.0 * (r_s - ZLB_p)
-        pie_an_s = 0.0
-        yhat_s = 0.0
-        [bet_s, c_s, y_s, l_s, w_s, mc_s, r_s, g_s, pie_s, pie_star_s,
-         x1_s, x2_s, v_s, pie_an_s, r_an_s, yhat_s]
+    @steady_state begin
+        bet = BETA_p
+        pie = PI_p
+        pie_star = ((1.0 - THETA_p * pie^(EPSILON_p - 1.0)) / (1.0 - THETA_p))^(1.0 / (1.0 - EPSILON_p))
+        mc = (EPSILON_p - 1.0) / EPSILON_p * pie_star *
+             (1.0 - bet * THETA_p * pie^EPSILON_p) /
+             (1.0 - bet * THETA_p * pie^(EPSILON_p - 1.0))
+        v = (1.0 - THETA_p) * pie_star^(-EPSILON_p) / (1.0 - THETA_p * pie^EPSILON_p)
+        r = pie / BETA_p
+        w = mc
+        local y_c_val = 1.0 / (1.0 - G_Y_p)
+        x2 = pie_star * y_c_val / (1.0 - THETA_p * bet * pie^(EPSILON_p - 1.0))
+        x1 = (EPSILON_p - 1.0) / EPSILON_p * x2
+        y = 1.0
+        l = v * y
+        c = (1.0 - G_Y_p) * y
+        g = G_Y_p * y
+        r_an = 400.0 * (r - ZLB_p)
+        pie_an = 0.0
+        yhat = 0.0
     end
 end
-spec = compute_steady_state(spec)
+ss_obj = steady_state(econ)
 
-# ── Alternative spec (ZLB binding): r = ZLB ──────────────────────────────
-# Equation 7 (Taylor rule) replaced with r[t] = ZLB
-alt_spec = @dsge begin
-    parameters: BETA_p = 0.994, THETA_p = 0.90, PHI_Y_p = 0.25, PHI_PI_p = 2.5,
-                RHO_p = 0.8, EPSILON_p = 6.0, G_Y_p = 0.20, PI_p = 1.005,
-                PHI_L_p = 1.0, PSI_p = 0.8198517655505303,
-                ZLB_p = 1.0,
-                r_ss_p = 1.0110663983903418,
-                y_ss_p = 1.0,
-                pie_ss_p = 1.005
-    endogenous: bet, c, y, l, w, mc, r, g, pie, pie_star, x1, x2, v, pie_an, r_an, yhat
-    exogenous: epsi
+# ── Alternative economy (ZLB binding): r = ZLB ───────────────────────────
+# Equation 7 (Taylor rule) replaced with r[t] = ZLB_p
+alt_econ = @model GI2015NKBind begin
+    @parameters begin
+        BETA_p = 0.994
+        THETA_p = 0.90
+        PHI_Y_p = 0.25
+        PHI_PI_p = 2.5
+        RHO_p = 0.8
+        EPSILON_p = 6.0
+        G_Y_p = 0.20
+        PI_p = 1.005
+        PHI_L_p = 1.0
+        PSI_p = 1.0257403703805803
+        ZLB_p = 1.0
+        r_ss_p = 1.0110663983903418
+        y_ss_p = 1.0
+        pie_ss_p = 1.005
+    end
+    @variables bet, c, y, l, w, mc, r, g, pie, pie_star, x1, x2, v, pie_an, r_an, yhat
+    @shocks epsi
 
-    # Same equations 1-6
-    c[t]^(-1.0) = bet[t] * c[t+1]^(-1.0) * r[t] / pie[t+1]
-    mc[t] = w[t]
-    w[t] = PSI_p * l[t]^PHI_L_p * c[t]
-    EPSILON_p * x1[t] = (EPSILON_p - 1.0) * x2[t]
-    x1[t] = mc[t] * y[t] / c[t] + THETA_p * bet[t] * pie[t+1]^EPSILON_p * x1[t+1]
-    x2[t] / pie_star[t] = y[t] / c[t] + THETA_p * bet[t] * pie[t+1]^(EPSILON_p - 1.0) * x2[t+1] / pie_star[t+1]
-
-    # (A.8) ZLB [bind regime]: r = ZLB
-    r[t] = ZLB_p
-
-    # Same equations 8-16
-    g[t] = G_Y_p * y[t]
-    1.0 = THETA_p * pie[t]^(EPSILON_p - 1.0) + (1.0 - THETA_p) * pie_star[t]^(1.0 - EPSILON_p)
-    v[t] = THETA_p * pie[t]^EPSILON_p * v[t-1] + (1.0 - THETA_p) * pie_star[t]^(-EPSILON_p)
-    y[t] = c[t] + g[t]
-    y[t] = l[t] / v[t]
-    log(bet[t]) = (1.0 - RHO_p) * log(BETA_p) + RHO_p * log(bet[t-1]) + epsi[t]
-    r_an[t] = 400.0 * (r[t] - ZLB_p)
-    pie_an[t] = 400.0 * (pie[t] - pie_ss_p)
-    yhat[t] = 100.0 * (y[t] / y_ss_p - 1.0)
-
-    steady_state = begin
-        bet_s = BETA_p
-        pie_s = PI_p
-        pie_star_s = ((1.0 - THETA_p * pie_s^(EPSILON_p - 1.0)) / (1.0 - THETA_p))^(1.0 / (1.0 - EPSILON_p))
-        mc_s = (EPSILON_p - 1.0) / EPSILON_p * pie_star_s *
-               (1.0 - bet_s * THETA_p * pie_s^EPSILON_p) /
-               (1.0 - bet_s * THETA_p * pie_s^(EPSILON_p - 1.0))
-        v_s = (1.0 - THETA_p) * pie_star_s^(-EPSILON_p) / (1.0 - THETA_p * pie_s^EPSILON_p)
-        r_s = pie_s / BETA_p
-        w_s = mc_s
-        y_c_val = 1.0 / (1.0 - G_Y_p)
-        x2_s = pie_star_s * y_c_val / (1.0 - THETA_p * bet_s * pie_s^(EPSILON_p - 1.0))
-        x1_s = (EPSILON_p - 1.0) / EPSILON_p * x2_s
-        y_s = 1.0
-        l_s = v_s * y_s
-        c_s = (1.0 - G_Y_p) * y_s
-        g_s = G_Y_p * y_s
-        r_an_s = 400.0 * (r_s - ZLB_p)
-        pie_an_s = 0.0
-        yhat_s = 0.0
-        [bet_s, c_s, y_s, l_s, w_s, mc_s, r_s, g_s, pie_s, pie_star_s,
-         x1_s, x2_s, v_s, pie_an_s, r_an_s, yhat_s]
+    @equations begin
+        c[t]^(-1.0) = bet[t] * c[t + 1]^(-1.0) * r[t] / pie[t + 1]
+        mc[t] = w[t]
+        w[t] = PSI_p * l[t]^PHI_L_p * c[t]
+        EPSILON_p * x1[t] = (EPSILON_p - 1.0) * x2[t]
+        x1[t] = mc[t] * y[t] / c[t] + THETA_p * bet[t] * pie[t + 1]^EPSILON_p * x1[t + 1]
+        x2[t] / pie_star[t] = y[t] / c[t] + THETA_p * bet[t] * pie[t + 1]^(EPSILON_p - 1.0) * x2[t + 1] / pie_star[t + 1]
+        # (A.8) ZLB [bind regime]: r = ZLB
+        r[t] = ZLB_p
+        g[t] = G_Y_p * y[t]
+        1.0 = THETA_p * pie[t]^(EPSILON_p - 1.0) + (1.0 - THETA_p) * pie_star[t]^(1.0 - EPSILON_p)
+        v[t] = THETA_p * pie[t]^EPSILON_p * v[t - 1] + (1.0 - THETA_p) * pie_star[t]^(-EPSILON_p)
+        y[t] = c[t] + g[t]
+        y[t] = l[t] / v[t]
+        log(bet[t]) = (1.0 - RHO_p) * log(BETA_p) + RHO_p * log(bet[t - 1]) + epsi[t]
+        r_an[t] = 400.0 * (r[t] - ZLB_p)
+        pie_an[t] = 400.0 * (pie[t] - pie_ss_p)
+        yhat[t] = 100.0 * (y[t] / y_ss_p - 1.0)
     end
 end
-alt_spec = compute_steady_state(alt_spec)
 
 # ── Verify steady state ───────────────────────────────────────────────────
 println("=" ^ 60)
@@ -202,7 +193,8 @@ for (i, n) in enumerate(d_names)
     dynare_idx[n] = i
 end
 
-our_names = string.(spec.endog)
+our_names = string.(econ.compiled.endog)
+n_exog = length(econ.ir.blocks[1].shocks)
 
 println("\n=== Steady State ===")
 @printf("  %-12s %14s %14s %10s %s\n", "Variable", "Julia", "Dynare", "diff", "")
@@ -211,22 +203,22 @@ for (i, n) in enumerate(our_names)
     global all_ss_pass
     di = get(dynare_idx, n, 0)
     di == 0 && continue
-    diff = abs(spec.steady_state[i] - d_ss[di])
+    diff = abs(ss_obj.values[i] - d_ss[di])
     ok = diff < 1e-6
     all_ss_pass = all_ss_pass && ok
     @printf("  %-12s %14.8f %14.8f %10.2e %s\n",
-            n, spec.steady_state[i], d_ss[di], diff, ok ? "PASS" : "FAIL")
+            n, ss_obj.values[i], d_ss[di], diff, ok ? "PASS" : "FAIL")
 end
 println("  Steady State: ", all_ss_pass ? "ALL PASS" : "SOME FAIL")
 
 # ── Solve linear model ────────────────────────────────────────────────────
-sol = solve(spec; method=:gensys)
+sol = solve(econ; ss=ss_obj, method=:gensys)
 println("\n=== Linear Solution ===")
 println("  is_determined = ", is_determined(sol))
 
 # ── OccBin: ZLB constraint r >= ZLB ──────────────────────────────────────
-r_idx = findfirst(==(:r), spec.endog)
-constraint = parse_constraint(:(r[t] >= $(_ZLB)), spec)
+r_idx = findfirst(==(:r), econ.compiled.endog)
+constraint = parse_constraint(:(r[t] >= $(_ZLB)), econ; ss=ss_obj)
 
 # ── Positive discount factor shock (Fig. 5, left column) ─────────────────
 # Dynare applies a single surprise shock at period 6 with value 0.025.
@@ -235,11 +227,11 @@ println("\n=== OccBin: Positive discount factor shock (ZLB scenario) ===")
 nperiods = 200
 shock_size = 5.0 * 0.005  # = 0.025
 
-shock_path_pos = zeros(nperiods, spec.n_exog)
+shock_path_pos = zeros(nperiods, n_exog)
 shock_path_pos[1, 1] = shock_size  # single shock at period 1
 
-occ_sol_pos = occbin_solve(spec, constraint, alt_spec;
-    shock_path=shock_path_pos, nperiods=nperiods, maxiter=500)
+occ_sol_pos = occbin_solve(econ, constraint, alt_econ;
+    ss=ss_obj, shock_path=shock_path_pos, nperiods=nperiods, maxiter=500)
 
 println("  converged = ", occ_sol_pos.converged)
 println("  iterations = ", occ_sol_pos.iterations)
@@ -262,10 +254,10 @@ println("  linear violates    = ", pos_lin_violates ? "YES (expected)" : "NO (un
 println("  ZLB binds          = ", pos_binding_ok ? "YES (expected)" : "NO (unexpected)")
 
 # Show first 20 periods for key reporting variables
-r_an_idx = findfirst(==(:r_an), spec.endog)
-pie_an_idx = findfirst(==(:pie_an), spec.endog)
-yhat_idx = findfirst(==(:yhat), spec.endog)
-v_idx = findfirst(==(:v), spec.endog)
+r_an_idx = findfirst(==(:r_an), econ.compiled.endog)
+pie_an_idx = findfirst(==(:pie_an), econ.compiled.endog)
+yhat_idx = findfirst(==(:yhat), econ.compiled.endog)
+v_idx = findfirst(==(:v), econ.compiled.endog)
 println("\n  Period   r_an_pw   r_an_lin   pie_an_pw pie_an_lin  yhat_pw  yhat_lin  regime")
 for t in 1:min(25, nperiods)
     @printf("  %3d    %8.4f  %8.4f   %8.4f  %8.4f  %8.4f  %8.4f   %d\n",
@@ -281,11 +273,11 @@ end
 
 # ── Negative discount factor shock (Fig. 5, right column) ────────────────
 println("\n=== OccBin: Negative discount factor shock (no ZLB) ===")
-shock_path_neg = zeros(nperiods, spec.n_exog)
+shock_path_neg = zeros(nperiods, n_exog)
 shock_path_neg[1, 1] = -shock_size  # single shock at period 1
 
-occ_sol_neg = occbin_solve(spec, constraint, alt_spec;
-    shock_path=shock_path_neg, nperiods=nperiods)
+occ_sol_neg = occbin_solve(econ, constraint, alt_econ;
+    ss=ss_obj, shock_path=shock_path_neg, nperiods=nperiods)
 
 println("  converged = ", occ_sol_neg.converged)
 println("  iterations = ", occ_sol_neg.iterations)

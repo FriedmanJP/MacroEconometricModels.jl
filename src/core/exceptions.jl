@@ -118,7 +118,7 @@ SerializationError(msg::AbstractString) = SerializationError(String(msg))
 """
     SpecificationError(msg; context=nothing) <: MacroModelError
 
-A model specification is structurally invalid — malformed `@dsge` or HA model
+A model specification is structurally invalid — malformed `@model` or `@agent`
 DSL syntax, incompatible estimator options, or insufficient effective degrees of
 freedom (`T_eff <= k`).
 """

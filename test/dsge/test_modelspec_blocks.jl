@@ -4,7 +4,7 @@
 # This file is part of MacroEconometricModels.jl.
 # Licensed under GPL-3.0-only. See LICENSE for details.
 #
-# G-16 / #650 — HetBlock / MitBlock from non-household AbstractAgentSystem.
+# G-16 / #650 — HetBlock / MitBlock from direct OLG / CT / DCEGM & Economy types.
 
 using Test
 using MacroEconometricModels
@@ -26,18 +26,16 @@ function _cd_firm_block(K_ss, L, Z, alpha, delta)
         name=:firm)
 end
 
-@testset "G-16: MitBlock from LifeCycleSystem (#650)" begin
+@testset "G-16: MitBlock from LifeCycleOLG (#650)" begin
     inc = MacroEconometricModels.IncomeProcess{Float64}(ones(1, 1), [1.0], [1.0], :income)
     m = LifeCycleOLG(; J=16, J_retire=12, survival=0.995,
                      income=inc, a_max=40.0, n_a=40, beta=0.97, sigma=2.0,
                      replacement=0.0, n_pop=0.0, annuities=true)
-    spec = to_spec(m)
-    @test MacroEconometricModels.has_kind(spec, LifeCycleSystem)
     ss = lifecycle_steady_state(m; r_bounds=(-0.01, 0.15), tol=1e-4, max_iter=40)
     @test ss.converged
     @test ss.K > 0 && ss.L > 0
 
-    hh = HetBlock(spec, ss; inputs=[:r, :w], outputs=[:A, :C], name=:households)
+    hh = HetBlock(m, ss; inputs=[:r, :w], outputs=[:A, :C], name=:households)
     @test hh isa MitBlock
     @test hh isa AbstractSSJBlock
     @test hh.ss_inputs[:r] == ss.r
@@ -87,19 +85,17 @@ end
     @test all(isfinite, ir.paths[:Y])  # T159: kept (residual identity below pins the solve)
     @test maximum(abs, gej.H_U * ir.paths[:K] .+ gej.H_Z * dZ[:Z]) < 1e-8
 
-    @test_throws ArgumentError HetBlock(spec, ss; outputs=[:N])
-    @test_throws ArgumentError HetBlock(spec, ss; outputs=[:nonsense])
+    @test_throws ArgumentError HetBlock(m, ss; outputs=[:N])
+    @test_throws ArgumentError HetBlock(m, ss; outputs=[:nonsense])
 end
 
-@testset "G-16: MitBlock from ContinuousHouseholdSystem (#650)" begin
+@testset "G-16: MitBlock from CTAiyagari (#650)" begin
     m = CTAiyagari(; I=25, a_max=20.0)
-    spec = to_spec(m)
-    @test MacroEconometricModels.has_kind(spec, ContinuousHouseholdSystem)
     ss = ct_steady_state(m; tol=1e-4, max_iter=40)
     @test ss.converged
     @test ss.K > 0 && ss.L > 0
 
-    hh = HetBlock(spec, ss; inputs=[:r, :w], outputs=[:A, :C], name=:household)
+    hh = HetBlock(m, ss; inputs=[:r, :w], outputs=[:A, :C], name=:household)
     @test hh isa MitBlock
     @test hh.ss_inputs[:r] == ss.r
 
@@ -123,11 +119,9 @@ end
 
 @testset "G-16: DCEGM HetBlock throws G-11 (#650)" begin
     prob = dcegm_retirement_model(; n_a=20, n_periods=4)
-    spec = to_spec(prob)
-    @test MacroEconometricModels.has_kind(spec, DCEGMSystem)
     sol = dcegm_solve(prob)
     err = try
-        HetBlock(spec, sol)
+        HetBlock(prob, sol)
         ErrorException("expected HetBlock(DCEGM) to throw")
     catch e
         e
@@ -135,62 +129,43 @@ end
     @test err isa ArgumentError
     @test occursin("G-11", sprint(showerror, err))
     err2 = try
-        MitBlock(spec, sol)
+        MitBlock(prob, sol)
         ErrorException("expected MitBlock(DCEGM) to throw")
     catch e
         e
     end
     @test err2 isa ArgumentError
     @test occursin("G-11", sprint(showerror, err2))
-    @test_throws ArgumentError HetBlock(spec, prob)
+    @test_throws ArgumentError HetBlock(prob, prob)
+
+    econ_dc = Presets.dcegm_retirement(; n_a=20, n_periods=4)
+    @test_throws ArgumentError HetBlock(econ_dc, sol)
+    @test_throws ArgumentError MitBlock(econ_dc, sol)
 end
 
-# Aqua LTS empirical: MitBlock(evaluate, ::Type{T}) overlapped
-# MitBlock(spec::ModelSpec, ss) on (ModelSpec, Type{<:AbstractFloat}).
-@testset "MitBlock(spec, Type) is not ambiguous" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
+@testset "MitBlock(econ, Type) is not ambiguous" begin
+    econ = @model MitAmbCheck linear=true begin
+        @parameters ρ = 0.9
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t - 1] + ε[t]
+        end
     end
     err = try
-        MitBlock(spec, Float64)
-        ErrorException("expected MitBlock(spec, Float64) to throw")
+        MitBlock(econ, Float64)
+        ErrorException("expected MitBlock(econ, Float64) to throw")
     catch e
         e
     end
     @test err isa ArgumentError
-    @test occursin("MitBlock(spec, ss)", sprint(showerror, err))
+    @test occursin("MitBlock(econ, ss)", sprint(showerror, err))
 end
 
-@testset "HA @dsge default CD injection requires canonical names (MSR-17)" begin
-    spec = @dsge begin
-        parameters: alpha = 0.36, beta_hh = 0.99, delta = 0.025, rho_z = 0.95, sigma_z = 0.007
-        endogenous: Y, K, r, w, Z
-        exogenous: eps_Z
-        heterogeneous: a in [0.0, 50.0], n_grid = 20, utility = log, discount = beta_hh, borrowing = 0.0
-        idiosyncratic: e ~ Rouwenhorst(0.9, 0.3, 3)
-        aggregation: K = sum(a)
-    end
-    @test spec isa ModelSpec
-    @test spec.endog == [:Y, :K, :r, :w, :Z]
-    @test length(spec.equations) == 5
-
-    err = try
-        @eval @dsge begin
-            parameters: alpha = 0.36, beta_hh = 0.99
-            endogenous: K, Y, r, w, Z
-            exogenous: eps_Z
-            heterogeneous: a in [0.0, 50.0], n_grid = 20, utility = log, discount = beta_hh, borrowing = 0.0
-            idiosyncratic: e ~ Rouwenhorst(0.9, 0.3, 3)
-            aggregation: K = sum(a)
-        end
-        error("should have thrown")
-    catch e
-        e
-    end
-    inner = err isa LoadError ? err.error : err
-    @test inner isa ArgumentError
-    @test occursin("Y, K, r, w, Z", sprint(showerror, inner))
+@testset "v2 Economy HA preset composition (MSR-17)" begin
+    econ = Presets.krusell_smith(; n_a=20, a_max=50.0)
+    @test econ isa Economy
+    @test any(b -> b isa DiscreteHAAgentBlock, econ.blocks)
+    @test any(b -> b isa EquationBlock, econ.blocks)
+    @test length(econ.blocks) >= 2
 end

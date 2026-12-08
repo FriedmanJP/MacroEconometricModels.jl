@@ -92,8 +92,9 @@ function run_checks()
     all_pass &= gd_ks.adequate
 
     Th = 200
-    J_r_K = MEM._ssj_jacobian(ss_ks, ks.individual, ks.grid, ks.income, :r, :K; T_horizon=Th)
-    J_r_A = MEM._ssj_jacobian(ss_ks, ks.individual, ks.grid, ks.income, :r, :A; T_horizon=Th)
+    hh_ks = MEM._hh(ks)
+    J_r_K = MEM._ssj_jacobian(ss_ks, hh_ks.individual, hh_ks.grid, hh_ks.income, :r, :K; T_horizon=Th)
+    J_r_A = MEM._ssj_jacobian(ss_ks, hh_ks.individual, hh_ks.grid, hh_ks.income, :r, :A; T_horizon=Th)
     all_pass &= check_anticipation("KS dK/dr", J_r_K)
     all_pass &= check_hokalman("KS dK/dr col-1", J_r_K[:, 1]).pass
     # :K and :A both aggregate assets (#240/H-16), so the columns must coincide.
@@ -105,7 +106,8 @@ function run_checks()
     println("\n── One-asset HANK (SSJ) ──")
     hank = MEM._one_asset_hank_example()
     ss_h = compute_steady_state(hank; max_iter=150, tol=1e-6)
-    J_hank = MEM._ssj_jacobian(ss_h, hank.individual, hank.grid, hank.income, :r, :K; T_horizon=Th)
+    hh_hank = MEM._hh(hank)
+    J_hank = MEM._ssj_jacobian(ss_h, hh_hank.individual, hh_hank.grid, hh_hank.income, :r, :K; T_horizon=Th)
     all_pass &= check_anticipation("HANK dK/dr", J_hank)
     all_pass &= check_hokalman("HANK dK/dr col-1", J_hank[:, 1]).pass
 
@@ -115,7 +117,7 @@ function run_checks()
     ss_hg = compute_steady_state(hg; max_iter=150, tol=1e-6)
     sol_hg = solve(hg; method=:ssj, ss=ss_hg, T_horizon=Th, n_reduced=20)
     H_U = sol_hg.jacobians[:H_U]; H_Z = sol_hg.jacobians[:H_Z]
-    rho = get(hg.het_params, :rho_e, 0.9)
+    rho = get(MEM._hh(hg).het_params, :rho_e, 0.9)
     dw = [rho^(t - 1) for t in 1:Th]
     dr = -(H_U \ (H_Z * dw))                       # market-clearing rate path
     # The Ho-Kalman observation map must reproduce the clearing rate on impact.

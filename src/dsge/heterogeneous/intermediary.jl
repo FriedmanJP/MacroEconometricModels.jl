@@ -38,10 +38,10 @@ HANK + banks + firms in one `solve` are out of scope.
 # =============================================================================
 
 """
-    IntermediarySystem{T} <: AbstractAgentSystem{T}
+    IntermediarySystem{T}
 
 Bewley-bank population (Jamilov–Monacelli, *REStud* 93(3), 2026).
-The `ModelSpec.agents` NamedTuple key is the population name (`:banks`,
+The `_CompiledSpec.agents` NamedTuple key is the population name (`:banks`,
 `:dealers`, …); this type is the problem kind.
 
 State is `(n, ξ)` on an [`HAGrid`](@ref) (net worth) plus a Rouwenhorst
@@ -61,7 +61,7 @@ value by VFI, not household `u(c)`.
 - `model` — `:bewley_banks` (Gertler–Karadi is the `zeta1 = 0` nest)
 - `distribution` — `:young`
 """
-struct IntermediarySystem{T<:AbstractFloat} <: AbstractAgentSystem{T}
+struct IntermediarySystem{T<:AbstractFloat}
     grid::HAGrid{T}
     xi::IncomeProcess{T}
     kappa::T
@@ -205,31 +205,18 @@ function IntermediarySystem(;
 end
 
 # =============================================================================
-# to_spec
+# Direct Domain Dispatch
 # =============================================================================
 
-"""
-    to_spec(sys::IntermediarySystem; agent_name=:banks) → ModelSpec
+solve(sys::IntermediarySystem; kwargs...) = intermediary_steady_state(sys; kwargs...)
+compute_steady_state(sys::IntermediarySystem; kwargs...) = intermediary_steady_state(sys; kwargs...)
 
-Wrap an [`IntermediarySystem`](@ref) as a [`ModelSpec`](@ref) with an empty
-aggregate residual block (partial GE). `has_kind(spec, IntermediarySystem)`
-is the dispatch test; the key is a free name. `solve` / `compute_steady_state`
-route to [`intermediary_steady_state`](@ref).
-"""
-function to_spec(sys::IntermediarySystem{T}; agent_name::Symbol=:banks) where {T<:AbstractFloat}
-    params = [:beta, :sigma, :lambda, :zeta1, :zeta2, :kappa, :R, :rk, :Z, :alpha]
-    param_values = Dict{Symbol,T}(
-        :beta => sys.beta, :sigma => sys.sigma, :lambda => sys.lambda,
-        :zeta1 => sys.zeta1, :zeta2 => sys.zeta2, :kappa => sys.kappa,
-        :R => sys.R, :rk => sys.rk, :Z => sys.Z, :alpha => sys.alpha,
-    )
-    return ModelSpec{T}(
-        Symbol[], Symbol[], params, param_values,
-        NamedEquation[], Function[],
-        0, Int[], T[];
-        agents=NamedTuple{(agent_name,)}((sys,)),
-    )
+function irf(sys::IntermediarySystem, horizon::Int; ss=nothing, kwargs...)
+    ss_use = ss === nothing ? intermediary_steady_state(sys) : ss
+    return irf(ss_use, horizon; kwargs...)
 end
+
+fevd(sys::IntermediarySystem, horizon::Int; kwargs...) = _fevd_from_irf(irf(sys, horizon; kwargs...))
 
 # =============================================================================
 # Franchise-value algebra
@@ -791,7 +778,7 @@ end
     irf(ss::IntermediarySteadyState, horizon; shock_size=0.01, persist=0.5)
 
 MIT impulse of `L`, `Y`, and `Z` in deviations from the stationary point.
-`irf(spec, H)` on a spec that `has_kind(..., IntermediarySystem)` goes through
+`irf(econ, H)` on an `Economy` containing an `IntermediaryAgentBlock` goes through
 `solve` then this method.
 """
 function irf(ss::IntermediarySteadyState{T}, horizon::Int;
@@ -803,22 +790,6 @@ function irf(ss::IntermediarySteadyState{T}, horizon::Int;
     Ybar = ss.aggregates[:Y]
     vals = hcat(tr.L .- Lbar, tr.Y .- Ybar, tr.Z .- ss.system.Z)
     return _path_to_irf(vals, ("L", "Y", "Z"), "Z")
-end
-
-# =============================================================================
-# Open-world AbstractAgentSystem trait dispatch (DSL-03, #999)
-# =============================================================================
-
-_agent_family_name(::IntermediarySystem) = "IntermediarySystem"
-_agent_steady_state_dispatch(a::IntermediarySystem, ::ModelSpec; kwargs...) =
-    intermediary_steady_state(a; kwargs...)
-_agent_solve_dispatch(a::IntermediarySystem, ::ModelSpec; kwargs...) =
-    intermediary_steady_state(a; kwargs...)
-function _agent_check_estimable(::IntermediarySystem, fn::Symbol, ::ModelSpec)
-    throw(ArgumentError(
-        "$fn has no estimation support for agent kind IntermediarySystem. " *
-        "Build the aggregate spec without the agent payload, or use " *
-        "intermediary_* for calibration."))
 end
 
 # =============================================================================

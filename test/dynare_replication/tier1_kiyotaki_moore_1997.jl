@@ -21,60 +21,51 @@
 # numerical conditioning. Dynare's QZ with balancing recovers the dynamics.
 using MacroEconometricModels, MAT, Printf
 
-spec = @dsge begin
-    parameters: alpha = 0.3333333333333333, m_pop = 0.5, K_bar = 1.0,
-                betap = 0.99, beta_f = 0.98, a_param = 0.7, c_param = 0.3,
-                z_prod = 0.01, sigma_ed = 0.0011
-    endogenous: x, xp, b, k, kp, q, mu_var, phi_var, C_agg, Y_agg, ed_aux
-    exogenous: ed_shock
-
-    # Auxiliary for exogenous lead: ed_aux[t] = sigma_ed * ed_shock[t]
-    ed_aux[t] = sigma_ed * ed_shock[t]
-
-    # (1) Euler equation bonds farmer
-    1 + phi_var[t] = (beta_f * (1 + phi_var[t+1]) + mu_var[t]) / betap
-
-    # (2) Euler equation capital farmer
-    q[t]*(1+phi_var[t]) + beta_f*c_param*phi_var[t+1] = beta_f*(1+phi_var[t+1])*((1+ed_aux[t+1])*(a_param+c_param) + q[t+1]) + mu_var[t]*q[t+1]
-
-    # (3) Budget constraint
-    q[t]*(k[t]-k[t-1]) + b[t-1]/betap + x[t] = (1+ed_aux[t])*(a_param+c_param)*k[t-1] + b[t]
-
-    # (4) Borrowing constraint
-    b[t] = betap * q[t+1] * k[t]
-
-    # (5) Euler equation gatherer
-    q[t] = betap * ((1+ed_aux[t+1])*alpha*(z_prod+kp[t])^(alpha-1) + q[t+1])
-
-    # (6) Resource constraint
-    x[t] + m_pop*xp[t] = (1+ed_aux[t])*(a_param+c_param)*k[t-1] + m_pop*(1+ed_aux[t])*(z_prod+kp[t-1])^alpha
-
-    # (7) Capital market clearing
-    k[t] + m_pop*kp[t] = K_bar
-
-    # (8) Non-tradeable constraint
-    x[t] = c_param * k[t-1]
-
-    # (9) Aggregate consumption
-    C_agg[t] = x[t] + m_pop*xp[t]
-
-    # (10) Aggregate output
-    Y_agg[t] = C_agg[t]
-
-    steady_state = begin
-        q_ss = a_param / (1 - betap)
-        kp_ss = (betap*alpha/a_param)^(1/(1-alpha)) - z_prod
-        k_ss = K_bar - m_pop*kp_ss
-        b_ss = betap*q_ss*k_ss
-        xp_ss = (1/m_pop)*(a_param*k_ss + m_pop*(z_prod+kp_ss)^(alpha))
-        phi_ss = (a_param*(beta_f-1) + beta_f*c_param) / (a_param*(1-beta_f))
-        mu_ss = (betap-beta_f)*beta_f*c_param / (a_param*(1-beta_f))
-        x_ss = c_param * k_ss
-        C_ss = x_ss + m_pop*xp_ss
-        Y_ss = C_ss
-        ed_aux_ss = 0.0
-        # Order: x, xp, b, k, kp, q, mu_var, phi_var, C_agg, Y_agg, ed_aux
-        [x_ss, xp_ss, b_ss, k_ss, kp_ss, q_ss, mu_ss, phi_ss, C_ss, Y_ss, ed_aux_ss]
+spec = @model KiyotakiMoore1997 begin
+    @parameters begin
+        alpha = 0.3333333333333333
+        m_pop = 0.5
+        K_bar = 1.0
+        betap = 0.99
+        beta_f = 0.98
+        a_param = 0.7
+        c_param = 0.3
+        z_prod = 0.01
+        sigma_ed = 0.0011
+    end
+    @variables x, xp, b, k, kp, q, mu_var, phi_var, C_agg, Y_agg, ed_aux
+    @shocks ed_shock ~ Normal(0, 1)
+    @equations begin
+        :ed_eq   => ed_aux[t] = sigma_ed * ed_shock[t]
+        :b_euler => 1 + phi_var[t] = (beta_f * (1 + 𝔼[phi_var[t + 1]]) + mu_var[t]) / betap
+        :k_euler => q[t] * (1 + phi_var[t]) + beta_f * c_param * 𝔼[phi_var[t + 1]] = beta_f * 𝔼[(1 + phi_var[t + 1]) * ((1 + ed_aux[t + 1]) * (a_param + c_param) + q[t + 1])] + mu_var[t] * 𝔼[q[t + 1]]
+        :budget  => q[t] * (k[t] - k[t - 1]) + b[t - 1] / betap + x[t] = (1 + ed_aux[t]) * (a_param + c_param) * k[t - 1] + b[t]
+        :borrow  => b[t] = betap * 𝔼[q[t + 1]] * k[t]
+        :gather  => q[t] = betap * 𝔼[(1 + ed_aux[t + 1]) * alpha * (z_prod + kp[t])^(alpha - 1) + q[t + 1]]
+        :res     => x[t] + m_pop * xp[t] = (1 + ed_aux[t]) * (a_param + c_param) * k[t - 1] + m_pop * (1 + ed_aux[t]) * (z_prod + kp[t - 1])^alpha
+        :land    => k[t] + m_pop * kp[t] = K_bar
+        :nontrad => x[t] = c_param * k[t - 1]
+        :agg_c   => C_agg[t] = x[t] + m_pop * xp[t]
+        :agg_y   => Y_agg[t] = C_agg[t]
+    end
+    @steady_state begin
+        local q_ss = a_param / (1 - betap)
+        local kp_ss = (betap * alpha / a_param)^(1 / (1 - alpha)) - z_prod
+        local k_ss = K_bar - m_pop * kp_ss
+        local xp_ss = (1 / m_pop) * (a_param * k_ss + m_pop * (z_prod + kp_ss)^alpha)
+        local x_ss = c_param * k_ss
+        local C_ss = x_ss + m_pop * xp_ss
+        x = x_ss
+        xp = xp_ss
+        b = betap * q_ss * k_ss
+        k = k_ss
+        kp = kp_ss
+        q = q_ss
+        mu_var = (betap - beta_f) * beta_f * c_param / (a_param * (1 - beta_f))
+        phi_var = (a_param * (beta_f - 1) + beta_f * c_param) / (a_param * (1 - beta_f))
+        C_agg = C_ss
+        Y_agg = C_ss
+        ed_aux = 0.0
     end
 end
 

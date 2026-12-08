@@ -87,11 +87,13 @@ const MEM = MacroEconometricModels
     end
 
     @testset "forecast sufficiency: invertible case" begin
-        spec = @dsge begin
-            parameters: ρ = 0.8
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + ε[t]
+        spec = @model testdiagnostics1 begin
+            @parameters ρ = 0.8
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + ε[t]
+            end
         end
         sol = solve(spec)
         fs = forecast_sufficiency(sol, [:y]; H=20)
@@ -103,12 +105,14 @@ const MEM = MacroEconometricModels
 
     @testset "forecast sufficiency: non-invertible but sufficient" begin
         # unobserved slow-moving state with tiny variance: 2 shocks, 1 observable
-        spec = @dsge begin
-            parameters: ρs = 0.98, ρx = 0.5, σs = 0.001
-            endogenous: s, x
-            exogenous: eps_s, eps_x
-            s[t] = ρs * s[t-1] + σs * eps_s[t]
-            x[t] = ρx * x[t-1] + s[t] + eps_x[t]
+        spec = @model testdiagnostics2 begin
+            @parameters ρs = 0.98 ρx = 0.5 σs = 0.001
+            @variables s, x
+            @shocks eps_s, eps_x
+            @equations begin
+                s[t] = ρs * s[t-1] + σs * eps_s[t]
+                x[t] = ρx * x[t-1] + s[t] + eps_x[t]
+            end
         end
         sol = solve(spec)
         fs = forecast_sufficiency(sol, [:x]; H=30)
@@ -118,12 +122,14 @@ const MEM = MacroEconometricModels
         @test fs.one_step_ratio[1] > 1 + 1e-6
 
         # cranking up the hidden state's variance breaks sufficiency
-        spec2 = @dsge begin
-            parameters: ρs = 0.98, ρx = 0.5, σs = 1.0
-            endogenous: s, x
-            exogenous: eps_s, eps_x
-            s[t] = ρs * s[t-1] + σs * eps_s[t]
-            x[t] = ρx * x[t-1] + s[t] + eps_x[t]
+        spec2 = @model testdiagnostics3 begin
+            @parameters ρs = 0.98 ρx = 0.5 σs = 1.0
+            @variables s, x
+            @shocks eps_s, eps_x
+            @equations begin
+                s[t] = ρs * s[t-1] + σs * eps_s[t]
+                x[t] = ρx * x[t-1] + s[t] + eps_x[t]
+            end
         end
         fs2 = forecast_sufficiency(solve(spec2), [:x]; H=30)
         @test maximum(fs2.fev_ratio) > maximum(fs.fev_ratio)

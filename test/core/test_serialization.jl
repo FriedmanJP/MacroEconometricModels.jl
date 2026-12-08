@@ -489,11 +489,25 @@ end
 
     @testset "DSGE-family: OLG / CT (DSER-09)" begin
         for name in ("BlanchardOLG", "BlanchardOLGSteadyState", "BlanchardOLGSolution",
-                     "LifeCycleOLG", "LifeCycleSystem", "LifeCycleSteadyState",
+                     "LifeCycleOLG", "LifeCycleSteadyState",
                      "LifeCycleTransition", "CTPoissonIncome", "CTAiyagari",
                      "CTSteadyState", "CTTransition", "CTTwoAsset",
-                     "CTTwoAssetSolution", "CTTwoAssetGE", "CTTwoAssetTransition",
-                     "ContinuousHouseholdSystem")
+                     "CTTwoAssetSolution", "CTTwoAssetGE", "CTTwoAssetTransition")
+            @test haskey(_MEM._SERIALIZABLE_TYPES, name)
+        end
+    end
+
+    @testset "v2.0 DSL / IR / EstimationProblem registry (DSL-05 #1001)" begin
+        for name in ("Economy", "EconomyIR", "BlockIR", "AgentBlockIR",
+                     "EquationBlock", "AgentBlock", "EquationIR", "ParameterDecl",
+                     "VariableDecl", "ShockDecl", "ConstraintIR", "CalibrationTargetIR",
+                     "OptimizeIR", "InformationDecl", "SymExpr", "ExpectationNode",
+                     "AgentStateDecl", "ObsEquationIR", "ObservationModel",
+                     "PriorSpec", "JointPrior", "EstimationProblem",
+                     "EconomySteadyState", "MultiBlockSteadyState",
+                     "SSJEconomySolution", "EconomyTransition",
+                     "FullInformation", "Shannon", "StickyInformation",
+                     "CognitiveDiscounting", "NoisyChannel")
             @test haskey(_MEM._SERIALIZABLE_TYPES, name)
         end
     end

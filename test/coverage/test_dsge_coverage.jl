@@ -16,16 +16,17 @@ const _suppress = MacroEconometricModels._suppress_warnings
 # 1. display.jl -- LaTeX and HTML backends for DSGESpec
 # =========================================================================
 @testset "display.jl: LaTeX/HTML backends for DSGESpec" begin
-    spec = @dsge begin
-        parameters: alpha = 0.33, beta = 0.99, rho = 0.9
-        endogenous: y, k
-        exogenous: e
-        y[t] = alpha * k[t-1] + e[t]
-        k[t] = beta * y[t] + rho * k[t-1]
+    spec = @model testdsgecoverage1 begin
+        @parameters alpha = 0.33 beta = 0.99 rho = 0.9
+        @variables y, k
+        @shocks e
+        @equations begin
+            y[t] = alpha * k[t-1] + e[t]
+            k[t] = beta * y[t] + rho * k[t-1]
+        end
     end
-    spec = compute_steady_state(spec)
-
-    # -- Text backend (baseline) --
+    spec_ss = compute_steady_state(spec)
+    spec = MacroEconometricModels._economy_to_compiled_spec(spec, spec_ss)
     s_text = with_display_backend(:text) do
         sprint(show, spec)
     end
@@ -61,12 +62,15 @@ const _suppress = MacroEconometricModels._suppress_warnings
 end
 
 @testset "display.jl: LaTeX/HTML for DSGESpec without steady state" begin
-    spec_no_ss = @dsge begin
-        parameters: rho = 0.5
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec_no_ss = @model testdsgecoverage2 begin
+        @parameters rho = 0.5
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
+    spec_no_ss = MacroEconometricModels._economy_to_compiled_spec(spec_no_ss; include_steady_state=false)
     # No steady state computed -- should not show steady state section
 
     s = with_display_backend(:latex) do
@@ -83,16 +87,16 @@ end
 end
 
 @testset "display.jl: LaTeX/HTML for forward-looking model" begin
-    spec_fwd = @dsge begin
-        parameters: beta = 0.99, rho = 0.9
-        endogenous: c, k
-        exogenous: e
-        c[t] = beta * c[t+1] + e[t]
-        k[t] = rho * k[t-1] + c[t]
+    spec_fwd = @model testdsgecoverage3 begin
+        @parameters beta = 0.99 rho = 0.9
+        @variables c, k
+        @shocks e
+        @equations begin
+            c[t] = beta * c[t+1] + e[t]
+            k[t] = rho * k[t-1] + c[t]
+        end
     end
-    spec_fwd = compute_steady_state(spec_fwd)
-
-    # LaTeX with forward-looking: should have \mathbb{E}
+    spec_fwd = MacroEconometricModels._economy_to_compiled_spec(spec_fwd, compute_steady_state(spec_fwd))
     s = with_display_backend(:latex) do
         sprint(show, spec_fwd)
     end
@@ -186,13 +190,17 @@ end
 end
 
 @testset "constraints.jl: _validate_constraints" begin
-    spec = @dsge begin
-        parameters: rho = 0.5
-        endogenous: y, k
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        k[t] = y[t]
+    spec = @model testdsgecoverage4 begin
+        @parameters rho = 0.5
+        @variables y, k
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            k[t] = y[t]
+        end
     end
+
+    spec = MacroEconometricModels._economy_to_compiled_spec(spec; include_steady_state=false)
 
     # Valid variable bound
     vb = variable_bound(:y, lower=0.0)
@@ -224,13 +232,17 @@ end
 end
 
 @testset "constraints.jl: _extract_bounds" begin
-    spec = @dsge begin
-        parameters: rho = 0.5
-        endogenous: y, k
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        k[t] = y[t]
+    spec = @model testdsgecoverage5 begin
+        @parameters rho = 0.5
+        @variables y, k
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            k[t] = y[t]
+        end
     end
+
+    spec = MacroEconometricModels._economy_to_compiled_spec(spec; include_steady_state=false)
 
     vb1 = variable_bound(:y, lower=0.0)
     vb2 = variable_bound(:k, lower=-1.0, upper=2.0)
@@ -246,11 +258,13 @@ end
 # =========================================================================
 @testset "gensys.jl: no forward-looking variables" begin
     # AR(1): all stable eigenvalues, no Pi columns -> eu=[1,1]
-    spec = @dsge begin
-        parameters: rho = 0.5
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model testdsgecoverage6 begin
+        @parameters rho = 0.5
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -302,11 +316,13 @@ end
 # 4. blanchard_kahn.jl -- error paths
 # =========================================================================
 @testset "blanchard_kahn.jl: determined equilibrium" begin
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model testdsgecoverage7 begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:blanchard_kahn)
@@ -317,7 +333,7 @@ end
 @testset "blanchard_kahn.jl: indeterminate (more unstable than forward)" begin
     _suppress() do
         # Construct a case where n_unstable > n_forward => eu = [0,0]
-        spec = ModelSpec{Float64}(
+        spec = MacroEconometricModels._CompiledSpec{Float64}(
             [:y1, :y2], [:e], [:rho],
             Dict(:rho => 0.5),
             [:(y1[t]), :(y2[t])],
@@ -339,14 +355,17 @@ end
 @testset "blanchard_kahn.jl: forward + backward determinate" begin
     _suppress() do
         # Use a model with forward-looking terms so Pi has columns
-        spec_fwd = @dsge begin
-            parameters: rho = 0.5
-            endogenous: y1, y2
-            exogenous: e
-            y1[t] = rho * y1[t-1] + 0.01 * y1[t+1] + 0.01 * y2[t+1] + e[t]
-            y2[t] = rho * y2[t-1] + 0.01 * y1[t+1] + 0.01 * y2[t+1]
+        spec_fwd = @model testdsgecoverage8 begin
+            @parameters rho = 0.5
+            @variables y1, y2
+            @shocks e
+            @equations begin
+                y1[t] = rho * y1[t-1] + 0.01 * y1[t+1] + 0.01 * y2[t+1] + e[t]
+                y2[t] = rho * y2[t-1] + 0.01 * y1[t+1] + 0.01 * y2[t+1]
+            end
         end
-        spec_fwd = compute_steady_state(spec_fwd)
+        spec_fwd_ss = compute_steady_state(spec_fwd)
+        spec_fwd = MacroEconometricModels._economy_to_compiled_spec(spec_fwd, spec_fwd_ss)
         ld = linearize(spec_fwd)
         # Corrected companion-QZ BK: forward roots are now counted, model is determinate.
         sol = blanchard_kahn(ld, spec_fwd)
@@ -358,11 +377,13 @@ end
 # 5. perturbation.jl -- order=1 path
 # =========================================================================
 @testset "perturbation.jl: order=1" begin
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model testdsgecoverage9 begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = perturbation_solver(spec; order=1)
@@ -379,11 +400,13 @@ end
 end
 
 @testset "perturbation.jl: order=2" begin
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model testdsgecoverage10 begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = perturbation_solver(spec; order=2)
@@ -392,11 +415,13 @@ end
 end
 
 @testset "perturbation.jl: order=3 works" begin
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model testdsgecoverage11 begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = perturbation_solver(spec; order=3)
@@ -404,12 +429,14 @@ end
 end
 
 @testset "perturbation.jl: multi-variable 2nd order" begin
-    spec = @dsge begin
-        parameters: rho = 0.9, beta = 0.99
-        endogenous: c, k
-        exogenous: e
-        c[t] = beta * c[t+1] + e[t]
-        k[t] = rho * k[t-1] + c[t]
+    spec = @model testdsgecoverage12 begin
+        @parameters rho = 0.9 beta = 0.99
+        @variables c, k
+        @shocks e
+        @equations begin
+            c[t] = beta * c[t+1] + e[t]
+            k[t] = rho * k[t-1] + c[t]
+        end
     end
     spec = compute_steady_state(spec)
     _suppress() do
@@ -423,11 +450,13 @@ end
 # 6. pruning.jl -- simulate with GIRF and analytical_moments
 # =========================================================================
 @testset "pruning.jl: simulate order=1 perturbation" begin
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model testdsgecoverage13 begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = perturbation_solver(spec; order=1)
@@ -439,11 +468,13 @@ end
 end
 
 @testset "pruning.jl: simulate order=2 pruned" begin
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model testdsgecoverage14 begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = perturbation_solver(spec; order=2)
@@ -464,11 +495,13 @@ end
 end
 
 @testset "pruning.jl: GIRF path" begin
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model testdsgecoverage15 begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = perturbation_solver(spec; order=2)
@@ -481,11 +514,13 @@ end
 end
 
 @testset "pruning.jl: analytical_moments covariance format" begin
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model testdsgecoverage16 begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -510,11 +545,13 @@ end
 end
 
 @testset "pruning.jl: analytical_moments GMM format" begin
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model testdsgecoverage17 begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -544,11 +581,13 @@ end
 end
 
 @testset "pruning.jl: FEVD for PerturbationSolution" begin
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model testdsgecoverage18 begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = perturbation_solver(spec; order=2)
@@ -560,11 +599,13 @@ end
 end
 
 @testset "pruning.jl: invalid irf_type" begin
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model testdsgecoverage19 begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = perturbation_solver(spec; order=2)
@@ -572,11 +613,13 @@ end
 end
 
 @testset "pruning.jl: invalid format for analytical_moments" begin
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model testdsgecoverage20 begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = perturbation_solver(spec; order=1)
@@ -588,11 +631,13 @@ end
 # =========================================================================
 @testset "projection.jl: tensor grid collocation" begin
     _suppress() do
-        spec = @dsge begin
-            parameters: rho = 0.9
-            endogenous: y
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
+        spec = @model testdsgecoverage21 begin
+            @parameters rho = 0.9
+            @variables y
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -608,11 +653,13 @@ end
 
 @testset "projection.jl: monomial quadrature" begin
     _suppress() do
-        spec = @dsge begin
-            parameters: rho = 0.9
-            endogenous: y
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
+        spec = @model testdsgecoverage22 begin
+            @parameters rho = 0.9
+            @variables y
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -627,11 +674,13 @@ end
     local sol_eval  # declared outside _suppress so it's accessible later
 
     _suppress() do
-        spec = @dsge begin
-            parameters: rho = 0.9
-            endogenous: y
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
+        spec = @model testdsgecoverage23 begin
+            @parameters rho = 0.9
+            @variables y
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -659,11 +708,13 @@ end
 
 @testset "projection.jl: max_euler_error" begin
     _suppress() do
-        spec = @dsge begin
-            parameters: rho = 0.9
-            endogenous: y
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
+        spec = @model testdsgecoverage24 begin
+            @parameters rho = 0.9
+            @variables y
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -676,11 +727,13 @@ end
 end
 
 @testset "projection.jl: invalid grid/quadrature" begin
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model testdsgecoverage25 begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     spec = compute_steady_state(spec)
     @test_throws ArgumentError MacroEconometricModels.collocation_solver(spec; grid=:bad_grid)
@@ -692,11 +745,13 @@ end
 # =========================================================================
 @testset "pfi.jl: basic PFI" begin
     _suppress() do
-        spec = @dsge begin
-            parameters: rho = 0.9
-            endogenous: y
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
+        spec = @model testdsgecoverage26 begin
+            @parameters rho = 0.9
+            @variables y
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -708,11 +763,13 @@ end
 
 @testset "pfi.jl: PFI with damping" begin
     _suppress() do
-        spec = @dsge begin
-            parameters: rho = 0.9
-            endogenous: y
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
+        spec = @model testdsgecoverage27 begin
+            @parameters rho = 0.9
+            @variables y
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -724,11 +781,13 @@ end
 
 @testset "pfi.jl: PFI with different quadrature" begin
     _suppress() do
-        spec = @dsge begin
-            parameters: rho = 0.9
-            endogenous: y
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
+        spec = @model testdsgecoverage28 begin
+            @parameters rho = 0.9
+            @variables y
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -740,11 +799,13 @@ end
 
 @testset "pfi.jl: PFI max_iter convergence (non-converged)" begin
     _suppress() do
-        spec = @dsge begin
-            parameters: rho = 0.9
-            endogenous: y
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
+        spec = @model testdsgecoverage29 begin
+            @parameters rho = 0.9
+            @variables y
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -760,12 +821,14 @@ end
 # =========================================================================
 @testset "occbin.jl: occbin_irf one-constraint" begin
     _suppress() do
-        spec = @dsge begin
-            parameters: rho = 0.9, phi = 1.5
-            endogenous: y, i
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
-            i[t] = phi * y[t]
+        spec = @model testdsgecoverage30 begin
+            @parameters rho = 0.9 phi = 1.5
+            @variables y, i
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+                i[t] = phi * y[t]
+            end
         end
         spec = compute_steady_state(spec)
         constraint = parse_constraint(:(i[t] >= 0), spec)
@@ -784,12 +847,14 @@ end
 
 @testset "occbin.jl: occbin_irf invalid shock_idx" begin
     _suppress() do
-        spec = @dsge begin
-            parameters: rho = 0.9
-            endogenous: y, i
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
-            i[t] = y[t]
+        spec = @model testdsgecoverage31 begin
+            @parameters rho = 0.9
+            @variables y, i
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+                i[t] = y[t]
+            end
         end
         spec = compute_steady_state(spec)
         constraint = parse_constraint(:(i[t] >= 0), spec)
@@ -799,13 +864,15 @@ end
 
 @testset "occbin.jl: two-constraint solver" begin
     _suppress() do
-        spec = @dsge begin
-            parameters: rho = 0.9, phi = 1.5
-            endogenous: y, i, cap
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
-            i[t] = phi * y[t]
-            cap[t] = y[t]
+        spec = @model testdsgecoverage32 begin
+            @parameters rho = 0.9 phi = 1.5
+            @variables y, i, cap
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+                i[t] = phi * y[t]
+                cap[t] = y[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -824,13 +891,15 @@ end
 
 @testset "occbin.jl: two-constraint IRF" begin
     _suppress() do
-        spec = @dsge begin
-            parameters: rho = 0.9, phi = 1.5
-            endogenous: y, i, cap
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
-            i[t] = phi * y[t]
-            cap[t] = y[t]
+        spec = @model testdsgecoverage33 begin
+            @parameters rho = 0.9 phi = 1.5
+            @variables y, i, cap
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+                i[t] = phi * y[t]
+                cap[t] = y[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -844,12 +913,14 @@ end
 end
 
 @testset "occbin.jl: constraint parsing edge cases" begin
-    spec = @dsge begin
-        parameters: rho = 0.5
-        endogenous: y, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = y[t]
+    spec = @model testdsgecoverage34 begin
+        @parameters rho = 0.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = y[t]
+        end
     end
 
     # LEQ constraint
@@ -869,13 +940,15 @@ end
 
 @testset "occbin.jl: two-constraint with curb_retrench" begin
     _suppress() do
-        spec = @dsge begin
-            parameters: rho = 0.9, phi = 1.5
-            endogenous: y, i, cap
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
-            i[t] = phi * y[t]
-            cap[t] = y[t]
+        spec = @model testdsgecoverage35 begin
+            @parameters rho = 0.9 phi = 1.5
+            @variables y, i, cap
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+                i[t] = phi * y[t]
+                cap[t] = y[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -895,11 +968,13 @@ end
 # 10. Display backends for solution types
 # =========================================================================
 @testset "display: DSGESolution, PerturbationSolution, ProjectionSolution in LaTeX/HTML" begin
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model testdsgecoverage36 begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -927,11 +1002,13 @@ end
 # 11. solve() dispatcher method coverage
 # =========================================================================
 @testset "solve() dispatcher: various methods" begin
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model testdsgecoverage37 begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -961,11 +1038,13 @@ end
 end
 
 @testset "solve() dispatcher: auto steady state" begin
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model testdsgecoverage38 begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     # Do NOT compute steady state -- solve() should do it automatically
     sol = solve(spec; method=:gensys)
@@ -977,12 +1056,14 @@ end
 # =========================================================================
 @testset "projection.jl: smolyak grid" begin
     _suppress() do
-        spec = @dsge begin
-            parameters: rho = 0.9, beta = 0.5
-            endogenous: c, k
-            exogenous: e
-            c[t] = beta * c[t+1] + e[t]
-            k[t] = rho * k[t-1] + c[t]
+        spec = @model testdsgecoverage39 begin
+            @parameters rho = 0.9 beta = 0.5
+            @variables c, k
+            @shocks e
+            @equations begin
+                c[t] = beta * c[t+1] + e[t]
+                k[t] = rho * k[t-1] + c[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -995,12 +1076,14 @@ end
 
 @testset "pfi.jl: smolyak grid" begin
     _suppress() do
-        spec = @dsge begin
-            parameters: rho = 0.9, beta = 0.5
-            endogenous: c, k
-            exogenous: e
-            c[t] = beta * c[t+1] + e[t]
-            k[t] = rho * k[t-1] + c[t]
+        spec = @model testdsgecoverage40 begin
+            @parameters rho = 0.9 beta = 0.5
+            @variables c, k
+            @shocks e
+            @equations begin
+                c[t] = beta * c[t+1] + e[t]
+                k[t] = rho * k[t-1] + c[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -1015,12 +1098,14 @@ end
 # 13. Multi-variable pruned simulation
 # =========================================================================
 @testset "pruning.jl: multi-variable 2nd order simulation" begin
-    spec = @dsge begin
-        parameters: rho = 0.9, beta = 0.5
-        endogenous: c, k
-        exogenous: e
-        c[t] = beta * c[t+1] + e[t]
-        k[t] = rho * k[t-1] + c[t]
+    spec = @model testdsgecoverage41 begin
+        @parameters rho = 0.9 beta = 0.5
+        @variables c, k
+        @shocks e
+        @equations begin
+            c[t] = beta * c[t+1] + e[t]
+            k[t] = rho * k[t-1] + c[t]
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -1035,12 +1120,14 @@ end
 end
 
 @testset "pruning.jl: multi-variable GIRF" begin
-    spec = @dsge begin
-        parameters: rho = 0.9, beta = 0.5
-        endogenous: c, k
-        exogenous: e
-        c[t] = beta * c[t+1] + e[t]
-        k[t] = rho * k[t-1] + c[t]
+    spec = @model testdsgecoverage42 begin
+        @parameters rho = 0.9 beta = 0.5
+        @variables c, k
+        @shocks e
+        @equations begin
+            c[t] = beta * c[t+1] + e[t]
+            k[t] = rho * k[t-1] + c[t]
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -1108,7 +1195,7 @@ end
 @testset "constraints.jl: _check_jump_loaded" begin
     # Behavior depends on whether JuMP extension is loaded
     if hasmethod(MacroEconometricModels._jump_compute_steady_state,
-                 Tuple{MacroEconometricModels.ModelSpec, Vector})
+                 Tuple{MacroEconometricModels._CompiledSpec, Vector})
         # JuMP extension loaded (e.g., Pkg.test() environment) — should not throw
         @test MacroEconometricModels._check_jump_loaded() === nothing
     else
@@ -1209,12 +1296,14 @@ end
 # p_t = (1/(1+r))·E_t[p_{t+1}] + (r/(1+r))·d_t ,  d_t = ρ·d_{t-1} + e_t.
 # Closed form: p_t = r/((1+r)-ρ)·d_t = 0.2·d_t.
 function _asset_pricing_spec()
-    spec = @dsge begin
-        parameters: r = 0.05, rho = 0.8
-        endogenous: p, d
-        exogenous: e
-        p[t] = (1.0 / (1.0 + r)) * p[t+1] + (r / (1.0 + r)) * d[t]
-        d[t] = rho * d[t-1] + e[t]
+    spec = @model testdsgecoverage43 begin
+        @parameters r = 0.05 rho = 0.8
+        @variables p, d
+        @shocks e
+        @equations begin
+            p[t] = (1.0 / (1.0 + r)) * p[t+1] + (r / (1.0 + r)) * d[t]
+            d[t] = rho * d[t-1] + e[t]
+        end
     end
     return compute_steady_state(spec)
 end
@@ -1236,8 +1325,9 @@ end
 
 
 @testset "forward-looking: _solve_undetermined_coefficients converges" begin
-    spec = _asset_pricing_spec()
-    uc = MacroEconometricModels._solve_undetermined_coefficients(spec)
+    econ_ap = _asset_pricing_spec()
+    cspec_ap = MacroEconometricModels._economy_to_compiled_spec(econ_ap.economy, econ_ap)
+    uc = MacroEconometricModels._solve_undetermined_coefficients(cspec_ap)
     @test uc.converged
     # T159: kept — the stable-roots + quadratic-residual pins below guard UC.
     @test all(isfinite, uc.G1)
@@ -1246,9 +1336,9 @@ end
     @test all(abs.(uc.eigenvalues) .< 1.0 + 1e-6)
 
     # UC G1 must satisfy the quadratic matrix equation it solves
-    f0 = MacroEconometricModels._dsge_jacobian(spec, spec.steady_state, :current)
-    f1 = MacroEconometricModels._dsge_jacobian(spec, spec.steady_state, :lag)
-    fl = MacroEconometricModels._dsge_jacobian(spec, spec.steady_state, :lead)
+    f0 = MacroEconometricModels._dsge_jacobian(cspec_ap, cspec_ap.steady_state, :current)
+    f1 = MacroEconometricModels._dsge_jacobian(cspec_ap, cspec_ap.steady_state, :lag)
+    fl = MacroEconometricModels._dsge_jacobian(cspec_ap, cspec_ap.steady_state, :lead)
     resid = (f0 + fl * uc.G1) * uc.G1 + f1
     @test maximum(abs.(resid)) < 1e-8
 end
@@ -1289,14 +1379,27 @@ end
 end
 
 @testset "cross-solver: gensys == klein == bk on NK 3-equation" begin
-    spec = @dsge begin
-        parameters: β = 0.99, κ = 0.3, φ_π = 1.5, φ_y = 0.125, ρ_v = 0.5, σ_v = 0.25
-        endogenous: π, y, i
-        exogenous: ε_v
-        π[t] = β * π[t+1] + κ * y[t]
-        y[t] = y[t+1] - (i[t] - π[t+1]) + σ_v * ε_v[t]
-        i[t] = φ_π * π[t] + φ_y * y[t] + ρ_v * ε_v[t]
-        steady_state = [0.0, 0.0, 0.0]
+    spec = @model testdsgecoverage44 begin
+        @parameters begin
+            β = 0.99
+            κ = 0.3
+            φ_π = 1.5
+            φ_y = 0.125
+            ρ_v = 0.5
+            σ_v = 0.25
+        end
+        @variables π, y, i
+        @shocks ε_v
+        @equations begin
+            π[t] = β * π[t+1] + κ * y[t]
+            y[t] = y[t+1] - (i[t] - π[t+1]) + σ_v * ε_v[t]
+            i[t] = φ_π * π[t] + φ_y * y[t] + ρ_v * ε_v[t]
+        end
+        @steady_state begin
+            π = 0.0
+            y = 0.0
+            i = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -1316,23 +1419,45 @@ end
 # =========================================================================
 # 17. parser.jl / display.jl -- linear: true declaration plumbing
 # =========================================================================
-@testset "parser.jl: _extract_linear_value true/false/error" begin
-    @test MacroEconometricModels._extract_linear_value(:(linear:true)) === true
-    @test MacroEconometricModels._extract_linear_value(:(linear:false)) === false
-    # Non-boolean value -> SpecificationError
-    @test_throws SpecificationError MacroEconometricModels._extract_linear_value(:(linear:maybe))
-    # Wrong AST shape (not a `:` call) -> SpecificationError
-    @test_throws SpecificationError MacroEconometricModels._extract_linear_value(:(linear = true))
+@testset "@model linear=true/false/error" begin
+    e_lin = @model testdsgecoverage45a linear=true begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
+    end
+    e_nonlin = @model testdsgecoverage45b linear=false begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
+    end
+    @test MacroEconometricModels._is_linear_economy(e_lin) === true
+    @test MacroEconometricModels._is_linear_economy(e_nonlin) === false
+    @test_throws LoadError @eval @model testdsgecoverage45c linear=maybe begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
+    end
 end
 
 @testset "display.jl: linear flag in text show" begin
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y
-        exogenous: e
-        linear: true
-        y[t] = rho * y[t-1] + e[t]
+    econ = @model testdsgecoverage45 linear=true begin
+        @parameters rho = 0.9
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
+    spec = MacroEconometricModels._economy_to_compiled_spec(econ; include_steady_state=false)
     @test spec.linear == true
 
     s = with_display_backend(:text) do

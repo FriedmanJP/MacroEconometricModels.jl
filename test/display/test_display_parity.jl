@@ -137,14 +137,18 @@ function _build_parity_matrix()
 
     # 25: BayesianDSGE (lightweight 12-arg compat ctor matching test_bayesian_dsge.jl)
     dsge_spec = MacroEconometricModels._suppress_warnings() do
-        s = @dsge begin
-            parameters: ρ = 0.5, σ = 0.5
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
-            steady_state = [0.0]
+        s = @model DisplayParityAR1 begin
+            @parameters ρ = 0.5 σ = 0.5
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
+            @steady_state begin
+                y = 0.0
+            end
         end
-        compute_steady_state(s)
+        MacroEconometricModels._economy_to_compiled_spec(s, compute_steady_state(s))
     end
     dsge_sol, dsge_ss = MacroEconometricModels._build_solution_at_theta(
         dsge_spec, [:ρ], [0.5], [:y], nothing, :gensys, NamedTuple(),

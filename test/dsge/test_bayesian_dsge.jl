@@ -389,13 +389,15 @@ end
 @testset "Build observation equation" begin
     # Create a simple 3-variable DSGE spec
     spec = _suppress_warnings() do
-        @dsge begin
-            parameters: rho_y = 0.8, rho_pi = 0.5, rho_r = 0.6
-            endogenous: y, pi_var, r
-            exogenous: eps_y, eps_pi, eps_r
-            y[t] = rho_y * y[t-1] + eps_y[t]
-            pi_var[t] = rho_pi * pi_var[t-1] + eps_pi[t]
-            r[t] = rho_r * r[t-1] + eps_r[t]
+        @model BayesMod1 begin
+            @parameters rho_y = 0.8 rho_pi = 0.5 rho_r = 0.6
+            @variables y, pi_var, r
+            @shocks eps_y, eps_pi, eps_r
+            @equations begin
+                y[t] = rho_y * y[t-1] + eps_y[t]
+                pi_var[t] = rho_pi * pi_var[t-1] + eps_pi[t]
+                r[t] = rho_r * r[t-1] + eps_r[t]
+            end
         end
     end
 
@@ -419,10 +421,10 @@ end
     @test d[2] == 0.0  # r steady state (default zero)
 
     # Verify with computed steady state
-    spec_ss = compute_steady_state(spec)
+    spec_ss = steady_state(spec)
     Z2, d2, _ = MacroEconometricModels._build_observation_equation(spec_ss, observables, nothing)
-    @test d2[1] == spec_ss.steady_state[1]
-    @test d2[2] == spec_ss.steady_state[3]
+    @test d2[1] == spec_ss.values[1]
+    @test d2[2] == spec_ss.values[3]
 
     # H defaults to ZERO measurement error (T042); n_obs=2 ≤ n_shocks=3, no singularity.
     @test size(H) == (2, 2)
@@ -441,12 +443,14 @@ end
 
 @testset "Build observation equation with measurement error" begin
     spec = _suppress_warnings() do
-        @dsge begin
-            parameters: rho = 0.8
-            endogenous: y, c
-            exogenous: eps_y, eps_c
-            y[t] = rho * y[t-1] + eps_y[t]
-            c[t] = rho * c[t-1] + eps_c[t]
+        @model BayesMod2 begin
+            @parameters rho = 0.8
+            @variables y, c
+            @shocks eps_y, eps_c
+            @equations begin
+                y[t] = rho * y[t-1] + eps_y[t]
+                c[t] = rho * c[t-1] + eps_c[t]
+            end
         end
     end
 
@@ -465,24 +469,31 @@ end
 
 @testset "Stochastic singularity & auto measurement error (T042)" begin
     spec1 = _suppress_warnings() do
-        @dsge begin
-            parameters: rho = 0.5
-            endogenous: y, k
-            exogenous: eps
-            y[t] = rho * y[t-1] + eps[t]
-            k[t] = 0.5 * k[t-1] + y[t]
-            steady_state = [0.0, 0.0]
+        @model BayesMod3 begin
+            @parameters rho = 0.5
+            @variables y, k
+            @shocks eps
+            @equations begin
+                y[t] = rho * y[t-1] + eps[t]
+                k[t] = 0.5 * k[t-1] + y[t]
+            end
+            @steady_state begin
+                y = 0.0
+                k = 0.0
+            end
         end
     end
 
     _suppress_warnings() do
         # (a) Default zero ME when n_obs ≤ n_shocks (2 obs, 2 shocks).
-        spec2 = @dsge begin
-            parameters: rho = 0.8
-            endogenous: y, c
-            exogenous: eps_y, eps_c
-            y[t] = rho * y[t-1] + eps_y[t]
-            c[t] = rho * c[t-1] + eps_c[t]
+        spec2 = @model BayesMod4 begin
+            @parameters rho = 0.8
+            @variables y, c
+            @shocks eps_y, eps_c
+            @equations begin
+                y[t] = rho * y[t-1] + eps_y[t]
+                c[t] = rho * c[t-1] + eps_c[t]
+            end
         end
         _, _, H0 = MacroEconometricModels._build_observation_equation(spec2, [:y, :c], nothing)
         @test all(iszero, H0)
@@ -517,11 +528,13 @@ end
 
 @testset "Build state space from DSGESolution" begin
     spec = _suppress_warnings() do
-        @dsge begin
-            parameters: rho = 0.9
-            endogenous: y
-            exogenous: eps_y
-            y[t] = rho * y[t-1] + eps_y[t]
+        @model BayesMod5 begin
+            @parameters rho = 0.9
+            @variables y
+            @shocks eps_y
+            @equations begin
+                y[t] = rho * y[t-1] + eps_y[t]
+            end
         end
     end
 
@@ -1067,12 +1080,16 @@ end
 
 @testset "Build likelihood function" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod6 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -1096,12 +1113,16 @@ end
 
 @testset "Likelihood closure: narrow catch + failure counting (T041)" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod7 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -1129,12 +1150,16 @@ end
 
 @testset "SMC records and surfaces the likelihood failure count (T041)" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod8 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -1153,14 +1178,18 @@ end
 @testset "posterior_predictive drops failed draws, no zero-fill (T041)" begin
     # NOTE: not wrapped in _suppress_warnings — @test_warn must see the "dropped" @warn.
     spec = _suppress_warnings() do
-        s = @dsge begin
-            parameters: ρ = 0.5, σ = 0.5
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
-            steady_state = [0.0]
+        s = @model BayesMod9 begin
+            @parameters ρ = 0.5 σ = 0.5
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
+            @steady_state begin
+                y = 0.0
+            end
         end
-        compute_steady_state(s)
+        MacroEconometricModels._economy_to_compiled_spec(s, compute_steady_state(s))
     end
     sol, ss = MacroEconometricModels._build_solution_at_theta(spec, [:ρ], [0.5],
         [:y], nothing, :gensys, NamedTuple())
@@ -1180,21 +1209,29 @@ end
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
 
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod10 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
-    true_spec = @dsge begin
-        parameters: ρ = 0.8, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod11 begin
+        @parameters ρ = 0.8 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     sol_true = solve(true_spec; method=:gensys)
@@ -1223,12 +1260,16 @@ end
 
 @testset "SMC prior init errors on exhausted retries (T051 #150)" begin
     _suppress_warnings() do
-        spec = @dsge begin
-            parameters: ρ = 0.5, σ = 0.5
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
-            steady_state = [0.0]
+        spec = @model BayesMod12 begin
+            @parameters ρ = 0.5 σ = 0.5
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
+            @steady_state begin
+                y = 0.0
+            end
         end
         spec = compute_steady_state(spec)
         sol = solve(spec; method=:gensys)
@@ -1257,20 +1298,28 @@ end
 
 @testset "SMC tempering: max_stages guard (#145 T046)" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod13 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
-    true_spec = @dsge begin
-        parameters: ρ = 0.8, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod14 begin
+        @parameters ρ = 0.8 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     data = simulate(solve(true_spec; method=:gensys), 200; rng=Random.Xoshiro(42))'
@@ -1300,20 +1349,28 @@ end
 @testset "SMC² tempering: max_stages guard (#145 T046)" begin
     FAST && return
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod15 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
-    true_spec = @dsge begin
-        parameters: ρ = 0.8, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod16 begin
+        @parameters ρ = 0.8 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     data = simulate(solve(true_spec; method=:gensys), 100; rng=Random.Xoshiro(42))'
@@ -1331,21 +1388,29 @@ end
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
 
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod17 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
-    true_spec = @dsge begin
-        parameters: ρ = 0.8, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod18 begin
+        @parameters ρ = 0.8 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     sol_true = solve(true_spec; method=:gensys)
@@ -1373,21 +1438,29 @@ end
 
 @testset "RWMH freezes proposal after burn-in and windows the acceptance signal (T038)" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod19 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
-    true_spec = @dsge begin
-        parameters: ρ = 0.8, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod20 begin
+        @parameters ρ = 0.8 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     data = simulate(solve(true_spec; method=:gensys), 200; rng=Random.Xoshiro(42))'
@@ -1442,12 +1515,16 @@ end
 
 @testset "PF likelihood function" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod21 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -1477,21 +1554,29 @@ end
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
 
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod22 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
-    true_spec = @dsge begin
-        parameters: ρ = 0.8, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod23 begin
+        @parameters ρ = 0.8 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     sol_true = solve(true_spec; method=:gensys)
@@ -1519,21 +1604,29 @@ end
 @testset "estimate_dsge_bayes: SMC + Kalman" begin
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod24 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
-    true_spec = @dsge begin
-        parameters: ρ = 0.8, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod25 begin
+        @parameters ρ = 0.8 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     sol_true = solve(true_spec; method=:gensys)
@@ -1560,12 +1653,16 @@ end
 @testset "estimate_dsge_bayes: MH" begin
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod26 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -1596,12 +1693,16 @@ end
 @testset "estimate_dsge_bayes: auto data transpose" begin
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
-    spec = @dsge begin
-        parameters: ρ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod27 begin
+        @parameters ρ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -1617,12 +1718,16 @@ end
 
 @testset "estimate_dsge_bayes: invalid method" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod28 begin
+        @parameters ρ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sim_data = randn(Random.Xoshiro(1422), 1, 100)
@@ -1656,12 +1761,16 @@ end
 
 @testset "estimate_dsge_bayes: accepts Dict theta0, errors on wrong length (#136)" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod29 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -1694,12 +1803,16 @@ end
 
 @testset "estimate_dsge_bayes: T×n and n×T give the same likelihood (#142)" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod30 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sim = simulate(solve(spec; method=:gensys), 100; rng=Random.Xoshiro(42))  # 100×1 (T×n)
@@ -1722,12 +1835,16 @@ end
 
 @testset "posterior_mode: Dict/NamedTuple theta0 + n_obs orientation (#136/#142)" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod31 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     data = simulate(solve(spec; method=:gensys), 120; rng=Random.Xoshiro(7))  # 120×1 (T×n)
@@ -1753,12 +1870,16 @@ end
 
 @testset "posterior_predictive_check: T×n and n×T data agree, bad shape errors (#142)" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod32 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     data = simulate(solve(spec; method=:gensys), 120; rng=Random.Xoshiro(7))
@@ -1780,12 +1901,16 @@ end
 @testset "posterior_summary" begin
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod33 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -1810,12 +1935,16 @@ end
 @testset "posterior_summary: quantiles equal Statistics.quantile (#144)" begin
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod34 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sim_data = simulate(solve(spec; method=:gensys), 200; rng=rng)
@@ -1839,12 +1968,16 @@ end
 
 @testset "marginal_likelihood" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod35 begin
+        @parameters ρ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -1865,12 +1998,16 @@ end
 @testset "bayes_factor" begin
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
-    spec = @dsge begin
-        parameters: ρ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod36 begin
+        @parameters ρ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -1930,20 +2067,28 @@ end
 
 @testset "marginal_likelihood: :mh MHM agrees with :smc (not max log posterior)" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod37 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
-    true_spec = @dsge begin
-        parameters: ρ = 0.8, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod38 begin
+        @parameters ρ = 0.8 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     sol_true = solve(true_spec; method=:gensys)
@@ -1984,20 +2129,28 @@ end
     # Monte Carlo error. Pre-fix (uniform form) the two configs disagreed by ≈0.36;
     # the ratio form brings them to ≈0.05 (well inside MC noise).
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod39 begin
+        @parameters ρ = 0.5 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
-    true_spec = @dsge begin
-        parameters: ρ = 0.7, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod40 begin
+        @parameters ρ = 0.7 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     sol_true = solve(true_spec; method=:gensys)
@@ -2109,20 +2262,28 @@ end
     # likelihood, so the redesigned PMMH SMC² kernel must recover the same posterior
     # as :smc (exact Kalman). Verifies the mutation targets the correct distribution.
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod41 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
-    true_spec = @dsge begin
-        parameters: ρ = 0.7, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod42 begin
+        @parameters ρ = 0.7 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     sol_true = solve(true_spec; method=:gensys)
@@ -2153,20 +2314,28 @@ end
 
 @testset "_pf_estimator_variance: estimator noise, not posterior spread (#135)" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod43 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
-    true_spec = @dsge begin
-        parameters: ρ = 0.7, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod44 begin
+        @parameters ρ = 0.7 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     sol_true = solve(true_spec; method=:gensys)
@@ -2174,7 +2343,7 @@ end
     data = Matrix(reshape(sim[:, 1], 1, :))          # n_obs × T_obs
     T_obs = size(data, 2)
     merr = [0.4]
-    n_states = spec.n_endog; n_shocks = spec.n_exog
+    n_states = length(spec.economy.compiled.endog); n_shocks = length(spec.economy.compiled.exog)
     mkpool(N_x, k=1) = [MacroEconometricModels._allocate_pf_workspace(
         Float64, n_states, 1, n_shocks, N_x; T_obs=T_obs) for _ in 1:k]
 
@@ -2211,26 +2380,34 @@ end
 
 @testset "_exchange_step!: recomputes all θ-likelihoods at the new N_x (#135)" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod45 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
-    true_spec = @dsge begin
-        parameters: ρ = 0.7, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod46 begin
+        @parameters ρ = 0.7 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     sim = simulate(solve(true_spec; method=:gensys), 60; rng=Random.Xoshiro(3))
     data = Matrix(reshape(sim[:, 1], 1, :)); T_obs = size(data, 2)
     merr = [0.4]; N = 20; N_x = 200
-    n_states = spec.n_endog; n_shocks = spec.n_exog
+    n_states = length(spec.economy.compiled.endog); n_shocks = length(spec.economy.compiled.exog)
     npool = max(Threads.nthreads(), 1)
     pool = [MacroEconometricModels._allocate_pf_workspace(
         Float64, n_states, 1, n_shocks, N_x; T_obs=T_obs) for _ in 1:npool]
@@ -2256,26 +2433,34 @@ end
 
 @testset "SMC² init likelihoods: threaded chunks == serial (#146 #147)" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod47 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
-    true_spec = @dsge begin
-        parameters: ρ = 0.7, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod48 begin
+        @parameters ρ = 0.7 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     sim = simulate(solve(true_spec; method=:gensys), 60; rng=Random.Xoshiro(3))
     data = Matrix(reshape(sim[:, 1], 1, :)); T_obs = size(data, 2)
     merr = [0.4]; N = 12; N_x = 200
-    n_states = spec.n_endog; n_shocks = spec.n_exog
+    n_states = length(spec.economy.compiled.endog); n_shocks = length(spec.economy.compiled.exog)
     npool = max(Threads.nthreads(), 1)
 
     pf_ll_fn = MacroEconometricModels._build_pf_likelihood_fn(spec, [:ρ], data, [:y],
@@ -2312,12 +2497,16 @@ end
 @testset "BayesianDSGE show" begin
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod49 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -2367,12 +2556,16 @@ end
 @testset "BayesianDSGE report" begin
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod50 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -2395,12 +2588,16 @@ end
 @testset "BayesianDSGE refs" begin
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod51 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -2422,12 +2619,16 @@ end
 @testset "plot_result(BayesianDSGE)" begin
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod52 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -2455,12 +2656,16 @@ end
 @testset "StatsAPI methods for BayesianDSGE" begin
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod53 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -2488,12 +2693,16 @@ end
 @testset "estimate_dsge_bayes with TimeSeriesData" begin
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod54 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -2519,24 +2728,34 @@ end
     rng = Random.Xoshiro(42)
 
     # Simple RBC-like model
-    spec = @dsge begin
-        parameters: ρ = 0.5, α = 0.3
-        endogenous: y, k
-        exogenous: ε
-        y[t] = α * k[t-1] + ε[t]
-        k[t] = ρ * k[t-1] + y[t]
-        steady_state = [0.0, 0.0]
+    spec = @model BayesMod55 begin
+        @parameters ρ = 0.5 α = 0.3
+        @variables y, k
+        @shocks ε
+        @equations begin
+            y[t] = α * k[t-1] + ε[t]
+            k[t] = ρ * k[t-1] + y[t]
+        end
+        @steady_state begin
+            y = 0.0
+            k = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
     # True: ρ=0.7, α=0.3
-    true_spec = @dsge begin
-        parameters: ρ = 0.7, α = 0.3
-        endogenous: y, k
-        exogenous: ε
-        y[t] = α * k[t-1] + ε[t]
-        k[t] = ρ * k[t-1] + y[t]
-        steady_state = [0.0, 0.0]
+    true_spec = @model BayesMod56 begin
+        @parameters ρ = 0.7 α = 0.3
+        @variables y, k
+        @shocks ε
+        @equations begin
+            y[t] = α * k[t-1] + ε[t]
+            k[t] = ρ * k[t-1] + y[t]
+        end
+        @steady_state begin
+            y = 0.0
+            k = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     sol_true = solve(true_spec; method=:gensys)
@@ -2575,12 +2794,16 @@ end
 @testset "E2E: MH baseline" begin
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod57 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -2681,12 +2904,16 @@ end
 @testset "Nonlinear PF: _pf_initialize_nonlinear!" begin
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod58 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:perturbation, order=2)
@@ -2695,8 +2922,8 @@ end
 
     nx = length(sol.state_indices)
     ny = length(sol.control_indices)
-    n_endog = spec.n_endog
-    n_eps = spec.n_exog
+    n_endog = length(spec.economy.compiled.endog)
+    n_eps = length(spec.economy.compiled.exog)
     nv = nx + n_eps
     N = 100
 
@@ -2720,12 +2947,16 @@ end
 @testset "Nonlinear PF: _pf_transition_pruned! matches pruning.jl" begin
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod59 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:perturbation, order=2)
@@ -2739,8 +2970,8 @@ end
     nlss = MacroEconometricModels._build_nonlinear_state_space(sol, Z, d, H)
 
     nx = length(sol.state_indices)
-    n_endog = spec.n_endog
-    n_eps = spec.n_exog
+    n_endog = length(spec.economy.compiled.endog)
+    n_eps = length(spec.economy.compiled.exog)
     nv = nx + n_eps
     N = 1  # single particle for exact comparison
 
@@ -2807,12 +3038,16 @@ end
 @testset "Nonlinear bootstrap PF: finite log-likelihood (order 2)" begin
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod60 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:perturbation, order=2)
@@ -2827,8 +3062,8 @@ end
     nlss = MacroEconometricModels._build_nonlinear_state_space(sol, Z, d, H)
 
     nx = length(sol.state_indices)
-    n_endog = spec.n_endog
-    n_eps = spec.n_exog
+    n_endog = length(spec.economy.compiled.endog)
+    n_eps = length(spec.economy.compiled.exog)
     nv = nx + n_eps
     N = 200
 
@@ -2846,12 +3081,16 @@ end
 @testset "Nonlinear CSMC: finite log-likelihood (order 2)" begin
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod61 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:perturbation, order=2)
@@ -2865,8 +3104,8 @@ end
     nlss = MacroEconometricModels._build_nonlinear_state_space(sol, Z, d, H)
 
     nx = length(sol.state_indices)
-    n_endog = spec.n_endog
-    n_eps = spec.n_exog
+    n_endog = length(spec.economy.compiled.endog)
+    n_eps = length(spec.economy.compiled.exog)
     nv = nx + n_eps
     N = 100
 
@@ -2893,12 +3132,16 @@ end
     # For a linear (order=1) model, the nonlinear PF should give similar results
     # to the exact Kalman filter (within Monte Carlo noise)
     rng = Random.Xoshiro(42)
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.1
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod62 begin
+        @parameters ρ = 0.9 σ = 0.1
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -2919,8 +3162,8 @@ end
     # Nonlinear PF log-likelihood (should approximate Kalman)
     nlss = MacroEconometricModels._build_nonlinear_state_space(sol_pert, Z, d, H)
     nx = length(sol_pert.state_indices)
-    n_endog = spec.n_endog
-    n_eps = spec.n_exog
+    n_endog = length(spec.economy.compiled.endog)
+    n_eps = length(spec.economy.compiled.exog)
     nv = nx + n_eps
     N = 2000  # many particles for accuracy
 
@@ -2946,12 +3189,16 @@ end
 
 @testset "Kalman guard: PerturbationSolution order >= 2 returns -Inf" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod63 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -2972,12 +3219,16 @@ end
 
 @testset "_build_solution_at_theta dispatches on PerturbationSolution" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod64 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -3001,12 +3252,16 @@ end
 
 @testset "ProjectionStateSpace construction" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod65 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:projection, degree=3, scale=5.0)
@@ -3034,12 +3289,16 @@ end
 
 @testset "Projection PF: transition kernel matches evaluate_policy" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod66 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:projection, degree=3, scale=5.0)
@@ -3110,12 +3369,16 @@ end
 
 @testset "Projection bootstrap PF: finite log-likelihood (collocation)" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod67 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:projection, degree=3, scale=5.0)
@@ -3155,12 +3418,16 @@ end
 
 @testset "Projection bootstrap PF: finite log-likelihood (PFI)" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod68 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:pfi, degree=3, scale=5.0)
@@ -3201,12 +3468,16 @@ end
 
 @testset "Projection CSMC: conditional SMC with reference trajectory" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod69 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:projection, degree=3, scale=5.0)
@@ -3245,12 +3516,16 @@ end
 
 @testset "Projection PF vs Kalman: linear model comparison" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod70 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -3300,12 +3575,16 @@ end
 
 @testset "_build_solution_at_theta: ProjectionSolution dispatch" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod71 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -3326,12 +3605,16 @@ end
 
 @testset "MH mutation dispatch for projection solver" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod72 begin
+        @parameters ρ = 0.5 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     data_obs = randn(Xoshiro(42), 1, 30) .* 0.02
@@ -3356,12 +3639,16 @@ end
 
 @testset "Collocation solver warm-starting with initial_coeffs" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod73 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -3376,12 +3663,16 @@ end
     @test isapprox(sol2.coefficients, coeffs1, atol=1e-6)
 
     # Solve at slightly different parameter — warm-start should still converge
-    spec2 = @dsge begin
-        parameters: ρ = 0.85, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec2 = @model BayesMod74 begin
+        @parameters ρ = 0.85 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec2 = compute_steady_state(spec2)
     sol3 = solve(spec2; method=:projection, degree=3, scale=5.0,
@@ -3394,12 +3685,16 @@ end
 
 @testset "PFI solver warm-starting with initial_coeffs" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod75 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -3413,12 +3708,16 @@ end
     @test isapprox(sol2.coefficients, coeffs1, atol=1e-6)
 
     # Warm-start at nearby parameter
-    spec2 = @dsge begin
-        parameters: ρ = 0.85, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec2 = @model BayesMod76 begin
+        @parameters ρ = 0.85 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec2 = compute_steady_state(spec2)
     sol3 = solve(spec2; method=:pfi, degree=3, scale=5.0,
@@ -3431,12 +3730,16 @@ end
 
 @testset "SMC² per-particle solution storage" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod77 begin
+        @parameters ρ = 0.5 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     data_obs = randn(Xoshiro(42), 1, 30) .* 0.02
@@ -3461,12 +3764,16 @@ end
 
 @testset "Delayed acceptance kwarg passthrough" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod78 begin
+        @parameters ρ = 0.5 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     data_obs = randn(Xoshiro(42), 1, 30) .* 0.02
@@ -3492,12 +3799,16 @@ end
 
 @testset "Two-stage delayed acceptance MH correctness" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod79 begin
+        @parameters ρ = 0.5 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     data_obs = randn(Xoshiro(42), 1, 50) .* 0.02
@@ -3542,12 +3853,16 @@ end
 
 # Build a simple BayesianDSGE result for testing IRF/FEVD/simulate
 _bayes_dsge_irf_test_result = _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.5, sig = 0.01
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + sig * e[t]
-        steady_state = [0.0]
+    spec = @model BayesMod80 begin
+        @parameters rho = 0.5 sig = 0.01
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + sig * e[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     data_obs = randn(Xoshiro(42), 1, 30) .* 0.02
@@ -3627,7 +3942,7 @@ end
 
 @testset "_respec + PF effective-SS offset preserve linear=true (E-07 / #115)" begin
     a, b, c = 0.5, 0.3, 1.0
-    spec = ModelSpec{Float64}(
+    spec = MacroEconometricModels._CompiledSpec{Float64}(
         [:y], [:eps], [:a, :b, :c], Dict{Symbol,Float64}(:a => a, :b => b, :c => c),
         Expr[:(0 + 0)],
         Function[(yt, yl, yle, eps, th) -> yt[1] - th[:a] * yle[1] - th[:b] * yl[1] - th[:c] - eps[1]],
@@ -3657,12 +3972,16 @@ end
 @testset "Posterior-mean solve failure falls back to highest-posterior draw (T044)" begin
     _suppress_warnings() do
     # Forward-looking model: a_ ≤ 0.9 determinate, a_ ≥ 1.2 indeterminate (verified).
-    spec = @dsge begin
-        parameters: a_ = 0.5, s = 0.5
-        endogenous: y
-        exogenous: eps
-        y[t] = a_ * y[t+1] + s * eps[t]
-        steady_state = [0.0]
+    spec = @model BayesMod81 begin
+        @parameters a_ = 0.5 s = 0.5
+        @variables y
+        @shocks eps
+        @equations begin
+            y[t] = a_ * y[t+1] + s * eps[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     prior = MacroEconometricModels.DSGEPrior{Float64}([:a_], [Uniform(0.0, 3.0)], [0.0], [3.0])
@@ -3702,21 +4021,29 @@ end
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
 
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod82 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
-    true_spec = @dsge begin
-        parameters: ρ = 0.8, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod83 begin
+        @parameters ρ = 0.8 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     sol_true = solve(true_spec; method=:gensys)
@@ -3787,21 +4114,29 @@ end
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
 
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod84 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
-    true_spec = @dsge begin
-        parameters: ρ = 0.8, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod85 begin
+        @parameters ρ = 0.8 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     sol_true = solve(true_spec; method=:gensys)
@@ -3834,12 +4169,16 @@ end
 
     # κ multiplies a zero regressor: the likelihood is flat in κ, and the
     # Uniform(0,1) prior contributes zero curvature → H ≈ 0 → not PD
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5, κ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + κ * 0.0 * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod86 begin
+        @parameters ρ = 0.5 σ = 0.5 κ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + κ * 0.0 * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -3902,21 +4241,29 @@ end
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
 
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod87 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
-    true_spec = @dsge begin
-        parameters: ρ = 0.8, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod88 begin
+        @parameters ρ = 0.8 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     sol_true = solve(true_spec; method=:gensys)
@@ -3995,21 +4342,29 @@ end
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
 
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod89 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
-    true_spec = @dsge begin
-        parameters: ρ = 0.8, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod90 begin
+        @parameters ρ = 0.8 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     sol_true = solve(true_spec; method=:gensys)
@@ -4062,12 +4417,16 @@ end
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
 
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod91 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -4091,12 +4450,16 @@ end
 
 @testset "identification_diagnostics: Iskrev rank test (#335)" begin
     # Well-identified AR(1): ρ and σ identified from mean/variance/autocovariance
-    spec_ok = @dsge begin
-        parameters: ρ = 0.6, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec_ok = @model BayesMod92 begin
+        @parameters ρ = 0.6 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec_ok = compute_steady_state(spec_ok)
     idd = identification_diagnostics(spec_ok, [:ρ, :σ]; observables=[:y])
@@ -4108,12 +4471,16 @@ end
     @test minimum(idd.singular_values) > idd.tol
 
     # Deliberately unidentified: a and b enter only as the product a·b
-    spec_bad = @dsge begin
-        parameters: a = 0.5, b = 0.9, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = a * b * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec_bad = @model BayesMod93 begin
+        @parameters a = 0.5 b = 0.9 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = a * b * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec_bad = compute_steady_state(spec_bad)
     idd2 = @test_logs (:warn, r"unidentified") match_mode=:any begin
@@ -4145,20 +4512,28 @@ end
     rng = Random.Xoshiro(42)
 
     # κ multiplies a zero regressor → data are uninformative about κ
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5, κ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + κ * 0.0 * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod94 begin
+        @parameters ρ = 0.5 σ = 0.5 κ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + κ * 0.0 * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
-    true_spec = @dsge begin
-        parameters: ρ = 0.8, σ = 0.5, κ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + κ * 0.0 * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod95 begin
+        @parameters ρ = 0.8 σ = 0.5 κ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + κ * 0.0 * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     data = simulate(solve(true_spec; method=:gensys), 300; rng=rng)'
@@ -4206,12 +4581,16 @@ end
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
 
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod96 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     priors = Dict(:ρ => Beta(2, 2))
@@ -4235,12 +4614,16 @@ end
     @test occursin("Prior Predictive", String(take!(io)))
 
     # Posterior predictive check on a correctly specified model: interior p-values
-    true_spec = @dsge begin
-        parameters: ρ = 0.8, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod97 begin
+        @parameters ρ = 0.8 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     data = simulate(solve(true_spec; method=:gensys), 300; rng=rng)'
@@ -4284,12 +4667,14 @@ end
 
     # Regression: model with MORE endogenous series than observables — the
     # default stats must index by the observables, not by the data columns
-    spec2 = @dsge begin
-        parameters: ρ2 = 0.5, φ2 = 1.5
-        endogenous: y, i
-        exogenous: e
-        y[t] = ρ2 * y[t-1] + e[t]
-        i[t] = φ2 * y[t]
+    spec2 = @model BayesMod98 begin
+        @parameters ρ2 = 0.5 φ2 = 1.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = ρ2 * y[t-1] + e[t]
+            i[t] = φ2 * y[t]
+        end
     end
     spec2 = compute_steady_state(spec2)
     data2 = simulate(solve(spec2; method=:gensys), 150; rng=Random.Xoshiro(6))
@@ -4340,20 +4725,28 @@ end
     rng = Random.Xoshiro(42)
 
     # σ = 0.05 sits near the zero boundary of its positive support
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.05
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod99 begin
+        @parameters ρ = 0.5 σ = 0.05
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
-    true_spec = @dsge begin
-        parameters: ρ = 0.8, σ = 0.05
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod100 begin
+        @parameters ρ = 0.8 σ = 0.05
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     data = simulate(solve(true_spec; method=:gensys), 300; rng=rng)'
@@ -4398,24 +4791,21 @@ end
 end
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Dynare prior-convention shims (T239 / #338)
+# Moment-matched prior constructors (T239 / #338 / #1000)
 # ─────────────────────────────────────────────────────────────────────────────
 
-@testset "dynare_prior: moment-matched constructors (#338)" begin
-    # normal — passthrough
-    d = dynare_prior(:normal, 0.3, 0.05)
+@testset "Moment-matched prior constructors (BetaMS/GammaMS/UniformMS) (#338)" begin
+    d = Normal(0.3, 0.05)
     @test d isa Normal
     @test mean(d) ≈ 0.3 && std(d) ≈ 0.05
 
-    # gamma — k = m²/s², θ = s²/m
-    g = dynare_prior(:gamma, 1.5, 0.25)
+    g = GammaMS(1.5, 0.25)
     @test g isa Gamma
     @test mean(g) ≈ 1.5 atol=1e-12
     @test std(g) ≈ 0.25 atol=1e-12
     @test g.α ≈ 1.5^2 / 0.25^2 atol=1e-10
 
-    # beta — analytic shape parameters
-    b = dynare_prior(:beta, 0.7, 0.1)
+    b = BetaMS(0.7, 0.1)
     @test b isa Beta
     @test mean(b) ≈ 0.7 atol=1e-12
     @test std(b) ≈ 0.1 atol=1e-12
@@ -4423,97 +4813,92 @@ end
     @test b.α ≈ 0.7 * k0 atol=1e-10
     @test b.β ≈ 0.3 * k0 atol=1e-10
 
-    # generalized beta on (p3, p4) = (0, 0.9)
-    bs = dynare_prior(:beta, 0.5, 0.1; lower=0.0, upper=0.9)
+    bs = BetaMS(0.5, 0.1; lower=0.0, upper=0.9)
     @test mean(bs) ≈ 0.5 atol=1e-10
     @test std(bs) ≈ 0.1 atol=1e-10
     @test minimum(bs) ≈ 0.0 atol=1e-12
     @test maximum(bs) ≈ 0.9 atol=1e-12
 
-    # uniform — from (mean, std) or explicit (lower, upper)
-    u = dynare_prior(:uniform, 0.5, 0.1)
+    u = UniformMS(; mean=0.5, std=0.1)
     @test u isa Uniform
     @test mean(u) ≈ 0.5 && std(u) ≈ 0.1
-    @test dynare_prior(:uniform, 0.0, 0.0; lower=1.0, upper=3.0) == Uniform(1.0, 3.0)
+    @test UniformMS(1.0, 3.0) == Uniform(1.0, 3.0)
 
-    # validation
-    @test_throws ArgumentError dynare_prior(:beta, 0.5, 0.6)     # std² ≥ m(1−m)
-    @test_throws ArgumentError dynare_prior(:beta, 1.2, 0.1)     # mean outside (0,1)
-    @test_throws ArgumentError dynare_prior(:gamma, -1.0, 1.0)
-    @test_throws ArgumentError dynare_prior(:uniform, 0.0, 0.0; lower=2.0, upper=1.0)
-    @test_throws ArgumentError dynare_prior(:bogus, 1.0, 1.0)
+    @test_throws ArgumentError BetaMS(0.5, 0.6)
+    @test_throws ArgumentError BetaMS(1.2, 0.1)
+    @test_throws ArgumentError GammaMS(-1.0, 1.0)
+    @test_throws ArgumentError UniformMS(2.0, 1.0)
 end
 
-@testset "dynare_prior: inverse gamma on σ (InverseGamma1) (#338)" begin
-    # (mean, std) → (s, ν) inversion reproduces the requested σ-moments
-    ig = dynare_prior(:inv_gamma, 0.02, 0.05)
+@testset "InvGamma1MS / InvGamma2MS: inverse gamma on σ (InverseGamma1) (#338)" begin
+    ig = InvGamma1MS(0.02, 0.05)
     @test ig isa InverseGamma1
     @test mean(ig) ≈ 0.02 rtol=1e-6
     @test std(ig) ≈ 0.05 rtol=1e-6
 
-    # The density is Dynare's TYPE-1 kernel on σ (NOT σ²):
-    # log p(x₁) − log p(x₂) = −(ν+1)Δlog x − (s/2)Δ(1/x²)
     x1, x2 = 0.03, 0.08
     lhs = logpdf(ig, x1) - logpdf(ig, x2)
     rhs = -(ig.nu + 1) * (log(x1) - log(x2)) - ig.s / 2 * (1 / x1^2 - 1 / x2^2)
     @test lhs ≈ rhs rtol=1e-10
 
-    # σ² ~ InverseGamma(ν/2, s/2) — the exact Dynare correspondence
     @test cdf(ig, 0.05) ≈ cdf(InverseGamma(ig.nu / 2, ig.s / 2), 0.05^2) rtol=1e-10
 
-    # ... and this differs from naively putting the numbers into InverseGamma
     naive = InverseGamma(0.02, 0.05)
     @test !(logpdf(ig, 0.05) ≈ logpdf(naive, 0.05))
 
-    # proper density: integrates to 1, quantile/cdf round trip, support
     xs = range(1e-6, 2.0; length=200_000)
     @test sum(pdf.(Ref(ig), xs)) * step(xs) ≈ 1.0 atol=5e-3
     @test cdf(ig, quantile(ig, 0.3)) ≈ 0.3 rtol=1e-8
     @test logpdf(ig, -0.1) == -Inf
     @test minimum(ig) == 0.0 && maximum(ig) == Inf
 
-    # draw-based moments on a milder prior (ν ≈ 14.7 — 4th moment exists)
-    ig_mild = dynare_prior(:inv_gamma, 0.5, 0.1)
+    ig_mild = InvGamma1MS(0.5, 0.1)
     rng = Random.Xoshiro(1)
     draws = [rand(rng, ig_mild) for _ in 1:100_000]
     @test mean(draws) ≈ 0.5 rtol=0.02
     @test std(draws) ≈ 0.1 rtol=0.05
 
-    # :inv_gamma2 is on the variance with matched moments
-    igv = dynare_prior(:inv_gamma2, 0.004, 0.002)
+    igv = InvGamma2MS(0.004, 0.002)
     @test igv isa InverseGamma
     @test mean(igv) ≈ 0.004 rtol=1e-12
     @test std(igv) ≈ 0.002 rtol=1e-12
 
-    # direct (s, ν) constructor validation
     @test_throws ArgumentError InverseGamma1(-1.0, 3.0)
     @test_throws ArgumentError InverseGamma1(1.0, -3.0)
 end
 
-@testset "dynare_prior: end-to-end in estimate_dsge_bayes (#338)" begin
+@testset "Moment-matched priors: end-to-end in estimate_dsge_bayes (#338)" begin
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod101 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
-    spec = compute_steady_state(spec)
-    ts = @dsge begin
-        parameters: ρ = 0.8, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = steady_state(spec)
+    ts = @model BayesMod102 begin
+        @parameters ρ = 0.8 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
-    ts = compute_steady_state(ts)
+    ts = steady_state(ts)
     data = simulate(solve(ts; method=:gensys), 200; rng=rng)'
 
     priors = Dict{Symbol,Distribution}(
-        :ρ => dynare_prior(:beta, 0.5, 0.2),
-        :σ => dynare_prior(:inv_gamma, 0.5, 0.3))
+        :ρ => BetaMS(0.5, 0.2),
+        :σ => InvGamma1MS(0.5, 0.3))
     fit = estimate_dsge_bayes(spec, data, [0.5, 0.5];
         priors=priors, method=:smc, n_smc=200, observables=[:y],
         rng=Random.Xoshiro(3))
@@ -4685,12 +5070,16 @@ end
 end
 
 @testset "T240 trend parameters must be declared model parameters" begin
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5, g = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod103 begin
+        @parameters ρ = 0.5 σ = 0.5 g = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     ok = observation_trends(Dict(:y => :g), [:y], Float64)
     @test MacroEconometricModels._validate_trend_params(ok, spec) === nothing
@@ -4737,12 +5126,16 @@ end
     # AC2 oracle: filtering a trending level series through y_t = d + Z s_t + trend_t
     # must reproduce, exactly, the likelihood of the underlying stationary series.
     rng = Random.Xoshiro(2402)
-    true_spec = @dsge begin
-        parameters: ρ = 0.8, σ = 0.5, g = 0.02
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod104 begin
+        @parameters ρ = 0.8 σ = 0.5 g = 0.02
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     sol = solve(true_spec; method=:gensys)
@@ -4751,12 +5144,16 @@ end
     a, b = 1.0, 0.02
     y_level = y_stat .+ a .+ b .* collect(1.0:Tn)
 
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5, g = 0.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod105 begin
+        @parameters ρ = 0.5 σ = 0.5 g = 0.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -4798,12 +5195,16 @@ end
 
 @testset "T240 estimate_dsge_bayes wiring: prefilter, trends, warning" begin
     rng = Random.Xoshiro(2403)
-    true_spec = @dsge begin
-        parameters: ρ = 0.8, σ = 0.5, g = 0.02
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    true_spec = @model BayesMod106 begin
+        @parameters ρ = 0.8 σ = 0.5 g = 0.02
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     true_spec = compute_steady_state(true_spec)
     sol = solve(true_spec; method=:gensys)
@@ -4812,12 +5213,16 @@ end
     a, b = 1.0, 0.02
     y_level = reshape(y_stat .+ a .+ b .* collect(1.0:Tn), Tn, 1)   # T×n convention
 
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 0.5, g = 0.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = @model BayesMod107 begin
+        @parameters ρ = 0.5 σ = 0.5 g = 0.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     priors = Dict(:ρ => Beta(2, 2))
@@ -4925,13 +5330,15 @@ end  # @testset "Bayesian DSGE"
 # =============================================================================
 
 @testset "posterior irf/fevd/simulate with n_endog > n_shocks" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, α = 0.33
-        endogenous: Y, K, A
-        exogenous: ε
-        A[t] = ρ * A[t-1] + ε[t]
-        Y[t] = A[t] + α * K[t-1]
-        K[t] = 0.9 * K[t-1] + 0.1 * Y[t]
+    spec = @model BayesMod108 begin
+        @parameters ρ = 0.9 α = 0.33
+        @variables Y, K, A
+        @shocks ε
+        @equations begin
+            A[t] = ρ * A[t-1] + ε[t]
+            Y[t] = A[t] + α * K[t-1]
+            K[t] = 0.9 * K[t-1] + 0.1 * Y[t]
+        end
     end
     spec2 = compute_steady_state(spec)
     sol = solve(spec2; method=:gensys)
@@ -4955,22 +5362,24 @@ end
 
 @testset "Blanchard Bayes recovers rho_z (#649)" begin
     _suppress_warnings() do
-        m = BlanchardOLG(; gamma=0.98, beta=0.96, alpha=0.36, delta=0.08, Z=1.0)
         rho_true = 0.80
-        spec_dgp = compute_steady_state(to_spec(m; rho_z=rho_true, sigma_z=0.02))
-        sol = solve(spec_dgp; method=:gensys)
+        econ_dgp = Presets.blanchard_olg(; gamma=0.98, beta=0.96, alpha=0.36, delta=0.08,
+                                           Z=1.0, rho_z=rho_true, sigma_z=0.02)
+        ss_dgp = compute_steady_state(econ_dgp)
+        sol = solve(econ_dgp; ss=ss_dgp, method=:gensys)
         @test is_determined(sol)
         sim = simulate(sol, 180; rng=Random.Xoshiro(64901))
-        # Z is the last endogenous (k, C, r, w, Z)
-        z_idx = findfirst(==(:Z), spec_dgp.endog)
+        # z is the last endogenous (k, C, r, w, z)
+        z_idx = findfirst(==(:z), econ_dgp.compiled.endog)
         data = reshape(sim[:, z_idx], :, 1)
 
-        spec_est = compute_steady_state(to_spec(m; rho_z=0.50, sigma_z=0.02))
+        econ_est = Presets.blanchard_olg(; gamma=0.98, beta=0.96, alpha=0.36, delta=0.08,
+                                           Z=1.0, rho_z=0.50, sigma_z=0.02)
         priors = Dict(:rho_z => Beta(2, 2))
         theta0 = Dict(:rho_z => 0.50)
 
-        r_smc = estimate_dsge_bayes(spec_est, data, theta0;
-            priors=priors, method=:smc, observables=[:Z],
+        r_smc = estimate_dsge_bayes(econ_est, data, theta0;
+            priors=priors, method=:smc, observables=[:z],
             n_smc=80, n_mh_steps=1,
             rng=Random.Xoshiro(64902))
         @test r_smc isa BayesianDSGE{Float64}
@@ -4982,8 +5391,8 @@ end
         @test isfinite(rho_smc)
         @test abs(rho_smc - rho_true) < abs(rho_smc - 0.50) || abs(rho_smc - rho_true) < 0.25
 
-        r_mh = estimate_dsge_bayes(spec_est, data, theta0;
-            priors=priors, method=:mh, observables=[:Z],
+        r_mh = estimate_dsge_bayes(econ_est, data, theta0;
+            priors=priors, method=:mh, observables=[:z],
             n_draws=400, burnin=120,
             rng=Random.Xoshiro(64903))
         @test r_mh isa BayesianDSGE{Float64}
@@ -5000,10 +5409,9 @@ end
     priors = Dict(:beta => Beta(2, 2))
     theta0 = Dict(:beta => 0.96)
 
-    dcegm_spec = to_spec(dcegm_retirement_model(; n_a=20, n_periods=4))
-    @test dcegm_spec.n_endog == 0
+    dcegm_econ = Presets.dcegm_retirement(; n_a=20, n_periods=4)
     err_d = try
-        estimate_dsge_bayes(dcegm_spec, dummy, theta0; priors=priors)
+        estimate_dsge_bayes(dcegm_econ, dummy, theta0; priors=priors)
         nothing
     catch e
         e
@@ -5012,11 +5420,10 @@ end
     @test occursin("#649", sprint(showerror, err_d))
     @test occursin("DCEGM", sprint(showerror, err_d))
 
-    lc_spec = to_spec(LifeCycleOLG(; J=8, J_retire=6, n_a=12, a_max=10.0,
-                                   income=lifecycle_income(0.9, 0.2, 3)))
-    @test lc_spec.n_endog == 0
+    lc_econ = Presets.lifecycle_olg(; J=8, J_retire=6, n_a=12, a_max=10.0,
+                                     income=lifecycle_income(0.9, 0.2, 3))
     err_lc = try
-        estimate_dsge_bayes(lc_spec, dummy, theta0; priors=priors)
+        estimate_dsge_bayes(lc_econ, dummy, theta0; priors=priors)
         nothing
     catch e
         e
@@ -5025,10 +5432,9 @@ end
     @test occursin("#649", sprint(showerror, err_lc))
     @test occursin("life-cycle", sprint(showerror, err_lc))
 
-    ct_spec = to_spec(CTAiyagari(; I=20))
-    @test ct_spec.n_endog == 0
+    ct_econ = Presets.continuous_aiyagari(; I=20)
     err_ct = try
-        estimate_dsge_bayes(ct_spec, dummy, theta0; priors=priors)
+        estimate_dsge_bayes(ct_econ, dummy, theta0; priors=priors)
         nothing
     catch e
         e
@@ -5093,8 +5499,8 @@ end
 
 @testset "estimator family guards (MSR-07)" begin
     ha = load_ha_example(:krusell_smith)
-    dc = to_spec(dcegm_retirement_model(; n_periods=4, n_a=20))
-    firm = to_spec(khan_thomas_example(; n_k=8, n_eps=2))
+    dc = Presets.dcegm_retirement(; n_periods=4, n_a=20)
+    firm = Presets.khan_thomas(; n_k=8, n_eps=2)
     Y = randn(Random.Xoshiro(1427), 20, 1)
 
     err = try
@@ -5137,12 +5543,13 @@ end
           occursin("khan_thomas", sprint(showerror, err))
 
     # All draws skipped → error, not an empty result.
-    ra = @dsge begin
-        parameters: ρ = 0.5
-        endogenous: y
-        exogenous: ε
-        linear: true
-        y[t] = ρ * y[t-1] + ε[t]
+    ra = @model BayesMod109 linear=true begin
+        @parameters ρ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + ε[t]
+        end
     end
     err = try
         prior_predictive(ra, Dict(:ρ => Normal(0.5, 0.1)); n_draws=2,
@@ -5167,12 +5574,13 @@ end
 end
 
 @testset "estimate_dsge_bayes kwarg validation (MSR-06)" begin
-    ra = @dsge begin
-        parameters: ρ = 0.5
-        endogenous: y
-        exogenous: ε
-        linear: true
-        y[t] = ρ * y[t-1] + ε[t]
+    ra = @model BayesMod110 linear=true begin
+        @parameters ρ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + ε[t]
+        end
     end
     ha = load_ha_example(:krusell_smith)
     Y = randn(Random.Xoshiro(1428), 12, 1)
@@ -5193,12 +5601,16 @@ end
 
 @testset "Projection PF workspace weight-reset parity (#946)" begin
     M = MacroEconometricModels
-    spec = @dsge begin
-        parameters: rho = 0.7, sig = 0.02
-        endogenous: y
-        exogenous: eps
-        y[t] = rho * y[t-1] + sig * eps[t]
-        steady_state = [0.0]
+    spec = @model BayesMod111 begin
+        @parameters rho = 0.7 sig = 0.02
+        @variables y
+        @shocks eps
+        @equations begin
+            y[t] = rho * y[t-1] + sig * eps[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:projection, degree=3, scale=5.0)
@@ -5230,13 +5642,18 @@ end
 
 @testset "Nonlinear PF & smoother control timing and carried weights (#949)" begin
     M = MacroEconometricModels
-    spec = @dsge begin
-        parameters: rho = 0.8, sig = 1.0
-        endogenous: z, y
-        exogenous: eps
-        z[t] = rho * z[t-1] + sig * eps[t]
-        y[t] = 2.0 * z[t]
-        steady_state = [0.0, 0.0]
+    spec = @model BayesMod112 begin
+        @parameters rho = 0.8 sig = 1.0
+        @variables z, y
+        @shocks eps
+        @equations begin
+            z[t] = rho * z[t-1] + sig * eps[t]
+            y[t] = 2.0 * z[t]
+        end
+        @steady_state begin
+            z = 0.0
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol_lin = solve(spec; method=:gensys)
@@ -5276,14 +5693,22 @@ end
     @test abs(res_sm.log_likelihood - ll_kf_sm) < 1.0
 
     # RBC orders 1-3: _pf_transition_pruned! and _nonlinear_transition match _pss_step to ~1e-12
-    rbc = @dsge begin
-        parameters: alpha = 0.33, beta = 0.99, delta = 0.025, rho = 0.9, sigma = 0.01
-        endogenous: y, c, k, a
-        exogenous: eps_a
-        y[t] = exp(a[t]) * k[t-1]^alpha
-        k[t] = (1 - delta) * k[t-1] + y[t] - c[t]
-        1 / c[t] = beta * (1 / c[t+1]) * (alpha * exp(a[t+1]) * k[t]^(alpha - 1) + 1 - delta)
-        a[t] = rho * a[t-1] + sigma * eps_a[t]
+    rbc = @model BayesMod113 begin
+        @parameters begin
+            alpha = 0.33
+            beta = 0.99
+            delta = 0.025
+            rho = 0.9
+            sigma = 0.01
+        end
+        @variables y, c, k, a
+        @shocks eps_a
+        @equations begin
+            y[t] = exp(a[t]) * k[t-1]^alpha
+            k[t] = (1 - delta) * k[t-1] + y[t] - c[t]
+            1 / c[t] = beta * (1 / c[t+1]) * (alpha * exp(a[t+1]) * k[t]^(alpha - 1) + 1 - delta)
+            a[t] = rho * a[t-1] + sigma * eps_a[t]
+        end
     end
     rbc = compute_steady_state(rbc)
     Z_r, d_r, H_r = M._build_observation_equation(rbc, [:y], [0.01])
@@ -5337,12 +5762,16 @@ end
     @test all(x -> x >= cutoff, vec(st_indet.theta_particles))
 
     # 3. _exchange_step! applies Chopin et al. (2013) exchange weights (11-arg compat preserved)
-    spec_ar = @dsge begin
-        parameters: rho = 0.7, sig = 0.05
-        endogenous: y
-        exogenous: eps
-        y[t] = rho * y[t-1] + sig * eps[t]
-        steady_state = [0.0]
+    spec_ar = @model BayesMod114 begin
+        @parameters rho = 0.7 sig = 0.05
+        @variables y
+        @shocks eps
+        @equations begin
+            y[t] = rho * y[t-1] + sig * eps[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec_ar = compute_steady_state(spec_ar)
     data_ar = randn(Xoshiro(9503), 1, 20) .* 0.05
@@ -5379,15 +5808,24 @@ end
 
 @testset "H=0 zero-warning guard and small-matrix Kalman parity (#947)" begin
     M = MacroEconometricModels
-    spec = @dsge begin
-        parameters: beta = 0.99, kappa = 0.1, phi_pi = 1.5, phi_y = 0.125, rho_a = 0.8, rho_r = 0.5
-        endogenous: y, pi, r, a, er
-        exogenous: eps_a, eps_r
-        y[t] = y[t+1] - (r[t] - pi[t+1]) + a[t]
-        pi[t] = beta * pi[t+1] + kappa * y[t]
-        r[t] = rho_r * r[t-1] + (1 - rho_r) * (phi_pi * pi[t] + phi_y * y[t]) + er[t]
-        a[t] = rho_a * a[t-1] + eps_a[t]
-        er[t] = eps_r[t]
+    spec = @model BayesMod115 begin
+        @parameters begin
+            beta = 0.99
+            kappa = 0.1
+            phi_pi = 1.5
+            phi_y = 0.125
+            rho_a = 0.8
+            rho_r = 0.5
+        end
+        @variables y, pi, r, a, er
+        @shocks eps_a, eps_r
+        @equations begin
+            y[t] = y[t+1] - (r[t] - pi[t+1]) + a[t]
+            pi[t] = beta * pi[t+1] + kappa * y[t]
+            r[t] = rho_r * r[t-1] + (1 - rho_r) * (phi_pi * pi[t] + phi_y * y[t]) + er[t]
+            a[t] = rho_a * a[t-1] + eps_a[t]
+            er[t] = eps_r[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec)
@@ -5426,15 +5864,24 @@ end
 
 @testset "Multi-chain MH, post-estimation parity, and SMC enhancements (#948, #951)" begin
     M = MacroEconometricModels
-    nk = @dsge begin
-        parameters: beta = 0.99, kappa = 0.1, phi_pi = 1.5, phi_y = 0.125, rho_a = 0.8, rho_r = 0.5
-        endogenous: y, pi, r, a, er
-        exogenous: eps_a, eps_r
-        y[t] = y[t+1] - (r[t] - pi[t+1]) + a[t]
-        pi[t] = beta * pi[t+1] + kappa * y[t]
-        r[t] = rho_r * r[t-1] + (1 - rho_r) * (phi_pi * pi[t] + phi_y * y[t]) + er[t]
-        a[t] = rho_a * a[t-1] + eps_a[t]
-        er[t] = eps_r[t]
+    nk = @model BayesMod116 begin
+        @parameters begin
+            beta = 0.99
+            kappa = 0.1
+            phi_pi = 1.5
+            phi_y = 0.125
+            rho_a = 0.8
+            rho_r = 0.5
+        end
+        @variables y, pi, r, a, er
+        @shocks eps_a, eps_r
+        @equations begin
+            y[t] = y[t+1] - (r[t] - pi[t+1]) + a[t]
+            pi[t] = beta * pi[t+1] + kappa * y[t]
+            r[t] = rho_r * r[t-1] + (1 - rho_r) * (phi_pi * pi[t] + phi_y * y[t]) + er[t]
+            a[t] = rho_a * a[t-1] + eps_a[t]
+            er[t] = eps_r[t]
+        end
     end
     nk = compute_steady_state(nk)
     sol_nk = solve(nk)
@@ -5529,12 +5976,16 @@ end
 
 @testset "DIAG-05: posterior_mode non-convergence & estimate_dsge_bayes MCMC health" begin
     rng = Xoshiro(98202)
-    spec = compute_steady_state(@dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = compute_steady_state(@model BayesMod117 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end)
     sol = solve(spec; method=:gensys)
     sim_data = simulate(sol, 120; rng=rng)
@@ -5564,12 +6015,16 @@ end
 
 @testset "RPT-03: BayesianDSGE low-ESS note uses _show_note across backends" begin
     rng = Xoshiro(97301)
-    spec = compute_steady_state(@dsge begin
-        parameters: ρ = 0.5, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec = compute_steady_state(@model BayesMod118 begin
+        @parameters ρ = 0.5 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end)
     sol = solve(spec; method=:gensys)
     sim_data = simulate(sol, 120; rng=rng)

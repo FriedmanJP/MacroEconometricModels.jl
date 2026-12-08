@@ -23,6 +23,129 @@ Provides:
 using Random
 
 # =============================================================================
+# Internal HA-DSGE Solve Dispatcher (_ha_solve)
+# =============================================================================
+
+function _ha_solve(spec::_CompiledSpec{T}; method::Symbol=:ssj,
+                   ss::Union{Nothing,HASteadyState{T}}=nothing,
+                   kwargs...) where {T<:AbstractFloat}
+    if get(kwargs, :hh_solver, :egm) === :vfi && method === :krusell_smith
+        throw(ArgumentError(
+            "solve: hh_solver=:vfi is not implemented for method=:krusell_smith " *
+            "(the KS household problem has aggregate (K, z) in the state). " *
+            "Use hh_solver=:egm, or solve the stationary problem with " *
+            "compute_steady_state(...; hh_solver=:vfi) separately."))
+    end
+    n_hh = count(a -> a isa HouseholdSystem, values(spec.agents))
+    if n_hh > 0 && n_hh != length(spec.agents)
+        throw(ArgumentError(
+            "solve: mixed agent kinds (" *
+            join(string.(keys(spec.agents)), ", ") *
+            ") require an Economy multi-block DAG."))
+    end
+    if n_hh > 1
+        method === :ssj || throw(ArgumentError(
+            "solve: multiple HouseholdSystems only support method=:ssj; " *
+            "Reiter / Krusell-Smith require a single household block."))
+        return _ssj_solve_multipop(spec; ss=ss, kwargs...)
+    end
+    if ss === nothing
+        ss_keys = (:K_init, :r_bounds, :max_iter, :tol, :verbose, :price_fn,
+                   :n_moments, :n_quad, :grid_check, :winberry_tol, :hh_solver)
+        ss_kwargs = Dict{Symbol,Any}()
+        for k in ss_keys
+            if haskey(kwargs, k)
+                ss_kwargs[k] = kwargs[k]
+            end
+        end
+        ss = compute_steady_state(spec; ss_kwargs...)
+    end
+
+    if method === :ssj
+        T_horizon = get(kwargs, :T_horizon, 300)
+        n_reduced = get(kwargs, :n_reduced, 30)
+        return _ssj_solve(spec, ss; T_horizon=T_horizon, n_reduced=n_reduced)
+
+    elseif method === :reiter
+        n_reduced = get(kwargs, :n_reduced, 30)
+        reiter_params = merge(
+            Dict{Symbol,T}(k => T(v) for (k, v) in spec.param_values),
+            _hh(spec).het_params)
+        (G1, impact, n_red, explained, U_k, C_obs, D_obs) =
+            if _hh(spec).distribution === :winberry
+            _winberry_linearize(
+                ss, _hh(spec).individual, _hh(spec).grid, _hh(spec).income;
+                n_moments=get(kwargs, :n_moments, 3),
+                n_quad=get(kwargs, :n_quad, 4),
+                model=_hh(spec).model, het_params=reiter_params,
+                hh_solver=get(kwargs, :hh_solver, :egm),
+            )
+        else
+            _reiter_linearize(
+                ss, _hh(spec).individual, _hh(spec).grid, _hh(spec).income;
+                n_reduced=n_reduced,
+                model=_hh(spec).model, het_params=reiter_params,
+                hh_solver=get(kwargs, :hh_solver, :egm),
+            )
+        end
+
+        n_sys = size(G1, 1)
+        endog_names = [Symbol("x_$i") for i in 1:n_sys]
+        exog_names = [:epsilon]
+        dummy_spec_inner = _CompiledSpec{T}(
+            endog_names, exog_names, Symbol[], Dict{Symbol,T}(),
+            [:(0 + 0) for _ in 1:n_sys],
+            [((yt, yl, yle, eps, th) -> zero(T)) for _ in 1:n_sys],
+            0, Int[], zeros(T, n_sys), nothing
+        )
+        C_sol = zeros(T, n_sys)
+        eigenvalues = eigvals(G1)
+        rho = maximum(abs, eigenvalues)
+        eu = rho < one(T) + T(1e-8) ? [1, 1] : [0, 0]
+        Gamma0 = Matrix{T}(I, n_sys, n_sys)
+        linear = LinearDSGE{T}(Gamma0, copy(G1), zeros(T, n_sys), copy(impact),
+                                zeros(T, n_sys, 0), dummy_spec_inner)
+        dsge_sol = DSGESolution{T}(G1, impact, C_sol, eu, :reiter, eigenvalues,
+                                    dummy_spec_inner, linear)
+        reduction_basis = U_k
+        return HADSGESolution{T}(ss, dsge_sol, :reiter, spec, reduction_basis,
+                                  _hh(spec).grid.total_individual_states, n_red,
+                                  explained, nothing, C_obs, D_obs)
+
+    elseif method === :krusell_smith
+        T_sim = get(kwargs, :T_sim, 11000)
+        T_burn = get(kwargs, :T_burn, 1000)
+        max_outer = get(kwargs, :max_outer, 20)
+        rho_z = get(kwargs, :rho_z, 0.95)
+        sigma_z = get(kwargs, :sigma_z, 0.007)
+        rho_e = get(kwargs, :rho_e, get(_hh(spec).het_params, :rho_e, 0.9))
+        sigma_e = get(kwargs, :sigma_e, get(_hh(spec).het_params, :sigma_e, 0.01))
+        seed = get(kwargs, :seed, 1234)
+
+        @info "Krusell–Smith: solving the PLM fixed point by simulation " *
+              "(T_sim=$T_sim, max_outer=$max_outer) — this can take several minutes…"
+        raw = _krusell_smith_solve(ss, _hh(spec).individual, _hh(spec).grid, _hh(spec).income,
+                                    _default_cobb_douglas_price_fn,
+                                    _hh(spec).het_params;
+                                    T_sim=T_sim, T_burn=T_burn,
+                                    max_outer=max_outer,
+                                    rho_z=rho_z, sigma_z=sigma_z,
+                                    model=_hh(spec).model, rho_e=rho_e, sigma_e=sigma_e,
+                                    seed=Int(seed))
+        ks_manifest = capture_manifest(; seed=Int(seed), settings=Dict{String,Any}(
+            "method" => "krusell_smith", "T_sim" => Int(T_sim), "T_burn" => Int(T_burn),
+            "max_outer" => Int(max_outer), "rho_z" => Float64(rho_z),
+            "sigma_z" => Float64(sigma_z)))
+        return KrusellSmithSolution{T}(ss, raw.plm_coefficients, raw.r_squared,
+                                        spec, raw.converged, raw.iterations;
+                                        manifest=ks_manifest)
+    else
+        throw(ArgumentError(
+            "solve: unknown HA-DSGE solution method :$method — use :ssj, :reiter, or :krusell_smith."))
+    end
+end
+
+# =============================================================================
 # irf / fevd / simulate — delegate to linear_solution
 # =============================================================================
 
@@ -36,7 +159,7 @@ function _ha_obs_names(sol::HADSGESolution)
         return copy(sol.obs_names)
     end
     if sol.method in (:ssj, :reiter)
-        hhs = collect(agents_of(sol.spec, HouseholdSystem))
+        hhs = HouseholdSystem[v for v in values(sol.spec.agents) if v isa HouseholdSystem]
         name = (!isempty(hhs) && all(hh -> hh.model === :huggett, hhs)) ? "r" : "K"
         return n_out == 1 ? [name] : ["obs_$i" for i in 1:n_out]
     else

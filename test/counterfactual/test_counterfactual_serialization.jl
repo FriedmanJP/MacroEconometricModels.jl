@@ -120,11 +120,13 @@ function _rser10_fixtures()
             spanning_diagnostic(b, ce_emp, ce_full, r)
         end
     end
-    spec = @dsge begin
-        parameters: ρ = 0.8
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
+    spec = @model testcounterfactualserialization1 begin
+        @parameters ρ = 0.8
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + ε[t]
+        end
     end
     fs = forecast_sufficiency(solve(spec), [:y]; H=12)
     floor_c = zlb_constraint(; floor=0.0, instrument=:rate, horizons=1:4)

@@ -362,7 +362,7 @@ _block_with_params(b::AbstractBlock, ::AbstractDict) = b
     EstimationProblem{T<:AbstractFloat, M, O<:ObservationModel, P, S}
 
 Single unified empirical container binding a structural model (`Economy`,
-`ModelSpec`, or `RationalInattentionProblem`), an [`ObservationModel`](@ref),
+`_CompiledSpec`, or `RationalInattentionProblem`), an [`ObservationModel`](@ref),
 observed data (with automatic `TimeSeriesData` name matching and `NaN`
 awareness), optional [`PriorSpec`](@ref), optional moment targets, prefilter
 metadata, solver configuration, and static parameter partition
@@ -400,7 +400,7 @@ function _default_solver_for_model(model)
         end
     elseif model isa RationalInattentionProblem
         return RationalInattention()
-    elseif model isa ModelSpec
+    elseif model isa _CompiledSpec
         return _spec_has_household(model) ? SSJ() : Perturbation(; order=1)
     end
     return Perturbation(; order=1)
@@ -418,7 +418,7 @@ function _default_param_value(model, obs::ObservationModel, pn::Symbol)
             ap = _econ_all_params(model)
             haskey(ap, pn) && return Float64(ap[pn])
         end
-    elseif model isa ModelSpec
+    elseif model isa _CompiledSpec
         haskey(model.param_values, pn) && return Float64(model.param_values[pn])
         if _spec_has_household(model)
             hh = _hh(model)
@@ -499,7 +499,7 @@ function _compute_est_partition(model, obs::ObservationModel, param_names::Vecto
             end
         end
     else
-        # Multi-block HA Economy or legacy ModelSpec: obs params -> θ_obs, others -> θ_ss
+        # Multi-block HA Economy or legacy _CompiledSpec: obs params -> θ_obs, others -> θ_ss
         for (i, pn) in enumerate(param_names)
             if pn in obs_p_set
                 push!(obs_idx, i)
@@ -731,11 +731,11 @@ function _economy_ad_base_ss(econ::Economy, param_names::Vector{Symbol},
         fi > 0 && (θ_free_d[fi] = theta_dual[k])
     end
     θ_full_d = _build_full_params(ce_val, θ_free_d)
-    θ_full_0 = Float64[Float64(ForwardDiff.value(x)) for x in θ_full_d]
+    θ_free_0 = Float64[Float64(ForwardDiff.value(x)) for x in θ_free_d]
 
     # Step 1: Exact Dual steady state dy* via IFT on TapeKernel
     # F_ss(y, θ) = residual(k, y, y, y, 0, θ) = 0
-    jacs0 = kernel_jacobians(ce_val, y_ss0, ε0, θ_full_0)
+    jacs0 = kernel_jacobians(ce_val, y_ss0, ε0, θ_free_0)
     J_cur0 = Matrix{Float64}(jacs0.J_cur)
     J_lag0 = Matrix{Float64}(jacs0.J_lag)
     J_lead0 = Matrix{Float64}(jacs0.J_lead)
@@ -998,10 +998,10 @@ function (pl::PartitionedLikelihood)(theta::AbstractVector{S}) where {S<:Real}
             else
                 # Compute or reuse steady state
                 ss_obj = if cached_ss !== nothing
-                    # Reuse cached steady-state values with updated parameter vector (ZERO SS solve!)
+                    # Reuse cached steady-state values with updated free parameter vector (ZERO SS solve!)
                     EconomySteadyState{Float64,typeof(econ_eff)}(
                         cached_ss.values, cached_ss.original,
-                        copy(ce_eff.param_values), cached_ss.residual_norm,
+                        copy(ce_eff.param_values[1:length(ce_eff.partition.free_params)]), cached_ss.residual_norm,
                         cached_ss.converged, econ_eff)
                 else
                     Threads.atomic_add!(pl.ss_solves, 1)
@@ -1018,7 +1018,7 @@ function (pl::PartitionedLikelihood)(theta::AbstractVector{S}) where {S<:Real}
                 unit_imp = nothing
                 if sol isa DSGESolution && is_determined(sol)
                     ε0 = zeros(Float64, length(ce_eff.exog))
-                    jacs = kernel_jacobians(ce_eff, ss_obj.values, ε0, ce_eff.param_values)
+                    jacs = kernel_jacobians(ce_eff, ss_obj.values, ε0, ss_obj.params)
                     P_mat = Matrix{Float64}(jacs.J_lead) * sol.G1 + Matrix{Float64}(jacs.J_cur)
                     Pf = lu(P_mat; check=false)
                     if issuccess(Pf)
@@ -1080,7 +1080,7 @@ function (pl::PartitionedLikelihood)(theta::AbstractVector{S}) where {S<:Real}
                 end
             end
 
-        elseif prob.model isa ModelSpec
+        elseif prob.model isa _CompiledSpec
             dyn_key = Float64[theta_f[i] for i in vcat(part.ss_idx, part.dyn_idx, part.shock_idx)]
             cached_sol = @lock pl.cache begin
                 c = pl.cache[]
@@ -1159,7 +1159,7 @@ function _solve_problem_at_theta(prob::EstimationProblem, theta::AbstractVector{
         comp = compile_observation(prob.observation, sol, pdict;
                                    T_obs=size(prob.data, 2), econ=nothing, data=prob.data)
         return rp, sol, comp
-    elseif prob.model isa ModelSpec
+    elseif prob.model isa _CompiledSpec
         if _spec_has_household(prob.model)
             ns = _update_ha_params(prob.model, pnames, Float64.(theta))
             sol = solve(ns; method=:ssj,
@@ -1575,7 +1575,7 @@ function Distributions.estimate(prob::EstimationProblem, algo::SMC2;
         throw(ArgumentError(
             "estimate(prob, SMC2()): particle filter requires strictly positive-definite H (measurement error) even when n_obs <= n_exog."))
     end
-    if prob.model isa ModelSpec
+    if prob.model isa _CompiledSpec
         priors_d = Dict{Symbol,Distribution}(ps.param_names[i] => ps.marginals[i] for i in eachindex(ps.param_names))
         me = sqrt.(diag(comp0.H))
         return estimate_dsge_bayes(prob.model, Matrix{Float64}(prob.data'), prob.theta0;
@@ -1590,10 +1590,10 @@ function Distributions.estimate(prob::EstimationProblem, algo::SMC2;
                                    max_stages=algo.max_stages, min_dphi=algo.min_dphi,
                                    rng=rng_eff)
     end
-    # Economy -> ModelSpec adapter for nonlinear Perturbation/Projection SMC2
+    # Economy -> _CompiledSpec adapter for nonlinear Perturbation/Projection SMC2
     if prob.model isa Economy && !_economy_is_multi_block_dag(prob.model)
         ss0 = steady_state(prob.model)
-        spec0 = _economy_to_modelspec(prob.model, ss0)
+        spec0 = _economy_to_compiled_spec(prob.model, ss0)
         priors_d = Dict{Symbol,Distribution}(ps.param_names[i] => ps.marginals[i] for i in eachindex(ps.param_names))
         me = sqrt.(diag(comp0.H))
         slv_sym = prob.solver isa Perturbation ? :perturbation :
@@ -1613,7 +1613,7 @@ function Distributions.estimate(prob::EstimationProblem, algo::SMC2;
                                    rng=rng_eff)
     end
     throw(SpecificationError(
-        "estimate(prob, SMC2()): SMC² requires a flat RA Economy or ModelSpec.";
+        "estimate(prob, SMC2()): SMC² requires a flat RA Economy or _CompiledSpec.";
         context="estimate"))
 end
 
@@ -1624,7 +1624,7 @@ function Distributions.estimate(prob::EstimationProblem, algo::DSGEVAR;
     ps = _prior_for_prob(prob)
     Y_Tn = Matrix{Float64}(prob.data') # T × n_obs
     dp = to_dsge_prior(ps)
-    if prob.model isa ModelSpec
+    if prob.model isa _CompiledSpec
         return estimate_dsge_var(prob.model, Y_Tn, algo.p;
                                  priors=dp, lambda=algo.lambda, method=algo.method,
                                  observables=prob.observation.obs_names,
@@ -1635,7 +1635,7 @@ function Distributions.estimate(prob::EstimationProblem, algo::DSGEVAR;
                                  rng=rng_eff)
     elseif prob.model isa Economy && !_economy_is_multi_block_dag(prob.model)
         ss0 = steady_state(prob.model)
-        spec0 = _economy_to_modelspec(prob.model, ss0)
+        spec0 = _economy_to_compiled_spec(prob.model, ss0)
         return estimate_dsge_var(spec0, Y_Tn, algo.p;
                                  priors=dp, lambda=algo.lambda, method=algo.method,
                                  observables=prob.observation.obs_names,
@@ -1805,10 +1805,10 @@ function _estimate_frequentist_gmm(prob::EstimationProblem,
         _zfn = (yt, yl, yle, e, p) -> 0.0
         u_syms = Symbol[Symbol("s_", i) for i in 1:ny]
         e_syms = Symbol[Symbol("e_", i) for i in 1:ne]
-        dummy_sp = ModelSpec{Float64}(
+        dummy_sp = _CompiledSpec{Float64}(
             u_syms, e_syms, copy(prob.param_names),
             Dict{Symbol,Float64}(prob.param_names[i] => th_hat[i] for i in 1:d),
-            NamedEquation[NamedEquation(u, u, :($u[t]), _zfn) for u in u_syms],
+            _NamedEquation[_NamedEquation(u, u, :($u[t]), _zfn) for u in u_syms],
             Function[_zfn for _ in 1:ny], 0, Int[], zeros(Float64, ny))
         lin_dummy = LinearDSGE{Float64}(
             Matrix{Float64}(I, ny, ny), Matrix{Float64}(comp_hat.G1),
@@ -2122,7 +2122,7 @@ function posterior_predictive(result::BayesianDSGE{T};
             y_t = ss_s.Z * x .+ ss_s.d .+ me_t
             paths[s, t, :] = y_t
         end
-        if result.trends !== nothing && result.spec isa ModelSpec
+        if result.trends !== nothing && result.spec isa _CompiledSpec
             p_draw = copy(result.spec.param_values)
             for (k, pn) in enumerate(result.param_names)
                 p_draw[pn] = result.theta_draws[di, k]
@@ -2174,7 +2174,7 @@ function forecast(result::BayesianDSGE{T}, h::Int;
 
     # Terminal state from RTS smoother on stored estimation data
     x_T = if T_obs >= 1
-        data_sm = if result.trends !== nothing && result.spec isa ModelSpec
+        data_sm = if result.trends !== nothing && result.spec isa _CompiledSpec
             result.data .- _trend_matrix(result.trends, result.spec.param_values, T_obs, T)
         else
             result.data
@@ -2207,7 +2207,7 @@ function forecast(result::BayesianDSGE{T}, h::Int;
     end
 
     # Add back deterministic trends for periods T_obs+1 .. T_obs+h
-    if result.trends !== nothing && result.spec isa ModelSpec
+    if result.trends !== nothing && result.spec isa _CompiledSpec
         tr_all = _trend_matrix(result.trends, result.spec.param_values, T_obs + h, T)
         tr_h = @view tr_all[:, (T_obs + 1):(T_obs + h)]
         pt_filt .+= tr_h

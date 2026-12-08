@@ -153,13 +153,18 @@ _laneB_first_data_len(html::AbstractString) = length(_laneB_first_data(html))
     @testset "PLT-26 MCMC — BayesianDSGE" begin
         # Cheap valid (spec, sol, ss) from a 1-param AR(1); attach a 2-parameter
         # draws matrix + prior so the fixture exercises multi-parameter selection.
-        spec = MEM.compute_steady_state(MEM.@dsge begin
-            parameters: rho = 0.5, sig = 0.5
-            endogenous: y
-            exogenous: eps
-            y[t] = rho * y[t-1] + sig * eps[t]
-            steady_state = [0.0]
-        end)
+        econ = MEM.@model PlotLaneBAR1 begin
+            @parameters rho = 0.5 sig = 0.5
+            @variables y
+            @shocks eps
+            @equations begin
+                y[t] = rho * y[t-1] + sig * eps[t]
+            end
+            @steady_state begin
+                y = 0.0
+            end
+        end
+        spec = MEM._economy_to_compiled_spec(econ, MEM.compute_steady_state(econ))
         sol, ss = MEM._build_solution_at_theta(spec, [:rho], [0.5], [:y],
                                                nothing, :gensys, NamedTuple())
         N = 60

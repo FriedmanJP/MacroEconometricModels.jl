@@ -62,7 +62,7 @@ function _cf_subst_policy_expr(ex, policy_shock::Symbol, addend::Expr)
 end
 
 """
-    _augment_policy_news(spec, policy_shock, max_news; active=1:max_news) -> ModelSpec
+    _augment_policy_news(spec, policy_shock, max_news; active=1:max_news) -> _CompiledSpec
 
 Append the shared news pipeline (`max_news` registers, one news shock per
 horizon in `active`) to `spec`, composing the existing compiled residual
@@ -70,7 +70,7 @@ functions — no re-parsing, no runtime `eval`. Registers are zero in steady
 state; `ss_fn` is wrapped accordingly; all parse flags propagate (the
 `_respec` lesson, audit E-07).
 """
-function _augment_policy_news(spec::ModelSpec{T}, policy_shock::Symbol, max_news::Int;
+function _augment_policy_news(spec::_CompiledSpec{T}, policy_shock::Symbol, max_news::Int;
                               active::AbstractVector{Int}=1:max_news) where {T<:AbstractFloat}
     pol_idx = findfirst(==(policy_shock), spec.exog)
     pol_idx === nothing && throw(ArgumentError(
@@ -101,10 +101,10 @@ function _augment_policy_news(spec::ModelSpec{T}, policy_shock::Symbol, max_news
 
     # Display equations: substitute in the old ones, append the registers.
     q1lag = Expr(:ref, q_syms[1], :(t - 1))
-    new_eqs = NamedEquation[]
+    new_eqs = _NamedEquation[]
     for (i, eq) in enumerate(spec.equations)
         new_expr = _cf_subst_policy_expr(eq.expr, policy_shock, q1lag)
-        push!(new_eqs, NamedEquation(eq.name, eq.defines, new_expr, new_fns[i];
+        push!(new_eqs, _NamedEquation(eq.name, eq.defines, new_expr, new_fns[i];
                                      timing=eq.timing, regimes=eq.regimes))
     end
     for i in 1:max_news
@@ -113,7 +113,7 @@ function _augment_policy_news(spec::ModelSpec{T}, policy_shock::Symbol, max_news
         haskey(nu_pos, i) && push!(parts, Expr(:ref, Symbol("__cf_news_", policy_shock, "_", i), :t))
         rhs = isempty(parts) ? 0 : (length(parts) == 1 ? parts[1] : Expr(:call, :+, parts...))
         new_expr = Expr(:call, :-, Expr(:ref, q_syms[i], :t), rhs)
-        push!(new_eqs, NamedEquation(q_syms[i], q_syms[i], new_expr, new_fns[n_old + i]))
+        push!(new_eqs, _NamedEquation(q_syms[i], q_syms[i], new_expr, new_fns[n_old + i]))
     end
 
     ss = isempty(spec.steady_state) ? T[] : vcat(spec.steady_state, zeros(T, max_news))
@@ -121,14 +121,20 @@ function _augment_policy_news(spec::ModelSpec{T}, policy_shock::Symbol, max_news
     new_ss_fn = old_ss_fn === nothing ? nothing :
                 (theta -> vcat(old_ss_fn(theta), zeros(max_news)))
 
-    _copy_model_spec(spec; endog=new_endog, exog=new_exog, equations=new_eqs,
+    _copy_compiled_spec(spec; endog=new_endog, exog=new_exog, equations=new_eqs,
                      residual_fns=new_fns, steady_state=ss, ss_fn=new_ss_fn,
                      original_endog=(spec.augmented ? spec.original_endog : spec.endog),
                      augmented=true)
 end
 
+policy_news_matrix(econ::Economy, policy_shock::Symbol,
+                   outcomes::AbstractVector{<:Pair{Symbol,Symbol}},
+                   instruments::AbstractVector{<:Pair{Symbol,Symbol}}=Pair{Symbol,Symbol}[];
+                   kwargs...) =
+    policy_news_matrix(_economy_to_compiled_spec(econ), policy_shock, outcomes, instruments; kwargs...)
+
 """
-    policy_news_matrix(spec::ModelSpec, policy_shock, outcomes, instruments=[];
+    policy_news_matrix(spec::_CompiledSpec, policy_shock, outcomes, instruments=[];
                        H=100, solver=:gensys, chunk=0) -> PolicyCausalEffects
 
 Assemble the model-implied **square** news menu `Θ_ν` (McKay–Wolf Prop. 1;
@@ -157,7 +163,7 @@ need not be known; it must merely render the system determinate (McKay–Wolf;
 CMW). The cross-rule invariance is asserted end-to-end in the CF-23 oracle
 suite.
 """
-function policy_news_matrix(spec::ModelSpec{T}, policy_shock::Symbol,
+function policy_news_matrix(spec::_CompiledSpec{T}, policy_shock::Symbol,
                             outcomes::AbstractVector{<:Pair{Symbol,Symbol}},
                             instruments::AbstractVector{<:Pair{Symbol,Symbol}}=Pair{Symbol,Symbol}[];
                             H::Int=100, solver::Symbol=:gensys,

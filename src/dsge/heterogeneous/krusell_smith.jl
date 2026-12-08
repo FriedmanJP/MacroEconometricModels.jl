@@ -721,7 +721,7 @@ The gap between the two is the Den Haan statistic. Den Haan (2010) shows an `R²
 can coexist with a double-digit error in the implied `σ(K)`, which is why the multi-step
 comparison — rather than the regression fit — is the informative test.
 """
-function _den_haan_core(spec::ModelSpec{T}, ss::HASteadyState{T}, b::Vector{T},
+function _den_haan_core(spec::_CompiledSpec{T}, ss::HASteadyState{T}, b::Vector{T},
                         T_sim::Int, T_burn::Int, rho_z::T, sigma_z::T,
                         rng, source::Symbol, z_channel::Symbol) where {T<:AbstractFloat}
     ip = _hh(spec).individual
@@ -851,7 +851,7 @@ function den_haan_test(ks::KrusellSmithSolution{T};
 end
 
 # Shared model guard for both methods.
-function _den_haan_check_model(spec::ModelSpec)
+function _den_haan_check_model(spec::_CompiledSpec)
     if _hh(spec).model === :huggett
         throw(ArgumentError(
             "den_haan_test: only implemented for capital models (:aiyagari — :krusell_smith and :one_asset_hank), got :$(_hh(spec).model) — Huggett clearing depends on the wealth distribution and requires a distribution-augmented PLM."))

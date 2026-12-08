@@ -76,8 +76,8 @@ General-equilibrium block (used only by [`ct_two_asset_ge`](@ref) and
 [`ct_two_asset_mit`](@ref)): capital share `alpha`, depreciation `delta`, TFP `Z`, and the
 net supply of liquid government bonds `B_supply`.
 
-Wrap with [`to_spec`](@ref) to attach a [`ContinuousHouseholdSystem`](@ref) to a
-[`ModelSpec`](@ref) (partial GE; empty residual system).
+Solve stationary equilibrium directly via [`ct_two_asset_ge`](@ref) or
+[`solve`](@ref), or compose via [`Presets.kmv_two_asset`](@ref).
 """
 struct CTTwoAsset{T<:AbstractFloat}
     sigma::T
@@ -1257,92 +1257,15 @@ function report(io::IO, ge::CTTwoAssetGE{T}) where {T}
 end
 report(ge::CTTwoAssetGE) = report(stdout, ge)
 
-"""
-    ContinuousHouseholdSystem{T} <: AbstractAgentSystem{T}
+solve(m::CTAiyagari; kwargs...) = ct_steady_state(m; kwargs...)
+solve(m::CTTwoAsset; kwargs...) = ct_two_asset_ge(m; kwargs...)
+compute_steady_state(m::CTAiyagari; kwargs...) = ct_steady_state(m; kwargs...)
+compute_steady_state(m::CTTwoAsset; kwargs...) = ct_two_asset_ge(m; kwargs...)
 
-Continuous-time household population. Wraps [`CTAiyagari`](@ref) or
-[`CTTwoAsset`](@ref). [`to_spec`](@ref) attaches this payload to a
-[`ModelSpec`](@ref); `@dsge clock: continuous` compile is parser-side (not here).
-"""
-struct ContinuousHouseholdSystem{T<:AbstractFloat} <: AbstractAgentSystem{T}
-    model::Union{CTAiyagari{T},CTTwoAsset{T}}
-end
-ContinuousHouseholdSystem(m::CTAiyagari{T}) where {T<:AbstractFloat} =
-    ContinuousHouseholdSystem{T}(m)
-ContinuousHouseholdSystem(m::CTTwoAsset{T}) where {T<:AbstractFloat} =
-    ContinuousHouseholdSystem{T}(m)
-
-# Open-world AbstractAgentSystem trait dispatch (DSL-03, #999)
-_agent_family_name(::ContinuousHouseholdSystem) = "continuous-time HA"
-function _agent_steady_state_dispatch(a::ContinuousHouseholdSystem, ::ModelSpec; kwargs...)
-    m = a.model
-    return m isa CTTwoAsset ? ct_two_asset_ge(m; kwargs...) : ct_steady_state(m; kwargs...)
-end
-_agent_solve_dispatch(a::ContinuousHouseholdSystem, spec::ModelSpec; kwargs...) =
-    _agent_steady_state_dispatch(a, spec; kwargs...)
-_agent_irf_dispatch(a::ContinuousHouseholdSystem, ::ModelSpec, horizon::Int; kwargs...) =
-    irf(a.model, horizon; kwargs...)
-_agent_fevd_dispatch(a::ContinuousHouseholdSystem, ::ModelSpec, horizon::Int; kwargs...) =
-    fevd(a.model, horizon; kwargs...)
-_agent_simulate_dispatch(a::ContinuousHouseholdSystem, ::ModelSpec, T_periods::Int; kwargs...) =
-    simulate(a.model, T_periods; kwargs...)
-function _agent_check_estimable(::ContinuousHouseholdSystem, fn::Symbol, spec::ModelSpec)
-    if fn === :estimate_dsge_bayes
-        throw(ArgumentError(_empty_residual_bayes_msg(spec)))
-    end
+function MitBlock(::CTTwoAsset, ::CTTwoAssetGE; kwargs...)
     throw(ArgumentError(
-        "$fn has no residual / state-space likelihood for continuous-time HA models " *
-        "(n_endog=$(spec.n_endog)). See #649."))
-end
-function _agent_check_occbin(::ContinuousHouseholdSystem, ::ModelSpec, ::Union{Symbol,Nothing})
-    _occbin_ha_error("OccBin does not apply to continuous-time households; " *
-        "the state constraint lives in the HJB, not OccBin.")
+        "MitBlock: two-asset continuous-time models are not supported for MitBlock linearization"))
 end
 
-# =============================================================================
-# to_spec — programmatic ModelSpec adapter (G-04 / #641)
-# =============================================================================
-
-"""
-    _ct_to_spec(m, ::Type{T}; agent_name=:household) → ModelSpec{T}
-
-Shared empty-residual `ModelSpec` for a continuous-time household payload.
-`clock` is `:continuous`. G-05 calls [`ct_steady_state`](@ref) /
-[`ct_two_asset_ge`](@ref) on `agents[agent_name].model`.
-"""
-function _ct_to_spec(m, ::Type{T}; agent_name::Symbol=:household) where {T<:AbstractFloat}
-    agents = NamedTuple{(agent_name,)}((ContinuousHouseholdSystem(m),))
-    ir = ModelIR(:continuous, :infinite, IRDecl[], IREquation[])
-    return ModelSpec{T}(
-        Symbol[], Symbol[], Symbol[], Dict{Symbol,T}(),
-        NamedEquation[], Function[],
-        0, Int[], T[], nothing;
-        agents=agents, ir=ir, max_lag=0, max_lead=0,
-    )
-end
-
-"""
-    to_spec(m::CTAiyagari; agent_name::Symbol=:household) → ModelSpec
-
-Wrap `m` as a [`ModelSpec`](@ref) whose `agents` NamedTuple holds a
-[`ContinuousHouseholdSystem`](@ref). The residual system is empty (partial GE).
-"""
-to_spec(m::CTAiyagari{T}; agent_name::Symbol=:household) where {T<:AbstractFloat} =
-    _ct_to_spec(m, T; agent_name)
-
-"""
-    to_spec(m::CTTwoAsset; agent_name::Symbol=:household) → ModelSpec
-
-Wrap `m` as a [`ModelSpec`](@ref) whose `agents` NamedTuple holds a
-[`ContinuousHouseholdSystem`](@ref). The residual system is empty (partial GE).
-"""
-to_spec(m::CTTwoAsset{T}; agent_name::Symbol=:household) where {T<:AbstractFloat} =
-    _ct_to_spec(m, T; agent_name)
-
-function MitBlock(::ModelSpec, ::CTTwoAssetGE; kwargs...)
-    throw(ArgumentError(
-        "MitBlock: two-asset continuous-time models are out of scope (#650)"))
-end
-
-HetBlock(spec::ModelSpec, ss::CTTwoAssetGE; kwargs...) = MitBlock(spec, ss; kwargs...)
+HetBlock(m::CTTwoAsset, ss::CTTwoAssetGE; kwargs...) = MitBlock(m, ss; kwargs...)
 

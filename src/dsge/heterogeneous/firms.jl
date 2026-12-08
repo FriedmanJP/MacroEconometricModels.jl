@@ -25,10 +25,10 @@ Hansen–Rogerson household (`w = φ C`), not a second heterogeneous population.
 # =============================================================================
 
 """
-    FirmSystem{T} <: AbstractAgentSystem{T}
+    FirmSystem{T}
 
 Plant population on a capital grid with idiosyncratic productivity and a
-fixed capital-adjustment cost. The `ModelSpec.agents` key is a free population
+fixed capital-adjustment cost. The `_CompiledSpec.agents` key is a free population
 name; this type is the problem kind.
 
 # Fields
@@ -41,7 +41,7 @@ name; this type is the problem kind.
 - `phi` — Hansen–Rogerson leisure weight (`u = log C + φ (1 − N)`)
 - `rho_z`, `sigma_z`, `Z` — aggregate TFP AR(1) in logs and SS level
 """
-struct FirmSystem{T<:AbstractFloat} <: AbstractAgentSystem{T}
+struct FirmSystem{T<:AbstractFloat}
     k_grid::Vector{T}
     productivity::IncomeProcess{T}
     alpha::T
@@ -91,15 +91,6 @@ aggregation(::FirmSystem) = Pair{Symbol,Function}[
     :N => (μ, x) -> sum(μ .* x),
     :Y => (μ, x) -> sum(μ .* x),
 ]
-
-# Open-world AbstractAgentSystem trait dispatch (DSL-03, #999)
-_agent_family_name(::FirmSystem) = "FirmSystem"
-function _agent_check_estimable(::FirmSystem, fn::Symbol, ::ModelSpec)
-    throw(ArgumentError(
-        "$fn has no estimation support for agent kind FirmSystem. " *
-        "Build the aggregate spec without the agent payload, or use " *
-        "khan_thomas_* for calibration."))
-end
 
 # =============================================================================
 # Khan–Thomas 2008 calibration (Econometrica 76(2), Table 1)
@@ -639,7 +630,7 @@ end
 
 """
     khan_thomas_steady_state(fs::FirmSystem; kwargs...) → KhanThomasSteadyState
-    khan_thomas_steady_state(spec::ModelSpec; kwargs...) → KhanThomasSteadyState
+    khan_thomas_steady_state(spec::_CompiledSpec; kwargs...) → KhanThomasSteadyState
 
 Compute the stationary GE of a Khan–Thomas plant population plus a
 representative household. Does **not** call `_hh` or any
@@ -711,16 +702,6 @@ function khan_thomas_steady_state(fs::FirmSystem{T};
         fs, w, p_ss, agg.K, agg.N, agg.Y, agg.I, agg.C, agg.inaction,
         D, pol.value, pol.k_star, pol.k_constrained, pol.adj_prob, pol.labor,
         ok_outer && pol.converged, it, :steady_state)
-end
-
-function khan_thomas_steady_state(spec::ModelSpec{T}; kwargs...) where {T<:AbstractFloat}
-    has_kind(spec, FirmSystem) || throw(ArgumentError(
-        "khan_thomas_steady_state: ModelSpec has no FirmSystem " *
-        "(agents = $(keys(spec.agents)))"))
-    has_kind(spec, HouseholdSystem) && throw(ArgumentError(
-        "khan_thomas_steady_state: household methods do not apply to a FirmSystem spec"))
-    fs = only(agents_of(spec, FirmSystem))
-    return khan_thomas_steady_state(fs; kwargs...)
 end
 
 """
@@ -821,25 +802,6 @@ function irf(ss::KhanThomasSteadyState{T}, horizon::Int;
     point = reshape(Matrix{T}(vals), H, n, 1)
     return ImpulseResponse{T}(point, zeros(T, H, n, 1), zeros(T, H, n, 1),
                               H, ["Y", "I", "K", "N", "C", "Z"], ["Z"], :none)
-end
-
-# =============================================================================
-# ModelSpec adapter
-# =============================================================================
-
-"""
-    to_spec(fs::FirmSystem; agent_name=:firms) → ModelSpec
-
-Wrap a [`FirmSystem`](@ref) as a [`ModelSpec`](@ref). The residual block is
-empty: Khan–Thomas GE is [`khan_thomas_steady_state`](@ref) /
-[`khan_thomas_mit`](@ref), not `solve(spec)`.
-"""
-function to_spec(fs::FirmSystem{T}; agent_name::Symbol=:firms) where {T<:AbstractFloat}
-    return ModelSpec{T}(
-        Symbol[], Symbol[], Symbol[], Dict{Symbol,T}(),
-        NamedEquation[], Function[], 0, Int[], T[];
-        agents=NamedTuple{(agent_name,)}((fs,)),
-    )
 end
 
 # =============================================================================

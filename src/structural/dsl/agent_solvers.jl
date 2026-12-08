@@ -1457,9 +1457,9 @@ function _multi_block_occbin_solve(
     reg_hist = reshape(Int.(bind), Th, 1)
     varnames = [string(u) for u in U]
     _zero_res = (yt, yl, yle, eps, p) -> zero(Float64)
-    occ_eqs = NamedEquation[NamedEquation(u, u, :($u[t]), _zero_res) for u in U]
+    occ_eqs = _NamedEquation[_NamedEquation(u, u, :($u[t]), _zero_res) for u in U]
     occ_fns = Function[_zero_res for _ in U]
-    occ_spec = ModelSpec{Float64}(
+    occ_spec = _CompiledSpec{Float64}(
         U, Z, collect(Symbol, keys(all_p)), all_p,
         occ_eqs, occ_fns, 0, Int[], ss_vec)
     op_sym = dir === :geq ? :(>=) : :(<=)

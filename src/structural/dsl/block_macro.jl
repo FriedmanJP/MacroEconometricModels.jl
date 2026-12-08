@@ -474,11 +474,30 @@ function _parse_equation_stmt(stmt, idx::Int)
     return EquationIR(label, lhs_se, rhs_se; defines=def)
 end
 
-function _parse_ss_stmt(stmt)
+function _subst_ss_locals(se::SymExpr, locals::Dict{Symbol,SymExpr})
+    if se.kind === :ident && haskey(locals, se.val::Symbol)
+        return locals[se.val::Symbol]
+    elseif !isempty(se.args)
+        return SymExpr(se.kind, se.val, SymExpr[_subst_ss_locals(a, locals) for a in se.args])
+    end
+    return se
+end
+
+function _parse_ss_stmt(stmt, locals::Dict{Symbol,SymExpr}=Dict{Symbol,SymExpr}())
+    if stmt isa Expr && stmt.head === :local && length(stmt.args) == 1
+        inner = stmt.args[1]
+        inner isa Expr && inner.head === :(=) && length(inner.args) == 2 && inner.args[1] isa Symbol ||
+            throw(SpecificationError(
+                "@steady_state: expected `local name = expr`, got `$stmt`."; context="@steady_state"))
+        rhs_se = _subst_ss_locals(parse_symexpr(_unwrap_single_block(inner.args[2])), locals)
+        locals[inner.args[1]::Symbol] = rhs_se
+        return nothing
+    end
     stmt isa Expr && stmt.head === :(=) && length(stmt.args) == 2 && stmt.args[1] isa Symbol ||
         throw(SpecificationError(
-            "@steady_state: expected `var = expr`, got `$stmt`."; context="@steady_state"))
-    return stmt.args[1]::Symbol => parse_symexpr(_unwrap_single_block(stmt.args[2]))
+            "@steady_state: expected `var = expr` or `local tmp = expr`, got `$stmt`."; context="@steady_state"))
+    rhs_se = _subst_ss_locals(parse_symexpr(_unwrap_single_block(stmt.args[2])), locals)
+    return stmt.args[1]::Symbol => rhs_se
 end
 
 function _parse_calibrate_stmt(stmt)
@@ -662,8 +681,10 @@ function _lower_block_ast(bname::Symbol, body, mod)
                     push!(eqs, _parse_equation_stmt(est, length(eqs) + 1))
                 end
             elseif mname === Symbol("@steady_state")
+                ss_locals = Dict{Symbol,SymExpr}()
                 for a in margs, sst in _unwrap_block_stmts(a)
-                    push!(ss_exprs, _parse_ss_stmt(sst))
+                    parsed_ss = _parse_ss_stmt(sst, ss_locals)
+                    parsed_ss !== nothing && push!(ss_exprs, parsed_ss)
                 end
             elseif mname === Symbol("@calibrate")
                 for a in margs, cst in _unwrap_block_stmts(a)
@@ -741,6 +762,7 @@ end
 
 """
     @model Name begin ... end
+    @model Name linear=true begin ... end
     @model begin ... end
 
 Define and compile a standalone representative-agent [`Economy`](@ref) using
@@ -754,24 +776,36 @@ Supports `@parameters` (free `α = 0.36 ∈ (0, 1)` and derived `r_ss := ...`),
 `𝔼[... | :info]`), `@optimize` (automatic symbolic FOCs + Bellman/LQG RI
 lowering), `@steady_state`, `@calibrate`, and unified `@constraints`
 (`:zlb => (i[t] >= 0) ⟂ :taylor`, box bounds with parameter expressions, and
-nonlinear inequalities).
+nonlinear inequalities). Pass `linear=true` for pre-linearized deviation models
+whose constant intercepts are preserved in `C`.
 """
-macro model(name_or_body, maybe_body=nothing)
+macro model(args...)
     mod = @__MODULE__
-    if maybe_body === nothing
-        mname = :model
-        body = name_or_body
-    else
-        name_or_body isa Symbol || throw(SpecificationError(
-            "@model name must be a Symbol, got `$name_or_body`."; context="@model"))
-        mname = name_or_body
-        body = maybe_body
+    isempty(args) && throw(SpecificationError(
+        "@model requires a `begin ... end` body."; context="@model"))
+    body = args[end]
+    mname = :model
+    is_linear = false
+    for a in args[1:end-1]
+        if a isa Symbol
+            mname = a
+        elseif a isa Expr && a.head === :(=) && length(a.args) == 2 && a.args[1] === :linear
+            val = a.args[2]
+            val isa Bool || throw(SpecificationError(
+                "@model `linear=...` option must be a Bool literal, got `$val`."; context="@model"))
+            is_linear = val
+        else
+            throw(SpecificationError(
+                "@model name must be a Symbol (with optional `linear=true`), got `$a`."; context="@model"))
+        end
     end
     blk_ir_ex, corr_exprs = _lower_block_ast(mname, body, mod)
+    meta_ex = is_linear ? :(Pair{Symbol,Any}[:linear => true]) : :(Pair{Symbol,Any}[])
     return :(let _blk = $mod.EquationBlock($blk_ir_ex)
         $mod.Economy(_blk;
             name=$(QuoteNode(mname)),
             shock_correlations=Tuple{Symbol,Symbol,Any}[$(corr_exprs...)],
+            metadata=$meta_ex,
             compile_now=true,
         )
     end)

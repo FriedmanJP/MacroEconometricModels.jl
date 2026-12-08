@@ -15,13 +15,15 @@ const MEM = MacroEconometricModels
 # discrimination the model bank is about. (A one-variable Fisher menu is too
 # sparse: its columns have only c nonzero rows and any 3-column bank member
 # fits the 3 effective dimensions exactly.)
-const CF17_NK = @dsge begin
-    parameters: β = 0.99, κ = 0.1, σ = 1.0, φπ = 1.5
-    endogenous: π, y, i
-    exogenous: eps_i
-    π[t] = β * π[t+1] + κ * y[t]
-    y[t] = y[t+1] - σ * (i[t] - π[t+1])
-    i[t] = φπ * π[t] + eps_i[t]
+const CF17_NK = @model testmodelbank1 begin
+    @parameters β = 0.99 κ = 0.1 σ = 1.0 φπ = 1.5
+    @variables π, y, i
+    @shocks eps_i
+    @equations begin
+        π[t] = β * π[t+1] + κ * y[t]
+        y[t] = y[t+1] - σ * (i[t] - π[t+1])
+        i[t] = φπ * π[t] + eps_i[t]
+    end
 end
 
 const CF17_H = 6
@@ -30,14 +32,14 @@ const CF17_H = 6
 # absorbs the closure rule exactly (MW rule immateriality). The estimated
 # parameter must be non-policy: the Phillips slope κ is sharply identified.
 _cf17_menu(psi) = policy_news_matrix(
-    MEM._respec(CF17_NK, merge(CF17_NK.param_values, Dict(:κ => psi[1]))),
+    update_params(CF17_NK, :κ => psi[1]),
     :eps_i, [:pi => :π, :y => :y]; H=CF17_H)
 # mis-specified member: cognitive discounting m = 0.3 distorts the menu
 _cf17_menu_b(psi) = behavioral(_cf17_menu(psi); m=0.3)
 # φπ-parameterized builder: determinacy fails below φπ = 1 — used to exercise
 # the failure-counting path (φπ itself is unidentified, which is fine there)
 _cf17_menu_phi(psi) = policy_news_matrix(
-    MEM._respec(CF17_NK, merge(CF17_NK.param_values, Dict(:φπ => psi[1]))),
+    update_params(CF17_NK, :φπ => psi[1]),
     :eps_i, [:pi => :π, :y => :y]; H=CF17_H)
 
 # Non-diagonal target covariance (CTW-damped) around the true menu.

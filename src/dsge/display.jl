@@ -7,7 +7,7 @@
 """
 Display methods for DSGE model specifications.
 
-Provides text, LaTeX, and HTML renderers for `ModelSpec{T}`, with recursive
+Provides text, LaTeX, and HTML renderers for `_CompiledSpec{T}`, with recursive
 expression converters that handle time-indexed variables, expectation operators,
 Greek letter mapping, and operator precedence.
 """
@@ -163,8 +163,8 @@ Subscripted variable names like `ε_d[t]` render as `ε_{d,t}`.
 """
 function _ref_to_text(ex::Expr, endog::Vector{Symbol})
     (ex.head == :ref && length(ex.args) == 2) || throw(SpecificationError(
-        "@dsge display: expected var[t±k] reference expression, got `$ex` — check equation expression structure.";
-        context="@dsge"))
+        "@model display: expected var[t±k] reference expression, got `$ex` — check equation expression structure.";
+        context="@model"))
     varname = ex.args[1]
     offset = _time_offset(ex.args[2])
 
@@ -207,8 +207,8 @@ Uses Greek letter mapping for variable names.
 """
 function _ref_to_latex(ex::Expr, endog::Vector{Symbol})
     (ex.head == :ref && length(ex.args) == 2) || throw(SpecificationError(
-        "@dsge display: expected var[t±k] reference expression, got `$ex` — check equation expression structure.";
-        context="@dsge"))
+        "@model display: expected var[t±k] reference expression, got `$ex` — check equation expression structure.";
+        context="@model"))
     varname = ex.args[1]
     offset = _time_offset(ex.args[2])
 
@@ -263,7 +263,7 @@ end
 Convert a Julia `Expr` (DSGE equation) to a human-readable text string.
 Handles arithmetic operators, time-indexed variables, and operator precedence.
 """
-_expr_to_text(ex::NamedEquation, endog::Vector{Symbol}, exog::Vector{Symbol}, params::Vector{Symbol}) =
+_expr_to_text(ex::_NamedEquation, endog::Vector{Symbol}, exog::Vector{Symbol}, params::Vector{Symbol}) =
     _expr_to_text(ex.expr, endog, exog, params)
 
 function _expr_to_text(ex, endog::Vector{Symbol}, exog::Vector{Symbol}, params::Vector{Symbol})
@@ -403,7 +403,7 @@ Convert a Julia `Expr` (DSGE equation) to a LaTeX math string.
 Handles arithmetic operators, time-indexed variables, Greek letters,
 fractions, and operator precedence.
 """
-_expr_to_latex(ex::NamedEquation, endog::Vector{Symbol}, exog::Vector{Symbol}, params::Vector{Symbol}) =
+_expr_to_latex(ex::_NamedEquation, endog::Vector{Symbol}, exog::Vector{Symbol}, params::Vector{Symbol}) =
     _expr_to_latex(ex.expr, endog, exog, params)
 
 function _expr_to_latex(ex, endog::Vector{Symbol}, exog::Vector{Symbol}, params::Vector{Symbol})
@@ -544,8 +544,9 @@ Convert a stored residual equation (LHS - RHS form) back to `LHS = RHS` display.
 If the top-level expression is a binary `-` (i.e., `call(:-, A, B)`), it is displayed
 as `A = B`. Otherwise, the full expression is shown as `expr = 0`.
 """
-_equation_to_display(eq::NamedEquation, endog, exog, params; mode::Symbol=:text) =
+_equation_to_display(eq::_NamedEquation, endog, exog, params; mode::Symbol=:text) =
     _equation_to_display(eq.expr, endog, exog, params; mode=mode)
+_equation_to_display(::Nothing, endog, exog, params; mode::Symbol=:text) = "0 = 0"
 
 function _equation_to_display(eq::Expr, endog::Vector{Symbol}, exog::Vector{Symbol},
                                params::Vector{Symbol}; mode::Symbol=:text)
@@ -601,10 +602,10 @@ function _steady_state_latex(endog::Vector{Symbol}, ss::AbstractVector)
 end
 
 # =============================================================================
-# Base.show dispatcher for ModelSpec
+# Base.show dispatcher for _CompiledSpec
 # =============================================================================
 
-function Base.show(io::IO, spec::ModelSpec{T}) where {T}
+function Base.show(io::IO, spec::_CompiledSpec{T}) where {T}
     backend = get_display_backend()
     if backend == :latex
         _show_dsge_latex(io, spec)
@@ -622,7 +623,7 @@ end
 """
     _show_dsge_text(io, spec)
 
-Text-mode display for `ModelSpec`: header, calibration, numbered equations,
+Text-mode display for `_CompiledSpec`: header, calibration, numbered equations,
 and steady state (if computed).
 """
 function _show_dsge_text(io::IO, spec)
@@ -682,7 +683,7 @@ end
 """
     _show_dsge_latex(io, spec)
 
-LaTeX-mode display for `ModelSpec`: model equations in `align` environment,
+LaTeX-mode display for `_CompiledSpec`: model equations in `align` environment,
 calibration in `tabular`, and steady state with `\\bar{}` notation.
 """
 function _show_dsge_latex(io::IO, spec)
@@ -745,7 +746,7 @@ end
 """
     _show_dsge_html(io, spec)
 
-HTML-mode display for `ModelSpec`: MathJax-rendered equations, HTML table,
+HTML-mode display for `_CompiledSpec`: MathJax-rendered equations, HTML table,
 for calibration, and steady state values.
 """
 function _show_dsge_html(io::IO, spec)

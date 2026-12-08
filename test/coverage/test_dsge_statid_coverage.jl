@@ -19,7 +19,7 @@ const M = MacroEconometricModels
 
 @testset "DSGE statid / prior / MCMC coverage" begin
 
-    @testset "InverseGamma1 + dynare_prior" begin
+    @testset "InverseGamma1 + moment-matched priors" begin
         d = M.InverseGamma1(2.0, 5.0)
         @test minimum(d) == 0.0
         @test isinf(maximum(d))
@@ -40,31 +40,31 @@ const M = MacroEconometricModels
         @test_throws ArgumentError M.InverseGamma1(-1.0, 4.0)
         @test_throws ArgumentError M.InverseGamma1(1.0, -4.0)
 
-        @test dynare_prior(:normal, 0.3, 0.05) isa Normal
-        @test dynare_prior(:gamma, 1.5, 0.25) isa Gamma
-        @test dynare_prior(:beta, 0.7, 0.1) isa Beta
-        gb = dynare_prior(:beta, 0.5, 0.1; lower=0.0, upper=0.9)
+        @test Normal(0.3, 0.05) isa Normal
+        @test GammaMS(1.5, 0.25) isa Gamma
+        @test BetaMS(0.7, 0.1) isa Beta
+        gb = BetaMS(0.5, 0.1; lower=0.0, upper=0.9)
         @test gb isa Distribution
-        ig1 = dynare_prior(:inv_gamma, 0.02, 0.05)
+        ig1 = InvGamma1MS(0.02, 0.05)
         @test ig1 isa M.InverseGamma1
-        @test dynare_prior(:inv_gamma1, 0.02, 0.05) isa M.InverseGamma1
-        @test dynare_prior(:inv_gamma2, 0.04, 0.02) isa InverseGamma
-        @test dynare_prior(:uniform, 0.0, 0.2) isa Uniform
-        @test dynare_prior(:uniform, 0.0, 0.1; lower=-1.0, upper=1.0) isa Uniform
-        @test_throws ArgumentError dynare_prior(:normal, 0.0, 0.0)
-        @test_throws ArgumentError dynare_prior(:gamma, -1.0, 0.1)
-        @test_throws ArgumentError dynare_prior(:beta, 0.5, 0.1; lower=1.0, upper=0.0)
-        @test_throws ArgumentError dynare_prior(:beta, 2.0, 0.1)
-        @test_throws ArgumentError dynare_prior(:uniform, 0.0, 0.1; lower=0.0, upper=nothing)
-        @test_throws ArgumentError dynare_prior(:bogus, 0.0, 1.0)
+        @test InvGamma2MS(0.04, 0.02) isa InverseGamma
+        @test UniformMS(0.0, 0.2) isa Uniform
+        @test Uniform(-1.0, 1.0) isa Uniform
+        @test_throws ArgumentError GammaMS(-1.0, 0.1)
+        @test_throws ArgumentError BetaMS(0.5, 0.1; lower=1.0, upper=0.0)
+        @test_throws ArgumentError BetaMS(2.0, 0.1)
+        @test_throws ArgumentError InvGamma1MS(-0.02, 0.05)
+        @test_throws ArgumentError UniformMS(0.0, -0.1)
     end
 
     @testset "identification_diagnostics (Iskrev)" begin
-        spec = @dsge begin
-            parameters: rho = 0.8, sigma = 0.1
-            endogenous: y
-            exogenous: e
-            y[t] = rho * y[t-1] + sigma * e[t]
+        spec = @model testdsgestatidcoverage1 begin
+            @parameters rho = 0.8 sigma = 0.1
+            @variables y
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + sigma * e[t]
+            end
         end
         spec = compute_steady_state(spec)
         idd = identification_diagnostics(spec, [:rho, :sigma]; n_lags=2)

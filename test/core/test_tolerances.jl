@@ -15,11 +15,13 @@
     @test default_reltol(Float32) > default_reltol(Float64)
 
     # --- perfect_foresight exposes an abstol gate wired to the solver ---
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    spec = @model TolTestAR1 begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
     end
     spec = compute_steady_state(spec)
     T_periods = 50

@@ -14,7 +14,7 @@
 
 const _VFI_MISSING_MSG =
     "vfi_solver performs Bellman value-function iteration and requires " *
-    "`utility` and `beta` (from `@dsge utility:` / `beta:` or as keywords). " *
+    "`utility` and `beta` (from `@model @optimize` or as keywords). " *
     "For Euler-equation time iteration use pfi_solver."
 
 function _vfi_replace_symbol(ex, old::Symbol, new::Symbol)
@@ -50,7 +50,7 @@ function _vfi_utility_unknowns(ex, allowed::Set{Symbol})
 end
 
 """Compile a utility payload into `u(c)` via zero-`eval` `TapeKernel` (or pass a Function through)."""
-function _vfi_compile_utility(spec::ModelSpec{T}, utility, consumption) where {T}
+function _vfi_compile_utility(spec::_CompiledSpec{T}, utility, consumption) where {T}
     if utility isa Function
         return utility, consumption
     elseif utility isa Symbol
@@ -92,7 +92,7 @@ function _vfi_compile_utility(spec::ModelSpec{T}, utility, consumption) where {T
 end
 
 """
-    vfi_solver(spec::ModelSpec{T}; utility, beta, kwargs...) -> ProjectionSolution{T}
+    vfi_solver(spec::_CompiledSpec{T}; utility, beta, kwargs...) -> ProjectionSolution{T}
 
 Solve a representative-agent DSGE via **value-function iteration**: at each state node
 maximize ``u + \\beta E[V]``, then apply Howard (1960) policy evaluation of ``V``.
@@ -146,7 +146,7 @@ This is not Euler time iteration; that algorithm is [`pfi_solver`](@ref).
 - `threaded::Bool=true`: multi-thread the per-node maximization
 - `verbose::Bool=false`: emit per-iteration `@debug` progress
 """
-function vfi_solver(spec::ModelSpec{T};
+function vfi_solver(spec::_CompiledSpec{T};
                     utility=nothing,
                     beta=nothing,
                     transition=nothing,
@@ -467,7 +467,7 @@ function vfi_solver(spec::ModelSpec{T};
     )
 end
 
-function _vfi_resolve_beta(spec::ModelSpec{T}, beta) where {T}
+function _vfi_resolve_beta(spec::_CompiledSpec{T}, beta) where {T}
     if beta isa Symbol
         haskey(spec.param_values, beta) || throw(ArgumentError(
             "beta = :$beta is not in spec.param_values $(collect(keys(spec.param_values)))"))
@@ -479,7 +479,7 @@ function _vfi_resolve_beta(spec::ModelSpec{T}, beta) where {T}
     return b
 end
 
-function _vfi_init_value(spec::ModelSpec{T}, utility, consumption, β::T) where {T}
+function _vfi_init_value(spec::_CompiledSpec{T}, utility, consumption, β::T) where {T}
     ss = spec.steady_state
     c0 = if consumption !== nothing
         i = findfirst(==(consumption), spec.endog)
@@ -503,7 +503,7 @@ State box for Bellman VFI.
 deterministic SS. Clamping k′ into that collar makes “consume everything”
 costless. Expand positive-SS states so k can fall to 20% of SS and rise to 2× SS.
 """
-function _vfi_state_bounds(spec::ModelSpec{T}, ld, state_idx, scale) where {T}
+function _vfi_state_bounds(spec::_CompiledSpec{T}, ld, state_idx, scale) where {T}
     bounds = _compute_state_bounds(spec, ld, state_idx, scale)
     ss = spec.steady_state
     for (i, si) in enumerate(state_idx)
@@ -650,7 +650,7 @@ function _vfi_expected_V(x::AbstractVector{T}, a::AbstractVector{T},
     return ev
 end
 
-function _vfi_reward(x, a, spec::ModelSpec{T}, utility, consumption,
+function _vfi_reward(x, a, spec::_CompiledSpec{T}, utility, consumption,
                      outcome, ctrl_idx, state_idx, transition, θ,
                      ε::AbstractVector{T}) where {T}
     if consumption !== nothing
@@ -671,7 +671,7 @@ function _vfi_reward(x, a, spec::ModelSpec{T}, utility, consumption,
     return T(utility(y, y_lag, ε, θ))
 end
 
-function _vfi_pack_y(x, a, spec::ModelSpec{T}, outcome, ctrl_idx, state_idx,
+function _vfi_pack_y(x, a, spec::_CompiledSpec{T}, outcome, ctrl_idx, state_idx,
                      transition, θ, ε::AbstractVector{T}) where {T}
     if outcome !== nothing
         return Vector{T}(outcome(x, a, θ))
@@ -801,7 +801,7 @@ function _vfi_best_seed(a_start::AbstractVector{T}, rhs,
     return best_seed
 end
 
-function _vfi_maximize(x, a_guess, spec::ModelSpec{T}, utility, consumption,
+function _vfi_maximize(x, a_guess, spec::_CompiledSpec{T}, utility, consumption,
                        transition, control_bounds, outcome, ctrl_idx, state_idx,
                        β, θ, ε_zero, Veval,
                        quad_nodes, quad_weights, n_choice;
@@ -829,7 +829,7 @@ function _vfi_maximize(x, a_guess, spec::ModelSpec{T}, utility, consumption,
                                  lo, hi, opt, optimizer_opts)
 end
 
-function _vfi_maximize_grid1d(x, a_guess, spec::ModelSpec{T}, utility, consumption,
+function _vfi_maximize_grid1d(x, a_guess, spec::_CompiledSpec{T}, utility, consumption,
                               transition, outcome, ctrl_idx, state_idx,
                               β, θ, ε_zero, Veval,
                               quad_nodes, quad_weights, n_choice,
@@ -983,11 +983,11 @@ function _vfi_bound_vector(x::AbstractArray, m::Integer)
 end
 
 # =============================================================================
-# Infer transition / control_bounds from ModelSpec (#658)
+# Infer transition / control_bounds from _CompiledSpec (#658)
 # =============================================================================
 
 """Indices of FOC residuals to drop for `next_state=:residual`."""
-function _vfi_foc_indices(spec::ModelSpec, ctrl_names::Vector{Symbol})
+function _vfi_foc_indices(spec::_CompiledSpec, ctrl_names::Vector{Symbol})
     foc = Int[]
     missing = Symbol[]
     for c in ctrl_names
@@ -1018,7 +1018,7 @@ end
 Newton-solve leftover residuals, holding `y[fixed]` and updating `y[free]`.
 `y_lead` is the current `y` (certainty-equivalent, same as PFI `:nonlinear`).
 """
-function _vfi_newton_keep(y::Vector{T}, y_lag::Vector{T}, spec::ModelSpec{T},
+function _vfi_newton_keep(y::Vector{T}, y_lag::Vector{T}, spec::_CompiledSpec{T},
                           ε::AbstractVector{T}, keep::Vector{Int},
                           free::Vector{Int};
                           newton_tol::Real=1e-10, newton_max::Int=50) where {T}
@@ -1070,7 +1070,7 @@ function _vfi_linear_is_blind(G1::AbstractMatrix{T}, state_idx, ctrl_idx) where 
     return nrmc < T(1e-10) * max(nrm, eps(T))
 end
 
-function _vfi_infer_transition(spec::ModelSpec{T}, state_idx::Vector{Int},
+function _vfi_infer_transition(spec::_CompiledSpec{T}, state_idx::Vector{Int},
                                ctrl_idx::Vector{Int}, G1::AbstractMatrix{T},
                                impact::AbstractMatrix{T},
                                next_state::Symbol) where {T}
@@ -1134,7 +1134,7 @@ when present, otherwise an SS collar of half-width `scale × σ` (Lyapunov, with
 floor), computed independently per control. The single-control case reproduces
 the legacy scalar box elementwise.
 """
-function _vfi_infer_control_bounds(spec::ModelSpec{T}, ctrl_idx::Vector{Int},
+function _vfi_infer_control_bounds(spec::_CompiledSpec{T}, ctrl_idx::Vector{Int},
                                    scale::Real, constraints::Vector,
                                    G1::AbstractMatrix{T},
                                    impact::AbstractMatrix{T}) where {T}

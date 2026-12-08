@@ -18,7 +18,7 @@ const SS_RESIDUAL_TOL = 1e-6
 Evaluate the steady-state residual `F[i] = f_i(y_ss, y_ss, y_ss, 0, θ)` and return the max-abs
 norm `‖F‖∞` together with the indices of equations whose residual exceeds `SS_RESIDUAL_TOL`.
 """
-function _ss_residual_norm(spec::ModelSpec{T}, y_ss::AbstractVector{T}) where {T<:AbstractFloat}
+function _ss_residual_norm(spec::_CompiledSpec{T}, y_ss::AbstractVector{T}) where {T<:AbstractFloat}
     θ = spec.param_values
     ε0 = zeros(T, spec.n_exog)
     res = T[abs(T(spec.residual_fns[i](y_ss, y_ss, y_ss, ε0, θ))) for i in eachindex(spec.residual_fns)]
@@ -27,13 +27,13 @@ function _ss_residual_norm(spec::ModelSpec{T}, y_ss::AbstractVector{T}) where {T
 end
 
 """
-    compute_steady_state(spec::ModelSpec{T}; initial_guess=nothing, method=:auto,
+    compute_steady_state(spec::_CompiledSpec{T}; initial_guess=nothing, method=:auto,
                           ss_fn=nothing, constraints=DSGEConstraint[],
                           solver=nothing, algorithm=nothing)
 
 Compute the deterministic steady state: f(y_ss, y_ss, y_ss, 0, θ) = 0.
 
-Returns a new [`ModelSpec`](@ref) with the `steady_state` field filled for
+Returns a new [`_CompiledSpec`](@ref) with the `steady_state` field filled for
 representative-agent residuals. Specs with a known agent kind dispatch to the
 family stationary solver (`HASteadyState`, `DCEGMSolution`,
 `LifeCycleSteadyState`, `CTSteadyState` / `CTTwoAssetGE`).
@@ -46,7 +46,7 @@ family stationary solver (`HASteadyState`, `DCEGMSolution`,
 - `solver::Symbol` — `:native` (default pure-Julia Dogleg-TR; escalates to Fminbox on binding box bounds), `:optim` (Fminbox), `:nlopt` (SLSQP), `:madnlp` (built-in sparse IPM, default for nonlinear inequalities), or optional weakdeps `:nonlinearsolve` / `:ipopt` (NLP) / `:path` (MCP); auto-detected if not specified
 - `algorithm` — optional algorithm passed to chosen backend (passing a SciML `NonlinearSolve` algorithm routes to the optional `NonlinearSolve` extension)
 """
-function compute_steady_state(spec::ModelSpec{T};
+function compute_steady_state(spec::_CompiledSpec{T};
         initial_guess::Union{Nothing,AbstractVector}=nothing,
         method::Symbol=:auto,
         ss_fn::Union{Nothing,Function}=nothing,
@@ -69,17 +69,12 @@ function compute_steady_state(spec::ModelSpec{T};
         length(spec.agents) > 1 && throw(ArgumentError(
             "compute_steady_state: multiple agent populations (" *
             join(string.(keys(spec.agents)), ", ") *
-            ") are not supported. Use solve(spec; method=:ssj) for " *
-            "multi-population sequence-space GE (#651), or " *
-            "agents_of(spec, HouseholdSystem) to address each population."))
+            ") are not supported directly; compose them in an Economy."))
         return _ha_compute_steady_state(spec; kwargs...)
     end
     if !isempty(spec.agents)
-        length(spec.agents) > 1 && throw(ArgumentError(
-            "compute_steady_state: multiple agent populations (" *
-            join(string.(keys(spec.agents)), ", ") *
-            ") are not supported yet (#651)."))
-        return _agent_steady_state_dispatch(only(values(spec.agents)), spec; kwargs...)
+        throw(ArgumentError(
+            "compute_steady_state: unsupported non-household agent payload on internal _CompiledSpec."))
     end
 
     n = spec.n_endog
@@ -206,7 +201,7 @@ Solve the steady-state system `f(y, y, y, 0, θ) = 0` using the built-in pure-Ju
 Powell Dogleg Trust-Region solver (`_solve_nonlinear_dogleg`) with Moré column
 scaling, domain-boundary guards, and column-pivoted QR Levenberg–Marquardt fallback.
 """
-function _native_steady_state(spec::ModelSpec{T}, lower::Vector{T}, upper::Vector{T};
+function _native_steady_state(spec::_CompiledSpec{T}, lower::Vector{T}, upper::Vector{T};
         initial_guess::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
 
     n = spec.n_endog
@@ -254,7 +249,7 @@ end
 Box-constrained steady state via Optim.jl Fminbox(LBFGS()).
 Minimizes sum-of-squared-residuals subject to variable bounds.
 """
-function _optim_steady_state(spec::ModelSpec{T}, lower::Vector{T}, upper::Vector{T};
+function _optim_steady_state(spec::_CompiledSpec{T}, lower::Vector{T}, upper::Vector{T};
         initial_guess::Union{Nothing,AbstractVector}=nothing,
         algorithm=nothing) where {T<:AbstractFloat}
 
@@ -309,7 +304,7 @@ end
 Constrained steady state via NLopt LD_SLSQP.
 Handles both VariableBound (box) and NonlinearConstraint (inequality).
 """
-function _nlopt_steady_state(spec::ModelSpec{T}, constraints::Vector;
+function _nlopt_steady_state(spec::_CompiledSpec{T}, constraints::Vector;
         initial_guess::Union{Nothing,AbstractVector}=nothing,
         algorithm=nothing) where {T<:AbstractFloat}
 
@@ -382,7 +377,7 @@ function _nlopt_steady_state(spec::ModelSpec{T}, constraints::Vector;
     return Vector{T}(min_x)
 end
 
-"""Return a new ModelSpec with updated steady_state field."""
-function _update_steady_state(spec::ModelSpec{T}, y_ss::Vector{T}) where {T}
-    _copy_model_spec(spec; steady_state=y_ss)
+"""Return a new _CompiledSpec with updated steady_state field."""
+function _update_steady_state(spec::_CompiledSpec{T}, y_ss::Vector{T}) where {T}
+    _copy_compiled_spec(spec; steady_state=y_ss)
 end

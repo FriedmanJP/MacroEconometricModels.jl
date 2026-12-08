@@ -51,53 +51,41 @@ const _prod_ss = _y_ss / _h_ss
 #   (8) log(lambda) = gamma*log(lambda(-1)) + eps_a
 #   (9) productivity = y/h
 
-spec = @dsge begin
-    parameters: beta_disc = 0.99, delta = 0.025, theta = 0.36, gamma_ar = 0.95,
-                B_param = 2.849141827464275, sigma_eps = 0.00712
-    endogenous: c, w, r, y, h, k, invest, log_lam, productivity
-    exogenous: eps_a
-
-    # (1) Euler equation
-    1/c[t] = beta_disc * (1/c[t+1]) * (r[t+1] + (1 - delta))
-
-    # (2) Indivisible labor FOC
-    (1 - theta) * (y[t] / h[t]) = B_param * c[t]
-
-    # (3) Resource constraint
-    c[t] = y[t] + (1 - delta) * k[t-1] - k[t]
-
-    # (4) Capital accumulation
-    k[t] = (1 - delta) * k[t-1] + invest[t]
-
-    # (5) Production function (lambda = exp(log_lam))
-    y[t] = exp(log_lam[t]) * k[t-1]^theta * h[t]^(1 - theta)
-
-    # (6) Rental rate of capital
-    r[t] = theta * (y[t] / k[t-1])
-
-    # (7) Real wage
-    w[t] = (1 - theta) * (y[t] / h[t])
-
-    # (8) TFP process (log_lam = log(lambda))
-    log_lam[t] = gamma_ar * log_lam[t-1] + sigma_eps * eps_a[t]
-
-    # (9) Productivity
-    productivity[t] = y[t] / h[t]
-
-    steady_state = begin
-        B_val = B_param
-        lam_ss = 1.0
-        h_ss = (1 - theta) * (1/beta_disc - (1 - delta)) / (B_val * (1/beta_disc - (1 - delta) - theta * delta))
-        k_ss = h_ss * ((1/beta_disc - (1 - delta)) / (theta * lam_ss))^(1/(theta - 1))
-        i_ss = delta * k_ss
-        y_ss = lam_ss * k_ss^theta * h_ss^(1 - theta)
-        c_ss = y_ss - delta * k_ss
-        r_ss = 1/beta_disc - (1 - delta)
-        w_ss = (1 - theta) * y_ss / h_ss
-        prod_ss = y_ss / h_ss
-        log_lam_ss = 0.0  # log(1) = 0
-        # Order: c, w, r, y, h, k, invest, log_lam, productivity
-        [c_ss, w_ss, r_ss, y_ss, h_ss, k_ss, i_ss, log_lam_ss, prod_ss]
+spec = @model Hansen1985 begin
+    @parameters begin
+        beta_disc = 0.99
+        delta = 0.025
+        theta = 0.36
+        gamma_ar = 0.95
+        B_param = 2.849141827464275
+        sigma_eps = 0.00712
+    end
+    @variables c, w, r, y, h, k, invest, log_lam, productivity
+    @shocks eps_a ~ Normal(0, 1)
+    @equations begin
+        :euler => 1 / c[t] = beta_disc * 𝔼[(1 / c[t + 1]) * (r[t + 1] + (1 - delta))]
+        :labor => (1 - theta) * (y[t] / h[t]) = B_param * c[t]
+        :res   => c[t] = y[t] + (1 - delta) * k[t - 1] - k[t]
+        :cap   => k[t] = (1 - delta) * k[t - 1] + invest[t]
+        :prod  => y[t] = exp(log_lam[t]) * k[t - 1]^theta * h[t]^(1 - theta)
+        :rent  => r[t] = theta * (y[t] / k[t - 1])
+        :wage  => w[t] = (1 - theta) * (y[t] / h[t])
+        :tfp   => log_lam[t] = gamma_ar * log_lam[t - 1] + sigma_eps * eps_a[t]
+        :prdy  => productivity[t] = y[t] / h[t]
+    end
+    @steady_state begin
+        local h_ss = (1 - theta) * (1 / beta_disc - (1 - delta)) / (B_param * (1 / beta_disc - (1 - delta) - theta * delta))
+        local k_ss = h_ss * ((1 / beta_disc - (1 - delta)) / theta)^(1 / (theta - 1))
+        local y_ss = k_ss^theta * h_ss^(1 - theta)
+        c = y_ss - delta * k_ss
+        w = (1 - theta) * y_ss / h_ss
+        r = 1 / beta_disc - (1 - delta)
+        y = y_ss
+        h = h_ss
+        k = k_ss
+        invest = delta * k_ss
+        log_lam = 0.0
+        productivity = y_ss / h_ss
     end
 end
 
@@ -206,8 +194,8 @@ let
         d_exo_idx = Dict{String,Int}(n => i for (i, n) in enumerate(d_exo_names))
 
         j_vd = fv.proportions[:, :, end] .* 100.0
-        our_var_names = string.(spec.endog)
-        our_shock_names = string.(spec.exog)
+        our_var_names = string.(sol.spec.endog)
+        our_shock_names = string.(sol.spec.exog)
 
         println("\n=== Variance Decomposition (asymptotic, %) ===")
         @printf("  %-4s %-15s %-10s %10s %10s %10s\n", "", "Variable", "Shock", "Julia", "Dynare", "Diff")
@@ -245,7 +233,7 @@ let
         @printf("  %-4s %-15s %14s %14s %10s\n", "", "Variable", "Julia", "Dynare", "Diff")
         println("  ", "-"^55)
 
-        for (j_i, vn_sym) in enumerate(string.(spec.endog))
+        for (j_i, vn_sym) in enumerate(string.(sol.spec.endog))
             vn = vn_sym == "log_lam" ? "lambda" : vn_sym
             d_i = get(d_endo_idx, vn, 0)
             (d_i == 0 || d_i > size(d_acorr, 1)) && continue

@@ -34,11 +34,16 @@ using PrecompileTools: @setup_workload, @compile_workload
         y = yv,
         x = Y[:, 2],
     )
-    spec_pc = @dsge begin
-        parameters: ρ = 0.85, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    spec_pc = @model _pc_ar1 begin
+        @parameters begin
+            ρ = 0.85
+            σ = 0.01
+        end
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t - 1] + σ * ε[t]
+        end
     end
     @compile_workload begin
         m = estimate_var(Y, 2)
@@ -54,6 +59,6 @@ using PrecompileTools: @setup_workload, @compile_workload
         estimate_iv(yv, X_iv, Z_iv; endogenous=[2])
         pd = xtset(df_panel, :id, :t)
         estimate_xtreg(pd, :y, [:x])
-        solve(compute_steady_state(spec_pc))
+        solve(spec_pc)
     end
 end

@@ -73,79 +73,87 @@ const _ss0 = compute_ascari_ss(0.0)
 # trend_inflation=8 for .mat SS verification
 const _ss8 = compute_ascari_ss(8.0)
 
-spec = @dsge begin
-    parameters: beta_disc = 0.99, alpha_val = 0.0, theta_val = 0.75, epsilon_d = 10.0,
-                sigma_c = 1.0, phi_par_val = 1.0, var_rho_val = 0.0,
-                rho_v = 0.0, rho_a = 0.0, rho_zeta = 0.0,
-                phi_pi = 2.0, phi_y = 0.125, rho_i = 0.8,
-                Pi_bar_p = 1.0, i_bar_p = 0.010101010101010102,
-                Y_bar_p = 0.3333333333333333, d_n_p = 8.1
-    endogenous: y, i, pi, N, w, p_star, psi, phi_v,
-                A, MC_real, real_interest, zeta, s, v,
-                A_tilde, Utility, Average_markup, Marginal_markup,
-                price_adjustment_gap
-    exogenous: e_v, e_a, e_zeta
-
-    # (1) Euler equation
-    1/(exp(y[t])^sigma_c) = beta_disc * (1 + exp(i[t])) / (exp(pi[t+1]) * exp(y[t+1])^sigma_c)
-
-    # (2) Labor FOC
-    exp(w[t]) = d_n_p * exp(zeta[t]) * exp(N[t])^phi_par_val * exp(y[t])^sigma_c
-
-    # (3) Optimal price
-    exp(p_star[t]) = ((1 - theta_val * exp(pi[t-1])^((1-epsilon_d)*var_rho_val) * exp(pi[t])^(epsilon_d-1)) / (1 - theta_val))^(1/(1-epsilon_d))
-
-    # (4) FOC price setting
-    exp(p_star[t])^(1 + epsilon_d*alpha_val/(1-alpha_val)) = (epsilon_d/((epsilon_d-1)*(1-alpha_val))) * exp(psi[t]) / exp(phi_v[t])
-
-    # (5) Recursive LOM psi
-    exp(psi[t]) = exp(w[t]) * exp(A[t])^(-1/(1-alpha_val)) * exp(y[t])^(1/(1-alpha_val) - sigma_c) + theta_val * beta_disc * exp(pi[t])^((-var_rho_val*epsilon_d)/(1-alpha_val)) * exp(pi[t+1])^(epsilon_d/(1-alpha_val)) * exp(psi[t+1])
-
-    # (6) Recursive LOM phi
-    exp(phi_v[t]) = exp(y[t])^(1-sigma_c) + theta_val * beta_disc * exp(pi[t])^(var_rho_val*(1-epsilon_d)) * exp(pi[t+1])^(epsilon_d-1) * exp(phi_v[t+1])
-
-    # (7) Aggregate production
-    exp(N[t]) = exp(s[t]) * (exp(y[t]) / exp(A[t]))^(1/(1-alpha_val))
-
-    # (8) LOM price dispersion
-    exp(s[t]) = (1-theta_val) * exp(p_star[t])^(-epsilon_d/(1-alpha_val)) + theta_val * exp(pi[t-1])^((-epsilon_d*var_rho_val)/(1-alpha_val)) * exp(pi[t])^(epsilon_d/(1-alpha_val)) * exp(s[t-1])
-
-    # (9) Monetary policy rule (Taylor rule with interest rate smoothing)
-    (1+exp(i[t]))/(1+i_bar_p) = ((1+exp(i[t-1]))/(1+i_bar_p))^rho_i * ((exp(pi[t])/Pi_bar_p)^phi_pi * (exp(y[t])/Y_bar_p)^phi_y)^(1-rho_i) * exp(v[t])
-
-    # (10) Real marginal costs
-    exp(MC_real[t]) = 1/(1-alpha_val) * exp(w[t]) * exp(A[t])^(1/(alpha_val-1)) * exp(y[t])^(alpha_val/(1-alpha_val))
-
-    # (11) Real interest rate
-    exp(real_interest[t]) = (1 + exp(i[t])) / exp(pi[t+1])
-
-    # (12) Utility (log case)
-    Utility[t] = y[t] - d_n_p * exp(zeta[t]) * exp(N[t])^(1+phi_par_val) / (1+phi_par_val) + beta_disc * Utility[t+1]
-
-    # (13-15) Shock processes
-    v[t] = rho_v * v[t-1] + e_v[t]
-    A[t] = rho_a * A[t-1] + e_a[t]
-    zeta[t] = rho_zeta * zeta[t-1] + e_zeta[t]
-
-    # (16-19) Definitions
-    exp(A_tilde[t]) = exp(A[t]) / exp(s[t])
-    exp(Average_markup[t]) = 1 / exp(MC_real[t])
-    exp(Marginal_markup[t]) = exp(p_star[t]) / exp(MC_real[t])
-    exp(price_adjustment_gap[t]) = 1 / exp(p_star[t])
-
-    steady_state = begin
-        y_lev = 1.0/3; i_lev = 1.0/beta_disc - 1; pi_lev = 1.0
-        s_lev = 1.0; p_star_lev = 1.0; N_lev = 1.0/3
-        phi_lev = y_lev^(1-sigma_c) / (1-theta_val*beta_disc)
-        psi_lev = p_star_lev * phi_lev / (epsilon_d/((epsilon_d-1)*(1-alpha_val)))
-        w_lev = psi_lev * (1-theta_val*beta_disc) / (y_lev^(1/(1-alpha_val)-sigma_c))
-        MC_lev = w_lev; ri_lev = (1+i_lev)/pi_lev
-        A_tilde_lev = 1.0/s_lev
-        Util = (1-beta_disc)^(-1) * (log(y_lev) - d_n_p * N_lev^(1+phi_par_val)/(1+phi_par_val))
-        [log(y_lev), log(i_lev), log(pi_lev), log(N_lev), log(w_lev), log(p_star_lev),
-         log(psi_lev), log(phi_lev), 0.0, log(MC_lev), log(ri_lev),
-         0.0, log(s_lev), 0.0, log(A_tilde_lev), Util,
-         log(1/MC_lev), log(p_star_lev/MC_lev), log(1/p_star_lev)]
+spec = @model AscariSbordone2014 begin
+    @parameters begin
+        beta_disc = 0.99
+        alpha_val = 0.0
+        theta_val = 0.75
+        epsilon_d = 10.0
+        sigma_c = 1.0
+        phi_par_val = 1.0
+        var_rho_val = 0.0
+        rho_v = 0.0
+        rho_a = 0.0
+        rho_zeta = 0.0
+        phi_pi = 2.0
+        phi_y = 0.125
+        rho_i = 0.8
+        Pi_bar_p = 1.0
+        i_bar_p = 0.010101010101010102
+        Y_bar_p = 0.3333333333333333
+        d_n_p = 8.1
+    end
+    @variables y, i, pi, N, w, p_star, psi, phi_v,
+               A, MC_real, real_interest, zeta, s, v,
+               A_tilde, Utility, Average_markup, Marginal_markup,
+               price_adjustment_gap
+    @shocks begin
+        e_v ~ Normal(0, 1)
+        e_a ~ Normal(0, 1)
+        e_zeta ~ Normal(0, 1)
+    end
+    @equations begin
+        :euler  => 1 / (exp(y[t])^sigma_c) = beta_disc * (1 + exp(i[t])) / 𝔼[exp(pi[t + 1]) * exp(y[t + 1])^sigma_c]
+        :labor  => exp(w[t]) = d_n_p * exp(zeta[t]) * exp(N[t])^phi_par_val * exp(y[t])^sigma_c
+        :pstar  => exp(p_star[t]) = ((1 - theta_val * exp(pi[t - 1])^((1 - epsilon_d) * var_rho_val) * exp(pi[t])^(epsilon_d - 1)) / (1 - theta_val))^(1 / (1 - epsilon_d))
+        :pfoc   => exp(p_star[t])^(1 + epsilon_d * alpha_val / (1 - alpha_val)) = (epsilon_d / ((epsilon_d - 1) * (1 - alpha_val))) * exp(psi[t]) / exp(phi_v[t])
+        :psi_eq => exp(psi[t]) = exp(w[t]) * exp(A[t])^(-1 / (1 - alpha_val)) * exp(y[t])^(1 / (1 - alpha_val) - sigma_c) + theta_val * beta_disc * exp(pi[t])^((-var_rho_val * epsilon_d) / (1 - alpha_val)) * 𝔼[exp(pi[t + 1])^(epsilon_d / (1 - alpha_val)) * exp(psi[t + 1])]
+        :phi_eq => exp(phi_v[t]) = exp(y[t])^(1 - sigma_c) + theta_val * beta_disc * exp(pi[t])^(var_rho_val * (1 - epsilon_d)) * 𝔼[exp(pi[t + 1])^(epsilon_d - 1) * exp(phi_v[t + 1])]
+        :prod   => exp(N[t]) = exp(s[t]) * (exp(y[t]) / exp(A[t]))^(1 / (1 - alpha_val))
+        :disp   => exp(s[t]) = (1 - theta_val) * exp(p_star[t])^(-epsilon_d / (1 - alpha_val)) + theta_val * exp(pi[t - 1])^((-epsilon_d * var_rho_val) / (1 - alpha_val)) * exp(pi[t])^(epsilon_d / (1 - alpha_val)) * exp(s[t - 1])
+        :taylor => (1 + exp(i[t])) / (1 + i_bar_p) = ((1 + exp(i[t - 1])) / (1 + i_bar_p))^rho_i * ((exp(pi[t]) / Pi_bar_p)^phi_pi * (exp(y[t]) / Y_bar_p)^phi_y)^(1 - rho_i) * exp(v[t])
+        :mc_eq  => exp(MC_real[t]) = 1 / (1 - alpha_val) * exp(w[t]) * exp(A[t])^(1 / (alpha_val - 1)) * exp(y[t])^(alpha_val / (1 - alpha_val))
+        :ri_eq  => exp(real_interest[t]) = (1 + exp(i[t])) / 𝔼[exp(pi[t + 1])]
+        :util   => Utility[t] = y[t] - d_n_p * exp(zeta[t]) * exp(N[t])^(1 + phi_par_val) / (1 + phi_par_val) + beta_disc * 𝔼[Utility[t + 1]]
+        :v_proc => v[t] = rho_v * v[t - 1] + e_v[t]
+        :a_proc => A[t] = rho_a * A[t - 1] + e_a[t]
+        :z_proc => zeta[t] = rho_zeta * zeta[t - 1] + e_zeta[t]
+        :atilde => exp(A_tilde[t]) = exp(A[t]) / exp(s[t])
+        :avgmk  => exp(Average_markup[t]) = 1 / exp(MC_real[t])
+        :mrgmk  => exp(Marginal_markup[t]) = exp(p_star[t]) / exp(MC_real[t])
+        :pag    => exp(price_adjustment_gap[t]) = 1 / exp(p_star[t])
+    end
+    @steady_state begin
+        local y_lev = 1.0 / 3
+        local i_lev = 1.0 / beta_disc - 1
+        local pi_lev = 1.0
+        local s_lev = 1.0
+        local p_star_lev = 1.0
+        local N_lev = 1.0 / 3
+        local phi_lev = y_lev^(1 - sigma_c) / (1 - theta_val * beta_disc)
+        local psi_lev = p_star_lev * phi_lev / (epsilon_d / ((epsilon_d - 1) * (1 - alpha_val)))
+        local w_lev = psi_lev * (1 - theta_val * beta_disc) / (y_lev^(1 / (1 - alpha_val) - sigma_c))
+        local MC_lev = w_lev
+        local ri_lev = (1 + i_lev) / pi_lev
+        y = log(y_lev)
+        i = log(i_lev)
+        pi = log(pi_lev)
+        N = log(N_lev)
+        w = log(w_lev)
+        p_star = log(p_star_lev)
+        psi = log(psi_lev)
+        phi_v = log(phi_lev)
+        A = 0.0
+        MC_real = log(MC_lev)
+        real_interest = log(ri_lev)
+        zeta = 0.0
+        s = log(s_lev)
+        v = 0.0
+        A_tilde = log(1.0 / s_lev)
+        Utility = (1 - beta_disc)^(-1) * (log(y_lev) - d_n_p * N_lev^(1 + phi_par_val) / (1 + phi_par_val))
+        Average_markup = log(1 / MC_lev)
+        Marginal_markup = log(p_star_lev / MC_lev)
+        price_adjustment_gap = log(1 / p_star_lev)
     end
 end
 

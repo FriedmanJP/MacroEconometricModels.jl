@@ -245,74 +245,19 @@ struct DCEGMProblem{T<:AbstractFloat,FU,FUP,FUPI,FY}
     credit_limit::T
 end
 
-"""
-    DCEGMSystem{T} <: AbstractAgentSystem{T}
+solve(prob::DCEGMProblem; kwargs...) = dcegm_solve(prob; kwargs...)
+compute_steady_state(prob::DCEGMProblem; kwargs...) = dcegm_solve(prob; kwargs...)
 
-Discrete-continuous EGM population. `ModelSpec.agents` holds this payload;
-`to_spec` / `@dsge discrete:` (G-02) wrap a [`DCEGMProblem`](@ref).
-"""
-struct DCEGMSystem{T<:AbstractFloat} <: AbstractAgentSystem{T}
-    problem::DCEGMProblem
-end
-DCEGMSystem(prob::DCEGMProblem{T}) where {T<:AbstractFloat} = DCEGMSystem{T}(prob)
-
-# Open-world AbstractAgentSystem trait dispatch (DSL-03, #999)
-_agent_family_name(::DCEGMSystem) = "DCEGM"
-_agent_steady_state_dispatch(a::DCEGMSystem, ::ModelSpec; kwargs...) =
-    dcegm_solve(a.problem; kwargs...)
-_agent_solve_dispatch(a::DCEGMSystem, ::ModelSpec; kwargs...) =
-    dcegm_solve(a.problem; kwargs...)
-function _agent_irf_dispatch(::DCEGMSystem, spec::ModelSpec, horizon::Int; kwargs...)
-    eq = get(kwargs, :ss, nothing)
-    if eq === nothing
-        firm = get(kwargs, :firm, DCEGMFirm())
-        eq = dcegm_steady_state(spec, firm)
-    end
-    kw = Dict{Symbol,Any}(kwargs)
-    delete!(kw, :ss); delete!(kw, :firm)
-    return irf(eq, horizon; kw...)
-end
-_agent_fevd_dispatch(a::DCEGMSystem, spec::ModelSpec, horizon::Int; kwargs...) =
-    _fevd_from_irf(_agent_irf_dispatch(a, spec, horizon; kwargs...))
-function _agent_simulate_dispatch(::DCEGMSystem, spec::ModelSpec, T_periods::Int; kwargs...)
-    eq = get(kwargs, :ss, nothing)
-    if eq === nothing
-        firm = get(kwargs, :firm, DCEGMFirm())
-        eq = dcegm_steady_state(spec, firm)
-    end
-    kw = Dict{Symbol,Any}(kwargs)
-    delete!(kw, :ss); delete!(kw, :firm)
-    return simulate(eq, T_periods; kw...)
-end
-function _agent_check_estimable(::DCEGMSystem, fn::Symbol, spec::ModelSpec)
-    if fn === :estimate_dsge_bayes
-        throw(ArgumentError(_empty_residual_bayes_msg(spec)))
-    end
-    throw(ArgumentError(
-        "$fn has no residual / state-space likelihood for DCEGM models " *
-        "(n_endog=$(spec.n_endog)). See #649."))
-end
-function _agent_check_occbin(::DCEGMSystem, ::ModelSpec, ::Union{Symbol,Nothing})
-    _occbin_ha_error("OccBin is not implemented for this agent kind; it " *
-        "applies to HA aggregate equations that include a nominal policy rate.")
+function irf(prob::DCEGMProblem, horizon::Int; ss=nothing, firm=DCEGMFirm(), kwargs...)
+    eq = ss === nothing ? dcegm_steady_state(prob, firm) : ss
+    return irf(eq, horizon; kwargs...)
 end
 
-"""
-    to_spec(prob::DCEGMProblem; agent_name::Symbol=:household) -> ModelSpec
+fevd(prob::DCEGMProblem, horizon::Int; kwargs...) = _fevd_from_irf(irf(prob, horizon; kwargs...))
 
-Wrap a [`DCEGMProblem`](@ref) as a [`ModelSpec`](@ref) with a single
-[`DCEGMSystem`](@ref) population and an empty residual system (partial
-equilibrium: `n_endog = 0`). The household solver is still
-[`dcegm_solve`](@ref) on the wrapped problem. Capital-market clearing
-(`A = K^d(r)`) is [`dcegm_steady_state`](@ref), not `solve`.
-"""
-function to_spec(prob::DCEGMProblem{T}; agent_name::Symbol=:household) where {T<:AbstractFloat}
-    ModelSpec{T}(
-        Symbol[], Symbol[], Symbol[], Dict{Symbol,T}(),
-        NamedEquation[], Function[],
-        0, Int[], T[], nothing;
-        agents=NamedTuple{(agent_name,)}((DCEGMSystem(prob),)),
-    )
+function simulate(prob::DCEGMProblem, T_periods::Int; ss=nothing, firm=DCEGMFirm(), kwargs...)
+    eq = ss === nothing ? dcegm_steady_state(prob, firm) : ss
+    return simulate(eq, T_periods; kwargs...)
 end
 
 function DCEGMProblem(; beta::Real, R::Real, utility, utility_prime,
@@ -1230,8 +1175,8 @@ histogram supplies aggregate assets `A`, and the optional Cobb-Douglas
 in `r` (households save more, firms demand less), so the root is unique on
 a sign-changing bracket.
 
-`source` is a [`DCEGMProblem`](@ref), a `ModelSpec` that carries a
-[`DCEGMSystem`](@ref), or a factory `(R, w) -> DCEGMProblem`. A finite-horizon
+`source` is a [`DCEGMProblem`](@ref), an [`Economy`](@ref) carrying a
+[`DCEGMAgentBlock`](@ref), or a factory `(R, w) -> DCEGMProblem`. A finite-horizon
 problem is read as a stationary overlapping-generations cross-section
 (equal cohort weights); an infinite-horizon problem is simulated for
 `n_sim` periods and the last period is treated as the ergodic snapshot.
@@ -1262,7 +1207,7 @@ what makes it an equilibrium object.
 - Aiyagari, S. R. (1994). Uninsured idiosyncratic risk and aggregate saving.
   *Quarterly Journal of Economics*, 109(3), 659–684.
 """
-function dcegm_steady_state(source::Union{DCEGMProblem,Function,ModelSpec},
+function dcegm_steady_state(source::Union{DCEGMProblem,Function,_CompiledSpec},
                             firm::DCEGMFirm=DCEGMFirm();
                             r_bounds::Tuple{<:Real,<:Real}=(0.001, 0.20),
                             labor::Symbol=:exogenous,
@@ -1367,19 +1312,12 @@ function dcegm_steady_state(source::Union{DCEGMProblem,Function,ModelSpec},
                                best.sol, best.dist, firmT, converged, iters)
 end
 
-"Problem at trial prices: factory `(R, w)`, `ModelSpec`, or a repriced `DCEGMProblem`."
+"Problem at trial prices: factory `(R, w)` or a repriced `DCEGMProblem`."
 function _dcegm_source_problem(source::Function, R, w; reprice_wage, work_option)
     prob = source(R, w)
     prob isa DCEGMProblem || throw(ArgumentError(
         "dcegm_steady_state: factory must return a DCEGMProblem, got $(typeof(prob))"))
     return prob
-end
-
-function _dcegm_source_problem(source::ModelSpec, R, w; reprice_wage, work_option)
-    has_kind(source, DCEGMSystem) || throw(ArgumentError(
-        "dcegm_steady_state: spec has no DCEGMSystem population"))
-    return _dcegm_source_problem(only(agents_of(source, DCEGMSystem)).problem, R, w;
-                                 reprice_wage, work_option)
 end
 
 function _dcegm_source_problem(prob::DCEGMProblem{T}, R, w;
@@ -1504,7 +1442,7 @@ match [`dcegm_steady_state`](@ref) (`labor`, `reprice_wage`, `work_option`,
 `grid`, `init`, `n_sim`, `hh_max_iter`, `hh_tol`).
 """
 function dcegm_mit(eq::DCEGMEquilibrium{T}, Z_path::AbstractVector;
-                   source::Union{DCEGMProblem,Function,ModelSpec}=eq.solution.prob,
+                   source::Union{DCEGMProblem,Function,_CompiledSpec}=eq.solution.prob,
                    labor::Symbol=:exogenous,
                    reprice_wage::Bool=false,
                    work_option::Symbol=:work,
@@ -1725,10 +1663,18 @@ function _dcegm_hetblock_g11()
         "the fake-news sequence-space Jacobian ill-defined. Use dcegm_mit."))
 end
 
-function HetBlock(::ModelSpec, ::Union{DCEGMEquilibrium,DCEGMSolution,DCEGMProblem}; kwargs...)
+function HetBlock(::_CompiledSpec, ::Union{DCEGMEquilibrium,DCEGMSolution,DCEGMProblem}; kwargs...)
     _dcegm_hetblock_g11()
 end
 
-function MitBlock(::ModelSpec, ::Union{DCEGMEquilibrium,DCEGMSolution,DCEGMProblem}; kwargs...)
+function MitBlock(::_CompiledSpec, ::Union{DCEGMEquilibrium,DCEGMSolution,DCEGMProblem}; kwargs...)
+    _dcegm_hetblock_g11()
+end
+
+function HetBlock(::Union{DCEGMProblem,Economy}, ::Union{DCEGMEquilibrium,DCEGMSolution,DCEGMProblem}; kwargs...)
+    _dcegm_hetblock_g11()
+end
+
+function MitBlock(::Union{DCEGMProblem,Economy}, ::Union{DCEGMEquilibrium,DCEGMSolution,DCEGMProblem}; kwargs...)
     _dcegm_hetblock_g11()
 end

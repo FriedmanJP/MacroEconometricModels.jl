@@ -43,34 +43,32 @@
 # call (`_generic_construct`), overridden explicitly only where a type takes a
 # keyword-defaulted field (e.g. `BVARPosterior`'s `manifest`).
 #
-# A loaded DSGE file is executed code: `_sanitize_residual_ast` runs before
-# `Core.eval`. Only load files you trust (same class as `Serialization.deserialize`).
-# Closures must be named functions or callable structs (`CRRAUtility`); anonymous
-# lambdas raise `SerializationError` at save. Named functions resolve from
+# Structural models (`Economy`, `EconomyIR`, `ObservationModel`, `PriorSpec`,
+# `EstimationProblem`) persist pure-data IR trees and reconstruct executable
+# `TapeKernel` bytecode deterministically on load with zero dynamic code
+# evaluation. Closures on legacy HA / SSJ / DCEGM blocks must be named
+# functions or callable structs (`CRRAUtility`); anonymous lambdas raise
+# `SerializationError` at save. Named functions resolve from
 # `MacroEconometricModels`, `Base`, or `Main` at load.
 #
-# `ModelSpec` is registered: `residual_fns` are rebuilt from stored
-# `NamedEquation.expr` (AST allowlist + `Core.eval` + `invokelatest`). `ss_fn`
-# is rebuilt from a stored `:steady_state` IR declaration, or a `linear` zeros
-# closure; a programmatic closure warns once and drops. Representative-agent
-# solutions (`LinearDSGE`, `DSGESolution`, perturbation / projection / OccBin,
-# …) round-trip through the registry; cached `Factorization`s drop to `nothing`.
-# Bayesian DSGE results (`BayesianDSGE`, `DSGEPrior`, the three state-space
-# types, predictive / identification companions) round-trip; `H_inv` /
-# `log_det_H` are recomputed by the state-space constructors. Household
-# problems (`IndividualProblem`, `HouseholdSystem`) round-trip via
-# `CRRAUtility` / named budget functions. HA results (`HASteadyState`,
-# `HADSGESolution`, `KrusellSmithSolution`, Winberry / Den Haan / grid
-# diagnostics) round-trip. Sequence-space blocks (`SimpleBlock` / `HetBlock` /
-# `MitBlock`, `SSJModel`, `SSJGEJacobian`, `SSJImpulseResponse`) round-trip
-# when `f` / `evaluate` are named functions or callable structs; `H_U_fact`
-# is recomputed. DCEGM / Khan–Thomas / intermediary families round-trip;
-# `DCEGMProblem` callables must be named functions or structs (`DCEGMUtility`,
-# `DCEGMIncome`, `CRRAUtility`). OLG / CT families (`BlanchardOLG`,
-# `LifeCycleOLG`, `CTAiyagari`, `CTTwoAsset` and their solutions / agent
-# wrappers) round-trip; sparse generators use the `__sparse__` codec.
+# Representative-agent solutions (`LinearDSGE`, `DSGESolution`, perturbation /
+# projection / OccBin, …) round-trip through the registry; cached
+# `Factorization`s drop to `nothing` and live residuals recompile from stored
+# `EconomyIR` via `TapeKernel`. Bayesian DSGE results (`BayesianDSGE`,
+# `DSGEPrior`, the three state-space types, predictive / identification
+# companions) round-trip; `H_inv` / `log_det_H` are recomputed by the
+# state-space constructors. Household problems (`IndividualProblem`,
+# `HouseholdSystem`) round-trip via `CRRAUtility` / named budget functions. HA
+# results (`HASteadyState`, `HADSGESolution`, `KrusellSmithSolution`, Winberry
+# / Den Haan / grid diagnostics) round-trip. Sequence-space blocks
+# (`SimpleBlock` / `HetBlock` / `MitBlock`, `SSJModel`, `SSJGEJacobian`,
+# `SSJImpulseResponse`) round-trip when `f` / `evaluate` are named functions or
+# callable structs; `H_U_fact` is recomputed. DCEGM / Khan–Thomas /
+# intermediary families round-trip; `DCEGMProblem` callables must be named
+# functions or structs (`DCEGMUtility`, `DCEGMIncome`, `CRRAUtility`). OLG / CT
+# families (`BlanchardOLG`, `LifeCycleOLG`, `CTAiyagari`, `CTTwoAsset` and
+# their solutions) round-trip; sparse generators use the `__sparse__` codec.
 # `CTTwoAssetSolution` reconstructs through its keyword inner constructor.
-# Persist `BlanchardOLG` itself — `to_spec` residual closures are not IR.
 
 include("serial/registry.jl")
 include("serial/codecs.jl")

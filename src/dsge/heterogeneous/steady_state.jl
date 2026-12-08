@@ -634,11 +634,11 @@ function _huggett_clearing()
 end
 
 # =============================================================================
-# compute_steady_state — public API (dispatch on ModelSpec)
+# compute_steady_state — public API (dispatch on _CompiledSpec)
 # =============================================================================
 
 """
-    compute_steady_state(spec::ModelSpec{T}; kwargs...) → HASteadyState{T}
+    compute_steady_state(spec::_CompiledSpec{T}; kwargs...) → HASteadyState{T}
 
 Compute the stationary equilibrium of a heterogeneous agent DSGE model.
 
@@ -691,7 +691,7 @@ which is what the sequence-space household block reports. They are equal iff the
 asset grid never truncates the policy; `aggregates[:A_residual]` is the
 difference. See [`ha_grid_diagnostics`](@ref).
 """
-function _ha_compute_steady_state(spec::ModelSpec{T};
+function _ha_compute_steady_state(spec::_CompiledSpec{T};
                           K_init::T=T(10),
                           r_bounds::Union{Nothing,Tuple{T,T}}=nothing,
                           max_iter::Union{Nothing,Int}=nothing,

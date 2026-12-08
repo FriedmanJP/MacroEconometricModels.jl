@@ -214,6 +214,10 @@ function _ser_field(d::Distribution)
         return Dict{String,Any}("__distribution__" => "Truncated",
                                 "lower" => d.lower, "upper" => d.upper,
                                 "base" => _ser_field(d.untruncated))
+    elseif d isa MvNormal
+        return Dict{String,Any}("__distribution__" => "MvNormal",
+                                "mu" => Vector{Float64}(Distributions.mean(d)),
+                                "Sigma" => Matrix{Float64}(Distributions.cov(d)))
     end
     name = string(nameof(typeof(d)))
     if haskey(_DISTRIBUTION_CTORS, name)
@@ -236,6 +240,10 @@ function _deser_distribution(d::AbstractDict)
     elseif name == "Truncated"
         base = _deser_field(d["base"])
         return truncated(base, d["lower"], d["upper"])
+    elseif name == "MvNormal"
+        mu = Vector{Float64}(_deser_field(d["mu"]))
+        Sig = Matrix{Float64}(_deser_field(d["Sigma"]))
+        return MvNormal(mu, Symmetric(0.5 .* (Sig .+ Sig')))
     elseif haskey(_DISTRIBUTION_CTORS, name)
         ps = _deser_field(d["params"])
         return _DISTRIBUTION_CTORS[name](ps)

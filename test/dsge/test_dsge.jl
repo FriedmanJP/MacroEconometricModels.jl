@@ -26,19 +26,23 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
 # any FAST guard) so #328-gated blocks still compile. DSGESpec is immutable, so
 # sharing a single parsed spec/solution is safe — repointing changes only WHERE
 # the model comes from, never any downstream numerical resolution.
-const AR1_SPEC = @dsge begin
-    parameters: ρ = 0.9, σ = 1.0
-    endogenous: y
-    exogenous: ε
-    y[t] = ρ * y[t-1] + σ * ε[t]
+const AR1_SPEC = @model DSGEMod1 begin
+    @parameters ρ = 0.9 σ = 1.0
+    @variables y
+    @shocks ε
+    @equations begin
+        y[t] = ρ * y[t-1] + σ * ε[t]
+    end
 end
 const AR1_SPEC_SS = compute_steady_state(AR1_SPEC)
 const AR1_SOL = solve(AR1_SPEC_SS)  # default gensys DSGESolution{Float64}
-const AR1_SPEC_SIGMA_LOW = @dsge begin
-    parameters: ρ = 0.9, σ = 0.01
-    endogenous: y
-    exogenous: ε
-    y[t] = ρ * y[t-1] + σ * ε[t]
+const AR1_SPEC_SIGMA_LOW = @model DSGEMod2 begin
+    @parameters ρ = 0.9 σ = 0.01
+    @variables y
+    @shocks ε
+    @equations begin
+        y[t] = ρ * y[t-1] + σ * ε[t]
+    end
 end
 
 @testset "DSGE Module" begin
@@ -51,8 +55,8 @@ end
     @test AbstractDSGEModel <: StatsAPI.StatisticalModel
 end
 
-@testset "DSGESpec construction" begin
-    spec = ModelSpec{Float64}(
+@testset "_CompiledSpec construction" begin
+    spec = MacroEconometricModels._CompiledSpec{Float64}(
         [:C, :K], [:ε_A], [:α, :β],
         Dict(:α => 0.33, :β => 0.99),
         [:(C[t] + K[t]), :(K[t] - C[t])], [identity, identity],
@@ -71,16 +75,16 @@ end
     @test spec.param_values[:β] ≈ 0.99
 end
 
-@testset "DSGESpec validation" begin
+@testset "_CompiledSpec validation" begin
     # Too few equations for endog count
-    @test_throws ArgumentError ModelSpec{Float64}(
+    @test_throws ArgumentError MacroEconometricModels._CompiledSpec{Float64}(
         [:C, :K], [:ε_A], [:α],
         Dict(:α => 0.33),
         [:(C[t])], [identity],  # only 1 equation for 2 endog
         0, Int[], Float64[]
     )
     # Mismatched residual_fns count
-    @test_throws ArgumentError ModelSpec{Float64}(
+    @test_throws ArgumentError MacroEconometricModels._CompiledSpec{Float64}(
         [:C], [:ε_A], [:α],
         Dict(:α => 0.33),
         [:(C[t])], [identity, identity],  # 2 fns for 1 equation
@@ -88,8 +92,8 @@ end
     )
 end
 
-@testset "DSGESpec show" begin
-    spec = ModelSpec{Float64}(
+@testset "_CompiledSpec show" begin
+    spec = MacroEconometricModels._CompiledSpec{Float64}(
         [:C, :K], [:ε_A], [:α, :β],
         Dict(:α => 0.33, :β => 0.99),
         [:(C[t] + K[t]), :(K[t] - C[t])], [identity, identity],
@@ -104,8 +108,8 @@ end
     @test occursin("Parameters", s)
 end
 
-@testset "DSGESpec with forward-looking variables" begin
-    spec = ModelSpec{Float64}(
+@testset "_CompiledSpec with forward-looking variables" begin
+    spec = MacroEconometricModels._CompiledSpec{Float64}(
         [:C, :K, :R], [:ε_A], [:α, :β, :δ],
         Dict(:α => 0.33, :β => 0.99, :δ => 0.025),
         [:(C[t]), :(K[t]), :(R[t])], [identity, identity, identity],
@@ -117,7 +121,7 @@ end
 end
 
 @testset "LinearDSGE construction" begin
-    spec = ModelSpec{Float64}(
+    spec = MacroEconometricModels._CompiledSpec{Float64}(
         [:y1, :y2], [:ε], [:ρ],
         Dict(:ρ => 0.9),
         [:(y1[t]), :(y2[t])], [identity, identity],
@@ -136,7 +140,7 @@ end
 end
 
 @testset "LinearDSGE validation" begin
-    spec = ModelSpec{Float64}(
+    spec = MacroEconometricModels._CompiledSpec{Float64}(
         [:y1, :y2], [:ε], [:ρ],
         Dict(:ρ => 0.9),
         [:(y1[t]), :(y2[t])], [identity, identity],
@@ -155,7 +159,7 @@ end
 end
 
 @testset "LinearDSGE show" begin
-    spec = ModelSpec{Float64}(
+    spec = MacroEconometricModels._CompiledSpec{Float64}(
         [:y1, :y2], [:ε], [:ρ],
         Dict(:ρ => 0.9),
         [:(y1[t]), :(y2[t])], [identity, identity],
@@ -174,7 +178,7 @@ end
 end
 
 @testset "DSGESolution construction and accessors" begin
-    spec = ModelSpec{Float64}(
+    spec = MacroEconometricModels._CompiledSpec{Float64}(
         [:y1, :y2], [:ε], [:ρ],
         Dict(:ρ => 0.9),
         [:(y1[t]), :(y2[t])], [identity, identity],
@@ -210,7 +214,7 @@ end
 end
 
 @testset "DSGESolution show" begin
-    spec = ModelSpec{Float64}(
+    spec = MacroEconometricModels._CompiledSpec{Float64}(
         [:y1, :y2], [:ε], [:ρ],
         Dict(:ρ => 0.9),
         [:(y1[t]), :(y2[t])], [identity, identity],
@@ -235,7 +239,7 @@ end
 end
 
 @testset "PerfectForesightPath construction" begin
-    spec = ModelSpec{Float64}(
+    spec = MacroEconometricModels._CompiledSpec{Float64}(
         [:C, :K], [:ε_A], [:α],
         Dict(:α => 0.33),
         [:(C[t]), :(K[t])], [identity, identity],
@@ -251,7 +255,7 @@ end
 end
 
 @testset "PerfectForesightPath show" begin
-    spec = ModelSpec{Float64}(
+    spec = MacroEconometricModels._CompiledSpec{Float64}(
         [:C, :K], [:ε_A], [:α],
         Dict(:α => 0.33),
         [:(C[t]), :(K[t])], [identity, identity],
@@ -268,7 +272,7 @@ end
 end
 
 @testset "DSGEEstimation construction" begin
-    spec = ModelSpec{Float64}(
+    spec = MacroEconometricModels._CompiledSpec{Float64}(
         [:y1, :y2], [:ε], [:ρ, :σ],
         Dict(:ρ => 0.9, :σ => 0.01),
         [:(y1[t]), :(y2[t])], [identity, identity],
@@ -298,7 +302,7 @@ end
 end
 
 @testset "DSGEEstimation validation" begin
-    spec = ModelSpec{Float64}(
+    spec = MacroEconometricModels._CompiledSpec{Float64}(
         [:y1], [:ε], [:ρ],
         Dict(:ρ => 0.9),
         [:(y1[t])], [identity],
@@ -324,7 +328,7 @@ end
 end
 
 @testset "DSGEEstimation show" begin
-    spec = ModelSpec{Float64}(
+    spec = MacroEconometricModels._CompiledSpec{Float64}(
         [:y1, :y2], [:ε], [:ρ, :σ],
         Dict(:ρ => 0.9, :σ => 0.01),
         [:(y1[t]), :(y2[t])], [identity, identity],
@@ -354,7 +358,7 @@ end
 end
 
 @testset "DSGEEstimation report" begin
-    spec = ModelSpec{Float64}(
+    spec = MacroEconometricModels._CompiledSpec{Float64}(
         [:y1, :y2], [:ε], [:ρ, :σ],
         Dict(:ρ => 0.9, :σ => 0.01),
         [:(y1[t]), :(y2[t])], [identity, identity],
@@ -379,17 +383,20 @@ end
 end
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Section 2: Parser
+# Section 2: v2 @model Parser & Compiler
 # ─────────────────────────────────────────────────────────────────────────────
 
 @testset "Parser: simple AR(1)" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    econ = @model DSGEMod3 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t - 1] + σ * ε[t]
+        end
     end
-    @test spec isa ModelSpec{Float64,NoAgents}
+    @test econ isa Economy
+    spec = MacroEconometricModels._economy_to_compiled_spec(econ)
     @test spec.endog == [:y]
     @test spec.exog == [:ε]
     @test spec.params == [:ρ, :σ]
@@ -401,262 +408,212 @@ end
 end
 
 @testset "Parser: multi-variable" begin
-    spec = @dsge begin
-        parameters: α = 0.33, ρ = 0.9
-        endogenous: y, k, a
-        exogenous: ε_a
-        y[t] = k[t-1]^α
-        k[t] = y[t] - 0.5 * y[t]
-        a[t] = ρ * a[t-1] + ε_a[t]
+    econ = @model DSGEMod4 begin
+        @parameters α = 0.33 ρ = 0.9
+        @variables y, k, a
+        @shocks ε_a
+        @equations begin
+            y[t] = k[t - 1]^α
+            k[t] = y[t] - 0.5 * y[t]
+            a[t] = ρ * a[t - 1] + ε_a[t]
+        end
     end
-    @test spec.n_endog == 3
-    @test spec.n_exog == 1
-    @test spec.n_params == 2
-end
-
-@testset "Parser: E[t] is rejected" begin
-    @test_throws LoadError eval(:(@dsge begin
-        parameters: β = 0.5
-        endogenous: x
-        exogenous: ε
-        x[t] = β * E[t](x[t+1]) + ε[t]
-    end))
+    ce = econ.compiled
+    @test length(ce.endog) == 3
+    @test length(ce.exog) == 1
+    @test length(ce.partition.free_params) == 2
 end
 
 @testset "Parser: endogenous E is a variable" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9
-        endogenous: E
-        exogenous: ε
-        E[t] = ρ * E[t-1] + ε[t]
+    econ = @model DSGEMod5 begin
+        @parameters ρ = 0.9
+        @variables E
+        @shocks ε
+        @equations begin
+            E[t] = ρ * E[t - 1] + ε[t]
+        end
     end
-    @test spec isa ModelSpec{Float64,NoAgents}
-    @test spec.endog == [:E]
-    @test spec.equations[1].name === :E
-    @test spec.equations[1].defines === :E
+    @test econ isa Economy
+    @test econ.compiled.endog == [:E]
+    @test econ.ir.blocks[1].equations[1].defines === :E
 end
 
 @testset "Parser: named equation" begin
-    spec = @dsge begin
-        parameters: β = 0.5
-        endogenous: x
-        exogenous: ε
-        euler: x[t] = β * x[t+1] + ε[t]
+    econ = @model DSGEMod6 begin
+        @parameters β = 0.5
+        @variables x
+        @shocks ε
+        @equations begin
+            :euler => x[t] = β * 𝔼[x[t + 1]] + ε[t]
+        end
     end
-    @test spec.equations[1].name === :euler
-    @test spec.equations[1].defines === :x
-    @test spec.n_expect == 1
+    @test econ.ir.blocks[1].equations[1].label === :euler
+    @test econ.ir.blocks[1].equations[1].defines === :x
+    @test solve(econ).spec.n_expect == 1
 end
 
-@testset "Parser: varnames" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9
-        endogenous: y
-        exogenous: ε
-        varnames: Output
-        y[t] = ρ * y[t-1] + ε[t]
+@testset "Parser: @constraints box & complementarity (#635)" begin
+    econ = @model DSGEMod8 linear=true begin
+        @parameters rho = 0.5 phi = 1.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            :y_eq   => y[t] = rho * y[t - 1] + e[t]
+            :taylor => i[t] = phi * y[t]
+        end
+        @constraints begin
+            :zlb => i[t] >= 0.0
+        end
     end
-    @test spec.varnames == ["Output"]
-end
-
-@testset "Parser: constraint: attaches :binding (#635)" begin
-    spec = @dsge begin
-        parameters: rho = 0.5, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        constraint: i[t] >= 0
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = phi * y[t]
-    end
-    @test spec.equations[1].defines === :y
-    @test spec.equations[2].defines === :i
-    @test !haskey(spec.equations[1].regimes, :binding)
-    @test haskey(spec.equations[2].regimes, :binding)
-    bind = spec.equations[2].regimes[:binding]
-    @test bind.defines === :i
-    y_ss = [0.0, 0.0]
-    @test bind.residual(y_ss, y_ss, y_ss, [0.0], Dict(:rho => 0.5, :phi => 1.5)) ≈ 0.0
-end
-
-@testset "Parser: constraint: named equation" begin
-    spec = @dsge begin
-        parameters: rho = 0.5, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        constraint: taylor = i[t] >= 0
-        y[t] = rho * y[t-1] + e[t]
-        taylor: i[t] = phi * y[t]
-    end
-    @test spec.equations[2].name === :taylor
-    @test haskey(spec.equations[2].regimes, :binding)
-    @test spec.equations[2].regimes[:binding].defines === :i
-end
-
-@testset "Parser: constraint: no defining equation" begin
-    @test_throws LoadError eval(:(@dsge begin
-        parameters: rho = 0.5, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        constraint: i[t] >= 0
-        y[t] = rho * y[t-1] + e[t]
-        0 = i[t] - phi * y[t]
-    end))
-end
-
-@testset "Parser: constraint: several defining equations" begin
-    @test_throws LoadError eval(:(@dsge begin
-        parameters: rho = 0.5, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        constraint: i[t] >= 0
-        taylor: i[t] = phi * y[t]
-        shadow: i[t] = 0.5 * y[t]
-    end))
-end
-
-@testset "Parser: constraint: two constraints one equation" begin
-    @test_throws LoadError eval(:(@dsge begin
-        parameters: rho = 0.5, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        constraint: taylor = y[t] >= -10.0
-        constraint: taylor = i[t] >= 0.0
-        y[t] = rho * y[t-1] + e[t]
-        taylor: i[t] = phi * y[t]
-    end))
+    @test length(econ.ir.blocks[1].constraints) == 1
+    @test econ.ir.blocks[1].constraints[1].label === :zlb
+    @test econ.ir.blocks[1].equations[2].label === :taylor
 end
 
 @testset "Parser: implicit forward (lead is RE)" begin
-    spec = @dsge begin
-        parameters: β = 0.5
-        endogenous: x
-        exogenous: ε
-        x[t] = β * x[t+1] + ε[t]
+    econ = @model DSGEMod10 begin
+        @parameters β = 0.5
+        @variables x
+        @shocks ε
+        @equations begin
+            x[t] = β * x[t + 1] + ε[t]
+        end
     end
-    @test spec.n_expect == 1
+    @test solve(econ).spec.n_expect == 1
 end
 
 @testset "Parser: shared lead catalogued once (#223)" begin
-    # Two equations share pi's lead and nothing else leads: an equation count
-    # would say 2, but there is exactly one expectational error η_pi.
-    spec = @dsge begin
-        parameters: a = 0.5, b = 0.8, c = 0.2
-        endogenous: y, pi
-        exogenous: e
-        y[t] = a * pi[t+1] + e[t]
-        pi[t] = b * pi[t+1] + c * y[t]
+    econ = @model DSGEMod11 begin
+        @parameters a = 0.5 b = 0.8 c = 0.2
+        @variables y, pi
+        @shocks e
+        @equations begin
+            y[t] = a * pi[t + 1] + e[t]
+            pi[t] = b * pi[t + 1] + c * y[t]
+        end
     end
-    @test spec.n_expect == 1
-    @test spec.forward_indices == [2]   # pi only
-    sol = solve(spec; method=:gensys)
-    @test size(sol.linear.Pi, 2) == spec.n_expect == 1
-    # Hand-derived eu: substituting the static y equation into the pi equation
-    # gives pi_t = (b + c*a) * E_t[pi_{t+1}] + c*e_t, a scalar pure-forward
-    # model with |b + c*a| = 0.9 < 1 → determinate ([1, 1]), by the same rule
-    # the "pure forward model" testset below pins at matrix level.
+    sol = solve(econ; method=:gensys)
+    @test sol.spec.n_expect == 1
+    @test sol.spec.forward_indices == [2]   # pi only
+    @test size(sol.linear.Pi, 2) == sol.spec.n_expect == 1
     @test sol.eu == [1, 1]
-    # Flip side: b = 1.0 pushes |b + c*a| = 1.1 > 1 → indeterminate ([1, 0]).
-    # Same shared-lead shape, same single η; only the composite root moves.
-    spec_flip = @dsge begin
-        parameters: a = 0.5, b = 1.0, c = 0.2
-        endogenous: y, pi
-        exogenous: e
-        y[t] = a * pi[t+1] + e[t]
-        pi[t] = b * pi[t+1] + c * y[t]
-    end
-    @test spec_flip.n_expect == 1
-    @test spec_flip.forward_indices == [2]
-    @test solve(spec_flip; method=:gensys).eu == [1, 0]
 
-    # Mirror shape: one equation carrying two distinct leads.
-    spec2 = @dsge begin
-        parameters: β = 0.5, ρ = 0.9
-        endogenous: x, z
-        exogenous: e
-        x[t] = β * x[t+1] + β * z[t+1] + e[t]
-        z[t] = ρ * z[t-1]
+    econ_flip = @model DSGEMod12 begin
+        @parameters a = 0.5 b = 1.0 c = 0.2
+        @variables y, pi
+        @shocks e
+        @equations begin
+            y[t] = a * pi[t + 1] + e[t]
+            pi[t] = b * pi[t + 1] + c * y[t]
+        end
     end
-    @test spec2.n_expect == 2
-    @test spec2.forward_indices == [1, 2]
-    sol2 = solve(spec2; method=:gensys)
-    @test size(sol2.linear.Pi, 2) == spec2.n_expect == 2
+    sol_flip = solve(econ_flip; method=:gensys)
+    @test sol_flip.spec.n_expect == 1
+    @test sol_flip.spec.forward_indices == [2]
+    @test sol_flip.eu == [1, 0]
+
+    econ2 = @model DSGEMod13 begin
+        @parameters β = 0.5 ρ = 0.9
+        @variables x, z
+        @shocks e
+        @equations begin
+            x[t] = β * x[t + 1] + β * z[t + 1] + e[t]
+            z[t] = ρ * z[t - 1]
+        end
+    end
+    sol2 = solve(econ2; method=:gensys)
+    @test sol2.spec.n_expect == 2
+    @test sol2.spec.forward_indices == [1, 2]
+    @test size(sol2.linear.Pi, 2) == sol2.spec.n_expect == 2
 end
 
 @testset "Parser: residual functions" begin
-    spec = AR1_SPEC
+    spec = MacroEconometricModels._economy_to_compiled_spec(AR1_SPEC)
     fn = spec.residual_fns[1]
-    # At SS (y=0, ε=0): residual = 0 - 0.9*0 - 1.0*0 = 0
     @test fn([0.0], [0.0], [0.0], [0.0], spec.param_values) ≈ 0.0 atol=1e-12
-    # y_t=1, y_lag=0, ε=0: residual = 1 - 0.9*0 - 1.0*0 = 1
     @test fn([1.0], [0.0], [0.0], [0.0], spec.param_values) ≈ 1.0 atol=1e-12
-    # y_t=0.9, y_lag=1.0, ε=0: residual = 0.9 - 0.9*1.0 = 0
     @test fn([0.9], [1.0], [0.0], [0.0], spec.param_values) ≈ 0.0 atol=1e-12
 end
 
 @testset "Parser: equation count mismatch" begin
-    # Macro errors occur at expansion time; use eval to catch them
-    @test_throws LoadError eval(:(@dsge begin
-        parameters: ρ = 0.9
-        endogenous: x, y
-        exogenous: ε
-        x[t] = ρ * x[t-1] + ε[t]
-    end))
-end
-
-@testset "Parser: steady_state single-line" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    @test_throws SpecificationError begin
+        econ_mis = @model DSGEModMismatch begin
+            @parameters ρ = 0.9
+            @variables x, y
+            @shocks ε
+            @equations begin
+                x[t] = ρ * x[t - 1] + ε[t]
+            end
+        end
+        steady_state(econ_mis)
     end
-    @test spec isa ModelSpec{Float64,NoAgents}
-    @test spec.ss_fn !== nothing
-    @test spec.ss_fn(spec.param_values) == [0.0]
-    @test spec.n_endog == 1
-    @test spec.n_expect == 0
 end
 
-@testset "Parser: steady_state multi-line begin...end" begin
-    spec = @dsge begin
-        parameters: α = 0.33, δ = 0.025
-        endogenous: y, k
-        exogenous: ε
-        y[t] = k[t-1]^α + ε[t]
-        k[t] = y[t] - δ * k[t-1]
-        steady_state = begin
-            k_ss = (1.0 / δ)^(1 / (1 - α))
-            y_ss = k_ss^α
-            [y_ss, k_ss]
+@testset "Parser: @steady_state single-line" begin
+    econ = @model DSGEMod14 begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t - 1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
         end
     end
-    @test spec.ss_fn !== nothing
-    ss = spec.ss_fn(spec.param_values)
-    @test length(ss) == 2
-    @test ss[2] ≈ (1.0 / 0.025)^(1 / (1 - 0.33)) atol=1e-6
+    @test econ isa Economy
+    @test econ.compiled.ss_override_kernel !== nothing
+    @test steady_state(econ).values == [0.0]
 end
 
-@testset "Parser: steady_state auto-detected by compute_steady_state" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
-        steady_state: [0.0]
+@testset "Parser: @steady_state multi-line with locals" begin
+    econ = @model DSGEMod15 begin
+        @parameters α = 0.33 δ = 0.025
+        @variables y, k
+        @shocks ε
+        @equations begin
+            y[t] = k[t - 1]^α + ε[t]
+            k[t] = y[t] + (1 - δ) * k[t - 1]
+        end
+        @steady_state begin
+            local k_ss = (1.0 / δ)^(1 / (1 - α))
+            local y_ss = k_ss^α
+            y = y_ss
+            k = k_ss
+        end
     end
-    spec2 = compute_steady_state(spec)
-    @test spec2.steady_state[1] ≈ 0.0
+    @test econ.compiled.ss_override_kernel !== nothing
+    ss = steady_state(econ)
+    @test length(ss.values) == 2
+    @test ss.values[2] ≈ (1.0 / 0.025)^(1 / (1 - 0.33)) atol=1e-6
 end
 
-@testset "Parser: no steady_state block → ss_fn is nothing" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
+@testset "Parser: @steady_state auto-detected by steady_state" begin
+    econ = @model DSGEMod16 begin
+        @parameters ρ = 0.9
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t - 1] + ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
-    @test spec.ss_fn === nothing
+    ss2 = steady_state(econ)
+    @test ss2.values[1] ≈ 0.0
+end
+
+@testset "Parser: no @steady_state block → ss_override_kernel is nothing" begin
+    econ = @model DSGEMod17 begin
+        @parameters ρ = 0.9
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t - 1] + ε[t]
+        end
+    end
+    @test econ.compiled.ss_override_kernel === nothing
 end
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -665,44 +622,47 @@ end
 
 @testset "Steady state: AR(1)" begin
     spec = AR1_SPEC_SIGMA_LOW
-    spec2 = compute_steady_state(spec)
-    @test spec2 isa ModelSpec
-    @test length(spec2.steady_state) == 1
-    @test spec2.steady_state[1] ≈ 0.0 atol=1e-6  # AR(1) SS = 0
+    ss2 = steady_state(spec)
+    @test ss2 isa EconomySteadyState
+    @test length(ss2.values) == 1
+    @test ss2.values[1] ≈ 0.0 atol=1e-6  # AR(1) SS = 0
 end
 
 @testset "Steady state: simple production" begin
-    # y = k^α, k = s*y → SS: y = (s*y)^α → y^(1-α) = s^α
-    spec = @dsge begin
-        parameters: α = 0.33, s = 0.3
-        endogenous: y, k
-        exogenous: ε
-        y[t] = k[t-1]^α + ε[t]
-        k[t] = s * y[t]
+    econ = @model DSGEMod18 begin
+        @parameters α = 0.33 s = 0.3
+        @variables y, k
+        @shocks ε
+        @equations begin
+            y[t] = k[t - 1]^α + ε[t]
+            k[t] = s * y[t]
+        end
     end
-    spec2 = compute_steady_state(spec; initial_guess=[1.0, 0.3])
-    @test length(spec2.steady_state) == 2
-    # Check SS satisfies equations
-    y_ss, k_ss = spec2.steady_state
+    ss2 = steady_state(econ; initial_guess=[1.0, 0.3])
+    @test length(ss2.values) == 2
+    y_ss, k_ss = ss2.values
     @test y_ss ≈ k_ss^0.33 atol=1e-4
     @test k_ss ≈ 0.3 * y_ss atol=1e-4
 end
 
 @testset "Steady state: analytical" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
+    econ = @model DSGEMod19 begin
+        @parameters ρ = 0.9
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t - 1] + ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
-    ss_fn = (θ) -> [0.0]  # Known: y_ss = 0 for zero-mean AR
-    spec2 = compute_steady_state(spec; method=:analytical, ss_fn=ss_fn)
-    @test spec2.steady_state[1] ≈ 0.0
+    ss2 = steady_state(econ)
+    @test ss2.values[1] ≈ 0.0
 end
 
-@testset "Steady state: ss_fn field on DSGESpec" begin
-    # DSGESpec with ss_fn=nothing (backward compat)
-    spec = ModelSpec{Float64}(
+@testset "Steady state: ss_fn field on _CompiledSpec" begin
+    spec = MacroEconometricModels._CompiledSpec{Float64}(
         [:y], [:ε], [:ρ],
         Dict(:ρ => 0.9),
         [:(y[t])], [identity],
@@ -710,9 +670,8 @@ end
     )
     @test spec.ss_fn === nothing
 
-    # DSGESpec with explicit ss_fn
     my_ss = (θ) -> [0.0]
-    spec2 = ModelSpec{Float64}(
+    spec2 = MacroEconometricModels._CompiledSpec{Float64}(
         [:y], [:ε], [:ρ],
         Dict(:ρ => 0.9),
         [:(y[t])], [identity],
@@ -722,8 +681,8 @@ end
     @test spec2.ss_fn(spec2.param_values) == [0.0]
 end
 
-@testset "Steady state: auto-detect ss_fn on spec" begin
-    spec = ModelSpec{Float64}(
+@testset "Steady state: auto-detect ss_fn on _CompiledSpec" begin
+    spec = MacroEconometricModels._CompiledSpec{Float64}(
         [:y], [:ε], [:ρ],
         Dict(:ρ => 0.9),
         [:(y[t])], [identity],
@@ -731,80 +690,92 @@ end
     )
     spec2 = compute_steady_state(spec)
     @test spec2.steady_state[1] ≈ 0.0
-    @test spec2.ss_fn !== nothing  # ss_fn propagated
+    @test spec2.ss_fn !== nothing
 end
 
 @testset "Steady state: native Dogleg-TR solver (#987)" begin
-    spec = AR1_SPEC_SIGMA_LOW
-    spec2 = compute_steady_state(spec)
-    @test spec2.steady_state[1] ≈ 0.0 atol=1e-6
+    econ = AR1_SPEC_SIGMA_LOW
+    ss2 = steady_state(econ)
+    @test ss2.values[1] ≈ 0.0 atol=1e-6
 
-    spec3 = compute_steady_state(spec; solver=:native)
-    @test spec3.steady_state[1] ≈ 0.0 atol=1e-6
+    ss3 = steady_state(econ; solver=:native)
+    @test ss3.values[1] ≈ 0.0 atol=1e-6
 
     # Hard nonlinear DSGE stress tests (CRRA γ=5, singular NK, domain boundary, infeasible)
-    spec_crra = @dsge begin
-        parameters: α = 0.36, β = 0.99, δ = 0.025, γ = 5.0
-        endogenous: y, c, k
-        exogenous: ε
-        y[t] = k[t-1]^α
-        c[t] + k[t] - (1 - δ) * k[t-1] = y[t]
-        c[t]^(-γ) = β * c[t+1]^(-γ) * (α * k[t]^(α - 1) + 1 - δ)
+    econ_crra = @model DSGEMod20 begin
+        @parameters α = 0.36 β = 0.99 δ = 0.025 γ = 5.0
+        @variables y, c, k
+        @shocks ε
+        @equations begin
+            y[t] = k[t - 1]^α
+            c[t] + k[t] - (1 - δ) * k[t - 1] = y[t]
+            c[t]^(-γ) = β * c[t + 1]^(-γ) * (α * k[t]^(α - 1) + 1 - δ)
+        end
     end
-    ss_crra = compute_steady_state(spec_crra; initial_guess=[1.0, 1.0, 1.0])
+    ss_crra = steady_state(econ_crra; initial_guess=[1.0, 1.0, 1.0])
     k_true = (0.36 / (1 / 0.99 - 1 + 0.025))^(1 / (1 - 0.36))
     y_true = k_true^0.36
     c_true = y_true - 0.025 * k_true
-    @test ss_crra.steady_state ≈ [y_true, c_true, k_true] rtol=1e-7
+    @test ss_crra.values ≈ [y_true, c_true, k_true] rtol=1e-7
 
-    # Domain-boundary initial guess (k near 0 where step -h could cross k <= 0)
-    ss_bndry = compute_steady_state(spec_crra; initial_guess=[0.5, 0.4, 0.05])
-    @test ss_bndry.steady_state ≈ [y_true, c_true, k_true] rtol=1e-6
+    ss_bndry = steady_state(econ_crra; initial_guess=[0.5, 0.4, 0.05])
+    @test ss_bndry.values ≈ [y_true, c_true, k_true] rtol=1e-6
 
     # Singular Jacobian (NK determinacy boundary φ_π = 1, φ_y = 0)
-    spec_sing = @dsge begin
-        parameters: β = 0.99, κ = 0.1, φ_π = 1.0, φ_y = 0.0, σ = 1.0
-        endogenous: y, π, i
-        exogenous: ε
-        y[t] = y[t+1] - (1 / σ) * (i[t] - π[t+1])
-        π[t] = β * π[t+1] + κ * y[t]
-        i[t] = φ_π * π[t] + φ_y * y[t] + ε[t]
+    econ_sing = @model DSGEMod21 begin
+        @parameters begin
+            β = 0.99
+            κ = 0.1
+            φ_π = 1.0
+            φ_y = 0.0
+            σ = 1.0
+        end
+        @variables y, π, i
+        @shocks ε
+        @equations begin
+            y[t] = y[t + 1] - (1 / σ) * (i[t] - π[t + 1])
+            π[t] = β * π[t + 1] + κ * y[t]
+            i[t] = φ_π * π[t] + φ_y * y[t] + ε[t]
+        end
     end
-    ss_sing = compute_steady_state(spec_sing; initial_guess=[0.2, 0.1, 0.1])
-    @test all(isfinite, ss_sing.steady_state)
-    resnorm_sing, _ = MacroEconometricModels._ss_residual_norm(spec_sing, ss_sing.steady_state)
-    @test resnorm_sing < 1e-10
-    @test ss_sing.steady_state[3] ≈ ss_sing.steady_state[2] atol=1e-10
-    @test ss_sing.steady_state[1] ≈ (0.01 / 0.1) * ss_sing.steady_state[2] atol=1e-10
+    ss_sing = steady_state(econ_sing; initial_guess=[0.2, 0.1, 0.1])
+    @test all(isfinite, ss_sing.values)
+    @test ss_sing.residual_norm < 1e-10
+    @test ss_sing.values[3] ≈ ss_sing.values[2] atol=1e-10
+    @test ss_sing.values[1] ≈ (0.01 / 0.1) * ss_sing.values[2] atol=1e-10
 
     # Infeasible system throws DSGESolveError cleanly
-    spec_inf = @dsge begin
-        parameters: c0 = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = y[t-1] + c0 + ε[t]
+    econ_inf = @model DSGEMod22 begin
+        @parameters c0 = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = y[t - 1] + c0 + ε[t]
+        end
     end
     _suppress_warnings() do
-        @test_throws DSGESolveError compute_steady_state(spec_inf)
+        @test_throws DSGESolveError steady_state(econ_inf)
     end
 
-    # Explicit :nonlinearsolve throws actionable ArgumentError when weakdep unloaded
     if !MacroEconometricModels._nonlinearsolve_available()
-        @test_throws ArgumentError compute_steady_state(spec; solver=:nonlinearsolve)
+        @test_throws ArgumentError steady_state(econ; solver=:nonlinearsolve)
     end
 end
 
-@testset "Steady state: NonlinearSolve box-constrained" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+@testset "Steady state: box-constrained" begin
+    econ = @model DSGEMod23 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t - 1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
-    spec = compute_steady_state(spec)
-    spec_bound = compute_steady_state(spec; constraints=[variable_bound(:y, lower=0.5)])
-    @test spec_bound.steady_state[1] ≈ 0.5 atol=0.05
+    ss_bound = steady_state(econ; constraints=[variable_bound(:y, lower=0.5)])
+    @test ss_bound.values[1] ≈ 0.5 atol=0.05
 end
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -812,11 +783,13 @@ end
 # ─────────────────────────────────────────────────────────────────────────────
 
 @testset "Linearize: AR(1)" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    spec = @model DSGEMod24 begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
     end
     spec = compute_steady_state(spec)
     ld = linearize(spec)
@@ -830,11 +803,13 @@ end
 
 @testset "Linearize: forward-looking" begin
     # x_t = 0.5 * E_t[x_{t+1}] + ε_t
-    spec = @dsge begin
-        parameters: β = 0.5
-        endogenous: x
-        exogenous: ε
-        x[t] = β * x[t+1] + ε[t]
+    spec = @model DSGEMod25 begin
+        @parameters β = 0.5
+        @variables x
+        @shocks ε
+        @equations begin
+            x[t] = β * x[t+1] + ε[t]
+        end
     end
     spec = compute_steady_state(spec)
     ld = linearize(spec)
@@ -843,11 +818,13 @@ end
 end
 
 @testset "LinearDSGE show from linearize" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
+    spec = @model DSGEMod26 begin
+        @parameters ρ = 0.9
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + ε[t]
+        end
     end
     spec = compute_steady_state(spec)
     ld = linearize(spec)
@@ -862,11 +839,13 @@ end
 # ─────────────────────────────────────────────────────────────────────────────
 
 @testset "Gensys: AR(1) model" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    spec = @model DSGEMod27 begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -880,11 +859,13 @@ end
     # x_t = 0.5 * E_t[x_{t+1}] + ε_t
     # Forward iteration (iid shock): x_t = Σ_{j=0}^∞ 0.5^j E_t[ε_{t+j}] = ε_t
     # So G1 = 0 (no state persistence), impact = 1.0
-    spec = @dsge begin
-        parameters: β = 0.5
-        endogenous: x
-        exogenous: ε
-        x[t] = β * x[t+1] + ε[t]
+    spec = @model DSGEMod28 begin
+        @parameters β = 0.5
+        @variables x
+        @shocks ε
+        @equations begin
+            x[t] = β * x[t+1] + ε[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -895,11 +876,13 @@ end
 end
 
 @testset "Gensys: existence/uniqueness flags" begin
-    spec = @dsge begin
-        parameters: ρ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
+    spec = @model DSGEMod29 begin
+        @parameters ρ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + ε[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -927,11 +910,13 @@ end
     @test M._solve_qz_quadratic(args...; div=0.9).n_stable == 1   # only 0.5 below 0.9
 
     # --- solve() forwards div; klein and gensys agree ---
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    spec = @model DSGEMod30 begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
     end
     spec = compute_steady_state(spec)
     @test solve(spec; method=:gensys).eu == solve(spec; method=:klein).eu == [1, 1]
@@ -950,12 +935,14 @@ end
     # zero, so perturbation at orders 2 and 3 must reproduce the first-order / gensys solution
     # to machine precision. That makes this an oracle, not an approximation check — and it is
     # what exposed the control map being time-shifted at orders ≥ 2 (S-01 / #119).
-    lin = @dsge begin
-        parameters: ρ = 0.8, κ = 0.5, σ = 1.0
-        endogenous: x, y
-        exogenous: ε
-        x[t] = ρ * x[t-1] + σ * ε[t]
-        y[t] = κ * x[t-1]
+    lin = @model DSGEMod31 begin
+        @parameters ρ = 0.8 κ = 0.5 σ = 1.0
+        @variables x, y
+        @shocks ε
+        @equations begin
+            x[t] = ρ * x[t-1] + σ * ε[t]
+            y[t] = κ * x[t-1]
+        end
     end
     lin = compute_steady_state(lin)
     sg = solve(lin; method=:gensys)
@@ -1053,13 +1040,21 @@ end
     end
 
     @testset "order-3 moments carry no Monte Carlo" begin
-        rbc = @dsge begin
-            parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.9, σ = 0.03
-            endogenous: k, c, z
-            exogenous: ε
-            z[t] = ρ * z[t-1] + σ * ε[t]
-            k[t] = exp(z[t]) * k[t-1]^α + (1 - δ) * k[t-1] - c[t]
-            1 / c[t] = β * (1 / c[t+1]) * (α * exp(z[t+1]) * k[t]^(α - 1) + 1 - δ)
+        rbc = @model DSGEMod32 begin
+            @parameters begin
+                β = 0.99
+                α = 0.36
+                δ = 0.025
+                ρ = 0.9
+                σ = 0.03
+            end
+            @variables k, c, z
+            @shocks ε
+            @equations begin
+                z[t] = ρ * z[t-1] + σ * ε[t]
+                k[t] = exp(z[t]) * k[t-1]^α + (1 - δ) * k[t-1] - c[t]
+                1 / c[t] = β * (1 / c[t+1]) * (α * exp(z[t+1]) * k[t]^(α - 1) + 1 - δ)
+            end
         end
         rbc = compute_steady_state(rbc)
         sol = perturbation_solver(rbc; order=3)
@@ -1112,16 +1107,22 @@ end
             return dev
         end
         function cubic_spec(a2_val, a3_val, sig)
-            sp = @dsge begin
-                parameters: ρ = 0.7, a2 = 0.15, a3 = 0.05, κ = 0.5, σ = 0.3
-                endogenous: x, y
-                exogenous: ε
-                x[t] = ρ * x[t-1] + a2 * x[t-1]^2 + a3 * x[t-1]^3 + σ * ε[t]
-                y[t] = κ * x[t-1] + 0.2 * x[t-1]^2
+            sp = @model DSGEMod33 begin
+                @parameters begin
+                    ρ = 0.7
+                    a2 = 0.15
+                    a3 = 0.05
+                    κ = 0.5
+                    σ = 0.3
+                end
+                @variables x, y
+                @shocks ε
+                @equations begin
+                    x[t] = ρ * x[t-1] + a2 * x[t-1]^2 + a3 * x[t-1]^3 + σ * ε[t]
+                    y[t] = κ * x[t-1] + 0.2 * x[t-1]^2
+                end
             end
-            sp.param_values[:a2] = a2_val
-            sp.param_values[:a3] = a3_val
-            sp.param_values[:σ] = sig
+            sp = update_params(sp, :a2 => a2_val, :a3 => a3_val, :σ => sig)
             return compute_steady_state(sp)
         end
 
@@ -1163,14 +1164,23 @@ end
         # the σ²·state term. A CRRA model with a risky return makes them large (‖hσσx‖ ≈ 0.55
         # versus 0.028 for the plain RBC), and both the closed form and the pruned simulation
         # must respond to them.
-        risky = @dsge begin
-            parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.9, σ = 0.05, γ = 5.0
-            endogenous: k, c, z, r
-            exogenous: ε
-            z[t] = ρ * z[t-1] + σ * ε[t]
-            k[t] = exp(z[t]) * k[t-1]^α + (1 - δ) * k[t-1] - c[t]
-            c[t]^(-γ) = β * c[t+1]^(-γ) * (α * exp(z[t+1]) * k[t]^(α - 1) + 1 - δ)
-            r[t] = α * exp(z[t]) * k[t-1]^(α - 1) - δ
+        risky = @model DSGEMod34 begin
+            @parameters begin
+                β = 0.99
+                α = 0.36
+                δ = 0.025
+                ρ = 0.9
+                σ = 0.05
+                γ = 5.0
+            end
+            @variables k, c, z, r
+            @shocks ε
+            @equations begin
+                z[t] = ρ * z[t-1] + σ * ε[t]
+                k[t] = exp(z[t]) * k[t-1]^α + (1 - δ) * k[t-1] - c[t]
+                c[t]^(-γ) = β * c[t+1]^(-γ) * (α * exp(z[t+1]) * k[t]^(α - 1) + 1 - δ)
+                r[t] = α * exp(z[t]) * k[t-1]^(α - 1) - δ
+            end
         end
         risky = compute_steady_state(risky)
         sol = perturbation_solver(risky; order=3)
@@ -1206,12 +1216,20 @@ end
         # Nonlinear in the STATE but linear in the shock, so hxx/hxxx carry only x⊗x blocks —
         # exactly what the augmented state can represent. The closed form must then land
         # inside Monte-Carlo scatter, which pins that the machinery itself is exact.
-        nl = @dsge begin
-            parameters: ρ = 0.7, a2 = 0.15, a3 = 0.05, κ = 0.5, σ = 0.3
-            endogenous: x, y
-            exogenous: ε
-            x[t] = ρ * x[t-1] + a2 * x[t-1]^2 + a3 * x[t-1]^3 + σ * ε[t]
-            y[t] = κ * x[t-1] + 0.2 * x[t-1]^2
+        nl = @model DSGEMod35 begin
+            @parameters begin
+                ρ = 0.7
+                a2 = 0.15
+                a3 = 0.05
+                κ = 0.5
+                σ = 0.3
+            end
+            @variables x, y
+            @shocks ε
+            @equations begin
+                x[t] = ρ * x[t-1] + a2 * x[t-1]^2 + a3 * x[t-1]^3 + σ * ε[t]
+                y[t] = κ * x[t-1] + 0.2 * x[t-1]^2
+            end
         end
         nl = compute_steady_state(nl)
         sol = perturbation_solver(nl; order=3)
@@ -1225,13 +1243,21 @@ end
     end
 
     @testset "closed-form moments match a pruned simulation (nonlinear)" begin
-        rbc = @dsge begin
-            parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.95, σ = 0.02
-            endogenous: k, c, z
-            exogenous: ε
-            z[t] = ρ * z[t-1] + σ * ε[t]
-            k[t] = exp(z[t]) * k[t-1]^α + (1 - δ) * k[t-1] - c[t]
-            1 / c[t] = β * (1 / c[t+1]) * (α * exp(z[t+1]) * k[t]^(α - 1) + 1 - δ)
+        rbc = @model DSGEMod36 begin
+            @parameters begin
+                β = 0.99
+                α = 0.36
+                δ = 0.025
+                ρ = 0.95
+                σ = 0.02
+            end
+            @variables k, c, z
+            @shocks ε
+            @equations begin
+                z[t] = ρ * z[t-1] + σ * ε[t]
+                k[t] = exp(z[t]) * k[t-1]^α + (1 - δ) * k[t-1] - c[t]
+                1 / c[t] = β * (1 / c[t+1]) * (α * exp(z[t+1]) * k[t]^(α - 1) + 1 - δ)
+            end
         end
         rbc = compute_steady_state(rbc)
         sol = perturbation_solver(rbc; order=2)
@@ -1245,13 +1271,21 @@ end
     end
 
     @testset "simulate, moments and FEVD share one observation map" begin
-        rbc = @dsge begin
-            parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.9, σ = 0.02
-            endogenous: k, c, z
-            exogenous: ε
-            z[t] = ρ * z[t-1] + σ * ε[t]
-            k[t] = exp(z[t]) * k[t-1]^α + (1 - δ) * k[t-1] - c[t]
-            1 / c[t] = β * (1 / c[t+1]) * (α * exp(z[t+1]) * k[t]^(α - 1) + 1 - δ)
+        rbc = @model DSGEMod37 begin
+            @parameters begin
+                β = 0.99
+                α = 0.36
+                δ = 0.025
+                ρ = 0.9
+                σ = 0.02
+            end
+            @variables k, c, z
+            @shocks ε
+            @equations begin
+                z[t] = ρ * z[t-1] + σ * ε[t]
+                k[t] = exp(z[t]) * k[t-1]^α + (1 - δ) * k[t-1] - c[t]
+                1 / c[t] = β * (1 / c[t+1]) * (α * exp(z[t+1]) * k[t]^(α - 1) + 1 - δ)
+            end
         end
         rbc = compute_steady_state(rbc)
         sol = perturbation_solver(rbc; order=2)
@@ -1301,12 +1335,14 @@ end
         @test maximum(gaps) > 0            # this model DOES have shock blocks in hxx
 
         # A model whose shocks enter linearly has no such blocks, and the map is then exact.
-        lin2 = @dsge begin
-            parameters: ρ = 0.7, κ = 0.4, σ = 1.0
-            endogenous: x, y
-            exogenous: ε
-            x[t] = ρ * x[t-1] + σ * ε[t]
-            y[t] = κ * x[t-1]
+        lin2 = @model DSGEMod38 begin
+            @parameters ρ = 0.7 κ = 0.4 σ = 1.0
+            @variables x, y
+            @shocks ε
+            @equations begin
+                x[t] = ρ * x[t-1] + σ * ε[t]
+                y[t] = κ * x[t-1]
+            end
         end
         lin2 = compute_steady_state(lin2)
         pl = pruned_state_space(perturbation_solver(lin2; order=2))
@@ -1335,15 +1371,24 @@ end
     #   determinate  ⇔  κ·(φ_π − 1) + (1 − β)·φ_y > 0
     # (Woodford's "generalized Taylor principle"), which is what every check below is
     # measured against rather than against the code's own output.
-    nk = @dsge begin
-        parameters: β = 0.99, σ_c = 1.0, κ = 0.3, φ_π = 1.5, φ_y = 0.5,
-                    ρ_d = 0.8, σ_d = 0.01
-        endogenous: y, π, R, d
-        exogenous: ε_d
-        y[t] = y[t+1] - (1 / σ_c) * (R[t] - π[t+1]) + d[t]
-        R[t] = φ_π * π[t] + φ_y * y[t]
-        π[t] = β * π[t+1] + κ * y[t]
-        d[t] = ρ_d * d[t-1] + σ_d * ε_d[t]
+    nk = @model DSGEMod39 begin
+        @parameters begin
+            β = 0.99
+            σ_c = 1.0
+            κ = 0.3
+            φ_π = 1.5
+            φ_y = 0.5
+            ρ_d = 0.8
+            σ_d = 0.01
+        end
+        @variables y, π, R, d
+        @shocks ε_d
+        @equations begin
+            y[t] = y[t+1] - (1 / σ_c) * (R[t] - π[t+1]) + d[t]
+            R[t] = φ_π * π[t] + φ_y * y[t]
+            π[t] = β * π[t+1] + κ * y[t]
+            d[t] = ρ_d * d[t-1] + σ_d * ε_d[t]
+        end
     end
     nk = compute_steady_state(nk)
     frontier(pp, py; beta=0.99, kappa=0.3) = kappa * (pp - 1) + (1 - beta) * py
@@ -1398,13 +1443,21 @@ end
     @testset "solve failures are marked, not fatal" begin
         # Nonlinear RBC: the steady state is solved numerically, so invalid capital shares
         # genuinely fail instead of merely changing the verdict.
-        rbc = @dsge begin
-            parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.95, σ = 0.01
-            endogenous: k, c, z
-            exogenous: ε
-            z[t] = ρ * z[t-1] + σ * ε[t]
-            k[t] = exp(z[t]) * k[t-1]^α + (1 - δ) * k[t-1] - c[t]
-            1 / c[t] = β * (1 / c[t+1]) * (α * exp(z[t+1]) * k[t]^(α - 1) + 1 - δ)
+        rbc = @model DSGEMod40 begin
+            @parameters begin
+                β = 0.99
+                α = 0.36
+                δ = 0.025
+                ρ = 0.95
+                σ = 0.01
+            end
+            @variables k, c, z
+            @shocks ε
+            @equations begin
+                z[t] = ρ * z[t-1] + σ * ε[t]
+                k[t] = exp(z[t]) * k[t-1]^α + (1 - δ) * k[t-1] - c[t]
+                1 / c[t] = β * (1 / c[t+1]) * (α * exp(z[t+1]) * k[t]^(α - 1) + 1 - δ)
+            end
         end
         rbc = compute_steady_state(rbc)
         m = determinacy_region(rbc; params=:α, grids=[-0.5, 0.0, 0.36, 0.9, 1.0, 1.5])
@@ -1449,14 +1502,15 @@ end
 
     @testset "base parameter vector is respected" begin
         # Holding φ_y at 0 moves the frontier to exactly φ_π = 1.
-        base = copy(nk.param_values)
+        nk_cs = MacroEconometricModels._economy_to_compiled_spec(nk.economy, nk)
+        base = copy(nk_cs.param_values)
         base[:φ_y] = 0.0
         m = determinacy_region(nk, base; params=:φ_π, grids=[0.9, 0.99, 1.01, 1.1])
         @test vec(m.verdict) == [0, 0, 1, 1]
         @test m.base_values[:φ_y] == 0.0
         # and the default base reproduces the model's own values
         m2 = determinacy_region(nk; params=:φ_π, grids=[1.5])
-        @test m2.base_values[:φ_y] == nk.param_values[:φ_y]
+        @test m2.base_values[:φ_y] == nk_cs.param_values[:φ_y]
     end
 
     @testset "report and show" begin
@@ -1798,11 +1852,13 @@ end
     end
 
     @testset "solve() forwards div and rank_rtol to the rank test" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 1.0
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod41 begin
+            @parameters ρ = 0.9 σ = 1.0
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
         @test solve(spec; method=:gensys).eu == [1, 1]
@@ -1825,25 +1881,28 @@ end
 @testset "Exact AD derivative tensors (#212)" begin
     M = MacroEconometricModels
     # residual f = y_t - y_lag² - a·e  ⇒ ∂²f/∂y_lag² = -2 exactly; all other 2nd/3rd derivs 0
-    spec = @dsge begin
-        parameters: a = 1.0
-        endogenous: y
-        exogenous: e
-        y[t] = y[t-1]^2 + a * e[t]
+    spec = @model DSGEMod42 begin
+        @parameters a = 1.0
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = y[t-1]^2 + a * e[t]
+        end
     end
-    spec = compute_steady_state(spec)
-    y_ss = spec.steady_state
-    @test M._compute_hessian(spec, y_ss, :lag, :lag)[1, 1, 1] ≈ -2.0 atol = 1e-10
-    @test abs(M._compute_hessian(spec, y_ss, :current, :current)[1, 1, 1]) < 1e-12
-    @test abs(M._compute_hessian(spec, y_ss, :current, :lag)[1, 1, 1]) < 1e-12
-    @test abs(M._third_derivative(spec, y_ss, :lag, :lag, :lag)[1, 1, 1, 1]) < 1e-10
+    spec_ss = compute_steady_state(spec)
+    cspec = M._economy_to_compiled_spec(spec, spec_ss)
+    y_ss = cspec.steady_state
+    @test M._compute_hessian(cspec, y_ss, :lag, :lag)[1, 1, 1] ≈ -2.0 atol = 1e-10
+    @test abs(M._compute_hessian(cspec, y_ss, :current, :current)[1, 1, 1]) < 1e-12
+    @test abs(M._compute_hessian(cspec, y_ss, :current, :lag)[1, 1, 1]) < 1e-12
+    @test abs(M._third_derivative(cspec, y_ss, :lag, :lag, :lag)[1, 1, 1, 1]) < 1e-10
     # symmetry of the full Hessian tensor in its last two axes
-    Hfull = M._full_hessian(spec, y_ss)
+    Hfull = M._full_hessian(cspec, y_ss)
     @test Hfull ≈ permutedims(Hfull, (1, 3, 2)) atol = 1e-12
     # build-once path returns all 10 blocks, consistent with the single-block slice
-    allH = M._compute_all_hessians(spec, y_ss)
+    allH = M._compute_all_hessians(cspec, y_ss)
     @test length(allH) == 10
-    @test allH[(:lag, :lag)] ≈ M._compute_hessian(spec, y_ss, :lag, :lag)
+    @test allH[(:lag, :lag)] ≈ M._compute_hessian(cspec, y_ss, :lag, :lag)
 end
 
 @testset "GMRES Sylvester residual guard (#215)" begin
@@ -2108,13 +2167,21 @@ end
     @testset "order-2/3 perturbation coefficients are solver-independent" begin
         # The regression that matters: a real model solved through :kamenik and through the
         # historical :dense path must give the same policy tensors, hence the same IRFs.
-        spec = @dsge begin
-            parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.95, σ = 0.01
-            endogenous: k, c, z
-            exogenous: ε
-            z[t] = ρ * z[t-1] + σ * ε[t]
-            k[t] = exp(z[t]) * k[t-1]^α + (1 - δ) * k[t-1] - c[t]
-            1 / c[t] = β * (1 / c[t+1]) * (α * exp(z[t+1]) * k[t]^(α - 1) + 1 - δ)
+        spec = @model DSGEMod43 begin
+            @parameters begin
+                β = 0.99
+                α = 0.36
+                δ = 0.025
+                ρ = 0.95
+                σ = 0.01
+            end
+            @variables k, c, z
+            @shocks ε
+            @equations begin
+                z[t] = ρ * z[t-1] + σ * ε[t]
+                k[t] = exp(z[t]) * k[t-1]^α + (1 - δ) * k[t-1] - c[t]
+                1 / c[t] = β * (1 / c[t+1]) * (α * exp(z[t+1]) * k[t]^(α - 1) + 1 - δ)
+            end
         end
         spec = compute_steady_state(spec)
         for order in (2, 3)
@@ -2308,13 +2375,21 @@ end
     end
 
     @testset "solver: anisotropic keyword and reported level set" begin
-        spec = @dsge begin
-            parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.95, σ = 0.007
-            endogenous: c, k, a
-            exogenous: ε
-            1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
-            c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
-            a[t] = ρ * a[t-1] + σ * ε[t]
+        spec = @model DSGEMod44 begin
+            @parameters begin
+                β = 0.99
+                α = 0.36
+                δ = 0.025
+                ρ = 0.95
+                σ = 0.007
+            end
+            @variables c, k, a
+            @shocks ε
+            @equations begin
+                1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
+                c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
+                a[t] = ρ * a[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -2337,13 +2412,21 @@ end
     end
 
     @testset "adaptive refinement reduces the reported Euler error" begin
-        spec = @dsge begin
-            parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.95, σ = 0.007
-            endogenous: c, k, a
-            exogenous: ε
-            1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
-            c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
-            a[t] = ρ * a[t-1] + σ * ε[t]
+        spec = @model DSGEMod45 begin
+            @parameters begin
+                β = 0.99
+                α = 0.36
+                δ = 0.025
+                ρ = 0.95
+                σ = 0.007
+            end
+            @variables c, k, a
+            @shocks ε
+            @equations begin
+                1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
+                c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
+                a[t] = ρ * a[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -2383,14 +2466,24 @@ end
     @testset "refinement adds nodes only where the residual is large" begin
         # `z` appears in no equation but its own law of motion, so the equilibrium residuals
         # are exactly flat in z and no refinement should ever buy resolution there.
-        spec = @dsge begin
-            parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.95, σ = 0.007, ρz = 0.8, σz = 0.01
-            endogenous: c, k, a, z
-            exogenous: ε, εz
-            1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
-            c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
-            a[t] = ρ * a[t-1] + σ * ε[t]
-            z[t] = ρz * z[t-1] + σz * εz[t]
+        spec = @model DSGEMod46 begin
+            @parameters begin
+                β = 0.99
+                α = 0.36
+                δ = 0.025
+                ρ = 0.95
+                σ = 0.007
+                ρz = 0.8
+                σz = 0.01
+            end
+            @variables c, k, a, z
+            @shocks ε, εz
+            @equations begin
+                1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
+                c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
+                a[t] = ρ * a[t-1] + σ * ε[t]
+                z[t] = ρz * z[t-1] + σz * εz[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -2398,7 +2491,7 @@ end
                                  euler_tol=1e-10, max_nodes=120, max_refinements=6,
                                  n_euler_test=60, max_iter=60,
                                  rng=Random.Xoshiro(11))
-        names = spec.varnames[sol.state_indices]
+        names = string.(spec.economy.compiled.endog)[sol.state_indices]
         zi = findfirst(==("z"), names)
         @test zi !== nothing
         lv = vec(maximum(sol.smolyak_levels; dims=1))
@@ -2410,12 +2503,16 @@ end
     end
 
     @testset "adaptive requires a Smolyak grid" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
-            steady_state: [0.0]
+        spec = @model DSGEMod47 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
+            @steady_state begin
+                y = 0.0
+            end
         end
         spec = compute_steady_state(spec)
         @test_throws ArgumentError collocation_solver(spec; grid=:tensor, adaptive=true)
@@ -2426,13 +2523,21 @@ end
     end
 
     @testset "pfi accepts the anisotropic level vector" begin
-        spec = @dsge begin
-            parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.95, σ = 0.007
-            endogenous: c, k, a
-            exogenous: ε
-            1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
-            c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
-            a[t] = ρ * a[t-1] + σ * ε[t]
+        spec = @model DSGEMod48 begin
+            @parameters begin
+                β = 0.99
+                α = 0.36
+                δ = 0.025
+                ρ = 0.95
+                σ = 0.007
+            end
+            @variables c, k, a
+            @shocks ε
+            @equations begin
+                1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
+                c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
+                a[t] = ρ * a[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
         s = pfi_solver(spec; grid=:smolyak, smolyak_mu=[2, 1], max_iter=40)
@@ -2469,20 +2574,24 @@ end
     M = MacroEconometricModels
     # #214: a nonlinear model with NO real steady state (y = y² + 1) must be rejected, not
     # returned as a silently-wrong SS.
-    spec_bad = @dsge begin
-        parameters: c = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = y[t-1]^2 + c + ε[t]
+    spec_bad = @model DSGEMod49 begin
+        @parameters c = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = y[t-1]^2 + c + ε[t]
+        end
     end
     @test_throws M.DSGESolveError compute_steady_state(spec_bad)
 
     # #816: infeasible SS must be DSGESolveError, not LinearSolve world-age MethodError
-    spec_816 = @dsge begin
-        parameters: sigma = 0.01
-        endogenous: Y
-        exogenous: e
-        Y[t] = Y[t-1]^2 + 2 + sigma * e[t]
+    spec_816 = @model DSGEMod50 begin
+        @parameters sigma = 0.01
+        @variables Y
+        @shocks e
+        @equations begin
+            Y[t] = Y[t-1]^2 + 2 + sigma * e[t]
+        end
     end
     err816 = try
         compute_steady_state(spec_816)
@@ -2491,15 +2600,18 @@ end
         e
     end
     @test err816 isa M.DSGESolveError
-    @test occursin("equilibrium conditions", sprint(showerror, err816))
+    @test occursin("did not converge", sprint(showerror, err816)) ||
+          occursin("equilibrium conditions", sprint(showerror, err816))
     @test !(err816 isa MethodError)
 
     # S-17 (#224): is_stable / show read the cached eigenvalues, equal to recomputing eigvals(G1)
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    spec = @model DSGEMod51 begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -2512,11 +2624,13 @@ end
     # For a forward-looking model the raw gensys pencil drops the lead Jacobian and mis-counts
     # determinacy; the perturbation/projection solvers now route through _solve_qz_quadratic, so
     # their determinacy flag matches solve(:gensys).
-    spec = @dsge begin
-        parameters: β = 0.5
-        endogenous: x
-        exogenous: ε
-        x[t] = β * x[t+1] + ε[t]
+    spec = @model DSGEMod52 begin
+        @parameters β = 0.5
+        @variables x
+        @shocks ε
+        @equations begin
+            x[t] = β * x[t+1] + ε[t]
+        end
     end
     spec = compute_steady_state(spec)
     sg = solve(spec; method=:gensys)
@@ -2525,22 +2639,26 @@ end
     @test sp.eu == [1, 1]
 
     # a persistent forward+backward model exercises a nonzero routed solution
-    spec2 = @dsge begin
-        parameters: ρ = 0.7, β = 0.3
-        endogenous: y
-        exogenous: e
-        y[t] = ρ * y[t-1] + β * y[t+1] + e[t]
+    spec2 = @model DSGEMod53 begin
+        @parameters ρ = 0.7 β = 0.3
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = ρ * y[t-1] + β * y[t+1] + e[t]
+        end
     end
     spec2 = compute_steady_state(spec2)
     @test solve(spec2; method=:perturbation).eu == solve(spec2; method=:gensys).eu == [1, 1]
 end
 
 @testset "Gensys: default method" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
+    spec = @model DSGEMod54 begin
+        @parameters ρ = 0.9
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + ε[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec)  # should default to :gensys
@@ -2552,11 +2670,13 @@ end
 # ─────────────────────────────────────────────────────────────────────────────
 
 @testset "BK: AR(1) model" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    spec = @model DSGEMod55 begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:blanchard_kahn)
@@ -2567,11 +2687,13 @@ end
 end
 
 @testset "BK: agrees with gensys" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    spec = @model DSGEMod56 begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol_g = solve(spec; method=:gensys)
@@ -2585,11 +2707,13 @@ end
 # ─────────────────────────────────────────────────────────────────────────────
 
 @testset "Perfect foresight: AR(1) impulse" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    spec = @model DSGEMod57 begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
     end
     spec = compute_steady_state(spec)
     T_periods = 50
@@ -2608,11 +2732,13 @@ end
 end
 
 @testset "Perfect foresight: zero shocks = steady state" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    spec = @model DSGEMod58 begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
     end
     spec = compute_steady_state(spec)
     T_periods = 20
@@ -2623,12 +2749,14 @@ end
 end
 
 @testset "Perfect foresight: multi-variable" begin
-    spec = @dsge begin
-        parameters: ρ = 0.8, σ_y = 1.0, σ_k = 0.5
-        endogenous: y, k
-        exogenous: ε_y, ε_k
-        y[t] = ρ * y[t-1] + σ_y * ε_y[t]
-        k[t] = 0.5 * y[t] + σ_k * ε_k[t]
+    spec = @model DSGEMod59 begin
+        @parameters ρ = 0.8 σ_y = 1.0 σ_k = 0.5
+        @variables y, k
+        @shocks ε_y, ε_k
+        @equations begin
+            y[t] = ρ * y[t-1] + σ_y * ε_y[t]
+            k[t] = 0.5 * y[t] + σ_k * ε_k[t]
+        end
     end
     spec = compute_steady_state(spec)
     T_periods = 30
@@ -2645,11 +2773,13 @@ end
 end
 
 @testset "Perfect foresight: convergence diagnostics" begin
-    spec = @dsge begin
-        parameters: ρ = 0.5, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    spec = @model DSGEMod60 begin
+        @parameters ρ = 0.5 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
     end
     spec = compute_steady_state(spec)
     shocks = zeros(20, 1)
@@ -2661,11 +2791,13 @@ end
 end
 
 @testset "Perfect foresight: persistent shocks" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    spec = @model DSGEMod61 begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
     end
     spec = compute_steady_state(spec)
     T_periods = 40
@@ -2678,11 +2810,13 @@ end
 end
 
 @testset "Perfect foresight: requires steady state" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    spec = @model DSGEMod62 begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
     end
     # solve() auto-computes SS, so this should work
     pf = solve(spec; method=:perfect_foresight, T_periods=10)
@@ -2691,11 +2825,13 @@ end
 end
 
 @testset "Perfect foresight: show method" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    spec = @model DSGEMod63 begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
     end
     spec = compute_steady_state(spec)
     pf = solve(spec; method=:perfect_foresight, T_periods=10)
@@ -2707,11 +2843,13 @@ end
 end
 
 @testset "Perfect foresight: native damped Newton solver (#987)" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    spec = @model DSGEMod64 begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
     end
     spec = compute_steady_state(spec)
     shocks = zeros(30, 1)
@@ -2728,12 +2866,16 @@ end
 end
 
 @testset "Perfect foresight: NonlinearSolve box-constrained (non-binding)" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod65 begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     shocks = zeros(20, 1)
@@ -2751,12 +2893,16 @@ end
 
 @testset "Perfect foresight: box-constrained binding (escalation)" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod66 begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     shocks = zeros(30, 1)
@@ -2815,12 +2961,14 @@ end
 
 @testset "FEVD with n_endog > n_shocks" begin
     # 2 endogenous variables, 1 shock — tests non-square FEVD
-    spec = @dsge begin
-        parameters: ρ = 0.8, α = 0.5
-        endogenous: y, c
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
-        c[t] = α * y[t]
+    spec = @model DSGEMod67 begin
+        @parameters ρ = 0.8 α = 0.5
+        @variables y, c
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + ε[t]
+            c[t] = α * y[t]
+        end
     end
     sol = solve(spec)
     @test nvars(sol) == 2
@@ -2845,11 +2993,13 @@ end
 end
 
 @testset "plot_result works with DSGE IRF" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
+    spec = @model DSGEMod68 begin
+        @parameters ρ = 0.9
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + ε[t]
+        end
     end
     sol = solve(spec)
     irf_result = irf(sol, 20)
@@ -2872,11 +3022,15 @@ end
     end
     Y = reshape(y_true, :, 1)
 
-    spec = @dsge begin
-        parameters: ρ = 0.5  # starting guess
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
+    spec = @model DSGEMod69 begin
+        @parameters begin
+            ρ = 0.5  # starting guess
+        end
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + ε[t]
+        end
     end
 
     est = estimate_dsge(spec, Y, [:ρ]; method=:irf_matching, irf_horizon=10,
@@ -2899,11 +3053,13 @@ end
     end
     Y = reshape(y_true, :, 1)
 
-    spec = @dsge begin
-        parameters: ρ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
+    spec = @model DSGEMod70 begin
+        @parameters ρ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + ε[t]
+        end
     end
 
     est = estimate_dsge(spec, Y, [:ρ]; method=:euler_gmm, n_lags_instruments=4)
@@ -2914,11 +3070,13 @@ end
 end
 
 @testset "estimate_dsge: invalid method" begin
-    spec = @dsge begin
-        parameters: ρ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
+    spec = @model DSGEMod71 begin
+        @parameters ρ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + ε[t]
+        end
     end
     Y = randn(Random.Xoshiro(1405), 100, 1)
     @test_throws ArgumentError estimate_dsge(spec, Y, [:ρ]; method=:invalid)
@@ -2938,11 +3096,13 @@ end
     var_model = estimate_var(Y, 2)
     target = irf(var_model, 10; method=:cholesky)
 
-    spec = @dsge begin
-        parameters: ρ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
+    spec = @model DSGEMod72 begin
+        @parameters ρ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + ε[t]
+        end
     end
 
     est = estimate_dsge(spec, Y, [:ρ]; method=:irf_matching,
@@ -2958,11 +3118,13 @@ end
         T_obs = 300; y = zeros(T_obs)
         for t in 2:T_obs; y[t] = 0.8*y[t-1] + randn(rng); end
         Y = reshape(y, :, 1)
-        spec = @dsge begin
-            parameters: ρ = 0.5
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + ε[t]
+        spec = @model DSGEMod73 begin
+            @parameters ρ = 0.5
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + ε[t]
+            end
         end
         H = 10
         vm = estimate_var(Y, 4)
@@ -2995,11 +3157,13 @@ end
         T_obs = 400; y = zeros(T_obs)
         for t in 2:T_obs; y[t] = 0.8*y[t-1] + randn(rng); end
         Y = reshape(y, :, 1)
-        spec = @dsge begin
-            parameters: ρ = 0.5
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + ε[t]
+        spec = @model DSGEMod74 begin
+            @parameters ρ = 0.5
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + ε[t]
+            end
         end
         # Global seed stays: _estimate_irf_matching does not forward rng/seed to
         # its internal VAR bootstrap, so this is the only reproducibility handle.
@@ -3023,11 +3187,13 @@ end
     end
     Y = reshape(y_true, :, 1)
 
-    spec = @dsge begin
-        parameters: ρ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
+    spec = @model DSGEMod75 begin
+        @parameters ρ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + ε[t]
+        end
     end
 
     est = estimate_dsge(spec, Y, [:ρ]; method=:irf_matching, irf_horizon=10)
@@ -3074,11 +3240,13 @@ end
 end
 
 @testset "Full workflow: forward-looking model" begin
-    spec = @dsge begin
-        parameters: β = 0.5, σ = 1.0
-        endogenous: x
-        exogenous: ε
-        x[t] = β * x[t+1] + σ * ε[t]
+    spec = @model DSGEMod76 begin
+        @parameters β = 0.5 σ = 1.0
+        @variables x
+        @shocks ε
+        @equations begin
+            x[t] = β * x[t+1] + σ * ε[t]
+        end
     end
 
     # Solve with both methods
@@ -3111,11 +3279,13 @@ end
 # ─────────────────────────────────────────────────────────────────────────────
 
 @testset "refs() for DSGE" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
+    spec = @model DSGEMod77 begin
+        @parameters ρ = 0.9
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + ε[t]
+        end
     end
     sol = solve(spec)
 
@@ -3170,11 +3340,13 @@ end
     _suppress_warnings() do
     # Simple AR(1): y_t = rho * y_{t-1} + sigma * e_t
     rng = Random.Xoshiro(42)
-    spec = @dsge begin
-        parameters: rho = 0.7, sigma = 1.0
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + sigma * e[t]
+    spec = @model DSGEMod78 begin
+        @parameters rho = 0.7 sigma = 1.0
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + sigma * e[t]
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -3203,11 +3375,13 @@ end
 end
 
 @testset "DSGE SMM: invalid method still errors" begin
-    spec = @dsge begin
-        parameters: rho = 0.5
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model DSGEMod79 begin
+        @parameters rho = 0.5
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     Y = randn(Random.Xoshiro(1406), 100, 1)
     @test_throws ArgumentError estimate_dsge(spec, Y, [:rho]; method=:invalid)
@@ -3247,11 +3421,13 @@ end
 end
 
 @testset "analytical_moments: AR(1) matches theory" begin
-    spec = @dsge begin
-        parameters: rho = 0.9, sigma = 1.0
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + sigma * e[t]
+    spec = @model DSGEMod80 begin
+        @parameters rho = 0.9 sigma = 1.0
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + sigma * e[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -3265,12 +3441,14 @@ end
 end
 
 @testset "analytical_moments: 2D matches simulation" begin
-    spec = @dsge begin
-        parameters: rho = 0.8, sigma = 1.0
-        endogenous: y, x
-        exogenous: e_y, e_x
-        y[t] = rho * y[t-1] + sigma * e_y[t]
-        x[t] = 0.5 * y[t-1] + 0.5 * x[t-1] + e_x[t]
+    spec = @model DSGEMod81 begin
+        @parameters rho = 0.8 sigma = 1.0
+        @variables y, x
+        @shocks e_y, e_x
+        @equations begin
+            y[t] = rho * y[t-1] + sigma * e_y[t]
+            x[t] = 0.5 * y[t-1] + 0.5 * x[t-1] + e_x[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -3294,12 +3472,14 @@ end
     # the state↔control covariance one period (corr = ρ) and double-apply hx in
     # the autocovariance transition (autocorr(y,k) = ρ^(k+2)).
     rho, sig, alp = 0.7, 0.02, 0.4
-    spec = @dsge begin
-        parameters: rho_z = 0.7, sigma_z = 0.02, alpha = 0.4
-        endogenous: z, y
-        exogenous: eps_z
-        z[t] = rho_z * z[t-1] + sigma_z * eps_z[t]
-        y[t] = alpha * z[t]
+    spec = @model DSGEMod82 begin
+        @parameters rho_z = 0.7 sigma_z = 0.02 alpha = 0.4
+        @variables z, y
+        @shocks eps_z
+        @equations begin
+            z[t] = rho_z * z[t-1] + sigma_z * eps_z[t]
+            y[t] = alpha * z[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol1 = perturbation_solver(spec; order=1)
@@ -3319,12 +3499,14 @@ end
                                   lags=2, format=:gmm) atol = 1e-9
 
     # A control reading the LAGGED state stays correct: y[t] = κ·x[t-1]
-    lin = @dsge begin
-        parameters: ρ = 0.8, κ = 0.5, σ = 1.0
-        endogenous: x, y
-        exogenous: ε
-        x[t] = ρ * x[t-1] + σ * ε[t]
-        y[t] = κ * x[t-1]
+    lin = @model DSGEMod83 begin
+        @parameters ρ = 0.8 κ = 0.5 σ = 1.0
+        @variables x, y
+        @shocks ε
+        @equations begin
+            x[t] = ρ * x[t-1] + σ * ε[t]
+            y[t] = κ * x[t-1]
+        end
     end
     lin = compute_steady_state(lin)
     vx = 1 / (1 - 0.8^2)
@@ -3335,11 +3517,13 @@ end
 end
 
 @testset "analytical_moments: lags=0" begin
-    spec = @dsge begin
-        parameters: rho = 0.5
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model DSGEMod84 begin
+        @parameters rho = 0.5
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -3355,11 +3539,13 @@ end
 @testset "DSGE Analytical GMM Estimation" begin
     _suppress_warnings() do
     rng = Random.Xoshiro(42)
-    spec = @dsge begin
-        parameters: rho = 0.7, sigma = 1.0
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + sigma * e[t]
+    spec = @model DSGEMod85 begin
+        @parameters rho = 0.7 sigma = 1.0
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + sigma * e[t]
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -3383,11 +3569,13 @@ end
 
 @testset "DSGE Analytical GMM: lags kwarg" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.8
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model DSGEMod86 begin
+        @parameters rho = 0.8
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -3401,11 +3589,13 @@ end
 end
 
 @testset "DSGE estimate_dsge: invalid method error includes analytical_gmm" begin
-    spec = @dsge begin
-        parameters: rho = 0.5
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model DSGEMod87 begin
+        @parameters rho = 0.5
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     Y = randn(Random.Xoshiro(1407), 100, 1)
     @test_throws ArgumentError estimate_dsge(spec, Y, [:rho]; method=:invalid)
@@ -3436,13 +3626,15 @@ end
     @test regime.B[1, 1] == 0.5
 
     # OccBinSolution
-    spec = @dsge begin
-        parameters: rho = 0.5
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model DSGEMod88 begin
+        @parameters rho = 0.5
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
-    spec = compute_steady_state(spec)
+    spec = MacroEconometricModels._economy_to_compiled_spec(spec, compute_steady_state(spec))
 
     T_periods = 20
     n_endog = 1
@@ -3503,13 +3695,15 @@ end
 # ─────────────────────────────────────────────────────────────────────────────
 
 @testset "OccBin: parse_constraint" begin
-    spec = @dsge begin
-        parameters: rho = 0.5, phi = 1.5, sigma = 0.01
-        endogenous: y, pi_var, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        pi_var[t] = 0.5 * y[t]
-        i[t] = phi * pi_var[t]
+    spec = @model DSGEMod89 begin
+        @parameters rho = 0.5 phi = 1.5 sigma = 0.01
+        @variables y, pi_var, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            pi_var[t] = 0.5 * y[t]
+            i[t] = phi * pi_var[t]
+        end
     end
 
     c = parse_constraint(:(i[t] >= 0), spec)
@@ -3526,38 +3720,44 @@ end
 end
 
 @testset "OccBin: _derive_alternative_regime" begin
-    spec = @dsge begin
-        parameters: rho = 0.5, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = phi * y[t]
+    spec = @model DSGEMod90 begin
+        @parameters rho = 0.5 phi = 1.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = phi * y[t]
+        end
     end
-    spec = compute_steady_state(spec)
+    spec_ss = compute_steady_state(spec)
+    cspec = MacroEconometricModels._economy_to_compiled_spec(spec, spec_ss)
 
-    c = parse_constraint(:(i[t] >= 0), spec)
-    alt_spec = MacroEconometricModels._derive_alternative_regime(spec, c)
+    c = parse_constraint(:(i[t] >= 0), cspec)
+    alt_spec = MacroEconometricModels._derive_alternative_regime(cspec, c)
 
-    @test alt_spec.n_endog == spec.n_endog
-    @test alt_spec.endog == spec.endog
+    @test alt_spec.n_endog == cspec.n_endog
+    @test alt_spec.endog == cspec.endog
 
     y_ss = alt_spec.steady_state
     theta = alt_spec.param_values
-    eps_zero = zeros(spec.n_exog)
+    eps_zero = zeros(cspec.n_exog)
     resid = alt_spec.residual_fns[2](y_ss, y_ss, y_ss, eps_zero, theta)
     @test abs(resid) < 1e-10
 end
 
 @testset "OccBin: _extract_regime" begin
-    spec = @dsge begin
-        parameters: rho = 0.5
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model DSGEMod91 begin
+        @parameters rho = 0.5
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
-    spec = compute_steady_state(spec)
+    spec_ss = compute_steady_state(spec)
+    cspec = MacroEconometricModels._economy_to_compiled_spec(spec, spec_ss)
 
-    regime = MacroEconometricModels._extract_regime(spec)
+    regime = MacroEconometricModels._extract_regime(cspec)
     @test isa(regime, OccBinRegime{Float64})
     @test size(regime.A) == (1, 1)
     @test size(regime.B) == (1, 1)
@@ -3602,17 +3802,19 @@ end
 
 @testset "OccBin: one-constraint ZLB" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.9, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = phi * y[t]
+    spec = @model DSGEMod92 begin
+        @parameters rho = 0.9 phi = 1.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = phi * y[t]
+        end
     end
     spec = compute_steady_state(spec)
     constraint = parse_constraint(:(i[t] >= 0), spec)
 
-    shock_path = zeros(40, spec.n_exog)
+    shock_path = zeros(40, 1)
     shock_path[1, 1] = -2.0
 
     sol = occbin_solve(spec, constraint; shock_path=shock_path, nperiods=40)
@@ -3635,12 +3837,14 @@ end
 
 @testset "OccBin: no-binding case" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.5
-        endogenous: y, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = 0.5 * y[t]
+    spec = @model DSGEMod93 begin
+        @parameters rho = 0.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = 0.5 * y[t]
+        end
     end
     spec = compute_steady_state(spec)
     constraint = parse_constraint(:(i[t] >= -100.0), spec)
@@ -3657,21 +3861,24 @@ end
 
 @testset "OccBin: explicit alt_spec variant" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.9, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = phi * y[t]
+    spec = @model DSGEMod94 begin
+        @parameters rho = 0.9 phi = 1.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = phi * y[t]
+        end
     end
-    spec = compute_steady_state(spec)
-    constraint = parse_constraint(:(i[t] >= 0), spec)
-    alt_spec = MacroEconometricModels._derive_alternative_regime(spec, constraint)
+    spec_ss = compute_steady_state(spec)
+    cspec = MacroEconometricModels._economy_to_compiled_spec(spec, spec_ss)
+    constraint = parse_constraint(:(i[t] >= 0), cspec)
+    alt_spec = MacroEconometricModels._derive_alternative_regime(cspec, constraint)
 
-    shock_path = zeros(40, spec.n_exog)
+    shock_path = zeros(40, cspec.n_exog)
     shock_path[1, 1] = -2.0
 
-    sol = occbin_solve(spec, constraint, alt_spec;
+    sol = occbin_solve(cspec, constraint, alt_spec;
                        shock_path=shock_path, nperiods=40)
     @test isa(sol, OccBinSolution{Float64})
     @test sol.converged
@@ -3680,12 +3887,14 @@ end
 
 @testset "OccBin: leq constraint" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.9
-        endogenous: y, cap
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        cap[t] = y[t]
+    spec = @model DSGEMod95 begin
+        @parameters rho = 0.9
+        @variables y, cap
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            cap[t] = y[t]
+        end
     end
     spec = compute_steady_state(spec)
     constraint = parse_constraint(:(cap[t] <= 0.5), spec)
@@ -3696,7 +3905,7 @@ end
     sol = occbin_solve(spec, constraint; shock_path=shock_path, nperiods=30)
     @test sol.converged
     cap_idx = 2
-    ss_cap = spec.steady_state[cap_idx]
+    ss_cap = spec.values[cap_idx]
     # Linear path should violate the cap (in levels)
     @test maximum(sol.linear_path[:, cap_idx] .+ ss_cap) > 0.5
     # Piecewise path should respect the cap in levels (up to numerical tolerance)
@@ -3706,12 +3915,14 @@ end
 
 @testset "OccBin: show and report on solution" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.5
-        endogenous: y, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = 0.5 * y[t]
+    spec = @model DSGEMod96 begin
+        @parameters rho = 0.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = 0.5 * y[t]
+        end
     end
     spec = compute_steady_state(spec)
     constraint = parse_constraint(:(i[t] >= -100.0), spec)
@@ -3734,13 +3945,15 @@ end
 
 @testset "OccBin: two-constraint" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.8, phi = 1.5
-        endogenous: y, i, c
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = phi * y[t]
-        c[t] = 0.5 * y[t]
+    spec = @model DSGEMod97 begin
+        @parameters rho = 0.8 phi = 1.5
+        @variables y, i, c
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = phi * y[t]
+            c[t] = 0.5 * y[t]
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -3760,39 +3973,44 @@ end
     @test sum(sol.regime_history[:, 2]) > 0
 
     # Piecewise should respect both constraints
-    i_idx = findfirst(==(:i), spec.endog)
-    c_idx = findfirst(==(:c), spec.endog)
+    i_idx = findfirst(==(:i), spec.economy.compiled.endog)
+    c_idx = findfirst(==(:c), spec.economy.compiled.endog)
     @test minimum(sol.piecewise_path[:, i_idx]) >= -1e-8
     @test minimum(sol.piecewise_path[:, c_idx]) >= -1e-8
     end
 end
 
 @testset "OccBin defining equation by name (#635)" begin
-    spec = @dsge begin
-        parameters: rho = 0.5, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = phi * y[t]
+    spec = @model DSGEMod98 begin
+        @parameters rho = 0.5 phi = 1.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = phi * y[t]
+        end
     end
-    spec = compute_steady_state(spec)
+    spec_ss = compute_steady_state(spec)
+    cspec = MacroEconometricModels._economy_to_compiled_spec(spec, spec_ss)
     M = MacroEconometricModels
-    @test M._defining_equation_index(spec, :y) == 1
-    @test M._defining_equation_index(spec, :i) == 2
+    @test M._defining_equation_index(cspec, :y) == 1
+    @test M._defining_equation_index(cspec, :i) == 2
     # uniquely defined y and i no longer collide (the Jacobian heuristic is gone)
-    c_y = parse_constraint(:(y[t] >= -10.0), spec)
-    c_i = parse_constraint(:(i[t] >= 0.0), spec)
-    sol = occbin_solve(spec, c_y, c_i; shock_path=zeros(10, 1), nperiods=10)
+    c_y = parse_constraint(:(y[t] >= -10.0), spec_ss)
+    c_i = parse_constraint(:(i[t] >= 0.0), spec_ss)
+    sol = occbin_solve(spec_ss, c_y, c_i; shock_path=zeros(10, 1), nperiods=10)
     @test sol isa OccBinSolution{Float64}
 end
 
 @testset "OccBin same defining equation collision (#635)" begin
-    spec = @dsge begin
-        parameters: rho = 0.5, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = phi * y[t]
+    spec = @model DSGEMod99 begin
+        @parameters rho = 0.5 phi = 1.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = phi * y[t]
+        end
     end
     spec = compute_steady_state(spec)
     c1 = parse_constraint(:(i[t] >= 0.0), spec)
@@ -3801,12 +4019,14 @@ end
 end
 
 @testset "OccBin no defining equation throws (#635)" begin
-    spec = @dsge begin
-        parameters: rho = 0.5, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        0 = i[t] - phi * y[t]
+    spec = @model DSGEMod100 begin
+        @parameters rho = 0.5 phi = 1.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            0 = i[t] - phi * y[t]
+        end
     end
     spec = compute_steady_state(spec)
     c = parse_constraint(:(i[t] >= 0), spec)
@@ -3814,47 +4034,56 @@ end
 end
 
 @testset "OccBin several defining equations throws (#635)" begin
-    spec = @dsge begin
-        parameters: rho = 0.5, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        taylor: i[t] = phi * y[t]
-        shadow: i[t] = 0.5 * y[t]
+    spec = @model DSGEMod101 begin
+        @parameters rho = 0.5 phi = 1.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            :taylor => i[t] = phi * y[t]
+            :shadow => i[t] = 0.5 * y[t]
+        end
     end
     spec = compute_steady_state(spec)
     c = parse_constraint(:(i[t] >= 0), spec)
     @test_throws ArgumentError occbin_solve(spec, c; shock_path=zeros(10, 1), nperiods=10)
 end
 
-@testset "OccBin: Expr constraint and @dsge constraint: (#635)" begin
+@testset "OccBin: Expr constraint and @constraints complementarity (#635)" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.9, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        constraint: i[t] >= 0
-        y[t] = rho * y[t-1] + e[t]
-        taylor: i[t] = phi * y[t]
+    spec = @model DSGEMod102 begin
+        @parameters rho = 0.9 phi = 1.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            :taylor => i[t] = phi * y[t]
+        end
+        @constraints begin
+            (i[t] >= 0) ⟂ :taylor
+        end
     end
-    spec = compute_steady_state(spec)
+    spec_ss = compute_steady_state(spec)
+    cspec = MacroEconometricModels._economy_to_compiled_spec(spec, spec_ss)
     shock_path = zeros(40, 1)
     shock_path[1, 1] = -2.0
-    sol = occbin_solve(spec, :(i[t] >= 0); shock_path=shock_path, nperiods=40)
+    sol = occbin_solve(spec_ss, :(i[t] >= 0); shock_path=shock_path, nperiods=40)
     @test sol.converged
     @test minimum(sol.piecewise_path[:, 2]) >= -1e-8
-    @test haskey(spec.equations[2].regimes, :binding)
+    @test haskey(cspec.equations[2].regimes, :binding)
     end
 end
 
 @testset "OccBin: two-constraint no-binding" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.5
-        endogenous: y, i, c
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = 0.5 * y[t]
-        c[t] = 0.3 * y[t]
+    spec = @model DSGEMod103 begin
+        @parameters rho = 0.5
+        @variables y, i, c
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = 0.5 * y[t]
+            c[t] = 0.3 * y[t]
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -3873,15 +4102,17 @@ end
 
 @testset "OccBin: two-constraint with explicit alt_specs" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.8, phi = 1.5
-        endogenous: y, i, c
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = phi * y[t]
-        c[t] = 0.5 * y[t]
+    spec = @model DSGEMod104 begin
+        @parameters rho = 0.8 phi = 1.5
+        @variables y, i, c
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = phi * y[t]
+            c[t] = 0.5 * y[t]
+        end
     end
-    spec = compute_steady_state(spec)
+    spec = MacroEconometricModels._economy_to_compiled_spec(spec, compute_steady_state(spec))
 
     c1 = parse_constraint(:(i[t] >= 0), spec)
     c2 = parse_constraint(:(c[t] >= 0), spec)
@@ -3904,13 +4135,15 @@ end
 
 @testset "OccBin: two-constraint curb_retrench" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.8, phi = 1.5
-        endogenous: y, i, c
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = phi * y[t]
-        c[t] = 0.5 * y[t]
+    spec = @model DSGEMod105 begin
+        @parameters rho = 0.8 phi = 1.5
+        @variables y, i, c
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = phi * y[t]
+            c[t] = 0.5 * y[t]
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -3943,13 +4176,15 @@ end
 
 @testset "OccBin: two-constraint show/report" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.5
-        endogenous: y, i, c
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = 0.5 * y[t]
-        c[t] = 0.3 * y[t]
+    spec = @model DSGEMod106 begin
+        @parameters rho = 0.5
+        @variables y, i, c
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = 0.5 * y[t]
+            c[t] = 0.3 * y[t]
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -3975,12 +4210,14 @@ end
 
 @testset "OccBin: refs()" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.9, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = phi * y[t]
+    spec = @model DSGEMod107 begin
+        @parameters rho = 0.9 phi = 1.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = phi * y[t]
+        end
     end
     spec = compute_steady_state(spec)
     constraint = parse_constraint(:(i[t] >= 0), spec)
@@ -4005,12 +4242,14 @@ end
 
 @testset "OccBin: occbin_irf one-constraint" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.9, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = phi * y[t]
+    spec = @model DSGEMod108 begin
+        @parameters rho = 0.9 phi = 1.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = phi * y[t]
+        end
     end
     spec = compute_steady_state(spec)
     constraint = parse_constraint(:(i[t] >= 0), spec)
@@ -4034,12 +4273,14 @@ end
 
 @testset "OccBin: occbin_irf no-binding" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.5, phi = 1.0
-        endogenous: y, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = phi * y[t]
+    spec = @model DSGEMod109 begin
+        @parameters rho = 0.5 phi = 1.0
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = phi * y[t]
+        end
     end
     spec = compute_steady_state(spec)
     constraint = parse_constraint(:(i[t] >= -100.0), spec)
@@ -4052,13 +4293,15 @@ end
 
 @testset "OccBin: occbin_irf two-constraint" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.8, phi = 1.5
-        endogenous: y, i, c
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = phi * y[t]
-        c[t] = 0.5 * y[t]
+    spec = @model DSGEMod110 begin
+        @parameters rho = 0.8 phi = 1.5
+        @variables y, i, c
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = phi * y[t]
+            c[t] = 0.5 * y[t]
+        end
     end
     spec = compute_steady_state(spec)
     c1 = parse_constraint(:(i[t] >= 0), spec)
@@ -4072,11 +4315,13 @@ end
 end
 
 @testset "OccBin: occbin_irf invalid shock_idx" begin
-    spec = @dsge begin
-        parameters: rho = 0.5
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
+    spec = @model DSGEMod111 begin
+        @parameters rho = 0.5
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+        end
     end
     spec = compute_steady_state(spec)
     constraint = parse_constraint(:(y[t] >= -10.0), spec)
@@ -4087,12 +4332,14 @@ end
 
 @testset "OccBin: occbin_irf show" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.9, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = phi * y[t]
+    spec = @model DSGEMod112 begin
+        @parameters rho = 0.9 phi = 1.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = phi * y[t]
+        end
     end
     spec = compute_steady_state(spec)
     constraint = parse_constraint(:(i[t] >= 0), spec)
@@ -4112,22 +4359,26 @@ end
 
 @testset "OccBin: explicit alternative spec" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.9, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = phi * y[t]
+    spec = @model DSGEMod113 begin
+        @parameters rho = 0.9 phi = 1.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = phi * y[t]
+        end
     end
     spec = compute_steady_state(spec)
 
     # Explicit alternative: i[t] = 0 (ZLB)
-    alt_spec = @dsge begin
-        parameters: rho = 0.9, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = 0.0
+    alt_spec = @model DSGEMod114 begin
+        @parameters rho = 0.9 phi = 1.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = 0.0
+        end
     end
     alt_spec = compute_steady_state(alt_spec)
 
@@ -4143,12 +4394,14 @@ end
 
 @testset "OccBin: <= constraint direction" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.5
-        endogenous: y, debt
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        debt[t] = 0.8 * y[t]
+    spec = @model DSGEMod115 begin
+        @parameters rho = 0.5
+        @variables y, debt
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            debt[t] = 0.8 * y[t]
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -4167,12 +4420,14 @@ end
 end
 
 @testset "OccBin: maxiter warning" begin
-    spec = @dsge begin
-        parameters: rho = 0.99
-        endogenous: y, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = 1.5 * y[t]
+    spec = @model DSGEMod116 begin
+        @parameters rho = 0.99
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = 1.5 * y[t]
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -4188,12 +4443,14 @@ end
 
 @testset "OccBin: show/report for OccBinSolution" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.9, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = phi * y[t]
+    spec = @model DSGEMod117 begin
+        @parameters rho = 0.9 phi = 1.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = phi * y[t]
+        end
     end
     spec = compute_steady_state(spec)
     constraint = parse_constraint(:(i[t] >= 0), spec)
@@ -4214,12 +4471,14 @@ end
 end
 
 @testset "OccBin: constraint parsing edge cases" begin
-    spec = @dsge begin
-        parameters: rho = 0.5
-        endogenous: y, z
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        z[t] = y[t]
+    spec = @model DSGEMod118 begin
+        @parameters rho = 0.5
+        @variables y, z
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            z[t] = y[t]
+        end
     end
 
     # Invalid variable
@@ -4233,41 +4492,59 @@ end
 end
 
 @testset "OccBin equation ordering independence" begin
-    nk_swap = @dsge begin
-        parameters: β = 0.99, σ_c = 1.0, κ = 0.3, φ_π = 1.5, φ_y = 0.5,
-                    ρ_d = 0.8, σ_d = 0.01
-        endogenous: y, π, R, d
-        exogenous: ε_d
-
-        y[t] = y[t+1] - (1 / σ_c) * (R[t] - π[t+1]) + d[t]
-        R[t] = φ_π * π[t] + φ_y * y[t]
-        π[t] = β * π[t+1] + κ * y[t]
-        d[t] = ρ_d * d[t-1] + σ_d * ε_d[t]
+    nk_swap = @model DSGEMod119 begin
+        @parameters begin
+            β = 0.99
+            σ_c = 1.0
+            κ = 0.3
+            φ_π = 1.5
+            φ_y = 0.5
+            ρ_d = 0.8
+            σ_d = 0.01
+        end
+        @variables y, π, R, d
+        @shocks ε_d
+        @equations begin
+            y[t] = y[t+1] - (1 / σ_c) * (R[t] - π[t+1]) + d[t]
+            R[t] = φ_π * π[t] + φ_y * y[t]
+            π[t] = β * π[t+1] + κ * y[t]
+            d[t] = ρ_d * d[t-1] + σ_d * ε_d[t]
+        end
     end
 
-    nk_std = @dsge begin
-        parameters: β = 0.99, σ_c = 1.0, κ = 0.3, φ_π = 1.5, φ_y = 0.5,
-                    ρ_d = 0.8, σ_d = 0.01
-        endogenous: y, π, R, d
-        exogenous: ε_d
-
-        y[t] = y[t+1] - (1 / σ_c) * (R[t] - π[t+1]) + d[t]
-        π[t] = β * π[t+1] + κ * y[t]
-        R[t] = φ_π * π[t] + φ_y * y[t]
-        d[t] = ρ_d * d[t-1] + σ_d * ε_d[t]
+    nk_std = @model DSGEMod120 begin
+        @parameters begin
+            β = 0.99
+            σ_c = 1.0
+            κ = 0.3
+            φ_π = 1.5
+            φ_y = 0.5
+            ρ_d = 0.8
+            σ_d = 0.01
+        end
+        @variables y, π, R, d
+        @shocks ε_d
+        @equations begin
+            y[t] = y[t+1] - (1 / σ_c) * (R[t] - π[t+1]) + d[t]
+            π[t] = β * π[t+1] + κ * y[t]
+            R[t] = φ_π * π[t] + φ_y * y[t]
+            d[t] = ρ_d * d[t-1] + σ_d * ε_d[t]
+        end
     end
 
-    nk_swap = compute_steady_state(nk_swap)
-    nk_std = compute_steady_state(nk_std)
+    nk_swap_ss = compute_steady_state(nk_swap)
+    nk_std_ss = compute_steady_state(nk_std)
 
     M = MacroEconometricModels
+    nk_swap_cs = M._economy_to_compiled_spec(nk_swap, nk_swap_ss)
+    nk_std_cs = M._economy_to_compiled_spec(nk_std, nk_std_ss)
     # Taylor is the unique `defines === :R` equation even when it is not row 3.
     # (This NK has SS R=0, so a full OccBin path with R[t]>=0 is singular;
     #  path equality is covered by the simple ZLB specs above.)
-    @test M._defining_equation_index(nk_swap, :R) == 2
-    @test M._defining_equation_index(nk_std, :R) == 3
-    @test nk_swap.equations[2].defines === :R
-    @test nk_std.equations[3].defines === :R
+    @test M._defining_equation_index(nk_swap_cs, :R) == 2
+    @test M._defining_equation_index(nk_std_cs, :R) == 3
+    @test nk_swap_cs.equations[2].defines === :R
+    @test nk_std_cs.equations[3].defines === :R
 end
 
 @testset "OccBin divergence detection" begin
@@ -4301,16 +4578,24 @@ end
 end
 
 @testset "OccBin constraints stored in solution" begin
-    nk = @dsge begin
-        parameters: β = 0.99, σ_c = 1.0, κ = 0.3, φ_π = 1.5, φ_y = 0.5,
-                    ρ_d = 0.8, σ_d = 0.01
-        endogenous: y, π, R, d
-        exogenous: ε_d
-
-        y[t] = y[t+1] - (1 / σ_c) * (R[t] - π[t+1]) + d[t]
-        π[t] = β * π[t+1] + κ * y[t]
-        R[t] = φ_π * π[t] + φ_y * y[t]
-        d[t] = ρ_d * d[t-1] + σ_d * ε_d[t]
+    nk = @model DSGEMod121 begin
+        @parameters begin
+            β = 0.99
+            σ_c = 1.0
+            κ = 0.3
+            φ_π = 1.5
+            φ_y = 0.5
+            ρ_d = 0.8
+            σ_d = 0.01
+        end
+        @variables y, π, R, d
+        @shocks ε_d
+        @equations begin
+            y[t] = y[t+1] - (1 / σ_c) * (R[t] - π[t+1]) + d[t]
+            π[t] = β * π[t+1] + κ * y[t]
+            R[t] = φ_π * π[t] + φ_y * y[t]
+            d[t] = ρ_d * d[t-1] + σ_d * ε_d[t]
+        end
     end
     nk = compute_steady_state(nk)
     constraint = parse_constraint(:(R[t] >= 0), nk)
@@ -4323,16 +4608,24 @@ end
 end
 
 @testset "OccBin: irf(OccBinSolution) dispatch" begin
-    nk = @dsge begin
-        parameters: β = 0.99, σ_c = 1.0, κ = 0.3, φ_π = 1.5, φ_y = 0.5,
-                    ρ_d = 0.8, σ_d = 0.01
-        endogenous: y, π, R, d
-        exogenous: ε_d
-
-        y[t] = y[t+1] - (1 / σ_c) * (R[t] - π[t+1]) + d[t]
-        π[t] = β * π[t+1] + κ * y[t]
-        R[t] = φ_π * π[t] + φ_y * y[t]
-        d[t] = ρ_d * d[t-1] + σ_d * ε_d[t]
+    nk = @model DSGEMod122 begin
+        @parameters begin
+            β = 0.99
+            σ_c = 1.0
+            κ = 0.3
+            φ_π = 1.5
+            φ_y = 0.5
+            ρ_d = 0.8
+            σ_d = 0.01
+        end
+        @variables y, π, R, d
+        @shocks ε_d
+        @equations begin
+            y[t] = y[t+1] - (1 / σ_c) * (R[t] - π[t+1]) + d[t]
+            π[t] = β * π[t+1] + κ * y[t]
+            R[t] = φ_π * π[t] + φ_y * y[t]
+            d[t] = ρ_d * d[t-1] + σ_d * ε_d[t]
+        end
     end
     nk = compute_steady_state(nk)
     constraint = parse_constraint(:(R[t] >= 0), nk)
@@ -4359,12 +4652,14 @@ end
 
 @testset "OccBin: plot_result OccBinIRF" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.9, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = phi * y[t]
+    spec = @model DSGEMod123 begin
+        @parameters rho = 0.9 phi = 1.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = phi * y[t]
+        end
     end
     spec = compute_steady_state(spec)
     constraint = parse_constraint(:(i[t] >= 0), spec)
@@ -4379,12 +4674,14 @@ end
 
 @testset "OccBin: plot_result OccBinSolution" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: rho = 0.9, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = phi * y[t]
+    spec = @model DSGEMod124 begin
+        @parameters rho = 0.9 phi = 1.5
+        @variables y, i
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + e[t]
+            i[t] = phi * y[t]
+        end
     end
     spec = compute_steady_state(spec)
     constraint = parse_constraint(:(i[t] >= 0), spec)
@@ -4399,16 +4696,26 @@ end
 end
 
 @testset "DSGE Display (#57)" begin
-    spec = @dsge begin
-        parameters: β = 0.99, σ = 1.0, κ = 0.3, φ_π = 1.5, φ_y = 0.5, ρ = 0.8
-        endogenous: y, π, R, d
-        exogenous: ε_d
-
-        y[t] = y[t+1] - (1 / σ) * (R[t] - π[t+1]) + d[t]
-        π[t] = β * π[t+1] + κ * y[t]
-        R[t] = φ_π * π[t] + φ_y * y[t]
-        d[t] = ρ * d[t-1] + σ * ε_d[t]
+    spec = @model DSGEMod125 begin
+        @parameters begin
+            β = 0.99
+            σ = 1.0
+            κ = 0.3
+            φ_π = 1.5
+            φ_y = 0.5
+            ρ = 0.8
+        end
+        @variables y, π, R, d
+        @shocks ε_d
+        @equations begin
+            y[t] = y[t+1] - (1 / σ) * (R[t] - π[t+1]) + d[t]
+            π[t] = β * π[t+1] + κ * y[t]
+            R[t] = φ_π * π[t] + φ_y * y[t]
+            d[t] = ρ * d[t-1] + σ * ε_d[t]
+        end
     end
+
+    cspec = MacroEconometricModels._economy_to_compiled_spec(spec; include_steady_state=false)
 
     # ── _sym_to_latex ──
     @testset "_sym_to_latex" begin
@@ -4449,7 +4756,7 @@ end
         @test occursin("d", txt_shock)
 
         # Full equation (RHS only — = sign rendered by _equation_to_display)
-        eq_text = MacroEconometricModels._expr_to_text(spec.equations[2], endog, exog, params)
+        eq_text = MacroEconometricModels._expr_to_text(cspec.equations[2], endog, exog, params)
         @test occursin("β", eq_text) || occursin("π", eq_text)
         @test occursin("κ", eq_text)
     end
@@ -4474,7 +4781,7 @@ end
         @test occursin("\\frac", latex_div)
 
         # Subscripted shock
-        eq_latex = MacroEconometricModels._expr_to_latex(spec.equations[4], endog, exog, params)
+        eq_latex = MacroEconometricModels._expr_to_latex(cspec.equations[4], endog, exog, params)
         @test occursin("\\rho", eq_latex)
         @test occursin("\\varepsilon", eq_latex)
     end
@@ -4483,7 +4790,7 @@ end
     @testset "show text backend" begin
         with_display_backend(:text) do
             io = IOBuffer()
-            show(io, spec)
+            show(io, cspec)
             output = String(take!(io))
 
             @test occursin("DSGE Model", output)
@@ -4496,7 +4803,7 @@ end
             @test occursin("E_t", output)
 
             # report() should not error
-            @test report(devnull, spec) === nothing
+            @test report(devnull, cspec) === nothing
         end
     end
 
@@ -4504,7 +4811,7 @@ end
     @testset "show latex backend" begin
         with_display_backend(:latex) do
             io = IOBuffer()
-            show(io, spec)
+            show(io, cspec)
             output = String(take!(io))
 
             @test occursin("\\begin{align}", output)
@@ -4520,7 +4827,7 @@ end
     @testset "show html backend" begin
         with_display_backend(:html) do
             io = IOBuffer()
-            show(io, spec)
+            show(io, cspec)
             output = String(take!(io))
 
             @test occursin("<div", output)
@@ -4532,14 +4839,17 @@ end
 
     # ── Spec without steady state ──
     @testset "show without steady state" begin
-        spec_noss = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec_noss = @model DSGEMod126 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
+        cspec_noss = MacroEconometricModels._economy_to_compiled_spec(spec_noss; include_steady_state=false)
         io = IOBuffer()
-        show(io, spec_noss)
+        show(io, cspec_noss)
         output = String(take!(io))
         @test occursin("1", output)  # 1 equation
         @test !occursin("Steady State", output)
@@ -4550,13 +4860,16 @@ end
 # Section 23: Augmentation — Deep Lags, Deep Leads, News Shocks (#54)
 # ─────────────────────────────────────────────────────────────────────────────
 
-@testset "Augmentation: @dsge with news shock (#54)" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ_0 = 0.01, σ_3 = 0.007
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ_0 * ε[t] + σ_3 * ε[t-3]
+@testset "Augmentation: @model with news shock (#54)" begin
+    econ = @model DSGEMod127 begin
+        @parameters ρ = 0.9 σ_0 = 0.01 σ_3 = 0.007
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ_0 * ε[t] + σ_3 * ε[t-3]
+        end
     end
+    spec = MacroEconometricModels._economy_to_compiled_spec(econ; include_steady_state=false)
     @test spec.augmented == true
     @test spec.n_original_endog == 1
     @test spec.original_endog == [:y]
@@ -4566,13 +4879,16 @@ end
     @test length(spec.equations) == 4  # 1 user + 3 identity
 end
 
-@testset "Augmentation: @dsge with deep endogenous lag (#54)" begin
-    spec = @dsge begin
-        parameters: a1 = 0.5, a2 = 0.3, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = a1 * y[t-1] + a2 * y[t-2] + σ * ε[t]
+@testset "Augmentation: @model with deep endogenous lag (#54)" begin
+    econ = @model DSGEMod128 begin
+        @parameters a1 = 0.5 a2 = 0.3 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = a1 * y[t-1] + a2 * y[t-2] + σ * ε[t]
+        end
     end
+    spec = MacroEconometricModels._economy_to_compiled_spec(econ; include_steady_state=false)
     @test spec.augmented == true
     @test spec.n_original_endog == 1
     @test spec.n_endog == 2  # y + 1 lag auxiliary
@@ -4580,12 +4896,15 @@ end
 end
 
 @testset "Augmentation: backward compat — no augmentation needed (#54)" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    econ = @model DSGEMod129 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
     end
+    spec = MacroEconometricModels._economy_to_compiled_spec(econ; include_steady_state=false)
     @test spec.augmented == false
     @test spec.n_original_endog == spec.n_endog
     @test spec.original_endog == spec.endog
@@ -4593,13 +4912,16 @@ end
     @test spec.max_lead == 1
 end
 
-@testset "Augmentation: @dsge with deep lead (#54)" begin
-    spec = @dsge begin
-        parameters: a = 0.3, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = a * y[t+2] + σ * ε[t]
+@testset "Augmentation: @model with deep lead (#54)" begin
+    econ = @model DSGEMod130 begin
+        @parameters a = 0.3 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = a * y[t+2] + σ * ε[t]
+        end
     end
+    spec = MacroEconometricModels._economy_to_compiled_spec(econ; include_steady_state=false)
     @test spec.augmented == true
     @test spec.n_original_endog == 1
     @test spec.n_endog == 2  # y + 1 fwd auxiliary
@@ -4607,13 +4929,15 @@ end
 end
 
 @testset "Augmentation: solve and simulate AR(2) (#54)" begin
-    spec = @dsge begin
-        parameters: a1 = 0.5, a2 = 0.3, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = a1 * y[t-1] + a2 * y[t-2] + σ * ε[t]
+    spec = @model DSGEMod131 begin
+        @parameters a1 = 0.5 a2 = 0.3 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = a1 * y[t-1] + a2 * y[t-2] + σ * ε[t]
+        end
     end
-    spec = compute_steady_state(spec; initial_guess=zeros(spec.n_endog))
+    spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
 
     @test is_determined(sol)
@@ -4637,13 +4961,15 @@ end
 @testset "Augmentation: news shock IRF timing (#54)" begin
     # Pure news shock model: y[t] = σ_0 * ε[t] + σ_3 * ε[t-3]
     # No persistence (no y[t-1] term), so shock effects are isolated
-    spec = @dsge begin
-        parameters: σ_0 = 1.0, σ_3 = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = σ_0 * ε[t] + σ_3 * ε[t-3]
+    spec = @model DSGEMod132 begin
+        @parameters σ_0 = 1.0 σ_3 = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = σ_0 * ε[t] + σ_3 * ε[t-3]
+        end
     end
-    spec = compute_steady_state(spec; initial_guess=zeros(spec.n_endog))
+    spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
 
     @test is_determined(sol)
@@ -4660,12 +4986,15 @@ end
 end
 
 @testset "Augmentation: display shows original equations (#54)" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ_0 = 0.01, σ_3 = 0.007
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ_0 * ε[t] + σ_3 * ε[t-3]
+    econ = @model DSGEMod133 begin
+        @parameters ρ = 0.9 σ_0 = 0.01 σ_3 = 0.007
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ_0 * ε[t] + σ_3 * ε[t-3]
+        end
     end
+    spec = MacroEconometricModels._economy_to_compiled_spec(econ; include_steady_state=false)
 
     # Text display
     io = IOBuffer()
@@ -4699,12 +5028,15 @@ end
     @test !occursin("__news", html_output)
 
     # Non-augmented model should NOT show augmented state dim
-    spec2 = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    econ2 = @model DSGEMod134 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
     end
+    spec2 = MacroEconometricModels._economy_to_compiled_spec(econ2; include_steady_state=false)
     io4 = IOBuffer()
     show(io4, spec2)
     output2 = String(take!(io4))
@@ -4717,18 +5049,21 @@ end
 
 @testset "News Shocks: Full Pipeline (#54)" begin
     # Beaudry-Portier style: technology with news component
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ_0 = 0.01, σ_4 = 0.007
-        endogenous: A, Y
-        exogenous: ε_A
-        A[t] = ρ * A[t-1] + σ_0 * ε_A[t] + σ_4 * ε_A[t-4]
-        Y[t] = A[t]
-        steady_state = begin
-            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]  # A, Y + 4 news aux
+    spec = @model DSGEMod135 begin
+        @parameters ρ = 0.9 σ_0 = 0.01 σ_4 = 0.007
+        @variables A, Y
+        @shocks ε_A
+        @equations begin
+            A[t] = ρ * A[t-1] + σ_0 * ε_A[t] + σ_4 * ε_A[t-4]
+            Y[t] = A[t]
+        end
+        @steady_state begin
+            A = 0.0
+            Y = 0.0
         end
     end
-    spec = compute_steady_state(spec)
-    sol = solve(spec; method=:gensys)
+    spec_ss = compute_steady_state(spec)
+    sol = solve(spec_ss; method=:gensys)
 
     @test is_determined(sol)
     @test sol.spec.augmented
@@ -4752,27 +5087,32 @@ end
 
     # Display
     io = IOBuffer()
-    show(io, spec)
+    show(io, sol.spec)
     output = String(take!(io))
     @test occursin("Augmented state dim", output)
     @test !occursin("__news", output)
 end
 
 @testset "Higher-Order Lead: y[t+2] (#54)" begin
-    spec = @dsge begin
-        parameters: a = 0.3, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = a * y[t+2] + σ * ε[t]
-        steady_state = [0.0, 0.0]  # y + 1 fwd auxiliary
+    econ = @model DSGEMod136 begin
+        @parameters a = 0.3 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = a * y[t+2] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
-    spec = compute_steady_state(spec)
-    @test spec.augmented
-    @test spec.max_lead == 2
-    @test spec.n_endog == 2
+    spec_ss = compute_steady_state(econ)
+    cspec = MacroEconometricModels._economy_to_compiled_spec(econ, spec_ss)
+    @test cspec.augmented
+    @test cspec.max_lead == 2
+    @test cspec.n_endog == 2
 
     # y[t] = a*y[t+2] may be indeterminate — test what gensys reports
-    sol = solve(spec; method=:gensys)
+    sol = solve(spec_ss; method=:gensys)
 
     # Whether determined or not, IRF filtering should work
     ir = irf(sol, 10)
@@ -4781,21 +5121,24 @@ end
 end
 
 @testset "Mixed: deep lag + news shock (#54)" begin
-    spec = @dsge begin
-        parameters: a1 = 0.4, a2 = 0.2, σ_0 = 1.0, σ_2 = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = a1 * y[t-1] + a2 * y[t-2] + σ_0 * ε[t] + σ_2 * ε[t-2]
-        steady_state = begin
-            zeros(4)  # y + 1 lag aux + 2 news aux
+    econ = @model DSGEMod137 begin
+        @parameters a1 = 0.4 a2 = 0.2 σ_0 = 1.0 σ_2 = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = a1 * y[t-1] + a2 * y[t-2] + σ_0 * ε[t] + σ_2 * ε[t-2]
+        end
+        @steady_state begin
+            y = 0.0
         end
     end
-    spec = compute_steady_state(spec)
-    @test spec.augmented
-    @test spec.n_original_endog == 1
-    @test spec.n_endog == 4  # y + __lag_y_1 + __news_ε_1 + __news_ε_2
+    spec_ss = compute_steady_state(econ)
+    cspec = MacroEconometricModels._economy_to_compiled_spec(econ, spec_ss)
+    @test cspec.augmented
+    @test cspec.n_original_endog == 1
+    @test cspec.n_endog == 4  # y + __lag_y_1 + __news_ε_1 + __news_ε_2
 
-    sol = solve(spec; method=:gensys)
+    sol = solve(spec_ss; method=:gensys)
     @test is_determined(sol)
 
     ir = irf(sol, 20)
@@ -4803,12 +5146,16 @@ end
 end
 
 @testset "Augmentation: analytical_moments with news (#54)" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ_0 = 0.01, σ_2 = 0.005
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ_0 * ε[t] + σ_2 * ε[t-2]
-        steady_state = [0.0, 0.0, 0.0]  # y + 2 news aux
+    spec = @model DSGEMod138 begin
+        @parameters ρ = 0.9 σ_0 = 0.01 σ_2 = 0.005
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ_0 * ε[t] + σ_2 * ε[t-2]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:gensys)
@@ -4827,12 +5174,15 @@ end
 
 @testset "Augmentation: metadata correctness (#54)" begin
     # No augmentation needed
-    spec1 = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    econ1 = @model DSGEMod139 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
     end
+    spec1 = MacroEconometricModels._economy_to_compiled_spec(econ1; include_steady_state=false)
     @test !spec1.augmented
     @test spec1.n_original_endog == spec1.n_endog
     @test spec1.original_endog == spec1.endog
@@ -4840,12 +5190,15 @@ end
     @test spec1.max_lead == 1
 
     # Deep lag only
-    spec2 = @dsge begin
-        parameters: a1 = 0.5, a2 = 0.3, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = a1 * y[t-1] + a2 * y[t-2] + σ * ε[t]
+    econ2 = @model DSGEMod140 begin
+        @parameters a1 = 0.5 a2 = 0.3 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = a1 * y[t-1] + a2 * y[t-2] + σ * ε[t]
+        end
     end
+    spec2 = MacroEconometricModels._economy_to_compiled_spec(econ2; include_steady_state=false)
     @test spec2.augmented
     @test spec2.max_lag == 2
     @test spec2.max_lead == 1
@@ -4853,25 +5206,33 @@ end
     @test spec2.n_endog == 2
 
     # News shock only
-    spec3 = @dsge begin
-        parameters: σ_0 = 0.01, σ_3 = 0.007
-        endogenous: y
-        exogenous: ε
-        y[t] = σ_0 * ε[t] + σ_3 * ε[t-3]
-        steady_state = [0.0, 0.0, 0.0, 0.0]
+    econ3 = @model DSGEMod141 begin
+        @parameters σ_0 = 0.01 σ_3 = 0.007
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = σ_0 * ε[t] + σ_3 * ε[t-3]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
+    spec3 = MacroEconometricModels._economy_to_compiled_spec(econ3; include_steady_state=false)
     @test spec3.augmented
     @test spec3.max_lag == 3
     @test spec3.n_original_endog == 1
     @test spec3.n_endog == 4  # y + 3 news aux
 
     # Deep lead only
-    spec4 = @dsge begin
-        parameters: a = 0.3, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = a * y[t+2] + σ * ε[t]
+    econ4 = @model DSGEMod142 begin
+        @parameters a = 0.3 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = a * y[t+2] + σ * ε[t]
+        end
     end
+    spec4 = MacroEconometricModels._economy_to_compiled_spec(econ4; include_steady_state=false)
     @test spec4.augmented
     @test spec4.max_lead == 2
     @test spec4.n_endog == 2  # y + 1 fwd aux
@@ -4884,34 +5245,46 @@ end
 @testset "Klein (2000) Solver (#49)" begin
     @testset "Predetermined variable detection" begin
         # AR(1): y[t] = ρ*y[t-1] + σ*ε[t] — 1 predetermined
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 1.0
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod143 begin
+            @parameters ρ = 0.9 σ = 1.0
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
         ld = linearize(spec)
         @test MacroEconometricModels._count_predetermined(ld) == 1
 
         # Purely forward-looking: x[t] = β*x[t+1] + ε[t] — 0 predetermined
-        spec2 = @dsge begin
-            parameters: β = 0.5, σ = 1.0
-            endogenous: x
-            exogenous: ε
-            x[t] = β * x[t+1] + σ * ε[t]
+        spec2 = @model DSGEMod144 begin
+            @parameters β = 0.5 σ = 1.0
+            @variables x
+            @shocks ε
+            @equations begin
+                x[t] = β * x[t+1] + σ * ε[t]
+            end
         end
         spec2 = compute_steady_state(spec2)
         ld2 = linearize(spec2)
         @test MacroEconometricModels._count_predetermined(ld2) == 0
 
         # NK model: 2 equations, 1 predetermined (y[t-1])
-        spec3 = @dsge begin
-            parameters: β = 0.99, κ = 0.5, φ_π = 1.5, ρ = 0.8, σ = 0.01
-            endogenous: π, y
-            exogenous: ε
-            π[t] = β * π[t+1] + κ * y[t] + σ * ε[t]
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec3 = @model DSGEMod145 begin
+            @parameters begin
+                β = 0.99
+                κ = 0.5
+                φ_π = 1.5
+                ρ = 0.8
+                σ = 0.01
+            end
+            @variables π, y
+            @shocks ε
+            @equations begin
+                π[t] = β * π[t+1] + κ * y[t] + σ * ε[t]
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec3 = compute_steady_state(spec3)
         ld3 = linearize(spec3)
@@ -4919,11 +5292,13 @@ end
     end
 
     @testset "Equivalence with gensys — AR(1)" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 1.0
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod146 begin
+            @parameters ρ = 0.9 σ = 1.0
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -4938,11 +5313,13 @@ end
     end
 
     @testset "Equivalence with gensys — forward-looking" begin
-        spec = @dsge begin
-            parameters: β = 0.5, σ = 1.0
-            endogenous: x
-            exogenous: ε
-            x[t] = β * x[t+1] + σ * ε[t]
+        spec = @model DSGEMod147 begin
+            @parameters β = 0.5 σ = 1.0
+            @variables x
+            @shocks ε
+            @equations begin
+                x[t] = β * x[t+1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -4959,14 +5336,27 @@ end
     end
 
     @testset "Equivalence with gensys — NK 3-equation" begin
-        spec = @dsge begin
-            parameters: β = 0.99, κ = 0.3, φ_π = 1.5, φ_y = 0.125, ρ_v = 0.5, σ_v = 0.25
-            endogenous: π, y, i
-            exogenous: ε_v
-            π[t] = β * π[t+1] + κ * y[t]
-            y[t] = y[t+1] - (i[t] - π[t+1]) + σ_v * ε_v[t]
-            i[t] = φ_π * π[t] + φ_y * y[t] + ρ_v * ε_v[t]
-            steady_state = [0.0, 0.0, 0.0]
+        spec = @model DSGEMod148 begin
+            @parameters begin
+                β = 0.99
+                κ = 0.3
+                φ_π = 1.5
+                φ_y = 0.125
+                ρ_v = 0.5
+                σ_v = 0.25
+            end
+            @variables π, y, i
+            @shocks ε_v
+            @equations begin
+                π[t] = β * π[t+1] + κ * y[t]
+                y[t] = y[t+1] - (i[t] - π[t+1]) + σ_v * ε_v[t]
+                i[t] = φ_π * π[t] + φ_y * y[t] + ρ_v * ε_v[t]
+            end
+            @steady_state begin
+                π = 0.0
+                y = 0.0
+                i = 0.0
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -4982,22 +5372,26 @@ end
 
     @testset "BK condition — eu flags" begin
         # Determined model
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 1.0
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod149 begin
+            @parameters ρ = 0.9 σ = 1.0
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
         sol = solve(spec; method=:klein)
         @test sol.eu == [1, 1]
 
         # Explosive model: ρ > 1 with no forward-looking vars
-        spec2 = @dsge begin
-            parameters: ρ = 1.5, σ = 1.0
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec2 = @model DSGEMod150 begin
+            @parameters ρ = 1.5 σ = 1.0
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec2 = compute_steady_state(spec2)
         sol2 = solve(spec2; method=:klein)
@@ -5005,11 +5399,13 @@ end
     end
 
     @testset "Downstream: simulate, irf, fevd" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 1.0
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod151 begin
+            @parameters ρ = 0.9 σ = 1.0
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
         sol = solve(spec; method=:klein)
@@ -5032,15 +5428,19 @@ end
     end
 
     @testset "Augmented model compatibility (#54)" begin
-        spec = @dsge begin
-            parameters: a1 = 0.5, a2 = 0.3, σ = 1.0
-            endogenous: y
-            exogenous: ε
-            y[t] = a1 * y[t-1] + a2 * y[t-2] + σ * ε[t]
-            steady_state = [0.0, 0.0]
+        econ = @model DSGEMod152 begin
+            @parameters a1 = 0.5 a2 = 0.3 σ = 1.0
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = a1 * y[t-1] + a2 * y[t-2] + σ * ε[t]
+            end
+            @steady_state begin
+                y = 0.0
+            end
         end
-        spec = compute_steady_state(spec)
-        @test spec.augmented
+        spec = compute_steady_state(econ)
+        @test MacroEconometricModels._economy_to_compiled_spec(econ, spec).augmented
 
         sol_g = solve(spec; method=:gensys)
         sol_k = solve(spec; method=:klein)
@@ -5056,11 +5456,13 @@ end
     end
 
     @testset "Display shows :klein method" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 1.0
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod153 begin
+            @parameters ρ = 0.9 σ = 1.0
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
         sol = solve(spec; method=:klein)
@@ -5074,11 +5476,13 @@ end
 
 @testset "Higher-Order Perturbation (#48)" begin
     @testset "Order 1 equivalence with gensys" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 1.0
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod154 begin
+            @parameters ρ = 0.9 σ = 1.0
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -5095,11 +5499,13 @@ end
     end
 
     @testset "Second-order AR(1)" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod155 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -5116,14 +5522,27 @@ end
     end
 
     @testset "State/control partition" begin
-        spec = @dsge begin
-            parameters: β = 0.99, κ = 0.3, φ_π = 1.5, φ_y = 0.125, ρ_v = 0.5, σ_v = 0.25
-            endogenous: π, y, i
-            exogenous: ε_v
-            π[t] = β * π[t+1] + κ * y[t]
-            y[t] = y[t+1] - (i[t] - π[t+1]) + σ_v * ε_v[t]
-            i[t] = φ_π * π[t] + φ_y * y[t] + ρ_v * ε_v[t]
-            steady_state = [0.0, 0.0, 0.0]
+        spec = @model DSGEMod156 begin
+            @parameters begin
+                β = 0.99
+                κ = 0.3
+                φ_π = 1.5
+                φ_y = 0.125
+                ρ_v = 0.5
+                σ_v = 0.25
+            end
+            @variables π, y, i
+            @shocks ε_v
+            @equations begin
+                π[t] = β * π[t+1] + κ * y[t]
+                y[t] = y[t+1] - (i[t] - π[t+1]) + σ_v * ε_v[t]
+                i[t] = φ_π * π[t] + φ_y * y[t] + ρ_v * ε_v[t]
+            end
+            @steady_state begin
+                π = 0.0
+                y = 0.0
+                i = 0.0
+            end
         end
         spec = compute_steady_state(spec)
         ld = linearize(spec)
@@ -5134,11 +5553,13 @@ end
     end
 
     @testset "Display" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod157 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
         sol = solve(spec; method=:perturbation, order=2)
@@ -5150,11 +5571,13 @@ end
     end
 
     @testset "Pruned simulation" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod158 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
         sol = solve(spec; method=:perturbation, order=2)
@@ -5194,14 +5617,17 @@ end
         # gx_state = G1[c,a] loads the LAGGED state, so the control impact must be α·σ,
         # not α·σ·(1+ρ) (double-counting the state channel).
         rho, sigma, alpha = 0.8, 0.5, 2.0
-        spec = @dsge begin
-            parameters: rho = 0.8, sigma = 0.5, alpha = 2.0
-            endogenous: a, c
-            exogenous: eps
-            a[t] = rho * a[t-1] + sigma * eps[t]
-            c[t] = alpha * a[t]
-            steady_state = begin
-                [0.0, 0.0]
+        spec = @model DSGEMod159 begin
+            @parameters rho = 0.8 sigma = 0.5 alpha = 2.0
+            @variables a, c
+            @shocks eps
+            @equations begin
+                a[t] = rho * a[t-1] + sigma * eps[t]
+                c[t] = alpha * a[t]
+            end
+            @steady_state begin
+                a = 0.0
+                c = 0.0
             end
         end
         spec = compute_steady_state(spec)
@@ -5209,7 +5635,7 @@ end
         gsol = solve(spec; method=:gensys)
         ir_p = irf(psol, 12)
         ir_g = irf(gsol, 12)
-        c_idx = findfirst(==(:c), spec.endog)
+        c_idx = findfirst(==(:c), spec.economy.compiled.endog)
         @test ir_p.values[1, c_idx, 1] ≈ alpha * sigma atol=1e-10
         @test !isapprox(ir_p.values[1, c_idx, 1], alpha * sigma * (1 + rho); atol=1e-6)
         @test ir_p.values ≈ ir_g.values atol=1e-10   # full agreement, all vars & horizons
@@ -5221,19 +5647,23 @@ end
         # Pre-fix the collocation ignored its quadrature nodes and returned the certainty-
         # equivalent w = β, disagreeing with PFI (which the audit confirmed correct).
         rho, beta, sigma = 0.5, 0.95, 0.3
-        spec = @dsge begin
-            parameters: rho = 0.5, beta = 0.95, sigma = 0.3
-            endogenous: y, c, w
-            exogenous: e
-            y[t] = rho * y[t-1] + sigma * e[t]
-            c[t] = exp(y[t])
-            w[t] = beta * c[t+1]
-            steady_state = begin
-                [0.0, 1.0, beta]
+        spec = @model DSGEMod160 begin
+            @parameters rho = 0.5 beta = 0.95 sigma = 0.3
+            @variables y, c, w
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + sigma * e[t]
+                c[t] = exp(y[t])
+                w[t] = beta * c[t+1]
+            end
+            @steady_state begin
+                y = 0.0
+                c = 1.0
+                w = beta
             end
         end
         spec = compute_steady_state(spec)
-        wi = findfirst(==(:w), spec.endog)
+        wi = findfirst(==(:w), spec.economy.compiled.endog)
         solc = collocation_solver(spec; degree=6, grid=:tensor, quadrature=:gauss_hermite,
                                   n_quad=9, scale=4, max_iter=100, tol=1e-11)
         solp = pfi_solver(spec; degree=6, quadrature=:gauss_hermite, n_quad=9, scale=4,
@@ -5246,11 +5676,13 @@ end
     end
 
     @testset "Closed-form moments" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod161 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -5302,11 +5734,13 @@ end
     end
 
     @testset "Third-order AR(1) solver" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod162 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -5338,14 +5772,26 @@ end
     end
 
     @testset "Third-order NK3 model" begin
-        spec = @dsge begin
-            parameters: β = 0.99, κ = 0.3, φ_π = 1.5, ρ = 0.8, σ_v = 0.01
-            endogenous: π, x, v
-            exogenous: ε_v
-            π[t] = β * π[t+1] + κ * x[t]
-            x[t] = x[t+1] - (φ_π * π[t] - π[t+1]) + v[t]
-            v[t] = ρ * v[t-1] + σ_v * ε_v[t]
-            steady_state = [0.0, 0.0, 0.0]
+        spec = @model DSGEMod163 begin
+            @parameters begin
+                β = 0.99
+                κ = 0.3
+                φ_π = 1.5
+                ρ = 0.8
+                σ_v = 0.01
+            end
+            @variables π, x, v
+            @shocks ε_v
+            @equations begin
+                π[t] = β * π[t+1] + κ * x[t]
+                x[t] = x[t+1] - (φ_π * π[t] - π[t+1]) + v[t]
+                v[t] = ρ * v[t-1] + σ_v * ε_v[t]
+            end
+            @steady_state begin
+                π = 0.0
+                x = 0.0
+                v = 0.0
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -5382,11 +5828,13 @@ end
     end
 
     @testset "Third-order pruned simulation" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod164 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
         sol3 = solve(spec; method=:perturbation, order=3)
@@ -5428,11 +5876,13 @@ end
     end
 
     @testset "Third-order analytical moments" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod165 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
         sol3 = solve(spec; method=:perturbation, order=3)
@@ -5462,12 +5912,14 @@ end
     end
 
     @testset "Third-order moments multi-variable" begin
-        spec = @dsge begin
-            parameters: ρ₁ = 0.8, ρ₂ = 0.7, σ₁ = 0.01, σ₂ = 0.02
-            endogenous: x, y
-            exogenous: ε₁, ε₂
-            x[t] = ρ₁ * x[t-1] + σ₁ * ε₁[t]
-            y[t] = ρ₂ * y[t-1] + σ₂ * ε₂[t]
+        spec = @model DSGEMod166 begin
+            @parameters ρ₁ = 0.8 ρ₂ = 0.7 σ₁ = 0.01 σ₂ = 0.02
+            @variables x, y
+            @shocks ε₁, ε₂
+            @equations begin
+                x[t] = ρ₁ * x[t-1] + σ₁ * ε₁[t]
+                y[t] = ρ₂ * y[t-1] + σ₂ * ε₂[t]
+            end
         end
         spec = compute_steady_state(spec)
         sol3 = solve(spec; method=:perturbation, order=3)
@@ -5509,13 +5961,18 @@ end
     # =====================================================================
 
     @testset "Two-variable model (RBC-like)" begin
-        spec = @dsge begin
-            parameters: ρ = 0.95, σ = 0.01, α = 0.5
-            endogenous: k, c
-            exogenous: ε
-            c[t] = c[t+1] - α * (k[t] - k[t-1]) + σ * ε[t]
-            k[t] = (1 + α) * k[t-1] - c[t] + σ * ε[t]
-            steady_state = [0.0, 0.0]
+        spec = @model DSGEMod167 begin
+            @parameters ρ = 0.95 σ = 0.01 α = 0.5
+            @variables k, c
+            @shocks ε
+            @equations begin
+                c[t] = c[t+1] - α * (k[t] - k[t-1]) + σ * ε[t]
+                k[t] = (1 + α) * k[t-1] - c[t] + σ * ε[t]
+            end
+            @steady_state begin
+                k = 0.0
+                c = 0.0
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -5583,13 +6040,18 @@ end
 
     @testset "Order=2 unconditional FEVD multi-shock" begin
         spec = _suppress_warnings() do
-            @dsge begin
-                parameters: rho_y = 0.8, rho_z = 0.5, sigma_y = 0.01, sigma_z = 0.02
-                endogenous: y, z
-                exogenous: eps_y, eps_z
-                y[t] = rho_y * y[t-1] + 0.3 * z[t-1] + sigma_y * eps_y[t]
-                z[t] = rho_z * z[t-1] + sigma_z * eps_z[t]
-                steady_state = [0.0, 0.0]
+            @model DSGEMod168 begin
+                @parameters rho_y = 0.8 rho_z = 0.5 sigma_y = 0.01 sigma_z = 0.02
+                @variables y, z
+                @shocks eps_y, eps_z
+                @equations begin
+                    y[t] = rho_y * y[t-1] + 0.3 * z[t-1] + sigma_y * eps_y[t]
+                    z[t] = rho_z * z[t-1] + sigma_z * eps_z[t]
+                end
+                @steady_state begin
+                    y = 0.0
+                    z = 0.0
+                end
             end
         end
         spec = compute_steady_state(spec)
@@ -5613,11 +6075,13 @@ end
     end
 
     @testset "Pruning stability — long simulation" begin
-        spec = @dsge begin
-            parameters: ρ = 0.95, σ = 0.1
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod169 begin
+            @parameters ρ = 0.95 σ = 0.1
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -5630,11 +6094,13 @@ end
     end
 
     @testset "Order 1 downstream equivalence" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod170 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -5664,11 +6130,13 @@ end
     end
 
     @testset "Display — comprehensive" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod171 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
         sol = solve(spec; method=:perturbation, order=2)
@@ -5691,11 +6159,13 @@ end
     end
 
     @testset "Edge cases — invalid order" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod172 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
         # Order 3 is now supported — verify it works
@@ -5708,11 +6178,13 @@ end
     end
 
     @testset "GIRF vs analytical IRF" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod173 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
         sol = solve(spec; method=:perturbation, order=2)
@@ -5729,11 +6201,13 @@ end
     end
 
     @testset "Zero-shock simulation stays at steady state" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod174 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -5750,14 +6224,27 @@ end
 
     @testset "Multiple shocks — FEVD sums to 1" begin
         # Use the NK model spec which has forward-looking variables only
-        spec = @dsge begin
-            parameters: β = 0.99, κ = 0.3, φ_π = 1.5, φ_y = 0.125, σ_d = 0.01, σ_s = 0.01
-            endogenous: π, y, i
-            exogenous: ε_d, ε_s
-            π[t] = β * π[t+1] + κ * y[t] + σ_s * ε_s[t]
-            y[t] = y[t+1] - (i[t] - π[t+1]) + σ_d * ε_d[t]
-            i[t] = φ_π * π[t] + φ_y * y[t]
-            steady_state = [0.0, 0.0, 0.0]
+        spec = @model DSGEMod175 begin
+            @parameters begin
+                β = 0.99
+                κ = 0.3
+                φ_π = 1.5
+                φ_y = 0.125
+                σ_d = 0.01
+                σ_s = 0.01
+            end
+            @variables π, y, i
+            @shocks ε_d, ε_s
+            @equations begin
+                π[t] = β * π[t+1] + κ * y[t] + σ_s * ε_s[t]
+                y[t] = y[t+1] - (i[t] - π[t+1]) + σ_d * ε_d[t]
+                i[t] = φ_π * π[t] + φ_y * y[t]
+            end
+            @steady_state begin
+                π = 0.0
+                y = 0.0
+                i = 0.0
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -5774,11 +6261,13 @@ end
     end
 
     @testset "Blanchard-Kahn first-order solver in perturbation" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod176 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -5803,11 +6292,13 @@ end
     end
 
     @testset "Antithetic simulation reduces variance" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.1
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod177 begin
+            @parameters ρ = 0.9 σ = 0.1
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
         sol = solve(spec; method=:perturbation, order=2)
@@ -5827,25 +6318,39 @@ end
 
     @testset "is_stable check" begin
         # Stable AR(1)
-        spec_stable = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec_stable = @model DSGEMod178 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec_stable = compute_steady_state(spec_stable)
         sol_stable = solve(spec_stable; method=:perturbation, order=2)
         @test is_stable(sol_stable)
 
         # Pure forward-looking model (no states) is trivially stable
-        spec_fwd = @dsge begin
-            parameters: β = 0.99, κ = 0.3, φ_π = 1.5, φ_y = 0.125, σ_v = 0.25
-            endogenous: π, y, i
-            exogenous: ε_v
-            π[t] = β * π[t+1] + κ * y[t]
-            y[t] = y[t+1] - (i[t] - π[t+1]) + σ_v * ε_v[t]
-            i[t] = φ_π * π[t] + φ_y * y[t]
-            steady_state = [0.0, 0.0, 0.0]
+        spec_fwd = @model DSGEMod179 begin
+            @parameters begin
+                β = 0.99
+                κ = 0.3
+                φ_π = 1.5
+                φ_y = 0.125
+                σ_v = 0.25
+            end
+            @variables π, y, i
+            @shocks ε_v
+            @equations begin
+                π[t] = β * π[t+1] + κ * y[t]
+                y[t] = y[t+1] - (i[t] - π[t+1]) + σ_v * ε_v[t]
+                i[t] = φ_π * π[t] + φ_y * y[t]
+            end
+            @steady_state begin
+                π = 0.0
+                y = 0.0
+                i = 0.0
+            end
         end
         spec_fwd = compute_steady_state(spec_fwd)
         sol_fwd = solve(spec_fwd; method=:perturbation, order=2)
@@ -5856,11 +6361,13 @@ end
 @testset "GMM Higher-Order Moments" begin
 
     @testset "DSGEEstimation with PerturbationSolution" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod180 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
         sol_p = solve(spec; method=:perturbation, order=2)
@@ -5868,7 +6375,7 @@ end
         # Should be able to construct DSGEEstimation with PerturbationSolution
         est = MacroEconometricModels.DSGEEstimation{Float64}(
             [0.9], [0.01;;], [:ρ], :analytical_gmm,
-            0.0, 1.0, sol_p, true, spec
+            0.0, 1.0, sol_p, true, sol_p.spec
         )
         @test est.theta == [0.9]
         @test est.method == :analytical_gmm
@@ -5883,11 +6390,13 @@ end
     end
 
     @testset "GMM moment format" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod181 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -5944,11 +6453,13 @@ end
     end
 
     @testset "Perturbation-order analytical GMM" begin
-        spec = @dsge begin
-            parameters: ρ = 0.85, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod182 begin
+            @parameters ρ = 0.85 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -6008,11 +6519,13 @@ end
     end
 
     @testset "2nd-order risk correction: non-zero mean" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.1
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod183 begin
+            @parameters ρ = 0.9 σ = 0.1
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
         sol2 = solve(spec; method=:perturbation, order=2)
@@ -6027,11 +6540,13 @@ end
     end
 
     @testset "Data moments match analytical for generated data" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod184 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
         sol1 = solve(spec; method=:perturbation, order=1)
@@ -6052,11 +6567,13 @@ end
     end
 
     @testset "Closed-form 2nd-order matches simulation" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod185 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
         sol2 = solve(spec; method=:perturbation, order=2)
@@ -6084,12 +6601,14 @@ end
     end
 
     @testset "Multi-variable model moments" begin
-        spec = @dsge begin
-            parameters: ρ₁ = 0.8, ρ₂ = 0.7, σ₁ = 0.01, σ₂ = 0.02
-            endogenous: x, y
-            exogenous: ε₁, ε₂
-            x[t] = ρ₁ * x[t-1] + σ₁ * ε₁[t]
-            y[t] = ρ₂ * y[t-1] + σ₂ * ε₂[t]
+        spec = @model DSGEMod186 begin
+            @parameters ρ₁ = 0.8 ρ₂ = 0.7 σ₁ = 0.01 σ₂ = 0.02
+            @variables x, y
+            @shocks ε₁, ε₂
+            @equations begin
+                x[t] = ρ₁ * x[t-1] + σ₁ * ε₁[t]
+                y[t] = ρ₂ * y[t-1] + σ₂ * ε₂[t]
+            end
         end
         spec = compute_steady_state(spec)
         sol2 = solve(spec; method=:perturbation, order=2)
@@ -6110,11 +6629,13 @@ end
     end
 
     @testset "Backward compatibility: default format unchanged" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod187 begin
+            @parameters ρ = 0.9 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -6133,11 +6654,13 @@ end
     end
 
     @testset "Existing analytical_gmm still works" begin
-        spec = @dsge begin
-            parameters: ρ = 0.85, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod188 begin
+            @parameters ρ = 0.85 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
         sol = solve(spec; method=:gensys)
@@ -6155,11 +6678,13 @@ end
 
     @testset "Round-trip perturbation GMM estimation" begin
         _suppress_warnings() do
-        spec = @dsge begin
-            parameters: ρ = 0.85, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod189 begin
+            @parameters ρ = 0.85 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -6190,11 +6715,13 @@ end
 
     @testset "GMM estimation of order-2 model on 3rd-order data" begin
         _suppress_warnings() do
-        spec = @dsge begin
-            parameters: ρ = 0.85, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model DSGEMod190 begin
+            @parameters ρ = 0.85 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
         end
         spec = compute_steady_state(spec)
 
@@ -6413,12 +6940,16 @@ end
 end
 
 @testset "Linear AR(1) projection" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod191 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -6449,12 +6980,16 @@ end
 end
 
 @testset "Projection simulate and irf" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod192 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:projection, degree=5, verbose=false)
@@ -6482,12 +7017,16 @@ end
 end
 
 @testset "Projection GIRF reproducibility (#217)" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod193 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:projection, degree=5, verbose=false)
@@ -6502,12 +7041,16 @@ end
 
 @testset "ProjectionSolution.impact cached (#225)" begin
     M = MacroEconometricModels
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod194 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:projection, degree=5, verbose=false)
@@ -6532,12 +7075,16 @@ end
     @test delta_qr ≈ delta_ne rtol = 1e-8
 
     # End-to-end: the reused-Jacobian + QR solver still converges to a small residual.
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod195 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     sol = solve(spec; method=:projection, degree=5, verbose=false)
@@ -6546,12 +7093,16 @@ end
 end
 
 @testset "API integration" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod196 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -6625,21 +7176,30 @@ end
     # Neoclassical growth model (standard timing: k[t-1] is beginning-of-period capital)
     # Euler: c[t]^(-γ) = β * c[t+1]^(-γ) * (α * k[t]^(α-1) + 1 - δ)
     # Resource: k[t] = k[t-1]^α + (1-δ)*k[t-1] - c[t] + σ_e*ε[t]
-    spec = @dsge begin
-        parameters: α = 0.36, β = 0.99, δ = 0.025, γ = 2.0, σ_e = 0.01
-        endogenous: k, c
-        exogenous: ε
-        c[t]^(-γ) - β * c[t+1]^(-γ) * (α * k[t]^(α - 1) + 1 - δ) = 0
-        k[t] - k[t-1]^α - (1 - δ) * k[t-1] + c[t] - σ_e * ε[t] = 0
-        steady_state = begin
-            k_ss = (α / (1/β - 1 + δ))^(1 / (1 - α))
-            c_ss = k_ss^α - δ * k_ss
-            [k_ss, c_ss]
+    spec = @model DSGEMod197 begin
+        @parameters begin
+            α = 0.36
+            β = 0.99
+            δ = 0.025
+            γ = 2.0
+            σ_e = 0.01
+        end
+        @variables k, c
+        @shocks ε
+        @equations begin
+            c[t]^(-γ) - β * c[t+1]^(-γ) * (α * k[t]^(α - 1) + 1 - δ) = 0
+            k[t] - k[t-1]^α - (1 - δ) * k[t-1] + c[t] - σ_e * ε[t] = 0
+        end
+        @steady_state begin
+            local k_ss = (α / (1/β - 1 + δ))^(1 / (1 - α))
+            local c_ss = k_ss^α - δ * k_ss
+            k = k_ss
+            c = c_ss
         end
     end
     spec = compute_steady_state(spec)
-    k_ss = spec.steady_state[1]
-    c_ss = spec.steady_state[2]
+    k_ss = spec.values[1]
+    c_ss = spec.values[2]
 
     sol = solve(spec; method=:projection, degree=5, scale=3.0, verbose=false, tol=1e-3)
 
@@ -6658,16 +7218,25 @@ end
 end
 
 @testset "Projection vs perturbation accuracy" begin
-    spec = @dsge begin
-        parameters: α = 0.36, β = 0.99, δ = 0.025, γ = 2.0, σ_e = 0.05
-        endogenous: k, c
-        exogenous: ε
-        c[t]^(-γ) - β * c[t+1]^(-γ) * (α * k[t]^(α - 1) + 1 - δ) = 0
-        k[t] - k[t-1]^α - (1 - δ) * k[t-1] + c[t] - σ_e * ε[t] = 0
-        steady_state = begin
-            k_ss = (α / (1/β - 1 + δ))^(1 / (1 - α))
-            c_ss = k_ss^α - δ * k_ss
-            [k_ss, c_ss]
+    spec = @model DSGEMod198 begin
+        @parameters begin
+            α = 0.36
+            β = 0.99
+            δ = 0.025
+            γ = 2.0
+            σ_e = 0.05
+        end
+        @variables k, c
+        @shocks ε
+        @equations begin
+            c[t]^(-γ) - β * c[t+1]^(-γ) * (α * k[t]^(α - 1) + 1 - δ) = 0
+            k[t] - k[t-1]^α - (1 - δ) * k[t-1] + c[t] - σ_e * ε[t] = 0
+        end
+        @steady_state begin
+            local k_ss = (α / (1/β - 1 + δ))^(1 / (1 - α))
+            local c_ss = k_ss^α - δ * k_ss
+            k = k_ss
+            c = c_ss
         end
     end
     spec = compute_steady_state(spec)
@@ -6675,8 +7244,8 @@ end
     sol_proj = solve(spec; method=:projection, degree=5, scale=3.0, verbose=false, tol=1e-3)
     sol_pert = solve(spec; method=:gensys)
 
-    k_ss = spec.steady_state[1]
-    c_ss = spec.steady_state[2]
+    k_ss = spec.values[1]
+    c_ss = spec.values[2]
 
     # Both agree near steady state
     y_proj_ss = evaluate_policy(sol_proj, [k_ss])
@@ -6689,7 +7258,7 @@ end
 
     # Perturbation: G1 maps full y_{t-1} deviations to y_t deviations
     state_idx = sol_proj.state_indices
-    y_lag_dev = zeros(spec.n_endog)
+    y_lag_dev = zeros(length(spec.values))
     y_lag_dev[state_idx[1]] = k_low - k_ss
     y_pert_low = sol_pert.G1 * y_lag_dev .+ [k_ss, c_ss]
 
@@ -6710,12 +7279,16 @@ end # Projection Methods
 @testset "Policy Function Iteration" begin
 
 @testset "Linear AR(1) PFI" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod199 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -6746,12 +7319,16 @@ end # Projection Methods
 end
 
 @testset "PFI vs projection agreement" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod200 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -6770,12 +7347,16 @@ end
 end
 
 @testset "PFI damping" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod201 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -6794,12 +7375,16 @@ end
 end
 
 @testset "PFI API integration" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod202 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -6840,22 +7425,31 @@ end
 end
 
 @testset "Nonlinear growth model PFI" begin
-    spec = @dsge begin
-        parameters: alpha = 0.36, beta_disc = 0.99, delta = 0.025, gamma = 2.0, sigma_e = 0.01
-        endogenous: k, c
-        exogenous: epsilon
-        steady_state = begin
-            k_ss = (alpha / (1/beta_disc - 1 + delta))^(1 / (1 - alpha))
-            c_ss = k_ss^alpha - delta * k_ss
-            [k_ss, c_ss]
+    spec = @model DSGEMod203 begin
+        @parameters begin
+            alpha = 0.36
+            beta_disc = 0.99
+            delta = 0.025
+            gamma = 2.0
+            sigma_e = 0.01
         end
-        c[t]^(-gamma) - beta_disc * c[t+1]^(-gamma) * (alpha * k[t]^(alpha - 1) + 1 - delta) = 0
-        k[t] - k[t-1]^alpha - (1 - delta) * k[t-1] + c[t] - sigma_e * epsilon[t] = 0
+        @variables k, c
+        @shocks epsilon
+        @equations begin
+            c[t]^(-gamma) - beta_disc * c[t+1]^(-gamma) * (alpha * k[t]^(alpha - 1) + 1 - delta) = 0
+            k[t] - k[t-1]^alpha - (1 - delta) * k[t-1] + c[t] - sigma_e * epsilon[t] = 0
+        end
+        @steady_state begin
+            local k_ss = (alpha / (1/beta_disc - 1 + delta))^(1 / (1 - alpha))
+            local c_ss = k_ss^alpha - delta * k_ss
+            k = k_ss
+            c = c_ss
+        end
     end
     spec = compute_steady_state(spec)
 
-    k_ss = spec.steady_state[1]
-    c_ss = spec.steady_state[2]
+    k_ss = spec.values[1]
+    c_ss = spec.values[2]
 
     sol = solve(spec; method=:pfi, degree=5, scale=3.0, verbose=false, tol=1e-3, max_iter=500)
 
@@ -6880,12 +7474,16 @@ end
 end
 
 @testset "PFI Anderson acceleration" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod204 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -6903,12 +7501,16 @@ end
 end
 
 @testset "PFI next_state maps and invalid flag" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod205 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     @test_throws ArgumentError pfi_solver(spec; next_state=:bogus)
@@ -6920,13 +7522,21 @@ end
 end
 
 @testset "PFI Howard / nonlinear / damping on growth" begin
-    spec = @dsge begin
-        parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.95, σ = 0.007
-        endogenous: c, k, a
-        exogenous: ε
-        1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
-        c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
-        a[t] = ρ * a[t-1] + σ * ε[t]
+    spec = @model DSGEMod206 begin
+        @parameters begin
+            β = 0.99
+            α = 0.36
+            δ = 0.025
+            ρ = 0.95
+            σ = 0.007
+        end
+        @variables c, k, a
+        @shocks ε
+        @equations begin
+            1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
+            c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
+            a[t] = ρ * a[t-1] + σ * ε[t]
+        end
     end
     spec = compute_steady_state(spec)
     sol0  = pfi_solver(spec; degree=3, damping=0.5, howard_steps=0,
@@ -6939,7 +7549,7 @@ end
                        max_iter=200, verbose=false)
     @test solH.converged
     @test solH.iterations <= sol0.iterations
-    x_ss = spec.steady_state[solH.state_indices]
+    x_ss = spec.values[solH.state_indices]
     c0 = evaluate_policy(sol0, x_ss)[1]
     cH = evaluate_policy(solH, x_ss)[1]
     cA = evaluate_policy(solA, x_ss)[1]
@@ -6955,12 +7565,16 @@ end
 end
 
 FAST || @testset "PFI threaded matches sequential" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod207 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
@@ -7034,13 +7648,21 @@ end # Anderson Acceleration
 # State x = [k_{t-1}, a_t] (matches linearization state_indices = [:k, :a]).
 # Control is consumption. Next capital is residual from the resource constraint.
 function _vfi_rbc_spec()
-    spec = @dsge begin
-        parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.95, σ = 0.007
-        endogenous: c, k, a
-        exogenous: ε
-        1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
-        c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
-        a[t] = ρ * a[t-1] + σ * ε[t]
+    spec = @model DSGEMod208 begin
+        @parameters begin
+            β = 0.99
+            α = 0.36
+            δ = 0.025
+            ρ = 0.95
+            σ = 0.007
+        end
+        @variables c, k, a
+        @shocks ε
+        @equations begin
+            1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
+            c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
+            a[t] = ρ * a[t-1] + σ * ε[t]
+        end
     end
     return compute_steady_state(spec)
 end
@@ -7082,14 +7704,23 @@ T_lo(::Dict) = 1e-4
 # Two-control RA fixture for the #818 multi-control optimizer tests: RBC with
 # variable labor (states [k, a], controls [c, l]).
 function _vfi_labor_spec()
-    spec = @dsge begin
-        parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.95, σ = 0.007, ψ = 1.5
-        endogenous: c, l, k, a
-        exogenous: ε
-        euler: 1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) * l[t+1]^(1 - α) + 1 - δ)
-        c[t] + k[t] = exp(a[t]) * k[t-1]^α * l[t]^(1 - α) + (1 - δ) * k[t-1]
-        ψ * c[t] / (1 - l[t]) = (1 - α) * exp(a[t]) * k[t-1]^α * l[t]^(-α)
-        a[t] = ρ * a[t-1] + σ * ε[t]
+    spec = @model DSGEMod209 begin
+        @parameters begin
+            β = 0.99
+            α = 0.36
+            δ = 0.025
+            ρ = 0.95
+            σ = 0.007
+            ψ = 1.5
+        end
+        @variables c, l, k, a
+        @shocks ε
+        @equations begin
+            :euler => 1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) * l[t+1]^(1 - α) + 1 - δ)
+            c[t] + k[t] = exp(a[t]) * k[t-1]^α * l[t]^(1 - α) + (1 - δ) * k[t-1]
+            ψ * c[t] / (1 - l[t]) = (1 - α) * exp(a[t]) * k[t-1]^α * l[t]^(-α)
+            a[t] = ρ * a[t-1] + σ * ε[t]
+        end
     end
     return compute_steady_state(spec; initial_guess=[1.0, 0.36, 13.9, 0.0])
 end
@@ -7126,19 +7757,26 @@ end
 
 # Nested 1-control restriction of the labor model (labor pinned at lbar) for
 # the #818 Euler-error comparison. `lbar` enters as a parameter pinned via
-# `_respec` (`$`-interpolation is not supported inside `@dsge`).
+# `update_params`.
 function _vfi_nested_spec(lbar_val::Real, guess::AbstractVector)
-    spec = @dsge begin
-        parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.95, σ = 0.007, lbar = 0.3
-        endogenous: c, k, a
-        exogenous: ε
-        1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) * lbar^(1 - α) + 1 - δ)
-        c[t] + k[t] = exp(a[t]) * k[t-1]^α * lbar^(1 - α) + (1 - δ) * k[t-1]
-        a[t] = ρ * a[t-1] + σ * ε[t]
+    spec = @model DSGEMod210 begin
+        @parameters begin
+            β = 0.99
+            α = 0.36
+            δ = 0.025
+            ρ = 0.95
+            σ = 0.007
+            lbar = 0.3
+        end
+        @variables c, k, a
+        @shocks ε
+        @equations begin
+            1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) * lbar^(1 - α) + 1 - δ)
+            c[t] + k[t] = exp(a[t]) * k[t-1]^α * lbar^(1 - α) + (1 - δ) * k[t-1]
+            a[t] = ρ * a[t-1] + σ * ε[t]
+        end
     end
-    pv = copy(spec.param_values)
-    pv[:lbar] = Float64(lbar_val)
-    spec = MacroEconometricModels._respec(spec, pv)
+    spec = update_params(spec, :lbar => Float64(lbar_val))
     return compute_steady_state(spec; initial_guess=collect(Float64, guess))
 end
 
@@ -7174,21 +7812,31 @@ end
 # Four-state RA fixture for the #819 Smolyak routing tests: stochastic growth
 # with three independent AR(1) components (intractable on a tensor grid).
 function _vfi_4state_spec()
-    spec = @dsge begin
-        parameters: β = 0.99, α = 0.36, δ = 0.025, ρ1 = 0.95, ρ2 = 0.9, ρ3 = 0.5, σ = 0.007
-        endogenous: c, k, a1, a2, a3
-        exogenous: ε1, ε2, ε3
-        1 / c[t] = β * (1 / c[t+1]) * (α * exp(a1[t+1] + a2[t+1] + a3[t+1]) * k[t]^(α - 1) + 1 - δ)
-        c[t] + k[t] = exp(a1[t] + a2[t] + a3[t]) * k[t-1]^α + (1 - δ) * k[t-1]
-        a1[t] = ρ1 * a1[t-1] + σ * ε1[t]
-        a2[t] = ρ2 * a2[t-1] + σ * ε2[t]
-        a3[t] = ρ3 * a3[t-1] + σ * ε3[t]
+    spec = @model DSGEMod211 begin
+        @parameters begin
+            β = 0.99
+            α = 0.36
+            δ = 0.025
+            ρ1 = 0.95
+            ρ2 = 0.9
+            ρ3 = 0.5
+            σ = 0.007
+        end
+        @variables c, k, a1, a2, a3
+        @shocks ε1, ε2, ε3
+        @equations begin
+            1 / c[t] = β * (1 / c[t+1]) * (α * exp(a1[t+1] + a2[t+1] + a3[t+1]) * k[t]^(α - 1) + 1 - δ)
+            c[t] + k[t] = exp(a1[t] + a2[t] + a3[t]) * k[t-1]^α + (1 - δ) * k[t-1]
+            a1[t] = ρ1 * a1[t-1] + σ * ε1[t]
+            a2[t] = ρ2 * a2[t-1] + σ * ε2[t]
+            a3[t] = ρ3 * a3[t-1] + σ * ε3[t]
+        end
     end
     return compute_steady_state(spec; initial_guess=[2.78, 37.7, 0.0, 0.0, 0.0])
 end
 
 function _vfi_4state_bellman(spec)
-    θ = spec.param_values
+    θ = MacroEconometricModels._economy_to_compiled_spec(spec.economy, spec).param_values
     ρs = Float64[θ[:ρ1], θ[:ρ2], θ[:ρ3]]
     function transition(x, ctrl, ε, θ)
         k_next = exp(sum(x[2:4])) * x[1]^θ[:α] + (1 - θ[:δ]) * x[1] - ctrl[1]
@@ -7219,7 +7867,7 @@ end
 function _vfi_4state_maxeuler(sol, spec, x_ss)
     M = MacroEconometricModels
     qn4, qw4 = M._monomial_nodes_weights(3)
-    θ4 = spec.param_values
+    θ4 = M._economy_to_compiled_spec(spec.economy, spec).param_values
     ρs = Float64[θ4[:ρ1], θ4[:ρ2], θ4[:ρ3]]
     worst = 0.0
     k4 = x_ss[1]
@@ -7244,67 +7892,87 @@ end
     kw = _vfi_rbc_bellman(spec)
     sol = vfi_solver(spec; kw..., degree=3, n_grid=8, max_iter=200, howard_steps=10,
                      n_choice=17, verbose=false)
-    x_ss = spec.steady_state[sol.state_indices]
+    x_ss = spec.values[sol.state_indices]
 
-@testset "@dsge Bellman fields fill vfi_solver kwargs" begin
-    spec_macro = @dsge begin
-        parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.95, σ = 0.007
-        endogenous: c, k, a
-        exogenous: ε
-        utility: log(c)
-        beta: β
-        controls: c
-        1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
-        c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
-        a[t] = ρ * a[t-1] + σ * ε[t]
+@testset "@model @optimize Bellman fields fill vfi_solver kwargs" begin
+    econ_opt = @model DSGEMod212 begin
+        @parameters begin
+            β = 0.99
+            α = 0.36
+            δ = 0.025
+            ρ = 0.95
+            σ = 0.007
+        end
+        @variables c, k, a
+        @shocks ε
+        @equations begin
+            a[t] = ρ * a[t-1] + σ * ε[t]
+        end
+        @optimize begin
+            @objective discount=β flow=log(c[t])
+            @choose c, k
+            @subject_to begin
+                :budget => c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
+            end
+        end
     end
-    spec_macro = compute_steady_state(spec_macro)
-    @test spec_macro.bellman_utility === log
-    @test spec_macro.bellman_beta === :β
-    @test spec_macro.bellman_consumption === :c
-    @test spec_macro.bellman_controls == [:c]
-    spec2 = MacroEconometricModels._respec(spec_macro, spec_macro.param_values)
-    @test spec2.bellman_utility === log
-    @test spec2.bellman_beta === :β
-    @test spec2.bellman_consumption === :c
+    @test econ_opt.compiled.optimize !== nothing
+    @test econ_opt.compiled.optimize.choices == [:c, :k]
+    econ_opt2 = update_params(econ_opt, :β => 0.985)
+    @test econ_opt2.compiled.optimize !== nothing
+    @test econ_opt2.compiled.optimize.choices == [:c, :k]
 end
 
-@testset "@dsge compound utility: CRRA (MSR-12)" begin
+@testset "@model @optimize compound utility: CRRA (MSR-12)" begin
     # @testset is a soft local scope: `sol =` / `spec =` would clobber the
     # hoisted log-utility solve used by the rest of this file.
-    spec_crra = @dsge begin
-        parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.95, σ = 0.007, γ = 1.01
-        endogenous: c, k, a
-        exogenous: ε
-        utility: c^(1 - γ) / (1 - γ)
-        beta: β
-        controls: c
-        euler: 1 / c[t]^γ = β * (1 / c[t+1]^γ) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
-        c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
-        a[t] = ρ * a[t-1] + σ * ε[t]
+    econ_crra = @model DSGEMod213 begin
+        @parameters begin
+            β = 0.99
+            α = 0.36
+            δ = 0.025
+            ρ = 0.95
+            σ = 0.007
+            γ = 1.01
+        end
+        @variables c, k, a
+        @shocks ε
+        @equations begin
+            a[t] = ρ * a[t-1] + σ * ε[t]
+        end
+        @optimize begin
+            @objective discount=β flow=(c[t]^(1 - γ) / (1 - γ))
+            @choose c, k
+            @subject_to begin
+                :budget => c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
+            end
+        end
     end
-    @test spec_crra.bellman_utility isa Expr
-    @test spec_crra.bellman_consumption === :c
-    spec_crra = compute_steady_state(spec_crra)
-    sol_crra = solve(spec_crra; method=:vfi, next_state=:residual, degree=3, n_grid=8,
+    ss_crra = compute_steady_state(econ_crra)
+    sol_crra = solve(econ_crra; ss=ss_crra, method=:vfi, degree=3, n_grid=8,
                      max_iter=200, howard_steps=10, n_choice=17, verbose=false)
     @test sol_crra.converged
-    x_ss_crra = spec_crra.steady_state[sol_crra.state_indices]
+    x_ss_crra = ss_crra.values[sol_crra.state_indices]
     @test isfinite(evaluate_policy(sol_crra, x_ss_crra)[1])
     @test evaluate_policy(sol_crra, x_ss_crra)[1] > 0  # T159: CRRA consumption is positive at an interior SS (exact)
 end
 
-@testset "@dsge utility: unknown symbol (MSR-12)" begin
+@testset "@model @optimize utility: unknown symbol (MSR-12)" begin
     err = try
-        @eval @dsge begin
-            parameters: β = 0.99
-            endogenous: c, k
-            exogenous: ε
-            utility: log(Q)
-            beta: β
-            controls: c
-            c[t] + k[t] = k[t-1]
-            k[t] = 0.9 * k[t-1]
+        @eval @model DSGEMod214 begin
+            @parameters β = 0.99
+            @variables c, k
+            @shocks ε
+            @equations begin
+                k[t] = 0.9 * k[t-1] + ε[t]
+            end
+            @optimize begin
+                @objective discount=β flow=log(Q[t])
+                @choose c
+                @subject_to begin
+                    :budget => c[t] + k[t] = k[t-1]
+                end
+            end
         end
         error("should have thrown")
     catch e
@@ -7314,12 +7982,16 @@ end
 end
 
 @testset "Euler-only spec errors and names pfi_solver" begin
-    spec_ar = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec_ar = @model DSGEMod215 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec_ar = compute_steady_state(spec_ar)
     err = try
@@ -7388,7 +8060,8 @@ end
     v_lo = evaluate_value(sol, [0.95 * k_ss, 0.0])
     v_hi = evaluate_value(sol, [1.05 * k_ss, 0.0])
     @test v_hi > v_lo
-    @test v_ss > log(spec.steady_state[1]) / (1 - spec.param_values[:β]) * 0.25
+    cspec_vfi = MacroEconometricModels._economy_to_compiled_spec(spec.economy, spec)
+    @test v_ss > log(spec.values[1]) / (1 - cspec_vfi.param_values[:β]) * 0.25
 end
 
 @testset "#829 collocation_nodes are Chebyshev coords; physical_nodes are levels" begin
@@ -7409,9 +8082,10 @@ end
 end
 
 @testset "Bellman residual is small after Howard PE" begin
-    β = spec.param_values[:β]
-    θ = spec.param_values
-    n_eps = spec.n_exog
+    cspec_vfi = MacroEconometricModels._economy_to_compiled_spec(spec.economy, spec)
+    β = cspec_vfi.param_values[:β]
+    θ = cspec_vfi.param_values
+    n_eps = cspec_vfi.n_exog
     Sigma_e = Matrix{Float64}(I, n_eps, n_eps)
     qn, qw = MacroEconometricModels._gauss_hermite_scaled(5, Sigma_e)
     max_res = 0.0
@@ -7483,55 +8157,97 @@ end
     @test size(irfs.values, 2) == 3
 end
 
-@testset "VFI infers transition and bounds from ModelSpec (#658)" begin
-    spec_inf = @dsge begin
-        parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.95, σ = 0.007
-        endogenous: c, k, a
-        exogenous: ε
-        utility: log(c)
-        beta: β
-        controls: c
-        euler: 1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
-        c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
-        a[t] = ρ * a[t-1] + σ * ε[t]
+@testset "VFI infers transition and bounds from @model @optimize (#658)" begin
+    econ_inf = @model DSGEMod216 begin
+        @parameters begin
+            β = 0.99
+            α = 0.36
+            δ = 0.025
+            ρ = 0.95
+            σ = 0.007
+        end
+        @variables c, k, a
+        @shocks ε
+        @equations begin
+            a[t] = ρ * a[t-1] + σ * ε[t]
+        end
+        @optimize begin
+            @objective discount=β flow=log(c[t])
+            @choose c, k
+            @subject_to begin
+                :budget => c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
+            end
+        end
     end
-    spec_inf = compute_steady_state(spec_inf)
-    sol_def = solve(spec_inf; method=:vfi, degree=3, n_grid=8, max_iter=200,
+    ss_inf = compute_steady_state(econ_inf)
+    sol_def = solve(econ_inf; ss=ss_inf, method=:vfi, degree=3, n_grid=8, max_iter=200,
                     howard_steps=10, n_choice=17, verbose=false)
     @test sol_def isa ProjectionSolution
     @test sol_def.method == :vfi
     @test sol_def.converged
 
-    sol_res = vfi_solver(spec_inf; next_state=:residual, degree=3, n_grid=8,
+    # Also test internal _CompiledSpec next_state=:residual inference path
+    econ_res = @model DSGEMod216Res begin
+        @parameters begin
+            β = 0.99
+            α = 0.36
+            δ = 0.025
+            ρ = 0.95
+            σ = 0.007
+        end
+        @variables c, k, a
+        @shocks ε
+        @equations begin
+            :euler => 1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
+            c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
+            a[t] = ρ * a[t-1] + σ * ε[t]
+        end
+    end
+    ss_res = compute_steady_state(econ_res)
+    ce_res = MacroEconometricModels._ensure_compiled(econ_res)
+    cspec_res = MacroEconometricModels._compiled_spec_from_ir(
+        econ_res.ir, ce_res, ss_res.params, ss_res.values;
+        bellman_utility=log, bellman_beta=:β, bellman_consumption=:c, bellman_controls=[:c])
+    sol_res = vfi_solver(cspec_res; next_state=:residual, degree=3, n_grid=8,
                          max_iter=200, howard_steps=10, n_choice=17, verbose=false)
     @test sol_res.converged
     @test sol_res.method == :vfi
-    x_ss_i = spec_inf.steady_state[sol_res.state_indices]
+    x_ss_i = ss_res.values[sol_res.state_indices]
     c_res = evaluate_policy(sol_res, x_ss_i)[1]
-    c_def = evaluate_policy(sol_def, x_ss_i)[1]
-    c_pfi = evaluate_policy(pfi_solver(spec_inf; degree=3, max_iter=80, verbose=false),
-                            spec_inf.steady_state[sol_def.state_indices])[1]
+    c_def = evaluate_policy(sol_def, ss_inf.values[sol_def.state_indices])[1]
+    c_pfi = evaluate_policy(pfi_solver(ss_res; degree=3, max_iter=80, verbose=false),
+                            ss_res.values[sol_res.state_indices])[1]
     @test abs(c_def - c_pfi) / max(abs(c_pfi), 1e-8) < 0.05
     c_exp = evaluate_policy(sol, x_ss)[1]
     @test abs(c_res - c_exp) / max(abs(c_exp), 1e-8) < 0.15
     x_hi = copy(x_ss_i); x_hi[1] *= 1.1
-    @test abs(evaluate_policy(sol_def, x_hi)[1] - evaluate_policy(sol_res, x_hi)[1]) /
+    x_hi_inf = copy(ss_inf.values[sol_def.state_indices]); x_hi_inf[1] *= 1.1
+    @test abs(evaluate_policy(sol_def, x_hi_inf)[1] - evaluate_policy(sol_res, x_hi)[1]) /
           max(abs(evaluate_policy(sol_res, x_hi)[1]), 1e-8) < 0.10
 end
 
 @testset "VFI :linear throws when G1 ignores controls (MSR-01)" begin
-    spec_lin = @dsge begin
-        parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.95, σ = 0.007
-        endogenous: c, k, a
-        exogenous: ε
-        utility: log(c)
-        beta: β
-        controls: c
-        euler: 1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
-        c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
-        a[t] = ρ * a[t-1] + σ * ε[t]
+    econ_lin = @model DSGEMod217 begin
+        @parameters begin
+            β = 0.99
+            α = 0.36
+            δ = 0.025
+            ρ = 0.95
+            σ = 0.007
+        end
+        @variables c, k, a
+        @shocks ε
+        @equations begin
+            :euler => 1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
+            c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
+            a[t] = ρ * a[t-1] + σ * ε[t]
+        end
     end
-    spec_lin = compute_steady_state(spec_lin)
+    ss_lin = compute_steady_state(econ_lin)
+    ce_lin = MacroEconometricModels._ensure_compiled(econ_lin)
+    spec_lin = MacroEconometricModels._compiled_spec_from_ir(
+        econ_lin.ir, ce_lin, ss_lin.params, ss_lin.values;
+        bellman_utility=log, bellman_beta=:β, bellman_consumption=:c, bellman_controls=[:c])
     err = try
         vfi_solver(spec_lin; next_state=:linear, degree=3, n_grid=6, max_iter=2)
         error("should have thrown")
@@ -7552,18 +8268,27 @@ end
 end
 
 @testset "VFI :residual without defines throws (#658)" begin
-    spec_nd = @dsge begin
-        parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.95, σ = 0.007
-        endogenous: c, k, a
-        exogenous: ε
-        utility: log(c)
-        beta: β
-        controls: c
-        1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
-        c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
-        a[t] = ρ * a[t-1] + σ * ε[t]
+    econ_nd = @model DSGEMod218 begin
+        @parameters begin
+            β = 0.99
+            α = 0.36
+            δ = 0.025
+            ρ = 0.95
+            σ = 0.007
+        end
+        @variables c, k, a
+        @shocks ε
+        @equations begin
+            1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
+            c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
+            a[t] = ρ * a[t-1] + σ * ε[t]
+        end
     end
-    spec_nd = compute_steady_state(spec_nd)
+    ss_nd = compute_steady_state(econ_nd)
+    ce_nd = MacroEconometricModels._ensure_compiled(econ_nd)
+    spec_nd = MacroEconometricModels._compiled_spec_from_ir(
+        econ_nd.ir, ce_nd, ss_nd.params, ss_nd.values;
+        bellman_utility=log, bellman_beta=:β, bellman_consumption=:c, bellman_controls=[:c])
     err = try
         vfi_solver(spec_nd; next_state=:residual, degree=3, n_grid=6, max_iter=2)
         error("vfi_solver should have thrown")
@@ -7661,16 +8386,16 @@ end
                        max_iter=200, howard_steps=5, tol=1e-5, n_choice=9,
                        verbose=false)
     @test sol_2.converged
-    x_2ss = spec_labor.steady_state[sol_2.state_indices]
+    x_2ss = spec_labor.values[sol_2.state_indices]
     y_2ss = evaluate_policy(sol_2, x_2ss)
     # T159: kept — the 5% SS pins below guard two-control policy accuracy.
     @test all(isfinite, y_2ss)
-    @test abs(y_2ss[1] - spec_labor.steady_state[1]) / spec_labor.steady_state[1] < 0.05
-    @test abs(y_2ss[2] - spec_labor.steady_state[2]) < 0.05
+    @test abs(y_2ss[1] - spec_labor.values[1]) / spec_labor.values[1] < 0.05
+    @test abs(y_2ss[2] - spec_labor.values[2]) < 0.05
     # Euler errors vs the nested 1-control restriction (labor pinned at SS).
-    l_ss = spec_labor.steady_state[2]
-    k_ss = spec_labor.steady_state[3]
-    spec_n = _vfi_nested_spec(l_ss, [spec_labor.steady_state[1], k_ss, 0.0])
+    l_ss = spec_labor.values[2]
+    k_ss = spec_labor.values[3]
+    spec_n = _vfi_nested_spec(l_ss, [spec_labor.values[1], k_ss, 0.0])
     kw_n = _vfi_nested_bellman(spec_n, l_ss)
     sol_1 = vfi_solver(spec_n; kw_n..., degree=3, n_grid=6,
                        max_iter=200, howard_steps=5, tol=1e-5, n_choice=9,
@@ -7709,11 +8434,11 @@ end
         end
         return abs(1 - θ[:β] * acc * c)
     end
-    p2 = spec_labor.param_values
+    p2 = M._economy_to_compiled_spec(spec_labor.economy, spec_labor).param_values
     xs2 = [[k_ss, 0.0], [0.95 * k_ss, 0.0], [1.05 * k_ss, 0.0]]
     e2 = maximum(c_euler_2c(sol_2, kw_labor, p2, x) for x in xs2)
-    p1 = spec_n.param_values
-    k1ss = spec_n.steady_state[2]
+    p1 = M._economy_to_compiled_spec(spec_n.economy, spec_n).param_values
+    k1ss = spec_n.values[2]
     xs1 = [[k1ss, 0.0], [0.95 * k1ss, 0.0], [1.05 * k1ss, 0.0]]
     e1 = maximum(c_euler_1c(sol_1, kw_n, p1, l_ss, x) for x in xs1)
     @test e2 < 0.05
@@ -7761,7 +8486,7 @@ end
                        verbose=false)
     @test sol_4.converged
     @test sol_4.grid_type == :smolyak
-    x_4ss = spec_4.steady_state[sol_4.state_indices]
+    x_4ss = spec_4.values[sol_4.state_indices]
     # T159: kept — the Euler < 0.05 pin below guards 4-state accuracy.
     @test isfinite(evaluate_value(sol_4, x_4ss))
     y_4ss = evaluate_policy(sol_4, x_4ss)
@@ -7795,7 +8520,7 @@ end
     @test sol_iso.converged
     @test sol_ani.converged
     @test size(sol_ani.collocation_nodes, 1) < size(sol_iso.collocation_nodes, 1)
-    x_4ss = spec_4.steady_state[sol_ani.state_indices]
+    x_4ss = spec_4.values[sol_ani.state_indices]
     e_iso = _vfi_4state_maxeuler(sol_iso, spec_4, x_4ss)
     e_ani = _vfi_4state_maxeuler(sol_ani, spec_4, x_4ss)
     @test e_ani < e_iso
@@ -7813,12 +8538,12 @@ end
                         tol=1e-5, n_choice=9, verbose=false)
     @test sol_2s.converged
     @test sol_2s.grid_type == :smolyak
-    x_2ss = spec_labor.steady_state[sol_2s.state_indices]
+    x_2ss = spec_labor.values[sol_2s.state_indices]
     # T159: kept — tensor reference is out of scope here; the 30% SS pin below guards policy sanity.
     @test isfinite(evaluate_value(sol_2s, x_2ss))
     y_2ss = evaluate_policy(sol_2s, x_2ss)
     @test all(isfinite, y_2ss)  # T159: kept (see 30% note above)
-    @test abs(y_2ss[1] - spec_labor.steady_state[1]) / spec_labor.steady_state[1] < 0.30
+    @test abs(y_2ss[1] - spec_labor.values[1]) / spec_labor.values[1] < 0.30
 end
 
 @testset "Smolyak VFI threaded determinism" begin
@@ -7872,34 +8597,43 @@ end
 end
 
 @testset "Constraint validation" begin
-    spec = @dsge begin
-        parameters: rho = 0.9, sigma = 0.01
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + sigma * e[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod219 begin
+        @parameters rho = 0.9 sigma = 0.01
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + sigma * e[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
-    spec = compute_steady_state(spec)
+    spec_ss = compute_steady_state(spec)
+    cspec = MacroEconometricModels._economy_to_compiled_spec(spec, spec_ss)
 
     # Valid constraint
-    MacroEconometricModels._validate_constraints(spec, [variable_bound(:y, lower=-1.0)])
+    MacroEconometricModels._validate_constraints(cspec, [variable_bound(:y, lower=-1.0)])
 
     # Invalid variable name
     @test_throws ArgumentError MacroEconometricModels._validate_constraints(
-        spec, [variable_bound(:z, lower=0.0)])
+        cspec, [variable_bound(:z, lower=0.0)])
 end
 
 @testset "Backward compatibility" begin
-    spec = @dsge begin
-        parameters: rho = 0.9, sigma = 0.01
-        endogenous: y
-        exogenous: e
-        y[t] = rho * y[t-1] + sigma * e[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod220 begin
+        @parameters rho = 0.9 sigma = 0.01
+        @variables y
+        @shocks e
+        @equations begin
+            y[t] = rho * y[t-1] + sigma * e[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
-    @test length(spec.steady_state) == 1
-    @test abs(spec.steady_state[1]) < 1e-6
+    @test length(spec.values) == 1
+    @test abs(spec.values[1]) < 1e-6
 
     pf = solve(spec; method=:perfect_foresight, T_periods=10)
     @test pf isa PerfectForesightPath
@@ -7907,41 +8641,53 @@ end
 end
 
 @testset "Box-constrained SS via Optim.jl" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod221 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     # SS is 0; lower=0.5 forces Optim to find constrained minimum
     spec_c = compute_steady_state(spec;
         constraints=[variable_bound(:y, lower=0.5)], solver=:optim)
-    @test spec_c.steady_state[1] >= 0.5 - 1e-4
+    @test spec_c.values[1] >= 0.5 - 1e-4
 end
 
 @testset "Box-constrained SS via NLopt" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod222 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     spec_c = compute_steady_state(spec;
         constraints=[variable_bound(:y, lower=0.5)], solver=:nlopt)
-    @test spec_c.steady_state[1] >= 0.5 - 1e-4
+    @test spec_c.values[1] >= 0.5 - 1e-4
 end
 
 @testset "Nonlinear-constrained SS via NLopt" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod223 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     # Box bound + nonlinear constraint: y >= 0.3 AND (y - 0.5) <= 0 → y <= 0.5
@@ -7950,32 +8696,40 @@ end
         nonlinear_constraint((y, yl, yld, e, th) -> y[1] - 0.5; label="upper_nl")
     ]
     spec_c = compute_steady_state(spec; constraints=constraints, solver=:nlopt)
-    @test spec_c.steady_state[1] >= 0.3 - 1e-4
-    @test spec_c.steady_state[1] <= 0.5 + 1e-4
+    @test spec_c.values[1] >= 0.3 - 1e-4
+    @test spec_c.values[1] <= 0.5 + 1e-4
 end
 
 @testset "SS escalation: native → Optim.jl" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod224 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     # SS is 0; lower=0.5 should trigger escalation from native to Optim
     spec_c = compute_steady_state(spec;
         constraints=[variable_bound(:y, lower=0.5)], solver=:native)
-    @test spec_c.steady_state[1] >= 0.5 - 1e-3
+    @test spec_c.values[1] >= 0.5 - 1e-3
 end
 
 @testset "Box-constrained PF via projected Newton" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod225 begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     shocks = zeros(30, 1)
@@ -7990,12 +8744,16 @@ end
 
 @testset "PF escalation: native → projected Newton" begin
     _suppress_warnings() do
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod226 begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     shocks = zeros(20, 1)
@@ -8010,12 +8768,16 @@ end
 end
 
 @testset "NLopt PF with mixed constraints" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod227 begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     # Small problem (5 periods) — NLopt SLSQP can handle this
@@ -8040,18 +8802,22 @@ end
     @test MacroEconometricModels.MadNLPCore.is_supported(
         MacroEconometricModels.MadNLPCore.UmfpackSolver, Float64)
 
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod228 begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
 
     # Binding lower bound SS
     spec_b = compute_steady_state(spec; constraints=[variable_bound(:y, lower=0.5)], solver=:madnlp)
-    @test spec_b.steady_state[1] ≈ 0.5 atol=1e-4
+    @test spec_b.values[1] ≈ 0.5 atol=1e-4
 
     # Fixed-variable bound (lower == upper) with NonlinearConstraint exercises
     # MadCore MakeParameter + NLPModels.jtprod!
@@ -8059,13 +8825,13 @@ end
     nlc_bind = nonlinear_constraint((y, yl, yld, e, th) -> -(y[1] - 0.3); label="floor_y")
     spec_fix = compute_steady_state(spec;
         constraints=[variable_bound(:y, lower=0.25, upper=0.25), nlc_nb], solver=:madnlp)
-    @test spec_fix.steady_state[1] ≈ 0.25 atol=1e-6
+    @test spec_fix.values[1] ≈ 0.25 atol=1e-6
 
     # NonlinearConstraint auto-selects :madnlp
     spec_nb = compute_steady_state(spec; constraints=[nlc_nb])
-    @test abs(spec_nb.steady_state[1]) < 1e-4
+    @test abs(spec_nb.values[1]) < 1e-4
     spec_fl = compute_steady_state(spec; constraints=[nlc_bind])
-    @test spec_fl.steady_state[1] ≈ 0.3 atol=1e-4
+    @test spec_fl.values[1] ≈ 0.3 atol=1e-4
 
     # Non-binding NL constraint PF (auto-routes to :madnlp)
     shocks = zeros(20, 1)
@@ -8086,25 +8852,34 @@ end
     @test !pf_inf.converged
 
     # Multi-equation nonlinear RBC model constrained SS & PF via MadNLPCore
-    spec_rbc = @dsge begin
-        parameters: alpha = 0.36, beta_disc = 0.99, delta = 0.025, gamma = 2.0, sigma_e = 0.01
-        endogenous: k, c
-        exogenous: epsilon
-        steady_state = begin
-            k_ss = (alpha / (1 / beta_disc - 1 + delta))^(1 / (1 - alpha))
-            c_ss = k_ss^alpha - delta * k_ss
-            [k_ss, c_ss]
+    spec_rbc = @model DSGEMod229 begin
+        @parameters begin
+            alpha = 0.36
+            beta_disc = 0.99
+            delta = 0.025
+            gamma = 2.0
+            sigma_e = 0.01
         end
-        c[t]^(-gamma) - beta_disc * c[t+1]^(-gamma) * (alpha * k[t]^(alpha - 1) + 1 - delta) = 0
-        k[t] - k[t-1]^alpha - (1 - delta) * k[t-1] + c[t] - sigma_e * epsilon[t] = 0
+        @variables k, c
+        @shocks epsilon
+        @equations begin
+            c[t]^(-gamma) - beta_disc * c[t+1]^(-gamma) * (alpha * k[t]^(alpha - 1) + 1 - delta) = 0
+            k[t] - k[t-1]^alpha - (1 - delta) * k[t-1] + c[t] - sigma_e * epsilon[t] = 0
+        end
+        @steady_state begin
+            local k_ss = (alpha / (1 / beta_disc - 1 + delta))^(1 / (1 - alpha))
+            local c_ss = k_ss^alpha - delta * k_ss
+            k = k_ss
+            c = c_ss
+        end
     end
     spec_rbc = compute_steady_state(spec_rbc)
-    k_ss, c_ss = spec_rbc.steady_state
+    k_ss, c_ss = spec_rbc.values
     nlc_rbc = nonlinear_constraint((y, yl, yld, e, th) -> y[2] / y[1] - 0.5; label="c_k_ratio")
     spec_rbc_c = compute_steady_state(spec_rbc;
         constraints=[variable_bound(:k, lower=0.1), variable_bound(:c, lower=0.1), nlc_rbc])
-    @test spec_rbc_c.steady_state[1] ≈ k_ss rtol=1e-4
-    @test spec_rbc_c.steady_state[2] ≈ c_ss rtol=1e-4
+    @test spec_rbc_c.values[1] ≈ k_ss rtol=1e-4
+    @test spec_rbc_c.values[2] ≈ c_ss rtol=1e-4
 
     shocks_rbc = zeros(15, 1)
     shocks_rbc[1, 1] = 1.0
@@ -8116,14 +8891,16 @@ end
 
     # Direct jtprod! accuracy & dimension-check verification on SS and PF NLPModels
     NLPModels = MacroEconometricModels.NLPModels
+    cspec_rbc = MacroEconometricModels._economy_to_compiled_spec(spec_rbc.economy, spec_rbc)
+    cspec_ar = MacroEconometricModels._economy_to_compiled_spec(spec.economy, spec)
     ss_nlp = MacroEconometricModels._DSGESSNLPModel(
-        spec_rbc, [nlc_rbc], copy(spec_rbc.steady_state), [0.1, 0.1], [Inf, Inf])
+        cspec_rbc, [nlc_rbc], copy(cspec_rbc.steady_state), [0.1, 0.1], [Inf, Inf])
     jtv_ss = zeros(2)
-    NLPModels.jtprod!(ss_nlp, spec_rbc.steady_state, [2.0], jtv_ss)
+    NLPModels.jtprod!(ss_nlp, cspec_rbc.steady_state, [2.0], jtv_ss)
     @test jtv_ss ≈ [2.0 * (-c_ss / k_ss^2), 2.0 * (1.0 / k_ss)] rtol=1e-6
     @test_throws DimensionMismatch NLPModels.jtprod!(ss_nlp, [1.0], [1.0], jtv_ss)
 
-    pf_nlp = MacroEconometricModels._DSGEPFNLPModel(spec, 3, zeros(3, 1), [nlc_nb])
+    pf_nlp = MacroEconometricModels._DSGEPFNLPModel(cspec_ar, 3, zeros(3, 1), [nlc_nb])
     jtv_pf = zeros(3)
     v_pf = [1.0, 2.0, 3.0, 0.5, -0.5, 1.5]
     NLPModels.jtprod!(pf_nlp, [0.1, 0.2, 0.3], v_pf, jtv_pf)
@@ -8145,12 +8922,16 @@ end
 end
 
 @testset "Explicit solver=:ipopt/:path errors without optional weakdeps" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    spec = @model DSGEMod230 begin
+        @parameters ρ = 0.9 σ = 0.01
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
     spec = compute_steady_state(spec)
     constraints = [variable_bound(:y, lower=0.0)]
@@ -8186,28 +8967,32 @@ end
 
     # Steady-state TrustRegion default uses explicit OpenBLAS column-pivoted QRFactorization
     # (never MKLLUFactorization; works on both square Dogleg and rectangular 2n×n MoreTrustRegion)
-    spec_rbc = @dsge begin
-        parameters: α = 0.36, β = 0.99, δ = 0.025, ρ = 0.95
-        endogenous: y, c, k, a
-        exogenous: ε
-        y[t] = exp(a[t]) * k[t-1]^α
-        c[t] + k[t] - (1 - δ) * k[t-1] = y[t]
-        1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
-        a[t] = ρ * a[t-1] + ε[t]
+    spec_rbc = @model DSGEMod231 begin
+        @parameters α = 0.36 β = 0.99 δ = 0.025 ρ = 0.95
+        @variables y, c, k, a
+        @shocks ε
+        @equations begin
+            y[t] = exp(a[t]) * k[t-1]^α
+            c[t] + k[t] - (1 - δ) * k[t-1] = y[t]
+            1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
+            a[t] = ρ * a[t-1] + ε[t]
+        end
     end
     ss_spec = compute_steady_state(spec_rbc)
-    @test all(isfinite.(ss_spec.steady_state))
-    @test ss_spec.steady_state[3] > 0.0
+    @test all(isfinite.(ss_spec.values))
+    @test ss_spec.values[3] > 0.0
 
     # 1-equation nonlinear steady state (exercises 2×1 augmented system under LinearSolve v5+)
-    spec_1d = @dsge begin
-        parameters: ρ = 0.8
-        endogenous: x
-        exogenous: ε
-        x[t] = ρ * x[t-1] + ε[t]
+    spec_1d = @model DSGEMod232 begin
+        @parameters ρ = 0.8
+        @variables x
+        @shocks ε
+        @equations begin
+            x[t] = ρ * x[t-1] + ε[t]
+        end
     end
     ss_1d = compute_steady_state(spec_1d)
-    @test abs(ss_1d.steady_state[1]) < 1e-8
+    @test abs(ss_1d.values[1]) < 1e-8
 end
 
 # NOTE: JuMP/Ipopt and PATHSolver weakdep-extension testsets were moved to
@@ -8223,20 +9008,21 @@ end # DSGE Constraint Types
 @testset "Linear model support" begin
 
 @testset "Simple 3-equation NK (linear)" begin
-    spec = @dsge begin
-        parameters: rho = 0.9, sigma_y = 0.5, kappa = 0.3, phi_pi = 1.5
-        endogenous: y, pi_v, i_rate
-        exogenous: eps_y
-        linear: true
-
-        y[t] = y[t+1] - sigma_y * (i_rate[t] - pi_v[t+1])
-        pi_v[t] = 0.99 * pi_v[t+1] + kappa * y[t]
-        i_rate[t] = phi_pi * pi_v[t] + eps_y[t]
+    spec = @model DSGEMod233 linear=true begin
+        @parameters rho = 0.9 sigma_y = 0.5 kappa = 0.3 phi_pi = 1.5
+        @variables y, pi_v, i_rate
+        @shocks eps_y
+        @equations begin
+            y[t] = y[t+1] - sigma_y * (i_rate[t] - pi_v[t+1])
+            pi_v[t] = 0.99 * pi_v[t+1] + kappa * y[t]
+            i_rate[t] = phi_pi * pi_v[t] + eps_y[t]
+        end
     end
 
-    @test spec.linear == true
-    @test spec.ss_fn !== nothing  # auto-generated zeros SS
-    @test isempty(spec.steady_state)
+    @test MacroEconometricModels._is_linear_economy(spec) == true
+    cspec = MacroEconometricModels._economy_to_compiled_spec(spec; include_steady_state=false)
+    @test cspec.linear == true
+    @test isempty(cspec.steady_state)
 
     sol = solve(spec; method=:gensys)
     @test is_determined(sol)
@@ -8245,19 +9031,25 @@ end # DSGE Constraint Types
 end
 
 @testset "Linear NK with persistence" begin
-    spec = @dsge begin
-        parameters: rho = 0.9, sigma_y = 0.5, kappa = 0.3, phi_pi = 1.5, rho_r = 0.7
-        endogenous: y, pi_v, i_rate, a
-        exogenous: eps_y
-        linear: true
-
-        y[t] = y[t+1] - sigma_y * (i_rate[t] - pi_v[t+1])
-        pi_v[t] = 0.99 * pi_v[t+1] + kappa * y[t]
-        i_rate[t] = rho_r * i_rate[t-1] + (1.0 - rho_r) * phi_pi * pi_v[t] + a[t]
-        a[t] = rho * a[t-1] + eps_y[t]
+    spec = @model DSGEMod234 linear=true begin
+        @parameters begin
+            rho = 0.9
+            sigma_y = 0.5
+            kappa = 0.3
+            phi_pi = 1.5
+            rho_r = 0.7
+        end
+        @variables y, pi_v, i_rate, a
+        @shocks eps_y
+        @equations begin
+            y[t] = y[t+1] - sigma_y * (i_rate[t] - pi_v[t+1])
+            pi_v[t] = 0.99 * pi_v[t+1] + kappa * y[t]
+            i_rate[t] = rho_r * i_rate[t-1] + (1.0 - rho_r) * phi_pi * pi_v[t] + a[t]
+            a[t] = rho * a[t-1] + eps_y[t]
+        end
     end
 
-    @test spec.linear == true
+    @test MacroEconometricModels._is_linear_economy(spec) == true
     sol = solve(spec; method=:gensys)
     @test is_determined(sol)
     @test is_stable(sol)
@@ -8274,26 +9066,16 @@ end
     # Test model with measurement equations that add constants
     # (like SW07's dy = y - y(-1) + ctrend)
     ctrend = 0.5
-    endog_v = [:y, :dy, :a]
-    exog_v = [:eps]
-    params_v = [:rho, :ctrend_p]
-    pv = Dict{Symbol,Float64}(:rho => 0.9, :ctrend_p => ctrend)
-
-    fns = Function[
-        (yt, yl, yle, eps, th) -> yt[1] - th[:rho] * yl[1] - eps[1],  # y = rho*y(-1) + eps
-        (yt, yl, yle, eps, th) -> yt[2] - yt[1] + yl[1] - th[:ctrend_p],  # dy = y - y(-1) + ctrend
-        (yt, yl, yle, eps, th) -> yt[3] - th[:rho] * yl[3] - eps[1]  # a = rho*a(-1) + eps
-    ]
-
-    eqs = Expr[:(0 + 0) for _ in 1:3]
-    forward_idx = Int[]
-    n_exp = 0
-
-    spec_obs = ModelSpec{Float64}(
-        endog_v, exog_v, params_v, pv,
-        eqs, fns, n_exp, forward_idx, Float64[], nothing;
-        linear=true
-    )
+    spec_obs = @model DSGEMod234Obs linear=true begin
+        @parameters rho = 0.9 ctrend_p = 0.5
+        @variables y, dy, a
+        @shocks eps
+        @equations begin
+            y[t] = rho * y[t-1] + eps[t]
+            dy[t] = y[t] - y[t-1] + ctrend_p
+            a[t] = rho * a[t-1] + eps[t]
+        end
+    end
 
     sol_obs = solve(spec_obs; method=:gensys)
     @test is_determined(sol_obs)
@@ -8314,13 +9096,14 @@ end
     #   y_t = a·E[y_{t+1}] + b·y_{t-1} + c + eps  ⇒  SS: (1-a-b)·y = c.
     # Dropping f_lead gives the wrong SS c/(1-b); the correct SS is c/(1-a-b).
     a, b, c = 0.5, 0.3, 1.0
-    spec_fwd = ModelSpec{Float64}(
-        [:y], [:eps], [:a, :b, :c],
-        Dict{Symbol,Float64}(:a => a, :b => b, :c => c),
-        Expr[:(0 + 0)],
-        Function[(yt, yl, yle, eps, th) -> yt[1] - th[:a] * yle[1] - th[:b] * yl[1] - th[:c] - eps[1]],
-        1, [1], Float64[], nothing; linear=true,
-    )
+    spec_fwd = @model DSGEMod234Fwd linear=true begin
+        @parameters a = 0.5 b = 0.3 c = 1.0
+        @variables y
+        @shocks eps
+        @equations begin
+            y[t] = a * y[t+1] + b * y[t-1] + c + eps[t]
+        end
+    end
     y_ss_correct = c / (1 - a - b)   # 5.0     = (f₀+f₁+f_lead)⁻¹C
     y_ss_wrong   = c / (1 - b)       # ≈1.4286 = (f₀+f₁)⁻¹C  (pre-fix, drops f_lead)
     @test !isapprox(y_ss_correct, y_ss_wrong; atol=1e-6)
@@ -8335,38 +9118,51 @@ end
 end
 
 @testset "Nonlinear model: linear field is false" begin
-    spec = @dsge begin
-        parameters: alpha = 0.36, beta = 0.99, delta = 0.025, rho = 0.95, sigma = 0.01
-        endogenous: Y, C, K, A
-        exogenous: eps
-
-        1/C[t] = beta * (1/C[t+1]) * (alpha * A[t+1] * K[t]^(alpha-1) + 1 - delta)
-        Y[t] = A[t] * K[t-1]^alpha
-        Y[t] = C[t] + K[t] - (1-delta)*K[t-1]
-        log(A[t]) = rho * log(A[t-1]) + sigma * eps[t]
-
-        steady_state = begin
-            A_ss = 1.0
-            rk = 1.0/beta - 1.0 + delta
-            K_ss = (alpha * A_ss / rk)^(1/(1-alpha))
-            Y_ss = A_ss * K_ss^alpha
-            C_ss = Y_ss - delta * K_ss
-            [Y_ss, C_ss, K_ss, A_ss]
+    spec = @model DSGEMod235 begin
+        @parameters begin
+            alpha = 0.36
+            beta = 0.99
+            delta = 0.025
+            rho = 0.95
+            sigma = 0.01
+        end
+        @variables Y, C, K, A
+        @shocks eps
+        @equations begin
+            1/C[t] = beta * (1/C[t+1]) * (alpha * A[t+1] * K[t]^(alpha-1) + 1 - delta)
+            Y[t] = A[t] * K[t-1]^alpha
+            Y[t] = C[t] + K[t] - (1-delta)*K[t-1]
+            log(A[t]) = rho * log(A[t-1]) + sigma * eps[t]
+        end
+        @steady_state begin
+            local A_ss = 1.0
+            local rk = 1.0/beta - 1.0 + delta
+            local K_ss = (alpha * A_ss / rk)^(1/(1-alpha))
+            local Y_ss = A_ss * K_ss^alpha
+            local C_ss = Y_ss - delta * K_ss
+            Y = Y_ss
+            C = C_ss
+            K = K_ss
+            A = A_ss
         end
     end
-    @test spec.linear == false
+    @test MacroEconometricModels._is_linear_economy(spec) == false
 end
 
 end # Linear model support
 
 @testset "DIAG-05 logging, non-convergence & extrapolation warnings" begin
     M = MacroEconometricModels
-    spec_ar = compute_steady_state(@dsge begin
-        parameters: ρ = 0.9, σ = 0.5
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state = [0.0]
+    spec_ar = compute_steady_state(@model DSGEMod236 begin
+        @parameters ρ = 0.9 σ = 0.5
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end)
 
     # 1. Non-convergence @warn decoupled from verbose in PFI and Projection

@@ -12,22 +12,26 @@ const CF18_H = 16
 
 function _cf18_spec(phi_pi)
     if phi_pi == 1.5
-        return @dsge begin
-            parameters: β = 0.99, κ = 0.1, σ = 1.0, φπ = 1.5
-            endogenous: π, y, i
-            exogenous: eps_i, eps_d
-            π[t] = β * π[t+1] + κ * y[t]
-            y[t] = y[t+1] - σ * (i[t] - π[t+1]) + eps_d[t]
-            i[t] = φπ * π[t] + eps_i[t]
+        return @model testhistorical1 begin
+            @parameters β = 0.99 κ = 0.1 σ = 1.0 φπ = 1.5
+            @variables π, y, i
+            @shocks eps_i, eps_d
+            @equations begin
+                π[t] = β * π[t+1] + κ * y[t]
+                y[t] = y[t+1] - σ * (i[t] - π[t+1]) + eps_d[t]
+                i[t] = φπ * π[t] + eps_i[t]
+            end
         end
     else
-        return @dsge begin
-            parameters: β = 0.99, κ = 0.1, σ = 1.0, φπ = 3.0
-            endogenous: π, y, i
-            exogenous: eps_i, eps_d
-            π[t] = β * π[t+1] + κ * y[t]
-            y[t] = y[t+1] - σ * (i[t] - π[t+1]) + eps_d[t]
-            i[t] = φπ * π[t] + eps_i[t]
+        return @model testhistorical2 begin
+            @parameters β = 0.99 κ = 0.1 σ = 1.0 φπ = 3.0
+            @variables π, y, i
+            @shocks eps_i, eps_d
+            @equations begin
+                π[t] = β * π[t+1] + κ * y[t]
+                y[t] = y[t+1] - σ * (i[t] - π[t+1]) + eps_d[t]
+                i[t] = φπ * π[t] + eps_i[t]
+            end
         end
     end
 end

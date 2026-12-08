@@ -52,8 +52,8 @@ Continuous-time Aiyagari model parameters: capital share `alpha`, discount rate 
 CRRA `sigma`, depreciation `delta`, TFP `Z`, the income process, and the wealth grid
 `[a_min, a_max]` with `I` points.
 
-Wrap with [`to_spec`](@ref) to attach a [`ContinuousHouseholdSystem`](@ref) to a
-[`ModelSpec`](@ref) (partial GE; empty residual system).
+Solve stationary equilibrium directly via [`ct_steady_state`](@ref) or
+[`solve`](@ref), or compose via [`Presets.continuous_aiyagari`](@ref).
 """
 struct CTAiyagari{T<:AbstractFloat}
     alpha::T
@@ -558,22 +558,17 @@ function _ct_block_eval(m::CTAiyagari{T}, ss::CTSteadyState{T},
 end
 
 """
-    MitBlock(spec, ss::CTSteadyState; inputs, outputs, name, dx, dt)
-    HetBlock(spec, ss::CTSteadyState; ...)
+    MitBlock(m::CTAiyagari, ss::CTSteadyState; inputs, outputs, name, dx, dt)
+    HetBlock(m::CTAiyagari, ss::CTSteadyState; ...)
 
-One-asset continuous-time household as a sequence-space block (G-16).
+One-asset continuous-time household as a sequence-space block.
 """
-function MitBlock(spec::ModelSpec{T}, ss::CTSteadyState{T};
+function MitBlock(m::CTAiyagari{T}, ss::CTSteadyState{T};
                   inputs::AbstractVector{Symbol}=Symbol[:r, :w],
                   outputs::AbstractVector{Symbol}=Symbol[:A],
                   name::Symbol=:household,
                   dx::Real=T(1e-4),
                   dt::Real=T(0.25)) where {T<:AbstractFloat}
-    has_kind(spec, ContinuousHouseholdSystem) || throw(ArgumentError(
-        "MitBlock: spec has no ContinuousHouseholdSystem (agents = $(keys(spec.agents)))"))
-    m = only(agents_of(spec, ContinuousHouseholdSystem)).model
-    m isa CTAiyagari || throw(ArgumentError(
-        "MitBlock: two-asset continuous-time models are out of scope (#650)"))
     outs = collect(Symbol, outputs)
     dtT = T(dt)
     eval_fn = (paths, Th) -> _ct_block_eval(m, ss, outs, dtT, paths, Th)
@@ -590,8 +585,8 @@ function MitBlock(spec::ModelSpec{T}, ss::CTSteadyState{T};
                     ss_outputs=ss_out, name=name, dx=dx)
 end
 
-HetBlock(spec::ModelSpec{T}, ss::CTSteadyState{T}; kwargs...) where {T<:AbstractFloat} =
-    MitBlock(spec, ss; kwargs...)
+HetBlock(m::CTAiyagari{T}, ss::CTSteadyState{T}; kwargs...) where {T<:AbstractFloat} =
+    MitBlock(m, ss; kwargs...)
 
 """
     report(ss::CTSteadyState)

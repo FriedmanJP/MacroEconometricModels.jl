@@ -104,7 +104,7 @@ named-function constraints), IO leftovers (`FootprintResult`, `IOMultipliers`,
 bands, B-spline basis, propensity-score config), GMM weighting/parameter
 transforms, factor IC results (`HallinLiskaResult`, `BaiNgQResult`,
 `AmengualWatsonResult`) and `IdentifiabilityTestResult`, Johansen/GPH/local-Whittle
-companions, DSGE `ModelSpec` and
+companions, v2.0 `Economy` / `EconomyIR` / `ObservationModel` / `PriorSpec` / `EstimationProblem` and
 representative-agent solutions (`DSGESolution`, perturbation, projection,
 OccBin, …), Bayesian DSGE results (`BayesianDSGE`, priors, state-space types),
 HA results (`HASteadyState`, `HADSGESolution`, `KrusellSmithSolution`, …),
@@ -121,8 +121,9 @@ reports, inline covariance-estimator configs, nested-only sentinels). The file r
 timestamp, an optional `note`, and — for a randomized result — its
 reproducibility manifest. Only public fields are stored; cached factorizations
 and state-space `H_inv` / `log_det_H` are dropped and recomputed on load.
-DSGE `ModelSpec` residuals and `ss_fn` are recompiled from stored equations
-on load.
+Structural [`Economy`](@ref) and [`EconomyIR`](@ref) models persist pure-data
+IR trees and reconstruct executable [`TapeKernel`](@ref) bytecode on load with
+no dynamic code evaluation.
 
 `note=` is free-form header metadata (a label, a data vintage); read it back
 with [`model_info`](@ref) — it is not reconstructed onto the model. Old files
@@ -137,14 +138,9 @@ dict of per-object containers. [`load_model`](@ref) returns a `Dict{String,Any}`
 (vector bundles are keyed `"1"`, `"2"`, …). An unregistered object raises
 [`SerializationError`](@ref) naming the key before anything is written.
 
-Household utilities, SSJ block functions (`SimpleBlock.f`, `MitBlock.evaluate`),
-and programmatic `ModelSpec` residuals / `ss_fn` must be **named functions** or
-callable structs ([`CRRAUtility`](@ref) and friends). Anonymous closures raise
-[`SerializationError`](@ref) at save.
-
-A loaded DSGE file recompiles stored equation expressions through `Core.eval`
-behind an AST allowlist. This is the same class of risk as
-`Serialization.deserialize`: only load files you trust.
+Household utilities and SSJ block functions (`SimpleBlock.f`, `MitBlock.evaluate`)
+must be **named functions** or callable structs ([`CRRAUtility`](@ref) and
+friends). Anonymous closures raise [`SerializationError`](@ref) at save.
 
 ```julia
 m = estimate_var(Y, 2)

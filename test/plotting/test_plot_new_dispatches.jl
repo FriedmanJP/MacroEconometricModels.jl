@@ -198,7 +198,7 @@ end
                           income=IncomeProcess{Float64}(ones(1, 1), [1.0], [1.0], :income),
                           a_max=30.0, n_a=20, beta=0.97, sigma=2.0,
                           replacement=0.0, n_pop=0.0)
-        lc_ss = solve(to_spec(lc); r_bounds=(-0.01, 0.15), tol=1e-3, max_iter=20)
+        lc_ss = lifecycle_steady_state(lc; r_bounds=(-0.01, 0.15), tol=1e-3, max_iter=20)
         lc_tr = lifecycle_transition(lc, 0.95 * lc_ss.K; H=4, ss=lc_ss, tol=1e-3, max_iter=12)
         _check_pdes06_plot(plot_result(lc_tr; vars=[:Y, :K, :r]))
     end

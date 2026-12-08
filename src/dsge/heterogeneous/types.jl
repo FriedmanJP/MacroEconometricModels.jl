@@ -677,15 +677,15 @@ end
 # =============================================================================
 
 """
-    HouseholdSystem{T} <: AbstractAgentSystem{T}
+    HouseholdSystem{T}
 
-Consumption-savings (optionally labor) population. The `ModelSpec.agents`
+Consumption-savings (optionally labor) population. The `_CompiledSpec.agents`
 NamedTuple key is the population name; this type is the problem kind.
 
 Fields hold the household problem (individual, income, grid, aggregation,
-`het_params`); the aggregate residual block lives on `ModelSpec`.
+`het_params`); the aggregate residual block lives on `_CompiledSpec`.
 """
-struct HouseholdSystem{T<:AbstractFloat} <: AbstractAgentSystem{T}
+struct HouseholdSystem{T<:AbstractFloat}
     individual::IndividualProblem{T}
     income::IncomeProcess{T}
     grid::HAGrid{T}
@@ -737,48 +737,18 @@ het_params(s::HouseholdSystem) = s.het_params
 ssj_inputs(::HouseholdSystem) = [:r, :w]
 ssj_outputs(s::HouseholdSystem) = first.(s.aggregation)
 
-# Open-world AbstractAgentSystem trait dispatch (DSL-03, #999)
-_agent_family_name(::HouseholdSystem) = "HouseholdSystem"
-_agent_is_household(::HouseholdSystem) = true
-_agent_supports_bayes(::HouseholdSystem) = true
-function _agent_check_estimable(::HouseholdSystem, fn::Symbol, ::ModelSpec)
-    fn === :estimate_dsge_bayes && return nothing
-    throw(ArgumentError(
-        "HA $fn is out of scope (#649); use estimate_dsge_bayes " *
-        "for HouseholdSystem specs."))
-end
-_agent_check_dsge_var(::HouseholdSystem, ::ModelSpec) = nothing
-function _agent_check_occbin(::HouseholdSystem, spec::ModelSpec, var::Union{Symbol,Nothing})
-    ok = spec.n_endog > 0 && var !== nothing &&
-         var in _OCCBIN_HA_NOMINAL && var in spec.endog
-    ok || _occbin_ha_error(
-        "OccBin on heterogeneous-agent models requires a nominal policy rate " *
-        "(:i or :R) in the aggregate equations (n_endog > 0). Shipped real-HANK " *
-        "examples have real r only, and n_endog == 0 is partial GE.")
-    return nothing
-end
-_agent_occbin_work_spec(::HouseholdSystem, spec::ModelSpec) = _copy_model_spec(spec; agents=NamedTuple())
-
-"""
-    _hh(spec) -> HouseholdSystem
-
-The unique [`HouseholdSystem`](@ref) on `spec`. Multiple household
-populations are addressed with [`agents_of`](@ref)`(spec, HouseholdSystem)`
-(#651); this helper is only for callers that still assume one household.
-"""
-function _hh(spec::ModelSpec)
-    has_kind(spec, HouseholdSystem) || throw(ArgumentError(
-        "ModelSpec has no HouseholdSystem (agents = $(keys(spec.agents)))"))
-    hs = collect(agents_of(spec, HouseholdSystem))
+function _hh(spec::_CompiledSpec)
+    hs = HouseholdSystem[v for v in values(spec.agents) if v isa HouseholdSystem]
+    isempty(hs) && throw(ArgumentError(
+        "_CompiledSpec has no HouseholdSystem (agents = $(keys(spec.agents)))"))
     length(hs) == 1 && return only(hs)
     keys_hh = (string(k) for (k, v) in pairs(spec.agents) if v isa HouseholdSystem)
     throw(ArgumentError(
         "_hh: expected a unique HouseholdSystem, got $(length(hs)) " *
-        "(keys = $(join(keys_hh, ", "))). " *
-        "Use agents_of(spec, HouseholdSystem) to iterate populations (#651)."))
+        "(keys = $(join(keys_hh, ", ")))."))
 end
 
-function _replace_household(spec::ModelSpec{T};
+function _replace_household(spec::_CompiledSpec{T};
                             individual=_hh(spec).individual,
                             income=_hh(spec).income,
                             grid=_hh(spec).grid,
@@ -789,10 +759,10 @@ function _replace_household(spec::ModelSpec{T};
     hh = HouseholdSystem{T}(individual, income, grid, aggregation, het_params;
                             model=model, distribution=distribution)
     key = only(keys(spec.agents))
-    _copy_model_spec(spec; agents=NamedTuple{(key,)}((hh,)))
+    _copy_compiled_spec(spec; agents=NamedTuple{(key,)}((hh,)))
 end
 
-"""Wrap a household population and aggregate residual block as `ModelSpec`."""
+"""Wrap a household population and aggregate residual block as `_CompiledSpec`."""
 function _wrap_ha_spec(hh::HouseholdSystem{T};
                        endog::Vector{Symbol}=[:Y, :K, :r, :w, :Z],
                        exog::Vector{Symbol}=[:eps_Z],
@@ -805,13 +775,13 @@ function _wrap_ha_spec(hh::HouseholdSystem{T};
                        agent_name::Symbol=:household) where {T<:AbstractFloat}
     if equations === nothing || residual_fns === nothing
         (endog == [:Y, :K, :r, :w, :Z] && exog == [:eps_Z]) || throw(ArgumentError(
-            "HA @dsge: aggregate endogenous variables were declared but no " *
+            "HA model: aggregate endogenous variables were declared but no " *
             "aggregate equations were written. Either write the equations, " *
             "or use the default naming Y, K, r, w, Z (in that order) to get " *
             "the built-in Cobb–Douglas block."))
         equations, residual_fns = _default_cd_agg_equations(T)
     end
-    ModelSpec{T}(
+    _CompiledSpec{T}(
         endog, exog, params, param_values,
         equations, residual_fns,
         n_expect, forward_indices, T[], nothing;
@@ -838,7 +808,7 @@ function _default_cd_agg_equations(::Type{T}) where {T<:AbstractFloat}
         :(Z[t] - rho_z * Z[t-1] - sigma_z * eps_Z[t]),
     ]
     names = (:Y, :r, :w, :K, :Z)
-    eqs = NamedEquation[NamedEquation(names[i], names[i], exprs[i], fns[i]) for i in 1:5]
+    eqs = _NamedEquation[_NamedEquation(names[i], names[i], exprs[i], fns[i]) for i in 1:5]
     return eqs, fns
 end
 
@@ -987,7 +957,7 @@ Fields:
 - `steady_state::HASteadyState{T}` — stationary equilibrium
 - `linear_solution::DSGESolution{T}` — RE solution of the reduced system
 - `method::Symbol` — solution method (e.g., `:reiter`, `:boppart_krusell_mitman`)
-- `spec::ModelSpec{T}` — model specification
+- `spec::_CompiledSpec{T}` — model specification
 - `reduction_basis::Matrix{T}` — basis for distribution reduction (e.g., from SVD)
 - `n_full_states::Int` — full state dimension before reduction
 - `n_reduced::Int` — reduced state dimension
@@ -1000,7 +970,7 @@ struct HADSGESolution{T<:AbstractFloat}
     steady_state::HASteadyState{T}
     linear_solution::DSGESolution{T}
     method::Symbol
-    spec::ModelSpec{T}
+    spec::_CompiledSpec{T}
     reduction_basis::Matrix{T}
     n_full_states::Int
     n_reduced::Int
@@ -1040,7 +1010,7 @@ Fields:
 - `steady_state::HASteadyState{T}` — stationary equilibrium
 - `plm_coefficients::Dict{Symbol,Vector{T}}` — PLM regression coefficients per aggregate
 - `r_squared::Dict{Symbol,T}` — PLM R² values (accuracy measure)
-- `spec::ModelSpec{T}` — model specification
+- `spec::_CompiledSpec{T}` — model specification
 - `converged::Bool` — whether PLM iteration converged
 - `iterations::Int` — number of KS outer loop iterations
 - `manifest::Union{Nothing,ReproManifest}` — seed and environment of the PLM
@@ -1050,7 +1020,7 @@ struct KrusellSmithSolution{T<:AbstractFloat}
     steady_state::HASteadyState{T}
     plm_coefficients::Dict{Symbol,Vector{T}}
     r_squared::Dict{Symbol,T}
-    spec::ModelSpec{T}
+    spec::_CompiledSpec{T}
     converged::Bool
     iterations::Int
     manifest::Union{Nothing,ReproManifest}

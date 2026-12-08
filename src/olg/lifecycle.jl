@@ -98,80 +98,19 @@ struct LifeCycleOLG{T<:AbstractFloat}
     annuities::Bool
 end
 
-"""
-    LifeCycleSystem{T} <: AbstractAgentSystem{T}
+solve(m::LifeCycleOLG; kwargs...) = lifecycle_steady_state(m; kwargs...)
+compute_steady_state(m::LifeCycleOLG; kwargs...) = lifecycle_steady_state(m; kwargs...)
 
-Finite-horizon life-cycle OLG population. `to_spec` / `@dsge horizon: ages`
-(G-03) wrap a [`LifeCycleOLG`](@ref).
-"""
-struct LifeCycleSystem{T<:AbstractFloat} <: AbstractAgentSystem{T}
-    model::LifeCycleOLG{T}
+function irf(m::LifeCycleOLG, horizon::Int; ss=nothing, kwargs...)
+    ss_use = ss === nothing ? lifecycle_steady_state(m) : ss
+    return irf(ss_use, horizon; kwargs...)
 end
 
-# Open-world AbstractAgentSystem trait dispatch (DSL-03, #999)
-_agent_family_name(::LifeCycleSystem) = "life-cycle OLG"
-_agent_steady_state_dispatch(a::LifeCycleSystem, ::ModelSpec; kwargs...) =
-    lifecycle_steady_state(a.model; kwargs...)
-_agent_solve_dispatch(a::LifeCycleSystem, ::ModelSpec; kwargs...) =
-    lifecycle_steady_state(a.model; kwargs...)
-function _agent_irf_dispatch(a::LifeCycleSystem, ::ModelSpec, horizon::Int; kwargs...)
-    ss = get(kwargs, :ss, nothing)
-    ss === nothing && (ss = lifecycle_steady_state(a.model))
-    kw = Dict{Symbol,Any}(kwargs)
-    delete!(kw, :ss)
-    return irf(ss, horizon; kw...)
-end
-_agent_fevd_dispatch(a::LifeCycleSystem, spec::ModelSpec, horizon::Int; kwargs...) =
-    _fevd_from_irf(_agent_irf_dispatch(a, spec, horizon; kwargs...))
-function _agent_simulate_dispatch(a::LifeCycleSystem, ::ModelSpec, T_periods::Int; kwargs...)
-    ss = get(kwargs, :ss, nothing)
-    ss === nothing && (ss = lifecycle_steady_state(a.model))
-    kw = Dict{Symbol,Any}(kwargs)
-    delete!(kw, :ss)
-    return simulate(ss, T_periods; kw...)
-end
-function _agent_check_estimable(::LifeCycleSystem, fn::Symbol, spec::ModelSpec)
-    if fn === :estimate_dsge_bayes
-        throw(ArgumentError(_empty_residual_bayes_msg(spec)))
-    end
-    throw(ArgumentError(
-        "$fn has no residual / state-space likelihood for life-cycle OLG models " *
-        "(n_endog=$(spec.n_endog)). See #649."))
-end
-function _agent_check_occbin(::LifeCycleSystem, ::ModelSpec, ::Union{Symbol,Nothing})
-    _occbin_ha_error("OccBin is not implemented for this agent kind; it " *
-        "applies to HA aggregate equations that include a nominal policy rate.")
-end
+fevd(m::LifeCycleOLG, horizon::Int; kwargs...) = _fevd_from_irf(irf(m, horizon; kwargs...))
 
-"""
-    to_spec(m::LifeCycleOLG; agent_name::Symbol=:households) -> ModelSpec
-
-Wrap a [`LifeCycleOLG`](@ref) as a [`ModelSpec`](@ref) whose `agents`
-NamedTuple holds a [`LifeCycleSystem`](@ref) keyed by `agent_name`.
-
-The aggregate residual system is empty (partial GE). Stationary equilibrium
-is [`lifecycle_steady_state`](@ref) of the wrapped payload — `compute_steady_state`
-/ `solve` dispatch on this kind lands in G-05.
-"""
-function to_spec(m::LifeCycleOLG{T}; agent_name::Symbol=:households) where {T}
-    params = [:beta, :sigma, :alpha, :delta, :Z, :n_pop, :replacement, :credit_limit]
-    param_values = Dict{Symbol,T}(
-        :beta => m.beta,
-        :sigma => m.sigma,
-        :alpha => m.alpha,
-        :delta => m.delta,
-        :Z => m.Z,
-        :n_pop => m.n_pop,
-        :replacement => m.replacement,
-        :credit_limit => m.credit_limit,
-    )
-    return ModelSpec{T}(
-        Symbol[], Symbol[], params, param_values,
-        NamedEquation[], Function[],
-        0, Int[], T[];
-        agents=NamedTuple{(agent_name,)}((LifeCycleSystem{T}(m),)),
-        ir=ModelIR(:discrete, :ages, IRDecl[], IREquation[]),
-    )
+function simulate(m::LifeCycleOLG, T_periods::Int; ss=nothing, kwargs...)
+    ss_use = ss === nothing ? lifecycle_steady_state(m) : ss
+    return simulate(ss_use, T_periods; kwargs...)
 end
 
 """
@@ -1341,20 +1280,17 @@ function _lifecycle_block_eval(m::LifeCycleOLG{T}, ss::LifeCycleSteadyState{T},
 end
 
 """
-    MitBlock(spec, ss::LifeCycleSteadyState; inputs, outputs, name, dx)
-    HetBlock(spec, ss::LifeCycleSteadyState; ...)
+    MitBlock(m::LifeCycleOLG, ss::LifeCycleSteadyState; inputs, outputs, name, dx)
+    HetBlock(m::LifeCycleOLG, ss::LifeCycleSteadyState; ...)
 
-Life-cycle population as a sequence-space block (G-16). Combines with a
+Life-cycle population as a sequence-space block. Combines with a
 Cobb-Douglas [`SimpleBlock`](@ref) via [`combine_blocks`](@ref).
 """
-function MitBlock(spec::ModelSpec{T}, ss::LifeCycleSteadyState{T};
+function MitBlock(m::LifeCycleOLG{T}, ss::LifeCycleSteadyState{T};
                   inputs::AbstractVector{Symbol}=Symbol[:r, :w],
                   outputs::AbstractVector{Symbol}=Symbol[:A],
                   name::Symbol=:households,
                   dx::Real=T(1e-4)) where {T<:AbstractFloat}
-    has_kind(spec, LifeCycleSystem) || throw(ArgumentError(
-        "MitBlock: spec has no LifeCycleSystem (agents = $(keys(spec.agents)))"))
-    m = only(agents_of(spec, LifeCycleSystem)).model
     outs = collect(Symbol, outputs)
     eval_fn = (paths, Th) -> _lifecycle_block_eval(m, ss, outs, paths, Th)
     A_ss = _lc_aggregate_X(ss.a_policy, ss.dist)
@@ -1369,5 +1305,5 @@ function MitBlock(spec::ModelSpec{T}, ss::LifeCycleSteadyState{T};
                     ss_outputs=ss_out, name=name, dx=dx)
 end
 
-HetBlock(spec::ModelSpec{T}, ss::LifeCycleSteadyState{T}; kwargs...) where {T<:AbstractFloat} =
-    MitBlock(spec, ss; kwargs...)
+HetBlock(m::LifeCycleOLG{T}, ss::LifeCycleSteadyState{T}; kwargs...) where {T<:AbstractFloat} =
+    MitBlock(m, ss; kwargs...)

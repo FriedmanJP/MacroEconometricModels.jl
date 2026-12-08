@@ -201,12 +201,12 @@ of the Young (2010) histogram from the initial stationary distribution.
 
 # Constructors
 
-    HetBlock(spec::ModelSpec, ss::HASteadyState; inputs, outputs, name=:household, dx=1e-4)
+    HetBlock(spec::_CompiledSpec, ss::HASteadyState; inputs, outputs, name=:household, dx=1e-4)
     HetBlock(ss::HASteadyState, individual, grid, income; inputs, outputs, name=:household, dx=1e-4)
 
-Non-household populations (`LifeCycleSystem`, `ContinuousHouseholdSystem`)
-construct a [`MitBlock`](@ref) from the same `HetBlock(spec, ss)` call.
-`DCEGMSystem` is rejected (G-11: discrete-choice kinks).
+Non-household populations (`LifeCycleAgentBlock`, `ContinuousTimeAgentBlock`)
+construct a [`MitBlock`](@ref) from the same `HetBlock(econ, ss)` call.
+`DCEGMAgentBlock` is rejected (G-11: discrete-choice kinks).
 
 - `inputs::Vector{Symbol}` — prices the household responds to; each must be a key
   of `ss.prices` (default `[:r, :w]`).
@@ -289,7 +289,7 @@ function HetBlock(ss::HASteadyState{T}, individual::IndividualProblem{T},
                        T(dx), ss_in, ss_out)
 end
 
-function HetBlock(spec::ModelSpec{T}, ss::HASteadyState{T};
+function HetBlock(spec::_CompiledSpec{T}, ss::HASteadyState{T};
                   inputs::AbstractVector{Symbol}=Symbol[:r, :w],
                   outputs::AbstractVector{Symbol}=Symbol[:A],
                   name::Symbol=:household,
@@ -301,19 +301,19 @@ end
 """
     MitBlock{T,E} <: AbstractSSJBlock
 
-Sequence-space block for a non-household [`AbstractAgentSystem`](@ref)
+Sequence-space block for a non-household [`AbstractAgentBlock`](@ref)
 (life-cycle OLG or one-asset continuous time). Maps aggregate price sequences
 to aggregate outcomes by a **partial-equilibrium** MIT path (backward policy
 sweep, forward histogram / KFE) rather than the fake-news algorithm.
 
 The first-order Jacobian is a one-sided finite difference of that PE path.
-`DCEGMSystem` is not accepted — discrete-choice kinks make a sequence-space
+`DCEGMAgentBlock` / `DCEGMProblem` is not accepted — discrete-choice kinks make a sequence-space
 Jacobian ill-defined (G-11); use [`dcegm_mit`](@ref).
 
 # Constructors
 
-    MitBlock(spec::ModelSpec, ss::LifeCycleSteadyState; inputs, outputs, name, dx)
-    MitBlock(spec::ModelSpec, ss::CTSteadyState; inputs, outputs, name, dx, dt)
+    MitBlock(spec::_CompiledSpec, ss::LifeCycleSteadyState; inputs, outputs, name, dx)
+    MitBlock(spec::_CompiledSpec, ss::CTSteadyState; inputs, outputs, name, dx, dt)
     HetBlock(spec, ss)   # same, when `ss` is a life-cycle or CT steady state
 
 `inputs` default to `[:r, :w]`. `outputs` are the same asset / consumption
@@ -376,28 +376,32 @@ function MitBlock(evaluate, ::Type{T};
 end
 
 "`HetBlock` / `MitBlock` fallback: only HA / life-cycle / one-asset CT compose."
-function HetBlock(spec::ModelSpec, ss; kwargs...)
+function HetBlock(spec::_CompiledSpec, ss; kwargs...)
     throw(ArgumentError(
         "HetBlock(spec, ss) supports HouseholdSystem+HASteadyState, " *
-        "LifeCycleSystem+LifeCycleSteadyState, and " *
-        "ContinuousHouseholdSystem+CTSteadyState. " *
-        "DCEGM is MIT-only (G-11): discrete-choice kinks make fake-news SSJ " *
+        "LifeCycleOLG+LifeCycleSteadyState, and CTAiyagari+CTSteadyState. " *
+        "DCEGM is MIT-only: discrete-choice kinks make fake-news SSJ " *
         "ill-defined; use dcegm_mit."))
 end
 
-function MitBlock(spec::ModelSpec, ss; kwargs...)
+function MitBlock(spec::_CompiledSpec, ss; kwargs...)
     throw(ArgumentError(
-        "MitBlock(spec, ss) supports LifeCycleSystem+LifeCycleSteadyState and " *
-        "ContinuousHouseholdSystem+CTSteadyState. " *
-        "DCEGM is MIT-only (G-11): discrete-choice kinks make a sequence-space " *
+        "MitBlock(spec, ss) supports LifeCycleOLG+LifeCycleSteadyState and " *
+        "CTAiyagari+CTSteadyState. " *
+        "DCEGM is MIT-only: discrete-choice kinks make a sequence-space " *
         "Jacobian ill-defined; use dcegm_mit."))
 end
 
 # Disambiguate MitBlock(evaluate, ::Type{T}) vs MitBlock(spec, ss).
-# Without this, MitBlock(::ModelSpec, ::Type{<:AbstractFloat}) is ambiguous
+# Without this, MitBlock(::_CompiledSpec, ::Type{<:AbstractFloat}) is ambiguous
 # and Aqua.test_ambiguities fails on the LTS empirical job.
-function MitBlock(spec::ModelSpec, ::Type{T}; kwargs...) where {T<:AbstractFloat}
+function MitBlock(spec::_CompiledSpec, ::Type{T}; kwargs...) where {T<:AbstractFloat}
     MitBlock(spec, nothing; kwargs...)
+end
+
+function MitBlock(::Economy, ::Type{T}; kwargs...) where {T<:AbstractFloat}
+    throw(ArgumentError(
+        "MitBlock(econ, ss) requires a steady-state solution, not a type $T"))
 end
 
 "Stationary distribution of `ss` as a normalized `N`-vector (column-major, income slowest)."

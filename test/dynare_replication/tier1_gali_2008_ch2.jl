@@ -25,50 +25,45 @@ const _W_real_ss = (1 - _alppha) * _N_ss^(-_alppha)
 const _R_ss = 1 / _betta
 const _Y_ss = _C_ss
 
-spec = @dsge begin
-    parameters: alppha = 0.33, betta = 0.99, rho_a = 0.9, siggma = 1.0,
-                phi_frisch = 1.0, phi_pi = 1.5, eta_money = 4.0
-    endogenous: C, W_real, Pi, A, N, R, realinterest, Y, m_growth_ann
-    exogenous: eps_A, eps_m
-
-    # (1) FOC Wages, eq. (6)
-    W_real[t] = C[t]^siggma * N[t]^phi_frisch
-
-    # (2) Euler equation eq. (7)
-    1/R[t] = betta * (C[t+1]/C[t])^(-siggma) / Pi[t+1]
-
-    # (3) Production function eq. (8)
-    A[t] * N[t]^(1 - alppha) = C[t]
-
-    # (4) FOC wages firm, eq. (13)
-    W_real[t] = (1 - alppha) * A[t] * N[t]^(-alppha)
-
-    # (5) Definition Real interest rate
-    realinterest[t] = R[t] / Pi[t+1]
-
-    # (6) Monetary Policy Rule, eq. (22)
-    R[t] = (1/betta) * Pi[t]^phi_pi + eps_m[t]
-
-    # (7) Market Clearing, eq. (15)
-    C[t] = Y[t]
-
-    # (8) Technology Shock
-    log(A[t]) = rho_a * log(A[t-1]) + eps_A[t]
-
-    # (9) Money growth
-    m_growth_ann[t] = 4*(log(Y[t]) - log(Y[t-1]) - eta_money*(log(R[t]) - log(R[t-1])) + log(Pi[t]))
-
-    steady_state = begin
-        A_ss = 1.0
-        R_ss = 1.0 / betta
-        Pi_ss = 1.0
-        ri_ss = R_ss
-        N_ss = (1 - alppha)^(1 / ((1 - siggma) * alppha + phi_frisch + siggma))
-        C_ss = A_ss * N_ss^(1 - alppha)
-        W_ss = (1 - alppha) * A_ss * N_ss^(-alppha)
-        Y_ss = C_ss
-        mg_ss = 0.0
-        [C_ss, W_ss, Pi_ss, A_ss, N_ss, R_ss, ri_ss, Y_ss, mg_ss]
+spec = @model Gali2008Ch2 begin
+    @parameters begin
+        alppha = 0.33
+        betta = 0.99
+        rho_a = 0.9
+        siggma = 1.0
+        phi_frisch = 1.0
+        phi_pi = 1.5
+        eta_money = 4.0
+    end
+    @variables C, W_real, Pi, A, N, R, realinterest, Y, m_growth_ann
+    @shocks begin
+        eps_A ~ Normal(0, 1)
+        eps_m ~ Normal(0, 1)
+    end
+    @equations begin
+        :wage   => W_real[t] = C[t]^siggma * N[t]^phi_frisch
+        :euler  => 1 / R[t] = betta * 𝔼[(C[t + 1] / C[t])^(-siggma) / Pi[t + 1]]
+        :prod   => A[t] * N[t]^(1 - alppha) = C[t]
+        :mpl    => W_real[t] = (1 - alppha) * A[t] * N[t]^(-alppha)
+        :ri_eq  => realinterest[t] = R[t] / 𝔼[Pi[t + 1]]
+        :taylor => R[t] = (1 / betta) * Pi[t]^phi_pi + eps_m[t]
+        :mkt    => C[t] = Y[t]
+        :tfp    => log(A[t]) = rho_a * log(A[t - 1]) + eps_A[t]
+        :money  => m_growth_ann[t] = 4 * (log(Y[t]) - log(Y[t - 1]) - eta_money * (log(R[t]) - log(R[t - 1])) + log(Pi[t]))
+    end
+    @steady_state begin
+        local R_ss = 1.0 / betta
+        local N_ss = (1 - alppha)^(1 / ((1 - siggma) * alppha + phi_frisch + siggma))
+        local C_ss = N_ss^(1 - alppha)
+        C = C_ss
+        W_real = (1 - alppha) * N_ss^(-alppha)
+        Pi = 1.0
+        A = 1.0
+        N = N_ss
+        R = R_ss
+        realinterest = R_ss
+        Y = C_ss
+        m_growth_ann = 0.0
     end
 end
 

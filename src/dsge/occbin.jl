@@ -19,7 +19,7 @@ References:
 # =============================================================================
 
 """
-    parse_constraint(expr::Expr, spec::ModelSpec{T}) → OccBinConstraint{T}
+    parse_constraint(expr::Expr, spec::_CompiledSpec{T}) → OccBinConstraint{T}
 
 Parse a constraint expression of the form `:(var[t] >= bound)` or `:(var[t] <= bound)`.
 
@@ -34,7 +34,7 @@ An `OccBinConstraint{T}` with extracted variable, bound, and direction.
 - `ArgumentError` if the variable is not found in `spec.endog`
 - `ArgumentError` if the expression is not a valid constraint format
 """
-function parse_constraint(expr::Expr, spec::ModelSpec{T}) where {T<:AbstractFloat}
+function parse_constraint(expr::Expr, spec::_CompiledSpec{T}) where {T<:AbstractFloat}
     # Parse the constraint expression
     variable, bound_val, direction = _parse_constraint_expr(expr, T)
 
@@ -148,13 +148,13 @@ end
     _defining_equation_index(spec, var) → Int
 
 Index of the equation that defines endogenous `var`: an attached `:binding`
-regime from `@dsge constraint:`, otherwise the unique `defines === var` equation.
+regime from `@constraints` complementarity, otherwise the unique `defines === var` equation.
 
 # Throws
 - `ArgumentError` if zero or several equations define `var` and no `:binding`
   regime disambiguates.
 """
-function _defining_equation_index(spec::ModelSpec, var::Symbol)
+function _defining_equation_index(spec::_CompiledSpec, var::Symbol)
     bind_idxs = findall(spec.equations) do eq
         haskey(eq.regimes, :binding) &&
             (eq.defines === var || eq.regimes[:binding].defines === var)
@@ -182,15 +182,15 @@ function _defining_equation_index(spec::ModelSpec, var::Symbol)
 end
 
 """
-    _derive_alternative_regime(spec, constraint) → ModelSpec{T}
+    _derive_alternative_regime(spec, constraint) → _CompiledSpec{T}
 
 Construct the alternative (binding) regime by replacing the constrained
 variable's defining equation with `var[t] = bound` (residual `y_t[var_idx] - bound`)
 and dropping it from the forward-looking set. The defining equation is the one
 with `defines === constraint.variable`, or the equation that already carries a
-`:binding` regime from `@dsge constraint:`.
+`:binding` regime from `@constraints` complementarity.
 """
-function _derive_alternative_regime(spec::ModelSpec{T}, constraint::OccBinConstraint{T}) where {T}
+function _derive_alternative_regime(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T}) where {T}
     var_idx = findfirst(==(constraint.variable), spec.endog)
     var_idx === nothing && throw(ArgumentError(
         "Variable :$(constraint.variable) not found in endogenous variables"))
@@ -208,9 +208,9 @@ function _derive_alternative_regime(spec::ModelSpec{T}, constraint::OccBinConstr
         bind_expr = constraint.bind_expr
     end
     new_equations = copy(spec.equations)
-    new_equations[eq_idx] = NamedEquation(old_eq.name, old_eq.defines,
+    new_equations[eq_idx] = _NamedEquation(old_eq.name, old_eq.defines,
                                           bind_expr, bind_fn;
-                                          timing=TimingInfo(),
+                                          timing=_TimingInfo(),
                                           regimes=old_eq.regimes)
 
     new_residual_fns = copy(spec.residual_fns)
@@ -226,7 +226,7 @@ function _derive_alternative_regime(spec::ModelSpec{T}, constraint::OccBinConstr
     new_forward_indices = sort!(collect(new_fwd_vars))
     n_expect_new = length(new_forward_indices)
 
-    _copy_model_spec(spec; equations=new_equations, residual_fns=new_residual_fns,
+    _copy_compiled_spec(spec; equations=new_equations, residual_fns=new_residual_fns,
                      n_expect=n_expect_new, forward_indices=new_forward_indices)
 end
 
@@ -235,9 +235,9 @@ end
 # =============================================================================
 
 """
-    _extract_regime(spec::ModelSpec{T}) → OccBinRegime{T}
+    _extract_regime(spec::_CompiledSpec{T}) → OccBinRegime{T}
 
-Extract the linearized coefficient matrices (A, B, C, D) from a `ModelSpec`
+Extract the linearized coefficient matrices (A, B, C, D) from a `_CompiledSpec`
 using numerical Jacobians evaluated at the steady state.
 
 The linearized system is: `B * y_t = C * y_{t-1} + A * y_{t+1} + D * epsilon_t`
@@ -250,7 +250,7 @@ Where:
 
 Note: Uses `_dsge_jacobian` and `_dsge_jacobian_shocks` from linearize.jl.
 """
-function _extract_regime(spec::ModelSpec{T}) where {T}
+function _extract_regime(spec::_CompiledSpec{T}) where {T}
     isempty(spec.steady_state) &&
         throw(ArgumentError("Must compute steady state first (call compute_steady_state)"))
 
@@ -268,7 +268,7 @@ function _extract_regime(spec::ModelSpec{T}) where {T}
 end
 
 """
-    _regime_constant(spec::ModelSpec{T}) → Vector{T}
+    _regime_constant(spec::_CompiledSpec{T}) → Vector{T}
 
 Compute the constant (residual) vector at the steady state for a given regime.
 
@@ -279,7 +279,7 @@ bound differs from the steady-state value.
 The full linearized system is: A·ŷ_{t-1} + B·ŷ_t + C·ŷ_{t+1} + D·ε_t + d = 0
 where d = f(y_ss, y_ss, y_ss, 0, θ) is the residual at steady state.
 """
-function _regime_constant(spec::ModelSpec{T}) where {T}
+function _regime_constant(spec::_CompiledSpec{T}) where {T}
     y_ss = spec.steady_state
     θ = spec.param_values
     ε_zero = zeros(T, spec.n_exog)
@@ -465,7 +465,7 @@ end
 
 """
     _evaluate_constraint(path::Matrix{T}, P::Matrix{T}, Q::Matrix{T},
-                         shock_path::Matrix{T}, spec::ModelSpec{T},
+                         shock_path::Matrix{T}, spec::_CompiledSpec{T},
                          constraint::OccBinConstraint{T},
                          violvec_current::BitVector) → BitVector
 
@@ -485,7 +485,7 @@ does NOT violate the constraint, the constraint should not bind.
 - `violvec` — BitVector of length nperiods; `true` = constraint should bind
 """
 function _evaluate_constraint(path::Matrix{T}, P::Matrix{T}, Q::Matrix{T},
-                              shock_path::Matrix{T}, spec::ModelSpec{T},
+                              shock_path::Matrix{T}, spec::_CompiledSpec{T},
                               constraint::OccBinConstraint{T},
                               violvec_current::BitVector) where {T}
     var_idx = findfirst(==(constraint.variable), spec.endog)
@@ -524,7 +524,7 @@ end
 """
     _guess_verify_one(ref::OccBinRegime{T}, alt::OccBinRegime{T},
                       P::Matrix{T}, Q::Matrix{T},
-                      spec::ModelSpec{T}, constraint::OccBinConstraint{T},
+                      spec::_CompiledSpec{T}, constraint::OccBinConstraint{T},
                       shock_path::Matrix{T}, nperiods::Int;
                       maxiter::Int=100) → (path, regime_history, converged, iterations)
 
@@ -545,7 +545,7 @@ Run the guess-and-verify loop for a single occasionally binding constraint.
 function _guess_verify_one(ref::OccBinRegime{T}, alt::OccBinRegime{T},
                            d_ref::Vector{T}, d_alt::Vector{T},
                            P::Matrix{T}, Q::Matrix{T},
-                           spec::ModelSpec{T}, constraint::OccBinConstraint{T},
+                           spec::_CompiledSpec{T}, constraint::OccBinConstraint{T},
                            shock_path::Matrix{T}, nperiods::Int;
                            maxiter::Int=100) where {T}
     n = size(P, 1)
@@ -631,28 +631,31 @@ Reject kinds OccBin cannot treat, and shipped real-HANK / `n_endog==0`.
 residuals on shipped examples are not an OccBin system. Continuous-time
 state constraints stay in the HJB.
 """
-function _occbin_check_kind!(spec::ModelSpec, var::Union{Symbol,Nothing})
+function _occbin_check_kind!(spec::_CompiledSpec, var::Union{Symbol,Nothing})
     isempty(spec.agents) && return nothing
     for a in values(spec.agents)
-        _agent_check_occbin(a, spec, var)
+        if a isa HouseholdSystem
+            ok = spec.n_endog > 0 && var !== nothing &&
+                 var in _OCCBIN_HA_NOMINAL && var in spec.endog
+            ok || _occbin_ha_error(
+                "OccBin on heterogeneous-agent models requires a nominal policy rate " *
+                "(:i or :R) in the aggregate equations (n_endog > 0).")
+        else
+            _occbin_ha_error("OccBin is not implemented for agent payload $(typeof(a)).")
+        end
     end
     return nothing
 end
 
-_occbin_check_kind!(spec::ModelSpec, c, ::Type{T}) where {T} =
+_occbin_check_kind!(spec::_CompiledSpec, c, ::Type{T}) where {T} =
     _occbin_check_kind!(spec, _occbin_constraint_var(c, T))
 
-"""Prepare aggregate residual view for legacy ModelSpec OccBin via trait dispatch."""
-function _occbin_aggregate_spec(spec::ModelSpec{T}) where {T<:AbstractFloat}
+function _occbin_aggregate_spec(spec::_CompiledSpec{T}) where {T<:AbstractFloat}
     isempty(spec.agents) && return spec
-    work = spec
-    for a in values(spec.agents)
-        work = _agent_occbin_work_spec(a, work)
-    end
-    return work
+    return _copy_compiled_spec(spec; agents=NamedTuple())
 end
 
-function _occbin_prepare_spec(spec::ModelSpec{T}) where {T<:AbstractFloat}
+function _occbin_prepare_spec(spec::_CompiledSpec{T}) where {T<:AbstractFloat}
     work = _occbin_aggregate_spec(spec)
     isempty(work.steady_state) || return work
     return compute_steady_state(work)
@@ -673,7 +676,7 @@ function _occbin_transition(sol)
     return sol.G1, sol.impact
 end
 
-function _occbin_reference_solution(spec::ModelSpec{T}) where {T<:AbstractFloat}
+function _occbin_reference_solution(spec::_CompiledSpec{T}) where {T<:AbstractFloat}
     work = _occbin_prepare_spec(spec)
     sol = solve(work; method=:gensys)
     is_determined(sol) || @warn "Reference model solution is not determined (eu=$(sol.eu))"
@@ -681,7 +684,7 @@ function _occbin_reference_solution(spec::ModelSpec{T}) where {T<:AbstractFloat}
 end
 
 """
-    occbin_solve(spec::ModelSpec{T}, constraint::OccBinConstraint{T};
+    occbin_solve(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T};
                  shock_path::Matrix{T}=zeros(T, 40, spec.n_exog),
                  nperiods::Int=size(shock_path, 1),
                  maxiter::Int=100) → OccBinSolution{T}
@@ -709,14 +712,14 @@ An `OccBinSolution{T}` with linear and piecewise-linear paths.
 
 `constraint` may also be a comparison `Expr` such as `:(i[t] >= 0)`; OccBin
 looks up the defining equation by `defines` (or a `:binding` regime from
-`@dsge constraint:`).
+`@constraints` complementarity).
 
 Household-agent specs (`HouseholdSystem`) run OccBin on the named aggregate
 block (Taylor / NKPC) after stripping the household — never via
 `HADSGESolution.G1`. Shipped real-HANK (`n_endog==0` or real `r` only) and
 continuous-time HJB constraints throw `ArgumentError` citing #654.
 """
-function occbin_solve(spec::ModelSpec{T}, constraint::OccBinConstraint{T};
+function occbin_solve(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T};
                       shock_path::Matrix{T}=zeros(T, 40, spec.n_exog),
                       nperiods::Int=size(shock_path, 1),
                       maxiter::Int=100) where {T<:AbstractFloat}
@@ -807,25 +810,25 @@ function occbin_solve(spec::ModelSpec{T}, constraint::OccBinConstraint{T};
     end
 end
 
-function occbin_solve(spec::ModelSpec{T}, expr::Expr; kwargs...) where {T<:AbstractFloat}
+function occbin_solve(spec::_CompiledSpec{T}, expr::Expr; kwargs...) where {T<:AbstractFloat}
     _occbin_check_kind!(spec, expr, T)
     occbin_solve(spec, parse_constraint(expr, spec); kwargs...)
 end
 
-function occbin_solve(spec::ModelSpec{T}, expr::Expr, alt_spec::ModelSpec{T}; kwargs...) where {T<:AbstractFloat}
+function occbin_solve(spec::_CompiledSpec{T}, expr::Expr, alt_spec::_CompiledSpec{T}; kwargs...) where {T<:AbstractFloat}
     _occbin_check_kind!(spec, expr, T)
     occbin_solve(spec, parse_constraint(expr, spec), alt_spec; kwargs...)
 end
 
 """
-    occbin_solve(spec::ModelSpec{T}, constraint::OccBinConstraint{T},
-                 alt_spec::ModelSpec{T}; kwargs...) → OccBinSolution{T}
+    occbin_solve(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T},
+                 alt_spec::_CompiledSpec{T}; kwargs...) → OccBinSolution{T}
 
 Variant that accepts an explicit alternative regime specification instead of
 deriving it automatically from the constraint.
 """
-function occbin_solve(spec::ModelSpec{T}, constraint::OccBinConstraint{T},
-                      alt_spec::ModelSpec{T};
+function occbin_solve(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T},
+                      alt_spec::_CompiledSpec{T};
                       shock_path::Matrix{T}=zeros(T, 40, spec.n_exog),
                       nperiods::Int=size(shock_path, 1),
                       maxiter::Int=100) where {T<:AbstractFloat}
@@ -1047,7 +1050,7 @@ function _guess_verify_two(ref::OccBinRegime{T}, alt1::OccBinRegime{T},
                             d_ref::Vector{T}, d_alt1::Vector{T},
                             d_alt2::Vector{T}, d_alt12::Vector{T},
                             P::Matrix{T}, Q::Matrix{T},
-                            spec::ModelSpec{T}, c1::OccBinConstraint{T},
+                            spec::_CompiledSpec{T}, c1::OccBinConstraint{T},
                             c2::OccBinConstraint{T},
                             shock_path::Matrix{T}, nperiods::Int;
                             maxiter::Int=100, curb_retrench::Bool=false) where {T}
@@ -1135,7 +1138,7 @@ function _guess_verify_two(ref::OccBinRegime{T}, alt1::OccBinRegime{T},
 end
 
 """
-    occbin_solve(spec::ModelSpec{T}, c1::OccBinConstraint{T}, c2::OccBinConstraint{T};
+    occbin_solve(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBinConstraint{T};
                  shock_path, nperiods, maxiter, curb_retrench) → OccBinSolution{T}
 
 Solve a DSGE model with two occasionally binding constraints using the
@@ -1162,13 +1165,13 @@ The algorithm generalizes the one-constraint solver to 4 regimes:
 An `OccBinSolution{T}` with linear and piecewise-linear paths and a
 nperiods × 2 regime history matrix.
 """
-function occbin_solve(spec::ModelSpec{T}, e1::Expr, e2::Expr; kwargs...) where {T<:AbstractFloat}
+function occbin_solve(spec::_CompiledSpec{T}, e1::Expr, e2::Expr; kwargs...) where {T<:AbstractFloat}
     _occbin_check_kind!(spec, e1, T)
     _occbin_check_kind!(spec, e2, T)
     occbin_solve(spec, parse_constraint(e1, spec), parse_constraint(e2, spec); kwargs...)
 end
 
-function occbin_solve(spec::ModelSpec{T}, c1::OccBinConstraint{T}, c2::OccBinConstraint{T};
+function occbin_solve(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBinConstraint{T};
                       shock_path::Matrix{T}=zeros(T, 40, spec.n_exog),
                       nperiods::Int=size(shock_path, 1),
                       maxiter::Int=100,
@@ -1280,16 +1283,16 @@ function occbin_solve(spec::ModelSpec{T}, c1::OccBinConstraint{T}, c2::OccBinCon
 end
 
 """
-    occbin_solve(spec::ModelSpec{T}, c1::OccBinConstraint{T}, c2::OccBinConstraint{T},
+    occbin_solve(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBinConstraint{T},
                  alt_specs::Dict; kwargs...) → OccBinSolution{T}
 
 Variant that accepts explicit alternative regime specifications as a Dict mapping
-regime indicators to `ModelSpec`:
+regime indicators to `_CompiledSpec`:
 - `(1,0)` → alt1_spec (constraint 1 binding only)
 - `(0,1)` → alt2_spec (constraint 2 binding only)
 - `(1,1)` → alt12_spec (both constraints binding)
 """
-function occbin_solve(spec::ModelSpec{T}, c1::OccBinConstraint{T}, c2::OccBinConstraint{T},
+function occbin_solve(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBinConstraint{T},
                       alt_specs::Dict;
                       shock_path::Matrix{T}=zeros(T, 40, spec.n_exog),
                       nperiods::Int=size(shock_path, 1),
@@ -1396,7 +1399,7 @@ function occbin_solve(spec::ModelSpec{T}, c1::OccBinConstraint{T}, c2::OccBinCon
 end
 
 """
-    occbin_irf(spec::ModelSpec{T}, constraint::OccBinConstraint{T},
+    occbin_irf(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T},
                shock_idx::Int, horizon::Int;
                magnitude::Real=one(T), maxiter::Int=100) → OccBinIRF{T}
 
@@ -1414,7 +1417,7 @@ Compares the unconstrained linear IRF with the piecewise-linear OccBin IRF.
 - `magnitude` — size of the shock (default: 1.0)
 - `maxiter` — max guess-and-verify iterations (default: 100)
 """
-function occbin_irf(spec::ModelSpec{T}, constraint::OccBinConstraint{T},
+function occbin_irf(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T},
                     shock_idx::Int, horizon::Int;
                     magnitude::Real=one(T), maxiter::Int=100) where {T<:AbstractFloat}
     1 <= shock_idx <= spec.n_exog || throw(ArgumentError(
@@ -1432,14 +1435,14 @@ function occbin_irf(spec::ModelSpec{T}, constraint::OccBinConstraint{T},
 end
 
 """
-    occbin_irf(spec::ModelSpec{T}, c1::OccBinConstraint{T}, c2::OccBinConstraint{T},
+    occbin_irf(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBinConstraint{T},
                shock_idx::Int, horizon::Int;
                magnitude::Real=one(T), maxiter::Int=100,
                curb_retrench::Bool=false) → OccBinIRF{T}
 
 Two-constraint variant of OccBin IRF.
 """
-function occbin_irf(spec::ModelSpec{T}, c1::OccBinConstraint{T}, c2::OccBinConstraint{T},
+function occbin_irf(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBinConstraint{T},
                     shock_idx::Int, horizon::Int;
                     magnitude::Real=one(T), maxiter::Int=100,
                     curb_retrench::Bool=false) where {T<:AbstractFloat}

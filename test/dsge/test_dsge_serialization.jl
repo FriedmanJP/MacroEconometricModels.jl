@@ -10,261 +10,152 @@ if !@isdefined(_assert_roundtrip)
     include(joinpath(@__DIR__, "..", "serialization_helpers.jl"))
 end
 const _suppress_warnings = _MEM._suppress_warnings
+_nested_roundtrip(x) = _MEM._deser_field(_MEM._ser_field(x))
 
 function _dser04_rbc()
-    spec = @dsge begin
-        parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.9, σ = 0.03
-        endogenous: k, c, z
-        exogenous: ε
-        z[t] = ρ * z[t-1] + σ * ε[t]
-        k[t] = exp(z[t]) * k[t-1]^α + (1 - δ) * k[t-1] - c[t]
-        1 / c[t] = β * (1 / c[t+1]) * (α * exp(z[t+1]) * k[t]^(α - 1) + 1 - δ)
+    return @model Dser04RBC begin
+        @parameters β=0.99 α=0.36 δ=0.025 ρ=0.9 σ=0.03
+        @variables k, c, z
+        @shocks ε ~ Normal(0, 1)
+        @equations begin
+            :tfp   => z[t] = ρ * z[t - 1] + σ * ε[t]
+            :res   => k[t] = exp(z[t]) * k[t - 1]^α + (1 - δ) * k[t - 1] - c[t]
+            :euler => 1 / c[t] = β * 𝔼[(1 / c[t + 1]) * (α * exp(z[t + 1]) * k[t]^(α - 1) + 1 - δ)]
+        end
     end
-    return compute_steady_state(spec)
 end
 
 function _dser04_ar1()
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 0.01
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
-        steady_state: [0.0]
+    return @model Dser04AR1 begin
+        @parameters ρ=0.9 σ=0.01
+        @variables y
+        @shocks ε ~ Normal(0, 1)
+        @equations begin
+            :ar1 => y[t] = ρ * y[t - 1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
-    return compute_steady_state(spec)
 end
 
 function _dser04_bellman_rbc()
-    spec = @dsge begin
-        parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.95, σ = 0.007
-        endogenous: c, k, a
-        exogenous: ε
-        utility: log(c)
-        beta: β
-        controls: c
-        euler: 1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
-        k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1] - c[t]
-        a[t] = ρ * a[t-1] + σ * ε[t]
-    end
-    return compute_steady_state(spec)
-end
-
-# Residual closures index θ by parameter name (`_θ_[:β]`), matching linearize.
-# The plan's Vector construction would MethodError on both original and reload.
-
-@testset "DSER-02 ModelSpec recompile" begin
-    spec = @dsge begin
-        parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.9, σ = 0.03
-        endogenous: k, c, z
-        exogenous: ε
-        z[t] = ρ * z[t-1] + σ * ε[t]
-        k[t] = exp(z[t]) * k[t-1]^α + (1 - δ) * k[t-1] - c[t]
-        1 / c[t] = β * (1 / c[t+1]) * (α * exp(z[t+1]) * k[t]^(α - 1) + 1 - δ)
-    end
-    @test haskey(_MEM._SERIALIZABLE_TYPES, "ModelSpec")
-    spec2 = _roundtrip(spec)
-    rng = Xoshiro(760)
-    θ = spec.param_values
-    for i in 1:length(spec.residual_fns)
-        # k^α / k^(α-1) are undefined for negative k on ℝ; stay in the positive orthant.
-        y = 0.5 .+ abs.(randn(rng, spec.n_endog))
-        lag = 0.5 .+ abs.(randn(rng, spec.n_endog))
-        lead = 0.5 .+ abs.(randn(rng, spec.n_endog))
-        e = randn(rng, spec.n_exog)
-        @test spec2.residual_fns[i](y, lag, lead, e, θ) == spec.residual_fns[i](y, lag, lead, e, θ)
-    end
-    sol, sol2 = solve(spec), solve(spec2)
-    @test sol.G1 == sol2.G1
-    @test sol.impact == sol2.impact
-    @test_throws SerializationError _MEM._sanitize_residual_ast(:(eval("x")), :eq1)
-end
-
-function _dser02_collect_dsge_blocks(root)
-    blocks = Expr[]
-    stack = Any[root]
-    while !isempty(stack)
-        ex = pop!(stack)
-        ex isa Expr || continue
-        if ex.head === :macrocall && !isempty(ex.args) && string(ex.args[1]) == "@dsge"
-            block = ex.args[end]
-            block isa Expr && push!(blocks, block)
-            continue
+    return @model Dser04BellmanRBC begin
+        @parameters β=0.99 α=0.36 δ=0.025 ρ=0.95 σ=0.007
+        @variables c, k, a
+        @shocks ε ~ Normal(0, 1)
+        @equations begin
+            :tfp => a[t] = ρ * a[t - 1] + σ * ε[t]
         end
-        append!(stack, ex.args)
-    end
-    return blocks
-end
-
-function _dser02_equation_exprs(block::Expr)
-    eqs = Expr[]
-    stmts = filter(a -> !(a isa LineNumberNode), block.args)
-    for stmt in stmts
-        stmt isa Expr || continue
-        label = _MEM._detect_declaration(stmt)
-        label === :steady_state && continue
-        label !== nothing && label in _MEM._RESERVED_DSGE_LABELS && continue
-        stmt.head === :(=) && stmt.args[1] === :steady_state && continue
-        stmt.head === :(=) && push!(eqs, stmt)
-    end
-    return eqs
-end
-
-@testset "DSER-02 Dynare residual AST allowlist" begin
-    dir = joinpath(@__DIR__, "..", "dynare_replication")
-    tier_files = sort(filter(p -> startswith(basename(p), "tier") && endswith(p, ".jl"),
-                             readdir(dir; join=true)))
-    @test !isempty(tier_files)
-    for path in tier_files
-        parsed = Meta.parseall(read(path, String); filename=path)
-        blocks = _dser02_collect_dsge_blocks(parsed)
-        # SW07 is built from closures, not `@dsge` equation ASTs.
-        isempty(blocks) && continue
-        eqs = Expr[]
-        for block in blocks
-            append!(eqs, _dser02_equation_exprs(block))
-        end
-        @test !isempty(eqs)
-        for eq in eqs
-            @test _MEM._sanitize_residual_ast(eq, :dynare) isa Expr
-        end
-    end
-end
-
-# helpers.jl `compare_steady_state` uses atol=1e-6
-const _DSER03_SS_ATOL = 1e-6
-
-@testset "DSER-03 ModelIR steady_state recompile" begin
-    spec = @dsge begin
-        parameters: α = 0.33, δ = 0.025
-        endogenous: y, k
-        exogenous: ε
-        y[t] = k[t-1]^α + ε[t]
-        k[t] = y[t] - δ * k[t-1]
-        steady_state = begin
-            k_ss = (1.0 / δ)^(1 / (1 - α))
-            y_ss = k_ss^α
-            [y_ss, k_ss]
-        end
-    end
-    kinds = [d.kind for d in spec.ir.declarations]
-    @test :steady_state in kinds
-    @test spec.ss_fn !== nothing
-    spec2 = _roundtrip(spec)
-    θ = spec.param_values
-    @test spec2.ss_fn !== nothing
-    @test spec2.ss_fn(θ) == spec.ss_fn(θ)
-    ss1 = compute_steady_state(spec; method=:analytical)
-    ss2 = compute_steady_state(spec2; method=:analytical)
-    @test ss2.steady_state == ss1.steady_state
-    @test :steady_state in [d.kind for d in spec2.ir.declarations]
-end
-
-@testset "DSER-03 linear: true zeros ss_fn" begin
-    spec = @dsge begin
-        parameters: rho = 0.9, sigma_y = 0.5, kappa = 0.3, phi_pi = 1.5
-        endogenous: y, pi_v, i_rate
-        exogenous: eps_y
-        linear: true
-        y[t] = y[t+1] - sigma_y * (i_rate[t] - pi_v[t+1])
-        pi_v[t] = 0.99 * pi_v[t+1] + kappa * y[t]
-        i_rate[t] = phi_pi * pi_v[t] + eps_y[t]
-    end
-    @test :linear in [d.kind for d in spec.ir.declarations]
-    spec2 = _roundtrip(spec)
-    @test spec2.linear
-    @test spec2.ss_fn(spec.param_values) == zeros(spec.n_endog)
-    @test spec2.ss_fn(spec.param_values) == spec.ss_fn(spec.param_values)
-end
-
-@testset "DSER-03 SW07-style programmatic linear zeros" begin
-    # Same constructor shape as test/dynare_replication/sw07_model.jl
-    n = 40
-    spec = ModelSpec{Float64}(
-        [Symbol(:y, i) for i in 1:n], [:e], [:ρ],
-        Dict(:ρ => 0.9),
-        [:(0 + 0) for _ in 1:n],
-        [((yt, yl, yle, e, th) -> 0.0) for _ in 1:n],
-        0, Int[], zeros(n), nothing;
-        linear=true,
-    )
-    spec2 = _roundtrip(spec)
-    @test spec2.ss_fn(spec.param_values) == zeros(n)
-    @test spec2.steady_state == zeros(n)
-end
-
-@testset "DSER-03 Bellman / varnames IR decls" begin
-    spec = @dsge begin
-        parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.95, σ = 0.007
-        endogenous: c, k, a
-        exogenous: ε
-        utility: log(c)
-        beta: β
-        controls: c
-        varnames: Consumption, Capital, TFP
-        1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) + 1 - δ)
-        c[t] + k[t] = exp(a[t]) * k[t-1]^α + (1 - δ) * k[t-1]
-        a[t] = ρ * a[t-1] + σ * ε[t]
-    end
-    kinds = [d.kind for d in spec.ir.declarations]
-    @test :utility in kinds
-    @test :beta in kinds
-    @test :controls in kinds
-    @test :varnames in kinds
-    spec2 = _roundtrip(spec)
-    kinds2 = [d.kind for d in spec2.ir.declarations]
-    @test :utility in kinds2 && :beta in kinds2 && :controls in kinds2 && :varnames in kinds2
-    @test spec2.bellman_utility === spec.bellman_utility
-    @test spec2.bellman_beta === spec.bellman_beta
-    @test spec2.bellman_controls == spec.bellman_controls
-    @test spec2.varnames == spec.varnames
-end
-
-@testset "DSER-03 programmatic ss_fn closure dropped" begin
-    my_ss = θ -> [0.0]
-    spec = ModelSpec{Float64}(
-        [:y], [:ε], [:ρ],
-        Dict(:ρ => 0.9),
-        [:(y[t] - ρ * y[t-1])], [identity],
-        0, Int[], [1.23], my_ss,
-    )
-    spec2 = @test_logs (:warn, r"ss_fn was a Julia closure") _roundtrip(spec)
-    @test spec2.ss_fn === nothing
-    @test spec2.steady_state == [1.23]
-end
-
-@testset "DSER-03 sanitizer rejects run in steady_state" begin
-    @test_throws SerializationError _MEM._sanitize_residual_ast(:(run("x")), :steady_state)
-    @test_throws SerializationError _MEM._compile_ss_fn(:(run("x")), [:ρ], 1, false)
-end
-
-@testset "DSER-03 Dynare SS after save/load" begin
-    dir = joinpath(@__DIR__, "..", "dynare_replication")
-    tier_files = sort(filter(p -> startswith(basename(p), "tier") && endswith(p, ".jl"),
-                             readdir(dir; join=true)))
-    n_checked = Ref(0)
-    for path in tier_files
-        parsed = Meta.parseall(read(path, String); filename=path)
-        blocks = _dser02_collect_dsge_blocks(parsed)
-        isempty(blocks) && continue
-        @testset "$(basename(path))" begin
-            for block in blocks
-                spec = @eval @dsge $block
-                spec.ss_fn === nothing && continue
-                θ = spec.param_values
-                y0 = spec.ss_fn(θ)
-                spec_ss = compute_steady_state(spec; method=:analytical)
-                spec2 = _roundtrip(spec)
-                @test spec2.ss_fn !== nothing
-                @test spec2.ss_fn(θ) ≈ y0 atol=_DSER03_SS_ATOL
-                spec2_ss = compute_steady_state(spec2; method=:analytical)
-                @test spec2_ss.steady_state ≈ spec_ss.steady_state atol=_DSER03_SS_ATOL
-                spec_ss2 = _roundtrip(spec_ss)
-                @test spec_ss2.steady_state ≈ spec_ss.steady_state atol=_DSER03_SS_ATOL
-                n_checked[] += 1
+        @optimize begin
+            @objective discount=β flow=log(c[t])
+            @choose c, k
+            @subject_to begin
+                :resource => c[t] + k[t] = exp(a[t]) * k[t - 1]^α + (1 - δ) * k[t - 1]
             end
         end
     end
-    @test n_checked[] >= 20
+end
+
+@testset "DSER-02 Economy / EconomyIR / TapeKernel zero-eval recompile" begin
+    econ = _dser04_rbc()
+    @test haskey(_MEM._SERIALIZABLE_TYPES, "Economy")
+    @test haskey(_MEM._SERIALIZABLE_TYPES, "EconomyIR")
+    @test !haskey(_MEM._SERIALIZABLE_TYPES, "ModelSpec")
+
+    econ2 = _roundtrip(econ)
+    @test econ2 isa Economy
+    ce1 = econ.compiled
+    ce2 = econ2.compiled
+    @test ce1 !== nothing && ce2 !== nothing
+    rng = Xoshiro(760)
+    θ1 = ce1.param_values
+    θ2 = ce2.param_values
+    @test θ2 == θ1
+    for _ in 1:10
+        y = 0.5 .+ abs.(randn(rng, length(ce1.endog)))
+        lag = 0.5 .+ abs.(randn(rng, length(ce1.endog)))
+        lead = 0.5 .+ abs.(randn(rng, length(ce1.endog)))
+        e = randn(rng, length(ce1.exog))
+        @test residual(ce2.kernel, y, lag, lead, e, θ2) == residual(ce1.kernel, y, lag, lead, e, θ1)
+    end
+
+    sol = solve(econ)
+    sol2 = solve(econ2)
+    @test sol2.G1 == sol.G1
+    @test sol2.impact == sol.impact
+
+    mktempdir() do d
+        p = joinpath(d, "rbc_econ.jld2")
+        save_model(econ, p)
+        econ3 = load_model(p)
+        @test econ3 isa Economy
+        sol3 = solve(econ3)
+        @test sol3.G1 == sol.G1
+        @test sol3.impact == sol.impact
+
+        p_sol = joinpath(d, "rbc_sol.jld2")
+        save_model(sol, p_sol)
+        sol_disk = load_model(p_sol)
+        sol_re = solve(sol_disk.spec)
+        @test sol_re.G1 == sol.G1
+        @test sol_re.impact == sol.impact
+    end
+end
+
+@testset "DSER-03 @steady_state, linear=true, @optimize & SW07 IR round-trip" begin
+    econ_ss = @model Dser03AnalyticSS begin
+        @parameters α=0.33 δ=0.025
+        @variables y, k
+        @shocks ε ~ Normal(0, 1)
+        @equations begin
+            :prod => y[t] = k[t - 1]^α + ε[t]
+            :cap  => k[t] = y[t] + (1 - δ) * k[t - 1]
+        end
+        @steady_state begin
+            local k_ss = (1.0 / δ)^(1.0 / (1.0 - α))
+            y = k_ss^α
+            k = k_ss
+        end
+    end
+    @test !isempty(econ_ss.ir.blocks[1].steady_state_exprs)
+    econ_ss2 = _roundtrip(econ_ss)
+    ss1 = steady_state(econ_ss)
+    ss2 = steady_state(econ_ss2)
+    @test ss2.values == ss1.values
+    @test ss2.original == ss1.original
+    @test !isempty(econ_ss2.ir.blocks[1].steady_state_exprs)
+
+    econ_lin = @model Dser03Linear linear=true begin
+        @parameters rho=0.9 sigma_y=0.5 kappa=0.3 phi_pi=1.5
+        @variables y, pi_v, i_rate
+        @shocks eps_y ~ Normal(0, 1)
+        @equations begin
+            :is     => y[t] = 𝔼[y[t + 1]] - sigma_y * (i_rate[t] - 𝔼[pi_v[t + 1]])
+            :nkpc   => pi_v[t] = 0.99 * 𝔼[pi_v[t + 1]] + kappa * y[t]
+            :taylor => i_rate[t] = phi_pi * pi_v[t] + eps_y[t]
+        end
+    end
+    @test _MEM._is_linear_economy(econ_lin)
+    econ_lin2 = _roundtrip(econ_lin)
+    @test _MEM._is_linear_economy(econ_lin2)
+    @test steady_state(econ_lin2).values == zeros(3)
+    @test solve(econ_lin2).G1 == solve(econ_lin).G1
+
+    bell = _dser04_bellman_rbc()
+    bell2 = _roundtrip(bell)
+    @test bell2.ir.blocks[1].optimize !== nothing
+    @test bell2.ir.blocks[1].optimize.choices == bell.ir.blocks[1].optimize.choices
+    @test solve(bell2).G1 == solve(bell).G1
+
+    sw = Presets.smets_wouters_2007(; include_observables=false)
+    sw2 = _roundtrip(sw)
+    @test sw2 isa Economy
+    sol_sw1 = solve(sw)
+    sol_sw2 = solve(sw2)
+    @test sol_sw2.eu == sol_sw1.eu
+    @test sol_sw2.G1 ≈ sol_sw1.G1 atol=1e-12
+    @test sol_sw2.impact ≈ sol_sw1.impact atol=1e-12
 end
 
 # =============================================================================
@@ -382,13 +273,14 @@ end
         @test evaluate_policy(t3, x) == evaluate_policy(tens, x)
     end
 
-    rbc = _dser04_bellman_rbc()
-    smol = collocation_solver(rbc; grid=:smolyak, smolyak_mu=1, max_iter=40, verbose=false)
+    rbc_col = _dser04_rbc()
+    ss_rbc_col = steady_state(rbc_col)
+    smol = collocation_solver(rbc_col; ss=ss_rbc_col, grid=:smolyak, smolyak_mu=1, max_iter=40, verbose=false)
     @test smol.grid_type == :smolyak
     s2 = _roundtrip(smol)
     @test s2.smolyak_levels == smol.smolyak_levels
     @test s2.coefficients == smol.coefficients
-    xss = rbc.steady_state[smol.state_indices]
+    xss = ss_rbc_col.values[smol.state_indices]
     @test evaluate_policy(s2, xss) == evaluate_policy(smol, xss)
 
     pfi = pfi_solver(ar1; next_state=:linear, degree=4, max_iter=40, verbose=false)
@@ -397,8 +289,9 @@ end
     @test p2.coefficients == pfi.coefficients
     @test evaluate_policy(p2, [0.01]) == evaluate_policy(pfi, [0.01])
 
+    rbc = _dser04_bellman_rbc()
     vfi = _suppress_warnings() do
-        vfi_solver(rbc; next_state=:residual, degree=2, n_grid=6, max_iter=80,
+        vfi_solver(rbc; degree=2, n_grid=6, max_iter=80,
                    howard_steps=5, n_choice=9, verbose=false)
     end
     @test vfi isa ProjectionSolution
@@ -425,14 +318,15 @@ end
 
 @testset "DSER-04 OccBin family" begin
     _suppress_warnings() do
-        spec = @dsge begin
-            parameters: rho = 0.9, phi = 1.5
-            endogenous: y, i
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
-            i[t] = phi * y[t]
+        spec = @model Dser04OccBin linear=true begin
+            @parameters rho=0.9 phi=1.5
+            @variables y, i
+            @shocks e ~ Normal(0, 1)
+            @equations begin
+                :y_eq => y[t] = rho * y[t - 1] + e[t]
+                :i_eq => i[t] = phi * y[t]
+            end
         end
-        spec = compute_steady_state(spec)
         constraint = parse_constraint(:(i[t] >= 0), spec)
         @test constraint isa OccBinConstraint
         c2 = _roundtrip(constraint)
@@ -448,7 +342,7 @@ end
         r2 = _roundtrip(regime)
         @test r2.A == A && r2.B == B && r2.C == C && r2.D == D
 
-        shock_path = zeros(20, spec.n_exog); shock_path[1, 1] = -2.0
+        shock_path = zeros(20, 1); shock_path[1, 1] = -2.0
         osol = occbin_solve(spec, constraint; shock_path=shock_path, nperiods=20)
         @test osol isa OccBinSolution
         o2 = _roundtrip(osol)
@@ -469,17 +363,17 @@ end
 end
 
 @testset "DSER-04 DeterminacyMap" begin
-    nk = @dsge begin
-        parameters: β = 0.99, σ_c = 1.0, κ = 0.3, φ_π = 1.5, φ_y = 0.5,
-                    ρ_d = 0.8, σ_d = 0.01
-        endogenous: y, π, R, d
-        exogenous: ε_d
-        y[t] = y[t+1] - (1 / σ_c) * (R[t] - π[t+1]) + d[t]
-        R[t] = φ_π * π[t] + φ_y * y[t]
-        π[t] = β * π[t+1] + κ * y[t]
-        d[t] = ρ_d * d[t-1] + σ_d * ε_d[t]
+    nk = @model Dser04Determinacy linear=true begin
+        @parameters β=0.99 σ_c=1.0 κ=0.3 φ_π=1.5 φ_y=0.5 ρ_d=0.8 σ_d=0.01
+        @variables y, π, R, d
+        @shocks ε_d ~ Normal(0, 1)
+        @equations begin
+            :is     => y[t] = 𝔼[y[t + 1]] - (1 / σ_c) * (R[t] - 𝔼[π[t + 1]]) + d[t]
+            :taylor => R[t] = φ_π * π[t] + φ_y * y[t]
+            :nkpc   => π[t] = β * 𝔼[π[t + 1]] + κ * y[t]
+            :demand => d[t] = ρ_d * d[t - 1] + σ_d * ε_d[t]
+        end
     end
-    nk = compute_steady_state(nk)
     grid = range(0.5, 2.0; length=5)
     m = determinacy_region(nk; params=:φ_π, grids=grid)
     @test m isa DeterminacyMap
@@ -501,7 +395,7 @@ end
     sol = solve(spec)
     rng = Xoshiro(762)
     sim = simulate(sol, 40; rng=rng)
-    Z, d, H = _MEM._build_observation_equation(spec, [:y], nothing)
+    Z, d, H = _MEM._build_observation_equation(sol.spec, [:y], nothing)
     ss = _MEM._build_state_space(sol, Z, d, H)
     data_dev = Matrix{Float64}(sim' .- sol.spec.steady_state)
     sm = dsge_smoother(ss, data_dev)
@@ -522,9 +416,9 @@ end
     proj = collocation_solver(spec; grid=:tensor, degree=3, verbose=false)
     theta = [0.9]; vcov = [0.01;;]; names = [:ρ]
     variants = (
-        DSGEEstimation{Float64}(theta, vcov, names, :irf_matching, 0.0, 1.0, lin, true, spec),
-        DSGEEstimation{Float64}(theta, vcov, names, :analytical_gmm, 0.0, 1.0, pert, true, spec),
-        DSGEEstimation{Float64}(theta, vcov, names, :smm, 0.0, 1.0, proj, true, spec),
+        DSGEEstimation{Float64}(theta, vcov, names, :irf_matching, 0.0, 1.0, lin, true, lin.spec),
+        DSGEEstimation{Float64}(theta, vcov, names, :analytical_gmm, 0.0, 1.0, pert, true, lin.spec),
+        DSGEEstimation{Float64}(theta, vcov, names, :smm, 0.0, 1.0, proj, true, lin.spec),
     )
     expected = (DSGESolution, PerturbationSolution, ProjectionSolution)
     for (est, S) in zip(variants, expected)
@@ -619,13 +513,13 @@ end
     ser, deser = _MEM._ser_field, _MEM._deser_field
 
     kinds = Any[
-        dynare_prior(:normal, 0.0, 1.0),
-        dynare_prior(:gamma, 1.5, 0.25),
-        dynare_prior(:beta, 0.7, 0.1),
-        dynare_prior(:inv_gamma, 0.02, 0.05),
-        dynare_prior(:inv_gamma2, 0.02, 0.05),
-        dynare_prior(:uniform, 0.5, 0.1),
-        dynare_prior(:beta, 0.5, 0.1; lower=0.0, upper=0.9),
+        NormalMS(0.0, 1.0),
+        GammaMS(1.5, 0.25),
+        BetaMS(0.7, 0.1),
+        InvGamma1MS(0.02, 0.05),
+        InvGamma2MS(0.02, 0.05),
+        UniformMS(; mean=0.5, std=0.1),
+        BetaMS(0.5, 0.1; lower=0.0, upper=0.9),
         InverseGamma(2, 3),
         truncated(Normal(0, 1), 0, 1),
         0.2 + 0.7 * Beta(2, 3),
@@ -643,6 +537,16 @@ end
         _dser05_assert_dist(d, d2)
     end
 
+    mvn = MvNormal([0.5, 0.2], [0.04 0.01; 0.01 0.09])
+    enc_mvn = ser(mvn)
+    @test enc_mvn isa AbstractDict && enc_mvn["__distribution__"] == "MvNormal"
+    _MEM._assert_plain_payload(enc_mvn)
+    mvn2 = deser(enc_mvn)
+    @test mvn2 isa MvNormal
+    @test Distributions.mean(mvn2) == Distributions.mean(mvn)
+    @test Distributions.cov(mvn2) ≈ Distributions.cov(mvn) atol=1e-14
+    @test logpdf(mvn2, [0.4, 0.3]) ≈ logpdf(mvn, [0.4, 0.3]) atol=1e-13
+
     mix = MixtureModel([Normal(), Normal(1, 1)])
     @test_throws SerializationError ser(mix)
     err = try
@@ -657,9 +561,9 @@ end
 
 @testset "DSER-05 DSGEPrior + state spaces" begin
     prior = _MEM.DSGEPrior(Dict(
-        :ρ => dynare_prior(:beta, 0.7, 0.1),
-        :σ => dynare_prior(:inv_gamma, 0.02, 0.05),
-        :α => dynare_prior(:normal, 0.3, 0.05),
+        :ρ => BetaMS(0.7, 0.1),
+        :σ => InvGamma1MS(0.02, 0.05),
+        :α => NormalMS(0.3, 0.05),
         :φ => InverseGamma(2, 3),
         :ψ => truncated(Normal(0.5, 0.2), 0.0, 1.0),
         :θ => 0.2 + 0.7 * Beta(2, 3),
@@ -674,7 +578,7 @@ end
 
     spec = _dser04_ar1()
     sol = solve(spec)
-    Z, d, H = _MEM._build_observation_equation(spec, [:y], [0.01])
+    Z, d, H = _MEM._build_observation_equation(sol.spec, [:y], [0.01])
     ss = _MEM._build_state_space(sol, Z, d, H)
     @test ss isa _MEM.DSGEStateSpace
     ss2 = _roundtrip(ss)
@@ -987,7 +891,7 @@ end
         spec = load_ha_example(:krusell_smith)
         hh = first(values(spec.agents))
         hh2 = _roundtrip(hh)
-        spec2 = _MEM._copy_model_spec(spec; agents=(household=hh2,))
+        spec2 = _MEM._copy_compiled_spec(spec; agents=(household=hh2,))
         ss = compute_steady_state(spec)
         ss2 = compute_steady_state(spec2)
         @test ss2.converged && ss.converged
@@ -1049,9 +953,9 @@ function _dser07_two_huggett()
     s2 = _MEM._huggett_example(; credit_limit=-2.0, a_max=6.0, n_a=20, beta=0.985)
     hh_u = only(values(s1.agents))
     hh_h = only(values(s2.agents))
-    return ModelSpec{Float64}(
+    return _MEM._CompiledSpec{Float64}(
         Symbol[], Symbol[], s1.params, copy(s1.param_values),
-        NamedEquation[], Function[], 0, Int[], Float64[];
+        _MEM._NamedEquation[], Function[], 0, Int[], Float64[];
         agents=(unconstrained=hh_u, htm=hh_h))
 end
 
@@ -1129,11 +1033,11 @@ end
     @test gd2.a_max == 10.0
 end
 
-@testset "DSER-07 ModelSpec.agents round-trip" begin
+@testset "DSER-07 _CompiledSpec.agents round-trip" begin
     for name in (:krusell_smith, :one_asset_hank, :two_asset_hank, :huggett)
         spec = load_ha_example(name)
-        spec2 = _roundtrip(spec)
-        @test has_kind(spec2, HouseholdSystem)
+        spec2 = _nested_roundtrip(spec)
+        @test any(a -> a isa HouseholdSystem, values(spec2.agents))
         @test keys(spec2.agents) == keys(spec.agents)
         hh = first(values(spec.agents))
         hh2 = first(values(spec2.agents))
@@ -1143,15 +1047,15 @@ end
     end
 
     spec_w = load_ha_example(:krusell_smith; distribution=:winberry)
-    spec_w2 = _roundtrip(spec_w)
+    spec_w2 = _nested_roundtrip(spec_w)
     @test first(values(spec_w2.agents)).distribution === :winberry
 
     mp = _dser07_two_huggett()
-    mp2 = _roundtrip(mp)
+    mp2 = _nested_roundtrip(mp)
     @test keys(mp2.agents) == keys(mp.agents)
     @test collect(keys(mp2.agents)) == [:unconstrained, :htm]
-    @test has_kind(mp2, HouseholdSystem)
-    @test length(collect(agents_of(mp2, HouseholdSystem))) == 2
+    @test any(a -> a isa HouseholdSystem, values(mp2.agents))
+    @test count(a -> a isa HouseholdSystem, values(mp2.agents)) == 2
 end
 
 @testset "DSER-07 HASteadyState round-trip" begin
@@ -1199,8 +1103,8 @@ end
 @testset "DSER-07 reloaded spec reproduces SS and SSJ G1" begin
     _suppress_warnings() do
         spec = _dser07_huggett()
-        spec2 = _roundtrip(spec)
-        @test has_kind(spec2, HouseholdSystem)
+        spec2 = _nested_roundtrip(spec)
+        @test any(a -> a isa HouseholdSystem, values(spec2.agents))
         @test keys(spec2.agents) == keys(spec.agents)
         ss = compute_steady_state(spec; max_iter=40, tol=1e-6, grid_check=:none)
         ss2 = compute_steady_state(spec2; max_iter=40, tol=1e-6, grid_check=:none)
@@ -1435,7 +1339,7 @@ end
 # =============================================================================
 
 const _DSER10_TYPES = (
-    "DCEGMProblem", "DCEGMSystem", "DCEGMSolution", "DCEGMDistribution",
+    "DCEGMProblem", "DCEGMSolution", "DCEGMDistribution",
     "DCEGMFirm", "DCEGMEquilibrium", "DCEGMTransition",
     "FirmSystem", "KhanThomasSteadyState", "KhanThomasTransition",
     "IntermediarySystem", "IntermediaryPE", "IntermediarySteadyState",
@@ -1466,12 +1370,7 @@ end
     @test prob2.utility_prime_inv(0.7, 1) == prob.utility_prime_inv(0.7, 1)
     @test prob2.income(2, 1) == prob.income(2, 1)
     @test prob2.income(1, 1) == prob.income(1, 1)
-
-    spec = to_spec(prob)
-    spec2 = _roundtrip(spec)
-    @test has_kind(spec2, DCEGMSystem)
-    @test only(values(spec2.agents)) isa DCEGMSystem
-    @test only(values(spec2.agents)).problem.beta == prob.beta
+    @test prob2.beta == prob.beta
 
     inc = IncomeProcess{Float64}(ones(1, 1), [1.0], [1.0], :income)
     anon = DCEGMProblem(; beta=0.96, R=1.0,
@@ -1549,14 +1448,9 @@ end
         @test fs2.k_grid == fs.k_grid
         @test fs2.alpha == fs.alpha
 
-        spec = to_spec(fs)
-        spec2 = _roundtrip(spec)
-        @test has_kind(spec2, FirmSystem)
-        @test only(values(spec2.agents)).delta == fs.delta
-
         ss = khan_thomas_steady_state(fs; max_iter=12, tol=2e-3,
                                       vfi_tol=1e-4, vfi_max_iter=40)
-        ss_from2 = khan_thomas_steady_state(spec2; max_iter=12, tol=2e-3,
+        ss_from2 = khan_thomas_steady_state(fs2; max_iter=12, tol=2e-3,
                                            vfi_tol=1e-4, vfi_max_iter=40)
         @test ss_from2.K ≈ ss.K atol=1e-10
         @test ss_from2.Y ≈ ss.Y atol=1e-10
@@ -1588,13 +1482,9 @@ end
         @test sys2.aggregation[1].second === _MEM._intermediary_agg_mass
         @test sys2.lambda == sys.lambda
 
-        spec = to_spec(sys)
-        spec2 = _roundtrip(spec)
-        @test has_kind(spec2, IntermediarySystem)
-
         ss = intermediary_steady_state(sys; tol=2e-3, max_iter=12,
                                        pe_max_iter=80, pe_tol=1e-4)
-        sol2 = solve(spec2; tol=2e-3, max_iter=12, pe_max_iter=80, pe_tol=1e-4)
+        sol2 = solve(sys2; tol=2e-3, max_iter=12, pe_max_iter=80, pe_tol=1e-4)
         @test sol2 isa IntermediarySteadyState
         @test sol2.aggregates[:L] ≈ ss.aggregates[:L] atol=1e-8
         ss2 = _assert_roundtrip(ss)
@@ -1624,10 +1514,9 @@ end
 
 const _DSER09_TYPES = (
     "BlanchardOLG", "BlanchardOLGSteadyState", "BlanchardOLGSolution",
-    "LifeCycleOLG", "LifeCycleSystem", "LifeCycleSteadyState", "LifeCycleTransition",
+    "LifeCycleOLG", "LifeCycleSteadyState", "LifeCycleTransition",
     "CTPoissonIncome", "CTAiyagari", "CTSteadyState", "CTTransition",
     "CTTwoAsset", "CTTwoAssetSolution", "CTTwoAssetGE", "CTTwoAssetTransition",
-    "ContinuousHouseholdSystem",
 )
 
 function _assert_sparse_eq(A, B)
@@ -1665,7 +1554,7 @@ end
     end
 end
 
-@testset "DSER-09 Blanchard OLG round-trip + solve(to_spec)" begin
+@testset "DSER-09 Blanchard OLG round-trip + blanchard_nk_spec" begin
     m = BlanchardOLG(; gamma=0.98, beta=0.96, alpha=0.36, delta=0.08, Z=1.0, b=0.05)
     m2 = _assert_roundtrip(m)
     @test m2 isa BlanchardOLG{Float64}
@@ -1683,28 +1572,26 @@ end
     @test plot_result(sol2) isa PlotOutput
     @test sprint(report, sol2.ss) == sprint(report, sol.ss)
 
-    # NamedEquation.expr is documentation (β, λ, α, δ) and is not equivalent to
-    # the hand-written residual closures; ss_fn is a Julia closure not stored in
-    # IR. The saveable object is BlanchardOLG; to_spec is rebuilt after load.
-    spec = to_spec(m; rho_z=0.9, sigma_z=0.01)
-    @test any(eq -> occursin("β", string(eq.expr)) || occursin("λ", string(eq.expr)),
-              spec.equations)
-    @test spec.ss_fn isa Function
-
-    spec_m = to_spec(m; rho_z=0.9, sigma_z=0.01)
-    spec_m2 = to_spec(m2; rho_z=0.9, sigma_z=0.01)
-    sol_spec = solve(spec_m)
-    sol_spec2 = solve(spec_m2)
+    # Pure-IR Blanchard-NK Economy round-trips losslessly without closures.
+    econ_m = blanchard_nk_spec(m; rho_z=0.9, sigma_z=0.01)
+    @test econ_m isa Economy
+    econ_m2 = _roundtrip(econ_m)
+    @test econ_m2 isa Economy
+    econ_from_m2 = blanchard_nk_spec(m2; rho_z=0.9, sigma_z=0.01)
+    sol_spec = solve(econ_m)
+    sol_spec2 = solve(econ_m2)
+    sol_from_m2 = solve(econ_from_m2)
     @test sol_spec2 isa DSGESolution
     @test sol_spec2.G1 ≈ sol_spec.G1 atol=0
     @test sol_spec2.impact ≈ sol_spec.impact atol=0
+    @test sol_from_m2.G1 ≈ sol_spec.G1 atol=0
     ir = irf(sol_spec, 8)
     ir2 = irf(sol_spec2, 8)
     @test ir2.values == ir.values
     @test plot_result(ir2) isa PlotOutput
 end
 
-@testset "DSER-09 LifeCycle OLG round-trip + solve(to_spec)" begin
+@testset "DSER-09 LifeCycle OLG round-trip + direct solve" begin
     _suppress_warnings() do
         m = LifeCycleOLG(; J=16, J_retire=12, survival=0.995,
                          income=_dser09_det_income(), a_max=40.0, n_a=40,
@@ -1713,14 +1600,8 @@ end
         @test m2.J == m.J && m2.grid.n_points == m.grid.n_points
         @test m2.income.states == m.income.states
 
-        spec = to_spec(m)
-        spec2 = _roundtrip(spec)
-        @test has_kind(spec2, LifeCycleSystem)
-        @test only(values(spec2.agents)) isa LifeCycleSystem
-        @test only(values(spec2.agents)).model.beta == m.beta
-
-        ss = solve(spec; r_bounds=(-0.01, 0.15), tol=1e-4, max_iter=30)
-        ss_from2 = solve(to_spec(m2); r_bounds=(-0.01, 0.15), tol=1e-4, max_iter=30)
+        ss = solve(m; r_bounds=(-0.01, 0.15), tol=1e-4, max_iter=30)
+        ss_from2 = solve(m2; r_bounds=(-0.01, 0.15), tol=1e-4, max_iter=30)
         @test ss isa LifeCycleSteadyState
         @test ss_from2.r ≈ ss.r atol=1e-12
         @test ss_from2.K ≈ ss.K atol=1e-12
@@ -1742,7 +1623,7 @@ end
     end
 end
 
-@testset "DSER-09 CT Aiyagari round-trip + sparse generator + solve(to_spec)" begin
+@testset "DSER-09 CT Aiyagari round-trip + sparse generator + direct solve" begin
     _suppress_warnings() do
         inc = CTPoissonIncome{Float64}([0.1, 0.2], [0.5, 0.5])
         inc2 = _assert_roundtrip(inc)
@@ -1753,14 +1634,8 @@ end
         m2 = _assert_roundtrip(m)
         @test m2.I == m.I && m2.income.z == m.income.z
 
-        spec = to_spec(m)
-        spec2 = _roundtrip(spec)
-        @test has_kind(spec2, ContinuousHouseholdSystem)
-        @test only(values(spec2.agents)) isa ContinuousHouseholdSystem
-        @test only(values(spec2.agents)).model isa CTAiyagari
-
-        ss = solve(spec; tol=1e-4, max_iter=40)
-        ss_from2 = solve(to_spec(m2); tol=1e-4, max_iter=40)
+        ss = solve(m; tol=1e-4, max_iter=40)
+        ss_from2 = solve(m2; tol=1e-4, max_iter=40)
         @test ss isa CTSteadyState
         @test ss_from2.r ≈ ss.r atol=1e-12
         @test ss_from2.K ≈ ss.K atol=1e-12
@@ -1788,11 +1663,6 @@ end
         @test m2.Ib == m.Ib && m2.cost === m.cost
         @test m2.income.z == m.income.z
 
-        spec = to_spec(m)
-        spec2 = _roundtrip(spec)
-        @test has_kind(spec2, ContinuousHouseholdSystem)
-        @test only(values(spec2.agents)).model isa CTTwoAsset
-
         pe = ct_two_asset_solve(m; tol=1e-5, max_iter=80, check_stationarity=false)
         pe2 = _assert_roundtrip(pe)
         _assert_sparse_eq(pe2.gen, pe.gen)
@@ -1801,8 +1671,8 @@ end
         @test sprint(report, pe2) == sprint(report, pe)
         @test plot_result(pe2) isa PlotOutput
 
-        ge = solve(spec; max_iter=2, tol=1.0, hjb_max_iter=20, hjb_tol=1e-4)
-        ge_from2 = solve(to_spec(m2); max_iter=2, tol=1.0, hjb_max_iter=20, hjb_tol=1e-4)
+        ge = solve(m; max_iter=2, tol=1.0, hjb_max_iter=20, hjb_tol=1e-4)
+        ge_from2 = solve(m2; max_iter=2, tol=1.0, hjb_max_iter=20, hjb_tol=1e-4)
         @test ge isa CTTwoAssetGE
         @test ge_from2.K ≈ ge.K atol=1e-10
         @test ge_from2.r_a ≈ ge.r_a atol=1e-10
@@ -1830,103 +1700,89 @@ end
 end
 
 # =============================================================================
-# DSER-12 remainder — Dynare/HA solve-equality, world-age, security, fixtures (#770)
+# DSER-12 remainder — Presets/HA solve-equality, zero-eval security, fixtures (#770)
 # =============================================================================
 
 if !@isdefined(_DSER12_FAST)
     const _DSER12_FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
 end
 
-const _DSER12_EVAL_REACHED = Ref(false)
 const _DSER12_FIXTURE_DIR = joinpath(@__DIR__, "..", "fixtures", "serialization", "v2")
 
 _dser12_load_and_solve(p) = solve(load_model(p))
-_dser12_load_and_ss(p) = compute_steady_state(load_model(p))
+_dser12_load_and_ss(p) = steady_state(load_model(p))
 
-function _dser12_patch_eq_expr(container, mal)
+function _dser12_patch_symexpr(container; kind=nothing, val=nothing)
     c = deepcopy(container)
-    eqs = c["payload"]["equations"]
-    eq = eqs[1]
-    eq["expr"] = _MEM._ser_field(mal)
+    eq = c["payload"]["ir"]["blocks"][1]["equations"][1]
+    lhs = eq["lhs"]
+    if kind !== nothing
+        lhs["kind"] = kind
+    end
+    if val !== nothing
+        lhs["val"] = val
+    end
     return c
 end
 
-function _dser12_patch_ss_expr(container, mal)
-    c = deepcopy(container)
-    ir = c["payload"]["ir"]
-    decls = ir["declarations"]
-    for d in decls
-        kind = get(d, "kind", nothing)
-        (kind === :steady_state || kind === "steady_state") || continue
-        d["payload"] = _MEM._ser_field(mal)
-        return c
-    end
-    error("no steady_state declaration to patch")
-end
-
-@testset "DSER-12 Dynare solve-equality after round-trip" begin
-    dir = joinpath(@__DIR__, "..", "dynare_replication")
-    tier_files = sort(filter(p -> startswith(basename(p), "tier") && endswith(p, ".jl"),
-                             readdir(dir; join=true)))
-    if _DSER12_FAST
-        tier_files = filter(p -> occursin("rbc_baseline", p) || occursin("hansen_1985", p),
-                            tier_files)
-    end
-    n_solve = 0
-    n_resid = 0
-    rng = Xoshiro(770)
-    for path in tier_files
-        parsed = Meta.parseall(read(path, String); filename=path)
-        blocks = _dser02_collect_dsge_blocks(parsed)
-        isempty(blocks) && continue
-        @testset "$(basename(path))" begin
-            for block in blocks
-                spec = @eval @dsge $block
-                spec2 = _roundtrip(spec)
-                θ = spec.param_values
-                if !isempty(spec.residual_fns) && length(spec.residual_fns) == length(spec2.residual_fns)
-                    y0 = isempty(spec.steady_state) ? ones(spec.n_endog) : spec.steady_state
-                    n_ok = 0
-                    for _ in 1:20
-                        y = max.(y0 .+ 0.01 .* randn(rng, spec.n_endog), 1e-4)
-                        lag = max.(y0 .+ 0.01 .* randn(rng, spec.n_endog), 1e-4)
-                        lead = max.(y0 .+ 0.01 .* randn(rng, spec.n_endog), 1e-4)
-                        e = 0.01 .* randn(rng, spec.n_exog)
-                        for i in eachindex(spec.residual_fns)
-                            r1 = try
-                                spec.residual_fns[i](y, lag, lead, e, θ)
-                            catch
-                                continue
-                            end
-                            r2 = spec2.residual_fns[i](y, lag, lead, e, θ)
-                            @test r2 == r1
-                            n_ok += 1
-                        end
-                    end
-                    n_ok > 0 && (n_resid += 1)
-                end
-                sol = try
-                    solve(spec)
-                catch
-                    nothing
-                end
-                sol isa DSGESolution || continue
-                sol2 = solve(spec2)
-                @test sol2.G1 == sol.G1
-                @test sol2.impact == sol.impact
-                @test sol2.C_sol == sol.C_sol
-                @test sol2.eu == sol.eu
-                @test sol2.eigenvalues == sol.eigenvalues
-                @test sol2.spec.steady_state == sol.spec.steady_state
-                @test sprint(show, sol2) == sprint(show, sol)
-                n_solve += 1
-            end
+@testset "DSER-12 Presets, scale=:log & news-shock solve-equality after round-trip" begin
+    rbc_log = @model Dser12RBCLog begin
+        @parameters β=0.99 α=0.36 δ=0.025 ρ=0.9 σ=0.01
+        @variables begin
+            @var k > 0 scale=:log
+            @var c > 0 scale=:log
+            @var z
+        end
+        @shocks ε ~ Normal(0, σ)
+        @equations begin
+            :tfp   => z[t] = ρ * z[t - 1] + ε[t]
+            :res   => k[t] = exp(z[t]) * k[t - 1]^α + (1 - δ) * k[t - 1] - c[t]
+            :euler => 1 / c[t] = β * 𝔼[(1 / c[t + 1]) * (α * exp(z[t + 1]) * k[t]^(α - 1) + 1 - δ)]
         end
     end
-    @test n_resid >= 1
-    @test n_solve >= 1
-    if !_DSER12_FAST
-        @test n_solve >= 8
+    news_ar = @model Dser12News linear=true begin
+        @parameters ρ=0.8 σ=0.01
+        @variables y, a
+        @shocks ε_news ~ Normal(0, σ)
+        @equations begin
+            :a_eq => a[t] = ρ * a[t - 1] + ε_news[t - 2]
+            :y_eq => y[t] = a[t] + 0.5 * 𝔼[a[t + 1] | t - 1]
+        end
+    end
+    models = [
+        ("rbc", _dser04_rbc()),
+        ("rbc_log", rbc_log),
+        ("news_ar", news_ar),
+        ("sw07", Presets.smets_wouters_2007(; include_observables=false)),
+    ]
+    rng = Xoshiro(770)
+    for (nm, econ) in models
+        @testset "$nm" begin
+            econ2 = _roundtrip(econ)
+            ce1 = econ.compiled
+            ce2 = econ2.compiled
+            y0 = steady_state(econ).values
+            for _ in 1:5
+                y = y0 .+ 0.005 .* randn(rng, length(ce1.endog))
+                lag = y0 .+ 0.005 .* randn(rng, length(ce1.endog))
+                lead = y0 .+ 0.005 .* randn(rng, length(ce1.endog))
+                e = 0.005 .* randn(rng, length(ce1.exog))
+                r1 = residual(ce1.kernel, y, lag, lead, e, ce1.param_values)
+                r2 = residual(ce2.kernel, y, lag, lead, e, ce2.param_values)
+                if all(isfinite, r1)
+                    @test r2 == r1
+                end
+            end
+            sol = solve(econ)
+            sol2 = solve(econ2)
+            @test sol2.G1 == sol.G1
+            @test sol2.impact == sol.impact
+            @test sol2.C_sol == sol.C_sol
+            @test sol2.eu == sol.eu
+            @test sol2.eigenvalues == sol.eigenvalues
+            @test sol2.spec.steady_state == sol.spec.steady_state
+            @test sprint(show, sol2) == sprint(show, sol)
+        end
     end
 end
 
@@ -1949,11 +1805,11 @@ end
     rbc = _dser04_bellman_rbc()
     rbc2 = _roundtrip(rbc)
     v1 = _suppress_warnings() do
-        vfi_solver(rbc; next_state=:residual, degree=2, n_grid=6, max_iter=80,
+        vfi_solver(rbc; degree=2, n_grid=6, max_iter=80,
                    howard_steps=5, n_choice=9, verbose=false)
     end
     v2 = _suppress_warnings() do
-        vfi_solver(rbc2; next_state=:residual, degree=2, n_grid=6, max_iter=80,
+        vfi_solver(rbc2; degree=2, n_grid=6, max_iter=80,
                    howard_steps=5, n_choice=9, verbose=false)
     end
     @test v2.coefficients == v1.coefficients
@@ -1968,17 +1824,18 @@ end
     # Round-trip-vs-original solve agreement at solver precision: Newton abstol is
     # 1e-8, so 1e-10 over-constrains (ubuntu CI round-trip ulps hit 1.03e-10).
     @test pf2.path ≈ pf1.path atol=1e-6
-    nk = @dsge begin
-        parameters: rho = 0.9, phi = 1.5
-        endogenous: y, i
-        exogenous: e
-        y[t] = rho * y[t-1] + e[t]
-        i[t] = phi * y[t]
+    nk = @model Dser12OccBin linear=true begin
+        @parameters rho=0.9 phi=1.5
+        @variables y, i
+        @shocks e ~ Normal(0, 1)
+        @equations begin
+            :y_eq => y[t] = rho * y[t - 1] + e[t]
+            :i_eq => i[t] = phi * y[t]
+        end
     end
-    nk = compute_steady_state(nk)
-    nk2 = compute_steady_state(_roundtrip(nk))
+    nk2 = _roundtrip(nk)
     cons = parse_constraint(:(i[t] >= 0), nk)
-    shock_path = zeros(16, nk.n_exog); shock_path[1, 1] = -2.0
+    shock_path = zeros(16, 1); shock_path[1, 1] = -2.0
     o1 = occbin_solve(nk, cons; shock_path=shock_path, nperiods=16)
     o2 = occbin_solve(nk2, parse_constraint(:(i[t] >= 0), nk2);
                       shock_path=shock_path, nperiods=16)
@@ -1988,7 +1845,7 @@ end
 @testset "DSER-12 HA sweep" begin
     _suppress_warnings() do
         spec = _dser07_huggett()
-        spec2 = _roundtrip(spec)
+        spec2 = _nested_roundtrip(spec)
         ss = compute_steady_state(spec; max_iter=40, tol=1e-4, grid_check=:none)
         ss2 = compute_steady_state(spec2; max_iter=40, tol=1e-4, grid_check=:none)
         for method in (:ssj, :reiter)
@@ -2010,73 +1867,47 @@ end
         @test ks2.plm_coefficients == ks.plm_coefficients
         if !_DSER12_FAST
             spec_el = _MEM._endogenous_labor_example(; n_a=20, a_max=40.0)
-            spec_el2 = _roundtrip(spec_el)
-            @test has_kind(spec_el2, HouseholdSystem)
+            spec_el2 = _nested_roundtrip(spec_el)
+            @test any(a -> a isa HouseholdSystem, values(spec_el2.agents))
             spec_w = load_ha_example(:krusell_smith; distribution=:winberry)
-            spec_w2 = _roundtrip(spec_w)
+            spec_w2 = _nested_roundtrip(spec_w)
             @test first(values(spec_w2.agents)).distribution === :winberry
         end
     end
 end
 
-@testset "DSER-12 world-age invokelatest" begin
-    spec = _dser04_ar1()
+@testset "DSER-12 zero-invokelatest same-world-age load & parallel solve" begin
+    econ = _dser04_ar1()
+    ss_ref = steady_state(econ)
     mktempdir() do d
         p = joinpath(d, "ar1.jld2")
-        save_model(spec, p)
+        save_model(econ, p)
         sol = _dser12_load_and_solve(p)
         @test sol isa DSGESolution
         @test is_determined(sol)
         ss = _dser12_load_and_ss(p)
-        @test ss.steady_state == spec.steady_state
+        @test ss.values == ss_ref.values
         results = Vector{Any}(undef, 2)
         # JLD2 mmap is not thread-safe on one file; load sequentially, solve in parallel.
-        specs = [load_model(p) for _ in 1:2]
+        econs = [load_model(p) for _ in 1:2]
         Threads.@threads for i in 1:2
-            results[i] = solve(specs[i])
+            results[i] = solve(econs[i])
         end
         @test results[1].G1 == results[2].G1
         @test results[1].impact == results[2].impact
     end
 end
 
-@testset "DSER-12 malicious payload rejected before eval" begin
-    spec = _dser04_ar1()
-    c0 = _MEM._build_container(spec)
-    _DSER12_EVAL_REACHED[] = false
-    for mal in (:(eval("x")), :(ccall(:clock, Int32, ())), :(include("evil.jl")))
-        _DSER12_EVAL_REACHED[] = false
-        c = _dser12_patch_eq_expr(c0, mal)
-        err = try
-            _MEM._reconstruct_from_container(c)
-            nothing
-        catch e
-            e
-        end
-        @test err isa SerializationError
-        @test !_DSER12_EVAL_REACHED[]
-    end
-    spec_ss = @dsge begin
-        parameters: ρ = 0.9
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + ε[t]
-        steady_state = begin
-            [0.0]
-        end
-    end
-    css = _MEM._build_container(spec_ss)
-    for mal in (:(eval("x")), :(ccall(:clock, Int32, ())), :(include("evil.jl")))
-        _DSER12_EVAL_REACHED[] = false
-        c = _dser12_patch_ss_expr(css, mal)
-        err = try
-            _MEM._reconstruct_from_container(c)
-            nothing
-        catch e
-            e
-        end
-        @test err isa SerializationError
-        @test !_DSER12_EVAL_REACHED[]
+@testset "DSER-12 malicious SymExpr payload rejected at deserialization" begin
+    econ = _dser04_ar1()
+    c0 = _MEM._build_container(econ)
+    # Invalid SymExpr kind
+    c_bad_kind = _dser12_patch_symexpr(c0; kind=:evil_node)
+    @test_throws SerializationError _MEM._reconstruct_from_container(c_bad_kind)
+    # Disallowed call operators
+    for bad_op in (:eval, :ccall, :include, :run)
+        c_bad_op = _dser12_patch_symexpr(c0; kind=:call, val=bad_op)
+        @test_throws SerializationError _MEM._reconstruct_from_container(c_bad_op)
     end
 end
 
@@ -2202,17 +2033,32 @@ end
 end
 
 @testset "DSER-12 Wave-5 DSGE-VAR round-trip (#914)" begin
-    nk_w5 = @dsge begin
-        parameters: beta = 0.99, kappa = 0.15, psi1 = 1.5, psi2 = 0.125,
-                    rho_r = 0.75, rho_d = 0.80, rho_pi = 0.50,
-                    sigma_r = 0.01, sigma_d = 0.02, sigma_pi = 0.01
-        endogenous: y, pi, r, xd, xpi
-        exogenous: e_r, e_d, e_pi
-        y[t] = y[t+1] - (r[t] - pi[t+1]) + xd[t]
-            pi[t] = beta * pi[t+1] + kappa * y[t] + xpi[t]
-            r[t] = rho_r * r[t-1] + (1 - rho_r) * (psi1 * pi[t] + psi2 * y[t]) + sigma_r * e_r[t]
-            xd[t] = rho_d * xd[t-1] + sigma_d * e_d[t]
-            xpi[t] = rho_pi * xpi[t-1] + sigma_pi * e_pi[t]
+    nk_w5 = @model Dser12NKW5 linear=true begin
+        @parameters begin
+            beta = 0.99
+            kappa = 0.15
+            psi1 = 1.5
+            psi2 = 0.125
+            rho_r = 0.75
+            rho_d = 0.80
+            rho_pi = 0.50
+            sigma_r = 0.01
+            sigma_d = 0.02
+            sigma_pi = 0.01
+        end
+        @variables y, pi, r, xd, xpi
+        @shocks begin
+            e_r ~ Normal(0, 1)
+            e_d ~ Normal(0, 1)
+            e_pi ~ Normal(0, 1)
+        end
+        @equations begin
+            :is   => y[t] = 𝔼[y[t + 1]] - (r[t] - 𝔼[pi[t + 1]]) + xd[t]
+            :nkpc => pi[t] = beta * 𝔼[pi[t + 1]] + kappa * y[t] + xpi[t]
+            :tr   => r[t] = rho_r * r[t - 1] + (1 - rho_r) * (psi1 * pi[t] + psi2 * y[t]) + sigma_r * e_r[t]
+            :xd   => xd[t] = rho_d * xd[t - 1] + sigma_d * e_d[t]
+            :xpi  => xpi[t] = rho_pi * xpi[t - 1] + sigma_pi * e_pi[t]
+        end
     end
     sol_w5 = solve(nk_w5)
     obs_w5 = [:y, :pi, :r]
@@ -2273,14 +2119,14 @@ end
 end
 
 @testset "BayesianDSGE multi-chain n_chains round-trip & v2 schema (#948, #993)" begin
-    spec_mc = @dsge begin
-        parameters: rho = 0.7, sig = 0.05
-        endogenous: y
-        exogenous: eps
-        y[t] = rho * y[t-1] + sig * eps[t]
-        steady_state = [0.0]
+    spec_mc = @model Dser12MultiChain linear=true begin
+        @parameters rho=0.7 sig=0.05
+        @variables y
+        @shocks eps ~ Normal(0, 1)
+        @equations begin
+            :ar1 => y[t] = rho * y[t - 1] + sig * eps[t]
+        end
     end
-    spec_mc = compute_steady_state(spec_mc)
     Y_mc = simulate(solve(spec_mc), 30; seed=94820)
     res_mc = _suppress_warnings() do
         estimate_dsge_bayes(spec_mc, Y_mc, Dict(:rho => 0.7);
@@ -2298,4 +2144,214 @@ end
     payload = _MEM._to_serializable(res_mc)
     delete!(payload, "n_chains")
     @test_throws _MEM.SerializationError _MEM._from_serializable(BayesianDSGE, payload, 2)
+end
+
+@testset "DSL-05 v2.0 IR / ObservationModel / PriorSpec / EstimationProblem / RI / AgentBlock JLD2 round-trip" begin
+    # 1. Information channels & @information @model round-trip
+    for ch in (
+        FullInformation(),
+        Shannon(; capacity=1.5, units=:bits),
+        StickyInformation(0.25),
+        CognitiveDiscounting(0.85),
+        NoisyChannel(; precision=4.0),
+    )
+        ch2 = _assert_roundtrip(ch)
+        @test typeof(ch2) === typeof(ch)
+    end
+
+    # RI Presets: Sims (2003) single-channel & Mackowiak-Wiederholt (2009) multi-block
+    sims = Presets.sims_2003(; capacity=1.5)
+    sims2 = _roundtrip(sims)
+    sol_sims1 = solve(sims)
+    sol_sims2 = solve(sims2)
+    @test sol_sims1 isa SimsKalmanSolution
+    @test sol_sims2.K_gain ≈ sol_sims1.K_gain atol=1e-12
+    @test sol_sims2.Omega_benefit ≈ sol_sims1.Omega_benefit atol=1e-12
+    sol_sims_rt = _roundtrip(sol_sims1)
+    @test sol_sims_rt isa SimsKalmanSolution
+    @test sol_sims_rt.K_gain == sol_sims1.K_gain
+
+    # DynamicRISolution (Afrouzi-Yang transition) round-trip
+    dyn_ri = solve_ri_transition(sol_sims1.problem, 2.0 .* sol_sims1.Sigma_prior; T_path=8)
+    @test dyn_ri isa DynamicRISolution
+    dyn_ri_rt = _roundtrip(dyn_ri)
+    @test dyn_ri_rt isa DynamicRISolution
+    @test dyn_ri_rt.K_path == dyn_ri.K_path
+
+    mw = Presets.mackowiak_wiederholt_2009(; capacity=2.0)
+    mw2 = _roundtrip(mw)
+    sol_mw1 = solve(mw)
+    sol_mw2 = solve(mw2)
+    @test sol_mw1 isa MultiBlockRISolution
+    @test sol_mw2.block_capacities ≈ sol_mw1.block_capacities atol=1e-10
+    sol_mw_rt = _roundtrip(sol_mw1)
+    @test sol_mw_rt isa MultiBlockRISolution
+    @test sol_mw_rt.block_capacities == sol_mw1.block_capacities
+
+    # StickyInformation & CognitiveDiscounting @model round-trip
+    sticky_nk = @model Dsl05StickyNK linear=true begin
+        @parameters β=0.99 κ=0.15 φ=1.5 ρ=0.8 σ=0.01
+        @variables y, π_v, i_v, a
+        @shocks ε ~ Normal(0, σ)
+        @information :firms => StickyInformation(0.3)
+        @equations begin
+            :is   => y[t] = 𝔼[y[t + 1]] - (i_v[t] - 𝔼[π_v[t + 1]]) + a[t]
+            :nkpc => π_v[t] = β * 𝔼[π_v[t + 1] | :firms] + κ * y[t]
+            :tr   => i_v[t] = φ * π_v[t]
+            :tfp  => a[t] = ρ * a[t - 1] + ε[t]
+        end
+    end
+    sticky_nk2 = _roundtrip(sticky_nk)
+    @test solve(sticky_nk2).G1 == solve(sticky_nk).G1
+
+    cog_nk = @model Dsl05CogNK linear=true begin
+        @parameters β=0.99 κ=0.15 φ=1.5 ρ=0.8 σ=0.01
+        @variables y, π_v, i_v, a
+        @shocks ε ~ Normal(0, σ)
+        @information :hh => CognitiveDiscounting(0.85)
+        @equations begin
+            :is   => y[t] = 𝔼[y[t + 1] | :hh] - (i_v[t] - 𝔼[π_v[t + 1] | :hh]) + a[t]
+            :nkpc => π_v[t] = β * 𝔼[π_v[t + 1]] + κ * y[t]
+            :tr   => i_v[t] = φ * π_v[t]
+            :tfp  => a[t] = ρ * a[t - 1] + ε[t]
+        end
+    end
+    cog_nk2 = _roundtrip(cog_nk)
+    @test solve(cog_nk2).G1 == solve(cog_nk).G1
+
+    # 2. @observe (ObservationModel), @priors (PriorSpec + JointPrior), EstimationProblem
+    obs = @observe Dsl05Obs begin
+        @parameters begin
+            mu_y = 0.1
+            sigma_me = 0.02
+        end
+        y_obs[t] ~ y[t] + mu_y + Normal(0, sigma_me)
+    end
+    obs2 = _roundtrip(obs)
+    @test obs2 isa ObservationModel
+    @test obs2.name === obs.name
+    @test length(obs2.equations) == length(obs.equations)
+    @test length(obs2.params) == length(obs.params)
+
+    Sigma_p = [0.04 0.01; 0.01 0.04]
+    pri = @priors begin
+        ρ ~ BetaMS(0.8, 0.1) in (0.05, 0.99)
+        (σ, sigma_me) ~ MvNormal([0.02, 0.02], Sigma_p) in (1e-4, 1.0)
+    end
+    pri2 = _roundtrip(pri)
+    @test pri2 isa PriorSpec
+    @test pri2.param_names == pri.param_names
+    @test length(pri2.joints) == 1
+    @test logprior(pri2, [0.8, 0.02, 0.02]) ≈ logprior(pri, [0.8, 0.02, 0.02]) atol=1e-12
+
+    ar1 = _dser04_ar1()
+    Y_ep = simulate(solve(ar1), 25; rng=Xoshiro(1001))
+    ep = EstimationProblem(ar1, obs, Y_ep; priors=pri)
+    mktempdir() do d
+        p = joinpath(d, "est_prob.jld2")
+        save_model(ep, p)
+        ep2 = load_model(p)
+        @test ep2 isa EstimationProblem
+        @test ep2.param_names == ep.param_names
+        @test ep2.data == ep.data
+        @test ep2.theta0 == ep.theta0
+        @test logprior(ep2.priors, [0.8, 0.02, 0.02]) ≈ logprior(ep.priors, [0.8, 0.02, 0.02]) atol=1e-12
+    end
+
+    # 3. EconomySteadyState, AgentBlock presets, MultiBlockSteadyState, SSJEconomySolution, EconomyTransition
+    ss_ar = steady_state(ar1)
+    ss_ar2 = _roundtrip(ss_ar)
+    @test ss_ar2 isa EconomySteadyState
+    @test ss_ar2.values == ss_ar.values
+
+    for preset_econ in (
+        Presets.huggett(; n_a=20, a_max=6.0),
+        Presets.continuous_aiyagari(; I=20, a_max=10.0),
+        Presets.lifecycle_olg(; J=8, J_retire=6, n_a=15, a_max=20.0),
+        Presets.dcegm_retirement(; n_a=15, n_periods=4),
+        Presets.khan_thomas(; n_k=8, n_eps=2),
+        Presets.bewley_banks(; n_n=9, n_xi=2),
+    )
+        e_rt = _roundtrip(preset_econ)
+        @test e_rt isa Economy
+        @test e_rt.name === preset_econ.name
+        @test length(e_rt.blocks) == length(preset_econ.blocks)
+    end
+
+    _suppress_warnings() do
+        hug_e = Presets.huggett(; n_a=25, a_max=6.0)
+        mb_ss = steady_state(hug_e; tol=1e-3, max_iter=30)
+        @test mb_ss isa MultiBlockSteadyState
+        mb_ss2 = _roundtrip(mb_ss)
+        @test mb_ss2 isa MultiBlockSteadyState
+        @test mb_ss2.prices == mb_ss.prices
+        @test mb_ss2.aggregates == mb_ss.aggregates
+
+        ssj_sol = solve(hug_e; ss=mb_ss, T_horizon=10, n_reduced=4)
+        @test ssj_sol isa SSJEconomySolution
+        ssj_sol2 = _roundtrip(ssj_sol)
+        @test ssj_sol2 isa SSJEconomySolution
+        @test ssj_sol2.G1 == ssj_sol.G1
+        @test ssj_sol2.H_U == ssj_sol.H_U
+
+        tr_e = transition(hug_e, [1.0 + 0.01 * 0.5^(t - 1) for t in 1:6]; ss=mb_ss)
+        @test tr_e isa EconomyTransition
+        tr_e2 = _roundtrip(tr_e)
+        @test tr_e2 isa EconomyTransition
+        @test tr_e2.paths == tr_e.paths
+    end
+
+    # 4. :bayes RIEstimationResult (with draws & manifest) JLD2 round-trip
+    _suppress_warnings() do
+        prob_ri = RationalInattentionProblem([0.8;;], [0.05;;], [1.0;;];
+                                             capacity=1.0, beta=0.99, units=:bits)
+        sol_ri = solve_ri_kalman(prob_ri)
+        sim_ri = simulate(sol_ri, 25; seed=1002)
+        Y_ri = hcat(sim_ri.states, sim_ri.actions)
+        res_ri = estimate_ri(prob_ri, Y_ri; method=:bayes, estimate_param=:capacity,
+                             priors=Dict("capacity" => Gamma(2.0, 0.5)),
+                             n_draws=20, burnin=10, seed=1003)
+        @test res_ri isa RIEstimationResult
+        @test res_ri.draws !== nothing && res_ri.manifest !== nothing
+        mktempdir() do d
+            p = joinpath(d, "ri_bayes.jld2")
+            save_model(res_ri, p)
+            res_ri2 = load_model(p)
+            @test res_ri2 isa RIEstimationResult
+            @test res_ri2.params == res_ri.params
+            @test res_ri2.draws == res_ri.draws
+            @test res_ri2.manifest !== nothing
+        end
+    end
+end
+
+@testset "DSL-05 static zero Core.eval & zero Base.invokelatest audit" begin
+    src_root = joinpath(@__DIR__, "..", "..", "src")
+    hits = String[]
+    for sub in ("dsge", "structural", joinpath("core", "serial"))
+        dir = joinpath(src_root, sub)
+        for (root, _, files) in walkdir(dir)
+            for fn in files
+                endswith(fn, ".jl") || continue
+                path = joinpath(root, fn)
+                in_doc = false
+                for (ln, raw) in enumerate(eachline(path))
+                    s = strip(raw)
+                    # Toggle triple-quoted docstring blocks
+                    n_tq = length(collect(eachmatch(r"\"\"\"", s)))
+                    if isodd(n_tq)
+                        in_doc = !in_doc
+                        continue
+                    end
+                    in_doc && continue
+                    startswith(s, "#") && continue
+                    code = split(s, "#"; limit=2)[1]
+                    if occursin("Core.eval", code) || occursin("Base.invokelatest", code)
+                        push!(hits, "$(relpath(path, src_root)):$ln: $code")
+                    end
+                end
+            end
+        end
+    end
+    @test isempty(hits)
 end

@@ -13,34 +13,51 @@ const _k_ss = ((1/_beta * _gammax - (1 - _delta)) / _alpha)^(1/(_alpha - 1)) * _
 const _y_ss = _k_ss^_alpha * _l_ss^(1 - _alpha)
 const _g_ss_val = _gshare * _y_ss
 
-spec = @dsge begin
-    parameters: sigma_c = 1.0, alpha = 0.33, rhoz = 0.97, rhog = 0.989,
-                beta_disc = 0.9924281390931616, gammax = 1.0082148500000001,
-                delta = 0.015823611538461537, gshare = 0.2038,
-                psi_d = 2.4904852257470322,
-                g_ss = 0.21313019787746235, sigma_z = 0.66, sigma_g = 1.04
-    endogenous: y, c, k, l, z, ghat, r, w, invest
-    exogenous: eps_z, eps_g
-
-    c[t]^(-sigma_c) = beta_disc / gammax * c[t+1]^(-sigma_c) * (alpha * exp(z[t+1]) * (k[t] / l[t+1])^(alpha - 1) + (1 - delta))
-    psi_d * c[t]^sigma_c * (1 / (1 - l[t])) = w[t]
-    gammax * k[t] = (1 - delta) * k[t-1] + invest[t]
-    y[t] = invest[t] + c[t] + g_ss * exp(ghat[t])
-    y[t] = exp(z[t]) * k[t-1]^alpha * l[t]^(1 - alpha)
-    w[t] = (1 - alpha) * y[t] / l[t]
-    r[t] = 4 * alpha * y[t] / k[t-1]
-    z[t] = rhoz * z[t-1] + sigma_z * eps_z[t]
-    ghat[t] = rhog * ghat[t-1] + sigma_g * eps_g[t]
-
-    steady_state = begin
-        l_ss = 0.33
-        k_ss = (((1 / beta_disc) * gammax - (1 - delta)) / alpha)^(1 / (alpha - 1)) * l_ss
-        invest_ss = (gammax - 1 + delta) * k_ss
-        y_ss = k_ss^alpha * l_ss^(1 - alpha)
-        c_ss = y_ss - invest_ss - g_ss
-        w_ss = (1 - alpha) * y_ss / l_ss
-        r_ss = 4 * alpha * y_ss / k_ss
-        [y_ss, c_ss, k_ss, l_ss, 0.0, 0.0, r_ss, w_ss, invest_ss]
+spec = @model RBCBaseline begin
+    @parameters begin
+        sigma_c = 1.0
+        alpha = 0.33
+        rhoz = 0.97
+        rhog = 0.989
+        beta_disc = 0.9924281390931616
+        gammax = 1.0082148500000001
+        delta = 0.015823611538461537
+        gshare = 0.2038
+        psi_d = 2.4904852257470322
+        g_ss = 0.21313019787746235
+        sigma_z = 0.66
+        sigma_g = 1.04
+    end
+    @variables y, c, k, l, z, ghat, r, w, invest
+    @shocks begin
+        eps_z ~ Normal(0, 1)
+        eps_g ~ Normal(0, 1)
+    end
+    @equations begin
+        :euler => c[t]^(-sigma_c) = beta_disc / gammax * 𝔼[c[t + 1]^(-sigma_c) * (alpha * exp(z[t + 1]) * (k[t] / l[t + 1])^(alpha - 1) + (1 - delta))]
+        :labor => psi_d * c[t]^sigma_c * (1 / (1 - l[t])) = w[t]
+        :cap   => gammax * k[t] = (1 - delta) * k[t - 1] + invest[t]
+        :res   => y[t] = invest[t] + c[t] + g_ss * exp(ghat[t])
+        :prod  => y[t] = exp(z[t]) * k[t - 1]^alpha * l[t]^(1 - alpha)
+        :wage  => w[t] = (1 - alpha) * y[t] / l[t]
+        :rate  => r[t] = 4 * alpha * y[t] / k[t - 1]
+        :tfp   => z[t] = rhoz * z[t - 1] + sigma_z * eps_z[t]
+        :gov   => ghat[t] = rhog * ghat[t - 1] + sigma_g * eps_g[t]
+    end
+    @steady_state begin
+        local l_ss = 0.33
+        local k_ss = (((1 / beta_disc) * gammax - (1 - delta)) / alpha)^(1 / (alpha - 1)) * l_ss
+        local invest_ss = (gammax - 1 + delta) * k_ss
+        local y_ss = k_ss^alpha * l_ss^(1 - alpha)
+        y = y_ss
+        c = y_ss - invest_ss - g_ss
+        k = k_ss
+        l = l_ss
+        z = 0.0
+        ghat = 0.0
+        r = 4 * alpha * y_ss / k_ss
+        w = (1 - alpha) * y_ss / l_ss
+        invest = invest_ss
     end
 end
 
@@ -70,7 +87,7 @@ if isfile(dynare_mat)
     println("\n=== Steady State ===")
     dynare_ss_ref = Dict("y"=>d_ss[1], "c"=>d_ss[2], "k"=>d_ss[3], "l"=>d_ss[4],
                          "z"=>d_ss[5], "ghat"=>d_ss[6], "r"=>d_ss[7], "w"=>d_ss[8], "invest"=>d_ss[9])
-    for (i, v) in enumerate(string.(spec.endog))
+    for (i, v) in enumerate(string.(sol.spec.endog))
         d_val = get(dynare_ss_ref, v, NaN)
         isnan(d_val) && continue
         diff = abs(ss[i] - d_val)
@@ -126,7 +143,7 @@ if isfile(dynare_mat)
     Var_y2 = mom2[:Var_y]
     Cov_y2 = mom2[:Cov_y]
 
-    n_endo = spec.n_endog
+    n_endo = sol.spec.n_endog
     acorr2 = zeros(n_endo)
     for i in 1:n_endo
         Var_y2[i, i] > 0 && (acorr2[i] = Cov_y2[i, i, 1] / Var_y2[i, i])
@@ -146,7 +163,7 @@ if isfile(dynare_mat)
     # between the two coordinate systems, so moments are NOT directly comparable.
     # We compute and display our analytical order=2 moments for validation,
     # but skip the Dynare comparison for variance/autocorrelation.
-    our_var_names = string.(spec.endog)
+    our_var_names = string.(sol.spec.endog)
 
     println("\n=== Order=2 Theoretical Moments (Andreasen et al. 2018) ===")
     println("  (Level-deviation space — not directly comparable to Dynare loglinear)")
@@ -165,7 +182,7 @@ if isfile(dynare_mat)
     # contributions. Dynare also uses order=1 policy for VD (Dynare manual §4.19.1).
     fv = fevd(sol, 1000)
     j_vd = fv.proportions[:, :, end] .* 100.0
-    our_shock_names = string.(spec.exog)
+    our_shock_names = string.(sol.spec.exog)
 
     println("\n=== FEVD (order=1 asymptotic, %) ===")
     @printf("  %-12s", "Variable")

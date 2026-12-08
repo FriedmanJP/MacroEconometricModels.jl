@@ -11,7 +11,7 @@ Produces the Sims canonical form: Γ₀·y_t = Γ₁·y_{t-1} + C + Ψ·ε_t + �
 """
 
 """Internal helper: linearize `spec` and also return the lead Jacobian `f_lead` to avoid recomputing it."""
-function _linearize_with_lead(spec::ModelSpec{T}) where {T<:AbstractFloat}
+function _linearize_with_lead(spec::_CompiledSpec{T}) where {T<:AbstractFloat}
     isempty(spec.steady_state) &&
         throw(ArgumentError("Must compute steady state first (call compute_steady_state)"))
 
@@ -54,7 +54,7 @@ function _linearize_with_lead(spec::ModelSpec{T}) where {T<:AbstractFloat}
 end
 
 """
-    linearize(spec::ModelSpec{T}) → LinearDSGE{T}
+    linearize(spec::_CompiledSpec{T}) → LinearDSGE{T}
 
 Linearize a DSGE model around its steady state using numerical Jacobians.
 
@@ -63,10 +63,10 @@ Rearranging into Sims form: `Γ₀·y_t = Γ₁·y_{t-1} + C + Ψ·ε_t + Π·η
 
 Requires `compute_steady_state` to have been called first.
 """
-linearize(spec::ModelSpec{T}) where {T<:AbstractFloat} = first(_linearize_with_lead(spec))
+linearize(spec::_CompiledSpec{T}) where {T<:AbstractFloat} = first(_linearize_with_lead(spec))
 
 """Compute Jacobian of residual vector w.r.t. y_t, y_{t-1}, or y_{t+1} via exact ForwardDiff (with FD fallback for non-Dual closures)."""
-function _dsge_jacobian(spec::ModelSpec{T}, y_ss::Vector{T}, which::Symbol) where {T}
+function _dsge_jacobian(spec::_CompiledSpec{T}, y_ss::Vector{T}, which::Symbol) where {T}
     n = spec.n_endog
     θ = spec.param_values
     ε_zero = zeros(T, spec.n_exog)
@@ -116,7 +116,7 @@ function _dsge_jacobian(spec::ModelSpec{T}, y_ss::Vector{T}, which::Symbol) wher
 end
 
 """Compute Jacobian of residual vector w.r.t. shocks ε via exact ForwardDiff (with FD fallback for non-Dual closures)."""
-function _dsge_jacobian_shocks(spec::ModelSpec{T}, y_ss::Vector{T}) where {T}
+function _dsge_jacobian_shocks(spec::_CompiledSpec{T}, y_ss::Vector{T}) where {T}
     n = spec.n_endog
     n_ε = spec.n_exog
     n_ε == 0 && return zeros(T, n, 0)
@@ -154,7 +154,7 @@ function _dsge_jacobian_shocks(spec::ModelSpec{T}, y_ss::Vector{T}) where {T}
 end
 
 """Find indices of endogenous variables that appear with [t+1] in any equation."""
-function _forward_variable_indices(spec::ModelSpec{T}, f_lead::AbstractMatrix{T}) where {T}
+function _forward_variable_indices(spec::_CompiledSpec{T}, f_lead::AbstractMatrix{T}) where {T}
     n = spec.n_endog
     fwd_vars = Int[]
     for j in 1:n
@@ -165,7 +165,7 @@ function _forward_variable_indices(spec::ModelSpec{T}, f_lead::AbstractMatrix{T}
     return fwd_vars
 end
 
-function _forward_variable_indices(spec::ModelSpec{T}) where {T}
+function _forward_variable_indices(spec::_CompiledSpec{T}) where {T}
     f_lead = _dsge_jacobian(spec, spec.steady_state, :lead)
     return _forward_variable_indices(spec, f_lead)
 end

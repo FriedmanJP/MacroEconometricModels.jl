@@ -16,88 +16,69 @@
 # No predetermined_variables in this model — standard timing convention.
 using MacroEconometricModels, MAT, Printf
 
-spec = @dsge begin
-    parameters: kappa = 0.5, beta_disc = 0.99, delta = 0.025, theta = 0.36,
-                rstar = 0.03, a_risk = 0.01, B_param = -2.58,
-                gamma_lambda = 0.95, gamma_g = 0.95, gamma_pstar = 0.95,
-                sigma_lambda = 0.01, sigma_g = 0.01, sigma_pstar = 0.01
-    endogenous: w, r, c, k, h, m, p, pstar, g_var, lam, b, rf, e_var, x, fp, fc
-    exogenous: eps_lambda, eps_g, eps_pstar
-
-    # Auxiliary variable definitions: fp[t] = p[t+1], fc[t] = c[t+1]
-    fp[t] = p[t+1]
-    fc[t] = c[t+1]
-
-    # (1) Euler equation (bonds):
-    # Original: e/(p(+1)*c(+1)) = beta*e(+1)*(1+rf)/(p(+2)*c(+2))
-    # p(+1)*c(+1) = fp[t]*fc[t], p(+2)*c(+2) = fp[t+1]*fc[t+1]
-    e_var[t] / (fp[t] * fc[t]) = beta_disc * e_var[t+1] * (1 + rf[t]) / (fp[t+1] * fc[t+1])
-
-    # (2) FOC capital:
-    # Original: p/(p(+1)*c(+1))*(1+kappa*(k-k(-1))) = beta*p(+1)/(p(+2)*c(+2))*(r(+1)+1-delta+kappa*(k(+1)-k))
-    p[t] / (fp[t] * fc[t]) * (1 + kappa * (k[t] - k[t-1])) = beta_disc * fp[t] / (fp[t+1] * fc[t+1]) * (r[t+1] + (1-delta) + kappa * (k[t+1] - k[t]))
-
-    # (3) FOC hours: B/w + beta*p/(p(+1)*c(+1)) = 0
-    B_param / w[t] + beta_disc * p[t] / (fp[t] * fc[t]) = 0
-
-    # (4) Cash-in-advance: p*c = m
-    p[t] * c[t] = m[t]
-
-    # (5) Budget constraint:
-    # m/p + e*b/p + k + kappa/2*(k-k(-1))^2 = w*h + r*k(-1) + (1-delta)*k(-1) + e*(1+rf(-1))*b(-1)/p
-    m[t]/p[t] + e_var[t]*b[t]/p[t] + k[t] + kappa/2*(k[t]-k[t-1])^2 = w[t]*h[t] + r[t]*k[t-1] + (1-delta)*k[t-1] + e_var[t]*(1+rf[t-1])*b[t-1]/p[t]
-
-    # (6) Firm FOC labor: w = (1-theta)*lambda*k(-1)^theta*h^(-theta)
-    w[t] = (1-theta) * lam[t] * k[t-1]^theta * h[t]^(-theta)
-
-    # (7) Firm FOC capital: r = theta*lambda*k(-1)^(theta-1)*h^(1-theta)
-    r[t] = theta * lam[t] * k[t-1]^(theta-1) * h[t]^(1-theta)
-
-    # (8) Foreign bonds evolution: b = (1+rf(-1))*b(-1) + pstar*x
-    b[t] = (1 + rf[t-1]) * b[t-1] + pstar[t] * x[t]
-
-    # (9) Foreign interest rate: rf = rstar - a*b/pstar
-    rf[t] = rstar - a_risk * b[t] / pstar[t]
-
-    # (10) Exchange rate definition: e = p/pstar
-    e_var[t] = p[t] / pstar[t]
-
-    # (11) Money growth: m = g*m(-1)
-    m[t] = g_var[t] * m[t-1]
-
-    # (12) LOM TFP (linear AR(1) in levels):
-    # lambda = (1-gamma_lambda) + gamma_lambda*lambda(-1) + sigma_lambda*eps_lambda
-    lam[t] = (1-gamma_lambda) + gamma_lambda*lam[t-1] + sigma_lambda*eps_lambda[t]
-
-    # (13) LOM money growth (linear AR(1)):
-    # g = (1-gamma_g)*1 + gamma_g*g(-1) + sigma_g*eps_g
-    g_var[t] = (1-gamma_g) + gamma_g*g_var[t-1] + sigma_g*eps_g[t]
-
-    # (14) LOM foreign price (linear AR(1)):
-    # pstar = (1-gamma_pstar)*1 + gamma_pstar*pstar(-1) + sigma_pstar*eps_pstar
-    pstar[t] = (1-gamma_pstar) + gamma_pstar*pstar[t-1] + sigma_pstar*eps_pstar[t]
-
-    steady_state = begin
-        r_ss = 1/beta_disc - (1-delta)
-        rf_ss = 1/beta_disc - 1
-        b_ss = (rstar + 1 - 1/beta_disc) / a_risk
-        x_ss = ((1-beta_disc)^2 - (1-beta_disc)*beta_disc*rstar) / (a_risk*beta_disc^2)
-        w_ss = (1-theta)*(theta/r_ss)^(theta/(1-theta))
-        pstar_ss = 1.0
-        pistar_ss = 1.0
-        c_ss = beta_disc*w_ss/(-B_param*pistar_ss)
-        m_pss = c_ss
-        k_ss = theta*(m_pss - rf_ss*b_ss)/(r_ss - theta*delta)
-        h_ss = r_ss*(1-theta)/(w_ss*theta)*k_ss
-        lam_ss = 1.0
-        g_ss = 1.0
-        p_ss = 1.0
-        m_ss = m_pss * p_ss
-        e_ss = 1.0
-        fp_ss = p_ss   # p(+1) at SS = p_ss
-        fc_ss = c_ss   # c(+1) at SS = c_ss
-        # Order: w, r, c, k, h, m, p, pstar, g_var, lam, b, rf, e_var, x, fp, fc
-        [w_ss, r_ss, c_ss, k_ss, h_ss, m_ss, p_ss, pstar_ss, g_ss, lam_ss, b_ss, rf_ss, e_ss, x_ss, fp_ss, fc_ss]
+spec = @model McCandlessCh13 begin
+    @parameters begin
+        kappa = 0.5
+        beta_disc = 0.99
+        delta = 0.025
+        theta = 0.36
+        rstar = 0.03
+        a_risk = 0.01
+        B_param = -2.58
+        gamma_lambda = 0.95
+        gamma_g = 0.95
+        gamma_pstar = 0.95
+        sigma_lambda = 0.01
+        sigma_g = 0.01
+        sigma_pstar = 0.01
+    end
+    @variables w, r, c, k, h, m, p, pstar, g_var, lam, b, rf, e_var, x, fp, fc
+    @shocks begin
+        eps_lambda ~ Normal(0, 1)
+        eps_g ~ Normal(0, 1)
+        eps_pstar ~ Normal(0, 1)
+    end
+    @equations begin
+        :fp_eq     => fp[t] = 𝔼[p[t + 1]]
+        :fc_eq     => fc[t] = 𝔼[c[t + 1]]
+        :b_euler   => e_var[t] / (fp[t] * fc[t]) = beta_disc * 𝔼[e_var[t + 1] * (1 + rf[t]) / (fp[t + 1] * fc[t + 1])]
+        :k_euler   => p[t] / (fp[t] * fc[t]) * (1 + kappa * (k[t] - k[t - 1])) = beta_disc * 𝔼[fp[t] / (fp[t + 1] * fc[t + 1]) * (r[t + 1] + (1 - delta) + kappa * (k[t + 1] - k[t]))]
+        :labor     => B_param / w[t] + beta_disc * p[t] / (fp[t] * fc[t]) = 0
+        :cia       => p[t] * c[t] = m[t]
+        :budget    => m[t] / p[t] + e_var[t] * b[t] / p[t] + k[t] + kappa / 2 * (k[t] - k[t - 1])^2 = w[t] * h[t] + r[t] * k[t - 1] + (1 - delta) * k[t - 1] + e_var[t] * (1 + rf[t - 1]) * b[t - 1] / p[t]
+        :mpl       => w[t] = (1 - theta) * lam[t] * k[t - 1]^theta * h[t]^(-theta)
+        :mpk       => r[t] = theta * lam[t] * k[t - 1]^(theta - 1) * h[t]^(1 - theta)
+        :bonds     => b[t] = (1 + rf[t - 1]) * b[t - 1] + pstar[t] * x[t]
+        :rf_eq     => rf[t] = rstar - a_risk * b[t] / pstar[t]
+        :fx_eq     => e_var[t] = p[t] / pstar[t]
+        :money     => m[t] = g_var[t] * m[t - 1]
+        :lam_proc  => lam[t] = (1 - gamma_lambda) + gamma_lambda * lam[t - 1] + sigma_lambda * eps_lambda[t]
+        :g_proc    => g_var[t] = (1 - gamma_g) + gamma_g * g_var[t - 1] + sigma_g * eps_g[t]
+        :ps_proc   => pstar[t] = (1 - gamma_pstar) + gamma_pstar * pstar[t - 1] + sigma_pstar * eps_pstar[t]
+    end
+    @steady_state begin
+        local r_ss = 1 / beta_disc - (1 - delta)
+        local rf_ss = 1 / beta_disc - 1
+        local b_ss = (rstar + 1 - 1 / beta_disc) / a_risk
+        local w_ss = (1 - theta) * (theta / r_ss)^(theta / (1 - theta))
+        local c_ss = beta_disc * w_ss / (-B_param)
+        local k_ss = theta * (c_ss - rf_ss * b_ss) / (r_ss - theta * delta)
+        w = w_ss
+        r = r_ss
+        c = c_ss
+        k = k_ss
+        h = r_ss * (1 - theta) / (w_ss * theta) * k_ss
+        m = c_ss
+        p = 1.0
+        pstar = 1.0
+        g_var = 1.0
+        lam = 1.0
+        b = b_ss
+        rf = rf_ss
+        e_var = 1.0
+        x = ((1 - beta_disc)^2 - (1 - beta_disc) * beta_disc * rstar) / (a_risk * beta_disc^2)
+        fp = 1.0
+        fc = c_ss
     end
 end
 

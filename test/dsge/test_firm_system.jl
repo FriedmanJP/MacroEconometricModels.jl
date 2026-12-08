@@ -11,8 +11,7 @@ const _MFFS = MacroEconometricModels
 
 @testset "G-18: FirmSystem Khan-Thomas 2008 (#652)" begin
 
-@testset "kind, to_spec, household methods do not fire" begin
-    @test FirmSystem <: AbstractAgentSystem
+@testset "FirmSystem & Presets.khan_thomas Economy" begin
     @test !hasfield(FirmSystem, :individual)
     fs = khan_thomas_example(; n_k=12, n_eps=3)
     @test fs isa FirmSystem{Float64}
@@ -24,42 +23,14 @@ const _MFFS = MacroEconometricModels
     @test _MFFS.idiosyncratic(fs) === fs.productivity
     @test issorted(fs.k_grid)
 
-    spec = to_spec(fs)
-    @test spec isa ModelSpec
-    @test _MFFS.has_kind(spec, FirmSystem)
-    @test !_MFFS.has_kind(spec, HouseholdSystem)
-    @test keys(spec.agents) == (:firms,)
-    @test only(values(spec.agents)) === fs
-    @test_throws ArgumentError _MFFS._hh(spec)
+    econ = Presets.khan_thomas(; n_k=12, n_eps=3)
+    @test econ isa Economy
+    @test any(b -> b isa LumpyFirmAgentBlock, econ.blocks)
+    blk = only(b for b in econ.blocks if b isa LumpyFirmAgentBlock)
+    @test blk isa AbstractAgentBlock
+    @test blk.firm isa FirmSystem
 
-    spec_named = to_spec(fs; agent_name=:plants)
-    @test keys(spec_named.agents) == (:plants,)
-    @test _MFFS.has_kind(spec_named, FirmSystem)
-    @test !_MFFS.has_kind(spec_named, HouseholdSystem)
-
-    # solve / compute_steady_state must name FirmSystem, not route through HA.
-    err = try
-        solve(spec)
-        nothing
-    catch e
-        e
-    end
-    @test err isa ArgumentError
-    msg = sprint(showerror, err)
-    @test occursin("FirmSystem", msg)
-    @test !occursin("HouseholdSystem", msg)
-    @test !occursin("exactly one HouseholdSystem", msg)
-
-    err2 = try
-        compute_steady_state(spec)
-        nothing
-    catch e
-        e
-    end
-    @test err2 isa ArgumentError
-    @test occursin("FirmSystem", sprint(showerror, err2))
-
-    @test_throws ArgumentError khan_thomas_steady_state(spec; hh_solver=:egm)
+    @test_throws ArgumentError khan_thomas_steady_state(fs; hh_solver=:egm)
     @test occursin("FirmSystem", sprint(show, fs))
 end
 
@@ -90,9 +61,7 @@ end
     # accounting identity on a stationary distribution, inaction is allowed a
     # wide band around the Table 2 moment.
     fs = khan_thomas_example(; n_k=16, n_eps=3)
-    spec = to_spec(fs)
-    @test _MFFS.has_kind(spec, FirmSystem)
-    ss = khan_thomas_steady_state(spec; max_iter=20, tol=2e-4,
+    ss = khan_thomas_steady_state(fs; max_iter=20, tol=2e-4,
                                   vfi_tol=1e-5, vfi_max_iter=80)
     @test ss isa KhanThomasSteadyState
     @test ss.method === :steady_state

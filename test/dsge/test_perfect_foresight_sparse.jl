@@ -38,21 +38,23 @@ function _sparse_chain_spec(n::Int)
         for i in 1:n
     ]
     eqs = [Expr(:call, :(-), Expr(:ref, endog[i], :t), 0) for i in 1:n]
-    return ModelSpec{Float64}(endog, exog, params, θ, eqs, fns, 0, Int[], zeros(n))
+    return _MEM._CompiledSpec{Float64}(endog, exog, params, θ, eqs, fns, 0, Int[], zeros(n))
 end
 
 @testset "PF regression: AR(1) impulse" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    econ = @model PFSparseAR1Imp linear=true begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t - 1] + σ * ε[t]
+        end
     end
-    spec = compute_steady_state(spec)
+    ss = steady_state(econ)
     T_periods = 50
     shocks = zeros(T_periods, 1)
     shocks[1, 1] = 1.0
-    pf = solve(spec; method=:perfect_foresight, T_periods=T_periods, shock_path=shocks)
+    pf = solve(ss; method=:perfect_foresight, T_periods=T_periods, shock_path=shocks)
     @test pf isa PerfectForesightPath{Float64}
     @test pf.converged
     @test size(pf.path) == (T_periods, 1)
@@ -66,32 +68,36 @@ end
 end
 
 @testset "PF regression: zero shocks = steady state" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    econ = @model PFSparseAR1Zero linear=true begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t - 1] + σ * ε[t]
+        end
     end
-    spec = compute_steady_state(spec)
+    ss = steady_state(econ)
     T_periods = 20
-    pf = solve(spec; method=:perfect_foresight, T_periods=T_periods)
+    pf = solve(ss; method=:perfect_foresight, T_periods=T_periods)
     @test pf.converged
     @test all(abs.(pf.deviations) .< 1e-8)
 end
 
 @testset "PF regression: multi-variable" begin
-    spec = @dsge begin
-        parameters: ρ = 0.8, σ_y = 1.0, σ_k = 0.5
-        endogenous: y, k
-        exogenous: ε_y, ε_k
-        y[t] = ρ * y[t-1] + σ_y * ε_y[t]
-        k[t] = 0.5 * y[t] + σ_k * ε_k[t]
+    econ = @model PFSparseMultiVar linear=true begin
+        @parameters ρ = 0.8 σ_y = 1.0 σ_k = 0.5
+        @variables y, k
+        @shocks ε_y, ε_k
+        @equations begin
+            y[t] = ρ * y[t - 1] + σ_y * ε_y[t]
+            k[t] = 0.5 * y[t] + σ_k * ε_k[t]
+        end
     end
-    spec = compute_steady_state(spec)
+    ss = steady_state(econ)
     T_periods = 30
     shocks = zeros(T_periods, 2)
     shocks[1, 1] = 1.0
-    pf = solve(spec; method=:perfect_foresight, T_periods=T_periods, shock_path=shocks)
+    pf = solve(ss; method=:perfect_foresight, T_periods=T_periods, shock_path=shocks)
     @test pf isa PerfectForesightPath{Float64}
     @test pf.converged
     @test size(pf.path) == (T_periods, 2)
@@ -137,13 +143,15 @@ end
 end
 
 @testset "PF sparse Jacobian: in-place CSC pattern is stable" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    econ = @model PFSparseCSC linear=true begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t - 1] + σ * ε[t]
+        end
     end
-    spec = compute_steady_state(spec)
+    spec = _MEM._economy_to_compiled_spec(econ)
     Tp = 10
     shocks = zeros(Tp, 1)
     shocks[1, 1] = 1.0
@@ -163,16 +171,18 @@ end
 end
 
 @testset "PF sparse Jacobian: native solver works without NonlinearSolve (#987)" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    econ = @model PFSparseNative linear=true begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t - 1] + σ * ε[t]
+        end
     end
-    spec = compute_steady_state(spec)
+    ss = steady_state(econ)
     shocks = zeros(30, 1)
     shocks[1, 1] = 1.0
-    pf = solve(spec; method=:perfect_foresight, T_periods=30, shock_path=shocks)
+    pf = solve(ss; method=:perfect_foresight, T_periods=30, shock_path=shocks)
     @test pf.converged
     @test pf.deviations[1, 1] ≈ 1.0 atol=1e-8
 end
@@ -181,13 +191,15 @@ end
 # workers. @threads :static cannot run concurrently, so two residual /
 # Jacobian fills from different tasks must not throw.
 @testset "PF residual is safe under concurrent callers" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    econ = @model PFSparseConc linear=true begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t - 1] + σ * ε[t]
+        end
     end
-    spec = compute_steady_state(spec)
+    spec = _MEM._economy_to_compiled_spec(econ)
     Tp = 20
     shocks = zeros(Tp, 1)
     n = spec.n_endog
@@ -210,7 +222,7 @@ end
 @testset "PF sparsity: log residual with small SS (MSR-04)" begin
     fn = (y_t, y_lag, y_lead, ε_t, θ) ->
         log(y_t[1]) - log(θ[:rss]) - θ[:ρ] * (log(y_lag[1]) - log(θ[:rss])) - ε_t[1]
-    spec = ModelSpec{Float64}(
+    spec = _MEM._CompiledSpec{Float64}(
         [:r], [:ε], [:ρ, :rss], Dict(:ρ => 0.5, :rss => 0.05),
         [:(log(r[t]) - log(rss))], [fn], 0, Int[], [0.05])
     pf = perfect_foresight(spec; T_periods=8)
@@ -219,25 +231,27 @@ end
 end
 
 @testset "PF sparsity=:dense matches :auto on a smooth model (MSR-04)" begin
-    spec = @dsge begin
-        parameters: ρ = 0.9, σ = 1.0
-        endogenous: y
-        exogenous: ε
-        y[t] = ρ * y[t-1] + σ * ε[t]
+    econ = @model PFSparseDense linear=true begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t - 1] + σ * ε[t]
+        end
     end
-    spec = compute_steady_state(spec)
+    ss = steady_state(econ)
     Tp = 20
     shocks = zeros(Tp, 1)
     shocks[1, 1] = 1.0
-    pf_s = perfect_foresight(spec; T_periods=Tp, shock_path=shocks, sparsity=:auto)
-    pf_d = perfect_foresight(spec; T_periods=Tp, shock_path=shocks, sparsity=:dense)
+    pf_s = perfect_foresight(ss; T_periods=Tp, shock_path=shocks, sparsity=:auto)
+    pf_d = perfect_foresight(ss; T_periods=Tp, shock_path=shocks, sparsity=:dense)
     @test maximum(abs, pf_s.path .- pf_d.path) < 1e-8
 end
 
 @testset "PF kink succeeds with sparsity=:dense (MSR-04)" begin
     fn = (y_t, y_lag, y_lead, ε_t, θ) ->
         y_t[1] - θ[:ρ] * y_lag[1] - max(y_t[1] - 0.5, 0.0) * 0.1 - ε_t[1]
-    spec = ModelSpec{Float64}(
+    spec = _MEM._CompiledSpec{Float64}(
         [:y], [:ε], [:ρ], Dict(:ρ => 0.5),
         [:(y[t] - ρ * y[t-1])], [fn], 0, Int[], [0.0])
     pf = perfect_foresight(spec; T_periods=10, sparsity=:dense)

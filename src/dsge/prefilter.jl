@@ -402,16 +402,16 @@ _has_estimated_terms(::Nothing) = false
 Every parameter symbol used by a trend must be a declared model parameter, so that
 `_respec` carries it and the likelihood can read its current value.
 """
-function _validate_trend_params(tr::ObservationTrends, spec::ModelSpec)
+function _validate_trend_params(tr::ObservationTrends, spec::_CompiledSpec)
     for s in _trend_param_symbols(tr)
         haskey(spec.param_values, s) || throw(ArgumentError(
             "observation_trends references :$s, which is not a declared model parameter " *
-            "$(sort(collect(keys(spec.param_values)))). Declare it in the @dsge params " *
+            "$(sort(collect(keys(spec.param_values)))). Declare it in the @model @parameters " *
             "block (it need not appear in any equation) so it can be fixed or estimated."))
     end
     return nothing
 end
-_validate_trend_params(::Nothing, ::ModelSpec) = nothing
+_validate_trend_params(::Nothing, ::_CompiledSpec) = nothing
 
 _trend_value(v::Symbol, pv) = pv[v]
 _trend_value(v::Real, pv) = v

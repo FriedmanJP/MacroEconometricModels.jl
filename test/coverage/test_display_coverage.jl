@@ -312,11 +312,13 @@ end
     end
 
     @testset "summary.jl — report(DSGESolution)" begin
-        spec = @dsge begin
-            parameters: rho = 0.9
-            endogenous: y
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
+        spec = @model DispCovMod1 begin
+            @parameters rho = 0.9
+            @variables y
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+            end
         end
         spec = compute_steady_state(spec)
         sol = solve(spec; method=:gensys)
@@ -397,11 +399,13 @@ end
     end
 
     @testset "summary.jl — report(DSGEEstimation)" begin
-        spec = @dsge begin
-            parameters: rho = 0.9
-            endogenous: y
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
+        spec = @model DispCovMod2 begin
+            @parameters rho = 0.9
+            @variables y
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+            end
         end
         spec = compute_steady_state(spec)
         sol = solve(spec; method=:gensys)
@@ -556,11 +560,13 @@ end
     end
 
     @testset "refs.jl — DSGE type refs" begin
-        spec = @dsge begin
-            parameters: rho = 0.9
-            endogenous: y
-            exogenous: e
-            y[t] = rho * y[t-1] + e[t]
+        spec = @model DispCovMod3 begin
+            @parameters rho = 0.9
+            @variables y
+            @shocks e
+            @equations begin
+                y[t] = rho * y[t-1] + e[t]
+            end
         end
         spec = compute_steady_state(spec)
         sol = solve(spec; method=:gensys)
