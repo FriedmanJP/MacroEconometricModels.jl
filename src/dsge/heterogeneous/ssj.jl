@@ -35,7 +35,7 @@ Whether an SSJ output variable is a labor aggregate and therefore needs an hours
 policy alongside consumption and savings.
 """
 _ssj_needs_labor(output_var::Symbol) =
-    output_var in (:N, :n, :hours, :labor, :L, :efficiency_labor)
+    output_var in (:N, :n, :hours, :labor, :L, :L_s, :L_supply, :efficiency_labor)
 
 """
     _ssj_outcome_vector(output_var, c_pol, a_pol, n_pol=nothing, income=nothing) → Vector{T}
@@ -67,7 +67,7 @@ function _ssj_outcome_vector(output_var::Symbol, c_pol::AbstractMatrix{T},
             "_ssj_outcome_vector: output :$output_var needs an hours policy, which " *
             "only an endogenous-labor model has (IndividualProblem(...; labor=...))."))
         return vec(n_pol)
-    elseif output_var in (:L, :efficiency_labor)
+    elseif output_var in (:L, :L_s, :L_supply, :efficiency_labor)
         (n_pol === nothing || income === nothing) && throw(ArgumentError(
             "_ssj_outcome_vector: output :$output_var needs both an hours policy and " *
             "the income process (efficiency units are ∫e·n dμ)."))
@@ -101,7 +101,8 @@ price change).
 """
 function _egm_backward_step(ip::IndividualProblem{T}, grid::HAGrid{T},
                             income::IncomeProcess{T}, prices::Dict{Symbol,T},
-                            c_next::AbstractMatrix{T}) where {T<:AbstractFloat}
+                            c_next::AbstractMatrix{T};
+                            prices_next::Dict{Symbol,T}=prices) where {T<:AbstractFloat}
     a_grid = grid.grids[1]
     n_a = length(a_grid)
     n_e = length(income.states)
@@ -113,6 +114,31 @@ function _egm_backward_step(ip::IndividualProblem{T}, grid::HAGrid{T},
     Pi = income.transition
     e_vals = income.states
     r = prices[:r]
+    w = get(prices, :w, one(T))
+    w_next = get(prices_next, :w, w)
+
+    ls = ip.labor
+    has_labor = ls !== nothing
+    ghh = has_labor && ls.kind === :ghh
+    gross_R = zeros(T, n_e)
+    net_inc = zeros(T, n_e)
+    ghh_disutil_now = zeros(T, n_e)
+    ghh_disutil_next = zeros(T, n_e)
+    @inbounds for j in 1:n_e
+        b0 = ip.budget_fn(zero(T), e_vals[j], prices)
+        gross_R[j] = ip.budget_fn(one(T), e_vals[j], prices) - b0
+        if !has_labor
+            net_inc[j] = b0
+        elseif ghh
+            ytil, _, dj = _ghh_net_income(ls, w * e_vals[j])
+            _, _, dj_next = _ghh_net_income(ls, w_next * e_vals[j])
+            net_inc[j] = (b0 - w * e_vals[j]) + ytil
+            ghh_disutil_now[j] = dj
+            ghh_disutil_next[j] = dj_next
+        else
+            net_inc[j] = b0 - w * e_vals[j]
+        end
+    end
 
     c_now = zeros(T, n_a, n_e)
     a_now = zeros(T, n_a, n_e)
@@ -123,38 +149,60 @@ function _egm_backward_step(ip::IndividualProblem{T}, grid::HAGrid{T},
     @inbounds for j in 1:n_e
         fill!(emu, zero(T))
         for jp in 1:n_e
-            for i in 1:n_a
-                # a'_i is a grid node ⇒ the interpolation is the exact indexed
-                # value c_next[i, jp] (#242 no-op interp).
-                emu[i] += Pi[j, jp] * u_prime(c_next[i, jp])
+            p_j = Pi[j, jp]
+            if ghh
+                dj_p = ghh_disutil_next[jp]
+                for i in 1:n_a
+                    emu[i] += p_j * u_prime(max(c_next[i, jp] - dj_p, T(1e-12)))
+                end
+            else
+                for i in 1:n_a
+                    emu[i] += p_j * u_prime(c_next[i, jp])
+                end
             end
         end
         for i in 1:n_a
             c_endo[i] = u_prime_inv(beta * (one(T) + r) * emu[i])
         end
-        # Endogenous beginning-of-period assets. Route the non-asset income
-        # through budget_fn exactly as `_egm_solve` does (#235/H-09): the
-        # hardcoded `w*e` here silently dropped any budget offset such as `div`
-        # in `_hank1_budget`, so a single step applied to the converged
-        # `_egm_solve` policy moved it — contradicting this kernel's own
-        # docstring and differencing every SSJ Jacobian around a point that was
-        # not the steady state. budget_fn is affine in own assets, so the net
-        # income is budget_fn(0, e) and the gross return its own-asset slope.
-        net_income = ip.budget_fn(zero(T), e_vals[j], prices)
-        gross_R = ip.budget_fn(one(T), e_vals[j], prices) - net_income
-        for i in 1:n_a
-            a_endo[i] = (c_endo[i] + a_grid[i] - net_income) / gross_R
+        if has_labor && !ghh
+            we = w * e_vals[j]
+            for i in 1:n_a
+                lab_inc = we * labor_supply(ls, we, u_prime(c_endo[i]))
+                a_endo[i] = (c_endo[i] + a_grid[i] - net_inc[j] - lab_inc) / gross_R[j]
+            end
+        else
+            for i in 1:n_a
+                a_endo[i] = (c_endo[i] + a_grid[i] - net_inc[j]) / gross_R[j]
+            end
         end
         for i in 1:n_a
             a_val = a_grid[i]
             if a_val < a_endo[1]
-                coh = ip.budget_fn(a_val, e_vals[j], prices)
-                c_now[i, j] = max(coh - a_min, T(1e-10))
+                if has_labor && !ghh
+                    c_now[i, j] = _solve_constrained_c(ls, u_prime, a_val, j,
+                                                       gross_R, net_inc, w,
+                                                       e_vals[j], a_min)
+                else
+                    coh = has_labor ? (gross_R[j] * a_val + net_inc[j]) :
+                                      ip.budget_fn(a_val, e_vals[j], prices)
+                    c_now[i, j] = max(coh - a_min, T(1e-10))
+                end
                 a_now[i, j] = a_min
             else
                 c_now[i, j] = _linear_interp(a_endo, c_endo, a_val)
-                coh = ip.budget_fn(a_val, e_vals[j], prices)
+                coh = if has_labor && !ghh
+                    we = w * e_vals[j]
+                    gross_R[j] * a_val + net_inc[j] +
+                        we * labor_supply(ls, we, u_prime(c_now[i, j]))
+                elseif has_labor
+                    gross_R[j] * a_val + net_inc[j]
+                else
+                    ip.budget_fn(a_val, e_vals[j], prices)
+                end
                 a_now[i, j] = max(coh - c_now[i, j], a_min)
+            end
+            if ghh
+                c_now[i, j] += ghh_disutil_now[j]
             end
         end
     end
@@ -267,13 +315,14 @@ function _ssj_jacobian(ss::HASteadyState{T}, ip::IndividualProblem{T},
     #   dD[s] = (Λ(a^{(s)}) − Λ*)·D*/dx     (one-step distribution change)
     dY = zeros(T, Th)
     dD = Vector{Vector{T}}(undef, Th)
+    prices_shocked = copy(prices_ss)
+    prices_shocked[input_var] = prices_ss[input_var] + dx_T
     c_cont = c_pol_ss                            # perturbed continuation policy
     for s in 1:Th
-        prices_step = copy(prices_ss)
-        if s == 1
-            prices_step[input_var] = prices_ss[input_var] + dx_T   # contemporaneous shock
-        end
-        c_now, a_now = _egm_backward_step(ip, grid, income, prices_step, c_cont)
+        prices_step = s == 1 ? prices_shocked : prices_ss
+        prices_next_step = s == 2 ? prices_shocked : prices_ss
+        c_now, a_now = _egm_backward_step(ip, grid, income, prices_step, c_cont;
+                                          prices_next=prices_next_step)
         n_now = want_labor ? labor_policy(ip, grid, income, prices_step, c_now) : nothing
         y_now = _ssj_outcome_vector(output_var, c_now, a_now, n_now, income)
         dY[s] = dot(y_now .- y_out_ss, D_ss) / dx_T
@@ -394,6 +443,7 @@ function _ssj_outcome_vector_two_asset(output_var::Symbol,
     elseif output_var in (:B, :liquid, :liquid_savings)
         return vec(b_pol)
     else
+        # :A, :K, :illiquid, :illiquid_savings, :assets, :a, :savings
         return vec(a_pol)
     end
 end
@@ -557,7 +607,8 @@ function _wrap_hadsge_solution(spec::ModelSpec{T}, ss::HASteadyState{T},
                                C_obs::Matrix{T}, D_obs::Matrix{T},
                                jacobians::Dict{Symbol,Matrix{T}},
                                T_horizon::Int, method::Symbol;
-                               explained_variance::T=one(T)) where {T<:AbstractFloat}
+                               explained_variance::T=one(T),
+                               obs_names::Vector{String}=String[]) where {T<:AbstractFloat}
     eigenvalues = ComplexF64.(eigenvalues)
     n_red = size(G1, 1)
     endog_names = [Symbol("x_$i") for i in 1:n_red]
@@ -575,7 +626,7 @@ function _wrap_hadsge_solution(spec::ModelSpec{T}, ss::HASteadyState{T},
     reduction_basis = Matrix{T}(I, n_red, n_red)
     return HADSGESolution{T}(ss, dsge_sol, method, spec, reduction_basis,
                               T_horizon, n_red, explained_variance, jacobians,
-                              C_obs, D_obs)
+                              C_obs, D_obs, obs_names)
 end
 
 # =============================================================================
@@ -677,9 +728,12 @@ function _ssj_require_jrA_column(J::AbstractMatrix{T}) where {T<:AbstractFloat}
 end
 
 function _ssj_solve_huggett(spec::ModelSpec{T}, ss::HASteadyState{T};
-                            T_horizon::Int, n_reduced::Int) where {T<:AbstractFloat}
+                            T_horizon::Int, n_reduced::Int,
+                            observables::Union{Nothing,AbstractVector{Symbol}}=nothing) where {T<:AbstractFloat}
     hh_name = only(keys(spec.agents))
-    household = HetBlock(spec, ss; inputs=[:r, :w], outputs=[:A], name=hh_name)
+    want_c = observables !== nothing && any(o -> o in (:C, :c, :consumption), observables)
+    hh_outs = want_c ? Symbol[:A, :C] : Symbol[:A]
+    household = HetBlock(spec, ss; inputs=[:r, :w], outputs=hh_outs, name=hh_name)
     bond_market = SimpleBlock(x -> [x[1]];
                               inputs=[:A], outputs=[:bond_mkt],
                               ss_inputs=Dict(:A => household.ss_outputs[:A]),
@@ -691,41 +745,64 @@ function _ssj_solve_huggett(spec::ModelSpec{T}, ss::HASteadyState{T};
         :H_U => gej.curlyJ[:bond_mkt][:r],
         :H_Z => gej.curlyJ[:bond_mkt][:w],
     )
-    rho = T(get(_hh(spec).het_params, :rho_e, 0.9))
-    dw = T[rho^(t - 1) for t in 1:T_horizon]
-    dr = ssj_irf(gej, Dict(:w => dw); residual=false).paths[:r]
-    return _ssj_realize(spec, ss, dr, jacobians, T_horizon, n_reduced)
+    rho = T(get(_hh(spec).het_params, :rho_e, get(spec.param_values, :rho_z, 0.9)))
+    sigma_e = T(get(spec.param_values, :sigma_z, get(_hh(spec).het_params, :sigma_e, one(T))))
+    dw = T[sigma_e * rho^(t - 1) for t in 1:T_horizon]
+    ir = ssj_irf(gej, Dict(:w => dw); residual=false)
+    obs_syms = observables === nothing ? Symbol[:r] :
+               Symbol[o for o in observables if haskey(ir.paths, o)]
+    isempty(obs_syms) && (obs_syms = Symbol[:r])
+    irf_mat = Matrix{T}(undef, length(obs_syms), T_horizon)
+    for (io, o) in enumerate(obs_syms)
+        irf_mat[io, :] .= ir.paths[o]
+    end
+    return _ssj_realize(spec, ss, irf_mat, [string(o) for o in obs_syms],
+                        jacobians, T_horizon, n_reduced)
 end
 
 function _ssj_solve_production(spec::ModelSpec{T}, ss::HASteadyState{T};
                                T_horizon::Int, n_reduced::Int) where {T<:AbstractFloat}
-    household, firm, mkt = _ssj_production_blocks(spec, ss)
+    household, firm, mkt, has_labor = _ssj_production_blocks(spec, ss)
     # Household prices are the SS prices; firm residuals are evaluated at the
     # same K_ss. Estimation at off-equilibrium θ can leave a wedge — do not
     # warn on every likelihood call (hand-built DAGs keep the default ss_tol).
     dag = combine_blocks(firm, household, mkt; name=:production, ss_tol=T(Inf))
-    gej = ssj_jacobian(dag; unknowns=[:K], targets=[:asset_mkt], shocks=[:Z],
+    unknowns = has_labor ? Symbol[:K, :L] : Symbol[:K]
+    targets = has_labor ? Symbol[:asset_mkt, :labor_mkt] : Symbol[:asset_mkt]
+    gej = ssj_jacobian(dag; unknowns=unknowns, targets=targets, shocks=[:Z],
                        T_horizon=T_horizon, target_tol=Inf)
     jacobians = Dict{Symbol,Matrix{T}}(
         :H_U => gej.H_U,
         :H_Z => gej.H_Z,
     )
     rho = T(get(spec.param_values, :rho_z, get(_hh(spec).het_params, :rho_z, 0.95)))
-    dZ = T[rho^(t - 1) for t in 1:T_horizon]
-    dK = ssj_irf(gej, Dict(:Z => dZ); residual=false).paths[:K]
+    sigma_z = T(get(spec.param_values, :sigma_z, get(_hh(spec).het_params, :sigma_z, one(T))))
+    dZ = T[sigma_z * rho^(t - 1) for t in 1:T_horizon]
+    ir = ssj_irf(gej, Dict(:Z => dZ); residual=false)
+    # Expose all aggregate DAG observables in canonical order starting with :K
+    cand = has_labor ? (:K, :r, :w, :Y, :L) : (:K, :r, :w, :Y)
+    obs_syms = Symbol[o for o in cand if haskey(ir.paths, o)]
+    isempty(obs_syms) && (obs_syms = Symbol[:K])
+    irf_mat = Matrix{T}(undef, length(obs_syms), T_horizon)
+    for (io, o) in enumerate(obs_syms)
+        irf_mat[io, :] .= ir.paths[o]
+    end
     ev = _ssj_explained_variance(gej.H_U, n_reduced)
-    return _ssj_realize(spec, ss, dK, jacobians, T_horizon, n_reduced;
+    return _ssj_realize(spec, ss, irf_mat, [string(o) for o in obs_syms],
+                        jacobians, T_horizon, n_reduced;
                         explained_variance=ev)
 end
 
 function _ssj_realize(spec::ModelSpec{T}, ss::HASteadyState{T},
-                      irf_col::AbstractVector{T},
+                      irf_mat::AbstractMatrix{T},
+                      obs_names::Vector{String},
                       jacobians::Dict{Symbol,Matrix{T}},
                       T_horizon::Int, n_reduced::Int;
                       explained_variance::T=one(T)) where {T<:AbstractFloat}
-    irf_seq = [reshape([irf_col[t]], 1, 1) for t in 1:T_horizon]
+    n_obs = size(irf_mat, 1)
+    irf_seq = [reshape(T[irf_mat[i, t] for i in 1:n_obs], n_obs, 1) for t in 1:T_horizon]
     k = max(min(n_reduced, div(T_horizon, 2) - 1), 1)
-    G1, impact, C_sol, eu, eig, C_mat, D = _ho_kalman(irf_seq, 1, 1, k)
+    G1, impact, C_sol, eu, eig, C_mat, D = _ho_kalman(irf_seq, n_obs, 1, k)
     max_eig = maximum(abs.(eig))
     if max_eig > one(T)
         G1 .*= T(0.999) / max_eig
@@ -734,7 +811,19 @@ function _ssj_realize(spec::ModelSpec{T}, ss::HASteadyState{T},
     end
     return _wrap_hadsge_solution(spec, ss, G1, impact, C_sol, eu, eig,
                                  C_mat, D, jacobians, T_horizon, :ssj;
-                                 explained_variance=explained_variance)
+                                 explained_variance=explained_variance,
+                                 obs_names=obs_names)
+end
+
+function _ssj_realize(spec::ModelSpec{T}, ss::HASteadyState{T},
+                      irf_col::AbstractVector{T},
+                      jacobians::Dict{Symbol,Matrix{T}},
+                      T_horizon::Int, n_reduced::Int;
+                      explained_variance::T=one(T),
+                      obs_names::Vector{String}=String[]) where {T<:AbstractFloat}
+    irf_mat = reshape(collect(T, irf_col), 1, T_horizon)
+    return _ssj_realize(spec, ss, irf_mat, obs_names, jacobians, T_horizon, n_reduced;
+                        explained_variance=explained_variance)
 end
 
 function _ssj_explained_variance(J::AbstractMatrix{T}, n_red::Int) where {T<:AbstractFloat}
@@ -816,9 +905,50 @@ function _ssj_production_blocks(spec::ModelSpec{T}, ss::HASteadyState{T}) where 
     hh_inputs = Symbol[v for v in (:r, :w) if haskey(ss.prices, v)]
     isempty(hh_inputs) && throw(ArgumentError(
         "SSJ: household HetBlock needs a :r or :w price in the steady state"))
-    hh_outputs = Symbol[:A]
-    _hh(spec).individual.labor !== nothing && push!(hh_outputs, :L)
+    has_labor = _hh(spec).individual.labor !== nothing
+    hh_outputs = has_labor ? Symbol[:A, :L_s] : Symbol[:A]
     household = HetBlock(spec, ss; inputs=hh_inputs, outputs=hh_outputs, name=hh_name)
+
+    K_ss = ss.aggregates[:K]
+    Z_ss = haskey(ss.aggregates, :Z) ? ss.aggregates[:Z] :
+           T(get(_hh(spec).het_params, :Z, one(T)))
+
+    if has_labor
+        L_ss = household.ss_outputs[:L_s]
+        firm_outputs = Symbol[v for v in (:r, :w, :Y) if any(eq -> eq.defines === v, spec.equations)]
+        if :L in spec.endog && !isempty(firm_outputs)
+            firm_inputs = Symbol[:K, :L]
+            :Z in spec.endog && push!(firm_inputs, :Z)
+            ss_in = Dict{Symbol,T}(:K => K_ss, :L => L_ss)
+            :Z in firm_inputs && (ss_in[:Z] = Z_ss)
+            firm = _simple_block_from_equations(spec, ss, firm_outputs, firm_inputs;
+                                                lags=Dict(:K => [1]),
+                                                ss_inputs=ss_in, name=:firm)
+        else
+            hp = _hh(spec).het_params
+            alpha = T(get(spec.param_values, :alpha, get(hp, :alpha, T(0.36))))
+            delta = T(get(spec.param_values, :delta, get(hp, :delta, T(0.025))))
+            firm = SimpleBlock(
+                x -> begin
+                    Klag, Lt, Zt = x[1], x[2], x[3]
+                    kl = Klag / Lt
+                    r = alpha * Zt * kl^(alpha - one(eltype(x))) - delta
+                    w = (one(eltype(x)) - alpha) * Zt * kl^alpha
+                    Y = Zt * Klag^alpha * Lt^(one(eltype(x)) - alpha)
+                    [r, w, Y]
+                end;
+                inputs=[:K, :L, :Z], outputs=[:r, :w, :Y],
+                lags=Dict(:K => [1]),
+                ss_inputs=Dict(:K => K_ss, :L => L_ss, :Z => Z_ss),
+                name=:firm)
+        end
+        mkt = SimpleBlock(x -> [x[1] - x[2], x[3] - x[4]];
+                          inputs=[:A, :K, :L_s, :L], outputs=[:asset_mkt, :labor_mkt],
+                          ss_inputs=Dict(:A => household.ss_outputs[:A], :K => K_ss,
+                                         :L_s => L_ss, :L => L_ss),
+                          name=:asset_market)
+        return household, firm, mkt, true
+    end
 
     firm_outputs = Symbol[v for v in (:r, :w, :Y) if any(eq -> eq.defines === v, spec.equations)]
     isempty(firm_outputs) && throw(ArgumentError(
@@ -826,9 +956,6 @@ function _ssj_production_blocks(spec::ModelSpec{T}, ss::HASteadyState{T}) where 
         "Write e.g. `r[t] = α * Z[t] * K[t-1]^(α-1) - δ`."))
     firm_inputs = Symbol[:K]
     :Z in spec.endog && push!(firm_inputs, :Z)
-    K_ss = ss.aggregates[:K]
-    Z_ss = haskey(ss.aggregates, :Z) ? ss.aggregates[:Z] :
-           T(get(_hh(spec).het_params, :Z, one(T)))
     ss_in = Dict{Symbol,T}(:K => K_ss)
     :Z in firm_inputs && (ss_in[:Z] = Z_ss)
     firm = _simple_block_from_equations(spec, ss, firm_outputs, firm_inputs;
@@ -839,7 +966,7 @@ function _ssj_production_blocks(spec::ModelSpec{T}, ss::HASteadyState{T}) where 
                       inputs=[:A, :K], outputs=[:asset_mkt],
                       ss_inputs=Dict(:A => household.ss_outputs[:A], :K => K_ss),
                       name=:asset_market)
-    return household, firm, mkt
+    return household, firm, mkt, false
 end
 
 # =============================================================================
@@ -1153,8 +1280,12 @@ function _ssj_solve_multipop(spec::ModelSpec{T};
                            T_horizon=T_horizon, target_tol=Inf)
         rho = T(get(named[1][2].het_params, :rho_e,
                     get(spec.param_values, :rho_z, 0.9)))
-        dw = T[rho^(t - 1) for t in 1:T_horizon]
-        path = ssj_irf(gej, Dict(:w => dw); residual=false).paths[:r]
+        sigma_e = T(get(spec.param_values, :sigma_z,
+                        get(named[1][2].het_params, :sigma_e, one(T))))
+        dw = T[sigma_e * rho^(t - 1) for t in 1:T_horizon]
+        ir = ssj_irf(gej, Dict(:w => dw); residual=false)
+        obs_syms = Symbol[:r]
+        irf_mat = reshape(collect(T, ir.paths[:r]), 1, T_horizon)
         resid = sum(masses[i] * het_blocks[i].ss_outputs[aliases[i]]
                     for i in eachindex(aliases))
         @info "multipop SSJ: bond-market residual $(resid) after pivot clear (#651)"
@@ -1170,14 +1301,23 @@ function _ssj_solve_multipop(spec::ModelSpec{T};
                            T_horizon=T_horizon, target_tol=Inf)
         rho = T(get(spec.param_values, :rho_z,
                     get(named[1][2].het_params, :rho_z, 0.95)))
-        dZ = T[rho^(t - 1) for t in 1:T_horizon]
-        path = ssj_irf(gej, Dict(:Z => dZ); residual=false).paths[:K]
+        sigma_z = T(get(spec.param_values, :sigma_z,
+                        get(named[1][2].het_params, :sigma_z, one(T))))
+        dZ = T[sigma_z * rho^(t - 1) for t in 1:T_horizon]
+        ir = ssj_irf(gej, Dict(:Z => dZ); residual=false)
+        obs_syms = Symbol[o for o in (:K, :r, :w, :Y) if haskey(ir.paths, o)]
+        isempty(obs_syms) && (obs_syms = Symbol[:K])
+        irf_mat = Matrix{T}(undef, length(obs_syms), T_horizon)
+        for (io, o) in enumerate(obs_syms)
+            irf_mat[io, :] .= ir.paths[o]
+        end
         A_ss = sum(masses[i] * het_blocks[i].ss_outputs[aliases[i]]
                    for i in eachindex(aliases))
         @info "multipop SSJ: asset-market residual $(A_ss - K_ss) after pivot clear (#651)"
     end
     jacobians = Dict{Symbol,Matrix{T}}(:H_U => gej.H_U, :H_Z => gej.H_Z)
     ev = _ssj_explained_variance(gej.H_U, n_reduced)
-    return _ssj_realize(spec, ss_rep, path, jacobians, T_horizon, n_reduced;
+    return _ssj_realize(spec, ss_rep, irf_mat, [string(o) for o in obs_syms],
+                        jacobians, T_horizon, n_reduced;
                         explained_variance=ev)
 end

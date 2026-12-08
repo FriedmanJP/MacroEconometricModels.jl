@@ -256,6 +256,47 @@ struct DCEGMSystem{T<:AbstractFloat} <: AbstractAgentSystem{T}
 end
 DCEGMSystem(prob::DCEGMProblem{T}) where {T<:AbstractFloat} = DCEGMSystem{T}(prob)
 
+# Open-world AbstractAgentSystem trait dispatch (DSL-03, #999)
+_agent_family_name(::DCEGMSystem) = "DCEGM"
+_agent_steady_state_dispatch(a::DCEGMSystem, ::ModelSpec; kwargs...) =
+    dcegm_solve(a.problem; kwargs...)
+_agent_solve_dispatch(a::DCEGMSystem, ::ModelSpec; kwargs...) =
+    dcegm_solve(a.problem; kwargs...)
+function _agent_irf_dispatch(::DCEGMSystem, spec::ModelSpec, horizon::Int; kwargs...)
+    eq = get(kwargs, :ss, nothing)
+    if eq === nothing
+        firm = get(kwargs, :firm, DCEGMFirm())
+        eq = dcegm_steady_state(spec, firm)
+    end
+    kw = Dict{Symbol,Any}(kwargs)
+    delete!(kw, :ss); delete!(kw, :firm)
+    return irf(eq, horizon; kw...)
+end
+_agent_fevd_dispatch(a::DCEGMSystem, spec::ModelSpec, horizon::Int; kwargs...) =
+    _fevd_from_irf(_agent_irf_dispatch(a, spec, horizon; kwargs...))
+function _agent_simulate_dispatch(::DCEGMSystem, spec::ModelSpec, T_periods::Int; kwargs...)
+    eq = get(kwargs, :ss, nothing)
+    if eq === nothing
+        firm = get(kwargs, :firm, DCEGMFirm())
+        eq = dcegm_steady_state(spec, firm)
+    end
+    kw = Dict{Symbol,Any}(kwargs)
+    delete!(kw, :ss); delete!(kw, :firm)
+    return simulate(eq, T_periods; kw...)
+end
+function _agent_check_estimable(::DCEGMSystem, fn::Symbol, spec::ModelSpec)
+    if fn === :estimate_dsge_bayes
+        throw(ArgumentError(_empty_residual_bayes_msg(spec)))
+    end
+    throw(ArgumentError(
+        "$fn has no residual / state-space likelihood for DCEGM models " *
+        "(n_endog=$(spec.n_endog)). See #649."))
+end
+function _agent_check_occbin(::DCEGMSystem, ::ModelSpec, ::Union{Symbol,Nothing})
+    _occbin_ha_error("OccBin is not implemented for this agent kind; it " *
+        "applies to HA aggregate equations that include a nominal policy rate.")
+end
+
 """
     to_spec(prob::DCEGMProblem; agent_name::Symbol=:household) -> ModelSpec
 

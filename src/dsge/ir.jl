@@ -339,6 +339,45 @@ Iterator over the `spec.agents` values of type `S`.
 agents_of(spec::ModelSpec, ::Type{S}) where {S} =
     (v for v in values(spec.agents) if v isa S)
 
+# =============================================================================
+# Open-World Multiple-Dispatch Protocol on AbstractAgentSystem (DSL-03, #999)
+# =============================================================================
+
+_agent_family_name(a::AbstractAgentSystem) = string(typeof(a))
+_agent_is_household(::AbstractAgentSystem) = false
+_agent_supports_bayes(::AbstractAgentSystem) = false
+_spec_has_household(spec::ModelSpec) = any(_agent_is_household, values(spec.agents))
+
+function _agent_steady_state_dispatch(a::AbstractAgentSystem, spec::ModelSpec; kwargs...)
+    throw(ArgumentError("compute_steady_state: no solver for agent kind $(typeof(a))"))
+end
+
+function _agent_solve_dispatch(a::AbstractAgentSystem, spec::ModelSpec; kwargs...)
+    throw(ArgumentError("solve: no solver for agent kind $(typeof(a))"))
+end
+
+_agent_irf_dispatch(::AbstractAgentSystem, ::ModelSpec, ::Int; kwargs...) = nothing
+_agent_fevd_dispatch(::AbstractAgentSystem, ::ModelSpec, ::Int; kwargs...) = nothing
+_agent_simulate_dispatch(::AbstractAgentSystem, ::ModelSpec, ::Int; kwargs...) = nothing
+
+function _agent_check_estimable(a::AbstractAgentSystem, fn::Symbol, spec::ModelSpec)
+    throw(ArgumentError(
+        "$fn has no estimation support for agent kind $(_agent_family_name(a))."))
+end
+
+function _agent_check_dsge_var(a::AbstractAgentSystem, spec::ModelSpec)
+    throw(ArgumentError(
+        "estimate_dsge_var does not support this ModelSpec agent family ($(_agent_family_name(a)))"))
+end
+
+function _agent_check_occbin(a::AbstractAgentSystem, spec::ModelSpec, var::Union{Symbol,Nothing})
+    throw(ArgumentError(
+        "OccBin is not implemented for agent kind $(_agent_family_name(a)); it " *
+        "applies to HA aggregate equations that include a nominal policy rate (#654)."))
+end
+
+_agent_occbin_work_spec(::AbstractAgentSystem, spec::ModelSpec) = spec
+
 """
     to_spec(m) -> ModelSpec
 

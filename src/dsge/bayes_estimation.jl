@@ -188,11 +188,8 @@ Named `#649` error for families with no residual / Kalman observation equation
 (DCEGM MIT, life-cycle shooting, continuous-time HA).
 """
 function _empty_residual_bayes_msg(spec::ModelSpec)
-    families = String[]
-    has_kind(spec, DCEGMSystem) && push!(families, "DCEGM")
-    has_kind(spec, LifeCycleSystem) && push!(families, "life-cycle OLG")
-    has_kind(spec, ContinuousHouseholdSystem) && push!(families, "continuous-time HA")
-    fam = isempty(families) ? "empty-residual (n_endog == 0)" : join(families, "/")
+    families = String[_agent_family_name(a) for a in values(spec.agents) if !_agent_supports_bayes(a)]
+    fam = isempty(families) ? "empty-residual (n_endog == 0)" : join(unique(families), "/")
     return "estimate_dsge_bayes has no Kalman / particle-filter likelihood for " *
            "$fam models (n_endog=$(spec.n_endog)). DCEGM MIT shocks and " *
            "life-cycle shooting do not define a state-space likelihood. See #649."
@@ -201,42 +198,19 @@ end
 """
     _require_estimable_spec(fn, spec)
 
-Family guard for ModelSpec estimation entry points. Empty-residual families
-(DCEGM / life-cycle / CT) and Firm/Intermediary systems have no RA Kalman /
-GMM likelihood. HouseholdSystem is allowed only on `estimate_dsge_bayes`.
+Open-world trait guard for ModelSpec estimation entry points.
 """
 function _require_estimable_spec(fn::Symbol, spec::ModelSpec)
-    if has_kind(spec, FirmSystem)
-        throw(ArgumentError(
-            "$fn has no estimation support for agent kind FirmSystem. " *
-            "Build the aggregate spec without the agent payload, or use " *
-            "khan_thomas_* for calibration."))
+    for a in values(spec.agents)
+        _agent_check_estimable(a, fn, spec)
     end
-    if has_kind(spec, IntermediarySystem)
-        throw(ArgumentError(
-            "$fn has no estimation support for agent kind IntermediarySystem. " *
-            "Build the aggregate spec without the agent payload, or use " *
-            "intermediary_* for calibration."))
-    end
-    if has_kind(spec, DCEGMSystem) || has_kind(spec, LifeCycleSystem) ||
-       has_kind(spec, ContinuousHouseholdSystem) ||
-       (spec.n_endog == 0 && !has_kind(spec, HouseholdSystem))
+    if spec.n_endog == 0 && !_spec_has_household(spec)
         if fn === :estimate_dsge_bayes
             throw(ArgumentError(_empty_residual_bayes_msg(spec)))
         end
-        families = String[]
-        has_kind(spec, DCEGMSystem) && push!(families, "DCEGM")
-        has_kind(spec, LifeCycleSystem) && push!(families, "life-cycle OLG")
-        has_kind(spec, ContinuousHouseholdSystem) && push!(families, "continuous-time HA")
-        fam = isempty(families) ? "empty-residual (n_endog == 0)" : join(families, "/")
         throw(ArgumentError(
-            "$fn has no residual / state-space likelihood for $fam models " *
-            "(n_endog=$(spec.n_endog)). See #649."))
-    end
-    if has_kind(spec, HouseholdSystem) && fn !== :estimate_dsge_bayes
-        throw(ArgumentError(
-            "HA $fn is out of scope (#649); use estimate_dsge_bayes " *
-            "for HouseholdSystem specs."))
+            "$fn has no residual / state-space likelihood for empty-residual " *
+            "(n_endog == 0) models (n_endog=$(spec.n_endog)). See #649."))
     end
     return nothing
 end
@@ -454,8 +428,8 @@ function estimate_dsge_bayes(spec::ModelSpec{T}, data::AbstractMatrix,
     end
     rng = _resolve_repro_rng(rng, seed)
 
-    if has_kind(spec, HouseholdSystem)
-        (count(v -> v isa HouseholdSystem, values(spec.agents)) == 1 &&
+    if _spec_has_household(spec)
+        (count(_agent_is_household, values(spec.agents)) == 1 &&
          length(spec.agents) == 1) || throw(ArgumentError(
             "estimate_dsge_bayes: estimation supports exactly one household population; " *
             "this spec has $(length(spec.agents)) agent systems. Multi-population " *
@@ -2448,7 +2422,7 @@ function reproduce(result::BayesianDSGE)
     keep_burnin = Bool(get(s, "keep_burnin", false))
     transform = Bool(get(s, "transform", true))
     proposal = Symbol(get(s, "proposal", "adaptive"))
-    fresh = if has_kind(result.spec, HouseholdSystem)
+    fresh = if _spec_has_household(result.spec)
         estimate_dsge_bayes(result.spec, result.data, theta0;
             priors=priors, method=est_method, observables=result.observables,
             measurement_error=result.measurement_error, seed=m.seed,

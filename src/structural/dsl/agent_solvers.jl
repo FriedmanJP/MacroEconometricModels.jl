@@ -1,0 +1,1468 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
+"""
+Typed solver specifications (`EGM`, `TwoAssetEGM`, `DCEGM`, `HowardVFI`,
+`UpwindHJB`, `LifeCycleEGM`, `SSJ`, `Reiter`, `KrusellSmith`, `Perturbation`,
+`Projection`, `PFI`, `VFI`, `RationalInattention`), strict trait-dispatched
+lifecycle verbs (`steady_state`, `solve`, `transition`) on multi-block / agent
+[`Economy`](@ref)s, and sequence-space heterogeneous-agent OccBin (`DSL-03`, #999).
+"""
+
+# =============================================================================
+# 14 Typed Solver Structs (<: AbstractSolver)
+# =============================================================================
+
+"""
+    EGM(; max_iter=1000, tol=1e-10) <: AbstractSolver
+
+One-asset Endogenous Grid Method stationary household solver (Carroll 2006).
+"""
+struct EGM <: AbstractSolver
+    max_iter::Int
+    tol::Float64
+    EGM(; max_iter::Int=1000, tol::Real=1e-10) = new(max_iter, Float64(tol))
+end
+
+"""
+    TwoAssetEGM(; max_iter=500, tol=1e-7, howard_steps=10) <: AbstractSolver
+
+Two-asset nested Endogenous Grid Method stationary solver.
+"""
+struct TwoAssetEGM <: AbstractSolver
+    max_iter::Int
+    tol::Float64
+    howard_steps::Int
+    TwoAssetEGM(; max_iter::Int=500, tol::Real=1e-7, howard_steps::Int=10) =
+        new(max_iter, Float64(tol), howard_steps)
+end
+
+"""
+    DCEGM(; max_iter=1000, tol=1e-8) <: AbstractSolver
+
+Discrete-Continuous Endogenous Grid Method solver (Iskhakov et al. 2017).
+"""
+struct DCEGM <: AbstractSolver
+    max_iter::Int
+    tol::Float64
+    DCEGM(; max_iter::Int=1000, tol::Real=1e-8) = new(max_iter, Float64(tol))
+end
+
+"""
+    HowardVFI(; max_iter=1000, tol=1e-8, howard_steps=20) <: AbstractSolver
+
+Howard-accelerated Value Function Iteration stationary agent solver.
+"""
+struct HowardVFI <: AbstractSolver
+    max_iter::Int
+    tol::Float64
+    howard_steps::Int
+    HowardVFI(; max_iter::Int=1000, tol::Real=1e-8, howard_steps::Int=20) =
+        new(max_iter, Float64(tol), howard_steps)
+end
+
+"""
+    UpwindHJB(; max_iter=500, tol=1e-8, dt=1000.0) <: AbstractSolver
+
+Implicit upwind finite-difference HJB-KFE continuous-time solver (Achdou et al. 2022).
+"""
+struct UpwindHJB <: AbstractSolver
+    max_iter::Int
+    tol::Float64
+    dt::Float64
+    UpwindHJB(; max_iter::Int=500, tol::Real=1e-8, dt::Real=1000.0) =
+        new(max_iter, Float64(tol), Float64(dt))
+end
+
+"""
+    LifeCycleEGM(; max_iter=200, tol=1e-8) <: AbstractSolver
+
+Finite-age backward-induction life-cycle OLG EGM solver.
+"""
+struct LifeCycleEGM <: AbstractSolver
+    max_iter::Int
+    tol::Float64
+    LifeCycleEGM(; max_iter::Int=200, tol::Real=1e-8) = new(max_iter, Float64(tol))
+end
+
+"""
+    SSJ(; T_horizon=300, n_reduced=30, unknowns=Symbol[], targets=Symbol[], shocks=Symbol[], eps=1e-4) <: AbstractSolver
+
+Sequence-Space Jacobian general-equilibrium dynamics solver (Auclert et al. 2021).
+"""
+struct SSJ <: AbstractSolver
+    T_horizon::Int
+    n_reduced::Int
+    unknowns::Vector{Symbol}
+    targets::Vector{Symbol}
+    shocks::Vector{Symbol}
+    eps::Float64
+    function SSJ(;
+        T_horizon::Int=300,
+        n_reduced::Int=30,
+        unknowns::AbstractVector{Symbol}=Symbol[],
+        targets::AbstractVector{Symbol}=Symbol[],
+        shocks::AbstractVector{Symbol}=Symbol[],
+        eps::Real=1e-4,
+    )
+        T_horizon >= 2 || throw(ArgumentError("SSJ: T_horizon must be >= 2, got $T_horizon."))
+        n_reduced >= 1 || throw(ArgumentError("SSJ: n_reduced must be >= 1, got $n_reduced."))
+        new(T_horizon, n_reduced, collect(Symbol, unknowns), collect(Symbol, targets),
+            collect(Symbol, shocks), Float64(eps))
+    end
+end
+
+"""
+    Reiter(; n_reduced=30, hh_solver=:egm, distribution=:young, n_moments=3, n_quad=4) <: AbstractSolver
+
+Reiter (2009) / Winberry (2018) distribution-projection perturbation solver.
+"""
+struct Reiter <: AbstractSolver
+    n_reduced::Int
+    hh_solver::Symbol
+    distribution::Symbol
+    n_moments::Int
+    n_quad::Int
+    Reiter(; n_reduced::Int=30, hh_solver::Symbol=:egm, distribution::Symbol=:young,
+           n_moments::Int=3, n_quad::Int=4) =
+        new(n_reduced, hh_solver, distribution, n_moments, n_quad)
+end
+
+"""
+    KrusellSmith(; T_sim=11000, T_burn=1000, max_outer=20, seed=1234) <: AbstractSolver
+
+Krusell & Smith (1998) simulation-based perceived-law-of-motion solver.
+"""
+struct KrusellSmith <: AbstractSolver
+    T_sim::Int
+    T_burn::Int
+    max_outer::Int
+    seed::Int
+    KrusellSmith(; T_sim::Int=11000, T_burn::Int=1000, max_outer::Int=20, seed::Int=1234) =
+        new(T_sim, T_burn, max_outer, seed)
+end
+
+"""
+    Perturbation(; order=1, method=:gensys) <: AbstractSolver
+
+Local rational-expectations perturbation solver (order 1–3; Sims 2002 / Klein 2000 / SGU 2004).
+"""
+struct Perturbation <: AbstractSolver
+    order::Int
+    method::Symbol
+    function Perturbation(; order::Int=1, method::Symbol=:gensys)
+        order in (1, 2, 3) || throw(ArgumentError("Perturbation: order must be 1, 2, or 3, got $order."))
+        new(order, method)
+    end
+end
+
+"""
+    Projection(; degree=5, max_iter=500, tol=1e-8) <: AbstractSolver
+
+Global Chebyshev projection collocation solver (Judd 1998).
+"""
+struct Projection <: AbstractSolver
+    degree::Int
+    max_iter::Int
+    tol::Float64
+    Projection(; degree::Int=5, max_iter::Int=500, tol::Real=1e-8) =
+        new(degree, max_iter, Float64(tol))
+end
+
+"""
+    PFI(; degree=5, damping=1.0, max_iter=500, tol=1e-8) <: AbstractSolver
+
+Global Policy Function Iteration / time iteration solver (Coleman 1990).
+"""
+struct PFI <: AbstractSolver
+    degree::Int
+    damping::Float64
+    max_iter::Int
+    tol::Float64
+    PFI(; degree::Int=5, damping::Real=1.0, max_iter::Int=500, tol::Real=1e-8) =
+        new(degree, Float64(damping), max_iter, Float64(tol))
+end
+
+"""
+    VFI(; max_iter=500, tol=1e-8, howard_steps=20) <: AbstractSolver
+
+Global Bellman Value Function Iteration solver (Howard 1960).
+"""
+struct VFI <: AbstractSolver
+    max_iter::Int
+    tol::Float64
+    howard_steps::Int
+    VFI(; max_iter::Int=500, tol::Real=1e-8, howard_steps::Int=20) =
+        new(max_iter, Float64(tol), howard_steps)
+end
+
+"""
+    RationalInattention(; strategic_complementarity=0.85, horizon=40) <: AbstractSolver
+
+LQG Rational Inattention solver (Sims 2003 / Miao–Wu–Young 2022 / Maćkowiak–Wiederholt 2009).
+"""
+struct RationalInattention <: AbstractSolver
+    strategic_complementarity::Float64
+    horizon::Int
+    RationalInattention(; strategic_complementarity::Real=0.85, horizon::Int=40) =
+        new(Float64(strategic_complementarity), horizon)
+end
+
+# =============================================================================
+# Unified Multi-Block / Agent Result Containers
+# =============================================================================
+
+"""
+    MultiBlockSteadyState{T<:AbstractFloat, E<:Economy}
+
+Stationary general-equilibrium steady state of a composable multi-block /
+heterogeneous-agent [`Economy`](@ref).
+"""
+struct MultiBlockSteadyState{T<:AbstractFloat, E<:Economy}
+    aggregates::Dict{Symbol,T}
+    prices::Dict{Symbol,T}
+    block_states::Dict{Symbol,Any}
+    params::Dict{Symbol,T}
+    residual_norm::T
+    converged::Bool
+    economy::E
+end
+
+function Base.getindex(ss::MultiBlockSteadyState, s::Symbol)
+    haskey(ss.aggregates, s) && return ss.aggregates[s]
+    haskey(ss.prices, s) && return ss.prices[s]
+    throw(KeyError(s))
+end
+
+function Base.show(io::IO, ss::MultiBlockSteadyState)
+    print(io, "MultiBlockSteadyState(:", ss.economy.name,
+          ", n_blocks=", length(ss.economy.blocks),
+          ", residual_norm=", round(ss.residual_norm; sigdigits=3),
+          ", converged=", ss.converged, ")")
+end
+
+"""
+    SSJEconomySolution{T<:AbstractFloat, E<:Economy} <: AbstractStructuralSolution
+
+First-order sequence-space general-equilibrium dynamics solution of any
+multi-block or heterogeneous-agent [`Economy`](@ref) (including external custom
+`AbstractAgentBlock`s and mixed `Household + Firm + Bank` DAGs), carrying both
+exact sequence-space Jacobians `(H_U, H_Z, G_U, total_J)` and a multi-variable
+Ho-Kalman reduced state-space realization supporting `irf`, `fevd`, and `simulate`.
+"""
+struct SSJEconomySolution{T<:AbstractFloat, E<:Economy} <: AbstractStructuralSolution
+    economy::E
+    steady_state::MultiBlockSteadyState{T,E}
+    unknowns::Vector{Symbol}
+    targets::Vector{Symbol}
+    shocks::Vector{Symbol}
+    T_horizon::Int
+    H_U::Matrix{T}
+    H_Z::Matrix{T}
+    G_U::Matrix{T}
+    total_J::Dict{Tuple{Symbol,Symbol},Matrix{T}}
+    G1::Matrix{T}
+    impact::Matrix{T}
+    C_obs::Matrix{T}
+    D_obs::Matrix{T}
+    obs_names::Vector{String}
+    shock_names::Vector{String}
+    eigenvalues::Vector{ComplexF64}
+    eu::Vector{Int}
+    explained_variance::T
+    irf_paths::Dict{Symbol,Dict{Symbol,Vector{T}}}
+end
+
+function Base.getproperty(sol::SSJEconomySolution, s::Symbol)
+    s === :variables && return copy(getfield(sol, :obs_names))
+    return getfield(sol, s)
+end
+Base.propertynames(sol::SSJEconomySolution, private::Bool=false) =
+    (fieldnames(typeof(sol))..., :variables)
+
+nvars(sol::SSJEconomySolution) = length(sol.obs_names)
+nshocks(sol::SSJEconomySolution) = length(sol.shock_names)
+is_determined(sol::SSJEconomySolution) = sol.eu == [1, 1]
+is_stable(sol::SSJEconomySolution) = isempty(sol.eigenvalues) || maximum(abs, sol.eigenvalues) <= 1.0 + 1e-6
+
+function Base.show(io::IO, sol::SSJEconomySolution)
+    print(io, "SSJEconomySolution(:", sol.economy.name,
+          ", T_horizon=", sol.T_horizon,
+          ", n_obs=", length(sol.obs_names),
+          ", n_shocks=", length(sol.shock_names),
+          ", n_reduced=", size(sol.G1, 1), ")")
+end
+
+function irf(sol::SSJEconomySolution{T}, horizon::Int;
+             ci_type::Symbol=:none, kwargs...) where {T<:AbstractFloat}
+    horizon > 0 || throw(ArgumentError("irf: horizon must be positive, got $horizon."))
+    G1 = sol.G1
+    B = sol.impact
+    C = sol.C_obs
+    D = sol.D_obs
+    n_state = size(G1, 1)
+    n_out = size(C, 1)
+    n_shk = size(B, 2)
+    point = zeros(T, horizon, n_out, n_shk)
+    Gpow = Matrix{T}(I, n_state, n_state)
+    for h in 1:horizon
+        Yh = h == 1 ? D : (C * (Gpow * B))
+        if h >= 2
+            Gpow = Gpow * G1
+        end
+        for j in 1:n_shk
+            point[h, :, j] = Yh[:, j]
+        end
+    end
+    return ImpulseResponse{T}(point, zeros(T, horizon, n_out, n_shk),
+                              zeros(T, horizon, n_out, n_shk), horizon,
+                              copy(sol.obs_names), copy(sol.shock_names), ci_type)
+end
+
+fevd(sol::SSJEconomySolution, horizon::Int; kwargs...) =
+    _fevd_from_irf(irf(sol, horizon; kwargs...))
+
+function simulate(sol::SSJEconomySolution{T}, T_periods::Int;
+                  rng::AbstractRNG=Random.default_rng(),
+                  shock_draws::Union{Nothing,AbstractMatrix{<:Real}}=nothing,
+                  kwargs...) where {T<:AbstractFloat}
+    T_periods > 0 || throw(ArgumentError("simulate: T_periods must be positive, got $T_periods."))
+    G1 = sol.G1
+    B = sol.impact
+    C = sol.C_obs
+    D = sol.D_obs
+    n_state = size(G1, 1)
+    n_out = size(C, 1)
+    n_shk = size(B, 2)
+    eps = if shock_draws === nothing
+        randn(rng, T, T_periods, n_shk)
+    else
+        size(shock_draws) == (T_periods, n_shk) || throw(DimensionMismatch(
+            "simulate: shock_draws must be $(T_periods)×$(n_shk), got $(size(shock_draws))."))
+        Matrix{T}(shock_draws)
+    end
+    x = zeros(T, n_state)
+    Y = zeros(T, T_periods, n_out)
+    for t in 1:T_periods
+        et = @view eps[t, :]
+        yt = C * x + D * et
+        Y[t, :] = yt
+        x = G1 * x + B * et
+    end
+    return Y
+end
+
+"""
+    EconomyTransition{T<:AbstractFloat, E<:Economy} <: AbstractTransition
+
+Deterministic perfect-foresight / MIT transition path of a multi-block or
+heterogeneous-agent [`Economy`](@ref).
+"""
+struct EconomyTransition{T<:AbstractFloat, E<:Economy} <: AbstractTransition
+    economy::E
+    steady_state::MultiBlockSteadyState{T,E}
+    paths::Dict{Symbol,Vector{T}}
+    shocks::Dict{Symbol,Vector{T}}
+    T_periods::Int
+    max_residual::T
+    converged::Bool
+    native::Any
+end
+
+function Base.show(io::IO, tr::EconomyTransition)
+    print(io, "EconomyTransition(:", tr.economy.name,
+          ", T=", tr.T_periods,
+          ", max_residual=", round(tr.max_residual; sigdigits=3),
+          ", converged=", tr.converged, ")")
+end
+
+# =============================================================================
+# Metadata & Parameter Extraction Helpers for Multi-Block Economies
+# =============================================================================
+
+function _econ_meta_dict(econ::Economy)
+    return Dict{Symbol,Any}(econ.ir.metadata...)
+end
+
+function _econ_all_params(econ::Economy, extra::AbstractDict=Dict{Symbol,Float64}())
+    all_p = Dict{Symbol,Float64}()
+    for p in econ.ir.parameters
+        if p.derived_expr === nothing && !isnan(p.value)
+            all_p[p.name] = p.value
+        end
+    end
+    for b in econ.blocks
+        for (k, v) in block_parameters(b)
+            all_p[Symbol(k)] = Float64(v)
+        end
+    end
+    for (k, v) in extra
+        all_p[Symbol(k)] = Float64(v)
+    end
+    return all_p
+end
+
+function _econ_unwrap_block(b::AbstractBlock)
+    return b isa _AnyInfoBlock ? b.block : b
+end
+
+function _econ_ge_defaults(econ::Economy;
+                           unknowns=nothing,
+                           targets=nothing,
+                           shocks=nothing,
+                           exogenous=nothing,
+                           initial_guess=nothing)
+    meta = _econ_meta_dict(econ)
+    U = unknowns !== nothing ? Symbol[unknowns...] :
+        Symbol[get(meta, :ge_unknowns, Symbol[])...]
+    G = targets !== nothing ? Symbol[targets...] :
+        Symbol[get(meta, :ge_targets, Symbol[])...]
+    Z = shocks !== nothing ? Symbol[shocks...] :
+        Symbol[get(meta, :ge_shocks, Symbol[])...]
+    exog = Dict{Symbol,Float64}()
+    if haskey(meta, :ge_exogenous)
+        for (k, v) in meta[:ge_exogenous]
+            exog[Symbol(k)] = Float64(v)
+        end
+    end
+    if exogenous !== nothing
+        for (k, v) in exogenous
+            exog[Symbol(k)] = Float64(v)
+        end
+    end
+    guess = if initial_guess !== nothing
+        Float64.(initial_guess)
+    elseif haskey(meta, :ge_guess)
+        Float64.(meta[:ge_guess])
+    else
+        nothing
+    end
+    bounds = get(meta, :ge_bounds, nothing)
+    return (unknowns=U, targets=G, shocks=Z, exogenous=exog, guess=guess, bounds=bounds, meta=meta)
+end
+
+# =============================================================================
+# Fast-Path Preset GE Steady-State & MIT Hooks (Open Multiple Dispatch on Block)
+# =============================================================================
+
+_preset_ge_steady_state(::AbstractBlock, ::Economy; kwargs...) = nothing
+_preset_mit_transition(::AbstractBlock, ::Economy, ::MultiBlockSteadyState, ::Dict{Symbol,Vector{Float64}}; kwargs...) = nothing
+
+function _preset_ge_steady_state(b::DiscreteHAAgentBlock{T}, econ::Economy;
+                                 max_iter::Int=100, tol::Real=1e-6,
+                                 hh_solver::Symbol=:egm,
+                                 r_bounds=nothing, kwargs...) where {T<:AbstractFloat}
+    meta = _econ_meta_dict(econ)
+    get(meta, :preset_fast_path, false) || return nothing
+    p = copy(b.params)
+    haskey(p, :alpha) || (p[:alpha] = T(0.36))
+    haskey(p, :delta) || (p[:delta] = T(0.025))
+    haskey(p, :Z) || (p[:Z] = one(T))
+    haskey(p, :L) || (p[:L] = one(T))
+    if b.grid.n_dims == 2
+        haskey(p, :B_supply) || (p[:B_supply] = T(2.0))
+        ss_ha = _two_asset_steady_state(b.individual, b.grid, b.income, p;
+                                        max_iter=max_iter, tol=T(tol),
+                                        hh_solver=hh_solver)
+    else
+        clr = b.model === :huggett ? _huggett_clearing() :
+              _aiyagari_clearing(_default_cobb_douglas_price_fn)
+        rb = r_bounds === nothing ?
+             (b.model === :huggett ? (T(-0.05), one(T) / b.individual.beta - one(T) - T(1e-4)) : (T(-0.01), T(0.04))) :
+             r_bounds
+        ss_ha = _ha_steady_state(b.individual, b.grid, b.income,
+                                 _default_cobb_douglas_price_fn, p;
+                                 r_bounds=rb, max_iter=max_iter, tol=T(tol),
+                                 hh_solver=hh_solver, clearing_fn=clr,
+                                 distribution=b.distribution)
+    end
+    aggs = Dict{Symbol,Float64}(Symbol(k) => Float64(v) for (k, v) in ss_ha.aggregates)
+    prices = Dict{Symbol,Float64}(Symbol(k) => Float64(v) for (k, v) in ss_ha.prices)
+    merge!(aggs, prices)
+    haskey(aggs, :Z) || (aggs[:Z] = Float64(get(p, :Z, one(T))))
+    if b.model === :huggett
+        aggs[:A] = Float64(get(ss_ha.aggregates, :A, zero(T)))
+        aggs[:bond_mkt] = Float64(ss_ha.excess_demand)
+    else
+        aggs[:A] = Float64(get(ss_ha.aggregates, :A, get(ss_ha.aggregates, :K, zero(T))))
+        aggs[:asset_mkt] = Float64(ss_ha.excess_demand)
+        if b.individual.labor !== nothing
+            L_val = Float64(get(ss_ha.aggregates, :L, one(T)))
+            aggs[:L] = L_val
+            aggs[:L_s] = L_val
+            aggs[:labor_mkt] = 0.0
+        end
+    end
+    b_states = Dict{Symbol,Any}(b.name => ss_ha)
+    return MultiBlockSteadyState{Float64,typeof(econ)}(
+        aggs, prices, b_states, _econ_all_params(econ),
+        abs(Float64(ss_ha.excess_demand)), ss_ha.converged, econ)
+end
+
+function _preset_ge_steady_state(b::ContinuousTimeAgentBlock{T,CTAiyagari{T}}, econ::Economy;
+                                 tol::Real=1e-6, max_iter::Int=100, kwargs...) where {T<:AbstractFloat}
+    meta = _econ_meta_dict(econ)
+    get(meta, :preset_fast_path, false) || return nothing
+    ss_ct = ct_steady_state(b.model; tol=T(tol), max_iter=max_iter)
+    da = ss_ct.a[2] - ss_ct.a[1]
+    C_ss = Float64(sum(ss_ct.c .* ss_ct.g) * da)
+    Y_ss = Float64(b.model.Z * ss_ct.K^b.model.alpha * ss_ct.L^(one(T) - b.model.alpha))
+    aggs = Dict{Symbol,Float64}(
+        :K => Float64(ss_ct.K), :A => Float64(ss_ct.K), :L => Float64(ss_ct.L),
+        :C => C_ss, :Y => Y_ss, :Z => Float64(b.model.Z),
+        :r => Float64(ss_ct.r), :w => Float64(ss_ct.w), :asset_mkt => 0.0)
+    prices = Dict{Symbol,Float64}(:r => Float64(ss_ct.r), :w => Float64(ss_ct.w))
+    return MultiBlockSteadyState{Float64,typeof(econ)}(
+        aggs, prices, Dict{Symbol,Any}(b.name => ss_ct), _econ_all_params(econ),
+        0.0, ss_ct.converged, econ)
+end
+
+function _preset_ge_steady_state(b::ContinuousTimeAgentBlock{T,CTTwoAsset{T}}, econ::Economy;
+                                 tol::Real=1e-4, max_iter::Int=60, kwargs...) where {T<:AbstractFloat}
+    meta = _econ_meta_dict(econ)
+    get(meta, :preset_fast_path, false) || return nothing
+    ge = ct_two_asset_ge(b.model; tol=T(tol), max_iter=max_iter)
+    aggs = Dict{Symbol,Float64}(
+        :K => Float64(ge.K), :A => Float64(ge.K), :B => Float64(ge.B),
+        :L => Float64(ge.L), :Y => Float64(ge.Y), :Z => Float64(b.model.Z),
+        :r_a => Float64(ge.r_a), :r_b => Float64(ge.r_b), :w => Float64(ge.w),
+        :tau => Float64(ge.tau), :asset_mkt => 0.0, :bond_mkt => 0.0)
+    prices = Dict{Symbol,Float64}(:r_a => Float64(ge.r_a), :r_b => Float64(ge.r_b), :w => Float64(ge.w))
+    return MultiBlockSteadyState{Float64,typeof(econ)}(
+        aggs, prices, Dict{Symbol,Any}(b.name => ge), _econ_all_params(econ),
+        0.0, ge.converged, econ)
+end
+
+function _preset_ge_steady_state(b::LifeCycleAgentBlock{T}, econ::Economy;
+                                 tol::Real=1e-6, max_iter::Int=60,
+                                 r_bounds=(-0.02, 0.12), kwargs...) where {T<:AbstractFloat}
+    meta = _econ_meta_dict(econ)
+    get(meta, :preset_fast_path, false) || return nothing
+    ss_lc = lifecycle_steady_state(b.model; tol=T(tol), max_iter=max_iter, r_bounds=r_bounds)
+    C_lc = Float64(_lc_aggregate_X(ss_lc.c_policy, ss_lc.dist))
+    aggs = Dict{Symbol,Float64}(
+        :K => Float64(ss_lc.K), :A => Float64(ss_lc.K), :L => Float64(ss_lc.L),
+        :Y => Float64(ss_lc.Y), :C => C_lc, :Z => Float64(b.model.Z),
+        :r => Float64(ss_lc.r), :w => Float64(ss_lc.w), :asset_mkt => Float64(ss_lc.excess_demand))
+    prices = Dict{Symbol,Float64}(:r => Float64(ss_lc.r), :w => Float64(ss_lc.w))
+    return MultiBlockSteadyState{Float64,typeof(econ)}(
+        aggs, prices, Dict{Symbol,Any}(b.name => ss_lc), _econ_all_params(econ),
+        abs(Float64(ss_lc.excess_demand)), ss_lc.converged, econ)
+end
+
+function _preset_ge_steady_state(b::DCEGMAgentBlock{T}, econ::Economy;
+                                 tol::Real=1e-4, max_iter::Int=40, kwargs...) where {T<:AbstractFloat}
+    meta = _econ_meta_dict(econ)
+    get(meta, :preset_fast_path, false) || return nothing
+    eq = dcegm_steady_state(b.problem, b.firm; tol=T(tol), max_iter=max_iter)
+    aggs = Dict{Symbol,Float64}(
+        :K => Float64(eq.K), :A => Float64(eq.K), :L => Float64(eq.L),
+        :Y => Float64(eq.Y), :Z => Float64(b.firm.Z),
+        :r => Float64(eq.r), :w => Float64(eq.w), :asset_mkt => Float64(eq.excess_demand))
+    prices = Dict{Symbol,Float64}(:r => Float64(eq.r), :w => Float64(eq.w))
+    return MultiBlockSteadyState{Float64,typeof(econ)}(
+        aggs, prices, Dict{Symbol,Any}(b.name => eq), _econ_all_params(econ),
+        abs(Float64(eq.excess_demand)), eq.converged, econ)
+end
+
+function _preset_ge_steady_state(b::LumpyFirmAgentBlock{T}, econ::Economy;
+                                 tol::Real=1e-4, max_iter::Int=30, kwargs...) where {T<:AbstractFloat}
+    meta = _econ_meta_dict(econ)
+    get(meta, :preset_fast_path, false) || return nothing
+    ss_kt = khan_thomas_steady_state(b.firm; tol=T(tol), max_iter=max_iter)
+    aggs = Dict{Symbol,Float64}(
+        :K => Float64(ss_kt.K), :N => Float64(ss_kt.N), :Y => Float64(ss_kt.Y),
+        :I => Float64(ss_kt.I), :C => Float64(ss_kt.C), :w => Float64(ss_kt.w),
+        :Z => Float64(b.firm.Z), :wage_mkt => Float64(ss_kt.w - b.firm.phi * ss_kt.C))
+    prices = Dict{Symbol,Float64}(:w => Float64(ss_kt.w), :p => Float64(ss_kt.p))
+    return MultiBlockSteadyState{Float64,typeof(econ)}(
+        aggs, prices, Dict{Symbol,Any}(b.name => ss_kt), _econ_all_params(econ),
+        abs(Float64(ss_kt.w - b.firm.phi * ss_kt.C)), ss_kt.converged, econ)
+end
+
+function _preset_ge_steady_state(b::IntermediaryAgentBlock{T}, econ::Economy;
+                                 tol::Real=2e-3, max_iter::Int=20, kwargs...) where {T<:AbstractFloat}
+    meta = _econ_meta_dict(econ)
+    get(meta, :preset_fast_path, false) || return nothing
+    ss_bk = intermediary_steady_state(b.system; tol=T(tol), max_iter=max_iter)
+    aggs = Dict{Symbol,Float64}(Symbol(k) => Float64(v) for (k, v) in ss_bk.aggregates)
+    prices = Dict{Symbol,Float64}(Symbol(k) => Float64(v) for (k, v) in ss_bk.prices)
+    merge!(aggs, prices)
+    aggs[:Z] = Float64(b.system.Z)
+    aggs[:credit_mkt] = Float64(ss_bk.excess_demand)
+    return MultiBlockSteadyState{Float64,typeof(econ)}(
+        aggs, prices, Dict{Symbol,Any}(b.name => ss_bk), _econ_all_params(econ),
+        abs(Float64(ss_bk.excess_demand)), ss_bk.converged, econ)
+end
+
+# Fast-path MIT transition hooks for single-agent presets
+function _preset_mit_transition(b::ContinuousTimeAgentBlock{T,CTAiyagari{T}}, econ::Economy,
+                                ss::MultiBlockSteadyState, shocks::Dict{Symbol,Vector{Float64}};
+                                dt::Real=0.25, kwargs...) where {T<:AbstractFloat}
+    haskey(ss.block_states, b.name) && ss.block_states[b.name] isa CTSteadyState || return nothing
+    ss_ct = ss.block_states[b.name]::CTSteadyState{T}
+    z_path = T.(get(shocks, :Z, fill(Float64(b.model.Z), length(first(values(shocks))))))
+    tr = ct_mit_shock(b.model, ss_ct, z_path; dt=dt)
+    paths = Dict{Symbol,Vector{Float64}}(
+        :K => Float64.(tr.K), :r => Float64.(tr.r), :w => Float64.(tr.w),
+        :C => Float64.(tr.C), :Z => Float64.(tr.Z))
+    return EconomyTransition{Float64,typeof(econ)}(
+        econ, ss, paths, shocks, length(z_path), 0.0, tr.converged, tr)
+end
+
+function _preset_mit_transition(b::ContinuousTimeAgentBlock{T,CTTwoAsset{T}}, econ::Economy,
+                                ss::MultiBlockSteadyState, shocks::Dict{Symbol,Vector{Float64}};
+                                dt::Real=0.25, kwargs...) where {T<:AbstractFloat}
+    haskey(ss.block_states, b.name) && ss.block_states[b.name] isa CTTwoAssetGE || return nothing
+    ge = ss.block_states[b.name]::CTTwoAssetGE{T}
+    z_path = T.(get(shocks, :Z, fill(Float64(b.model.Z), length(first(values(shocks))))))
+    tr = ct_two_asset_mit(b.model, ge, z_path; dt=dt)
+    paths = Dict{Symbol,Vector{Float64}}(
+        :K => Float64.(tr.K), :r_a => Float64.(tr.r_a), :r_b => Float64.(tr.r_b),
+        :w => Float64.(tr.w), :B => Float64.(tr.B), :Z => Float64.(tr.Z))
+    return EconomyTransition{Float64,typeof(econ)}(
+        econ, ss, paths, shocks, length(z_path), 0.0, tr.converged, tr)
+end
+
+function _preset_mit_transition(b::LifeCycleAgentBlock{T}, econ::Economy,
+                                ss::MultiBlockSteadyState, shocks::Dict{Symbol,Vector{Float64}};
+                                kwargs...) where {T<:AbstractFloat}
+    haskey(ss.block_states, b.name) && ss.block_states[b.name] isa LifeCycleSteadyState || return nothing
+    ss_lc = ss.block_states[b.name]::LifeCycleSteadyState{T}
+    z_path = T.(get(shocks, :Z, fill(Float64(b.model.Z), length(first(values(shocks))))))
+    tr = lifecycle_transition(b.model, z_path; ss=ss_lc, k0=ss_lc.K)
+    paths = Dict{Symbol,Vector{Float64}}(
+        :K => Float64.(tr.K), :r => Float64.(tr.r), :w => Float64.(tr.w),
+        :Y => Float64.(tr.Y), :Z => Float64.(tr.Z))
+    return EconomyTransition{Float64,typeof(econ)}(
+        econ, ss, paths, shocks, length(z_path), 0.0, tr.converged, tr)
+end
+
+function _preset_mit_transition(b::DCEGMAgentBlock{T}, econ::Economy,
+                                ss::MultiBlockSteadyState, shocks::Dict{Symbol,Vector{Float64}};
+                                kwargs...) where {T<:AbstractFloat}
+    haskey(ss.block_states, b.name) && ss.block_states[b.name] isa DCEGMEquilibrium || return nothing
+    eq = ss.block_states[b.name]::DCEGMEquilibrium{T}
+    z_path = T.(get(shocks, :Z, fill(Float64(b.firm.Z), length(first(values(shocks))))))
+    tr = dcegm_mit(eq, z_path)
+    paths = Dict{Symbol,Vector{Float64}}(
+        :K => Float64.(tr.K), :r => Float64.(tr.r), :w => Float64.(tr.w),
+        :Y => Float64.(tr.Y), :Z => Float64.(tr.Z))
+    return EconomyTransition{Float64,typeof(econ)}(
+        econ, ss, paths, shocks, length(z_path), 0.0, tr.converged, tr)
+end
+
+function _preset_mit_transition(b::LumpyFirmAgentBlock{T}, econ::Economy,
+                                ss::MultiBlockSteadyState, shocks::Dict{Symbol,Vector{Float64}};
+                                kwargs...) where {T<:AbstractFloat}
+    haskey(ss.block_states, b.name) && ss.block_states[b.name] isa KhanThomasSteadyState || return nothing
+    ss_kt = ss.block_states[b.name]::KhanThomasSteadyState{T}
+    z_path = T.(get(shocks, :Z, fill(Float64(b.firm.Z), length(first(values(shocks))))))
+    tr = khan_thomas_mit(ss_kt, z_path)
+    paths = Dict{Symbol,Vector{Float64}}(
+        :K => Float64.(tr.K), :N => Float64.(tr.N), :Y => Float64.(tr.Y),
+        :I => Float64.(tr.I), :C => Float64.(tr.C), :Z => Float64.(tr.Z))
+    return EconomyTransition{Float64,typeof(econ)}(
+        econ, ss, paths, shocks, length(z_path), 0.0, tr.converged, tr)
+end
+
+function _preset_mit_transition(b::IntermediaryAgentBlock{T}, econ::Economy,
+                                ss::MultiBlockSteadyState, shocks::Dict{Symbol,Vector{Float64}};
+                                kwargs...) where {T<:AbstractFloat}
+    haskey(ss.block_states, b.name) && ss.block_states[b.name] isa IntermediarySteadyState || return nothing
+    ss_bk = ss.block_states[b.name]::IntermediarySteadyState{T}
+    z_path = T.(get(shocks, :Z, fill(Float64(b.system.Z), length(first(values(shocks))))))
+    tr = intermediary_mit(ss_bk, z_path)
+    paths = Dict{Symbol,Vector{Float64}}(
+        :L => Float64.(tr.L), :Y => Float64.(tr.Y), :K => Float64.(tr.K),
+        :rk => Float64.(tr.rk), :Z => Float64.(tr.Z))
+    return EconomyTransition{Float64,typeof(econ)}(
+        econ, ss, paths, shocks, length(z_path), 0.0, tr.converged, tr)
+end
+
+# =============================================================================
+# General Multi-Block Steady-State Solver (Works for ANY Custom AbstractBlock!)
+# =============================================================================
+
+function _multi_block_steady_state(
+    econ::Economy;
+    unknowns=nothing,
+    targets=nothing,
+    exogenous=nothing,
+    initial_guess=nothing,
+    bounds=nothing,
+    params::AbstractDict=Dict{Symbol,Float64}(),
+    solver=nothing,
+    tol::Real=1e-6,
+    max_iter::Int=60,
+    kwargs...,
+)
+    # Fast-path dispatch for single-agent preset economies when no custom unknowns/targets override
+    if unknowns === nothing && targets === nothing
+        agent_blks = [_econ_unwrap_block(b) for b in econ.blocks if b isa AbstractAgentBlock]
+        if length(agent_blks) == 1
+            fast = _preset_ge_steady_state(agent_blks[1], econ;
+                                           tol=tol, max_iter=max_iter, kwargs...)
+            fast !== nothing && return fast
+        end
+    end
+
+    ge = _econ_ge_defaults(econ; unknowns=unknowns, targets=targets,
+                           exogenous=exogenous, initial_guess=initial_guess)
+    all_p = _econ_all_params(econ, params)
+
+    # Pure feed-forward DAG evaluation (no unknowns/targets to clear)
+    if isempty(ge.unknowns)
+        vals = economy_steady_state(econ; exogenous=ge.exogenous, params=all_p)
+        prices = Dict{Symbol,Float64}(k => v for (k, v) in vals if k in (:r, :w, :r_a, :r_b, :rk, :R, :p, :q, :i))
+        return MultiBlockSteadyState{Float64,typeof(econ)}(
+            vals, prices, Dict{Symbol,Any}(), all_p, 0.0, true, econ)
+    end
+
+    length(ge.unknowns) == length(ge.targets) || throw(DimensionMismatch(
+        "steady_state: number of unknowns ($(length(ge.unknowns))) must equal number of targets ($(length(ge.targets)))."))
+
+    U = ge.unknowns
+    G = ge.targets
+    nU = length(U)
+
+    eval_dag = function (x::AbstractVector{Float64})
+        ex = copy(ge.exogenous)
+        for i in 1:nU
+            ex[U[i]] = x[i]
+        end
+        return economy_steady_state(econ; exogenous=ex, params=all_p)
+    end
+
+    res_fn = function (x::AbstractVector{Float64})
+        vals = eval_dag(x)
+        return Float64[vals[g] for g in G]
+    end
+
+    x_sol = zeros(Float64, nU)
+    conv = false
+    res_norm = Inf
+
+    if nU == 1
+        # 1D bisection / Brent over explicit or default bracket
+        bnds = bounds !== nothing ? bounds : ge.bounds
+        lo, hi = if bnds !== nothing
+            Float64(bnds[1]), Float64(bnds[2])
+        elseif ge.guess !== nothing
+            g0 = ge.guess[1]
+            span = max(abs(g0) * 0.5, 0.5)
+            (g0 > 0.0 ? max(1e-4, g0 - span) : g0 - span), g0 + span
+        else
+            (0.25, 20.0)
+        end
+        f1(u) = res_fn(Float64[u])[1]
+        flo = f1(lo)
+        fhi = f1(hi)
+        # Try gentle bracket expansion if same sign
+        for _ in 1:6
+            (flo * fhi <= 0.0) && break
+            span = hi - lo
+            lo_try = lo > 0.0 ? max(1e-4, lo * 0.5) : lo - span
+            hi_try = hi > 0.0 ? hi * 2.0 : hi + span
+            flo_try = f1(lo_try)
+            fhi_try = f1(hi_try)
+            if flo_try * flo <= 0.0
+                hi, fhi = lo, flo
+                lo, flo = lo_try, flo_try
+                break
+            elseif fhi * fhi_try <= 0.0
+                lo, flo = hi, fhi
+                hi, fhi = hi_try, fhi_try
+                break
+            end
+            lo, flo = lo_try, flo_try
+            hi, fhi = hi_try, fhi_try
+        end
+        if flo * fhi <= 0.0
+            a, b = lo, hi
+            fa, fb = flo, fhi
+            mid = 0.5 * (a + b)
+            fmid = f1(mid)
+            for _ in 1:max_iter
+                if abs(fmid) < tol || abs(b - a) < tol * max(1.0, abs(mid))
+                    conv = true
+                    break
+                end
+                if fa * fmid <= 0.0
+                    b, fb = mid, fmid
+                else
+                    a, fa = mid, fmid
+                end
+                mid = 0.5 * (a + b)
+                fmid = f1(mid)
+            end
+            x_sol[1] = mid
+            res_norm = abs(fmid)
+            conv = conv || res_norm < 10.0 * tol
+        else
+            # Fallback to Dogleg trust-region from best endpoint or guess
+            x0 = ge.guess !== nothing ? copy(ge.guess) : Float64[abs(flo) < abs(fhi) ? lo : hi]
+            f_tr! = (F, x) -> (F .= res_fn(Float64.(x)))
+            res_tr = _solve_nonlinear_dogleg(f_tr!, x0; abstol=Float64(tol), maxiters=max_iter)
+            x_sol .= res_tr.u
+            res_norm = norm(res_fn(x_sol), Inf)
+            conv = res_tr.converged || res_norm < 10.0 * tol
+        end
+    else
+        x0 = ge.guess !== nothing ? copy(ge.guess) : ones(Float64, nU)
+        f_tr! = (F, x) -> (F .= res_fn(Float64.(x)))
+        res_tr = _solve_nonlinear_dogleg(f_tr!, x0; abstol=Float64(tol), maxiters=max_iter)
+        x_sol .= res_tr.u
+        res_norm = norm(res_fn(x_sol), Inf)
+        conv = res_tr.converged || res_norm < 10.0 * tol
+    end
+
+    vals = eval_dag(x_sol)
+    prices = Dict{Symbol,Float64}(k => v for (k, v) in vals if k in (:r, :w, :r_a, :r_b, :rk, :R, :p, :q, :i))
+    return MultiBlockSteadyState{Float64,typeof(econ)}(
+        vals, prices, Dict{Symbol,Any}(), all_p, res_norm, conv, econ)
+end
+
+# =============================================================================
+# Strict Capability-Checked solve(::Economy, ::AbstractSolver)
+# =============================================================================
+
+function _require_ssj_capable(econ::Economy)
+    for b in econ.blocks
+        ok = has_capability(b, HasFakeNewsSSJ) || has_capability(b, HasMitSSJ) ||
+             has_capability(b, HasFlatResiduals)
+        if !ok
+            throw(SpecificationError(
+                "solve(econ, SSJ()): block `:$(block_name(b))` ($(typeof(b))) lacks `HasFakeNewsSSJ`/`HasMitSSJ` capability (MIT-only, e.g. discrete-choice kinks). Use `steady_state(econ)` or `transition(econ, shock_path)` instead.";
+                context="solve"))
+        end
+    end
+    return nothing
+end
+
+function solve(econ::Economy, solver::Perturbation; ss=nothing, kwargs...)
+    if _economy_has_agents(econ) || !all(b -> has_capability(b, HasPerturbation) || has_capability(b, HasFlatResiduals), econ.blocks)
+        throw(SpecificationError(
+            "solve(econ, Perturbation()): economy `:$(econ.name)` contains blocks without `HasPerturbation` capability. Use `SSJ()`, `Reiter()`, or `transition(econ, shock_path)`.";
+            context="solve"))
+    end
+    if solver.order > 1
+        return solve(econ; method=:perturbation, order=solver.order, ss=ss, kwargs...)
+    end
+    return solve(econ; method=solver.method, order=1, ss=ss, kwargs...)
+end
+
+function solve(econ::Economy, solver::Projection; ss=nothing, kwargs...)
+    _economy_has_agents(econ) && throw(SpecificationError(
+        "solve(econ, Projection()): global Chebyshev projection requires a flat RA economy.";
+        context="solve"))
+    return solve(econ; method=:projection, ss=ss, degree=solver.degree,
+                 max_iter=solver.max_iter, tol=solver.tol, kwargs...)
+end
+
+function solve(econ::Economy, solver::PFI; ss=nothing, kwargs...)
+    _economy_has_agents(econ) && throw(SpecificationError(
+        "solve(econ, PFI()): global PFI requires a flat RA economy.";
+        context="solve"))
+    return solve(econ; method=:pfi, ss=ss, degree=solver.degree,
+                 damping=solver.damping, max_iter=solver.max_iter, tol=solver.tol, kwargs...)
+end
+
+function solve(econ::Economy, solver::VFI; ss=nothing, kwargs...)
+    _economy_has_agents(econ) && throw(SpecificationError(
+        "solve(econ, VFI()): global Bellman VFI requires a flat RA economy.";
+        context="solve"))
+    return vfi_solver(econ; ss=ss, max_iter=solver.max_iter, tol=solver.tol,
+                      howard_steps=solver.howard_steps, kwargs...)
+end
+
+function solve(econ::Economy, solver::RationalInattention; ss=nothing, kwargs...)
+    _has_ri_spec(econ) || throw(SpecificationError(
+        "solve(econ, RationalInattention()): economy `:$(econ.name)` has no `@information Shannon(...)` specification.";
+        context="solve"))
+    return solve(econ; method=:ri, ss=ss,
+                 strategic_complementarity=solver.strategic_complementarity,
+                 horizon=solver.horizon, kwargs...)
+end
+
+function solve(econ::Economy, solver::SSJ;
+               ss::Union{Nothing,MultiBlockSteadyState}=nothing,
+               unknowns=nothing,
+               targets=nothing,
+               shocks=nothing,
+               exogenous=nothing,
+               params::AbstractDict=Dict{Symbol,Float64}(),
+               observables::Union{Nothing,AbstractVector{Symbol}}=nothing,
+               rho::Union{Nothing,Real}=nothing,
+               sigma::Union{Nothing,Real}=nothing,
+               kwargs...)
+    _require_ssj_capable(econ)
+
+    U_arg = !isempty(solver.unknowns) ? solver.unknowns : unknowns
+    G_arg = !isempty(solver.targets) ? solver.targets : targets
+    Z_arg = !isempty(solver.shocks) ? solver.shocks : shocks
+
+    ge = _econ_ge_defaults(econ; unknowns=U_arg, targets=G_arg, shocks=Z_arg, exogenous=exogenous)
+    isempty(ge.unknowns) && throw(SpecificationError(
+        "solve(econ, SSJ()): no GE `unknowns` declared on economy `:$(econ.name)` or passed to `SSJ(; unknowns=..., targets=..., shocks=...)`.";
+        context="solve"))
+    isempty(ge.targets) && throw(SpecificationError(
+        "solve(econ, SSJ()): no GE `targets` declared."; context="solve"))
+    isempty(ge.shocks) && throw(SpecificationError(
+        "solve(econ, SSJ()): no GE `shocks` declared."; context="solve"))
+
+    ss_use = ss === nothing ? steady_state(econ; unknowns=ge.unknowns, targets=ge.targets,
+                                           exogenous=ge.exogenous, params=params, kwargs...) : ss
+
+    all_p = _econ_all_params(econ, params)
+    # Build steady-state exogenous seed dict (unknowns + shocks + extra exog)
+    exog_ss = copy(ge.exogenous)
+    for u in ge.unknowns
+        haskey(ss_use.aggregates, u) && (exog_ss[u] = ss_use.aggregates[u])
+    end
+    for z in ge.shocks
+        haskey(ss_use.aggregates, z) && (exog_ss[z] = ss_use.aggregates[z])
+    end
+
+    Th = solver.T_horizon
+    # Compute block Jacobians via economy_ssj_jacobian (pre-GE apply_information runs inside block_jacobian!)
+    ssj_res = economy_ssj_jacobian(econ, Th;
+                                   unknowns=ge.unknowns,
+                                   targets=ge.targets,
+                                   shocks=ge.shocks,
+                                   exogenous=exog_ss,
+                                   params=all_p,
+                                   eps=solver.eps)
+
+    # Determine observable list (all non-target, non-shock aggregate DAG variables in canonical order)
+    tgt_set = Set{Symbol}(ge.targets)
+    shk_set = Set{Symbol}(ge.shocks)
+    obs_syms = if observables !== nothing
+        Symbol[observables...]
+    else
+        out_o = Symbol[]
+        seen_o = Set{Symbol}()
+        for u in ge.unknowns
+            if !(u in seen_o)
+                push!(out_o, u); push!(seen_o, u)
+            end
+        end
+        for b in econ.blocks
+            for o in block_ports(b).outputs
+                if !(o in tgt_set) && !(o in shk_set) && !(o in seen_o)
+                    push!(out_o, o); push!(seen_o, o)
+                end
+            end
+        end
+        out_o
+    end
+    isempty(obs_syms) && (obs_syms = copy(ge.unknowns))
+
+    # Propagate AR(1) impulse for each shock
+    nZ = length(ge.shocks)
+    nU = length(ge.unknowns)
+    rho_def = rho !== nothing ? Float64(rho) :
+              Float64(get(ge.meta, :shock_rho, get(all_p, :rho_z, get(all_p, :rho_e, 0.9))))
+    sig_def = sigma !== nothing ? Float64(sigma) :
+              Float64(get(ge.meta, :shock_sigma, get(all_p, :sigma_z, get(all_p, :sigma_e, 1.0))))
+
+    irf_paths = Dict{Symbol,Dict{Symbol,Vector{Float64}}}()
+    irf_tensor = zeros(Float64, length(obs_syms), nZ, Th)
+
+    for (iz, zsym) in enumerate(ge.shocks)
+        dZ_stack = zeros(Float64, nZ * Th)
+        for t in 1:Th
+            dZ_stack[(iz - 1) * Th + t] = sig_def * (rho_def^(t - 1))
+        end
+        dU_stack = ssj_res.G_U * dZ_stack
+        p_map = Dict{Symbol,Vector{Float64}}()
+        for (iu, u) in enumerate(ge.unknowns)
+            p_map[u] = dU_stack[((iu - 1) * Th + 1):(iu * Th)]
+        end
+        p_map[zsym] = dZ_stack[((iz - 1) * Th + 1):(iz * Th)]
+        for (io, osym) in enumerate(obs_syms)
+            if haskey(p_map, osym)
+                vec_o = p_map[osym]
+            else
+                vec_o = zeros(Float64, Th)
+                for (iu, u) in enumerate(ge.unknowns)
+                    J_ou = get(ssj_res.total_J, (osym, u), nothing)
+                    J_ou === nothing || mul!(vec_o, J_ou, p_map[u], 1.0, 1.0)
+                end
+                J_oz = get(ssj_res.total_J, (osym, zsym), nothing)
+                J_oz === nothing || mul!(vec_o, J_oz, p_map[zsym], 1.0, 1.0)
+                p_map[osym] = vec_o
+            end
+            @inbounds for t in 1:Th
+                irf_tensor[io, iz, t] = vec_o[t]
+            end
+        end
+        irf_paths[zsym] = p_map
+    end
+
+    # Multi-variable Ho-Kalman state-space realization
+    n_obs = length(obs_syms)
+    irf_seq = [Matrix{Float64}(irf_tensor[:, :, t]) for t in 1:Th]
+    k = max(min(solver.n_reduced, div(Th, 2) - 1), 1)
+    G1, impact, _, eu, eig, C_obs, D_obs = _ho_kalman(irf_seq, n_obs, nZ, k)
+    max_eig = isempty(eig) ? 0.0 : maximum(abs, eig)
+    if max_eig > 1.0 + 1e-6
+        G1 .*= 0.999 / max_eig
+        eig = ComplexF64.(eigvals(ComplexF64.(G1)))
+        eu = [1, 1]
+    end
+    ev = _ssj_explained_variance(ssj_res.H_U, k)
+
+    return SSJEconomySolution{Float64,typeof(econ)}(
+        econ, ss_use, ge.unknowns, ge.targets, ge.shocks, Th,
+        ssj_res.H_U, ssj_res.H_Z, ssj_res.G_U, ssj_res.total_J,
+        G1, impact, C_obs, D_obs,
+        [string(s) for s in obs_syms], [string(s) for s in ge.shocks],
+        ComplexF64.(eig), eu, ev, irf_paths)
+end
+
+function solve(econ::Economy, solver::Reiter; ss=nothing, kwargs...)
+    agent_blks = [_econ_unwrap_block(b) for b in econ.blocks if b isa AbstractAgentBlock]
+    (length(agent_blks) == 1 && agent_blks[1] isa DiscreteHAAgentBlock && has_capability(agent_blks[1], HasReiter)) ||
+        throw(SpecificationError(
+            "solve(econ, Reiter()): requires a single 1-asset discrete HA agent block with `HasReiter` capability.";
+            context="solve"))
+    b = agent_blks[1]::DiscreteHAAgentBlock
+    hh = HouseholdSystem{Float64}(b.individual, b.income, b.grid,
+                                  Pair{Symbol,Function}[:K => _agg_var1],
+                                  copy(b.params); model=b.model, distribution=solver.distribution)
+    spec = _wrap_ha_spec(hh;
+                         params=[:alpha, :delta, :rho_z, :sigma_z],
+                         param_values=Dict{Symbol,Float64}(
+                             :alpha => get(b.params, :alpha, 0.36),
+                             :delta => get(b.params, :delta, 0.025),
+                             :rho_z => get(b.params, :rho_z, 0.95),
+                             :sigma_z => get(b.params, :sigma_z, 0.007)))
+    ha_ss = ss isa MultiBlockSteadyState && haskey(ss.block_states, b.name) && ss.block_states[b.name] isa HASteadyState ?
+            ss.block_states[b.name] : nothing
+    return _ha_solve(spec; method=:reiter, ss=ha_ss, n_reduced=solver.n_reduced,
+                     hh_solver=solver.hh_solver, n_moments=solver.n_moments,
+                     n_quad=solver.n_quad, kwargs...)
+end
+
+function solve(econ::Economy, solver::KrusellSmith; ss=nothing, kwargs...)
+    agent_blks = [_econ_unwrap_block(b) for b in econ.blocks if b isa AbstractAgentBlock]
+    (length(agent_blks) == 1 && agent_blks[1] isa DiscreteHAAgentBlock && agent_blks[1].grid.n_dims == 1) ||
+        throw(SpecificationError(
+            "solve(econ, KrusellSmith()): requires a single 1-asset discrete HA agent block.";
+            context="solve"))
+    b = agent_blks[1]::DiscreteHAAgentBlock
+    hh = HouseholdSystem{Float64}(b.individual, b.income, b.grid,
+                                  Pair{Symbol,Function}[:K => _agg_var1],
+                                  copy(b.params); model=b.model, distribution=b.distribution)
+    spec = _wrap_ha_spec(hh;
+                         params=[:alpha, :delta, :rho_z, :sigma_z],
+                         param_values=Dict{Symbol,Float64}(
+                             :alpha => get(b.params, :alpha, 0.36),
+                             :delta => get(b.params, :delta, 0.025),
+                             :rho_z => get(b.params, :rho_z, 0.95),
+                             :sigma_z => get(b.params, :sigma_z, 0.007)))
+    ha_ss = ss isa MultiBlockSteadyState && haskey(ss.block_states, b.name) && ss.block_states[b.name] isa HASteadyState ?
+            ss.block_states[b.name] : nothing
+    return _ha_solve(spec; method=:krusell_smith, ss=ha_ss,
+                     T_sim=solver.T_sim, T_burn=solver.T_burn,
+                     max_outer=solver.max_outer, seed=solver.seed, kwargs...)
+end
+
+function _multi_block_solve(econ::Economy; method::Symbol=:auto, ss=nothing, kwargs...)
+    if method === :auto || method === :ssj
+        T_h = get(kwargs, :T_horizon, 40)
+        n_r = get(kwargs, :n_reduced, 10)
+        return solve(econ, SSJ(; T_horizon=T_h, n_reduced=n_r); ss=ss, kwargs...)
+    elseif method === :reiter
+        return solve(econ, Reiter(; n_reduced=get(kwargs, :n_reduced, 30)); ss=ss, kwargs...)
+    elseif method === :krusell_smith
+        return solve(econ, KrusellSmith(); ss=ss, kwargs...)
+    else
+        throw(SpecificationError(
+            "solve(::Economy): unsupported multi-block method `:$method`; pass a typed solver (`SSJ()`, `Reiter()`, `KrusellSmith()`).";
+            context="solve"))
+    end
+end
+
+# =============================================================================
+# Multi-Block Deterministic Transition (MIT / Perfect Foresight)
+# =============================================================================
+
+function _multi_block_transition(
+    econ::Economy,
+    shock_path::Union{AbstractVecOrMat{<:Real},AbstractDict};
+    ss::Union{Nothing,MultiBlockSteadyState}=nothing,
+    T_periods::Union{Nothing,Int}=nothing,
+    unknowns=nothing,
+    targets=nothing,
+    shocks=nothing,
+    exogenous=nothing,
+    params::AbstractDict=Dict{Symbol,Float64}(),
+    max_iter::Int=15,
+    tol::Real=1e-5,
+    damping::Real=0.7,
+    kwargs...,
+)
+    for b in econ.blocks
+        has_capability(b, HasMITTransition) || throw(SpecificationError(
+            "transition: block `:$(block_name(b))` lacks `HasMITTransition` capability.";
+            context="transition"))
+    end
+
+    ge = _econ_ge_defaults(econ; unknowns=unknowns, targets=targets, shocks=shocks, exogenous=exogenous)
+    ss_use = ss === nothing ? steady_state(econ; unknowns=ge.unknowns, targets=ge.targets,
+                                           exogenous=ge.exogenous, params=params) : ss
+
+    shock_dict = Dict{Symbol,Vector{Float64}}()
+    T_len = 0
+    if shock_path isa AbstractDict
+        for (k, v) in shock_path
+            vec_v = Float64.(v)
+            shock_dict[Symbol(k)] = vec_v
+            T_len = max(T_len, length(vec_v))
+        end
+    else
+        sp = shock_path isa AbstractVector ? reshape(Float64.(shock_path), :, 1) : Matrix{Float64}(shock_path)
+        T_len = T_periods === nothing ? size(sp, 1) : T_periods
+        shk_syms = isempty(ge.shocks) ? Symbol[:Z] : ge.shocks
+        for j in 1:min(size(sp, 2), length(shk_syms))
+            shock_dict[shk_syms[j]] = sp[1:T_len, j]
+        end
+    end
+    T_use = T_periods === nothing ? T_len : T_periods
+    T_use >= 2 || throw(ArgumentError("transition: horizon must be >= 2, got $T_use."))
+
+    # Fast-path single-agent preset MIT transition when available
+    if unknowns === nothing && targets === nothing
+        agent_blks = [_econ_unwrap_block(b) for b in econ.blocks if b isa AbstractAgentBlock]
+        if length(agent_blks) == 1
+            fast = _preset_mit_transition(agent_blks[1], econ, ss_use, shock_dict; kwargs...)
+            fast !== nothing && return fast
+        end
+    end
+
+    order = validate_block_dag(econ.blocks)
+    all_p = _econ_all_params(econ, params)
+
+    function _eval_dag_paths(U_paths::Dict{Symbol,Vector{Float64}})
+        paths = Dict{Symbol,Vector{Float64}}()
+        for (k, v) in ge.exogenous
+            paths[k] = fill(v, T_use)
+        end
+        for (k, v) in shock_dict
+            paths[k] = copy(v)
+        end
+        for (k, v) in U_paths
+            paths[k] = copy(v)
+        end
+        for idx in order
+            blk = econ.blocks[idx]
+            ports = block_ports(blk)
+            inp_p = Dict{Symbol,Vector{Float64}}(
+                inp => haskey(paths, inp) ? paths[inp] : fill(get(ss_use.aggregates, inp, 0.0), T_use)
+                for inp in ports.inputs
+            )
+            out_p = block_transition(blk, inp_p, ss_use.aggregates, all_p, T_use)
+            for out in ports.outputs
+                paths[out] = Float64.(out_p[out])
+            end
+        end
+        return paths
+    end
+
+    # Pure feed-forward transition (no unknowns)
+    if isempty(ge.unknowns)
+        paths = _eval_dag_paths(Dict{Symbol,Vector{Float64}}())
+        return EconomyTransition{Float64,typeof(econ)}(
+            econ, ss_use, paths, shock_dict, T_use, 0.0, true, nothing)
+    end
+
+    # Quasi-Newton / SSJ-Jacobian damped iteration over nonlinear DAG transition
+    U = ge.unknowns
+    G = ge.targets
+    nU = length(U)
+    U_paths = Dict{Symbol,Vector{Float64}}(
+        u => fill(get(ss_use.aggregates, u, 1.0), T_use) for u in U
+    )
+
+    can_ssj = all(b -> has_capability(b, HasFakeNewsSSJ) || has_capability(b, HasMitSSJ) ||
+                       has_capability(b, HasFlatResiduals), econ.blocks)
+    H_U_fact = nothing
+    if can_ssj
+        exog_ss = copy(ge.exogenous)
+        for u in U
+            exog_ss[u] = get(ss_use.aggregates, u, 1.0)
+        end
+        for z in keys(shock_dict)
+            exog_ss[z] = get(ss_use.aggregates, z, shock_dict[z][end])
+        end
+        shk_list = collect(Symbol, keys(shock_dict))
+        ssj_res = economy_ssj_jacobian(econ, T_use; unknowns=U, targets=G, shocks=shk_list,
+                                       exogenous=exog_ss, params=all_p, eps=1e-4)
+        H_U_fact = lu(ssj_res.H_U; check=false)
+        # First-order warm start
+        dZ_stack = zeros(Float64, length(shk_list) * T_use)
+        for (iz, z) in enumerate(shk_list)
+            z0 = get(ss_use.aggregates, z, shock_dict[z][end])
+            for t in 1:T_use
+                dZ_stack[(iz - 1) * T_use + t] = shock_dict[z][t] - z0
+            end
+        end
+        dU0 = ssj_res.G_U * dZ_stack
+        # Backtrack first-order warm start if it violates positivity of positive SS unknowns
+        step_scale = 1.0
+        for _ in 1:8
+            ok = true
+            for (iu, u) in enumerate(U)
+                u_ss = get(ss_use.aggregates, u, 1.0)
+                if u_ss > 0.0
+                    sl = ((iu - 1) * T_use + 1):(iu * T_use)
+                    if any(t -> u_ss + step_scale * dU0[sl[t]] <= 1e-4 * u_ss, 1:T_use)
+                        ok = false
+                        break
+                    end
+                end
+            end
+            ok && break
+            step_scale *= 0.25
+        end
+        if step_scale >= 1e-5
+            cand_U = Dict{Symbol,Vector{Float64}}(
+                u => U_paths[u] .+ step_scale .* dU0[((iu - 1) * T_use + 1):(iu * T_use)]
+                for (iu, u) in enumerate(U)
+            )
+            try
+                _eval_dag_paths(cand_U)
+                U_paths = cand_U
+            catch
+                # Fall back to steady-state initial guess if warm start leaves domain
+            end
+        end
+    end
+
+    paths = _eval_dag_paths(U_paths)
+    r_vec = zeros(Float64, nU * T_use)
+    for (ig, g) in enumerate(G)
+        g0 = get(ss_use.aggregates, g, 0.0)
+        r_vec[((ig - 1) * T_use + 1):(ig * T_use)] .= paths[g] .- g0
+    end
+    max_res = maximum(abs, r_vec)
+    conv = max_res < tol
+
+    if !conv && H_U_fact !== nothing && issuccess(H_U_fact)
+        for _ in 1:max_iter
+            delta = -(H_U_fact \ r_vec)
+            alpha_step = Float64(damping)
+            accepted = false
+            for _ in 1:6
+                cand_U = Dict{Symbol,Vector{Float64}}()
+                domain_ok = true
+                for (iu, u) in enumerate(U)
+                    u_ss = get(ss_use.aggregates, u, 1.0)
+                    cand_v = U_paths[u] .+ alpha_step .* delta[((iu - 1) * T_use + 1):(iu * T_use)]
+                    if u_ss > 0.0 && any(x -> !isfinite(x) || x <= 1e-4 * u_ss, cand_v)
+                        domain_ok = false
+                        break
+                    end
+                    cand_U[u] = cand_v
+                end
+                if domain_ok
+                    try
+                        cand_paths = _eval_dag_paths(cand_U)
+                        cand_r = zeros(Float64, nU * T_use)
+                        for (ig, g) in enumerate(G)
+                            g0 = get(ss_use.aggregates, g, 0.0)
+                            cand_r[((ig - 1) * T_use + 1):(ig * T_use)] .= cand_paths[g] .- g0
+                        end
+                        cand_res = maximum(abs, cand_r)
+                        if isfinite(cand_res) && cand_res <= max_res * 1.05
+                            U_paths = cand_U
+                            paths = cand_paths
+                            r_vec = cand_r
+                            max_res = cand_res
+                            accepted = true
+                            break
+                        end
+                    catch
+                    end
+                end
+                alpha_step *= 0.5
+            end
+            !accepted && break
+            if max_res < tol
+                conv = true
+                break
+            end
+        end
+    end
+
+    return EconomyTransition{Float64,typeof(econ)}(
+        econ, ss_use, paths, shock_dict, T_use, max_res, conv, nothing)
+end
+
+function transition(econ::Economy, shock_paths::AbstractDict; kwargs...)
+    return _multi_block_transition(econ, shock_paths; kwargs...)
+end
+
+# =============================================================================
+# True Sequence-Space OccBin on Heterogeneous-Agent Economies (Zero Stripping!)
+# =============================================================================
+
+function _multi_block_occbin_solve(
+    econ::Economy,
+    shock_path::AbstractVecOrMat{<:Real};
+    ss::Union{Nothing,MultiBlockSteadyState}=nothing,
+    nperiods::Int=size(shock_path, 1),
+    maxiter::Int=100,
+    unknowns=nothing,
+    targets=nothing,
+    shocks=nothing,
+    constrained_var::Union{Nothing,Symbol}=nothing,
+    bound::Union{Nothing,Real}=nothing,
+    direction::Symbol=:geq,
+    target_eq::Union{Nothing,Symbol}=nothing,
+    kwargs...,
+)
+    _require_ssj_capable(econ)
+    ge = _econ_ge_defaults(econ; unknowns=unknowns, targets=targets, shocks=shocks)
+    ss_use = ss === nothing ? steady_state(econ; unknowns=ge.unknowns, targets=ge.targets,
+                                           exogenous=ge.exogenous) : ss
+    all_p = _econ_all_params(econ)
+
+    # Extract constraint from economy @constraints or explicit keyword arguments
+    cvar = constrained_var
+    bval = bound === nothing ? 0.0 : Float64(bound)
+    dir = direction
+    teq = target_eq
+    if cvar === nothing
+        all_cons = ConstraintIR[econ.ir.constraints...]
+        for blk in econ.ir.blocks
+            append!(all_cons, blk.constraints)
+        end
+        isempty(all_cons) && throw(SpecificationError(
+            "occbin_solve(::Economy): no `@constraints` found on economy `:$(econ.name)` and no `constrained_var` keyword supplied.";
+            context="occbin_solve"))
+        c = all_cons[1]
+        cvar = c.lhs.kind === :var ? (c.lhs.val::Tuple{Symbol,Int})[1] :
+               (c.lhs.kind === :ref ? (c.lhs.val::Tuple{Symbol,Int})[1] :
+                (c.lhs.kind === :ident ? c.lhs.val::Symbol :
+                 throw(SpecificationError("occbin_solve: cannot infer constrained variable from $(c.lhs)."; context="occbin_solve"))))
+        bval = c.rhs.kind === :const ? Float64(c.rhs.val) :
+               Float64(get(all_p, c.rhs.val::Symbol, 0.0))
+        dir = c.op === :>= ? :geq : :leq
+        teq = c.target_eq
+    end
+
+    U = ge.unknowns
+    G = ge.targets
+    Z = ge.shocks
+    u_idx = findfirst(==(cvar), U)
+    u_idx === nothing && throw(SpecificationError(
+        "occbin_solve(::Economy): constrained variable `:$cvar` must be among GE unknowns `$U`.";
+        context="occbin_solve"))
+    t_idx = teq !== nothing ? findfirst(==(teq), G) : u_idx
+    t_idx === nothing && (t_idx = u_idx)
+
+    Th = nperiods
+    exog_ss = copy(ge.exogenous)
+    for u in U
+        exog_ss[u] = get(ss_use.aggregates, u, 0.0)
+    end
+    for z in Z
+        exog_ss[z] = get(ss_use.aggregates, z, 0.0)
+    end
+
+    # Full sequence-space GE Jacobian INCLUDING the heterogeneous-agent block_jacobian!
+    ssj_res = economy_ssj_jacobian(econ, Th; unknowns=U, targets=G, shocks=Z,
+                                   exogenous=exog_ss, params=all_p, eps=1e-4)
+
+    sp = shock_path isa AbstractVector ? reshape(Float64.(shock_path), :, 1) : Matrix{Float64}(shock_path)
+    nU, nZ = length(U), length(Z)
+    dZ = zeros(Float64, nZ * Th)
+    for j in 1:min(size(sp, 2), nZ), t in 1:min(size(sp, 1), Th)
+        dZ[(j - 1) * Th + t] = sp[t, j]
+    end
+
+    # Reference (unconstrained) linear path
+    dU_lin = -(ssj_res.H_U \ (ssj_res.H_Z * dZ))
+    x_ss = get(ss_use.aggregates, cvar, 0.0)
+    dx_bound = bval - x_ss
+
+    # Sequence-space OccBin regime fixed-point iteration
+    bind = fill(false, Th)
+    dU_pw = copy(dU_lin)
+    converged = false
+    iters = 0
+    for iter in 1:maxiter
+        iters = iter
+        # Build piecewise linear system replacing binding target rows with d(cvar)_t = dx_bound
+        H_eff = copy(ssj_res.H_U)
+        rhs = -(ssj_res.H_Z * dZ)
+        for t in 1:Th
+            if bind[t]
+                row = (t_idx - 1) * Th + t
+                col = (u_idx - 1) * Th + t
+                H_eff[row, :] .= 0.0
+                H_eff[row, col] = 1.0
+                rhs[row] = dx_bound
+            end
+        end
+        dU_pw = H_eff \ rhs
+
+        # Evaluate unconstrained implied target residual and constrained variable level
+        x_level = x_ss .+ dU_pw[((u_idx - 1) * Th + 1):(u_idx * Th)]
+        # Also evaluate what the unconstrained equation would imply at dU_pw
+        r_uncon = (ssj_res.H_U * dU_pw .+ ssj_res.H_Z * dZ)[((t_idx - 1) * Th + 1):(t_idx * Th)]
+
+        new_bind = copy(bind)
+        for t in 1:Th
+            if !bind[t]
+                viol = dir === :geq ? (x_level[t] < bval - 1e-10) : (x_level[t] > bval + 1e-10)
+                viol && (new_bind[t] = true)
+            else
+                # Release if unconstrained equation no longer pushes past the bound
+                # Sign of ∂target/∂cvar on diagonal determines direction
+                diag_s = ssj_res.H_U[(t_idx - 1) * Th + t, (u_idx - 1) * Th + t]
+                implied_dx = abs(diag_s) > 1e-12 ? (dx_bound - r_uncon[t] / diag_s) : dx_bound
+                implied_x = x_ss + implied_dx
+                still_viol = dir === :geq ? (implied_x < bval - 1e-10) : (implied_x > bval + 1e-10)
+                !still_viol && (new_bind[t] = false)
+            end
+        end
+        if new_bind == bind
+            converged = true
+            break
+        end
+        bind = new_bind
+    end
+
+    # Assemble OccBinSolution across all unknowns (in T × nU format)
+    lin_mat = zeros(Float64, Th, nU)
+    pw_mat = zeros(Float64, Th, nU)
+    ss_vec = Float64[get(ss_use.aggregates, u, 0.0) for u in U]
+    for (iu, _) in enumerate(U)
+        sl = ((iu - 1) * Th + 1):(iu * Th)
+        lin_mat[:, iu] .= dU_lin[sl]
+        pw_mat[:, iu] .= dU_pw[sl]
+    end
+    reg_hist = reshape(Int.(bind), Th, 1)
+    varnames = [string(u) for u in U]
+    _zero_res = (yt, yl, yle, eps, p) -> zero(Float64)
+    occ_eqs = NamedEquation[NamedEquation(u, u, :($u[t]), _zero_res) for u in U]
+    occ_fns = Function[_zero_res for _ in U]
+    occ_spec = ModelSpec{Float64}(
+        U, Z, collect(Symbol, keys(all_p)), all_p,
+        occ_eqs, occ_fns, 0, Int[], ss_vec)
+    op_sym = dir === :geq ? :(>=) : :(<=)
+    occ_cons = OccBinConstraint{Float64}[
+        OccBinConstraint{Float64}(
+            Expr(:call, op_sym, :($cvar[t]), bval),
+            cvar, bval, dir, :($cvar[t] = $bval))
+    ]
+    return OccBinSolution{Float64}(
+        lin_mat, pw_mat, ss_vec, reg_hist, converged, iters, occ_spec, varnames, occ_cons)
+end

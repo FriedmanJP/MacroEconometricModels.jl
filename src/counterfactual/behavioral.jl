@@ -164,10 +164,13 @@ function rational_inattention_jacobian(
     kalman_gain_or_kappa::Real;
     mode::Symbol=:gain,
     rho_news::Real=0.8,
+    units::Symbol=:bits,
 ) where {T<:AbstractFloat}
     n = LinearAlgebra.checksquare(J)
     mode in (:gain, :capacity) || throw(ArgumentError(
         "mode must be :gain or :capacity, got :$mode"))
+    units in (:bits, :nats) || throw(ArgumentError(
+        "units must be :bits or :nats, got :$units"))
     (!isnan(rho_news) && 0 <= rho_news <= 1) || throw(ArgumentError(
         "rho_news: expected 0 <= rho_news <= 1, got $rho_news"))
     (!isnan(kalman_gain_or_kappa)) || throw(ArgumentError(
@@ -179,8 +182,14 @@ function rational_inattention_jacobian(
         T(kalman_gain_or_kappa)
     else
         kalman_gain_or_kappa >= 0 || throw(ArgumentError(
-            "capacity: expected kappa >= 0 bits, got $kalman_gain_or_kappa"))
-        isinf(kalman_gain_or_kappa) ? one(T) : one(T) - exp2(-T(2) * T(kalman_gain_or_kappa))
+            "capacity: expected kappa >= 0, got $kalman_gain_or_kappa"))
+        if isinf(kalman_gain_or_kappa)
+            one(T)
+        elseif units === :bits
+            one(T) - exp2(-T(2) * T(kalman_gain_or_kappa))
+        else
+            one(T) - exp(-T(2) * T(kalman_gain_or_kappa))
+        end
     end
 
     G == one(T) && return copy(Matrix{T}(J))
@@ -190,32 +199,107 @@ function rational_inattention_jacobian(
     Jmat = Matrix{T}(J)
     Jri = zeros(T, n, n)
 
-    @inbounds for s in 1:n
-        # Build incremental weights Δw(τ, s) for τ = 1:s
-        dw = Vector{T}(undef, s)
-        w_prev = zero(T)
-        omG_tau = one(T)
-        for tau in 1:s
-            w_cur = if tau >= s
-                one(T)
-            else
-                omG_tau *= omG
-                (one(T) - omG_tau) * (G + omG * (rn^(s - tau)))
-            end
-            dw[tau] = w_cur - w_prev
-            w_prev = w_cur
-        end
+    # Precompute news-persistence weight factor c[j] = G + (1 - G) * rho_news^(j - 1)
+    c = Vector{T}(undef, n)
+    rn_pow = one(T)
+    @inbounds for j in 1:n
+        c[j] = G + omG * rn_pow
+        rn_pow *= rn
+    end
 
-        for t in 1:n
-            m_lim = min(t, s)
-            acc = zero(T)
-            for tau in 1:m_lim
-                acc += dw[tau] * Jmat[t - tau + 1, s - tau + 1]
-            end
-            Jri[t, s] = acc
+    # Exact O(T^2) Abel-summation recursion along every diagonal d = t - s:
+    #   J_RI[t, s] = 1_{t >= s} * F[t - s + 1, 1] + sum_{j = j0}^s (1 - (1 - G)^(s - j + 1)) * c[j] * F[d + j, j]
+    # where F[i, j] = J[i, j] - J[i - 1, j - 1] (zero-padded for i = 0 or j = 0).
+    @inbounds for d in 0:(n - 1)
+        t1 = 1 + d
+        base = Jmat[t1, 1]
+        Jri[t1, 1] = base
+        S1 = zero(T)
+        S2 = zero(T)
+        for s in 2:(n - d)
+            t = s + d
+            Ft = c[s] * (Jmat[t, s] - Jmat[t - 1, s - 1])
+            S1 += Ft
+            S2 = omG * (S2 + Ft)
+            Jri[t, s] = base + S1 - S2
+        end
+    end
+    @inbounds for d in -(n - 1):-1
+        s_start = 1 - d
+        S1 = zero(T)
+        S2 = zero(T)
+        for s in s_start:n
+            t = s + d
+            F_ts = t == 1 ? Jmat[1, s] : (Jmat[t, s] - Jmat[t - 1, s - 1])
+            Ft = c[s] * F_ts
+            S1 += Ft
+            S2 = omG * (S2 + Ft)
+            Jri[t, s] = S1 - S2
         end
     end
     return Jri
+end
+
+# =============================================================================
+# Polymorphic O(T²) Information-Friction Operator (DSL-03 / DSL-07)
+# =============================================================================
+
+apply_information(J::AbstractMatrix{T}, ::FullInformation) where {T<:AbstractFloat} =
+    copy(Matrix{T}(J))
+
+apply_information(J::AbstractMatrix{T}, info::CognitiveDiscounting) where {T<:AbstractFloat} =
+    cognitive_discounting(J, info.m)
+
+function apply_information(J::AbstractMatrix{T}, info::StickyInformation) where {T<:AbstractFloat}
+    # StickyInformation stores per-period updating probability λ ∈ [0, 1];
+    # sticky_expectations takes non-updating probability θ = 1 - λ.
+    return sticky_expectations(J, one(T) - T(info.lambda))
+end
+
+function apply_information(J::AbstractMatrix{T}, info::Shannon) where {T<:AbstractFloat}
+    rn = T(abs(info.rho_news))
+    if info.capacity !== nothing
+        return rational_inattention_jacobian(J, info.capacity;
+                                             mode=:capacity, rho_news=rn, units=info.units)
+    end
+    omega_nat = T(information_cost_per_nat(info))
+    G = if omega_nat == zero(T)
+        one(T)
+    elseif isinf(omega_nat)
+        zero(T)
+    else
+        # Exact steady-state scalar AR(1) Gaussian water-filling gain at marginal cost ω_nat
+        sigma_post = min(one(T), omega_nat / T(2))
+        sigma_prior = rn^2 * sigma_post + (one(T) - rn^2)
+        sigma_prior <= zero(T) ? one(T) : clamp(one(T) - sigma_post / sigma_prior, zero(T), one(T))
+    end
+    return rational_inattention_jacobian(J, G; mode=:gain, rho_news=rn)
+end
+
+function apply_information(J::AbstractMatrix{T}, info::NoisyChannel) where {T<:AbstractFloat}
+    snr = try
+        T(tr(info.H' * (info.Sigma_v \ info.H)))
+    catch
+        T(tr(info.H' * (pinv(info.Sigma_v) * info.H)))
+    end
+    G = isfinite(snr) && snr > zero(T) ? clamp(snr / (one(T) + snr), zero(T), one(T)) : zero(T)
+    return rational_inattention_jacobian(J, G; mode=:gain, rho_news=T(0.8))
+end
+
+function apply_information(J::AbstractMatrix{T}, sol::SimsKalmanSolution) where {T<:AbstractFloat}
+    cap_nats = T(sol.capacity_nats)
+    G = if !isfinite(cap_nats)
+        one(T)
+    elseif cap_nats <= zero(T)
+        zero(T)
+    else
+        clamp(one(T) - exp(-T(2) * cap_nats), zero(T), one(T))
+    end
+    return rational_inattention_jacobian(J, G; mode=:gain, rho_news=T(0.8))
+end
+
+function apply_information(J::AbstractMatrix{<:Real}, info)
+    return apply_information(Matrix{Float64}(J), info)
 end
 
 """

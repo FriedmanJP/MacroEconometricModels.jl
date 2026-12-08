@@ -809,6 +809,8 @@ struct AgentBlockIR
     constraints::Vector{ConstraintIR}
     aggregates::Vector{Pair{Symbol,SymExpr}}
     information::Union{Nothing,InformationDecl}
+    demographics::Vector{Pair{Symbol,Any}}
+    processes::Vector{Pair{Symbol,Any}}
 
     function AgentBlockIR(
         name::Symbol;
@@ -828,6 +830,8 @@ struct AgentBlockIR
         constraints::Vector{ConstraintIR}=ConstraintIR[],
         aggregates::Vector{Pair{Symbol,SymExpr}}=Pair{Symbol,SymExpr}[],
         information::Union{Nothing,InformationDecl}=nothing,
+        demographics::Vector{Pair{Symbol,Any}}=Pair{Symbol,Any}[],
+        processes::Vector{Pair{Symbol,Any}}=Pair{Symbol,Any}[],
     )
         clock ∈ (:discrete, :continuous) || throw(ArgumentError(
             "AgentBlockIR `:$name`: clock must be `:discrete` or `:continuous`, got `:$clock`."))
@@ -835,7 +839,7 @@ struct AgentBlockIR
             "AgentBlockIR `:$name`: horizon must be `:infinite` or `:finite`, got `:$horizon`."))
         new(name, clock, horizon, ages, inputs, outputs, parameters, states,
             shocks, controls, discount, flow, transitions, terminal,
-            constraints, aggregates, information)
+            constraints, aggregates, information, demographics, processes)
     end
 end
 
@@ -847,7 +851,8 @@ function Base.:(==)(a::AgentBlockIR, b::AgentBlockIR)
            a.discount == b.discount && a.flow == b.flow &&
            a.transitions == b.transitions && a.terminal == b.terminal &&
            a.constraints == b.constraints && a.aggregates == b.aggregates &&
-           a.information == b.information
+           a.information == b.information && a.demographics == b.demographics &&
+           a.processes == b.processes
 end
 
 """
@@ -1153,8 +1158,16 @@ function block_parameters(b::AgentBlock)
     return d
 end
 function block_capabilities(b::AgentBlock)
-    caps = AbstractBlockCapability[HasMITTransition(), HasMitSSJ()]
-    if b.ir.information !== nothing
+    has_disc = any(s -> s.discrete, b.ir.states)
+    caps = AbstractBlockCapability[HasMITTransition()]
+    if !has_disc
+        push!(caps, HasMitSSJ())
+        if b.ir.clock === :discrete && b.ir.horizon === :infinite
+            push!(caps, HasFakeNewsSSJ())
+            push!(caps, HasGlobalVFI())
+        end
+    end
+    if b.ir.information !== nothing && b.ir.information.kind !== :full
         push!(caps, HasInformationFriction())
         if b.ir.information.kind === :shannon
             push!(caps, HasRationalInattention())

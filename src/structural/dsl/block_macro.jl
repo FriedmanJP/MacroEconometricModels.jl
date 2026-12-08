@@ -442,9 +442,12 @@ function _parse_information_directive(args, mod, info_exprs)
         if st isa Expr && st.head === :call && length(st.args) == 3 && st.args[1] === :(=>) &&
            st.args[2] isa QuoteNode && st.args[2].value isa Symbol
             push!(info_exprs, _parse_info_call_to_decl(st.args[2].value::Symbol, st.args[3], mod))
+        elseif st isa Expr && st.head === :call &&
+               st.args[1] ∈ (:FullInformation, :Shannon, :StickyInformation, :CognitiveDiscounting, :NoisyChannel)
+            push!(info_exprs, _parse_info_call_to_decl(:default, st, mod))
         else
             throw(SpecificationError(
-                "@information: expected `:name => Shannon(...)` or `@information :name begin ... end`, got `$st`.";
+                "@information: expected `:name => Shannon(...)`, `Shannon(...)`, or `@information :name begin ... end`, got `$st`.";
                 context="@information"))
         end
     end

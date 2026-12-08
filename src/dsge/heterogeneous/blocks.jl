@@ -179,8 +179,11 @@ const _HETBLOCK_OUTPUT_KIND = Dict{Symbol,Symbol}(
     :C => :consumption, :c => :consumption, :consumption => :consumption,
     :K => :savings, :A => :savings, :B => :savings,
     :assets => :savings, :a => :savings, :savings => :savings,
+    :liquid => :liquid, :liquid_savings => :liquid,
+    :illiquid => :illiquid, :illiquid_savings => :illiquid,
     :N => :labor, :n => :labor, :hours => :labor,
-    :labor => :labor, :L => :labor, :efficiency_labor => :labor,
+    :labor => :labor, :L => :labor, :L_s => :labor,
+    :L_supply => :labor, :efficiency_labor => :labor,
 )
 
 """
@@ -267,12 +270,19 @@ function HetBlock(ss::HASteadyState{T}, individual::IndividualProblem{T},
     end
 
     c_ss = ss.policies[:consumption]
-    a_ss = ss.policies[:savings]
     D_ss = _normalized_distribution(ss)
-    n_ss = any(_ssj_needs_labor, outputs) ?
-           labor_policy(individual, grid, income, ss.prices, c_ss) : nothing
-    ss_out = Dict{Symbol,T}(o => dot(_ssj_outcome_vector(o, c_ss, a_ss, n_ss, income), D_ss)
-                            for o in outputs)
+    ss_out = if grid.n_dims == 2
+        b_ss = ss.policies[:liquid_savings]
+        a_ss = ss.policies[:illiquid_savings]
+        Dict{Symbol,T}(o => dot(_ssj_outcome_vector_two_asset(o, c_ss, b_ss, a_ss), D_ss)
+                       for o in outputs)
+    else
+        a_ss = ss.policies[:savings]
+        n_ss = any(_ssj_needs_labor, outputs) ?
+               labor_policy(individual, grid, income, ss.prices, c_ss) : nothing
+        Dict{Symbol,T}(o => dot(_ssj_outcome_vector(o, c_ss, a_ss, n_ss, income), D_ss)
+                       for o in outputs)
+    end
     ss_in = Dict{Symbol,T}(i => ss.prices[i] for i in inputs)
 
     return HetBlock{T}(name, inputs, outputs, ss, individual, grid, income,
@@ -424,9 +434,39 @@ struct SSJModel{T<:AbstractFloat}
     ss_values::Dict{Symbol,T}
 end
 
+struct SSJInformationBlock{T<:AbstractFloat, B<:AbstractSSJBlock, I<:AbstractInformationStructure} <: AbstractSSJBlock
+    name::Symbol
+    inputs::Vector{Symbol}
+    outputs::Vector{Symbol}
+    ss_inputs::Dict{Symbol,T}
+    ss_outputs::Dict{Symbol,T}
+    block::B
+    info::I
+end
+
 _block_eltype(::SimpleBlock{T}) where {T} = T
 _block_eltype(::HetBlock{T}) where {T} = T
 _block_eltype(::MitBlock{T}) where {T} = T
+_block_eltype(::SSJInformationBlock{T}) where {T} = T
+
+function with_information(b::AbstractSSJBlock, info::AbstractInformationStructure)
+    base = b isa SSJInformationBlock ? b.block : b
+    info isa FullInformation && return base
+    T = _block_eltype(base)
+    return SSJInformationBlock{T,typeof(base),typeof(info)}(
+        base.name, copy(base.inputs), copy(base.outputs),
+        copy(base.ss_inputs), copy(base.ss_outputs), base, info)
+end
+
+function block_jacobian(b::SSJInformationBlock{T}, T_horizon::Int) where {T<:AbstractFloat}
+    J_raw = block_jacobian(b.block, T_horizon)
+    b.info isa FullInformation && return J_raw
+    out = Dict{Tuple{Symbol,Symbol},Matrix{T}}()
+    for (k, M) in J_raw
+        out[k] = Matrix{T}(apply_information(M, b.info))
+    end
+    return out
+end
 
 """
     combine_blocks(blocks...; name=:ssj_model, ss_tol=1e-6) -> SSJModel
@@ -675,23 +715,55 @@ function _block_evaluate(b::HetBlock{T}, input_paths::Dict{Symbol,Vector{T}},
                          T_horizon::Int) where {T<:AbstractFloat}
     Th = T_horizon
     ss = b.steady_state
-    c_ss = ss.policies[:consumption]
     D = _normalized_distribution(ss)
 
+    if b.grid.n_dims == 2
+        c_store = Vector{Array{T,3}}(undef, Th)
+        b_store = Vector{Array{T,3}}(undef, Th)
+        a_store = Vector{Array{T,3}}(undef, Th)
+        V_next = copy(ss.value_fn)
+        prices_t = copy(ss.prices)
+        for t in Th:-1:1
+            for i in b.inputs
+                prices_t[i] = input_paths[i][t]
+            end
+            c_now, b_now, a_now, _, V_now = _two_asset_hh_solve(
+                b.individual, b.grid, b.income, prices_t; hh_solver=:egm,
+                max_iter=1, tol=T(1e-8), howard_steps=0, init_value=V_next)
+            c_store[t] = c_now
+            b_store[t] = b_now
+            a_store[t] = a_now
+            V_next = V_now
+        end
+        out = Dict{Symbol,Vector{T}}(o => zeros(T, Th) for o in b.outputs)
+        for t in 1:Th
+            for o in b.outputs
+                out[o][t] = dot(_ssj_outcome_vector_two_asset(o, c_store[t], b_store[t], a_store[t]), D)
+            end
+            if t < Th
+                D = _build_transition_matrix(b_store[t], a_store[t], b.grid, b.income) * D
+            end
+        end
+        return out
+    end
+
+    c_ss = ss.policies[:consumption]
     # ── Backward pass: policies from the terminal steady state back to date 1 ─
     c_store = Vector{Matrix{T}}(undef, Th)
     a_store = Vector{Matrix{T}}(undef, Th)
     c_next = c_ss
-    prices_t = copy(ss.prices)
+    prices_next = copy(ss.prices)
     for t in Th:-1:1
+        prices_t = copy(ss.prices)
         for i in b.inputs
             prices_t[i] = input_paths[i][t]
         end
         c_now, a_now = _egm_backward_step(b.individual, b.grid, b.income,
-                                          prices_t, c_next)
+                                          prices_t, c_next; prices_next=prices_next)
         c_store[t] = c_now
         a_store[t] = a_now
         c_next = c_now
+        prices_next = prices_t
     end
 
     # ── Forward pass: distribution from the initial stationary distribution ──
@@ -715,6 +787,11 @@ function _block_evaluate(b::HetBlock{T}, input_paths::Dict{Symbol,Vector{T}},
         end
     end
     return out
+end
+
+function _block_evaluate(b::SSJInformationBlock{T}, input_paths::Dict{Symbol,Vector{T}},
+                         T_horizon::Int) where {T<:AbstractFloat}
+    return _block_evaluate(b.block, input_paths, T_horizon)
 end
 
 function _block_evaluate(b::MitBlock{T}, input_paths::Dict{Symbol,Vector{T}},

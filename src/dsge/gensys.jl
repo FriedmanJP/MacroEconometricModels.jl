@@ -172,8 +172,8 @@ an unknown kind errors naming the type.
 function _solve_by_agent_kind(spec::ModelSpec; kwargs...)
     n_agents = length(spec.agents)
     n_agents == 0 && return nothing
-    # Household GE (one or many) is `_ha_solve`, never this dispatcher.
-    has_kind(spec, HouseholdSystem) && return nothing
+    # Household GE (one or many) is `_ha_solve`, never this single-agent dispatcher.
+    _spec_has_household(spec) && return nothing
     if n_agents > 1
         throw(ArgumentError(
             "solve: multiple agent populations (" *
@@ -181,28 +181,16 @@ function _solve_by_agent_kind(spec::ModelSpec; kwargs...)
             ") are not supported yet (#651). " *
             "Use agents_of(spec, S) to address each kind."))
     end
-    if has_kind(spec, DCEGMSystem)
-        return dcegm_solve(only(agents_of(spec, DCEGMSystem)).problem; kwargs...)
-    elseif has_kind(spec, LifeCycleSystem)
-        return lifecycle_steady_state(only(agents_of(spec, LifeCycleSystem)).model; kwargs...)
-    elseif has_kind(spec, ContinuousHouseholdSystem)
-        m = only(agents_of(spec, ContinuousHouseholdSystem)).model
-        return m isa CTTwoAsset ? ct_two_asset_ge(m; kwargs...) : ct_steady_state(m; kwargs...)
-    end
-    kind = typeof(only(values(spec.agents)))
-    throw(ArgumentError("solve: no solver for agent kind $kind"))
+    return _agent_solve_dispatch(only(values(spec.agents)), spec; kwargs...)
 end
 
 """
     solve(spec::ModelSpec{T}; method=:gensys, kwargs...) -> DSGESolution or PerfectForesightPath or PerturbationSolution
 
-Solve a DSGE model. Dispatch is by `has_kind`, never by the agent key
-name: one or more `HouseholdSystem`s → `_ha_solve` (SSJ DAG via
-[`combine_blocks`](@ref); agent FOCs never enter gensys),
-`DCEGMSystem` → `dcegm_solve`, `LifeCycleSystem` → `lifecycle_steady_state`,
-`ContinuousHouseholdSystem` → `ct_steady_state` / `ct_two_asset_ge`.
-`NoAgents` (including Blanchard residuals from [`to_spec`](@ref)) uses
-the linear / global methods below.
+Solve a DSGE model via open-world trait dispatch on [`AbstractAgentSystem`](@ref).
+One or more `HouseholdSystem`s → `_ha_solve` (SSJ DAG via [`combine_blocks`](@ref);
+agent FOCs never enter gensys); other agent systems dispatch through
+`_agent_solve_dispatch`; `NoAgents` uses the linear / global methods below.
 
 # Methods
 - `:gensys` -- Sims (2002) QZ decomposition (default)
@@ -215,8 +203,8 @@ the linear / global methods below.
 - `:perfect_foresight` -- deterministic Newton solver
 """
 function solve(spec::ModelSpec{T}; method::Symbol=:gensys, kwargs...) where {T<:AbstractFloat}
-    if has_kind(spec, HouseholdSystem)
-        if any(a -> !(a isa HouseholdSystem), values(spec.agents))
+    if _spec_has_household(spec)
+        if any(a -> !_agent_is_household(a), values(spec.agents))
             throw(ArgumentError(
                 "solve: mixed agent kinds (" *
                 join(string.(keys(spec.agents)), ", ") *

@@ -1782,6 +1782,103 @@ function block_transition(b::EquationBlock, input_paths::AbstractDict, ss,
     return Dict{Symbol,Vector{Float64}}(out => paths[out] for out in b.ir.outputs)
 end
 
+function _resolve_info_decl_runtime(inf::InformationDecl, params::AbstractDict)
+    inf.kind === :full && return FullInformation()
+    # Evaluate any parameter bindings against params
+    pnames = Symbol[Symbol(k) for k in keys(params)]
+    pidx = Dict{Symbol,Int}(pnames[i] => i for i in eachindex(pnames))
+    θ = Float64[Float64(params[p]) for p in pnames]
+    eval_se = function (se::SymExpr)
+        if se.kind === :const
+            return Float64(se.val)
+        elseif (se.kind === :ident || se.kind === :param) && haskey(pidx, se.val::Symbol)
+            return θ[pidx[se.val::Symbol]]
+        end
+        # Convert bare :ident nodes to :param for TapeKernel evaluation
+        se_p = _ident_to_param_symexpr(se, pidx)
+        k = compile_tape(SymExpr[se_p], Dict{Symbol,Int}(), Dict{Symbol,Int}(), pidx;
+                         n_endog=0, n_exog=0, n_params=length(pidx))
+        F = Vector{Float64}(undef, 1)
+        empty_v = Float64[]
+        residual!(F, k, empty_v, empty_v, empty_v, empty_v, θ)
+        return F[1]
+    end
+    pdict = Dict{Symbol,Float64}()
+    for (k, se) in inf.param_bindings
+        pdict[k] = eval_se(se)
+    end
+    if inf.kind === :shannon
+        cap = haskey(pdict, :capacity) ? pdict[:capacity] :
+              (inf.structure isa Shannon ? inf.structure.capacity : nothing)
+        cst = haskey(pdict, :cost) ? pdict[:cost] :
+              (inf.structure isa Shannon ? inf.structure.cost : nothing)
+        if cap !== nothing && cst !== nothing
+            cst = nothing
+        end
+        rn = haskey(pdict, :rho_news) ? pdict[:rho_news] :
+             (inf.structure isa Shannon ? inf.structure.rho_news : 0.8)
+        units = inf.structure isa Shannon ? inf.structure.units :
+                (get(pdict, :__units, 1.0) >= 0.5 ? :bits : :nats)
+        noise = inf.structure isa Shannon ? inf.structure.noise : inf.noise
+        return Shannon(; capacity=cap, cost=cst, units=units, noise=noise, rho_news=rn)
+    elseif inf.kind === :sticky
+        lam = haskey(pdict, :lambda) ? pdict[:lambda] :
+              (inf.structure isa StickyInformation ? inf.structure.lambda : 0.25)
+        return StickyInformation(lam; noise=inf.noise)
+    elseif inf.kind === :cognitive || inf.kind === :cognitive_discounting
+        m = haskey(pdict, :m) ? pdict[:m] :
+            (inf.structure isa CognitiveDiscounting ? inf.structure.m : 0.85)
+        return CognitiveDiscounting(m; noise=inf.noise)
+    elseif (inf.kind === :noisy || inf.kind === :noisy_channel) && inf.structure isa NoisyChannel
+        return inf.structure
+    end
+    return inf.structure === nothing ? FullInformation() : inf.structure
+end
+
+function _ident_to_param_symexpr(se::SymExpr, pidx::Dict{Symbol,Int})::SymExpr
+    if se.kind === :ident && haskey(pidx, se.val::Symbol)
+        return sym_param(se.val::Symbol)
+    elseif se.kind === :call
+        return sym_call(se.val::Symbol, SymExpr[_ident_to_param_symexpr(a, pidx) for a in se.args])
+    end
+    return se
+end
+
+function block_information(b::EquationBlock, params::AbstractDict=block_parameters(b))
+    isempty(b.ir.information) && return FullInformation()
+    merged = merge(block_parameters(b), Dict{Symbol,Float64}(Symbol(k) => Float64(v) for (k, v) in params))
+    return _resolve_info_decl_runtime(b.ir.information[1], merged)
+end
+
+function block_information(b::AgentBlock, params::AbstractDict=block_parameters(b))
+    b.ir.information === nothing && return FullInformation()
+    merged = merge(block_parameters(b), Dict{Symbol,Float64}(Symbol(k) => Float64(v) for (k, v) in params))
+    return _resolve_info_decl_runtime(b.ir.information, merged)
+end
+
+function block_jacobian(b::EquationBlock, T_horizon::Int;
+                        inputs::Union{Nothing,AbstractDict}=nothing,
+                        params::Union{Nothing,AbstractDict}=nothing,
+                        ss=nothing,
+                        eps::Real=1e-5)
+    # Use base central-difference MIT Jacobian, then apply inline @information if present
+    J = invoke(block_jacobian, Tuple{AbstractBlock,Int}, b, T_horizon;
+               inputs=inputs, params=params, ss=ss, eps=eps)
+    param_dict = block_parameters(b)
+    if params !== nothing
+        for (k, v) in params
+            param_dict[Symbol(k)] = Float64(v)
+        end
+    end
+    info = block_information(b, param_dict)
+    info isa FullInformation && return J
+    out = Dict{Tuple{Symbol,Symbol},Matrix{Float64}}()
+    for (k, M) in J
+        out[k] = Matrix{Float64}(apply_information(M, info))
+    end
+    return out
+end
+
 # =============================================================================
 # Economy Container & Open-World Multi-Block GE SSJ Assembly
 # =============================================================================
@@ -2002,4 +2099,20 @@ function economy_ssj_jacobian(
 
     G_U = -(H_U \ H_Z)
     return (H_U=H_U, H_Z=H_Z, G_U=G_U, steady_state=ss_vals, total_J=total_J)
+end
+
+function with_information(econ::Economy, pairs::Pair{Symbol,<:AbstractInformationStructure}...)
+    isempty(pairs) && return econ
+    info_map = Dict{Symbol,AbstractInformationStructure}(pairs...)
+    bnames = Set{Symbol}(block_name(b) for b in econ.blocks)
+    for k in keys(info_map)
+        k in bnames || throw(SpecificationError(
+            "with_information: block `:$k` not found in economy `:$(econ.name)` (available: $(sort!(collect(bnames)))).";
+            context="with_information"))
+    end
+    new_blocks = Tuple(
+        haskey(info_map, block_name(b)) ? with_information(b, info_map[block_name(b)]) : b
+        for b in econ.blocks
+    )
+    return Economy{typeof(new_blocks),Nothing}(econ.name, new_blocks, econ.ir, nothing)
 end

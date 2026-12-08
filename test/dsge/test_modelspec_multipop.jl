@@ -102,16 +102,18 @@ end
     @test all(isfinite, ir.paths[:r])  # T159: kept (residual identity below pins the solve)
     @test maximum(abs, gej.H_U * ir.paths[:r] .+ gej.H_Z * dw) < 1e-8
 
-    # irf/fevd still assume a unique household; they name #651 until retargeted.
-    err_irf = try
-        irf(sol, 8)
-        ErrorException("expected irf to throw")
-    catch e
-        e
-    end
-    @test err_irf isa ArgumentError
-    @test occursin("#651", sprint(showerror, err_irf))
-    @test occursin("agents_of", sprint(showerror, err_irf))
+    # Multi-population irf/fevd/simulate/variables now work via obs_names (#999).
+    @test sol.variables == ["r"]
+    ir_mp = irf(sol, 8)
+    @test ir_mp isa ImpulseResponse
+    @test ir_mp.variables == ["r"]
+    @test size(ir_mp.values) == (8, 1, 1)
+    @test ir_mp.values[1, 1, 1] ≈ sol.D_obs[1, 1] atol=1e-10
+    fv_mp = fevd(sol, 8)
+    @test fv_mp.variables == ["r"]
+    sim_mp = simulate(sol, 10; shock_draws=reshape([1.0; zeros(9)], 10, 1))
+    @test size(sim_mp) == (10, 1)
+    @test sim_mp[1, 1] ≈ sol.D_obs[1, 1] atol=1e-10
 end
 
 @testset "G-17: callers that assume one household name #651" begin

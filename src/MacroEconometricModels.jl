@@ -352,6 +352,7 @@ include("structural/dsl/tape_kernel.jl")
 include("structural/dsl/symbolic_foc.jl")
 include("structural/dsl/passes.jl")
 include("structural/dsl/block_macro.jl")
+include("structural/dsl/agent_macro.jl")
 
 # DSGE models
 include("dsge/ir.jl")             # ModelSpec + IR first — solution structs in types.jl hold ModelSpec
@@ -676,6 +677,10 @@ include("counterfactual/irf_target.jl")
 include("counterfactual/model_dsge.jl")
 include("counterfactual/model_ha.jl")
 include("counterfactual/behavioral.jl")
+# Pillar 8 Unified Agent Blocks, Typed Solvers & Presets Library (DSL-03, #999)
+include("structural/dsl/agent_blocks.jl")
+include("structural/dsl/agent_solvers.jl")
+include("structural/presets/Presets.jl")
 include("counterfactual/counterfactual.jl")
 include("counterfactual/optimal_policy.jl")
 include("counterfactual/moments.jl")
@@ -874,6 +879,18 @@ export economy_steady_state, economy_ssj_jacobian
 export @block, @model, sym_diff, OptimizeFOCPass
 export EconomySteadyState, steady_state, steady_state_sensitivity
 export shock_covariance, transition, extract_lqg_ri
+# Pillar 8 Unified @agent Grammar, Pre-GE Information, Typed Solvers & Presets (DSL-03, #999)
+export @agent, apply_information, with_information, block_information
+export InformationDecoratedBlock, AgentInformationBlock
+export RouwenhorstProcess, Rouwenhorst, TauchenProcess, Tauchen
+export PoissonJump, DiscreteMarkov, UniformProcess, discretize_process
+export DoubleExpGrid, GeometricGrid, UniformGrid, PowerGrid, build_grid
+export DiscreteHAAgentBlock, ContinuousTimeAgentBlock, LifeCycleAgentBlock
+export DCEGMAgentBlock, LumpyFirmAgentBlock, IntermediaryAgentBlock
+export EGM, TwoAssetEGM, DCEGM, HowardVFI, UpwindHJB, LifeCycleEGM
+export SSJ, Reiter, KrusellSmith, Perturbation, Projection, PFI, VFI, RationalInattention
+export MultiBlockSteadyState, SSJEconomySolution, EconomyTransition
+export Presets
 
 # Types
 export ModelSpec, NamedEquation, NoAgents, AbstractAgentSystem, ModelIR, HouseholdSystem

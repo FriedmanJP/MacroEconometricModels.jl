@@ -92,6 +92,15 @@ aggregation(::FirmSystem) = Pair{Symbol,Function}[
     :Y => (μ, x) -> sum(μ .* x),
 ]
 
+# Open-world AbstractAgentSystem trait dispatch (DSL-03, #999)
+_agent_family_name(::FirmSystem) = "FirmSystem"
+function _agent_check_estimable(::FirmSystem, fn::Symbol, ::ModelSpec)
+    throw(ArgumentError(
+        "$fn has no estimation support for agent kind FirmSystem. " *
+        "Build the aggregate spec without the agent payload, or use " *
+        "khan_thomas_* for calibration."))
+end
+
 # =============================================================================
 # Khan–Thomas 2008 calibration (Econometrica 76(2), Table 1)
 # =============================================================================

@@ -632,31 +632,24 @@ residuals on shipped examples are not an OccBin system. Continuous-time
 state constraints stay in the HJB.
 """
 function _occbin_check_kind!(spec::ModelSpec, var::Union{Symbol,Nothing})
-    if has_kind(spec, ContinuousHouseholdSystem)
-        _occbin_ha_error("OccBin does not apply to continuous-time households; " *
-            "the state constraint lives in the HJB, not OccBin.")
+    isempty(spec.agents) && return nothing
+    for a in values(spec.agents)
+        _agent_check_occbin(a, spec, var)
     end
-    if has_kind(spec, DCEGMSystem) || has_kind(spec, LifeCycleSystem)
-        _occbin_ha_error("OccBin is not implemented for this agent kind; it " *
-            "applies to HA aggregate equations that include a nominal policy rate.")
-    end
-    has_kind(spec, HouseholdSystem) || return nothing
-    ok = spec.n_endog > 0 && var !== nothing &&
-         var in _OCCBIN_HA_NOMINAL && var in spec.endog
-    ok || _occbin_ha_error(
-        "OccBin on heterogeneous-agent models requires a nominal policy rate " *
-        "(:i or :R) in the aggregate equations (n_endog > 0). Shipped real-HANK " *
-        "examples have real r only, and n_endog == 0 is partial GE.")
     return nothing
 end
 
 _occbin_check_kind!(spec::ModelSpec, c, ::Type{T}) where {T} =
     _occbin_check_kind!(spec, _occbin_constraint_var(c, T))
 
-"""Strip `HouseholdSystem` so gensys / SS see only the named aggregate residuals."""
+"""Prepare aggregate residual view for legacy ModelSpec OccBin via trait dispatch."""
 function _occbin_aggregate_spec(spec::ModelSpec{T}) where {T<:AbstractFloat}
-    has_kind(spec, HouseholdSystem) || return spec
-    return _copy_model_spec(spec; agents=NamedTuple())
+    isempty(spec.agents) && return spec
+    work = spec
+    for a in values(spec.agents)
+        work = _agent_occbin_work_spec(a, work)
+    end
+    return work
 end
 
 function _occbin_prepare_spec(spec::ModelSpec{T}) where {T<:AbstractFloat}

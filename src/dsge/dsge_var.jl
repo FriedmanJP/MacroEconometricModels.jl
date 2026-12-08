@@ -1204,12 +1204,12 @@ function _dsgevar_normalize_prior(priors::DSGEPrior, ::Type{T}) where {T<:Abstra
 end
 
 function _dsgevar_check_spec_estimable(spec::ModelSpec)
-    if has_kind(spec, FirmSystem) || has_kind(spec, IntermediarySystem) ||
-       has_kind(spec, DCEGMSystem) || has_kind(spec, LifeCycleSystem) ||
-       has_kind(spec, ContinuousHouseholdSystem) ||
-       (spec.n_endog == 0 && !has_kind(spec, HouseholdSystem))
+    for a in values(spec.agents)
+        _agent_check_dsge_var(a, spec)
+    end
+    if spec.n_endog == 0 && !_spec_has_household(spec)
         throw(ArgumentError(
-            "estimate_dsge_var does not support this ModelSpec agent family"))
+            "estimate_dsge_var does not support empty-residual ModelSpec (n_endog == 0)"))
     end
     return nothing
 end

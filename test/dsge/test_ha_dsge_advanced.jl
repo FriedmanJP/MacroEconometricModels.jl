@@ -85,10 +85,15 @@ const _HUG_SS_M2 = compute_steady_state(_HUG_SPEC_M2; max_iter=FAST ? 80 : 200, 
         )
 
         ll_val = ll_fn([0.36])
-        # `_ssj_realize` stabilizes `G1` (max|eig| ≤ 0.999) and consistently sets `eu = [1, 1]`,
-        # so the reduced KS-SSJ Kalman likelihood is finite.
+        # `_ssj_realize` stabilizes `G1` (max|eig| ≤ 0.999), scales `impact` by the model's
+        # `sigma_z` (#999), and sets `eu = [1, 1]`, so the continuous Gaussian Kalman
+        # log-likelihood is finite (and may be positive when σ < 1/√(2π)).
         @test isfinite(ll_val)
-        @test ll_val < 0
+        ll_fn_far = MacroEconometricModels._build_ha_likelihood_fn(
+            spec, param_names, reshape(K_ss .+ 10.0 .* ones(T_data), 1, :),
+            [:K], nothing, :ssj, (T_horizon=30, n_reduced=10)
+        )
+        @test ll_fn_far([0.36]) < ll_val
 
         # Likelihood should handle bad parameter values gracefully
         ll_bad = ll_fn([0.001])  # extreme parameter
@@ -119,19 +124,26 @@ const _HUG_SS_M2 = compute_steady_state(_HUG_SPEC_M2; max_iter=FAST ? 80 : 200, 
         )
         @test H2[1, 1] ≈ 0.25  # 0.5^2
 
-        # #228/T129: an observable absent from the reduced system's aggregate outputs
-        # raises an informative error naming it (the SSJ realization exposes only :K),
-        # instead of the old silent arbitrary-index fallback.
+        # #999: multi-variable Ho-Kalman now exposes all production DAG observables (:K, :r, :w, :Y);
+        # requesting 2 observables with zero measurement error triggers StochasticSingularityError,
+        # while supplying measurement error builds the exact multi-row Z matching sol.C_obs.
+        @test "Y" in sol.variables
+        @test_throws MacroEconometricModels.StochasticSingularityError MacroEconometricModels._build_ha_observation_equation(
+            sol, [:K, :Y], nothing)
+        Z_ky, d_ky, H_ky = MacroEconometricModels._build_ha_observation_equation(
+            sol, [:K, :Y], [0.1, 0.1])
+        @test size(Z_ky) == (2, n_states)
+        y_row = findfirst(==("Y"), sol.variables)
+        @test Z_ky[2, :] ≈ sol.C_obs[y_row, :]
+        # Unknown observables still raise an informative ArgumentError naming the missing variable.
         err = try
-            MacroEconometricModels._build_ha_observation_equation(sol, [:K, :Y], nothing)
+            MacroEconometricModels._build_ha_observation_equation(sol, [:nonexistent], nothing)
             nothing
         catch e
             e
         end
         @test err isa ArgumentError
-        @test occursin("Y", err.msg)
-        @test_throws ArgumentError MacroEconometricModels._build_ha_observation_equation(
-            sol, [:nonexistent], nothing)
+        @test occursin("nonexistent", err.msg)
     end
 
     @testset "estimate_dsge_bayes dispatch" begin

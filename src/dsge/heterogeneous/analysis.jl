@@ -32,8 +32,12 @@ using Random
 # (K and Z are explicit states), so its coordinate names are reported.
 function _ha_obs_names(sol::HADSGESolution)
     n_out = size(sol.C_obs, 1)
+    if !isempty(sol.obs_names) && length(sol.obs_names) == n_out
+        return copy(sol.obs_names)
+    end
     if sol.method in (:ssj, :reiter)
-        name = _hh(sol.spec).model === :huggett ? "r" : "K"
+        hhs = collect(agents_of(sol.spec, HouseholdSystem))
+        name = (!isempty(hhs) && all(hh -> hh.model === :huggett, hhs)) ? "r" : "K"
         return n_out == 1 ? [name] : ["obs_$i" for i in 1:n_out]
     else
         endog = sol.linear_solution.spec.endog

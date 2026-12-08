@@ -108,9 +108,40 @@ struct LifeCycleSystem{T<:AbstractFloat} <: AbstractAgentSystem{T}
     model::LifeCycleOLG{T}
 end
 
-# Plot helpers rewritten in #634 call `_hh(ss.spec).grid` / `.income`.
-# `LifeCycleSteadyState.spec` is the `LifeCycleOLG` payload itself.
-_hh(m::LifeCycleOLG) = m
+# Open-world AbstractAgentSystem trait dispatch (DSL-03, #999)
+_agent_family_name(::LifeCycleSystem) = "life-cycle OLG"
+_agent_steady_state_dispatch(a::LifeCycleSystem, ::ModelSpec; kwargs...) =
+    lifecycle_steady_state(a.model; kwargs...)
+_agent_solve_dispatch(a::LifeCycleSystem, ::ModelSpec; kwargs...) =
+    lifecycle_steady_state(a.model; kwargs...)
+function _agent_irf_dispatch(a::LifeCycleSystem, ::ModelSpec, horizon::Int; kwargs...)
+    ss = get(kwargs, :ss, nothing)
+    ss === nothing && (ss = lifecycle_steady_state(a.model))
+    kw = Dict{Symbol,Any}(kwargs)
+    delete!(kw, :ss)
+    return irf(ss, horizon; kw...)
+end
+_agent_fevd_dispatch(a::LifeCycleSystem, spec::ModelSpec, horizon::Int; kwargs...) =
+    _fevd_from_irf(_agent_irf_dispatch(a, spec, horizon; kwargs...))
+function _agent_simulate_dispatch(a::LifeCycleSystem, ::ModelSpec, T_periods::Int; kwargs...)
+    ss = get(kwargs, :ss, nothing)
+    ss === nothing && (ss = lifecycle_steady_state(a.model))
+    kw = Dict{Symbol,Any}(kwargs)
+    delete!(kw, :ss)
+    return simulate(ss, T_periods; kw...)
+end
+function _agent_check_estimable(::LifeCycleSystem, fn::Symbol, spec::ModelSpec)
+    if fn === :estimate_dsge_bayes
+        throw(ArgumentError(_empty_residual_bayes_msg(spec)))
+    end
+    throw(ArgumentError(
+        "$fn has no residual / state-space likelihood for life-cycle OLG models " *
+        "(n_endog=$(spec.n_endog)). See #649."))
+end
+function _agent_check_occbin(::LifeCycleSystem, ::ModelSpec, ::Union{Symbol,Nothing})
+    _occbin_ha_error("OccBin is not implemented for this agent kind; it " *
+        "applies to HA aggregate equations that include a nominal policy rate.")
+end
 
 """
     to_spec(m::LifeCycleOLG; agent_name::Symbol=:households) -> ModelSpec

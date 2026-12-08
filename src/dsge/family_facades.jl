@@ -184,62 +184,28 @@ linear IRF. Continuous-time households wrap the MIT path. DCEGM uses
 `dcegm_mit` (`method=:mit`); life-cycle uses `lifecycle_transition`.
 """
 function irf(spec::ModelSpec, horizon::Int; kwargs...)
-    if has_kind(spec, DCEGMSystem)
-        eq = get(kwargs, :ss, nothing)
-        if eq === nothing
-            firm = get(kwargs, :firm, DCEGMFirm())
-            eq = dcegm_steady_state(spec, firm)
-        end
-        kw = Dict{Symbol,Any}(kwargs)
-        delete!(kw, :ss); delete!(kw, :firm)
-        return irf(eq, horizon; kw...)
-    elseif has_kind(spec, LifeCycleSystem)
-        m = only(agents_of(spec, LifeCycleSystem)).model
-        ss = get(kwargs, :ss, nothing)
-        ss === nothing && (ss = lifecycle_steady_state(m))
-        kw = Dict{Symbol,Any}(kwargs)
-        delete!(kw, :ss)
-        return irf(ss, horizon; kw...)
-    elseif has_kind(spec, ContinuousHouseholdSystem)
-        return irf(only(agents_of(spec, ContinuousHouseholdSystem)).model, horizon; kwargs...)
-    else
-        sk, rest = _split_solve_kwargs(kwargs)
-        return irf(solve(spec; sk...), horizon; rest...)
+    if length(spec.agents) == 1
+        res = _agent_irf_dispatch(only(values(spec.agents)), spec, horizon; kwargs...)
+        res !== nothing && return res
     end
+    sk, rest = _split_solve_kwargs(kwargs)
+    return irf(solve(spec; sk...), horizon; rest...)
 end
 
 function fevd(spec::ModelSpec, horizon::Int; kwargs...)
-    if has_kind(spec, DCEGMSystem) || has_kind(spec, LifeCycleSystem)
-        return _fevd_from_irf(irf(spec, horizon; kwargs...))
-    elseif has_kind(spec, ContinuousHouseholdSystem)
-        return fevd(only(agents_of(spec, ContinuousHouseholdSystem)).model, horizon; kwargs...)
-    else
-        sk, rest = _split_solve_kwargs(kwargs)
-        return fevd(solve(spec; sk...), horizon; rest...)
+    if length(spec.agents) == 1
+        res = _agent_fevd_dispatch(only(values(spec.agents)), spec, horizon; kwargs...)
+        res !== nothing && return res
     end
+    sk, rest = _split_solve_kwargs(kwargs)
+    return fevd(solve(spec; sk...), horizon; rest...)
 end
 
 function simulate(spec::ModelSpec, T_periods::Int; kwargs...)
-    if has_kind(spec, DCEGMSystem)
-        eq = get(kwargs, :ss, nothing)
-        if eq === nothing
-            firm = get(kwargs, :firm, DCEGMFirm())
-            eq = dcegm_steady_state(spec, firm)
-        end
-        kw = Dict{Symbol,Any}(kwargs)
-        delete!(kw, :ss); delete!(kw, :firm)
-        return simulate(eq, T_periods; kw...)
-    elseif has_kind(spec, LifeCycleSystem)
-        m = only(agents_of(spec, LifeCycleSystem)).model
-        ss = get(kwargs, :ss, nothing)
-        ss === nothing && (ss = lifecycle_steady_state(m))
-        kw = Dict{Symbol,Any}(kwargs)
-        delete!(kw, :ss)
-        return simulate(ss, T_periods; kw...)
-    elseif has_kind(spec, ContinuousHouseholdSystem)
-        return simulate(only(agents_of(spec, ContinuousHouseholdSystem)).model, T_periods; kwargs...)
-    else
-        sk, rest = _split_solve_kwargs(kwargs)
-        return simulate(solve(spec; sk...), T_periods; rest...)
+    if length(spec.agents) == 1
+        res = _agent_simulate_dispatch(only(values(spec.agents)), spec, T_periods; kwargs...)
+        res !== nothing && return res
     end
+    sk, rest = _split_solve_kwargs(kwargs)
+    return simulate(solve(spec; sk...), T_periods; rest...)
 end

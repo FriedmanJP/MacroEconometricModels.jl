@@ -224,6 +224,89 @@ Return a tuple of [`AbstractBlockCapability`](@ref) traits supported by `blk`.
 block_capabilities(::AbstractBlock) = ()
 
 """
+    block_information(blk::AbstractBlock) -> AbstractInformationStructure
+    block_information(blk::AbstractBlock, params::AbstractDict) -> AbstractInformationStructure
+
+Return the [`AbstractInformationStructure`](@ref) attached to `blk`
+(default: [`FullInformation`](@ref)`()`).
+"""
+block_information(::AbstractBlock) = FullInformation()
+block_information(blk::AbstractBlock, ::AbstractDict) = block_information(blk)
+
+# =============================================================================
+# Pre-GE Information Decorator Wrappers (with_information)
+# =============================================================================
+
+"""
+    InformationDecoratedBlock{B<:AbstractBlock, I<:AbstractInformationStructure} <: AbstractBlock
+
+Wrapper attaching an [`AbstractInformationStructure`](@ref) to any non-agent
+[`AbstractBlock`](@ref) so [`block_jacobian`](@ref) applies
+[`apply_information`](@ref) before GE closure while keeping
+[`block_steady_state`](@ref) unchanged.
+"""
+struct InformationDecoratedBlock{B<:AbstractBlock, I<:AbstractInformationStructure} <: AbstractBlock
+    block::B
+    info::I
+end
+
+"""
+    AgentInformationBlock{B<:AbstractAgentBlock, I<:AbstractInformationStructure} <: AbstractAgentBlock
+
+Wrapper attaching an [`AbstractInformationStructure`](@ref) to any
+[`AbstractAgentBlock`](@ref), preserving `isa AbstractAgentBlock` while applying
+[`apply_information`](@ref) inside [`block_jacobian`](@ref) before GE closure.
+"""
+struct AgentInformationBlock{B<:AbstractAgentBlock, I<:AbstractInformationStructure} <: AbstractAgentBlock
+    block::B
+    info::I
+end
+
+const _AnyInfoBlock = Union{InformationDecoratedBlock, AgentInformationBlock}
+
+function _append_info_caps(base_caps::Tuple, info::AbstractInformationStructure)
+    info isa FullInformation && return base_caps
+    caps = AbstractBlockCapability[base_caps...]
+    if !any(c -> c isa HasInformationFriction, caps)
+        push!(caps, HasInformationFriction())
+    end
+    if info isa Shannon && !any(c -> c isa HasRationalInattention, caps)
+        push!(caps, HasRationalInattention())
+    end
+    return Tuple(caps)
+end
+
+block_name(w::_AnyInfoBlock) = block_name(w.block)
+block_ports(w::_AnyInfoBlock) = block_ports(w.block)
+block_parameters(w::_AnyInfoBlock) = block_parameters(w.block)
+block_capabilities(w::_AnyInfoBlock) = _append_info_caps(block_capabilities(w.block), w.info)
+block_information(w::_AnyInfoBlock) = w.info
+block_information(w::_AnyInfoBlock, ::AbstractDict) = w.info
+block_steady_state(w::_AnyInfoBlock, inputs::AbstractDict, params::AbstractDict) =
+    block_steady_state(w.block, inputs, params)
+block_transition(w::_AnyInfoBlock, input_paths::AbstractDict, ss, params::AbstractDict, T::Int) =
+    block_transition(w.block, input_paths, ss, params, T)
+
+function block_jacobian(w::_AnyInfoBlock, T_horizon::Int; kwargs...)
+    J_raw = block_jacobian(w.block, T_horizon; kwargs...)
+    w.info isa FullInformation && return J_raw
+    out = Dict{Tuple{Symbol,Symbol},Matrix{Float64}}()
+    for (k, M) in J_raw
+        out[k] = Matrix{Float64}(apply_information(M, w.info))
+    end
+    return out
+end
+
+function with_information(blk::AbstractBlock, info::AbstractInformationStructure)
+    base = blk isa _AnyInfoBlock ? blk.block : blk
+    info isa FullInformation && return base
+    if base isa AbstractAgentBlock
+        return AgentInformationBlock(base, info)
+    end
+    return InformationDecoratedBlock(base, info)
+end
+
+"""
     block_steady_state(blk::AbstractBlock, inputs::AbstractDict, params::AbstractDict) -> Dict{Symbol,Float64}
 
 Evaluate the steady-state outputs of `blk` given steady-state `inputs` and `params`.

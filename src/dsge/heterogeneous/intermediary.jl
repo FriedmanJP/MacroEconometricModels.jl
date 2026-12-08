@@ -416,6 +416,7 @@ function intermediary_pe(sys::IntermediarySystem{T};
     V_new = similar(V)
     converged = false
     final_iter = 0
+    max_diff = T(Inf)
     l_cap = T(l_cap_mult) * n_grid[end]
 
     for iter in 1:max_iter
@@ -463,7 +464,7 @@ function intermediary_pe(sys::IntermediarySystem{T};
             break
         end
     end
-    if !converged
+    if !converged && max_iter > 1
         @warn "intermediary VFI did not converge after $max_iter iterations (||ΔV||_∞ = $max_diff, tol = $tol)"
     end
 
@@ -805,15 +806,19 @@ function irf(ss::IntermediarySteadyState{T}, horizon::Int;
 end
 
 # =============================================================================
-# solve / compute_steady_state dispatch (gensys.jl is mutex — extend here)
+# Open-world AbstractAgentSystem trait dispatch (DSL-03, #999)
 # =============================================================================
 
-# gensys.jl is mutex and owns `_solve_by_agent_kind(::ModelSpec)`. A method
-# whose `A` is exactly one `IntermediarySystem` is more specific and does not
-# overwrite the generic router (precompile forbids overwrite).
-function _solve_by_agent_kind(spec::ModelSpec{T, NamedTuple{K, Tuple{IntermediarySystem{T}}}};
-                              kwargs...) where {T<:AbstractFloat, K}
-    return intermediary_steady_state(only(values(spec.agents)); kwargs...)
+_agent_family_name(::IntermediarySystem) = "IntermediarySystem"
+_agent_steady_state_dispatch(a::IntermediarySystem, ::ModelSpec; kwargs...) =
+    intermediary_steady_state(a; kwargs...)
+_agent_solve_dispatch(a::IntermediarySystem, ::ModelSpec; kwargs...) =
+    intermediary_steady_state(a; kwargs...)
+function _agent_check_estimable(::IntermediarySystem, fn::Symbol, ::ModelSpec)
+    throw(ArgumentError(
+        "$fn has no estimation support for agent kind IntermediarySystem. " *
+        "Build the aggregate spec without the agent payload, or use " *
+        "intermediary_* for calibration."))
 end
 
 # =============================================================================

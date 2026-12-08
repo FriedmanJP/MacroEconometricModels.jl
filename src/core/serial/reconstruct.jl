@@ -585,6 +585,7 @@ function _from_serializable(::Type{HADSGESolution}, p::AbstractDict, ::Int)
     T <: AbstractFloat || (T = Float64)
     jac_raw = _deser_field(p["jacobians"])
     jacobians = jac_raw === nothing ? nothing : _ha_symbol_mat_dict(T, jac_raw)
+    obs_names = haskey(p, "obs_names") ? collect(String, p["obs_names"]) : String[]
     HADSGESolution{T}(
         ss,
         _deser_field(p["linear_solution"]),
@@ -597,6 +598,7 @@ function _from_serializable(::Type{HADSGESolution}, p::AbstractDict, ::Int)
         jacobians,
         Matrix{T}(_deser_field(p["C_obs"])),
         Matrix{T}(_deser_field(p["D_obs"])),
+        obs_names,
     )
 end
 

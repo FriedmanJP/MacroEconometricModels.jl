@@ -55,7 +55,7 @@ function compute_steady_state(spec::ModelSpec{T};
         algorithm=nothing,
         linear_solver=nothing,
         kwargs...) where {T<:AbstractFloat}
-    if has_kind(spec, HouseholdSystem)
+    if _spec_has_household(spec)
         initial_guess !== nothing && throw(ArgumentError(
             "compute_steady_state: initial_guess is for residual-based RA models, not household-agent specs"))
         ss_fn !== nothing && throw(ArgumentError(
@@ -74,8 +74,13 @@ function compute_steady_state(spec::ModelSpec{T};
             "agents_of(spec, HouseholdSystem) to address each population."))
         return _ha_compute_steady_state(spec; kwargs...)
     end
-    kind_sol = _solve_by_agent_kind(spec; kwargs...)
-    kind_sol !== nothing && return kind_sol
+    if !isempty(spec.agents)
+        length(spec.agents) > 1 && throw(ArgumentError(
+            "compute_steady_state: multiple agent populations (" *
+            join(string.(keys(spec.agents)), ", ") *
+            ") are not supported yet (#651)."))
+        return _agent_steady_state_dispatch(only(values(spec.agents)), spec; kwargs...)
+    end
 
     n = spec.n_endog
 

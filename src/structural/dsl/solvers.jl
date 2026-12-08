@@ -243,13 +243,34 @@ Supports:
   inequalities via built-in `MadNLPCore` / `Optim.Fminbox` / `NLopt`),
 - pure-Julia Powell Dogleg Trust-Region with exact `ForwardDiff` Jacobians.
 """
+function _economy_has_agents(econ::Economy)::Bool
+    return any(b -> b isa AbstractAgentBlock, econ.blocks)
+end
+
+function _economy_is_multi_block_dag(econ::Economy)::Bool
+    isempty(econ.blocks) && return false
+    _economy_has_agents(econ) && return true
+    any(b -> !(b isa EquationBlock), econ.blocks) && return true
+    if length(econ.blocks) > 1 && any(b -> !isempty(block_ports(b).inputs) || !isempty(block_ports(b).outputs), econ.blocks)
+        return true
+    end
+    return false
+end
+
 function steady_state(
     econ::Economy;
     initial_guess::Union{Nothing,AbstractVector{<:Real}}=nothing,
-    solver::Union{Nothing,Symbol}=nothing,
+    solver::Union{Nothing,Symbol,AbstractSolver}=nothing,
     validate::Bool=true,
     tol::Real=1e-10,
+    kwargs...,
 )
+    if _economy_is_multi_block_dag(econ)
+        return _multi_block_steady_state(econ;
+            initial_guess=initial_guess, solver=solver, tol=tol, kwargs...)
+    end
+    solver_sym = solver isa Symbol || solver === nothing ? solver :
+        throw(ArgumentError("steady_state: RA residual model expects Symbol solver (:native, :madnlp, :optim, :nlopt), got $(typeof(solver))."))
     ce = _ensure_compiled(econ)
     ny = length(ce.endog)
     ne = length(ce.exog)
@@ -380,12 +401,12 @@ function steady_state(
     end
 
     # Case 3: Constrained steady state (box bounds / nonlinear inequalities via MadNLPCore / Optim / NLopt)
-    if has_noncomp_cons || solver !== nothing
+    if has_noncomp_cons || solver_sym !== nothing
         cons_dsge = _constraints_to_dsge(ce, θ_full; include_complementarity_as_bound=false)
         if !isempty(cons_dsge)
             tmp_ss = EconomySteadyState(x0, _extract_original_levels(ce, x0), θ_free, Inf, false, econ)
             spec = _economy_to_modelspec(econ, tmp_ss; include_steady_state=false)
-            spec_ss = compute_steady_state(spec; initial_guess=x0, constraints=cons_dsge, solver=solver)
+            spec_ss = compute_steady_state(spec; initial_guess=x0, constraints=cons_dsge, solver=solver_sym)
             y_ss = spec_ss.steady_state
             F_chk = residual(ce.kernel, y_ss, y_ss, y_ss, ε0, θ_full)
             rnorm = isempty(F_chk) ? 0.0 : maximum(abs, F_chk)
@@ -817,11 +838,14 @@ function solve(
     econ::Economy;
     method::Symbol=:auto,
     order::Int=1,
-    ss::Union{Nothing,EconomySteadyState}=nothing,
+    ss=nothing,
     strategic_complementarity::Real=0.85,
     horizon::Int=40,
     kwargs...,
 )
+    if _economy_is_multi_block_dag(econ)
+        return _multi_block_solve(econ; method=method, ss=ss, kwargs...)
+    end
     # Automatic LQG RI dispatch when @optimize + @information Shannon or multi-block Shannon is present
     if (method === :auto || method === :ri) && _has_ri_spec(econ)
         ri = extract_lqg_ri(econ; ss=ss)
@@ -866,11 +890,14 @@ expressions, nonlinear inequalities via `MadNLPCore`, and complementarity bounds
 function transition(
     econ::Economy,
     shock_path::AbstractVecOrMat{<:Real};
-    ss::Union{Nothing,EconomySteadyState}=nothing,
+    ss=nothing,
     T_periods::Int=size(shock_path, 1),
     solver::Union{Nothing,Symbol}=nothing,
     kwargs...,
 )
+    if _economy_is_multi_block_dag(econ)
+        return _multi_block_transition(econ, shock_path; ss=ss, T_periods=T_periods, kwargs...)
+    end
     ce = _ensure_compiled(econ)
     ss_use = ss === nothing ? steady_state(econ) : ss
     spec = _economy_to_modelspec(econ, ss_use)
@@ -884,10 +911,14 @@ end
 function occbin_solve(
     econ::Economy,
     shock_path::AbstractVecOrMat{<:Real};
-    ss::Union{Nothing,EconomySteadyState}=nothing,
+    ss=nothing,
     nperiods::Int=size(shock_path, 1),
     maxiter::Int=100,
+    kwargs...,
 )
+    if _economy_is_multi_block_dag(econ)
+        return _multi_block_occbin_solve(econ, shock_path; ss=ss, nperiods=nperiods, maxiter=maxiter, kwargs...)
+    end
     ce = _ensure_compiled(econ)
     ss_use = ss === nothing ? steady_state(econ) : ss
     spec = _economy_to_modelspec(econ, ss_use)

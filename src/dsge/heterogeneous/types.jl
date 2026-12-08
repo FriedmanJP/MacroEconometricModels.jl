@@ -737,6 +737,28 @@ het_params(s::HouseholdSystem) = s.het_params
 ssj_inputs(::HouseholdSystem) = [:r, :w]
 ssj_outputs(s::HouseholdSystem) = first.(s.aggregation)
 
+# Open-world AbstractAgentSystem trait dispatch (DSL-03, #999)
+_agent_family_name(::HouseholdSystem) = "HouseholdSystem"
+_agent_is_household(::HouseholdSystem) = true
+_agent_supports_bayes(::HouseholdSystem) = true
+function _agent_check_estimable(::HouseholdSystem, fn::Symbol, ::ModelSpec)
+    fn === :estimate_dsge_bayes && return nothing
+    throw(ArgumentError(
+        "HA $fn is out of scope (#649); use estimate_dsge_bayes " *
+        "for HouseholdSystem specs."))
+end
+_agent_check_dsge_var(::HouseholdSystem, ::ModelSpec) = nothing
+function _agent_check_occbin(::HouseholdSystem, spec::ModelSpec, var::Union{Symbol,Nothing})
+    ok = spec.n_endog > 0 && var !== nothing &&
+         var in _OCCBIN_HA_NOMINAL && var in spec.endog
+    ok || _occbin_ha_error(
+        "OccBin on heterogeneous-agent models requires a nominal policy rate " *
+        "(:i or :R) in the aggregate equations (n_endog > 0). Shipped real-HANK " *
+        "examples have real r only, and n_endog == 0 is partial GE.")
+    return nothing
+end
+_agent_occbin_work_spec(::HouseholdSystem, spec::ModelSpec) = _copy_model_spec(spec; agents=NamedTuple())
+
 """
     _hh(spec) -> HouseholdSystem
 
@@ -986,6 +1008,16 @@ struct HADSGESolution{T<:AbstractFloat}
     jacobians::Union{Nothing,Dict{Symbol,Matrix{T}}}
     C_obs::Matrix{T}
     D_obs::Matrix{T}
+    obs_names::Vector{String}
+end
+
+function HADSGESolution{T}(steady_state, linear_solution, method, spec,
+                           reduction_basis, n_full_states, n_reduced,
+                           explained_variance, jacobians, C_obs, D_obs;
+                           obs_names::Vector{String}=String[]) where {T<:AbstractFloat}
+    return HADSGESolution{T}(steady_state, linear_solution, method, spec,
+                             reduction_basis, n_full_states, n_reduced,
+                             explained_variance, jacobians, C_obs, D_obs, obs_names)
 end
 
 # Accessors — delegate to linear_solution

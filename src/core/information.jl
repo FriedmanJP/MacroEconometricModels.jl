@@ -317,3 +317,30 @@ end
 function Base.show(io::IO, s::NoisyChannel)
     print(io, "NoisyChannel(", size(s.H, 1), "×", size(s.H, 2), ", noise=:", s.noise, ")")
 end
+
+# =============================================================================
+# Generic Information Operator & Block Decorator Interfaces
+# =============================================================================
+
+"""
+    apply_information(J::AbstractMatrix, info::AbstractInformationStructure) -> Matrix
+    apply_information(J::AbstractMatrix, sol::SimsKalmanSolution) -> Matrix
+
+Apply a sequence-space information-friction operator (`FullInformation`,
+`CognitiveDiscounting`, `StickyInformation`, `Shannon`, `NoisyChannel`, or a
+solved `SimsKalmanSolution`) to a square ``T \\times T`` rational-expectations
+sequence-space Jacobian ``J`` in ``O(T^2)`` time.
+"""
+function apply_information end
+
+"""
+    with_information(block, info::AbstractInformationStructure)
+    with_information(econ::Economy, pairs::Pair{Symbol,<:AbstractInformationStructure}...)
+
+Decorate a block (or named blocks within an [`Economy`](@ref)) with an
+[`AbstractInformationStructure`](@ref) so sequence-space Jacobians are attenuated
+by [`apply_information`](@ref) **before** general-equilibrium closure while
+leaving deterministic steady states unchanged by first-order certainty
+equivalence.
+"""
+function with_information end

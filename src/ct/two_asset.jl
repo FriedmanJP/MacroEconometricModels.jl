@@ -1272,6 +1272,33 @@ ContinuousHouseholdSystem(m::CTAiyagari{T}) where {T<:AbstractFloat} =
 ContinuousHouseholdSystem(m::CTTwoAsset{T}) where {T<:AbstractFloat} =
     ContinuousHouseholdSystem{T}(m)
 
+# Open-world AbstractAgentSystem trait dispatch (DSL-03, #999)
+_agent_family_name(::ContinuousHouseholdSystem) = "continuous-time HA"
+function _agent_steady_state_dispatch(a::ContinuousHouseholdSystem, ::ModelSpec; kwargs...)
+    m = a.model
+    return m isa CTTwoAsset ? ct_two_asset_ge(m; kwargs...) : ct_steady_state(m; kwargs...)
+end
+_agent_solve_dispatch(a::ContinuousHouseholdSystem, spec::ModelSpec; kwargs...) =
+    _agent_steady_state_dispatch(a, spec; kwargs...)
+_agent_irf_dispatch(a::ContinuousHouseholdSystem, ::ModelSpec, horizon::Int; kwargs...) =
+    irf(a.model, horizon; kwargs...)
+_agent_fevd_dispatch(a::ContinuousHouseholdSystem, ::ModelSpec, horizon::Int; kwargs...) =
+    fevd(a.model, horizon; kwargs...)
+_agent_simulate_dispatch(a::ContinuousHouseholdSystem, ::ModelSpec, T_periods::Int; kwargs...) =
+    simulate(a.model, T_periods; kwargs...)
+function _agent_check_estimable(::ContinuousHouseholdSystem, fn::Symbol, spec::ModelSpec)
+    if fn === :estimate_dsge_bayes
+        throw(ArgumentError(_empty_residual_bayes_msg(spec)))
+    end
+    throw(ArgumentError(
+        "$fn has no residual / state-space likelihood for continuous-time HA models " *
+        "(n_endog=$(spec.n_endog)). See #649."))
+end
+function _agent_check_occbin(::ContinuousHouseholdSystem, ::ModelSpec, ::Union{Symbol,Nothing})
+    _occbin_ha_error("OccBin does not apply to continuous-time households; " *
+        "the state constraint lives in the HJB, not OccBin.")
+end
+
 # =============================================================================
 # to_spec — programmatic ModelSpec adapter (G-04 / #641)
 # =============================================================================
