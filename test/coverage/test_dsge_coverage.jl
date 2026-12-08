@@ -212,10 +212,10 @@ end
     @test MacroEconometricModels._select_solver([], :ipopt) == :ipopt
     @test MacroEconometricModels._select_solver([], :path) == :path
 
-    # Without override, no NonlinearConstraint → :nonlinearsolve
+    # Without override, no NonlinearConstraint → :native
     vb = variable_bound(:y, lower=0.0)
     result = MacroEconometricModels._select_solver([vb], nothing)
-    @test result == :nonlinearsolve
+    @test result == :native
 
     # With NonlinearConstraint -> built-in :madnlp (#930)
     nc = nonlinear_constraint((y, yl, yle, e, theta) -> y[1]; label="test")

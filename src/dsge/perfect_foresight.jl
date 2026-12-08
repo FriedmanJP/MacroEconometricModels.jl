@@ -26,7 +26,9 @@ using SparseArrays
 
 Solve for the deterministic perfect foresight path given a sequence of shocks.
 
-Uses NonlinearSolve.jl as the default Newton solver with block-tridiagonal sparse Jacobian.
+Uses a built-in pure-Julia damped Newton solver with block-tridiagonal sparse Jacobian
+and O(T n³) Thomas kernel by default (optional NonlinearSolve.jl extension available via
+`solver=:nonlinearsolve` or caller-supplied SciML `algorithm=`).
 
 # Keywords
 - `T_periods::Int=100` — number of simulation periods
@@ -35,8 +37,8 @@ Uses NonlinearSolve.jl as the default Newton solver with block-tridiagonal spars
 - `tol::Real=1e-8` — convergence tolerance (max abs residual); default is `default_abstol(Float64)`
 - `abstol::Real=tol` — absolute residual gate passed to the solver; overrides `tol` for the convergence test
 - `constraints::Vector{<:DSGEConstraint}` — variable bounds and nonlinear inequalities
-- `solver::Symbol` — `:nonlinearsolve` (default for box bounds), `:nlopt` (SLSQP), `:madnlp` (built-in sparse IPM, default for nonlinear inequalities), or optional weakdeps `:ipopt` (NLP) / `:path` (MCP); auto-detected
-- `algorithm` — NonlinearSolve.jl algorithm (default: `NewtonRaphson()`); passed through to chosen backend
+- `solver::Symbol` — `:native` (default pure-Julia damped Newton; escalates to projected Newton on binding box bounds), `:nlopt` (SLSQP), `:madnlp` (built-in sparse IPM, default for nonlinear inequalities), or optional weakdeps `:nonlinearsolve` / `:ipopt` (NLP) / `:path` (MCP); auto-detected
+- `algorithm` — optional algorithm passed to chosen backend (passing a SciML `NonlinearSolve` algorithm routes to the optional `NonlinearSolve` extension)
 """
 function perfect_foresight(spec::ModelSpec{FT};
         T_periods::Int=100,
@@ -75,20 +77,27 @@ function perfect_foresight(spec::ModelSpec{FT};
         _validate_constraints(spec, constraints)
         chosen = _select_solver(constraints, solver)
 
-        if chosen == :nonlinearsolve
+        if chosen == :native || chosen == :nonlinearsolve
             any(c -> c isa NonlinearConstraint, constraints) &&
                 throw(ArgumentError(
-                    "NonlinearSolve solver cannot handle NonlinearConstraint. " *
+                    "Solver :$chosen cannot handle NonlinearConstraint. " *
                     "Use solver=:madnlp (default), solver=:nlopt, or optional solver=:ipopt for nonlinear inequality constraints."))
             lower, upper = _extract_bounds(spec, constraints)
-            pf = _nonlinearsolve_perfect_foresight(spec, T_periods, shocks;
-                        max_iter=max_iter, tol=tol, abstol=abstol,
-                        algorithm=algorithm, sparsity=sparsity)
+            if chosen == :nonlinearsolve || algorithm !== nothing
+                _check_nonlinearsolve_loaded()
+                pf = _nonlinearsolve_perfect_foresight(spec, T_periods, shocks;
+                            max_iter=max_iter, tol=tol, abstol=abstol,
+                            algorithm=algorithm, sparsity=sparsity)
+            else
+                pf = _native_perfect_foresight(spec, T_periods, shocks;
+                            max_iter=max_iter, tol=tol, abstol=abstol,
+                            sparsity=sparsity)
+            end
             # Check if bounds are violated in the unconstrained solution
             bounds_ok = true
             for t in 1:T_periods, i in 1:n
                 v = pf.path[t, i]
-                if (isfinite(lower[i]) && v < lower[i] - FT(1e-6)) ||
+                if !isfinite(v) || (isfinite(lower[i]) && v < lower[i] - FT(1e-6)) ||
                    (isfinite(upper[i]) && v > upper[i] + FT(1e-6))
                     bounds_ok = false
                     break
@@ -118,14 +127,23 @@ function perfect_foresight(spec::ModelSpec{FT};
             return _jump_perfect_foresight(spec, T_periods, shocks, constraints)
         else
             throw(ArgumentError("Unknown solver :$chosen. " *
-                "Valid options: :nonlinearsolve, :nlopt, :madnlp, :path, :ipopt"))
+                "Valid options: :native, :nonlinearsolve, :nlopt, :madnlp, :path, :ipopt"))
         end
     end
 
-    # Unconstrained: use NonlinearSolve
-    return _nonlinearsolve_perfect_foresight(spec, T_periods, shocks;
-                max_iter=max_iter, tol=tol, abstol=abstol, algorithm=algorithm,
-                sparsity=sparsity)
+    # Unconstrained: built-in pure-Julia damped Newton (or optional NonlinearSolve ext)
+    if solver === :nonlinearsolve || (solver ∈ (nothing, :native) && algorithm !== nothing)
+        _check_nonlinearsolve_loaded()
+        return _nonlinearsolve_perfect_foresight(spec, T_periods, shocks;
+                    max_iter=max_iter, tol=tol, abstol=abstol, algorithm=algorithm,
+                    sparsity=sparsity)
+    elseif solver === nothing || solver === :native
+        return _native_perfect_foresight(spec, T_periods, shocks;
+                    max_iter=max_iter, tol=tol, abstol=abstol, sparsity=sparsity)
+    else
+        throw(ArgumentError("Unknown or unsupported unconstrained perfect-foresight solver :$solver. " *
+            "Use solver=:native (default) or optional solver=:nonlinearsolve."))
+    end
 end
 
 """Warn when a perfect-foresight path has not returned to the steady state by the terminal
@@ -140,77 +158,93 @@ function _pf_terminal_warn(deviations_full::AbstractMatrix{T}, tol::Real) where 
 end
 
 # =============================================================================
-# NonlinearSolve-based perfect foresight solver
+# Built-in pure-Julia damped Newton perfect foresight solver
 # =============================================================================
 
 """
-    _nonlinearsolve_perfect_foresight(spec, T_periods, shocks;
-                                       max_iter=100, tol=1e-8, algorithm=nothing)
+    _native_perfect_foresight(spec, T_periods, shocks;
+                              max_iter=100, tol=1e-8, abstol=tol, sparsity=:auto)
 
-Solve the stacked perfect foresight system using NonlinearSolve.jl (unconstrained).
-
-Packed residual and a cached colored block-tridiagonal Jacobian. The default
-`NewtonRaphson(; linsolve=\\)` path solves each Newton step with the Thomas
-kernel (`O(T n³)`); a caller-supplied `algorithm` keeps the same Jacobian
-assembly and uses that algorithm's linear solver.
+Solve the stacked perfect foresight system using a built-in pure-Julia damped
+Newton solver over the cached colored block-tridiagonal Jacobian (`_PFStackedJac`)
+and the O(T n³) Thomas kernel (`_pf_bt_solve!`), with CSC sparse LU fallback.
 """
-function _nonlinearsolve_perfect_foresight(spec::ModelSpec{FT}, T_periods::Int,
+function _native_perfect_foresight(spec::ModelSpec{FT}, T_periods::Int,
         shocks::Matrix{FT};
-        max_iter::Int=100, tol::Real=1e-8, abstol::Real=tol, algorithm=nothing,
+        max_iter::Int=100, tol::Real=1e-8, abstol::Real=tol,
         sparsity::Symbol=:auto) where {FT<:AbstractFloat}
 
     n = spec.n_endog
-    N = T_periods * n  # total unknowns
+    N = T_periods * n
 
-    # Initial guess: all periods at steady state
-    x0 = repeat(spec.steady_state, T_periods)
+    x = repeat(spec.steady_state, T_periods)
     cache = _pf_make_cache(spec, T_periods; sparsity=sparsity)
+    J_mat = _PFStackedJac{FT}(cache.J, cache)
 
-    function pf_residual!(F, x, p)
-        _pf_residual_packed!(F, x, spec, shocks, T_periods)
-        return nothing
+    F = Vector{FT}(undef, N)
+    F_trial = Vector{FT}(undef, N)
+    x_trial = Vector{FT}(undef, N)
+    negF = Vector{FT}(undef, N)
+    dx = Vector{FT}(undef, N)
+
+    _pf_residual_packed!(F, x, spec, shocks, T_periods)
+    abstol_FT = FT(abstol)
+    resnorm = isempty(F) ? zero(FT) : maximum(abs, F)
+    converged = isfinite(resnorm) && resnorm <= abstol_FT
+    iter = 0
+
+    for k in 1:max_iter
+        converged && break
+        iter = k
+
+        _pf_assemble_jacobian!(J_mat, x, spec, shocks, T_periods, cache)
+        @. negF = -F
+        ldiv!(dx, J_mat, negF)
+        if !all(isfinite, dx)
+            break
+        end
+
+        f_norm2 = norm(F)
+        step_accepted = false
+        α = one(FT)
+        for _ls in 1:13
+            @. x_trial = x + α * dx
+            ok = true
+            try
+                _pf_residual_packed!(F_trial, x_trial, spec, shocks, T_periods)
+                ok = all(isfinite, F_trial)
+            catch e
+                (e isa DomainError || e isa InexactError) ? (ok = false) : rethrow(e)
+            end
+            if ok
+                trial_inf = isempty(F_trial) ? zero(FT) : maximum(abs, F_trial)
+                trial_norm2 = norm(F_trial)
+                if trial_inf <= abstol_FT || trial_norm2 < (one(FT) - FT(1e-4) * α) * f_norm2 || trial_inf < resnorm
+                    copyto!(x, x_trial)
+                    copyto!(F, F_trial)
+                    resnorm = trial_inf
+                    step_accepted = true
+                    break
+                end
+            end
+            α *= FT(0.5)
+        end
+
+        if !step_accepted
+            break
+        end
+        converged = resnorm <= abstol_FT
     end
 
-    function pf_jacobian!(J, x, p)
-        _pf_assemble_jacobian!(J, x, spec, shocks, T_periods, cache)
-        return nothing
-    end
-
-    # Default: native `\` so `ldiv!` on `_PFStackedJac` runs the BT kernel.
-    if algorithm === nothing
-        J_proto = _PFStackedJac{FT}(cache.J, cache)
-        alg = NonlinearSolve.NewtonRaphson(; linsolve=\)
-    else
-        J_proto = cache.J
-        alg = algorithm
-    end
-
-    nlfn = NonlinearSolve.NonlinearFunction(pf_residual!; jac=pf_jacobian!, jac_prototype=J_proto)
-    prob = NonlinearSolve.NonlinearProblem(nlfn, x0, nothing)
-
-    sol = NonlinearSolve.solve(prob, alg; abstol=FT(abstol), maxiters=max_iter)
-
-    converged = NonlinearSolve.SciMLBase.successful_retcode(sol.retcode)
     if !converged
         extra = sparsity === :auto ?
             "; sparsity detection may have dropped a kinked entry. Retry with sparsity=:dense" : ""
-        @warn "Perfect foresight solver did not converge (retcode = $(sol.retcode))$extra"
+        @warn "Perfect foresight solver did not converge (‖F‖∞ = $resnorm after $iter iterations)$extra"
     end
 
-    # Extract iteration count
-    iter = try
-        sol.stats.nsteps
-    catch
-        0
-    end
-
-    x = Vector{FT}(sol.u)
-
-    # Reshape solution into T_periods × n matrix
-    path_full = reshape(copy(x), n, T_periods)'  # T_periods × n
+    path_full = reshape(copy(x), n, T_periods)'
     deviations_full = path_full .- spec.steady_state'
 
-    # Filter to original variables if augmented
     if spec.augmented
         orig_idx = _original_var_indices(spec)
         path = Matrix{FT}(path_full[:, orig_idx])
@@ -221,7 +255,7 @@ function _nonlinearsolve_perfect_foresight(spec::ModelSpec{FT}, T_periods::Int,
     end
 
     _pf_terminal_warn(deviations_full, tol)
-    PerfectForesightPath{FT}(path, deviations, converged, iter, spec)
+    return PerfectForesightPath{FT}(path, deviations, converged, iter, spec)
 end
 
 # =============================================================================

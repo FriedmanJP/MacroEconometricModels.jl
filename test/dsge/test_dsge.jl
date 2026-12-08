@@ -12,7 +12,6 @@ using Random
 using Statistics
 import Logging
 import Distributions   # qualified: `quantile` would clash with Statistics
-import NonlinearSolve
 
 if !@isdefined(FAST)
     const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
@@ -735,13 +734,64 @@ end
     @test spec2.ss_fn !== nothing  # ss_fn propagated
 end
 
-@testset "Steady state: NonlinearSolve algorithm kwarg" begin
+@testset "Steady state: native Dogleg-TR solver (#987)" begin
     spec = AR1_SPEC_SIGMA_LOW
     spec2 = compute_steady_state(spec)
     @test spec2.steady_state[1] ≈ 0.0 atol=1e-6
 
-    spec3 = compute_steady_state(spec; algorithm=NonlinearSolve.NewtonRaphson())
+    spec3 = compute_steady_state(spec; solver=:native)
     @test spec3.steady_state[1] ≈ 0.0 atol=1e-6
+
+    # Hard nonlinear DSGE stress tests (CRRA γ=5, singular NK, domain boundary, infeasible)
+    spec_crra = @dsge begin
+        parameters: α = 0.36, β = 0.99, δ = 0.025, γ = 5.0
+        endogenous: y, c, k
+        exogenous: ε
+        y[t] = k[t-1]^α
+        c[t] + k[t] - (1 - δ) * k[t-1] = y[t]
+        c[t]^(-γ) = β * c[t+1]^(-γ) * (α * k[t]^(α - 1) + 1 - δ)
+    end
+    ss_crra = compute_steady_state(spec_crra; initial_guess=[1.0, 1.0, 1.0])
+    k_true = (0.36 / (1 / 0.99 - 1 + 0.025))^(1 / (1 - 0.36))
+    y_true = k_true^0.36
+    c_true = y_true - 0.025 * k_true
+    @test ss_crra.steady_state ≈ [y_true, c_true, k_true] rtol=1e-7
+
+    # Domain-boundary initial guess (k near 0 where step -h could cross k <= 0)
+    ss_bndry = compute_steady_state(spec_crra; initial_guess=[0.5, 0.4, 0.05])
+    @test ss_bndry.steady_state ≈ [y_true, c_true, k_true] rtol=1e-6
+
+    # Singular Jacobian (NK determinacy boundary φ_π = 1, φ_y = 0)
+    spec_sing = @dsge begin
+        parameters: β = 0.99, κ = 0.1, φ_π = 1.0, φ_y = 0.0, σ = 1.0
+        endogenous: y, π, i
+        exogenous: ε
+        y[t] = y[t+1] - (1 / σ) * (i[t] - π[t+1])
+        π[t] = β * π[t+1] + κ * y[t]
+        i[t] = φ_π * π[t] + φ_y * y[t] + ε[t]
+    end
+    ss_sing = compute_steady_state(spec_sing; initial_guess=[0.2, 0.1, 0.1])
+    @test all(isfinite, ss_sing.steady_state)
+    resnorm_sing, _ = MacroEconometricModels._ss_residual_norm(spec_sing, ss_sing.steady_state)
+    @test resnorm_sing < 1e-10
+    @test ss_sing.steady_state[3] ≈ ss_sing.steady_state[2] atol=1e-10
+    @test ss_sing.steady_state[1] ≈ (0.01 / 0.1) * ss_sing.steady_state[2] atol=1e-10
+
+    # Infeasible system throws DSGESolveError cleanly
+    spec_inf = @dsge begin
+        parameters: c0 = 1.0
+        endogenous: y
+        exogenous: ε
+        y[t] = y[t-1] + c0 + ε[t]
+    end
+    _suppress_warnings() do
+        @test_throws DSGESolveError compute_steady_state(spec_inf)
+    end
+
+    # Explicit :nonlinearsolve throws actionable ArgumentError when weakdep unloaded
+    if !MacroEconometricModels._nonlinearsolve_available()
+        @test_throws ArgumentError compute_steady_state(spec; solver=:nonlinearsolve)
+    end
 end
 
 @testset "Steady state: NonlinearSolve box-constrained" begin
@@ -2654,7 +2704,7 @@ end
     @test occursin("Converged", s)
 end
 
-@testset "Perfect foresight: NonlinearSolve algorithm kwarg" begin
+@testset "Perfect foresight: native damped Newton solver (#987)" begin
     spec = @dsge begin
         parameters: ρ = 0.9, σ = 1.0
         endogenous: y
@@ -2665,10 +2715,14 @@ end
     shocks = zeros(30, 1)
     shocks[1, 1] = 1.0
     pf = solve(spec; method=:perfect_foresight, T_periods=30, shock_path=shocks,
-               algorithm=NonlinearSolve.NewtonRaphson())
+               solver=:native)
     @test pf isa PerfectForesightPath{Float64}
     @test pf.converged
     @test pf.deviations[1, 1] ≈ 1.0 atol=0.1
+    if !MacroEconometricModels._nonlinearsolve_available()
+        @test_throws ArgumentError solve(spec; method=:perfect_foresight, T_periods=10,
+            shock_path=zeros(10, 1), solver=:nonlinearsolve)
+    end
 end
 
 @testset "Perfect foresight: NonlinearSolve box-constrained (non-binding)" begin
@@ -7898,7 +7952,7 @@ end
     @test spec_c.steady_state[1] <= 0.5 + 1e-4
 end
 
-@testset "SS escalation: NonlinearSolve → Optim.jl" begin
+@testset "SS escalation: native → Optim.jl" begin
     spec = @dsge begin
         parameters: ρ = 0.9, σ = 0.01
         endogenous: y
@@ -7907,9 +7961,9 @@ end
         steady_state: [0.0]
     end
     spec = compute_steady_state(spec)
-    # SS is 0; lower=0.5 should trigger escalation from NonlinearSolve to Optim
+    # SS is 0; lower=0.5 should trigger escalation from native to Optim
     spec_c = compute_steady_state(spec;
-        constraints=[variable_bound(:y, lower=0.5)], solver=:nonlinearsolve)
+        constraints=[variable_bound(:y, lower=0.5)], solver=:native)
     @test spec_c.steady_state[1] >= 0.5 - 1e-3
 end
 
@@ -7932,7 +7986,7 @@ end
     @test all(pf.path[:, 1] .>= -1e-4)
 end
 
-@testset "PF escalation: NonlinearSolve → projected Newton" begin
+@testset "PF escalation: native → projected Newton" begin
     _suppress_warnings() do
     spec = @dsge begin
         parameters: ρ = 0.9, σ = 1.0
@@ -7944,9 +7998,9 @@ end
     spec = compute_steady_state(spec)
     shocks = zeros(20, 1)
     shocks[1, 1] = -3.0
-    # Escalation path: NonlinearSolve unconstrained → bounds violated → projected Newton
+    # Escalation path: native unconstrained → bounds violated → projected Newton
     pf = solve(spec; method=:perfect_foresight, T_periods=20, shock_path=shocks,
-               constraints=[variable_bound(:y, lower=0.0)], solver=:nonlinearsolve)
+               constraints=[variable_bound(:y, lower=0.0)], solver=:native)
     @test pf isa PerfectForesightPath
     @test pf.converged
     @test all(pf.path[:, 1] .>= -1e-4)
@@ -8110,8 +8164,8 @@ end
     mixed = [variable_bound(:y, lower=0.0),
              nonlinear_constraint((y, yl, yld, e, th) -> y[1] - 1.0; label="test")]
 
-    # Bounds-only → :nonlinearsolve (default)
-    @test MacroEconometricModels._select_solver(bounds_only, nothing) == :nonlinearsolve
+    # Bounds-only → :native (default)
+    @test MacroEconometricModels._select_solver(bounds_only, nothing) == :native
 
     # With NonlinearConstraints → built-in GPL-compatible :madnlp (#930)
     @test MacroEconometricModels._select_solver(mixed, nothing) == :madnlp

@@ -5,7 +5,8 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 """
-Numerical steady-state computation for DSGE models via NonlinearSolve.jl.
+Numerical steady-state computation for DSGE models via built-in pure-Julia
+Powell Dogleg Trust-Region (with optional NonlinearSolve.jl extension).
 """
 
 """Max-abs steady-state residual tolerance ‖F(y_ss)‖∞ (shared by the numerical/Optim/NLopt paths)."""
@@ -39,11 +40,11 @@ family stationary solver (`HASteadyState`, `DCEGMSolution`,
 
 # Keywords
 - `initial_guess::Vector{T}` — starting point (default: ones)
-- `method::Symbol` — `:auto` (NonlinearSolve), `:analytical`
+- `method::Symbol` — `:auto` (pure-Julia Dogleg-TR), `:analytical`
 - `ss_fn::Function` — for `:analytical`, a function `θ → y_ss::Vector`
 - `constraints::Vector{<:DSGEConstraint}` — variable bounds and nonlinear inequalities
-- `solver::Symbol` — `:nonlinearsolve` (default for box bounds), `:optim` (Fminbox), `:nlopt` (SLSQP), `:madnlp` (built-in sparse IPM, default for nonlinear inequalities), or optional weakdeps `:ipopt` (NLP) / `:path` (MCP); auto-detected if not specified
-- `algorithm` — NonlinearSolve.jl algorithm (default: `TrustRegion()`); passed through to chosen backend
+- `solver::Symbol` — `:native` (default pure-Julia Dogleg-TR; escalates to Fminbox on binding box bounds), `:optim` (Fminbox), `:nlopt` (SLSQP), `:madnlp` (built-in sparse IPM, default for nonlinear inequalities), or optional weakdeps `:nonlinearsolve` / `:ipopt` (NLP) / `:path` (MCP); auto-detected if not specified
+- `algorithm` — optional algorithm passed to chosen backend (passing a SciML `NonlinearSolve` algorithm routes to the optional `NonlinearSolve` extension)
 """
 function compute_steady_state(spec::ModelSpec{T};
         initial_guess::Union{Nothing,AbstractVector}=nothing,
@@ -81,20 +82,27 @@ function compute_steady_state(spec::ModelSpec{T};
     if !isempty(constraints)
         _validate_constraints(spec, constraints)
         chosen = _select_solver(constraints, solver)
-        chosen ∉ (:path, :ipopt, :madnlp, :nonlinearsolve, :optim, :nlopt) &&
+        chosen ∉ (:path, :ipopt, :madnlp, :native, :nonlinearsolve, :optim, :nlopt) &&
             throw(ArgumentError("Unknown solver :$chosen. " *
-                "Valid options: :nonlinearsolve, :optim, :nlopt, :madnlp, :path, :ipopt"))
+                "Valid options: :native, :nonlinearsolve, :optim, :nlopt, :madnlp, :path, :ipopt"))
 
-        if chosen == :nonlinearsolve
+        if chosen == :native || chosen == :nonlinearsolve
             lower, upper = _extract_bounds(spec, constraints)
             any(c -> c isa NonlinearConstraint, constraints) &&
                 throw(ArgumentError(
-                    "NonlinearSolve solver cannot handle NonlinearConstraint. " *
+                    "Solver :$chosen cannot handle NonlinearConstraint. " *
                     "Use solver=:madnlp (default), solver=:nlopt, or optional solver=:ipopt for nonlinear inequality constraints."))
-            y_ss = _nonlinearsolve_steady_state(spec, lower, upper;
-                        initial_guess=initial_guess, algorithm=algorithm)
+            if chosen == :nonlinearsolve || algorithm !== nothing
+                _check_nonlinearsolve_loaded()
+                y_ss = _nonlinearsolve_steady_state(spec, lower, upper;
+                            initial_guess=initial_guess, algorithm=algorithm)
+            else
+                y_ss = _native_steady_state(spec, lower, upper;
+                            initial_guess=initial_guess)
+            end
             # Check if bounds are violated — escalate to Optim if needed
-            bounds_ok = all(i -> (!isfinite(lower[i]) || y_ss[i] >= lower[i] - T(1e-6)) &&
+            bounds_ok = all(i -> isfinite(y_ss[i]) &&
+                                  (!isfinite(lower[i]) || y_ss[i] >= lower[i] - T(1e-6)) &&
                                   (!isfinite(upper[i]) || y_ss[i] <= upper[i] + T(1e-6)),
                             1:n)
             if !bounds_ok
@@ -155,36 +163,28 @@ function compute_steady_state(spec::ModelSpec{T};
         return _update_steady_state(spec, y_ss)
     end
 
-    # Numerical: use NonlinearSolve (unconstrained, infinite bounds). This entry has NO
-    # escalation path (the constrained :nonlinearsolve branch handles its own Optim fallback),
-    # so verify the equilibrium conditions and reject a non-solution rather than returning a
-    # silently-wrong steady state (#214).
+    # Numerical: use built-in pure-Julia Dogleg-TR (default) or optional
+    # NonlinearSolve extension when solver=:nonlinearsolve or SciML algorithm= is
+    # requested. Verify equilibrium conditions and reject non-solutions (#214).
     lower = fill(T(-Inf), n)
     upper = fill(T(Inf), n)
-    y_ss = try
-        _nonlinearsolve_steady_state(spec, lower, upper;
+    if solver === :nonlinearsolve || (solver ∈ (nothing, :native) && algorithm !== nothing)
+        _check_nonlinearsolve_loaded()
+        y_ss = _nonlinearsolve_steady_state(spec, lower, upper;
                     initial_guess=initial_guess, algorithm=algorithm)
-    catch e
-        # LinearSolve's generated QR-fallback (`defaultalg_symbol(::QRFactorization)`)
-        # can throw a world-age MethodError on infeasible systems instead of
-        # returning a failed retcode (#816). Surface that as the residual-gate
-        # DSGESolveError so callers mapping DSGESolveError → model/solve stay typed.
-        e isa MethodError || rethrow()
-        y_fail = if initial_guess !== nothing
-            Vector{T}(initial_guess)
-        elseif !isempty(spec.steady_state)
-            Vector{T}(spec.steady_state)
-        else
-            ones(T, n)
-        end
-        resnorm, bad = _ss_residual_norm(spec, y_fail)
-        throw(DSGESolveError(
-            "Numerical steady state did not satisfy the equilibrium conditions " *
-            "(‖F‖∞ = $resnorm > $(SS_RESIDUAL_TOL); offending equation index/indices: $bad). " *
-            "Supply an analytical ss_fn or a better initial_guess, or add bounds via a constrained solver."))
+    elseif solver === nothing || solver === :native
+        y_ss = _native_steady_state(spec, lower, upper;
+                    initial_guess=initial_guess)
+    else
+        throw(ArgumentError("Unknown or unsupported unconstrained steady-state solver :$solver. " *
+            "Use solver=:native (default) or optional solver=:nonlinearsolve."))
     end
-    resnorm, bad = _ss_residual_norm(spec, y_ss)
-    resnorm > T(SS_RESIDUAL_TOL) && throw(DSGESolveError(
+    resnorm, bad = if all(isfinite, y_ss)
+        _ss_residual_norm(spec, y_ss)
+    else
+        (T(Inf), collect(1:n))
+    end
+    (!isfinite(resnorm) || resnorm > T(SS_RESIDUAL_TOL)) && throw(DSGESolveError(
         "Numerical steady state did not satisfy the equilibrium conditions " *
         "(‖F‖∞ = $resnorm > $(SS_RESIDUAL_TOL); offending equation index/indices: $bad). " *
         "Supply an analytical ss_fn or a better initial_guess, or add bounds via a constrained solver."))
@@ -193,15 +193,14 @@ function compute_steady_state(spec::ModelSpec{T};
 end
 
 """
-    _nonlinearsolve_steady_state(spec, lower, upper; initial_guess=nothing, algorithm=nothing)
+    _native_steady_state(spec, lower, upper; initial_guess=nothing)
 
-Solve the steady-state system f(y, y, y, 0, θ) = 0 using NonlinearSolve.jl.
-
-Default algorithm is `TrustRegion()`. Box bounds are applied when finite.
+Solve the steady-state system `f(y, y, y, 0, θ) = 0` using the built-in pure-Julia
+Powell Dogleg Trust-Region solver (`_solve_nonlinear_dogleg`) with Moré column
+scaling, domain-boundary guards, and column-pivoted QR Levenberg–Marquardt fallback.
 """
-function _nonlinearsolve_steady_state(spec::ModelSpec{T}, lower::Vector{T}, upper::Vector{T};
-        initial_guess::Union{Nothing,AbstractVector}=nothing,
-        algorithm=nothing) where {T<:AbstractFloat}
+function _native_steady_state(spec::ModelSpec{T}, lower::Vector{T}, upper::Vector{T};
+        initial_guess::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
 
     n = spec.n_endog
     if initial_guess !== nothing
@@ -214,76 +213,32 @@ function _nonlinearsolve_steady_state(spec::ModelSpec{T}, lower::Vector{T}, uppe
     length(y0) == n || throw(DimensionMismatch(
         "compute_steady_state: initial_guess has length $(length(y0)), expected $n (matching endogenous variables) — supply a vector of length $n."))
 
+    has_finite_bounds = any(isfinite, lower) || any(isfinite, upper)
+    if has_finite_bounds
+        for i in 1:n
+            y0[i] = clamp(y0[i], isfinite(lower[i]) ? lower[i] : T(-1e10),
+                                   isfinite(upper[i]) ? upper[i] : T(1e10))
+        end
+    end
+
     θ = spec.param_values
     ε_zero = zeros(T, spec.n_exog)
     fns = spec.residual_fns
 
-    # Residual function: F[i] = f_i(y, y, y, 0, θ)
-    function ss_residual!(F, y, p)
-        for i in eachindex(fns)
+    function ss_residual!(F, y)
+        @inbounds for i in eachindex(fns)
             F[i] = fns[i](y, y, y, ε_zero, θ)
         end
         return nothing
     end
 
-    # Jacobian via central differences
-    function ss_jacobian!(J, y, p)
-        F_plus = similar(y)
-        F_minus = similar(y)
-        for j in 1:n
-            h = max(T(1e-7), T(1e-7) * abs(y[j]))
-            y_p = copy(y)
-            y_m = copy(y)
-            y_p[j] += h
-            y_m[j] -= h
-            ss_residual!(F_plus, y_p, p)
-            ss_residual!(F_minus, y_m, p)
-            for i in 1:n
-                J[i, j] = (F_plus[i] - F_minus[i]) / (2 * h)
-            end
-        end
-        return nothing
-    end
+    sol = _solve_nonlinear_dogleg(ss_residual!, y0; abstol=T(1e-12), maxiters=1000)
 
-    nlfn = NonlinearSolve.NonlinearFunction(ss_residual!; jac=ss_jacobian!)
-
-    # Determine if bounds are finite
-    has_finite_bounds = any(isfinite, lower) || any(isfinite, upper)
-
-    if has_finite_bounds
-        # Clamp initial guess to bounds
-        for i in 1:n
-            y0[i] = clamp(y0[i], isfinite(lower[i]) ? lower[i] : T(-1e10),
-                                   isfinite(upper[i]) ? upper[i] : T(1e10))
-        end
-        prob = NonlinearSolve.NonlinearProblem(nlfn, y0, nothing; lb=lower, ub=upper)
-    else
-        prob = NonlinearSolve.NonlinearProblem(nlfn, y0, nothing)
-    end
-
-    # Explicit GPL-compatible dense linear solver (OpenBLAS column-pivoted QR via
-    # LinearAlgebra.qr!(A, ColumnNorm())) so NonlinearSolve never dispatches to
-    # LinearSolve's proprietary MKLLUFactorization (#931). Column-pivoted QR handles
-    # square Jacobians (Dogleg / LinearSolve v3), rectangular (2n × n) augmented
-    # least-squares systems (MoreTrustRegionDescent / LinearSolve v5+), and
-    # rank-deficient/singular Jacobians (e.g., NK determinacy sweeps) uniformly.
-    alg = if algorithm !== nothing
-        algorithm
-    else
-        LS = NonlinearSolve.LinearSolve
-        linsolve = LS.QRFactorization(LinearAlgebra.ColumnNorm())
-        NonlinearSolve.TrustRegion(; linsolve=linsolve)
-    end
-    # invokelatest: LinearSolve's @generated QR-fallback can be stale in the
-    # world that compiled this method (#816). A leftover MethodError is caught
-    # by compute_steady_state and rewritten as DSGESolveError.
-    sol = Base.invokelatest(NonlinearSolve.solve, prob, alg; abstol=T(1e-10), maxiters=5000)
-
-    if !NonlinearSolve.SciMLBase.successful_retcode(sol.retcode)
+    if !sol.converged
         @warn "Steady state solver did not converge (retcode = $(sol.retcode))"
     end
 
-    return Vector{T}(sol.u)
+    return sol.u
 end
 
 """

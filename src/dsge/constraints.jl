@@ -111,22 +111,42 @@ end
 # ext/MacroEconometricModelsPATHExt.jl when the user explicitly opts in
 # (`import Ipopt` / `import PATHSolver`).
 
-const _JUMP_INSTALL_MSG = "Ipopt not loaded. Ipopt is an optional weak dependency " *
+const _JUMP_INSTALL_MSG = "JuMP + Ipopt not loaded. Ipopt is an optional weak dependency " *
     "(EPL-2.0 / MUMPS CeCILL-C; not bundled in default GPL-3.0-only builds).\n" *
     "Use the built-in GPL-compatible interior-point solver `solver=:madnlp` (default), or for private local use:\n" *
-    "  using Pkg; Pkg.add(\"Ipopt\")\n" *
-    "Then load: import Ipopt"
-const _PATH_INSTALL_MSG = "PATHSolver not loaded. The PATH MCP solver is optional (proprietary binary).\n" *
+    "  using Pkg; Pkg.add([\"JuMP\", \"Ipopt\"])\n" *
+    "Then load: import JuMP, Ipopt"
+const _PATH_INSTALL_MSG = "JuMP + PATHSolver not loaded. The PATH MCP solver is optional (proprietary binary).\n" *
     "Install with:\n" *
-    "  using Pkg; Pkg.add(\"PATHSolver\")\n" *
-    "Then load: import PATHSolver"
+    "  using Pkg; Pkg.add([\"JuMP\", \"PATHSolver\"])\n" *
+    "Then load: import JuMP, PATHSolver"
+const _NONLINEARSOLVE_INSTALL_MSG = "NonlinearSolve not loaded. NonlinearSolve is an optional weak dependency.\n" *
+    "Use the built-in pure-Julia solver `solver=:native` (default), or install:\n" *
+    "  using Pkg; Pkg.add(\"NonlinearSolve\")\n" *
+    "Then load: import NonlinearSolve"
 
 # Generic-function declarations. `_madnlp_*` methods live in madnlp_solvers.jl;
-# `_jump_*` and `_path_*` methods are added by their optional extensions when loaded.
+# `_jump_*`, `_path_*`, and `_nonlinearsolve_*` methods are added by their optional extensions when loaded.
 function _jump_compute_steady_state end
 function _jump_perfect_foresight end
 function _path_compute_steady_state end
 function _path_perfect_foresight end
+function _nonlinearsolve_steady_state end
+function _nonlinearsolve_perfect_foresight end
+
+"""Check if the optional NonlinearSolve extension is loaded."""
+function _nonlinearsolve_available()
+    return hasmethod(_nonlinearsolve_steady_state,
+                     Tuple{ModelSpec{Float64}, Vector{Float64}, Vector{Float64}})
+end
+
+"""Throw an informative error if the optional NonlinearSolve extension is not loaded."""
+function _check_nonlinearsolve_loaded()
+    if !_nonlinearsolve_available()
+        throw(ArgumentError(_NONLINEARSOLVE_INSTALL_MSG))
+    end
+    return nothing
+end
 
 """Check if the optional Ipopt extension is loaded."""
 function _ipopt_available()
@@ -159,14 +179,14 @@ end
 
 Auto-detect solver:
 - NonlinearConstraints → `:madnlp` (built-in GPL-3.0-compatible sparse IPM)
-- Box bounds only → `:nonlinearsolve` (unconstrained try, then semismooth
-  projected Newton for PF / Optim Fminbox for SS). Interior-point NLP solvers
-  (`:madnlp`, `:ipopt`) are deliberately NOT auto-selected for bounds-only
+- Box bounds only → `:native` (pure-Julia Dogleg-TR / damped Newton try, then
+  semismooth projected Newton for PF / Optim Fminbox for SS). Interior-point NLP
+  solvers (`:madnlp`, `:ipopt`) are deliberately NOT auto-selected for bounds-only
   problems: their formulation holds every model equation as a hard equality,
   so it is infeasible whenever a bound genuinely binds — the binding case is
   a complementarity problem (#556; `:path` is the explicit MCP route).
-User override always wins (`:nonlinearsolve`, `:optim`, `:nlopt`, `:madnlp`,
-optional weakdeps `:ipopt` and `:path`).
+User override always wins (`:native`, `:optim`, `:nlopt`, `:madnlp`,
+optional weakdeps `:nonlinearsolve`, `:ipopt`, and `:path`).
 """
 function _select_solver(constraints::Vector, solver_override::Union{Nothing,Symbol})
     solver_override !== nothing && return solver_override
@@ -174,7 +194,7 @@ function _select_solver(constraints::Vector, solver_override::Union{Nothing,Symb
     if has_nlcon
         return :madnlp
     end
-    return :nonlinearsolve
+    return :native
 end
 
 """

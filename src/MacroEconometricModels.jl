@@ -74,10 +74,8 @@ import SHA
 using DelimitedFiles
 import ForwardDiff
 import NLopt
-import NonlinearSolve
 import Optim
 import JLD2
-import JuMP
 import MadNLPCore
 import SuiteSparse
 import NLPModels
@@ -104,6 +102,7 @@ include("core/display.jl")
 include("core/kalman.jl")
 include("core/kalman_kernel.jl")
 include("core/quadrature.jl")
+include("math/nonlinear_solve.jl")
 
 # Data containers, validation, transforms, panel, summary stats, examples
 include("data/types.jl")

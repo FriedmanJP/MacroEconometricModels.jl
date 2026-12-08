@@ -32,9 +32,18 @@ catch
     false
 end
 
-# PATHSolver availability (single consolidated guard)
+# PATHSolver availability (single consolidated guard — needs JuMP + PATHSolver)
 _path_available = try
+    @eval import JuMP
     @eval import PATHSolver
+    true
+catch
+    false
+end
+
+# NonlinearSolve availability (optional weakdep extension #987)
+_nlsolve_available = try
+    @eval import NonlinearSolve
     true
 catch
     false
@@ -393,10 +402,10 @@ end
     end # _suppress_warnings
 end
 
-@testset "Auto-detection defaults to NonlinearSolve" begin
-    # Bounds-only now defaults to :nonlinearsolve; PATH still available via override
+@testset "Auto-detection defaults to :native (#987)" begin
+    # Bounds-only now defaults to :native; PATH still available via override
     bounds_only = [variable_bound(:y, lower=0.0)]
-    @test MacroEconometricModels._select_solver(bounds_only, nothing) == :nonlinearsolve
+    @test MacroEconometricModels._select_solver(bounds_only, nothing) == :native
     @test MacroEconometricModels._select_solver(bounds_only, :path) == :path
 end
 
@@ -509,5 +518,71 @@ end
 end
 
 end # _path_available
+
+if _nlsolve_available
+
+@testset "NonlinearSolve Extension (#987)" begin
+    @test MacroEconometricModels._nonlinearsolve_available()
+
+    @testset "Steady state: NonlinearSolve algorithm kwarg & solver=:nonlinearsolve" begin
+        spec = @dsge begin
+            parameters: ρ = 0.9, σ = 0.01
+            endogenous: y
+            exogenous: ε
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        spec_nat = compute_steady_state(spec)
+        spec_alg = compute_steady_state(spec; algorithm=NonlinearSolve.NewtonRaphson())
+        spec_sym = compute_steady_state(spec; solver=:nonlinearsolve)
+        @test spec_alg.steady_state[1] ≈ 0.0 atol=1e-6
+        @test spec_sym.steady_state[1] ≈ spec_nat.steady_state[1] atol=1e-6
+    end
+
+    @testset "Perfect foresight: NonlinearSolve algorithm kwarg & solver=:nonlinearsolve" begin
+        spec = @dsge begin
+            parameters: ρ = 0.9, σ = 1.0
+            endogenous: y
+            exogenous: ε
+            y[t] = ρ * y[t-1] + σ * ε[t]
+        end
+        spec = compute_steady_state(spec)
+        shocks = zeros(30, 1)
+        shocks[1, 1] = 1.0
+        pf_alg = solve(spec; method=:perfect_foresight, T_periods=30, shock_path=shocks,
+                       algorithm=NonlinearSolve.NewtonRaphson())
+        pf_sym = solve(spec; method=:perfect_foresight, T_periods=30, shock_path=shocks,
+                       solver=:nonlinearsolve)
+        @test pf_alg isa PerfectForesightPath{Float64}
+        @test pf_alg.converged
+        @test pf_alg.deviations[1, 1] ≈ 1.0 atol=1e-8
+        @test pf_sym.converged
+        @test pf_sym.deviations[1, 1] ≈ 1.0 atol=1e-8
+    end
+
+    @testset "SS & PF escalation with explicit solver=:nonlinearsolve" begin
+        _suppress_warnings() do
+            spec = @dsge begin
+                parameters: ρ = 0.9, σ = 1.0
+                endogenous: y
+                exogenous: ε
+                y[t] = ρ * y[t-1] + σ * ε[t]
+                steady_state: [0.0]
+            end
+            spec = compute_steady_state(spec)
+            spec_c = compute_steady_state(spec;
+                constraints=[variable_bound(:y, lower=0.5)], solver=:nonlinearsolve)
+            @test spec_c.steady_state[1] >= 0.5 - 1e-3
+
+            shocks = zeros(20, 1)
+            shocks[1, 1] = -3.0
+            pf = solve(spec; method=:perfect_foresight, T_periods=20, shock_path=shocks,
+                       constraints=[variable_bound(:y, lower=0.0)], solver=:nonlinearsolve)
+            @test pf.converged
+            @test all(pf.path[:, 1] .>= -1e-4)
+        end
+    end
+end
+
+end # _nlsolve_available
 
 end # Constrained Extensions

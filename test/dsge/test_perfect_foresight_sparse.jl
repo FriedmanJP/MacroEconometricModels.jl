@@ -12,7 +12,6 @@ using Test
 using LinearAlgebra
 using SparseArrays
 using MacroEconometricModels
-import NonlinearSolve
 
 const _MEM = MacroEconometricModels
 
@@ -163,7 +162,7 @@ end
     @test J1.colptr == ptr1
 end
 
-@testset "PF sparse Jacobian: NonlinearSolve algorithm kwarg still works" begin
+@testset "PF sparse Jacobian: native solver works without NonlinearSolve (#987)" begin
     spec = @dsge begin
         parameters: ρ = 0.9, σ = 1.0
         endogenous: y
@@ -173,8 +172,7 @@ end
     spec = compute_steady_state(spec)
     shocks = zeros(30, 1)
     shocks[1, 1] = 1.0
-    pf = solve(spec; method=:perfect_foresight, T_periods=30, shock_path=shocks,
-               algorithm=NonlinearSolve.NewtonRaphson())
+    pf = solve(spec; method=:perfect_foresight, T_periods=30, shock_path=shocks)
     @test pf.converged
     @test pf.deviations[1, 1] ≈ 1.0 atol=1e-8
 end
