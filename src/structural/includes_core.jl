@@ -1,0 +1,37 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
+include("dsl/protocols.jl")
+include("dsl/ir.jl")
+include("dsl/tape_kernel.jl")
+include("dsl/symbolic_foc.jl")
+include("dsl/passes.jl")
+include("dsl/block_macro.jl")
+include("dsl/agent_macro.jl")
+include("dsge/ir.jl")
+include("dsge/types.jl")
+include("dsge/constraints.jl")
+include("dsge/display.jl")
+include("dsge/steady_state.jl")
+include("dsge/linearize.jl")
+include("dsge/qz_solve.jl")
+include("dsge/sparse_klein.jl")
+include("dsge/gensys.jl")
+include("dsge/determinacy.jl")
+include("dsge/blanchard_kahn.jl")
+include("dsge/klein.jl")
+include("dsge/derivatives.jl")
+include("dsge/sylvester.jl")
+include("dsge/perturbation.jl")
+include("dsge/pruned_state_space.jl")
+include("dsge/projection.jl")
+include("dsge/pfi.jl")
+include("dsge/anderson.jl")
+include("dsge/vfi_smolyak.jl")
+include("dsge/vfi.jl")
+include("dsge/perfect_foresight.jl")
+include("dsge/madnlp_solvers.jl")
+include("dsge/occbin.jl")

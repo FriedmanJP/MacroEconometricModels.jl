@@ -75,7 +75,7 @@ end
 const _DIAG_TRADEMARK_RE = r"\bStata\b(?!\s+Journal)|\bEViews\b|\bMATLAB\b|\bGretl\b|\bOxMetrics\b|\bSPSS\b|\bMicrofit\b|\bPcGive\b|\bMinitab\b|\bSHAZAM\b|\bLIMDEP\b|\bNLOGIT\b"i
 
 @testset "DIAG-06 (#983): Diagnostic & Codebase Hygiene Gate" begin
-    repo_root = normpath(joinpath(@__DIR__, "..", ".."))
+    repo_root = dirname((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end))
     src_files = _collect_jl_files(joinpath(repo_root, "src"))
     ext_files = isdir(joinpath(repo_root, "ext")) ? _collect_jl_files(joinpath(repo_root, "ext")) : String[]
     all_files = vcat(src_files, ext_files)
@@ -124,8 +124,8 @@ const _DIAG_TRADEMARK_RE = r"\bStata\b(?!\s+Journal)|\bEViews\b|\bMATLAB\b|\bGre
                                 startswith(arg, "io") || startswith(arg, "buf") ||
                                 startswith(arg, "stdout") || startswith(arg, "stderr") ||
                                 startswith(arg, "\"\"")
-                    # Interactive GPL warranty/conditions/startup notices in module entrypoint
-                    if !is_stream && rel != "src/MacroEconometricModels.jl"
+                    # Interactive GPL warranty/conditions/startup notices in module entrypoint / license_notices.jl
+                    if !is_stream && !(rel in ("src/MacroEconometricModels.jl", "src/license_notices.jl"))
                         push!(println_hits, "$rel:$lineno")
                     end
                 end

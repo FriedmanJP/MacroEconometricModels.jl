@@ -5,7 +5,7 @@ using Test, MacroEconometricModels
 # This file runs in the "Coverage-C + IO" group, which does not otherwise load the
 # helper, so self-bootstrap it (dependency-free — plotrule A12).
 isdefined(@__MODULE__, :check_plot) ||
-    include(joinpath(@__DIR__, "..", "plotting", "plot_test_helpers.jl"))
+    include(joinpath((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "plotting", "plot_test_helpers.jl"))
 
 @testset "IO plotting recipes" begin
     io = load_example(:wiot)

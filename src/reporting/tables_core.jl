@@ -1,0 +1,746 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
+# =============================================================================
+# Tables.jl integration (T247 / #346)
+# =============================================================================
+# Make result objects programmatically tabular so `DataFrame(result)`, CSV export,
+# and R/Python hand-off work uniformly.
+#
+#   1. Single-shape results implement the Tables.jl *source* interface: coefficient
+#      tables for models (RegModel, Logit/Probit, Ordered/Multinomial, the
+#      PanelReg family, VARModel, MarginalEffects, DIDResult, count models,
+#      QuantileRegModel, RDDResult, SUR/3SLS, DiD event-study results,
+#      MultinomialMarginalEffects), metric/weight tables for forecast evaluation
+#      and combination, path/moment tables for policy counterfactuals, and
+#      sector tables for input-output results — so `DataFrame(m)` returns the
+#      same numbers `report(m)` prints.
+#   2. Array-valued results (IRF, FEVD, forecasts) expose a tidy/long table via
+#      `long_table(result)` — one row per cell, with explicit horizon/variable/shock
+#      keys — since a single rectangular shape is ambiguous.
+#   3. `write_csv(result, path)` writes any of the above to CSV using the stdlib
+#      `DelimitedFiles` (no CSV.jl dependency).
+#
+# This is purely additive: `report()` output is unchanged. The Tables source
+# interface is implemented; DataFrames is reached only through Tables, so no direct
+# DataFrames dependency is required for `DataFrame(result)` to work.
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Numeric coefficient columns (raw Float64, not the display strings of _coef_table)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Build the tidy NamedTuple of coefficient columns from the same (names, coef, se)
+# inputs a type's `report()` feeds `_coef_table`, computing stat/p/CI numerically.
+function _coef_nt_simple(names, coefs, se, dist::Symbol, dof_r::Int;
+                         level::Real=DEFAULT_CI_MICRO)
+    lv = _validate_conf_level(level)
+    est = Float64.(collect(coefs))
+    s = Float64.(collect(se))
+    stat = Float64[(s[i] == 0.0 || !isfinite(s[i]) || !isfinite(est[i])) ? NaN : est[i] / s[i] for i in eachindex(est)]
+    a = 1.0 - lv
+    use_t = dist === :t && dof_r >= 1          # fall back to z when dof is degenerate
+    if use_t
+        zc = quantile(TDist(dof_r), 1 - a / 2)
+        pval = Float64[isnan(z) ? NaN : 2 * (1 - cdf(TDist(dof_r), abs(z))) for z in stat]
+    else
+        zc = quantile(Normal(), 1 - a / 2)
+        pval = Float64[isnan(z) ? NaN : 2 * (1 - cdf(Normal(), abs(z))) for z in stat]
+    end
+    return (
+        term=string.(collect(names)),
+        estimate=est,
+        std_error=s,
+        stat=stat,
+        p_value=pval,
+        ci_lower=est .- zc .* s,
+        ci_upper=est .+ zc .* s,
+    )
+end
+
+# Single-block StatsAPI models — reuse coef/stderror/dof_residual + varnames.
+function _coef_nt(m::RegModel; level::Real=default_ci_level(m))
+    return _coef_nt_simple(m.varnames, coef(m), stderror(m), :t, dof_residual(m); level=level)
+end
+function _coef_nt(m::PanelRegModel; level::Real=default_ci_level(m))
+    return _coef_nt_simple(m.varnames, coef(m), stderror(m), :t, dof_residual(m); level=level)
+end
+function _coef_nt(m::PanelIVModel; level::Real=default_ci_level(m))
+    return _coef_nt_simple(m.varnames, coef(m), stderror(m), :t, dof_residual(m); level=level)
+end
+_coef_nt(m::LogitModel; level::Real=default_ci_level(m)) =
+    _coef_nt_simple(m.varnames, coef(m), stderror(m), :z, 0; level=level)
+_coef_nt(m::ProbitModel; level::Real=default_ci_level(m)) =
+    _coef_nt_simple(m.varnames, coef(m), stderror(m), :z, 0; level=level)
+_coef_nt(m::PanelLogitModel; level::Real=default_ci_level(m)) =
+    _coef_nt_simple(m.varnames, coef(m), stderror(m), :z, 0; level=level)
+_coef_nt(m::PanelProbitModel; level::Real=default_ci_level(m)) =
+    _coef_nt_simple(m.varnames, coef(m), stderror(m), :z, 0; level=level)
+
+# MarginalEffects — every column is precomputed; drop the non-finite (intercept) rows
+# exactly as `report()` does. Recompute bounds when a different `level` is requested.
+function _coef_nt(me::MarginalEffects; level::Real=default_ci_level(me))
+    lv = _validate_conf_level(level)
+    keep = findall(isfinite, me.effects)
+    est = Float64.(me.effects[keep])
+    s = Float64.(me.se[keep])
+    if isapprox(lv, Float64(me.conf_level); atol=1e-12)
+        lo = Float64.(me.ci_lower[keep])
+        hi = Float64.(me.ci_upper[keep])
+    else
+        zc = _conf_z(lv)
+        lo = est .- zc .* s
+        hi = est .+ zc .* s
+    end
+    return (
+        term=me.varnames[keep],
+        estimate=est,
+        std_error=s,
+        stat=Float64.(me.z_stat[keep]),
+        p_value=Float64.(me.p_values[keep]),
+        ci_lower=lo,
+        ci_upper=hi,
+    )
+end
+
+# DIDResult — event-study coefficients keyed by event time; CI bounds are stored,
+# and rescaled analytically when a different `level` is requested.
+function _coef_nt(r::DIDResult; level::Real=default_ci_level(r))
+    lv = _validate_conf_level(level)
+    est = Float64.(collect(r.att))
+    s = Float64.(collect(r.se))
+    stat = est ./ s
+    pval = Float64[2 * (1 - cdf(Normal(), abs(z))) for z in stat]
+    if isapprox(lv, Float64(r.conf_level); atol=1e-12)
+        lo = Float64.(collect(r.ci_lower))
+        hi = Float64.(collect(r.ci_upper))
+    else
+        ci = StatsAPI.confint(r; level=lv)
+        lo = Float64.(ci[:, 1])
+        hi = Float64.(ci[:, 2])
+    end
+    return (
+        event_time=collect(r.event_times),
+        term=["e=$(e)" for e in r.event_times],
+        estimate=est,
+        std_error=s,
+        stat=stat,
+        p_value=pval,
+        ci_lower=lo,
+        ci_upper=hi,
+    )
+end
+
+# Ordered logit/probit — two blocks (slopes + cutpoints) tagged by a `block` column.
+_coef_nt(m::OrderedLogitModel; level::Real=default_ci_level(m)) = _coef_nt_ordered(m; level=level)
+_coef_nt(m::OrderedProbitModel; level::Real=default_ci_level(m)) = _coef_nt_ordered(m; level=level)
+function _coef_nt_ordered(m; level::Real=default_ci_level(m))
+    K = length(m.beta)
+    J = length(m.cutpoints)
+    names = vcat(String.(m.varnames), ["cut$j" for j in 1:J])
+    coefs = vcat(collect(m.beta), collect(m.cutpoints))
+    se = stderror(m)                       # joint SE vector, length K + J
+    block = vcat(fill("coef", K), fill("cutpoint", J))
+    base = _coef_nt_simple(names, coefs, se, :z, 0; level=level)
+    return merge((block=block,), base)
+end
+
+# Multinomial logit — one block of K rows per non-base alternative, tagged by `alternative`.
+function _coef_nt(m::MultinomialLogitModel; level::Real=default_ci_level(m))
+    K = length(m.varnames)
+    # length K*(J-1), column-major over alternatives
+    se_all = stderror(m)
+    J_1 = size(m.beta, 2)
+    # base category = alts[1]; categories may be Int/Symbol/String
+    alts = string.(m.categories)
+    terms = String[]
+    alt = String[]
+    est = Float64[]
+    s = Float64[]
+    for j in 1:J_1
+        off = (j - 1) * K
+        append!(terms, String.(m.varnames))
+        append!(alt, fill("$(alts[j + 1]) vs $(alts[1])", K))
+        append!(est, Float64.(m.beta[:, j]))
+        append!(s, Float64.(se_all[(off + 1):(off + K)]))
+    end
+    base = _coef_nt_simple(terms, est, s, :z, 0; level=level)
+    return merge((alternative=alt,), base)
+end
+
+# VARModel — one row per (equation, term); SEs from the equation-by-equation OLS vcov,
+# mirroring `report(::VARModel)`.
+function _coef_nt(model::VARModel; level::Real=default_ci_level(model))
+    n = nvars(model)
+    p = model.p
+    coef_names = vcat(
+        _INTERCEPT_LABEL,
+        ["L$l.$(model.varnames[v])" for l in 1:p for v in 1:n],
+    )
+    _, X = construct_var_matrices(model.Y, p)
+    XtX_inv = robust_inv(Matrix(X' * X))
+    dof_r = effective_nobs(model) - ncoefs(model)
+    eqs = String[]
+    terms = String[]
+    est = Float64[]
+    s = Float64[]
+    for j in 1:n
+        se_j = sqrt.(max.(diag(XtX_inv) .* model.Sigma[j, j], 0))
+        append!(eqs, fill(model.varnames[j], length(coef_names)))
+        append!(terms, coef_names)
+        append!(est, Float64.(model.B[:, j]))
+        append!(s, Float64.(se_j))
+    end
+    base = _coef_nt_simple(terms, est, s, :t, dof_r; level=level)
+    return merge((equation=eqs,), base)
+end
+
+# ── TIDY batch (v1.0.2, #853 series) ──────────────────────────────────────────
+
+# Count models — z-based, mirroring `report()`. NegBin appends the dispersion
+# row tagged by `block`, like the ordered two-block shape. (#854)
+_coef_nt(m::PoissonModel; level::Real=default_ci_level(m)) =
+    _coef_nt_simple(m.varnames, coef(m), stderror(m), :z, 0; level=level)
+function _coef_nt(m::NegBinModel; level::Real=default_ci_level(m))
+    k = length(m.beta)
+    base = _coef_nt_simple(
+        vcat(String.(m.varnames), ["alpha"]),
+        vcat(Float64.(m.beta), [Float64(m.alpha)]),
+        vcat(Float64.(stderror(m)), [Float64(m.alpha_se)]),
+        :z,
+        0;
+        level=level,
+    )
+    block = vcat(fill("coef", k), ["dispersion"])
+    return merge((block=block,), base)
+end
+
+# Quantile regression — one block per tau tagged by a `tau` column; same
+# t-distributed inference (dof n-k) as each per-quantile `report()` table. (#855, #936)
+function _coef_nt(m::QuantileRegModel; level::Real=default_ci_level(m))
+    dof_r = size(m.X, 1) - size(m.X, 2)
+    taus = Float64[]
+    terms = String[]
+    est = Float64[]
+    s = Float64[]
+    for (j, t) in enumerate(m.taus)
+        append!(taus, fill(Float64(t), length(m.varnames)))
+        append!(terms, String.(m.varnames))
+        append!(est, Float64.(m.beta[:, j]))
+        append!(s, Float64.(m.stderr[:, j]))
+    end
+    base = _coef_nt_simple(terms, est, s, :t, dof_r; level=level)
+    return merge((tau=taus,), base)
+end
+
+# RDD — conventional + robust treatment-effect rows at the stored level, with
+# the main/pilot bandwidths attached. (#855)
+function _coef_nt(r::RDDResult; level::Real=default_ci_level(r))
+    base = _coef_nt_simple(
+        ["Conventional", "Robust (bias-corrected)"],
+        [r.tau_conventional, r.tau_bias_corrected],
+        [r.se_conventional, r.se_robust],
+        :z,
+        0;
+        level=level,
+    )
+    return merge(base, (h=fill(Float64(r.h), 2), b=fill(Float64(r.b), 2)))
+end
+
+# SUR / 3SLS — one row per (equation, term); dof varies per equation so each
+# block is built separately, mirroring the per-equation `report()` tables. (#856)
+function _coef_nt_eqstack(eqnames, varnames, betas, ses, nobs;
+                          level::Real=DEFAULT_CI_MICRO)
+    eqs = String[]
+    terms = String[]
+    est = Float64[]
+    s = Float64[]
+    stat = Float64[]
+    pval = Float64[]
+    lo = Float64[]
+    hi = Float64[]
+    for j in eachindex(eqnames)
+        blk = _coef_nt_simple(
+            varnames[j], betas[j], ses[j], :t, max(nobs - length(betas[j]), 1);
+            level=level,
+        )
+        append!(eqs, fill(eqnames[j], length(blk.term)))
+        append!(terms, blk.term)
+        append!(est, blk.estimate)
+        append!(s, blk.std_error)
+        append!(stat, blk.stat)
+        append!(pval, blk.p_value)
+        append!(lo, blk.ci_lower)
+        append!(hi, blk.ci_upper)
+    end
+    return (
+        equation=eqs, term=terms, estimate=est, std_error=s, stat=stat,
+        p_value=pval, ci_lower=lo, ci_upper=hi,
+    )
+end
+
+function _coef_nt(m::SURModel; level::Real=default_ci_level(m))
+    base = _coef_nt_eqstack(m.eqnames, m.varnames, m.betas, m.ses, m.nobs; level=level)
+    n = length(base.term)
+    return merge(
+        base,
+        (
+            nobs=fill(m.nobs, n),
+            mcelroy_r2=fill(Float64(m.mcelroy_r2), n),
+            det_sigma=fill(Float64(m.det_sigma), n),
+            loglik=fill(Float64(m.loglik), n),
+        ),
+    )
+end
+
+function _coef_nt(m::ThreeSLSModel; level::Real=default_ci_level(m))
+    base = _coef_nt_eqstack(m.eqnames, m.varnames, m.betas, m.ses, m.nobs; level=level)
+    n = length(base.term)
+    ni = Int[]
+    for j in eachindex(m.eqnames)
+        append!(ni, fill(m.n_instruments[j], length(m.betas[j])))
+    end
+    return merge(
+        base,
+        (
+            nobs=fill(m.nobs, n),
+            mcelroy_r2=fill(Float64(m.mcelroy_r2), n),
+            det_sigma=fill(Float64(m.det_sigma), n),
+            n_instruments=ni,
+        ),
+    )
+end
+
+# EventStudyLP — event-time coefficients keyed by event time; CIs are stored,
+# like `DIDResult`. (#866)
+function _coef_nt(r::EventStudyLP; level::Real=default_ci_level(r))
+    lv = _validate_conf_level(level)
+    est = Float64.(collect(r.coefficients))
+    s = Float64.(collect(r.se))
+    stat = est ./ s
+    pval = Float64[2 * (1 - cdf(Normal(), abs(z))) for z in stat]
+    if isapprox(lv, Float64(r.conf_level); atol=1e-12)
+        lo = Float64.(collect(r.ci_lower))
+        hi = Float64.(collect(r.ci_upper))
+    else
+        ci = StatsAPI.confint(r; level=lv)
+        lo = Float64.(ci[:, 1])
+        hi = Float64.(ci[:, 2])
+    end
+    return (
+        event_time=collect(r.event_times),
+        term=["h=$(e)" for e in r.event_times],
+        estimate=est,
+        std_error=s,
+        stat=stat,
+        p_value=pval,
+        ci_lower=lo,
+        ci_upper=hi,
+    )
+end
+
+# LPDiDResult — dynamic rows plus pooled rows tagged by `block`; pooled rows
+# carry `missing` event times. (#866)
+function _coef_nt(r::LPDiDResult; level::Real=default_ci_level(r))
+    lv = _validate_conf_level(level)
+    et = Union{Missing,Int}[e for e in r.event_times]
+    term = ["h=$(e)" for e in r.event_times]
+    est = Float64.(collect(r.coefficients))
+    s = Float64.(collect(r.se))
+    same_lvl = isapprox(lv, Float64(r.conf_level); atol=1e-12)
+    zc = same_lvl ? 0.0 : _conf_z(lv)
+    if same_lvl
+        lo = Float64.(collect(r.ci_lower))
+        hi = Float64.(collect(r.ci_upper))
+    else
+        ci = StatsAPI.confint(r; level=lv)
+        lo = Float64.(ci[:, 1])
+        hi = Float64.(ci[:, 2])
+    end
+    block = fill("dynamic", length(term))
+    for (nm, pool) in (("Pre-pooled", r.pooled_pre), ("Post-pooled", r.pooled_post))
+        pool === nothing && continue
+        push!(et, missing)
+        push!(term, nm)
+        p_est = Float64(pool.coef)
+        p_se = Float64(pool.se)
+        push!(est, p_est)
+        push!(s, p_se)
+        if same_lvl
+            push!(lo, Float64(pool.ci_lower))
+            push!(hi, Float64(pool.ci_upper))
+        else
+            push!(lo, p_est - zc * p_se)
+            push!(hi, p_est + zc * p_se)
+        end
+        push!(block, "pooled")
+    end
+    stat = est ./ s
+    pval = Float64[2 * (1 - cdf(Normal(), abs(z))) for z in stat]
+    return (
+        block=block, event_time=et, term=term, estimate=est, std_error=s,
+        stat=stat, p_value=pval, ci_lower=lo, ci_upper=hi,
+    )
+end
+
+# BaconDecomposition — one row per 2x2 comparison. (#866)
+function _coef_nt(r::BaconDecomposition)
+    return (
+        type=string.(r.comparison_type),
+        cohort_i=collect(r.cohort_i),
+        cohort_j=collect(r.cohort_j),
+        estimate=Float64.(collect(r.estimates)),
+        weight=Float64.(collect(r.weights)),
+    )
+end
+
+# Per-category marginal effects — long (variable, category) rows with z-based
+# inference. `se === nothing` (model covariance unavailable) yields NaN
+# inference columns, matching the NaN fallback of the ordered AME. (#863)
+function _marginal_effects_long(
+    effects::AbstractMatrix, se, varnames, categories; skip_first::Bool,
+    level::Real=DEFAULT_CI_MICRO,
+)
+    keep = findall(v -> _display_intercept(v) != _INTERCEPT_LABEL, varnames)
+    isempty(keep) && (keep = collect(1:size(effects, 1)))
+    jrange = skip_first ? (2:size(effects, 2)) : (1:size(effects, 2))
+    variable = String[]
+    category = String[]
+    est = Float64[]
+    s = Float64[]
+    for j in jrange, i in keep
+        push!(variable, string(varnames[i]))
+        push!(category, string(categories[j]))
+        push!(est, Float64(effects[i, j]))
+        push!(s, se === nothing ? NaN : Float64(se[i, j]))
+    end
+    base = _coef_nt_simple(variable, est, s, :z, 0; level=level)
+    return (
+        variable=base.term, category=category, estimate=base.estimate,
+        std_error=base.std_error, stat=base.stat, p_value=base.p_value,
+        ci_lower=base.ci_lower, ci_upper=base.ci_upper,
+    )
+end
+
+# Multinomial AME skips the base category (column 1), mirroring `show()`.
+function _coef_nt(me::MultinomialMarginalEffects; level::Real=default_ci_level(me))
+    return _marginal_effects_long(
+        me.effects, me.se, me.varnames, me.categories; skip_first=true, level=level,
+    )
+end
+
+# ── Forecast evaluation & combination (#857) ──────────────────────────────────
+
+# One row per model: accuracy metrics plus the Theil decomposition shares.
+function _coef_nt(ev::ForecastEvaluation)
+    m = length(ev.models)
+    cols = Any[collect(ev.models)]
+    names = Symbol[:model]
+    for (k, mt) in enumerate(ev.metrics)
+        push!(names, Symbol(mt))
+        push!(cols, Float64.(ev.values[:, k]))
+    end
+    append!(names, [:theil_bias, :theil_variance, :theil_covariance, :n])
+    push!(cols, Float64.(ev.decomp[:, 1]))
+    push!(cols, Float64.(ev.decomp[:, 2]))
+    push!(cols, Float64.(ev.decomp[:, 3]))
+    push!(cols, fill(ev.n, m))
+    return NamedTuple{tuple(names...)}(tuple(cols...))
+end
+
+# One row per combined model: weight and individual MSE, method repeated.
+function _coef_nt(c::ForecastCombination)
+    n = length(c.models)
+    return (
+        model=collect(c.models), weight=Float64.(collect(c.weights)),
+        mse=Float64.(collect(c.mse)), method=fill(string(c.method), n),
+    )
+end
+
+# ── Policy counterfactuals (#858) ─────────────────────────────────────────────
+
+# Long (period, variable) path rows for outcome/instrument paths with baselines,
+# counterfactuals, and first/last draw bands.
+function _cf_push_paths!(
+    period, variable, role, baseline, counterfactual, lower, upper,
+    names, rolename, base, cf, bands,
+)
+    for (i, nm) in enumerate(names)
+        b = base[i]
+        cc = cf[i]
+        Bd = bands === nothing ? nothing : bands[i]
+        nq = Bd === nothing ? 0 : size(Bd, 2)
+        for h in eachindex(b)
+            push!(period, h)
+            push!(variable, string(nm))
+            push!(role, rolename)
+            push!(baseline, Float64(b[h]))
+            push!(counterfactual, Float64(cc[h]))
+            push!(lower, nq > 0 ? Float64(Bd[h, 1]) : missing)
+            push!(upper, nq > 0 ? Float64(Bd[h, nq]) : missing)
+        end
+    end
+    return nothing
+end
+
+function _coef_nt(pc::PolicyCounterfactual)
+    period = Int[]
+    variable = String[]
+    role = String[]
+    baseline = Float64[]
+    counterfactual = Float64[]
+    lower = Union{Missing,Float64}[]
+    upper = Union{Missing,Float64}[]
+    _cf_push_paths!(
+        period, variable, role, baseline, counterfactual, lower, upper,
+        pc.outcomes, "outcome", pc.x_base, pc.x_cf, pc.x_bands,
+    )
+    _cf_push_paths!(
+        period, variable, role, baseline, counterfactual, lower, upper,
+        pc.instruments, "instrument", pc.z_base, pc.z_cf, pc.z_bands,
+    )
+    return (
+        period=period, variable=variable, role=role, baseline=baseline,
+        counterfactual=counterfactual, lower=lower, upper=upper,
+    )
+end
+
+# Second moments in pair grain: covariances and correlations, baseline vs cf.
+function _coef_nt(cm::CounterfactualMoments)
+    n = length(cm.varnames)
+    vi = String[]
+    vj = String[]
+    cb = Float64[]
+    cc = Float64[]
+    rb = Float64[]
+    rc = Float64[]
+    for i in 1:n, j in 1:n
+        push!(vi, string(cm.varnames[i]))
+        push!(vj, string(cm.varnames[j]))
+        push!(cb, Float64(cm.Sigma_base[i, j]))
+        push!(cc, Float64(cm.Sigma_cf[i, j]))
+        push!(rb, Float64(cm.corr_base[i, j]))
+        push!(rc, Float64(cm.corr_cf[i, j]))
+    end
+    return (
+        variable_i=vi, variable_j=vj, cov_base=cb, cov_cf=cc,
+        corr_base=rb, corr_cf=rc,
+    )
+end
+
+# Realized vs counterfactual panel in (date, variable) long shape; the per-date
+# implementation residual repeats across variables.
+function _coef_nt(ch::CounterfactualHistory)
+    nd, nv = size(ch.realized)
+    date = String[]
+    variable = String[]
+    realized = Float64[]
+    counterfactual = Float64[]
+    lower = Union{Missing,Float64}[]
+    upper = Union{Missing,Float64}[]
+    relres = Float64[]
+    nq = ch.cf_bands === nothing ? 0 : size(ch.cf_bands, 3)
+    for d in 1:nd, v in 1:nv
+        push!(date, ch.dates[d])
+        push!(variable, string(ch.varnames[v]))
+        push!(realized, Float64(ch.realized[d, v]))
+        push!(counterfactual, Float64(ch.cf[d, v]))
+        push!(lower, nq > 0 ? Float64(ch.cf_bands[d, v, 1]) : missing)
+        push!(upper, nq > 0 ? Float64(ch.cf_bands[d, v, nq]) : missing)
+        push!(relres, Float64(ch.rel_residual[d]))
+    end
+    return (
+        date=date, variable=variable, realized=realized,
+        counterfactual=counterfactual, cf_lower=lower, cf_upper=upper,
+        rel_residual=relres,
+    )
+end
+
+function _coef_nt(bp::BaselinePath)
+    period = Int[]
+    variable = String[]
+    role = String[]
+    value = Float64[]
+    for (i, nm) in enumerate(bp.outcomes), h in eachindex(bp.x[i])
+        push!(period, h)
+        push!(variable, string(nm))
+        push!(role, "outcome")
+        push!(value, Float64(bp.x[i][h]))
+    end
+    for (k, nm) in enumerate(bp.instruments), h in eachindex(bp.z[k])
+        push!(period, h)
+        push!(variable, string(nm))
+        push!(role, "instrument")
+        push!(value, Float64(bp.z[k][h]))
+    end
+    return (period=period, variable=variable, role=role, value=value)
+end
+
+function _coef_nt(pf::PolicyForecast)
+    period = Int[]
+    variable = String[]
+    value = Float64[]
+    for (i, nm) in enumerate(pf.outcomes), h in eachindex(pf.values[i])
+        push!(period, h)
+        push!(variable, string(nm))
+        push!(value, Float64(pf.values[i][h]))
+    end
+    return (period=period, variable=variable, value=value)
+end
+
+# OPP at every decision date with the news/preference/aging revision split.
+function _coef_nt(sq::OPPSequence)
+    ns, nd = size(sq.delta)
+    date = String[]
+    shock = String[]
+    delta = Float64[]
+    delta_tc = Float64[]
+    news = Float64[]
+    pref = Float64[]
+    aging = Float64[]
+    for t in 1:nd, s in 1:ns
+        push!(date, sq.dates[t])
+        push!(shock, sq.shock_labels[s])
+        push!(delta, Float64(sq.delta[s, t]))
+        push!(delta_tc, Float64(sq.delta_tc[s, t]))
+        push!(news, Float64(sq.news_part[s, t]))
+        push!(pref, Float64(sq.pref_part[s, t]))
+        push!(aging, Float64(sq.aging_part[s, t]))
+    end
+    return (
+        date=date, shock=shock, delta=delta, delta_tc=delta_tc,
+        news=news, pref=pref, aging=aging,
+    )
+end
+
+function _coef_nt(fs::ForecastSufficiency)
+    H, no = size(fs.fev_ratio)
+    horizon = Int[]
+    observable = String[]
+    fev_ratio = Float64[]
+    one_step_ratio = Float64[]
+    for h in 1:H, o in 1:no
+        push!(horizon, h)
+        push!(observable, string(fs.observables[o]))
+        push!(fev_ratio, Float64(fs.fev_ratio[h, o]))
+        push!(one_step_ratio, Float64(fs.one_step_ratio[o]))
+    end
+    return (
+        horizon=horizon, observable=observable, fev_ratio=fev_ratio,
+        one_step_ratio=one_step_ratio,
+    )
+end
+
+# ── Input-output (#859) ───────────────────────────────────────────────────────
+
+function _coef_nt(m::LeontiefModel)
+    n = length(m.x)
+    si = String[]
+    sj = String[]
+    av = Float64[]
+    lv = Float64[]
+    for i in 1:n, j in 1:n
+        push!(si, string(m.io.sectors[i]))
+        push!(sj, string(m.io.sectors[j]))
+        push!(av, Float64(m.A[i, j]))
+        push!(lv, Float64(m.L[i, j]))
+    end
+    return (sector_i=si, sector_j=sj, A=av, L=lv)
+end
+
+function _coef_nt(m::GhoshModel)
+    n = length(m.x)
+    si = String[]
+    sj = String[]
+    bv = Float64[]
+    gv = Float64[]
+    for i in 1:n, j in 1:n
+        push!(si, string(m.io.sectors[i]))
+        push!(sj, string(m.io.sectors[j]))
+        push!(bv, Float64(m.B[i, j]))
+        push!(gv, Float64(m.G[i, j]))
+    end
+    return (sector_i=si, sector_j=sj, B=bv, G=gv)
+end
+
+function _coef_nt(r::LinkageResult)
+    return (
+        sector=collect(r.sectors), backward=Float64.(collect(r.backward)),
+        forward=Float64.(collect(r.forward)), Ui=Float64.(collect(r.Ui)),
+        Uj=Float64.(collect(r.Uj)), classification=string.(r.classification),
+    )
+end
+
+function _coef_nt(m::IOMultipliers)
+    n = length(m.sectors)
+    return (
+        sector=collect(m.sectors), value=Float64.(collect(m.values)),
+        kind=fill(string(m.kind), n), type=fill(string(m.type), n),
+    )
+end
+
+# Per-stressor, per-sector contributions; `total` repeats the show() headline
+# (consumption total summed over final-demand categories).
+function _coef_nt(fp::FootprintResult)
+    ns, nsec = size(fp.by_sector)
+    totals = [sum(@view fp.total[i, :]) for i in 1:ns]
+    stressor = String[]
+    sector = Int[]
+    value = Float64[]
+    total = Float64[]
+    for i in 1:ns, j in 1:nsec
+        push!(stressor, fp.stressors[i])
+        push!(sector, j)
+        push!(value, Float64(fp.by_sector[i, j]))
+        push!(total, Float64(totals[i]))
+    end
+    return (stressor=stressor, sector=sector, value=value, total=total)
+end
+
+# One row per (factor, index); factor order mirrors `show()` (r.factors first,
+# then extra keys sorted). `total`/`residual` repeat across factors.
+function _coef_nt(r::SDAResult)
+    fkeys = [k for k in r.factors if haskey(r.effects, k)]
+    append!(fkeys, sort!(setdiff!(collect(keys(r.effects)), r.factors)))
+    factor = String[]
+    index = Int[]
+    effect = Float64[]
+    total = Float64[]
+    residual = Float64[]
+    for k in fkeys
+        v = r.effects[k]
+        for i in eachindex(v)
+            push!(factor, string(k))
+            push!(index, i)
+            push!(effect, Float64(v[i]))
+            push!(total, Float64(r.total[i]))
+            push!(residual, Float64(r.residual[i]))
+        end
+    end
+    m = length(factor)
+    return (
+        factor=factor, index=index, effect=effect, total=total,
+        residual=residual, method=fill(string(r.method), m), on=fill(string(r.on), m),
+    )
+end
+
+function _coef_nt(fp::RegionalFootprintResult)
+    ns, ng = size(fp.production)
+    stressor = String[]
+    region = String[]
+    production = Float64[]
+    consumption = Float64[]
+    for i in 1:ns, r in 1:ng
+        push!(stressor, fp.stressors[i])
+        push!(region, fp.regions[r])
+        push!(production, Float64(fp.production[i, r]))
+        push!(consumption, Float64(fp.consumption[i, r]))
+    end
+    return (
+        stressor=stressor, region=region, production=production,
+        consumption=consumption,
+    )
+end
+

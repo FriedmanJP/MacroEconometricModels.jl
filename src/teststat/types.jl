@@ -8,7 +8,6 @@
 Abstract type and result structs for unit root and stationarity tests.
 """
 
-using StatsAPI
 
 # =============================================================================
 # Abstract Type

@@ -1,4 +1,7 @@
 # T148 / #247 — central tolerance constants + perfect_foresight abstol exposure
+using Test
+using MacroEconometricModels
+
 @testset "T148: central tolerance constants (#247)" begin
     # --- Constants: Float64 pinned to the historical 1e-8; others eps-derived ---
     @test default_abstol(Float64) == 1e-8

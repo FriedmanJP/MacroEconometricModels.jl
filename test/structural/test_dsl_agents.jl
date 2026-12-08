@@ -583,15 +583,15 @@ end
         @test any(ob_sol.regime_history[:, 1] .== 1)
 
         # 4c. Static code hygiene: zero has_kind switches across all 7 audited files & zero Core.eval in DSL/Presets
-        root = normpath(joinpath(@__DIR__, "..", ".."))
+        root = dirname((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end))
         audited_7 = [
-            "src/dsge/gensys.jl",
-            "src/dsge/steady_state.jl",
-            "src/dsge/family_facades.jl",
-            "src/dsge/bayes_estimation.jl",
-            "src/dsge/occbin.jl",
-            "src/dsge/dsge_var.jl",
-            "src/dsge/heterogeneous/intermediary.jl",
+            "src/structural/dsge/gensys.jl",
+            "src/structural/dsge/steady_state.jl",
+            "src/structural/dsge/family_facades.jl",
+            "src/structural/dsge/bayes_estimation.jl",
+            "src/structural/dsge/occbin.jl",
+            "src/structural/abcd/dsge_var.jl",
+            "src/structural/dsge/heterogeneous/intermediary.jl",
         ]
         strip_docs_comments(s) = replace(replace(s, r"\"\"\"[\s\S]*?\"\"\"" => ""), r"#[^\n]*" => "")
         for rel in audited_7

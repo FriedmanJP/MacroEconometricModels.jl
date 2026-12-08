@@ -4,7 +4,7 @@
 # This file is part of MacroEconometricModels.jl.
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
-include(joinpath(@__DIR__, "..", "serialization_helpers.jl"))
+include(joinpath((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "serialization_helpers.jl"))
 using JLD2                # exercises the JLD2 disk backend
 
 # In-memory leaf round-trip (no container / no disk).
@@ -920,8 +920,8 @@ end
 # RSER-14 / #787 & J13-08 / #993 — v2 fixtures + v1 rejection
 # =============================================================================
 
-const _V1_FIXTURE_DIR = joinpath(@__DIR__, "..", "fixtures", "serialization", "v1")
-const _V2_FIXTURE_DIR = joinpath(@__DIR__, "..", "fixtures", "serialization", "v2")
+const _V1_FIXTURE_DIR = joinpath((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "fixtures", "serialization", "v1")
+const _V2_FIXTURE_DIR = joinpath((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "fixtures", "serialization", "v2")
 
 function _v2_report_text(x)
     applicable(report, IOBuffer(), x) ? sprint(report, x) : sprint(show, x)
@@ -1067,7 +1067,7 @@ end
 end
 
 @testset "RSER-14 report/plot helper coverage (#787)" begin
-    helper_src = read(joinpath(@__DIR__, "..", "serialization_helpers.jl"), String)
+    helper_src = read(joinpath((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "serialization_helpers.jl"), String)
     @test occursin("function _assert_report_equal", helper_src)
     @test occursin("function _assert_plot_equal", helper_src)
     @test occursin("function _assert_consumers", helper_src)

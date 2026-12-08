@@ -62,14 +62,14 @@ const MEM = MacroEconometricModels
     # 2. Static Literal Drift Gate (CI-06)
     # =========================================================================
     @testset "Static literal drift gate across src/" begin
-        src_root = normpath(joinpath(@__DIR__, "..", "src"))
+        src_root = joinpath(dirname((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end)), "src")
 
         # Allowlisted files where 1.96 appears only in tabulated critical values or prose
         allow_196 = Set([
             "teststat/critical_values.jl",
-            "teststat/ips.jl",
-            "factor/selection.jl",
-            "dsge/mcmc_diagnostics.jl",
+            "teststat/panel/ips.jl",
+            "multivariate/factor/selection.jl",
+            "structural/dsge/mcmc_diagnostics.jl",
         ])
 
         # Allowlisted files where 0.025 / 0.975 appear as tabulated test CVs,
@@ -77,23 +77,26 @@ const MEM = MacroEconometricModels
         # or docstring examples in ci_defaults.jl.
         allow_025_975 = Set([
             "teststat/critical_values.jl",
-            "teststat/ips.jl",
+            "teststat/panel/ips.jl",
             "teststat/helpers.jl",
-            "teststat/bai_perron.jl",
-            "ardl/bounds.jl",
-            "ardl/types.jl",
-            "reg/stability.jl",
-            "sv/estimation.jl",
-            "x13/seasonalma.jl",
+            "teststat/breaks/bai_perron.jl",
+            "timeseries/ardl/bounds.jl",
+            "timeseries/ardl/types.jl",
+            "regression/linear/stability.jl",
+            "timeseries/volatility/sv/estimation.jl",
+            "timeseries/x13/seasonalma.jl",
             "core/ci_defaults.jl",
-            "dsge/heterogeneous/reiter.jl",
-            "dsge/heterogeneous/two_asset_ge.jl",
-            "dsge/heterogeneous/krusell_smith.jl",
-            "dsge/heterogeneous/parser.jl",
-            "dsge/heterogeneous/examples.jl",
-            "dsge/heterogeneous/types.jl",
-            "dsge/heterogeneous/ssj.jl",
-            "dsge/heterogeneous/steady_state.jl",
+            "structural/dsge/heterogeneous/reiter.jl",
+            "structural/dsge/heterogeneous/two_asset_ge.jl",
+            "structural/dsge/heterogeneous/krusell_smith.jl",
+            "structural/dsge/heterogeneous/examples.jl",
+            "structural/dsge/heterogeneous/types.jl",
+            "structural/dsge/heterogeneous/ssj.jl",
+            "structural/dsge/heterogeneous/steady_state.jl",
+            "structural/dsl/agent_solvers.jl",
+            "structural/presets/common.jl",
+            "structural/presets/ha_presets.jl",
+            "structural/presets/ra_ri_presets.jl",
         ])
 
         offenders_196 = String[]
@@ -115,7 +118,7 @@ const MEM = MacroEconometricModels
                     if occursin(r"\b(?:0\.025|0\.975)\b", line) && !(rel in allow_025_975)
                         push!(offenders_025, "$rel:$ln: $stripped")
                     end
-                    if occursin(re_095_kw, line) && rel != "core/tables.jl"
+                    if occursin(re_095_kw, line) && !startswith(rel, "reporting/tables")
                         push!(offenders_095, "$rel:$ln: $stripped")
                     end
                 end

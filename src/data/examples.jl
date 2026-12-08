@@ -10,7 +10,6 @@ Example dataset loader for MacroEconometricModels.jl.
 Loads built-in datasets stored as TOML files in the `data/` directory.
 """
 
-using TOML
 
 # Data directory (package root / data), resolved at RUNTIME on every call — never
 # frozen at precompile time. Baking the depot path into a sysimage breaks

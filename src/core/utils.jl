@@ -8,7 +8,6 @@
 Utility functions for MacroEconometricModels.jl - numerical routines, matrix operations, helpers.
 """
 
-using LinearAlgebra
 
 # =============================================================================
 # Input Validation

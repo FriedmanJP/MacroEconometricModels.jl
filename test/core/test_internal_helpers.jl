@@ -285,7 +285,7 @@ const MEM_IH = MacroEconometricModels
     # CI runner helpers (test/runner_helpers.jl)
     # =========================================================================
 
-    include(joinpath(@__DIR__, "..", "runner_helpers.jl"))
+    include(joinpath((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "runner_helpers.jl"))
 
     @testset "CI runner helpers" begin
         @test _blas_threads_for_group("HA-DSGE") == 2

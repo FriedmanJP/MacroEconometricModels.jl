@@ -1,0 +1,705 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
+"""
+D3.js rendering engine: CSS, HTML skeleton, chart renderers (line, area, bar),
+composition, save/display/show.
+"""
+
+# =============================================================================
+# CSS
+# =============================================================================
+
+# Dark-surface custom-property values, reused by the `prefers-color-scheme: dark`
+# media query AND the explicit `:root[data-theme="dark"]` block (the latter wins so
+# the docs Solarized toggle overrides the OS setting; plotrule Theming; PLT-14).
+const _MEM_SERIES_LIGHT_CSS = join(
+    ("        --mem-series-$(i): $(_PLOT_SERIES[i]);" for i in eachindex(_PLOT_SERIES)),
+    "\n")
+
+const _MEM_SERIES_DARK_CSS = join(
+    ("        --mem-series-$(i): $(_PLOT_SERIES_DARK[i]);" for i in eachindex(_PLOT_SERIES_DARK)),
+    "\n")
+
+const _MEM_DARK_VARS = """
+        --mem-bg: #0f1419;
+        --mem-panel-bg: #171d24;
+        --mem-panel-border: #2c333d;
+        --mem-ink: #d6d9de;
+        --mem-ink-strong: #e8eaed;
+        --mem-ink-title: #c3c7cc;
+        --mem-ink-muted: #9aa0a8;
+        --mem-ink-faint: #7f858d;
+        --mem-axis: #6b7280;
+        --mem-grid: #262c34;
+        --mem-zero: #8a919b;
+        --mem-forecast-tint: #1e2630;
+        --mem-alert: $(_PLOT_ALERT_DARK);
+$(_MEM_SERIES_DARK_CSS)
+        --mem-tooltip-bg: rgba(232,234,237,0.94);
+        --mem-tooltip-ink: #0f1419;"""
+
+const _MEM_LIGHT_VARS = """
+        --mem-bg: #FFFFFF;
+        --mem-panel-bg: #FFFFFF;
+        --mem-panel-border: #E5E7EB;
+        --mem-ink: #1F2937;
+        --mem-ink-strong: #111827;
+        --mem-ink-title: #111827;
+        --mem-ink-muted: #4B5563;
+        --mem-ink-faint: #6B7280;
+        --mem-axis: #1F2937;
+        --mem-grid: #E5E7EB;
+        --mem-zero: #1F2937;
+        --mem-forecast-tint: #F8FAFC;
+        --mem-alert: $(_PLOT_ALERT);
+$(_MEM_SERIES_LIGHT_CSS)
+        --mem-tooltip-bg: rgba(17,24,39,0.88);
+        --mem-tooltip-ink: #FFFFFF;"""
+
+function _render_css(ncols::Int=0)
+    nc = ncols <= 1 ? 1 : ncols
+    col_width = ncols <= 1 ? "100%" : "$(round(Int, 100 / ncols))%"
+    return """
+    /* Theme surface + ink are CSS custom properties (plotrule Theming; PLT-14): one
+       light default, a prefers-color-scheme dark override, and an explicit
+       data-theme override the docs toggle stamps on the root element. */
+    :root {
+$(_MEM_LIGHT_VARS)
+    }
+    @media (prefers-color-scheme: dark) {
+        :root {
+$(_MEM_DARK_VARS)
+        }
+    }
+    :root[data-theme="dark"] {
+$(_MEM_DARK_VARS)
+    }
+    :root[data-theme="light"] {
+$(_MEM_LIGHT_VARS)
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+        font-family: $(_PLOT_FONT);
+        font-variant-numeric: tabular-nums;
+        background: var(--mem-bg);
+        color: var(--mem-ink);
+        padding: 20px;
+    }
+    .figure-title {
+        font-size: 14.5px;
+        font-weight: 600;
+        text-align: left;
+        margin-bottom: 4px;
+        color: var(--mem-ink-strong);
+    }
+    .figure-subtitle {
+        font-size: 11.5px;
+        font-weight: 400;
+        text-align: left;
+        margin-bottom: 14px;
+        color: var(--mem-ink-muted);
+    }
+    .figure-source {
+        font-size: 10.5px;
+        color: var(--mem-ink-faint);
+        text-align: left;
+        margin-top: 8px;
+    }
+    .panel-grid {
+        display: grid;
+        grid-template-columns: repeat(var(--mem-ncols, $(nc)), minmax(0, 1fr));
+        gap: 16px;
+        --mem-ncols: $(nc);
+        --mem-panel-width: $(col_width);
+    }
+    .panel {
+        width: 100%;
+        min-width: 0;
+        background: var(--mem-panel-bg);
+        padding: 8px 4px;
+    }
+    @supports not (display: grid) {
+        .panel { width: calc(var(--mem-panel-width, 100%) - 16px); min-width: 300px; }
+    }
+    .panel-title {
+        font-size: 12.5px;
+        font-weight: 600;
+        text-align: left;
+        margin-bottom: 6px;
+        color: var(--mem-ink-title);
+    }
+    .axis text { font-size: 10.5px; fill: var(--mem-ink-muted); }
+    .axis line, .axis path { stroke: var(--mem-axis); stroke-width: 0.95px; }
+    .grid line { stroke: var(--mem-grid); stroke-width: 0.75px; }
+    .grid .domain { stroke: none; }
+    /* Inline SVG inks migrated to themed classes (plotrule Theming rule 2): CSS
+       properties override the low-specificity presentation attributes. */
+    .axis-label, .legend-label { fill: var(--mem-ink-muted); }
+    .plot-note { fill: var(--mem-ink-faint); }
+    .zero-line { stroke: var(--mem-zero); }
+    .tooltip {
+        position: absolute;
+        background: var(--mem-tooltip-bg);
+        color: var(--mem-tooltip-ink);
+        padding: 6px 10px;
+        border-radius: 4px;
+        font-size: 11px;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.15s;
+        z-index: 1000;
+    }
+    .legend { font-size: 10.5px; }
+    .legend rect { rx: 2; }
+    svg { overflow: visible; font-variant-numeric: tabular-nums; }
+    """
+end
+
+# =============================================================================
+# HTML Skeleton
+# =============================================================================
+
+function _render_html(; title::String, css::String, body::String, scripts::String)
+    """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$(_esc_html(title))</title>
+<style>$(css)</style>
+</head>
+<body>
+$(body)
+<script>$(_d3_source())</script>
+<script>
+$(_render_js_core())
+$(scripts)
+</script>
+$(_render_theme_sync_js())
+</body>
+</html>"""
+end
+
+# When this document is iframed into the Documenter site, mirror the site's Solarized
+# light/dark toggle: read the parent <html>'s `theme--documenter-dark` class (set by
+# docs/src/assets/theme-toggle.js) and stamp `data-theme` on our own root, re-syncing
+# via a MutationObserver. Standalone plots (no accessible parent) fall back to the
+# `prefers-color-scheme` media query. Cross-origin access throws → silently ignored.
+function _render_theme_sync_js()
+    """<script>
+(function() {
+    try {
+        if (window.parent && window.parent !== window && window.parent.document) {
+            var pd = window.parent.document.documentElement;
+            var sync = function() {
+                var dark = (pd.className || '').indexOf('theme--documenter-dark') !== -1;
+                document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+            };
+            sync();
+            new MutationObserver(sync).observe(pd, {attributes: true, attributeFilter: ['class']});
+        }
+    } catch (e) { /* cross-origin frame: keep prefers-color-scheme */ }
+})();
+</script>"""
+end
+
+# Embeddable HTML fragment — no <!DOCTYPE>/<html>/<head>/<body>, so two plots can be
+# dropped into one notebook/Documenter page without nesting whole documents (A11).
+# D3 is inlined per fragment (the UMD build reassigns window.d3 idempotently); the
+# shared JS core is guarded so re-inclusion on the same page is a runtime no-op.
+function _render_fragment(; css::String, body::String, scripts::String)
+    return """<style>$(css)</style>
+$(body)
+<script>if (typeof window.d3 === 'undefined') { $(_d3_source()) }</script>
+<script>
+$(_render_js_core())
+$(scripts)
+</script>"""
+end
+
+_render_fragment(p::PlotOutput) = p.fragment
+
+
+# =============================================================================
+# Shared D3.js Core
+# =============================================================================
+
+const _SERIES_VAR_JSON = "{" *
+    join(("\"$(lowercase(_PLOT_SERIES[i]))\":\"var(--mem-series-$(i))\"" for i in eachindex(_PLOT_SERIES)), ",") *
+    ",\"$(lowercase(_PLOT_ALERT))\":\"var(--mem-alert)\",\"#d62728\":\"var(--mem-alert)\",\"$(lowercase(_PLOT_ZERO))\":\"var(--mem-zero)\"}"
+
+function _render_js_core()
+    """
+// Shared, embed-safe core. Guarded so two PlotOutputs on one page don't collide
+// (A11); the tooltip is a single lazily-created node on document.body, NOT a fixed
+// global id, so concatenated fragments share it instead of fighting over it.
+if (typeof window.__mem_core === 'undefined') {
+    window.__mem_core = {
+        tip: d3.select('body').append('div').attr('class','tooltip'),
+        seriesMap: $(_SERIES_VAR_JSON),
+        seriesColor: function seriesColor(c) {
+            if (!c) return c;
+            var k = String(c).toLowerCase();
+            return window.__mem_core.seriesMap[k] || c;
+        },
+        fmt: function fmt(v) {
+            if (v === null || v === undefined) return '';
+            return Math.abs(v) >= 1000 ? v.toFixed(1) : (Math.abs(v) >= 1 ? v.toFixed(3) : v.toFixed(4));
+        },
+        showTip: function showTip(evt, html) {
+            window.__mem_core.tip.html(html).style('opacity',1)
+                .style('left',(evt.pageX+12)+'px').style('top',(evt.pageY-28)+'px');
+        },
+        hideTip: function hideTip() { window.__mem_core.tip.style('opacity',0); },
+        uniformTickFormat: function uniformTickFormat(ticks) {
+            if (!ticks || !ticks.length) return function(v) { return String(v); };
+            var maxAbs = 0, minNz = Infinity;
+            for (var i = 0; i < ticks.length; i++) {
+                var av = Math.abs(ticks[i]);
+                if (av > maxAbs) maxAbs = av;
+                if (av > 1e-15 && av < minNz) minNz = av;
+            }
+            if (maxAbs >= 1e6 || (minNz < Infinity && maxAbs < 1e-3)) {
+                return function(v) { return (Math.abs(v) < 1e-15 ? 0 : v).toExponential(2); };
+            }
+            var dec = 0;
+            var allInt = ticks.every(function(v) { return Math.abs(v - Math.round(v)) < 1e-9; });
+            if (!allInt) {
+                for (var d = 0; d <= 4; d++) {
+                    var sc = Math.pow(10, d);
+                    var ok = ticks.every(function(v) { return Math.abs(v * sc - Math.round(v * sc)) < 0.05; });
+                    dec = d;
+                    if (ok) break;
+                }
+            }
+            return function(v) {
+                var vc = Math.abs(v) < 0.5 * Math.pow(10, -(dec + 2)) ? 0 : v;
+                var s = vc.toFixed(dec);
+                return Number(s) === 0 ? s.replace('-', '') : s;
+            };
+        },
+        leftMargin: function leftMargin(ticks, fmtFn, minPx) {
+            var maxLen = 1;
+            for (var i = 0; i < ticks.length; i++) {
+                var l = String(fmtFn(ticks[i])).length;
+                if (l > maxLen) maxLen = l;
+            }
+            return Math.max(minPx || 54, Math.ceil(24 + maxLen * 6.8 + 14));
+        },
+        drawBoxFrame: function drawBoxFrame(g, w, h, x, y, frame) {
+            if (frame !== 'box') return;
+            g.append('line').attr('x1', 0).attr('x2', w).attr('y1', 0).attr('y2', 0)
+                .attr('stroke', 'var(--mem-axis)').attr('stroke-width', 0.9);
+            g.append('line').attr('x1', w).attr('x2', w).attr('y1', 0).attr('y2', h)
+                .attr('stroke', 'var(--mem-axis)').attr('stroke-width', 0.9);
+            if (x && typeof x.ticks === 'function') {
+                x.ticks(5).forEach(function(t) {
+                    var px = x(t);
+                    g.append('line').attr('x1', px).attr('x2', px).attr('y1', 0).attr('y2', 3.5)
+                        .attr('stroke', 'var(--mem-axis)').attr('stroke-width', 0.8);
+                });
+            }
+            if (y && typeof y.ticks === 'function') {
+                y.ticks(6).forEach(function(t) {
+                    var py = y(t);
+                    g.append('line').attr('x1', w - 3.5).attr('x2', w).attr('y1', py).attr('y2', py)
+                        .attr('stroke', 'var(--mem-axis)').attr('stroke-width', 0.8);
+                });
+            }
+        },
+        // Width-aware wrapping legend (plotrule Legend policy; PLT-16). `entries` are
+        // {label, color, type:'line'|'circle'|'rect', dash?, alpha?}. Positioned
+        // externally below the x-axis when `yOff > 0` so it never occludes data peaks.
+        legend: function legend(g, entries, w, cap, yOff) {
+            cap = cap || 0;
+            var y0 = (yOff === undefined) ? -5 : yOff;
+            var items = entries;
+            if(cap > 0 && entries.length > cap) {
+                items = entries.slice(0, cap);
+                items.push({label:'Other ('+(entries.length - cap)+' more)', color:'#bbb', type:'rect'});
+            }
+            var leg = g.append('g').attr('class','legend').attr('transform','translate(0,'+y0+')');
+            var rowH = 16, gap = 4, interGap = 14, cx = 0, cy = 0;
+            var placed = [], rowWidths = [0], curRow = 0;
+            items.forEach(function(e) {
+                var full = (e.label == null) ? '' : String(e.label);
+                var shown = full.length > 22 ? full.slice(0,20)+'…' : full;
+                var ecol = window.__mem_core.seriesColor(e.color);
+                var gi = leg.append('g'), sw = 12;
+                if(e.type === 'line') {
+                    gi.append('line').attr('x1',0).attr('x2',16).attr('y1',0).attr('y2',0)
+                        .attr('stroke', ecol).attr('stroke-width',2).attr('stroke-dasharray', e.dash||'');
+                    sw = 16;
+                } else if(e.type === 'circle') {
+                    gi.append('circle').attr('cx',6).attr('cy',0).attr('r',4.5)
+                        .attr('fill', ecol).attr('opacity',0.85);
+                } else {
+                    gi.append('rect').attr('width',12).attr('height',12).attr('y',-6)
+                        .attr('fill', ecol).attr('opacity', e.alpha==null?1:e.alpha);
+                }
+                var txt = gi.append('text').attr('class','legend-label').attr('x', sw+gap).attr('y',4)
+                    .attr('font-size','10px').text(shown);
+                if(shown !== full) txt.append('title').text(full);
+                var tw = full.length * 6;
+                try { var mm = txt.node().getComputedTextLength(); if(mm > 0) tw = mm; } catch(err) {}
+                var ew = sw + gap + tw + interGap;
+                if(cx > 0 && cx + ew > w) { cx = 0; cy += rowH; curRow++; rowWidths.push(0); }
+                placed.push({gi: gi, x: cx, y: cy, row: curRow});
+                cx += ew;
+                rowWidths[curRow] = Math.max(0, cx - interGap);
+            });
+            placed.forEach(function(p) {
+                var dx = (y0 > 0) ? Math.max(0, (w - rowWidths[p.row]) / 2) : 5;
+                p.gi.attr('transform','translate('+(dx + p.x)+','+p.y+')');
+            });
+            return cy + rowH + (y0 > 0 ? 6 : 0);
+        }
+    };
+}
+// var aliases are redeclaration-safe across concatenated fragments (unlike const),
+// so renderer call sites keep using fmt()/showTip()/hideTip()/seriesColor() unchanged.
+var fmt = window.__mem_core.fmt;
+var showTip = window.__mem_core.showTip;
+var hideTip = window.__mem_core.hideTip;
+var seriesColor = window.__mem_core.seriesColor;
+"""
+end
+
+# Build the axis-label <text> appends. Labels are emitted as JSON string literals
+# (A8 JS-string sink) and omitted entirely, Julia-side, when empty — so no raw user
+# text is ever interpolated into quoted JS. `g`/`w`/`h` are the D3 group/width/height
+# var names in the caller's scope; `yl_y` is the y-axis-label y offset.
+function _axis_labels_js(xlabel::AbstractString, ylabel::AbstractString;
+                         g::String="g", w::String="w", h::String="h",
+                         yl_y::String="-42")
+    s = ""
+    if !isempty(xlabel)
+        s *= "    $(g).append('text').attr('class','axis-label').attr('x',$(w)/2).attr('y',$(h)+30).attr('text-anchor','middle')" *
+             ".attr('font-size','11px').text($(_json(xlabel)));\n"
+    end
+    if !isempty(ylabel)
+        s *= "    $(g).append('text').attr('class','axis-label').attr('transform','rotate(-90)').attr('x',-$(h)/2).attr('y',$(yl_y))" *
+             ".attr('text-anchor','middle').attr('font-size','11px').text($(_json(ylabel)));\n"
+    end
+    s
+end
+
+
+# =============================================================================
+# Panel Body Rendering
+# =============================================================================
+
+function _render_body_single(panel::_PanelSpec; title::String="",
+                             subtitle::String="", source::String="", note::String="")
+    html = ""
+    if !isempty(title)
+        html *= "<div class=\"figure-title\">$(_esc_html(title))</div>\n"
+    end
+    if !isempty(subtitle)
+        html *= "<div class=\"figure-subtitle\">$(_esc_html(subtitle))</div>\n"
+    end
+    show_ptitle = !isempty(strip(panel.title)) && strip(panel.title) != strip(title)
+    ptitle_html = show_ptitle ? "<div class=\"panel-title\">$(_esc_html(panel.title))</div>\n" : ""
+    html *= """<div class="panel-grid" style="--mem-ncols: 1; --mem-panel-width: 100%;">
+<div class="panel">
+$(ptitle_html)<div id="$(panel.id)"></div>
+</div>
+</div>"""
+    if !isempty(source)
+        html *= "\n<div class=\"figure-source\">$(_esc_html(source))</div>"
+    end
+    if !isempty(note)
+        html *= "\n<div class=\"figure-source\">$(_esc_html(note))</div>"
+    end
+    return html
+end
+
+function _render_body_figure(panels::Vector{_PanelSpec}; title::String="",
+                             subtitle::String="", source::String="", note::String="", ncols::Int=0)
+    nc = ncols <= 1 ? 1 : ncols
+    col_width = ncols <= 1 ? "100%" : "$(round(Int, 100 / ncols))%"
+    html = ""
+    if !isempty(title)
+        html *= "<div class=\"figure-title\">$(_esc_html(title))</div>\n"
+    end
+    if !isempty(subtitle)
+        html *= "<div class=\"figure-subtitle\">$(_esc_html(subtitle))</div>\n"
+    end
+    html *= "<div class=\"panel-grid\" style=\"--mem-ncols: $(nc); --mem-panel-width: $(col_width);\">\n"
+    for p in panels
+        ptitle_html = isempty(strip(p.title)) ? "" : "<div class=\"panel-title\">$(_esc_html(p.title))</div>\n"
+        html *= """<div class="panel">
+$(ptitle_html)<div id="$(p.id)"></div>
+</div>\n"""
+    end
+    html *= "</div>\n"
+    if !isempty(source)
+        html *= "<div class=\"figure-source\">$(_esc_html(source))</div>\n"
+    end
+    if !isempty(note)
+        html *= "<div class=\"figure-source\">$(_esc_html(note))</div>\n"
+    end
+    return html
+end
+
+# =============================================================================
+# Composition
+# =============================================================================
+
+"""
+Compose multiple panels into a single PlotOutput HTML document.
+"""
+function _make_plot(panels::Vector{_PanelSpec}; title::String="",
+                    subtitle::String="", ncols::Int=0,
+                    source::String="", note::String="",
+                    profile::Symbol=:time_series, share_y::Symbol=:none)
+    # Auto-determine columns
+    if ncols <= 0
+        ncols = length(panels) <= 2 ? 1 : min(length(panels), 3)
+    end
+
+    css = _render_css(ncols)
+    if length(panels) == 1
+        body = _render_body_single(panels[1]; title=title, subtitle=subtitle, source=source, note=note)
+    else
+        body = _render_body_figure(panels; title=title, subtitle=subtitle, source=source,
+                                   note=note, ncols=ncols)
+    end
+    scripts = join([p.js for p in panels], "\n")
+
+    doc_title = isempty(title) ? "MacroEconometricModels Plot" : title
+    html = _render_html(; title=doc_title, css=css, body=body, scripts=scripts)
+    fragment = _render_fragment(; css=css, body=body, scripts=scripts)
+    fig_spec = _FigureSpec(panels, title, subtitle, ncols, source, note, profile, share_y)
+    return PlotOutput(html, fragment, fig_spec)
+end
+
+# =============================================================================
+# Save / Display / Show
+# =============================================================================
+
+"""
+    save_plot(p::PlotOutput, path::AbstractString; dpi=300, width=0, height=0,
+              theme=:default, frame=:auto, ci_style=:auto, background=nothing)
+
+Save a `PlotOutput` figure to `path`, dispatching by file extension:
+- `.html` / `.htm`: self-contained HTML with vendored D3.js
+- `.svg`: pure-Julia static SVG 1.1 document (`render_svg`)
+- `.png`: high-resolution raster PNG via `resvg_jll` (`render_png`)
+- `.pdf`: vector PDF via `svg2pdf_jll` (`render_pdf`)
+
+# Example
+```julia
+p = plot_result(irf_result)
+save_plot(p, "irf_plot.html")
+save_plot(p, "irf_plot.svg")
+save_plot(p, "irf_plot.png"; dpi=300)
+save_plot(p, "irf_plot.pdf")
+```
+"""
+function save_plot(p::PlotOutput, path::AbstractString;
+                   dpi::Real=300, width::Int=0, height::Int=0,
+                   theme::Symbol=:default, frame::Symbol=:auto,
+                   ci_style::Symbol=:auto,
+                   background::Union{String,Nothing}=nothing)
+    ext = lowercase(splitext(String(path))[2])
+    if ext in (".html", ".htm")
+        open(path, "w") do f
+            write(f, p.html)
+        end
+    elseif ext == ".svg"
+        svg = render_svg(p; width=width, height=height, theme=theme,
+                         frame=frame, ci_style=ci_style)
+        open(path, "w") do f
+            write(f, svg)
+        end
+    elseif ext == ".png"
+        bytes = render_png(p; dpi=dpi, width=width, height=height, theme=theme,
+                           frame=frame, ci_style=ci_style, background=background)
+        open(path, "w") do f
+            write(f, bytes)
+        end
+    elseif ext == ".pdf"
+        bytes = render_pdf(p; width=width, height=height, theme=theme,
+                           frame=frame, ci_style=ci_style)
+        open(path, "w") do f
+            write(f, bytes)
+        end
+    else
+        throw(ArgumentError(
+            "Unsupported plot output extension '$ext' for '$path'. " *
+            "Supported extensions: .html, .svg, .png, .pdf"))
+    end
+    return String(path)
+end
+
+function _extract_plot_body_and_scripts(p::PlotOutput)
+    src = !isempty(p.html) ? p.html : p.fragment
+    b_idx = findfirst("<body>", src)
+    b_start = b_idx === nothing ? 1 : last(b_idx) + 1
+    s1_idx = findnext("<script", src, b_start)
+    body = s1_idx === nothing ? src[b_start:end] : src[b_start:first(s1_idx) - 1]
+
+    scripts = ""
+    if s1_idx !== nothing
+        s2_start = findnext("<script", src, last(s1_idx) + 1)
+        if s2_start !== nothing
+            s2_close = findnext("</script>", src, last(s2_start) + 1)
+            tag_end = findnext(">", src, first(s2_start))
+            if tag_end !== nothing && s2_close !== nothing
+                scripts = src[last(tag_end) + 1:first(s2_close) - 1]
+            end
+        end
+    end
+    return strip(body), strip(scripts)
+end
+
+function _render_multi_plot_html(plots::AbstractVector{PlotOutput};
+                                 title::String="MacroEconometricModels Plots")
+    isempty(plots) && throw(ArgumentError("plots vector cannot be empty"))
+    doc_title = isempty(title) ? "MacroEconometricModels Plots" : title
+
+    bodies = String[]
+    all_scripts = String[]
+    for p in plots
+        b, s = _extract_plot_body_and_scripts(p)
+        !isempty(b) && push!(bodies, b)
+        !isempty(s) && push!(all_scripts, s)
+    end
+
+    divider = "\n<hr class=\"figure-divider\" style=\"margin: 32px 0; " *
+        "border: none; border-top: 1px solid var(--mem-panel-border, #ddd);\">\n"
+    combined_body = join(bodies, divider)
+    combined_scripts = join(all_scripts, "\n")
+    css = _render_css(0)
+
+    return """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$(_esc_html(doc_title))</title>
+<style>$(css)</style>
+</head>
+<body>
+$(combined_body)
+<script>$(_d3_source())</script>
+<script>
+$(_render_js_core())
+$(combined_scripts)
+</script>
+$(_render_theme_sync_js())
+</body>
+</html>"""
+end
+
+"""
+    save_plot(plots::AbstractVector{PlotOutput}, path::AbstractString;
+              title="MacroEconometricModels Plots", dpi=300, width=0, height=0,
+              theme=:default, frame=:auto, ci_style=:auto, background=nothing)
+
+Save multiple `PlotOutput` figures into a single HTML, SVG, PNG, or PDF file
+based on the file extension of `path` (`.html`/`.htm`, `.svg`, `.png`, `.pdf`).
+"""
+function save_plot(plots::AbstractVector{PlotOutput}, path::AbstractString;
+                   title::String="MacroEconometricModels Plots",
+                   dpi::Real=300, width::Int=0, height::Int=0,
+                   theme::Symbol=:default, frame::Symbol=:auto,
+                   ci_style::Symbol=:auto,
+                   background::Union{String,Nothing}=nothing)
+    isempty(plots) && throw(ArgumentError("plots vector cannot be empty"))
+    ext = lowercase(splitext(String(path))[2])
+    if ext in (".html", ".htm")
+        doc = _render_multi_plot_html(plots; title=title)
+        open(path, "w") do f
+            write(f, doc)
+        end
+    elseif ext == ".svg"
+        svg = render_svg(plots; width=width, height=height, theme=theme,
+                         frame=frame, ci_style=ci_style)
+        open(path, "w") do f
+            write(f, svg)
+        end
+    elseif ext == ".png"
+        bytes = render_png(plots; dpi=dpi, width=width, height=height, theme=theme,
+                           frame=frame, ci_style=ci_style, background=background)
+        open(path, "w") do f
+            write(f, bytes)
+        end
+    elseif ext == ".pdf"
+        bytes = render_pdf(plots; width=width, height=height, theme=theme,
+                           frame=frame, ci_style=ci_style)
+        open(path, "w") do f
+            write(f, bytes)
+        end
+    else
+        throw(ArgumentError(
+            "Unsupported plot output extension '$ext' for '$path'. " *
+            "Supported extensions: .html, .svg, .png, .pdf"))
+    end
+    return String(path)
+end
+
+function save_plot(plots::Tuple{Vararg{PlotOutput}}, path::AbstractString; kwargs...)
+    return save_plot(PlotOutput[plots...], path; kwargs...)
+end
+
+"""
+    display_plot(p::PlotOutput)
+
+Open the HTML visualization in the system default browser.
+"""
+function display_plot(p::PlotOutput)
+    tmpfile = tempname() * ".html"
+    save_plot(p, tmpfile)
+    if Sys.isapple()
+        run(`open $tmpfile`)
+    elseif Sys.islinux()
+        run(`xdg-open $tmpfile`)
+    elseif Sys.iswindows()
+        run(`cmd /c start $tmpfile`)
+    end
+    return tmpfile
+end
+
+"""
+    display_plot(plots::AbstractVector{PlotOutput}; kwargs...)
+
+Open multiple PlotOutput figures in a single HTML document in the system default browser.
+"""
+function display_plot(plots::AbstractVector{PlotOutput}; kwargs...)
+    tmpfile = tempname() * ".html"
+    save_plot(plots, tmpfile; kwargs...)
+    if Sys.isapple()
+        run(`open $tmpfile`)
+    elseif Sys.islinux()
+        run(`xdg-open $tmpfile`)
+    elseif Sys.iswindows()
+        run(`cmd /c start $tmpfile`)
+    end
+    return tmpfile
+end
+
+function display_plot(plots::Tuple{Vararg{PlotOutput}}; kwargs...)
+    return display_plot(PlotOutput[plots...]; kwargs...)
+end
+
+# Embeddable fragment for notebook/Documenter pages (A11); full standalone document
+# is kept for save_plot/display_plot. Directly-constructed outputs (empty fragment)
+# fall back to the full html.
+function Base.show(io::IO, ::MIME"text/html", p::PlotOutput)
+    print(io, isempty(p.fragment) ? p.html : p.fragment)
+end
+
+function Base.show(io::IO, ::MIME"text/plain", p::PlotOutput)
+    n = length(p.html)
+    print(io, "PlotOutput($(n) bytes, self-contained inline D3.js)")
+end
+
+function Base.show(io::IO, p::PlotOutput)
+    show(io, MIME"text/plain"(), p)
+end

@@ -853,12 +853,12 @@ end
 
 @testset "RPT-04 unified test display invariants (#974)" begin
         # 1. Static hygiene on owned show files: zero round(), zero ASCII H0/H1, zero 5%-hardcoded Reject
-        repo_root = normpath(joinpath(@__DIR__, "..", ".."))
+        repo_root = dirname((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end))
         for rel in (
             "src/teststat/show.jl",
-            "src/teststat/normality.jl",
-            "src/teststat/model_comparison.jl",
-            "src/spectral/show.jl",
+            "src/teststat/specification/normality.jl",
+            "src/teststat/specification/model_comparison.jl",
+            "src/timeseries/spectral/show.jl",
         )
             txt = read(joinpath(repo_root, rel), String)
             @test !occursin(r"\bround\s*\(", txt)

@@ -359,22 +359,25 @@ end
     # -------------------------------------------------------------------------
     # A1 — every renderer now lives ONLY in render.jl
     # -------------------------------------------------------------------------
-    @testset "PLT-19/A1 renderers relocated into render.jl" begin
+    @testset "PLT-19/A1 renderers relocated into engine/render_*.jl" begin
         srcdir = joinpath(dirname(pathof(MacroEconometricModels)), "plotting")
         defs = String[]
-        for f in readdir(srcdir; join=true)
-            endswith(f, ".jl") || continue
-            for ln in eachline(f)
-                m = match(r"^function (_render_\w+_js)", ln)
-                m === nothing || push!(defs, basename(f) * ":" * m.captures[1])
+        for (root, _, files) in walkdir(srcdir)
+            for fn in files
+                endswith(fn, ".jl") || continue
+                f = joinpath(root, fn)
+                for ln in eachline(f)
+                    m = match(r"^function (_render_\w+_js)", ln)
+                    m === nothing || push!(defs, fn * ":" * m.captures[1])
+                end
             end
         end
-        # scatter + vbar must now be defined in render.jl (not did.jl/spectral.jl)
-        @test "render.jl:_render_scatter_js" in defs
-        @test "render.jl:_render_vbar_js" in defs
-        @test "render.jl:_render_histogram_js" in defs
-        @test "render.jl:_render_box_js" in defs
-        @test "render.jl:_render_fan_js" in defs
+        # scatter + vbar must now be defined in render_charts.jl (not did.jl/spectral.jl)
+        @test "render_charts.jl:_render_scatter_js" in defs
+        @test "render_charts.jl:_render_vbar_js" in defs
+        @test "render_charts.jl:_render_histogram_js" in defs
+        @test "render_charts.jl:_render_box_js" in defs
+        @test "render_charts.jl:_render_fan_js" in defs
         @test !("did.jl:_render_scatter_js" in defs)          # deleted from did.jl
         @test !("spectral.jl:_render_vbar_js" in defs)        # deleted from spectral.jl
     end
@@ -695,27 +698,33 @@ end
     @testset "PLT-09 consolidation + domain-agnostic renderers" begin
         srcdir = joinpath(dirname(pathof(MacroEconometricModels)), "plotting")
         homes = String[]
-        for f in readdir(srcdir; join=true)
-            endswith(f, ".jl") || continue
-            for ln in eachline(f)
-                m = match(r"^function (_render_\w+_js)", ln)
-                m === nothing || push!(homes, basename(f))
+        for (root, _, files) in walkdir(srcdir)
+            for fn in files
+                endswith(fn, ".jl") || continue
+                f = joinpath(root, fn)
+                for ln in eachline(f)
+                    m = match(r"^function (_render_\w+_js)", ln)
+                    m === nothing || push!(homes, replace(relpath(f, srcdir), '\\' => '/'))
+                end
             end
         end
-        @test unique(homes) == ["render.jl"]                       # A1: only render.jl
+        @test all(h -> startswith(h, "engine/render_"), unique(homes))
         # the three relocated defs are gone from their old homes
-        for (file, name) in [("reg.jl", "_render_coef_plot_js"),
-                             ("models.jl", "_render_occbin_panel_js"),
-                             ("nonparametric.jl", "_render_np_overlay_js")]
+        for (file, name) in [(joinpath("regression", "reg.jl"), "_render_coef_plot_js"),
+                             (joinpath("engine", "models_ts.jl"), "_render_occbin_panel_js"),
+                             (joinpath("engine", "models_structural.jl"), "_render_occbin_panel_js"),
+                             (joinpath("regression", "nonparametric.jl"), "_render_np_overlay_js")]
             @test !any(startswith(strip(ln), "function $name")
                        for ln in eachline(joinpath(srcdir, file)))
         end
         # no scale-clone / vline helpers survive
-        for f in readdir(srcdir; join=true)
-            endswith(f, ".jl") || continue
-            txt = read(f, String)
-            @test !occursin("_penalized_vlines_js", txt)
-            @test !occursin("vline_js", txt)
+        for (root, _, files) in walkdir(srcdir)
+            for fn in files
+                endswith(fn, ".jl") || continue
+                txt = read(joinpath(root, fn), String)
+                @test !occursin("_penalized_vlines_js", txt)
+                @test !occursin("vline_js", txt)
+            end
         end
 
         # A2: heatmap tooltip prefix from xlabel/tip_label, not the leaked "Period"
@@ -914,8 +923,9 @@ end
         @test occursin("Other ('+(entries.length - cap)", core)    # fold-tail entry (C7)
         @test occursin("getComputedTextLength", core)              # measures text width
 
-        # no fixed-pixel legend step survives in render.jl (anti-pattern 9)
-        rtxt = read(joinpath(dirname(pathof(MacroEconometricModels)), "plotting", "render.jl"), String)
+        # no fixed-pixel legend step survives in engine/render_*.jl (anti-pattern 9)
+        rtxt = read(joinpath(dirname(pathof(MacroEconometricModels)), "plotting", "engine", "render_core.jl"), String) *
+               read(joinpath(dirname(pathof(MacroEconometricModels)), "plotting", "engine", "render_charts.jl"), String)
         @test !occursin("(i*100)", rtxt)
         @test !occursin("(i*130)", rtxt)
         @test !occursin("(i*90)", rtxt)

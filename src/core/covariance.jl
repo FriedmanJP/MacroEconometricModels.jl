@@ -25,7 +25,6 @@ References:
   Spatially Dependent Panel Data.
 """
 
-using LinearAlgebra, Statistics
 
 # =============================================================================
 # Abstract Types

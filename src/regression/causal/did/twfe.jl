@@ -1,0 +1,317 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
+"""
+Two-Way Fixed Effects (TWFE) Difference-in-Differences estimator.
+
+Estimates event-study regression:
+    Y_{it} = alpha_i + gamma_t + sum_k beta_k * 1{t - g_i = k} + X_{it}'delta + epsilon_{it}
+
+where g_i is the treatment adoption time for unit i.
+"""
+
+
+"""
+    _resolve_varindex(pd::PanelData, name::Union{String, Symbol}) -> Int
+
+Find column index for a variable name in PanelData.
+"""
+function _resolve_varindex(pd::PanelData, name::Union{String, Symbol})
+    s = string(name)
+    idx = findfirst(==(s), pd.varnames)
+    idx === nothing && throw(ArgumentError("Variable '$s' not found. Available: $(pd.varnames)"))
+    idx
+end
+
+"""
+    _extract_treatment_timing(pd::PanelData{T}, treat_col::Int) -> Dict{Int, Int}
+
+Extract treatment timing from a column of PanelData.
+
+The treatment column should contain: the time period when treatment starts for each
+unit, or a sentinel value (0, -1, or NaN/Inf) for never-treated units.
+
+Returns a Dict mapping group_id -> treatment_time (0 for never-treated).
+"""
+function _extract_treatment_timing(pd::PanelData{T}, treat_col::Int) where {T<:AbstractFloat}
+    timing = Dict{Int, Int}()
+    for g in 1:pd.n_groups
+        mask = pd.group_id .== g
+        vals = pd.data[mask, treat_col]
+        # Use the first non-NaN value as treatment time
+        treat_time = 0
+        for v in vals
+            if !isnan(v) && !isinf(v) && v > 0
+                treat_time = round(Int, v)
+                break
+            end
+        end
+        timing[g] = treat_time
+    end
+    timing
+end
+
+"""
+    _cohort_set(timing) -> Vector{Int}
+
+Sorted distinct adoption periods among treated units.
+
+Only `0` marks a never-treated unit. Negative adoption periods are legitimate — an
+event-time panel whose `time_id` is centred on the treatment date has periods like `-3:3`,
+and `xtset(...; cohort=)` stores such values verbatim (`src/data/panel.jl`). Filtering on
+`t > 0` dropped them from every cohort set while `never_treated` (which tests `t == 0`)
+excluded them too, so those units contributed to neither side of any comparison: the
+estimators returned `ATT = 0.0` with an empty cohort vector and no warning. Translating the
+time axis — something no DiD estimand depends on — changed the answer. (#598)
+
+Note that [`_extract_treatment_timing`](@ref) reads a *treatment-timing column*, whose
+documented sentinels are `0`, `-1`, `NaN` and `Inf`, and therefore never yields a negative
+adoption period. Negative cohorts reach the estimators only through the explicit
+`pd.cohort_id` override, where `0` is the sole never-treated sentinel.
+"""
+_cohort_set(timing::AbstractDict{Int,Int}) =
+    sort(unique([t for (_, t) in timing if t != 0]))
+
+"""
+    _require_cohorts(cohorts, method) -> cohorts
+
+Guard against a silently degenerate fit. With no adoption period there is no DiD estimand,
+and returning `ATT = 0.0` reads as "no effect" rather than "nothing was estimated" (#598).
+"""
+function _require_cohorts(cohorts::AbstractVector{Int}, method::AbstractString)
+    isempty(cohorts) && throw(ArgumentError(
+        "$method found no treated cohort: every unit has adoption period 0 (never " *
+        "treated). If units ARE treated, check the encoding — adoption periods must use " *
+        "the same values as `time_id`, with 0 reserved for never-treated. On an " *
+        "event-time panel whose periods include 0, shift the time axis so that 0 is free."))
+    cohorts
+end
+
+"""
+    _estimate_twfe(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
+                   leads::Int=0, horizon::Int=5, covariate_cols::Vector{Int}=Int[],
+                   control_group::Symbol=:never_treated,
+                   cluster::Symbol=:unit, conf_level::Real=DEFAULT_CI_MICRO) where {T}
+
+Internal TWFE event-study regression.
+
+Algorithm:
+1. Extract treatment timing per unit
+2. Construct event-time dummies (excluding reference period = -1)
+3. Apply double-demeaning (unit + time FE) via Frisch-Waugh
+4. OLS with clustered SEs
+"""
+function _estimate_twfe(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
+                        leads::Int=0, horizon::Int=5,
+                        covariate_cols::Vector{Int}=Int[],
+                        control_group::Symbol=:never_treated,
+                        cluster::Symbol=:unit,
+                        conf_level::Real=DEFAULT_CI_MICRO,
+                        collinearity::Symbol=:omit) where {T<:AbstractFloat}
+    _validate_conf_level(conf_level)
+    N_obs = pd.T_obs
+    timing = _extract_treatment_timing(pd, treat_col)
+
+    # Override timing with cohort_id if present
+    if pd.cohort_id !== nothing
+        for g in 1:pd.n_groups
+            mask = pd.group_id .== g
+            timing[g] = pd.cohort_id[findfirst(mask)]
+        end
+    end
+
+    # Identify treated/control groups
+    treated_groups = [g for (g, t) in timing if t != 0]
+    control_groups = [g for (g, t) in timing if t == 0]
+    n_treated = length(treated_groups)
+    n_control = length(control_groups)
+
+    # Event-time grid: [-leads, ..., -1, 0, 1, ..., horizon]
+    # Reference period = -1 (omitted)
+    reference_period = -1
+    event_times_all = collect(-leads:horizon)
+    event_times_est = filter(!=(reference_period), event_times_all)
+    n_dummies = length(event_times_est)
+
+    # Build regression matrices
+    # Construct event-time dummies for each observation
+    D = zeros(T, N_obs, n_dummies)
+    y = pd.data[:, outcome_col]
+
+    for i in 1:N_obs
+        g = pd.group_id[i]
+        t = pd.time_id[i]
+        g_time = timing[g]
+        if g_time != 0  # treated unit (0 is the only never-treated sentinel, #598)
+            evt = t - g_time
+            for (j, e) in enumerate(event_times_est)
+                if evt == e
+                    D[i, j] = one(T)
+                end
+            end
+        end
+    end
+
+    # Covariates
+    n_cov = length(covariate_cols)
+    X_cov = n_cov > 0 ? pd.data[:, covariate_cols] : zeros(T, N_obs, 0)
+
+    # Full regressor matrix: [event_time_dummies, covariates]
+    X_raw = hcat(D, X_cov)
+
+    # Double-demeaning (Frisch-Waugh for unit + time FE)
+    y_dm = _double_demean(y, pd.group_id, pd.time_id)
+    X_dm = _double_demean_matrix(X_raw, pd.group_id, pd.time_id)
+
+    # Order-preserving collinearity check (#980)
+    x_names = vcat(["e=" * string(e) for e in event_times_est],
+                   [pd.varnames[c] for c in covariate_cols])
+    keep_mask, omit_names, cond_est = _resolve_collinearity(X_dm, x_names, collinearity;
+                                                            caller="estimate_did")
+    keep_idx = findall(keep_mask)
+    isempty(keep_idx) && throw(SingularSystemError(
+        "estimate_did: all event-study dummies and covariates are zero or collinear with two-way fixed effects.";
+        cond=cond_est, collinear_vars=omit_names))
+    X_dm_red = X_dm[:, keep_idx]
+
+    # OLS on kept columns
+    beta_red = robust_inv(X_dm_red' * X_dm_red) * (X_dm_red' * y_dm)
+    resid = y_dm - X_dm_red * beta_red
+
+    # Clustered SEs
+    V_red = _did_vcov(X_dm_red, resid, pd.group_id, pd.time_id, cluster)
+    beta = zeros(T, size(X_dm, 2))
+    beta[keep_idx] .= beta_red
+    V = zeros(T, size(X_dm, 2), size(X_dm, 2))
+    V[keep_idx, keep_idx] .= V_red
+    se_all = sqrt.(max.(diag(V), zero(T)))
+
+    # Extract event-time coefficients
+    att_est = beta[1:n_dummies]
+    se_est = se_all[1:n_dummies]
+
+    # Insert zero for reference period & omitted flags
+    att = zeros(T, length(event_times_all))
+    se = zeros(T, length(event_times_all))
+    omitted_evt = fill(false, length(event_times_all))
+    for (j, e) in enumerate(event_times_est)
+        idx = findfirst(==(e), event_times_all)
+        att[idx] = att_est[j]
+        se[idx] = se_est[j]
+        omitted_evt[idx] = !keep_mask[j]
+    end
+
+    # CIs
+    z = T(quantile(Normal(), 1 - (1 - conf_level) / 2))
+    ci_lower = att .- z .* se
+    ci_upper = att .+ z .* se
+
+    E = length(event_times_all)
+    att_vcov = zeros(T, E, E)
+    dummy_pos = [findfirst(==(e), event_times_all) for e in event_times_est]
+    @inbounds for a in 1:n_dummies, b in 1:n_dummies
+        att_vcov[dummy_pos[a], dummy_pos[b]] = V[a, b]
+    end
+
+    # Overall ATT: equal-weighted average of post-treatment (event_time >= 0) ATTs.
+    post_idx = findall(>=(0), event_times_all)
+    n_post = length(post_idx)
+    overall_att = mean(att[post_idx])
+    w = fill(one(T) / n_post, n_post)
+    V_post = att_vcov[post_idx, post_idx]
+    overall_se = sqrt(max(dot(w, V_post * w), zero(T)))
+
+    DIDResult{T}(att, se, ci_lower, ci_upper, event_times_all, reference_period,
+                 nothing, nothing, overall_att, overall_se,
+                 N_obs, pd.n_groups, n_treated, n_control,
+                 :twfe, pd.varnames[outcome_col], pd.varnames[treat_col],
+                 control_group, cluster, T(conf_level), att_vcov, :universal,
+                 omitted_evt, pd.varnames[outcome_col], nothing)
+end
+
+# =============================================================================
+# Double-demeaning helpers
+# =============================================================================
+
+function _double_demean_impl(y::Vector{T}, group_id::Vector{Int},
+                             time_id::Vector{Int}; max_iter::Int=100,
+                             tol::Real=1e-10) where {T<:AbstractFloat}
+    y_dm = copy(y)
+    groups = unique(group_id)
+    times = unique(time_id)
+
+    converged = false
+    iters = 0
+    delta = T(Inf)
+    for iter in 1:max_iter
+        iters = iter
+        y_prev = copy(y_dm)
+
+        # Demean by unit
+        for g in groups
+            mask = group_id .== g
+            y_dm[mask] .-= mean(y_dm[mask])
+        end
+
+        # Demean by time
+        for t in times
+            mask = time_id .== t
+            y_dm[mask] .-= mean(y_dm[mask])
+        end
+
+        # Check convergence
+        delta = maximum(abs.(y_dm .- y_prev))
+        if delta < tol
+            converged = true
+            break
+        end
+    end
+    return y_dm, converged, iters, delta
+end
+
+"""
+    _double_demean(y::Vector{T}, group_id::Vector{Int}, time_id::Vector{Int}) where {T}
+
+Remove unit and time fixed effects via iterative demeaning (Frisch-Waugh).
+Converges in a few iterations for balanced panels, more for unbalanced.
+"""
+function _double_demean(y::Vector{T}, group_id::Vector{Int},
+                        time_id::Vector{Int}; max_iter::Int=100,
+                        tol::Real=1e-10) where {T<:AbstractFloat}
+    y_dm, converged, iters, delta = _double_demean_impl(y, group_id, time_id;
+                                                        max_iter=max_iter, tol=tol)
+    converged || _warn_nonconvergence("_double_demean", iters, max_iter; metric=delta)
+    y_dm
+end
+
+"""
+    _double_demean_matrix(X::Matrix{T}, group_id::Vector{Int},
+                          time_id::Vector{Int}) where {T}
+
+Apply double-demeaning to each column of X.
+"""
+function _double_demean_matrix(X::Matrix{T}, group_id::Vector{Int},
+                               time_id::Vector{Int}; max_iter::Int=100,
+                               tol::Real=1e-10) where {T<:AbstractFloat}
+    K = size(X, 2)
+    X_dm = similar(X)
+    any_nonconv = false
+    worst_iters = 0
+    worst_delta = zero(T)
+    for k in 1:K
+        col_dm, conv, iters, delta = _double_demean_impl(X[:, k], group_id, time_id;
+                                                         max_iter=max_iter, tol=tol)
+        X_dm[:, k] = col_dm
+        if !conv
+            any_nonconv = true
+            worst_iters = max(worst_iters, iters)
+            worst_delta = max(worst_delta, delta)
+        end
+    end
+    any_nonconv && _warn_nonconvergence("_double_demean_matrix", worst_iters, max_iter;
+                                        metric=worst_delta)
+    X_dm
+end

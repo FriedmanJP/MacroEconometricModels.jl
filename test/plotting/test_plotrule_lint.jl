@@ -30,7 +30,7 @@ function _lint_plot_source(filename::AbstractString, text::AbstractString)::Vect
 
     for (lineno, line) in enumerate(eachsplit(text, '\n'))
         code_part = replace(line, r"#.*$" => "")
-        if bname != "render.jl"
+        if !(bname in ("render.jl", "render_core.jl", "render_charts.jl"))
             if occursin(r"\bfunction\s+_render_[A-Za-z0-9_]*_js\b", code_part)
                 push!(violations, "$bname:$lineno: _render_*_js defined outside render.jl")
             end
@@ -113,14 +113,21 @@ end
 @testset "PDES-07 plotrule.md Lint Gate (#969)" begin
     rng = Xoshiro(969)
 
-    @testset "Source invariants across all src/plotting/*.jl" begin
-        plot_dir = normpath(joinpath(@__DIR__, "..", "..", "src", "plotting"))
-        jl_files = sort([f for f in readdir(plot_dir) if endswith(f, ".jl")])
+    @testset "Source invariants across all src/plotting/**/*.jl" begin
+        plot_dir = joinpath(dirname((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end)), "src", "plotting")
+        jl_files = String[]
+        for (root, _, files) in walkdir(plot_dir)
+            for f in files
+                endswith(f, ".jl") && push!(jl_files, joinpath(root, f))
+            end
+        end
+        sort!(jl_files)
         @test !isempty(jl_files)
         all_violations = String[]
-        for f in jl_files
-            txt = read(joinpath(plot_dir, f), String)
-            append!(all_violations, _lint_plot_source(f, txt))
+        for path in jl_files
+            rel = replace(relpath(path, plot_dir), '\\' => '/')
+            txt = read(path, String)
+            append!(all_violations, _lint_plot_source(rel, txt))
         end
         @test isempty(all_violations)
     end

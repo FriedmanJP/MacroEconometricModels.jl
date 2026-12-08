@@ -8,7 +8,6 @@
 Convenience functions: unit_root_summary(), test_all_variables().
 """
 
-using Statistics
 
 """
     unit_root_summary(y; tests=[:adf, :kpss, :pp], kwargs...) -> NamedTuple

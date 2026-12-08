@@ -8,7 +8,6 @@
 Type hierarchy for MacroEconometricModels.jl - core abstract types.
 """
 
-using StatsAPI, LinearAlgebra
 
 # =============================================================================
 # Abstract Types - Data Containers

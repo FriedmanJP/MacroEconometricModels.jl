@@ -11,6 +11,8 @@ using LinearAlgebra
 const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
 # CI job split: "dsge" | "empirical" | "empirical2" | "serialization" | "" (local full suite).
 const SUITE = get(ENV, "MACRO_CI_SUITE", "")
+# Depth-agnostic test root directory (available to all test files at any nesting depth)
+const TEST_ROOT = @__DIR__
 
 # Shared test data generators (available to all test files)
 include("fixtures.jl")
@@ -25,10 +27,11 @@ const TEST_GROUPS = [
     ("Core & VAR" => [
         "core/test_aqua.jl",
         "core/test_exceptions.jl",
+        "core/test_tolerances.jl",
         "core/test_kalman.jl",
         "core/test_quadrature.jl",
-        "var/test_core_var.jl",
-        "var/test_statsapi.jl",
+        "multivariate/var/test_core_var.jl",
+        "multivariate/var/test_statsapi.jl",
         "core/test_summary.jl",
         "core/test_tables.jl",
         "core/test_logging.jl",
@@ -47,65 +50,66 @@ const TEST_GROUPS = [
     ]),
     # Group 2: Bayesian & SVAR (heavy sampling + multi-start optimization)
     ("Bayesian & SVAR" => [
-        "bvar/test_bayesian.jl",
-        "bvar/test_samplers.jl",
-        "bvar/test_bayesian_utils.jl",
-        "bvar/test_minnesota.jl",
-        "bvar/test_bgr.jl",
-        "bvar/test_tvpvar.jl",   # T250 (#349): Primiceri TVP-VAR-SV / Cogley-Sargent SV-BVAR
-        "bvar/test_mfvar.jl",    # T251 (#350): Schorfheide-Song mixed-frequency VAR
-        "bvar/test_glp.jl",      # T252 (#351): GLP hierarchical hyperparameter optimization
-        "bvar/test_issues_523_564.jl",   # PR #597 regression tests (BVAR/FAVAR/IRF fixes)
-        "var/test_arias2018.jl",
-        "var/test_robust_bayes.jl",   # SID-18 (#747): Giacomini–Kitagawa robust Bayes
-        "var/test_uhlig.jl",
-        "var/test_svar_api.jl",           # v1.0.3 (#878, #879): SVAR API & shock names
-        "var/test_ab.jl",                 # SID-13 (#742): AB-model ML
-        "var/test_conditional_forecast.jl",   # T241 (#340): Waggoner-Zha conditional forecasts
-        "preg/test_panel_nonlinear.jl",   # moved from the ceiling ARIMA group to rebalance (#127)
+        "multivariate/bvar/test_bayesian.jl",
+        "multivariate/bvar/test_samplers.jl",
+        "multivariate/bvar/test_bayesian_utils.jl",
+        "multivariate/bvar/test_minnesota.jl",
+        "multivariate/bvar/test_bgr.jl",
+        "multivariate/bvar/test_tvpvar.jl",   # T250 (#349): Primiceri TVP-VAR-SV / Cogley-Sargent SV-BVAR
+        "multivariate/bvar/test_mfvar.jl",    # T251 (#350): Schorfheide-Song mixed-frequency VAR
+        "multivariate/bvar/test_glp.jl",      # T252 (#351): GLP hierarchical hyperparameter optimization
+        "multivariate/bvar/test_issues_523_564.jl",   # PR #597 regression tests (BVAR/FAVAR/IRF fixes)
+        "multivariate/var/test_arias2018.jl",
+        "multivariate/var/test_robust_bayes.jl",   # SID-18 (#747): Giacomini–Kitagawa robust Bayes
+        "multivariate/var/test_uhlig.jl",
+        "multivariate/var/test_svar_api.jl",           # v1.0.3 (#878, #879): SVAR API & shock names
+        "multivariate/var/test_ab.jl",                 # SID-13 (#742): AB-model ML
+        "multivariate/var/test_conditional_forecast.jl",   # T241 (#340): Waggoner-Zha conditional forecasts
+        "regression/panel/test_panel_nonlinear.jl",   # moved from the ceiling ARIMA group to rebalance (#127)
     ]),
     # Group 3: IRF/FEVD/HD & VECM
     ("IRF & VECM" => [
-        "var/test_irf.jl",
-        "var/test_irf_ci.jl",
-        "var/test_fevd.jl",
-        "var/test_hd.jl",
-        "var/test_id_recovery.jl",        # SID-01 (#730): heteroskedastic kernel recovery
-        "var/test_proxy.jl",              # SID-11 (#740): proxy SVAR / external instruments
-        "var/test_maxshare.jl",           # SID-12 (#741): max-share identification
-        "vecm/test_vecm.jl",
-        "vecm/test_vecm_restrictions.jl", # EV-38 (#446)
-        "preg/test_panel_iv.jl",          # moved from the ceiling ARIMA group to rebalance (#127)
+        "multivariate/var/test_irf.jl",
+        "multivariate/var/test_irf_ci.jl",
+        "multivariate/var/test_irf_ci_bands.jl",
+        "multivariate/var/test_fevd.jl",
+        "multivariate/var/test_hd.jl",
+        "multivariate/var/test_id_recovery.jl",        # SID-01 (#730): heteroskedastic kernel recovery
+        "multivariate/var/test_proxy.jl",              # SID-11 (#740): proxy SVAR / external instruments
+        "multivariate/var/test_maxshare.jl",           # SID-12 (#741): max-share identification
+        "multivariate/vecm/test_vecm.jl",
+        "multivariate/vecm/test_vecm_restrictions.jl", # EV-38 (#446)
+        "regression/panel/test_panel_iv.jl",          # moved from the ceiling ARIMA group to rebalance (#127)
     ]),
     # Group 4: LP/DiD/Nowcasting and Factor/GDFM (split for macOS balance)
     ("LP & DiD & Nowcast" => [
-        "lp/test_lp.jl",
-        "lp/test_lp_structural.jl",
-        "lp/test_lp_forecast.jl",
-        "lp/test_lp_fevd.jl",
-        "lp/test_lp_weak_iv.jl",   # T245 (#344): MOP effective F + LP-IV AR bands
-        "nowcast/test_nowcast.jl",
-        "did/test_did.jl",
-        "did/test_lpdid.jl",
+        "multivariate/lp/test_lp.jl",
+        "multivariate/lp/test_lp_structural.jl",
+        "multivariate/lp/test_lp_forecast.jl",
+        "multivariate/lp/test_lp_fevd.jl",
+        "multivariate/lp/test_lp_weak_iv.jl",   # T245 (#344): MOP effective F + LP-IV AR bands
+        "multivariate/nowcast/test_nowcast.jl",
+        "regression/causal/did/test_did.jl",
+        "regression/causal/did/test_lpdid.jl",
     ]),
     ("Factor & GDFM" => [
-        "factor/test_factormodel.jl",
-        "factor/test_dynamicfactormodel.jl",
-        "factor/test_gdfm.jl",
-        "factor/test_gdfm_i1.jl",          # GDFM-04 (#896): Cointegrated I(1) GDFM & BLL (2021) structural IRFs
-        "factor/test_tv_gdfm.jl",          # GDFM-06 (#898): Locally stationary time-varying spectral GDFM
-        "factor/test_fhlz.jl",
-        "factor/test_factor_selection.jl",   # GDFM-03 (#895): Onatski (2009/2010) & Ahn-Horenstein (2013)
-        "factor/test_factor_forecast.jl",
-        "factor/test_restricted.jl",
-        "factor/test_favar.jl",
-        "factor/test_structural_dfm.jl",
+        "multivariate/factor/test_factormodel.jl",
+        "multivariate/factor/test_dynamicfactormodel.jl",
+        "multivariate/factor/test_gdfm.jl",
+        "multivariate/factor/test_gdfm_i1.jl",          # GDFM-04 (#896): Cointegrated I(1) GDFM & BLL (2021) structural IRFs
+        "multivariate/factor/test_tv_gdfm.jl",          # GDFM-06 (#898): Locally stationary time-varying spectral GDFM
+        "multivariate/factor/test_fhlz.jl",
+        "multivariate/factor/test_factor_selection.jl",   # GDFM-03 (#895): Onatski (2009/2010) & Ahn-Horenstein (2013)
+        "multivariate/factor/test_factor_forecast.jl",
+        "multivariate/factor/test_restricted.jl",
+        "multivariate/factor/test_favar.jl",
+        "multivariate/factor/test_structural_dfm.jl",
     ]),
     ("Quantile Factor & FAVAR" => [
-        "factor/test_qfm.jl",
-        "factor/test_qfm_panel.jl",        # QFM-06 (#888): Quantile factor panel regression (Ando-Bai 2020)
-        "factor/test_qfm_forecast.jl",     # QFM-07 (#889): QFM distributional forecasting & Growth-at-Risk
-        "favar/test_qfavar.jl",            # QFM-08 (#890): Quantile VAR & Quantile FAVAR
+        "multivariate/factor/test_qfm.jl",
+        "multivariate/factor/test_qfm_panel.jl",        # QFM-06 (#888): Quantile factor panel regression (Ando-Bai 2020)
+        "multivariate/factor/test_qfm_forecast.jl",     # QFM-07 (#889): QFM distributional forecasting & Growth-at-Risk
+        "multivariate/favar/test_qfavar.jl",            # QFM-08 (#890): Quantile VAR & Quantile FAVAR
     ]),
     # Group 5: ARIMA & Statistical Tests & Data & PVAR & Reg
     ("ARIMA & Tests & Data & Reg" => [
@@ -119,11 +123,11 @@ const TEST_GROUPS = [
         "teststat/test_gregory_hansen.jl",
         "teststat/test_panel_unitroot_firstgen.jl",   # EV-20 (#428): LLC/IPS/Breitung/Fisher/Hadri
         "teststat/test_panel_cointegration.jl",       # EV-21 (#429): Pedroni/Kao/Westerlund/Fisher-Johansen
-        "arima/test_arima.jl",
-        "arima/test_arima_coverage.jl",
-        "arima/test_arfima.jl",   # EV-13 (#421): ARFIMA + GPH + local Whittle
-        "arima/test_sarima.jl",   # T242 (#341): multiplicative seasonal ARIMA
-        "statespace/test_statespace.jl",   # EV-37 (#445): public state-space Kalman MLE + TVP regression
+        "timeseries/arima/test_arima.jl",
+        "timeseries/arima/test_arima_coverage.jl",
+        "timeseries/arima/test_arfima.jl",   # EV-13 (#421): ARFIMA + GPH + local Whittle
+        "timeseries/arima/test_sarima.jl",   # T242 (#341): multiplicative seasonal ARIMA
+        "timeseries/statespace/test_statespace.jl",   # EV-37 (#445): public state-space Kalman MLE + TVP regression
     ]),
     ("Tests & GMM & Data & PVAR" => [
         "teststat/test_granger.jl",
@@ -135,39 +139,39 @@ const TEST_GROUPS = [
         "teststat/test_bds.jl",   # EV-28 (#436): BDS iid/independence test
         "teststat/test_bubble.jl",   # EV-30 (#438): SADF/GSADF explosive-bubble detection
 
-        "gmm/test_gmm.jl",
-        "gmm/test_smm.jl",
+        "regression/gmm/test_gmm.jl",
+        "regression/gmm/test_smm.jl",
         "data/test_data.jl",
-        "pvar/test_pvar.jl",
+        "multivariate/pvar/test_pvar.jl",
     ]),
     ("Reg & Panel & ARDL" => [
-        "reg/test_reg.jl",
-        "reg/test_ivkclass.jl",    # EV-36 (#444): IV k-class — LIML / Fuller / generic k-class
-        "reg/test_penalized.jl",   # EV-03 (#411): ridge / LASSO / elastic net
-        "reg/test_selection.jl",   # EV-04 (#412): stepwise / best-subset / GETS
-        "reg/test_tobit.jl",       # EV-17 (#425): Tobit + truncated regression
-        "reg/test_heckman.jl",     # EV-18 (#426): Heckman sample-selection (two-step + MLE)
-        "reg/test_count.jl",       # EV-19 (#427): Poisson / NegBin2 count-data regression
-        "reg/test_robust.jl",      # EV-40 (#448): robust regression — Huber/bisquare M + Yohai MM
-        "system/test_system.jl",   # EV-35 (#443): SUR / 3SLS systems estimation
-        "reg/test_wildboot.jl",          # T243 (#342): wild cluster bootstrap (boottest-style)
-        "reg/test_anderson_rubin.jl",    # T244 (#343): AR weak-IV-robust test + confidence set
-        "reg/test_reg_diagnostics.jl",   # EV-31 (#439): White/BP/Glejser/Harvey/BG/RESET
-        "reg/test_stability.jl",         # EV-32 (#440): recursive residuals / CUSUM(SQ) / Chow / influence
-        "reg/test_ordered.jl",
-        "reg/test_multinomial.jl",
-        "midas/test_midas.jl",
-        "ardl/test_ardl.jl",   # EV-08 (#416): ARDL + PSS bounds test
-        "ardl/test_nardl.jl",  # EV-09 (#417): nonlinear ARDL (NARDL) + dynamic multipliers
-        "ardl/test_pmg.jl",    # EV-23 (#431): panel ARDL — PMG / MG / DFE + Hausman
-        "fceval/test_fceval.jl",   # EV-39 (#447): forecast eval metrics + DM/CW/MZ/encompassing + combination
-        "cointreg/test_cointreg.jl",   # EV-10 (#418): FMOLS/CCR/DOLS cointegrating regression
+        "regression/linear/test_reg.jl",
+        "regression/linear/test_ivkclass.jl",    # EV-36 (#444): IV k-class — LIML / Fuller / generic k-class
+        "regression/linear/test_penalized.jl",   # EV-03 (#411): ridge / LASSO / elastic net
+        "regression/linear/test_selection.jl",   # EV-04 (#412): stepwise / best-subset / GETS
+        "regression/linear/test_tobit.jl",       # EV-17 (#425): Tobit + truncated regression
+        "regression/linear/test_heckman.jl",     # EV-18 (#426): Heckman sample-selection (two-step + MLE)
+        "regression/linear/test_count.jl",       # EV-19 (#427): Poisson / NegBin2 count-data regression
+        "regression/linear/test_robust.jl",      # EV-40 (#448): robust regression — Huber/bisquare M + Yohai MM
+        "regression/systems/test_system.jl",   # EV-35 (#443): SUR / 3SLS systems estimation
+        "regression/linear/test_wildboot.jl",          # T243 (#342): wild cluster bootstrap (boottest-style)
+        "regression/linear/test_anderson_rubin.jl",    # T244 (#343): AR weak-IV-robust test + confidence set
+        "regression/linear/test_reg_diagnostics.jl",   # EV-31 (#439): White/BP/Glejser/Harvey/BG/RESET
+        "regression/linear/test_stability.jl",         # EV-32 (#440): recursive residuals / CUSUM(SQ) / Chow / influence
+        "regression/linear/test_ordered.jl",
+        "regression/linear/test_multinomial.jl",
+        "timeseries/midas/test_midas.jl",
+        "timeseries/ardl/test_ardl.jl",   # EV-08 (#416): ARDL + PSS bounds test
+        "timeseries/ardl/test_nardl.jl",  # EV-09 (#417): nonlinear ARDL (NARDL) + dynamic multipliers
+        "timeseries/ardl/test_pmg.jl",    # EV-23 (#431): panel ARDL — PMG / MG / DFE + Hausman
+        "timeseries/fceval/test_fceval.jl",   # EV-39 (#447): forecast eval metrics + DM/CW/MZ/encompassing + combination
+        "timeseries/cointreg/test_cointreg.jl",   # EV-10 (#418): FMOLS/CCR/DOLS cointegrating regression
         "teststat/test_cointegration_resid.jl",   # EV-11 (#419): Engle-Granger/Phillips-Ouliaris/Hansen-Lc/Park
         "teststat/test_variance_ratio.jl",   # EV-27 (#435): Lo-MacKinlay/Chow-Denning/Wright/Kim variance-ratio tests
-        "cointreg/test_panel_cointreg.jl",   # EV-22 (#430): panel FMOLS/DOLS (group-mean + pooled)
-        "preg/test_panel_reg.jl",
-        "preg/test_pcse_prais.jl",   # EV-25 (#433): Beck-Katz PCSE + Prais-Winsten AR(1)
-        "preg/test_panel_tests.jl",
+        "timeseries/cointreg/test_panel_cointreg.jl",   # EV-22 (#430): panel FMOLS/DOLS (group-mean + pooled)
+        "regression/panel/test_panel_reg.jl",
+        "regression/panel/test_pcse_prais.jl",   # EV-25 (#433): Beck-Katz PCSE + Prais-Winsten AR(1)
+        "regression/panel/test_panel_tests.jl",
     ]),
     # Group 6: Volatility & Filters & Spectral.
     # Ranked just under ARIMA so macOS empirical (3-wide + coverage) does not
@@ -175,40 +179,40 @@ const TEST_GROUPS = [
     # Non-Gaussian SVAR & Internals live in dedicated sibling groups so they
     # run in parallel across workers instead of forming a 45-min single-worker tail.
     ("Volatility & Filters" => [
-        "volatility/test_volatility.jl",
-        "volatility/test_volatility_coverage.jl",
-        "volatility/test_garch_midas.jl",   # EV-02 (#410): GARCH-MIDAS long/short-run components
-        "volatility/test_figarch.jl",       # EV-14 (#422): FIGARCH/FIEGARCH fractionally-integrated volatility
-        "volatility/test_garch_family.jl",  # EV-15 (#423): IGARCH/Component-GARCH/APARCH + sign-bias/Nyblom tests
-        "mgarch/test_mgarch.jl",            # EV-16 (#424): multivariate GARCH — CCC/DCC/BEKK
-        "filters/test_filters.jl",
-        "filters/test_x13.jl",
-        "filters/test_x13_coverage.jl",
-        "spectral/test_spectral.jl",
+        "timeseries/volatility/test_volatility.jl",
+        "timeseries/volatility/test_volatility_coverage.jl",
+        "timeseries/volatility/test_garch_midas.jl",   # EV-02 (#410): GARCH-MIDAS long/short-run components
+        "timeseries/volatility/test_figarch.jl",       # EV-14 (#422): FIGARCH/FIEGARCH fractionally-integrated volatility
+        "timeseries/volatility/test_garch_family.jl",  # EV-15 (#423): IGARCH/Component-GARCH/APARCH + sign-bias/Nyblom tests
+        "timeseries/mgarch/test_mgarch.jl",            # EV-16 (#424): multivariate GARCH — CCC/DCC/BEKK
+        "timeseries/filters/test_filters.jl",
+        "timeseries/filters/test_x13.jl",
+        "timeseries/filters/test_x13_coverage.jl",
+        "timeseries/spectral/test_spectral.jl",
     ]),
     ("Non-Gaussian SVAR" => [
-        "nongaussian/test_nongaussian_svar.jl",
-        "nongaussian/test_tvv_common.jl",   # v0.9.6 (#823): TVV/SV-ID shared infra
-        "nongaussian/test_lewis_tvv.jl",    # v0.9.6 (#824): Lewis TVV-ID
-        "nongaussian/test_sv_svar.jl",      # v0.9.6 (#825): BB SV-SVAR
+        "multivariate/nongaussian/test_nongaussian_svar.jl",
+        "multivariate/nongaussian/test_tvv_common.jl",   # v0.9.6 (#823): TVV/SV-ID shared infra
+        "multivariate/nongaussian/test_lewis_tvv.jl",    # v0.9.6 (#824): Lewis TVV-ID
+        "multivariate/nongaussian/test_sv_svar.jl",      # v0.9.6 (#825): BB SV-SVAR
     ]),
     ("Non-Gaussian Internals" => [
-        "nongaussian/test_nongaussian_internals.jl",
+        "multivariate/nongaussian/test_nongaussian_internals.jl",
     ]),
     ("Non-Gaussian & SVARMA" => [
-        "nongaussian/test_lms_svar.jl",       # NGID-02 (#902): LMS (2017) complete ID & 1/3-step ML
-        "nongaussian/test_lms_hypothesis.jl", # NGID-03 (#903): LMS structural hypothesis testing suite & diagnostics
-        "nongaussian/test_lanne_luoto_gmm.jl", # NGID-04 (#904): Lanne-Luoto (2021) full-system GMM + MSC/RMSC + CUE
-        "svarma/test_ssvarma_core.jl",        # NGID-05 (#905): GMR (2020) non-fundamental SSVARMA core & Schur filter
-        "svarma/test_ssvarma_estimation.jl",  # NGID-06 (#906): SSVARMA(p,q) PML/ML/GMM estimation & II-2SLS
-        "svarma/test_fundamentalness.jl",     # NGID-07 (#907): Fundamentalness & sufficient information tests
+        "multivariate/nongaussian/test_lms_svar.jl",       # NGID-02 (#902): LMS (2017) complete ID & 1/3-step ML
+        "multivariate/nongaussian/test_lms_hypothesis.jl", # NGID-03 (#903): LMS structural hypothesis testing suite & diagnostics
+        "multivariate/nongaussian/test_lanne_luoto_gmm.jl", # NGID-04 (#904): Lanne-Luoto (2021) full-system GMM + MSC/RMSC + CUE
+        "multivariate/svarma/test_ssvarma_core.jl",        # NGID-05 (#905): GMR (2020) non-fundamental SSVARMA core & Schur filter
+        "multivariate/svarma/test_ssvarma_estimation.jl",  # NGID-06 (#906): SSVARMA(p,q) PML/ML/GMM estimation & II-2SLS
+        "multivariate/svarma/test_fundamentalness.jl",     # NGID-07 (#907): Fundamentalness & sufficient information tests
     ]),
     ("Rational Inattention" => [
-        "ri/test_ri_kalman.jl",               # RI-02 (#917), RI-04 (#919): Sims steady-state LQG rational inattention & joint state space
-        "ri/test_ri_dynamic.jl",              # RI-03 (#918): Afrouzi-Yang dynamic RI transition path
-        "ri/test_ri_estimation.jl",           # RI-05 (#920): Empirical RI estimation & Coibion-Gorodnichenko tests
-        "ri/test_ri_mw.jl",                   # RI-06 (#921): Maćkowiak-Wiederholt multivariate RI pricing
-        "ri/test_ri_discrete.jl",             # RI-07 (#922): Matejka-McKay & CDL discrete-choice RI
+        "structural/ri/test_ri_kalman.jl",               # RI-02 (#917), RI-04 (#919): Sims steady-state LQG rational inattention & joint state space
+        "structural/ri/test_ri_dynamic.jl",              # RI-03 (#918): Afrouzi-Yang dynamic RI transition path
+        "structural/ri/test_ri_estimation.jl",           # RI-05 (#920): Empirical RI estimation & Coibion-Gorodnichenko tests
+        "structural/ri/test_ri_mw.jl",                   # RI-06 (#921): Maćkowiak-Wiederholt multivariate RI pricing
+        "structural/ri/test_ri_discrete.jl",             # RI-07 (#922): Matejka-McKay & CDL discrete-choice RI
     ]),
     # Plotting — consolidated plot_result harness (PLT-39). Split from the old
     # monolith (test_plot_result.jl) into per-domain lanes + the Wave-2 dispatch
@@ -237,44 +241,48 @@ const TEST_GROUPS = [
         "plotting/test_plot_new_dispatches.jl", # v1.1.5 (#968): PDES-06 priority plot_result dispatches
         "plotting/test_plotrule_lint.jl",       # v1.1.5 (#969): PDES-07 plotrule lint gate
         "plotting/test_static_export.jl",       # v1.1.5 (#960): PX-07 SVG/PNG/PDF export suite
-        "dsge/test_dcegm_plot.jl",
+        "structural/dsge/test_dcegm_plot.jl",
     ]),
     # Nonlinear time series (EV-05 threshold/SETAR; EV-06 STAR & EV-07 Markov
     # switching join this group).
     ("Nonlinear" => [
-        "nonlinear/test_threshold.jl",
-        "nonlinear/test_star.jl",       # EV-06 smooth-transition (STAR)
-        "nonlinear/test_markov_switching.jl",  # EV-07 Markov-switching regression / MS-AR
-        "nonparametric/test_nonparametric.jl",  # EV-33 (#441): kernel density / kernel-reg / LOWESS
+        "timeseries/nonlinear/test_threshold.jl",
+        "timeseries/nonlinear/test_star.jl",       # EV-06 smooth-transition (STAR)
+        "timeseries/nonlinear/test_markov_switching.jl",  # EV-07 Markov-switching regression / MS-AR
+        "regression/nonparametric/test_nonparametric.jl",  # EV-33 (#441): kernel density / kernel-reg / LOWESS
     ]),
     # Group 7 split into three so the DSGE critical path balances across processes (#123):
     # the heavy test_ha_dsge.jl (~65% of the old group) runs alone.
     ("DSGE Core" => [
-        "dsge/test_dsge.jl",
-        "dsge/test_dsge_gmm.jl",          # v1.0.3 (#874, #876): GMM & Reiter IRF
-        "dsge/test_abcd.jl",              # ABCD-01 (#909): canonical ABCD representation
-        "dsge/test_perfect_foresight_sparse.jl",
-        "dsge/test_dcegm_spec.jl",
-        "dsge/test_modelspec_kinds.jl",
-        "dsge/test_blanchard_olg.jl",
-        "dsge/test_lifecycle_olg.jl",
-        "dsge/test_continuous_aiyagari.jl",
+        "structural/dsge/test_dsge.jl",
+        "structural/test_dsl_ir.jl",
+        "structural/test_dsl_macros.jl",
+        "structural/test_dsl_agents.jl",
+        "structural/test_dsl_estimation.jl",
+        "structural/dsge/test_dsge_gmm.jl",          # v1.0.3 (#874, #876): GMM & Reiter IRF
+        "structural/dsge/test_abcd.jl",              # ABCD-01 (#909): canonical ABCD representation
+        "structural/dsge/test_perfect_foresight_sparse.jl",
+        "structural/dsge/test_dcegm_spec.jl",
+        "structural/dsge/test_modelspec_kinds.jl",
+        "structural/dsge/test_blanchard_olg.jl",
+        "structural/dsge/test_lifecycle_olg.jl",
+        "structural/dsge/test_continuous_aiyagari.jl",
     ]),
     ("DSGE Bayesian & HD" => [
-        "dsge/test_bayesian_dsge.jl",
-        "dsge/test_dsge_var.jl",           # ABCD-06 (#914): Del Negro-Schorfheide Bayesian DSGE-VAR(λ)
-        "dsge/test_dsge_hd.jl",
+        "structural/dsge/test_bayesian_dsge.jl",
+        "structural/dsge/test_dsge_var.jl",           # ABCD-06 (#914): Del Negro-Schorfheide Bayesian DSGE-VAR(λ)
+        "structural/dsge/test_dsge_hd.jl",
     ]),
     ("HA-DSGE" => [
-        "dsge/test_ha_dsge.jl",
+        "structural/dsge/test_ha_dsge.jl",
     ]),
     ("HA-DSGE Advanced" => [
-        "dsge/test_ha_dsge_advanced.jl",
-        "dsge/test_modelspec_blocks.jl",
-        "dsge/test_modelspec_multipop.jl",
-        "dsge/test_firm_system.jl",
-        "dsge/test_intermediary_system.jl",
-        "dsge/test_ha_occbin.jl",
+        "structural/dsge/test_ha_dsge_advanced.jl",
+        "structural/dsge/test_modelspec_blocks.jl",
+        "structural/dsge/test_modelspec_multipop.jl",
+        "structural/dsge/test_firm_system.jl",
+        "structural/dsge/test_intermediary_system.jl",
+        "structural/dsge/test_ha_occbin.jl",
     ]),
     # Group 8: Coverage-A (DSGE — heaviest coverage tests)
     ("Coverage-A" => [
@@ -344,67 +352,67 @@ const TEST_GROUPS = [
     # is kept out of the light coverage groups. Renders are sub-second; goldens/
     # invariants lock the display layer against silent regressions.
     ("Display" => [
-        "display/test_display_invariants.jl",
-        "display/test_display_goldens.jl",
-        "display/test_display_parity.jl",
+        "reporting/display/test_display_invariants.jl",
+        "reporting/display/test_display_goldens.jl",
+        "reporting/display/test_display_parity.jl",
     ]),
     # Group 12: Policy counterfactuals (CF-01, #381). Later CF tasks append their
     # test files here. Lightest group; ranked last in _expected_rank.
     # DGP-01 (#790) self-tests + white-noise lint live here (lightest group).
     ("Counterfactual" => [
-        "dgp/test_dgp.jl",
-        "dgp/test_dgp_lint.jl",
-        "counterfactual/test_types.jl",
-        "counterfactual/test_rules.jl",
-        "counterfactual/test_kernel.jl",
-        "counterfactual/test_empirical.jl",
-        "counterfactual/test_forecast.jl",
-        "counterfactual/test_irf_target.jl",
-        "counterfactual/test_model_dsge.jl",
-        "counterfactual/test_model_ha.jl",
-        "counterfactual/test_behavioral.jl",
-        "counterfactual/test_counterfactual.jl",
-        "counterfactual/test_optimal_policy.jl",
-        "counterfactual/test_moments.jl",
-        "counterfactual/test_opp.jl",
-        "counterfactual/test_opp_inference.jl",
-        "counterfactual/test_constrained_opp.jl",
-        "counterfactual/test_opp_sequence.jl",
-        "counterfactual/test_model_bank.jl",
-        "counterfactual/test_historical.jl",
-        "counterfactual/test_diagnostics.jl",
-        "counterfactual/test_mp_shocks_data.jl",
-        "counterfactual/test_show.jl",
-        "counterfactual/test_plotting.jl",
-        "counterfactual/test_oracles.jl",
+        "data/dgp/test_dgp.jl",
+        "data/dgp/test_dgp_lint.jl",
+        "structural/counterfactual/test_types.jl",
+        "structural/counterfactual/test_rules.jl",
+        "structural/counterfactual/test_kernel.jl",
+        "structural/counterfactual/test_empirical.jl",
+        "structural/counterfactual/test_forecast.jl",
+        "structural/counterfactual/test_irf_target.jl",
+        "structural/counterfactual/test_model_dsge.jl",
+        "structural/counterfactual/test_model_ha.jl",
+        "structural/counterfactual/test_behavioral.jl",
+        "structural/counterfactual/test_counterfactual.jl",
+        "structural/counterfactual/test_optimal_policy.jl",
+        "structural/counterfactual/test_moments.jl",
+        "structural/counterfactual/test_opp.jl",
+        "structural/counterfactual/test_opp_inference.jl",
+        "structural/counterfactual/test_constrained_opp.jl",
+        "structural/counterfactual/test_opp_sequence.jl",
+        "structural/counterfactual/test_model_bank.jl",
+        "structural/counterfactual/test_historical.jl",
+        "structural/counterfactual/test_diagnostics.jl",
+        "structural/counterfactual/test_mp_shocks_data.jl",
+        "structural/counterfactual/test_show.jl",
+        "structural/counterfactual/test_plotting.jl",
+        "structural/counterfactual/test_oracles.jl",
     ]),
     # Serialization suite (`MACRO_CI_SUITE=serialization`): round-trip files
     # pulled out of the empirical/DSGE groups so they do not share a process
     # with display-backend tests or sit on the 60 min job timeout.
     ("Serialization DSGE" => [
-        "dsge/test_dsge_serialization.jl",
+        "structural/dsge/test_dsge_serialization.jl",
     ]),
     ("Serialization" => [
         "core/test_serialization.jl",
-        "bvar/test_bvar_serialization.jl",
-        "vecm/test_vecm_serialization.jl",
-        "var/test_var_serialization.jl",
-        "factor/test_factor_serialization.jl",
-        "lp/test_lp_serialization.jl",
-        "nowcast/test_nowcast_serialization.jl",
-        "did/test_did_serialization.jl",
-        "gmm/test_gmm_serialization.jl",
-        "midas/test_midas_serialization.jl",
-        "fceval/test_fceval_serialization.jl",
-        "reg/test_reg_serialization.jl",
+        "multivariate/bvar/test_bvar_serialization.jl",
+        "multivariate/vecm/test_vecm_serialization.jl",
+        "multivariate/var/test_var_serialization.jl",
+        "multivariate/factor/test_factor_serialization.jl",
+        "multivariate/lp/test_lp_serialization.jl",
+        "multivariate/nowcast/test_nowcast_serialization.jl",
+        "regression/causal/did/test_did_serialization.jl",
+        "regression/gmm/test_gmm_serialization.jl",
+        "timeseries/midas/test_midas_serialization.jl",
+        "timeseries/fceval/test_fceval_serialization.jl",
+        "regression/linear/test_reg_serialization.jl",
         "teststat/test_teststat_serialization.jl",
-        "arima/test_arima_serialization.jl",
-        "system/test_system_serialization.jl",
-        "volatility/test_volatility_serialization.jl",
-        "filters/test_filters_serialization.jl",
-        "nonlinear/test_nonlinear_serialization.jl",
+        "timeseries/arima/test_arima_serialization.jl",
+        "regression/systems/test_system_serialization.jl",
+        "timeseries/volatility/test_volatility_serialization.jl",
+        "timeseries/filters/test_filters_serialization.jl",
+        "timeseries/nonlinear/test_nonlinear_serialization.jl",
         "io/test_io_serialization.jl",
-        "counterfactual/test_counterfactual_serialization.jl",
+        "structural/counterfactual/test_counterfactual_serialization.jl",
     ]),
 ]
 
@@ -449,6 +457,7 @@ function run_test_group(group_name::String, files::Vector{String})
     code = """
     using Test, MacroEconometricModels
     const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
+    const TEST_ROOT = "$(test_dir)"
     include("$(fixtures_path)")
     @testset "$group_name" begin
         $includes
