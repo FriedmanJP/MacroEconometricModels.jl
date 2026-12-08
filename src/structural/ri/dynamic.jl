@@ -10,69 +10,15 @@ Afrouzi & Yang (2021) dynamic Rational Inattention transition path solver.
 Computes the finite-horizon transition path of prior covariances
 ``\\Sigma_{t|t-1}``, posterior covariances ``\\Sigma_{t|t}``, shadow values
 of prior uncertainty ``\\Xi_t``, time-varying Sims Kalman gains
-``G_t = K_t Y_t'``, and endogenous information acquisition ``I_t`` (or shadow
-prices ``\\omega_t`` under fixed capacity) via forward–backward shooting
-anchored at the infinite-horizon steady state `SimsKalmanSolution`.
+``G_t = K_t Y_t'``, per-period `(Y_t, K_t, Σ_{ψ,t})`, and endogenous information
+acquisition ``I_t`` (or shadow prices ``\\omega_t`` under fixed capacity) via
+Anderson-accelerated forward–backward shooting anchored at the **terminal
+regime's** steady state (`omega_path[end]` / `capacity_path[end]`).
 """
-
-# =============================================================================
-# DynamicRISolution
-# =============================================================================
-
-"""
-    DynamicRISolution{T<:AbstractFloat}
-
-Transition path solution for a dynamic LQG Rational Inattention problem
-(Afrouzi & Yang 2021, §2–3) initialized at ``\\Sigma_{1|0} = \\Sigma_{\\text{init}}``
-and anchored at the terminal steady state ``\\Xi_{T_{\\text{path}}+1} = \\Xi_{ss}``.
-
-# Fields
-- `Sigma_prior_path::Array{T,3}`: prior covariances ``\\Sigma_{t|t-1}`` (`n × n × T_path`).
-- `Sigma_post_path::Array{T,3}`: posterior covariances ``\\Sigma_{t|t}`` (`n × n × T_path`).
-- `Xi_path::Array{T,3}`: dynamic marginal value of prior uncertainty ``\\Xi_t`` (`n × n × T_path`).
-- `K_gain_path::Array{T,3}`: Kalman gain projection matrices ``G_t = K_t Y_t'`` (`n × n × T_path`).
-- `Y_terminal::Matrix{T}`: terminal signal loading matrix `Y_signal` (`n × r_{s,T}`).
-- `Sigma_psi_terminal::Matrix{T}`: terminal signal noise covariance ``\\Sigma_{\\psi,T}`` (`r_{s,T} × r_{s,T}`).
-- `omega_path::Vector{T}`: shadow information cost path ``\\omega_t`` (`T_path`).
-- `capacity_bits_path::Vector{T}`: mutual information rate path in bits (`T_path`).
-- `capacity_nats_path::Vector{T}`: mutual information rate path in nats (`T_path`).
-- `signal_rank_path::Vector{Int}`: active endogenous signal dimension ``r_{s,t}`` (`T_path`).
-- `Sigma_init::Matrix{T}`: initial prior covariance ``\\Sigma_{1|0}`` (`n × n`).
-- `T_path::Int`: transition horizon length.
-- `converged::Bool`: whether forward–backward shooting converged within `tol`.
-- `iterations::Int`: number of shooting iterations performed.
-- `residual::T`: maximum relative forward–backward fixed-point residual at termination.
-- `state_names::Vector{String}`: labels for the `n` state variables.
-- `action_names::Vector{String}`: labels for the `d` action variables.
-- `shock_names::Vector{String}`: labels for the `m` fundamental shocks.
-"""
-struct DynamicRISolution{T<:AbstractFloat}
-    Sigma_prior_path::Array{T,3}
-    Sigma_post_path::Array{T,3}
-    Xi_path::Array{T,3}
-    K_gain_path::Array{T,3}
-    Y_terminal::Matrix{T}
-    Sigma_psi_terminal::Matrix{T}
-    omega_path::Vector{T}
-    capacity_bits_path::Vector{T}
-    capacity_nats_path::Vector{T}
-    signal_rank_path::Vector{Int}
-    Sigma_init::Matrix{T}
-    T_path::Int
-    converged::Bool
-    iterations::Int
-    residual::T
-    state_names::Vector{String}
-    action_names::Vector{String}
-    shock_names::Vector{String}
-end
 
 # =============================================================================
 # Internal Helpers (_ridyn_*)
 # =============================================================================
-
-@inline _ridyn_symmetrize(M::AbstractMatrix{T}) where {T<:AbstractFloat} =
-    Matrix{T}((M + M') / 2)
 
 function _ridyn_validate_sigma_init(::Type{TW}, Sigma_init::AbstractMatrix{<:Real}, n::Int) where {TW<:AbstractFloat}
     size(Sigma_init) == (n, n) || throw(ArgumentError(
@@ -84,12 +30,12 @@ function _ridyn_validate_sigma_init(::Type{TW}, Sigma_init::AbstractMatrix{<:Rea
     asym = opnorm(S - S', Inf)
     asym <= sym_tol || throw(ArgumentError(
         "Sigma_init must be symmetric (asymmetry norm $asym > $sym_tol)"))
-    S_sym = _ridyn_symmetrize(S)
+    S_sym = _symmetrize(S)
     min_ev = minimum(eigvals(Symmetric(S_sym)))
     psd_tol = sqrt(eps(TW)) * max(opnorm(S_sym, Inf), one(TW))
     min_ev >= -psd_tol || throw(ArgumentError(
         "Sigma_init must be positive semidefinite (minimum eigenvalue $min_ev < -$psd_tol)"))
-    S_psd, _ = _ri_project_psd(S_sym)
+    S_psd, _ = _project_psd(S_sym)
     return S_psd
 end
 
@@ -128,14 +74,15 @@ function _ridyn_resolve_path(
             throw(ArgumentError(
                 "capacity_path must be a Real scalar or AbstractVector{<:Real}, got $(typeof(capacity_path))"))
         end
-        all(x -> isfinite(x) && x >= zero(TW), cap_vec) || throw(ArgumentError(
-            "All entries of capacity_path must be finite and non-negative"))
-        cap_nats = prob.units === :bits ? cap_vec .* log(TW(2)) : cap_vec
+        all(x -> !isnan(x) && x >= zero(TW), cap_vec) || throw(ArgumentError(
+            "All entries of capacity_path must be non-negative (0 and Inf allowed)"))
+        cap_nats = TW[_info_cap_to_nats(x, prob.units) for x in cap_vec]
         return (:capacity, cap_nats)
     elseif prob.omega !== nothing
-        return (:omega, fill(TW(prob.omega), T_path))
+        om_nat = _info_cost_to_per_nat(TW(prob.omega), prob.units)
+        return (:omega, fill(om_nat, T_path))
     else
-        cap_val = prob.units === :bits ? TW(prob.capacity) * log(TW(2)) : TW(prob.capacity)
+        cap_val = _info_cap_to_nats(TW(prob.capacity), prob.units)
         return (:capacity, fill(cap_val, T_path))
     end
 end
@@ -146,6 +93,10 @@ function _ridyn_step_fixed_cap(
     cap_nats::TW,
     brent_tol::TW,
 ) where {TW<:AbstractFloat}
+    n = size(Sp, 1)
+    if isinf(cap_nats)
+        return zeros(TW, n, n), zeros(TW, n, n), TW(Inf), zero(TW)
+    end
     _, _, d, _ = _ri_whitened_modes(Sp, Oeff)
     if cap_nats == zero(TW)
         om_zero = isempty(d) ? zero(TW) : TW(2) * max(d[1], zero(TW))
@@ -158,7 +109,6 @@ function _ridyn_step_fixed_cap(
     end
 
     om_hi = TW(2) * d[1]
-    f_hi = -cap_nats
 
     function _excess_info(om::TW)
         s = zero(TW)
@@ -173,20 +123,14 @@ function _ridyn_step_fixed_cap(
         return s - cap_nats
     end
 
-    om_lo = om_hi * exp(-TW(2) * cap_nats) * TW(0.9)
-    om_lo = max(om_lo, floatmin(TW) * TW(1e4))
-    f_lo = _excess_info(om_lo)
-    for _ in 1:60
-        f_lo >= zero(TW) && break
-        om_hi = om_lo
-        f_hi = f_lo
-        om_lo *= TW(0.1)
-        f_lo = _excess_info(om_lo)
-    end
-    f_lo >= zero(TW) || throw(ArgumentError(
-        "Failed to bracket transition capacity κ = $cap_nats nats from below."))
-
-    om_star, _, _ = _ri_brent_root(_excess_info, om_lo, om_hi, f_lo, f_hi; tol=brent_tol, max_eval=100)
+    om_init = max(om_hi * exp(-TW(2) * cap_nats) * TW(0.9), floatmin(TW) * TW(1e4))
+    om_lo, om_hi_b, f_lo, f_hi = _bracket_decreasing_root(
+        _excess_info, om_init;
+        step_down=TW(0.1),
+        x_hi_known=om_hi, f_hi_known=-cap_nats,
+        err_msg="Failed to bracket transition capacity κ = $cap_nats nats from below.",
+    )
+    om_star, _, _ = _brent_root(_excess_info, om_lo, om_hi_b, f_lo, f_hi; tol=brent_tol, max_eval=100)
     Spost_t, Xi_t, Inats_t = _ri_wf_step(Sp, Oeff, om_star)
     return Spost_t, Xi_t, Inats_t, om_star
 end
@@ -206,21 +150,58 @@ function _ridyn_step(
     end
 end
 
-function _ridyn_promote_problem(::Type{TW}, prob::RationalInattentionProblem{T}) where {TW<:AbstractFloat, T<:AbstractFloat}
-    TW === T && return prob
+function _ridyn_pack_xi_path(X::Array{TW,3}) where {TW<:AbstractFloat}
+    n = size(X, 1)
+    Tp = size(X, 3)
+    m = div(n * (n + 1), 2)
+    v = Vector{TW}(undef, m * Tp)
+    s2 = sqrt(TW(2))
+    idx = 0
+    @inbounds for t in 1:Tp, j in 1:n, i in j:n
+        idx += 1
+        v[idx] = (i == j ? one(TW) : s2) * X[i, j, t]
+    end
+    return v
+end
+
+function _ridyn_unpack_xi_path!(X::Array{TW,3}, v::Vector{TW}) where {TW<:AbstractFloat}
+    n = size(X, 1)
+    Tp = size(X, 3)
+    inv_s2 = one(TW) / sqrt(TW(2))
+    idx = 0
+    all_ok = true
+    @inbounds for t in 1:Tp
+        for j in 1:n, i in j:n
+            idx += 1
+            if i == j
+                X[i, i, t] = v[idx]
+            else
+                val = inv_s2 * v[idx]
+                X[i, j, t] = val
+                X[j, i, t] = val
+            end
+        end
+        Xt_psd, ok = _project_psd(Matrix{TW}(@view X[:, :, t]))
+        all_ok &= ok
+        X[:, :, t] .= Xt_psd
+    end
+    return all_ok
+end
+
+function _ridyn_terminal_problem(
+    prob_w::RationalInattentionProblem{TW},
+    mode::Symbol,
+    target_end::TW,
+) where {TW<:AbstractFloat}
+    cap_end = mode === :capacity ? target_end : nothing
+    om_end = mode === :omega ? target_end : nothing
+    ch_end = Shannon{TW,ShannonEntropy}(
+        cap_end, om_end, :nats, prob_w.channel.noise, ShannonEntropy(), prob_w.channel.rho_news)
     return RationalInattentionProblem{TW}(
-        Matrix{TW}(prob.A),
-        Matrix{TW}(prob.B),
-        Matrix{TW}(prob.H),
-        Matrix{TW}(prob.M),
-        prob.B_u === nothing ? nothing : Matrix{TW}(prob.B_u),
-        TW(prob.beta),
-        prob.capacity === nothing ? nothing : TW(prob.capacity),
-        prob.omega === nothing ? nothing : TW(prob.omega),
-        prob.units,
-        copy(prob.state_names),
-        copy(prob.action_names),
-        copy(prob.shock_names),
+        prob_w.A, prob_w.B, prob_w.H, prob_w.M, prob_w.B_u,
+        prob_w.Q_x, prob_w.N_xu, prob_w.R_u, prob_w.beta,
+        cap_end, om_end, :nats, ch_end,
+        prob_w.state_names, prob_w.action_names, prob_w.shock_names,
     )
 end
 
@@ -235,24 +216,29 @@ function _solve_ri_transition_impl(
     max_iter::Int,
     damp::TW,
 ) where {T<:AbstractFloat, TW<:AbstractFloat}
-    prob_w = _ridyn_promote_problem(TW, prob)
-    A = Matrix{TW}(prob_w.A)
-    B = Matrix{TW}(prob_w.B)
-    H = Matrix{TW}(prob_w.H)
-    M = Matrix{TW}(prob_w.M)
-    beta = TW(prob_w.beta)
+    prob_w = _promote_ri_problem(TW, prob)
+    lqg = _ri_effective_lqg(TW, prob_w)
+    A = lqg.A
+    Q = lqg.Q
+    Obase = lqg.Obase
+    beta = lqg.beta
     n = size(A, 1)
 
     S0 = _ridyn_validate_sigma_init(TW, Sigma_init, n)
     mode, targets = _ridyn_resolve_path(TW, prob_w, T_path, omega_path, capacity_path)
 
-    Obase = _ridyn_symmetrize(H * M * H')
-    Q = _ridyn_symmetrize(B * B')
-
-    # Terminal steady-state anchor Ξ_{T_path + 1} = ss.Xi
+    # Fix Bug 2: anchor terminal steady state Ξ_{T+1} at the TERMINAL regime (targets[end])
+    prob_term = _ridyn_terminal_problem(prob_w, mode, targets[end])
     ss_tol = min(tol_w * TW(0.05), TW(1e-12))
-    ss_w = solve_ri_kalman(prob_w; method=:water_filling, tol=ss_tol, max_iter=2000)
-    _, Xi_ss, _ = _ri_wf_step(ss_w.Sigma_prior, ss_w.Omega_benefit, ss_w.omega)
+    ss_w = solve_ri_kalman(prob_term; method=:water_filling, tol=ss_tol, max_iter=2000)
+    Xi_ss = if ss_w.omega == zero(TW)
+        zeros(TW, n, n)
+    elseif isinf(ss_w.omega) || ss_w.signal_rank == 0
+        copy(ss_w.Omega_benefit)
+    else
+        _, xi_s, _ = _ri_wf_step(ss_w.Sigma_prior, ss_w.Omega_benefit, ss_w.omega)
+        xi_s
+    end
 
     brent_tol = min(tol_w * TW(0.01), TW(1e-13))
 
@@ -261,12 +247,20 @@ function _solve_ri_transition_impl(
     Sigma_post_bwd = Array{TW,3}(undef, n, n, T_path)
     Xi_cur = Array{TW,3}(undef, n, n, T_path)
     Xi_new = Array{TW,3}(undef, n, n, T_path)
+    Xi_cand = Array{TW,3}(undef, n, n, T_path)
     om_cur = Vector{TW}(undef, T_path)
     inats_cur = Vector{TW}(undef, T_path)
 
     @inbounds for t in 1:T_path
         Xi_cur[:, :, t] .= Xi_ss
     end
+
+    aa_hist = Vector{TW}[]
+    aa_resids = Vector{TW}[]
+    prev_rnorm = TW(Inf)
+    safe_xi = copy(Xi_cur)
+    safe_xi_new = copy(Xi_cur)
+    has_safe = false
 
     converged = false
     iters_done = 0
@@ -280,19 +274,19 @@ function _solve_ri_transition_impl(
         for t in 1:T_path
             Sigma_prior_path[:, :, t] .= Sp_t
             Xi_next = t < T_path ? @view(Xi_cur[:, :, t + 1]) : Xi_ss
-            Oeff_t = _ridyn_symmetrize(Obase + beta * (A' * Xi_next * A))
+            Oeff_t = _symmetrize(Obase + beta * (A' * Xi_next * A))
             Spost_t, _, _, _ = _ridyn_step(Sp_t, Oeff_t, mode, targets[t], brent_tol)
             Sigma_post_fwd[:, :, t] .= Spost_t
             if t < T_path
-                Sp_t = _ridyn_symmetrize(A * Spost_t * A' + Q)
+                Sp_t = _symmetrize(A * Spost_t * A' + Q)
             end
         end
 
-        # Backward shooting pass: Ξ_{T+1} = Ξ_ss -> Ξ_t given Σ_{t|t-1}
+        # Backward shooting pass: Ξ_{T+1} = Ξ_ss(targets[end]) -> Ξ_t given Σ_{t|t-1}
         Xi_next = copy(Xi_ss)
         for t in T_path:-1:1
             Sp_t = Matrix{TW}(@view Sigma_prior_path[:, :, t])
-            Oeff_t = _ridyn_symmetrize(Obase + beta * (A' * Xi_next * A))
+            Oeff_t = _symmetrize(Obase + beta * (A' * Xi_next * A))
             Spost_t, Xi_t, Inats_t, om_t = _ridyn_step(Sp_t, Oeff_t, mode, targets[t], brent_tol)
             Sigma_post_bwd[:, :, t] .= Spost_t
             Xi_new[:, :, t] .= Xi_t
@@ -301,7 +295,6 @@ function _solve_ri_transition_impl(
             Xi_next = Xi_t
         end
 
-        # Maximum relative forward-backward discrepancy across the full path
         err = zero(TW)
         for t in 1:T_path
             scale_s = max(norm(@view Sigma_post_bwd[:, :, t]), norm(Q), one(TW))
@@ -320,17 +313,66 @@ function _solve_ri_transition_impl(
             break
         end
 
-        one_minus_damp = one(TW) - damp
-        @inbounds for t in 1:T_path
-            Xi_cur[:, :, t] .= _ridyn_symmetrize(
-                one_minus_damp .* @view(Xi_cur[:, :, t]) .+ damp .* @view(Xi_new[:, :, t])
-            )
+        # Safeguarded Anderson acceleration on packed Ξ_path
+        xk = _ridyn_pack_xi_path(Xi_cur)
+        gk = _ridyn_pack_xi_path(Xi_new)
+        rk = gk - xk
+        rnorm = norm(rk)
+
+        if has_safe && rnorm > TW(2) * prev_rnorm && !isempty(aa_hist)
+            empty!(aa_hist)
+            empty!(aa_resids)
+            one_minus_damp = one(TW) - damp
+            @inbounds for t in 1:T_path
+                Xi_cur[:, :, t] .= _symmetrize(
+                    one_minus_damp .* @view(safe_xi[:, :, t]) .+ damp .* @view(safe_xi_new[:, :, t])
+                )
+            end
+            has_safe = false
+            prev_rnorm = TW(Inf)
+            continue
+        end
+
+        copyto!(safe_xi, Xi_cur)
+        copyto!(safe_xi_new, Xi_new)
+        has_safe = true
+        prev_rnorm = rnorm
+
+        push!(aa_hist, xk)
+        push!(aa_resids, rk)
+        if length(aa_hist) > 6
+            popfirst!(aa_hist)
+            popfirst!(aa_resids)
+        end
+
+        used_aa = false
+        if length(aa_hist) >= 2
+            xc = _anderson_accelerate(aa_hist, aa_resids, 5)
+            if all(isfinite, xc) && _ridyn_unpack_xi_path!(Xi_cand, xc)
+                copyto!(Xi_cur, Xi_cand)
+                used_aa = true
+            else
+                empty!(aa_hist)
+                empty!(aa_resids)
+            end
+        end
+
+        if !used_aa
+            one_minus_damp = one(TW) - damp
+            @inbounds for t in 1:T_path
+                Xi_cur[:, :, t] .= _symmetrize(
+                    one_minus_damp .* @view(Xi_cur[:, :, t]) .+ damp .* @view(Xi_new[:, :, t])
+                )
+            end
         end
     end
 
     # Final consistent forward sweep and per-period signal/gain extraction
     Sigma_post_final = Array{TW,3}(undef, n, n, T_path)
     K_gain_path = Array{TW,3}(undef, n, n, T_path)
+    Y_path = Vector{Matrix{T}}(undef, T_path)
+    K_path = Vector{Matrix{T}}(undef, T_path)
+    Sigma_psi_path = Vector{Matrix{T}}(undef, T_path)
     cap_bits_path = Vector{TW}(undef, T_path)
     cap_nats_path = Vector{TW}(undef, T_path)
     signal_rank_path = Vector{Int}(undef, T_path)
@@ -343,7 +385,7 @@ function _solve_ri_transition_impl(
     for t in 1:T_path
         Sigma_prior_path[:, :, t] .= Sp_t
         Xi_next = t < T_path ? @view(Xi_cur[:, :, t + 1]) : Xi_ss
-        Oeff_t = _ridyn_symmetrize(Obase + beta * (A' * Xi_next * A))
+        Oeff_t = _symmetrize(Obase + beta * (A' * Xi_next * A))
         Spost_t, _, _, om_t = _ridyn_step(Sp_t, Oeff_t, mode, targets[t], brent_tol)
         sig_t = _ri_extract_signals(Sp_t, Spost_t, Oeff_t, om_t, :water_filling, zeros_L)
 
@@ -353,20 +395,27 @@ function _solve_ri_transition_impl(
         cap_bits_path[t] = sig_t.capacity_bits
         signal_rank_path[t] = sig_t.signal_rank
         K_gain_path[:, :, t] .= sig_t.signal_rank == 0 ? zeros_L : sig_t.K_gain * sig_t.Y_signal'
+        Y_path[t] = Matrix{T}(sig_t.Y_signal)
+        K_path[t] = Matrix{T}(sig_t.K_gain)
+        Sigma_psi_path[t] = Matrix{T}(sig_t.Sigma_psi)
 
         if t == T_path
             Y_term_w = sig_t.Y_signal
             Spsi_term_w = sig_t.Sigma_psi
         else
-            Sp_t = _ridyn_symmetrize(A * sig_t.Sigma_post_out * A' + Q)
+            Sp_t = _symmetrize(A * sig_t.Sigma_post_out * A' + Q)
         end
     end
 
     return DynamicRISolution{T}(
+        prob,
         Array{T,3}(Sigma_prior_path),
         Array{T,3}(Sigma_post_final),
         Array{T,3}(Xi_cur),
         Array{T,3}(K_gain_path),
+        Y_path,
+        K_path,
+        Sigma_psi_path,
         Matrix{T}(Y_term_w),
         Matrix{T}(Spsi_term_w),
         Vector{T}(om_cur),
@@ -385,7 +434,7 @@ function _solve_ri_transition_impl(
 end
 
 # =============================================================================
-# Public API: solve_ri_transition
+# Public API: solve_ri_transition & Unified transition Verb
 # =============================================================================
 
 """
@@ -399,35 +448,8 @@ end
                         damping::Real=0.7) where {T<:AbstractFloat} -> DynamicRISolution{T}
 
 Solve the finite-horizon dynamic Rational Inattention transition path (Afrouzi & Yang 2021)
-from initial prior covariance ``\\Sigma_{1|0} = \\Sigma_{\\text{init}}`` to the steady-state
-anchor ``\\Xi_{T_{\\text{path}}+1} = \\Xi_{ss}`` computed via [`solve_ri_kalman`](@ref):
-
-```math
-\\Sigma_{t|t-1} = A \\Sigma_{t-1|t-1} A' + B B', \\qquad \\Omega_{\\text{eff},t} = H M H' + \\beta A' \\Xi_{t+1} A
-```
-
-where:
-- ``\\Sigma_{t|t-1}`` is the ``n \\times n`` prior state error covariance at period ``t``
-- ``\\Sigma_{t-1|t-1}`` is the ``n \\times n`` posterior state error covariance at period ``t-1``
-- ``A`` is the ``n \\times n`` state transition matrix
-- ``B`` is the ``n \\times m`` fundamental shock loading matrix
-- ``\\Omega_{\\text{eff},t}`` is the ``n \\times n`` dynamic marginal benefit matrix of precision
-- ``H`` is the ``n \\times d`` target action loading matrix
-- ``M`` is the ``d \\times d`` tracking loss weighting matrix
-- ``\\beta`` is the discount factor in ``(0, 1]``
-- ``\\Xi_{t+1}`` is the ``n \\times n`` dynamic continuation value of prior uncertainty at ``t+1``
-
-# Arguments
-- `prob::RationalInattentionProblem{T}`: steady-state LQG RI problem specification.
-- `Sigma_init::AbstractMatrix{<:Real}`: symmetric PSD ``n \\times n`` initial prior covariance ``\\Sigma_{1|0}``.
-
-# Keyword Arguments
-- `T_path::Int=100`: number of transition periods.
-- `omega_path=nothing`: optional scalar or length-`T_path` vector of shadow costs ``\\omega_t > 0`` (mutually exclusive with `capacity_path`).
-- `capacity_path=nothing`: optional scalar or length-`T_path` vector of per-period capacities ``\\kappa_t \\ge 0`` in `prob.units` (mutually exclusive with `omega_path`).
-- `tol::Real=1e-10`: convergence tolerance on the relative forward–backward fixed-point residual.
-- `max_iter::Int=500`: maximum forward–backward shooting iterations.
-- `damping::Real=0.7`: update mixing weight in `(0, 1]` applied to ``\\Xi_t`` (`1.0` = undamped).
+from initial prior covariance ``\\Sigma_{1|0} = \\Sigma_{\\text{init}}`` anchored at the
+terminal regime's steady state (`omega_path[end]` / `capacity_path[end]`).
 """
 function solve_ri_transition(
     prob::RationalInattentionProblem{T},
@@ -445,17 +467,38 @@ function solve_ri_transition(
     (isfinite(damping) && 0 < damping <= 1) || throw(ArgumentError(
         "damping must lie in (0, 1], got $damping"))
 
-    if T <: Union{Float16, Float32}
-        return _solve_ri_transition_impl(
-            Float64, prob, Sigma_init, T_path, omega_path, capacity_path,
-            max(Float64(tol), 10 * eps(Float64)), max_iter, Float64(damping),
-        )
-    else
-        return _solve_ri_transition_impl(
-            T, prob, Sigma_init, T_path, omega_path, capacity_path,
-            max(T(tol), T(10) * eps(T)), max_iter, T(damping),
-        )
-    end
+    TW = T <: Union{Float16, Float32} ? Float64 : T
+    return _solve_ri_transition_impl(
+        TW, prob, Sigma_init, T_path, omega_path, capacity_path,
+        max(TW(tol), TW(10) * eps(TW)), max_iter, TW(damping),
+    )
+end
+
+"""
+    transition(prob::RationalInattentionProblem{T}, Sigma_init::AbstractMatrix{<:Real};
+               n_periods::Int=100, T_path=nothing, omega_path=nothing,
+               capacity_path=nothing, tol::Real=1e-10, max_iter::Int=500,
+               damping::Real=0.7) where {T<:AbstractFloat} -> DynamicRISolution{T}
+
+Unified transition verb dispatching to [`solve_ri_transition`](@ref).
+"""
+function transition(
+    prob::RationalInattentionProblem{T},
+    Sigma_init::AbstractMatrix{<:Real};
+    n_periods::Int=100,
+    T_path::Union{Nothing,Int}=nothing,
+    omega_path=nothing,
+    capacity_path=nothing,
+    tol::Real=1e-10,
+    max_iter::Int=500,
+    damping::Real=0.7,
+) where {T<:AbstractFloat}
+    Tp = T_path === nothing ? n_periods : T_path
+    return solve_ri_transition(
+        prob, Sigma_init;
+        T_path=Tp, omega_path=omega_path, capacity_path=capacity_path,
+        tol=tol, max_iter=max_iter, damping=damping,
+    )
 end
 
 # =============================================================================

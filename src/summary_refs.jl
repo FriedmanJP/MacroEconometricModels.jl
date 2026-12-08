@@ -668,7 +668,8 @@ refs(io::IO, ::DSGEVARIRFAudit; kw...) = refs(io, _TYPE_REFS[:DSGEVARIRFAudit]; 
 refs(io::IO, ::ObservableSearchResult; kw...) = refs(io, _TYPE_REFS[:ObservableSearchResult]; kw...)
 refs(io::IO, ::RIEstimationResult; kw...) = refs(io, _TYPE_REFS[:RIEstimationResult]; kw...)
 refs(io::IO, ::CGTestResult; kw...) = refs(io, _TYPE_REFS[:CGTestResult]; kw...)
-refs(io::IO, ::MWAttentionResult; kw...) = refs(io, _TYPE_REFS[:MWAttentionResult]; kw...)
+refs(io::IO, ::MultiBlockRIProblem; kw...) = refs(io, _TYPE_REFS[:MWAttentionResult]; kw...)
+refs(io::IO, ::MultiBlockRISolution; kw...) = refs(io, _TYPE_REFS[:MWAttentionResult]; kw...)
 
 # --- Wave-5 v1.1.0 (#889, #890, #898, #899, #914) ---
 refs(io::IO, ::GrowthAtRiskResult; kw...) = refs(io, _TYPE_REFS[:GrowthAtRiskResult]; kw...)

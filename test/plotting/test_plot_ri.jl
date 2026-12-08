@@ -152,6 +152,20 @@ end
         assert_all_json_valid(p_wf)
         @test occursin("Water-Filling", p_wf.html)
 
+        # :gains (DSL-07)
+        p_g = plot_result(sol; view=:gains)
+        check_plot(p_g)
+        assert_all_json_valid(p_g)
+        @test occursin("Kalman Gain", p_g.html)
+
+        # :nats units honored in :irf_by_capacity (DSL-07)
+        prob_nats = RationalInattentionProblem(A, B, H; capacity=1.0, units=:nats)
+        sol_nats = solve_ri_kalman(prob_nats)
+        p_nats = plot_result(sol_nats; view=:irf_by_capacity, capacities=[0.5, 1.0, Inf], horizon=10)
+        check_plot(p_nats)
+        assert_all_json_valid(p_nats)
+        @test occursin("nats", p_nats.html)
+
         # Zero-attention edge case (signal_rank == 0)
         prob_zero = RationalInattentionProblem(A, B, H; omega=500.0)
         sol_zero = solve_ri_kalman(prob_zero)
@@ -267,7 +281,8 @@ end
         om_nan = copy(dyn.omega_path)
         om_nan[4] = NaN
         dyn_nan = DynamicRISolution{Float64}(
-            dyn.Sigma_prior_path, dyn.Sigma_post_path, dyn.Xi_path, dyn.K_gain_path,
+            dyn.problem, dyn.Sigma_prior_path, dyn.Sigma_post_path, dyn.Xi_path, dyn.K_gain_path,
+            dyn.Y_path, dyn.K_path, dyn.Sigma_psi_path,
             dyn.Y_terminal, dyn.Sigma_psi_terminal, om_nan, cap_nan,
             dyn.capacity_nats_path, dyn.signal_rank_path, dyn.Sigma_init, dyn.T_path,
             dyn.converged, dyn.iterations, dyn.residual,
@@ -295,6 +310,11 @@ end
         @test occursin("Price Impulse Responses", p.html)
         @test occursin("Real Output Response", p.html)
 
+        p_split = plot_result(mw; view=:capacity_split)
+        check_plot(p_split)
+        assert_all_json_valid(p_split)
+        @test occursin("Capacity Allocation", p_split.html)
+
         tmp = mktempdir()
         sp = joinpath(tmp, "mw.html")
         plot_result(mw; title="MW Benchmark", save_path=sp)
@@ -312,13 +332,12 @@ end
         assert_all_json_valid(p_esc)
         assert_escapes(p_esc)
 
-        agg_nan = copy(mw.agg_price_irf)
-        agg_nan[3] = NaN
-        mw_nan = MWAttentionResult{Float64}(
-            mw.kappa_agg, mw.kappa_idio, mw.total_kappa, mw.omega,
-            mw.strategic_complementarity, mw.units,
-            agg_nan, mw.idio_price_irf, mw.real_output_irf,
-            mw.agg_solution, mw.idio_solution, mw.converged, mw.iterations,
+        pirfs_nan = [copy(m) for m in mw.price_irfs]
+        pirfs_nan[1][3, 1] = NaN
+        mw_nan = MultiBlockRISolution{Float64}(
+            mw.problem, mw.block_names, mw.block_capacities, mw.total_kappa, mw.omega,
+            mw.strategic_complementarities, mw.units,
+            pirfs_nan, mw.output_irfs, mw.block_solutions, mw.converged, mw.iterations,
         )
         p_nan = plot_result(mw_nan)
         assert_all_json_valid(p_nan)
@@ -340,6 +359,13 @@ end
         assert_all_json_valid(p90)
         @test occursin("90% CI", p90.html)
         @test_throws ArgumentError plot_result(res; conf_level=0.0)
+
+        # :bayes posterior quantile CrI plotting (DSL-07 Bug 6)
+        res_b = estimate_ri(prob_est, sim_est.actions; method=:bayes, n_draws=80, burnin=40, seed=9239)
+        pb = plot_result(res_b; conf_level=0.90)
+        check_plot(pb)
+        assert_all_json_valid(pb)
+        @test occursin("90% CrI", pb.html)
 
         tmp = mktempdir()
         sp = joinpath(tmp, "ri_est.html")
@@ -388,7 +414,7 @@ end
         f_lag = vcat(0.0, f_now[1:end-1])
         noise = randn(rng, n_cg)
         realized = f_now .+ 0.6 .* (f_now .- f_lag) .+ 0.5 .* noise
-        cg = coibion_gorodnichenko_test(realized, f_now, f_lag)
+        cg = test_coibion_gorodnichenko(realized, f_now, f_lag)
 
         p = plot_result(cg)
         check_plot(p)
@@ -480,7 +506,7 @@ end
 
     # 9. RIIIADiagnostic{T}
     @testset "RIIIADiagnostic" begin
-        diag = ri_iia_diagnostic([1.0 0.0; 0.0 1.0], [0.5, 0.5], [0.0, 1.0]; omega=0.25, units=:nats)
+        diag = test_ri_iia([1.0 0.0; 0.0 1.0], [0.5, 0.5], [0.0, 1.0]; omega=0.25, units=:nats)
 
         p = plot_result(diag)
         check_plot(p)
@@ -493,7 +519,7 @@ end
         plot_result(diag; title="Red Bus / Blue Bus", save_path=sp)
         @test isfile(sp)
 
-        diag32 = ri_iia_diagnostic(Float32[1.0 0.0; 0.0 1.0], Float32[0.5, 0.5], Float32[0.0, 1.0]; omega=0.25f0, units=:nats)
+        diag32 = test_ri_iia(Float32[1.0 0.0; 0.0 1.0], Float32[0.5, 0.5], Float32[0.0, 1.0]; omega=0.25f0, units=:nats)
         p32 = plot_result(diag32)
         check_plot(p32)
         assert_all_json_valid(p32)

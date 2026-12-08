@@ -593,37 +593,7 @@ end
 # =============================================================================
 # LQG Rational Inattention Extraction (Sims / Luo / MWY B_u ≠ 0 / MW Multi-Block)
 # =============================================================================
-
-function _solve_control_dare(
-    A::Matrix{Float64},
-    B_u::Matrix{Float64},
-    Q_x::Matrix{Float64},
-    N_xu::Matrix{Float64},
-    R_u::Matrix{Float64},
-    beta::Float64;
-    tol::Float64=1e-12,
-    max_iter::Int=2000,
-)
-    P = 0.5 .* (Q_x .+ Q_x')
-    local F_lqr
-    for _ in 1:max_iter
-        S = R_u .+ beta .* (B_u' * P * B_u)
-        S = 0.5 .* (S .+ S')
-        K_rhs = N_xu' .+ beta .* (B_u' * P * A)
-        F_lqr = -(S \ K_rhs)
-        P_new = Q_x .+ beta .* (A' * P * A) .+ K_rhs' * F_lqr
-        P_new = 0.5 .* (P_new .+ P_new')
-        if maximum(abs, P_new .- P) < tol
-            P = P_new
-            break
-        end
-        P = P_new
-    end
-    S_final = R_u .+ beta .* (B_u' * P * B_u)
-    S_final = 0.5 .* (S_final .+ S_final')
-    F_final = -(S_final \ (N_xu' .+ beta .* (B_u' * P * A)))
-    return P, F_final, S_final
-end
+# Uses shared `_solve_control_dare` from `src/math/ri_utils.jl`.
 
 function _eval_shannon_decl(inf::InformationDecl, ce::CompiledEconomy, θ_full::Vector{Float64})
     cap = nothing
@@ -753,6 +723,9 @@ function extract_lqg_ri(
             A, B, H_mat;
             M=M_mat,
             B_u=B_u,
+            Q_x=Q_x,
+            N_xu=N_xu,
+            R_u=R_u,
             beta=β,
             capacity=sh.capacity,
             omega=sh.cost,
@@ -852,19 +825,25 @@ function solve(
         if ri.kind === :single_lqg
             return solve_ri_kalman(ri.problem; kwargs...)
         else
-            length(ri.blocks) == 2 || throw(SpecificationError(
-                "solve: multi-block RI with $(length(ri.blocks)) blocks requires DSL-07 K-block solver; 2 blocks supported now.";
+            length(ri.blocks) >= 2 || throw(SpecificationError(
+                "solve: multi-block RI requires at least 2 blocks, got $(length(ri.blocks)).";
                 context="solve"))
-            b1, b2 = ri.blocks[1], ri.blocks[2]
-            return solve_mw_attention(
-                (A=b1.A, B=b1.B, H=b1.H, M=b1.M, beta=b1.beta, units=b1.units),
-                (A=b2.A, B=b2.B, H=b2.H, M=b2.M, beta=b2.beta, units=b2.units);
+            block_pairs = Pair{Symbol,RationalInattentionProblem{Float64}}[
+                b.name => RationalInattentionProblem(
+                    b.A, b.B, b.H;
+                    M=b.M, beta=b.beta, omega=1.0, units=b.units,
+                    action_names=[string("p_", b.name)],
+                ) for b in ri.blocks
+            ]
+            mb_prob = MultiBlockRIProblem(
+                block_pairs;
                 capacity=ri.channel.capacity,
                 omega=ri.channel.cost,
+                units=ri.channel.units,
                 strategic_complementarity=strategic_complementarity,
                 horizon=horizon,
-                kwargs...,
             )
+            return solve(mb_prob; kwargs...)
         end
     end
 

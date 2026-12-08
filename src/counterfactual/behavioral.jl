@@ -298,45 +298,26 @@ function apply_information(J::AbstractMatrix{T}, sol::SimsKalmanSolution) where 
     return rational_inattention_jacobian(J, G; mode=:gain, rho_news=T(0.8))
 end
 
-function apply_information(J::AbstractMatrix{<:Real}, info)
-    return apply_information(Matrix{Float64}(J), info)
+function apply_information(J::AbstractMatrix{T}, sol::MultiBlockRISolution;
+                           block::Union{Int,Symbol}=1) where {T<:AbstractFloat}
+    idx = block isa Int ? block : findfirst(==(block), sol.block_names)
+    idx === nothing && throw(ArgumentError("block :$block not found in $(sol.block_names)"))
+    1 <= idx <= length(sol.block_solutions) || throw(ArgumentError(
+        "block index $idx out of range 1:$(length(sol.block_solutions))"))
+    return apply_information(J, sol.block_solutions[idx])
 end
 
-"""
-    behavioral(ce::PolicyCausalEffects; m=1.0, theta=0.0, ri_gain=nothing, ri_rho=0.8) -> PolicyCausalEffects
+function apply_information(J::AbstractMatrix{<:Real}, info; kwargs...)
+    return apply_information(Matrix{Float64}(J), info; kwargs...)
+end
 
-Apply [`cognitive_discounting`](@ref), [`sticky_expectations`](@ref), and optionally
-[`rational_inattention_jacobian`](@ref) (when `ri_gain !== nothing`) to every block
-(and draw) of a **square** model-implied container. Labels gain a `(m=…, θ=…)`
-(or `(m=…, θ=…, G_RI=…, ρ_RI=…)`) tag.
-
-!!! warning
-    Thin empirical containers must NOT be behavioralized — they are already
-    data (an informative error is thrown). And applying the operators to a
-    GE-closed menu is an approximation: CMW apply them to *block* Jacobians
-    before the GE closure, selectively per block (household `m_d = 1`, firm
-    `m_f = 0.65`) — for that, apply the matrix operators directly to
-    [`sequence_jacobian`](@ref) outputs and re-close.
-"""
-function behavioral(
-    ce::PolicyCausalEffects{T};
-    m::Real=1.0,
-    theta::Real=0.0,
-    ri_gain::Union{Real,Nothing}=nothing,
-    ri_rho::Real=0.8,
+function _apply_behavioral_op(
+    ce::PolicyCausalEffects{T},
+    f,
+    tag::String,
 ) where {T<:AbstractFloat}
     is_square(ce) || throw(ArgumentError(
         "behavioral operators apply to model-implied (square) menus; this container is thin (n_s = $(n_shocks(ce)) < H = $(ce.H)) — empirically identified causal effects are already data and must not be behavioralized"))
-    if ri_gain !== nothing
-        (!isnan(ri_gain) && 0 <= ri_gain <= 1) || throw(ArgumentError(
-            "ri_gain: expected 0 <= ri_gain <= 1, got $ri_gain"))
-    end
-    (!isnan(ri_rho) && 0 <= ri_rho <= 1) || throw(ArgumentError(
-        "ri_rho: expected 0 <= ri_rho <= 1, got $ri_rho"))
-    f(J) = begin
-        J1 = sticky_expectations(cognitive_discounting(J, m), theta)
-        ri_gain === nothing ? J1 : rational_inattention_jacobian(J1, ri_gain; mode=:gain, rho_news=ri_rho)
-    end
     fx = [f(M) for M in ce.Theta_x]
     fz = [f(M) for M in ce.Theta_z]
     fdx = ce.Theta_x_draws === nothing ? nothing :
@@ -355,9 +336,60 @@ function behavioral(
                end
                D2
            end for D in ce.Theta_z_draws]
-    labels = ri_gain === nothing ?
-        [l * " (m=$(m), θ=$(theta))" for l in ce.shock_labels] :
-        [l * " (m=$(m), θ=$(theta), G_RI=$(ri_gain), ρ_RI=$(ri_rho))" for l in ce.shock_labels]
-    PolicyCausalEffects{T}(copy(ce.outcomes), copy(ce.instruments), fx, fz,
-                           fdx, fdz, ce.H, labels, ce.source)
+    labels = [l * " " * tag for l in ce.shock_labels]
+    return PolicyCausalEffects{T}(copy(ce.outcomes), copy(ce.instruments), fx, fz,
+                                  fdx, fdz, ce.H, labels, ce.source)
 end
+
+"""
+    behavioral(ce::PolicyCausalEffects; m=1.0, theta=0.0, ri_gain=nothing, ri_rho=0.8) -> PolicyCausalEffects
+    behavioral(ce::PolicyCausalEffects, info::Union{AbstractInformationStructure,SimsKalmanSolution,MultiBlockRISolution}) -> PolicyCausalEffects
+    apply_behavioral(ce::PolicyCausalEffects, info) -> PolicyCausalEffects
+
+Apply sequence-space information frictions via [`apply_information`](@ref) to
+every block (and draw) of a **square** model-implied [`PolicyCausalEffects`](@ref)
+container.
+"""
+function behavioral(
+    ce::PolicyCausalEffects{T};
+    m::Real=1.0,
+    theta::Real=0.0,
+    ri_gain::Union{Real,Nothing}=nothing,
+    ri_rho::Real=0.8,
+) where {T<:AbstractFloat}
+    if ri_gain !== nothing
+        (!isnan(ri_gain) && 0 <= ri_gain <= 1) || throw(ArgumentError(
+            "ri_gain: expected 0 <= ri_gain <= 1, got $ri_gain"))
+    end
+    (!isnan(ri_rho) && 0 <= ri_rho <= 1) || throw(ArgumentError(
+        "ri_rho: expected 0 <= ri_rho <= 1, got $ri_rho"))
+    cd_info = CognitiveDiscounting(m)
+    st_info = StickyInformation(1.0 - theta)
+    f(J) = begin
+        J1 = apply_information(apply_information(J, cd_info), st_info)
+        ri_gain === nothing ? J1 : rational_inattention_jacobian(J1, ri_gain; mode=:gain, rho_news=ri_rho)
+    end
+    tag = ri_gain === nothing ?
+        "(m=$(m), θ=$(theta))" :
+        "(m=$(m), θ=$(theta), G_RI=$(ri_gain), ρ_RI=$(ri_rho))"
+    return _apply_behavioral_op(ce, f, tag)
+end
+
+function behavioral(
+    ce::PolicyCausalEffects{T},
+    info::Union{AbstractInformationStructure,SimsKalmanSolution,MultiBlockRISolution},
+) where {T<:AbstractFloat}
+    f(J) = apply_information(J, info)
+    tag = info isa SimsKalmanSolution ? "(RI κ=$(round(info.capacity_bits; digits=3)))" :
+          info isa MultiBlockRISolution ? "(MultiBlockRI κ=$(round(info.total_kappa; digits=3)))" :
+          "($(info))"
+    return _apply_behavioral_op(ce, f, tag)
+end
+
+"""
+    apply_behavioral(ce::PolicyCausalEffects, info) -> PolicyCausalEffects
+
+Polymorphic alias routing [`behavioral`](@ref) through [`apply_information`](@ref).
+"""
+apply_behavioral(ce::PolicyCausalEffects, info) = behavioral(ce, info)
+apply_behavioral(ce::PolicyCausalEffects; kwargs...) = behavioral(ce; kwargs...)

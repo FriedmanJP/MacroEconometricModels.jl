@@ -39,12 +39,12 @@ using MacroEconometricModels: dof_residual
         y_cg_bad = randn(rng, 20)
         fn_cg_bad = randn(rng, 20)
         fl_cg_bad = randn(rng, 20)
-        @test_throws DimensionMismatch coibion_gorodnichenko_test(ones(10), ones(9), ones(10))
-        @test_throws ArgumentError coibion_gorodnichenko_test(ones(3), ones(3), ones(3))
-        @test_throws ArgumentError coibion_gorodnichenko_test([1.0, 2.0, Inf, 4.0, 5.0], ones(5), zeros(5))
-        @test_throws ArgumentError coibion_gorodnichenko_test(y_cg_bad, ones(20), ones(20)) # zero revisions
-        @test_throws ArgumentError coibion_gorodnichenko_test(y_cg_bad, fn_cg_bad, fl_cg_bad; hac_lags=:bad)
-        @test_throws ArgumentError coibion_gorodnichenko_test(y_cg_bad, fn_cg_bad, fl_cg_bad; hac_lags=-1)
+        @test_throws DimensionMismatch test_coibion_gorodnichenko(ones(10), ones(9), ones(10))
+        @test_throws ArgumentError test_coibion_gorodnichenko(ones(3), ones(3), ones(3))
+        @test_throws ArgumentError test_coibion_gorodnichenko([1.0, 2.0, Inf, 4.0, 5.0], ones(5), zeros(5))
+        @test_throws ArgumentError test_coibion_gorodnichenko(y_cg_bad, ones(20), ones(20)) # zero revisions
+        @test_throws ArgumentError test_coibion_gorodnichenko(y_cg_bad, fn_cg_bad, fl_cg_bad; hac_lags=:bad)
+        @test_throws ArgumentError test_coibion_gorodnichenko(y_cg_bad, fn_cg_bad, fl_cg_bad; hac_lags=-1)
 
         # implied_cg_slope validation
         @test_throws ArgumentError implied_cg_slope(sol; horizon=0)
@@ -104,10 +104,10 @@ using MacroEconometricModels: dof_residual
         y_real = [dot(v2, x_arr[t + h_test, :]) for t in idx_t]
         f_now = [dot(v2, Acl2_h * xbar_arr[t, :]) for t in idx_t]
         f_lag = [dot(v2, Acl2_h * Acl2 * xbar_arr[t - 1, :]) for t in idx_t]
-        cg2 = coibion_gorodnichenko_test(y_real, f_now, f_lag; hac_lags=4)
+        cg2 = test_coibion_gorodnichenko(y_real, f_now, f_lag; hac_lags=4)
         @test abs(cg2.beta_cg - beta2_pop) < 2.5 * cg2.se_cg
 
-        # Scalar AR(1) consensus simulation -> coibion_gorodnichenko_test within 2 HAC SEs
+        # Scalar AR(1) consensus simulation -> test_coibion_gorodnichenko within 2 HAC SEs
         rho_s = 0.85
         kappa_s = 0.75
         prob_s = RationalInattentionProblem(rho_s, 1.0, 1.0; capacity=kappa_s, units=:bits)
@@ -126,7 +126,7 @@ using MacroEconometricModels: dof_residual
         y_s = x_s[101:end]
         fn_s = rho_s .* xb_s[100:(end - 1)]
         fl_s = (rho_s^2) .* xb_s[99:(end - 2)]
-        cg_s = coibion_gorodnichenko_test(y_s, fn_s, fl_s)
+        cg_s = test_coibion_gorodnichenko(y_s, fn_s, fl_s)
         @test cg_s isa CGTestResult{Float64}
         @test abs(cg_s.beta_cg - beta_pop_s) < 2.0 * cg_s.se_cg
         @test cg_s.pvalue < 0.01
@@ -141,7 +141,7 @@ using MacroEconometricModels: dof_residual
         fn_nan = copy(fn_s)
         fn_nan[10] = NaN
         fn_nan[25] = NaN
-        cg_nan = coibion_gorodnichenko_test(y_s, fn_nan, fl_s; hac_lags=0)
+        cg_nan = test_coibion_gorodnichenko(y_s, fn_nan, fl_s; hac_lags=0)
         @test cg_nan.n_obs == cg_s.n_obs - 2
         @test cg_nan.hac_lags == 0
         @test isfinite(cg_nan.beta_cg)
@@ -294,7 +294,7 @@ using MacroEconometricModels: dof_residual
             end
         end
 
-        cg = coibion_gorodnichenko_test(sim.states[2:end, 1], sim.actions[2:end, 1], sim.actions[1:end-1, 1])
+        cg = test_coibion_gorodnichenko(sim.states[2:end, 1], sim.actions[2:end, 1], sim.actions[1:end-1, 1])
         cg_flds = [getfield(cg, f) for f in fieldnames(CGTestResult)]
         cg_rec = CGTestResult{Float64}(cg_flds...)
         for f in fieldnames(CGTestResult)
@@ -333,9 +333,57 @@ using MacroEconometricModels: dof_residual
         sim32 = simulate(sol32, 120; burn=80, seed=9208)
         r32 = estimate_ri(prob32, hcat(sim32.states, sim32.actions); method=:mle)
         @test r32 isa RIEstimationResult{Float32}
-        cg32 = coibion_gorodnichenko_test(Float32.(sim32.states[2:end, 1]),
+        cg32 = test_coibion_gorodnichenko(Float32.(sim32.states[2:end, 1]),
                                           Float32.(sim32.actions[2:end, 1]),
                                           Float32.(sim32.actions[1:end-1, 1]))
         @test cg32 isa CGTestResult{Float32}
+    end
+
+    # =========================================================================
+    # 6. DSL-07 Bug 6 Regression Tests: Boundary LR, Lifted Ceiling, Bayes FIRE & TimeSeriesData
+    # =========================================================================
+    @testset "DSL-07 Estimation Defect Fixes (#1031)" begin
+        prob_named = RationalInattentionProblem(
+            0.85, 1.0, 1.0; capacity=0.75, units=:bits,
+            state_names=["gap"], action_names=["price"], shock_names=["eps"],
+        )
+        sol_named = solve_ri_kalman(prob_named)
+        sim_named = simulate(sol_named, 220; burn=100, seed=10311)
+
+        # 6a. Exact boundary-mixture 1/2 chi^2(0) + 1/2 chi^2(1) LR test
+        r_lr = estimate_ri(prob_named, hcat(sim_named.states, sim_named.actions); method=:mle)
+        @test r_lr.lr_stat > 0.0
+        @test isapprox(r_lr.lr_pvalue, 0.5 * ccdf(Chisq(1), r_lr.lr_stat); atol=1e-12)
+
+        # 6b. Lifted capacity ceiling (accepts capacity > exp(3.2) ≈ 24.53 cleanly)
+        prob_hi = RationalInattentionProblem(0.85, 1.0, 1.0; capacity=30.0, units=:bits)
+        sol_hi = solve_ri_kalman(prob_hi)
+        sim_hi = simulate(sol_hi, 120; burn=80, seed=10312)
+        ll_30 = MacroEconometricModels._riest_eval_u(
+            [log(30.0)], prob_hi, permutedims(sim_hi.actions), [3], zeros(1, 1), :capacity)
+        @test isfinite(ll_30)
+
+        # 6c. TimeSeriesData varname auto-binding (even when column order is reversed!)
+        ts_rev = TimeSeriesData(
+            hcat(sim_named.actions, sim_named.states);
+            varnames=["price", "gap"],
+            dates=["t$i" for i in 1:size(sim_named.actions, 1)],
+        )
+        r_ts = estimate_ri(prob_named, ts_rev; method=:mle)
+        @test r_ts.converged
+        @test isapprox(r_ts.capacity, r_lr.capacity; atol=1e-5)
+
+        # 6d. :bayes FIRE null re-optimization of extra_params & quantile CIs in coef_table
+        build_j = (kap, th) -> RationalInattentionProblem(tanh(th[1]), 1.0, 1.0; capacity=kap)
+        b_j = estimate_ri(build_j, hcat(sim_named.states, sim_named.actions);
+                          method=:bayes, extra_params_init=[atanh(0.7)],
+                          extra_param_names=["atanh_rho"], init_param=0.8,
+                          n_draws=120, burnin=60, seed=10313)
+        @test b_j.converged
+        @test isapprox(b_j.lr_pvalue, b_j.lr_stat <= 0 ? 1.0 : 0.5 * ccdf(Chisq(1), b_j.lr_stat); atol=1e-12)
+        ct_b = coef_table(b_j; conf_level=0.90)
+        ci_b = confint(b_j; level=0.90)
+        @test isapprox(ct_b.ci_lower, ci_b[:, 1]; atol=1e-12)
+        @test isapprox(ct_b.ci_upper, ci_b[:, 2]; atol=1e-12)
     end
 end

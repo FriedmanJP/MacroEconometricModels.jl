@@ -283,12 +283,12 @@ const _cov_suppress = _COV_M._suppress_warnings
                                    (; rho=0.75, sigma=0.10, process=:growth, units=:nats);
                                    capacity=2.0, strategic_complementarity=0.5, horizon=12)
         dc_ri = solve_ri_discrete([1.0 0.0; 0.0 1.0; 0.2 0.2], [0.4, 0.6]; capacity=0.5)
-        iia_ri = ri_iia_diagnostic([1.0 0.0; 0.0 1.0], [0.5, 0.5], [1.0, 0.0]; omega=0.8)
+        iia_ri = test_ri_iia([1.0 0.0; 0.0 1.0], [0.5, 0.5], [1.0, 0.0]; omega=0.8)
         m_ril = estimate_ri_logit([1, 2, 1, 2], randn(rng, 2, 2, 2), [1, 1, 2, 2])
         d_ri = solve_ri_transition(RationalInattentionProblem(0.8, 1.0, 1.0; capacity=1.0), [2.0;;]; T_path=4)
 
         nd_s = diagnose_nongaussian_svar(lms3; lags=2)
-        cg_s = coibion_gorodnichenko_test(randn(rng, 30), randn(rng, 30), randn(rng, 30))
+        cg_s = test_coibion_gorodnichenko(randn(rng, 30), randn(rng, 30), randn(rng, 30))
 
         for repro_obj in (qfm_log, fhlz_ts, lms3, m_ril, test_svar_hypothesis(lms3, recursiveness_hypothesis(2)),
                           qgrid, qct, qpan_pd, i1_ts, ll_it, rie_ts, gar_skt, qv_bt, qfv_ts1, qf_vb)

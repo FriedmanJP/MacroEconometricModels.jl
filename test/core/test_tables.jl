@@ -1045,7 +1045,8 @@ end
             ShockRecoverabilityResult, ObservableSearchResult, DSGEVARIRFAudit,
             DSGEVARPrior, DSGEVARLambdaProfile, DSGEVARPosterior,
             SteadyStateKalman, RationalInattentionProblem, SimsKalmanSolution,
-            DynamicRISolution, RIEstimationResult, CGTestResult, MWAttentionResult,
+            DynamicRISolution, RIEstimationResult, CGTestResult,
+            MultiBlockRIProblem, MultiBlockRISolution, MWAttentionResult,
             RIDiscreteChoiceSolution, RIIIADiagnostic, RILogitModel,
         )
         for T in v110_types
@@ -1126,16 +1127,27 @@ end
         ssk_ri = SteadyStateKalman(sol_ri.Sigma_prior, sol_ri.Sigma_post, sol_ri.K_gain,
                                    A_ri - sol_ri.K_gain * [1.0;;], ComplexF64[0.3 + 0.0im])
         d_ri = solve_ri_transition(prob_ri, [2.0;;]; T_path=4)
-        U_ri = randn(rng, 3, 2)
-        dc_ri = solve_ri_discrete(U_ri, [0.4, 0.6]; omega=1.0)
-        iia_ri = ri_iia_diagnostic([1.0 0.0; 0.0 1.0], [0.5, 0.5], [1.0, 0.0]; omega=0.8)
+        U_ri = randn(rng, 2, 4) # S > J regression test (Bug 4a)
+        dc_ri = solve_ri_discrete(U_ri, [0.25, 0.25, 0.25, 0.25]; omega=1.0)
+        iia_ri = test_ri_iia([1.0 0.0; 0.0 1.0], [0.5, 0.5], [1.0, 0.0]; omega=0.8)
         bp_ri = randn(rng, 2, 2, 2)
         m_ri = estimate_ri_logit([1, 2, 1, 2], bp_ri, [1, 1, 2, 2])
         f_now = randn(rng, 50)
         f_lag = vcat(0.0, f_now[1:end-1])
         noise_cg = randn(rng, 50)
         real_cg = f_now .+ 0.5 .* noise_cg
-        cg_ri = coibion_gorodnichenko_test(real_cg, f_now, f_lag)
+        cg_ri = test_coibion_gorodnichenko(real_cg, f_now, f_lag)
+        # Bug 6b: CGTestResult table p_value uses TDist(n_obs - 2)
+        df_cg = DataFrame(cg_ri)
+        t_alpha_cg = cg_ri.alpha / cg_ri.se_alpha
+        @test isapprox(
+            df_cg.p_value[1],
+            2 * MacroEconometricModels.Distributions.ccdf(
+                MacroEconometricModels.Distributions.TDist(cg_ri.n_obs - 2),
+                abs(t_alpha_cg),
+            );
+            atol=1e-12,
+        )
         agg_mw = RationalInattentionProblem(reshape([0.9], 1, 1), reshape([1.0], 1, 1), reshape([1.0], 1, 1); omega=0.2)
         idio_mw = RationalInattentionProblem(reshape([0.7], 1, 1), reshape([1.5], 1, 1), reshape([1.0], 1, 1); omega=0.2)
         mw_ri = solve_mw_attention(agg_mw, idio_mw; capacity=1.5, strategic_complementarity=0.0, horizon=6)

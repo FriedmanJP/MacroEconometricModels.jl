@@ -174,8 +174,21 @@ test_sufficient_information(s::TimeSeriesData, x::Union{AbstractMatrix,FactorMod
 test_sufficient_information(s::TimeSeriesData, d::TimeSeriesData; kwargs...) =
     test_sufficient_information(to_matrix(s), to_matrix(d); kwargs...)
 
-estimate_ri(build_or_prob, d::TimeSeriesData; kwargs...) =
-    estimate_ri(build_or_prob, to_matrix(d); kwargs...)
+function estimate_ri(build_or_prob, d::TimeSeriesData; observables=nothing, kwargs...)
+    obs_eff = observables
+    if obs_eff === nothing && build_or_prob isa RationalInattentionProblem
+        all_names = vcat(
+            build_or_prob.state_names,
+            [nm * "_hat" for nm in build_or_prob.state_names],
+            build_or_prob.action_names,
+        )
+        if !isempty(d.varnames) && all(v -> v in all_names, d.varnames)
+            obs_eff = d.varnames
+        end
+    end
+    return estimate_ri(build_or_prob, to_matrix(d);
+                       observables=obs_eff, dates=_ts_dates(d), kwargs...)
+end
 
 # --- Wave-5 v1.1.0 (#889, #890, #898, #899, #914) ---
 growth_at_risk(d::TimeSeriesData,

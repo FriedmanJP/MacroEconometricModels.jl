@@ -211,6 +211,11 @@ struct RationalInattention <: AbstractSolver
         new(Float64(strategic_complementarity), horizon)
 end
 
+solve(prob::RationalInattentionProblem, ::RationalInattention; kwargs...) =
+    solve_ri_kalman(prob; kwargs...)
+solve(prob::MultiBlockRIProblem, ::RationalInattention; kwargs...) =
+    solve(prob; kwargs...)
+
 # =============================================================================
 # Unified Multi-Block / Agent Result Containers
 # =============================================================================

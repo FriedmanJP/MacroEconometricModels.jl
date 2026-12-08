@@ -7,7 +7,7 @@
 using Test
 using MacroEconometricModels
 using MacroEconometricModels: dof_residual
-using LinearAlgebra, Statistics, Random, Distributions, StatsAPI
+using LinearAlgebra, Statistics, Random, Distributions, StatsAPI, ForwardDiff, Tables
 
 @testset "Discrete-Choice Rational Inattention (#922)" begin
 
@@ -143,12 +143,12 @@ using LinearAlgebra, Statistics, Random, Distributions, StatsAPI
     # 3. Matejka-McKay (2015) Red-Bus / Blue-Bus & IIA Breakdown
     # =========================================================================
 
-    @testset "Matejka-McKay (2015) Red-Bus / Blue-Bus & ri_iia_diagnostic" begin
+    @testset "Matejka-McKay (2015) Red-Bus / Blue-Bus & test_ri_iia" begin
         U_base = [0.6 0.6; 1.0 0.0]
         mu = [0.5, 0.5]
         ω = 0.3
 
-        diag = ri_iia_diagnostic(U_base, mu, U_base[2, :]; omega=ω)
+        diag = test_ri_iia(U_base, mu, U_base[2, :]; omega=ω)
         @test diag isa RIIIADiagnostic{Float64}
         sol_base = diag.base_solution
         sol_exp = diag.expanded_solution
@@ -167,15 +167,15 @@ using LinearAlgebra, Statistics, Random, Distributions, StatsAPI
         @test diag.max_iia_violation > 0.5
 
         # Capacity mode in IIA diagnostic
-        diag_cap = ri_iia_diagnostic(U_base, mu, U_base[2, :]; capacity=0.3, units=:bits)
+        diag_cap = test_ri_iia(U_base, mu, U_base[2, :]; capacity=0.3, units=:bits)
         @test diag_cap.max_iia_violation > 0.5
         @test abs(diag_cap.expanded_solution.uncond_probs[2] - diag_cap.expanded_solution.uncond_probs[3]) < 1e-12
 
         # Strictly dominated third option induces zero IIA violation
-        diag_dom = ri_iia_diagnostic(U_base, mu, [-10.0, -10.0]; omega=ω)
+        diag_dom = test_ri_iia(U_base, mu, [-10.0, -10.0]; omega=ω)
         @test diag_dom.max_iia_violation < 1e-10
 
-        @test_throws ArgumentError ri_iia_diagnostic(U_base, mu, [1.0, 2.0, 3.0]; omega=ω)
+        @test_throws ArgumentError test_ri_iia(U_base, mu, [1.0, 2.0, 3.0]; omega=ω)
     end
 
     # =========================================================================
@@ -422,7 +422,7 @@ using LinearAlgebra, Statistics, Random, Distributions, StatsAPI
         report(io, sols[1])
         @test occursin("KKT", String(take!(io)))
 
-        diag = ri_iia_diagnostic(sols[1].payoffs, mu, sols[1].payoffs[1, :]; omega=0.6)
+        diag = test_ri_iia(sols[1].payoffs, mu, sols[1].payoffs[1, :]; omega=0.6)
         show(io, diag)
         @test occursin("IIA Breakdown Diagnostic", String(take!(io)))
         report(io, diag)
@@ -482,7 +482,7 @@ using LinearAlgebra, Statistics, Random, Distributions, StatsAPI
         U_base = [1.0 0.0; 0.0 1.0]
         mu_bb = [0.5, 0.5]
         blue_bus = [0.0, 1.0]
-        diag = ri_iia_diagnostic(U_base, mu_bb, blue_bus; omega=0.25, units=:nats)
+        diag = test_ri_iia(U_base, mu_bb, blue_bus; omega=0.25, units=:nats)
         @test diag.base_solution.converged
         @test diag.expanded_solution.converged
         # Under RI, Car keeps P(Car) = 0.5 while Red Bus and Blue Bus split the bus share 0.25 / 0.25
@@ -494,6 +494,71 @@ using LinearAlgebra, Statistics, Random, Distributions, StatsAPI
         @test diag.max_iia_violation > 0.5
         @test diag.uncond_odds_ratio_shift[1, 2] ≈ 1.0 atol=1e-5
         @test diag.uncond_odds_ratio_shift[2, 1] ≈ 0.5 atol=1e-5
+    end
+
+    @testset "DSL-07 Shannon, Boundaries, BigFloat Duals, StatsAPI & Repro (#1031)" begin
+        U = [2.0 0.2 1.0 0.5; 0.3 2.1 0.8 1.5] # J=2, S=4 (S > J!)
+        mu = [0.25, 0.25, 0.25, 0.25]
+
+        # Shannon(...) input + consistent :bits/:nats cost conversion (ω_bit = ω_nat * ln 2)
+        s_nat = solve_ri_discrete(U, mu, Shannon(cost=0.5, units=:nats))
+        s_bit = solve_ri_discrete(U, mu, Shannon(cost=0.5 * log(2.0), units=:bits))
+        @test isapprox(s_nat.cond_probs, s_bit.cond_probs; atol=1e-11)
+        @test isapprox(s_nat.omega, s_bit.omega; atol=1e-11)
+
+        # Boundary capacity = 0.0 / Inf and omega = 0.0 / Inf
+        s_zero = solve_ri_discrete(U, mu, Shannon(capacity=0.0))
+        @test s_zero.converged && s_zero.mutual_info_nats == 0.0
+        s_fi = solve_ri_discrete(U, mu, Shannon(capacity=Inf))
+        @test s_fi.converged && s_fi.omega == 0.0
+        @test isapprox(s_fi.cond_probs[:, 1], [1.0, 0.0]; atol=1e-12)
+        @test isapprox(s_fi.cond_probs[:, 2], [0.0, 1.0]; atol=1e-12)
+        s_om0 = solve_ri_discrete(U, mu; omega=0.0)
+        @test isapprox(s_om0.cond_probs, s_fi.cond_probs; atol=1e-12)
+
+        # Internal kernel for #1030 (DCEGM-RI)
+        kern = MacroEconometricModels._solve_ri_discrete_kernel(U, mu, 0.5)
+        @test isapprox(kern.cond_probs, s_nat.cond_probs; atol=1e-12)
+        @test isapprox(kern.net_welfare, s_nat.net_welfare; atol=1e-12)
+
+        # Generic ForwardDiff.Dual primal extraction including BigFloat Duals
+        f_bf(x) = begin
+            U_bf = [x[1] BigFloat(0.2); BigFloat(0.3) x[2]]
+            cp, _ = MacroEconometricModels._ri_market_probs(U_bf, BigFloat[0.5, 0.5], BigFloat(0.5) + zero(x[1]))
+            return cp[1, 1]
+        end
+        g_bf = ForwardDiff.gradient(f_bf, BigFloat[2.0, 2.1])
+        @test eltype(g_bf) === BigFloat
+        @test all(isfinite, g_bf) && g_bf[1] > 0
+
+        # Bug 4a: RIDiscreteChoiceSolution table columns with S > J (no BoundsError, un-transposed)
+        cols_dc = Tables.columns(s_nat)
+        @test length(cols_dc.payoff) == size(U, 1) * size(U, 2)
+        idx_24 = findfirst(i -> cols_dc.action[i] == 2 && cols_dc.state[i] == 4, eachindex(cols_dc.action))
+        @test idx_24 !== nothing
+        @test isapprox(cols_dc.payoff[idx_24], U[2, 4]; atol=1e-12)
+        @test isapprox(cols_dc.cond_prob[idx_24], s_nat.cond_probs[2, 4]; atol=1e-12)
+
+        # Bug 4b & Bug 5: RILogitModel coefnames, copy(vcov), finite coef_table with omega row, reproduce()
+        rng = Xoshiro(10319)
+        menu = randn(rng, 3, 2, 2, 3)
+        bp = randn(rng, 3, 2, 3)
+        env_id = repeat(1:3, inner=30)
+        state_id = repeat(1:2, outer=45)
+        choices = rand(rng, 1:3, 90)
+        m_rl = estimate_ri_logit(choices, menu, env_id; state_id=state_id,
+                                 base_payoff=bp, varnames=["price", "qual"], max_iter=80)
+        @test StatsAPI.coefnames(m_rl) == ["price", "qual", "omega"]
+        V1 = StatsAPI.vcov(m_rl)
+        @test V1 == m_rl.vcov_mat && V1 !== m_rl.vcov_mat
+        ct_rl = coef_table(m_rl)
+        @test ct_rl.term == ["price", "qual", "omega"]
+        @test all(isfinite, ct_rl.std_error)
+        @test all(isfinite, ct_rl.ci_lower)
+        @test all(isfinite, ct_rl.ci_upper)
+        rep_rl = reproduce(m_rl)
+        @test rep_rl isa ReproReport
+        @test rep_rl.matched === true
     end
 
 end

@@ -2164,28 +2164,61 @@ function _coef_nt(sol::DynamicRISolution)
 end
 
 function _coef_nt(r::RIEstimationResult; level::Real=default_ci_level(r))
-    _validate_conf_level(level)
+    lv = _validate_conf_level(level)
     isempty(r.params) && return (
         term=["omega"], estimate=[Float64(r.omega)], std_error=[NaN],
         stat=[NaN], p_value=[NaN], ci_lower=[NaN], ci_upper=[NaN],
     )
-    return _coef_nt_simple(r.param_names, r.params, r.stderr, :z, 0; level=level)
+    if r.method === :bayes && size(r.draws, 1) >= 2
+        k = length(r.params)
+        alpha_lv = 1.0 - Float64(lv)
+        est = Float64.(r.params)
+        se = Float64.(r.stderr)
+        ci_lo = Float64[Float64(quantile(@view(r.draws[:, j]), alpha_lv / 2)) for j in 1:k]
+        ci_hi = Float64[Float64(quantile(@view(r.draws[:, j]), 1.0 - alpha_lv / 2)) for j in 1:k]
+        stat = [se[j] > 0.0 ? est[j] / se[j] : NaN for j in 1:k]
+        pval = [isfinite(stat[j]) ? 2.0 * ccdf(Normal(), abs(stat[j])) : NaN for j in 1:k]
+        return (
+            term=copy(r.param_names),
+            estimate=est,
+            std_error=se,
+            stat=stat,
+            p_value=pval,
+            ci_lower=ci_lo,
+            ci_upper=ci_hi,
+        )
+    end
+    return _coef_nt_simple(r.param_names, r.params, r.stderr, :z, 0; level=lv)
 end
 
 function _coef_nt(r::CGTestResult)
+    t_alpha = Float64(r.alpha / r.se_alpha)
+    dof_r = max(1, r.n_obs - 2)
+    p_alpha = isfinite(t_alpha) ? 2.0 * ccdf(TDist(dof_r), abs(t_alpha)) : NaN
     return (
         parameter=["alpha", "beta_cg"],
         estimate=[Float64(r.alpha), Float64(r.beta_cg)],
         std_error=[Float64(r.se_alpha), Float64(r.se_cg)],
-        t_stat=[Float64(r.alpha / r.se_alpha), Float64(r.t_stat)],
-        p_value=[2 * (1 - cdf(Normal(), abs(Float64(r.alpha / r.se_alpha)))), Float64(r.pvalue)],
+        t_stat=[t_alpha, Float64(r.t_stat)],
+        p_value=[p_alpha, Float64(r.pvalue)],
         implied_gain=[Float64(r.implied_gain), Float64(r.implied_gain)],
         implied_capacity=[Float64(r.implied_capacity), Float64(r.implied_capacity)],
     )
 end
 
-function _coef_nt(r::MWAttentionResult)
-    H = length(r.agg_price_irf)
+function _coef_nt(prob::MultiBlockRIProblem)
+    K = length(prob.blocks)
+    return (
+        block=String[string(nm) for nm in prob.block_names],
+        n_states=Int[size(b.A, 1) for b in prob.blocks],
+        n_shocks=Int[size(b.B, 2) for b in prob.blocks],
+        strategic_complementarity=Float64.(prob.strategic_complementarities),
+        horizon=fill(prob.horizon, K),
+    )
+end
+
+function _coef_nt(r::MultiBlockRISolution)
+    H = size(r.price_irfs[1], 1)
     return (
         horizon=collect(0:(H - 1)),
         agg_price_irf=Float64.(collect(r.agg_price_irf)),
@@ -2198,12 +2231,12 @@ function _coef_nt(r::MWAttentionResult)
 end
 
 function _coef_nt(sol::RIDiscreteChoiceSolution)
-    S, J = size(sol.cond_probs)
+    J, S = size(sol.cond_probs)
     state = Int[]; action = Int[]; payoff = Float64[]; cond_prob = Float64[]; uncond_prob = Float64[]
     for j in 1:J, s in 1:S
         push!(state, s); push!(action, j)
-        push!(payoff, Float64(sol.payoffs[s, j]))
-        push!(cond_prob, Float64(sol.cond_probs[s, j]))
+        push!(payoff, Float64(sol.payoffs[j, s]))
+        push!(cond_prob, Float64(sol.cond_probs[j, s]))
         push!(uncond_prob, Float64(sol.uncond_probs[j]))
     end
     return (; state, action, payoff, cond_prob, uncond_prob)
@@ -2222,15 +2255,13 @@ end
 function _coef_nt(m::RILogitModel; level::Real=default_ci_level(m))
     _validate_conf_level(level)
     K = length(m.beta)
-    if K == 0
-        return (
-            term=["omega"], estimate=[Float64(m.omega)], std_error=[NaN],
-            stat=[NaN], p_value=[NaN], ci_lower=[NaN], ci_upper=[NaN],
-        )
-    end
-    se = size(m.vcov_mat) == (K, K) ? Float64[sqrt(max(Float64(m.vcov_mat[i, i]), 0.0)) for i in 1:K] : fill(NaN, K)
-    vn = _safe_labels(m.varnames, K, "x")
-    return _coef_nt_simple(vn, m.beta, se, :z, 0; level=level)
+    Kp1 = K + 1
+    names = vcat(_safe_labels(m.varnames, K, "x"), ["omega"])
+    est = vcat(Float64.(m.beta), [Float64(m.omega)])
+    se = size(m.vcov_mat) == (Kp1, Kp1) ?
+        Float64[sqrt(max(Float64(m.vcov_mat[i, i]), 0.0)) for i in 1:Kp1] :
+        fill(NaN, Kp1)
+    return _coef_nt_simple(names, est, se, :z, 0; level=level)
 end
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -2306,7 +2337,8 @@ const _V110_TABLE_TYPES = (
     ShockRecoverabilityResult, DSGEVARIRFAudit, DSGEVARPrior,
     DSGEVARLambdaProfile, DSGEVARPosterior,
     SteadyStateKalman, RationalInattentionProblem, SimsKalmanSolution,
-    DynamicRISolution, RIEstimationResult, CGTestResult, MWAttentionResult,
+    DynamicRISolution, RIEstimationResult, CGTestResult,
+    MultiBlockRIProblem, MultiBlockRISolution,
     RIDiscreteChoiceSolution, RIIIADiagnostic, RILogitModel,
 )
 

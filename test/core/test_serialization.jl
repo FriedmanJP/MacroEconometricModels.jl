@@ -338,7 +338,7 @@ end
         sol_dc2 = _assert_roundtrip(sol_dc)
         _assert_report_equal(sol_dc, sol_dc2)
 
-        iia_ri = ri_iia_diagnostic(U_ri, mu_ri, [0.99, 0.01]; omega=0.4)
+        iia_ri = test_ri_iia(U_ri, mu_ri, [0.99, 0.01]; omega=0.4)
         @test iia_ri isa RIIIADiagnostic
         iia_ri2 = _assert_roundtrip(iia_ri)
         _assert_report_equal(iia_ri, iia_ri2)
@@ -1233,7 +1233,7 @@ end
     si_r2 = _cover(si_r)
     @test si_r2.pvalue == si_r.pvalue
 
-    # RI-05 & RI-06: RIEstimationResult, CGTestResult, MWAttentionResult
+    # RI-05 & RI-06: RIEstimationResult (:mle & :bayes), CGTestResult, MultiBlockRIProblem, MultiBlockRISolution
     prob_ri = RationalInattentionProblem(0.8, 1.0, 1.0; capacity=0.75)
     sol_ri = solve_ri_kalman(prob_ri)
     sim_ri = simulate(sol_ri, 50; burn=20, seed=920)
@@ -1243,21 +1243,34 @@ end
     ri_est2 = _cover(ri_est)
     @test ri_est2.params == ri_est.params
 
-    cg_r = coibion_gorodnichenko_test(randn(Xoshiro(9201), 40), randn(Xoshiro(9202), 40), randn(Xoshiro(9203), 40))
+    ri_est_b = estimate_ri(prob_ri, data_ri; method=:bayes, n_draws=40, burnin=20, seed=921)
+    @test ri_est_b isa RIEstimationResult
+    ri_est_b2 = _cover(ri_est_b)
+    @test ri_est_b2.draws == ri_est_b.draws
+    @test ri_est_b2.manifest.seed == 921
+
+    cg_r = test_coibion_gorodnichenko(randn(Xoshiro(9201), 40), randn(Xoshiro(9202), 40), randn(Xoshiro(9203), 40))
     @test cg_r isa CGTestResult
     cg_r2 = _cover(cg_r)
     @test cg_r2.beta_cg == cg_r.beta_cg && cg_r2.se_cg == cg_r.se_cg
 
-    mw_r = solve_mw_attention((; rho=0.85, sigma=0.01, weight=1.0, beta=0.99),
-                              (; rho=0.80, sigma=0.10, weight=1.0, beta=0.99);
-                              capacity=2.0, horizon=15)
+    mb_p = MultiBlockRIProblem(
+        [:agg => (; rho=0.85, sigma=0.01, weight=1.0, beta=0.99),
+         :idio => (; rho=0.80, sigma=0.10, weight=1.0, beta=0.99)];
+        capacity=2.0, horizon=15,
+    )
+    mb_p2 = _cover(mb_p)
+    @test mb_p2.block_names == mb_p.block_names
+
+    mw_r = solve(mb_p)
+    @test mw_r isa MultiBlockRISolution
     @test mw_r isa MWAttentionResult
     mw_r2 = _cover(mw_r)
     @test mw_r2.kappa_agg == mw_r.kappa_agg && mw_r2.omega == mw_r.omega
 
     mktempdir() do d
         for (idx, obj) in enumerate((qgrid, qsp, qct, m_qp, m_i1, bp_r, ec_r, sfevd_r,
-                                     ms_ng, ll_ng, m_sv, cvm_r, ft_r, si_r, ri_est, cg_r, mw_r))
+                                     ms_ng, ll_ng, m_sv, cvm_r, ft_r, si_r, ri_est, ri_est_b, cg_r, mb_p, mw_r))
             p = joinpath(d, "w4_$(idx).jld2")
             save_model(obj, p)
             loaded = load_model(p)

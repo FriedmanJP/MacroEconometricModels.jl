@@ -8,44 +8,18 @@
 Steady-state LQG Rational Inattention Kalman filter solvers (Sims 2003;
 Afrouzi & Yang 2021; Miao, Wu & Young 2022).
 
-Implements dual fixed-point solvers:
+Implements dual fixed-point solvers with full LQG Separation Principle support
+(`B_u !== nothing` and/or general `(Q_x, N_xu, R_u)`), boundary fast paths
+(`capacity = 0.0`, `capacity = Inf`, `omega = 0.0`, `omega = Inf`), consistent
+`:bits`/`:nats` conversion on both capacity and cost, and public `warm_state`:
 - `:water_filling`: exact whitened water-filling operator with Anderson acceleration.
-- `:logdet_barrier`: Cholesky precision-factorization barrier solved via `Optim.LBFGS()`
-  and `ForwardDiff.gradient`, wrapped in an outer envelope fixed-point loop.
-
-Supports both marginal information cost (`omega`) and Shannon mutual-information
-capacity (`capacity` in `:bits` or `:nats`) via bracketed Brent root-finding.
+- `:logdet_barrier`: Cholesky precision-factorization barrier solved via
+  `src/math/optimize.jl` (`_minimize_unconstrained` with `ForwardDiff` + `DiffResults`).
 """
 
 # =============================================================================
-# Internal Linear Algebra & Packing Helpers
+# Internal Packing & Whitened Spectral Helpers
 # =============================================================================
-
-@inline _ri_symmetrize(M::AbstractMatrix{T}) where {T<:AbstractFloat} =
-    Matrix{T}((M + M') / 2)
-
-function _ri_project_psd(M::AbstractMatrix{T}) where {T<:AbstractFloat}
-    Ms = _ri_symmetrize(M)
-    if size(Ms, 1) == 1
-        v = Ms[1, 1]
-        v >= zero(T) && return Ms, true
-        return zeros(T, 1, 1), v >= -T(1e-10)
-    end
-    Fc = cholesky(Symmetric(Ms); check=false)
-    if issuccess(Fc)
-        return Ms, true
-    end
-    F = eigen(Symmetric(Ms))
-    min_ev = minimum(F.values)
-    if min_ev >= zero(T)
-        return Ms, true
-    end
-    scale = max(maximum(F.values), one(T))
-    ok = min_ev >= -T(1e-10) * scale
-    vals = max.(F.values, zero(T))
-    R = F.vectors * Diagonal(vals) * F.vectors'
-    return _ri_symmetrize(R), ok
-end
 
 function _ri_pack_pair(S::Matrix{T}, X::Matrix{T}) where {T<:AbstractFloat}
     n = size(S, 1)
@@ -136,7 +110,7 @@ function _ri_whitened_modes(Sp::Matrix{T}, Oeff::Matrix{T}) where {T<:AbstractFl
     Fc = cholesky(Symmetric(Sp); check=false)
     if issuccess(Fc)
         L = Matrix{T}(Fc.L)
-        M_w = _ri_symmetrize(L' * Oeff * L)
+        M_w = _symmetrize(L' * Oeff * L)
         Fe = eigen(Symmetric(M_w))
         perm = n:-1:1
         d = Fe.values[perm]
@@ -145,10 +119,9 @@ function _ri_whitened_modes(Sp::Matrix{T}, Oeff::Matrix{T}) where {T<:AbstractFl
     end
     Fp = eigen(Symmetric(Sp))
     ep = max.(Fp.values, zero(T))
-    S_half = _ri_symmetrize(Fp.vectors * Diagonal(sqrt.(ep)) * Fp.vectors')
-    M_w = _ri_symmetrize(S_half * Oeff * S_half)
+    S_half = _symmetrize(Fp.vectors * Diagonal(sqrt.(ep)) * Fp.vectors')
+    M_w = _symmetrize(S_half * Oeff * S_half)
     Fe = eigen(Symmetric(M_w))
-    # Sort eigenvalues descending
     perm = n:-1:1
     d = Fe.values[perm]
     U = Matrix{T}(Fe.vectors[:, perm])
@@ -162,8 +135,11 @@ end
 function _ri_wf_step(Sp::Matrix{T}, Oeff::Matrix{T}, omega::T) where {T<:AbstractFloat}
     n = size(Sp, 1)
     S_fac, U, d, _ = _ri_whitened_modes(Sp, Oeff)
-    if n == 0 || T(2) * d[1] <= omega
+    if n == 0 || isinf(omega) || T(2) * d[1] <= omega
         return copy(Sp), copy(Oeff), zero(T)
+    end
+    if omega == zero(T)
+        return zeros(T, n, n), zeros(T, n, n), T(Inf)
     end
 
     half_om = omega / T(2)
@@ -186,10 +162,10 @@ function _ri_wf_step(Sp::Matrix{T}, Oeff::Matrix{T}, omega::T) where {T<:Abstrac
     end
 
     Z_scaled = Z .* transpose(w_sqrt)
-    Spost_psd = _ri_symmetrize(Z_scaled * Z_scaled')
-    Xi_sym = _ri_symmetrize(Xi_new)
+    Spost_psd = _symmetrize(Z_scaled * Z_scaled')
+    Xi_sym = _symmetrize(Xi_new)
     if any(i -> Xi_sym[i, i] < zero(T), 1:n)
-        Xi_sym, _ = _ri_project_psd(Xi_sym)
+        Xi_sym, _ = _project_psd(Xi_sym)
     end
     return Spost_psd, Xi_sym, Inats
 end
@@ -204,8 +180,8 @@ function _ri_lb_step(
     n = size(Sp, 1)
     s_scale = sqrt(max(tr(Sp) / n, T(1e-30)))
     o_scale = max(tr(Oeff * Sp) / n, omega)
-    Sp_hat = _ri_symmetrize(Sp / (s_scale * s_scale))
-    Oeff_hat = _ri_symmetrize(Oeff * (s_scale * s_scale) / o_scale)
+    Sp_hat = _symmetrize(Sp / (s_scale * s_scale))
+    Oeff_hat = _symmetrize(Oeff * (s_scale * s_scale) / o_scale)
     omega_hat = omega / o_scale
     base_loss_hat = tr(Oeff_hat * Sp_hat)
     tie = T(1e-16)
@@ -232,7 +208,6 @@ function _ri_lb_step(
     res = _minimize_unconstrained(f_barrier, th0;
         method=:lbfgs, m=lbfgs_m, ad=:forward, g_tol=g_tol, iterations=600)
 
-    # Global zero-attention check: if L = 0 beats or ties optimizer minimum, snap to exact zero
     if res.minimum >= base_loss_hat - T(1e-15)
         zeros_mat = zeros(T, n, n)
         return copy(Sp), copy(Oeff), zero(T), zeros_mat, zeros_mat
@@ -243,16 +218,15 @@ function _ri_lb_step(
     @inbounds for i in 1:n
         Wstar[i, i] += one(T)
     end
-    Wsym = _ri_symmetrize(Wstar)
+    Wsym = _symmetrize(Wstar)
     Cw_L = safe_cholesky(Symmetric(Wsym); silent=true)
     Z = Cw_L \ (Lstar' * Sp)
-    Spost_lb, _ = _ri_project_psd(Sp - Z' * Z)
+    Spost_lb, _ = _project_psd(Sp - Z' * Z)
 
-    # KKT global optimality check to escape any rank-deficient saddle from warm-start
     Fp_s = eigen(Symmetric(Spost_lb))
-    Sh_post = _ri_symmetrize(
+    Sh_post = _symmetrize(
         Fp_s.vectors * Diagonal(sqrt.(max.(Fp_s.values, zero(T)))) * Fp_s.vectors')
-    lam_max = eigmax(Symmetric(_ri_symmetrize(Sh_post * Oeff * Sh_post)))
+    lam_max = eigmax(Symmetric(_symmetrize(Sh_post * Oeff * Sh_post)))
     if lam_max > (omega / T(2)) * (one(T) + T(1e-7))
         th_fresh = _ri_pack_tril(Lstar * s_scale + T(0.25) * Matrix{T}(I, n, n))
         res2 = _minimize_unconstrained(f_barrier, th_fresh;
@@ -263,17 +237,16 @@ function _ri_lb_step(
             @inbounds for i in 1:n
                 Wstar[i, i] += one(T)
             end
-            Wsym = _ri_symmetrize(Wstar)
+            Wsym = _symmetrize(Wstar)
             Cw_L = safe_cholesky(Symmetric(Wsym); silent=true)
             Z = Cw_L \ (Lstar' * Sp)
-            Spost_lb, _ = _ri_project_psd(Sp - Z' * Z)
+            Spost_lb, _ = _project_psd(Sp - Z' * Z)
         end
     end
 
-    # Envelope-consistent factor (exact even when Σ_prior is singular/ill-conditioned)
     L_env = (T(2) / omega) * Oeff * Spost_lb * Lstar
-    Delta_lb = _ri_symmetrize(L_env * L_env')
-    Xi_lb, _ = _ri_project_psd(Oeff - (omega / T(2)) * Delta_lb)
+    Delta_lb = _symmetrize(L_env * L_env')
+    Xi_lb, _ = _project_psd(Oeff - (omega / T(2)) * Delta_lb)
     Inats = sum(i -> log(Cw_L[i, i]), 1:n)
     return Spost_lb, Xi_lb, Inats, Lstar, L_env
 end
@@ -305,11 +278,10 @@ function _ri_solve_fixed_omega(
         Xz = Xi_zero === nothing ?
             _dlyap(sqrt(beta) * Matrix{T}(A'), Obase; tol=T(1e-13), warn_label="solve_ri_kalman") :
             Xi_zero
-        Su_sym = _ri_symmetrize(Su)
-        Xz_sym = _ri_symmetrize(Xz)
+        Su_sym = _symmetrize(Su)
+        Xz_sym = _symmetrize(Xz)
 
-        # Zero-uncertainty or zero-attention fast path
-        if norm(Su_sym) <= T(1e-30) || norm(Obase) <= T(1e-30)
+        if isinf(omega) || norm(Su_sym) <= T(1e-30) || norm(Obase) <= T(1e-30)
             return (
                 Sigma_prior = Su_sym,
                 Sigma_post = copy(Su_sym),
@@ -339,7 +311,7 @@ function _ri_solve_fixed_omega(
         end
     end
 
-    # Exact 1D closed-form steady state for :water_filling (quadratic in Σ_prior)
+    # Exact 1D closed-form steady state for :water_filling
     if n == 1 && method === :water_filling && Q[1, 1] > T(1e-30) && Obase[1, 1] > T(1e-30)
         a = A[1, 1]
         a2 = a * a
@@ -376,10 +348,9 @@ function _ri_solve_fixed_omega(
         end
     end
 
-    # Initialize (Σ_post, Ξ)
-    Spost, Xi, L_prev = if warm_state !== nothing
+    Spost, Xi, L_prev = if warm_state !== nothing && size(warm_state[1]) == (n, n) && size(warm_state[2]) == (n, n)
         copy(warm_state[1]), copy(warm_state[2]),
-        warm_state[3] === nothing ? nothing : copy(warm_state[3])
+        (warm_state[3] === nothing || size(warm_state[3]) != (n, n)) ? nothing : copy(warm_state[3])
     elseif is_stable
         copy(Sigma_uncond === nothing ? solve_lyapunov(A, B) : Sigma_uncond),
         copy(Xi_zero === nothing ?
@@ -410,8 +381,8 @@ function _ri_solve_fixed_omega(
             Lstar = zeros(T, n, n)
             L_env = zeros(T, n, n)
         else
-            Sp = _ri_symmetrize(A * Spost * A' + Q)
-            Oeff = _ri_symmetrize(Obase + beta * (A' * Xi * A))
+            Sp = _symmetrize(A * Spost * A' + Q)
+            Oeff = _symmetrize(Obase + beta * (A' * Xi * A))
 
             if method === :water_filling
                 Sn, Xn, Inats = _ri_wf_step(Sp, Oeff, omega)
@@ -433,9 +404,9 @@ function _ri_solve_fixed_omega(
         rel_err = max(norm(Sn - Spost) / scale_s, norm(Xn - Xi) / scale_x)
 
         if rel_err < tol
-            Xn_final, _ = _ri_project_psd(Xn)
-            Sp_final = _ri_symmetrize(A * Sn * A' + Q)
-            Oeff_final = _ri_symmetrize(Obase + beta * (A' * Xn_final * A))
+            Xn_final, _ = _project_psd(Xn)
+            Sp_final = _symmetrize(A * Sn * A' + Q)
+            Oeff_final = _symmetrize(Obase + beta * (A' * Xn_final * A))
             return (
                 Sigma_prior = Sp_final,
                 Sigma_post = Sn,
@@ -455,7 +426,6 @@ function _ri_solve_fixed_omega(
         rnorm = norm(rk)
 
         if method === :logdet_barrier && safe_x !== nothing && rnorm > T(2) * safe_rnorm
-            # Revert Anderson overshoot without wasting an extra LBFGS call on accepted steps
             empty!(hist)
             empty!(resids)
             xd = (one(T) - damp) * safe_x + damp * safe_g
@@ -478,17 +448,16 @@ function _ri_solve_fixed_omega(
             popfirst!(resids)
         end
 
-        # For unstable systems with zero active attention so far, expand smoothly rather than extrapolating negatively
         allow_aa = length(hist) >= 2 && (is_stable || Inats > T(1e-12))
         if allow_aa
-            xc = _anderson_step(hist, resids, 6)
+            xc = _anderson_accelerate(hist, resids, 6)
             Sc_raw, Xc_raw = _ri_unpack_pair(xc, n)
-            Sc, okS = _ri_project_psd(Sc_raw)
-            Xc, okX = _ri_project_psd(Xc_raw)
+            Sc, okS = _project_psd(Sc_raw)
+            Xc, okX = _project_psd(Xc_raw)
             if okS && okX && norm(Sc) < S_limit
                 if method === :water_filling
-                    Spc = _ri_symmetrize(A * Sc * A' + Q)
-                    Oeffc = _ri_symmetrize(Obase + beta * (A' * Xc * A))
+                    Spc = _symmetrize(A * Sc * A' + Q)
+                    Oeffc = _symmetrize(Obase + beta * (A' * Xc * A))
                     Snc, Xnc, Inats_c = _ri_wf_step(Spc, Oeffc, omega)
                     rc_norm = norm(_ri_pack_pair(Snc, Xnc) - _ri_pack_pair(Sc, Xc))
                     if isfinite(rc_norm) && rc_norm <= rnorm
@@ -516,8 +485,8 @@ function _ri_solve_fixed_omega(
         Lstar = zeros(T, n, n)
         L_env = zeros(T, n, n)
     else
-        Sp_last = _ri_symmetrize(A * Spost * A' + Q)
-        Oeff_last = _ri_symmetrize(Obase + beta * (A' * Xi * A))
+        Sp_last = _symmetrize(A * Spost * A' + Q)
+        Oeff_last = _symmetrize(Obase + beta * (A' * Xi * A))
         if method === :water_filling
             Sn, Xn, Inats = _ri_wf_step(Sp_last, Oeff_last, omega)
             Lstar = zeros(T, n, n)
@@ -526,7 +495,7 @@ function _ri_solve_fixed_omega(
             Sn, Xn, Inats, Lstar, L_env = _ri_lb_step(Sp_last, Oeff_last, omega, L_prev, g_tol_lb)
         end
     end
-    Xn_last, _ = _ri_project_psd(Xn)
+    Xn_last, _ = _project_psd(Xn)
     return (
         Sigma_prior = Sp_last,
         Sigma_post = Sn,
@@ -541,97 +510,7 @@ function _ri_solve_fixed_omega(
 end
 
 # =============================================================================
-# Brent Root-Finder for Fixed-Capacity Solve
-# =============================================================================
-
-function _ri_brent_root(
-    f,
-    a::T,
-    b::T,
-    fa::T,
-    fb::T;
-    tol::T,
-    max_eval::Int=100,
-) where {T<:AbstractFloat}
-    fa == zero(T) && return a, fa, 0
-    fb == zero(T) && return b, fb, 0
-    fa * fb < zero(T) || throw(ArgumentError(
-        "Brent root-finder requires opposite signs at bracket endpoints"))
-
-    c = a
-    fc = fa
-    d = b - a
-    e = d
-    eps_T = eps(T)
-    evals = 0
-
-    for _ in 1:max_eval
-        if (fb > zero(T) && fc > zero(T)) || (fb < zero(T) && fc < zero(T))
-            c = a
-            fc = fa
-            d = b - a
-            e = d
-        end
-        if abs(fc) < abs(fb)
-            a = b
-            b = c
-            c = a
-            fa = fb
-            fb = fc
-            fc = fa
-        end
-
-        tol_act = T(2) * eps_T * abs(b) + tol * max(abs(b), one(T)) / T(2)
-        m = (c - b) / T(2)
-
-        if abs(m) <= tol_act || abs(fb) <= tol * T(0.1)
-            return b, fb, evals
-        end
-
-        if abs(e) >= tol_act && abs(fa) > abs(fb)
-            s = fb / fa
-            if a == c
-                p = T(2) * m * s
-                q = one(T) - s
-            else
-                q = fa / fc
-                r = fb / fc
-                p = s * (T(2) * m * q * (q - r) - (b - a) * (r - one(T)))
-                q = (q - one(T)) * (r - one(T)) * (s - one(T))
-            end
-            if p > zero(T)
-                q = -q
-            else
-                p = -p
-            end
-            s = e
-            e = d
-            if T(2) * p < min(T(3) * m * q - abs(tol_act * q), abs(s * q))
-                d = p / q
-            else
-                d = m
-                e = d
-            end
-        else
-            d = m
-            e = d
-        end
-
-        a = b
-        fa = fb
-        if abs(d) > tol_act
-            b += d
-        else
-            b += m > zero(T) ? tol_act : -tol_act
-        end
-        fb = f(b)
-        evals += 1
-    end
-    return b, fb, evals
-end
-
-# =============================================================================
-# Endogenous Signal Extraction
+# Endogenous Signal Extraction & Detectability Check
 # =============================================================================
 
 function _ri_extract_signals(
@@ -643,6 +522,29 @@ function _ri_extract_signals(
     L_env::Matrix{T},
 ) where {T<:AbstractFloat}
     n = size(Sigma_prior, 1)
+    if omega == zero(T)
+        return (
+            Sigma_post_out = zeros(T, n, n),
+            signal_rank = n,
+            Y_signal = Matrix{T}(I, n, n),
+            Sigma_psi = zeros(T, n, n),
+            K_gain = Matrix{T}(I, n, n),
+            capacity_nats = T(Inf),
+            capacity_bits = T(Inf),
+        )
+    end
+    if isinf(omega)
+        return (
+            Sigma_post_out = copy(Sigma_prior),
+            signal_rank = 0,
+            Y_signal = zeros(T, n, 0),
+            Sigma_psi = zeros(T, 0, 0),
+            K_gain = zeros(T, n, 0),
+            capacity_nats = zero(T),
+            capacity_bits = zero(T),
+        )
+    end
+
     S_half, U, d, _ = _ri_whitened_modes(Sigma_prior, Omega_eff)
     act = findall(i -> T(2) * d[i] > omega * (one(T) + T(1e-9)), 1:n)
     r_s = length(act)
@@ -660,7 +562,7 @@ function _ri_extract_signals(
     end
 
     Delta_prec = if method === :logdet_barrier
-        Symmetric(_ri_symmetrize(L_env * L_env'))
+        Symmetric(_symmetrize(L_env * L_env'))
     else
         V_prec = Matrix{T}(undef, n, r_s)
         for (k, idx) in enumerate(act)
@@ -668,7 +570,7 @@ function _ri_extract_signals(
             V_prec[:, k] .= (Omega_eff * z) ./ d[idx]
         end
         w_prec = (T(2) .* d[act] ./ omega) .- one(T)
-        Symmetric(_ri_symmetrize(V_prec * Diagonal(w_prec) * V_prec'))
+        Symmetric(_symmetrize(V_prec * Diagonal(w_prec) * V_prec'))
     end
 
     F_dp = eigen(Delta_prec)
@@ -691,49 +593,6 @@ function _ri_extract_signals(
         capacity_nats = capacity_nats,
         capacity_bits = capacity_bits,
     )
-end
-
-# =============================================================================
-# Public API: solve_ri_kalman
-# =============================================================================
-
-"""
-    solve_ri_kalman(prob::RationalInattentionProblem{T};
-                    method::Symbol=:water_filling,
-                    tol::Real=1e-11,
-                    max_iter::Int=2000) where {T<:AbstractFloat} -> SimsKalmanSolution{T}
-
-Solve a steady-state LQG Rational Inattention Kalman filter problem (Sims 2003;
-Afrouzi & Yang 2021; Miao, Wu & Young 2022) for the optimal endogenous signal
-structure `(Y_signal, Sigma_psi)`, steady-state Kalman gain `K_gain`, prior/posterior
-covariances `(Sigma_prior, Sigma_post)`, shadow information cost `omega`, and
-action policy `F_policy = H'`.
-
-# Arguments
-- `prob::RationalInattentionProblem{T}`: problem specification (either `capacity` or `omega`).
-- `method::Symbol=:water_filling`: `:water_filling` (closed-form whitened water-filling
-  with Anderson acceleration) or `:logdet_barrier` (Cholesky precision-factorization
-  barrier optimized via `Optim.LBFGS()` + `ForwardDiff.gradient`).
-- `tol::Real=1e-11`: convergence tolerance on relative fixed-point change and Brent root-finding.
-- `max_iter::Int=2000`: maximum outer fixed-point iterations.
-"""
-function solve_ri_kalman(
-    prob::RationalInattentionProblem{T};
-    method::Symbol=:water_filling,
-    tol::Real=1e-11,
-    max_iter::Int=2000,
-) where {T<:AbstractFloat}
-    method in (:water_filling, :logdet_barrier) || throw(ArgumentError(
-        "method must be :water_filling or :logdet_barrier, got :$method"))
-    tol > 0 || throw(ArgumentError("tol must be positive, got $tol"))
-    max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
-
-    # Promote Float16/Float32 internally to Float64 for numerical robustness, then cast back to T
-    if T <: Union{Float16, Float32}
-        return _solve_ri_kalman_impl(Float64, prob, method, max(Float64(tol), 10 * eps(Float64)), max_iter)
-    else
-        return _solve_ri_kalman_impl(T, prob, method, max(T(tol), T(10) * eps(T)), max_iter)
-    end
 end
 
 function _ri_check_detectable(A::Matrix{T}, B::Matrix{T}, Obase::Matrix{T}) where {T<:AbstractFloat}
@@ -769,6 +628,74 @@ function _ri_check_detectable(A::Matrix{T}, B::Matrix{T}, Obase::Matrix{T}) wher
     return nothing
 end
 
+function _ri_normalize_warm_state(::Type{TW}, warm_state, n::Int) where {TW<:AbstractFloat}
+    warm_state === nothing && return nothing
+    if warm_state isa SimsKalmanSolution
+        size(warm_state.Sigma_post) == (n, n) || return nothing
+        Sp = Matrix{TW}(warm_state.Sigma_prior)
+        Oeff = Matrix{TW}(warm_state.Omega_benefit)
+        om = TW(warm_state.omega)
+        if isfinite(om) && om > zero(TW)
+            _, Xi_w, _ = _ri_wf_step(Sp, Oeff, om)
+            return (Matrix{TW}(warm_state.Sigma_post), Xi_w, nothing)
+        else
+            return (Matrix{TW}(warm_state.Sigma_post), Oeff, nothing)
+        end
+    elseif warm_state isa Tuple && length(warm_state) == 3
+        S1 = Matrix{TW}(warm_state[1])
+        X1 = Matrix{TW}(warm_state[2])
+        L1 = warm_state[3] === nothing ? nothing : Matrix{TW}(warm_state[3])
+        (size(S1) == (n, n) && size(X1) == (n, n)) || return nothing
+        return (S1, X1, L1)
+    elseif warm_state isa Tuple && length(warm_state) == 2
+        S1 = Matrix{TW}(warm_state[1])
+        X1 = Matrix{TW}(warm_state[2])
+        (size(S1) == (n, n) && size(X1) == (n, n)) || return nothing
+        return (S1, X1, nothing)
+    end
+    throw(ArgumentError(
+        "warm_state must be nothing, a SimsKalmanSolution, or a (Sigma_post, Xi[, L_star]) Tuple."))
+end
+
+# =============================================================================
+# Public API: solve_ri_kalman & Unified solve Dispatch
+# =============================================================================
+
+"""
+    solve_ri_kalman(prob::RationalInattentionProblem{T};
+                    method::Symbol=:water_filling,
+                    tol::Real=1e-11,
+                    max_iter::Int=2000,
+                    warm_state=nothing) where {T<:AbstractFloat} -> SimsKalmanSolution{T}
+
+Solve a steady-state LQG Rational Inattention Kalman filter problem (Sims 2003;
+Afrouzi & Yang 2021; Miao, Wu & Young 2022) with full LQG Separation Principle
+support whenever `B_u !== nothing` or general `(Q_x, N_xu, R_u)` is supplied.
+
+Supports boundary values (`capacity = 0.0`, `capacity = Inf`, `omega = 0.0`,
+`omega = Inf`), consistent `:bits`/`:nats` conversion on both capacity and cost,
+and optional `warm_state` (either a previous [`SimsKalmanSolution`](@ref) or a
+`(Sigma_post, Xi[, L_star])` tuple).
+"""
+function solve_ri_kalman(
+    prob::RationalInattentionProblem{T};
+    method::Symbol=:water_filling,
+    tol::Real=1e-11,
+    max_iter::Int=2000,
+    warm_state=nothing,
+) where {T<:AbstractFloat}
+    method in (:water_filling, :logdet_barrier) || throw(ArgumentError(
+        "method must be :water_filling or :logdet_barrier, got :$method"))
+    tol > 0 || throw(ArgumentError("tol must be positive, got $tol"))
+    max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
+
+    TW = T <: Union{Float16, Float32} ? Float64 : T
+    ws = _ri_normalize_warm_state(TW, warm_state, size(prob.A, 1))
+    return _solve_ri_kalman_impl(TW, prob, method, max(TW(tol), TW(10) * eps(TW)), max_iter; warm_state=ws)
+end
+
+solve(prob::RationalInattentionProblem; kwargs...) = solve_ri_kalman(prob; kwargs...)
+
 function _solve_ri_kalman_impl(
     ::Type{TW},
     prob::RationalInattentionProblem{T},
@@ -777,27 +704,81 @@ function _solve_ri_kalman_impl(
     max_iter::Int;
     warm_state::Union{Nothing,Tuple{Matrix{TW},Matrix{TW},Union{Nothing,Matrix{TW}}}}=nothing,
 ) where {T<:AbstractFloat, TW<:AbstractFloat}
-
-    A = Matrix{TW}(prob.A)
-    B = Matrix{TW}(prob.B)
-    H = Matrix{TW}(prob.H)
-    M = Matrix{TW}(prob.M)
-    beta = TW(prob.beta)
-
-    Obase = _ri_symmetrize(H * M * H')
-    Q = _ri_symmetrize(B * B')
-    F_policy = Matrix{TW}(H')
+    lqg = _ri_effective_lqg(TW, prob)
+    A = lqg.A
+    B = lqg.B
+    Q = lqg.Q
+    Obase = lqg.Obase
+    F_policy = lqg.F_policy
+    beta = lqg.beta
     n = size(A, 1)
 
     eigs_A = eigvals(A)
     rho_A = maximum(abs, eigs_A; init=zero(TW))
     is_stable = rho_A < one(TW)
+
+    # ---- Fast path 1: Full Information (capacity == Inf or omega == 0.0) ----
+    is_fire = (prob.capacity !== nothing && isinf(prob.capacity)) ||
+              (prob.omega !== nothing && prob.omega == zero(T))
+    if is_fire
+        return SimsKalmanSolution{T}(
+            prob,
+            Matrix{T}(Q),
+            zeros(T, n, n),
+            Matrix{T}(Obase),
+            zero(T),
+            T(Inf),
+            T(Inf),
+            n,
+            Matrix{T}(I, n, n),
+            zeros(T, n, n),
+            Matrix{T}(I, n, n),
+            Matrix{T}(F_policy),
+            zero(T),
+            true,
+            0,
+            method,
+        )
+    end
+
+    # ---- Fast path 2: Zero Attention (capacity == 0.0 or omega == Inf) ----
+    is_zero_att = (prob.capacity !== nothing && prob.capacity == zero(T)) ||
+                  (prob.omega !== nothing && isinf(prob.omega))
+    if is_zero_att
+        is_stable || throw(ArgumentError(
+            "Zero Shannon attention (capacity = 0 or omega = Inf) cannot stabilize an unstable state transition A (ρ = $rho_A ≥ 1)."))
+        Su = _symmetrize(solve_lyapunov(A, B))
+        Xz = _symmetrize(_dlyap(sqrt(beta) * Matrix{TW}(A'), Obase;
+                                tol=TW(1e-13), warn_label="solve_ri_kalman"))
+        _, _, d0, _ = _ri_whitened_modes(Su, Xz)
+        om_out = (prob.omega !== nothing && isinf(prob.omega)) ? T(Inf) :
+                 T(isempty(d0) ? zero(TW) : TW(2) * max(d0[1], zero(TW)))
+        return SimsKalmanSolution{T}(
+            prob,
+            Matrix{T}(Su),
+            Matrix{T}(Su),
+            Matrix{T}(Xz),
+            om_out,
+            zero(T),
+            zero(T),
+            0,
+            zeros(T, n, 0),
+            zeros(T, 0, 0),
+            zeros(T, n, 0),
+            Matrix{T}(F_policy),
+            T(tr(Obase * Su)),
+            true,
+            0,
+            method,
+        )
+    end
+
     is_stable || _ri_check_detectable(A, B, Obase)
 
-    Sigma_uncond = is_stable ? _ri_symmetrize(solve_lyapunov(A, B)) : nothing
+    Sigma_uncond = is_stable ? _symmetrize(solve_lyapunov(A, B)) : nothing
     Xi_zero = is_stable ?
-        _ri_symmetrize(_dlyap(sqrt(beta) * Matrix{TW}(A'), Obase;
-                              tol=TW(1e-13), warn_label="solve_ri_kalman")) :
+        _symmetrize(_dlyap(sqrt(beta) * Matrix{TW}(A'), Obase;
+                           tol=TW(1e-13), warn_label="solve_ri_kalman")) :
         nothing
 
     local omega_star::TW
@@ -805,15 +786,15 @@ function _solve_ri_kalman_impl(
     total_iters = 0
 
     if prob.omega !== nothing
-        omega_star = TW(prob.omega)
+        # Consistent units conversion: ω_nat = ω_bit / ln(2) when units == :bits
+        omega_star = _info_cost_to_per_nat(TW(prob.omega), prob.units)
         res_fp = _ri_solve_fixed_omega(
             A, B, Q, Obase, beta, omega_star, method, tol_w, max_iter;
             Sigma_uncond=Sigma_uncond, Xi_zero=Xi_zero, warm_state=warm_state,
         )
         total_iters = res_fp.iterations
     else
-        kappa_nats = prob.units === :bits ?
-            TW(prob.capacity) * log(TW(2)) : TW(prob.capacity)
+        kappa_nats = _info_cap_to_nats(TW(prob.capacity), prob.units)
 
         if !is_stable
             min_rate = sum(ev -> log(max(abs(ev), one(TW))), eigs_A)
@@ -832,7 +813,28 @@ function _solve_ri_kalman_impl(
             end
             q1 = Q[1, 1]
             h2m1 = Obase[1, 1]
-            if q1 > TW(1e-30) && h2m1 > TW(1e-30) && kappa_nats < TW(150)
+            if q1 > TW(1e-30) && h2m1 > TW(1e-30)
+                if kappa_nats >= TW(150)
+                    # Near-FIRE asymptotic precision limit without exp(2κ) overflow
+                    return SimsKalmanSolution{T}(
+                        prob,
+                        Matrix{T}(Q),
+                        zeros(T, 1, 1),
+                        Matrix{T}(Obase),
+                        zero(T),
+                        T(kappa_nats / log(TW(2))),
+                        T(kappa_nats),
+                        1,
+                        ones(T, 1, 1),
+                        zeros(T, 1, 1),
+                        ones(T, 1, 1),
+                        Matrix{T}(F_policy),
+                        zero(T),
+                        true,
+                        1,
+                        method,
+                    )
+                end
                 a1 = A[1, 1]
                 a2 = a1 * a1
                 r_info = exp(TW(2) * kappa_nats)
@@ -865,106 +867,65 @@ function _solve_ri_kalman_impl(
         end
 
         if !solved_1d
-        inner_tol = min(tol_w, TW(1e-12)) * TW(0.05)
-        brent_tol = min(tol_w, TW(1e-12))
-        warm_ref = Ref{Union{Nothing,Tuple{Matrix{TW},Matrix{TW},Union{Nothing,Matrix{TW}}}}}(nothing)
-        last_res = Ref{Any}(nothing)
-        last_omega = Ref{TW}(TW(NaN))
+            inner_tol = min(tol_w, TW(1e-12)) * TW(0.05)
+            brent_tol = min(tol_w, TW(1e-12))
+            warm_ref = Ref{Union{Nothing,Tuple{Matrix{TW},Matrix{TW},Union{Nothing,Matrix{TW}}}}}(warm_state)
 
-        function eval_excess_info(om::TW)
-            r = _ri_solve_fixed_omega(
-                A, B, Q, Obase, beta, om, method, inner_tol, max_iter;
+            function eval_excess_info(om::TW)
+                r = try
+                    _ri_solve_fixed_omega(
+                        A, B, Q, Obase, beta, om, method, inner_tol, max_iter;
+                        Sigma_uncond=Sigma_uncond, Xi_zero=Xi_zero, warm_state=warm_ref[],
+                    )
+                catch e
+                    (e isa ArgumentError && occursin("diverged", e.msg)) && return TW(NaN)
+                    rethrow()
+                end
+                if r.converged
+                    warm_ref[] = (r.Sigma_post, r.Xi, method === :logdet_barrier ? r.L_star : nothing)
+                end
+                total_iters += 1
+                return r.Inats - kappa_nats
+            end
+
+            local om_lo::TW, om_hi::TW, f_lo::TW, f_hi::TW
+            if is_stable
+                if norm(Sigma_uncond) <= TW(1e-30) || norm(Obase) <= TW(1e-30)
+                    throw(ArgumentError(
+                        "Cannot allocate positive Shannon capacity κ > 0 when shock covariance Q " *
+                        "or tracking payoff Ω_base is zero."))
+                end
+                _, _, d0, _ = _ri_whitened_modes(Sigma_uncond, Xi_zero)
+                om_zero = isempty(d0) ? zero(TW) : TW(2) * d0[1]
+                om_zero <= TW(1e-30) && throw(ArgumentError(
+                    "Zero-attention threshold ω_zero is zero; cannot allocate positive capacity κ > 0."))
+
+                om_init = max(om_zero * exp(-TW(2) * kappa_nats / max(n, 1)) * TW(0.5),
+                              om_zero * TW(1e-12))
+                om_lo, om_hi, f_lo, f_hi = _bracket_decreasing_root(
+                    eval_excess_info, om_init;
+                    step_down=TW(0.25),
+                    x_hi_known=om_zero, f_hi_known=-kappa_nats,
+                    err_msg="Failed to bracket Shannon capacity κ = $(kappa_nats) nats from below.",
+                )
+            else
+                om_try = max(tr(Obase * Q), norm(Obase) * max(norm(Q), one(TW)), one(TW))
+                om_lo, om_hi, f_lo, f_hi = _bracket_decreasing_root(
+                    eval_excess_info, om_try;
+                    step_up=TW(4), step_down=TW(0.25),
+                    err_msg="Failed to bracket Shannon capacity κ = $(kappa_nats) nats.",
+                )
+            end
+
+            omega_star, _, _ = _brent_root(
+                eval_excess_info, om_lo, om_hi, f_lo, f_hi;
+                tol=brent_tol, max_eval=100,
+            )
+            res_fp = _ri_solve_fixed_omega(
+                A, B, Q, Obase, beta, omega_star, method, tol_w, max_iter;
                 Sigma_uncond=Sigma_uncond, Xi_zero=Xi_zero, warm_state=warm_ref[],
             )
-            if r.converged
-                warm_ref[] = (r.Sigma_post, r.Xi, method === :logdet_barrier ? r.L_star : nothing)
-            end
-            last_res[] = r
-            last_omega[] = om
-            total_iters += 1
-            return r.Inats - kappa_nats
-        end
-
-        local om_lo::TW
-        local om_hi::TW
-        local f_lo::TW
-        local f_hi::TW
-
-        if is_stable
-            if norm(Sigma_uncond) <= TW(1e-30) || norm(Obase) <= TW(1e-30)
-                throw(ArgumentError(
-                    "Cannot allocate positive Shannon capacity κ > 0 when shock covariance Q " *
-                    "or tracking payoff Ω_base is zero."))
-            end
-            _, _, d0, _ = _ri_whitened_modes(Sigma_uncond, Xi_zero)
-            om_zero = isempty(d0) ? zero(TW) : TW(2) * d0[1]
-            om_zero <= TW(1e-30) && throw(ArgumentError(
-                "Zero-attention threshold ω_zero is zero; cannot allocate positive capacity κ > 0."))
-
-            om_hi = om_zero
-            f_hi = -kappa_nats
-            om_lo = max(om_zero * exp(-TW(2) * kappa_nats / max(n, 1)) * TW(0.5),
-                        om_zero * TW(1e-12))
-            f_lo = eval_excess_info(om_lo)
-            for _ in 1:60
-                f_lo >= zero(TW) && break
-                om_hi = om_lo
-                f_hi = f_lo
-                om_lo *= TW(0.25)
-                f_lo = eval_excess_info(om_lo)
-            end
-            f_lo >= zero(TW) || throw(ArgumentError(
-                "Failed to bracket Shannon capacity κ = $(kappa_nats) nats from below."))
-        else
-            om_try = max(tr(Obase * Q), norm(Obase) * max(norm(Q), one(TW)), one(TW))
-            f_try = eval_excess_info(om_try)
-            if f_try >= zero(TW)
-                om_lo = om_try
-                f_lo = f_try
-                om_hi = om_try
-                f_hi = f_try
-                for _ in 1:60
-                    om_hi *= TW(4)
-                    f_hi = eval_excess_info(om_hi)
-                    if f_hi <= zero(TW)
-                        break
-                    else
-                        om_lo = om_hi
-                        f_lo = f_hi
-                    end
-                end
-                f_hi <= zero(TW) || throw(ArgumentError(
-                    "Failed to bracket Shannon capacity κ = $(kappa_nats) nats from above."))
-            else
-                om_hi = om_try
-                f_hi = f_try
-                om_lo = om_try
-                f_lo = f_try
-                for _ in 1:60
-                    om_lo *= TW(0.25)
-                    f_lo = eval_excess_info(om_lo)
-                    if f_lo >= zero(TW)
-                        break
-                    else
-                        om_hi = om_lo
-                        f_hi = f_lo
-                    end
-                end
-                f_lo >= zero(TW) || throw(ArgumentError(
-                    "Failed to bracket Shannon capacity κ = $(kappa_nats) nats from below."))
-            end
-        end
-
-        omega_star, _, _ = _ri_brent_root(
-            eval_excess_info, om_lo, om_hi, f_lo, f_hi;
-            tol=brent_tol, max_eval=100,
-        )
-        # Polish final fixed point at converged ω*
-        res_fp = _ri_solve_fixed_omega(
-            A, B, Q, Obase, beta, omega_star, method, tol_w, max_iter;
-            Sigma_uncond=Sigma_uncond, Xi_zero=Xi_zero, warm_state=warm_ref[],
-        )
-        total_iters = max(total_iters, res_fp.iterations)
+            total_iters = max(total_iters, res_fp.iterations)
         end
     end
 

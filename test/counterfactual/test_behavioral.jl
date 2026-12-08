@@ -195,6 +195,51 @@ _backward_J(n, rho) = [t >= s ? rho^(t - s) : 0.0 for t in 1:n, s in 1:n]
         @test rational_inattention_jacobian(JB32, 0.5f0; mode=:gain) ≈ JB32 atol = 1f-5
     end
 
+    @testset "apply_information & apply_behavioral (DSL-07)" begin
+        # 1. Shannon channel dispatch
+        ch_cap = Shannon(capacity=1.0, units=:bits, rho_news=0.8)
+        J_sh = apply_information(JF, ch_cap)
+        @test J_sh ≈ rational_inattention_jacobian(JF, 1.0; mode=:capacity, rho_news=0.8) atol = 1e-12
+
+        # 2. SimsKalmanSolution dispatch
+        ri_prob = RationalInattentionProblem(0.8, 1.0, 1.0; capacity=1.0, units=:bits)
+        ri_sol = solve(ri_prob)
+        J_sk = apply_information(JF, ri_sol)
+        @test size(J_sk) == size(JF)
+        @test all(isfinite, J_sk)
+        @test abs(J_sk[1, 5]) < abs(JF[1, 5])
+
+        # 3. MultiBlockRISolution dispatch (block selection & bounds validation)
+        mb_prob = MultiBlockRIProblem(
+            [
+                :agg  => RationalInattentionProblem(0.85, 0.5, 1.0; capacity=1.0, units=:bits),
+                :idio => RationalInattentionProblem(0.7, 1.0, 1.0; capacity=1.0, units=:bits),
+            ];
+            capacity=1.5, strategic_complementarity=0.5, units=:bits, horizon=20,
+        )
+        mb_sol = solve(mb_prob)
+        J_mb1 = apply_information(JF, mb_sol; block=1)
+        J_mb2 = apply_information(JF, mb_sol; block=2)
+        @test J_mb1 ≈ apply_information(JF, mb_sol.block_solutions[1]) atol = 1e-12
+        @test J_mb2 ≈ apply_information(JF, mb_sol.block_solutions[2]) atol = 1e-12
+        @test_throws ArgumentError apply_information(JF, mb_sol; block=0)
+        @test_throws ArgumentError apply_information(JF, mb_sol; block=3)
+
+        # 4. behavioral(ce, info) & apply_behavioral(ce, info)
+        ce_info = PolicyCausalEffects(
+            outcomes=[:pi], instruments=[:i],
+            Theta_x=[JF], Theta_z=[JB], source=:dsge,
+        )
+        ce_sh = apply_behavioral(ce_info, ch_cap)
+        ce_sh2 = behavioral(ce_info, ch_cap)
+        @test ce_sh.Theta_x[1] ≈ J_sh atol = 1e-12
+        @test ce_sh2.Theta_x[1] ≈ J_sh atol = 1e-12
+        @test ce_sh.Theta_z[1] ≈ apply_information(JB, ch_cap) atol = 1e-12
+
+        ce_mb = apply_behavioral(ce_info, mb_sol)
+        @test ce_mb.Theta_x[1] ≈ J_mb1 atol = 1e-12
+    end
+
     @testset "validation" begin
         @test_throws ArgumentError cognitive_discounting(JF, 1.2)
         @test_throws ArgumentError cognitive_discounting(JF, -0.1)

@@ -106,6 +106,7 @@ include("core/kalman_kernel.jl")
 include("core/quadrature.jl")
 include("math/nonlinear_solve.jl")
 include("math/optimize.jl")
+include("math/ri_utils.jl")
 
 # Data containers, validation, transforms, panel, summary stats, examples
 include("data/types.jl")
@@ -176,7 +177,7 @@ include("reg/stability.jl")     # EV-32 (#440): recursive residuals / CUSUM(SQ) 
 include("reg/predict.jl")
 include("reg/ordered.jl")
 include("reg/multinomial.jl")
-include("ri/discrete_choice.jl")
+include("regression/ldv/ri_discrete.jl")
 
 # Systems estimation — SUR / 3SLS (EV-35, #443) — after reg/ (reuses robust_inv,
 # _coef_table, _pretty_table, _sig_legend). Greenfield src/system/ module.
@@ -657,13 +658,12 @@ include("dsge/abcd_riccati.jl")                 # ABCD-03 (#911): Hansen-Sargent
 include("dsge/abcd_var.jl")                     # ABCD-04 (#912): shock recoverability, population VAR, 3-way IRF audit
 include("dsge/abcd_search.jl")                  # ABCD-05 (#913): observable-set invertibility search
 include("dsge/dsge_var.jl")                     # ABCD-06 (#914): Del Negro-Schorfheide Bayesian DSGE-VAR(λ)
-include("ri/types.jl")
-include("ri/steady_state.jl")
-include("ri/dynamic.jl")
-include("ri/state_space.jl")
-include("ri/analysis.jl")
-include("ri/estimation.jl")
-include("ri/mackowiak_wiederholt.jl")
+include("structural/ri/types.jl")
+include("structural/ri/lqg_solver.jl")
+include("structural/ri/dynamic.jl")
+include("structural/ri/multiblock.jl")
+include("structural/ri/state_space.jl")
+include("structural/ri/diagnostics.jl")
 include("structural/dsl/solvers.jl")
 
 # Policy counterfactuals (Barnichon-Mesters OPP, McKay-Wolf, CMW model bank)
@@ -733,6 +733,7 @@ include("plotting/irf.jl")
 include("plotting/fevd.jl")
 include("plotting/hd.jl")
 include("plotting/filters.jl")
+include("plotting/structural/ri.jl")
 include("plotting/forecast.jl")
 include("plotting/models.jl")
 include("plotting/nowcast.jl")
@@ -1046,12 +1047,14 @@ export CounterfactualHistory, counterfactual_forecast, counterfactual_history
 export SpanningDiagnostic, ForecastSufficiency
 export spanning_diagnostic, forecast_sufficiency
 
-# Rational Inattention (Sims 2003 steady-state & Afrouzi-Yang 2021 dynamic LQG Kalman filter)
+# Rational Inattention (Pillar 8 LQG, Dynamic, Multi-Block & Diagnostics; DSL-07, #1031)
 export RationalInattentionProblem, SimsKalmanSolution, solve_ri_kalman
 export DynamicRISolution, solve_ri_transition
-export to_statespace
-export RIEstimationResult, CGTestResult, estimate_ri, coibion_gorodnichenko_test, implied_cg_slope
-export MWAttentionResult, solve_mw_attention, rational_inattention_jacobian
+export MultiBlockRIProblem, MultiBlockRISolution, MWAttentionResult, solve_mw_attention
+export to_statespace, to_state_space
+export RIEstimationResult, CGTestResult, estimate_ri, test_coibion_gorodnichenko, implied_cg_slope
+export rational_inattention_jacobian, apply_behavioral
+export information_capacity_bits, information_cost_per_bit
 
 # Local Projection types
 export AbstractLPModel, AbstractLPImpulseResponse, AbstractCovarianceEstimator
@@ -1675,7 +1678,7 @@ export RegModel, LogitModel, ProbitModel, MarginalEffects
 export OrderedLogitModel, OrderedProbitModel, estimate_ologit, estimate_oprobit
 export generalized_residuals   # #507: ordered-model score residual
 export MultinomialLogitModel, estimate_mlogit
-export RIDiscreteChoiceSolution, RIIIADiagnostic, RILogitModel, solve_ri_discrete, ri_iia_diagnostic, estimate_ri_logit
+export RIDiscreteChoiceSolution, RIIIADiagnostic, RILogitModel, solve_ri_discrete, test_ri_iia, estimate_ri_logit
 
 # Estimation
 export estimate_reg, estimate_iv, estimate_logit, estimate_probit

@@ -143,7 +143,8 @@ const _SERIALIZABLE_TYPES = Dict{String,Type}(
     "DynamicRISolution"             => DynamicRISolution,
     "RIEstimationResult"            => RIEstimationResult,
     "CGTestResult"                  => CGTestResult,
-    "MWAttentionResult"             => MWAttentionResult,
+    "MultiBlockRIProblem"           => MultiBlockRIProblem,
+    "MultiBlockRISolution"          => MultiBlockRISolution,
     # ── SVAR identification results (SID-24 / #753) ──────────────────────────
     "ProxySVARResult"               => ProxySVARResult,
     "SVARModel"                     => SVARModel,

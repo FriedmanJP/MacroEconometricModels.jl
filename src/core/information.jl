@@ -120,6 +120,10 @@ struct Shannon{T<:AbstractFloat, C<:AbstractInformationCost} <: AbstractInformat
     end
 end
 
+Shannon(capacity::Union{Nothing,T}, cost::Union{Nothing,T}, units::Symbol,
+        noise::Symbol, cost_fn::C, rho_news::T) where {T<:AbstractFloat, C<:AbstractInformationCost} =
+    Shannon{T,C}(capacity, cost, units, noise, cost_fn, rho_news)
+
 function Shannon(;
     capacity::Union{Nothing,Real}=nothing,
     cost::Union{Nothing,Real}=nothing,
@@ -282,6 +286,39 @@ function information_cost_per_nat(s::Shannon{T}) where {T<:AbstractFloat}
     s.cost === nothing && return nothing
     return s.units === :bits ? s.cost / T(log(2)) : s.cost
 end
+
+"""
+    information_capacity_bits(s::Shannon) -> Union{Nothing, AbstractFloat}
+
+Return the mutual-information capacity of `s` converted to bits
+(``\\kappa_{\\text{bit}} = \\kappa_{\\text{nat}} / \\ln 2``), or `nothing` if `s`
+is parameterized by marginal cost.
+"""
+function information_capacity_bits(s::Shannon{T}) where {T<:AbstractFloat}
+    s.capacity === nothing && return nothing
+    return s.units === :bits ? s.capacity : s.capacity / T(log(2))
+end
+
+"""
+    information_cost_per_bit(s::Shannon) -> Union{Nothing, AbstractFloat}
+
+Return the marginal information cost of `s` converted to cost per bit
+(``\\omega_{\\text{bit}} = \\omega_{\\text{nat}} \\ln 2``), or `nothing` if
+`s` is parameterized by capacity.
+"""
+function information_cost_per_bit(s::Shannon{T}) where {T<:AbstractFloat}
+    s.cost === nothing && return nothing
+    return s.units === :bits ? s.cost : s.cost * T(log(2))
+end
+
+@inline _info_cap_to_nats(x::T, units::Symbol) where {T<:AbstractFloat} =
+    units === :bits ? x * log(T(2)) : x
+
+@inline _info_nats_to_units(x::T, units::Symbol) where {T<:AbstractFloat} =
+    units === :bits ? x / log(T(2)) : x
+
+@inline _info_cost_to_per_nat(x::T, units::Symbol) where {T<:AbstractFloat} =
+    units === :bits ? x / log(T(2)) : x
 
 """
     information_noise(s::AbstractInformationStructure) -> Symbol

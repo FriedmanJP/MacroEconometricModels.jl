@@ -25,7 +25,7 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics, Random
         @test_throws ArgumentError solve_mw_attention(agg0, idio0; capacity=2.0, strategic_complementarity=1.0)
         @test_throws ArgumentError solve_mw_attention(agg0, idio0; capacity=2.0, horizon=0)
         @test_throws ArgumentError solve_mw_attention(agg0, idio0; capacity=2.0, tol=0.0)
-        @test_throws ArgumentError solve_mw_attention(agg0, idio0; capacity=2.0, maxiter=0)
+        @test_throws ArgumentError solve_mw_attention(agg0, idio0; capacity=2.0, max_iter=0)
         @test_throws ArgumentError solve_mw_attention((; rho=0.8, sigma=0.01, units=:bits),
                                                       (; rho=0.8, sigma=0.10, units=:nats); capacity=2.0)
         @test_throws ArgumentError solve_mw_attention((; rho=0.8, sigma=0.01, process=:invalid),
@@ -113,9 +113,11 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics, Random
 
         res = solve_mw_attention(
             agg_mw, idio_mw;
-            capacity=3.0, strategic_complementarity=0.85, horizon=40, tol=1e-8, maxiter=200,
+            capacity=3.0, strategic_complementarity=0.85, horizon=40, tol=1e-8, max_iter=200,
         )
+        @test res isa MultiBlockRISolution{Float64}
         @test res isa MWAttentionResult{Float64}
+        @test res isa AbstractStructuralSolution
         @test res.converged
         @test res.iterations >= 1
         @test isapprox(res.total_kappa, 3.0; atol=1e-5)
@@ -196,5 +198,71 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics, Random
         @test eltype(res32.idio_price_irf) === Float32
         @test eltype(res32.real_output_irf) === Float32
         @test res32.converged
+    end
+
+    # =========================================================================
+    # 5. DSL-07 K >= 3 Blocks, Multi-Shock No-Truncation & Post-Estimation Verbs
+    # =========================================================================
+    @testset "K-Block Multi-Shock MultiBlockRISolution & Verbs (#1031)" begin
+        # 3 blocks where block 1 has 2 shocks (size(B, 2) == 2): zero column truncation!
+        b_agg = RationalInattentionProblem(
+            [0.85 0.05; 0.0 0.70],
+            [0.045 0.030; 0.0 0.035],
+            [1.0, 0.4]; beta=0.99, omega=1.0, units=:bits,
+            state_names=["q1", "q2"], action_names=["p_agg"], shock_names=["dem", "mon"],
+        )
+        b_sec = RationalInattentionProblem(
+            0.78, [0.04 0.02], 1.0; beta=0.99, omega=1.0, units=:bits,
+            state_names=["s1"], action_names=["p_sec"], shock_names=["sec1", "sec2"],
+        )
+        b_idio = RationalInattentionProblem(
+            0.75, 0.10, 1.0; beta=0.99, omega=1.0, units=:bits,
+            state_names=["z1"], action_names=["p_idio"], shock_names=["e_idio"],
+        )
+        mb_prob = MultiBlockRIProblem(
+            [:agg => b_agg, :sector => b_sec, :idio => b_idio];
+            channel=Shannon(capacity=3.0, units=:bits),
+            strategic_complementarity=[0.6, 0.0, 0.0],
+            horizon=20,
+        )
+        @test mb_prob isa AbstractStructuralModel
+        mb_sol = solve(mb_prob, RationalInattention())
+        @test mb_sol isa MultiBlockRISolution{Float64}
+        @test mb_sol.converged
+        @test length(mb_sol.block_names) == 3
+        @test mb_sol.block_names == [:agg, :sector, :idio]
+        @test isapprox(sum(mb_sol.block_capacities), 3.0; atol=1e-5)
+        # Multi-shock matrices retain ALL columns (zero [:, 1] truncation!)
+        @test size(mb_sol.price_irfs[1]) == (20, 2)
+        @test size(mb_sol.output_irfs[1]) == (20, 2)
+        @test size(mb_sol.price_irfs[2]) == (20, 2)
+        @test size(mb_sol.price_irfs[3]) == (20, 1)
+        @test maximum(abs, mb_sol.price_irfs[1][:, 2]) > 0.0
+
+        # Unified verbs: to_state_space, to_abcd, irf, fevd, simulate, implied_cg_slope
+        ssm_mb = to_state_space(mb_sol; observables=:actions)
+        @test ssm_mb isa StateSpaceModel{Float64}
+        @test size(ssm_mb.Z, 1) == 3
+
+        abcd_mb = to_abcd(mb_sol; observables=:actions)
+        @test abcd_mb isa ABCDSystem{Float64}
+        @test length(abcd_mb.obs_names) == 3
+
+        ir_mb = irf(mb_sol, 12; observables=:actions)
+        @test ir_mb isa ImpulseResponse{Float64}
+        @test size(ir_mb.values, 1) == 12
+        @test size(ir_mb.values, 2) == 3
+
+        fv_mb = fevd(mb_sol, 12; observables=:actions)
+        @test fv_mb isa FEVD{Float64}
+
+        sim_mb = simulate(mb_sol, 60; burn=20, seed=1031)
+        @test size(sim_mb.actions) == (60, 3)
+        @test haskey(sim_mb.blocks, :agg) && haskey(sim_mb.blocks, :sector) && haskey(sim_mb.blocks, :idio)
+
+        cg_agg = implied_cg_slope(mb_sol; block=:agg)
+        cg_id  = implied_cg_slope(mb_sol; block=:idio)
+        @test isfinite(cg_agg) && cg_agg > 0.0
+        @test isfinite(cg_id) && cg_id > 0.0
     end
 end

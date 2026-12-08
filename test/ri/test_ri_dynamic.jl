@@ -209,6 +209,44 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics
         @test dyn_om.capacity_bits_path[1] < dyn_om.capacity_bits_path[end]
         @test isapprox(dyn_om.Sigma_post_path[:, :, end], ss.Sigma_post; atol=1e-6)
 
+        # Permanent regime shift in omega_path & capacity_path (DSL-07 Bug 2 fix)
+        prob_base = RationalInattentionProblem([0.8 0.1; 0.0 0.6], [1.0 0.0; 0.0 0.8], [1.0, 0.5];
+            beta=0.96, omega=0.8)
+        ss_base = solve_ri_kalman(prob_base)
+        prob_new_om = RationalInattentionProblem([0.8 0.1; 0.0 0.6], [1.0 0.0; 0.0 0.8], [1.0, 0.5];
+            beta=0.96, omega=0.25)
+        ss_new_om = solve_ri_kalman(prob_new_om)
+        om_perm = vcat(fill(0.8, 5), fill(0.25, 115))
+        dyn_perm_om = transition(prob_base, ss_base.Sigma_prior; n_periods=120, omega_path=om_perm)
+        @test dyn_perm_om isa AbstractTransition
+        @test dyn_perm_om.converged
+        @test isapprox(dyn_perm_om.Sigma_post_path[:, :, end], ss_new_om.Sigma_post; atol=1e-9)
+        @test isapprox(dyn_perm_om.Sigma_prior_path[:, :, end], ss_new_om.Sigma_prior; atol=1e-9)
+        @test abs(dyn_perm_om.capacity_bits_path[end] - ss_new_om.capacity_bits) < 1e-9
+
+        prob_new_cap = RationalInattentionProblem([0.8 0.1; 0.0 0.6], [1.0 0.0; 0.0 0.8], [1.0, 0.5];
+            beta=0.96, capacity=2.0, units=:bits)
+        ss_new_cap = solve_ri_kalman(prob_new_cap)
+        cap_perm = vcat(fill(0.5, 5), fill(2.0, 115))
+        dyn_perm_cap = transition(prob_new_cap, ss_base.Sigma_prior; n_periods=120, capacity_path=cap_perm)
+        @test dyn_perm_cap.converged
+        @test isapprox(dyn_perm_cap.Sigma_post_path[:, :, end], ss_new_cap.Sigma_post; atol=1e-9)
+        @test abs(dyn_perm_cap.omega_path[end] - ss_new_cap.omega) < 1e-9
+
+        # Per-period signal retention & simulate(::DynamicRISolution)
+        @test dyn_perm_om.problem === prob_base
+        @test length(dyn_perm_om.Y_path) == 120
+        @test length(dyn_perm_om.K_path) == 120
+        @test length(dyn_perm_om.Sigma_psi_path) == 120
+        sim_dyn1 = simulate(dyn_perm_om; seed=1031)
+        sim_dyn2 = simulate(dyn_perm_om; seed=1031)
+        @test size(sim_dyn1.states) == (120, 2)
+        @test size(sim_dyn1.beliefs) == (120, 2)
+        @test size(sim_dyn1.actions) == (120, 1)
+        @test length(sim_dyn1.signals) == 120
+        @test sim_dyn1.states == sim_dyn2.states
+        @test sim_dyn1.actions == sim_dyn2.actions
+
         # T_path = 1 edge case
         dyn_1 = solve_ri_transition(prob, 2.0 * ss.Sigma_prior; T_path=1)
         @test dyn_1.converged

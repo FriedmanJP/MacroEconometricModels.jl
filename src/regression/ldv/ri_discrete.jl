@@ -5,13 +5,15 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 """
-Discrete-choice Rational Inattention (RI) solver, consideration-set KKT
-certificate, IIA breakdown diagnostic, and econometric RI logit estimator.
+Pillar 6 discrete-choice Rational Inattention (RI) solver, consideration-set
+KKT certificate, IIA breakdown diagnostic, and econometric RI logit estimator.
 
 Implements:
 - `solve_ri_discrete`: Safeguarded SQUAREM Blahut–Arimoto + active-set Newton
-  with KKT revival (Matějka & McKay 2015; Caplin, Dean & Leahy 2019).
-- `ri_iia_diagnostic`: Independence of Irrelevant Alternatives (IIA) breakdown
+  with KKT revival (Matějka & McKay 2015; Caplin, Dean & Leahy 2019), accepting
+  [`Shannon`](@ref) directly as well as `omega`/`capacity` (including `0.0`/`Inf`).
+- `_solve_ri_discrete_kernel`: internal low-overhead kernel for DCEGM-RI (#1030).
+- `test_ri_iia`: Independence of Irrelevant Alternatives (IIA) breakdown
   diagnostic under menu expansion (Red-Bus / Blue-Bus benchmark).
 - `estimate_ri_logit`: Maximum-likelihood econometric estimator for state-dependent
   and unconditional RI discrete choice across multiple environments.
@@ -34,21 +36,6 @@ Implements:
 
 Solution to the Matějka–McKay (2015) / Caplin–Dean–Leahy (2019) discrete-choice
 Rational Inattention problem for a `J × S` payoff matrix `U` and prior `μ ∈ Δ^{S-1}`.
-
-# Fields
-- `payoffs::Matrix{T}` — `J × S` payoff matrix `U_{j,s} = u(a_j, v_s)`
-- `prior::Vector{T}` — prior state distribution `μ ∈ Δ^{S-1}`
-- `cond_probs::Matrix{T}` — `J × S` conditional choice probabilities `P(j | s)`
-- `uncond_probs::Vector{T}` — length-`J` unconditional probabilities `P(j) = Σ_s μ_s P(j | s)`
-- `consideration_set::Vector{Int}` — indices `findall(>(tol), uncond_probs)`
-- `kkt_multipliers::Vector{T}` — CDL KKT multipliers `ζ_j(P)` for `j = 1..J`
-- `omega::T` — marginal information cost `ω` per nat
-- `mutual_info_bits::T` — mutual information `I(a; v) / ln(2)` in bits
-- `mutual_info_nats::T` — mutual information `I(a; v)` in nats
-- `expected_utility::T` — `Σ_{j,s} μ_s P(j | s) U_{j,s}`
-- `net_welfare::T` — `expected_utility - omega * mutual_info_nats`
-- `converged::Bool` — whether the global KKT optimality condition converged
-- `iterations::Int` — total solver iterations performed
 """
 struct RIDiscreteChoiceSolution{T<:AbstractFloat}
     payoffs::Matrix{T}
@@ -71,13 +58,6 @@ end
 
 Diagnostic comparing base-menu and expanded-menu RI discrete-choice solutions
 to quantify violations of Independence of Irrelevant Alternatives (IIA).
-
-# Fields
-- `base_solution::RIDiscreteChoiceSolution{T}` — solution on base `J × S` payoffs
-- `expanded_solution::RIDiscreteChoiceSolution{T}` — solution on `(J+1) × S` payoffs
-- `uncond_odds_ratio_shift::Matrix{T}` — `J × J` matrix of `|(P_exp(j)/P_exp(k)) / (P_base(j)/P_base(k)) - 1|`
-- `cond_odds_ratio_max_diff::T` — maximum relative conditional odds-ratio shift across `(j, k, s)`
-- `max_iia_violation::T` — overall maximum IIA violation across unconditional and conditional odds
 """
 struct RIIIADiagnostic{T<:AbstractFloat}
     base_solution::RIDiscreteChoiceSolution{T}
@@ -92,31 +72,6 @@ end
 
 Econometric Rational Inattention discrete-choice model estimated by maximum
 likelihood across `M` choice environments.
-
-# Fields
-- `choices::Vector{Int}` — observed discrete choices in `1:J` (length `N`)
-- `menu_attributes::Array{T,4}` — `J × S × K × M` attribute array
-- `base_payoff::Union{Nothing,Array{T,3}}` — optional `J × S × M` known baseline payoff
-- `normalize::Symbol` — scale normalization (`:none`, `:omega_one`, or `:first_coef`)
-- `env_id::Vector{Int}` — environment indices in `1:M` (length `N`)
-- `state_id::Union{Nothing,Vector{Int}}` — optional realized state indices in `1:S` (length `N`)
-- `priors::Matrix{T}` — `S × M` matrix of state priors per environment
-- `beta::Vector{T}` — length-`K` preference parameter vector
-- `omega::T` — marginal information cost `ω > 0`
-- `vcov_mat::Matrix{T}` — `(K + 1) × (K + 1)` covariance matrix for `[β; ω]`
-- `solutions::Vector{RIDiscreteChoiceSolution{T}}` — length-`M` equilibrium RI solutions
-- `loglik::T` — maximized log-likelihood
-- `loglik_mnl::T` — McFadden fixed-intercept conditional logit benchmark log-likelihood
-- `lr_vs_mnl::T` — likelihood ratio comparison `2 * (loglik - loglik_mnl)`
-- `lr_pval::T` — chi-squared p-value comparing RI vs MNL benchmark
-- `aic::T` — Akaike information criterion
-- `bic::T` — Bayesian information criterion
-- `pseudo_r2::T` — McFadden pseudo-R² relative to empirical-share null
-- `cov_type::Symbol` — covariance estimator (`:hessian`, `:sandwich`, or `:robust`)
-- `varnames::Vector{String}` — attribute names (length `K`)
-- `converged::Bool` — whether MLE optimization converged
-- `iterations::Int` — optimizer iteration count
-- `n_obs::Int` — number of choice observations `N`
 """
 struct RILogitModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     choices::Vector{Int}
@@ -252,11 +207,110 @@ function _ri_eval_phi_zeta!(zeta::Vector{T}, D::Vector{T}, P::AbstractVector{T},
     phi
 end
 
-"""Solve the discrete-choice RI problem for a fixed marginal cost ω > 0,
+"""Boundary solver: zero attention (ω = Inf or κ = 0)."""
+function _solve_ri_dc_zero_info(U_mat::Matrix{T}, mu_norm::Vector{T},
+                                ω_out::T, tol::T) where {T<:AbstractFloat}
+    J, S = size(U_mat)
+    eu_j = U_mat * mu_norm
+    max_eu = maximum(eu_j)
+    tie_tol = max(tol, T(64) * eps(T)) * max(abs(max_eu), one(T))
+    winners = findall(j -> eu_j[j] >= max_eu - tie_tol, 1:J)
+    uncond = zeros(T, J)
+    w = one(T) / T(length(winners))
+    for j in winners
+        uncond[j] = w
+    end
+    cond = repeat(uncond, 1, S)
+    zeta = [j in winners ? one(T) : zero(T) for j in 1:J]
+    return RIDiscreteChoiceSolution{T}(
+        copy(U_mat), copy(mu_norm), cond, uncond,
+        winners, zeta, ω_out, zero(T), zero(T), max_eu, max_eu, true, 0,
+    )
+end
+
+"""Boundary solver: full information (ω = 0 or κ = Inf)."""
+function _solve_ri_dc_full_info(U_mat::Matrix{T}, mu_norm::Vector{T},
+                                tol::T) where {T<:AbstractFloat}
+    J, S = size(U_mat)
+    cond = zeros(T, J, S)
+    @inbounds for s in 1:S
+        ms = maximum(@view U_mat[:, s])
+        tie_tol = max(tol, T(64) * eps(T)) * max(abs(ms), one(T))
+        wins = findall(j -> U_mat[j, s] >= ms - tie_tol, 1:J)
+        ws = one(T) / T(length(wins))
+        for j in wins
+            cond[j, s] = ws
+        end
+    end
+    uncond = cond * mu_norm
+    u_sum = sum(uncond)
+    u_sum > zero(T) && (uncond ./= u_sum)
+    cset = findall(>(tol), uncond)
+    zeta = [j in cset ? one(T) : zero(T) for j in 1:J]
+
+    eu = zero(T)
+    mi_nats = zero(T)
+    @inbounds for s in 1:S
+        mu_s = mu_norm[s]
+        mu_s > zero(T) || continue
+        for j in 1:J
+            p_js = cond[j, s]
+            p_js > zero(T) || continue
+            eu += mu_s * p_js * U_mat[j, s]
+            p_j = uncond[j]
+            if p_j > zero(T)
+                mi_nats += mu_s * p_js * (log(p_js) - log(p_j))
+            end
+        end
+    end
+    mi_nats = max(mi_nats, zero(T))
+    mi_bits = mi_nats / log(T(2))
+    return RIDiscreteChoiceSolution{T}(
+        copy(U_mat), copy(mu_norm), cond, uncond,
+        cset, zeta, zero(T), mi_bits, mi_nats, eu, eu, true, 0,
+    )
+end
+
+"""
+    _solve_ri_discrete_kernel(U_mat, mu_norm, ω_nat; tol=1e-12, max_iter=5000) -> NamedTuple
+
+Internal allocation-light Matějka–McKay / Caplin–Dean–Leahy kernel exposed for
+downstream discrete-continuous structural solvers (`DCEGM-RI`, #1030).
+Returns `(cond_probs, uncond_probs, consideration_set, kkt_multipliers,
+expected_utility, mutual_info_nats, net_welfare, converged, iterations)`.
+"""
+function _solve_ri_discrete_kernel(
+    U_mat::Matrix{T},
+    mu_norm::Vector{T},
+    ω_nat::T;
+    tol::T=T(1e-12),
+    max_iter::Int=5000,
+) where {T<:AbstractFloat}
+    sol = _solve_ri_omega(U_mat, mu_norm, ω_nat, tol, max_iter)
+    return (
+        cond_probs = sol.cond_probs,
+        uncond_probs = sol.uncond_probs,
+        consideration_set = sol.consideration_set,
+        kkt_multipliers = sol.kkt_multipliers,
+        expected_utility = sol.expected_utility,
+        mutual_info_nats = sol.mutual_info_nats,
+        net_welfare = sol.net_welfare,
+        converged = sol.converged,
+        iterations = sol.iterations,
+    )
+end
+
+"""Solve the discrete-choice RI problem for a fixed marginal cost ω > 0 (per nat),
 collapsing exact duplicate payoff rows so symmetry is preserved bit-for-bit."""
 function _solve_ri_omega(U_mat::Matrix{T}, mu_norm::Vector{T}, ω::T,
                          tol::T, max_iter::Int) where {T<:AbstractFloat}
     J, S = size(U_mat)
+
+    if ω == zero(T)
+        return _solve_ri_dc_full_info(U_mat, mu_norm, tol)
+    elseif isinf(ω)
+        return _solve_ri_dc_zero_info(U_mat, mu_norm, T(Inf), tol)
+    end
 
     if J == 1
         cond_probs = ones(T, 1, S)
@@ -268,7 +322,6 @@ function _solve_ri_omega(U_mat::Matrix{T}, mu_norm::Vector{T}, ω::T,
         )
     end
 
-    # Group exact duplicate rows to guarantee permutation symmetry
     group_id = zeros(Int, J)
     groups = Vector{Vector{Int}}()
     rep_rows = Int[]
@@ -338,7 +391,6 @@ function _solve_ri_omega_unique(U_mat::Matrix{T}, mu_norm::Vector{T}, ω::T,
         )
     end
 
-    # Log-sum-exp shifted weights W_{j,s} = exp((U_{j,s} - m_s) / ω) ∈ [0, 1]
     logW = Matrix{T}(undef, J, S)
     W = Matrix{T}(undef, J, S)
     @inbounds for s in 1:S
@@ -355,7 +407,6 @@ function _solve_ri_omega_unique(U_mat::Matrix{T}, mu_norm::Vector{T}, ω::T,
     kkt_gate = max(tol_eff, T(1e-11))
     prune_thresh = max(T(1e-10), T(100) * eps(T))
 
-    # Initialize at uniform distribution to preserve duplicate-row symmetry
     P = fill(one(T) / T(J), J)
     zeta0 = Vector{T}(undef, J)
     zeta1 = Vector{T}(undef, J)
@@ -372,7 +423,7 @@ function _solve_ri_omega_unique(U_mat::Matrix{T}, mu_norm::Vector{T}, ω::T,
 
     # ---- Phase 1: Safeguarded SQUAREM Blahut–Arimoto ----
     ba_max = min(max_iter, 400)
-    prev_support = trues(J)
+    prev_support = fill(true, J)
     stable_count = 0
 
     for it in 1:ba_max
@@ -396,7 +447,7 @@ function _solve_ri_omega_unique(U_mat::Matrix{T}, mu_norm::Vector{T}, ω::T,
             ba_res = max(ba_res, abs(P2[j] - P1[j]))
         end
 
-        cur_support = P2 .> prune_thresh
+        cur_support = Bool[P2[j] > prune_thresh for j in 1:J]
         if cur_support == prev_support
             stable_count += 1
         else
@@ -465,7 +516,6 @@ function _solve_ri_omega_unique(U_mat::Matrix{T}, mu_norm::Vector{T}, ω::T,
             P[C] .= one(T) / T(length(C))
         end
 
-        # Damped symmetric KKT Newton on active set C
         for _ in 1:30
             length(C) <= 1 && break
             total_iters >= max_iter && break
@@ -476,7 +526,6 @@ function _solve_ri_omega_unique(U_mat::Matrix{T}, mu_norm::Vector{T}, ω::T,
             kkt_act = maximum(i -> abs(zeta0[C[i]] - one(T)), 1:m)
             kkt_act < kkt_tol && break
 
-            # Fallback to BA if any active state experienced W underflow (D[s] == 0)
             has_zero_D = any(s -> mu_norm[s] > zero(T) && D[s] <= zero(T), 1:S)
             if has_zero_D
                 P[C] .*= @view zeta0[C]
@@ -564,7 +613,6 @@ function _solve_ri_omega_unique(U_mat::Matrix{T}, mu_norm::Vector{T}, ω::T,
             end
         end
 
-        # Up to 20 BA polishing steps on C
         for _ in 1:20
             _ri_eval_phi_zeta!(zeta0, D, P, W, logW, mu_norm)
             max_act_err = maximum(j -> abs(zeta0[j] - one(T)), C)
@@ -588,7 +636,6 @@ function _solve_ri_omega_unique(U_mat::Matrix{T}, mu_norm::Vector{T}, ω::T,
             _ri_eval_phi_zeta!(zeta0, D, P, W, logW, mu_norm)
         end
 
-        # Global KKT check over all j = 1..J
         max_act_err = maximum(j -> abs(zeta0[j] - one(T)), C)
         inactive = Int[j for j in 1:J if !(j in C)]
         if isempty(inactive)
@@ -603,7 +650,6 @@ function _solve_ri_omega_unique(U_mat::Matrix{T}, mu_norm::Vector{T}, ω::T,
                 break
             end
             if z_inact_max > one(T) + kkt_gate
-                # Re-inject all inactive coordinates tied at z_inact_max to keep symmetry
                 revive = Int[j for j in inactive if zeta0[j] >= z_inact_max - T(1e-13)]
                 phi_before = _ri_eval_phi(P, W, logW, mu_norm)
                 delta = T(1e-4)
@@ -625,7 +671,6 @@ function _solve_ri_omega_unique(U_mat::Matrix{T}, mu_norm::Vector{T}, ω::T,
         total_iters >= max_iter && break
     end
 
-    # Compute final conditional probabilities P(j | s)
     cond_probs = zeros(T, J, S)
     @inbounds for s in 1:S
         d_s = zero(T)
@@ -697,207 +742,188 @@ function _solve_ri_omega_unique(U_mat::Matrix{T}, mu_norm::Vector{T}, ω::T,
     )
 end
 
-"""Brent's 1D root-finder on bracket [a, b] with f(a) * f(b) <= 0."""
-function _ri_dc_brent_root(f, a0::T, b0::T, fa0::T, fb0::T;
-                        xtol::T=T(1e-12), ftol::T=T(1e-11),
-                        maxiter::Int=80) where {T<:AbstractFloat}
-    a, b = a0, b0
-    fa, fb = fa0, fb0
-    c, fc = b, fb
-    d = b - a
-    e = d
-    for _ in 1:maxiter
-        if (fb > zero(T) && fc > zero(T)) || (fb < zero(T) && fc < zero(T))
-            c = a; fc = fa
-            d = b - a; e = d
-        end
-        if abs(fc) < abs(fb)
-            a = b; b = c; c = a
-            fa = fb; fb = fc; fc = fa
-        end
-        tol1 = T(2) * eps(T) * abs(b) + T(0.5) * xtol
-        xm = T(0.5) * (c - b)
-        if abs(xm) <= tol1 || abs(fb) <= ftol
-            return b
-        end
-        if abs(e) >= tol1 && abs(fa) > abs(fb)
-            s = fb / fa
-            if a == c
-                p = T(2) * xm * s
-                q = one(T) - s
-            else
-                q = fa / fc
-                r = fb / fc
-                p = s * (T(2) * xm * q * (q - r) - (b - a) * (r - one(T)))
-                q = (q - one(T)) * (r - one(T)) * (s - one(T))
-            end
-            p > zero(T) ? (q = -q) : (p = -p)
-            if T(2) * p < min(T(3) * xm * q - abs(tol1 * q), abs(e * q))
-                e = d
-                d = p / q
-            else
-                d = xm; e = d
-            end
-        else
-            d = xm; e = d
-        end
-        a = b; fa = fb
-        b += abs(d) > tol1 ? d : (xm >= zero(T) ? tol1 : -tol1)
-        fb = f(b)
-    end
-    b
+function _cast_dc_solution(::Type{T}, sol::RIDiscreteChoiceSolution{TW}) where {T<:AbstractFloat, TW<:AbstractFloat}
+    T === TW && return sol
+    return RIDiscreteChoiceSolution{T}(
+        Matrix{T}(sol.payoffs),
+        Vector{T}(sol.prior),
+        Matrix{T}(sol.cond_probs),
+        Vector{T}(sol.uncond_probs),
+        copy(sol.consideration_set),
+        Vector{T}(sol.kkt_multipliers),
+        T(sol.omega),
+        T(sol.mutual_info_bits),
+        T(sol.mutual_info_nats),
+        T(sol.expected_utility),
+        T(sol.net_welfare),
+        sol.converged,
+        sol.iterations,
+    )
 end
 
 """
     solve_ri_discrete(U::AbstractMatrix, mu::AbstractVector;
-                      omega=nothing, capacity=nothing, units::Symbol=:bits,
+                      channel=nothing, omega=nothing, capacity=nothing,
+                      units=nothing, tol::Real=1e-12, max_iter::Int=5000) -> RIDiscreteChoiceSolution{T}
+    solve_ri_discrete(U::AbstractMatrix, mu::AbstractVector, ch::Shannon;
                       tol::Real=1e-12, max_iter::Int=5000) -> RIDiscreteChoiceSolution{T}
 
 Solve the discrete-choice Rational Inattention problem (Matějka & McKay 2015;
 Caplin, Dean & Leahy 2019) given `J × S` payoff matrix `U` and prior `mu`.
 
-Provide either marginal information cost `omega > 0` (per nat) OR mutual
-information constraint `capacity > 0` (in `:bits` or `:nats`, controlled by `units`).
-
-# Algorithm
-Combines safeguarded SQUAREM Blahut–Arimoto iterations with an active-set
-symmetric KKT Newton solver, Armijo backtracking, and global KKT revival across
-all alternatives so that duplicate payoff rows remain symmetric and optimal
-consideration sets satisfy `ζ_j = 1` for `j ∈ C` and `ζ_j <= 1` for `j ∉ C`.
-
-# References
-- Matějka, F., & McKay, A. (2015). *American Economic Review* 105(1), 272–298.
-- Caplin, A., Dean, M., & Leahy, J. (2019). *Review of Economic Studies* 86(3), 1061–1094.
+Accepts a [`Shannon`](@ref) channel directly or mutually exclusive `omega` / `capacity`
+keywords (including boundary values `0.0` and `Inf`), with consistent `:bits`/`:nats`
+unit conversion on both capacity and cost (`ω_bit = ω_nat * ln 2`) and internal
+`Float32 -> Float64` promotion.
 """
 function solve_ri_discrete(U::AbstractMatrix, mu::AbstractVector;
+                           channel::Union{Nothing,Shannon}=nothing,
                            omega=nothing, capacity=nothing,
-                           units::Symbol=:bits, tol::Real=1e-12,
-                           max_iter::Int=5000)
+                           units::Union{Nothing,Symbol}=nothing,
+                           tol::Real=1e-12, max_iter::Int=5000)
     J, S = size(U)
     (J >= 1 && S >= 1) || throw(ArgumentError("Payoff matrix U must be non-empty, got size ($J, $S)"))
     length(mu) == S || throw(ArgumentError("Prior mu must have length $S (got $(length(mu)))"))
-    (omega === nothing) == (capacity === nothing) &&
-        throw(ArgumentError("Provide exactly one of `omega` or `capacity`"))
-    units in (:bits, :nats) ||
-        throw(ArgumentError("units must be :bits or :nats, got :$units"))
     tol > 0 || throw(ArgumentError("tol must be positive, got $tol"))
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
 
+    # Resolve Shannon channel vs omega / capacity keywords
+    if channel !== nothing
+        (omega === nothing && capacity === nothing) || throw(ArgumentError(
+            "Specify either `channel::Shannon` or `omega`/`capacity`, not both."))
+        eff_omega = channel.cost
+        eff_cap = channel.capacity
+        eff_units = units === nothing ? channel.units : units
+    else
+        (omega === nothing) == (capacity === nothing) &&
+            throw(ArgumentError("Provide exactly one of `omega`, `capacity`, or `channel::Shannon`"))
+        eff_omega = omega
+        eff_cap = capacity
+        eff_units = units === nothing ? (omega !== nothing ? :nats : :bits) : units
+    end
+    eff_units in (:bits, :nats) ||
+        throw(ArgumentError("units must be :bits or :nats, got :$eff_units"))
+
     T = promote_type(float(eltype(U)), float(eltype(mu)))
     T <: AbstractFloat || (T = Float64)
-    U_mat = Matrix{T}(U)
-    mu_vec = Vector{T}(mu)
+    TW = T <: Union{Float16, Float32} ? Float64 : T
+
+    U_mat = Matrix{TW}(U)
+    mu_vec = Vector{TW}(mu)
     _validate_data(U_mat, "U")
     _validate_data(mu_vec, "mu")
 
-    all(>=(zero(T)), mu_vec) || throw(ArgumentError("Prior mu must be non-negative"))
+    all(>=(zero(TW)), mu_vec) || throw(ArgumentError("Prior mu must be non-negative"))
     mu_sum = sum(mu_vec)
-    mu_sum > zero(T) || throw(ArgumentError("Prior mu must have positive sum"))
+    mu_sum > zero(TW) || throw(ArgumentError("Prior mu must have positive sum"))
     mu_norm = mu_vec ./ mu_sum
-    tol_T = T(tol)
+    tol_w = max(TW(tol), TW(16) * eps(TW))
 
-    if omega !== nothing
-        ω_val = T(omega)
-        (isfinite(ω_val) && ω_val > zero(T)) ||
-            throw(ArgumentError("omega must be finite and positive, got $omega"))
-        return _solve_ri_omega(U_mat, mu_norm, ω_val, tol_T, max_iter)
+    if eff_omega !== nothing
+        ω_raw = TW(eff_omega)
+        (!isnan(ω_raw) && ω_raw >= zero(TW)) ||
+            throw(ArgumentError("omega must be non-negative (0.0 and Inf allowed), got $eff_omega"))
+        ω_nat = _info_cost_to_per_nat(ω_raw, eff_units)
+        sol_w = _solve_ri_omega(U_mat, mu_norm, ω_nat, tol_w, max_iter)
+        return _cast_dc_solution(T, sol_w)
     end
 
-    # Capacity-constrained mode: Brent-solve I_nats(ω) = κ_nats
-    cap_val = T(capacity)
-    (isfinite(cap_val) && cap_val > zero(T)) ||
-        throw(ArgumentError("capacity must be finite and positive, got $capacity"))
-    κ_nats = units === :bits ? cap_val * log(T(2)) : cap_val
+    cap_raw = TW(eff_cap)
+    (!isnan(cap_raw) && cap_raw >= zero(TW)) ||
+        throw(ArgumentError("capacity must be non-negative (0.0 and Inf allowed), got $eff_cap"))
+    if cap_raw == zero(TW)
+        return _cast_dc_solution(T, _solve_ri_dc_zero_info(U_mat, mu_norm, TW(Inf), tol_w))
+    elseif isinf(cap_raw)
+        return _cast_dc_solution(T, _solve_ri_dc_full_info(U_mat, mu_norm, tol_w))
+    end
 
+    κ_nats = _info_cap_to_nats(cap_raw, eff_units)
     J == 1 && throw(ArgumentError("Cannot achieve positive capacity κ_nats=$κ_nats with J=1 alternative (max entropy = 0)"))
 
-    H_mu = zero(T)
+    H_mu = zero(TW)
     best_opts = Int[]
     @inbounds for s in 1:S
         mu_s = mu_norm[s]
-        if mu_s > zero(T)
+        if mu_s > zero(TW)
             H_mu -= mu_s * log(mu_s)
             push!(best_opts, argmax(@view U_mat[:, s]))
         end
     end
     n_distinct = length(unique!(best_opts))
-    H_distinct = log(T(n_distinct))
+    H_distinct = log(TW(n_distinct))
     max_H = min(H_mu, H_distinct)
     κ_nats < max_H || throw(ArgumentError(
         "Requested capacity κ_nats=$(κ_nats) must be strictly less than maximum achievable entropy $(max_H)"
     ))
 
     payoff_span = maximum(U_mat) - minimum(U_mat)
-    payoff_span > zero(T) || throw(ArgumentError(
+    payoff_span > zero(TW) || throw(ArgumentError(
         "All payoffs are identical; maximum achievable mutual information is 0"
     ))
-    scale = max(one(T), payoff_span)
+    scale = max(one(TW), payoff_span)
 
-    solve_tol = min(tol_T, max(T(1e-12), T(64) * eps(T)))
+    solve_tol = min(tol_w, max(TW(1e-12), TW(64) * eps(TW)))
     f_cap(ω_try) = _solve_ri_omega(U_mat, mu_norm, ω_try, solve_tol, max_iter).mutual_info_nats - κ_nats
 
-    ω_lo = T(0.05) * scale
-    f_lo = f_cap(ω_lo)
-    for _ in 1:40
-        f_lo > zero(T) && break
-        ω_lo *= T(0.25)
-        ω_lo < T(1e-12) * scale && break
-        f_lo = f_cap(ω_lo)
-    end
-    f_lo > zero(T) || throw(ArgumentError(
-        "Requested capacity κ_nats=$(κ_nats) exceeds maximum achievable mutual information for U and mu"
-    ))
+    ω_lo, ω_hi, f_lo, f_hi = _bracket_decreasing_root(
+        f_cap, TW(0.05) * scale;
+        step_up=TW(2), step_down=TW(0.25),
+        lo_min=TW(1e-12) * scale, max_steps=45,
+        err_msg="Requested capacity κ_nats=$(κ_nats) exceeds maximum achievable mutual information for U and mu",
+    )
 
-    ω_hi = max(scale, ω_lo * T(2))
-    f_hi = f_cap(ω_hi)
-    for _ in 1:40
-        f_hi < zero(T) && break
-        ω_hi *= T(2)
-        f_hi = f_cap(ω_hi)
+    ω_star = if ω_lo == ω_hi
+        ω_lo
+    else
+        r_om, _, _ = _brent_root(
+            f_cap, ω_lo, ω_hi, f_lo, f_hi;
+            tol=max(TW(1e-12), TW(16) * eps(TW)),
+            ftol=max(TW(1e-11), TW(64) * eps(TW)),
+            max_eval=80,
+        )
+        r_om
     end
-    f_hi < zero(T) || throw(ArgumentError(
-        "Failed to bracket upper shadow cost ω for requested capacity κ_nats=$(κ_nats)"
-    ))
-
-    ω_star = _ri_dc_brent_root(f_cap, ω_lo, ω_hi, f_lo, f_hi;
-                            xtol=max(T(1e-12), T(16) * eps(T)) * max(one(T), ω_hi),
-                            ftol=max(T(1e-11), T(64) * eps(T)))
-    _solve_ri_omega(U_mat, mu_norm, ω_star, tol_T, max_iter)
+    return _cast_dc_solution(T, _solve_ri_omega(U_mat, mu_norm, ω_star, tol_w, max_iter))
 end
 
+solve_ri_discrete(U::AbstractMatrix, mu::AbstractVector, ch::Shannon;
+                  tol::Real=1e-12, max_iter::Int=5000) =
+    solve_ri_discrete(U, mu; channel=ch, tol=tol, max_iter=max_iter)
+
 # =============================================================================
-# IIA Breakdown Diagnostic
+# IIA Breakdown Diagnostic (Renamed: test_ri_iia)
 # =============================================================================
 
 """
-    ri_iia_diagnostic(U::AbstractMatrix, mu::AbstractVector,
-                      new_option_payoffs::AbstractVector;
-                      omega=nothing, capacity=nothing, units::Symbol=:bits,
-                      tol::Real=1e-12) -> RIIIADiagnostic{T}
+    test_ri_iia(U::AbstractMatrix, mu::AbstractVector,
+                new_option_payoffs::AbstractVector;
+                channel=nothing, omega=nothing, capacity=nothing,
+                units=nothing, tol::Real=1e-12) -> RIIIADiagnostic{T}
+    test_ri_iia(U::AbstractMatrix, mu::AbstractVector,
+                new_option_payoffs::AbstractVector, ch::Shannon;
+                tol::Real=1e-12) -> RIIIADiagnostic{T}
 
 Diagnose violations of Independence of Irrelevant Alternatives (IIA) in
 Rational Inattention discrete choice when adding a new alternative with
 state-contingent payoffs `new_option_payoffs` (Matějka & McKay 2015, §II).
-
-# References
-- Matějka, F., & McKay, A. (2015). *American Economic Review* 105(1), 272–298.
 """
-function ri_iia_diagnostic(U::AbstractMatrix, mu::AbstractVector,
-                           new_option_payoffs::AbstractVector;
-                           omega=nothing, capacity=nothing,
-                           units::Symbol=:bits, tol::Real=1e-12)
+function test_ri_iia(U::AbstractMatrix, mu::AbstractVector,
+                     new_option_payoffs::AbstractVector;
+                     channel::Union{Nothing,Shannon}=nothing,
+                     omega=nothing, capacity=nothing,
+                     units::Union{Nothing,Symbol}=nothing, tol::Real=1e-12)
     J, S = size(U)
     length(new_option_payoffs) == S || throw(ArgumentError(
         "new_option_payoffs must have length $S (got $(length(new_option_payoffs)))"
     ))
 
-    base_sol = solve_ri_discrete(U, mu; omega=omega, capacity=capacity, units=units, tol=tol)
+    base_sol = solve_ri_discrete(U, mu; channel=channel, omega=omega, capacity=capacity, units=units, tol=tol)
     T = eltype(base_sol.omega)
     new_row = Vector{T}(new_option_payoffs)
     _validate_data(new_row, "new_option_payoffs")
 
     U_exp = vcat(base_sol.payoffs, reshape(new_row, 1, S))
-    exp_sol = solve_ri_discrete(U_exp, base_sol.prior; omega=omega, capacity=capacity, units=units, tol=tol)
+    exp_sol = solve_ri_discrete(U_exp, base_sol.prior; channel=channel, omega=omega, capacity=capacity, units=units, tol=tol)
 
     tol_T = T(tol)
     Pb = base_sol.uncond_probs
@@ -931,7 +957,7 @@ function ri_iia_diagnostic(U::AbstractMatrix, mu::AbstractVector,
                     cond_max_diff = max(cond_max_diff, abs(cr_exp / cr_base - one(T)))
                 elseif Ce[j, s] <= tol_T && Ce[k, s] > tol_T
                     cond_max_diff = max(cond_max_diff, one(T))
-                elseif Ce[j, s] > tol_T && Ce[k] <= tol_T
+                elseif Ce[j, s] > tol_T && Ce[k, s] <= tol_T
                     cond_max_diff = max(cond_max_diff, T(Inf))
                 end
             end
@@ -944,8 +970,12 @@ function ri_iia_diagnostic(U::AbstractMatrix, mu::AbstractVector,
     RIIIADiagnostic{T}(base_sol, exp_sol, uncond_shift, cond_max_diff, max_violation)
 end
 
+test_ri_iia(U::AbstractMatrix, mu::AbstractVector,
+            new_option_payoffs::AbstractVector, ch::Shannon; tol::Real=1e-12) =
+    test_ri_iia(U, mu, new_option_payoffs; channel=ch, tol=tol)
+
 # =============================================================================
-# Differentiable Implicit Solver for ForwardDiff (1st & 2nd Order Duals)
+# Differentiable Implicit Solver for ForwardDiff (Generic Primal: Float64 & BigFloat Duals)
 # =============================================================================
 
 _ri_primal(x::Real) = x
@@ -953,10 +983,11 @@ _ri_primal(x::ForwardDiff.Dual) = _ri_primal(ForwardDiff.value(x))
 
 """
 Differentiable per-market RI conditional & unconditional probabilities.
-For `ForwardDiff.Dual` inputs (1st or 2nd order), solves the exact primal fixed
-point in `Float64`, lifts the active support `C` to `Td`, and runs 6 symmetric
-KKT Newton steps on `Φ(P_C; U_m, ω)` in `Td` to propagate exact implicit
-derivatives cleanly through both gradients and Hessians.
+For `ForwardDiff.Dual` inputs (1st or 2nd order, over `Float64`, `Float32`, or
+`BigFloat` primals), solves the primal fixed point in the generic primal float
+type `Tp` (promoting `Float16`/`Float32` to `Float64` while keeping `BigFloat`
+at full precision) and runs 6 symmetric KKT Newton steps in `Td` to propagate
+exact implicit derivatives.
 """
 function _ri_market_probs(U_m::AbstractMatrix{T}, mu_m::AbstractVector{Tm},
                           ω::T) where {T<:AbstractFloat,Tm<:AbstractFloat}
@@ -967,14 +998,19 @@ end
 function _ri_market_probs(U_m::AbstractMatrix{Td}, mu_m::AbstractVector{Tm},
                           ω::Td) where {Td<:ForwardDiff.Dual,Tm<:AbstractFloat}
     J, S = size(U_m)
-    U_val = Matrix{Float64}(undef, J, S)
-    @inbounds for j in 1:J, s in 1:S
-        U_val[j, s] = Float64(_ri_primal(U_m[j, s]))
-    end
-    ω_val = Float64(_ri_primal(ω))
-    mu_val = Float64.(mu_m)
+    ω_p0 = _ri_primal(ω)
+    Tp_raw = float(promote_type(typeof(ω_p0), Tm))
+    Tp = Tp_raw <: Union{Float16, Float32} ? Float64 : Tp_raw
 
-    sol_val = solve_ri_discrete(U_val, mu_val; omega=ω_val, tol=1e-13)
+    U_val = Matrix{Tp}(undef, J, S)
+    @inbounds for j in 1:J, s in 1:S
+        U_val[j, s] = Tp(_ri_primal(U_m[j, s]))
+    end
+    ω_val = Tp(ω_p0)
+    mu_val = Tp.(mu_m)
+
+    tol_p = max(Tp(1e-13), Tp(64) * eps(Tp))
+    sol_val = solve_ri_discrete(U_val, mu_val; omega=ω_val, tol=tol_p)
     C = sol_val.consideration_set
     isempty(C) && (C = Int[argmax(sol_val.uncond_probs)])
     m_act = length(C)
@@ -1000,15 +1036,16 @@ function _ri_market_probs(U_m::AbstractMatrix{Td}, mu_m::AbstractVector{Tm},
         end
     end
     mu_td = Td.(mu_m)
+    d_floor = max(floatmin(Tp) * Tp(1e8), Tp(1e-300))
+    ridge_scale = max(Tp(1e-13), Tp(64) * eps(Tp))
 
-    # 6 symmetric KKT Newton steps on Φ(P_C; U_m, ω) in Dual arithmetic
     for _ in 1:6
         D = vec(P_C' * W_C)
-        any(s -> mu_val[s] > 0.0 && _ri_primal(D[s]) <= 1e-300, 1:S) && break
+        any(s -> mu_val[s] > zero(Tp) && Tp(_ri_primal(D[s])) <= d_floor, 1:S) && break
         inv_D = Vector{Td}(undef, S)
         inv_D2 = Vector{Td}(undef, S)
         @inbounds for s in 1:S
-            if mu_val[s] > 0.0
+            if mu_val[s] > zero(Tp)
                 inv_D[s] = mu_td[s] / D[s]
                 inv_D2[s] = mu_td[s] / (D[s] * D[s])
             else
@@ -1018,8 +1055,8 @@ function _ri_market_probs(U_m::AbstractMatrix{Td}, mu_m::AbstractVector{Tm},
         end
         zeta_C = W_C * inv_D
         H_C = W_C * Diagonal(inv_D2) * W_C'
-        tr_val = Float64(_ri_primal(tr(H_C)))
-        ridge = Td(1e-13 * max(1.0, tr_val / m_act))
+        tr_val = Tp(_ri_primal(tr(H_C)))
+        ridge = Td(ridge_scale * max(one(Tp), tr_val / Tp(m_act)))
         H_reg = H_C + ridge * I
         ones_m = ones(Td, m_act)
         K_mat = vcat(hcat(H_reg, ones_m), hcat(ones_m', zero(Td)))
@@ -1035,7 +1072,7 @@ function _ri_market_probs(U_m::AbstractMatrix{Td}, mu_m::AbstractVector{Tm},
     D_fin = vec(P_C' * W_C)
     cond_probs = zeros(Td, J, S)
     @inbounds for s in 1:S
-        if _ri_primal(D_fin[s]) > 1e-300
+        if Tp(_ri_primal(D_fin[s])) > d_floor
             for i in 1:m_act
                 cond_probs[C[i], s] = P_C[i] * W_C[i, s] / D_fin[s]
             end
@@ -1062,7 +1099,6 @@ function _ri_null_loglik(choices::Vector{Int}, J::Int, ::Type{T}) where {T<:Abst
     ll
 end
 
-"""Fit McFadden fixed-intercept conditional logit benchmark on choice data."""
 function _fit_ri_mnl_benchmark(choices::Vector{Int}, menu_attrs::Array{T,4},
                                env_vec::Vector{Int}, state_vec::Union{Nothing,Vector{Int}},
                                priors_mat::Matrix{T},
@@ -1073,7 +1109,6 @@ function _fit_ri_mnl_benchmark(choices::Vector{Int}, menu_attrs::Array{T,4},
     Jm1 = J - 1
     P_mnl = Jm1 + K + (has_base ? 1 : 0)
 
-    # Precompute observation-specific J × K_eff attribute design matrices
     K_eff = K + (has_base ? 1 : 0)
     X_obs = Array{T,3}(undef, N, J, K_eff)
     @inbounds for i in 1:N
@@ -1215,7 +1250,6 @@ struct _RINegLogLikGrad!{F}
 end
 (g::_RINegLogLikGrad!)(G, theta) = ForwardDiff.gradient!(G, g.negll, theta)
 
-"""Run multi-start L-BFGS optimization on `negll` and compute vcov."""
 function _ri_optimize_and_vcov(contribs_fn::_RIContribs{T}, starts::Vector{Vector{T}},
                                cov_type::Symbol, tol::T, max_iter::Int) where {T<:AbstractFloat}
     negll = _RINegLogLik(contribs_fn)
@@ -1253,8 +1287,6 @@ function _ri_optimize_and_vcov(contribs_fn::_RIContribs{T}, starts::Vector{Vecto
             end
         end
 
-        # Derivative-free Nelder-Mead check/polish when L-BFGS/BFGS halts at a
-        # consideration-set boundary kink (piecewise-smooth V-cusp where g jumps sign)
         if !cur_conv && isfinite(cur_nll)
             res_nm = _minimize_unconstrained(negll, cur_th;
                 method=:nelder_mead, iterations=300,
@@ -1264,7 +1296,6 @@ function _ri_optimize_and_vcov(contribs_fn::_RIContribs{T}, starts::Vector{Vecto
                 nm_th = Vector{T}(res_nm.minimizer)
                 nm_nll = T(res_nm.minimum)
                 if nm_nll < cur_nll - T(1e-6)
-                    # Moved off kink into smoother region; do quick L-BFGS polish
                     res2 = _minimize_unconstrained(negll, nm_th;
                         method=:lbfgs, grad! = g!, iterations=max_iter, g_tol=g_tol_eff)
                     cur_iters += res2.iterations
@@ -1301,17 +1332,15 @@ function _ri_optimize_and_vcov(contribs_fn::_RIContribs{T}, starts::Vector{Vecto
         "estimate_ri_logit: log-likelihood optimization failed from all starting points."))
     theta_hat = best_theta
 
-    H_raw = ForwardDiff.hessian(negll, theta_hat)
-    H_sym = Matrix{T}(T(0.5) * (H_raw + H_raw'))
+    H_sym = _symmetrize(Matrix{T}(ForwardDiff.hessian(negll, theta_hat)))
     H_inv = Matrix{T}(robust_inv(Symmetric(H_sym); silent=true))
 
     V_theta = if cov_type === :hessian
-        Matrix{T}(T(0.5) * (H_inv + H_inv'))
+        _symmetrize(H_inv)
     else
         S_mat = ForwardDiff.jacobian(contribs_fn, theta_hat)
         J_OPG = S_mat' * S_mat
-        V_sw = H_inv * J_OPG * H_inv
-        Matrix{T}(T(0.5) * (V_sw + V_sw'))
+        _symmetrize(H_inv * J_OPG * H_inv)
     end
 
     (theta_hat=theta_hat, loglik=-best_nll, V_theta=V_theta,
@@ -1341,33 +1370,9 @@ end
                       tol=1e-10, max_iter=400) -> RILogitModel{T}
 
 Estimate a Rational Inattention (RI) discrete-choice model (Matějka & McKay 2015)
-across `M` environments by maximum likelihood using `Optim.LBFGS` with
-`ForwardDiff` implicit differentiation through `solve_ri_discrete`.
-
-# Scale Identification (`base_payoff` and `normalize`)
-Without a known payoff numeraire, `P^{(m)}(j | s)` depends only on `U / ω = X (β / ω)`,
-so multiplying `(β, ω)` by any scalar `α > 0` leaves the likelihood invariant.
-Four modes are supported:
-- **Case A (`base_payoff !== nothing`, `normalize = :none`, default when `base_payoff` given)**:
-  Payoffs are `U^{(m)}_{j,s} = base_payoff[j,s,m] + Σ_k menu_attributes[j,s,k,m] β_k`.
-  Separately identifies both `β` (`K` parameters) and `ω` (`dof = K + 1`) via `(γ = β/ω, log(1/ω))`
-  and delta-method covariance transformation.
-- **Case B (`base_payoff === nothing`, `normalize = :first_coef`)**:
-  Fixes `β[1] = 1` (`K >= 1`), estimating `β[2:K]` and `ω` (`dof = K`), with zero row/col 1 in `vcov_mat`.
-- **Case C (`base_payoff === nothing`, `normalize = :omega_one`, default when `base_payoff === nothing`)**:
-  Fixes `ω = 1.0`, estimating `β = β_true / ω_true` (`dof = K`), with zero row/col `K + 1` in `vcov_mat`.
-- **Unidentified fallback (`base_payoff === nothing`, `normalize = :none`)**:
-  Optimizes `[β; log(ω)]` (`dof = K + 1`) with `robust_inv` (`pinv`) covariance; only `β / ω`
-  is point-identified because `(α β, α ω)` yields identical choice probabilities.
-
-# 3D `base_payoff`-only convenience methods (`K = 0`)
-- `estimate_ri_logit(choices, base_payoff::AbstractArray{<:Real,3}, env_id; kwargs...)`
-- `estimate_ri_logit(choices, env_id, base_payoff::AbstractArray{<:Real,3}; kwargs...)`
-- `estimate_ri_logit(choices, base_payoff::AbstractArray{<:Real,3}; kwargs...)` (when `M = 1`)
-
-# References
-- Matějka, F., & McKay, A. (2015). *American Economic Review* 105(1), 272–298.
-- Caplin, A., Dean, M., & Leahy, J. (2019). *Review of Economic Studies* 86(3), 1061–1094.
+across `M` environments by maximum likelihood using `src/math/optimize.jl` with
+`ForwardDiff` implicit differentiation through [`solve_ri_discrete`](@ref) and
+internal `Float32 -> Float64` promotion.
 """
 function estimate_ri_logit(choices::AbstractVector{<:Integer},
                            menu_attributes::AbstractArray{<:Real,4},
@@ -1421,24 +1426,23 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
     vn = varnames === nothing ? ["x$k" for k in 1:K] : copy(varnames)
     length(vn) == K || throw(ArgumentError("varnames must have length $K (got $(length(vn)))"))
 
-    # Float type promotion
     T = float(eltype(menu_attributes))
     base_payoff !== nothing && (T = promote_type(T, float(eltype(base_payoff))))
     priors isa AbstractMatrix && (T = promote_type(T, float(eltype(priors))))
     T <: AbstractFloat || (T = Float64)
+    TW = T <: Union{Float16, Float32} ? Float64 : T
 
-    menu_attrs = Array{T,4}(menu_attributes)
-    K > 0 && _validate_data(reshape(menu_attrs, J * S * M, K), "menu_attributes")
-    base_arr = base_payoff === nothing ? nothing : Array{T,3}(base_payoff)
-    if base_arr !== nothing
-        _validate_data(reshape(base_arr, J * S, M), "base_payoff")
+    menu_attrs_w = Array{TW,4}(menu_attributes)
+    K > 0 && _validate_data(reshape(menu_attrs_w, J * S * M, K), "menu_attributes")
+    base_arr_w = base_payoff === nothing ? nothing : Array{TW,3}(base_payoff)
+    if base_arr_w !== nothing
+        _validate_data(reshape(base_arr_w, J * S, M), "base_payoff")
     end
-    tol_T = T(tol)
+    tol_w = TW(tol)
 
-    # Build S × M priors matrix
-    priors_mat = Matrix{T}(undef, S, M)
+    priors_mat_w = Matrix{TW}(undef, S, M)
     if priors === nothing
-        fill!(priors_mat, one(T) / T(S))
+        fill!(priors_mat_w, one(TW) / TW(S))
     elseif priors isa Symbol
         priors === :empirical || throw(ArgumentError("Symbol priors must be :empirical, got :$priors"))
         state_vec === nothing && throw(ArgumentError("priors=:empirical requires state_id !== nothing"))
@@ -1447,161 +1451,154 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
             n_m = length(idx)
             for s in 1:S
                 c_s = count(i -> state_vec[i] == s, idx)
-                priors_mat[s, m] = (T(c_s) + one(T) / T(S)) / (T(n_m) + one(T))
+                priors_mat_w[s, m] = (TW(c_s) + one(TW) / TW(S)) / (TW(n_m) + one(TW))
             end
-            priors_mat[:, m] ./= sum(@view priors_mat[:, m])
+            priors_mat_w[:, m] ./= sum(@view priors_mat_w[:, m])
         end
     else
         size(priors) == (S, M) || throw(ArgumentError("priors matrix must have size ($S, $M), got $(size(priors))"))
-        pm = Matrix{T}(priors)
+        pm = Matrix{TW}(priors)
         _validate_data(pm, "priors")
-        all(>=(zero(T)), pm) || throw(ArgumentError("priors entries must be non-negative"))
+        all(>=(zero(TW)), pm) || throw(ArgumentError("priors entries must be non-negative"))
         for m in 1:M
             csum = sum(@view pm[:, m])
-            csum > zero(T) || throw(ArgumentError("Each column of priors must have positive sum"))
+            csum > zero(TW) || throw(ArgumentError("Each column of priors must have positive sum"))
             pm[:, m] ./= csum
         end
-        priors_mat .= pm
+        priors_mat_w .= pm
     end
 
     # ---- Case B delegation: normalize == :first_coef (fixes β[1] = 1) ----
-    if base_arr === nothing && normalize === :first_coef
-        base_sub = menu_attrs[:, :, 1, :]
-        menu_sub = menu_attrs[:, :, 2:K, :]
+    if base_arr_w === nothing && normalize === :first_coef
+        base_sub = menu_attrs_w[:, :, 1, :]
+        menu_sub = menu_attrs_w[:, :, 2:K, :]
         vn_sub = K > 1 ? vn[2:K] : String[]
         m_sub = estimate_ri_logit(
             choices_vec, menu_sub, env_vec;
-            state_id=state_vec, priors=priors_mat,
+            state_id=state_vec, priors=priors_mat_w,
             base_payoff=base_sub, normalize=:none,
             cov_type=cov_type, varnames=vn_sub,
             tol=tol, max_iter=max_iter
         )
-        beta_full = vcat(one(T), m_sub.beta)
-        vcov_full = zeros(T, K + 1, K + 1)
+        beta_full = vcat(one(TW), m_sub.beta)
+        vcov_full = zeros(TW, K + 1, K + 1)
         vcov_full[2:(K + 1), 2:(K + 1)] .= m_sub.vcov_mat
 
-        # Recompute McFadden benchmark and information criteria on full K with dof = K
-        mnl = _fit_ri_mnl_benchmark(choices_vec, menu_attrs, env_vec, state_vec, priors_mat, nothing)
-        ll_null = _ri_null_loglik(choices_vec, J, T)
-        pseudo_r2 = ll_null == zero(T) ? zero(T) : one(T) - m_sub.loglik / ll_null
+        mnl = _fit_ri_mnl_benchmark(choices_vec, menu_attrs_w, env_vec, state_vec, priors_mat_w, nothing)
+        ll_null = _ri_null_loglik(choices_vec, J, TW)
+        pseudo_r2 = ll_null == zero(TW) ? zero(TW) : one(TW) - m_sub.loglik / ll_null
         npar = K
-        aic_val = -T(2) * m_sub.loglik + T(2) * T(npar)
-        bic_val = -T(2) * m_sub.loglik + log(T(N)) * T(npar)
-        lr_stat = T(2) * (m_sub.loglik - mnl.loglik_mnl)
+        aic_val = -TW(2) * m_sub.loglik + TW(2) * TW(npar)
+        bic_val = -TW(2) * m_sub.loglik + log(TW(N)) * TW(npar)
+        lr_stat = TW(2) * (m_sub.loglik - mnl.loglik_mnl)
         df_lr = max(1, abs(mnl.n_params - npar))
-        lr_pval = lr_stat > zero(T) ? T(ccdf(Chisq(df_lr), lr_stat)) : one(T)
+        lr_pval = lr_stat > zero(TW) ? TW(ccdf(Chisq(df_lr), lr_stat)) : one(TW)
 
         return RILogitModel{T}(
-            choices_vec, menu_attrs, nothing, :first_coef,
-            env_vec, state_vec, priors_mat,
-            beta_full, m_sub.omega, vcov_full, m_sub.solutions,
-            m_sub.loglik, mnl.loglik_mnl, lr_stat, lr_pval,
-            aic_val, bic_val, pseudo_r2, cov_type, vn,
+            choices_vec, Array{T,4}(menu_attrs_w), nothing, :first_coef,
+            env_vec, state_vec, Matrix{T}(priors_mat_w),
+            Vector{T}(beta_full), T(m_sub.omega), Matrix{T}(vcov_full),
+            [_cast_dc_solution(T, s) for s in m_sub.solutions],
+            T(m_sub.loglik), T(mnl.loglik_mnl), T(lr_stat), T(lr_pval),
+            T(aic_val), T(bic_val), T(pseudo_r2), cov_type, vn,
             m_sub.converged, m_sub.iterations, N
         )
     end
 
-    # Pre-split observations and flattened attributes by environment
     obs_by_env = [findall(==(m), env_vec) for m in 1:M]
-    menu_flats = [reshape(menu_attrs[:, :, :, m], J * S, K) for m in 1:M]
+    menu_flats = [reshape(menu_attrs_w[:, :, :, m], J * S, K) for m in 1:M]
+    mnl = _fit_ri_mnl_benchmark(choices_vec, menu_attrs_w, env_vec, state_vec, priors_mat_w, base_arr_w)
 
-    # McFadden fixed-intercept MNL benchmark + warm start
-    mnl = _fit_ri_mnl_benchmark(choices_vec, menu_attrs, env_vec, state_vec, priors_mat, base_arr)
-
-    if base_arr !== nothing
-        # ---- Case A: base_payoff given, normalize == :none ----
-        contribs_a = _ri_build_contribs_fn(choices_vec, menu_flats, base_arr, obs_by_env,
-                                           state_vec, priors_mat, J, S, K, M, :case_a)
-        eta0 = clamp(mnl.eta_mnl > T(1e-3) ? mnl.eta_mnl : one(T), T(0.05), T(20))
-        starts_a = Vector{T}[
+    if base_arr_w !== nothing
+        contribs_a = _ri_build_contribs_fn(choices_vec, menu_flats, base_arr_w, obs_by_env,
+                                           state_vec, priors_mat_w, J, S, K, M, :case_a)
+        eta0 = clamp(mnl.eta_mnl > TW(1e-3) ? mnl.eta_mnl : one(TW), TW(0.05), TW(20))
+        starts_a = Vector{TW}[
             vcat(mnl.gamma_mnl, log(eta0)),
-            vcat(mnl.gamma_mnl, zero(T)),
-            vcat(T(0.5) .* mnl.gamma_mnl, log(T(2))),
-            vcat(zeros(T, K), log(T(0.5))),
+            vcat(mnl.gamma_mnl, zero(TW)),
+            vcat(TW(0.5) .* mnl.gamma_mnl, log(TW(2))),
+            vcat(zeros(TW, K), log(TW(0.5))),
         ]
-        res_opt = _ri_optimize_and_vcov(contribs_a, starts_a, cov_type, tol_T, max_iter)
+        res_opt = _ri_optimize_and_vcov(contribs_a, starts_a, cov_type, tol_w, max_iter)
         th = res_opt.theta_hat
-        gamma_hat = K > 0 ? Vector{T}(th[1:K]) : zeros(T, 0)
-        inv_omega_hat = exp(clamp(th[K + 1], T(-20), T(20)))
-        omega_hat = one(T) / inv_omega_hat
+        gamma_hat = K > 0 ? Vector{TW}(th[1:K]) : zeros(TW, 0)
+        inv_omega_hat = exp(clamp(th[K + 1], TW(-20), TW(20)))
+        omega_hat = one(TW) / inv_omega_hat
         beta_hat = omega_hat .* gamma_hat
 
-        # Delta Jacobian ∂(β, ω)/∂(γ, log(1/ω)) = [ω I_K  -β; 0  -ω]
-        J_trans = zeros(T, K + 1, K + 1)
+        J_trans = zeros(TW, K + 1, K + 1)
         @inbounds for k in 1:K
             J_trans[k, k] = omega_hat
             J_trans[k, K + 1] = -beta_hat[k]
         end
         J_trans[K + 1, K + 1] = -omega_hat
-        vcov_mat = Matrix{T}(Symmetric(J_trans * res_opt.V_theta * J_trans'))
+        vcov_mat = _symmetrize(J_trans * res_opt.V_theta * J_trans')
         npar = K + 1
     elseif normalize === :omega_one
-        # ---- Case C: normalize == :omega_one (ω = 1 fixed) ----
         contribs_c = _ri_build_contribs_fn(choices_vec, menu_flats, nothing, obs_by_env,
-                                           state_vec, priors_mat, J, S, K, M, :omega_one)
-        starts_c = Vector{T}[
+                                           state_vec, priors_mat_w, J, S, K, M, :omega_one)
+        starts_c = Vector{TW}[
             copy(mnl.gamma_mnl),
-            T(0.5) .* mnl.gamma_mnl,
-            T(1.5) .* mnl.gamma_mnl,
-            zeros(T, K),
+            TW(0.5) .* mnl.gamma_mnl,
+            TW(1.5) .* mnl.gamma_mnl,
+            zeros(TW, K),
         ]
-        res_opt = _ri_optimize_and_vcov(contribs_c, starts_c, cov_type, tol_T, max_iter)
-        beta_hat = Vector{T}(res_opt.theta_hat)
-        omega_hat = one(T)
-        vcov_mat = zeros(T, K + 1, K + 1)
+        res_opt = _ri_optimize_and_vcov(contribs_c, starts_c, cov_type, tol_w, max_iter)
+        beta_hat = Vector{TW}(res_opt.theta_hat)
+        omega_hat = one(TW)
+        vcov_mat = zeros(TW, K + 1, K + 1)
         vcov_mat[1:K, 1:K] .= res_opt.V_theta
         npar = K
     else
-        # ---- Unidentified fallback: base_payoff === nothing && normalize === :none ----
         contribs_u = _ri_build_contribs_fn(choices_vec, menu_flats, nothing, obs_by_env,
-                                           state_vec, priors_mat, J, S, K, M, :unidentified)
-        starts_u = Vector{T}[
-            vcat(mnl.gamma_mnl, zero(T)),
-            vcat(T(0.5) .* mnl.gamma_mnl, log(T(0.5))),
-            vcat(T(2) .* mnl.gamma_mnl, log(T(2))),
+                                           state_vec, priors_mat_w, J, S, K, M, :unidentified)
+        starts_u = Vector{TW}[
+            vcat(mnl.gamma_mnl, zero(TW)),
+            vcat(TW(0.5) .* mnl.gamma_mnl, log(TW(0.5))),
+            vcat(TW(2) .* mnl.gamma_mnl, log(TW(2))),
         ]
-        res_opt = _ri_optimize_and_vcov(contribs_u, starts_u, cov_type, tol_T, max_iter)
+        res_opt = _ri_optimize_and_vcov(contribs_u, starts_u, cov_type, tol_w, max_iter)
         th = res_opt.theta_hat
-        beta_hat = Vector{T}(th[1:K])
-        omega_hat = exp(clamp(th[K + 1], T(-20), T(20)))
-        D_jac = Diagonal(vcat(ones(T, K), omega_hat))
-        vcov_mat = Matrix{T}(Symmetric(D_jac * res_opt.V_theta * D_jac))
+        beta_hat = Vector{TW}(th[1:K])
+        omega_hat = exp(clamp(th[K + 1], TW(-20), TW(20)))
+        D_jac = Diagonal(vcat(ones(TW, K), omega_hat))
+        vcov_mat = _symmetrize(D_jac * res_opt.V_theta * D_jac)
         npar = K + 1
     end
 
-    # Compute final equilibrium solutions per market
     solutions = Vector{RIDiscreteChoiceSolution{T}}(undef, M)
-    ll_exact = zero(T)
+    ll_exact = zero(TW)
     for m in 1:M
-        U_m = K > 0 ? reshape(menu_flats[m] * beta_hat, J, S) : zeros(T, J, S)
-        if base_arr !== nothing
+        U_m = K > 0 ? reshape(menu_flats[m] * beta_hat, J, S) : zeros(TW, J, S)
+        if base_arr_w !== nothing
             @inbounds for j in 1:J, s in 1:S
-                U_m[j, s] += base_arr[j, s, m]
+                U_m[j, s] += base_arr_w[j, s, m]
             end
         end
-        sol_m = solve_ri_discrete(U_m, @view(priors_mat[:, m]); omega=omega_hat, tol=T(1e-12))
-        solutions[m] = sol_m
+        sol_m = solve_ri_discrete(U_m, @view(priors_mat_w[:, m]); omega=omega_hat, tol=TW(1e-12))
+        solutions[m] = _cast_dc_solution(T, sol_m)
         for i in obs_by_env[m]
             p_i = state_vec === nothing ? sol_m.uncond_probs[choices_vec[i]] :
                                           sol_m.cond_probs[choices_vec[i], state_vec[i]]
-            ll_exact += log(max(p_i, T(1e-15)))
+            ll_exact += log(max(p_i, TW(1e-15)))
         end
     end
 
-    ll_null = _ri_null_loglik(choices_vec, J, T)
-    pseudo_r2 = ll_null == zero(T) ? zero(T) : one(T) - ll_exact / ll_null
-    aic_val = -T(2) * ll_exact + T(2) * T(npar)
-    bic_val = -T(2) * ll_exact + log(T(N)) * T(npar)
-    lr_stat = T(2) * (ll_exact - mnl.loglik_mnl)
+    ll_null = _ri_null_loglik(choices_vec, J, TW)
+    pseudo_r2 = ll_null == zero(TW) ? zero(TW) : one(TW) - ll_exact / ll_null
+    aic_val = -TW(2) * ll_exact + TW(2) * TW(npar)
+    bic_val = -TW(2) * ll_exact + log(TW(N)) * TW(npar)
+    lr_stat = TW(2) * (ll_exact - mnl.loglik_mnl)
     df_lr = max(1, abs(mnl.n_params - npar))
-    lr_pval = lr_stat > zero(T) ? T(ccdf(Chisq(df_lr), lr_stat)) : one(T)
+    lr_pval = lr_stat > zero(TW) ? TW(ccdf(Chisq(df_lr), lr_stat)) : one(TW)
 
     RILogitModel{T}(
-        choices_vec, menu_attrs, base_arr, normalize,
-        env_vec, state_vec, priors_mat,
-        beta_hat, omega_hat, vcov_mat, solutions,
-        ll_exact, mnl.loglik_mnl, lr_stat, lr_pval,
-        aic_val, bic_val, pseudo_r2, cov_type, vn,
+        choices_vec, Array{T,4}(menu_attrs_w),
+        base_arr_w === nothing ? nothing : Array{T,3}(base_arr_w),
+        normalize, env_vec, state_vec, Matrix{T}(priors_mat_w),
+        Vector{T}(beta_hat), T(omega_hat), Matrix{T}(vcov_mat), solutions,
+        T(ll_exact), T(mnl.loglik_mnl), T(lr_stat), T(lr_pval),
+        T(aic_val), T(bic_val), T(pseudo_r2), cov_type, vn,
         res_opt.converged, res_opt.iterations, N
     )
 end
@@ -1639,7 +1636,8 @@ end
 # =============================================================================
 
 StatsAPI.coef(m::RILogitModel) = vcat(m.beta, m.omega)
-StatsAPI.vcov(m::RILogitModel) = m.vcov_mat
+StatsAPI.coefnames(m::RILogitModel) = vcat(copy(m.varnames), ["omega"])
+StatsAPI.vcov(m::RILogitModel) = copy(m.vcov_mat)
 StatsAPI.stderror(m::RILogitModel{T}) where {T} = sqrt.(max.(diag(m.vcov_mat), zero(T)))
 StatsAPI.loglikelihood(m::RILogitModel) = m.loglik
 StatsAPI.nobs(m::RILogitModel) = m.n_obs
@@ -1691,8 +1689,6 @@ end
     StatsAPI.predict(m::RILogitModel{T}; kind=:auto) -> Matrix{T}
 
 Return the `N × J` matrix of predicted choice probabilities.
-`kind` selects `:auto` (conditional if `state_id` observed, else unconditional),
-`:conditional` (requires `state_id !== nothing`), or `:unconditional`.
 """
 function StatsAPI.predict(m::RILogitModel{T}; kind::Symbol=:auto) where {T}
     kind in (:auto, :conditional, :unconditional) ||
@@ -1775,8 +1771,7 @@ end
     StatsAPI.predict(m::RILogitModel{T}, menu_attrs_new::AbstractArray{<:Real,3};
                      mu=nothing, base_payoff=nothing, kind=:conditional)
 
-Predict choice probabilities for a single new `J × S × K` market (`J × S` matrix if
-`kind === :conditional`, or length-`J` vector if `kind === :unconditional`).
+Predict choice probabilities for a single new `J × S × K` market.
 """
 function StatsAPI.predict(m::RILogitModel{T},
                           menu_attrs_new::AbstractArray{<:Real,3};
@@ -1894,7 +1889,7 @@ function Base.show(io::IO, m::RILogitModel{T}) where {T}
         alignment=[:l, :r],
     )
 
-    pnames = vcat(m.varnames, ["omega"])
+    pnames = StatsAPI.coefnames(m)
     _coef_table(io, "Parameters (Preferences & Attention Cost)",
                 pnames, coef(m), stderror(m); dist=:z)
     _degenerate_fit_banner(io, coef(m))

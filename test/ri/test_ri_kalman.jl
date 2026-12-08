@@ -12,7 +12,9 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics, Random
         prob = sol.problem
         n = size(prob.A, 1)
         Q = prob.B * prob.B'
-        Obase = prob.H * prob.M * prob.H'
+        lqg = MacroEconometricModels._ri_effective_lqg(T, prob)
+        Obase = lqg.Obase
+        F_eff = lqg.F_policy
 
         @test sol.converged
         @test sol.iterations >= 1
@@ -20,7 +22,7 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics, Random
         @test isapprox(sol.Sigma_post, sol.Sigma_post'; atol=atol)
         @test minimum(eigvals(Symmetric(Matrix(sol.Sigma_post)))) >= -atol * max(norm(sol.Sigma_post), one(T))
         @test isapprox(sol.Sigma_prior, prob.A * sol.Sigma_post * prob.A' + Q; atol=atol * max(norm(sol.Sigma_prior), one(T)))
-        @test isapprox(sol.F_policy, prob.H'; atol=atol)
+        @test isapprox(sol.F_policy, F_eff; atol=atol)
         @test isapprox(sol.expected_loss, tr(Obase * sol.Sigma_post); rtol=T(1e-7), atol=atol)
         @test isapprox(sol.capacity_bits, sol.capacity_nats / log(T(2)); rtol=T(1e-7), atol=atol)
 
@@ -98,11 +100,21 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics, Random
         @test_throws ArgumentError RationalInattentionProblem(0.8, 1.2, 1.0)
         @test_throws ArgumentError RationalInattentionProblem(0.8, 1.2, 1.0; capacity=1.0, omega=1.0)
 
+        # Boundary capacity / omega values (0.0 and Inf) succeed cleanly
+        p_cap0 = RationalInattentionProblem(0.8, 1.2, 1.0; capacity=0.0)
+        s_cap0 = solve_ri_kalman(p_cap0)
+        @test s_cap0.converged && s_cap0.signal_rank == 0 && s_cap0.capacity_bits == 0.0
+        p_capinf = RationalInattentionProblem(0.8, 1.2, 1.0; capacity=Inf)
+        s_capinf = solve_ri_kalman(p_capinf)
+        @test s_capinf.converged && isinf(s_capinf.capacity_bits) && s_capinf.expected_loss == 0.0
+        @test s_capinf.Sigma_post == zeros(1, 1) && s_capinf.Sigma_prior == [1.44;;]
+        p_om0 = RationalInattentionProblem(0.8, 1.2, 1.0; omega=0.0)
+        s_om0 = solve_ri_kalman(p_om0)
+        @test s_om0.converged && isinf(s_om0.capacity_bits) && s_om0.expected_loss == 0.0
+
         # Invalid scalars / enums
-        @test_throws ArgumentError RationalInattentionProblem(0.8, 1.2, 1.0; capacity=0.0)
         @test_throws ArgumentError RationalInattentionProblem(0.8, 1.2, 1.0; capacity=-1.0)
-        @test_throws ArgumentError RationalInattentionProblem(0.8, 1.2, 1.0; capacity=Inf)
-        @test_throws ArgumentError RationalInattentionProblem(0.8, 1.2, 1.0; omega=0.0)
+        @test_throws ArgumentError RationalInattentionProblem(0.8, 1.2, 1.0; capacity=NaN)
         @test_throws ArgumentError RationalInattentionProblem(0.8, 1.2, 1.0; omega=-0.5)
         @test_throws ArgumentError RationalInattentionProblem(0.8, 1.2, 1.0; omega=NaN)
         @test_throws ArgumentError RationalInattentionProblem(0.8, 1.2, 1.0; capacity=1.0, beta=0.0)
@@ -320,9 +332,22 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics, Random
         @test isapprox(s1_b05.Sigma_post, s1_b10.Sigma_post; atol=1e-12)
         @test s1_b10.omega > s1_b05.omega
 
-        # Controlled LQG with B_u !== nothing: error dynamics invariant to known past control
-        B_u = [0.5 -0.2; 0.1 0.4]
-        p_ctrl = RationalInattentionProblem(A, B, H; B_u=B_u, beta=0.95, omega=1.0)
+        # Consistent :bits vs :nats conversion on omega (ω_bit = ω_nat * ln 2) & Shannon channel
+        om_nat = 0.8
+        s_om_nat = solve_ri_kalman(RationalInattentionProblem(A, B, H; beta=0.95, omega=om_nat, units=:nats))
+        s_om_bit = solve_ri_kalman(RationalInattentionProblem(A, B, H; beta=0.95, omega=om_nat * log(2.0), units=:bits))
+        s_om_ch  = solve_ri_kalman(RationalInattentionProblem(A, B, H; beta=0.95, channel=Shannon(cost=om_nat * log(2.0), units=:bits)))
+        @test isapprox(s_om_nat.Sigma_post, s_om_bit.Sigma_post; atol=1e-11)
+        @test isapprox(s_om_nat.Sigma_post, s_om_ch.Sigma_post; atol=1e-11)
+        @test isapprox(s_om_bit.omega, om_nat; atol=1e-11)
+        # Warm-start produces identical equilibrium
+        s_warm = solve_ri_kalman(RationalInattentionProblem(A, B, H; beta=0.95, omega=om_nat, units=:nats); warm_state=s_om_nat)
+        @test s_warm.iterations <= 2
+        @test isapprox(s_warm.Sigma_post, s_om_nat.Sigma_post; atol=1e-12)
+
+        # Controlled LQG tracking with closed-loop stable A + B_u * H': P = 0 => F_policy == H'
+        B_u_stab = [-0.2 0.05; 0.0 -0.15]
+        p_ctrl = RationalInattentionProblem(A, B, H; B_u=B_u_stab, beta=0.95, omega=1.0)
         p_noctrl = RationalInattentionProblem(A, B, H; beta=0.95, omega=1.0)
         s_ctrl = solve_ri_kalman(p_ctrl)
         s_noctrl = solve_ri_kalman(p_noctrl)
@@ -331,6 +356,27 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics, Random
         @test isapprox(s_ctrl.K_gain, s_noctrl.K_gain; atol=1e-13)
         @test s_ctrl.F_policy == Matrix{Float64}(H')
         _check_kalman_identities(s_ctrl; atol=1e-10)
+
+        # Miao-Wu-Young (2022) Theorem 1 LQG Separation Principle with B_u !== nothing & (Q_x, N_xu, R_u)
+        A_mwy = [1.05 0.1; 0.0 0.8]  # open-loop unstable!
+        B_mwy = [1.0 0.0; 0.0 0.7]
+        Bu_mwy = [-0.5 0.0; 0.0 -0.4]
+        Qx_mwy = [1.0 0.0; 0.0 0.8]
+        Ru_mwy = [0.5 0.0; 0.0 0.6]
+        Nxu_mwy = zeros(2, 2)
+        p_mwy = RationalInattentionProblem(A_mwy, B_mwy; Q_x=Qx_mwy, N_xu=Nxu_mwy, R_u=Ru_mwy,
+                                           B_u=Bu_mwy, beta=0.96, capacity=1.5, units=:bits)
+        @test p_mwy isa AbstractStructuralModel
+        s_mwy = solve(p_mwy, RationalInattention())
+        @test s_mwy isa AbstractStructuralSolution
+        @test s_mwy.converged
+        P_ref, F_ref, Meff_ref = MacroEconometricModels._solve_control_dare(
+            A_mwy, Bu_mwy, Qx_mwy, Nxu_mwy, Ru_mwy, 0.96)
+        @test maximum(abs, eigvals(A_mwy + Bu_mwy * s_mwy.F_policy)) < 1.0
+        @test isapprox(s_mwy.F_policy, F_ref; atol=1e-10)
+        Obase_ref = F_ref' * Meff_ref * F_ref
+        @test isapprox(s_mwy.expected_loss, tr(Obase_ref * s_mwy.Sigma_post); atol=1e-10)
+        _check_kalman_identities(s_mwy; atol=1e-9)
 
         # Float32 precision support (both with default beta=1.0 and explicit Float32)
         A32 = Float32[0.8 0.1; 0.0 0.6]

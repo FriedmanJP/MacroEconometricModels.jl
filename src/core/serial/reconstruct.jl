@@ -67,6 +67,17 @@ function _infer_float_param_value(a)
         end
         return nothing
     end
+    if isstructtype(typeof(a)) && !(a isa Symbol || a isa AbstractString || a isa Function || a isa Type || a isa Module)
+        T_a = typeof(a)
+        for p in T_a.parameters
+            p isa DataType && p <: AbstractFloat && return p
+        end
+        for i in 1:nfields(a)
+            isdefined(a, i) || continue
+            P = _infer_float_param_value(getfield(a, i))
+            P !== nothing && return P
+        end
+    end
     return nothing
 end
 

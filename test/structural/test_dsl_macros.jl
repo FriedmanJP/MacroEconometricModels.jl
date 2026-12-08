@@ -513,10 +513,45 @@ using MacroEconometricModels
         end
 
         mw_sol = solve(mw; strategic_complementarity=0.85, horizon=20)
+        @test mw_sol isa MultiBlockRISolution
         @test mw_sol isa MWAttentionResult
         @test mw_sol.kappa_agg + mw_sol.kappa_idio ≈ 1.0 atol=1e-4
         # Higher idiosyncratic volatility gets larger share of attention (MW 2009 Theorem)
         @test mw_sol.kappa_idio > mw_sol.kappa_agg
+
+        # K = 3 multi-block @information model via DSL-07
+        mw3 = @model mw_3block begin
+            @parameters begin
+                ρ_a = 0.85
+                ρ_s = 0.78
+                ρ_i = 0.75
+                σ_a = 0.01
+                σ_s = 0.04
+                σ_i = 0.10
+                κ   = 2.0
+                β   = 0.99
+            end
+            @variables x_a x_s x_i
+            @shocks ε_a ε_s ε_i
+            @equations begin
+                x_a[t] = ρ_a * x_a[t-1] + σ_a * ε_a[t]
+                x_s[t] = ρ_s * x_s[t-1] + σ_s * ε_s[t]
+                x_i[t] = ρ_i * x_i[t-1] + σ_i * ε_i[t]
+            end
+            @information :firms begin
+                channel = Shannon(capacity=κ, units=:bits)
+                noise = :idiosyncratic
+                discount = β
+                :agg    => track(x_a[t], weight=1.0)
+                :sector => track(x_s[t], weight=1.0)
+                :idio   => track(x_i[t], weight=1.0)
+            end
+        end
+        mw3_sol = solve(mw3; strategic_complementarity=0.5, horizon=15)
+        @test mw3_sol isa MultiBlockRISolution
+        @test length(mw3_sol.block_names) == 3
+        @test isapprox(sum(mw3_sol.block_capacities), 2.0; atol=1e-4)
+        @test mw3_sol.block_capacities[3] > mw3_sol.block_capacities[2] > mw3_sol.block_capacities[1]
     end
 
 end

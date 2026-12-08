@@ -272,8 +272,25 @@ function reproduce(::LMSSVARResult)
     _needs_source_report("LMSSVARResult", "estimate_lms_svar(Y, p; seed=N)")
 end
 
-function reproduce(::RILogitModel)
-    _needs_source_report("RILogitModel", "estimate_ri_logit(choices, menu_attributes, env_id; seed=N)")
+function reproduce(m::RILogitModel)
+    fresh = estimate_ri_logit(
+        m.choices, m.menu_attributes, m.env_id;
+        state_id=m.state_id, priors=m.priors,
+        base_payoff=m.base_payoff, normalize=m.normalize,
+        cov_type=m.cov_type, varnames=m.varnames,
+        max_iter=max(400, m.iterations),
+    )
+    diffs = [
+        _repro_field_diff("beta", m.beta, fresh.beta),
+        _repro_field_diff("omega", m.omega, fresh.omega),
+        _repro_field_diff("loglik", m.loglik, fresh.loglik),
+    ]
+    matched = all(d.matched for d in diffs)
+    tc = Threads.nthreads()
+    note = matched ?
+        "RILogitModel is a deterministic MLE estimator; re-estimated via estimate_ri_logit(choices, menu_attributes, env_id; ...) and matched bit-for-bit." :
+        "RILogitModel is a deterministic MLE estimator, but re-estimation via estimate_ri_logit(...) differed (code or dependency version may have changed)."
+    return ReproReport(matched, diffs, nothing, tc, tc, note)
 end
 
 function reproduce(::SVARHypothesisTest)
