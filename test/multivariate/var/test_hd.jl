@@ -181,7 +181,7 @@ end
         model = estimate_var(d.Y, 1)
         T_eff = size(d.Y, 1) - 1
         hd = historical_decomposition(model, T_eff; method=:cholesky)
-        truth = var_hd(d.A, d.B0, d.eps)
+        truth = true_var_hd(d.A, d.B0, d.eps)
         # Estimator rows 1:T_eff ↔ sample rows 2:T (first lag seeds initials);
         # late sample: initial-condition term decayed (max eig ≈ 0.6).
         late_hd = (T_eff - 499):T_eff

@@ -89,35 +89,35 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
     # Trend-cycle filters
     # =========================================================================
     @testset "HPFilterResult" begin
-        p = plot_result(hp_filter(cumsum(randn(200))))
+        p = plot_result(filter_hp(cumsum(randn(200))))
         check_plot(p); assert_all_json_valid(p)
         @test occursin("Hodrick-Prescott", p.html)
     end
 
     @testset "HamiltonFilterResult (with + without original)" begin
         y = cumsum(randn(200))
-        r = hamilton_filter(y)
+        r = filter_hamilton(y)
         p = plot_result(r; original=y)
         check_plot(p); assert_all_json_valid(p)
         @test occursin("Hamilton", p.html)
         check_plot(plot_result(r))                     # no original= (phantom-original guard)
     end
 
-    @testset "BeveridgeNelsonResult" begin
-        p = plot_result(beveridge_nelson(cumsum(randn(200))))
+    @testset "BeveridgeNelsonFilterResult" begin
+        p = plot_result(filter_beveridge_nelson(cumsum(randn(200))))
         check_plot(p); assert_all_json_valid(p)
         @test occursin("Beveridge-Nelson", p.html)
     end
 
-    @testset "BaxterKingResult (with + without original)" begin
+    @testset "BaxterKingFilterResult (with + without original)" begin
         y = cumsum(randn(200))
-        p = plot_result(baxter_king(y))
+        p = plot_result(filter_baxter_king(y))
         check_plot(p); assert_all_json_valid(p)
         @test occursin("Baxter-King", p.html)
     end
 
-    @testset "BoostedHPResult" begin
-        p = plot_result(boosted_hp(cumsum(randn(200))))
+    @testset "BoostedHPFilterResult" begin
+        p = plot_result(filter_boosted_hp(cumsum(randn(200))))
         check_plot(p); assert_all_json_valid(p)
         @test occursin("Boosted HP", p.html)
     end
@@ -132,7 +132,7 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
     end
 
     @testset "flat (constant) input renders" begin
-        p = plot_result(hp_filter(fill(3.0, 120)))
+        p = plot_result(filter_hp(fill(3.0, 120)))
         check_plot(p)
         for (_, lit) in extract_json_blocks(p.html)
             @test !occursin(r"[:\[,]\s*NaN", lit)

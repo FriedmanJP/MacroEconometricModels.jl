@@ -69,24 +69,24 @@ end
 # =============================================================================
 
 """
-    BeveridgeNelsonResult{T} <: AbstractFilterResult
+    BeveridgeNelsonFilterResult{T} <: AbstractFilterResult
 
 Result of the Beveridge-Nelson (1981) trend-cycle decomposition.
 
-Decomposes a unit-root process into a permanent (random walk + drift) component
-and a transitory (stationary) component using the ARIMA representation.
+Decomposes a unit-root process into a permanent (trend: random walk + drift) component
+and a stationary transitory (cycle) component using the ARIMA or state-space representation.
 
 # Fields
-- `permanent::Vector{T}`: Permanent (trend) component
-- `transitory::Vector{T}`: Transitory (cycle) component
+- `trend::Vector{T}`: Permanent (trend) component
+- `cycle::Vector{T}`: Transitory (cycle) component
 - `drift::T`: Estimated drift (mean of first differences)
 - `long_run_multiplier::T`: Long-run multiplier psi(1) = 1 + sum(psi weights)
 - `arima_order::Tuple{Int,Int,Int}`: (p, d, q) order used
 - `T_obs::Int`: Number of observations
 """
-struct BeveridgeNelsonResult{T<:AbstractFloat} <: AbstractFilterResult
-    permanent::Vector{T}
-    transitory::Vector{T}
+struct BeveridgeNelsonFilterResult{T<:AbstractFloat} <: AbstractFilterResult
+    trend::Vector{T}
+    cycle::Vector{T}
     drift::T
     long_run_multiplier::T
     arima_order::Tuple{Int,Int,Int}
@@ -98,7 +98,7 @@ end
 # =============================================================================
 
 """
-    BaxterKingResult{T} <: AbstractFilterResult
+    BaxterKingFilterResult{T} <: AbstractFilterResult
 
 Result of the Baxter-King (1999) band-pass filter.
 
@@ -115,7 +115,7 @@ both low-frequency trend and high-frequency noise.
 - `T_obs::Int`: Original series length
 - `valid_range::UnitRange{Int}`: Indices into original series where results are valid
 """
-struct BaxterKingResult{T<:AbstractFloat} <: AbstractFilterResult
+struct BaxterKingFilterResult{T<:AbstractFloat} <: AbstractFilterResult
     cycle::Vector{T}
     trend::Vector{T}
     weights::Vector{T}
@@ -131,7 +131,7 @@ end
 # =============================================================================
 
 """
-    BoostedHPResult{T} <: AbstractFilterResult
+    BoostedHPFilterResult{T} <: AbstractFilterResult
 
 Result of the boosted HP filter (Phillips & Shi 2021).
 
@@ -143,12 +143,12 @@ criterion is met, improving trend estimation by removing remaining unit root beh
 - `cycle::Vector{T}`: Final cyclical component (length T_obs)
 - `lambda::T`: Smoothing parameter used
 - `iterations::Int`: Number of boosting iterations performed
-- `stopping::Symbol`: Stopping criterion used (:ADF, :BIC, or :fixed)
+- `stopping::Symbol`: Stopping criterion used (`:adf`, `:bic`, or `:fixed`)
 - `bic_path::Vector{T}`: BIC value at each iteration
 - `adf_pvalues::Vector{T}`: ADF p-values at each iteration
 - `T_obs::Int`: Number of observations
 """
-struct BoostedHPResult{T<:AbstractFloat} <: AbstractFilterResult
+struct BoostedHPFilterResult{T<:AbstractFloat} <: AbstractFilterResult
     trend::Vector{T}
     cycle::Vector{T}
     lambda::T
@@ -156,6 +156,30 @@ struct BoostedHPResult{T<:AbstractFloat} <: AbstractFilterResult
     stopping::Symbol
     bic_path::Vector{T}
     adf_pvalues::Vector{T}
+    T_obs::Int
+end
+
+# =============================================================================
+# Ideal Band-Pass Filter Result (API-02 / #1024)
+# =============================================================================
+
+"""
+    BandpassFilterResult{T} <: AbstractFilterResult
+
+Result of the frequency-domain ideal (brick-wall) band-pass filter ([`filter_bandpass`](@ref)).
+
+# Fields
+- `trend::Vector{T}`: Residual trend component `y - cycle` (length `T_obs`)
+- `cycle::Vector{T}`: Band-pass filtered cyclical component (length `T_obs`)
+- `f_low::T`: Lower cutoff frequency in radians (`∈ [0, π)`)
+- `f_high::T`: Upper cutoff frequency in radians (`∈ (f_low, π]`)
+- `T_obs::Int`: Number of observations
+"""
+struct BandpassFilterResult{T<:AbstractFloat} <: AbstractFilterResult
+    trend::Vector{T}
+    cycle::Vector{T}
+    f_low::T
+    f_high::T
     T_obs::Int
 end
 
@@ -222,27 +246,27 @@ X13FilterResult(trend::Vector{T}, seasonal::Vector{T}, irregular::Vector{T}, adj
     trend(result::AbstractFilterResult) -> Vector
 
 Return the trend component from a filter result.
-For `BeveridgeNelsonResult`, returns the permanent component.
 """
 trend(r::HPFilterResult) = r.trend
 trend(r::HamiltonFilterResult) = r.trend
-trend(r::BeveridgeNelsonResult) = r.permanent
-trend(r::BaxterKingResult) = r.trend
-trend(r::BoostedHPResult) = r.trend
+trend(r::BeveridgeNelsonFilterResult) = r.trend
+trend(r::BaxterKingFilterResult) = r.trend
+trend(r::BoostedHPFilterResult) = r.trend
 trend(r::X13FilterResult) = r.trend
+trend(r::BandpassFilterResult) = r.trend
 
 """
     cycle(result::AbstractFilterResult) -> Vector
 
 Return the cyclical component from a filter result.
-For `BeveridgeNelsonResult`, returns the transitory component.
 """
 cycle(r::HPFilterResult) = r.cycle
 cycle(r::HamiltonFilterResult) = r.cycle
-cycle(r::BeveridgeNelsonResult) = r.transitory
-cycle(r::BaxterKingResult) = r.cycle
-cycle(r::BoostedHPResult) = r.cycle
+cycle(r::BeveridgeNelsonFilterResult) = r.cycle
+cycle(r::BaxterKingFilterResult) = r.cycle
+cycle(r::BoostedHPFilterResult) = r.cycle
 cycle(r::X13FilterResult) = r.irregular
+cycle(r::BandpassFilterResult) = r.cycle
 
 # =============================================================================
 # Display
@@ -278,14 +302,14 @@ function Base.show(io::IO, r::HamiltonFilterResult)
     )
 end
 
-function Base.show(io::IO, r::BeveridgeNelsonResult)
+function Base.show(io::IO, r::BeveridgeNelsonFilterResult)
     p, d, q = r.arima_order
     data = Any[
         "Observations"         r.T_obs;
         "ARIMA order"          "($p,$d,$q)";
         "Drift"                _fmt(r.drift);
         "Long-run multiplier"  _fmt(r.long_run_multiplier);
-        "Transitory std"       _fmt(std(r.transitory))
+        "Cycle std"            _fmt(std(r.cycle))
     ]
     _pretty_table(io, data;
         title = "Beveridge-Nelson Decomposition",
@@ -298,7 +322,7 @@ function Base.show(io::IO, r::BeveridgeNelsonResult)
     end
 end
 
-function Base.show(io::IO, r::BaxterKingResult)
+function Base.show(io::IO, r::BaxterKingFilterResult)
     data = Any[
         "Observations (original)"  r.T_obs;
         "Observations (filtered)"  length(r.cycle);
@@ -315,7 +339,7 @@ function Base.show(io::IO, r::BaxterKingResult)
     )
 end
 
-function Base.show(io::IO, r::BoostedHPResult)
+function Base.show(io::IO, r::BoostedHPFilterResult)
     data = Any[
         "Observations"  r.T_obs;
         "Lambda"        _fmt(r.lambda; digits=1);
@@ -325,6 +349,21 @@ function Base.show(io::IO, r::BoostedHPResult)
     ]
     _pretty_table(io, data;
         title = "Boosted HP Filter (Phillips & Shi 2021)",
+        column_labels = ["", "Value"],
+        alignment = [:l, :r],
+    )
+end
+
+function Base.show(io::IO, r::BandpassFilterResult)
+    data = Any[
+        "Observations"   r.T_obs;
+        "Low cutoff ω"   _fmt(r.f_low; digits=4);
+        "High cutoff ω"  _fmt(r.f_high; digits=4);
+        "Trend mean"     _fmt(mean(r.trend));
+        "Cycle std"      _fmt(std(r.cycle))
+    ]
+    _pretty_table(io, data;
+        title = "Ideal Band-Pass Filter",
         column_labels = ["", "Value"],
         alignment = [:l, :r],
     )

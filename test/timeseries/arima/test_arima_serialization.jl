@@ -55,12 +55,12 @@ end
     end
 
     @testset "GPHResult / LocalWhittleResult" begin
-        g = gph_test(ya)
+        g = test_gph(ya)
         g2 = _assert_roundtrip(g)
         _assert_report_equal(g, g2)
         @test sprint(io -> refs(io, g)) == sprint(io -> refs(io, g2))
 
-        lw = local_whittle(ya)
+        lw = test_local_whittle(ya)
         lw2 = _assert_roundtrip(lw)
         _assert_report_equal(lw, lw2)
         @test sprint(io -> refs(io, lw)) == sprint(io -> refs(io, lw2))
@@ -74,18 +74,18 @@ end
         _assert_plot_equal(lr, lr2)
         @test lr2.theta == lr.theta && lr2.se == lr.se
 
-        bt = bounds_test(ardl)
+        bt = test_bounds(ardl)
         bt2 = _assert_roundtrip(bt)
         _assert_report_equal(bt, bt2)
         _assert_plot_equal(bt, bt2)
         ardl2 = _roundtrip(ardl)
         @test _deep_equal(long_run(ardl2), long_run(ardl))
-        @test _deep_equal(bounds_test(ardl2), bounds_test(ardl))
+        @test _deep_equal(test_bounds(ardl2), test_bounds(ardl))
     end
 
     @testset "NARDLMultipliers / NARDLSymmetryTest" begin
         nm = estimate_nardl(ya, reshape(xa, :, 1); p=1, q=1)
-        st = symmetry_test(nm)
+        st = test_symmetry(nm)
         st2 = _assert_roundtrip(st)
         _assert_report_equal(st, st2)
         @test sprint(io -> refs(io, st)) == sprint(io -> refs(io, st2))
@@ -96,14 +96,14 @@ end
         _assert_plot_equal(mm, mm2)
 
         nm2 = _roundtrip(nm)
-        @test _deep_equal(symmetry_test(nm2), st)
+        @test _deep_equal(test_symmetry(nm2), st)
         mm_rt = dynamic_multipliers(nm2, 6; bootstrap=false)
         @test mm_rt.m_pos ≈ mm.m_pos
         @test mm_rt.m_neg ≈ mm.m_neg
         @test mm_rt.m_diff ≈ mm.m_diff
         @test mm_rt.theta_pos ≈ mm.theta_pos
         @test mm_rt.theta_neg ≈ mm.theta_neg
-        @test _deep_equal(bounds_test(nm2), bounds_test(nm))
+        @test _deep_equal(test_bounds(nm2), test_bounds(nm))
     end
 end
 

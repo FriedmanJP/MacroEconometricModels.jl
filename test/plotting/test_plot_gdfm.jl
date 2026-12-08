@@ -20,8 +20,8 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
     # Shared Small Fixtures (all RNG draws use explicit rng::Xoshiro)
     # =========================================================================
     rng = Random.Xoshiro(90001)
-    d_stat = dgp_infinite_gdfm(rng; T_obs=120, N=12, q=2, a_coef=0.5, signal_share=0.75)
-    d_i1 = dgp_infinite_gdfm(rng; T_obs=120, N=12, q=2, n_permanent=1, a_coef=0.4, signal_share=0.8)
+    d_stat = dgp_infinite_gdfm(rng; T=120, N=12, q=2, a_coef=0.5, signal_share=0.75)
+    d_i1 = dgp_infinite_gdfm(rng; T=120, N=12, q=2, n_permanent=1, a_coef=0.4, signal_share=0.8)
     vnames = ["Series_$i" for i in 1:12]
 
     # 1. FHLZModel

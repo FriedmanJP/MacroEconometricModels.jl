@@ -720,11 +720,11 @@ end
 function _cov_from_dict(d::AbstractDict)
     name = String(d["__estimator__"])
     if name == "NeweyWestEstimator"
-        return NeweyWestEstimator{Float64}(Int(d["bandwidth"]), _as_symbol(d["kernel"]), Bool(d["prewhiten"]))
+        return NeweyWestEstimator(Int(d["bandwidth"]), _as_symbol(d["kernel"]), Bool(d["prewhiten"]))
     elseif name == "WhiteEstimator"
-        return WhiteEstimator()
+        return WhiteEstimator(_as_symbol(get(d, "variant", :hc0)))
     elseif name == "DriscollKraayEstimator"
-        return DriscollKraayEstimator{Float64}(Int(d["bandwidth"]), _as_symbol(d["kernel"]))
+        return DriscollKraayEstimator(Int(d["bandwidth"]), _as_symbol(d["kernel"]))
     end
     throw(SerializationError("unknown covariance estimator '$name' in serialized LPModel"))
 end

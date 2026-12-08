@@ -373,7 +373,7 @@ end
 
 _coef_nt(m::NARDLModel; level::Real=default_ci_level(m)) = _coef_nt(m.ardl; level=level)
 
-function _coef_nt(m::MidasModel; level::Real=default_ci_level(m))
+function _coef_nt(m::MIDASModel; level::Real=default_ci_level(m))
     k = length(m.beta)
     dof_r = max(length(m.y) - k, 1)
     return _coef_nt_simple(_safe_labels(m.varnames, k, "x"), m.beta,
@@ -499,7 +499,7 @@ function _coef_nt(m::CGARCHModel; level::Real=default_ci_level(m))
     return _vol_nt(names, est, m.param_vcov; level=level)
 end
 
-function _coef_nt(m::GarchMidasModel; level::Real=default_ci_level(m))
+function _coef_nt(m::GARCHMIDASModel; level::Real=default_ci_level(m))
     names = ["mu", "alpha", "beta", "m_const", "theta", "w"]
     est = Float64[m.mu, m.alpha, m.beta, m.m_const, m.theta, m.w]
     return _vol_nt(names, est, m.param_vcov; level=level)
@@ -526,7 +526,7 @@ function _coef_nt(m::SVModel; level::Real=default_ci_level(m))
     )
 end
 
-function _coef_nt(m::MSRegModel; level::Real=default_ci_level(m))
+function _coef_nt(m::MSModel; level::Real=default_ci_level(m))
     regimes = Int[]
     terms = String[]
     est = Float64[]
@@ -903,16 +903,45 @@ function _coef_nt(r::HamiltonFilterResult)
     return (period=collect(r.valid_range), trend=Float64.(r.trend), cycle=Float64.(r.cycle))
 end
 
-function _coef_nt(r::BeveridgeNelsonResult)
-    return (period=collect(1:r.T_obs), permanent=Float64.(r.permanent), transitory=Float64.(r.transitory))
+function _coef_nt(r::BeveridgeNelsonFilterResult)
+    return (period=collect(1:r.T_obs), trend=Float64.(r.trend), cycle=Float64.(r.cycle))
 end
 
-function _coef_nt(r::BaxterKingResult)
+function _coef_nt(r::BaxterKingFilterResult)
     return (period=collect(r.valid_range), trend=Float64.(r.trend), cycle=Float64.(r.cycle))
 end
 
-function _coef_nt(r::BoostedHPResult)
+function _coef_nt(r::BoostedHPFilterResult)
     return (period=collect(1:r.T_obs), trend=Float64.(r.trend), cycle=Float64.(r.cycle))
+end
+
+function _coef_nt(r::BandpassFilterResult)
+    return (period=collect(1:r.T_obs), trend=Float64.(r.trend), cycle=Float64.(r.cycle))
+end
+
+function _coef_nt(r::SignBiasTestResult)
+    return (
+        test=["Sign bias", "Negative size bias", "Positive size bias", "Joint LM"],
+        statistic=Float64[r.sign_bias_t, r.neg_size_t, r.pos_size_t, r.joint_statistic],
+        p_value=Float64[r.sign_bias_p, r.neg_size_p, r.pos_size_p, r.joint_pvalue],
+    )
+end
+
+function _coef_nt(r::NyblomTestResult)
+    return (
+        parameter=copy(r.param_names),
+        statistic=Float64.(r.individual),
+        cv_5pct=fill(Float64(r.cv_individual), r.k),
+    )
+end
+
+function _coef_nt(r::STARLinearityTest)
+    return (
+        test=["LM chi2", "F"],
+        statistic=Float64[r.stat, r.fstat],
+        p_value=Float64[r.pvalue, r.fpvalue],
+        df=Int[r.df, r.df],
+    )
 end
 
 function _coef_nt(r::X13FilterResult)
@@ -1156,21 +1185,21 @@ end
 const _V200_TABLE_TYPES = (
     NowcastForecast,
     RobustRegModel, HeckmanModel, TobitModel, TruncRegModel, PenalizedRegModel,
-    PMGModel, PanelCointRegModel, CointRegModel, ARDLModel, NARDLModel, MidasModel,
+    PMGModel, PanelCointRegModel, CointRegModel, ARDLModel, NARDLModel, MIDASModel,
     ARModel, MAModel, ARMAModel, ARIMAModel, SARIMAModel, ARFIMAModel,
     ARCHModel, GARCHModel, EGARCHModel, GJRGARCHModel, IGARCHModel, APARCHModel,
-    FIGARCHModel, FIEGARCHModel, CGARCHModel, GarchMidasModel, MGARCHModel, SVModel,
-    MSRegModel, STARModel, ThresholdModel,
+    FIGARCHModel, FIEGARCHModel, CGARCHModel, GARCHMIDASModel, MGARCHModel, SVModel,
+    MSModel, STARModel, ThresholdModel,
     VECMModel, BVARPosterior, FAVARModel, BayesianFAVAR, TVPVARPosterior, MFVARPosterior,
     PVARModel, FactorModel, DynamicFactorModel, GeneralizedDynamicFactorModel,
     LPModel, LPIVModel, SmoothLPModel, StateLPModel, PropensityLPModel, StructuralLP,
     SVARModel, ProxySVARResult, GMMModel, SMMModel,
     NowcastDFM, NowcastBVAR, NowcastBridge, NowcastResult, NowcastNews,
     KernelDensity, KernelRegression, LowessFit,
-    HPFilterResult, HamiltonFilterResult, BeveridgeNelsonResult, BaxterKingResult,
-    BoostedHPResult, X13FilterResult,
+    HPFilterResult, HamiltonFilterResult, BeveridgeNelsonFilterResult, BaxterKingFilterResult,
+    BoostedHPFilterResult, BandpassFilterResult, X13FilterResult,
     ACFResult, SpectralDensityResult, CrossSpectrumResult, TransferFunctionResult,
-    GPHResult, LocalWhittleResult,
+    GPHResult, LocalWhittleResult, SignBiasTestResult, NyblomTestResult, STARLinearityTest,
     ARDLBoundsTest, ARDLLongRun, NARDLSymmetryTest, VECMRestrictionTest, VECMGrangerResult,
     DispersionTest, AndersonRubinTest, HansenLinearityTest, PretrendTestResult,
     BayesianDSGE, DSGEEstimation, PosteriorMode, ProjectionSolution,

@@ -279,6 +279,14 @@ function apply_tcode(d::PanelData, tcode::Int)
     apply_tcode(d, fill(tcode, d.n_vars))
 end
 
+"""
+    apply_tcode(d::PanelData) -> PanelData
+
+Convenience method: apply the transformation codes stored in `d.tcode` group-by-group.
+Equivalent to `apply_tcode(d, d.tcode)`.
+"""
+apply_tcode(d::PanelData) = apply_tcode(d, d.tcode)
+
 # =============================================================================
 # Inverse transformation
 # =============================================================================
@@ -387,4 +395,73 @@ end
 function inverse_tcode(y::AbstractVector{<:Real}, tcode::Int;
                        x_prev::Union{AbstractVector{<:Real},Nothing}=nothing)
     inverse_tcode(Float64.(y), tcode; x_prev=x_prev)
+end
+
+"""
+    inverse_tcode(d::TimeSeriesData{T}, tcodes::AbstractVector{<:Integer}=d.tcode;
+                  x_prev::Union{AbstractMatrix{<:Real},Nothing}=nothing) -> TimeSeriesData{T}
+
+Invert FRED transformation codes column-by-column on a [`TimeSeriesData`](@ref) container.
+When any column uses a difference-based code (2, 3, 5, 6, 7), supply initial level rows in
+`x_prev` (an `m × n_vars` matrix with `m ≥ 1` for first differences and `m ≥ 2` for second
+differences).
+"""
+function inverse_tcode(d::TimeSeriesData{T}, tcodes::AbstractVector{<:Integer}=d.tcode;
+                       x_prev::Union{AbstractMatrix{<:Real},Nothing}=nothing) where {T}
+    length(tcodes) == d.n_vars || throw(ArgumentError(
+        "tcodes length ($(length(tcodes))) must match n_vars ($(d.n_vars))"))
+    if x_prev !== nothing && size(x_prev, 2) != d.n_vars
+        throw(ArgumentError("x_prev column count ($(size(x_prev, 2))) must match n_vars ($(d.n_vars))"))
+    end
+    new_data = Matrix{T}(undef, d.T_obs, d.n_vars)
+    for j in 1:d.n_vars
+        xp = x_prev === nothing ? nothing : @view(x_prev[:, j])
+        new_data[:, j] = inverse_tcode(@view(d.data[:, j]), Int(tcodes[j]); x_prev=xp)
+    end
+    new_dates = isempty(d.dates) ? nothing : copy(d.dates)
+    TimeSeriesData(new_data;
+                   varnames=copy(d.varnames),
+                   frequency=d.frequency,
+                   tcode=ones(Int, d.n_vars),
+                   time_index=copy(d.time_index),
+                   desc=desc(d),
+                   vardesc=copy(d.vardesc),
+                   source_refs=copy(d.source_refs),
+                   dates=new_dates)
+end
+
+"""
+    inverse_tcode(d::PanelData{T}, tcodes::AbstractVector{<:Integer}=d.tcode;
+                  x_prev::Union{AbstractDict,Nothing}=nothing) -> PanelData{T}
+
+Invert FRED transformation codes group-by-group on a [`PanelData`](@ref) container.
+For difference-based codes, pass `x_prev` as a `Dict` mapping group index (`Int`) or group
+name (`String`) to an `m × n_vars` matrix of initial level rows.
+"""
+function inverse_tcode(d::PanelData{T}, tcodes::AbstractVector{<:Integer}=d.tcode;
+                       x_prev::Union{AbstractDict,Nothing}=nothing) where {T}
+    length(tcodes) == d.n_vars || throw(ArgumentError(
+        "tcodes length ($(length(tcodes))) must match n_vars ($(d.n_vars))"))
+    new_data = Matrix{T}(undef, d.T_obs, d.n_vars)
+    for g in 1:d.n_groups
+        mask = d.group_id .== g
+        gd = group_data(d, g)
+        xp_g = if x_prev === nothing
+            nothing
+        elseif haskey(x_prev, g)
+            x_prev[g]
+        elseif haskey(x_prev, d.group_names[g])
+            x_prev[d.group_names[g]]
+        else
+            nothing
+        end
+        gd_inv = inverse_tcode(gd, tcodes; x_prev=xp_g)
+        new_data[mask, :] = gd_inv.data
+    end
+    PanelData{T}(new_data, copy(d.varnames), d.frequency, ones(Int, d.n_vars),
+                 copy(d.group_id), copy(d.time_id),
+                 d.cohort_id === nothing ? nothing : copy(d.cohort_id),
+                 copy(d.group_names), d.n_groups, d.n_vars, d.T_obs, d.balanced,
+                 d.desc, copy(d.vardesc), copy(d.source_refs),
+                 d.time_labels === nothing ? nothing : copy(d.time_labels))
 end

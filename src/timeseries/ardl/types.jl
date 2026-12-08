@@ -99,7 +99,7 @@ re-parameterisation, and the bounds test are recovered from the stored OLS
 - Pesaran, M. H. & Shin, Y. (1999). *Econometrics and Economic Theory in the 20th Century*.
 - Pesaran, M. H., Shin, Y. & Smith, R. J. (2001). *Journal of Applied Econometrics* 16, 289–326.
 """
-mutable struct ARDLModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
+struct ARDLModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     y::Vector{T}
     X::Matrix{T}
     coef::Vector{T}
@@ -186,7 +186,7 @@ distributions are non-standard, so **no p-value is defined or reported**.
 - Pesaran, M. H., Shin, Y. & Smith, R. J. (2001). *Journal of Applied Econometrics* 16, 289–326.
 - Narayan, P. K. (2005). *Applied Economics* 37, 1979–1990.
 """
-struct ARDLBoundsTest{T<:AbstractFloat}
+struct ARDLBoundsTest{T<:AbstractFloat} <: StatsAPI.HypothesisTest
     fstat::T
     tstat::T
     k::Int
@@ -222,7 +222,7 @@ x^{-}_{j,t} = \\sum_{s\\le t}\\min(\\Delta x_{j,s},0), \\qquad x^{+}_{j,0}=x^{-}
 and the pair `(x⁺_j, x⁻_j)` replaces `x_j` in an ARDL conditional error-correction
 model. The enlarged design is estimated by the reused EV-08 [`estimate_ardl`](@ref)
 machinery, so the long-run coefficients, the ECM re-parameterisation, and the
-[`bounds_test`](@ref) all operate on the split regressors. Crucially, an
+[`test_bounds`](@ref) all operate on the split regressors. Crucially, an
 asymmetric regressor contributes **two** columns to the number-of-regressors `k`
 that indexes the Pesaran–Shin–Smith bounds table — the enlarged `k` is what the
 stored [`ARDLBoundsTest`](@ref) uses.
@@ -283,7 +283,7 @@ as an `F(1, n−K)` with the matching p-value.
 # References
 - Shin, Y., Yu, B. & Greenwood-Nimmo, M. (2014).
 """
-struct NARDLSymmetryTest{T<:AbstractFloat}
+struct NARDLSymmetryTest{T<:AbstractFloat} <: StatsAPI.HypothesisTest
     reg_index::Vector{Int}
     reg_names::Vector{String}
     lr_stat::Vector{T}

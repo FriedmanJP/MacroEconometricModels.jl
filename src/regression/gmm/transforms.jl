@@ -39,10 +39,10 @@ struct ParameterTransform{T<:AbstractFloat}
     end
 end
 
-ParameterTransform(lower::Vector{T}, upper::Vector{T}) where {T<:AbstractFloat} =
-    ParameterTransform{T}(lower, upper)
-ParameterTransform(lower::Vector{<:Real}, upper::Vector{<:Real}) =
-    ParameterTransform(Float64.(lower), Float64.(upper))
+ParameterTransform(lower::AbstractVector{<:Real}, upper::AbstractVector{<:Real}) =
+    let T = float(promote_type(eltype(lower), eltype(upper)))
+        ParameterTransform{T}(Vector{T}(lower), Vector{T}(upper))
+    end
 
 """
     to_unconstrained(pt::ParameterTransform, theta::AbstractVector) -> Vector

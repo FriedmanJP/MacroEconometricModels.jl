@@ -424,6 +424,8 @@ function estimate_sv(y::AbstractVector{T};
                      rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     _validate_data(y, "y")
+    dist ∈ (:normal, :student_t) || throw(ArgumentError(
+        "estimate_sv: dist must be :normal or :student_t; got :$dist"))
     n = length(y)
     n < 20 && throw(ArgumentError("Need at least 20 observations for SV model, got $n"))
     y_vec = Vector{T}(y)
@@ -464,7 +466,7 @@ function estimate_sv(y::AbstractVector{T};
 
     for iter in 1:total_iters
         # For Student-t: modify y_star to account for scale mixture
-        if dist == :studentt
+        if dist === :student_t
             @inbounds for t in 1:n
                 y_star_eff[t] = log(y_vec[t]^2 / lambda[t] + c)
             end
@@ -491,7 +493,7 @@ function estimate_sv(y::AbstractVector{T};
         end
 
         # Step 5 (Student-t): Draw λ_t and ν
-        if dist == :studentt
+        if dist === :student_t
             _ksc_draw_lambda!(lambda, y_vec, h, nu, rng)
             nu = _ksc_draw_nu(lambda, nu, rng)
         end

@@ -259,25 +259,25 @@ const MEM_IH = MacroEconometricModels
     # Optimal bandwidth
     # =========================================================================
 
-    @testset "optimal_bandwidth_nw" begin
+    @testset "optimal_bandwidth_andrews" begin
         rng = Xoshiro(9030)
         x = randn(rng, 100)
-        bw = MEM_IH.optimal_bandwidth_nw(x)
+        bw = MEM_IH.optimal_bandwidth_andrews(x)
         @test bw >= 0
         @test bw <= 100
 
         # Short vector
-        bw_short = MEM_IH.optimal_bandwidth_nw(randn(rng, 3))
+        bw_short = MEM_IH.optimal_bandwidth_andrews(randn(rng, 3))
         @test bw_short == 0
 
         # Multivariate
         X = randn(rng, 100, 3)
-        bw_multi = MEM_IH.optimal_bandwidth_nw(X)
+        bw_multi = MEM_IH.optimal_bandwidth_andrews(X)
         @test bw_multi >= 0
 
         # Empty multivariate
         X_empty = randn(rng, 100, 0)
-        bw_empty = MEM_IH.optimal_bandwidth_nw(X_empty)
+        bw_empty = MEM_IH.optimal_bandwidth_andrews(X_empty)
         @test bw_empty == 0
     end
 

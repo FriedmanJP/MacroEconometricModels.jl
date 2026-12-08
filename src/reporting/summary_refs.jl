@@ -343,8 +343,8 @@ refs(io::IO, ::GPHResult; kw...) = refs(io, _TYPE_REFS[:GPHResult]; kw...)
 refs(io::IO, ::LocalWhittleResult; kw...) = refs(io, _TYPE_REFS[:LocalWhittleResult]; kw...)
 
 # MIDAS (EV-01)
-refs(io::IO, ::MidasModel; kw...) = refs(io, _TYPE_REFS[:MidasModel]; kw...)
-refs(io::IO, ::MidasForecast; kw...) = refs(io, _TYPE_REFS[:MidasForecast]; kw...)
+refs(io::IO, ::MIDASModel; kw...) = refs(io, _TYPE_REFS[:MIDASModel]; kw...)
+refs(io::IO, ::MIDASForecast; kw...) = refs(io, _TYPE_REFS[:MIDASForecast]; kw...)
 
 # ARDL & bounds test (EV-08, #416)
 refs(io::IO, ::ARDLModel; kw...) = refs(io, _TYPE_REFS[:ARDLModel]; kw...)
@@ -368,7 +368,7 @@ refs(io::IO, ::ARCHModel; kw...) = refs(io, _TYPE_REFS[:ARCHModel]; kw...)
 refs(io::IO, ::GARCHModel; kw...) = refs(io, _TYPE_REFS[:GARCHModel]; kw...)
 refs(io::IO, ::EGARCHModel; kw...) = refs(io, _TYPE_REFS[:EGARCHModel]; kw...)
 refs(io::IO, ::GJRGARCHModel; kw...) = refs(io, _TYPE_REFS[:GJRGARCHModel]; kw...)
-refs(io::IO, ::GarchMidasModel; kw...) = refs(io, _TYPE_REFS[:GarchMidasModel]; kw...)
+refs(io::IO, ::GARCHMIDASModel; kw...) = refs(io, _TYPE_REFS[:GARCHMIDASModel]; kw...)
 refs(io::IO, ::FIGARCHModel; kw...) = refs(io, _TYPE_REFS[:FIGARCHModel]; kw...)
 refs(io::IO, ::FIEGARCHModel; kw...) = refs(io, _TYPE_REFS[:FIEGARCHModel]; kw...)
 refs(io::IO, ::IGARCHModel; kw...) = refs(io, _TYPE_REFS[:IGARCHModel]; kw...)
@@ -382,7 +382,7 @@ refs(io::IO, ::VolatilityForecast; kw...) = refs(io, _TYPE_REFS[:VolatilityForec
 refs(io::IO, ::ThresholdModel; kw...) = refs(io, _TYPE_REFS[:ThresholdModel]; kw...)
 refs(io::IO, ::HansenLinearityTest; kw...) = refs(io, _TYPE_REFS[:HansenLinearityTest]; kw...)
 refs(io::IO, ::STARModel; kw...) = refs(io, _TYPE_REFS[:STARModel]; kw...)
-refs(io::IO, ::MSRegModel; kw...) = refs(io, _TYPE_REFS[:MSRegModel]; kw...)
+refs(io::IO, ::MSModel; kw...) = refs(io, _TYPE_REFS[:MSModel]; kw...)
 
 # Nonparametric regression & density (EV-33, #441)
 refs(io::IO, ::KernelDensity; kw...) = refs(io, _TYPE_REFS[:KernelDensity]; kw...)
@@ -429,9 +429,9 @@ refs(io::IO, ::IdentifiabilityTestResult; kw...) = refs(io, [:lanne_meitz_saikko
 # Time series filters
 refs(io::IO, ::HPFilterResult; kw...) = refs(io, _TYPE_REFS[:HPFilterResult]; kw...)
 refs(io::IO, ::HamiltonFilterResult; kw...) = refs(io, _TYPE_REFS[:HamiltonFilterResult]; kw...)
-refs(io::IO, ::BeveridgeNelsonResult; kw...) = refs(io, _TYPE_REFS[:BeveridgeNelsonResult]; kw...)
-refs(io::IO, ::BaxterKingResult; kw...) = refs(io, _TYPE_REFS[:BaxterKingResult]; kw...)
-refs(io::IO, ::BoostedHPResult; kw...) = refs(io, _TYPE_REFS[:BoostedHPResult]; kw...)
+refs(io::IO, ::BeveridgeNelsonFilterResult; kw...) = refs(io, _TYPE_REFS[:BeveridgeNelsonFilterResult]; kw...)
+refs(io::IO, ::BaxterKingFilterResult; kw...) = refs(io, _TYPE_REFS[:BaxterKingFilterResult]; kw...)
+refs(io::IO, ::BoostedHPFilterResult; kw...) = refs(io, _TYPE_REFS[:BoostedHPFilterResult]; kw...)
 refs(io::IO, ::X13FilterResult; kw...) = refs(io, _TYPE_REFS[:X13FilterResult]; kw...)
 
 # Model comparison tests

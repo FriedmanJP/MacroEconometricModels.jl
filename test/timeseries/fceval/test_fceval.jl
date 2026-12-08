@@ -41,7 +41,7 @@
 #        MZ a=1.0153821443 b=0.5072146708 Wald=56.6178338080 se_a=0.2016127303 se_b=0.0668885259
 #     f1<-actual+e1; f2<-actual+e2; enc b2=0.8139118702 se=0.1795917105 t=4.5320124621
 
-using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
+using Test, MacroEconometricModels, StatsAPI, Random, LinearAlgebra, Statistics
 
 @testset "EV-39 Forecast Evaluation Suite" begin
     # Deterministic, cross-language-identical inputs
@@ -55,19 +55,22 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
     atol4 = 1e-4
 
     @testset "Diebold–Mariano vs R forecast::dm.test (HLN, t_{T-1})" begin
-        r11 = diebold_mariano(e1, e2; h=1, loss=:ad)
+        r11 = test_diebold_mariano(e1, e2; h=1, loss=:ad)
         @test isapprox(r11.statistic, 3.7679806064; atol=atol4)
         @test isapprox(r11.pvalue,    0.0002797289; atol=atol4)
 
-        r12 = diebold_mariano(e1, e2; h=1, loss=:se)
+        r12 = test_diebold_mariano(e1, e2; h=1, loss=:se)
         @test isapprox(r12.statistic, 4.6332224783; atol=atol4)
         @test isapprox(r12.pvalue,    0.0000109800; atol=atol4)
+        # 3-arg (actual, fc1, fc2) form matches 2-arg (e1, e2)
+        r12_3 = test_diebold_mariano(actual, f1, f2; h=1, loss=:se)
+        @test r12_3.statistic ≈ r12.statistic atol=1e-12
 
-        r41 = diebold_mariano(e1, e2; h=4, loss=:ad)
+        r41 = test_diebold_mariano(e1, e2; h=4, loss=:ad)
         @test isapprox(r41.statistic, 1.7155284767; atol=atol4)
         @test isapprox(r41.pvalue,    0.0893765404; atol=atol4)
 
-        r42 = diebold_mariano(e1, e2; h=4, loss=:se)
+        r42 = test_diebold_mariano(e1, e2; h=4, loss=:se)
         @test isapprox(r42.statistic, 2.0136524733; atol=atol4)
         @test isapprox(r42.pvalue,    0.0467599124; atol=atol4)
 
@@ -77,23 +80,23 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
     end
 
     @testset "DM without HLN uses N(0,1)" begin
-        rt = diebold_mariano(e1, e2; h=1, loss=:se, hln=true)
-        rn = diebold_mariano(e1, e2; h=1, loss=:se, hln=false)
+        rt = test_diebold_mariano(e1, e2; h=1, loss=:se, hln=true)
+        rn = test_diebold_mariano(e1, e2; h=1, loss=:se, hln=false)
         # HLN scales the h=1 stat by sqrt((n-1)/n)
         n = length(e1)
         @test isapprox(rt.statistic, rn.statistic * sqrt((n - 1) / n); rtol=1e-10)
         # normal p-value is smaller (thinner tails than t_{99})
         @test rn.pvalue < rt.pvalue
         # custom loss function equals :se
-        rc = diebold_mariano(e1, e2; h=1, loss=(x -> x^2))
+        rc = test_diebold_mariano(e1, e2; h=1, loss=(x -> x^2))
         @test isapprox(rc.statistic, rt.statistic; rtol=1e-12)
         @test rc.loss == :custom
     end
 
     @testset "DM alternatives" begin
-        rg = diebold_mariano(e1, e2; h=1, loss=:se, alternative=:greater)
-        rl = diebold_mariano(e1, e2; h=1, loss=:se, alternative=:less)
-        rtwo = diebold_mariano(e1, e2; h=1, loss=:se, alternative=:two_sided)
+        rg = test_diebold_mariano(e1, e2; h=1, loss=:se, alternative=:greater)
+        rl = test_diebold_mariano(e1, e2; h=1, loss=:se, alternative=:less)
+        rtwo = test_diebold_mariano(e1, e2; h=1, loss=:se, alternative=:two_sided)
         @test isapprox(rg.pvalue + rl.pvalue, 1.0; atol=1e-10)
         @test isapprox(rtwo.pvalue, 2 * rg.pvalue; atol=1e-10)   # positive stat
     end
@@ -141,7 +144,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
     end
 
     @testset "Mincer–Zarnowitz HAC Wald vs base-R sandwich (L=4)" begin
-        mz = mincer_zarnowitz(actual, fc; lags=4, kernel=:bartlett)
+        mz = test_mincer_zarnowitz(actual, fc; lags=4, kernel=:bartlett)
         @test isapprox(mz.a, 1.0153821443; atol=atol4)
         @test isapprox(mz.b, 0.5072146708; atol=atol4)
         @test isapprox(mz.se[1], 0.2016127303; atol=atol4)
@@ -151,13 +154,13 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
         @test occursin("Mincer", sprint(show, mz))
 
         # An (almost) efficient forecast: a≈0, b≈1, Wald small
-        mz_eff = mincer_zarnowitz(actual, actual .+ 1e-6 .* e1; lags=0)
+        mz_eff = test_mincer_zarnowitz(actual, actual .+ 1e-6 .* e1; lags=0)
         @test isapprox(mz_eff.a, 0.0; atol=1e-3)
         @test isapprox(mz_eff.b, 1.0; atol=1e-3)
     end
 
     @testset "Forecast encompassing (HLN 1998) vs base-R" begin
-        enc = forecast_encompassing(actual, f1, f2; lags=4, kernel=:bartlett)
+        enc = test_encompassing(actual, f1, f2; lags=4, kernel=:bartlett)
         @test isapprox(enc.b2, 0.8139118702; atol=atol4)
         @test isapprox(enc.se_b2, 0.1795917105; atol=atol4)
         @test isapprox(enc.tstat, 4.5320124621; atol=atol4)
@@ -175,8 +178,10 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
         f_big = 0.4 .* x                    # unrestricted (true signal)
         e_small = y .- f_small
         e_big = y .- f_big
-        f_adj = f_small .- f_big
-        cw = clark_west(e_small, e_big, f_adj; h=1)
+        cw = test_clark_west(e_small, e_big; h=1)
+        cw3 = test_clark_west(y, f_small, f_big; h=1)
+        @test cw3.statistic ≈ cw.statistic atol=1e-12
+        @test cw3.pvalue ≈ cw.pvalue atol=1e-12
         # The big model genuinely improves → CW should reject (one-sided greater)
         @test cw.statistic > 1.645
         @test cw.pvalue < 0.05
@@ -198,20 +203,20 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
         indiv_rmse = [rmse(F[:, j]) for j in 1:3]
         worst = maximum(indiv_rmse)
 
-        ceq = combine_forecasts(F, truth; method=:equal)
+        ceq = combine_forecasts(truth, F; method=:equal)
         @test isapprox(sum(ceq.weights), 1.0; atol=1e-12)
         @test all(ceq.weights .≈ 1/3)
         # PROPERTY: equal-weights beats the worst individual model on RMSE
         @test rmse(ceq.combined) < worst
 
-        cbg = combine_forecasts(F, truth; method=:bates_granger)
+        cbg = combine_forecasts(truth, F; method=:bates_granger)
         @test isapprox(sum(cbg.weights), 1.0; atol=1e-12)
         @test all(cbg.weights .> 0)
         # inverse-MSE: worst model gets the smallest weight
         @test argmin(cbg.weights) == argmax(cbg.mse)
         @test rmse(cbg.combined) < worst
 
-        cgr = combine_forecasts(F, truth; method=:granger_ramanathan)
+        cgr = combine_forecasts(truth, F; method=:granger_ramanathan)
         @test isapprox(sum(cgr.weights), 1.0; atol=1e-8)
         # GR minimizes in-sample SSR s.t. sum(w)=1 → its RMSE ≤ equal-weights RMSE
         @test rmse(cgr.combined) <= rmse(ceq.combined) + 1e-8
@@ -227,18 +232,18 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
     end
 
     @testset "input validation" begin
-        @test_throws DimensionMismatch diebold_mariano(e1, e2[1:end-1])
-        @test_throws ArgumentError diebold_mariano(e1, e2; h=0)
-        @test_throws ArgumentError combine_forecasts(hcat(f1, f2), actual; method=:bogus)
+        @test_throws DimensionMismatch test_diebold_mariano(e1, e2[1:end-1])
+        @test_throws ArgumentError test_diebold_mariano(e1, e2; h=0)
+        @test_throws ArgumentError combine_forecasts(actual, hcat(f1, f2); method=:bogus)
         @test_throws DimensionMismatch forecast_evaluate(actual, f1[1:end-1])
     end
 
     @testset "DIAG-04 constant and collinear forecast guards" begin
-        @test_throws DataValidationError mincer_zarnowitz(actual, fill(1.5, length(actual)))
-        @test_throws DataValidationError mincer_zarnowitz(actual, zeros(length(actual)))
+        @test_throws DataValidationError test_mincer_zarnowitz(actual, fill(1.5, length(actual)))
+        @test_throws DataValidationError test_mincer_zarnowitz(actual, zeros(length(actual)))
 
         err_mz = try
-            mincer_zarnowitz([1.0], [1.0])
+            test_mincer_zarnowitz([1.0], [1.0])
             nothing
         catch e
             e
@@ -246,13 +251,13 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
         @test err_mz isa SingularSystemError
         @test err_mz.cond !== nothing
 
-        @test_throws DataValidationError forecast_encompassing(actual, fill(1.0, length(actual)), f2)
-        @test_throws DataValidationError forecast_encompassing(actual, f1, fill(2.0, length(actual)))
-        @test_throws DataValidationError forecast_encompassing(actual, f1, f1)
-        @test_throws DataValidationError forecast_encompassing(actual, f1, f1 .+ 3.0)
+        @test_throws DataValidationError test_encompassing(actual, fill(1.0, length(actual)), f2)
+        @test_throws DataValidationError test_encompassing(actual, f1, fill(2.0, length(actual)))
+        @test_throws DataValidationError test_encompassing(actual, f1, f1)
+        @test_throws DataValidationError test_encompassing(actual, f1, f1 .+ 3.0)
 
         err_enc = try
-            forecast_encompassing(actual, f1, 2.0 .* f1 .+ 1.0)
+            test_encompassing(actual, f1, 2.0 .* f1 .+ 1.0)
             nothing
         catch e
             e
@@ -262,15 +267,15 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
     end
 
     @testset "RPT-04 unified forecast test displays (#974)" begin
-        dm = diebold_mariano(e1, e2; h=1, loss=:se)
-        mz = mincer_zarnowitz(actual, fc; lags=4, kernel=:bartlett)
-        enc = forecast_encompassing(actual, f1, f2; lags=4, kernel=:bartlett)
+        dm = test_diebold_mariano(e1, e2; h=1, loss=:se)
+        mz = test_mincer_zarnowitz(actual, fc; lags=4, kernel=:bartlett)
+        enc = test_encompassing(actual, f1, f2; lags=4, kernel=:bartlett)
         rng = Random.Xoshiro(97403)
         x = randn(rng, 200)
         y = 0.5 .* x .+ randn(rng, 200)
         f_s = fill(mean(y), 200)
         f_b = 0.5 .* x
-        cw = clark_west(y .- f_s, y .- f_b, f_s .- f_b; h=1)
+        cw = test_clark_west(y .- f_s, y .- f_b; h=1)
 
         for obj in (dm, cw, mz, enc)
             s = sprint(show, obj)

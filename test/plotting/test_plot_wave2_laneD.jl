@@ -494,7 +494,7 @@ end
             X = randn(rng, n, 2)
             y = X * [0.8, -0.5] .+ randn(rng, n)
             am = estimate_ardl(y, X; p=1, q=1, case=3)
-            bt = bounds_test(am)
+            bt = test_bounds(am)
             lr = long_run(am)
             for p in (plot_result(am), plot_result(bt), plot_result(lr))
                 check_plot(p)
@@ -545,7 +545,7 @@ end
             @test any(t -> occursin("θ", t), panel_titles(pns.html))
             yn = cumsum(randn(rng, 120))
             nm = estimate_nardl(yn, randn(rng, 120, 1); p=1, q=1)
-            check_plot(plot_result(symmetry_test(nm)))
+            check_plot(plot_result(test_symmetry(nm)))
         end
     end
 end

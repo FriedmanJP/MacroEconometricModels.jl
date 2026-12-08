@@ -42,21 +42,21 @@ using DataFrames  # nrow (no-op when fixtures.jl already loaded it)
     @testset "VAR sample autocovariance ≈ Lyapunov Γ₀" begin
         rng = Xoshiro(21)
         d = dgp_var(rng; T=20000)
-        G0 = lyapunov_gamma0(d.A[1], d.Sigma)
+        G0 = true_lyapunov_gamma0(d.A[1], d.Sigma)
         Yc = d.Y .- mean(d.Y, dims=1)
         Shat = (Yc' * Yc) / size(Yc, 1)
         # MC sd of autocov entries ≈ sqrt(ΓᵢᵢΓⱼⱼ/T_eff) ≈ 0.05; 4× margin.
         @test Shat ≈ G0 atol=0.2
     end
 
-    @testset "var_irf/var_fevd/var_hd identities" begin
+    @testset "true_var_irf/true_var_fevd/true_var_hd identities" begin
         rng = Xoshiro(22)
         d = dgp_var(rng; T=200, burn=0)  # starts at μ: HD identity is exact
-        irf = var_irf(d.A, d.B0, 8)
+        irf = true_var_irf(d.A, d.B0, 8)
         @test irf[1, :, :] ≈ d.B0  # Θ₀ = B0 exactly
-        fevd = var_fevd(d.A, d.B0, 8)
+        fevd = true_var_fevd(d.A, d.B0, 8)
         @test all(abs.(sum(fevd, dims=3) .- 1.0) .< 1e-12)  # rows sum to 1
-        hd = var_hd(d.A, d.B0, d.eps)
+        hd = true_var_hd(d.A, d.B0, d.eps)
         @test size(hd) == (200, 3, 3)
         # c = 0 here; HD sums to the demeaned path exactly (identity tolerance).
         @test dropdims(sum(hd, dims=3), dims=3) ≈ d.Y .- d.c' atol=1e-8
@@ -88,7 +88,7 @@ using DataFrames  # nrow (no-op when fixtures.jl already loaded it)
             @test length(gk.y) == 200 && length(gk.h) == 200
             @test all(gk.h .> 0)
         end
-        gt = dgp_garch_family(Xoshiro(26); innov=:t, T=200)
+        gt = dgp_garch_family(Xoshiro(26); dist=:student_t, T=200)
         @test length(gt.y) == 200
         # :arch ignores beta (default 0.88 must not make it explosive).
         ga = dgp_garch_family(Xoshiro(30); kind=:arch, omega=0.1,
@@ -109,7 +109,7 @@ using DataFrames  # nrow (no-op when fixtures.jl already loaded it)
             m = dgp_mgarch(Xoshiro(28); kind=kind, T=100)
             @test size(m.Y) == (100, 2) && size(m.H) == (100, 2, 2)
         end
-        md = dgp_midas(Xoshiro(29); T_lf=50)
+        md = dgp_midas(Xoshiro(29); T=50)
         @test length(md.y) == 50 && abs(sum(md.w_true) - 1.0) < 1e-12
     end
 
@@ -131,9 +131,9 @@ using DataFrames  # nrow (no-op when fixtures.jl already loaded it)
     end
 
     @testset "dgp_quantile_factors, dgp_qfavar & dgp_infinite_gdfm (#892, #900)" begin
-        qf1 = dgp_quantile_factors(Xoshiro(301); T_obs=120, N=30,
+        qf1 = dgp_quantile_factors(Xoshiro(301); T=120, N=30,
                                    location_factors=1, scale_factors=1, asym_factors=1)
-        qf2 = dgp_quantile_factors(Xoshiro(301); T_obs=120, N=30,
+        qf2 = dgp_quantile_factors(Xoshiro(301); T=120, N=30,
                                    location_factors=1, scale_factors=1, asym_factors=1)
         @test qf1.X == qf2.X
         @test size(qf1.X) == (120, 30)
@@ -142,20 +142,20 @@ using DataFrames  # nrow (no-op when fixtures.jl already loaded it)
         @test size(qf1.true_factors(0.1)) == (120, 3)
         @test size(qf1.true_loadings(0.1)) == (30, 3)
 
-        qfv1 = dgp_qfavar(Xoshiro(302); T_obs=100, N=20, r=2, p=1, n_key=1)
-        qfv2 = dgp_qfavar(Xoshiro(302); T_obs=100, N=20, r=2, p=1, n_key=1)
+        qfv1 = dgp_qfavar(Xoshiro(302); T=100, N=20, r=2, p=1, n_key=1)
+        qfv2 = dgp_qfavar(Xoshiro(302); T=100, N=20, r=2, p=1, n_key=1)
         @test qfv1.X_panel == qfv2.X_panel
         @test size(qfv1.X_panel) == (100, 20)
         @test size(qfv1.Y_key) == (100, 1)
         @test qfv1.X_panel[:, 1:1] == qfv1.Y_key
 
-        ig1 = dgp_infinite_gdfm(Xoshiro(303); T_obs=100, N=20, q=2)
-        ig2 = dgp_infinite_gdfm(Xoshiro(303); T_obs=100, N=20, q=2)
+        ig1 = dgp_infinite_gdfm(Xoshiro(303); T=100, N=20, q=2)
+        ig2 = dgp_infinite_gdfm(Xoshiro(303); T=100, N=20, q=2)
         @test ig1.X == ig2.X
         @test size(ig1.X) == (100, 20)
         @test size(ig1.irf_true) == (41, 20, 2)
         @test size(ig1.spectral_density) == (20, 20, 33)
-        ig_i1 = dgp_infinite_gdfm(Xoshiro(304); T_obs=100, N=20, q=2, n_permanent=1)
+        ig_i1 = dgp_infinite_gdfm(Xoshiro(304); T=100, N=20, q=2, n_permanent=1)
         @test ig_i1.n_permanent == 1 && size(ig_i1.X) == (100, 20)
     end
 
@@ -171,7 +171,7 @@ using DataFrames  # nrow (no-op when fixtures.jl already loaded it)
         end
         # MM aggregate of the returned monthly factors ≈ quarterly signal
         # within the idiosyncratic noise (sd 0.2; 5 sd bound), on observed dates.
-        mm = mm_aggregate(mp.F, mp.Lambda_Q)
+        mm = true_mm_aggregate(mp.F, mp.Lambda_Q)
         obs = [i for i in 5:115 if mod(200 + i, 3) == 0]
         @test maximum(abs.(mp.Y[obs, nM + 1] .- mm[obs, 1])) < 1.0
     end
@@ -209,7 +209,7 @@ using DataFrames  # nrow (no-op when fixtures.jl already loaded it)
         sv = dgp_state_dependent_var(Xoshiro(41); T=200)
         @test size(sv.Y) == (200, 2) && length(sv.G) == 200
         @test size(sv.irf_exp) == (13, 2, 2)
-        pr = dgp_propensity(Xoshiro(42); n=500)
+        pr = dgp_propensity(Xoshiro(42); N=500)
         @test length(pr.Y) == 500 && pr.att == 1.0
         ha = dgp_hac(Xoshiro(48); rho=0.5, T=500, k=2)
         @test size(ha.X) == (500, 3) && length(ha.u) == 500
@@ -277,12 +277,12 @@ using DataFrames  # nrow (no-op when fixtures.jl already loaded it)
         for kind in (:ols, :hc, :cluster, :iv, :logit, :probit, :ordered,
                      :mlogit, :poisson, :nb, :tobit, :truncreg, :heckman,
                      :qreg, :rdd)
-            d = dgp_cross_section(Xoshiro(55); kind=kind, n=300)
+            d = dgp_cross_section(Xoshiro(55); kind=kind, N=300)
             @test kind === :truncreg ? 0 < length(d.y) < 300 : length(d.y) == 300
         end
-        lo = dgp_cross_section(Xoshiro(56); kind=:logit, n=2000)
-        @test length(logit_ame(lo.X, lo.beta)) == 2
-        @test length(probit_ame(lo.X, lo.beta)) == 2
+        lo = dgp_cross_section(Xoshiro(56); kind=:logit, N=2000)
+        @test length(true_logit_ame(lo.X, lo.beta)) == 2
+        @test length(true_probit_ame(lo.X, lo.beta)) == 2
     end
 
     @testset "dgp_panel / dgp_staggered_did" begin
@@ -308,9 +308,9 @@ using DataFrames  # nrow (no-op when fixtures.jl already loaded it)
     end
 
     @testset "dgp_gmm / dgp_pce_draws / dgp_dsge_observed" begin
-        g = dgp_gmm(Xoshiro(60); n=200)
+        g = dgp_gmm(Xoshiro(60); N=200)
         @test length(g.y) == 200 && size(g.Z, 2) == 3
-        go = dgp_gmm(Xoshiro(61); kind=:ols, n=200)
+        go = dgp_gmm(Xoshiro(61); kind=:ols, N=200)
         @test length(go.y) == 200
         ce = dgp_pce_draws(Xoshiro(62), [1.0, 2.0, 3.0]; sd=0.1)
         @test size(ce.draws) == (500, 3)
@@ -334,9 +334,9 @@ using DataFrames  # nrow (no-op when fixtures.jl already loaded it)
         @test size(do_.y_obs) == (50, 2)
     end
 
-    @testset "arma_spectrum peaks at the AR(2) frequency" begin
+    @testset "true_arma_spectrum peaks at the AR(2) frequency" begin
         fr = collect(range(0, pi; length=256))
-        sp = arma_spectrum([2 * 0.9 * cos(2pi / 8), -0.9^2], Float64[], 1.0, fr)
+        sp = true_arma_spectrum([2 * 0.9 * cos(2pi / 8), -0.9^2], Float64[], 1.0, fr)
         _, imax = findmax(sp)
         @test abs(fr[imax] - 2pi / 8) < 2pi / 256 * 2  # within 2 bins
     end

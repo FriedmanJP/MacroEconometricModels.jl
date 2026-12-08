@@ -966,7 +966,7 @@ function test_coibion_gorodnichenko(
     beta_ols = (X' * X) \ (X' * fe)
     resid = fe .- X * beta_ols
 
-    bw = hac_lags === :auto ? optimal_bandwidth_nw(resid; kernel=:bartlett) : Int(hac_lags)
+    bw = hac_lags === :auto ? optimal_bandwidth_andrews(resid; kernel=:bartlett) : Int(hac_lags)
     V = bw == 0 ?
         white_vcov(X, resid; variant=:hc0) :
         newey_west(X, resid; bandwidth=bw, kernel=:bartlett)

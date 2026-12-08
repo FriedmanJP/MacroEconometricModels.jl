@@ -13,11 +13,11 @@ unrestricted U-MIDAS lag polynomial.
 
 
 # =============================================================================
-# MidasModel — restricted MIDAS / ADL-MIDAS / U-MIDAS
+# MIDASModel — restricted MIDAS / ADL-MIDAS / U-MIDAS
 # =============================================================================
 
 """
-    MidasModel{T} <: StatsAPI.RegressionModel
+    MIDASModel{T} <: StatsAPI.RegressionModel
 
 Mixed-data-sampling (MIDAS) regression of a low-frequency target on `K`
 high-frequency lags aggregated through a weighting function `w(θ)`, optionally
@@ -60,7 +60,7 @@ dropped and the `K` lags enter with unrestricted coefficients (plain OLS).
 - Andreou, Ghysels & Kourtellos (2010). *JBES* 28(4), 493-524.
 - Foroni, Marcellino & Schumacher (2015). *JRSS-A* 178(1), 57-82 (U-MIDAS).
 """
-struct MidasModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
+struct MIDASModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     y::Vector{T}
     Xlags::Matrix{T}
     Wlin::Matrix{T}
@@ -88,32 +88,32 @@ struct MidasModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     dates::Union{Nothing,Vector{String}}
 end
 
-MidasModel{T}(y, Xlags, Wlin, theta, beta, vcov_mat, weights_kind, m, K, p_ar,
+MIDASModel{T}(y, Xlags, Wlin, theta, beta, vcov_mat, weights_kind, m, K, p_ar,
               poly_degree, h, w, fitted, residuals, ssr, sigma2, r2, adj_r2,
               loglik, aic, bic, varnames, converged) where {T<:AbstractFloat} =
-    MidasModel{T}(y, Xlags, Wlin, theta, beta, vcov_mat, weights_kind, m, K, p_ar,
+    MIDASModel{T}(y, Xlags, Wlin, theta, beta, vcov_mat, weights_kind, m, K, p_ar,
                   poly_degree, h, w, fitted, residuals, ssr, sigma2, r2, adj_r2,
                   loglik, aic, bic, varnames, converged, nothing)
 
 # --- StatsAPI interface -------------------------------------------------------
 
-StatsAPI.coef(m::MidasModel) = vcat(m.beta, m.theta)
-StatsAPI.vcov(m::MidasModel) = m.vcov_mat
-StatsAPI.residuals(m::MidasModel) = m.residuals
-StatsAPI.predict(m::MidasModel) = m.fitted
-StatsAPI.fitted(m::MidasModel) = m.fitted
-StatsAPI.nobs(m::MidasModel) = length(m.y)
-StatsAPI.dof(m::MidasModel) = length(m.beta) + length(m.theta)
-StatsAPI.dof_residual(m::MidasModel) = length(m.y) - StatsAPI.dof(m)
-StatsAPI.loglikelihood(m::MidasModel) = m.loglik
-StatsAPI.aic(m::MidasModel) = m.aic
-StatsAPI.bic(m::MidasModel) = m.bic
-StatsAPI.r2(m::MidasModel) = m.r2
-StatsAPI.islinear(::MidasModel) = false
-StatsAPI.stderror(m::MidasModel) = sqrt.(abs.(diag(m.vcov_mat)))
+StatsAPI.coef(m::MIDASModel) = vcat(m.beta, m.theta)
+StatsAPI.vcov(m::MIDASModel) = m.vcov_mat
+StatsAPI.residuals(m::MIDASModel) = m.residuals
+StatsAPI.predict(m::MIDASModel) = m.fitted
+StatsAPI.fitted(m::MIDASModel) = m.fitted
+StatsAPI.nobs(m::MIDASModel) = length(m.y)
+StatsAPI.dof(m::MIDASModel) = length(m.beta) + length(m.theta)
+StatsAPI.dof_residual(m::MIDASModel) = length(m.y) - StatsAPI.dof(m)
+StatsAPI.loglikelihood(m::MIDASModel) = m.loglik
+StatsAPI.aic(m::MIDASModel) = m.aic
+StatsAPI.bic(m::MIDASModel) = m.bic
+StatsAPI.r2(m::MIDASModel) = m.r2
+StatsAPI.islinear(::MIDASModel) = false
+StatsAPI.stderror(m::MIDASModel) = sqrt.(abs.(diag(m.vcov_mat)))
 
-"""Confidence intervals for MidasModel parameters `[β; θ]` (t-distribution, default 68%)."""
-function StatsAPI.confint(m::MidasModel{T}; level::Real=DEFAULT_CI_MACRO) where {T}
+"""Confidence intervals for MIDASModel parameters `[β; θ]` (t-distribution, default 68%)."""
+function StatsAPI.confint(m::MIDASModel{T}; level::Real=DEFAULT_CI_MACRO) where {T}
     lv = _validate_conf_level(level)
     dof_r = max(StatsAPI.dof_residual(m), 1)
     crit = T(quantile(TDist(dof_r), 1 - (1 - lv) / 2))
@@ -123,12 +123,12 @@ function StatsAPI.confint(m::MidasModel{T}; level::Real=DEFAULT_CI_MACRO) where 
 end
 
 """
-    midas_weights(m::MidasModel) -> Vector
+    midas_weights(m::MIDASModel) -> Vector
 
 Return the realized weight curve `w(θ̂)` (length `K`, most-recent-first). For
 `:umidas` models this is the vector of unrestricted lag coefficients.
 """
-midas_weights(m::MidasModel) = m.w
+midas_weights(m::MIDASModel) = m.w
 
 """
     midas_weights(theta, K; kind=:expalmon) -> Vector
@@ -143,11 +143,11 @@ function midas_weights(theta::AbstractVector, K::Int; kind::Symbol=:expalmon)
 end
 
 # =============================================================================
-# MidasForecast — direct multi-step point forecast + NLS prediction interval
+# MIDASForecast — direct multi-step point forecast + NLS prediction interval
 # =============================================================================
 
 """
-    MidasForecast{T} <: AbstractForecastResult{T}
+    MIDASForecast{T} <: AbstractForecastResult{T}
 
 Direct `h`-step MIDAS forecast with a Gaussian NLS prediction interval.
 
@@ -158,7 +158,7 @@ Direct `h`-step MIDAS forecast with a Gaussian NLS prediction interval.
 - `horizon::Int` — direct forecast horizon
 - `conf_level::T` — nominal coverage (e.g. 0.95)
 """
-struct MidasForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
+struct MIDASForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     forecast::Vector{T}
     ci_lower::Vector{T}
     ci_upper::Vector{T}

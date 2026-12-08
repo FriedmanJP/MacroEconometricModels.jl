@@ -31,6 +31,7 @@
 
 using Test
 using MacroEconometricModels
+using StatsAPI
 using Random
 using Statistics
 using LinearAlgebra
@@ -141,7 +142,7 @@ end
     @testset "Large-γ nesting: STAR → SETAR indicator" begin
         y = _sim_sharp_setar(n=600, gamma=0.2, seed=7)
         m = estimate_star(y, 1; d=1, type=:lstr1)
-        st = estimate_setar(y, 1, 1; linearity=false)
+        st = estimate_setar(y, 1; d=1, linearity=false)
 
         # Both use the effective sample t = 2:n (p=1, d=1), s_t = y_{t-1}.
         star_reg = m.G .> 0.5
@@ -154,10 +155,12 @@ end
     end
 
     # -------------------------------------------------------------------------
-    @testset "star_linearity_test — size and power" begin
+    @testset "test_star_linearity — size and power" begin
         # Power: rejects on the LSTR1 DGP.
         y = _sim_lstar(n=400, gamma=8.0, seed=101)
-        lt = star_linearity_test(y, 1; d=1)
+        lt = test_star_linearity(y, 1; d=1)
+        @test lt isa STARLinearityTest
+        @test lt isa StatsAPI.HypothesisTest
         @test lt.df == 3                        # 3p = 3 for p=1
         @test lt.stat > 0 && lt.fstat > 0
         @test 0 <= lt.pvalue <= 1 && 0 <= lt.fpvalue <= 1
@@ -170,7 +173,7 @@ end
         rej_f = 0
         for r in 1:R
             yy = _sim_ar1_star(n=300, phi=0.5, seed=1000 + r)
-            ltr = star_linearity_test(yy, 1; d=1)
+            ltr = test_star_linearity(yy, 1; d=1)
             ltr.pvalue < 0.05 && (rej_chi += 1)
             ltr.fpvalue < 0.05 && (rej_f += 1)
         end
@@ -182,7 +185,7 @@ end
         pw = 0
         for r in 1:150
             yy = _sim_lstar(n=250, gamma=8.0, seed=2000 + r)
-            star_linearity_test(yy, 1; d=1).pvalue < 0.05 && (pw += 1)
+            test_star_linearity(yy, 1; d=1).pvalue < 0.05 && (pw += 1)
         end
         @test pw / 150 > 0.9
     end
@@ -297,7 +300,7 @@ end
         @test_throws ArgumentError estimate_star(y, 1; type=:bogus)  # bad type
         @test_throws DimensionMismatch estimate_star(y, 1; s=randn(Xoshiro(295), 10))  # s length
         @test_throws ArgumentError estimate_star(fill(1.0, 100), 1)  # zero-variance s
-        @test_throws ArgumentError star_linearity_test(y, 0)
+        @test_throws ArgumentError test_star_linearity(y, 0)
     end
 
     @testset "RPT-03 Nonlinear display, _yesno booleans, and dates propagation" begin

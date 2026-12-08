@@ -202,7 +202,7 @@ GJRGARCHModel(y::Vector{T}, p::Int, q::Int, mu::T, omega::T,
 # =============================================================================
 
 """
-    GarchMidasModel{T} <: AbstractVolatilityModel
+    GARCHMIDASModel{T} <: AbstractVolatilityModel
 
 GARCH-MIDAS model (Engle, Ghysels & Sohn 2013) decomposing the conditional
 variance of a high-frequency return `r_{i,t}` into a **short-run** unit-mean
@@ -236,7 +236,7 @@ where `i` indexes the high-frequency observation, `t` its low-frequency block,
 - `standardized_residuals::Vector{T}` — z = (r−μ)/√σ²
 - `variance_ratio::T` — VR = Var(log τ)/Var(log σ²), long-run variation share
 - `K::Int` — number of MIDAS lags
-- `m_freq::Int` — high-to-low frequency ratio (HF obs per LF block)
+- `m::Int` — high-to-low frequency ratio (HF obs per LF block)
 - `n_blocks::Int` — number of complete low-frequency blocks
 - `rv::Symbol` — `:macro` or `:realized`
 - `span::Symbol` — `:fixed` (calendar-block τ) or `:rolling` (rolling-RV τ)
@@ -249,7 +249,7 @@ where `i` indexes the high-frequency observation, `t` its low-frequency block,
 # References
 - Engle, Ghysels & Sohn (2013). *Review of Economics and Statistics* 95(3), 776-797.
 """
-struct GarchMidasModel{T<:AbstractFloat} <: AbstractVolatilityModel
+struct GARCHMIDASModel{T<:AbstractFloat} <: AbstractVolatilityModel
     y::Vector{T}
     x_lf::Vector{T}
     mu::T
@@ -267,7 +267,7 @@ struct GarchMidasModel{T<:AbstractFloat} <: AbstractVolatilityModel
     standardized_residuals::Vector{T}
     variance_ratio::T
     K::Int
-    m_freq::Int
+    m::Int
     n_blocks::Int
     rv::Symbol
     span::Symbol
@@ -279,6 +279,55 @@ struct GarchMidasModel{T<:AbstractFloat} <: AbstractVolatilityModel
     iterations::Int
     param_vcov::Matrix{T}
 end
+
+"""
+    GARCHMIDASForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
+
+Out-of-sample `h`-step-ahead conditional variance forecast returned by
+`forecast(m::GARCHMIDASModel, h)`.
+
+# Fields
+- `forecast::Vector{T}`: total conditional variance forecast `τ · g` (length `h`)
+- `long_run::Vector{T}`: long-run variance component `τ` (length `h`)
+- `short_run::Vector{T}`: short-run mean-reverting component `g` (length `h`)
+- `horizon::Int`: forecast horizon `h`
+"""
+struct GARCHMIDASForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
+    forecast::Vector{T}
+    long_run::Vector{T}
+    short_run::Vector{T}
+    horizon::Int
+end
+
+point_forecast(fc::GARCHMIDASForecast) = fc.forecast
+point_estimate(fc::GARCHMIDASForecast) = fc.forecast
+has_uncertainty(::GARCHMIDASForecast) = false
+uncertainty_bounds(::GARCHMIDASForecast) = nothing
+lower_bound(::GARCHMIDASForecast) = nothing
+upper_bound(::GARCHMIDASForecast) = nothing
+
+function Base.show(io::IO, fc::GARCHMIDASForecast{T}) where {T}
+    if get(io, :compact, false)
+        print(io, "GARCHMIDASForecast{$T}(horizon=$(fc.horizon))")
+        return nothing
+    end
+    data = Matrix{Any}(undef, fc.horizon, 4)
+    for k in 1:fc.horizon
+        data[k, 1] = k
+        data[k, 2] = _fmt(fc.forecast[k])
+        data[k, 3] = _fmt(fc.long_run[k])
+        data[k, 4] = _fmt(fc.short_run[k])
+    end
+    _pretty_table(io, data;
+        title = "GARCH-MIDAS Variance Forecast (h=$(fc.horizon))",
+        column_labels = ["Horizon", "Total Var", "Long-Run τ", "Short-Run g"],
+        alignment = [:r, :r, :r, :r])
+    return nothing
+end
+
+Base.show(io::IO, ::MIME"text/plain", fc::GARCHMIDASForecast) = show(io, fc)
+report(fc::GARCHMIDASForecast) = show(stdout, fc)
+report(io::IO, fc::GARCHMIDASForecast) = show(io, fc)
 
 # =============================================================================
 # FIGARCH / FIEGARCH Model Types (EV-14, #422)
@@ -541,38 +590,38 @@ Base.show(io::IO, m::GJRGARCHModel) =
 # =============================================================================
 
 """Short-run persistence α+β of a GARCH-MIDAS model."""
-persistence(m::GarchMidasModel) = m.alpha + m.beta
+persistence(m::GARCHMIDASModel) = m.alpha + m.beta
 
-function halflife(m::GarchMidasModel)
+function halflife(m::GARCHMIDASModel)
     p = persistence(m)
     (p <= zero(p) || p >= one(p)) && return Inf
     log(typeof(p)(0.5)) / log(p)
 end
 
 """Number of retained (non-ragged) high-frequency observations."""
-StatsAPI.nobs(m::GarchMidasModel) = length(m.ret_idx)
+StatsAPI.nobs(m::GARCHMIDASModel) = length(m.ret_idx)
 """Coefficient vector `[μ, α, β, m, θ, w]`."""
-StatsAPI.coef(m::GarchMidasModel) = [m.mu, m.alpha, m.beta, m.m_const, m.theta, m.w]
+StatsAPI.coef(m::GARCHMIDASModel) = [m.mu, m.alpha, m.beta, m.m_const, m.theta, m.w]
 """Retained raw residuals ``r_{i,t}-\\mu``."""
-StatsAPI.residuals(m::GarchMidasModel) = m.residuals
+StatsAPI.residuals(m::GARCHMIDASModel) = m.residuals
 """Total conditional variance series ``\\hat{\\sigma}^2 = \\tau g``."""
-StatsAPI.predict(m::GarchMidasModel) = m.conditional_variance
+StatsAPI.predict(m::GARCHMIDASModel) = m.conditional_variance
 """Maximized (quasi) log-likelihood."""
-StatsAPI.loglikelihood(m::GarchMidasModel) = m.loglik
+StatsAPI.loglikelihood(m::GARCHMIDASModel) = m.loglik
 """Akaike Information Criterion."""
-StatsAPI.aic(m::GarchMidasModel) = m.aic
+StatsAPI.aic(m::GARCHMIDASModel) = m.aic
 """Bayesian Information Criterion."""
-StatsAPI.bic(m::GarchMidasModel) = m.bic
+StatsAPI.bic(m::GARCHMIDASModel) = m.bic
 """Number of estimated parameters: 6 `[μ, α, β, m, θ, w]`."""
-StatsAPI.dof(::GarchMidasModel) = 6
+StatsAPI.dof(::GARCHMIDASModel) = 6
 """Residual degrees of freedom."""
-StatsAPI.dof_residual(m::GarchMidasModel) = length(m.ret_idx) - 6
+StatsAPI.dof_residual(m::GARCHMIDASModel) = length(m.ret_idx) - 6
 """`false` — GARCH-MIDAS is nonlinear."""
-StatsAPI.islinear(::GarchMidasModel) = false
+StatsAPI.islinear(::GARCHMIDASModel) = false
 
-Base.show(io::IO, m::GarchMidasModel) = _show_garch_midas_header(io, m)
+Base.show(io::IO, m::GARCHMIDASModel) = _show_garch_midas_header(io, m)
 
-function _show_garch_midas_header(io::IO, m::GarchMidasModel{T}) where {T}
+function _show_garch_midas_header(io::IO, m::GARCHMIDASModel{T}) where {T}
     banner = m.converged ? nothing :
         "Warning: Optimization did not converge; parameter estimates may not reflect the optimum."
     left_spec = Pair[
@@ -589,7 +638,7 @@ function _show_garch_midas_header(io::IO, m::GarchMidasModel{T}) where {T}
         "AIC"            => _fmt(m.aic; digits=4),
         "BIC"            => _fmt(m.bic; digits=4),
     ]
-    _estimation_header(io, "GARCH-MIDAS ($(m.rv), span=$(m.span), K=$(m.K), m=$(m.m_freq))",
+    _estimation_header(io, "GARCH-MIDAS ($(m.rv), span=$(m.span), K=$(m.K), m=$(m.m))",
                        left_spec, right_spec; banner_warning=banner)
 
     se = try

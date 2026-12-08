@@ -25,7 +25,7 @@ References:
 # =============================================================================
 
 """
-    boosted_hp(y::AbstractVector; lambda=1600.0, stopping=:BIC, max_iter=100, sig_p=0.05) -> BoostedHPResult
+    filter_boosted_hp(y::AbstractVector; lambda=1600.0, stopping=:bic, max_iter=100, alpha=0.05) -> BoostedHPFilterResult
 
 Apply the boosted HP filter (Phillips & Shi 2021) for improved trend estimation.
 
@@ -34,9 +34,9 @@ At each iteration, the cycle is decomposed again and the newly estimated
 "trend of the cycle" is added back to the overall trend.
 
 # Stopping criteria
-- `:ADF` — Stop when the ADF test rejects the null of a unit root in the cycle
-  at significance level `sig_p` (recommended for detecting stationarity)
-- `:BIC` — Stop when the Phillips-Shi information criterion increases
+- `:adf` — Stop when the ADF test rejects the null of a unit root in the cycle
+  at significance level `alpha` (recommended for detecting stationarity)
+- `:bic` — Stop when the Phillips-Shi information criterion increases
   (balances variance reduction against effective degrees of freedom)
 - `:fixed` — Run all `max_iter` iterations
 
@@ -45,38 +45,39 @@ At each iteration, the cycle is decomposed again and the newly estimated
 
 # Keywords
 - `lambda::Real=1600.0`: HP smoothing parameter
-- `stopping::Symbol=:BIC`: Stopping criterion (`:ADF`, `:BIC`, or `:fixed`)
+- `stopping::Symbol=:bic`: Stopping criterion (`:adf`, `:bic`, or `:fixed`)
 - `max_iter::Int=100`: Maximum number of boosting iterations
-- `sig_p::Real=0.05`: Significance level for ADF stopping criterion
+- `alpha::Real=0.05`: Significance level for ADF stopping criterion (`0 < alpha < 1`)
 
 # Returns
-- `BoostedHPResult{T}` with fields `trend`, `cycle`, `lambda`, `iterations`,
+- `BoostedHPFilterResult{T}` with fields `trend`, `cycle`, `lambda`, `iterations`,
   `stopping`, `bic_path`, `adf_pvalues`, `T_obs`
 
 # Examples
 ```julia
 y = cumsum(randn(200))
-result = boosted_hp(y)                              # BIC stopping (default)
-result = boosted_hp(y; stopping=:ADF, sig_p=0.05)   # ADF stopping
-result = boosted_hp(y; stopping=:fixed, max_iter=5)  # fixed iterations
+result = filter_boosted_hp(y)                             # BIC stopping (default)
+result = filter_boosted_hp(y; stopping=:adf, alpha=0.05)  # ADF stopping
+result = filter_boosted_hp(y; stopping=:fixed, max_iter=5)
 ```
 
 # References
 - Phillips, P. C. B., & Shi, Z. (2021). *IER* 62(2): 521–570.
 - Mei, Z., Phillips, P. C. B., & Shi, Z. (2024). *JAE* 39(7): 1260–1281.
 """
-function boosted_hp(y::AbstractVector{T}; lambda::Real=T(1600),
-                    stopping::Symbol=:BIC, max_iter::Int=100,
-                    sig_p::Real=T(0.05)) where {T<:AbstractFloat}
+function filter_boosted_hp(y::AbstractVector{T}; lambda::Real=T(1600),
+                           stopping::Symbol=:bic, max_iter::Int=100,
+                           alpha::Real=T(0.05)) where {T<:AbstractFloat}
     T_obs = length(y)
     T_obs < 3 && throw(ArgumentError("Boosted HP requires at least 3 observations, got $T_obs"))
     lambda < 0 && throw(ArgumentError("lambda must be non-negative, got $lambda"))
     max_iter < 1 && throw(ArgumentError("max_iter must be positive, got $max_iter"))
-    stopping ∈ (:ADF, :BIC, :fixed) || throw(ArgumentError(
-        "stopping must be :ADF, :BIC, or :fixed, got :$stopping"))
+    (0 < alpha < 1) || throw(ArgumentError("alpha must lie in (0, 1), got $alpha"))
+    stopping ∈ (:adf, :bic, :fixed) || throw(ArgumentError(
+        "stopping must be :adf, :bic, or :fixed, got :$stopping"))
 
     lam = T(lambda)
-    sig = T(sig_p)
+    sig = T(alpha)
     yv = Vector{T}(y)
 
     # Build HP smoother matrix and factorize once
@@ -84,7 +85,7 @@ function boosted_hp(y::AbstractVector{T}; lambda::Real=T(1600),
     F = cholesky(A)
 
     # Pre-compute eigenvalues of (I − S) for Phillips-Shi IC
-    eig_ImS = stopping == :BIC ? _eigenvalues_I_minus_S(T_obs, lam) : T[]
+    eig_ImS = stopping == :bic ? _eigenvalues_I_minus_S(T_obs, lam) : T[]
 
     # Initial HP decomposition
     tau = Vector{T}(F \ yv)
@@ -97,13 +98,13 @@ function boosted_hp(y::AbstractVector{T}; lambda::Real=T(1600),
     best_iter = 1
 
     # Variance of first HP cycle (IC denominator, computed once)
-    var_cyc_hp = stopping == :BIC ? var(cyc) : zero(T)
+    var_cyc_hp = stopping == :bic ? var(cyc) : zero(T)
 
-    if stopping == :BIC
+    if stopping == :bic
         bic_val = _phillips_shi_ic(var(cyc), var_cyc_hp, eig_ImS, T_obs, 1)
         push!(bic_path, bic_val)
         best_bic = bic_val
-    elseif stopping == :ADF
+    elseif stopping == :adf
         pval = _adf_pvalue(cyc)
         push!(adf_pvals, pval)
     end
@@ -116,7 +117,7 @@ function boosted_hp(y::AbstractVector{T}; lambda::Real=T(1600),
         tau = yv .- cyc
         n_iter = iter
 
-        if stopping == :BIC
+        if stopping == :bic
             bic_val = _phillips_shi_ic(var(cyc), var_cyc_hp, eig_ImS, T_obs, iter)
             push!(bic_path, bic_val)
             if bic_val < best_bic
@@ -128,7 +129,7 @@ function boosted_hp(y::AbstractVector{T}; lambda::Real=T(1600),
                 # IC increased: stop at previous iteration
                 break
             end
-        elseif stopping == :ADF
+        elseif stopping == :adf
             pval = _adf_pvalue(cyc)
             push!(adf_pvals, pval)
             if pval < sig
@@ -146,19 +147,19 @@ function boosted_hp(y::AbstractVector{T}; lambda::Real=T(1600),
         best_cyc = cyc
         best_tau = tau
         best_iter = n_iter
-    elseif stopping == :ADF && isempty(adf_pvals) == false && all(p -> p >= sig, adf_pvals)
+    elseif stopping == :adf && isempty(adf_pvals) == false && all(p -> p >= sig, adf_pvals)
         # ADF never rejected: use last iteration
         best_cyc = cyc
         best_tau = tau
         best_iter = n_iter
     end
 
-    BoostedHPResult(best_tau, best_cyc, lam, best_iter, stopping,
-                     bic_path, adf_pvals, T_obs)
+    BoostedHPFilterResult(best_tau, best_cyc, lam, best_iter, stopping,
+                          bic_path, adf_pvals, T_obs)
 end
 
 # Float64 fallback for non-float input
-boosted_hp(y::AbstractVector; kwargs...) = boosted_hp(Float64.(y); kwargs...)
+filter_boosted_hp(y::AbstractVector; kwargs...) = filter_boosted_hp(Float64.(y); kwargs...)
 
 # =============================================================================
 # Internal helpers

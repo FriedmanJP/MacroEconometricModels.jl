@@ -340,7 +340,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
             rng = Xoshiro(7600 + r)
             dmc = dgp_var(rng; T=Tmc)
             mmc = estimate_var(dmc.Y, 1)
-            truth = var_irf(dmc.A, dmc.B0, Hmc - 1)
+            truth = true_var_irf(dmc.A, dmc.B0, Hmc - 1)
             b = irf(mmc, Hmc; method=:cholesky, ci_method=:bootstrap, n_boot=100,
                     conf_level=0.90, seed=7600 + r, stationary_only=true)
             t = irf(mmc, Hmc; method=:cholesky, ci_method=:theoretical, n_boot=300,

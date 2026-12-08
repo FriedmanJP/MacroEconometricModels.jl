@@ -191,12 +191,12 @@ end
         # in this file. Serialization coverage only needs a converged model, not a specific d, so
         # use the fast config (FIGARCH correctness/truncation is exercised in test_volatility.jl).
         rl = randn(Xoshiro(38), 300)
-        _cover(estimate_figarch(rl; truncation=50))
-        _cover(estimate_fiegarch(rl; truncation=50))
-        # GARCH-MIDAS needs > K+1 low-freq blocks (⌈n/m_freq⌉ > 13 ⇒ n ≥ 308); its own 400-obs
+        _cover(estimate_figarch(rl; trunc_lag=50))
+        _cover(estimate_fiegarch(rl; trunc_lag=50))
+        # GARCH-MIDAS needs > K+1 low-freq blocks (⌈n/m⌉ > 13 ⇒ n ≥ 308); its own 400-obs
         # series (already fast) stays, decoupled from the shrunk FI(E)GARCH series above.
         _cover(estimate_garch_midas(randn(Xoshiro(38), 400),
-                                               randn(Xoshiro(39), 400); K=12, m_freq=22))
+                                               randn(Xoshiro(39), 400); K=12, m=22))
         _cover(estimate_dcc(randn(Xoshiro(40), 250, 2)))
         _cover(estimate_sv(yv[1:150]; n_draws=20, burnin=10))
     end
@@ -260,7 +260,7 @@ end
         build = θ -> (Z=reshape([1.0], 1, 1), H=reshape([exp(θ[3])], 1, 1),
                       T=reshape([tanh(θ[1])], 1, 1), Q=reshape([exp(θ[2])], 1, 1))
         yss = cumsum(randn(Xoshiro(23), 80))
-        ssm = estimate_statespace(build, [0.3, 0.0, 0.0], yss)
+        ssm = estimate_statespace(yss, build, [0.3, 0.0, 0.0])
         ssm2 = _cover(ssm; skip=[:builder])
         @test ssm.builder isa Function      # original carried a builder…
         @test ssm2.builder === nothing       # …reload drops it
@@ -281,7 +281,7 @@ end
         spec_g = StateSpaceModel(reshape([1.0], 1, 1), reshape([0.5], 1, 1),
                                  reshape([0.7], 1, 1), reshape([0.8], 1, 1);
                                  G=reshape([0.3], 1, 1), init_mode=:stationary)
-        ssm_g = estimate_statespace(spec_g, yss)
+        ssm_g = estimate_statespace(yss, spec_g)
         ssm_g2 = _cover(ssm_g; skip=[:builder])
         @test ssm_g2.G == ssm_g.G
         _assert_report_equal(ssm_g, ssm_g2)

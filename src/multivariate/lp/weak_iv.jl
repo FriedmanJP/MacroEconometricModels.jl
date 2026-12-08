@@ -149,7 +149,7 @@ function montiel_olea_pflueger_f(model::LPIVModel{T}; tau::Real=0.10,
     pi_hat = robust_inv(Symmetric(Matrix{T}(ZtZ))) * (Zt' * xt)
     resid = xt .- Zt * pi_hat
 
-    bw = bandwidth > 0 ? bandwidth : optimal_bandwidth_nw(resid)
+    bw = bandwidth > 0 ? bandwidth : optimal_bandwidth_andrews(resid)
     V_pi = newey_west(Matrix{T}(Zt), resid; bandwidth=bw)
 
     signal = dot(xt, Zt * pi_hat)                       # x̃'P_Z̃ x̃
@@ -317,7 +317,7 @@ function lp_iv_ar_band(model::LPIVModel{T}; conf_level::Real=DEFAULT_CI_MACRO,
             # residuals: the horizon-h residual is MA(h) by construction, so the h+1 floor
             # applies, and using the cell's own residuals makes a subset call agree
             # exactly with the corresponding column of a full call.
-            bw_auto = optimal_bandwidth_nw(Vector{T}(view(resid_h, :, j)))
+            bw_auto = optimal_bandwidth_andrews(Vector{T}(view(resid_h, :, j)))
             bw = bandwidth > 0 ? bandwidth : max(bw_auto, h + 1)
             bws[i, jj] = bw
             theta = T(wald.values[i, j])

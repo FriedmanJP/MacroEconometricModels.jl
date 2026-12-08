@@ -29,7 +29,7 @@
 # cointegrating coefficient — plus the published PSS table spot-checks (1). The
 # Stata command that would reproduce this path is documented below for provenance.
 
-using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
+using Test, MacroEconometricModels, StatsAPI, Random, LinearAlgebra, Statistics
 
 @testset "ARDL & PSS Bounds Test (EV-08 #416)" begin
 
@@ -54,7 +54,8 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
     @testset "PSS 2001 critical-value tables" begin
         y, x = _ardl_ec_dgp()
         m = estimate_ardl(y, x; p=1, q=1, case=3)
-        bt = bounds_test(m; alpha=0.05)          # Case III, k=1
+        bt = test_bounds(m; alpha=0.05)          # Case III, k=1
+        @test bt isa StatsAPI.HypothesisTest
 
         @test bt.levels == [0.10, 0.05, 0.025, 0.01]
         li5 = 2                                    # index of the 5% column
@@ -70,7 +71,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
 
         # The I(0) t lower-bound is k-invariant for a given case (Case III, 5%).
         m2 = estimate_ardl(y, hcat(x, cumsum(randn(Xoshiro(1), length(y)))); p=1, q=[1,1], case=3)
-        bt2 = bounds_test(m2)
+        bt2 = test_bounds(m2)
         @test bt2.k == 2
         @test bt2.t_lower[li5] == -2.86            # same I(0) as k=1
         @test bt2.f_lower[li5] == 3.79             # Case III, k=2, 5% (Table CI(iii))
@@ -141,7 +142,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
         br = Xr \ Δy; rr = Δy - Xr * br; ssr_r = sum(abs2, rr)
         Fssr = ((ssr_r - ssr_u) / 2) / (ssr_u / (n - 4))
 
-        bt = bounds_test(m)
+        bt = test_bounds(m)
         @test isapprox(bt.fstat, Fssr; rtol=1e-8)
 
         # ECM unrestricted SSR must equal the levels-ARDL SSR (exact reparam).
@@ -160,7 +161,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
     @testset "bounds-test decisions" begin
         # Strongly cointegrated pair ⇒ reject H0 (F above I(1), t below I(1)).
         y, x = _ardl_ec_dgp(; T=300, φ=0.5)
-        bt = bounds_test(estimate_ardl(y, x; p=1, q=0, case=3))
+        bt = test_bounds(estimate_ardl(y, x; p=1, q=0, case=3))
         @test bt.f_decision == :cointegrated
         @test bt.t_decision == :cointegrated
         @test bt.fstat > bt.f_upper[2]
@@ -174,7 +175,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
         nrej = let n = 0
             for s in 1:100
                 d = dgp_cointreg(Xoshiro(500 + s); T=500, spurious=true)
-                b = bounds_test(estimate_ardl(d.y, d.X[:, 1]; p=1, q=0, case=3))
+                b = test_bounds(estimate_ardl(d.y, d.X[:, 1]; p=1, q=0, case=3))
                 b.f_decision == :cointegrated && (n += 1)
             end
             n
@@ -240,12 +241,12 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
         @test isapprox(lr.theta[1], 1.5; atol=0.3)
         @test isapprox(lr.theta[2], 0.8; atol=0.3)
 
-        bt = bounds_test(m)
+        bt = test_bounds(m)
         @test bt.k == 2
 
         # Case IV (restricted trend) ⇒ t-bounds undefined.
         m4 = estimate_ardl(y, X; p=1, q=[1, 1], case=4)
-        bt4 = bounds_test(m4)
+        bt4 = test_bounds(m4)
         @test bt4.t_decision == :undefined
         @test all(isnan, bt4.t_lower)
         @test !isnan(bt4.f_lower[2])   # F-bounds still defined (Case IV, k=2)
@@ -260,16 +261,16 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
         @test_throws ArgumentError estimate_ardl(y, x; p=1, q=1, ic=:hqic)
         @test_throws ArgumentError estimate_ardl(y[1:50], x; p=1, q=1)      # length mismatch
         m = estimate_ardl(y, x; p=1, q=1, case=3)
-        @test_throws ArgumentError bounds_test(m; cv_source=:narayan)       # not bundled
-        @test_throws ArgumentError bounds_test(m; cv_source=:foo)
-        @test_throws ArgumentError bounds_test(m; alpha=0.075)              # not tabulated
-        @test_throws ArgumentError bounds_test(m; case=9)
+        @test_throws ArgumentError test_bounds(m; cv_source=:narayan)       # not bundled
+        @test_throws ArgumentError test_bounds(m; cv_source=:foo)
+        @test_throws ArgumentError test_bounds(m; alpha=0.075)              # not tabulated
+        @test_throws ArgumentError test_bounds(m; case=9)
         # k beyond the tabulated range (k>10) is rejected.
         rng = Xoshiro(8)   # DGP-04: explicit rng (was global RNG)
         bigX = randn(rng, 200, 11)
         mbig = estimate_ardl(cumsum(randn(rng, 200)), cumsum(bigX, dims=1); p=1,
                              q=fill(0, 11), case=3)
-        @test_throws ArgumentError bounds_test(mbig)
+        @test_throws ArgumentError test_bounds(mbig)
     end
 
     # -------------------------------------------------------------------------
@@ -289,7 +290,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
     @testset "display & refs" begin
         y, x = _ardl_ec_dgp(; T=200)
         m = estimate_ardl(y, x; p=1, q=1, case=3)
-        bt = bounds_test(m)
+        bt = test_bounds(m)
 
         io = IOBuffer(); show(io, m); s = String(take!(io))
         @test occursin("ARDL", s)

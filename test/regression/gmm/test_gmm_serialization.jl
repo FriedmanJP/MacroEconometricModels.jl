@@ -59,7 +59,7 @@ const _RSER11_GMM = ("GMMWeighting", "ParameterTransform")
     end
 
     @testset "IV-GMM first_stage_F round-trip (#815)" begin
-        d = dgp_gmm(Xoshiro(815); kind=:iv, beta=[1.0, 0.5], n=200, hetero=false, overid_k=2)
+        d = dgp_gmm(Xoshiro(815); kind=:iv, beta=[1.0, 0.5], N=200, hetero=false, overid_k=2)
         moment_fn(theta, dd) = dd[:, 4:6] .* (dd[:, 1] - dd[:, 2:3] * theta)
         m = estimate_gmm(moment_fn, [0.0, 0.0], hcat(d.y, d.X, d.Z);
                          weighting=:identity, hac=false, X=d.X, Z=d.Z, endogenous=[2])

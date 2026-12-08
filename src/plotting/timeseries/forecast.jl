@@ -790,14 +790,14 @@ function _single_forecast_plot(prefix::String, fc_vec::AbstractVector, lo::Abstr
 end
 
 """
-    plot_result(fc::MidasForecast; history=nothing, n_history=50, dates=nothing,
+    plot_result(fc::MIDASForecast; history=nothing, n_history=50, dates=nothing,
                 shade=nothing, title="", save_path=nothing)
 
-Plot a multi-horizon MIDAS forecast ([`MidasForecast`](@ref)) with confidence
+Plot a multi-horizon MIDAS forecast ([`MIDASForecast`](@ref)) with confidence
 interval, optional trailing `history` context, forecast-origin divider, and
 calendar `dates` / `shade` bands.
 """
-function plot_result(fc::MidasForecast{T};
+function plot_result(fc::MIDASForecast{T};
                      history::Union{AbstractVector,Nothing}=nothing,
                      n_history::Int=50,
                      dates::Union{AbstractVector,Nothing}=nothing,

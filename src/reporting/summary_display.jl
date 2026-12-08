@@ -664,18 +664,18 @@ end
 # Covariance Estimator and GMM Display
 # =============================================================================
 
-function Base.show(io::IO, e::NeweyWestEstimator{T}) where {T}
+function Base.show(io::IO, e::NeweyWestEstimator)
     bw = e.bandwidth == 0 ? "automatic" : string(e.bandwidth)
-    print(io, "NeweyWestEstimator{$T}(bandwidth=$bw, kernel=:$(e.kernel), prewhiten=$(e.prewhiten))")
+    print(io, "NeweyWestEstimator(bandwidth=$bw, kernel=:$(e.kernel), prewhiten=$(e.prewhiten))")
 end
 
-function Base.show(io::IO, ::WhiteEstimator)
-    print(io, "WhiteEstimator(HC0)")
+function Base.show(io::IO, e::WhiteEstimator)
+    print(io, "WhiteEstimator($(uppercase(string(e.variant))))")
 end
 
-function Base.show(io::IO, e::DriscollKraayEstimator{T}) where {T}
+function Base.show(io::IO, e::DriscollKraayEstimator)
     bw = e.bandwidth == 0 ? "automatic" : string(e.bandwidth)
-    print(io, "DriscollKraayEstimator{$T}(bandwidth=$bw, kernel=:$(e.kernel))")
+    print(io, "DriscollKraayEstimator(bandwidth=$bw, kernel=:$(e.kernel))")
 end
 
 function Base.show(io::IO, w::GMMWeighting{T}) where {T}

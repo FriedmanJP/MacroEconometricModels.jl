@@ -111,7 +111,7 @@ end
     A = [0.6 0.2; 0.1 0.5]
     S = [1.0 0.3; 0.3 0.8]
     Y = dgp_var(Random.Xoshiro(11); A=A, Sigma=S, T=20000).Y
-    G0 = lyapunov_gamma0(A, S)
+    G0 = true_lyapunov_gamma0(A, S)
     G1 = A * G0
     m = autocovariance_moments(Y; lags=1)
     truth = [G0[1, 1], G0[1, 2], G0[2, 2], G1[1, 1], G1[2, 2]]

@@ -50,28 +50,32 @@ df = DataFrame(id=repeat(1:3, inner=50), t=repeat(1:50, 3),
 pd = xtset(df, :id, :t)
 ```
 """
-function xtset(df::DataFrame, group_col::Symbol, time_col::Symbol;
+function xtset(df::DataFrame, group_col::Union{Symbol,AbstractString},
+               time_col::Union{Symbol,AbstractString};
                varnames::Union{Vector{String},Nothing}=nothing,
                frequency::Frequency=Other,
                tcode::Union{Vector{Int},Nothing}=nothing,
                desc::String="",
                vardesc::Union{Dict{String,String},Nothing}=nothing,
-               cohort::Union{Symbol,Nothing}=nothing)
-    hasproperty(df, group_col) || throw(ArgumentError("Column :$group_col not found in DataFrame"))
-    hasproperty(df, time_col) || throw(ArgumentError("Column :$time_col not found in DataFrame"))
+               cohort::Union{Symbol,AbstractString,Nothing}=nothing)
+    gcol = Symbol(group_col)
+    tcol = Symbol(time_col)
+    ccol = cohort === nothing ? nothing : Symbol(cohort)
+    hasproperty(df, gcol) || throw(ArgumentError("Column :$gcol not found in DataFrame"))
+    hasproperty(df, tcol) || throw(ArgumentError("Column :$tcol not found in DataFrame"))
 
     # Sort by (group, time)
-    sorted = sort(df, [group_col, time_col])
+    sorted = sort(df, [gcol, tcol])
 
     # Validate cohort column if specified
-    if cohort !== nothing
-        hasproperty(df, cohort) || throw(ArgumentError("Column :$cohort not found in DataFrame"))
+    if ccol !== nothing
+        hasproperty(df, ccol) || throw(ArgumentError("Column :$ccol not found in DataFrame"))
     end
 
     # Extract numeric columns excluding group, time, and cohort
-    exclude = Set([string(group_col), string(time_col)])
-    if cohort !== nothing
-        push!(exclude, string(cohort))
+    exclude = Set([string(gcol), string(tcol)])
+    if ccol !== nothing
+        push!(exclude, string(ccol))
     end
     num_cols = [n for n in names(sorted)
                 if n ∉ exclude && eltype(sorted[!, n]) <: Union{Missing, Number}]
@@ -90,8 +94,8 @@ function xtset(df::DataFrame, group_col::Symbol, time_col::Symbol;
     end
 
     # Group and time IDs
-    raw_groups = sorted[!, group_col]
-    raw_times = sorted[!, time_col]
+    raw_groups = sorted[!, gcol]
+    raw_times = sorted[!, tcol]
 
     # Map groups to integer IDs
     unique_groups = unique(raw_groups)
@@ -152,8 +156,8 @@ function xtset(df::DataFrame, group_col::Symbol, time_col::Symbol;
     # unique cohort labels. Convention: 0 (and missing) = never-treated; every
     # other value is an adoption period in the time_id scale, INCLUDING negative
     # ones (event-time panels are indexed from a negative period).
-    cohort_id_vec = if cohort !== nothing
-        raw_cohorts = sorted[!, cohort]
+    cohort_id_vec = if ccol !== nothing
+        raw_cohorts = sorted[!, ccol]
         mapped = Vector{Int}(undef, T_total)
         unmatched = Set{Any}()
         for i in 1:T_total
@@ -207,6 +211,16 @@ function xtset(df::DataFrame, group_col::Symbol, time_col::Symbol;
                         cohort_id_vec, group_names, n_groups, n_vars, T_total, balanced,
                         desc, vd, Symbol[], tlabels)
 end
+
+"""
+    PanelData(df::DataFrame, group_col, time_col; kwargs...) -> PanelData{Float64}
+
+Construct a [`PanelData`](@ref) container directly from a `DataFrame`. Delegates to
+[`xtset`](@ref).
+"""
+PanelData(df::DataFrame, group_col::Union{Symbol,AbstractString},
+          time_col::Union{Symbol,AbstractString}; kwargs...) =
+    xtset(df, group_col, time_col; kwargs...)
 
 # =============================================================================
 # Panel accessors
@@ -263,49 +277,99 @@ function group_data(d::PanelData{T}, g::Int) where {T}
                    dates=dt)
 end
 
-function group_data(d::PanelData{T}, g::String) where {T}
-    idx = findfirst(==(g), d.group_names)
-    idx === nothing && throw(ArgumentError("Group '$g' not found. Available: $(d.group_names)"))
+function group_data(d::PanelData{T}, g::Union{Symbol,AbstractString}) where {T}
+    gstr = String(g)
+    idx = findfirst(==(gstr), d.group_names)
+    idx === nothing && throw(ArgumentError("Group '$gstr' not found. Available: $(d.group_names)"))
     group_data(d, idx)
 end
 
 # =============================================================================
-# panel_summary
+# PanelSummary & panel_summary (API-02 / #1024)
 # =============================================================================
 
 """
-    panel_summary(d::PanelData)
+    PanelSummary
 
-Display a summary table of the panel structure: number of groups, observations
-per group (min, mean, max), and balance status.
+Structured summary of a [`PanelData`](@ref) container's panel dimensions and balance status.
+
+# Fields
+- `n_groups::Int`: number of cross-sectional groups
+- `T_obs::Int`: total panel observations
+- `n_vars::Int`: number of variables
+- `balanced::Bool`: whether all groups have equal observation counts
+- `min_obs::Int`: minimum observations per group
+- `avg_obs::Float64`: mean observations per group
+- `max_obs::Int`: maximum observations per group
+- `varnames::Vector{String}`: variable names
+- `n_cohorts::Union{Int,Nothing}`: number of distinct cohort IDs (or `nothing` if unset)
+- `frequency::Frequency`: data frequency
+"""
+struct PanelSummary
+    n_groups::Int
+    T_obs::Int
+    n_vars::Int
+    balanced::Bool
+    min_obs::Int
+    avg_obs::Float64
+    max_obs::Int
+    varnames::Vector{String}
+    n_cohorts::Union{Int,Nothing}
+    frequency::Frequency
+end
+
+function Base.show(io::IO, s::PanelSummary)
+    if get(io, :compact, false)
+        print(io, "PanelSummary($(s.n_groups) groups, $(s.T_obs) obs, ",
+              s.balanced ? "balanced" : "unbalanced", ")")
+        return nothing
+    end
+    println(io, "Panel Structure: $(s.n_groups) groups, $(s.T_obs) total observations")
+    println(io, "  Balance: ", s.balanced ? "balanced" : "unbalanced")
+    println(io, "  Obs/group: min=$(s.min_obs), avg=$(round(s.avg_obs, digits=1)), max=$(s.max_obs)")
+    println(io, "  Variables: ", join(s.varnames, ", "))
+    if s.n_cohorts !== nothing
+        println(io, "  Cohorts: $(s.n_cohorts)")
+    end
+    if s.frequency != Other
+        println(io, "  Frequency: $(s.frequency)")
+    end
+    return nothing
+end
+
+Base.show(io::IO, ::MIME"text/plain", s::PanelSummary) = show(io, s)
+report(s::PanelSummary) = show(stdout, s)
+report(io::IO, s::PanelSummary) = show(io, s)
+
+"""
+    panel_summary(d::PanelData) -> PanelSummary
+    panel_summary(io::IO, d::PanelData) -> PanelSummary
+
+Compute a structured [`PanelSummary`](@ref) of the panel structure (number of groups,
+observations per group, balance status, variables, cohorts, and frequency).
+The 1-argument method is side-effect free; the 2-argument method also prints to `io`.
 
 # Examples
 ```julia
 pd = xtset(df, :id, :t)
-panel_summary(pd)
+ps = panel_summary(pd)
 ```
 """
 function panel_summary(d::PanelData)
-    panel_summary(stdout, d)
+    obs_per_group = [count(==(g), d.group_id) for g in 1:d.n_groups]
+    min_obs = isempty(obs_per_group) ? 0 : minimum(obs_per_group)
+    max_obs = isempty(obs_per_group) ? 0 : maximum(obs_per_group)
+    avg_obs = isempty(obs_per_group) ? 0.0 : Float64(mean(obs_per_group))
+    n_cohorts = d.cohort_id === nothing ? nothing : length(unique(d.cohort_id))
+    return PanelSummary(d.n_groups, d.T_obs, d.n_vars, d.balanced,
+                        min_obs, avg_obs, max_obs, copy(d.varnames),
+                        n_cohorts, d.frequency)
 end
 
 function panel_summary(io::IO, d::PanelData)
-    obs_per_group = [count(==(g), d.group_id) for g in 1:d.n_groups]
-    min_obs = minimum(obs_per_group)
-    max_obs = maximum(obs_per_group)
-    avg_obs = round(mean(obs_per_group), digits=1)
-
-    println(io, "Panel Structure: $(d.n_groups) groups, $(d.T_obs) total observations")
-    println(io, "  Balance: ", d.balanced ? "balanced" : "unbalanced")
-    println(io, "  Obs/group: min=$min_obs, avg=$avg_obs, max=$max_obs")
-    println(io, "  Variables: ", join(d.varnames, ", "))
-    if d.cohort_id !== nothing
-        n_cohorts = length(unique(d.cohort_id))
-        println(io, "  Cohorts: $n_cohorts")
-    end
-    if d.frequency != Other
-        println(io, "  Frequency: $(d.frequency)")
-    end
+    s = panel_summary(d)
+    show(io, s)
+    return s
 end
 
 # =============================================================================
@@ -378,31 +442,16 @@ function balance_panel(pd::PanelData{T}; method::Symbol=:dfm,
                  pd.time_labels === nothing ? nothing : copy(pd.time_labels))
 end
 
-"""
-    balance_panel(ts::TimeSeriesData; method=:dfm, r=3, p=2) -> TimeSeriesData
-
-Fill missing values (NaN) in a TimeSeriesData container using DFM nowcasting.
-
-# Examples
-```julia
-ts = TimeSeriesData(randn(100, 3))
-ts.data[95:100, 2] .= NaN
-ts_bal = balance_panel(ts; r=2)
-```
-"""
 # =============================================================================
 # Panel lag / lead / diff utilities
 # =============================================================================
 
-function _panel_varindex(pd::PanelData, var::Union{String,Symbol})
-    s = string(var)
-    col = findfirst(==(s), pd.varnames)
-    col === nothing && throw(ArgumentError("Variable '$s' not found. Available: $(pd.varnames)"))
-    col
+function _panel_varindex(pd::PanelData, var::Union{Int,Symbol,AbstractString})
+    return _resolve_col_index(pd, var)
 end
 
 """
-    panel_lag(pd::PanelData{T}, var::Union{String,Symbol}, k::Int=1) -> Vector{T}
+    panel_lag(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1) -> Vector{T}
 
 Compute within-group lag of variable `var` by `k` periods.
 
@@ -416,7 +465,7 @@ lag1_y = panel_lag(pd, :y, 1)    # L.y
 lag4_y = panel_lag(pd, :y, 4)    # L4.y
 ```
 """
-function panel_lag(pd::PanelData{T}, var::Union{String,Symbol}, k::Int=1) where {T<:AbstractFloat}
+function panel_lag(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1) where {T<:AbstractFloat}
     k >= 0 || throw(ArgumentError("Lag order k must be non-negative, got $k"))
     col = _panel_varindex(pd, var)
     result = fill(T(NaN), pd.T_obs)
@@ -457,7 +506,7 @@ pd = load_example(:ddcg)
 lead1_y = panel_lead(pd, :y, 1)  # F.y
 ```
 """
-function panel_lead(pd::PanelData{T}, var::Union{String,Symbol}, k::Int=1) where {T<:AbstractFloat}
+function panel_lead(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1) where {T<:AbstractFloat}
     k >= 0 || throw(ArgumentError("Lead order k must be non-negative, got $k"))
     col = _panel_varindex(pd, var)
     result = fill(T(NaN), pd.T_obs)
@@ -498,7 +547,7 @@ pd = load_example(:ddcg)
 d_dem = panel_diff(pd, :dem)  # D.dem (switching indicator)
 ```
 """
-function panel_diff(pd::PanelData{T}, var::Union{String,Symbol}) where {T<:AbstractFloat}
+function panel_diff(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}) where {T<:AbstractFloat}
     col = _panel_varindex(pd, var)
     lag_vals = panel_lag(pd, var, 1)
     result = fill(T(NaN), pd.T_obs)
@@ -515,31 +564,34 @@ end
 
 Return a new PanelData with a `"lag{k}_{var}"` column appended.
 """
-function add_panel_lag(pd::PanelData{T}, var::Union{String,Symbol}, k::Int=1) where {T<:AbstractFloat}
-    lag_col = panel_lag(pd, var, k)
-    varname = "lag$(k)_$(string(var))"
+function add_panel_lag(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1) where {T<:AbstractFloat}
+    col = _panel_varindex(pd, var)
+    lag_col = panel_lag(pd, col, k)
+    varname = "lag$(k)_$(pd.varnames[col])"
     _append_panel_column(pd, lag_col, varname)
 end
 
 """
-    add_panel_lead(pd::PanelData{T}, var::Union{String,Symbol}, k::Int=1) -> PanelData{T}
+    add_panel_lead(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1) -> PanelData{T}
 
 Return a new PanelData with a `"lead{k}_{var}"` column appended.
 """
-function add_panel_lead(pd::PanelData{T}, var::Union{String,Symbol}, k::Int=1) where {T<:AbstractFloat}
-    lead_col = panel_lead(pd, var, k)
-    varname = "lead$(k)_$(string(var))"
+function add_panel_lead(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1) where {T<:AbstractFloat}
+    col = _panel_varindex(pd, var)
+    lead_col = panel_lead(pd, col, k)
+    varname = "lead$(k)_$(pd.varnames[col])"
     _append_panel_column(pd, lead_col, varname)
 end
 
 """
-    add_panel_diff(pd::PanelData{T}, var::Union{String,Symbol}) -> PanelData{T}
+    add_panel_diff(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}) -> PanelData{T}
 
 Return a new PanelData with a `"d_{var}"` column appended.
 """
-function add_panel_diff(pd::PanelData{T}, var::Union{String,Symbol}) where {T<:AbstractFloat}
-    diff_col = panel_diff(pd, var)
-    varname = "d_$(string(var))"
+function add_panel_diff(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}) where {T<:AbstractFloat}
+    col = _panel_varindex(pd, var)
+    diff_col = panel_diff(pd, col)
+    varname = "d_$(pd.varnames[col])"
     _append_panel_column(pd, diff_col, varname)
 end
 
@@ -553,8 +605,20 @@ function _append_panel_column(pd::PanelData{T}, col::Vector{T}, name::String) wh
                  pd.desc, pd.vardesc, pd.source_refs, pd.time_labels)
 end
 
-function balance_panel(ts::TimeSeriesData{T}; method::Symbol=:dfm,
-                       r::Int=3, p::Int=2) where {T}
+"""
+    balance_series(ts::TimeSeriesData; method=:dfm, r=3, p=2) -> TimeSeriesData
+
+Fill missing values (`NaN`) in a [`TimeSeriesData`](@ref) container using DFM nowcasting.
+
+# Examples
+```julia
+ts = TimeSeriesData(randn(100, 3))
+ts.data[95:100, 2] .= NaN
+ts_bal = balance_series(ts; r=2)
+```
+"""
+function balance_series(ts::TimeSeriesData{T}; method::Symbol=:dfm,
+                        r::Int=3, p::Int=2) where {T}
     method == :dfm || throw(ArgumentError("method must be :dfm, got :$method"))
 
     if !any(isnan, ts.data)

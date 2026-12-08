@@ -113,12 +113,13 @@ const MEM_EP = MacroEconometricModels
     # =========================================================================
 
     @testset "NeweyWestEstimator validation" begin
-        @test_throws ArgumentError NeweyWestEstimator{Float64}(-1)  # negative bandwidth
-        @test_throws ArgumentError NeweyWestEstimator{Float64}(0, :invalid)  # invalid kernel
+        @test_throws ArgumentError NeweyWestEstimator(-1)  # negative bandwidth
+        @test_throws ArgumentError NeweyWestEstimator(0, :invalid)  # invalid kernel
     end
 
     @testset "DriscollKraayEstimator validation" begin
-        @test_throws ArgumentError DriscollKraayEstimator{Float64}(-1)
+        @test_throws ArgumentError DriscollKraayEstimator(-1)
+        @test_throws ArgumentError DriscollKraayEstimator(0, :invalid)
     end
 
     @testset "kernel_weight edge values" begin
@@ -210,30 +211,30 @@ const MEM_EP = MacroEconometricModels
         rng = Xoshiro(8007)  # DGP-02: explicit rng
         # Short vector (length 1: var returns NaN)
         x_short = [1.0]
-        lrv = MEM_EP.long_run_variance(x_short)
+        lrv = MEM_EP.lrvar(x_short)
         # T159: kept — documents the NaN-vs-finite ambiguity on n=1 (excludes ±Inf).
         @test isnan(lrv) || isfinite(lrv)  # implementation-dependent edge case
 
         # Normal case
         x = randn(rng, 100)
-        lrv_normal = MEM_EP.long_run_variance(x)
+        lrv_normal = MEM_EP.lrvar(x)
         @test lrv_normal >= 0
 
         # With different kernels
         for k in [:bartlett, :parzen, :quadratic_spectral, :tukey_hanning]
-            lrv_k = MEM_EP.long_run_variance(x; kernel=k)
+            lrv_k = MEM_EP.lrvar(x; kernel=k)
             @test lrv_k >= 0
         end
 
         # Multivariate long-run covariance
         X = randn(rng, 100, 3)
-        lrc = MEM_EP.long_run_covariance(X)
+        lrc = MEM_EP.lrcov(X)
         @test size(lrc) == (3, 3)
         @test issymmetric(lrc) || norm(lrc - lrc') < 1e-10
 
         # Short multivariate
         X_short = randn(rng, 1, 2)
-        lrc_short = MEM_EP.long_run_covariance(X_short)
+        lrc_short = MEM_EP.lrcov(X_short)
         @test size(lrc_short) == (2, 2)
     end
 

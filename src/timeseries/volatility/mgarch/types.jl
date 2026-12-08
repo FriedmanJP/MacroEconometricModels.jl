@@ -61,6 +61,55 @@ struct MGARCHModel{T<:AbstractFloat} <: AbstractMGARCHModel
     n::Int
 end
 
+"""
+    MGARCHForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
+
+Out-of-sample `h`-step-ahead conditional covariance forecast returned by
+`forecast(m::MGARCHModel, h)`.
+
+# Fields
+- `covariance::Array{T,3}`: `n × n × h` array of predicted conditional covariance matrices
+- `horizon::Int`: forecast horizon `h`
+- `kind::Symbol`: model kind (`:ccc`, `:dcc`, or `:bekk`)
+- `n::Int`: number of series
+"""
+struct MGARCHForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
+    covariance::Array{T,3}
+    horizon::Int
+    kind::Symbol
+    n::Int
+end
+
+point_forecast(fc::MGARCHForecast) = fc.covariance
+point_estimate(fc::MGARCHForecast) = fc.covariance
+has_uncertainty(::MGARCHForecast) = false
+uncertainty_bounds(::MGARCHForecast) = nothing
+lower_bound(::MGARCHForecast) = nothing
+upper_bound(::MGARCHForecast) = nothing
+
+function Base.show(io::IO, fc::MGARCHForecast{T}) where {T}
+    if get(io, :compact, false)
+        print(io, "MGARCHForecast{$T}(kind=:$(fc.kind), n=$(fc.n), horizon=$(fc.horizon))")
+        return nothing
+    end
+    data = Matrix{Any}(undef, fc.horizon, fc.n + 1)
+    for k in 1:fc.horizon
+        data[k, 1] = k
+        for i in 1:fc.n
+            data[k, i + 1] = _fmt(fc.covariance[i, i, k])
+        end
+    end
+    _pretty_table(io, data;
+        title = "MGARCH ($(uppercase(string(fc.kind)))) Variance Forecasts (h=$(fc.horizon))",
+        column_labels = vcat("Horizon", ["Var[$i]" for i in 1:fc.n]),
+        alignment = fill(:r, fc.n + 1))
+    return nothing
+end
+
+Base.show(io::IO, ::MIME"text/plain", fc::MGARCHForecast) = show(io, fc)
+report(fc::MGARCHForecast) = show(stdout, fc)
+report(io::IO, fc::MGARCHForecast) = show(io, fc)
+
 # =============================================================================
 # Accessors
 # =============================================================================

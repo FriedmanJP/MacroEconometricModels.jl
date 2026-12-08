@@ -35,7 +35,7 @@ function _qfm_se_nw_bandwidth(S::AbstractMatrix{T}) where {T<:AbstractFloat}
         col = @view S[:, j]
         r_lag = @view col[1:(n - 1)]
         if dot(r_lag, r_lag) > eps(T)
-            acc += optimal_bandwidth_nw(col; kernel=:bartlett)
+            acc += optimal_bandwidth_andrews(col; kernel=:bartlett)
             cnt += 1
         end
     end

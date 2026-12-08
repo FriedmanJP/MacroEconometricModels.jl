@@ -143,7 +143,7 @@ using ForwardDiff
 
         # Custom jitter
         A_custom = [1.0 0.9999; 0.9999 1.0]
-        L_custom = MacroEconometricModels.safe_cholesky(A_custom; jitter=1e-6)
+        L_custom = MacroEconometricModels.safe_cholesky(A_custom; rel_jitter=1e-6)
         # T159: kept — custom-jitter smoke; see above.
         @test all(isfinite.(L_custom))
     end

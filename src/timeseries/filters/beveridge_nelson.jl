@@ -21,7 +21,7 @@ Transitory Components with Particular Attention to Measurement of the
 # =============================================================================
 
 """
-    beveridge_nelson(y::AbstractVector; method=:arima, p=:auto, q=:auto, max_terms=500, cycle_order=2) -> BeveridgeNelsonResult
+    filter_beveridge_nelson(y::AbstractVector; method=:arima, p=:auto, q=:auto, max_terms=500, cycle_order=2) -> BeveridgeNelsonFilterResult
 
 Compute the Beveridge-Nelson decomposition of time series `y`.
 
@@ -29,8 +29,8 @@ Assumes `y` is I(1) and decomposes it into:
 ```math
 y_t = \\tau_t + c_t
 ```
-where ``\\tau_t`` is a random walk with drift (permanent component)
-and ``c_t`` is a stationary transitory component.
+where ``\\tau_t`` is a random walk with drift (permanent/trend component)
+and ``c_t`` is a stationary transitory/cycle component.
 
 # Methods
 - `:arima` (default): Classic BN via ARIMA representation (Beveridge & Nelson, 1981)
@@ -47,27 +47,27 @@ and ``c_t`` is a stationary transitory component.
 - `cycle_order::Int=2`: AR order for cyclical component (method=:statespace, 1 or 2)
 
 # Returns
-- `BeveridgeNelsonResult{T}` with fields `permanent`, `transitory`, `drift`,
+- `BeveridgeNelsonFilterResult{T}` with fields `trend`, `cycle`, `drift`,
   `long_run_multiplier`, `arima_order`, `T_obs`
 
 # Examples
 ```julia
 # Classic ARIMA-based BN decomposition
 y = cumsum(randn(200)) + 0.3 * sin.(2π * (1:200) / 20)
-result = beveridge_nelson(y)
-result = beveridge_nelson(y; p=2, q=1)  # manual ARMA order
+result = filter_beveridge_nelson(y)
+result = filter_beveridge_nelson(y; p=2, q=1)  # manual ARMA order
 
 # Morley (2002) correlated UC model
-result = beveridge_nelson(y; method=:statespace)
-result = beveridge_nelson(y; method=:statespace, cycle_order=1)
+result = filter_beveridge_nelson(y; method=:statespace)
+result = filter_beveridge_nelson(y; method=:statespace, cycle_order=1)
 ```
 
 # References
 - Beveridge, S., & Nelson, C. R. (1981). *JME* 7(2): 151–174.
 - Morley, J. C., Nelson, C. R., & Zivot, E. (2003). *REStat* 85(2): 235–243.
 """
-function beveridge_nelson(y::AbstractVector{T}; method::Symbol=:arima, p=:auto, q=:auto,
-                          max_terms::Int=500, cycle_order::Int=2) where {T<:AbstractFloat}
+function filter_beveridge_nelson(y::AbstractVector{T}; method::Symbol=:arima, p=:auto, q=:auto,
+                                 max_terms::Int=500, cycle_order::Int=2) where {T<:AbstractFloat}
     T_obs = length(y)
     T_obs < 10 && throw(ArgumentError("BN decomposition requires at least 10 observations, got $T_obs"))
 
@@ -100,8 +100,8 @@ function beveridge_nelson(y::AbstractVector{T}; method::Symbol=:arima, p=:auto, 
         # psi(1) = 1, transitory = 0
         permanent = copy(yv)
         transitory = zeros(T, T_obs)
-        return BeveridgeNelsonResult(permanent, transitory, drift, one(T),
-                                     (0, 1, 0), T_obs)
+        return BeveridgeNelsonFilterResult(permanent, transitory, drift, one(T),
+                                           (0, 1, 0), T_obs)
     end
 
     # Fit ARMA model to Δy
@@ -160,7 +160,7 @@ function beveridge_nelson(y::AbstractVector{T}; method::Symbol=:arima, p=:auto, 
     # Permanent component: τ_t = y_t - c_t
     permanent = yv .- transitory
 
-    BeveridgeNelsonResult(permanent, transitory, drift, long_run,
+    BeveridgeNelsonFilterResult(permanent, transitory, drift, long_run,
                            (p_use, 1, q_use), T_obs)
 end
 
@@ -218,7 +218,7 @@ function _beveridge_nelson_statespace(y::Vector{T}; ar_order::Int=2) where {T<:A
             method=:nelder_mead, iterations=5000, f_reltol=default_abstol(T))
     end
     result.converged || _warn_nonconvergence(
-        "beveridge_nelson", result.iterations, 5000;
+        "filter_beveridge_nelson", result.iterations, 5000;
         metric=result.minimum)
     theta_hat = result.minimizer
 
@@ -230,7 +230,7 @@ function _beveridge_nelson_statespace(y::Vector{T}; ar_order::Int=2) where {T<:A
     drift = mu
     long_run = one(T)  # UC model: no direct long-run multiplier like ARIMA BN
 
-    BeveridgeNelsonResult(tau, cyc, drift, long_run, (ar_order, 0, 0), T_obs)
+    BeveridgeNelsonFilterResult(tau, cyc, drift, long_run, (ar_order, 0, 0), T_obs)
 end
 
 """Unpack and transform UC model parameters."""
@@ -379,4 +379,4 @@ function _uc_kalman_smoother(y::Vector{T}, mu::T, phi::Vector{T},
 end
 
 # Float64 fallback for non-float input
-beveridge_nelson(y::AbstractVector; kwargs...) = beveridge_nelson(Float64.(y); kwargs...)
+filter_beveridge_nelson(y::AbstractVector; kwargs...) = filter_beveridge_nelson(Float64.(y); kwargs...)

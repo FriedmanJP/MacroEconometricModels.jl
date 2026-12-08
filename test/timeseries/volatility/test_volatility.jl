@@ -543,9 +543,9 @@ end
 
     @testset "SV Student-t" begin
         Random.seed!(1010)
-        m_t = estimate_sv(y_sv; n_draws=(FAST ? 20 : 50), burnin=(FAST ? 10 : 25), dist=:studentt)
+        m_t = estimate_sv(y_sv; n_draws=(FAST ? 20 : 50), burnin=(FAST ? 10 : 25), dist=:student_t)
         @test m_t isa SVModel{Float64}
-        @test m_t.dist == :studentt
+        @test m_t.dist == :student_t
         @test all(m_t.volatility_mean .> 0)
     end
 
@@ -840,7 +840,7 @@ end
 
     @testset "shape transforms respect their constraints" begin
         for nu in (2.5, 5.0, 30.0)   # inside the clamp, so the round trip is exact
-            @test M._vol_shape_transform(M._vol_shape_inverse(nu, :student), :student) ≈ nu atol = 1e-10
+            @test M._vol_shape_transform(M._vol_shape_inverse(nu, :student_t), :student_t) ≈ nu atol = 1e-10
         end
         for nu in (0.5, 1.0, 2.0, 5.0)
             @test M._vol_shape_transform(M._vol_shape_inverse(nu, :ged), :ged) ≈ nu atol = 1e-10
@@ -849,14 +849,14 @@ end
         # Clamped strictly away from the singular boundaries at every coordinate, including
         # the extremes where `2 + exp(x)` would round to exactly 2.0 in Float64.
         for x in (-500.0, -50.0, -5.0, 0.0, 5.0, 500.0)
-            @test M._vol_shape_transform(x, :student) > 2
+            @test M._vol_shape_transform(x, :student_t) > 2
             # T159: kept — excludes the +Inf escape hatch of the constraint pins.
-            @test isfinite(M._vol_shape_transform(x, :student))
+            @test isfinite(M._vol_shape_transform(x, :student_t))
             @test M._vol_shape_transform(x, :ged) > 0
             @test isfinite(M._vol_shape_transform(x, :ged))  # T159: (see note above)
         end
         @test M._vol_dist_nparams(:normal) == 0
-        @test M._vol_dist_nparams(:student) == 1
+        @test M._vol_dist_nparams(:student_t) == 1
         @test M._vol_dist_nparams(:ged) == 1
         @test_throws ArgumentError M._vol_dist_check(:bogus)
     end
@@ -884,10 +884,10 @@ end
         end
         y = sim_t(2500, 0.05, 0.10, 0.85, 5.0)
         mn = estimate_garch(y, 1, 1)
-        mt = estimate_garch(y, 1, 1; dist=:student)
+        mt = estimate_garch(y, 1, 1; dist=:student_t)
         mg = estimate_garch(y, 1, 1; dist=:ged)
 
-        @test mt.dist === :student && mg.dist === :ged && mn.dist === :normal
+        @test mt.dist === :student_t && mg.dist === :ged && mn.dist === :normal
         @test isnan(mn.shape)                              # no shape under the Gaussian
         # T159: kept — subsumed by the shape-recovery pins below (scalar ≈/comparison
         # against finite targets fails on any non-finite value); belt-and-braces.
@@ -915,9 +915,9 @@ end
         y = randn(rng, n) .* 0.5
         for f in (estimate_egarch, estimate_gjr_garch)
             mn = f(y, 1, 1)
-            mt = f(y, 1, 1; dist=:student)
+            mt = f(y, 1, 1; dist=:student_t)
             @test mn.dist === :normal && isnan(mn.shape)
-            @test mt.dist === :student
+            @test mt.dist === :student_t
             # T159: Gaussian data ⇒ effectively infinite ν (observed at the 500
             # ceiling); 30 is deep in the thin-tail region (t(30)≈Gaussian) while
             # transform bugs strand ν̂ near the 2.0 floor.

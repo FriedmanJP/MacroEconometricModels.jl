@@ -19,7 +19,7 @@ const MEM = MacroEconometricModels
 # Shims over the shared DGP library (DGP-02 #791): identical math, one
 # implementation. `_sim_var1` keeps its (A, Σ, T) signature; callers unchanged.
 function _lyap_gamma0(A::AbstractMatrix, Σ::AbstractMatrix)
-    return lyapunov_gamma0(A, Σ)
+    return true_lyapunov_gamma0(A, Σ)
 end
 
 # Simulate a stationary VAR(1): U_t = A U_{t-1} + e_t, e_t ~ N(0, Σ_e).
@@ -85,19 +85,16 @@ end
     end
 
     # =======================================================================
-    # 3. Internal cross-check: lrcov/lrvar reproduce long_run_* exactly
-    #    (they share the _hac_meat kernel and the T⁻¹ normalization)
+    # 3. Internal cross-check: lrvar(u) == lrcov(reshape(u, :, 1))[1, 1]
     # =======================================================================
-    @testset "matches long_run_covariance / long_run_variance" begin
+    @testset "lrvar matches 1×1 lrcov across kernels and bandwidths" begin
         rng = Xoshiro(99)
         U = randn(rng, 200, 3)
         u = U[:, 1]
         for kernel in (:bartlett, :parzen, :quadratic_spectral, :tukey_hanning)
             for bw in (4, 9)
-                @test maximum(abs.(lrcov(U; kernel=kernel, bandwidth=bw) -
-                                   long_run_covariance(U; bandwidth=bw, kernel=kernel))) < 1e-12
                 @test abs(lrvar(u; kernel=kernel, bandwidth=bw) -
-                          long_run_variance(u; bandwidth=bw, kernel=kernel)) < 1e-12
+                          lrcov(reshape(u, :, 1); kernel=kernel, bandwidth=bw)[1, 1]) < 1e-12
             end
         end
     end

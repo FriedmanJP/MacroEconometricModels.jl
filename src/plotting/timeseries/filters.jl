@@ -153,20 +153,20 @@ function plot_result(r::HamiltonFilterResult{T};
 end
 
 # =============================================================================
-# BeveridgeNelsonResult
+# BeveridgeNelsonFilterResult
 # =============================================================================
 
 """
-    plot_result(r::BeveridgeNelsonResult; title="", save_path=nothing)
+    plot_result(r::BeveridgeNelsonFilterResult; title="", save_path=nothing)
 
-Plot BN decomposition: permanent+original and transitory.
+Plot BN decomposition: trend+original and cycle.
 """
-function plot_result(r::BeveridgeNelsonResult{T};
+function plot_result(r::BeveridgeNelsonFilterResult{T};
                      dates::Union{Vector{String},Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
-    panels = _plot_filter_panels(r.permanent, r.transitory, "BN Decomposition";
-                                 original=r.permanent .+ r.transitory, dates=dates, shade=shade)
+    panels = _plot_filter_panels(r.trend, r.cycle, "BN Decomposition";
+                                 original=r.trend .+ r.cycle, dates=dates, shade=shade)
     if isempty(title)
         p, d, q = r.arima_order
         title = "Beveridge-Nelson Decomposition (ARIMA($p,$d,$q))"
@@ -177,15 +177,15 @@ function plot_result(r::BeveridgeNelsonResult{T};
 end
 
 # =============================================================================
-# BaxterKingResult
+# BaxterKingFilterResult
 # =============================================================================
 
 """
-    plot_result(r::BaxterKingResult; original=nothing, title="", save_path=nothing)
+    plot_result(r::BaxterKingFilterResult; original=nothing, title="", save_path=nothing)
 
 Plot BK band-pass filter.
 """
-function plot_result(r::BaxterKingResult{T};
+function plot_result(r::BaxterKingFilterResult{T};
                      original::Union{AbstractVector,Nothing}=nothing,
                      dates::Union{Vector{String},Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
@@ -203,15 +203,15 @@ function plot_result(r::BaxterKingResult{T};
 end
 
 # =============================================================================
-# BoostedHPResult
+# BoostedHPFilterResult
 # =============================================================================
 
 """
-    plot_result(r::BoostedHPResult; title="", save_path=nothing)
+    plot_result(r::BoostedHPFilterResult; title="", save_path=nothing)
 
 Plot boosted HP filter.
 """
-function plot_result(r::BoostedHPResult{T};
+function plot_result(r::BoostedHPFilterResult{T};
                      dates::Union{Vector{String},Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
@@ -219,6 +219,29 @@ function plot_result(r::BoostedHPResult{T};
                                  original=r.trend .+ r.cycle, dates=dates, shade=shade)
     if isempty(title)
         title = "Boosted HP Filter ($(r.stopping), $(r.iterations) iter)"
+    end
+    p = _make_plot(panels; title=title, ncols=1)
+    save_path !== nothing && save_plot(p, save_path)
+    p
+end
+
+# =============================================================================
+# BandpassFilterResult
+# =============================================================================
+
+"""
+    plot_result(r::BandpassFilterResult; title="", save_path=nothing)
+
+Plot frequency-domain ideal band-pass filter decomposition.
+"""
+function plot_result(r::BandpassFilterResult{T};
+                     dates::Union{Vector{String},Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    panels = _plot_filter_panels(r.trend, r.cycle, "Ideal Band-Pass";
+                                 original=r.trend .+ r.cycle, dates=dates, shade=shade)
+    if isempty(title)
+        title = "Ideal Band-Pass Filter ([$(round(r.f_low; digits=3)), $(round(r.f_high; digits=3))])"
     end
     p = _make_plot(panels; title=title, ncols=1)
     save_path !== nothing && save_plot(p, save_path)

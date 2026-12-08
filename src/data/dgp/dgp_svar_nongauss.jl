@@ -12,9 +12,9 @@
 
 # Independent non-Gaussian structural shocks, unit variance.
 function _nongauss_shocks(rng::AbstractRNG, T::Int, n::Int, dist::Symbol, nu::Float64)
-    if dist === :gauss
+    if dist === :normal
         return randn(rng, T, n)
-    elseif dist === :t
+    elseif dist === :student_t
         return rand(rng, TDist(nu), T, n) ./ sqrt(nu / (nu - 2))  # standardised t
     elseif dist === :laplace
         return rand(rng, Laplace(0.0, 1 / sqrt(2)), T, n)          # Var = 1
@@ -24,26 +24,28 @@ function _nongauss_shocks(rng::AbstractRNG, T::Int, n::Int, dist::Symbol, nu::Fl
     elseif dist === :skew
         return (rand(rng, Chisq(3), T, n) .- 3) ./ sqrt(6)         # centred χ²₃
     else
-        throw(ArgumentError("unknown dist :$dist (gauss|t|laplace|mixture|skew)"))
+        throw(ArgumentError("unknown dist :$dist (:normal|:student_t|:laplace|:mixture|:skew)"))
     end
 end
 
 """
-    dgp_nongaussian_var(rng; A, B0, dist, nu, T, burn) -> NamedTuple
+    dgp_nongaussian_var(rng=Random.default_rng(); A, B0, dist, nu, T, burn, seed) -> NamedTuple
 
 VAR with independent non-Gaussian structural shocks
-(`dist ∈ :gauss|:t|:laplace|:mixture|:skew`, default `:t` with `nu = 5`).
+(`dist ∈ :normal|:student_t|:laplace|:mixture|:skew`, default `:student_t` with `nu = 5`).
 Returns `(Y, eps, A, Sigma, B0, dist)` with `Sigma = B0*B0'`.
 """
-function dgp_nongaussian_var(rng::AbstractRNG;
+function dgp_nongaussian_var(rng::AbstractRNG=Random.default_rng();
                              A=[0.5 0.1 0.0; 0.2 0.4 0.1; 0.0 0.1 0.3],
                              B0=[1.0 0.0 0.0; 0.5 1.0 0.0; 0.3 0.2 1.0],
-                             dist::Symbol=:t, nu::Float64=5.0,
-                             T::Int=1000, burn::Int=200)
+                             dist::Symbol=:student_t, nu::Real=5.0,
+                             T::Int=1000, burn::Int=200,
+                             seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     A1 = Matrix{Float64}(A)
     B = Matrix{Float64}(B0)
     n = size(A1, 1)
-    Eps = _nongauss_shocks(rng, T + burn, n, dist, nu)
+    Eps = _nongauss_shocks(rng, T + burn, n, dist, Float64(nu))
     if dist === :mixture
         Eps ./= sqrt(3.25)
     end
@@ -68,7 +70,7 @@ heteroskedasticity carries identifying information. Returns
 `(Y, eps, scales, B0, Sigma_full, Lambda, path, kind)` where `scales` is the `T×n`
 variance path and `path` the regime/transition descriptor.
 """
-function dgp_heteroskedastic_var(rng::AbstractRNG;
+function dgp_heteroskedastic_var(rng::AbstractRNG=Random.default_rng();
                                  A=[0.5 0.1 0.0; 0.2 0.4 0.1; 0.0 0.1 0.3],
                                  B0=[1.0 0.0 0.0; 0.5 1.0 0.0; 0.3 0.2 1.0],
                                  kind::Symbol=:markov,
@@ -76,7 +78,9 @@ function dgp_heteroskedastic_var(rng::AbstractRNG;
                                  T::Int=1000, burn::Int=200,
                                  P=[0.95 0.05; 0.05 0.95],
                                  garch_a::Float64=0.1, garch_b::Float64=0.85,
-                                 gamma::Float64=5.0, break_at::Float64=0.5)
+                                 gamma::Float64=5.0, break_at::Float64=0.5,
+                                 seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     A1 = Matrix{Float64}(A)
     B = Matrix{Float64}(B0)
     L = Matrix{Float64}(Lambda)

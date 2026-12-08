@@ -94,7 +94,7 @@ end
     @testset "render.jl — save_plot" begin
         rng = Random.Xoshiro(9001)
         y = cumsum(randn(rng, 200))
-        r = hp_filter(y)
+        r = filter_hp(y)
         p = plot_result(r)
         tmpfile = tempname() * ".html"
         result = save_plot(p, tmpfile)
@@ -296,9 +296,9 @@ end
     @testset "summary.jl — report(filter types)" begin
         rng = Random.Xoshiro(9036)
         y = cumsum(randn(rng, 200))
-        @test !isempty(_capture_report(hp_filter(y), hamilton_filter(y),
-                                       beveridge_nelson(y), baxter_king(y),
-                                       boosted_hp(y)))
+        @test !isempty(_capture_report(filter_hp(y), filter_hamilton(y),
+                                       filter_beveridge_nelson(y), filter_baxter_king(y),
+                                       filter_boosted_hp(y)))
     end
 
     @testset "summary.jl — report(IRF/FEVD/HD)" begin
@@ -552,11 +552,11 @@ end
     @testset "refs.jl — Filter refs" begin
         rng = Random.Xoshiro(9060)
         y = cumsum(randn(rng, 200))
-        @test !isempty(sprint(io -> refs(io, hp_filter(y))))
-        @test !isempty(sprint(io -> refs(io, hamilton_filter(y))))
-        @test !isempty(sprint(io -> refs(io, beveridge_nelson(y))))
-        @test !isempty(sprint(io -> refs(io, baxter_king(y))))
-        @test !isempty(sprint(io -> refs(io, boosted_hp(y))))
+        @test !isempty(sprint(io -> refs(io, filter_hp(y))))
+        @test !isempty(sprint(io -> refs(io, filter_hamilton(y))))
+        @test !isempty(sprint(io -> refs(io, filter_beveridge_nelson(y))))
+        @test !isempty(sprint(io -> refs(io, filter_baxter_king(y))))
+        @test !isempty(sprint(io -> refs(io, filter_boosted_hp(y))))
     end
 
     @testset "refs.jl — DSGE type refs" begin

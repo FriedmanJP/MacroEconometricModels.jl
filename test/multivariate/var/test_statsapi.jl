@@ -118,7 +118,7 @@ end
 
     # Population truth R²_i = 1 - Σ_ii/Γ0_ii; atol 0.05 is ≈3.5 SEs of the
     # variance ratio at T=10000 (SE ≈ √(2/T) ≈ 0.014).
-    G0 = lyapunov_gamma0(Matrix(A_ref), sim.Sigma)
+    G0 = true_lyapunov_gamma0(Matrix(A_ref), sim.Sigma)
     r2_pop = [1 - sim.Sigma[i, i] / G0[i, i] for i in 1:n]
     @test r2_val ≈ r2_pop atol = 0.05
 end

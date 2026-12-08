@@ -64,7 +64,7 @@ StatsAPI.pvalue(r::BartlettWhiteNoiseResult) = r.pvalue
 # =============================================================================
 
 """
-    fisher_test(y::AbstractVector) -> FisherTestResult
+    test_fisher(y::AbstractVector) -> FisherTestResult
 
 Fisher's exact test for hidden periodicities.
 
@@ -77,7 +77,7 @@ a periodic component. The test statistic is g = max(I(ωⱼ)) / Σ I(ωⱼ).
 # Returns
 `FisherTestResult` with test statistic and p-value.
 """
-function fisher_test(y::AbstractVector{T}) where {T<:AbstractFloat}
+function test_fisher(y::AbstractVector{T}) where {T<:AbstractFloat}
     n = length(y)
     n < 4 && throw(ArgumentError("Need at least 4 observations"))
 
@@ -115,14 +115,14 @@ function fisher_test(y::AbstractVector{T}) where {T<:AbstractFloat}
 end
 
 # Non-Float64 fallback
-fisher_test(y::AbstractVector{<:Real}) = fisher_test(Float64.(y))
+test_fisher(y::AbstractVector{<:Real}) = test_fisher(Float64.(y))
 
 # =============================================================================
 # Bartlett's White Noise Test
 # =============================================================================
 
 """
-    bartlett_white_noise_test(y::AbstractVector) -> BartlettWhiteNoiseResult
+    test_bartlett_white_noise(y::AbstractVector) -> BartlettWhiteNoiseResult
 
 Bartlett's cumulative periodogram test for white noise.
 
@@ -135,7 +135,7 @@ a uniform distribution. The KS statistic measures the maximum deviation.
 # Returns
 `BartlettWhiteNoiseResult` with KS statistic and p-value.
 """
-function bartlett_white_noise_test(y::AbstractVector{T}) where {T<:AbstractFloat}
+function test_bartlett_white_noise(y::AbstractVector{T}) where {T<:AbstractFloat}
     n = length(y)
     n < 4 && throw(ArgumentError("Need at least 4 observations"))
 
@@ -175,7 +175,7 @@ function bartlett_white_noise_test(y::AbstractVector{T}) where {T<:AbstractFloat
 end
 
 # Non-Float64 fallback
-bartlett_white_noise_test(y::AbstractVector{<:Real}) = bartlett_white_noise_test(Float64.(y))
+test_bartlett_white_noise(y::AbstractVector{<:Real}) = test_bartlett_white_noise(Float64.(y))
 
 # =============================================================================
 # Band Power

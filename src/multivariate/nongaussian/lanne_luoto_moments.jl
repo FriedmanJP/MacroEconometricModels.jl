@@ -890,7 +890,7 @@ function _llgmm_resolve_bw(M_demean::AbstractMatrix{T}, ki::Symbol, bandwidth) w
         bw = if bandwidth === :auto || bandwidth === :nw94
             optimal_bandwidth_nw94(M_demean; kernel=ki)
         elseif bandwidth === :andrews
-            optimal_bandwidth_nw(M_demean; kernel=ki)
+            optimal_bandwidth_andrews(M_demean; kernel=ki)
         else
             throw(ArgumentError("bandwidth Symbol must be :auto, :nw94, or :andrews; got :$bandwidth"))
         end

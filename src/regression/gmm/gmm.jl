@@ -289,7 +289,7 @@ function optimal_weighting_matrix(moment_fn::Function, theta::AbstractVector{T},
 
     if hac
         # HAC covariance with Newey-West kernel
-        Omega = long_run_covariance(G_demean; bandwidth=bandwidth, kernel=:bartlett)
+        Omega = lrcov(G_demean; bandwidth=(bandwidth == 0 ? :andrews : bandwidth), kernel=:bartlett)
     else
         # Simple covariance (i.i.d. assumption)
         Omega = (G_demean' * G_demean) / n
@@ -373,9 +373,9 @@ function _gmm_cue_objective(theta::AbstractVector{T}, moment_fn::Function, data;
     Omega = if hac
         if fixed_bw !== nothing
             fixed_bw == 0 ? (G_demean' * G_demean) / n :
-                long_run_covariance(G_demean; bandwidth=fixed_bw, kernel=:bartlett)
+                lrcov(G_demean; bandwidth=fixed_bw, kernel=:bartlett)
         else
-            long_run_covariance(G_demean; bandwidth=bandwidth, kernel=:bartlett)
+            lrcov(G_demean; bandwidth=(bandwidth == 0 ? :andrews : bandwidth), kernel=:bartlett)
         end
     else
         (G_demean' * G_demean) / n
@@ -418,7 +418,7 @@ function _minimize_gmm_cue(moment_fn::Function, theta0::AbstractVector{T}, data;
 
     if hac && bandwidth == 0
         # Hold discrete NW truncation lag fixed per smooth L-BFGS pass, updating if optimal bw shifts
-        bw_curr = optimal_bandwidth_nw(
+        bw_curr = optimal_bandwidth_andrews(
             let Gc = moment_fn(theta_curr, data); Gc .- mean(Gc, dims=1) end;
             kernel=:bartlett
         )
@@ -440,7 +440,7 @@ function _minimize_gmm_cue(moment_fn::Function, theta0::AbstractVector{T}, data;
             end
             theta_curr = Vector{T}(cand)
             G_new = moment_fn(theta_curr, data)
-            bw_new = optimal_bandwidth_nw(G_new .- mean(G_new, dims=1); kernel=:bartlett)
+            bw_new = optimal_bandwidth_andrews(G_new .- mean(G_new, dims=1); kernel=:bartlett)
             best_obj = _gmm_cue_objective(theta_curr, moment_fn, data; hac=true, bandwidth=0)
             bw_new == bw_curr && break
             bw_curr = bw_new
@@ -648,8 +648,8 @@ function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
         vcov = bread_inv / n_obs
     else
         # General sandwich
-        Omega = long_run_covariance(G_final .- mean(G_final, dims=1);
-                                     bandwidth=bandwidth, kernel=:bartlett)
+        Omega = lrcov(G_final; bandwidth=(bandwidth == 0 ? :andrews : bandwidth),
+                      kernel=:bartlett, demean=true)
         meat = dg_dtheta' * W_final * Omega * W_final * dg_dtheta
         vcov = (bread_inv * meat * bread_inv) / n_obs
     end

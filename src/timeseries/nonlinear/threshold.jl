@@ -92,8 +92,8 @@ end
 # =============================================================================
 
 """
-    estimate_threshold(y, X, q; trim=0.15, linearity=true, reps=1000,
-                       ci_level=DEFAULT_CI_MICRO, het=false, rng=Random.default_rng())
+    estimate_threshold(y, X, q; trim=0.15, linearity=true, n_boot=1000,
+                       conf_level=DEFAULT_CI_MACRO, het=false, rng=Random.default_rng())
 
 Estimate a two-regime threshold regression by conditional least squares.
 
@@ -108,9 +108,9 @@ concentrated SSR `S(γ) = SSR₁(γ) + SSR₂(γ)`; each regime is then fit by O
 
 # Keywords
 - `trim`: fraction of extreme `q` values excluded from the γ grid (default `0.15`).
-- `linearity`: run [`hansen_linearity_test`](@ref) and attach the result (default `true`).
-- `reps`: bootstrap replications for the linearity test.
-- `ci_level`: confidence level in `(0, 1)` for the Hansen (2000) threshold CI (default `0.90`, `DEFAULT_CI_MICRO`).
+- `linearity`: run [`test_hansen_linearity`](@ref) and attach the result (default `true`).
+- `n_boot`: bootstrap replications for the linearity test.
+- `conf_level`: confidence level in `(0, 1)` for the Hansen (2000) threshold CI (default `DEFAULT_CI_MACRO`).
 - `het`: heteroskedasticity-correct the threshold CI (default `false`).
 - `rng`: random number generator for the linearity bootstrap.
 
@@ -118,7 +118,7 @@ Returns a [`ThresholdModel`](@ref).
 """
 function estimate_threshold(y::AbstractVector, X::AbstractMatrix, q::AbstractVector;
                             trim::Real=0.15, linearity::Bool=true, n_boot::Int=1000,
-                            conf_level::Real=DEFAULT_CI_MICRO, het::Bool=false,
+                            conf_level::Real=DEFAULT_CI_MACRO, het::Bool=false,
                             rng::Random.AbstractRNG=Random.default_rng(),
                             seed::Union{Integer,Nothing}=nothing,
                             xnames::Union{Nothing,Vector{String}}=nothing,
@@ -185,7 +185,7 @@ function estimate_threshold(y::AbstractVector, X::AbstractMatrix, q::AbstractVec
 
     # Hansen (1996) linearity test.
     lin = linearity ?
-        hansen_linearity_test(yv, Xm, qv; trim=T(trim), n_boot=n_boot, rng=rng) : nothing
+        test_hansen_linearity(yv, Xm, qv; trim=T(trim), n_boot=n_boot, rng=rng) : nothing
 
     xn = xnames === nothing ? ["x$i" for i in 1:k] : xnames
 
@@ -202,7 +202,7 @@ end
 # =============================================================================
 
 """
-    estimate_setar(y, p, d=1; trim=0.15, kwargs...)
+    estimate_setar(y, p; d=1, trim=0.15, kwargs...)
 
 Estimate a two-regime self-exciting threshold autoregression, SETAR(2; p, p).
 
@@ -218,7 +218,7 @@ grid; the selected `d` is stored in the returned model.
 
 Returns a [`ThresholdModel`](@ref) with `is_setar = true`.
 """
-function estimate_setar(y::AbstractVector, p::Int, d=1;
+function estimate_setar(y::AbstractVector, p::Int; d=1,
                         trim::Real=0.15, linearity::Bool=true, n_boot::Int=1000,
                         conf_level::Real=DEFAULT_CI_MACRO, het::Bool=false,
                         seed::Union{Integer,Nothing}=nothing,
@@ -301,7 +301,7 @@ end
 # =============================================================================
 
 """
-    hansen_linearity_test(y, X, q; trim=0.15, n_boot=1000, rng=Random.default_rng())
+    test_hansen_linearity(y, X, q; trim=0.15, n_boot=1000, rng=Random.default_rng())
 
 Hansen's (1996) sup-LM / sup-Wald test of linearity against a two-regime
 threshold alternative, testing H₀: β₁ = β₂.
@@ -321,7 +321,7 @@ replications.
 
 Returns a [`HansenLinearityTest`](@ref).
 """
-function hansen_linearity_test(y::AbstractVector, X::AbstractMatrix, q::AbstractVector;
+function test_hansen_linearity(y::AbstractVector, X::AbstractMatrix, q::AbstractVector;
                                trim::Real=0.15, n_boot::Int=1000,
                                seed::Union{Integer,Nothing}=nothing,
                                rng::Random.AbstractRNG=Random.default_rng())
@@ -440,7 +440,7 @@ function _hansen2000_ci(y::AbstractVector{T}, X::AbstractMatrix{T}, q::AbstractV
                         grid::AbstractVector{T}, gamma_hat::T, S_hat::T,
                         beta1::AbstractVector{T}, beta2::AbstractVector{T},
                         resid::AbstractVector{T};
-                        level::Real=DEFAULT_CI_MICRO, het::Bool=false) where {T<:AbstractFloat}
+                        level::Real=DEFAULT_CI_MACRO, het::Bool=false) where {T<:AbstractFloat}
     n = length(y)
     crit = T(_hansen2000_crit(level))
     min_obs = size(X, 2) + 1
@@ -502,7 +502,7 @@ end
 # =============================================================================
 
 """
-    forecast(m::ThresholdModel, h; reps=1000, level=DEFAULT_CI_MACRO, rng=Random.default_rng())
+    forecast(m::ThresholdModel, h; n_sim=1000, conf_level=DEFAULT_CI_MACRO, rng=Random.default_rng())
 
 Multi-step bootstrap-simulation forecast of a SETAR [`ThresholdModel`](@ref).
 

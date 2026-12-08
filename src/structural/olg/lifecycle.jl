@@ -663,7 +663,7 @@ function lifecycle_steady_state(m::LifeCycleOLG{T};
             if verbose
                 @info "lifecycle bisection $it: K/L = $mid, excess = $fm"
             elseif get_log_level() <= Logging.Debug
-                with_min_level(() -> @debug("lifecycle bisection $it: K/L = $mid, excess = $fm"), Logging.Debug)
+                with_log_level(() -> @debug("lifecycle bisection $it: K/L = $mid, excess = $fm"), Logging.Debug)
             else
                 @debug "lifecycle bisection $it: K/L = $mid, excess = $fm"
             end
@@ -1086,7 +1086,7 @@ function _lifecycle_transition(m::LifeCycleOLG{T}, ss::LifeCycleSteadyState{T},
         if verbose
             @info "lifecycle transition $outer: max|ΔK| = $diffK, max|Δbeq| = $diffB"
         elseif get_log_level() <= Logging.Debug
-            with_min_level(() -> @debug("lifecycle transition $outer: max|ΔK| = $diffK, max|Δbeq| = $diffB"), Logging.Debug)
+            with_log_level(() -> @debug("lifecycle transition $outer: max|ΔK| = $diffK, max|Δbeq| = $diffB"), Logging.Debug)
         else
             @debug "lifecycle transition $outer: max|ΔK| = $diffK, max|Δbeq| = $diffB"
         end

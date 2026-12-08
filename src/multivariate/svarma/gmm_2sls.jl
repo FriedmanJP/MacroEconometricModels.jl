@@ -705,7 +705,7 @@ function _svarma_gmm_estimate(Y::Matrix{T}, p::Int, q::Int;
 
         active_psi = [j for j in 1:M_dim if sum(abs2, @view(Psi[1:(end - 1), j])) > eps(T)]
         bw = isempty(active_psi) ? (2 * q + 2) :
-             max(2 * q + 2, optimal_bandwidth_nw(Matrix{T}(@view Psi[:, active_psi]); kernel=:bartlett))
+             max(2 * q + 2, optimal_bandwidth_andrews(Matrix{T}(@view Psi[:, active_psi]); kernel=:bartlett))
         Q_0 = Matrix{T}(lrcov(Psi; kernel=:bartlett, bandwidth=bw, demean=true))
         Omega_star = _svarma_gmm_scaled_inv(Q_0)
         return G_alpha, D_mat, Q_0, Omega_star, Psi, bw

@@ -115,7 +115,7 @@ end
         # Nodal IRF coverage against the var_irf truth (realized 0.90 with 90%
         # bands over 40 nodes).
         bir = irf(post_c, 10; method=:cholesky, quantiles=[0.05, 0.5, 0.95])
-        TH = var_irf([true_A], cholesky(Symmetric(B0_true * B0_true')).L, 10)
+        TH = true_var_irf([true_A], cholesky(Symmetric(B0_true * B0_true')).L, 10)
         lo, hi = bir.quantiles[:, :, :, 1], bir.quantiles[:, :, :, 3]
         @test sum(lo[h, i, j] <= TH[h, i, j] <= hi[h, i, j]
                   for h in 1:10, i in 1:n, j in 1:n) / 40 >= 0.7

@@ -16,8 +16,9 @@ endogenous shock `s = π₁z + v`, outcome loading on `s` with impact response
 `theta`, endogeneity through the shared `v`. Returns `(Y, Z, pi1, theta)`
 with `Y = [s y x2]`.
 """
-function dgp_lp_iv(rng::AbstractRNG; T::Int=400, pi1::Float64=1.5,
-                   theta::Float64=1.0)
+function dgp_lp_iv(rng::AbstractRNG=Random.default_rng(); T::Int=400, pi1::Float64=1.5,
+                   theta::Float64=1.0, seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     z = randn(rng, T)
     v = randn(rng, T)
     s = pi1 .* z .+ v
@@ -39,11 +40,13 @@ Two-regime VAR with logistic transition `G(z_t)` (`z` AR(1)):
 `(Y, G, z, A_exp, A_rec, B0)` plus each regime's true IRF
 (`irf_exp`, `irf_rec` at `H = 12`).
 """
-function dgp_state_dependent_var(rng::AbstractRNG;
+function dgp_state_dependent_var(rng::AbstractRNG=Random.default_rng();
                                  A_exp=[0.8 0.1; 0.0 0.6],
                                  A_rec=[0.3 0.0; 0.1 0.2],
                                  B0=[1.0 0.0; 0.5 1.0], gamma::Float64=3.0,
-                                 T::Int=2000, burn::Int=200, H::Int=12)
+                                 T::Int=2000, burn::Int=200, H::Int=12,
+                                 seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     Ae = Matrix{Float64}(A_exp)
     Ar = Matrix{Float64}(A_rec)
     B = Matrix{Float64}(B0)
@@ -63,7 +66,7 @@ function dgp_state_dependent_var(rng::AbstractRNG;
     end
     keep = (burn + 1):N
     return (Y=Y[keep, :], G=G[keep], z=z[keep], A_exp=Ae, A_rec=Ar, B0=B,
-            irf_exp=var_irf(Ae, B, H), irf_rec=var_irf(Ar, B, H))
+            irf_exp=true_var_irf(Ae, B, H), irf_rec=true_var_irf(Ar, B, H))
 end
 
 """
@@ -74,9 +77,11 @@ Propensity-score DGP: `X` covariates, `ps = logistic(Xβ_ps)`,
 `Y = Y₀ + τD`. The naive difference-in-means is biased by the known
 confounding amount. Returns `(Y, D, X, tau, beta_ps, att, ps)`.
 """
-function dgp_propensity(rng::AbstractRNG; beta_ps=[0.5, 0.3], tau::Float64=1.0,
+function dgp_propensity(rng::AbstractRNG=Random.default_rng(); beta_ps=[0.5, 0.3], tau::Float64=1.0,
                         gamma_y=[0.7, -0.4], confounding::Bool=true,
-                        n::Int=2000)
+                        N::Int=2000, seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
+    n = N
     bp = Vector{Float64}(beta_ps)
     gy = Vector{Float64}(gamma_y)
     k = length(bp)
@@ -103,8 +108,9 @@ HAC/White constants hold without re-probing: `u` first by default;
 `rho = 0` the white `u` is one vector draw, as before). `k = 0` skips
 the `X̃` block (no draws).
 """
-function dgp_hac(rng::AbstractRNG; rho::Float64=0.5, T::Int=2000, k::Int=1,
-                 x_first::Bool=false)
+function dgp_hac(rng::AbstractRNG=Random.default_rng(); rho::Float64=0.5, T::Int=2000, k::Int=1,
+                 x_first::Bool=false, seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     if x_first
         X = k > 0 ? hcat(ones(T), randn(rng, T, k)) : ones(T, 1)
         u = rho == 0.0 ? randn(rng, T) : _ar1_errors(rng, rho, T)

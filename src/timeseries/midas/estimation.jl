@@ -115,7 +115,7 @@ end
 
 """
     estimate_midas(y_lf, X_hf; m, K, weights=:expalmon, p_ar=0, poly_degree=2,
-                   h=1, max_iter=500) -> MidasModel{T}
+                   h=1, max_iter=500) -> MIDASModel{T}
 
 Estimate a (restricted) MIDAS / ADL-MIDAS regression of the low-frequency target
 `y_lf` on `K` high-frequency lags of the single indicator `X_hf`, aggregated
@@ -287,7 +287,7 @@ function _finalize_midas(y::Vector{T}, Xlags::Matrix{T}, Wlin::Matrix{T},
         end
     end
 
-    return MidasModel{T}(y, Xlags, Wlin, theta, beta, vcov, kind, m, K, p_ar,
+    return MIDASModel{T}(y, Xlags, Wlin, theta, beta, vcov, kind, m, K, p_ar,
                          poly_degree, h, w, fitted, resid, ssr, sigma2, r2,
                          adj_r2, loglik, aic, bic, varnames, converged, dates)
 end
@@ -304,7 +304,7 @@ const _MIDAS_KIND_LABEL = Dict(
     :umidas   => "U-MIDAS (unrestricted)",
 )
 
-function Base.show(io::IO, m::MidasModel{T}) where {T}
+function Base.show(io::IO, m::MIDASModel{T}) where {T}
     n = nobs(m)
     p_lin = length(m.beta)
     p = dof(m)
@@ -354,5 +354,5 @@ function Base.show(io::IO, m::MidasModel{T}) where {T}
     _sig_legend(io)
 end
 
-report(m::MidasModel) = report(stdout, m)
-report(io::IO, m::MidasModel) = (show(io, m); nothing)
+report(m::MIDASModel) = report(stdout, m)
+report(io::IO, m::MIDASModel) = (show(io, m); nothing)

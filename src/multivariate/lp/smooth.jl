@@ -192,7 +192,7 @@ function _lp_shock_irf_covariance(Y::AbstractMatrix{T}, shock_var::Int, horizon:
         @inbounds for (i, t) in enumerate(valid_idx)
             psi[h + 1][t] = dot(c, @view X_h[i, :]) * u[i]
         end
-        bw[h + 1] = fixed_bw > 0 ? fixed_bw : max(optimal_bandwidth_nw(u), h + 1)
+        bw[h + 1] = fixed_bw > 0 ? fixed_bw : max(optimal_bandwidth_andrews(u), h + 1)
     end
     Sigma = zeros(T, Hp1, Hp1)
     for a in 0:horizon, b in a:horizon

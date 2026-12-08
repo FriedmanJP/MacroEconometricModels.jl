@@ -224,6 +224,19 @@ end
 StatsAPI.loglikelihood(ss::StateSpaceModel) = ss.loglik
 StatsAPI.nobs(ss::StateSpaceModel) = ss.T_obs
 StatsAPI.coef(ss::StateSpaceModel) = ss.theta
+StatsAPI.coefnames(ss::StateSpaceModel) =
+    !isempty(ss.param_names) && length(ss.param_names) == length(ss.theta) ?
+    copy(ss.param_names) : String["theta_$i" for i in eachindex(ss.theta)]
+StatsAPI.dof(ss::StateSpaceModel) = length(ss.theta)
+StatsAPI.aic(ss::StateSpaceModel{T}) where {T} = isfinite(ss.loglik) ? -2 * ss.loglik + 2 * length(ss.theta) : T(NaN)
+StatsAPI.bic(ss::StateSpaceModel{T}) where {T} =
+    (isfinite(ss.loglik) && ss.T_obs > 0) ? -2 * ss.loglik + length(ss.theta) * log(T(ss.T_obs)) : T(NaN)
+StatsAPI.residuals(ss::StateSpaceModel) = ss.innovations
+function StatsAPI.fitted(ss::StateSpaceModel{T}) where {T}
+    isfitted(ss) || return Matrix{T}(undef, 0, ss.n_obs)
+    return ss.y .- ss.innovations
+end
+StatsAPI.predict(ss::StateSpaceModel) = fitted(ss)
 
 """
     StatsAPI.isfitted(ss::StateSpaceModel) -> Bool
@@ -231,6 +244,71 @@ StatsAPI.coef(ss::StateSpaceModel) = ss.theta
 `true` once the model carries filter/smoother output (`method != :spec`).
 """
 StatsAPI.isfitted(ss::StateSpaceModel) = ss.method !== :spec && ss.T_obs > 0
+
+# =============================================================================
+# StateSpaceForecast (API-02 / #1024)
+# =============================================================================
+
+"""
+    StateSpaceForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
+
+Out-of-sample `h`-step-ahead forecast returned by `forecast(ss::StateSpaceModel, h; conf_level=DEFAULT_CI_MACRO)`.
+
+# Fields
+- `mean::Matrix{T}`: point forecasts (`h × n_obs`)
+- `se::Matrix{T}`: observation-forecast standard errors (`h × n_obs`)
+- `ci_lower::Matrix{T}`: lower confidence band (`h × n_obs`)
+- `ci_upper::Matrix{T}`: upper confidence band (`h × n_obs`)
+- `state::Matrix{T}`: forecast state paths (`h × n_state`)
+- `state_cov::Array{T,3}`: predictive state covariances (`n_state × n_state × h`)
+- `obs_cov::Array{T,3}`: predictive observation covariances (`n_obs × n_obs × h`)
+- `horizon::Int`: forecast horizon `h`
+- `conf_level::T`: confidence level used for `ci_lower` / `ci_upper`
+"""
+struct StateSpaceForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
+    mean::Matrix{T}
+    se::Matrix{T}
+    ci_lower::Matrix{T}
+    ci_upper::Matrix{T}
+    state::Matrix{T}
+    state_cov::Array{T,3}
+    obs_cov::Array{T,3}
+    horizon::Int
+    conf_level::T
+end
+
+point_forecast(fc::StateSpaceForecast) = fc.mean
+point_estimate(fc::StateSpaceForecast) = fc.mean
+has_uncertainty(::StateSpaceForecast) = true
+uncertainty_bounds(fc::StateSpaceForecast) = (fc.ci_lower, fc.ci_upper)
+default_ci_level(fc::StateSpaceForecast) = Float64(fc.conf_level)
+
+function Base.show(io::IO, fc::StateSpaceForecast{T}) where {T}
+    n_obs = size(fc.mean, 2)
+    pct = _ci_pct(fc.conf_level)
+    if get(io, :compact, false)
+        print(io, "StateSpaceForecast{$T}(horizon=$(fc.horizon), n_obs=$n_obs, conf=$(pct)%)")
+        return nothing
+    end
+    data = Matrix{Any}(undef, fc.horizon, 4)
+    for i in 1:fc.horizon
+        data[i, 1] = i
+        data[i, 2] = _fmt(fc.mean[i, 1])
+        data[i, 3] = _fmt(fc.ci_lower[i, 1])
+        data[i, 4] = _fmt(fc.ci_upper[i, 1])
+    end
+    title = n_obs == 1 ? "State-Space Forecast (h=$(fc.horizon), $(pct)% CI)" :
+                         "State-Space Forecast — Series 1 of $n_obs (h=$(fc.horizon), $(pct)% CI)"
+    _pretty_table(io, data;
+        title = title,
+        column_labels = ["Horizon", "Forecast", "$(pct)% Lower", "$(pct)% Upper"],
+        alignment = [:r, :r, :r, :r])
+    return nothing
+end
+
+Base.show(io::IO, ::MIME"text/plain", fc::StateSpaceForecast) = show(io, fc)
+report(fc::StateSpaceForecast) = show(stdout, fc)
+report(io::IO, fc::StateSpaceForecast) = show(io, fc)
 
 # =============================================================================
 # Display

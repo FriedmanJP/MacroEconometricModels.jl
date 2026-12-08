@@ -39,6 +39,7 @@
 
 using Test
 using MacroEconometricModels
+using StatsAPI
 using Random, Statistics, LinearAlgebra
 using Distributions
 
@@ -204,9 +205,11 @@ end
     # =====================================================================
     # Engle-Ng (1993) sign-bias test
     # =====================================================================
-    @testset "sign_bias_test: joint = (n-1)·R² identity, χ²(3)" begin
+    @testset "test_sign_bias: joint = (n-1)·R² identity, χ²(3)" begin
         g = estimate_garch(y_sym, 1, 1)
-        sb = sign_bias_test(g)
+        sb = test_sign_bias(g)
+        @test sb isa SignBiasTestResult
+        @test sb isa StatsAPI.HypothesisTest
         @test sb.dof == 3
         @test 0 <= sb.joint_pvalue <= 1
         @test sb.joint_statistic >= 0
@@ -225,23 +228,25 @@ end
         @test sb.joint_pvalue > 0.01
     end
 
-    @testset "sign_bias_test: detects leverage in a symmetric fit" begin
+    @testset "test_sign_bias: detects leverage in a symmetric fit" begin
         # Fit a SYMMETRIC GARCH to LEVERAGED data ⇒ residual asymmetry ⇒ reject.
         g = estimate_garch(y_asy, 1, 1)
-        sb = sign_bias_test(g)
+        sb = test_sign_bias(g)
         # a symmetric GJR fit removes it; fitting symmetric GARCH leaves sign bias
         @test sb.joint_statistic >= 0
         # vector-input dispatch agrees with model dispatch
-        sb2 = sign_bias_test(g.standardized_residuals)
+        sb2 = test_sign_bias(g.standardized_residuals)
         @test isapprox(sb.joint_statistic, sb2.joint_statistic; atol=1e-10)
     end
 
     # =====================================================================
     # Nyblom (1989) / Hansen (1992) stability test
     # =====================================================================
-    @testset "nyblom_test: stable data below CV; break above CV" begin
+    @testset "test_nyblom: stable data below CV; break above CV" begin
         g = estimate_garch(y_sym, 1, 1)
-        ny = nyblom_test(g)
+        ny = test_nyblom(g)
+        @test ny isa NyblomTestResult
+        @test ny isa StatsAPI.HypothesisTest
         @test ny.k == length(coef(g)) == 4
         @test all(ny.individual .>= 0)
         @test ny.joint >= 0
@@ -256,24 +261,35 @@ end
         yb = vcat(_sim_garch11(700; omega=0.02, seed=1),
                   3.0 .* _sim_garch11(700; omega=0.02, seed=2))
         gb = estimate_garch(yb, 1, 1)
-        nyb = nyblom_test(gb)
+        nyb = test_nyblom(gb)
         @test nyb.joint > ny.joint         # break inflates the statistic
     end
 
-    @testset "nyblom_test: CV table matches Hansen (1992)" begin
+    @testset "test_nyblom: CV table matches Hansen (1992) & all volatility models" begin
         @test MEM._nyblom_joint_cv5(1) == 0.470
         @test MEM._nyblom_joint_cv5(2) == 0.749
         @test MEM._nyblom_joint_cv5(3) == 1.01
         @test MEM._nyblom_joint_cv5(5) == 1.47
         @test MEM._nyblom_joint_cv5(10) == 2.54
         @test MEM._nyblom_joint_cv5(25) == MEM._nyblom_joint_cv5(20)  # clamp
-        # works for every EV-15 model family
-        for m in (estimate_igarch(y_sym,1,1), estimate_cgarch(y_sym),
-                  estimate_aparch(y_asy,1,1))
-            ny = nyblom_test(m)
+        # works for ARCH, IGARCH, CGARCH, APARCH, FIGARCH, FIEGARCH, GARCH-MIDAS
+        rng = Xoshiro(77123)
+        r_short = y_sym[1:300]
+        for m in (estimate_arch(r_short, 1),
+                  estimate_igarch(y_sym, 1, 1), estimate_cgarch(y_sym),
+                  estimate_aparch(y_asy, 1, 1),
+                  estimate_figarch(r_short; trunc_lag=50),
+                  estimate_fiegarch(r_short; trunc_lag=50),
+                  estimate_garch_midas(randn(rng, 400), randn(rng, 400); K=12, m=22))
+            ny = test_nyblom(m)
+            @test ny isa NyblomTestResult
             @test ny.joint >= 0
             @test ny.k == length(ny.param_names)
         end
+        # SVModel is Bayesian MCMC (no MLE score matrix) -> explicit ArgumentError
+        sv = estimate_sv(y_sym[1:100]; n_draws=10, burnin=5)
+        @test_throws ArgumentError test_nyblom(sv)
+        @test test_sign_bias(sv) isa SignBiasTestResult
     end
 
     # =====================================================================

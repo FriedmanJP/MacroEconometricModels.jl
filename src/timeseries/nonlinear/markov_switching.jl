@@ -244,8 +244,8 @@ end
 
 """
     estimate_ms(y, X; k_regimes=2, switching_variance=true, max_iter=500,
-                tol=1e-8, xnames=nothing) -> MSRegModel
-    estimate_ms(y; kwargs...) -> MSRegModel   # intercept-only design
+                tol=1e-8, xnames=nothing) -> MSModel
+    estimate_ms(y; kwargs...) -> MSModel   # intercept-only design
 
 Estimate a K-state Markov-switching regression
 `yₜ = xₜ'β_{sₜ} + εₜ`, `εₜ ~ N(0, σ²_{sₜ})`, where every coefficient switches with
@@ -275,10 +275,10 @@ label-switching).
 - `max_iter::Int`, `tol`: EM iteration cap and log-likelihood tolerance.
 - `xnames`: regressor labels.
 
-Returns an [`MSRegModel`](@ref) with `model_type = :regression`.
+Returns an [`MSModel`](@ref) with `model_type = :regression`.
 """
 function estimate_ms(y::AbstractVector, X::AbstractMatrix; k_regimes::Int=2,
-                     switching_variance::Bool=true, max_iter::Int=500,
+                     switching_variance::Bool=true, max_iter::Int=1000,
                      tol::Union{Nothing,Real}=nothing, xnames=nothing)
     k_regimes >= 2 || throw(ArgumentError("k_regimes must be ≥ 2; got $k_regimes."))
     T = float(eltype(X))
@@ -396,7 +396,7 @@ function estimate_ms(y::AbstractVector, X::AbstractMatrix; k_regimes::Int=2,
     xnms = xnames === nothing ? _ms_default_xnames(kx) : collect(String.(xnames))
 
     converged || _warn_nonconvergence("estimate_ms", iters, max_iter; metric=loglik)
-    return MSRegModel{T}(:regression, yv, Xm, K, 0, means, B, se_B, T[], T[],
+    return MSModel{T}(:regression, yv, Xm, K, 0, means, B, se_B, T[], T[],
         Vector{T}(sig2), Vector{T}(se_sig2), P, ergodic, durations,
         filtered, smoothed, resid, loglik, aic, bic, n, n_params,
         switching_variance, false, converged, iters, xnms, "y";
@@ -473,7 +473,7 @@ end
 
 """
     estimate_ms_ar(y, p; k_regimes=2, switching_variance=false, max_iter=1000,
-                   yname="y") -> MSRegModel
+                   yname="y") -> MSModel
 
 Estimate the Hamilton (1989) mean-switching Markov-switching autoregression
 
@@ -508,7 +508,7 @@ low-growth (recession) state and regime `K` the high-growth (expansion) state.
 - `max_iter::Int`: optimiser iteration cap.
 - `yname`: dependent-variable label.
 
-Returns an [`MSRegModel`](@ref) with `model_type = :ms_ar`.
+Returns an [`MSModel`](@ref) with `model_type = :ms_ar`.
 
 # Example (Hamilton 1989 GNP)
 ```julia
@@ -518,11 +518,12 @@ report(m)
 ```
 """
 function estimate_ms_ar(y::AbstractVector, p::Int; k_regimes::Int=2,
-                        switching_variance::Bool=false, max_iter::Int=1000,
-                        yname::String="y")
+                        switching_variance::Bool=true, max_iter::Int=1000,
+                        tol::Union{Nothing,Real}=nothing, yname::String="y")
     p >= 1 || throw(ArgumentError("AR order p must be ≥ 1; got $p."))
     k_regimes >= 2 || throw(ArgumentError("k_regimes must be ≥ 2; got $k_regimes."))
     T = float(eltype(y))
+    tol_T = tol === nothing ? T(1e-7) : T(tol)
     yv = Vector{T}(y)
     n_full = length(yv)
     K = k_regimes
@@ -560,7 +561,7 @@ function estimate_ms_ar(y::AbstractVector, p::Int; k_regimes::Int=2,
     iters = 0
     try
         res = _minimize_unconstrained(nll, theta0;
-            method=:lbfgs, ad=:forward, f_reltol=1e-11, g_tol=1e-7, iterations=max_iter)
+            method=:lbfgs, ad=:forward, f_reltol=1e-11, g_tol=tol_T, iterations=max_iter)
         cand = res.minimizer
         iters = res.iterations
         if nll(cand) <= nll(theta0)
@@ -640,7 +641,7 @@ function estimate_ms_ar(y::AbstractVector, p::Int; k_regimes::Int=2,
     fitted = Vector{T}(fitmean)
     fitted_filtered = Vector{T}(fitmean_filt)
     converged || _warn_nonconvergence("estimate_ms_ar", iters, max_iter; metric=loglik)
-    return MSRegModel{T}(:ms_ar, yv[(p + 1):n_full], X_eff, K, p, Vector{T}(mu),
+    return MSModel{T}(:ms_ar, yv[(p + 1):n_full], X_eff, K, p, Vector{T}(mu),
         coefs, se_coefs, Vector{T}(phi), Vector{T}(se_phi),
         Vector{T}(sig2), Vector{T}(se_sig2), P, ergodic, durations,
         filtered, smoothed, resid, loglik, aic, bic, n, n_params,
@@ -721,7 +722,7 @@ end
 `h × K` matrix of predicted regime probabilities `ξ_{t+s|t} = (P')^s ξ_{t|t}`, `s = 1…h`,
 started from the last filtered probability vector.
 """
-function _ms_predicted_regimes(m::MSRegModel{T}, h::Int) where {T<:AbstractFloat}
+function _ms_predicted_regimes(m::MSModel{T}, h::Int) where {T<:AbstractFloat}
     K = m.k_regimes
     xi = Vector{T}(m.filtered_prob[end, :])
     Pt = transpose(m.P)
@@ -735,8 +736,8 @@ function _ms_predicted_regimes(m::MSRegModel{T}, h::Int) where {T<:AbstractFloat
 end
 
 """
-    forecast(m::MSRegModel, h; reps=1000, level=DEFAULT_CI_MACRO, rng=Random.default_rng()) -> MSForecast
-    forecast(m::MSRegModel, X_new; reps=1000, level=DEFAULT_CI_MACRO, rng=Random.default_rng()) -> MSForecast
+    forecast(m::MSModel, h; reps=1000, level=DEFAULT_CI_MACRO, rng=Random.default_rng()) -> MSForecast
+    forecast(m::MSModel, X_new; reps=1000, level=DEFAULT_CI_MACRO, rng=Random.default_rng()) -> MSForecast
 
 Multi-step forecast of a Markov-switching model (Hamilton 1994, ch. 22; Krolzig 1997).
 
@@ -777,7 +778,7 @@ f.regime_prob       # 8 x 2 predicted regime probabilities
 - Hamilton, J. D. (1994). *Time Series Analysis*, ch. 22. Princeton University Press.
 - Krolzig, H.-M. (1997). *Markov-Switching Vector Autoregressions*. Springer.
 """
-function forecast(m::MSRegModel{T}, h::Int; n_sim::Int=1000,
+function forecast(m::MSModel{T}, h::Int; n_sim::Int=1000,
                   conf_level::Real=DEFAULT_CI_MACRO,
                   seed::Union{Integer,Nothing}=nothing,
                   rng::Random.AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
@@ -839,7 +840,7 @@ function forecast(m::MSRegModel{T}, h::Int; n_sim::Int=1000,
                                   "h" => h)))
 end
 
-function forecast(m::MSRegModel{T}, X_new::AbstractMatrix; n_sim::Int=1000,
+function forecast(m::MSModel{T}, X_new::AbstractMatrix; n_sim::Int=1000,
                   conf_level::Real=DEFAULT_CI_MACRO,
                   seed::Union{Integer,Nothing}=nothing,
                   rng::Random.AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}

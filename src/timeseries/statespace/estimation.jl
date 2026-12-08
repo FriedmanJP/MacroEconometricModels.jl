@@ -105,39 +105,39 @@ end
 # estimate_statespace — public MLE / filter entry points
 # =============================================================================
 """
-    estimate_statespace(build::Function, θ0::AbstractVector, y; init_mode=:kappa,
+    estimate_statespace(y, build::Function, θ0::AbstractVector; init_mode=:kappa,
                         kappa=1e6, param_names=nothing, theta_transform=identity,
-                        display_names=nothing, iterations=1000, g_tol=1e-8) -> StateSpaceModel
+                        display_names=nothing, max_iter=1000, tol=nothing) -> StateSpaceModel
 
 Maximize the prediction-error-decomposition log-likelihood of the parametric
-state-space model `build(θ)` over θ via `Optim.optimize(..., Optim.LBFGS())` (numeric
-gradient), then filter and RTS-smooth at θ̂. `build(θ)` must return a `NamedTuple` with
-`Z, H, T, Q` (and optional `d, c, R, a1, P1`); it is responsible for enforcing the
-positivity of variance blocks (typically by exponentiating log-variance parameters).
+state-space model `build(θ)` over θ via L-BFGS, then filter and RTS-smooth at θ̂.
+`build(θ)` must return a `NamedTuple` with `Z, H, T, Q` (and optional `d, c, R, a1, P1`);
+it is responsible for enforcing the positivity of variance blocks (typically by
+exponentiating log-variance parameters).
 
 `theta_transform`/`display_names` control how θ̂ is presented in `report()` (e.g. the
 convenience wrappers pass `exp` to show natural variances). `y` may be an
 `AbstractVector`, an `AbstractMatrix` (`T_obs × n_obs`), or a `TimeSeriesData`.
 
-    estimate_statespace(ss::StateSpaceModel, y) -> StateSpaceModel
+    estimate_statespace(y, ss::StateSpaceModel) -> StateSpaceModel
 
 Filter and smooth a fixed-matrix spec (no optimization); `loglik` is the evaluated
 prediction-error-decomposition log-likelihood.
 """
-function estimate_statespace(build::Function, θ0::AbstractVector, y;
+function estimate_statespace(y, build::Function, θ0::AbstractVector;
                              init_mode::Symbol=:kappa, kappa::Real=1e6,
                              param_names=nothing, theta_transform=identity,
-                             display_names=nothing, iterations::Int=1000,
-                             g_tol::Union{Nothing,Real}=nothing)
+                             display_names=nothing, max_iter::Int=1000,
+                             tol::Union{Nothing,Real}=nothing)
     ydat = _ss_data(y)
     T = eltype(ydat)
-    g_tol_T = g_tol === nothing ? default_abstol(T) : T(g_tol)
+    tol_T = tol === nothing ? default_abstol(T) : T(tol)
     ykern = Matrix{T}(permutedims(ydat))
     θ0v = collect(T.(θ0))
     nll = θ -> -_ss_loglik_from_build(build, θ, ykern; init_mode=init_mode, kappa=kappa)
     res = _suppress_warnings() do
         _minimize_unconstrained(nll, θ0v;
-            method=:lbfgs, ad=:auto, iterations=iterations, g_tol=g_tol_T)
+            method=:lbfgs, ad=:auto, iterations=max_iter, g_tol=tol_T)
     end
     θ̂ = res.minimizer
     converged = res.converged
@@ -147,12 +147,12 @@ function estimate_statespace(build::Function, θ0::AbstractVector, y;
     names = display_names !== nothing ? collect(String.(display_names)) :
             (param_names !== nothing ? collect(String.(param_names)) :
              ["θ$i" for i in 1:length(θ̂)])
-    converged || _warn_nonconvergence("estimate_statespace", res.iterations, iterations;
+    converged || _warn_nonconvergence("estimate_statespace", res.iterations, max_iter;
                                       metric=res.minimum)
     return _ss_assemble(spec, ydat, fit, θ_disp, names, build, converged, :mle)
 end
 
-function estimate_statespace(ss::StateSpaceModel, y)
+function estimate_statespace(y, ss::StateSpaceModel)
     ydat = _ss_data(y)
     T = eltype(ss.Z)
     ydat = Matrix{T}(ydat)
@@ -164,7 +164,7 @@ end
 # Convenience wrappers
 # =============================================================================
 """
-    local_level(y; init_mode=:kappa, kappa=1e6) -> StateSpaceModel
+    estimate_local_level(y; init_mode=:kappa, kappa=1e6) -> StateSpaceModel
 
 Fit the local-level (random-walk-plus-noise) model
 
@@ -174,18 +174,18 @@ by prediction-error-decomposition MLE. `report()` displays σ̂²_ε and σ̂²_
 series (`load_example(:nile)`) this recovers σ̂²_ε ≈ 15099, σ̂²_η ≈ 1469.1
 (Durbin & Koopman 2012, §2).
 """
-function local_level(y; init_mode::Symbol=:kappa, kappa::Real=1e6)
+function estimate_local_level(y; init_mode::Symbol=:kappa, kappa::Real=1e6)
     ydat = _ss_data(y)
     v0 = max(var(vec(ydat[.!isnan.(ydat[:, 1]), 1])), 1.0)
     build = θ -> (Z=reshape([1.0], 1, 1), H=reshape([exp(θ[1])], 1, 1),
                   T=reshape([1.0], 1, 1), Q=reshape([exp(θ[2])], 1, 1))
     θ0 = [log(v0 / 2), log(v0 / 2)]
-    return estimate_statespace(build, θ0, ydat; init_mode=init_mode, kappa=kappa,
+    return estimate_statespace(ydat, build, θ0; init_mode=init_mode, kappa=kappa,
                                theta_transform=(θ -> exp.(θ)), display_names=["σ²_ε", "σ²_η"])
 end
 
 """
-    local_linear_trend(y; init_mode=:kappa, kappa=1e6) -> StateSpaceModel
+    estimate_local_linear_trend(y; init_mode=:kappa, kappa=1e6) -> StateSpaceModel
 
 Fit the local-linear-trend (integrated random walk with drift) structural model
 
@@ -194,7 +194,7 @@ Fit the local-linear-trend (integrated random walk with drift) structural model
 with `εₜ ~ N(0,σ²_ε)`, `ξₜ ~ N(0,σ²_ξ)` (level), `ζₜ ~ N(0,σ²_ζ)` (slope). `report()`
 displays σ̂²_ε, σ̂²_ξ, σ̂²_ζ. The state is `[μₜ, βₜ]`.
 """
-function local_linear_trend(y; init_mode::Symbol=:kappa, kappa::Real=1e6)
+function estimate_local_linear_trend(y; init_mode::Symbol=:kappa, kappa::Real=1e6)
     ydat = _ss_data(y)
     v0 = max(var(vec(ydat[.!isnan.(ydat[:, 1]), 1])), 1.0)
     build = θ -> (Z=[1.0 0.0], H=reshape([exp(θ[1])], 1, 1),
@@ -202,32 +202,33 @@ function local_linear_trend(y; init_mode::Symbol=:kappa, kappa::Real=1e6)
                   Q=[exp(θ[2]) 0.0; 0.0 exp(θ[3])],
                   R=[1.0 0.0; 0.0 1.0])
     θ0 = [log(v0 / 2), log(v0 / 10), log(v0 / 100)]
-    return estimate_statespace(build, θ0, ydat; init_mode=init_mode, kappa=kappa,
+    return estimate_statespace(ydat, build, θ0; init_mode=init_mode, kappa=kappa,
                                theta_transform=(θ -> exp.(θ)), display_names=["σ²_ε", "σ²_ξ", "σ²_ζ"])
 end
 
 """
-    estimate_tvp_reg(y, X; intercept=true, init_mode=:kappa, kappa=1e6) -> StateSpaceModel
+    estimate_tvp_reg(y, X; include_intercept=true, init_mode=:kappa, kappa=1e6,
+                     max_iter=1000, tol=default_abstol(Float64)) -> StateSpaceModel
 
 Time-varying-parameter regression with random-walk coefficients:
 
     yₜ = Xₜ βₜ + εₜ,   εₜ ~ N(0, σ²_ε);   βₜ₊₁ = βₜ + ηₜ,   ηₜ ~ N(0, diag(σ²_η))
 
 The observation matrix `Zₜ = Xₜ` is time-varying, so this uses a per-period observation
-row; the coefficient path `βₜ` is recovered as the smoothed state. When `intercept=true`
-a leading column of ones is prepended to `X`. Hyper-parameters (`σ²_ε` and the diagonal
-`σ²_η` per coefficient) are estimated by MLE; `report()` displays them. The smoothed
-coefficient paths are in `smoothed_state` (columns follow `X`'s columns).
+row; the coefficient path `βₜ` is recovered as the smoothed state. When
+`include_intercept=true` a leading column of ones is prepended to `X`. Hyper-parameters
+(`σ²_ε` and the diagonal `σ²_η` per coefficient) are estimated by MLE; `report()` displays
+them. The smoothed coefficient paths are in `smoothed_state` (columns follow `X`'s columns).
 """
-function estimate_tvp_reg(y, X::AbstractMatrix; intercept::Bool=true,
+function estimate_tvp_reg(y, X::AbstractMatrix; include_intercept::Bool=true,
                           init_mode::Symbol=:kappa, kappa::Real=1e6,
-                          iterations::Int=1000, g_tol::Real=default_abstol(Float64))
+                          max_iter::Int=1000, tol::Real=default_abstol(Float64))
     ydat = _ss_data(y)
     size(ydat, 2) == 1 || throw(ArgumentError("estimate_tvp_reg requires a univariate y"))
     Tn = size(ydat, 1)
     Xm = Matrix{Float64}(X)
     size(Xm, 1) == Tn || throw(ArgumentError("X must have the same number of rows as y ($Tn)"))
-    Xf = intercept ? hcat(ones(Float64, Tn), Xm) : Xm
+    Xf = include_intercept ? hcat(ones(Float64, Tn), Xm) : Xm
     k = size(Xf, 2)
     Tt = Matrix{Float64}(I, k, k)
     Rr = Matrix{Float64}(I, k, k)
@@ -242,7 +243,7 @@ function estimate_tvp_reg(y, X::AbstractMatrix; intercept::Bool=true,
     nll = θ -> -ll_of(θ)
     res = _suppress_warnings() do
         _minimize_unconstrained(nll, θ0;
-            method=:lbfgs, ad=:auto, iterations=iterations, g_tol=g_tol)
+            method=:lbfgs, ad=:auto, iterations=max_iter, g_tol=tol)
     end
     θ̂ = res.minimizer
     converged = res.converged
@@ -253,7 +254,7 @@ function estimate_tvp_reg(y, X::AbstractMatrix; intercept::Bool=true,
     spec = StateSpaceModel(Xf[1:1, :], Hh, Tt, Qq; R=Rr, init_mode=init_mode, kappa=kappa)
     θ_disp = exp.(θ̂)
     names = vcat("σ²_ε", ["σ²_η[$(j)]" for j in 1:k])
-    converged || _warn_nonconvergence("estimate_tvp_reg", res.iterations, iterations;
+    converged || _warn_nonconvergence("estimate_tvp_reg", res.iterations, max_iter;
                                       metric=res.minimum)
     return _ss_assemble(spec, ydat, fit, θ_disp, names, nothing, converged, :mle)
 end

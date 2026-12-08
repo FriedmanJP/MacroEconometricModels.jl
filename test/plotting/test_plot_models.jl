@@ -59,7 +59,7 @@ const _MEM_MODELS = MacroEconometricModels
 
     # ── Genuine gaps filled by PLT-39 ────────────────────────────────────────
     @testset "FIGARCHModel ★" begin
-        m = estimate_figarch(randn(300); truncation=100)
+        m = estimate_figarch(randn(300); trunc_lag=100)
         p = plot_result(m)
         check_plot(p); assert_all_json_valid(p)
         @test occursin("FIGARCH", p.html)
@@ -67,7 +67,7 @@ const _MEM_MODELS = MacroEconometricModels
     end
 
     @testset "FIEGARCHModel ★" begin
-        m = estimate_fiegarch(randn(300); truncation=100)
+        m = estimate_fiegarch(randn(300); trunc_lag=100)
         p = plot_result(m)
         check_plot(p); assert_all_json_valid(p)
         @test occursin("FIEGARCH", p.html)
@@ -218,7 +218,7 @@ const _MEM_MODELS = MacroEconometricModels
         @test pt isa PlotOutput && pt.html == "<html></html>"
 
         # save_plot returns the path and writes a self-contained document.
-        p3 = plot_result(hp_filter(randn(120)))
+        p3 = plot_result(filter_hp(randn(120)))
         tmp = tempname() * ".html"
         @test save_plot(p3, tmp) == tmp
         content = read(tmp, String)

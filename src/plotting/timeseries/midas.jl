@@ -10,11 +10,11 @@ actual-vs-fitted (`:fit`).
 """
 
 # =============================================================================
-# MidasModel — weight curve & actual-vs-fitted
+# MIDASModel — weight curve & actual-vs-fitted
 # =============================================================================
 
 """
-    plot_result(m::MidasModel; view=:weights, title="", save_path=nothing)
+    plot_result(m::MIDASModel; view=:weights, title="", save_path=nothing)
 
 Visualize a MIDAS regression.
 
@@ -22,7 +22,7 @@ Visualize a MIDAS regression.
 - `view=:fit` — actual versus fitted low-frequency target.
 - `view=:diagnostics` — the shared four-panel residual diagnostics (PLT-24).
 """
-function plot_result(m::MidasModel{T};
+function plot_result(m::MIDASModel{T};
                      view::Symbol=:weights, acf_lags::Int=0, title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
     if view === :weights
@@ -42,7 +42,7 @@ function plot_result(m::MidasModel{T};
     p
 end
 
-function _midas_weight_plot(m::MidasModel{T}, title::String) where {T}
+function _midas_weight_plot(m::MIDASModel{T}, title::String) where {T}
     id = _next_plot_id("midas_w")
     K = m.K
     rows = Vector{Pair{String,String}}[]
@@ -64,7 +64,7 @@ function _midas_weight_plot(m::MidasModel{T}, title::String) where {T}
     _make_plot([_PanelSpec(id, "", js)]; title=title, subtitle=sub)
 end
 
-function _midas_fit_plot(m::MidasModel{T}, title::String) where {T}
+function _midas_fit_plot(m::MIDASModel{T}, title::String) where {T}
     id = _next_plot_id("midas_fit")
     n = length(m.y)
     rows = Vector{Pair{String,String}}[]

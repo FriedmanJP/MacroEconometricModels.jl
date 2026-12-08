@@ -13,7 +13,7 @@ using LinearAlgebra
 
     # Shared X-11 fit reused by the deterministic same-input testsets below
     # (each asserts a distinct property of this single result).
-    r_x11 = x13_filter(y; frequency=12, method=:x11)
+    r_x11 = filter_x13(y; frequency=12, method=:x11)
 
     @testset "basic X-11 functionality" begin
         r = r_x11
@@ -31,7 +31,7 @@ using LinearAlgebra
     end
 
     @testset "basic SEATS functionality" begin
-        r = x13_filter(y; frequency=12, method=:seats)
+        r = filter_x13(y; frequency=12, method=:seats)
         @test r isa X13FilterResult{Float64}
         @test r.method == :seats
         @test r.T_obs == n
@@ -65,7 +65,7 @@ using LinearAlgebra
         rng = Xoshiro(123)
         nq = 80
         yq = 100.0 .+ cumsum(randn(rng, nq) .* 0.1) .+ 5.0 .* sin.(2π .* (1:nq) ./ 4) .+ randn(rng, nq)
-        r = x13_filter(yq; frequency=4, method=:x11)
+        r = filter_x13(yq; frequency=4, method=:x11)
         @test r isa X13FilterResult{Float64}
         @test r.frequency == 4
         @test r.T_obs == nq
@@ -74,7 +74,7 @@ using LinearAlgebra
 
     @testset "log transformation" begin
         y_pos = exp.(3.0 .+ 0.01 .* (1:n) .+ 0.3 .* sin.(2π .* (1:n) ./ 12) .+ 0.1 .* randn(rng, n))
-        r = x13_filter(y_pos; frequency=12, transform=:log)
+        r = filter_x13(y_pos; frequency=12, transform=:log)
         @test r.transform == :log
         @test all(isfinite, r.trend)
         @test all(isfinite, r.seasonal)
@@ -84,12 +84,12 @@ using LinearAlgebra
     end
 
     @testset "no-transform option" begin
-        r = x13_filter(y; frequency=12, transform=:none)
+        r = filter_x13(y; frequency=12, transform=:none)
         @test r.transform == :none
     end
 
     @testset "ARIMA model identification" begin
-        r = x13_filter(y; frequency=12)
+        r = filter_x13(y; frequency=12)
         p, d, q, P, D, Q = r.arima_order
         @test p >= 0 && d >= 0 && q >= 0
         @test P >= 0 && D >= 0 && Q >= 0
@@ -100,21 +100,21 @@ using LinearAlgebra
 
     @testset "Float32 input" begin
         y32 = Float32.(y)
-        r = x13_filter(y32; frequency=12, method=:x11)
+        r = filter_x13(y32; frequency=12, method=:x11)
         @test r isa X13FilterResult{Float32}
         @test length(r.trend) == n
     end
 
     @testset "Integer input fallback" begin
         yi = round.(Int, y)
-        r = x13_filter(yi; frequency=12, method=:x11)
+        r = filter_x13(yi; frequency=12, method=:x11)
         @test r isa X13FilterResult{Float64}
     end
 
     @testset "edge cases" begin
-        @test_throws ArgumentError x13_filter(randn(Xoshiro(111), 20); frequency=12)
-        @test_throws ArgumentError x13_filter(y; frequency=7)
-        @test_throws ArgumentError x13_filter(y; frequency=12, method=:invalid)
+        @test_throws ArgumentError filter_x13(randn(Xoshiro(111), 20); frequency=12)
+        @test_throws ArgumentError filter_x13(y; frequency=7)
+        @test_throws ArgumentError filter_x13(y; frequency=12, method=:invalid)
     end
 
     @testset "display and refs" begin

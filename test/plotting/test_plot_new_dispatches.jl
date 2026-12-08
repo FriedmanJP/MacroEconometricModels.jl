@@ -109,7 +109,7 @@ end
         hist_u = cumsum(randn(rng, 24))
         qdates = ["$(2018 + (k - 1) ÷ 4)Q$(mod1(k, 4))" for k in 1:24]
 
-        mfc = MidasForecast{Float64}([1.0, 1.2, 1.3, 1.4], [0.7, 0.8, 0.9, 1.0],
+        mfc = MIDASForecast{Float64}([1.0, 1.2, 1.3, 1.4], [0.7, 0.8, 0.9, 1.0],
                                      [1.3, 1.6, 1.7, 1.8], [0.15, 0.2, 0.2, 0.2], 4, 0.95)
         p_mfc = plot_result(mfc; history=hist_u, n_history=12, dates=qdates,
                             shade=[("2023Q1", "2024Q2")])

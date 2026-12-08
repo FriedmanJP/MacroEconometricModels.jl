@@ -295,7 +295,7 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
         assert_nan_becomes_null(plot_result(ir_nan; var=1, shock=1))
 
         # Wide QFAVAR panel IRF hits C7 max_vars cap cleanly
-        dq = dgp_qfavar(rng; T_obs=90, N=18, r=1, p=1)
+        dq = dgp_qfavar(rng; T=90, N=18, r=1, p=1)
         qf = estimate_qfavar(dq.X_panel, 1:dq.n_key, dq.r, dq.p, [0.10, 0.50, 0.90];
                              method=:twostep, seed=83)
         pir = qfavar_panel_irf(qf, 5; shock=2, tau_profile=0.10)

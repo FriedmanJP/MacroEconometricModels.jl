@@ -257,6 +257,7 @@ println("Persistence: ", persistence(model))
 """
 function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol=:mle,
                         dist::Symbol=:normal, max_iter::Int=1000) where {T<:AbstractFloat}
+    method === :mle || throw(ArgumentError("estimate_garch: method must be :mle; got :$method"))
     _vol_dist_check(dist)
     _validate_data(y, "y")
     _validate_volatility_inputs(y, p, q)
@@ -420,6 +421,7 @@ println("Leverage: ", model.gamma[1])
 """
 function estimate_egarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol=:mle,
                         dist::Symbol=:normal, max_iter::Int=1000) where {T<:AbstractFloat}
+    method === :mle || throw(ArgumentError("estimate_egarch: method must be :mle; got :$method"))
     _vol_dist_check(dist)
     _validate_data(y, "y")
     _validate_volatility_inputs(y, p, q)
@@ -546,6 +548,7 @@ println("Asymmetry: ", model.gamma[1])
 """
 function estimate_gjr_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol=:mle,
                         dist::Symbol=:normal, max_iter::Int=1000) where {T<:AbstractFloat}
+    method === :mle || throw(ArgumentError("estimate_gjr_garch: method must be :mle; got :$method"))
     _vol_dist_check(dist)
     _validate_data(y, "y")
     _validate_volatility_inputs(y, p, q)
@@ -732,6 +735,7 @@ persistence(m)  # == 1.0 exactly
 """
 function estimate_igarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol=:mle,
                          max_iter::Int=1000) where {T<:AbstractFloat}
+    method === :mle || throw(ArgumentError("estimate_igarch: method must be :mle; got :$method"))
     _validate_data(y, "y")
     _validate_volatility_inputs(y, p, q)
     p < 1 && throw(ArgumentError("IGARCH requires GARCH order p ≥ 1, got $p"))
@@ -935,6 +939,7 @@ comp = component_variances(m)   # (permanent, transitory, total)
 ```
 """
 function estimate_cgarch(y::AbstractVector{T}; method::Symbol=:mle, max_iter::Int=1000) where {T<:AbstractFloat}
+    method === :mle || throw(ArgumentError("estimate_cgarch: method must be :mle; got :$method"))
     _validate_data(y, "y")
     _validate_volatility_inputs(y, 1, 1)
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
@@ -1132,6 +1137,7 @@ function estimate_aparch(y::AbstractVector{T}, p::Int=1, q::Int=1;
                          fix_gamma::Union{Nothing,Real}=nothing,
                          method::Symbol=:mle,
                          max_iter::Int=1500) where {T<:AbstractFloat}
+    method === :mle || throw(ArgumentError("estimate_aparch: method must be :mle; got :$method"))
     _validate_data(y, "y")
     _validate_volatility_inputs(y, p, q)
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))

@@ -728,13 +728,13 @@ end
 # =============================================================================
 
 """
-    GPHResult{T}
+    GPHResult{T} <: StatsAPI.HypothesisTest
 
 Geweke & Porter-Hudak (1983) log-periodogram estimate of the fractional integration
 order. Fields: `d`, `se`, `tstat`, `pval` (H₀: d=0), `m` (frequencies used), `n`,
 `trim`.
 """
-struct GPHResult{T<:AbstractFloat}
+struct GPHResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
     d::T
     se::T
     tstat::T
@@ -744,14 +744,17 @@ struct GPHResult{T<:AbstractFloat}
     trim::Int
 end
 
+StatsAPI.nobs(r::GPHResult) = r.n
+StatsAPI.pvalue(r::GPHResult) = r.pval
+
 """
-    LocalWhittleResult{T}
+    LocalWhittleResult{T} <: StatsAPI.HypothesisTest
 
 Robinson (1995) local-Whittle estimate of the fractional integration order. Fields:
 `d`, `se`, `tstat`, `pval` (H₀: d=0), `m` (frequencies used), `n`, `objective`
 (minimized R(d)).
 """
-struct LocalWhittleResult{T<:AbstractFloat}
+struct LocalWhittleResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
     d::T
     se::T
     tstat::T
@@ -760,6 +763,9 @@ struct LocalWhittleResult{T<:AbstractFloat}
     n::Int
     objective::T
 end
+
+StatsAPI.nobs(r::LocalWhittleResult) = r.n
+StatsAPI.pvalue(r::LocalWhittleResult) = r.pval
 
 function Base.show(io::IO, r::GPHResult)
     _coef_table(io, "GPH Log-Periodogram Regression (Geweke–Porter-Hudak 1983)",

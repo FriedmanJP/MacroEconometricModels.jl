@@ -23,7 +23,7 @@ end
     rng = Xoshiro(7501)  # DGP-02: explicit rng
     d = dgp_var(rng; A=[0.5 0.1; 0.0 0.4], B0=[1.0 0.0; 0.3 1.0], T=2000)
     Y, n, p = d.Y, 2, 1
-    truth_fevd = var_fevd(d.A, d.B0, 5)
+    truth_fevd = true_var_fevd(d.A, d.B0, 5)
 
     model = fit(VARModel, Y, p)
     _tprint("Frequentist Estimation Done.")

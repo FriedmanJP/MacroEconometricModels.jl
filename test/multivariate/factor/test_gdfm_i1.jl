@@ -359,7 +359,7 @@ using MacroEconometricModels
     # =========================================================================
     @testset "dgp_infinite_gdfm I(1) cointegrated recovery (n_permanent > 0)" begin
         rng = Random.Xoshiro(9002)
-        d_i1 = dgp_infinite_gdfm(rng; T_obs=250, N=45, q=2, n_permanent=1,
+        d_i1 = dgp_infinite_gdfm(rng; T=250, N=45, q=2, n_permanent=1,
                                  a_coef=0.4, b_coef=0.4, signal_share=0.8)
         @test d_i1.q == 2
         @test d_i1.n_permanent == 1

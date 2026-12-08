@@ -99,7 +99,7 @@ end
 
         @testset "MIDAS / Threshold / STAR / MSReg / NARDL" begin
             y = randn(200)
-            check_plot(plot_result(estimate_setar(y, 1, 1; linearity=false); view=:diagnostics))
+            check_plot(plot_result(estimate_setar(y, 1; d=1, linearity=false); view=:diagnostics))
             check_plot(plot_result(estimate_star(y, 1; type=:lstr1); view=:diagnostics))
             check_plot(plot_result(estimate_ms(y; k_regimes=2); view=:diagnostics))
 
@@ -279,7 +279,7 @@ end
         end
 
         @testset "MincerZarnowitz efficiency line (no scatter, NaN)" begin
-            mz = mincer_zarnowitz(actual, fc1)
+            mz = test_mincer_zarnowitz(actual, fc1)
             p = plot_result(mz)
             check_plot(p); assert_all_json_valid(p)
             @test occursin("45°", p.html) && occursin("Wald p", p.html)
@@ -292,14 +292,14 @@ end
         end
 
         @testset "DM / ClarkWest dot-whisker" begin
-            dm = diebold_mariano(actual .- fc1, actual .- fc2)
+            dm = test_diebold_mariano(actual .- fc1, actual .- fc2)
             check_plot(plot_result(dm)); assert_all_json_valid(plot_result(dm))
-            cw = clark_west(actual .- fc1, actual .- fc2, fc1 .- fc2)
+            cw = test_clark_west(actual .- fc1, actual .- fc2)
             check_plot(plot_result(cw))
         end
 
         @testset "ForecastCombination weights (negative-safe) + escaping" begin
-            fcomb = combine_forecasts(hcat(fc1, fc2), actual;
+            fcomb = combine_forecasts(actual, hcat(fc1, fc2);
                                       method=:granger_ramanathan,
                                       model_names=[HOSTILE_NAME, "M2"])
             p = plot_result(fcomb)

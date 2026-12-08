@@ -779,7 +779,7 @@ uniform across result types.
 | `HistoricalDecomposition` | `time, variable, shock, value` |
 | `BayesianHistoricalDecomposition` | `time, variable, shock, value, lower, upper` |
 | `AbstractForecastResult` (VAR/BVAR/VECM/LP) | `horizon, variable, value, lower, upper` |
-| `MidasForecast` | `horizon, variable, value, se, lower, upper` (direct `h`) |
+| `MIDASForecast` | `horizon, variable, value, se, lower, upper` (direct `h`) |
 | ordered `marginal_effects` NamedTuple | `variable, category, estimate, std_error, ...` |
 | `QuantileImpulseResponse` | `horizon, variable, shock, tau, value, lower, upper` |
 | `QuantileFactorModel` / `QuantileFactorGrid` | `(tau), variable, factor, loading, std_error, pseudo_r2` |
@@ -912,10 +912,10 @@ function long_table(f::AbstractForecastResult)
     return DataFrame(; horizon, variable, value, lower, upper)
 end
 
-# MidasForecast — direct h-step forecast: single-element vectors plus the TRUE direct
+# MIDASForecast — direct h-step forecast: single-element vectors plus the TRUE direct
 # horizon. The generic method would size H from the array (length 1) and mislabel the
 # row horizon=1; label f.horizon instead and carry the prediction se. (#867)
-function long_table(f::MidasForecast)
+function long_table(f::MIDASForecast)
     n = length(f.forecast)
     horizon = fill(Int(f.horizon), n)
     variable = fill("y1", n)
@@ -924,6 +924,30 @@ function long_table(f::MidasForecast)
     lower = Float64.(collect(f.ci_lower))
     upper = Float64.(collect(f.ci_upper))
     return DataFrame(; horizon, variable, value, se, lower, upper)
+end
+
+function long_table(f::GARCHMIDASForecast)
+    return DataFrame(
+        horizon = collect(1:f.horizon),
+        forecast = Float64.(f.forecast),
+        long_run = Float64.(f.long_run),
+        short_run = Float64.(f.short_run),
+    )
+end
+
+function long_table(f::MGARCHForecast)
+    H, n = f.horizon, f.n
+    horizon = Int[]
+    var_i = Int[]
+    var_j = Int[]
+    value = Float64[]
+    for h in 1:H, i in 1:n, j in 1:n
+        push!(horizon, h)
+        push!(var_i, i)
+        push!(var_j, j)
+        push!(value, Float64(f.covariance[i, j, h]))
+    end
+    return DataFrame(; horizon, var_i, var_j, value)
 end
 
 # HistoricalDecomposition — shock contributions in the same (time, variable, shock,

@@ -164,7 +164,7 @@ end
         for seed in (1, 7, 42)
             r = _sim_figarch(10000; omega=0.05, d=0.4, phi=0.2, beta=0.5,
                              K=1500, seed=seed)
-            m = estimate_figarch(r; truncation=1500)
+            m = estimate_figarch(r; trunc_lag=1500)
             @test m.converged
             @test 0.0 < m.d < 1.0
             # d and β are weakly identified against each other; the 0.15
@@ -198,7 +198,7 @@ end
     # =========================================================================
     @testset "FIGARCH API surface" begin
         r = _sim_figarch(2000; seed=11, K=1000)
-        m = estimate_figarch(r; truncation=800)
+        m = estimate_figarch(r; trunc_lag=800)
         @test m isa FIGARCHModel{Float64}
         @test m isa MacroEconometricModels.AbstractVolatilityModel
         @test m.truncation == 800
@@ -268,7 +268,7 @@ end
     # =========================================================================
     @testset "FIEGARCH API + fit" begin
         r = _sim_fiegarch(4000; theta=-0.08, gamma=0.15, d=0.35, seed=5, K=1000)
-        m = estimate_fiegarch(r; truncation=1000)
+        m = estimate_fiegarch(r; trunc_lag=1000)
         @test m isa FIEGARCHModel{Float64}
         @test m.converged
         @test 0.0 < m.d < 1.0
@@ -313,11 +313,11 @@ end
     @testset "input validation" begin
         r = _sim_figarch(500; seed=2, K=400)
         @test_throws ArgumentError estimate_figarch(randn(Xoshiro(3), 5))          # too few obs
-        @test_throws ArgumentError estimate_figarch(r; truncation=0)
+        @test_throws ArgumentError estimate_figarch(r; trunc_lag=0)
         @test_throws ArgumentError estimate_figarch(r; d0=1.5)
         @test_throws ArgumentError estimate_fiegarch(r; d0=0.0)
         # Integer input auto-converts to Float64
-        m = estimate_figarch(round.(Int, 100 .* r) ./ 100; truncation=300)
+        m = estimate_figarch(round.(Int, 100 .* r) ./ 100; trunc_lag=300)
         @test m isa FIGARCHModel{Float64}
     end
 end

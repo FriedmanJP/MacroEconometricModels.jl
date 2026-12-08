@@ -9,8 +9,9 @@ if !@isdefined(_assert_roundtrip)
 end
 
 const _RSER04 = ("VARForecast", "BVARForecast", "VECMForecast", "ARIMAForecast",
-                 "LPForecast", "MidasForecast", "FactorForecast", "VolatilityForecast",
+                 "LPForecast", "MIDASForecast", "FactorForecast", "VolatilityForecast",
                  "ThresholdForecast", "STARForecast", "MSForecast",
+                 "StateSpaceForecast", "GARCHMIDASForecast", "MGARCHForecast",
                  "ConditionalForecast", "ForecastCondition",
                  "ForecastEvaluation", "DMTestResult", "ClarkWestResult",
                  "MincerZarnowitzResult", "ForecastEncompassingResult",
@@ -50,7 +51,7 @@ const _RSER04 = ("VARForecast", "BVARForecast", "VECMForecast", "ARIMAForecast",
     end
 
     @testset "DMTestResult" begin
-        dm = diebold_mariano(e1, e2; h=1, loss=:se)
+        dm = test_diebold_mariano(e1, e2; h=1, loss=:se)
         @test _from_serializable_is_generic(DMTestResult)
         dm2 = _assert_roundtrip(dm)
         _assert_consumers(dm, dm2)
@@ -59,8 +60,7 @@ const _RSER04 = ("VARForecast", "BVARForecast", "VECMForecast", "ARIMAForecast",
     end
 
     @testset "ClarkWestResult" begin
-        f_adj = f1 .- f2
-        cw = clark_west(e1, e2, f_adj; h=1)
+        cw = test_clark_west(e1, e2; h=1)
         @test _from_serializable_is_generic(ClarkWestResult)
         cw2 = _assert_roundtrip(cw)
         _assert_consumers(cw, cw2)
@@ -68,7 +68,7 @@ const _RSER04 = ("VARForecast", "BVARForecast", "VECMForecast", "ARIMAForecast",
     end
 
     @testset "MincerZarnowitzResult" begin
-        mz = mincer_zarnowitz(actual, f1; lags=2, kernel=:bartlett)
+        mz = test_mincer_zarnowitz(actual, f1; lags=2, kernel=:bartlett)
         @test _from_serializable_is_generic(MincerZarnowitzResult)
         mz2 = _assert_roundtrip(mz)
         _assert_consumers(mz, mz2)
@@ -76,7 +76,7 @@ const _RSER04 = ("VARForecast", "BVARForecast", "VECMForecast", "ARIMAForecast",
     end
 
     @testset "ForecastEncompassingResult" begin
-        enc = forecast_encompassing(actual, f1, f2; lags=2, kernel=:bartlett)
+        enc = test_encompassing(actual, f1, f2; lags=2, kernel=:bartlett)
         @test _from_serializable_is_generic(ForecastEncompassingResult)
         enc2 = _assert_roundtrip(enc)
         _assert_consumers(enc, enc2)
@@ -84,11 +84,32 @@ const _RSER04 = ("VARForecast", "BVARForecast", "VECMForecast", "ARIMAForecast",
     end
 
     @testset "ForecastCombination" begin
-        comb = combine_forecasts(hcat(f1, f2), actual; method=:equal)
+        comb = combine_forecasts(actual, hcat(f1, f2); method=:equal)
         @test _from_serializable_is_generic(ForecastCombination)
         comb2 = _assert_roundtrip(comb)
         _assert_consumers(comb, comb2)
         @test comb2.weights == comb.weights
         @test comb2.method === :equal
+    end
+
+    @testset "API-02 forecast structs (StateSpaceForecast, GARCHMIDASForecast, MGARCHForecast)" begin
+        rng = Xoshiro(77723)
+        ss_m = estimate_local_level(cumsum(randn(rng, 50)))
+        ss_fc = forecast(ss_m, 4)
+        @test ss_fc isa StateSpaceForecast{Float64}
+        ss_fc2 = _assert_roundtrip(ss_fc)
+        _assert_consumers(ss_fc, ss_fc2)
+
+        gm_m = estimate_garch_midas(randn(rng, 400), randn(rng, 400); K=12, m=22)
+        gm_fc = forecast(gm_m, 5)
+        @test gm_fc isa GARCHMIDASForecast{Float64}
+        gm_fc2 = _assert_roundtrip(gm_fc)
+        _assert_consumers(gm_fc, gm_fc2)
+
+        mg_m = estimate_ccc(randn(rng, 200, 2))
+        mg_fc = forecast(mg_m, 4)
+        @test mg_fc isa MGARCHForecast{Float64}
+        mg_fc2 = _assert_roundtrip(mg_fc)
+        _assert_consumers(mg_fc, mg_fc2)
     end
 end

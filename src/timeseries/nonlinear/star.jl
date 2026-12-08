@@ -380,11 +380,11 @@ function _star_lm3(y::AbstractVector{T}, z::AbstractMatrix{T}, s::AbstractVector
 end
 
 # =============================================================================
-# star_linearity_test (public)
+# test_star_linearity (public)
 # =============================================================================
 
 """
-    star_linearity_test(y, p; s=nothing, d=1) -> (; stat, pvalue, fstat, fpvalue, df)
+    test_star_linearity(y, p; s=nothing, d=1) -> STARLinearityTest
 
 Luukkonen–Saikkonen–Teräsvirta (1988) LM3 test of linearity against a smooth-
 transition alternative. The residuals `ê` of the linear AR(`p`) are regressed on
@@ -400,16 +400,16 @@ size) are returned.
 - `s`: transition variable aligned with `y` (default `y_{t-d}`).
 - `d::Int`: transition delay (default `1`).
 
-Returns a `NamedTuple` `(stat, pvalue, fstat, fpvalue, df)`.
+Returns a [`STARLinearityTest`](@ref) (`<: StatsAPI.HypothesisTest`).
 """
-function star_linearity_test(y::AbstractVector, p::Int; s=nothing, d::Int=1)
+function test_star_linearity(y::AbstractVector, p::Int; s=nothing, d::Int=1)
     p >= 1 || throw(ArgumentError("AR order p must be ≥ 1; got $p."))
     d >= 1 || throw(ArgumentError("delay d must be ≥ 1; got $d."))
     T = float(eltype(y))
     yv = Vector{T}(y)
     y_eff, z, sv, _, _ = _star_design(yv, p, d, s)
     lm = _star_lm3(y_eff, z, sv, p)
-    return (stat=lm.stat, pvalue=lm.pvalue, fstat=lm.fstat, fpvalue=lm.fpvalue, df=3 * p)
+    return STARLinearityTest{T}(T(lm.stat), T(lm.pvalue), T(lm.fstat), T(lm.fpvalue), 3 * p)
 end
 
 # =============================================================================

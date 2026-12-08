@@ -55,7 +55,7 @@ Each regressor selected by `asymmetric` is split into its positive/negative
 partial sums `x⁺, x⁻` (levels, cumulated from `Δx`; see [`_partial_sums`](@ref)),
 and the pair replaces the original column in the ARDL design. The enlarged design
 is handed to the reused EV-08 [`estimate_ardl`](@ref); lag orders, long-run
-coefficients, the ECM re-parameterisation and the [`bounds_test`](@ref) then all
+coefficients, the ECM re-parameterisation and the [`test_bounds`](@ref) then all
 operate on the split regressors.
 
 # Arguments
@@ -124,7 +124,7 @@ function estimate_nardl(y::AbstractVector{T}, X::AbstractMatrix{T};
                          ic=ic, case=case, xnames=enames, yname=String(yname))
 
     # ---- bounds test: k = enlarged count (asymmetric regressor counted twice) ----
-    bt = bounds_test(ardl; case=case)
+    bt = test_bounds(ardl; case=case)
 
     NARDLModel{T}(ardl, bt, T.(collect(y)), T.(collect(X)), Xsplit, asym, meta,
                   k0, kk, vnames, enames, String(yname))
@@ -162,13 +162,13 @@ entry per partial sum, so an asymmetric regressor yields both `θ⁺_j` (label
 long_run(m::NARDLModel) = long_run(m.ardl)
 
 """
-    bounds_test(m::NARDLModel) -> ARDLBoundsTest
+    test_bounds(m::NARDLModel) -> ARDLBoundsTest
 
 The cached Pesaran–Shin–Smith bounds test on the enlarged NARDL specification. The
 regressor count `k` counts each partial sum separately (an asymmetric regressor
 contributes 2), so the tabulated I(0)/I(1) bounds are read at the enlarged `k`.
 """
-bounds_test(m::NARDLModel) = m.bounds
+test_bounds(m::NARDLModel) = m.bounds
 
 # =============================================================================
 # Symmetry Wald tests
@@ -219,7 +219,7 @@ function _shortrun_symmetry_wald(m::NARDLModel{T}, orig::Int) where {T<:Abstract
 end
 
 """
-    symmetry_test(m::NARDLModel) -> NARDLSymmetryTest
+    test_symmetry(m::NARDLModel) -> NARDLSymmetryTest
 
 Long- and short-run symmetry Wald tests for every asymmetric regressor of a
 [`NARDLModel`](@ref).
@@ -232,7 +232,7 @@ Long- and short-run symmetry Wald tests for every asymmetric regressor of a
 Each single-restriction statistic is reported as both a `χ²(1)` and an `F(1, n−K)`
 with the matching p-value. Rejecting `H₀` is evidence of asymmetric adjustment.
 """
-function symmetry_test(m::NARDLModel{T}) where {T<:AbstractFloat}
+function test_symmetry(m::NARDLModel{T}) where {T<:AbstractFloat}
     asym = m.asym
     na = length(asym)
     lr_stat = zeros(T, na); lr_pc = zeros(T, na); lr_pf = zeros(T, na)
@@ -477,7 +477,7 @@ function Base.show(io::IO, m::NARDLModel{T}) where {T}
                 lr.varnames, lr.theta, lr.se; dist=:z, level=DEFAULT_CI_MACRO)
 
     # symmetry tests
-    st = symmetry_test(m)
+    st = test_symmetry(m)
     sym = Matrix{Any}(undef, length(st.reg_names), 6)
     for i in eachindex(st.reg_names)
         sym[i, 1] = st.reg_names[i]

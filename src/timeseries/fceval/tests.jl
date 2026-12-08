@@ -28,13 +28,13 @@ estimator of R `forecast::dm.test`; `:bartlett` applies `w_j = 1 − j/h`. The
 Diebold–Mariano statistic then divides `V̂` by `T`.
 """
 function _dm_lrvar(d::AbstractVector{T}, h::Int; kernel::Symbol=:rectangular) where {T<:AbstractFloat}
+    kernel === :rectangular || kernel === :bartlett ||
+        throw(ArgumentError("kernel must be :rectangular or :bartlett; got :$kernel"))
     n = length(d)
     dc = d .- mean(d)
     V = sum(abs2, dc) / n                      # γ₀
     @inbounds for j in 1:(h-1)
-        w = kernel === :rectangular ? one(T) :
-            kernel === :bartlett    ? one(T) - T(j) / T(h) :
-            throw(ArgumentError("kernel must be :rectangular or :bartlett; got :$kernel"))
+        w = kernel === :rectangular ? one(T) : one(T) - T(j) / T(h)
         gamma_j = zero(T)
         for t in 1:(n-j)
             gamma_j += dc[t+j] * dc[t]
@@ -50,30 +50,31 @@ _loss_fun(loss::Symbol) = loss === :se ? (e -> e^2) :
 _loss_fun(loss) = loss   # already a function
 
 """
-    diebold_mariano(e1, e2; h=1, loss=:se, hln=true, kernel=:rectangular,
-                    alternative=:two_sided) -> DMTestResult
+    test_diebold_mariano(e1, e2; h=1, loss=:se, hln=true, kernel=:rectangular,
+                         alternative=:two_sided) -> DMTestResult
+    test_diebold_mariano(actual, fc1, fc2; h=1, loss=:se, hln=true, kernel=:rectangular,
+                         alternative=:two_sided) -> DMTestResult
 
 Diebold–Mariano (1995) test of equal predictive accuracy between two forecast
-error series `e1`, `e2` (`e = actual − forecast`). The loss differential is
-`d_t = g(e1_t) − g(e2_t)` with `g` the squared (`loss=:se`), absolute
-(`loss=:ad`), or a user-supplied loss. The statistic is
-`DM = d̄ / √(V̂/T)` where `V̂` is the truncated HAC long-run variance of `d_t`
-at lag `h−1`.
+error series `e1`, `e2` (`e = actual − forecast`), or directly from `(actual, fc1, fc2)`.
+The loss differential is `d_t = g(e1_t) − g(e2_t)` with `g` the squared (`loss=:se`),
+absolute (`loss=:ad`), or a user-supplied loss. The statistic is `DM = d̄ / √(V̂/T)` where
+`V̂` is the truncated HAC long-run variance of `d_t` at lag `h−1`.
 
 With `hln=true` (default) the Harvey–Leybourne–Newbold (1997) small-sample
 factor `√((T+1−2h+h(h−1)/T)/T)` is applied and the statistic is referenced to
-`t_{T−1}` (matching R `forecast::dm.test`); with `hln=false` it uses `N(0,1)`.
+`t_{T−1}`; with `hln=false` it uses `N(0,1)`.
 
 A positive `DM` means model 1 has the *larger* average loss (is worse).
 `alternative ∈ (:two_sided, :less, :greater)`.
 
 !!! warning
     The DM test is **invalid for nested models** — under the null the forecast
-    error difference is degenerate. Use [`clark_west`](@ref) instead.
+    error difference is degenerate. Use [`test_clark_west`](@ref) instead.
 """
-function diebold_mariano(e1::AbstractVector{<:Real}, e2::AbstractVector{<:Real};
-                         h::Int=1, loss=:se, hln::Bool=true,
-                         kernel::Symbol=:rectangular, alternative::Symbol=:two_sided)
+function test_diebold_mariano(e1::AbstractVector{<:Real}, e2::AbstractVector{<:Real};
+                              h::Int=1, loss=:se, hln::Bool=true,
+                              kernel::Symbol=:rectangular, alternative::Symbol=:two_sided)
     T = float(promote_type(eltype(e1), eltype(e2)))
     length(e1) == length(e2) || throw(DimensionMismatch("e1 and e2 must have equal length"))
     h >= 1 || throw(ArgumentError("h must be ≥ 1"))
@@ -100,8 +101,22 @@ function diebold_mariano(e1::AbstractVector{<:Real}, e2::AbstractVector{<:Real};
     DMTestResult{T}(T(stat), T(pval), dbar, V, h, loss_sym, hln, alternative, n)
 end
 
+function test_diebold_mariano(actual::AbstractVector{<:Real},
+                              fc1::AbstractVector{<:Real},
+                              fc2::AbstractVector{<:Real};
+                              h::Int=1, loss=:se, hln::Bool=true,
+                              kernel::Symbol=:rectangular, alternative::Symbol=:two_sided)
+    n = length(actual)
+    (length(fc1) == n && length(fc2) == n) ||
+        throw(DimensionMismatch("actual, fc1, fc2 must have equal length"))
+    return test_diebold_mariano(actual .- fc1, actual .- fc2;
+                                h=h, loss=loss, hln=hln, kernel=kernel,
+                                alternative=alternative)
+end
+
 """
-    clark_west(e_small, e_big, f_adj; h=1, alternative=:greater) -> ClarkWestResult
+    test_clark_west(e_small, e_big; h=1, kernel=:rectangular, alternative=:greater) -> ClarkWestResult
+    test_clark_west(actual, fc_small, fc_big; h=1, kernel=:rectangular, alternative=:greater) -> ClarkWestResult
 
 Clark–West (2007) adjusted-MSPE test for **nested** models, where the small
 (restricted) model is nested in the big (unrestricted) one. Forms the adjusted
@@ -109,26 +124,26 @@ differential
 
     f̂_t = e_small_t² − ( e_big_t² − (ŷ_small,t − ŷ_big,t)² )
 
-with `f_adj_t = ŷ_small,t − ŷ_big,t` the gap between the two point forecasts, and
-tests `E[f̂] ≤ 0` (the big model does **not** improve MSPE) against the one-sided
-`greater` alternative. The statistic is `mean(f̂)/√(V̂/T)` with `V̂` the truncated
+using the identity `ŷ_small,t − ŷ_big,t = e_big,t − e_small,t`, and tests
+`E[f̂] ≤ 0` (the big model does **not** improve MSPE) against the one-sided
+`:greater` alternative. The statistic is `mean(f̂)/√(V̂/T)` with `V̂` the truncated
 HAC long-run variance of `f̂_t`, referenced to the standard normal (Clark–West
-2007). This is the correct test when [`diebold_mariano`](@ref) is invalid because
+2007). This is the correct test when [`test_diebold_mariano`](@ref) is invalid because
 the models are nested.
 """
-function clark_west(e_small::AbstractVector{<:Real}, e_big::AbstractVector{<:Real},
-                    f_adj::AbstractVector{<:Real};
-                    h::Int=1, alternative::Symbol=:greater)
-    T = float(promote_type(eltype(e_small), eltype(e_big), eltype(f_adj)))
+function test_clark_west(e_small::AbstractVector{<:Real}, e_big::AbstractVector{<:Real};
+                         h::Int=1, kernel::Symbol=:rectangular,
+                         alternative::Symbol=:greater)
+    T = float(promote_type(eltype(e_small), eltype(e_big)))
     n = length(e_small)
-    (length(e_big) == n && length(f_adj) == n) ||
-        throw(DimensionMismatch("e_small, e_big, f_adj must have equal length"))
+    length(e_big) == n ||
+        throw(DimensionMismatch("e_small and e_big must have equal length"))
     h >= 1 || throw(ArgumentError("h must be ≥ 1"))
     alternative in (:two_sided, :less, :greater) ||
         throw(ArgumentError("alternative must be :two_sided, :less, or :greater"))
-    fhat = T[T(e_small[t])^2 - (T(e_big[t])^2 - T(f_adj[t])^2) for t in 1:n]
+    fhat = T[T(e_small[t])^2 - (T(e_big[t])^2 - (T(e_big[t]) - T(e_small[t]))^2) for t in 1:n]
     fbar = mean(fhat)
-    V = _dm_lrvar(fhat, h)
+    V = _dm_lrvar(fhat, h; kernel=kernel)
     V > 0 || throw(ArgumentError("long-run variance of the CW differential is non-positive"))
     stat = fbar / sqrt(V / n)
     dist = Normal()
@@ -138,9 +153,22 @@ function clark_west(e_small::AbstractVector{<:Real}, e_big::AbstractVector{<:Rea
     ClarkWestResult{T}(T(stat), T(pval), fbar, V, h, alternative, n)
 end
 
+function test_clark_west(actual::AbstractVector{<:Real},
+                         fc_small::AbstractVector{<:Real},
+                         fc_big::AbstractVector{<:Real};
+                         h::Int=1, kernel::Symbol=:rectangular,
+                         alternative::Symbol=:greater)
+    n = length(actual)
+    (length(fc_small) == n && length(fc_big) == n) ||
+        throw(DimensionMismatch("actual, fc_small, fc_big must have equal length"))
+    return test_clark_west(actual .- fc_small, actual .- fc_big;
+                           h=h, kernel=kernel, alternative=alternative)
+end
+
 # HAC coefficient covariance for the level regressions. Reuses `newey_west`
 # (bandwidth=L, bartlett) for L≥1; L=0 gives the White (HC0) sandwich.
 function _mz_vcov(X::AbstractMatrix{T}, u::AbstractVector{T}, L::Int, kernel::Symbol) where {T<:AbstractFloat}
+    _lrv_kernel(kernel)  # validate kernel even when L == 0 (API-02 / #1024)
     if L >= 1
         return newey_west(X, u; bandwidth=L, kernel=kernel)
     else
@@ -153,7 +181,7 @@ function _mz_vcov(X::AbstractMatrix{T}, u::AbstractVector{T}, L::Int, kernel::Sy
 end
 
 """
-    mincer_zarnowitz(actual, fc; lags=0, kernel=:bartlett) -> MincerZarnowitzResult
+    test_mincer_zarnowitz(actual, fc; lags=0, kernel=:bartlett) -> MincerZarnowitzResult
 
 Mincer–Zarnowitz (1969) forecast-efficiency test. Runs the regression
 `actual = a + b·fc + u` and jointly tests `(a, b) = (0, 1)` with a Newey–West
@@ -161,23 +189,24 @@ HAC covariance (truncation lag `lags`; `lags=0` gives the White sandwich).
 Reports the χ²(2) Wald statistic and the equivalent `F(2, T−2)`. A weakly
 efficient forecast satisfies `a = 0`, `b = 1`.
 """
-function mincer_zarnowitz(actual::AbstractVector{<:Real}, fc::AbstractVector{<:Real};
-                          lags::Int=0, kernel::Symbol=:bartlett)
+function test_mincer_zarnowitz(actual::AbstractVector{<:Real}, fc::AbstractVector{<:Real};
+                               lags::Int=0, kernel::Symbol=:bartlett)
     T = float(promote_type(eltype(actual), eltype(fc)))
     n = length(actual)
     n == length(fc) || throw(DimensionMismatch("actual and fc must have equal length"))
     lags >= 0 || throw(ArgumentError("lags must be ≥ 0"))
+    _lrv_kernel(kernel)
     y = collect(T, actual)
     fc_v = collect(T, fc)
     _validate_data(y, "actual")
     _validate_data(fc_v, "fc")
-    _validate_nonconstant_series(fc_v, "mincer_zarnowitz")
+    _validate_nonconstant_series(fc_v, "test_mincer_zarnowitz")
     X = hcat(ones(T, n), fc_v)
     XtX = X' * X
     beta = _singular_guard(
         () -> XtX \ (X' * y),
         XtX,
-        "mincer_zarnowitz",
+        "test_mincer_zarnowitz",
         "regression design matrix X'X is singular",
     )
     u = y .- X * beta
@@ -194,7 +223,7 @@ function mincer_zarnowitz(actual::AbstractVector{<:Real}, fc::AbstractVector{<:R
 end
 
 """
-    forecast_encompassing(actual, fc1, fc2; lags=0, kernel=:bartlett) -> ForecastEncompassingResult
+    test_encompassing(actual, fc1, fc2; lags=0, kernel=:bartlett) -> ForecastEncompassingResult
 
 Regression-based forecast-encompassing test (Harvey, Leybourne & Newbold 1998).
 Estimates `actual = a + b₁·fc1 + b₂·fc2 + u` with a Newey–West HAC covariance and
@@ -202,29 +231,30 @@ tests `b₂ = 0`. Non-rejection means forecast 1 **encompasses** forecast 2 —
 forecast 2 carries no incremental information. The two-sided p-value references
 `t_{T−3}`.
 """
-function forecast_encompassing(actual::AbstractVector{<:Real}, fc1::AbstractVector{<:Real},
-                               fc2::AbstractVector{<:Real};
-                               lags::Int=0, kernel::Symbol=:bartlett)
+function test_encompassing(actual::AbstractVector{<:Real}, fc1::AbstractVector{<:Real},
+                           fc2::AbstractVector{<:Real};
+                           lags::Int=0, kernel::Symbol=:bartlett)
     T = float(promote_type(eltype(actual), eltype(fc1), eltype(fc2)))
     n = length(actual)
     (length(fc1) == n && length(fc2) == n) ||
         throw(DimensionMismatch("actual, fc1, fc2 must have equal length"))
     lags >= 0 || throw(ArgumentError("lags must be ≥ 0"))
+    _lrv_kernel(kernel)
     y = collect(T, actual)
     f1_v = collect(T, fc1)
     f2_v = collect(T, fc2)
     _validate_data(y, "actual")
     _validate_data(f1_v, "fc1")
     _validate_data(f2_v, "fc2")
-    _validate_nonconstant_series(f1_v, "forecast_encompassing")
-    _validate_nonconstant_series(f2_v, "forecast_encompassing")
-    _validate_nonconstant_series(f2_v .- f1_v, "forecast_encompassing")
+    _validate_nonconstant_series(f1_v, "test_encompassing")
+    _validate_nonconstant_series(f2_v, "test_encompassing")
+    _validate_nonconstant_series(f2_v .- f1_v, "test_encompassing")
     X = hcat(ones(T, n), f1_v, f2_v)
     rtol = max(T(1e-10), T(100) * eps(T))
     _, omitted, cond_est = _detect_collinear_columns(X, ["intercept", "fc1", "fc2"]; rtol=rtol)
     if !isempty(omitted)
         throw(SingularSystemError(
-            "forecast_encompassing: forecasts are collinear (redundant columns: $(join(omitted, ", ")))";
+            "test_encompassing: forecasts are collinear (redundant columns: $(join(omitted, ", ")))";
             cond=cond_est, collinear_vars=omitted,
         ))
     end
@@ -232,7 +262,7 @@ function forecast_encompassing(actual::AbstractVector{<:Real}, fc1::AbstractVect
     beta = _singular_guard(
         () -> XtX \ (X' * y),
         XtX,
-        "forecast_encompassing",
+        "test_encompassing",
         "regression design matrix X'X is singular",
     )
     u = y .- X * beta

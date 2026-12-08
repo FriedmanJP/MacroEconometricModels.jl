@@ -1126,8 +1126,8 @@ end
     @testset "dgp_quantile_factors heavy-tail breakdown & rank recovery (#891, #892)" begin
         # Calling forms and determinism
         rng = Random.Xoshiro(101)
-        d1 = dgp_quantile_factors(rng; T_obs=80, N=30, seed=77)
-        d2 = dgp_quantile_factors(; T_obs=80, N=30, seed=77)
+        d1 = dgp_quantile_factors(rng; T=80, N=30, seed=77)
+        d2 = dgp_quantile_factors(; T=80, N=30, seed=77)
         @test d1.X == d2.X
         @test d1.F_loc == d2.F_loc
         @test d1.Lambda_scale == d2.Lambda_scale
@@ -1139,10 +1139,10 @@ end
         @test d1.true_r(0.90) == 2
         @test size(d1.true_factors(0.50)) == (80, 1)
         @test size(d1.true_loadings(0.10)) == (30, 2)
-        @test_throws ArgumentError dgp_quantile_factors(; T_obs=1, N=30)
-        @test_throws ArgumentError dgp_quantile_factors(; T_obs=80, N=1)
-        @test_throws ArgumentError dgp_quantile_factors(; T_obs=80, N=30, location_factors=-1)
-        @test_throws ArgumentError dgp_quantile_factors(; T_obs=80, N=30, df_idio=-1.0)
+        @test_throws ArgumentError dgp_quantile_factors(; T=1, N=30)
+        @test_throws ArgumentError dgp_quantile_factors(; T=80, N=1)
+        @test_throws ArgumentError dgp_quantile_factors(; T=80, N=30, location_factors=-1)
+        @test_throws ArgumentError dgp_quantile_factors(; T=80, N=30, nu=-1.0)
         @test_throws ArgumentError d1.true_r(0.0)
         @test_throws ArgumentError d1.true_factors(1.0)
         @test_throws ArgumentError d1.true_loadings(-0.1)
@@ -1151,9 +1151,9 @@ end
         T_qfm = FAST ? 160 : 200
         N_qfm = FAST ? 60 : 80
         rng = Random.Xoshiro(1)
-        dq = dgp_quantile_factors(rng; T_obs=T_qfm, N=N_qfm,
+        dq = dgp_quantile_factors(rng; T=T_qfm, N=N_qfm,
                                   location_factors=1, scale_factors=1,
-                                  asym_factors=0, df_idio=2.0)
+                                  asym_factors=0, nu=2.0)
         @test dq.true_r(0.50) == 1
         @test dq.true_r(0.10) == 2
         @test dq.true_r(0.90) == 2
@@ -1176,9 +1176,9 @@ end
 
         # Cauchy (df_idio=1.0): even 1-factor PCA breaks down while median QFM succeeds
         rng = Random.Xoshiro(89108)
-        dq_cauchy = dgp_quantile_factors(rng; T_obs=T_qfm, N=N_qfm,
+        dq_cauchy = dgp_quantile_factors(rng; T=T_qfm, N=N_qfm,
                                          location_factors=1, scale_factors=1,
-                                         asym_factors=0, df_idio=1.0)
+                                         asym_factors=0, nu=1.0)
         pca_c = estimate_factors(dq_cauchy.X, 1; standardize=false)
         rng = Random.Xoshiro(89109)
         q50_c = estimate_qfm(dq_cauchy.X, 1, 0.50; init=:quantile_svd, cov_type=:none, n_starts=ns_dgp, threaded=false, rng=rng)
@@ -1198,9 +1198,9 @@ end
 
         # Location + scale + asymmetry factors
         rng = Random.Xoshiro(89107)
-        dq_asym = dgp_quantile_factors(rng; T_obs=120, N=40,
+        dq_asym = dgp_quantile_factors(rng; T=120, N=40,
                                        location_factors=1, scale_factors=1,
-                                       asym_factors=1, df_idio=4.0)
+                                       asym_factors=1, nu=4.0)
         @test dq_asym.r == 3
         @test dq_asym.true_r(0.50) == 1
         @test dq_asym.true_r(0.10) == 3

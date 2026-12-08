@@ -156,7 +156,7 @@ function estimate_propensity_lp(Y::AbstractMatrix{T}, treatment::AbstractVector{
             weighted_u = sqrt.(w_h) .* @view(U_h[:, eq])
             weighted_X = sqrt.(w_h) .* X_h
             V_eq = if cov_estimator isa NeweyWestEstimator && cov_estimator.bandwidth == 0 && h > 0
-                auto_bw = optimal_bandwidth_nw(weighted_u)
+                auto_bw = optimal_bandwidth_andrews(weighted_u)
                 effective_bw = max(auto_bw, h + 1)
                 newey_west(weighted_X, weighted_u; bandwidth=effective_bw,
                           kernel=cov_estimator.kernel, prewhiten=cov_estimator.prewhiten)
@@ -272,7 +272,7 @@ function doubly_robust_lp(Y::AbstractMatrix{T}, treatment::AbstractVector{Bool},
             psi_c = psi .- mean(psi)
             X1 = ones(T, T_h, 1)
             Vpsi = if cov_estimator isa NeweyWestEstimator && cov_estimator.bandwidth == 0 && h > 0
-                effective_bw = max(optimal_bandwidth_nw(psi_c), h + 1)
+                effective_bw = max(optimal_bandwidth_andrews(psi_c), h + 1)
                 newey_west(X1, psi_c; bandwidth=effective_bw, kernel=cov_estimator.kernel,
                            prewhiten=cov_estimator.prewhiten)
             else

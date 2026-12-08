@@ -161,7 +161,7 @@ end
             plot_result(fevd(vd, 6)),
             plot_result(historical_decomposition(vd, 20); var=1),
             plot_result(forecast(vd, 4); history=vd.Y, n_history=10),
-            plot_result(hp_filter(Y[:, 1])),
+            plot_result(filter_hp(Y[:, 1])),
             plot_result(reg; view=:diagnostics),
             plot_result(did),
             plot_result(multipliers(io_w)),

@@ -6,7 +6,7 @@
 
 """
 plot_result methods for nonlinear time series models (`ThresholdModel`, `STARModel`,
-`MSRegModel`), each with a `view=:diagnostics` residual figure (PLT-24).
+`MSModel`), each with a `view=:diagnostics` residual figure (PLT-24).
 """
 
 # Lane-local (A5): the shared four-panel residual diagnostics for a nonlinear TS model.
@@ -174,13 +174,13 @@ function _plot_star_weights(m::STARModel{T}; title::String="") where {T}
 end
 
 # =============================================================================
-# MSRegModel — regime probabilities view (EV-07)
+# MSModel — regime probabilities view (EV-07)
 # =============================================================================
 
 """
-    plot_result(m::MSRegModel; view=:probabilities, title="", save_path=nothing)
+    plot_result(m::MSModel; view=:probabilities, title="", save_path=nothing)
 
-Visualise a fitted [`MSRegModel`](@ref) (Markov-switching regression / MS-AR).
+Visualise a fitted [`MSModel`](@ref) (Markov-switching regression / MS-AR).
 
 - `view=:probabilities` (default): the Kim-smoothed regime probabilities
   `Pr(sₜ=k | ℱ_T)` over the sample as a stacked area (each layer a regime; the
@@ -188,7 +188,7 @@ Visualise a fitted [`MSRegModel`](@ref) (Markov-switching regression / MS-AR).
 - `view=:filtered`: the same but for the filtered probabilities `Pr(sₜ=k | ℱₜ)`.
 - `view=:diagnostics`: the shared four-panel residual diagnostics (PLT-24).
 """
-function plot_result(m::MSRegModel{T}; view::Symbol=:probabilities, acf_lags::Int=0,
+function plot_result(m::MSModel{T}; view::Symbol=:probabilities, acf_lags::Int=0,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
     if view === :probabilities
         p = _plot_ms_probs(m, m.smoothed_prob, "Smoothed"; title=title)
@@ -199,13 +199,13 @@ function plot_result(m::MSRegModel{T}; view::Symbol=:probabilities, acf_lags::In
         isempty(title) && (title = "Markov-Switching Residual Diagnostics")
         p = _make_plot(panels; title=title, ncols=2)
     else
-        throw(ArgumentError("Unknown view :$view for MSRegModel; use :probabilities, :filtered, or :diagnostics."))
+        throw(ArgumentError("Unknown view :$view for MSModel; use :probabilities, :filtered, or :diagnostics."))
     end
     save_path !== nothing && save_plot(p, save_path)
     p
 end
 
-function _plot_ms_probs(m::MSRegModel{T}, probs::Matrix{T}, kind::String;
+function _plot_ms_probs(m::MSModel{T}, probs::Matrix{T}, kind::String;
                         title::String="") where {T}
     K = m.k_regimes
     keys = ["r$k" for k in 1:K]

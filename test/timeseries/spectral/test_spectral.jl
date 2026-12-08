@@ -231,7 +231,7 @@ end
     n = 200
     t_grid = collect(1:n)
     y_sin = 5.0 .* sin.(2pi .* 0.1 .* t_grid) .+ 0.5 .* randn(rng, n)
-    ft = fisher_test(y_sin)
+    ft = test_fisher(y_sin)
     @test ft isa MacroEconometricModels.FisherTestResult
     @test ft.pvalue < 0.05  # detect the sinusoid
     @test ft.statistic > 0
@@ -240,7 +240,7 @@ end
     # White noise: should not detect periodicity (high p-value, usually)
     rng = Random.Xoshiro(9002)
     wn = randn(rng, 200)
-    ft2 = fisher_test(wn)
+    ft2 = test_fisher(wn)
     @test ft2.pvalue > 0.01
 end
 
@@ -248,14 +248,14 @@ end
     # White noise: should pass (high p-value)
     rng = Random.Xoshiro(9003)
     wn = randn(rng, 300)
-    bt = bartlett_white_noise_test(wn)
+    bt = test_bartlett_white_noise(wn)
     @test bt isa MacroEconometricModels.BartlettWhiteNoiseResult
     @test bt.pvalue > 0.01
 
     # AR(1) with strong autocorrelation: should fail (low p-value)
     rng = Random.Xoshiro(9004)
     ar1 = dgp_arima(rng; phi=[0.9], T=300).y
-    bt2 = bartlett_white_noise_test(ar1)
+    bt2 = test_bartlett_white_noise(ar1)
     @test bt2.pvalue < 0.05
 end
 
@@ -271,7 +271,7 @@ end
     @test 0 < bp_partial < bp_full
 end
 
-@testset "ideal_bandpass" begin
+@testset "filter_bandpass" begin
     rng = Random.Xoshiro(11001)
     n = 256
     t_grid = collect(1:n)
@@ -281,7 +281,11 @@ end
     y = 3.0 .* sin.(2pi .* f_in .* t_grid) .+ 3.0 .* sin.(2pi .* f_out .* t_grid) .+ 0.1 .* randn(rng, n)
 
     # Bandpass to keep only f_in (roughly 0.5 to 0.8 radians)
-    y_filt = ideal_bandpass(y, 0.4, 0.9)
+    bp_res = filter_bandpass(y, 0.4, 0.9)
+    @test bp_res isa BandpassFilterResult{Float64}
+    @test bp_res isa AbstractFilterResult
+    @test trend(bp_res) .+ cycle(bp_res) ≈ y
+    y_filt = cycle(bp_res)
     @test length(y_filt) == n
     # T159: kept — the energy-ratio pins below guard band selection.
     @test all(isfinite.(y_filt))
@@ -306,8 +310,8 @@ end
     @test tf_hp.gain[1] < 0.01
 
     # BK filter
-    tf_bk = transfer_function(:bk)
-    @test tf_bk.filter == :bk
+    tf_bk = transfer_function(:baxter_king)
+    @test tf_bk.filter == :baxter_king
     @test length(tf_bk.gain) == 256
 
     # Hamilton filter
@@ -367,12 +371,12 @@ end
     @test length(String(take!(io))) > 0
 
     # FisherTestResult
-    ft = fisher_test(y)
+    ft = test_fisher(y)
     show(io, ft)
     @test length(String(take!(io))) > 0
 
     # BartlettWhiteNoiseResult
-    bt = bartlett_white_noise_test(y)
+    bt = test_bartlett_white_noise(y)
     show(io, bt)
     @test length(String(take!(io))) > 0
 
@@ -431,18 +435,18 @@ end
 
     # ACF dispatch should match raw vector results
     r_vec = acf(y_vec; lags=10)
-    r_td = acf(td, 10)
+    r_td = acf(td; lags=10)
     @test r_vec.acf == r_td.acf
     @test r_vec.nobs == r_td.nobs
 
     # PACF dispatch
     r_vec_p = pacf(y_vec; lags=10)
-    r_td_p = pacf(td, 10)
+    r_td_p = pacf(td; lags=10)
     @test r_vec_p.pacf == r_td_p.pacf
 
     # acf_pacf dispatch
     r_vec_ap = acf_pacf(y_vec; lags=10)
-    r_td_ap = acf_pacf(td, 10)
+    r_td_ap = acf_pacf(td; lags=10)
     @test r_vec_ap.acf == r_td_ap.acf
     @test r_vec_ap.pacf == r_td_ap.pacf
 
@@ -478,10 +482,10 @@ end
     r_sd = spectral_density(y32; method=:welch)
     @test r_sd isa MacroEconometricModels.SpectralDensityResult{Float32}
 
-    r_ft = fisher_test(y32)
+    r_ft = test_fisher(y32)
     @test r_ft isa MacroEconometricModels.FisherTestResult{Float32}
 
-    r_bt = bartlett_white_noise_test(y32)
+    r_bt = test_bartlett_white_noise(y32)
     @test r_bt isa MacroEconometricModels.BartlettWhiteNoiseResult{Float32}
 
     r_lb = ljung_box_test(y32; lags=5)
@@ -537,17 +541,17 @@ end
     @test_throws ArgumentError cross_spectrum(short3, short3)
     @test_throws DimensionMismatch cross_spectrum([1.0,2.0,3.0,4.0], [1.0,2.0,3.0])
 
-    # fisher_test / bartlett require n >= 4
-    @test_throws ArgumentError fisher_test(short3)
-    @test_throws ArgumentError bartlett_white_noise_test(short3)
+    # test_fisher / bartlett require n >= 4
+    @test_throws ArgumentError test_fisher(short3)
+    @test_throws ArgumentError test_bartlett_white_noise(short3)
 
-    # ideal_bandpass requires n >= 4
-    @test_throws ArgumentError ideal_bandpass(short3, 0.5, 1.5)
+    # filter_bandpass requires n >= 4
+    @test_throws ArgumentError filter_bandpass(short3, 0.5, 1.5)
 
-    # ideal_bandpass invalid frequency bounds
-    @test_throws ArgumentError ideal_bandpass(bad100, 1.5, 0.5)  # f_low >= f_high
-    @test_throws ArgumentError ideal_bandpass(bad100, -0.1, 1.0) # f_low < 0
-    @test_throws ArgumentError ideal_bandpass(bad100, 0.5, 4.0)  # f_high > π
+    # filter_bandpass invalid frequency bounds
+    @test_throws ArgumentError filter_bandpass(bad100, 1.5, 0.5)  # f_low >= f_high
+    @test_throws ArgumentError filter_bandpass(bad100, -0.1, 1.0) # f_low < 0
+    @test_throws ArgumentError filter_bandpass(bad100, 0.5, 4.0)  # f_high > π
 
     # Invalid method for pacf
     @test_throws ArgumentError pacf(bad100; method=:invalid)
@@ -609,11 +613,11 @@ end
     rng = Random.Xoshiro(22001)
     y = randn(rng, 200)
 
-    ft = fisher_test(y)
+    ft = test_fisher(y)
     @test StatsAPI.nobs(ft) == 200
     @test 0 <= StatsAPI.pvalue(ft) <= 1
 
-    bt = bartlett_white_noise_test(y)
+    bt = test_bartlett_white_noise(y)
     @test StatsAPI.nobs(bt) == 200
     @test 0 <= StatsAPI.pvalue(bt) <= 1
 end
@@ -759,8 +763,8 @@ end
     @test tf3.gain[end] > 0.9
 
     # BK with different K
-    tf_bk4 = transfer_function(:bk; K=4)
-    tf_bk24 = transfer_function(:bk; K=24)
+    tf_bk4 = transfer_function(:baxter_king; K=4)
+    tf_bk24 = transfer_function(:baxter_king; K=24)
     @test length(tf_bk4.gain) == 256
     @test length(tf_bk24.gain) == 256
 
@@ -818,13 +822,13 @@ end
     rng = Random.Xoshiro(31001)
     # Very short series (n=4, m=1)
     y4 = randn(rng, 4)
-    ft4 = fisher_test(y4)
+    ft4 = test_fisher(y4)
     @test ft4 isa MacroEconometricModels.FisherTestResult
     @test ft4.nobs == 4
 
     # n=5 (m=2)
     y5 = randn(rng, 5)
-    ft5 = fisher_test(y5)
+    ft5 = test_fisher(y5)
     @test ft5.nobs == 5
     @test ft5.statistic > 0
 end
@@ -833,7 +837,7 @@ end
     rng = Random.Xoshiro(32001)
     # Minimum valid n=4
     y4 = randn(rng, 4)
-    bt4 = bartlett_white_noise_test(y4)
+    bt4 = test_bartlett_white_noise(y4)
     @test bt4 isa MacroEconometricModels.BartlettWhiteNoiseResult
     @test bt4.nobs == 4
 end
@@ -853,19 +857,19 @@ end
     @test bp_high >= 0
 end
 
-@testset "ideal_bandpass — full band and edge cases" begin
+@testset "filter_bandpass — full band and edge cases" begin
     rng = Random.Xoshiro(34001)
     n = 128
     y = randn(rng, n)
 
     # Near-full band should preserve most energy
-    y_full = ideal_bandpass(y, 0.01, Float64(π) - 0.01)
+    y_full = filter_bandpass(y, 0.01, Float64(π) - 0.01).cycle
     energy_orig = sum((y .- mean(y)) .^ 2)
     energy_filt = sum(y_full .^ 2)
     @test energy_filt > 0.5 * energy_orig
 
     # Very narrow band should kill most energy
-    y_narrow = ideal_bandpass(y, 1.0, 1.05)
+    y_narrow = filter_bandpass(y, 1.0, 1.05).cycle
     energy_narrow = sum(y_narrow .^ 2)
     @test energy_narrow < 0.5 * energy_orig
 end
@@ -888,15 +892,16 @@ end
     @test r_sm isa MacroEconometricModels.SpectralDensityResult{Float64}
 
     # Integer fisher/bartlett
-    ft = fisher_test(y_int)
+    ft = test_fisher(y_int)
     @test ft isa MacroEconometricModels.FisherTestResult{Float64}
 
-    bt = bartlett_white_noise_test(y_int)
+    bt = test_bartlett_white_noise(y_int)
     @test bt isa MacroEconometricModels.BartlettWhiteNoiseResult{Float64}
 
-    # Integer ideal_bandpass
-    y_filt = ideal_bandpass(y_int, 0.5, 1.5)
-    @test eltype(y_filt) == Float64
+    # Integer filter_bandpass
+    y_filt = filter_bandpass(y_int, 0.5, 1.5)
+    @test y_filt isa BandpassFilterResult{Float64}
+    @test eltype(cycle(y_filt)) == Float64
 
     # Integer ccf
     x_int = round.(Int, randn(rng, 200) .* 10)
@@ -918,7 +923,7 @@ end
     pd = xtset(df, :group, :time)
 
     # acf dispatch → Dict{group, ACFResult}
-    result_acf = acf(pd, 10; var=:y)
+    result_acf = acf(pd; var=:y, lags=10)
     @test result_acf isa Dict
     @test length(result_acf) == n_groups
     for (gname, r) in result_acf
@@ -1012,13 +1017,13 @@ end
     @test occursin("Transfer Function", s7)
 
     # Fisher
-    ft = fisher_test(y)
+    ft = test_fisher(y)
     show(io, ft)
     s8 = String(take!(io))
     @test occursin("Fisher", s8)
 
     # Bartlett
-    bt = bartlett_white_noise_test(y)
+    bt = test_bartlett_white_noise(y)
     show(io, bt)
     s9 = String(take!(io))
     @test occursin("Bartlett", s9)
@@ -1108,11 +1113,11 @@ end
     @test all(cs.coherence .>= 1 - 1e-8)
 end
 
-@testset "fisher_test large-n BigFloat p-value (#209 R-33)" begin
+@testset "test_fisher large-n BigFloat p-value (#209 R-33)" begin
     rng = Random.Xoshiro(3309)
     # Large m: the old Float64 term C(m,k)·(1-kg)^{m-1} overflows to Inf·0 = NaN.
     y = randn(rng, 5000)
-    ft = fisher_test(y)
+    ft = test_fisher(y)
     # T159: kept — the log-space no-overflow contract (stated above); [0,1] completes it.
     @test isfinite(ft.pvalue)
     @test 0.0 <= ft.pvalue <= 1.0
@@ -1130,8 +1135,8 @@ end
         box_pierce_test(y_wn; lags=5),
         box_pierce_test(y_ar; lags=5),
         durbin_watson_test(y_wn),
-        fisher_test(y_sin),
-        bartlett_white_noise_test(y_ar),
+        test_fisher(y_sin),
+        test_bartlett_white_noise(y_ar),
     )
         s = sprint(show, obj)
         @test occursin("Null hypothesis (H₀)", s)

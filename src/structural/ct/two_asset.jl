@@ -999,7 +999,7 @@ function ct_two_asset_ge(m::CTTwoAsset{T};
                   "K=$(round(K; sigdigits=6)) A−K=$(round(resid_a; sigdigits=3)) " *
                   "B−B̄=$(round(resid_b; sigdigits=3))"
         elseif get_log_level() <= Logging.Debug
-            with_min_level(() -> @debug("GE iteration $it: r_a=$(round(r_a; sigdigits=5)) r_b=$(round(r_b; sigdigits=5)) " *
+            with_log_level(() -> @debug("GE iteration $it: r_a=$(round(r_a; sigdigits=5)) r_b=$(round(r_b; sigdigits=5)) " *
                   "K=$(round(K; sigdigits=6)) A−K=$(round(resid_a; sigdigits=3)) " *
                   "B−B̄=$(round(resid_b; sigdigits=3))"), Logging.Debug)
         else
@@ -1166,7 +1166,7 @@ function ct_two_asset_mit(m::CTTwoAsset{T}, ge0::CTTwoAssetGE{T}, Z_path::Abstra
             @info "MIT iteration $outer_it: ‖ΔK‖∞ = $(round(diff_K; sigdigits=3)), " *
                   "‖B − B̄‖∞ = $(round(diff_B; sigdigits=3))"
         elseif get_log_level() <= Logging.Debug
-            with_min_level(() -> @debug("MIT iteration $outer_it: ‖ΔK‖∞ = $(round(diff_K; sigdigits=3)), " *
+            with_log_level(() -> @debug("MIT iteration $outer_it: ‖ΔK‖∞ = $(round(diff_K; sigdigits=3)), " *
                   "‖B − B̄‖∞ = $(round(diff_B; sigdigits=3))"), Logging.Debug)
         else
             @debug "MIT iteration $outer_it: ‖ΔK‖∞ = $(round(diff_K; sigdigits=3)), " *

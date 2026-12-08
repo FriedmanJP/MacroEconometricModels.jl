@@ -180,7 +180,7 @@ end
 # =============================================================================
 
 """
-    estimate_garch_midas(r, x_lf; K=12, m_freq, rv=:macro, span=:fixed) -> GarchMidasModel
+    estimate_garch_midas(r, x_lf; K=12, m, rv=:macro, span=:fixed) -> GARCHMIDASModel
 
 Estimate a GARCH-MIDAS model (Engle, Ghysels & Sohn 2013) by Gaussian QMLE.
 
@@ -195,29 +195,29 @@ GARCH(1,1) `g` on the τ-standardized return and a long-run MIDAS component
 
 # Keywords
 - `K`: number of MIDAS lags (default 12).
-- `m_freq`: high-to-low frequency ratio, i.e. HF observations per LF block (required).
+- `m`: high-to-low frequency ratio, i.e. HF observations per LF block (required).
 - `rv`: `:macro` (exogenous `x_lf`) or `:realized` (realized variance from `r`).
 - `span`: `:fixed` (calendar-block τ) or `:rolling` (rolling-RV τ, `rv` ignored).
 
 # Example
 ```julia
-m = estimate_garch_midas(r, x_lf; K=12, m_freq=22)
+m = estimate_garch_midas(r, x_lf; K=12, m=22)
 report(m)
 m.variance_ratio            # long-run share of total variance variation
 ```
 """
 function estimate_garch_midas(r::AbstractVector, x_lf::AbstractVector;
-                              K::Int=12, m_freq::Int,
+                              K::Int=12, m::Int,
                               rv::Symbol=:macro, span::Symbol=:fixed,
                               max_iter::Int=1000)
     K >= 2 || throw(ArgumentError("K must be ≥ 2 (Beta MIDAS weights), got K=$K"))
-    m_freq >= 1 || throw(ArgumentError("m_freq must be ≥ 1, got $m_freq"))
+    m >= 1 || throw(ArgumentError("m must be ≥ 1, got $m"))
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     r_full = Vector{Float64}(r)
     x_full = Vector{Float64}(x_lf)
     length(r_full) >= 20 || throw(ArgumentError("need at least 20 observations, got $(length(r_full))"))
 
-    Z, ret_idx, n_blocks = _garch_midas_design(r_full, x_full, K, m_freq, rv, span)
+    Z, ret_idx, n_blocks = _garch_midas_design(r_full, x_full, K, m, rv, span)
     r_ret = r_full[ret_idx]
     n_ret = length(r_ret)
 
@@ -273,23 +273,23 @@ function estimate_garch_midas(r::AbstractVector, x_lf::AbstractVector;
     iters = res.iterations
     converged || _warn_nonconvergence("estimate_garch_midas", iters, max_iter; metric=loglik)
 
-    GarchMidasModel{Float64}(r_full, x_full, mu, alpha, beta, m_const, theta, w,
+    GARCHMIDASModel{Float64}(r_full, x_full, mu, alpha, beta, m_const, theta, w,
                              phi, tau, g, sigma2, ret_idx, resid, std_resid, vr,
-                             K, m_freq, n_blocks, rv, span, loglik, aic_val, bic_val,
+                             K, m, n_blocks, rv, span, loglik, aic_val, bic_val,
                              :qmle, converged, iters, param_vcov)
 end
 
 # convenience: realized-variance driver (no exogenous x_lf needed)
 """
-    estimate_garch_midas(r; K=12, m_freq, rv=:realized, span=:fixed) -> GarchMidasModel
+    estimate_garch_midas(r; K=12, m, rv=:realized, span=:fixed) -> GARCHMIDASModel
 
 Convenience method with the long-run component driven by realized variance
 computed from `r` itself (no exogenous low-frequency series).
 """
-function estimate_garch_midas(r::AbstractVector; K::Int=12, m_freq::Int,
+function estimate_garch_midas(r::AbstractVector; K::Int=12, m::Int,
                               rv::Symbol=:realized, span::Symbol=:fixed,
                               max_iter::Int=1000)
-    estimate_garch_midas(r, Float64[]; K=K, m_freq=m_freq, rv=rv, span=span, max_iter=max_iter)
+    estimate_garch_midas(r, Float64[]; K=K, m=m, rv=rv, span=span, max_iter=max_iter)
 end
 
 # =============================================================================
@@ -297,7 +297,7 @@ end
 # =============================================================================
 
 """
-    StatsAPI.stderror(m::GarchMidasModel{T}; cov_type=:robust) -> Vector{T}
+    StatsAPI.stderror(m::GARCHMIDASModel{T}; cov_type=:robust) -> Vector{T}
 
 Standard errors for `coef(m) = [μ, α, β, m, θ, w]` via the delta method on the
 elementwise optimization→natural transform (`α=exp·`, `β=exp·`, `w=1+exp·`).
@@ -310,7 +310,7 @@ sandwich `H⁻¹(S'S)H⁻¹`; `:hessian` uses inverse observed information `H⁻
     `:robust` covariance is the numerically-differentiated sandwich computed at
     estimation time.
 """
-function StatsAPI.stderror(m::GarchMidasModel{T}; cov_type::Symbol=:robust) where {T}
+function StatsAPI.stderror(m::GARCHMIDASModel{T}; cov_type::Symbol=:robust) where {T}
     cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
@@ -320,7 +320,7 @@ function StatsAPI.stderror(m::GarchMidasModel{T}; cov_type::Symbol=:robust) wher
         m.param_vcov
     else
         Z, ret_idx, _ = _garch_midas_design(Vector{Float64}(m.y), Vector{Float64}(m.x_lf),
-                                             m.K, m.m_freq, m.rv, m.span)
+                                             m.K, m.m, m.rv, m.span)
         r_ret = Vector{Float64}(m.y[ret_idx])
         obj = p -> _garch_midas_negloglik(p, r_ret, Z, m.K)
         try
@@ -353,15 +353,15 @@ end
 # =============================================================================
 
 """
-    forecast(m::GarchMidasModel, h) -> NamedTuple
+    forecast(m::GARCHMIDASModel, h) -> GARCHMIDASForecast{T}
 
 Iterate the GARCH-MIDAS conditional variance `h` steps ahead. The short-run `g`
 mean-reverts to 1 at rate `α+β`; the long-run `τ` is held at its last fitted
-low-frequency value (extrapolating the macro block forward). Returns
-`(total, long_run, short_run, horizon)` with the total (`τ·g`) and long-run
-variance paths.
+low-frequency value (extrapolating the macro block forward). Returns a
+[`GARCHMIDASForecast`](@ref) with `.forecast` (`τ·g`), `.long_run`, `.short_run`,
+and `.horizon`.
 """
-function forecast(m::GarchMidasModel{T}, h::Int) where {T}
+function forecast(m::GARCHMIDASModel{T}, h::Int) where {T}
     h < 1 && throw(ArgumentError("Forecast horizon must be ≥ 1"))
     tau_last = m.tau[end]
     g_last = m.g[end]
@@ -382,16 +382,16 @@ function forecast(m::GarchMidasModel{T}, h::Int) where {T}
         total[k] = tau_last * gk
         g_prev = gk
     end
-    (total=total, long_run=long_run, short_run=short_run, horizon=h)
+    return GARCHMIDASForecast{T}(total, long_run, short_run, h)
 end
 
-StatsAPI.predict(m::GarchMidasModel, h::Int) = forecast(m, h).total
+StatsAPI.predict(m::GARCHMIDASModel, h::Int) = forecast(m, h).forecast
 
 # =============================================================================
 # Display
 # =============================================================================
 
-function _show_garch_midas(io::IO, m::GarchMidasModel{T}) where {T}
+function _show_garch_midas(io::IO, m::GARCHMIDASModel{T}) where {T}
     se = try
         stderror(m)
     catch
@@ -400,7 +400,7 @@ function _show_garch_midas(io::IO, m::GarchMidasModel{T}) where {T}
     # short-run block: μ, α, β
     sr_names = String["μ (mean)", "α (ARCH)", "β (GARCH)"]
     sr_vals = T[m.mu, m.alpha, m.beta]
-    _coef_table(io, "GARCH-MIDAS ($(m.rv), span=$(m.span), K=$(m.K), m=$(m.m_freq))",
+    _coef_table(io, "GARCH-MIDAS ($(m.rv), span=$(m.span), K=$(m.K), m=$(m.m))",
                 sr_names, sr_vals, se[1:3]; dist=:z, level=DEFAULT_CI_MACRO)
     # long-run / MIDAS block: m, θ, w
     lr_names = String["m (LR const)", "θ (MIDAS)", "w (Beta shape)"]

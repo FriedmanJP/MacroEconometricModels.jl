@@ -161,7 +161,7 @@ function apply_prefilter(data::AbstractMatrix{T}, transform::Symbol;
         filtered = Matrix{T}(undef, n_obs, T_obs)
         removed = Matrix{T}(undef, n_obs, T_obs)
         for i in 1:n_obs
-            res = hp_filter(Vector{T}(view(data, i, :)); lambda=lam)
+            res = filter_hp(Vector{T}(view(data, i, :)); lambda=lam)
             @views filtered[i, :] .= res.cycle
             @views removed[i, :] .= res.trend
         end

@@ -36,7 +36,7 @@ function first_stage_regression(endog::AbstractVector{T}, instruments::AbstractM
     # regression (endogenous regressor on instruments + controls) has no h-horizon
     # MA structure — that overlap lives in the second-stage LP residuals, not here —
     # so use the data-driven bandwidth without the h+1 floor.
-    auto_bw = optimal_bandwidth_nw(resid)
+    auto_bw = optimal_bandwidth_andrews(resid)
     V_nw = newey_west(X, resid; bandwidth=auto_bw, XtX_inv=XtX_inv)
 
     # Extract instrument block of the HAC variance
@@ -58,7 +58,7 @@ Second-stage regression using fitted values from first stage.
 """
 function tsls_regression(Y::AbstractMatrix{T}, endog::AbstractVector{T},
                          endog_fitted::AbstractVector{T}, controls::AbstractMatrix{T};
-                         cov_estimator::AbstractCovarianceEstimator=NeweyWestEstimator{T}(),
+                         cov_estimator::AbstractCovarianceEstimator=NeweyWestEstimator(),
                          h::Int=0) where {T<:AbstractFloat}
     n, n_resp = size(Y)
 

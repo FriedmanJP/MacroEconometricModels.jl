@@ -241,7 +241,12 @@ _min_eig(H) = minimum(eigen(Symmetric(Matrix(H))).values)
         Y = _sim_dcc(1000)
         for m in (estimate_ccc(Y), estimate_dcc(Y), estimate_bekk(Y),
                   estimate_bekk(Y; kind = :diagonal))
-            f = forecast(m, 8)
+            fc = forecast(m, 8)
+            @test fc isa MGARCHForecast{Float64}
+            @test fc isa AbstractForecastResult{Float64}
+            @test point_forecast(fc) === fc.covariance
+            @test !isempty(sprint(show, fc))
+            f = fc.covariance
             @test size(f) == (2, 2, 8)
             @test all(_min_eig(f[:, :, k]) ≥ -1e-8 for k in 1:8)
             @test all(issymmetric(round.(f[:, :, k]; digits = 10)) for k in 1:8)

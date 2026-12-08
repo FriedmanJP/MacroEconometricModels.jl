@@ -160,7 +160,7 @@ end
 # =============================================================================
 
 """
-    hp_filter(y::AbstractVector; lambda=1600.0) -> HPFilterResult
+    filter_hp(y::AbstractVector; lambda=1600.0) -> HPFilterResult
 
 Apply the Hodrick-Prescott filter to decompose time series `y` into trend and cycle.
 
@@ -184,14 +184,14 @@ Implementation uses a pure-Julia O(T) symmetric pentadiagonal `LDLᵀ` factoriza
 # Examples
 ```julia
 y = cumsum(randn(200))
-result = hp_filter(y)
-result = hp_filter(y; lambda=6.25)  # annual data
+result = filter_hp(y)
+result = filter_hp(y; lambda=6.25)  # annual data
 ```
 
 # References
 - Hodrick, R. J., & Prescott, E. C. (1997). *JMCB* 29(1): 1–16.
 """
-function hp_filter(y::AbstractVector{T}; lambda::Real=T(1600)) where {T<:AbstractFloat}
+function filter_hp(y::AbstractVector{T}; lambda::Real=T(1600)) where {T<:AbstractFloat}
     T_obs = length(y)
     T_obs < 3 && throw(ArgumentError("HP filter requires at least 3 observations, got $T_obs"))
     lambda < 0 && throw(ArgumentError("lambda must be non-negative, got $lambda"))
@@ -211,4 +211,4 @@ function hp_filter(y::AbstractVector{T}; lambda::Real=T(1600)) where {T<:Abstrac
 end
 
 # Float64 fallback for non-float input
-hp_filter(y::AbstractVector; kwargs...) = hp_filter(Float64.(y); kwargs...)
+filter_hp(y::AbstractVector; kwargs...) = filter_hp(Float64.(y); kwargs...)

@@ -687,7 +687,7 @@ function _estimate_dsge_analytical_gmm(
         fill(T(NaN), length(gmm_result.theta), length(gmm_result.theta))
     else
         contribs = autocovariance_moment_contributions(data_obs; lags=lags)
-        Omega = long_run_covariance(contribs .- mean(contribs; dims=1))
+        Omega = lrcov(contribs .- mean(contribs; dims=1); bandwidth=:andrews)
         Gj = numerical_gradient(
             t -> vec(analytical_moment_fn(t, data_obs)),
             gmm_result.theta,

@@ -459,8 +459,8 @@ const M_QF = MacroEconometricModels
     @testset "dgp_qfavar recovery & tail amplification (#891, #892)" begin
         # Calling forms, determinism, and validation
         rng = Random.Xoshiro(42)
-        d1 = dgp_qfavar(rng; T_obs=80, N=20, r=2, p=1, n_key=1, seed=99)
-        d2 = dgp_qfavar(; T_obs=80, N=20, r=2, p=1, n_key=1, seed=99)
+        d1 = dgp_qfavar(rng; T=80, N=20, r=2, p=1, n_key=1, seed=99)
+        d2 = dgp_qfavar(; T=80, N=20, r=2, p=1, n_key=1, seed=99)
         @test d1.X_panel == d2.X_panel
         @test d1.X == d1.X_panel
         @test d1.Y_key == d2.Y_key
@@ -473,23 +473,23 @@ const M_QF = MacroEconometricModels
         @test all(d1.B_upper[1, :] .> d1.B_median[1, :] .> d1.B_lower[1, :])
         @test d1.true_B(0.10) == d1.B_lower
         @test d1.true_qirf(0.10, 4)[1, :, :] ≈ d1.true_qirf_impact
-        @test_throws ArgumentError dgp_qfavar(; T_obs=3, p=1)
+        @test_throws ArgumentError dgp_qfavar(; T=3, p=1)
         @test_throws ArgumentError dgp_qfavar(; N=3, r=2, n_key=1)
         @test_throws ArgumentError dgp_qfavar(; r=0)
         @test_throws ArgumentError dgp_qfavar(; p=0)
-        @test_throws ArgumentError dgp_qfavar(; df_idio=0.0)
+        @test_throws ArgumentError dgp_qfavar(; nu=0.0)
         @test_throws ArgumentError dgp_qfavar(; tail_amplification=0.0)
         @test_throws ArgumentError d1.true_B(0.0)
         @test_throws ArgumentError d1.true_qirf(0.5, 0)
 
-        d_p2 = dgp_qfavar(; T_obs=60, N=25, r=2, p=2, n_key=2, seed=12)
+        d_p2 = dgp_qfavar(; T=60, N=25, r=2, p=2, n_key=2, seed=12)
         @test size(d_p2.B_median) == (1 + 4 * 2, 4)
         @test size(d_p2.Y_key) == (60, 2)
         @test d_p2.X_panel[:, d_p2.Y_key_indices] == d_p2.Y_key
 
         # Recovery of tail-amplified VAR transmission & QFAVAR panel IRFs
         rng = Random.Xoshiro(42)
-        dq = dgp_qfavar(rng; T_obs=250, N=40, r=2, p=1, n_key=1, tail_amplification=1.5)
+        dq = dgp_qfavar(rng; T=250, N=40, r=2, p=1, n_key=1, tail_amplification=1.5)
         qv_dgp = estimate_qvar(hcat(dq.F, dq.Y_key), 1, [0.10, 0.50, 0.90]; seed=42)
         @test norm(qv_dgp.B_list[1][4, 1:2]) > norm(qv_dgp.B_list[2][4, 1:2])
         ir_qv_10 = qirf(qv_dgp, 5; tau_profile=0.10, baseline_tau=0.50, shock=3)

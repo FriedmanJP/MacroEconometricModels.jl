@@ -191,7 +191,7 @@ end
         var_model = estimate_var(Yb, 4)
         var_vals = irf(var_model, 12; method=:cholesky).values
         # Overlap window h = 1..11 (VAR rows are h = 0..11, LP rows h = 1..12).
-        truth = var_irf(A, B0, 12)[2:12, :, :]
+        truth = true_var_irf(A, B0, 12)[2:12, :, :]
 
         # Both recover truth (probed LP 0.036 on MT(42)) — the sign check with
         # its `|| abs < 0.2` escape hatch passed for anti-correlated estimates.

@@ -9,12 +9,12 @@
 
 
 """
-    arma_spectrum(phi, theta, sigma, freqs) -> Vector
+    true_arma_spectrum(phi, theta, sigma, freqs) -> Vector
 
 ARMA spectral density `S(ω) = σ²/2π · |1+Σθe^{−iω}|² / |1−Σφe^{−iω}|²`.
 """
-function arma_spectrum(phi::AbstractVector, theta::AbstractVector,
-                       sigma::Real, freqs::AbstractVector)
+function true_arma_spectrum(phi::AbstractVector, theta::AbstractVector,
+                            sigma::Real, freqs::AbstractVector)
     ph, th = Vector{Float64}(phi), Vector{Float64}(theta)
     # No @. here: sum() over a generator must not be dotted.
     out = Vector{Float64}(undef, length(freqs))
@@ -27,13 +27,13 @@ function arma_spectrum(phi::AbstractVector, theta::AbstractVector,
 end
 
 """
-    mm_aggregate(F, Lambda_Q; weights=[1,2,3,2,1]) -> Matrix
+    true_mm_aggregate(F, Lambda_Q; weights=[1,2,3,2,1]) -> Matrix
 
 Mariano–Murasawa aggregation of a monthly factor path into the quarterly
 signal `Λ_Q (F_t + 2F_{t-1} + 3F_{t-2} + 2F_{t-3} + F_{t-4})`.
 """
-function mm_aggregate(F::AbstractMatrix, Lambda_Q::AbstractMatrix;
-                      weights=[1.0, 2.0, 3.0, 2.0, 1.0])
+function true_mm_aggregate(F::AbstractMatrix, Lambda_Q::AbstractMatrix;
+                           weights=[1.0, 2.0, 3.0, 2.0, 1.0])
     T = size(F, 1)
     out = zeros(T, size(Lambda_Q, 1))
     for t in 5:T
@@ -44,24 +44,24 @@ function mm_aggregate(F::AbstractMatrix, Lambda_Q::AbstractMatrix;
 end
 
 """
-    logit_ame(X, beta) / probit_ame(X, beta) -> Vector
+    true_logit_ame(X, beta) -> Vector
 
-Closed-form average marginal effects at `(X, beta)`:
-`mean(pdf ⋅ β)` with logistic / Normal pdf.
+Closed-form average marginal effects at `(X, beta)` for the logit model:
+`mean(p(1-p)) ⋅ β` with logistic probabilities `p`.
 """
-function logit_ame(X::AbstractMatrix, beta::AbstractVector)
+function true_logit_ame(X::AbstractMatrix, beta::AbstractVector)
     be = Vector{Float64}(beta)
     p = 1 ./ (1 .+ exp.(-(X * be)))
     return mean(p .* (1 .- p)) .* be
 end
 
 """
-    probit_ame(X, beta) -> Vector
+    true_probit_ame(X, beta) -> Vector
 
 Closed-form average marginal effect at `(X, beta)` for the probit model:
 `mean(φ(Xβ)) ⋅ β` with the standard Normal pdf `φ`.
 """
-function probit_ame(X::AbstractMatrix, beta::AbstractVector)
+function true_probit_ame(X::AbstractMatrix, beta::AbstractVector)
     be = Vector{Float64}(beta)
     return mean(pdf.(Normal(), X * be)) .* be
 end

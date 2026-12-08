@@ -20,12 +20,14 @@
   returns `(y, G)`.
 - `:estr`: symmetric `G = 1 − exp(−γ(y_{t-d} − c)²)`; returns `(y, G)`.
 """
-function dgp_regime_switching(rng::AbstractRNG; kind::Symbol=:ms, T::Int=600,
+function dgp_regime_switching(rng::AbstractRNG=Random.default_rng(); kind::Symbol=:ms, T::Int=600,
                               burn::Int=100, mu=(-1.0, 3.0), phi::Float64=0.4,
                               sigma::Float64=0.6, P=[0.9 0.1; 0.15 0.85],
                               phi_lo::Float64=0.8, phi_hi::Float64=0.3,
                               c::Float64=0.0, d::Int=1, gamma::Float64=3.0,
-                              c_lo::Float64=0.0, c_hi::Float64=0.0)
+                              c_lo::Float64=0.0, c_hi::Float64=0.0,
+                              seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     N = T + burn
     if kind === :ms
         Pm = Matrix{Float64}(P)

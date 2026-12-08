@@ -8,8 +8,8 @@ if !@isdefined(_assert_roundtrip)
     include(joinpath((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "serialization_helpers.jl"))
 end
 
-const _RSER08 = ("HPFilterResult", "HamiltonFilterResult", "BeveridgeNelsonResult",
-                 "BaxterKingResult", "BoostedHPResult", "X13FilterResult",
+const _RSER08 = ("HPFilterResult", "HamiltonFilterResult", "BeveridgeNelsonFilterResult",
+                 "BaxterKingFilterResult", "BoostedHPFilterResult", "X13FilterResult",
                  "ACFResult", "SpectralDensityResult", "CrossSpectrumResult",
                  "TransferFunctionResult", "FisherTestResult", "BartlettWhiteNoiseResult",
                  "KernelDensity", "KernelRegression", "LowessFit",
@@ -46,7 +46,7 @@ end
 
     @testset "HPFilterResult" begin
         @test _from_serializable_is_generic(HPFilterResult)
-        r = hp_filter(y; lambda=1600.0)
+        r = filter_hp(y; lambda=1600.0)
         @test r isa HPFilterResult{Float64}
         r2 = _assert_roundtrip(r)
         _assert_consumers(r, r2)
@@ -57,7 +57,7 @@ end
 
     @testset "HamiltonFilterResult UnitRange" begin
         @test _from_serializable_is_generic(HamiltonFilterResult)
-        r = hamilton_filter(y; h=8, p=4)
+        r = filter_hamilton(y; h=8, p=4)
         @test r isa HamiltonFilterResult{Float64}
         @test r.valid_range isa UnitRange{Int}
         payload = _MEM._to_serializable(r)
@@ -70,24 +70,24 @@ end
         @test r2.trend .+ r2.cycle ≈ y[r2.valid_range]
     end
 
-    @testset "BeveridgeNelsonResult arima_order Tuple" begin
-        @test _from_serializable_is_generic(BeveridgeNelsonResult)
-        r = beveridge_nelson(y; p=1, q=0)
-        @test r isa BeveridgeNelsonResult{Float64}
+    @testset "BeveridgeNelsonFilterResult arima_order Tuple" begin
+        @test _from_serializable_is_generic(BeveridgeNelsonFilterResult)
+        r = filter_beveridge_nelson(y; p=1, q=0)
+        @test r isa BeveridgeNelsonFilterResult{Float64}
         @test r.arima_order isa Tuple{Int,Int,Int}
         r2 = _assert_roundtrip(r)
         _assert_consumers(r, r2)
         @test r2.arima_order isa Tuple
         @test r2.arima_order == r.arima_order
-        @test r2.permanent .+ r2.transitory ≈ y
-        @test trend(r2) == r2.permanent
-        @test cycle(r2) == r2.transitory
+        @test r2.trend .+ r2.cycle ≈ y
+        @test trend(r2) == r2.trend
+        @test cycle(r2) == r2.cycle
     end
 
-    @testset "BaxterKingResult UnitRange" begin
-        @test _from_serializable_is_generic(BaxterKingResult)
-        r = baxter_king(y; pl=6, pu=32, K=8)
-        @test r isa BaxterKingResult{Float64}
+    @testset "BaxterKingFilterResult UnitRange" begin
+        @test _from_serializable_is_generic(BaxterKingFilterResult)
+        r = filter_baxter_king(y; pl=6, pu=32, K=8)
+        @test r isa BaxterKingFilterResult{Float64}
         r2 = _assert_roundtrip(r)
         _assert_consumers(r, r2)
         @test r2.valid_range isa UnitRange{Int}
@@ -95,10 +95,10 @@ end
         @test r2.trend .+ r2.cycle ≈ y[r2.valid_range]
     end
 
-    @testset "BoostedHPResult" begin
-        @test _from_serializable_is_generic(BoostedHPResult)
-        r = boosted_hp(y; stopping=:fixed, max_iter=2)
-        @test r isa BoostedHPResult{Float64}
+    @testset "BoostedHPFilterResult" begin
+        @test _from_serializable_is_generic(BoostedHPFilterResult)
+        r = filter_boosted_hp(y; stopping=:fixed, max_iter=2)
+        @test r isa BoostedHPFilterResult{Float64}
         r2 = _assert_roundtrip(r)
         _assert_consumers(r, r2)
         @test r2.stopping === :fixed
@@ -106,10 +106,19 @@ end
         @test r2.trend .+ r2.cycle ≈ y
     end
 
+    @testset "BandpassFilterResult" begin
+        @test _from_serializable_is_generic(BandpassFilterResult)
+        r = filter_bandpass(y, 0.2, 1.0)
+        @test r isa BandpassFilterResult{Float64}
+        r2 = _assert_roundtrip(r)
+        _assert_consumers(r, r2)
+        @test r2.trend .+ r2.cycle ≈ y
+    end
+
     @testset "X13FilterResult disk + NTuple{6,Int}" begin
         @test _from_serializable_is_generic(X13FilterResult)
         ys = _rser08_seasonal()
-        r = x13_filter(ys; frequency=12, method=:x11)
+        r = filter_x13(ys; frequency=12, method=:x11)
         @test r isa X13FilterResult{Float64}
         @test r.arima_order isa NTuple{6,Int}
         _MEM._assert_plain_payload(_MEM._build_container(r))
@@ -120,7 +129,7 @@ end
         @test r2.method === :x11
         @test seasonal(r2) == r.seasonal
         @test adjusted(r2) == r.adjusted
-        seats = x13_filter(ys; frequency=12, method=:seats)
+        seats = filter_x13(ys; frequency=12, method=:seats)
         s2 = _assert_roundtrip(seats)
         _assert_consumers(seats, s2)
         @test s2.method === :seats
@@ -190,13 +199,13 @@ end
         r2 = _assert_roundtrip(r)
         _assert_consumers(r, r2)
         @test r2.filter === :hp
-        bk = transfer_function(:bk)
+        bk = transfer_function(:baxter_king)
         _assert_consumers(bk, _assert_roundtrip(bk))
     end
 
     @testset "FisherTestResult" begin
         @test _from_serializable_is_generic(FisherTestResult)
-        r = fisher_test(y)
+        r = test_fisher(y)
         @test r isa FisherTestResult{Float64}
         r2 = _assert_roundtrip(r)
         _assert_consumers(r, r2)
@@ -206,7 +215,7 @@ end
 
     @testset "BartlettWhiteNoiseResult" begin
         @test _from_serializable_is_generic(BartlettWhiteNoiseResult)
-        r = bartlett_white_noise_test(y)
+        r = test_bartlett_white_noise(y)
         @test r isa BartlettWhiteNoiseResult{Float64}
         r2 = _assert_roundtrip(r)
         _assert_consumers(r, r2)

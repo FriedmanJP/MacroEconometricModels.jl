@@ -86,15 +86,16 @@
     # =========================================================================
     # 5. src/filters/boosted_hp.jl — ADF stopping where ADF never rejects
     # =========================================================================
-    @testset "boosted_hp ADF never rejects" begin
-        # sig_p = 0 makes rejection (pval < sig) impossible for any p-value
-        # implementation, so the filter must run to max_iter and keep the
+    @testset "filter_boosted_hp ADF never rejects" begin
+        # Tiny alpha in (0, 1) makes rejection (pval < alpha) impossible on a
+        # strong random walk, so the filter must run to max_iter and keep the
         # last iteration — this pins the "ADF never rejected" branch.
         rng = Random.Xoshiro(42)
         y = cumsum(randn(rng, 200))  # strong unit root
-        result = boosted_hp(y; stopping=:ADF, max_iter=3, sig_p=0.0)
-        @test result isa MacroEconometricModels.BoostedHPResult
-        # When ADF never rejects, all p-values >= sig_p, so it uses last iteration
+        @test_throws ArgumentError filter_boosted_hp(y; stopping=:adf, max_iter=3, alpha=0.0)
+        result = filter_boosted_hp(y; stopping=:adf, max_iter=3, alpha=1e-12)
+        @test result isa MacroEconometricModels.BoostedHPFilterResult
+        # When ADF never rejects, all p-values >= alpha, so it uses last iteration
         @test result.iterations == 3
         @test length(result.adf_pvalues) == 3
         @test all(p -> p >= 0.0, result.adf_pvalues)
@@ -103,12 +104,12 @@
     # =========================================================================
     # 6. src/filters/boosted_hp.jl — zero-variance edge case in _phillips_shi_ic
     # =========================================================================
-    @testset "boosted_hp zero variance in _phillips_shi_ic" begin
+    @testset "filter_boosted_hp zero variance in _phillips_shi_ic" begin
         # A constant series: var(cycle) = 0 after HP filter
         y = fill(5.0, 100)
         # BIC stopping: var_cyc_hp will be 0, triggering var_hp <= 0 -> Inf path
-        result = boosted_hp(y; stopping=:BIC)
-        @test result isa MacroEconometricModels.BoostedHPResult
+        result = filter_boosted_hp(y; stopping=:bic)
+        @test result isa MacroEconometricModels.BoostedHPFilterResult
         # With constant input, HP filter gives trend = input, cycle = 0
         @test all(abs.(result.cycle) .< 1e-10)
     end

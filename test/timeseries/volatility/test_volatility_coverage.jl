@@ -69,10 +69,10 @@ end
     n = 100
     y = randn(rng, n) .* exp.(cumsum(0.1 .* randn(rng, n)) ./ 2)
 
-    m = estimate_sv(y; n_draws=(FAST ? 20 : 40), burnin=(FAST ? 10 : 20), dist=:studentt)
+    m = estimate_sv(y; n_draws=(FAST ? 20 : 40), burnin=(FAST ? 10 : 20), dist=:student_t)
 
     @test m isa SVModel{Float64}
-    @test m.dist == :studentt
+    @test m.dist == :student_t
     @test m.leverage == false
     @test all(m.volatility_mean .> 0)
     @test all(m.sigma_eta_post .> 0)
@@ -100,10 +100,10 @@ end
     n = 100
     y = randn(rng, n) .* exp.(cumsum(0.12 .* randn(rng, n)) ./ 2)
 
-    m = estimate_sv(y; n_draws=(FAST ? 15 : 30), burnin=(FAST ? 8 : 15), dist=:studentt, leverage=true)
+    m = estimate_sv(y; n_draws=(FAST ? 15 : 30), burnin=(FAST ? 8 : 15), dist=:student_t, leverage=true)
 
     @test m.leverage == true
-    @test m.dist == :studentt
+    @test m.dist == :student_t
     @test all(m.volatility_mean .> 0)
 end
 

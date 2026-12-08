@@ -240,9 +240,9 @@ end
         @test lt.upper ≈ lt.value .+ 0.1
     end
 
-    @testset "long_table(MidasForecast) labels the direct horizon (#867)" begin
+    @testset "long_table(MIDASForecast) labels the direct horizon (#867)" begin
         MEM = MacroEconometricModels
-        f = MEM.MidasForecast{Float64}([1.5], [1.2], [1.8], [0.15], 4, 0.95)
+        f = MEM.MIDASForecast{Float64}([1.5], [1.2], [1.8], [0.15], 4, 0.95)
         lt = long_table(f)
         @test names(lt) == ["horizon", "variable", "value", "se", "lower", "upper"]
         @test nrow(lt) == 1
@@ -451,7 +451,7 @@ end
         @test df.ME ≈ ev.values[:, 1]
         @test df.U2 ≈ ev.values[:, 8]
         @test df.theil_bias .+ df.theil_variance .+ df.theil_covariance ≈ ones(2)
-        c = combine_forecasts(hcat(f1, f2), actual; method=:equal, model_names=["AR", "RW"])
+        c = combine_forecasts(actual, hcat(f1, f2); method=:equal, model_names=["AR", "RW"])
         dc = DataFrame(c)
         @test names(dc) == ["model", "weight", "mse", "method"]
         @test dc.weight ≈ [0.5, 0.5]
@@ -655,9 +655,9 @@ end
         @test DataFrame(ljung_box_test(y)).test == ["Ljung-Box"]
         @test DataFrame(box_pierce_test(y)).test == ["Box-Pierce"]
         @test DataFrame(durbin_watson_test(y)).test == ["Durbin-Watson"]
-        @test DataFrame(fisher_test(y)).test == ["Fisher periodicity"]
-        @test isfinite(DataFrame(fisher_test(y)).peak_freq[1])
-        @test DataFrame(bartlett_white_noise_test(y)).test == ["Bartlett white noise"]
+        @test DataFrame(test_fisher(y)).test == ["Fisher periodicity"]
+        @test isfinite(DataFrame(test_fisher(y)).peak_freq[1])
+        @test DataFrame(test_bartlett_white_noise(y)).test == ["Bartlett white noise"]
         vm = estimate_var(randn(rng, 60, 2), 1)
         g = granger_test(vm, 1, 2)
         dg = DataFrame(g)
@@ -707,7 +707,7 @@ end
         w = white_test(randn(rng, 100), X)
         dw = DataFrame(w)
         @test dw.aux_r2[1] >= 0.0
-        dm = diebold_mariano(randn(rng, 100), randn(rng, 100))
+        dm = test_diebold_mariano(randn(rng, 100), randn(rng, 100))
         dd = DataFrame(dm)
         @test dd.test == ["Diebold-Mariano"]
         @test isfinite(dd.dbar[1]) && isfinite(dd.lrvar[1])
@@ -1060,7 +1060,7 @@ end
         end
 
         # Live fixtures from every series (all RNG separated onto its own line)
-        sim_q = dgp_quantile_factors(rng; T_obs=80, N=15)
+        sim_q = dgp_quantile_factors(rng; T=80, N=15)
         qfm = estimate_qfm(sim_q.X, 2, 0.25; cov_type=:none, n_starts=1, max_iter=30, seed=11)
         qfm_ic = ic_criteria_qfm(sim_q.X, 3, 0.25; n_starts=1, max_iter=30, seed=11)
         qfm_grid = estimate_qfm(sim_q.X, 2, [0.25, 0.5, 0.75]; n_starts=1, max_iter=30, seed=11)
@@ -1074,18 +1074,18 @@ end
         Y_qv = randn(rng, 80, 2)
         qvar = estimate_qvar(Y_qv, 1, [0.25, 0.75]; cov_type=:asymptotic)
         qr = qirf(qvar, 4; ci_method=:none)
-        dq_fv = dgp_qfavar(rng; T_obs=60, N=8, r=1, p=1)
+        dq_fv = dgp_qfavar(rng; T=60, N=8, r=1, p=1)
         qfavar = estimate_qfavar(dq_fv.X_panel, 1:dq_fv.n_key, dq_fv.r, dq_fv.p, [0.5];
                                  method=:twostep, seed=11)
         vb_qfavar = estimate_qfavar(dq_fv.X_panel, 1:dq_fv.n_key, dq_fv.r, dq_fv.p, [0.5];
                                     method=:vb, vb_maxiter=10, n_draws=10, seed=11)
 
-        sim_g = dgp_infinite_gdfm(rng; T_obs=100, N=12, q=2)
+        sim_g = dgp_infinite_gdfm(rng; T=100, N=12, q=2)
         fhlz = estimate_gdfm_fhlz(sim_g.X, 2; p_max=2, n_perm=4, bandwidth=3, seed=11)
         on_q = onatski_q_test(sim_g.X, 1, 3)
         ah = ahn_horenstein(sim_g.X, 4)
         ed = onatski_ed(sim_g.X, 4)
-        sim_i1 = dgp_infinite_gdfm(rng; T_obs=100, N=12, q=2, n_permanent=1)
+        sim_i1 = dgp_infinite_gdfm(rng; T=100, N=12, q=2, n_permanent=1)
         cgdfm = estimate_gdfm_i1(sim_i1.X, 2; n_permanent=1, n_perm=4, p_max=2, irf_horizon=6, seed=11)
         gdfm_base = estimate_gdfm(sim_g.X, 2; r=3)
         bp = bandpass_gdfm(gdfm_base, (0.0, π / 4))
@@ -1269,7 +1269,7 @@ end
         ir = irf(vm, 6; method=:cholesky)
         fv = fevd(vm, 6)
         fc = forecast(vm, 4)
-        hp = hp_filter(Y[:, 1])
+        hp = filter_hp(Y[:, 1])
         ac = acf(Y[:, 1]; lags=8)
         sd = spectral_density(Y[:, 1])
         ar = estimate_ar(Y[:, 1], 2)

@@ -35,9 +35,9 @@ function create_cov_estimator(cov_type::Symbol, ::Type{T}; bandwidth::Int=0) whe
         throw(ArgumentError("create_cov_estimator: unknown cov_type :$cov_type — choose one of: $valid."))
     end
     if EstType <: NeweyWestEstimator
-        NeweyWestEstimator{T}(bandwidth, :bartlett, false)
+        NeweyWestEstimator(bandwidth, :bartlett, false)
     elseif EstType <: DriscollKraayEstimator
-        DriscollKraayEstimator{T}(bandwidth, :bartlett)
+        DriscollKraayEstimator(bandwidth, :bartlett)
     else
         EstType()
     end
@@ -133,13 +133,13 @@ For non-NW estimators (White, Driscoll-Kraay), falls through to the
 standard `compute_block_robust_vcov`.
 """
 function _lp_robust_vcov(X_h::AbstractMatrix{T}, U_h::AbstractMatrix{T},
-                          cov_estimator::NeweyWestEstimator{T}, h::Int) where {T}
+                          cov_estimator::NeweyWestEstimator, h::Int) where {T}
     if cov_estimator.bandwidth == 0 && h > 0
         n_eq, k = size(U_h, 2), size(X_h, 2)
         V = zeros(T, k * n_eq, k * n_eq)
         for eq in 1:n_eq
             resid_eq = @view(U_h[:, eq])
-            auto_bw = optimal_bandwidth_nw(resid_eq)
+            auto_bw = optimal_bandwidth_andrews(resid_eq)
             effective_bw = max(auto_bw, h + 1)
             V_eq = newey_west(X_h, resid_eq; bandwidth=effective_bw,
                              kernel=cov_estimator.kernel, prewhiten=cov_estimator.prewhiten)

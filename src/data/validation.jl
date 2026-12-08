@@ -433,23 +433,21 @@ end
 Drop rows containing NaN or Inf values and return a new data container.
 
 # Keyword Arguments
-- `vars::Union{Vector{String}, Nothing}` — check only these variables (default: all)
+- `vars::Union{AbstractVector, Nothing}` — check only these variables (elements may be `Int`, `Symbol`, or `AbstractString`; default: all)
 
 # Examples
 ```julia
 d_clean = dropna(d)                 # drop rows with any NaN/Inf
 d_clean = dropna(d; vars=["GDP"])   # drop only if GDP is NaN/Inf
+d_clean = dropna(d; vars=[:GDP])    # Symbol or Int selectors also supported
 ```
 """
-function dropna(d::TimeSeriesData{T}; vars::Union{Vector{String},Nothing}=nothing) where {T}
+function dropna(d::TimeSeriesData{T}; vars::Union{AbstractVector,Nothing}=nothing) where {T}
     mat = d.data
     if vars === nothing
         good = [all(isfinite, @view(mat[i, :])) for i in 1:d.T_obs]
     else
-        col_idx = [findfirst(==(v), d.varnames) for v in vars]
-        any(isnothing, col_idx) && throw(ArgumentError(
-            "Variable(s) not found: $(vars[findall(isnothing, col_idx)])"))
-        cidx = Int[c for c in col_idx]
+        cidx = Int[_resolve_col_index(d, v) for v in vars]
         good = [all(isfinite, @view(mat[i, cidx])) for i in 1:d.T_obs]
     end
     idx = findall(good)
@@ -466,15 +464,12 @@ function dropna(d::TimeSeriesData{T}; vars::Union{Vector{String},Nothing}=nothin
                    dates=new_dates)
 end
 
-function dropna(d::PanelData{T}; vars::Union{Vector{String},Nothing}=nothing) where {T}
+function dropna(d::PanelData{T}; vars::Union{AbstractVector,Nothing}=nothing) where {T}
     mat = d.data
     if vars === nothing
         good = [all(isfinite, @view(mat[i, :])) for i in 1:d.T_obs]
     else
-        col_idx = [findfirst(==(v), d.varnames) for v in vars]
-        any(isnothing, col_idx) && throw(ArgumentError(
-            "Variable(s) not found: $(vars[findall(isnothing, col_idx)])"))
-        cidx = Int[c for c in col_idx]
+        cidx = Int[_resolve_col_index(d, v) for v in vars]
         good = [all(isfinite, @view(mat[i, cidx])) for i in 1:d.T_obs]
     end
     idx = findall(good)
@@ -493,15 +488,12 @@ function dropna(d::PanelData{T}; vars::Union{Vector{String},Nothing}=nothing) wh
                   d.desc, copy(d.vardesc), copy(d.source_refs), new_tl)
 end
 
-function dropna(d::CrossSectionData{T}; vars::Union{Vector{String},Nothing}=nothing) where {T}
+function dropna(d::CrossSectionData{T}; vars::Union{AbstractVector,Nothing}=nothing) where {T}
     mat = d.data
     if vars === nothing
         good = [all(isfinite, @view(mat[i, :])) for i in 1:d.N_obs]
     else
-        col_idx = [findfirst(==(v), d.varnames) for v in vars]
-        any(isnothing, col_idx) && throw(ArgumentError(
-            "Variable(s) not found: $(vars[findall(isnothing, col_idx)])"))
-        cidx = Int[c for c in col_idx]
+        cidx = Int[_resolve_col_index(d, v) for v in vars]
         good = [all(isfinite, @view(mat[i, cidx])) for i in 1:d.N_obs]
     end
     idx = findall(good)
@@ -519,24 +511,24 @@ end
 # =============================================================================
 
 """
-    keeprows(d, mask::BitVector)
-    keeprows(d, indices::Vector{Int})
+    keeprows(d, mask::AbstractVector{Bool})
+    keeprows(d, indices::AbstractVector{<:Integer})
 
 Keep only the specified rows and return a new data container.
 
 # Examples
 ```julia
-d2 = keeprows(d, d[:, "GDP"] .> 0)         # BitVector mask
-d2 = keeprows(d, [1, 3, 5, 7])             # integer indices
+d2 = keeprows(d, d[:, "GDP"] .> 0)         # Boolean mask
+d2 = keeprows(d, [1, 3, 5, 7])             # integer indices (or UnitRange)
 ```
 """
-function keeprows(d::TimeSeriesData{T}, mask::BitVector) where {T}
+function keeprows(d::TimeSeriesData{T}, mask::AbstractVector{Bool}) where {T}
     length(mask) == d.T_obs || throw(ArgumentError(
         "mask length ($(length(mask))) must match T_obs ($(d.T_obs))"))
     keeprows(d, findall(mask))
 end
 
-function keeprows(d::TimeSeriesData{T}, idx::Vector{Int}) where {T}
+function keeprows(d::TimeSeriesData{T}, idx::AbstractVector{<:Integer}) where {T}
     isempty(idx) && throw(ArgumentError("No rows selected — empty result"))
     all(i -> 1 <= i <= d.T_obs, idx) || throw(BoundsError(d, idx))
     new_dates = isempty(d.dates) ? nothing : d.dates[idx]
@@ -551,13 +543,13 @@ function keeprows(d::TimeSeriesData{T}, idx::Vector{Int}) where {T}
                    dates=new_dates)
 end
 
-function keeprows(d::PanelData{T}, mask::BitVector) where {T}
+function keeprows(d::PanelData{T}, mask::AbstractVector{Bool}) where {T}
     length(mask) == d.T_obs || throw(ArgumentError(
         "mask length ($(length(mask))) must match T_obs ($(d.T_obs))"))
     keeprows(d, findall(mask))
 end
 
-function keeprows(d::PanelData{T}, idx::Vector{Int}) where {T}
+function keeprows(d::PanelData{T}, idx::AbstractVector{<:Integer}) where {T}
     isempty(idx) && throw(ArgumentError("No rows selected — empty result"))
     all(i -> 1 <= i <= d.T_obs, idx) || throw(BoundsError(d, idx))
     new_gid = d.group_id[idx]
@@ -572,13 +564,13 @@ function keeprows(d::PanelData{T}, idx::Vector{Int}) where {T}
                   d.desc, copy(d.vardesc), copy(d.source_refs), new_tl)
 end
 
-function keeprows(d::CrossSectionData{T}, mask::BitVector) where {T}
+function keeprows(d::CrossSectionData{T}, mask::AbstractVector{Bool}) where {T}
     length(mask) == d.N_obs || throw(ArgumentError(
         "mask length ($(length(mask))) must match N_obs ($(d.N_obs))"))
     keeprows(d, findall(mask))
 end
 
-function keeprows(d::CrossSectionData{T}, idx::Vector{Int}) where {T}
+function keeprows(d::CrossSectionData{T}, idx::AbstractVector{<:Integer}) where {T}
     isempty(idx) && throw(ArgumentError("No rows selected — empty result"))
     all(i -> 1 <= i <= d.N_obs, idx) || throw(BoundsError(d, idx))
     CrossSectionData(d.data[idx, :];

@@ -122,8 +122,7 @@ spectral_density(y::AbstractVector{<:Real}; kwargs...) = spectral_density(Float6
 
 function _spectral_welch(y::AbstractVector{T};
                          window::Symbol=:hann, conf_level::Real=DEFAULT_CI_MACRO,
-                         segment_length::Int=0, overlap::Real=0.5,
-                         kwargs...) where {T<:AbstractFloat}
+                         segment_length::Int=0, overlap::Real=0.5) where {T<:AbstractFloat}
     lv = _validate_conf_level(conf_level)
     n = length(y)
     n < 4 && throw(ArgumentError("Need at least 4 observations"))
@@ -177,7 +176,7 @@ end
 
 function _spectral_smoothed(y::AbstractVector{T};
                             window::Symbol=:rectangular, conf_level::Real=DEFAULT_CI_MACRO,
-                            bandwidth::Int=0, kwargs...) where {T<:AbstractFloat}
+                            bandwidth::Int=0) where {T<:AbstractFloat}
     lv = _validate_conf_level(conf_level)
     n = length(y)
     n < 4 && throw(ArgumentError("Need at least 4 observations"))
@@ -296,7 +295,7 @@ end
 
 function _spectral_ar(y::AbstractVector{T};
                       conf_level::Real=DEFAULT_CI_MACRO, order::Int=0,
-                      n_freq::Int=256, kwargs...) where {T<:AbstractFloat}
+                      n_freq::Int=256) where {T<:AbstractFloat}
     lv = _validate_conf_level(conf_level)
     n = length(y)
     n < 4 && throw(ArgumentError("Need at least 4 observations"))

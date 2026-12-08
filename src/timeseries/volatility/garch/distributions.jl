@@ -25,7 +25,7 @@
     _vol_dist_nparams(dist) → Int
 
 Number of extra estimated parameters the conditional distribution contributes: `0` for
-`:normal`, `1` for `:student` and `:ged` (the shape).
+`:normal`, `1` for `:student_t` and `:ged` (the shape).
 """
 _vol_dist_nparams(dist::Symbol) = dist === :normal ? 0 : 1
 
@@ -35,8 +35,8 @@ _vol_dist_nparams(dist::Symbol) = dist === :normal ? 0 : 1
 Validate a conditional-distribution symbol.
 """
 function _vol_dist_check(dist::Symbol)
-    dist in (:normal, :student, :ged) || throw(ArgumentError(
-        "dist must be :normal, :student, or :ged; got :$dist"))
+    dist in (:normal, :student_t, :ged) || throw(ArgumentError(
+        "dist must be :normal, :student_t, or :ged; got :$dist"))
     return nothing
 end
 
@@ -91,7 +91,7 @@ Standardized innovation log density for `dist ∈ (:normal, :student, :ged)`. `s
 ignored for `:normal`.
 """
 @inline function _vol_innov_logpdf(z::T, dist::Symbol, shape::T) where {T<:Real}
-    if dist === :student
+    if dist === :student_t
         return _std_t_logpdf(z, shape)
     elseif dist === :ged
         return _std_ged_logpdf(z, shape)
@@ -155,7 +155,7 @@ package's usual log-transform pattern for a positivity constraint, and both are 
 theoretical in floating point.
 """
 @inline function _vol_shape_transform(x::T, dist::Symbol) where {T<:Real}
-    if dist === :student
+    if dist === :student_t
         # Clamped away from 2: the variance standardization divides by (nu - 2), and
         # `2 + exp(x)` rounds to EXACTLY 2.0 in Float64 once x < -37, which would make the
         # density infinite and hand a NaN to the line search. The upper clamp keeps the
@@ -169,7 +169,7 @@ theoretical in floating point.
 end
 
 @inline function _vol_shape_inverse(shape::T, dist::Symbol) where {T<:Real}
-    if dist === :student
+    if dist === :student_t
         return log(max(shape - 2, T(1e-8)))
     elseif dist === :ged
         return log(max(shape, T(1e-8)))
@@ -185,7 +185,7 @@ Starting value in the UNCONSTRAINED coordinate. Student-t starts at `ν ≈ 8` a
 `ν = 2` (the Gaussian case), both conventional and safely interior.
 """
 function _vol_shape_init(dist::Symbol, ::Type{T}) where {T<:AbstractFloat}
-    dist === :student && return log(T(6))       # nu = 2 + 6 = 8
+    dist === :student_t && return log(T(6))       # nu = 2 + 6 = 8
     dist === :ged && return log(T(2))           # nu = 2 (Gaussian)
     return zero(T)
 end

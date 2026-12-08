@@ -399,7 +399,7 @@ function _ha_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
                   "K_s = $(round(res.K_s; digits=4)), K_d = $(round(res.K_d; digits=4)), " *
                   "excess = $(round(excess; digits=6))"
         elseif get_log_level() <= Logging.Debug
-            with_min_level(() -> @debug("Bisection iter $iter: r = $(round(r_mid; digits=6)), " *
+            with_log_level(() -> @debug("Bisection iter $iter: r = $(round(r_mid; digits=6)), " *
                   "K_s = $(round(res.K_s; digits=4)), K_d = $(round(res.K_d; digits=4)), " *
                   "excess = $(round(excess; digits=6))"), Logging.Debug)
         else

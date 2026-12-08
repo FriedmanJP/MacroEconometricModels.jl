@@ -113,7 +113,7 @@ const _MEM = MacroEconometricModels
         @test !isfitted(spec)
 
         y = cumsum(randn(rng, 60)) .+ 0.3 .* randn(rng, 60)
-        ll = local_level(y)
+        ll = estimate_local_level(y)
         @test StatsAPI.isfitted(ll)
         @test isfitted(ll)
         @test length(fitted(ll)) == length(y)
@@ -180,7 +180,7 @@ const _MEM = MacroEconometricModels
         m_ar   = estimate_ar(Y[:, 1], 2)
         m_garch = estimate_garch(Y[:, 1], 1, 1)
         m_coint = estimate_cointreg(cumsum(Y[:, 1]), cumsum(Y[:, 2:3]; dims=1))
-        m_th   = estimate_setar(Y[:, 1], 1, 1)
+        m_th   = estimate_setar(Y[:, 1], 1; d=1)
         m_rdd  = estimate_rdd(y, X[:, 2]; cutoff=0.0)
         m_io   = leontief(load_example(:wiot))
 

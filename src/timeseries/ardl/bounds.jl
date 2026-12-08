@@ -226,7 +226,7 @@ _decide_t(t, lo, hi) = t < hi ? :cointegrated :
                        t > lo ? :not_cointegrated : :inconclusive
 
 """
-    bounds_test(m::ARDLModel; case=m.case, level=0.05, cv_source=:pss) -> ARDLBoundsTest
+    test_bounds(m::ARDLModel; case=m.case, alpha=0.05, cv_source=:pss) -> ARDLBoundsTest
 
 Pesaran–Shin–Smith (2001) bounds test on an [`ARDLModel`](@ref).
 
@@ -252,7 +252,7 @@ null distributions are non-standard functionals of Brownian motion, not `F`/`t`.
 # References
 - Pesaran, M. H., Shin, Y. & Smith, R. J. (2001). *Journal of Applied Econometrics* 16, 289–326.
 """
-function bounds_test(m::ARDLModel{T}; case::Int=m.case, alpha::Real=0.05,
+function test_bounds(m::ARDLModel{T}; case::Int=m.case, alpha::Real=0.05,
                      cv_source::Symbol=:pss) where {T<:AbstractFloat}
     if cv_source == :narayan
         throw(ArgumentError("cv_source=:narayan (Narayan 2005 finite-sample bounds) is " *

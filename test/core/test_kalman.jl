@@ -174,7 +174,7 @@ end
         a0, P0 = MEM._kalman_init(:stationary, Tt, RQR, n_state)
         # Shared state-space DGP (DGP-02 #791): bit-identical draws to the old
         # hand loop, plus the TRUE state path the smoother must recover.
-        sim = dgp_state_space(rng; F=Tt, H=Z, Q=RQR, R=Hobs, b=b, d=d, x0=a0, T=T_obs)
+        sim = dgp_state_space(rng; T_mat=Tt, Z=Z, Q=RQR, H=Hobs, c=b, d=d, a1=a0, T=T_obs)
         y = Matrix(sim.y')        # n_obs × T_obs layout used below
         Xtrue = Matrix(sim.x')    # n_state × T_obs true states
 
@@ -206,7 +206,7 @@ end
 
         # scalar rank-1 path == multivariate path on a single-observation series
         Zs = reshape([1.0, 0.4], 1, 2); Hs = reshape([0.12], 1, 1); ds = [0.03]
-        sims = dgp_state_space(rng; F=Tt, H=Zs, Q=RQR, R=Hs, b=b, d=ds, x0=a0, T=T_obs)
+        sims = dgp_state_space(rng; T_mat=Tt, Z=Zs, Q=RQR, H=Hs, c=b, d=ds, a1=a0, T=T_obs)
         ys = Matrix(sims.y')
         ll_scalar = MEM._kalman_filter!(nothing, ys, Zs, Tt, RQR, Hs; d=ds, b=b, a0=a0, P0=P0, scalar=true)
         ll_multiv = MEM._kalman_filter!(nothing, ys, Zs, Tt, RQR, Hs; d=ds, b=b, a0=a0, P0=P0, scalar=false)
@@ -262,8 +262,8 @@ end
         # on every single short-T draw — so the comparison is averaged over 10
         # seeds, where the systematic gap dominates draw noise.
         mses = map(1:10) do s
-            sms = dgp_state_space(Random.Xoshiro(246 + s); F=Tt, H=Z, Q=RQR,
-                                  R=Hobs, b=b, d=d, x0=a0, T=T_obs)
+            sms = dgp_state_space(Random.Xoshiro(246 + s); T_mat=Tt, Z=Z, Q=RQR,
+                                  H=Hobs, c=b, d=d, a1=a0, T=T_obs)
             ys = Matrix(sms.y')
             Xs = Matrix(sms.x')
             st = MEM.KalmanFilterStore{Float64}(n_state, T_obs)
@@ -327,7 +327,7 @@ end
         b = [0.2, -0.1]; d = [0.05, 0.02]
         T_obs = 60
         a0, P0 = MEM._kalman_init(:stationary, Tt, RQR, 2)
-        sim = dgp_state_space(rng; F=Tt, H=Z, Q=RQR, R=Hobs, b=b, d=d, x0=a0, T=T_obs)
+        sim = dgp_state_space(rng; T_mat=Tt, Z=Z, Q=RQR, H=Hobs, c=b, d=d, a1=a0, T=T_obs)
         y = Matrix(sim.y')
 
         store = MEM.KalmanFilterStore{Float64}(2, T_obs; innovations=true)
@@ -380,7 +380,7 @@ end
         b = [0.2, -0.1]; d = [0.05, 0.02]
         T_obs = 60
         a0, P0 = MEM._kalman_init(:stationary, Tt, RQR, 2)
-        sim = dgp_state_space(rng; F=Tt, H=Z, Q=RQR, R=Hobs, b=b, d=d, x0=a0, T=T_obs)
+        sim = dgp_state_space(rng; T_mat=Tt, Z=Z, Q=RQR, H=Hobs, c=b, d=d, a1=a0, T=T_obs)
         y = Matrix(sim.y')
         store = MEM.KalmanFilterStore{Float64}(2, T_obs)
         MEM._kalman_filter!(store, y, Z, Tt, RQR, Hobs; d=d, b=b, a0=a0, P0=P0,

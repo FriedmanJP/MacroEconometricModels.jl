@@ -430,7 +430,7 @@ function pfi_solver(spec::_CompiledSpec{T};
         if verbose
             @info "PFI iteration $k: sup-norm = $(sup_norm)"
         elseif get_log_level() <= Logging.Debug
-            with_min_level(() -> @debug("PFI iteration $k: sup-norm = $(sup_norm)"), Logging.Debug)
+            with_log_level(() -> @debug("PFI iteration $k: sup-norm = $(sup_norm)"), Logging.Debug)
         else
             @debug "PFI iteration $k: sup-norm = $(sup_norm)"
         end

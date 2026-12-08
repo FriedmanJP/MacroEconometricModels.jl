@@ -29,10 +29,12 @@ Stationary VAR(p): `Y_t = c + A_1 Y_{t-1} + … + A_p Y_{t-p} + u_t`,
 - Returns `(Y, eps, A, Sigma, B0, c)`: the `T×n` sample (post-burn-in), the
   `T×n` structural shocks, the coefficient list, `Sigma`, `B0`, intercept.
 """
-function dgp_var(rng::AbstractRNG;
+function dgp_var(rng::AbstractRNG=Random.default_rng();
                  A=[0.5 0.1 0.0; 0.2 0.4 0.1; 0.0 0.1 0.3],
                  B0=nothing,
-                 Sigma=nothing, c=nothing, T::Int=500, burn::Int=200)
+                 Sigma=nothing, c=nothing, T::Int=500, burn::Int=200,
+                 seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     As = A isa AbstractMatrix ? [Matrix{Float64}(A)] : [Matrix{Float64}(a) for a in A]
     n, p = size(As[1], 1), length(As)
     B0 !== nothing && Sigma !== nothing &&
@@ -61,12 +63,12 @@ function dgp_var(rng::AbstractRNG;
 end
 
 """
-    lyapunov_gamma0(A, Sigma) -> Matrix
+    true_lyapunov_gamma0(A, Sigma) -> Matrix
 
 Stationary covariance `Γ₀` of a VAR(1) with coefficient `A` and innovation
 covariance `Sigma`: `vec(Γ₀) = (I − A⊗A)⁻¹ vec(Sigma)`.
 """
-function lyapunov_gamma0(A::AbstractMatrix, Sigma::AbstractMatrix)
+function true_lyapunov_gamma0(A::AbstractMatrix, Sigma::AbstractMatrix)
     k = size(A, 1)
     G = (Matrix{Float64}(I, k * k, k * k) - kron(Matrix{Float64}(A), Matrix{Float64}(A))) \
         vec(Matrix{Float64}(Sigma))
@@ -85,13 +87,13 @@ function _companion(As::AbstractVector)
 end
 
 """
-    var_irf(A, B0, H) -> Array{Float64,3}
+    true_var_irf(A, B0, H) -> Array{Float64,3}
 
 Structural moving-average matrices `Θ_h = Φ_h * B0`, `h = 0…H`, where
 `Φ_0 = I`, `Φ_h = Σ_{i=1}^{min(h,p)} A_i Φ_{h-i}`. Returns `(H+1)×n×n`
 with `out[h+1, :, :] = Θ_h`.
 """
-function var_irf(A, B0::AbstractMatrix, H::Int)
+function true_var_irf(A, B0::AbstractMatrix, H::Int)
     As = A isa AbstractMatrix ? [Matrix{Float64}(A)] : [Matrix{Float64}(a) for a in A]
     n, p = size(As[1], 1), length(As)
     B = Matrix{Float64}(B0)
@@ -112,14 +114,14 @@ function var_irf(A, B0::AbstractMatrix, H::Int)
 end
 
 """
-    var_fevd(A, B0, H) -> Array{Float64,3}
+    true_var_fevd(A, B0, H) -> Array{Float64,3}
 
 Forecast-error variance decomposition shares `(H+1)×n×n`:
 `out[h+1, i, j] = Σ_{l=0}^{h} Θ_l[i,j]² / Σ_k Σ_{l=0}^{h} Θ_l[i,k]²`.
 Rows (`i`) sum to 1 at every horizon by construction.
 """
-function var_fevd(A, B0::AbstractMatrix, H::Int)
-    irf = var_irf(A, B0, H)
+function true_var_fevd(A, B0::AbstractMatrix, H::Int)
+    irf = true_var_irf(A, B0, H)
     _, n, _ = size(irf)
     out = zeros(H + 1, n, n)
     acc = zeros(n, n)
@@ -132,7 +134,7 @@ function var_fevd(A, B0::AbstractMatrix, H::Int)
 end
 
 """
-    var_hd(A, B0, eps; c=zeros(n)) -> Array{Float64,3}
+    true_var_hd(A, B0, eps; c=zeros(n)) -> Array{Float64,3}
 
 Historical shock contributions `T×n×n`: `out[t, i, j]` is shock `j`'s
 contribution to variable `i` at time `t` (MA filter of the true shocks from
@@ -142,7 +144,7 @@ when the sample starts at the stationary mean (e.g. `dgp_var` with
 burn-in the early observations additionally carry the initial-condition
 term `Φ_t (Y_0 − μ)`.
 """
-function var_hd(A, B0::AbstractMatrix, eps::AbstractMatrix; c=nothing)
+function true_var_hd(A, B0::AbstractMatrix, eps::AbstractMatrix; c=nothing)
     As = A isa AbstractMatrix ? [Matrix{Float64}(A)] : [Matrix{Float64}(a) for a in A]
     n, p = size(As[1], 1), length(As)
     T = size(eps, 1)

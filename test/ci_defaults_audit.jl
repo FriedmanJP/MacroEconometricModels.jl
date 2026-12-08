@@ -150,11 +150,11 @@ const MEM = MacroEconometricModels
         for t in 2:n
             y[t] = (y[t - 1] <= 0.0 ? 0.3 : -0.4) * y[t - 1] + 0.5 * randn(rng)
         end
-        m68 = estimate_setar(y, 1, 1; linearity=false)
+        m68 = estimate_setar(y, 1; d=1, linearity=false)
         @test m68.gamma_ci_level == 0.68
         @test default_ci_level(m68) == 0.68
-        m90 = estimate_setar(y, 1, 1; linearity=false, conf_level=0.90)
-        m95 = estimate_setar(y, 1, 1; linearity=false, conf_level=0.95)
+        m90 = estimate_setar(y, 1; d=1, linearity=false, conf_level=0.90)
+        m95 = estimate_setar(y, 1; d=1, linearity=false, conf_level=0.95)
         @test (m68.gamma_ci[2] - m68.gamma_ci[1]) <= (m90.gamma_ci[2] - m90.gamma_ci[1]) <=
               (m95.gamma_ci[2] - m95.gamma_ci[1])
 
@@ -346,11 +346,11 @@ const MEM = MacroEconometricModels
         @test size(confint(me)) == (length(me.effects), 2)
         @test size(confint(or_res)) == (length(or_res.or), 2)
 
-        # Threshold regression (cross-sectional -> 90% micro)
+        # Threshold regression (unified to DEFAULT_CI_MACRO = 68% with SETAR in API-02 / #1024)
         q = randn(rng, n)
         m_th = estimate_threshold(y, X, q; linearity=false)
-        @test m_th.gamma_ci_level == 0.90
-        @test default_ci_level(m_th) == 0.90
+        @test m_th.gamma_ci_level == 0.68
+        @test default_ci_level(m_th) == 0.68
 
         # RDD (90% micro + plot_result honors r.level)
         x_rdd = randn(rng, 200)
@@ -455,7 +455,7 @@ const MEM = MacroEconometricModels
         # DMTestResult (macro 68%)
         e1 = randn(rng, 40)
         e2 = randn(rng, 40) .* 1.3
-        dm = diebold_mariano(e1, e2)
+        dm = test_diebold_mariano(e1, e2)
         p_dm68 = plot_result(dm)
         p_dm95 = plot_result(dm; conf_level=0.95)
         @test occursin("68% CI", p_dm68.html)

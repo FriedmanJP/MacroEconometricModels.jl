@@ -601,7 +601,7 @@ function _collocation_newton(coeffs_vec::Vector{T}, n_vars::Int, n_basis::Int,
         if verbose
             @info "Iteration $k: ||R|| = $(residual_norm)"
         elseif get_log_level() <= Logging.Debug
-            with_min_level(() -> @debug("Iteration $k: ||R|| = $(residual_norm)"), Logging.Debug)
+            with_log_level(() -> @debug("Iteration $k: ||R|| = $(residual_norm)"), Logging.Debug)
         else
             @debug "Iteration $k: ||R|| = $(residual_norm)"
         end
@@ -873,7 +873,7 @@ function collocation_solver(spec::_CompiledSpec{T};
             @info "Refinement round $refine_round: $(size(nodes_unit, 1)) nodes, " *
                   "max Euler error = $euler_err"
         elseif get_log_level() <= Logging.Debug
-            with_min_level(() -> @debug("Refinement round $refine_round: $(size(nodes_unit, 1)) nodes, " *
+            with_log_level(() -> @debug("Refinement round $refine_round: $(size(nodes_unit, 1)) nodes, " *
                   "max Euler error = $euler_err"), Logging.Debug)
         else
             @debug "Refinement round $refine_round: $(size(nodes_unit, 1)) nodes, " *
@@ -914,7 +914,7 @@ function collocation_solver(spec::_CompiledSpec{T};
                 @info "Refinement stopped: adding block $best_block would need " *
                       "$n_trial nodes (max_nodes = $max_nodes)"
             elseif get_log_level() <= Logging.Debug
-                with_min_level(() -> @debug("Refinement stopped: adding block $best_block would need " *
+                with_log_level(() -> @debug("Refinement stopped: adding block $best_block would need " *
                       "$n_trial nodes (max_nodes = $max_nodes)"), Logging.Debug)
             else
                 @debug "Refinement stopped: adding block $best_block would need " *

@@ -551,20 +551,22 @@ vardesc(d)  # Dict("GDP" => "Real GDP growth", "CPI" => "Consumer prices")
 vardesc(d::AbstractMacroData) = d.vardesc
 
 """
-    vardesc(d::AbstractMacroData, name::String) -> String
+    vardesc(d::AbstractMacroData, name::Union{Int,Symbol,AbstractString}) -> String
 
-Return the description for variable `name`. Throws `ArgumentError` if no
-description exists for that variable.
+Return the description for variable `name` (by column index, `Symbol`, or `String`).
+Throws `ArgumentError` if no description exists for that variable.
 
 # Examples
 ```julia
 vardesc(d, "GDP")  # "Real GDP growth"
+vardesc(d, :GDP)   # "Real GDP growth"
 ```
 """
-function vardesc(d::AbstractMacroData, name::String)
-    haskey(d.vardesc, name) || throw(ArgumentError(
-        "No description for variable '$name'. Available: $(collect(keys(d.vardesc)))"))
-    d.vardesc[name]
+function vardesc(d::AbstractMacroData, name::Union{Int,Symbol,AbstractString})
+    key = name isa Integer ? d.varnames[_resolve_col_index(d, name)] : String(name)
+    haskey(d.vardesc, key) || throw(ArgumentError(
+        "No description for variable '$key'. Available: $(collect(keys(d.vardesc)))"))
+    d.vardesc[key]
 end
 
 # =============================================================================
@@ -1131,71 +1133,34 @@ end
 
 """
     rename_vars!(d::AbstractMacroData, old => new)
-    rename_vars!(d::AbstractMacroData, names::Vector{String})
+    rename_vars!(d::AbstractMacroData, names::AbstractVector)
 
-Rename variables in a data container. With a `Pair`, renames a single variable.
-With a `Vector{String}`, replaces all variable names. Also updates `vardesc` keys.
+Rename variables in a data container. With a `Pair`, renames a single variable
+selected by index (`Int`), `Symbol`, or `AbstractString` to `String(new)`.
+With an `AbstractVector` of `Symbol`/`AbstractString`, replaces all variable names.
+Also updates `vardesc` keys.
 """
-function rename_vars!(d::TimeSeriesData, pair::Pair{String,String})
-    idx = findfirst(==(pair.first), d.varnames)
-    idx === nothing && throw(ArgumentError("Variable '$(pair.first)' not found"))
-    d.varnames[idx] = pair.second
-    if haskey(d.vardesc, pair.first)
-        d.vardesc[pair.second] = pop!(d.vardesc, pair.first)
+function rename_vars!(d::AbstractMacroData,
+                      pair::Pair{<:Union{Int,Symbol,AbstractString},<:Union{Symbol,AbstractString}})
+    idx = _resolve_col_index(d, pair.first)
+    old_name = d.varnames[idx]
+    new_name = String(pair.second)
+    d.varnames[idx] = new_name
+    if old_name != new_name && haskey(d.vardesc, old_name)
+        d.vardesc[new_name] = pop!(d.vardesc, old_name)
     end
     d
 end
 
-function rename_vars!(d::TimeSeriesData, names::Vector{String})
+function rename_vars!(d::AbstractMacroData, names::AbstractVector{<:Union{Symbol,AbstractString}})
     length(names) != d.n_vars && throw(ArgumentError("names length must match n_vars"))
-    for (old, new) in zip(d.varnames, names)
+    new_names = String[String(nm) for nm in names]
+    for (old, new) in zip(d.varnames, new_names)
         if old != new && haskey(d.vardesc, old)
             d.vardesc[new] = pop!(d.vardesc, old)
         end
     end
-    copy!(d.varnames, names)
-    d
-end
-
-function rename_vars!(d::PanelData, pair::Pair{String,String})
-    idx = findfirst(==(pair.first), d.varnames)
-    idx === nothing && throw(ArgumentError("Variable '$(pair.first)' not found"))
-    d.varnames[idx] = pair.second
-    if haskey(d.vardesc, pair.first)
-        d.vardesc[pair.second] = pop!(d.vardesc, pair.first)
-    end
-    d
-end
-
-function rename_vars!(d::PanelData, names::Vector{String})
-    length(names) != d.n_vars && throw(ArgumentError("names length must match n_vars"))
-    for (old, new) in zip(d.varnames, names)
-        if old != new && haskey(d.vardesc, old)
-            d.vardesc[new] = pop!(d.vardesc, old)
-        end
-    end
-    copy!(d.varnames, names)
-    d
-end
-
-function rename_vars!(d::CrossSectionData, pair::Pair{String,String})
-    idx = findfirst(==(pair.first), d.varnames)
-    idx === nothing && throw(ArgumentError("Variable '$(pair.first)' not found"))
-    d.varnames[idx] = pair.second
-    if haskey(d.vardesc, pair.first)
-        d.vardesc[pair.second] = pop!(d.vardesc, pair.first)
-    end
-    d
-end
-
-function rename_vars!(d::CrossSectionData, names::Vector{String})
-    length(names) != d.n_vars && throw(ArgumentError("names length must match n_vars"))
-    for (old, new) in zip(d.varnames, names)
-        if old != new && haskey(d.vardesc, old)
-            d.vardesc[new] = pop!(d.vardesc, old)
-        end
-    end
-    copy!(d.varnames, names)
+    copy!(d.varnames, new_names)
     d
 end
 
@@ -1349,22 +1314,22 @@ desc(d)  # "US macroeconomic quarterly data 1959-2024"
 set_desc!(d::AbstractMacroData, text::AbstractString) = with_desc(d, text)
 
 """
-    set_vardesc!(d::AbstractMacroData, name::String, text::String)
+    set_vardesc!(d::AbstractMacroData, name::Union{Int,Symbol,AbstractString}, text::AbstractString)
 
-Set the description for a single variable. The variable must exist in the data.
+Set the description for a single variable (by column index, `Symbol`, or `String`).
+The variable must exist in the data.
 
 # Examples
 ```julia
 d = TimeSeriesData(randn(100, 2); varnames=["GDP", "CPI"])
 set_vardesc!(d, "GDP", "Real Gross Domestic Product, seasonally adjusted")
-set_vardesc!(d, "CPI", "Consumer Price Index for All Urban Consumers")
+set_vardesc!(d, :CPI, "Consumer Price Index for All Urban Consumers")
 vardesc(d, "GDP")  # "Real Gross Domestic Product, seasonally adjusted"
 ```
 """
-function set_vardesc!(d::AbstractMacroData, name::String, text::String)
-    name ∈ d.varnames || throw(ArgumentError(
-        "Variable '$name' not found. Available: $(d.varnames)"))
-    d.vardesc[name] = text
+function set_vardesc!(d::AbstractMacroData, name::Union{Int,Symbol,AbstractString}, text::AbstractString)
+    idx = _resolve_col_index(d, name)
+    d.vardesc[d.varnames[idx]] = String(text)
     d
 end
 

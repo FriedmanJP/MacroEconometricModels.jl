@@ -16,10 +16,12 @@ Seasonal ARIMA: ARMA(`phi`, `theta`) plus `d` differences and seasonal
 AR/MA (`Phi`, `Theta` at lag `s`), `e_t ~ N(0, sigma²)`.
 Returns `(y, phi, theta, d, Phi, Theta, s, c, sigma)`.
 """
-function dgp_arima(rng::AbstractRNG; phi=Float64[], theta=Float64[], d::Int=0,
+function dgp_arima(rng::AbstractRNG=Random.default_rng(); phi=Float64[], theta=Float64[], d::Int=0,
                    Phi=Float64[], Theta=Float64[], s::Int=0,
                    c::Float64=0.0, sigma::Float64=1.0,
-                   T::Int=500, burn::Int=200)
+                   T::Int=500, burn::Int=200,
+                   seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     ph, th = Vector{Float64}(phi), Vector{Float64}(theta)
     PH, TH = Vector{Float64}(Phi), Vector{Float64}(Theta)
     p, q = length(ph), length(th)
@@ -62,10 +64,12 @@ trend plus an AR(2) cycle with complex roots (`period` = 16, damping `rho` =
 0.9 by default: `φ₁ = 2ρcos(2π/period)`, `φ₂ = −ρ²`). Returns
 `(y, trend, cycle)`.
 """
-function dgp_trend_cycle(rng::AbstractRNG; trend::Symbol=:rw, drift::Float64=0.1,
+function dgp_trend_cycle(rng::AbstractRNG=Random.default_rng(); trend::Symbol=:rw, drift::Float64=0.1,
                          period::Float64=16.0, rho::Float64=0.9,
                          sigma_trend::Float64=0.3, sigma_cycle::Float64=1.0,
-                         sigma_noise::Float64=0.2, T::Int=400)
+                         sigma_noise::Float64=0.2, T::Int=400,
+                         seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     phi1 = 2 * rho * cos(2 * pi / period)
     phi2 = -rho^2
     tr = zeros(T)
@@ -96,8 +100,10 @@ AR(2) with spectral peak at `1/period` (`modulus` < 1 controls sharpness).
 Returns `(y, phi, freqs, spectrum)` with the analytic spectrum
 `S(ω) = σ²/2π / |1 − φ₁e^{−iω} − φ₂e^{−i2ω}|²` on a 256 grid.
 """
-function dgp_ar2_peak(rng::AbstractRNG; period::Float64=8.0, modulus::Float64=0.9,
-                      sigma::Float64=1.0, T::Int=1000, burn::Int=200)
+function dgp_ar2_peak(rng::AbstractRNG=Random.default_rng(); period::Float64=8.0, modulus::Float64=0.9,
+                      sigma::Float64=1.0, T::Int=1000, burn::Int=200,
+                      seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     w0 = 2 * pi / period
     phi = [2 * modulus * cos(w0), -modulus^2]
     d = dgp_arima(rng; phi=phi, sigma=sigma, T=T, burn=burn)
@@ -113,8 +119,10 @@ end
 `y_t = gain * x_{t-d} + noise` with AR(1) `x`: known phase `−d·ω` and gain.
 Returns `(x, y, d, gain)`.
 """
-function dgp_lagged_pair(rng::AbstractRNG; d::Int=3, gain::Float64=2.0,
-                         T::Int=1000, burn::Int=200)
+function dgp_lagged_pair(rng::AbstractRNG=Random.default_rng(); d::Int=3, gain::Float64=2.0,
+                         T::Int=1000, burn::Int=200,
+                         seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     N = T + burn
     x = zeros(N)
     for t in 2:N
@@ -129,32 +137,35 @@ function dgp_lagged_pair(rng::AbstractRNG; d::Int=3, gain::Float64=2.0,
 end
 
 """
-    dgp_state_space(rng; F, H, Q, R, b, d, x0, T) -> NamedTuple
+    dgp_state_space(rng=Random.default_rng(); Z=[1.0;;], H=[0.5;;], T_mat=[0.9;;],
+                    Q=[0.5;;], d=nothing, c=nothing, a1=nothing, T=300, seed=nothing) -> NamedTuple
 
-Linear Gaussian state space `x_{t+1} = b + F x_t + w_t`, `y_t = d + H x_t + v_t`,
-`w ~ N(0, Q)`, `v ~ N(0, R)`. Intercepts `b` (state) and `d` (observation)
-default to zero. Multivariate-capable. Returns `(y, x)` with the true state
-path, plus the system matrices and intercepts.
+Linear Gaussian state space matching [`StateSpaceModel`](@ref) Durbin–Koopman notation:
+`α_{t+1} = c + T_mat α_t + η_t`, `y_t = d + Z α_t + ε_t`,
+`η_t ~ N(0, Q)`, `ε_t ~ N(0, H)`. Intercepts `c` (state) and `d` (observation)
+default to zero. Multivariate-capable. Returns `(y, x, Z, H, T, Q, d, c)`.
 """
-function dgp_state_space(rng::AbstractRNG; F=[0.9;;], H=[1.0;;],
-                         Q=[0.5;;], R=[0.5;;], b=nothing, d=nothing,
-                         x0=nothing, T::Int=300)
-    Fm, Hm = Matrix{Float64}(F), Matrix{Float64}(H)
-    Qm, Rm = Matrix{Float64}(Q), Matrix{Float64}(R)
-    k, n = size(Fm, 1), size(Hm, 1)
-    bv = b === nothing ? zeros(k) : Vector{Float64}(b)
+function dgp_state_space(rng::AbstractRNG=Random.default_rng();
+                         Z=[1.0;;], H=[0.5;;], T_mat=[0.9;;], Q=[0.5;;],
+                         d=nothing, c=nothing, a1=nothing, T::Int=300,
+                         seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
+    Zm, Hm = Matrix{Float64}(Z), Matrix{Float64}(H)
+    Tm, Qm = Matrix{Float64}(T_mat), Matrix{Float64}(Q)
+    k, n = size(Tm, 1), size(Zm, 1)
+    cv = c === nothing ? zeros(k) : Vector{Float64}(c)
     dv = d === nothing ? zeros(n) : Vector{Float64}(d)
     Lq = cholesky(Symmetric(Qm)).L
-    Lr = cholesky(Symmetric(Rm)).L
-    x = x0 === nothing ? zeros(k) : Vector{Float64}(x0)
+    Lh = cholesky(Symmetric(Hm)).L
+    x = a1 === nothing ? zeros(k) : Vector{Float64}(a1)
     X = zeros(T, k)
     Y = zeros(T, n)
     for t in 1:T
-        x = bv + Fm * x + Lq * randn(rng, k)
+        x = cv + Tm * x + Lq * randn(rng, k)
         X[t, :] .= x
-        Y[t, :] .= dv + Hm * x + Lr * randn(rng, n)
+        Y[t, :] .= dv + Zm * x + Lh * randn(rng, n)
     end
-    return (y=Y, x=X, F=Fm, H=Hm, Q=Qm, R=Rm, b=bv, d=dv)
+    return (y=Y, x=X, Z=Zm, H=Hm, T=Tm, Q=Qm, d=dv, c=cv)
 end
 
 """
@@ -171,10 +182,12 @@ stationary around broken mean/trend), `:seasonal`, `:fourier` (smooth break
 `:nongaussian` (Gaussian vs t₃), `:heteroskedastic_groups`.
 `deterministic ∈ :none|:constant|:trend` is matched to the DGP.
 """
-function dgp_unit_root_pair(rng::AbstractRNG; kind::Symbol=:adf, T::Int=200,
+function dgp_unit_root_pair(rng::AbstractRNG=Random.default_rng(); kind::Symbol=:adf, T::Int=200,
                             phi::Float64=0.5, break_at::Float64=0.5,
                             deterministic::Symbol=:constant, rho::Float64=0.9,
-                            N::Int=20, csd::Bool=false)
+                            N::Int=20, csd::Bool=false,
+                            seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     br = round(Int, break_at * T)
     det = t -> deterministic === :trend ? 0.1 * t :
                deterministic === :constant ? 1.0 : 0.0

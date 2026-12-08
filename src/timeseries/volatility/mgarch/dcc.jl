@@ -138,7 +138,7 @@ a, b = coef(m)
 Rt = correlations(m)     # n×n×T time-varying correlations
 ```
 """
-function estimate_dcc(Y::AbstractMatrix{T}; p::Int=1, q::Int=1,
+function estimate_dcc(Y::AbstractMatrix{T}, p::Int=1, q::Int=1;
                       correction::Symbol=:none, max_iter::Int=2000) where {T<:AbstractFloat}
     correction in (:none, :aielli) ||
         throw(ArgumentError("correction must be :none or :aielli, got :$correction"))
@@ -180,4 +180,4 @@ function estimate_dcc(Y::AbstractMatrix{T}; p::Int=1, q::Int=1,
                    :dcc, correction, :none, converged, n)
 end
 
-estimate_dcc(Y::AbstractMatrix; kwargs...) = estimate_dcc(Float64.(Y); kwargs...)
+estimate_dcc(Y::AbstractMatrix, p::Int=1, q::Int=1; kwargs...) = estimate_dcc(Float64.(Y), p, q; kwargs...)

@@ -10,23 +10,20 @@ the state recursion with variance accumulation.
 """
 
 """
-    forecast(ss::StateSpaceModel, h::Integer) -> NamedTuple
+    forecast(ss::StateSpaceModel, h::Integer; conf_level=DEFAULT_CI_MACRO) -> StateSpaceForecast
 
 `h`-step-ahead forecast of a fitted [`StateSpaceModel`](@ref). Iterates the state
 recursion `α̂ₜ₊ᵢ = c + T α̂ₜ₊ᵢ₋₁` from the last filtered state `a_{T|T}`, accumulating the
 predictive state covariance `Pₜ₊ᵢ = T Pₜ₊ᵢ₋₁ Tᵀ + R Q Rᵀ`, and maps each to the
 observation `ŷ = d + Z α̂` with predictive covariance `Z P Zᵀ + H`.
 
-Returns a `NamedTuple`:
-- `mean`      — point forecasts (`h × n_obs`)
-- `se`        — observation-forecast standard errors (`h × n_obs`, √diag of the predictive covariance)
-- `state`     — forecast state paths (`h × n_state`)
-- `state_cov` — predictive state covariances (`n_state × n_state × h`)
-- `obs_cov`   — predictive observation covariances (`n_obs × n_obs × h`)
+Returns a [`StateSpaceForecast`](@ref) (`<: AbstractForecastResult{T}`).
 """
-function forecast(ss::StateSpaceModel{T}, h::Integer) where {T<:AbstractFloat}
-    isfitted(ss) || throw(ArgumentError("forecast requires a fitted StateSpaceModel (call estimate_statespace / local_level / … first)"))
+function forecast(ss::StateSpaceModel{T}, h::Integer;
+                  conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
+    isfitted(ss) || throw(ArgumentError("forecast requires a fitted StateSpaceModel (call estimate_statespace / estimate_local_level / … first)"))
     h >= 1 || throw(ArgumentError("forecast horizon h must be ≥ 1, got $h"))
+    lv = _validate_conf_level(conf_level)
     n_state, n_obs = ss.n_state, ss.n_obs
     RQR = Matrix{T}(Hermitian(ss.R * ss.Q * ss.R'))
     mean = zeros(T, h, n_obs)
@@ -79,7 +76,10 @@ function forecast(ss::StateSpaceModel{T}, h::Integer) where {T<:AbstractFloat}
             se[i, :] = sqrt.(max.(diag(Fy), zero(T)))
         end
     end
-    return (mean=mean, se=se, state=state, state_cov=state_cov, obs_cov=obs_cov)
+    z = T(_conf_z(lv))
+    ci_lower = mean .- z .* se
+    ci_upper = mean .+ z .* se
+    return StateSpaceForecast{T}(mean, se, ci_lower, ci_upper, state, state_cov, obs_cov, Int(h), T(lv))
 end
 
 """

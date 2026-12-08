@@ -135,7 +135,103 @@ end
 # =============================================================================
 
 """
-    sign_bias_test(z_or_model) -> NamedTuple
+    SignBiasTestResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
+
+Engle & Ng (1993) sign-bias and size-bias diagnostic test result returned by
+[`test_sign_bias`](@ref).
+
+# Fields
+- `sign_bias::T`: coefficient on the negative-shock indicator `S⁻_{t-1}`
+- `sign_bias_t::T`, `sign_bias_p::T`: individual t-statistic and p-value for sign bias
+- `neg_size_t::T`, `neg_size_p::T`: negative size-bias t-statistic and p-value
+- `pos_size_t::T`, `pos_size_p::T`: positive size-bias t-statistic and p-value
+- `joint_statistic::T`: joint LM `χ²(3)` test statistic `(n-1) R²`
+- `joint_pvalue::T`: joint p-value (`χ²(3)`)
+- `dof::Int`: joint test degrees of freedom (`3`)
+"""
+struct SignBiasTestResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
+    sign_bias::T
+    sign_bias_t::T
+    sign_bias_p::T
+    neg_size_t::T
+    neg_size_p::T
+    pos_size_t::T
+    pos_size_p::T
+    joint_statistic::T
+    joint_pvalue::T
+    dof::Int
+end
+
+StatsAPI.pvalue(r::SignBiasTestResult) = r.joint_pvalue
+StatsAPI.dof(r::SignBiasTestResult) = r.dof
+
+function Base.show(io::IO, r::SignBiasTestResult{T}) where {T}
+    _hypothesis_test_table(io, "Engle–Ng (1993) Sign & Size Bias Test";
+        h0 = "No remaining asymmetric volatility response",
+        h1 = "Sign or size bias present in squared standardized residuals",
+        spec_rows = Pair{String,Any}["Degrees of freedom" => r.dof],
+        statistic = r.joint_statistic,
+        stat_label = "Joint LM χ²($(r.dof))",
+        dist_label = "χ²($(r.dof))",
+        pvalue = r.joint_pvalue,
+        extra_rows = Pair{String,Any}[
+            "Sign bias t (p)"          => "$(_fmt(r.sign_bias_t)) ($(_format_pvalue(r.sign_bias_p)))",
+            "Negative size bias t (p)" => "$(_fmt(r.neg_size_t)) ($(_format_pvalue(r.neg_size_p)))",
+            "Positive size bias t (p)" => "$(_fmt(r.pos_size_t)) ($(_format_pvalue(r.pos_size_p)))",
+        ],
+        reject_direction = :greater,
+    )
+end
+
+Base.show(io::IO, ::MIME"text/plain", r::SignBiasTestResult) = show(io, r)
+report(r::SignBiasTestResult) = show(stdout, r)
+report(io::IO, r::SignBiasTestResult) = show(io, r)
+
+"""
+    NyblomTestResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
+
+Nyblom (1989) / Hansen (1992) parameter-stability test result returned by
+[`test_nyblom`](@ref).
+
+# Fields
+- `individual::Vector{T}`: per-parameter stability statistics `Lᵢ`
+- `joint::T`: joint parameter-stability statistic `L_C`
+- `k::Int`: number of parameters tested
+- `cv_individual::T`: Hansen (1992) 5% individual critical value (`0.470`)
+- `cv_joint::T`: Hansen (1992) 5% joint critical value for `k` parameters
+- `param_names::Vector{String}`: parameter labels matching `individual`
+"""
+struct NyblomTestResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
+    individual::Vector{T}
+    joint::T
+    k::Int
+    cv_individual::T
+    cv_joint::T
+    param_names::Vector{String}
+end
+
+StatsAPI.dof(r::NyblomTestResult) = r.k
+
+function Base.show(io::IO, r::NyblomTestResult{T}) where {T}
+    data = Matrix{Any}(undef, r.k, 3)
+    for i in 1:r.k
+        data[i, 1] = r.param_names[i]
+        data[i, 2] = _fmt(r.individual[i])
+        data[i, 3] = isfinite(r.individual[i]) && r.individual[i] > r.cv_individual ? "Reject (5%)" : "Do not reject"
+    end
+    _pretty_table(io, data;
+        title = "Nyblom–Hansen Parameter Stability Test (Joint L_C = $(_fmt(r.joint)), 5% CV = $(_fmt(r.cv_joint)))",
+        column_labels = ["Parameter", "L_i", "5% Decision (CV=$(_fmt(r.cv_individual)))"],
+        alignment = [:l, :r, :l])
+    return nothing
+end
+
+Base.show(io::IO, ::MIME"text/plain", r::NyblomTestResult) = show(io, r)
+report(r::NyblomTestResult) = show(stdout, r)
+report(io::IO, r::NyblomTestResult) = show(io, r)
+
+"""
+    test_sign_bias(z_or_model) -> SignBiasTestResult
 
 Engle & Ng (1993) sign-bias and size-bias diagnostic for asymmetry left in a
 fitted volatility model. Regresses the squared standardized residuals `ẑ²ₜ` on a
@@ -151,16 +247,15 @@ statistic is `(n−1)·R² ~ χ²(3)` under H₀ (no remaining asymmetry). Indiv
 
 # Arguments
 - `z_or_model`: standardized-residual vector, or any `AbstractVolatilityModel`
-  (uses `m.standardized_residuals`).
+  (including `SVModel`, `ARCHModel`, `GARCHModel`, `FIGARCHModel`, `GARCHMIDASModel`).
 
 # Returns
-Named tuple with `sign_bias`, `sign_bias_t`, `sign_bias_p`, `neg_size_t`,
-`neg_size_p`, `pos_size_t`, `pos_size_p`, `joint_statistic`, `joint_pvalue`, `dof`.
+[`SignBiasTestResult{T}`](@ref) (`<: StatsAPI.HypothesisTest`).
 
 # References
 - Engle & Ng (1993). *Journal of Finance* 48(5), 1749–1778.
 """
-function sign_bias_test(z::AbstractVector{T}) where {T<:AbstractFloat}
+function test_sign_bias(z::AbstractVector{T}) where {T<:AbstractFloat}
     n = length(z)
     n < 10 && throw(ArgumentError("Need at least 10 observations for sign-bias test"))
     zsq = z .^ 2
@@ -189,14 +284,14 @@ function sign_bias_test(z::AbstractVector{T}) where {T<:AbstractFloat}
     tdist = TDist(neff - kX)
     pind = [2 * (one(T) - cdf(tdist, abs(tstat[i]))) for i in 1:kX]
 
-    (sign_bias=b[2], sign_bias_t=tstat[2], sign_bias_p=pind[2],
-     neg_size_t=tstat[3], neg_size_p=pind[3],
-     pos_size_t=tstat[4], pos_size_p=pind[4],
-     joint_statistic=joint, joint_pvalue=pj, dof=3)
+    SignBiasTestResult{T}(b[2], tstat[2], pind[2],
+                          tstat[3], pind[3],
+                          tstat[4], pind[4],
+                          joint, pj, 3)
 end
 
-sign_bias_test(m::AbstractVolatilityModel) = sign_bias_test(m.standardized_residuals)
-sign_bias_test(z::AbstractVector) = sign_bias_test(Float64.(z))
+test_sign_bias(m::AbstractVolatilityModel) = test_sign_bias(m.standardized_residuals)
+test_sign_bias(z::AbstractVector) = test_sign_bias(Float64.(z))
 
 # =============================================================================
 # Nyblom (1989) / Hansen (1992) parameter-stability test
@@ -210,6 +305,10 @@ const _NYBLOM_JOINT_CV5 = (0.470, 0.749, 1.01, 1.24, 1.47, 1.68, 1.90, 2.11, 2.3
 _nyblom_joint_cv5(k::Int) = _NYBLOM_JOINT_CV5[clamp(k, 1, length(_NYBLOM_JOINT_CV5))]
 
 # Per-observation score matrix (n×k) at the MLE, in each model's free transform space.
+function _volatility_nyblom_scores(m::ARCHModel)
+    free = vcat(m.mu, log(m.omega), log.(m.alpha))
+    ForwardDiff.jacobian(θ -> _arch_loglik_contribs(θ, m.y, m.q), free)
+end
 function _volatility_nyblom_scores(m::GARCHModel)
     free = vcat(m.mu, log(m.omega), log.(m.alpha), log.(m.beta))
     ForwardDiff.jacobian(θ -> _garch_loglik_contribs(θ, m.y, m.p, m.q), free)
@@ -237,9 +336,24 @@ function _volatility_nyblom_scores(m::APARCHModel)
     free = _aparch_reconstruct_free(m, lay)
     ForwardDiff.jacobian(θ -> _aparch_loglik_contribs(θ, m.y, lay), free)
 end
+function _volatility_nyblom_scores(m::FIGARCHModel)
+    free = vcat(m.mu, log(m.omega), _logit.(m.phi), _logit.(m.beta), _logit(m.d))
+    _fd_jacobian(θ -> _figarch_loglik_contribs(θ, m.y, m.p, m.q, m.truncation), free)
+end
+function _volatility_nyblom_scores(m::FIEGARCHModel)
+    free = vcat(m.mu, m.omega, m.theta, m.gamma, _logit.(m.phi), _logit.(m.beta), _logit(m.d))
+    _fd_jacobian(θ -> _fiegarch_loglik_contribs(θ, m.y, m.p, m.q, m.truncation), free)
+end
+function _volatility_nyblom_scores(m::GARCHMIDASModel)
+    Z, ret_idx, _ = _garch_midas_design(Vector{Float64}(m.y), Vector{Float64}(m.x_lf),
+                                         m.K, m.m, m.rv, m.span)
+    r_ret = Vector{Float64}(m.y[ret_idx])
+    free = [m.mu, log(m.alpha), log(m.beta), m.m_const, m.theta, log(m.w - one(eltype(m.y)))]
+    ForwardDiff.jacobian(θ -> _garch_midas_loglik_contribs(θ, r_ret, Z, m.K), free)
+end
 
 """
-    nyblom_test(m::AbstractVolatilityModel) -> NamedTuple
+    test_nyblom(m::AbstractVolatilityModel) -> NyblomTestResult
 
 Nyblom (1989) / Hansen (1992) test for parameter stability of a fitted volatility
 model against the alternative that parameters follow a martingale (random-walk)
@@ -254,14 +368,13 @@ Hansen (1992) asymptotic values (individual 5% ≈ 0.470; joint from the Table 1
 `L_C` column, indexed by the number of parameters).
 
 # Returns
-Named tuple with `individual` (per-parameter `Lᵢ`), `joint` (`L_C`), `k`,
-`cv_individual` (0.470), `cv_joint` (5% Hansen value for `k`), and `param_names`.
+[`NyblomTestResult{T}`](@ref) (`<: StatsAPI.HypothesisTest`).
 
 # References
 - Nyblom (1989). *Journal of the American Statistical Association* 84(405), 223–230.
 - Hansen (1992). *Journal of Business & Economic Statistics* 10(3), 321–335.
 """
-function nyblom_test(m::AbstractVolatilityModel)
+function test_nyblom(m::AbstractVolatilityModel)
     T = eltype(m.y)
     S = _volatility_nyblom_scores(m)::Matrix
     S = Matrix{T}(S)
@@ -285,11 +398,12 @@ function nyblom_test(m::AbstractVolatilityModel)
     Lc /= T(n)
 
     param_names = _volatility_param_names(m)
-    (individual=Li, joint=Lc, k=k, cv_individual=T(0.470),
-     cv_joint=T(_nyblom_joint_cv5(k)), param_names=param_names)
+    NyblomTestResult{T}(Li, Lc, k, T(0.470), T(_nyblom_joint_cv5(k)), param_names)
 end
 
 # Free-space parameter labels (match the score-matrix column order).
+_volatility_param_names(m::ARCHModel) =
+    vcat("μ", "ω", ["α$i" for i in 1:m.q])
 _volatility_param_names(m::GARCHModel) =
     vcat("μ", "ω", ["α$i" for i in 1:m.q], ["β$j" for j in 1:m.p])
 _volatility_param_names(m::EGARCHModel) =
@@ -307,3 +421,8 @@ function _volatility_param_names(m::APARCHModel)
     m.fixed_delta || push!(v, "δ")
     v
 end
+_volatility_param_names(m::FIGARCHModel) =
+    vcat("μ", "ω", ["φ$i" for i in 1:m.q], ["β$j" for j in 1:m.p], "d")
+_volatility_param_names(m::FIEGARCHModel) =
+    vcat("μ", "ω", "θ", "γ", ["φ$i" for i in 1:m.q], ["β$j" for j in 1:m.p], "d")
+_volatility_param_names(::GARCHMIDASModel) = ["μ", "α", "β", "m", "θ", "w"]

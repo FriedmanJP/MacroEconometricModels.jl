@@ -279,7 +279,7 @@ end
 
 # Longest-match first so `estimate_garch_midas` is not tagged as GARCHModel.
 const _COVER_ESTIMATOR_TYPES = [
-    "estimate_garch_midas" => "GarchMidasModel",
+    "estimate_garch_midas" => "GARCHMIDASModel",
     "estimate_gjr_garch" => "GJRGARCHModel",
     "estimate_fiegarch" => "FIEGARCHModel",
     "estimate_figarch" => "FIGARCHModel",
@@ -303,7 +303,7 @@ const _COVER_ESTIMATOR_TYPES = [
     "estimate_ardl" => "ARDLModel",
     "estimate_nardl" => "NARDLModel",
     "estimate_threshold" => "ThresholdModel",
-    "estimate_midas" => "MidasModel",
+    "estimate_midas" => "MIDASModel",
     "estimate_pmg" => "PMGModel",
     "estimate_ologit" => "OrderedLogitModel",
     "estimate_oprobit" => "OrderedProbitModel",

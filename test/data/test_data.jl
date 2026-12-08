@@ -242,12 +242,17 @@ using Test
             @test_throws ArgumentError group_data(pd, "nonexistent")
         end
 
-        @testset "panel_summary" begin
+        @testset "panel_summary & PanelData(df, group, time)" begin
             df = DataFrame(id=repeat(1:2; inner=30), t=repeat(1:30, 2),
                           x=randn(60), y=randn(60))
-            pd = xtset(df, :id, :t)
+            pd = PanelData(df, :id, :t)
+            @test pd isa PanelData
+            ps = panel_summary(pd)
+            @test ps isa PanelSummary
+            @test ps.n_groups == 2 && ps.T_obs == 60 && ps.balanced
             io = IOBuffer()
-            panel_summary(io, pd)
+            ps2 = panel_summary(io, pd)
+            @test ps2 isa PanelSummary
             s = String(take!(io))
             @test occursin("2 groups", s)
             @test occursin("60 total", s)
@@ -1342,10 +1347,10 @@ using Test
             @test model isa ARModel
         end
 
-        @testset "hp_filter dispatch" begin
+        @testset "filter_hp dispatch" begin
             rng = Xoshiro(42)
             d = TimeSeriesData(cumsum(randn(rng, 100)); varname="gdp")
-            result = hp_filter(d)
+            result = filter_hp(d)
             @test result isa HPFilterResult
         end
 
@@ -1902,7 +1907,7 @@ using Test
         @testset "Single symbol — Baxter-King" begin
             rng = Xoshiro(42)
             d = TimeSeriesData(cumsum(randn(rng, 200, 3); dims=1))
-            d_bk = apply_filter(d, :bk; component=:cycle)
+            d_bk = apply_filter(d, :baxter_king; component=:cycle)
             @test nobs(d_bk) < 200  # BK loses 2K obs
             @test nvars(d_bk) == 3
         end
@@ -1997,7 +2002,7 @@ using Test
         @testset "Pre-computed filter result" begin
             rng = Xoshiro(42)
             d = TimeSeriesData(cumsum(randn(rng, 200, 2); dims=1))
-            r1 = hp_filter(d.data[:, 1])
+            r1 = filter_hp(d.data[:, 1])
             d2 = apply_filter(d, [r1, :hp]; component=:cycle)
             @test nobs(d2) == 200
             @test nvars(d2) == 2
@@ -2006,7 +2011,7 @@ using Test
         @testset "Pre-computed Hamilton result" begin
             rng = Xoshiro(42)
             d = TimeSeriesData(cumsum(randn(rng, 200, 2); dims=1))
-            r1 = hamilton_filter(d.data[:, 1])
+            r1 = filter_hamilton(d.data[:, 1])
             d2 = apply_filter(d, [r1, nothing])
             # Hamilton trims, nothing doesn't — common range from Hamilton
             @test nobs(d2) < 200
@@ -2018,15 +2023,15 @@ using Test
             d = TimeSeriesData(cumsum(randn(rng, 200, 2); dims=1))
             d2 = apply_filter(d, [:hp, :hamilton]; component=:cycle)
             # Should trim to Hamilton's valid range (shorter)
-            r_ham = hamilton_filter(d.data[:, 2])
+            r_ham = filter_hamilton(d.data[:, 2])
             @test nobs(d2) == length(r_ham.valid_range)
         end
 
         @testset "Mixed HP + BK — common range trimming" begin
             rng = Xoshiro(42)
             d = TimeSeriesData(cumsum(randn(rng, 200, 2); dims=1))
-            d2 = apply_filter(d, [:hp, :bk]; component=:cycle)
-            r_bk = baxter_king(d.data[:, 2])
+            d2 = apply_filter(d, [:hp, :baxter_king]; component=:cycle)
+            r_bk = filter_baxter_king(d.data[:, 2])
             @test nobs(d2) == length(r_bk.valid_range)
         end
 

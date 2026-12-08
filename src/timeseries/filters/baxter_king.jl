@@ -20,7 +20,7 @@ Reference: Baxter, Marianne, and Robert G. King. 1999.
 # =============================================================================
 
 """
-    baxter_king(y::AbstractVector; pl=6, pu=32, K=12) -> BaxterKingResult
+    filter_baxter_king(y::AbstractVector; pl=6, pu=32, K=12) -> BaxterKingFilterResult
 
 Apply the Baxter-King band-pass filter to isolate business cycle frequencies.
 
@@ -39,21 +39,21 @@ Loses `K` observations at each end of the sample (2K total).
 - `K::Int=12`: Truncation length (number of leads/lags in the moving average)
 
 # Returns
-- `BaxterKingResult{T}` with fields `cycle`, `trend`, `weights`, `pl`, `pu`,
+- `BaxterKingFilterResult{T}` with fields `cycle`, `trend`, `weights`, `pl`, `pu`,
   `K`, `T_obs`, `valid_range`
 
 # Examples
 ```julia
 y = cumsum(randn(200))
-result = baxter_king(y)                    # quarterly defaults (6-32 quarters)
-result = baxter_king(y; pl=2, pu=8, K=6)  # annual data (2-8 years)
+result = filter_baxter_king(y)                    # quarterly defaults (6-32 quarters)
+result = filter_baxter_king(y; pl=2, pu=8, K=6)  # annual data (2-8 years)
 ```
 
 # References
 - Baxter, M., & King, R. G. (1999). *REStat* 81(4): 575–593.
 """
-function baxter_king(y::AbstractVector{T}; pl::Int=6, pu::Int=32,
-                     K::Int=12) where {T<:AbstractFloat}
+function filter_baxter_king(y::AbstractVector{T}; pl::Int=6, pu::Int=32,
+                            K::Int=12) where {T<:AbstractFloat}
     T_obs = length(y)
     pl < 2 && throw(ArgumentError("Lower period pl must be at least 2, got $pl"))
     pu <= pl && throw(ArgumentError("Upper period pu must exceed pl. Got pl=$pl, pu=$pu"))
@@ -102,8 +102,8 @@ function baxter_king(y::AbstractVector{T}; pl::Int=6, pu::Int=32,
 
     valid_range = (K + 1):(T_obs - K)
 
-    BaxterKingResult(cyc, trd, weights, pl, pu, K, T_obs, valid_range)
+    BaxterKingFilterResult(cyc, trd, weights, pl, pu, K, T_obs, valid_range)
 end
 
 # Float64 fallback for non-float input
-baxter_king(y::AbstractVector; kwargs...) = baxter_king(Float64.(y); kwargs...)
+filter_baxter_king(y::AbstractVector; kwargs...) = filter_baxter_king(Float64.(y); kwargs...)

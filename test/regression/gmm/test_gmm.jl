@@ -663,7 +663,7 @@ end
     # gives dispersion ratio 1.006 — the efficiency gap is below MC resolution
     # on this design. Comparing their magnitudes would test noise, not theory.
     rng = Random.Xoshiro(42)
-    d = dgp_gmm(rng; kind=:iv, beta=[1.0, 0.5], n=1000, hetero=true, overid_k=2)
+    d = dgp_gmm(rng; kind=:iv, beta=[1.0, 0.5], N=1000, hetero=true, overid_k=2)
     data = hcat(d.y, d.X, d.Z)
     moment_fn(theta, dd) = dd[:, 4:6] .* (dd[:, 1] - dd[:, 2:3] * theta)
 
@@ -694,7 +694,7 @@ end
     rej = 0
     for s in 1:nreps
         dd = dgp_gmm(Random.Xoshiro(2000 + s); kind=:iv, beta=[1.0, 0.5],
-                     n=1000, hetero=true, overid_k=2)
+                     N=1000, hetero=true, overid_k=2)
         res = estimate_gmm(moment_fn, [0.0, 0.0], hcat(dd.y, dd.X, dd.Z);
                            weighting=:two_step, hac=false)
         jt = MacroEconometricModels.j_test(res)
@@ -704,14 +704,14 @@ end
     @test rej / nreps <= (FAST ? 0.25 : 0.15)
 
     dd_bad = dgp_gmm(Random.Xoshiro(7); kind=:iv, beta=[1.0, 0.5],
-                     n=1000, hetero=true, overid_k=2, invalid_k=1)
+                     N=1000, hetero=true, overid_k=2, invalid_k=1)
     jt_bad = MacroEconometricModels.j_test(estimate_gmm(moment_fn, [0.0, 0.0],
         hcat(dd_bad.y, dd_bad.X, dd_bad.Z); weighting=:two_step, hac=false))
     @test jt_bad.p_value < 0.01
 
     # df tracks the instrument count: overid_k=4 → 5 moments − 2 params = 3.
     dd4 = dgp_gmm(Random.Xoshiro(7); kind=:iv, beta=[1.0, 0.5],
-                  n=1000, hetero=true, overid_k=4)
+                  N=1000, hetero=true, overid_k=4)
     moment_fn5(theta, dd) = dd[:, 4:8] .* (dd[:, 1] - dd[:, 2:3] * theta)
     jt4 = MacroEconometricModels.j_test(estimate_gmm(moment_fn5, [0.0, 0.0],
         hcat(dd4.y, dd4.X, dd4.Z); weighting=:two_step, hac=false))
@@ -729,7 +729,7 @@ end
     Y = dgp_var(rng; A=A, B0=B0, T=2000).Y
     models = MacroEconometricModels.estimate_lp_gmm(Y, 1, 4; lags=1, weighting=:two_step)
     models_id = MacroEconometricModels.estimate_lp_gmm(Y, 1, 4; lags=1, weighting=:identity)
-    IRF = var_irf(A, B0, 4)
+    IRF = true_var_irf(A, B0, 4)
     @test length(models) == 5
     for h in 0:4
         @test models[h + 1].theta[2] ≈ IRF[h + 1, 1, 1] atol=0.1
@@ -752,7 +752,7 @@ end
     # is asserted on the mean, which concentrates on the design value.
     Fstats = map(9:18) do s
         d = dgp_gmm(Random.Xoshiro(s); kind=:iv, beta=[1.0, 0.5],
-                    n=1000, hetero=false, overid_k=2, pi1=0.07)
+                    N=1000, hetero=false, overid_k=2, pi1=0.07)
         x = d.X[:, 2]
         Z = d.Z
         k = size(Z, 2)
@@ -763,7 +763,7 @@ end
     @test 2.0 < sum(Fstats) / length(Fstats) < 6.0
 
     rw = Random.Xoshiro(9)
-    dw = dgp_gmm(rw; kind=:iv, beta=[1.0, 0.5], n=1000, hetero=false,
+    dw = dgp_gmm(rw; kind=:iv, beta=[1.0, 0.5], N=1000, hetero=false,
                  overid_k=2, pi1=0.07)
     moment_fn(theta, dd) = dd[:, 4:6] .* (dd[:, 1] - dd[:, 2:3] * theta)
     res = estimate_gmm(moment_fn, [0.0, 0.0], hcat(dw.y, dw.X, dw.Z);
@@ -796,7 +796,7 @@ end
 
     # Overidentified heteroskedastic IV design where finite-sample CUE != iterated GMM
     rc = Random.Xoshiro(2026)
-    dc = dgp_gmm(rc; kind=:iv, beta=[1.0, -0.6], n=120, hetero=true, overid_k=3, pi1=0.35)
+    dc = dgp_gmm(rc; kind=:iv, beta=[1.0, -0.6], N=120, hetero=true, overid_k=3, pi1=0.35)
     dat_c = hcat(dc.y, dc.X, dc.Z)
     nz = size(dc.Z, 2)
     mom_iv(th, dd) = dd[:, 4:(3 + nz)] .* (dd[:, 1] .- dd[:, 2:3] * th)
@@ -821,7 +821,7 @@ end
         M = mom(th, dd)
         gb = vec(mean(M; dims=1))
         M_d = M .- mean(M; dims=1)
-        S = hac ? MacroEconometricModels.long_run_covariance(M_d) :
+        S = hac ? MacroEconometricModels.lrcov(M_d) :
                   (transpose(M_d) * M_d) / size(M_d, 1)
         return dot(gb, MacroEconometricModels.robust_inv(S) * gb)
     end

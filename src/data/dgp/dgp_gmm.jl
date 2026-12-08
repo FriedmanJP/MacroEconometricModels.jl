@@ -19,9 +19,12 @@ contaminating the relevant first instrument instead lets the slope absorb the
 violation (θ̂ biased, J silent) — verified on seed 7 (J p ≈ 0.19) — so that
 variant belongs in-test, not here. Returns `(y, X, Z, beta, pi1)`.
 """
-function dgp_gmm(rng::AbstractRNG; kind::Symbol=:iv, beta=[1.0, 0.5],
-                 n::Int=1000, hetero::Bool=true, overid_k::Int=2,
-                 invalid_k::Int=0, pi1::Float64=1.0)
+function dgp_gmm(rng::AbstractRNG=Random.default_rng(); kind::Symbol=:iv, beta=[1.0, 0.5],
+                 N::Int=1000, hetero::Bool=true, overid_k::Int=2,
+                 invalid_k::Int=0, pi1::Float64=1.0,
+                 seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
+    n = N
     be = Vector{Float64}(beta)
     k = length(be)
     X = hcat(ones(n), randn(rng, n, k - 1))
@@ -56,7 +59,9 @@ width-scaling / coverage asserts. (Collapses to a point when `sd = 0` —
 the degenerate case the old factories hardcoded.)
 """
 function dgp_pce_draws(rng::AbstractRNG, ce_point::AbstractArray;
-                       sd=0.1, corr::Float64=0.0, n_draws::Int=500)
+                       sd=0.1, corr::Float64=0.0, n_draws::Int=500,
+                       seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     p = Array{Float64}(ce_point)
     s = sd isa Real ? fill(Float64(sd), size(p)) : Array{Float64}(sd)
     draws = similar(p, (n_draws, size(p)...))
@@ -73,15 +78,20 @@ function dgp_pce_draws(rng::AbstractRNG, ce_point::AbstractArray;
     return (draws=draws, point=p, sd=s)
 end
 
+dgp_pce_draws(ce_point::AbstractArray; kwargs...) =
+    dgp_pce_draws(Random.default_rng(), ce_point; kwargs...)
+
 """
-    dgp_dsge_observed(rng, y_clean; H, trends) -> NamedTuple
+    dgp_dsge_observed([rng,] y_clean; H, trends, seed) -> NamedTuple
 
 DSGE observation equation: `y_obs = y_clean + trends + sqrt(H)⋅η`.
 Estimating a measurement-error variance the DGP does not contain is a
 misspecification — this helper keeps them matched. Returns `(y_obs, H)`.
 """
 function dgp_dsge_observed(rng::AbstractRNG, y_clean::AbstractMatrix;
-                           H=nothing, trends=nothing)
+                           H=nothing, trends=nothing,
+                           seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     Y = Matrix{Float64}(y_clean)
     T, n = size(Y)
     Hv = H === nothing ? zeros(n) : Vector{Float64}(H)
@@ -89,3 +99,6 @@ function dgp_dsge_observed(rng::AbstractRNG, y_clean::AbstractMatrix;
     Yobs = Y + tr + sqrt.(reshape(Hv, 1, n)) .* randn(rng, T, n)
     return (y_obs=Yobs, H=Hv)
 end
+
+dgp_dsge_observed(y_clean::AbstractMatrix; kwargs...) =
+    dgp_dsge_observed(Random.default_rng(), y_clean; kwargs...)

@@ -72,10 +72,11 @@ end
 # =============================================================================
 
 """
-    forecast(m::MGARCHModel, h::Int) -> Array{T,3}
+    forecast(m::MGARCHModel, h::Int) -> MGARCHForecast{T}
 
-`h`-step-ahead conditional covariance forecasts, returned as an n×n×h array where
-`forecast(m, h)[:,:,k]` is the predicted covariance at horizon `k`.
+`h`-step-ahead conditional covariance forecasts, returned as an [`MGARCHForecast`](@ref)
+whose `.covariance` field is an `n × n × h` array (`fc.covariance[:, :, k]` is the
+predicted covariance at horizon `k`).
 
 - CCC: analytic per-margin variance forecasts with the fixed correlation.
 - DCC: margin variance forecasts with the standard linear correlation-forecast recursion.
@@ -121,7 +122,7 @@ function forecast(m::MGARCHModel{T}, h::Int) where {T}
                 Hf[:, :, k] .= Hn
             end
         end
-        return Hf
+        return MGARCHForecast{T}(Hf, h, m.kind, n)
     end
 
     # CCC / DCC: margin variance forecasts
@@ -140,7 +141,7 @@ function forecast(m::MGARCHModel{T}, h::Int) where {T}
                 Hf[i, j, k] = Dfc[k, i] * Rc[i, j] * Dfc[k, j]
             end
         end
-        return Hf
+        return MGARCHForecast{T}(Hf, h, m.kind, n)
     end
 
     # DCC
@@ -165,5 +166,5 @@ function forecast(m::MGARCHModel{T}, h::Int) where {T}
             Hf[i, j, k] = Dfc[k, i] * Rk[i, j] * Dfc[k, j]
         end
     end
-    Hf
+    return MGARCHForecast{T}(Hf, h, m.kind, n)
 end

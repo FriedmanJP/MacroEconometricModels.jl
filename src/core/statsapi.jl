@@ -137,7 +137,7 @@ const _MEM_STAT_MODEL_UNION = Union{
     PenalizedRegModel, QuantileRegModel,
     PanelRegModel, PanelIVModel, PanelLogitModel, PanelProbitModel,
     PanelCointRegModel, CointRegModel,
-    ARDLModel, NARDLModel, PMGModel, MidasModel,
+    ARDLModel, NARDLModel, PMGModel, MIDASModel,
     SURModel, ThreeSLSModel, PVARModel,
     QuantileFAVAR, QuantileFactorPanelModel,
     RIEstimationResult, RILogitModel,
@@ -173,7 +173,7 @@ for MT in (
     :LPModel, :LPIVModel, :SmoothLPModel, :StateLPModel, :PropensityLPModel,
     :ARCHModel, :GARCHModel, :EGARCHModel, :GJRGARCHModel,
     :IGARCHModel, :APARCHModel, :FIGARCHModel, :FIEGARCHModel,
-    :CGARCHModel, :GarchMidasModel, :SVModel,
+    :CGARCHModel, :GARCHMIDASModel, :SVModel,
 )
     @eval StatsAPI.fitted(m::$MT) = predict(m)
 end
@@ -186,7 +186,6 @@ StatsAPI.fitted(m::STARModel) = m.y[(end - length(m.residuals) + 1):end] .- m.re
 StatsAPI.fitted(m::NowcastDFM) = m.X_sm
 StatsAPI.fitted(m::NowcastBVAR) = m.X_sm
 StatsAPI.fitted(m::NowcastBridge) = m.Y_nowcast
-StatsAPI.fitted(ss::StateSpaceModel) = ss.y .- ss.innovations
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 3. Missing coef / vcov / stderror / confint / nobs / residuals / dof
@@ -224,14 +223,14 @@ function StatsAPI.stderror(m::STARModel{T}) where {T}
 end
 StatsAPI.vcov(m::STARModel) = Matrix(Diagonal(stderror(m) .^ 2))
 
-function StatsAPI.stderror(m::MSRegModel{T}) where {T}
+function StatsAPI.stderror(m::MSModel{T}) where {T}
     if m.model_type === :ms_ar
         return vcat(vec(m.se_coefs[1, :]), m.se_ar)
     else
         return vec(m.se_coefs)
     end
 end
-StatsAPI.vcov(m::MSRegModel) = Matrix(Diagonal(stderror(m) .^ 2))
+StatsAPI.vcov(m::MSModel) = Matrix(Diagonal(stderror(m) .^ 2))
 
 # --- FAVARModel ---
 StatsAPI.coef(m::FAVARModel) = m.B
@@ -429,7 +428,7 @@ StatsAPI.coefnames(m::HeckmanModel) = _safe_labels(m.outcome_names, length(m.bet
 StatsAPI.coefnames(m::ARDLModel) = _safe_labels(m.coefnames, length(m.coef), "x")
 StatsAPI.coefnames(m::NARDLModel) = coefnames(m.ardl)
 StatsAPI.coefnames(m::PMGModel) = _safe_labels(m.xnames, length(m.theta), "x")
-function StatsAPI.coefnames(m::MidasModel)
+function StatsAPI.coefnames(m::MIDASModel)
     vns = _safe_labels(m.varnames, length(m.beta), "x")
     return vcat(vns, String["theta_$i" for i in eachindex(m.theta)])
 end
@@ -532,7 +531,7 @@ StatsAPI.coefnames(m::FIEGARCHModel) = vcat(["mu", "omega"], ["theta$i" for i in
                                             ["phi$i" for i in eachindex(m.phi)],
                                             ["beta$i" for i in eachindex(m.beta)], ["d"])
 StatsAPI.coefnames(::CGARCHModel) = ["mu", "omega", "rho", "phi", "alpha", "beta"]
-StatsAPI.coefnames(::GarchMidasModel) = ["mu", "alpha", "beta", "m_const", "theta", "w"]
+StatsAPI.coefnames(::GARCHMIDASModel) = ["mu", "alpha", "beta", "m_const", "theta", "w"]
 StatsAPI.coefnames(::SVModel) = ["mu", "phi", "sigma_eta"]
 StatsAPI.coefnames(m::MGARCHModel) = _safe_labels(m.param_names, length(m.params), "param")
 
@@ -546,7 +545,7 @@ function StatsAPI.coefnames(m::STARModel)
     return vcat(["lin:$z" for z in zn], ["nl:$z" for z in zn], ["gamma", "c"])
 end
 
-function StatsAPI.coefnames(m::MSRegModel)
+function StatsAPI.coefnames(m::MSModel)
     if m.model_type === :ms_ar
         return vcat(["mu_r$r" for r in eachindex(m.mu)], ["ar$l" for l in eachindex(m.ar)])
     else
@@ -578,9 +577,6 @@ StatsAPI.coefnames(m::FactorModel) = String["$(_safe_labels(m.varnames, size(m.l
 StatsAPI.coefnames(m::DynamicFactorModel) = String["var_$i:f$k" for k in 1:size(m.loadings,2) for i in 1:size(m.loadings,1)]
 StatsAPI.coefnames(m::QuantileFactorModel) = String["$(_safe_labels(m.varnames, size(m.loadings,1), "var")[i]):f$k" for k in 1:size(m.loadings,2) for i in 1:size(m.loadings,1)]
 StatsAPI.coefnames(m::GeneralizedDynamicFactorModel) = String["shock_$i" for i in eachindex(m.variance_explained)]
-StatsAPI.coefnames(ss::StateSpaceModel) =
-    !isempty(ss.param_names) && length(ss.param_names) == length(ss.theta) ?
-    copy(ss.param_names) : String["theta_$i" for i in eachindex(ss.theta)]
 StatsAPI.coefnames(m::LeontiefModel) = String["A[$(m.io.sectors[i]),$(m.io.sectors[j])]" for j in 1:length(m.x) for i in 1:length(m.x)]
 StatsAPI.coefnames(m::GhoshModel) = String["B[$(m.io.sectors[i]),$(m.io.sectors[j])]" for j in 1:length(m.x) for i in 1:length(m.x)]
 StatsAPI.coefnames(m::NowcastDFM) = String["C[$i,$j]" for j in 1:size(m.C,2) for i in 1:size(m.C,1)]
@@ -598,7 +594,7 @@ StatsAPI.coefnames(m::PropensityLPModel) = String["h=$(h-1)" for h in eachindex(
 # ─────────────────────────────────────────────────────────────────────────────
 
 StatsAPI.adjr2(m::RegModel) = m.adj_r2
-StatsAPI.adjr2(m::MidasModel) = m.adj_r2
+StatsAPI.adjr2(m::MIDASModel) = m.adj_r2
 function StatsAPI.adjr2(m::PanelRegModel{T}) where {T}
     n = nobs(m); dr = max(dof_residual(m), 1)
     return one(T) - (one(T) - r2(m)) * T(n - 1) / T(dr)
@@ -646,8 +642,8 @@ end
 for MT in (
     :ARModel, :MAModel, :ARMAModel, :ARIMAModel, :SARIMAModel, :ARFIMAModel,
     :ARCHModel, :GARCHModel, :EGARCHModel, :GJRGARCHModel, :IGARCHModel,
-    :APARCHModel, :FIGARCHModel, :FIEGARCHModel, :CGARCHModel, :GarchMidasModel,
-    :SVModel, :MidasModel, :ThresholdModel, :STARModel, :MSRegModel,
+    :APARCHModel, :FIGARCHModel, :FIEGARCHModel, :CGARCHModel, :GARCHMIDASModel,
+    :SVModel, :MIDASModel, :ThresholdModel, :STARModel, :MSModel,
 )
     @eval StatsAPI.response(m::$MT) = m.y
 end
@@ -666,14 +662,14 @@ for MT in (
     @eval StatsAPI.responsename(m::$MT) = m.depvar
 end
 
-for MT in (:ARDLModel, :NARDLModel, :PMGModel, :MSRegModel)
+for MT in (:ARDLModel, :NARDLModel, :PMGModel, :MSModel)
     @eval StatsAPI.responsename(m::$MT) = m.yname
 end
 
 StatsAPI.weights(m::RegModel) = m.weights
 StatsAPI.weights(m::RobustRegModel) = m.weights
 StatsAPI.weights(m::PropensityLPModel) = m.ipw_weights
-StatsAPI.weights(m::MidasModel) = m.w
+StatsAPI.weights(m::MIDASModel) = m.w
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 6. Universal StatsAPI.fit(ModelType, ...) delegation
@@ -714,7 +710,7 @@ const _FIT_DELEGATES = (
     (:ARDLModel, :estimate_ardl),
     (:NARDLModel, :estimate_nardl),
     (:PMGModel, :estimate_pmg),
-    (:MidasModel, :estimate_midas),
+    (:MIDASModel, :estimate_midas),
     (:CointRegModel, :estimate_cointreg),
     (:ARCHModel, :estimate_arch),
     (:GARCHModel, :estimate_garch),
@@ -725,10 +721,12 @@ const _FIT_DELEGATES = (
     (:FIGARCHModel, :estimate_figarch),
     (:FIEGARCHModel, :estimate_fiegarch),
     (:CGARCHModel, :estimate_cgarch),
+    (:GARCHMIDASModel, :estimate_garch_midas),
+    (:MGARCHModel, :estimate_dcc),
     (:SVModel, :estimate_sv),
     (:ThresholdModel, :estimate_threshold),
     (:STARModel, :estimate_star),
-    (:MSRegModel, :estimate_ms),
+    (:MSModel, :estimate_ms),
     (:SURModel, :estimate_sur),
     (:ThreeSLSModel, :estimate_3sls),
     (:GMMModel, :estimate_gmm),

@@ -28,7 +28,7 @@ Stochastic Volatility model (Taylor 1986), estimated via Kim-Shephard-Chib (1998
 - `volatility_mean::Vector{T}`: Posterior mean of exp(hₜ) at each time t
 - `volatility_quantiles::Matrix{T}`: Quantiles of exp(hₜ) (T × n_quantiles)
 - `quantile_levels::Vector{T}`: Quantile levels (default `[0.16, 0.5, 0.84]`, `DEFAULT_QUANTILES_MACRO`)
-- `dist::Symbol`: Error distribution (:normal or :studentt)
+- `dist::Symbol`: Error distribution (`:normal` or `:student_t`)
 - `leverage::Bool`: Whether leverage effect was estimated
 - `n_samples::Int`: Number of posterior samples
 - `manifest::Union{ReproManifest,Nothing}`: Provenance record when `estimate_sv` was called with `seed=`; `reproduce(m)` re-runs from that seed
@@ -108,7 +108,7 @@ function Base.show(io::IO, m::SVModel{T}; conf_level::Real=DEFAULT_CI_MACRO) whe
 
     title = "Stochastic Volatility Model"
     m.leverage && (title *= " (with leverage)")
-    m.dist == :studentt && (title *= " (Student-t)")
+    m.dist === :student_t && (title *= " (Student-t)")
 
     # Specification first, then the parameter estimates (package-wide section order). (S5/T169)
     info_data = Any[
@@ -134,3 +134,11 @@ report(io::IO, m::SVModel; conf_level::Real=DEFAULT_CI_MACRO, repro::Bool=false)
     (show(IOContext(io, :repro => repro), m; conf_level=conf_level); nothing)
 report(m::SVModel; conf_level::Real=DEFAULT_CI_MACRO, repro::Bool=false) =
     report(stdout, m; conf_level=conf_level, repro=repro)
+
+test_sign_bias(m::SVModel) = test_sign_bias(residuals(m))
+
+function _volatility_nyblom_scores(m::SVModel)
+    throw(ArgumentError(
+        "test_nyblom requires a frequentist MLE volatility model with per-observation score contributions; " *
+        "SVModel is estimated via Bayesian MCMC and does not admit an MLE score matrix."))
+end

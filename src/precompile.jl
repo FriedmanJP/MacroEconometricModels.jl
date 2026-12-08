@@ -52,7 +52,7 @@ using PrecompileTools: @setup_workload, @compile_workload
         estimate_reg(yv, X)
         estimate_bvar(Y, 2; n_draws=10, rng=rng)
         estimate_lp(Y, 1, 4)
-        hp_filter(yv)
+        filter_hp(yv)
         johansen_test(Y, 2)
         estimate_garch(y_garch, 1, 1)
         estimate_logit(y_bin, X)

@@ -27,6 +27,7 @@
 
 using Test
 using MacroEconometricModels
+using StatsAPI
 using Random
 using Statistics
 using LinearAlgebra
@@ -80,7 +81,9 @@ end
     # Oracle (1) — unit-mean short-run component & √τ innovation scaling
     # =========================================================================
     @testset "unit-mean short-run g" begin
-        m = estimate_garch_midas(r, X; K=12, m_freq=22)
+        m = estimate_garch_midas(r, X; K=12, m=22)
+        @test m isa GARCHMIDASModel
+        @test m.m == 22
         # E[g] = 1 by the (1-α-β) intercept; E[(r-μ)²/τ] = E[g] = 1.
         @test isapprox(mean(m.g), 1.0; atol=0.05)
         @test isapprox(mean(m.residuals .^ 2 ./ m.tau), 1.0; atol=0.05)
@@ -102,7 +105,7 @@ end
     # =========================================================================
     @testset "parameter recovery" begin
         # true: mu=0.02, alpha=0.06, beta=0.90, m=-0.5, theta=0.3, w=4.0
-        m = estimate_garch_midas(r, X; K=12, m_freq=22)
+        m = estimate_garch_midas(r, X; K=12, m=22)
         @test m.converged
         @test isapprox(m.mu,      0.02; atol=0.03)
         @test isapprox(m.alpha,   0.06; atol=0.03)
@@ -136,7 +139,7 @@ end
     # =========================================================================
     @testset "degenerate collapse to GARCH(1,1)" begin
         Xflat = ones(length(X))
-        md = estimate_garch_midas(r, Xflat; K=12, m_freq=22)
+        md = estimate_garch_midas(r, Xflat; K=12, m=22)
         # flat covariate ⇒ Σ φ_k X = const ⇒ τ_t identical for every block/obs
         @test maximum(abs.(md.tau .- md.tau[1])) < 1e-8
         @test isapprox(md.variance_ratio, 0.0; atol=1e-10)   # no long-run variation
@@ -156,7 +159,7 @@ end
     # Realized-variance driver & rolling span run end-to-end
     # =========================================================================
     @testset "realized / rolling spans" begin
-        mr = estimate_garch_midas(r; K=6, m_freq=22, rv=:realized, span=:fixed)
+        mr = estimate_garch_midas(r; K=6, m=22, rv=:realized, span=:fixed)
         @test all(isfinite, mr.conditional_variance)
         @test mr.conditional_variance ≈ mr.tau .* mr.g rtol = 1e-12   # T159: h = τ·g (mirrors Oracle 1)
         @test all(mr.g .> 0)
@@ -164,7 +167,7 @@ end
         @test all(mr.tau .> 0)
         @test isempty(mr.x_lf)              # realized ⇒ no exogenous series stored
 
-        mroll = estimate_garch_midas(r; K=4, m_freq=22, span=:rolling)
+        mroll = estimate_garch_midas(r; K=4, m=22, span=:rolling)
         @test all(isfinite, mroll.conditional_variance)
         @test mroll.conditional_variance ≈ mroll.tau .* mroll.g rtol = 1e-12   # T159: h = τ·g (mirrors Oracle 1)
         @test all(mroll.g .> 0)
@@ -177,21 +180,25 @@ end
     # Forecast, display, refs, plotting
     # =========================================================================
     @testset "forecast" begin
-        m = estimate_garch_midas(r, X; K=12, m_freq=22)
+        m = estimate_garch_midas(r, X; K=12, m=22)
         fc = forecast(m, 10)
-        @test length(fc.total) == 10
+        @test fc isa GARCHMIDASForecast{Float64}
+        @test fc isa AbstractForecastResult{Float64}
+        @test point_forecast(fc) === fc.forecast
+        @test !isempty(sprint(show, fc))
+        @test length(fc.forecast) == 10
         @test length(fc.long_run) == 10
         @test length(fc.short_run) == 10
-        @test all(fc.total .> 0)
+        @test all(fc.forecast .> 0)
         @test all(fc.long_run .== m.tau[end])       # τ held at last block
         # short-run mean-reverts toward 1 ⇒ total → τ_last
         @test isapprox(fc.short_run[end], 1.0; atol=0.2)
-        @test isapprox(MacroEconometricModels.StatsAPI.predict(m, 5), forecast(m, 5).total)
+        @test isapprox(MacroEconometricModels.StatsAPI.predict(m, 5), forecast(m, 5).forecast)
         @test_throws ArgumentError forecast(m, 0)
     end
 
     @testset "display / refs / plot" begin
-        m = estimate_garch_midas(r, X; K=12, m_freq=22)
+        m = estimate_garch_midas(r, X; K=12, m=22)
         s = sprint(show, m)
         @test occursin("GARCH-MIDAS", s)
         @test occursin("Variance ratio", s)
@@ -216,11 +223,11 @@ end
     # Input validation
     # =========================================================================
     @testset "input validation" begin
-        @test_throws ArgumentError estimate_garch_midas(r, X; K=1, m_freq=22)
-        @test_throws ArgumentError estimate_garch_midas(randn(Xoshiro(24), 10), randn(Xoshiro(25), 10); K=3, m_freq=2)
+        @test_throws ArgumentError estimate_garch_midas(r, X; K=1, m=22)
+        @test_throws ArgumentError estimate_garch_midas(randn(Xoshiro(24), 10), randn(Xoshiro(25), 10); K=3, m=2)
         # rv=:macro needs enough low-frequency observations
-        @test_throws ArgumentError estimate_garch_midas(r, X[1:3]; K=12, m_freq=22)
-        @test_throws ArgumentError estimate_garch_midas(r, X; K=12, m_freq=22, rv=:bogus)
-        @test_throws ArgumentError estimate_garch_midas(r; K=6, m_freq=22, span=:bogus)
+        @test_throws ArgumentError estimate_garch_midas(r, X[1:3]; K=12, m=22)
+        @test_throws ArgumentError estimate_garch_midas(r, X; K=12, m=22, rv=:bogus)
+        @test_throws ArgumentError estimate_garch_midas(r; K=6, m=22, span=:bogus)
     end
 end

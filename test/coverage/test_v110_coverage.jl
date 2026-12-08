@@ -28,19 +28,19 @@ const _cov_suppress = _COV_M._suppress_warnings
     # =========================================================================
     # 1. Synthetic DGPs (src/dgp/dgp_factors.jl, dgp_gdfm.jl, dgp_svar_nongauss.jl)
     # =========================================================================
-    sim_qf_t = dgp_quantile_factors(Xoshiro(1101); T_obs=70, N=10,
+    sim_qf_t = dgp_quantile_factors(Xoshiro(1101); T=70, N=10,
                                     location_factors=1, scale_factors=1, asym_factors=1)
-    sim_qf_n = dgp_quantile_factors(Xoshiro(1102); T_obs=60, N=10, df_idio=Inf)
+    sim_qf_n = dgp_quantile_factors(Xoshiro(1102); T=60, N=10, nu=Inf)
     @test size(sim_qf_t.X) == (70, 10)
     @test size(sim_qf_n.X) == (60, 10)
 
-    sim_qfv_p1 = dgp_qfavar(Xoshiro(1103); T_obs=80, N=10, r=1, p=1, n_key=1)
-    sim_qfv_p2 = dgp_qfavar(Xoshiro(1104); T_obs=70, N=10, r=2, p=2, n_key=2, df_idio=Inf)
+    sim_qfv_p1 = dgp_qfavar(Xoshiro(1103); T=80, N=10, r=1, p=1, n_key=1)
+    sim_qfv_p2 = dgp_qfavar(Xoshiro(1104); T=70, N=10, r=2, p=2, n_key=2, nu=Inf)
     @test size(sim_qfv_p1.true_B(0.25)) == (3, 2)
     @test size(sim_qfv_p2.true_qirf(0.25, 4)) == (4, 4, 4)
 
-    sim_gdfm = dgp_infinite_gdfm(Xoshiro(1105); T_obs=80, N=10, q=2)
-    sim_gdfm_i1 = dgp_infinite_gdfm(Xoshiro(1106); T_obs=80, N=10, q=2, n_permanent=1)
+    sim_gdfm = dgp_infinite_gdfm(Xoshiro(1105); T=80, N=10, q=2)
+    sim_gdfm_i1 = dgp_infinite_gdfm(Xoshiro(1106); T=80, N=10, q=2, n_permanent=1)
     @test size(sim_gdfm.X) == (80, 10)
     @test size(sim_gdfm_i1.X) == (80, 10)
 
@@ -177,7 +177,7 @@ const _cov_suppress = _COV_M._suppress_warnings
         Z_g = [1.0;;]; H_g = [0.5;;]; T_g = [0.7;;]; R_g = [1.0;;]; Q_g = [0.8;;]; G_g = [0.3;;]
         y_g = randn(rng, 40)
         ss_g_spec = StateSpaceModel(Z_g, H_g, T_g, Q_g; R=R_g, G=G_g, init_mode=:stationary)
-        ss_g_fit = estimate_statespace(ss_g_spec, y_g)
+        ss_g_fit = estimate_statespace(y_g, ss_g_spec)
         @test _COV_M.isfitted(ss_g_fit)
         fc_g = forecast(ss_g_fit, 3)
         @test size(fc_g.mean) == (3, 1) && all(isfinite, fc_g.se)

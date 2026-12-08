@@ -411,11 +411,11 @@ using MacroEconometricModels
 
     @testset "dgp_infinite_gdfm recovery & dynamic commonality (#900)" begin
         rng = Random.Xoshiro(9001)
-        d1 = dgp_infinite_gdfm(rng; T_obs=300, N=50, q=2, a_coef=0.6, b_coef=0.5,
+        d1 = dgp_infinite_gdfm(rng; T=300, N=50, q=2, a_coef=0.6, b_coef=0.5,
                                signal_share=0.8)
-        d2 = dgp_infinite_gdfm(Random.Xoshiro(9001); T_obs=300, N=50, q=2, a_coef=0.6,
+        d2 = dgp_infinite_gdfm(Random.Xoshiro(9001); T=300, N=50, q=2, a_coef=0.6,
                                b_coef=0.5, signal_share=0.8)
-        d3 = dgp_infinite_gdfm(; T_obs=300, N=50, q=2, a_coef=0.6, b_coef=0.5,
+        d3 = dgp_infinite_gdfm(; T=300, N=50, q=2, a_coef=0.6, b_coef=0.5,
                                signal_share=0.8, seed=9001)
 
         @test d1.X == d2.X
@@ -465,12 +465,12 @@ using MacroEconometricModels
         @test cor(vec(B_aligned), vec(B_true)) > 0.85
 
         # AR(1) idiosyncratic noise option
-        d_ar = dgp_infinite_gdfm(Random.Xoshiro(9003); T_obs=300, N=10, q=1, idio_ar=0.6)
+        d_ar = dgp_infinite_gdfm(Random.Xoshiro(9003); T=300, N=10, q=1, idio_ar=0.6)
         mean_ar1 = mean([cor(d_ar.idiosyncratic[1:end-1, j], d_ar.idiosyncratic[2:end, j]) for j in 1:10])
         @test mean_ar1 ≈ 0.6 atol=0.15
 
         # Validation errors
-        @test_throws ArgumentError dgp_infinite_gdfm(Random.Xoshiro(1); T_obs=1)
+        @test_throws ArgumentError dgp_infinite_gdfm(Random.Xoshiro(1); T=1)
         @test_throws ArgumentError dgp_infinite_gdfm(Random.Xoshiro(1); q=0)
         @test_throws ArgumentError dgp_infinite_gdfm(Random.Xoshiro(1); q=2, n_permanent=3)
         @test_throws ArgumentError dgp_infinite_gdfm(Random.Xoshiro(1); a_coef=1.0)

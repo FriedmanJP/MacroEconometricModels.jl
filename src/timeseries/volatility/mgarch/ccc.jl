@@ -171,7 +171,7 @@ m = estimate_ccc(Y)
 R = correlations(m)     # constant correlation broadcast across t
 ```
 """
-function estimate_ccc(Y::AbstractMatrix{T}; p::Int=1, q::Int=1) where {T<:AbstractFloat}
+function estimate_ccc(Y::AbstractMatrix{T}, p::Int=1, q::Int=1) where {T<:AbstractFloat}
     Ymat, Tn, n = _mgarch_validate(Y)
     margins, mu, D, z, resid = _fit_margins(Ymat, p, q)
 
@@ -189,4 +189,4 @@ function estimate_ccc(Y::AbstractMatrix{T}; p::Int=1, q::Int=1) where {T<:Abstra
                    :ccc, :none, :none, converged, n)
 end
 
-estimate_ccc(Y::AbstractMatrix; kwargs...) = estimate_ccc(Float64.(Y); kwargs...)
+estimate_ccc(Y::AbstractMatrix, p::Int=1, q::Int=1) = estimate_ccc(Float64.(Y), p, q)

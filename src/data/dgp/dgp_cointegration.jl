@@ -16,10 +16,12 @@ VECM `ΔY_t = αβ′Y_{t-1} + Σ_i Γ_i ΔY_{t-i} + μ + ε_t`, `ε ~ N(0, Sigm
 Default: 3-variable rank-1 with distinct dynamics (`α = (−0.3, 0.1, 0)`,
 `β = (1, −1, 0)`, non-zero `Γ`). Returns `(Y, alpha, beta, Gamma, mu, Sigma, eps)`.
 """
-function dgp_vecm(rng::AbstractRNG; alpha=[-0.3, 0.1, 0.0],
+function dgp_vecm(rng::AbstractRNG=Random.default_rng(); alpha=[-0.3, 0.1, 0.0],
                   beta=[1.0, -1.0, 0.0],
                   Gamma=[0.2 0.0 0.0; 0.0 0.2 0.0; 0.0 0.0 0.2],
-                  mu=nothing, Sigma=nothing, T::Int=400, burn::Int=200)
+                  mu=nothing, Sigma=nothing, T::Int=400, burn::Int=200,
+                  seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     al = alpha isa AbstractVector ? reshape(Vector{Float64}(alpha), :, 1) :
                                       Matrix{Float64}(alpha)
     be = beta isa AbstractVector ? reshape(Vector{Float64}(beta), :, 1) :
@@ -54,9 +56,10 @@ errors (`corr(u, Δx) = endog_rho`; the FMOLS/DOLS bias-reduction target).
 `spurious = true` gives independent RWs (no cointegration). Returns
 `(y, X, beta, u)`.
 """
-function dgp_cointreg(rng::AbstractRNG; beta=[2.0, -1.0], T::Int=500,
+function dgp_cointreg(rng::AbstractRNG=Random.default_rng(); beta=[2.0, -1.0], T::Int=500,
                       endog_rho::Float64=0.7, sigma_u::Float64=1.0,
-                      spurious::Bool=false)
+                      spurious::Bool=false, seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     be = Vector{Float64}(beta)
     m = length(be)
     dx = randn(rng, T, m)
@@ -74,9 +77,10 @@ Panel VAR(1) `y_{it} = μ_i + A1 y_{i,t-1} + ε_{it}` with random effects
 `μ_i ~ N(0, mu_sd²I)`, stationary start (burn-in per unit). Returns
 `(Y, id, time, A1, mu, Sigma)` with `Y` stacked `NT×m`.
 """
-function dgp_panel_var(rng::AbstractRNG; A1=[0.8 0.15; 0.05 0.7], N::Int=30,
+function dgp_panel_var(rng::AbstractRNG=Random.default_rng(); A1=[0.8 0.15; 0.05 0.7], N::Int=30,
                        T::Int=25, mu_sd::Float64=1.0, Sigma=nothing,
-                       burn::Int=50)
+                       burn::Int=50, seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     A = Matrix{Float64}(A1)
     m = size(A, 1)
     Sg = Sigma === nothing ? Matrix{Float64}(I, m, m) : Matrix{Float64}(Sigma)
@@ -104,9 +108,10 @@ end
 ARDL(1,1) `y_t = c + φy_{t-1} + β₀x_t + β₁x_{t-1} + e_t` with AR(1) `x`.
 Long-run multiplier `θ = (β₀+β₁)/(1−φ)` is returned for bounds-test asserts.
 """
-function dgp_ardl(rng::AbstractRNG; phi::Float64=0.6, beta0::Float64=0.8,
+function dgp_ardl(rng::AbstractRNG=Random.default_rng(); phi::Float64=0.6, beta0::Float64=0.8,
                   beta1::Float64=0.4, rho_x::Float64=0.7, c::Float64=0.5,
-                  T::Int=300, burn::Int=100)
+                  T::Int=300, burn::Int=100, seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     N = T + burn
     x = zeros(N)
     for t in 2:N
@@ -127,9 +132,10 @@ end
 NARDL(1,1) with partial-sum decomposition `x⁺`/`x⁻` and asymmetric
 long-run multipliers `θ⁺`, `θ⁻`.
 """
-function dgp_nardl(rng::AbstractRNG; phi::Float64=0.6, beta_pos::Float64=0.9,
+function dgp_nardl(rng::AbstractRNG=Random.default_rng(); phi::Float64=0.6, beta_pos::Float64=0.9,
                    beta_neg::Float64=0.3, rho_x::Float64=0.7, T::Int=300,
-                   burn::Int=100)
+                   burn::Int=100, seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     N = T + burn
     x = zeros(N)
     for t in 2:N
@@ -154,8 +160,10 @@ Panel ARDL(1,1) with common long-run `θ` and heterogeneous short-run
 dynamics; `homogeneous = false` makes the long-run heterogeneous too
 (the Hausman-test power arm). Returns `(Y, X, id, theta, theta_i, phi_i)`.
 """
-function dgp_pmg(rng::AbstractRNG; theta::Float64=1.5, N::Int=20, T::Int=50,
-                 homogeneous::Bool=true, burn::Int=50)
+function dgp_pmg(rng::AbstractRNG=Random.default_rng(); theta::Float64=1.5, N::Int=20, T::Int=50,
+                 homogeneous::Bool=true, burn::Int=50,
+                 seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     Y = zeros(N * T)
     X = zeros(N * T)
     phi_i = 0.4 .+ 0.3 .* rand(rng, N)

@@ -22,7 +22,7 @@
 #
 # The kernel-weighted autocovariance accumulation reuses `_hac_meat` (the same code path
 # `newey_west` uses; `lrcov` divides its un-normalized meat by T). Bandwidth selectors
-# `:andrews` (Andrews 1991 plug-in, `optimal_bandwidth_nw`) and `:nw94` (Newey–West 1994,
+# `:andrews` (Andrews 1991 plug-in, `optimal_bandwidth_andrews`) and `:nw94` (Newey–West 1994,
 # `optimal_bandwidth_nw94`) and prewhitening (`_prewhiten_moments`, Andrews–Monahan 1992
 # with a 0.97 modulus cap) are the internals from issues #151/#152/#153.
 #
@@ -56,14 +56,14 @@ end
 Resolve the `bandwidth` argument of the long-run-variance API to an integer truncation lag.
 
 - a real `bandwidth` is used as-is (rounded to the nearest non-negative integer truncation lag);
-- `:andrews` → Andrews (1991) AR(1) plug-in (`optimal_bandwidth_nw`);
+- `:andrews` → Andrews (1991) AR(1) plug-in (`optimal_bandwidth_andrews`);
 - `:nw94`    → Newey–West (1994) automatic bandwidth (`optimal_bandwidth_nw94`).
 """
 function _resolve_bandwidth(Ud::AbstractMatrix{T}, kernel_internal::Symbol, bandwidth;
                             prewhiten::Bool=false) where {T<:AbstractFloat}
     if bandwidth isa Symbol
         if bandwidth === :andrews
-            return optimal_bandwidth_nw(Ud; kernel=kernel_internal)
+            return optimal_bandwidth_andrews(Ud; kernel=kernel_internal)
         elseif bandwidth === :nw94
             return optimal_bandwidth_nw94(Ud; kernel=kernel_internal, prewhiten=prewhiten)
         else
@@ -152,12 +152,14 @@ matrix `U`.
 # References
 Andrews (1991); Newey & West (1994); Andrews & Monahan (1992).
 """
-function lrvar(U::AbstractMatrix; kernel::Symbol=:bartlett, bandwidth=:andrews,
+function lrvar(U::AbstractMatrix; kernel::Symbol=:bartlett,
+               bandwidth::Union{Symbol,Real}=:andrews,
                prewhiten::Bool=false, demean::Bool=true)
     return lrcov(U; kernel=kernel, bandwidth=bandwidth, prewhiten=prewhiten, demean=demean)
 end
 
-function lrvar(u::AbstractVector; kernel::Symbol=:bartlett, bandwidth=:andrews,
+function lrvar(u::AbstractVector; kernel::Symbol=:bartlett,
+               bandwidth::Union{Symbol,Real}=:andrews,
                prewhiten::Bool=false, demean::Bool=true)
     Ω = lrcov(reshape(collect(u), :, 1); kernel=kernel, bandwidth=bandwidth,
               prewhiten=prewhiten, demean=demean)
@@ -168,10 +170,11 @@ end
     lrcov(U::AbstractMatrix; kernel=:bartlett, bandwidth=:andrews,
           prewhiten=false, demean=true) -> Matrix
 
-Two-sided long-run covariance Ω (a `k×k` matrix), PSD-projected. Matrix analog of `lrvar`;
-identical to `long_run_covariance` on the non-prewhitened path. See [`lrvar`](@ref).
+Two-sided long-run covariance Ω (a `k×k` matrix), PSD-projected. Matrix analog of `lrvar`.
+See [`lrvar`](@ref).
 """
-function lrcov(U::AbstractMatrix; kernel::Symbol=:bartlett, bandwidth=:andrews,
+function lrcov(U::AbstractMatrix; kernel::Symbol=:bartlett,
+               bandwidth::Union{Symbol,Real}=:andrews,
                prewhiten::Bool=false, demean::Bool=true)
     ki = _lrv_kernel(kernel)
     Uf = float.(U)
@@ -200,7 +203,8 @@ the [`lrcov`](@ref) two-sided estimate on the non-prewhitened path.
 
 See [`lrvar`](@ref) for keyword semantics.
 """
-function lrcov_oneside(U::AbstractMatrix; kernel::Symbol=:bartlett, bandwidth=:andrews,
+function lrcov_oneside(U::AbstractMatrix; kernel::Symbol=:bartlett,
+                       bandwidth::Union{Symbol,Real}=:andrews,
                        prewhiten::Bool=false, demean::Bool=true)
     ki = _lrv_kernel(kernel)
     Uf = float.(U)

@@ -75,7 +75,7 @@ function _build_parity_matrix()
     )
 
     y_ssm = cumsum(randn(rng, 60))
-    ssm_m = local_level(y_ssm)
+    ssm_m = estimate_local_level(y_ssm)
 
     # 15: GMMModel
     gmm_m = _gmm_fixture()

@@ -12,7 +12,7 @@ interval.
 
 
 """
-    forecast(m::MidasModel, X_new; y_lags=nothing, level=DEFAULT_CI_MACRO) -> MidasForecast
+    forecast(m::MIDASModel, X_new; y_lags=nothing, conf_level=DEFAULT_CI_MACRO) -> MIDASForecast
 
 Direct `h`-step forecast (horizon stored in `m.h`) using the most recent `K`
 high-frequency observations in `X_new` (most-recent-first). Autoregressive terms
@@ -27,7 +27,7 @@ uncertainty through the Gauss–Newton gradient `x_f`:
 where `V` is the coefficient variance-covariance matrix. Prediction intervals
 default to `conf_level = 0.68` (`DEFAULT_CI_MACRO`).
 """
-function forecast(m::MidasModel{T}, X_new::AbstractVector;
+function forecast(m::MIDASModel{T}, X_new::AbstractVector;
                   y_lags::Union{Nothing,AbstractVector}=nothing,
                   conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
     lv = _validate_conf_level(conf_level)
@@ -73,14 +73,14 @@ function forecast(m::MidasModel{T}, X_new::AbstractVector;
     z = T(quantile(Normal(), 1 - (1 - lv) / 2))
     lo = point - z * se
     hi = point + z * se
-    return MidasForecast{T}([point], [lo], [hi], [se], m.h, T(lv))
+    return MIDASForecast{T}([point], [lo], [hi], [se], m.h, T(lv))
 end
 
 # =============================================================================
 # Display
 # =============================================================================
 
-function Base.show(io::IO, f::MidasForecast{T}) where {T}
+function Base.show(io::IO, f::MIDASForecast{T}) where {T}
     hz = length(f.forecast)
     _forecast_horizon_table(io, "MIDAS Forecast (direct h=$(f.horizon))",
                             1:hz, f.forecast;
@@ -91,5 +91,5 @@ function Base.show(io::IO, f::MidasForecast{T}) where {T}
                             digits = 4)
 end
 
-report(f::MidasForecast) = report(stdout, f)
-report(io::IO, f::MidasForecast) = (show(io, f); nothing)
+report(f::MIDASForecast) = report(stdout, f)
+report(io::IO, f::MIDASForecast) = (show(io, f); nothing)

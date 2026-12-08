@@ -21,13 +21,15 @@ columns of `Λ` to row blocks (zero elsewhere). Loadings default to a
 `(X, F, Lambda, A, Sigma_F, idio_var, eps)` with `eps` the standardized
 factor innovations (pre-`Sigma_F`-impact, same convention as `dgp_var`).
 """
-function dgp_dynamic_factors(rng::AbstractRNG;
+function dgp_dynamic_factors(rng::AbstractRNG=Random.default_rng();
                              A=[0.6 0.15; 0.1 0.5], Lambda=nothing,
                              r::Int=2, p::Int=1, N::Int=40, T::Int=400,
                              Sigma_F=nothing, idio::Symbol=:iid,
                              idio_ar::Float64=0.5, idio_sd::Float64=1.0,
                              signal_share::Float64=0.7,
-                             blocks=nothing, burn::Int=200)
+                             blocks=nothing, burn::Int=200,
+                             seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     As = A isa AbstractMatrix ? [Matrix{Float64}(A)] : [Matrix{Float64}(a) for a in A]
     rr, pp = size(As[1], 1), length(As)
     SF = Sigma_F === nothing ? Matrix{Float64}(I, rr, rr) : Matrix{Float64}(Sigma_F)
@@ -40,7 +42,7 @@ function dgp_dynamic_factors(rng::AbstractRNG;
         rp = rr * pp
         Qc = zeros(rp, rp)
         Qc[1:rr, 1:rr] = SF
-        Gf = lyapunov_gamma0(_companion(As), Qc)[1:rr, 1:rr]
+        Gf = true_lyapunov_gamma0(_companion(As), Qc)[1:rr, 1:rr]
         cbar = sum(diag(M * Gf * M')) / N
         M .* sqrt((signal_share * idio_sd^2 / (1 - signal_share)) / cbar)
     else
@@ -99,13 +101,15 @@ observed at `t ≡ 0 (mod 3)`, `NaN` elsewhere. `ragged = k` blanks the last
 `k` monthly releases (`ragged_target = true` also cuts the target quarter).
 Returns `(Y, is_quarterly, F, Lambda_M, Lambda_Q, A, withheld)`.
 """
-function dgp_mixed_frequency_panel(rng::AbstractRNG;
+function dgp_mixed_frequency_panel(rng::AbstractRNG=Random.default_rng();
                                    A=[0.7 0.1; 0.05 0.6], Lambda_M=nothing,
                                    Lambda_Q=nothing, r::Int=2, nM::Int=10,
                                    nQ::Int=2, T::Int=240,
                                    idio_ar::Float64=0.0, blocks=nothing,
                                    ragged::Int=0, ragged_target::Bool=false,
-                                   burn::Int=200)
+                                   burn::Int=200,
+                                   seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     A1 = Matrix{Float64}(A)
     rr = size(A1, 1)
     LM = Lambda_M === nothing ? randn(rng, nM, rr) : Matrix{Float64}(Lambda_M)
@@ -212,22 +216,24 @@ Lambda_asym, true_factors, true_loadings, true_r, tau_grid, df_idio, idio_scale,
 loadings_scale, r, location_factors, scale_factors, asym_factors, seed)`.
 """
 function dgp_quantile_factors(rng::AbstractRNG=Random.default_rng();
-                              T_obs::Int=200, N::Int=80,
+                              T::Int=200, N::Int=80,
                               location_factors::Int=1,
                               scale_factors::Int=1,
                               asym_factors::Int=0,
-                              df_idio::Real=2.0,
+                              nu::Real=2.0,
                               idio_scale::Real=1.0,
                               loadings_scale::Real=1.0,
                               r::Union{Int,Nothing}=nothing,
                               seed::Union{Integer,Nothing}=nothing)
-    T_obs >= 2 || throw(ArgumentError("T_obs must be >= 2, got $T_obs"))
+    T_obs = T
+    df_idio = nu
+    T_obs >= 2 || throw(ArgumentError("T must be >= 2, got $T_obs"))
     N >= 2 || throw(ArgumentError("N must be >= 2, got $N"))
     location_factors >= 0 || throw(ArgumentError("location_factors must be >= 0, got $location_factors"))
     scale_factors >= 0 || throw(ArgumentError("scale_factors must be >= 0, got $scale_factors"))
     asym_factors >= 0 || throw(ArgumentError("asym_factors must be >= 0, got $asym_factors"))
     (!(df_idio isa Bool) && !isnan(df_idio) && df_idio > 0) ||
-        throw(ArgumentError("df_idio must be > 0, got $df_idio"))
+        throw(ArgumentError("nu must be > 0, got $df_idio"))
     (!(idio_scale isa Bool) && isfinite(idio_scale) && idio_scale > 0) ||
         throw(ArgumentError("idio_scale must be positive and finite, got $idio_scale"))
     (!(loadings_scale isa Bool) && isfinite(loadings_scale) && loadings_scale > 0) ||
@@ -383,16 +389,18 @@ taus, true_qirf_impact, true_qirf, r, p, n_key, df_idio, tail_amplification,
 seed)`.
 """
 function dgp_qfavar(rng::AbstractRNG=Random.default_rng();
-                    T_obs::Int=250, N::Int=40, r::Int=2, p::Int=1, n_key::Int=1,
-                    df_idio::Real=4.0, tail_amplification::Real=1.5,
+                    T::Int=250, N::Int=40, r::Int=2, p::Int=1, n_key::Int=1,
+                    nu::Real=4.0, tail_amplification::Real=1.5,
                     burn::Int=100, seed::Union{Integer,Nothing}=nothing)
-    T_obs >= p + 5 || throw(ArgumentError("T_obs must be >= p + 5, got $T_obs"))
+    T_obs = T
+    df_idio = nu
+    T_obs >= p + 5 || throw(ArgumentError("T must be >= p + 5, got $T_obs"))
     r >= 1 || throw(ArgumentError("r must be >= 1, got $r"))
     p >= 1 || throw(ArgumentError("p must be >= 1, got $p"))
     n_key >= 1 || throw(ArgumentError("n_key must be >= 1, got $n_key"))
     N >= r + n_key + 1 || throw(ArgumentError("N must be >= r + n_key + 1 = $(r + n_key + 1), got $N"))
     (!(df_idio isa Bool) && !isnan(df_idio) && df_idio > 0) ||
-        throw(ArgumentError("df_idio must be > 0, got $df_idio"))
+        throw(ArgumentError("nu must be > 0, got $df_idio"))
     (!(tail_amplification isa Bool) && isfinite(tail_amplification) && tail_amplification > 0) ||
         throw(ArgumentError("tail_amplification must be positive and finite, got $tail_amplification"))
     burn >= 0 || throw(ArgumentError("burn must be >= 0, got $burn"))

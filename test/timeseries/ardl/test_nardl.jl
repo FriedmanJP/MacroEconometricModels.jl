@@ -34,7 +34,7 @@
 #   # bounds F: joint Wald {b[2]=1, b[3]+b[4]=0, b[5]+b[6]=0}/3 = 27.4905998610
 #   # bounds t: (b[2]-1)/se(b[2]) = -8.9676996239
 
-using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, DelimitedFiles
+using Test, MacroEconometricModels, StatsAPI, Random, LinearAlgebra, Statistics, DelimitedFiles
 
 @testset "NARDL — Nonlinear ARDL (EV-09 #417)" begin
 
@@ -168,7 +168,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Delimited
                               T=300)
                 m = estimate_nardl(d.y, reshape(d.x, :, 1); asymmetric=:all,
                                    p=1, q=1, case=3)
-                symmetry_test(m).lr_p_chi2[1] < 0.05 && (n += 1)
+                test_symmetry(m).lr_p_chi2[1] < 0.05 && (n += 1)
             end
             n
         end
@@ -177,7 +177,8 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Delimited
         d = dgp_nardl(Xoshiro(31337); beta_pos=0.6, beta_neg=0.6, T=300)
         m = estimate_nardl(d.y, reshape(d.x, :, 1); asymmetric=:all, p=1, q=1,
                            case=3)
-        st = symmetry_test(m)
+        st = test_symmetry(m)
+        @test st isa StatsAPI.HypothesisTest
         @test st.reg_names == ["x1"]
         @test st.df == 1
         @test st.sr_p_chi2[1] >= 0.0 && st.sr_p_chi2[1] <= 1.0
@@ -193,7 +194,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Delimited
                               T=400)
                 m = estimate_nardl(d.y, reshape(d.x, :, 1); asymmetric=:all,
                                    p=1, q=1, case=3)
-                symmetry_test(m).lr_p_chi2[1] < 0.05 && (n += 1)
+                test_symmetry(m).lr_p_chi2[1] < 0.05 && (n += 1)
             end
             n
         end
@@ -206,7 +207,8 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Delimited
     @testset "symmetry Wald: rejects under asymmetry" begin
         y, x = _nardl_dgp(987654321, 250; θp=1.2, θn=-0.7)
         m = estimate_nardl(y, reshape(x, :, 1); asymmetric=:all, p=1, q=1, case=3)
-        st = symmetry_test(m)
+        st = test_symmetry(m)
+        @test st isa StatsAPI.HypothesisTest
         @test st.lr_p_chi2[1] < 0.01                   # strongly reject symmetry
         @test st.lr_stat[1] > 0
         # χ²(1) and F(1, n−K) p-values both defined and ordered sensibly
@@ -252,7 +254,8 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Delimited
                            xnames=["oil", "fx"])
         @test m.asym == [2]
         @test m.enames == ["oil", "fx_POS", "fx_NEG"]   # x1 passes through, x2 split
-        st = symmetry_test(m)
+        st = test_symmetry(m)
+        @test st isa StatsAPI.HypothesisTest
         @test st.reg_names == ["fx"]                    # only the asymmetric one is tested
         @test_throws ArgumentError estimate_nardl(y, X; asymmetric=Int[])
         @test_throws ArgumentError estimate_nardl(y, X; asymmetric=[3])
@@ -264,7 +267,8 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Delimited
     @testset "report / refs / plot_result" begin
         y, x = _nardl_dgp(2024, 260; θp=1.5, θn=-0.5)
         m = estimate_nardl(y, reshape(x, :, 1); asymmetric=:all, p=1, q=1, case=3)
-        st = symmetry_test(m)
+        st = test_symmetry(m)
+        @test st isa StatsAPI.HypothesisTest
         rng = Xoshiro(9)
         mm = dynamic_multipliers(m, 20; bootstrap=true, n_boot=200, conf_level=0.90, rng=rng)
 

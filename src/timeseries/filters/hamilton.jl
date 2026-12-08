@@ -20,7 +20,7 @@ Reference: Hamilton, James D. 2018.
 # =============================================================================
 
 """
-    hamilton_filter(y::AbstractVector; h=8, p=4) -> HamiltonFilterResult
+    filter_hamilton(y::AbstractVector; h=8, p=4) -> HamiltonFilterResult
 
 Apply the Hamilton (2018) regression filter for trend-cycle decomposition.
 
@@ -43,14 +43,14 @@ The filter loses `h + p - 1` observations at the start of the sample.
 # Examples
 ```julia
 y = cumsum(randn(200))
-result = hamilton_filter(y)                 # quarterly defaults
-result = hamilton_filter(y; h=24, p=12)     # monthly data (2-year horizon)
+result = filter_hamilton(y)                 # quarterly defaults
+result = filter_hamilton(y; h=24, p=12)     # monthly data (2-year horizon)
 ```
 
 # References
 - Hamilton, J. D. (2018). *REStat* 100(5): 831–843.
 """
-function hamilton_filter(y::AbstractVector{T}; h::Int=8, p::Int=4) where {T<:AbstractFloat}
+function filter_hamilton(y::AbstractVector{T}; h::Int=8, p::Int=4) where {T<:AbstractFloat}
     T_obs = length(y)
     h < 1 && throw(ArgumentError("Forecast horizon h must be positive, got $h"))
     p < 1 && throw(ArgumentError("Number of lags p must be positive, got $p"))
@@ -89,4 +89,4 @@ function hamilton_filter(y::AbstractVector{T}; h::Int=8, p::Int=4) where {T<:Abs
 end
 
 # Float64 fallback for non-float input
-hamilton_filter(y::AbstractVector; kwargs...) = hamilton_filter(Float64.(y); kwargs...)
+filter_hamilton(y::AbstractVector; kwargs...) = filter_hamilton(Float64.(y); kwargs...)

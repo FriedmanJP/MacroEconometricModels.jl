@@ -94,10 +94,10 @@ end
 reproduce(::DIDResult) =
     _needs_source_report("DIDResult", "reproduce(res, panel_data)")
 
-function reproduce(fc::MSForecast, m::MSRegModel)
+function reproduce(fc::MSForecast, m::MSModel)
     man = _reproduce_or_decline(fc, "forecast(ms, h; seed=N)")
     man isa ReproReport && return man
-    hchk = _verify_repro_source_hash(man, m, "MSRegModel")
+    hchk = _verify_repro_source_hash(man, m, "MSModel")
     hchk !== nothing && return hchk
     s = man.settings
     fresh = forecast(m, Int(get(s, "h", fc.horizon));
@@ -110,11 +110,11 @@ function reproduce(fc::MSForecast, m::MSRegModel)
     return _finalize_repro(diffs, man)
 end
 
-function reproduce(fc::MSForecast{T}, m::MSRegModel, X_new::AbstractMatrix) where {T}
+function reproduce(fc::MSForecast{T}, m::MSModel, X_new::AbstractMatrix) where {T}
     man = _reproduce_or_decline(fc, "forecast(ms, X_new; seed=N)")
     man isa ReproReport && return man
     Xf = Matrix{T}(X_new)
-    hchk = _verify_repro_source_hash(man, (m, Xf), "(MSRegModel, X_new)")
+    hchk = _verify_repro_source_hash(man, (m, Xf), "(MSModel, X_new)")
     hchk !== nothing && return hchk
     s = man.settings
     fresh = forecast(m, Xf;
@@ -204,7 +204,7 @@ reproduce(::ThresholdForecast) =
     _needs_source_report("ThresholdForecast", "reproduce(fc, threshold_model)")
 
 function reproduce(t::HansenLinearityTest{T}, y::AbstractVector, X::AbstractMatrix, q::AbstractVector) where {T}
-    man = _reproduce_or_decline(t, "hansen_linearity_test(y, X, q; seed=N)")
+    man = _reproduce_or_decline(t, "test_hansen_linearity(y, X, q; seed=N)")
     man isa ReproReport && return man
     yv = Vector{T}(y)
     Xm = Matrix{T}(X)
@@ -212,7 +212,7 @@ function reproduce(t::HansenLinearityTest{T}, y::AbstractVector, X::AbstractMatr
     hchk = _verify_repro_source_hash(man, (yv, Xm, qv), "(y, X, q)")
     hchk !== nothing && return hchk
     s = man.settings
-    fresh = hansen_linearity_test(yv, Xm, qv;
+    fresh = test_hansen_linearity(yv, Xm, qv;
                                   trim=get(s, "trim", t.trim),
                                   n_boot=Int(get(s, "n_boot", get(s, "reps", t.reps))), seed=man.seed)
     diffs = [_repro_field_diff("sup_lm", t.sup_lm, fresh.sup_lm),

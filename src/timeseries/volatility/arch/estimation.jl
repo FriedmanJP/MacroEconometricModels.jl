@@ -160,7 +160,18 @@ model = estimate_arch(y, 1)
 println("ω = ", model.omega, ", α₁ = ", model.alpha[1])
 ```
 """
+function _arch_loglik_contribs(params, y, q::Int)
+    mu = params[1]
+    omega = exp(params[2])
+    alpha = exp.(params[3:2+q])
+    eps = y .- mu
+    eps_sq = eps .^ 2
+    h = _arch_filter(omega, alpha, eps_sq)
+    _volatility_loglik_contribs(h, eps_sq)
+end
+
 function estimate_arch(y::AbstractVector{T}, q::Int; method::Symbol=:mle, max_iter::Int=500) where {T<:AbstractFloat}
+    method === :mle || throw(ArgumentError("estimate_arch: method must be :mle; got :$method"))
     _validate_data(y, "y")
     _validate_volatility_inputs(y, 0, q)
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))

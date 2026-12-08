@@ -262,7 +262,7 @@ end
     # =========================================================================
     # GPH log-periodogram regression (Geweke–Porter-Hudak 1983)
     # =========================================================================
-    @testset "gph_test" begin
+    @testset "test_gph" begin
         # Periodogram sanity: length ⌊n/2⌋, all nonnegative
         x = randn(Xoshiro(7), 128)
         lam, I = _periodogram(x)
@@ -272,35 +272,37 @@ end
 
         # Recovery on fixed-seed d=0.4 series (single seed, loose band; GPH is
         # high-variance but consistent and positively signed for d>0)
-        g = gph_test(_sim_arfima(7, 1000, 0.4, 0.0))
+        g = test_gph(_sim_arfima(7, 1000, 0.4, 0.0))
         @test g isa GPHResult
+        @test g isa StatsAPI.HypothesisTest
         @test g.d > 0.15
         @test g.se > 0
         @test g.m == floor(Int, sqrt(1000))
         @test g.n == 1000
         # averaged over seeds the estimator concentrates near the truth
-        gm = mean(gph_test(_sim_arfima(s, 800, 0.4, 0.0)).d for s in 1:15)
+        gm = mean(test_gph(_sim_arfima(s, 800, 0.4, 0.0)).d for s in 1:15)
         @test gm ≈ 0.4 atol = 0.2
 
         # H₀: d=0 rejects strongly on a highly-persistent series and is honest on
         # white noise (average p-value not tiny)
-        pw = mean(gph_test(randn(Xoshiro(200 + s), 500)).pval for s in 1:10)
+        pw = mean(test_gph(randn(Xoshiro(200 + s), 500)).pval for s in 1:10)
         @test pw > 0.2
 
         # options: custom m and trimming, and the short-series guard
-        gt = gph_test(_sim_arfima(3, 600, 0.3, 0.0); m=40, trim=2)
+        gt = test_gph(_sim_arfima(3, 600, 0.3, 0.0); m=40, trim=2)
         @test gt.m == 40
         @test gt.trim == 2
-        @test_throws ArgumentError gph_test(randn(Xoshiro(1), 5))
+        @test_throws ArgumentError test_gph(randn(Xoshiro(1), 5))
     end
 
     # =========================================================================
     # Local Whittle estimator (Robinson 1995)
     # =========================================================================
-    @testset "local_whittle" begin
+    @testset "test_local_whittle" begin
         x_lw = _sim_arfima(7, 1000, 0.4, 0.0)
-        lw = local_whittle(x_lw)
+        lw = test_local_whittle(x_lw)
         @test lw isa LocalWhittleResult
+        @test lw isa StatsAPI.HypothesisTest
         @test -0.5 < lw.d < 1.0
         @test lw.se ≈ 1 / (2 * sqrt(lw.m)) atol = 1e-12   # Robinson (1995) SE
         @test lw.m == floor(Int, sqrt(1000))
@@ -314,14 +316,14 @@ end
         @test R_lw(lw.d) < R_lw(lw.d + 0.05) && R_lw(lw.d) < R_lw(lw.d - 0.05)
 
         # averaged recovery near the truth
-        lm = mean(local_whittle(_sim_arfima(s, 800, 0.4, 0.0)).d for s in 1:15)
+        lm = mean(test_local_whittle(_sim_arfima(s, 800, 0.4, 0.0)).d for s in 1:15)
         @test lm ≈ 0.4 atol = 0.2
 
         # GPH and local Whittle agree in the aggregate on the same DGP
-        gm = mean(gph_test(_sim_arfima(s, 800, 0.4, 0.0)).d for s in 1:15)
+        gm = mean(test_gph(_sim_arfima(s, 800, 0.4, 0.0)).d for s in 1:15)
         @test abs(lm - gm) < 0.2
 
-        @test_throws ArgumentError local_whittle(randn(Xoshiro(2), 5))
+        @test_throws ArgumentError test_local_whittle(randn(Xoshiro(2), 5))
     end
 
     # =========================================================================
@@ -337,10 +339,10 @@ end
 
         # GPH d̂ well inside the documented long-memory band for the Nile series
         # (≈0.4; Beran 1994, Statistics for Long-Memory Processes, §1).
-        g = gph_test(y)
+        g = test_gph(y)
         @test 0.30 < g.d < 0.50
         # local Whittle detects long memory on the same series
-        lw = local_whittle(y)
+        lw = test_local_whittle(y)
         @test lw.d > 0.2
         # ARFIMA(0,d,0) exact-ML on the (mean-adjusted) Nile flags positive d
         m = estimate_arfima(y, 0, 0; method=:mle)
@@ -381,12 +383,12 @@ end
         s = sprint(show, m)
         @test occursin("ARFIMA", s)
         @test occursin("d", s)
-        @test !isempty(sprint(show, gph_test(_sim_arfima(1, 300, 0.3, 0.0))))
-        @test !isempty(sprint(show, local_whittle(_sim_arfima(1, 300, 0.3, 0.0))))
+        @test !isempty(sprint(show, test_gph(_sim_arfima(1, 300, 0.3, 0.0))))
+        @test !isempty(sprint(show, test_local_whittle(_sim_arfima(1, 300, 0.3, 0.0))))
         # refs() render for the model + both semiparametric results
         @test !isempty(sprint(io -> refs(io, m)))
-        @test !isempty(sprint(io -> refs(io, gph_test(_sim_arfima(1, 300, 0.3, 0.0)))))
-        @test !isempty(sprint(io -> refs(io, local_whittle(_sim_arfima(1, 300, 0.3, 0.0)))))
+        @test !isempty(sprint(io -> refs(io, test_gph(_sim_arfima(1, 300, 0.3, 0.0)))))
+        @test !isempty(sprint(io -> refs(io, test_local_whittle(_sim_arfima(1, 300, 0.3, 0.0)))))
     end
 
 end

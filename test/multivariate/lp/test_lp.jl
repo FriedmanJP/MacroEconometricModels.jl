@@ -66,7 +66,7 @@ using Random
         d = dgp_var(Xoshiro(11); A=A, B0=B0, T=2000)
         m = estimate_lp(d.Y, 1, 8; lags=4)
         r = lp_irf(m)
-        truth = var_irf(A, B0, 8)[:, :, 1] / B0[1, 1]
+        truth = true_var_irf(A, B0, 8)[:, :, 1] / B0[1, 1]
         @test maximum(abs, r.values - truth) < 0.1
         # Cumulative IRF tracks cumulative truth (sums amplify: bound 0.25).
         @test maximum(abs, cumsum(r.values; dims=1) - cumsum(truth; dims=1)) < 0.25
@@ -112,7 +112,7 @@ using Random
         @test tr(V_white) > 0
 
         # Test automatic bandwidth selection
-        bw = optimal_bandwidth_nw(u)
+        bw = optimal_bandwidth_andrews(u)
         @test bw >= 0
         @test bw < T
 
@@ -1234,7 +1234,7 @@ using Random
         # Long-run variance for white noise (LRV = variance; T = 2000 for
         # precision — probed within 1%, so atol 0.5 becomes rtol 0.1).
         white_noise = randn(rng, 2000)
-        lrv_white = MacroEconometricModels.long_run_variance(white_noise; bandwidth=0)
+        lrv_white = MacroEconometricModels.lrvar(white_noise; bandwidth=:andrews)
         @test lrv_white >= 0
         @test isapprox(lrv_white, var(white_noise), rtol=0.1)
 
@@ -1244,13 +1244,13 @@ using Random
         # the truth bound is honestly wide: rtol 0.3 is ~4x the observed
         # two-seed spread (18.7–20.7).
         persistent = dgp_hac(rng; rho=0.8, T=2000, k=0).u
-        lrv_pers = MacroEconometricModels.long_run_variance(persistent; bandwidth=30)
+        lrv_pers = MacroEconometricModels.lrvar(persistent; bandwidth=30)
         @test lrv_pers > var(persistent)  # LRV should be larger for persistent series
         @test lrv_pers ≈ 25 rtol=0.3
 
         # Different kernels
         for kernel in [:bartlett, :parzen, :quadratic_spectral]
-            lrv = MacroEconometricModels.long_run_variance(white_noise; bandwidth=5, kernel=kernel)
+            lrv = MacroEconometricModels.lrvar(white_noise; bandwidth=5, kernel=kernel)
             @test lrv >= 0
             # T159: white noise ⇒ LRV ≈ var (observed within 4%; rtol=0.1 mirrors the bw=0 pin).
             @test isfinite(lrv)
@@ -1259,7 +1259,7 @@ using Random
 
         # Long-run covariance for multivariate data
         X = randn(rng, 200, 3)
-        lrc = MacroEconometricModels.long_run_covariance(X; bandwidth=5)
+        lrc = MacroEconometricModels.lrcov(X; bandwidth=5)
         @test size(lrc) == (3, 3)
         @test lrc ≈ lrc' atol=1e-10  # Symmetric
         eigvals_lrc = eigvals(lrc)
@@ -1267,7 +1267,7 @@ using Random
 
         # Small sample edge case
         small_x = randn(rng, 5)
-        lrv_small = MacroEconometricModels.long_run_variance(small_x)
+        lrv_small = MacroEconometricModels.lrvar(small_x)
         @test isfinite(lrv_small) && lrv_small >= 0   # T159: variance estimates are non-negative (observed 1.87)
     end
 
@@ -1350,14 +1350,14 @@ using Random
 
         # create_cov_estimator - all types
         est_nw = MacroEconometricModels.create_cov_estimator(:newey_west, Float64; bandwidth=5)
-        @test est_nw isa MacroEconometricModels.NeweyWestEstimator{Float64}
+        @test est_nw isa MacroEconometricModels.NeweyWestEstimator
         @test est_nw.bandwidth == 5
 
         est_white = MacroEconometricModels.create_cov_estimator(:white, Float64)
         @test est_white isa MacroEconometricModels.WhiteEstimator
 
         est_dk = MacroEconometricModels.create_cov_estimator(:driscoll_kraay, Float64; bandwidth=3)
-        @test est_dk isa MacroEconometricModels.DriscollKraayEstimator{Float64}
+        @test est_dk isa MacroEconometricModels.DriscollKraayEstimator
         @test est_dk.bandwidth == 3
     end
 
@@ -1471,7 +1471,7 @@ using Random
         rng = Xoshiro(87878)
 
         # Test DriscollKraayEstimator type construction
-        dk_est = MacroEconometricModels.DriscollKraayEstimator{Float64}(5)
+        dk_est = MacroEconometricModels.DriscollKraayEstimator(5)
         @test dk_est.bandwidth == 5
         @test dk_est.kernel == :bartlett
 
@@ -1482,11 +1482,11 @@ using Random
 
         # Create via create_cov_estimator
         dk_via_create = MacroEconometricModels.create_cov_estimator(:driscoll_kraay, Float64; bandwidth=3)
-        @test dk_via_create isa MacroEconometricModels.DriscollKraayEstimator{Float64}
+        @test dk_via_create isa MacroEconometricModels.DriscollKraayEstimator
         @test dk_via_create.bandwidth == 3
 
         # Invalid bandwidth should throw
-        @test_throws ArgumentError MacroEconometricModels.DriscollKraayEstimator{Float64}(-1)
+        @test_throws ArgumentError MacroEconometricModels.DriscollKraayEstimator(-1)
 
         # Test driscoll_kraay function directly (DGP-05 #794: shared HAC
         # DGP, X-first draw order — byte-identical to the inline draws).
@@ -1535,7 +1535,7 @@ using Random
         end
 
         # Test robust_vcov dispatch
-        dk_estimator = MacroEconometricModels.DriscollKraayEstimator{Float64}(5)
+        dk_estimator = MacroEconometricModels.DriscollKraayEstimator(5)
         V_dispatch = MacroEconometricModels.robust_vcov(X_dk, u_dk, dk_estimator)
         @test V_dispatch ≈ V_dk atol=1e-10
 

@@ -10,30 +10,33 @@
 
 
 """
-    dgp_garch_family(rng; kind, omega, alpha, beta, gamma, delta, d, theta,
-                     mu, innov, nu, T, burn) -> NamedTuple
+    dgp_garch_family(rng=Random.default_rng(); kind, omega, alpha, beta, gamma, delta, d, theta,
+                     mu, dist, nu, T, burn, seed) -> NamedTuple
 
 GARCH-family simulator, `kind ∈ :arch|:garch|:egarch|:gjr|:aparch|:igarch|`
-`:cgarch|:figarch|:fiegarch`. `innov ∈ :gauss|:t|:laplace` (standardised).
+`:cgarch|:figarch|:fiegarch`. `dist ∈ :normal|:student_t|:laplace` (standardised).
 Unconditional variance `ω/(1−α−β)` holds for the stationary kinds.
 Returns `(y, h, eps)` — returns, conditional variances, standardised shocks.
 """
-function dgp_garch_family(rng::AbstractRNG; kind::Symbol=:garch,
+function dgp_garch_family(rng::AbstractRNG=Random.default_rng(); kind::Symbol=:garch,
                           omega::Float64=0.02, alpha::Float64=0.08,
                           beta::Float64=0.88, gamma::Float64=0.06,
                           delta::Float64=1.5, d::Float64=0.4,
                           theta::Float64=-0.05, mu::Float64=0.0,
-                          innov::Symbol=:gauss, nu::Float64=8.0,
-                          T::Int=3000, burn::Int=500)
+                          dist::Symbol=:normal, nu::Real=8.0,
+                          T::Int=3000, burn::Int=500,
+                          seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     N = T + burn
-    z = if innov === :gauss
+    nu_f = Float64(nu)
+    z = if dist === :normal
         randn(rng, N)
-    elseif innov === :t
-        rand(rng, TDist(nu), N) ./ sqrt(nu / (nu - 2))
-    elseif innov === :laplace
+    elseif dist === :student_t
+        rand(rng, TDist(nu_f), N) ./ sqrt(nu_f / (nu_f - 2))
+    elseif dist === :laplace
         rand(rng, Laplace(0.0, 1 / sqrt(2)), N)
     else
-        throw(ArgumentError("unknown innov :$innov (gauss|t|laplace)"))
+        throw(ArgumentError("unknown dist :$dist (:normal|:student_t|:laplace)"))
     end
     y, h = zeros(N), zeros(N)
     # :arch has no beta term: neutralise it so the default beta=0.88 cannot
@@ -112,9 +115,12 @@ Stochastic volatility: `y_t = exp(h_t/2) ε_t`,
 (`nu = Inf` for Gaussian shocks, else standardised t; leverage applies to
 the Gaussian design — under t shocks `ε` is redrawn). Returns `(y, h)`.
 """
-function dgp_sv(rng::AbstractRNG; mu::Float64=-0.5, phi::Float64=0.95,
+function dgp_sv(rng::AbstractRNG=Random.default_rng(); mu::Float64=-0.5, phi::Float64=0.95,
                 sigma_eta::Float64=0.2, rho_lev::Float64=0.0,
-                nu::Float64=Inf, T::Int=1500, burn::Int=200)
+                nu::Real=Inf, T::Int=1500, burn::Int=200,
+                seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
+    nu_f = Float64(nu)
     N = T + burn
     h = zeros(N)
     h[1] = mu
@@ -122,8 +128,8 @@ function dgp_sv(rng::AbstractRNG; mu::Float64=-0.5, phi::Float64=0.95,
     for t in 1:N
         eta = randn(rng)
         ep = rho_lev * eta + sqrt(1 - rho_lev^2) * randn(rng)
-        if !isinf(nu)
-            ep = rand(rng, TDist(nu)) / sqrt(nu / (nu - 2))
+        if !isinf(nu_f)
+            ep = rand(rng, TDist(nu_f)) / sqrt(nu_f / (nu_f - 2))
             eta = randn(rng)
         end
         t > 1 && (h[t] = mu + phi * (h[t - 1] - mu) + sigma_eta * eta)
@@ -134,16 +140,18 @@ function dgp_sv(rng::AbstractRNG; mu::Float64=-0.5, phi::Float64=0.95,
 end
 
 """
-    dgp_mgarch(rng; kind, n, T, R, a, b, C, A, B, burn) -> NamedTuple
+    dgp_mgarch(rng=Random.default_rng(); kind, n_vars, T, R, a, b, C, A, B, burn, seed) -> NamedTuple
 
 Multivariate GARCH: `:ccc` (constant `R`, GARCH(1,1) vols), `:dcc`
 (Engle DCC with `(a, b)`), `:bekk` (diagonal `H_t = CC′ + Aεε′A′ + BHB′`).
-Returns `(Y, H, R)` with the `T×n×n` true covariance path.
+Returns `(Y, H, R)` with the `T×n_vars×n_vars` true covariance path.
 """
-function dgp_mgarch(rng::AbstractRNG; kind::Symbol=:ccc, n::Int=2,
+function dgp_mgarch(rng::AbstractRNG=Random.default_rng(); kind::Symbol=:ccc, n_vars::Int=2,
                     T::Int=1000, R=[1.0 0.4; 0.4 1.0], a::Float64=0.05,
                     b::Float64=0.9, C=nothing, A=nothing, B=nothing,
-                    burn::Int=200)
+                    burn::Int=200, seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
+    n = n_vars
     Rm = Matrix{Float64}(R)
     N = T + burn
     Y = zeros(N, n)
@@ -187,17 +195,19 @@ function dgp_mgarch(rng::AbstractRNG; kind::Symbol=:ccc, n::Int=2,
 end
 
 """
-    dgp_midas(rng; m, K, T_lf, theta, kind, beta, rho, sigma) -> NamedTuple
+    dgp_midas(rng=Random.default_rng(); m, K, T, theta, kind, beta, rho, sigma, seed) -> NamedTuple
 
 MIDAS: high-frequency AR(1) `x`, low-frequency
 `y_t = β Σ_k w_k x_{t−k} + e_t` with normalised weights `w_true`
 (`:expalmon`, `:beta2`, `:almon`). Returns `(y, x_hf, w_true, beta)`.
 """
-function dgp_midas(rng::AbstractRNG; m::Int=3, K::Int=12, T_lf::Int=200,
+function dgp_midas(rng::AbstractRNG=Random.default_rng(); m::Int=3, K::Int=12, T::Int=200,
                    theta=[-0.5], kind::Symbol=:expalmon, beta::Float64=1.0,
-                   rho::Float64=0.5, sigma::Float64=0.5)
+                   rho::Float64=0.5, sigma::Float64=0.5,
+                   seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     th = Vector{Float64}(theta)
-    N = T_lf * m
+    N = T * m
     x = zeros(N)
     for t in 2:N
         x[t] = rho * x[t - 1] + randn(rng)
@@ -219,8 +229,8 @@ function dgp_midas(rng::AbstractRNG; m::Int=3, K::Int=12, T_lf::Int=200,
         throw(ArgumentError("unknown kind :$kind (expalmon|beta2|almon)"))
     end
     w ./= sum(w)
-    y = zeros(T_lf)
-    for t in 1:T_lf
+    y = zeros(T)
+    for t in 1:T
         hi = t * m
         y[t] = beta * sum(w[k] * x[hi - k + 1] for k in 1:K if hi - k + 1 >= 1) +
                sigma * randn(rng)

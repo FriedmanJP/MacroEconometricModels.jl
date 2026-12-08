@@ -678,13 +678,13 @@ end
         for t in 2:80
             y_nl[t] = (y_nl[t-1] <= 0.0 ? 0.6 : -0.4) * y_nl[t-1] + 0.5 * randn(rng)
         end
-        setar = estimate_setar(y_nl, 1, 1; n_boot=20, seed=103)
+        setar = estimate_setar(y_nl, 1; d=1, n_boot=20, seed=103)
         @test reproduce(setar).matched === true
         tfc = forecast(setar, 3; n_sim=20, seed=104)
         @test !haskey(tfc.manifest.settings, "model")
         @test reproduce(tfc).matched === missing
         @test reproduce(tfc, setar).matched === true
-        hlt = hansen_linearity_test(setar.y, setar.X, setar.q; n_boot=20, seed=105)
+        hlt = test_hansen_linearity(setar.y, setar.X, setar.q; n_boot=20, seed=105)
         @test !haskey(hlt.manifest.settings, "y")
         @test reproduce(hlt).matched === missing
         @test reproduce(hlt, setar.y, setar.X, setar.q).matched === true

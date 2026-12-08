@@ -328,11 +328,11 @@ function _cgarch_components_plot(m::CGARCHModel{T}, title::String) where {T}
 end
 
 # =============================================================================
-# GarchMidasModel (EV-02, #410)
+# GARCHMIDASModel (EV-02, #410)
 # =============================================================================
 
 """
-    plot_result(m::GarchMidasModel; view=:components, title="", save_path=nothing)
+    plot_result(m::GARCHMIDASModel; view=:components, title="", save_path=nothing)
 
 Plot a GARCH-MIDAS fit.
 
@@ -341,7 +341,7 @@ Plot a GARCH-MIDAS fit.
 - `view=:weights` — the fitted Beta MIDAS weight curve `φ_k` versus lag `k`.
 - `view=:diagnostics` — four-panel standardized-residual diagnostics (PLT-24).
 """
-function plot_result(m::GarchMidasModel{T}; view::Symbol=:components,
+function plot_result(m::GARCHMIDASModel{T}; view::Symbol=:components,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
     if view === :components
         p = _garch_midas_components_plot(m, title)
@@ -356,7 +356,7 @@ function plot_result(m::GarchMidasModel{T}; view::Symbol=:components,
     p
 end
 
-function _garch_midas_components_plot(m::GarchMidasModel{T}, title::String) where {T}
+function _garch_midas_components_plot(m::GARCHMIDASModel{T}, title::String) where {T}
     id = _next_plot_id("gm_comp")
     n = length(m.conditional_variance)
     rows = Vector{Pair{String,String}}[]
@@ -378,7 +378,7 @@ function _garch_midas_components_plot(m::GarchMidasModel{T}, title::String) wher
     _make_plot([_PanelSpec(id, "", js)]; title=title, subtitle=sub)
 end
 
-function _garch_midas_weight_plot(m::GarchMidasModel{T}, title::String) where {T}
+function _garch_midas_weight_plot(m::GARCHMIDASModel{T}, title::String) where {T}
     id = _next_plot_id("gm_w")
     rows = Vector{Pair{String,String}}[]
     for k in 1:m.K

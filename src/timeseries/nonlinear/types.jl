@@ -38,7 +38,7 @@ fixed-regressor bootstrap of Hansen (1996), not a χ² approximation.
 - `trim::T`: trimming fraction used for the γ grid.
 - `n_grid::Int`: number of threshold candidates searched.
 """
-struct HansenLinearityTest{T<:AbstractFloat}
+struct HansenLinearityTest{T<:AbstractFloat} <: StatsAPI.HypothesisTest
     sup_lm::T
     sup_wald::T
     pvalue_lm::T
@@ -74,6 +74,52 @@ end
 
 report(t::HansenLinearityTest; repro::Bool=false) = report(stdout, t; repro=repro)
 report(io::IO, t::HansenLinearityTest; repro::Bool=false) = (show(IOContext(io, :repro => repro), t); nothing)
+StatsAPI.pvalue(t::HansenLinearityTest) = t.pvalue_lm
+
+"""
+    STARLinearityTest{T<:AbstractFloat} <: StatsAPI.HypothesisTest
+
+Luukkonen–Saikkonen–Teräsvirta (1988) third-order Taylor LM linearity test for
+smooth-transition autoregression (STAR) models, returned by [`test_star_linearity`](@ref).
+
+# Fields
+- `stat::T`: `χ²(3p)` LM test statistic (`n · R²`)
+- `pvalue::T`: asymptotic `χ²(3p)` p-value
+- `fstat::T`: finite-sample F-version statistic
+- `fpvalue::T`: finite-sample F p-value
+- `df::Int`: numerator degrees of freedom (`3p`)
+"""
+struct STARLinearityTest{T<:AbstractFloat} <: StatsAPI.HypothesisTest
+    stat::T
+    pvalue::T
+    fstat::T
+    fpvalue::T
+    df::Int
+end
+
+StatsAPI.pvalue(t::STARLinearityTest) = t.pvalue
+StatsAPI.dof(t::STARLinearityTest) = t.df
+
+function Base.show(io::IO, t::STARLinearityTest{T}) where {T}
+    _hypothesis_test_table(io, "STAR Linearity Test (Luukkonen–Saikkonen–Teräsvirta 1988)";
+        h0 = "Linear AR(p) model (no smooth transition)",
+        h1 = "Smooth transition autoregression (STAR)",
+        spec_rows = Pair{String,Any}["Degrees of freedom" => t.df],
+        statistic = t.stat,
+        stat_label = "LM χ²($(t.df))",
+        dist_label = "χ²($(t.df))",
+        pvalue = t.pvalue,
+        extra_rows = Pair{String,Any}[
+            "F statistic" => _fmt(t.fstat),
+            "F P-value"   => _format_pvalue(t.fpvalue),
+        ],
+        reject_direction = :greater,
+    )
+end
+
+Base.show(io::IO, ::MIME"text/plain", t::STARLinearityTest) = show(io, t)
+report(t::STARLinearityTest) = show(stdout, t)
+report(io::IO, t::STARLinearityTest) = show(io, t)
 
 # =============================================================================
 # Threshold / SETAR model
@@ -626,7 +672,7 @@ end
 # =============================================================================
 
 """
-    MSRegModel{T} <: AbstractNonlinearTSModel
+    MSModel{T} <: AbstractNonlinearTSModel
 
 Markov-switching regression / autoregression estimated by the Hamilton (1989)
 forward filter, the Kim (1994) backward smoother, and EM (Baum–Welch) with an
@@ -682,7 +728,7 @@ lowest-mean state.
 - `xnames::Vector{String}`: regressor labels.
 - `yname::String`: dependent-variable label.
 """
-struct MSRegModel{T<:AbstractFloat} <: AbstractNonlinearTSModel
+struct MSModel{T<:AbstractFloat} <: AbstractNonlinearTSModel
     model_type::Symbol
     y::Vector{T}
     X::Matrix{T}
@@ -721,7 +767,7 @@ struct MSRegModel{T<:AbstractFloat} <: AbstractNonlinearTSModel
     fitted_filtered::Vector{T}
     dates::Union{Nothing,Vector{String}}
 
-    function MSRegModel{T}(model_type, y, X, k_regimes, p, mu, coefs, se_coefs, ar, se_ar,
+    function MSModel{T}(model_type, y, X, k_regimes, p, mu, coefs, se_coefs, ar, se_ar,
                            sigma2, se_sigma2, P, ergodic, expected_durations,
                            filtered_prob, smoothed_prob, residuals, loglik, aic, bic,
                            n, n_params, switching_var, switching_ar, converged,
@@ -738,8 +784,8 @@ struct MSRegModel{T<:AbstractFloat} <: AbstractNonlinearTSModel
     end
 end
 
-function _with_dates(m::MSRegModel{T}, dts::Union{Nothing,Vector{String}}) where {T}
-    MSRegModel{T}(m.model_type, m.y, m.X, m.k_regimes, m.p, m.mu, m.coefs,
+function _with_dates(m::MSModel{T}, dts::Union{Nothing,Vector{String}}) where {T}
+    MSModel{T}(m.model_type, m.y, m.X, m.k_regimes, m.p, m.mu, m.coefs,
                   m.se_coefs, m.ar, m.se_ar, m.sigma2, m.se_sigma2, m.P,
                   m.ergodic, m.expected_durations, m.filtered_prob,
                   m.smoothed_prob, m.residuals, m.loglik, m.aic, m.bic,
@@ -748,7 +794,7 @@ function _with_dates(m::MSRegModel{T}, dts::Union{Nothing,Vector{String}}) where
                   fitted=m.fitted, fitted_filtered=m.fitted_filtered, dates=dts)
 end
 
-function Base.show(io::IO, m::MSRegModel{T}) where {T}
+function Base.show(io::IO, m::MSModel{T}) where {T}
     K = m.k_regimes
     header = m.model_type === :ms_ar ?
         "Markov-Switching AR($(m.p)) — $(K) regimes (Hamilton 1989)" :
@@ -820,20 +866,20 @@ function Base.show(io::IO, m::MSRegModel{T}) where {T}
 end
 
 """
-    report(m::MSRegModel)
+    report(m::MSModel)
 
 Print per-regime coefficient (or switching-mean) blocks, regime variances, the
 Markov transition matrix with its ergodic distribution and expected regime
 durations, and the log-likelihood / information criteria.
 """
-report(m::MSRegModel) = show(stdout, m)
-report(io::IO, m::MSRegModel) = show(io, m)
+report(m::MSModel) = show(stdout, m)
+report(io::IO, m::MSModel) = show(io, m)
 
-StatsAPI.nobs(m::MSRegModel) = m.n
-StatsAPI.residuals(m::MSRegModel) = m.residuals
+StatsAPI.nobs(m::MSModel) = m.n
+StatsAPI.residuals(m::MSModel) = m.residuals
 
 """
-    fitted(m::MSRegModel) -> Vector{T}
+    fitted(m::MSModel) -> Vector{T}
 
 Regime-probability-weighted conditional mean
 
@@ -846,10 +892,10 @@ the standard smoothed fitted value in applied Markov-switching work. Weighted by
 
 For the real-time analogue use [`predict`](@ref) with `probs=:filtered`.
 """
-StatsAPI.fitted(m::MSRegModel) = m.fitted
+StatsAPI.fitted(m::MSModel) = m.fitted
 
 """
-    predict(m::MSRegModel; probs=:smoothed) -> Vector{T}
+    predict(m::MSModel; probs=:smoothed) -> Vector{T}
 
 In-sample conditional mean of a Markov-switching model.
 
@@ -863,23 +909,23 @@ In-sample conditional mean of a Markov-switching model.
     `y - predict(m; probs=:filtered)` is **not** `residuals(m)`. The published residuals are
     the smoothed-weighted ones; the filtered mean uses strictly less information and differs.
 """
-function StatsAPI.predict(m::MSRegModel{T}; probs::Symbol=:smoothed) where {T}
+function StatsAPI.predict(m::MSModel{T}; probs::Symbol=:smoothed) where {T}
     probs in (:smoothed, :filtered) ||
         throw(ArgumentError("probs must be :smoothed or :filtered; got :$probs"))
     probs === :smoothed && return m.fitted
     isempty(m.fitted_filtered) && throw(ArgumentError(
-        "this MSRegModel carries no filtered fitted values (it was built without them)"))
+        "this MSModel carries no filtered fitted values (it was built without them)"))
     return m.fitted_filtered
 end
-StatsAPI.loglikelihood(m::MSRegModel) = m.loglik
-StatsAPI.aic(m::MSRegModel) = m.aic
-StatsAPI.bic(m::MSRegModel) = m.bic
-StatsAPI.dof(m::MSRegModel) = m.n_params
-StatsAPI.coef(m::MSRegModel) =
+StatsAPI.loglikelihood(m::MSModel) = m.loglik
+StatsAPI.aic(m::MSModel) = m.aic
+StatsAPI.bic(m::MSModel) = m.bic
+StatsAPI.dof(m::MSModel) = m.n_params
+StatsAPI.coef(m::MSModel) =
     m.model_type === :ms_ar ? vcat(m.mu, m.ar) : vec(m.coefs)
 
-"""Confidence intervals for MSRegModel coefficients (default 68%)."""
-function StatsAPI.confint(m::MSRegModel{T}; level::Real=DEFAULT_CI_MACRO) where {T}
+"""Confidence intervals for MSModel coefficients (default 68%)."""
+function StatsAPI.confint(m::MSModel{T}; level::Real=DEFAULT_CI_MACRO) where {T}
     lv = _validate_conf_level(level)
     b = StatsAPI.coef(m)
     if m.model_type === :ms_ar

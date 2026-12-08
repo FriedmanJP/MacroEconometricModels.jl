@@ -188,7 +188,7 @@ import ForwardDiff
 
         model = estimate_midas(y, x; m=m, K=K, weights=:expalmon, p_ar=1)
 
-        @test model isa MidasModel
+        @test model isa MIDASModel
         @test model.converged
         # Recovered weight curve matches the DGP (identified through normalization).
         @test norm(model.w - w_true) < 0.04
@@ -215,7 +215,7 @@ import ForwardDiff
         # ------- forecast: point + NLS prediction interval -------
         Xnew = randn(rng, K)                 # fresh HF block, most-recent-first
         fc = forecast(model, Xnew)
-        @test fc isa MidasForecast
+        @test fc isa MIDASForecast
         @test length(fc.forecast) == 1
         @test fc.ci_lower[1] < fc.forecast[1] < fc.ci_upper[1]
         @test fc.se[1] > 0
@@ -240,12 +240,12 @@ import ForwardDiff
         y = 1.0 .+ 1.5 .* s .+ 0.15 .* randn(rng, T_lf)
 
         mb = estimate_midas(y, x; m=m, K=K, weights=:beta2, p_ar=0)
-        @test mb isa MidasModel
+        @test mb isa MIDASModel
         @test sum(mb.w) ≈ 1.0 atol = 1e-10
         @test mb.r2 > 0.7
 
         ma = estimate_midas(y, x; m=m, K=K, weights=:almon, p_ar=0, poly_degree=2)
-        @test ma isa MidasModel
+        @test ma isa MIDASModel
         @test sum(ma.w) ≈ 1.0 atol = 1e-10
         @test length(ma.theta) == 3   # degree 2 ⇒ 3 params
     end

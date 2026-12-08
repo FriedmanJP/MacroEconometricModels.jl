@@ -499,7 +499,7 @@ end
 # ═══════════════════════════════════════════════════════════════════════════
 @testset "API full pipeline" begin
     @testset "trading day + Easter" begin
-        r = x13_filter(y_pos; frequency=12, trading_day=true, easter=true)
+        r = filter_x13(y_pos; frequency=12, trading_day=true, easter=true)
         @test r isa X13FilterResult{Float64}
         @test length(r.trend) == n
     end
@@ -507,50 +507,50 @@ end
     @testset "outlier detection with custom cv" begin
         y_ol = copy(y_monthly)
         y_ol[50] += 100.0
-        r = x13_filter(y_ol; frequency=12, outliers=true, critical_value=2.5)
+        r = filter_x13(y_ol; frequency=12, outliers=true, critical_value=2.5)
         @test r isa X13FilterResult{Float64}
     end
 
     @testset "X-11 only (no SEATS)" begin
-        r = x13_filter(y_monthly; frequency=12, method=:x11)
+        r = filter_x13(y_monthly; frequency=12, method=:x11)
         @test r.method == :x11
     end
 
     @testset "SEATS only" begin
-        r = x13_filter(y_monthly; frequency=12, method=:seats)
+        r = filter_x13(y_monthly; frequency=12, method=:seats)
         @test r.method == :seats
     end
 
     @testset "log transform explicit" begin
-        r = x13_filter(y_pos; frequency=12, transform=:log)
+        r = filter_x13(y_pos; frequency=12, transform=:log)
         @test r.transform == :log
         @test all(isfinite, r.trend)
         @test all(r.trend .> 0)  # T159: log-transform of positive data ⇒ positive trend (observed [16.9, 60.2])
     end
 
     @testset "auto transform positive data" begin
-        r = x13_filter(y_pos; frequency=12, transform=:auto)
+        r = filter_x13(y_pos; frequency=12, transform=:auto)
         @test r.transform in [:log, :none]
     end
 
     @testset "no transform" begin
-        r = x13_filter(y_monthly; frequency=12, transform=:none)
+        r = filter_x13(y_monthly; frequency=12, transform=:none)
         @test r.transform == :none
     end
 
     @testset "quarterly full pipeline" begin
-        r = x13_filter(y_quarterly; frequency=4, method=:x11)
+        r = filter_x13(y_quarterly; frequency=4, method=:x11)
         @test r.frequency == 4
         @test r isa X13FilterResult{Float64}
     end
 
     @testset "quarterly SEATS" begin
-        r = x13_filter(y_quarterly; frequency=4, method=:seats)
+        r = filter_x13(y_quarterly; frequency=4, method=:seats)
         @test r.frequency == 4
     end
 
     @testset "quarterly with trading day + Easter" begin
-        r = x13_filter(y_quarterly; frequency=4, trading_day=true, easter=true)
+        r = filter_x13(y_quarterly; frequency=4, trading_day=true, easter=true)
         @test r isa X13FilterResult{Float64}
     end
 end

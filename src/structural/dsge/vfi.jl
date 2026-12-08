@@ -381,7 +381,7 @@ function vfi_solver(spec::_CompiledSpec{T};
         if verbose
             @info "VFI iteration $k: ||ΔV||_∞ = $sup_norm"
         elseif get_log_level() <= Logging.Debug
-            with_min_level(() -> @debug("VFI iteration $k: ||ΔV||_∞ = $sup_norm"), Logging.Debug)
+            with_log_level(() -> @debug("VFI iteration $k: ||ΔV||_∞ = $sup_norm"), Logging.Debug)
         else
             @debug "VFI iteration $k: ||ΔV||_∞ = $sup_norm"
         end

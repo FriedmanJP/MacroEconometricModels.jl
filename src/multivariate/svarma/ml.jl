@@ -752,7 +752,7 @@ function _svarma_ml_estimate(Y::Matrix{T}, p::Int, q::Int;
             bw = if isempty(active_cols)
                 2 * q + 2
             else
-                min(max(2 * q + 2, optimal_bandwidth_nw(Matrix{T}(@view G_t[:, active_cols]); kernel=:bartlett)), 6)
+                min(max(2 * q + 2, optimal_bandwidth_andrews(Matrix{T}(@view G_t[:, active_cols]); kernel=:bartlett)), 6)
             end
             Matrix{T}(lrcov(Matrix{T}(G_t); kernel=:bartlett, bandwidth=bw, demean=false)) .* T(T_eff)
         end

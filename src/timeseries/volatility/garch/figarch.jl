@@ -213,18 +213,18 @@ report(m)
 m.d            # long-memory parameter
 ```
 """
-function estimate_figarch(r::AbstractVector{T}; p::Int=1, q::Int=1, d0::Real=0.4,
-                          truncation::Int=1000, dist::Symbol=:normal,
+function estimate_figarch(r::AbstractVector{T}, p::Int=1, q::Int=1; d0::Real=0.4,
+                          trunc_lag::Int=1000, dist::Symbol=:normal,
                           max_iter::Int=1000) where {T<:AbstractFloat}
     _validate_data(r, "r")
     _validate_volatility_inputs(r, p, q)
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     dist === :normal || throw(ArgumentError("estimate_figarch only supports dist=:normal (Gaussian QMLE), got :$dist"))
-    truncation >= 1 || throw(ArgumentError("truncation must be ≥ 1, got $truncation"))
+    trunc_lag >= 1 || throw(ArgumentError("trunc_lag must be ≥ 1, got $trunc_lag"))
     (0 < d0 < 1) || throw(ArgumentError("d0 must be in (0,1), got $d0"))
     y = Vector{T}(r)
     n = length(y)
-    K = min(truncation, n - 1)              # cannot use more lags than available edge
+    K = min(trunc_lag, n - 1)               # cannot use more lags than available edge
 
     # --- initial parameters (optimization space) --------------------------------
     mu0 = mean(y)
@@ -276,7 +276,8 @@ function estimate_figarch(r::AbstractVector{T}; p::Int=1, q::Int=1, d0::Real=0.4
                     iters, param_vcov)
 end
 
-estimate_figarch(r::AbstractVector; kwargs...) = estimate_figarch(Float64.(r); kwargs...)
+estimate_figarch(r::AbstractVector, p::Int=1, q::Int=1; kwargs...) =
+    estimate_figarch(Float64.(r), p, q; kwargs...)
 
 """
     StatsAPI.stderror(m::FIGARCHModel{T}; cov_type=:robust) -> Vector{T}
@@ -458,18 +459,18 @@ report(m)
 m.gamma        # magnitude / leverage coefficient
 ```
 """
-function estimate_fiegarch(r::AbstractVector{T}; p::Int=1, q::Int=1, d0::Real=0.4,
-                           truncation::Int=1000, dist::Symbol=:normal,
+function estimate_fiegarch(r::AbstractVector{T}, p::Int=1, q::Int=1; d0::Real=0.4,
+                           trunc_lag::Int=1000, dist::Symbol=:normal,
                            max_iter::Int=1000) where {T<:AbstractFloat}
     _validate_data(r, "r")
     _validate_volatility_inputs(r, p, q)
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     dist === :normal || throw(ArgumentError("estimate_fiegarch only supports dist=:normal (Gaussian QMLE), got :$dist"))
-    truncation >= 1 || throw(ArgumentError("truncation must be ≥ 1, got $truncation"))
+    trunc_lag >= 1 || throw(ArgumentError("trunc_lag must be ≥ 1, got $trunc_lag"))
     (0 < d0 < 1) || throw(ArgumentError("d0 must be in (0,1), got $d0"))
     y = Vector{T}(r)
     n = length(y)
-    K = min(truncation, n - 1)
+    K = min(trunc_lag, n - 1)
 
     mu0 = mean(y)
     var0 = var(y .- mu0; corrected=false)
@@ -514,7 +515,8 @@ function estimate_fiegarch(r::AbstractVector{T}; p::Int=1, q::Int=1, d0::Real=0.
                      iters, param_vcov)
 end
 
-estimate_fiegarch(r::AbstractVector; kwargs...) = estimate_fiegarch(Float64.(r); kwargs...)
+estimate_fiegarch(r::AbstractVector, p::Int=1, q::Int=1; kwargs...) =
+    estimate_fiegarch(Float64.(r), p, q; kwargs...)
 
 """
     StatsAPI.stderror(m::FIEGARCHModel{T}; cov_type=:robust) -> Vector{T}

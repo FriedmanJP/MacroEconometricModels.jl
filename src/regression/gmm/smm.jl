@@ -314,7 +314,7 @@ Internal: long-run covariance of the per-observation moment contributions `H`
 function _moment_covariance(H::AbstractMatrix{T};
                              hac::Bool=true, bandwidth::Int=0) where {T<:AbstractFloat}
     if hac
-        long_run_covariance(H; bandwidth=bandwidth, kernel=:bartlett)
+        lrcov(H; bandwidth=(bandwidth == 0 ? :andrews : bandwidth), kernel=:bartlett)
     else
         Hc = H .- mean(H, dims=1)
         (Hc' * Hc) / size(H, 1)

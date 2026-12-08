@@ -587,11 +587,11 @@ import Tables
         rng = Xoshiro(7125)  # DGP-01: explicit rng
         y = cumsum(randn(rng, 200))
         redirect_stdout(devnull) do
-            report(hp_filter(y))
-            report(hamilton_filter(y))
-            report(beveridge_nelson(y))
-            report(baxter_king(y))
-            report(boosted_hp(y))
+            report(filter_hp(y))
+            report(filter_hamilton(y))
+            report(filter_beveridge_nelson(y))
+            report(filter_baxter_king(y))
+            report(filter_boosted_hp(y))
         end
         @test true
     end
@@ -769,7 +769,7 @@ import Tables
         @test occursin("SVAR Restrictions", out)
 
         # NeweyWestEstimator (positional args: bandwidth, kernel, prewhiten)
-        nw = NeweyWestEstimator{Float64}(0, :bartlett, false)
+        nw = NeweyWestEstimator(0, :bartlett, false)
         io = IOBuffer()
         show(io, nw)
         out = String(take!(io))
@@ -784,7 +784,7 @@ import Tables
         @test occursin("White", out)
 
         # DriscollKraayEstimator (positional args: bandwidth, kernel)
-        dk = DriscollKraayEstimator{Float64}(5, :bartlett)
+        dk = DriscollKraayEstimator(5, :bartlett)
         io = IOBuffer()
         show(io, dk)
         out = String(take!(io))
@@ -859,7 +859,7 @@ import Tables
 
         # refs for filter types
         y = cumsum(randn(rng, 200))
-        for f in [hp_filter(y), hamilton_filter(y)]
+        for f in [filter_hp(y), filter_hamilton(y)]
             r = sprint(io -> refs(io, f))
             @test r isa String
             @test !isempty(r)
@@ -1217,7 +1217,7 @@ import Tables
         end
 
         # StateSpaceModel (fitted + unfitted)
-        ssm = local_level(load_example(:nile))
+        ssm = estimate_local_level(load_example(:nile))
         ssm_spec = StateSpaceModel(reshape([1.0], 1, 1), reshape([1.0], 1, 1),
                                    reshape([1.0], 1, 1), reshape([1.0], 1, 1))
         for obj in (ssm, ssm_spec), be in (:text, :latex, :html)

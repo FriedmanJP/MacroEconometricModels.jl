@@ -71,8 +71,8 @@ export nowcast_news
 # Nowcast/forecast dispatch
 export nowcast
 
-# Panel balancing
-export balance_panel
+# Panel & series balancing
+export balance_panel, balance_series
 
 # =============================================================================
 # Exports - DSGE Models
@@ -535,7 +535,8 @@ export QuantileFactorPanelModel, estimate_xtqreg_factors
 # Exports - Utility Functions
 # =============================================================================
 
-export get_log_level, set_log_level, with_min_level  # structured-logging facade (#348, #1012)
+export get_log_level, set_log_level, with_log_level  # structured-logging facade (#348, #1012, #1024)
+export AbstractStateSpaceModel, ReproFieldDiff       # API-02 (#1024)
 export robust_inv
 export safe_cholesky
 export safe_cholesky_jitter
@@ -556,8 +557,8 @@ export estimate_lp_multi, estimate_lp_cholesky, compare_var_lp
 export structural_lp
 
 # HAC covariance estimators
-export newey_west, white_vcov, driscoll_kraay, optimal_bandwidth_nw
-export robust_vcov, long_run_variance, long_run_covariance
+export newey_west, white_vcov, driscoll_kraay, optimal_bandwidth_andrews
+export robust_vcov
 export register_cov_estimator!
 
 # Long-run variance toolkit (EV-12)
@@ -674,11 +675,11 @@ export select_arima_order, auto_arima, ic_table
 
 # ARFIMA — fractional integration (EV-13, #421)
 export estimate_arfima, ARFIMAModel
-export gph_test, local_whittle, GPHResult, LocalWhittleResult
+export test_gph, test_local_whittle, GPHResult, LocalWhittleResult
 
 # State-space module (EV-37, #445): public Kalman MLE + TVP regression
-export StateSpaceModel, SteadyStateKalman, steady_state_kalman
-export estimate_statespace, estimate_tvp_reg, local_level, local_linear_trend
+export StateSpaceModel, StateSpaceForecast, SteadyStateKalman, steady_state_kalman
+export estimate_statespace, estimate_tvp_reg, estimate_local_level, estimate_local_linear_trend
 
 # =============================================================================
 # Exports - Non-Gaussian VAR Identification
@@ -756,13 +757,13 @@ export arch_lm_test, ljung_box_squared
 # GARCH types and estimation
 export GARCHModel, EGARCHModel, GJRGARCHModel
 export estimate_garch, estimate_egarch, estimate_gjr_garch
-export estimate_garch_midas, GarchMidasModel   # EV-02 (#410): GARCH-MIDAS
+export estimate_garch_midas, GARCHMIDASModel, GARCHMIDASForecast, MGARCHForecast   # EV-02 (#410), API-02 (#1024)
 export estimate_figarch, estimate_fiegarch, FIGARCHModel, FIEGARCHModel   # EV-14 (#422): FIGARCH/FIEGARCH
 export news_impact_curve
 # EV-15 (#423): IGARCH / Component-GARCH / APARCH + volatility misspecification tests
 export IGARCHModel, CGARCHModel, APARCHModel
 export estimate_igarch, estimate_cgarch, estimate_aparch
-export component_variances, sign_bias_test, nyblom_test
+export component_variances, test_sign_bias, test_nyblom, SignBiasTestResult, NyblomTestResult
 
 # Multivariate GARCH (EV-16, #424): CCC / DCC / BEKK
 export AbstractMGARCHModel, MGARCHModel
@@ -782,12 +783,12 @@ export arch_order, garch_order, persistence, halflife, unconditional_variance
 
 export AbstractNonlinearTSModel
 export ThresholdModel, ThresholdForecast, HansenLinearityTest
-export estimate_threshold, estimate_setar, hansen_linearity_test
+export estimate_threshold, estimate_setar, test_hansen_linearity
 # EV-06: smooth-transition autoregression (STAR/LSTR1/LSTR2/ESTR)
 export STARModel, STARForecast
-export estimate_star, star_linearity_test
+export estimate_star, test_star_linearity, STARLinearityTest
 # EV-07: Markov-switching regression / mean-switching AR (Hamilton 1989; Kim 1994)
-export MSRegModel, MSForecast
+export MSModel, MSForecast
 export estimate_ms, estimate_ms_ar
 
 # =============================================================================
@@ -816,13 +817,13 @@ export cross_spectrum, coherence, phase, gain
 export band_power
 
 # Filtering
-export ideal_bandpass, transfer_function
+export filter_bandpass, BandpassFilterResult, transfer_function
 
 # Portmanteau & serial correlation tests
 export LjungBoxResult, BoxPierceResult, DurbinWatsonResult
 export FisherTestResult, BartlettWhiteNoiseResult
 export ljung_box_test, box_pierce_test, durbin_watson_test
-export fisher_test, bartlett_white_noise_test
+export test_fisher, test_bartlett_white_noise
 # BDS independence test (EV-28, #436)
 export bds_test, BDSResult
 
@@ -834,12 +835,12 @@ export bds_test, BDSResult
 export AbstractFilterResult
 
 # Result types
-export HPFilterResult, HamiltonFilterResult, BeveridgeNelsonResult
-export BaxterKingResult, BoostedHPResult, X13FilterResult
+export HPFilterResult, HamiltonFilterResult, BeveridgeNelsonFilterResult
+export BaxterKingFilterResult, BoostedHPFilterResult, X13FilterResult
 
 # Filter functions
-export hp_filter, hamilton_filter, beveridge_nelson, baxter_king, boosted_hp
-export x13_filter
+export filter_hp, filter_hamilton, filter_beveridge_nelson, filter_baxter_king, filter_boosted_hp
+export filter_x13
 
 # Accessors
 export trend, cycle, seasonal, adjusted
@@ -866,7 +867,7 @@ export Frequency, Daily, Monthly, Quarterly, Yearly, Mixed, Other
 # Constructors and accessors
 export varnames, frequency, time_index, obs_id, rename_vars!
 export set_time_index!, set_obs_id!, desc, vardesc, set_desc!, with_desc, set_vardesc!, dates, set_dates!, with_dates, time_labels
-export xtset, isbalanced, groups, ngroups, group_data, panel_summary
+export xtset, isbalanced, groups, ngroups, group_data, PanelSummary, panel_summary
 export panel_lag, panel_lead, panel_diff, add_panel_lag, add_panel_lead, add_panel_diff
 
 # Validation
@@ -885,7 +886,7 @@ export to_matrix, to_vector
 export load_example
 
 # Simulation DGPs (public simulators, ex-test/dgp)
-export dgp_var, lyapunov_gamma0, var_irf, var_fevd, var_hd
+export dgp_var, true_lyapunov_gamma0, true_var_irf, true_var_fevd, true_var_hd
 export dgp_nongaussian_var, dgp_heteroskedastic_var, dgp_ssvarma
 export dgp_arima, dgp_trend_cycle, dgp_ar2_peak, dgp_lagged_pair, dgp_state_space, dgp_unit_root_pair
 export dgp_vecm, dgp_cointreg, dgp_panel_var, dgp_ardl, dgp_nardl, dgp_pmg
@@ -896,7 +897,7 @@ export dgp_lp_iv, dgp_state_dependent_var, dgp_propensity, dgp_hac
 export dgp_cross_section, dgp_panel, dgp_staggered_did
 export dgp_regime_switching
 export dgp_gmm, dgp_pce_draws, dgp_dsge_observed
-export arma_spectrum, mm_aggregate, logit_ame, probit_ame
+export true_arma_spectrum, true_mm_aggregate, true_logit_ame, true_probit_ame
 
 # =============================================================================
 # Exports - Cross-Sectional Regression
@@ -956,15 +957,15 @@ export recursive_residuals, cusum_test, cusumsq_test, chow_test, influence_stats
 # Exports — MIDAS Regression (EV-01)
 # =============================================================================
 
-export estimate_midas, MidasModel, MidasForecast, midas_weights
+export estimate_midas, MIDASModel, MIDASForecast, midas_weights
 
 # =============================================================================
 # Exports — ARDL & Bounds Test (EV-08, #416)
 # =============================================================================
 
-export estimate_ardl, bounds_test, long_run, ecm_form, ARDLModel, ARDLLongRun, ARDLBoundsTest
+export estimate_ardl, test_bounds, long_run, ecm_form, ARDLModel, ARDLLongRun, ARDLBoundsTest
 # NARDL — nonlinear (asymmetric) ARDL (EV-09, #417)
-export estimate_nardl, symmetry_test, dynamic_multipliers,
+export estimate_nardl, test_symmetry, dynamic_multipliers,
        NARDLModel, NARDLSymmetryTest, NARDLMultipliers
 
 # =============================================================================
@@ -977,8 +978,8 @@ export estimate_pmg, PMGModel
 # Exports — Forecast Evaluation & Combination (EV-39, #447)
 # =============================================================================
 
-export forecast_evaluate, diebold_mariano, clark_west, mincer_zarnowitz,
-       forecast_encompassing, combine_forecasts,
+export forecast_evaluate, test_diebold_mariano, test_clark_west, test_mincer_zarnowitz,
+       test_encompassing, combine_forecasts,
        ForecastEvaluation, DMTestResult, ClarkWestResult, MincerZarnowitzResult,
        ForecastEncompassingResult, ForecastCombination
 

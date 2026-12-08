@@ -1209,7 +1209,7 @@ end
         Y[45:50, 2] .= NaN
 
         ts = TimeSeriesData(Y)
-        ts_bal = balance_panel(ts; r=1, p=1)
+        ts_bal = balance_series(ts; r=1, p=1)
 
         @test !any(isnan, ts_bal.data)
         @test ts_bal isa TimeSeriesData{Float64}
@@ -1221,7 +1221,7 @@ end
         rng = Random.Xoshiro(2100)
         Y = randn(rng, 30, 2)
         ts = TimeSeriesData(Y)
-        ts_bal = balance_panel(ts; r=1)
+        ts_bal = balance_series(ts; r=1)
         @test ts_bal === ts  # same object (no copy needed)
     end
 
@@ -1230,7 +1230,7 @@ end
         Y = randn(rng, 30, 3)
         Y[25:30, 1] .= NaN
         ts = TimeSeriesData(Y)
-        @test_throws ArgumentError balance_panel(ts; method=:foo)
+        @test_throws ArgumentError balance_series(ts; method=:foo)
     end
 end
 

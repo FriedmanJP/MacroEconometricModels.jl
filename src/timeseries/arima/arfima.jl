@@ -288,8 +288,9 @@ println(m.d)          # ≈ long-memory parameter
 """
 function estimate_arfima(y::AbstractVector{T}, p::Int, q::Int;
                          method::Symbol=:css, d0::Union{Nothing,Real}=nothing,
-                         trunc::Int=200, max_iter::Int=500,
+                         trunc_lag::Int=200, max_iter::Int=500,
                          dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+    trunc = trunc_lag
     _validate_data(y, "y")
     _validate_arima_inputs(y, p, 0, q)
     dates !== nothing && length(dates) != length(y) && throw(ArgumentError(
@@ -303,7 +304,7 @@ function estimate_arfima(y::AbstractVector{T}, p::Int, q::Int;
     # Starting values
     if d0 === nothing
         dstart = try
-            clamp(T(gph_test(y_vec).d), T(-0.45), T(0.45))
+            clamp(T(test_gph(y_vec).d), T(-0.45), T(0.45))
         catch
             T(0.1)
         end
@@ -410,7 +411,7 @@ function _periodogram(x::Vector{T}) where {T<:AbstractFloat}
 end
 
 """
-    gph_test(y; m=:default, trim=0) -> GPHResult
+    test_gph(y; m=:default, trim=0) -> GPHResult
 
 Geweke & Porter-Hudak (1983) log-periodogram estimator of the fractional integration
 order d. Regresses log I(λ_j) on the regressor uⱼ = −log(4 sin²(λ_j/2)) over the first
@@ -419,7 +420,7 @@ frequencies. d̂ is the slope; asymptotic SE = π/√(6 Σ(uⱼ−ū)²).
 
 Tests H₀: d = 0 (no long memory) with a two-sided normal z.
 """
-function gph_test(y::AbstractVector{T}; m::Union{Symbol,Int}=:default, trim::Int=0) where {T<:AbstractFloat}
+function test_gph(y::AbstractVector{T}; m::Union{Symbol,Int}=:default, trim::Int=0) where {T<:AbstractFloat}
     yv = Vector{T}(y)
     n = length(yv)
     n < 8 && throw(ArgumentError("Series too short for GPH (n=$n)."))
@@ -444,24 +445,24 @@ function gph_test(y::AbstractVector{T}; m::Union{Symbol,Int}=:default, trim::Int
     GPHResult{T}(dhat, se, tstat, T(pval), length(u), n, trim)
 end
 
-gph_test(y::AbstractVector; kwargs...) = gph_test(Float64.(y); kwargs...)
+test_gph(y::AbstractVector; kwargs...) = test_gph(Float64.(y); kwargs...)
 
 # =============================================================================
 # Local Whittle estimator (Robinson 1995)
 # =============================================================================
 
 """
-    local_whittle(y; m=:default) -> LocalWhittleResult
+    test_local_whittle(y; m=:default, max_iter=1000) -> LocalWhittleResult
 
-Robinson (1995) semiparametric (local Whittle) estimator of d. Minimizes
+Robinson (1995) semiparametric (local Whittle) estimator & test of d. Minimizes
 
     R(d) = log( m⁻¹ Σ_{j=1}^m λ_j^{2d} I(λ_j) ) − 2d·m⁻¹ Σ_{j=1}^m log λ_j
 
 over the first `m` Fourier frequencies (default m = ⌊√T⌋) via a bounded 1-D search.
 Asymptotic SE = 1/(2√m). Tests H₀: d = 0 with a two-sided normal z.
 """
-function local_whittle(y::AbstractVector{T}; m::Union{Symbol,Int}=:default,
-                       max_iter::Int=1000) where {T<:AbstractFloat}
+function test_local_whittle(y::AbstractVector{T}; m::Union{Symbol,Int}=:default,
+                            max_iter::Int=1000) where {T<:AbstractFloat}
     yv = Vector{T}(y)
     n = length(yv)
     n < 8 && throw(ArgumentError("Series too short for local Whittle (n=$n)."))
@@ -476,7 +477,7 @@ function local_whittle(y::AbstractVector{T}; m::Union{Symbol,Int}=:default,
     mlogl = mean(loglam)
     R = d -> log(mean(λ .^ (2d) .* Ij)) - 2 * d * mlogl
     res = _minimize_1d(R, -0.49, 0.99; iterations=max_iter)
-    res.converged || _warn_nonconvergence("local_whittle", res.iterations, max_iter;
+    res.converged || _warn_nonconvergence("test_local_whittle", res.iterations, max_iter;
                                           metric=res.minimum)
     dhat = T(res.minimizer)
     se = one(T) / (2 * sqrt(T(mm)))
@@ -485,7 +486,7 @@ function local_whittle(y::AbstractVector{T}; m::Union{Symbol,Int}=:default,
     LocalWhittleResult{T}(dhat, se, tstat, T(pval), mm, n, T(res.minimum))
 end
 
-local_whittle(y::AbstractVector; kwargs...) = local_whittle(Float64.(y); kwargs...)
+test_local_whittle(y::AbstractVector; kwargs...) = test_local_whittle(Float64.(y); kwargs...)
 
 # =============================================================================
 # StatsAPI fit interface

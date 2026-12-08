@@ -269,7 +269,7 @@ end
         @test_throws ArgumentError M._filter_data_json(tr, cyc; original=collect(1.0:5.0), offset=2)
 
         # Hamilton with offset>0 and no original ⇒ Original omitted + note, no "orig" key
-        y = cumsum(randn(200)); r = hamilton_filter(y)
+        y = cumsum(randn(200)); r = filter_hamilton(y)
         p = plot_result(r)
         @test occursin("original not supplied", p.html)
         for (nm, lit) in extract_json_blocks(p.html)
@@ -1461,7 +1461,7 @@ end
         @test occursin("\"value\":0", p_fc.html)
 
         ts1 = TimeSeriesData(cumsum(randn(rng, T_cal)); varname="GDP", frequency=Quarterly, dates=qdates)
-        hp = hp_filter(ts1)
+        hp = filter_hp(ts1)
         p_hp = plot_result(hp; dates=qdates, shade=[("2007Q4", "2009Q2")])
         check_plot(p_hp); assert_all_json_valid(p_hp)
         @test occursin("2007Q4", p_hp.html)

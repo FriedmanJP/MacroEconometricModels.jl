@@ -15,7 +15,7 @@
 # Trend-Cycle Estimation", Springer.
 
 """
-    x13_filter(y; frequency=12, method=:seats, kwargs...) -> X13FilterResult{T}
+    filter_x13(y; frequency=12, method=:seats, kwargs...) -> X13FilterResult{T}
 
 X-13ARIMA-SEATS seasonal adjustment.
 
@@ -31,7 +31,7 @@ X-11 (iterative moving average) or SEATS (spectral decomposition).
 - `method::Symbol=:seats`: Preferred decomposition (`:seats` or `:x11`; both are computed, this selects the output)
 - `start::Tuple{Int,Int}=(1,1)`: Start date as (year, period)
 - `transform::Symbol=:auto`: Pre-transformation (`:auto`, `:log`, or `:none`)
-- `model::Symbol=:auto`: ARIMA model (`:auto` for automatic identification)
+- `model::Union{Symbol,NTuple{6,Int}}=:auto`: ARIMA model (`:auto` for automatic identification, or explicit `(p,d,q,P,D,Q)` tuple)
 - `trading_day::Bool=false`: Include trading day regressors
 - `easter::Bool=false`: Include Easter effect regressor
 - `outliers::Bool=true`: Detect additive outliers, level shifts, temporary changes
@@ -49,17 +49,17 @@ An `X13FilterResult{T}` with fields:
 # Examples
 ```julia
 y = 100.0 .+ 10.0 .* sin.(2π .* (1:120) ./ 12) .+ randn(120)
-r = x13_filter(y; frequency=12)
+r = filter_x13(y; frequency=12)
 report(r)
 sa = r.adjusted    # seasonally adjusted series
 ```
 """
-function x13_filter(y::AbstractVector{T};
+function filter_x13(y::AbstractVector{T};
                     frequency::Int=12,
                     method::Symbol=:seats,
                     start::Tuple{Int,Int}=(1,1),
                     transform::Symbol=:auto,
-                    model::Symbol=:auto,
+                    model::Union{Symbol,NTuple{6,Int}}=:auto,
                     trading_day::Bool=false,
                     easter::Bool=false,
                     easter_window::Int=8,
@@ -68,16 +68,27 @@ function x13_filter(y::AbstractVector{T};
                     dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     n = length(y)
     n < 3 * frequency && throw(ArgumentError(
-        "x13_filter requires at least 3 × frequency = $(3 * frequency) observations, got $n"))
+        "filter_x13 requires at least 3 × frequency = $(3 * frequency) observations, got $n"))
     frequency ∉ (4, 12) && throw(ArgumentError(
-        "x13_filter supports frequency 4 (quarterly) or 12 (monthly), got $frequency"))
+        "filter_x13 supports frequency 4 (quarterly) or 12 (monthly), got $frequency"))
     method ∉ (:seats, :x11) && throw(ArgumentError(
         "method must be :seats or :x11, got :$method"))
+    transform ∉ (:auto, :none, :log) && throw(ArgumentError(
+        "transform must be :auto, :none, or :log, got :$transform"))
+    if model isa Symbol
+        model === :auto || throw(ArgumentError(
+            "model must be :auto or a 6-tuple (p,d,q,P,D,Q), got :$model"))
+        model_arg = :auto
+    else
+        all(>=(0), model) || throw(ArgumentError(
+            "model (p,d,q,P,D,Q) orders must be non-negative, got $model"))
+        model_arg = X13._X13ARIMASpec(model..., frequency)
+    end
 
     yf = Float64.(y)
 
     result = X13._x13_run(yf; frequency=frequency, start=start, transform=transform,
-                          model=model === :auto ? :auto : :auto,
+                          model=model_arg,
                           trading_day=trading_day, easter=easter, easter_window=easter_window,
                           outliers=outliers, critical_value=critical_value,
                           x11=true, seats=true)
@@ -106,7 +117,7 @@ function x13_filter(y::AbstractVector{T};
         adj_v = x.seasonally_adjusted
     else
         throw(ConvergenceError(
-            "x13_filter: X-13 decomposition failed — neither X-11 nor SEATS produced results."))
+            "filter_x13: X-13 decomposition failed — neither X-11 nor SEATS produced results."))
     end
 
     X13FilterResult{T}(
@@ -117,7 +128,7 @@ function x13_filter(y::AbstractVector{T};
     )
 end
 
-x13_filter(y::AbstractVector; kwargs...) = x13_filter(Float64.(y); kwargs...)
+filter_x13(y::AbstractVector; kwargs...) = filter_x13(Float64.(y); kwargs...)
 
 """
     seasonal(r::X13FilterResult) -> Vector

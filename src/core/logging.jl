@@ -11,7 +11,7 @@
 # bare `println`/`print` to `stdout`:
 #   - `@debug`  — verbose iteration traces (solver residuals, EGM/VFI progress).
 #                 OFF by default; opt in with `set_log_level(:debug)`,
-#                 `with_min_level(f, :debug)`, or `JULIA_DEBUG`.
+#                 `with_log_level(f, :debug)`, or `JULIA_DEBUG`.
 #   - `@info`   — high-level progress or explicit `verbose=true` solver traces.
 #   - `@warn`   — recoverable numerical issues.
 #   - `@error` / typed exceptions — genuine failures.
@@ -24,7 +24,7 @@ const _LOG_LEVEL = ScopedValue{Union{Nothing,Base.CoreLogging.LogLevel}}(nothing
 
 """
 Logger that forwards only records at or above `min_level` to `inner`, discarding
-lower-severity records. Lets [`with_min_level`](@ref) / `_suppress_warnings` hide
+lower-severity records. Lets [`with_log_level`](@ref) / `_suppress_warnings` hide
 `@warn`/`@info` in noisy Monte-Carlo/bootstrap loops while ALWAYS surfacing
 `@error` — unlike a `NullLogger`, which silently swallows errors too.
 """
@@ -55,13 +55,13 @@ end
     get_log_level() -> LogLevel
 
 Return the active `MacroEconometricModels` log level threshold: the task-scoped
-override from an enclosing [`with_min_level`](@ref) if active, otherwise the
+override from an enclosing [`with_log_level`](@ref) if active, otherwise the
 package-local default set by [`set_log_level`](@ref) (default `Logging.Info`).
 """
 get_log_level() = something(_LOG_LEVEL[], _LOG_LEVEL_DEFAULT[])
 
 """
-    with_min_level(f, level) -> f()
+    with_log_level(f, level) -> f()
 
 Run the zero-argument function `f` with a task-local minimum log level of `level`
 (both binding the package-local `ScopedValue` threshold and wrapping the current
@@ -74,13 +74,13 @@ use it to mute `@debug`/`@info`/`@warn` noise emitted inside a wrapped computati
 while ALWAYS surfacing `@error`, without touching `Logging.global_logger()`.
 
 ```julia
-with_min_level(Logging.Error) do
+with_log_level(Logging.Error) do
     # per-draw @warn noise from the bootstrap is hidden; a genuine @error still shows
     irf(model, 12; ci_method = :bootstrap, n_boot = 500)
 end
 ```
 """
-function with_min_level(f, level)
+function with_log_level(f, level)
     lvl = _log_level(level)
     return with(_LOG_LEVEL => lvl) do
         Base.CoreLogging.with_logger(f, _MinLevelLogger(Base.CoreLogging.current_logger(), lvl))
@@ -90,8 +90,8 @@ end
 """Suppress `@warn`/`@info` within `f()` while ALWAYS surfacing `@error`. Used in
 bootstrap / Monte-Carlo loops where per-draw warnings are noise but a genuine error must
 never be hidden (T145/#244 — the old `NullLogger` swallowed errors too). Thin alias for
-`with_min_level(f, Logging.Error)`."""
-_suppress_warnings(f) = with_min_level(f, Logging.Error)
+`with_log_level(f, Logging.Error)`."""
+_suppress_warnings(f) = with_log_level(f, Logging.Error)
 
 """
     set_log_level(level) -> LogLevel
@@ -103,7 +103,7 @@ resolved `Logging.LogLevel`. `level` is a `Symbol` (`:debug`, `:info`, `:warn`,
 Unlike mutating `Logging.global_logger()`, this only updates the package-local
 threshold so host IDE/notebook loggers and non-`MacroEconometricModels` modules
 remain completely untouched. For a task-local, concurrency-safe scoped change
-that restores automatically on exit, prefer [`with_min_level`](@ref).
+that restores automatically on exit, prefer [`with_log_level`](@ref).
 
 ```julia
 set_log_level(:debug)                 # show solver iteration traces
@@ -122,7 +122,7 @@ end
 
 Emit a standardized non-convergence warning from iterative estimators and solvers
 when `!converged`. Always fires without session-muting `maxlog` limits (unless
-muted by `set_log_level(:error)` or `with_min_level(..., Logging.Error)`).
+muted by `set_log_level(:error)` or `with_log_level(..., Logging.Error)`).
 """
 function _warn_nonconvergence(fn::AbstractString, iters::Integer, max_iter::Integer;
                               metric=nothing)

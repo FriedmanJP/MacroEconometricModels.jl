@@ -52,7 +52,7 @@ using MacroEconometricModels
         @test :conf_level in qreg_kw && :cov_type in qreg_kw && :max_iter in qreg_kw
         @test !(:alpha in qreg_kw) && !(:se in qreg_kw) && !(:maxiter in qreg_kw)
 
-        for fn in (bounds_test, cusum_test, cusumsq_test, chow_test)
+        for fn in (test_bounds, cusum_test, cusumsq_test, chow_test)
             kws = _all_kwargs(fn)
             @test :alpha in kws
             @test !(:level in kws)
@@ -77,7 +77,7 @@ using MacroEconometricModels
         @test !isdefined(MacroEconometricModels, :print_table)
 
         exported = Set(names(MacroEconometricModels; all=false))
-        for sym in (:get_log_level, :set_log_level, :with_min_level,
+        for sym in (:get_log_level, :set_log_level, :with_log_level,
                     :default_abstol, :default_reltol,
                     :coef_table, :long_table, :write_csv, :report)
             @test sym in exported

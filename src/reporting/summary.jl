@@ -548,28 +548,28 @@ report(r::HamiltonFilterResult) = report(stdout, r)
 report(io::IO, r::HamiltonFilterResult) = (show(io, r); nothing)
 
 """
-    report(r::BeveridgeNelsonResult)
+    report(r::BeveridgeNelsonFilterResult)
 
 Print Beveridge-Nelson decomposition summary.
 """
-report(r::BeveridgeNelsonResult) = report(stdout, r)
-report(io::IO, r::BeveridgeNelsonResult) = (show(io, r); nothing)
+report(r::BeveridgeNelsonFilterResult) = report(stdout, r)
+report(io::IO, r::BeveridgeNelsonFilterResult) = (show(io, r); nothing)
 
 """
-    report(r::BaxterKingResult)
+    report(r::BaxterKingFilterResult)
 
 Print Baxter-King band-pass filter summary.
 """
-report(r::BaxterKingResult) = report(stdout, r)
-report(io::IO, r::BaxterKingResult) = (show(io, r); nothing)
+report(r::BaxterKingFilterResult) = report(stdout, r)
+report(io::IO, r::BaxterKingFilterResult) = (show(io, r); nothing)
 
 """
-    report(r::BoostedHPResult)
+    report(r::BoostedHPFilterResult)
 
 Print boosted HP filter summary.
 """
-report(r::BoostedHPResult) = report(stdout, r)
-report(io::IO, r::BoostedHPResult) = (show(io, r); nothing)
+report(r::BoostedHPFilterResult) = report(stdout, r)
+report(io::IO, r::BoostedHPFilterResult) = (show(io, r); nothing)
 
 """
     report(r::X13FilterResult)

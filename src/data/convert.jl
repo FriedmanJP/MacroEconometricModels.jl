@@ -48,23 +48,12 @@ function to_vector(d::TimeSeriesData)
 end
 
 """
-    to_vector(d::TimeSeriesData, var::Int) -> Vector
+    to_vector(d::TimeSeriesData, var::Union{Int,Symbol,AbstractString}) -> Vector
 
-Return a single column by index.
+Return a single column by integer index, `Symbol`, or variable name.
 """
-function to_vector(d::TimeSeriesData, var::Int)
-    1 <= var <= d.n_vars || throw(BoundsError(d, var))
-    d.data[:, var]
-end
-
-"""
-    to_vector(d::TimeSeriesData, var::String) -> Vector
-
-Return a single column by name.
-"""
-function to_vector(d::TimeSeriesData, var::String)
-    idx = findfirst(==(var), d.varnames)
-    idx === nothing && throw(ArgumentError("Variable '$var' not found. Available: $(d.varnames)"))
+function to_vector(d::TimeSeriesData, var::Union{Int,Symbol,AbstractString})
+    idx = _resolve_col_index(d, var)
     d.data[:, idx]
 end
 
@@ -114,11 +103,11 @@ estimate_tvpvar(d::TimeSeriesData, p::Int; kwargs...) =
 estimate_bekk(d::TimeSeriesData; kwargs...) =
     estimate_bekk(to_matrix(d); kwargs...)
 
-estimate_ccc(d::TimeSeriesData; kwargs...) =
-    estimate_ccc(to_matrix(d); kwargs...)
+estimate_ccc(d::TimeSeriesData, p::Int=1, q::Int=1; kwargs...) =
+    estimate_ccc(to_matrix(d), p, q; kwargs...)
 
-estimate_dcc(d::TimeSeriesData; kwargs...) =
-    estimate_dcc(to_matrix(d); kwargs...)
+estimate_dcc(d::TimeSeriesData, p::Int=1, q::Int=1; kwargs...) =
+    estimate_dcc(to_matrix(d), p, q; kwargs...)
 
 # Cointegrating regression & Nonlinear ARDL
 estimate_cointreg(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
@@ -367,8 +356,8 @@ function estimate_threshold(y::TimeSeriesData, X::TimeSeriesData, q::TimeSeriesD
     dts === nothing ? m : _with_dates(m, dts)
 end
 
-function estimate_setar(d::TimeSeriesData, p::Int, delay=1; kwargs...)
-    m = estimate_setar(to_vector(d), p, delay; kwargs...)
+function estimate_setar(d::TimeSeriesData, p::Int; kwargs...)
+    m = estimate_setar(to_vector(d), p; kwargs...)
     dts = _ts_dates(d)
     dts === nothing ? m : _with_dates(m, dts)
 end
@@ -422,11 +411,11 @@ estimate_igarch(d::TimeSeriesData, p::Int=1, q::Int=1; kwargs...) =
 estimate_aparch(d::TimeSeriesData, p::Int=1, q::Int=1; kwargs...) =
     estimate_aparch(to_vector(d), p, q; kwargs...)
 
-estimate_figarch(d::TimeSeriesData; kwargs...) =
-    estimate_figarch(to_vector(d); kwargs...)
+estimate_figarch(d::TimeSeriesData, p::Int=1, q::Int=1; kwargs...) =
+    estimate_figarch(to_vector(d), p, q; kwargs...)
 
-estimate_fiegarch(d::TimeSeriesData; kwargs...) =
-    estimate_fiegarch(to_vector(d); kwargs...)
+estimate_fiegarch(d::TimeSeriesData, p::Int=1, q::Int=1; kwargs...) =
+    estimate_fiegarch(to_vector(d), p, q; kwargs...)
 
 estimate_cgarch(d::TimeSeriesData; kwargs...) =
     estimate_cgarch(to_vector(d); kwargs...)
@@ -442,23 +431,26 @@ estimate_sv(d::TimeSeriesData; kwargs...) =
     estimate_sv(to_vector(d); kwargs...)
 
 # Filters
-hp_filter(d::TimeSeriesData; kwargs...) =
-    hp_filter(to_vector(d); kwargs...)
+filter_hp(d::TimeSeriesData; kwargs...) =
+    filter_hp(to_vector(d); kwargs...)
 
-hamilton_filter(d::TimeSeriesData; kwargs...) =
-    hamilton_filter(to_vector(d); kwargs...)
+filter_hamilton(d::TimeSeriesData; kwargs...) =
+    filter_hamilton(to_vector(d); kwargs...)
 
-beveridge_nelson(d::TimeSeriesData; kwargs...) =
-    beveridge_nelson(to_vector(d); kwargs...)
+filter_beveridge_nelson(d::TimeSeriesData; kwargs...) =
+    filter_beveridge_nelson(to_vector(d); kwargs...)
 
-baxter_king(d::TimeSeriesData; kwargs...) =
-    baxter_king(to_vector(d); kwargs...)
+filter_baxter_king(d::TimeSeriesData; kwargs...) =
+    filter_baxter_king(to_vector(d); kwargs...)
 
-boosted_hp(d::TimeSeriesData; kwargs...) =
-    boosted_hp(to_vector(d); kwargs...)
+filter_boosted_hp(d::TimeSeriesData; kwargs...) =
+    filter_boosted_hp(to_vector(d); kwargs...)
 
-x13_filter(d::TimeSeriesData; kwargs...) =
-    x13_filter(to_vector(d); dates=_ts_dates(d), kwargs...)
+filter_x13(d::TimeSeriesData; kwargs...) =
+    filter_x13(to_vector(d); dates=_ts_dates(d), kwargs...)
+
+filter_bandpass(d::TimeSeriesData, f_low::Real, f_high::Real; kwargs...) =
+    filter_bandpass(to_vector(d), f_low, f_high; kwargs...)
 
 # Unit root & structural break tests
 adf_test(d::TimeSeriesData; kwargs...) =
@@ -500,19 +492,24 @@ bai_perron_test(d::TimeSeriesData, X::AbstractMatrix; kwargs...) =
 bai_perron_test(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
     bai_perron_test(to_vector(y), to_matrix(X); dates=_ts_dates(y), kwargs...)
 
-# Additional univariate & multivariate raw-data tests (INFRA-03 / #1010)
+# Additional univariate & multivariate raw-data tests (INFRA-03 / #1010, API-02 / #1024)
 for fn in (
-    :bartlett_white_noise_test, :bds_test, :box_pierce_test, :dfgls_test,
-    :durbin_watson_test, :edf_test, :ers_test, :fisher_test,
-    :fourier_adf_test, :fourier_kpss_test, :gph_test, :hegy_test,
-    :ljung_box_test, :lm_unitroot_test, :sign_bias_test, :variance_ratio_test,
+    :test_bartlett_white_noise, :bds_test, :box_pierce_test, :dfgls_test,
+    :durbin_watson_test, :edf_test, :ers_test, :test_fisher,
+    :fourier_adf_test, :fourier_kpss_test, :test_gph, :test_local_whittle,
+    :hegy_test, :ljung_box_test, :lm_unitroot_test, :test_sign_bias,
+    :variance_ratio_test,
 )
     @eval $fn(d::TimeSeriesData; kwargs...) = $fn(to_vector(d); kwargs...)
 end
 
 arch_lm_test(d::TimeSeriesData, q::Int=5) = arch_lm_test(to_vector(d), q)
-star_linearity_test(d::TimeSeriesData, p::Int; kwargs...) =
-    star_linearity_test(to_vector(d), p; kwargs...)
+test_star_linearity(d::TimeSeriesData, p::Int; kwargs...) =
+    test_star_linearity(to_vector(d), p; kwargs...)
+test_hansen_linearity(y::TimeSeriesData, X::AbstractMatrix, q::AbstractVector; kwargs...) =
+    test_hansen_linearity(to_vector(y), X, q; kwargs...)
+test_hansen_linearity(y::TimeSeriesData, X::TimeSeriesData, q::TimeSeriesData; kwargs...) =
+    test_hansen_linearity(to_vector(y), to_matrix(X), to_vector(q); kwargs...)
 
 for fn in (:doornik_hansen_test, :henze_zirkler_test, :jarque_bera_test, :mardia_test)
     @eval $fn(d::TimeSeriesData; kwargs...) = $fn(to_matrix(d); kwargs...)
@@ -760,14 +757,17 @@ function _ts_extract(d::TimeSeriesData, var)
     to_vector(d, var isa Symbol ? string(var) : var)
 end
 
-acf(d::TimeSeriesData, maxlag::Int=20; var=nothing, kwargs...) =
-    acf(_ts_extract(d, var); lags=maxlag, kwargs...)
+acf(d::TimeSeriesData; var=nothing, lags::Int=0, kwargs...) =
+    acf(_ts_extract(d, var); lags=lags, kwargs...)
 
-pacf(d::TimeSeriesData, maxlag::Int=20; var=nothing, kwargs...) =
-    pacf(_ts_extract(d, var); lags=maxlag, kwargs...)
+pacf(d::TimeSeriesData; var=nothing, lags::Int=0, kwargs...) =
+    pacf(_ts_extract(d, var); lags=lags, kwargs...)
 
-acf_pacf(d::TimeSeriesData, maxlag::Int=20; var=nothing, kwargs...) =
-    acf_pacf(_ts_extract(d, var); lags=maxlag, kwargs...)
+acf_pacf(d::TimeSeriesData; var=nothing, lags::Int=0, kwargs...) =
+    acf_pacf(_ts_extract(d, var); lags=lags, kwargs...)
+
+ccf(d1::TimeSeriesData, d2::TimeSeriesData; var1=nothing, var2=nothing, lags::Int=0, kwargs...) =
+    ccf(_ts_extract(d1, var1), _ts_extract(d2, var2); lags=lags, kwargs...)
 
 spectral_density(d::TimeSeriesData; var=nothing, kwargs...) =
     spectral_density(_ts_extract(d, var); kwargs...)
@@ -775,15 +775,21 @@ spectral_density(d::TimeSeriesData; var=nothing, kwargs...) =
 periodogram(d::TimeSeriesData; var=nothing, kwargs...) =
     periodogram(_ts_extract(d, var); kwargs...)
 
+cross_spectrum(d1::TimeSeriesData, d2::TimeSeriesData; var1=nothing, var2=nothing, kwargs...) =
+    cross_spectrum(_ts_extract(d1, var1), _ts_extract(d2, var2); kwargs...)
+
+coherence(d1::TimeSeriesData, d2::TimeSeriesData; var1=nothing, var2=nothing, kwargs...) =
+    coherence(_ts_extract(d1, var1), _ts_extract(d2, var2); kwargs...)
+
 # =============================================================================
 # Spectral / ACF dispatch wrappers (PanelData → Dict per group)
 # =============================================================================
 
-function acf(d::PanelData, maxlag::Int=20; var=nothing, kwargs...)
+function acf(d::PanelData; var=nothing, lags::Int=0, kwargs...)
     result = Dict{Any,ACFResult}()
     for (i, gname) in enumerate(d.group_names)
         gd = group_data(d, i)
-        result[gname] = acf(_ts_extract(gd, var); lags=maxlag, kwargs...)
+        result[gname] = acf(_ts_extract(gd, var); lags=lags, kwargs...)
     end
     result
 end

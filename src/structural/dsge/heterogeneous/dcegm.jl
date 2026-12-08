@@ -592,7 +592,7 @@ function dcegm_solve(prob::DCEGMProblem{T}; max_iter::Int=500, tol::Real=1e-8,
             if verbose
                 @info "DCEGM iter $it: sup|Δc| = $diff"
             elseif get_log_level() <= Logging.Debug
-                with_min_level(() -> @debug("DCEGM iter $it: sup|Δc| = $diff"), Logging.Debug)
+                with_log_level(() -> @debug("DCEGM iter $it: sup|Δc| = $diff"), Logging.Debug)
             else
                 @debug "DCEGM iter $it: sup|Δc| = $diff"
             end
@@ -1285,7 +1285,7 @@ function dcegm_steady_state(source::Union{DCEGMProblem,Function,_CompiledSpec},
             if verbose
                 @info "DCEGM GE $it: r = $mid, A = $(res.A), K^d = $(res.Kd), excess = $fm"
             elseif get_log_level() <= Logging.Debug
-                with_min_level(() -> @debug("DCEGM GE $it: r = $mid, A = $(res.A), K^d = $(res.Kd), excess = $fm"), Logging.Debug)
+                with_log_level(() -> @debug("DCEGM GE $it: r = $mid, A = $(res.A), K^d = $(res.Kd), excess = $fm"), Logging.Debug)
             else
                 @debug "DCEGM GE $it: r = $mid, A = $(res.A), K^d = $(res.Kd), excess = $fm"
             end

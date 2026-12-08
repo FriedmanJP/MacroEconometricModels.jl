@@ -4,6 +4,7 @@
 # This file is part of MacroEconometricModels.jl.
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
+include("var/utils.jl")
 include("var/types.jl")
 include("var/estimation.jl")
 include("bvar/types.jl")

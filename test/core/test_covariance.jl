@@ -66,36 +66,36 @@ using Random
     # Optimal Bandwidth Selection
     # =========================================================================
 
-    @testset "optimal_bandwidth_nw" begin
+    @testset "optimal_bandwidth_andrews" begin
         rng = Xoshiro(42)  # DGP-02: explicit rng
 
         # White noise: bandwidth should be small
         x_wn = randn(rng, 200)
-        bw_wn = MacroEconometricModels.optimal_bandwidth_nw(x_wn)
+        bw_wn = MacroEconometricModels.optimal_bandwidth_andrews(x_wn)
         @test bw_wn >= 0
         @test bw_wn <= 20  # Should be small for white noise
 
         # Persistent series (stationary AR(1), DGP-02 #791): bandwidth larger
         x_pers = dgp_arima(rng; phi=[0.9], sigma=0.1, T=200).y
-        bw_pers = MacroEconometricModels.optimal_bandwidth_nw(x_pers)
+        bw_pers = MacroEconometricModels.optimal_bandwidth_andrews(x_pers)
         @test bw_pers >= 0
         @test bw_pers > bw_wn  # persistence needs lags; iid does not
 
         # Short series
-        bw_short = MacroEconometricModels.optimal_bandwidth_nw(randn(rng, 3))
+        bw_short = MacroEconometricModels.optimal_bandwidth_andrews(randn(rng, 3))
         @test bw_short == 0
 
         # Multivariate version
         X_mv = randn(rng, 200, 3)
-        bw_mv = MacroEconometricModels.optimal_bandwidth_nw(X_mv)
+        bw_mv = MacroEconometricModels.optimal_bandwidth_andrews(X_mv)
         @test bw_mv >= 0
 
         # Empty multivariate
-        bw_empty = MacroEconometricModels.optimal_bandwidth_nw(zeros(10, 0))
+        bw_empty = MacroEconometricModels.optimal_bandwidth_andrews(zeros(10, 0))
         @test bw_empty == 0
     end
 
-    @testset "optimal_bandwidth_nw — Andrews (1991) plug-in (T052)" begin
+    @testset "optimal_bandwidth_andrews — Andrews (1991) plug-in (T052)" begin
         # Persistent AR(1) with ρ≈0.5 so the plug-in bandwidth comfortably exceeds
         # the old degenerate floor(n^(1/3))=5 clamp but stays under the Schwert cap.
         rng = Xoshiro(4242)  # DGP-02: explicit rng
@@ -110,23 +110,23 @@ using Random
         # (1) Bartlett exact pin: α(1)=4ρ²/(1−ρ²)², constant 1.1447, exponent 1/3
         a1 = 4ra^2 / (1 - ra^2)^2
         exp_bart = min(ceil(Int, 1.1447 * (a1 * n)^(1 / 3)), schwert)
-        @test MacroEconometricModels.optimal_bandwidth_nw(x) == exp_bart
-        @test MacroEconometricModels.optimal_bandwidth_nw(x; kernel=:bartlett) == exp_bart
+        @test MacroEconometricModels.optimal_bandwidth_andrews(x) == exp_bart
+        @test MacroEconometricModels.optimal_bandwidth_andrews(x; kernel=:bartlett) == exp_bart
 
         # (2) q=2 kernels: α(2)=4ρ²/(1−ρ)⁴ with kernel-specific Andrews constants
         a2 = 4ra^2 / (1 - ra)^4
-        @test MacroEconometricModels.optimal_bandwidth_nw(x; kernel=:parzen) ==
+        @test MacroEconometricModels.optimal_bandwidth_andrews(x; kernel=:parzen) ==
               min(ceil(Int, 2.6614 * (a2 * n)^(1 / 5)), schwert)
-        @test MacroEconometricModels.optimal_bandwidth_nw(x; kernel=:quadratic_spectral) ==
+        @test MacroEconometricModels.optimal_bandwidth_andrews(x; kernel=:quadratic_spectral) ==
               min(ceil(Int, 1.3221 * (a2 * n)^(1 / 5)), schwert)
-        @test MacroEconometricModels.optimal_bandwidth_nw(x; kernel=:tukey_hanning) ==
+        @test MacroEconometricModels.optimal_bandwidth_andrews(x; kernel=:tukey_hanning) ==
               min(ceil(Int, 1.7462 * (a2 * n)^(1 / 5)), schwert)
 
         # (3) Truncation-cap fix: bandwidth now exceeds the old floor(n^(1/3)) clamp
-        @test MacroEconometricModels.optimal_bandwidth_nw(x) > floor(Int, n^(1 / 3))
+        @test MacroEconometricModels.optimal_bandwidth_andrews(x) > floor(Int, n^(1 / 3))
 
         # (4) Unknown kernel throws
-        @test_throws ArgumentError MacroEconometricModels.optimal_bandwidth_nw(x; kernel=:bogus)
+        @test_throws ArgumentError MacroEconometricModels.optimal_bandwidth_andrews(x; kernel=:bogus)
 
         # (5) Mislabel/α-gap: the old code paired the Bartlett constant/exponent with
         #     the α(2) plug-in → a strictly larger (uncapped) bandwidth than the
@@ -147,11 +147,11 @@ using Random
             @test minimum(eigvals(Symmetric(V))) ≥ -1e-8         # 1e-8: PSD up to roundoff (cf. T055)
             @test all(diag(V) .> 0)                              # degenerate-zero SEs fail
             @test all(diag(V) .< 0.1)                            # O(1/n)≈0.005 scale; 20× headroom, catches n-fold inflation
-            lrv = MacroEconometricModels.long_run_variance(x; kernel=k)
+            lrv = MacroEconometricModels.lrvar(x; kernel=k)
             # AR(1) φ=0.5 ⇒ LRV/var → (1+φ)/(1−φ) = 3; an S0-only bug sits at ≈1.0×.
             # T159: kept — the 1.5× ratio pin (S0-only bug sits at 1.0×) is already the strong form.
             @test isfinite(lrv) && lrv > 1.5 * vx                # 1.5×: 25%+ below observed 2.04–2.19×, 50% above the 1.0× bug
-            S = MacroEconometricModels.long_run_covariance(X; kernel=k)
+            S = MacroEconometricModels.lrcov(X; kernel=k)
             # IID N(0,1) columns ⇒ diagonal LRVs → 1; col 1 is a demeaned constant.
             @test isapprox(S, S'; atol=1e-12)                    # 1e-12: symmetrized accumulator (cf. T063)
             @test minimum(eigvals(Symmetric(S))) ≥ -1e-10        # 1e-10: PSD-gate tolerance (cf. T063)
@@ -182,7 +182,7 @@ using Random
         wqs(j) = MacroEconometricModels.kernel_weight(j, bw, :quadratic_spectral)
 
         # (B) QS full-range summation (to n−1) differs from the old bw-truncated sum.
-        lrv_qs = MacroEconometricModels.long_run_variance(x; bandwidth=bw, kernel=:quadratic_spectral)
+        lrv_qs = MacroEconometricModels.lrvar(x; bandwidth=bw, kernel=:quadratic_spectral)
         S0 = sum(abs2, xd) / n
         trunc_qs = S0 + sum(2 * wqs(j) * γ(j) for j in 1:bw)
         tail = sum(2 * wqs(j) * γ(j) for j in (bw+1):(n-1))
@@ -194,7 +194,7 @@ using Random
         # (C) compact kernels are a strict no-op off the QS path (jmax==bw).
         for k in (:bartlett, :parzen, :tukey_hanning)
             manual = S0 + sum(2 * MacroEconometricModels.kernel_weight(j, bw, k) * γ(j) for j in 1:bw)
-            @test MacroEconometricModels.long_run_variance(x; bandwidth=bw, kernel=k) ≈ manual rtol = 1e-12
+            @test MacroEconometricModels.lrvar(x; bandwidth=bw, kernel=k) ≈ manual rtol = 1e-12
         end
     end
 
@@ -268,13 +268,13 @@ using Random
         @test Gh2 === nothing
     end
 
-    @testset "long_run_covariance PSD gate (T063 SUB-2)" begin
+    @testset "lrcov PSD gate (T063 SUB-2)" begin
         # The isposdef gate is behavior-preserving: the result is symmetric + PSD on both
         # the Bartlett (PD) and QS (may be non-PD → projected) paths.
         rng = Xoshiro(63)  # DGP-02: explicit rng
         X = hcat(ones(200), randn(rng, 200, 2))
         for k in (:bartlett, :quadratic_spectral)
-            S = MacroEconometricModels.long_run_covariance(X; bandwidth=4, kernel=k)
+            S = MacroEconometricModels.lrcov(X; bandwidth=4, kernel=k)
             @test isapprox(S, S'; atol=1e-12)
             @test minimum(eigvals(Symmetric(S))) ≥ -1e-10
         end
@@ -530,7 +530,18 @@ using Random
         @test dk.bandwidth == 0
         @test dk.kernel == :bartlett
 
-        @test_throws ArgumentError MacroEconometricModels.DriscollKraayEstimator{Float64}(-1)
+        @test_throws ArgumentError MacroEconometricModels.DriscollKraayEstimator(-1)
+        @test_throws ArgumentError MacroEconometricModels.DriscollKraayEstimator(kernel=:invalid)
+
+        # WhiteEstimator variant field + robust_vcov forwarding (API-02)
+        w0 = MacroEconometricModels.WhiteEstimator()
+        @test w0.variant === :hc0
+        w3 = MacroEconometricModels.WhiteEstimator(variant=:hc3)
+        @test w3.variant === :hc3
+        @test_throws ArgumentError MacroEconometricModels.WhiteEstimator(variant=:bogus)
+        rng = Xoshiro(533)
+        Xw = hcat(ones(50), randn(rng, 50, 2)); uw = randn(rng, 50)
+        @test MacroEconometricModels.robust_vcov(Xw, uw, w3) ≈ MacroEconometricModels.white_vcov(Xw, uw; variant=:hc3)
     end
 
     # =========================================================================
@@ -562,36 +573,36 @@ using Random
     # Long-Run Variance
     # =========================================================================
 
-    @testset "long_run_variance" begin
+    @testset "lrvar" begin
         rng = Xoshiro(900)  # DGP-02: explicit rng
 
         # White noise: long-run variance ≈ variance
         n = 1000
         x_wn = randn(rng, n)
-        lrv = MacroEconometricModels.long_run_variance(x_wn)
+        lrv = MacroEconometricModels.lrvar(x_wn)
         @test lrv > 0
         @test isapprox(lrv, var(x_wn), rtol=0.3)  # Approximately variance for white noise
 
         # AR(1) with rho = 0.5: theoretical LRV = sigma^2 / (1-rho)^2
         rho = 0.5
         x_ar = dgp_arima(rng; phi=[rho], T=n).y  # DGP-02 #791: shared simulator
-        lrv_ar = MacroEconometricModels.long_run_variance(x_ar)
+        lrv_ar = MacroEconometricModels.lrvar(x_ar)
         theoretical_lrv = 1.0 / (1 - rho)^2  # sigma^2 / (1-rho)^2
         @test lrv_ar > 0
         @test isapprox(lrv_ar, theoretical_lrv, rtol=0.5)
 
         # Fixed bandwidth
-        lrv_bw = MacroEconometricModels.long_run_variance(x_wn; bandwidth=3)
+        lrv_bw = MacroEconometricModels.lrvar(x_wn; bandwidth=3)
         @test lrv_bw > 0
 
         # Different kernels
         for kernel in [:bartlett, :parzen, :quadratic_spectral, :tukey_hanning]
-            lrv_k = MacroEconometricModels.long_run_variance(x_ar; kernel=kernel)
+            lrv_k = MacroEconometricModels.lrvar(x_ar; kernel=kernel)
             @test lrv_k > 0
         end
 
         # Very short series (single element: var returns NaN, that's expected)
-        lrv_short = MacroEconometricModels.long_run_variance([1.0])
+        lrv_short = MacroEconometricModels.lrvar([1.0])
         @test isnan(lrv_short) || lrv_short >= 0
     end
 
@@ -599,31 +610,31 @@ using Random
     # Long-Run Covariance
     # =========================================================================
 
-    @testset "long_run_covariance" begin
+    @testset "lrcov" begin
         rng = Xoshiro(1000)  # DGP-02: explicit rng
         n = 300
         k = 3
         X = randn(rng, n, k)
 
-        lrc = MacroEconometricModels.long_run_covariance(X)
+        lrc = MacroEconometricModels.lrcov(X)
         @test size(lrc) == (k, k)
         @test isapprox(lrc, lrc', atol=1e-10)  # Symmetric
         @test all(eigvals(Symmetric(lrc)) .>= -1e-10)  # PSD
 
         # Different kernels
         for kernel in [:bartlett, :parzen, :quadratic_spectral, :tukey_hanning]
-            lrc_k = MacroEconometricModels.long_run_covariance(X; kernel=kernel)
+            lrc_k = MacroEconometricModels.lrcov(X; kernel=kernel)
             @test size(lrc_k) == (k, k)
             @test isapprox(lrc_k, lrc_k', atol=1e-10)
         end
 
         # Fixed bandwidth
-        lrc_bw = MacroEconometricModels.long_run_covariance(X; bandwidth=5)
+        lrc_bw = MacroEconometricModels.lrcov(X; bandwidth=5)
         @test size(lrc_bw) == (k, k)
 
         # Short series
         X_short = randn(rng, 1, 2)
-        lrc_short = MacroEconometricModels.long_run_covariance(X_short)
+        lrc_short = MacroEconometricModels.lrcov(X_short)
         @test size(lrc_short) == (2, 2)
     end
 
@@ -666,8 +677,8 @@ using Random
         Vdk_idio = MacroEconometricModels.driscoll_kraay(X1, e2)
         @test Vdk_com[1, 1] > 5 * Vdk_idio[1, 1]
 
-        # long_run_covariance on [persistent, iid]: known diagonal, ~0 off-diag.
-        S = MacroEconometricModels.long_run_covariance(hcat(ar, e2))
+        # lrcov on [persistent, iid]: known diagonal, ~0 off-diag.
+        S = MacroEconometricModels.lrcov(hcat(ar, e2))
         @test isapprox(S[1, 1], 1 / (1 - 0.7)^2; rtol=0.25)
         @test isapprox(S[2, 2], 1.0; rtol=0.3)
         @test abs(S[1, 2]) < 1.0  # independent series: no long-run comovement
@@ -709,7 +720,7 @@ using Random
         V_white = MacroEconometricModels.white_vcov(X, u; variant=:hc0)
 
         # With bandwidth=0, NW should exactly equal White HC0
-        bw_auto = MacroEconometricModels.optimal_bandwidth_nw(u)
+        bw_auto = MacroEconometricModels.optimal_bandwidth_andrews(u)
         if bw_auto == 0
             @test isapprox(V_nw, V_white, rtol=1e-10)
         else
@@ -719,7 +730,7 @@ using Random
 
         # Explicitly force bw=0: NW with bw=0 must exactly equal White HC0
         V_nw_bw0 = MacroEconometricModels.newey_west(X, u; bandwidth=0)
-        bw_check = MacroEconometricModels.optimal_bandwidth_nw(u)
+        bw_check = MacroEconometricModels.optimal_bandwidth_andrews(u)
         if bw_check == 0
             @test isapprox(V_nw_bw0, V_white, rtol=1e-10)
         end

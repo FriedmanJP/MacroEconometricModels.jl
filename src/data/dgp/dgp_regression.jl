@@ -28,15 +28,18 @@ closed-form `ame` at the truth. Heteroskedastic binary choice
 (`kind = :logit/:probit` with `hetero = true`, `Var(ε|x)` varying) is the
 sandwich-direction design.
 """
-function dgp_cross_section(rng::AbstractRNG; kind::Symbol=:ols,
-                           beta=[1.0, 0.5], n::Int=1000,
+function dgp_cross_section(rng::AbstractRNG=Random.default_rng(); kind::Symbol=:ols,
+                           beta=[1.0, 0.5], N::Int=1000,
                            hetero::Bool=false, cluster_rho::Float64=0.5,
                            G::Int=50, endog_rho::Float64=0.6,
                            pi1::Float64=1.0, overid_k::Int=2,
                            invalid_k::Int=0,
                            cutpoints=[-0.5, 0.5, 1.5],
                            dispersion::Float64=1.5, censor::Float64=0.0,
-                           select_rho::Float64=0.5, iia_rho::Float64=0.0)
+                           select_rho::Float64=0.5, iia_rho::Float64=0.0,
+                           seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
+    n = N
     be = Vector{Float64}(beta)
     k = length(be)
     X = hcat(ones(n), randn(rng, n, k - 1))
@@ -138,11 +141,13 @@ Nickell-bias design). `kind ∈ :linear|:logit|:probit` (nonlinear kinds
 use a RE-probit/logit link with planted `sigma_u`). Returns
 `(df, beta, sigma_u, sigma_e, alpha, mundlak)` with a long DataFrame.
 """
-function dgp_panel(rng::AbstractRNG; N::Int=200, T::Int=20, beta=[1.0, 0.5],
+function dgp_panel(rng::AbstractRNG=Random.default_rng(); N::Int=200, T::Int=20, beta=[1.0, 0.5],
                    sigma_u::Float64=1.0, sigma_e::Float64=1.0,
                    corr_alpha_x::Float64=0.0, rho_ar::Float64=0.0,
                    common_shock::Bool=false, hetero::Bool=false,
-                   dynamic_rho::Float64=0.0, kind::Symbol=:linear)
+                   dynamic_rho::Float64=0.0, kind::Symbol=:linear,
+                   seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     be = Vector{Float64}(beta)
     k = length(be)
     id = repeat(1:N, inner=T)
@@ -188,12 +193,14 @@ time `e` (heterogeneous by default). `violate_pt > 0` adds a pre-trend
 slope (parallel-trends violation). Returns `(df, att_by_event_time,
 att_by_cohort, overall_att, cohort_of)` with a long DataFrame.
 """
-function dgp_staggered_did(rng::AbstractRNG; cohorts=[6, 11, 16],
+function dgp_staggered_did(rng::AbstractRNG=Random.default_rng(); cohorts=[6, 11, 16],
                            tau=(g, e) -> 1.0 + 0.1 * e + 0.05 * (g - 6),
                            never_treated_share::Float64=0.3, N::Int=300,
                            T::Int=25, violate_pt::Float64=0.0,
                            covariate_effect::Float64=0.0,
-                           cluster_rho::Float64=0.0)
+                           cluster_rho::Float64=0.0,
+                           seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     G = length(cohorts)
     g_of = Vector{Union{Int,Nothing}}(undef, N)
     for i in 1:N

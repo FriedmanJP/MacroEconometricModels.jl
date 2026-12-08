@@ -201,9 +201,7 @@ lagged **levels** of `y` and the columns of `X`.
 - `case::Int=3` — Pesaran–Shin–Smith (2001) deterministic case `∈ 1:5`
   (I: none; II: restricted intercept; III: unrestricted intercept; IV: unrestricted
   intercept + restricted trend; V: unrestricted intercept + trend). `case` sets which
-  deterministics enter and which bounds table [`bounds_test`](@ref) uses.
-- `trend::Symbol=:none` — informational label; the deterministics that actually enter
-  are governed by `case`.
+  deterministics enter and which bounds table [`test_bounds`](@ref) uses.
 - `xnames`, `yname` — labels for display.
 
 # Returns
@@ -217,7 +215,7 @@ function estimate_ardl(y::AbstractVector{T}, X::AbstractMatrix{T};
                        p::Union{Symbol,Integer}=:auto,
                        q::Union{Symbol,Integer,AbstractVector}=:auto,
                        max_p::Int=4, max_q::Int=4, ic::Symbol=:aic,
-                       case::Int=3, trend::Symbol=:none,
+                       case::Int=3,
                        xnames::Union{Nothing,Vector{String}}=nothing,
                        yname::AbstractString="y",
                        collinearity::Symbol=:omit,
@@ -273,12 +271,11 @@ function estimate_ardl(y::AbstractVector{T}, X::AbstractMatrix{T};
     omitted = collect(.!keep_mask)
 
     dts = dates === nothing ? nothing : copy(dates)
-    m = ARDLModel{T}(yeff, Xd, coef, vcov, resid, fitted, pp, qq, case,
-                     _case_trend(case), ssr, sigma2, ll, aic, bic, n, K,
-                     ar_idx, x_idx, det_idx, intercept_col, trend_col,
-                     names, vnames, yn, selected, ic, nothing, omitted, dts)
-    m.longrun = _compute_long_run(m)
-    m
+    lr = _compute_long_run(coef, vcov, K, ar_idx, x_idx, vnames)
+    return ARDLModel{T}(yeff, Xd, coef, vcov, resid, fitted, pp, qq, case,
+                        _case_trend(case), ssr, sigma2, ll, aic, bic, n, K,
+                        ar_idx, x_idx, det_idx, intercept_col, trend_col,
+                        names, vnames, yn, selected, ic, lr, omitted, dts)
 end
 
 # Integer / mixed-eltype convenience
@@ -292,30 +289,32 @@ estimate_ardl(y::AbstractVector, x::AbstractVector; kwargs...) =
 # =============================================================================
 
 """Compute the long-run block θ_j = (Σ_ℓ β_{jℓ})/(1 − Σ_i φ_i) with delta-method SEs."""
-function _compute_long_run(m::ARDLModel{T}) where {T<:AbstractFloat}
-    b = m.coef
-    V = m.vcov
-    K = m.K
-    denom = one(T) - sum(@view b[m.ar_idx])          # 1 − Σφ  (= −α, positive when stable)
-    k = length(m.x_idx)
+function _compute_long_run(b::AbstractVector{T}, V::AbstractMatrix{T}, K::Int,
+                           ar_idx::Vector{Int}, x_idx::Vector{Vector{Int}},
+                           xnames::Vector{String}) where {T<:AbstractFloat}
+    denom = one(T) - sum(@view b[ar_idx])             # 1 − Σφ  (= −α, positive when stable)
+    k = length(x_idx)
     theta = zeros(T, k)
     se = zeros(T, k)
     for j in 1:k
-        num = sum(@view b[m.x_idx[j]])                # Σ_ℓ β_{jℓ}
+        num = sum(@view b[x_idx[j]])                  # Σ_ℓ β_{jℓ}
         theta[j] = num / denom
         # Jacobian g of θ_j w.r.t. the full coefficient vector.
         g = zeros(T, K)
-        for c in m.x_idx[j]
+        for c in x_idx[j]
             g[c] = one(T) / denom                     # ∂θ/∂β_{jℓ}
         end
-        for c in m.ar_idx
+        for c in ar_idx
             g[c] = num / denom^2                      # ∂θ/∂φ_i = num/denom²
         end
-        var = dot(g, V * g)
-        se[j] = sqrt(max(var, zero(T)))
+        var_j = dot(g, V * g)
+        se[j] = sqrt(max(var_j, zero(T)))
     end
-    ARDLLongRun{T}(theta, se, denom, copy(m.xnames))
+    return ARDLLongRun{T}(theta, se, denom, copy(xnames))
 end
+
+_compute_long_run(m::ARDLModel{T}) where {T<:AbstractFloat} =
+    _compute_long_run(m.coef, m.vcov, m.K, m.ar_idx, m.x_idx, m.xnames)
 
 """
     long_run(m::ARDLModel) -> ARDLLongRun

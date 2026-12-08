@@ -154,7 +154,7 @@ end
     # =========================================================================
     @testset "estimate_ms_ar vs Hamilton (1989) GNP replication" begin
         y = vec(load_example(:gnp_hamilton).data)
-        m = estimate_ms_ar(y, 4; k_regimes=2)
+        m = estimate_ms_ar(y, 4; k_regimes=2, switching_variance=false)
         @test m.model_type == :ms_ar
         @test m.p == 4
         @test m.n == length(y) - 4

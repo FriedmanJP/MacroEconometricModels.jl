@@ -29,11 +29,6 @@ const _API_TRADEMARK_RE = r"\bStata\b(?!\s+Journal)|\bEViews\b|\bMATLAB\b|\bGret
 const _API06_PENDING_PLOT_LEVEL = Set([:plot_result])
 
 # --- Gate 2: Verb-first export naming ratchets ---
-const _API02_PENDING_TEST_SUFFIX = Set([
-    :bartlett_white_noise_test, :bounds_test, :fisher_test, :gph_test,
-    :hansen_linearity_test, :nyblom_test, :sign_bias_test,
-    :star_linearity_test, :symmetry_test,
-])
 const _API03_PENDING_TEST_SUFFIX = Set([
     :onatski_q_test, :sargan_test, :weak_instrument_test,
 ])
@@ -59,12 +54,6 @@ const _API04_PENDING_TEST_SUFFIX = Set([
 ])
 const _API05_PENDING_TEST_SUFFIX = Set([:den_haan_test])
 
-const _API02_PENDING_FILTER_SUFFIX = Set([
-    :hamilton_filter, :hp_filter, :x13_filter,
-])
-const _API02_PENDING_BARE_FILTERS = Set([
-    :beveridge_nelson, :baxter_king, :boosted_hp, :ideal_bandpass,
-])
 const _API04_PENDING_XT = Set([
     :estimate_xtcointreg, :estimate_xtiv, :estimate_xtlogit,
     :estimate_xtprobit, :estimate_xtqreg_factors, :estimate_xtreg,
@@ -78,10 +67,6 @@ const _API03_PENDING_BESPOKE = Set([
 ])
 
 # --- Gate 3: Extended API-track banned kwargs ratchets ---
-const _API02_PENDING_EXT_KW = Set{Tuple{Symbol,Symbol}}([
-    (:boosted_hp, :sig_p),
-    (:estimate_garch_midas, :m_freq),
-])
 const _API04_PENDING_EXT_KW = Set{Tuple{Symbol,Symbol}}([
     (:gsadf_test, :adflag),
     (:sadf_test, :adflag),
@@ -115,13 +100,7 @@ const _API06_PENDING_EXT_KW = Set{Tuple{Symbol,Symbol}}([
 ])
 
 # --- Gate 4: Abstract type export ratchets ---
-const _API02_PENDING_ABSTRACT = Set([:AbstractStateSpaceModel])
 const _API05_PENDING_ABSTRACT = Set([:AbstractCounterfactual])
-
-# --- Gate 6: Matrix util `::T` keyword tolerance ratchets ---
-const _API02_PENDING_TOL_TYPES = Set([
-    :robust_inv, :safe_cholesky, :safe_cholesky_jitter,
-])
 
 # --- Gate 7: Plotting module boundary constructor ratchets ---
 const _API06_PENDING_PLOT_CONSTRUCTORS = Set([
@@ -186,7 +165,6 @@ end
     @testset "Gate 2: Verb-first export naming (U1 ratchet)" begin
         found_test_suffix = Set(s for s in exp_funcs if endswith(string(s), "_test"))
         pending_test_suffix = union(
-            _API02_PENDING_TEST_SUFFIX,
             _API03_PENDING_TEST_SUFFIX,
             _API04_PENDING_TEST_SUFFIX,
             _API05_PENDING_TEST_SUFFIX,
@@ -195,13 +173,11 @@ end
         @test isempty(setdiff(pending_test_suffix, found_test_suffix))
 
         found_filter_suffix = Set(s for s in exp_funcs if endswith(string(s), "_filter") && s !== :apply_filter)
-        @test isempty(setdiff(found_filter_suffix, _API02_PENDING_FILTER_SUFFIX))
-        @test isempty(setdiff(_API02_PENDING_FILTER_SUFFIX, found_filter_suffix))
+        @test isempty(found_filter_suffix)
 
         bare_filter_candidates = Set([:beveridge_nelson, :baxter_king, :boosted_hp, :ideal_bandpass])
         found_bare_filters = intersect(Set(exp_funcs), bare_filter_candidates)
-        @test isempty(setdiff(found_bare_filters, _API02_PENDING_BARE_FILTERS))
-        @test isempty(setdiff(_API02_PENDING_BARE_FILTERS, found_bare_filters))
+        @test isempty(found_bare_filters)
 
         found_xt = Set(s for s in exp_funcs if startswith(string(s), "estimate_xt"))
         @test isempty(setdiff(found_xt, _API04_PENDING_XT))
@@ -242,7 +218,6 @@ end
             end
         end
         pending_ext = union(
-            _API02_PENDING_EXT_KW,
             _API04_PENDING_EXT_KW,
             _API05_PENDING_EXT_KW,
             _API06_PENDING_EXT_KW,
@@ -263,7 +238,7 @@ end
             obj = getfield(_API_MEM, sym)
             obj isa Type && isabstracttype(obj) && push!(unexported_abstract, sym)
         end
-        pending_abs = union(_API02_PENDING_ABSTRACT, _API05_PENDING_ABSTRACT)
+        pending_abs = _API05_PENDING_ABSTRACT
         @test isempty(setdiff(unexported_abstract, pending_abs))
         @test isempty(setdiff(pending_abs, unexported_abstract))
 
@@ -315,16 +290,12 @@ end
         A32 = Float32[2 0; 0 2]
         probes = (
             (:robust_inv, () -> robust_inv(A32; rcond_tol=1e-6)),
-            (:safe_cholesky, () -> safe_cholesky(A32; jitter=1e-6)),
+            (:safe_cholesky, () -> safe_cholesky(A32; rel_jitter=1e-6)),
             (:safe_cholesky_jitter, () -> safe_cholesky_jitter(A32; rel_jitter=1e-6)),
         )
-        for (fn_sym, probe) in probes
-            if fn_sym in _API02_PENDING_TOL_TYPES
-                @test_throws TypeError probe()
-            else
-                res = probe()
-                @test res !== nothing
-            end
+        for (_, probe) in probes
+            res = probe()
+            @test res !== nothing
         end
     end
 

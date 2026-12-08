@@ -21,7 +21,7 @@ References:
 # =============================================================================
 
 """
-    ideal_bandpass(y::AbstractVector, f_low::Real, f_high::Real) -> Vector
+    filter_bandpass(y::AbstractVector, f_low::Real, f_high::Real) -> BandpassFilterResult{T}
 
 Apply an ideal (brick-wall) bandpass filter in the frequency domain.
 
@@ -34,22 +34,25 @@ and zeroes everything else. Implements via FFT → zero outside band → IFFT.
 - `f_high` — upper cutoff frequency (radians)
 
 # Returns
-Filtered series (real-valued vector of same length as `y`).
+[`BandpassFilterResult{T}`](@ref) with `.cycle` (bandpass-filtered series) and
+`.trend` (`y - cycle`).
 
 # Example
 ```julia
 # Extract business-cycle frequencies (6-32 quarters)
-y_bc = ideal_bandpass(gdp, 2π/32, 2π/6)
+res = filter_bandpass(gdp, 2π/32, 2π/6)
+y_bc = res.cycle
 ```
 """
-function ideal_bandpass(y::AbstractVector{T}, f_low::Real, f_high::Real) where {T<:AbstractFloat}
+function filter_bandpass(y::AbstractVector{T}, f_low::Real, f_high::Real) where {T<:AbstractFloat}
     n = length(y)
     n < 4 && throw(ArgumentError("Need at least 4 observations"))
     fl, fh = T(f_low), T(f_high)
     (fl < 0 || fh > T(π) || fl >= fh) &&
         throw(ArgumentError("Require 0 ≤ f_low < f_high ≤ π"))
 
-    yd = y .- mean(y)
+    yv = Vector{T}(y)
+    yd = yv .- mean(yv)
     Y = FFTW.fft(yd)
 
     # Zero out frequencies outside the band
@@ -63,12 +66,14 @@ function ideal_bandpass(y::AbstractVector{T}, f_low::Real, f_high::Real) where {
         end
     end
 
-    real(FFTW.ifft(Y))
+    cyc = Vector{T}(real(FFTW.ifft(Y)))
+    trd = yv .- cyc
+    BandpassFilterResult{T}(trd, cyc, fl, fh, n)
 end
 
 # Non-Float64 fallback
-ideal_bandpass(y::AbstractVector{<:Real}, f_low::Real, f_high::Real) =
-    ideal_bandpass(Float64.(y), f_low, f_high)
+filter_bandpass(y::AbstractVector{<:Real}, f_low::Real, f_high::Real) =
+    filter_bandpass(Float64.(y), f_low, f_high)
 
 # =============================================================================
 # Transfer Function Analysis
@@ -98,8 +103,8 @@ tf.gain   # HP filter gain at each frequency
 """
 function transfer_function(filter::Symbol; lambda::Real=1600, K::Int=12,
                            h::Int=8, n_freq::Int=256)
-    filter in (:hp, :bk, :hamilton) ||
-        throw(ArgumentError("filter must be :hp, :bk, or :hamilton"))
+    filter in (:hp, :baxter_king, :hamilton) ||
+        throw(ArgumentError("filter must be :hp, :baxter_king, or :hamilton; got :$filter"))
 
     T = Float64
     freq = T[π * (k - 1) / (n_freq - 1) for k in 1:n_freq]
@@ -118,7 +123,7 @@ function transfer_function(filter::Symbol; lambda::Real=1600, K::Int=12,
         end
         # HP filter has zero phase (symmetric)
 
-    elseif filter == :bk
+    elseif filter == :baxter_king
         # Baxter-King symmetric MA filter gain
         # Ideal bandpass weights truncated to [-K, K]
         # Default: 6-32 quarter business cycle frequencies

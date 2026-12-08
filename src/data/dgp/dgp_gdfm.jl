@@ -73,7 +73,7 @@ A `NamedTuple` with fields:
 - Forni, M., Hallin, M., Lippi, M., & Zaffaroni, P. (2017). Dynamic factor models with infinite-dimensional factor spaces: Asymptotic analysis. *Journal of Econometrics*, 199(1), 74–92. [DOI](https://doi.org/10.1016/j.jeconom.2017.04.002)
 """
 function dgp_infinite_gdfm(rng::AbstractRNG=Random.default_rng();
-                           T_obs::Int=200,
+                           T::Int=200,
                            N::Int=50,
                            q::Int=2,
                            a_coef::Real=0.5,
@@ -83,7 +83,8 @@ function dgp_infinite_gdfm(rng::AbstractRNG=Random.default_rng();
                            idio_ar::Real=0.0,
                            burn::Int=100,
                            seed::Union{Integer,Nothing}=nothing)
-    T_obs >= 2 || throw(ArgumentError("T_obs must be >= 2, got $T_obs"))
+    T_obs = T
+    T_obs >= 2 || throw(ArgumentError("T must be >= 2, got $T_obs"))
     N >= 1 || throw(ArgumentError("N must be >= 1, got $N"))
     q >= 1 || throw(ArgumentError("q must be >= 1, got $q"))
     0 <= n_permanent <= q || throw(ArgumentError(

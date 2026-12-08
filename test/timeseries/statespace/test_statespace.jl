@@ -33,7 +33,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Distribut
     # ------------------------------------------------------------------
     @testset "Nile local level (Durbin–Koopman 2012 + statsmodels)" begin
         nile = load_example(:nile)
-        m = local_level(nile)
+        m = estimate_local_level(nile)
 
         @test m isa StateSpaceModel
         @test MacroEconometricModels.isfitted(m)
@@ -66,12 +66,12 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Distribut
     end
 
     # ------------------------------------------------------------------
-    # Vector input + local_linear_trend
+    # Vector input + estimate_local_linear_trend
     # ------------------------------------------------------------------
-    @testset "local_linear_trend + vector input" begin
+    @testset "estimate_local_linear_trend + vector input" begin
         nile = load_example(:nile)
         y = vec(nile.data)
-        m = local_linear_trend(y)
+        m = estimate_local_linear_trend(y)
         @test m isa StateSpaceModel
         @test m.n_state == 2
         @test length(m.theta) == 3
@@ -117,10 +117,10 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Distribut
     # ------------------------------------------------------------------
     # Fixed-matrix constructor + filter path == parametric fit at same θ
     # ------------------------------------------------------------------
-    @testset "fixed-matrix spec + estimate_statespace(ss, y)" begin
+    @testset "fixed-matrix spec + estimate_statespace(y, ss)" begin
         nile = load_example(:nile)
         y = vec(nile.data)
-        ll = local_level(y)                            # get MLE variances
+        ll = estimate_local_level(y)                            # get MLE variances
 
         spec = StateSpaceModel(reshape([1.0], 1, 1), reshape([ll.theta[1]], 1, 1),
                                reshape([1.0], 1, 1), reshape([ll.theta[2]], 1, 1))
@@ -128,7 +128,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Distribut
         @test spec.method === :spec
         @test !MacroEconometricModels.isfitted(spec)
 
-        f = estimate_statespace(spec, y)
+        f = estimate_statespace(y, spec)
         @test f.method === :filter
         @test MacroEconometricModels.isfitted(f)
         # Same system + data ⇒ identical log-likelihood and filtered states as the fit.
@@ -155,7 +155,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Distribut
         build = θ -> (Z=reshape([1.0], 1, 1), H=reshape([exp(θ[3])], 1, 1),
                       T=reshape([tanh(θ[1])], 1, 1),
                       Q=reshape([exp(θ[2])], 1, 1))
-        m = estimate_statespace(build, [0.3, 0.0, 0.0], y;
+        m = estimate_statespace(y, build, [0.3, 0.0, 0.0];
                                 param_names=["atanh(φ)", "logσ²_η", "logσ²_ε"])
         @test m isa StateSpaceModel
         @test isapprox(tanh(m.theta[1]), φ; atol=0.15)   # φ recovered
@@ -167,11 +167,18 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Distribut
     # ------------------------------------------------------------------
     @testset "forecast" begin
         nile = load_example(:nile)
-        m = local_level(nile)
+        m = estimate_local_level(nile)
         h = 6
         fc = forecast(m, h)
+        @test fc isa StateSpaceForecast{Float64}
+        @test fc isa AbstractForecastResult{Float64}
         @test size(fc.mean) == (h, 1)
         @test size(fc.se) == (h, 1)
+        @test size(fc.ci_lower) == (h, 1) && size(fc.ci_upper) == (h, 1)
+        @test all(fc.ci_lower .< fc.mean .< fc.ci_upper)
+        @test point_forecast(fc) === fc.mean
+        @test has_uncertainty(fc)
+        @test !isempty(sprint(show, fc))
         # Local level: flat point forecast at the last filtered level.
         @test all(isapprox.(fc.mean[:, 1], m.filtered_state[end, 1]; rtol=1e-6))
         # Predictive SE strictly increasing with horizon (variance accumulates).
@@ -185,7 +192,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Distribut
     # ------------------------------------------------------------------
     @testset "report / refs / show" begin
         nile = load_example(:nile)
-        m = local_level(nile)
+        m = estimate_local_level(nile)
         io = IOBuffer()
         report(io, m)
         s = String(take!(io))
@@ -252,8 +259,8 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Distribut
         # orders of magnitude between them, which is why silently dropping a1
         # mattered: the user who omitted P1 got the more plausible-looking number.
         y = reshape(cumsum(randn(Xoshiro(512), 150)), :, 1)
-        ll_none = estimate_statespace(m_none, y).loglik
-        ll_both = estimate_statespace(m_both, y).loglik
+        ll_none = estimate_statespace(y, m_none).loglik
+        ll_both = estimate_statespace(y, m_both).loglik
         @test ll_none > ll_both + 1000
 
         # Dimension guards on the explicit path.
@@ -284,7 +291,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Distribut
         build = θ -> (Z=reshape([1.0], 1, 1), H=reshape([exp(θ[3])], 1, 1),
                       T=reshape([tanh(θ[1])], 1, 1),
                       Q=reshape([exp(θ[2])], 1, 1))
-        m = estimate_statespace(build, [0.3, 0.0, 0.0], y;
+        m = estimate_statespace(y, build, [0.3, 0.0, 0.0];
                                 param_names=["atanh(φ)", "logσ²_η", "logσ²_ε"],
                                 init_mode=:diffuse)
         @test m isa StateSpaceModel
@@ -313,7 +320,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Distribut
             μ[t] = μ[t-1] + ν[t-1] + 0.1 * randn(rng)
         end
         y = μ .+ 0.5 .* randn(rng, T)
-        m = local_linear_trend(y)
+        m = estimate_local_linear_trend(y)
         @test m isa StateSpaceModel
         @test isapprox(mean(m.smoothed_state[:, 2]), mean(ν); atol=0.05)
         @test sqrt(mean((m.smoothed_state[:, 1] .- μ) .^ 2)) < 0.8
@@ -326,8 +333,8 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Distribut
         Tt = reshape([1.0], 1, 1); Q = reshape([0.5], 1, 1)
         y = cumsum(randn(Xoshiro(5122), 80))
         @test StateSpaceModel(Z, H, Tt, Q).init_mode === :kappa
-        @test local_level(y).init_mode === :kappa
-        @test local_linear_trend(y).init_mode === :kappa
+        @test estimate_local_level(y).init_mode === :kappa
+        @test estimate_local_linear_trend(y).init_mode === :kappa
         X_tvp = randn(Xoshiro(3), 80, 1)
         @test estimate_tvp_reg(y, X_tvp).init_mode === :kappa
         # :diffuse remains reachable and is a genuinely different initialization on a
@@ -372,7 +379,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Distribut
             y[t, 1] = (Z * α)[1] + w[2]
             α = Tt * α + R * w[1:1]
         end
-        fit_corr = estimate_statespace(ss_spec, y)
+        fit_corr = estimate_statespace(y, ss_spec)
         @test fit_corr.G == G_good
         @test norm(fit_corr.filtered_cov[:, :, end] - ssk.P_filt) < 1e-10
 
@@ -383,14 +390,14 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Distribut
             R = R,
             G = reshape([0.9 * sqrt(exp(θ[1]) * exp(θ[2])) * tanh(θ[3])], 1, 1)
         )
-        m_mle = estimate_statespace(build_corr, [log(0.5), log(0.8), 0.5], y;
+        m_mle = estimate_statespace(y, build_corr, [log(0.5), log(0.8), 0.5];
                                     init_mode=:stationary,
                                     param_names=["logσ²_ε", "logσ²_η", "atanh(ρ)"])
         @test m_mle isa StateSpaceModel
         @test m_mle.G !== nothing
         @test m_mle.G[1, 1] > 0.1
         ss_uncorr = StateSpaceModel(Z, H, Tt, Q; R=R, init_mode=:stationary)
-        @test m_mle.loglik > estimate_statespace(ss_uncorr, y).loglik
+        @test m_mle.loglik > estimate_statespace(y, ss_uncorr).loglik
 
         # Exact stacked-Gaussian GLS oracle for forecast(ss, h) with G !== nothing & R != I
         rng = Xoshiro(9162)
@@ -405,7 +412,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Distribut
         a1_f = [0.2, -0.1, 0.05]; P1_f = [0.8 0.1 0.0; 0.1 0.6 0.05; 0.0 0.05 0.5]
         y_f = randn(rng, T_f, no_f)
         ss_f = StateSpaceModel(Z_f, H_f, Tt_f, Q_f; d=d_f, c=c_f, R=R_f, G=G_f, a1=a1_f, P1=P1_f)
-        fit_f = estimate_statespace(ss_f, y_f)
+        fit_f = estimate_statespace(y_f, ss_f)
         fc_f = forecast(fit_f, h_f)
 
         T_tot = T_f + h_f

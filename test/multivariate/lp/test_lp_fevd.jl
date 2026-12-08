@@ -225,7 +225,7 @@ end
         Yb = dgp_var(Xoshiro(205); A=A, B0=B0, T=2000).Y
         slpb = structural_lp(Yb, 12; method=:cholesky, lags=4)
         fb = lp_fevd(slpb, 12; n_boot=0)
-        truth = var_fevd(A, B0, 12)
+        truth = true_var_fevd(A, B0, 12)
         @test maximum(abs, fb.proportions - permutedims(truth[2:13, :, :], (2, 3, 1))) < 0.15
     end
 

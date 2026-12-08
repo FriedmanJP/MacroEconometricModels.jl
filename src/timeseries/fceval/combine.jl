@@ -10,9 +10,10 @@
 # Granger & Ramanathan (1984, J. Forecasting) constrained least squares.
 
 """
-    combine_forecasts(F, actual; method=:equal, model_names=nothing) -> ForecastCombination
+    combine_forecasts(actual, F; method=:equal, model_names=nothing) -> ForecastCombination
 
-Combine the columns of a `T×M` forecast matrix `F` into a single series.
+Combine the columns of a `T×M` forecast matrix `F` against realized series `actual`
+into a single combined series.
 
 # Methods
 - `:equal` — simple average, `wᵢ = 1/M` (Bates–Granger 1969 baseline; robust,
@@ -29,14 +30,14 @@ series `F·w`, and the individual-model MSEs.
 
 # Example
 ```julia
-comb = combine_forecasts(hcat(f1, f2, f3), y; method=:bates_granger)
+comb = combine_forecasts(y, hcat(f1, f2, f3); method=:bates_granger)
 comb.weights
 ```
 """
-function combine_forecasts(F::AbstractMatrix{<:Real}, actual::AbstractVector{<:Real};
+function combine_forecasts(actual::AbstractVector{<:Real}, F::AbstractMatrix{<:Real};
                            method::Symbol=:equal,
                            model_names::Union{Nothing,AbstractVector{<:AbstractString}}=nothing)
-    T = float(promote_type(eltype(F), eltype(actual)))
+    T = float(promote_type(eltype(actual), eltype(F)))
     n, M = size(F)
     n == length(actual) || throw(DimensionMismatch("F rows must match length(actual)"))
     M >= 1 || throw(ArgumentError("need at least one forecast"))

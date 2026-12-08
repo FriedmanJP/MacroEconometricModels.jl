@@ -93,16 +93,16 @@ const _suppress_warnings = M._suppress_warnings
         @test arima isa M.ARIMAModel
 
         # Filters
-        hp = hp_filter(ts1)
+        hp = filter_hp(ts1)
         @test hp isa M.HPFilterResult
-        ham = hamilton_filter(ts1)
+        ham = filter_hamilton(ts1)
         @test ham isa M.HamiltonFilterResult
-        bn = beveridge_nelson(ts1)
-        @test bn isa M.BeveridgeNelsonResult
-        bk = baxter_king(ts1)
-        @test bk isa M.BaxterKingResult
-        bhp = boosted_hp(ts1)
-        @test bhp isa M.BoostedHPResult
+        bn = filter_beveridge_nelson(ts1)
+        @test bn isa M.BeveridgeNelsonFilterResult
+        bk = filter_baxter_king(ts1)
+        @test bk isa M.BaxterKingFilterResult
+        bhp = filter_boosted_hp(ts1)
+        @test bhp isa M.BoostedHPFilterResult
 
         # Unit root tests
         adf = adf_test(ts1)
@@ -447,7 +447,7 @@ const _suppress_warnings = M._suppress_warnings
         @test nvars(ts_mixed) == 3
 
         # With pre-computed result
-        hp_res = hp_filter(ts.data[:, 1])
+        hp_res = filter_hp(ts.data[:, 1])
         ts_pre = apply_filter(ts, [hp_res, :hp, nothing])
         @test ts_pre isa TimeSeriesData
 
@@ -471,19 +471,19 @@ const _suppress_warnings = M._suppress_warnings
         rng = Random.Xoshiro(7023)
         y = cumsum(randn(rng, 200))
 
-        hp_r = hp_filter(y)
+        hp_r = filter_hp(y)
         @test M._filter_valid_range(hp_r) == 1:hp_r.T_obs
 
-        ham_r = hamilton_filter(y)
+        ham_r = filter_hamilton(y)
         @test M._filter_valid_range(ham_r) == ham_r.valid_range
 
-        bn_r = beveridge_nelson(y)
+        bn_r = filter_beveridge_nelson(y)
         @test M._filter_valid_range(bn_r) == 1:bn_r.T_obs
 
-        bk_r = baxter_king(y)
+        bk_r = filter_baxter_king(y)
         @test M._filter_valid_range(bk_r) == bk_r.valid_range
 
-        bhp_r = boosted_hp(y)
+        bhp_r = filter_boosted_hp(y)
         @test M._filter_valid_range(bhp_r) == 1:bhp_r.T_obs
     end
 
