@@ -307,14 +307,12 @@ function irf(sol::ProjectionSolution{T}, horizon::Int;
         path
     end
 
-    nw = _should_thread() ? max(1, min(n_sim, Threads.nthreads())) : 1
-    warned_pool = [Ref(false) for _ in 1:nw]
+    warned = Threads.Atomic{Bool}(false)
 
     for j in 1:n_eps
         diffs = Vector{Matrix{T}}(undef, n_sim)
         let j = j
-            _parallel_for_worksteal(n_sim) do s, w
-                local_warned = warned_pool[w]
+            _parallel_for(n_sim) do s
                 rep_rng = Random.Xoshiro(hash((j, s, base_seed)))
                 e = randn(rep_rng, T, horizon, n_eps)   # shared future shocks for this replication
 
@@ -328,7 +326,7 @@ function irf(sol::ProjectionSolution{T}, horizon::Int;
                     x_shock[d] = clamp(x_shock[d], sol.state_bounds[d, 1], sol.state_bounds[d, 2])
                 end
 
-                diffs[s] = _girf_path(x_shock, e, local_warned) .- _girf_path(x_base, e, local_warned)
+                diffs[s] = _girf_path(x_shock, e, warned) .- _girf_path(x_base, e, warned)
             end
         end
         irf_sum = zeros(T, horizon, n)

@@ -1001,16 +1001,20 @@ function physical_nodes(sol::ProjectionSolution{T}) where {T}
 end
 
 function _evaluate_policy(sol::ProjectionSolution{T}, x_state::AbstractVector,
-                          warned::Ref{Bool}) where {T}
+                          warned::Union{Ref{Bool}, Threads.Atomic{Bool}}) where {T}
     nx = nstates(sol)
     length(x_state) == nx || throw(DimensionMismatch(
         "evaluate_policy: x_state has length $(length(x_state)), expected $nx state variable(s) — supply a vector matching nstates(sol) = $nx."))
 
     z = _scale_to_unit(Vector{T}(x_state), sol.state_bounds)
 
-    if any(abs.(z) .> 1) && !warned[]
-        @warn "State outside approximation domain — extrapolating"
-        warned[] = true
+    if any(abs.(z) .> 1)
+        should_warn = warned isa Threads.Atomic{Bool} ?
+            !Threads.atomic_cas!(warned, false, true) :
+            (!warned[] && (warned[] = true; true))
+        if should_warn
+            @warn "State outside approximation domain — extrapolating"
+        end
     end
 
     return _proj_eval(sol.coefficients, sol.multi_indices, sol.state_bounds,
