@@ -487,7 +487,7 @@ end
 """
     _parallel_for_worksteal(f, N::Int; n_workers::Int=Threads.nthreads())
 
-Julia 1.10+-compatible dynamic work-stealing loop over `1:N`. Calls `f(j, w)`
+Dynamic work-stealing loop over `1:N`. Calls `f(j, w)`
 where `j ∈ 1:N` is the item index and `w ∈ 1:nw` is a stable worker-slot index
 owned exclusively by one task for the entire run (never `Threads.threadid()`),
 eliminating static-chunk stragglers and `threadid()` migration hazards.

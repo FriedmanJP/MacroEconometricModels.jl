@@ -725,8 +725,7 @@ function _vfi_optimizer_options(optimizer::Symbol, optimizer_opts::NamedTuple)
             "unknown optimizer_opts key :$k (allowed: $allowed)"))
     end
     default_iter = optimizer === :fminbox_lbfgs ? 100 : 200
-    # Canonical Optim kwarg names (Optim 1 and 2): the short x_tol/f_tol aliases
-    # warn on Optim 2, so map user keys onto x_abstol/f_reltol/g_abstol.
+    # Canonical Optim 2 kwarg names (x_abstol/f_reltol/g_abstol).
     return Optim.Options(;
         iterations=get(optimizer_opts, :iterations, default_iter),
         x_abstol=get(optimizer_opts, :x_tol, 1e-8),

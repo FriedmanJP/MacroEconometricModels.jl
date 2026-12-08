@@ -2279,8 +2279,7 @@ end
         y_sm = Y_mat[:, 1]
         strict_alloc = Threads.nthreads() == 1 &&
                        Base.JLOptions().check_bounds != 1 &&
-                       Base.JLOptions().code_coverage == 0 &&
-                       VERSION < v"1.13"
+                       Base.JLOptions().code_coverage == 0
         alloc_sm = qreg_alloc_check!(b_sm, X, y_sm, 0.5, ws_sm)
 
         X_lg = hcat(ones(4000), randn(rng, 4000, 3))
@@ -2461,8 +2460,7 @@ end
         end
         strict_alloc_f32 = Threads.nthreads() == 1 &&
                            Base.JLOptions().check_bounds != 1 &&
-                           Base.JLOptions().code_coverage == 0 &&
-                           VERSION < v"1.13"
+                           Base.JLOptions().code_coverage == 0
         ws50 = M._QRegWorkspace{Float32}(50, 16)
         b50 = zeros(Float32, 16)
         for seed in (15, 36, 40, 143), tau in (0.05f0, 0.5f0, 0.95f0)

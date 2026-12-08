@@ -975,32 +975,21 @@ function _lms_safe_project_init(B0::Matrix{T}, L::Matrix{T}, rng::AbstractRNG) w
     end
 end
 
-"""Shared cached L-BFGS driver compatible with Optim v1 and v2."""
+"""Shared L-BFGS driver using Optim.only_fg!."""
 function _lms_run_lbfgs(eval_fg, x0::Vector{T}, max_iter::Int, g_tol::T) where {T<:AbstractFloat}
-    n_x = length(x0)
-    last_x = fill(T(NaN), n_x)
-    last_f = Ref(zero(T))
-    last_g = Vector{T}(undef, n_x)
-
-    function ensure_eval!(x)
-        if x != last_x
-            copyto!(last_x, x)
-            val, ok = eval_fg(last_g, x)
-            if ok && isfinite(val)
-                last_f[] = val
-            else
-                last_f[] = T(Inf)
-                fill!(last_g, zero(T))
-            end
+    g_scratch = Vector{T}(undef, length(x0))
+    function fg!(F, G, x)
+        g_buf = G === nothing ? g_scratch : G
+        val, ok = eval_fg(g_buf, x)
+        if !ok || !isfinite(val)
+            G !== nothing && fill!(G, zero(T))
+            return F === nothing ? nothing : T(Inf)
         end
+        return F === nothing ? nothing : val
     end
-
-    f(x) = (ensure_eval!(x); last_f[])
-    g!(G, x) = (ensure_eval!(x); copyto!(G, last_g))
-
     opts = Optim.Options(iterations=max_iter, g_tol=g_tol, f_reltol=zero(T),
                          allow_f_increases=true, show_trace=false)
-    Optim.optimize(f, g!, x0, Optim.LBFGS(), opts)
+    return Optim.optimize(Optim.NLSolversBase.only_fg!(fg!), x0, Optim.LBFGS(), opts)
 end
 
 """Optimize `(β, log_σ, λ_unc)` holding `π` and `U` fixed."""

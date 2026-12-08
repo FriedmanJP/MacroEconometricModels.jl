@@ -11,10 +11,8 @@ Provides a unified borderless table format, backend switching (text/LaTeX/HTML),
 and common formatting helpers used across all show methods in the package.
 """
 
-import ScopedValues
-
 using PrettyTables
-using ScopedValues: ScopedValue
+using Base.ScopedValues: ScopedValue, with
 
 # =============================================================================
 # Display Backend Configuration
@@ -78,7 +76,7 @@ end
 function with_display_backend(f, backend::Symbol)
     backend ∈ (:text, :latex, :html) ||
         throw(ArgumentError("backend must be :text, :latex, or :html, got :$backend"))
-    return ScopedValues.with(f, _DISPLAY_BACKEND => backend)
+    return with(f, _DISPLAY_BACKEND => backend)
 end
 
 # Shared borderless text table format
