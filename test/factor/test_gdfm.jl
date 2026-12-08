@@ -67,13 +67,12 @@ end
                                 idio_sd=0.1)
         common_true = d.F * d.Lambda'
         X = d.X
-        # q = N: the projector L·Lᴴ = I, so the common component reconstructs X exactly (the old
-        # raw rank-1 periodogram Wiener filter did not).
-        m_full = estimate_gdfm(X, N; standardize=false, spectral=:smoothed_periodogram)
+        # q = N: the projector L·Lᴴ = I, so the common component reconstructs X exactly.
+        m_full = estimate_gdfm(X, N; standardize=false, spectral=:lag_window)
         @test maximum(abs.(m_full.common_component - X)) < 1e-6
         # low-rank q = 2: a genuine projection (variance ≤ X per series) that recovers the common
         # structure (high correlation with the true common component).
-        m2 = estimate_gdfm(X, 2; standardize=false, spectral=:smoothed_periodogram)
+        m2 = estimate_gdfm(X, 2; standardize=false, spectral=:lag_window)
         @test all(var(m2.common_component[:, i]) <= 1.1 * var(X[:, i]) + 1e-8 for i in 1:N)
         @test mean([abs(cor(m2.common_component[:, i], common_true[:, i])) for i in 1:N]) > 0.9
     end
@@ -761,7 +760,7 @@ end
                                 idio_sd=0.3)
         common_true = d.F * d.Lambda'
         X = d.X
-        for spec in (:lag_window, :smoothed_periodogram)
+        for spec in (:lag_window,)
             m = estimate_gdfm(X, q; spectral=spec, standardize=false)
             @test m.spectral === spec
             @test size(m.factors) == (T_obs, q)
@@ -770,23 +769,18 @@ end
             @test maximum(abs.(recon - X)) < 1e-8
             @test mean([abs(cor(m.common_component[:, i], common_true[:, i])) for i in 1:N]) > 0.7
         end
+        @test_throws ArgumentError estimate_gdfm(X, q; spectral=:smoothed_periodogram)
     end
 
-    @testset "lag-window spectrum has full rank; smoothed periodogram does not" begin
+    @testset "lag-window spectrum has full rank" begin
         rng = Random.Xoshiro(720)
         T_obs, N = 300, 40
         X = randn(rng, T_obs, N)
-        bw = 5
         lw = estimate_gdfm(X, 2; spectral=:lag_window, bandwidth=20, standardize=false)
-        sp = estimate_gdfm(X, 2; spectral=:smoothed_periodogram, bandwidth=bw, standardize=false)
         S_lw = lw.spectral_density_X[:, :, max(1, div(size(lw.spectral_density_X, 3), 2))]
-        S_sp = sp.spectral_density_X[:, :, max(1, div(size(sp.spectral_density_X, 3), 2))]
         evals_lw = eigvals(Hermitian(S_lw))
-        evals_sp = eigvals(Hermitian(S_sp))
         rank_lw = count(>(1e-8) ∘ abs, evals_lw)
-        rank_sp = count(>(1e-8) ∘ abs, evals_sp)
         @test rank_lw == N
-        @test rank_sp <= 2 * bw + 1
     end
 
     @testset "lag-window estimator matches AR(1) spectrum (closed-form check)" begin
@@ -1009,7 +1003,7 @@ end
         X_spike = copy(X)
         X_spike[end, :] .+= 20.0 .* vec(std(X; dims=1))
 
-        for spec in (:lag_window, :smoothed_periodogram)
+        for spec in (:lag_window,)
             m = estimate_gdfm(X, q; spectral=spec, standardize=false)
             n_freq = size(m.loadings_spectral, 3)
             M = MacroEconometricModels._gdfm_filter_halfwidth(T_obs, n_freq, spec, m.bandwidth)
@@ -1055,7 +1049,7 @@ end
         T_obs = 500
         u = randn(rng, T_obs)
         X_dyn = hcat(u, vcat(0.0, u[1:end-1]))
-        for spec in (:lag_window, :smoothed_periodogram)
+        for spec in (:lag_window,)
             m = estimate_gdfm(X_dyn, 1; spectral=spec, bandwidth=10, standardize=false)
             rmse = sqrt(mean(abs2, m.common_component[15:end-15, :] - X_dyn[15:end-15, :]))
             @test rmse < 0.1
@@ -1063,7 +1057,7 @@ end
 
         for T_exact in (80, 81)
             X_ex = randn(Random.Xoshiro(89312 + T_exact), T_exact, 5)
-            for spec in (:lag_window, :smoothed_periodogram)
+            for spec in (:lag_window,)
                 m_full = estimate_gdfm(X_ex, 5; spectral=spec, standardize=false)
                 @test maximum(abs, m_full.common_component - X_ex) < 1e-12
             end
@@ -1073,7 +1067,7 @@ end
     @testset "GDFM HD exactness (< 1e-10) for both spectral estimators (#893)" begin
         rng = Random.Xoshiro(89313)
         X = dgp_dynamic_factors(rng; N=12, T=150, idio_sd=0.2).X .+ 3.0
-        for spec in (:lag_window, :smoothed_periodogram), std_flag in (true, false)
+        for spec in (:lag_window,), std_flag in (true, false)
             gdfm = estimate_gdfm(X, 2; spectral=spec, standardize=std_flag)
             hd = historical_decomposition(gdfm)
             @test verify_decomposition(hd; tol=1e-10)
@@ -1093,7 +1087,7 @@ end
         X_odd = X_even[1:159, :]
 
         for (X_case, label) in ((X_even, "even"), (X_odd, "odd"))
-            for spec in (:lag_window, :smoothed_periodogram), std_flag in (true, false)
+            for spec in (:lag_window,), std_flag in (true, false)
                 gdfm = estimate_gdfm(X_case, 2; spectral=spec, standardize=std_flag)
                 ω0 = π / 4
                 bp_lo = bandpass_gdfm(gdfm, (0.0, ω0))
@@ -1256,10 +1250,9 @@ end
         gdfm = estimate_gdfm(sim.X, 2; r=3, spectral=:lag_window, bandwidth=8)
 
         sdfm_fglr = estimate_structural_dfm(gdfm; method=:fglr, r=3, p=2, H=24)
-        sdfm_var = estimate_structural_dfm(gdfm; method=:gdfm_var, p=2, H=24)
         sdfm_fhlz = estimate_structural_dfm(gdfm; method=:fhlz, p=2, n_perm=6, H=24, seed=123)
 
-        for (m, label) in ((sdfm_fglr, "fglr"), (sdfm_var, "gdfm_var"), (sdfm_fhlz, "fhlz"))
+        for (m, label) in ((sdfm_fglr, "fglr"), (sdfm_fhlz, "fhlz"))
             s_no = spectral_fevd(m)
             @test s_no isa SpectralFEVDResult{Float64}
             @test s_no isa AbstractFEVD
@@ -1427,10 +1420,8 @@ end
         @test all(isfinite, fc2_boot.observables_se)
         @test all(fc2_boot.observables_upper .>= fc2_boot.observables_lower)
 
-        # Smoothed periodogram with n_lags_proj=2
-        m2_sp = estimate_gdfm(X, q; spectral=:smoothed_periodogram, n_lags_proj=2)
-        @test size(m2_sp.Z) == (N * 3, q)
-        @test all(isfinite, forecast(m2_sp, 3; method=:one_sided).observables)
+        # Legacy :smoothed_periodogram removed in v2 (#993)
+        @test_throws ArgumentError estimate_gdfm(X, q; spectral=:smoothed_periodogram, n_lags_proj=2)
         @test_throws ArgumentError forecast(m0, 3; method=:one_sided, n_lags_proj=-1)
     end
 
@@ -1487,14 +1478,14 @@ end
         rmse_ar2 = sqrt(mean(se_ar2_sq))
         @test rmse_nc < rmse_ar2
 
-        # Multi-horizon (h > 0 forecast, h < 0 backcast), unstandardized, smoothed_periodogram
+        # Multi-horizon (h > 0 forecast, h < 0 backcast), unstandardized
         nc_h1 = nowcast_gdfm(gdfm_clean, X_nan, 1; n_lags=3)
         nc_back = nowcast_gdfm(gdfm_clean, X_nan, -1; n_lags=2)
         @test nc_h1.horizon == 1 && nc_h1.n_lags == 3 && all(isfinite, nc_h1.nowcast)
         @test nc_back.horizon == -1 && all(isfinite, nc_back.nowcast)
         @test all(nc_h1.se .> 0) && all(nc_back.se .> 0)
 
-        gdfm_nostd = estimate_gdfm(X, q; standardize=false, spectral=:smoothed_periodogram)
+        gdfm_nostd = estimate_gdfm(X, q; standardize=false, spectral=:lag_window)
         nc_nostd = nowcast_gdfm(gdfm_nostd, X_nan, 0)
         @test all(isfinite, nc_nostd.nowcast) && all(>(0.0), nc_nostd.se)
 

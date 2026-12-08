@@ -256,7 +256,7 @@ using Random
         shocks = ["Shock 1", "Shock 2"]
         q_levels = [0.16, 0.5, 0.84]
 
-        birf = BayesianImpulseResponse{Float64}(quantiles_arr, mean_arr, H, vars, shocks, q_levels)
+        birf = BayesianImpulseResponse{Float64}(quantiles_arr, mean_arr, H, vars, shocks, q_levels, nothing, 0, 0, 0)
 
         # show
         io = IOBuffer()
@@ -320,7 +320,7 @@ using Random
         shocks = ["Shock 1", "Shock 2"]
         q_levels = [0.16, 0.5, 0.84]
 
-        bfevd = BayesianFEVD{Float64}(quantiles_arr, mean_arr, H, vars, shocks, q_levels)
+        bfevd = BayesianFEVD{Float64}(quantiles_arr, mean_arr, H, vars, shocks, q_levels, 0, 0, 0)
 
         # show
         io = IOBuffer()
@@ -391,7 +391,7 @@ using Random
 
         bhd = BayesianHistoricalDecomposition{Float64}(
             quantiles_arr, mean_arr, initial_q, initial_m,
-            shocks_m, actual, T_eff, vars, shock_names, q_levels, :cholesky
+            shocks_m, actual, T_eff, vars, shock_names, q_levels, :cholesky, 0, 0, 0
         )
 
         # show
@@ -1167,7 +1167,7 @@ using Random
         vars = ["Var 1", "Var 2"]
         shocks = ["Shock 1", "Shock 2"]
         q_levels = [0.16, 0.5, 0.84]
-        bfevd = BayesianFEVD{Float64}(quantiles_arr, mean_arr, H, vars, shocks, q_levels)
+        bfevd = BayesianFEVD{Float64}(quantiles_arr, mean_arr, H, vars, shocks, q_levels, 0, 0, 0)
 
         # stat=1 uses first quantile
         t = table(bfevd, 1; stat=1)

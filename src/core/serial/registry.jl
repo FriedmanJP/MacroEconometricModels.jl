@@ -12,7 +12,7 @@ checked by [`load_model`](@ref). Bumped only on a breaking change to the payload
 layout; a file whose version this build does not recognize is rejected with a
 [`SerializationError`](@ref) rather than mis-read.
 """
-const SERIALIZATION_FORMAT_VERSION = 1
+const SERIALIZATION_FORMAT_VERSION = 2
 
 # Result / data types with round-trip support. Maps the stored type tag → the
 # concrete type, so `load_model` dispatches `_from_serializable` on the recorded
@@ -41,7 +41,6 @@ const _SERIALIZABLE_TYPES = Dict{String,Type}(
     "VerticalSpecialization"        => VerticalSpecialization,
     "ExportDecomposition"           => ExportDecomposition,
     "RegionalFootprintResult"       => RegionalFootprintResult,
-    "BaqaeeFarhiResult"             => BaqaeeFarhiResult,
     "ProductionNetwork"             => ProductionNetwork,
     "SDAResult"                     => SDAResult,
     "RASResult"                     => RASResult,

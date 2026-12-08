@@ -7,11 +7,9 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # Bundles + header inspection (RSER-12 / #785)
 # ─────────────────────────────────────────────────────────────────────────────
-# A bundle is a format-1 container recognized by `"bundle" => true` (not a
+# A bundle is a format-2 container recognized by `"bundle" => true` (not a
 # `type = "__bundle__"` tag). `entries` is a Dict of named per-object
 # containers from `_build_container`. Vector saves are keyed `"1"`, `"2"`, …
-# `SERIALIZATION_FORMAT_VERSION` stays 1: a pre-bundle v1 reader rejects a
-# bundle with the existing "missing type tag" error.
 
 function save_model(objs::AbstractDict{String,<:Any}, path::AbstractString;
                     note::AbstractString="", compress::Bool=false)
@@ -75,9 +73,9 @@ function _container_header(c::AbstractDict; top::Bool=true)
     for k in _MODEL_INFO_KEYS
         haskey(c, k) && (info[k] = c[k])
     end
-    info["note"] = String(get(c, "note", ""))
+    info["note"] = haskey(c, "note") ? String(c["note"]) : ""
     top || return info
-    is_bundle = get(c, "bundle", false) === true
+    is_bundle = haskey(c, "bundle") && c["bundle"] === true
     info["bundle"] = is_bundle
     is_bundle || return info
     src = get(c, "entries", nothing)
@@ -100,8 +98,7 @@ reconstructing the payload. Returns `format_version`, `package_version`,
 `julia_version`, `created`, `note`, `manifest`, and `bundle`. A single-object
 file also has `type`; a bundle (`bundle === true`) has `entries`: a dict of
 per-object headers (type, manifest, versions) with payloads omitted, so a
-corrupt payload does not prevent inspection. Missing `note` on a pre-RSER-12
-file is reported as `""`.
+corrupt payload does not prevent inspection.
 """
 function model_info(path::AbstractString)
     isfile(path) || throw(SerializationError("no such model file: $path"))

@@ -96,7 +96,6 @@ end
         "VerticalSpecialization" => vertical_specialization(io),
         "ExportDecomposition" => export_decomposition(io),
         "RegionalFootprintResult" => footprint(io, "CO2"; by=:region),
-        "BaqaeeFarhiResult" => baqaee_farhi(io),
         "SDAResult" => sda(io, io),
         "RASResult" => ras(Matrix(io.Z), vec(sum(io.Z; dims=2)), vec(sum(io.Z; dims=1))),
         "ProductionNetwork" => net,

@@ -63,19 +63,6 @@ end
         @test size(H) == (2, 2)
     end
 
-    # ── Oracle 5: freeze legacy baqaee_farhi(io; theta=2, sigma=0.9) ──────────
-    @testset "Oracle 5: legacy baqaee_farhi freeze" begin
-        bf = baqaee_farhi(io; theta=2.0, sigma=0.9)
-        @test bf.first_order ≈ [0.4878048780487805, 0.975609756097561] atol=1e-12
-        # Frozen Hessian from pre-IO2 scalar intermediate-only formula
-        H_frozen = [0.2360607146203021  -0.1888485716962417;
-                    -0.1888485716962417   0.1510788573569934]
-        @test bf.second_order ≈ H_frozen atol=1e-12
-        @test bf.second_order ≈ bf.second_order' atol=1e-12
-        bf_cd = baqaee_farhi(io)
-        @test all(abs.(bf_cd.second_order) .<= 1e-10)
-    end
-
     # ── Oracle 6: uniform-θ consistency ───────────────────────────────────────
     @testset "Oracle 6: uniform-θ consistency" begin
         # Scalar θ vs constant vector θ on ProductionNetwork must match exactly
@@ -85,20 +72,12 @@ end
         Hv = baqaee_farhi(net_v).second_order
         @test Hs ≈ Hv atol=1e-12
 
-        # First-order (Hulten) matches the legacy Domar path
-        bf_leg = baqaee_farhi(io; theta=2.0, sigma=0.9)
+        # First-order (Hulten) matches Domar weights
         bf_net = baqaee_farhi(net_s)
-        @test bf_net.first_order ≈ bf_leg.first_order atol=1e-12
+        @test bf_net.first_order ≈ domar_weights(io) atol=1e-12
 
-        # Cobb-Douglas: both paths give zero Hessian
+        # Cobb-Douglas gives zero Hessian
         @test all(abs.(baqaee_farhi(production_network(io)).second_order) .<= 1e-10)
-        @test all(abs.(baqaee_farhi(io).second_order) .<= 1e-10)
-
-        # Note: full standard-form H (CES over intermediates + factors) differs
-        # from the legacy intermediate-only scalar formula by design (B&F 2019
-        # §4 includes primary factors in Ω). Oracle 3 licenses the standard-form
-        # numbers against the exact solver; oracle 5 freezes the legacy path.
-        @test maximum(abs.(bf_net.second_order .- bf_leg.second_order)) > 1e-3
     end
 
     # ── Oracle 7: structural invariants ───────────────────────────────────────

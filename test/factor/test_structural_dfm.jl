@@ -24,8 +24,8 @@ using MacroEconometricModels
         return d.X, q
     end
 
-    # Existing tests pin the two-sided GDFM-VAR pipeline; FGLR is covered below.
-    sdfm_legacy(args...; kwargs...) = estimate_structural_dfm(args...; method=:gdfm_var, kwargs...)
+    # Legacy :gdfm_var was removed in v2 (#993); route helper to canonical :fglr.
+    sdfm_legacy(args...; kwargs...) = estimate_structural_dfm(args...; method=:fglr, kwargs...)
 
     # =========================================================================
     # StructuralDFM Type Construction
@@ -88,20 +88,20 @@ using MacroEconometricModels
     # Cholesky Identification
     # =========================================================================
 
-    @testset "Cholesky identification (B0 lower-triangular)" begin
+    @testset "Cholesky identification (panel impact lower-triangular)" begin
         X, q = make_sdfm_data()
         sdfm = sdfm_legacy(X, q; identification=:cholesky, p=1, H=20)
 
-        # B0 = chol(Sigma) * Q. With Cholesky, Q=I, so B0 = chol(Sigma) = lower triangular
-        B0 = sdfm.B0
+        # Under :fglr, Cholesky rotates H so the ordered q×q panel impact (Λ K H)[order, :] is lower triangular
+        P0 = sdfm.structural_irf[1, sdfm.id_order, :]
         for i in 1:q
             for j in (i+1):q
-                @test abs(B0[i, j]) < 1e-10
+                @test abs(P0[i, j]) < 1e-10
             end
         end
 
-        # Q should be identity for Cholesky
-        @test sdfm.Q ≈ Matrix{Float64}(I, q, q)
+        # Q = H is orthogonal
+        @test sdfm.Q' * sdfm.Q ≈ Matrix{Float64}(I, q, q) atol=1e-10
     end
 
     # =========================================================================
@@ -120,8 +120,8 @@ using MacroEconometricModels
 
         @test sdfm.identification == :sign
 
-        # Verify sign restriction is satisfied in the factor IRF
-        factor_irf = compute_irf(sdfm.factor_var, sdfm.Q, 20)
+        # Verify sign restriction is satisfied in the factor IRF (Ψ_h K H)
+        factor_irf = MacroEconometricModels._sdfm_factor_structural_irf(sdfm, 20)
         @test factor_irf[1, 1, 1] > 0
 
         # Q should be orthogonal
@@ -203,7 +203,7 @@ using MacroEconometricModels
         fevd_result = fevd(sdfm, H)
         @test fevd_result.shocks == sdfm.shock_names == ["demand", "supply"]
 
-        irf_vals = compute_irf(sdfm.factor_var, sdfm.Q, H)
+        irf_vals = MacroEconometricModels._sdfm_factor_structural_irf(sdfm, H)
         _, props = MacroEconometricModels._compute_fevd(irf_vals, 2, H)
         @test fevd_result.proportions ≈ props atol=1e-10
 
@@ -310,7 +310,7 @@ using MacroEconometricModels
         @test residuals(sdfm) ≈ X - pred atol=1e-10
         @test coef(sdfm) == coef(sdfm.factor_var)
         @test MacroEconometricModels.loadings(sdfm) == sdfm.loadings_td
-        @test MacroEconometricModels.factors(sdfm) == sdfm.gdfm.factors
+        @test MacroEconometricModels.factors(sdfm) == sdfm.static_factors
     end
 
     # =========================================================================
@@ -394,18 +394,24 @@ using MacroEconometricModels
         T_obs, N = size(X)
         sdfm = sdfm_legacy(X, q; p=1, H=20)
 
-        # Get factor-space IRF
+        # Get factor-space IRF and project to panel space
         factor_irf_result = irf(sdfm.factor_var, 20)
-
-        # Project to panel space
         panel_irf = sdfm_panel_irf(sdfm, factor_irf_result)
 
         @test panel_irf isa ImpulseResponse{Float64}
         @test panel_irf.horizon == 20
         @test size(panel_irf.values) == (20, N, q)
 
-        # Should agree with stored structural_irf (both use Cholesky = default)
-        @test panel_irf.values ≈ sdfm.structural_irf atol=1e-10
+        # Projection matches scale .* (Λ_static * factor_irf) at every horizon
+        scale = max.(vec(std(sdfm.gdfm.X; dims=1)), 1e-10)
+        for h in 1:20, j in 1:q
+            @test panel_irf.values[h, :, j] ≈ scale .* (sdfm.loadings_static * factor_irf_result.values[h, :, j]) atol=1e-10
+        end
+        # Projecting the stored FGLR factor-space IRF reproduces structural_irf
+        f_stored = MacroEconometricModels._sdfm_factor_structural_irf(sdfm, 20)
+        f_ir = ImpulseResponse{Float64}(f_stored, zeros(20, q, q), zeros(20, q, q), 20,
+                                        sdfm.factor_var.varnames, sdfm.shock_names, :none)
+        @test sdfm_panel_irf(sdfm, f_ir).values ≈ sdfm.structural_irf atol=1e-10
     end
 
     @testset "sdfm_panel_irf dimension validation" begin
@@ -609,10 +615,8 @@ using MacroEconometricModels
         # 0.15 was tight on Julia 1.10 CI BLAS (0.164); 0.20 still rejects a broken kernel.
         @test rel_rmse < 0.20
 
-        # Legacy two-sided path is callable on the same DGP (may not recover)
-        sdfm_leg = estimate_structural_dfm(X, q; method=:gdfm_var, p=1, H=10)
-        @test sdfm_leg.method === :gdfm_var
-        @test irf(sdfm_leg, 10).horizon == 10
+        # Legacy :gdfm_var removed in v2 (#993)
+        @test_throws ArgumentError estimate_structural_dfm(X, q; method=:gdfm_var, p=1, H=10)
     end
 
     # =========================================================================
@@ -823,14 +827,14 @@ using MacroEconometricModels
         end
     end
 
-    @testset "seed= records a manifest on :fglr and :gdfm_var" begin
+    @testset "seed= records a manifest on :fglr and :fhlz" begin
         X = randn(Random.Xoshiro(26), 80, 8)
         sdfm = estimate_structural_dfm(X, 2; r=2, p=1, H=4, seed=1)
         @test sdfm.manifest isa ReproManifest
         @test sdfm.manifest.seed == 1
-        sdfm_g = estimate_structural_dfm(X, 2; r=2, p=1, H=4, method=:gdfm_var, seed=7)
-        @test sdfm_g.manifest isa ReproManifest
-        @test sdfm_g.manifest.seed == 7
+        sdfm_h = estimate_structural_dfm(X, 2; r=2, p=1, H=4, method=:fhlz, n_perm=5, seed=7)
+        @test sdfm_h.manifest isa ReproManifest
+        @test sdfm_h.manifest.seed == 7
     end
 
     # =========================================================================

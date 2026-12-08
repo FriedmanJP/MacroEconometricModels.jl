@@ -141,7 +141,7 @@ end
                             Float64[5, 8, 12, 18, 14, 9, 6], 0.15, 120, 2)
         bp = BaiPerronResult(2, [30, 70], [(25, 35), (65, 75)], [Float64[]], [Float64[]],
                              Float64[10, 8], Float64[9], Float64[7], Float64[0.4],
-                             Float64[100, 95, 93], Float64[102, 98, 99], 0.15, 120)
+                             Float64[100, 95, 93], Float64[102, 98, 99], 0.15, 120, 0.95, nothing)
         adf2 = ADF2BreakResult(-5.1, 0.02, 30, 70, 0.3, 0.7, 2, :both,
                                Dict(1 => -5.7, 5 => -5.2, 10 => -4.9), 100)
         gh = GregoryHansenResult(-5.5, 0.02, -5.3, 0.03, -40.0, 0.02, 45, 46, 44,
@@ -186,7 +186,7 @@ end
             # 0-break degenerate breaks view still renders
             bp0 = BaiPerronResult(0, Int[], Tuple{Int,Int}[], [Float64[]], [Float64[]],
                                   Float64[], Float64[], Float64[], Float64[],
-                                  Float64[100.0], Float64[102.0], 0.15, 80)
+                                  Float64[100.0], Float64[102.0], 0.15, 80, 0.95, nothing)
             p0 = plot_result(bp0; view=:breaks)
             @test any(t -> occursin("No structural breaks", t), panel_titles(p0.html))
         end
@@ -215,7 +215,7 @@ end
             assert_nan_becomes_null(plot_result(and_nan))
             bp_nan = BaiPerronResult(1, [30], [(25, 35)], [Float64[]], [Float64[]],
                                      Float64[10], Float64[9], Float64[7], Float64[0.4],
-                                     Float64[100, NaN], Float64[102, 98], 0.15, 80)
+                                     Float64[100, NaN], Float64[102, 98], 0.15, 80, 0.95, nothing)
             assert_nan_becomes_null(plot_result(bp_nan; view=:criteria))
             # single-element sequence: no exception
             and1 = AndrewsResult(9.0, 0.2, 50, 0.5, :meanwald,
@@ -510,13 +510,19 @@ end
     @testset "PLT-31 set-ID SVAR" begin
         H = 8; n = 2; nd = 60
         draws = randn(Xoshiro(3), nd, H, n, n) .* 0.5
+        w_unif = fill(1 / nd, nd)
         sis = SignIdentifiedSet{Float64}([randn(n, n) for _ in 1:nd], draws, nd, 120,
-                                         nd / 120, ["gdp", "infl"], ["demand", "supply"])
+                                         nd / 120, ["gdp", "infl"], ["demand", "supply"],
+                                         w_unif, Float64(nd), 1.0, nothing)
         restr = SVARRestrictions(n)
         arias = AriasSVARResult{Float64}([randn(n, n) for _ in 1:nd], draws,
-                                         fill(1 / nd, nd), nd / 120, restr)
+                                         w_unif, nd / 120, restr, Float64(nd), 1.0,
+                                         ["Var 1", "Var 2"], ["Shock 1", "Shock 2"],
+                                         0, 0, 0.0, 0.0)
         uh = UhligSVARResult{Float64}(randn(n, n), randn(H, n, n), -1.5,
-                                      Float64[-0.7, -0.8], restr, true)
+                                      Float64[-0.7, -0.8], restr, true,
+                                      ["var1", "var2"], ["Shock 1", "Shock 2"],
+                                      check_identification(restr, n))
 
         @testset "SignIdentifiedSet fan" begin
             p = plot_result(sis)
@@ -564,21 +570,26 @@ end
         @testset "escaping + NaN draw + single accepted draw" begin
             sis_h = SignIdentifiedSet{Float64}([randn(n, n) for _ in 1:nd], draws, nd, 120,
                                                nd / 120, [HOSTILE_NAME, "infl"],
-                                               ["demand", HOSTILE_NAME])
+                                               ["demand", HOSTILE_NAME],
+                                               w_unif, Float64(nd), 1.0, nothing)
             assert_escapes(plot_result(sis_h))
             arias_h = AriasSVARResult{Float64}([randn(n, n) for _ in 1:nd], draws,
-                                               fill(1 / nd, nd), nd / 120, restr)
+                                               w_unif, nd / 120, restr, Float64(nd), 1.0,
+                                               ["Var 1", "Var 2"], ["Shock 1", "Shock 2"],
+                                               0, 0, 0.0, 0.0)
             assert_escapes(plot_result(arias_h; variables=[HOSTILE_NAME, "b"],
                                        shocks=["s1", HOSTILE_NAME]))
             # NaN draw → null (SignIdentifiedSet pointwise-quantile path)
             dn = copy(draws); dn[1, 3, 1, 1] = NaN
             sis_n = SignIdentifiedSet{Float64}([randn(n, n) for _ in 1:nd], dn, nd, 120,
-                                               nd / 120, ["gdp", "infl"], ["demand", "supply"])
+                                               nd / 120, ["gdp", "infl"], ["demand", "supply"],
+                                               w_unif, Float64(nd), 1.0, nothing)
             assert_nan_becomes_null(plot_result(sis_n))
             # single accepted draw does not throw
             d1 = randn(1, H, n, n)
             sis1 = SignIdentifiedSet{Float64}([randn(n, n)], d1, 1, 10, 0.1,
-                                              ["a", "b"], ["c", "d"])
+                                              ["a", "b"], ["c", "d"],
+                                              [1.0], 1.0, 1.0, nothing)
             check_plot(plot_result(sis1))
         end
 

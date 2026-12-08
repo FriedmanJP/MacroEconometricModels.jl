@@ -280,44 +280,22 @@ function _gdfmbp_band_kernels(
         return K_list
     end
 
-    if spectral === :lag_window
-        M_grid = n_freq - 1
-        inv_n = one(T) / T(2 * M_grid)
-        slice_wt = (T(2 * M_grid) / T(π)) .* wt
-        @inbounds for k in 0:M
-            K = slice_wt[1] .* R_list[1]
-            K .+= (isodd(k) ? -slice_wt[n_freq] : slice_wt[n_freq]) .* R_list[n_freq]
-            for j in 2:(n_freq - 1)
-                swj = slice_wt[j]
-                swj > zero(T) || continue
-                θ = frequencies[j]
-                c, s = cos(k * θ), sin(k * θ)
-                K .+= (swj * c) .* R_list[j] .+ (swj * s) .* I_list[j]
-            end
-            w_k = k == M_grid ? T(0.5) : one(T)
-            K .*= w_k * inv_n
-            K_list[k + 1] = K
+    M_grid = n_freq - 1
+    inv_n = one(T) / T(2 * M_grid)
+    slice_wt = (T(2 * M_grid) / T(π)) .* wt
+    @inbounds for k in 0:M
+        K = slice_wt[1] .* R_list[1]
+        K .+= (isodd(k) ? -slice_wt[n_freq] : slice_wt[n_freq]) .* R_list[n_freq]
+        for j in 2:(n_freq - 1)
+            swj = slice_wt[j]
+            swj > zero(T) || continue
+            θ = frequencies[j]
+            c, s = cos(k * θ), sin(k * θ)
+            K .+= (swj * c) .* R_list[j] .+ (swj * s) .* I_list[j]
         end
-    else
-        inv_T = one(T) / T(T_obs)
-        slice_wt = (T(T_obs) / T(π)) .* wt
-        has_nyquist = iseven(T_obs)
-        j_hi = has_nyquist ? n_freq - 1 : n_freq
-        @inbounds for k in 0:M
-            K = slice_wt[1] .* R_list[1]
-            if has_nyquist
-                K .+= (isodd(k) ? -slice_wt[n_freq] : slice_wt[n_freq]) .* R_list[n_freq]
-            end
-            for j in 2:j_hi
-                swj = slice_wt[j]
-                swj > zero(T) || continue
-                ω = frequencies[j]
-                c, s = cos(k * ω), sin(k * ω)
-                K .+= (swj * c) .* R_list[j] .- (swj * s) .* I_list[j]
-            end
-            K .*= inv_T
-            K_list[k + 1] = K
-        end
+        w_k = k == M_grid ? T(0.5) : one(T)
+        K .*= w_k * inv_n
+        K_list[k + 1] = K
     end
     K_list
 end
@@ -392,7 +370,7 @@ function _gdfmbp_idio_band_power(
     power
 end
 
-"""Panel transfer matrix `Θ(ω)` (`N × q` complex) for `StructuralDFM` under `:fglr` or `:gdfm_var`."""
+"""Panel transfer matrix `Θ(ω)` (`N × q` complex) for `StructuralDFM` under `:fglr`."""
 function _gdfmbp_panel_transfer_var(
     Lambda::Matrix{T},
     A_mats::Vector{Matrix{T}},
@@ -639,7 +617,7 @@ Compute the frequency-band forecast error variance decomposition for each variab
 ``|\\omega| \\in [\\omega_{\\text{low}}, \\omega_{\\text{high}}] \\subseteq [0, \\pi]``
 (default `(2π/32, 2π/6)`, corresponding to monthly 6–32 period business-cycle frequencies).
 
-Supports all estimation paths of `StructuralDFM` (`:fglr`, `:gdfm_var`, and `:fhlz`).
+Supports all estimation paths of `StructuralDFM` (`:fglr` and `:fhlz`).
 When `include_idiosyncratic=false`, each row of `shares` (`N × q`) sums to `1.0`; when
 `include_idiosyncratic=true`, an `"Idiosyncratic"` column based on the residual band
 spectral density is appended (`N × (q + 1)`).

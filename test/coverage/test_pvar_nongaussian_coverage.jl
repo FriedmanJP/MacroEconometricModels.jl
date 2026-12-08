@@ -413,18 +413,18 @@ end
 end
 
 # =============================================================================
-# 8. Non-Gaussian: test_identification_strength with :jade and :sobi
+# 8. Non-Gaussian: test_label_stability with :jade and :sobi
 # =============================================================================
 
-@testset "Identification strength jade/sobi" begin
+@testset "Label stability jade/sobi" begin
     rng = Random.Xoshiro(9080)
     Y = randn(rng, 200, 3)
     model = estimate_var(Y, 2)
 
     _suppress() do
         @testset "jade method" begin
-            result = test_identification_strength(model; method=:jade, n_bootstrap=(FAST ? 5 : 15),
-                                                  rng=rng)
+            result = test_label_stability(model; method=:jade, n_bootstrap=(FAST ? 5 : 15),
+                                          rng=rng)
             @test result isa MEM.IdentifiabilityTestResult{Float64}
             @test result.test_name == :label_stability
             @test 0 <= result.statistic <= 1
@@ -434,8 +434,8 @@ end
         end
 
         @testset "sobi method" begin
-            result = test_identification_strength(model; method=:sobi, n_bootstrap=(FAST ? 5 : 15),
-                                                  rng=rng)
+            result = test_label_stability(model; method=:sobi, n_bootstrap=(FAST ? 5 : 15),
+                                          rng=rng)
             @test result isa MEM.IdentifiabilityTestResult{Float64}
             @test result.test_name == :label_stability
             @test isnan(result.pvalue)

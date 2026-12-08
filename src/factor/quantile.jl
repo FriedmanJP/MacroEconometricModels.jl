@@ -95,35 +95,6 @@ QuantileFactorModel{T}(X, tau, factors, loadings, sigma_sq, common_component, re
                            objective, pseudo_r2, r, method, standardized, converged, iterations,
                            se_loadings, se_factors, varnames, manifest)
 
-# 15-arg backward-compatible positional constructor (with varnames)
-QuantileFactorModel{T}(X, tau, factors, loadings, sigma_sq, common_component, residuals,
-                       objective, pseudo_r2, r, method, standardized, converged, iterations,
-                       varnames::Vector{String};
-                       se_loadings=nothing, se_factors=nothing,
-                       manifest=nothing) where {T<:AbstractFloat} =
-    QuantileFactorModel{T}(X, tau, factors, loadings, sigma_sq, common_component, residuals,
-                           objective, pseudo_r2, r, method, standardized, converged, iterations,
-                           se_loadings, se_factors, varnames, manifest)
-
-# 14-arg positional constructor with keyword defaults
-QuantileFactorModel{T}(X, tau, factors, loadings, sigma_sq, common_component, residuals,
-                       objective, pseudo_r2, r, method, standardized, converged, iterations;
-                       se_loadings=nothing, se_factors=nothing,
-                       varnames::Vector{String}=["Var $i" for i in 1:size(X, 2)],
-                       manifest=nothing) where {T<:AbstractFloat} =
-    QuantileFactorModel{T}(X, tau, factors, loadings, sigma_sq, common_component, residuals,
-                           objective, pseudo_r2, r, method, standardized, converged, iterations,
-                           se_loadings, se_factors, varnames, manifest)
-
-QuantileFactorModel(X::Matrix{T}, tau::T, factors::Matrix{T}, loadings::Matrix{T},
-                    sigma_sq::Vector{T}, common_component::Matrix{T}, residuals::Matrix{T},
-                    objective::T, pseudo_r2::Vector{T}, r::Int, method::Symbol,
-                    standardized::Bool, converged::Bool, iterations::Int;
-                    kwargs...) where {T<:AbstractFloat} =
-    QuantileFactorModel{T}(X, tau, factors, loadings, sigma_sq, common_component, residuals,
-                           objective, pseudo_r2, r, method, standardized, converged, iterations;
-                           kwargs...)
-
 # Full keyword constructor
 function QuantileFactorModel(;
     X::AbstractMatrix{T},

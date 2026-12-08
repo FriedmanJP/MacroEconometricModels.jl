@@ -253,9 +253,8 @@ end
         @test med_model.B == dropdims(median(post.B_draws; dims=1); dims=1)
         @test med_model.Sigma == dropdims(median(post.Sigma_draws; dims=1); dims=1)
 
-        # Test deprecated wrapper signatures
-        mean_model2 = posterior_mean_model(post, 1, 2; data=Y_post)
-        @test mean_model2 isa VARModel
+        # Deprecated (post, p, n) wrapper was removed in v2 (#993)
+        @test_throws MethodError posterior_mean_model(post, 1, 2; data=Y_post)
 
         _tprint("Posterior model extraction test passed.")
     end
@@ -443,20 +442,25 @@ end
         _tprint("posterior_mean_model / posterior_median_model (default data) tests passed.")
     end
 
-    @testset "Deprecated wrapper process_posterior_samples(post, p, n, func)" begin
+    @testset "process_posterior_samples(post, func) canonical signature" begin
         rng = Xoshiro(50005)  # DGP-03: explicit rng
         post = estimate_bvar(Y, 1; n_draws=(FAST ? 20 : 40), sampler=:direct, rng=rng)
 
-        # The 4-arg deprecated wrapper should delegate to the 2-arg version
+        # Canonical 2-arg signature works; legacy 4-arg (post, p, n, func) removed in v2 (#993)
         results, n_samples = MacroEconometricModels.process_posterior_samples(
-            post, post.p, post.n,
+            post,
             (m, Q, h) -> MacroEconometricModels.compute_irf(m, Q, h);
             horizon=5, method=:cholesky
         )
         @test n_samples > 0
         @test length(results) == n_samples
+        @test_throws MethodError MacroEconometricModels.process_posterior_samples(
+            post, post.p, post.n,
+            (m, Q, h) -> MacroEconometricModels.compute_irf(m, Q, h);
+            horizon=5, method=:cholesky
+        )
 
-        _tprint("Deprecated process_posterior_samples wrapper test passed.")
+        _tprint("process_posterior_samples canonical signature test passed.")
     end
 
     @testset "Base.size and Base.length for BVARPosterior" begin
@@ -696,14 +700,8 @@ end
     bc = cumulative_irf(b)
     @test (bc.n_requested, bc.n_effective, bc.n_failed) == (b.n_requested, b.n_effective, b.n_failed)
 
-    # backward-compatible constructors: 6-arg ⇒ zero counts; 7-arg infers from draw count
-    q = zeros(8, 2, 2, 3); pe = zeros(8, 2, 2); vars = ["y1", "y2"]; shk = ["s1", "s2"]; ql = [0.16, 0.5, 0.84]
-    b6 = MacroEconometricModels.BayesianImpulseResponse{Float64}(q, pe, 8, vars, shk, ql)
-    @test (b6.n_requested, b6.n_effective, b6.n_failed) == (0, 0, 0)
-    b7 = MacroEconometricModels.BayesianImpulseResponse{Float64}(q, pe, 8, vars, shk, ql, zeros(50, 8, 2, 2))
-    @test (b7.n_requested, b7.n_effective, b7.n_failed) == (50, 50, 0)
-
     # display surfaces dropped draws only when some were dropped
+    q = zeros(8, 2, 2, 3); pe = zeros(8, 2, 2); vars = ["y1", "y2"]; shk = ["s1", "s2"]; ql = [0.16, 0.5, 0.84]
     b_drop = MacroEconometricModels.BayesianImpulseResponse{Float64}(q, pe, 8, vars, shk, ql, nothing, 100, 60, 40)
     s = sprint(show, b_drop)
     @test occursin("Effective draws", s) && occursin("60/100", s) && occursin("40 dropped", s)
@@ -715,8 +713,6 @@ end
     @test f.n_effective + f.n_failed == f.n_requested
     # Synthetic arrays use unified (variable, shock, horizon) order (#527)
     q_fevd = zeros(2, 2, 8, 3); pe_fevd = zeros(2, 2, 8)
-    f6 = MacroEconometricModels.BayesianFEVD{Float64}(q_fevd, pe_fevd, 8, vars, shk, ql)
-    @test (f6.n_requested, f6.n_effective, f6.n_failed) == (0, 0, 0)
     f_drop = MacroEconometricModels.BayesianFEVD{Float64}(q_fevd, pe_fevd, 8, vars, shk, ql, 100, 70, 30)
     sf = sprint(show, f_drop)
     @test occursin("70/100", sf) && occursin("30 dropped", sf)
@@ -727,9 +723,6 @@ end
     @test hd.n_requested == 80
     @test hd.n_effective + hd.n_failed == hd.n_requested
     Te = hd.T_eff; q4 = zeros(Te, 2, 2, 3); p3 = zeros(Te, 2, 2); q3 = zeros(Te, 2, 3); m2 = zeros(Te, 2)
-    h11 = MacroEconometricModels.BayesianHistoricalDecomposition{Float64}(
-        q4, p3, q3, m2, m2, m2, Te, vars, shk, ql, :cholesky)
-    @test (h11.n_requested, h11.n_effective, h11.n_failed) == (0, 0, 0)
     hd_drop = MacroEconometricModels.BayesianHistoricalDecomposition{Float64}(
         q4, p3, q3, m2, m2, m2, Te, vars, shk, ql, :cholesky, 100, 70, 30)
     sh = sprint(show, hd_drop)

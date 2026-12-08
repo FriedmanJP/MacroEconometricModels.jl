@@ -534,16 +534,6 @@ mutable struct SMCState{T<:AbstractFloat}
     c_scale::T
 end
 
-# Backward-compatible 10-arg and 12-arg constructors (failure counters default to 0,
-# c_scale defaults to Roberts-Rosenthal optimal 2.38 / sqrt(n_params)).
-SMCState{T}(tp, lw, ll, lp, phi, ess, ar, lml, pool, pcov) where {T<:AbstractFloat} =
-    SMCState{T}(tp, lw, ll, lp, phi, ess, ar, lml, pool, pcov, 0, 0,
-                T(2.38) / sqrt(T(max(size(tp, 1), 1))))
-
-SMCState{T}(tp, lw, ll, lp, phi, ess, ar, lml, pool, pcov, nf::Int, ne::Int) where {T<:AbstractFloat} =
-    SMCState{T}(tp, lw, ll, lp, phi, ess, ar, lml, pool, pcov, nf, ne,
-                T(2.38) / sqrt(T(max(size(tp, 1), 1))))
-
 # =============================================================================
 # BayesianDSGE — posterior result container
 # =============================================================================
@@ -642,17 +632,6 @@ struct BayesianDSGE{T<:AbstractFloat} <: AbstractDSGEModel
                solver, solver_kwargs, prefilter, trends, n_chains, manifest)
     end
 end
-
-# Backward-compatible 12-arg constructor (failure counters default to 0, solved_at to
-# :posterior_mean); keeps direct 12-arg construction sites (e.g. HD tests) compiling.
-BayesianDSGE{T}(theta_draws, log_posterior, param_names, priors,
-                log_marginal_likelihood, method, acceptance_rate,
-                ess_history, phi_schedule, spec, solution,
-                state_space) where {T<:AbstractFloat} =
-    BayesianDSGE{T}(theta_draws, log_posterior, param_names, priors,
-                    log_marginal_likelihood, method, acceptance_rate,
-                    ess_history, phi_schedule, spec, solution, state_space,
-                    0, 0, :posterior_mean)
 
 # =============================================================================
 # BayesianDSGESimulation — posterior predictive simulation with credible bands

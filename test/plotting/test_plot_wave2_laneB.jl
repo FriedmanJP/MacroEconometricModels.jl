@@ -168,7 +168,7 @@ _laneB_first_data_len(html::AbstractString) = length(_laneB_first_data(html))
                     Distribution[Normal(0.5, 0.2), Normal(0.5, 0.2)],
                     [0.0, 0.0], [1.0, 1.0])
         bd = MEM.BayesianDSGE{Float64}(td, zeros(N), [:rho, :sig], prior, 0.0,
-                    :rwmh, 0.5, Float64[], Float64[], spec, sol, ss)
+                    :rwmh, 0.5, Float64[], Float64[], spec, sol, ss, 0, 0, :posterior_mean)
 
         for v in (:trace, :density, :running, :acf)
             p = plot_result(bd; view=v)
@@ -193,7 +193,7 @@ _laneB_first_data_len(html::AbstractString) = length(_laneB_first_data(html))
         # NaN draw → null on a BayesianDSGE trace too
         td2 = copy(td); td2[3, 1] = NaN
         bdn = MEM.BayesianDSGE{Float64}(td2, zeros(N), [:rho, :sig], prior, 0.0,
-                    :rwmh, 0.5, Float64[], Float64[], spec, sol, ss)
+                    :rwmh, 0.5, Float64[], Float64[], spec, sol, ss, 0, 0, :posterior_mean)
         assert_nan_becomes_null(plot_result(bdn; view=:trace, params=1))
     end
 

@@ -155,6 +155,7 @@ function _build_parity_matrix()
     bdsge_m = BayesianDSGE{Float64}(
         td, zeros(n_draws), [:ρ], prior, -12.3, :smc, 0.45,
         Float64[], Float64[], dsge_spec, dsge_sol, dsge_ss,
+        0, 0, :posterior_mean,
     )
 
     # 26: PolicyCounterfactual

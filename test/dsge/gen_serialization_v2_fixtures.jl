@@ -4,12 +4,12 @@
 # This file is part of MacroEconometricModels.jl.
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
-# Regenerates test/fixtures/serialization/v1/*.jld2. Run only when
+# Regenerates test/fixtures/serialization/v2/*.jld2. Run only when
 # SERIALIZATION_FORMAT_VERSION bumps.
 
 using MacroEconometricModels
 
-const _DIR = joinpath(@__DIR__, "..", "fixtures", "serialization", "v1")
+const _DIR = joinpath(@__DIR__, "..", "fixtures", "serialization", "v2")
 mkpath(_DIR)
 
 spec = @dsge begin

@@ -274,11 +274,6 @@ function fevd(post::BVARPosterior, horizon::Int;
                      n_req, samples, n_req - samples)
 end
 
-# Deprecated wrapper for old (chain, p, n, horizon) signature
-function fevd(post::BVARPosterior, p::Int, n::Int, horizon::Int; kwargs...)
-    fevd(post, horizon; kwargs...)
-end
-
 """FEVD of a [`BayesianSetIdentifiedSVAR`](@ref) (weighted per-draw decompositions)."""
 function fevd(r::BayesianSetIdentifiedSVAR{T}; quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]) where {T<:AbstractFloat}
     n_acc, H, n, _ = size(r.irf_draws)

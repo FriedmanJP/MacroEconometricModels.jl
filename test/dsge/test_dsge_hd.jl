@@ -368,7 +368,7 @@ end
     post = BayesianDSGE{Float64}(
         theta_draws, zeros(n_draws), param_names, prior,
         0.0, :smc, 0.5, Float64[], Float64[],
-        spec, sol, ss
+        spec, sol, ss, 0, 0, :posterior_mean
     )
 
     T_obs = 40
@@ -410,7 +410,7 @@ end
     post = BayesianDSGE{Float64}(
         theta_draws, zeros(n_draws), param_names, prior,
         0.0, :smc, 0.5, Float64[], Float64[],
-        spec, sol, ss
+        spec, sol, ss, 0, 0, :posterior_mean
     )
 
     T_obs = 30

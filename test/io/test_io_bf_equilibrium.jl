@@ -165,17 +165,3 @@ end
         @test p2 isa PlotOutput
     end
 end
-
-# ── Backward-compat: legacy baqaee_farhi still works (untouched path) ────────
-@testset "legacy baqaee_farhi regression pin" begin
-    io = load_example(:wiot)
-    bf = baqaee_farhi(io; theta=2.0, sigma=0.9)
-    # Frozen numbers from the pre-IO2 scalar Hessian (absolute levels).
-    @test bf.first_order ≈ [0.4878048780487805, 0.975609756097561] atol=1e-12
-    @test bf.second_order ≈ bf.second_order' atol=1e-12   # symmetry
-    # Non-zero under θ≠1; sign of diagonal ≥ 0 (variance weights)
-    @test all(diag(bf.second_order) .>= -1e-10)
-    # Cobb-Douglas still exact zero
-    bf_cd = baqaee_farhi(io)
-    @test all(abs.(bf_cd.second_order) .<= 1e-10)
-end

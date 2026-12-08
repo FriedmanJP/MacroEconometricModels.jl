@@ -372,25 +372,18 @@ end
             @test !isempty(out_be)
         end
 
-        # Backward-compatible & keyword constructors
+        # Canonical 17-arg + keyword constructors (legacy 14/15-arg shims removed in v2 #993)
         m17 = QuantileFactorModel{Float64}(
             m.X, m.tau, m.factors, m.loadings, m.sigma_sq, m.common_component,
             m.residuals, m.objective, m.pseudo_r2, m.r, m.method, m.standardized,
             m.converged, m.iterations, nothing, nothing, m.varnames,
         )
         @test m17.manifest === nothing
-        m15 = QuantileFactorModel{Float64}(
+        @test_throws MethodError QuantileFactorModel{Float64}(
             m.X, m.tau, m.factors, m.loadings, m.sigma_sq, m.common_component,
             m.residuals, m.objective, m.pseudo_r2, m.r, m.method, m.standardized,
             m.converged, m.iterations, m.varnames,
         )
-        @test m15.varnames == vnames && m15.se_loadings === nothing
-        m14 = QuantileFactorModel{Float64}(
-            m.X, m.tau, m.factors, m.loadings, m.sigma_sq, m.common_component,
-            m.residuals, m.objective, m.pseudo_r2, m.r, m.method, m.standardized,
-            m.converged, m.iterations,
-        )
-        @test m14.varnames == ["Var $i" for i in 1:N]
         m_kw = QuantileFactorModel(
             X=m.X, tau=m.tau, factors=m.factors, loadings=m.loadings,
             sigma_sq=m.sigma_sq, common_component=m.common_component,

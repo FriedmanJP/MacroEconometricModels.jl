@@ -134,7 +134,7 @@ arch300 = estimate_arch(y300, 1)
             [0.5],    # beta high => persistence = 1.1
             m.conditional_variance, m.standardized_residuals,
             m.residuals, m.fitted, m.loglik, m.aic, m.bic,
-            m.method, m.converged, m.iterations
+            m.method, m.converged, m.iterations, m.param_vcov, m.dist, m.shape
         )
 
         @test persistence(m_extreme) >= 1.0
@@ -153,7 +153,7 @@ arch300 = estimate_arch(y300, 1)
             [1.1],    # beta >= 1
             m.conditional_variance, m.standardized_residuals,
             m.residuals, m.fitted, m.loglik, m.aic, m.bic,
-            m.method, m.converged, m.iterations
+            m.method, m.converged, m.iterations, m.param_vcov, m.dist, m.shape
         )
 
         @test persistence(m_extreme) >= 1.0
@@ -172,7 +172,7 @@ arch300 = estimate_arch(y300, 1)
             [0.5],    # beta
             m.conditional_variance, m.standardized_residuals,
             m.residuals, m.fitted, m.loglik, m.aic, m.bic,
-            m.method, m.converged, m.iterations
+            m.method, m.converged, m.iterations, m.param_vcov, m.dist, m.shape
         )
 
         @test persistence(m_extreme) >= 1.0
@@ -218,7 +218,7 @@ arch300 = estimate_arch(y300, 1)
             [0.0],    # beta = 0  => persistence = 0
             m.conditional_variance, m.standardized_residuals,
             m.residuals, m.fitted, m.loglik, m.aic, m.bic,
-            m.method, m.converged, m.iterations
+            m.method, m.converged, m.iterations, m.param_vcov, m.dist, m.shape
         )
 
         @test persistence(m_zero) <= 0.0

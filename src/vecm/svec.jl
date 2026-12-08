@@ -46,25 +46,6 @@ struct SVECResult{T<:AbstractFloat} <: AbstractAnalysisResult
     shock_names::Vector{String}
 end
 
-# Backward-compatible 6-arg constructor
-function SVECResult{T}(
-    B0::Matrix{T}, Q::Matrix{T}, Xi::Matrix{T},
-    n_permanent::Int, vecm::VECMModel{T},
-    identification::IdentificationStatus,
-) where {T<:AbstractFloat}
-    n = size(B0, 1)
-    snames = _svec_default_shock_names(n_permanent, n - n_permanent)
-    return SVECResult{T}(B0, Q, Xi, n_permanent, vecm, identification, snames)
-end
-
-function SVECResult(
-    B0::Matrix{T}, Q::Matrix{T}, Xi::Matrix{T},
-    n_permanent::Int, vecm::VECMModel{T},
-    identification::IdentificationStatus,
-) where {T<:AbstractFloat}
-    return SVECResult{T}(B0, Q, Xi, n_permanent, vecm, identification)
-end
-
 function Base.show(io::IO, r::SVECResult{T}) where {T}
     n = size(r.B0, 1)
     spec = Any[

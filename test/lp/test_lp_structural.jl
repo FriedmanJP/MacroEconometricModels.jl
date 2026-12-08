@@ -297,9 +297,8 @@ end
         # no bootstrap ⇒ zero counts
         slp0 = structural_lp(Y, 6; method=:cholesky, lags=2, ci_type=:none)
         @test (slp0.n_requested, slp0.n_effective, slp0.n_failed) == (0, 0, 0)
-        # backward-compatible 9-arg constructor
-        b = MacroEconometricModels.StructuralLP{Float64}(slp.irf, slp.structural_shocks,
+        # legacy 9-arg constructor removed in v2 (#993)
+        @test_throws MethodError MacroEconometricModels.StructuralLP{Float64}(slp.irf, slp.structural_shocks,
             slp.var_model, slp.Q, slp.method, slp.lags, slp.cov_type, slp.se, slp.lp_models)
-        @test (b.n_requested, b.n_effective, b.n_failed) == (0, 0, 0)
     end
 end

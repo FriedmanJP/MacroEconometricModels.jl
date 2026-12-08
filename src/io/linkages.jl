@@ -46,7 +46,5 @@ _classify(ui, uj) = ui > 1 && uj > 1 ? :key :
                     ui > 1 && uj <= 1 ? :backward :
                     ui <= 1 && uj > 1 ? :forward : :weak
 
-"Alias for [`linkages`](@ref) returning the Rasmussen indices."
-rasmussen(io::IOData) = linkages(io)
 "Per-sector key-sector classification (`:key`/`:forward`/`:backward`/`:weak`)."
 key_sectors(io::IOData) = linkages(io).classification

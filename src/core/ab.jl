@@ -79,14 +79,6 @@ function recursive_pattern(n::Integer)
 end
 
 """
-    cholesky_pattern(n::Integer) -> SVARPattern
-
-Alias for [`recursive_pattern`](@ref). Just-identified recursive AB pattern where
-`A` is unit lower-triangular and `B` is diagonal.
-"""
-cholesky_pattern(n::Integer) = recursive_pattern(n)
-
-"""
     a_model_pattern(A) -> SVARPattern
 
 A-model: supplied pattern on `A` with `B = I`.
@@ -174,27 +166,6 @@ struct SVARModel{T<:AbstractFloat} <: AbstractAnalysisResult
     varnames::Vector{String}
     shock_names::Vector{String}
     model::Union{Nothing,VARModel{T}}
-end
-
-# Back-compatible 12-arg positional constructor (pre-shock_names, pre-model)
-function SVARModel{T}(A, B, Q, vcov, se, loglik, lr_stat, lr_df, lr_pvalue,
-                      pattern, identification,
-                      varnames::Vector{String}) where {T<:AbstractFloat}
-    n = length(varnames)
-    return SVARModel{T}(
-        A, B, Q, vcov, se, T(loglik), T(lr_stat), Int(lr_df), T(lr_pvalue),
-        pattern, identification, varnames, _default_shock_names(n), nothing,
-    )
-end
-
-function SVARModel{T}(A, B, Q, vcov, se, loglik, lr_stat, lr_df, lr_pvalue,
-                      pattern, identification,
-                      varnames::Vector{String},
-                      shock_names::Vector{String}) where {T<:AbstractFloat}
-    return SVARModel{T}(
-        A, B, Q, vcov, se, T(loglik), T(lr_stat), Int(lr_df), T(lr_pvalue),
-        pattern, identification, varnames, shock_names, nothing,
-    )
 end
 
 function SVARModel(A::AbstractMatrix{T}, B::AbstractMatrix{T}, Q::AbstractMatrix{T},

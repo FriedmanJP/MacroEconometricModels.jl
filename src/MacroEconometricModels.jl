@@ -761,7 +761,7 @@ include("plotting/counterfactual.jl")  # CF-22 (#402): policy-counterfactual res
 # Input-Output analysis
 export IOData, IOExtension, IOMetaData
 export technical_coefficients, leontief_inverse, allocation_coefficients, ghosh_inverse
-export leontief, ghosh, multipliers, IOMultipliers, linkages, LinkageResult, rasmussen, key_sectors
+export leontief, ghosh, multipliers, IOMultipliers, linkages, LinkageResult, key_sectors
 export sda, SDAResult, hypothetical_extraction
 export ras, gras, balance, RASResult
 export price_model, PriceModelResult
@@ -774,7 +774,7 @@ export aggregate, region_block, region_indices, bilateral_trade, gross_exports
 export vertical_specialization, VerticalSpecialization
 export export_decomposition, ExportDecomposition
 export RegionalFootprintResult
-export domar_weights, baqaee_farhi, BaqaeeFarhiResult
+export domar_weights, baqaee_farhi
 export ProductionNetwork, production_network
 export BFEquilibrium, bf_equilibrium
 export BFLocal, BFElasticities, BFShockCurve, BFWedgeDecomp
@@ -1113,10 +1113,10 @@ export identify_sign
 export identify_narrative
 export identify_long_run
 export identify_proxy, ProxySVARResult, proxy_ar_band
-export estimate_svar, SVARPattern, SVARModel, recursive_pattern, cholesky_pattern
+export estimate_svar, SVARPattern, SVARModel, recursive_pattern
 export identify_max_share, MaxShareResult
 export a_model_pattern, b_model_pattern, ab_model_pattern, blanchard_quah_pattern
-export compute_Q, generate_Q, haar_orthogonal
+export compute_Q, generate_Q
 export compute_irf, compute_structural_shocks
 export IdentificationMethod, register_identification!
 
@@ -1427,7 +1427,7 @@ export identify_markov_switching, identify_garch
 export identify_smooth_transition, identify_external_volatility
 
 # Identifiability tests
-export test_identification_strength, test_shock_gaussianity
+export test_shock_gaussianity
 export test_gaussian_vs_nongaussian, test_shock_independence
 export test_overidentification, test_label_stability
 export test_lambda_distinct, test_restrictions

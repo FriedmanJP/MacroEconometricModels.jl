@@ -108,54 +108,6 @@ function DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period
                  base_period, omitted, depvar, manifest)
 end
 
-# Back-compat outer constructors: legacy 20-arg, 21-arg, 23-arg & 24-arg positional calls.
-function DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
-                      group_time_att, cohorts, overall_att, overall_se, n_obs,
-                      n_groups, n_treated, n_control, method, outcome_var,
-                      treatment_var, control_group, cluster, conf_level) where {T<:AbstractFloat}
-    DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
-                 group_time_att, cohorts, overall_att, overall_se, n_obs,
-                 n_groups, n_treated, n_control, method, outcome_var,
-                 treatment_var, control_group, cluster, conf_level, nothing, :universal,
-                 fill(false, length(att)), "y", nothing)
-end
-
-function DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
-                      group_time_att, cohorts, overall_att, overall_se, n_obs,
-                      n_groups, n_treated, n_control, method, outcome_var,
-                      treatment_var, control_group, cluster, conf_level,
-                      att_vcov) where {T<:AbstractFloat}
-    DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
-                 group_time_att, cohorts, overall_att, overall_se, n_obs,
-                 n_groups, n_treated, n_control, method, outcome_var,
-                 treatment_var, control_group, cluster, conf_level, att_vcov, :universal,
-                 fill(false, length(att)), "y", nothing)
-end
-
-function DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
-                      group_time_att, cohorts, overall_att, overall_se, n_obs,
-                      n_groups, n_treated, n_control, method, outcome_var,
-                      treatment_var, control_group, cluster, conf_level,
-                      att_vcov, base_period, omitted) where {T<:AbstractFloat}
-    DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
-                 group_time_att, cohorts, overall_att, overall_se, n_obs,
-                 n_groups, n_treated, n_control, method, outcome_var,
-                 treatment_var, control_group, cluster, conf_level, att_vcov, base_period,
-                 omitted, "y", nothing)
-end
-
-function DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
-                      group_time_att, cohorts, overall_att, overall_se, n_obs,
-                      n_groups, n_treated, n_control, method, outcome_var,
-                      treatment_var, control_group, cluster, conf_level,
-                      att_vcov, base_period, omitted, manifest) where {T<:AbstractFloat}
-    DIDResult{T}(att, se, ci_lower, ci_upper, event_times, reference_period,
-                 group_time_att, cohorts, overall_att, overall_se, n_obs,
-                 n_groups, n_treated, n_control, method, outcome_var,
-                 treatment_var, control_group, cluster, conf_level, att_vcov, base_period,
-                 omitted, "y", manifest)
-end
-
 function _did_confint_rescale(est::Vector{T}, se::Vector{T}, ci_lo::Vector{T},
                               ci_hi::Vector{T}, stored_level::T,
                               level::Union{Nothing,Real}) where {T}

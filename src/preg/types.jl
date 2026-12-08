@@ -102,40 +102,6 @@ struct PanelRegModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     depvar::String
 end
 
-# Back-compatible arity: pre-HDFE (29-arg), pre-#980 (30-arg), pre-#972 (31-arg) call sites.
-PanelRegModel{T}(beta, vcov_mat, residuals, fitted, y, X,
-                 r2_within, r2_between, r2_overall, sigma_u, sigma_e, rho, theta,
-                 f_stat, f_pval, loglik, aic, bic, varnames, method, twoway,
-                 cov_type, n_obs, n_groups, n_periods_avg, group_effects, data,
-                 dynamic_diagnostics, ar1_rho) where {T<:AbstractFloat} =
-    PanelRegModel{T}(beta, vcov_mat, residuals, fitted, y, X,
-                     r2_within, r2_between, r2_overall, sigma_u, sigma_e, rho, theta,
-                     f_stat, f_pval, loglik, aic, bic, varnames, method, twoway,
-                     cov_type, n_obs, n_groups, n_periods_avg, group_effects, data,
-                     dynamic_diagnostics, ar1_rho, nothing, fill(false, length(beta)), "y")
-
-PanelRegModel{T}(beta, vcov_mat, residuals, fitted, y, X,
-                 r2_within, r2_between, r2_overall, sigma_u, sigma_e, rho, theta,
-                 f_stat, f_pval, loglik, aic, bic, varnames, method, twoway,
-                 cov_type, n_obs, n_groups, n_periods_avg, group_effects, data,
-                 dynamic_diagnostics, ar1_rho, hdfe) where {T<:AbstractFloat} =
-    PanelRegModel{T}(beta, vcov_mat, residuals, fitted, y, X,
-                     r2_within, r2_between, r2_overall, sigma_u, sigma_e, rho, theta,
-                     f_stat, f_pval, loglik, aic, bic, varnames, method, twoway,
-                     cov_type, n_obs, n_groups, n_periods_avg, group_effects, data,
-                     dynamic_diagnostics, ar1_rho, hdfe, fill(false, length(beta)), "y")
-
-PanelRegModel{T}(beta, vcov_mat, residuals, fitted, y, X,
-                 r2_within, r2_between, r2_overall, sigma_u, sigma_e, rho, theta,
-                 f_stat, f_pval, loglik, aic, bic, varnames, method, twoway,
-                 cov_type, n_obs, n_groups, n_periods_avg, group_effects, data,
-                 dynamic_diagnostics, ar1_rho, hdfe, omitted) where {T<:AbstractFloat} =
-    PanelRegModel{T}(beta, vcov_mat, residuals, fitted, y, X,
-                     r2_within, r2_between, r2_overall, sigma_u, sigma_e, rho, theta,
-                     f_stat, f_pval, loglik, aic, bic, varnames, method, twoway,
-                     cov_type, n_obs, n_groups, n_periods_avg, group_effects, data,
-                     dynamic_diagnostics, ar1_rho, hdfe, omitted, "y")
-
 # =============================================================================
 # PanelIVModel — Panel IV
 # =============================================================================

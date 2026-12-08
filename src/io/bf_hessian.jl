@@ -41,7 +41,7 @@ end
 
 Generalized local (Hulten + second-order) approximation for a
 [`ProductionNetwork`](@ref). Prefer this over the legacy scalar-θ
-[`BaqaeeFarhiResult`](@ref) when elasticities are heterogeneous, multi-factor,
+Output of [`baqaee_farhi`](@ref) on a [`ProductionNetwork`](@ref) with heterogeneous elasticities, multi-factor production, or endogenous factor prices.
 or nested.
 
 # Fields
@@ -242,9 +242,7 @@ Generalized Baqaee–Farhi (2019) local approximation on a standard-form
 
 First order is Hulten's theorem on real-sector outer nodes. Second order is the
 full multi-factor Hessian with heterogeneous elasticities and endogenous factor
-prices (B&F §4). Factors sit inside the CES aggregator, so this Hessian
-**differs** from the legacy intermediate-only `baqaee_farhi(io)` formula;
-first-order Domar weights match. Multi-factor systems correct via
+prices (B&F §4). Multi-factor systems correct via
 ``[diag(Λ̃)+Γ] dlog w = X dlog A``. The formula is the efficient-economy
 (2019) expansion: if `net.mu` is not identically 1 a warning is emitted.
 
@@ -256,8 +254,6 @@ first-order Domar weights match. Multi-factor systems correct via
 
 For large shocks use [`bf_equilibrium`](@ref). For large `n` without forming `H`
 use [`bf_quadratic`](@ref).
-
-See also [`BaqaeeFarhiResult`](@ref) for the legacy scalar-θ `IOData` API.
 """
 function baqaee_farhi(net::ProductionNetwork{T};
                       hessian::Symbol=:auto,

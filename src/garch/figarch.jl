@@ -289,17 +289,17 @@ optimization→natural transform (`ω=exp·`, `φ/β/d=logistic·`). `cov_type`:
 function StatsAPI.stderror(m::FIGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     p, q = m.p, m.q
     k = 3 + q + p
-    cov_type in (:robust, :qmle, :sandwich, :bw, :hessian, :opg_hessian) ||
+    cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
     p_opt = vcat(m.mu, log(m.omega), _logit.(m.phi), _logit.(m.beta), _logit(m.d))
-    C_opt = if cov_type in (:robust, :qmle, :sandwich, :bw) && all(isfinite, m.param_vcov)
+    C_opt = if cov_type === :robust && all(isfinite, m.param_vcov)
         m.param_vcov
     else
         obj = params -> _figarch_negloglik(params, m.y, p, q, m.truncation)
         try
             H = _numerical_hessian(obj, p_opt)
-            if cov_type in (:robust, :qmle, :sandwich, :bw)
+            if cov_type === :robust
                 S = _fd_jacobian(θ -> _figarch_loglik_contribs(θ, m.y, p, q, m.truncation), p_opt)
                 _qmle_sandwich_cov(H, S)
             else
@@ -527,17 +527,17 @@ observed information.
 function StatsAPI.stderror(m::FIEGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     p, q = m.p, m.q
     k = 5 + q + p
-    cov_type in (:robust, :qmle, :sandwich, :bw, :hessian, :opg_hessian) ||
+    cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
     p_opt = vcat(m.mu, m.omega, m.theta, m.gamma, _logit.(m.phi), _logit.(m.beta), _logit(m.d))
-    C_opt = if cov_type in (:robust, :qmle, :sandwich, :bw) && all(isfinite, m.param_vcov)
+    C_opt = if cov_type === :robust && all(isfinite, m.param_vcov)
         m.param_vcov
     else
         obj = params -> _fiegarch_negloglik(params, m.y, p, q, m.truncation)
         try
             H = _numerical_hessian(obj, p_opt)
-            if cov_type in (:robust, :qmle, :sandwich, :bw)
+            if cov_type === :robust
                 S = _fd_jacobian(θ -> _fiegarch_loglik_contribs(θ, m.y, p, q, m.truncation), p_opt)
                 _qmle_sandwich_cov(H, S)
             else

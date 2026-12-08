@@ -215,5 +215,6 @@ function policy_counterfactual(base::BaselinePath{T}, ce::PolicyCausalEffects{T}
                             xb, zb, x_cf, z_cf, x_bands, z_bands,
                             nu, copy(ce.shock_labels),
                             res.error_path, res.rel_residual, rr_bands, spanned,
-                            rule.name, H, qlev, n_used, n_failed)
+                            rule.name, H, qlev, n_used, n_failed,
+                            T(NaN), T(NaN), T(NaN))
 end

@@ -853,7 +853,8 @@ end
         st = check_identification(r, m; n_points=8, rng=Xoshiro(7531))
         @test st.status === :set
         uh = UhligSVARResult{Float64}(Matrix{Float64}(I, n, n), randn(rng, 4, n, n), -1.0,
-                                      zeros(n), r, true, ["v$i" for i in 1:n], st)
+                                      zeros(n), r, true, ["v$i" for i in 1:n],
+                                      ["Shock $i" for i in 1:n], st)
         @test uh.id_status.status === :set
         shown = sprint(show, uh)
         @test occursin("set", lowercase(shown))

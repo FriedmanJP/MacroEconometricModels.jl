@@ -8,7 +8,7 @@ using Test, MacroEconometricModels
     # instance dispatch via IO result types
     io = load_example(:wiot)
     @test occursin("Leontief", sprint(refs, io))
-    @test occursin("Baqaee", sprint(refs, baqaee_farhi(io)))
+    @test occursin("Baqaee", sprint(refs, baqaee_farhi(production_network(io))))
     @test occursin("Rasmussen", sprint(refs, linkages(io)))
 
     # every IO result type resolves references

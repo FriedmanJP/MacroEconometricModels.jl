@@ -71,13 +71,6 @@ struct OrderedLogitModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     depvar::String
 end
 
-OrderedLogitModel{T}(y, X, beta, cutpoints, vcov_mat, fitted, loglik, loglik_null,
-                     pseudo_r2, aic, bic, varnames, categories, converged, iterations,
-                     cov_type) where {T<:AbstractFloat} =
-    OrderedLogitModel{T}(y, X, beta, cutpoints, vcov_mat, fitted, loglik, loglik_null,
-                         pseudo_r2, aic, bic, varnames, categories, converged, iterations,
-                         cov_type, "y")
-
 """
     OrderedProbitModel{T} <: StatsAPI.RegressionModel
 
@@ -109,13 +102,6 @@ struct OrderedProbitModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     cov_type::Symbol
     depvar::String
 end
-
-OrderedProbitModel{T}(y, X, beta, cutpoints, vcov_mat, fitted, loglik, loglik_null,
-                      pseudo_r2, aic, bic, varnames, categories, converged, iterations,
-                      cov_type) where {T<:AbstractFloat} =
-    OrderedProbitModel{T}(y, X, beta, cutpoints, vcov_mat, fitted, loglik, loglik_null,
-                          pseudo_r2, aic, bic, varnames, categories, converged, iterations,
-                          cov_type, "y")
 
 const OrderedModel{T} = Union{OrderedLogitModel{T}, OrderedProbitModel{T}}
 

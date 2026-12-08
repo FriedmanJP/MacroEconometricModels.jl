@@ -411,7 +411,7 @@ end
         @test ft2.df isa NTuple{2,Int}
     end
 
-    @testset "RPT-02 depvar round-trip & missing-depvar fallback (#972)" begin
+    @testset "RPT-02 depvar round-trip & missing-depvar v2 strict rejection (#972, #993)" begin
         rng = Xoshiro(97202)
         n = 80
         Xr = hcat(ones(n), randn(rng, n))
@@ -421,17 +421,17 @@ end
         m_ols2 = _assert_roundtrip(m_ols)
         @test m_ols2.depvar == "lwage"
 
-        # Legacy payload without "depvar" falls back to "y"
+        # v2 requires "depvar" (no v1 fallback)
         c_old = _MEM._build_container(m_ols)
         delete!(c_old["payload"], "depvar")
-        @test _MEM._reconstruct_from_container(c_old).depvar == "y"
+        @test_throws _MEM.SerializationError _MEM._reconstruct_from_container(c_old)
 
         m_rob = estimate_robust(yr, Xr; varnames=["const", "x1"], depvar="lwage")
         m_rob2 = _assert_roundtrip(m_rob)
         @test m_rob2.depvar == "lwage"
         c_rob_old = _MEM._build_container(m_rob)
         delete!(c_rob_old["payload"], "depvar")
-        @test _MEM._reconstruct_from_container(c_rob_old).depvar == "y"
+        @test_throws _MEM.SerializationError _MEM._reconstruct_from_container(c_rob_old)
 
         yb = Float64.(yr .> median(yr))
         m_lg = estimate_logit(yb, Xr; varnames=["const", "x1"], depvar="inlf")
@@ -442,6 +442,6 @@ end
         @test _assert_roundtrip(m_tob).depvar == "hours"
         c_tob_old = _MEM._build_container(m_tob)
         delete!(c_tob_old["payload"], "depvar")
-        @test _MEM._reconstruct_from_container(c_tob_old).depvar == "y"
+        @test_throws _MEM.SerializationError _MEM._reconstruct_from_container(c_tob_old)
     end
 end

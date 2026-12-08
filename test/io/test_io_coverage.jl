@@ -58,9 +58,9 @@ end
     Z = [100.0 0.0; 50.0 0.0]
     Y = reshape([200.0, 300.0], 2, 1)
     io = IOData(Z, Y, [150.0 350.0])
-    bf = baqaee_farhi(io; sigma=2.0)                 # consumer-side (σ≠1) branch
+    bf = baqaee_farhi(production_network(io; sigma=2.0))   # consumer-side (σ≠1) branch
     @test size(bf.second_order) == (2, 2)
-    @test bf.domar ≈ io.x ./ sum(io.va)
+    @test bf.first_order ≈ io.x ./ sum(io.va)
 end
 
 @testset "IO coverage — fetch (file:// + skip)" begin

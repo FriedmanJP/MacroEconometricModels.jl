@@ -62,58 +62,6 @@ struct UhligSVARResult{T<:AbstractFloat}
     end
 end
 
-# Back-compatible arities: pre-varnames / pre-shock_names / pre-id_status sites.
-function UhligSVARResult{T}(Q, irf, penalty, shock_penalties, restrictions,
-                            converged) where {T<:AbstractFloat}
-    nv = restrictions.n_vars
-    ns = restrictions.n_shocks
-    return UhligSVARResult{T}(
-        Q, irf, penalty, shock_penalties, restrictions, converged,
-        ["var$i" for i in 1:nv], _default_shock_names(ns),
-        check_identification(restrictions, nv),
-    )
-end
-
-function UhligSVARResult{T}(Q, irf, penalty, shock_penalties, restrictions,
-                            converged, varnames::Vector{String}) where {T<:AbstractFloat}
-    n = restrictions.n_vars
-    ns = restrictions.n_shocks
-    return UhligSVARResult{T}(
-        Q, irf, penalty, shock_penalties, restrictions, converged,
-        varnames, _default_shock_names(ns), check_identification(restrictions, n),
-    )
-end
-
-function UhligSVARResult{T}(Q, irf, penalty, shock_penalties, restrictions,
-                            converged, varnames::Vector{String},
-                            id_status::IdentificationStatus) where {T<:AbstractFloat}
-    ns = restrictions.n_shocks
-    return UhligSVARResult{T}(
-        Q, irf, penalty, shock_penalties, restrictions, converged,
-        varnames, _default_shock_names(ns), id_status,
-    )
-end
-
-function UhligSVARResult{T}(Q, irf, penalty, shock_penalties, restrictions,
-                            converged, varnames::Vector{String},
-                            shock_names::Vector{String}) where {T<:AbstractFloat}
-    n = restrictions.n_vars
-    return UhligSVARResult{T}(
-        Q, irf, penalty, shock_penalties, restrictions, converged,
-        varnames, shock_names, check_identification(restrictions, n),
-    )
-end
-
-function UhligSVARResult{T}(Q, irf, penalty, shock_penalties, restrictions,
-                            converged, varnames::Vector{String},
-                            id_status::IdentificationStatus,
-                            shock_names::Vector{String}) where {T<:AbstractFloat}
-    return UhligSVARResult{T}(
-        Q, irf, penalty, shock_penalties, restrictions, converged,
-        varnames, shock_names, id_status,
-    )
-end
-
 # =============================================================================
 # Spherical Coordinate Helpers
 # =============================================================================

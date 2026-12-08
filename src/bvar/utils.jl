@@ -215,11 +215,6 @@ function process_posterior_samples(post::BVARPosterior, compute_func::Function;
     results, valid_count
 end
 
-# Deprecated wrapper for old (chain, p, n) signature
-function process_posterior_samples(post::BVARPosterior, p::Int, n::Int, compute_func::Function; kwargs...)
-    process_posterior_samples(post, compute_func; kwargs...)
-end
-
 # =============================================================================
 # Quantile Computation
 # =============================================================================
@@ -289,7 +284,7 @@ function compute_posterior_quantiles_threaded!(quantile_out::AbstractArray{T}, m
         "compute_posterior_quantiles_threaded!: mean_out shape $(size(mean_out)) does not match expected $other_dims."))
 
     # Flatten to linear indices for threading
-    indices = collect(CartesianIndices(other_dims))
+    indices = vec(collect(CartesianIndices(other_dims)))
 
     _parallel_for(indices) do idx
         @inbounds begin
@@ -402,7 +397,7 @@ function compute_weighted_quantiles_threaded!(quantile_out::AbstractArray{T}, me
     length(weights) == size(samples, 1) || throw(DimensionMismatch(
         "compute_weighted_quantiles_threaded!: weights length ($(length(weights))) must match sample count ($(size(samples, 1)))."))
 
-    indices = collect(CartesianIndices(other_dims))
+    indices = vec(collect(CartesianIndices(other_dims)))
 
     _parallel_for(indices) do idx
         @inbounds begin

@@ -92,68 +92,23 @@ end
 # Per-type reconstruction
 # ─────────────────────────────────────────────────────────────────────────────
 
+# Helper for explicit overrides: raise SerializationError (never raw KeyError) on missing keys.
+@inline function _req_key(p::AbstractDict, key::AbstractString, typename::AbstractString)
+    haskey(p, key) || throw(SerializationError(
+        "field '$key' of $typename is missing from the payload — re-create and re-save the object with the current version."))
+    return p[key]
+end
+
 # Generic reconstruction: deserialize each public field and route through the
-# type's real constructor (validation preserved). Forward-safe: a v1 loader
-# knows exactly the v1 field set via `fieldnames(T)`.
+# type's real constructor (validation preserved). Strict v2: every field must be present.
 function _from_serializable(::Type{T}, p::AbstractDict, ::Int) where {T}
     args = Any[]
-    for (i, f) in enumerate(fieldnames(T))
+    for f in fieldnames(T)
         key = String(f)
-        # A field added to the struct after the file was written must surface as
-        # the format's typed error, not a raw KeyError (#538). Trailing `manifest`
-        # is the RSER-13 exception: older files default it to `nothing`. PVAR
-        # bootstrap IRF fields were added in the same change without a format
-        # bump; a v1 payload without them also defaults to `nothing`.
-        if !haskey(p, key)
-            if f === :manifest || f === :boot_irf || f === :boot_lower ||
-               f === :boot_upper || f === :boot_draws || f === :model
-                push!(args, nothing)
-                continue
-            end
-            if f === :first_stage_F
-                push!(args, NaN)   # IV-GMM diagnostic added in v0.9.7 (#815)
-                continue
-            end
-            if f === :alpha && T <: QuantileRegModel
-                push!(args, 1 - DEFAULT_CI_MICRO)  # added in v1.1.2 (#936)
-                continue
-            end
-            if f === :conf_level && (T <: BaiPerronResult || T <: CorTestResult)
-                push!(args, T <: BaiPerronResult ? DEFAULT_CI_MACRO : 0.95)  # added in v1.1.2 (#939, #940)
-                continue
-            end
-            if f === :converged && T <: NowcastDFM
-                push!(args, true)
-                continue
-            end
-            if f === :iterations && T <: NowcastDFM
-                push!(args, Int(_deser_field(p["n_iter"])))
-                continue
-            end
-            if f === :depvar && i <= fieldcount(T) && fieldtype(T, i) <: AbstractString
-                push!(args, "y")  # added in v1.1.5 (#972)
-                continue
-            end
-            if f === :dates && i <= fieldcount(T)
-                push!(args, fieldtype(T, i) >: Nothing ? nothing : String[])  # added in v1.1.5 (#973)
-                continue
-            end
-            if f === :omitted && (T <: PanelRegModel || T <: ARDLModel || T <: DIDResult)
-                len = if T <: PanelRegModel
-                    length(_deser_field(p["beta"]))
-                elseif T <: ARDLModel
-                    length(_deser_field(p["coef"]))
-                else
-                    length(_deser_field(p["att"]))
-                end
-                push!(args, fill(false, len))  # added in v1.1.5 (#980)
-                continue
-            end
-            throw(SerializationError(
-                "field '$key' of $(nameof(T)) is missing from the payload — the file " *
-                "was saved by an older package version, before this field existed. " *
-                "Re-create and re-save the object with the current version."))
-        end
+        haskey(p, key) || throw(SerializationError(
+            "field '$key' of $(nameof(T)) is missing from the payload — the file " *
+            "was saved by an incompatible schema version. " *
+            "Re-create and re-save the object with the current version."))
         push!(args, _deser_field(p[key]))
     end
     return _generic_construct(T, args)
@@ -162,7 +117,7 @@ end
 # ── explicit overrides where the constructor is not a plain positional call ──
 
 function _from_serializable(::Type{VARModel}, p::AbstractDict, ::Int)
-    dates_raw = get(p, "dates", nothing)
+    dates_raw = _req_key(p, "dates", "VARModel")
     dates = dates_raw === nothing ? nothing : String[string(d) for d in dates_raw]
     VARModel(p["Y"], p["p"], p["B"], p["U"], p["Sigma"], p["aic"], p["bic"], p["hqic"], p["varnames"], dates)
 end
@@ -170,7 +125,7 @@ end
 # `manifest` is a keyword-defaulted constructor argument, not a positional field.
 function _from_serializable(::Type{BVARPosterior}, p::AbstractDict, ::Int)
     T = eltype(p["B_draws"])
-    mani = _manifest_from_dict(get(p, "manifest", nothing))
+    mani = _manifest_from_dict(_req_key(p, "manifest", "BVARPosterior"))
     BVARPosterior{T}(p["B_draws"], p["Sigma_draws"], p["n_draws"], p["p"], p["n"],
                      p["data"], _as_symbol(p["prior"]), _as_symbol(p["sampler"]),
                      p["varnames"]; manifest=mani)
@@ -178,16 +133,17 @@ end
 
 function _from_serializable(::Type{RegModel}, p::AbstractDict, ::Int)
     T = eltype(p["y"])
-    omitted_raw = get(p, "omitted", nothing)
-    omitted = omitted_raw === nothing ? fill(false, length(p["beta"])) : Bool.(omitted_raw)
+    omitted = Bool.(_req_key(p, "omitted", "RegModel"))
     RegModel{T}(p["y"], p["X"], p["beta"], p["vcov_mat"], p["residuals"], p["fitted"],
                 p["ssr"], p["tss"], p["r2"], p["adj_r2"], p["f_stat"], p["f_pval"],
                 p["loglik"], p["aic"], p["bic"], p["varnames"], _as_symbol(p["method"]),
                 _as_symbol(p["cov_type"]), p["weights"], p["Z"], p["endogenous"],
                 p["first_stage_f"], p["sargan_stat"], p["sargan_pval"],
                 p["cragg_donald_f"], p["kleibergen_paap_f"], p["stock_yogo_10pct"],
-                get(p, "kclass_k", nothing), get(p, "kappa_hat", nothing), omitted,
-                get(p, "depvar", "y"))
+                _req_key(p, "kclass_k", "RegModel"),
+                _req_key(p, "kappa_hat", "RegModel"),
+                omitted,
+                _req_key(p, "depvar", "RegModel"))
 end
 
 function _from_serializable(::Type{LogitModel}, p::AbstractDict, ::Int)
@@ -195,7 +151,7 @@ function _from_serializable(::Type{LogitModel}, p::AbstractDict, ::Int)
     LogitModel{T}(p["y"], p["X"], p["beta"], p["vcov_mat"], p["residuals"], p["fitted"],
                   p["loglik"], p["loglik_null"], p["pseudo_r2"], p["aic"], p["bic"],
                   p["varnames"], p["converged"], p["iterations"], _as_symbol(p["cov_type"]),
-                  get(p, "depvar", "y"))
+                  _req_key(p, "depvar", "LogitModel"))
 end
 
 function _from_serializable(::Type{ProbitModel}, p::AbstractDict, ::Int)
@@ -203,7 +159,7 @@ function _from_serializable(::Type{ProbitModel}, p::AbstractDict, ::Int)
     ProbitModel{T}(p["y"], p["X"], p["beta"], p["vcov_mat"], p["residuals"], p["fitted"],
                    p["loglik"], p["loglik_null"], p["pseudo_r2"], p["aic"], p["bic"],
                    p["varnames"], p["converged"], p["iterations"], _as_symbol(p["cov_type"]),
-                   get(p, "depvar", "y"))
+                   _req_key(p, "depvar", "ProbitModel"))
 end
 
 function _from_serializable(::Type{LPModel}, p::AbstractDict, ::Int)
@@ -211,32 +167,6 @@ function _from_serializable(::Type{LPModel}, p::AbstractDict, ::Int)
     LPModel(p["Y"], p["shock_var"], p["response_vars"], p["horizon"], p["lags"],
             p["B"], p["residuals"], p["vcov"], p["T_eff"], cov, p["varnames"])
 end
-
-# v1 StateSpaceModel payloads written before `G` was added omit `"G"`; default
-# missing `"G"` to `nothing` here rather than relaxing the generic missing-key
-# check for unrelated types that carry a required `:G` field.
-function _from_serializable_statespace(p::AbstractDict, ::Int)
-    args = Any[]
-    for f in fieldnames(StateSpaceModel)
-        key = String(f)
-        if !haskey(p, key)
-            if f === :G
-                push!(args, nothing)
-                continue
-            end
-            throw(SerializationError(
-                "field '$key' of StateSpaceModel is missing from the payload — the file " *
-                "was saved by an older package version, before this field existed. " *
-                "Re-create and re-save the object with the current version."))
-        end
-        push!(args, _deser_field(p[key]))
-    end
-    return _generic_construct(StateSpaceModel, args)
-end
-_from_serializable(::Type{StateSpaceModel}, p::AbstractDict, ver::Int) =
-    _from_serializable_statespace(p, ver)
-_from_serializable(::Type{<:StateSpaceModel}, p::AbstractDict, ver::Int) =
-    _from_serializable_statespace(p, ver)
 
 # Nested config struct inside `StateLPModel`: its inner constructor recomputes the
 # derived `F_values` field from (state_var, gamma, threshold, method), so route
@@ -261,7 +191,7 @@ end
 # Keyword inner constructor: 29 positionals + `fitted` / `fitted_filtered`.
 function _from_serializable(::Type{MSRegModel}, p::AbstractDict, ::Int)
     Tf = eltype(p["y"])
-    dates_raw = get(p, "dates", nothing)
+    dates_raw = _req_key(p, "dates", "MSRegModel")
     dates_val = dates_raw === nothing ? nothing : String[string(d) for d in dates_raw]
     MSRegModel{Tf}(
         _as_symbol(p["model_type"]),
@@ -288,7 +218,7 @@ function _from_serializable(::Type{NamedEquation}, p::AbstractDict, ::Int)
     expr isa Expr || throw(SerializationError("NamedEquation.expr is not an Expr"))
     timing = _deser_field(p["timing"])
     timing isa TimingInfo || throw(SerializationError("NamedEquation.timing is not a TimingInfo"))
-    regimes_raw = _deser_field(get(p, "regimes", Dict{Symbol,NamedEquation}()))
+    regimes_raw = _deser_field(_req_key(p, "regimes", "NamedEquation"))
     regimes = Dict{Symbol,NamedEquation}()
     if regimes_raw isa AbstractDict
         for (k, v) in regimes_raw
@@ -396,7 +326,7 @@ function _from_serializable_modelspec(p::AbstractDict, ver::Int)
     ir = _deser_field(p["ir"])
     ir isa ModelIR || throw(SerializationError("ModelSpec.ir is not a ModelIR"))
     linear = Bool(p["linear"])
-    had_ss_fn = Bool(get(p, "had_ss_fn", false))
+    had_ss_fn = Bool(_req_key(p, "had_ss_fn", "ModelSpec"))
     ss_fn = _recompile_ss_fn_from_ir(ir, params, length(endog), linear, had_ss_fn)
     agents = _deser_field(p["agents"])
     agents isa NamedTuple || throw(SerializationError("ModelSpec.agents is not a NamedTuple"))
@@ -503,7 +433,7 @@ function _from_serializable(::Type{BayesianDSGE}, p::AbstractDict, ::Int)
     T = eltype(theta)
     T <: AbstractFloat || (T = Float64)
     me = _deser_field(p["measurement_error"])
-    mani = _deser_field(get(p, "manifest", nothing))
+    mani = _deser_field(_req_key(p, "manifest", "BayesianDSGE"))
     BayesianDSGE{T}(
         Matrix{T}(theta),
         Vector{T}(_deser_field(p["log_posterior"])),
@@ -527,7 +457,7 @@ function _from_serializable(::Type{BayesianDSGE}, p::AbstractDict, ::Int)
         _deser_field(p["solver_kwargs"]),
         _deser_field(p["prefilter"]),
         _deser_field(p["trends"]);
-        n_chains=Int(get(p, "n_chains", 1)),
+        n_chains=Int(_req_key(p, "n_chains", "BayesianDSGE")),
         manifest=mani,
     )
 end
@@ -536,7 +466,7 @@ function _from_serializable(::Type{BayesianDSGESimulation}, p::AbstractDict, ::I
     q = _deser_field(p["quantiles"])
     T = eltype(q)
     T <: AbstractFloat || (T = Float64)
-    mani = _deser_field(get(p, "manifest", nothing))
+    mani = _deser_field(_req_key(p, "manifest", "BayesianDSGESimulation"))
     BayesianDSGESimulation{T}(
         Array{T,3}(q),
         Matrix{T}(_deser_field(p["point_estimate"])),
@@ -574,7 +504,7 @@ function _from_serializable(::Type{IndividualProblem}, p::AbstractDict, ::Int)
     beta = _deser_field(p["beta"])
     T = typeof(beta)
     T <: AbstractFloat || (T = Float64)
-    labor = _deser_field(get(p, "labor", nothing))
+    labor = _deser_field(_req_key(p, "labor", "IndividualProblem"))
     IndividualProblem{T}(
         _deser_field(p["utility"]),
         _deser_field(p["utility_prime"]),
@@ -674,7 +604,7 @@ function _from_serializable(::Type{KrusellSmithSolution}, p::AbstractDict, ::Int
     ss = _deser_field(p["steady_state"])
     T = eltype(ss.distribution)
     T <: AbstractFloat || (T = Float64)
-    mani = _deser_field(get(p, "manifest", nothing))
+    mani = _deser_field(_req_key(p, "manifest", "KrusellSmithSolution"))
     KrusellSmithSolution{T}(
         ss,
         _ha_symbol_vec_dict(T, _deser_field(p["plm_coefficients"])),

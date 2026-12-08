@@ -1666,7 +1666,8 @@ const _MPDTA = load_example(:mpdta)
                                 [0.1, 0.15, 0.0, 0.3, 0.3],
                                 zeros(5), zeros(5), [-3, -2, -1, 0, 1], -1,
                                 nothing, nothing, 1.0, 0.2, 100, 20, 10, 10,
-                                :twfe, "y", "d", :never_treated, :unit, 0.95)
+                                :twfe, "y", "d", :never_treated, :unit, 0.95,
+                                nothing, :universal, fill(false, 5), "y", nothing)
         @test r0.att_vcov === nothing                                       # outer ctor default
         @test vcov(r0) === nothing
         pt0 = pretrend_test(r0)
@@ -1961,43 +1962,24 @@ const _MPDTA = load_example(:mpdta)
         @test occursin("Dependent variable", s_lp)
         @test occursin("Reweighted (IPW)", s_lp)
 
-        # Backward-compatible 20-, 21-, 23-, and 24-arg positional constructors
-        r_20 = DIDResult{Float64}(
+        # Canonical constructor with explicit att_vcov=nothing; legacy 20/21/23/24-arg shims removed in v2 (#993)
+        r_novcv = DIDResult{Float64}(
+            r90.att, r90.se, r90.ci_lower, r90.ci_upper, r90.event_times, r90.reference_period,
+            r90.group_time_att, r90.cohorts, r90.overall_att, r90.overall_se,
+            r90.n_obs, r90.n_groups, r90.n_treated, r90.n_control,
+            r90.method, r90.outcome_var, r90.treatment_var, r90.control_group,
+            r90.cluster, r90.conf_level, nothing, :universal, r90.omitted, "y", nothing)
+        @test r_novcv.depvar == "y"
+        @test r_novcv.att_vcov === nothing
+        s_novcv = sprint(show, r_novcv)
+        @test occursin("Dependent variable", s_novcv)
+        @test occursin("No", s_novcv)  # Cross-horizon VCV == No
+        @test_throws MethodError DIDResult{Float64}(
             r90.att, r90.se, r90.ci_lower, r90.ci_upper, r90.event_times, r90.reference_period,
             r90.group_time_att, r90.cohorts, r90.overall_att, r90.overall_se,
             r90.n_obs, r90.n_groups, r90.n_treated, r90.n_control,
             r90.method, r90.outcome_var, r90.treatment_var, r90.control_group,
             r90.cluster, r90.conf_level)
-        @test r_20.depvar == "y"
-        @test r_20.att_vcov === nothing
-        s_20 = sprint(show, r_20)
-        @test occursin("Dependent variable", s_20)
-        @test occursin("No", s_20)  # Cross-horizon VCV == No
-
-        r_21 = DIDResult{Float64}(
-            r90.att, r90.se, r90.ci_lower, r90.ci_upper, r90.event_times, r90.reference_period,
-            r90.group_time_att, r90.cohorts, r90.overall_att, r90.overall_se,
-            r90.n_obs, r90.n_groups, r90.n_treated, r90.n_control,
-            r90.method, r90.outcome_var, r90.treatment_var, r90.control_group,
-            r90.cluster, r90.conf_level, r90.att_vcov)
-        @test r_21.depvar == "y"
-        @test r_21.base_period == :universal
-
-        r_23 = DIDResult{Float64}(
-            r90.att, r90.se, r90.ci_lower, r90.ci_upper, r90.event_times, r90.reference_period,
-            r90.group_time_att, r90.cohorts, r90.overall_att, r90.overall_se,
-            r90.n_obs, r90.n_groups, r90.n_treated, r90.n_control,
-            r90.method, r90.outcome_var, r90.treatment_var, r90.control_group,
-            r90.cluster, r90.conf_level, r90.att_vcov, :universal, r90.omitted)
-        @test r_23.depvar == "y"
-
-        r_24 = DIDResult{Float64}(
-            r90.att, r90.se, r90.ci_lower, r90.ci_upper, r90.event_times, r90.reference_period,
-            r90.group_time_att, r90.cohorts, r90.overall_att, r90.overall_se,
-            r90.n_obs, r90.n_groups, r90.n_treated, r90.n_control,
-            r90.method, r90.outcome_var, r90.treatment_var, r90.control_group,
-            r90.cluster, r90.conf_level, r90.att_vcov, :universal, r90.omitted, nothing)
-        @test r_24.depvar == "y"
     end
 
     @testset "DIAG-03 (#980) DiD missing cell listwise filter" begin

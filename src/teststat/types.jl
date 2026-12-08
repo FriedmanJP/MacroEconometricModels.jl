@@ -295,41 +295,6 @@ struct BaiPerronResult{T<:AbstractFloat} <: AbstractUnitRootTest
     dates::Union{Nothing,Vector{String}}
 end
 
-# Backward-compatible 13-arg and 14-arg positional constructors
-BaiPerronResult{T}(n_breaks, break_dates, break_cis, regime_coefs, regime_ses,
-                   supf_stats, supf_pvalues, sequential_stats, sequential_pvalues,
-                   bic_values, lwz_values, trimming, nobs) where {T<:AbstractFloat} =
-    BaiPerronResult{T}(n_breaks, break_dates, break_cis, regime_coefs, regime_ses,
-                       supf_stats, supf_pvalues, sequential_stats, sequential_pvalues,
-                       bic_values, lwz_values, trimming, nobs, T(DEFAULT_CI_MACRO), nothing)
-
-BaiPerronResult{T}(n_breaks, break_dates, break_cis, regime_coefs, regime_ses,
-                   supf_stats, supf_pvalues, sequential_stats, sequential_pvalues,
-                   bic_values, lwz_values, trimming, nobs, conf_level) where {T<:AbstractFloat} =
-    BaiPerronResult{T}(n_breaks, break_dates, break_cis, regime_coefs, regime_ses,
-                       supf_stats, supf_pvalues, sequential_stats, sequential_pvalues,
-                       bic_values, lwz_values, trimming, nobs, conf_level, nothing)
-
-BaiPerronResult(n_breaks::Int, break_dates::Vector{Int}, break_cis::Vector{Tuple{Int,Int}},
-                regime_coefs::Vector{Vector{T}}, regime_ses::Vector{Vector{T}},
-                supf_stats::Vector{T}, supf_pvalues::Vector{T},
-                sequential_stats::Vector{T}, sequential_pvalues::Vector{T},
-                bic_values::Vector{T}, lwz_values::Vector{T},
-                trimming::T, nobs::Int) where {T<:AbstractFloat} =
-    BaiPerronResult{T}(n_breaks, break_dates, break_cis, regime_coefs, regime_ses,
-                       supf_stats, supf_pvalues, sequential_stats, sequential_pvalues,
-                       bic_values, lwz_values, trimming, nobs, T(DEFAULT_CI_MACRO), nothing)
-
-BaiPerronResult(n_breaks::Int, break_dates::Vector{Int}, break_cis::Vector{Tuple{Int,Int}},
-                regime_coefs::Vector{Vector{T}}, regime_ses::Vector{Vector{T}},
-                supf_stats::Vector{T}, supf_pvalues::Vector{T},
-                sequential_stats::Vector{T}, sequential_pvalues::Vector{T},
-                bic_values::Vector{T}, lwz_values::Vector{T},
-                trimming::T, nobs::Int, conf_level::T) where {T<:AbstractFloat} =
-    BaiPerronResult{T}(n_breaks, break_dates, break_cis, regime_coefs, regime_ses,
-                       supf_stats, supf_pvalues, sequential_stats, sequential_pvalues,
-                       bic_values, lwz_values, trimming, nobs, conf_level, nothing)
-
 # =============================================================================
 # Panel Unit Root Test Types
 # =============================================================================
@@ -1438,17 +1403,6 @@ struct CorTestResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
     detail::String
     conf_level::T
 end
-
-# Backward-compatible 10-arg positional constructors
-CorTestResult{T}(method, estimate, statistic, pvalue, n, df, ci_lower, ci_upper,
-                 exact, detail) where {T<:AbstractFloat} =
-    CorTestResult{T}(method, estimate, statistic, pvalue, n, df, ci_lower, ci_upper,
-                     exact, detail, T(0.95))
-
-CorTestResult(method::Symbol, estimate::T, statistic::T, pvalue::T, n::Int, df::T,
-              ci_lower::T, ci_upper::T, exact::Bool, detail::String) where {T<:AbstractFloat} =
-    CorTestResult{T}(method, estimate, statistic, pvalue, n, df, ci_lower, ci_upper,
-                     exact, detail, T(0.95))
 
 # --- StatsAPI interface (EV-34) ---
 StatsAPI.nobs(r::EqualityTestResult) = sum(r.group_sizes)

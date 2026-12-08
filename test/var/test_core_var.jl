@@ -351,26 +351,26 @@ using Random
         n = 2
 
         # :cholesky
-        Q_chol = MacroEconometricModels.compute_Q(model, :cholesky, 10, nothing, nothing)
+        Q_chol = MacroEconometricModels.compute_Q(model, :cholesky; horizon=10)
         @test Q_chol == Matrix{Float64}(I, n, n)
 
         # :long_run
-        Q_lr = MacroEconometricModels.compute_Q(model, :long_run, 10, nothing, nothing)
+        Q_lr = MacroEconometricModels.compute_Q(model, :long_run; horizon=10)
         @test size(Q_lr) == (n, n)
 
         # :sign
         check_func = irf -> irf[1, 1, 1] > 0
-        Q_sign = MacroEconometricModels.compute_Q(model, :sign, 10, check_func, nothing)
+        Q_sign = MacroEconometricModels.compute_Q(model, :sign; horizon=10, check_func=check_func)
         @test size(Q_sign) == (n, n)
         # Verify the sign restriction is satisfied
         irf_check = MacroEconometricModels.compute_irf(model, Q_sign, 10)
         @test irf_check[1, 1, 1] > 0
 
         # Invalid method
-        @test_throws ArgumentError MacroEconometricModels.compute_Q(model, :invalid, 10, nothing, nothing)
+        @test_throws ArgumentError MacroEconometricModels.compute_Q(model, :invalid; horizon=10)
 
         # :sign without check_func
-        @test_throws ArgumentError MacroEconometricModels.compute_Q(model, :sign, 10, nothing, nothing)
+        @test_throws ArgumentError MacroEconometricModels.compute_Q(model, :sign; horizon=10)
     end
 
     @testset "identify_cholesky" begin

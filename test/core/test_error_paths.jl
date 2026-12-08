@@ -270,7 +270,7 @@ const MEM_EP = MacroEconometricModels
         Y = randn(rng, 100, 3)
         model = estimate_var(Y, 2)
         # Unknown method
-        @test_throws ArgumentError MEM_EP.compute_Q(model, :nonexistent_method, 10, nothing, nothing)
+        @test_throws ArgumentError MEM_EP.compute_Q(model, :nonexistent_method; horizon=10)
         # v0.9.6 TVV/SV-ID wiring (#826): unknown kwargs fall through to the
         # estimator (MethodError, as with :gmm_moments); bad smoother is ArgumentError
         @test_throws MethodError MEM_EP.compute_Q(model, :lewis_tvv; bogus_kw=1)

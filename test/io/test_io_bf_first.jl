@@ -7,10 +7,8 @@ using Test, MacroEconometricModels
     @test λ ≈ io.x ./ gdp                              # sales / GDP
     @test sum(λ) ≈ sum(io.x) / gdp
 
-    bf = baqaee_farhi(io)
+    bf = baqaee_farhi(production_network(io))
     # Hulten: first-order output elasticity to productivity = Domar weight
     @test bf.first_order ≈ λ atol=1e-10
-    @test length(bf.upstreamness) == 2
-    @test length(bf.downstreamness) == 2
-    @test length(bf.influence) == 2
+    @test length(bf.first_order) == 2
 end

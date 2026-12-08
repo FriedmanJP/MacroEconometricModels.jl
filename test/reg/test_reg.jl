@@ -33,7 +33,8 @@ using LinearAlgebra, Statistics, Random, Distributions
             ssr, tss, 1.0 - ssr / tss, 0.98, 100.0, 0.0,
             -50.0, 106.0, 120.0,
             ["const", "x1", "x2"], :ols, :hc1,
-            nothing, nothing, nothing, nothing, nothing, nothing
+            nothing, nothing, nothing, nothing, nothing, nothing,
+            nothing, nothing, nothing, nothing, nothing, fill(false, k), "y"
         )
 
         # StatsAPI accessors
@@ -74,7 +75,7 @@ using LinearAlgebra, Statistics, Random, Distributions
             Matrix{Float64}(I, k, k) * 0.04,
             randn(Random.Xoshiro(1410), n), fill(0.5, n),
             -30.0, -34.0, 0.12, 64.0, 68.0,
-            ["const", "x1"], true, 5, :ols
+            ["const", "x1"], true, 5, :ols, "y"
         )
 
         @test coef(m) == [0.5, -0.3]
@@ -106,7 +107,7 @@ using LinearAlgebra, Statistics, Random, Distributions
             Matrix{Float64}(I, k, k) * 0.03,
             randn(Random.Xoshiro(1412), n), fill(0.5, n),
             -28.0, -34.0, 0.18, 60.0, 64.0,
-            ["const", "x1"], true, 4, :ols
+            ["const", "x1"], true, 4, :ols, "y"
         )
 
         @test coef(m) == [0.3, -0.2]
@@ -469,7 +470,8 @@ using LinearAlgebra, Statistics, Random, Distributions
             -100.0, 204.0, 210.0,
             ["const", "x1"], :iv, :hc1,
             nothing,
-            randn(rng, n, 3), [2], 15.0, 2.5, 0.3   # IV fields
+            randn(rng, n, 3), [2], 15.0, 2.5, 0.3,   # IV fields
+            nothing, nothing, nothing, nothing, nothing, fill(false, k), "y"
         )
 
         io = IOBuffer()

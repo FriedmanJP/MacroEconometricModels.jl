@@ -763,23 +763,24 @@ end
             se_cached = stderror(m)                  # reads the cache
             @test se_cached == stderror(m)           # deterministic
 
-            # Back-compat ctor (NaN cache) forces the recompute path == old behavior;
-            # cached SEs must equal the from-scratch (pre-change) computation exactly
+            # NaN param_vcov cache forces the recompute path;
+            # cached SEs must equal the from-scratch computation exactly
+            nan_vcov = fill(NaN, k, k)
             m_nocache = if m isa GARCHModel
                 GARCHModel(m.y, m.p, m.q, m.mu, m.omega, m.alpha, m.beta,
                            m.conditional_variance, m.standardized_residuals,
                            m.residuals, m.fitted, m.loglik, m.aic, m.bic,
-                           m.method, m.converged, m.iterations)
+                           m.method, m.converged, m.iterations, nan_vcov, m.dist, m.shape)
             elseif m isa EGARCHModel
                 EGARCHModel(m.y, m.p, m.q, m.mu, m.omega, m.alpha, m.gamma, m.beta,
                             m.conditional_variance, m.standardized_residuals,
                             m.residuals, m.fitted, m.loglik, m.aic, m.bic,
-                            m.method, m.converged, m.iterations)
+                            m.method, m.converged, m.iterations, nan_vcov, m.dist, m.shape)
             else
                 GJRGARCHModel(m.y, m.p, m.q, m.mu, m.omega, m.alpha, m.gamma, m.beta,
                               m.conditional_variance, m.standardized_residuals,
                               m.residuals, m.fitted, m.loglik, m.aic, m.bic,
-                              m.method, m.converged, m.iterations)
+                              m.method, m.converged, m.iterations, nan_vcov, m.dist, m.shape)
             end
             @test all(isnan, m_nocache.param_vcov)
             se_recomputed = stderror(m_nocache)

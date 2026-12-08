@@ -383,24 +383,17 @@ end
                                  rng=Xoshiro(1)).draws isa Array
     end
 
-    @testset "PVARModel v1 payload without boot_* keys still loads" begin
-        @test SERIALIZATION_FORMAT_VERSION == 1
+    @testset "PVARModel v2 payload requires boot_* and manifest keys" begin
+        @test SERIALIZATION_FORMAT_VERSION == 2
         model = _rser13_pvar()
         c = _MEM._build_container(model)
-        @test c["format_version"] == 1
+        @test c["format_version"] == 2
         payload = c["payload"]
         for k in ("boot_irf", "boot_lower", "boot_upper", "boot_draws", "manifest")
             @test haskey(payload, k)
-            delete!(payload, k)
         end
-        loaded = _MEM._reconstruct_from_container(c)
-        @test loaded isa PVARModel
-        @test loaded.boot_irf === nothing
-        @test loaded.boot_lower === nothing
-        @test loaded.boot_upper === nothing
-        @test loaded.boot_draws === nothing
-        @test loaded.manifest === nothing
-        @test loaded.Phi == model.Phi
+        delete!(payload, "boot_irf")
+        @test_throws _MEM.SerializationError _MEM._reconstruct_from_container(c)
     end
 
     @testset "estimate_structural_dfm: seed, manifest on both methods" begin
@@ -409,10 +402,11 @@ end
         @test sdfm.manifest isa ReproManifest
         @test sdfm.manifest.seed == 1
         @test sdfm.manifest.settings["method"] == "fglr"
-        sdfm_g = estimate_structural_dfm(X, 2; r=2, p=1, H=4, method=:gdfm_var, seed=7)
-        @test sdfm_g.manifest isa ReproManifest
-        @test sdfm_g.manifest.seed == 7
-        @test sdfm_g.manifest.settings["method"] == "gdfm_var"
+        sdfm_h = estimate_structural_dfm(X, 2; r=2, p=1, H=4, method=:fhlz, n_perm=5, seed=7)
+        @test sdfm_h.manifest isa ReproManifest
+        @test sdfm_h.manifest.seed == 7
+        @test sdfm_h.manifest.settings["method"] == "fhlz"
+        @test_throws ArgumentError estimate_structural_dfm(X, 2; r=2, p=1, H=4, method=:gdfm_var)
         gdfm = estimate_gdfm(X, 2)
         sdfm2 = estimate_structural_dfm(gdfm; r=2, p=1, H=4, seed=3)
         @test sdfm2.manifest.seed == 3

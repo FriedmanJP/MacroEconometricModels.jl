@@ -9,7 +9,7 @@ using Test, MacroEconometricModels, Statistics
     @test isapprox(mean(lk.Uj), 1.0; atol=1e-8)
     @test all(c -> c in (:key, :forward, :backward, :weak), lk.classification)
     @test key_sectors(io) == lk.classification
-    @test rasmussen(io).Ui ≈ lk.Ui
+    @test !isdefined(MacroEconometricModels, :rasmussen)
 
     # forward=:leontief uses row sums of L instead of Ghosh G
     lk2 = linkages(io; forward=:leontief)

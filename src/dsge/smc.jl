@@ -779,7 +779,8 @@ function _smc_from_likelihood(ll_fn, param_names::Vector{Symbol},
         T[],                  # acceptance_rates
         zero(T),              # log_marginal_likelihood
         PFWorkspace{T}[],     # pf_workspace_pool (unused on this path)
-        Matrix{T}(I, n_params, n_params)  # proposal_cov
+        Matrix{T}(I, n_params, n_params),  # proposal_cov
+        0, 0, T(2.38) / sqrt(T(max(n_params, 1)))
     )
 
     # Resampling buffers
@@ -1861,7 +1862,8 @@ function _smc2_sample(spec::ModelSpec{T}, data::AbstractMatrix,
         T[],                  # acceptance_rates
         zero(T),              # log_marginal_likelihood
         pool,                 # pf_workspace_pool
-        Matrix{T}(I, n_params, n_params)  # proposal_cov
+        Matrix{T}(I, n_params, n_params),  # proposal_cov
+        0, 0, T(2.38) / sqrt(T(max(n_params, 1)))
     )
 
     # Resampling buffers

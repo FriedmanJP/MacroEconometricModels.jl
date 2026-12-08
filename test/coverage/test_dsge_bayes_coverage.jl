@@ -321,7 +321,8 @@ end
         Float64[],
         0.0,
         M.PFWorkspace{Float64}[],
-        Matrix{Float64}(I, n_params, n_params)
+        Matrix{Float64}(I, n_params, n_params),
+        0, 0, 2.38 / sqrt(Float64(n_params))
     )
 
     M._update_proposal_cov!(state)

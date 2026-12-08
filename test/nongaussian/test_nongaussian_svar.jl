@@ -452,10 +452,10 @@ end
                 @test haskey(result.details, :match_fraction)
             end
 
-            @testset "Identification strength" begin
-                result = test_identification_strength(model; method=:fastica,
-                                                      n_bootstrap=(FAST ? 9 : 19),
-                                                      rng=Xoshiro(75102))
+            @testset "Label stability" begin
+                result = test_label_stability(model; method=:fastica,
+                                              n_bootstrap=(FAST ? 9 : 19),
+                                              rng=Xoshiro(75102))
                 @test result isa IdentifiabilityTestResult{Float64}
                 @test result.test_name == :label_stability
                 @test 0 <= result.statistic <= 1
@@ -470,21 +470,21 @@ end
         _suppress_warnings() do
             # Test that ICA methods work through compute_Q → irf pipeline
             for method in [:fastica, :jade, :sobi, :dcov, :hsic, :cvm]
-                Q = MacroEconometricModels.compute_Q(model, method, 10, nothing, nothing)
+                Q = MacroEconometricModels.compute_Q(model, method; horizon=10)
                 @test size(Q) == (n, n)
                 @test norm(Q' * Q - I) < 1e-4
             end
 
             # Non-Gaussian ML methods through compute_Q
             for method in [:student_t, :mixture_normal, :pml, :skew_normal]
-                Q = MacroEconometricModels.compute_Q(model, method, 10, nothing, nothing)
+                Q = MacroEconometricModels.compute_Q(model, method; horizon=10)
                 @test size(Q) == (n, n)
                 @test norm(Q' * Q - I) < 1e-4
             end
 
             # Heteroskedasticity methods
             for method in [:markov_switching, :garch]
-                Q = MacroEconometricModels.compute_Q(model, method, 10, nothing, nothing)
+                Q = MacroEconometricModels.compute_Q(model, method; horizon=10)
                 @test size(Q) == (n, n)
             end
 
@@ -565,12 +565,12 @@ end
         end
     end
 
-    @testset "Identification strength with jade and sobi" begin
+    @testset "Label stability with jade and sobi" begin
         _suppress_warnings() do
             for method in [:jade, :sobi]
-                result = test_identification_strength(model; method=method,
-                                                      n_bootstrap=(FAST ? 5 : 9),
-                                                      rng=Xoshiro(75103))
+                result = test_label_stability(model; method=method,
+                                              n_bootstrap=(FAST ? 5 : 9),
+                                              rng=Xoshiro(75103))
                 @test result isa IdentifiabilityTestResult{Float64}
                 @test result.test_name == :label_stability
                 @test isnan(result.pvalue)
@@ -836,25 +836,25 @@ end
     @testset "compute_Q new methods" begin
         _suppress_warnings() do
             # :nongaussian_ml
-            Q_ngml = MacroEconometricModels.compute_Q(model, :nongaussian_ml, 10, nothing, nothing)
+            Q_ngml = MacroEconometricModels.compute_Q(model, :nongaussian_ml; horizon=10)
             @test size(Q_ngml) == (n, n)
             @test norm(Q_ngml' * Q_ngml - I) < 1e-4
 
             # :smooth_transition with transition_var
             tv = randn(rng, n_obs)
-            Q_st = MacroEconometricModels.compute_Q(model, :smooth_transition, 10, nothing, nothing;
+            Q_st = MacroEconometricModels.compute_Q(model, :smooth_transition; horizon=10,
                                                      transition_var=tv)
             @test size(Q_st) == (n, n)
 
             # :external_volatility with regime_indicator
             ri = vcat(fill(1, 150), fill(2, 150))
-            Q_ev = MacroEconometricModels.compute_Q(model, :external_volatility, 10, nothing, nothing;
+            Q_ev = MacroEconometricModels.compute_Q(model, :external_volatility; horizon=10,
                                                      regime_indicator=ri)
             @test size(Q_ev) == (n, n)
 
             # Missing kwargs should error
-            @test_throws ArgumentError MacroEconometricModels.compute_Q(model, :smooth_transition, 10, nothing, nothing)
-            @test_throws ArgumentError MacroEconometricModels.compute_Q(model, :external_volatility, 10, nothing, nothing)
+            @test_throws ArgumentError MacroEconometricModels.compute_Q(model, :smooth_transition; horizon=10)
+            @test_throws ArgumentError MacroEconometricModels.compute_Q(model, :external_volatility; horizon=10)
         end
     end
 
@@ -1175,29 +1175,28 @@ end
                 @test perm_sw == [2, 1]
             end
 
-            @testset "deprecated strength wrapper: ICA → label-stability" begin
+            @testset "canonical identifiability diagnostics: ICA / hetero / non-Gaussian" begin
                 Y2 = randn(Xoshiro(75120), 160, 2)
                 m2 = estimate_var(Y2, 1)
-                r = test_identification_strength(m2; method=:fastica, n_bootstrap=5,
-                                                 rng=Xoshiro(75121))
+                r = test_label_stability(m2; method=:fastica, n_bootstrap=5,
+                                         rng=Xoshiro(75121))
                 @test r.test_name == :label_stability
                 @test isnan(r.pvalue)
             end
 
-            @testset "deprecated strength wrapper: hetero → λ-distinct" begin
+            @testset "canonical identifiability diagnostics: hetero → λ-distinct" begin
                 Yh, rh = simulate_two_regime([1.0 0.0; 0.4 1.0],
                                              [0.4 * Matrix{Float64}(I, 2, 2)],
                                              [0.5, 3.0]; Tobs=400, split=0.5,
                                              rng=Xoshiro(75130))
                 mh = estimate_var(Yh, 1)
                 ev = identify_external_volatility(mh, rh[2:end]; regimes=2)
-                r = test_identification_strength(ev)
-                @test r.test_name == :lambda_distinct
-                @test r isa IdentifiabilityTestResult{Float64}
-                @test haskey(r.details, :pvalue_bonferroni)
+                r = test_lambda_distinct(ev)
+                @test r isa NamedTuple
+                @test !isempty(r.pvalue_bonferroni) && all(isfinite, r.pvalue_bonferroni)
             end
 
-            @testset "deprecated strength wrapper: non-Gaussian → Gaussian count + Holm" begin
+            @testset "canonical identifiability diagnostics: non-Gaussian → Gaussian count + Holm" begin
                 shocks_t = rand(Xoshiro(75140), TDist(5.0), FAST ? 400 : 800, 3)
                 shocks_t .*= sqrt(3 / 5)
                 dummy = NonGaussianGMMResult{Float64}(
@@ -1205,7 +1204,7 @@ end
                     zeros(3), Matrix{Float64}(I, 3, 3), zeros(3, 3),
                     0.0, 1.0, :cokurtosis, :two_step, shocks_t,
                     ["y$i" for i in 1:3], ["Shock $j" for j in 1:3])
-                r = test_identification_strength(dummy)
+                r = test_gaussian_shock_count(dummy)
                 @test r.test_name == :gaussian_shock_count
                 @test r.identified == true
                 @test haskey(r.details, :jb_pvals_holm)

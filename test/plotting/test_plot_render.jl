@@ -210,14 +210,14 @@ end
         # Axis order (variable, shock, horizon) — unified with FEVD (#527)
         pe = zeros(nv, ns, H); pe[:, 1, :] .= 0.8; pe[:, 2, :] .= 0.2
         q  = zeros(nv, ns, H, nq); q[:, 1, :, :] .= 0.2; q[:, 2, :, :] .= 0.8
-        f  = M.BayesianFEVD{Float64}(q, pe, H, ["a", "b"], ["s1", "s2"], levels)
+        f  = M.BayesianFEVD{Float64}(q, pe, H, ["a", "b"], ["s1", "s2"], levels, 0, 0, 0)
         pm  = plot_result(f; stat=:mean)
         pmd = plot_result(f; stat=:median)
         @test occursin("posterior mean", pm.html)
         @test occursin("posterior median", pmd.html)
         @test pm.html != pmd.html                                    # statistic really switched
         @test_throws ArgumentError plot_result(f; stat=:bogus)
-        f2 = M.BayesianFEVD{Float64}(q, pe, H, ["a", "b"], ["s1", "s2"], [0.16, 0.84, 0.9])
+        f2 = M.BayesianFEVD{Float64}(q, pe, H, ["a", "b"], ["s1", "s2"], [0.16, 0.84, 0.9], 0, 0, 0)
         @test_throws ArgumentError plot_result(f2; stat=:median)     # no 0.5 level
 
         Te = 5
@@ -225,7 +225,7 @@ end
         hpe = zeros(Te, nv, ns); hpe[:, :, 1] .= 0.9; hpe[:, :, 2] .= 0.1
         iq  = zeros(Te, nv, nq); ipe = zeros(Te, nv); spe = zeros(Te, ns); act = zeros(Te, nv)
         hd  = M.BayesianHistoricalDecomposition{Float64}(hq, hpe, iq, ipe, spe, act,
-                Te, ["a", "b"], ["s1", "s2"], levels, :cholesky)
+                Te, ["a", "b"], ["s1", "s2"], levels, :cholesky, 0, 0, 0)
         hm  = plot_result(hd; stat=:mean)
         hmd = plot_result(hd; stat=:median)
         @test occursin("posterior mean", hm.html)
@@ -1011,7 +1011,7 @@ end
             [0.1, 0.5, 0.4, 0.3], [0.1, 0.1, 0.1, 0.1],
             [-0.1, 0.3, 0.2, 0.1], [0.3, 0.7, 0.6, 0.5], [-2, 0, 1, 2], -1,
             nothing, nothing, 0.35, 0.05, 500, 50, 25, 25, :twfe,
-            "y", "d", :notyettreated, :unit, 0.95, nothing)
+            "y", "d", :notyettreated, :unit, 0.95, nothing, :universal, fill(false, 4), "y", nothing)
         pw = plot_result(did)
         check_plot(pw)
         @test occursin("d.ref === 1", pw.html)                     # whisker path
@@ -1421,7 +1421,7 @@ end
             [0.1, 0.5, 0.4, 0.3], [0.1, 0.1, 0.1, 0.1],
             [-0.1, 0.3, 0.2, 0.1], [0.3, 0.7, 0.6, 0.5], [-2, 0, 1, 2], -1,
             nothing, nothing, 0.35, 0.05, 500, 50, 25, 25, :twfe,
-            "y", "d", :notyettreated, :unit, 0.95, nothing)
+            "y", "d", :notyettreated, :unit, 0.95, nothing, :universal, fill(false, 4), "y", nothing)
         p_did = plot_result(did)
         check_plot(p_did); assert_all_json_valid(p_did)
         @test occursin("\"value\":-0.5", p_did.html)

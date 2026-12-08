@@ -73,19 +73,6 @@ struct GARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     end
 end
 
-# Backward-compatible constructor (no cached covariance): stderror recomputes on demand
-function GARCHModel(y::Vector{T}, p::Int, q::Int, mu::T, omega::T,
-                    alpha::Vector{T}, beta::Vector{T},
-                    conditional_variance::Vector{T}, standardized_residuals::Vector{T},
-                    residuals::Vector{T}, fitted::Vector{T},
-                    loglik::T, aic::T, bic::T,
-                    method::Symbol, converged::Bool, iterations::Int) where {T<:AbstractFloat}
-    k = 2 + q + p
-    GARCHModel{T}(y, p, q, mu, omega, alpha, beta, conditional_variance,
-                  standardized_residuals, residuals, fitted, loglik, aic, bic,
-                  method, converged, iterations, fill(T(NaN), k, k))
-end
-
 # Full-arity positional constructor. `dist`/`shape` are keywords on the inner
 # constructor, which is what keeps older positional call sites working — but it
 # leaves NO method taking every field positionally, and the generic serializer
@@ -144,19 +131,6 @@ struct EGARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     end
 end
 
-# Backward-compatible constructor (no cached covariance): stderror recomputes on demand
-function EGARCHModel(y::Vector{T}, p::Int, q::Int, mu::T, omega::T,
-                     alpha::Vector{T}, gamma::Vector{T}, beta::Vector{T},
-                     conditional_variance::Vector{T}, standardized_residuals::Vector{T},
-                     residuals::Vector{T}, fitted::Vector{T},
-                     loglik::T, aic::T, bic::T,
-                     method::Symbol, converged::Bool, iterations::Int) where {T<:AbstractFloat}
-    k = 2 + 2q + p
-    EGARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance,
-                   standardized_residuals, residuals, fitted, loglik, aic, bic,
-                   method, converged, iterations, fill(T(NaN), k, k))
-end
-
 # Full-arity positional constructor — required by the generic serializer, which
 # splats every field in `fieldnames(T)` order. See the GARCHModel note above.
 EGARCHModel(y::Vector{T}, p::Int, q::Int, mu::T, omega::T,
@@ -209,19 +183,6 @@ struct GJRGARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
                            dist::Symbol=:normal, shape::Real=T(NaN)) where {T<:AbstractFloat}
         new{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance, standardized_residuals, residuals, fitted, loglik, aic, bic, method, converged, iterations, param_vcov, dist, T(shape))
     end
-end
-
-# Backward-compatible constructor (no cached covariance): stderror recomputes on demand
-function GJRGARCHModel(y::Vector{T}, p::Int, q::Int, mu::T, omega::T,
-                       alpha::Vector{T}, gamma::Vector{T}, beta::Vector{T},
-                       conditional_variance::Vector{T}, standardized_residuals::Vector{T},
-                       residuals::Vector{T}, fitted::Vector{T},
-                       loglik::T, aic::T, bic::T,
-                       method::Symbol, converged::Bool, iterations::Int) where {T<:AbstractFloat}
-    k = 2 + 2q + p
-    GJRGARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance,
-                     standardized_residuals, residuals, fitted, loglik, aic, bic,
-                     method, converged, iterations, fill(T(NaN), k, k))
 end
 
 # Full-arity positional constructor — required by the generic serializer, which

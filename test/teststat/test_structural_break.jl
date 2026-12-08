@@ -38,7 +38,7 @@ using Statistics
             [10.0, 8.0], [0.01, 0.03],
             [9.0], [0.02],
             [100.0, 90.0, 85.0], [100.0, 92.0, 88.0],
-            0.15, 100)
+            0.15, 100, 0.95, nothing)
         @test r isa BaiPerronResult{Float64}
         @test r.n_breaks == 2
         @test length(r.break_dates) == 2
@@ -59,7 +59,7 @@ using Statistics
         r2 = BaiPerronResult(0, Int[], Tuple{Int,Int}[],
             [Float64[]], [Float64[]], Float64[], Float64[],
             Float64[], Float64[], [100.0], [100.0],
-            0.15, 100)
+            0.15, 100, 0.95, nothing)
         @test StatsAPI.pvalue(r2) == 1.0
     end
 

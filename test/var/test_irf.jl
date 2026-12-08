@@ -405,8 +405,7 @@ end
 
     Qkw = MacroEconometricModels.compute_Q(m, :cholesky; horizon=5)
     @test Qkw ≈ I(n)
-    Qpos = @test_deprecated MacroEconometricModels.compute_Q(m, :cholesky, 5, nothing, nothing)
-    @test Qpos ≈ I(n)
+    @test_throws MethodError MacroEconometricModels.compute_Q(m, :cholesky, 5, nothing, nothing)
 
     @test MacroEconometricModels._needs_residuals(:cholesky) == false
     @test MacroEconometricModels._needs_residuals(:fastica) == true
@@ -472,19 +471,13 @@ end
     chk(irf) = irf[1, 1, 1] > 0
     s = identify_sign(m, 6, chk; store_all=true, max_draws=80, rng=Xoshiro(746))
 
-    @testset "SignIdentifiedSet weights back-compat" begin
+    @testset "SignIdentifiedSet weights" begin
         @test hasfield(typeof(s), :weights)
         @test length(s.weights) == s.n_accepted
         @test s.weights ≈ fill(1 / s.n_accepted, s.n_accepted)
         @test s.ess ≈ s.n_accepted
         @test s.ess_fraction ≈ 1
         @test s.restrictions === nothing
-        s7 = SignIdentifiedSet{Float64}(s.Q_draws, s.irf_draws, s.n_accepted, s.n_total,
-                                        s.acceptance_rate, s.variables, s.shocks)
-        @test s7.weights ≈ fill(1 / s.n_accepted, s.n_accepted)
-        @test s7.ess ≈ Float64(s.n_accepted)
-        @test s7.ess_fraction ≈ 1.0
-        @test s7.restrictions === nothing
         med = irf_median(s)
         for h in axes(s.irf_draws, 2), i in axes(s.irf_draws, 3), j in axes(s.irf_draws, 4)
             @test med[h, i, j] ≈ quantile(view(s.irf_draws, :, h, i, j), 0.5)
@@ -514,7 +507,8 @@ end
         for i in 1:nd
             draws[i, :, :, :] .= Float64(i)
         end
-        tiny = SignIdentifiedSet{Float64}(Qs, draws, nd, nd, 1.0, ["y1", "y2"], ["e1", "e2"])
+        tiny = SignIdentifiedSet{Float64}(Qs, draws, nd, nd, 1.0, ["y1", "y2"], ["e1", "e2"],
+                                          fill(1.0 / nd, nd), Float64(nd), 1.0, nothing)
         mt = median_target(tiny)
         @test mt.index == 3
         lo, hi = joint_band(tiny; level=0.6, loss=:absolute)

@@ -493,7 +493,7 @@ function generate_Q(n::Int, ::Type{T}=Float64; rng::AbstractRNG=Random.default_r
 end
 
 """Haar-uniform draw from O(n); alias of [`generate_Q`](@ref)."""
-const haar_orthogonal = generate_Q
+# Legacy `haar_orthogonal` alias removed in v2.0.0 (#993); use `generate_Q`.
 
 # =============================================================================
 # IRF Computation
@@ -655,9 +655,10 @@ function identify_sign(model::VARModel{T}, horizon::Int, check_func::Function;
     end
 
     acceptance_rate = T(n_accepted) / T(max_draws)
+    w_unif = fill(one(T) / T(n_accepted), n_accepted)
     return SignIdentifiedSet{T}(
         accepted_Q, irf_draws, n_accepted, max_draws, acceptance_rate,
-        model.varnames, snames,
+        model.varnames, snames, w_unif, T(n_accepted), one(T), nothing,
     )
 end
 
@@ -808,9 +809,10 @@ function identify_narrative(model::VARModel{T}, horizon::Int, sign_check::Functi
     end
 
     acceptance_rate = T(n_accepted) / T(max_draws)
+    w_unif = fill(one(T) / T(n_accepted), n_accepted)
     return SignIdentifiedSet{T}(
         accepted_Q, irf_draws, n_accepted, max_draws, acceptance_rate,
-        model.varnames, snames,
+        model.varnames, snames, w_unif, T(n_accepted), one(T), nothing,
     )
 end
 
@@ -1130,11 +1132,6 @@ function compute_Q(model::VARModel{T}, method::Symbol;
         throw(ArgumentError("Unknown method: $method"))
     end
     _assert_orthogonal(Q, method)
-end
-
-function compute_Q(model, method, horizon, check_func, narrative_check; kwargs...)
-    Base.depwarn("positional compute_Q(model, method, horizon, check_func, narrative_check) is deprecated; use keyword form", :compute_Q)
-    compute_Q(model, method; horizon, check_func, narrative_check, kwargs...)
 end
 
 function _register_builtin_identification!()

@@ -41,13 +41,6 @@ struct FactorModel{T<:AbstractFloat} <: AbstractFactorModel
     varnames::Vector{String}
 end
 
-# Backward-compatible constructor (pre-#538, no varnames)
-FactorModel{T}(X, factors, loadings, eigenvalues, explained_variance, cumulative_variance,
-               r, standardized, block_names) where {T} =
-    FactorModel{T}(X, factors, loadings, eigenvalues, explained_variance, cumulative_variance,
-                   r, standardized, block_names,
-                   ["Var $i" for i in 1:size(X, 2)])
-
 # =============================================================================
 # Static Factor Model Estimation
 # =============================================================================

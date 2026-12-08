@@ -277,7 +277,6 @@ refs(io::IO, ::FootprintResult; kw...) = refs(io, _TYPE_REFS[:FootprintResult]; 
 refs(io::IO, ::RegionalFootprintResult; kw...) = refs(io, _TYPE_REFS[:RegionalFootprintResult]; kw...)
 refs(io::IO, ::VerticalSpecialization; kw...) = refs(io, _TYPE_REFS[:VerticalSpecialization]; kw...)
 refs(io::IO, ::ExportDecomposition; kw...) = refs(io, _TYPE_REFS[:ExportDecomposition]; kw...)
-refs(io::IO, ::BaqaeeFarhiResult; kw...) = refs(io, _TYPE_REFS[:BaqaeeFarhiResult]; kw...)
 refs(io::IO, ::ProductionNetwork; kw...) = refs(io, _TYPE_REFS[:ProductionNetwork]; kw...)
 refs(io::IO, ::BFEquilibrium; kw...) = refs(io, _TYPE_REFS[:BFEquilibrium]; kw...)
 refs(io::IO, ::BFLocal; kw...) = refs(io, _TYPE_REFS[:BFLocal]; kw...)

@@ -46,7 +46,7 @@ const MEM = MacroEconometricModels
         @test n == 3
 
         # M4-ALG-01: SVAR AB Impact Orthogonality & Delegated Analysis
-        pat = cholesky_pattern(n)
+        pat = recursive_pattern(n)
         svar = estimate_svar(model, pat; rng=Xoshiro(87802))
         @test svar.model === model
         B0 = svar.A \ svar.B
@@ -143,7 +143,7 @@ const MEM = MacroEconometricModels
     @testset "D3: Type Stability & Bidirectional Dispatch" begin
         rng = Xoshiro(87810)
         m = estimate_var(dgp_var(rng; T=200).Y, 1)
-        pat = cholesky_pattern(3)
+        pat = recursive_pattern(3)
 
         # M4-TYP-01: Bidirectional check_identification (Pattern)
         st1 = check_identification(m, pat)
@@ -197,7 +197,7 @@ const MEM = MacroEconometricModels
         @test fieldtype(SVSVARResult, :shock_names) == Vector{String}
 
         # Convenience functions
-        @test cholesky_pattern(3) isa SVARPattern
+        @test recursive_pattern(3) isa SVARPattern
         restr_mut = SVARRestrictions(3)
         add_zero!(restr_mut, :A0, 2, 1)
         @test length(restr_mut.zeros) == 1
@@ -209,7 +209,7 @@ const MEM = MacroEconometricModels
     @testset "D4: Concrete @test_throws Negative Paths" begin
         rng = Xoshiro(87813)
         m = estimate_var(dgp_var(rng; T=200).Y, 1)
-        pat = cholesky_pattern(3)
+        pat = recursive_pattern(3)
 
         # M4-ERR-01: SVAR Shock Names Length Mismatch
         @test_throws ArgumentError estimate_svar(m, pat; shock_names=["S1"])
@@ -249,56 +249,56 @@ const MEM = MacroEconometricModels
     end
 
     # =========================================================================
-    # Dimension 5: Struct Backward Compatibility & Plotting Propagation
+    # Dimension 5: Canonical Struct Constructors & Plotting Propagation
     # =========================================================================
-    @testset "D5: Struct Backward Compatibility & Plotting Propagation" begin
+    @testset "D5: Canonical Struct Constructors & Plotting Propagation" begin
         I3 = Matrix{Float64}(I, 3, 3)
         restr = SVARRestrictions(3)
         id_st = IdentificationStatus(:exact, [0, 0, 0], [0, 0, 0], 0)
+        vn = ["y1", "y2", "y3"]
+        sn = ["Shock 1", "Shock 2", "Shock 3"]
 
-        # M4-BC-01: Arias Legacy 5-arg & 7-arg Constructor
-        a_5 = AriasSVARResult{Float64}([I3], zeros(1, 4, 3, 3), [1.0], 1.0, restr)
-        @test a_5.shock_names == ["Shock 1", "Shock 2", "Shock 3"]
-        @test a_5.varnames == ["Var 1", "Var 2", "Var 3"]
+        # Canonical full-arity constructors succeed; legacy stacked shims removed in v2 (#993)
+        a_full = AriasSVARResult{Float64}([I3], zeros(1, 4, 3, 3), [1.0], 1.0, restr,
+                                          1.0, 1.0, vn, sn, 0, 0, 0.0, 0.0)
+        @test a_full.shock_names == sn
+        @test a_full.varnames == vn
+        @test_throws MethodError AriasSVARResult{Float64}([I3], zeros(1, 4, 3, 3), [1.0], 1.0, restr)
 
-        # M4-BC-02: Uhlig Legacy 6-arg & 7-arg Constructor
-        u_6 = UhligSVARResult{Float64}(
-            I3, zeros(4, 3, 3), 0.1, [0.0, 0.0, 0.0], restr, true,
-        )
-        @test u_6.shock_names == ["Shock 1", "Shock 2", "Shock 3"]
-        @test u_6.varnames == ["var1", "var2", "var3"]
+        u_full = UhligSVARResult{Float64}(I3, zeros(4, 3, 3), 0.1, [0.0, 0.0, 0.0], restr, true,
+                                          vn, sn, id_st)
+        @test u_full.shock_names == sn
+        @test u_full.varnames == vn
+        @test_throws MethodError UhligSVARResult{Float64}(I3, zeros(4, 3, 3), 0.1, [0.0, 0.0, 0.0], restr, true)
 
-        # M4-BC-03: Robust Bayes Legacy 9-arg Constructor
         arr3 = zeros(4, 3, 3)
-        rb_9 = RobustBayesResult{Float64}(
+        rb_full = RobustBayesResult{Float64}(
             arr3, arr3 .+ 1, arr3 .- 0.1, arr3 .+ 1.1,
-            arr3, arr3 .+ 0.5, 0.2, 0.0, 0.68,
+            arr3, arr3 .+ 0.5, 0.2, 0.0, 0.68, vn, sn,
         )
-        @test rb_9.varnames == ["var1", "var2", "var3"]
-        @test rb_9.shock_names == ["Shock 1", "Shock 2", "Shock 3"]
+        @test rb_full.varnames == vn
+        @test rb_full.shock_names == sn
 
-        # M4-BC-04: SVARModel Legacy 12-arg Constructor
-        pat = cholesky_pattern(3)
-        svar_12 = SVARModel{Float64}(
+        pat = recursive_pattern(3)
+        svar_full = SVARModel{Float64}(
             I3, I3, I3, zeros(6, 6), zeros(3, 3), 0.0, 0.0, 0, 1.0,
-            pat, id_st, ["y1", "y2", "y3"],
+            pat, id_st, vn, sn, nothing,
         )
-        @test svar_12.shock_names == ["Shock 1", "Shock 2", "Shock 3"]
-        @test svar_12.model === nothing
+        @test svar_full.shock_names == sn
+        @test svar_full.model === nothing
 
-        # M4-BC-05: SVECResult Legacy 6-arg Constructor
         rng = Xoshiro(87814)
         vm = estimate_vecm(dgp_vecm(rng; T=200).Y, 1; rank=1)
-        svec_6 = SVECResult{Float64}(I3, I3, I3, 2, vm, id_st)
-        @test svec_6.shock_names == ["P1", "P2", "T1"]
+        svec_full = SVECResult{Float64}(I3, I3, I3, 2, vm, id_st, ["P1", "P2", "T1"])
+        @test svec_full.shock_names == ["P1", "P2", "T1"]
 
-        # M4-BC-06: SVSVARResult Legacy 12-arg Constructor
-        sv_12 = SVSVARResult{Float64}(
+        sv_full = SVSVARResult{Float64}(
             I3, [I3], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.9, 0.9, 0.9],
             [0.1, 0.1, 0.1], trues(3), zeros(10, 3), [0.0], true, 1, "conv",
+            vn, sn,
         )
-        @test sv_12.varnames == ["y1", "y2", "y3"]
-        @test sv_12.shock_names == ["Shock 1", "Shock 2", "Shock 3"]
+        @test sv_full.varnames == vn
+        @test sv_full.shock_names == sn
 
         # M4-PLT-01: IRF Panel Title Propagation
         m = estimate_var(dgp_var(Xoshiro(87815); T=200).Y, 1)

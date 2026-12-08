@@ -74,10 +74,6 @@ struct BVARForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     _draws::Union{Nothing,Array{T,3}}
 end
 
-# Backward-compatible constructor (no draws)
-BVARForecast{T}(forecast, ci_lower, ci_upper, horizon, conf_level, point_estimate, varnames) where {T} =
-    BVARForecast{T}(forecast, ci_lower, ci_upper, horizon, conf_level, point_estimate, varnames, nothing)
-
 function Base.show(io::IO, fc::BVARForecast{T}) where {T}
     n_vars = length(fc.varnames)
     ci_pct = round(Int, 100 * fc.conf_level)

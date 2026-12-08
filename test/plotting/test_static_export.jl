@@ -192,7 +192,7 @@ end
             [0.1, 0.5, 0.4, 0.3], [0.1, 0.1, 0.1, 0.1],
             [-0.1, 0.3, 0.2, 0.1], [0.3, 0.7, 0.6, 0.5], [-2, 0, 1, 2], -1,
             nothing, nothing, 0.35, 0.05, 500, 50, 25, 25, :twfe,
-            "y", "d", :notyettreated, :unit, 0.95, nothing)
+            "y", "d", :notyettreated, :unit, 0.95, nothing, :universal, fill(false, 4), "y", nothing)
         df_box = DataFrame(grp=repeat(1:3, inner=15), t=repeat(1:15, 3), y=randn(rng, 45))
         pd_box = xtset(df_box, :grp, :t)
         oirf = OccBinIRF{Float64}(zeros(8, 2), zeros(8, 2), zeros(Int, 8, 1), ["y", "pi"], "eps")

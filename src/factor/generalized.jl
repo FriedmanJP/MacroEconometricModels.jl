@@ -21,7 +21,6 @@ References:
 """
 
 using LinearAlgebra, Statistics, StatsAPI
-using FFTW
 
 # =============================================================================
 # Generalized Dynamic Factor Model Type
@@ -61,33 +60,6 @@ struct GeneralizedDynamicFactorModel{T<:AbstractFloat} <: AbstractFactorModel
     common_component_onesided::Matrix{T}
 end
 
-# Backward-compatible constructor (pre-SDFM-12, no one-sided fields)
-GeneralizedDynamicFactorModel{T}(X, factors, common_component, idiosyncratic, loadings_spectral,
-    spectral_density_X, spectral_density_chi, eigenvalues_spectral, frequencies,
-    q, r, bandwidth, kernel, standardized, variance_explained, varnames, spectral) where {T} =
-    GeneralizedDynamicFactorModel{T}(X, factors, common_component, idiosyncratic, loadings_spectral,
-        spectral_density_X, spectral_density_chi, eigenvalues_spectral, frequencies,
-        q, r, bandwidth, kernel, standardized, variance_explained, varnames, spectral,
-        zeros(T, size(X, 2), r), zeros(T, size(X, 1), r), zeros(T, size(X)))
-
-# Backward-compatible constructor (pre-SDFM-11, no spectral)
-GeneralizedDynamicFactorModel{T}(X, factors, common_component, idiosyncratic, loadings_spectral,
-    spectral_density_X, spectral_density_chi, eigenvalues_spectral, frequencies,
-    q, r, bandwidth, kernel, standardized, variance_explained, varnames) where {T} =
-    GeneralizedDynamicFactorModel{T}(X, factors, common_component, idiosyncratic, loadings_spectral,
-        spectral_density_X, spectral_density_chi, eigenvalues_spectral, frequencies,
-        q, r, bandwidth, kernel, standardized, variance_explained, varnames,
-        :smoothed_periodogram)
-
-# Backward-compatible constructor (pre-#722, no varnames)
-GeneralizedDynamicFactorModel{T}(X, factors, common_component, idiosyncratic, loadings_spectral,
-    spectral_density_X, spectral_density_chi, eigenvalues_spectral, frequencies,
-    q, r, bandwidth, kernel, standardized, variance_explained) where {T} =
-    GeneralizedDynamicFactorModel{T}(X, factors, common_component, idiosyncratic, loadings_spectral,
-        spectral_density_X, spectral_density_chi, eigenvalues_spectral, frequencies,
-        q, r, bandwidth, kernel, standardized, variance_explained,
-        ["Var $i" for i in 1:size(X, 2)], :smoothed_periodogram)
-
 # =============================================================================
 # GDFM Estimation
 # =============================================================================
@@ -121,13 +93,12 @@ where:
 
 # Keyword Arguments
 - `standardize::Bool=true`: Standardize data prior to spectral estimation
-- `bandwidth::Int=0`: Lag truncation `M` under `:lag_window` (default `max(3, round(0.5√T))`),
-  or frequency-ordinate bandwidth under `:smoothed_periodogram` (default `max(3, round(T^{1/3}))`)
+- `bandwidth::Int=0`: Lag truncation `M` under `:lag_window` (default `max(3, round(0.5√T))`)
 - `kernel::Symbol=:bartlett`: Spectral kernel (`:bartlett`, `:parzen`, or `:tukey`)
 - `r::Int=0`: Number of static factors (`0` defaults to `q`)
 - `varnames::Union{Nothing,Vector{String}}=nothing`: Names for the `N` panel variables
   (defaults to `"Var 1"`, …). Forwarded by the `TimeSeriesData` dispatch
-- `spectral::Symbol=:lag_window`: `:lag_window` (FHLR 2000/2005) or `:smoothed_periodogram` (legacy)
+- `spectral::Symbol=:lag_window`: Spectral density estimator (`:lag_window`, FHLR 2000/2005)
 - `allow_missing::Bool=false`: Allow `NaN` entries (interior or ragged-edge) and impute via
   cross-sectional EM-PCA warm-start followed by EM-spectral iteration (`Inf`/`-Inf` and
   all-`NaN` rows or columns are rejected)
@@ -168,7 +139,7 @@ function estimate_gdfm(X::AbstractMatrix{T}, q::Int;
     end
     validate_factor_inputs(T_obs, N, q; context="dynamic factors")
     validate_option(kernel, "kernel", (:bartlett, :parzen, :tukey))
-    validate_option(spectral, "spectral", (:lag_window, :smoothed_periodogram))
+    validate_option(spectral, "spectral", (:lag_window,))
     em_max_iter >= 1 || throw(ArgumentError("em_max_iter must be >= 1, got $em_max_iter"))
     em_tol > 0 || throw(ArgumentError("em_tol must be > 0, got $em_tol"))
     n_lags_proj >= 0 || throw(ArgumentError("n_lags_proj must be >= 0, got $n_lags_proj"))
@@ -183,7 +154,7 @@ function estimate_gdfm(X::AbstractMatrix{T}, q::Int;
     max_r_proj = N * (n_lags_proj + 1)
     r_static <= max_r_proj || throw(ArgumentError("r must be <= $max_r_proj, got $r_static"))
     if bandwidth <= 0
-        bandwidth = spectral === :lag_window ? _select_lag_window(T_obs) : _select_bandwidth(T_obs)
+        bandwidth = _select_lag_window(T_obs)
     end
 
     has_missing = allow_missing && any(isnan, X)
@@ -264,9 +235,6 @@ end
 # Bandwidth Selection
 # =============================================================================
 
-"""Automatic frequency-ordinate bandwidth: T^(1/3) (smoothed periodogram)."""
-_select_bandwidth(T_obs::Int) = max(3, round(Int, T_obs^(1/3)))
-
 """Automatic lag-window truncation M: ½√T (FHLR 2005 / Hallin–Liška 2007)."""
 _select_lag_window(T_obs::Int) = max(3, round(Int, 0.5 * sqrt(T_obs)))
 
@@ -274,16 +242,10 @@ _select_lag_window(T_obs::Int) = max(3, round(Int, 0.5 * sqrt(T_obs)))
 # Spectral Density Estimation
 # =============================================================================
 
-"""Dispatch spectral estimator (`:lag_window` or `:smoothed_periodogram`)."""
+"""Dispatch spectral estimator (`:lag_window`)."""
 function _estimate_spectrum(X::AbstractMatrix{T}, bandwidth::Int, kernel::Symbol, spectral::Symbol) where {T<:AbstractFloat}
-    if spectral === :lag_window
-        return _estimate_spectral_density_lagwindow(X, bandwidth, kernel)
-    end
-    T_obs, N = size(X)
-    if 2 * bandwidth + 1 < N
-        @warn "smoothed periodogram has rank ≤ $(2 * bandwidth + 1) < N=$N; prefer spectral=:lag_window"
-    end
-    _estimate_spectral_density(X, bandwidth, kernel)
+    spectral === :lag_window || throw(ArgumentError("spectral must be :lag_window, got :$spectral"))
+    _estimate_spectral_density_lagwindow(X, bandwidth, kernel)
 end
 
 """FHLR lag-window spectral density: (1/2π) Σ_{k=-M}^M w(k/M) Γ̂_k e^{-ikθ}."""
@@ -339,44 +301,6 @@ function _align_eigenvector_phases(loadings::Array{Complex{T},3}) where {T<:Abst
         end
     end
     L
-end
-
-"""Estimate spectral density matrix with kernel smoothing (legacy smoothed periodogram)."""
-function _estimate_spectral_density(X::AbstractMatrix{T}, bandwidth::Int, kernel::Symbol) where {T<:AbstractFloat}
-    T_obs, N = size(X)
-    n_freq = div(T_obs, 2) + 1
-    frequencies = [T(2π * (j-1) / T_obs) for j in 1:n_freq]
-
-    # Periodogram
-    X_fft = FFTW.fft(X, 1)
-    periodogram = [X_fft[j, :] * X_fft[j, :]' / T_obs for j in 1:n_freq]
-
-    # Kernel smoothing
-    weights = _compute_kernel_weights(bandwidth, kernel)
-
-    spectral = Array{Complex{T},3}(undef, N, N, n_freq)
-    _parallel_for(n_freq) do j
-        S = zeros(Complex{T}, N, N)
-        for k in -bandwidth:bandwidth
-            idx = clamp(j + k < 1 ? 2 - (j + k) : (j + k > n_freq ? 2*n_freq - (j + k) : j + k), 1, n_freq)
-            S .+= weights[abs(k) + 1] * periodogram[idx]
-        end
-        @inbounds spectral[:, :, j] = (S + S') / 2
-    end
-    frequencies, spectral
-end
-
-"""Compute kernel weights for spectral smoothing."""
-function _compute_kernel_weights(bandwidth::Int, kernel::Symbol)
-    weights = zeros(bandwidth + 1)
-    for k in 0:bandwidth
-        u = k / (bandwidth + 1)
-        weights[k + 1] = kernel == :bartlett ? 1 - u :
-                         kernel == :parzen ? (u <= 0.5 ? 1 - 6u^2 + 6u^3 : 2(1-u)^3) :
-                         0.5 * (1 + cos(π * u))  # tukey
-    end
-    total = weights[1] + 2sum(weights[2:end])
-    weights ./ total
 end
 
 # =============================================================================
@@ -436,11 +360,7 @@ end
 """Finite half-width `M` for symmetric two-sided time-domain GDFM filtering."""
 function _gdfm_filter_halfwidth(T_obs::Int, n_freq::Int, spectral::Symbol, bandwidth::Int)
     T_obs <= 1 && return 0
-    if spectral === :lag_window
-        return min(max(n_freq - 1, 0), T_obs - 1)
-    end
-    M = bandwidth > 0 ? bandwidth : _select_lag_window(T_obs)
-    min(max(M, 0), div(T_obs - 1, 2))
+    min(max(n_freq - 1, 0), T_obs - 1)
 end
 
 """Invert `P(θ) = L(θ) L(θ)ᴴ` to real lag-`k` filter matrices `K_0, ..., K_M` (`K_{-k} = K_kᵀ`)."""
@@ -463,38 +383,19 @@ function _projector_filter_kernels(loadings::AbstractArray{Complex{T},3}, T_obs:
         end
         return K_list
     end
-    if spectral === :lag_window
-        M_grid = n_freq - 1
-        inv_n = one(T) / T(2 * M_grid)
-        @inbounds for k in 0:M
-            K = copy(R_list[1])
-            isodd(k) ? (K .-= R_list[n_freq]) : (K .+= R_list[n_freq])
-            for j in 2:(n_freq - 1)
-                θ = T(π * (j - 1) / M_grid)
-                c, s = cos(k * θ), sin(k * θ)
-                K .+= (2 * c) .* R_list[j] .+ (2 * s) .* I_list[j]
-            end
-            w_k = k == M_grid ? T(0.5) : one(T)
-            K .*= w_k * inv_n
-            K_list[k + 1] = K
+    M_grid = n_freq - 1
+    inv_n = one(T) / T(2 * M_grid)
+    @inbounds for k in 0:M
+        K = copy(R_list[1])
+        isodd(k) ? (K .-= R_list[n_freq]) : (K .+= R_list[n_freq])
+        for j in 2:(n_freq - 1)
+            θ = T(π * (j - 1) / M_grid)
+            c, s = cos(k * θ), sin(k * θ)
+            K .+= (2 * c) .* R_list[j] .+ (2 * s) .* I_list[j]
         end
-    else
-        inv_T = one(T) / T(T_obs)
-        has_nyquist = iseven(T_obs)
-        j_hi = has_nyquist ? n_freq - 1 : n_freq
-        @inbounds for k in 0:M
-            K = copy(R_list[1])
-            if has_nyquist
-                isodd(k) ? (K .-= R_list[n_freq]) : (K .+= R_list[n_freq])
-            end
-            for j in 2:j_hi
-                ω = T(2π * (j - 1) / T_obs)
-                c, s = cos(k * ω), sin(k * ω)
-                K .+= (2 * c) .* R_list[j] .- (2 * s) .* I_list[j]
-            end
-            K .*= inv_T
-            K_list[k + 1] = K
-        end
+        w_k = k == M_grid ? T(0.5) : one(T)
+        K .*= w_k * inv_n
+        K_list[k + 1] = K
     end
     K_list
 end
@@ -540,50 +441,25 @@ function _factor_filter_kernels(loadings::Array{Complex{T},3}, T_obs::Int,
         end
         return B0, B_pos, B_neg
     end
-    if spectral === :lag_window
-        M_grid = n_freq - 1
-        inv_n = one(T) / T(2 * M_grid)
-        @inbounds for k in 0:M
-            Ck = copy(BR_list[1])
-            isodd(k) ? (Ck .-= BR_list[n_freq]) : (Ck .+= BR_list[n_freq])
-            Sk = zeros(T, q, N)
-            for j in 2:(n_freq - 1)
-                θ = T(π * (j - 1) / M_grid)
-                c, s = cos(k * θ), sin(k * θ)
-                Ck .+= (2 * c) .* BR_list[j]
-                Sk .+= (2 * s) .* BI_list[j]
-            end
-            w_k = k == M_grid ? T(0.5) : one(T)
-            scale = w_k * inv_n
-            if k == 0
-                B0 .= scale .* Ck
-            else
-                B_pos[k] = scale .* (Ck .+ Sk)
-                B_neg[k] = scale .* (Ck .- Sk)
-            end
+    M_grid = n_freq - 1
+    inv_n = one(T) / T(2 * M_grid)
+    @inbounds for k in 0:M
+        Ck = copy(BR_list[1])
+        isodd(k) ? (Ck .-= BR_list[n_freq]) : (Ck .+= BR_list[n_freq])
+        Sk = zeros(T, q, N)
+        for j in 2:(n_freq - 1)
+            θ = T(π * (j - 1) / M_grid)
+            c, s = cos(k * θ), sin(k * θ)
+            Ck .+= (2 * c) .* BR_list[j]
+            Sk .+= (2 * s) .* BI_list[j]
         end
-    else
-        inv_T = one(T) / T(T_obs)
-        has_nyquist = iseven(T_obs)
-        j_hi = has_nyquist ? n_freq - 1 : n_freq
-        @inbounds for k in 0:M
-            Ck = copy(BR_list[1])
-            if has_nyquist
-                isodd(k) ? (Ck .-= BR_list[n_freq]) : (Ck .+= BR_list[n_freq])
-            end
-            Sk = zeros(T, q, N)
-            for j in 2:j_hi
-                ω = T(2π * (j - 1) / T_obs)
-                c, s = cos(k * ω), sin(k * ω)
-                Ck .+= (2 * c) .* BR_list[j]
-                Sk .+= (2 * s) .* BI_list[j]
-            end
-            if k == 0
-                B0 .= inv_T .* Ck
-            else
-                B_pos[k] = inv_T .* (Ck .- Sk)
-                B_neg[k] = inv_T .* (Ck .+ Sk)
-            end
+        w_k = k == M_grid ? T(0.5) : one(T)
+        scale = w_k * inv_n
+        if k == 0
+            B0 .= scale .* Ck
+        else
+            B_pos[k] = scale .* (Ck .+ Sk)
+            B_neg[k] = scale .* (Ck .- Sk)
         end
     end
     B0, B_pos, B_neg
@@ -591,15 +467,10 @@ end
 
 """Reconstruct common component in time domain via finite-lag symmetric filtering."""
 function _reconstruct_time_domain(loadings::Array{Complex{T},3}, X::AbstractMatrix{T},
-    frequencies::Vector{T}=T[]; spectral::Symbol=:auto, bandwidth::Int=0) where {T<:AbstractFloat}
+    frequencies::Vector{T}=T[]; spectral::Symbol=:lag_window, bandwidth::Int=0) where {T<:AbstractFloat}
     T_obs, _ = size(X)
     n_freq = size(loadings, 3)
-    spec = if spectral === :auto
-        (n_freq == div(T_obs, 2) + 1 && !isempty(frequencies) && n_freq > 1 &&
-         abs(frequencies[2] - T(2π / T_obs)) < T(1e-6)) ? :smoothed_periodogram : :lag_window
-    else
-        spectral
-    end
+    spec = spectral === :auto ? :lag_window : spectral
     M = _gdfm_filter_halfwidth(T_obs, n_freq, spec, bandwidth)
     X_pad = _reflect_pad(X, M)
     K_list = _projector_filter_kernels(loadings, T_obs, spec, M)
@@ -608,15 +479,10 @@ end
 
 """Extract time-domain factors via finite-lag symmetric projection."""
 function _extract_time_domain_factors(X::AbstractMatrix{T}, loadings::Array{Complex{T},3},
-    frequencies::Vector{T}; spectral::Symbol=:auto, bandwidth::Int=0) where {T<:AbstractFloat}
+    frequencies::Vector{T}; spectral::Symbol=:lag_window, bandwidth::Int=0) where {T<:AbstractFloat}
     T_obs, _ = size(X)
     _, q, n_freq = size(loadings)
-    spec = if spectral === :auto
-        (n_freq == div(T_obs, 2) + 1 && !isempty(frequencies) && n_freq > 1 &&
-         abs(frequencies[2] - T(2π / T_obs)) < T(1e-6)) ? :smoothed_periodogram : :lag_window
-    else
-        spectral
-    end
+    spec = spectral === :auto ? :lag_window : spectral
     M = _gdfm_filter_halfwidth(T_obs, n_freq, spec, bandwidth)
     X_pad = _reflect_pad(X, M)
     B0, B_pos, B_neg = _factor_filter_kernels(loadings, T_obs, spec, M)
@@ -880,51 +746,17 @@ function _gdfm_spectral_autocovariances(
     Γ_X = Vector{Matrix{T}}(undef, k_use + 1)
     Γ_chi = Vector{Matrix{T}}(undef, k_use + 1)
 
-    if spectral === :lag_window
-        M = max(n_freq - 1, 1)
-        if n_freq == 1 || k_use < M
-            freq_use, Sx_use, Schi_use = frequencies, Sx, Schi
-        else
-            M_fine = max(M, k_use + 2)
-            freq_use, Sx_use = _interp_spectrum_grid(Sx, frequencies, M_fine)
-            _, Schi_use = _interp_spectrum_grid(Schi, frequencies, M_fine)
-        end
-        @inbounds for k in 0:k_use
-            Γ_X[k + 1] = _gamma_from_spectrum(Sx_use, freq_use, k)
-            Γ_chi[k + 1] = _gamma_from_spectrum(Schi_use, freq_use, k)
-        end
+    M = max(n_freq - 1, 1)
+    if n_freq == 1 || k_use < M
+        freq_use, Sx_use, Schi_use = frequencies, Sx, Schi
     else
-        # Smoothed periodogram omits 1/(2π); exact T_orig-point IDFT when k_use < T_orig ÷ 2
-        if k_use < div(T_orig, 2) && n_freq == div(T_orig, 2) + 1
-            twoπ = T(2π)
-            inv_T = one(T) / T(T_orig)
-            @inbounds for k in 0:k_use
-                GX = zeros(Complex{T}, N, N)
-                Gchi = zeros(Complex{T}, N, N)
-                for j in 0:(T_orig - 1)
-                    phase = cis(-k * twoπ * j / T_orig)
-                    if j < n_freq
-                        GX .+= @view(Sx[:, :, j + 1]) .* phase
-                        Gchi .+= @view(Schi[:, :, j + 1]) .* phase
-                    else
-                        j_pos = T_orig - j
-                        GX .+= transpose(@view(Sx[:, :, j_pos + 1])) .* phase
-                        Gchi .+= transpose(@view(Schi[:, :, j_pos + 1])) .* phase
-                    end
-                end
-                Γ_X[k + 1] = real.(GX .* inv_T)
-                Γ_chi[k + 1] = real.(Gchi .* inv_T)
-            end
-        else
-            M_fine = max(n_freq - 1, k_use + 2)
-            freq_use, Sx_use = _interp_spectrum_grid(Sx, frequencies, M_fine)
-            _, Schi_use = _interp_spectrum_grid(Schi, frequencies, M_fine)
-            inv_2π = one(T) / T(2π)
-            @inbounds for k in 0:k_use
-                Γ_X[k + 1] = _gamma_from_spectrum(Sx_use, freq_use, k) .* inv_2π
-                Γ_chi[k + 1] = _gamma_from_spectrum(Schi_use, freq_use, k) .* inv_2π
-            end
-        end
+        M_fine = max(M, k_use + 2)
+        freq_use, Sx_use = _interp_spectrum_grid(Sx, frequencies, M_fine)
+        _, Schi_use = _interp_spectrum_grid(Schi, frequencies, M_fine)
+    end
+    @inbounds for k in 0:k_use
+        Γ_X[k + 1] = _gamma_from_spectrum(Sx_use, freq_use, k)
+        Γ_chi[k + 1] = _gamma_from_spectrum(Schi_use, freq_use, k)
     end
     Γ_X[1] = Matrix{T}((Γ_X[1] + Γ_X[1]') / T(2))
     Γ_chi[1] = Matrix{T}((Γ_chi[1] + Γ_chi[1]') / T(2))
@@ -1559,9 +1391,9 @@ function hallin_liska(X::AbstractMatrix{T}, q_max::Int;
     (q_max < 1 || q_max > N - 1) && throw(ArgumentError("q_max must be in [1, $(N-1)]"))
     subpanels < 2 && throw(ArgumentError("subpanels must be ≥ 2"))
     validate_option(penalty, "penalty", (:p1, :p2, :p3))
-    validate_option(spectral, "spectral", (:lag_window, :smoothed_periodogram))
+    validate_option(spectral, "spectral", (:lag_window,))
     if bandwidth <= 0
-        bandwidth = spectral === :lag_window ? _select_lag_window(T_obs) : _select_bandwidth(T_obs)
+        bandwidth = _select_lag_window(T_obs)
     end
     X_proc = standardize ? _standardize(X) : X
     c_vec = collect(T.(c_grid))
@@ -1576,7 +1408,7 @@ function hallin_liska(X::AbstractMatrix{T}, q_max::Int;
         n_j = min(n_j, N)
         t_j = min(t_j, T_obs)
         Xj = X_proc[1:t_j, 1:n_j]
-        M_j = spectral === :lag_window ? min(bandwidth, _select_lag_window(t_j)) : bandwidth
+        M_j = min(bandwidth, _select_lag_window(t_j))
         avg = _hl_avg_eigenvalues(Xj, M_j, kernel, spectral)
         p_j = T(_hl_penalty(penalty, n_j, t_j, M_j))
         for ic in 1:n_c
@@ -1687,9 +1519,9 @@ function ic_criteria_gdfm(X::AbstractMatrix{T}, max_q::Int;
 ) where {T<:AbstractFloat}
     T_obs, N = size(X)
     (max_q < 1 || max_q > N) && throw(ArgumentError("max_q must be in [1, $N]"))
-    validate_option(spectral, "spectral", (:lag_window, :smoothed_periodogram))
+    validate_option(spectral, "spectral", (:lag_window,))
     if bandwidth <= 0
-        bandwidth = spectral === :lag_window ? _select_lag_window(T_obs) : _select_bandwidth(T_obs)
+        bandwidth = _select_lag_window(T_obs)
     end
 
     X_proc = standardize ? _standardize(X) : X
@@ -1918,10 +1750,8 @@ function _forecast_gdfm_fhlr(model::GeneralizedDynamicFactorModel{T}, h::Int;
         F_now = Z' * xT
         F_fc = repeat(F_now', h, 1)
 
-        # Put Γχ(0) and ΓX(0) on the sample-variance scale (smoothed periodogram omits 1/(2π))
-        scale_spec = model.spectral === :smoothed_periodogram ? T(2π) : one(T)
-        Γχ0 = _gamma_from_spectrum(model.spectral_density_chi, model.frequencies, 0) ./ scale_spec
-        ΓX0 = _gamma_from_spectrum(model.spectral_density_X, model.frequencies, 0) ./ scale_spec
+        Γχ0 = _gamma_from_spectrum(model.spectral_density_chi, model.frequencies, 0)
+        ΓX0 = _gamma_from_spectrum(model.spectral_density_X, model.frequencies, 0)
         Gz_raw = Z' * ΓX0 * Z
         Gz = Symmetric((Gz_raw + Gz_raw') / 2)
 

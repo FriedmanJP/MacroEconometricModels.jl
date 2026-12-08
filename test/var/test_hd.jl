@@ -343,7 +343,7 @@ end
             quantiles_arr, mean_arr, initial_q, initial_m,
             shocks_m, actual, T_eff,
             ["Var 1", "Var 2"], ["Shock 1", "Shock 2"],
-            q_levels, :cholesky
+            q_levels, :cholesky, 0, 0, 0
         )
 
         @test verify_decomposition(bhd)
@@ -358,7 +358,7 @@ end
             randn(rng, T_eff, n, nq), randn(rng, T_eff, n),
             randn(rng, T_eff, n), randn(rng, T_eff, n), T_eff,
             ["Var 1", "Var 2"], ["Shock 1", "Shock 2"],
-            [0.16, 0.5, 0.84], :cholesky
+            [0.16, 0.5, 0.84], :cholesky, 0, 0, 0
         )
 
         io = IOBuffer()
@@ -384,7 +384,7 @@ end
             randn(rng, T_eff, n, nq), randn(rng, T_eff, n),
             randn(rng, T_eff, n), randn(rng, T_eff, n), T_eff,
             ["Var 1", "Var 2"], ["Shock 1", "Shock 2"],
-            [0.16, 0.5, 0.84], :cholesky
+            [0.16, 0.5, 0.84], :cholesky, 0, 0, 0
         )
 
         # contribution with mean

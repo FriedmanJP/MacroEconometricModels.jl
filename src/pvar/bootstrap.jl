@@ -34,7 +34,6 @@ pointwise quantiles.
 - `irf_type::Symbol=:oirf` — `:oirf` or `:girf`
 - `n_draws::Int=500` — number of bootstrap replications
 - `ci::Real=0.68` — confidence level (`DEFAULT_CI_MACRO`)
-- `conf_level::Union{Nothing,Real}=nothing` — optional alias overriding `ci`
 - `rng::AbstractRNG` — random number generator
 
 # Returns
@@ -48,13 +47,12 @@ function pvar_bootstrap_irf(model::PVARModel{T}, H::Int;
                              irf_type::Symbol=:oirf,
                              n_draws::Int=500,
                              ci::Real=DEFAULT_CI_MACRO,
-                             conf_level::Union{Nothing,Real}=nothing,
                              seed::Union{Integer,Nothing}=nothing,
                              rng::AbstractRNG=Random.default_rng()) where {T}
     rng = _resolve_repro_rng(rng, seed)
     H < 0 && throw(ArgumentError("Horizon H must be non-negative"))
     irf_type ∈ (:oirf, :girf) || throw(ArgumentError("irf_type must be :oirf or :girf"))
-    ci = _validate_conf_level(conf_level === nothing ? ci : conf_level)
+    ci = _validate_conf_level(ci)
 
     m_dim = model.m
     N = model.n_groups

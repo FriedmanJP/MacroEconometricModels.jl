@@ -1301,38 +1301,27 @@ end
     @test occursin("Yes", s_hd)
     @test !occursin("NO", s_hd)
 
-    # Backward-compatible 29-, 30-, and 31-arg positional constructors + empty PanelData guard
+    # Empty PanelData guard on canonical full-arity constructor (legacy 29/30/31-arg shims removed in v2 #993)
     pd_empty = PanelData{Float64}(zeros(0, 1), ["y"], Other, [1], Int[], Int[], nothing,
                                   String[], 0, 1, 0, true, [""], Dict{String,String}(), Symbol[])
-    m_29 = PanelRegModel{Float64}(
+    m_empty = PanelRegModel{Float64}(
+        m_fe.beta, m_fe.vcov_mat, m_fe.residuals, m_fe.fitted, m_fe.y, m_fe.X,
+        m_fe.r2_within, m_fe.r2_between, m_fe.r2_overall, m_fe.sigma_u, m_fe.sigma_e,
+        m_fe.rho, m_fe.theta, m_fe.f_stat, m_fe.f_pval, m_fe.loglik, m_fe.aic, m_fe.bic,
+        m_fe.varnames, m_fe.method, m_fe.twoway, m_fe.cov_type, m_fe.n_obs, m_fe.n_groups,
+        m_fe.n_periods_avg, m_fe.group_effects, pd_empty, nothing, nothing, nothing,
+        fill(false, length(m_fe.beta)), "y")
+    @test m_empty.depvar == "y"
+    @test m_empty.hdfe === nothing
+    @test m_empty.omitted == [false, false]
+    s_empty = sprint(show, m_empty)
+    @test occursin("Dependent variable", s_empty)
+    @test occursin("Sample", s_empty)
+    @test occursin("Obs per group", s_empty)
+    @test_throws MethodError PanelRegModel{Float64}(
         m_fe.beta, m_fe.vcov_mat, m_fe.residuals, m_fe.fitted, m_fe.y, m_fe.X,
         m_fe.r2_within, m_fe.r2_between, m_fe.r2_overall, m_fe.sigma_u, m_fe.sigma_e,
         m_fe.rho, m_fe.theta, m_fe.f_stat, m_fe.f_pval, m_fe.loglik, m_fe.aic, m_fe.bic,
         m_fe.varnames, m_fe.method, m_fe.twoway, m_fe.cov_type, m_fe.n_obs, m_fe.n_groups,
         m_fe.n_periods_avg, m_fe.group_effects, pd_empty, nothing, nothing)
-    @test m_29.depvar == "y"
-    @test m_29.hdfe === nothing
-    @test m_29.omitted == [false, false]
-    s_empty = sprint(show, m_29)
-    @test occursin("Dependent variable", s_empty)
-    @test occursin("Sample", s_empty)
-    @test occursin("Obs per group", s_empty)
-
-    m_30 = PanelRegModel{Float64}(
-        m_fe.beta, m_fe.vcov_mat, m_fe.residuals, m_fe.fitted, m_fe.y, m_fe.X,
-        m_fe.r2_within, m_fe.r2_between, m_fe.r2_overall, m_fe.sigma_u, m_fe.sigma_e,
-        m_fe.rho, m_fe.theta, m_fe.f_stat, m_fe.f_pval, m_fe.loglik, m_fe.aic, m_fe.bic,
-        m_fe.varnames, m_fe.method, m_fe.twoway, m_fe.cov_type, m_fe.n_obs, m_fe.n_groups,
-        m_fe.n_periods_avg, m_fe.group_effects, m_fe.data, nothing, nothing, nothing)
-    @test m_30.depvar == "y"
-    @test m_30.omitted == [false, false]
-
-    m_31 = PanelRegModel{Float64}(
-        m_fe.beta, m_fe.vcov_mat, m_fe.residuals, m_fe.fitted, m_fe.y, m_fe.X,
-        m_fe.r2_within, m_fe.r2_between, m_fe.r2_overall, m_fe.sigma_u, m_fe.sigma_e,
-        m_fe.rho, m_fe.theta, m_fe.f_stat, m_fe.f_pval, m_fe.loglik, m_fe.aic, m_fe.bic,
-        m_fe.varnames, m_fe.method, m_fe.twoway, m_fe.cov_type, m_fe.n_obs, m_fe.n_groups,
-        m_fe.n_periods_avg, m_fe.group_effects, m_fe.data, nothing, nothing, nothing,
-        m_fe.omitted)
-    @test m_31.depvar == "y"
 end

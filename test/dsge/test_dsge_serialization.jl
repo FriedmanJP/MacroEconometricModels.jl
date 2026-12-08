@@ -1838,7 +1838,7 @@ if !@isdefined(_DSER12_FAST)
 end
 
 const _DSER12_EVAL_REACHED = Ref(false)
-const _DSER12_FIXTURE_DIR = joinpath(@__DIR__, "..", "fixtures", "serialization", "v1")
+const _DSER12_FIXTURE_DIR = joinpath(@__DIR__, "..", "fixtures", "serialization", "v2")
 
 _dser12_load_and_solve(p) = solve(load_model(p))
 _dser12_load_and_ss(p) = compute_steady_state(load_model(p))
@@ -2080,7 +2080,7 @@ end
     end
 end
 
-@testset "DSER-12 committed v1 fixtures" begin
+@testset "DSER-12 committed v2 fixtures" begin
     rbc_path = joinpath(_DSER12_FIXTURE_DIR, "dsge_rbc.jld2")
     hh_path = joinpath(_DSER12_FIXTURE_DIR, "ha_ks.jld2")
     @test isfile(rbc_path) && isfile(hh_path)
@@ -2272,7 +2272,7 @@ end
     end
 end
 
-@testset "BayesianDSGE multi-chain n_chains round-trip & v1 compat (#948)" begin
+@testset "BayesianDSGE multi-chain n_chains round-trip & v2 schema (#948, #993)" begin
     spec_mc = @dsge begin
         parameters: rho = 0.7, sig = 0.05
         endogenous: y
@@ -2294,10 +2294,8 @@ end
     @test res_mc2.theta_draws == res_mc.theta_draws
     @test mcmc_diagnostics(res_mc2).rhat == mcmc_diagnostics(res_mc).rhat
 
-    # Backward compatibility: legacy v1 payload without "n_chains" defaults to n_chains == 1
+    # v2 schema requires "n_chains" (no v1 missing-key fallback)
     payload = _MEM._to_serializable(res_mc)
     delete!(payload, "n_chains")
-    res_v1 = _MEM._from_serializable(BayesianDSGE, payload, 1)
-    @test res_v1.n_chains == 1
-    @test res_v1.theta_draws == res_mc.theta_draws
+    @test_throws _MEM.SerializationError _MEM._from_serializable(BayesianDSGE, payload, 2)
 end

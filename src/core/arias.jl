@@ -351,93 +351,6 @@ end
 
 _synth_names(prefix::AbstractString, n::Integer) = String["$(prefix) $i" for i in 1:n]
 
-# Back-compatible arities: pre-ESS / pre-varnames / pre-shock_names construction sites.
-function AriasSVARResult{T}(Q_draws, irf_draws, weights, acceptance_rate,
-                            restrictions) where {T<:AbstractFloat}
-    ess = T(_effective_sample_size(weights))
-    n = length(weights)
-    nv = restrictions.n_vars
-    ns = restrictions.n_shocks
-    return AriasSVARResult{T}(
-        Q_draws, irf_draws, weights, acceptance_rate, restrictions,
-        ess, n > 0 ? ess / T(n) : zero(T),
-        _synth_names("Var", nv), _default_shock_names(ns),
-        0, 0, zero(T), zero(T),
-    )
-end
-
-function AriasSVARResult{T}(Q_draws, irf_draws, weights, acceptance_rate,
-                            restrictions, ess, ess_fraction) where {T<:AbstractFloat}
-    nv = restrictions.n_vars
-    ns = restrictions.n_shocks
-    return AriasSVARResult{T}(
-        Q_draws, irf_draws, weights, acceptance_rate, restrictions,
-        ess, ess_fraction, _synth_names("Var", nv), _default_shock_names(ns),
-        0, 0, zero(T), zero(T),
-    )
-end
-
-function AriasSVARResult{T}(Q_draws, irf_draws, weights, acceptance_rate,
-                            restrictions, ess, ess_fraction,
-                            varnames::Vector{String}) where {T<:AbstractFloat}
-    ns = restrictions.n_shocks
-    return AriasSVARResult{T}(
-        Q_draws, irf_draws, weights, acceptance_rate, restrictions,
-        ess, ess_fraction, varnames, _default_shock_names(ns),
-        0, 0, zero(T), zero(T),
-    )
-end
-
-function AriasSVARResult{T}(Q_draws, irf_draws, weights, acceptance_rate,
-                            restrictions, ess, ess_fraction,
-                            varnames::Vector{String},
-                            shock_names::Vector{String}) where {T<:AbstractFloat}
-    return AriasSVARResult{T}(
-        Q_draws, irf_draws, weights, acceptance_rate, restrictions,
-        ess, ess_fraction, varnames, shock_names,
-        0, 0, zero(T), zero(T),
-    )
-end
-
-function AriasSVARResult{T}(Q_draws, irf_draws, weights, acceptance_rate,
-                            restrictions, ess, ess_fraction,
-                            varnames::Vector{String},
-                            n_degenerate_weights::Int) where {T<:AbstractFloat}
-    ns = restrictions.n_shocks
-    return AriasSVARResult{T}(
-        Q_draws, irf_draws, weights, acceptance_rate, restrictions,
-        ess, ess_fraction, varnames, _default_shock_names(ns),
-        n_degenerate_weights, 0, zero(T), zero(T),
-    )
-end
-
-function AriasSVARResult{T}(Q_draws, irf_draws, weights, acceptance_rate,
-                            restrictions, ess, ess_fraction,
-                            varnames::Vector{String},
-                            n_degenerate_weights::Int,
-                            n_narrative_sims::Int) where {T<:AbstractFloat}
-    ns = restrictions.n_shocks
-    return AriasSVARResult{T}(
-        Q_draws, irf_draws, weights, acceptance_rate, restrictions,
-        ess, ess_fraction, varnames, _default_shock_names(ns),
-        n_degenerate_weights, n_narrative_sims, zero(T), zero(T),
-    )
-end
-
-function AriasSVARResult{T}(Q_draws, irf_draws, weights, acceptance_rate,
-                            restrictions, ess, ess_fraction,
-                            varnames::Vector{String},
-                            n_degenerate_weights::Int,
-                            n_narrative_sims::Int,
-                            elapsed, weights_elapsed) where {T<:AbstractFloat}
-    ns = restrictions.n_shocks
-    return AriasSVARResult{T}(
-        Q_draws, irf_draws, weights, acceptance_rate, restrictions,
-        ess, ess_fraction, varnames, _default_shock_names(ns),
-        n_degenerate_weights, n_narrative_sims, T(elapsed), T(weights_elapsed),
-    )
-end
-
 """
 Bayesian set-identified SVAR (Arias et al. 2018 applied to posterior draws).
 
@@ -1507,15 +1420,6 @@ function _compute_importance_weight_fd(Q::Matrix{T}, model::VARModel{T},
     exp(log_w)
 end
 
-# Backward-compatible signature for pure sign restrictions (no setup needed)
-function _compute_importance_weight(Q::Matrix{T}, r::SVARRestrictions,
-                                     Phi::Vector{Matrix{T}}, L::LowerTriangular{T,<:AbstractMatrix{T}}) where {T}
-    isempty(r.zeros) && return one(T)
-    # This path should not be reached for zero restrictions in the new code,
-    # but kept for backward compatibility
-    one(T)
-end
-
 # --- Main Arias Identification ---
 
 """
@@ -1626,7 +1530,7 @@ function identify_arias(model::VARModel{T}, restrictions::SVARRestrictions, hori
                         _draw_Q_with_zero_restrictions(restrictions, Phi, L; rng=local_rng,
                                                        B=model.B, C1=C1)
                     else
-                        haar_orthogonal(n, T; rng=local_rng)
+                        generate_Q(n, T; rng=local_rng)
                     end
                     irf_full = _compute_irf_for_Q(model, Q, Phi, L, max_h)
                     A0 = Aplus = nothing
@@ -1865,11 +1769,6 @@ function identify_arias_bayesian(post::BVARPosterior, restrictions::SVARRestrict
     BayesianSetIdentifiedSVAR{T}(all_Qs, irf_array, Vector{T}(w_norm), ess, restrictions,
                                  vnames, n_unidentified, n_degenerate,
                                  irf_q, irf_m, acc_rates, ess_frac, n_nar)
-end
-
-# Deprecated wrapper for old (chain, p, n, ...) signature
-function identify_arias_bayesian(post::BVARPosterior, p::Int, n::Int, restrictions::SVARRestrictions, horizon::Int; kwargs...)
-    identify_arias_bayesian(post, restrictions, horizon; kwargs...)
 end
 
 """Parse Arias kwargs from `irf`/`fevd` on `BVARPosterior` (extra keys ignored)."""

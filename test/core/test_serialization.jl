@@ -266,14 +266,10 @@ end
         @test ssm2.builder === nothing       # …reload drops it
         _assert_report_equal(ssm, ssm2)
 
-        # v1 StateSpaceModel payloads written before `G` was added reload with G === nothing
+        # v2 requires all StateSpaceModel fields (including `G`); missing key throws SerializationError
         let c = _MEM._build_container(ssm)
             delete!(c["payload"], "G")
-            old_ssm = _MEM._reconstruct_from_container(c)
-            @test old_ssm isa StateSpaceModel
-            @test old_ssm.G === nothing
-            @test old_ssm.filtered_state == ssm.filtered_state
-            @test old_ssm.loglik == ssm.loglik
+            @test_throws _MEM.SerializationError _MEM._reconstruct_from_container(c)
         end
         # Missing a required field on StateSpaceModel still throws SerializationError
         let c_bad = _MEM._build_container(ssm)
@@ -397,18 +393,11 @@ end
         pdP = xtset(dfP, :g, :t)
         pv = estimate_pvar(pdP, 1)
         _cover(pv)
-        # v1 payloads written before boot_* / manifest fields still reconstruct
+        # v2 payloads require all PVARModel fields (no v1 missing-key fallback)
         let c = _MEM._build_container(pv)
-            @test c["format_version"] == SERIALIZATION_FORMAT_VERSION == 1
-            for k in ("boot_irf", "boot_lower", "boot_upper", "boot_draws", "manifest")
-                delete!(c["payload"], k)
-            end
-            old = _MEM._reconstruct_from_container(c)
-            @test old isa PVARModel
-            @test old.boot_irf === nothing && old.boot_lower === nothing
-            @test old.boot_upper === nothing && old.boot_draws === nothing
-            @test old.manifest === nothing
-            @test old.Phi == pv.Phi
+            @test c["format_version"] == SERIALIZATION_FORMAT_VERSION == 2
+            delete!(c["payload"], "boot_irf")
+            @test_throws _MEM.SerializationError _MEM._reconstruct_from_container(c)
         end
         _cover(estimate_xtreg(pdP, :y, [:x1, :x2]; model=:fe))
         # HDFE fit (T272, #371): carries a NamedTuple `hdfe` field
@@ -663,7 +652,8 @@ function _sid24_dummy_objects()
                                            se, vcov, shocks, snames)
     svsvar = SVSVARResult{T}(B0, [I2], T[0.1, 0.2], T[-0.5, -0.1],
                              T[0.97, 0.85], T[0.25, 0.2], trues(n),
-                             ones(T, 12, n), T[1.0, 2.0], true, 5, "converged")
+                             ones(T, 12, n), T[1.0, 2.0], true, 5, "converged",
+                             vnames, snames)
     proxy = ProxySVARResult{T}(Q, B0, 1, T(15), T(0.5), ["z1"], vnames,
                                 ["Proxy", "Unidentified 1"], true)
     maxs = MaxShareResult{T}(Q, Q[:, 1], 1, 0:20, nothing, T(0.4), T[0.8, 0.2],
@@ -672,9 +662,9 @@ function _sid24_dummy_objects()
                                    T(0.4), T[0.8, 0.2], vnames,
                                    ["Max share", "Complement"], true)
     arias = AriasSVARResult{T}([Q, Q], irf4, T[0.5, 0.5], T(0.4), restr,
-                                T(2), T(1), vnames, 0, 0)
+                                T(2), T(1), vnames, snames, 0, 0, zero(T), zero(T))
     uhlig = UhligSVARResult{T}(Q, irf3, T(0.1), T[0.1, 0.0], restr, true,
-                                vnames, IdentificationStatus(:set, [0, 0], [0, 0], 0))
+                                vnames, snames, IdentificationStatus(:set, [0, 0], [0, 0], 0))
     bset = BayesianSetIdentifiedSVAR{T}([Q, Q], irf4, T[0.5, 0.5], T(2), restr,
                                          vnames, 0, 0, irf4, irf3, T[0.5, 0.5], T(1), 0)
     signs = SignIdentifiedSet{T}([Q], irf4[1:1, :, :, :], 1, 10, T(0.1),
@@ -682,7 +672,8 @@ function _sid24_dummy_objects()
     signs_fn = SignIdentifiedSet{T}([Q], irf4[1:1, :, :, :], 1, 10, T(0.1),
                                      vnames, snames, T[1.0], T(1), T(1), nothing)
     rb = RobustBayesResult{T}(irf3, irf3 .+ 1, irf3 .- T(0.1), irf3 .+ T(1.1),
-                               irf3, irf3 .+ T(0.5), T(0.2), T(0.0), T(0.68))
+                               irf3, irf3 .+ T(0.5), T(0.2), T(0.0), T(0.68),
+                               vnames, snames)
     return [ica, ml, gmm, lewis, ms, garch, st, ext, svsvar, proxy, maxs,
             maxs_band, arias, uhlig, bset, signs, signs_fn, rb]
 end
@@ -912,35 +903,43 @@ end
 end
 
 # =============================================================================
-# RSER-14 / #787 — v1 fixtures, report/plot coverage, leftover types
+# RSER-14 / #787 & J13-08 / #993 — v2 fixtures + v1 rejection
 # =============================================================================
 
 const _V1_FIXTURE_DIR = joinpath(@__DIR__, "..", "fixtures", "serialization", "v1")
+const _V2_FIXTURE_DIR = joinpath(@__DIR__, "..", "fixtures", "serialization", "v2")
 
-function _v1_report_text(x)
+function _v2_report_text(x)
     applicable(report, IOBuffer(), x) ? sprint(report, x) : sprint(show, x)
 end
 
-@testset "RSER-14 committed v1 fixtures (#787)" begin
+@testset "RSER-14 committed v2 fixtures & v1 rejection (#787, #993)" begin
+    @testset "format-v1 fixture rejected cleanly" begin
+        @test SERIALIZATION_FORMAT_VERSION == 2
+        v1_path = joinpath(_V1_FIXTURE_DIR, "var_irf.jld2")
+        @test isfile(v1_path)
+        @test_throws _MEM.SerializationError load_model(v1_path)
+    end
+
     @testset "dsge_rbc / ha_ks (DSER-12)" begin
-        sol = load_model(joinpath(_V1_FIXTURE_DIR, "dsge_rbc.jld2"))
+        sol = load_model(joinpath(_V2_FIXTURE_DIR, "dsge_rbc.jld2"))
         @test sol isa DSGESolution
         @test sol.G1[1, 1] ≈ 0.9652763987036223 atol=1e-8
-        @test occursin("DSGE", _v1_report_text(sol)) || occursin("G1", _v1_report_text(sol)) ||
-              occursin("solution", lowercase(_v1_report_text(sol)))
-        hh = load_model(joinpath(_V1_FIXTURE_DIR, "ha_ks.jld2"))
+        @test occursin("DSGE", _v2_report_text(sol)) || occursin("G1", _v2_report_text(sol)) ||
+              occursin("solution", lowercase(_v2_report_text(sol)))
+        hh = load_model(joinpath(_V2_FIXTURE_DIR, "ha_ks.jld2"))
         @test hh isa HouseholdSystem
         @test hh.grid.n_points == [20]
-        @test occursin("Household", _v1_report_text(hh)) ||
-              occursin("huggett", lowercase(_v1_report_text(hh)))
+        @test occursin("Household", _v2_report_text(hh)) ||
+              occursin("huggett", lowercase(_v2_report_text(hh)))
     end
 
     @testset "var_irf bundle" begin
-        p = joinpath(_V1_FIXTURE_DIR, "var_irf.jld2")
+        p = joinpath(_V2_FIXTURE_DIR, "var_irf.jld2")
         info = model_info(p)
         @test info["bundle"] === true
-        @test info["note"] == "v1 VAR+IRF"
-        @test info["format_version"] == SERIALIZATION_FORMAT_VERSION == 1
+        @test info["note"] == "v2 VAR+IRF"
+        @test info["format_version"] == SERIALIZATION_FORMAT_VERSION == 2
         b = load_model(p)
         @test b isa Dict{String,Any}
         m = b["var"]; ir = b["irf"]
@@ -950,95 +949,95 @@ end
         @test m.aic ≈ -0.15805202465183987 atol=1e-12
         @test ir.values[1, 1, 1] ≈ 0.8799475022032175 atol=1e-12
         @test ir.horizon == 4
-        @test occursin("VAR(2)", _v1_report_text(m))
-        @test occursin("Impulse Response", _v1_report_text(ir))
+        @test occursin("VAR(2)", _v2_report_text(m))
+        @test occursin("Impulse Response", _v2_report_text(ir))
         _assert_report_equal(m, load_model(p)["var"])
         _assert_plot_equal(ir, load_model(p)["irf"])
     end
 
     @testset "bvar posterior" begin
-        post = load_model(joinpath(_V1_FIXTURE_DIR, "bvar.jld2"))
+        post = load_model(joinpath(_V2_FIXTURE_DIR, "bvar.jld2"))
         @test post isa BVARPosterior
         @test post.n_draws == 30
         @test post.manifest isa ReproManifest
         @test post.manifest.seed == 787
-        @test post.B_draws[1, 1, 1] ≈ -0.03873919122810009 atol=1e-12
-        @test occursin("BVAR(2)", _v1_report_text(post))
-        _assert_report_equal(post, load_model(joinpath(_V1_FIXTURE_DIR, "bvar.jld2")))
-        _assert_plot_equal(post, load_model(joinpath(_V1_FIXTURE_DIR, "bvar.jld2")))
+        @test post.B_draws[1, 1, 1] ≈ 0.18267924176409844 atol=1e-12
+        @test occursin("BVAR(2)", _v2_report_text(post))
+        _assert_report_equal(post, load_model(joinpath(_V2_FIXTURE_DIR, "bvar.jld2")))
+        _assert_plot_equal(post, load_model(joinpath(_V2_FIXTURE_DIR, "bvar.jld2")))
     end
 
     @testset "arima" begin
-        ar = load_model(joinpath(_V1_FIXTURE_DIR, "arima.jld2"))
+        ar = load_model(joinpath(_V2_FIXTURE_DIR, "arima.jld2"))
         @test ar isa ARIMAModel
         @test ar.phi[1] ≈ 0.6674653302811457 atol=1e-12
         @test ar.theta[1] ≈ -0.42494294002274846 atol=1e-12
         @test ar.sigma2 ≈ 0.8179601585527572 atol=1e-12
-        @test occursin("ARIMA(1,0,1)", _v1_report_text(ar))
-        _assert_report_equal(ar, load_model(joinpath(_V1_FIXTURE_DIR, "arima.jld2")))
-        _assert_plot_equal(ar, load_model(joinpath(_V1_FIXTURE_DIR, "arima.jld2")))
+        @test occursin("ARIMA(1,0,1)", _v2_report_text(ar))
+        _assert_report_equal(ar, load_model(joinpath(_V2_FIXTURE_DIR, "arima.jld2")))
+        _assert_plot_equal(ar, load_model(joinpath(_V2_FIXTURE_DIR, "arima.jld2")))
     end
 
     @testset "garch" begin
-        g = load_model(joinpath(_V1_FIXTURE_DIR, "garch.jld2"))
+        g = load_model(joinpath(_V2_FIXTURE_DIR, "garch.jld2"))
         @test g isa GARCHModel
-        @test g.omega ≈ 0.03726519928972168 atol=1e-12
-        @test g.alpha[1] ≈ 0.016408871657496087 atol=1e-12
-        @test g.beta[1] ≈ 0.9474806738106885 atol=1e-12
-        @test occursin("GARCH(1,1)", _v1_report_text(g))
-        _assert_report_equal(g, load_model(joinpath(_V1_FIXTURE_DIR, "garch.jld2")))
-        _assert_plot_equal(g, load_model(joinpath(_V1_FIXTURE_DIR, "garch.jld2")))
+        @test g.omega ≈ 0.03726517444676602 atol=1e-12
+        @test g.alpha[1] ≈ 0.01640886754542177 atol=1e-12
+        @test g.beta[1] ≈ 0.9474807017905139 atol=1e-12
+        @test occursin("GARCH(1,1)", _v2_report_text(g))
+        _assert_report_equal(g, load_model(joinpath(_V2_FIXTURE_DIR, "garch.jld2")))
+        _assert_plot_equal(g, load_model(joinpath(_V2_FIXTURE_DIR, "garch.jld2")))
     end
 
     @testset "factor" begin
-        fm = load_model(joinpath(_V1_FIXTURE_DIR, "factor.jld2"))
+        fm = load_model(joinpath(_V2_FIXTURE_DIR, "factor.jld2"))
         @test fm isa FactorModel
         @test fm.r == 2
         @test fm.loadings[1, 1] ≈ 0.2571180804510769 atol=1e-12
         @test fm.factors[1, 1] ≈ 1.1023609840188204 atol=1e-12
-        @test occursin("Factor", _v1_report_text(fm))
-        _assert_report_equal(fm, load_model(joinpath(_V1_FIXTURE_DIR, "factor.jld2")))
-        _assert_plot_equal(fm, load_model(joinpath(_V1_FIXTURE_DIR, "factor.jld2")))
+        @test occursin("Factor", _v2_report_text(fm))
+        _assert_report_equal(fm, load_model(joinpath(_V2_FIXTURE_DIR, "factor.jld2")))
+        _assert_plot_equal(fm, load_model(joinpath(_V2_FIXTURE_DIR, "factor.jld2")))
     end
 
     @testset "nowcast DFM" begin
-        dfm = load_model(joinpath(_V1_FIXTURE_DIR, "nowcast_dfm.jld2"))
+        dfm = load_model(joinpath(_V2_FIXTURE_DIR, "nowcast_dfm.jld2"))
         @test dfm isa NowcastDFM
         @test dfm.r == 1 && dfm.nM == 4 && dfm.nQ == 1
         @test dfm.C[1, 1] ≈ 0.5361319853159928 atol=1e-12
         @test dfm.loglik ≈ -367.1564464003978 atol=1e-8
         @test nowcast(dfm).nowcast ≈ -0.19577163358544722 atol=1e-12
-        @test occursin("Factor Model", _v1_report_text(dfm))
-        _assert_report_equal(dfm, load_model(joinpath(_V1_FIXTURE_DIR, "nowcast_dfm.jld2")))
+        @test occursin("Factor Model", _v2_report_text(dfm))
+        _assert_report_equal(dfm, load_model(joinpath(_V2_FIXTURE_DIR, "nowcast_dfm.jld2")))
     end
 
     @testset "DiD event study" begin
-        es = load_model(joinpath(_V1_FIXTURE_DIR, "did_event_study.jld2"))
+        es = load_model(joinpath(_V2_FIXTURE_DIR, "did_event_study.jld2"))
         @test es isa EventStudyLP
         @test es.horizon == 3
         @test es.B[1][1, 1] ≈ 0.040550268021155765 atol=1e-12
-        @test occursin("Event", _v1_report_text(es)) || occursin("event", lowercase(_v1_report_text(es)))
-        _assert_report_equal(es, load_model(joinpath(_V1_FIXTURE_DIR, "did_event_study.jld2")))
-        _assert_plot_equal(es, load_model(joinpath(_V1_FIXTURE_DIR, "did_event_study.jld2")))
+        @test occursin("Event", _v2_report_text(es)) || occursin("event", lowercase(_v2_report_text(es)))
+        _assert_report_equal(es, load_model(joinpath(_V2_FIXTURE_DIR, "did_event_study.jld2")))
+        _assert_plot_equal(es, load_model(joinpath(_V2_FIXTURE_DIR, "did_event_study.jld2")))
     end
 
     @testset "OPP result" begin
-        o = load_model(joinpath(_V1_FIXTURE_DIR, "opp.jld2"))
+        o = load_model(joinpath(_V2_FIXTURE_DIR, "opp.jld2"))
         @test o isa OPPResult
         @test o.H == 6
         @test o.origin == "2021Q2"
         @test o.delta[1] ≈ -0.2023713160761598 atol=1e-12
         @test o.loss_opp ≈ 7.788922361626405 atol=1e-12
-        @test occursin("OPP", _v1_report_text(o)) || occursin("loss", lowercase(_v1_report_text(o)))
-        _assert_report_equal(o, load_model(joinpath(_V1_FIXTURE_DIR, "opp.jld2")))
-        _assert_plot_equal(o, load_model(joinpath(_V1_FIXTURE_DIR, "opp.jld2")))
+        @test occursin("OPP", _v2_report_text(o)) || occursin("loss", lowercase(_v2_report_text(o)))
+        _assert_report_equal(o, load_model(joinpath(_V2_FIXTURE_DIR, "opp.jld2")))
+        _assert_plot_equal(o, load_model(joinpath(_V2_FIXTURE_DIR, "opp.jld2")))
     end
 
     @testset "teststat bundle" begin
-        p = joinpath(_V1_FIXTURE_DIR, "teststat.jld2")
+        p = joinpath(_V2_FIXTURE_DIR, "teststat.jld2")
         info = model_info(p)
         @test info["bundle"] === true
-        @test info["note"] == "v1 teststat"
+        @test info["note"] == "v2 teststat"
         ts = load_model(p)
         adf = ts["adf"]; kpss = ts["kpss"]
         @test adf isa ADFResult
@@ -1046,8 +1045,8 @@ end
         @test adf.statistic ≈ -4.713534278830027 atol=1e-12
         @test adf.pvalue ≈ 7.936190822027194e-5 atol=1e-14
         @test kpss.statistic ≈ 0.17142972566878253 atol=1e-12
-        @test occursin("Dickey-Fuller", _v1_report_text(adf))
-        @test occursin("KPSS", _v1_report_text(kpss))
+        @test occursin("Dickey-Fuller", _v2_report_text(adf))
+        @test occursin("KPSS", _v2_report_text(kpss))
         _assert_report_equal(adf, load_model(p)["adf"])
         _assert_report_equal(kpss, load_model(p)["kpss"])
     end

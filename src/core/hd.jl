@@ -54,16 +54,10 @@ struct HistoricalDecomposition{T<:AbstractFloat} <: AbstractHistoricalDecomposit
     dates::Union{Nothing,Vector{String}}
 end
 
-# Backward-compatible constructors (pre-SID-05 / pre-RPT-03 dates).
 HistoricalDecomposition{T}(contributions, initial_conditions, actual, shocks, T_eff,
-        variables, shock_names, method, n_effective) where {T} =
+        variables, shock_names, method; n_effective::Int=0, dates=nothing) where {T} =
     HistoricalDecomposition{T}(contributions, initial_conditions, actual, shocks, T_eff,
-        variables, shock_names, method, n_effective, nothing)
-
-HistoricalDecomposition{T}(contributions, initial_conditions, actual, shocks, T_eff,
-        variables, shock_names, method) where {T} =
-    HistoricalDecomposition{T}(contributions, initial_conditions, actual, shocks, T_eff,
-        variables, shock_names, method, 0, nothing)
+        variables, shock_names, method, n_effective, dates)
 
 """
     BayesianHistoricalDecomposition{T} <: AbstractHistoricalDecomposition
@@ -111,14 +105,6 @@ BayesianHistoricalDecomposition{T}(quantiles, point_estimate, initial_quantiles,
         initial_point_estimate, shocks_point_estimate, actual, T_eff, variables,
         shock_names, quantile_levels, method, n_requested, n_effective, n_failed,
         dates, manifest)
-
-# Backward-compatible constructor (pre-#244, no MC counts ⇒ untracked, no dropped draws).
-BayesianHistoricalDecomposition{T}(quantiles, point_estimate, initial_quantiles,
-        initial_point_estimate, shocks_point_estimate, actual, T_eff, variables,
-        shock_names, quantile_levels, method) where {T} =
-    BayesianHistoricalDecomposition{T}(quantiles, point_estimate, initial_quantiles,
-        initial_point_estimate, shocks_point_estimate, actual, T_eff, variables,
-        shock_names, quantile_levels, method, 0, 0, 0, nothing, nothing)
 
 # =============================================================================
 # Helper Functions
@@ -659,11 +645,6 @@ function historical_decomposition(post::BVARPosterior, horizon::Int=0;
     )
     return _with_manifest(result, capture_manifest(; seed=seed,
         settings=Dict{String,Any}("method" => String(method), "max_draws" => max_draws)))
-end
-
-# Deprecated wrapper for old (chain, p, n, horizon) signature
-function historical_decomposition(post::BVARPosterior, p::Int, n::Int, horizon::Int; kwargs...)
-    historical_decomposition(post, horizon; kwargs...)
 end
 
 # =============================================================================

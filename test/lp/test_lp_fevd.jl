@@ -260,11 +260,10 @@ end
         @test f0.n_requested == 0 && f0.n_effective == 0 && f0.n_failed == 0
     end
 
-    @testset "backward-compatible 12-arg constructor" begin
+    @testset "legacy 12-arg constructor removed in v2 (#993)" begin
         z = zeros(2, 2, 4)
-        f = MacroEconometricModels.LPFEVD{Float64}(
+        @test_throws MethodError MacroEconometricModels.LPFEVD{Float64}(
             z, z, z, z, z, :r2, 4, 50, 0.95, true, ["y1", "y2"], ["s1", "s2"])
-        @test f.n_requested == 50 && f.n_effective == 50 && f.n_failed == 0
     end
 
     @testset "display surfaces dropped draws" begin

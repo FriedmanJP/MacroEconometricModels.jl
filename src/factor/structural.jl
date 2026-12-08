@@ -15,8 +15,6 @@ Default `method=:fglr` is Forni–Giannone–Lippi–Reichlin (2009):
    restrictions on the factor-space IRF `Ψ_h K H`).
 5. Map to observables: panel IRFs are `Λ Ψ_h K H`.
 
-Pass `method=:gdfm_var` for the legacy two-sided GDFM-factor VAR.
-
 References:
 - Forni, M., Giannone, D., Lippi, M., & Reichlin, L. (2009). Opening the Black Box:
   Structural Factor Models with Large Cross-Sections. Econometric Theory, 25(5), 1319-1347.
@@ -37,18 +35,18 @@ Structural Dynamic Factor Model combining GDFM with structural identification.
 
 # Fields
 - `gdfm::GeneralizedDynamicFactorModel{T}`: Underlying GDFM estimation
-- `factor_var::VARModel{T}`: VAR(p) on static (`:fglr`) or GDFM (`:gdfm_var`) factors
-- `B0::Matrix{T}`: Impact on the VAR factors — `r×q` (`K H`) under `:fglr`, `q×q` under `:gdfm_var`
+- `factor_var::VARModel{T}`: VAR(p) on static (`:fglr`) factors
+- `B0::Matrix{T}`: Impact on the VAR factors (`r×q`, `K H` under `:fglr`; `q×q` under `:fhlz`)
 - `Q::Matrix{T}`: Identification rotation `H` (`q×q`)
 - `identification::Symbol`: Identification method (`:cholesky` or `:sign`)
 - `structural_irf::Array{T,3}`: Panel-wide structural IRFs (`H × N × q`)
-- `loadings_td::Matrix{T}`: Projection loadings (`N×r` FGLR, `N×q` legacy)
+- `loadings_td::Matrix{T}`: Projection loadings (`N×r` FGLR)
 - `p_var::Int`: VAR lag order on factors
 - `shock_names::Vector{String}`: Names for structural shocks
 - `varnames::Vector{String}`: Panel variable names (length N; #538)
 - `K::Matrix{T}`: Rank-`q` loading of factor-VAR residuals (`r×q`)
 - `r::Int`: Number of static factors
-- `method::Symbol`: `:fglr` (default) or `:gdfm_var` (legacy two-sided)
+- `method::Symbol`: `:fglr` (default) or `:fhlz`
 - `static_factors::Matrix{T}`: `T×r` static (PCA) factors
 - `loadings_static::Matrix{T}`: `N×r` static loadings
 - `shock_variance_share::T`: Share of `tr Σ̂_u` captured by the `q` shocks
@@ -94,50 +92,6 @@ StructuralDFM{T}(gdfm, factor_var, B0, Q, identification, structural_irf, loadin
                      loadings_static, shock_variance_share, units, identified_set,
                      acceptance_rate, id_order, lag_criterion, max_eigenvalue_modulus,
                      instrument, first_stage_F, manifest)
-
-# Backward-compatible constructor (pre-SDFM-18, no proxy fields)
-StructuralDFM{T}(gdfm, factor_var, B0, Q, identification, structural_irf, loadings_td,
-                 p_var, shock_names, varnames, K, r, method, static_factors,
-                 loadings_static, shock_variance_share, units, identified_set,
-                 acceptance_rate, id_order, lag_criterion, max_eigenvalue_modulus) where {T} =
-    StructuralDFM{T}(gdfm, factor_var, B0, Q, identification, structural_irf, loadings_td,
-                     p_var, shock_names, varnames, K, r, method, static_factors,
-                     loadings_static, shock_variance_share, units, identified_set,
-                     acceptance_rate, id_order, lag_criterion, max_eigenvalue_modulus,
-                     nothing, T(NaN))
-
-# Backward-compatible constructor (pre-SDFM-09, no lag/stability fields)
-StructuralDFM{T}(gdfm, factor_var, B0, Q, identification, structural_irf, loadings_td,
-                 p_var, shock_names, varnames, K, r, method, static_factors,
-                 loadings_static, shock_variance_share, units, identified_set,
-                 acceptance_rate) where {T} =
-    StructuralDFM{T}(gdfm, factor_var, B0, Q, identification, structural_irf, loadings_td,
-                     p_var, shock_names, varnames, K, r, method, static_factors,
-                     loadings_static, shock_variance_share, units, identified_set,
-                     acceptance_rate, collect(1:gdfm.q), :fixed,
-                     _factor_var_modulus(factor_var))
-
-# Backward-compatible constructor (pre-SDFM-03, has units)
-StructuralDFM{T}(gdfm, factor_var, B0, Q, identification, structural_irf, loadings_td,
-                 p_var, shock_names, varnames, K, r, method, static_factors,
-                 loadings_static, shock_variance_share, units) where {T} =
-    StructuralDFM{T}(gdfm, factor_var, B0, Q, identification, structural_irf, loadings_td,
-                     p_var, shock_names, varnames, K, r, method, static_factors,
-                     loadings_static, shock_variance_share, units, nothing, one(T))
-
-# Backward-compatible constructor (pre-SDFM-02, has varnames)
-StructuralDFM{T}(gdfm, factor_var, B0, Q, identification, structural_irf, loadings_td,
-                 p_var, shock_names, varnames) where {T} =
-    StructuralDFM{T}(gdfm, factor_var, B0, Q, identification, structural_irf, loadings_td,
-                     p_var, shock_names, varnames,
-                     Matrix{T}(I, size(B0, 1), size(B0, 2)), size(B0, 1), :gdfm_var,
-                     gdfm.factors, loadings_td, one(T), :raw)
-
-# Backward-compatible constructor (pre-#538)
-StructuralDFM{T}(gdfm, factor_var, B0, Q, identification, structural_irf, loadings_td,
-                 p_var, shock_names) where {T} =
-    StructuralDFM{T}(gdfm, factor_var, B0, Q, identification, structural_irf, loadings_td,
-                     p_var, shock_names, ["Var $i" for i in 1:size(gdfm.X, 2)])
 
 """Spectral radius of the factor-VAR companion matrix."""
 function _factor_var_modulus(fv::VARModel{T}) where {T<:AbstractFloat}
@@ -201,8 +155,8 @@ Estimate a Structural DFM from raw panel data.
 
 Default `method=:fglr` is Forni–Giannone–Lippi–Reichlin (2009): `r ≥ q` static
 PCA factors, a VAR(p) on those factors, rank-`q` reduction `u_t = K ε_t`, and
-identification `H` on the panel impact `Λ K`. Pass `method=:gdfm_var` for the
-legacy two-sided GDFM-factor VAR.
+identification `H` on the panel impact `Λ K`. Pass `method=:fhlz` for
+Forni–Hallin–Lippi–Zaffaroni (2015, 2017) block-VAR identification.
 
 # Arguments
 - `X`: Panel data matrix (T x N)
@@ -217,7 +171,7 @@ legacy two-sided GDFM-factor VAR.
 - `check_stability::Bool=true`: Warn when the factor-VAR companion modulus is ≥ 1
 - `H::Int=40`: IRF horizon
 - `r::Int=0`: Static factors (0 = `q`; must satisfy `r ≥ q`)
-- `method::Symbol=:fglr`: `:fglr` or `:gdfm_var`
+- `method::Symbol=:fglr`: `:fglr` or `:fhlz`
 - `order::Union{Nothing,Vector{Int}}=nothing`: Observable indices for Cholesky (`:fglr`; default `1:q`)
 - `units::Symbol=:raw`: `:raw` (original units) or `:standardized`
 - `sign_check::Union{Nothing,Function}=nothing`: Predicate on the IRF array (`H×N×q` panel under `restriction_space=:panel`, `H×r×q` factors under `:factor`)
@@ -239,7 +193,6 @@ legacy two-sided GDFM-factor VAR.
 
 # Example
 ```julia
-using FFTW
 X = randn(200, 50)
 sdfm = estimate_structural_dfm(X, 3; identification=:cholesky, p=2, H=20)
 irf_result = irf(sdfm, 20)  # panel-wide structural IRFs
@@ -368,12 +321,12 @@ Estimate a Structural DFM from an existing GDFM estimation.
 
 # Keyword Arguments
 - `identification::Symbol=:cholesky`: Identification method (:cholesky or :sign)
-- `p::Union{Int,Symbol}=:auto`: VAR lag order (defaults to `1` for `:fglr`/`:gdfm_var`, `:bic` with `p_max=5` for `:fhlz`), or `:aic`/`:bic`/`:hq` over `1:p_max`
-- `p_max::Union{Nothing,Int}=nothing`: Grid upper bound (`8` for `:fglr`/`:gdfm_var`, `5` for `:fhlz`)
+- `p::Union{Int,Symbol}=:auto`: VAR lag order (defaults to `1` for `:fglr`, `:bic` with `p_max=5` for `:fhlz`), or `:aic`/`:bic`/`:hq` over `1:p_max`
+- `p_max::Union{Nothing,Int}=nothing`: Grid upper bound (`8` for `:fglr`, `5` for `:fhlz`)
 - `check_stability::Bool=true`: Warn when the factor-VAR companion modulus is ≥ 1
 - `H::Int=40`: IRF horizon
 - `r::Int=0`: Static factors (0 = `gdfm.r`; must satisfy `r ≥ q`)
-- `method::Symbol=:fglr`: `:fglr`, `:fhlz`, or `:gdfm_var`
+- `method::Symbol=:fglr`: `:fglr` or `:fhlz`
 - `n_perm::Int=30`: Number of cross-sectional permutations when `method=:fhlz`
 - `order`: Observable indices for Cholesky under `:fglr` / `:fhlz`
 - `sign_check::Union{Nothing,Function}=nothing`: Predicate on the IRF array (`H×N×q` under `:panel`, `H×r×q` under `:factor`)
@@ -420,8 +373,8 @@ function estimate_structural_dfm(gdfm::GeneralizedDynamicFactorModel{T};
 
     identification in _SDFM_ID_METHODS || throw(ArgumentError(
         "identification must be one of $(_SDFM_ID_METHODS), got :$identification"))
-    method in (:fglr, :gdfm_var, :fhlz) || throw(ArgumentError(
-        "method must be :fglr, :gdfm_var, or :fhlz, got :$method"))
+    method in (:fglr, :fhlz) || throw(ArgumentError(
+        "method must be :fglr or :fhlz, got :$method"))
     units in (:raw, :standardized) || throw(ArgumentError(
         "units must be :raw or :standardized, got :$units"))
     restriction_space in (:panel, :factor) || throw(ArgumentError(
@@ -465,20 +418,13 @@ function estimate_structural_dfm(gdfm::GeneralizedDynamicFactorModel{T};
             max_draws, narrative_check, target_vars, target, restrictions,
             transition_var, regime_indicator, vn, sn, rng, std_use,
             instrument, normalize, id_kwargs)
-    elseif method === :fglr
+    else
         p_in = p === :auto ? 1 : p
         p_max_in = something(p_max, 8)
         _estimate_sdfm_fglr(gdfm, q, r_use, p_in, p_max_in, check_stability, H, identification, order, units,
             sign_check, sign_restrictions, restriction_space, store_all,
             max_draws, narrative_check, target_vars, target, restrictions,
             transition_var, regime_indicator, vn, sn, rng, std_use,
-            instrument, normalize, id_kwargs)
-    else
-        p_in = p === :auto ? 1 : p
-        p_max_in = something(p_max, 8)
-        _estimate_sdfm_gdfm_var(gdfm, q, p_in, p_max_in, check_stability, H, identification, sign_check, sign_restrictions,
-            restriction_space, store_all, max_draws, narrative_check, target_vars, target,
-            restrictions, transition_var, regime_indicator, vn, sn, rng,
             instrument, normalize, id_kwargs)
     end
     return _with_manifest(result, capture_manifest(; seed=seed,
@@ -925,7 +871,9 @@ function _sdfm_sign_search(irf_from_Q, q::Int, H::Int, n_var::Int, ::Type{T},
         draws[i, :, :, :] = a
     end
     rate = T(n_acc) / T(max_draws)
-    idset = SignIdentifiedSet{T}(accepted_Q, draws, n_acc, max_draws, rate, copy(variables), copy(shocks))
+    w_unif = n_acc > 0 ? fill(one(T) / T(n_acc), n_acc) : T[]
+    idset = SignIdentifiedSet{T}(accepted_Q, draws, n_acc, max_draws, rate, copy(variables), copy(shocks),
+                                 w_unif, T(n_acc), one(T), nothing)
     first_Q, idset, rate
 end
 
@@ -1193,113 +1141,6 @@ function _estimate_sdfm_fhlz(gdfm::GeneralizedDynamicFactorModel{T}, q::Int,
         collect(Int, ord), lag_crit, zero(T), z_store, Fstat,
     )
 end
-
-# =============================================================================
-# Legacy two-sided GDFM-factor VAR
-# =============================================================================
-
-function _estimate_sdfm_gdfm_var(gdfm::GeneralizedDynamicFactorModel{T}, q::Int,
-    p, p_max::Int, check_stability::Bool, H::Int, identification::Symbol, sign_check, sign_restrictions,
-    restriction_space::Symbol, store_all::Bool, max_draws::Int,
-    narrative_check, target_vars, target, restrictions, transition_var, regime_indicator,
-    vn::Vector{String}, sn::Vector{String}, rng::AbstractRNG,
-    instrument=nothing, normalize=nothing,
-    id_kwargs::NamedTuple=NamedTuple()) where {T<:AbstractFloat}
-
-    F = gdfm.factors
-    T_obs, N = size(gdfm.X)
-    p_use, lag_crit = _resolve_factor_lag(F, p, p_max)
-    T_obs > p_use + q || throw(ArgumentError(
-        "Not enough observations (T=$T_obs) for VAR($p_use) with $q factors"))
-
-    factor_varnames = ["Factor $i" for i in 1:q]
-    factor_var = estimate_var(F, p_use; check_stability=false, varnames=factor_varnames)
-
-    FtF_inv = Matrix{T}(robust_inv(F' * F))
-    Lambda = (FtF_inv * (F' * gdfm.X))'  # N × q
-
-    idset = nothing
-    rate = one(T)
-    z_store = nothing
-    Fstat = T(NaN)
-    if identification === :cholesky
-        Q = Matrix{T}(I, q, q)
-    elseif identification === :proxy
-        Idim = Matrix{T}(I, q, q)
-        Hpr, z_store, Fstat = _sdfm_proxy_H(Lambda, Idim, factor_var, instrument, normalize, vn)
-        L_sig = safe_cholesky(factor_var.Sigma)
-        Q = Matrix{T}(_sdfm_solve_guarded(
-            L_sig, Hpr, "estimate_structural_dfm",
-            "Cholesky factor of factor VAR Sigma is singular",
-        ))
-    elseif identification === :long_run
-        Q = identify_long_run(factor_var)
-    elseif identification === :max_share
-        horizons_kw = get(id_kwargs, :horizons, nothing)
-        H_ms = horizons_kw !== nothing && !isempty(horizons_kw) ? max(H, maximum(horizons_kw) + 1) : max(H, 21)
-        B_panel = _fglr_panel_irf(factor_var, Lambda, safe_cholesky(factor_var.Sigma), H_ms)
-        tgt_spec = something(target, get(id_kwargs, :target,
-            (target_vars !== nothing && !isempty(target_vars)) ? target_vars[1] : 1))
-        Q = _sdfm_panel_max_share_H(B_panel, vn, tgt_spec, id_kwargs, T)
-    elseif identification === :sign
-        if restriction_space === :factor && !store_all && sign_restrictions === nothing
-            Q, _ = identify_sign(factor_var, H, sign_check; max_draws=max_draws, rng=rng)
-        else
-            n_check = restriction_space === :panel ? N : q
-            names_check = restriction_space === :panel ? vn : factor_varnames
-            rules = _sdfm_parse_sign_rules(sign_restrictions, names_check, n_check, q, H)
-            buf = zeros(T, H, n_check, q)
-            function irf_from_Q(Htry)
-                firf = compute_irf(factor_var, Htry, H)
-                if restriction_space === :panel
-                    @inbounds for h in 1:H, j in 1:q
-                        buf[h, :, j] = Lambda * @view(firf[h, :, j])
-                    end
-                    return buf
-                end
-                return firf
-            end
-            Q, idset, rate = _sdfm_sign_search(irf_from_Q, q, H, n_check, T, sign_check, rules,
-                                               store_all, max_draws, rng, names_check, sn)
-        end
-    elseif identification === :arias
-        rest = something(restrictions, sign_restrictions)
-        rest isa SVARRestrictions || throw(ArgumentError(":arias requires restrictions::SVARRestrictions"))
-        res = identify_arias(factor_var, rest, H; n_draws=1, n_rotations=max_draws, rng=rng)
-        Q = res.Q_draws[1]
-        rate = T(res.acceptance_rate)
-    elseif identification === :uhlig
-        rest = something(restrictions, sign_restrictions)
-        rest isa SVARRestrictions || throw(ArgumentError(":uhlig requires restrictions::SVARRestrictions"))
-        Q = identify_uhlig(factor_var, rest, H; rng=rng).Q
-    else
-        Q = compute_Q(factor_var, identification; horizon=H, check_func=sign_check,
-                      narrative_check=narrative_check, max_draws=max_draws,
-                      transition_var=transition_var, regime_indicator=regime_indicator, rng=rng,
-                      id_kwargs...)
-    end
-
-    factor_irf = compute_irf(factor_var, Q, H)
-    structural_irf = zeros(T, H, N, q)
-    for h in 1:H
-        for j in 1:q
-            structural_irf[h, :, j] = Lambda * @view(factor_irf[h, :, j])
-        end
-    end
-
-    Lchol = safe_cholesky(factor_var.Sigma)
-    B0 = Matrix{T}(Lchol * Q)
-    K = Matrix{T}(Lchol)
-
-    modu = _factor_var_modulus(factor_var)
-    if check_stability && modu >= one(T)
-        @warn "Estimated factor VAR is non-stationary (max eigenvalue modulus = $(round(modu, digits=4))); IRFs may be explosive. Pass check_stability=false to silence."
-    end
-    StructuralDFM{T}(gdfm, factor_var, B0, Q, identification,
-        structural_irf, Lambda, p_use, sn, vn,
-        K, q, :gdfm_var, F, Lambda, one(T), :raw, idset, rate,
-        collect(1:q), lag_crit, T(modu), z_store, Fstat)
-end  # caller attaches the reproducibility manifest
 
 # =============================================================================
 # StatsAPI Interface

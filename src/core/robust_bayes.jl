@@ -52,38 +52,6 @@ struct RobustBayesResult{T<:AbstractFloat} <: AbstractAnalysisResult
     shock_names::Vector{String}
 end
 
-# Backward-compatible 9-arg positional constructor
-function RobustBayesResult{T}(
-    lower::Array{T,3}, upper::Array{T,3},
-    robust_lower::Array{T,3}, robust_upper::Array{T,3},
-    single_prior_lower::Array{T,3}, single_prior_upper::Array{T,3},
-    informativeness, empty_set_prob, level,
-) where {T<:AbstractFloat}
-    _, n, n_shocks = size(lower)
-    return RobustBayesResult{T}(
-        lower, upper, robust_lower, robust_upper,
-        single_prior_lower, single_prior_upper,
-        T(informativeness), T(empty_set_prob), T(level),
-        ["var$i" for i in 1:n], _default_shock_names(n_shocks),
-    )
-end
-
-function RobustBayesResult{T}(
-    lower::Array{T,3}, upper::Array{T,3},
-    robust_lower::Array{T,3}, robust_upper::Array{T,3},
-    single_prior_lower::Array{T,3}, single_prior_upper::Array{T,3},
-    informativeness, empty_set_prob, level,
-    varnames::Vector{String},
-) where {T<:AbstractFloat}
-    _, _, n_shocks = size(lower)
-    return RobustBayesResult{T}(
-        lower, upper, robust_lower, robust_upper,
-        single_prior_lower, single_prior_upper,
-        T(informativeness), T(empty_set_prob), T(level),
-        varnames, _default_shock_names(n_shocks),
-    )
-end
-
 function RobustBayesResult(
     lower::Array{T,3}, upper::Array{T,3},
     robust_lower::Array{T,3}, robust_upper::Array{T,3},
@@ -479,7 +447,7 @@ function _draws_identified_set_bounds(model::VARModel{T}, restrictions::SVARRest
                 _draw_Q_with_zero_restrictions(restrictions, Phi, L; rng=local_rng,
                                                B=model.B, C1=C1)
             else
-                haar_orthogonal(n, T; rng=local_rng)
+                generate_Q(n, T; rng=local_rng)
             end
             irf_full = _gk_check_Q(model, Q, restrictions, Phi, L, max_h)
             irf_full === nothing && return

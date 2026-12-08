@@ -32,8 +32,6 @@ both headings; a file on either list is exempt.
 - test/data/test_data.jl
 - test/ext/test_constrained_ext.jl
 - test/serialization_helpers.jl
-- test/gen_serialization_v1_fixtures.jl
-- test/dsge/gen_serialization_v1_fixtures.jl
 - test/core/test_serialization.jl
 - test/bvar/test_bvar_serialization.jl
 - test/vecm/test_vecm_serialization.jl

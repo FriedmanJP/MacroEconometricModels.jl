@@ -311,12 +311,12 @@ sandwich `H⁻¹(S'S)H⁻¹`; `:hessian` uses inverse observed information `H⁻
     estimation time.
 """
 function StatsAPI.stderror(m::GarchMidasModel{T}; cov_type::Symbol=:robust) where {T}
-    cov_type in (:robust, :qmle, :sandwich, :bw, :hessian, :opg_hessian) ||
+    cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
     p_opt = [m.mu, log(m.alpha), log(m.beta), m.m_const, m.theta, log(m.w - one(T))]
 
-    C_opt = if cov_type in (:robust, :qmle, :sandwich, :bw) && all(isfinite, m.param_vcov)
+    C_opt = if cov_type === :robust && all(isfinite, m.param_vcov)
         m.param_vcov
     else
         Z, ret_idx, _ = _garch_midas_design(Vector{Float64}(m.y), Vector{Float64}(m.x_lf),
@@ -325,7 +325,7 @@ function StatsAPI.stderror(m::GarchMidasModel{T}; cov_type::Symbol=:robust) wher
         obj = p -> _garch_midas_negloglik(p, r_ret, Z, m.K)
         try
             H = _numerical_hessian(obj, p_opt)
-            if cov_type in (:robust, :qmle, :sandwich, :bw)
+            if cov_type === :robust
                 S = ForwardDiff.jacobian(θ_ -> _garch_midas_loglik_contribs(θ_, r_ret, Z, m.K), p_opt)
                 _qmle_sandwich_cov(H, S)
             else

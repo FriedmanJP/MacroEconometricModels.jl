@@ -737,7 +737,8 @@ function _sdfm_set_irf(sdfm::StructuralDFM{T}, horizon::Int) where {T}
         end
     end
     tmp = SignIdentifiedSet{T}(s.Q_draws, draws, s.n_accepted, s.n_total,
-                               s.acceptance_rate, s.variables, s.shocks)
+                               s.acceptance_rate, s.variables, s.shocks,
+                               s.weights, s.ess, s.ess_fraction, s.restrictions)
     med = irf_median(tmp)
     lo, hi = irf_bounds(tmp)
     ImpulseResponse{T}(med, lo, hi, horizon, copy(sdfm.varnames), copy(sdfm.shock_names),
@@ -1165,7 +1166,7 @@ with any identification) and maps them to observable space.
 
 # Arguments
 - `sdfm`: Estimated Structural DFM (provides loadings)
-- `irf_result`: Factor-space IRF (`H × r × q` under `:fglr`, `H × q × q` under `:gdfm_var`)
+- `irf_result`: Factor-space IRF (`H × r × q` under `:fglr`, `H × q × q` under `:fhlz`)
 
 # Returns
 `ImpulseResponse{T}` with dimensions (H, N, q).

@@ -108,13 +108,6 @@ struct VARForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     dates::Union{Nothing,Vector{String}}
 end
 
-# Backward-compatible constructors (no draws / pre-#967 dates)
-VARForecast{T}(forecast, ci_lower, ci_upper, horizon, ci_method, conf_level, varnames) where {T} =
-    VARForecast{T}(forecast, ci_lower, ci_upper, horizon, ci_method, conf_level, varnames, nothing, nothing)
-
-VARForecast{T}(forecast, ci_lower, ci_upper, horizon, ci_method, conf_level, varnames, _draws) where {T} =
-    VARForecast{T}(forecast, ci_lower, ci_upper, horizon, ci_method, conf_level, varnames, _draws, nothing)
-
 function _sample_span_str(dates::Union{Nothing,Vector{String}}, offset::Int, T_obs::Int)
     T_obs <= offset && return "—"
     if dates !== nothing && length(dates) >= T_obs
@@ -233,15 +226,6 @@ struct BayesianImpulseResponse{T<:AbstractFloat} <: AbstractImpulseResponse
     n_failed::Int
 end
 
-# Backward-compatible constructors (pre-#244, no MC counts). Default to "no dropped draws":
-# n_requested = n_effective = number of stacked draws (0 when draws absent), n_failed = 0.
-_bir_ndraws(draws) = draws === nothing ? 0 : size(draws, 1)
-BayesianImpulseResponse{T}(quantiles, point_estimate, horizon, variables, shocks, quantile_levels, draws) where {T} =
-    BayesianImpulseResponse{T}(quantiles, point_estimate, horizon, variables, shocks, quantile_levels, draws,
-                               _bir_ndraws(draws), _bir_ndraws(draws), 0)
-BayesianImpulseResponse{T}(quantiles, point_estimate, horizon, variables, shocks, quantile_levels) where {T} =
-    BayesianImpulseResponse{T}(quantiles, point_estimate, horizon, variables, shocks, quantile_levels, nothing)
-
 # =============================================================================
 # FEVD
 # =============================================================================
@@ -282,10 +266,6 @@ struct BayesianFEVD{T<:AbstractFloat} <: AbstractFEVD
     n_effective::Int
     n_failed::Int
 end
-
-# Backward-compatible constructor (pre-#244, no MC counts ⇒ untracked, no dropped draws).
-BayesianFEVD{T}(quantiles, point_estimate, horizon, variables, shocks, quantile_levels) where {T} =
-    BayesianFEVD{T}(quantiles, point_estimate, horizon, variables, shocks, quantile_levels, 0, 0, 0)
 
 # =============================================================================
 # Priors
@@ -364,15 +344,6 @@ struct SignIdentifiedSet{T<:AbstractFloat} <: AbstractAnalysisResult
     ess::T
     ess_fraction::T
     restrictions::Any
-end
-
-# 7-arg construction sites (pre-SID-17): uniform weights, ess = n_accepted.
-function SignIdentifiedSet{T}(Q_draws, irf_draws, n_accepted::Integer, n_total::Integer,
-                              acceptance_rate, variables, shocks) where {T<:AbstractFloat}
-    n = length(Q_draws)
-    w = n > 0 ? fill(one(T) / T(n), n) : T[]
-    SignIdentifiedSet{T}(Q_draws, irf_draws, Int(n_accepted), Int(n_total), T(acceptance_rate),
-                         variables, shocks, w, T(n_accepted), one(T), nothing)
 end
 
 function Base.show(io::IO, s::SignIdentifiedSet{T}) where {T}

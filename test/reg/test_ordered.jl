@@ -706,7 +706,7 @@ end
                           for i in 1:n))
         ol2 = MacroEconometricModels.OrderedLogitModel{Float64}(
             Int.(yb) .+ 1, X, b, [c1], zeros(3, 3), P,
-            0.0, 0.0, 0.0, 0.0, 0.0, ["x1", "x2"], [1, 2], true, 1, :ols)
+            0.0, 0.0, 0.0, 0.0, 0.0, ["x1", "x2"], [1, 2], true, 1, :ols, "y")
 
         # The hand-built model reproduces the logit probabilities exactly.
         @test P[:, 2] ≈ lg.fitted atol = 1e-12

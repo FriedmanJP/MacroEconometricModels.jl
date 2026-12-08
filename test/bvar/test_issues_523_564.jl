@@ -79,7 +79,7 @@ const M = MacroEconometricModels
         q[:, :, :, 2] .= 0.0     # middle quantile (what old report printed)
         q[:, :, :, 3] .= 1.0
         birf = BayesianImpulseResponse{Float64}(q, pe, H, ["a", "b"], ["s1", "s2"],
-                                                [0.16, 0.5, 0.84])
+                                                [0.16, 0.5, 0.84], nothing, 0, 0, 0)
         s = sprint(show, birf)
         @test occursin("9", s)          # point estimate value appears
         @test occursin("Point", s)      # label honours point estimate

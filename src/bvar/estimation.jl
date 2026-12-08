@@ -389,15 +389,6 @@ function posterior_median_model(post::BVARPosterior{T}; data::AbstractMatrix=Mat
                         varnames=post.varnames)
 end
 
-# Deprecated wrappers (old Chains-based signatures)
-function posterior_mean_model(post::BVARPosterior, p::Int, n::Int; data::AbstractMatrix=Matrix{Float64}(undef, 0, 0))
-    posterior_mean_model(post; data=data)
-end
-
-function posterior_median_model(post::BVARPosterior, p::Int, n::Int; data::AbstractMatrix=Matrix{Float64}(undef, 0, 0))
-    posterior_median_model(post; data=data)
-end
-
 # Accessor
 varnames(post::BVARPosterior) = post.varnames
 

@@ -93,57 +93,6 @@ struct RegModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     depvar::String                      # dependent variable name (#972)
 end
 
-# Back-compat outer constructor: legacy 24-arg positional calls (through `sargan_pval`)
-# default the weak-instrument diagnostic, k-class, omitted, and depvar fields.
-function RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_r2,
-                     f_stat, f_pval, loglik, aic, bic, varnames, method, cov_type,
-                     weights, Z, endogenous, first_stage_f, sargan_stat,
-                     sargan_pval) where {T<:AbstractFloat}
-    RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_r2,
-                f_stat, f_pval, loglik, aic, bic, varnames, method, cov_type,
-                weights, Z, endogenous, first_stage_f, sargan_stat, sargan_pval,
-                nothing, nothing, nothing, nothing, nothing, fill(false, length(beta)), "y")
-end
-
-# Back-compat outer constructor: 27-arg positional calls (through `stock_yogo_10pct`,
-# i.e. the pre-EV-36 IV constructor) default the two k-class fields, `omitted`, and `depvar`.
-function RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_r2,
-                     f_stat, f_pval, loglik, aic, bic, varnames, method, cov_type,
-                     weights, Z, endogenous, first_stage_f, sargan_stat, sargan_pval,
-                     cragg_donald_f, kleibergen_paap_f, stock_yogo_10pct) where {T<:AbstractFloat}
-    RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_r2,
-                f_stat, f_pval, loglik, aic, bic, varnames, method, cov_type,
-                weights, Z, endogenous, first_stage_f, sargan_stat, sargan_pval,
-                cragg_donald_f, kleibergen_paap_f, stock_yogo_10pct, nothing, nothing,
-                fill(false, length(beta)), "y")
-end
-
-# Back-compat outer constructor: 29-arg positional calls (through `kappa_hat`, pre-#980).
-function RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_r2,
-                     f_stat, f_pval, loglik, aic, bic, varnames, method, cov_type,
-                     weights, Z, endogenous, first_stage_f, sargan_stat, sargan_pval,
-                     cragg_donald_f, kleibergen_paap_f, stock_yogo_10pct,
-                     kclass_k, kappa_hat) where {T<:AbstractFloat}
-    RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_r2,
-                f_stat, f_pval, loglik, aic, bic, varnames, method, cov_type,
-                weights, Z, endogenous, first_stage_f, sargan_stat, sargan_pval,
-                cragg_donald_f, kleibergen_paap_f, stock_yogo_10pct,
-                kclass_k, kappa_hat, fill(false, length(beta)), "y")
-end
-
-# Back-compat outer constructor: 30-arg positional calls (through `omitted`, pre-#972).
-function RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_r2,
-                     f_stat, f_pval, loglik, aic, bic, varnames, method, cov_type,
-                     weights, Z, endogenous, first_stage_f, sargan_stat, sargan_pval,
-                     cragg_donald_f, kleibergen_paap_f, stock_yogo_10pct,
-                     kclass_k, kappa_hat, omitted) where {T<:AbstractFloat}
-    RegModel{T}(y, X, beta, vcov_mat, residuals, fitted, ssr, tss, r2, adj_r2,
-                f_stat, f_pval, loglik, aic, bic, varnames, method, cov_type,
-                weights, Z, endogenous, first_stage_f, sargan_stat, sargan_pval,
-                cragg_donald_f, kleibergen_paap_f, stock_yogo_10pct,
-                kclass_k, kappa_hat, omitted, "y")
-end
-
 # =============================================================================
 # RobustRegModel — Huber/bisquare M-estimation + Yohai MM-estimation (EV-40, #448)
 # =============================================================================
@@ -650,11 +599,6 @@ struct LogitModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     depvar::String
 end
 
-LogitModel{T}(y, X, beta, vcov_mat, residuals, fitted, loglik, loglik_null, pseudo_r2,
-              aic, bic, varnames, converged, iterations, cov_type) where {T<:AbstractFloat} =
-    LogitModel{T}(y, X, beta, vcov_mat, residuals, fitted, loglik, loglik_null, pseudo_r2,
-                  aic, bic, varnames, converged, iterations, cov_type, "y")
-
 # =============================================================================
 # ProbitModel
 # =============================================================================
@@ -688,11 +632,6 @@ struct ProbitModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     cov_type::Symbol
     depvar::String
 end
-
-ProbitModel{T}(y, X, beta, vcov_mat, residuals, fitted, loglik, loglik_null, pseudo_r2,
-               aic, bic, varnames, converged, iterations, cov_type) where {T<:AbstractFloat} =
-    ProbitModel{T}(y, X, beta, vcov_mat, residuals, fitted, loglik, loglik_null, pseudo_r2,
-                   aic, bic, varnames, converged, iterations, cov_type, "y")
 
 # =============================================================================
 # MarginalEffects

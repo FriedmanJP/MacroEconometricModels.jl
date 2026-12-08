@@ -211,10 +211,6 @@ StructuralLP{T}(irf, structural_shocks, var_model, Q, method, lags, cov_type, se
     StructuralLP{T}(irf, structural_shocks, var_model, Q, method, lags, cov_type, se, lp_models,
                     n_requested, n_effective, n_failed, manifest)
 
-# Backward-compatible constructor (pre-#244, no bootstrap counts ⇒ all zero).
-StructuralLP{T}(irf, structural_shocks, var_model, Q, method, lags, cov_type, se, lp_models) where {T} =
-    StructuralLP{T}(irf, structural_shocks, var_model, Q, method, lags, cov_type, se, lp_models, 0, 0, 0)
-
 # Accessors
 nvars(slp::StructuralLP) = nvars(slp.var_model)
 
@@ -326,13 +322,6 @@ struct LPFEVD{T<:AbstractFloat} <: AbstractFEVD
     n_effective::Int
     n_failed::Int
 end
-
-# Backward-compatible constructor (pre-#244 call sites without MC counts): assumes no
-# dropped draws (n_effective == n_requested, n_failed == 0), n_requested == n_boot.
-LPFEVD{T}(proportions, bias_corrected, se, ci_lower, ci_upper, method, horizon, n_boot,
-          conf_level, bias_correction, variables, shocks) where {T} =
-    LPFEVD{T}(proportions, bias_corrected, se, ci_lower, ci_upper, method, horizon, n_boot,
-              conf_level, bias_correction, variables, shocks, n_boot, n_boot, 0)
 
 # =============================================================================
 # StatsAPI Interface for LP Models

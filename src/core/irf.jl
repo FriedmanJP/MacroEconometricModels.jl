@@ -689,11 +689,6 @@ function irf(post::BVARPosterior, horizon::Int;
                                 n_req, samples, n_req - samples)
 end
 
-# Deprecated wrapper for old (chain, p, n, horizon) signature
-function irf(post::BVARPosterior, p::Int, n::Int, horizon::Int; kwargs...)
-    irf(post, horizon; kwargs...)
-end
-
 """IRF view of a [`BayesianSetIdentifiedSVAR`](@ref).
 
 Quantiles are always recomputed from draws and importance weights (same as

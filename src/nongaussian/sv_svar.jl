@@ -81,58 +81,6 @@ struct SVSVARResult{T<:AbstractFloat} <: AbstractNonGaussianSVAR
     shock_names::Vector{String}
 end
 
-# Backward-compatible 12-arg positional constructor (pre-varnames, pre-shock_names)
-function SVSVARResult{T}(
-    B, A, c, mus, rhos, sigmas, hetero, H_smooth,
-    loglik, converged, iters, message::String,
-) where {T<:AbstractFloat}
-    n = size(B, 1)
-    return SVSVARResult{T}(
-        B, A, c, mus, rhos, sigmas, hetero, H_smooth,
-        loglik, converged, Int(iters), message,
-        ["y$i" for i in 1:n], _default_shock_names(n),
-    )
-end
-
-function SVSVARResult{T}(
-    B, A, c, mus, rhos, sigmas, hetero, H_smooth,
-    loglik, converged, iters, message::String,
-    varnames::Vector{String},
-) where {T<:AbstractFloat}
-    n = size(B, 1)
-    return SVSVARResult{T}(
-        B, A, c, mus, rhos, sigmas, hetero, H_smooth,
-        loglik, converged, Int(iters), message,
-        varnames, _default_shock_names(n),
-    )
-end
-
-function SVSVARResult(
-    B::Matrix{T}, A::Vector{Matrix{T}}, c::Vector{T},
-    mus::Vector{T}, rhos::Vector{T}, sigmas::Vector{T},
-    hetero::BitVector, H_smooth::Matrix{T},
-    loglik::Vector{T}, converged::Bool, iters::Int,
-    message::String,
-) where {T<:AbstractFloat}
-    return SVSVARResult{T}(
-        B, A, c, mus, rhos, sigmas, hetero, H_smooth, loglik,
-        converged, iters, message,
-    )
-end
-
-function SVSVARResult(
-    B::Matrix{T}, A::Vector{Matrix{T}}, c::Vector{T},
-    mus::Vector{T}, rhos::Vector{T}, sigmas::Vector{T},
-    hetero::BitVector, H_smooth::Matrix{T},
-    loglik::Vector{T}, converged::Bool, iters::Int,
-    message::String, varnames::Vector{String},
-) where {T<:AbstractFloat}
-    return SVSVARResult{T}(
-        B, A, c, mus, rhos, sigmas, hetero, H_smooth, loglik,
-        converged, iters, message, varnames,
-    )
-end
-
 function Base.show(io::IO, r::SVSVARResult{T}) where {T}
     n = size(r.B, 1)
     p = length(r.A)

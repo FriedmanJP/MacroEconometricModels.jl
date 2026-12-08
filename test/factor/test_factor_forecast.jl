@@ -186,24 +186,24 @@ end
     end
 end
 
-@testset "DFM Forecast - Legacy ci=true Compat" begin
+@testset "DFM Forecast - Canonical ci_method" begin
     rng = Random.Xoshiro(77712)
     T_obs, N, r, p = 100, 8, 2, 1
     X = dgp_dynamic_factors(rng; N=N, T=T_obs).X
     dfm = estimate_dynamic_factors(X, r, p)
 
-    # ci=true with explicit ci_method=:none should map to :simulation
-    fc = forecast(dfm, 5; ci=true, ci_method=:none, conf_level=0.90)
+    fc = forecast(dfm, 5; ci_method=:simulation, conf_level=0.90)
     @test fc isa FactorForecast{Float64}
     @test fc.ci_method == :simulation
     @test fc.conf_level ≈ 0.90
     @test size(fc.factors_lower) == (5, r)
     @test all(fc.factors_upper .>= fc.factors_lower)
 
-    # ci=true without explicit ci_method=:none uses default (:theoretical)
-    fc2 = forecast(dfm, 5; ci=true, conf_level=0.90)
+    fc2 = forecast(dfm, 5; ci_method=:theoretical, conf_level=0.90)
     @test fc2.ci_method == :theoretical
     @test fc2.conf_level ≈ 0.90
+    # Legacy ci=true keyword removed in v2 (#993)
+    @test_throws MethodError forecast(dfm, 5; ci=true)
 end
 
 @testset "DFM Forecast - Theoretical SE Non-Decreasing" begin
@@ -335,13 +335,13 @@ end
     end
 end
 
-@testset "DFM legacy ci=true compatibility" begin
+@testset "DFM theoretical CI forecast" begin
     rng = Random.Xoshiro(77731)
     X = dgp_dynamic_factors(rng; N=8, T=100).X
     dfm = estimate_dynamic_factors(X, 2, 1)
-    fc_legacy = forecast(dfm, 5; ci=true)
-    @test fc_legacy isa MacroEconometricModels.FactorForecast
-    @test size(fc_legacy.factors) == (5, 2)
+    fc_th = forecast(dfm, 5; ci_method=:theoretical)
+    @test fc_th isa MacroEconometricModels.FactorForecast
+    @test size(fc_th.factors) == (5, 2)
 end
 
 @testset "Static FM with p=3 bootstrap CIs" begin
@@ -421,14 +421,8 @@ end
     end
     @test all(abs(fc40_rq.observables_se[40, i] - x_sd[i]) / x_sd[i] < 0.05 for i in 1:N)
 
-    # spectral=:smoothed_periodogram
-    gdfm_sp = estimate_gdfm(X1, 1; spectral=:smoothed_periodogram)
-    fc40_sp = forecast(gdfm_sp, 40; method=:one_sided, ci_method=:theoretical)
-    for hh in 2:12
-        @test all(fc40_sp.observables_se[hh, :] .> fc40_sp.observables_se[hh - 1, :])
-        @test all(fc40_sp.factors_se[hh, :] .> fc40_sp.factors_se[hh - 1, :])
-    end
-    @test all(abs(fc40_sp.observables_se[40, i] - x_sd[i]) / x_sd[i] < 0.05 for i in 1:N)
+    # Legacy spectral=:smoothed_periodogram removed in v2 (#993)
+    @test_throws ArgumentError estimate_gdfm(X1, 1; spectral=:smoothed_periodogram)
 
     # q=2, r=2
     d2 = dgp_dynamic_factors(Random.Xoshiro(89303); A=[0.8 0.05; 0.0 0.75], r=2, N=N, T=T_obs, idio_sd=0.5)

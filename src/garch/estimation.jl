@@ -350,19 +350,19 @@ Standard errors for a GARCH model via the numerical observed-information Hessian
 delta method. Returns an SE vector matching `coef(m)` = [μ, ω, α₁..αq, β₁..βp].
 
 `cov_type`:
-- `:robust` (default, aliases `:qmle`/`:sandwich`/`:bw`) — Bollerslev–Wooldridge (1992)
+- `:robust` (default) — Bollerslev–Wooldridge (1992)
   QMLE sandwich `H⁻¹(S'S)H⁻¹`, consistent under non-Gaussian (fat-tailed) innovations.
-- `:hessian` (alias `:opg_hessian`) — inverse observed information `H⁻¹` (valid only
+- `:hessian` — inverse observed information `H⁻¹` (valid only
   under correct Gaussian specification).
 """
 function StatsAPI.stderror(m::GARCHModel{T}; cov_type::Symbol=:robust) where {T}
     p, q = m.p, m.q
     n_params = 2 + q + p
 
-    cov_type in (:robust, :qmle, :sandwich, :bw, :hessian, :opg_hessian) ||
+    cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
-    C_opt = if cov_type in (:robust, :qmle, :sandwich, :bw) && all(isfinite, m.param_vcov)
+    C_opt = if cov_type === :robust && all(isfinite, m.param_vcov)
         m.param_vcov  # cached at estimation time
     else
         # cache miss (hand-built model, estimation-time failure) or :hessian request
@@ -370,7 +370,7 @@ function StatsAPI.stderror(m::GARCHModel{T}; cov_type::Symbol=:robust) where {T}
         obj = params -> _garch_negloglik(params, m.y, p, q)
         try
             H = _numerical_hessian(obj, params_opt)
-            if cov_type in (:robust, :qmle, :sandwich, :bw)
+            if cov_type === :robust
                 S = ForwardDiff.jacobian(θ -> _garch_loglik_contribs(θ, m.y, p, q), params_opt)
                 _qmle_sandwich_cov(H, S)
             else
@@ -493,10 +493,10 @@ function StatsAPI.stderror(m::EGARCHModel{T}; cov_type::Symbol=:robust) where {T
     p, q = m.p, m.q
     n_params = 2 + 2q + p
 
-    cov_type in (:robust, :qmle, :sandwich, :bw, :hessian, :opg_hessian) ||
+    cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
-    C_opt = if cov_type in (:robust, :qmle, :sandwich, :bw) && all(isfinite, m.param_vcov)
+    C_opt = if cov_type === :robust && all(isfinite, m.param_vcov)
         m.param_vcov  # cached at estimation time
     else
         # EGARCH parameters are all unconstrained in optimization space
@@ -504,7 +504,7 @@ function StatsAPI.stderror(m::EGARCHModel{T}; cov_type::Symbol=:robust) where {T
         obj = params -> _egarch_negloglik(params, m.y, p, q)
         try
             H = _numerical_hessian(obj, params_opt)
-            if cov_type in (:robust, :qmle, :sandwich, :bw)
+            if cov_type === :robust
                 S = ForwardDiff.jacobian(θ -> _egarch_loglik_contribs(θ, m.y, p, q), params_opt)
                 _qmle_sandwich_cov(H, S)
             else
@@ -619,17 +619,17 @@ function StatsAPI.stderror(m::GJRGARCHModel{T}; cov_type::Symbol=:robust) where 
     p, q = m.p, m.q
     n_params = 2 + 2q + p
 
-    cov_type in (:robust, :qmle, :sandwich, :bw, :hessian, :opg_hessian) ||
+    cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
-    C_opt = if cov_type in (:robust, :qmle, :sandwich, :bw) && all(isfinite, m.param_vcov)
+    C_opt = if cov_type === :robust && all(isfinite, m.param_vcov)
         m.param_vcov  # cached at estimation time
     else
         params_opt = vcat(m.mu, log(m.omega), log.(m.alpha), log.(m.gamma), log.(m.beta))
         obj = params -> _gjr_negloglik(params, m.y, p, q)
         try
             H = _numerical_hessian(obj, params_opt)
-            if cov_type in (:robust, :qmle, :sandwich, :bw)
+            if cov_type === :robust
                 S = ForwardDiff.jacobian(θ -> _gjr_loglik_contribs(θ, m.y, p, q), params_opt)
                 _qmle_sandwich_cov(H, S)
             else
@@ -828,15 +828,15 @@ map `coef_map(free)` of the free optimization parameters. Uses the cached
 function _volatility_delta_se(m, ncoef::Int, cov_type::Symbol,
                               coef_map, free_reconstruct, negll, contribs)
     T = eltype(m.y)
-    cov_type in (:robust, :qmle, :sandwich, :bw, :hessian, :opg_hessian) ||
+    cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
     free = free_reconstruct()
-    V = if cov_type in (:robust, :qmle, :sandwich, :bw) && all(isfinite, m.param_vcov)
+    V = if cov_type === :robust && all(isfinite, m.param_vcov)
         m.param_vcov
     else
         try
             H = _numerical_hessian(negll, free)
-            if cov_type in (:robust, :qmle, :sandwich, :bw)
+            if cov_type === :robust
                 S = ForwardDiff.jacobian(contribs, free)
                 _qmle_sandwich_cov(H, S)
             else

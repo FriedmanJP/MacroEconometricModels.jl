@@ -425,7 +425,7 @@ end
         # Display half of the detector: flag down ⇒ warning, whatever the fit produced.
         m_pinned = MacroEconometricModels.NowcastBVAR{Float64}(
             m2.X_sm, m2.beta, m2.sigma, exp(5.0), m2.theta, m2.miu, m2.alpha,
-            m2.lags, m2.loglik, m2.nM, m2.nQ, m2.data, false)
+            m2.lags, m2.loglik, m2.nM, m2.nQ, m2.data, false, NaN, :conjugate, nothing)
         @test occursin("WARNING", sprint(show, m_pinned))
     end
 
@@ -516,19 +516,17 @@ end
         @test_throws ArgumentError nowcast_bvar(Yn, 3, 1; lags=2, theta_cross0=0.5)
         @test_throws ArgumentError nowcast_bvar(Yn, 3, 1; lags=2, prior=:bogus)
 
-        # (8) back-compat: the pre-#602 13-argument positional constructor still works
-        legacy = MEM.NowcastBVAR{Float64}(
+        # (8) legacy 13-arg positional constructor removed in v2 (#993)
+        @test_throws MethodError MEM.NowcastBVAR{Float64}(
             cj_fit.X_sm, cj_fit.beta, cj_fit.sigma, cj_fit.lambda, cj_fit.theta,
             cj_fit.miu, cj_fit.alpha, cj_fit.lags, cj_fit.loglik, cj_fit.nM,
             cj_fit.nQ, cj_fit.data, cj_fit.converged)
-        @test legacy.prior == :conjugate
-        @test isnan(legacy.theta_cross)
 
         # (9) box-edge warning names the edge that was actually hit
         pinned_lo = MEM.NowcastBVAR{Float64}(
             ml_fit.X_sm, ml_fit.beta, ml_fit.sigma, ml_fit.lambda, ml_fit.theta,
             ml_fit.miu, exp(-5.0), ml_fit.lags, ml_fit.loglik, ml_fit.nM, ml_fit.nQ,
-            ml_fit.data, false, exp(-5.0), :litterman)
+            ml_fit.data, false, exp(-5.0), :litterman, nothing)
         s_lo = sprint(show, pinned_lo)
         @test occursin("floor", s_lo)
         @test occursin("theta_cross", s_lo)
@@ -536,7 +534,7 @@ end
         pinned_hi = MEM.NowcastBVAR{Float64}(
             ml_fit.X_sm, ml_fit.beta, ml_fit.sigma, exp(5.0), ml_fit.theta,
             ml_fit.miu, ml_fit.alpha, ml_fit.lags, ml_fit.loglik, ml_fit.nM, ml_fit.nQ,
-            ml_fit.data, false, ml_fit.theta_cross, :litterman)
+            ml_fit.data, false, ml_fit.theta_cross, :litterman, nothing)
         s_hi = sprint(show, pinned_hi)
         @test occursin("ceiling", s_hi)
         @test occursin("lambda", s_hi)

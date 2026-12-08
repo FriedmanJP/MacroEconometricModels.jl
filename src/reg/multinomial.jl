@@ -68,13 +68,6 @@ struct MultinomialLogitModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     depvar::String
 end
 
-MultinomialLogitModel{T}(y, X, beta, vcov_mat, fitted, loglik, loglik_null, pseudo_r2,
-                         aic, bic, varnames, categories, converged, iterations,
-                         cov_type) where {T<:AbstractFloat} =
-    MultinomialLogitModel{T}(y, X, beta, vcov_mat, fitted, loglik, loglik_null, pseudo_r2,
-                             aic, bic, varnames, categories, converged, iterations,
-                             cov_type, "y")
-
 # =============================================================================
 # Softmax with log-sum-exp trick
 # =============================================================================

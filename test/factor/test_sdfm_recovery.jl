@@ -94,7 +94,7 @@ end
     end
 
     if !FAST
-        @testset "FGLR recovers r>q DGP; gdfm_var does not" begin
+        @testset "FGLR recovers r>q DGP; legacy gdfm_var removed" begin
             rng = Random.Xoshiro(72602)
             T_obs, N, q, rstat = 500, 60, 2, 4
             Φ = [0.5 0.0; 0.1 0.4]
@@ -130,10 +130,8 @@ end
                 k = argmax(abs.(c))
                 @test abs(c[k]) > 0.9
             end
-            sdfm_g = estimate_structural_dfm(X, q; method=:gdfm_var,
+            @test_throws ArgumentError estimate_structural_dfm(X, q; method=:gdfm_var,
                 identification=:cholesky, p=1, H=12, standardize=false)
-            est_g = _align_irf_columns(irf(sdfm_g, 12).values, true_irf)
-            @test _rel_rmse(est_g, true_irf) >= 0.15
         end
 
         @testset "proxy identification recovers the instrumented shock" begin

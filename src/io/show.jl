@@ -267,19 +267,6 @@ function Base.show(io::IO, r::RASResult)
         alignment=[:l, :r])
 end
 
-function Base.show(io::IO, bf::BaqaeeFarhiResult)
-    if get(io, :compact, false)
-        print(io, "BaqaeeFarhiResult($(length(bf.sectors)) sectors)")
-        return
-    end
-    data = hcat(bf.sectors, _fmt.(bf.domar), _fmt.(bf.influence),
-                _fmt.(bf.upstreamness))
-    _pretty_table(io, data;
-        title="Baqaee & Farhi (2019) IO Decomposition",
-        column_labels=["Sector", "Domar λ", "Influence", "Upstreamness"],
-        alignment=[:l, :r, :r, :r])
-end
-
 function Base.show(io::IO, net::ProductionNetwork)
     if get(io, :compact, false)
         print(io, "ProductionNetwork(:$(net.nests), n=$(net.n), M=$(net.M), F=$(net.F))")

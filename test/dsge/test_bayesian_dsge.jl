@@ -371,7 +371,8 @@ end
         Float64[0.3, 0.25],
         0.0,
         MacroEconometricModels.PFWorkspace{Float64}[],
-        Matrix{Float64}(I(n_params))
+        Matrix{Float64}(I(n_params)),
+        0, 0, 2.38 / sqrt(Float64(n_params))
     )
 
     @test size(state.theta_particles) == (n_params, N_smc)
@@ -1168,7 +1169,7 @@ end
     td = reshape(vcat(fill(0.5, 20), fill(1.5, 20)), 40, 1)
     prior = MacroEconometricModels.DSGEPrior{Float64}([:ρ], [Uniform(0.0, 2.0)], [0.0], [2.0])
     post = BayesianDSGE{Float64}(td, zeros(n), [:ρ], prior, 0.0, :smc, 0.5,
-        Float64[], Float64[], spec, sol, ss)   # 12-arg compat ctor
+        Float64[], Float64[], spec, sol, ss, 0, 0, :posterior_mean)
     Y = @test_warn r"dropped" posterior_predictive(post, 30; T_periods=25,
         rng=Random.Xoshiro(9))
     @test size(Y, 1) < 30                                    # dropped, not zero-filled to 30
@@ -2061,7 +2062,8 @@ end
     state = MacroEconometricModels.SMCState{Float64}(
         copy(theta), copy(lw0), randn(rng, Np), randn(rng, Np),
         Float64[0.0, 1.0], Float64[], Float64[], 0.0,
-        MacroEconometricModels.PFWorkspace{Float64}[], Matrix{Float64}(I, np, np))
+        MacroEconometricModels.PFWorkspace{Float64}[], Matrix{Float64}(I, np, np),
+        0, 0, 2.38 / sqrt(Float64(np)))
 
     # weighted median of param 1 on the pre-resample particle set
     w = exp.(lw0 .- lse(lw0))
@@ -2079,7 +2081,8 @@ end
     state_u = MacroEconometricModels.SMCState{Float64}(
         copy(theta), fill(-log(Float64(Np)), Np), zeros(Np), zeros(Np),
         Float64[0.0, 1.0], Float64[], Float64[], 0.0,
-        MacroEconometricModels.PFWorkspace{Float64}[], Matrix{Float64}(I, np, np))
+        MacroEconometricModels.PFWorkspace{Float64}[], Matrix{Float64}(I, np, np),
+        0, 0, 2.38 / sqrt(Float64(np)))
     @test MacroEconometricModels._terminal_resample!(state_u, Np, Random.Xoshiro(1)) == false
 end
 
@@ -2238,7 +2241,8 @@ end
         copy(thetas), fill(-log(Float64(N)), N),
         fill(SENTINEL, N), zeros(N),          # stale (old-N_x) sentinel likelihoods
         Float64[0.0, 1.0], Float64[], Float64[], 0.0,
-        MacroEconometricModels.PFWorkspace{Float64}[], Matrix{Float64}(I, 1, 1))
+        MacroEconometricModels.PFWorkspace{Float64}[], Matrix{Float64}(I, 1, 1),
+        0, 0, 2.38)
 
     MacroEconometricModels._exchange_step!(
         state, spec, [:ρ], [:y], merr, :gensys, NamedTuple(),
@@ -5347,7 +5351,7 @@ end
     lw_init = fill(-log(12.0), 12)
     pool_ex = [M._allocate_pf_workspace(Float64, 1, 1, 1, 40; T_obs=20)]
     st_ex = M.SMCState{Float64}(copy(tp), copy(lw_init), copy(ll_init), zeros(12),
-        [0.0, 0.5], Float64[], Float64[], 0.0, pool_ex, fill(0.01, 1, 1))
+        [0.0, 0.5], Float64[], Float64[], 0.0, pool_ex, fill(0.01, 1, 1), 0, 0, 2.38)
     M._exchange_step!(st_ex, spec_ar, [:rho], [:y], [0.02], :gensys, NamedTuple(),
         pool_ex, data_ar, 20, Xoshiro(9504))
     @test isfinite(st_ex.log_marginal_likelihood)
@@ -5450,22 +5454,22 @@ end
     @test M._resolve_n_screen(nothing, 500) == 100
     @test M._resolve_n_screen(nothing, 16) == 8
 
-    # _adapt_proposal_scale! & SMCState backward-compatible constructors
-    st10 = M.SMCState{Float64}(zeros(4, 10), zeros(10), zeros(10), zeros(10), [0.0],
+    # _adapt_proposal_scale! & canonical 13-arg SMCState constructor (legacy 10/12-arg shims removed in v2 #993)
+    st13 = M.SMCState{Float64}(zeros(4, 10), zeros(10), zeros(10), zeros(10), [0.0],
+        Float64[], Float64[], 0.0, M.PFWorkspace{Float64}[], Matrix{Float64}(I, 4, 4),
+        0, 0, 2.38 / 2.0)
+    @test st13.c_scale ≈ 2.38 / 2.0
+    @test_throws MethodError M.SMCState{Float64}(zeros(4, 10), zeros(10), zeros(10), zeros(10), [0.0],
         Float64[], Float64[], 0.0, M.PFWorkspace{Float64}[], Matrix{Float64}(I, 4, 4))
-    @test st10.c_scale ≈ 2.38 / 2.0
-    st12 = M.SMCState{Float64}(zeros(4, 10), zeros(10), zeros(10), zeros(10), [0.0],
-        Float64[], Float64[], 0.0, M.PFWorkspace{Float64}[], Matrix{Float64}(I, 4, 4), 1, 2)
-    @test st12.c_scale ≈ 2.38 / 2.0
-    c0 = st10.c_scale
-    @test M._adapt_proposal_scale!(st10, 0.25) ≈ c0
-    @test M._adapt_proposal_scale!(st10, 0.05) < c0
-    st10.c_scale = c0
-    @test M._adapt_proposal_scale!(st10, 0.70) > c0
-    st10.c_scale = 0.051
-    @test M._adapt_proposal_scale!(st10, 0.0; c_min=0.05) == 0.05
-    st10.c_scale = 4.99
-    @test M._adapt_proposal_scale!(st10, 1.0; c_max=5.0) == 5.0
+    c0 = st13.c_scale
+    @test M._adapt_proposal_scale!(st13, 0.25) ≈ c0
+    @test M._adapt_proposal_scale!(st13, 0.05) < c0
+    st13.c_scale = c0
+    @test M._adapt_proposal_scale!(st13, 0.70) > c0
+    st13.c_scale = 0.051
+    @test M._adapt_proposal_scale!(st13, 0.0; c_min=0.05) == 0.05
+    st13.c_scale = 4.99
+    @test M._adapt_proposal_scale!(st13, 1.0; c_max=5.0) == 5.0
 
     # Multi-chain MH (n_chains=2) + multi-chain diagnostics + post-estimation threaded parity
     res_mc = _suppress_warnings() do

@@ -522,7 +522,7 @@ end
                                           ["y1", "y2"], ["s1", "s2"], :bootstrap)
         bir = MEM.BayesianImpulseResponse{Float64}(randn(rng, H, 2, 2, 3), vals, H,
                                                   ["y1", "y2"], ["s1", "s2"],
-                                                  [0.16, 0.5, 0.84])
+                                                  [0.16, 0.5, 0.84], nothing, 0, 0, 0)
         @test !isempty(sprint(show, ir))
         @test !isempty(sprint(show, bir))
     end

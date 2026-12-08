@@ -194,7 +194,7 @@ end
         q = cat(pe .- 1, pe, pe .+ 1; dims=4)
         bhd = MEM.BayesianHistoricalDecomposition{Float64}(
             q, pe, zeros(4, 3, 3), zeros(4, 3), zeros(4, 2), zeros(4, 3),
-            4, ["y1", "y2", "y3"], ["e1", "e2"], [0.16, 0.5, 0.84], :cholesky)
+            4, ["y1", "y2", "y3"], ["e1", "e2"], [0.16, 0.5, 0.84], :cholesky, 0, 0, 0)
         blt = long_table(bhd)
         @test names(blt) == ["time", "variable", "shock", "value", "lower", "upper"]
         @test nrow(blt) == 4 * 3 * 2
@@ -208,7 +208,7 @@ end
         pe = reshape(collect(1.0:24.0) ./ 100, 2, 2, 6)
         q = cat(pe .- 0.01, pe, pe .+ 0.01; dims=4)
         bf = MEM.BayesianFEVD{Float64}(
-            q, pe, 6, ["y1", "y2"], ["e1", "e2"], [0.16, 0.5, 0.84])
+            q, pe, 6, ["y1", "y2"], ["e1", "e2"], [0.16, 0.5, 0.84], 0, 0, 0)
         lt = long_table(bf)
         @test names(lt) == ["horizon", "variable", "shock", "value", "lower", "upper"]
         @test nrow(lt) == 6 * 2 * 2
@@ -226,7 +226,8 @@ end
         bc = reshape(collect(1.0:20.0) ./ 100, 2, 2, 5)
         se = fill(0.05, 2, 2, 5)
         lp = MEM.LPFEVD{Float64}(raw, bc, se, bc .- 0.1, bc .+ 0.1,
-                                 :r2, 5, 200, 0.95, true, ["y1", "y2"], ["e1", "e2"])
+                                 :r2, 5, 200, 0.95, true, ["y1", "y2"], ["e1", "e2"],
+                                 200, 200, 0)
         lt = long_table(lp)
         @test names(lt) == ["horizon", "variable", "shock", "value", "se", "lower", "upper"]
         @test nrow(lt) == 5 * 2 * 2
@@ -463,7 +464,7 @@ end
             [[1.0, 2.0, 3.0]], [[0.1, 0.2, 0.3]], [[1.1, 2.1, 3.1]], [[0.15, 0.25, 0.35]],
             [hcat([1.0, 2.0, 3.0], [1.2, 2.2, 3.2])], nothing,
             [0.5], ["mp"], zeros(3), 0.01, nothing, true, "taylor", 3,
-            [0.16, 0.84], 100, 0)
+            [0.16, 0.84], 100, 0, NaN, NaN, NaN)
         dp = DataFrame(pc)
         @test names(dp) == [
             "period", "variable", "role", "baseline",
@@ -886,7 +887,7 @@ end
         bp = MEM.BaiPerronResult{Float64}(
             1, [50], [(45, 55)], [[1.0], [2.0]], [[0.1], [0.1]],
             [12.0, 8.0], [0.001, 0.02], [5.0], [0.1], [100.0, 90.0, 92.0],
-            [101.0, 92.0, 95.0], 0.15, 100)
+            [101.0, 92.0, 95.0], 0.15, 100, 0.95, nothing)
         dbp = DataFrame(bp)
         @test dbp.test ==
             ["Bai-Perron sup-F(1)", "Bai-Perron sup-F(2)", "Bai-Perron seq(2|1)"]

@@ -533,17 +533,6 @@ struct PolicyCounterfactual{T<:AbstractFloat} <: AbstractCounterfactual
     foc_norm::T
 end
 
-# Backward-compatible constructor (CF-10 rule counterfactuals: no loss accounting)
-PolicyCounterfactual{T}(outcomes, instruments, x_base, z_base, x_cf, z_cf,
-                        x_bands, z_bands, nu, shock_labels, error_path,
-                        rel_residual, rel_residual_bands, spanned, rule_name,
-                        H, quantile_levels, n_draws_used, n_draws_failed) where {T<:AbstractFloat} =
-    PolicyCounterfactual{T}(outcomes, instruments, x_base, z_base, x_cf, z_cf,
-                            x_bands, z_bands, nu, shock_labels, error_path,
-                            rel_residual, rel_residual_bands, spanned, rule_name,
-                            H, quantile_levels, n_draws_used, n_draws_failed,
-                            T(NaN), T(NaN), T(NaN))
-
 """
     CounterfactualMoments{T<:AbstractFloat} <: AbstractCounterfactual
 

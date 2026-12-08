@@ -196,17 +196,16 @@ end
 end
 
 # =============================================================================
-# BVAR process_posterior_samples with deprecated wrapper
+# BVAR process_posterior_samples canonical signature
 # =============================================================================
 
-@testset "process_posterior_samples deprecated wrapper" begin
+@testset "process_posterior_samples canonical signature" begin
     rng = Xoshiro(7040)  # DGP-02: explicit rng
     Y = randn(rng, 50, 2)
     post = estimate_bvar(Y, 1; n_draws=10, rng=rng)
 
-    # The deprecated (post, p, n, func) signature should still work
     results, n_samples = MacroEconometricModels.process_posterior_samples(
-        post, post.p, post.n,
+        post,
         (m, Q, h) -> MacroEconometricModels.compute_irf(m, Q, h);
         horizon=5, method=:cholesky
     )

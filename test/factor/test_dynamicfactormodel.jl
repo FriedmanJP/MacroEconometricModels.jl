@@ -307,7 +307,7 @@ using MacroEconometricModels
         model = estimate_dynamic_factors(X, r, p)
 
         h = 6
-        fc = forecast(model, h; ci=true, conf_level=0.90)
+        fc = forecast(model, h; ci_method=:theoretical, conf_level=0.90)
 
         @test size(fc.factors) == (h, r)
         @test size(fc.observables) == (h, N)

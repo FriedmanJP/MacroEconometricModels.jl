@@ -859,11 +859,11 @@ end
         end
     end
 
-    @testset "haar_orthogonal" begin
+    @testset "generate_Q (Haar orthogonal)" begin
         rng = Xoshiro(88888)  # DGP-02: explicit rng
 
         for n in [2, 3, 4, 5]
-            Q = MacroEconometricModels.haar_orthogonal(n, Float64)
+            Q = MacroEconometricModels.generate_Q(n, Float64)
 
             # Should be orthogonal
             @test size(Q) == (n, n)
@@ -875,7 +875,7 @@ end
                 @test abs(norm(Q[:, j]) - 1.0) < 1e-10
             end
         end
-        @test MacroEconometricModels.haar_orthogonal === MacroEconometricModels.generate_Q
+        @test !isdefined(MacroEconometricModels, :haar_orthogonal)
     end
 
     @testset "_check_zero_restrictions" begin
@@ -975,12 +975,14 @@ end
 
         Phi = MacroEconometricModels._compute_ma_coefficients(model, 5)
         L = safe_cholesky(model.Sigma)
-        Q = MacroEconometricModels.haar_orthogonal(n, Float64)
+        Q = MacroEconometricModels.generate_Q(n, Float64)
 
-        # No zero restrictions - backward-compatible 4-arg form should return 1
+        # No zero restrictions - canonical 6-arg form returns 1 (4-arg shim removed in v2 #993)
         restrictions_no_zeros = SVARRestrictions(ZeroRestriction[], SignRestriction[], n, n)
-        w1 = MacroEconometricModels._compute_importance_weight(Q, restrictions_no_zeros, Phi, L)
+        setup_no_zeros = MacroEconometricModels._AriasSVARSetup(restrictions_no_zeros, n, Float64; rng=rng)
+        w1 = MacroEconometricModels._compute_importance_weight(Q, model, setup_no_zeros, restrictions_no_zeros, Phi, L)
         @test w1 ≈ 1.0
+        @test_throws MethodError MacroEconometricModels._compute_importance_weight(Q, restrictions_no_zeros, Phi, L)
 
         # With zero restrictions - new 6-arg form with model and setup
         zrs = [ZeroRestriction(2, 1, 0)]
@@ -1036,7 +1038,7 @@ end
         horizon = 5
         Phi = MacroEconometricModels._compute_ma_coefficients(model, horizon)
         L = safe_cholesky(model.Sigma)
-        Q = MacroEconometricModels.haar_orthogonal(n, Float64)
+        Q = MacroEconometricModels.generate_Q(n, Float64)
 
         irf = MacroEconometricModels._compute_irf_for_Q(model, Q, Phi, L, horizon)
 
@@ -1160,7 +1162,7 @@ end
         model = estimate_var(Y, p)
 
         L = safe_cholesky(model.Sigma)
-        Q = MacroEconometricModels.haar_orthogonal(n, Float64)
+        Q = MacroEconometricModels.generate_Q(n, Float64)
 
         # Forward: (B, L, Q) → (A0, Aplus)
         A0, Aplus = MacroEconometricModels._rf_to_struct(model.B, L, Q)
@@ -1606,17 +1608,23 @@ end
         @test isempty(String(take!(buf3)))
     end
 
-    @testset "back-compatible constructor derives the diagnostics" begin
+    @testset "effective sample size helper and report" begin
         restr = SVARRestrictions(2)
         nd = 200
         degen = vcat(1.0, fill(1e-8, nd - 1))
+        w_degen = degen ./ sum(degen)
+        ess_d = MacroEconometricModels._effective_sample_size(w_degen)
         ad = AriasSVARResult{Float64}([randn(rng, 2, 2) for _ in 1:nd], randn(rng, nd, 4, 2, 2),
-                                      degen ./ sum(degen), 0.5, restr)
+                                      w_degen, 0.5, restr, ess_d, ess_d / nd,
+                                      ["Var 1", "Var 2"], ["Shock 1", "Shock 2"], 0, 0, 0.0, 0.0)
         @test ad.ess ≈ 1.0 atol = 1e-4
         @test ad.ess_fraction ≈ ad.ess / nd
 
+        w_unif = fill(0.1, 10)
+        ess_u = MacroEconometricModels._effective_sample_size(w_unif)
         unif = AriasSVARResult{Float64}([randn(rng, 2, 2) for _ in 1:10], randn(rng, 10, 4, 2, 2),
-                                        fill(0.1, 10), 0.5, restr)
+                                        w_unif, 0.5, restr, ess_u, ess_u / 10,
+                                        ["Var 1", "Var 2"], ["Shock 1", "Shock 2"], 0, 0, 0.0, 0.0)
         @test unif.ess ≈ 10.0
         @test unif.ess_fraction ≈ 1.0
     end
@@ -1624,7 +1632,8 @@ end
     @testset "report surfaces the effective sample" begin
         restr = SVARRestrictions(2)
         ad = AriasSVARResult{Float64}([randn(rng, 2, 2) for _ in 1:20], randn(rng, 20, 4, 2, 2),
-                                      fill(0.05, 20), 0.5, restr)
+                                      fill(0.05, 20), 0.5, restr, 20.0, 1.0,
+                                      ["Var 1", "Var 2"], ["Shock 1", "Shock 2"], 0, 0, 0.0, 0.0)
         buf = IOBuffer()
         show(buf, ad)
         out = String(take!(buf))
@@ -1819,7 +1828,8 @@ end
         idx = findall(keep)
         irf_e = s_s.irf_draws[idx, :, :, :]
         s_e = SignIdentifiedSet{Float64}(s_s.Q_draws[idx], irf_e, n_keep, s_s.n_total,
-                                         n_keep / s_s.n_total, s_s.variables, s_s.shocks)
+                                         n_keep / s_s.n_total, s_s.variables, s_s.shocks,
+                                         fill(1.0 / n_keep, n_keep), Float64(n_keep), 1.0, nothing)
         lo_s, hi_s = irf_bounds(s_s)
         lo_b, hi_b = irf_bounds(s_e)
         @test all((hi_b .- lo_b) .<= (hi_s .- lo_s) .+ 1e-12)
@@ -2364,19 +2374,11 @@ end
         @test r1.weights_elapsed > 0  # zeros → volume-element weight
     end
 
-    @testset "elapsed fields and back-compat constructors" begin
+    @testset "elapsed fields" begin
         rng = Xoshiro(75621)  # DGP-02: explicit rng (was leaking scope)
         restr = SVARRestrictions(2)
-        ad = AriasSVARResult{Float64}([randn(rng, 2, 2) for _ in 1:4], randn(rng, 4, 3, 2, 2),
-                                      fill(0.25, 4), 0.5, restr)
-        @test ad.elapsed == 0
-        @test ad.weights_elapsed == 0
-        ad2 = AriasSVARResult{Float64}([randn(rng, 2, 2)], randn(rng, 1, 3, 2, 2), [1.0], 1.0, restr,
-                                       1.0, 1.0, ["y1", "y2"], 0, 0)
-        @test ad2.elapsed == 0
-        @test ad2.weights_elapsed == 0
         ad3 = AriasSVARResult{Float64}([randn(rng, 2, 2)], randn(rng, 1, 3, 2, 2), [1.0], 1.0, restr,
-                                       1.0, 1.0, ["y1", "y2"], 0, 0, 0.12, 0.04)
+                                       1.0, 1.0, ["y1", "y2"], ["Shock 1", "Shock 2"], 0, 0, 0.12, 0.04)
         @test ad3.elapsed ≈ 0.12
         @test ad3.weights_elapsed ≈ 0.04
 
