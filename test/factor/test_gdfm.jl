@@ -1452,7 +1452,7 @@ end
         nc = nowcast_gdfm(gdfm_clean, X_nan, 0)
         @test nc isa GDFMNowcastResult{Float64}
         @test fieldnames(GDFMNowcastResult) == (
-            :nowcast, :se, :panel_imputed, :horizon, :n_lags, :observed_mask, :varnames)
+            :nowcast, :se, :panel_imputed, :horizon, :n_lags, :observed_mask, :varnames, :dates)
         @test length(nc.nowcast) == N
         @test length(nc.se) == N
         @test size(nc.panel_imputed) == size(X_nan)

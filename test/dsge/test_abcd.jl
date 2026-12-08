@@ -8,6 +8,7 @@ using Test
 using MacroEconometricModels
 using LinearAlgebra
 using Random
+using Logging
 
 if !@isdefined(FAST)
     const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
@@ -1062,7 +1063,7 @@ end
         @test !(ir_wold.values ≈ irf(abcd_fv, 8).values)
 
         # Upgraded forecast_sufficiency on unit-root FVRSW runs with zero warnings
-        fs_fv = @test_nowarn forecast_sufficiency(sol_fv, [:y_m_c]; H=20)
+        fs_fv = @test_logs min_level=Logging.Warn forecast_sufficiency(sol_fv, [:y_m_c]; H=20)
         @test fs_fv isa ForecastSufficiency{Float64}
         @test !fs_fv.invertible
         @test fs_fv.one_step_ratio[1] ≈ 1.44 atol=1e-11  # 1.0 / (25/36) = 36/25
@@ -1384,7 +1385,7 @@ end
         # x_{t+1} = c + Phi1 x_t + L w_{t+1}, y_{t+1} = c + Phi1 x_t + L w_{t+1}
         sys_var1 = ABCDSystem(Phi1_true, L_true, Phi1_true, L_true;
                               c_state=c_true, d_obs=c_true, obs_names=[:x1, :x2])
-        pvar = @test_nowarn population_var(sys_var1, 2; n_obs_effective=500)
+        pvar = @test_logs min_level=Logging.Warn population_var(sys_var1, 2; n_obs_effective=500)
         @test pvar isa VARModel{Float64}
         @test pvar.p == 2
         @test effective_nobs(pvar) == 500
@@ -1409,8 +1410,8 @@ end
         @test compute_Q(pvar, :long_run)' * compute_Q(pvar, :long_run) ≈ I(2) atol=1e-10
 
         io = IOBuffer()
-        @test_nowarn report(io, pvar)
-        df_pv = @test_nowarn DataFrame(pvar)
+        @test_logs min_level=Logging.Warn report(io, pvar)
+        df_pv = @test_logs min_level=Logging.Warn DataFrame(pvar)
         @test nrow(df_pv) == 2 * (1 + 2 * 2)
 
         # Zero-state system (n == 0)
@@ -1620,7 +1621,7 @@ end
         end
         sol_fv = solve(spec_fv; method=:gensys)
 
-        res_fv = @test_nowarn search_invertible_observables(sol_fv, 1)
+        res_fv = @test_logs min_level=Logging.Warn search_invertible_observables(sol_fv, 1)
         res_def = search_invertible_observables(sol_fv)
         @test res_fv isa ObservableSearchResult{Float64}
         @test res_def.k == 1
@@ -1650,7 +1651,7 @@ end
         @test MEM.Tables.rowaccess(typeof(res_fv))
         sch = MEM.Tables.schema(res_fv)
         @test sch.names == (:observables, :is_invertible, :rho, :min_R2, :mean_R2, :cond_D, :status)
-        df = @test_nowarn DataFrame(res_fv)
+        df = @test_logs min_level=Logging.Warn DataFrame(res_fv)
         @test nrow(df) == 3
         @test names(df) == ["observables", "is_invertible", "rho", "min_R2", "mean_R2", "cond_D", "status"]
         @test df.is_invertible == [true, true, false]

@@ -21,6 +21,7 @@ end
         glp = optimize_hyperparameters_glp(Yg, 1; starts=1, max_iter=40, verbose=false)
         glp2 = _assert_roundtrip(glp)
         _assert_report_equal(glp, glp2)
+        _assert_plot_equal(glp, glp2)
         @test glp2.hyper isa MinnesotaHyperparameters{Float64}
         @test glp2.hyper.tau == glp.hyper.tau
     end
@@ -51,6 +52,7 @@ end
                               n_draws=12, n_burn=12, rng=Xoshiro(4))
         post2 = _assert_roundtrip(post)
         _assert_report_equal(post, post2)
+        _assert_plot_equal(post, post2)
         r1, r2 = irf(post, 4), irf(post2, 4)
         @test _deep_equal(r1.point_estimate, r2.point_estimate)
     end
@@ -65,6 +67,7 @@ end
         @test _MEM._infer_float_param(args) === Float64
         post2 = _assert_roundtrip(post)
         _assert_report_equal(post, post2)
+        _assert_plot_equal(post, post2)
         r1 = irf(post, 4; n_draws=8)
         r2 = irf(post2, 4; n_draws=8)
         @test _deep_equal(r1.point_estimate, r2.point_estimate)

@@ -129,7 +129,7 @@ function render_png(p::Union{PlotOutput,AbstractVector{PlotOutput},Tuple{Vararg{
         end
         push!(args, "-", png_path)
         cmd = `$(resvg_jll.resvg()) $args`
-        run(pipeline(IOBuffer(svg), cmd))
+        run(pipeline(cmd; stdin=IOBuffer(svg), stdout=devnull, stderr=devnull))
         read(png_path)
     end
     return _inject_png_phys(raw, dpi)
@@ -154,7 +154,7 @@ function render_pdf(p::Union{PlotOutput,AbstractVector{PlotOutput},Tuple{Vararg{
         pdf_path = joinpath(d, "plot.pdf")
         write(svg_path, svg)
         cmd = addenv(`$(svg2pdf_jll.svg2pdf()) $svg_path $pdf_path`, "XDG_DATA_HOME" => xdir)
-        run(cmd)
+        run(pipeline(cmd; stdin=devnull, stdout=devnull, stderr=devnull))
         read(pdf_path)
     end
 end

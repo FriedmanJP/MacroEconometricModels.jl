@@ -18,8 +18,8 @@ complete `MacroModelError` diagnostic hierarchy with automated lint gates.
 
 - **Pure-Julia Scene IR, Font Metrics & SVG 1.1 Renderer (`#954`–`#957`)**: Added
   `resvg_jll` (`0.48`, MIT/Apache-2.0), `svg2pdf_jll` (`0.10`, MIT), and vendored DejaVu Sans
-  fonts (`src/plotting/assets/fonts/`, Bitstream Vera / Public Domain; total uncompressed
-  footprint ~10.7 MB, GPL-3.0-only compatible). Introduced an immutable scene IR
+  fonts (`src/plotting/assets/fonts/`, Bitstream Vera / Public Domain; uncompressed footprint
+  ~10.7 MB macOS ARM64 / ~16.8 MB Linux x64 / ~23.3 MB Windows x64, GPL-3.0-only compatible). Introduced an immutable scene IR
   (`_FigureSpec` and 12 `_PanelSpec` subtypes), bundled glyph metrics, pure-Julia SVG 1.1
   renderers for all 12 panel primitives, and a multi-panel grid composer (`render_svg`).
 - **Self-Contained PNG/PDF Export, Extension-Aware `save_plot` & Rich MIME (`#958`–`#961`)**:

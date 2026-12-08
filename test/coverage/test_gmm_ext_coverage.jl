@@ -324,7 +324,8 @@ end
         @test occursin("Converged", str)
         @test occursin("No", str)  # converged = false
         # Just-identified: no Hansen J-test block
-        @test !occursin("Hansen J-test", str)
+        @test !occursin("Hansen J(", str)
+        @test occursin("Overid. df", str)
     end
 
     @testset "SMMModel show with overidentified (J-test block)" begin
@@ -341,9 +342,10 @@ end
         io = IOBuffer()
         show(io, smm)
         str = String(take!(io))
-        @test occursin("Hansen J-test", str)
-        @test occursin("J-statistic", str)
-        @test occursin("P-value", str)
+        @test occursin("Hansen J(2)", str)
+        @test occursin("2.5000", str)
+        @test occursin("Prob > J", str)
+        @test occursin("0.2800", str)
     end
 
     @testset "autocovariance_moments with integer input" begin

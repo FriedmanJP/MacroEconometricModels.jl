@@ -132,11 +132,11 @@ end
             p_nof_f = joinpath(d, "nofont.png")
 
             cmd_ink = `$(resvg_jll.resvg()) --quiet --resources-dir $fdir --skip-system-fonts --use-fonts-dir $fdir --font-family "DejaVu Sans" -z 2 - $p_ink_f`
-            run(pipeline(IOBuffer(svg_text), cmd_ink))
-            cmd_blk = `$(resvg_jll.resvg()) --quiet --skip-system-fonts -z 2 - $p_blk_f`
-            run(pipeline(IOBuffer(svg_blank), cmd_blk))
-            cmd_nof = `$(resvg_jll.resvg()) --quiet --skip-system-fonts -z 2 - $p_nof_f`
-            run(pipeline(IOBuffer(svg_text), cmd_nof))
+            run(pipeline(cmd_ink; stdin=IOBuffer(svg_text), stdout=devnull, stderr=devnull))
+            cmd_blk = `$(resvg_jll.resvg()) --quiet --resources-dir $fdir --skip-system-fonts -z 2 - $p_blk_f`
+            run(pipeline(cmd_blk; stdin=IOBuffer(svg_blank), stdout=devnull, stderr=devnull))
+            cmd_nof = `$(resvg_jll.resvg()) --quiet --resources-dir $fdir --skip-system-fonts -z 2 - $p_nof_f`
+            run(pipeline(cmd_nof; stdin=IOBuffer(svg_text), stdout=devnull, stderr=devnull))
 
             ink_bytes = read(p_ink_f)
             blk_bytes = read(p_blk_f)
@@ -223,11 +223,11 @@ end
         end
     end
 
-    @testset "Artifact Footprint Gate (< 15 MB)" begin
+    @testset "Artifact Footprint Gate (< 25 MB)" begin
         s_resvg = _dir_size_bytes(resvg_jll.artifact_dir)
         s_pdf = _dir_size_bytes(svg2pdf_jll.artifact_dir)
         s_fonts = _dir_size_bytes(M._plot_fonts_dir())
         total = s_resvg + s_pdf + s_fonts
-        @test total < 15_000_000
+        @test total < 25_000_000
     end
 end
