@@ -178,3 +178,31 @@ Subtypes: `StateSpaceModel` (general single-block observation/state system with
 prediction-error-decomposition MLE, filtering, RTS smoothing, and forecasting).
 """
 abstract type AbstractStateSpaceModel{T<:AbstractFloat} <: StatsAPI.StatisticalModel end
+
+# =============================================================================
+# Abstract Types - Structural Macro Models (DSL-01, #997)
+# =============================================================================
+
+"""
+    AbstractStructuralModel <: StatsAPI.StatisticalModel
+
+Abstract supertype for structural macroeconomic models (`Economy`, rational
+inattention models, heterogeneous-agent economies, and external extensions).
+"""
+abstract type AbstractStructuralModel <: StatsAPI.StatisticalModel end
+
+"""
+    AbstractStructuralSolution
+
+Abstract supertype for solved structural model dynamics (perturbation, projection,
+sequence-space Jacobian, rational inattention, or global solutions).
+"""
+abstract type AbstractStructuralSolution end
+
+"""
+    AbstractTransition
+
+Abstract supertype for deterministic transition paths (perfect foresight,
+MIT-shock sequence-space transitions, and dynamic rational inattention paths).
+"""
+abstract type AbstractTransition end

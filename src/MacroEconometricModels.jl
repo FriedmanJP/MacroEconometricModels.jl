@@ -99,6 +99,7 @@ include("core/repro.jl")
 include("core/tolerances.jl")
 include("core/ci_defaults.jl")
 include("core/types.jl")
+include("core/information.jl")
 include("core/display.jl")
 include("core/kalman.jl")
 include("core/kalman_kernel.jl")
@@ -343,6 +344,12 @@ include("nowcast/bvar_nowcast.jl")
 include("nowcast/bridge.jl")
 include("nowcast/news.jl")
 include("nowcast/forecast.jl")
+
+# Structural Macro DSL & Multi-Level IR (DSL-01, #997)
+include("structural/dsl/protocols.jl")
+include("structural/dsl/ir.jl")
+include("structural/dsl/tape_kernel.jl")
+include("structural/dsl/passes.jl")
 
 # DSGE models
 include("dsge/ir.jl")             # ModelSpec + IR first — solution structs in types.jl hold ModelSpec
@@ -830,6 +837,36 @@ export balance_panel
 
 # Abstract type
 export AbstractDSGEModel
+export AbstractStructuralModel, AbstractStructuralSolution, AbstractTransition
+
+# Pillar 1 Information Structures (DSL-01, #997)
+export AbstractInformationStructure, AbstractInformationCost, ShannonEntropy
+export FullInformation, Shannon, StickyInformation, CognitiveDiscounting, NoisyChannel
+export information_capacity_nats, information_cost_per_nat, information_noise
+
+# Pillar 8 Structural DSL Protocols, Multi-Level IR & Kernels (DSL-01, #997)
+export AbstractBlock, AbstractAgentBlock, AbstractStochasticProcess
+export AbstractGrid, AbstractSolver, AbstractEstimator, AbstractIRPass
+export AbstractBlockCapability
+export HasFlatResiduals, HasFakeNewsSSJ, HasMitSSJ, HasMITTransition, HasPerturbation
+export HasGlobalVFI, HasReiter, HasWinberry, HasInformationFriction, HasRationalInattention
+export has_capability
+export block_name, block_ports, block_parameters, block_capabilities
+export block_steady_state, block_transition, validate_block_dag
+export ExpectationNode, SymExpr
+export sym_const, sym_var, sym_shock, sym_param, sym_ident, sym_ref, sym_call, sym_expect
+export parse_symexpr, to_expr
+export ParameterDecl, VariableDecl, ShockDecl, InformationDecl
+export EquationIR, ConstraintIR, CalibrationTargetIR, OptimizeIR, AgentStateDecl
+export BlockIR, AgentBlockIR, EconomyIR
+export EquationBlock, AgentBlock, Economy
+export AbstractResidualKernel, TapeOp, TapeKernel, PackedKernel
+export ParameterPartition, StructuralSparsity, CompiledEconomy
+export ScopePortCheckPass, ExpectationLiftPass, LogScaleTransformPass
+export CanonicalLagLeadPass, DependencyAndSparsityPass
+export default_passes, compile, residual, residual!
+export kernel_jacobians, kernel_hessian
+export economy_steady_state, economy_ssj_jacobian
 
 # Types
 export ModelSpec, NamedEquation, NoAgents, AbstractAgentSystem, ModelIR, HouseholdSystem
