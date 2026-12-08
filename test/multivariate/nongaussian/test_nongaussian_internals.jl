@@ -395,7 +395,7 @@ end
         @test size(vcov_mat) == (n_angles + ndp, n_angles + ndp)
         @test size(se_mat) == (n, n)
         @test all(se_mat .>= 0)
-        @test_throws ArgumentError MEM._nongaussian_vcov(params, model.U, L, n, :student_t; vcov_type=:invalid)
+        @test_throws ArgumentError MEM._nongaussian_vcov(params, model.U, L, n, :student_t; cov_type=:invalid)
 
         # n == 1 guard (n_angles == 0)
         Y1 = randn(rng, 60, 1)
@@ -423,7 +423,7 @@ end
         p3 = vcat(angles3, dp3)
 
         for vt in (:hessian, :sandwich, :opg)
-            vcov_mat, se_mat = MEM._nongaussian_vcov(p3, m3.U, L3, 3, :student_t; vcov_type=vt)
+            vcov_mat, se_mat = MEM._nongaussian_vcov(p3, m3.U, L3, 3, :student_t; cov_type=vt)
             vcov_angles = vcov_mat[1:3, 1:3]
             J_B = MEM.ForwardDiff.jacobian(
                 θ -> vec(Matrix(L3) * MEM._givens_to_orthogonal(θ, 3)), angles3)
@@ -432,7 +432,7 @@ end
         end
 
         # Verify full Jacobian captures off-diagonal angle covariances
-        vcov_h, se_h = MEM._nongaussian_vcov(p3, m3.U, L3, 3, :student_t; vcov_type=:hessian)
+        vcov_h, se_h = MEM._nongaussian_vcov(p3, m3.U, L3, 3, :student_t; cov_type=:hessian)
         vcov_ang = vcov_h[1:3, 1:3]
         @test maximum(abs.(vcov_ang - Diagonal(diag(vcov_ang)))) > 1e-6
         J_B = MEM.ForwardDiff.jacobian(
@@ -714,7 +714,7 @@ end
         r_cases = (
             (:student_t, m_t3, identify_student_t(m_t3; tol=1e-11, seed=8), 1e-10),
             (:pml, m_t3, identify_pml(m_t3; tol=1e-11, seed=8), 1e-10),
-            (:mixture_normal_asym, m_m3, identify_mixture_normal(m_m3; asymmetric=true, vcov_type=:opg, seed=8), 1e-10),
+            (:mixture_normal_asym, m_m3, identify_mixture_normal(m_m3; asymmetric=true, cov_type=:opg, seed=8), 1e-10),
             (:mixture_normal_asym, m_m3, identify_mixture_normal(m_m3; asymmetric=true, tol=1e-11, max_iter=1000, seed=8), 1e-8),
             (:skew_normal, m_sn3, identify_skew_normal(m_sn3; tol=1e-11, seed=8), 1e-10),
         )

@@ -283,7 +283,7 @@ function identify_sv_svar(
     shock_names::Union{Nothing,Vector{String}}=nothing,
     hetero::AbstractVector{Bool}=trues(size(Y, 2)),
     smoother::Symbol=:ksc,
-    maxiter::Int=500,
+    max_iter::Int=500,
     tol::Real=1e-3,
     b_iter::Int=5,
     gibbs_burn::Int=5,
@@ -321,7 +321,7 @@ function identify_sv_svar(
     Te >= 100 || throw(ArgumentError("need ≥ 100 usable observations (got T=$T0, p=$p)"))
     length(hetero) == n || throw(ArgumentError("hetero must have length n=$n"))
     any(hetero) || throw(ArgumentError("at least one shock must be heteroskedastic"))
-    maxiter >= 1 || throw(ArgumentError("maxiter must be ≥ 1"))
+    max_iter >= 1 || throw(ArgumentError("max_iter must be ≥ 1"))
     tol > 0 || throw(ArgumentError("tol must be > 0"))
     init === :haar || init === :ols_chol || throw(ArgumentError(
         "init must be :haar or :ols_chol, got :$init"))
@@ -383,7 +383,7 @@ function identify_sv_svar(
     B = Matrix{T}(Lhat * _givens_to_orthogonal(theta, n))
 
     Qprev = Matrix{T}(_givens_to_orthogonal(theta, n))
-    for iter in 1:maxiter
+    for iter in 1:max_iter
         oldphi = copy(phi)
         oldsdv = copy(sdv)
         # ---- E-step: smooth each hetero shock (BB EM-2) ----
@@ -469,7 +469,7 @@ function identify_sv_svar(
     rhos = [het[i] ? phi[i] : T(NaN) for i in 1:n]
     sigs = [het[i] ? sdv[i] : T(NaN) for i in 1:n]
     message = converged ? "converged in $iters iterations" :
-        "reached maxiter=$maxiter (last ΔQ rel. " *
+        "reached max_iter=$max_iter (last ΔQ rel. " *
         string(round(abs(loglik[end] - loglik[end - 1]) /
                      max(one(T), abs(loglik[end - 1])); sigdigits=3)) * ")"
     return SVSVARResult{T}(

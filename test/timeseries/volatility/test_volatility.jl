@@ -506,7 +506,7 @@ end
 
     # Estimate :normal once and reuse across subtests
     Random.seed!(909)
-    m_normal = estimate_sv(y_sv; n_samples=(FAST ? 20 : 50), burnin=(FAST ? 10 : 25), dist=:normal)
+    m_normal = estimate_sv(y_sv; n_draws=(FAST ? 20 : 50), burnin=(FAST ? 10 : 25), dist=:normal)
 
     @testset "Basic SV" begin
         @test m_normal isa SVModel{Float64}
@@ -543,7 +543,7 @@ end
 
     @testset "SV Student-t" begin
         Random.seed!(1010)
-        m_t = estimate_sv(y_sv; n_samples=(FAST ? 20 : 50), burnin=(FAST ? 10 : 25), dist=:studentt)
+        m_t = estimate_sv(y_sv; n_draws=(FAST ? 20 : 50), burnin=(FAST ? 10 : 25), dist=:studentt)
         @test m_t isa SVModel{Float64}
         @test m_t.dist == :studentt
         @test all(m_t.volatility_mean .> 0)
@@ -622,7 +622,7 @@ end
     @testset "SVModel display" begin
         rng = Xoshiro(1313)
         y_sv = dgp_sv(rng; T=100).y
-        m = estimate_sv(y_sv; n_samples=(FAST ? 20 : 30), burnin=(FAST ? 10 : 15))
+        m = estimate_sv(y_sv; n_draws=(FAST ? 20 : 30), burnin=(FAST ? 10 : 15))
         io = IOBuffer()
         show(io, m)
         output = String(take!(io))
@@ -734,9 +734,9 @@ end
         rng = Xoshiro(19004)
         y_sv = 0.05 .* randn(rng, 300)
         Random.seed!(42)
-        m1 = estimate_sv(y_sv; n_samples=20, burnin=10)
+        m1 = estimate_sv(y_sv; n_draws=20, burnin=10)
         Random.seed!(42)
-        m2 = estimate_sv(y_sv; n_samples=20, burnin=10)
+        m2 = estimate_sv(y_sv; n_draws=20, burnin=10)
         @test size(m1.h_draws) == (20, 300)         # public shape unchanged
         @test isequal(m1.h_draws, m2.h_draws)       # pure data movement: bit-identical
         @test isequal(m1.volatility_mean, m2.volatility_mean)

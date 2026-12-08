@@ -280,7 +280,7 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
     nm_iters = max_iter >= 1000 ? 2 * max_iter : max_iter
     obj = params -> _garch_negloglik(params, y_vec, p, q; dist=dist)
     result1 = _minimize_unconstrained(obj, params_init; method=:nelder_mead, iterations=nm_iters)
-    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=T(1e-8))
+    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=default_abstol(T))
 
     params_opt = result.minimizer
     mu = params_opt[1]
@@ -440,7 +440,7 @@ function estimate_egarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
     nm_iters = max_iter >= 1000 ? 2 * max_iter : max_iter
     obj = params -> _egarch_negloglik(params, y_vec, p, q; dist=dist)
     result1 = _minimize_unconstrained(obj, params_init; method=:nelder_mead, iterations=nm_iters)
-    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=T(1e-8))
+    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=default_abstol(T))
 
     params_opt = result.minimizer
     mu = params_opt[1]
@@ -566,7 +566,7 @@ function estimate_gjr_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Sy
     nm_iters = max_iter >= 1000 ? 2 * max_iter : max_iter
     obj = params -> _gjr_negloglik(params, y_vec, p, q; dist=dist)
     result1 = _minimize_unconstrained(obj, params_init; method=:nelder_mead, iterations=nm_iters)
-    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=T(1e-8))
+    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=default_abstol(T))
 
     params_opt = result.minimizer
     mu = params_opt[1]
@@ -753,7 +753,7 @@ function estimate_igarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
     nm_iters = max_iter >= 1000 ? 2 * max_iter : max_iter
     obj = params -> _igarch_negloglik(params, y_vec, p, q)
     result1 = _minimize_unconstrained(obj, params_init; method=:nelder_mead, iterations=nm_iters)
-    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=T(1e-8))
+    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=default_abstol(T))
 
     params_opt = result.minimizer
     mu, omega, alpha, beta = _igarch_unpack(params_opt, p, q)
@@ -950,7 +950,7 @@ function estimate_cgarch(y::AbstractVector{T}; method::Symbol=:mle, max_iter::In
     nm_iters = max_iter >= 1000 ? 3 * max_iter : max_iter
     obj = params -> _cgarch_negloglik(params, y_vec)
     result1 = _minimize_unconstrained(obj, params_init; method=:nelder_mead, iterations=nm_iters)
-    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=T(1e-8))
+    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=default_abstol(T))
 
     params_opt = result.minimizer
     mu, omega, rho, phi, alpha, beta = _cgarch_unpack(params_opt)
@@ -1157,7 +1157,7 @@ function estimate_aparch(y::AbstractVector{T}, p::Int=1, q::Int=1;
     nm_iters = max_iter >= 1500 ? max(4000, 2 * max_iter) : max_iter
     obj = params -> _aparch_negloglik(params, y_vec, lay)
     result1 = _minimize_unconstrained(obj, params_init; method=:nelder_mead, iterations=nm_iters)
-    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=T(1e-8))
+    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=default_abstol(T))
 
     params_opt = result.minimizer
     mu, omega, alpha, gamma, beta, delta = _aparch_unpack(params_opt, lay)

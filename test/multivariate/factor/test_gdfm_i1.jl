@@ -339,8 +339,8 @@ using MacroEconometricModels
         # In levels with a permanent shock, forecast SE grows with horizon
         @test fc_th.observables_se[8, 1] >= fc_th.observables_se[1, 1]
 
-        fc_b1 = forecast(m, 6; ci_method=:bootstrap, reps=50, seed=555)
-        fc_b2 = forecast(m, 6; ci_method=:bootstrap, reps=50, seed=555)
+        fc_b1 = forecast(m, 6; ci_method=:bootstrap, n_boot=50, seed=555)
+        fc_b2 = forecast(m, 6; ci_method=:bootstrap, n_boot=50, seed=555)
         @test fc_b1.observables_upper == fc_b2.observables_upper
         @test all(fc_b1.observables_upper .>= fc_b1.observables)
         @test all(fc_b1.observables .>= fc_b1.observables_lower)

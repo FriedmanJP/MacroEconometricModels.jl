@@ -20,7 +20,7 @@ function _captured(f, level)
     return tl.logs
 end
 
-@testset "Structured logging facade (T249/#348)" begin
+@testset "Structured logging facade (T249/#348, INFRA-05/#1012)" begin
 
     @testset "with_min_level(Error) hides @warn/@info, surfaces @error" begin
         logs = _captured(() -> (@debug "d"; @info "i"; @warn "w"; @error "e"), Logging.Error)
@@ -49,7 +49,7 @@ end
     end
 
     @testset "_suppress_warnings == with_min_level(_, Error)" begin
-        logs = _captured2 = let tl = Test.TestLogger(min_level=Logging.BelowMinLevel)
+        logs = let tl = Test.TestLogger(min_level=Logging.BelowMinLevel)
             with_logger(tl) do
                 _MEM._suppress_warnings() do
                     @warn "hidden"
@@ -62,16 +62,82 @@ end
         @test logs[1].level == Logging.Error
     end
 
-    @testset "set_log_level installs a level and returns it (restore-safe)" begin
-        old = global_logger()
+    @testset "set_log_level updates package-local threshold without mutating global_logger()" begin
+        old_global = global_logger()
+        old_pkg = get_log_level()
         try
+            @test get_log_level() == Logging.Info
+            @test set_log_level(:debug) == Logging.Debug
+            @test get_log_level() == Logging.Debug
+            # Host / sibling-package global_logger() MUST remain literally untouched!
+            @test global_logger() === old_global
+
             @test set_log_level(:error) == Logging.Error
-            @test Logging.min_enabled_level(global_logger()) == Logging.Error
+            @test get_log_level() == Logging.Error
+            @test global_logger() === old_global
+
+            # _warn_nonconvergence respects package-local :error threshold without global mutation
+            tl = Test.TestLogger(min_level=Logging.Info)
+            with_logger(tl) do
+                _MEM._warn_nonconvergence("test_solver", 10, 10)
+            end
+            @test isempty(tl.logs)
+
             @test set_log_level(Logging.Info) == Logging.Info
+            @test get_log_level() == Logging.Info
             @test_throws ArgumentError set_log_level(:bogus)
+
+            with_logger(tl) do
+                _MEM._warn_nonconvergence("test_solver", 10, 10)
+            end
+            @test length(tl.logs) == 1
+            @test tl.logs[1].level == Logging.Warn
         finally
-            global_logger(old)
+            set_log_level(old_pkg)
         end
+    end
+
+    @testset "with_min_level scopes get_log_level via ScopedValue across concurrent tasks" begin
+        @test get_log_level() == Logging.Info
+        seen_inner = with_min_level(:debug) do
+            @test get_log_level() == Logging.Debug
+            t1 = Threads.@spawn get_log_level()
+            t2 = Threads.@spawn with_min_level(:error) do
+                get_log_level()
+            end
+            (fetch(t1), fetch(t2), get_log_level())
+        end
+        @test seen_inner == (Logging.Debug, Logging.Error, Logging.Debug)
+        @test get_log_level() == Logging.Info
+    end
+
+    @testset "verbose=true emits @info cleanly under default TestLogger and respects _suppress_warnings" begin
+        # Minimal 1-equation AR(1) spec solved with collocation_solver (projection.jl verbose=true)
+        spec = @model VerboseLogTest begin
+            @parameters ρ = 0.5 σ = 0.01
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
+        end
+        spec = compute_steady_state(spec)
+
+        # Default TestLogger (min_level = Logging.Info) MUST capture verbose=true traces
+        tl_info = Test.TestLogger(min_level=Logging.Info)
+        with_logger(tl_info) do
+            collocation_solver(spec; degree=2, max_iter=5, verbose=true)
+        end
+        @test any(r.level == Logging.Info && occursin("Iteration", r.message) for r in tl_info.logs)
+
+        # Under _suppress_warnings (Logging.Error), verbose=true @info is cleanly muted
+        tl_muted = Test.TestLogger(min_level=Logging.Info)
+        with_logger(tl_muted) do
+            _MEM._suppress_warnings() do
+                collocation_solver(spec; degree=2, max_iter=5, verbose=true)
+            end
+        end
+        @test isempty(tl_muted.logs)
     end
 
     @testset "with_min_level returns the wrapped computation's value" begin

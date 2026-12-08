@@ -110,7 +110,7 @@ Note: `:smooth_transition` requires `transition_var` kwarg.
 # Set-ID options (SID-05)
 - `max_draws::Int=1000` --- Haar draws for `:sign`/`:narrative` (forwarded to `compute_Q`).
 - `set_inference::Symbol=:none` --- pass `:bootstrap_x_rotations` to opt into
-  bootstrap×rotation bands with `ci_type=:bootstrap`.
+  bootstrap×rotation bands with `ci_method=:bootstrap`.
 
 # Bootstrap options ([T271])
 - `bootstrap::Symbol=:iid` --- residual resampling scheme. `:iid` resamples rows with
@@ -126,11 +126,11 @@ Note: `:smooth_transition` requires `transition_var` kwarg.
   Kilian's stationarity shrinkage, each outer draw is corrected by the same `Ψ` before its
   IRF is computed, **and the reported point IRF is computed from the bias-corrected
   coefficients** (`B̂ − δΨ`). Off by default, so existing bands/points are unchanged.
-- `bias_reps::Int=reps` --- replications for the inner bias bootstrap.
+- `bias_reps::Int=0` --- replications for the inner bias bootstrap (defaults to `n_boot`).
 """
 function irf(model::VARModel{T}, horizon::Int;
     method::Symbol=:cholesky, check_func=nothing, narrative_check=nothing,
-    ci_type::Symbol=:none, reps::Int=200, conf_level::Real=DEFAULT_CI_MACRO,
+    ci_method::Symbol=:none, n_boot::Int=200, conf_level::Real=DEFAULT_CI_MACRO,
     stationary_only::Bool=false,
     bootstrap::Symbol=:iid, block_length::Int=0, wild_dist::Symbol=:rademacher,
     bias_correct::Bool=false, bias_reps::Int=0,
@@ -160,24 +160,24 @@ function irf(model::VARModel{T}, horizon::Int;
     apply_unit_effect = (eff_norm === :unit_effect) &&
                         (method !== :proxy || shock_size !== nothing)
     # Kilian bias correction needs the bootstrap machinery to estimate Psi; with
-    # any other ci_type it used to be silently ignored, returning the uncorrected
+    # any other ci_method it used to be silently ignored, returning the uncorrected
     # point under a kwarg that promised correction (#564).
-    if bias_correct && ci_type != :bootstrap
+    if bias_correct && ci_method != :bootstrap
         throw(ArgumentError(
-            "bias_correct=true requires ci_type=:bootstrap (Kilian 1998 estimates " *
-            "the coefficient bias by bootstrap); got ci_type=:$ci_type"))
+            "bias_correct=true requires ci_method=:bootstrap (Kilian 1998 estimates " *
+            "the coefficient bias by bootstrap); got ci_method=:$ci_method"))
     end
     # SID-05/19: set-identified methods return the pointwise median IRF with
     # identified-set bands. Bootstrap×rotations requires an explicit opt-in.
     if _is_set_identified(method)
-        ci_type === :bootstrap && set_inference !== :bootstrap_x_rotations &&
-            throw(ArgumentError("ci_type=:bootstrap with method=:$method mixes rotations; " *
+        ci_method === :bootstrap && set_inference !== :bootstrap_x_rotations &&
+            throw(ArgumentError("ci_method=:bootstrap with method=:$method mixes rotations; " *
                                 "pass set_inference=:bootstrap_x_rotations to opt in"))
-        ci_type === :theoretical &&
-            throw(ArgumentError("ci_type=:theoretical with method=:$method: identified-set methods " *
+        ci_method === :theoretical &&
+            throw(ArgumentError("ci_method=:theoretical with method=:$method: identified-set methods " *
                                 "do not have theoretical residual-free coefficient bands; " *
                                 "use the default identified-set bands or set_inference=:bootstrap_x_rotations"))
-        if ci_type !== :bootstrap
+        if ci_method !== :bootstrap
             snames = if shock_names !== nothing
                 length(shock_names) == nvars(model) || throw(ArgumentError(
                     "shock_names length ($(length(shock_names))) must match " *
@@ -228,10 +228,10 @@ function irf(model::VARModel{T}, horizon::Int;
                                           "max_draws" => max_draws, "acceptance_rate" => s.acceptance_rate)))
         end
     end
-    if ci_type === :theoretical && _needs_residuals(method)
+    if ci_method === :theoretical && _needs_residuals(method)
         throw(ArgumentError(
-            "ci_type=:theoretical draws only the VAR coefficients; method=:$method " *
-            "identifies from residuals — use ci_type=:bootstrap"))
+            "ci_method=:theoretical draws only the VAR coefficients; method=:$method " *
+            "identifies from residuals — use ci_method=:bootstrap"))
     end
     n = nvars(model)
     p = model.p
@@ -250,7 +250,7 @@ function irf(model::VARModel{T}, horizon::Int;
 
     # Jentsch & Lunsford (2019): i.i.d. residual bootstrap is invalid for proxy SVARs.
     # Rewrite before bands *and* the manifest so recorded `bootstrap` is `:block`.
-    if method === :proxy && ci_type === :bootstrap && bootstrap === :iid
+    if method === :proxy && ci_method === :bootstrap && bootstrap === :iid
         bootstrap = :block
     end
 
@@ -259,8 +259,8 @@ function irf(model::VARModel{T}, horizon::Int;
     # Psi is estimated once here and reused for the outer bootstrap DGP/corrections.
     model_point = model
     Psi_point = nothing
-    if bias_correct && ci_type == :bootstrap
-        nb = bias_reps > 0 ? bias_reps : reps
+    if bias_correct && ci_method == :bootstrap
+        nb = bias_reps > 0 ? bias_reps : n_boot
         Psi_point = _estimate_var_bias(model, nb, bootstrap, rng;
                                        block_length=block_length, wild_dist=wild_dist)
         B_bc, _ = _kilian_bias_correction(model.B, Psi_point, n, p)
@@ -287,8 +287,8 @@ function irf(model::VARModel{T}, horizon::Int;
 
     ci_lower, ci_upper = zeros(T, horizon, n, n), zeros(T, horizon, n, n)
     sim_irfs = nothing
-    if ci_type != :none
-        sim_irfs, relabeled_frac = _simulate_irfs(model, method, horizon, check_func, narrative_check, ci_type, reps;
+    if ci_method != :none
+        sim_irfs, relabeled_frac = _simulate_irfs(model, method, horizon, check_func, narrative_check, ci_method, n_boot;
                                   stationary_only=stationary_only,
                                   transition_var=transition_var, regime_indicator=regime_indicator,
                                   restrictions=restrictions,
@@ -312,17 +312,17 @@ function irf(model::VARModel{T}, horizon::Int;
     else
         model.varnames
     end
-    cl = ci_type == :none ? zero(T) : T(conf_level)
+    cl = ci_method == :none ? zero(T) : T(conf_level)
     # Attach a reproducibility manifest whenever the bands consume randomness.
-    manifest = ci_type == :none ? nothing :
+    manifest = ci_method == :none ? nothing :
         capture_manifest(; seed=seed, rng=rng, data=model, settings=Dict{String,Any}(
-            "method" => String(method), "ci_type" => String(ci_type),
-            "reps" => reps, "stationary_only" => stationary_only,
+            "method" => String(method), "ci_method" => String(ci_method),
+            "n_boot" => n_boot, "stationary_only" => stationary_only,
             "bootstrap" => String(bootstrap), "block_length" => block_length,
             "wild_dist" => String(wild_dist), "bias_correct" => bias_correct,
             "bias_reps" => bias_reps, "relabeled_fraction" => relabeled_frac))
     ImpulseResponse{T}(point_irf, ci_lower, ci_upper, horizon,
-                       model.varnames, snames, ci_type, sim_irfs, cl; manifest=manifest)
+                       model.varnames, snames, ci_method, sim_irfs, cl; manifest=manifest)
 end
 
 """Skip a proxy bootstrap draw on identification failure, not genuine bugs."""
@@ -730,15 +730,15 @@ irf(slp::StructuralLP) = slp.irf
 # =============================================================================
 
 """
-    lp_irf(model::LPModel{T}; conf_level=DEFAULT_CI_MACRO, ci_type=:analytical, bootstrap=:wild, …)
+    lp_irf(model::LPModel{T}; conf_level=DEFAULT_CI_MACRO, ci_method=:analytical, bootstrap=:wild, …)
         -> LPImpulseResponse{T}
 
 Extract impulse response functions with confidence intervals from an LP model.
 
 # Confidence intervals
-- `ci_type=:analytical` (default) — HAC (Newey-West or White) standard errors from the
+- `ci_method=:analytical` (default) — HAC (Newey-West or White) standard errors from the
   estimated `vcov`, unchanged from before.
-- `ci_type=:bootstrap` — percentile bands from a **fixed-design residual bootstrap** ([T271]).
+- `ci_method=:bootstrap` — percentile bands from a **fixed-design residual bootstrap** ([T271]).
   At each horizon the regressor matrix is held fixed and only the errors are resampled:
   `y* = X_h·β̂_h + u*`, refit by OLS. Holding the design fixed is what makes this valid for
   LP, where the regressors are predetermined but the errors are MA(h)-correlated by
@@ -749,19 +749,19 @@ Extract impulse response functions with confidence intervals from an LP model.
   serially correlated *and* often heteroskedastic), `:block`, or `:iid`.
 - `block_length::Int=0` — moving-block length; `0` selects `⌈T^{1/3}⌉`.
 - `wild_dist::Symbol=:rademacher` — or `:mammen`.
-- `reps::Int=500`, `rng`/`seed` for reproducibility.
+- `n_boot::Int=500`, `rng`/`seed` for reproducibility.
 
 The point estimates and standard errors are the analytical ones in both cases; only the
-bands change, so switching `ci_type` never moves the reported IRF.
+bands change, so switching `ci_method` never moves the reported IRF.
 """
 function lp_irf(model::LPModel{T}; conf_level::Real=DEFAULT_CI_MACRO,
-                ci_type::Symbol=:analytical, bootstrap::Symbol=:wild,
+                ci_method::Symbol=:analytical, bootstrap::Symbol=:wild,
                 block_length::Int=0, wild_dist::Symbol=:rademacher,
-                reps::Int=500, seed::Union{Integer,Nothing}=nothing,
+                n_boot::Int=500, seed::Union{Integer,Nothing}=nothing,
                 rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     _validate_conf_level(conf_level)
-    ci_type in (:analytical, :bootstrap) || throw(ArgumentError(
-        "ci_type must be :analytical or :bootstrap; got :$ci_type"))
+    ci_method in (:analytical, :bootstrap) || throw(ArgumentError(
+        "ci_method must be :analytical or :bootstrap; got :$ci_method"))
     # Validate BEFORE the threaded bootstrap loop: an ArgumentError raised inside
     # `Threads.@threads` surfaces as a TaskFailedException, which is a worse diagnostic.
     bootstrap in (:iid, :wild, :block) || throw(ArgumentError(
@@ -772,9 +772,9 @@ function lp_irf(model::LPModel{T}; conf_level::Real=DEFAULT_CI_MACRO,
                                   conf_level=conf_level)
 
     ci_lower, ci_upper = irf_data.ci_lower, irf_data.ci_upper
-    if ci_type == :bootstrap
+    if ci_method == :bootstrap
         rng = _resolve_repro_rng(rng, seed)
-        ci_lower, ci_upper = _lp_irf_bootstrap_bands(model, T(conf_level), reps, bootstrap,
+        ci_lower, ci_upper = _lp_irf_bootstrap_bands(model, T(conf_level), n_boot, bootstrap,
                                                      block_length, wild_dist, rng)
     end
 
@@ -843,14 +843,14 @@ Convenience function: estimate LP and extract IRF in one call.
 """
 function lp_irf(Y::AbstractMatrix, shock_var::Int, horizon::Int;
                 conf_level::Real=DEFAULT_CI_MACRO,
-                ci_type::Symbol=:analytical, bootstrap::Symbol=:wild, block_length::Int=0,
-                wild_dist::Symbol=:rademacher, reps::Int=500,
+                ci_method::Symbol=:analytical, bootstrap::Symbol=:wild, block_length::Int=0,
+                wild_dist::Symbol=:rademacher, n_boot::Int=500,
                 seed::Union{Integer,Nothing}=nothing,
                 rng::AbstractRNG=Random.default_rng(), kwargs...)
     _validate_conf_level(conf_level)
     model = estimate_lp(Y, shock_var, horizon; kwargs...)
-    lp_irf(model; conf_level=conf_level, ci_type=ci_type, bootstrap=bootstrap,
-           block_length=block_length, wild_dist=wild_dist, reps=reps, seed=seed, rng=rng)
+    lp_irf(model; conf_level=conf_level, ci_method=ci_method, bootstrap=bootstrap,
+           block_length=block_length, wild_dist=wild_dist, n_boot=n_boot, seed=seed, rng=rng)
 end
 
 # =============================================================================
@@ -953,29 +953,29 @@ Re-run the bootstrap that produced `ir`'s confidence bands from the manifest's
 recorded seed and settings and check the point IRF and bands match bit-for-bit.
 The source `model` is passed explicitly — a large object deliberately not retained
 on the IRF result. Requires `ir` to have been produced by
-`irf(model, H; ci_type=:bootstrap, seed=N)`.
+`irf(model, H; ci_method=:bootstrap, seed=N)`.
 
 ```julia
 model = estimate_var(Y, 2)
-ir = irf(model, 20; ci_type=:bootstrap, reps=200, seed=20260717)
+ir = irf(model, 20; ci_method=:bootstrap, n_boot=200, seed=20260717)
 reproduce(ir, model)   # ReproReport: PASS
 ```
 """
 function reproduce(ir::ImpulseResponse, model::VARModel)
     m = ir.manifest
     m === nothing && return _no_manifest_report("ImpulseResponse")
-    m.seed === nothing && return _no_seed_report(m, "irf(model, H; ci_type=:bootstrap, seed=N)")
+    m.seed === nothing && return _no_seed_report(m, "irf(model, H; ci_method=:bootstrap, seed=N)")
     hchk = _verify_repro_source_hash(m, model, "VARModel")
     hchk !== nothing && return hchk
     s = m.settings
     fresh = irf(model, ir.horizon;
                 method = Symbol(get(s, "method", "cholesky")),
-                ci_type = Symbol(get(s, "ci_type", "bootstrap")),
-                reps = Int(get(s, "reps", ir._draws === nothing ? 0 : size(ir._draws, 1))),
+                ci_method = Symbol(get(s, "ci_method", get(s, "ci_type", "bootstrap"))),
+                n_boot = Int(get(s, "n_boot", get(s, "reps", ir._draws === nothing ? 0 : size(ir._draws, 1)))),
                 conf_level = ir._conf_level,
                 stationary_only = Bool(get(s, "stationary_only", false)),
                 bootstrap = Symbol(get(s, "bootstrap", "iid")),
-                block_length = get(s, "block_length", nothing),
+                block_length = Int(get(s, "block_length", 0)),
                 wild_dist = Symbol(get(s, "wild_dist", "rademacher")),
                 bias_correct = Bool(get(s, "bias_correct", false)),
                 bias_reps = Int(get(s, "bias_reps", 0)),

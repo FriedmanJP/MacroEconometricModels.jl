@@ -803,6 +803,7 @@ function _coef_nt(m::PropensityLPModel; level::Real=default_ci_level(m))
             ci_lower=base.ci_lower, ci_upper=base.ci_upper)
 end
 
+long_table(m::StructuralLP) = long_table(m.irf)
 _coef_nt(m::StructuralLP) = _df_to_nt(long_table(m.irf))
 
 function _coef_nt(m::SVARModel)

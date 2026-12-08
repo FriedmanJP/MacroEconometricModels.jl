@@ -1171,7 +1171,7 @@ identification scheme `Π(B) ∈ B`, analytical score/16-block Hessian, and eith
 function estimate_lms_svar(model::VARModel{T};
                            distributions::Union{Symbol,AbstractVector{Symbol}}=:student_t,
                            method::Symbol=:three_step,
-                           se::Symbol=:hessian,
+                           cov_type::Symbol=:hessian,
                            n_starts::Int=5,
                            max_iter::Int=500,
                            tol::Union{Nothing,Real}=nothing,
@@ -1182,8 +1182,8 @@ function estimate_lms_svar(model::VARModel{T};
     dists = _lms_normalize_dists(distributions, n)
     method in (:three_step, :full_ml) || throw(ArgumentError(
         "method must be :three_step or :full_ml, got :$method"))
-    se in (:hessian, :sandwich, :opg) || throw(ArgumentError(
-        "se must be :hessian, :sandwich, or :opg, got :$se"))
+    cov_type in (:hessian, :sandwich, :opg) || throw(ArgumentError(
+        "cov_type must be :hessian, :sandwich, or :opg, got :$cov_type"))
     n_starts >= 1 || throw(ArgumentError("n_starts must be ≥ 1 (got $n_starts)"))
     max_iter >= 1 || throw(ArgumentError("max_iter must be ≥ 1 (got $max_iter)"))
 
@@ -1317,9 +1317,9 @@ function estimate_lms_svar(model::VARModel{T};
     loglik_g = _gaussian_loglik(model)
 
     # Asymptotic covariance of θ̂
-    V_theta = if se === :hessian
+    V_theta = if cov_type === :hessian
         _spd_inv(-sh.hessian) ./ T(T_eff)
-    elseif se === :opg
+    elseif cov_type === :opg
         _spd_inv(sh.opg) ./ T(T_eff)
     else  # :sandwich
         H_inv = _spd_inv(-sh.hessian)
@@ -1359,14 +1359,14 @@ function estimate_lms_svar(model::VARModel{T};
         settings=Dict{String,Any}(
             "distributions" => String.(dists_curr),
             "method"        => String(method),
-            "se"            => String(se),
+            "cov_type"      => String(cov_type),
             "n_starts"      => n_starts,
         ))
 
     LMSSVARResult{T}(
         B0_hat, B_hat, sigma_hat, Q_hat, Pi_hat, model, shocks, raw_shocks,
         dists_curr, lam_list_hat, theta_hat, loglik, loglik_g, V_theta,
-        se_B0, se_B, se_sigma, se_Pi, method, se, converged, total_iters,
+        se_B0, se_B, se_sigma, se_Pi, method, cov_type, converged, total_iters,
         aic_val, bic_val, snames, manifest,
     )
 end

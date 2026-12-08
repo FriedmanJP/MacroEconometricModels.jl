@@ -817,29 +817,30 @@ See also [`estimate_reg`](@ref).
 """
 function estimate_qreg(y::AbstractVector{T}, X::AbstractMatrix{T},
                        tau::Union{Real,AbstractVector}=T(0.5);
-                       se::Symbol=:iid,
+                       cov_type::Symbol=:iid,
                        solver::Symbol=:ipm,
                        varnames::Union{Nothing,Vector{String}}=nothing,
                        n_boot::Int=500,
                        seed::Union{Integer,Nothing}=nothing,
                        rng=Random.default_rng(),
-                       alpha::Real=1 - DEFAULT_CI_MICRO,
-                       maxiter::Union{Nothing,Int}=nothing) where {T<:AbstractFloat}
+                       conf_level::Real=DEFAULT_CI_MICRO,
+                       max_iter::Union{Nothing,Int}=nothing) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
-    _validate_conf_level(1 - (alpha isa Bool ? alpha : Float64(alpha)))
+    lv = _validate_conf_level(conf_level)
+    alpha_val = T(1 - lv)
     _validate_data(y, "y")
     _validate_data(X, "X")
     n = length(y)
     k = size(X, 2)
     size(X, 1) == n || throw(ArgumentError("X must have $n rows (got $(size(X, 1)))"))
     n > k || throw(ArgumentError("Need n > k (n=$n, k=$k)"))
-    se in (:iid, :robust, :boot) ||
-        throw(ArgumentError("se must be :iid, :robust, or :boot; got :$se"))
+    cov_type in (:iid, :robust, :boot) ||
+        throw(ArgumentError("cov_type must be :iid, :robust, or :boot; got :$cov_type"))
     solver in (:ipm, :irls) ||
         throw(ArgumentError("solver must be :ipm or :irls; got :$solver"))
     n_boot > 0 || throw(ArgumentError("n_boot must be positive, got $n_boot"))
-    maxit_use = something(maxiter, solver === :ipm ? 60 : 200)
-    maxit_use >= 1 || throw(ArgumentError("maxiter must be >= 1, got $maxit_use"))
+    maxit_use = something(max_iter, solver === :ipm ? 60 : 200)
+    maxit_use >= 1 || throw(ArgumentError("max_iter must be >= 1, got $maxit_use"))
 
     taus = tau isa Real ? T[T(tau)] : Vector{T}(collect(T, tau))
     isempty(taus) && throw(ArgumentError("tau must not be empty"))
@@ -887,10 +888,10 @@ function estimate_qreg(y::AbstractVector{T}, X::AbstractMatrix{T},
         v0 = _check_loss(r0, t)
         pr2[j] = v0 > zero(T) ? one(T) - obj[j] / v0 : zero(T)
 
-        V = if se === :boot
+        V = if cov_type === :boot
             _qreg_boot_vcov(Xm, yv, t, n_boot, rng; solver=solver)
         else
-            _qreg_vcov(Xm, r, t, se; alpha=T(alpha))
+            _qreg_vcov(Xm, r, t, cov_type; alpha=alpha_val)
         end
         vcovs[j] = V
         stderr[:, j] = sqrt.(max.(diag(V), zero(T)))
@@ -900,11 +901,11 @@ function estimate_qreg(y::AbstractVector{T}, X::AbstractMatrix{T},
     length(names) == k || throw(ArgumentError("varnames must have length $k"))
 
     result = QuantileRegModel{T}(yv, Xm, taus, beta, vcovs, stderr, resid, fit,
-                                 obj, pr2, names, se, n, conv; alpha=T(alpha))
+                                 obj, pr2, names, cov_type, n, conv; alpha=alpha_val)
     return _with_manifest(result, capture_manifest(; seed=seed,
-        settings=Dict{String,Any}("n_boot" => n_boot, "se" => String(se),
+        settings=Dict{String,Any}("n_boot" => n_boot, "cov_type" => String(cov_type),
                                   "solver" => String(solver),
-                                  "alpha" => Float64(alpha))))
+                                  "conf_level" => Float64(lv))))
 end
 
 function estimate_qreg(y::AbstractVector, X::AbstractMatrix,

@@ -360,7 +360,7 @@ function balance_panel(pd::PanelData{T}; method::Symbol=:dfm,
             p_use = max(p_use, 1)
 
             dfm_result = nowcast_dfm(gdata, n_vars, 0; r=r_use, p=p_use,
-                                      max_iter=50, thresh=T(1e-3))
+                                      max_iter=50, tol=T(1e-3))
             new_data[mask, :] = dfm_result.X_sm
         end
     end
@@ -568,7 +568,7 @@ function balance_panel(ts::TimeSeriesData{T}; method::Symbol=:dfm,
     p_use = max(p_use, 1)
 
     dfm_result = nowcast_dfm(ts.data, n_vars, 0; r=r_use, p=p_use,
-                              max_iter=50, thresh=T(1e-3))
+                              max_iter=50, tol=T(1e-3))
 
     TimeSeriesData{T}(dfm_result.X_sm, copy(ts.varnames), ts.frequency,
                       copy(ts.tcode), copy(ts.time_index), ts.T_obs, ts.n_vars,

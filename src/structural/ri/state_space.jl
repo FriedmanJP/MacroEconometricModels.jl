@@ -274,22 +274,22 @@ function irf(
     sol::SimsKalmanSolution{T},
     H::Int=20;
     observables::Symbol=:all,
-    ci_type::Symbol=:none,
+    ci_method::Symbol=:none,
 ) where {T<:AbstractFloat}
     H >= 1 || throw(ArgumentError("Horizon H must be >= 1, got $H"))
     sys = to_abcd(sol; observables=observables)
-    return irf(sys, H; ci_type=ci_type)
+    return irf(sys, H; ci_method=ci_method)
 end
 
 function irf(
     r::MultiBlockRISolution{T},
     H::Int=size(r.price_irfs[1], 1);
     observables::Symbol=:all,
-    ci_type::Symbol=:none,
+    ci_method::Symbol=:none,
 ) where {T<:AbstractFloat}
     H >= 1 || throw(ArgumentError("Horizon H must be >= 1, got $H"))
     sys = to_abcd(r; observables=observables)
-    return irf(sys, H; ci_type=ci_type)
+    return irf(sys, H; ci_method=ci_method)
 end
 
 """

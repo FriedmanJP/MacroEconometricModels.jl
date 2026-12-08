@@ -345,7 +345,7 @@ end
 
     @testset "Part B — exact mean, validated against Monte Carlo" begin
         h = 8
-        f = forecast(m, h; reps=2000, rng=Xoshiro(1))
+        f = forecast(m, h; n_sim=2000, rng=Xoshiro(1))
         @test f isa MSForecast{Float64}
         @test f.horizon == h && length(f.forecast) == h
         @test size(f.regime_prob) == (h, m.k_regimes)
@@ -377,7 +377,7 @@ end
         @test maximum(abs, f.forecast .- acc ./ R) < 0.03
 
         # Two seeds give the SAME mean (it is analytic) but different bands.
-        f2 = forecast(m, h; reps=2000, rng=Xoshiro(2))
+        f2 = forecast(m, h; n_sim=2000, rng=Xoshiro(2))
         @test f2.forecast ≈ f.forecast atol = 1e-14
         @test f2.ci_lower != f.ci_lower
     end
@@ -387,7 +387,7 @@ end
         # converge to the ergodic distribution. The forecast must therefore tend to
         # the ergodic average of the regime means. This is exact, not asymptotic in
         # the simulation, because the mean path is analytic.
-        f = forecast(m, 400; reps=50, rng=Xoshiro(3))
+        f = forecast(m, 400; n_sim=50, rng=Xoshiro(3))
         @test f.forecast[end] ≈ dot(m.ergodic, m.mu) atol = 1e-8
         # ... and the propagated regime probabilities converge to the ergodic vector.
         @test f.regime_prob[end, :] ≈ m.ergodic atol = 1e-8
@@ -406,7 +406,7 @@ end
         mr = estimate_ms(yr, X; k_regimes=2)
 
         Xn = hcat(ones(5), randn(Xoshiro(4), 5))
-        fr = forecast(mr, Xn; reps=2000, rng=Xoshiro(5))
+        fr = forecast(mr, Xn; n_sim=2000, rng=Xoshiro(5))
         @test fr.horizon == 5
         @test size(fr.regime_prob) == (5, 2)
         # Exact mean: sum_k xi_k * x'beta_k.
@@ -419,6 +419,6 @@ end
         @test_throws ArgumentError forecast(m, Xn)
         @test_throws ArgumentError forecast(mr, hcat(ones(5), randn(Xoshiro(418), 5), randn(Xoshiro(419), 5)))
         @test_throws ArgumentError forecast(m, 0)
-        @test_throws ArgumentError forecast(m, 4; level=1.5)
+        @test_throws ArgumentError forecast(m, 4; conf_level=1.5)
     end
 end

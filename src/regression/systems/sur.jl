@@ -197,8 +197,8 @@ report(m)
     Full-information maximum likelihood (FIML) is not implemented as a separate joint
     optimizer; iterated FGLS reaches the same Gaussian MLE for the linear SUR system.
 """
-function estimate_sur(eqs::AbstractVector; iterate::Bool=false, tol::Real=1e-8,
-                      maxiter::Int=100,
+function estimate_sur(eqs::AbstractVector; iterate::Bool=false, tol::Real=default_abstol(Float64),
+                      max_iter::Int=100,
                       restrict::Union{Nothing,Tuple{<:AbstractMatrix,<:AbstractVector}}=nothing,
                       eqnames::Union{Nothing,AbstractVector}=nothing)
     ys64, Xs64, vns = _normalize_eqs(eqs)
@@ -227,7 +227,7 @@ function estimate_sur(eqs::AbstractVector; iterate::Bool=false, tol::Real=1e-8,
     iters = 1
     converged = !iterate
     delta = T(Inf)
-    eff_maxiter = max(maxiter, 1)
+    eff_maxiter = max(max_iter, 1)
     for it in 1:eff_maxiter
         Sinv = Matrix{T}(robust_inv(Hermitian(Sigma); rcond_tol=eps(T)))
         Amat, rhs = _gls_normal_eqs(Xs, Xs, ys, Sinv)

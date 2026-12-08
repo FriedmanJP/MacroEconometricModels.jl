@@ -221,7 +221,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Delimited
         y, x = _nardl_dgp(2024, 260; θp=1.5, θn=-0.5)
         m = estimate_nardl(y, reshape(x, :, 1); asymmetric=:all, p=1, q=1, case=3)
         rng = Xoshiro(7)
-        mm = dynamic_multipliers(m, 24; bootstrap=true, nreps=500, level=0.90, rng=rng)
+        mm = dynamic_multipliers(m, 24; bootstrap=true, n_boot=500, conf_level=0.90, rng=rng)
 
         @test mm.nreps == 500
         @test size(mm.m_pos_lo) == (1, 25)
@@ -266,7 +266,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Delimited
         m = estimate_nardl(y, reshape(x, :, 1); asymmetric=:all, p=1, q=1, case=3)
         st = symmetry_test(m)
         rng = Xoshiro(9)
-        mm = dynamic_multipliers(m, 20; bootstrap=true, nreps=200, level=0.90, rng=rng)
+        mm = dynamic_multipliers(m, 20; bootstrap=true, n_boot=200, conf_level=0.90, rng=rng)
 
         io = IOBuffer()
         show(io, m);   s = String(take!(io)); @test occursin("NARDL", s)

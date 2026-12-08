@@ -29,7 +29,7 @@ const MEM = MacroEconometricModels
         rng = Xoshiro(8801)
         sim = dgp_var(rng; T=150)
         m = estimate_var(sim.Y, 1)
-        r = irf(m, 8; ci_type=:none)
+        r = irf(m, 8; ci_method=:none)
 
         # 3 variables, 1 shock: default ncols = min(3, 3) = 3 -> 33%
         p_1shock = plot_result(r; shock=1)
@@ -68,7 +68,7 @@ const MEM = MacroEconometricModels
         rng = Xoshiro(8803)
         sim = dgp_var(rng; T=150)
         m = estimate_var(sim.Y, 1)
-        r = irf(m, 8; ci_type=:none, shock_names=["Shock 1", "Shock 2", "Shock 3"])
+        r = irf(m, 8; ci_method=:none, shock_names=["Shock 1", "Shock 2", "Shock 3"])
 
         p = plot_result(r)
         check_plot(p)
@@ -215,7 +215,7 @@ const MEM = MacroEconometricModels
         rng = Xoshiro(8807)
         sim = dgp_var(rng; T=150)
         m = estimate_var(sim.Y, 1)
-        r = irf(m, 8; ci_type=:none)
+        r = irf(m, 8; ci_method=:none)
 
         p3 = plot_result(r; ncols=3)
         p1 = plot_result(r; ncols=1)
@@ -258,7 +258,7 @@ const MEM = MacroEconometricModels
         rng = Xoshiro(8808)
         sim = dgp_var(rng; T=150)
         m = estimate_var(sim.Y, 1)
-        r = irf(m, 8; ci_type=:none)
+        r = irf(m, 8; ci_method=:none)
         p = plot_result(r)
 
         # Fragment must guard D3 load against duplicate re-evaluation
@@ -287,7 +287,7 @@ const MEM = MacroEconometricModels
         rng = Xoshiro(8809)
         sim = dgp_var(rng; T=150)
         m = estimate_var(sim.Y, 1)
-        r = irf(m, 8; ci_type=:none)
+        r = irf(m, 8; ci_method=:none)
 
         p1 = plot_result(r; var=1, shock=1, title="Plot 1")
         p2 = plot_result(r; var=2, shock=2, title="Plot 2")

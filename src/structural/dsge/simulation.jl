@@ -80,7 +80,7 @@ Returns an `ImpulseResponse{T}` compatible with `plot_result()`.
 - `ci_type::Symbol=:none`: confidence interval type (`:none` for analytical DSGE)
 """
 function irf(sol::DSGESolution{T}, horizon::Int;
-             ci_type::Symbol=:none, kwargs...) where {T<:AbstractFloat}
+             ci_method::Symbol=:none, kwargs...) where {T<:AbstractFloat}
     n = nvars(sol)
     n_e = nshocks(sol)
 
@@ -111,7 +111,7 @@ function irf(sol::DSGESolution{T}, horizon::Int;
     ci_upper = zeros(T, horizon, n_out, n_e)
 
     ImpulseResponse{T}(point_irf, ci_lower, ci_upper, horizon,
-                        var_names, shock_names, ci_type)
+                        var_names, shock_names, ci_method)
 end
 
 """
@@ -275,7 +275,7 @@ future shocks cancel exactly and the GIRF reduces to the deterministic IRF.
 """
 function irf(sol::ProjectionSolution{T}, horizon::Int;
              n_sim::Int=500, shock_size::Real=1.0,
-             ci_type::Symbol=:none, rng=Random.default_rng(),
+             ci_method::Symbol=:none, rng=Random.default_rng(),
              seed::Union{Integer,Nothing}=nothing, kwargs...) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     n = nvars(sol)
@@ -343,5 +343,5 @@ function irf(sol::ProjectionSolution{T}, horizon::Int;
     ci_upper = zeros(T, horizon, n, n_eps)
 
     ImpulseResponse{T}(point_irf, ci_lower, ci_upper, horizon,
-                        var_names, shock_names, ci_type)
+                        var_names, shock_names, ci_method)
 end

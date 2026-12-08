@@ -9,6 +9,8 @@ using Test
 using LinearAlgebra
 using Statistics
 using Random
+using DataFrames
+import Tables
 
 @testset "Summary Tables Tests" begin
     rng = Xoshiro(7100)  # DGP-01: explicit rng
@@ -72,7 +74,12 @@ using Random
         @test !occursin("Var2.L1", output)
     end
 
-    @testset "IRF table and print_table" begin
+    @testset "Retired table() and print_table() surface (INFRA-05/#1012)" begin
+        @test !isdefined(MacroEconometricModels, :table)
+        @test !isdefined(MacroEconometricModels, :print_table)
+    end
+
+    @testset "IRF long_table, Tables.columns, and report" begin
         rng = Xoshiro(7105)  # DGP-01: explicit rng
         Y = randn(rng, 100, 2)
         model = estimate_var(Y, 2)
@@ -80,91 +87,75 @@ using Random
         # Frequentist IRF
         irf_result = irf(model, 12)
 
-        # Test show method
+        # Test show and report methods
         io = IOBuffer()
         show(io, irf_result)
         output = String(take!(io))
         @test occursin("Impulse Response Functions", output)
 
-        # Test table()
-        t = table(irf_result, 1, 1)
-        @test size(t, 1) == 12
-        @test size(t, 2) == 2  # No CI
+        io_r = IOBuffer()
+        report(io_r, irf_result)
+        @test occursin("Impulse Response Functions", String(take!(io_r)))
 
-        # With specific horizons
-        t_h = table(irf_result, 1, 1; horizons=[1, 4, 8])
-        @test size(t_h, 1) == 3
+        # Test long_table() & Tables.jl
+        df = long_table(irf_result)
+        @test nrow(df) == 12 * 2 * 2
+        @test Tables.istable(irf_result)
+        cols = Tables.columns(irf_result)
+        @test :horizon in Tables.columnnames(cols)
+        @test :value in Tables.columnnames(cols)
 
         # With bootstrap CI
-        irf_ci = irf(model, 8; ci_type=:bootstrap, reps=50)
-        t_ci = table(irf_ci, 1, 1)
-        @test size(t_ci, 2) == 4  # With CI
-
-        # Test print_table()
-        io = IOBuffer()
-        print_table(io, irf_result, 1, 1; horizons=[1, 4, 8])
-        output = String(take!(io))
-        @test occursin("IRF:", output)
-
-        # String indexing
-        t_str = table(irf_result, "y1", "y1")
-        @test t_str == t
+        irf_ci = irf(model, 8; ci_method=:bootstrap, n_boot=50)
+        df_ci = long_table(irf_ci)
+        @test nrow(df_ci) == 8 * 2 * 2
+        @test :lower in propertynames(df_ci) && :upper in propertynames(df_ci)
     end
 
-    @testset "FEVD table and print_table" begin
+    @testset "FEVD long_table, Tables.columns, and report" begin
         rng = Xoshiro(7106)  # DGP-01: explicit rng
         Y = randn(rng, 100, 2)
         model = estimate_var(Y, 2)
 
         fevd_result = fevd(model, 12)
 
-        # Test show method
+        # Test show & report methods
         io = IOBuffer()
         show(io, fevd_result)
         output = String(take!(io))
         @test occursin("Forecast Error Variance Decomposition", output)
 
-        # Test table()
-        t = table(fevd_result, 1)
-        @test size(t, 1) == 12
-        @test size(t, 2) == 3  # Horizon + 2 shocks
+        io_r = IOBuffer()
+        report(io_r, fevd_result)
+        @test occursin("Forecast Error Variance Decomposition", String(take!(io_r)))
 
-        t_h = table(fevd_result, 1; horizons=[1, 4, 8])
-        @test size(t_h, 1) == 3
-
-        # Test print_table()
-        io = IOBuffer()
-        print_table(io, fevd_result, 1; horizons=[1, 4, 8])
-        output = String(take!(io))
-        @test occursin("FEVD", output)
+        # Test long_table() & Tables.jl
+        df = long_table(fevd_result)
+        @test nrow(df) == 12 * 2 * 2
+        @test Tables.istable(fevd_result)
     end
 
-    @testset "HD table and print_table" begin
+    @testset "HD long_table, Tables.columns, and report" begin
         rng = Xoshiro(7107)  # DGP-01: explicit rng
         Y = randn(rng, 100, 2)
         model = estimate_var(Y, 2)
 
         hd = historical_decomposition(model, 98)
 
-        # Test show method
+        # Test show & report methods
         io = IOBuffer()
         show(io, hd)
         output = String(take!(io))
         @test occursin("Historical Decomposition", output)
 
-        # Test table()
-        t = table(hd, 1)
-        @test size(t, 1) == 98
-        @test size(t, 2) == 5  # Period, Actual, 2 shocks, Initial
+        io_r = IOBuffer()
+        report(io_r, hd)
+        @test occursin("Historical Decomposition", String(take!(io_r)))
 
-        t_p = table(hd, 1; periods=90:98)
-        @test size(t_p, 1) == 9
-
-        # Test print_table()
-        io = IOBuffer()
-        print_table(io, hd, 1; periods=90:98)
-        output = String(take!(io))
-        @test occursin("Historical Decomposition", output)
+        # Test long_table() & Tables.jl
+        df = long_table(hd)
+        @test nrow(df) == 98 * 2 * 2
+        @test Tables.istable(hd)
     end
 
     @testset "report() for all types" begin
@@ -212,7 +203,7 @@ using Random
         @test MacroEconometricModels.uncertainty_bounds(irf_no_ci) === nothing
 
         # ImpulseResponse with bootstrap CI
-        irf_ci = irf(model, 8; ci_type=:bootstrap, reps=50)
+        irf_ci = irf(model, 8; ci_method=:bootstrap, n_boot=50)
         pe_ci = MacroEconometricModels.point_estimate(irf_ci)
         @test pe_ci == irf_ci.values
         @test MacroEconometricModels.has_uncertainty(irf_ci) == true
@@ -266,29 +257,16 @@ using Random
         @test occursin("Quantiles", output)
         @test occursin("Shock 1", output)
 
-        # table - integer indices
-        t = table(birf, 1, 1)
-        @test size(t, 1) == H
-        @test size(t, 2) == 2 + nq  # Horizon, Mean, Q1, Q2, Q3
+        # long_table & Tables.jl
+        df = long_table(birf)
+        @test nrow(df) == H * n * n
+        @test Tables.istable(birf)
 
-        # table - specific horizons
-        t_h = table(birf, 1, 1; horizons=[1, 4, 8])
-        @test size(t_h, 1) == 3
-
-        # table - string indices
-        t_str = table(birf, "Var 1", "Shock 1")
-        @test t_str == t
-
-        # table - invalid string
-        @test_throws ArgumentError table(birf, "NonExistent", "Shock 1")
-        @test_throws ArgumentError table(birf, "Var 1", "NonExistent")
-
-        # print_table
+        # report(io, birf)
         io = IOBuffer()
-        print_table(io, birf, 1, 1)
+        report(io, birf)
         output = String(take!(io))
-        @test occursin("Bayesian IRF", output)
-        @test occursin("Mean", output)
+        @test occursin("Bayesian Impulse Response", output)
 
         # point_estimate / has_uncertainty / uncertainty_bounds
         pe = MacroEconometricModels.point_estimate(birf)
@@ -329,31 +307,17 @@ using Random
         @test occursin("Bayesian FEVD", output)
         @test occursin("posterior mean", output)
 
-        # table - mean stat
-        t = table(bfevd, 1)
-        @test size(t, 1) == H
-        @test size(t, 2) == n + 1  # Horizon + n shocks
+        # long_table & Tables.jl
+        df = long_table(bfevd)
+        @test nrow(df) == H * n * n
+        @test Tables.istable(bfevd)
 
-        # table - specific horizons
-        t_h = table(bfevd, 1; horizons=[1, 4])
-        @test size(t_h, 1) == 2
-
-        # table - quantile stat
-        t_q = table(bfevd, 1; stat=2)  # Median
-        @test size(t_q, 1) == H
-
-        # print_table - mean
+        # report(io, bfevd)
         io = IOBuffer()
-        print_table(io, bfevd, 1)
+        report(io, bfevd)
         output = String(take!(io))
         @test occursin("Bayesian FEVD", output)
         @test occursin("Var 1", output)
-
-        # print_table - quantile
-        io = IOBuffer()
-        print_table(io, bfevd, 1; stat=1)
-        output = String(take!(io))
-        @test occursin("Bayesian FEVD", output)
 
         # point_estimate / has_uncertainty / uncertainty_bounds
         pe = MacroEconometricModels.point_estimate(bfevd)
@@ -402,30 +366,16 @@ using Random
         @test occursin("cholesky", output)
         @test occursin("Var 1", output)
 
-        # table - mean
-        t = table(bhd, 1)
-        @test size(t, 1) == T_eff
-        @test size(t, 2) == n + 3  # Period, Actual, n shocks, Initial
+        # long_table & Tables.jl
+        df = long_table(bhd)
+        @test nrow(df) == T_eff * n * n
+        @test Tables.istable(bhd)
 
-        # table - specific periods
-        t_p = table(bhd, 1; periods=1:10)
-        @test size(t_p, 1) == 10
-
-        # table - quantile stat
-        t_q = table(bhd, 1; stat=2)
-        @test size(t_q, 1) == T_eff
-
-        # print_table - mean
+        # report(io, bhd)
         io = IOBuffer()
-        print_table(io, bhd, 1; periods=1:5)
+        report(io, bhd)
         output = String(take!(io))
-        @test occursin("Bayesian HD", output)
-
-        # print_table - quantile
-        io = IOBuffer()
-        print_table(io, bhd, 1; stat=1)
-        output = String(take!(io))
-        @test occursin("Bayesian HD", output)
+        @test occursin("Bayesian Historical Decomposition", output)
 
         # point_estimate / has_uncertainty / uncertainty_bounds
         pe = MacroEconometricModels.point_estimate(bhd)
@@ -525,117 +475,66 @@ using Random
     end
 
     # =================================================================
-    # table() and print_table() for forecast types
+    # long_table() and report() for forecast & LP types
     # =================================================================
 
-    @testset "table() for VolatilityForecast" begin
+    @testset "long_table() and report() for VolatilityForecast" begin
         rng = Xoshiro(7115)  # DGP-01: explicit rng
         arch_m = estimate_arch(randn(rng, 200), 1)
         vf = forecast(arch_m, 5)
-        t = table(vf)
-        @test size(t) == (5, 5)
-        @test t[:, 1] == [1.0, 2.0, 3.0, 4.0, 5.0]
-        @test t[:, 2] == vf.forecast
-        @test t[:, 3] == vf.ci_lower
-        @test t[:, 4] == vf.ci_upper
-        @test t[:, 5] == vf.se
-    end
-
-    @testset "print_table() for VolatilityForecast" begin
-        rng = Xoshiro(7116)  # DGP-01: explicit rng
-        arch_m = estimate_arch(randn(rng, 200), 1)
-        vf = forecast(arch_m, 5)
+        df = long_table(vf)
+        @test nrow(df) == 5
+        @test df.value == vf.forecast
+        @test df.lower == vf.ci_lower
+        @test df.upper == vf.ci_upper
         io = IOBuffer()
-        print_table(io, vf)
+        report(io, vf)
         output = String(take!(io))
         @test occursin("Volatility Forecast", output)
-        @test occursin("σ² Forecast", output)
     end
 
-    @testset "table() for ARIMAForecast" begin
+    @testset "long_table() and report() for ARIMAForecast" begin
         rng = Xoshiro(7117)  # DGP-01: explicit rng
         y = randn(rng, 200)
         ar_m = estimate_ar(y, 2)
         af = forecast(ar_m, 5)
-        t = table(af)
-        @test size(t) == (5, 5)
-        @test t[:, 1] == [1.0, 2.0, 3.0, 4.0, 5.0]
-        @test t[:, 2] == af.forecast
-        @test t[:, 3] == af.ci_lower
-        @test t[:, 4] == af.ci_upper
-        @test t[:, 5] == af.se
-    end
-
-    @testset "print_table() for ARIMAForecast" begin
-        rng = Xoshiro(7118)  # DGP-01: explicit rng
-        y = randn(rng, 200)
-        ar_m = estimate_ar(y, 2)
-        af = forecast(ar_m, 5)
+        df = long_table(af)
+        @test nrow(df) == 5
+        @test df.value == af.forecast
+        @test df.lower == af.ci_lower
+        @test df.upper == af.ci_upper
         io = IOBuffer()
-        print_table(io, af)
+        report(io, af)
         output = String(take!(io))
-        @test occursin("ARIMA Forecast", output)
         @test occursin("Forecast", output)
     end
 
-    @testset "table() for FactorForecast" begin
+    @testset "long_table() and report() for FactorForecast" begin
         rng = Xoshiro(7119)  # DGP-01: explicit rng
         X = randn(rng, 100, 10)
         fm = estimate_factors(X, 3)
         fc = forecast(fm, 5)
-        # Observable table
-        t = table(fc, 1)
-        @test size(t) == (5, 4)
-        @test t[:, 1] == [1.0, 2.0, 3.0, 4.0, 5.0]
-        # Factor table
-        t_f = table(fc, 1; type=:factor)
-        @test size(t_f) == (5, 4)
-        # Bounds check
-        @test_throws ArgumentError table(fc, 100)
-    end
-
-    @testset "print_table() for FactorForecast" begin
-        rng = Xoshiro(7120)  # DGP-01: explicit rng
-        X = randn(rng, 100, 10)
-        fm = estimate_factors(X, 3)
-        fc = forecast(fm, 5)
+        df = long_table(fc)
+        @test nrow(df) == 5 * 10
+        @test Tables.istable(fc)
         io = IOBuffer()
-        print_table(io, fc, 1)
+        report(io, fc)
         output = String(take!(io))
         @test occursin("Factor Forecast", output)
-        @test occursin("Observable 1", output)
-        # Factor type
-        io2 = IOBuffer()
-        print_table(io2, fc, 1; type=:factor)
-        output2 = String(take!(io2))
-        @test occursin("Factor 1", output2)
     end
 
-    @testset "table() for LPImpulseResponse" begin
+    @testset "long_table() and report() for LPImpulseResponse" begin
         rng = Xoshiro(7121)  # DGP-01: explicit rng
         Y_lp = randn(rng, 100, 3)
         lp_m = estimate_lp(Y_lp, 1, 8)
         lp_irf_r = lp_irf(lp_m)
-        t = table(lp_irf_r, 1)
-        @test size(t, 1) == lp_irf_r.horizon + 1
-        @test size(t, 2) == 5  # h, IRF, SE, CI_lo, CI_hi
-        # String indexing
-        t_str = table(lp_irf_r, lp_irf_r.response_vars[1])
-        @test t_str == t
-        # Invalid string
-        @test_throws ArgumentError table(lp_irf_r, "NonExistent")
-    end
-
-    @testset "print_table() for LPImpulseResponse" begin
-        rng = Xoshiro(7122)  # DGP-01: explicit rng
-        Y_lp = randn(rng, 100, 3)
-        lp_m = estimate_lp(Y_lp, 1, 8)
-        lp_irf_r = lp_irf(lp_m)
+        df = long_table(lp_irf_r)
+        @test nrow(df) == (lp_irf_r.horizon + 1) * length(lp_irf_r.response_vars)
+        @test Tables.istable(lp_irf_r)
         io = IOBuffer()
-        print_table(io, lp_irf_r, 1)
+        report(io, lp_irf_r)
         output = String(take!(io))
-        @test occursin("LP IRF", output)
-        @test occursin("←", output)
+        @test occursin("LP Impulse Response", output)
     end
 
     # =================================================================
@@ -1057,9 +956,9 @@ using Random
     end
 
     # =================================================================
-    # show() and print_table() for StructuralLP
+    # show(), report(), and long_table() for StructuralLP
     # =================================================================
-    @testset "show() and print_table() for StructuralLP" begin
+    @testset "show(), report(), and long_table() for StructuralLP" begin
         rng = Xoshiro(7135)  # DGP-01: explicit rng
         Y = randn(rng, 100, 3)
         slp = structural_lp(Y, 8; method=:cholesky, lags=2)
@@ -1068,17 +967,18 @@ using Random
         out = String(take!(io))
         @test occursin("Structural Local Projections", out) || occursin("Structural LP", out)
 
-        # print_table
         io = IOBuffer()
-        print_table(io, slp, 1, 1)
+        report(io, slp)
         out = String(take!(io))
         @test length(out) > 0
+        @test Tables.istable(slp)
+        @test nrow(long_table(slp)) > 0
     end
 
     # =================================================================
-    # show() and print_table() for LPForecast
+    # show(), report(), and long_table() for LPForecast
     # =================================================================
-    @testset "show() and print_table() for LPForecast" begin
+    @testset "show(), report(), and long_table() for LPForecast" begin
         rng = Xoshiro(7136)  # DGP-01: explicit rng
         Y = randn(rng, 100, 3)
         lp = estimate_lp(Y, 1, 8; lags=2)
@@ -1090,15 +990,17 @@ using Random
         @test occursin("LP Forecast", out)
 
         io = IOBuffer()
-        print_table(io, fc)
+        report(io, fc)
         out = String(take!(io))
         @test length(out) > 0
+        @test Tables.istable(fc)
+        @test nrow(long_table(fc)) > 0
     end
 
     # =================================================================
-    # show() and print_table() for LPFEVD
+    # show(), report(), and long_table() for LPFEVD
     # =================================================================
-    @testset "show() and print_table() for LPFEVD" begin
+    @testset "show(), report(), and long_table() for LPFEVD" begin
         rng = Xoshiro(7137)  # DGP-01: explicit rng
         Y = randn(rng, 100, 3)
         slp = structural_lp(Y, 8; method=:cholesky, lags=2)
@@ -1108,18 +1010,18 @@ using Random
         out = String(take!(io))
         @test occursin("LP-FEVD", out) || occursin("Gorodnichenko", out)
 
-        # print_table for LPFEVD (no bootstrap)
         io = IOBuffer()
-        print_table(io, f, 1)
+        report(io, f)
         out = String(take!(io))
         @test length(out) > 0
+        @test nrow(long_table(f)) > 0
 
-        # Also test with n_boot>0 for CI columns
         f2 = lp_fevd(slp, 8; n_boot=20)
         io = IOBuffer()
-        print_table(io, f2, 1)
+        report(io, f2)
         out = String(take!(io))
         @test length(out) > 0
+        @test nrow(long_table(f2)) > 0
     end
 
     # =================================================================
@@ -1156,9 +1058,9 @@ using Random
     end
 
     # =================================================================
-    # table() for BayesianFEVD with stat=1
+    # long_table() for BayesianFEVD
     # =================================================================
-    @testset "table() for BayesianFEVD quantile stat" begin
+    @testset "long_table() for BayesianFEVD" begin
         rng = Xoshiro(7139)  # DGP-01: explicit rng
         H, n = 8, 2
         nq = 3
@@ -1169,10 +1071,9 @@ using Random
         q_levels = [0.16, 0.5, 0.84]
         bfevd = BayesianFEVD{Float64}(quantiles_arr, mean_arr, H, vars, shocks, q_levels, 0, 0, 0)
 
-        # stat=1 uses first quantile
-        t = table(bfevd, 1; stat=1)
-        @test size(t, 1) == H
-        @test size(t, 2) == n + 1
+        df = long_table(bfevd)
+        @test nrow(df) == H * n * n
+        @test :lower in propertynames(df) && :upper in propertynames(df)
     end
 
     @testset "report() for PVAR types" begin

@@ -65,8 +65,9 @@ Working response: z = eta + (y - mu) / w, where w = mu * (1 - mu).
 - `iterations::Int` — number of iterations performed
 """
 function _irls_logit(y::Vector{T}, X::Matrix{T};
-                     maxiter::Int=100, tol::T=T(1e-8)) where {T<:AbstractFloat}
+                     max_iter::Int=100, tol::Real=default_abstol(T)) where {T<:AbstractFloat}
     n, k = size(X)
+    tol_T = T(tol)
 
     # Initialize at zero
     beta = zeros(T, k)
@@ -77,7 +78,7 @@ function _irls_logit(y::Vector{T}, X::Matrix{T};
     mu = Vector{T}(undef, n)
     w = Vector{T}(undef, n)
 
-    for it in 1:maxiter
+    for it in 1:max_iter
         iter = it
 
         # Linear predictor
@@ -95,7 +96,7 @@ function _irls_logit(y::Vector{T}, X::Matrix{T};
         end
 
         # Check convergence: |loglik_new - loglik_old| < tol * (|loglik_old| + 1)
-        if abs(loglik_new - loglik_old) < tol * (abs(loglik_old) + one(T))
+        if abs(loglik_new - loglik_old) < tol_T * (abs(loglik_old) + one(T))
             converged = true
             loglik_old = loglik_new
             break
@@ -203,8 +204,8 @@ function estimate_logit(y::AbstractVector{T}, X::AbstractMatrix{T};
                         cov_type::Symbol=:ols,
                         varnames::Union{Nothing,Vector{String}}=nothing,
                         clusters::Union{Nothing,AbstractVector}=nothing,
-                        maxiter::Int=100,
-                        tol::T=T(1e-8),
+                        max_iter::Int=100,
+                        tol::Real=default_abstol(T),
                         depvar::String="y") where {T<:AbstractFloat}
     # ---- Input validation ----
     _validate_data(y, "y")
@@ -236,8 +237,8 @@ function estimate_logit(y::AbstractVector{T}, X::AbstractMatrix{T};
 
     # ---- IRLS estimation ----
     beta, mu, w, loglik_val, converged, iterations = _irls_logit(yv, Xm;
-                                                                  maxiter=maxiter, tol=tol)
-    converged || _warn_nonconvergence("estimate_logit", iterations, maxiter)
+                                                                  max_iter=max_iter, tol=T(tol))
+    converged || _warn_nonconvergence("estimate_logit", iterations, max_iter)
 
     # ---- Separation check (Albert & Anderson 1984) ----
     if _detect_separation(yv, Xm * beta, mu, beta)

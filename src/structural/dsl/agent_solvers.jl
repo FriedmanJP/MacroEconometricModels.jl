@@ -302,7 +302,7 @@ function Base.show(io::IO, sol::SSJEconomySolution)
 end
 
 function irf(sol::SSJEconomySolution{T}, horizon::Int;
-             ci_type::Symbol=:none, kwargs...) where {T<:AbstractFloat}
+             ci_method::Symbol=:none, kwargs...) where {T<:AbstractFloat}
     horizon > 0 || throw(ArgumentError("irf: horizon must be positive, got $horizon."))
     G1 = sol.G1
     B = sol.impact
@@ -324,7 +324,7 @@ function irf(sol::SSJEconomySolution{T}, horizon::Int;
     end
     return ImpulseResponse{T}(point, zeros(T, horizon, n_out, n_shk),
                               zeros(T, horizon, n_out, n_shk), horizon,
-                              copy(sol.obs_names), copy(sol.shock_names), ci_type)
+                              copy(sol.obs_names), copy(sol.shock_names), ci_method)
 end
 
 fevd(sol::SSJEconomySolution, horizon::Int; kwargs...) =
@@ -1324,7 +1324,7 @@ function _multi_block_occbin_solve(
     shock_path::AbstractVecOrMat{<:Real};
     ss::Union{Nothing,MultiBlockSteadyState}=nothing,
     nperiods::Int=size(shock_path, 1),
-    maxiter::Int=100,
+    max_iter::Int=100,
     unknowns=nothing,
     targets=nothing,
     shocks=nothing,
@@ -1404,7 +1404,7 @@ function _multi_block_occbin_solve(
     dU_pw = copy(dU_lin)
     converged = false
     iters = 0
-    for iter in 1:maxiter
+    for iter in 1:max_iter
         iters = iter
         # Build piecewise linear system replacing binding target rows with d(cvar)_t = dx_bound
         H_eff = copy(ssj_res.H_U)

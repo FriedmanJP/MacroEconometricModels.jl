@@ -430,7 +430,7 @@ function structural_lp(Y::AbstractMatrix{T}, horizon::Int;
                        var_lags::Union{Nothing,Int}=nothing,
                        cov_type::Symbol=:newey_west,
                        conf_level::Real=DEFAULT_CI_MACRO,
-                       ci_type::Symbol=:none, reps::Int=200,
+                       ci_method::Symbol=:none, n_boot::Int=200,
                        check_func=nothing, narrative_check=nothing,
                        max_draws::Int=1000,
                        transition_var::Union{Nothing,AbstractVector}=nothing,
@@ -496,13 +496,13 @@ function structural_lp(Y::AbstractMatrix{T}, horizon::Int;
     # only the bootstrap path draws; :none/:analytical leave the counts at zero.
     n_req = 0
     n_fail = 0
-    if ci_type == :bootstrap
+    if ci_method == :bootstrap
         ci_lower, ci_upper, n_fail = _structural_lp_bootstrap(Matrix{ET}(Y), horizon, n, p, method,
-                                                       lags, cov_type, reps, ET(conf_level),
+                                                       lags, cov_type, n_boot, ET(conf_level),
                                                        check_func, narrative_check, max_draws;
                                                        transition_var=transition_var,
                                                        regime_indicator=regime_indicator, rng=rng)
-        n_req = reps
+        n_req = n_boot
         ci_sym = :bootstrap
     end
 
@@ -514,7 +514,7 @@ function structural_lp(Y::AbstractMatrix{T}, horizon::Int;
                               lags, cov_type, se_arr, lp_models, n_req, n_req - n_fail, n_fail)
     return _with_manifest(result, capture_manifest(; seed=seed,
         settings=Dict{String,Any}("method" => String(method), "lags" => lags,
-                                  "ci_type" => String(ci_type), "reps" => reps)))
+                                  "ci_method" => String(ci_method), "n_boot" => n_boot)))
 end
 
 # Float fallback

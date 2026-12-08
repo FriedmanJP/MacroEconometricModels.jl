@@ -134,9 +134,9 @@ end
     # =========================================================================
     @testset "Hansen (2000) threshold CI" begin
         y = _sim_setar(; n=400, seed=3, b1=(1.0, 0.5), b2=(-1.0, -0.5))
-        m90 = estimate_setar(y, 1, 1; linearity=false, ci_level=0.90)
-        m95 = estimate_setar(y, 1, 1; linearity=false, ci_level=0.95)
-        m99 = estimate_setar(y, 1, 1; linearity=false, ci_level=0.99)
+        m90 = estimate_setar(y, 1, 1; linearity=false, conf_level=0.90)
+        m95 = estimate_setar(y, 1, 1; linearity=false, conf_level=0.95)
+        m99 = estimate_setar(y, 1, 1; linearity=false, conf_level=0.99)
         # γ̂ inside every CI; nested CIs widen with the confidence level.
         for m in (m90, m95, m99)
             @test m.gamma_ci[1] <= m.gamma <= m.gamma_ci[2]
@@ -146,7 +146,7 @@ end
         @test m95.gamma_ci[1] >= m99.gamma_ci[1] - 1e-9
         @test m95.gamma_ci[2] <= m99.gamma_ci[2] + 1e-9
         # Heteroskedasticity correction runs and returns a finite interval.
-        mh = estimate_setar(y, 1, 1; linearity=false, ci_level=0.95, het=true)
+        mh = estimate_setar(y, 1, 1; linearity=false, conf_level=0.95, het=true)
         # T159: kept — the bracketing below guards the het-corrected interval.
         @test all(isfinite, mh.gamma_ci)
         @test mh.gamma_ci[1] <= mh.gamma <= mh.gamma_ci[2]
@@ -158,7 +158,7 @@ end
     @testset "Linearity test rejects the SETAR DGP" begin
         y = _sim_setar(; n=400, seed=3, b1=(1.0, 0.5), b2=(-1.0, -0.5))
         X = hcat(ones(length(y)-1), y[1:end-1])
-        lt = hansen_linearity_test(y[2:end], X, y[1:end-1]; reps=200,
+        lt = hansen_linearity_test(y[2:end], X, y[1:end-1]; n_boot=200,
                                    rng=Xoshiro(11))
         @test lt isa HansenLinearityTest
         @test lt.sup_lm > 0
@@ -172,7 +172,7 @@ end
         # Single fixed-seed linear draw should NOT reject at 5%.
         y = _sim_ar1(; n=300, phi=0.4, seed=7)
         X = hcat(ones(length(y)-1), y[1:end-1])
-        lt = hansen_linearity_test(y[2:end], X, y[1:end-1]; reps=300,
+        lt = hansen_linearity_test(y[2:end], X, y[1:end-1]; n_boot=300,
                                    rng=Xoshiro(11))
         @test lt.pvalue_lm > 0.05
 
@@ -183,7 +183,7 @@ end
         for s in 1:MC
             yy = _sim_ar1(; n=140, phi=0.4, seed=1000 + s)
             Xs = hcat(ones(length(yy)-1), yy[1:end-1])
-            l = hansen_linearity_test(yy[2:end], Xs, yy[1:end-1]; reps=99,
+            l = hansen_linearity_test(yy[2:end], Xs, yy[1:end-1]; n_boot=99,
                                       rng=Xoshiro(500 + s))
             push!(below, l.pvalue_lm)
             l.pvalue_lm < 0.10 && (rej10 += 1)
@@ -247,7 +247,7 @@ end
     @testset "SETAR bootstrap forecast" begin
         y = _sim_setar(; n=800, seed=8)
         m = estimate_setar(y, 1, 1; linearity=false)
-        f = forecast(m, 8; reps=500, level=0.90, rng=Xoshiro(5))
+        f = forecast(m, 8; n_sim=500, conf_level=0.90, rng=Xoshiro(5))
         @test f isa ThresholdForecast
         @test f.horizon == 8
         @test length(f.forecast) == 8
@@ -286,7 +286,7 @@ end
     # =========================================================================
     @testset "report / refs / plot_result" begin
         y = _sim_setar(; n=400, seed=21)
-        m = estimate_setar(y, 1, 1; reps=100, rng=Xoshiro(3))
+        m = estimate_setar(y, 1, 1; n_boot=100, rng=Xoshiro(3))
         @test m.linearity !== nothing
 
         io = IOBuffer()
@@ -306,7 +306,7 @@ end
         @test occursin("Hansen", String(take!(rio2)))
 
         # forecast show
-        f = forecast(m, 5; reps=200, rng=Xoshiro(1))
+        f = forecast(m, 5; n_sim=200, rng=Xoshiro(1))
         fio = IOBuffer(); show(fio, f)
         @test occursin("Forecast", String(take!(fio)))
 

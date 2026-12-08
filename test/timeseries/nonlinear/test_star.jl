@@ -258,7 +258,7 @@ end
     @testset "Forecast" begin
         y = _sim_lstar(n=400, gamma=8.0, seed=88)
         m = estimate_star(y, 1; type=:lstr1)
-        f = forecast(m, 8; reps=500, level=0.90)
+        f = forecast(m, 8; n_sim=500, conf_level=0.90)
         @test f isa STARForecast{Float64}
         @test length(f.forecast) == 8
         @test length(f.ci_lower) == 8 && length(f.ci_upper) == 8
@@ -324,11 +324,11 @@ end
         @test occursin("1970Q2 – 2019Q4", s_ms)
         @test !occursin(r"\b(true|false)\b", s_ms)
 
-        f_ms = forecast(mms, 4; reps=40, rng=rng)
+        f_ms = forecast(mms, 4; n_sim=40, rng=rng)
         @test occursin("Std.Err.", sprint(show, f_ms))
-        f_st = forecast(ms, 4; reps=40, rng=rng)
+        f_st = forecast(ms, 4; n_sim=40, rng=rng)
         @test occursin("68% Lower", sprint(show, f_st))
-        f_th = forecast(mt, 4; reps=40, rng=rng)
+        f_th = forecast(mt, 4; n_sim=40, rng=rng)
         @test occursin("68% Lower", sprint(show, f_th))
     end
 end

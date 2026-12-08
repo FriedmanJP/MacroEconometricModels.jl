@@ -107,6 +107,10 @@ varnames(m::VECMModel) = m.varnames
 # =============================================================================
 
 function Base.show(io::IO, m::VECMModel{T}) where {T}
+    if get(io, :compact, false)
+        print(io, "VECMModel{$T}(n=$(nvars(m)), p=$(m.p), rank=$(m.rank))")
+        return
+    end
     p_diff = m.p - 1
     T_obs = size(m.Y, 1)
     left = Pair[

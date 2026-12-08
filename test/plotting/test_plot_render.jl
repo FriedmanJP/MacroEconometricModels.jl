@@ -86,7 +86,7 @@ const M = MacroEconometricModels
     # PLT-01 — vendored, self-contained D3 (A12)
     # -------------------------------------------------------------------------
     @testset "PLT-01 self-contained vendored D3 (A12)" begin
-        Y = randn(60, 2); m = estimate_var(Y, 2); r = irf(m, 6; ci_type=:none)
+        Y = randn(60, 2); m = estimate_var(Y, 2); r = irf(m, 6; ci_method=:none)
         p = plot_result(r; var=1, shock=1)
         @test !occursin("cdnjs", p.html)
         @test !occursin(r"src=\"https?://", p.html)
@@ -102,7 +102,7 @@ const M = MacroEconometricModels
     # PLT-03 — embed-safe, multi-plot-safe output (A11)
     # -------------------------------------------------------------------------
     @testset "PLT-03 embed-safe multi-plot (A11)" begin
-        Y = randn(80, 2); m = estimate_var(Y, 2); r = irf(m, 8; ci_type=:none)
+        Y = randn(80, 2); m = estimate_var(Y, 2); r = irf(m, 8; ci_method=:none)
         p1 = plot_result(r; var=1, shock=1, title="Plot One")
         p2 = plot_result(r; var=2, shock=2, title="Plot Two")
 
@@ -142,7 +142,7 @@ const M = MacroEconometricModels
     # -------------------------------------------------------------------------
     @testset "helpers on a real IRF plot" begin
         Y = randn(90, 3); m = estimate_var(Y, 2)
-        r = irf(m, 10; ci_type=:bootstrap, reps=30)
+        r = irf(m, 10; ci_method=:bootstrap, n_boot=30)
         p = plot_result(r)
         check_plot(p)
         blocks = assert_all_json_valid(p)
@@ -978,7 +978,7 @@ end
 
         # a real plot carries the vars, the dark block, and the docs theme-sync script
         Random.seed!(1414)
-        p = plot_result(irf(estimate_var(randn(60, 2), 2), 6; ci_type=:none); var=1, shock=1)
+        p = plot_result(irf(estimate_var(randn(60, 2), 2), 6; ci_method=:none); var=1, shock=1)
         @test occursin("--mem-bg", p.html)
         @test occursin("prefers-color-scheme: dark", p.html)
         @test occursin("theme--documenter-dark", p.html)          # mirrors docs toggle
@@ -1042,7 +1042,7 @@ end
 
         # IRF forces integer horizon ticks (no h = 2.5)
         Random.seed!(1718)
-        pirf = plot_result(irf(estimate_var(randn(80, 2), 2), 6; ci_type=:none); var=1, shock=1)
+        pirf = plot_result(irf(estimate_var(randn(80, 2), 2), 6; ci_method=:none); var=1, shock=1)
         @test occursin("tickFormat(d3.format('d'))", pirf.html)
 
         # vbar integer_x option

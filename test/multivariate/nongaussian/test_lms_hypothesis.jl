@@ -218,8 +218,8 @@ end
 
             # Covariance type options on Wald & LM
             for vt in (:hessian, :sandwich, :opg)
-                wt = test_svar_hypothesis(r1, h_rec; method=:wald, vcov_type=vt)
-                lt = test_svar_hypothesis(r1, h_rec; method=:lm, vcov_type=vt)
+                wt = test_svar_hypothesis(r1, h_rec; method=:wald, cov_type=vt)
+                lt = test_svar_hypothesis(r1, h_rec; method=:lm, cov_type=vt)
                 @test wt.vcov_type == vt && lt.vcov_type == vt
                 @test isfinite(wt.statistic) && isfinite(lt.statistic)
             end
@@ -558,7 +558,7 @@ end
             @test_throws ArgumentError test_svar_hypothesis(fit, h_rec; method=:invalid)
             @test_throws ArgumentError test_svar_hypothesis(fit, h_rec; bootstrap=:block)
             @test_throws ArgumentError test_svar_hypothesis(fit, h_rec; n_boot=0)
-            @test_throws ArgumentError test_svar_hypothesis(fit, h_rec; vcov_type=:bad)
+            @test_throws ArgumentError test_svar_hypothesis(fit, h_rec; cov_type=:bad)
             @test_throws ArgumentError test_svar_hypothesis(fit, recursiveness_hypothesis(2))
             @test_throws ArgumentError diagnose_nongaussian_svar(fit; lags=0)
         end

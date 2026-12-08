@@ -315,7 +315,7 @@ a.n_absorbed                 # 40 + 10 - (components)
 """
 function absorb_fe(y::AbstractVector{T}, X::AbstractMatrix{T},
                    fe_groups::AbstractVector{<:AbstractVector};
-                   tol::Real=1e-8, maxiter::Int=1000,
+                   tol::Real=default_abstol(T), max_iter::Int=1000,
                    accel::Bool=true,
                    drop_singletons::Bool=true) where {T<:AbstractFloat}
     n = length(y)
@@ -323,7 +323,7 @@ function absorb_fe(y::AbstractVector{T}, X::AbstractMatrix{T},
         "X has $(size(X, 1)) rows but y has $n elements"))
     isempty(fe_groups) && throw(ArgumentError(
         "absorb_fe needs at least one fixed-effect dimension"))
-    maxiter >= 1 || throw(ArgumentError("maxiter must be >= 1, got $maxiter"))
+    max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     tol > 0 || throw(ArgumentError("tol must be positive, got $tol"))
 
     # ---- Dense-rank each dimension, build its group → index map once ----
@@ -419,7 +419,7 @@ function absorb_fe(y::AbstractVector{T}, X::AbstractMatrix{T},
     Vprev = similar(V)
     Vy = accel ? similar(V) : V          # only allocated when accelerating
 
-    for iter in 1:maxiter
+    for iter in 1:max_iter
         iters = iter
         copyto!(Vprev, V)
         _hdfe_sweep!(V, idxsets, buf); sweeps += 1      # V = T(x)
@@ -471,7 +471,7 @@ function absorb_fe(y::AbstractVector{T}, X::AbstractMatrix{T},
             break
         end
     end
-    converged || _warn_nonconvergence("absorb_fe", iters, maxiter; metric=change)
+    converged || _warn_nonconvergence("absorb_fe", iters, max_iter; metric=change)
 
     # ---- Undo the standardization ----
     for j in 1:(k + 1)

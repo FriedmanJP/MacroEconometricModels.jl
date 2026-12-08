@@ -450,7 +450,7 @@ forecast uses the conditional mean; the bands come from `reps` draws.
 # Keywords
 - `Q::Union{Nothing,AbstractMatrix}=nothing` — rotation matrix; `nothing` = Cholesky. Only
   affects the reported `shocks` (the forecast itself is rotation-invariant, see above)
-- `reps::Int=1000` — draws used for the bands
+- `n_sim::Int=1000` — draws used for the bands
 - `conf_level::Real=0.68` — band coverage (`DEFAULT_CI_MACRO`)
 - `rng::AbstractRNG=Random.default_rng()` — random number generator
 
@@ -463,13 +463,13 @@ forecast uses the conditional mean; the bands come from `reps` draws.
 """
 function conditional_forecast(model::VARModel{T}, conditions, h::Int;
                               Q::Union{Nothing,AbstractMatrix}=nothing,
-                              reps::Int=1000,
+                              n_sim::Int=1000,
                               conf_level::Real=DEFAULT_CI_MACRO,
                               seed::Union{Integer,Nothing}=nothing,
                               rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     h < 1 && throw(ArgumentError("Forecast horizon must be positive"))
-    reps < 1 && throw(ArgumentError("reps must be positive"))
+    n_sim < 1 && throw(ArgumentError("n_sim must be positive"))
     _validate_conf_level(conf_level)
 
     n, p = nvars(model), model.p
@@ -494,11 +494,11 @@ function conditional_forecast(model::VARModel{T}, conditions, h::Int;
     shock_mean = _cf_reshape_shocks(mu, h, n)
     point = _cf_path(uncond, Psi, shock_mean, h)
 
-    sim = Array{T,3}(undef, reps, h, n)
-    seeds = rand(rng, UInt64, reps)
-    nw = min(reps, max(1, Threads.nthreads()))
+    sim = Array{T,3}(undef, n_sim, h, n)
+    seeds = rand(rng, UInt64, n_sim)
+    nw = min(n_sim, max(1, Threads.nthreads()))
     z_pool = [Vector{T}(undef, length(mu)) for _ in 1:nw]
-    _parallel_for_worksteal(reps; n_workers=nw, threaded=(reps >= 32)) do rep, w_slot
+    _parallel_for_worksteal(n_sim; n_workers=nw, threaded=(n_sim >= 32)) do rep, w_slot
         local_rng = Random.Xoshiro(seeds[rep])
         z = z_pool[w_slot]
         randn!(local_rng, z)
@@ -508,9 +508,9 @@ function conditional_forecast(model::VARModel{T}, conditions, h::Int;
     lo, hi = _cf_bands(sim, conf_level)
 
     result = ConditionalForecast{T}(point, lo, hi, h, T(conf_level), varnames, conds,
-                                    uncond, shock_mean, ident, reps)
+                                    uncond, shock_mean, ident, n_sim)
     return _with_manifest(result, capture_manifest(; seed=seed,
-        settings=Dict{String,Any}("reps" => reps, "conf_level" => Float64(conf_level))))
+        settings=Dict{String,Any}("n_sim" => n_sim, "conf_level" => Float64(conf_level))))
 end
 
 # =============================================================================
@@ -531,14 +531,14 @@ Non-stationary posterior draws are skipped (as in `forecast(::BVARPosterior, h)`
 # Keywords
 - `Q::Union{Nothing,AbstractMatrix}=nothing` — rotation matrix; `nothing` = Cholesky. Only
   affects the reported `shocks` (the forecast itself is rotation-invariant, see above)
-- `reps::Union{Nothing,Int}=nothing` — posterior draws used (default: all)
+- `n_draws::Union{Nothing,Int}=nothing` — posterior draws used (default: all)
 - `conf_level::Real=0.68` — credible-band coverage (`DEFAULT_CI_MACRO`)
 - `point_estimate::Symbol=:mean` — `:mean` or `:median` across draws
 - `rng::AbstractRNG=Random.default_rng()` — random number generator
 """
 function conditional_forecast(post::BVARPosterior{T}, conditions, h::Int;
                               Q::Union{Nothing,AbstractMatrix}=nothing,
-                              reps::Union{Nothing,Int}=nothing,
+                              n_draws::Union{Nothing,Int}=nothing,
                               conf_level::Real=DEFAULT_CI_MACRO,
                               point_estimate::Symbol=:mean,
                               seed::Union{Integer,Nothing}=nothing,
@@ -557,7 +557,7 @@ function conditional_forecast(post::BVARPosterior{T}, conditions, h::Int;
     size(Qm) == (n, n) || throw(ArgumentError("Q must be $n×$n, got $(size(Qm))"))
     ident = Q === nothing ? :cholesky : :custom
 
-    n_use = reps === nothing ? post.n_draws : min(reps, post.n_draws)
+    n_use = n_draws === nothing ? post.n_draws : min(n_draws, post.n_draws)
     history0 = Matrix{T}(post.data[(end-p+1):end, :])
 
     sim_all = Array{T,3}(undef, n_use, h, n)
@@ -621,5 +621,5 @@ function conditional_forecast(post::BVARPosterior{T}, conditions, h::Int;
     result = ConditionalForecast{T}(point, lo, hi, h, T(conf_level), varnames, conds,
                                     uncond_acc ./ valid, shock_acc ./ valid, ident, valid)
     return _with_manifest(result, capture_manifest(; seed=seed,
-        settings=Dict{String,Any}("reps" => valid, "conf_level" => Float64(conf_level))))
+        settings=Dict{String,Any}("n_draws" => valid, "conf_level" => Float64(conf_level))))
 end

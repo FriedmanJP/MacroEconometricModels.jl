@@ -225,7 +225,7 @@ Estimate the seasonal ARMA parameters on an already-differenced series. Returns
 function _estimate_sarima_internal(y::Vector{T}, p::Int, q::Int, P::Int, Q::Int, s::Int;
                                    method::Symbol=:css_mle,
                                    include_intercept::Bool=true,
-                                   max_iter::Int=500, tol::T=T(1e-8)) where {T<:AbstractFloat}
+                                   max_iter::Int=500, tol::T=default_abstol(T)) where {T<:AbstractFloat}
     method in (:css, :mle, :css_mle) ||
         throw(ArgumentError("Unknown method: $method. Use :css, :mle, or :css_mle."))
 

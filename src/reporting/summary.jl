@@ -9,8 +9,8 @@ Publication-quality report and summary tables for all model results.
 
 Provides a unified interface using multiple dispatch:
 - `report(result)` - Print comprehensive summary
-- `table(result, ...)` - Extract data as matrix
-- `print_table(result, ...)` - Print formatted table
+- `Tables.columns(result)` / `DataFrame(result)` / `long_table(result)` - Programmatic tabular exports
+- `coeftable(model)` - `StatsAPI` coefficient table view
 
 Also provides common interface methods for all analysis results:
 - `point_estimate(result)` - Get point estimate
@@ -983,7 +983,6 @@ report(ssk::SteadyStateKalman) = report(stdout, ssk)
 # Split Files (table extraction, display, references, nowcasting)
 # =============================================================================
 
-include("summary_tables.jl")
 include("summary_display.jl")
 include("summary_refs.jl")
 include("summary_nowcast.jl")

@@ -129,12 +129,12 @@ sup-Wald test see [`andrews_test`](@ref).
 # References
 - Brown, R. L., Durbin, J. & Evans, J. M. (1975). *JRSS-B* 37(2), 149–192.
 """
-function cusum_test(m::RegModel{T}; level::Real=0.05) where {T<:AbstractFloat}
+function cusum_test(m::RegModel{T}; alpha::Real=0.05) where {T<:AbstractFloat}
     w = _recursive_residuals(m.y, m.X)
     n = length(m.y)
     k = size(m.X, 2)
     nr = n - k
-    a = T(_cusum_a(level))
+    a = T(_cusum_a(alpha))
     sigma_w = sqrt(dot(w, w) / T(nr))
     sigma_w = max(sigma_w, T(1e-300))
     Wt = cumsum(w) ./ sigma_w
@@ -155,7 +155,7 @@ function cusum_test(m::RegModel{T}; level::Real=0.05) where {T<:AbstractFloat}
         end
     end
     StabilityResult{T}(:cusum, tindex, Wt, upper, lower, crossed, first_cross,
-                       T(level), w, n, k)
+                       T(alpha), w, n, k)
 end
 
 # =============================================================================
@@ -188,7 +188,7 @@ function _cusumsq_c0(nr::Int, level::Real)
 end
 
 """
-    cusumsq_test(m::RegModel{T}; level=0.05) -> StabilityResult{T}
+    cusumsq_test(m::RegModel{T}; alpha=0.05) -> StabilityResult{T}
 
 Brown–Durbin–Evans (1975) CUSUM-of-squares test for parameter/variance stability of a
 fitted OLS/WLS [`RegModel`](@ref). Uses the normalized cumulative sum of squared
@@ -214,12 +214,12 @@ the drift-sensitive [`cusum_test`](@ref).
 - Brown, R. L., Durbin, J. & Evans, J. M. (1975). *JRSS-B* 37(2), 149–192.
 - Edgerton, D. & Wells, C. (1994). *Oxford Bull. Econ. Stat.* 56(3), 355–365.
 """
-function cusumsq_test(m::RegModel{T}; level::Real=0.05) where {T<:AbstractFloat}
+function cusumsq_test(m::RegModel{T}; alpha::Real=0.05) where {T<:AbstractFloat}
     w = _recursive_residuals(m.y, m.X)
     n = length(m.y)
     k = size(m.X, 2)
     nr = n - k
-    c0 = T(_cusumsq_c0(nr, level))
+    c0 = T(_cusumsq_c0(nr, alpha))
     total = max(dot(w, w), T(1e-300))
     St = cumsum(w .^ 2) ./ total
     tindex = collect((k+1):n)
@@ -238,7 +238,7 @@ function cusumsq_test(m::RegModel{T}; level::Real=0.05) where {T<:AbstractFloat}
         end
     end
     StabilityResult{T}(:cusumsq, tindex, St, upper, lower, crossed, first_cross,
-                       T(level), w, n, k)
+                       T(alpha), w, n, k)
 end
 
 # =============================================================================
@@ -253,7 +253,7 @@ function _ols_ssr(y::AbstractVector{T}, X::AbstractMatrix{T}) where {T<:Abstract
 end
 
 """
-    chow_test(m::RegModel{T}, break_index; type=:breakpoint, level=0.05) -> RegDiagnosticResult{T}
+    chow_test(m::RegModel{T}, break_index; type=:breakpoint, alpha=0.05) -> RegDiagnosticResult{T}
 
 Chow (1960) known-break-date structural-stability test on a fitted OLS
 [`RegModel`](@ref). `break_index` is an observation index (or a sorted vector of
@@ -278,7 +278,7 @@ which searches over candidate break points instead of testing a pre-specified on
 - Chow, G. C. (1960). *Econometrica* 28(3), 591–605.
 """
 function chow_test(m::RegModel{T}, break_index::Union{Integer,AbstractVector{<:Integer}};
-                   type::Symbol=:breakpoint, level::Real=0.05) where {T<:AbstractFloat}
+                   type::Symbol=:breakpoint, alpha::Real=0.05) where {T<:AbstractFloat}
     y = m.y
     X = Matrix{T}(m.X)
     n, k = size(X)

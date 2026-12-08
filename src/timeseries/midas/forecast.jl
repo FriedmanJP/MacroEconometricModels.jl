@@ -25,12 +25,12 @@ uncertainty through the Gauss–Newton gradient `x_f`:
     Var(ŷ_f) = σ̂² + x_fᵀ V x_f,
 
 where `V` is the coefficient variance-covariance matrix. Prediction intervals
-default to `level = 0.68` (`DEFAULT_CI_MACRO`).
+default to `conf_level = 0.68` (`DEFAULT_CI_MACRO`).
 """
 function forecast(m::MidasModel{T}, X_new::AbstractVector;
                   y_lags::Union{Nothing,AbstractVector}=nothing,
-                  level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
-    _validate_conf_level(level)
+                  conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
+    lv = _validate_conf_level(conf_level)
     xn = convert(Vector{T}, collect(X_new))
     length(xn) >= m.K || throw(ArgumentError(
         "X_new needs ≥ K=$(m.K) high-frequency observations (got $(length(xn)))"))
@@ -70,10 +70,10 @@ function forecast(m::MidasModel{T}, X_new::AbstractVector;
 
     var_param = dot(xf_full, m.vcov_mat * xf_full)
     se = sqrt(max(m.sigma2 + var_param, zero(T)))
-    z = T(quantile(Normal(), 1 - (1 - level) / 2))
+    z = T(quantile(Normal(), 1 - (1 - lv) / 2))
     lo = point - z * se
     hi = point + z * se
-    return MidasForecast{T}([point], [lo], [hi], [se], m.h, T(level))
+    return MidasForecast{T}([point], [lo], [hi], [se], m.h, T(lv))
 end
 
 # =============================================================================

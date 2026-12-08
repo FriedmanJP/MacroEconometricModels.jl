@@ -200,7 +200,7 @@ end
     @testset "Basic estimation" begin
         Y, F, _, _ = _make_nowcast_data(T_obs=90, nM=4, nQ=1, r=2, seed=123)
 
-        m = nowcast_dfm(Y, 4, 1; r=2, p=1, max_iter=20, thresh=1e-3)
+        m = nowcast_dfm(Y, 4, 1; r=2, p=1, max_iter=20, tol=1e-3)
 
         @test m isa NowcastDFM{Float64}
         @test size(m.X_sm) == size(Y)
@@ -217,7 +217,7 @@ end
     @testset "EM convergence" begin
         Y, _, _, _ = _make_nowcast_data(T_obs=120, nM=6, nQ=2, r=2, seed=456)
 
-        m = nowcast_dfm(Y, 6, 2; r=2, p=1, max_iter=50, thresh=1e-4)
+        m = nowcast_dfm(Y, 6, 2; r=2, p=1, max_iter=50, tol=1e-4)
 
         @test m.n_iter <= 50
         @test m.loglik < 0  # T159: EM loglik on this DGP (observed -41.4)
@@ -228,7 +228,7 @@ end
         Y = randn(rng, 80, 5)
         Y[75:80, 3:5] .= NaN  # ragged edge
 
-        m = nowcast_dfm(Y, 5, 0; r=2, p=1, max_iter=20, thresh=1e-3)
+        m = nowcast_dfm(Y, 5, 0; r=2, p=1, max_iter=20, tol=1e-3)
 
         @test size(m.X_sm) == (80, 5)
         @test !any(isnan, m.X_sm)
@@ -241,7 +241,7 @@ end
 
         # Count NaN in input vs output
         n_nan_in = count(isnan, Y)
-        m = nowcast_dfm(Y, 3, 1; r=1, p=1, max_iter=30, thresh=1e-3)
+        m = nowcast_dfm(Y, 3, 1; r=1, p=1, max_iter=30, tol=1e-3)
         n_nan_out = count(isnan, m.X_sm)
 
         @test n_nan_in > 0
@@ -254,7 +254,7 @@ end
         Lambda = randn(rng, 4, 1)
         Y = F * Lambda' + 0.1 * randn(rng, 60, 4)
 
-        m = nowcast_dfm(Y, 4, 0; r=1, p=1, max_iter=20, thresh=1e-3)
+        m = nowcast_dfm(Y, 4, 0; r=1, p=1, max_iter=20, tol=1e-3)
 
         @test m.r == 1
         @test size(m.F, 2) >= 1
@@ -270,7 +270,7 @@ end
         blocks[7, 1] = 1
         blocks[8, 2] = 1
 
-        m = nowcast_dfm(Y, 6, 2; r=1, p=1, blocks=blocks, max_iter=20, thresh=1e-3)
+        m = nowcast_dfm(Y, 6, 2; r=1, p=1, blocks=blocks, max_iter=20, tol=1e-3)
 
         @test size(m.blocks) == (8, 2)
         @test !any(isnan, m.X_sm)
@@ -287,7 +287,7 @@ end
         blocks[2, 2] = 1
         blocks[3, 3] = 1
         blocks[4, 1] = 1
-        m = nowcast_dfm(Y, 3, 1; r=2, p=1, blocks=blocks, max_iter=15, thresh=1e-3)
+        m = nowcast_dfm(Y, 3, 1; r=2, p=1, blocks=blocks, max_iter=15, tol=1e-3)
         @test size(m.blocks) == (4, 3)
         @test !any(isnan, m.X_sm)
     end
@@ -295,7 +295,7 @@ end
     @testset "IID idiosyncratic" begin
         Y, _, _, _ = _make_nowcast_data(T_obs=60, nM=4, nQ=1, r=1, seed=333)
 
-        m = nowcast_dfm(Y, 4, 1; r=1, p=1, idio=:iid, max_iter=20, thresh=1e-3)
+        m = nowcast_dfm(Y, 4, 1; r=1, p=1, idio=:iid, max_iter=20, tol=1e-3)
 
         @test m.idio == :iid
         @test !any(isnan, m.X_sm)
@@ -355,7 +355,7 @@ end
     @testset "Ragged edge filling" begin
         Y = _make_ragged_data(T_obs=90, nM=5, nQ=1, n_missing=5, seed=444)
 
-        m = nowcast_dfm(Y, 5, 1; r=2, p=1, max_iter=30, thresh=1e-3)
+        m = nowcast_dfm(Y, 5, 1; r=2, p=1, max_iter=30, tol=1e-3)
 
         # Check that ragged edge is filled
         @test !any(isnan, m.X_sm[86:90, 1:3])
@@ -393,7 +393,7 @@ end
 
     @testset "StatsAPI interface" begin
         Y, _, _, _ = _make_nowcast_data(T_obs=60, nM=4, nQ=1, r=1, seed=555)
-        m = nowcast_dfm(Y, 4, 1; r=1, p=1, max_iter=10, thresh=1e-2)
+        m = nowcast_dfm(Y, 4, 1; r=1, p=1, max_iter=10, tol=1e-2)
 
         @test loglikelihood(m) == m.loglik
         @test predict(m) == m.X_sm
@@ -796,10 +796,10 @@ end
 # 5. News Decomposition
 # =============================================================================
 
-# Shared T=60/nM=4/nQ=1/r=1 DFM fit (seed=700, heavier max_iter=20/thresh=1e-3 config
+# Shared T=60/nM=4/nQ=1/r=1 DFM fit (seed=700, heavier max_iter=20/tol=1e-3 config
 # valid for all reused News/Dispatch/Display testsets). Deduplicates 13 redundant EM refits.
 const _NC_Y, _, _, _ = _make_nowcast_data(T_obs=60, nM=4, nQ=1, r=1, seed=700)
-const _NC_M = nowcast_dfm(_NC_Y, 4, 1; r=1, p=1, max_iter=20, thresh=1e-3)
+const _NC_M = nowcast_dfm(_NC_Y, 4, 1; r=1, p=1, max_iter=20, tol=1e-3)
 const _NC_MB = nowcast_bvar(_NC_Y, 4, 1; lags=2, max_iter=30)
 
 @testset "News Decomposition" begin
@@ -848,7 +848,7 @@ const _NC_MB = nowcast_bvar(_NC_Y, 4, 1; lags=2, max_iter=30)
 
     @testset "Joint news fully explains the revision (T094 #194)" begin
         Y, _, _, _ = _make_nowcast_data(T_obs=80, nM=4, nQ=1, r=1, seed=717)
-        m = nowcast_dfm(Y, 4, 1; r=1, p=1, max_iter=30, thresh=1e-4)
+        m = nowcast_dfm(Y, 4, 1; r=1, p=1, max_iter=30, tol=1e-4)
         X_old = copy(Y)
         X_old[74:80, 1:3] .= NaN                 # withhold recent releases across periods
         news = nowcast_news(Y, X_old, m, 78; target_var=5)
@@ -862,7 +862,7 @@ const _NC_MB = nowcast_bvar(_NC_Y, 4, 1; lags=2, max_iter=30)
 
     @testset "Revisions are not news (#573)" begin
         Y, _, _, _ = _make_nowcast_data(T_obs=80, nM=4, nQ=1, r=1, seed=717)
-        m = nowcast_dfm(Y, 4, 1; r=1, p=1, max_iter=30, thresh=1e-4)
+        m = nowcast_dfm(Y, 4, 1; r=1, p=1, max_iter=30, tol=1e-4)
 
         # A pure revision: one cell observed in BOTH vintages changes value. The news
         # weights are derived for cells MISSING in the old vintage, so applying them here
@@ -1332,7 +1332,7 @@ end
 
     @testset "Instance dispatch" begin
         Y, _, _, _ = _make_nowcast_data(T_obs=60, nM=4, nQ=1, r=1, seed=2800)
-        m = nowcast_dfm(Y, 4, 1; r=1, p=1, max_iter=10, thresh=1e-2)
+        m = nowcast_dfm(Y, 4, 1; r=1, p=1, max_iter=10, tol=1e-2)
 
         io = IOBuffer()
         refs(io, m)
@@ -1364,7 +1364,7 @@ end
         Y[55:60, 3:4] .= NaN
         ts = TimeSeriesData(Y)
 
-        m = nowcast_dfm(ts, 3, 1; r=1, p=1, max_iter=10, thresh=1e-2)
+        m = nowcast_dfm(ts, 3, 1; r=1, p=1, max_iter=10, tol=1e-2)
         @test m isa NowcastDFM{Float64}
         @test !any(isnan, m.X_sm)
     end
@@ -1404,7 +1404,7 @@ end
             rand(rng) < 0.5 && (Y[i, j] = NaN)
         end
 
-        m = nowcast_dfm(Y, 4, 0; r=1, p=1, max_iter=20, thresh=1e-2)
+        m = nowcast_dfm(Y, 4, 0; r=1, p=1, max_iter=20, tol=1e-2)
         @test !any(isnan, m.X_sm)
     end
 
@@ -1413,7 +1413,7 @@ end
         Y = randn(rng, 15, 3)
         Y[13:15, 2] .= NaN
 
-        m = nowcast_dfm(Y, 3, 0; r=1, p=1, max_iter=20, thresh=1e-2)
+        m = nowcast_dfm(Y, 3, 0; r=1, p=1, max_iter=20, tol=1e-2)
         @test size(m.X_sm) == (15, 3)
         @test !any(isnan, m.X_sm)
     end
@@ -1423,7 +1423,7 @@ end
         Y = randn(rng, 40, 2)
         Y[35:40, 2] .= NaN
 
-        m = nowcast_dfm(Y, 2, 0; r=1, p=1, max_iter=20, thresh=1e-2)
+        m = nowcast_dfm(Y, 2, 0; r=1, p=1, max_iter=20, tol=1e-2)
         @test !any(isnan, m.X_sm)
     end
 
@@ -1432,7 +1432,7 @@ end
         Y = Float32.(randn(rng, 40, 3))
         Y[35:40, 2] .= NaN32
 
-        m = nowcast_dfm(Y, 3, 0; r=1, p=1, max_iter=10, thresh=1e-2)
+        m = nowcast_dfm(Y, 3, 0; r=1, p=1, max_iter=10, tol=1e-2)
         @test m isa NowcastDFM{Float32}
         @test !any(isnan, m.X_sm)
     end
@@ -1473,12 +1473,12 @@ end
 
         for _ in 1:5
             m_nc = @test_logs (:warn, r"nowcast_dfm did not converge") match_mode=:any nowcast_dfm(
-                Y, 3, 0; r=1, p=1, max_iter=2, thresh=1e-12)
+                Y, 3, 0; r=1, p=1, max_iter=2, tol=1e-12)
             @test !m_nc.converged
             @test m_nc.iterations == 2
         end
 
-        m_conv = nowcast_dfm(Y, 3, 0; r=1, p=1, max_iter=200, thresh=1e-3)
+        m_conv = nowcast_dfm(Y, 3, 0; r=1, p=1, max_iter=200, tol=1e-3)
         @test m_conv.converged
         @test m_conv.iterations <= 200
 

@@ -110,7 +110,7 @@ end
 
     @testset "VAR cumulative IRF - bootstrap CI (Issue #31)" begin
         rng = Xoshiro(12345)  # DGP-02: explicit rng
-        irf_boot = irf(model, H; ci_type=:bootstrap, reps=200, conf_level=0.90)
+        irf_boot = irf(model, H; ci_method=:bootstrap, n_boot=200, conf_level=0.90)
 
         # Raw draws should be stored
         @test irf_boot._draws !== nothing
@@ -179,7 +179,7 @@ end
     model = estimate_var(Y, p)
     H = 6
     reps = 400
-    res = irf(model, H; method=:cholesky, ci_type=:bootstrap, stationary_only=true, reps=reps)
+    res = irf(model, H; method=:cholesky, ci_method=:bootstrap, stationary_only=true, n_boot=reps)
 
     @test res.ci_type == :bootstrap
     @test res._draws !== nothing
@@ -315,27 +315,27 @@ end
     # Same seed -> bitwise-identical CI bands. The rejection loops now seed each iteration by
     # index and stage by index, so the kept subset is invariant to thread scheduling / thread
     # count (the old atomic accept-counter kept a scheduling-dependent subset).
-    b1 = irf(model, 10; ci_type=:bootstrap, reps=50, rng=mkrng())
-    b2 = irf(model, 10; ci_type=:bootstrap, reps=50, rng=mkrng())
+    b1 = irf(model, 10; ci_method=:bootstrap, n_boot=50, rng=mkrng())
+    b2 = irf(model, 10; ci_method=:bootstrap, n_boot=50, rng=mkrng())
     @test b1.ci_lower == b2.ci_lower
     @test b1.ci_upper == b2.ci_upper
     # stationary-only rejection path (the C-02 site) is deterministic too
-    s1 = irf(model, 10; ci_type=:bootstrap, stationary_only=true, reps=30, rng=mkrng())
-    s2 = irf(model, 10; ci_type=:bootstrap, stationary_only=true, reps=30, rng=mkrng())
+    s1 = irf(model, 10; ci_method=:bootstrap, stationary_only=true, n_boot=30, rng=mkrng())
+    s2 = irf(model, 10; ci_method=:bootstrap, stationary_only=true, n_boot=30, rng=mkrng())
     @test s1.ci_lower == s2.ci_lower && s1.ci_upper == s2.ci_upper
     # theoretical path
-    t1 = irf(model, 10; ci_type=:theoretical, reps=50, rng=mkrng())
-    t2 = irf(model, 10; ci_type=:theoretical, reps=50, rng=mkrng())
+    t1 = irf(model, 10; ci_method=:theoretical, n_boot=50, rng=mkrng())
+    t2 = irf(model, 10; ci_method=:theoretical, n_boot=50, rng=mkrng())
     @test t1.ci_lower == t2.ci_lower
     # different seed -> different draws
-    b3 = irf(model, 10; ci_type=:bootstrap, reps=50, rng=Random.Xoshiro(99))
+    b3 = irf(model, 10; ci_method=:bootstrap, n_boot=50, rng=Random.Xoshiro(99))
     @test b1.ci_lower != b3.ci_lower
     # :sign identification now threads rng through compute_Q -> identify_sign -> generate_Q
     # (previously the rotation draw leaked to the global RNG, so sign CIs were non-reproducible)
     check = ir -> ir[1, 1, 1] > 0
-    sg1 = irf(model, 8; ci_type=:bootstrap, method=:sign, check_func=check, reps=20, rng=mkrng(),
+    sg1 = irf(model, 8; ci_method=:bootstrap, method=:sign, check_func=check, n_boot=20, rng=mkrng(),
               set_inference=:bootstrap_x_rotations)
-    sg2 = irf(model, 8; ci_type=:bootstrap, method=:sign, check_func=check, reps=20, rng=mkrng(),
+    sg2 = irf(model, 8; ci_method=:bootstrap, method=:sign, check_func=check, n_boot=20, rng=mkrng(),
               set_inference=:bootstrap_x_rotations)
     @test sg1.ci_lower == sg2.ci_lower
 end
@@ -344,12 +344,12 @@ end
     rng = Xoshiro(735)  # DGP-02: explicit rng
     m = estimate_var(randn(rng, 120, 2), 1)
     chk(irf) = irf[1, 1, 1] > 0
-    @test_throws ArgumentError irf(m, 5; method=:fastica, ci_type=:theoretical)
-    @test_throws ArgumentError irf(m, 5; method=:student_t, ci_type=:theoretical)
-    @test_throws ArgumentError irf(m, 5; method=:markov_switching, ci_type=:theoretical)
-    @test_throws ArgumentError irf(m, 5; method=:narrative, ci_type=:theoretical,
+    @test_throws ArgumentError irf(m, 5; method=:fastica, ci_method=:theoretical)
+    @test_throws ArgumentError irf(m, 5; method=:student_t, ci_method=:theoretical)
+    @test_throws ArgumentError irf(m, 5; method=:markov_switching, ci_method=:theoretical)
+    @test_throws ArgumentError irf(m, 5; method=:narrative, ci_method=:theoretical,
                                    check_func=chk, narrative_check=_ -> true)
-    r = irf(m, 5; method=:cholesky, ci_type=:theoretical, reps=FAST ? 10 : 30)
+    r = irf(m, 5; method=:cholesky, ci_method=:theoretical, n_boot=FAST ? 10 : 30)
     @test r.ci_type === :theoretical
 end
 
@@ -375,8 +375,8 @@ end
     r = irf(m, 5; method=:sign, check_func=chk, seed=1, max_draws=200)
     @test r.ci_type === :identified_set
     @test r.values ≈ irf_median(s)
-    @test_throws ArgumentError irf(m, 5; method=:sign, check_func=chk, ci_type=:bootstrap)
-    @test_throws ArgumentError irf(m, 5; method=:sign, check_func=chk, ci_type=:theoretical)
+    @test_throws ArgumentError irf(m, 5; method=:sign, check_func=chk, ci_method=:bootstrap)
+    @test_throws ArgumentError irf(m, 5; method=:sign, check_func=chk, ci_method=:theoretical)
     r2 = irf(m, 5; method=:sign, check_func=chk, max_draws=500, seed=2)
     @test r2.manifest.settings["max_draws"] == 500
 end
@@ -391,7 +391,7 @@ end
     @test r.ci_type === :identified_set
     @test r.values ≈ irf_median(s)
     @test_throws ArgumentError irf(m, 5; method=:narrative, check_func=chk,
-                                   narrative_check=_ -> true, ci_type=:bootstrap)
+                                   narrative_check=_ -> true, ci_method=:bootstrap)
 end
 
 @testset "SID-19 one identification API" begin
@@ -511,7 +511,7 @@ end
                                           fill(1.0 / nd, nd), Float64(nd), 1.0, nothing)
         mt = median_target(tiny)
         @test mt.index == 3
-        lo, hi = joint_band(tiny; level=0.6, loss=:absolute)
+        lo, hi = joint_band(tiny; conf_level=0.6, loss=:absolute)
         @test size(lo) == (H, n, n) && size(hi) == (H, n, n)
         @test all(lo .<= mt.irf .<= hi)
         inside(d) = all(lo[h, i, j] <= tiny.irf_draws[d, h, i, j] <= hi[h, i, j]
@@ -531,14 +531,14 @@ end
         w = [0.4, 0.3, 0.3, 0.0]
         tiny = SignIdentifiedSet{Float64}(Qs, draws, nd, nd, 1.0, ["y1", "y2"], ["e1", "e2"],
                                           w, 3.0, 0.75, nothing)
-        lo, hi = joint_band(tiny; level=0.68)
+        lo, hi = joint_band(tiny; conf_level=0.68)
         @test all(hi .< 50)
         @test all(lo .> 0.5)
         # Same mass without the zero-weight draw → identical envelope
         tiny3 = SignIdentifiedSet{Float64}(Qs[1:3], draws[1:3, :, :, :], 3, 3, 1.0,
                                            ["y1", "y2"], ["e1", "e2"],
                                            w[1:3], 3.0, 1.0, nothing)
-        lo3, hi3 = joint_band(tiny3; level=0.68)
+        lo3, hi3 = joint_band(tiny3; conf_level=0.68)
         @test lo ≈ lo3
         @test hi ≈ hi3
         # Zero-weight far-side draw visited before HPD mass is reached (tied L1
@@ -550,7 +550,7 @@ end
         d2[3, 1, 1, 1] = 4.0
         s2 = SignIdentifiedSet{Float64}(Qs2, d2, 3, 3, 1.0, ["y"], ["e"],
                                         [0.0, 0.5, 0.5], 2.0, 2 / 3, nothing)
-        lo2, hi2 = joint_band(s2; level=0.68)
+        lo2, hi2 = joint_band(s2; conf_level=0.68)
         @test lo2[1, 1, 1] ≈ 2.0
         @test hi2[1, 1, 1] ≈ 4.0
     end
@@ -561,7 +561,7 @@ end
         @test mm.irf ≈ s.irf_draws[mm.index, :, :, :]
         mm2 = modal_model(s; bandwidth=1.0)
         @test mm2.index isa Int
-        lo, hi = sup_t_band(s; level=0.68)
+        lo, hi = sup_t_band(s; conf_level=0.68)
         @test size(lo) == size(irf_median(s))
         @test all(lo .<= hi)
         mt = median_target(s)
@@ -661,7 +661,7 @@ end
     @test any(j -> isapprox(ir_fast.values[1, k, j], 0.25; atol=1e-10), 1:n)
 
     ir_band = irf(m, 4; method=:cholesky, normalize=:unit_effect,
-                  shock_size=("FEDFUNDS" => 0.25), ci_type=:bootstrap, reps=8,
+                  shock_size=("FEDFUNDS" => 0.25), ci_method=:bootstrap, n_boot=8,
                   seed=750)
     @test ir_band.values[1, k, jstar] ≈ 0.25 atol = 1e-10
     @test ir_band.ci_lower[1, k, jstar] ≈ 0.25 atol = 1e-8

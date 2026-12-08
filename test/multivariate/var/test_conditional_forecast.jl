@@ -90,7 +90,7 @@ end
     unc = StatsAPI.predict(m, H)
 
     conds = Dict((1, k) => unc[k, 1] for k in 1:3)
-    cf = conditional_forecast(m, conds, H; reps=100, rng=Random.Xoshiro(1))
+    cf = conditional_forecast(m, conds, H; n_sim=100, rng=Random.Xoshiro(1))
 
     # r = 0 ⇒ the minimum-norm shock mean is exactly zero ⇒ the conditional mean path
     # IS the unconditional path (Waggoner-Zha degenerate case).
@@ -106,7 +106,7 @@ end
     m = estimate_var(_cf_fixture(), 1)
     H = 8
     conds = [forecast_condition(1, k, 2.0) for k in 1:4]
-    cf = conditional_forecast(m, conds, H; reps=200, rng=Random.Xoshiro(2))
+    cf = conditional_forecast(m, conds, H; n_sim=200, rng=Random.Xoshiro(2))
 
     for k in 1:4
         @test cf.forecast[k, 1] ≈ 2.0 atol = 1e-9
@@ -125,9 +125,9 @@ end
     unc = StatsAPI.predict(m, H)
 
     up = conditional_forecast(m, Dict((1, 1) => unc[1, 1] + 1.0), H;
-                              reps=100, rng=Random.Xoshiro(3))
+                              n_sim=100, rng=Random.Xoshiro(3))
     down = conditional_forecast(m, Dict((1, 1) => unc[1, 1] - 1.0), H;
-                                reps=100, rng=Random.Xoshiro(3))
+                                n_sim=100, rng=Random.Xoshiro(3))
 
     # The Cholesky impact of shock 1 on y2 is positive (0.6 by construction), so pushing
     # y1 up must push y2 up, and symmetrically down.
@@ -148,11 +148,11 @@ end
     target = 2.0
 
     tight = conditional_forecast(m, [forecast_condition(1, 1, target; sd=1e-6)], H;
-                                 reps=50, rng=Random.Xoshiro(4))
+                                 n_sim=50, rng=Random.Xoshiro(4))
     loose = conditional_forecast(m, [forecast_condition(1, 1, target; sd=1.0)], H;
-                                 reps=50, rng=Random.Xoshiro(4))
+                                 n_sim=50, rng=Random.Xoshiro(4))
     hard = conditional_forecast(m, [forecast_condition(1, 1, target)], H;
-                                reps=50, rng=Random.Xoshiro(4))
+                                n_sim=50, rng=Random.Xoshiro(4))
 
     # sd → 0 recovers the hard condition
     @test tight.forecast[1, 1] ≈ hard.forecast[1, 1] atol = 1e-6
@@ -170,8 +170,8 @@ end
     Q = [cos(theta) -sin(theta); sin(theta) cos(theta)]
     conds = Dict((1, 1) => 2.0, (2, 3) => 1.0)
 
-    chol = conditional_forecast(m, conds, H; reps=50, rng=Random.Xoshiro(5))
-    rot = conditional_forecast(m, conds, H; Q=Q, reps=50, rng=Random.Xoshiro(5))
+    chol = conditional_forecast(m, conds, H; n_sim=50, rng=Random.Xoshiro(5))
+    rot = conditional_forecast(m, conds, H; Q=Q, n_sim=50, rng=Random.Xoshiro(5))
 
     @test chol.identification === :cholesky
     @test rot.identification === :custom
@@ -193,7 +193,7 @@ end
 
 @testset "argument validation and accessors" begin
     m = estimate_var(_cf_fixture(; T_obs=120), 1)
-    cf = conditional_forecast(m, Dict((1, 1) => 1.0), 4; reps=20,
+    cf = conditional_forecast(m, Dict((1, 1) => 1.0), 4; n_sim=20,
                               rng=Random.Xoshiro(6))
 
     @test cf isa MacroEconometricModels.AbstractForecastResult
@@ -205,7 +205,7 @@ end
     @test size(cf.shocks) == (4, 2)
 
     @test_throws ArgumentError conditional_forecast(m, Dict((1, 1) => 1.0), 0)
-    @test_throws ArgumentError conditional_forecast(m, Dict((1, 1) => 1.0), 4; reps=0)
+    @test_throws ArgumentError conditional_forecast(m, Dict((1, 1) => 1.0), 4; n_sim=0)
     @test_throws ArgumentError conditional_forecast(m, Dict((1, 1) => 1.0), 4; conf_level=1.5)
 
     out = sprint(show, cf)
@@ -216,9 +216,9 @@ end
 
 @testset "reproducible under a seeded rng" begin
     m = estimate_var(_cf_fixture(; T_obs=150), 1)
-    a = conditional_forecast(m, Dict((2, 2) => 1.0), 5; reps=40,
+    a = conditional_forecast(m, Dict((2, 2) => 1.0), 5; n_sim=40,
                              rng=Random.Xoshiro(99))
-    b = conditional_forecast(m, Dict((2, 2) => 1.0), 5; reps=40,
+    b = conditional_forecast(m, Dict((2, 2) => 1.0), 5; n_sim=40,
                              rng=Random.Xoshiro(99))
     @test a.forecast == b.forecast
     @test a.ci_lower == b.ci_lower && a.ci_upper == b.ci_upper
@@ -247,7 +247,7 @@ end
     # Posterior uncertainty widens the bands relative to conditioning on a point estimate:
     # compare against the VAR method on the same data at the same shock draws.
     m = estimate_var(Y, 1)
-    cf_var = conditional_forecast(m, Dict((1, 1) => 2.0), H; reps=cf.n_draws,
+    cf_var = conditional_forecast(m, Dict((1, 1) => 2.0), H; n_sim=cf.n_draws,
                                   rng=Random.Xoshiro(12))
     width_bvar = mean(cf.ci_upper[:, 2] .- cf.ci_lower[:, 2])
     width_var = mean(cf_var.ci_upper[:, 2] .- cf_var.ci_lower[:, 2])
@@ -269,7 +269,7 @@ end
 
 @testset "report and plot_result dispatch" begin
     m = estimate_var(_cf_fixture(; T_obs=120), 1)
-    cf = conditional_forecast(m, Dict((1, 1) => 1.0), 4; reps=20,
+    cf = conditional_forecast(m, Dict((1, 1) => 1.0), 4; n_sim=20,
                               rng=Random.Xoshiro(7))
 
     @test report(cf) === nothing

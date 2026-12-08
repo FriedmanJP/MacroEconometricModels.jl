@@ -1121,11 +1121,11 @@ function occbin_solve(
     shock_path::AbstractVecOrMat{<:Real};
     ss=nothing,
     nperiods::Int=size(shock_path, 1),
-    maxiter::Int=100,
+    max_iter::Int=100,
     kwargs...,
 )
     if _economy_is_multi_block_dag(econ)
-        return _multi_block_occbin_solve(econ, shock_path; ss=ss, nperiods=nperiods, maxiter=maxiter, kwargs...)
+        return _multi_block_occbin_solve(econ, shock_path; ss=ss, nperiods=nperiods, max_iter=max_iter, kwargs...)
     end
     ce = _ensure_compiled(econ)
     ss_use = ss === nothing ? steady_state(econ) : ss
@@ -1164,9 +1164,9 @@ function occbin_solve(
 
     sp = shock_path isa AbstractVector ? reshape(Float64.(shock_path), :, 1) : Matrix{Float64}(shock_path)
     if length(ob_cons) == 1
-        return occbin_solve(spec, ob_cons[1]; shock_path=sp, nperiods=nperiods, maxiter=maxiter)
+        return occbin_solve(spec, ob_cons[1]; shock_path=sp, nperiods=nperiods, max_iter=max_iter)
     end
-    return occbin_solve(spec, ob_cons[1], ob_cons[2]; shock_path=sp, nperiods=nperiods, maxiter=maxiter)
+    return occbin_solve(spec, ob_cons[1], ob_cons[2]; shock_path=sp, nperiods=nperiods, max_iter=max_iter)
 end
 
 function vfi_solver(

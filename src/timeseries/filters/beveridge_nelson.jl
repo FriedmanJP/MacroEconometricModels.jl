@@ -215,7 +215,7 @@ function _beveridge_nelson_statespace(y::Vector{T}; ar_order::Int=2) where {T<:A
     # Optimize (suppress inner trial loglik warnings; warn cleanly at end if non-convergent)
     result = _suppress_warnings() do
         _minimize_unconstrained(neg_loglik, theta0;
-            method=:nelder_mead, iterations=5000, f_reltol=T(1e-8))
+            method=:nelder_mead, iterations=5000, f_reltol=default_abstol(T))
     end
     result.converged || _warn_nonconvergence(
         "beveridge_nelson", result.iterations, 5000;

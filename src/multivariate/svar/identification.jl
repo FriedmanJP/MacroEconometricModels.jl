@@ -374,10 +374,10 @@ Olea, Stock & Watson 2021). Builds the observationally equivalent LP-IV
 """
 function proxy_ar_band(model::VARModel{T}, z;
                        horizon::Int=0, normalize_var::Int=1,
-                       level::Real=DEFAULT_CI_MACRO,
+                       conf_level::Real=DEFAULT_CI_MACRO,
                        n_grid::Int=401, span::Real=20, bandwidth::Int=0,
                        responses=nothing) where {T<:AbstractFloat}
-    _validate_conf_level(level)
+    lv = _validate_conf_level(conf_level)
     Z = z isa AbstractVector ? reshape(collect(float.(z)), :, 1) : Matrix{T}(float.(z))
     size(Z, 2) == 1 || throw(ArgumentError("Anderson-Rubin bands require k=1 instrument"))
     Y = model.Y
@@ -392,7 +392,7 @@ function proxy_ar_band(model::VARModel{T}, z;
     # LP-IV needs length T; leading p rows are unused (`t_start = lags + 1`).
     Z_full = vcat(fill(T(NaN), model.p, 1), Matrix{T}(Z_eff))
     lp = estimate_lp_iv(Y, normalize_var, Z_full, horizon; lags=model.p, varnames=model.varnames)
-    lp_iv_ar_band(lp; level=level, n_grid=n_grid, span=span, bandwidth=bandwidth,
+    lp_iv_ar_band(lp; conf_level=lv, n_grid=n_grid, span=span, bandwidth=bandwidth,
                   responses=responses)
 end
 
@@ -1315,10 +1315,10 @@ when accumulating the HPD set. A draw is inside the band iff every `(h, i, j)`
 entry lies in `[lower, upper]`. `loss=:absolute` is the L1 distance to the
 pointwise median.
 """
-function joint_band(s::_SetIdentifiedSVAR{T}; level::Real=0.68,
+function joint_band(s::_SetIdentifiedSVAR{T}; conf_level::Real=DEFAULT_CI_MACRO,
                     loss::Symbol=:absolute) where {T<:AbstractFloat}
     loss === :absolute || throw(ArgumentError("loss must be :absolute, got :$loss"))
-    (0 < level < 1) || throw(ArgumentError("level must be in (0, 1), got $level"))
+    lv = _validate_conf_level(conf_level)
     n_d = size(s.irf_draws, 1)
     n_d == 0 && throw(ArgumentError("identified set has no draws"))
     med = _median_irf(s)
@@ -1335,7 +1335,7 @@ function joint_band(s::_SetIdentifiedSVAR{T}; level::Real=0.68,
     mt = median_target(s)
     order = sortperm(losses)
     wsum = sum(s.weights)
-    target = T(level) * T(wsum)
+    target = T(lv) * T(wsum)
     kept = falses(n_d)
     cum = zero(T)
     @inbounds for idx in order
@@ -1361,14 +1361,14 @@ function joint_band(s::_SetIdentifiedSVAR{T}; level::Real=0.68,
 end
 
 """
-    sup_t_band(s; level=0.68) -> (lower, upper)
+    sup_t_band(s; conf_level=DEFAULT_CI_MACRO) -> (lower, upper)
 
 Montiel Olea–Plagborg-Møller (2019) sup-t simultaneous band for the identified
-set: `median ± c · σ`, where `c` is the `level` quantile of
+set: `median ± c · σ`, where `c` is the `conf_level` quantile of
 `max_{h,i,j} |IRF − median| / σ` across draws.
 """
-function sup_t_band(s::_SetIdentifiedSVAR{T}; level::Real=0.68) where {T<:AbstractFloat}
-    (0 < level < 1) || throw(ArgumentError("level must be in (0, 1), got $level"))
+function sup_t_band(s::_SetIdentifiedSVAR{T}; conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
+    lv = _validate_conf_level(conf_level)
     n_d = size(s.irf_draws, 1)
     n_d == 0 && throw(ArgumentError("identified set has no draws"))
     med = _median_irf(s)
@@ -1389,7 +1389,7 @@ function sup_t_band(s::_SetIdentifiedSVAR{T}; level::Real=0.68) where {T<:Abstra
         end
         supt[d] = m
     end
-    c = _setid_quantile(supt, s.weights, level; uniform_unweighted=uw)
+    c = _setid_quantile(supt, s.weights, lv; uniform_unweighted=uw)
     (med .- c .* σ, med .+ c .* σ)
 end
 

@@ -104,7 +104,7 @@ end
         ])
         nrot = FAST ? 15 : 30
         rng = Xoshiro(747)
-        res = identify_robust_bayes(post, r, 3; level=0.68, solver=:optimize,
+        res = identify_robust_bayes(post, r, 3; conf_level=0.68, solver=:optimize,
                                     n_rotations=nrot, rng=copy(rng))
         @test res isa RobustBayesResult
         @test res isa AbstractAnalysisResult
@@ -204,8 +204,8 @@ end
         rng = Xoshiro(1)
         Y = randn(rng, 40, 2)
         post = estimate_bvar(Y, 1; n_draws=4, burnin=1, seed=1)
-        @test_throws ArgumentError identify_robust_bayes(post, r, 2; level=1.5)
-        @test_throws ArgumentError identify_robust_bayes(post, r, 2; level=0)
+        @test_throws ArgumentError identify_robust_bayes(post, r, 2; conf_level=1.5)
+        @test_throws ArgumentError identify_robust_bayes(post, r, 2; conf_level=0)
     end
 
     @testset "smallest covering interval" begin

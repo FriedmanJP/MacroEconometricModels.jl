@@ -189,7 +189,7 @@ function _estimate_irf_matching(spec::_CompiledSpec{T}, data::Matrix{T},
     if target_irfs === nothing
         var_model = estimate_var(data, var_lags)
         target_irfs = irf(var_model, irf_horizon; method=:cholesky,
-                          ci_type=:bootstrap, reps=n_boot)
+                          ci_method=:bootstrap, n_boot=n_boot)
     end
     target_vec = vec(target_irfs.values)
     n_moments = length(target_vec)
@@ -255,7 +255,7 @@ function _estimate_irf_matching(spec::_CompiledSpec{T}, data::Matrix{T},
     if draws === nothing
         vm = estimate_var(data, var_lags)
         draws = irf(vm, irf_horizon; method=:cholesky,
-                    ci_type=:bootstrap, reps=n_boot)._draws
+                    ci_method=:bootstrap, n_boot=n_boot)._draws
     end
 
     identity_fallback = false

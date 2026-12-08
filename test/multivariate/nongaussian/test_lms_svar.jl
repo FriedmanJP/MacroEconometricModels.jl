@@ -248,9 +248,9 @@ end
             m = estimate_var(sim.Y, 2)
 
             r3 = estimate_lms_svar(m; distributions=:student_t, method=:three_step,
-                                   se=:hessian, n_starts=5, seed=90211)
+                                   cov_type=:hessian, n_starts=5, seed=90211)
             r1 = estimate_lms_svar(m; distributions=:student_t, method=:full_ml,
-                                   se=:hessian, n_starts=5, seed=90211)
+                                   cov_type=:hessian, n_starts=5, seed=90211)
 
             @test r3 isa LMSSVARResult{Float64}
             @test r1 isa LMSSVARResult{Float64}
@@ -314,9 +314,9 @@ end
 
             # :hessian / :sandwich / :opg SEs
             r_sand = estimate_lms_svar(m; distributions=:student_t, method=:three_step,
-                                       se=:sandwich, n_starts=3, seed=90211)
+                                       cov_type=:sandwich, n_starts=3, seed=90211)
             r_opg = estimate_lms_svar(m; distributions=:student_t, method=:three_step,
-                                      se=:opg, n_starts=3, seed=90211)
+                                      cov_type=:opg, n_starts=3, seed=90211)
             for rr in (r3, r_sand, r_opg)
                 @test all(isfinite, rr.se_B0) && all(rr.se_B0 .> 0)
                 @test all(isfinite, rr.se_sigma) && all(rr.se_sigma .> 0)
@@ -403,7 +403,7 @@ end
             @test_throws ArgumentError estimate_lms_svar(m; distributions=:unknown_dist)
             @test_throws ArgumentError estimate_lms_svar(m; distributions=[:student_t, :ged])
             @test_throws ArgumentError estimate_lms_svar(m; method=:two_step)
-            @test_throws ArgumentError estimate_lms_svar(m; se=:bootstrap)
+            @test_throws ArgumentError estimate_lms_svar(m; cov_type=:bootstrap)
             @test_throws ArgumentError estimate_lms_svar(m; n_starts=0)
             @test_throws ArgumentError estimate_lms_svar(m; shock_names=["only_one"])
         end

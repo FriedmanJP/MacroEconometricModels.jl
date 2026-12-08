@@ -476,7 +476,7 @@ Each sweep draws, in the Del Negro & Primiceri (2015) **corrected** order:
 """
 function estimate_tvpvar(Y::AbstractMatrix{T}, p::Int;
                          tvp::Bool=true, sv::Bool=true,
-                         n_draws::Int=2000, n_burn::Int=1000, thin::Int=1,
+                         n_draws::Int=2000, burnin::Int=1000, thin::Int=1,
                          n_train::Int=0,
                          k_Q::Real=0.01, k_S::Real=0.1, k_W::Real=0.01,
                          varnames::Vector{String}=String[],
@@ -486,7 +486,7 @@ function estimate_tvpvar(Y::AbstractMatrix{T}, p::Int;
     _validate_data(Y, "Y")
     p >= 1 || throw(ArgumentError("p must be at least 1, got $p"))
     n_draws >= 1 || throw(ArgumentError("n_draws must be positive"))
-    n_burn >= 0 || throw(ArgumentError("n_burn must be non-negative"))
+    burnin >= 0 || throw(ArgumentError("burnin must be non-negative"))
     thin >= 1 || throw(ArgumentError("thin must be at least 1"))
 
     Ym = Matrix{T}(Y)
@@ -540,7 +540,7 @@ function estimate_tvpvar(Y::AbstractMatrix{T}, p::Int;
     h_col = Vector{T}(undef, T_eff)     # _ksc_draw_indicators! takes a Vector, not a view
     c_off = T(1e-6)                                    # log-offset, as in estimate_sv
 
-    total = n_burn + n_draws * thin
+    total = burnin + n_draws * thin
     kept = 0
     for sweep in 1:total
         # ── Block 1: B_{1:T} | A, Σ ──────────────────────────────────────
@@ -650,7 +650,7 @@ function estimate_tvpvar(Y::AbstractMatrix{T}, p::Int;
         end
 
         # ── Store ────────────────────────────────────────────────────────
-        if sweep > n_burn && (sweep - n_burn) % thin == 0 && kept < n_keep
+        if sweep > burnin && (sweep - burnin) % thin == 0 && kept < n_keep
             kept += 1
             B_out[kept, :, :] = B
             A_out[kept, :, :] = A
@@ -679,7 +679,7 @@ function estimate_tvpvar(Y::AbstractMatrix{T}, p::Int;
     result = TVPVARPosterior{T}(B_out, A_out, H_out, Q_out, S_out, W_out,
                                Ym, p, n, T_eff, ntr, tvp, sv, vn)
     return _with_manifest(result, capture_manifest(; seed=seed,
-        settings=Dict{String,Any}("n_draws" => n_draws, "n_burn" => n_burn, "thin" => thin,
+        settings=Dict{String,Any}("n_draws" => n_draws, "burnin" => burnin, "thin" => thin,
                                   "n_train" => ntr, "tvp" => tvp, "sv" => sv,
                                   "k_Q" => Float64(k_Q), "k_S" => Float64(k_S),
                                   "k_W" => Float64(k_W))))
@@ -774,12 +774,12 @@ as `n_failed`), matching the BVAR IRF convention.
 """
 function irf(post::TVPVARPosterior{T}, horizon::Int;
              t::Int=post.T_eff, n_draws::Int=500,
-             quantile_levels::Vector{<:Real}=DEFAULT_QUANTILES_MACRO,
+             quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO,
              stationary_only::Bool=true) where {T<:AbstractFloat}
     horizon >= 1 || throw(ArgumentError("horizon must be positive"))
     1 <= t <= post.T_eff || throw(ArgumentError(
         "t must be in 1:$(post.T_eff), got $t"))
-    ql = T.(_validate_quantiles(quantile_levels))
+    ql = T.(_validate_quantiles(quantiles))
     n, p = post.n, post.p
     m = 1 + n * p
     N_avail = size(post.B_draws, 1)
@@ -848,8 +848,8 @@ Posterior mean and credible bands of the **standard-deviation** path
 Returns a `T_eff × n` mean matrix and a `T_eff × n × n_q` quantile array.
 """
 function volatility_path(post::TVPVARPosterior{T};
-                         quantile_levels::Vector{<:Real}=DEFAULT_QUANTILES_MACRO) where {T<:AbstractFloat}
-    ql = T.(_validate_quantiles(quantile_levels))
+                         quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO) where {T<:AbstractFloat}
+    ql = T.(_validate_quantiles(quantiles))
     vol = exp.(post.H_draws ./ 2)                   # σ = exp(h/2); n_draws × T_eff × n
     mu = dropdims(mean(vol; dims=1); dims=1)
     qs = Array{T,3}(undef, post.T_eff, post.n, length(ql))

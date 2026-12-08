@@ -234,7 +234,7 @@ end
     df = DataFrame(id=ids, t=ts, x1=x1, y=y)
     pd = xtset(df, :id, :t)
 
-    m = estimate_xtlogit(pd, :y, [:x1]; model=:re, maxiter=300)
+    m = estimate_xtlogit(pd, :y, [:x1]; model=:re, max_iter=300)
 
     @test m isa PanelLogitModel{Float64}
     @test m.method == :re
@@ -277,7 +277,7 @@ end
     df = DataFrame(id=ids, t=ts, x1=x1, y=y)
     pd = xtset(df, :id, :t)
 
-    m = estimate_xtlogit(pd, :y, [:x1]; model=:cre, maxiter=300)
+    m = estimate_xtlogit(pd, :y, [:x1]; model=:cre, max_iter=300)
 
     @test m isa PanelLogitModel{Float64}
     @test m.method == :cre
@@ -341,7 +341,7 @@ end
     df = DataFrame(id=ids, t=ts, x1=x1, y=y)
     pd = xtset(df, :id, :t)
 
-    m = estimate_xtprobit(pd, :y, [:x1]; model=:re, maxiter=300)
+    m = estimate_xtprobit(pd, :y, [:x1]; model=:re, max_iter=300)
 
     @test m isa PanelProbitModel{Float64}
     @test m.method == :re
@@ -452,7 +452,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtlogit(pd, :y, [:x1]; model=:re, maxiter=300)
+        m = estimate_xtlogit(pd, :y, [:x1]; model=:re, max_iter=300)
 
         me = marginal_effects(m)
         @test me isa MarginalEffects{Float64}
@@ -528,7 +528,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtlogit(pd, :y, [:x1]; model=:cre, maxiter=300)
+        m = estimate_xtlogit(pd, :y, [:x1]; model=:cre, max_iter=300)
 
         me = marginal_effects(m)
         @test me isa MarginalEffects{Float64}
@@ -754,14 +754,14 @@ end
 
     # Non-convergence banner warning + _yesno "No"
     m_nc_log = @test_logs (:warn, r"did not converge") match_mode=:any estimate_xtlogit(
-        pd, :adopted, [:x1]; model=:pooled, maxiter=1, tol=1e-15)
+        pd, :adopted, [:x1]; model=:pooled, max_iter=1, tol=1e-15)
     @test !m_nc_log.converged
     s_nc_log = sprint(show, m_nc_log)
     @test occursin("Warning: Convergence not achieved", s_nc_log)
     @test occursin("No", s_nc_log)
 
     m_nc_pr = @test_logs (:warn, r"did not converge") match_mode=:any estimate_xtprobit(
-        pd, :adopted, [:x1]; model=:pooled, maxiter=1, tol=1e-15)
+        pd, :adopted, [:x1]; model=:pooled, max_iter=1, tol=1e-15)
     @test !m_nc_pr.converged
     s_nc_pr = sprint(show, m_nc_pr)
     @test occursin("Warning: Convergence not achieved", s_nc_pr)

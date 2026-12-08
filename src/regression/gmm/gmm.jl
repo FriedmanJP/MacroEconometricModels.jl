@@ -54,7 +54,7 @@ struct GMMWeighting{T<:AbstractFloat}
     end
 end
 
-GMMWeighting(; method::Symbol=:two_step, max_iter::Int=100, tol::Real=1e-8) =
+GMMWeighting(; method::Symbol=:two_step, max_iter::Int=100, tol::Real=default_abstol(Float64)) =
     GMMWeighting{Float64}(method, max_iter, Float64(tol))
 
 """
@@ -325,18 +325,19 @@ Returns:
 - iterations: Number of iterations
 """
 function minimize_gmm(moment_fn::Function, theta0::AbstractVector{T}, data,
-                      W::AbstractMatrix{T}; max_iter::Int=100, tol::T=T(1e-8),
+                      W::AbstractMatrix{T}; max_iter::Int=100, tol::Real=default_abstol(T),
                       warn_nonconv::Bool=true) where {T<:AbstractFloat}
+    tol_T = T(tol)
     obj(t) = gmm_objective(t, moment_fn, data, W)
 
     # Primary: LBFGS
     result = _minimize_unconstrained(obj, theta0;
-        method=:lbfgs, ad=:auto, iterations=max_iter, f_reltol=tol)
+        method=:lbfgs, ad=:auto, iterations=max_iter, f_reltol=tol_T)
 
     if !result.converged
         # Fallback: NelderMead
         result_nm = _minimize_unconstrained(obj, theta0;
-            method=:nelder_mead, iterations=max_iter * 10, f_reltol=tol)
+            method=:nelder_mead, iterations=max_iter * 10, f_reltol=tol_T)
         if result_nm.minimum < result.minimum
             result = result_nm
         end
@@ -395,7 +396,8 @@ end
 """Minimize the CUE objective `ḡ(θ)' S(θ)⁻¹ ḡ(θ)` directly with respect to `θ`."""
 function _minimize_gmm_cue(moment_fn::Function, theta0::AbstractVector{T}, data;
                            hac::Bool=true, bandwidth::Int=0,
-                           max_iter::Int=100, tol::T=T(1e-8)) where {T<:AbstractFloat}
+                           max_iter::Int=100, tol::Real=default_abstol(T)) where {T<:AbstractFloat}
+    tol = T(tol)
     G0 = moment_fn(theta0, data)
     n_obs, n_moments = size(G0)
     if n_obs <= 1
@@ -501,10 +503,11 @@ Returns:
 """
 function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
                       weighting::Symbol=:two_step, max_iter::Int=100,
-                      tol::T=T(1e-8), hac::Bool=true, bandwidth::Int=0,
+                      tol::Real=default_abstol(T), hac::Bool=true, bandwidth::Int=0,
                       bounds::Union{Nothing,ParameterTransform}=nothing,
                       X=nothing, Z=nothing,
                       endogenous=nothing) where {T<:AbstractFloat}
+    tol_T = T(tol)
     n_params = length(theta0)
 
     # Get dimensions from initial moment evaluation
@@ -527,7 +530,7 @@ function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
     end
 
     # Weighting specification
-    weighting_spec = GMMWeighting{T}(weighting, max_iter, tol)
+    weighting_spec = GMMWeighting{T}(weighting, max_iter, tol_T)
 
     # Estimation based on weighting method
     if weighting == :identity

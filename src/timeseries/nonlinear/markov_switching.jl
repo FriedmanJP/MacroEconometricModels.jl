@@ -279,9 +279,10 @@ Returns an [`MSRegModel`](@ref) with `model_type = :regression`.
 """
 function estimate_ms(y::AbstractVector, X::AbstractMatrix; k_regimes::Int=2,
                      switching_variance::Bool=true, max_iter::Int=500,
-                     tol::Real=1e-8, xnames=nothing)
+                     tol::Union{Nothing,Real}=nothing, xnames=nothing)
     k_regimes >= 2 || throw(ArgumentError("k_regimes must be ≥ 2; got $k_regimes."))
     T = float(eltype(X))
+    tol = tol === nothing ? default_abstol(T) : T(tol)
     yv = Vector{T}(y)
     Xm = Matrix{T}(X)
     n, kx = size(Xm)
@@ -776,8 +777,8 @@ f.regime_prob       # 8 x 2 predicted regime probabilities
 - Hamilton, J. D. (1994). *Time Series Analysis*, ch. 22. Princeton University Press.
 - Krolzig, H.-M. (1997). *Markov-Switching Vector Autoregressions*. Springer.
 """
-function forecast(m::MSRegModel{T}, h::Int; reps::Int=1000,
-                  level::Real=DEFAULT_CI_MACRO,
+function forecast(m::MSRegModel{T}, h::Int; n_sim::Int=1000,
+                  conf_level::Real=DEFAULT_CI_MACRO,
                   seed::Union{Integer,Nothing}=nothing,
                   rng::Random.AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
@@ -785,7 +786,7 @@ function forecast(m::MSRegModel{T}, h::Int; reps::Int=1000,
         "forecast(m, h) is defined for :ms_ar models. A switching REGRESSION needs future " *
         "regressors — call forecast(m, X_new) with an h x k matrix instead."))
     h >= 1 || throw(ArgumentError("horizon h must be >= 1."))
-    _validate_conf_level(level)
+    lv = _validate_conf_level(conf_level)
 
     K = m.k_regimes; p = m.p
     mu = m.mu; phi = m.ar; sig = sqrt.(m.sigma2)
@@ -813,10 +814,10 @@ function forecast(m::MSRegModel{T}, h::Int; reps::Int=1000,
     end
 
     # Bands: simulate regime paths and their own innovations.
-    paths = Matrix{T}(undef, reps, h)
+    paths = Matrix{T}(undef, n_sim, h)
     xi0 = Vector{T}(m.filtered_prob[end, :])
-    path_seeds = rand(rng, UInt64, reps)
-    _parallel_for(reps) do r
+    path_seeds = rand(rng, UInt64, n_sim)
+    _parallel_for(n_sim) do r
         local_rng = Random.Xoshiro(path_seeds[r])
         state = _ms_draw_categorical(local_rng, xi0)
         zb = copy(z_hist)
@@ -832,14 +833,14 @@ function forecast(m::MSRegModel{T}, h::Int; reps::Int=1000,
         end
     end
 
-    fc = _ms_bands(fmean, paths, xi_h, h, level, reps)
+    fc = _ms_bands(fmean, paths, xi_h, h, lv, n_sim)
     return _with_manifest(fc, capture_manifest(; seed=seed, rng=rng, data=m,
-        settings=Dict{String,Any}("reps" => reps, "level" => Float64(level),
+        settings=Dict{String,Any}("n_sim" => n_sim, "conf_level" => Float64(lv),
                                   "h" => h)))
 end
 
-function forecast(m::MSRegModel{T}, X_new::AbstractMatrix; reps::Int=1000,
-                  level::Real=DEFAULT_CI_MACRO,
+function forecast(m::MSRegModel{T}, X_new::AbstractMatrix; n_sim::Int=1000,
+                  conf_level::Real=DEFAULT_CI_MACRO,
                   seed::Union{Integer,Nothing}=nothing,
                   rng::Random.AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
@@ -851,7 +852,7 @@ function forecast(m::MSRegModel{T}, X_new::AbstractMatrix; reps::Int=1000,
         "X_new must have $(size(m.coefs, 1)) columns (got $(size(Xf, 2)))."))
     h = size(Xf, 1)
     h >= 1 || throw(ArgumentError("X_new must have at least one row."))
-    _validate_conf_level(level)
+    lv = _validate_conf_level(conf_level)
 
     K = m.k_regimes
     B = m.coefs; sig = sqrt.(m.sigma2)
@@ -867,10 +868,10 @@ function forecast(m::MSRegModel{T}, X_new::AbstractMatrix; reps::Int=1000,
         fmean[s] = acc
     end
 
-    paths = Matrix{T}(undef, reps, h)
+    paths = Matrix{T}(undef, n_sim, h)
     xi0 = Vector{T}(m.filtered_prob[end, :])
-    path_seeds = rand(rng, UInt64, reps)
-    _parallel_for(reps) do r
+    path_seeds = rand(rng, UInt64, n_sim)
+    _parallel_for(n_sim) do r
         local_rng = Random.Xoshiro(path_seeds[r])
         state = _ms_draw_categorical(local_rng, xi0)
         @inbounds for s in 1:h
@@ -879,9 +880,9 @@ function forecast(m::MSRegModel{T}, X_new::AbstractMatrix; reps::Int=1000,
         end
     end
 
-    fc = _ms_bands(fmean, paths, xi_h, h, level, reps)
+    fc = _ms_bands(fmean, paths, xi_h, h, lv, n_sim)
     return _with_manifest(fc, capture_manifest(; seed=seed, rng=rng, data=(m, Xf),
-        settings=Dict{String,Any}("reps" => reps, "level" => Float64(level),
+        settings=Dict{String,Any}("n_sim" => n_sim, "conf_level" => Float64(lv),
                                   "mode" => "regression")))
 end
 

@@ -264,8 +264,8 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
                          psi::Symbol=:huber,
                          method::Symbol=:m,
                          k::Union{Nothing,Real}=nothing,
-                         maxiter::Int=50,
-                         tol::Real=1e-6,
+                         max_iter::Int=50,
+                         tol::Real=max(T(1e-6), default_abstol(T)),
                          scale_update::Symbol=:mad,
                          rng::Random.AbstractRNG=Random.default_rng(),
                          seed::Union{Integer,Nothing}=nothing,
@@ -302,7 +302,7 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
         iters = 0
         delta = T(Inf)
         r = yv .- Xm * beta
-        for it in 1:maxiter
+        for it in 1:max_iter
             iters = it
             u = r ./ s_scale
             w = _rw_bisq.(u, c)
@@ -315,7 +315,7 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
                 break
             end
         end
-        converged || _warn_nonconvergence("estimate_robust (:mm)", iters, maxiter; metric=delta)
+        converged || _warn_nonconvergence("estimate_robust (:mm)", iters, max_iter; metric=delta)
         scale = s_scale
         tuning = c
         u = r ./ scale
@@ -337,7 +337,7 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
         delta = T(Inf)
         r = yv .- Xm * beta
         s = _mad_scale(r)
-        for it in 1:maxiter
+        for it in 1:max_iter
             iters = it
             s = scale_update == :proposal2 ? _prop2_scale(r, s, c, n, p) : _mad_scale(r)
             u = r ./ s
@@ -351,7 +351,7 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
                 break
             end
         end
-        converged || _warn_nonconvergence("estimate_robust (:m)", iters, maxiter; metric=delta)
+        converged || _warn_nonconvergence("estimate_robust (:m)", iters, max_iter; metric=delta)
         scale = scale_update == :proposal2 ? _prop2_scale(r, s, c, n, p) : _mad_scale(r)
         tuning = c
         u = r ./ scale
@@ -390,6 +390,6 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
     return _with_manifest(result, capture_manifest(; seed=seed, rng=rng, data=(yv, Xm),
         settings=Dict{String,Any}(
             "n_resample" => n_resample, "psi" => String(psi),
-            "method" => String(method), "maxiter" => maxiter,
+            "method" => String(method), "max_iter" => max_iter,
             "tol" => Float64(tol), "scale_update" => String(scale_update))))
 end

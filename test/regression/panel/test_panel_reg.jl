@@ -934,7 +934,7 @@ end
         @test a_on.sweeps < a_off.sweeps
 
         # Given enough budget the un-accelerated loop reaches the same point.
-        a_long = absorb_fe(yw, Xw, [worker, frm]; accel=false, maxiter=20_000)
+        a_long = absorb_fe(yw, Xw, [worker, frm]; accel=false, max_iter=20_000)
         @test a_long.converged
         @test (a_long.X \ a_long.y)[1] ≈ (a_on.X \ a_on.y)[1] atol = 1e-7
     end
@@ -988,7 +988,7 @@ end
         worker = repeat(1:150, inner=6)
         frm = [1 + ((w - 1) ÷ 3 + (j % 2)) % 50 for w in 1:150 for j in 1:6]
         Xs = randn(Random.Xoshiro(1), length(worker), 1)
-        a_short = absorb_fe(Xs[:, 1], Xs, [worker, frm]; maxiter=3, accel=false)
+        a_short = absorb_fe(Xs[:, 1], Xs, [worker, frm]; max_iter=3, accel=false)
         @test !a_short.converged
         @test a_short.iterations == 3
         @test a_short.change > 1e-8
@@ -1011,7 +1011,7 @@ end
         @test_throws DimensionMismatch absorb_fe(y, hcat(x1), [ids[1:10]])
         @test_throws DimensionMismatch absorb_fe(y, hcat(x1)[1:10, :], [ids])
         @test_throws ArgumentError absorb_fe(y, hcat(x1), [collect(1:n)])   # one level per obs
-        @test_throws ArgumentError absorb_fe(y, hcat(x1), [ids]; maxiter=0)
+        @test_throws ArgumentError absorb_fe(y, hcat(x1), [ids]; max_iter=0)
         @test_throws ArgumentError absorb_fe(y, hcat(x1), [ids]; tol=0.0)
         # NaN would otherwise become a silent extra level (isequal(NaN,NaN) is true)
         @test_throws ArgumentError absorb_fe(y, hcat(x1), [vcat(NaN, Float64.(ids[2:end]))])
@@ -1205,7 +1205,7 @@ end
     frm = [1 + ((w - 1) ÷ 3 + (j % 2)) % 50 for w in 1:150 for j in 1:6]
     Xs = randn(rng, length(worker), 1)
     for _ in 1:5
-        ab = @test_logs (:warn, r"did not converge") absorb_fe(Xs[:, 1], Xs, [worker, frm]; maxiter=3, accel=false)
+        ab = @test_logs (:warn, r"did not converge") absorb_fe(Xs[:, 1], Xs, [worker, frm]; max_iter=3, accel=false)
         @test !ab.converged
     end
 

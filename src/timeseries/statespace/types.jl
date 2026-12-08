@@ -242,3 +242,11 @@ function Base.show(io::IO, ss::StateSpaceModel{T}) where {T}
         print(io, "StateSpaceModel{$T} ($(ss.method): T_obs=$(ss.T_obs), n_state=$(ss.n_state), loglik=$(round(ss.loglik, digits=3)))")
     end
 end
+
+function Base.show(io::IO, ::MIME"text/plain", ss::StateSpaceModel{T}) where {T}
+    if get(io, :compact, false)
+        show(io, ss)
+    else
+        report(io, ss)
+    end
+end

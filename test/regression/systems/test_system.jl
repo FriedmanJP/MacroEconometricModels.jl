@@ -150,7 +150,7 @@ const TSLS_OI_SE  = [30.985759302, 0.015573021, 0.023105637, 7.356168244, 0.0144
 
     @testset "Iterated FGLS → Gaussian MLE" begin
         m1 = estimate_sur(grunfeld_eqs())
-        mi = estimate_sur(grunfeld_eqs(); iterate = true, tol = 1e-10, maxiter = 500)
+        mi = estimate_sur(grunfeld_eqs(); iterate = true, tol = 1e-10, max_iter= 500)
         @test mi.iterated
         @test mi.iterations > 1
         @test mi.betas[1] ≈ ISUR_GE atol = 1e-4
@@ -260,7 +260,7 @@ const TSLS_OI_SE  = [30.985759302, 0.015573021, 0.023105637, 7.356168244, 0.0144
 
     @testset "DIAG-05 (#982) SUR non-convergence & 3SLS weak-IV warnings" begin
         ms_nc = @test_logs (:warn, r"did not converge") estimate_sur(
-            grunfeld_eqs(); iterate=true, tol=1e-12, maxiter=1)
+            grunfeld_eqs(); iterate=true, tol=1e-12, max_iter=1)
         @test ms_nc.iterations == 1
 
         rng = Random.Xoshiro(9825)

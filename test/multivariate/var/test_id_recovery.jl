@@ -136,8 +136,8 @@ end
     Y = Yfull[(end - Tobs + 1):end, :]
     m = estimate_var(Y, p)
     reps = FAST ? 20 : 100
-    ir_ica = irf(m, H; method=:fastica, ci_type=:bootstrap, reps=reps, seed=733)
-    ir_chol = irf(m, H; method=:cholesky, ci_type=:bootstrap, reps=reps, seed=733)
+    ir_ica = irf(m, H; method=:fastica, ci_method=:bootstrap, n_boot=reps, seed=733)
+    ir_chol = irf(m, H; method=:cholesky, ci_method=:bootstrap, n_boot=reps, seed=733)
     w_ica = mean(ir_ica.ci_upper[1, :, :] .- ir_ica.ci_lower[1, :, :])
     w_chol = mean(ir_chol.ci_upper[1, :, :] .- ir_chol.ci_lower[1, :, :])
     @test w_ica < 2 * w_chol
@@ -638,7 +638,7 @@ end
 
         @testset "misspecified GARCH DGP stays finite" begin
             Yg, _ = simulate_garch_svar(_B_rec, _A2; Tobs=1500, rng=Xoshiro(172))
-            rg = identify_sv_svar(Yg, 1; maxiter=50, rng=Xoshiro(173))
+            rg = identify_sv_svar(Yg, 1; max_iter=50, rng=Xoshiro(173))
             # T159 [reworked for cross-platform CI]: recovery quality under GARCH/SV
             # misspecification is optimizer-basin-dependent (ubuntu CI maxdev 2.04 vs
             # 0.035 locally), so the portable contract is finiteness; SV detection of

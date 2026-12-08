@@ -287,7 +287,7 @@ function bds_test(y::AbstractVector{<:Real};
     end
 
     return BDSResult{T}(ms, epsvals, fracs, sd, W, pval, boot_p, Cmat,
-                        n, small, bootstrap, seed)
+                        n, small, bootstrap, eff_seed)
 end
 
 """Permutation-bootstrap p-values under H₀ (iid). Permutes `y` each replication,

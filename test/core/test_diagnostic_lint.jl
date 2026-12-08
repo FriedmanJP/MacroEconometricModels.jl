@@ -157,13 +157,13 @@ const _DIAG_TRADEMARK_RE = r"\bStata\b(?!\s+Journal)|\bEViews\b|\bMATLAB\b|\bGre
         X_lc = hcat(ones(n), randn(rng, n))
         y_bin = Float64.(X_lc[:, 2] .> 0)
         for call_idx in 1:5
-            m_nc = @test_logs (:warn, r"did not converge") match_mode = :any estimate_logit(y_bin, X_lc; maxiter=1)
+            m_nc = @test_logs (:warn, r"did not converge") match_mode = :any estimate_logit(y_bin, X_lc; max_iter=1)
             @test !m_nc.converged
         end
 
         # 2. Non-convergent QuantileRegModel show()/report() emit 0 @warn while displaying banner
         y_cont = 1.0 .+ 2.0 .* X_lc[:, 2] .+ 0.3 .* randn(rng, n)
-        mq_nc = @test_logs (:warn, r"did not converge") estimate_qreg(y_cont, X_lc, 0.5; maxiter=1)
+        mq_nc = @test_logs (:warn, r"did not converge") estimate_qreg(y_cont, X_lc, 0.5; max_iter=1)
         @test !all(mq_nc.converged)
         show_str = @test_nowarn sprint(show, mq_nc)
         rep_str = @test_nowarn sprint(report, mq_nc)

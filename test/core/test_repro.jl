@@ -90,10 +90,10 @@ const _MEM = MacroEconometricModels
     @testset "bootstrap IRF carries a manifest and reproduces via reproduce(ir, model)" begin
         Y = randn(Xoshiro(3), 100, 2)
         model = estimate_var(Y, 2)
-        ir = irf(model, 10; ci_type=:bootstrap, reps=80, seed=123)
+        ir = irf(model, 10; ci_method=:bootstrap, n_boot=80, seed=123)
         @test ir.manifest isa ReproManifest
         @test ir.manifest.seed == 123
-        @test ir.manifest.settings["reps"] == 80
+        @test ir.manifest.settings["n_boot"] == 80
         @test ir.manifest.settings["method"] == "cholesky"
 
         rep = reproduce(ir, model)
@@ -134,7 +134,7 @@ const _MEM = MacroEconometricModels
         Y = randn(Xoshiro(4), 80, 2)
         post = estimate_bvar(Y, 2; n_draws=50, seed=5)
         model = estimate_var(Y, 2)
-        boot = irf(model, 10; ci_type=:bootstrap, reps=20, seed=5)
+        boot = irf(model, 10; ci_method=:bootstrap, n_boot=20, seed=5)
 
         # Off by default, so no git revision is baked into built docs or any
         # other durable artifact that captures `show`/`report` output.
@@ -342,33 +342,33 @@ end
 
     @testset "estimate_sv: seed, manifest, reproduce, round-trip" begin
         y = randn(Xoshiro(3), 40)
-        m = estimate_sv(y; n_samples=12, burnin=6, seed=20260717)
+        m = estimate_sv(y; n_draws=12, burnin=6, seed=20260717)
         @test m.manifest isa ReproManifest
         @test m.manifest.seed == 20260717
-        @test estimate_sv(y; n_samples=12, burnin=6, seed=20260717).h_draws == m.h_draws
-        @test estimate_sv(y; n_samples=12, burnin=6, seed=9).h_draws != m.h_draws
+        @test estimate_sv(y; n_draws=12, burnin=6, seed=20260717).h_draws == m.h_draws
+        @test estimate_sv(y; n_draws=12, burnin=6, seed=9).h_draws != m.h_draws
         @test reproduce(m).matched === true
         m2 = _MEM._reconstruct_from_container(_MEM._build_container(m))
         @test m2.manifest.seed == 20260717
         @test reproduce(m2).matched === true
-        m_ns = estimate_sv(y; n_samples=8, burnin=4)
+        m_ns = estimate_sv(y; n_draws=8, burnin=4)
         @test m_ns.manifest isa ReproManifest
         @test m_ns.manifest.seed === nothing
         @test reproduce(m_ns).matched === missing
         # rng= still works
-        @test estimate_sv(y; n_samples=8, burnin=4, rng=Xoshiro(1)) isa SVModel
+        @test estimate_sv(y; n_draws=8, burnin=4, rng=Xoshiro(1)) isa SVModel
     end
 
     @testset "estimate_tvpvar: seed, manifest, reproduce, round-trip" begin
         Y = randn(Xoshiro(4), 40, 2)
-        post = estimate_tvpvar(Y, 1; tvp=true, sv=true, n_draws=6, n_burn=6,
+        post = estimate_tvpvar(Y, 1; tvp=true, sv=true, n_draws=6, burnin=6,
                                n_train=8, seed=314)
         @test post.manifest isa ReproManifest
         @test post.manifest.seed == 314
         @test reproduce(post).matched === true
         post2 = _MEM._reconstruct_from_container(_MEM._build_container(post))
         @test reproduce(post2).matched === true
-        @test estimate_tvpvar(Y, 1; n_draws=6, n_burn=6, n_train=8,
+        @test estimate_tvpvar(Y, 1; n_draws=6, burnin=6, n_train=8,
                               rng=Xoshiro(1)) isa TVPVARPosterior
     end
 
@@ -460,18 +460,18 @@ end
             y[t] = mu[s] + 0.4 * (t == 1 ? 0.0 : y[t-1]) + 0.3 * randn(rng)
         end
         ms = estimate_ms_ar(y, 1; k_regimes=2)
-        fc = forecast(ms, 4; reps=30, seed=77)
+        fc = forecast(ms, 4; n_sim=30, seed=77)
         @test fc isa MSForecast
         @test fc.manifest isa ReproManifest
         @test fc.manifest.seed == 77
-        @test forecast(ms, 4; reps=30, seed=77).forecast == fc.forecast
+        @test forecast(ms, 4; n_sim=30, seed=77).forecast == fc.forecast
         @test !haskey(fc.manifest.settings, "model")
         @test fc.manifest.data_sha256 isa String
         @test reproduce(fc).matched === missing
         @test reproduce(fc, ms).matched === true
         fc2 = _MEM._reconstruct_from_container(_MEM._build_container(fc))
         @test reproduce(fc2, ms).matched === true
-        @test forecast(ms, 3; reps=10, rng=Xoshiro(2)) isa MSForecast
+        @test forecast(ms, 3; n_sim=10, rng=Xoshiro(2)) isa MSForecast
     end
 
     @testset "estimate_opp: seed, manifest, reproduce, round-trip" begin
@@ -503,7 +503,7 @@ end
     @testset "two-arg reproduce(ir, model) is unchanged" begin
         Y = randn(Xoshiro(3), 80, 2)
         model = estimate_var(Y, 2)
-        ir = irf(model, 8; ci_type=:bootstrap, reps=40, seed=123)
+        ir = irf(model, 8; ci_method=:bootstrap, n_boot=40, seed=123)
         @test reproduce(ir, model).matched === true
         @test reproduce(ir).matched === missing
     end
@@ -666,7 +666,7 @@ end
         # 1. QuantileRegModel
         Xq = hcat(ones(60), randn(rng, 60, 2))
         yq = Xq * [1.0, 0.5, -0.3] + 0.4 .* randn(rng, 60)
-        qreg = estimate_qreg(yq, Xq, [0.25, 0.5, 0.75]; se=:boot, n_boot=15, seed=101)
+        qreg = estimate_qreg(yq, Xq, [0.25, 0.5, 0.75]; cov_type=:boot, n_boot=15, seed=101)
         @test reproduce(qreg).matched === true
 
         # 2. RobustRegModel
@@ -678,13 +678,13 @@ end
         for t in 2:80
             y_nl[t] = (y_nl[t-1] <= 0.0 ? 0.6 : -0.4) * y_nl[t-1] + 0.5 * randn(rng)
         end
-        setar = estimate_setar(y_nl, 1, 1; reps=20, seed=103)
+        setar = estimate_setar(y_nl, 1, 1; n_boot=20, seed=103)
         @test reproduce(setar).matched === true
-        tfc = forecast(setar, 3; reps=20, seed=104)
+        tfc = forecast(setar, 3; n_sim=20, seed=104)
         @test !haskey(tfc.manifest.settings, "model")
         @test reproduce(tfc).matched === missing
         @test reproduce(tfc, setar).matched === true
-        hlt = hansen_linearity_test(setar.y, setar.X, setar.q; reps=20, seed=105)
+        hlt = hansen_linearity_test(setar.y, setar.X, setar.q; n_boot=20, seed=105)
         @test !haskey(hlt.manifest.settings, "y")
         @test reproduce(hlt).matched === missing
         @test reproduce(hlt, setar.y, setar.X, setar.q).matched === true
@@ -696,7 +696,7 @@ end
         end
         @test star.manifest isa ReproManifest
         @test reproduce(star).matched === true
-        sfc = forecast(star, 3; reps=20, seed=106)
+        sfc = forecast(star, 3; n_sim=20, seed=106)
         @test !haskey(sfc.manifest.settings, "model")
         @test reproduce(sfc).matched === missing
         @test reproduce(sfc, star).matched === true
@@ -733,7 +733,7 @@ end
 
         # 10. QuantileVARModel
         Y_qv = randn(rng, 70, 2)
-        qvar = estimate_qvar(Y_qv, 1, [0.25, 0.5, 0.75]; se=:bootstrap, n_boot=10, seed=112)
+        qvar = estimate_qvar(Y_qv, 1, [0.25, 0.5, 0.75]; cov_type=:bootstrap, n_boot=10, seed=112)
         @test reproduce(qvar).matched === true
 
         # 11. QuantileFAVAR (two-step)

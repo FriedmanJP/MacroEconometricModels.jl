@@ -1469,7 +1469,7 @@ where:
 - `seed::Union{Integer,Nothing}=nothing` — reproducible seed override via `_resolve_repro_rng`
 - `max_iter::Int=500` — maximum optimizer iterations for constrained ML
 - `g_tol::Real=1e-7` — gradient convergence tolerance
-- `vcov_type::Union{Nothing,Symbol}=nothing` — covariance type override (`:hessian`, `:sandwich`, `:opg`); `nothing` uses `res.se_type`
+- `cov_type::Union{Nothing,Symbol}=nothing` — covariance type override (`:hessian`, `:sandwich`, `:opg`); `nothing` uses `res.se_type`
 """
 function test_svar_hypothesis(res::LMSSVARResult{T}, hyp::_SVARHypothesisSpec;
                               method::Symbol=:wald,
@@ -1478,8 +1478,8 @@ function test_svar_hypothesis(res::LMSSVARResult{T}, hyp::_SVARHypothesisSpec;
                               rng::AbstractRNG=Random.default_rng(),
                               seed::Union{Integer,Nothing}=nothing,
                               max_iter::Int=500,
-                              g_tol::Real=1e-7,
-                              vcov_type::Union{Nothing,Symbol}=nothing) where {T<:AbstractFloat}
+                              g_tol::Real=max(T(1e-7), default_abstol(T)),
+                              cov_type::Union{Nothing,Symbol}=nothing) where {T<:AbstractFloat}
     method in (:wald, :lr, :lm) || throw(ArgumentError(
         "method must be :wald, :lr, or :lm, got :$method"))
     bootstrap in (:none, :iid, :wild) || throw(ArgumentError(
@@ -1487,8 +1487,8 @@ function test_svar_hypothesis(res::LMSSVARResult{T}, hyp::_SVARHypothesisSpec;
     n_boot >= 1 || throw(ArgumentError("n_boot must be ≥ 1, got $n_boot"))
     max_iter >= 1 || throw(ArgumentError("max_iter must be ≥ 1, got $max_iter"))
     g_tol > 0 || throw(ArgumentError("g_tol must be > 0, got $g_tol"))
-    vcov_type !== nothing && !(vcov_type in (:hessian, :sandwich, :opg)) && throw(ArgumentError(
-        "vcov_type must be :hessian, :sandwich, :opg, or nothing; got :$vcov_type"))
+    cov_type !== nothing && !(cov_type in (:hessian, :sandwich, :opg)) && throw(ArgumentError(
+        "cov_type must be :hessian, :sandwich, :opg, or nothing; got :$cov_type"))
 
     n = size(res.B, 1)
     p = res.var_ols.p
@@ -1504,7 +1504,7 @@ function test_svar_hypothesis(res::LMSSVARResult{T}, hyp::_SVARHypothesisSpec;
     n_beta = n * (n - 1)
     dists = res.distributions
     g_tol_T = max(T(g_tol), T === Float32 ? T(1e-6) : T(1e-10))
-    vcov_mode = vcov_type === nothing ? res.se_type : vcov_type
+    vcov_mode = cov_type === nothing ? res.se_type : cov_type
 
     theta_u = Vector{T}(res.theta)
     ll_u = res.loglik
@@ -1518,7 +1518,7 @@ function test_svar_hypothesis(res::LMSSVARResult{T}, hyp::_SVARHypothesisSpec;
     end
 
     V_theta = if method === :wald
-        vcov_type === nothing ? Matrix{T}(res.vcov) :
+        cov_type === nothing ? Matrix{T}(res.vcov) :
             _lmshyp_compute_vcov(theta_u, Y_eff, X, dists, vcov_mode)
     else
         zeros(T, 0, 0)

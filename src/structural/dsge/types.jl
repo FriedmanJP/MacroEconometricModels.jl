@@ -530,6 +530,10 @@ StatsAPI.islinear(::DSGEEstimation) = false
 StatsAPI.stderror(m::DSGEEstimation) = sqrt.(max.(diag(m.vcov), zero(eltype(m.theta))))
 
 function Base.show(io::IO, est::DSGEEstimation{T}) where {T}
+    if get(io, :compact, false)
+        print(io, "DSGEEstimation{$T}(method=:$(est.method), params=$(length(est.theta)), converged=$(est.converged))")
+        return
+    end
     spec_data = Any[
         "Parameters"    length(est.theta);
         "Method"        string(est.method);

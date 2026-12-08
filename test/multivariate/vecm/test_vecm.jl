@@ -391,7 +391,7 @@ end
         @test size(r.values) == (10, 3, 3)
 
         # With CIs
-        r2 = irf(m, 10; ci_type=:bootstrap, reps=50)
+        r2 = irf(m, 10; ci_method=:bootstrap, n_boot=50)
         @test r2.ci_type == :bootstrap
         @test size(r2.ci_lower) == (10, 3, 3)
     end
@@ -446,7 +446,7 @@ end
 
     @testset "Bootstrap CIs" begin
         # Explicit rng: band construction must be reproducible (DGP-04 #793).
-        fc = forecast(m, 5; ci_method=:bootstrap, reps=100, rng=Xoshiro(3))
+        fc = forecast(m, 5; ci_method=:bootstrap, n_boot=100, rng=Xoshiro(3))
         @test fc.ci_method == :bootstrap
         @test size(fc.ci_lower) == (5, 3)
         @test size(fc.ci_upper) == (5, 3)
@@ -462,7 +462,7 @@ end
             for seed in 1:10
                 d = dgp_vecm(Xoshiro(100 + seed); T=304)
                 mf = estimate_vecm(d.Y[1:300, :], 2; rank=1)
-                fc = forecast(mf, 4; ci_method=:bootstrap, reps=50, conf_level=0.8,
+                fc = forecast(mf, 4; ci_method=:bootstrap, n_boot=50, conf_level=0.8,
                               rng=Xoshiro(seed))
                 hits += sum(fc.ci_lower .<= d.Y[301:304, :] .<= fc.ci_upper)
                 total += length(fc.levels)
@@ -473,7 +473,7 @@ end
     end
 
     @testset "Simulation CIs" begin
-        fc = forecast(m, 5; ci_method=:simulation, reps=100, rng=Xoshiro(5))
+        fc = forecast(m, 5; ci_method=:simulation, n_boot=100, rng=Xoshiro(5))
         @test fc.ci_method == :simulation
         # T159: kept — the bracketing below passes a −Inf lower bound, so finiteness is meaningful.
         @test all(isfinite, fc.ci_lower)
@@ -804,11 +804,11 @@ end
         Y, _, _, _ = simulate_common_trend_svec(; Tobs=250, rng=rng)
         vecm = estimate_vecm(Y, 1; rank=2, deterministic=:none)
 
-        @test_throws ArgumentError irf(vecm, 4; method=:svec, ci_type=:bootstrap)
-        @test_throws ArgumentError irf(vecm, 4; method=:svec, ci_type=:theoretical)
-        @test_throws ArgumentError irf(vecm, 4; method=:long_run, ci_type=:bootstrap)
-        @test_throws ArgumentError irf(vecm, 4; method=:long_run, ci_type=:theoretical)
-        r = irf(vecm, 4; method=:svec, reps=10, conf_level=0.9)
+        @test_throws ArgumentError irf(vecm, 4; method=:svec, ci_method=:bootstrap)
+        @test_throws ArgumentError irf(vecm, 4; method=:svec, ci_method=:theoretical)
+        @test_throws ArgumentError irf(vecm, 4; method=:long_run, ci_method=:bootstrap)
+        @test_throws ArgumentError irf(vecm, 4; method=:long_run, ci_method=:theoretical)
+        r = irf(vecm, 4; method=:svec, n_boot=10, conf_level=0.9)
         @test r.ci_type === :none
 
         n, n_perm = 3, 1
@@ -940,7 +940,7 @@ end
     v_var = to_var(vecm)
     @test v_var.dates == dates_vec
 
-    fc_ci = forecast(vecm, 4; ci_method=:simulation, reps=40, conf_level=0.90, rng=rng)
+    fc_ci = forecast(vecm, 4; ci_method=:simulation, n_boot=40, conf_level=0.90, rng=rng)
     s_fc = sprint(show, fc_ci)
     @test occursin("VECM Forecast", s_fc)
     @test occursin("90% Lower", s_fc)

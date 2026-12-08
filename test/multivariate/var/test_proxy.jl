@@ -231,8 +231,8 @@ const MEM = MacroEconometricModels
         z[21:end] .= NaN
         m = estimate_var(Y, 1)
         ir = irf(m, 2; method=:proxy, instruments=reshape(z, :, 1),
-                 ci_type=:bootstrap, bootstrap=:block, block_length=20,
-                 reps=40, seed=7414)
+                 ci_method=:bootstrap, bootstrap=:block, block_length=20,
+                 n_boot=40, seed=7414)
         @test ir isa ImpulseResponse
         @test all(isfinite, ir.values)
         @test ir.values[1, 1, 1] == 1.0  # T159: unit-effect impact normalization is exact (x/x)
@@ -246,7 +246,7 @@ const MEM = MacroEconometricModels
         Y, _, z = simulate_proxy_svar(B_true, A; Tobs=150, ρ=0.8, rng=rng)
         m = estimate_var(Y, 1)
         ir = irf(m, 2; method=:proxy, instruments=reshape(z, :, 1),
-                 ci_type=:bootstrap, bootstrap=:iid, reps=8, seed=7415)
+                 ci_method=:bootstrap, bootstrap=:iid, n_boot=8, seed=7415)
         @test ir.manifest.settings["bootstrap"] == "block"
     end
 
@@ -257,7 +257,7 @@ const MEM = MacroEconometricModels
         nv, nval = 2, 1.0
         ir = irf(m, 1; method=:proxy, instruments=reshape(z, :, 1),
                  normalize=:unit_effect, normalize_var=nv,
-                 ci_type=:bootstrap, bootstrap=:block, reps=12, seed=7416)
+                 ci_method=:bootstrap, bootstrap=:block, n_boot=12, seed=7416)
         @test ir.values[1, nv, 1] ≈ nval atol = 1e-8
         @test ir._draws !== nothing
         @test all(x -> isapprox(x, nval; atol=1e-6), ir._draws[:, 1, nv, 1])
@@ -273,8 +273,8 @@ const MEM = MacroEconometricModels
                 Y, _, z = simulate_proxy_svar(B_true, A; Tobs=400, ρ=0.7, rng=rng)
                 m = estimate_var(Y, 1)
                 ir = irf(m, 1; method=:proxy, instruments=reshape(z, :, 1),
-                         normalize=:unit_variance, ci_type=:bootstrap, bootstrap=:block,
-                         reps=99, conf_level=0.9, seed=7500 + r)
+                         normalize=:unit_variance, ci_method=:bootstrap, bootstrap=:block,
+                         n_boot=99, conf_level=0.9, seed=7500 + r)
                 lo, hi = ir.ci_lower[1, 2, 1], ir.ci_upper[1, 2, 1]
                 s = sign(ir.values[1, 1, 1])
                 target = s * true_imp

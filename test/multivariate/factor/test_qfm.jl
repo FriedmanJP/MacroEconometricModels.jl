@@ -530,9 +530,9 @@ end
                 e = randn(rng, T_mc, N_mc) .- q_shift
                 X = F0 * L0' .+ 0.5 .* e
 
-                m_iqr = estimate_qfm(X, r_mc, tau; method=:iqr, se=:asymptotic,
+                m_iqr = estimate_qfm(X, r_mc, tau; method=:iqr, cov_type=:asymptotic,
                                      hac_bandwidth=:auto, n_starts=1, seed=rep)
-                m_sm = estimate_qfm(X, r_mc, tau; method=:smoothed_iqr, se=:asymptotic,
+                m_sm = estimate_qfm(X, r_mc, tau; method=:smoothed_iqr, cov_type=:asymptotic,
                                     hac_bandwidth=0, n_starts=1, seed=rep)
 
                 @test size(m_iqr.se_loadings) == (N_mc, r_mc)
@@ -579,9 +579,9 @@ end
             X = F0 * L0' .+ 0.5 .* e
 
             ns_hac = FAST ? 1 : 2
-            m_white = estimate_qfm(X, r, 0.5; se=:asymptotic, hac_bandwidth=0, n_starts=ns_hac, seed=1)
-            m_hac_auto = estimate_qfm(X, r, 0.5; se=:asymptotic, hac_bandwidth=:auto, n_starts=ns_hac, seed=1)
-            m_hac_fixed = estimate_qfm(X, r, 0.5; se=:asymptotic, hac_bandwidth=6, n_starts=ns_hac, seed=1)
+            m_white = estimate_qfm(X, r, 0.5; cov_type=:asymptotic, hac_bandwidth=0, n_starts=ns_hac, seed=1)
+            m_hac_auto = estimate_qfm(X, r, 0.5; cov_type=:asymptotic, hac_bandwidth=:auto, n_starts=ns_hac, seed=1)
+            m_hac_fixed = estimate_qfm(X, r, 0.5; cov_type=:asymptotic, hac_bandwidth=6, n_starts=ns_hac, seed=1)
 
             @test m_white.se_factors == m_hac_auto.se_factors
             @test median(m_hac_fixed.se_loadings) > median(m_white.se_loadings)
@@ -598,14 +598,14 @@ end
             nb_iqr = FAST ? 15 : 40
             nb_sm = FAST ? 10 : 30
             ns_bt = FAST ? 1 : 2
-            m_asy = estimate_qfm(X, r, 0.3; method=:iqr, se=:asymptotic, hac_bandwidth=0, n_starts=ns_bt, seed=42)
-            m_boot1 = estimate_qfm(X, r, 0.3; method=:iqr, se=:bootstrap, n_boot=nb_iqr,
+            m_asy = estimate_qfm(X, r, 0.3; method=:iqr, cov_type=:asymptotic, hac_bandwidth=0, n_starts=ns_bt, seed=42)
+            m_boot1 = estimate_qfm(X, r, 0.3; method=:iqr, cov_type=:bootstrap, n_boot=nb_iqr,
                                    n_starts=ns_bt, threaded=true, seed=42)
-            m_boot2 = estimate_qfm(X, r, 0.3; method=:iqr, se=:bootstrap, n_boot=nb_iqr,
+            m_boot2 = estimate_qfm(X, r, 0.3; method=:iqr, cov_type=:bootstrap, n_boot=nb_iqr,
                                    n_starts=ns_bt, threaded=false, seed=42)
-            m_boot2_rep = estimate_qfm(X, r, 0.3; method=:iqr, se=:bootstrap, n_boot=nb_iqr,
+            m_boot2_rep = estimate_qfm(X, r, 0.3; method=:iqr, cov_type=:bootstrap, n_boot=nb_iqr,
                                        n_starts=ns_bt, threaded=false, seed=42)
-            m_boot_sm = estimate_qfm(X, r, 0.3; method=:smoothed_iqr, se=:bootstrap, n_boot=nb_sm,
+            m_boot_sm = estimate_qfm(X, r, 0.3; method=:smoothed_iqr, cov_type=:bootstrap, n_boot=nb_sm,
                                      n_starts=ns_bt, seed=42)
 
             @test m_boot1.factors == m_asy.factors
@@ -644,12 +644,12 @@ end
             X_scaled = X_base .* scales' .+ shifts'
 
             ns_st = FAST ? 1 : 2
-            m_std_1 = estimate_qfm(X_base, r, 0.5; standardize=true, se=:asymptotic, hac_bandwidth=0, n_starts=ns_st, seed=5)
-            m_std_2 = estimate_qfm(X_scaled, r, 0.5; standardize=true, se=:asymptotic, hac_bandwidth=0, n_starts=ns_st, seed=5)
+            m_std_1 = estimate_qfm(X_base, r, 0.5; standardize=true, cov_type=:asymptotic, hac_bandwidth=0, n_starts=ns_st, seed=5)
+            m_std_2 = estimate_qfm(X_scaled, r, 0.5; standardize=true, cov_type=:asymptotic, hac_bandwidth=0, n_starts=ns_st, seed=5)
             @test isapprox(m_std_1.se_loadings, m_std_2.se_loadings; rtol=1e-10)
             @test isapprox(m_std_1.se_factors, m_std_2.se_factors; rtol=1e-10)
-            m_std_a1 = estimate_qfm(X_base, r, 0.5; standardize=true, se=:asymptotic, n_starts=ns_st, seed=5)
-            m_std_a2 = estimate_qfm(X_scaled, r, 0.5; standardize=true, se=:asymptotic, n_starts=ns_st, seed=5)
+            m_std_a1 = estimate_qfm(X_base, r, 0.5; standardize=true, cov_type=:asymptotic, n_starts=ns_st, seed=5)
+            m_std_a2 = estimate_qfm(X_scaled, r, 0.5; standardize=true, cov_type=:asymptotic, n_starts=ns_st, seed=5)
             @test isapprox(m_std_a1.se_loadings, m_std_a2.se_loadings; rtol=0.05)
 
             # Display with SEs across backends
@@ -667,7 +667,7 @@ end
             X32 = Float32.(X_base)
             for kern in (:gaussian, :logistic, :epanechnikov)
                 m32_sm = estimate_qfm(X32, r, 0.5f0; method=:smoothed_iqr, kernel=kern,
-                                      se=:asymptotic, n_starts=ns_st, seed=8)
+                                      cov_type=:asymptotic, n_starts=ns_st, seed=8)
                 @test m32_sm isa QuantileFactorModel{Float32}
                 @test eltype(m32_sm.se_loadings) === Float32
                 @test eltype(m32_sm.se_factors) === Float32
@@ -675,7 +675,7 @@ end
                 @test all(isfinite, m32_sm.se_factors)
                 _qfm_check_norm_invariants(m32_sm; tol=1f-4)
             end
-            m32_boot = estimate_qfm(X32, r, 0.5f0; method=:smoothed_iqr, se=:bootstrap,
+            m32_boot = estimate_qfm(X32, r, 0.5f0; method=:smoothed_iqr, cov_type=:bootstrap,
                                     n_boot=(FAST ? 10 : 20), n_starts=ns_st, seed=8)
             @test m32_boot isa QuantileFactorModel{Float32}
             @test eltype(m32_boot.se_loadings) === Float32
@@ -684,7 +684,7 @@ end
             # Validation errors
             @test_throws ArgumentError estimate_qfm(X_base, r, 0.5; method=:bogus)
             @test_throws ArgumentError estimate_qfm(X_base, r, 0.5; kernel=:bogus)
-            @test_throws ArgumentError estimate_qfm(X_base, r, 0.5; se=:bogus)
+            @test_throws ArgumentError estimate_qfm(X_base, r, 0.5; cov_type=:bogus)
             @test_throws ArgumentError estimate_qfm(X_base, r, 0.5; bandwidth=:bogus)
             @test_throws ArgumentError estimate_qfm(X_base, r, 0.5; bandwidth=0.0)
             @test_throws ArgumentError estimate_qfm(X_base, r, 0.5; bandwidth=-0.5)
@@ -692,7 +692,7 @@ end
             @test_throws ArgumentError estimate_qfm(X_base, r, 0.5; hac_bandwidth=:bogus)
             @test_throws ArgumentError estimate_qfm(X_base, r, 0.5; hac_bandwidth=-1)
             @test_throws ArgumentError estimate_qfm(X_base, r, 0.5; n_boot=0)
-            @test_throws ArgumentError estimate_qfm(X_base, r, 0.5; se=:bootstrap, n_boot=1)
+            @test_throws ArgumentError estimate_qfm(X_base, r, 0.5; cov_type=:bootstrap, n_boot=1)
         end
     end
 
@@ -808,7 +808,7 @@ end
             @test qfm_auto_rank.tau == 0.5
 
             qfm_auto_ic2 = estimate_qfm(X3, :auto, 0.5; r_max=5, criterion=:ic2,
-                                        method=:smoothed_iqr, se=:asymptotic, n_starts=ns_ic)
+                                        method=:smoothed_iqr, cov_type=:asymptotic, n_starts=ns_ic)
             @test qfm_auto_ic2.r == 3
             @test qfm_auto_ic2.method == :smoothed_iqr
             @test !isempty(qfm_auto_ic2.se_loadings)
@@ -1163,12 +1163,12 @@ end
 
         ns_dgp = FAST ? 1 : 2
         rng = Random.Xoshiro(89102)
-        q50 = estimate_qfm(dq.X, 1, 0.50; standardize=false, se=:none, n_starts=ns_dgp, threaded=false, rng=rng)
+        q50 = estimate_qfm(dq.X, 1, 0.50; standardize=false, cov_type=:none, n_starts=ns_dgp, threaded=false, rng=rng)
         r2_q50 = _qfm_trace_r2(q50.factors, dq.true_factors(0.50))
         @test r2_q50 > 0.90
 
         rng = Random.Xoshiro(89103)
-        q10 = estimate_qfm(dq.X, 2, 0.10; standardize=false, se=:none, n_starts=ns_dgp, threaded=false, rng=rng)
+        q10 = estimate_qfm(dq.X, 2, 0.10; standardize=false, cov_type=:none, n_starts=ns_dgp, threaded=false, rng=rng)
         r2_q10 = _qfm_trace_r2(q10.factors, dq.true_factors(0.10))
         @test r2_q10 > 0.85
         @test r2_pca2 < 0.65
@@ -1181,7 +1181,7 @@ end
                                          asym_factors=0, df_idio=1.0)
         pca_c = estimate_factors(dq_cauchy.X, 1; standardize=false)
         rng = Random.Xoshiro(89109)
-        q50_c = estimate_qfm(dq_cauchy.X, 1, 0.50; init=:quantile_svd, se=:none, n_starts=ns_dgp, threaded=false, rng=rng)
+        q50_c = estimate_qfm(dq_cauchy.X, 1, 0.50; init=:quantile_svd, cov_type=:none, n_starts=ns_dgp, threaded=false, rng=rng)
         @test _qfm_trace_r2(pca_c.factors, dq_cauchy.true_factors(0.50)) < 0.60
         @test _qfm_trace_r2(q50_c.factors, dq_cauchy.true_factors(0.50)) > 0.90
 

@@ -85,7 +85,7 @@ end
         @test occursin("log ML = -120.4", svg_glp)
 
         Y_qv = randn(rng, 80, 2)
-        qv = estimate_qvar(Y_qv, 1, [0.25, 0.50, 0.75]; se=:none, seed=11)
+        qv = estimate_qvar(Y_qv, 1, [0.25, 0.50, 0.75]; cov_type=:none, seed=11)
         _check_pdes06_plot(plot_result(qv))
         _check_pdes06_plot(plot_result(qv; eq=2, conf_level=0.90))
 

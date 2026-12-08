@@ -215,7 +215,7 @@ function identify_lewis_tvv(model::VARModel{T};
         bandwidth::Int=0,
         n_starts::Int=10,
         max_iter::Int=100,
-        tol::T=T(1e-8),
+        tol::T=default_abstol(T),
         rng::AbstractRNG=Random.default_rng(),
         seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)

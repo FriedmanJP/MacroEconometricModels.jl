@@ -319,7 +319,7 @@ function estimate_arfima(y::AbstractVector{T}, p::Int, q::Int;
     obj = pv -> _arfima_negloglik(pv, y_vec, p, q, method; trunc=trunc)
 
     # LBFGS (single-pass ForwardDiff + DiffResults) with NelderMead fallback.
-    result = _minimize_unconstrained(obj, pv0; method=:lbfgs, iterations=max_iter, g_tol=T(1e-8))
+    result = _minimize_unconstrained(obj, pv0; method=:lbfgs, iterations=max_iter, g_tol=default_abstol(T))
     converged = result.converged
     if !converged || result.minimum >= T(1e9)
         result2 = _minimize_unconstrained(obj, pv0; method=:nelder_mead, iterations=max_iter)

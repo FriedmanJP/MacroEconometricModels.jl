@@ -708,11 +708,11 @@ end
 function _qfm_pan_estimate(Y_mat::Matrix{T}, W_arr::Array{T,3},
                            r::Union{Int,Symbol}, tau::Real;
                            slope::Symbol=:homogeneous,
-                           se::Symbol=:asymptotic,
+                           cov_type::Symbol=:asymptotic,
                            n_boot::Int=199,
                            r_max::Int=6,
-                           maxiter::Int=100,
-                           tol::Real=1e-5,
+                           max_iter::Int=100,
+                           tol::Real=max(T(1e-5), default_abstol(T)),
                            varnames::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
                            bias_correct::Bool=true,
                            threaded::Bool=true,
@@ -735,10 +735,10 @@ function _qfm_pan_estimate(Y_mat::Matrix{T}, W_arr::Array{T,3},
         throw(ArgumentError("tau must lie strictly in (0, 1), got $tau"))
 
     validate_option(slope, "slope", (:homogeneous, :heterogeneous))
-    validate_option(se, "se", (:asymptotic, :bootstrap))
+    validate_option(cov_type, "cov_type", (:asymptotic, :bootstrap))
     n_boot >= 1 || throw(ArgumentError("n_boot must be >= 1, got $n_boot"))
     r_max >= 1 || throw(ArgumentError("r_max must be >= 1, got $r_max"))
-    maxiter >= 1 || throw(ArgumentError("maxiter must be >= 1, got $maxiter"))
+    max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     (isfinite(tol) && tol > 0) || throw(ArgumentError("tol must be > 0, got $tol"))
 
     vnames = varnames === nothing ? ["x$j" for j in 1:p] : String.(collect(varnames))
@@ -765,30 +765,30 @@ function _qfm_pan_estimate(Y_mat::Matrix{T}, W_arr::Array{T,3},
     if r === :auto
         r_cap = min(r_max, max_feasible)
         b_init, bi_init, F_init, _, _, _, _, _, _ = _suppress_warnings(() -> _qfm_pan_solve_fixed(
-            Y_mat, W_arr, r_cap, tau_T, slope, maxiter, tol_T))
+            Y_mat, W_arr, r_cap, tau_T, slope, max_iter, tol_T))
         R_nt = Matrix{T}(undef, N, T_obs)
         _qfm_pan_partial_resid!(R_nt, Y_mat, W_arr, b_init, bi_init, slope)
         R_tn = Matrix{T}(transpose(R_nt))
         ic = _suppress_warnings(() -> ic_criteria_qfm(R_tn, r_cap, tau_T;
                              warn_boundary=false, init=:quantile_svd,
-                             se=:none, threaded=threaded, seed=seed))
+                             cov_type=:none, threaded=threaded, seed=seed))
         r_sel = min(r_cap, ic.r_rank >= 1 ? ic.r_rank : max(1, ic.r_IC2))
         beta, beta_i, F_hat, L_hat, resid, fitted, obj, converged, iters = _qfm_pan_solve_fixed(
-            Y_mat, W_arr, r_sel, tau_T, slope, maxiter, tol_T;
+            Y_mat, W_arr, r_sel, tau_T, slope, max_iter, tol_T;
             beta_init=b_init, beta_i_init=bi_init, F_init=F_init[:, 1:r_sel])
     elseif r isa Int
         1 <= r <= max_feasible || throw(ArgumentError(
             "Factor count r must satisfy 1 <= r <= $(max_feasible), got r=$r"))
         r_sel = r
         beta, beta_i, F_hat, L_hat, resid, fitted, obj, converged, iters = _qfm_pan_solve_fixed(
-            Y_mat, W_arr, r_sel, tau_T, slope, maxiter, tol_T)
+            Y_mat, W_arr, r_sel, tau_T, slope, max_iter, tol_T)
     else
         throw(ArgumentError("r must be a positive Int or :auto, got :$r"))
     end
 
     # Ando & Bai (2020) split-panel jackknife bias correction for homogeneous slopes
     if slope === :homogeneous && bias_correct && min(N ÷ 2, T_obs ÷ 2) >= max(r_sel + p + 2, 6)
-        beta_bc = _suppress_warnings(() -> _qfm_pan_jackknife(Y_mat, W_arr, r_sel, tau_T, beta, F_hat, maxiter, tol_T))
+        beta_bc = _suppress_warnings(() -> _qfm_pan_jackknife(Y_mat, W_arr, r_sel, tau_T, beta, F_hat, max_iter, tol_T))
         if maximum(abs.(beta_bc .- beta)) < T(0.5) * max(one(T), maximum(abs, beta))
             beta .= beta_bc
             R_nt = Matrix{T}(undef, N, T_obs)
@@ -805,16 +805,16 @@ function _qfm_pan_estimate(Y_mat::Matrix{T}, W_arr::Array{T,3},
         end
     end
 
-    vcov_mat = if se === :asymptotic
+    vcov_mat = if cov_type === :asymptotic
         _qfm_pan_vcov_asymp(W_arr, resid, L_hat, F_hat, beta_i, tau_T, slope)
     else
         _qfm_pan_vcov_boot(Y_mat, W_arr, r_sel, tau_T, slope, beta, F_hat,
-                           n_boot, maxiter, tol_T, threaded, rng_use)
+                           n_boot, max_iter, tol_T, threaded, rng_use)
     end
     stderr = sqrt.(max.(diag(vcov_mat), zero(T)))
 
     converged || _warn_nonconvergence(
-        "estimate_xtqreg_factors", iters, maxiter; metric=obj)
+        "estimate_xtqreg_factors", iters, max_iter; metric=obj)
 
     model = QuantileFactorPanelModel{T}(
         beta, beta_i, vcov_mat, stderr, F_hat, L_hat,
@@ -824,7 +824,7 @@ function _qfm_pan_estimate(Y_mat::Matrix{T}, W_arr::Array{T,3},
     return _with_manifest(model, capture_manifest(; seed=seed,
         settings=Dict{String,Any}(
             "tau" => Float64(tau_T), "r" => r_sel, "slope" => String(slope),
-            "se" => String(se), "n_units" => N, "n_periods" => T_obs,
+            "cov_type" => String(cov_type), "n_units" => N, "n_periods" => T_obs,
         )))
 end
 

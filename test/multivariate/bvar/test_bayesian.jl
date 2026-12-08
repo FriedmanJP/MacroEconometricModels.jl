@@ -365,7 +365,7 @@ end
         @test_throws ArgumentError forecast(post, -1)
 
         # Custom conf_level and reps
-        fc_90 = forecast(post, 3; conf_level=0.90, reps=10)
+        fc_90 = forecast(post, 3; conf_level=0.90, n_draws=10)
         @test fc_90 isa BVARForecast
         @test fc_90.conf_level == Float64(0.90)
         @test fc_90.horizon == 3
@@ -835,7 +835,7 @@ end
                                    sign_restriction(2, 1, :positive)])
     nrot = FAST ? 8 : 16
     rng = Xoshiro(747)
-    res = identify_robust_bayes(post, r, 2; level=0.68, solver=:optimize,
+    res = identify_robust_bayes(post, r, 2; conf_level=0.68, solver=:optimize,
                                 n_rotations=nrot, rng=copy(rng))
     @test res isa RobustBayesResult
     @test res.empty_set_prob == 0

@@ -65,8 +65,9 @@ Generic flow-matrix operator; no IO orientation is implied. For intermediate
 flows of an [`IOData`](@ref), see [`balance`](@ref).
 """
 function ras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
-             tol::Real=1e-10, maxiter::Integer=1000)
-    T = promote_type(eltype(A0), eltype(u), eltype(v), Float64)
+             tol::Union{Nothing,Real}=nothing, max_iter::Integer=1000)
+    T = float(promote_type(eltype(A0), eltype(u), eltype(v)))
+    tol_T = tol === nothing ? (T === Float64 ? T(1e-10) : default_abstol(T)) : T(tol)
     A = Matrix{T}(A0)
     uv = Vector{T}(u)
     vv = Vector{T}(v)
@@ -77,7 +78,7 @@ function ras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
         "ras requires a non-negative prior; use gras for matrices with negatives"))
     any(<(zero(T)), uv) && throw(ArgumentError("u must be non-negative for ras"))
     any(<(zero(T)), vv) && throw(ArgumentError("v must be non-negative for ras"))
-    abs(sum(uv) - sum(vv)) ≤ max(T(tol), eps(T) * max(one(T), abs(sum(uv)))) ||
+    abs(sum(uv) - sum(vv)) ≤ max(tol_T, eps(T) * max(one(T), abs(sum(uv)))) ||
         throw(ArgumentError("sum(u)=$(sum(uv)) ≠ sum(v)=$(sum(vv)); " *
                             "row and column margins must agree"))
 
@@ -86,7 +87,7 @@ function ras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
     s_tot = ones(T, n)
     converged = false
     iter = 0
-    for it in 1:Int(maxiter)
+    for it in 1:Int(max_iter)
         iter = it
         # Row scaling
         rs = vec(sum(X, dims=2))
@@ -101,8 +102,8 @@ function ras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
         # Check residuals
         ru = uv .- vec(sum(X, dims=2))
         rv = vv .- vec(sum(X, dims=1))
-        if maximum(abs, ru; init=zero(T)) ≤ T(tol) &&
-           maximum(abs, rv; init=zero(T)) ≤ T(tol)
+        if maximum(abs, ru; init=zero(T)) ≤ tol_T &&
+           maximum(abs, rv; init=zero(T)) ≤ tol_T
             converged = true
             break
         end
@@ -165,15 +166,16 @@ Generic flow-matrix operator. For intermediate flows of an [`IOData`](@ref),
 see [`balance`](@ref).
 """
 function gras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
-              tol::Real=1e-10, maxiter::Integer=1000)
-    T = promote_type(eltype(A0), eltype(u), eltype(v), Float64)
+              tol::Union{Nothing,Real}=nothing, max_iter::Integer=1000)
+    T = float(promote_type(eltype(A0), eltype(u), eltype(v)))
+    tol_T = tol === nothing ? (T === Float64 ? T(1e-10) : default_abstol(T)) : T(tol)
     A = Matrix{T}(A0)
     uv = Vector{T}(u)
     vv = Vector{T}(v)
     m, n = size(A)
     length(uv) == m || throw(ArgumentError("length(u)=$(length(uv)) ≠ nrows=$m"))
     length(vv) == n || throw(ArgumentError("length(v)=$(length(vv)) ≠ ncols=$n"))
-    abs(sum(uv) - sum(vv)) ≤ max(T(tol), eps(T) * max(one(T), abs(sum(uv)))) ||
+    abs(sum(uv) - sum(vv)) ≤ max(tol_T, eps(T) * max(one(T), abs(sum(uv)))) ||
         throw(ArgumentError("sum(u)=$(sum(uv)) ≠ sum(v)=$(sum(vv)); " *
                             "row and column margins must agree"))
 
@@ -187,7 +189,7 @@ function gras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
 
     converged = false
     iter = 0
-    for it in 1:Int(maxiter)
+    for it in 1:Int(max_iter)
         iter = it
         r_old = copy(r)
         s_old = copy(s)
@@ -207,8 +209,8 @@ function gras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
         end
 
         # Convergence on multipliers (and, periodically, on margins)
-        if maximum(abs, r .- r_old; init=zero(T)) ≤ T(tol) &&
-           maximum(abs, s .- s_old; init=zero(T)) ≤ T(tol)
+        if maximum(abs, r .- r_old; init=zero(T)) ≤ tol_T &&
+           maximum(abs, s .- s_old; init=zero(T)) ≤ tol_T
             converged = true
             break
         end
@@ -225,8 +227,8 @@ function gras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
     rv = vv .- vec(sum(X, dims=1))
     if !converged
         # Also accept if margins are already within tol
-        if maximum(abs, ru; init=zero(T)) ≤ T(tol) &&
-           maximum(abs, rv; init=zero(T)) ≤ T(tol)
+        if maximum(abs, ru; init=zero(T)) ≤ tol_T &&
+           maximum(abs, rv; init=zero(T)) ≤ tol_T
             converged = true
         end
     end
@@ -288,8 +290,8 @@ intermediate *sales* by row, ``v`` intermediate *purchases* by column.
 """
 function balance(io::IOData{T};
                  method::Symbol=:ras,
-                 tol::Real=1e-10,
-                 maxiter::Integer=1000) where {T<:AbstractFloat}
+                 tol::Real=(T === Float64 ? T(1e-10) : default_abstol(T)),
+                 max_iter::Integer=1000) where {T<:AbstractFloat}
     method in (:ras, :gras) ||
         throw(ArgumentError("method must be :ras or :gras; got :$method"))
 
@@ -318,10 +320,10 @@ function balance(io::IOData{T};
     end
 
     res = method === :ras ?
-        ras(io.Z, u, v; tol=tol, maxiter=maxiter) :
-        gras(io.Z, u, v; tol=tol, maxiter=maxiter)
+        ras(io.Z, u, v; tol=tol, max_iter=max_iter) :
+        gras(io.Z, u, v; tol=tol, max_iter=max_iter)
 
-    res.converged || _warn_nonconvergence("balance ($method)", res.iterations, Int(maxiter))
+    res.converged || _warn_nonconvergence("balance ($method)", res.iterations, Int(max_iter))
 
     # Rebuild: Z meets intermediate margins of the original x, so both
     # accounting identities hold with the original Y, va, and x.

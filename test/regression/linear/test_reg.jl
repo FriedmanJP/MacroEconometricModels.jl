@@ -2049,9 +2049,9 @@ end
         X = hcat(ones(n), randn(rng, n))
         y = X * [1.0, 2.0] .+ randn(rng, n)
         theory = sqrt(pi / 2) / sqrt(n)
-        m_iid = estimate_qreg(y, X, 0.5; se=:iid)
-        m_rob = estimate_qreg(y, X, 0.5; se=:robust)
-        m_bt = estimate_qreg(y, X, 0.5; se=:boot, n_boot=120,
+        m_iid = estimate_qreg(y, X, 0.5; cov_type=:iid)
+        m_rob = estimate_qreg(y, X, 0.5; cov_type=:robust)
+        m_bt = estimate_qreg(y, X, 0.5; cov_type=:boot, n_boot=120,
                              rng=Random.Xoshiro(5))
         for m in (m_iid, m_rob, m_bt)
             @test vec(m.stderr)[2] ≈ theory rtol = 0.25
@@ -2125,8 +2125,8 @@ end
         @test_throws ArgumentError estimate_qreg(y, X, -0.1)
         @test_throws ArgumentError estimate_qreg(y, X, [0.5, 1.5])
         @test_throws ArgumentError estimate_qreg(y, X, Float64[])
-        @test_throws ArgumentError estimate_qreg(y, X, 0.5; se=:bogus)
-        @test_throws ArgumentError estimate_qreg(y, X, 0.5; se=:boot, n_boot=0)
+        @test_throws ArgumentError estimate_qreg(y, X, 0.5; cov_type=:bogus)
+        @test_throws ArgumentError estimate_qreg(y, X, 0.5; cov_type=:boot, n_boot=0)
         @test_throws ArgumentError estimate_qreg(y, X[1:10, :], 0.5)
         @test_throws ArgumentError estimate_qreg(y, X, 0.5; varnames=["only_one"])
         # Integer inputs are converted internally
@@ -2324,22 +2324,22 @@ end
         taus = [0.25, 0.50, 0.75]
 
         for se_type in (:iid, :robust)
-            m_ipm = estimate_qreg(y, X, taus; se=se_type, solver=:ipm)
-            m_irls = estimate_qreg(y, X, taus; se=se_type, solver=:irls)
+            m_ipm = estimate_qreg(y, X, taus; cov_type=se_type, solver=:ipm)
+            m_irls = estimate_qreg(y, X, taus; cov_type=se_type, solver=:irls)
             @test m_ipm.stderr ≈ m_irls.stderr rtol = 1e-5
             for j in eachindex(taus)
                 @test m_ipm.vcov_mats[j] ≈ m_irls.vcov_mats[j] rtol = 1e-5
             end
         end
 
-        m_bt_ipm = estimate_qreg(y, X, taus; se=:boot, n_boot=200, seed=883, solver=:ipm)
-        m_bt_irls = estimate_qreg(y, X, taus; se=:boot, n_boot=200, seed=883, solver=:irls)
+        m_bt_ipm = estimate_qreg(y, X, taus; cov_type=:boot, n_boot=200, seed=883, solver=:ipm)
+        m_bt_irls = estimate_qreg(y, X, taus; cov_type=:boot, n_boot=200, seed=883, solver=:irls)
         @test m_bt_ipm.stderr ≈ m_bt_irls.stderr rtol = 0.12
         for j in eachindex(taus)
             @test m_bt_ipm.vcov_mats[j] ≈ m_bt_irls.vcov_mats[j] rtol = 0.22
         end
 
-        m_bt_rep = estimate_qreg(y, X, taus; se=:boot, n_boot=200, seed=883, solver=:ipm)
+        m_bt_rep = estimate_qreg(y, X, taus; cov_type=:boot, n_boot=200, seed=883, solver=:ipm)
         @test m_bt_ipm.stderr == m_bt_rep.stderr
         @test m_bt_ipm.vcov_mats == m_bt_rep.vcov_mats
     end
@@ -2352,9 +2352,9 @@ end
         y = 1.0 .+ 2.0 .* x1 .- 0.5 .* x2 .+ 0.5 .* randn(rng, n)
 
         X_base1 = hcat(ones(n), x1)
-        m_base1 = estimate_qreg(y, X_base1, 0.5; se=:iid, solver=:ipm)
+        m_base1 = estimate_qreg(y, X_base1, 0.5; cov_type=:iid, solver=:ipm)
         X_base2 = hcat(ones(n), x1, x2)
-        m_base2 = estimate_qreg(y, X_base2, 0.5; se=:iid, solver=:ipm)
+        m_base2 = estimate_qreg(y, X_base2, 0.5; cov_type=:iid, solver=:ipm)
 
         X_dup = hcat(ones(n), x1, x1)
         X_lin = hcat(ones(n), x1, x2, 2.0 .* x1 .- 3.0 .* x2)
@@ -2364,7 +2364,7 @@ end
         for (X_deg, base) in ((X_dup, m_base1), (X_lin, m_base2),
                               (X_nz, m_base1), (X_zero, m_base1))
             for se_type in (:iid, :robust)
-                m_deg = estimate_qreg(y, X_deg, 0.5; se=se_type, solver=:ipm)
+                m_deg = estimate_qreg(y, X_deg, 0.5; cov_type=se_type, solver=:ipm)
                 @test all(isfinite, coef(m_deg))
                 @test all(isfinite, stderror(m_deg))
                 if X_deg !== X_nz
@@ -2442,14 +2442,14 @@ end
         X32 = Float32.(hcat(ones(100), randn(rng, 100, 2)))
         y32 = Float32.(X32 * Float32[1.0, 2.0, -0.5] .+ randn(rng, 100))
         for se_type in (:iid, :robust, :boot)
-            m32 = estimate_qreg(y32, X32, 0.5f0; se=se_type, n_boot=40, seed=883, solver=:ipm)
+            m32 = estimate_qreg(y32, X32, 0.5f0; cov_type=se_type, n_boot=40, seed=883, solver=:ipm)
             @test m32 isa QuantileRegModel{Float32}
             @test all(m32.converged)
             @test all(isfinite, coef(m32))
             @test all(isfinite, stderror(m32))
             @test eltype(stderror(m32)) === Float32
         end
-        m32_multi = estimate_qreg(y32, X32, Float32[0.25, 0.5, 0.75]; se=:iid, solver=:ipm)
+        m32_multi = estimate_qreg(y32, X32, Float32[0.25, 0.5, 0.75]; cov_type=:iid, solver=:ipm)
         @test m32_multi isa QuantileRegModel{Float32}
         @test all(m32_multi.converged)
         @test all(isfinite, stderror(m32_multi))
@@ -2661,8 +2661,8 @@ end
         report(rd)
         @test_throws ArgumentError estimate_rdd(y, x; cutoff=0.0, kernel=:bogus)
         @test_throws ArgumentError estimate_rdd(y, x; cutoff=0.0, p=0)
-        @test_throws ArgumentError estimate_rdd(y, x; cutoff=0.0, level=0.0)
-        @test_throws ArgumentError estimate_rdd(y, x; cutoff=0.0, level=1.0)
+        @test_throws ArgumentError estimate_rdd(y, x; cutoff=0.0, conf_level=0.0)
+        @test_throws ArgumentError estimate_rdd(y, x; cutoff=0.0, conf_level=1.0)
         @test_throws ArgumentError estimate_rdd(y, x[1:10]; cutoff=0.0)
         @test_throws ArgumentError estimate_rdd(y, x; cutoff=0.0, fuzzy=ones(5))
         @test_throws ArgumentError estimate_rdd(y, x; cutoff=99.0)     # nothing above
@@ -2721,11 +2721,11 @@ end
         # Repeated non-convergence calls 1..5 all emit @warn (no maxlog suppression)
         mq_nc = nothing
         for _ in 1:5
-            mq_nc = @test_logs (:warn, r"did not converge") estimate_qreg(y, X, 0.5; maxiter=1)
+            mq_nc = @test_logs (:warn, r"did not converge") estimate_qreg(y, X, 0.5; max_iter=1)
             @test !mq_nc.converged[1]
-            ml = @test_logs (:warn, r"did not converge") estimate_logit(y_bin, X; maxiter=1)
+            ml = @test_logs (:warn, r"did not converge") estimate_logit(y_bin, X; max_iter=1)
             @test !ml.converged
-            mp = @test_logs (:warn, r"did not converge") estimate_probit(y_bin, X; maxiter=1)
+            mp = @test_logs (:warn, r"did not converge") estimate_probit(y_bin, X; max_iter=1)
             @test !mp.converged
         end
 
@@ -2809,7 +2809,7 @@ end
         m_log_hc = estimate_logit(yb, X; cov_type=:hc1, depvar="inlf")
         @test occursin("Wald χ²(2)", sprint(show, m_log_hc))
 
-        m_log_nc = @test_logs (:warn, r"did not converge") estimate_logit(yb, X; maxiter=1, depvar="inlf")
+        m_log_nc = @test_logs (:warn, r"did not converge") estimate_logit(yb, X; max_iter=1, depvar="inlf")
         s_nc = @test_logs min_level=Test.Logging.Warn sprint(show, m_log_nc)
         @test occursin("Warning: Convergence not achieved", s_nc)
         @test occursin("Converged", s_nc) && occursin("No", s_nc)

@@ -388,19 +388,19 @@ long-run θ⁺_j / θ⁻_j.
 # Keywords
 - `bootstrap::Bool=true` — attach pointwise percentile bands from a recursive-design
   (condition-on-`x`) residual bootstrap.
-- `nreps::Int=500` — bootstrap replications (≥ 500 recommended).
-- `level::Real=0.68` — band coverage (`DEFAULT_CI_MACRO`).
+- `n_boot::Int=500` — bootstrap replications (≥ 500 recommended).
+- `conf_level::Real=0.68` — band coverage (`DEFAULT_CI_MACRO`).
 - `rng::AbstractRNG` — RNG for the bootstrap (pass a seeded RNG for reproducibility).
 
 # References
 - Shin, Y., Yu, B. & Greenwood-Nimmo, M. (2014).
 """
 function dynamic_multipliers(m::NARDLModel{T}, H::Int; bootstrap::Bool=true,
-                             nreps::Int=500, level::Real=DEFAULT_CI_MACRO,
+                             n_boot::Int=500, conf_level::Real=DEFAULT_CI_MACRO,
                              seed::Union{Integer,Nothing}=nothing,
                              rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
-    _validate_conf_level(level)
+    lv = _validate_conf_level(conf_level)
     H >= 0 || throw(ArgumentError("H must be ≥ 0; got $H"))
     na = length(m.asym)
     Hp1 = H + 1
@@ -416,19 +416,19 @@ function dynamic_multipliers(m::NARDLModel{T}, H::Int; bootstrap::Bool=true,
         tn[i] = lr.theta[_enlarged_index(m, orig, :neg)]
     end
 
-    if bootstrap && nreps > 0
-        pl, ph, nl, nh, dl, dh = _bootstrap_multipliers(m, H, nreps, level, rng)
+    if bootstrap && n_boot > 0
+        pl, ph, nl, nh, dl, dh = _bootstrap_multipliers(m, H, n_boot, lv, rng)
     else
         z = Matrix{T}(undef, 0, 0)
         pl = ph = nl = nh = dl = dh = z
-        nreps = 0
+        n_boot = 0
     end
 
     names = [m.xnames[o] for o in m.asym]
     result = NARDLMultipliers{T}(collect(0:H), copy(m.asym), names, m_pos, m_neg, m_dif,
-                                pl, ph, nl, nh, dl, dh, tp, tn, nreps, T(level))
+                                pl, ph, nl, nh, dl, dh, tp, tn, n_boot, T(lv))
     return _with_manifest(result, capture_manifest(; seed=seed,
-        settings=Dict{String,Any}("H" => H, "nreps" => nreps, "level" => Float64(level),
+        settings=Dict{String,Any}("H" => H, "n_boot" => n_boot, "conf_level" => Float64(lv),
                                   "bootstrap" => bootstrap)))
 end
 

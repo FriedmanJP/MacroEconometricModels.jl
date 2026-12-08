@@ -161,11 +161,11 @@ delta method. Covariance moments are automatic under the ``LQ`` parameterisation
 function identify_gmm_moments(model::VARModel{T};
                               moments::Symbol=:both,
                               weighting::Symbol=:two_step,
-                              se::Symbol=:sandwich,
+                              cov_type::Symbol=:sandwich,
                               hac::Bool=true,
                               bandwidth::Int=0,
                               max_iter::Int=100,
-                              tol::T=T(1e-8),
+                              tol::Real=default_abstol(T),
                               n_starts::Int=1,
                               rng::AbstractRNG=Random.default_rng(),
                               seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
@@ -174,8 +174,8 @@ function identify_gmm_moments(model::VARModel{T};
         "moments must be :coskewness, :cokurtosis, or :both, got :$moments"))
     weighting in (:two_step, :cue) || throw(ArgumentError(
         "weighting must be :two_step or :cue, got :$weighting"))
-    se === :sandwich || throw(ArgumentError(
-        "se must be :sandwich, got :$se"))
+    cov_type === :sandwich || throw(ArgumentError(
+        "cov_type must be :sandwich, got :$cov_type"))
     n_starts >= 1 || throw(ArgumentError("n_starts must be ≥ 1"))
 
     n = nvars(model)

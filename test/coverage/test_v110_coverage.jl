@@ -68,7 +68,7 @@ const _cov_suppress = _COV_M._suppress_warnings
     ts_pan = TimeSeriesData(randn(rng, 90, 6); varnames=["p$(i)" for i in 1:6])
 
     _cov_suppress() do
-        qfm_ts = estimate_qfm(ts_qf, 2, 0.25; method=:iqr, se=:asymptotic, max_iter=25, seed=11)
+        qfm_ts = estimate_qfm(ts_qf, 2, 0.25; method=:iqr, cov_type=:asymptotic, max_iter=25, seed=11)
         qfm_auto_ts = estimate_qfm(ts_qf, :auto, 0.5; r_max=3, max_iter=20, seed=11)
         qfm_grid_ts = estimate_qfm(ts_qf, 2, [0.25, 0.50, 0.75]; max_iter=20, seed=11)
         qfm_ic_ts = ic_criteria_qfm(ts_qf, 3, 0.25; n_starts=1, max_iter=20, warn_boundary=false)
@@ -114,7 +114,7 @@ const _cov_suppress = _COV_M._suppress_warnings
         @test si3 isa SufficientInformationTestResult
 
         gar_ts = growth_at_risk(ts_qf, "x1", 1; r=2, taus=[0.1, 0.5, 0.9], density=:normal, seed=11)
-        qv_ts = estimate_qvar(ts_sv, 1, [0.25, 0.75]; se=:asymptotic, seed=11)
+        qv_ts = estimate_qvar(ts_sv, 1, [0.25, 0.75]; cov_type=:asymptotic, seed=11)
         ts_qfv_panel = TimeSeriesData(sim_qfv_p1.X_panel; varnames=["v$(i)" for i in 1:10])
         ts_qfv_key = TimeSeriesData(sim_qfv_p1.Y_key; varnames=["key1"])
         qfv_ts1 = estimate_qfavar(ts_qfv_panel, [1], 1, 1, [0.25, 0.75]; seed=11)
@@ -133,7 +133,7 @@ const _cov_suppress = _COV_M._suppress_warnings
             w1 = randn(rng, N_p * T_p),
         )
         pd_q = xtset(df_p, :id, :t)
-        qpan_pd = estimate_xtqreg_factors(pd_q, :y, [:w1], 1, 0.5; maxiter=15, seed=11)
+        qpan_pd = estimate_xtqreg_factors(pd_q, :y, [:w1], 1, 0.5; max_iter=15, seed=11)
         @test qpan_pd isa QuantileFactorPanelModel
         @test coef(qpan_pd) == qpan_pd.beta
         @test StatsAPI.coefnames(qpan_pd) == qpan_pd.varnames
@@ -219,9 +219,9 @@ const _cov_suppress = _COV_M._suppress_warnings
         # =====================================================================
         X_q = sim_qf_t.X
         qfm_boot = estimate_qfm(X_q, 2, 0.25; method=:smoothed_iqr, kernel=:epanechnikov,
-                                se=:bootstrap, n_boot=6, max_iter=15, seed=11)
+                                cov_type=:bootstrap, n_boot=6, max_iter=15, seed=11)
         qfm_log = estimate_qfm(X_q, 2, 0.75; method=:smoothed_iqr, kernel=:logistic,
-                               se=:asymptotic, max_iter=15, seed=11)
+                               cov_type=:asymptotic, max_iter=15, seed=11)
         @test size(qfm_boot.se_loadings) == (10, 2) && size(qfm_log.se_factors) == (70, 2)
         fc_q_th = forecast(qfm_log, 3; p=1, ci_method=:none)
         fc_q_bt = forecast(qfm_log, 2; p=1, ci_method=:bootstrap, n_boot=6, seed=11)
@@ -233,14 +233,14 @@ const _cov_suppress = _COV_M._suppress_warnings
         @test gar_emp isa GrowthAtRiskResult && gar_skt isa GrowthAtRiskResult
         @test isfinite(_COV_M._skewt_logpdf(0.1, 0.0, 1.0, -0.5, 5.0))
 
-        qv_bt = estimate_qvar(sim_sv_t.Y, 1, [0.25, 0.75]; se=:bootstrap, n_boot=6, seed=11)
+        qv_bt = estimate_qvar(sim_sv_t.Y, 1, [0.25, 0.75]; cov_type=:bootstrap, n_boot=6, seed=11)
         @test length(vcov(qv_bt)) == 2 && size(confint(qv_bt)) == (6, 2, 2)
-        qi_sim = qirf(qv_bt, 4; method=:simulation, ci_type=:bootstrap, n_boot=6, seed=11)
+        qi_sim = qirf(qv_bt, 4; method=:simulation, ci_method=:bootstrap, n_boot=6, seed=11)
         @test qi_sim isa QuantileImpulseResponse
 
         qf_vb = estimate_qfavar(sim_qfv_p1.X_panel, [1], 1, 1, [0.25, 0.75];
                                 method=:vb, vb_maxiter=15, n_draws=12, seed=11)
-        qf_p_irf = qfavar_panel_irf(qf_vb, 4; ci_type=:credible)
+        qf_p_irf = qfavar_panel_irf(qf_vb, 4; ci_method=:credible)
         qf_p_fc = qfavar_panel_forecast(qf_vb, 3)
         @test qf_p_irf isa QuantileImpulseResponse && qf_p_fc isa NamedTuple
 
@@ -252,7 +252,7 @@ const _cov_suppress = _COV_M._suppress_warnings
         @test fc_g_1s isa FactorForecast && fc_g_bt isa FactorForecast
 
         m_sv = estimate_ssvarma(sim_sv_ma.Y, 1, 1; method=:pml, distribution=:pearson_iv,
-                                se=:opg, n_starts=1, max_iter=40, seed=11)
+                                cov_type=:opg, n_starts=1, max_iter=40, seed=11)
         @test length(blaschke_representations(m_sv.Theta, m_sv.C)) >= 1
         @test size(ssvarma_filter_shocks(m_sv).shocks) == (size(sim_sv_ma.Y, 1) - 1, 2)
         @test test_fundamentalness(m_sv; max_lag=2, n_boot=9, seed=11) isa FundamentalnessTestResult

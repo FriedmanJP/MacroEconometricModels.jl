@@ -366,6 +366,6 @@ Compute analytical Wold-innovation impulse responses of `y_{t+1}` to orthonormal
 innovations `ε_{t+1}` by delegating `irf(to_abcd(innov), horizon; ci_type=ci_type)`.
 """
 function irf(innov::InnovationsRepresentation{T}, horizon::Int=20;
-             ci_type::Symbol=:none) where {T<:AbstractFloat}
-    return irf(to_abcd(innov), horizon; ci_type=ci_type)
+             ci_method::Symbol=:none) where {T<:AbstractFloat}
+    return irf(to_abcd(innov), horizon; ci_method=ci_method)
 end

@@ -377,7 +377,7 @@ to search further. Component boundaries strictly inside the range are refined by
 [`AndersonRubinCI`](@ref).
 """
 function anderson_rubin_ci(model;
-                           level::Real=DEFAULT_CI_MICRO,
+                           conf_level::Real=DEFAULT_CI_MICRO,
                            n_grid::Int=1001,
                            span::Real=20,
                            grid::Union{Nothing,AbstractVector}=nothing,
@@ -388,7 +388,7 @@ function anderson_rubin_ci(model;
     length(endog) == 1 || throw(ArgumentError(
         "anderson_rubin_ci inverts over a single endogenous coefficient; this model has " *
         "$(length(endog)). Use anderson_rubin_test at specific vectors instead."))
-    lv = _validate_conf_level(level)
+    lv = _validate_conf_level(conf_level)
     n_grid >= 5 || throw(ArgumentError("n_grid must be at least 5"))
 
     ct = cov_type === nothing ? model_cov : cov_type
@@ -399,11 +399,11 @@ function anderson_rubin_ci(model;
 
     arstat(b0) = _ar_stat(y, Xen, W, Zb, T[b0], ct, m_inst; clusters=clusters)[1]
     _, df2, dist = _ar_stat(y, Xen, W, Zb, T[zero(T)], ct, m_inst; clusters=clusters)
-    crit = _ar_critical(level, q, df2, dist, T)
+    crit = _ar_critical(lv, q, df2, dist, T)
 
     beta_hat = T(coef(model)[j])
     se_hat = T(stderror(model)[j])
-    z = T(quantile(Normal(), (1 + level) / 2))
+    z = T(quantile(Normal(), (1 + lv) / 2))
     wald_lo, wald_hi = beta_hat - z * se_hat, beta_hat + z * se_hat
 
     gvec = if grid === nothing
@@ -417,12 +417,12 @@ function anderson_rubin_ci(model;
     inside = [arstat(b) <= crit for b in gvec]
 
     if !any(inside)
-        return AndersonRubinCI{T}(Tuple{T,T}[], true, false, true, T(level), crit,
+        return AndersonRubinCI{T}(Tuple{T,T}[], true, false, true, T(lv), crit,
                                   glo, ghi, wald_lo, wald_hi, beta_hat, q, dist,
                                   varnames[j])
     end
     if all(inside)
-        return AndersonRubinCI{T}([(T(-Inf), T(Inf))], false, true, false, T(level), crit,
+        return AndersonRubinCI{T}([(T(-Inf), T(Inf))], false, true, false, T(lv), crit,
                                   glo, ghi, wald_lo, wald_hi, beta_hat, q, dist,
                                   varnames[j])
     end
@@ -458,6 +458,6 @@ function anderson_rubin_ci(model;
     end
     bounded = all(t -> isfinite(t[1]) && isfinite(t[2]), intervals)
 
-    return AndersonRubinCI{T}(intervals, false, false, bounded, T(level), crit,
+    return AndersonRubinCI{T}(intervals, false, false, bounded, T(lv), crit,
                               glo, ghi, wald_lo, wald_hi, beta_hat, q, dist, varnames[j])
 end

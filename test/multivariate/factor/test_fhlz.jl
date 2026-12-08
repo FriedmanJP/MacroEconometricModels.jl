@@ -269,7 +269,7 @@ using MacroEconometricModels
         @test sdfm_panel_irf(sdfm_chol, 12).values ≈ ir12.values atol=1e-12
         @test_throws ArgumentError irf(sdfm_chol, 10; method=:cholesky)
 
-        irb = irf(sdfm_chol, 10; ci_type=:bootstrap, reps=25, rng=Random.Xoshiro(9))
+        irb = irf(sdfm_chol, 10; ci_method=:bootstrap, n_boot=25, rng=Random.Xoshiro(9))
         @test irb.ci_type === :bootstrap
         @test all(irb.ci_lower .<= irb.values .<= irb.ci_upper)
 
@@ -287,7 +287,7 @@ using MacroEconometricModels
         @test hd.shock_names == vcat(sdfm_chol.shock_names, ["Idiosyncratic"])
 
         fc = forecast(sdfm_chol, 6; ci_method=:none)
-        fcb = forecast(sdfm_chol, 6; ci_method=:bootstrap, reps=25, rng=Random.Xoshiro(10))
+        fcb = forecast(sdfm_chol, 6; ci_method=:bootstrap, n_boot=25, rng=Random.Xoshiro(10))
         @test size(fc.observables) == (6, N)
         @test all(isfinite, fc.observables)
         @test fc.observables == fcb.observables

@@ -274,11 +274,11 @@ truncated; the search range spans `θ̂ ± span·se` around the 2SLS estimate at
 # Returns
 [`LPIVARBand`](@ref).
 """
-function lp_iv_ar_band(model::LPIVModel{T}; level::Real=DEFAULT_CI_MACRO,
+function lp_iv_ar_band(model::LPIVModel{T}; conf_level::Real=DEFAULT_CI_MACRO,
                        n_grid::Int=401,
                        span::Real=20, bandwidth::Int=0,
                        responses::Union{Nothing,Vector{Int}}=nothing) where {T<:AbstractFloat}
-    lv = _validate_conf_level(level)
+    lv = _validate_conf_level(conf_level)
     n_grid >= 5 || throw(ArgumentError(
         "lp_iv_ar_band: n_grid must be at least 5, got n_grid=$n_grid — increase n_grid to ≥ 5."))
     H = model.horizon
@@ -288,10 +288,10 @@ function lp_iv_ar_band(model::LPIVModel{T}; level::Real=DEFAULT_CI_MACRO,
         "lp_iv_ar_band: responses=$resp_idx contains indices outside 1:$n_resp_all — choose indices in 1:$n_resp_all."))
     nr = length(resp_idx)
 
-    wald = lp_iv_irf(model; conf_level=level)
+    wald = lp_iv_irf(model; conf_level=lv)
     q = n_instruments(model)
-    crit = T(quantile(Chisq(q), level) / q)
-    z = T(quantile(Normal(), (1 + level) / 2))
+    crit = T(quantile(Chisq(q), lv) / q)
+    z = T(quantile(Normal(), (1 + lv) / 2))
 
     lower = Matrix{T}(undef, H + 1, nr)
     upper = Matrix{T}(undef, H + 1, nr)
@@ -374,7 +374,7 @@ function lp_iv_ar_band(model::LPIVModel{T}; level::Real=DEFAULT_CI_MACRO,
     end
 
     return LPIVARBand{T}(lower, upper, sets, bounded, empty_f, wlo, whi, point, bws,
-                         H, T(level), crit, q,
+                         H, T(lv), crit, q,
                          String[wald.response_vars[j] for j in resp_idx],
                          wald.shock_var)
 end

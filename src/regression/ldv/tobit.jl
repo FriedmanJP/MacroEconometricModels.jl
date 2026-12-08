@@ -312,7 +312,7 @@ report(m)
 function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
                         lower::Real=0.0, upper::Real=Inf, dist::Symbol=:normal,
                         varnames::Union{Nothing,Vector{String}}=nothing,
-                        maxiter::Int=1000, tol::T=T(1e-10),
+                        max_iter::Int=1000, tol::Real=default_abstol(T),
                         depvar::String="y") where {T<:AbstractFloat}
     _validate_data(y, "y")
     _validate_data(X, "X")
@@ -344,7 +344,7 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
         p0 = vcat(beta0 ./ sigma0, log(one(T) / sigma0))
         obj = p -> _tobit_negll_olsen(p, yv, Xm, L, U)
         res = _minimize_unconstrained(obj, p0;
-            method=:lbfgs, ad=:forward, iterations=maxiter, g_tol=T(1e-11))
+            method=:lbfgs, ad=:forward, iterations=max_iter, g_tol=T(tol))
         p̂ = res.minimizer
         δ̂ = p̂[1:k]; η̂ = p̂[k+1]; γ̂ = exp(η̂)
         σ̂ = one(T) / γ̂
@@ -367,7 +367,7 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
         p0 = vcat(beta0, log(sigma0))
         obj = p -> _tobit_negll_direct(p, yv, Xm, L, U, dist)
         res = _minimize_unconstrained(obj, p0;
-            method=:lbfgs, ad=:forward, iterations=maxiter, g_tol=T(1e-11))
+            method=:lbfgs, ad=:forward, iterations=max_iter, g_tol=T(tol))
         p̂ = res.minimizer
         β̂ = p̂[1:k]; σ̂ = exp(p̂[k+1])
         H = ForwardDiff.hessian(obj, p̂)
@@ -380,7 +380,7 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
 
     Vfull = Matrix{T}(V)
     converged = res.converged
-    converged || _warn_nonconvergence("estimate_tobit", res.iterations, maxiter)
+    converged || _warn_nonconvergence("estimate_tobit", res.iterations, max_iter)
     fitted = Xm * β̂
     resid = yv .- fitted
 
@@ -428,7 +428,7 @@ report(m)
 function estimate_truncreg(y::AbstractVector{T}, X::AbstractMatrix{T};
                            lower::Real=0.0, upper::Real=Inf,
                            varnames::Union{Nothing,Vector{String}}=nothing,
-                           maxiter::Int=1000, tol::T=T(1e-10),
+                           max_iter::Int=1000, tol::Real=default_abstol(T),
                            depvar::String="y") where {T<:AbstractFloat}
     _validate_data(y, "y")
     _validate_data(X, "X")
@@ -454,7 +454,7 @@ function estimate_truncreg(y::AbstractVector{T}, X::AbstractMatrix{T};
     p0 = vcat(beta0, log(sigma0))
     obj = p -> _truncreg_negll(p, yv, Xm, L, U)
     res = _minimize_unconstrained(obj, p0;
-        method=:lbfgs, ad=:forward, iterations=maxiter, g_tol=T(1e-11))
+        method=:lbfgs, ad=:forward, iterations=max_iter, g_tol=T(tol))
     p̂ = res.minimizer
     β̂ = p̂[1:k]; σ̂ = exp(p̂[k+1])
 
@@ -465,7 +465,7 @@ function estimate_truncreg(y::AbstractVector{T}, X::AbstractMatrix{T};
     Vfull = Matrix{T}(Symmetric(J * Vp * J'))
 
     converged = res.converged
-    converged || _warn_nonconvergence("estimate_truncreg", res.iterations, maxiter)
+    converged || _warn_nonconvergence("estimate_truncreg", res.iterations, max_iter)
     fitted = Xm * β̂
     resid = yv .- fitted
     loglik = -res.minimum

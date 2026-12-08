@@ -105,8 +105,8 @@ function bf_equilibrium(net::ProductionNetwork{T};
                         dlogL=nothing,
                         dlogmu=nothing,
                         method::Symbol=:newton,
-                        tol::Real=1e-10,
-                        maxiter::Int=500,
+                        tol::Real=(T === Float64 ? T(1e-10) : default_abstol(T)),
+                        max_iter::Int=500,
                         damping::Real=0.5) where {T<:AbstractFloat}
     method in (:newton, :fixedpoint) || throw(ArgumentError(
         "method must be :newton or :fixedpoint; got $method"))
@@ -163,7 +163,7 @@ function bf_equilibrium(net::ProductionNetwork{T};
         log_w[1] = -log(L[1])
         log_p, ok_inner, _ = _bf_solve_prices(log_p, log_w, Ω̃, θ, log_A, log_μ, M, F;
                                               method=method, tol=tolT,
-                                              maxiter=maxiter, damping=damp)
+                                              maxiter=max_iter, damping=damp)
         Ω_cost, λ_rev, λ_cost, log_Pc = _bf_shares_and_domar(
             log_p, log_w, Ω̃, θ, log_A, μ_eq, M, F)
         Λ = λ_rev[M+2:N]
@@ -176,7 +176,7 @@ function bf_equilibrium(net::ProductionNetwork{T};
         log_w[1] = -log(L[1])   # initial guess as if no profits; refined below
         log_p, log_w, converged, iters, residual =
             _bf_outer_loop!(log_p, log_w, L, Ω̃, θ, log_A, log_μ, μ_eq, M, F;
-                            method=method, tol=tolT, maxiter=maxiter,
+                            method=method, tol=tolT, maxiter=max_iter,
                             damping=damp)
         Ω_cost, λ_rev, λ_cost, log_Pc = _bf_shares_and_domar(
             log_p, log_w, Ω̃, θ, log_A, μ_eq, M, F)
@@ -184,7 +184,7 @@ function bf_equilibrium(net::ProductionNetwork{T};
     else
         log_p, log_w, converged, iters, residual =
             _bf_outer_loop!(log_p, log_w, L, Ω̃, θ, log_A, log_μ, μ_eq, M, F;
-                            method=method, tol=tolT, maxiter=maxiter,
+                            method=method, tol=tolT, maxiter=max_iter,
                             damping=damp)
         Ω_cost, λ_rev, λ_cost, log_Pc = _bf_shares_and_domar(
             log_p, log_w, Ω̃, θ, log_A, μ_eq, M, F)

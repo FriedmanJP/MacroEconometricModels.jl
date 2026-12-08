@@ -352,7 +352,7 @@ report(qv)
 function estimate_qvar(Y::AbstractMatrix{T}, p::Int,
                        taus::AbstractVector{<:Real}=T[T(0.10), T(0.50), T(0.90)];
                        ordering::AbstractVector{<:Integer}=1:size(Y, 2),
-                       se::Symbol=:asymptotic,
+                       cov_type::Symbol=:asymptotic,
                        n_boot::Int=199,
                        varnames::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
                        rng::AbstractRNG=Random.default_rng(),
@@ -377,9 +377,9 @@ function estimate_qvar(Y::AbstractMatrix{T}, p::Int,
     length(ord) == n && sort(ord) == collect(1:n) || throw(ArgumentError(
         "ordering must be a permutation of 1:$n, got $ord"))
 
-    validate_option(se, "se", (:asymptotic, :bootstrap, :none))
-    if se === :bootstrap
-        n_boot >= 2 || throw(ArgumentError("n_boot must be >= 2 when se == :bootstrap, got $n_boot"))
+    validate_option(cov_type, "cov_type", (:asymptotic, :bootstrap, :none))
+    if cov_type === :bootstrap
+        n_boot >= 2 || throw(ArgumentError("n_boot must be >= 2 when cov_type == :bootstrap, got $n_boot"))
     else
         n_boot >= 1 || throw(ArgumentError("n_boot must be >= 1, got $n_boot"))
     end
@@ -399,7 +399,7 @@ function estimate_qvar(Y::AbstractMatrix{T}, p::Int,
     se_list = Vector{Matrix{T}}(undef, M)
 
     for m in 1:M
-        A0_m, B_m, R_m, se_m = _qvar_fit_single(Y_eff, X_lag, n, p, taus_T[m], ord, se, n_boot, rng_use)
+        A0_m, B_m, R_m, se_m = _qvar_fit_single(Y_eff, X_lag, n, p, taus_T[m], ord, cov_type, n_boot, rng_use)
         A0_list[m] = A0_m
         B_list[m] = B_m
         resid_list[m] = R_m
@@ -408,7 +408,7 @@ function estimate_qvar(Y::AbstractMatrix{T}, p::Int,
 
     mani = capture_manifest(; seed=seed, settings=Dict{String,Any}(
         "p" => p, "taus" => Float64.(taus_T), "ordering" => ord,
-        "se" => String(se), "n_boot" => n_boot))
+        "cov_type" => String(cov_type), "n_boot" => n_boot))
 
     return QuantileVARModel{T}(A0_list, B_list, resid_list, se_list, taus_T, ord, Y_mat, p, vn, mani)
 end
@@ -691,7 +691,7 @@ function qirf(qvar::QuantileVARModel{T}, H::Int;
               tau_profile::Union{Real,AbstractVector{<:Real}}=0.10,
               baseline_tau::Real=0.50,
               method::Symbol=:analytical,
-              ci_type::Symbol=:none,
+              ci_method::Symbol=:none,
               n_boot::Int=199,
               conf_level::Real=DEFAULT_CI_MACRO,
               rng::AbstractRNG=Random.default_rng(),
@@ -704,10 +704,10 @@ function qirf(qvar::QuantileVARModel{T}, H::Int;
     end
     isfinite(shock_size) || throw(ArgumentError("shock_size must be finite, got $shock_size"))
     validate_option(method, "method", (:analytical, :simulation))
-    validate_option(ci_type, "ci_type", (:none, :bootstrap))
+    validate_option(ci_method, "ci_method", (:none, :bootstrap))
     conf_T = T(_validate_conf_level(conf_level))
-    if ci_type === :bootstrap
-        n_boot >= 2 || throw(ArgumentError("n_boot must be >= 2 when ci_type == :bootstrap, got $n_boot"))
+    if ci_method === :bootstrap
+        n_boot >= 2 || throw(ArgumentError("n_boot must be >= 2 when ci_method == :bootstrap, got $n_boot"))
     else
         n_boot >= 1 || throw(ArgumentError("n_boot must be >= 1, got $n_boot"))
     end
@@ -727,7 +727,7 @@ function qirf(qvar::QuantileVARModel{T}, H::Int;
     ci_lo = zeros(T, H, n, n_shocks)
     ci_hi = zeros(T, H, n, n_shocks)
 
-    if ci_type === :bootstrap
+    if ci_method === :bootstrap
         Y_eff, X_lag = construct_var_matrices(qvar.Y, p)
         T_eff = size(Y_eff, 1)
         k_lag = 1 + n * p
@@ -811,8 +811,8 @@ function qirf(qvar::QuantileVARModel{T}, H::Int;
 
     snames = shock === nothing ? copy(qvar.varnames) : String[qvar.varnames[shock]]
     return QuantileImpulseResponse{T}(
-        vals, ci_lo, ci_hi, H, tau_h, base_T, shock_T, method, ci_type,
-        ci_type === :none ? zero(T) : conf_T, copy(qvar.varnames), snames
+        vals, ci_lo, ci_hi, H, tau_h, base_T, shock_T, method, ci_method,
+        ci_method === :none ? zero(T) : conf_T, copy(qvar.varnames), snames
     )
 end
 

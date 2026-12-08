@@ -102,7 +102,7 @@ end
         kappa0 = 0.1
         target, _ = _cf17_target(kappa0; H_news=3, noise=1e-3)
         priors = [truncated(Normal(0.1, 0.05), 0.01, 0.5)]
-        kw = (; H_news=3, n_adapt=400, n_burn=200, n_keep=800, thin=8,
+        kw = (; H_news=3, n_adapt=400, burnin=200, n_keep=800, thin=8,
               proposal_scale=5.66)      # 2.38²/d with d = 1
         mA = irf_match(_cf17_menu, target, priors, [:kappa];
                        name="RE", rng=Xoshiro(1), kw...)
@@ -160,7 +160,7 @@ end
         priors_wide = [truncated(Normal(1.1, 0.3), 0.5, 3.0)]
         m = @test_logs (:info, r"menu builds failed") match_mode = :any begin
             irf_match(_cf17_menu_phi, target, priors_wide, [:phi];
-                      H_news=3, n_adapt=200, n_burn=100, n_keep=300, thin=6,
+                      H_news=3, n_adapt=200, burnin=100, n_keep=300, thin=6,
                       rng=Xoshiro(6))
         end
         @test m isa ModelBankMember{Float64}
@@ -175,7 +175,7 @@ end
         # H_news larger than the menu
         @test_throws ArgumentError irf_match(_cf17_menu, target, priors, [:phi];
                                              H_news=CF17_H + 1, n_adapt=10,
-                                             n_burn=5, n_keep=20, thin=2,
+                                             burnin=5, n_keep=20, thin=2,
                                              rng=Xoshiro(9))
         # thin/keep guards
         @test_throws ArgumentError irf_match(_cf17_menu, target, priors, [:phi];

@@ -172,9 +172,12 @@ function _minimize_unconstrained(f::F, x0::AbstractVector;
     T = float(eltype(x0))
     x0_vec = Vector{T}(x0)
     alg = _resolve_optimizer(method; m=m)
+    eff_g_tol = (g_tol === nothing && _is_gradient_optimizer(alg)) ? default_abstol(T) : g_tol
+    eff_f_abstol = (f_abstol === nothing && f_reltol === nothing && !_is_gradient_optimizer(alg)) ?
+                   default_abstol(T) : f_abstol
     opts = _build_optim_options(;
-        iterations=iterations, g_tol=g_tol, f_reltol=f_reltol,
-        f_abstol=f_abstol, x_abstol=x_abstol, x_reltol=x_reltol,
+        iterations=iterations, g_tol=eff_g_tol, f_reltol=f_reltol,
+        f_abstol=eff_f_abstol, x_abstol=x_abstol, x_reltol=x_reltol,
         allow_f_increases=allow_f_increases, show_trace=show_trace,
         store_trace=store_trace, time_limit=time_limit)
 
@@ -236,9 +239,12 @@ function _minimize_box(f::F, lower::AbstractVector, upper::AbstractVector,
     hi_vec = Vector{T}(upper)
     x0_vec = Vector{T}(x0)
     alg = _resolve_optimizer(method; m=m)
+    eff_g_tol = (g_tol === nothing && _is_gradient_optimizer(alg)) ? default_abstol(T) : g_tol
+    eff_f_abstol = (f_abstol === nothing && f_reltol === nothing && !_is_gradient_optimizer(alg)) ?
+                   default_abstol(T) : f_abstol
     opts = _build_optim_options(;
-        iterations=iterations, g_tol=g_tol, f_reltol=f_reltol,
-        f_abstol=f_abstol, x_abstol=x_abstol, x_reltol=x_reltol,
+        iterations=iterations, g_tol=eff_g_tol, f_reltol=f_reltol,
+        f_abstol=eff_f_abstol, x_abstol=x_abstol, x_reltol=x_reltol,
         allow_f_increases=allow_f_increases, show_trace=show_trace)
 
     res = if fg! !== nothing
@@ -271,7 +277,7 @@ function _minimize_box(f::F, lower::AbstractVector, upper::AbstractVector,
 end
 
 """
-    _minimize_1d(f, lo, hi; iterations=1000, rel_tol=nothing, abs_tol=nothing) -> _Opt1DResult{Float64}
+    _minimize_1d(f, lo, hi; iterations=1000, rel_tol=nothing, abs_tol=nothing) -> _Opt1DResult{T}
 
 Unified 1D bounded scalar minimizer using Brent's method.
 """
@@ -279,13 +285,14 @@ function _minimize_1d(f::F, lo::Real, hi::Real;
         iterations::Int=1000,
         rel_tol::Union{Nothing,Real}=nothing,
         abs_tol::Union{Nothing,Real}=nothing) where {F}
-    kw = Pair{Symbol,Any}[:iterations => iterations]
-    rel_tol !== nothing && push!(kw, :rel_tol => Float64(rel_tol))
-    abs_tol !== nothing && push!(kw, :abs_tol => Float64(abs_tol))
-    res = Optim.optimize(f, Float64(lo), Float64(hi), Optim.Brent(); kw...)
-    return _Opt1DResult{Float64}(
-        Float64(Optim.minimizer(res)),
-        Float64(Optim.minimum(res)),
+    T = float(promote_type(typeof(lo), typeof(hi)))
+    eff_rel = rel_tol === nothing ? default_reltol(T) : T(rel_tol)
+    eff_abs = abs_tol === nothing ? default_abstol(T) : T(abs_tol)
+    res = Optim.optimize(f, T(lo), T(hi), Optim.Brent();
+                         iterations=iterations, rel_tol=eff_rel, abs_tol=eff_abs)
+    return _Opt1DResult{T}(
+        T(Optim.minimizer(res)),
+        T(Optim.minimum(res)),
         Bool(Optim.converged(res)),
         Int(Optim.iterations(res)),
     )

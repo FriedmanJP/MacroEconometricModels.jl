@@ -52,7 +52,7 @@ const _MEM_MODELS = MacroEconometricModels
     end
 
     @testset "SVModel" begin
-        p = plot_result(estimate_sv(randn(200); n_samples=100, burnin=50))
+        p = plot_result(estimate_sv(randn(200); n_draws=100, burnin=50))
         check_plot(p); assert_all_json_valid(p)
         @test occursin("Stochastic Volatility", p.html)
     end
@@ -138,7 +138,7 @@ const _MEM_MODELS = MacroEconometricModels
         check_plot(plot_result(historical_decomposition(gdfm)))
         fc = forecast(sdfm, 6; ci_method=:none)
         check_plot(plot_result(fc)); assert_all_json_valid(plot_result(fc))
-        irb = irf(sdfm, 8; ci_type=:bootstrap, reps=20, rng=Random.Xoshiro(1))
+        irb = irf(sdfm, 8; ci_method=:bootstrap, n_boot=20, rng=Random.Xoshiro(1))
         pb = plot_result(irb)
         check_plot(pb); assert_all_json_valid(pb)
         @test occursin("bootstrap CI", pb.html)

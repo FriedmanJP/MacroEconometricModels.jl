@@ -1061,19 +1061,19 @@ end
 
         # Live fixtures from every series (all RNG separated onto its own line)
         sim_q = dgp_quantile_factors(rng; T_obs=80, N=15)
-        qfm = estimate_qfm(sim_q.X, 2, 0.25; se=:none, n_starts=1, max_iter=30, seed=11)
+        qfm = estimate_qfm(sim_q.X, 2, 0.25; cov_type=:none, n_starts=1, max_iter=30, seed=11)
         qfm_ic = ic_criteria_qfm(sim_q.X, 3, 0.25; n_starts=1, max_iter=30, seed=11)
         qfm_grid = estimate_qfm(sim_q.X, 2, [0.25, 0.5, 0.75]; n_starts=1, max_iter=30, seed=11)
         qfm_span = test_qfm_spanning(qfm_grid, sim_q.X)
         qfm_const = test_qfm_loading_constancy(qfm_grid, 0.25, 0.75; n_boot=5, seed=11)
         Y_qp = randn(rng, 12, 15)
         W_qp = randn(rng, 12, 15, 1)
-        qpan = estimate_xtqreg_factors(Y_qp, W_qp, 1, 0.5; maxiter=15, seed=11)
+        qpan = estimate_xtqreg_factors(Y_qp, W_qp, 1, 0.5; max_iter=15, seed=11)
         gar = growth_at_risk(qfm_grid, 1, 1; density=:normal, seed=11)
 
         Y_qv = randn(rng, 80, 2)
-        qvar = estimate_qvar(Y_qv, 1, [0.25, 0.75]; se=:asymptotic)
-        qr = qirf(qvar, 4; ci_type=:none)
+        qvar = estimate_qvar(Y_qv, 1, [0.25, 0.75]; cov_type=:asymptotic)
+        qr = qirf(qvar, 4; ci_method=:none)
         dq_fv = dgp_qfavar(rng; T_obs=60, N=8, r=1, p=1)
         qfavar = estimate_qfavar(dq_fv.X_panel, 1:dq_fv.n_key, dq_fv.r, dq_fv.p, [0.5];
                                  method=:twostep, seed=11)

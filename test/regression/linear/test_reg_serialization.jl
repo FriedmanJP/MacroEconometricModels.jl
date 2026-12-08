@@ -179,7 +179,7 @@ end
     end
 
     @testset "QuantileRegModel nested Vector{Matrix{T}}" begin
-        mq = estimate_qreg(y, X, [0.25, 0.5, 0.75]; se=:iid, varnames=vn)
+        mq = estimate_qreg(y, X, [0.25, 0.5, 0.75]; cov_type=:iid, varnames=vn)
         @test _from_serializable_is_generic(QuantileRegModel)
         @test mq.vcov_mats isa Vector{<:AbstractMatrix}
         args = Any[getfield(mq, i) for i in 1:nfields(mq)]

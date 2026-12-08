@@ -5,18 +5,22 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 # =============================================================================
-# Structured logging facade (T249 / #348)
+# Structured logging facade (T249 / #348, INFRA-05 / #1012)
 # =============================================================================
 # All library diagnostic output flows through the `Logging` stdlib rather than
 # bare `println`/`print` to `stdout`:
 #   - `@debug`  — verbose iteration traces (solver residuals, EGM/VFI progress).
-#                 OFF by default; opt in with `set_log_level(:debug)` or the
-#                 `JULIA_DEBUG` environment variable.
-#   - `@info`   — high-level, one-shot progress a user might want.
+#                 OFF by default; opt in with `set_log_level(:debug)`,
+#                 `with_min_level(f, :debug)`, or `JULIA_DEBUG`.
+#   - `@info`   — high-level progress or explicit `verbose=true` solver traces.
 #   - `@warn`   — recoverable numerical issues.
 #   - `@error` / typed exceptions — genuine failures.
-# The library is quiet by default: `@debug` is below the default logger's
-# threshold, so no progress text reaches the terminal unless the user asks.
+# Package log verbosity is stored in a package-local hybrid `Ref` + `ScopedValue`
+# (never mutating `Logging.global_logger()`), so host IDE/notebook loggers and
+# sibling packages remain completely untouched.
+
+const _LOG_LEVEL_DEFAULT = Ref{Base.CoreLogging.LogLevel}(Logging.Info)
+const _LOG_LEVEL = ScopedValue{Union{Nothing,Base.CoreLogging.LogLevel}}(nothing)
 
 """
 Logger that forwards only records at or above `min_level` to `inner`, discarding
@@ -48,26 +52,40 @@ function _log_level(level::Symbol)
 end
 
 """
+    get_log_level() -> LogLevel
+
+Return the active `MacroEconometricModels` log level threshold: the task-scoped
+override from an enclosing [`with_min_level`](@ref) if active, otherwise the
+package-local default set by [`set_log_level`](@ref) (default `Logging.Info`).
+"""
+get_log_level() = something(_LOG_LEVEL[], _LOG_LEVEL_DEFAULT[])
+
+"""
     with_min_level(f, level) -> f()
 
-Run the zero-argument function `f` with a logger that forwards only log records at
-or above `level` to the current logger, discarding lower-severity records. `level`
-is a `Logging.LogLevel` (`Logging.Debug`, `Logging.Info`, `Logging.Warn`,
-`Logging.Error`) or the matching `Symbol` (`:debug`, `:info`, `:warn`, `:error`).
+Run the zero-argument function `f` with a task-local minimum log level of `level`
+(both binding the package-local `ScopedValue` threshold and wrapping the current
+logger so lower-severity records are discarded). `level` is a `Logging.LogLevel`
+(`Logging.Debug`, `Logging.Info`, `Logging.Warn`, `Logging.Error`) or the matching
+`Symbol` (`:debug`, `:info`, `:warn`, `:error`).
 
 This generalizes the internal `_suppress_warnings` (which pins `Logging.Error`):
 use it to mute `@debug`/`@info`/`@warn` noise emitted inside a wrapped computation
-while ALWAYS surfacing `@error`.
+while ALWAYS surfacing `@error`, without touching `Logging.global_logger()`.
 
 ```julia
 with_min_level(Logging.Error) do
     # per-draw @warn noise from the bootstrap is hidden; a genuine @error still shows
-    bootstrap_irf(model; reps = 1000)
+    irf(model, 12; ci_method = :bootstrap, n_boot = 500)
 end
 ```
 """
-with_min_level(f, level) =
-    Base.CoreLogging.with_logger(f, _MinLevelLogger(Base.CoreLogging.current_logger(), _log_level(level)))
+function with_min_level(f, level)
+    lvl = _log_level(level)
+    return with(_LOG_LEVEL => lvl) do
+        Base.CoreLogging.with_logger(f, _MinLevelLogger(Base.CoreLogging.current_logger(), lvl))
+    end
+end
 
 """Suppress `@warn`/`@info` within `f()` while ALWAYS surfacing `@error`. Used in
 bootstrap / Monte-Carlo loops where per-draw warnings are noise but a genuine error must
@@ -78,16 +96,14 @@ _suppress_warnings(f) = with_min_level(f, Logging.Error)
 """
     set_log_level(level) -> LogLevel
 
-Set the global minimum log level for the current Julia session and return the
+Set the package-local minimum log level for `MacroEconometricModels` and return the
 resolved `Logging.LogLevel`. `level` is a `Symbol` (`:debug`, `:info`, `:warn`,
 `:error`) or a `Logging.LogLevel`.
 
-The package is quiet by default: solver iteration traces are emitted at `@debug`,
-which the default logger hides. `set_log_level(:debug)` turns those traces on;
-`set_log_level(:error)` silences `@warn`/`@info` chatter globally. This installs a
-fresh `ConsoleLogger(stderr, level)` as the global logger — for a scoped change
-that restores the previous logger afterwards, prefer [`with_min_level`](@ref) or
-`Logging.with_logger`.
+Unlike mutating `Logging.global_logger()`, this only updates the package-local
+threshold so host IDE/notebook loggers and non-`MacroEconometricModels` modules
+remain completely untouched. For a task-local, concurrency-safe scoped change
+that restores automatically on exit, prefer [`with_min_level`](@ref).
 
 ```julia
 set_log_level(:debug)                 # show solver iteration traces
@@ -97,7 +113,7 @@ set_log_level(:info)                  # back to the default verbosity
 """
 function set_log_level(level)
     lvl = _log_level(level)
-    Logging.global_logger(Logging.ConsoleLogger(stderr, lvl))
+    _LOG_LEVEL_DEFAULT[] = lvl
     return lvl
 end
 
@@ -105,10 +121,12 @@ end
     _warn_nonconvergence(fn, iters, max_iter; metric=nothing)
 
 Emit a standardized non-convergence warning from iterative estimators and solvers
-when `!converged`. Always fires without session-muting `maxlog` limits.
+when `!converged`. Always fires without session-muting `maxlog` limits (unless
+muted by `set_log_level(:error)` or `with_min_level(..., Logging.Error)`).
 """
 function _warn_nonconvergence(fn::AbstractString, iters::Integer, max_iter::Integer;
                               metric=nothing)
+    get_log_level() <= Logging.Warn || return nothing
     detail = metric === nothing ? "" : " (final criterion = $metric)"
     @warn "$fn did not converge after $iters / $max_iter iterations$detail. Increase `max_iter` or relax convergence tolerance; results may be unreliable."
     return nothing
@@ -122,6 +140,7 @@ a single summary `@warn` if `max(R̂) > 1.05` or `min(ESS) < 100`.
 """
 function _check_mcmc_health(draws::AbstractMatrix{<:Real}, fn::AbstractString;
                             n_chains::Int=1)
+    get_log_level() <= Logging.Warn || return nothing
     n_draws, n_params = size(draws)
     (n_draws < 8 || n_params == 0) && return nothing
     max_rhat = -Inf

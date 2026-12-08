@@ -50,7 +50,8 @@ function _safe_fd_jacobian!(J::Matrix{T}, f!::F, x::Vector{T}, F0::Vector{T},
     copyto!(x_tmp, x)
     @inbounds for j in 1:n
         xj = x[j]
-        h = max(T(1e-7), T(1e-7) * abs(xj))
+        h_step = default_reltol(T)
+        h = max(h_step, h_step * abs(xj))
         done = false
         for _attempt in 1:5
             x_tmp[j] = xj + h
@@ -89,8 +90,8 @@ function _safe_fd_jacobian!(J::Matrix{T}, f!::F, x::Vector{T}, F0::Vector{T},
 end
 
 """
-    _solve_nonlinear_dogleg(f!, x0; jac!=nothing, abstol=1e-10, xtol=1e-12,
-                            maxiters=500, delta0=0) -> NonlinearSolveResult{T}
+    _solve_nonlinear_dogleg(f!, x0; jac!=nothing, abstol=default_abstol(T),
+                            xtol=default_reltol(T), maxiters=500, delta0=0) -> NonlinearSolveResult{T}
 
 Solve `F(x) = 0` via a hardened Powell Dogleg Trust-Region method with:
 - Moré (1978) diagonal column scaling `D_k = diag(‖J_{:,j}‖₂)`
@@ -102,8 +103,8 @@ Solve `F(x) = 0` via a hardened Powell Dogleg Trust-Region method with:
 """
 function _solve_nonlinear_dogleg(f!::F, x0::AbstractVector{T};
                                  jac! = nothing,
-                                 abstol::Real=T(1e-10),
-                                 xtol::Real=T(1e-12),
+                                 abstol::Real=default_abstol(T),
+                                 xtol::Real=default_reltol(T),
                                  maxiters::Int=500,
                                  delta0::Real=zero(T)) where {F,T<:AbstractFloat}
     n = length(x0)
@@ -155,9 +156,10 @@ function _solve_nonlinear_dogleg(f!::F, x0::AbstractVector{T};
     end
 
     # Initial Moré (1978) diagonal column scaling
+    cn_floor = max(T(1e-12), eps(T))
     @inbounds for j in 1:n
         cn = norm(@view J[:, j])
-        d[j] = (isfinite(cn) && cn > T(1e-12)) ? clamp(cn, T(1e-6), T(1e6)) : one(T)
+        d[j] = (isfinite(cn) && cn > cn_floor) ? clamp(cn, T(1e-6), T(1e6)) : one(T)
     end
     @inbounds for j in 1:n
         inv_dj = inv(d[j])
@@ -181,7 +183,7 @@ function _solve_nonlinear_dogleg(f!::F, x0::AbstractVector{T};
         f_norm2 = dot(F_curr, F_curr)
         f_norm = sqrt(f_norm2)
 
-        if !isfinite(g_norm) || g_norm <= T(1e-15) * max(one(T), f_norm)
+        if !isfinite(g_norm) || g_norm <= max(T(1e-15), eps(T)) * max(one(T), f_norm)
             retcode = resnorm <= abstol_T ? :Success : :Stalled
             break
         end
@@ -321,7 +323,7 @@ function _solve_nonlinear_dogleg(f!::F, x0::AbstractVector{T};
             # Refresh Moré (1978) diagonal column scaling to current Jacobian scale
             @inbounds for j in 1:n
                 cn = norm(@view J[:, j])
-                d[j] = (isfinite(cn) && cn > T(1e-12)) ? clamp(cn, T(1e-6), T(1e6)) : one(T)
+                d[j] = (isfinite(cn) && cn > cn_floor) ? clamp(cn, T(1e-6), T(1e6)) : one(T)
                 inv_dj = inv(d[j])
                 for i in 1:n
                     J_hat[i, j] = J[i, j] * inv_dj

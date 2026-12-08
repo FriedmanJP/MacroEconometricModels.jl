@@ -3128,7 +3128,7 @@ end
         end
         H = 10
         vm = estimate_var(Y, 4)
-        base = irf(vm, H; method=:cholesky, ci_type=:bootstrap, reps=200, seed=7)
+        base = irf(vm, H; method=:cholesky, ci_method=:bootstrap, n_boot=200, seed=7)
         vals = base.values; d = base._draws
         dev  = d .- reshape(vals, 1, size(vals)...)
         # Two targets with IDENTICAL point IRFs but bootstrap draws scaled by 0.5 vs 2.0.
@@ -4435,9 +4435,9 @@ end
     shock_path = zeros(5, 1)
     shock_path[1, 1] = -5.0
 
-    # With maxiter=1, should warn about not converging
+    # With max_iter=1, should warn about not converging
     sol = @test_warn r"did not converge" occbin_solve(spec, constraint;
-        shock_path=shock_path, nperiods=5, maxiter=1)
+        shock_path=shock_path, nperiods=5, max_iter=1)
     @test !sol.converged
 end
 
@@ -9176,12 +9176,12 @@ end # Linear model support
     end
     @test any(l -> l.level == Logging.Warn && occursin("did not converge", string(l.message)), logs_proj_nc)
 
-    # 2. Per-iteration traces use @debug (even when verbose=true under Info min_level)
+    # 2. Per-iteration traces use @info when verbose=true (visible under default Info min_level)
     logs_pfi_v, _ = Test.collect_test_logs(min_level=Logging.Info) do
         pfi_solver(spec_ar; degree=3, max_iter=5, tol=1e-4, verbose=true)
     end
     @test !isempty(logs_pfi_v)
-    @test all(l -> l.level == Logging.Debug, logs_pfi_v)
+    @test all(l -> l.level == Logging.Info, logs_pfi_v)
 
     logs_pfi_q, _ = Test.collect_test_logs(min_level=Logging.Info) do
         pfi_solver(spec_ar; degree=3, max_iter=5, tol=1e-4, verbose=false)
@@ -9192,18 +9192,17 @@ end # Linear model support
         collocation_solver(spec_ar; degree=3, max_iter=5, tol=1e-4, verbose=true)
     end
     @test !isempty(logs_proj_v)
-    @test all(l -> l.level == Logging.Debug, logs_proj_v)
+    @test all(l -> l.level == Logging.Info, logs_proj_v)
 
-    # VFI verbose=true emits @debug (no @info) and non-convergence warns via _warn_nonconvergence
+    # VFI verbose=true emits @info and non-convergence warns via _warn_nonconvergence
     spec_vfi = _vfi_rbc_spec()
     kw_vfi = _vfi_rbc_bellman(spec_vfi)
     logs_vfi_v, _ = Test.collect_test_logs(min_level=Logging.Info) do
         vfi_solver(spec_vfi; kw_vfi..., degree=3, n_grid=5, max_iter=2, howard_steps=0,
                    n_choice=9, tol=1e-20, verbose=true)
     end
-    @test any(l -> l.level == Logging.Debug && occursin("VFI iteration", string(l.message)), logs_vfi_v)
+    @test any(l -> l.level == Logging.Info && occursin("VFI iteration", string(l.message)), logs_vfi_v)
     @test any(l -> l.level == Logging.Warn && occursin("vfi_solver did not converge", string(l.message)), logs_vfi_v)
-    @test !any(l -> l.level == Logging.Info, logs_vfi_v)
 
     # 3. Extrapolation warning: no maxlog=1 on single calls, once per matrix/simulate/irf call
     sol_proj = collocation_solver(spec_ar; degree=3, max_iter=10, tol=1e-6, verbose=false)

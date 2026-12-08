@@ -22,7 +22,7 @@ end
 
 @testset "BB SV-SVAR (#825)" begin
     # Full-T MCEM recovery runs only outside FAST (ubuntu-full gate). Default
-    # maxiter=500 × gibbs_draws=100 on T=2000/3000 cost ~4–9 min under macOS
+    # max_iter=500 × gibbs_draws=100 on T=2000/3000 cost ~4–9 min under macOS
     # coverage and timed out the empirical cell (#828). FAST keeps a capped
     # smoke so Codecov still sees the hetero / show / registry paths.
 
@@ -106,7 +106,7 @@ end
         Yp, _, _, _ = generate_sv_var(; n=2, Tobs=FAST ? 400 : 800, rng=Xoshiro(30),
             sigmas=[0.25, 0.0])
         rp = MEM.identify_sv_svar(Yp, 1; hetero=[true, false],
-            maxiter=FAST ? 8 : 20, rng=Xoshiro(31))
+            max_iter=FAST ? 8 : 20, rng=Xoshiro(31))
         @test rp.hetero == BitVector([true, false])
         @test isnan(rp.sigmas[2]) && isnan(rp.rhos[2]) && isnan(rp.mus[2])
         @test all(isnan, rp.H_smooth[:, 2])
@@ -117,7 +117,7 @@ end
     @testset "misspecification smoke (GARCH DGP)" begin
         Yg, _ = simulate_garch_svar([1.0 0.3; 0.2 1.0],
             [0.4 * Matrix{Float64}(I, 2, 2)]; Tobs=FAST ? 400 : 1500, rng=Xoshiro(40))
-        rg = MEM.identify_sv_svar(Yg, 1; maxiter=FAST ? 8 : 50, rng=Xoshiro(41))
+        rg = MEM.identify_sv_svar(Yg, 1; max_iter=FAST ? 8 : 50, rng=Xoshiro(41))
         # T159: kept — misspecified-model smoke; finiteness under the wrong DGP is the contract.
         @test all(isfinite, rg.B)
         @test all(isfinite, rg.H_smooth)
@@ -126,8 +126,8 @@ end
 
     @testset "determinism" begin
         Yd, _, _, _ = generate_sv_var(; n=2, Tobs=FAST ? 400 : 1000, rng=Xoshiro(50))
-        d1 = MEM.identify_sv_svar(Yd, 1; maxiter=FAST ? 8 : 20, rng=Xoshiro(51))
-        d2 = MEM.identify_sv_svar(Yd, 1; maxiter=FAST ? 8 : 20, rng=Xoshiro(51))
+        d1 = MEM.identify_sv_svar(Yd, 1; max_iter=FAST ? 8 : 20, rng=Xoshiro(51))
+        d2 = MEM.identify_sv_svar(Yd, 1; max_iter=FAST ? 8 : 20, rng=Xoshiro(51))
         @test d1.B == d2.B
     end
 
@@ -139,16 +139,16 @@ end
         @test !MEM._is_set_identified(:sv_em)
         @test !MEM._is_partial(:sv_em)
         @test MEM._should_match_columns(:sv_em)
-        Q = MEM.compute_Q(m, :sv_em; maxiter=5, rng=Xoshiro(71))
+        Q = MEM.compute_Q(m, :sv_em; max_iter=5, rng=Xoshiro(71))
         @test size(Q) == (2, 2)
         @test norm(Q' * Q - I) < 1e-6
-        Q2 = MEM.compute_Q(m, :sv_em; maxiter=5, rng=Xoshiro(71))
+        Q2 = MEM.compute_Q(m, :sv_em; max_iter=5, rng=Xoshiro(71))
         @test Q == Q2  # determinism under explicit Xoshiro
         S = MEM.compute_structural_shocks(m, Q)
         @test size(S) == (size(Y, 1) - 1, 2)
         IR = MEM.compute_irf(m, Q, 8)
         @test size(IR) == (8, 2, 2)
-        ir = irf(m, 4; method=:sv_em, maxiter=5, rng=Xoshiro(71))
+        ir = irf(m, 4; method=:sv_em, max_iter=5, rng=Xoshiro(71))
         @test size(ir.values) == (4, 2, 2)
         @test_throws MethodError MEM.compute_Q(m, :sv_em; bogus_kw=1)
         @test_throws ArgumentError MEM.compute_Q(m, :sv_em; smoother=:ekf)
@@ -160,7 +160,7 @@ end
         @test_throws ArgumentError MEM.identify_sv_svar(Yv, 1; hetero=[false, false])
         @test_throws ArgumentError MEM.identify_sv_svar(Yv, 1; hetero=[true])
         @test_throws ArgumentError MEM.identify_sv_svar(Yv, 1; init=:bogus)
-        @test_throws ArgumentError MEM.identify_sv_svar(Yv, 1; maxiter=0)
+        @test_throws ArgumentError MEM.identify_sv_svar(Yv, 1; max_iter=0)
         @test_throws ArgumentError MEM.identify_sv_svar(Yv, 1; tol=0.0)
         @test_throws ArgumentError MEM.identify_sv_svar(randn(Xoshiro(61), 50, 2), 1)
         @test_throws ArgumentError MEM.identify_sv_svar(randn(Xoshiro(62), 500, 1), 1)
@@ -168,7 +168,7 @@ end
 
     @testset "plot_result impact/volatility / refs" begin
         Y, _, _, _ = generate_sv_var(; n=2, Tobs=600, rng=Xoshiro(72))
-        r = MEM.identify_sv_svar(Y, 1; maxiter=5, rng=Xoshiro(73))
+        r = MEM.identify_sv_svar(Y, 1; max_iter=5, rng=Xoshiro(73))
         @test occursin("SV-SVAR", sprint(show, r))
         @test length(r.loglik) == r.iters
         p = plot_result(r)

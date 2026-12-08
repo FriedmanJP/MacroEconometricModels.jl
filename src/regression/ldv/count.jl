@@ -247,7 +247,8 @@ response `z = (η - offset) + (y - μ)/μ`, so each step solves `β = (X'WX)⁻�
 Started from the GLM convention `μ⁰ = y + 0.1` (which is finite even for all-zero cells).
 """
 function _irls_poisson(y::Vector{T}, X::Matrix{T}, off::Vector{T};
-                       maxiter::Int=100, tol::T=T(1e-10)) where {T<:AbstractFloat}
+                       max_iter::Int=100, tol::Real=default_abstol(T)) where {T<:AbstractFloat}
+    tol_T = T(tol)
     n, k = size(X)
     mu = y .+ T(0.1)
     eta = log.(mu)
@@ -257,7 +258,7 @@ function _irls_poisson(y::Vector{T}, X::Matrix{T}, off::Vector{T};
     converged = false
     iter = 0
 
-    for it in 1:maxiter
+    for it in 1:max_iter
         iter = it
         @inbounds for i in 1:n
             w[i] = max(mu[i], T(1e-10))
@@ -273,7 +274,7 @@ function _irls_poisson(y::Vector{T}, X::Matrix{T}, off::Vector{T};
         end
 
         loglik_new = _poisson_loglik(y, mu)
-        if abs(loglik_new - loglik_old) < tol * (abs(loglik_old) + one(T))
+        if abs(loglik_new - loglik_old) < tol_T * (abs(loglik_old) + one(T))
             loglik_old = loglik_new
             converged = true
             break
@@ -382,8 +383,8 @@ function estimate_poisson(y::AbstractVector{T}, X::AbstractMatrix{T};
                           cov_type::Symbol=:robust,
                           varnames::Union{Nothing,Vector{String}}=nothing,
                           clusters::Union{Nothing,AbstractVector}=nothing,
-                          maxiter::Int=100,
-                          tol::T=T(1e-10),
+                          max_iter::Int=100,
+                          tol::Real=default_abstol(T),
                           depvar::String="y") where {T<:AbstractFloat}
     yv, Xm, off, vn, n, k = _count_prepare(y, X, offset, exposure, varnames)
 
@@ -397,12 +398,12 @@ function estimate_poisson(y::AbstractVector{T}, X::AbstractMatrix{T};
     offv = off === nothing ? zeros(T, n) : off
 
     beta, mu, w, loglik_val, converged, iterations =
-        _irls_poisson(yv, Xm, offv; maxiter=maxiter, tol=tol)
-    converged || _warn_nonconvergence("estimate_poisson", iterations, maxiter)
+        _irls_poisson(yv, Xm, offv; max_iter=max_iter, tol=T(tol))
+    converged || _warn_nonconvergence("estimate_poisson", iterations, max_iter)
 
     # ---- Null model (intercept only, same offset) ----
     _, mu0, _, loglik_null, _, _ = _irls_poisson(yv, ones(T, n, 1), offv;
-                                                 maxiter=maxiter, tol=tol)
+                                                 max_iter=max_iter, tol=T(tol))
 
     pseudo_r2 = loglik_null == zero(T) ? T(NaN) : one(T) - loglik_val / loglik_null
     dev = _poisson_deviance(yv, mu)
@@ -462,26 +463,26 @@ function estimate_nbreg(y::AbstractVector{T}, X::AbstractMatrix{T};
                         offset::Union{Nothing,AbstractVector}=nothing,
                         exposure::Union{Nothing,AbstractVector}=nothing,
                         varnames::Union{Nothing,Vector{String}}=nothing,
-                        maxiter::Int=1000,
-                        tol::T=T(1e-10),
+                        max_iter::Int=1000,
+                        tol::Real=default_abstol(T),
                         depvar::String="y") where {T<:AbstractFloat}
     yv, Xm, off, vn, n, k = _count_prepare(y, X, offset, exposure, varnames)
     offv = off === nothing ? zeros(T, n) : off
 
     # ---- Starting values: Poisson β, Cameron–Trivedi moment α ----
-    beta0, mu0, _, _, _, _ = _irls_poisson(yv, Xm, offv; maxiter=100, tol=T(1e-10))
+    beta0, mu0, _, _, _, _ = _irls_poisson(yv, Xm, offv; max_iter=100, tol=default_abstol(T))
     a_mom = _ct_moment_alpha(yv, mu0)
     alpha0 = clamp(a_mom, T(1e-3), T(10))
 
     obj = p -> _nb2_negll(p, yv, Xm, offv)
     p0 = vcat(beta0, log(alpha0))
     res = _minimize_unconstrained(obj, p0;
-        method=:lbfgs, ad=:forward, iterations=maxiter, g_tol=tol)
+        method=:lbfgs, ad=:forward, iterations=max_iter, g_tol=T(tol))
     p̂ = res.minimizer
     beta = Vector{T}(p̂[1:k])
     alpha = max(exp(p̂[k+1]), T(1e-10))
     converged = res.converged
-    converged || _warn_nonconvergence("estimate_nbreg", res.iterations, maxiter)
+    converged || _warn_nonconvergence("estimate_nbreg", res.iterations, max_iter)
 
     # Covariance in (β, log α), then delta to (β, α): ∂α/∂logα = α.
     H = ForwardDiff.hessian(obj, p̂)
@@ -499,7 +500,7 @@ function estimate_nbreg(y::AbstractVector{T}, X::AbstractMatrix{T};
     ones_n = ones(T, n, 1)
     obj0 = p -> _nb2_negll(p, yv, ones_n, offv)
     res0 = _minimize_unconstrained(obj0, [log(max(mean(yv), T(1e-6))), log(alpha0)];
-        method=:lbfgs, ad=:forward, iterations=maxiter, g_tol=tol)
+        method=:lbfgs, ad=:forward, iterations=max_iter, g_tol=T(tol))
     loglik_null = -res0.minimum
 
     pseudo_r2 = loglik_null == zero(T) ? T(NaN) : one(T) - loglik_val / loglik_null
@@ -515,7 +516,7 @@ function estimate_nbreg(y::AbstractVector{T}, X::AbstractMatrix{T};
     # offset this is just ȳ, independent of α; with one it is not).
     objf = b -> -_nb2_loglik(b, alpha, yv, ones_n, offv)
     resf = _minimize_unconstrained(objf, [log(max(mean(yv), T(1e-6)))];
-        method=:lbfgs, ad=:auto, iterations=maxiter, g_tol=tol)
+        method=:lbfgs, ad=:auto, iterations=max_iter, g_tol=T(tol))
     mu_null = exp.(resf.minimizer[1] .+ offv)
     dev = _nb2_deviance(yv, mu, alpha)
     null_dev = _nb2_deviance(yv, mu_null, alpha)

@@ -41,14 +41,14 @@ end
 
     @testset "VAR bootstrap draws present (pre-existing #524 path)" begin
         m = estimate_var(Y, 2)
-        fc = forecast(m, 6; reps=60, rng=Xoshiro(2))
+        fc = forecast(m, 6; n_boot=60, rng=Xoshiro(2))
         @test fc._draws isa Array{Float64,3}
         @test size(fc._draws, 2) == 6
     end
 
     @testset "gap transform from package forecasts" begin
         m = estimate_var(Y, 2)
-        fc = forecast(m, 10; reps=50, rng=Xoshiro(3))
+        fc = forecast(m, 10; n_boot=50, rng=Xoshiro(3))
         pf = policy_forecast(fc, [:infl => 1, :ygap => 2];
                              targets=[:infl => 2.0], H=8, origin="2021Q2")
         @test pf isa PolicyForecast{Float64}

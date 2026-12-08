@@ -438,11 +438,13 @@ function _ha_two_asset_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
             since_best += 1
         end
         if verbose
-            let _msg = "two-asset GE $it: r_a=$(round(e.r_a; sigdigits=5)) " *
-                       "r_b=$(round(r_b; sigdigits=5)) K=$(round(K; sigdigits=6)) " *
-                       "A−K=$(round(resid_a; sigdigits=3)) B−B̄=$(round(resid_b; sigdigits=3))"
-                with_min_level(() -> @debug(_msg), Logging.Debug)
-            end
+            @info "two-asset GE $it: r_a=$(round(e.r_a; sigdigits=5)) " *
+                  "r_b=$(round(r_b; sigdigits=5)) K=$(round(K; sigdigits=6)) " *
+                  "A−K=$(round(resid_a; sigdigits=3)) B−B̄=$(round(resid_b; sigdigits=3))"
+        elseif get_log_level() <= Logging.Debug
+            with_min_level(() -> @debug("two-asset GE $it: r_a=$(round(e.r_a; sigdigits=5)) " *
+                  "r_b=$(round(r_b; sigdigits=5)) K=$(round(K; sigdigits=6)) " *
+                  "A−K=$(round(resid_a; sigdigits=3)) B−B̄=$(round(resid_b; sigdigits=3))"), Logging.Debug)
         else
             @debug "two-asset GE $it: r_a=$(round(e.r_a; sigdigits=5)) " *
                    "r_b=$(round(r_b; sigdigits=5)) K=$(round(K; sigdigits=6)) " *

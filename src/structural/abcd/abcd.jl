@@ -192,7 +192,7 @@ is_stable(sys::ABCDSystem{T}) where {T} =
 Compute analytical impulse responses from an `ABCDSystem`:
 `Θ_1 = D` at impact (`h = 1`), and `Θ_h = C * A^(h - 2) * B` for `h ≥ 2`.
 """
-function irf(sys::ABCDSystem{T}, horizon::Int; ci_type::Symbol=:none) where {T<:AbstractFloat}
+function irf(sys::ABCDSystem{T}, horizon::Int; ci_method::Symbol=:none) where {T<:AbstractFloat}
     horizon >= 1 || throw(ArgumentError("horizon must be positive; got $horizon"))
     n = nstates(sys)
     k = nobservables(sys)
@@ -211,7 +211,7 @@ function irf(sys::ABCDSystem{T}, horizon::Int; ci_type::Symbol=:none) where {T<:
     ci_lower = zeros(T, horizon, k, m)
     ci_upper = zeros(T, horizon, k, m)
     return ImpulseResponse{T}(point_irf, ci_lower, ci_upper, horizon,
-                              copy(sys.obs_names), copy(sys.shock_names), ci_type)
+                              copy(sys.obs_names), copy(sys.shock_names), ci_method)
 end
 
 """

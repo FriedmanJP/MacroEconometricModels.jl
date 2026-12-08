@@ -1994,7 +1994,7 @@ end
 
     @testset "bands change, point estimates do not" begin
         for sch in (:wild, :block, :iid)
-            b = lp_irf(m; ci_type=:bootstrap, bootstrap=sch, reps=200, seed=1)
+            b = lp_irf(m; ci_method=:bootstrap, bootstrap=sch, n_boot=200, seed=1)
             # Only the bands are bootstrapped — the reported IRF and SEs stay analytical, so
             # switching ci_type can never move the estimate itself.
             @test b.values == a.values
@@ -2009,7 +2009,7 @@ end
     @testset "bands bracket the point estimate and roughly match the analytical ones" begin
         # A correctly-centred fixed-design bootstrap should land in the same neighbourhood as
         # the HAC bands on well-behaved homoskedastic data — a sanity check, not an identity.
-        b = lp_irf(m; ci_type=:bootstrap, bootstrap=:wild, reps=500, seed=2)
+        b = lp_irf(m; ci_method=:bootstrap, bootstrap=:wild, n_boot=500, seed=2)
         # The h=0 own-shock cell is a point mass: the response is mechanically 1, so
         # every bootstrap replicate returns it and the band collapses to a width of
         # 6.7e-16 around 1.0. Whether the ordering holds there is decided at 1 ulp
@@ -2024,12 +2024,12 @@ end
     end
 
     @testset "reproducibility and validation" begin
-        @test lp_irf(m; ci_type=:bootstrap, reps=100, seed=7).ci_lower ==
-              lp_irf(m; ci_type=:bootstrap, reps=100, seed=7).ci_lower
-        @test_throws ArgumentError lp_irf(m; ci_type=:bogus)
-        @test_throws ArgumentError lp_irf(m; ci_type=:bootstrap, bootstrap=:bogus, reps=10)
+        @test lp_irf(m; ci_method=:bootstrap, n_boot=100, seed=7).ci_lower ==
+              lp_irf(m; ci_method=:bootstrap, n_boot=100, seed=7).ci_lower
+        @test_throws ArgumentError lp_irf(m; ci_method=:bogus)
+        @test_throws ArgumentError lp_irf(m; ci_method=:bootstrap, bootstrap=:bogus, n_boot=10)
         # the convenience one-shot form forwards the options
-        c = lp_irf(Y, 1, 6; lags=2, ci_type=:bootstrap, bootstrap=:block, reps=100, seed=4)
+        c = lp_irf(Y, 1, 6; lags=2, ci_method=:bootstrap, bootstrap=:block, n_boot=100, seed=4)
         # T159: kept — the ordering passes a −Inf lower bound, so finiteness is meaningful.
         @test all(isfinite, c.ci_lower) && all(c.ci_lower .<= c.ci_upper)
         @test size(c.ci_lower, 1) == 7

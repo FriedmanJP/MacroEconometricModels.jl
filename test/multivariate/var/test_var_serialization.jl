@@ -45,8 +45,8 @@ end
     m = estimate_var(Y, 2)
 
     @testset "ImpulseResponse bootstrap" begin
-        ir = irf(m, _RSER03_H; ci_type=FAST ? :none : :bootstrap,
-                 seed=1, reps=_RSER03_REPS)
+        ir = irf(m, _RSER03_H; ci_method=FAST ? :none : :bootstrap,
+                 seed=1, n_boot=_RSER03_REPS)
         args = Any[getfield(ir, i) for i in 1:nfields(ir)]
         @test _MEM._infer_float_param(args) === Float64
         rebuilt = _MEM._generic_construct(ImpulseResponse, args)
@@ -183,7 +183,7 @@ end
     @testset "VARForecast" begin
         fc = forecast(m, FAST ? 4 : 6;
                       ci_method=FAST ? :analytic : :bootstrap,
-                      reps=_RSER03_REPS, rng=Xoshiro(1))
+                      n_boot=_RSER03_REPS, rng=Xoshiro(1))
         if !FAST
             @test fc._draws isa Array{Float64,3}
             payload = _MEM._capture_fields(fc)
@@ -204,7 +204,7 @@ end
         _assert_report_equal(cond, cond2)
         @test cond2.variable == 1 && cond2.horizon == 1 && cond2.value == 0.5
 
-        cf = conditional_forecast(m, [cond], 4; reps=_RSER03_REPS, rng=Xoshiro(2))
+        cf = conditional_forecast(m, [cond], 4; n_sim=_RSER03_REPS, rng=Xoshiro(2))
         @test _from_serializable_is_generic(ConditionalForecast)
         cf2 = _assert_roundtrip(cf)
         _assert_consumers(cf, cf2)

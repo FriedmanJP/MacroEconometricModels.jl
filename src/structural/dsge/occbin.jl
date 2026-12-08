@@ -722,7 +722,7 @@ continuous-time HJB constraints throw `ArgumentError` citing #654.
 function occbin_solve(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T};
                       shock_path::Matrix{T}=zeros(T, 40, spec.n_exog),
                       nperiods::Int=size(shock_path, 1),
-                      maxiter::Int=100) where {T<:AbstractFloat}
+                      max_iter::Int=100) where {T<:AbstractFloat}
     _occbin_check_kind!(spec, constraint.variable)
     spec, sol = _occbin_reference_solution(spec)
     P, Q = _occbin_transition(sol)
@@ -753,7 +753,7 @@ function occbin_solve(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T};
     orig_nperiods = nperiods
     pw_path, regime_history, converged, iterations =
         _guess_verify_one(ref_regime, alt_regime, d_ref, d_alt, P, Q,
-                          spec, constraint, shock_path, nperiods; maxiter=maxiter)
+                          spec, constraint, shock_path, nperiods; maxiter=max_iter)
 
     # Auto-extend if converged but constraint binds at terminal
     if converged && any(regime_history[end, :] .== 1)
@@ -769,7 +769,7 @@ function occbin_solve(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T};
             linear_path = _simulate_linear(P, Q, init, shock_path, nperiods)
             pw_path, regime_history, converged, iterations =
                 _guess_verify_one(ref_regime, alt_regime, d_ref, d_alt, P, Q,
-                                  spec, constraint, shock_path, nperiods; maxiter=maxiter)
+                                  spec, constraint, shock_path, nperiods; maxiter=max_iter)
             if !converged
                 break
             end
@@ -831,7 +831,7 @@ function occbin_solve(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T},
                       alt_spec::_CompiledSpec{T};
                       shock_path::Matrix{T}=zeros(T, 40, spec.n_exog),
                       nperiods::Int=size(shock_path, 1),
-                      maxiter::Int=100) where {T<:AbstractFloat}
+                      max_iter::Int=100) where {T<:AbstractFloat}
     _occbin_check_kind!(spec, constraint.variable)
     spec, sol = _occbin_reference_solution(spec)
     P, Q = _occbin_transition(sol)
@@ -858,7 +858,7 @@ function occbin_solve(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T},
     orig_nperiods = nperiods
     pw_path, regime_history, converged, iterations =
         _guess_verify_one(ref_regime, alt_regime, d_ref, d_alt, P, Q,
-                          spec, constraint, shock_path, nperiods; maxiter=maxiter)
+                          spec, constraint, shock_path, nperiods; maxiter=max_iter)
 
     # Auto-extend if converged but constraint binds at terminal
     if converged && any(regime_history[end, :] .== 1)
@@ -874,7 +874,7 @@ function occbin_solve(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T},
             linear_path = _simulate_linear(P, Q, init, shock_path, nperiods)
             pw_path, regime_history, converged, iterations =
                 _guess_verify_one(ref_regime, alt_regime, d_ref, d_alt, P, Q,
-                                  spec, constraint, shock_path, nperiods; maxiter=maxiter)
+                                  spec, constraint, shock_path, nperiods; maxiter=max_iter)
             if !converged
                 break
             end
@@ -1174,7 +1174,7 @@ end
 function occbin_solve(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBinConstraint{T};
                       shock_path::Matrix{T}=zeros(T, 40, spec.n_exog),
                       nperiods::Int=size(shock_path, 1),
-                      maxiter::Int=100,
+                      max_iter::Int=100,
                       curb_retrench::Bool=false) where {T<:AbstractFloat}
     _occbin_check_kind!(spec, c1.variable)
     _occbin_check_kind!(spec, c2.variable)
@@ -1224,7 +1224,7 @@ function occbin_solve(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBi
         _guess_verify_two(ref_regime, alt1_regime, alt2_regime, alt12_regime,
                           d_ref, d_alt1, d_alt2, d_alt12,
                           P, Q, spec, c1, c2, shock_path, nperiods;
-                          maxiter=maxiter, curb_retrench=curb_retrench)
+                          maxiter=max_iter, curb_retrench=curb_retrench)
 
     # Auto-extend if converged but constraint binds at terminal
     _terminal_binding_two(rh) = rh[end, 1] == 1 || rh[end, 2] == 1
@@ -1243,7 +1243,7 @@ function occbin_solve(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBi
                 _guess_verify_two(ref_regime, alt1_regime, alt2_regime, alt12_regime,
                                   d_ref, d_alt1, d_alt2, d_alt12,
                                   P, Q, spec, c1, c2, shock_path, nperiods;
-                                  maxiter=maxiter, curb_retrench=curb_retrench)
+                                  maxiter=max_iter, curb_retrench=curb_retrench)
             if !converged
                 break
             end
@@ -1296,7 +1296,7 @@ function occbin_solve(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBi
                       alt_specs::Dict;
                       shock_path::Matrix{T}=zeros(T, 40, spec.n_exog),
                       nperiods::Int=size(shock_path, 1),
-                      maxiter::Int=100,
+                      max_iter::Int=100,
                       curb_retrench::Bool=false) where {T<:AbstractFloat}
     _occbin_check_kind!(spec, c1.variable)
     _occbin_check_kind!(spec, c2.variable)
@@ -1340,7 +1340,7 @@ function occbin_solve(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBi
         _guess_verify_two(ref_regime, alt1_regime, alt2_regime, alt12_regime,
                           d_ref, d_alt1, d_alt2, d_alt12,
                           P, Q, spec, c1, c2, shock_path, nperiods;
-                          maxiter=maxiter, curb_retrench=curb_retrench)
+                          maxiter=max_iter, curb_retrench=curb_retrench)
 
     # Auto-extend if converged but constraint binds at terminal
     _terminal_binding_two(rh) = rh[end, 1] == 1 || rh[end, 2] == 1
@@ -1359,7 +1359,7 @@ function occbin_solve(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBi
                 _guess_verify_two(ref_regime, alt1_regime, alt2_regime, alt12_regime,
                                   d_ref, d_alt1, d_alt2, d_alt12,
                                   P, Q, spec, c1, c2, shock_path, nperiods;
-                                  maxiter=maxiter, curb_retrench=curb_retrench)
+                                  maxiter=max_iter, curb_retrench=curb_retrench)
             if !converged
                 break
             end
@@ -1419,7 +1419,7 @@ Compares the unconstrained linear IRF with the piecewise-linear OccBin IRF.
 """
 function occbin_irf(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T},
                     shock_idx::Int, horizon::Int;
-                    magnitude::Real=one(T), maxiter::Int=100) where {T<:AbstractFloat}
+                    magnitude::Real=one(T), max_iter::Int=100) where {T<:AbstractFloat}
     1 <= shock_idx <= spec.n_exog || throw(ArgumentError(
         "shock_idx=$shock_idx out of range [1, $(spec.n_exog)]"))
 
@@ -1427,7 +1427,7 @@ function occbin_irf(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T},
     shock_path[1, shock_idx] = T(magnitude)
 
     sol = occbin_solve(spec, constraint; shock_path=shock_path,
-                       nperiods=horizon, maxiter=maxiter)
+                       nperiods=horizon, max_iter=max_iter)
 
     shock_name = string(spec.exog[shock_idx])
     OccBinIRF{T}(sol.linear_path, sol.piecewise_path, sol.regime_history,
@@ -1437,14 +1437,14 @@ end
 """
     occbin_irf(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBinConstraint{T},
                shock_idx::Int, horizon::Int;
-               magnitude::Real=one(T), maxiter::Int=100,
+               magnitude::Real=one(T), max_iter::Int=100,
                curb_retrench::Bool=false) → OccBinIRF{T}
 
 Two-constraint variant of OccBin IRF.
 """
 function occbin_irf(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBinConstraint{T},
                     shock_idx::Int, horizon::Int;
-                    magnitude::Real=one(T), maxiter::Int=100,
+                    magnitude::Real=one(T), max_iter::Int=100,
                     curb_retrench::Bool=false) where {T<:AbstractFloat}
     1 <= shock_idx <= spec.n_exog || throw(ArgumentError(
         "shock_idx=$shock_idx out of range [1, $(spec.n_exog)]"))
@@ -1453,7 +1453,7 @@ function occbin_irf(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBinC
     shock_path[1, shock_idx] = T(magnitude)
 
     sol = occbin_solve(spec, c1, c2; shock_path=shock_path,
-                       nperiods=horizon, maxiter=maxiter,
+                       nperiods=horizon, max_iter=max_iter,
                        curb_retrench=curb_retrench)
 
     shock_name = string(spec.exog[shock_idx])
@@ -1464,7 +1464,7 @@ end
 """
     irf(sol::OccBinSolution{T}, horizon::Int;
         shock_idx::Int=1, magnitude::Real=one(T),
-        maxiter::Int=100) → OccBinIRF{T}
+        max_iter::Int=100) → OccBinIRF{T}
 
 Compute OccBin IRF from a solved OccBin model. Uses the constraint(s) stored in `sol`.
 Preferred over `occbin_irf`.
@@ -1476,17 +1476,17 @@ Preferred over `occbin_irf`.
 # Keyword Arguments
 - `shock_idx` — index of shock to perturb (default: 1)
 - `magnitude` — shock size (default: 1.0)
-- `maxiter` — max iterations (default: 100)
+- `max_iter` — max iterations (default: 100)
 """
 function irf(sol::OccBinSolution{T}, horizon::Int;
              shock_idx::Int=1, magnitude::Real=one(T),
-             maxiter::Int=100) where {T<:AbstractFloat}
+             max_iter::Int=100) where {T<:AbstractFloat}
     if length(sol.constraints) == 1
         occbin_irf(sol.spec, sol.constraints[1], shock_idx, horizon;
-                   magnitude=magnitude, maxiter=maxiter)
+                   magnitude=magnitude, max_iter=max_iter)
     elseif length(sol.constraints) == 2
         occbin_irf(sol.spec, sol.constraints[1], sol.constraints[2],
-                   shock_idx, horizon; magnitude=magnitude, maxiter=maxiter)
+                   shock_idx, horizon; magnitude=magnitude, max_iter=max_iter)
     else
         throw(ArgumentError(
             "irf(::OccBinSolution): expected 1 or 2 constraints, got $(length(sol.constraints)) — pass an OccBinSolution with 1 or 2 constraints."))

@@ -232,7 +232,7 @@ end
 Estimate ARMA parameters via Conditional Sum of Squares.
 Returns the same 9-tuple as `_estimate_mle` for pipeline consistency.
 """
-function _estimate_css(y::Vector{T}, p::Int, q::Int; include_intercept::Bool=true, max_iter::Int=500, tol::T=T(1e-8)) where {T<:AbstractFloat}
+function _estimate_css(y::Vector{T}, p::Int, q::Int; include_intercept::Bool=true, max_iter::Int=500, tol::T=default_abstol(T)) where {T<:AbstractFloat}
     n = length(y)
 
     # Edge case: white noise
@@ -283,7 +283,7 @@ Estimate ARMA parameters via Maximum Likelihood using Kalman filter.
 function _estimate_mle(y::Vector{T}, p::Int, q::Int; include_intercept::Bool=true,
                        init_params::Union{Nothing,Vector{T}}=nothing,
                        init_sigma2::Union{Nothing,T}=nothing,
-                       max_iter::Int=500, tol::T=T(1e-8)) where {T<:AbstractFloat}
+                       max_iter::Int=500, tol::T=default_abstol(T)) where {T<:AbstractFloat}
     n = length(y)
 
     # Get initial parameters

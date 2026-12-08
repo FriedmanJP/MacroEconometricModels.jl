@@ -177,13 +177,13 @@ const M_PAN = MacroEconometricModels
                 (l0 * f0') .+ 0.4 .* randn(rng, N, T_obs)
 
         m_asym = estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.5;
-                                         varnames=["x1", "x2"], se=:asymptotic, seed=31)
+                                         varnames=["x1", "x2"], cov_type=:asymptotic, seed=31)
         n_b = FAST ? 29 : 49
         m_boot_par = estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.5;
-                                             varnames=["x1", "x2"], se=:bootstrap,
+                                             varnames=["x1", "x2"], cov_type=:bootstrap,
                                              n_boot=n_b, threaded=true, seed=31)
         m_boot_seq = estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.5;
-                                             varnames=["x1", "x2"], se=:bootstrap,
+                                             varnames=["x1", "x2"], cov_type=:bootstrap,
                                              n_boot=n_b, threaded=false, seed=31)
 
         @test StatsAPI.stderror(m_boot_par) ≈ StatsAPI.stderror(m_boot_seq) atol=1e-12
@@ -272,7 +272,7 @@ const M_PAN = MacroEconometricModels
         @test_throws ArgumentError estimate_xtqreg_factors(Y_mat, W_arr, N, 0.5)
         @test_throws ArgumentError estimate_xtqreg_factors(Y_mat, W_arr, :bogus, 0.5)
         @test_throws ArgumentError estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.5; slope=:bogus)
-        @test_throws ArgumentError estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.5; se=:bogus)
+        @test_throws ArgumentError estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.5; cov_type=:bogus)
         @test_throws ArgumentError estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.5; n_boot=0)
         @test_throws ArgumentError estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.5; tol=-1.0)
         @test_throws ArgumentError estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.5; varnames=["only_one"])
@@ -289,7 +289,7 @@ const M_PAN = MacroEconometricModels
         local m_nc
         for _ in 1:5
             m_nc = @test_logs (:warn, r"did not converge") match_mode=:any estimate_xtqreg_factors(
-                Y_d, W_d, 1, 0.5; maxiter=1, tol=1e-12, bias_correct=false, threaded=false, seed=982)
+                Y_d, W_d, 1, 0.5; max_iter=1, tol=1e-12, bias_correct=false, threaded=false, seed=982)
             @test !m_nc.converged
             @test m_nc.iterations == 1
         end

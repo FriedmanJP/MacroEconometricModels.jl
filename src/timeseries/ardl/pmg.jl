@@ -152,8 +152,8 @@ information covariance of `θ` directly.)
 """
 function estimate_pmg(pd::PanelData{T}, y::Symbol, xs::Symbol...;
                       p::Int=1, q::Int=1, method::Symbol=:pmg,
-                      trend::Symbol=:constant, maxiter::Int=100,
-                      tol::Real=1e-8) where {T<:AbstractFloat}
+                      trend::Symbol=:constant, max_iter::Int=100,
+                      tol::Real=default_abstol(T)) where {T<:AbstractFloat}
     isempty(xs) && throw(ArgumentError("at least one long-run regressor is required"))
     y_idx = findfirst(==(String(y)), pd.varnames)
     y_idx === nothing && throw(ArgumentError("Variable :$y not found. Available: $(pd.varnames)"))
@@ -176,7 +176,7 @@ function estimate_pmg(pd::PanelData{T}, y::Symbol, xs::Symbol...;
         push!(Xs, T.(pd.data[gi, x_idxs]))
     end
     _estimate_pmg_core(ys, Xs, String(y), [String(v) for v in xs];
-                       p=p, q=q, method=method, trend=trend, maxiter=maxiter, tol=tol)
+                       p=p, q=q, method=method, trend=trend, max_iter=max_iter, tol=tol)
 end
 
 # Long-matrix + id/time convenience.
@@ -207,8 +207,8 @@ end
 function _estimate_pmg_core(ys::Vector{Vector{T}}, Xs::Vector{Matrix{T}},
                             yname::String, xnames::Vector{String};
                             p::Int=1, q::Int=1, method::Symbol=:pmg,
-                            trend::Symbol=:constant, maxiter::Int=100,
-                            tol::Real=1e-8) where {T<:AbstractFloat}
+                            trend::Symbol=:constant, max_iter::Int=100,
+                            tol::Real=default_abstol(T)) where {T<:AbstractFloat}
     method in (:pmg, :mg, :dfe) ||
         throw(ArgumentError("method must be :pmg, :mg, or :dfe; got :$method"))
     p >= 1 || throw(ArgumentError("p must be ≥ 1; got $p"))
@@ -241,7 +241,7 @@ function _estimate_pmg_core(ys::Vector{Vector{T}}, Xs::Vector{Matrix{T}},
         return _pmg_dfe(dys, ylags, Xlags, Ws, srnames, Ti, yname, xnames, p, q)
     else
         return _pmg_pooled_mg(dys, ylags, Xlags, Ws, srnames, Ti, yname, xnames,
-                              p, q, maxiter, tol)
+                              p, q, max_iter, tol)
     end
 end
 

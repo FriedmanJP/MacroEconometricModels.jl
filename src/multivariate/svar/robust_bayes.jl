@@ -771,14 +771,14 @@ of the draws' sets), the Haar single-prior interval from
 function identify_robust_bayes(
     post::BVARPosterior, restrictions::SVARRestrictions, horizon::Int;
     shock_names::Union{Nothing,Vector{String}}=nothing,
-    level::Real=0.68, solver::Symbol=:optimize,
+    conf_level::Real=DEFAULT_CI_MACRO, solver::Symbol=:optimize,
     n_draws::Int=200, n_rotations::Int=100,
     rng::AbstractRNG=Random.default_rng(),
     seed::Union{Integer,Nothing}=nothing,
     data::Union{Nothing,AbstractMatrix}=nothing,
 )
     rng = _resolve_repro_rng(rng, seed)
-    (0 < level < 1) || throw(ArgumentError("level must lie in (0, 1)"))
+    lv = _validate_conf_level(conf_level)
     horizon >= 1 || throw(ArgumentError("horizon must be ≥ 1"))
     solver === :draws || solver === :optimize ||
         throw(ArgumentError("solver must be :draws or :optimize, got :$solver"))
@@ -794,7 +794,7 @@ function identify_robust_bayes(
         _default_shock_names(n)
     end
     T = eltype(post.Sigma_draws)
-    α = T(level)
+    α = T(lv)
     b_vecs, sigmas = extract_chain_parameters(post)
     n_samples = size(b_vecs, 1)
     n_samples >= 1 || throw(ArgumentError("posterior contains no draws"))
@@ -869,7 +869,7 @@ function identify_robust_bayes(
 
     sp_lo = fill(T(NaN), horizon, n, n)
     sp_hi = fill(T(NaN), horizon, n, n)
-    q_lo = (1 - Float64(level)) / 2
+    q_lo = (1 - lv) / 2
     q_hi = 1 - q_lo
     try
         arias = identify_arias_bayesian(post, restrictions, horizon;

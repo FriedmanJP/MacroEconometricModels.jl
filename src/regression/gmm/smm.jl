@@ -410,14 +410,14 @@ function estimate_smm(simulator_fn::Function, moments_fn::Function,
                       contributions_fn::Union{Nothing,Function}=nothing,
                       bounds::Union{Nothing,ParameterTransform}=nothing,
                       hac::Bool=true, bandwidth::Int=0,
-                      max_iter::Int=1000, tol::Real=1e-8,
+                      max_iter::Int=1000, tol::Union{Nothing,Real}=nothing,
                       seed::Union{Integer,Nothing}=nothing,
                       rng=Random.default_rng())
     rng = _resolve_repro_rng(rng, seed)
     T_type = eltype(data) <: AbstractFloat ? eltype(data) : Float64
     data_T = Matrix{T_type}(data)
     theta0_T = T_type.(theta0)
-    tol_T = T_type(tol)
+    tol_T = tol === nothing ? default_abstol(T_type) : T_type(tol)
 
     n_obs = size(data_T, 1)
     n_params = length(theta0_T)

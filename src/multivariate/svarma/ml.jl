@@ -853,9 +853,9 @@ function estimate_ssvarma(Y::AbstractMatrix{T}, p::Int, q::Int=1;
                           method::Symbol=:pml,
                           distribution::Symbol=:student_t,
                           k_iv::Int=p + 3,
-                          se::Symbol=:auto,
+                          cov_type::Symbol=:auto,
                           max_iter::Int=500,
-                          tol::Real=1e-6,
+                          tol::Real=max(T(1e-6), default_abstol(T)),
                           n_starts::Int=3,
                           varnames::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
                           shock_names::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
@@ -883,7 +883,7 @@ function estimate_ssvarma(Y::AbstractMatrix{T}, p::Int, q::Int=1;
     end
 
     return _svarma_ml_estimate(Y_mat, p, q; method=method, distribution=distribution,
-                               k_iv=k_iv, se=se, max_iter=max_iter, tol=tol,
+                               k_iv=k_iv, se=cov_type, max_iter=max_iter, tol=tol,
                                n_starts=n_starts, varnames=varnames,
                                shock_names=shock_names, rng=rng_eff)
 end

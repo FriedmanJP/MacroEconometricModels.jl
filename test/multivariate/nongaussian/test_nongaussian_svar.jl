@@ -205,7 +205,7 @@ end
 
                 # vcov_type options & validation
                 for vt in (:auto, :hessian, :sandwich, :opg)
-                    rv = identify_pml(model; vcov_type=vt, n_starts=2, seed=42)
+                    rv = identify_pml(model; cov_type=vt, n_starts=2, seed=42)
                     @test all(isfinite, rv.se)
                     expected_vt = vt === :auto ? :sandwich : vt
                     @test rv.dist_params[:vcov_type] == expected_vt
@@ -213,7 +213,7 @@ end
                 @test identify_student_t(model; n_starts=2, seed=42).dist_params[:vcov_type] == :hessian
                 @test identify_skew_normal(model; n_starts=2, seed=42).dist_params[:vcov_type] == :hessian
                 @test identify_mixture_normal(model; n_starts=2, seed=42).dist_params[:vcov_type] == :sandwich
-                @test_throws ArgumentError identify_student_t(model; vcov_type=:bogus)
+                @test_throws ArgumentError identify_student_t(model; cov_type=:bogus)
                 @test_throws ArgumentError identify_student_t(model; n_starts=0)
             end
 
@@ -241,7 +241,7 @@ end
                         rng_r = Xoshiro(90200 + rep)
                         Y_r, _ = simulate_svar(B_true, A_mc; Tobs=500, shocks=:t, rng=rng_r)
                         m_r = estimate_var(Y_r, 1)
-                        r_s = identify_mixture_normal(m_r; asymmetric=true, vcov_type=:auto,
+                        r_s = identify_mixture_normal(m_r; asymmetric=true, cov_type=:auto,
                                                       n_starts=2, seed=90200 + rep)
                         perm, signs = MacroEconometricModels._match_columns(B_true, r_s.B0)
                         B_al = r_s.B0[:, perm] .* signs'
@@ -263,7 +263,7 @@ end
                             dp_r[5] = -dp_r[5]
                         end
                         vcov_h, _ = MacroEconometricModels._nongaussian_vcov(
-                            vcat(ang_r, dp_r), m_r.U, L_r, 2, :mixture_normal_asym; vcov_type=:hessian)
+                            vcat(ang_r, dp_r), m_r.U, L_r, 2, :mixture_normal_asym; cov_type=:hessian)
                         se_h = sqrt(max(vcov_h[1, 1], 0.0))
 
                         push!(se_th_sand, se_s)
@@ -967,7 +967,7 @@ end
             @testset "invalid kwargs" begin
                 @test_throws ArgumentError identify_gmm_moments(model2; moments=:skewness)
                 @test_throws ArgumentError identify_gmm_moments(model2; weighting=:identity)
-                @test_throws ArgumentError identify_gmm_moments(model2; se=:bootstrap)
+                @test_throws ArgumentError identify_gmm_moments(model2; cov_type=:bootstrap)
             end
 
             @testset "show / report prints J and SEs" begin

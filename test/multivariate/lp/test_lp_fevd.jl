@@ -184,22 +184,25 @@ end
     end
 
     # =========================================================================
-    @testset "print_table method" begin
+    @testset "report and long_table method" begin
         f = lp_fevd(slp, H; n_boot=0)
         buf = IOBuffer()
-        print_table(buf, f, 1)
+        report(buf, f)
         output = String(take!(buf))
         @test occursin("LP-FEVD", output)
         @test occursin("y1", output)
+        @test size(long_table(f), 1) > 0
     end
 
     # =========================================================================
-    @testset "print_table with bootstrap CIs" begin
+    @testset "report and long_table with bootstrap CIs" begin
         f = lp_fevd(slp, H; n_boot=(FAST ? 15 : 30))
         buf = IOBuffer()
-        print_table(buf, f, 1)
+        report(buf, f)
         output = String(take!(buf))
-        @test occursin("Lower", output)
+        @test occursin("LP-FEVD", output)
+        df = long_table(f)
+        @test :lower in propertynames(df) && :upper in propertynames(df)
     end
 
     # =========================================================================

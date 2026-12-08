@@ -284,7 +284,7 @@ end
         X, _ = make_favar_data()
         favar = estimate_favar(X, [1, 2], 2, 2)
 
-        irf_ci = irf(favar, 10; ci_type=:bootstrap, reps=50)
+        irf_ci = irf(favar, 10; ci_method=:bootstrap, n_boot=50)
         @test irf_ci.ci_type == :bootstrap
         @test size(irf_ci.ci_lower) == (10, 4, 4)
         @test size(irf_ci.ci_upper) == (10, 4, 4)
@@ -401,7 +401,7 @@ end
     @testset "favar_panel_irf with CI" begin
         X, _ = make_favar_data(N=30)
         favar = estimate_favar(X, [1, 5], 2, 2)
-        irf_ci = irf(favar, 10; ci_type=:bootstrap, reps=20)
+        irf_ci = irf(favar, 10; ci_method=:bootstrap, n_boot=20)
 
         panel_irf = favar_panel_irf(favar, irf_ci)
         @test panel_irf.ci_type == :bootstrap
@@ -468,7 +468,7 @@ end
     @testset "favar_panel_forecast with bootstrap CI" begin
         X, _ = make_favar_data(N=30)
         favar = estimate_favar(X, [1, 5], 2, 2)
-        fc = forecast(favar, 5; ci_method=:bootstrap, reps=20)
+        fc = forecast(favar, 5; ci_method=:bootstrap, n_boot=20)
 
         panel_fc = favar_panel_forecast(favar, fc)
         @test size(panel_fc.ci_lower) == (5, 30)
@@ -494,7 +494,7 @@ end
         X, _ = make_favar_data()
         favar = estimate_favar(X, [1, 2], 2, 2)
 
-        fc = forecast(favar, 5; ci_method=:bootstrap, reps=20, conf_level=0.90)
+        fc = forecast(favar, 5; ci_method=:bootstrap, n_boot=20, conf_level=0.90)
         @test fc.ci_method == :bootstrap
         @test fc.conf_level == 0.90
         @test size(fc.ci_lower) == (5, 4)
@@ -773,10 +773,10 @@ end
     @testset "favar_panel_irf CI not inverted (#524)" begin
         X, _ = make_favar_data(N=15, T_obs=120)
         favar = estimate_favar(X, [1, 5], 2, 1)
-        irf_ci = irf(favar, 8; ci_type=:bootstrap, reps=30, seed=7)
+        irf_ci = irf(favar, 8; ci_method=:bootstrap, n_boot=30, seed=7)
         panel = favar_panel_irf(favar, irf_ci)
         @test all(panel.ci_lower .<= panel.ci_upper)
-        fc = forecast(favar, 4; ci_method=:bootstrap, reps=30)
+        fc = forecast(favar, 4; ci_method=:bootstrap, n_boot=30)
         panel_fc = favar_panel_forecast(favar, fc)
         @test all(panel_fc.ci_lower .<= panel_fc.ci_upper)
     end

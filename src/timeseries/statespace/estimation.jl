@@ -128,15 +128,16 @@ function estimate_statespace(build::Function, θ0::AbstractVector, y;
                              init_mode::Symbol=:kappa, kappa::Real=1e6,
                              param_names=nothing, theta_transform=identity,
                              display_names=nothing, iterations::Int=1000,
-                             g_tol::Real=1e-8)
+                             g_tol::Union{Nothing,Real}=nothing)
     ydat = _ss_data(y)
     T = eltype(ydat)
+    g_tol_T = g_tol === nothing ? default_abstol(T) : T(g_tol)
     ykern = Matrix{T}(permutedims(ydat))
     θ0v = collect(T.(θ0))
     nll = θ -> -_ss_loglik_from_build(build, θ, ykern; init_mode=init_mode, kappa=kappa)
     res = _suppress_warnings() do
         _minimize_unconstrained(nll, θ0v;
-            method=:lbfgs, ad=:auto, iterations=iterations, g_tol=T(g_tol))
+            method=:lbfgs, ad=:auto, iterations=iterations, g_tol=g_tol_T)
     end
     θ̂ = res.minimizer
     converged = res.converged
@@ -220,7 +221,7 @@ coefficient paths are in `smoothed_state` (columns follow `X`'s columns).
 """
 function estimate_tvp_reg(y, X::AbstractMatrix; intercept::Bool=true,
                           init_mode::Symbol=:kappa, kappa::Real=1e6,
-                          iterations::Int=1000, g_tol::Real=1e-8)
+                          iterations::Int=1000, g_tol::Real=default_abstol(Float64))
     ydat = _ss_data(y)
     size(ydat, 2) == 1 || throw(ArgumentError("estimate_tvp_reg requires a univariate y"))
     Tn = size(ydat, 1)

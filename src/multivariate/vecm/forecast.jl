@@ -29,7 +29,7 @@ forecast path.
 """
 function forecast(vecm::VECMModel{T}, h::Int;
                   ci_method::Symbol=:none,
-                  reps::Int=500,
+                  n_boot::Int=500,
                   conf_level::Real=DEFAULT_CI_MACRO,
                   rng::AbstractRNG=Random.default_rng(),
                   seed::Union{Integer,Nothing}=nothing) where {T}
@@ -52,12 +52,12 @@ function forecast(vecm::VECMModel{T}, h::Int;
 
     if ci_method != :none
         alpha_half = (1 - T(conf_level)) / 2
-        sim_forecasts = Matrix{T}(undef, reps, h * n)
+        sim_forecasts = Matrix{T}(undef, n_boot, h * n)
 
         if ci_method == :bootstrap
-            _vecm_bootstrap_forecast!(sim_forecasts, vecm, h, reps, rng)
+            _vecm_bootstrap_forecast!(sim_forecasts, vecm, h, n_boot, rng)
         else  # :simulation
-            _vecm_simulation_forecast!(sim_forecasts, vecm, h, reps, rng)
+            _vecm_simulation_forecast!(sim_forecasts, vecm, h, n_boot, rng)
         end
 
         for hi in 1:h, j in 1:n

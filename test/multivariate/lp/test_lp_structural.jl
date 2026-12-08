@@ -110,7 +110,7 @@ end
     # =========================================================================
     @testset "structural_lp with bootstrap CIs" begin
         slp = structural_lp(Y, 8; method=:cholesky, lags=4,
-                            ci_type=:bootstrap, reps=(FAST ? 20 : 50))
+                            ci_method=:bootstrap, n_boot=(FAST ? 20 : 50))
 
         @test slp.irf.ci_type == :bootstrap
         @test size(slp.irf.ci_lower) == (8, n, n)
@@ -242,9 +242,10 @@ end
         slp = structural_lp(Y, 8; method=:cholesky, lags=4)
 
         buf = IOBuffer()
-        print_table(buf, slp, 1, 1)
+        report(buf, slp)
         output = String(take!(buf))
-        @test occursin("IRF", output)
+        @test occursin("Structural Local Projections", output)
+        @test size(long_table(slp), 1) > 0
     end
 
     # =========================================================================
@@ -262,7 +263,7 @@ end
 
         # With bootstrap
         slp_ci = structural_lp(Y, 8; method=:cholesky, lags=4,
-                               ci_type=:bootstrap, reps=(FAST ? 15 : 30))
+                               ci_method=:bootstrap, n_boot=(FAST ? 15 : 30))
         @test has_uncertainty(slp_ci) == true
         bounds_boot = uncertainty_bounds(slp_ci)
         @test bounds_boot isa Tuple
@@ -285,17 +286,17 @@ end
     # =========================================================================
     @testset "MC honesty counts (#244)" begin
         # bootstrap path: n_requested == reps, invariant holds
-        slp = structural_lp(Y, 6; method=:cholesky, lags=2, ci_type=:bootstrap,
-                            reps=30, rng=Xoshiro(1))
+        slp = structural_lp(Y, 6; method=:cholesky, lags=2, ci_method=:bootstrap,
+                            n_boot=30, rng=Xoshiro(1))
         @test slp.n_requested == 30
         @test slp.n_effective + slp.n_failed == slp.n_requested
         @test 0 <= slp.n_failed <= slp.n_requested
         # count is reproducible under a fixed seed (atomic total is thread-count invariant)
-        slp2 = structural_lp(Y, 6; method=:cholesky, lags=2, ci_type=:bootstrap,
-                             reps=30, rng=Xoshiro(1))
+        slp2 = structural_lp(Y, 6; method=:cholesky, lags=2, ci_method=:bootstrap,
+                             n_boot=30, rng=Xoshiro(1))
         @test slp.n_failed == slp2.n_failed
         # no bootstrap ⇒ zero counts
-        slp0 = structural_lp(Y, 6; method=:cholesky, lags=2, ci_type=:none)
+        slp0 = structural_lp(Y, 6; method=:cholesky, lags=2, ci_method=:none)
         @test (slp0.n_requested, slp0.n_effective, slp0.n_failed) == (0, 0, 0)
         # legacy 9-arg constructor removed in v2 (#993)
         @test_throws MethodError MacroEconometricModels.StructuralLP{Float64}(slp.irf, slp.structural_shocks,

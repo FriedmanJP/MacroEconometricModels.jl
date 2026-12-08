@@ -190,7 +190,7 @@ end
             estimate_iv(y, X, Z; endogenous=[2], varnames=["const", "x"], cov_type=:ols)
         end
         ci = _suppress_warnings() do
-            anderson_rubin_ci(m; cov_type=:ols, level=0.95, n_grid=401, span=200)
+            anderson_rubin_ci(m; cov_type=:ols, conf_level=0.95, n_grid=401, span=200)
         end
         cov_ar += ci.is_whole_line || any(a <= beta_true <= b for (a, b) in ci.intervals)
         lo = coef(m)[2] - 1.959963985 * stderror(m)[2]
@@ -249,13 +249,13 @@ end
 
     # A wider level gives a wider set
     c95 = anderson_rubin_ci(m; cov_type=:ols)
-    c99 = anderson_rubin_ci(m; cov_type=:ols, level=0.99)
+    c99 = anderson_rubin_ci(m; cov_type=:ols, conf_level=0.99)
     w95 = sum(b - a for (a, b) in c95.intervals)
     w99 = sum(b - a for (a, b) in c99.intervals)
     @test w99 > w95
     @test c99.critical_value > c95.critical_value
 
-    @test_throws ArgumentError anderson_rubin_ci(m; level=1.5)
+    @test_throws ArgumentError anderson_rubin_ci(m; conf_level=1.5)
     @test_throws ArgumentError anderson_rubin_ci(m; n_grid=2)
 
     # Multiple endogenous regressors: the test still works, the 1-D inversion does not

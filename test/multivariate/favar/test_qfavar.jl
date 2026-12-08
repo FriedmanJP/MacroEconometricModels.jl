@@ -31,7 +31,7 @@ const M_QF = MacroEconometricModels
         end
         Y = Y[41:end, :]
 
-        qv = estimate_qvar(Y, p, [0.10, 0.50, 0.90]; se=:asymptotic, varnames=["y1", "y2", "y3"], seed=11)
+        qv = estimate_qvar(Y, p, [0.10, 0.50, 0.90]; cov_type=:asymptotic, varnames=["y1", "y2", "y3"], seed=11)
         @test qv isa QuantileVARModel{Float64}
         @test qv isa AbstractVARModel
         @test nvars(qv) == 3
@@ -74,7 +74,7 @@ const M_QF = MacroEconometricModels
         @test_throws ArgumentError StatsAPI.confint(qv; level=true)
 
         # Single-tau vcov/confint & Float32
-        qv_1 = estimate_qvar(Y, p, [0.50]; se=:asymptotic)
+        qv_1 = estimate_qvar(Y, p, [0.50]; cov_type=:asymptotic)
         V_1 = StatsAPI.vcov(qv_1)
         ci_1 = StatsAPI.confint(qv_1)
         @test V_1 isa Matrix{Float64}
@@ -84,7 +84,7 @@ const M_QF = MacroEconometricModels
         @test size(ci_1) == (7 * 3, 2)
         @test all(ci_1[:, 1] .<= vec(qv_1.B_list[1]) .<= ci_1[:, 2])
 
-        qv_f32 = estimate_qvar(Float32.(Y), 1, Float32[0.50]; se=:asymptotic)
+        qv_f32 = estimate_qvar(Float32.(Y), 1, Float32[0.50]; cov_type=:asymptotic)
         @test StatsAPI.vcov(qv_f32) isa Matrix{Float32}
         @test StatsAPI.confint(qv_f32) isa Matrix{Float32}
 
@@ -99,7 +99,7 @@ const M_QF = MacroEconometricModels
 
         # Non-identity recursive ordering [3, 1, 2]
         ord = [3, 1, 2]
-        qv_ord = estimate_qvar(Y, p, [0.50]; ordering=ord, se=:none)
+        qv_ord = estimate_qvar(Y, p, [0.50]; ordering=ord, cov_type=:none)
         @test qv_ord.ordering == ord
         @test size(StatsAPI.coef(qv_ord)) == (7, 3)
         @test all(==(0), StatsAPI.stderror(qv_ord))
@@ -109,8 +109,8 @@ const M_QF = MacroEconometricModels
         @test Y_eff * qv_ord.A0_list[1]' - X_lag * qv_ord.B_list[1] ≈ qv_ord.resid_list[1] atol=1e-11
 
         # Bootstrap SEs & seed reproducibility
-        qv_b1 = estimate_qvar(Y, 1, [0.50]; se=:bootstrap, n_boot=30, seed=77)
-        qv_b2 = estimate_qvar(Y, 1, [0.50]; se=:bootstrap, n_boot=30, seed=77)
+        qv_b1 = estimate_qvar(Y, 1, [0.50]; cov_type=:bootstrap, n_boot=30, seed=77)
+        qv_b2 = estimate_qvar(Y, 1, [0.50]; cov_type=:bootstrap, n_boot=30, seed=77)
         @test qv_b1.se_list == qv_b2.se_list
         @test all(>(0), qv_b1.se_list[1])
 
@@ -127,7 +127,7 @@ const M_QF = MacroEconometricModels
 
         # Vector tau_profile, single shock, shock_size, and bootstrap CIs
         q_irf_vec = qirf(qv, 8; shock=2, shock_size=2.0, tau_profile=[0.10, 0.25],
-                         baseline_tau=0.50, ci_type=:bootstrap, n_boot=25, seed=99)
+                         baseline_tau=0.50, ci_method=:bootstrap, n_boot=25, seed=99)
         @test size(q_irf_vec.values) == (8, 3, 1)
         @test q_irf_vec.values[1, 2, 1] ≈ 2.0 atol=1e-12
         @test q_irf_vec.tau_profile ≈ [0.10, 0.25, 0.50, 0.50, 0.50, 0.50, 0.50, 0.50]
@@ -216,7 +216,7 @@ const M_QF = MacroEconometricModels
 
         # Direct QVAR on [F_true, Y_key]
         Y_var = hcat(F_true, Y_key)
-        qv_tail = estimate_qvar(Y_var, p, [0.10, 0.50, 0.90]; se=:none)
+        qv_tail = estimate_qvar(Y_var, p, [0.10, 0.50, 0.90]; cov_type=:none)
         ir_10 = qirf(qv_tail, H; shock=2, tau_profile=0.10)
         ir_50 = qirf(qv_tail, H; shock=2, tau_profile=0.50)
         ir_90 = qirf(qv_tail, H; shock=2, tau_profile=0.90)
@@ -336,11 +336,11 @@ const M_QF = MacroEconometricModels
         @test fc_u.forecast == fc_u.quantiles[:, :, 3]
 
         # Bootstrap & Credible bands on qfavar_panel_irf
-        pir_boot = qfavar_panel_irf(qf_2s, 6; tau_profile=0.50, ci_type=:bootstrap, n_boot=20, seed=7)
+        pir_boot = qfavar_panel_irf(qf_2s, 6; tau_profile=0.50, ci_method=:bootstrap, n_boot=20, seed=7)
         @test pir_boot.ci_type === :bootstrap
         @test all(pir_boot.ci_lower .<= pir_boot.ci_upper)
 
-        pir_cred = qfavar_panel_irf(qf_vb, 6; tau_profile=0.10, ci_type=:credible, conf_level=0.90)
+        pir_cred = qfavar_panel_irf(qf_vb, 6; tau_profile=0.10, ci_method=:credible, conf_level=0.90)
         @test pir_cred.ci_type === :credible
         @test pir_cred.conf_level ≈ 0.90
         @test all(pir_cred.ci_lower .<= pir_cred.ci_upper)
@@ -354,7 +354,7 @@ const M_QF = MacroEconometricModels
         rng = Random.Xoshiro(89006)
         X = dgp_dynamic_factors(rng; A=[0.5 0.0; 0.0 0.5], N=15, T=120, idio_sd=0.4).X
 
-        qv = estimate_qvar(X[:, 1:3], 1, [0.10, 0.50, 0.90]; se=:asymptotic, seed=42)
+        qv = estimate_qvar(X[:, 1:3], 1, [0.10, 0.50, 0.90]; cov_type=:asymptotic, seed=42)
         qir = qirf(qv, 5; tau_profile=0.10)
         qf = estimate_qfavar(X, [1], 2, 1, [0.10, 0.50, 0.90]; method=:twostep, seed=42)
         vb = estimate_qfavar(X, [1], 2, 1, [0.10, 0.50, 0.90]; method=:vb, vb_maxiter=40, n_draws=25, seed=42)
@@ -373,7 +373,7 @@ const M_QF = MacroEconometricModels
 
         # Float32 precision & Integer fallback
         X32 = Float32.(X)
-        qv32 = estimate_qvar(X32[:, 1:3], 1, Float32[0.10, 0.50, 0.90]; se=:asymptotic, seed=42)
+        qv32 = estimate_qvar(X32[:, 1:3], 1, Float32[0.10, 0.50, 0.90]; cov_type=:asymptotic, seed=42)
         @test qv32 isa QuantileVARModel{Float32}
         qir32 = qirf(qv32, 4; tau_profile=0.5f0)
         @test qir32 isa QuantileImpulseResponse{Float32}
@@ -423,8 +423,8 @@ const M_QF = MacroEconometricModels
         @test_throws ArgumentError estimate_qvar(X[:, 1:3], 1, [0.0, 0.5])
         @test_throws ArgumentError estimate_qvar(X[:, 1:3], 1, [0.5, 1.0])
         @test_throws ArgumentError estimate_qvar(X[:, 1:3], 1; ordering=[1, 1, 2])
-        @test_throws ArgumentError estimate_qvar(X[:, 1:3], 1; se=:bogus)
-        @test_throws ArgumentError estimate_qvar(X[:, 1:3], 1; se=:bootstrap, n_boot=1)
+        @test_throws ArgumentError estimate_qvar(X[:, 1:3], 1; cov_type=:bogus)
+        @test_throws ArgumentError estimate_qvar(X[:, 1:3], 1; cov_type=:bootstrap, n_boot=1)
         @test_throws ArgumentError estimate_qvar(X[:, 1:3], 1; varnames=["a"])
 
         @test_throws ArgumentError qirf(qv, 0)
@@ -434,8 +434,8 @@ const M_QF = MacroEconometricModels
         @test_throws ArgumentError qirf(qv, 5; tau_profile=[0.1, 0.2, 0.3, 0.4, 0.5, 0.6])
         @test_throws ArgumentError qirf(qv, 5; baseline_tau=1.0)
         @test_throws ArgumentError qirf(qv, 5; method=:bogus)
-        @test_throws ArgumentError qirf(qv, 5; ci_type=:bogus)
-        @test_throws ArgumentError qirf(qv, 5; ci_type=:bootstrap, conf_level=1.5)
+        @test_throws ArgumentError qirf(qv, 5; ci_method=:bogus)
+        @test_throws ArgumentError qirf(qv, 5; ci_method=:bootstrap, conf_level=1.5)
 
         @test_throws ArgumentError estimate_qfavar(X, Int[], 2, 1)
         @test_throws ArgumentError estimate_qfavar(X, [0], 2, 1)
@@ -452,7 +452,7 @@ const M_QF = MacroEconometricModels
         @test_throws DataValidationError estimate_qfavar(X_nan, [1], 2, 1)
 
         @test_throws ArgumentError qfavar_panel_irf(qf, 0)
-        @test_throws ArgumentError qfavar_panel_irf(qf, 5; ci_type=:credible)
+        @test_throws ArgumentError qfavar_panel_irf(qf, 5; ci_method=:credible)
         @test_throws ArgumentError qfavar_panel_forecast(qf, 0)
     end
 

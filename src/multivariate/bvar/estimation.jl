@@ -411,7 +411,7 @@ distribution of forecast paths across draws.
 - `h`: Forecast horizon
 
 # Keyword Arguments
-- `reps`: Number of posterior draws to use (default: all)
+- `n_draws`: Number of posterior draws to use (default: all)
 - `conf_level`: Credible interval level (default: `0.68`, `DEFAULT_CI_MACRO`)
 - `point_estimate`: `:mean` (default) or `:median` for central tendency
 - `store_draws`: retain the raw posterior forecast draws in `_draws`
@@ -428,7 +428,7 @@ fc = forecast(post, 12)
 ```
 """
 function forecast(post::BVARPosterior{T}, h::Int;
-                  reps::Union{Nothing,Int}=nothing,
+                  n_draws::Union{Nothing,Int}=nothing,
                   conf_level::Real=DEFAULT_CI_MACRO,
                   point_estimate::Symbol=:mean,
                   store_draws::Bool=false,
@@ -439,7 +439,7 @@ function forecast(post::BVARPosterior{T}, h::Int;
     _validate_conf_level(conf_level)
 
     n, p = post.n, post.p
-    n_use = reps === nothing ? post.n_draws : min(reps, post.n_draws)
+    n_use = n_draws === nothing ? post.n_draws : min(n_draws, post.n_draws)
 
     sim = Array{T,3}(undef, n_use, h, n)
     valid = 0

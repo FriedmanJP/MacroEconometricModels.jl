@@ -27,7 +27,7 @@ using StatsAPI
         @test model isa VARModel
 
         # IRF with bootstrap CI
-        irf_result = irf(model, 20; ci_type=:bootstrap, reps=50, rng=rng)
+        irf_result = irf(model, 20; ci_method=:bootstrap, n_boot=50, rng=rng)
         @test irf_result isa ImpulseResponse
 
         # Local Projections

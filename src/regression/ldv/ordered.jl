@@ -314,7 +314,7 @@ Returns (beta, alpha, loglik, converged, iterations).
 """
 function _nr_ordered(y::Vector{Int}, X::Matrix{T}, J::Int,
                      F_cdf::Function, F_pdf::Function, F_dpdf::Function;
-                     maxiter::Int=200, tol::T=T(1e-8)) where {T<:AbstractFloat}
+                     max_iter::Int=200, tol::Real=default_abstol(T)) where {T<:AbstractFloat}
     n, K = size(X)
     Jm1 = J - 1
     P = K + Jm1
@@ -327,7 +327,7 @@ function _nr_ordered(y::Vector{Int}, X::Matrix{T}, J::Int,
     converged = false
     iter = 0
 
-    for it in 1:maxiter
+    for it in 1:max_iter
         iter = it
         loglik_val, score, H = _ordered_loglik_score_hessian(
             y, X, beta, alpha, J, F_cdf, F_pdf, F_dpdf)
@@ -489,11 +489,11 @@ function estimate_ologit(y::AbstractVector, X::AbstractMatrix{T};
                          cov_type::Symbol=:ols,
                          varnames::Union{Nothing,Vector{String}}=nothing,
                          clusters::Union{Nothing,AbstractVector}=nothing,
-                         maxiter::Int=200,
-                         tol::T=T(1e-8),
+                         max_iter::Int=200,
+                         tol::Real=default_abstol(T),
                          depvar::String="y") where {T<:AbstractFloat}
     _estimate_ordered(y, X, :logit; cov_type=cov_type, varnames=varnames,
-                      clusters=clusters, maxiter=maxiter, tol=tol, depvar=depvar)
+                      clusters=clusters, max_iter=max_iter, tol=T(tol), depvar=depvar)
 end
 
 """
@@ -534,11 +534,11 @@ function estimate_oprobit(y::AbstractVector, X::AbstractMatrix{T};
                           cov_type::Symbol=:ols,
                           varnames::Union{Nothing,Vector{String}}=nothing,
                           clusters::Union{Nothing,AbstractVector}=nothing,
-                          maxiter::Int=200,
-                          tol::T=T(1e-8),
+                          max_iter::Int=200,
+                          tol::Real=default_abstol(T),
                           depvar::String="y") where {T<:AbstractFloat}
     _estimate_ordered(y, X, :probit; cov_type=cov_type, varnames=varnames,
-                      clusters=clusters, maxiter=maxiter, tol=tol, depvar=depvar)
+                      clusters=clusters, max_iter=max_iter, tol=T(tol), depvar=depvar)
 end
 
 """Internal: common estimation logic for ordered logit/probit."""
@@ -546,8 +546,8 @@ function _estimate_ordered(y::AbstractVector, X::AbstractMatrix{T}, link::Symbol
                            cov_type::Symbol=:ols,
                            varnames::Union{Nothing,Vector{String}}=nothing,
                            clusters::Union{Nothing,AbstractVector}=nothing,
-                           maxiter::Int=200,
-                           tol::T=T(1e-8),
+                           max_iter::Int=200,
+                           tol::Real=default_abstol(T),
                            depvar::String="y") where {T<:AbstractFloat}
     # ---- Input validation ----
     _validate_data(X, "X")
@@ -588,9 +588,9 @@ function _estimate_ordered(y::AbstractVector, X::AbstractMatrix{T}, link::Symbol
 
     # ---- Newton-Raphson estimation ----
     beta, alpha, loglik_val, converged, iterations = _nr_ordered(
-        yint, Xm, J, F_cdf, F_pdf, F_dpdf; maxiter=maxiter, tol=tol)
+        yint, Xm, J, F_cdf, F_pdf, F_dpdf; max_iter=max_iter, tol=T(tol))
     converged || _warn_nonconvergence(link == :logit ? "estimate_ologit" : "estimate_oprobit",
-                                      iterations, maxiter)
+                                      iterations, max_iter)
 
     # ---- Null model log-likelihood ----
     loglik_null = _ordered_null_loglik(yint, J, T)
@@ -1116,7 +1116,7 @@ function brant_test(m::OrderedLogitModel{T}) where {T<:AbstractFloat}
 
     for j in 1:Jm1
         y_bin = T.(m.y .<= j)
-        mj = estimate_logit(y_bin, X_bin; maxiter=200)
+        mj = estimate_logit(y_bin, X_bin; max_iter=200)
         binary_coefs[:, j] = mj.beta[2:end]
 
         # Score contribution s_i = x_i (y_i − μ_i); bread = (X'WX)^{-1}

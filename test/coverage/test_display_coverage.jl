@@ -172,7 +172,7 @@ end
         @testset "models.jl — SVModel plot" begin
             rng = Random.Xoshiro(9014)
             y = randn(rng, 200)
-            m = estimate_sv(y; n_samples=50, burnin=20)
+            m = estimate_sv(y; n_draws=50, burnin=20)
             p = plot_result(m)
             @test p isa PlotOutput
             @test occursin("Stochastic Volatility", p.html)
@@ -360,7 +360,7 @@ end
         @test M.uncertainty_bounds(irf_no) === nothing
 
         # ImpulseResponse with CI
-        irf_ci = irf(m, 8; ci_type=:bootstrap, reps=50)
+        irf_ci = irf(m, 8; ci_method=:bootstrap, n_boot=50)
         @test M.point_estimate(irf_ci) == irf_ci.values
         @test M.has_uncertainty(irf_ci) == true
         bounds = M.uncertainty_bounds(irf_ci)

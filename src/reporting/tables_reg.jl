@@ -764,9 +764,9 @@ end
 """
     long_table(result) -> DataFrame
 
-Return a tidy (long) table with one row per cell of an array-valued result — the
-complement to the wide, per-(variable, shock) `table()` view. Every returned table
-carries explicit index columns so downstream scripts are uniform across result types.
+Return a tidy (long) table with one row per cell of an array-valued result.
+Every returned table carries explicit index columns so downstream scripts are
+uniform across result types.
 
 | Result type | Columns |
 |---|---|

@@ -201,9 +201,10 @@ end
         fc = forecast(lp, shock_path; ci_method=:analytical)
 
         buf = IOBuffer()
-        print_table(buf, fc)
+        report(buf, fc)
         output = String(take!(buf))
         @test occursin("LP Forecast", output)
+        @test size(long_table(fc), 1) > 0
     end
 
     # =========================================================================

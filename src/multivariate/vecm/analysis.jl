@@ -28,12 +28,12 @@ function _vecm_svec_Q(vecm::VECMModel{T}; kwargs...) where {T}
 end
 
 function _vecm_reject_svec_ci(kwargs, method::Symbol)
-    ci = get(kwargs, :ci_type, :none)
+    ci = get(kwargs, :ci_method, :none)
     if ci === :bootstrap || ci === :theoretical
         throw(ArgumentError(
-            "ci_type=:$ci is not supported for VECM method=:$method: " *
+            "ci_method=:$ci is not supported for VECM method=:$method: " *
             "bands would reuse a frozen SVEC rotation rather than re-identifying " *
-            "each draw. Point IRFs with ci_type=:none remain available."))
+            "each draw. Point IRFs with ci_method=:none remain available."))
     end
     nothing
 end
@@ -44,8 +44,8 @@ end
 Compute IRFs for a VECM. Cholesky, sign, narrative, and statistical methods
 convert to the levels VAR. `method=:svec` and `method=:long_run` use
 [`identify_svec`](@ref); levels IRFs of permanent shocks converge to the
-corresponding column of ``Ξ B_0``. `ci_type=:bootstrap` and
-`ci_type=:theoretical` throw `ArgumentError` on those methods: the levels-VAR
+corresponding column of ``Ξ B_0``. `ci_method=:bootstrap` and
+`ci_method=:theoretical` throw `ArgumentError` on those methods: the levels-VAR
 resampler would inject a frozen SVEC rotation into every draw.
 """
 function irf(
@@ -562,8 +562,8 @@ function test_joint_restriction(
     m::VECMModel{T},
     H::AbstractMatrix,
     A::AbstractMatrix;
-    maxiter::Int=1000,
-    tol::Real=1e-8,
+    max_iter::Int=1000,
+    tol::Real=default_abstol(T),
 ) where {T<:AbstractFloat}
     n = nvars(m)
     r = m.rank
@@ -613,7 +613,7 @@ function test_joint_restriction(
     converged = false
     local alpha = zeros(T, n, r)
 
-    for _ in 1:maxiter
+    for _ in 1:max_iter
         # α = Aψ given (β, Ω)
         Oi = robust_inv(Omega)
         bSb = beta' * S11 * beta
@@ -649,7 +649,7 @@ function test_joint_restriction(
         ll_prev = ll
     end
     converged || @warn "test_joint_restriction: switching algorithm did not " *
-        "converge in $maxiter iterations"
+        "converge in $max_iter iterations"
 
     lr = max(T(Teff) * (logdet_safe(Omega) - logdet_u), zero(T))
     df = r * (n - s) + r * (n - a)

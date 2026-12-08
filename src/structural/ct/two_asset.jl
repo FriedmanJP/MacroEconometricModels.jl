@@ -932,7 +932,7 @@ affordable. At fixed prices the household block reduces exactly to
 - `max_iter::Int=60`, `tol::Real=1e-4` — market-clearing iterations and tolerance
 - `relax_K::Real=0.3`, `relax_rb::Real=0.02` — damping on the two updates
 - `hjb_max_iter`, `hjb_tol`, `Delta` — passed to [`ct_two_asset_solve`](@ref)
-- `verbose::Bool=false` — log each iteration's residuals through `@debug`
+- `verbose::Bool=false` — emit per-iteration `@info` progress when `true` (and `@debug` otherwise)
 
 # Returns
 A [`CTTwoAssetGE`](@ref). Check `converged` and the two residuals before using the result.
@@ -995,11 +995,13 @@ function ct_two_asset_ge(m::CTTwoAsset{T};
         resid_b = sol.B - m.B_supply
 
         if verbose
-            let _msg = "GE iteration $it: r_a=$(round(r_a; sigdigits=5)) r_b=$(round(r_b; sigdigits=5)) " *
-                       "K=$(round(K; sigdigits=6)) A−K=$(round(resid_a; sigdigits=3)) " *
-                       "B−B̄=$(round(resid_b; sigdigits=3))"
-                with_min_level(() -> @debug(_msg), Logging.Debug)
-            end
+            @info "GE iteration $it: r_a=$(round(r_a; sigdigits=5)) r_b=$(round(r_b; sigdigits=5)) " *
+                  "K=$(round(K; sigdigits=6)) A−K=$(round(resid_a; sigdigits=3)) " *
+                  "B−B̄=$(round(resid_b; sigdigits=3))"
+        elseif get_log_level() <= Logging.Debug
+            with_min_level(() -> @debug("GE iteration $it: r_a=$(round(r_a; sigdigits=5)) r_b=$(round(r_b; sigdigits=5)) " *
+                  "K=$(round(K; sigdigits=6)) A−K=$(round(resid_a; sigdigits=3)) " *
+                  "B−B̄=$(round(resid_b; sigdigits=3))"), Logging.Debug)
         else
             @debug "GE iteration $it: r_a=$(round(r_a; sigdigits=5)) r_b=$(round(r_b; sigdigits=5)) " *
                    "K=$(round(K; sigdigits=6)) A−K=$(round(resid_a; sigdigits=3)) " *
@@ -1161,10 +1163,11 @@ function ct_two_asset_mit(m::CTTwoAsset{T}, ge0::CTTwoAssetGE{T}, Z_path::Abstra
         diff_K = maximum(abs.(K_new .- K))
         diff_B = maximum(abs.(B_new .- m.B_supply))
         if verbose
-            let _msg = "MIT iteration $outer_it: ‖ΔK‖∞ = $(round(diff_K; sigdigits=3)), " *
-                       "‖B − B̄‖∞ = $(round(diff_B; sigdigits=3))"
-                with_min_level(() -> @debug(_msg), Logging.Debug)
-            end
+            @info "MIT iteration $outer_it: ‖ΔK‖∞ = $(round(diff_K; sigdigits=3)), " *
+                  "‖B − B̄‖∞ = $(round(diff_B; sigdigits=3))"
+        elseif get_log_level() <= Logging.Debug
+            with_min_level(() -> @debug("MIT iteration $outer_it: ‖ΔK‖∞ = $(round(diff_K; sigdigits=3)), " *
+                  "‖B − B̄‖∞ = $(round(diff_B; sigdigits=3))"), Logging.Debug)
         else
             @debug "MIT iteration $outer_it: ‖ΔK‖∞ = $(round(diff_K; sigdigits=3)), " *
                    "‖B − B̄‖∞ = $(round(diff_B; sigdigits=3))"

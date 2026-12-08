@@ -19,11 +19,11 @@ function reproduce(m::SVModel)
     man isa ReproReport && return man
     s = man.settings
     fresh = estimate_sv(m.y;
-                        n_samples=m.n_samples,
+                        n_draws=m.n_samples,
                         burnin=Int(get(s, "burnin", 1000)),
                         dist=m.dist,
                         leverage=m.leverage,
-                        quantile_levels=m.quantile_levels,
+                        quantiles=m.quantile_levels,
                         seed=man.seed)
     diffs = [_repro_field_diff("h_draws", m.h_draws, fresh.h_draws),
              _repro_field_diff("mu_post", m.mu_post, fresh.mu_post),
@@ -39,7 +39,7 @@ function reproduce(post::TVPVARPosterior)
     fresh = estimate_tvpvar(post.Y, post.p;
                             tvp=post.tvp, sv=post.sv,
                             n_draws=Int(get(s, "n_draws", size(post.B_draws, 1))),
-                            n_burn=Int(get(s, "n_burn", 0)),
+                            burnin=Int(get(s, "burnin", get(s, "n_burn", 0))),
                             thin=Int(get(s, "thin", 1)),
                             n_train=Int(get(s, "n_train", post.n_train)),
                             k_Q=get(s, "k_Q", 0.01),
@@ -60,7 +60,7 @@ function reproduce(model::PVARModel)
     fresh = pvar_bootstrap_irf(model, Int(get(s, "H", size(model.boot_irf, 1) - 1));
                                irf_type=Symbol(get(s, "irf_type", "oirf")),
                                n_draws=Int(get(s, "n_draws", size(model.boot_draws, 1))),
-                               ci=get(s, "ci", DEFAULT_CI_MACRO),
+                               conf_level=get(s, "conf_level", get(s, "ci", DEFAULT_CI_MACRO)),
                                seed=man.seed)
     diffs = [_repro_field_diff("draws", model.boot_draws, fresh.draws),
              _repro_field_diff("irf", model.boot_irf, fresh.irf)]
@@ -101,8 +101,8 @@ function reproduce(fc::MSForecast, m::MSRegModel)
     hchk !== nothing && return hchk
     s = man.settings
     fresh = forecast(m, Int(get(s, "h", fc.horizon));
-                     reps=Int(get(s, "reps", fc.reps)),
-                     level=get(s, "level", fc.conf_level),
+                     n_sim=Int(get(s, "n_sim", get(s, "reps", fc.reps))),
+                     conf_level=get(s, "conf_level", get(s, "level", fc.conf_level)),
                      seed=man.seed)
     diffs = [_repro_field_diff("forecast", fc.forecast, fresh.forecast),
              _repro_field_diff("ci_lower", fc.ci_lower, fresh.ci_lower),
@@ -118,8 +118,8 @@ function reproduce(fc::MSForecast{T}, m::MSRegModel, X_new::AbstractMatrix) wher
     hchk !== nothing && return hchk
     s = man.settings
     fresh = forecast(m, Xf;
-                     reps=Int(get(s, "reps", fc.reps)),
-                     level=get(s, "level", fc.conf_level),
+                     n_sim=Int(get(s, "n_sim", get(s, "reps", fc.reps))),
+                     conf_level=get(s, "conf_level", get(s, "level", fc.conf_level)),
                      seed=man.seed)
     diffs = [_repro_field_diff("forecast", fc.forecast, fresh.forecast),
              _repro_field_diff("ci_lower", fc.ci_lower, fresh.ci_lower),
@@ -159,7 +159,7 @@ function reproduce(post::MFVARPosterior)
                            low_freq=post.low_freq, freq_ratio=post.freq_ratio,
                            aggregation=length(post.aggregation) == 1 ? post.aggregation[1] : post.aggregation,
                            n_draws=Int(get(s, "n_draws", size(post.B_draws, 1))),
-                           n_burn=Int(get(s, "n_burn", 0)),
+                           burnin=Int(get(s, "burnin", get(s, "n_burn", 0))),
                            prior=Symbol(get(s, "prior", "minnesota")),
                            varnames=post.varnames, seed=man.seed)
     diffs = [_repro_field_diff("B_draws", post.B_draws, fresh.B_draws),
@@ -174,8 +174,8 @@ function reproduce(fc::STARForecast, m::STARModel)
     hchk !== nothing && return hchk
     s = man.settings
     fresh = forecast(m, Int(get(s, "h", fc.horizon));
-                     reps=Int(get(s, "reps", fc.reps)),
-                     level=get(s, "level", fc.conf_level), seed=man.seed)
+                     n_sim=Int(get(s, "n_sim", get(s, "reps", fc.reps))),
+                     conf_level=get(s, "conf_level", get(s, "level", fc.conf_level)), seed=man.seed)
     diffs = [_repro_field_diff("forecast", fc.forecast, fresh.forecast),
              _repro_field_diff("ci_lower", fc.ci_lower, fresh.ci_lower),
              _repro_field_diff("ci_upper", fc.ci_upper, fresh.ci_upper)]
@@ -192,8 +192,8 @@ function reproduce(fc::ThresholdForecast, m::ThresholdModel)
     hchk !== nothing && return hchk
     s = man.settings
     fresh = forecast(m, Int(get(s, "h", fc.horizon));
-                     reps=Int(get(s, "reps", fc.reps)),
-                     level=get(s, "level", fc.conf_level), seed=man.seed)
+                     n_sim=Int(get(s, "n_sim", get(s, "reps", fc.reps))),
+                     conf_level=get(s, "conf_level", get(s, "level", fc.conf_level)), seed=man.seed)
     diffs = [_repro_field_diff("forecast", fc.forecast, fresh.forecast),
              _repro_field_diff("ci_lower", fc.ci_lower, fresh.ci_lower),
              _repro_field_diff("ci_upper", fc.ci_upper, fresh.ci_upper)]
@@ -214,7 +214,7 @@ function reproduce(t::HansenLinearityTest{T}, y::AbstractVector, X::AbstractMatr
     s = man.settings
     fresh = hansen_linearity_test(yv, Xm, qv;
                                   trim=get(s, "trim", t.trim),
-                                  reps=Int(get(s, "reps", t.reps)), seed=man.seed)
+                                  n_boot=Int(get(s, "n_boot", get(s, "reps", t.reps))), seed=man.seed)
     diffs = [_repro_field_diff("sup_lm", t.sup_lm, fresh.sup_lm),
              _repro_field_diff("pvalue_lm", t.pvalue_lm, fresh.pvalue_lm)]
     return _finalize_repro(diffs, man)
@@ -284,11 +284,11 @@ function reproduce(m::QuantileRegModel)
     man isa ReproReport && return man
     s = man.settings
     fresh = estimate_qreg(m.y, m.X, m.taus;
-                          se=m.se_type,
+                          cov_type=m.se_type,
                           solver=Symbol(get(s, "solver", "ipm")),
                           varnames=m.varnames,
                           n_boot=Int(get(s, "n_boot", 500)),
-                          alpha=m.alpha,
+                          conf_level=m.alpha,
                           seed=man.seed)
     diffs = [_repro_field_diff("beta", m.beta, fresh.beta),
              _repro_field_diff("stderr", m.stderr, fresh.stderr),
@@ -304,7 +304,7 @@ function reproduce(m::RobustRegModel)
                             psi=m.psi,
                             method=m.method,
                             k=m.tuning,
-                            maxiter=Int(get(s, "maxiter", 50)),
+                            max_iter=Int(get(s, "max_iter", get(s, "maxiter", 50))),
                             tol=Float64(get(s, "tol", 1e-6)),
                             scale_update=Symbol(get(s, "scale_update", "mad")),
                             n_resample=Int(get(s, "n_resample", 500)),
@@ -324,8 +324,8 @@ function reproduce(m::ThresholdModel)
     fresh = estimate_threshold(m.y, m.X, m.q;
                                trim=m.trim,
                                linearity=(m.linearity !== nothing),
-                               reps=Int(get(s, "reps", 1000)),
-                               ci_level=m.gamma_ci_level,
+                               n_boot=Int(get(s, "n_boot", get(s, "reps", 1000))),
+                               conf_level=m.gamma_ci_level,
                                het=Bool(get(s, "het", false)),
                                xnames=m.xnames,
                                qname=m.qname,
@@ -428,7 +428,7 @@ function reproduce(m::QuantileFactorModel)
                          method=m.method,
                          bandwidth=bw,
                          kernel=Symbol(get(s, "kernel", "gaussian")),
-                         se=Symbol(get(s, "se", "none")),
+                         cov_type=Symbol(get(s, "cov_type", get(s, "se", "none"))),
                          hac_bandwidth=hbw,
                          n_boot=Int(get(s, "n_boot", 200)),
                          seed=man.seed)
@@ -587,7 +587,7 @@ function reproduce(m::QuantileVARModel)
     s = man.settings
     fresh = estimate_qvar(m.Y, m.p, m.taus;
                           ordering=m.ordering,
-                          se=Symbol(get(s, "se", "asymptotic")),
+                          cov_type=Symbol(get(s, "cov_type", get(s, "se", "asymptotic"))),
                           n_boot=Int(get(s, "n_boot", 199)),
                           varnames=m.varnames,
                           seed=man.seed)
@@ -611,7 +611,7 @@ function reproduce(m::QuantileFAVAR)
                             standardize=m.standardize,
                             panel_varnames=m.panel_varnames,
                             key_names=knames,
-                            se=Symbol(get(s, "se", "none")),
+                            cov_type=Symbol(get(s, "cov_type", get(s, "se", "none"))),
                             seed=man.seed)
     diffs = ReproFieldDiff[]
     for j in eachindex(m.taus)

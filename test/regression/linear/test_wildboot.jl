@@ -229,7 +229,7 @@ end
     @test pat(b.ci_upper + 0.05 * width) < alpha
 
     # A wider level gives a wider interval
-    b95 = wild_cluster_bootstrap(m, "x", 0.0; clusters=cl, level=0.95,
+    b95 = wild_cluster_bootstrap(m, "x", 0.0; clusters=cl, conf_level=0.95,
                                  rng=Random.Xoshiro(1))
     @test b95.ci_upper - b95.ci_lower >= width - 1e-8
     @test b95.level == 0.95
@@ -359,7 +359,7 @@ end
     @test_throws ArgumentError wild_cluster_bootstrap(m, "x", 0.0; clusters=cl[1:10])
     @test_throws ArgumentError wild_cluster_bootstrap(m, "x", 0.0; clusters=cl, weights=:bogus)
     @test_throws ArgumentError wild_cluster_bootstrap(m, "x", 0.0; clusters=cl, n_boot=0)
-    @test_throws ArgumentError wild_cluster_bootstrap(m, "x", 0.0; clusters=cl, level=1.5)
+    @test_throws ArgumentError wild_cluster_bootstrap(m, "x", 0.0; clusters=cl, conf_level=1.5)
     @test_throws ArgumentError wild_cluster_bootstrap(m, "x", 0.0; clusters=fill(1, length(cl)))
 
     out = sprint(show, by_name)

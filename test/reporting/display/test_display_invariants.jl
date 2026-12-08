@@ -76,11 +76,11 @@ end
 @testset "v1.1.0 display, report & refs invariants" begin
     rng = Xoshiro(9911)
     sim_q = dgp_quantile_factors(rng; T_obs=80, N=12)
-    qfm = estimate_qfm(sim_q.X, 2, 0.25; se=:none, seed=11)
+    qfm = estimate_qfm(sim_q.X, 2, 0.25; cov_type=:none, seed=11)
     qfm_ic = ic_criteria_qfm(sim_q.X, 4, 0.25)
     gar = growth_at_risk(sim_q.X, 1, 1; r=2, taus=[0.1, 0.5, 0.9], density=:normal, seed=11)
     Y_qv = randn(rng, 80, 2)
-    qvar = estimate_qvar(Y_qv, 1, [0.25, 0.75]; se=:asymptotic)
+    qvar = estimate_qvar(Y_qv, 1, [0.25, 0.75]; cov_type=:asymptotic)
 
     sim_g = dgp_infinite_gdfm(rng; T_obs=100, N=12, q=2)
     fhlz = estimate_gdfm_fhlz(sim_g.X, 2; p_max=2, n_perm=4, bandwidth=3, seed=11)

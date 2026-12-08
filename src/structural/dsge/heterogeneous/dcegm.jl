@@ -523,7 +523,7 @@ the same backward step to a stationary fixed point and reports convergence.
 |---|---|---|---|
 | `max_iter` | `Int` | `500` | Infinite-horizon iteration cap |
 | `tol` | `Real` | ``10^{-8}`` | Sup-norm policy tolerance (infinite horizon) |
-| `verbose` | `Bool` | `false` | Emit per-iteration `@debug` diagnostics |
+| `verbose` | `Bool` | `false` | Emit per-iteration `@info` diagnostics (`@debug` when `false`) |
 
 # Returns
 [`DCEGMSolution{T}`](@ref).
@@ -590,9 +590,9 @@ function dcegm_solve(prob::DCEGMProblem{T}; max_iter::Int=500, tol::Real=1e-8,
                 prev_c[d, j] = copy(c[1, d, j])
             end
             if verbose
-                let _msg = "DCEGM iter $it: sup|Δc| = $diff"
-                    with_min_level(() -> @debug(_msg), Logging.Debug)
-                end
+                @info "DCEGM iter $it: sup|Δc| = $diff"
+            elseif get_log_level() <= Logging.Debug
+                with_min_level(() -> @debug("DCEGM iter $it: sup|Δc| = $diff"), Logging.Debug)
             else
                 @debug "DCEGM iter $it: sup|Δc| = $diff"
             end
@@ -1193,7 +1193,7 @@ problem is read as a stationary overlapping-generations cross-section
 | `tol` | `Real` | ``10^{-4}`` | Absolute tolerance on `|A − K^d|` |
 | `max_iter` | `Int` | `40` | Bisection cap |
 | `hh_max_iter`, `hh_tol` | | `200`, ``10^{-8}`` | Forwarded to [`dcegm_solve`](@ref) (infinite horizon) |
-| `verbose` | `Bool` | `false` | Emit per-iteration `@debug` diagnostics |
+| `verbose` | `Bool` | `false` | Emit per-iteration `@info` diagnostics (`@debug` when `false`) |
 
 Non-convergence is reported in `converged` / `excess_demand`, never silently
 accepted. `R` remains a primitive on [`DCEGMProblem`](@ref); this helper is
@@ -1283,9 +1283,9 @@ function dcegm_steady_state(source::Union{DCEGMProblem,Function,_CompiledSpec},
                 best = res
             end
             if verbose
-                let _msg = "DCEGM GE $it: r = $mid, A = $(res.A), K^d = $(res.Kd), excess = $fm"
-                    with_min_level(() -> @debug(_msg), Logging.Debug)
-                end
+                @info "DCEGM GE $it: r = $mid, A = $(res.A), K^d = $(res.Kd), excess = $fm"
+            elseif get_log_level() <= Logging.Debug
+                with_min_level(() -> @debug("DCEGM GE $it: r = $mid, A = $(res.A), K^d = $(res.Kd), excess = $fm"), Logging.Debug)
             else
                 @debug "DCEGM GE $it: r = $mid, A = $(res.A), K^d = $(res.Kd), excess = $fm"
             end

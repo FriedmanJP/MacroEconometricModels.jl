@@ -203,7 +203,7 @@ end
             estimate_lp_iv(Y, 1, Z, 1; lags=2)
         end
         band = _suppress_warnings() do
-            lp_iv_ar_band(m; responses=[2], level=0.95, n_grid=101, span=60)
+            lp_iv_ar_band(m; responses=[2], conf_level=0.95, n_grid=101, span=60)
         end
         # Impact response only — the horizon at which theta_true is exactly identified
         cov_ar += any(a <= theta_true <= b for (a, b) in band.sets[1, 1])
@@ -230,12 +230,12 @@ end
 
     # A wider level gives a weakly wider band
     b95 = lp_iv_ar_band(m; responses=[2], n_grid=101)
-    b99 = lp_iv_ar_band(m; responses=[2], n_grid=101, level=0.99)
+    b99 = lp_iv_ar_band(m; responses=[2], n_grid=101, conf_level=0.99)
     @test b99.critical_value > b95.critical_value
     @test all(b99.upper[:, 1] .>= b95.upper[:, 1] .- 1e-8)
     @test all(b99.lower[:, 1] .<= b95.lower[:, 1] .+ 1e-8)
 
-    @test_throws ArgumentError lp_iv_ar_band(m; level=1.5)
+    @test_throws ArgumentError lp_iv_ar_band(m; conf_level=1.5)
     @test_throws ArgumentError lp_iv_ar_band(m; n_grid=2)
     @test_throws ArgumentError lp_iv_ar_band(m; responses=[9])
 end

@@ -282,7 +282,7 @@ function _estimate_qfavar_twostep(X_mat::Matrix{T}, Y_key_mat::Matrix{T},
         qfm_models[m] = _suppress_warnings(() -> estimate_qfm(
             X_mat, r, taus_T[m];
             standardize=standardize, robust_scale=false,
-            se=:none, threaded=false, rng=slot_rng, seed=nothing))
+            cov_type=:none, threaded=false, rng=slot_rng, seed=nothing))
     end
 
     # Align quantile factors across taus to BBE-oriented reference factors at τ ≈ 0.50 via Procrustes
@@ -988,7 +988,7 @@ function estimate_qfavar(X_panel::AbstractMatrix{T}, Y_key::AbstractMatrix{T},
                          standardize::Bool=true,
                          panel_varnames::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
                          key_names::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
-                         se::Symbol=:none,
+                         cov_type::Symbol=:none,
                          vb_maxiter::Int=100,
                          vb_tol::Real=1e-4,
                          n_draws::Int=200,
@@ -1018,7 +1018,7 @@ function estimate_qfavar(X_panel::AbstractMatrix{T}, Y_key::AbstractMatrix{T},
     end
 
     validate_option(method, "method", (:twostep, :vb))
-    validate_option(se, "se", (:none, :asymptotic, :bootstrap))
+    validate_option(cov_type, "cov_type", (:none, :asymptotic, :bootstrap))
     vb_maxiter >= 1 || throw(ArgumentError("vb_maxiter must be >= 1, got $vb_maxiter"))
     (isfinite(vb_tol) && vb_tol > 0) || throw(ArgumentError("vb_tol must be > 0, got $vb_tol"))
     n_draws >= 1 || throw(ArgumentError("n_draws must be >= 1, got $n_draws"))
@@ -1032,7 +1032,7 @@ function estimate_qfavar(X_panel::AbstractMatrix{T}, Y_key::AbstractMatrix{T},
     Y_key_indices = _find_key_indices(X_mat, Y_key_mat)
 
     return _estimate_qfavar_core(X_mat, Y_key_mat, Y_key_indices, r, p, taus_T,
-                                 method, standardize, pvn, key_names, se,
+                                 method, standardize, pvn, key_names, cov_type,
                                  vb_maxiter, vb_tol, n_draws, rng, seed)
 end
 
@@ -1043,7 +1043,7 @@ function estimate_qfavar(X_panel::AbstractMatrix{T}, Y_key::AbstractVector{<:Int
                          standardize::Bool=true,
                          panel_varnames::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
                          key_names::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
-                         se::Symbol=:none,
+                         cov_type::Symbol=:none,
                          vb_maxiter::Int=100,
                          vb_tol::Real=1e-4,
                          n_draws::Int=200,
@@ -1078,7 +1078,7 @@ function estimate_qfavar(X_panel::AbstractMatrix{T}, Y_key::AbstractVector{<:Int
     end
 
     validate_option(method, "method", (:twostep, :vb))
-    validate_option(se, "se", (:none, :asymptotic, :bootstrap))
+    validate_option(cov_type, "cov_type", (:none, :asymptotic, :bootstrap))
     vb_maxiter >= 1 || throw(ArgumentError("vb_maxiter must be >= 1, got $vb_maxiter"))
     (isfinite(vb_tol) && vb_tol > 0) || throw(ArgumentError("vb_tol must be > 0, got $vb_tol"))
     n_draws >= 1 || throw(ArgumentError("n_draws must be >= 1, got $n_draws"))
@@ -1090,7 +1090,7 @@ function estimate_qfavar(X_panel::AbstractMatrix{T}, Y_key::AbstractVector{<:Int
     X_mat = Matrix{T}(X_panel)
     Y_key_mat = Matrix{T}(X_mat[:, idx_vec])
     return _estimate_qfavar_core(X_mat, Y_key_mat, idx_vec, r, p, taus_T,
-                                 method, standardize, pvn, key_names, se,
+                                 method, standardize, pvn, key_names, cov_type,
                                  vb_maxiter, vb_tol, n_draws, rng, seed)
 end
 
@@ -1261,16 +1261,16 @@ function qfavar_panel_irf(m::Union{QuantileFAVAR{T},VBQuantileFAVAR{T}}, H::Int;
                           tau_profile::Union{Real,AbstractVector{<:Real}}=0.10,
                           baseline_tau::Real=0.50,
                           method::Symbol=:analytical,
-                          ci_type::Symbol=:none,
+                          ci_method::Symbol=:none,
                           n_boot::Int=199,
                           conf_level::Real=DEFAULT_CI_MACRO,
                           rng::AbstractRNG=Random.default_rng(),
                           seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
     H >= 1 || throw(ArgumentError("horizon H must be >= 1, got $H"))
     validate_option(method, "method", (:analytical, :simulation))
-    validate_option(ci_type, "ci_type", (:none, :bootstrap, :credible))
-    if ci_type === :credible && !(m isa VBQuantileFAVAR)
-        throw(ArgumentError("ci_type=:credible is only supported for VBQuantileFAVAR; use :bootstrap or :none"))
+    validate_option(ci_method, "ci_method", (:none, :bootstrap, :credible))
+    if ci_method === :credible && !(m isa VBQuantileFAVAR)
+        throw(ArgumentError("ci_method=:credible is only supported for VBQuantileFAVAR; use :bootstrap or :none"))
     end
     conf_T = T(_validate_conf_level(conf_level))
 
@@ -1287,7 +1287,7 @@ function qfavar_panel_irf(m::Union{QuantileFAVAR{T},VBQuantileFAVAR{T}}, H::Int;
     aug_qirf = qirf(m.qvar, H;
                     shock=shock, shock_size=shock_size,
                     tau_profile=tau_profile, baseline_tau=baseline_tau,
-                    method=method, ci_type=:none, n_boot=n_boot,
+                    method=method, ci_method=:none, n_boot=n_boot,
                     conf_level=conf_level, rng=rng_use, seed=nothing)
 
     panel_vals = _qfavar_map_irf_to_panel(
@@ -1299,7 +1299,7 @@ function qfavar_panel_irf(m::Union{QuantileFAVAR{T},VBQuantileFAVAR{T}}, H::Int;
     ci_lo = zeros(T, H, N, n_shocks)
     ci_hi = zeros(T, H, N, n_shocks)
 
-    if ci_type === :credible && m isa VBQuantileFAVAR
+    if ci_method === :credible && m isa VBQuantileFAVAR
         n_dr = size(m.B_draws[1], 1)
         M = length(m.taus)
         panel_draws = Array{T,4}(undef, n_dr, H, N, n_shocks)
@@ -1329,8 +1329,8 @@ function qfavar_panel_irf(m::Union{QuantileFAVAR{T},VBQuantileFAVAR{T}}, H::Int;
             ci_lo[h, v, s] = T(Statistics.quantile(dv, alpha))
             ci_hi[h, v, s] = T(Statistics.quantile(dv, one(T) - alpha))
         end
-    elseif ci_type === :bootstrap
-        n_boot >= 2 || throw(ArgumentError("n_boot must be >= 2 when ci_type == :bootstrap, got $n_boot"))
+    elseif ci_method === :bootstrap
+        n_boot >= 2 || throw(ArgumentError("n_boot must be >= 2 when ci_method == :bootstrap, got $n_boot"))
         Y_eff, X_lag = construct_var_matrices(m.qvar.Y, m.p)
         T_eff = size(Y_eff, 1)
         n_aug = r + n_key
@@ -1414,7 +1414,7 @@ function qfavar_panel_irf(m::Union{QuantileFAVAR{T},VBQuantileFAVAR{T}}, H::Int;
     out_method = (m isa VBQuantileFAVAR && method === :analytical) ? :vb : method
     return QuantileImpulseResponse{T}(
         panel_vals, ci_lo, ci_hi, H, aug_qirf.tau_profile, aug_qirf.baseline_tau,
-        aug_qirf.shock_size, out_method, ci_type, ci_type === :none ? zero(T) : conf_T,
+        aug_qirf.shock_size, out_method, ci_method, ci_method === :none ? zero(T) : conf_T,
         copy(m.panel_varnames), aug_qirf.shocks
     )
 end

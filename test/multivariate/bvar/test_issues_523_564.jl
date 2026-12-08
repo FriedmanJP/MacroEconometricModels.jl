@@ -91,8 +91,8 @@ const M = MacroEconometricModels
         # (DGP-03 #792: shared univariate simulator, truth φ = 0.9).
         Y = reshape(dgp_arima(rng; phi=[0.9], sigma=0.5, T=40).y, :, 1)
         m = estimate_var(Y, 1)
-        base = irf(m, 8; ci_type=:none)
-        bc = irf(m, 8; ci_type=:bootstrap, reps=60, seed=5,
+        base = irf(m, 8; ci_method=:none)
+        bc = irf(m, 8; ci_method=:bootstrap, n_boot=60, seed=5,
                  bias_correct=true, bias_reps=40)
         # T159: kept — moves-pin and long-horizon ordering below guard the correction.
         @test all(isfinite, bc.values)
@@ -104,7 +104,7 @@ const M = MacroEconometricModels
         @test bc.values[8, 1, 1] > base.values[8, 1, 1]
         # bias_correct without bootstrap machinery is an explicit error, not a
         # silently uncorrected point (#564)
-        @test_throws ArgumentError irf(m, 8; ci_type=:none, bias_correct=true)
+        @test_throws ArgumentError irf(m, 8; ci_method=:none, bias_correct=true)
     end
 
     @testset "#538 FactorModel / StructuralDFM carry varnames" begin
@@ -203,11 +203,11 @@ const M = MacroEconometricModels
         # Genuine dynamic-factor panel (DGP-03 #792) instead of white noise.
         X = dgp_dynamic_factors(rng; N=12, T=100).X
         favar = estimate_favar(X, [1, 3], 2, 1)
-        ir = irf(favar, 6; ci_type=:bootstrap, reps=25, seed=9)
+        ir = irf(favar, 6; ci_method=:bootstrap, n_boot=25, seed=9)
         panel = favar_panel_irf(favar, ir)
         @test all(panel.ci_lower .<= panel.ci_upper)
         @test panel._draws !== nothing
-        fc = forecast(favar, 4; ci_method=:bootstrap, reps=25)
+        fc = forecast(favar, 4; ci_method=:bootstrap, n_boot=25)
         pfc = favar_panel_forecast(favar, fc)
         @test all(pfc.ci_lower .<= pfc.ci_upper)
     end

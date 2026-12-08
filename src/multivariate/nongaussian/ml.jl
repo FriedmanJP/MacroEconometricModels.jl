@@ -975,12 +975,12 @@ when at most one νⱼ = ∞ (Gaussian). `vcov_type` controls asymptotic covaria
 **Reference**: Lanne, Meitz & Saikkonen (2017)
 """
 function identify_student_t(model::VARModel{T}; max_iter::Int=500,
-                            tol::Real=T(1e-6), vcov_type::Symbol=:auto,
+                            tol::Real=max(T(1e-6), default_abstol(T)), cov_type::Symbol=:auto,
                             n_starts::Int=5,
                             rng::AbstractRNG=Random.default_rng(),
                             seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
-    _estimate_nongaussian_ml(model, :student_t; max_iter=max_iter, tol=tol,
-                             vcov_type=vcov_type, n_starts=n_starts,
+    _estimate_nongaussian_ml(model, :student_t; max_iter=max_iter, tol=T(tol),
+                             vcov_type=cov_type, n_starts=n_starts,
                              rng=rng, seed=seed)
 end
 
@@ -1004,15 +1004,15 @@ covariance; `:hessian` and `:opg` are also supported.
 """
 function identify_mixture_normal(model::VARModel{T}; n_components::Int=2,
                                  asymmetric::Bool=false,
-                                 max_iter::Int=500, tol::Real=T(1e-6),
-                                 vcov_type::Symbol=:auto, n_starts::Int=5,
+                                 max_iter::Int=500, tol::Real=max(T(1e-6), default_abstol(T)),
+                                 cov_type::Symbol=:auto, n_starts::Int=5,
                                  rng::AbstractRNG=Random.default_rng(),
                                  seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
     n_components == 2 || throw(ArgumentError(
         "identify_mixture_normal currently supports only n_components=2 (got $n_components)"))
     dist = asymmetric ? :mixture_normal_asym : :mixture_normal
-    _estimate_nongaussian_ml(model, dist; max_iter=max_iter, tol=tol,
-                             vcov_type=vcov_type, n_starts=n_starts,
+    _estimate_nongaussian_ml(model, dist; max_iter=max_iter, tol=T(tol),
+                             vcov_type=cov_type, n_starts=n_starts,
                              rng=rng, seed=seed)
 end
 
@@ -1034,12 +1034,12 @@ selects the Gouriéroux, Monfort & Renne (2017) Huber–White sandwich covarianc
 Herwartz (2018).
 """
 function identify_pml(model::VARModel{T}; max_iter::Int=500,
-                      tol::Real=T(1e-6), vcov_type::Symbol=:auto,
+                      tol::Real=max(T(1e-6), default_abstol(T)), cov_type::Symbol=:auto,
                       n_starts::Int=5,
                       rng::AbstractRNG=Random.default_rng(),
                       seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
-    _estimate_nongaussian_ml(model, :pml; max_iter=max_iter, tol=tol,
-                             vcov_type=vcov_type, n_starts=n_starts,
+    _estimate_nongaussian_ml(model, :pml; max_iter=max_iter, tol=T(tol),
+                             vcov_type=cov_type, n_starts=n_starts,
                              rng=rng, seed=seed)
 end
 
@@ -1056,12 +1056,12 @@ Each shock εⱼ has pdf f(x) = 2 φ(x) Φ(αⱼ x), where αⱼ controls skewne
 **Reference**: Azzalini (1985)
 """
 function identify_skew_normal(model::VARModel{T}; max_iter::Int=500,
-                              tol::Real=T(1e-6), vcov_type::Symbol=:auto,
+                              tol::Real=max(T(1e-6), default_abstol(T)), cov_type::Symbol=:auto,
                               n_starts::Int=5,
                               rng::AbstractRNG=Random.default_rng(),
                               seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
-    _estimate_nongaussian_ml(model, :skew_normal; max_iter=max_iter, tol=tol,
-                             vcov_type=vcov_type, n_starts=n_starts,
+    _estimate_nongaussian_ml(model, :skew_normal; max_iter=max_iter, tol=T(tol),
+                             vcov_type=cov_type, n_starts=n_starts,
                              rng=rng, seed=seed)
 end
 
@@ -1082,12 +1082,12 @@ Supported distributions:
 """
 function identify_nongaussian_ml(model::VARModel{T}; distribution::Symbol=:student_t,
                                  asymmetric::Bool=false,
-                                 max_iter::Int=500, tol::Real=T(1e-6),
-                                 vcov_type::Symbol=:auto, n_starts::Int=5,
+                                 max_iter::Int=500, tol::Real=max(T(1e-6), default_abstol(T)),
+                                 cov_type::Symbol=:auto, n_starts::Int=5,
                                  rng::AbstractRNG=Random.default_rng(),
                                  seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
     dist = (distribution === :mixture_normal && asymmetric) ? :mixture_normal_asym : distribution
-    _estimate_nongaussian_ml(model, dist; max_iter=max_iter, tol=tol,
-                             vcov_type=vcov_type, n_starts=n_starts,
+    _estimate_nongaussian_ml(model, dist; max_iter=max_iter, tol=T(tol),
+                             vcov_type=cov_type, n_starts=n_starts,
                              rng=rng, seed=seed)
 end

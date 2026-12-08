@@ -231,7 +231,7 @@ shock_path_pos = zeros(nperiods, n_exog)
 shock_path_pos[1, 1] = shock_size  # single shock at period 1
 
 occ_sol_pos = occbin_solve(econ, constraint, alt_econ;
-    ss=ss_obj, shock_path=shock_path_pos, nperiods=nperiods, maxiter=500)
+    ss=ss_obj, shock_path=shock_path_pos, nperiods=nperiods, max_iter=500)
 
 println("  converged = ", occ_sol_pos.converged)
 println("  iterations = ", occ_sol_pos.iterations)

@@ -41,7 +41,7 @@ end
 
     Y = _rser05_data()
     nM, nQ = 4, 1
-    m_dfm = nowcast_dfm(Y, nM, nQ; r=1, p=1, max_iter=10, thresh=1e-2)
+    m_dfm = nowcast_dfm(Y, nM, nQ; r=1, p=1, max_iter=10, tol=1e-2)
 
     @testset "NowcastDFM" begin
         @test _from_serializable_is_generic(NowcastDFM)
@@ -136,7 +136,7 @@ end
         X_old[58:60, 1:2] .= NaN
         groups = [1, 1, 2, 2, 3]
         gnames = ["Industry", "Retail", "GDP"]
-        m_old = nowcast_dfm(X_old, nM, nQ; r=1, p=1, max_iter=10, thresh=1e-2)
+        m_old = nowcast_dfm(X_old, nM, nQ; r=1, p=1, max_iter=10, tol=1e-2)
         news = nowcast_news(X_new, X_old, m_old, 58; target_var=5,
                             groups=groups, group_names=gnames)
         @test _from_serializable_is_generic(NowcastNews)

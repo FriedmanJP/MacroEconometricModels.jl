@@ -24,7 +24,7 @@ end
     m = estimate_var(Y, 2)
 
     @testset "frequentist round-trip" begin
-        ir = irf(m, 12; ci_type=:bootstrap, reps=50, rng=Xoshiro(1))
+        ir = irf(m, 12; ci_method=:bootstrap, n_boot=50, rng=Xoshiro(1))
         H = 10
         ce = policy_causal_effects(ir, [3], [:y1 => 1, :y2 => ir.variables[2]],
                                    [:rate => 3]; H=H)
@@ -51,7 +51,7 @@ end
         @test err isa ArgumentError
         @test occursin("longer horizon", err.msg)
 
-        # no draws when ci_type = :none
+        # no draws when ci_method= :none
         ir0 = irf(m, 12)
         ce0 = policy_causal_effects(ir0, [3], [:y1 => 1])
         @test ce0.Theta_x_draws === nothing
@@ -75,7 +75,7 @@ end
     end
 
     @testset "instrument-impact normalization" begin
-        ir = irf(m, 12; ci_type=:bootstrap, reps=40, rng=Xoshiro(2))
+        ir = irf(m, 12; ci_method=:bootstrap, n_boot=40, rng=Xoshiro(2))
         ce = policy_causal_effects(ir, [3], [:y1 => 1, :y2 => 2], [:rate => 3];
                                    H=10, normalize=:instrument_impact)
         @test ce.Theta_z[1][1, 1] ≈ 1.0 atol = 1e-14
@@ -138,7 +138,7 @@ end
     end
 
     @testset "baseline_path" begin
-        ir = irf(m, 12; ci_type=:bootstrap, reps=30, rng=Xoshiro(6))
+        ir = irf(m, 12; ci_method=:bootstrap, n_boot=30, rng=Xoshiro(6))
         H = 10
         bp = baseline_path(ir, 2, [:y1 => 1, :y3 => 3], [:rate => 3]; H=H)
         @test bp isa BaselinePath{Float64}

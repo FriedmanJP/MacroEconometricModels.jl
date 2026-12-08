@@ -144,7 +144,7 @@ end
 @testset "constant-coefficient SV-BVAR matches OLS and the conjugate BVAR" begin
     Y = _tvp_sim_const(Random.Xoshiro(1), FAST ? 300 : 600)
     post = estimate_tvpvar(Y, 1; tvp=false, sv=true,
-                           n_draws=FAST ? 120 : 300, n_burn=FAST ? 120 : 300,
+                           n_draws=FAST ? 120 : 300, burnin=FAST ? 120 : 300,
                            varnames=["y1", "y2"], rng=Random.Xoshiro(11))
 
     @test post isa TVPVARPosterior{Float64}
@@ -178,7 +178,7 @@ end
 
 @testset "stochastic volatility tracks a known break" begin
     Y = _tvp_sim_break(Random.Xoshiro(2), FAST ? 200 : 300; scale=3.0)
-    post = estimate_tvpvar(Y, 1; n_draws=FAST ? 120 : 250, n_burn=FAST ? 120 : 250,
+    post = estimate_tvpvar(Y, 1; n_draws=FAST ? 120 : 250, burnin=FAST ? 120 : 250,
                            varnames=["y1", "y2"], rng=Random.Xoshiro(21))
     @test post.tvp && post.sv
 
@@ -209,7 +209,7 @@ end
 
 @testset "sv=false freezes the volatilities" begin
     Y = _tvp_sim_const(Random.Xoshiro(2), 200)
-    post = estimate_tvpvar(Y, 1; tvp=true, sv=false, n_draws=60, n_burn=60,
+    post = estimate_tvpvar(Y, 1; tvp=true, sv=false, n_draws=60, burnin=60,
                            rng=Random.Xoshiro(31))
     @test !post.sv
     # Every draw keeps the training-sample volatility at every date
@@ -229,7 +229,7 @@ end
         Y[t, 1] = a11 * Y[t-1, 1] + 0.3 * randn(rng)
         Y[t, 2] = 0.3 * Y[t-1, 2] + 0.2 * Y[t-1, 1] + 0.3 * randn(rng)
     end
-    post = estimate_tvpvar(Y, 1; n_draws=FAST ? 100 : 250, n_burn=FAST ? 100 : 250,
+    post = estimate_tvpvar(Y, 1; n_draws=FAST ? 100 : 250, burnin=FAST ? 100 : 250,
                            k_Q=0.05, rng=Random.Xoshiro(43))
     B = dropdims(mean(post.B_draws; dims=1); dims=1)      # T_eff × k
     Te = post.T_eff
@@ -243,7 +243,7 @@ end
 
 @testset "time-varying IRFs differ across dates and have usable bands" begin
     Y = _tvp_sim_break(Random.Xoshiro(2), FAST ? 200 : 300; scale=3.0)
-    post = estimate_tvpvar(Y, 1; n_draws=FAST ? 100 : 200, n_burn=FAST ? 100 : 200,
+    post = estimate_tvpvar(Y, 1; n_draws=FAST ? 100 : 200, burnin=FAST ? 100 : 200,
                            varnames=["y1", "y2"], rng=Random.Xoshiro(21))
 
     early = irf(post, 8; t=5, n_draws=100)
@@ -285,8 +285,8 @@ end
 @testset "reproducibility, validation and display" begin
     Y = _tvp_sim_const(Random.Xoshiro(2), 200)
 
-    a = estimate_tvpvar(Y, 1; n_draws=40, n_burn=40, rng=Random.Xoshiro(77))
-    b = estimate_tvpvar(Y, 1; n_draws=40, n_burn=40, rng=Random.Xoshiro(77))
+    a = estimate_tvpvar(Y, 1; n_draws=40, burnin=40, rng=Random.Xoshiro(77))
+    b = estimate_tvpvar(Y, 1; n_draws=40, burnin=40, rng=Random.Xoshiro(77))
     @test a.B_draws == b.B_draws
     @test a.H_draws == b.H_draws
 
@@ -301,7 +301,7 @@ end
     @test _M.n_draws(a) == 40
 
     # thin keeps the requested number of draws
-    th = estimate_tvpvar(Y, 1; n_draws=20, n_burn=20, thin=2, rng=Random.Xoshiro(7))
+    th = estimate_tvpvar(Y, 1; n_draws=20, burnin=20, thin=2, rng=Random.Xoshiro(7))
     @test size(th.B_draws, 1) == 20
 
     @test_throws ArgumentError estimate_tvpvar(Y, 0)
@@ -318,7 +318,7 @@ end
     @test occursin("Posterior mean", out)
     @test report(a) === nothing
 
-    cs = estimate_tvpvar(Y, 1; tvp=false, n_draws=20, n_burn=20,
+    cs = estimate_tvpvar(Y, 1; tvp=false, n_draws=20, burnin=20,
                          rng=Random.Xoshiro(5))
     @test occursin("Cogley-Sargent", sprint(show, cs))
 end

@@ -130,10 +130,10 @@ function determinacy_region(spec::_CompiledSpec{T},
                             params,
                             grids,
                             div::Real=1.0 + 1e-8,
-                            rank_rtol::Real=1e-8,
+                            rank_rtol::Real=default_abstol(T),
                             method::Symbol=:gensys,
                             threaded::Bool=true,
-                            quiet::Bool=true) where {T<:AbstractFloat}
+                            verbose::Bool=false) where {T<:AbstractFloat}
     pnames = params isa Symbol ? [params] : collect(Symbol.(params))
     (1 <= length(pnames) <= 2) || throw(ArgumentError(
         "determinacy_region sweeps 1 or 2 parameters, got $(length(pnames))"))
@@ -190,7 +190,7 @@ function determinacy_region(spec::_CompiledSpec{T},
     end
 
     run_sweep() = _parallel_for(evaluate!, n1 * n2; threaded=threaded, greedy=true)
-    quiet ? _suppress_warnings(run_sweep) : run_sweep()
+    verbose ? run_sweep() : _suppress_warnings(run_sweep)
 
     failures = Dict{Tuple{Int,Int},String}()
     for idx in 1:(n1 * n2)

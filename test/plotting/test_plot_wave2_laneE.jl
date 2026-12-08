@@ -91,7 +91,7 @@ end
         end
 
         @testset "SVModel (already standardized)" begin
-            sv = estimate_sv(randn(120); n_samples=200, burnin=100)
+            sv = estimate_sv(randn(120); n_draws=200, burnin=100)
             check_plot(plot_result(sv))                         # :default
             check_plot(plot_result(sv; view=:diagnostics))
             @test_throws ArgumentError plot_result(sv; view=:bogus)

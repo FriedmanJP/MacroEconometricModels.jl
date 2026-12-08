@@ -244,7 +244,7 @@ null distributions are non-standard functionals of Brownian motion, not `F`/`t`.
 # Keywords
 - `case::Int=m.case` — deterministic case selecting the bounds table (defaults to the
   model's own case). Must match how the model's deterministics were specified.
-- `level::Real=0.05` — significance level used for the returned decision (`0.10`, `0.05`,
+- `alpha::Real=0.05` — significance level used for the returned decision (`0.10`, `0.05`,
   `0.025`, or `0.01`); every level's bounds are stored regardless.
 - `cv_source::Symbol=:pss` — critical-value source. Only `:pss` (the asymptotic PSS 2001
   tables) is bundled; `:narayan` (finite-sample bounds) is reserved for a future build.
@@ -252,7 +252,7 @@ null distributions are non-standard functionals of Brownian motion, not `F`/`t`.
 # References
 - Pesaran, M. H., Shin, Y. & Smith, R. J. (2001). *Journal of Applied Econometrics* 16, 289–326.
 """
-function bounds_test(m::ARDLModel{T}; case::Int=m.case, level::Real=0.05,
+function bounds_test(m::ARDLModel{T}; case::Int=m.case, alpha::Real=0.05,
                      cv_source::Symbol=:pss) where {T<:AbstractFloat}
     if cv_source == :narayan
         throw(ArgumentError("cv_source=:narayan (Narayan 2005 finite-sample bounds) is " *
@@ -262,9 +262,9 @@ function bounds_test(m::ARDLModel{T}; case::Int=m.case, level::Real=0.05,
     cv_source == :pss ||
         throw(ArgumentError("cv_source must be :pss (or :narayan); got :$cv_source"))
     (1 <= case <= 5) || throw(ArgumentError("case must be in 1:5; got $case"))
-    lev_idx = findfirst(≈(level), _PSS_LEVELS)
+    lev_idx = findfirst(≈(alpha), _PSS_LEVELS)
     lev_idx === nothing &&
-        throw(ArgumentError("level must be one of $(_PSS_LEVELS); got $level"))
+        throw(ArgumentError("alpha must be one of $(_PSS_LEVELS); got $alpha"))
 
     k = length(m.q)
     R, r0, r_rho = _bounds_restrictions(m)
@@ -290,7 +290,7 @@ function bounds_test(m::ARDLModel{T}; case::Int=m.case, level::Real=0.05,
 
     ARDLBoundsTest{T}(T(fstat), T(tstat), k, case, cv_source, T.(_PSS_LEVELS),
                      T.(f_lower), T.(f_upper), T.(t_lower), T.(t_upper),
-                     T(level), f_decision, t_decision, m.n)
+                     T(alpha), f_decision, t_decision, m.n)
 end
 
 # =============================================================================

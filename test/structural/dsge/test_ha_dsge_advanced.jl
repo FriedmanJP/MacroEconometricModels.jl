@@ -376,7 +376,7 @@ end
     ks = solve(ks_spec; method=:krusell_smith, ss=ss_a, T_sim=200, T_burn=100, max_outer=3)
     @test length(ks.plm_coefficients[:K]) == 3          # z-augmented PLM
 
-    dh = den_haan_test(ks; T_sim=150, T_burn=100)
+    dh = den_haan_test(ks; T_sim=150, burnin=100)
     @test dh isa DenHaanAccuracy
     @test dh.aggregate === :K
     # T159: kept — the ordering is the pin here; dh_max < 1.0 below guards accuracy.

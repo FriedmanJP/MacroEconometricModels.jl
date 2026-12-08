@@ -638,7 +638,7 @@ function _estimate_fe_hdfe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     # is itself `<:AbstractVector` matches `absorb_fe`'s signature.
     fe_ids = AbstractVector[_hdfe_dimension(pd, d) for d in absorb]
 
-    ab = absorb_fe(y, X, fe_ids; tol=hdfe_tol, maxiter=hdfe_maxiter, accel=hdfe_accel,
+    ab = absorb_fe(y, X, fe_ids; tol=hdfe_tol, max_iter=hdfe_maxiter, accel=hdfe_accel,
                    drop_singletons=drop_singletons)
 
     if ab.n_singletons_dropped > 0

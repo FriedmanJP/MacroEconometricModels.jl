@@ -790,7 +790,7 @@ function reproduce(ks::KrusellSmithSolution)
     fresh = solve(ks.spec; method=:krusell_smith, ss=ks.steady_state,
                   seed=m.seed,
                   T_sim=Int(get(s, "T_sim", 11000)),
-                  T_burn=Int(get(s, "T_burn", 1000)),
+                  burnin=Int(get(s, "burnin", get(s, "T_burn", 1000))),
                   max_outer=Int(get(s, "max_outer", 20)),
                   rho_z=get(s, "rho_z", 0.95),
                   sigma_z=get(s, "sigma_z", 0.007))
@@ -835,18 +835,18 @@ See also [`den_haan_test(::HADSGESolution)`](@ref) for SSJ/Reiter solutions.
   with heterogeneous agents. *Journal of Economic Dynamics and Control*, 34(1), 79–99.
 """
 function den_haan_test(ks::KrusellSmithSolution{T};
-                       T_sim::Int=10000, T_burn::Int=1000,
+                       T_sim::Int=10000, burnin::Int=1000,
                        rho_z::Real=0.95, sigma_z::Real=0.007,
                        seed::Union{Integer,Nothing}=nothing,
                        rng::Union{Random.AbstractRNG,Nothing}=nothing) where {T<:AbstractFloat}
-    T_sim > T_burn + 10 || throw(ArgumentError(
-        "den_haan_test: T_sim ($T_sim) must exceed T_burn + 10 ($(T_burn + 10)) — increase T_sim or decrease T_burn."))
+    T_sim > burnin + 10 || throw(ArgumentError(
+        "den_haan_test: T_sim ($T_sim) must exceed burnin + 10 ($(burnin + 10)) — increase T_sim or decrease burnin."))
     _den_haan_check_model(ks.spec)
     b = ks.plm_coefficients[:K]
     length(b) == 3 || throw(DimensionMismatch(
         "den_haan_test: PLM coefficient vector has length $(length(b)), expected 3 (for log K' = b1 + b2*log K + b3*z) — pass a z-augmented Krusell-Smith PLM."))
     rng_use = seed !== nothing ? Random.Xoshiro(Int(seed)) : (rng !== nothing ? rng : Random.Xoshiro(98765))
-    return _den_haan_core(ks.spec, ks.steady_state, Vector{T}(b), T_sim, T_burn,
+    return _den_haan_core(ks.spec, ks.steady_state, Vector{T}(b), T_sim, burnin,
                           T(rho_z), T(sigma_z), rng_use, :plm,
                           :effective_capital)
 end
@@ -901,12 +901,12 @@ aggregate capital, and for `:reiter` capital and TFP are explicit states at redu
   with heterogeneous agents. *Journal of Economic Dynamics and Control*, 34(1), 79–99.
 """
 function den_haan_test(sol::HADSGESolution{T};
-                       T_sim::Int=2000, T_burn::Int=200, T_fit::Int=4000,
+                       T_sim::Int=2000, burnin::Int=200, T_fit::Int=4000,
                        rho_z::Real=0.95, sigma_z::Real=0.007,
                        seed::Union{Integer,Nothing}=nothing,
                        rng::Union{Random.AbstractRNG,Nothing}=nothing) where {T<:AbstractFloat}
-    T_sim > T_burn + 10 || throw(ArgumentError(
-        "den_haan_test: T_sim ($T_sim) must exceed T_burn + 10 ($(T_burn + 10)) — increase T_sim or decrease T_burn."))
+    T_sim > burnin + 10 || throw(ArgumentError(
+        "den_haan_test: T_sim ($T_sim) must exceed burnin + 10 ($(burnin + 10)) — increase T_sim or decrease burnin."))
     T_fit > 100 || throw(ArgumentError(
         "den_haan_test: T_fit ($T_fit) must exceed 100 to fit the implied law of motion — increase T_fit."))
     _den_haan_check_model(sol.spec)
@@ -953,6 +953,6 @@ function den_haan_test(sol::HADSGESolution{T};
 
     # The linearizations put the aggregate shock in TFP, not in effective capital, so the
     # reference simulation must be priced that way to match the law fitted from them.
-    return _den_haan_core(sol.spec, ss, b, T_sim, T_burn, ρ, σ,
+    return _den_haan_core(sol.spec, ss, b, T_sim, burnin, ρ, σ,
                           Random.Xoshiro(eff_seed), :linear, :tfp)
 end

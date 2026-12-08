@@ -471,7 +471,6 @@ export contribution, total_shock_contribution, verify_decomposition
 # =============================================================================
 
 export report, refs
-export table, print_table
 export long_table, write_csv                 # Tables.jl-compatible tidy exports (#346)
 export coef_table                            # Configurable CI coefficient table (#936)
 export DEFAULT_CI_MACRO, DEFAULT_CI_MICRO, DEFAULT_QUANTILES_MACRO, DEFAULT_QUANTILES_MICRO, default_ci_level
@@ -536,7 +535,7 @@ export QuantileFactorPanelModel, estimate_xtqreg_factors
 # Exports - Utility Functions
 # =============================================================================
 
-export set_log_level, with_min_level          # structured-logging facade (#348)
+export get_log_level, set_log_level, with_min_level  # structured-logging facade (#348, #1012)
 export robust_inv
 export safe_cholesky
 export safe_cholesky_jitter

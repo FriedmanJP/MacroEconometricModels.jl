@@ -54,7 +54,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
     @testset "PSS 2001 critical-value tables" begin
         y, x = _ardl_ec_dgp()
         m = estimate_ardl(y, x; p=1, q=1, case=3)
-        bt = bounds_test(m; level=0.05)          # Case III, k=1
+        bt = bounds_test(m; alpha=0.05)          # Case III, k=1
 
         @test bt.levels == [0.10, 0.05, 0.025, 0.01]
         li5 = 2                                    # index of the 5% column
@@ -262,7 +262,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics
         m = estimate_ardl(y, x; p=1, q=1, case=3)
         @test_throws ArgumentError bounds_test(m; cv_source=:narayan)       # not bundled
         @test_throws ArgumentError bounds_test(m; cv_source=:foo)
-        @test_throws ArgumentError bounds_test(m; level=0.075)              # not tabulated
+        @test_throws ArgumentError bounds_test(m; alpha=0.075)              # not tabulated
         @test_throws ArgumentError bounds_test(m; case=9)
         # k beyond the tabulated range (k>10) is rejected.
         rng = Xoshiro(8)   # DGP-04: explicit rng (was global RNG)

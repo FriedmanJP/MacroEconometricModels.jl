@@ -616,7 +616,7 @@ function _ab_optimize(θ0::Vector{T}, pattern::SVARPattern{T}, Sigma::Matrix{T},
                       Tobs::T, C1, penalty::T, max_iter::Int) where {T<:AbstractFloat}
     obj = θ -> _ab_nll_theta(θ, pattern, Sigma, Tobs, C1, penalty)
     return _minimize_unconstrained(obj, θ0; method=:lbfgs, ad=:forward,
-                                   iterations=max_iter, g_tol=T(1e-8),
+                                   iterations=max_iter, g_tol=default_abstol(T),
                                    f_reltol=T(1e-12), allow_f_increases=true)
 end
 

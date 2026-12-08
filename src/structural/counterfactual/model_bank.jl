@@ -97,7 +97,7 @@ function irf_match(menu_builder::Function, target::NamedTuple,
                    param_names::AbstractVector{Symbol};
                    name::AbstractString="model",
                    H_news::Int=25,
-                   n_adapt::Int=20_000, n_burn::Int=10_000,
+                   n_adapt::Int=20_000, burnin::Int=10_000,
                    n_keep::Int=20_000, thin::Int=20,
                    init::Union{Nothing,AbstractVector{<:Real}}=nothing,
                    proposal_scale::Real=0.36,
@@ -174,7 +174,7 @@ function irf_match(menu_builder::Function, target::NamedTuple,
             prop_chol = Matrix{T}(safe_cholesky(Matrix{T}(S)))
         end
     end
-    for _ in 1:n_burn                          # frozen-proposal burn-in
+    for _ in 1:burnin                          # frozen-proposal burn-in
         prop = psi + prop_chol * randn(rng, T, n_p)
         lp_prop = logpost(prop)
         if log(rand(rng, T)) < lp_prop - lp_cur
@@ -218,7 +218,7 @@ function irf_match(menu_builder::Function, target::NamedTuple,
                                 menus, acc, H_news)
     return _with_manifest(result, capture_manifest(; seed=seed,
         settings=Dict{String,Any}("n_keep" => n_keep, "thin" => thin,
-                                  "n_adapt" => n_adapt, "n_burn" => n_burn)))
+                                  "n_adapt" => n_adapt, "burnin" => burnin)))
 end
 
 # Truncate a square menu container to a T_store×T_store horizon.

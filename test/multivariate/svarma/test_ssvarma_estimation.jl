@@ -29,7 +29,7 @@ end
         @test_throws ArgumentError estimate_ssvarma(Y_ok, 1, -1)
         @test_throws ArgumentError estimate_ssvarma(Y_ok, 1, 1; method=:bogus)
         @test_throws ArgumentError estimate_ssvarma(Y_ok, 1, 1; distribution=:bogus)
-        @test_throws ArgumentError estimate_ssvarma(Y_ok, 1, 1; se=:bogus)
+        @test_throws ArgumentError estimate_ssvarma(Y_ok, 1, 1; cov_type=:bogus)
         @test_throws ArgumentError estimate_ssvarma(Y_ok, 1, 1; k_iv=0)
         @test_throws ArgumentError estimate_ssvarma(Y_ok, 1, 1; n_starts=0)
         @test_throws ArgumentError estimate_ssvarma(randn(Xoshiro(1), 5, 2), 1, 1)
@@ -190,11 +190,11 @@ end
 
             # :ml with Hessian SEs and :pml with Sandwich & OPG SEs
             m_ml = estimate_ssvarma(sim.Y, 1, 1; method=:ml, distribution=:student_t,
-                                    se=:auto, n_starts=1, max_iter=120, seed=906602)
+                                    cov_type=:auto, n_starts=1, max_iter=120, seed=906602)
             m_pml = estimate_ssvarma(sim.Y, 1, 1; method=:pml, distribution=:pearson_iv,
-                                     se=:auto, n_starts=1, max_iter=120, seed=906602)
+                                     cov_type=:auto, n_starts=1, max_iter=120, seed=906602)
             m_opg = estimate_ssvarma(sim.Y, 1, 1; method=:pml, distribution=:skew_normal,
-                                     se=:opg, n_starts=1, max_iter=120, seed=906602)
+                                     cov_type=:opg, n_starts=1, max_iter=120, seed=906602)
             m_gmm = estimate_ssvarma(sim.Y, 1, 1; method=:gmm, seed=906602)
 
             for m in (m_ml, m_pml, m_opg, m_gmm)
@@ -210,7 +210,7 @@ end
 
             # Seed reproducibility
             m_ml_rep = estimate_ssvarma(sim.Y, 1, 1; method=:ml, distribution=:student_t,
-                                        se=:auto, n_starts=1, max_iter=120, seed=906602)
+                                        cov_type=:auto, n_starts=1, max_iter=120, seed=906602)
             @test m_ml.Theta == m_ml_rep.Theta
             @test m_ml.C == m_ml_rep.C
             @test m_ml.se == m_ml_rep.se

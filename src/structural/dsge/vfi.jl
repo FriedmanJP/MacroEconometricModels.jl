@@ -144,7 +144,7 @@ This is not Euler time iteration; that algorithm is [`pfi_solver`](@ref).
 - `damping::Real=1.0`: mixing factor on ``V`` (1 = no damping)
 - `howard_steps::Int=20`: Howard policy-evaluation steps per iteration
 - `threaded::Bool=true`: multi-thread the per-node maximization
-- `verbose::Bool=false`: emit per-iteration `@debug` progress
+- `verbose::Bool=false`: emit per-iteration `@info` progress when `true` (`@debug` otherwise)
 """
 function vfi_solver(spec::_CompiledSpec{T};
                     utility=nothing,
@@ -166,7 +166,7 @@ function vfi_solver(spec::_CompiledSpec{T};
                     optimizer::Symbol=:auto,
                     optimizer_opts::NamedTuple=(;),
                     scale::Real=3.0,
-                    tol::Real=1e-8,
+                    tol::Real=default_abstol(T),
                     max_iter::Int=500,
                     damping::Real=1.0,
                     howard_steps::Int=20,
@@ -379,9 +379,9 @@ function vfi_solver(spec::_CompiledSpec{T};
         copyto!(V, V_new)
 
         if verbose
-            let _msg = "VFI iteration $k: ||ΔV||_∞ = $sup_norm"
-                with_min_level(() -> @debug(_msg), Logging.Debug)
-            end
+            @info "VFI iteration $k: ||ΔV||_∞ = $sup_norm"
+        elseif get_log_level() <= Logging.Debug
+            with_min_level(() -> @debug("VFI iteration $k: ||ΔV||_∞ = $sup_norm"), Logging.Debug)
         else
             @debug "VFI iteration $k: ||ΔV||_∞ = $sup_norm"
         end

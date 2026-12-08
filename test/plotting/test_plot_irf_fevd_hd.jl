@@ -27,7 +27,7 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
     # =========================================================================
     @testset "ImpulseResponse (VAR)" begin
         m = estimate_var(randn(100, 3), 2)
-        r = irf(m, 10; ci_type=:bootstrap, reps=50)
+        r = irf(m, 10; ci_method=:bootstrap, n_boot=50)
 
         p = plot_result(r)
         check_plot(p); assert_all_json_valid(p)
@@ -49,8 +49,8 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
         # Title override.
         @test occursin("My Custom IRF", plot_result(r; title="My Custom IRF").html)
 
-        # ci_type=:none path.
-        check_plot(plot_result(irf(m, 10; ci_type=:none); var=1, shock=1))
+        # ci_method=:none path.
+        check_plot(plot_result(irf(m, 10; ci_method=:none); var=1, shock=1))
     end
 
     @testset "BayesianImpulseResponse" begin
@@ -162,7 +162,7 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
 
     @testset "escaping — hostile variable name round-trips (A7/A8)" begin
         m = estimate_var(randn(80, 2), 2; varnames=[HOSTILE_NAME, "y2"])
-        assert_escapes(plot_result(irf(m, 6; ci_type=:none)))
+        assert_escapes(plot_result(irf(m, 6; ci_method=:none)))
         assert_escapes(plot_result(fevd(m, 6)))
         assert_escapes(plot_result(historical_decomposition(m, size(m.Y, 1) - m.p)))
     end

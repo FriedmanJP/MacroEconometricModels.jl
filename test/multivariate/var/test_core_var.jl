@@ -519,18 +519,18 @@ using Random
         end
 
         # --- bootstrap-B reproducibility under a fixed rng ---
-        fb1 = forecast(m, H; ci_method=:bootstrap, reps=800, rng=Random.Xoshiro(7))
-        fb2 = forecast(m, H; ci_method=:bootstrap, reps=800, rng=Random.Xoshiro(7))
+        fb1 = forecast(m, H; ci_method=:bootstrap, n_boot=800, rng=Random.Xoshiro(7))
+        fb2 = forecast(m, H; ci_method=:bootstrap, n_boot=800, rng=Random.Xoshiro(7))
         @test fb1.ci_lower == fb2.ci_lower
         @test fb1.ci_upper == fb2.ci_upper
 
         # --- bootstrap-B adds coefficient uncertainty ⇒ wider than innovation-only analytic ---
         fa95 = forecast(m, H; ci_method=:analytic)
-        fb95 = forecast(m, H; ci_method=:bootstrap, reps=4000, rng=Random.Xoshiro(11))
+        fb95 = forecast(m, H; ci_method=:bootstrap, n_boot=4000, rng=Random.Xoshiro(11))
         @test sum(fb95.ci_upper .- fb95.ci_lower) > sum(fa95.ci_upper .- fa95.ci_lower)
 
         # --- stationary_only, :none, and validation ---
-        fs = forecast(m, H; ci_method=:bootstrap, reps=300, stationary_only=true,
+        fs = forecast(m, H; ci_method=:bootstrap, n_boot=300, stationary_only=true,
                       rng=Random.Xoshiro(3))
         @test all(fs.ci_upper .>= fs.ci_lower)
         fn = forecast(m, 3; ci_method=:none)
@@ -806,19 +806,19 @@ end
             Y[t, :] = [0.5 0.1; 0.2 0.4] * Y[t-1, :] + 0.5 * randn(rng, 2)
         end
         mv = estimate_var(Y, 2)
-        base = irf(mv, 12; ci_type=:bootstrap, reps=80, seed=1)
+        base = irf(mv, 12; ci_method=:bootstrap, n_boot=80, seed=1)
         # Backward compatibility: :iid must be BIT-identical to the historical default.
-        iid = irf(mv, 12; ci_type=:bootstrap, reps=80, seed=1, bootstrap=:iid)
+        iid = irf(mv, 12; ci_method=:bootstrap, n_boot=80, seed=1, bootstrap=:iid)
         @test iid.ci_lower == base.ci_lower && iid.ci_upper == base.ci_upper
         for sch in (:wild, :block)
-            r = irf(mv, 12; ci_type=:bootstrap, reps=80, seed=1, bootstrap=sch)
+            r = irf(mv, 12; ci_method=:bootstrap, n_boot=80, seed=1, bootstrap=sch)
             @test all(isfinite, r.ci_lower) && all(isfinite, r.ci_upper)
             @test mean(r.ci_lower .<= r.values .<= r.ci_upper) > 0.8  # T159: bootstrap bands cover the point IRF (mirrors IRF-CI 0.8 rule; observed 0.96/1.0)
             @test all(r.ci_lower .<= r.ci_upper)
             @test r.values == base.values                   # point IRF never moves
             @test r.ci_lower != base.ci_lower               # ... but the bands do
         end
-        bc = irf(mv, 12; ci_type=:bootstrap, reps=80, seed=1, bias_correct=true, bias_reps=40)
+        bc = irf(mv, 12; ci_method=:bootstrap, n_boot=80, seed=1, bias_correct=true, bias_reps=40)
         @test maximum(bc.ci_upper .- bc.ci_lower) > 0.05  # T159: Kilian bands non-degenerate (observed max width 0.17)
         @test all(bc.ci_lower .<= bc.ci_upper)
         # Kilian (1998): bias_correct also corrects the point IRF (#564) — the
@@ -830,13 +830,13 @@ end
         @test size(bc.values) == size(base.values)
         @test maximum(abs, bc.values .- base.values) > 1e-10
         # Rejected outside the bootstrap machinery rather than silently ignored
-        @test_throws ArgumentError irf(mv, 12; ci_type=:none, bias_correct=true)
+        @test_throws ArgumentError irf(mv, 12; ci_method=:none, bias_correct=true)
         # reproducible at a fixed seed
-        @test irf(mv, 12; ci_type=:bootstrap, reps=40, seed=99, bootstrap=:wild).ci_lower ==
-              irf(mv, 12; ci_type=:bootstrap, reps=40, seed=99, bootstrap=:wild).ci_lower
-        @test_throws ArgumentError irf(mv, 6; ci_type=:bootstrap, reps=10, bootstrap=:bogus)
+        @test irf(mv, 12; ci_method=:bootstrap, n_boot=40, seed=99, bootstrap=:wild).ci_lower ==
+              irf(mv, 12; ci_method=:bootstrap, n_boot=40, seed=99, bootstrap=:wild).ci_lower
+        @test_throws ArgumentError irf(mv, 6; ci_method=:bootstrap, n_boot=10, bootstrap=:bogus)
         # the scheme is recorded in the reproducibility manifest
-        @test irf(mv, 6; ci_type=:bootstrap, reps=10, seed=3,
+        @test irf(mv, 6; ci_method=:bootstrap, n_boot=10, seed=3,
                   bootstrap=:wild).manifest.settings["bootstrap"] == "wild"
     end
 

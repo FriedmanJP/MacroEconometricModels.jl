@@ -511,8 +511,8 @@ are rejected. Alias of [`sdfm_panel_irf`](@ref).
 """
 function irf(sdfm::StructuralDFM{T}, horizon::Int;
     point::Symbol=:auto,
-    ci_type::Symbol=:none,
-    reps::Int=200,
+    ci_method::Symbol=:none,
+    n_boot::Int=200,
     conf_level::Real=DEFAULT_CI_MACRO,
     bootstrap::Symbol=:iid,
     block_length::Int=0,
@@ -524,11 +524,11 @@ function irf(sdfm::StructuralDFM{T}, horizon::Int;
     _reject_sdfm_ident_kwargs(kwargs, "irf(::StructuralDFM)")
     _validate_conf_level(conf_level)
     horizon >= 1 || throw(ArgumentError("horizon must be >= 1"))
-    ci_type in (:none, :bootstrap) || throw(ArgumentError(
-        "ci_type must be :none or :bootstrap, got :$ci_type"))
-    if ci_type === :bootstrap
+    ci_method in (:none, :bootstrap) || throw(ArgumentError(
+        "ci_method must be :none or :bootstrap, got :$ci_method"))
+    if ci_method === :bootstrap
         rng = _resolve_repro_rng(rng, seed)
-        return _sdfm_bootstrap_irf(sdfm, horizon; reps=reps, conf_level=T(conf_level),
+        return _sdfm_bootstrap_irf(sdfm, horizon; reps=n_boot, conf_level=T(conf_level),
             bootstrap=bootstrap, block_length=block_length, wild_dist=wild_dist,
             stationary_only=stationary_only, rng=rng, seed=seed)
     end
@@ -983,7 +983,7 @@ requested) are pointwise quantiles of draws pushed through `Λ`, never mapped
 interval endpoints. Identification is not re-run.
 """
 function forecast(sdfm::StructuralDFM{T}, h::Int;
-    ci_method::Symbol=:none, reps::Int=200, conf_level::Real=DEFAULT_CI_MACRO,
+    ci_method::Symbol=:none, n_boot::Int=200, conf_level::Real=DEFAULT_CI_MACRO,
     rng::AbstractRNG=Random.default_rng(),
     seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
@@ -992,13 +992,13 @@ function forecast(sdfm::StructuralDFM{T}, h::Int;
     ci_method in (:none, :bootstrap) || throw(ArgumentError(
         "ci_method must be :none or :bootstrap, got :$ci_method"))
     if sdfm.method === :fhlz
-        return _forecast_sdfm_fhlz(sdfm, h; ci_method=ci_method, reps=reps,
+        return _forecast_sdfm_fhlz(sdfm, h; ci_method=ci_method, reps=n_boot,
                                    conf_level=conf_level, rng=rng)
     end
     Lambda = sdfm.method === :fglr ? sdfm.loadings_static : sdfm.loadings_td
     N = size(Lambda, 1)
     r = size(Lambda, 2)
-    fc_f = forecast(sdfm.factor_var, h; ci_method=ci_method, reps=reps,
+    fc_f = forecast(sdfm.factor_var, h; ci_method=ci_method, n_boot=n_boot,
                     conf_level=conf_level, rng=rng)
     F_fc = fc_f.forecast
     X_fc = F_fc * Lambda'

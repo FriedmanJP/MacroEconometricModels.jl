@@ -219,7 +219,7 @@ Newton-Raphson optimization for multinomial logit.
 Returns (beta, loglik, converged, iterations).
 """
 function _nr_mlogit(y::Vector{Int}, X::Matrix{T}, J::Int;
-                    maxiter::Int=200, tol::T=T(1e-8)) where {T<:AbstractFloat}
+                    max_iter::Int=200, tol::Real=default_abstol(T)) where {T<:AbstractFloat}
     n, K = size(X)
     Jm1 = J - 1
     P = K * Jm1
@@ -231,7 +231,7 @@ function _nr_mlogit(y::Vector{Int}, X::Matrix{T}, J::Int;
     converged = false
     iter = 0
 
-    for it in 1:maxiter
+    for it in 1:max_iter
         iter = it
         loglik_val, score, H = _mlogit_loglik_score_hessian(y, X, beta, J)
 
@@ -318,8 +318,8 @@ function estimate_mlogit(y::AbstractVector, X::AbstractMatrix{T};
                          cov_type::Symbol=:ols,
                          varnames::Union{Nothing,Vector{String}}=nothing,
                          clusters::Union{Nothing,AbstractVector}=nothing,
-                         maxiter::Int=200,
-                         tol::T=T(1e-8),
+                         max_iter::Int=200,
+                         tol::Real=default_abstol(T),
                          depvar::String="y") where {T<:AbstractFloat}
     # ---- Input validation ----
     _validate_data(X, "X")
@@ -355,8 +355,8 @@ function estimate_mlogit(y::AbstractVector, X::AbstractMatrix{T};
 
     # ---- Newton-Raphson estimation ----
     beta, loglik_val, converged, iterations = _nr_mlogit(
-        yint, Xm, J; maxiter=maxiter, tol=tol)
-    converged || _warn_nonconvergence("estimate_mlogit", iterations, maxiter)
+        yint, Xm, J; max_iter=max_iter, tol=T(tol))
+    converged || _warn_nonconvergence("estimate_mlogit", iterations, max_iter)
 
     # ---- Null model log-likelihood (constants-only, standard multinomial logit) ----
     loglik_null = _mlogit_null_loglik(yint, J, T)
@@ -788,7 +788,7 @@ function hausman_iia(m::MultinomialLogitModel{T}; omit_category::Int) where {T<:
     y_new = [cat_remap[yi] for yi in y_sub]
 
     # Re-estimate the restricted model
-    m_r = estimate_mlogit(y_new, X_sub; maxiter=200)
+    m_r = estimate_mlogit(y_new, X_sub; max_iter=200)
 
     # Map restricted coefficients back to full-model categories
     # Full model: base = category 1, betas for categories 2,...,J

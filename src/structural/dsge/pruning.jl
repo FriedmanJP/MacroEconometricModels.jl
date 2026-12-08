@@ -117,7 +117,7 @@ which captures second-order effects.
 """
 function irf(sol::PerturbationSolution{T}, horizon::Int;
              irf_type::Symbol=:analytical, n_draws::Int=500,
-             shock_size::Real=1.0, ci_type::Symbol=:none,
+             shock_size::Real=1.0, ci_method::Symbol=:none,
              kwargs...) where {T<:AbstractFloat}
     irf_type in (:analytical, :girf) ||
         throw(ArgumentError("irf_type must be :analytical or :girf; got $irf_type"))
@@ -191,7 +191,7 @@ function irf(sol::PerturbationSolution{T}, horizon::Int;
     ci_upper = zeros(T, horizon, n_out, n_eps)
 
     ImpulseResponse{T}(point_irf, ci_lower, ci_upper, horizon,
-                        var_names, shock_names, ci_type)
+                        var_names, shock_names, ci_method)
 end
 
 

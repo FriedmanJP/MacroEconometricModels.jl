@@ -360,7 +360,7 @@ end
     @test_throws ArgumentError lifecycle_transition(m, k0; ss=ss, relax=0.0)
 end
 
-@testset "DIAG-05: LifeCycle OLG verbose @debug & non-convergence warning" begin
+@testset "DIAG-05: LifeCycle OLG verbose @info & non-convergence warning" begin
     m = LifeCycleOLG(; J=20, J_retire=15, survival=0.995,
                      income=_lc_det_income(), a_max=40.0, n_a=40,
                      beta=0.97, sigma=2.0, replacement=0.0, n_pop=0.0)
@@ -368,15 +368,13 @@ end
         lifecycle_steady_state(m; r_bounds=(-0.01, 0.15), tol=1e-4, max_iter=20, verbose=true)
     end
     @test ss.converged
-    @test any(l -> l.level == Logging.Debug && occursin("lifecycle bisection", string(l.message)), logs_ss)
-    @test !any(l -> l.level == Logging.Info, logs_ss)
+    @test any(l -> l.level == Logging.Info && occursin("lifecycle bisection", string(l.message)), logs_ss)
 
     logs_tr, _ = Test.collect_test_logs(min_level=Logging.Info) do
         lifecycle_transition(m, 0.9 * ss.K; H=6, ss=ss, max_iter=2, tol=1e-12, verbose=true)
     end
-    @test any(l -> l.level == Logging.Debug && occursin("lifecycle transition", string(l.message)), logs_tr)
+    @test any(l -> l.level == Logging.Info && occursin("lifecycle transition", string(l.message)), logs_tr)
     @test any(l -> l.level == Logging.Warn && occursin("did not converge", string(l.message)), logs_tr)
-    @test !any(l -> l.level == Logging.Info, logs_tr)
 end
 
 end # @testset "Life-Cycle OLG"

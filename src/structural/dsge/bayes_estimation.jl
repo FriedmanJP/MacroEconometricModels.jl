@@ -789,7 +789,7 @@ function posterior_mode(spec::_CompiledSpec{T}, data::AbstractMatrix,
                         trends::Union{Nothing,ObservationTrends{T}}=nothing,
                         transform::Bool=true,
                         optimizer=:lbfgs,
-                        f_reltol::Real=1e-8,
+                        f_reltol::Real=default_abstol(T),
                         max_iter::Int=500) where {T<:AbstractFloat}
     _require_estimable_spec(:posterior_mode, spec)
     prior = _build_bayes_prior(priors)

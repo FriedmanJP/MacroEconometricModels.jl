@@ -493,7 +493,7 @@ function estimate_mfvar(data::AbstractMatrix{T}, p::Int;
                         low_freq::Vector{Int}=Int[],
                         freq_ratio::Int=3,
                         aggregation::Union{Symbol,Vector{Symbol}}=:growth,
-                        n_draws::Int=1000, n_burn::Int=500,
+                        n_draws::Int=1000, burnin::Int=500,
                         prior::Symbol=:minnesota,
                         hyper::Union{Nothing,MinnesotaHyperparameters}=nothing,
                         varnames::Vector{String}=String[],
@@ -502,7 +502,7 @@ function estimate_mfvar(data::AbstractMatrix{T}, p::Int;
     rng = _resolve_repro_rng(rng, seed)
     p >= 1 || throw(ArgumentError("p must be at least 1, got $p"))
     n_draws >= 1 || throw(ArgumentError("n_draws must be positive"))
-    n_burn >= 0 || throw(ArgumentError("n_burn must be non-negative"))
+    burnin >= 0 || throw(ArgumentError("burnin must be non-negative"))
     prior in (:minnesota, :diffuse) ||
         throw(ArgumentError("prior must be :minnesota or :diffuse, got :$prior"))
     freq_ratio >= 1 || throw(ArgumentError("freq_ratio must be ≥ 1, got $freq_ratio"))
@@ -560,7 +560,7 @@ function estimate_mfvar(data::AbstractMatrix{T}, p::Int;
 
     any_low = !isempty(low_freq)
     kept = 0
-    for sweep in 1:(n_burn + n_draws)
+    for sweep in 1:(burnin + n_draws)
         B, Sigma = _mf_draw_niw(Z, p, prior, hyper_fixed, rng)
         if any_low
             Z = _mf_draw_states(dm, B, Sigma, is_low, weights, n, p, L, rng)
@@ -570,7 +570,7 @@ function estimate_mfvar(data::AbstractMatrix{T}, p::Int;
                 is_low[i] || (Z[:, i] = @view dm[:, i])
             end
         end
-        if sweep > n_burn
+        if sweep > burnin
             kept += 1
             B_out[kept, :, :] = B
             S_out[kept, :, :] = Sigma
@@ -584,7 +584,7 @@ function estimate_mfvar(data::AbstractMatrix{T}, p::Int;
     result = MFVARPosterior{T}(B_out, S_out, Z_out, dm, p, n, T_hf,
                               copy(low_freq), freq_ratio, aggs, vn)
     return _with_manifest(result, capture_manifest(; seed=seed,
-        settings=Dict{String,Any}("n_draws" => n_draws, "n_burn" => n_burn,
+        settings=Dict{String,Any}("n_draws" => n_draws, "burnin" => burnin,
                                   "prior" => String(prior), "freq_ratio" => freq_ratio)))
 end
 
@@ -599,8 +599,8 @@ Posterior mean and credible bands of the latent high-frequency paths. Returns a
 path reproduces the data exactly, so its bands are degenerate.
 """
 function latent_path(post::MFVARPosterior{T};
-                     quantile_levels::Vector{<:Real}=[0.16, 0.5, 0.84]) where {T<:AbstractFloat}
-    ql = T.(quantile_levels)
+                     quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO) where {T<:AbstractFloat}
+    ql = T.(_validate_quantiles(quantiles))
     mu = dropdims(mean(post.Z_draws; dims=1); dims=1)
     qs = Array{T,3}(undef, post.T_hf, post.n, length(ql))
     for q in eachindex(ql), j in 1:post.n, t in 1:post.T_hf

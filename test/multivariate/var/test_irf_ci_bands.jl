@@ -37,7 +37,7 @@ end
 
     # VAR bootstrap CI
     var_model = estimate_var(Y, 2)
-    var_irf = irf(var_model, H; method=:cholesky, ci_type=:bootstrap, reps=n_boot, rng=rng)
+    var_irf = irf(var_model, H; method=:cholesky, ci_method=:bootstrap, n_boot=n_boot, rng=rng)
     var_widths = var_irf.ci_upper .- var_irf.ci_lower
     @test size(var_widths) == (H, n, n)
     @test all(isfinite, var_widths)

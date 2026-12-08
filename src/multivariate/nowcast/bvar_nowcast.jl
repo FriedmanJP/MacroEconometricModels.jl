@@ -70,7 +70,7 @@ quarterly (observed every 3rd month). The BVAR is estimated on the complete
   in Bayesian VAR-Models. *Journal of Applied Econometrics* 12(2), 99-132.
 """
 function nowcast_bvar(Y::AbstractMatrix, nM::Int, nQ::Int;
-                      lags::Int=5, thresh::Real=1e-6,
+                      lags::Int=5, tol::Union{Nothing,Real}=nothing,
                       max_iter::Union{Int,Nothing}=nothing,
                       lambda0::Real=0.2, theta0::Real=1.0,
                       miu0::Real=1.0, alpha0::Real=2.0,
@@ -93,6 +93,7 @@ function nowcast_bvar(Y::AbstractMatrix, nM::Int, nQ::Int;
     end
 
     Tf = eltype(Y) <: AbstractFloat ? eltype(Y) : Float64
+    tol_eff = tol === nothing ? max(Tf(1e-6), default_abstol(Tf)) : Tf(tol)
     Ymat = Matrix{Tf}(Y)
 
     # Find the last complete row (no NaN)
@@ -160,7 +161,7 @@ function nowcast_bvar(Y::AbstractMatrix, nM::Int, nQ::Int;
     # left at 200 so existing fits are bit-identical.
     iters = max_iter === nothing ? (prior == :litterman ? 2000 : 200) : max_iter
     result = _minimize_unconstrained(obj, par0; method=:nelder_mead,
-                                     iterations=iters, f_reltol=Tf(thresh))
+                                     iterations=iters, f_reltol=tol_eff)
 
     par_opt = result.minimizer
     lambda_opt = exp(par_opt[1])

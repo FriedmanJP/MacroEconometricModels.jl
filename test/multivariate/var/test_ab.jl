@@ -209,8 +209,8 @@ const MEM = MacroEconometricModels
         L = cholesky_factor(model)
         B0 = svar_full.A \ svar_full.B
         @test B0 ≉ L atol = 1e-3
-        ir = irf(model, 4; method=:ab, pattern=pat, ci_type=:theoretical,
-                 reps=FAST ? 8 : 16, n_starts=1, rng=Xoshiro(74282))
+        ir = irf(model, 4; method=:ab, pattern=pat, ci_method=:theoretical,
+                 n_boot=FAST ? 8 : 16, n_starts=1, rng=Xoshiro(74282))
         @test ir.ci_type === :theoretical
         @test ir.values[1, :, :] ≉ L atol = 1e-3
         @test all(ir.ci_lower .<= ir.values .+ sqrt(eps(T)))

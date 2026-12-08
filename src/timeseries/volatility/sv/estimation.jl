@@ -417,9 +417,9 @@ println("φ = ", mean(model.phi_post))
 ```
 """
 function estimate_sv(y::AbstractVector{T};
-                     n_samples::Int=2000, burnin::Int=1000,
+                     n_draws::Int=2000, burnin::Int=1000,
                      dist::Symbol=:normal, leverage::Bool=false,
-                     quantile_levels::Vector{<:Real}=DEFAULT_QUANTILES_MACRO,
+                     quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO,
                      seed::Union{Integer,Nothing}=nothing,
                      rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
@@ -427,7 +427,7 @@ function estimate_sv(y::AbstractVector{T};
     n = length(y)
     n < 20 && throw(ArgumentError("Need at least 20 observations for SV model, got $n"))
     y_vec = Vector{T}(y)
-    ql = T.(_validate_quantiles(quantile_levels))
+    ql = T.(_validate_quantiles(quantiles))
 
     # Offset constant for log transformation (avoid log(0))
     c = T(1e-5)
@@ -445,13 +445,13 @@ function estimate_sv(y::AbstractVector{T};
     lambda = ones(T, n)  # scale mixture variables for Student-t
 
     # Storage
-    total_iters = burnin + n_samples
-    mu_draws = Vector{T}(undef, n_samples)
-    phi_draws = Vector{T}(undef, n_samples)
-    sigma_eta_draws = Vector{T}(undef, n_samples)
+    total_iters = burnin + n_draws
+    mu_draws = Vector{T}(undef, n_draws)
+    phi_draws = Vector{T}(undef, n_draws)
+    sigma_eta_draws = Vector{T}(undef, n_draws)
     # Internal transposed buffer: column writes are contiguous (Julia is
-    # column-major); transposed to the public (n_samples x n) shape after the loop
-    h_buf = Matrix{T}(undef, n, n_samples)
+    # column-major); transposed to the public (n_draws x n) shape after the loop
+    h_buf = Matrix{T}(undef, n, n_draws)
 
     # Pre-allocate MCMC workspace buffers
     s_buf = Vector{Int}(undef, n)
@@ -525,11 +525,11 @@ function estimate_sv(y::AbstractVector{T};
     _check_mcmc_health(hcat(mu_draws, phi_draws, sigma_eta_draws), "estimate_sv")
 
     result = SVModel(y_vec, h_draws, mu_draws, phi_draws, sigma_eta_draws,
-                     vol_mean, vol_quantiles, ql, dist, leverage, n_samples)
+                     vol_mean, vol_quantiles, ql, dist, leverage, n_draws)
     return _with_manifest(result, capture_manifest(; seed=seed,
-        settings=Dict{String,Any}("n_samples" => n_samples, "burnin" => burnin,
+        settings=Dict{String,Any}("n_draws" => n_draws, "burnin" => burnin,
                                   "dist" => String(dist), "leverage" => leverage,
-                                  "quantile_levels" => Vector{Float64}(ql))))
+                                  "quantiles" => Vector{Float64}(ql))))
 end
 
 estimate_sv(y::AbstractVector; kwargs...) = estimate_sv(Float64.(y); kwargs...)

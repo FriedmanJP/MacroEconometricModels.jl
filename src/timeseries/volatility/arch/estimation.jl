@@ -182,7 +182,7 @@ function estimate_arch(y::AbstractVector{T}, q::Int; method::Symbol=:mle, max_it
     result1 = _minimize_unconstrained(obj, params_init; method=:nelder_mead, iterations=nm_iters)
 
     # Stage 2: LBFGS refinement (single-pass ForwardDiff + DiffResults)
-    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=T(1e-8))
+    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=default_abstol(T))
 
     params_opt = result.minimizer
     mu = params_opt[1]

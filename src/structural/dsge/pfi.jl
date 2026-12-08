@@ -205,7 +205,7 @@ coefficients via least squares.
   `:nonlinear` = Newton-solve the residuals at the quadrature shock)
 - `threaded::Bool=true`: multi-thread the per-node Euler solve **and** the
   expectation quadrature
-- `verbose::Bool=false`: emit per-iteration `@debug` progress
+- `verbose::Bool=false`: emit per-iteration `@info` progress when `true` (`@debug` otherwise)
 - `initial_coeffs`: optional `n_vars × n_basis` warm-start coefficients
 """
 function pfi_solver(spec::_CompiledSpec{T};
@@ -215,7 +215,7 @@ function pfi_solver(spec::_CompiledSpec{T};
                     quadrature::Symbol=:auto,
                     n_quad::Int=5,
                     scale::Real=3.0,
-                    tol::Real=1e-8,
+                    tol::Real=default_abstol(T),
                     max_iter::Int=500,
                     damping::Real=1.0,
                     anderson_m::Int=0,
@@ -428,9 +428,9 @@ function pfi_solver(spec::_CompiledSpec{T};
         sup_norm = maximum(abs.(y_updated_nodes .- y_current_nodes))
 
         if verbose
-            let _msg = "PFI iteration $k: sup-norm = $(sup_norm)"
-                with_min_level(() -> @debug(_msg), Logging.Debug)
-            end
+            @info "PFI iteration $k: sup-norm = $(sup_norm)"
+        elseif get_log_level() <= Logging.Debug
+            with_min_level(() -> @debug("PFI iteration $k: sup-norm = $(sup_norm)"), Logging.Debug)
         else
             @debug "PFI iteration $k: sup-norm = $(sup_norm)"
         end

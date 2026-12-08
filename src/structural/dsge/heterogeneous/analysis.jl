@@ -193,7 +193,7 @@ IRF sequence `h[k]` of the output: the impact (`h=1`) is the direct feed-through
 `linear_solution` would return.
 """
 function irf(sol::HADSGESolution{T}, horizon::Int;
-             ci_type::Symbol=:none, kwargs...) where {T<:AbstractFloat}
+             ci_method::Symbol=:none, kwargs...) where {T<:AbstractFloat}
     horizon <= 0 && throw(ArgumentError("horizon must be positive; got $horizon"))
     lsol = sol.linear_solution
     G1 = lsol.G1
@@ -224,7 +224,7 @@ function irf(sol::HADSGESolution{T}, horizon::Int;
     ci_lower = zeros(T, horizon, n_out, n_shocks)
     ci_upper = zeros(T, horizon, n_out, n_shocks)
     return ImpulseResponse{T}(point_irf, ci_lower, ci_upper, horizon,
-                              var_names, shock_names, ci_type)
+                              var_names, shock_names, ci_method)
 end
 
 """

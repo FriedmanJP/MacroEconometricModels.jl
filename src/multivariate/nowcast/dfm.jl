@@ -47,7 +47,7 @@ are quarterly variables (observed every 3rd month, NaN otherwise).
 function nowcast_dfm(Y::AbstractMatrix, nM::Int, nQ::Int;
                      r::Int=2, p::Int=1, idio::Symbol=:ar1,
                      blocks::Union{Matrix{Int},Nothing}=nothing,
-                     max_iter::Int=100, thresh::Real=1e-4,
+                     max_iter::Int=100, tol::Union{Nothing,Real}=nothing,
                      dates::Union{Nothing,Vector{String}}=nothing)
     T_obs, N = size(Y)
     N == nM + nQ || throw(ArgumentError("nM ($nM) + nQ ($nQ) must equal number of columns ($N)"))
@@ -56,6 +56,7 @@ function nowcast_dfm(Y::AbstractMatrix, nM::Int, nQ::Int;
     idio ∈ (:ar1, :iid) || throw(ArgumentError("idio must be :ar1 or :iid, got $idio"))
 
     Tf = eltype(Y) <: AbstractFloat ? eltype(Y) : Float64
+    tol_eff = tol === nothing ? max(Tf(1e-4), default_abstol(Tf)) : Tf(tol)
     Ymat = Matrix{Tf}(Y)
 
     # Default block structure: single block for all variables
@@ -101,7 +102,7 @@ function nowcast_dfm(Y::AbstractMatrix, nM::Int, nQ::Int;
 
         # Check convergence
         if iter > 1
-            if _em_converged(loglik_new, prev_loglik, Tf(thresh); warn=!warned_dec)
+            if _em_converged(loglik_new, prev_loglik, tol_eff; warn=!warned_dec)
                 loglik = loglik_new
                 n_iter = iter
                 converged = true

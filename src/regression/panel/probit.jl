@@ -54,7 +54,7 @@ m_re = estimate_xtprobit(pd, :y, [:x1, :x2]; model=:re)
 """
 function estimate_xtprobit(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{Symbol};
                            model::Symbol=:pooled, cov_type::Symbol=:cluster,
-                           maxiter::Int=200, tol::Real=1e-8,
+                           max_iter::Int=200, tol::Real=default_abstol(T),
                            n_quadrature::Int=12) where {T<:AbstractFloat}
     model in (:pooled, :re, :cre) ||
         throw(ArgumentError("model must be :pooled, :re, or :cre; got :$model (no FE probit — incidental parameters problem)"))
@@ -84,11 +84,11 @@ function estimate_xtprobit(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{S
     N = length(unique_groups)
 
     if model == :pooled
-        return _xtprobit_pooled(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol); depvar_name=string(depvar))
+        return _xtprobit_pooled(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, max_iter, T(tol); depvar_name=string(depvar))
     elseif model == :re
-        return _xtprobit_re(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol), n_quadrature; depvar_name=string(depvar))
+        return _xtprobit_re(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, max_iter, T(tol), n_quadrature; depvar_name=string(depvar))
     elseif model == :cre
-        return _xtprobit_cre(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol), n_quadrature; depvar_name=string(depvar))
+        return _xtprobit_cre(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, max_iter, T(tol), n_quadrature; depvar_name=string(depvar))
     end
 end
 
@@ -105,7 +105,7 @@ function _xtprobit_pooled(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     k_full = k + 1
     vn = vcat(["_cons"], [String(v) for v in indepvars])
 
-    beta, mu, w, loglik_val, converged, iterations = _irls_probit(y, X_c; maxiter=maxiter, tol=tol)
+    beta, mu, w, loglik_val, converged, iterations = _irls_probit(y, X_c; max_iter=maxiter, tol=tol)
     converged || _warn_nonconvergence("estimate_xtprobit (:pooled)", iterations, maxiter)
 
     p_bar = clamp(mean(y), T(1e-10), one(T) - T(1e-10))
@@ -217,7 +217,7 @@ function _xtprobit_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
 
     nodes, weights = _gauss_hermite_nodes_weights(n_quadrature)
 
-    beta_init, _, _, _, _, _ = _irls_probit(y, X_c; maxiter=50, tol=T(1e-6))
+    beta_init, _, _, _, _, _ = _irls_probit(y, X_c; max_iter=50, tol=max(T(1e-6), default_abstol(T)))
     theta = vcat(beta_init, zero(T))
 
     loglik_old = T(-Inf)
@@ -379,7 +379,7 @@ function _xtprobit_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
 
     nodes, weights = _gauss_hermite_nodes_weights(n_quadrature)
 
-    beta_init, _, _, _, _, _ = _irls_probit(y, X_c; maxiter=50, tol=T(1e-6))
+    beta_init, _, _, _, _, _ = _irls_probit(y, X_c; max_iter=50, tol=max(T(1e-6), default_abstol(T)))
     theta = vcat(beta_init, zero(T))
 
     loglik_old = T(-Inf)

@@ -13,7 +13,7 @@ end
         n = 80
         y = randn(Xoshiro(5), n)
         X = hcat(ones(n - 1), y[1:n-1])
-        ht = hansen_linearity_test(y[2:end], X, y[1:n-1]; reps=20,
+        ht = hansen_linearity_test(y[2:end], X, y[1:n-1]; n_boot=20,
                                    rng=Xoshiro(6))
         ht2 = _assert_roundtrip(ht)
         _assert_report_equal(ht, ht2)
@@ -29,8 +29,8 @@ end
         _assert_plot_equal(m, m2)
         @test m2.sel_pvalues isa NTuple{3,Float64}
         @test coef(m2) == coef(m)
-        f1 = forecast(m, 4; reps=30, rng=Xoshiro(9))
-        f2 = forecast(m2, 4; reps=30, rng=Xoshiro(9))
+        f1 = forecast(m, 4; n_sim=30, rng=Xoshiro(9))
+        f2 = forecast(m2, 4; n_sim=30, rng=Xoshiro(9))
         @test f1.forecast == f2.forecast
         @test sprint(io -> refs(io, m)) == sprint(io -> refs(io, m2))
         @test _from_serializable_is_generic(STARForecast)
@@ -48,8 +48,8 @@ end
         _assert_plot_equal(m, m2)
         @test coef(m2) == coef(m)
         @test fitted(m2) == fitted(m)
-        f1 = forecast(m, 4; reps=30, rng=Xoshiro(10))
-        f2 = forecast(m2, 4; reps=30, rng=Xoshiro(10))
+        f1 = forecast(m, 4; n_sim=30, rng=Xoshiro(10))
+        f2 = forecast(m2, 4; n_sim=30, rng=Xoshiro(10))
         @test f1.forecast == f2.forecast
         @test sprint(io -> refs(io, m)) == sprint(io -> refs(io, m2))
         let path = joinpath(mktempdir(), "msreg.jld2")
@@ -57,7 +57,7 @@ end
             m3 = load_model(path)
             @test m3 isa MSRegModel{Float64}
             @test sprint(show, m3) == sprint(show, m)
-            @test forecast(m3, 4; reps=30, rng=Xoshiro(10)).forecast == f1.forecast
+            @test forecast(m3, 4; n_sim=30, rng=Xoshiro(10)).forecast == f1.forecast
         end
         @test _from_serializable_is_generic(MSForecast)
         f1b = _assert_roundtrip(f1)
@@ -73,7 +73,7 @@ end
         y[t] = (y[t-1] <= 0 ? 0.3 : 0.7) * y[t-1] + 0.4 * randn(rng)
     end
     m = estimate_setar(y, 1, 1; linearity=false)
-    fc = forecast(m, 4; reps=20, rng=Xoshiro(6))
+    fc = forecast(m, 4; n_sim=20, rng=Xoshiro(6))
     @test _from_serializable_is_generic(ThresholdForecast)
     fc2 = _assert_roundtrip(fc)
     _assert_consumers(fc, fc2)

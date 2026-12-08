@@ -994,7 +994,7 @@ function historical_decomposition(
 end
 
 """
-    forecast(m::CointegratedGDFM, h; ci_method=:none, reps=200, conf_level=DEFAULT_CI_MACRO, rng=Random.default_rng(), seed=nothing) -> FactorForecast
+    forecast(m::CointegratedGDFM, h; ci_method=:none, n_boot=200, conf_level=DEFAULT_CI_MACRO, rng=Random.default_rng(), seed=nothing) -> FactorForecast
 
 Forecast panel variables `h` steps ahead in levels from a [`CointegratedGDFM`](@ref),
 preserving long-run cointegrating relationships by iterating differenced level MA
@@ -1005,7 +1005,7 @@ function forecast(
     m::CointegratedGDFM{T},
     h::Int;
     ci_method::Symbol=:none,
-    reps::Int=200,
+    n_boot::Int=200,
     conf_level::Real=DEFAULT_CI_MACRO,
     rng::AbstractRNG=Random.default_rng(),
     seed::Union{Integer,Nothing}=nothing,
@@ -1082,15 +1082,15 @@ function forecast(
     end
 
     # :bootstrap — resample structural shocks and idiosyncratic residuals
-    reps >= 1 || throw(ArgumentError("reps must be >= 1, got $reps"))
+    n_boot >= 1 || throw(ArgumentError("n_boot must be >= 1, got $n_boot"))
     shocks_c = m.shocks .- mean(m.shocks; dims=1)
     idio_c = m.idiosyncratic .- mean(m.idiosyncratic; dims=1)
-    F_boot = zeros(T, reps, h, q)
-    X_boot = zeros(T, reps, h, N)
-    boot_seeds = rand(rng, UInt64, reps)
-    nw = _should_thread() ? max(1, min(reps, Threads.nthreads())) : 1
+    F_boot = zeros(T, n_boot, h, q)
+    X_boot = zeros(T, n_boot, h, N)
+    boot_seeds = rand(rng, UInt64, n_boot)
+    nw = _should_thread() ? max(1, min(n_boot, Threads.nthreads())) : 1
     eta_pool = [Matrix{T}(undef, h, q) for _ in 1:nw]
-    _parallel_for_worksteal(reps) do b, w
+    _parallel_for_worksteal(n_boot) do b, w
         local_rng = Random.Xoshiro(boot_seeds[b])
         eta_path = eta_pool[w]
         @inbounds for step in 1:h

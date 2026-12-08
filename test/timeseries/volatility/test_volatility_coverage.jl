@@ -36,7 +36,7 @@ end
     n = 100
     y = randn(rng, n) .* exp.(cumsum(0.15 .* randn(rng, n)) ./ 2)
 
-    m = estimate_sv(y; n_samples=(FAST ? 20 : 40), burnin=(FAST ? 10 : 20), leverage=true)
+    m = estimate_sv(y; n_draws=(FAST ? 20 : 40), burnin=(FAST ? 10 : 20), leverage=true)
 
     @test m isa SVModel{Float64}
     @test m.leverage == true
@@ -69,7 +69,7 @@ end
     n = 100
     y = randn(rng, n) .* exp.(cumsum(0.1 .* randn(rng, n)) ./ 2)
 
-    m = estimate_sv(y; n_samples=(FAST ? 20 : 40), burnin=(FAST ? 10 : 20), dist=:studentt)
+    m = estimate_sv(y; n_draws=(FAST ? 20 : 40), burnin=(FAST ? 10 : 20), dist=:studentt)
 
     @test m isa SVModel{Float64}
     @test m.dist == :studentt
@@ -100,7 +100,7 @@ end
     n = 100
     y = randn(rng, n) .* exp.(cumsum(0.12 .* randn(rng, n)) ./ 2)
 
-    m = estimate_sv(y; n_samples=(FAST ? 15 : 30), burnin=(FAST ? 8 : 15), dist=:studentt, leverage=true)
+    m = estimate_sv(y; n_draws=(FAST ? 15 : 30), burnin=(FAST ? 8 : 15), dist=:studentt, leverage=true)
 
     @test m.leverage == true
     @test m.dist == :studentt

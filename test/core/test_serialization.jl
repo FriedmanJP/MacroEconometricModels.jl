@@ -198,7 +198,7 @@ end
         _cover(estimate_garch_midas(randn(Xoshiro(38), 400),
                                                randn(Xoshiro(39), 400); K=12, m_freq=22))
         _cover(estimate_dcc(randn(Xoshiro(40), 250, 2)))
-        _cover(estimate_sv(yv[1:150]; n_samples=20, burnin=10))
+        _cover(estimate_sv(yv[1:150]; n_draws=20, burnin=10))
     end
 
     @testset "factor / FAVAR" begin
@@ -1180,7 +1180,7 @@ end
     # QFM-06: QuantileFactorPanelModel
     Y_qp = randn(Xoshiro(888), 15, 25)
     W_qp = randn(Xoshiro(8881), 15, 25, 2)
-    m_qp = estimate_xtqreg_factors(Y_qp, W_qp, 1, 0.5; maxiter=20, seed=3)
+    m_qp = estimate_xtqreg_factors(Y_qp, W_qp, 1, 0.5; max_iter=20, seed=3)
     @test m_qp isa QuantileFactorPanelModel
     m_qp2 = _cover(m_qp)
     @test m_qp2.beta == m_qp.beta && m_qp2.tau == m_qp.tau
@@ -1314,7 +1314,7 @@ end
 
     # QFM-08 (#890): QuantileVARModel, QuantileImpulseResponse, QuantileFAVAR, VBQuantileFAVAR
     Y_qv = randn(Xoshiro(890), 80, 2)
-    qv_r = estimate_qvar(Y_qv, 1, [0.10, 0.50, 0.90]; se=:none, seed=2)
+    qv_r = estimate_qvar(Y_qv, 1, [0.10, 0.50, 0.90]; cov_type=:none, seed=2)
     @test qv_r isa QuantileVARModel
     qv_r2 = _cover(qv_r)
     @test qv_r2.taus == qv_r.taus && qv_r2.B_list == qv_r.B_list

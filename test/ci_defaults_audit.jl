@@ -153,15 +153,15 @@ const MEM = MacroEconometricModels
         m68 = estimate_setar(y, 1, 1; linearity=false)
         @test m68.gamma_ci_level == 0.68
         @test default_ci_level(m68) == 0.68
-        m90 = estimate_setar(y, 1, 1; linearity=false, ci_level=0.90)
-        m95 = estimate_setar(y, 1, 1; linearity=false, ci_level=0.95)
+        m90 = estimate_setar(y, 1, 1; linearity=false, conf_level=0.90)
+        m95 = estimate_setar(y, 1, 1; linearity=false, conf_level=0.95)
         @test (m68.gamma_ci[2] - m68.gamma_ci[1]) <= (m90.gamma_ci[2] - m90.gamma_ci[1]) <=
               (m95.gamma_ci[2] - m95.gamma_ci[1])
 
         ci_def = confint(m68)
         ci_95 = confint(m68; level=0.95)
         @test all((ci_def[:, 2] .- ci_def[:, 1]) .< (ci_95[:, 2] .- ci_95[:, 1]))
-        fc = forecast(m68, 3; reps=40, rng=Xoshiro(94202))
+        fc = forecast(m68, 3; n_sim=40, rng=Xoshiro(94202))
         @test fc.conf_level == 0.68
     end
 
@@ -190,7 +190,7 @@ const MEM = MacroEconometricModels
         @test df_def.ci_lower ≈ ci_90[:, 1]
         @test df_def.ci_upper ≈ ci_90[:, 2]
 
-        q_95 = estimate_qreg(y, X, 0.5; alpha=0.05)
+        q_95 = estimate_qreg(y, X, 0.5; conf_level=0.95)
         @test q_95.alpha ≈ 0.05
         @test default_ci_level(q_95) ≈ 0.95
         df_95 = DataFrame(q_95)

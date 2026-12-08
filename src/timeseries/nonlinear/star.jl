@@ -262,7 +262,8 @@ function estimate_star(y::AbstractVector, p::Int; s=nothing, d::Int=1,
     theta_hat = theta0
     try
         res = _minimize_unconstrained(obj, theta0;
-            method=:lbfgs, ad=:forward, f_reltol=1e-10, g_tol=1e-8, iterations=max_iter)
+            method=:lbfgs, ad=:forward, f_reltol=max(T(1e-10), default_abstol(T)),
+            g_tol=default_abstol(T), iterations=max_iter)
         theta_hat = res.minimizer
         iters = res.iterations
         converged = res.converged
@@ -470,17 +471,17 @@ paths, drawing residuals with replacement from the fitted residuals at each step
 Only self-exciting models (`sₜ = y_{t-d}`) are supported; a model fit with an
 external transition variable would require its future path. Returns a
 [`STARForecast`](@ref) with the mean path, per-horizon standard deviations, and
-central `level` percentile bands (default 68%).
+central `conf_level` percentile bands (default 68%).
 """
-function forecast(m::STARModel{T}, h::Int; reps::Int=1000,
-                  level::Real=DEFAULT_CI_MACRO,
+function forecast(m::STARModel{T}, h::Int; n_sim::Int=1000,
+                  conf_level::Real=DEFAULT_CI_MACRO,
                   seed::Union{Integer,Nothing}=nothing,
                   rng::Random.AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     startswith(m.sname, "y[t-") || throw(ArgumentError(
         "forecast is only defined for self-exciting STAR models (sₜ = y_{t-d})."))
     h >= 1 || throw(ArgumentError("horizon h must be ≥ 1."))
-    _validate_conf_level(level)
+    lv = _validate_conf_level(conf_level)
 
     p = m.p; d = m.d
     # Reconstruct the observed history: z[:,1] is the constant, z[1, 2:end] are the
@@ -488,9 +489,9 @@ function forecast(m::STARModel{T}, h::Int; reps::Int=1000,
     hist0 = vcat(m.z[1, 2:end][end:-1:1], m.y)   # length = p + n
     resids = m.residuals
 
-    paths = Matrix{T}(undef, reps, h)
-    path_seeds = rand(rng, UInt64, reps)
-    _parallel_for(reps) do r
+    paths = Matrix{T}(undef, n_sim, h)
+    path_seeds = rand(rng, UInt64, n_sim)
+    _parallel_for(n_sim) do r
         local_rng = Random.Xoshiro(path_seeds[r])
         hist = copy(hist0)
         zt = Vector{T}(undef, p + 1)
@@ -509,13 +510,13 @@ function forecast(m::STARModel{T}, h::Int; reps::Int=1000,
         end
     end
 
-    alpha = (1 - level) / 2
+    alpha = (1 - lv) / 2
     fmean = vec(mean(paths; dims=1))
     fse = vec(std(paths; dims=1))
     lo = T[Statistics.quantile(view(paths, :, s), alpha) for s in 1:h]
     hi = T[Statistics.quantile(view(paths, :, s), 1 - alpha) for s in 1:h]
-    result = STARForecast{T}(fmean, lo, hi, fse, h, T(level), reps)
+    result = STARForecast{T}(fmean, lo, hi, fse, h, T(lv), n_sim)
     return _with_manifest(result, capture_manifest(; seed=seed, rng=rng, data=m,
-        settings=Dict{String,Any}("reps" => reps, "level" => Float64(level),
+        settings=Dict{String,Any}("n_sim" => n_sim, "conf_level" => Float64(lv),
                                   "h" => h)))
 end

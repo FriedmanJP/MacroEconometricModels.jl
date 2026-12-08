@@ -198,7 +198,7 @@ of:
 - `model`: Estimated VAR model
 - `h`: Forecast horizon (number of steps ahead)
 - `ci_method`: `:bootstrap` (default), `:analytic`, or `:none`
-- `reps`: Number of bootstrap replications (default 500)
+- `n_boot`: Number of bootstrap replications (default 500)
 - `conf_level`: Confidence level for intervals (default `0.68`, `DEFAULT_CI_MACRO`)
 - `stationary_only`: reject bootstrap draws whose re-estimated companion matrix is
   non-stationary (default `false`)
@@ -215,7 +215,7 @@ fc = forecast(model, 12)  # 12-step ahead forecast with bootstrap-B CIs
 """
 function forecast(model::VARModel{T}, h::Int;
                   ci_method::Symbol=:bootstrap,
-                  reps::Int=500,
+                  n_boot::Int=500,
                   conf_level::Real=DEFAULT_CI_MACRO,
                   stationary_only::Bool=false,
                   rng::AbstractRNG=Random.default_rng(),
@@ -238,12 +238,12 @@ function forecast(model::VARModel{T}, h::Int;
         T_eff = effective_nobs(model)
         Y_init = model.Y[1:p, :]                     # first p obs seed the pseudo-sample
         last_p = model.Y[(end - p + 1):end, :]       # true origin for the forward path
-        sim = Array{T,3}(undef, reps, h, n)
+        sim = Array{T,3}(undef, n_boot, h, n)
 
         rep = 0
         attempts = 0
-        max_attempts = stationary_only ? 20 * reps : reps
-        while rep < reps && attempts < max_attempts
+        max_attempts = stationary_only ? 20 * n_boot : n_boot
+        while rep < n_boot && attempts < max_attempts
             attempts += 1
             # Bootstrap-B: rebuild a pseudo-sample from the point estimate, re-estimate.
             U_boot = model.U[rand(rng, 1:T_eff, T_eff), :]
@@ -259,8 +259,8 @@ function forecast(model::VARModel{T}, h::Int;
             rep += 1
             @inbounds sim[rep, :, :] = @view path[(p + 1):(p + h), :]
         end
-        if rep < reps
-            @warn "Only $rep/$reps $(stationary_only ? "stationary " : "")bootstrap forecast draws obtained after $attempts attempts"
+        if rep < n_boot
+            @warn "Only $rep/$n_boot $(stationary_only ? "stationary " : "")bootstrap forecast draws obtained after $attempts attempts"
             sim = sim[1:max(rep, 1), :, :]
         end
         sim_draws = sim  # retain for panel-space quantile mapping (#524)

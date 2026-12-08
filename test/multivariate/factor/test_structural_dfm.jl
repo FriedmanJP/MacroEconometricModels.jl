@@ -804,7 +804,7 @@ using MacroEconometricModels
         @test sdfm_tvv.Q' * sdfm_tvv.Q ≈ I(q) atol=1e-8
         sdfm_sv = estimate_structural_dfm(X, q; r=2, identification=:sv_em, p=1, H=8,
             standardize=false, rng=Random.Xoshiro(831),
-            id_kwargs=(maxiter=5, gibbs_draws=10, gibbs_burn=1, b_iter=1))
+            id_kwargs=(max_iter=5, gibbs_draws=10, gibbs_burn=1, b_iter=1))
         @test sdfm_sv.identification === :sv_em
         @test sdfm_sv.Q' * sdfm_sv.Q ≈ I(q) atol=1e-8
     end
@@ -961,7 +961,7 @@ using MacroEconometricModels
         X, q = make_sdfm_data(; T_obs=120, N=12, q=2, seed=714)
         sdfm = estimate_structural_dfm(X, q; r=2, identification=:cholesky,
             p=1, H=10, standardize=false)
-        ir = irf(sdfm, 10; ci_type=:bootstrap, reps=50, rng=Random.Xoshiro(1))
+        ir = irf(sdfm, 10; ci_method=:bootstrap, n_boot=50, rng=Random.Xoshiro(1))
         @test ir.ci_type === :bootstrap
         @test size(ir._draws) == (50, 10, 12, 2)
         # T159: kept — band containment + seed determinism below guard values and bands.
@@ -969,16 +969,16 @@ using MacroEconometricModels
         @test all(isfinite, ir.ci_lower)
         @test all(isfinite, ir.ci_upper)  # T159: (see containment note above)
         @test all(ir.ci_lower .<= ir.values .<= ir.ci_upper)
-        ir2 = irf(sdfm, 10; ci_type=:bootstrap, reps=50, rng=Random.Xoshiro(1))
+        ir2 = irf(sdfm, 10; ci_method=:bootstrap, n_boot=50, rng=Random.Xoshiro(1))
         @test ir.ci_lower == ir2.ci_lower
         @test ir.ci_upper == ir2.ci_upper
         for sch in (:iid, :wild, :block)
-            ir_s = irf(sdfm, 6; ci_type=:bootstrap, reps=8, bootstrap=sch,
+            ir_s = irf(sdfm, 6; ci_method=:bootstrap, n_boot=8, bootstrap=sch,
                 rng=Random.Xoshiro(2))
             @test ir_s.ci_type === :bootstrap
             @test size(ir_s._draws, 1) == 8
         end
-        fv = irf(sdfm.factor_var, 10; ci_type=:bootstrap, reps=30,
+        fv = irf(sdfm.factor_var, 10; ci_method=:bootstrap, n_boot=30,
             rng=Random.Xoshiro(3))
         pan = sdfm_panel_irf(sdfm, fv)
         @test pan.ci_type === :bootstrap
@@ -1014,7 +1014,7 @@ using MacroEconometricModels
         end
         sdfm = estimate_structural_dfm(X, q; r=rstat, method=:fglr,
             identification=:cholesky, order=[1, 2], p=1, H=10, standardize=false)
-        ir = irf(sdfm, 10; ci_type=:bootstrap, reps=200, conf_level=0.90,
+        ir = irf(sdfm, 10; ci_method=:bootstrap, n_boot=200, conf_level=0.90,
             rng=Random.Xoshiro(714200))
         aligned = copy(true_irf)
         for j in 1:q
@@ -1052,7 +1052,7 @@ using MacroEconometricModels
         @test size(fc.observables) == (6, N)
         # T159: == bootstrap-point pin below guards the analytic point.
         @test all(isfinite, fc.observables)
-        fcb = forecast(sdfm_c, 6; ci_method=:bootstrap, reps=40,
+        fcb = forecast(sdfm_c, 6; ci_method=:bootstrap, n_boot=40,
             rng=Random.Xoshiro(7163))
         @test all(fcb.observables_lower .<= fcb.observables .<= fcb.observables_upper)
         @test fc.observables == fcb.observables  # T159: bootstrap reuses the analytic point (bit-exact, observed 0.0)
@@ -1175,7 +1175,7 @@ using MacroEconometricModels
             @test sum(fv.proportions[i, :, h]) ≈ 1.0 atol=1e-10
         end
         for sch in (:iid, :wild, :block)
-            irb = irf(sdfm_2step, 6; ci_type=:bootstrap, reps=10, bootstrap=sch, rng=Random.Xoshiro(7))
+            irb = irf(sdfm_2step, 6; ci_method=:bootstrap, n_boot=10, bootstrap=sch, rng=Random.Xoshiro(7))
             @test irb.ci_type === :bootstrap
             @test all(irb.ci_lower .<= irb.values .<= irb.ci_upper)
         end

@@ -151,11 +151,11 @@ end
         end
     end
 
-    @testset "print_table works in all backends" begin
+    @testset "report works in all backends for IRF" begin
         irf_result = irf(m, 10)
         _with_each_backend() do be
             buf = IOBuffer()
-            print_table(buf, irf_result, 1, 1)
+            report(buf, irf_result)
             out = String(take!(buf))
             @test length(out) > 0
         end

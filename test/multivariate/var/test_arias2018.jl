@@ -2276,11 +2276,11 @@ end
     mt = median_target(a)
     @test any(Q -> Q === mt.Q, a.Q_draws)
     @test mt.irf ≈ a.irf_draws[mt.index, :, :, :]
-    lo, hi = joint_band(a; level=0.68)
+    lo, hi = joint_band(a; conf_level=0.68)
     @test all(lo .<= mt.irf .<= hi)
     mm = modal_model(a)
     @test any(Q -> Q === mm.Q, a.Q_draws)
-    slo, shi = sup_t_band(a; level=0.68)
+    slo, shi = sup_t_band(a; conf_level=0.68)
     @test all(slo .<= shi)
     H = 5
     fv = fevd(model, a, H)

@@ -210,7 +210,7 @@ function ic_criteria_qfm(X::AbstractMatrix{T}, r_max::Int, tau::Real=0.5;
     X_proc = std_flag ? _qfm_standardize(X_orig, rob_flag)[1] : X_orig
 
     # Fit r_max model once for rank-minimization & k = r_max check loss
-    qfm_max = _suppress_warnings(() -> estimate_qfm(X_orig, r_max, tau_T; method=method, fit_kw..., se=:none))
+    qfm_max = _suppress_warnings(() -> estimate_qfm(X_orig, r_max, tau_T; method=method, fit_kw..., cov_type=:none))
     sigma_sq = copy(qfm_max.sigma_sq)
 
     L_NT = min(sqrt(T(N)), sqrt(T(T_obs)))
@@ -232,7 +232,7 @@ function ic_criteria_qfm(X::AbstractMatrix{T}, r_max::Int, tau::Real=0.5;
 
     for k in 1:r_max
         qfm_k = k < r_max ?
-            _suppress_warnings(() -> estimate_qfm(X_orig, k, tau_T; method=method, fit_kw..., se=:none)) :
+            _suppress_warnings(() -> estimate_qfm(X_orig, k, tau_T; method=method, fit_kw..., cov_type=:none)) :
             qfm_max
         best_obj = qfm_k.objective
         best_F = qfm_k.factors

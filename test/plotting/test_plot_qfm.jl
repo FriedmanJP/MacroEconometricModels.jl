@@ -40,8 +40,8 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
     end
 
     @testset "QuantileFactorModel" begin
-        qfm = estimate_qfm(X, 2, 0.25; varnames=vnames, se=:none, seed=11)
-        qfm_se = estimate_qfm(X, 2, 0.25; varnames=vnames, se=:asymptotic, hac_bandwidth=0, seed=11)
+        qfm = estimate_qfm(X, 2, 0.25; varnames=vnames, cov_type=:none, seed=11)
+        qfm_se = estimate_qfm(X, 2, 0.25; varnames=vnames, cov_type=:asymptotic, hac_bandwidth=0, seed=11)
 
         for mod in (qfm, qfm_se), v in (:factors, :loadings, :variance, :scree)
             p = plot_result(mod; view=v)
@@ -115,14 +115,14 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
         @test occursin("Showing 2 of 3", p_cap.html)
 
         # Single-tau grid + SE bands on loadings
-        grid_1 = estimate_qfm(X, 2, [0.5]; varnames=vnames, se=:asymptotic, hac_bandwidth=0, seed=22)
+        grid_1 = estimate_qfm(X, 2, [0.5]; varnames=vnames, cov_type=:asymptotic, hac_bandwidth=0, seed=22)
         for v in (:factors, :loadings, :ic)
             check_plot(plot_result(grid_1; view=v))
         end
 
         # Hostile varnames & NaN -> null
         grid_se = estimate_qfm(X, 2, [0.1, 0.9]; varnames=vcat([HOSTILE_NAME], vnames[2:end]),
-                               se=:asymptotic, hac_bandwidth=0, seed=23)
+                               cov_type=:asymptotic, hac_bandwidth=0, seed=23)
         p_h = plot_result(grid_se; view=:loadings, var=1)
         check_plot(p_h); assert_escapes(p_h)
 
@@ -264,9 +264,9 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
     @testset "QuantileImpulseResponse" begin
         Y_qv = randn(rng, 100, 3)
         qv = estimate_qvar(Y_qv, 1, [0.10, 0.50, 0.90];
-                           varnames=[HOSTILE_NAME, "CPI", "FFR"], se=:none, seed=81)
+                           varnames=[HOSTILE_NAME, "CPI", "FFR"], cov_type=:none, seed=81)
         ir_none = qirf(qv, 6; tau_profile=0.10)
-        ir_boot = qirf(qv, 6; tau_profile=[0.10, 0.25], ci_type=:bootstrap, n_boot=15, seed=82)
+        ir_boot = qirf(qv, 6; tau_profile=[0.10, 0.25], ci_method=:bootstrap, n_boot=15, seed=82)
 
         for ir in (ir_none, ir_boot)
             p = plot_result(ir)

@@ -49,7 +49,7 @@ end
             data[t, 2] = t % 3 == 0 ? sum(Z[max(t-2, 1):t, 2]) : NaN
         end
         post = estimate_mfvar(data, 1; low_freq=[2], aggregation=:flow, freq_ratio=3,
-                              n_draws=12, n_burn=12, rng=Xoshiro(4))
+                              n_draws=12, burnin=12, rng=Xoshiro(4))
         post2 = _assert_roundtrip(post)
         _assert_report_equal(post, post2)
         _assert_plot_equal(post, post2)
@@ -62,7 +62,7 @@ end
         Y = dgp_var(Xoshiro(349); A=[0.5 0.1; 0.0 0.4],
                     B0=Matrix{Float64}(I, 2, 2), T=70).Y
         post = estimate_tvpvar(Y, 1; tvp=true, sv=true,
-                               n_draws=12, n_burn=12, rng=Xoshiro(21))
+                               n_draws=12, burnin=12, rng=Xoshiro(21))
         args = Any[getfield(post, i) for i in 1:nfields(post)]
         @test _MEM._infer_float_param(args) === Float64
         post2 = _assert_roundtrip(post)

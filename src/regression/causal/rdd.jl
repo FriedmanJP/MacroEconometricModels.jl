@@ -324,7 +324,7 @@ function estimate_rdd(y::AbstractVector{T}, running::AbstractVector{T};
                       kernel::Symbol=:triangular, p::Int=1,
                       h::Union{Nothing,Real}=nothing,
                       b::Union{Nothing,Real}=nothing,
-                      level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
+                      conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
     _validate_data(y, "y")
     _validate_data(running, "running")
     n = length(y)
@@ -332,7 +332,7 @@ function estimate_rdd(y::AbstractVector{T}, running::AbstractVector{T};
     kernel in (:triangular, :epanechnikov, :uniform) ||
         throw(ArgumentError("kernel must be :triangular, :epanechnikov, or :uniform; got :$kernel"))
     p >= 1 || throw(ArgumentError("p must be >= 1, got $p"))
-    lv = _validate_conf_level(level)
+    lv = _validate_conf_level(conf_level)
     if fuzzy !== nothing
         length(fuzzy) == n || throw(ArgumentError("fuzzy must have length $n"))
     end
@@ -395,7 +395,7 @@ function estimate_rdd(y::AbstractVector{T}, running::AbstractVector{T};
 
     se_conv = sqrt(max(var_conv, zero(T)))
     se_rob = sqrt(max(var_rob, zero(T)))
-    z = Distributions.quantile(Distributions.Normal(), (one(T) + T(level)) / 2)
+    z = Distributions.quantile(Distributions.Normal(), (one(T) + T(lv)) / 2)
     ci_c = (tau_conv - z * se_conv, tau_conv + z * se_conv)
     ci_r = (tau_bc - z * se_rob, tau_bc + z * se_rob)
     zstat = se_rob > zero(T) ? tau_bc / se_rob : T(NaN)
@@ -406,7 +406,7 @@ function estimate_rdd(y::AbstractVector{T}, running::AbstractVector{T};
     nr = count(i -> xv[i] >= c && abs(xv[i] - c) <= h_use, 1:n)
 
     return RDDResult{T}(tau_conv, tau_bc, se_conv, se_rob, ci_c, ci_r, pval, zstat,
-                        h_use, b_use, nl, nr, c, p, kernel, T(level),
+                        h_use, b_use, nl, nr, c, p, kernel, T(lv),
                         fuzzy === nothing ? :sharp : :fuzzy, first_stage)
 end
 

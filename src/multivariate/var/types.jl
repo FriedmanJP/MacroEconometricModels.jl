@@ -141,6 +141,10 @@ function Base.show(io::IO, fc::VARForecast{T}) where {T}
 end
 
 function Base.show(io::IO, m::VARModel{T}) where {T}
+    if get(io, :compact, false)
+        print(io, "VARModel{$T}(n=$(nvars(m)), p=$(m.p), T=$(size(m.Y, 1)))")
+        return
+    end
     n = nvars(m)
     T_obs = size(m.Y, 1)
     T_eff = effective_nobs(m)

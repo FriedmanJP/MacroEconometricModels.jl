@@ -55,7 +55,7 @@ m_re = estimate_xtlogit(pd, :y, [:x1, :x2]; model=:re)
 """
 function estimate_xtlogit(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{Symbol};
                           model::Symbol=:pooled, cov_type::Symbol=:cluster,
-                          maxiter::Int=2000, tol::Real=1e-8,
+                          max_iter::Int=2000, tol::Real=default_abstol(T),
                           n_quadrature::Int=12) where {T<:AbstractFloat}
     model in (:pooled, :fe, :re, :cre) ||
         throw(ArgumentError("model must be :pooled, :fe, :re, or :cre; got :$model"))
@@ -86,14 +86,14 @@ function estimate_xtlogit(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{Sy
     N = length(unique_groups)
 
     if model == :pooled
-        return _xtlogit_pooled(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol); depvar_name=string(depvar))
+        return _xtlogit_pooled(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, max_iter, T(tol); depvar_name=string(depvar))
     elseif model == :fe
         return _xtlogit_fe(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type,
-                           maxiter, T(tol); depvar_name=string(depvar))
+                           max_iter, T(tol); depvar_name=string(depvar))
     elseif model == :re
-        return _xtlogit_re(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol), n_quadrature; depvar_name=string(depvar))
+        return _xtlogit_re(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, max_iter, T(tol), n_quadrature; depvar_name=string(depvar))
     elseif model == :cre
-        return _xtlogit_cre(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol), n_quadrature; depvar_name=string(depvar))
+        return _xtlogit_cre(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, max_iter, T(tol), n_quadrature; depvar_name=string(depvar))
     end
 end
 
@@ -112,7 +112,7 @@ function _xtlogit_pooled(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     vn = vcat(["_cons"], [String(v) for v in indepvars])
 
     # IRLS logit
-    beta, mu, w, loglik_val, converged, iterations = _irls_logit(y, X_c; maxiter=maxiter, tol=tol)
+    beta, mu, w, loglik_val, converged, iterations = _irls_logit(y, X_c; max_iter=maxiter, tol=tol)
     converged || _warn_nonconvergence("estimate_xtlogit (:pooled)", iterations, maxiter)
 
     # Null log-likelihood
@@ -860,14 +860,14 @@ function _xtlogit_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     nodes, weights = _gauss_hermite_nodes_weights(n_quadrature)
 
     # Initialize: pooled logit coefficients + log(sigma_u) = log(1)
-    beta_init, _, _, _, _, _ = _irls_logit(y, X_c; maxiter=50, tol=T(1e-6))
+    beta_init, _, _, _, _, _ = _irls_logit(y, X_c; max_iter=50, tol=max(T(1e-6), default_abstol(T)))
     theta0 = vcat(beta_init, zero(T))  # [beta; log_sigma_u]
 
     # Maximize the adaptive-GH marginal loglik with LBFGS on ForwardDiff gradients (replaces
     # the ad-hoc gradient ascent whose function-value stopping rule reported false convergence).
     nll(th) = -_re_logit_agh_loglik(th, y, X_c, unique_groups, group_obs, nodes, weights)
     res = _minimize_unconstrained(nll, theta0;
-        method=:lbfgs, ad=:forward, g_tol=T(1e-8), iterations=maxiter, f_reltol=tol)
+        method=:lbfgs, ad=:forward, g_tol=default_abstol(T), iterations=maxiter, f_reltol=tol)
     theta = res.minimizer
     iterations = res.iterations
     theta, g_pol = _agh_newton_polish(nll, theta)
@@ -1005,12 +1005,12 @@ function _xtlogit_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     nodes, weights = _gauss_hermite_nodes_weights(n_quadrature)
 
     # Initialize
-    beta_init, _, _, _, _, _ = _irls_logit(y, X_c; maxiter=50, tol=T(1e-6))
+    beta_init, _, _, _, _, _ = _irls_logit(y, X_c; max_iter=50, tol=max(T(1e-6), default_abstol(T)))
     theta0 = vcat(beta_init, zero(T))
 
     nll(th) = -_re_logit_agh_loglik(th, y, X_c, unique_groups, group_obs, nodes, weights)
     res = _minimize_unconstrained(nll, theta0;
-        method=:lbfgs, ad=:forward, g_tol=T(1e-8), iterations=maxiter, f_reltol=tol)
+        method=:lbfgs, ad=:forward, g_tol=default_abstol(T), iterations=maxiter, f_reltol=tol)
     theta = res.minimizer
     iterations = res.iterations
     theta, g_pol = _agh_newton_polish(nll, theta)

@@ -158,7 +158,7 @@ function estimate_transition_params(state_var::AbstractVector{T}, Y::AbstractMat
 
         x0 = T[gamma_to_raw(gamma_init), c_to_raw(c0)]
         result = _minimize_unconstrained(obj, x0;
-            method=:nelder_mead, f_reltol=T(1e-8), iterations=500)
+            method=:nelder_mead, f_reltol=default_abstol(T), iterations=500)
         converged = result.converged
         iters = result.iterations
         converged || _warn_nonconvergence("estimate_transition_params", iters, 500)

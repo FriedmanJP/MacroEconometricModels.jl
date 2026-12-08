@@ -104,7 +104,7 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
                           method::Symbol=:twostep,
                           outcome_names::Union{Nothing,Vector{String}}=nothing,
                           select_names::Union{Nothing,Vector{String}}=nothing,
-                          maxiter::Int=1000, tol::T=T(1e-10),
+                          max_iter::Int=1000, tol::Real=default_abstol(T),
                           depvar::String="y") where {T<:AbstractFloat}
     method in (:twostep, :mle) ||
         throw(ArgumentError("method must be :twostep or :mle; got :$method"))
@@ -198,10 +198,10 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
     # strict gradient tolerance can fail to flag convergence at a genuine optimum; 1e-6 is ample
     # for delta-method SEs and lets the flat-ρ case converge.
     res = _minimize_unconstrained(obj, par0;
-        method=:bfgs, ad=:forward, iterations=maxiter, g_tol=T(1e-6))
+        method=:bfgs, ad=:forward, iterations=max_iter, g_tol=max(T(1e-6), T(tol)))
     p̂ = res.minimizer
     converged = res.converged
-    converged || _warn_nonconvergence("estimate_heckman", res.iterations, maxiter)
+    converged || _warn_nonconvergence("estimate_heckman", res.iterations, max_iter)
 
     γ̂ = p̂[1:p]; β̂ = p̂[p+1:p+k]; ŝ = p̂[p+k+1]; â = p̂[p+k+2]
     σ̂ = exp(ŝ); ρ̂ = tanh(â); λ̂ = ρ̂ * σ̂

@@ -199,7 +199,7 @@ function _plot_signset_joint(s::SignIdentifiedSet{T};
     else
         [_resolve_var(shock, s.shocks)]
     end
-    lo, hi = joint_band(s; level=level)
+    lo, hi = joint_band(s; conf_level=level)
     mt = median_target(s)
     pct = round(Int, level * 100)
     band_label = "$(pct)% joint"

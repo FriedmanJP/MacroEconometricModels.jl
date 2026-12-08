@@ -2049,7 +2049,7 @@ Compute out-of-sample forecasts with posterior credible intervals (default 68%) 
 [`DSGEVARPosterior`](@ref) by delegating to [`BVARPosterior`](@ref).
 """
 function forecast(post::DSGEVARPosterior{T}, h::Int;
-                  reps::Union{Nothing,Int}=nothing,
+                  n_draws::Union{Nothing,Int}=nothing,
                   conf_level::Real=DEFAULT_CI_MACRO,
                   point_estimate::Symbol=:mean,
                   store_draws::Bool=false,
@@ -2058,7 +2058,7 @@ function forecast(post::DSGEVARPosterior{T}, h::Int;
     rng = _resolve_repro_rng(rng, seed)
     _validate_conf_level(conf_level)
     return forecast(_to_bvar_posterior(post), h;
-                    reps=reps, conf_level=conf_level,
+                    n_draws=n_draws, conf_level=conf_level,
                     point_estimate=point_estimate,
                     store_draws=store_draws, rng=rng)
 end

@@ -599,9 +599,9 @@ function _collocation_newton(coeffs_vec::Vector{T}, n_vars::Int, n_basis::Int,
         residual_norm = norm(R)
 
         if verbose
-            let _msg = "Iteration $k: ||R|| = $(residual_norm)"
-                with_min_level(() -> @debug(_msg), Logging.Debug)
-            end
+            @info "Iteration $k: ||R|| = $(residual_norm)"
+        elseif get_log_level() <= Logging.Debug
+            with_min_level(() -> @debug("Iteration $k: ||R|| = $(residual_norm)"), Logging.Debug)
         else
             @debug "Iteration $k: ||R|| = $(residual_norm)"
         end
@@ -704,7 +704,7 @@ Solve DSGE model via Chebyshev collocation (projection method).
 - `tol::Real=1e-8`: Newton convergence tolerance
 - `max_iter::Int=100`: maximum Newton iterations
 - `threaded::Bool=true`: enable multi-threaded Jacobian evaluation
-- `verbose::Bool=false`: emit per-iteration `@debug` progress
+- `verbose::Bool=false`: emit per-iteration `@info` progress when `true` (`@debug` otherwise)
 - `initial_coeffs::Union{Nothing,AbstractMatrix{<:Real}}=nothing`: warm-start coefficients (n_vars x n_basis)
 - `adaptive::Bool=false`: enable dimension-adaptive Smolyak refinement (requires a Smolyak
   grid; `grid=:auto` selects one automatically when `adaptive=true`)
@@ -870,10 +870,11 @@ function collocation_solver(spec::_CompiledSpec{T};
                                         state_idx, ss, euler_qn, euler_qw, impact_mat,
                                         test_points)
         if verbose
-            let _msg = "Refinement round $refine_round: $(size(nodes_unit, 1)) nodes, " *
-                       "max Euler error = $euler_err"
-                with_min_level(() -> @debug(_msg), Logging.Debug)
-            end
+            @info "Refinement round $refine_round: $(size(nodes_unit, 1)) nodes, " *
+                  "max Euler error = $euler_err"
+        elseif get_log_level() <= Logging.Debug
+            with_min_level(() -> @debug("Refinement round $refine_round: $(size(nodes_unit, 1)) nodes, " *
+                  "max Euler error = $euler_err"), Logging.Debug)
         else
             @debug "Refinement round $refine_round: $(size(nodes_unit, 1)) nodes, " *
                    "max Euler error = $euler_err"
@@ -910,10 +911,11 @@ function collocation_solver(spec::_CompiledSpec{T};
         n_trial = size(_smolyak_grid_from_levels(trial_levels)[1], 1)
         if n_trial > max_nodes
             if verbose
-                let _msg = "Refinement stopped: adding block $best_block would need " *
-                           "$n_trial nodes (max_nodes = $max_nodes)"
-                    with_min_level(() -> @debug(_msg), Logging.Debug)
-                end
+                @info "Refinement stopped: adding block $best_block would need " *
+                      "$n_trial nodes (max_nodes = $max_nodes)"
+            elseif get_log_level() <= Logging.Debug
+                with_min_level(() -> @debug("Refinement stopped: adding block $best_block would need " *
+                      "$n_trial nodes (max_nodes = $max_nodes)"), Logging.Debug)
             else
                 @debug "Refinement stopped: adding block $best_block would need " *
                        "$n_trial nodes (max_nodes = $max_nodes)"
