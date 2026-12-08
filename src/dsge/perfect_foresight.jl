@@ -49,6 +49,7 @@ function perfect_foresight(spec::ModelSpec{FT};
         constraints::Vector=DSGEConstraint[],
         solver::Union{Nothing,Symbol}=nothing,
         algorithm=nothing,
+        linear_solver=nothing,
         sparsity::Symbol=:auto) where {FT<:AbstractFloat}
     sparsity in (:auto, :dense) || throw(ArgumentError(
         "perfect_foresight: sparsity must be :auto or :dense, got :$sparsity"))
@@ -114,7 +115,9 @@ function perfect_foresight(spec::ModelSpec{FT};
             return _nlopt_perfect_foresight(spec, T_periods, shocks, constraints;
                         algorithm=algorithm)
         elseif chosen == :madnlp
-            return _madnlp_perfect_foresight(spec, T_periods, shocks, constraints)
+            ls = linear_solver === nothing ? MadNLPCore.UmfpackSolver : linear_solver
+            return _madnlp_perfect_foresight(spec, T_periods, shocks, constraints;
+                        linear_solver=ls)
         elseif chosen == :path
             _check_path_loaded()
             any(c -> c isa NonlinearConstraint, constraints) &&

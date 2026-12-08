@@ -607,6 +607,39 @@ function _parallel_for_worksteal(f::F, N::Int;
 end
 
 # =============================================================================
+# Sparse LU Factorization Reuse Helper (#992)
+# =============================================================================
+
+"""
+    _sparse_lu_reuse!(F_ref, cp_ref, rv_ref, B::SparseMatrixCSC{T,Int})
+
+Return a factorization of sparse matrix `B`, reusing UMFPACK's symbolic
+factorization via `SparseArrays.lu!(F, B)` when `T === Float64` and `B`'s CSC
+sparsity pattern (`colptr`, `rowval`) matches the previous call. Falls back to
+a fresh `SparseArrays.lu(B)` when the sparsity pattern changes (e.g., upwind
+drift flips in HJB iterations) and to `LinearAlgebra.factorize(B)` for
+non-`Float64` element types.
+"""
+function _sparse_lu_reuse!(F_ref::Base.RefValue{Any},
+                           cp_ref::Base.RefValue{Vector{Int}},
+                           rv_ref::Base.RefValue{Vector{Int}},
+                           B::SparseMatrixCSC{T,Int}) where {T<:AbstractFloat}
+    if T === Float64
+        F = F_ref[]
+        if F !== nothing && B.colptr == cp_ref[] && B.rowval == rv_ref[]
+            SparseArrays.lu!(F, B)
+            return F
+        end
+        F_new = SparseArrays.lu(B)
+        F_ref[] = F_new
+        cp_ref[] = copy(B.colptr)
+        rv_ref[] = copy(B.rowval)
+        return F_new
+    end
+    return LinearAlgebra.factorize(B)
+end
+
+# =============================================================================
 # Collinearity Detection & IV Rank Condition (#980)
 # =============================================================================
 

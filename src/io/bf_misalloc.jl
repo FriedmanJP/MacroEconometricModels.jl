@@ -346,16 +346,23 @@ function bf_wedge_quadratic(net::ProductionNetwork{T}, v::AbstractVector;
 
     # Ψ_P v via one solve at the evaluation-point Ω
     IΩ = sparse(T(1) * I, N, N) - Ω_eval
+    Fct = factorize(IΩ)
     rhs = zeros(T, N)
     @inbounds for (k, g) in enumerate(outer)
         rhs[g] += vv[k]
     end
-    z = IΩ \ rhs                                # z = Ψ_P v
+    z = Fct \ rhs                               # z = Ψ_P v
     q = -dot(z, K * z)
     if F > 1
         D = _bf_dlogLambda_dlogmu(net, point)
         fac_idx = collect(M + 2:N)
-        Ψ_F = _bf_leontief_columns(Ω_eval, fac_idx)
+        Ψ_F = Matrix{T}(undef, N, F)
+        e_col = zeros(T, N)
+        @inbounds for (k, g) in enumerate(fac_idx)
+            e_col[g] = one(T)
+            Ψ_F[:, k] = Fct \ e_col
+            e_col[g] = zero(T)
+        end
         q -= dot(z, K * (Ψ_F * (D * vv)))
     end
     return q

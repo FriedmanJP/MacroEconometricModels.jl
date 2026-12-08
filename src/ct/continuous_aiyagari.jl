@@ -203,15 +203,21 @@ function ct_hjb(m::CTAiyagari{T}, r::T, w::T; max_iter::Int=100, tol::Real=1e-6,
     end
 
     c = zeros(T, I, 2); s = zeros(T, I, 2)
-    A = spzeros(T, 2I, 2I)
+    A = _ct_aswitch(m)  # overwritten on iteration 1; type-stable binding
     converged = false
+    F_hjb_ref = Ref{Any}(nothing)
+    cp_hjb_ref = Ref{Vector{Int}}(Int[])
+    rv_hjb_ref = Ref{Vector{Int}}(Int[])
+    v_buf = Vector{T}(undef, 2I)
 
     for _ in 1:max_iter
         c, s, A = _ct_policy_and_generator(m, v, r, w, a, da, Aswitch)
         # Implicit update: (1/Δ + ρ) v^{n+1} − A v^{n+1} = u(c) + v^n/Δ.
         u_vec = vec([_ct_u(c[i, j], σ) for i in 1:I, j in 1:2])
         B = (one(T) / Δ + ρ) * LinearAlgebra.I - A   # UniformScaling − sparse → sparse
-        v_new = reshape(B \ (u_vec + vec(v) / Δ), I, 2)
+        F_hjb = _sparse_lu_reuse!(F_hjb_ref, cp_hjb_ref, rv_hjb_ref, B)
+        LinearAlgebra.ldiv!(v_buf, F_hjb, u_vec .+ vec(v) ./ Δ)
+        v_new = reshape(copy(v_buf), I, 2)
         dist = maximum(abs.(v_new - v))
         v = v_new
         if dist < tol
@@ -387,6 +393,12 @@ function ct_mit_shock(m::CTAiyagari{T}, ss0::CTSteadyState{T}, Z_path::AbstractV
     converged = false
     iters = 0
 
+    F_hjb_ref = Ref{Any}(nothing)
+    cp_hjb_ref = Ref{Vector{Int}}(Int[])
+    rv_hjb_ref = Ref{Vector{Int}}(Int[])
+    F_kfe_ref = Ref{Any}(nothing)
+    cp_kfe_ref = Ref{Vector{Int}}(Int[])
+    rv_kfe_ref = Ref{Vector{Int}}(Int[])
     for outer in 1:max_iter
         iters = outer
         rpath = [firm_r(Z[n], K[n]) for n in 1:Np1]
@@ -401,7 +413,8 @@ function ct_mit_shock(m::CTAiyagari{T}, ss0::CTSteadyState{T}, Z_path::AbstractV
             cmat[n] = c
             u_vec = vec([_ct_u(c[i, j], m.sigma) for i in 1:I, j in 1:2])
             B = (one(T) / dt_T + m.rho) * LinearAlgebra.I - A
-            V = B \ (u_vec + V / dt_T)
+            F_hjb = _sparse_lu_reuse!(F_hjb_ref, cp_hjb_ref, rv_hjb_ref, B)
+            V = F_hjb \ (u_vec + V / dt_T)
         end
 
         # ── Forward KFE: g(·,0) = ss0.g ──
@@ -410,7 +423,8 @@ function ct_mit_shock(m::CTAiyagari{T}, ss0::CTSteadyState{T}, Z_path::AbstractV
         K_new[1] = sum(avec .* gcur) * da
         for n in 1:N
             B = LinearAlgebra.I - dt_T * copy(transpose(Avec[n]))
-            gnext = B \ gcur
+            F_kfe = _sparse_lu_reuse!(F_kfe_ref, cp_kfe_ref, rv_kfe_ref, B)
+            gnext = F_kfe \ gcur
             gnext = max.(gnext, zero(T))
             gnext ./= (sum(gnext) * da)        # renormalize (guards numerical drift)
             gcur = gnext
@@ -439,7 +453,8 @@ function ct_mit_shock(m::CTAiyagari{T}, ss0::CTSteadyState{T}, Z_path::AbstractV
         Cpath[n] = sum(cn .* gmat) * da
         if n <= N
             B = LinearAlgebra.I - dt_T * copy(transpose(Avec[n]))
-            gnext = B \ gcur; gnext = max.(gnext, zero(T)); gnext ./= (sum(gnext) * da)
+            F_kfe = _sparse_lu_reuse!(F_kfe_ref, cp_kfe_ref, rv_kfe_ref, B)
+            gnext = F_kfe \ gcur; gnext = max.(gnext, zero(T)); gnext ./= (sum(gnext) * da)
             gcur = gnext
         end
     end
@@ -492,6 +507,9 @@ function _ct_pe_path(m::CTAiyagari{T}, ss::CTSteadyState{T},
     Avec = Vector{SparseMatrixCSC{T,Int}}(undef, Th)
     cmat = Vector{Matrix{T}}(undef, Th)
     V = vec(copy(ss.v))
+    F_hjb_ref = Ref{Any}(nothing)
+    cp_hjb_ref = Ref{Vector{Int}}(Int[])
+    rv_hjb_ref = Ref{Vector{Int}}(Int[])
     for t in Th:-1:1
         Vmat = reshape(V, I, 2)
         c, _, A = _ct_policy_and_generator(m, Vmat, rpath[t], wpath[t], a, da, Aswitch)
@@ -500,17 +518,22 @@ function _ct_pe_path(m::CTAiyagari{T}, ss::CTSteadyState{T},
         if t > 1
             u_vec = vec([_ct_u(c[i, j], m.sigma) for i in 1:I, j in 1:2])
             B = (one(T) / dt + m.rho) * LinearAlgebra.I - A
-            V = B \ (u_vec + V / dt)
+            F_hjb = _sparse_lu_reuse!(F_hjb_ref, cp_hjb_ref, rv_hjb_ref, B)
+            V = F_hjb \ (u_vec + V / dt)
         end
     end
     Aout = zeros(T, Th)
     Cout = zeros(T, Th)
     gcur = vec(copy(ss.g))
+    F_kfe_ref = Ref{Any}(nothing)
+    cp_kfe_ref = Ref{Vector{Int}}(Int[])
+    rv_kfe_ref = Ref{Vector{Int}}(Int[])
     for t in 1:Th
         gmat = reshape(gcur, I, 2)
         Cout[t] = sum(cmat[t] .* gmat) * da
         B = LinearAlgebra.I - dt * copy(transpose(Avec[t]))
-        gnext = B \ gcur
+        F_kfe = _sparse_lu_reuse!(F_kfe_ref, cp_kfe_ref, rv_kfe_ref, B)
+        gnext = F_kfe \ gcur
         gnext = max.(gnext, zero(T))
         gnext ./= (sum(gnext) * da)
         Aout[t] = sum(avec .* gnext) * da

@@ -548,15 +548,20 @@ function ct_two_asset_solve(m::CTTwoAsset{T}; max_iter::Int=200, tol::Real=1e-6,
     end
 
     c = zeros(T, Ib, Ia, 2); d = similar(c); sb = similar(c); sa = similar(c)
-    A = spzeros(T, n, n)
     converged = false
     hjb_iters = 0
+    F_hjb_ref = Ref{Any}(nothing)
+    cp_hjb_ref = Ref{Vector{Int}}(Int[])
+    rv_hjb_ref = Ref{Vector{Int}}(Int[])
+    v_buf = Vector{T}(undef, n)
     for it in 1:max_iter
         hjb_iters = it
         c, d, sb, sa, A = _ct2_policy_and_generator(m, V, b, a, dbg, dag, Aswitch)
         u_vec = vec([_ct_u(c[i, j, k], σ) for i in 1:Ib, j in 1:Ia, k in 1:2])
         B = (one(T) / Δ + ρ) * LinearAlgebra.I - A
-        V_new = reshape(B \ (u_vec + vec(V) / Δ), Ib, Ia, 2)
+        F_hjb = _sparse_lu_reuse!(F_hjb_ref, cp_hjb_ref, rv_hjb_ref, B)
+        LinearAlgebra.ldiv!(v_buf, F_hjb, u_vec .+ vec(V) ./ Δ)
+        V_new = reshape(copy(v_buf), Ib, Ia, 2)
         dist = maximum(abs.(V_new - V))
         V = V_new
         # Strict sup-norm only (#558): on ceiling-pressed calibrations the upwind
@@ -576,16 +581,31 @@ function ct_two_asset_solve(m::CTTwoAsset{T}; max_iter::Int=200, tol::Real=1e-6,
     # Stationary distribution via the implicit KFE iterated to stationarity. This avoids a
     # near-singular direct solve of Aᵀ g = 0: (I − dt·Aᵀ) is strictly diagonally dominant
     # (hence nonsingular), and iterating drives g to the dominant (stationary) eigenvector.
+    # Bk is invariant across KFE iterations — factorize once outside the loop (#992).
     AT = copy(transpose(A))
     dt_kfe = T(1e4)                                # large step ⟹ fast projection
     Bk = LinearAlgebra.I - dt_kfe * AT             # nonsingular for any dt > 0
+    Fk = T === Float64 ? SparseArrays.lu(Bk) : LinearAlgebra.factorize(Bk)
     g_vec = fill(one(T) / sum(wvec), n)            # uniform start, ∫ = 1
+    g_new = Vector{T}(undef, n)
     for _ in 1:5000
-        g_new = Bk \ g_vec
-        g_new = max.(g_new, zero(T))
-        g_new ./= sum(g_new .* wvec)
-        delta = maximum(abs.(g_new - g_vec))
-        g_vec = g_new
+        LinearAlgebra.ldiv!(g_new, Fk, g_vec)
+        @inbounds for idx in 1:n
+            g_new[idx] = max(g_new[idx], zero(T))
+        end
+        norm_g = zero(T)
+        @inbounds for idx in 1:n
+            norm_g += g_new[idx] * wvec[idx]
+        end
+        inv_norm = one(T) / norm_g
+        delta = zero(T)
+        @inbounds for idx in 1:n
+            val = g_new[idx] * inv_norm
+            g_new[idx] = val
+            d_i = abs(val - g_vec[idx])
+            d_i > delta && (delta = d_i)
+        end
+        g_vec, g_new = g_new, g_vec
         delta < T(1e-12) && break
     end
     kfe_res = maximum(abs.(AT * g_vec))            # true stationarity residual ‖Aᵀg‖
@@ -1104,6 +1124,9 @@ function ct_two_asset_mit(m::CTTwoAsset{T}, ge0::CTTwoAssetGE{T}, Z_path::Abstra
 
         # ── Backward HJB from the terminal steady-state value ──
         V = copy(VT)
+        F_hjb_ref = Ref{Any}(nothing)
+        cp_hjb_ref = Ref{Vector{Int}}(Int[])
+        rv_hjb_ref = Ref{Vector{Int}}(Int[])
         for n in N:-1:1
             mk = _ct2_reprice(m, ra_path[n], rb_path[n], w_path[n], rb_path[n] * m.B_supply)
             Varr = reshape(V, Ib, Ia, 2)
@@ -1111,7 +1134,9 @@ function ct_two_asset_mit(m::CTTwoAsset{T}, ge0::CTTwoAssetGE{T}, Z_path::Abstra
             Avec[n] = A
             cvec[n] = c
             u_vec = vec([_ct_u(c[i, j, k], σ) for i in 1:Ib, j in 1:Ia, k in 1:2])
-            V = ((one(T) / dt_T + ρ) * LinearAlgebra.I - A) \ (u_vec + V / dt_T)
+            B_hjb = (one(T) / dt_T + ρ) * LinearAlgebra.I - A
+            F_hjb = _sparse_lu_reuse!(F_hjb_ref, cp_hjb_ref, rv_hjb_ref, B_hjb)
+            V = F_hjb \ (u_vec + V / dt_T)
         end
         Avec[Np1] = Avec[max(N, 1)]
         cvec[Np1] = cvec[max(N, 1)]
@@ -1121,9 +1146,13 @@ function ct_two_asset_mit(m::CTTwoAsset{T}, ge0::CTTwoAssetGE{T}, Z_path::Abstra
         K_new = similar(K); B_new = similar(K)
         K_new[1] = sum(avec .* gcur .* wvec)
         B_new[1] = sum(bvec .* gcur .* wvec)
+        F_kfe_ref = Ref{Any}(nothing)
+        cp_kfe_ref = Ref{Vector{Int}}(Int[])
+        rv_kfe_ref = Ref{Vector{Int}}(Int[])
         for n in 1:N
             Bk = LinearAlgebra.I - dt_T * copy(transpose(Avec[n]))
-            gnext = Bk \ gcur
+            F_kfe = _sparse_lu_reuse!(F_kfe_ref, cp_kfe_ref, rv_kfe_ref, Bk)
+            gnext = F_kfe \ gcur
             gnext = max.(gnext, zero(T))
             gnext ./= sum(gnext .* wvec)
             gcur = gnext
@@ -1162,12 +1191,16 @@ function ct_two_asset_mit(m::CTTwoAsset{T}, ge0::CTTwoAssetGE{T}, Z_path::Abstra
                      min(ra_path[n] - T(1e-4), ρ - T(1e-4))) for n in 1:Np1]
     Cpath = zeros(T, Np1); Bpath = zeros(T, Np1)
     gcur = copy(g0)
+    F_fin_ref = Ref{Any}(nothing)
+    cp_fin_ref = Ref{Vector{Int}}(Int[])
+    rv_fin_ref = Ref{Vector{Int}}(Int[])
     for n in 1:Np1
         Bpath[n] = sum(bvec .* gcur .* wvec)
         Cpath[n] = sum(vec(cvec[n]) .* gcur .* wvec)
         if n <= N
             Bk = LinearAlgebra.I - dt_T * copy(transpose(Avec[n]))
-            gnext = Bk \ gcur
+            F_fin = _sparse_lu_reuse!(F_fin_ref, cp_fin_ref, rv_fin_ref, Bk)
+            gnext = F_fin \ gcur
             gnext = max.(gnext, zero(T)); gnext ./= sum(gnext .* wvec)
             gcur = gnext
         end

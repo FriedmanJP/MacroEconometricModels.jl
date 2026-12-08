@@ -326,18 +326,25 @@ function bf_quadratic(net::ProductionNetwork{T}, v::AbstractVector) where {T<:Ab
     K = _bf_assemble_K(net)
     # Ψ_P v via one solve: (I−Ω) z = e_outer · v  (linear combo of columns)
     IΩ = sparse(T(1) * I, N, N) - net.Omega
+    Fct = factorize(IΩ)
     rhs = zeros(T, N)
     @inbounds for (k, g) in enumerate(outer)
         rhs[g] += vv[k]
     end
-    z = IΩ \ rhs                                # z = Ψ_P v
+    z = Fct \ rhs                               # z = Ψ_P v
     Kz = K * z
     base_q = dot(z, Kz)
 
     if F == 0 || F == 1
         return base_q
     end
-    Ψ_F = _bf_psi_columns(net, fac_idx)
+    Ψ_F = Matrix{T}(undef, N, F)
+    e_col = zeros(T, N)
+    @inbounds for (k, g) in enumerate(fac_idx)
+        e_col[g] = one(T)
+        Ψ_F[:, k] = Fct \ e_col
+        e_col[g] = zero(T)
+    end
     # X v = Ψ_F' K Ψ_P v = Ψ_F' K z
     Xv = transpose(Ψ_F) * Kz
     # Γ = Ψ_F' K Ψ_F

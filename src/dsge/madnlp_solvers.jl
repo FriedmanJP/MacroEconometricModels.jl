@@ -195,7 +195,8 @@ end
 function _madnlp_compute_steady_state(
         spec::ModelSpec{T},
         constraints::Vector;
-        initial_guess::Union{Nothing,AbstractVector}=nothing) where {T}
+        initial_guess::Union{Nothing,AbstractVector}=nothing,
+        linear_solver=MadNLPCore.UmfpackSolver) where {T}
 
     n = spec.n_endog
     lower, upper = _extract_bounds(spec, constraints)
@@ -216,7 +217,7 @@ function _madnlp_compute_steady_state(
     nlp = _DSGESSNLPModel(spec, constraints, x0, lvar, uvar)
     stats = _with_single_blas_thread() do
         MadNLPCore.madnlp(nlp;
-            linear_solver=MadNLPCore.UmfpackSolver,
+            linear_solver=linear_solver,
             print_level=MadNLPCore.ERROR,
             max_iter=3000,
             tol=1e-12,
@@ -489,7 +490,7 @@ function NLPModels.cons!(nlp::_DSGEPFNLPModel, x::AbstractVector, c::AbstractVec
     Tp = nlp.T_periods
     θ = nlp.spec.param_values
     fns = nlp.spec.residual_fns
-    for t in 1:Tp
+    _parallel_for(Tp; threaded=(Tp >= 16)) do t
         y_t = @view x[(t - 1) * n + 1 : t * n]
         y_lag = t == 1 ? nlp.y_ss : @view x[(t - 2) * n + 1 : (t - 1) * n]
         y_lead = t == Tp ? nlp.y_ss : @view x[t * n + 1 : (t + 1) * n]
@@ -526,7 +527,8 @@ end
 function NLPModels.jac_coord!(nlp::_DSGEPFNLPModel, x::AbstractVector, vals::AbstractVector)
     n = nlp.n
     n_con_t = n + nlp.m_nl
-    for t in 1:nlp.T_periods
+    Tp = nlp.T_periods
+    _parallel_for(Tp; threaded=(Tp >= 16)) do t
         bt = nlp.blocks[t]
         z_t = _pf_pack_local(x, bt, n)
         off = nlp.jac_period_off[t]
@@ -570,8 +572,12 @@ function NLPModels.hess_coord!(nlp::_DSGEPFNLPModel, x::AbstractVector, y::Abstr
     n = nlp.n
     m_nl = nlp.m_nl
     Tp = nlp.T_periods
-    for t in 1:Tp
-        # Skip period if all associated multipliers are zero
+    # Pass 1: evaluate per-period local Hessians in parallel (#992).
+    # Pass 2 scatters into overlapping diag_off/sub1_off/sub2_off blocks sequentially in
+    # ascending 1:Tp order for race-freedom and bit-exact 1T == NT parity.
+    H_slots = Vector{Union{Nothing, Matrix{Float64}}}(nothing, Tp)
+    domain_err = fill(false, Tp)
+    _parallel_for(Tp; threaded=(Tp >= 16)) do t
         eq_base = (t - 1) * n
         nl_base = Tp * n + (t - 1) * m_nl
         has_nz = false
@@ -589,20 +595,30 @@ function NLPModels.hess_coord!(nlp::_DSGEPFNLPModel, x::AbstractVector, y::Abstr
                 end
             end
         end
-        has_nz || continue
+        has_nz || return nothing
 
         bt = nlp.blocks[t]
         z_t = _pf_pack_local(x, bt, n)
-        H_loc = try
-            ForwardDiff.hessian(z -> _pf_eval_period_lag(nlp, t, z, y), z_t)
+        try
+            H_slots[t] = ForwardDiff.hessian(z -> _pf_eval_period_lag(nlp, t, z, y), z_t)
         catch e
             if e isa DomainError || e isa InexactError
-                fill!(vals, NaN)
-                return vals
+                domain_err[t] = true
+            else
+                rethrow(e)
             end
-            rethrow(e)
         end
+    end
+    if any(domain_err)
+        fill!(vals, NaN)
+        return vals
+    end
 
+    # Pass 2: deterministic sequential scatter into lower-triangular Hessian coordinate array
+    for t in 1:Tp
+        H_loc = H_slots[t]
+        H_loc === nothing && continue
+        bt = nlp.blocks[t]
         nb = length(bt)
         @inbounds for pc in 1:nb, pr in pc:nb
             bc = bt[pc]
@@ -647,7 +663,8 @@ function _madnlp_perfect_foresight(
         spec::ModelSpec{FT},
         T_periods::Int,
         shocks::Matrix{FT},
-        constraints::Vector) where {FT}
+        constraints::Vector;
+        linear_solver=MadNLPCore.UmfpackSolver) where {FT}
 
     n = spec.n_endog
     y_ss = spec.steady_state
@@ -656,7 +673,7 @@ function _madnlp_perfect_foresight(
     nlp = _DSGEPFNLPModel(spec, T_periods, shocks_f, constraints)
     stats = _with_single_blas_thread() do
         MadNLPCore.madnlp(nlp;
-            linear_solver=MadNLPCore.UmfpackSolver,
+            linear_solver=linear_solver,
             print_level=MadNLPCore.ERROR,
             max_iter=3000,
             tol=1e-8,

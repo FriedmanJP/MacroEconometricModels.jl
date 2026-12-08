@@ -324,6 +324,10 @@ function _bf_solve_prices(log_p0::Vector{T}, log_w::Vector{T},
     prev_res = T(Inf)
     use_newton = method === :newton
     ok = false
+    I_M = M > 256 ? sparse(T(1) * I, M, M) : nothing
+    F_bf_ref = Ref{Any}(nothing)
+    cp_bf_ref = Ref{Vector{Int}}(Int[])
+    rv_bf_ref = Ref{Vector{Int}}(Int[])
 
     for it in 1:maxiter
         log_pall = _bf_log_pall(log_p, log_w, M, F)
@@ -372,7 +376,9 @@ function _bf_solve_prices(log_p0::Vector{T}, log_w::Vector{T},
                     end
                 end
                 Ω_PP = sparse(Ir, Ic, Iv, M, M)
-                δ = (sparse(T(1) * I, M, M) - Ω_PP) \ resid
+                B_bf = I_M - Ω_PP
+                F_bf = _sparse_lu_reuse!(F_bf_ref, cp_bf_ref, rv_bf_ref, B_bf)
+                δ = F_bf \ resid
             end
 
             log_p_trial = log_p .+ δ

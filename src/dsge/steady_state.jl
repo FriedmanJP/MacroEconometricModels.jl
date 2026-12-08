@@ -53,6 +53,7 @@ function compute_steady_state(spec::ModelSpec{T};
         constraints::Vector=DSGEConstraint[],
         solver::Union{Nothing,Symbol}=nothing,
         algorithm=nothing,
+        linear_solver=nothing,
         kwargs...) where {T<:AbstractFloat}
     if has_kind(spec, HouseholdSystem)
         initial_guess !== nothing && throw(ArgumentError(
@@ -121,8 +122,9 @@ function compute_steady_state(spec::ModelSpec{T};
             y_ss = _nlopt_steady_state(spec, constraints;
                         initial_guess=initial_guess, algorithm=algorithm)
         elseif chosen == :madnlp
+            ls = linear_solver === nothing ? MadNLPCore.UmfpackSolver : linear_solver
             y_ss = _madnlp_compute_steady_state(spec, constraints;
-                        initial_guess=initial_guess)
+                        initial_guess=initial_guess, linear_solver=ls)
         elseif chosen == :path
             _check_path_loaded()
             any(c -> c isa NonlinearConstraint, constraints) &&
