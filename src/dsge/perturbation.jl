@@ -85,14 +85,11 @@ function perturbation_solver(spec::ModelSpec{T};
     # -------------------------------------------------------------------------
     method in (:gensys, :blanchard_kahn) || throw(ArgumentError(
         "perturbation_solver: method must be :gensys or :blanchard_kahn; got :$method"))
-    ld = linearize(spec)
+    ld, f_lead = _linearize_with_lead(spec)
 
-    # Companion-QZ for correct determinacy/solution (raw gensys drops f_lead) + UC solver for a
-    # robust primary solution — same split as solve(:gensys). Both :gensys and :blanchard_kahn
-    # share the QZ core; :gensys additionally tries undetermined-coefficients first (#557).
-    f_0 = _dsge_jacobian(spec, spec.steady_state, :current)
-    f_1 = _dsge_jacobian(spec, spec.steady_state, :lag)
-    f_lead = _dsge_jacobian(spec, spec.steady_state, :lead)
+    # Reuse first-order Jacobians computed once in _linearize_with_lead (#998)
+    f_0 = ld.Gamma0
+    f_1 = -ld.Gamma1
     qz_result = _solve_qz_quadratic(f_0, f_1, f_lead, -ld.Psi)
 
     uc_ok = false
@@ -262,8 +259,8 @@ function perturbation_solver(spec::ModelSpec{T};
     # f_c is the derivative of the residual w.r.t. z_t (= f_0 from linearize)
     # and f_f is the derivative w.r.t. z_{t+1} (= f_lead from linearize).
 
-    f_c = _dsge_jacobian(spec, y_ss, :current)    # n x n  (df/dz_t)
-    f_f = _dsge_jacobian(spec, y_ss, :lead)        # n x n  (df/dz_{t+1})
+    f_c = f_0      # n x n  (df/dz_t, reused from _linearize_with_lead)
+    f_f = f_lead   # n x n  (df/dz_{t+1}, reused from _linearize_with_lead)
 
     # LHS coefficient matrix: size (n * nv^2) x (n * nv^2)
     # [I_{nv^2} kron f_c + kron(M,M) kron f_f] * vec(fvv) = -vec(RHS)
@@ -312,6 +309,14 @@ function perturbation_solver(spec::ModelSpec{T};
     eta_outer = eta * eta'   # nv x nv
     if nv > 0
         rhs_sigma = -f_f * fvv * vec(eta_outer)
+        H_ll = _lookup_hessian(hessians, :lead, :lead)
+        if H_ll !== nothing && n_eps > 0
+            fe = C_v * eta
+            impact_cov = fe * fe'
+            @inbounds for i in 1:n, j in 1:n, k in 1:n
+                rhs_sigma[i] -= H_ll[i, j, k] * impact_cov[j, k]
+            end
+        end
     else
         rhs_sigma = zeros(T, n)
     end

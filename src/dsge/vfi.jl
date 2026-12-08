@@ -49,7 +49,7 @@ function _vfi_utility_unknowns(ex, allowed::Set{Symbol})
     return unique!(unknown)
 end
 
-"""Compile a `@dsge utility:` payload into `u(c)` (or leave a Function as-is)."""
+"""Compile a utility payload into `u(c)` via zero-`eval` `TapeKernel` (or pass a Function through)."""
 function _vfi_compile_utility(spec::ModelSpec{T}, utility, consumption) where {T}
     if utility isa Function
         return utility, consumption
@@ -57,23 +57,37 @@ function _vfi_compile_utility(spec::ModelSpec{T}, utility, consumption) where {T
         isdefined(Base, utility) || throw(ArgumentError(
             "vfi_solver: utility :$utility is not a Base function"))
         return getfield(Base, utility), consumption
-    elseif utility isa Expr
+    elseif utility isa Expr || utility isa SymExpr
         cons = consumption
         cons === nothing && throw(ArgumentError(
             "vfi_solver: compound utility expression requires a consumption variable"))
-        allowed = Set{Symbol}(vcat(spec.params, [cons]))
-        unknown = _vfi_utility_unknowns(utility, allowed)
-        isempty(unknown) || throw(ArgumentError(
-            "vfi_solver: utility expression references unknown symbol(s) $unknown; " *
-            "in scope: consumption :$cons and parameters $(spec.params)"))
-        subst = _substitute_vars(utility, Symbol[], Symbol[], spec.params)
-        subst = _vfi_replace_symbol(subst, cons, :_c_)
-        fn = Core.eval(@__MODULE__, Expr(:->, Expr(:tuple, :_c_, :_θ_), subst))
-        θ = spec.param_values
-        return (c -> T(Base.invokelatest(fn, c, θ))), cons
+        if utility isa Expr
+            allowed = Set{Symbol}(vcat(spec.params, [cons]))
+            unknown = _vfi_utility_unknowns(utility, allowed)
+            isempty(unknown) || throw(ArgumentError(
+                "vfi_solver: utility expression references unknown symbol(s) $unknown; " *
+                "in scope: consumption :$cons and parameters $(spec.params)"))
+        end
+        se_raw = utility isa SymExpr ? utility : parse_symexpr(utility)
+        var_set = Set{Symbol}((cons,))
+        param_set = Set{Symbol}(spec.params)
+        se_res = _resolve_symexpr(se_raw, var_set, Set{Symbol}(), param_set, Set{Symbol}();
+                                  timeless=true, ctx="vfi_solver utility")
+        p_idx = Dict{Symbol,Int}(spec.params[i] => i for i in eachindex(spec.params))
+        k_u = compile_tape(SymExpr[se_res], Dict{Symbol,Int}(cons => 1),
+                           Dict{Symbol,Int}(), p_idx;
+                           n_endog=1, n_exog=0, n_params=length(spec.params))
+        θ_vec = T[spec.param_values[p] for p in spec.params]
+        empty_e = T[]
+        return (c -> begin
+            cv = T[T(c)]
+            F = Vector{T}(undef, 1)
+            residual!(F, k_u, cv, cv, cv, empty_e, θ_vec)
+            F[1]
+        end), cons
     else
         throw(ArgumentError(
-            "vfi_solver: utility must be a Function or a compiled @dsge expression, got $(typeof(utility))"))
+            "vfi_solver: utility must be a Function or compiled expression, got $(typeof(utility))"))
     end
 end
 

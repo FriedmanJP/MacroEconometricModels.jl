@@ -345,11 +345,13 @@ include("nowcast/bridge.jl")
 include("nowcast/news.jl")
 include("nowcast/forecast.jl")
 
-# Structural Macro DSL & Multi-Level IR (DSL-01, #997)
+# Structural Macro DSL & Multi-Level IR (DSL-01 #997, DSL-02 #998)
 include("structural/dsl/protocols.jl")
 include("structural/dsl/ir.jl")
 include("structural/dsl/tape_kernel.jl")
+include("structural/dsl/symbolic_foc.jl")
 include("structural/dsl/passes.jl")
+include("structural/dsl/block_macro.jl")
 
 # DSGE models
 include("dsge/ir.jl")             # ModelSpec + IR first — solution structs in types.jl hold ModelSpec
@@ -661,6 +663,7 @@ include("ri/state_space.jl")
 include("ri/analysis.jl")
 include("ri/estimation.jl")
 include("ri/mackowiak_wiederholt.jl")
+include("structural/dsl/solvers.jl")
 
 # Policy counterfactuals (Barnichon-Mesters OPP, McKay-Wolf, CMW model bank)
 include("counterfactual/types.jl")
@@ -867,6 +870,10 @@ export CanonicalLagLeadPass, DependencyAndSparsityPass
 export default_passes, compile, residual, residual!
 export kernel_jacobians, kernel_hessian
 export economy_steady_state, economy_ssj_jacobian
+# Pillar 8 Structural DSL Macros, Symbolic FOCs & Unified Solvers (DSL-02, #998)
+export @block, @model, sym_diff, OptimizeFOCPass
+export EconomySteadyState, steady_state, steady_state_sensitivity
+export shock_covariance, transition, extract_lqg_ri
 
 # Types
 export ModelSpec, NamedEquation, NoAgents, AbstractAgentSystem, ModelIR, HouseholdSystem

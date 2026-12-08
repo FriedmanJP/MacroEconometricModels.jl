@@ -77,15 +77,16 @@ forward-looking, backward-looking, and mixed models).
 """
 function klein(ld::LinearDSGE{T}, spec::ModelSpec{T};
                div::Real=1.0 + 1e-8, cluster_tol::Real=1e-6,
-        sparse::Union{Bool,Symbol}=:auto) where {T<:AbstractFloat}
+               sparse::Union{Bool,Symbol}=:auto,
+               f_lead::Union{Nothing,AbstractMatrix{T}}=nothing) where {T<:AbstractFloat}
     n = spec.n_endog
 
     f_0 = ld.Gamma0
     f_1 = -ld.Gamma1
     f_ε = -ld.Psi
-    f_lead = _dsge_jacobian(spec, spec.steady_state, :lead)
+    f_lead_mat = f_lead === nothing ? _dsge_jacobian(spec, spec.steady_state, :lead) : Matrix{T}(f_lead)
 
-    res = _solve_qz_quadratic(f_0, f_1, f_lead, f_ε; div=div, cluster_tol=cluster_tol,
+    res = _solve_qz_quadratic(f_0, f_1, f_lead_mat, f_ε; div=div, cluster_tol=cluster_tol,
                               sparse=sparse)
     G1 = res.G
     impact = res.impact
@@ -93,7 +94,7 @@ function klein(ld::LinearDSGE{T}, spec::ModelSpec{T};
     # Constants: C_sol = (I - G1)·y_ss, y_ss = (f₀+f₁+f_lead)⁻¹·C (Γ0-Γ1 = f₀+f₁ omits
     # the lead block, giving the wrong SS for forward models with a constant — S-06 / #114).
     C_sol = if norm(ld.C) > eps(T)
-        y_bar = real(Vector{T}(complex(f_0 + f_1 + f_lead) \ complex(ld.C)))
+        y_bar = real(Vector{T}(complex(f_0 + f_1 + f_lead_mat) \ complex(ld.C)))
         Vector{T}((I - G1) * y_bar)
     else
         zeros(T, n)

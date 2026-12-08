@@ -65,11 +65,29 @@ Requires `compute_steady_state` to have been called first.
 """
 linearize(spec::ModelSpec{T}) where {T<:AbstractFloat} = first(_linearize_with_lead(spec))
 
-"""Compute Jacobian of residual vector w.r.t. y_t, y_{t-1}, or y_{t+1}."""
+"""Compute Jacobian of residual vector w.r.t. y_t, y_{t-1}, or y_{t+1} via exact ForwardDiff (with FD fallback for non-Dual closures)."""
 function _dsge_jacobian(spec::ModelSpec{T}, y_ss::Vector{T}, which::Symbol) where {T}
     n = spec.n_endog
     θ = spec.param_values
     ε_zero = zeros(T, spec.n_exog)
+    fns = spec.residual_fns
+
+    try
+        J_ad = ForwardDiff.jacobian(y_ss) do yv
+            if which === :current
+                [fns[i](yv, y_ss, y_ss, ε_zero, θ) for i in 1:n]
+            elseif which === :lag
+                [fns[i](y_ss, yv, y_ss, ε_zero, θ) for i in 1:n]
+            else
+                [fns[i](y_ss, y_ss, yv, ε_zero, θ) for i in 1:n]
+            end
+        end
+        if all(isfinite, J_ad)
+            return Matrix{T}(J_ad)
+        end
+    catch e
+        (e isa MethodError || e isa DomainError || e isa TypeError || e isa InexactError) || rethrow(e)
+    end
 
     J = zeros(T, n, n)
     for j in 1:n
@@ -80,7 +98,7 @@ function _dsge_jacobian(spec::ModelSpec{T}, y_ss::Vector{T}, which::Symbol) wher
         y_minus[j] -= h
 
         for i in 1:n
-            fn = spec.residual_fns[i]
+            fn = fns[i]
             if which == :current
                 f_plus = fn(y_plus, y_ss, y_ss, ε_zero, θ)
                 f_minus = fn(y_minus, y_ss, y_ss, ε_zero, θ)
@@ -97,12 +115,25 @@ function _dsge_jacobian(spec::ModelSpec{T}, y_ss::Vector{T}, which::Symbol) wher
     J
 end
 
-"""Compute Jacobian of residual vector w.r.t. shocks ε."""
+"""Compute Jacobian of residual vector w.r.t. shocks ε via exact ForwardDiff (with FD fallback for non-Dual closures)."""
 function _dsge_jacobian_shocks(spec::ModelSpec{T}, y_ss::Vector{T}) where {T}
     n = spec.n_endog
     n_ε = spec.n_exog
+    n_ε == 0 && return zeros(T, n, 0)
     θ = spec.param_values
     ε_zero = zeros(T, n_ε)
+    fns = spec.residual_fns
+
+    try
+        J_ad = ForwardDiff.jacobian(ε_zero) do ev
+            [fns[i](y_ss, y_ss, y_ss, ev, θ) for i in 1:n]
+        end
+        if all(isfinite, J_ad)
+            return Matrix{T}(J_ad)
+        end
+    catch e
+        (e isa MethodError || e isa DomainError || e isa TypeError || e isa InexactError) || rethrow(e)
+    end
 
     J = zeros(T, n, n_ε)
     h = T(1e-7)
@@ -113,7 +144,7 @@ function _dsge_jacobian_shocks(spec::ModelSpec{T}, y_ss::Vector{T}) where {T}
         ε_minus[j] -= h
 
         for i in 1:n
-            fn = spec.residual_fns[i]
+            fn = fns[i]
             f_plus = fn(y_ss, y_ss, y_ss, ε_plus, θ)
             f_minus = fn(y_ss, y_ss, y_ss, ε_minus, θ)
             J[i, j] = (f_plus - f_minus) / (2h)

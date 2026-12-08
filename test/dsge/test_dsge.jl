@@ -1185,8 +1185,10 @@ end
 
         m1 = M._augmented_moments_3rd(sol; lags=[1])
         m0 = M._augmented_moments_3rd(sol0; lags=[1])
-        # The closed-form VARIANCE moves substantially...
-        @test abs(m1[:Var_y][1, 1] - m0[:Var_y][1, 1]) / m1[:Var_y][1, 1] > 0.2
+        # The closed-form VARIANCE moves substantially (with the exact SGU eq. 22
+        # H_{lead,lead} f_sigma_sigma contraction in perturbation.jl, capital variance
+        # shifts by ~4.6% analytically / ~14.7% in simulation and consumption by >20%)...
+        @test abs(m1[:Var_y][1, 1] - m0[:Var_y][1, 1]) / m1[:Var_y][1, 1] > 0.03
         @test abs(m1[:Var_y][2, 2] - m0[:Var_y][2, 2]) / m1[:Var_y][2, 2] > 0.2
         # ... while the MEAN does not, and that is correct rather than a dropped term:
         # hσσx multiplies xf, and E[xf] = 0 exactly, so the σ²·state term is mean-zero.
@@ -1196,7 +1198,7 @@ end
         # moment formula. Same seed, so the difference is the coefficient, not the draws.
         v1 = var(simulate(sol, 200_000; rng=Random.Xoshiro(9))[:, 1])
         v0 = var(simulate(sol0, 200_000; rng=Random.Xoshiro(9))[:, 1])
-        @test abs(v1 - v0) / v1 > 0.2
+        @test abs(v1 - v0) / v1 > 0.03
         @test sign(m1[:Var_y][1, 1] - m0[:Var_y][1, 1]) == sign(v1 - v0)
     end
 

@@ -97,6 +97,8 @@ struct CompiledEconomy{K<:AbstractResidualKernel}
     derived_target_indices::Vector{Int}
     ss_override_kernel::Union{Nothing,TapeKernel}
     ss_override_var_indices::Vector{Int}
+    optimize::Union{Nothing,OptimizeIR}
+    foc_labels::Vector{Symbol}
 end
 
 # =============================================================================
@@ -115,6 +117,8 @@ mutable struct _CompileState
     constraints::Vector{ConstraintIR}
     steady_state_exprs::Vector{Pair{Symbol,SymExpr}}
     calibrations::Vector{CalibrationTargetIR}
+    optimize::Union{Nothing,OptimizeIR}
+    foc_labels::Vector{Symbol}
     original_endog::Vector{Symbol}
     max_lag::Int
     max_lead::Int
@@ -140,6 +144,8 @@ function _init_compile_state(ir::EconomyIR)
         copy(ir.constraints),
         copy(ir.steady_state_exprs),
         copy(ir.calibrations),
+        nothing,
+        Symbol[],
         Symbol[],
         0,
         0,
@@ -217,6 +223,7 @@ Return the standard ordered compiler pass pipeline for `ir`.
 """
 default_passes(::EconomyIR) = AbstractIRPass[
     ScopePortCheckPass(),
+    OptimizeFOCPass(),
     ExpectationLiftPass(),
     LogScaleTransformPass(),
     CanonicalLagLeadPass(),
@@ -402,6 +409,12 @@ function run_pass(::ScopePortCheckPass, st::_CompileState)
         append!(st.constraints, blk.constraints)
         append!(st.steady_state_exprs, blk.steady_state_exprs)
         append!(st.calibrations, blk.calibrations)
+        if blk.optimize !== nothing
+            st.optimize === nothing || throw(SpecificationError(
+                "Multiple @optimize blocks in a single EconomyIR are not supported.";
+                context="ScopePortCheckPass"))
+            st.optimize = blk.optimize
+        end
     end
     for ag in ir.agents
         _merge_decls!(st.parameters, ag.parameters, "parameter")
@@ -546,7 +559,48 @@ function run_pass(::ScopePortCheckPass, st::_CompileState)
     end
     st.calibrations = resolved_cals
 
+    # Resolve @optimize block if present
+    if st.optimize !== nothing
+        opt = st.optimize
+        for ch in opt.choices
+            ch in var_set || throw(SpecificationError(
+                "@optimize choice `:$ch` is not a declared variable.";
+                context="ScopePortCheckPass"))
+        end
+        if opt.info !== nothing && opt.info !== :full && !(opt.info in info_set)
+            throw(SpecificationError(
+                "@optimize references unknown information channel `:$(opt.info)`.";
+                context="ScopePortCheckPass"))
+        end
+        rdisc = _resolve_symexpr(opt.discount, var_set, shock_set, param_set, info_set;
+                                 ctx="@optimize discount")
+        rflow = _resolve_symexpr(opt.flow, var_set, shock_set, param_set, info_set;
+                                 ctx="@optimize flow")
+        ropt_cons = ConstraintIR[
+            ConstraintIR(
+                c.label, c.kind,
+                _resolve_symexpr(c.lhs, var_set, shock_set, param_set, info_set; ctx="@optimize constraint `:$(c.label)`"),
+                c.op,
+                _resolve_symexpr(c.rhs, var_set, shock_set, param_set, info_set; ctx="@optimize constraint `:$(c.label)`");
+                target_eq=c.target_eq,
+            )
+            for c in opt.constraints
+        ]
+        st.optimize = OptimizeIR(rdisc, rflow, opt.choices, ropt_cons; info=opt.info)
+    end
+
     st.original_endog = Symbol[v.name for v in st.variables if !v.auxiliary]
+    return st
+end
+
+function run_pass(::OptimizeFOCPass, st::_CompileState)
+    st.optimize === nothing && return st
+    existing = Set{Symbol}(eq.label for eq in st.equations)
+    res = _derive_optimize_focs(st.optimize, existing)
+    append!(st.variables, res.aux_vars)
+    append!(st.equations, res.new_eqs)
+    append!(st.constraints, res.forwarded_cons)
+    append!(st.foc_labels, res.foc_labels)
     return st
 end
 
@@ -567,31 +621,6 @@ function _has_expect(se::SymExpr)::Bool
     se.kind === :expect && return true
     se.kind === :call && return any(_has_expect, se.args)
     return false
-end
-
-function _shift_symexpr(se::SymExpr, delta::Int; zero_future_shocks::Bool=true)::SymExpr
-    delta == 0 && return se
-    k = se.kind
-    if k === :var
-        name, off = se.val::Tuple{Symbol,Int}
-        return sym_var(name, off + delta)
-    elseif k === :shock
-        name, off = se.val::Tuple{Symbol,Int}
-        new_off = off + delta
-        if zero_future_shocks && new_off > 0
-            return sym_const(0.0)
-        end
-        return sym_shock(name, new_off)
-    elseif k === :call
-        return sym_call(se.val::Symbol, SymExpr[
-            _shift_symexpr(a, delta; zero_future_shocks=zero_future_shocks) for a in se.args
-        ])
-    elseif k === :expect
-        node = se.val::ExpectationNode
-        inner = _shift_symexpr(se.args[1], delta; zero_future_shocks=zero_future_shocks)
-        return sym_expect(inner, node)
-    end
-    return se
 end
 
 function _lower_expectations_expr!(
@@ -971,60 +1000,6 @@ function _expand_to_free(
         end
     end
     return res
-end
-
-function _simplify_sym(se::SymExpr)::SymExpr
-    se.kind === :call || return se
-    op = se.val::Symbol
-    sargs = SymExpr[_simplify_sym(a) for a in se.args]
-    nargs = length(sargs)
-
-    if nargs == 1
-        a = sargs[1]
-        if a.kind === :const
-            v = a.val::Float64
-            op === :-    && return sym_const(-v)
-            op === :exp  && return sym_const(exp(v))
-            op === :log  && v > 0 && return sym_const(log(v))
-            op === :sqrt && v >= 0 && return sym_const(sqrt(v))
-            op === :abs  && return sym_const(abs(v))
-        end
-        return sym_call(op, a)
-    elseif nargs == 2
-        a, b = sargs[1], sargs[2]
-        if a.kind === :const && b.kind === :const
-            va, vb = a.val::Float64, b.val::Float64
-            op === :+ && return sym_const(va + vb)
-            op === :- && return sym_const(va - vb)
-            op === :* && return sym_const(va * vb)
-            op === :/ && vb != 0.0 && return sym_const(va / vb)
-            op === :^ && (va > 0.0 || isinteger(vb)) && return sym_const(va ^ vb)
-        end
-        if op === :+
-            a.kind === :const && a.val == 0.0 && return b
-            b.kind === :const && b.val == 0.0 && return a
-        elseif op === :-
-            a == b && return sym_const(0.0)
-            b.kind === :const && b.val == 0.0 && return a
-            a.kind === :const && a.val == 0.0 && return _simplify_sym(sym_call(:-, b))
-        elseif op === :*
-            (a.kind === :const && a.val == 0.0) && return sym_const(0.0)
-            (b.kind === :const && b.val == 0.0) && return sym_const(0.0)
-            (a.kind === :const && a.val == 1.0) && return b
-            (b.kind === :const && b.val == 1.0) && return a
-        elseif op === :/
-            a == b && return sym_const(1.0)
-            (a.kind === :const && a.val == 0.0) && return sym_const(0.0)
-            (b.kind === :const && b.val == 1.0) && return a
-        elseif op === :^
-            (b.kind === :const && b.val == 0.0) && return sym_const(1.0)
-            (b.kind === :const && b.val == 1.0) && return a
-            (a.kind === :const && a.val == 1.0) && return sym_const(1.0)
-            (a.kind === :const && a.val == 0.0 && b.kind === :const && b.val > 0.0) && return sym_const(0.0)
-        end
-        return sym_call(op, a, b)
-    end
-    return sym_call(op, sargs)
 end
 
 function _collapse_to_ss(se::SymExpr)::SymExpr
@@ -1512,6 +1487,7 @@ function compile(ir::EconomyIR; passes::AbstractVector{<:AbstractIRPass}=default
         constraints=st.constraints,
         steady_state_exprs=st.steady_state_exprs,
         calibrations=st.calibrations,
+        optimize=st.optimize,
     )
     lowered_ir = EconomyIR(
         st.name;
@@ -1545,6 +1521,8 @@ function compile(ir::EconomyIR; passes::AbstractVector{<:AbstractIRPass}=default
         st.derived_target_indices,
         ss_k,
         ss_idx,
+        st.optimize,
+        st.foc_labels,
     )
 end
 

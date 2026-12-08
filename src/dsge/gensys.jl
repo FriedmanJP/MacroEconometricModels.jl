@@ -287,17 +287,19 @@ function solve(spec::ModelSpec{T}; method::Symbol=:gensys, kwargs...) where {T<:
             :gensys, eigenvalues, spec, ld
         )
     elseif method == :blanchard_kahn
-        ld = linearize(spec)
+        ld, f_lead = _linearize_with_lead(spec)
         return blanchard_kahn(ld, spec; div=get(kwargs, :div, 1.0 + 1e-8),
                               cluster_tol=get(kwargs, :cluster_tol, 1e-6),
-                              sparse=get(kwargs, :sparse, :auto))
+                              sparse=get(kwargs, :sparse, :auto),
+                              f_lead=f_lead)
     elseif method == :perfect_foresight
         return perfect_foresight(spec; kwargs...)
     elseif method == :klein
-        ld = linearize(spec)
+        ld, f_lead = _linearize_with_lead(spec)
         return klein(ld, spec; div=get(kwargs, :div, 1.0 + 1e-8),
                      cluster_tol=get(kwargs, :cluster_tol, 1e-6),
-                     sparse=get(kwargs, :sparse, :auto))
+                     sparse=get(kwargs, :sparse, :auto),
+                     f_lead=f_lead)
     elseif method == :perturbation
         # Forward the Sylvester-solver knobs too; before [T266] every kwarg but `order` was
         # silently dropped here, so `solve(spec; method=:perturbation, gmres_tol=…)` was a no-op.

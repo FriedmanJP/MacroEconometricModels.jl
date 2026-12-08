@@ -96,8 +96,9 @@ function perfect_foresight(spec::ModelSpec{FT};
             end
             # Check if bounds are violated in the unconstrained solution
             bounds_ok = true
-            for t in 1:T_periods, i in 1:n
-                v = pf.path[t, i]
+            check_indices = spec.augmented ? _original_var_indices(spec) : collect(1:n)
+            for t in 1:T_periods, (col, i) in enumerate(check_indices)
+                v = pf.path[t, col]
                 if !isfinite(v) || (isfinite(lower[i]) && v < lower[i] - FT(1e-6)) ||
                    (isfinite(upper[i]) && v > upper[i] + FT(1e-6))
                     bounds_ok = false
