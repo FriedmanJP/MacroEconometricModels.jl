@@ -633,18 +633,20 @@ function _svarma_ml_estimate(Y::Matrix{T}, p::Int, q::Int;
         end
     end
 
-    # 3. Explore each regime basin via L-BFGS + single-pass ForwardDiff AD
-    best_nll = T(Inf)
-    best_params = T[]
-    best_conv = false
-    best_iters = 0
+    # 3. Explore each regime basin via L-BFGS + single-pass ForwardDiff AD (parallel across seeds, #991)
+    n_seeds = length(seed_pairs)
+    nll_slots = fill(T(Inf), n_seeds)
+    param_slots = Vector{Union{Nothing,Vector{T}}}(nothing, n_seeds)
+    conv_slots = fill(false, n_seeds)
+    iter_slots = zeros(Int, n_seeds)
 
-    for (mu0, Phi0, Th0, C0) in seed_pairs
+    _parallel_for(n_seeds; greedy=true) do idx
+        mu0, Phi0, Th0, C0 = seed_pairs[idx]
         target_m2 = q == 0 ? 0 : count(z -> abs(z) > 1.0, eigvals(_svarma_companion(Th0)))
         sh0 = try
             _svarma_ml_filter(_svarma_ml_ar_residuals(Y, mu0, Phi0), Th0, C0; tol=1e-6).shocks
         catch
-            continue
+            return nothing
         end
         dp0 = _svarma_ml_fit_1d_dist(sh0, dist_canon)
         p0 = _svarma_ml_pack(mu0, Phi0, Th0, C0, dp0)
@@ -655,7 +657,7 @@ function _svarma_ml_estimate(Y::Matrix{T}, p::Int, q::Int;
         catch
             T(Inf)
         end
-        isfinite(v0) || continue
+        isfinite(v0) || return nothing
 
         res = try
             _suppress_warnings(() -> _minimize_unconstrained(neg_ll_fn, p0;
@@ -666,17 +668,30 @@ function _svarma_ml_estimate(Y::Matrix{T}, p::Int, q::Int;
         end
         if res !== nothing
             val = T(res.minimum)
-            if isfinite(val) && val < best_nll
-                best_nll = val
-                best_params = Vector{T}(res.minimizer)
-                best_conv = res.converged
-                best_iters = res.iterations
+            if isfinite(val)
+                nll_slots[idx] = val
+                param_slots[idx] = Vector{T}(res.minimizer)
+                conv_slots[idx] = res.converged
+                iter_slots[idx] = res.iterations
+                return nothing
             end
-        elseif v0 < best_nll
-            best_nll = v0
-            best_params = p0
-            best_conv = false
-            best_iters = 0
+        end
+        nll_slots[idx] = v0
+        param_slots[idx] = p0
+        return nothing
+    end
+
+    best_nll = T(Inf)
+    best_params = T[]
+    best_conv = false
+    best_iters = 0
+    for idx in 1:n_seeds
+        val = nll_slots[idx]
+        if isfinite(val) && val < best_nll
+            best_nll = val
+            best_params = param_slots[idx]
+            best_conv = conv_slots[idx]
+            best_iters = iter_slots[idx]
         end
     end
 

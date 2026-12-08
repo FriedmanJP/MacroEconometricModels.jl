@@ -1784,8 +1784,14 @@ function identify_arias_bayesian(post::BVARPosterior, restrictions::SVARRestrict
     n_samples >= 1 && _assert_rwz_identified(restrictions,
         parameters_to_model(b_vecs[1, :], sigmas[1, :], p, n, use_data); rng=rng)
 
-    for s in 1:n_samples
-        m = parameters_to_model(b_vecs[s,:], sigmas[s,:], p, n, use_data)
+    sample_seeds = rand(rng, UInt64, n_samples)
+    slot_results = Vector{Any}(nothing, n_samples)
+    slot_unid = fill(false, n_samples)
+    slot_fatal = Vector{Any}(nothing, n_samples)
+
+    _parallel_for(n_samples; greedy=true) do s
+        local_rng = Random.Xoshiro(sample_seeds[s])
+        m = parameters_to_model(b_vecs[s, :], sigmas[s, :], p, n, use_data)
         try
             # normalize_weights=false is essential: each inner call accepts a
             # SINGLE draw, so normalizing there would set every weight to 1 and
@@ -1793,23 +1799,37 @@ function identify_arias_bayesian(post::BVARPosterior, restrictions::SVARRestrict
             # below, across all posterior draws on the common volume-element scale.
             result = identify_arias(m, restrictions, horizon;
                 n_draws=1, n_rotations=n_rotations, compute_weights=compute_weights,
-                normalize_weights=false, setup=setup, rng=rng, check_id=false,
+                normalize_weights=false, setup=setup, rng=local_rng, check_id=false,
                 n_narrative_sims=n_narrative_sims)
-            n_degenerate += result.n_degenerate_weights
-            for (i, w) in enumerate(result.weights)
-                push!(all_irfs, result.irf_draws[i, :, :, :])
-                push!(all_weights, w)
-                push!(all_Qs, result.Q_draws[i])
-            end
+            slot_results[s] = result
             acc_rates[s] = result.acceptance_rate
         catch err
             if err isa IdentificationError
-                n_unidentified += 1
+                slot_unid[s] = true
                 acc_rates[s] = 0
-                continue
+                return nothing
             end
-            _is_rejectable_draw_error(err) || rethrow(err)
+            if !_is_rejectable_draw_error(err)
+                slot_fatal[s] = err
+                return nothing
+            end
             acc_rates[s] = 0
+        end
+        return nothing
+    end
+
+    for s in 1:n_samples
+        slot_fatal[s] !== nothing && throw(slot_fatal[s])
+    end
+    for s in 1:n_samples
+        slot_unid[s] && (n_unidentified += 1)
+        result = slot_results[s]
+        result === nothing && continue
+        n_degenerate += result.n_degenerate_weights
+        for (i, w) in enumerate(result.weights)
+            push!(all_irfs, result.irf_draws[i, :, :, :])
+            push!(all_weights, w)
+            push!(all_Qs, result.Q_draws[i])
         end
     end
 

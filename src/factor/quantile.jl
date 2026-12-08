@@ -1008,25 +1008,25 @@ function _qfm_iqr_trace(X::AbstractMatrix{T}, r::Int, tau::Real=0.5;
     tol_eff = max(T(tol), T(10) * eps(T))
     seeds = rand(rng_use, UInt64, n_starts)
 
-    h_smooth = zero(T)
-    best = nothing
-    for s in 1:n_starts
-        local_rng = Random.Xoshiro(seeds[s])
-        start_init = s == 1 ? init : :random
-        F_init = _qfm_init_factors(X_proc, r, tau_T, start_init, local_rng)
+    F_inits = [_qfm_init_factors(X_proc, r, tau_T, s == 1 ? init : :random, Random.Xoshiro(seeds[s])) for s in 1:n_starts]
+    h_smooth = method === :iqr ? zero(T) : _qfm_smooth_bandwidth(X_proc, F_inits[1], bandwidth)
+    start_results = Vector{Any}(undef, n_starts)
+    outer_thr = threaded && n_starts > 1
+    inner_thr = outer_thr ? false : threaded
+    _parallel_for(n_starts; threaded=outer_thr, greedy=true) do s
         if method === :iqr
-            res = _qfm_iqr_single(X_proc, X_proc_t, F_init, tau_T, max_iter, tol_eff, threaded)
-            if best === nothing || res.objective < best.objective
-                best = res
-            end
+            start_results[s] = _qfm_iqr_single(X_proc, X_proc_t, F_inits[s], tau_T, max_iter, tol_eff, inner_thr)
         else
-            if s == 1
-                h_smooth = _qfm_smooth_bandwidth(X_proc, F_init, bandwidth)
-            end
-            res = _qfm_smooth_single(X_proc, F_init, tau_T, h_smooth, kernel, max_iter, tol_eff)
-            if best === nothing || res.smooth_obj < best.smooth_obj
-                best = res
-            end
+            start_results[s] = _qfm_smooth_single(X_proc, F_inits[s], tau_T, h_smooth, kernel, max_iter, tol_eff)
+        end
+    end
+    best = start_results[1]
+    for s in 2:n_starts
+        res = start_results[s]
+        if method === :iqr
+            res.objective < best.objective && (best = res)
+        else
+            res.smooth_obj < best.smooth_obj && (best = res)
         end
     end
 

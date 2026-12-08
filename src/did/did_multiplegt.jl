@@ -247,13 +247,15 @@ function _estimate_did_multiplegt(pd::PanelData{T}, outcome_col::Int, treat_col:
     # -----------------------------------------------------------------
     # rng is caller-supplied (#243). Default is Random.default_rng(); pass
     # rng=Xoshiro(1234) to reproduce the previous fixed-seed bootstrap SEs.
-    unit_ids = collect(keys(timing))
+    unit_ids = sort(collect(keys(timing)))
     n_units = length(unit_ids)
-    boot_atts = Vector{Vector{T}}()
+    boot_slots = Vector{Union{Nothing, Vector{T}}}(nothing, n_boot)
+    boot_seeds = rand(rng, UInt64, n_boot)
 
-    for b in 1:n_boot
+    _parallel_for(n_boot) do b
+        local_rng = Random.Xoshiro(boot_seeds[b])
         # Resample unit IDs with replacement (block bootstrap)
-        boot_ids = [unit_ids[rand(rng, 1:n_units)] for _ in 1:n_units]
+        boot_ids = [unit_ids[rand(local_rng, 1:n_units)] for _ in 1:n_units]
 
         # Build bootstrap panel and timing
         boot_panel = Dict{Int, Dict{Int, T}}()
@@ -270,17 +272,18 @@ function _estimate_did_multiplegt(pd::PanelData{T}, outcome_col::Int, treat_col:
         boot_never = [g for (g, t) in boot_timing if t == 0]
 
         # Skip replications where no cohorts or no controls exist
-        isempty(boot_cohorts) && continue
+        isempty(boot_cohorts) && return nothing
         if control_group == :never_treated && isempty(boot_never)
-            continue
+            return nothing
         end
 
         boot_att, _ = _dcdh_point_estimate(boot_panel, boot_timing, boot_cohorts,
                                             boot_never, event_times_all, reference_period,
                                             control_group, all_times, n_units)
 
-        push!(boot_atts, boot_att)
+        boot_slots[b] = boot_att
     end
+    boot_atts = Vector{T}[v for v in boot_slots if v !== nothing]
 
     # Compute SEs + full cross-horizon covariance from the bootstrap distribution.
     # The empirical covariance of the event-time ATT vector across unit-block bootstrap

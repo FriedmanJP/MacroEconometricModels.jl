@@ -270,29 +270,27 @@ function _dh_bootstrap(yvecs::Vector{Vector{T}}, xvecs::Vector{Vector{T}},
     L = max(1, round(Int, ms[1]^(1/3)))     # block length ~ m^{1/3}
 
     rng = Random.Xoshiro(seed)
-    count_ge = 0
-    Evec = T[T(_dh_ew(ms[i], p)) for i in 1:N]
-    Vvec = T[T(_dh_varw(ms[i], p)) for i in 1:N]
+    boot_seeds = rand(rng, UInt64, B)
+    ge_flags = fill(false, B)
 
-    for _ in 1:B
+    _parallel_for(B) do b
+        local_rng = Random.Xoshiro(boot_seeds[b])
         # Build a resampled residual-index sequence. Joint (shared) across units
         # when balanced; per-unit otherwise.
         Wboot = Vector{T}(undef, N)
-        idx_shared = balanced ? _block_indices(rng, ms[1], L) : Int[]
+        idx_shared = balanced ? _block_indices(local_rng, ms[1], L) : Int[]
         for i in 1:N
             mi = ms[i]
-            idx = balanced ? idx_shared : _block_indices(rng, mi, L)
+            idx = balanced ? idx_shared : _block_indices(local_rng, mi, L)
             rstar = resids[i][idx]
             ystar = fits[i] .+ rstar         # y*_dep under H0 (design fixed)
             Wboot[i] = _dh_wald_fixed_design(ystar, yvecs[i], xvecs[i], p)
         end
         Wbar_b = sum(Wboot) / N
-        Ebar_b = sum(Evec) / N
         Zbar_b = sqrt(T(N) / (2p)) * (Wbar_b - p)
-        if Zbar_b >= Zbar_obs
-            count_ge += 1
-        end
+        ge_flags[b] = Zbar_b >= Zbar_obs
     end
+    count_ge = count(ge_flags)
     return T(count_ge / B)
 end
 

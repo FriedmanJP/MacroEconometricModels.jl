@@ -287,15 +287,14 @@ function irf(sol::ProjectionSolution{T}, horizon::Int;
 
     point_irf = zeros(T, horizon, n, n_eps)
     base_seed = rand(rng, UInt64)          # one entropy draw ⇒ reproducible per (shock, rep)
-    warned = Ref(false)
 
     # Simulate the policy `horizon` periods from initial state `x0`, propagating the shared
     # future shocks `e` through the linear impact rows (mirrors `simulate`).
-    function _girf_path(x0, e)
+    function _girf_path(x0, e, local_warned)
         x = copy(x0)
         path = zeros(T, horizon, n)
         for t in 1:horizon
-            y = _evaluate_policy(sol, x, warned)
+            y = _evaluate_policy(sol, x, local_warned)
             path[t, :] = y
             x = y[sol.state_indices]
             for (ii, si) in enumerate(sol.state_indices), k in 1:n_eps
@@ -308,23 +307,33 @@ function irf(sol::ProjectionSolution{T}, horizon::Int;
         path
     end
 
+    nw = _should_thread() ? max(1, min(n_sim, Threads.nthreads())) : 1
+    warned_pool = [Ref(false) for _ in 1:nw]
+
     for j in 1:n_eps
+        diffs = Vector{Matrix{T}}(undef, n_sim)
+        let j = j
+            _parallel_for_worksteal(n_sim) do s, w
+                local_warned = warned_pool[w]
+                rep_rng = Random.Xoshiro(hash((j, s, base_seed)))
+                e = randn(rep_rng, T, horizon, n_eps)   # shared future shocks for this replication
+
+                x_base = copy(ss[sol.state_indices])
+                # Impulse to shock j on the INITIAL state (h=0 convention), same future shocks.
+                x_shock = copy(ss[sol.state_indices])
+                for (ii, si) in enumerate(sol.state_indices)
+                    x_shock[ii] += impact[si, j] * T(shock_size)
+                end
+                for d in 1:nx
+                    x_shock[d] = clamp(x_shock[d], sol.state_bounds[d, 1], sol.state_bounds[d, 2])
+                end
+
+                diffs[s] = _girf_path(x_shock, e, local_warned) .- _girf_path(x_base, e, local_warned)
+            end
+        end
         irf_sum = zeros(T, horizon, n)
         for s in 1:n_sim
-            rep_rng = Random.Xoshiro(hash((j, s, base_seed)))
-            e = randn(rep_rng, T, horizon, n_eps)   # shared future shocks for this replication
-
-            x_base = copy(ss[sol.state_indices])
-            # Impulse to shock j on the INITIAL state (h=0 convention), same future shocks.
-            x_shock = copy(ss[sol.state_indices])
-            for (ii, si) in enumerate(sol.state_indices)
-                x_shock[ii] += impact[si, j] * T(shock_size)
-            end
-            for d in 1:nx
-                x_shock[d] = clamp(x_shock[d], sol.state_bounds[d, 1], sol.state_bounds[d, 2])
-            end
-
-            irf_sum .+= (_girf_path(x_shock, e) .- _girf_path(x_base, e))
+            irf_sum .+= diffs[s]
         end
         point_irf[:, :, j] = irf_sum ./ n_sim
     end

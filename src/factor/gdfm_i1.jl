@@ -1088,13 +1088,17 @@ function forecast(
     idio_c = m.idiosyncratic .- mean(m.idiosyncratic; dims=1)
     F_boot = zeros(T, reps, h, q)
     X_boot = zeros(T, reps, h, N)
-    eta_path = Matrix{T}(undef, h, q)
-    @inbounds for b in 1:reps
-        for step in 1:h
-            idx_s = rand(rng, 1:T_eff)
+    boot_seeds = rand(rng, UInt64, reps)
+    nw = _should_thread() ? max(1, min(reps, Threads.nthreads())) : 1
+    eta_pool = [Matrix{T}(undef, h, q) for _ in 1:nw]
+    _parallel_for_worksteal(reps) do b, w
+        local_rng = Random.Xoshiro(boot_seeds[b])
+        eta_path = eta_pool[w]
+        @inbounds for step in 1:h
+            idx_s = rand(local_rng, 1:T_eff)
             eta_path[step, :] .= @view(shocks_c[idx_s, :])
             F_boot[b, step, :] .= @view(eta_path[step, :])
-            δX = copy(@view(idio_c[rand(rng, 1:T_obs), :]))
+            δX = copy(@view(idio_c[rand(local_rng, 1:T_obs), :]))
             for s in 0:(step - 1)
                 mul!(δX, @view(C_full[s + 1, :, :]), @view(eta_path[step - s, :]), one(T), one(T))
             end

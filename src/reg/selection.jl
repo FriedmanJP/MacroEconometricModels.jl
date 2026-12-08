@@ -248,14 +248,24 @@ function _best_subset(y, X, keep, pool, criterion, path)
     best_cols = sort(copy(keep))
     best_ic = _sel_ic(_sel_ols(y, X, best_cols).ssr, length(y), length(best_cols), criterion)
     m = length(pool)
-    for mask in 0:(2^m - 1)
+    n_masks = 1 << m
+    ics = fill(T(Inf), n_masks)
+    cols_list = Vector{Vector{Int}}(undef, n_masks)
+    _parallel_for(n_masks; threaded=(n_masks >= 32), greedy=true) do idx
+        mask = idx - 1
         subset = Int[pool[b] for b in 1:m if (mask >> (b - 1)) & 1 == 1]
         cols = sort(vcat(keep, subset))
-        length(cols) < length(y) || continue
-        fit = _sel_ols(y, X, cols)
-        ic = _sel_ic(fit.ssr, fit.n, fit.k, criterion)
+        if length(cols) < length(y)
+            fit = _sel_ols(y, X, cols)
+            ics[idx] = _sel_ic(fit.ssr, fit.n, fit.k, criterion)
+            cols_list[idx] = cols
+        end
+    end
+    for idx in 1:n_masks
+        ic = ics[idx]
         if ic < best_ic - eps(T)
-            best_ic = ic; best_cols = cols
+            best_ic = ic
+            best_cols = cols_list[idx]
         end
     end
     push!(path, (:best_subset, 0, T(best_ic)))

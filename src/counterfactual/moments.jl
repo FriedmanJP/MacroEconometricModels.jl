@@ -191,8 +191,8 @@ function counterfactual_moments(wold::WoldRepresentation{T}, ce::PolicyCausalEff
     sd_cf_bands = nothing
     if use_draws
         sds = Matrix{T}(undef, n_vars, nd)
-        keep = falses(nd)
-        for d in 1:nd
+        keep = fill(false, nd)
+        _parallel_for(nd) do d
             ce_d = draw_source == :wold ? ce :
                    PolicyCausalEffects{T}(ce.outcomes, ce.instruments,
                                           [Matrix{T}(ce.Theta_x_draws[i][:, :, d]) for i in eachindex(ce.outcomes)],

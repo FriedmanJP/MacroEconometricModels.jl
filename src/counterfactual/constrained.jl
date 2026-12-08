@@ -367,27 +367,29 @@ function _copp_simulate(fc::PolicyForecast{T}, ce::PolicyCausalEffects{T},
     end
     n_s = length(delta_pt)
     dd = Matrix{T}(undef, n_s, n_sim)
-    keep = falses(n_sim)
-    _suppress_warnings() do
-        for s in 1:n_sim
-            dR = independent ? (nd_R > 0 ? rand(rng, 1:nd_R) : 0) : s
-            dY = independent ? (nd_Y > 0 ? rand(rng, 1:nd_Y) : 0) : s
-            ce_s = dR == 0 ? ce :
-                   PolicyCausalEffects{T}(ce.outcomes, ce.instruments,
-                                          [Matrix{T}(ce.Theta_x_draws[i][:, :, dR]) for i in eachindex(ce.outcomes)],
-                                          [Matrix{T}(ce.Theta_z_draws[k][:, :, dR]) for k in eachindex(ce.instruments)],
-                                          nothing, nothing, ce.H, ce.shock_labels, ce.source)
-            fc_s = dY == 0 ? fc :
-                   PolicyForecast{T}(fc.outcomes,
-                                     [Vector{T}(fc.draws[i][:, dY]) for i in eachindex(fc.outcomes)],
-                                     nothing, fc.H, fc.origin)
+    keep = fill(false, n_sim)
+    sim_seeds = rand(rng, UInt64, n_sim)
+    _parallel_for(n_sim) do s
+        local_rng = Random.Xoshiro(sim_seeds[s])
+        dR = independent ? (nd_R > 0 ? rand(local_rng, 1:nd_R) : 0) : s
+        dY = independent ? (nd_Y > 0 ? rand(local_rng, 1:nd_Y) : 0) : s
+        ce_s = dR == 0 ? ce :
+               PolicyCausalEffects{T}(ce.outcomes, ce.instruments,
+                                      [Matrix{T}(ce.Theta_x_draws[i][:, :, dR]) for i in eachindex(ce.outcomes)],
+                                      [Matrix{T}(ce.Theta_z_draws[k][:, :, dR]) for k in eachindex(ce.instruments)],
+                                      nothing, nothing, ce.H, ce.shock_labels, ce.source)
+        fc_s = dY == 0 ? fc :
+               PolicyForecast{T}(fc.outcomes,
+                                 [Vector{T}(fc.draws[i][:, dY]) for i in eachindex(fc.outcomes)],
+                                 nothing, fc.H, fc.origin)
+        _suppress_warnings() do
             try
                 out = constrained_opp(fc_s, ce_s, loss, constraints;
                                       instrument_path=instrument_path,
                                       z_wedge=wz,
                                       method=(method_used == :projection ? :projection : :slsqp),
                                       delta0=delta_pt, multistart=multistart,
-                                      rng=rng, n_sim=0)
+                                      rng=local_rng, n_sim=0)
                 if all(isfinite, out.result.delta)
                     dd[:, s] = out.result.delta
                     keep[s] = true

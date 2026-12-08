@@ -35,21 +35,25 @@ function forecast(m::GARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, n
 
     # Simulation
     paths = Matrix{T}(undef, n_sim, h)
-    for s in 1:n_sim
+    sim_seeds = rand(rng, UInt64, n_sim)
+    mean_last_eps_sq = mean(last_eps_sq)
+    mean_last_h = mean(last_h)
+    _parallel_for(n_sim) do s
+        local_rng = Random.Xoshiro(sim_seeds[s])
         eps_sq_buf = copy(last_eps_sq)
         h_buf = copy(last_h)
         for t in 1:h
             ht = m.omega
             for i in 1:q
                 idx = length(eps_sq_buf) - i + 1
-                ht += m.alpha[i] * (idx >= 1 ? eps_sq_buf[idx] : mean(last_eps_sq))
+                ht += m.alpha[i] * (idx >= 1 ? eps_sq_buf[idx] : mean_last_eps_sq)
             end
             for j in 1:p
                 idx = length(h_buf) - j + 1
-                ht += m.beta[j] * (idx >= 1 ? h_buf[idx] : mean(last_h))
+                ht += m.beta[j] * (idx >= 1 ? h_buf[idx] : mean_last_h)
             end
             ht = max(ht, eps(T))
-            z = randn(rng, T)
+            z = randn(local_rng, T)
             new_eps_sq = ht * z^2
             push!(eps_sq_buf, new_eps_sq)
             push!(h_buf, ht)
@@ -82,7 +86,9 @@ function forecast(m::EGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, 
     last_log_h = log.(m.conditional_variance[end-max(q,p)+1:end])
 
     paths = Matrix{T}(undef, n_sim, h)
-    for s in 1:n_sim
+    sim_seeds = rand(rng, UInt64, n_sim)
+    _parallel_for(n_sim) do s
+        local_rng = Random.Xoshiro(sim_seeds[s])
         z_buf = copy(last_z)
         lh_buf = copy(last_log_h)
         for t in 1:h
@@ -98,7 +104,7 @@ function forecast(m::EGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, 
             end
             lht = clamp(lht, T(-50), T(50))
             ht = exp(lht)
-            z = randn(rng, T)
+            z = randn(local_rng, T)
             push!(z_buf, z)
             push!(lh_buf, lht)
             paths[s, t] = ht
@@ -129,7 +135,11 @@ function forecast(m::GJRGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO
     last_h = m.conditional_variance[end-max(q,p)+1:end]
 
     paths = Matrix{T}(undef, n_sim, h)
-    for s in 1:n_sim
+    sim_seeds = rand(rng, UInt64, n_sim)
+    mean_last_eps_sq = mean(last_eps .^ 2)
+    mean_last_h = mean(last_h)
+    _parallel_for(n_sim) do s
+        local_rng = Random.Xoshiro(sim_seeds[s])
         eps_buf = copy(last_eps)
         h_buf = copy(last_h)
         for t in 1:h
@@ -141,15 +151,15 @@ function forecast(m::GJRGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO
                     indicator = e < zero(T) ? one(T) : zero(T)
                     ht += (m.alpha[i] + m.gamma[i] * indicator) * e^2
                 else
-                    ht += (m.alpha[i] + m.gamma[i] * T(0.5)) * mean(last_eps .^ 2)
+                    ht += (m.alpha[i] + m.gamma[i] * T(0.5)) * mean_last_eps_sq
                 end
             end
             for j in 1:p
                 idx = length(h_buf) - j + 1
-                ht += m.beta[j] * (idx >= 1 ? h_buf[idx] : mean(last_h))
+                ht += m.beta[j] * (idx >= 1 ? h_buf[idx] : mean_last_h)
             end
             ht = max(ht, eps(T))
-            z = randn(rng, T)
+            z = randn(local_rng, T)
             new_eps = sqrt(ht) * z
             push!(eps_buf, new_eps)
             push!(h_buf, ht)
@@ -220,7 +230,9 @@ function forecast(m::IGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, 
 
     # Simulated bands
     paths = Matrix{T}(undef, n_sim, h)
-    for s in 1:n_sim
+    sim_seeds = rand(rng, UInt64, n_sim)
+    _parallel_for(n_sim) do s
+        local_rng = Random.Xoshiro(sim_seeds[s])
         eps_sq_buf = copy(eps_sq_hist)
         h_buf = copy(h_hist)
         for t in 1:h
@@ -232,7 +244,7 @@ function forecast(m::IGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, 
                 ht += m.beta[j] * h_buf[end-j+1]
             end
             ht = max(ht, eps(T))
-            z = randn(rng, T)
+            z = randn(local_rng, T)
             push!(eps_sq_buf, ht * z^2)
             push!(h_buf, ht)
             paths[s, t] = ht
@@ -260,13 +272,15 @@ function forecast(m::CGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, 
     last_q = m.permanent[end]
 
     paths = Matrix{T}(undef, n_sim, h)
-    for s in 1:n_sim
+    sim_seeds = rand(rng, UInt64, n_sim)
+    _parallel_for(n_sim) do s
+        local_rng = Random.Xoshiro(sim_seeds[s])
         e2 = last_eps_sq; hh = last_h; qq = last_q
         for t in 1:h
             qt = m.omega + m.rho * (qq - m.omega) + m.phi * (e2 - hh)
             ht = qt + m.alpha * (e2 - qq) + m.beta * (hh - qq)
             qt = max(qt, eps(T)); ht = max(ht, eps(T))
-            z = randn(rng, T)
+            z = randn(local_rng, T)
             e2 = ht * z^2
             hh = ht; qq = qt
             paths[s, t] = ht
@@ -292,7 +306,9 @@ function forecast(m::APARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, 
     last_s = m.sigma_delta[end-m_lag+1:end]
 
     paths = Matrix{T}(undef, n_sim, h)
-    for si in 1:n_sim
+    sim_seeds = rand(rng, UInt64, n_sim)
+    _parallel_for(n_sim) do si
+        local_rng = Random.Xoshiro(sim_seeds[si])
         eps_buf = copy(last_eps)
         s_buf = copy(last_s)
         for t in 1:h
@@ -306,7 +322,7 @@ function forecast(m::APARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, 
             end
             st = max(st, eps(T))
             ht = st^(2 / d)
-            z = randn(rng, T)
+            z = randn(local_rng, T)
             push!(eps_buf, sqrt(ht) * z)
             push!(s_buf, st)
             paths[si, t] = ht

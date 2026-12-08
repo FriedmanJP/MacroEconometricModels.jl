@@ -157,26 +157,32 @@ function _lp_forecast_bootstrap(lp::LPModel{T}, shock_path::Vector{T},
     H = lp.horizon
     n_response = length(lp.response_vars)
     boot_forecasts = zeros(T, n_boot, H, n_response)
+    boot_seeds = rand(rng, UInt64, n_boot)
 
-    for b in 1:n_boot
+    # Precompute deterministic mean forecasts x_h' * B_h once per horizon
+    mean_h = Matrix{T}(undef, H, n_response)
+    for h in 1:H
+        B_h = lp.B[h+1]
+        k = size(B_h, 1)
+        x_h = zeros(T, k)
+        x_h[1] = one(T)
+        x_h[2] = shock_path[h]
+        n_ctrl = min(length(x_controls), k - 2)
+        if n_ctrl > 0
+            x_h[3:2+n_ctrl] = x_controls[1:n_ctrl]
+        end
+        for j in 1:n_response
+            mean_h[h, j] = dot(x_h, @view(B_h[:, j]))
+        end
+    end
+
+    _parallel_for(n_boot) do b
+        local_rng = Random.Xoshiro(boot_seeds[b])
         for h in 1:H
-            B_h = lp.B[h+1]
             U_h = lp.residuals[h+1]
-            k = size(B_h, 1)
-
-            # Build regressor
-            x_h = zeros(T, k)
-            x_h[1] = one(T)
-            x_h[2] = shock_path[h]
-            n_ctrl = min(length(x_controls), k - 2)
-            if n_ctrl > 0
-                x_h[3:2+n_ctrl] = x_controls[1:n_ctrl]
-            end
-
-            # Add resampled residual
-            resid_idx = rand(rng, 1:size(U_h, 1))
-            for j in 1:n_response
-                boot_forecasts[b, h, j] = dot(x_h, @view(B_h[:, j])) + U_h[resid_idx, j]
+            resid_idx = rand(local_rng, 1:size(U_h, 1))
+            @inbounds for j in 1:n_response
+                boot_forecasts[b, h, j] = mean_h[h, j] + U_h[resid_idx, j]
             end
         end
     end

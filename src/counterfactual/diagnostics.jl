@@ -97,15 +97,17 @@ function spanning_diagnostic(base::BaselinePath{T}, ce_emp::PolicyCausalEffects{
         qlev = collect(T, quantiles)
         H = ce_emp.H
         gaps = [Matrix{T}(undef, H, n_sim) for _ in 1:n_x]
-        keep = falses(n_sim)
-        _suppress_warnings() do
-            for s in 1:n_sim
-                de = rand(rng, 1:nd_e)
-                df = rand(rng, 1:nd_f)
-                slice(ce, d) = PolicyCausalEffects{T}(ce.outcomes, ce.instruments,
-                    [Matrix{T}(ce.Theta_x_draws[i][:, :, d]) for i in eachindex(ce.outcomes)],
-                    [Matrix{T}(ce.Theta_z_draws[k][:, :, d]) for k in eachindex(ce.instruments)],
-                    nothing, nothing, ce.H, ce.shock_labels, ce.source)
+        keep = fill(false, n_sim)
+        sim_seeds = rand(rng, UInt64, n_sim)
+        slice(ce, d) = PolicyCausalEffects{T}(ce.outcomes, ce.instruments,
+            [Matrix{T}(ce.Theta_x_draws[i][:, :, d]) for i in eachindex(ce.outcomes)],
+            [Matrix{T}(ce.Theta_z_draws[k][:, :, d]) for k in eachindex(ce.instruments)],
+            nothing, nothing, ce.H, ce.shock_labels, ce.source)
+        _parallel_for(n_sim) do s
+            local_rng = Random.Xoshiro(sim_seeds[s])
+            de = rand(local_rng, 1:nd_e)
+            df = rand(local_rng, 1:nd_f)
+            _suppress_warnings() do
                 try
                     pe = solve1(slice(ce_emp, de))
                     pf = solve1(slice(ce_full, df))

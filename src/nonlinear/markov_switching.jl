@@ -815,16 +815,18 @@ function forecast(m::MSRegModel{T}, h::Int; reps::Int=1000,
     # Bands: simulate regime paths and their own innovations.
     paths = Matrix{T}(undef, reps, h)
     xi0 = Vector{T}(m.filtered_prob[end, :])
-    @inbounds for r in 1:reps
-        state = _ms_draw_categorical(rng, xi0)
+    path_seeds = rand(rng, UInt64, reps)
+    _parallel_for(reps) do r
+        local_rng = Random.Xoshiro(path_seeds[r])
+        state = _ms_draw_categorical(local_rng, xi0)
         zb = copy(z_hist)
-        for s in 1:h
-            state = _ms_draw_categorical(rng, view(m.P, state, :))
+        @inbounds for s in 1:h
+            state = _ms_draw_categorical(local_rng, view(m.P, state, :))
             znext = zero(T)
             for j in 1:p
                 znext += phi[j] * zb[end - j + 1]
             end
-            znext += sig[state] * randn(rng, T)
+            znext += sig[state] * randn(local_rng, T)
             push!(zb, znext)
             paths[r, s] = znext + mu[state]
         end
@@ -867,11 +869,13 @@ function forecast(m::MSRegModel{T}, X_new::AbstractMatrix; reps::Int=1000,
 
     paths = Matrix{T}(undef, reps, h)
     xi0 = Vector{T}(m.filtered_prob[end, :])
-    @inbounds for r in 1:reps
-        state = _ms_draw_categorical(rng, xi0)
-        for s in 1:h
-            state = _ms_draw_categorical(rng, view(m.P, state, :))
-            paths[r, s] = dot(view(Xf, s, :), view(B, :, state)) + sig[state] * randn(rng, T)
+    path_seeds = rand(rng, UInt64, reps)
+    _parallel_for(reps) do r
+        local_rng = Random.Xoshiro(path_seeds[r])
+        state = _ms_draw_categorical(local_rng, xi0)
+        @inbounds for s in 1:h
+            state = _ms_draw_categorical(local_rng, view(m.P, state, :))
+            paths[r, s] = dot(view(Xf, s, :), view(B, :, state)) + sig[state] * randn(local_rng, T)
         end
     end
 

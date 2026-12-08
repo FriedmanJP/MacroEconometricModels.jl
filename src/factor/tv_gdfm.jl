@@ -156,9 +156,11 @@ function _tvgdfm_local_spectrum(
 
     spectral = Array{Complex{T},3}(undef, N, N, n_freq)
     inv_twoπ = one(T) / T(2π)
-    S = zeros(Complex{T}, N, N)
-    @inbounds for h in 1:n_freq
+    nw = min(n_freq, max(1, Threads.nthreads()))
+    S_pool = [zeros(Complex{T}, N, N) for _ in 1:nw]
+    _parallel_for_worksteal(n_freq; n_workers=nw) do h, w_slot
         θ = frequencies[h]
+        S = S_pool[w_slot]
         fill!(S, zero(Complex{T}))
         S .+= Gamma[1]
         for k in 1:K_eff
@@ -169,7 +171,7 @@ function _tvgdfm_local_spectrum(
             S .+= wk .* (Gk .* e .+ Gk' .* conj(e))
         end
         S .*= inv_twoπ
-        spectral[:, :, h] = (S + S') .* T(0.5)
+        @inbounds spectral[:, :, h] = (S + S') .* T(0.5)
     end
     spectral
 end
@@ -202,11 +204,11 @@ function _tvgdfm_projector_kernels(
     N, _, n_freq = size(loadings)
     R_list = Vector{Matrix{T}}(undef, n_freq)
     I_list = Vector{Matrix{T}}(undef, n_freq)
-    @inbounds for h in 1:n_freq
+    _parallel_for(n_freq) do h
         Lh = @view loadings[:, :, h]
         Ph = Lh * Lh'
-        R_list[h] = real.(Ph)
-        I_list[h] = imag.(Ph)
+        @inbounds R_list[h] = real.(Ph)
+        @inbounds I_list[h] = imag.(Ph)
     end
 
     K_list = Vector{Matrix{T}}(undef, M_T + 1)
@@ -398,23 +400,18 @@ function estimate_tv_gdfm(
 
     X_pad = _reflect_pad(X_proc, M_T)
     chi_grid = Vector{Matrix{T}}(undef, n_grid)
-    L_prev = nothing
+    evecs_raw = Vector{Array{Complex{T},3}}(undef, n_grid)
 
-    @inbounds for r in 1:n_grid
+    # Pass 1 (parallel over grid points): local spectrum + Hermitian eigensolve + variance shares
+    _parallel_for(n_grid) do r
         w_r = _tvgdfm_time_weights(u_obs, u_grid[r], b_T, time_kernel)
         S_r = _tvgdfm_local_spectrum(Xc, w_r, frequencies, M_T, lag_kernel)
         evals_r, evecs_r = _spectral_eigendecomposition(S_r)
-        eigenvalues_path[r, :, :] .= evals_r
+        @inbounds eigenvalues_path[r, :, :] .= evals_r
+        evecs_raw[r] = evecs_r[:, 1:q, :]
 
-        L_r = _tvgdfm_align_eigenvectors(evecs_r[:, 1:q, :], L_prev)
-        L_prev = L_r
-
-        K_list_r = _tvgdfm_projector_kernels(L_r, frequencies, M_T)
-        chi_grid[r] = _apply_symmetric_filter(X_proc, X_pad, K_list_r)
-
-        # Normalized integrated local spectral eigenvalues for time-varying variance shares
         int_evals = Vector{T}(undef, N)
-        for j in 1:N
+        @inbounds for j in 1:N
             acc = zero(T)
             for h in 1:n_freq
                 acc += freq_wt[h] * max(evals_r[j, h], zero(T))
@@ -422,9 +419,24 @@ function estimate_tv_gdfm(
             int_evals[j] = acc
         end
         total_eig = max(sum(int_evals), eps(T))
-        for j in 1:q
+        @inbounds for j in 1:q
             share_grid[r, j] = int_evals[j] / total_eig
         end
+    end
+
+    # Pass 2 (sequential): align eigenvector phases continuously across grid points
+    L_aligned = Vector{Array{Complex{T},3}}(undef, n_grid)
+    L_prev = nothing
+    for r in 1:n_grid
+        L_r = _tvgdfm_align_eigenvectors(evecs_raw[r], L_prev)
+        L_aligned[r] = L_r
+        L_prev = L_r
+    end
+
+    # Pass 3 (parallel over grid points): projector kernels + symmetric time-domain filtering
+    _parallel_for(n_grid) do r
+        K_list_r = _tvgdfm_projector_kernels(L_aligned[r], frequencies, M_T)
+        chi_grid[r] = _apply_symmetric_filter(X_proc, X_pad, K_list_r)
     end
 
     # Linearly interpolate local projector-filtered components and variance shares to t = 1..T_obs

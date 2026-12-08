@@ -404,39 +404,45 @@ function lifecycle_policies(m::LifeCycleOLG{T}, r::Real, w::Real;
         a_pol[i, ie, m.J] = a_term
     end
 
-    emu = zeros(T, n_a)
-    c_endo = zeros(T, n_a)
-    a_endo = zeros(T, n_a)
+    nw = min(n_e, max(1, Threads.nthreads()))
+    emu_pool = [zeros(T, n_a) for _ in 1:nw]
+    c_endo_pool = [zeros(T, n_a) for _ in 1:nw]
+    a_endo_pool = [zeros(T, n_a) for _ in 1:nw]
 
     for j in (m.J - 1):-1:1
         gross_next = m.annuities ? _lc_gross_return(m, r, j) : R    # return on a' saved at j
         gross_now = m.annuities ? _lc_gross_return(m, r, j - 1) : R # return on a brought into j
-        for ie in 1:n_e
-            fill!(emu, zero(T))
-            for je in 1:n_e
-                p = Pi[ie, je]
-                p == zero(T) && continue
-                for i in 1:n_a
-                    emu[i] += p * _lc_uprime(c_pol[i, je, j+1], sigma)
+        let j = j, gross_next = gross_next, gross_now = gross_now
+            _parallel_for_worksteal(n_e; n_workers=nw, threaded=(n_e > 1 && n_a * n_e >= 64)) do ie, w_slot
+                emu = emu_pool[w_slot]
+                c_endo = c_endo_pool[w_slot]
+                a_endo = a_endo_pool[w_slot]
+                fill!(emu, zero(T))
+                for je in 1:n_e
+                    p = Pi[ie, je]
+                    p == zero(T) && continue
+                    @inbounds for i in 1:n_a
+                        emu[i] += p * _lc_uprime(c_pol[i, je, j+1], sigma)
+                    end
                 end
-            end
-            for i in 1:n_a
-                # With annuities R_j = (1+r)/s_j, so β s_j R_j = β(1+r): survival cancels.
-                rhs = m.beta * m.survival[j] * gross_next * emu[i]
-                c_endo[i] = _lc_uprime_inv(rhs, sigma)
-                a_endo[i] = (c_endo[i] + a_grid[i] - inc(j, ie) - trT) / gross_now
-            end
-            for i in 1:n_a
-                a_val = a_grid[i]
-                coh = gross_now * a_val + inc(j, ie) + trT
-                if a_val <= a_endo[1]
-                    c_pol[i, ie, j] = max(coh - a_min, T(1e-12))
-                    a_pol[i, ie, j] = a_min
-                else
-                    cj = _lc_interp(a_endo, c_endo, a_val)
-                    cj = clamp(cj, T(1e-12), coh - a_min)
-                    c_pol[i, ie, j] = cj
-                    a_pol[i, ie, j] = clamp(coh - cj, a_min, a_grid[end])
+                @inbounds for i in 1:n_a
+                    # With annuities R_j = (1+r)/s_j, so β s_j R_j = β(1+r): survival cancels.
+                    rhs = m.beta * m.survival[j] * gross_next * emu[i]
+                    c_endo[i] = _lc_uprime_inv(rhs, sigma)
+                    a_endo[i] = (c_endo[i] + a_grid[i] - inc(j, ie) - trT) / gross_now
+                end
+                @inbounds for i in 1:n_a
+                    a_val = a_grid[i]
+                    coh = gross_now * a_val + inc(j, ie) + trT
+                    if a_val <= a_endo[1]
+                        c_pol[i, ie, j] = max(coh - a_min, T(1e-12))
+                        a_pol[i, ie, j] = a_min
+                    else
+                        cj = _lc_interp(a_endo, c_endo, a_val)
+                        cj = clamp(cj, T(1e-12), coh - a_min)
+                        c_pol[i, ie, j] = cj
+                        a_pol[i, ie, j] = clamp(coh - cj, a_min, a_grid[end])
+                    end
                 end
             end
         end
@@ -883,38 +889,44 @@ function _lc_policies_at_date!(c_pol::AbstractArray{T,3}, a_pol::AbstractArray{T
         a_pol[i, ie, m.J] = a_term
     end
 
-    emu = zeros(T, n_a)
-    c_endo = zeros(T, n_a)
-    a_endo = zeros(T, n_a)
+    nw = _should_thread() ? max(1, min(n_e, Threads.nthreads())) : 1
+    emu_pool = [zeros(T, n_a) for _ in 1:nw]
+    c_endo_pool = [zeros(T, n_a) for _ in 1:nw]
+    a_endo_pool = [zeros(T, n_a) for _ in 1:nw]
 
     for j in (m.J - 1):-1:1
         gross_next = m.annuities ? _lc_gross_return(m, r_next, j) : R_next
         gross_now = m.annuities ? _lc_gross_return(m, r_now, j - 1) : R_now
-        for ie in 1:n_e
-            fill!(emu, zero(T))
-            for je in 1:n_e
-                p = Pi[ie, je]
-                p == zero(T) && continue
-                for i in 1:n_a
-                    emu[i] += p * _lc_uprime(c_next[i, je, j+1], sigma)
+        let j = j, gross_next = gross_next, gross_now = gross_now
+            _parallel_for_worksteal(n_e) do ie, w_slot
+                emu = emu_pool[w_slot]
+                c_endo = c_endo_pool[w_slot]
+                a_endo = a_endo_pool[w_slot]
+                fill!(emu, zero(T))
+                for je in 1:n_e
+                    p = Pi[ie, je]
+                    p == zero(T) && continue
+                    for i in 1:n_a
+                        emu[i] += p * _lc_uprime(c_next[i, je, j+1], sigma)
+                    end
                 end
-            end
-            for i in 1:n_a
-                rhs = m.beta * m.survival[j] * gross_next * emu[i]
-                c_endo[i] = _lc_uprime_inv(rhs, sigma)
-                a_endo[i] = (c_endo[i] + a_grid[i] - inc(j, ie) - transfer) / gross_now
-            end
-            for i in 1:n_a
-                a_val = a_grid[i]
-                coh = gross_now * a_val + inc(j, ie) + transfer
-                if a_val <= a_endo[1]
-                    c_pol[i, ie, j] = max(coh - a_min, T(1e-12))
-                    a_pol[i, ie, j] = a_min
-                else
-                    cj = _lc_interp(a_endo, c_endo, a_val)
-                    cj = clamp(cj, T(1e-12), coh - a_min)
-                    c_pol[i, ie, j] = cj
-                    a_pol[i, ie, j] = clamp(coh - cj, a_min, a_grid[end])
+                for i in 1:n_a
+                    rhs = m.beta * m.survival[j] * gross_next * emu[i]
+                    c_endo[i] = _lc_uprime_inv(rhs, sigma)
+                    a_endo[i] = (c_endo[i] + a_grid[i] - inc(j, ie) - transfer) / gross_now
+                end
+                for i in 1:n_a
+                    a_val = a_grid[i]
+                    coh = gross_now * a_val + inc(j, ie) + transfer
+                    if a_val <= a_endo[1]
+                        c_pol[i, ie, j] = max(coh - a_min, T(1e-12))
+                        a_pol[i, ie, j] = a_min
+                    else
+                        cj = _lc_interp(a_endo, c_endo, a_val)
+                        cj = clamp(cj, T(1e-12), coh - a_min)
+                        c_pol[i, ie, j] = cj
+                        a_pol[i, ie, j] = clamp(coh - cj, a_min, a_grid[end])
+                    end
                 end
             end
         end

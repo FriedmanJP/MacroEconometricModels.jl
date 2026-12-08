@@ -294,16 +294,28 @@ function _bds_bootstrap(y::AbstractVector{T}, ms::Vector{Int}, epsvals::Vector{T
                         Wobs::Matrix{T}, B::Int, seed::Int, ::Type{T}) where {T<:AbstractFloat}
     rng = Random.Xoshiro(seed)
     n = length(y)
-    ge = zeros(Int, size(Wobs))
     absobs = abs.(Wobs)
-    perm = collect(1:n)
-    for _ in 1:B
-        Random.shuffle!(rng, perm)
+    boot_seeds = rand(rng, UInt64, B)
+    nw = _should_thread() ? max(1, min(B, Threads.nthreads())) : 1
+    perm_pool = [collect(1:n) for _ in 1:nw]
+    ge_pool = [zeros(Int, size(Wobs)) for _ in 1:nw]
+    _parallel_for_worksteal(B) do b, w
+        local_rng = Random.Xoshiro(boot_seeds[b])
+        perm = perm_pool[w]
+        ge_w = ge_pool[w]
+        @inbounds for i in 1:n
+            perm[i] = i
+        end
+        Random.shuffle!(local_rng, perm)
         yb = y[perm]
         Wb, _ = _bds_stats(yb, ms, epsvals)
         @inbounds for k in eachindex(Wb)
-            (isfinite(Wb[k]) && isfinite(absobs[k]) && abs(Wb[k]) >= absobs[k]) && (ge[k] += 1)
+            (isfinite(Wb[k]) && isfinite(absobs[k]) && abs(Wb[k]) >= absobs[k]) && (ge_w[k] += 1)
         end
+    end
+    ge = zeros(Int, size(Wobs))
+    for w in 1:nw
+        ge .+= ge_pool[w]
     end
     return T[isfinite(absobs[k]) ? T(ge[k] / B) : T(NaN) for k in eachindex(absobs)] |>
            v -> reshape(v, size(Wobs))

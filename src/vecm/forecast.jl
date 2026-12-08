@@ -121,14 +121,16 @@ function _vecm_bootstrap_forecast!(sim_forecasts::Matrix{T},
                                     rng::AbstractRNG=Random.default_rng()) where {T}
     n = nvars(vecm)
     T_eff = effective_nobs(vecm)
+    seeds = rand(rng, UInt64, reps)
 
-    for rep in 1:reps
+    _parallel_for(reps; threaded=(reps >= 32)) do rep
+        local_rng = Random.Xoshiro(seeds[rep])
         # Resample residuals with replacement
-        idx = rand(rng, 1:T_eff, h)
+        idx = rand(local_rng, 1:T_eff, h)
         shocks = vecm.U[idx, :]
 
         forecast_path = _vecm_simulate_path(vecm, h, shocks)
-        for hi in 1:h
+        @inbounds for hi in 1:h
             sim_forecasts[rep, ((hi-1)*n+1):(hi*n)] = forecast_path[hi, :]
         end
     end
@@ -139,15 +141,17 @@ function _vecm_simulation_forecast!(sim_forecasts::Matrix{T},
                                      rng::AbstractRNG=Random.default_rng()) where {T}
     n = nvars(vecm)
     L = safe_cholesky(vecm.Sigma)
+    seeds = rand(rng, UInt64, reps)
 
-    for rep in 1:reps
+    _parallel_for(reps; threaded=(reps >= 32)) do rep
+        local_rng = Random.Xoshiro(seeds[rep])
         shocks = Matrix{T}(undef, h, n)
         for step in 1:h
-            shocks[step, :] = L * randn(rng, T, n)
+            shocks[step, :] = L * randn(local_rng, T, n)
         end
 
         forecast_path = _vecm_simulate_path(vecm, h, shocks)
-        for hi in 1:h
+        @inbounds for hi in 1:h
             sim_forecasts[rep, ((hi-1)*n+1):(hi*n)] = forecast_path[hi, :]
         end
     end

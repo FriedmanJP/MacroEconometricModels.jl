@@ -584,7 +584,9 @@ function forecast(m::FIGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO,
     backcast = mean(m.residuals .^ 2)
     hist = m.residuals .^ 2                       # realized ε² history
     paths = Matrix{T}(undef, n_sim, h)
-    for s in 1:n_sim
+    sim_seeds = rand(rng, UInt64, n_sim)
+    _parallel_for(n_sim) do s
+        local_rng = Random.Xoshiro(sim_seeds[s])
         buf = copy(hist)
         for t in 1:h
             ht = omega_star
@@ -595,7 +597,7 @@ function forecast(m::FIGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO,
             end
             ht = max(ht, eps(T))
             paths[s, t] = ht
-            push!(buf, ht * randn(rng, T)^2)
+            push!(buf, ht * randn(local_rng, T)^2)
         end
     end
     _build_volatility_forecast(paths, h, conf_level, :figarch)
@@ -618,7 +620,9 @@ function forecast(m::FIEGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO
     gz_hist = m.theta .* m.standardized_residuals .+
               m.gamma .* (abs.(m.standardized_residuals) .- E_abs_z)
     paths = Matrix{T}(undef, n_sim, h)
-    for s in 1:n_sim
+    sim_seeds = rand(rng, UInt64, n_sim)
+    _parallel_for(n_sim) do s
+        local_rng = Random.Xoshiro(sim_seeds[s])
         gbuf = copy(gz_hist)
         for t in 1:h
             lg = m.omega
@@ -630,7 +634,7 @@ function forecast(m::FIEGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO
             lg = clamp(lg, T(-50), T(50))
             ht = exp(lg)
             paths[s, t] = ht
-            zt = randn(rng, T)
+            zt = randn(local_rng, T)
             push!(gbuf, m.theta * zt + m.gamma * (abs(zt) - E_abs_z))
         end
     end

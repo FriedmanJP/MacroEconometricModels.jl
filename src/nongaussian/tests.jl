@@ -1144,9 +1144,11 @@ function _optimize_dp_fixed_Q(Z_chol::Matrix{T}, logdet_inv::T, n::Int, dist::Sy
             push!(cands, T[1.1, -0.5, 0.5], T[1.1, -0.5, -0.5], T[1.1, 0.5, 0.5], T[0.0, -0.5, -0.8])
         end
 
-        best_dp_j = copy(cands[1])
-        best_nll_j = T(Inf)
-        for dp0_j in cands
+        n_cands = length(cands)
+        v_slots = fill(T(Inf), n_cands)
+        dp_slots = Vector{Union{Nothing,Vector{T}}}(nothing, n_cands)
+        _parallel_for(n_cands; greedy=true) do ci
+            dp0_j = cands[ci]
             res = try
                 _minimize_unconstrained(obj_j, dp0_j; method=:lbfgs, ad=:forward,
                                         iterations=400, g_tol=max(T(1e-10), eps(T)),
@@ -1160,11 +1162,20 @@ function _optimize_dp_fixed_Q(Z_chol::Matrix{T}, logdet_inv::T, n::Int, dist::Sy
                     nothing
                 end
             end
-            res === nothing && continue
+            res === nothing && return nothing
             v = T(res.minimum)
-            if isfinite(v) && v < best_nll_j
-                best_nll_j = v
-                best_dp_j = Vector{T}(res.minimizer)
+            if isfinite(v)
+                v_slots[ci] = v
+                dp_slots[ci] = Vector{T}(res.minimizer)
+            end
+            return nothing
+        end
+        best_dp_j = copy(cands[1])
+        best_nll_j = T(Inf)
+        for ci in 1:n_cands
+            if isfinite(v_slots[ci]) && v_slots[ci] < best_nll_j
+                best_nll_j = v_slots[ci]
+                best_dp_j = dp_slots[ci]
             end
         end
         if !isfinite(best_nll_j)
@@ -1506,20 +1517,28 @@ function _nongaussian_restricted_lr(model::VARModel{T}, result::NonGaussianMLRes
             end
         end
 
-        for dp_start in dp_cands
-            ll_s, Q_s, dp_s, cmax_s = _nongaussian_cayley_slsqp_zeros(
-                Z_chol, logdet_inv, Lmat, n, dist, mask_can, Q0, dp_start)
-            if rk < q || !isfinite(ll_s)
-                ll_a, Q_a, dp_a, cmax_a = _nongaussian_auglag_zeros(
+        n_dpc = length(dp_cands)
+        cand_slots = Vector{Any}(nothing, n_dpc)
+        let Q0 = Q0, rk = rk
+            _parallel_for(n_dpc; greedy=true) do ci
+                dp_start = dp_cands[ci]
+                ll_s, Q_s, dp_s, cmax_s = _nongaussian_cayley_slsqp_zeros(
                     Z_chol, logdet_inv, Lmat, n, dist, mask_can, Q0, dp_start)
-                if isfinite(ll_a) && (!isfinite(ll_s) || ll_a > ll_s)
-                    ll_s, Q_s, dp_s, cmax_s = ll_a, Q_a, dp_a, cmax_a
+                if rk < q || !isfinite(ll_s)
+                    ll_a, Q_a, dp_a, cmax_a = _nongaussian_auglag_zeros(
+                        Z_chol, logdet_inv, Lmat, n, dist, mask_can, Q0, dp_start)
+                    if isfinite(ll_a) && (!isfinite(ll_s) || ll_a > ll_s)
+                        ll_s, Q_s, dp_s, cmax_s = ll_a, Q_a, dp_a, cmax_a
+                    end
+                end
+                if isfinite(ll_s)
+                    _canonical_col_signs!(Lmat * Q_s, Q_s)
+                    cand_slots[ci] = (T(ll_s), Q_s, dp_s, T(cmax_s))
                 end
             end
-            if isfinite(ll_s)
-                _canonical_col_signs!(Lmat * Q_s, Q_s)
-                push!(opt_candidates, (T(ll_s), Q_s, dp_s, T(cmax_s)))
-            end
+        end
+        for ci in 1:n_dpc
+            cand_slots[ci] !== nothing && push!(opt_candidates, cand_slots[ci])
         end
     end
 

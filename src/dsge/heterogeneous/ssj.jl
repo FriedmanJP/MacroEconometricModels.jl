@@ -968,11 +968,15 @@ function _multipop_steady_states(spec::ModelSpec{T}, named;
         pivot_idx = argmax(i -> named[i][2].individual.beta, eachindex(named))
         pivot_key = named[pivot_idx][1]
         ss_map = Dict{Symbol,HASteadyState{T}}(pivot_key => ss)
-        for i in eachindex(named)
-            i == pivot_idx && continue
-            k, hh = named[i]
+        other_idxs = [i for i in eachindex(named) if i != pivot_idx]
+        other_ss = Vector{HASteadyState{T}}(undef, length(other_idxs))
+        _parallel_for(length(other_idxs); greedy=true) do slot
+            _, hh = named[other_idxs[slot]]
             pe = _household_asset_supply(hh, ss.prices; hh_solver=hh_solver)
-            ss_map[k] = _household_ss_from_pe(hh, ss.prices, pe)
+            other_ss[slot] = _household_ss_from_pe(hh, ss.prices, pe)
+        end
+        for (slot, i) in enumerate(other_idxs)
+            ss_map[named[i][1]] = other_ss[slot]
         end
         return ss_map, ss, huggett
     elseif ss isa AbstractDict

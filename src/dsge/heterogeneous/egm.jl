@@ -279,62 +279,56 @@ function _egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
         end
     end
 
-    # Buffers
+    # Buffers (per-worker scratch pools for parallel income-state sweeps, #991)
     c_new = zeros(T, n_a, n_e)
     a_new = zeros(T, n_a, n_e)
-    emu = zeros(T, n_a)
-    c_endo = zeros(T, n_a)
-    a_endo = zeros(T, n_a)
+    nw = min(n_e, max(1, Threads.nthreads()))
+    emu_pool = [zeros(T, n_a) for _ in 1:nw]
+    c_endo_pool = [zeros(T, n_a) for _ in 1:nw]
+    a_endo_pool = [zeros(T, n_a) for _ in 1:nw]
+    use_thr = n_e > 1 && n_a * n_e >= 64
 
     converged = false
     for iter in 1:max_iter
         # For each income state, run the EGM step
-        for j in 1:n_e
+        _parallel_for_worksteal(n_e; n_workers=nw, threaded=use_thr) do j, w_slot
+            emu = emu_pool[w_slot]
+            c_endo = c_endo_pool[w_slot]
+            a_endo = a_endo_pool[w_slot]
+
             # Step 1: Compute expected marginal utility at each end-of-period asset a'_i
             fill!(emu, zero(T))
             for jp in 1:n_e
-                for i in 1:n_a
+                p_j = Pi[j, jp]
+                @inbounds for i in 1:n_a
                     # a'_i is a grid node, so interpolating the current policy there
                     # returns the exact indexed value c_pol[i, jp] (#242 no-op interp).
-                    emu[i] += Pi[j, jp] * u_prime(c_pol[i, jp])
+                    emu[i] += p_j * u_prime(c_pol[i, jp])
                 end
             end
 
             # Step 2: Euler inversion
-            for i in 1:n_a
+            @inbounds for i in 1:n_a
                 c_endo[i] = u_prime_inv(beta * (one(T) + r) * emu[i])
             end
 
             # Step 3: Endogenous beginning-of-period assets.
-            # Route the non-asset ("net") income through budget_fn so any offset
-            # (e.g. `div` in _hank1_budget) is honoured — the hardcoded `w*e`
-            # here silently dropped `div` (#235/H-09). budget_fn is affine in own
-            # assets, so net_income = budget_fn(0, e, prices) and the gross return
-            # factor is its own-asset slope budget_fn(1,e)-budget_fn(0,e); both are
-            # read from the same hook rather than re-inlining `w*e`/`(1+r)`.
-            # Under separable preferences hours respond to consumption, so the
-            # labor income term varies along the endogenous grid; under GHH (and
-            # with exogenous labor) it is already inside `net_inc[j]`.
             if has_labor && !ghh
                 we = w * e_vals[j]
-                for i in 1:n_a
+                @inbounds for i in 1:n_a
                     lab_inc = we * labor_supply(ls, we, u_prime(c_endo[i]))
                     a_endo[i] = (c_endo[i] + a_grid[i] - net_inc[j] - lab_inc) / gross_R[j]
                 end
             else
-                for i in 1:n_a
+                @inbounds for i in 1:n_a
                     a_endo[i] = (c_endo[i] + a_grid[i] - net_inc[j]) / gross_R[j]
                 end
             end
 
             # Step 4: Interpolate back to exogenous grid + borrowing constraint
-            for i in 1:n_a
+            @inbounds for i in 1:n_a
                 a_val = a_grid[i]
                 if a_val < a_endo[1]
-                    # Constrained: consume all cash-on-hand minus borrowing limit
-                    # savings. With separable preferences cash-on-hand itself
-                    # depends on consumption through hours, so this is a scalar
-                    # root-find rather than a subtraction.
                     if has_labor && !ghh
                         c_new[i, j] = _solve_constrained_c(ls, u_prime, a_val, j,
                                                            gross_R, net_inc, w,
@@ -531,9 +525,9 @@ function _two_asset_egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
     iap_new = ones(Int, n_b, n_a, n_e)
     V_new   = zeros(T, n_b, n_a, n_e)
     V_hnew  = zeros(T, n_b, n_a, n_e)
-    dEV_col = zeros(T, n_b)            # ∂EV/∂b' for a fixed (a', e)
-    c_endo  = zeros(T, n_b)
-    x_endo  = zeros(T, n_b)
+    c_endo_all = zeros(T, n_b, n_a, n_e)   # precomputed per (iap, je) for parallel (ia, je) sweep (#991)
+    x_endo_all = zeros(T, n_b, n_a, n_e)
+    n_ae = n_a * n_e
 
     converged = false
     final_iter = 0
@@ -552,54 +546,55 @@ function _two_asset_egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
         end
 
         # ---- Policy improvement ----
-        # Illiquid deposit a' is searched over the grid; for each candidate a'
-        # the liquid choice is solved by EGM on the *continuation-value* marginal
-        # ∂EV/∂b' (= β(1+r_b) E[u'(c')] by the envelope), giving a continuous b'
-        # and a tight liquid Euler. The deposit is then chosen by comparing the
-        # total value u(c) + EV(b',a',e). Because u(c) → −∞ as c → 0, the value
-        # comparison never selects the degenerate "deposit everything, consume
-        # nothing" corner; because the EGM driver is the smooth value marginal
-        # (not the consumption policy), it cannot self-reinforce into that corner
-        # the way an iterated policy-marginal nested EGM does.
-        fill!(V_new, NEG)
-        for je in 1:n_e
-            for iap in 1:n_a
-                EVcol = view(EV, :, iap, je)
-                # ∂EV/∂b' via finite differences on the liquid grid
-                @inbounds for ibp in 1:n_b
-                    if ibp == 1
-                        dEV_col[ibp] = (EVcol[2] - EVcol[1]) / (b_grid[2] - b_grid[1])
-                    elseif ibp == n_b
-                        dEV_col[ibp] = (EVcol[n_b] - EVcol[n_b-1]) / (b_grid[n_b] - b_grid[n_b-1])
-                    else
-                        dEV_col[ibp] = (EVcol[ibp+1] - EVcol[ibp-1]) / (b_grid[ibp+1] - b_grid[ibp-1])
-                    end
-                    ce = u_prime_inv(max(dEV_col[ibp], T(1e-12)))  # u'(c) = ∂EV/∂b'
-                    c_endo[ibp] = ce
-                    x_endo[ibp] = ce + b_grid[ibp]
+        # Pass 1: Precompute liquid endogenous grid (c_endo, x_endo) for every (iap, je) in parallel.
+        _parallel_for(n_ae) do idx
+            je = (idx - 1) ÷ n_a + 1
+            iap = (idx - 1) % n_a + 1
+            EVcol = view(EV, :, iap, je)
+            @inbounds for ibp in 1:n_b
+                dEV = if ibp == 1
+                    (EVcol[2] - EVcol[1]) / (b_grid[2] - b_grid[1])
+                elseif ibp == n_b
+                    (EVcol[n_b] - EVcol[n_b-1]) / (b_grid[n_b] - b_grid[n_b-1])
+                else
+                    (EVcol[ibp+1] - EVcol[ibp-1]) / (b_grid[ibp+1] - b_grid[ibp-1])
                 end
-                @inbounds for ia in 1:n_a
-                    a_val = a_grid[ia]
-                    avail_const = -d_tab[iap, ia] - chi_tab[iap, ia]
-                    for ib in 1:n_b
-                        avail = budget_fn(b_grid[ib], a_val, e_vals[je], prices) + avail_const
-                        avail <= b_min && continue      # cannot fund b_min with c > 0
-                        if avail <= x_endo[1]
-                            bprime = b_min
-                            c = avail - b_min
-                        else
-                            c = _linear_interp(x_endo, c_endo, avail)
-                            bprime = avail - c
-                        end
-                        c <= zero(T) && continue
-                        val = u(c) + _linear_interp(b_grid, EVcol, bprime)
-                        if val > V_new[ib, ia, je]
-                            V_new[ib, ia, je] = val
-                            c_new[ib, ia, je] = c
-                            b_new[ib, ia, je] = bprime
-                            d_new[ib, ia, je] = d_tab[iap, ia]
-                            iap_new[ib, ia, je] = iap
-                        end
+                ce = u_prime_inv(max(dEV, T(1e-12)))  # u'(c) = ∂EV/∂b'
+                c_endo_all[ibp, iap, je] = ce
+                x_endo_all[ibp, iap, je] = ce + b_grid[ibp]
+            end
+        end
+
+        # Pass 2: Parallelize policy maximization over (ia, je) slices (disjoint writes to [:, ia, je]).
+        fill!(V_new, NEG)
+        _parallel_for(n_ae; greedy=true) do idx
+            je = (idx - 1) ÷ n_a + 1
+            ia = (idx - 1) % n_a + 1
+            a_val = a_grid[ia]
+            e_val = e_vals[je]
+            @inbounds for iap in 1:n_a
+                EVcol = view(EV, :, iap, je)
+                c_endo = view(c_endo_all, :, iap, je)
+                x_endo = view(x_endo_all, :, iap, je)
+                avail_const = -d_tab[iap, ia] - chi_tab[iap, ia]
+                for ib in 1:n_b
+                    avail = budget_fn(b_grid[ib], a_val, e_val, prices) + avail_const
+                    avail <= b_min && continue      # cannot fund b_min with c > 0
+                    if avail <= x_endo[1]
+                        bprime = b_min
+                        c = avail - b_min
+                    else
+                        c = _linear_interp(x_endo, c_endo, avail)
+                        bprime = avail - c
+                    end
+                    c <= zero(T) && continue
+                    val = u(c) + _linear_interp(b_grid, EVcol, bprime)
+                    if val > V_new[ib, ia, je]
+                        V_new[ib, ia, je] = val
+                        c_new[ib, ia, je] = c
+                        b_new[ib, ia, je] = bprime
+                        d_new[ib, ia, je] = d_tab[iap, ia]
+                        iap_new[ib, ia, je] = iap
                     end
                 end
             end
@@ -648,14 +643,18 @@ function _two_asset_egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
 
         # ---- Howard policy evaluation under the fixed policy ----
         for _ in 1:howard_steps
-            @inbounds for je in 1:n_e, ia in 1:n_a, ib in 1:n_b
-                iap = iap_opt[ib, ia, je]
-                bp = b_opt[ib, ia, je]
-                cont = zero(T)
-                for jep in 1:n_e
-                    cont += Pi[je, jep] * _linear_interp(b_grid, view(V, :, iap, jep), bp)
+            _parallel_for(n_ae) do idx
+                je = (idx - 1) ÷ n_a + 1
+                ia = (idx - 1) % n_a + 1
+                @inbounds for ib in 1:n_b
+                    iap = iap_opt[ib, ia, je]
+                    bp = b_opt[ib, ia, je]
+                    cont = zero(T)
+                    for jep in 1:n_e
+                        cont += Pi[je, jep] * _linear_interp(b_grid, view(V, :, iap, jep), bp)
+                    end
+                    V_hnew[ib, ia, je] = u(c_opt[ib, ia, je]) + beta * cont
                 end
-                V_hnew[ib, ia, je] = u(c_opt[ib, ia, je]) + beta * cont
             end
             copyto!(V, V_hnew)
         end

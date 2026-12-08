@@ -779,12 +779,12 @@ function _estimate_nongaussian_ml(model::VARModel{T}, distribution::Symbol;
 
     neg_ll = p -> -_nongaussian_loglik_from_whitened(p, Z_chol, logdet_inv, n, distribution)
 
-    best_nll = T(Inf)
-    best_params = _pack_nongaussian_params(angle_starts[1], dist_starts[1])
-    best_conv = false
-    best_iters = 0
+    nll_slots = fill(T(Inf), n_starts)
+    param_slots = Vector{Union{Nothing,Vector{T}}}(nothing, n_starts)
+    conv_slots = fill(false, n_starts)
+    iter_slots = zeros(Int, n_starts)
 
-    for s in 1:n_starts
+    _parallel_for(n_starts; greedy=true) do s
         p0 = _pack_nongaussian_params(angle_starts[s], dist_starts[s])
         res = try
             _minimize_unconstrained(neg_ll, p0; method=:lbfgs, ad=:forward,
@@ -799,13 +799,28 @@ function _estimate_nongaussian_ml(model::VARModel{T}, distribution::Symbol;
                 nothing
             end
         end
-        res === nothing && continue
+        res === nothing && return nothing
         val = T(res.minimum)
+        if isfinite(val)
+            nll_slots[s] = val
+            param_slots[s] = Vector{T}(res.minimizer)
+            conv_slots[s] = res.converged
+            iter_slots[s] = res.iterations
+        end
+        return nothing
+    end
+
+    best_nll = T(Inf)
+    best_params = _pack_nongaussian_params(angle_starts[1], dist_starts[1])
+    best_conv = false
+    best_iters = 0
+    for s in 1:n_starts
+        val = nll_slots[s]
         if isfinite(val) && (!isfinite(best_nll) || val < best_nll - T(1e-10))
             best_nll = val
-            best_params = Vector{T}(res.minimizer)
-            best_conv = res.converged
-            best_iters = res.iterations
+            best_params = param_slots[s]
+            best_conv = conv_slots[s]
+            best_iters = iter_slots[s]
         end
     end
 

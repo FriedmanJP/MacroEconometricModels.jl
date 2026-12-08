@@ -259,10 +259,15 @@ function _wcb_run(y::Vector{T}, X::Matrix{T}, cluster_idx::Vector{Vector{Int}},
 
     B = size(V, 2)
     t_boot = Vector{T}(undef, B)
-    ystar = Vector{T}(undef, n)
-    rstar = Vector{T}(undef, n)
-    bstar = Vector{T}(undef, k)
-    for b in 1:B
+    center = imposenull ? r0 : beta[j]
+    nw = _should_thread() ? max(1, min(B, Threads.nthreads())) : 1
+    ystar_pool = [Vector{T}(undef, n) for _ in 1:nw]
+    rstar_pool = [Vector{T}(undef, n) for _ in 1:nw]
+    bstar_pool = [Vector{T}(undef, k) for _ in 1:nw]
+    _parallel_for_worksteal(B) do b, w_slot
+        ystar = ystar_pool[w_slot]
+        rstar = rstar_pool[w_slot]
+        bstar = bstar_pool[w_slot]
         @inbounds for (g, idx) in enumerate(cluster_idx)
             w = V[g, b]
             for i in idx
@@ -277,7 +282,6 @@ function _wcb_run(y::Vector{T}, X::Matrix{T}, cluster_idx::Vector{Vector{Int}},
         se_b = _wcb_cluster_se(X, rstar, XtXinv, cluster_idx, j)
         # Under WCR the bootstrap DGP satisfies βⱼ = r0, so the bootstrap statistic is
         # centered at r0. Under WCU it must be recentered on the sample estimate.
-        center = imposenull ? r0 : beta[j]
         t_boot[b] = se_b > 0 ? (bstar[j] - center) / se_b : T(NaN)
     end
     return t_obs, t_boot

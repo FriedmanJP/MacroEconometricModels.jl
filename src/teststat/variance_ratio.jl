@@ -165,14 +165,18 @@ function _wright_null(N::Int, q::Int, kind::Symbol)
         Float64[]                       # :s1 draws signs directly
     end
     draws = Vector{Float64}(undef, _WRIGHT_NDRAWS)
-    z = Vector{Float64}(undef, N)
-    @inbounds for b in 1:_WRIGHT_NDRAWS
-        if kind === :s1
+    draw_seeds = rand(rng, UInt64, _WRIGHT_NDRAWS)
+    nw = _should_thread() ? max(1, min(_WRIGHT_NDRAWS, Threads.nthreads())) : 1
+    z_pool = [Vector{Float64}(undef, N) for _ in 1:nw]
+    _parallel_for_worksteal(_WRIGHT_NDRAWS) do b, w
+        local_rng = Random.Xoshiro(draw_seeds[b])
+        z = z_pool[w]
+        @inbounds if kind === :s1
             for t in 1:N
-                z[t] = rand(rng, Bool) ? 1.0 : -1.0
+                z[t] = rand(local_rng, Bool) ? 1.0 : -1.0
             end
         else
-            Random.shuffle!(rng, copyto!(z, base))
+            Random.shuffle!(local_rng, copyto!(z, base))
         end
         draws[b] = _wright_stat(z, q, N)
     end
@@ -208,24 +212,34 @@ function _kim_bootstrap(x::AbstractVector{T}, qvec::Vector{Int}, B::Int,
     zstar_obs = T[_vr_lomac(x, q)[3] for q in qvec]
     cd_obs = maximum(abs, zstar_obs)
     nq = length(qvec)
-    cnt_z = zeros(Int, nq)
-    cnt_cd = 0
     rng = Random.Xoshiro(seed)
-    xstar = Vector{T}(undef, N)
-    for _ in 1:B
+    boot_seeds = rand(rng, UInt64, B)
+    nw = _should_thread() ? max(1, min(B, Threads.nthreads())) : 1
+    xstar_pool = [Vector{T}(undef, N) for _ in 1:nw]
+    cnt_z_pool = [zeros(Int, nq) for _ in 1:nw]
+    cnt_cd_pool = zeros(Int, nw)
+    _parallel_for_worksteal(B) do b, w
+        local_rng = Random.Xoshiro(boot_seeds[b])
+        xstar = xstar_pool[w]
+        cnt_z_w = cnt_z_pool[w]
         @inbounds for t in 1:N
-            η = weights === :normal ? T(randn(rng)) : (rand(rng, Bool) ? one(T) : -one(T))
+            η = weights === :normal ? T(randn(local_rng)) : (rand(local_rng, Bool) ? one(T) : -one(T))
             xstar[t] = η * e[t]
         end
         cd_b = zero(T)
         for i in 1:nq
             zb = _vr_lomac(xstar, qvec[i])[3]
             azb = abs(zb)
-            azb >= abs(zstar_obs[i]) && (cnt_z[i] += 1)
+            azb >= abs(zstar_obs[i]) && (cnt_z_w[i] += 1)
             azb > cd_b && (cd_b = azb)
         end
-        cd_b >= cd_obs && (cnt_cd += 1)
+        cd_b >= cd_obs && (cnt_cd_pool[w] += 1)
     end
+    cnt_z = zeros(Int, nq)
+    for w in 1:nw
+        cnt_z .+= cnt_z_pool[w]
+    end
+    cnt_cd = sum(cnt_cd_pool)
     zstar_boot_p = T[(cnt_z[i] + 1) / (B + 1) for i in 1:nq]
     cd_boot_p = T((cnt_cd + 1) / (B + 1))
     return zstar_boot_p, cd_boot_p

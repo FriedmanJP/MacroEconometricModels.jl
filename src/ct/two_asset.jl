@@ -370,113 +370,125 @@ function _ct2_policy_and_generator(m::CTTwoAsset{T}, V::Array{T,3}, b::Vector{T}
     c_min = T(1e-10)
     NEG = T(-1e12)
 
-    @inbounds for k in 1:2
-        for j in 1:Ia
-            a_eff = _ct2_adj_scale(m, a[j])
-            for i in 1:Ib
-                inc = m.w * z[k] - m.tau
-                res = inc + m.r_b * b[i]          # KMV `gbdrift + h*gnetwage`
+    n_slices = 2 * Ia
+    rows_slices = [Int[] for _ in 1:n_slices]
+    cols_slices = [Int[] for _ in 1:n_slices]
+    vals_slices = [T[] for _ in 1:n_slices]
 
-                # Non-uniform spacings: the forward difference at `i` divides by `dbg[i]`,
-                # the backward one by `dbg[i-1]`.
-                VbF = i < Ib ? (V[i+1, j, k] - V[i, j, k]) / dbg[i] : T(NaN)
-                VbB = i > 1 ? (V[i, j, k] - V[i-1, j, k]) / dbg[i-1] : T(NaN)
-                VaF = j < Ia ? (V[i, j+1, k] - V[i, j, k]) / dag[j] : T(NaN)
-                VaB = j > 1 ? (V[i, j, k] - V[i, j-1, k]) / dag[j-1] : T(NaN)
+    _parallel_for(n_slices; threaded=(n_slices >= 8)) do sl
+        k = (sl - 1) ÷ Ia + 1
+        j = (sl - 1) % Ia + 1
+        r_sl = rows_slices[sl]; sizehint!(r_sl, 5 * Ib)
+        c_sl = cols_slices[sl]; sizehint!(c_sl, 5 * Ib)
+        v_sl = vals_slices[sl]; sizehint!(v_sl, 5 * Ib)
+        a_eff = _ct2_adj_scale(m, a[j])
+        inc = m.w * z[k] - m.tau
+        @inbounds for i in 1:Ib
+            res = inc + m.r_b * b[i]          # KMV `gbdrift + h*gnetwage`
 
-                # ── 1. consumption / saving (deposit excluded) ──
-                # `OptimalConsumption`: from the FOC when V_b is usable, else from the budget
-                # constraint at the stationary point (s ≡ 0).
-                @inline function optcons(Vb)
-                    if isfinite(Vb) && Vb > zero(T)
-                        cc_ = Vb^(-one(T) / σ)
-                        ss_ = res - cc_
-                        return cc_, ss_, (cc_ > zero(T) ? _ct_u(cc_, σ) + Vb * ss_ : NEG)
-                    else
-                        cc_ = max(res, c_min)
-                        return cc_, zero(T), _ct_u(cc_, σ)
-                    end
-                end
+            # Non-uniform spacings: the forward difference at `i` divides by `dbg[i]`,
+            # the backward one by `dbg[i-1]`.
+            VbF = i < Ib ? (V[i+1, j, k] - V[i, j, k]) / dbg[i] : T(NaN)
+            VbB = i > 1 ? (V[i, j, k] - V[i-1, j, k]) / dbg[i-1] : T(NaN)
+            VaF = j < Ia ? (V[i, j+1, k] - V[i, j, k]) / dag[j] : T(NaN)
+            VaB = j > 1 ? (V[i, j, k] - V[i, j-1, k]) / dag[j-1] : T(NaN)
 
-                cF, sF, HcF = i < Ib ? optcons(VbF) : (max(res, c_min), zero(T), NEG)
-                i < Ib || (sF = zero(T))
-                cB, sB, HcB = i > 1 ? optcons(VbB) : optcons(T(NaN))
-                c0, s0, Hc0 = optcons(T(NaN))
-                validF = (i < Ib) && sF > zero(T)
-                validB = sB < zero(T)
-
-                local cc::T, s_cons::T
-                if validF && (!validB || HcF >= HcB) && HcF >= Hc0
-                    cc = cF; s_cons = sF
-                elseif validB && (!validF || HcB >= HcF) && HcB >= Hc0
-                    cc = cB; s_cons = sB
+            @inline function optcons(Vb)
+                if isfinite(Vb) && Vb > zero(T)
+                    cc_ = Vb^(-one(T) / σ)
+                    ss_ = res - cc_
+                    return cc_, ss_, (cc_ > zero(T) ? _ct_u(cc_, σ) + Vb * ss_ : NEG)
                 else
-                    cc = c0; s_cons = s0
+                    cc_ = max(res, c_min)
+                    return cc_, zero(T), _ct_u(cc_, σ)
                 end
-
-                # ── 2. deposit: deposit-only Hamiltonian, H_d > 0 is the inaction test ──
-                @inline function Hdep(dc, Va, Vb)
-                    return Va * dc - Vb * (dc + _ct2_adj_cost(m, dc, a_eff))
-                end
-
-                dFB = zero(T); HdFB = NEG; okFB = false
-                if j < Ia && i > 1 && isfinite(VaF) && isfinite(VbB) && VbB > zero(T)
-                    dFB = _ct2_deposit(m, VaF / VbB, a_eff)
-                    HdFB = Hdep(dFB, VaF, VbB)
-                    okFB = dFB > zero(T) && HdFB > zero(T)
-                end
-
-                dBF = zero(T); HdBF = NEG; okBF = false
-                if j > 1 && i < Ib && isfinite(VaB) && isfinite(VbF) && VbF > zero(T)
-                    dBF = _ct2_deposit(m, VaB / VbF, a_eff)
-                    HdBF = Hdep(dBF, VaB, VbF)
-                    okBF = dBF <= -_ct2_adj_cost(m, dBF, a_eff) && HdBF > zero(T)
-                end
-
-                dBB = zero(T); HdBB = NEG; okBB = false
-                if j > 1 && isfinite(VaB)
-                    # At the liquid floor there is no backward difference; KMV substitute the
-                    # marginal utility of the stationary-point consumption.
-                    VbB_use = i == 1 ? _ct_uprime(max(cB, c_min), σ) : VbB
-                    if isfinite(VbB_use) && VbB_use > zero(T)
-                        dBB = _ct2_deposit(m, VaB / VbB_use, a_eff)
-                        HdBB = Hdep(dBB, VaB, VbB_use)
-                        okBB = dBB > -_ct2_adj_cost(m, dBB, a_eff) && dBB <= zero(T) &&
-                               HdBB > zero(T)
-                    end
-                end
-
-                dd = zero(T)
-                if okFB && (!okBF || HdFB >= HdBF) && (!okBB || HdFB >= HdBB)
-                    dd = dFB
-                elseif okBF && (!okFB || HdBF >= HdFB) && (!okBB || HdBF >= HdBB)
-                    dd = dBF
-                elseif okBB && (!okFB || HdBB >= HdFB) && (!okBF || HdBB >= HdBF)
-                    dd = dBB
-                end
-
-                # ── drifts ──
-                s_b = s_cons - dd - _ct2_adj_cost(m, dd, a_eff)
-                s_a = m.r_a * a[j] + dd
-                cc = max(cc, c_min)
-
-                c[i, j, k] = cc; d[i, j, k] = dd; sb[i, j, k] = s_b; sa[i, j, k] = s_a
-
-                kk = _idx2(i, j, k, Ib, Ia)
-                # Upwind transitions with reflecting boundaries: any flow that would leave
-                # the grid is zeroed (both the off-diagonal AND its diagonal term), so every
-                # row sums to zero — a valid, mass-conserving generator.
-                Xb = i > 1 ? -min(s_b, zero(T)) / dbg[i-1] : zero(T)    # to (i-1)
-                Zb = i < Ib ? max(s_b, zero(T)) / dbg[i] : zero(T)      # to (i+1)
-                Xa = j > 1 ? -min(s_a, zero(T)) / dag[j-1] : zero(T)    # to (j-1)
-                Za = j < Ia ? max(s_a, zero(T)) / dag[j] : zero(T)      # to (j+1)
-                push!(rows, kk); push!(cols, kk); push!(vals, -(Xb + Zb + Xa + Za))
-                Xb != zero(T) && (push!(rows, kk); push!(cols, _idx2(i-1, j, k, Ib, Ia)); push!(vals, Xb))
-                Zb != zero(T) && (push!(rows, kk); push!(cols, _idx2(i+1, j, k, Ib, Ia)); push!(vals, Zb))
-                Xa != zero(T) && (push!(rows, kk); push!(cols, _idx2(i, j-1, k, Ib, Ia)); push!(vals, Xa))
-                Za != zero(T) && (push!(rows, kk); push!(cols, _idx2(i, j+1, k, Ib, Ia)); push!(vals, Za))
             end
+
+            cF, sF, HcF = i < Ib ? optcons(VbF) : (max(res, c_min), zero(T), NEG)
+            i < Ib || (sF = zero(T))
+            cB, sB, HcB = i > 1 ? optcons(VbB) : optcons(T(NaN))
+            c0, s0, Hc0 = optcons(T(NaN))
+            validF = (i < Ib) && sF > zero(T)
+            validB = sB < zero(T)
+
+            local cc::T, s_cons::T
+            if validF && (!validB || HcF >= HcB) && HcF >= Hc0
+                cc = cF; s_cons = sF
+            elseif validB && (!validF || HcB >= HcF) && HcB >= Hc0
+                cc = cB; s_cons = sB
+            else
+                cc = c0; s_cons = s0
+            end
+
+            @inline function Hdep(dc, Va, Vb)
+                return Va * dc - Vb * (dc + _ct2_adj_cost(m, dc, a_eff))
+            end
+
+            dFB = zero(T); HdFB = NEG; okFB = false
+            if j < Ia && i > 1 && isfinite(VaF) && isfinite(VbB) && VbB > zero(T)
+                dFB = _ct2_deposit(m, VaF / VbB, a_eff)
+                HdFB = Hdep(dFB, VaF, VbB)
+                okFB = dFB > zero(T) && HdFB > zero(T)
+            end
+
+            dBF = zero(T); HdBF = NEG; okBF = false
+            if j > 1 && i < Ib && isfinite(VaB) && isfinite(VbF) && VbF > zero(T)
+                dBF = _ct2_deposit(m, VaB / VbF, a_eff)
+                HdBF = Hdep(dBF, VaB, VbF)
+                okBF = dBF <= -_ct2_adj_cost(m, dBF, a_eff) && HdBF > zero(T)
+            end
+
+            dBB = zero(T); HdBB = NEG; okBB = false
+            if j > 1 && isfinite(VaB)
+                VbB_use = i == 1 ? _ct_uprime(max(cB, c_min), σ) : VbB
+                if isfinite(VbB_use) && VbB_use > zero(T)
+                    dBB = _ct2_deposit(m, VaB / VbB_use, a_eff)
+                    HdBB = Hdep(dBB, VaB, VbB_use)
+                    okBB = dBB > -_ct2_adj_cost(m, dBB, a_eff) && dBB <= zero(T) &&
+                           HdBB > zero(T)
+                end
+            end
+
+            dd = zero(T)
+            if okFB && (!okBF || HdFB >= HdBF) && (!okBB || HdFB >= HdBB)
+                dd = dFB
+            elseif okBF && (!okFB || HdBF >= HdFB) && (!okBB || HdBF >= HdBB)
+                dd = dBF
+            elseif okBB && (!okFB || HdBB >= HdFB) && (!okBF || HdBB >= HdBF)
+                dd = dBB
+            end
+
+            # ── drifts ──
+            s_b = s_cons - dd - _ct2_adj_cost(m, dd, a_eff)
+            s_a = m.r_a * a[j] + dd
+            cc = max(cc, c_min)
+
+            c[i, j, k] = cc; d[i, j, k] = dd; sb[i, j, k] = s_b; sa[i, j, k] = s_a
+
+            kk = _idx2(i, j, k, Ib, Ia)
+            Xb = i > 1 ? -min(s_b, zero(T)) / dbg[i-1] : zero(T)
+            Zb = i < Ib ? max(s_b, zero(T)) / dbg[i] : zero(T)
+            Xa = j > 1 ? -min(s_a, zero(T)) / dag[j-1] : zero(T)
+            Za = j < Ia ? max(s_a, zero(T)) / dag[j] : zero(T)
+            push!(r_sl, kk); push!(c_sl, kk); push!(v_sl, -(Xb + Zb + Xa + Za))
+            Xb != zero(T) && (push!(r_sl, kk); push!(c_sl, _idx2(i-1, j, k, Ib, Ia)); push!(v_sl, Xb))
+            Zb != zero(T) && (push!(r_sl, kk); push!(c_sl, _idx2(i+1, j, k, Ib, Ia)); push!(v_sl, Zb))
+            Xa != zero(T) && (push!(r_sl, kk); push!(c_sl, _idx2(i, j-1, k, Ib, Ia)); push!(v_sl, Xa))
+            Za != zero(T) && (push!(r_sl, kk); push!(c_sl, _idx2(i, j+1, k, Ib, Ia)); push!(v_sl, Za))
         end
+    end
+    tot_nnz = sum(length, rows_slices)
+    rows = Vector{Int}(undef, tot_nnz)
+    cols = Vector{Int}(undef, tot_nnz)
+    vals = Vector{T}(undef, tot_nnz)
+    pos = 1
+    @inbounds for sl in 1:n_slices
+        len = length(rows_slices[sl])
+        len == 0 && continue
+        copyto!(rows, pos, rows_slices[sl], 1, len)
+        copyto!(cols, pos, cols_slices[sl], 1, len)
+        copyto!(vals, pos, vals_slices[sl], 1, len)
+        pos += len
     end
     A = sparse(rows, cols, vals, n, n) + Aswitch
     return c, d, sb, sa, A

@@ -33,16 +33,16 @@ function _cf_draw_bands(ce::PolicyCausalEffects{T}, base::BaselinePath{T},
     xd = [Matrix{T}(undef, H, nd) for _ in ce.outcomes]
     zd = [Matrix{T}(undef, H, nd) for _ in ce.instruments]
     rrd = Vector{T}(undef, nd)
-    keep = falses(nd)
-    _suppress_warnings() do
-        for d in 1:nd
-            Tx_d = [Matrix{T}(@view(ce.Theta_x_draws[i][:, :, d])) for i in eachindex(ce.outcomes)]
-            Tz_d = [Matrix{T}(@view(ce.Theta_z_draws[k][:, :, d])) for k in eachindex(ce.instruments)]
-            xb_d = baseline_draws == :fixed ? xb :
-                   [Vector{T}(base.x_draws[findfirst(==(s), base.outcomes)][:, d]) for s in ce.outcomes]
-            zb_d = baseline_draws == :fixed ? zb :
-                   [Vector{T}(base.z_draws[findfirst(==(s), base.instruments)][:, d]) for s in ce.instruments]
-            ok = true
+    keep = fill(false, nd)
+    _parallel_for(nd) do d
+        Tx_d = [Matrix{T}(@view(ce.Theta_x_draws[i][:, :, d])) for i in eachindex(ce.outcomes)]
+        Tz_d = [Matrix{T}(@view(ce.Theta_z_draws[k][:, :, d])) for k in eachindex(ce.instruments)]
+        xb_d = baseline_draws == :fixed ? xb :
+               [Vector{T}(base.x_draws[findfirst(==(s), base.outcomes)][:, d]) for s in ce.outcomes]
+        zb_d = baseline_draws == :fixed ? zb :
+               [Vector{T}(base.z_draws[findfirst(==(s), base.instruments)][:, d]) for s in ce.instruments]
+        ok = true
+        _suppress_warnings() do
             try
                 r_d = solve_fn(Tx_d, Tz_d, xb_d, zb_d)
                 ok = all(isfinite, r_d.nu)
@@ -58,8 +58,8 @@ function _cf_draw_bands(ce::PolicyCausalEffects{T}, base::BaselinePath{T},
             catch
                 ok = false
             end
-            keep[d] = ok
         end
+        keep[d] = ok
     end
     used = findall(keep)
     n_used = length(used)

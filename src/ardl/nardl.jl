@@ -334,11 +334,13 @@ function _bootstrap_multipliers(m::NARDLModel{T}, H::Int, nreps::Int,
     boot_neg = [Matrix{T}(undef, nreps, Hp1) for _ in 1:na]
     boot_dif = [Matrix{T}(undef, nreps, Hp1) for _ in 1:na]
 
-    _suppress_warnings() do
-        for rep in 1:nreps
+    boot_seeds = rand(rng, UInt64, nreps)
+    _parallel_for(nreps) do rep
+        local_rng = Random.Xoshiro(boot_seeds[rep])
+        _suppress_warnings() do
             ystar = copy(m.y)
             @inbounds for (r, t) in enumerate(row_start:N)
-                acc = base[r] + resid_c[rand(rng, 1:n)]
+                acc = base[r] + resid_c[rand(local_rng, 1:n)]
                 for (i, c) in enumerate(a.ar_idx)
                     acc += phi[i] * ystar[t - i]
                 end

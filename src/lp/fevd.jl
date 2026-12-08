@@ -341,12 +341,14 @@ function _lp_fevd_bootstrap(shock::Vector{T}, response::Vector{T},
 
     # 3. Bootstrap: simulate from VAR, compute LP-FEVD
     boot_vals = fill(T(NaN), n_boot, H)
-    n_failed = 0                          # dropped draws (#244 MC honesty count)
+    failed_flags = fill(false, n_boot)     # dropped draws (#244 MC honesty count)
+    boot_seeds = rand(rng, UInt64, n_boot)
 
-    for b in 1:n_boot
+    _parallel_for(n_boot) do b
+        local_rng = Random.Xoshiro(boot_seeds[b])
         try
             _suppress_warnings() do
-                W_sim = _simulate_from_var(var_model, T_obs; rng=rng)
+                W_sim = _simulate_from_var(var_model, T_obs; rng=local_rng)
                 z_sim = W_sim[:, 1]
                 y_sim = W_sim[:, 2]
 
@@ -358,10 +360,11 @@ function _lp_fevd_bootstrap(shock::Vector{T}, response::Vector{T},
             # A recoverable failed draw (singular system, non-convergence) is left as NaN and
             # filtered; a programming error (MethodError/BoundsError/…) propagates (T145/#244).
             _is_recoverable_draw_error(e) || rethrow(e)
-            n_failed += 1
-            continue
+            failed_flags[b] = true
+            return nothing
         end
     end
+    n_failed = count(failed_flags)
 
     # 4. Compute bias, SEs, CIs
     bc = zeros(T, H)

@@ -377,11 +377,13 @@ function hansen_linearity_test(y::AbstractVector, X::AbstractMatrix, q::Abstract
 
     # Fixed-regressor bootstrap. The bootstrap replaces the errors by ê ⊙ e*,
     # e* ~ N(0,1) iid, holding X, q and the weighting V(γ) fixed (Hansen 1996).
-    exceed_lm = 0
-    exceed_wald = 0
-    _suppress_warnings() do
-        for _ in 1:reps
-            estar = randn(rng, T, n)
+    lm_flags = fill(false, reps)
+    wald_flags = fill(false, reps)
+    boot_seeds = rand(rng, UInt64, reps)
+    _parallel_for(reps) do r_idx
+        local_rng = Random.Xoshiro(boot_seeds[r_idx])
+        _suppress_warnings() do
+            estar = randn(local_rng, T, n)
             u = resid0 .* estar
             sup_lm_b = T(-Inf)
             sup_wald_b = T(-Inf)
@@ -403,10 +405,12 @@ function hansen_linearity_test(y::AbstractVector, X::AbstractMatrix, q::Abstract
                 wald_b = T(n) * (ssr0_b - sb) / sb
                 wald_b > sup_wald_b && (sup_wald_b = wald_b)
             end
-            sup_lm_b >= sup_lm && (exceed_lm += 1)
-            sup_wald_b >= sup_wald && (exceed_wald += 1)
+            lm_flags[r_idx] = sup_lm_b >= sup_lm
+            wald_flags[r_idx] = sup_wald_b >= sup_wald
         end
     end
+    exceed_lm = count(lm_flags)
+    exceed_wald = count(wald_flags)
 
     pval_lm = T(exceed_lm) / T(reps)
     pval_wald = T(exceed_wald) / T(reps)
@@ -532,19 +536,21 @@ function forecast(m::ThresholdModel{T}, h::Int; reps::Int=1000,
     isempty(reg2_resid) && (reg2_resid = m.residuals)
 
     paths = Matrix{T}(undef, reps, h)
-    for r in 1:reps
+    path_seeds = rand(rng, UInt64, reps)
+    _parallel_for(reps) do r
+        local_rng = Random.Xoshiro(path_seeds[r])
         hist = copy(hist0)
+        xt = Vector{T}(undef, p + 1)
+        xt[1] = one(T)
         for step in 1:h
             L = length(hist)
             qval = hist[L + 1 - d]
             beta = qval <= m.gamma ? m.beta1 : m.beta2
             resids = qval <= m.gamma ? reg1_resid : reg2_resid
-            xt = Vector{T}(undef, p + 1)
-            xt[1] = one(T)
             for j in 1:p
                 xt[j + 1] = hist[L + 1 - j]
             end
-            yhat = dot(xt, beta) + resids[rand(rng, 1:length(resids))]
+            yhat = dot(xt, beta) + resids[rand(local_rng, 1:length(resids))]
             push!(hist, yhat)
             paths[r, step] = yhat
         end

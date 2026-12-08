@@ -264,18 +264,20 @@ function estimate_opp(fc::PolicyForecast{T}, ce::PolicyCausalEffects{T},
 
     n_s = n_shocks(ce)
     dd = Matrix{T}(undef, n_s, n_sim)
-    keep = falses(n_sim)
-    _suppress_warnings() do
-        for s in 1:n_sim
-            dR = independent ? (nd_R > 0 ? rand(rng, 1:nd_R) : 0) : s
-            dY = independent ? (nd_Y > 0 ? rand(rng, 1:nd_Y) : 0) : s
-            Tx_s = dR == 0 ? [ce.Theta_x[i] for i in ix_ce] :
-                   [Matrix{T}(ce.Theta_x_draws[i][:, :, dR]) for i in ix_ce]
-            Tz_s = !use_z ? Matrix{T}[] :
-                   (dR == 0 ? [ce.Theta_z[k] for k in iz_ce] :
-                    [Matrix{T}(ce.Theta_z_draws[k][:, :, dR]) for k in iz_ce])
-            Bx_s = dY == 0 ? [Vector{T}(fc.values[i]) for i in ix_fc] :
-                   [Vector{T}(fc.draws[i][:, dY]) for i in ix_fc]
+    keep = fill(false, n_sim)
+    sim_seeds = independent ? rand(rng, UInt64, n_sim) : UInt64[]
+    _parallel_for(n_sim) do s
+        local_rng = independent ? Random.Xoshiro(sim_seeds[s]) : nothing
+        dR = independent ? (nd_R > 0 ? rand(local_rng, 1:nd_R) : 0) : s
+        dY = independent ? (nd_Y > 0 ? rand(local_rng, 1:nd_Y) : 0) : s
+        Tx_s = dR == 0 ? [ce.Theta_x[i] for i in ix_ce] :
+               [Matrix{T}(ce.Theta_x_draws[i][:, :, dR]) for i in ix_ce]
+        Tz_s = !use_z ? Matrix{T}[] :
+               (dR == 0 ? [ce.Theta_z[k] for k in iz_ce] :
+                [Matrix{T}(ce.Theta_z_draws[k][:, :, dR]) for k in iz_ce])
+        Bx_s = dY == 0 ? [Vector{T}(fc.values[i]) for i in ix_fc] :
+               [Vector{T}(fc.draws[i][:, dY]) for i in ix_fc]
+        _suppress_warnings() do
             try
                 Th_s, Wb_s, Bb_s, c_s = _opp_blocks(loss, Tx_s, Bx_s, Tz_s, Bz0, wz)
                 r_s = _optimal_projection(Th_s, Wb_s, Bb_s, c_s; Cs=Cs)

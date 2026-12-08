@@ -142,46 +142,54 @@ function _ks_egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
     end
 
     c_new = similar(c_pol)
-    emu = zeros(T, n_a)
-    c_endo = zeros(T, n_a)
-    a_endo = zeros(T, n_a)
+    n_slices = n_e * n_K * n_z
+    nw = min(n_slices, max(1, Threads.nthreads()))
+    emu_pool = [zeros(T, n_a) for _ in 1:nw]
+    c_endo_pool = [zeros(T, n_a) for _ in 1:nw]
+    a_endo_pool = [zeros(T, n_a) for _ in 1:nw]
     converged = false
     for _ in 1:max_iter
-        for lz in 1:n_z
-            for kK in 1:n_K
-                r = r_node[kK, lz]
-                w = w_node[kK, lz]
-                Kp = Kp_node[kK, lz]
-                for je in 1:n_e
-                    fill!(emu, zero(T))
-                    @inbounds for i in 1:n_a         # a' index (on a_grid)
-                        acc = zero(T)
-                        for jp in 1:n_e
-                            Pje = Pi[je, jp]
-                            Pje < T(1e-20) && continue
-                            for lp in 1:n_z
-                                ztr = z_trans[lz, lp]
-                                ztr < T(1e-20) && continue
-                                # c'(a', e'=jp, K', z'=lp): interpolate in K at K'
-                                cp = _linear_interp(K_grid, view(c_pol, i, jp, :, lp), Kp)
-                                acc += Pje * ztr * (one(T) + rp_node[kK, lz, lp]) * up(cp)
-                            end
-                        end
-                        emu[i] = acc
+        _parallel_for_worksteal(n_slices; n_workers=nw, threaded=(n_slices > 1)) do idx, w_slot
+            rem1 = idx - 1
+            je = rem1 % n_e + 1
+            rem2 = rem1 ÷ n_e
+            kK = rem2 % n_K + 1
+            lz = rem2 ÷ n_K + 1
+
+            r = r_node[kK, lz]
+            w = w_node[kK, lz]
+            Kp = Kp_node[kK, lz]
+            emu = emu_pool[w_slot]
+            c_endo = c_endo_pool[w_slot]
+            a_endo = a_endo_pool[w_slot]
+
+            fill!(emu, zero(T))
+            @inbounds for i in 1:n_a         # a' index (on a_grid)
+                acc = zero(T)
+                for jp in 1:n_e
+                    Pje = Pi[je, jp]
+                    Pje < T(1e-20) && continue
+                    for lp in 1:n_z
+                        ztr = z_trans[lz, lp]
+                        ztr < T(1e-20) && continue
+                        # c'(a', e'=jp, K', z'=lp): interpolate in K at K'
+                        cp = _linear_interp(K_grid, view(c_pol, i, jp, :, lp), Kp)
+                        acc += Pje * ztr * (one(T) + rp_node[kK, lz, lp]) * up(cp)
                     end
-                    for i in 1:n_a
-                        c_endo[i] = upi(beta * emu[i])
-                        a_endo[i] = (c_endo[i] + a_grid[i] - w * e_vals[je]) / (one(T) + r)
-                    end
-                    for i in 1:n_a
-                        a_val = a_grid[i]
-                        if a_val < a_endo[1]
-                            coh = (one(T) + r) * a_val + w * e_vals[je]
-                            c_new[i, je, kK, lz] = max(coh - a_min, T(1e-10))
-                        else
-                            c_new[i, je, kK, lz] = _linear_interp(a_endo, c_endo, a_val)
-                        end
-                    end
+                end
+                emu[i] = acc
+            end
+            @inbounds for i in 1:n_a
+                c_endo[i] = upi(beta * emu[i])
+                a_endo[i] = (c_endo[i] + a_grid[i] - w * e_vals[je]) / (one(T) + r)
+            end
+            @inbounds for i in 1:n_a
+                a_val = a_grid[i]
+                if a_val < a_endo[1]
+                    coh = (one(T) + r) * a_val + w * e_vals[je]
+                    c_new[i, je, kK, lz] = max(coh - a_min, T(1e-10))
+                else
+                    c_new[i, je, kK, lz] = _linear_interp(a_endo, c_endo, a_val)
                 end
             end
         end

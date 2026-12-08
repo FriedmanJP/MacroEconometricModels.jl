@@ -646,9 +646,19 @@ function _dcegm_backward!(sol::DCEGMSolution{T}, t::Int, t_next::Int,
     new_ev = zeros(T, n_d, n_e)
     new_k = zeros(Int, n_d, n_e)
 
-    Mc = zeros(T, n_a); cc = zeros(T, n_a); vc = zeros(T, n_a)
+    n_pairs = n_d * n_e
+    nw = min(n_pairs, max(1, Threads.nthreads()))
+    Mc_pool = [zeros(T, n_a) for _ in 1:nw]
+    cc_pool = [zeros(T, n_a) for _ in 1:nw]
+    vc_pool = [zeros(T, n_a) for _ in 1:nw]
+    err_slot = Vector{Any}(nothing, n_pairs)
 
-    for d in 1:n_d, j in 1:n_e
+    _parallel_for_worksteal(n_pairs; n_workers=nw, threaded=(n_pairs > 1)) do idx, w_slot
+        j = (idx - 1) ÷ n_d + 1
+        d = (idx - 1) % n_d + 1
+        Mc = Mc_pool[w_slot]
+        cc = cc_pool[w_slot]
+        vc = vc_pool[w_slot]
         for (i, a) in enumerate(a_grid)
             EV = zero(T); EdV = zero(T)
             for jp in 1:n_e
@@ -666,16 +676,20 @@ function _dcegm_backward!(sol::DCEGMSolution{T}, t::Int, t_next::Int,
             vc[i] = prob.utility(ci, d) + beta * EV
             i == 1 && (new_ev[d, j] = EV)     # continuation at the credit limit
         end
-        # Drop degenerate candidates before the envelope. Saving exactly the credit
-        # limit can imply zero consumption forever (a retiree with no pension), whose
-        # value is genuinely −∞; such a point carries no interpolable information and
-        # would otherwise contaminate the envelope's max and every later interpolation.
         keep = [i for i in 1:n_a if isfinite(Mc[i]) && isfinite(cc[i]) && isfinite(vc[i])]
-        length(keep) >= 2 || throw(ConvergenceError(
-            "dcegm_solve: option :$(prob.options[d]) in income state $j at period $t left $(length(keep)) usable grid point(s) (need ≥ 2) — widen asset_grid, relax credit_limit, or give the option a positive income floor.";
-            iters=t, max_iter=prob.n_periods))
+        if length(keep) < 2
+            err_slot[idx] = ConvergenceError(
+                "dcegm_solve: option :$(prob.options[d]) in income state $j at period $t left $(length(keep)) usable grid point(s) (need ≥ 2) — widen asset_grid, relax credit_limit, or give the option a positive income floor.";
+                iters=t, max_iter=prob.n_periods)
+            return nothing
+        end
         Me, ce, ve, nk = _upper_envelope(Mc[keep], cc[keep], vc[keep])
         new_M[d, j] = Me; new_c[d, j] = ce; new_v[d, j] = ve; new_k[d, j] = nk
+        return nothing
+    end
+
+    for idx in 1:n_pairs
+        err_slot[idx] !== nothing && throw(err_slot[idx])
     end
 
     for d in 1:n_d, j in 1:n_e

@@ -306,7 +306,7 @@ function _estimate_spectral_density_lagwindow(X::AbstractMatrix{T}, M::Int, kern
 
     spectral = Array{Complex{T},3}(undef, N, N, n_freq)
     twoπ = T(2π)
-    @inbounds for h in 1:n_freq
+    _parallel_for(n_freq) do h
         θ = frequencies[h]
         S = zeros(Complex{T}, N, N)
         S .+= Gamma[1]
@@ -320,7 +320,7 @@ function _estimate_spectral_density_lagwindow(X::AbstractMatrix{T}, M::Int, kern
             S .+= w * (Gk * e + Gk' * conj(e))
         end
         S ./= twoπ
-        spectral[:, :, h] = (S + S') / 2
+        @inbounds spectral[:, :, h] = (S + S') / 2
     end
     frequencies, spectral
 end
@@ -355,13 +355,13 @@ function _estimate_spectral_density(X::AbstractMatrix{T}, bandwidth::Int, kernel
     weights = _compute_kernel_weights(bandwidth, kernel)
 
     spectral = Array{Complex{T},3}(undef, N, N, n_freq)
-    @inbounds for j in 1:n_freq
+    _parallel_for(n_freq) do j
         S = zeros(Complex{T}, N, N)
         for k in -bandwidth:bandwidth
             idx = clamp(j + k < 1 ? 2 - (j + k) : (j + k > n_freq ? 2*n_freq - (j + k) : j + k), 1, n_freq)
             S .+= weights[abs(k) + 1] * periodogram[idx]
         end
-        spectral[:, :, j] = (S + S') / 2
+        @inbounds spectral[:, :, j] = (S + S') / 2
     end
     frequencies, spectral
 end
@@ -388,11 +388,11 @@ function _spectral_eigendecomposition(spectral::Array{Complex{T},3}) where {T<:A
     N, _, n_freq = size(spectral)
     eigenvalues, eigenvectors = Matrix{T}(undef, N, n_freq), Array{Complex{T},3}(undef, N, N, n_freq)
 
-    @inbounds for j in 1:n_freq
+    _parallel_for(n_freq) do j
         E = eigen(Hermitian(spectral[:, :, j]))
         idx = sortperm(real.(E.values), rev=true)
-        eigenvalues[:, j] = real.(E.values[idx])
-        eigenvectors[:, :, j] = E.vectors[:, idx]
+        @inbounds eigenvalues[:, j] = real.(E.values[idx])
+        @inbounds eigenvectors[:, :, j] = E.vectors[:, idx]
     end
     eigenvalues, eigenvectors
 end
@@ -405,9 +405,9 @@ end
 function _compute_common_spectral_density(loadings::Array{Complex{T},3}, eigenvalues::AbstractMatrix) where {T}
     N, q, n_freq = size(loadings)
     spectral_chi = Array{Complex{T},3}(undef, N, N, n_freq)
-    @inbounds for j in 1:n_freq
+    _parallel_for(n_freq) do j
         L = loadings[:, :, j]
-        spectral_chi[:, :, j] = L * Diagonal(eigenvalues[:, j]) * L'
+        @inbounds spectral_chi[:, :, j] = L * Diagonal(eigenvalues[:, j]) * L'
     end
     spectral_chi
 end
@@ -449,11 +449,11 @@ function _projector_filter_kernels(loadings::AbstractArray{Complex{T},3}, T_obs:
     N, _, n_freq = size(loadings)
     R_list = Vector{Matrix{T}}(undef, n_freq)
     I_list = Vector{Matrix{T}}(undef, n_freq)
-    @inbounds for j in 1:n_freq
+    _parallel_for(n_freq) do j
         Lj = @view loadings[:, :, j]
         Pj = Lj * Lj'
-        R_list[j] = real.(Pj)
-        I_list[j] = imag.(Pj)
+        @inbounds R_list[j] = real.(Pj)
+        @inbounds I_list[j] = imag.(Pj)
     end
     K_list = Vector{Matrix{T}}(undef, M + 1)
     if n_freq == 1
@@ -523,11 +523,11 @@ function _factor_filter_kernels(loadings::Array{Complex{T},3}, T_obs::Int,
     BR_list = Vector{Matrix{T}}(undef, n_freq)
     BI_list = Vector{Matrix{T}}(undef, n_freq)
     reg = T(1e-10) * I
-    @inbounds for j in 1:n_freq
+    _parallel_for(n_freq) do j
         Lj = @view L_al[:, :, j]
         Bj = (Lj' * Lj + reg) \ Lj'
-        BR_list[j] = real.(Bj)
-        BI_list[j] = imag.(Bj)
+        @inbounds BR_list[j] = real.(Bj)
+        @inbounds BI_list[j] = imag.(Bj)
     end
     B0 = zeros(T, q, N)
     B_pos = Vector{Matrix{T}}(undef, M)
@@ -1856,17 +1856,19 @@ function forecast(model::GeneralizedDynamicFactorModel{T}, h::Int; method::Symbo
     resids_per_factor = [factors[2:end, i] .- phi[i] .* factors[1:end-1, i] for i in 1:q]
     idio_std = sqrt.(max.(idio_var, zero(T)))
 
-    for b in 1:n_boot
+    boot_seeds = rand(rng, UInt64, n_boot)
+    _parallel_for(n_boot) do b
+        local_rng = Random.Xoshiro(boot_seeds[b])
         for i in 1:q
             f = factors[end, i]
             for t in 1:h
-                boot_idx = rand(rng, 1:(T_obs-1))
+                boot_idx = rand(local_rng, 1:(T_obs-1))
                 f = phi[i] * f + resids_per_factor[i][boot_idx]
                 F_boot[b, t, i] = f
             end
         end
         for t in 1:h
-            X_boot[b, t, :] = L_avg * F_boot[b, t, :] .+ idio_std .* randn(rng, T, N)
+            X_boot[b, t, :] = L_avg * F_boot[b, t, :] .+ idio_std .* randn(local_rng, T, N)
         end
     end
 
@@ -2033,12 +2035,14 @@ function _forecast_gdfm_fhlr(model::GeneralizedDynamicFactorModel{T}, h::Int;
     n_u = size(U_F, 1)
     X_boot = zeros(T, n_boot, h, N)
     F_boot = zeros(T, n_boot, h, r)
-    @inbounds for b in 1:n_boot
+    boot_seeds = rand(rng, UInt64, n_boot)
+    _parallel_for(n_boot) do b
+        local_rng = Random.Xoshiro(boot_seeds[b])
         δF = zeros(T, r)
-        for hh in 1:h
-            δF = Φ_F * δF .+ U_F[rand(rng, 1:n_u), :]
+        @inbounds for hh in 1:h
+            δF = Φ_F * δF .+ U_F[rand(local_rng, 1:n_u), :]
             F_boot[b, hh, :] = F_fc[hh, :] .+ δF
-            row = idio_c[rand(rng, 1:n_idio), :]
+            row = idio_c[rand(local_rng, 1:n_idio), :]
             X_boot[b, hh, :] = X_fc[hh, :] .+ W0 * δF .+ row
         end
     end

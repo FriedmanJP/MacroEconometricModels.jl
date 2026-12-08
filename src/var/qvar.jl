@@ -163,16 +163,22 @@ function _qvar_fit_single(Y_eff::Matrix{T}, X_lag::Matrix{T}, n::Int, p::Int,
     if se === :bootstrap
         ell = clamp(ceil(Int, cbrt(T_eff)), 1, T_eff)
         last_start = max(T_eff - ell + 1, 1)
-        idx = Vector{Int}(undef, T_eff)
         boot_B = zeros(T, k_lag, n, n_boot)
-        Yb = Matrix{T}(undef, T_eff, n)
-        Xb = Matrix{T}(undef, T_eff, k_lag)
-        kept = 0
+        kept_flags = fill(false, n_boot)
+        boot_seeds = rand(rng, UInt64, n_boot)
+        nw = _should_thread() ? max(1, min(n_boot, Threads.nthreads())) : 1
+        idx_pool = [Vector{Int}(undef, T_eff) for _ in 1:nw]
+        Yb_pool = [Matrix{T}(undef, T_eff, n) for _ in 1:nw]
+        Xb_pool = [Matrix{T}(undef, T_eff, k_lag) for _ in 1:nw]
 
-        for _ in 1:n_boot
+        _parallel_for_worksteal(n_boot) do b, w
+            local_rng = Random.Xoshiro(boot_seeds[b])
+            idx = idx_pool[w]
+            Yb = Yb_pool[w]
+            Xb = Xb_pool[w]
             pos_idx = 1
             while pos_idx <= T_eff
-                s = rand(rng, 1:last_start)
+                s = rand(local_rng, 1:last_start)
                 take = min(ell, T_eff - pos_idx + 1)
                 @inbounds for j in 0:(take - 1)
                     idx[pos_idx + j] = s + j
@@ -187,12 +193,14 @@ function _qvar_fit_single(Y_eff::Matrix{T}, X_lag::Matrix{T}, n::Int, p::Int,
             end
             A0_b, B_b, _, _ = _qvar_fit_single_point(Yb, Xb, n, p, tau, ordering)
             if all(isfinite, B_b) && all(isfinite, A0_b)
-                kept += 1
-                @views boot_B[:, :, kept] .= B_b
+                @views boot_B[:, :, b] .= B_b
+                kept_flags[b] = true
             end
         end
+        kept_idx = findall(kept_flags)
+        kept = length(kept_idx)
         if kept >= 2
-            D = @view boot_B[:, :, 1:kept]
+            D = @view boot_B[:, :, kept_idx]
             @inbounds for col in 1:n, row in 1:k_lag
                 se_mat[row, col] = T(Statistics.std(@view D[row, col, :]))
             end
@@ -544,12 +552,17 @@ function _qirf_simulate_paths(qvar::QuantileVARModel{T}, H::Int, shock_col::Int,
     Y_base = Array{T,3}(undef, n_sim, H, n)
     Y_shock = Array{T,3}(undef, n_sim, H, n)
 
-    hist_b = Matrix{T}(undef, p, n)
-    hist_s = Matrix{T}(undef, p, n)
-    yb = Vector{T}(undef, n)
-    ys = Vector{T}(undef, n)
+    nw = _should_thread(n_sim >= 16) ? min(n_sim, Threads.nthreads()) : 1
+    hist_b_pool = [Matrix{T}(undef, p, n) for _ in 1:nw]
+    hist_s_pool = [Matrix{T}(undef, p, n) for _ in 1:nw]
+    yb_pool = [Vector{T}(undef, n) for _ in 1:nw]
+    ys_pool = [Vector{T}(undef, n) for _ in 1:nw]
 
-    for s in 1:n_sim
+    _parallel_for_worksteal(n_sim; threaded=(n_sim >= 16)) do s, w
+        hist_b = hist_b_pool[w]
+        hist_s = hist_s_pool[w]
+        yb = yb_pool[w]
+        ys = ys_pool[w]
         for r_idx in 1:p, j in 1:n
             hist_b[r_idx, j] = y_init_vec[j]
             hist_s[r_idx, j] = y_init_vec[j]
@@ -720,19 +733,25 @@ function qirf(qvar::QuantileVARModel{T}, H::Int;
         k_lag = 1 + n * p
         ell = clamp(ceil(Int, cbrt(T_eff)), 1, T_eff)
         last_start = max(T_eff - ell + 1, 1)
-        idx = Vector{Int}(undef, T_eff)
-        Yb = Matrix{T}(undef, T_eff, n)
-        Xb = Matrix{T}(undef, T_eff, k_lag)
 
         boot_taus = method === :analytical ? unique(vcat(tau_h, base_T)) : copy(qvar.taus)
         M_b = length(boot_taus)
         draws = Array{T,4}(undef, n_boot, H, n, n_shocks)
-        kept = 0
+        kept_flags = fill(false, n_boot)
+        boot_seeds = rand(rng_use, UInt64, n_boot)
+        nw = _should_thread() ? max(1, min(n_boot, Threads.nthreads())) : 1
+        idx_pool = [Vector{Int}(undef, T_eff) for _ in 1:nw]
+        Yb_pool = [Matrix{T}(undef, T_eff, n) for _ in 1:nw]
+        Xb_pool = [Matrix{T}(undef, T_eff, k_lag) for _ in 1:nw]
 
-        for _ in 1:n_boot
+        _parallel_for_worksteal(n_boot) do b, w
+            local_rng = Random.Xoshiro(boot_seeds[b])
+            idx = idx_pool[w]
+            Yb = Yb_pool[w]
+            Xb = Xb_pool[w]
             pos_idx = 1
             while pos_idx <= T_eff
-                s = rand(rng_use, 1:last_start)
+                s = rand(local_rng, 1:last_start)
                 take = min(ell, T_eff - pos_idx + 1)
                 @inbounds for j in 0:(take - 1)
                     idx[pos_idx + j] = s + j
@@ -762,24 +781,26 @@ function qirf(qvar::QuantileVARModel{T}, H::Int;
                 R_b_list[m] = R_m
                 se_b_list[m] = se_m
             end
-            ok || continue
+            ok || return nothing
 
             qvar_b = QuantileVARModel{T}(A0_b_list, B_b_list, R_b_list, se_b_list,
                                          boot_taus, qvar.ordering, qvar.Y, p, qvar.varnames, nothing)
             irf_b = if method === :analytical
                 _qirf_analytical(qvar_b, H, tau_h, shock, shock_T)
             else
-                _qirf_simulation(qvar_b, H, tau_h, base_T, shock, shock_T, max(50, div(n_sim, 4)), rng_use)
+                _qirf_simulation(qvar_b, H, tau_h, base_T, shock, shock_T, max(50, div(n_sim, 4)), local_rng)
             end
             if all(isfinite, irf_b)
-                kept += 1
-                @views draws[kept, :, :, :] .= irf_b
+                @views draws[b, :, :, :] .= irf_b
+                kept_flags[b] = true
             end
         end
 
+        kept_idx = findall(kept_flags)
+        kept = length(kept_idx)
         if kept >= 2
             alpha = (one(T) - conf_T) / 2
-            d_sub = @view draws[1:kept, :, :, :]
+            d_sub = @view draws[kept_idx, :, :, :]
             @inbounds for h in 1:H, v in 1:n, s in 1:n_shocks
                 dv = @view d_sub[:, h, v, s]
                 ci_lo[h, v, s] = T(Statistics.quantile(dv, alpha))

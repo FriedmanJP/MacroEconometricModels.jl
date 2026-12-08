@@ -497,11 +497,15 @@ function conditional_forecast(model::VARModel{T}, conditions, h::Int;
     point = _cf_path(uncond, Psi, shock_mean, h)
 
     sim = Array{T,3}(undef, reps, h, n)
-    z = Vector{T}(undef, length(mu))
-    @inbounds for rep in 1:reps
-        randn!(rng, z)
+    seeds = rand(rng, UInt64, reps)
+    nw = min(reps, max(1, Threads.nthreads()))
+    z_pool = [Vector{T}(undef, length(mu)) for _ in 1:nw]
+    _parallel_for_worksteal(reps; n_workers=nw, threaded=(reps >= 32)) do rep, w_slot
+        local_rng = Random.Xoshiro(seeds[rep])
+        z = z_pool[w_slot]
+        randn!(local_rng, z)
         eps_draw = mu .+ sqrtV * z
-        sim[rep, :, :] = _cf_path(uncond, Psi, _cf_reshape_shocks(eps_draw, h, n), h)
+        @inbounds sim[rep, :, :] = _cf_path(uncond, Psi, _cf_reshape_shocks(eps_draw, h, n), h)
     end
     lo, hi = _cf_bands(sim, conf_level)
 
@@ -558,42 +562,57 @@ function conditional_forecast(post::BVARPosterior{T}, conditions, h::Int;
     n_use = reps === nothing ? post.n_draws : min(reps, post.n_draws)
     history0 = Matrix{T}(post.data[(end-p+1):end, :])
 
-    sim = Array{T,3}(undef, n_use, h, n)
-    uncond_acc = zeros(T, h, n)
-    shock_acc = zeros(T, h, n)
-    valid = 0
+    sim_all = Array{T,3}(undef, n_use, h, n)
+    uncond_all = Array{T,3}(undef, n_use, h, n)
+    shock_all = Array{T,3}(undef, n_use, h, n)
+    valid_flags = fill(false, n_use)
 
-    companion = zeros(T, n * p, n * p)
-    if p > 1
-        companion[n+1:end, 1:n*(p-1)] = Matrix{T}(I, n * (p - 1), n * (p - 1))
-    end
+    seeds = rand(rng, UInt64, n_use)
+    nw = _should_thread() ? max(1, min(n_use, Threads.nthreads())) : 1
+    companion_pool = [let c = zeros(T, n * p, n * p)
+                          if p > 1
+                              c[n+1:end, 1:n*(p-1)] = Matrix{T}(I, n * (p - 1), n * (p - 1))
+                          end
+                          c
+                      end for _ in 1:nw]
 
-    for s in 1:n_use
+    _parallel_for_worksteal(n_use) do s, w
+        companion = companion_pool[w]
         B_s = post.B_draws[s, :, :]
         Sigma_s = post.Sigma_draws[s, :, :]
         A = extract_ar_coefficients(B_s, n, p)
         for lag in 1:p
             companion[1:n, (lag-1)*n+1:lag*n] = A[lag]
         end
-        maximum(abs.(eigvals(companion))) >= one(T) && continue
+        maximum(abs.(eigvals(companion))) >= one(T) && return nothing
 
-        valid += 1
+        local_rng = Random.Xoshiro(seeds[s])
         intercept = Vector{T}(@view B_s[1, :])
         uncond = _cf_uncond_path(intercept, A, history0, h)
         Psi = _cf_structural_ma(A, safe_cholesky(Sigma_s) * Qm, h)
         R, r, om = _cf_build_R(conds, Psi, uncond, h, n)
         mu, sqrtV = _cf_shock_distribution(R, r, om)
 
-        eps_draw = mu .+ sqrtV * randn(rng, T, length(mu))
-        sim[valid, :, :] = _cf_path(uncond, Psi, _cf_reshape_shocks(eps_draw, h, n), h)
-        uncond_acc .+= uncond
-        shock_acc .+= _cf_reshape_shocks(mu, h, n)
+        eps_draw = mu .+ sqrtV * randn(local_rng, T, length(mu))
+        sim_all[s, :, :] = _cf_path(uncond, Psi, _cf_reshape_shocks(eps_draw, h, n), h)
+        uncond_all[s, :, :] = uncond
+        shock_all[s, :, :] = _cf_reshape_shocks(mu, h, n)
+        valid_flags[s] = true
     end
 
+    valid_idx = findall(valid_flags)
+    valid = length(valid_idx)
     valid == 0 && throw(ConvergenceError("All posterior draws are non-stationary"))
     valid < n_use ÷ 2 && @warn "$(n_use - valid)/$n_use posterior draws non-stationary, skipped"
 
-    sim = sim[1:valid, :, :]
+    uncond_acc = zeros(T, h, n)
+    shock_acc = zeros(T, h, n)
+    @inbounds for s in valid_idx
+        @views uncond_acc .+= uncond_all[s, :, :]
+        @views shock_acc .+= shock_all[s, :, :]
+    end
+
+    sim = sim_all[valid_idx, :, :]
     point = Matrix{T}(undef, h, n)
     @inbounds for v in 1:n, s in 1:h
         col = @view sim[:, s, v]

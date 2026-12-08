@@ -228,18 +228,23 @@ function _qfm_forecast_block_boot(F::Matrix{T}, loadings::Matrix{T},
     X_boot = Array{T,3}(undef, n_boot, h, N)
 
     Y_eff, Z = construct_var_matrices(F, p)
-    Z_b = Matrix{T}(undef, T_eff, k_dim)
-    Y_b = Matrix{T}(undef, T_eff, r)
-    idx = Vector{Int}(undef, T_eff)
-
     use_joint = T_eff > k_dim + 1
-    ws_b = use_joint ? _QRegWorkspace{T}(T_eff, k_dim) : nothing
-    b_k = Vector{T}(undef, k_dim)
-    B_b = zeros(T, k_dim, r)
     tol_ipm = max(T(1e-7), T(100) * eps(T))
+    nw = _should_thread() ? max(1, min(n_boot, Threads.nthreads())) : 1
+    Z_b_pool = [Matrix{T}(undef, T_eff, k_dim) for _ in 1:nw]
+    Y_b_pool = [Matrix{T}(undef, T_eff, r) for _ in 1:nw]
+    idx_pool = [Vector{Int}(undef, T_eff) for _ in 1:nw]
+    ws_b_pool = use_joint ? [_QRegWorkspace{T}(T_eff, k_dim) for _ in 1:nw] : nothing
+    b_k_pool = [Vector{T}(undef, k_dim) for _ in 1:nw]
+    B_b_pool = [zeros(T, k_dim, r) for _ in 1:nw]
 
-    for b in 1:n_boot
+    _parallel_for_worksteal(n_boot) do b, w
         local_rng = Random.Xoshiro(boot_seeds[b])
+        Z_b = Z_b_pool[w]
+        Y_b = Y_b_pool[w]
+        idx = idx_pool[w]
+        b_k = b_k_pool[w]
+        B_b = B_b_pool[w]
         _qfm_grid_block_indices!(idx, local_rng, T_eff, ell)
         @inbounds for j in 1:k_dim, t in 1:T_eff
             Z_b[t, j] = Z[idx[t], j]
@@ -250,6 +255,7 @@ function _qfm_forecast_block_boot(F::Matrix{T}, loadings::Matrix{T},
 
         fill!(B_b, zero(T))
         if use_joint
+            ws_b = ws_b_pool[w]
             for k in 1:r
                 yk = @view Y_b[:, k]
                 _, conv = _qreg_ipm!(b_k, Z_b, yk, tau, ws_b; tol=tol_ipm, maxit=50)

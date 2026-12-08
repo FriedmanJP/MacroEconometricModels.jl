@@ -583,10 +583,16 @@ function block_jacobian(b::SimpleBlock{T}, T_horizon::Int) where {T<:AbstractFlo
 end
 
 function block_jacobian(b::HetBlock{T}, T_horizon::Int) where {T<:AbstractFloat}
+    pairs = [(o, i) for o in b.outputs for i in b.inputs]
+    mats = Vector{Matrix{T}}(undef, length(pairs))
+    _parallel_for(length(pairs); greedy=true) do idx
+        o, i = pairs[idx]
+        mats[idx] = _ssj_jacobian(b.steady_state, b.individual, b.grid, b.income,
+                                  i, o; T_horizon=T_horizon, dx=b.dx)
+    end
     out = Dict{Tuple{Symbol,Symbol},Matrix{T}}()
-    for o in b.outputs, i in b.inputs
-        out[(o, i)] = _ssj_jacobian(b.steady_state, b.individual, b.grid, b.income,
-                                    i, o; T_horizon=T_horizon, dx=b.dx)
+    for (idx, oi) in enumerate(pairs)
+        out[oi] = mats[idx]
     end
     return out
 end
@@ -600,13 +606,20 @@ function block_jacobian(b::MitBlock{T}, T_horizon::Int) where {T<:AbstractFloat}
         out[(o, i)] = zeros(T, Th, Th)
     end
     invdx = one(T) / b.dx
-    for i in b.inputs, s in 1:Th
+    n_in = length(b.inputs)
+    _parallel_for(n_in * Th; greedy=true) do idx
+        ii = (idx - 1) ÷ Th + 1
+        s = (idx - 1) % Th + 1
+        inp = b.inputs[ii]
         paths = Dict{Symbol,Vector{T}}(j => copy(base_paths[j]) for j in b.inputs)
-        paths[i][s] += b.dx
+        paths[inp][s] += b.dx
         yp = b.evaluate(paths, Th)
         for o in b.outputs
+            M_oi = out[(o, inp)]
+            yp_o = yp[o]
+            base_o = base[o]
             @inbounds for t in 1:Th
-                out[(o, i)][t, s] = (yp[o][t] - base[o][t]) * invdx
+                M_oi[t, s] = (yp_o[t] - base_o[t]) * invdx
             end
         end
     end

@@ -926,42 +926,54 @@ function _qreg_boot_vcov(X::Matrix{T}, y::Vector{T}, tau::T, n_boot::Int, rng;
                          solver::Symbol=:ipm) where {T<:AbstractFloat}
     n, k = size(X)
     draws = zeros(T, k, n_boot)
-    idx = Vector{Int}(undef, n)
-    kept = 0
+    kept_flags = fill(false, n_boot)
+    boot_seeds = rand(rng, UInt64, n_boot)
+    nw = _should_thread() ? max(1, min(n_boot, Threads.nthreads())) : 1
+    idx_pool = [Vector{Int}(undef, n) for _ in 1:nw]
     if solver === :ipm
-        ws = _QRegWorkspace{T}(n, k)
-        Xb = Matrix{T}(undef, n, k)
-        yb = Vector{T}(undef, n)
-        bb = Vector{T}(undef, k)
-        for _ in 1:n_boot
+        ws_pool = [_QRegWorkspace{T}(n, k) for _ in 1:nw]
+        Xb_pool = [Matrix{T}(undef, n, k) for _ in 1:nw]
+        yb_pool = [Vector{T}(undef, n) for _ in 1:nw]
+        bb_pool = [Vector{T}(undef, k) for _ in 1:nw]
+        _parallel_for_worksteal(n_boot) do b, w
+            local_rng = Random.Xoshiro(boot_seeds[b])
+            idx = idx_pool[w]
+            Xb = Xb_pool[w]
+            yb = yb_pool[w]
+            bb = bb_pool[w]
+            ws = ws_pool[w]
             for i in 1:n
-                idx[i] = rand(rng, 1:n)
+                idx[i] = rand(local_rng, 1:n)
             end
             @inbounds for col in 1:k, row in 1:n
                 Xb[row, col] = X[idx[row], col]
             end
-            rank(Xb) < k && continue             # degenerate resample; skip
+            rank(Xb) < k && return nothing          # degenerate resample; skip
             @inbounds for row in 1:n
                 yb[row] = y[idx[row]]
             end
             _qreg_ipm!(bb, Xb, yb, tau, ws)
-            kept += 1
-            draws[:, kept] = bb
+            draws[:, b] = bb
+            kept_flags[b] = true
         end
     else
-        for _ in 1:n_boot
+        _parallel_for_worksteal(n_boot) do b, w
+            local_rng = Random.Xoshiro(boot_seeds[b])
+            idx = idx_pool[w]
             for i in 1:n
-                idx[i] = rand(rng, 1:n)
+                idx[i] = rand(local_rng, 1:n)
             end
             Xb = X[idx, :]
-            rank(Xb) < k && continue             # degenerate resample; skip
+            rank(Xb) < k && return nothing          # degenerate resample; skip
             bb, _ = _qreg_fit(Xb, y[idx], tau)
-            kept += 1
-            draws[:, kept] = bb
+            draws[:, b] = bb
+            kept_flags[b] = true
         end
     end
+    kept_idx = findall(kept_flags)
+    kept = length(kept_idx)
     kept >= 2 || return fill(T(NaN), k, k)
-    D = @view draws[:, 1:kept]
+    D = @view draws[:, kept_idx]
     mu = vec(Statistics.mean(D; dims=2))
     C = zeros(T, k, k)
     for bnum in 1:kept

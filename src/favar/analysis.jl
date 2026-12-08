@@ -159,10 +159,12 @@ function favar_panel_irf(favar::FAVARModel{T}, irf_result::ImpulseResponse{T}) w
         draws = irf_result._draws  # (reps, H, n_aug, n_shocks)
         n_reps = size(draws, 1)
         panel_draws = zeros(T, n_reps, H, N, n_shocks)
-        for rep in 1:n_reps, h in 1:H, j in 1:n_shocks
-            factor_d = @view draws[rep, h, 1:r, j]
-            y_d = @view draws[rep, h, (r + 1):(r + n_key), j]
-            panel_draws[rep, h, :, j] = Lambda * factor_d + Lambda_y * y_d
+        _parallel_for(n_reps; threaded=(n_reps >= 32)) do rep
+            for h in 1:H, j in 1:n_shocks
+                factor_d = @view draws[rep, h, 1:r, j]
+                y_d = @view draws[rep, h, (r + 1):(r + n_key), j]
+                panel_draws[rep, h, :, j] = Lambda * factor_d + Lambda_y * y_d
+            end
         end
         _favar_override_key_draws!(panel_draws, draws, favar.Y_key_indices, r, N)
         alpha = (one(T) - irf_result._conf_level) / 2
@@ -302,10 +304,12 @@ function favar_panel_irf(bfavar::BayesianFAVAR{T}, irf_result::BayesianImpulseRe
         draws = irf_result._draws  # (samples, H, n_aug, n_shocks)
         n_reps = size(draws, 1)
         panel_draws = zeros(T, n_reps, H, N, n_shocks)
-        for rep in 1:n_reps, h in 1:H, j in 1:n_shocks
-            factor_d = @view draws[rep, h, 1:r, j]
-            y_d = @view draws[rep, h, (r+1):n_aug, j]
-            panel_draws[rep, h, :, j] = Lambda * factor_d + Lambda_y * y_d
+        _parallel_for(n_reps; threaded=(n_reps >= 32)) do rep
+            for h in 1:H, j in 1:n_shocks
+                factor_d = @view draws[rep, h, 1:r, j]
+                y_d = @view draws[rep, h, (r+1):n_aug, j]
+                panel_draws[rep, h, :, j] = Lambda * factor_d + Lambda_y * y_d
+            end
         end
         _favar_override_key_draws!(panel_draws, draws, bfavar.Y_key_indices, r, N)
         @inbounds for qi in 1:n_q, h in 1:H, v in 1:N, s in 1:n_shocks
@@ -397,10 +401,12 @@ function favar_panel_forecast(favar::FAVARModel{T}, fc::VARForecast{T}) where {T
         draws = fc._draws  # (reps, h, n_aug)
         n_reps = size(draws, 1)
         panel_draws = zeros(T, n_reps, h, N)
-        for rep in 1:n_reps, step in 1:h
-            factor_d = @view draws[rep, step, 1:r]
-            y_d = @view draws[rep, step, (r + 1):(r + n_key)]
-            panel_draws[rep, step, :] = Lambda * factor_d + Lambda_y * y_d
+        _parallel_for(n_reps; threaded=(n_reps >= 32)) do rep
+            for step in 1:h
+                factor_d = @view draws[rep, step, 1:r]
+                y_d = @view draws[rep, step, (r + 1):(r + n_key)]
+                panel_draws[rep, step, :] = Lambda * factor_d + Lambda_y * y_d
+            end
         end
         # Override key variables with direct forecast draws
         if !isempty(favar.Y_key_indices)
@@ -562,22 +568,37 @@ function _sdfm_bootstrap_irf(sdfm::StructuralDFM{T}, horizon::Int;
     max_try = stationary_only ? 10 * reps : reps
     attempt = 0
     while n_kept < reps && attempt < max_try
-        attempt += 1
-        local_rng = Random.Xoshiro(attempt <= reps ? seeds[attempt] : rand(rng, UInt64))
-        panel = _suppress_warnings(() -> _sdfm_one_boot_irf(
-            sdfm, fv, U, F_init, p, T_eff, Lambda, q, N, order,
-            horizon, bootstrap, block_length, wild_dist, local_rng))
-        if stationary_only
-            # modulus of the re-estimated VAR is checked inside; skip NaNs
-            any(!isfinite, panel) && continue
+        batch_sz = min(reps - n_kept, max_try - attempt)
+        batch_seeds = Vector{UInt64}(undef, batch_sz)
+        for k in 1:batch_sz
+            a_idx = attempt + k
+            batch_seeds[k] = a_idx <= reps ? seeds[a_idx] : rand(rng, UInt64)
         end
-        for j in 1:q
-            if panel[1, i_star, j] * point.values[1, i_star, j] < 0
-                panel[:, :, j] .*= -one(T)
+        attempt += batch_sz
+        batch_panels = Vector{Union{Nothing, Array{T,3}}}(nothing, batch_sz)
+        _parallel_for(batch_sz) do k
+            local_rng = Random.Xoshiro(batch_seeds[k])
+            panel = _suppress_warnings(() -> _sdfm_one_boot_irf(
+                sdfm, fv, U, F_init, p, T_eff, Lambda, q, N, order,
+                horizon, bootstrap, block_length, wild_dist, local_rng))
+            if stationary_only
+                # modulus of the re-estimated VAR is checked inside; skip NaNs
+                any(!isfinite, panel) && return nothing
             end
+            for j in 1:q
+                if panel[1, i_star, j] * point.values[1, i_star, j] < 0
+                    panel[:, :, j] .*= -one(T)
+                end
+            end
+            batch_panels[k] = panel
         end
-        n_kept += 1
-        draws[n_kept, :, :, :] = panel
+        for k in 1:batch_sz
+            panel = batch_panels[k]
+            panel === nothing && continue
+            n_kept += 1
+            draws[n_kept, :, :, :] = panel
+            n_kept >= reps && break
+        end
     end
     n_kept < reps && @warn "Only $n_kept/$reps SDFM bootstrap IRF draws obtained"
     n_use = max(n_kept, 1)
@@ -988,8 +1009,8 @@ function forecast(sdfm::StructuralDFM{T}, h::Int;
         draws = fc_f._draws                    # reps × h × r
         n_reps = size(draws, 1)
         Xd = zeros(T, n_reps, h, N)
-        @inbounds for b in 1:n_reps
-            Xd[b, :, :] = draws[b, :, :] * Lambda'
+        _parallel_for(n_reps; threaded=(n_reps >= 32)) do b
+            @inbounds Xd[b, :, :] = draws[b, :, :] * Lambda'
         end
         alpha = (one(T) - T(conf_level)) / 2
         @inbounds for hi in 1:h, j in 1:r

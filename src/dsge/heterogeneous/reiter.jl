@@ -290,15 +290,20 @@ function _reiter_linearize(ss::HASteadyState{T}, ip::IndividualProblem{T},
         dr_step = T(1e-5)
         dw_step = T(1e-5)
 
-        prices_r = copy(ss.prices); prices_r[:r] = ss.prices[:r] + dr_step
-        a_pol_r = _hh_a_policy(ip, grid, income, prices_r; hh_solver=hh_solver,
-                               max_iter=1000, tol=T(1e-10))
-        Lambda_r = _build_transition_matrix(a_pol_r, grid, income)
-
-        prices_w = copy(ss.prices); prices_w[:w] = ss.prices[:w] + dw_step
-        a_pol_w = _hh_a_policy(ip, grid, income, prices_w; hh_solver=hh_solver,
-                               max_iter=1000, tol=T(1e-10))
-        Lambda_w = _build_transition_matrix(a_pol_w, grid, income)
+        fd_keys = (:r, :w)
+        fd_steps = (dr_step, dw_step)
+        a_pols_fd = Vector{Matrix{T}}(undef, 2)
+        Lambdas_fd = Vector{SparseMatrixCSC{T,Int}}(undef, 2)
+        _parallel_for(2) do k_idx
+            pk = copy(ss.prices)
+            pk[fd_keys[k_idx]] = ss.prices[fd_keys[k_idx]] + fd_steps[k_idx]
+            ap = _hh_a_policy(ip, grid, income, pk; hh_solver=hh_solver,
+                              max_iter=1000, tol=T(1e-10))
+            a_pols_fd[k_idx] = ap
+            Lambdas_fd[k_idx] = _build_transition_matrix(ap, grid, income)
+        end
+        a_pol_r, a_pol_w = a_pols_fd[1], a_pols_fd[2]
+        Lambda_r, Lambda_w = Lambdas_fd[1], Lambdas_fd[2]
 
         # Distribution responses (projected) and aggregate-savings sensitivities.
         g_r = (Lambda_r * dist_ss .- Lambda_ss * dist_ss) ./ dr_step
@@ -459,11 +464,19 @@ function _reiter_linearize_two_asset(ss::HASteadyState{T}, ip::IndividualProblem
         _, b_p, a_p, _, _ = _two_asset_hh_solve(ip, grid, income, p;
             hh_solver=hh_solver, max_iter=40, tol=T(1e-8), howard_steps=4,
             init_value=ss.value_fn)
-        return _build_transition_matrix(b_p, a_p, grid, income)
+        return _build_transition_matrix(b_p, a_p, grid, income), b_p
     end
     dr = T(1e-5)
-    Lambda_ra = fd_pol(:r_a, dr)
-    Lambda_rb = fd_pol(:r_b, dr)
+    fd_keys_2a = (:r_a, :r_b)
+    fd_L_2a = Vector{SparseMatrixCSC{T,Int}}(undef, 2)
+    fd_b_2a = Vector{Array{T,3}}(undef, 2)
+    _parallel_for(2) do k_idx
+        Lk, bk = fd_pol(fd_keys_2a[k_idx], dr)
+        fd_L_2a[k_idx] = Lk
+        fd_b_2a[k_idx] = bk
+    end
+    Lambda_ra, Lambda_rb = fd_L_2a[1], fd_L_2a[2]
+    b_rb = fd_b_2a[2]
     g_ra = U_k' * ((Lambda_ra * dist_ss .- Lambda_ss * dist_ss) ./ dr)
     g_rb = U_k' * ((Lambda_rb * dist_ss .- Lambda_ss * dist_ss) ./ dr)
 
@@ -472,11 +485,7 @@ function _reiter_linearize_two_asset(ss::HASteadyState{T}, ip::IndividualProblem
     @inbounds for je in 1:n_e, ia in 1:n_a, ib in 1:n_b
         b_vec[_ha_state_index(ib, ia, je, n_b, n_a)] = b_grid[ib]
     end
-    # ∂(∫b)/∂r_b for the static liquid clear
-    _, b_rb, _, _, _ = _two_asset_hh_solve(ip, grid, income,
-        merge(copy(ss.prices), Dict(:r_b => ss.prices[:r_b] + dr));
-        hh_solver=hh_solver, max_iter=40, tol=T(1e-8), howard_steps=4,
-        init_value=ss.value_fn)
+    # ∂(∫b)/∂r_b for the static liquid clear (reuses b_rb from fd_pol(:r_b, dr))
     A_rb = sum((vec(b_rb) .- vec(b_pol)) .* dist_ss) / dr
     abs(A_rb) < eps(T) && (A_rb = T(1))
     sav_load = U_k' * b_vec

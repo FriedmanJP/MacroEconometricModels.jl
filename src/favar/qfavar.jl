@@ -277,7 +277,7 @@ function _estimate_qfavar_twostep(X_mat::Matrix{T}, Y_key_mat::Matrix{T},
 
     qfm_models = Vector{QuantileFactorModel{T}}(undef, M)
     slot_seeds = rand(rng_use, UInt64, M)
-    for m in 1:M
+    _parallel_for(M; greedy=true) do m
         slot_rng = Random.Xoshiro(slot_seeds[m])
         qfm_models[m] = _suppress_warnings(() -> estimate_qfm(
             X_mat, r, taus_T[m];
@@ -300,7 +300,8 @@ function _estimate_qfavar_twostep(X_mat::Matrix{T}, Y_key_mat::Matrix{T},
     resid_list = Vector{Matrix{T}}(undef, M)
     se_list = Vector{Matrix{T}}(undef, M)
 
-    for m in 1:M
+    qvar_seeds = rand(rng_use, UInt64, M)
+    _parallel_for(M; greedy=true) do m
         tau_m = taus_T[m]
         F_raw_m = m == idx_ref ? copy(F_ref) : _qfavar_align_factors(qfm_models[m].factors, F_ref)
 
@@ -333,7 +334,7 @@ function _estimate_qfavar_twostep(X_mat::Matrix{T}, Y_key_mat::Matrix{T},
         # Fit quantile VAR on [F_tilde(τ_m), Y_key]
         Y_aug_m = hcat(F_tilde_m, Y_key_mat)
         Y_eff_m, X_lag_m = construct_var_matrices(Y_aug_m, p)
-        slot_rng = Random.Xoshiro(rand(rng_use, UInt64))
+        slot_rng = Random.Xoshiro(qvar_seeds[m])
         A0_m, B_m, R_m, se_m = _qvar_fit_single(Y_eff_m, X_lag_m, n_aug, p, tau_m,
                                                 ord, se, n_boot, slot_rng)
         A0_list[m] = A0_m
@@ -840,11 +841,13 @@ function _estimate_qfavar_vb(X_mat::Matrix{T}, Y_key_mat::Matrix{T},
     resid_list = Vector{Matrix{T}}(undef, M)
     se_list = Vector{Matrix{T}}(undef, M)
 
-    for m in 1:M
+    vb_seeds = rand(rng_use, UInt64, M)
+    _parallel_for(M; greedy=true) do m
+        slot_rng = Random.Xoshiro(vb_seeds[m])
         res_m = _qfavar_vb_single_tau(
             X_std, Y_key_mat, Y_key_indices, mu_X, s_X,
             F_init, Lambda_init, Lambda_y_init, anchor,
-            r, p, taus_T[m], vb_maxiter, vb_tol_T, n_draws, rng_use
+            r, p, taus_T[m], vb_maxiter, vb_tol_T, n_draws, slot_rng
         )
         factors_mean[m] = res_m.F_m
         loadings_mean[m] = res_m.Lambda_m
@@ -1300,7 +1303,9 @@ function qfavar_panel_irf(m::Union{QuantileFAVAR{T},VBQuantileFAVAR{T}}, H::Int;
         n_dr = size(m.B_draws[1], 1)
         M = length(m.taus)
         panel_draws = Array{T,4}(undef, n_dr, H, N, n_shocks)
-        for d in 1:n_dr
+        dr_seeds = rand(rng_use, UInt64, n_dr)
+        _parallel_for(n_dr; greedy=true) do d
+            local_rng = Random.Xoshiro(dr_seeds[d])
             A0_d = [Matrix{T}(m.A0_draws[mi][d, :, :]) for mi in 1:M]
             B_d = [Matrix{T}(m.B_draws[mi][d, :, :]) for mi in 1:M]
             L_d = [Matrix{T}(m.loadings_draws[mi][d, :, :]) for mi in 1:M]
@@ -1311,7 +1316,7 @@ function qfavar_panel_irf(m::Union{QuantileFAVAR{T},VBQuantileFAVAR{T}}, H::Int;
                 _qirf_analytical(qv_d, H, aug_qirf.tau_profile, shock, aug_qirf.shock_size)
             else
                 _qirf_simulation(qv_d, H, aug_qirf.tau_profile, aug_qirf.baseline_tau,
-                                 shock, aug_qirf.shock_size, 100, rng_use)
+                                 shock, aug_qirf.shock_size, 100, local_rng)
             end
             @views panel_draws[d, :, :, :] .= _qfavar_map_irf_to_panel(
                 aug_d, L_d, Ly_d, m.taus, aug_qirf.tau_profile,

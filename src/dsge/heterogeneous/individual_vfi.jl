@@ -251,7 +251,7 @@ function _vfi_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
         end
 
         # ── Maximization step ─────────────────────────────────────────────
-        for j in 1:n_e
+        _parallel_for(n_e; greedy=true) do j
             ev_j = view(EV, :, j)
             for i in 1:n_a
                 best_val = T(-Inf)
@@ -326,7 +326,7 @@ function _vfi_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
                 end
             end
 
-            for j in 1:n_e
+            _parallel_for(n_e) do j
                 ev_j = view(EV, :, j)
                 for i in 1:n_a
                     ap = a_choice[i, j]
@@ -509,43 +509,50 @@ function _two_asset_vfi_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
             end
         end
 
-        for je in 1:n_e, ia in 1:n_a, ib in 1:n_b
-            coh = budget_fn(b_grid[ib], a_grid[ia], e_vals[je], prices)
-            best = NEG
-            best_iap = 1
-            best_c = T(1e-8)
-            best_bp = b_min
-            for iap in 1:n_a
-                cost = d_tab[iap, ia] + chi_tab[iap, ia]
-                hi = min(b_grid[end], coh - cost - T(1e-12))
-                hi < b_min && continue
-                evcol = view(EV, :, iap, je)
-                f = let u=u, coh=coh, cost=cost, beta=beta, b_grid=b_grid, evcol=evcol
-                    bp -> begin
-                        c = coh - bp - cost
-                        c <= zero(T) && return T(-Inf)
-                        u(c) + beta * _linear_interp(b_grid, evcol, bp)
+        n_ae = n_a * n_e
+        _parallel_for(n_ae; greedy=true) do idx
+            je = (idx - 1) ÷ n_a + 1
+            ia = (idx - 1) % n_a + 1
+            e_val = e_vals[je]
+            a_val = a_grid[ia]
+            for ib in 1:n_b
+                coh = budget_fn(b_grid[ib], a_val, e_val, prices)
+                best = NEG
+                best_iap = 1
+                best_c = T(1e-8)
+                best_bp = b_min
+                for iap in 1:n_a
+                    cost = d_tab[iap, ia] + chi_tab[iap, ia]
+                    hi = min(b_grid[end], coh - cost - T(1e-12))
+                    hi < b_min && continue
+                    evcol = view(EV, :, iap, je)
+                    f = let u=u, coh=coh, cost=cost, beta=beta, b_grid=b_grid, evcol=evcol
+                        bp -> begin
+                            c = coh - bp - cost
+                            c <= zero(T) && return T(-Inf)
+                            u(c) + beta * _linear_interp(b_grid, evcol, bp)
+                        end
+                    end
+                    bp_star, val = _golden_argmax(f, b_min, hi)
+                    if isfinite(val) && val > best
+                        best = val
+                        best_iap = iap
+                        best_bp = bp_star
+                        best_c = coh - bp_star - cost
                     end
                 end
-                bp_star, val = _golden_argmax(f, b_min, hi)
-                if isfinite(val) && val > best
-                    best = val
-                    best_iap = iap
-                    best_bp = bp_star
-                    best_c = coh - bp_star - cost
+                if best == NEG
+                    resources = coh
+                    best_c = max(resources - b_min, T(1e-10))
+                    best_bp = b_min
+                    best_iap = ia
+                    best = u(best_c) + beta * EV[1, ia, je]
                 end
+                V_new[ib, ia, je] = best
+                iap_opt[ib, ia, je] = best_iap
+                b_opt[ib, ia, je] = best_bp
+                c_opt[ib, ia, je] = best_c
             end
-            if best == NEG
-                resources = coh
-                best_c = max(resources - b_min, T(1e-10))
-                best_bp = b_min
-                best_iap = ia
-                best = u(best_c) + beta * EV[1, ia, je]
-            end
-            V_new[ib, ia, je] = best
-            iap_opt[ib, ia, je] = best_iap
-            b_opt[ib, ia, je] = best_bp
-            c_opt[ib, ia, je] = best_c
         end
 
         for _h in 1:howard_steps
@@ -556,11 +563,15 @@ function _two_asset_vfi_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
                     EV[ib, ia, je] += wgt * V_new[ib, ia, jep]
                 end
             end
-            for je in 1:n_e, ia in 1:n_a, ib in 1:n_b
-                iap = iap_opt[ib, ia, je]
-                bp = b_opt[ib, ia, je]
-                V_new[ib, ia, je] = u(max(c_opt[ib, ia, je], T(1e-10))) +
-                    beta * _linear_interp(b_grid, view(EV, :, iap, je), bp)
+            _parallel_for(n_ae) do idx
+                je = (idx - 1) ÷ n_a + 1
+                ia = (idx - 1) % n_a + 1
+                @inbounds for ib in 1:n_b
+                    iap = iap_opt[ib, ia, je]
+                    bp = b_opt[ib, ia, je]
+                    V_new[ib, ia, je] = u(max(c_opt[ib, ia, je], T(1e-10))) +
+                        beta * _linear_interp(b_grid, view(EV, :, iap, je), bp)
+                end
             end
         end
 

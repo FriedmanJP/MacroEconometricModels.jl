@@ -258,14 +258,16 @@ function _factor_forecast_bootstrap(F_last::Vector{Vector{T}}, A::Vector{<:Abstr
 
     F_boot = zeros(T, n_boot, h, r)
     X_boot = zeros(T, n_boot, h, N)
+    boot_seeds = rand(rng, UInt64, n_boot)
 
-    for b in 1:n_boot
+    _parallel_for(n_boot) do b
+        local_rng = Random.Xoshiro(boot_seeds[b])
         for step in 1:h
             # VAR forecast with resampled innovation
             F_h = sum(A[lag] * (step - lag >= 1 ? F_boot[b, step - lag, :] : F_last[lag - step + 1]) for lag in 1:p)
-            boot_idx = rand(rng, 1:T_resid)
+            boot_idx = rand(local_rng, 1:T_resid)
             F_boot[b, step, :] = F_h + resids[boot_idx, :]
-            X_boot[b, step, :] = Lambda * F_boot[b, step, :] + L_e * randn(rng, T, N)
+            X_boot[b, step, :] = Lambda * F_boot[b, step, :] + L_e * randn(local_rng, T, N)
         end
     end
 

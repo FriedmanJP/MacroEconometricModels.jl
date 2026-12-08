@@ -347,12 +347,17 @@ function _west_bootstrap(Y::Matrix{T}, X::Array{T,3}, trend, p, q, lrwindow,
     for i in 1:N
         dyi = diff(@view Y[:, i]); dY[:, i] = dyi .- mean(dyi)
     end
-    counts = zeros(Int, 4)
-    for b in 1:B
-        Yb = Matrix{T}(undef, Tobs, N)
+    boot_seeds = rand(rng, UInt64, B)
+    nw = _should_thread() ? max(1, min(B, Threads.nthreads())) : 1
+    Yb_pool = [Matrix{T}(undef, Tobs, N) for _ in 1:nw]
+    counts_pool = [zeros(Int, 4) for _ in 1:nw]
+    _parallel_for_worksteal(B) do b, w
+        local_rng = Xoshiro(boot_seeds[b])
+        Yb = Yb_pool[w]
+        counts_w = counts_pool[w]
         Yb[1, :] .= zero(T)
         for t in 2:Tobs
-            s = rand(rng, 1:(Tobs-1))                   # resample a whole time row
+            s = rand(local_rng, 1:(Tobs-1))             # resample a whole time row
             @inbounds for i in 1:N
                 Yb[t, i] = Yb[t-1, i] + dY[s, i]
             end
@@ -364,8 +369,12 @@ function _west_bootstrap(Y::Matrix{T}, X::Array{T,3}, trend, p, q, lrwindow,
         end
         sb = (gt, ga, pt, pa)
         for j in 1:4
-            isfinite(sb[j]) && sb[j] <= obs[j] && (counts[j] += 1)
+            isfinite(sb[j]) && sb[j] <= obs[j] && (counts_w[j] += 1)
         end
+    end
+    counts = zeros(Int, 4)
+    for w in 1:nw
+        counts .+= counts_pool[w]
     end
     T[(counts[j] + 1) / (B + 1) for j in 1:4]
 end

@@ -229,29 +229,36 @@ function _girf(sol::PerturbationSolution{T}, horizon::Int;
     point_irf = zeros(T, horizon, n_out, n_eps)
 
     for j in 1:n_eps
-        # Accumulate IRF across Monte Carlo draws
+        # Compute Monte Carlo GIRF differences in parallel, then reduce in deterministic order
+        diffs = Vector{Matrix{T}}(undef, n_draws)
+
+        let j = j
+            _parallel_for(n_draws) do d
+                rng_draw = Random.Xoshiro(d * 31 + j * 17)
+
+                # Common future shocks for both shocked and baseline
+                future_shocks = randn(rng_draw, T, horizon, n_eps)
+
+                # Shocked path: first period has the impulse
+                shocked_shocks = copy(future_shocks)
+                shocked_shocks[1, j] += shock_size
+
+                # Baseline path: no impulse
+                baseline_shocks = copy(future_shocks)
+
+                # Simulate both paths
+                sim_shocked  = simulate(sol, horizon; shock_draws=shocked_shocks)
+                sim_baseline = simulate(sol, horizon; shock_draws=baseline_shocks)
+
+                # Difference
+                diff = sim_shocked .- sim_baseline
+                diffs[d] = diff[:, orig_idx]
+            end
+        end
+
         irf_accum = zeros(T, horizon, n_out)
-
         for d in 1:n_draws
-            rng_draw = Random.Xoshiro(d * 31 + j * 17)
-
-            # Common future shocks for both shocked and baseline
-            future_shocks = randn(rng_draw, T, horizon, n_eps)
-
-            # Shocked path: first period has the impulse
-            shocked_shocks = copy(future_shocks)
-            shocked_shocks[1, j] += shock_size
-
-            # Baseline path: no impulse
-            baseline_shocks = copy(future_shocks)
-
-            # Simulate both paths
-            sim_shocked  = simulate(sol, horizon; shock_draws=shocked_shocks)
-            sim_baseline = simulate(sol, horizon; shock_draws=baseline_shocks)
-
-            # Difference
-            diff = sim_shocked .- sim_baseline
-            irf_accum .+= diff[:, orig_idx]
+            irf_accum .+= diffs[d]
         end
 
         point_irf[:, :, j] = irf_accum ./ n_draws

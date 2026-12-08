@@ -440,11 +440,13 @@ function forecast(m::DynamicFactorModel{T}, h::Int; ci_method::Symbol=:theoretic
     L_e = safe_cholesky(m.Sigma_e)
 
     F_sims, X_sims = zeros(T, n_sim, h, r), zeros(T, n_sim, h, N)
-    for sim in 1:n_sim
+    sim_seeds = rand(rng, UInt64, n_sim)
+    _parallel_for(n_sim) do sim
+        local_rng = Random.Xoshiro(sim_seeds[sim])
         for step in 1:h
             F_h = sum(m.A[lag] * (step - lag >= 1 ? F_sims[sim, step - lag, :] : F_last[lag - step + 1]) for lag in 1:p)
-            F_sims[sim, step, :] = F_h + L_eta * randn(rng, T, r)
-            X_sims[sim, step, :] = m.loadings * F_sims[sim, step, :] + L_e * randn(rng, T, N)
+            F_sims[sim, step, :] = F_h + L_eta * randn(local_rng, T, r)
+            X_sims[sim, step, :] = m.loadings * F_sims[sim, step, :] + L_e * randn(local_rng, T, N)
         end
     end
 

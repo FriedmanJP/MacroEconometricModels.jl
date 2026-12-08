@@ -721,21 +721,34 @@ function estimate_svar(model::VARModel{T}, pattern::SVARPattern;
     if !used_closed && n_free > 0
         A_s, B_s = _ab_chol_start(pattern, Sigma)
         θ_chol = _ab_pack(A_s, B_s, pattern)
+        start_seeds = rand(rng, UInt64, n_starts)
+        nll_slots = fill(T(Inf), n_starts)
+        theta_slots = Vector{Union{Nothing,Vector{T}}}(nothing, n_starts)
+        err_slots = Vector{Any}(nothing, n_starts)
+        _parallel_for(n_starts; greedy=true) do s
+            local_rng = Random.Xoshiro(start_seeds[s])
+            θ0 = s == 1 ? copy(θ_chol) :
+                 θ_chol .+ T(0.25) .* randn(local_rng, T, n_free)
+            try
+                result = _ab_optimize(θ0, pattern, Sigma, Tobs, C1, penalty, max_iter)
+                nll_s = T(result.minimum)
+                if isfinite(nll_s)
+                    nll_slots[s] = nll_s
+                    theta_slots[s] = Vector{T}(result.minimizer)
+                end
+            catch err
+                _is_rejectable_draw_error(err) || (err_slots[s] = err)
+            end
+        end
+        for s in 1:n_starts
+            err_slots[s] !== nothing && throw(err_slots[s])
+        end
         best_nll = T(Inf)
         best_θ = copy(θ_chol)
         for s in 1:n_starts
-            θ0 = s == 1 ? copy(θ_chol) :
-                 θ_chol .+ T(0.25) .* randn(rng, T, n_free)
-            result = try
-                _ab_optimize(θ0, pattern, Sigma, Tobs, C1, penalty, max_iter)
-            catch err
-                _is_rejectable_draw_error(err) || rethrow(err)
-                continue
-            end
-            nll = T(result.minimum)
-            if isfinite(nll) && nll < best_nll
-                best_nll = nll
-                best_θ = Vector{T}(result.minimizer)
+            if isfinite(nll_slots[s]) && nll_slots[s] < best_nll
+                best_nll = nll_slots[s]
+                best_θ = theta_slots[s]
             end
         end
         isfinite(best_nll) || throw(ConvergenceError(

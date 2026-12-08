@@ -1212,18 +1212,27 @@ function estimate_lms_svar(model::VARModel{T};
 
     # Step 2: Multi-start LBFGS on (β, log_σ, λ_unc) holding π = π̃_LS fixed
     cand_B0s = _lms_initial_B0s(model, n_starts, rng)
+    start_seeds = rand(rng, UInt64, n_starts)
+    step2_slots = Vector{Any}(nothing, n_starts)
+    err_slots = Vector{Any}(nothing, n_starts)
+    _parallel_for(n_starts; greedy=true) do s
+        local_rng = Random.Xoshiro(start_seeds[s])
+        beta0, log_sig0 = _lms_safe_project_init(cand_B0s[s], L_chol, local_rng)
+        lam_unc0 = _lms_default_lam_unc(dists, s, T)
+        try
+            step2_slots[s] = _lms_optimize_gamma(pi_ls, beta0, log_sig0, lam_unc0, Y_eff, X, U_ls, dists;
+                                                 max_iter=max_iter, g_tol=tol_T)
+        catch err
+            _is_recoverable_draw_error(err) || (err_slots[s] = err)
+        end
+    end
+    for s in 1:n_starts
+        err_slots[s] !== nothing && throw(err_slots[s])
+    end
     best_nll = T(Inf)
     best_step2 = nothing
     for s in 1:n_starts
-        beta0, log_sig0 = _lms_safe_project_init(cand_B0s[s], L_chol, rng)
-        lam_unc0 = _lms_default_lam_unc(dists, s, T)
-        res_s = try
-            _lms_optimize_gamma(pi_ls, beta0, log_sig0, lam_unc0, Y_eff, X, U_ls, dists;
-                                max_iter=max_iter, g_tol=tol_T)
-        catch err
-            _is_recoverable_draw_error(err) || rethrow(err)
-            nothing
-        end
+        res_s = step2_slots[s]
         res_s === nothing && continue
         if isfinite(res_s.nll) && (!isfinite(best_nll) || res_s.nll < best_nll - T(1e-10))
             best_nll = res_s.nll

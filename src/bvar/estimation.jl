@@ -173,23 +173,25 @@ function _sample_direct(Y::Matrix{T}, p::Int, n::Int, k::Int, n_draws::Int,
     B_draws = Array{T,3}(undef, n_draws, k, n)
     Sigma_draws = Array{T,3}(undef, n_draws, n, n)
 
-    # Cholesky of V_post for efficient sampling
+    # Cholesky of V_post for efficient sampling (parallelized with 1T == NT RNG invariance, #991)
     L_V = safe_cholesky(V_post)
-    Z_buf = Matrix{T}(undef, k, n)
+    seeds = rand(rng, UInt64, n_draws)
+    nw = min(n_draws, max(1, Threads.nthreads()))
+    Z_pool = [Matrix{T}(undef, k, n) for _ in 1:nw]
 
-    for s in 1:n_draws
+    _parallel_for_worksteal(n_draws; n_workers=nw, threaded=(n_draws >= 32)) do s, w_slot
+        local_rng = Random.Xoshiro(seeds[s])
+        Z_buf = Z_pool[w_slot]
         # Step 1: Draw Σ ~ IW(ν_post, S_post)
-        Sigma = _draw_inverse_wishart(ν_post, S_post, rng)
+        Sigma = _draw_inverse_wishart(ν_post, S_post, local_rng)
 
         # Step 2: Draw B | Σ ~ MN(B_post, V_post, Σ)
-        #   vec(B) ~ N(vec(B_post), Σ ⊗ V_post)
-        #   Efficient: B = B_post + L_V * Z * L_Σ' where Z ~ N(0, I_{k×n})
         L_Sigma = safe_cholesky(Sigma)
-        randn!(rng, Z_buf)
+        randn!(local_rng, Z_buf)
         B = B_post + L_V * Z_buf * L_Sigma'
 
-        B_draws[s, :, :] = B
-        Sigma_draws[s, :, :] = Sigma
+        @inbounds B_draws[s, :, :] = B
+        @inbounds Sigma_draws[s, :, :] = Sigma
     end
 
     BVARPosterior{T}(B_draws, Sigma_draws, n_draws, p, n, Matrix{T}(Y), prior, :direct, varnames)
@@ -450,17 +452,22 @@ function forecast(post::BVARPosterior{T}, h::Int;
     valid = 0
 
     # Preallocate the companion matrix once. The lower identity sub-block is invariant across
-    # draws, so write it a single time; each draw overwrites only the top AR blocks (which fully
-    # cover the top `n` rows) before `eigvals`, giving the identical companion per draw. (#210 box B)
-    companion = zeros(T, n * p, n * p)
-    if p > 1
-        companion[n+1:end, 1:n*(p-1)] = Matrix{T}(I, n*(p-1), n*(p-1))
-    end
-    # Preallocate the forecast history ring buffer (last `p` observations); shifted in place
-    # each step instead of rebuilt with `vcat`. (#210 box C)
-    history = Matrix{T}(undef, p, n)
+    # Per-worker companion matrices (subdiagonal identity written once) and history ring buffers.
+    valid_flags = fill(false, n_use)
+    seeds = rand(rng, UInt64, n_use)
+    nw = _should_thread() ? max(1, min(n_use, Threads.nthreads())) : 1
+    companion_pool = [let c = zeros(T, n * p, n * p)
+                          if p > 1
+                              c[n+1:end, 1:n*(p-1)] = Matrix{T}(I, n*(p-1), n*(p-1))
+                          end
+                          c
+                      end for _ in 1:nw]
+    history_pool = [Matrix{T}(undef, p, n) for _ in 1:nw]
+    data_tail = post.data[(end - p + 1):end, :]
 
-    for s in 1:n_use
+    _parallel_for_worksteal(n_use) do s, w
+        companion = companion_pool[w]
+        history = history_pool[w]
         B_s = post.B_draws[s, :, :]   # k × n
         Sigma_s = post.Sigma_draws[s, :, :]  # n × n
 
@@ -470,11 +477,11 @@ function forecast(post::BVARPosterior{T}, h::Int;
             companion[1:n, (lag-1)*n+1:lag*n] = A_list[lag]
         end
         max_eig = maximum(abs.(eigvals(companion)))
-        max_eig >= one(T) && continue
+        max_eig >= one(T) && return nothing
 
-        valid += 1
+        local_rng = Random.Xoshiro(seeds[s])
         intercept = @view B_s[1, :]
-        copyto!(history, @view post.data[(end - p + 1):end, :])
+        copyto!(history, data_tail)
 
         # Draw shocks from posterior covariance
         L = safe_cholesky(Sigma_s)
@@ -484,23 +491,26 @@ function forecast(post::BVARPosterior{T}, h::Int;
             for lag in 1:p
                 y_hat .+= A_list[lag] * @view(history[end - lag + 1, :])
             end
-            y_hat .+= L * randn(rng, T, n)
-            sim[valid, step, :] = y_hat
+            y_hat .+= L * randn(local_rng, T, n)
+            sim[s, step, :] = y_hat
             # In-place ring shift: drop the oldest row, append `y_hat` as the newest.
             for r in 1:(p - 1)
                 @views history[r, :] .= history[r + 1, :]
             end
             @views history[p, :] .= y_hat
         end
+        valid_flags[s] = true
     end
 
+    valid_idx = findall(valid_flags)
+    valid = length(valid_idx)
     valid == 0 && throw(ConvergenceError(
         "irf(::BVARPosterior): all $n_use posterior draws were non-stationary (companion max |λ| ≥ 1) — inspect BVAR stability or increase prior shrinkage.";
         iters=n_use))
     valid < n_use ÷ 2 && @warn "$(n_use - valid)/$n_use posterior draws non-stationary, skipped"
 
     # Compute posterior central tendency and credible intervals from valid draws
-    sim_valid = @view sim[1:valid, :, :]
+    sim_valid = @view sim[valid_idx, :, :]
     alpha_half = (1 - T(conf_level)) / 2
     _central = point_estimate == :median ? median : mean
 

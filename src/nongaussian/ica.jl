@@ -924,14 +924,10 @@ function identify_cvm(model::VARModel{T};
         return _ica_cvm_finalize_result(B0, W_full, Q, shocks, :cvm, true, 0, zero(T), U)
     end
 
-    U_pit = Matrix{T}(undef, T_eff, n)
-    S_buf = Matrix{T}(undef, T_eff, n)
-    ord_buf = Vector{Int}(undef, T_eff)
-
-    function cvm_loss(angles::AbstractVector)
-        Q_rot = _givens_to_orthogonal(T.(angles), n)
-        mul!(S_buf, Z, Q_rot)
-        return Float64(_ica_cvm_objective(S_buf, U_pit, ord_buf))
+    function _cvm_loss_eval(angles::AbstractVector, S_b::Matrix{T}, U_b::Matrix{T}, o_b::Vector{Int})
+        Q_loc = _givens_to_orthogonal(T.(angles), n)
+        mul!(S_b, Z, Q_loc)
+        return Float64(_ica_cvm_objective(S_b, U_b, o_b))
     end
 
     n_angles = (n * (n - 1)) ÷ 2
@@ -939,8 +935,11 @@ function identify_cvm(model::VARModel{T};
 
     # 1. Exact coarse grid scan when n == 2 guarantees global optimum across piecewise rank surface
     if n == 2
+        U_pit0 = Matrix{T}(undef, T_eff, n)
+        S_buf0 = Matrix{T}(undef, T_eff, n)
+        ord_buf0 = Vector{Int}(undef, T_eff)
         grid_th = range(-pi / 4, pi / 4; length=73)
-        grid_vals = Float64[cvm_loss([th]) for th in grid_th]
+        grid_vals = Float64[_cvm_loss_eval([th], S_buf0, U_pit0, ord_buf0) for th in grid_th]
         top_idx = partialsortperm(grid_vals, 1:min(4, length(grid_vals)))
         for idx in top_idx
             push!(starts, [Float64(grid_th[idx])])
@@ -972,34 +971,51 @@ function identify_cvm(model::VARModel{T};
         push!(starts, Float64.(_q_to_so_givens(Q_r, n)))
     end
 
+    n_st = length(starts)
+    obj_slots = fill(Inf, n_st)
+    ang_slots = Vector{Vector{Float64}}(undef, n_st)
+    conv_slots = fill(false, n_st)
+    iter_slots = zeros(Int, n_st)
+
+    nw = _should_thread() ? max(1, min(n_st, Threads.nthreads())) : 1
+    U_pit_pool = [Matrix{T}(undef, T_eff, n) for _ in 1:nw]
+    S_buf_pool = [Matrix{T}(undef, T_eff, n) for _ in 1:nw]
+    ord_buf_pool = [Vector{Int}(undef, T_eff) for _ in 1:nw]
+
+    _parallel_for_worksteal(n_st) do idx, w
+        U_b = U_pit_pool[w]
+        S_b = S_buf_pool[w]
+        o_b = ord_buf_pool[w]
+        local_loss = angles -> _cvm_loss_eval(angles, S_b, U_b, o_b)
+        st = starts[idx]
+        if n == 2
+            a0 = st[1]
+            res_b = _minimize_1d(x -> local_loss([x]), a0 - pi / 18, a0 + pi / 18;
+                                 iterations=max_iter, rel_tol=Float64(tol))
+            obj_slots[idx] = res_b.minimum
+            ang_slots[idx] = [res_b.minimizer]
+            conv_slots[idx] = res_b.converged
+            iter_slots[idx] = res_b.iterations
+        else
+            res_nm = _minimize_unconstrained(local_loss, st; method=:nelder_mead,
+                                             iterations=max_iter, f_reltol=Float64(tol),
+                                             g_tol=Float64(tol))
+            obj_slots[idx] = res_nm.minimum
+            ang_slots[idx] = copy(res_nm.minimizer)
+            conv_slots[idx] = res_nm.converged
+            iter_slots[idx] = res_nm.iterations
+        end
+    end
+
     best_angles = copy(starts[1])
     best_obj = Inf
     best_conv = false
-    total_iters = 0
-
-    for st in starts
-        if n == 2
-            a0 = st[1]
-            res_b = _minimize_1d(x -> cvm_loss([x]), a0 - pi / 18, a0 + pi / 18;
-                                 iterations=max_iter, rel_tol=Float64(tol))
-            val = res_b.minimum
-            total_iters += res_b.iterations
-            if val < best_obj
-                best_obj = val
-                best_angles = [res_b.minimizer]
-                best_conv = res_b.converged
-            end
-        else
-            res_nm = _minimize_unconstrained(cvm_loss, st; method=:nelder_mead,
-                                             iterations=max_iter, f_reltol=Float64(tol),
-                                             g_tol=Float64(tol))
-            val = res_nm.minimum
-            total_iters += res_nm.iterations
-            if val < best_obj
-                best_obj = val
-                best_angles = copy(res_nm.minimizer)
-                best_conv = res_nm.converged
-            end
+    total_iters = sum(iter_slots)
+    for idx in 1:n_st
+        if obj_slots[idx] < best_obj
+            best_obj = obj_slots[idx]
+            best_angles = ang_slots[idx]
+            best_conv = conv_slots[idx]
         end
     end
 

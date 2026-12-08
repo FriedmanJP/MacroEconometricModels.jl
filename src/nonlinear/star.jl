@@ -482,19 +482,21 @@ function forecast(m::STARModel{T}, h::Int; reps::Int=1000,
     resids = m.residuals
 
     paths = Matrix{T}(undef, reps, h)
-    for r in 1:reps
+    path_seeds = rand(rng, UInt64, reps)
+    _parallel_for(reps) do r
+        local_rng = Random.Xoshiro(path_seeds[r])
         hist = copy(hist0)
+        zt = Vector{T}(undef, p + 1)
+        zt[1] = one(T)
         for step in 1:h
             L = length(hist)
             sval = hist[L + 1 - d]
             Gt = _star_transition(T[sval], m.gamma, m.c, m.sigma_s, m.trans_type)[1]
-            zt = Vector{T}(undef, p + 1)
-            zt[1] = one(T)
             for j in 1:p
                 zt[j + 1] = hist[L + 1 - j]
             end
             yhat = dot(zt, m.phi1) * (one(T) - Gt) + dot(zt, m.phi2) * Gt +
-                   resids[rand(rng, 1:length(resids))]
+                   resids[rand(local_rng, 1:length(resids))]
             push!(hist, yhat)
             paths[r, step] = yhat
         end
