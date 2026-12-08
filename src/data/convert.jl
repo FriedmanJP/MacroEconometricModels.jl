@@ -72,7 +72,9 @@ end
 # Multivariate dispatch wrappers (TimeSeriesData → Matrix)
 # =============================================================================
 
-_ts_dates(d::TimeSeriesData) = isempty(d.dates) ? nothing : copy(d.dates)
+_ts_dates(d::TimeSeriesData) =
+    isempty(d.dates) ? nothing :
+    (d.dates isa Vector{String} ? copy(d.dates) : String[string(x) for x in d.dates])
 
 # VAR
 estimate_var(d::TimeSeriesData, p::Int; kwargs...) =
@@ -99,7 +101,36 @@ estimate_midas(y_lf::TimeSeriesData, X_hf::AbstractVector; kwargs...) =
 
 # BVAR
 estimate_bvar(d::TimeSeriesData, p::Int; kwargs...) =
-    estimate_bvar(to_matrix(d), p; kwargs...)
+    estimate_bvar(to_matrix(d), p; varnames=d.varnames, kwargs...)
+
+# MF-VAR & TVP-VAR
+estimate_mfvar(d::TimeSeriesData, p::Int; kwargs...) =
+    estimate_mfvar(to_matrix(d), p; varnames=d.varnames, kwargs...)
+
+estimate_tvpvar(d::TimeSeriesData, p::Int; kwargs...) =
+    estimate_tvpvar(to_matrix(d), p; varnames=d.varnames, kwargs...)
+
+# Multivariate GARCH (BEKK, CCC, DCC)
+estimate_bekk(d::TimeSeriesData; kwargs...) =
+    estimate_bekk(to_matrix(d); kwargs...)
+
+estimate_ccc(d::TimeSeriesData; kwargs...) =
+    estimate_ccc(to_matrix(d); kwargs...)
+
+estimate_dcc(d::TimeSeriesData; kwargs...) =
+    estimate_dcc(to_matrix(d); kwargs...)
+
+# Cointegrating regression & Nonlinear ARDL
+estimate_cointreg(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
+    estimate_cointreg(to_vector(y), to_matrix(X); kwargs...)
+estimate_cointreg(y::TimeSeriesData, X::AbstractVecOrMat; kwargs...) =
+    estimate_cointreg(to_vector(y), X; kwargs...)
+
+estimate_nardl(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
+    estimate_nardl(to_vector(y), to_matrix(X); xnames=X.varnames, yname=y.varnames[1],
+                   dates=_ts_dates(y), kwargs...)
+estimate_nardl(y::TimeSeriesData, X::AbstractMatrix; kwargs...) =
+    estimate_nardl(to_vector(y), X; yname=y.varnames[1], dates=_ts_dates(y), kwargs...)
 
 # Factor models (forward container names like the VAR/LP dispatches do; #538)
 estimate_factors(d::TimeSeriesData, r::Int; kwargs...) =
@@ -273,6 +304,25 @@ estimate_state_lp(d::TimeSeriesData, shock_var::Int, state_var::AbstractVector, 
 structural_lp(d::TimeSeriesData, horizon::Int; kwargs...) =
     structural_lp(to_matrix(d), horizon; varnames=d.varnames, kwargs...)
 
+estimate_lp_cholesky(d::TimeSeriesData, horizon::Int; kwargs...) =
+    estimate_lp_cholesky(to_matrix(d), horizon; varnames=d.varnames, kwargs...)
+
+estimate_lp_gmm(d::TimeSeriesData, shock_var::Int, horizon::Int; kwargs...) =
+    estimate_lp_gmm(to_matrix(d), shock_var, horizon; kwargs...)
+
+estimate_lp_multi(d::TimeSeriesData, shock_vars::Vector{Int}, horizon::Int; kwargs...) =
+    estimate_lp_multi(to_matrix(d), shock_vars, horizon; varnames=d.varnames, kwargs...)
+
+estimate_propensity_lp(d::TimeSeriesData, treatment::AbstractVector,
+                       covariates::AbstractMatrix, horizon::Int; kwargs...) =
+    estimate_propensity_lp(to_matrix(d), treatment, covariates, horizon;
+                           varnames=d.varnames, kwargs...)
+
+estimate_propensity_lp(d::TimeSeriesData, treatment::AbstractVector,
+                       covariates::TimeSeriesData, horizon::Int; kwargs...) =
+    estimate_propensity_lp(to_matrix(d), treatment, to_matrix(covariates), horizon;
+                           varnames=d.varnames, kwargs...)
+
 # Johansen test
 johansen_test(d::TimeSeriesData, p::Int; kwargs...) =
     johansen_test(to_matrix(d), p; kwargs...)
@@ -366,6 +416,28 @@ estimate_egarch(d::TimeSeriesData, p::Int=1, q::Int=1; kwargs...) =
 estimate_gjr_garch(d::TimeSeriesData, p::Int=1, q::Int=1; kwargs...) =
     estimate_gjr_garch(to_vector(d), p, q; kwargs...)
 
+estimate_igarch(d::TimeSeriesData, p::Int=1, q::Int=1; kwargs...) =
+    estimate_igarch(to_vector(d), p, q; kwargs...)
+
+estimate_aparch(d::TimeSeriesData, p::Int=1, q::Int=1; kwargs...) =
+    estimate_aparch(to_vector(d), p, q; kwargs...)
+
+estimate_figarch(d::TimeSeriesData; kwargs...) =
+    estimate_figarch(to_vector(d); kwargs...)
+
+estimate_fiegarch(d::TimeSeriesData; kwargs...) =
+    estimate_fiegarch(to_vector(d); kwargs...)
+
+estimate_cgarch(d::TimeSeriesData; kwargs...) =
+    estimate_cgarch(to_vector(d); kwargs...)
+
+estimate_garch_midas(r::TimeSeriesData, x_lf::TimeSeriesData; kwargs...) =
+    estimate_garch_midas(to_vector(r), to_vector(x_lf); kwargs...)
+estimate_garch_midas(r::TimeSeriesData, x_lf::AbstractVector; kwargs...) =
+    estimate_garch_midas(to_vector(r), x_lf; kwargs...)
+estimate_garch_midas(r::TimeSeriesData; kwargs...) =
+    estimate_garch_midas(to_vector(r); kwargs...)
+
 estimate_sv(d::TimeSeriesData; kwargs...) =
     estimate_sv(to_vector(d); kwargs...)
 
@@ -428,6 +500,43 @@ bai_perron_test(d::TimeSeriesData, X::AbstractMatrix; kwargs...) =
 bai_perron_test(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
     bai_perron_test(to_vector(y), to_matrix(X); dates=_ts_dates(y), kwargs...)
 
+# Additional univariate & multivariate raw-data tests (INFRA-03 / #1010)
+for fn in (
+    :bartlett_white_noise_test, :bds_test, :box_pierce_test, :dfgls_test,
+    :durbin_watson_test, :edf_test, :ers_test, :fisher_test,
+    :fourier_adf_test, :fourier_kpss_test, :gph_test, :hegy_test,
+    :ljung_box_test, :lm_unitroot_test, :sign_bias_test, :variance_ratio_test,
+)
+    @eval $fn(d::TimeSeriesData; kwargs...) = $fn(to_vector(d); kwargs...)
+end
+
+arch_lm_test(d::TimeSeriesData, q::Int=5) = arch_lm_test(to_vector(d), q)
+star_linearity_test(d::TimeSeriesData, p::Int; kwargs...) =
+    star_linearity_test(to_vector(d), p; kwargs...)
+
+for fn in (:doornik_hansen_test, :henze_zirkler_test, :jarque_bera_test, :mardia_test)
+    @eval $fn(d::TimeSeriesData; kwargs...) = $fn(to_matrix(d); kwargs...)
+end
+
+factor_break_test(d::TimeSeriesData, r::Int; kwargs...) =
+    factor_break_test(to_matrix(d), r; kwargs...)
+factor_break_test(d::TimeSeriesData; kwargs...) =
+    factor_break_test(to_matrix(d); kwargs...)
+
+engle_granger_test(d::TimeSeriesData; kwargs...) =
+    engle_granger_test(to_matrix(d); kwargs...)
+engle_granger_test(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
+    engle_granger_test(to_vector(y), to_matrix(X); kwargs...)
+engle_granger_test(y::TimeSeriesData, X::AbstractVecOrMat; kwargs...) =
+    engle_granger_test(to_vector(y), X; kwargs...)
+
+phillips_ouliaris_test(d::TimeSeriesData; kwargs...) =
+    phillips_ouliaris_test(to_matrix(d); kwargs...)
+phillips_ouliaris_test(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
+    phillips_ouliaris_test(to_vector(y), to_matrix(X); kwargs...)
+phillips_ouliaris_test(y::TimeSeriesData, X::AbstractVecOrMat; kwargs...) =
+    phillips_ouliaris_test(to_vector(y), X; kwargs...)
+
 # =============================================================================
 # Nowcast dispatch wrappers (TimeSeriesData → Matrix)
 # =============================================================================
@@ -442,76 +551,203 @@ nowcast_bridge(d::TimeSeriesData, nM::Int, nQ::Int; kwargs...) =
     nowcast_bridge(to_matrix(d), nM, nQ; dates=_ts_dates(d), kwargs...)
 
 # =============================================================================
-# Bayesian DSGE dispatch wrapper (TimeSeriesData → Matrix)
+# DSGE / Bayesian DSGE dispatch wrappers (TimeSeriesData → Matrix)
 # =============================================================================
 
-estimate_dsge_bayes(spec::_CompiledSpec, d::TimeSeriesData, θ0::Vector; kwargs...) =
-    estimate_dsge_bayes(spec, to_matrix(d), θ0; kwargs...)
-estimate_dsge_bayes(econ::Economy, d::TimeSeriesData, θ0::Vector; kwargs...) =
-    estimate_dsge_bayes(_economy_to_compiled_spec(econ), to_matrix(d), θ0; kwargs...)
+estimate_dsge(spec::_CompiledSpec, d::TimeSeriesData, param_names::Vector{Symbol}; kwargs...) =
+    estimate_dsge(spec, to_matrix(d), param_names; kwargs...)
+estimate_dsge(econ::Economy, d::TimeSeriesData, param_names::Vector{Symbol}; kwargs...) =
+    estimate_dsge(_economy_to_compiled_spec(econ), to_matrix(d), param_names; kwargs...)
+
+function _auto_dsge_observables(spec::_CompiledSpec, d::TimeSeriesData, observables::Vector{Symbol})
+    if isempty(observables) && !isempty(d.varnames)
+        cand = Symbol.(d.varnames)
+        if all(s -> s in spec.endog, cand)
+            return cand
+        end
+    end
+    return observables
+end
+
+function estimate_dsge_bayes(spec::_CompiledSpec, d::TimeSeriesData,
+                             theta0::Union{AbstractVector{<:Real},
+                                           AbstractDict{Symbol,<:Real},NamedTuple};
+                             observables::Vector{Symbol}=Symbol[], kwargs...)
+    obs = _auto_dsge_observables(spec, d, observables)
+    return estimate_dsge_bayes(spec, to_matrix(d), theta0; observables=obs, kwargs...)
+end
+
+function estimate_dsge_bayes(econ::Economy, d::TimeSeriesData,
+                             theta0::Union{AbstractVector{<:Real},
+                                           AbstractDict{Symbol,<:Real},NamedTuple};
+                             observables::Vector{Symbol}=Symbol[], kwargs...)
+    spec = _economy_to_compiled_spec(econ)
+    obs = _auto_dsge_observables(spec, d, observables)
+    return estimate_dsge_bayes(spec, to_matrix(d), theta0; observables=obs, kwargs...)
+end
 
 # =============================================================================
-# CrossSectionData dispatch wrappers for cross-sectional models
+# CrossSectionData dispatch wrappers (unified column selector + intercept)
 # =============================================================================
 
-function estimate_reg(d::CrossSectionData{T}, depvar::Symbol,
-                      indepvars::Vector{Symbol}; kwargs...) where {T}
-    y_idx = findfirst(==(String(depvar)), d.varnames)
-    y_idx === nothing && throw(ArgumentError("Variable '$(depvar)' not found. Available: $(d.varnames)"))
-    y = d.data[:, y_idx]
-    X_cols = [findfirst(==(String(v)), d.varnames) for v in indepvars]
-    any(isnothing, X_cols) && throw(ArgumentError("Variable not found in $(d.varnames)"))
-    X = hcat(ones(T, d.N_obs), d.data[:, X_cols])
-    names = ["(Intercept)"; String.(indepvars)]
-    estimate_reg(y, X; varnames=names, depvar=string(depvar), kwargs...)
+const _CSColSel = Union{Symbol, AbstractString, Integer}
+
+function _cs_col_index(d::CrossSectionData, col::_CSColSel)
+    return _resolve_col_index(d, col)
 end
 
-function estimate_logit(d::CrossSectionData{T}, depvar::Symbol,
-                        indepvars::Vector{Symbol}; kwargs...) where {T}
-    y_idx = findfirst(==(String(depvar)), d.varnames)
-    y_idx === nothing && throw(ArgumentError("Variable '$(depvar)' not found. Available: $(d.varnames)"))
-    y = d.data[:, y_idx]
-    X_cols = [findfirst(==(String(v)), d.varnames) for v in indepvars]
-    any(isnothing, X_cols) && throw(ArgumentError("Variable not found in $(d.varnames)"))
-    X = hcat(ones(T, d.N_obs), d.data[:, X_cols])
-    names = ["(Intercept)"; String.(indepvars)]
-    estimate_logit(y, X; varnames=names, depvar=string(depvar), kwargs...)
+function _cs_col_indices(d::CrossSectionData, cols::AbstractVector)
+    isempty(cols) && throw(ArgumentError("No regressor columns selected"))
+    return Int[_resolve_col_index(d, c) for c in cols]
 end
 
-function estimate_probit(d::CrossSectionData{T}, depvar::Symbol,
-                         indepvars::Vector{Symbol}; kwargs...) where {T}
-    y_idx = findfirst(==(String(depvar)), d.varnames)
-    y_idx === nothing && throw(ArgumentError("Variable '$(depvar)' not found. Available: $(d.varnames)"))
-    y = d.data[:, y_idx]
-    X_cols = [findfirst(==(String(v)), d.varnames) for v in indepvars]
-    any(isnothing, X_cols) && throw(ArgumentError("Variable not found in $(d.varnames)"))
-    X = hcat(ones(T, d.N_obs), d.data[:, X_cols])
-    names = ["(Intercept)"; String.(indepvars)]
-    estimate_probit(y, X; varnames=names, depvar=string(depvar), kwargs...)
+_cs_col_indices(d::CrossSectionData, col::_CSColSel) = Int[_resolve_col_index(d, col)]
+
+function _cs_extract_yX(d::CrossSectionData{T}, depvar::_CSColSel, indepvars;
+                        intercept::Bool=true) where {T}
+    yi = _cs_col_index(d, depvar)
+    xis = _cs_col_indices(d, indepvars)
+    y = Vector{T}(d.data[:, yi])
+    Xcore = Matrix{T}(d.data[:, xis])
+    xnames = String[d.varnames[j] for j in xis]
+    if intercept
+        X = hcat(ones(T, d.N_obs), Xcore)
+        vnames = vcat("(Intercept)", xnames)
+    else
+        X = Xcore
+        vnames = xnames
+    end
+    return y, X, vnames, d.varnames[yi]
 end
 
-function estimate_iv(d::CrossSectionData{T}, depvar::Symbol,
-                     indepvars::Vector{Symbol}, instruments::Vector{Symbol};
-                     endogenous::Vector{Symbol}, kwargs...) where {T}
-    y_idx = findfirst(==(String(depvar)), d.varnames)
-    y_idx === nothing && throw(ArgumentError("Variable '$(depvar)' not found. Available: $(d.varnames)"))
-    y = d.data[:, y_idx]
+for fn in (
+    :estimate_reg, :estimate_logit, :estimate_probit, :estimate_mlogit,
+    :estimate_poisson, :estimate_nbreg, :estimate_tobit, :estimate_truncreg,
+)
+    @eval function $fn(d::CrossSectionData{T}, depvar::_CSColSel,
+                       indepvars::Union{_CSColSel,AbstractVector};
+                       intercept::Bool=true, kwargs...) where {T}
+        y, X, vnames, depname = _cs_extract_yX(d, depvar, indepvars; intercept=intercept)
+        return $fn(y, X; varnames=vnames, depvar=depname, kwargs...)
+    end
+end
 
-    X_cols = [findfirst(==(String(v)), d.varnames) for v in indepvars]
-    any(isnothing, X_cols) && throw(ArgumentError("Variable not found in $(d.varnames)"))
-    X = hcat(ones(T, d.N_obs), d.data[:, X_cols])
+# Ordered models use cutpoints instead of an intercept by default.
+for fn in (:estimate_ologit, :estimate_oprobit)
+    @eval function $fn(d::CrossSectionData{T}, depvar::_CSColSel,
+                       indepvars::Union{_CSColSel,AbstractVector};
+                       intercept::Bool=false, kwargs...) where {T}
+        y, X, vnames, depname = _cs_extract_yX(d, depvar, indepvars; intercept=intercept)
+        return $fn(y, X; varnames=vnames, depvar=depname, kwargs...)
+    end
+end
 
-    # Instruments = exogenous regressors + excluded instruments
-    exog = setdiff(indepvars, endogenous)
-    all_iv = vcat(exog, instruments)
-    Z_cols = [findfirst(==(String(v)), d.varnames) for v in all_iv]
-    any(isnothing, Z_cols) && throw(ArgumentError("Instrument variable not found in $(d.varnames)"))
-    Z = hcat(ones(T, d.N_obs), d.data[:, Z_cols])
+# Penalized regressions center/standardize and fit `beta0` internally by default.
+for fn in (:estimate_ridge, :estimate_lasso, :estimate_elastic_net)
+    @eval function $fn(d::CrossSectionData{T}, depvar::_CSColSel,
+                       indepvars::Union{_CSColSel,AbstractVector};
+                       intercept::Bool=false, kwargs...) where {T}
+        y, X, vnames, depname = _cs_extract_yX(d, depvar, indepvars; intercept=intercept)
+        return $fn(y, X; varnames=vnames, depvar=depname, kwargs...)
+    end
+end
 
-    # Map endogenous symbols to column indices in X (offset by 1 for intercept)
-    endog_idx = [findfirst(==(e), indepvars) + 1 for e in endogenous]  # +1 for intercept
-    names = ["(Intercept)"; String.(indepvars)]
-    estimate_iv(y, X, Z; endogenous=endog_idx, varnames=names, depvar=string(depvar), kwargs...)
+function estimate_qreg(d::CrossSectionData{T}, depvar::_CSColSel,
+                       indepvars::Union{_CSColSel,AbstractVector},
+                       tau::Union{Real,AbstractVector}=T(0.5);
+                       intercept::Bool=true, kwargs...) where {T}
+    y, X, vnames, _ = _cs_extract_yX(d, depvar, indepvars; intercept=intercept)
+    return estimate_qreg(y, X, tau; varnames=vnames, kwargs...)
+end
+
+"""
+    estimate_robust(d::CrossSectionData, depvar, indepvars;
+                    intercept=true, add_intercept=nothing, kwargs...) -> RobustRegModel
+
+Fit robust regression from a [`CrossSectionData`](@ref) container, selecting response
+column `depvar` and regressor columns `indepvars` by `Symbol`, `String`, or integer index.
+An intercept column is prepended when `intercept=true` (legacy keyword `add_intercept` is
+also honored if supplied).
+"""
+function estimate_robust(d::CrossSectionData{T}, depvar::_CSColSel,
+                         indepvars::Union{_CSColSel,AbstractVector};
+                         intercept::Bool=true,
+                         add_intercept::Union{Bool,Nothing}=nothing,
+                         kwargs...) where {T}
+    use_int = add_intercept === nothing ? intercept : add_intercept
+    y, X, vnames, depname = _cs_extract_yX(d, depvar, indepvars; intercept=use_int)
+    return estimate_robust(y, X; varnames=vnames, depvar=depname, kwargs...)
+end
+
+function estimate_propensity_score(d::CrossSectionData{T}, treatment::_CSColSel,
+                                   covariates::Union{_CSColSel,AbstractVector};
+                                   kwargs...) where {T}
+    ti = _cs_col_index(d, treatment)
+    xis = _cs_col_indices(d, covariates)
+    tr = Bool[d.data[i, ti] != zero(T) for i in 1:d.N_obs]
+    X = Matrix{T}(d.data[:, xis])
+    return estimate_propensity_score(tr, X; kwargs...)
+end
+
+function estimate_iv(d::CrossSectionData{T}, depvar::_CSColSel,
+                     indepvars::AbstractVector, instruments::AbstractVector;
+                     endogenous::AbstractVector,
+                     intercept::Bool=true, kwargs...) where {T}
+    yi = _cs_col_index(d, depvar)
+    y = Vector{T}(d.data[:, yi])
+    X_cols = _cs_col_indices(d, indepvars)
+    endog_cols = _cs_col_indices(d, endogenous)
+    iv_cols = _cs_col_indices(d, instruments)
+
+    exog_cols = [c for c in X_cols if !(c in endog_cols)]
+    all_iv_cols = vcat(exog_cols, iv_cols)
+
+    Xcore = Matrix{T}(d.data[:, X_cols])
+    Zcore = Matrix{T}(d.data[:, all_iv_cols])
+    xnames = String[d.varnames[j] for j in X_cols]
+    if intercept
+        X = hcat(ones(T, d.N_obs), Xcore)
+        Z = hcat(ones(T, d.N_obs), Zcore)
+        names = vcat("(Intercept)", xnames)
+        offset = 1
+    else
+        X = Xcore
+        Z = Zcore
+        names = xnames
+        offset = 0
+    end
+
+    endog_idx = Int[]
+    for ec in endog_cols
+        pos = findfirst(==(ec), X_cols)
+        pos === nothing && throw(ArgumentError(
+            "Endogenous variable '$(d.varnames[ec])' not found in indepvars"))
+        push!(endog_idx, pos + offset)
+    end
+    return estimate_iv(y, X, Z; endogenous=endog_idx, varnames=names,
+                       depvar=d.varnames[yi], kwargs...)
+end
+
+function estimate_heckman(d::CrossSectionData{T},
+                          outcome_var::_CSColSel,
+                          outcome_vars::Union{_CSColSel,AbstractVector},
+                          sel_var::_CSColSel,
+                          sel_vars::Union{_CSColSel,AbstractVector};
+                          intercept::Bool=true, kwargs...) where {T}
+    y, X, onames, depname = _cs_extract_yX(d, outcome_var, outcome_vars; intercept=intercept)
+    si = _cs_col_index(d, sel_var)
+    sel_vec = Vector{T}(d.data[:, si])
+    _, Z, snames, _ = _cs_extract_yX(d, sel_var, sel_vars; intercept=intercept)
+    return estimate_heckman(y, X, sel_vec, Z;
+                            outcome_names=onames, select_names=snames,
+                            depvar=depname, kwargs...)
+end
+
+function estimate_rdd(d::CrossSectionData{T}, depvar::_CSColSel,
+                      running_var::_CSColSel; kwargs...) where {T}
+    yi = _cs_col_index(d, depvar)
+    ri = _cs_col_index(d, running_var)
+    return estimate_rdd(Vector{T}(d.data[:, yi]), Vector{T}(d.data[:, ri]); kwargs...)
 end
 
 # =============================================================================

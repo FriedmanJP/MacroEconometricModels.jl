@@ -75,7 +75,7 @@ function xtset(df::DataFrame, group_col::Symbol, time_col::Symbol;
     end
     num_cols = [n for n in names(sorted)
                 if n ∉ exclude && eltype(sorted[!, n]) <: Union{Missing, Number}]
-    isempty(num_cols) && throw(ArgumentError("No numeric variable columns found"))
+    isempty(num_cols) && throw(DataValidationError("No numeric variable columns found"))
 
     n_vars = length(num_cols)
     T_total = nrow(sorted)
@@ -102,16 +102,27 @@ function xtset(df::DataFrame, group_col::Symbol, time_col::Symbol;
 
     # Map times to integer IDs. Integer times (e.g. calendar years) are kept
     # verbatim so DiD estimators can compare cohort adoption periods against
-    # time_id directly. Non-integer times are ranked 1..T.
+    # time_id directly. Non-integer times are ranked 1..T and their original
+    # labels/dates are preserved in `time_labels`.
     times_are_integer = eltype(raw_times) <: Integer
     local time_map  # used below for non-integer cohort mapping
+    local tlabels::_OptionalDateVector
     if times_are_integer
         time_id = Int.(raw_times)
         time_map = nothing
+        tlabels = nothing
     else
         unique_times = sort(unique(raw_times))
         time_map = Dict(t => i for (i, t) in enumerate(unique_times))
         time_id = [time_map[t] for t in raw_times]
+        et_t = Base.nonmissingtype(eltype(raw_times))
+        if et_t <: Dates.Date && !any(ismissing, raw_times)
+            tlabels = Dates.Date[Dates.Date(t) for t in raw_times]
+        elseif et_t <: Dates.DateTime && !any(ismissing, raw_times)
+            tlabels = Dates.DateTime[Dates.DateTime(t) for t in raw_times]
+        else
+            tlabels = String[string(t) for t in raw_times]
+        end
     end
     valid_time_values = Set(time_id)
 
@@ -119,7 +130,7 @@ function xtset(df::DataFrame, group_col::Symbol, time_col::Symbol;
     seen = Set{Tuple{Int,Int}}()
     for i in 1:T_total
         pair = (group_id[i], time_id[i])
-        pair ∈ seen && throw(ArgumentError(
+        pair ∈ seen && throw(DataValidationError(
             "Duplicate (group, time) pair: group=$(group_names[group_id[i]]), time=$(time_id[i])"))
         push!(seen, pair)
     end
@@ -194,7 +205,7 @@ function xtset(df::DataFrame, group_col::Symbol, time_col::Symbol;
 
     PanelData{Float64}(mat, vn, frequency, tc, group_id, time_id,
                         cohort_id_vec, group_names, n_groups, n_vars, T_total, balanced,
-                        [desc], vd, Symbol[])
+                        desc, vd, Symbol[], tlabels)
 end
 
 # =============================================================================
@@ -240,6 +251,7 @@ function group_data(d::PanelData{T}, g::Int) where {T}
     1 <= g <= d.n_groups || throw(ArgumentError("Group index $g out of range 1:$(d.n_groups)"))
     mask = d.group_id .== g
     ti = d.time_id[mask]
+    dt = d.time_labels === nothing ? nothing : d.time_labels[mask]
     TimeSeriesData(d.data[mask, :];
                    varnames=copy(d.varnames),
                    frequency=d.frequency,
@@ -247,7 +259,8 @@ function group_data(d::PanelData{T}, g::Int) where {T}
                    time_index=ti,
                    desc=desc(d),
                    vardesc=copy(d.vardesc),
-                   source_refs=copy(d.source_refs))
+                   source_refs=copy(d.source_refs),
+                   dates=dt)
 end
 
 function group_data(d::PanelData{T}, g::String) where {T}
@@ -361,7 +374,8 @@ function balance_panel(pd::PanelData{T}; method::Symbol=:dfm,
                  pd.cohort_id !== nothing ? copy(pd.cohort_id) : nothing,
                  copy(pd.group_names),
                  pd.n_groups, pd.n_vars, pd.T_obs, balanced,
-                 copy(pd.desc), copy(pd.vardesc), copy(pd.source_refs))
+                 pd.desc, copy(pd.vardesc), copy(pd.source_refs),
+                 pd.time_labels === nothing ? nothing : copy(pd.time_labels))
 end
 
 """
@@ -536,7 +550,7 @@ function _append_panel_column(pd::PanelData{T}, col::Vector{T}, name::String) wh
     PanelData{T}(new_data, new_varnames, pd.frequency, new_tcode,
                  pd.group_id, pd.time_id, pd.cohort_id, pd.group_names,
                  pd.n_groups, pd.n_vars + 1, pd.T_obs, pd.balanced,
-                 pd.desc, pd.vardesc, pd.source_refs)
+                 pd.desc, pd.vardesc, pd.source_refs, pd.time_labels)
 end
 
 function balance_panel(ts::TimeSeriesData{T}; method::Symbol=:dfm,
@@ -558,7 +572,7 @@ function balance_panel(ts::TimeSeriesData{T}; method::Symbol=:dfm,
 
     TimeSeriesData{T}(dfm_result.X_sm, copy(ts.varnames), ts.frequency,
                       copy(ts.tcode), copy(ts.time_index), ts.T_obs, ts.n_vars,
-                      copy(ts.desc), copy(ts.vardesc), copy(ts.source_refs), copy(ts.dates))
+                      ts.desc, copy(ts.vardesc), copy(ts.source_refs), copy(ts.dates))
 end
 
 # =============================================================================
@@ -586,9 +600,11 @@ function _panel_subset_rows(pd::PanelData{T}, keep::AbstractVector{Bool}) where 
     n_groups_new = length(kept_orig_groups)
     obs_per_group = [count(==(g), new_gid) for g in 1:n_groups_new]
     balanced = n_groups_new > 0 && all(==(obs_per_group[1]), obs_per_group)
+    new_tl = pd.time_labels === nothing ? nothing : pd.time_labels[idx]
     PanelData{T}(new_mat, copy(pd.varnames), pd.frequency, copy(pd.tcode),
                  new_gid, new_tid, new_cid, new_gnames, n_groups_new, pd.n_vars,
-                 n_kept, balanced, copy(pd.desc), copy(pd.vardesc), copy(pd.source_refs))
+                 n_kept, balanced, pd.desc, copy(pd.vardesc), copy(pd.source_refs),
+                 new_tl)
 end
 
 """

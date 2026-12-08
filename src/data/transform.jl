@@ -23,11 +23,12 @@ FRED transformation codes (tcodes 1–7) for MacroEconometricModels.jl.
 # =============================================================================
 
 """
-    apply_tcode(y::AbstractVector{<:Real}, tcode::Int) -> Vector{Float64}
+    apply_tcode(y::AbstractVector{T}, tcode::Int) -> Vector{T}
 
-Apply FRED transformation code to a univariate series.
+Apply FRED transformation code to a univariate series, preserving floating-point
+element type `T` (non-float real vectors are promoted to `Float64`).
 
-Codes 4–7 require strictly positive data.
+Codes 4–7 require strictly positive data (throwing [`DataValidationError`](@ref) otherwise).
 The output vector is shorter than the input for difference-based codes:
 - tcode 1, 4: same length (levels / log levels)
 - tcode 2, 5: length T-1
@@ -39,13 +40,12 @@ y = [100.0, 102.0, 105.0, 103.0, 108.0]
 apply_tcode(y, 5)  # log first differences (approx growth rates)
 ```
 """
-function apply_tcode(y::AbstractVector{<:Real}, tcode::Int)
+function apply_tcode(y::AbstractVector{T}, tcode::Int) where {T<:AbstractFloat}
     1 <= tcode <= 7 || throw(ArgumentError("tcode must be in 1:7, got $tcode"))
-    x = Float64.(y)
-    T = length(x)
+    x = Vector{T}(y)
 
     if tcode >= 4
-        any(v -> v <= 0, x) && throw(ArgumentError(
+        any(v -> v <= zero(T), x) && throw(DataValidationError(
             "tcode $tcode requires strictly positive data"))
     end
 
@@ -62,9 +62,13 @@ function apply_tcode(y::AbstractVector{<:Real}, tcode::Int)
     elseif tcode == 6
         return diff(diff(log.(x)))
     else  # tcode == 7
-        pct = x[2:end] ./ x[1:end-1] .- 1.0
+        pct = x[2:end] ./ x[1:end-1] .- one(T)
         return diff(pct)
     end
+end
+
+function apply_tcode(y::AbstractVector{<:Real}, tcode::Int)
+    apply_tcode(Float64.(y), tcode)
 end
 
 # =============================================================================
@@ -100,13 +104,13 @@ function _apply_tcode_ts(d::TimeSeriesData{T}, tcodes::Vector{Int}) where {T}
     # tcode 2, which loses a row the declared code did not (e.g. 4 → 2), so the row
     # budget must come from the EFFECTIVE codes, not the declared ones (#588).
     effective_tcodes = copy(tcodes)
-    cols = Vector{Vector{Float64}}(undef, n)
+    cols = Vector{Vector{T}}(undef, n)
     fallback_labels = String[]
     for j in 1:n
         cols[j] = try
             apply_tcode(d.data[:, j], tcodes[j])
         catch e
-            if e isa ArgumentError && tcodes[j] >= 4
+            if (e isa DataValidationError || e isa ArgumentError) && tcodes[j] >= 4
                 push!(fallback_labels, "'$(d.varnames[j])' (tcode=$(tcodes[j]))")
                 effective_tcodes[j] = 2
                 apply_tcode(d.data[:, j], 2)
@@ -118,10 +122,10 @@ function _apply_tcode_ts(d::TimeSeriesData{T}, tcodes::Vector{Int}) where {T}
 
     max_lost = maximum(_rows_lost(tc) for tc in effective_tcodes)
     new_T = d.T_obs - max_lost
-    new_T < 1 && throw(ArgumentError("Not enough observations after transformation"))
+    new_T < 1 && throw(DataValidationError("Not enough observations after transformation"))
 
     # Align every column to the common length (take the last new_T elements)
-    new_data = Matrix{Float64}(undef, new_T, n)
+    new_data = Matrix{T}(undef, new_T, n)
     for j in 1:n
         offset = length(cols[j]) - new_T
         new_data[:, j] = cols[j][(offset + 1):end]
@@ -198,7 +202,7 @@ function apply_tcode(d::PanelData{T}, tcodes::Vector{Int}) where {T}
         "tcodes length ($(length(tcodes))) must match n_vars ($n)"))
 
     # Transform each group independently
-    group_datas = Vector{TimeSeriesData}(undef, d.n_groups)
+    group_datas = Vector{TimeSeriesData{T}}(undef, d.n_groups)
     fallback_labels = String[]
     for g in 1:d.n_groups
         gd = group_data(d, g)
@@ -213,11 +217,19 @@ function apply_tcode(d::PanelData{T}, tcodes::Vector{Int}) where {T}
               "falling back to tcode 2 (first difference)."
     end
 
-    # Reassemble into PanelData
+    # Track effective tcodes (if any group fell back for column j, record 2)
+    effective_tcodes = Int[
+        any(gd -> gd.tcode[j] != tcodes[j], group_datas) ? 2 : tcodes[j]
+        for j in 1:n
+    ]
+
+    # Reassemble into PanelData preserving element type T and time_labels
     total_rows = sum(nobs(gd) for gd in group_datas)
-    new_data = Matrix{Float64}(undef, total_rows, n)
+    new_data = Matrix{T}(undef, total_rows, n)
     new_group_id = Vector{Int}(undef, total_rows)
     new_time_id = Vector{Int}(undef, total_rows)
+    new_time_labels = d.time_labels === nothing ? nothing :
+        similar(d.time_labels, total_rows)
 
     row = 1
     for g in 1:d.n_groups
@@ -226,6 +238,9 @@ function apply_tcode(d::PanelData{T}, tcodes::Vector{Int}) where {T}
         new_data[row:row+nr-1, :] = gd.data
         new_group_id[row:row+nr-1] .= g
         new_time_id[row:row+nr-1] = gd.time_index
+        if new_time_labels !== nothing
+            new_time_labels[row:row+nr-1] = gd.dates
+        end
         row += nr
     end
 
@@ -249,10 +264,10 @@ function apply_tcode(d::PanelData{T}, tcodes::Vector{Int}) where {T}
         nothing
     end
 
-    PanelData{Float64}(new_data, copy(d.varnames), d.frequency, tcodes,
-                        new_group_id, new_time_id, new_cohort_id, copy(d.group_names),
-                        d.n_groups, n, total_rows, balanced,
-                        copy(d.desc), copy(d.vardesc), copy(d.source_refs))
+    PanelData{T}(new_data, copy(d.varnames), d.frequency, effective_tcodes,
+                 new_group_id, new_time_id, new_cohort_id, copy(d.group_names),
+                 d.n_groups, n, total_rows, balanced,
+                 d.desc, copy(d.vardesc), copy(d.source_refs), new_time_labels)
 end
 
 """
@@ -289,11 +304,11 @@ yd = apply_tcode(y, 2)                        # [2.0, 3.0]
 inverse_tcode(yd, 2; x_prev=[100.0])          # [102.0, 105.0]
 ```
 """
-function inverse_tcode(y::AbstractVector{<:Real}, tcode::Int;
-                       x_prev::Union{AbstractVector{<:Real},Nothing}=nothing)
+function inverse_tcode(y::AbstractVector{T}, tcode::Int;
+                       x_prev::Union{AbstractVector{<:Real},Nothing}=nothing) where {T<:AbstractFloat}
     1 <= tcode <= 7 || throw(ArgumentError("tcode must be in 1:7, got $tcode"))
-    z = Float64.(y)
-    T = length(z)
+    z = Vector{T}(y)
+    n = length(z)
 
     if tcode == 1
         return z
@@ -302,9 +317,9 @@ function inverse_tcode(y::AbstractVector{<:Real}, tcode::Int;
     elseif tcode == 2
         x_prev === nothing && throw(ArgumentError("x_prev required for inverse tcode 2"))
         length(x_prev) < 1 && throw(ArgumentError("x_prev must have at least 1 value"))
-        out = Vector{Float64}(undef, T)
-        prev = Float64(x_prev[end])
-        for i in 1:T
+        out = Vector{T}(undef, n)
+        prev = T(x_prev[end])
+        for i in 1:n
             prev = prev + z[i]
             out[i] = prev
         end
@@ -312,18 +327,18 @@ function inverse_tcode(y::AbstractVector{<:Real}, tcode::Int;
     elseif tcode == 3
         x_prev === nothing && throw(ArgumentError("x_prev required for inverse tcode 3"))
         length(x_prev) < 2 && throw(ArgumentError("x_prev must have at least 2 values"))
-        x0 = Float64(x_prev[end-1])
-        x1 = Float64(x_prev[end])
+        x0 = T(x_prev[end-1])
+        x1 = T(x_prev[end])
         d1_prev = x1 - x0
-        d1 = Vector{Float64}(undef, T)
+        d1 = Vector{T}(undef, n)
         prev_d = d1_prev
-        for i in 1:T
+        for i in 1:n
             prev_d = prev_d + z[i]
             d1[i] = prev_d
         end
-        out = Vector{Float64}(undef, T)
+        out = Vector{T}(undef, n)
         prev_x = x1
-        for i in 1:T
+        for i in 1:n
             prev_x = prev_x + d1[i]
             out[i] = prev_x
         end
@@ -331,9 +346,9 @@ function inverse_tcode(y::AbstractVector{<:Real}, tcode::Int;
     elseif tcode == 5
         x_prev === nothing && throw(ArgumentError("x_prev required for inverse tcode 5"))
         length(x_prev) < 1 && throw(ArgumentError("x_prev must have at least 1 value"))
-        log_prev = log(Float64(x_prev[end]))
-        out = Vector{Float64}(undef, T)
-        for i in 1:T
+        log_prev = log(T(x_prev[end]))
+        out = Vector{T}(undef, n)
+        for i in 1:n
             log_prev = log_prev + z[i]
             out[i] = exp(log_prev)
         end
@@ -341,12 +356,12 @@ function inverse_tcode(y::AbstractVector{<:Real}, tcode::Int;
     elseif tcode == 6
         x_prev === nothing && throw(ArgumentError("x_prev required for inverse tcode 6"))
         length(x_prev) < 2 && throw(ArgumentError("x_prev must have at least 2 values"))
-        lx0 = log(Float64(x_prev[end-1]))
-        lx1 = log(Float64(x_prev[end]))
+        lx0 = log(T(x_prev[end-1]))
+        lx1 = log(T(x_prev[end]))
         dlog_prev = lx1 - lx0
-        out = Vector{Float64}(undef, T)
+        out = Vector{T}(undef, n)
         log_prev = lx1
-        for i in 1:T
+        for i in 1:n
             dlog_prev = dlog_prev + z[i]
             log_prev = log_prev + dlog_prev
             out[i] = exp(log_prev)
@@ -355,16 +370,21 @@ function inverse_tcode(y::AbstractVector{<:Real}, tcode::Int;
     else  # tcode == 7
         x_prev === nothing && throw(ArgumentError("x_prev required for inverse tcode 7"))
         length(x_prev) < 2 && throw(ArgumentError("x_prev must have at least 2 values"))
-        xm2 = Float64(x_prev[end-1])
-        xm1 = Float64(x_prev[end])
-        pct_prev = xm1 / xm2 - 1.0
-        out = Vector{Float64}(undef, T)
+        xm2 = T(x_prev[end-1])
+        xm1 = T(x_prev[end])
+        pct_prev = xm1 / xm2 - one(T)
+        out = Vector{T}(undef, n)
         prev_x = xm1
-        for i in 1:T
+        for i in 1:n
             pct_prev = pct_prev + z[i]
-            prev_x = prev_x * (1.0 + pct_prev)
+            prev_x = prev_x * (one(T) + pct_prev)
             out[i] = prev_x
         end
         return out
     end
+end
+
+function inverse_tcode(y::AbstractVector{<:Real}, tcode::Int;
+                       x_prev::Union{AbstractVector{<:Real},Nothing}=nothing)
+    inverse_tcode(Float64.(y), tcode; x_prev=x_prev)
 end

@@ -5,6 +5,7 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 using DataFrames
+using Dates
 using DelimitedFiles
 using LinearAlgebra
 using MacroEconometricModels
@@ -1181,5 +1182,127 @@ end
             @test ldf isa DataFrame
             @test nrow(ldf) >= 1
         end
+    end
+
+    # =========================================================================
+    # INFRA-03 (#1010): Data Containers, O(1) Schema, Expanded Models, RFC-4180
+    # =========================================================================
+    @testset "INFRA-03: Data containers Tables.jl round-trip & rowaccess" begin
+        rng = Xoshiro(10101)
+        # 1. TimeSeriesData without dates
+        mat = randn(rng, 12, 2)
+        ts0 = TimeSeriesData(mat; varnames=["GDP", "CPI"])
+        @test Tables.istable(ts0)
+        @test Tables.columnaccess(typeof(ts0))
+        @test Tables.rowaccess(typeof(ts0))
+        @test Tables.schema(ts0) == Tables.Schema((:GDP, :CPI), (Float64, Float64))
+        df_ts0 = DataFrame(ts0)
+        @test names(df_ts0) == ["GDP", "CPI"]
+        @test TimeSeriesData(df_ts0).data == mat
+        @test length(collect(Tables.rows(ts0))) == 12
+
+        # 2. TimeSeriesData with typed Date
+        dts = collect(Date(2020, 1, 1):Month(3):Date(2022, 10, 1))
+        ts1 = TimeSeriesData(mat; varnames=["GDP", "CPI"], dates=dts)
+        @test Tables.schema(ts1) == Tables.Schema((:date, :GDP, :CPI), (Date, Float64, Float64))
+        df_ts1 = DataFrame(ts1)
+        @test names(df_ts1) == ["date", "GDP", "CPI"]
+        ts1_rt = TimeSeriesData(df_ts1)
+        @test dates(ts1_rt) == dts
+        @test ts1_rt.data == mat
+
+        # 3. CrossSectionData
+        cs = CrossSectionData(mat; varnames=["y", "x"])
+        @test Tables.istable(cs) && Tables.rowaccess(typeof(cs))
+        @test Tables.schema(cs) == Tables.Schema((:y, :x), (Float64, Float64))
+        df_cs = DataFrame(cs)
+        @test names(df_cs) == ["y", "x"]
+        @test CrossSectionData(df_cs).data == mat
+
+        # 4. PanelData (with time_labels & cohort)
+        df_p = DataFrame(
+            firm=repeat(["A", "B"]; inner=4),
+            qdate=repeat(dts[1:4], 2),
+            cohort=repeat([2, 0]; inner=4),
+            x=randn(rng, 8),
+        )
+        pd = xtset(df_p, :firm, :qdate; cohort=:cohort)
+        @test Tables.istable(pd) && Tables.rowaccess(typeof(pd))
+        @test Tables.schema(pd) == Tables.Schema((:group, :time, :cohort, :x), (String, Date, Int, Float64))
+        df_pd = DataFrame(pd)
+        @test names(df_pd) == ["group", "time", "cohort", "x"]
+        pd_rt = xtset(df_pd, :group, :time; cohort=:cohort)
+        @test time_labels(pd_rt) == time_labels(pd)
+        @test pd_rt.data == pd.data
+
+        # 5. IOData
+        io_d = load_example(:wiot)
+        @test Tables.istable(io_d) && Tables.rowaccess(typeof(io_d))
+        @test Tables.schema(io_d) !== nothing
+        df_io = DataFrame(io_d)
+        @test names(df_io) == ["sector", "intermediate_sales", "final_demand",
+                               "intermediate_purchases", "value_added", "gross_output"]
+        @test df_io.gross_output ≈ io_d.x
+
+        # 6. DataSummary & DataDiagnostic
+        ds = describe_data(ts0)
+        dd = diagnose(ts0)
+        @test Tables.istable(ds) && Tables.rowaccess(typeof(ds))
+        @test Tables.istable(dd) && Tables.rowaccess(typeof(dd))
+        @test nrow(DataFrame(ds)) == 2
+        @test nrow(DataFrame(dd)) == 2
+    end
+
+    @testset "INFRA-03: O(1) Tables.schema on VARModel & newly wired v2 result types" begin
+        rng = Xoshiro(10102)
+        Y = randn(rng, 100, 3)
+        vm = estimate_var(Y, 2)
+        # Warm up then verify O(1) schema (zero matrix allocations!)
+        sch = Tables.schema(vm)
+        @test sch == Tables.schema(Tables.columns(vm))
+        allocs = @allocated Tables.schema(vm)
+        @test allocs <= 256
+        @test Tables.rowaccess(typeof(vm))
+        @test length(collect(Tables.rows(vm))) == nrow(DataFrame(vm))
+
+        # Newly wired array/forecast/filter/spectral/estimator types
+        ir = irf(vm, 6; method=:cholesky)
+        fv = fevd(vm, 6)
+        fc = forecast(vm, 4)
+        hp = hp_filter(Y[:, 1])
+        ac = acf(Y[:, 1]; lags=8)
+        sd = spectral_density(Y[:, 1])
+        ar = estimate_ar(Y[:, 1], 2)
+        gm = estimate_garch(Y[:, 1], 1, 1)
+        bv = estimate_bvar(Y, 1; n_draws=20, rng=rng)
+        lp = estimate_lp(Y, 1, 4)
+        fm = estimate_factors(Y, 2)
+        kd = kernel_density(Y[:, 1])
+        rob = estimate_robust(Y[:, 1], hcat(ones(100), Y[:, 2:3]))
+        for obj in (ir, fv, fc, hp, ac, sd, ar, gm, bv, lp, fm, kd, rob)
+            @test Tables.istable(typeof(obj))
+            @test Tables.columnaccess(typeof(obj))
+            @test Tables.rowaccess(typeof(obj))
+            df = DataFrame(obj)
+            @test nrow(df) >= 1
+            @test ncol(df) >= 2
+            @test length(collect(Tables.rows(obj))) == nrow(df)
+        end
+    end
+
+    @testset "INFRA-03: RFC-4180 write_csv quoting (headers & cells)" begin
+        tbl = (
+            var"col,1" = ["plain", "has,comma", "has \"quote\"", "line1\nline2", "cr\rhere"],
+            var"hdr\"2" = [1.0, missing, 3.5, nothing, 5.0],
+        )
+        p = tempname() * ".csv"
+        write_csv(tbl, p)
+        txt = read(p, String)
+        lines = split(txt, '\n')
+        @test lines[1] == "\"col,1\",\"hdr\"\"2\""
+        @test occursin("\"has,comma\",", txt)
+        @test occursin("\"has \"\"quote\"\"\",3.5", txt)
+        @test occursin("\"line1\nline2\",", txt)
+        @test occursin("\"cr\rhere\",5.0", txt)
     end
 end

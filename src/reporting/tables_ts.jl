@@ -811,11 +811,82 @@ const _COEF_TABLE_TYPES = (
     FootprintResult, SDAResult, RegionalFootprintResult,
 )
 
+const _SIMPLE_COEF_SCHEMA = Tables.Schema(
+    (:term, :estimate, :std_error, :stat, :p_value, :ci_lower, :ci_upper),
+    (String, Float64, Float64, Float64, Float64, Float64, Float64),
+)
+const _VAR_COEF_SCHEMA = Tables.Schema(
+    (:equation, :term, :estimate, :std_error, :stat, :p_value, :ci_lower, :ci_upper),
+    (String, String, Float64, Float64, Float64, Float64, Float64, Float64),
+)
+const _BLOCK_COEF_SCHEMA = Tables.Schema(
+    (:block, :term, :estimate, :std_error, :stat, :p_value, :ci_lower, :ci_upper),
+    (String, String, Float64, Float64, Float64, Float64, Float64, Float64),
+)
+const _ALT_COEF_SCHEMA = Tables.Schema(
+    (:alternative, :term, :estimate, :std_error, :stat, :p_value, :ci_lower, :ci_upper),
+    (String, String, Float64, Float64, Float64, Float64, Float64, Float64),
+)
+const _TAU_COEF_SCHEMA = Tables.Schema(
+    (:tau, :term, :estimate, :std_error, :stat, :p_value, :ci_lower, :ci_upper),
+    (Float64, String, Float64, Float64, Float64, Float64, Float64, Float64),
+)
+const _EVENT_COEF_SCHEMA = Tables.Schema(
+    (:event_time, :term, :estimate, :std_error, :stat, :p_value, :ci_lower, :ci_upper),
+    (Int, String, Float64, Float64, Float64, Float64, Float64, Float64),
+)
+const _RDD_COEF_SCHEMA = Tables.Schema(
+    (:term, :estimate, :std_error, :stat, :p_value, :ci_lower, :ci_upper, :h, :b),
+    (String, Float64, Float64, Float64, Float64, Float64, Float64, Float64, Float64),
+)
+const _SUR_COEF_SCHEMA = Tables.Schema(
+    (:equation, :term, :estimate, :std_error, :stat, :p_value, :ci_lower, :ci_upper,
+     :nobs, :mcelroy_r2, :det_sigma, :loglik),
+    (String, String, Float64, Float64, Float64, Float64, Float64, Float64,
+     Int, Float64, Float64, Float64),
+)
+const _THREESLS_COEF_SCHEMA = Tables.Schema(
+    (:equation, :term, :estimate, :std_error, :stat, :p_value, :ci_lower, :ci_upper,
+     :nobs, :mcelroy_r2, :det_sigma, :n_instruments),
+    (String, String, Float64, Float64, Float64, Float64, Float64, Float64,
+     Int, Float64, Float64, Int),
+)
+
+const _STATIC_COEF_SCHEMAS = Dict{Type,Tables.Schema}(
+    RegModel => _SIMPLE_COEF_SCHEMA,
+    PanelRegModel => _SIMPLE_COEF_SCHEMA,
+    PanelIVModel => _SIMPLE_COEF_SCHEMA,
+    LogitModel => _SIMPLE_COEF_SCHEMA,
+    ProbitModel => _SIMPLE_COEF_SCHEMA,
+    PanelLogitModel => _SIMPLE_COEF_SCHEMA,
+    PanelProbitModel => _SIMPLE_COEF_SCHEMA,
+    MarginalEffects => _SIMPLE_COEF_SCHEMA,
+    PoissonModel => _SIMPLE_COEF_SCHEMA,
+    VARModel => _VAR_COEF_SCHEMA,
+    OrderedLogitModel => _BLOCK_COEF_SCHEMA,
+    OrderedProbitModel => _BLOCK_COEF_SCHEMA,
+    NegBinModel => _BLOCK_COEF_SCHEMA,
+    MultinomialLogitModel => _ALT_COEF_SCHEMA,
+    QuantileRegModel => _TAU_COEF_SCHEMA,
+    DIDResult => _EVENT_COEF_SCHEMA,
+    EventStudyLP => _EVENT_COEF_SCHEMA,
+    RDDResult => _RDD_COEF_SCHEMA,
+    SURModel => _SUR_COEF_SCHEMA,
+    ThreeSLSModel => _THREESLS_COEF_SCHEMA,
+)
+
 for MT in _COEF_TABLE_TYPES
     @eval Tables.istable(::Type{<:$MT}) = true
     @eval Tables.columnaccess(::Type{<:$MT}) = true
+    @eval Tables.rowaccess(::Type{<:$MT}) = true
     @eval Tables.columns(m::$MT) = _coef_nt(m)
-    @eval Tables.schema(m::$MT) = Tables.schema(_coef_nt(m))
+    @eval Tables.rows(m::$MT) = Tables.rows(Tables.columns(m))
+    if haskey(_STATIC_COEF_SCHEMAS, MT)
+        sch = _STATIC_COEF_SCHEMAS[MT]
+        @eval Tables.schema(::$MT) = $sch
+    else
+        @eval Tables.schema(m::$MT) = Tables.schema(_coef_nt(m))
+    end
 end
 
 # Test-battery result types share the same Tables.jl wiring; their `_coef_nt`
@@ -841,7 +912,9 @@ const _TEST_TABLE_TYPES = (
 for MT in _TEST_TABLE_TYPES
     @eval Tables.istable(::Type{<:$MT}) = true
     @eval Tables.columnaccess(::Type{<:$MT}) = true
+    @eval Tables.rowaccess(::Type{<:$MT}) = true
     @eval Tables.columns(m::$MT) = _coef_nt(m)
+    @eval Tables.rows(m::$MT) = Tables.rows(Tables.columns(m))
     @eval Tables.schema(m::$MT) = Tables.schema(_coef_nt(m))
 end
 
@@ -854,7 +927,9 @@ const _DSGE_TABLE_TYPES = (
 for MT in _DSGE_TABLE_TYPES
     @eval Tables.istable(::Type{<:$MT}) = true
     @eval Tables.columnaccess(::Type{<:$MT}) = true
+    @eval Tables.rowaccess(::Type{<:$MT}) = true
     @eval Tables.columns(m::$MT) = _coef_nt(m)
+    @eval Tables.rows(m::$MT) = Tables.rows(Tables.columns(m))
     @eval Tables.schema(m::$MT) = Tables.schema(_coef_nt(m))
 end
 

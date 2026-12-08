@@ -5,9 +5,11 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 using DataFrames
+using Dates
 using MacroEconometricModels
 using Random
 using Statistics
+using Tables
 using Test
 
 @testset "Data Module" begin
@@ -87,7 +89,7 @@ using Test
             @test_throws ArgumentError TimeSeriesData(randn(5, 2); tcode=[1])
             @test_throws ArgumentError TimeSeriesData(randn(5, 2); tcode=[1, 8])
             @test_throws ArgumentError TimeSeriesData(randn(5, 2); time_index=[1, 2])
-            @test_throws ArgumentError TimeSeriesData(Matrix{Float64}(undef, 0, 3))
+            @test_throws DataValidationError TimeSeriesData(Matrix{Float64}(undef, 0, 3))
         end
 
         # Float32
@@ -140,14 +142,14 @@ using Test
 
         @testset "xtset validation" begin
             df = DataFrame(id=[1, 1], t=[1, 1], x=[1.0, 2.0])
-            @test_throws ArgumentError xtset(df, :id, :t)  # duplicate pair
+            @test_throws DataValidationError xtset(df, :id, :t)  # duplicate pair
             @test_throws ArgumentError xtset(df, :nonexistent, :t)
             @test_throws ArgumentError xtset(df, :id, :nonexistent)
         end
 
         @testset "xtset no numeric columns" begin
             df = DataFrame(id=[1, 2], t=[1, 2], name=["a", "b"])
-            @test_throws ArgumentError xtset(df, :id, :t)
+            @test_throws DataValidationError xtset(df, :id, :t)
         end
 
         @testset "xtset with cohort" begin
@@ -362,7 +364,7 @@ using Test
                 @test sub.T_obs == 3
                 @test sub.n_vars == 2
                 @test sub.frequency == Monthly
-                @test sub.desc == ["US Macroeconomic Indicators"]
+                @test sub.desc == "US Macroeconomic Indicators"
                 @test sub.vardesc == Dict("GDP" => "Real Gross Domestic Product")
                 @test sub.source_refs == [:FRED, :BEA]
                 @test sub.dates == ["2020-02", "2020-03", "2020-04"]
@@ -375,8 +377,9 @@ using Test
                 # D1.3: Mutation isolation
                 sub.data[1, 1] = 999.0
                 @test d2d.data[2, 3] != 999.0
-                sub.desc[1] = "Mutated description"
-                @test d2d.desc[1] == "US Macroeconomic Indicators"
+                sub_upd = with_desc(sub, "Mutated description")
+                @test desc(sub_upd) == "Mutated description"
+                @test desc(d2d) == "US Macroeconomic Indicators"
 
                 # D1.4: Reverse order
                 sub_rev = d2d[5:-1:1, 3:-1:1]
@@ -931,16 +934,16 @@ using Test
             @test validate_for_model(d_multi, :vecm) === nothing
             @test validate_for_model(d_multi, :bvar) === nothing
             @test validate_for_model(d_multi, :factors) === nothing
-            @test_throws ArgumentError validate_for_model(d_uni, :var)
-            @test_throws ArgumentError validate_for_model(d_uni, :vecm)
+            @test_throws DataValidationError validate_for_model(d_uni, :var)
+            @test_throws DataValidationError validate_for_model(d_uni, :vecm)
 
             # Univariate models need n_vars == 1
             @test validate_for_model(d_uni, :arima) === nothing
             @test validate_for_model(d_uni, :arch) === nothing
             @test validate_for_model(d_uni, :hp_filter) === nothing
             @test validate_for_model(d_uni, :adf) === nothing
-            @test_throws ArgumentError validate_for_model(d_multi, :arima)
-            @test_throws ArgumentError validate_for_model(d_multi, :sv)
+            @test_throws DataValidationError validate_for_model(d_multi, :arima)
+            @test_throws DataValidationError validate_for_model(d_multi, :sv)
 
             # Flexible models accept any
             @test validate_for_model(d_multi, :lp) === nothing
@@ -998,8 +1001,8 @@ using Test
         @testset "tcode validation" begin
             @test_throws ArgumentError apply_tcode([1.0, 2.0], 0)
             @test_throws ArgumentError apply_tcode([1.0, 2.0], 8)
-            @test_throws ArgumentError apply_tcode([-1.0, 2.0], 4)  # non-positive
-            @test_throws ArgumentError apply_tcode([0.0, 2.0], 5)   # zero
+            @test_throws DataValidationError apply_tcode([-1.0, 2.0], 4)  # non-positive
+            @test_throws DataValidationError apply_tcode([0.0, 2.0], 5)   # zero
         end
 
         @testset "TimeSeriesData apply_tcode per-variable" begin
@@ -1380,27 +1383,27 @@ using Test
 
         @testset "TimeSeriesData from DataFrame with only string cols" begin
             df = DataFrame(a=["x", "y", "z"], b=["a", "b", "c"])
-            @test_throws ArgumentError TimeSeriesData(df)
+            @test_throws DataValidationError TimeSeriesData(df)
         end
 
         @testset "CrossSectionData from DataFrame with only string cols" begin
             df = DataFrame(a=["x", "y", "z"])
-            @test_throws ArgumentError CrossSectionData(df)
+            @test_throws DataValidationError CrossSectionData(df)
         end
 
         @testset "fix all constant" begin
             MacroEconometricModels._suppress_warnings() do
                 mat = hcat(ones(20), 2.0 .* ones(20))
                 d = TimeSeriesData(mat)
-                @test_throws ArgumentError fix(d)
+                @test_throws DataValidationError fix(d)
             end
         end
 
         @testset "Transform too short" begin
             d = TimeSeriesData(rand(2, 2) .+ 1.0)
-            @test_throws ArgumentError apply_tcode(d, [3, 3])  # needs 2 rows lost, leaves 0
+            @test_throws DataValidationError apply_tcode(d, [3, 3])  # needs 2 rows lost, leaves 0
             d3 = TimeSeriesData(rand(1, 1) .+ 1.0)
-            @test_throws ArgumentError apply_tcode(d3, [3])
+            @test_throws DataValidationError apply_tcode(d3, [3])
         end
 
         @testset "Interpolate all NaN column" begin
@@ -1408,8 +1411,8 @@ using Test
                 mat = fill(NaN, 20, 1)
                 d = TimeSeriesData(mat)
                 # All NaN → constant after interpolation → error
-                @test_throws ArgumentError fix(d; method=:interpolate)
-                @test_throws ArgumentError fix(d; method=:mean)
+                @test_throws DataValidationError fix(d; method=:interpolate)
+                @test_throws DataValidationError fix(d; method=:mean)
             end
         end
     end
@@ -1490,11 +1493,11 @@ using Test
             @test desc(d) == ""
         end
 
-        @testset "set_desc!" begin
+        @testset "set_desc! / with_desc" begin
             d = TimeSeriesData(randn(50, 2))
-            set_desc!(d, "Updated description")
+            d = set_desc!(d, "Updated description")
             @test desc(d) == "Updated description"
-            set_desc!(d, "")
+            d = with_desc(d, "")
             @test desc(d) == ""
         end
 
@@ -1613,7 +1616,7 @@ using Test
             )
             @test desc(d) == "Survey data"
             @test vardesc(d, "inc") == "Income"
-            set_desc!(d, "Updated survey")
+            d = set_desc!(d, "Updated survey")
             @test desc(d) == "Updated survey"
         end
 
@@ -2269,5 +2272,206 @@ using Test
 
         # set_dates! with wrong length should error
         @test_throws ArgumentError set_dates!(d2, ["a", "b"])
+    end
+
+    # =================================================================
+    # INFRA-03 (#1010): Unified Data Containers & Dispatch
+    # =================================================================
+    @testset "INFRA-03: Typed Dates, Panel time_labels, Symmetric 2D Indexing, Precision & Dispatch" begin
+        @testset "Typed Date / DateTime in TimeSeriesData & DataFrame round-trip" begin
+            rng = Xoshiro(1010)
+            dts = collect(Date(2020, 1, 1):Month(3):Date(2021, 10, 1))
+            mat = randn(rng, length(dts), 2)
+            ts = TimeSeriesData(mat; varnames=["GDP", "CPI"], dates=dts, desc="Quarterly typed")
+            @test ts.desc isa String
+            @test desc(ts) == "Quarterly typed"
+            @test dates(ts) == dts
+            @test dates(ts) isa Vector{Date}
+
+            # Indexing by Date and String on typed Date container
+            @test ts[Date(2020, 4, 1), :GDP] == mat[2, 1]
+            @test ts["2020-04-01", "CPI"] == mat[2, 2]
+            sub_dt = ts[[Date(2020, 1, 1), Date(2020, 7, 1)], [:CPI, :GDP]]
+            @test sub_dt isa TimeSeriesData{Float64}
+            @test dates(sub_dt) == [Date(2020, 1, 1), Date(2020, 7, 1)]
+            @test sub_dt.data == mat[[1, 3], [2, 1]]
+
+            # with_dates upgrades Date -> DateTime without mutating original
+            dtms = [DateTime(d) for d in dts]
+            ts_dtm = with_dates(ts, dtms)
+            @test dates(ts_dtm) isa Vector{DateTime}
+            @test dates(ts) isa Vector{Date}
+            @test ts_dtm[dtms[3], 1] == mat[3, 1]
+
+            # DataFrame auto-detection of Date & DateTime columns + Tables round-trip
+            df_in = DataFrame(qdate=dts, GDP=mat[:, 1], CPI=mat[:, 2])
+            ts_df = TimeSeriesData(df_in)
+            @test dates(ts_df) == dts
+            @test nvars(ts_df) == 2
+            df_rt = DataFrame(ts_df)
+            ts_rt = TimeSeriesData(df_rt)
+            @test dates(ts_rt) == dts
+            @test ts_rt.data == ts_df.data
+            @test varnames(ts_rt) == varnames(ts_df)
+        end
+
+        @testset "PanelData time_labels preservation" begin
+            rng = Xoshiro(1011)
+            dts = [Date(2020, 1, 1), Date(2020, 4, 1), Date(2020, 7, 1), Date(2020, 10, 1),
+                   Date(2021, 1, 1), Date(2021, 4, 1), Date(2021, 7, 1), Date(2021, 10, 1)]
+            df = DataFrame(
+                firm=repeat(["A", "B"]; inner=length(dts)),
+                qdate=repeat(dts, 2),
+                x=abs.(randn(rng, 2 * length(dts))) .+ 2.0,
+                y=randn(rng, 2 * length(dts)),
+            )
+            pd = xtset(df, :firm, :qdate; desc="Dated panel")
+            @test time_labels(pd) isa Vector{Date}
+            @test length(time_labels(pd)) == nobs(pd)
+            @test pd.desc isa String
+
+            g1 = group_data(pd, "A")
+            @test dates(g1) == dts
+
+            pd_tc = apply_tcode(pd, [5, 1])
+            @test time_labels(pd_tc) isa Vector{Date}
+            @test length(time_labels(pd_tc)) == nobs(pd_tc)
+            @test time_labels(pd_tc)[1] == dts[2]
+
+            pd_hp = apply_filter(pd, :hp)
+            @test time_labels(pd_hp) isa Vector{Date}
+            @test length(time_labels(pd_hp)) == nobs(pd_hp)
+
+            pd_sub = pd[1:5, [:y, :x]]
+            @test pd_sub isa PanelData{Float64}
+            @test time_labels(pd_sub) == dts[1:5]
+            @test varnames(pd_sub) == ["y", "x"]
+            @test ngroups(pd_sub) == 1
+        end
+
+        @testset "Symmetric 2D indexing on CrossSectionData and PanelData" begin
+            rng = Xoshiro(1012)
+            mat = randn(rng, 10, 3)
+            cs = CrossSectionData(mat; varnames=["y", "x1", "x2"], desc="CS")
+            @test axes(cs) == (Base.OneTo(10), Base.OneTo(3))
+            @test firstindex(cs, 1) == 1 && lastindex(cs, 2) == 3
+            @test size(cs, 1) == 10 && size(cs, 2) == 3
+            @test cs[2, :x1] == mat[2, 2]
+            @test cs[2, [:y, :x2]] == mat[2, [1, 3]]
+            @test cs[1:4, "x2"] == mat[1:4, 3]
+            cs_sub = cs[2:6, [:x2, :y]]
+            @test cs_sub isa CrossSectionData{Float64}
+            @test cs_sub.data == mat[2:6, [3, 1]]
+            @test cs_sub.obs_id == collect(2:6)
+            @test_throws BoundsError cs[11, 1]
+            @test_throws ArgumentError cs[true, 1]
+
+            df = DataFrame(id=repeat(1:2; inner=5), t=repeat(1:5, 2),
+                           a=mat[:, 1], b=mat[:, 2], c=mat[:, 3])
+            pd = xtset(df, :id, :t)
+            @test axes(pd) == (Base.OneTo(10), Base.OneTo(3))
+            @test size(pd, 1) == 10 && size(pd, 2) == 3
+            @test pd[3, :b] == pd.data[3, 2]
+            @test pd[3, [:a, :c]] == pd.data[3, [1, 3]]
+            @test pd[1:5, "a"] == pd.data[1:5, 1]
+            pd_sub = pd[6:10, [:c, :a]]
+            @test pd_sub isa PanelData{Float64}
+            @test ngroups(pd_sub) == 1
+            @test groups(pd_sub) == ["2"]
+            @test_throws BoundsError pd[0, 1]
+            @test_throws ArgumentError pd[1, true]
+        end
+
+        @testset "Float32 precision & PanelData effective_tcodes" begin
+            rng = Xoshiro(1013)
+            v32 = Float32.(abs.(randn(rng, 20)) .+ 2.0f0)
+            @test eltype(apply_tcode(v32, 5)) == Float32
+            @test eltype(inverse_tcode(apply_tcode(v32, 2), 2; x_prev=v32[1:1])) == Float32
+
+            ts32 = TimeSeriesData(Float32.(abs.(randn(rng, 30, 2)) .+ 2.0f0); varnames=["a", "b"])
+            @test eltype(apply_tcode(ts32, [5, 2]).data) == Float32
+            @test eltype(apply_filter(ts32, :hp).data) == Float32
+
+            mat32 = Float32.(abs.(randn(rng, 40, 2)) .+ 2.0f0)
+            mat32[5, 1] = Float32(-1.0) # forces fallback 5 -> 2 on col 1
+            pd32 = PanelData{Float32}(mat32, ["a", "b"], Quarterly, [5, 1],
+                repeat(1:2; inner=20), repeat(1:20, 2), nothing, ["g1", "g2"],
+                2, 2, 40, true, "f32", Dict{String,String}(), Symbol[], nothing)
+            pd32_tc = MacroEconometricModels._suppress_warnings() do
+                apply_tcode(pd32, [5, 1])
+            end
+            @test eltype(pd32_tc.data) == Float32
+            @test pd32_tc.tcode == [2, 1]
+            @test eltype(apply_filter(pd32, :hp).data) == Float32
+        end
+
+        @testset "describe_data(::PanelData) has zero stdout side effect" begin
+            rng = Xoshiro(1014)
+            df = DataFrame(id=repeat(1:2; inner=10), t=repeat(1:10, 2), x=randn(rng, 20))
+            pd = xtset(df, :id, :t)
+            out = redirect_stdout(devnull) do
+                describe_data(pd)
+            end
+            @test out isa DataSummary
+            # Explicitly capture stdout to a temp file to verify 0 bytes written
+            cap_path = tempname()
+            s = open(cap_path, "w") do io
+                redirect_stdout(io) do
+                    describe_data(pd)
+                end
+            end
+            captured = read(cap_path, String)
+            rm(cap_path; force=true)
+            @test isempty(captured)
+            @test s.n == [20]
+        end
+
+        @testset "Modernized validate_for_model" begin
+            rng = Xoshiro(1015)
+            d_multi = TimeSeriesData(randn(rng, 30, 3))
+            d_uni = TimeSeriesData(randn(rng, 30, 1))
+            pd = xtset(DataFrame(id=repeat(1:2; inner=10), t=repeat(1:10, 2), x=randn(rng, 20)), :id, :t)
+            @test validate_for_model(d_multi, :favar) === nothing
+            @test validate_for_model(d_multi, :qvar) === nothing
+            @test validate_for_model(d_uni, :sarima) === nothing
+            @test validate_for_model(d_uni, :star) === nothing
+            @test validate_for_model(pd, :xtreg) === nothing
+            @test validate_for_model(pd, :did) === nothing
+            @test_throws DataValidationError validate_for_model(d_multi, :xtreg)
+            @test_throws DataValidationError validate_for_model(d_uni, :ols)
+            @test_throws ArgumentError validate_for_model(d_uni, :not_a_real_model)
+        end
+
+        @testset "Unified container dispatch & metadata forwarding" begin
+            rng = Xoshiro(1016)
+            dts = collect(Date(2000, 1, 1):Month(3):Date(2019, 10, 1))
+            Y = randn(rng, length(dts), 2)
+            ts = TimeSeriesData(Y; varnames=["GDP", "CPI"], dates=dts)
+            bv = estimate_bvar(ts, 1; n_draws=20, rng=rng)
+            @test bv.varnames == ["GDP", "CPI"]
+
+            ts1 = TimeSeriesData(randn(rng, 120); varname="r", dates=collect(1:120) .|> string)
+            @test dfgls_test(ts1) isa DFGLSResult
+            @test ljung_box_test(ts1) isa LjungBoxResult
+            @test ers_test(ts1) isa ERSResult
+            @test jarque_bera_test(ts) isa NormalityTestResult
+
+            N = 120
+            X = randn(rng, N, 2)
+            y = 1.0 .+ 0.5 .* X[:, 1] .- 0.3 .* X[:, 2] .+ randn(rng, N) .* 0.5
+            y_cnt = Float64.(floor.(Int, exp.(0.2 .+ 0.3 .* X[:, 1] .+ 0.1 .* randn(rng, N))))
+            cs = CrossSectionData(hcat(y, y_cnt, X); varnames=["y", "cnt", "x1", "x2"])
+            m_q = estimate_qreg(cs, :y, [:x1, :x2], 0.5)
+            @test m_q isa QuantileRegModel
+            @test m_q.varnames == ["(Intercept)", "x1", "x2"]
+            m_p = estimate_poisson(cs, "cnt", ["x1", "x2"])
+            @test m_p isa PoissonModel
+            @test m_p.depvar == "cnt"
+            m_rob = estimate_robust(cs, :y, [:x1, :x2]; intercept=false)
+            @test m_rob isa RobustRegModel
+            @test m_rob.varnames == ["x1", "x2"]
+            m_rdd = estimate_rdd(cs, :y, :x1; cutoff=0.0)
+            @test m_rdd isa RDDResult
+        end
     end
 end

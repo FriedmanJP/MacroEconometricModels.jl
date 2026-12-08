@@ -60,15 +60,15 @@ function Base.show(io::IO, s::DataSummary)
     for i in 1:n
         data[i, 1] = s.varnames[i]
         data[i, 2] = s.n[i]
-        data[i, 3] = round(s.mean[i], digits=4)
-        data[i, 4] = round(s.std[i], digits=4)
-        data[i, 5] = round(s.min[i], digits=4)
-        data[i, 6] = round(s.p25[i], digits=4)
-        data[i, 7] = round(s.median[i], digits=4)
-        data[i, 8] = round(s.p75[i], digits=4)
-        data[i, 9] = round(s.max[i], digits=4)
-        data[i, 10] = round(s.skewness[i], digits=4)
-        data[i, 11] = round(s.kurtosis[i], digits=4)
+        data[i, 3] = _fmt(s.mean[i])
+        data[i, 4] = _fmt(s.std[i])
+        data[i, 5] = _fmt(s.min[i])
+        data[i, 6] = _fmt(s.p25[i])
+        data[i, 7] = _fmt(s.median[i])
+        data[i, 8] = _fmt(s.p75[i])
+        data[i, 9] = _fmt(s.max[i])
+        data[i, 10] = _fmt(s.skewness[i])
+        data[i, 11] = _fmt(s.kurtosis[i])
     end
 
     _pretty_table(io, data;
@@ -90,8 +90,8 @@ end
 
 Compute per-variable summary statistics (N, Mean, Std, Min, P25, Median, P75,
 Max, Skewness, Kurtosis). NaN values are excluded from all computations.
-
-For `PanelData`, also prints panel dimensions via `panel_summary`.
+This function is side-effect free (call [`panel_summary`](@ref) explicitly to
+print panel structure details for `PanelData`).
 
 # Examples
 ```julia
@@ -108,14 +108,7 @@ function describe_data(d::CrossSectionData)
 end
 
 function describe_data(d::PanelData)
-    s = _compute_summary(d.data, d.varnames, d.T_obs, d.n_vars, d.frequency)
-    # Show panel summary (catch IOError for threaded test environments)
-    try
-        panel_summary(stdout, d)
-    catch e
-        e isa Base.IOError || rethrow()
-    end
-    s
+    _compute_summary(d.data, d.varnames, d.T_obs, d.n_vars, d.frequency)
 end
 
 function _compute_summary(mat::Matrix{<:AbstractFloat}, vn::Vector{String},

@@ -21,8 +21,8 @@
 #   2. Array-valued results (IRF, FEVD, forecasts) expose a tidy/long table via
 #      `long_table(result)` — one row per cell, with explicit horizon/variable/shock
 #      keys — since a single rectangular shape is ambiguous.
-#   3. `write_csv(result, path)` writes any of the above to CSV using the stdlib
-#      `DelimitedFiles` (no CSV.jl dependency).
+#   3. `write_csv(result, path)` writes any of the above to RFC-4180 CSV using
+#      pure `Base` I/O (no `CSV.jl` or `DelimitedFiles` dependency).
 #
 # This is purely additive: `report()` output is unchanged. The Tables source
 # interface is implemented; DataFrames is reached only through Tables, so no direct

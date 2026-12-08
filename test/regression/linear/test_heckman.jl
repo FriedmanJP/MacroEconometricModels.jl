@@ -67,7 +67,7 @@ end
         @test count(isfinite, d[:, "lwage"]) == 428
         @test count(!isfinite, d[:, "lwage"]) == 325
         @test sum(d[:, "inlf"]) == 428
-        @test occursin("Mroz", first(d.desc))
+        @test occursin("Mroz", desc(d))
         @test :mroz1987 in d.source_refs
     end
 

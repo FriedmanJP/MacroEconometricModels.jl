@@ -195,7 +195,7 @@ function fix(d::TimeSeriesData{T}; method::Symbol=:listwise) where {T}
     end
 
     if isempty(keep_cols)
-        throw(ArgumentError("All columns are constant after fixing — no data remaining"))
+        throw(DataValidationError("All columns are constant after fixing — no data remaining"))
     end
 
     kept_names = d.varnames[keep_cols]
@@ -279,7 +279,7 @@ function fix(d::PanelData{T}; method::Symbol=:listwise) where {T}
     if method == :listwise
         good = [all(x -> !isnan(x), @view(mat[i, :])) for i in 1:T_obs]
         idx = findall(good)
-        isempty(idx) && throw(ArgumentError("No rows remaining after listwise deletion"))
+        isempty(idx) && throw(DataValidationError("No rows remaining after listwise deletion"))
         n_dropped = T_obs - length(idx)
         if n_dropped > 0
             @info "Note: $n_dropped observations with missing values excluded (effective sample N = $(length(idx)))."
@@ -288,6 +288,7 @@ function fix(d::PanelData{T}; method::Symbol=:listwise) where {T}
         new_gid = d.group_id[idx]
         new_tid = d.time_id[idx]
         new_cid = d.cohort_id === nothing ? nothing : d.cohort_id[idx]
+        new_tl = d.time_labels === nothing ? nothing : d.time_labels[idx]
     elseif method == :interpolate
         for g in 1:d.n_groups
             gidx = findall(d.group_id .== g)
@@ -299,6 +300,7 @@ function fix(d::PanelData{T}; method::Symbol=:listwise) where {T}
         new_gid = copy(d.group_id)
         new_tid = copy(d.time_id)
         new_cid = d.cohort_id === nothing ? nothing : copy(d.cohort_id)
+        new_tl = d.time_labels === nothing ? nothing : copy(d.time_labels)
     elseif method == :mean
         for g in 1:d.n_groups
             gidx = findall(d.group_id .== g)
@@ -317,6 +319,7 @@ function fix(d::PanelData{T}; method::Symbol=:listwise) where {T}
         new_gid = copy(d.group_id)
         new_tid = copy(d.time_id)
         new_cid = d.cohort_id === nothing ? nothing : copy(d.cohort_id)
+        new_tl = d.time_labels === nothing ? nothing : copy(d.time_labels)
     end
 
     # Drop constant columns
@@ -330,7 +333,7 @@ function fix(d::PanelData{T}; method::Symbol=:listwise) where {T}
             @warn "Dropping constant column '$(d.varnames[j])'"
         end
     end
-    isempty(keep_cols) && throw(ArgumentError("All columns constant after fixing — no data remaining"))
+    isempty(keep_cols) && throw(DataValidationError("All columns constant after fixing — no data remaining"))
 
     kept_names = d.varnames[keep_cols]
     sub_vd = Dict(k => v for (k, v) in d.vardesc if k in kept_names)
@@ -341,7 +344,7 @@ function fix(d::PanelData{T}; method::Symbol=:listwise) where {T}
     PanelData{T}(new_mat[:, keep_cols], kept_names, d.frequency, d.tcode[keep_cols],
                   new_gid, new_tid, new_cid, copy(d.group_names),
                   d.n_groups, length(kept_names), n_new, balanced,
-                  copy(d.desc), sub_vd, copy(d.source_refs))
+                  d.desc, sub_vd, copy(d.source_refs), new_tl)
 end
 
 """
@@ -373,7 +376,7 @@ function fix(d::CrossSectionData{T}; method::Symbol=:listwise) where {T}
     if effective == :listwise
         good = [all(x -> !isnan(x), @view(mat[i, :])) for i in 1:N_obs]
         idx = findall(good)
-        isempty(idx) && throw(ArgumentError("No rows remaining after listwise deletion"))
+        isempty(idx) && throw(DataValidationError("No rows remaining after listwise deletion"))
         n_dropped = N_obs - length(idx)
         if n_dropped > 0
             @info "Note: $n_dropped observations with missing values excluded (effective sample N = $(length(idx)))."
@@ -406,7 +409,7 @@ function fix(d::CrossSectionData{T}; method::Symbol=:listwise) where {T}
             @warn "Dropping constant column '$(d.varnames[j])'"
         end
     end
-    isempty(keep_cols) && throw(ArgumentError("All columns constant after fixing — no data remaining"))
+    isempty(keep_cols) && throw(DataValidationError("All columns constant after fixing — no data remaining"))
 
     kept_names = d.varnames[keep_cols]
     sub_vd = Dict(k => v for (k, v) in d.vardesc if k in kept_names)
@@ -450,7 +453,7 @@ function dropna(d::TimeSeriesData{T}; vars::Union{Vector{String},Nothing}=nothin
         good = [all(isfinite, @view(mat[i, cidx])) for i in 1:d.T_obs]
     end
     idx = findall(good)
-    isempty(idx) && throw(ArgumentError("All rows contain NaN or Inf — no data remaining"))
+    isempty(idx) && throw(DataValidationError("All rows contain NaN or Inf — no data remaining"))
     new_dates = isempty(d.dates) ? nothing : d.dates[idx]
     TimeSeriesData(mat[idx, :];
                    varnames=copy(d.varnames),
@@ -475,18 +478,19 @@ function dropna(d::PanelData{T}; vars::Union{Vector{String},Nothing}=nothing) wh
         good = [all(isfinite, @view(mat[i, cidx])) for i in 1:d.T_obs]
     end
     idx = findall(good)
-    isempty(idx) && throw(ArgumentError("All rows contain NaN or Inf — no data remaining"))
+    isempty(idx) && throw(DataValidationError("All rows contain NaN or Inf — no data remaining"))
 
     new_gid = d.group_id[idx]
     new_tid = d.time_id[idx]
     new_cid = d.cohort_id === nothing ? nothing : d.cohort_id[idx]
+    new_tl = d.time_labels === nothing ? nothing : d.time_labels[idx]
     obs_per_group = [count(==(g), new_gid) for g in 1:d.n_groups]
     balanced = length(obs_per_group) > 0 && all(==(obs_per_group[1]), obs_per_group)
 
     PanelData{T}(mat[idx, :], copy(d.varnames), d.frequency, copy(d.tcode),
                   new_gid, new_tid, new_cid, copy(d.group_names),
                   d.n_groups, d.n_vars, length(idx), balanced,
-                  copy(d.desc), copy(d.vardesc), copy(d.source_refs))
+                  d.desc, copy(d.vardesc), copy(d.source_refs), new_tl)
 end
 
 function dropna(d::CrossSectionData{T}; vars::Union{Vector{String},Nothing}=nothing) where {T}
@@ -501,7 +505,7 @@ function dropna(d::CrossSectionData{T}; vars::Union{Vector{String},Nothing}=noth
         good = [all(isfinite, @view(mat[i, cidx])) for i in 1:d.N_obs]
     end
     idx = findall(good)
-    isempty(idx) && throw(ArgumentError("All rows contain NaN or Inf — no data remaining"))
+    isempty(idx) && throw(DataValidationError("All rows contain NaN or Inf — no data remaining"))
     CrossSectionData(mat[idx, :];
                      varnames=copy(d.varnames),
                      obs_id=d.obs_id[idx],
@@ -559,12 +563,13 @@ function keeprows(d::PanelData{T}, idx::Vector{Int}) where {T}
     new_gid = d.group_id[idx]
     new_tid = d.time_id[idx]
     new_cid = d.cohort_id === nothing ? nothing : d.cohort_id[idx]
+    new_tl = d.time_labels === nothing ? nothing : d.time_labels[idx]
     obs_per_group = [count(==(g), new_gid) for g in 1:d.n_groups]
     balanced = length(obs_per_group) > 0 && all(==(obs_per_group[1]), obs_per_group)
     PanelData{T}(d.data[idx, :], copy(d.varnames), d.frequency, copy(d.tcode),
                   new_gid, new_tid, new_cid, copy(d.group_names),
                   d.n_groups, d.n_vars, length(idx), balanced,
-                  copy(d.desc), copy(d.vardesc), copy(d.source_refs))
+                  d.desc, copy(d.vardesc), copy(d.source_refs), new_tl)
 end
 
 function keeprows(d::CrossSectionData{T}, mask::BitVector) where {T}
@@ -591,41 +596,79 @@ end
 """
     validate_for_model(d::AbstractMacroData, model_type::Symbol)
 
-Check that data is compatible with the specified model type. Throws `ArgumentError` on mismatch.
+Check that `d` is compatible with the specified model type. Throws
+[`DataValidationError`](@ref) when data dimensions or container kind do not
+match the model's requirements, and `ArgumentError` when `model_type` is unknown.
 
-# Model types requiring multivariate data (n_vars ≥ 2)
-`:var`, `:vecm`, `:bvar`, `:factors`, `:dynamic_factors`, `:gdfm`
-
-# Model types requiring univariate data (n_vars == 1)
-`:arima`, `:ar`, `:ma`, `:arma`, `:arch`, `:garch`, `:egarch`, `:gjr_garch`, `:sv`,
-`:hp_filter`, `:hamilton_filter`, `:beveridge_nelson`, `:baxter_king`, `:boosted_hp`,
-`:adf`, `:kpss`, `:pp`, `:za`, `:ngperron`
-
-# Model types accepting any dimensionality
-`:lp`, `:lp_iv`, `:smooth_lp`, `:state_lp`, `:propensity_lp`, `:gmm`
+# Model categories
+- **Multivariate time series** (`n_vars ≥ 2`): `:var`, `:vecm`, `:bvar`, `:favar`,
+  `:tvp_var`, `:qvar`, `:factors`, `:dynamic_factors`, `:gdfm`, `:fhlz`, `:nowcast`,
+  `:svar`, `:dsge`, `:bayesian_dsge`, `:dsge_var`, `:johansen`, `:granger`
+- **Univariate time series** (`n_vars == 1`): `:arima`, `:ar`, `:ma`, `:arma`, `:sarima`,
+  `:arch`, `:garch`, `:egarch`, `:gjr_garch`, `:sv`, `:hp_filter`, `:hamilton_filter`,
+  `:beveridge_nelson`, `:baxter_king`, `:boosted_hp`, `:bk_filter`, `:bn_filter`,
+  `:adf`, `:kpss`, `:pp`, `:za`, `:ngperron`, `:fourier_adf`, `:fourier_kpss`,
+  `:gls_adf`, `:ers`, `:lm_unitroot`, `:star`, `:threshold`, `:markov_switching`,
+  `:gar`, `:spectral`
+- **Panel models** (`PanelData` required): `:xtreg`, `:xtlogit`, `:xtprobit`, `:xtiv`,
+  `:xtgmm`, `:xtabond`, `:pvar`, `:did`, `:lpdid`, `:pmg`, `:panel_coint`, `:pedroni`,
+  `:westerlund`, `:kao`, `:fisher_johansen`, `:panic`, `:pesaran_cips`, `:moon_perron`,
+  `:dh_causality`
+- **Cross-sectional / regression models** (`n_vars ≥ 2`): `:ols`, `:reg`, `:wls`, `:iv`,
+  `:logit`, `:probit`, `:ologit`, `:oprobit`, `:mlogit`, `:poisson`, `:negbin`, `:tobit`,
+  `:heckman`, `:qreg`, `:robust_reg`, `:rdd`, `:sur`, `:sls3`, `:nonparametric`
+- **Flexible models** (any dimensionality): `:lp`, `:lp_iv`, `:smooth_lp`, `:state_lp`,
+  `:propensity_lp`, `:local_projection`, `:gmm`, `:ardl`, `:midas`, `:cointreg`
 
 # Examples
 ```julia
 d = TimeSeriesData(randn(100, 3))
 validate_for_model(d, :var)    # OK
-validate_for_model(d, :arima)  # throws ArgumentError
+validate_for_model(d, :arima)  # throws DataValidationError
 ```
 """
 function validate_for_model(d::AbstractMacroData, model_type::Symbol)
     n = nvars(d)
 
-    multivariate = (:var, :vecm, :bvar, :factors, :dynamic_factors, :gdfm)
-    univariate = (:arima, :ar, :ma, :arma, :arch, :garch, :egarch, :gjr_garch, :sv,
-                  :hp_filter, :hamilton_filter, :beveridge_nelson, :baxter_king, :boosted_hp,
-                  :adf, :kpss, :pp, :za, :ngperron)
-    flexible = (:lp, :lp_iv, :smooth_lp, :state_lp, :propensity_lp, :gmm)
+    multivariate = (
+        :var, :vecm, :bvar, :favar, :tvp_var, :qvar, :factors, :dynamic_factors,
+        :gdfm, :fhlz, :nowcast, :svar, :dsge, :bayesian_dsge, :dsge_var,
+        :johansen, :granger,
+    )
+    univariate = (
+        :arima, :ar, :ma, :arma, :sarima, :arch, :garch, :egarch, :gjr_garch, :sv,
+        :hp_filter, :hamilton_filter, :beveridge_nelson, :baxter_king, :boosted_hp,
+        :bk_filter, :bn_filter, :adf, :kpss, :pp, :za, :ngperron,
+        :fourier_adf, :fourier_kpss, :gls_adf, :ers, :lm_unitroot,
+        :star, :threshold, :markov_switching, :gar, :spectral,
+    )
+    panel = (
+        :xtreg, :xtlogit, :xtprobit, :xtiv, :xtgmm, :xtabond, :pvar, :did, :lpdid,
+        :pmg, :panel_coint, :pedroni, :westerlund, :kao, :fisher_johansen,
+        :panic, :pesaran_cips, :moon_perron, :dh_causality,
+    )
+    regression = (
+        :ols, :reg, :wls, :iv, :logit, :probit, :ologit, :oprobit, :mlogit,
+        :poisson, :negbin, :tobit, :heckman, :qreg, :robust_reg, :rdd,
+        :sur, :sls3, :nonparametric,
+    )
+    flexible = (
+        :lp, :lp_iv, :smooth_lp, :state_lp, :propensity_lp, :local_projection,
+        :gmm, :ardl, :midas, :cointreg,
+    )
 
     if model_type ∈ multivariate
-        n < 2 && throw(ArgumentError(
+        n < 2 && throw(DataValidationError(
             "Model :$model_type requires multivariate data (n_vars ≥ 2), got n_vars=$n"))
     elseif model_type ∈ univariate
-        n != 1 && throw(ArgumentError(
+        n != 1 && throw(DataValidationError(
             "Model :$model_type requires univariate data (n_vars == 1), got n_vars=$n"))
+    elseif model_type ∈ panel
+        d isa PanelData || throw(DataValidationError(
+            "Model :$model_type requires PanelData, got $(typeof(d))"))
+    elseif model_type ∈ regression
+        n < 2 && throw(DataValidationError(
+            "Model :$model_type requires at least 2 variables (outcome + regressor), got n_vars=$n"))
     elseif model_type ∉ flexible
         throw(ArgumentError("Unknown model type :$model_type"))
     end

@@ -291,8 +291,8 @@ const _suppress_warnings = M._suppress_warnings
         @test dates(ts)[1] == "e1"
         @test_throws ArgumentError set_dates!(ts, ["a"])
 
-        # set_desc!
-        set_desc!(ts, "test description")
+        # set_desc! / with_desc
+        ts = set_desc!(ts, "test description")
         @test desc(ts) == "test description"
 
         # set_vardesc! single
@@ -521,7 +521,7 @@ const _suppress_warnings = M._suppress_warnings
         @test_throws ArgumentError apply_tcode(y, 8)
 
         # Error: non-positive for tcode >= 4
-        @test_throws ArgumentError apply_tcode([-1.0, 2.0, 3.0], 4)
+        @test_throws DataValidationError apply_tcode([-1.0, 2.0, 3.0], 4)
     end
 
     @testset "transform.jl — apply_tcode TimeSeriesData" begin

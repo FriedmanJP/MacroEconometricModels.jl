@@ -751,7 +751,9 @@ const _V110_TABLE_TYPES = (
 for MT in _V110_TABLE_TYPES
     @eval Tables.istable(::Type{<:$MT}) = true
     @eval Tables.columnaccess(::Type{<:$MT}) = true
+    @eval Tables.rowaccess(::Type{<:$MT}) = true
     @eval Tables.columns(m::$MT) = _coef_nt(m)
+    @eval Tables.rows(m::$MT) = Tables.rows(Tables.columns(m))
     @eval Tables.schema(m::$MT) = Tables.schema(_coef_nt(m))
 end
 
@@ -1178,24 +1180,29 @@ _tabular(x::DynamicRISolution) = long_table(x)
 _tabular(x::RIDiscreteChoiceSolution) = long_table(x)
 
 _csv_cell(::Missing) = ""
+_csv_cell(::Nothing) = ""
 _csv_cell(x::Real) = string(x)
 function _csv_cell(x)
     s = string(x)
-    return (occursin(',', s) || occursin('"', s) || occursin('\n', s)) ?
+    return (occursin(',', s) || occursin('"', s) || occursin('\n', s) || occursin('\r', s)) ?
         '"' * replace(s, '"' => "\"\"") * '"' : s
 end
 
 """
     write_csv(result, path) -> path
 
-Write a result to a comma-separated file at `path`. Coefficient-bearing models
-(`RegModel`, `LogitModel`, the PanelReg family, `MarginalEffects`, `DIDResult`, …) are
-written as their coefficient table; array-valued results (`ImpulseResponse`, `FEVD`,
-`LPImpulseResponse`, forecasts) are written as their [`long_table`](@ref). Any other
-Tables.jl-compatible object (a `DataFrame`, a `NamedTuple` of vectors) is written as-is.
+Write a result or data container to an RFC-4180 comma-separated file at `path`.
+Coefficient-bearing models (`RegModel`, `LogitModel`, the PanelReg family,
+`MarginalEffects`, `DIDResult`, …) are written as their coefficient table;
+data containers (`TimeSeriesData`, `PanelData`, `CrossSectionData`, `IOData`,
+`DataSummary`, `DataDiagnostic`) are written as their tabular columns; array-valued
+results (`ImpulseResponse`, `FEVD`, `LPImpulseResponse`, forecasts) are written as
+their [`long_table`](@ref). Any other Tables.jl-compatible object (a `DataFrame`,
+a `NamedTuple` of vectors) is written as-is.
 
-The header row is the column names; string cells containing a comma, quote, or newline
-are quoted. Uses the stdlib `DelimitedFiles`/`Base` I/O — no CSV.jl dependency.
+Header names and cell values containing a comma, double quote, carriage return, or
+newline are quoted per RFC 4180 with embedded double quotes doubled (`""`). Uses
+pure `Base` I/O — no `CSV.jl` or `DelimitedFiles` dependency.
 
 ```julia
 m = estimate_reg(y, X)
@@ -1211,7 +1218,7 @@ function write_csv(result, path::AbstractString)
     vecs = [Tables.getcolumn(tbl, nm) for nm in colnames]
     nrow = isempty(vecs) ? 0 : length(vecs[1])
     open(path, "w") do io
-        println(io, join(colnames, ","))
+        println(io, join((_csv_cell(nm) for nm in colnames), ","))
         for i in 1:nrow
             println(io, join((_csv_cell(v[i]) for v in vecs), ","))
         end

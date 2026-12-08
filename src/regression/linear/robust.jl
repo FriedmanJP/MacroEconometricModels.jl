@@ -393,34 +393,3 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
             "method" => String(method), "maxiter" => maxiter,
             "tol" => Float64(tol), "scale_update" => String(scale_update))))
 end
-
-# Convenience: estimate directly from a CrossSectionData response/regressor selection.
-"""
-    estimate_robust(d::CrossSectionData, y::Union{Symbol,String,Int},
-                    xs::Vector; add_intercept=true, kwargs...) -> RobustRegModel
-
-Fit robust regression from a [`CrossSectionData`](@ref) container, selecting the response
-column `y` and regressor columns `xs` by name or index. An intercept column is prepended
-when `add_intercept=true`.
-"""
-function estimate_robust(d::CrossSectionData{T}, y::Union{Symbol,String,Int},
-                         xs::AbstractVector; add_intercept::Bool=true,
-                         kwargs...) where {T<:AbstractFloat}
-    _colidx(v::Int) = v
-    _colidx(v) = (i = findfirst(==(String(v)), d.varnames);
-                  i === nothing ? throw(ArgumentError("column $v not found")) : i)
-    yi = _colidx(y)
-    depname = d.varnames[yi]
-    xis = Int[_colidx(v) for v in xs]
-    yv = Vector{T}(d.data[:, yi])
-    Xcore = Matrix{T}(d.data[:, xis])
-    xnames = String[d.varnames[j] for j in xis]
-    if add_intercept
-        Xmat = hcat(ones(T, size(Xcore, 1)), Xcore)
-        vn = vcat("(Intercept)", xnames)
-    else
-        Xmat = Xcore
-        vn = xnames
-    end
-    estimate_robust(yv, Xmat; varnames=vn, depvar=depname, kwargs...)
-end

@@ -306,5 +306,5 @@ function _load_panel_example(d::Dict)
     return PanelData{Float64}(mat, varnames, freq, ones(Int, n_vars),
                               group_id, time_id, nothing, country_codes,
                               n_countries, n_vars, n_total, true,
-                              [ds], vardesc_dict, sr)
+                              ds, vardesc_dict, sr, nothing)
 end

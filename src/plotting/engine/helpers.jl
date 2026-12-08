@@ -385,7 +385,8 @@ dates, so the axis stays numeric rather than fabricating one.
 """
 function _date_axis_labels(d::TimeSeriesData)
     dts = dates(d)
-    isempty(dts) ? nothing : dts
+    isempty(dts) && return nothing
+    dts isa Vector{String} ? dts : String[string(x) for x in dts]
 end
 
 # =============================================================================
