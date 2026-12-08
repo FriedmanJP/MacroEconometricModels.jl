@@ -476,7 +476,7 @@ export long_table, write_csv                 # Tables.jl-compatible tidy exports
 export coef_table                            # Configurable CI coefficient table (#936)
 export DEFAULT_CI_MACRO, DEFAULT_CI_MICRO, DEFAULT_QUANTILES_MACRO, DEFAULT_QUANTILES_MICRO, default_ci_level
 export ReproManifest, capture_manifest, reproduce, ReproReport   # reproducibility manifest (#345)
-export save_model, load_model, model_info, SERIALIZATION_FORMAT_VERSION  # versioned serialization (#347, #785)
+export save_model, load_model, model_info, list_bundle_keys, SERIALIZATION_FORMAT_VERSION  # versioned serialization (#347, #785, #1008)
 export point_estimate, has_uncertainty, uncertainty_bounds
 export set_display_backend, get_display_backend, with_display_backend
 export default_abstol, default_reltol
@@ -999,5 +999,5 @@ export warranty, conditions
 export MitBlock
 export blanchard_nk_spec
 
-# Non-exported public contract symbols (Julia 1.11+ `public`, J13-09)
-public X13
+# Non-exported public contract symbols (Julia 1.11+ `public`, J13-09, INFRA-01)
+public X13, serial_fields, serial_construct

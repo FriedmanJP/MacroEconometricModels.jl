@@ -547,8 +547,10 @@ end
     @test Distributions.cov(mvn2) ≈ Distributions.cov(mvn) atol=1e-14
     @test logpdf(mvn2, [0.4, 0.3]) ≈ logpdf(mvn, [0.4, 0.3]) atol=1e-13
 
+    # INFRA-01 (#1008): MixtureModel is now supported; user-defined <: Distribution still rejected
     mix = MixtureModel([Normal(), Normal(1, 1)])
-    @test_throws SerializationError ser(mix)
+    mix2 = deser(ser(mix))
+    @test mix2 isa MixtureModel && probs(mix2) ≈ probs(mix) && length(components(mix2)) == 2
     err = try
         ser(DSER05DummyDist())
         nothing
@@ -1714,7 +1716,10 @@ _dser12_load_and_ss(p) = steady_state(load_model(p))
 
 function _dser12_patch_symexpr(container; kind=nothing, val=nothing)
     c = deepcopy(container)
-    eq = c["payload"]["ir"]["blocks"][1]["equations"][1]
+    blocks = c["payload"]["ir"]["blocks"]
+    blk = blocks isa AbstractDict ? blocks["data"][1] : blocks[1]
+    eqs = blk["equations"]
+    eq = eqs isa AbstractDict ? eqs["data"][1] : eqs[1]
     lhs = eq["lhs"]
     if kind !== nothing
         lhs["kind"] = kind

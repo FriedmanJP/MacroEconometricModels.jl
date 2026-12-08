@@ -528,7 +528,7 @@ end
     @test pr2 isa Pair && pr2.first === :K
 
     @test deser(ser(_MEM._ks_budget)) === _MEM._ks_budget
-    @test ser(x -> x) === nothing   # anonymous; owning type decides (DSER-06)
+    @test_throws SerializationError ser(x -> x)   # INFRA-01 (#1008): strict anonymous closure rejection
 
     using SparseArrays
     S = sprand(Xoshiro(759), 8, 8, 0.3)
@@ -843,7 +843,9 @@ end
 
         # pre-RSER-12 container: no "note" key
         oldp = joinpath(mktempdir(), "old.jld2")
-        _MEM._write_model_container(oldp, _MEM._build_container(m))
+        c_old = _MEM._build_container(m)
+        delete!(c_old, "note")
+        _MEM._write_model_container(oldp, c_old)
         @test _deep_equal(load_model(oldp), m)
         old_info = model_info(oldp)
         @test old_info["note"] == ""
@@ -1294,6 +1296,7 @@ end
     end
 end
 
+
 @testset "Wave-5 serialization coverage (#889,#890,#898,#899)" begin
     # QFM-07 (#889): GrowthAtRiskResult & QFM FactorForecast
     X_gar = randn(Xoshiro(889), 60, 8)
@@ -1359,4 +1362,220 @@ end
         end
     end
 end
+
+# =============================================================================
+# INFRA-01 (#1008): group-structured JLD2, O(1) model_info, SHA-256,
+# atomic writes, strict closures & expanded codecs
+# =============================================================================
+
+@testset "INFRA-01 (#1008): v2 group-structured container, SHA-256, atomic writes & expanded codecs" begin
+    rng = Xoshiro(1008)
+    Y = randn(rng, 80, 2)
+    m = estimate_var(Y, 2)
+    post = estimate_bvar(Y, 2; n_draws=30, seed=1008)
+    ir = irf(m, 4)
+
+    @testset "Group-structured JLD2 layout & single-copy ReproManifest" begin
+        p = joinpath(mktempdir(), "single_bvar.jld2")
+        save_model(post, p; note="infra-01-single")
+        _MEM.JLD2.jldopen(p, "r") do f
+            @test haskey(f, "header")
+            @test haskey(f, "payload")
+            @test !haskey(f, "container")
+            hdr = f["header"]
+            pay = f["payload"]
+            @test hdr["format_version"] == 2
+            @test hdr["type"] == "BVARPosterior"
+            @test hdr["manifest"] isa AbstractDict
+            @test hdr["manifest"]["seed"] == 1008
+            @test !haskey(pay, "manifest")
+            @test haskey(hdr, "payload_sha256")
+            @test length(hdr["payload_sha256"]) == 64
+        end
+        post2 = load_model(p)
+        @test typeof(post2) === typeof(post)
+        @test post2.manifest.seed == 1008
+        @test _deep_equal(post2, post)
+    end
+
+    @testset "O(1) model_info survives raw payload corruption & SHA-256 detects tampering" begin
+        p = joinpath(mktempdir(), "tamper.jld2")
+        save_model(m, p; note="integrity-test")
+        # Tamper a numeric value inside f["payload"] without updating header["payload_sha256"]
+        hdr, pay = _MEM.JLD2.jldopen(p, "r") do f
+            f["header"], f["payload"]
+        end
+        pay_bad = deepcopy(pay)
+        pay_bad["aic"] = pay_bad["aic"] + 123.45
+        _MEM.JLD2.jldopen(p, "w") do f
+            f["header"] = hdr
+            f["payload"] = pay_bad
+        end
+        # O(1) header inspection still succeeds
+        info = model_info(p)
+        @test info["type"] == "VARModel"
+        @test info["note"] == "integrity-test"
+        # Default load detects SHA-256 mismatch
+        @test_throws SerializationError load_model(p)
+        # Explicit opt-out loads the tampered value
+        m_bypass = load_model(p; verify_integrity=false)
+        @test m_bypass.aic ≈ m.aic + 123.45
+
+        # Completely corrupt payload dataset (raw bytes) — model_info still reads only f["header"]
+        _MEM.JLD2.jldopen(p, "w") do f
+            f["header"] = hdr
+            f["payload"] = UInt8[0xde, 0xad, 0xbe, 0xef]
+        end
+        info2 = model_info(p)
+        @test info2["type"] == "VARModel"
+        @test info2["note"] == "integrity-test"
+        @test_throws SerializationError load_model(p)
+    end
+
+    @testset "Selective bundle loading & list_bundle_keys" begin
+        bp = joinpath(mktempdir(), "sel_bundle.jld2")
+        save_model(Dict("var" => m, "irf" => ir, "bvar" => post), bp; note="sel-test")
+        @test list_bundle_keys(bp) == ["bvar", "irf", "var"]
+
+        # Corrupt sibling entry ("bvar") payload directly on disk
+        _MEM.JLD2.jldopen(bp, "r+") do f
+            delete!(f, "entries/bvar/payload")
+            f["entries/bvar/payload"] = "corrupted-sibling"
+        end
+        # O(1) header inspection & key listing succeed
+        @test list_bundle_keys(bp) == ["bvar", "irf", "var"]
+        @test model_info(bp)["bundle"] === true
+        # Selective load of uncorrupted entry succeeds without reading sibling payload
+        m_sel = load_model(bp, "var")
+        @test typeof(m_sel) === typeof(m)
+        @test _deep_equal(m_sel, m)
+        ir_sel = load_model(bp, "irf")
+        @test _deep_equal(ir_sel, ir)
+        # Missing key and corrupted entry throw SerializationError
+        @test_throws SerializationError load_model(bp, "nonexistent")
+        @test_throws SerializationError load_model(bp, "bvar")
+        @test_throws SerializationError load_model(bp)
+
+        # list_bundle_keys and 2-arg load_model reject single-object files
+        sp = joinpath(mktempdir(), "single.jld2")
+        save_model(m, sp)
+        @test_throws SerializationError list_bundle_keys(sp)
+        @test_throws SerializationError load_model(sp, "var")
+    end
+
+    @testset "Atomic writes preserve existing file on failed save" begin
+        p = joinpath(mktempdir(), "atomic.jld2")
+        save_model(m, p; note="original-good")
+        @test_throws SerializationError save_model(3.14, p)
+        @test_throws SerializationError save_model(Dict("ok" => m, "bad" => (x -> x + 1)), p)
+        # Original file must remain intact and loadable
+        @test model_info(p)["note"] == "original-good"
+        @test _deep_equal(load_model(p), m)
+    end
+
+    @testset "Strict anonymous-closure rejection" begin
+        @test_throws SerializationError _MEM._ser_field(x -> x + 1)
+        @test_throws SerializationError _MEM._ser_field(Dict(:f => (x -> 2x)))
+        @test_throws SerializationError _MEM._ser_field(Any[x -> x^2])
+        # Named functions from loaded stdlib/package modules round-trip cleanly
+        for f in (sin, _MEM.estimate_var)
+            enc = _MEM._ser_field(f)
+            _MEM._assert_plain_payload(enc)
+            @test _MEM._deser_field(enc) === f
+        end
+    end
+
+    @testset "Exact-type round-trips: typed containers, stdlib types, distributions & GlobalRef" begin
+        _Dt = _MEM.Dates
+        _Di = _MEM.Distributions
+        _SF = _MEM.SpecialFunctions
+        rt(x) = begin
+            enc = _MEM._ser_field(x)
+            _MEM._assert_plain_payload(enc)
+            _MEM._deser_field(enc)
+        end
+
+        # Typed containers & empty typed arrays/dicts
+        d_mat = Dict{Symbol,Matrix{Float64}}(:a => [1.0 2.0; 3.0 4.0], :b => [5.0;;])
+        d_mat2 = rt(d_mat)
+        @test typeof(d_mat2) === Dict{Symbol,Matrix{Float64}}
+        @test d_mat2 == d_mat
+
+        d_empty = Dict{Symbol,Vector{Float32}}()
+        d_empty2 = rt(d_empty)
+        @test typeof(d_empty2) === Dict{Symbol,Vector{Float32}}
+        @test isempty(d_empty2)
+
+        v_empty = Vector{Float32}()
+        @test typeof(rt(v_empty)) === Vector{Float32}
+
+        v_sym = Vector{Pair{Symbol,Float64}}()
+        @test typeof(rt(v_sym)) === Vector{Pair{Symbol,Float64}}
+
+        # Dates, ranges, sets, SubArray, LinearAlgebra wrappers
+        dt = _Dt.Date(2026, 12, 9)
+        @test rt(dt) === dt
+        dtm = _Dt.DateTime(2026, 12, 9, 3, 15, 0)
+        @test rt(dtm) === dtm
+        sr = 1:3:19
+        @test rt(sr) === sr
+        lr = LinRange(0.0, 1.0, 7)
+        @test rt(lr) == lr && typeof(rt(lr)) === typeof(lr)
+        srl = 0.0:0.25:1.5
+        @test rt(srl) == srl
+        st = Set{Symbol}([:a, :b, :c])
+        st2 = rt(st)
+        @test typeof(st2) === Set{Symbol} && st2 == st
+        A = [2.0 0.5; 0.5 3.0]
+        @test rt(view(A, 1:2, 1:1)) == collect(view(A, 1:2, 1:1))
+        @test rt(Symmetric(A)) == Symmetric(A) && rt(Symmetric(A)) isa Symmetric
+        @test rt(Hermitian(A)) == Hermitian(A) && rt(Hermitian(A)) isa Hermitian
+        @test rt(Diagonal([1.0, 2.0])) == Diagonal([1.0, 2.0]) && rt(Diagonal([1.0, 2.0])) isa Diagonal
+        @test rt(A') == A' && rt(A') isa Adjoint
+        @test rt(transpose(A)) == transpose(A) && rt(transpose(A)) isa Transpose
+
+        # Expanded Distributions (univariate, multivariate, matrix-variate, mixture)
+        dists = _Di.Distribution[
+            _Di.MvNormal([0.0, 1.0], [2.0 0.3; 0.3 1.5]),
+            _Di.Wishart(5.0, [2.0 0.2; 0.2 1.0]),
+            _Di.InverseWishart(6.0, [2.0 0.2; 0.2 1.0]),
+            _Di.Dirichlet([1.5, 2.5, 3.0]),
+            _Di.LKJ(3, 2.0),
+            _Di.Chisq(4.0),
+            _Di.FDist(3.0, 10.0),
+            _Di.Laplace(0.0, 1.5),
+            _Di.Logistic(1.0, 2.0),
+            _Di.Weibull(1.5, 2.0),
+            _Di.Pareto(2.0, 1.0),
+            _Di.MixtureModel([_Di.Normal(-1.0, 0.5), _Di.Normal(2.0, 1.0)], [0.3, 0.7]),
+        ]
+        if isdefined(_Di, :SkewNormal)
+            push!(dists, _Di.SkewNormal(0.0, 1.0, 2.0))
+        end
+        for dist in dists
+            d2 = rt(dist)
+            @test typeof(d2).name === typeof(dist).name
+            if dist isa _Di.UnivariateDistribution
+                @test _Di.params(d2) == _Di.params(dist)
+            elseif dist isa _Di.MvNormal
+                @test _Di.mean(d2) ≈ _Di.mean(dist)
+                @test _Di.cov(d2) ≈ _Di.cov(dist)
+            elseif dist isa _Di.MixtureModel
+                @test _Di.probs(d2) ≈ _Di.probs(dist)
+                @test length(_Di.components(d2)) == length(_Di.components(dist))
+            end
+        end
+
+        # GlobalRef resolution from non-Main modules (Distributions, SpecialFunctions, Statistics)
+        for gr in (GlobalRef(_Di, :Normal),
+                   GlobalRef(_SF, :gamma),
+                   GlobalRef(Statistics, :mean))
+            ex = Expr(:call, gr, :x)
+            ex2 = rt(ex)
+            @test ex2 == ex
+            @test ex2.args[1] === gr
+        end
+    end
+end
+
 

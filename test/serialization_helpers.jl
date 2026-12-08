@@ -53,10 +53,11 @@ function _deep_equal(a, b)
     return isequal(a, b)
 end
 
-# True when `_from_serializable` for `T` is the generic `where {T}` method,
-# not an explicit override (those bind `Type{Concrete}` and are not UnionAll).
+# True when `_from_serializable` and `serial_construct` for `T` are the generic
+# `where {T}` methods, not explicit overrides.
 _from_serializable_is_generic(::Type{T}) where {T} =
-    which(_MEM._from_serializable, Tuple{Type{T}, AbstractDict, Int}).sig isa UnionAll
+    which(_MEM._from_serializable, Tuple{Type{T}, AbstractDict, Int}).sig isa UnionAll &&
+    which(_MEM.serial_construct, Tuple{Type{T}, NamedTuple}).sig isa UnionAll
 
 # Keyword-constructor detector: a registered type with only the generic
 # `_from_serializable` must rebuild from positional field values.

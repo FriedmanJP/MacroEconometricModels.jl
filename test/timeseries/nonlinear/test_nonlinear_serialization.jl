@@ -40,7 +40,7 @@ end
     end
 
     @testset "MSRegModel" begin
-        @test !_from_serializable_is_generic(MSRegModel)
+        @test _from_serializable_is_generic(MSRegModel)
         y = randn(Xoshiro(415), 90)
         m = estimate_ms_ar(y, 1; k_regimes=2)
         m2 = _assert_roundtrip(m)

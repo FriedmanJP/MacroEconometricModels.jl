@@ -393,9 +393,12 @@ end
         c = _MEM._build_container(model)
         @test c["format_version"] == 2
         payload = c["payload"]
-        for k in ("boot_irf", "boot_lower", "boot_upper", "boot_draws", "manifest")
+        for k in ("boot_irf", "boot_lower", "boot_upper", "boot_draws")
             @test haskey(payload, k)
         end
+        # INFRA-01 (#1008): manifest stored once in header, never duplicated in payload
+        @test haskey(c, "manifest")
+        @test !haskey(payload, "manifest")
         delete!(payload, "boot_irf")
         @test_throws _MEM.SerializationError _MEM._reconstruct_from_container(c)
     end

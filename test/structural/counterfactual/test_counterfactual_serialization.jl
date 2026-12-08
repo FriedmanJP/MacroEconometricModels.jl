@@ -214,7 +214,8 @@ end
         ce = extra.ce_d
         @test ce.Theta_x_draws isa Vector{<:Array{<:AbstractFloat,3}}
         payload = _MEM._to_serializable(ce)
-        @test payload["Theta_x"][1] isa AbstractMatrix
+        @test payload["Theta_x"]["__typed_array__"] === true
+        @test payload["Theta_x"]["data"][1] isa AbstractMatrix
         ce2 = _assert_roundtrip(ce)
         @test ce2.Theta_x_draws isa Vector{<:Array{<:AbstractFloat,3}}
         @test size(ce2.Theta_x_draws[1]) == size(ce.Theta_x_draws[1])
@@ -259,7 +260,8 @@ end
                                           reshape([0.11, 0.13], 2, 1),
                                           [-1.2, -1.3], -11.0, menus2, 0.28, 3)
         payload = _MEM._to_serializable(mb)
-        @test payload["menu_draws"][1]["__struct__"] == "PolicyCausalEffects"
+        @test payload["menu_draws"]["__typed_array__"] === true
+        @test payload["menu_draws"]["data"][1]["__struct__"] == "PolicyCausalEffects"
         orig = _MEM._suppress_warnings() do
             model_average([mb, mb_alt], [0.6, 0.4]; n_pool=30,
                           rng=Xoshiro(7835))

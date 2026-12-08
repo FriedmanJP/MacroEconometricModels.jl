@@ -111,7 +111,7 @@ end
         @test band2.sets == band.sets
         @test band2.lower == band.lower
         payload = _MEM._to_serializable(band)
-        @test payload["sets"] isa AbstractArray
+        @test payload["sets"] isa AbstractDict && get(payload["sets"], "__typed_array__", false) === true
         @test eltype(eltype(band2.sets[1, 1])) === Float64
     end
 
