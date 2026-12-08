@@ -655,7 +655,7 @@ Fields:
 - `varnames::Vector{String}` — variable display names
 - `shock_name::String` — name of the shocked variable
 """
-struct OccBinIRF{T<:AbstractFloat}
+struct OccBinIRF{T<:AbstractFloat} <: AbstractImpulseResponse
     linear::Matrix{T}
     piecewise::Matrix{T}
     regime_history::Matrix{Int}

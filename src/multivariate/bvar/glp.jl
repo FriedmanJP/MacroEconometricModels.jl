@@ -83,7 +83,7 @@ Result of the Giannone-Lenza-Primiceri hierarchical hyperparameter optimization.
 A result with `converged == false` must not be treated as an estimate: that is exactly how
 a wildly out-of-range shrinkage value gets reported downstream as if it were selected.
 """
-struct GLPHyperparameters{T<:AbstractFloat}
+struct GLPHyperparameters{T<:AbstractFloat} <: AbstractPrior
     hyper::MinnesotaHyperparameters{T}
     log_ml::T
     log_posterior::T

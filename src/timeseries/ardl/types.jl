@@ -99,7 +99,7 @@ re-parameterisation, and the bounds test are recovered from the stored OLS
 - Pesaran, M. H. & Shin, Y. (1999). *Econometrics and Economic Theory in the 20th Century*.
 - Pesaran, M. H., Shin, Y. & Smith, R. J. (2001). *Journal of Applied Econometrics* 16, 289–326.
 """
-mutable struct ARDLModel{T<:AbstractFloat}
+mutable struct ARDLModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     y::Vector{T}
     X::Matrix{T}
     coef::Vector{T}
@@ -246,7 +246,7 @@ stored [`ARDLBoundsTest`](@ref) uses.
   and Dynamic Multipliers in a Nonlinear ARDL Framework.* In Festschrift in Honor of
   Peter Schmidt, Springer, 281–314.
 """
-struct NARDLModel{T<:AbstractFloat}
+struct NARDLModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     ardl::ARDLModel{T}
     bounds::ARDLBoundsTest{T}
     y::Vector{T}
@@ -407,7 +407,7 @@ Units with `φ_i ≥ 0` (non-error-correcting) are counted in `n_nonconv` and fl
 - Pesaran, M. H. & Smith, R. (1995). *Journal of Econometrics* 68(1), 79–113.
 - Blackburne, E. F. & Frank, M. W. (2007). *Stata Journal* 7(2), 197–208.
 """
-struct PMGModel{T<:AbstractFloat}
+struct PMGModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     method::Symbol
     yname::String
     xnames::Vector{String}

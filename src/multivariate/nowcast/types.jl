@@ -266,12 +266,17 @@ nowcast value is otherwise invisible). `values` is a length-`h` `Vector` when a
 `size`/`length`/`getindex`/`iterate` to `values`, so it behaves like the underlying array
 for existing numeric consumers.
 """
-struct NowcastForecast{T<:AbstractFloat}
+struct NowcastForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     values::Union{Vector{T},Matrix{T}}
     h::Int
     target_var::Union{Int,Nothing}
     varnames::Union{Vector{String},Nothing}
 end
+
+point_forecast(f::NowcastForecast) = f.values
+lower_bound(::NowcastForecast) = nothing
+upper_bound(::NowcastForecast) = nothing
+forecast_horizon(f::NowcastForecast) = f.h
 
 Base.size(f::NowcastForecast) = size(f.values)
 Base.size(f::NowcastForecast, d::Integer) = size(f.values, d)

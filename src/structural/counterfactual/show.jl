@@ -12,8 +12,10 @@
 # read. Base.show stays the cheap one-liner (types.jl); the rich content
 # lives on report(io, x).
 
-report(x::AbstractCounterfactual; repro::Bool=false) = report(stdout, x; repro=repro)
-report(io::IO, x::AbstractCounterfactual; repro::Bool=false) = (show(IOContext(io, :repro => repro), x); nothing)
+report(x::Union{AbstractCounterfactual,PolicyForecast}; repro::Bool=false) =
+    report(stdout, x; repro=repro)
+report(io::IO, x::Union{AbstractCounterfactual,PolicyForecast}; repro::Bool=false) =
+    (show(IOContext(io, :repro => repro), x); nothing)
 
 _cf_hsel(H::Int) = sort(unique(filter(<=(H), [1, 4, 8, 16, H])))
 

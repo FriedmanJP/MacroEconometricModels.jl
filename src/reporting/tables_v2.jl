@@ -262,6 +262,7 @@ function _coef_nt(nf::NowcastForecast)
 end
 
 long_table(nf::NowcastForecast) = DataFrame(_coef_nt(nf))
+long_table(pf::PolicyForecast) = DataFrame(_coef_nt(pf))
 
 const _LONG_TABLE_DIRECT_TYPES = (
     ImpulseResponse, BayesianImpulseResponse, FEVD, BayesianFEVD,

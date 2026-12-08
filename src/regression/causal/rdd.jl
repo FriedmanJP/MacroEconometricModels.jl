@@ -251,7 +251,7 @@ Fields:
 - `cutoff`, `p`, `kernel`, `level`, `design` (`:sharp` or `:fuzzy`)
 - `first_stage` — the treatment jump for a fuzzy design (`nothing` when sharp)
 """
-struct RDDResult{T<:AbstractFloat}
+struct RDDResult{T<:AbstractFloat} <: AbstractFrequentistResult
     tau_conventional::T
     tau_bias_corrected::T
     se_conventional::T

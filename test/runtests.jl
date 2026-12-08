@@ -32,6 +32,7 @@ const TEST_GROUPS = [
         "core/test_quadrature.jl",
         "multivariate/var/test_core_var.jl",
         "multivariate/var/test_statsapi.jl",
+        "core/test_statsapi.jl",
         "core/test_summary.jl",
         "core/test_tables.jl",
         "core/test_logging.jl",

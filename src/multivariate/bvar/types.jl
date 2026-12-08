@@ -32,7 +32,7 @@ Normal-Inverse-Wishart posterior directly.
 - `varnames::Vector{String}`: Variable names
 - `manifest::Union{ReproManifest,Nothing}`: Provenance record when `estimate_bvar` was called with `seed=`; `reproduce(post)` re-runs from that seed
 """
-struct BVARPosterior{T<:AbstractFloat}
+struct BVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
     B_draws::Array{T,3}       # n_draws × k × n
     Sigma_draws::Array{T,3}   # n_draws × n × n
     n_draws::Int

@@ -408,7 +408,7 @@ Built by [`policy_forecast`](@ref). The forecast must be conditional on the
 each subsequent forecast must still be constructed under the *old* rule
 (Barnichon–Mesters, web appendix S0.5).
 """
-struct PolicyForecast{T<:AbstractFloat} <: AbstractCounterfactual
+struct PolicyForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     outcomes::Vector{Symbol}
     values::Vector{Vector{T}}
     draws::Union{Nothing,Vector{Matrix{T}}}
@@ -439,6 +439,11 @@ struct PolicyForecast{T<:AbstractFloat} <: AbstractCounterfactual
         new{T}(outcomes, values, draws, H, origin, manifest)
     end
 end
+
+point_forecast(pf::PolicyForecast) = reduce(hcat, pf.values)
+lower_bound(::PolicyForecast) = nothing
+upper_bound(::PolicyForecast) = nothing
+forecast_horizon(pf::PolicyForecast) = pf.H
 
 """
     WoldRepresentation{T<:AbstractFloat} <: AbstractCounterfactual

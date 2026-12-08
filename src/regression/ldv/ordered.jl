@@ -676,18 +676,34 @@ end
 # StatsAPI Interface
 # =============================================================================
 
+"""
+    thresholds(m::Union{OrderedLogitModel,OrderedProbitModel}) -> Vector
+
+Return the estimated threshold (cutpoint) parameters of an ordered logit or
+ordered probit model.
+"""
+thresholds(m::Union{OrderedLogitModel,OrderedProbitModel}) = m.cutpoints
+
 for MT in (:OrderedLogitModel, :OrderedProbitModel)
     @eval begin
-        StatsAPI.coef(m::$MT) = m.beta
+        function StatsAPI.coef(m::$MT; include_thresholds::Bool=true)
+            include_thresholds ? vcat(m.beta, m.cutpoints) : m.beta
+        end
         StatsAPI.vcov(m::$MT) = m.vcov_mat
+        StatsAPI.coefnames(m::$MT) = vcat(String.(m.varnames),
+                                          ["cut$j" for j in 1:length(m.cutpoints)])
         StatsAPI.nobs(m::$MT) = length(m.y)
         StatsAPI.dof(m::$MT) = length(m.beta) + length(m.cutpoints)
         StatsAPI.dof_residual(m::$MT) = length(m.y) - dof(m)
         StatsAPI.loglikelihood(m::$MT) = m.loglik
+        StatsAPI.nullloglikelihood(m::$MT) = m.loglik_null
+        StatsAPI.deviance(m::$MT) = -2 * m.loglik
+        StatsAPI.nulldeviance(m::$MT) = -2 * m.loglik_null
         StatsAPI.aic(m::$MT) = m.aic
         StatsAPI.bic(m::$MT) = m.bic
         StatsAPI.islinear(::$MT) = false
         StatsAPI.predict(m::$MT) = m.fitted
+        StatsAPI.fitted(m::$MT) = m.fitted
 
         function StatsAPI.stderror(m::$MT{T}) where {T}
             sqrt.(max.(diag(m.vcov_mat), zero(T)))
@@ -696,7 +712,6 @@ for MT in (:OrderedLogitModel, :OrderedProbitModel)
         function StatsAPI.confint(m::$MT{T}; level::Real=DEFAULT_CI_MICRO) where {T}
             lv = _validate_conf_level(level)
             se_all = stderror(m)
-            K = length(m.beta)
             # Return CI for all parameters [beta; cutpoints]
             theta = vcat(m.beta, m.cutpoints)
             crit = T(_conf_z(lv))

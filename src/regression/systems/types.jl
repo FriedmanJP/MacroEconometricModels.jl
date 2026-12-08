@@ -50,7 +50,7 @@ exactly (Kruskal 1968).
 - Kruskal, W. (1968). *Annals of Mathematical Statistics* 39(1), 70-75.
 - McElroy, M. B. (1977). *Journal of Econometrics* 6(3), 381-387.
 """
-struct SURModel{T<:AbstractFloat}
+struct SURModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     eqnames::Vector{String}
     varnames::Vector{Vector{String}}
     betas::Vector{Vector{T}}
@@ -104,7 +104,7 @@ collapses to equation-by-equation 2SLS.
 - Zellner, A. & Theil, H. (1962). *Econometrica* 30(1), 54-78.
 - McElroy, M. B. (1977). *Journal of Econometrics* 6(3), 381-387.
 """
-struct ThreeSLSModel{T<:AbstractFloat}
+struct ThreeSLSModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     eqnames::Vector{String}
     varnames::Vector{Vector{String}}
     betas::Vector{Vector{T}}

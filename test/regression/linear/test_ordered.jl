@@ -64,8 +64,10 @@ using LinearAlgebra, Statistics, Random, Distributions
 
         @test m isa OrderedLogitModel{Float64}
         @test m.converged
-        @test length(coef(m)) == 2
-        @test length(m.cutpoints) == 2
+        @test length(coef(m)) == 4
+        @test length(coef(m; include_thresholds=false)) == 2
+        @test length(thresholds(m)) == 2
+        @test thresholds(m) == m.cutpoints
 
         # Coefficient recovery (within ~0.15 of true values for n=5000)
         @test abs(coef(m)[1] - beta_true[1]) < 0.15
@@ -96,7 +98,8 @@ using LinearAlgebra, Statistics, Random, Distributions
 
         @test m isa OrderedLogitModel{Float64}
         @test m.converged
-        @test length(coef(m)) == 3
+        @test length(coef(m)) == 7
+        @test length(coef(m; include_thresholds=false)) == 3
         @test length(m.cutpoints) == 4
 
         # Coefficient recovery
@@ -129,7 +132,8 @@ using LinearAlgebra, Statistics, Random, Distributions
 
         @test m isa OrderedProbitModel{Float64}
         @test m.converged
-        @test length(coef(m)) == 2
+        @test length(coef(m)) == 4
+        @test length(coef(m; include_thresholds=false)) == 2
         @test length(m.cutpoints) == 2
 
         # Coefficient recovery
@@ -155,8 +159,12 @@ using LinearAlgebra, Statistics, Random, Distributions
 
         m = estimate_ologit(y, X; varnames=["x1", "x2"])
 
-        # coef returns beta only
-        @test length(coef(m)) == 2
+        # coef returns full [beta; cutpoints] matching vcov/stderror/confint/dof (INFRA-04)
+        @test length(coef(m)) == 4
+        @test length(coef(m; include_thresholds=false)) == 2
+        @test coef(m) == vcat(m.beta, m.cutpoints)
+        @test length(coef(m) ./ stderror(m)) == 4
+        @test coefnames(m) == ["x1", "x2", "cut1", "cut2"]
 
         # vcov is (K+J-1) x (K+J-1) = 4x4
         @test size(vcov(m)) == (4, 4)
@@ -203,7 +211,8 @@ using LinearAlgebra, Statistics, Random, Distributions
         # Same tests for ordered probit
         mp = estimate_oprobit(y, X; varnames=["x1", "x2"])
         @test mp isa OrderedProbitModel{Float64}
-        @test length(coef(mp)) == 2
+        @test length(coef(mp)) == 4
+        @test length(coef(mp; include_thresholds=false)) == 2
         @test size(vcov(mp)) == (4, 4)
         @test islinear(mp) == false
     end
@@ -276,7 +285,7 @@ using LinearAlgebra, Statistics, Random, Distributions
             J = 3; K = 2; P = K + (J - 1)
             m = link == :logit ? estimate_ologit(y, X; cov_type=:ols) :
                                   estimate_oprobit(y, X; cov_type=:ols)
-            theta_hat = vcat(coef(m), m.cutpoints)
+            theta_hat = coef(m)
 
             score_at(th) = MacroEconometricModels._ordered_loglik_score_hessian(
                 y, X, th[1:K], th[K+1:end], J, Fc, Fp, Fdp)[2]
@@ -291,7 +300,7 @@ using LinearAlgebra, Statistics, Random, Distributions
             end
 
             H = MacroEconometricModels._ordered_loglik_score_hessian(
-                y, X, coef(m), m.cutpoints, J, Fc, Fp, Fdp)[3]
+                y, X, m.beta, m.cutpoints, J, Fc, Fp, Fdp)[3]
             @test maximum(abs, H .- num_hess(theta_hat)) < 1e-5      # at the optimum
 
             theta_p = theta_hat .+ 0.15 .* randn(rng, P)
@@ -318,12 +327,12 @@ using LinearAlgebra, Statistics, Random, Distributions
 
         # Classical vcov is the observed-information inverse (-H)⁻¹ …
         H = MacroEconometricModels._ordered_loglik_score_hessian(
-            y, X, coef(m_ols), m_ols.cutpoints, J, Fc, Fp, Fdp)[3]
+            y, X, m_ols.beta, m_ols.cutpoints, J, Fc, Fp, Fdp)[3]
         @test isapprox(vcov(m_ols), Matrix(MacroEconometricModels.robust_inv(Hermitian(-H)));
                        atol=1e-8)
         # … and NOT the OPG inverse (which is what the BHHH bug produced).
         Sm = MacroEconometricModels._ordered_score_matrix(
-            y, X, coef(m_ols), m_ols.cutpoints, J, Fc, Fp)
+            y, X, m_ols.beta, m_ols.cutpoints, J, Fc, Fp)
         @test norm(vcov(m_ols) .- inv(Sm' * Sm)) > 1e-4
     end
 
@@ -451,7 +460,7 @@ using LinearAlgebra, Statistics, Random, Distributions
         @test haskey(me, :categories)
 
         # K x J matrix
-        K = length(coef(m))
+        K = length(m.beta)
         J = length(m.categories)
         @test size(me.effects) == (K, J)
         @test size(me.se) == (K, J)
@@ -531,7 +540,7 @@ using LinearAlgebra, Statistics, Random, Distributions
         @test length(bt.per_variable) == 2
 
         # df = K*(J-2): equality of J-1 binary slopes has J-2 free contrasts
-        K = length(coef(m))
+        K = length(m.beta)
         J = length(m.categories)
         @test bt.df == K * (J - 2)
 

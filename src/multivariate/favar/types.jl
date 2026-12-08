@@ -104,7 +104,7 @@ variation. The #525 double-counting concern applied to the OLD equation without
 purged, panel mappings MUST add the stored direct channel `Λ_y · y_irf` back, or
 responses of `Y_key`-loading series are understated. `favar_panel_irf` does this.
 """
-struct BayesianFAVAR{T<:AbstractFloat}
+struct BayesianFAVAR{T<:AbstractFloat} <: AbstractBayesianResult
     B_draws::Array{T,3}
     Sigma_draws::Array{T,3}
     factor_draws::Array{T,3}

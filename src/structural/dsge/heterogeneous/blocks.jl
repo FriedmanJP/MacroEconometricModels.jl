@@ -427,7 +427,7 @@ Fields:
 - `endogenous::Vector{Symbol}` — variables produced by some block, in evaluation order
 - `ss_values::Dict{Symbol,T}` — steady-state level of every variable in the DAG
 """
-struct SSJModel{T<:AbstractFloat}
+struct SSJModel{T<:AbstractFloat} <: AbstractStructuralModel
     name::Symbol
     blocks::Vector{AbstractSSJBlock}
     exogenous::Vector{Symbol}
@@ -1016,7 +1016,7 @@ Fields:
   diagnostic was switched off. This is the honest accuracy measure: it falls from
   `O(σ²)` at first order to `O(σ³)` at second order.
 """
-struct SSJImpulseResponse{T<:AbstractFloat}
+struct SSJImpulseResponse{T<:AbstractFloat} <: AbstractImpulseResponse
     paths::Dict{Symbol,Vector{T}}
     first_order::Dict{Symbol,Vector{T}}
     correction::Dict{Symbol,Vector{T}}

@@ -11,6 +11,7 @@ module X13
 using LinearAlgebra
 using Statistics
 using Dates
+using StatsAPI
 
 include("types.jl")
 include("linalg.jl")

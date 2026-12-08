@@ -226,11 +226,11 @@ StatsAPI.nobs(ss::StateSpaceModel) = ss.T_obs
 StatsAPI.coef(ss::StateSpaceModel) = ss.theta
 
 """
-    isfitted(ss::StateSpaceModel) -> Bool
+    StatsAPI.isfitted(ss::StateSpaceModel) -> Bool
 
 `true` once the model carries filter/smoother output (`method != :spec`).
 """
-isfitted(ss::StateSpaceModel) = ss.method !== :spec && ss.T_obs > 0
+StatsAPI.isfitted(ss::StateSpaceModel) = ss.method !== :spec && ss.T_obs > 0
 
 # =============================================================================
 # Display

@@ -22,7 +22,7 @@ struct _X13ARIMASpec
     frequency::Int
 end
 
-mutable struct _X13ARIMAModel
+mutable struct _X13ARIMAModel <: StatsAPI.StatisticalModel
     spec::_X13ARIMASpec
     ar::Vector{Float64}
     ma::Vector{Float64}

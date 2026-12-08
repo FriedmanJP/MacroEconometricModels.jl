@@ -70,7 +70,7 @@ where:
 - `varnames::Vector{String}` — augmented VAR variable names (length ``r + n_{\\text{key}}``)
 - `manifest::Union{ReproManifest,Nothing}` — reproducibility metadata
 """
-struct QuantileFAVAR{T<:AbstractFloat}
+struct QuantileFAVAR{T<:AbstractFloat} <: StatsAPI.RegressionModel
     qvar::QuantileVARModel{T}
     factors_list::Vector{Matrix{T}}
     loadings_list::Vector{Matrix{T}}
@@ -144,7 +144,7 @@ where:
 - `varnames::Vector{String}` — augmented VAR variable names (length ``r + n_{\\text{key}}``)
 - `manifest::Union{ReproManifest,Nothing}` — reproducibility metadata
 """
-struct VBQuantileFAVAR{T<:AbstractFloat}
+struct VBQuantileFAVAR{T<:AbstractFloat} <: AbstractBayesianResult
     qvar::QuantileVARModel{T}
     factors_mean::Vector{Matrix{T}}
     loadings_mean::Vector{Matrix{T}}

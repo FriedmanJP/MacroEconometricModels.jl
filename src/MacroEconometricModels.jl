@@ -18,8 +18,11 @@ using Random
 using Statistics
 using DataFrames
 using StatsAPI
-using StatsAPI: fit, coef, vcov, residuals, predict, fitted, r2, aic, bic,
-                dof, dof_residual, nobs, loglikelihood, confint, stderror, islinear
+using StatsAPI: fit, coef, vcov, residuals, predict, fitted, r2, adjr2, aic, bic,
+                dof, dof_residual, nobs, loglikelihood, nullloglikelihood,
+                deviance, nulldeviance, confint, stderror, islinear,
+                coefnames, coeftable, isfitted, modelmatrix, response,
+                responsename, weights
 using Distributions
 using Distributions: loggamma
 using SpecialFunctions

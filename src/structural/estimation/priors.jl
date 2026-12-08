@@ -165,7 +165,7 @@ end
 A multivariate prior block over a named tuple/vector of structural or
 observation parameters, with optional box support `(lower, upper)`.
 """
-struct JointPrior{T<:AbstractFloat, D<:MultivariateDistribution}
+struct JointPrior{T<:AbstractFloat, D<:MultivariateDistribution} <: AbstractPrior
     param_names::Vector{Symbol}
     dist::D
     lower::Vector{T}
@@ -232,7 +232,7 @@ and optional multivariate [`JointPrior`](@ref) blocks, paired with a unified
 - `upper::Vector{T}` — effective upper support bounds
 - `transform::ParameterTransform{T}` — unconstrained ↔ constrained bijection
 """
-struct PriorSpec{T<:AbstractFloat}
+struct PriorSpec{T<:AbstractFloat} <: AbstractPrior
     param_names::Vector{Symbol}
     marginals::Vector{Union{Nothing,UnivariateDistribution}}
     joints::Vector{JointPrior{T}}

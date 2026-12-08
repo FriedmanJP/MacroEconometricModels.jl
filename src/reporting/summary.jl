@@ -97,6 +97,170 @@ function uncertainty_bounds(r::BayesianHistoricalDecomposition)
     (r.quantiles[:,:,:,1], r.quantiles[:,:,:,nq])
 end
 
+# --- Complete AbstractAnalysisResult contract (INFRA-04 / #1011) ---
+
+has_uncertainty(::ProxySVARResult) = false
+uncertainty_bounds(::ProxySVARResult) = nothing
+has_uncertainty(r::SVARModel) = !isempty(r.se)
+function uncertainty_bounds(r::SVARModel)
+    isempty(r.se) && return nothing
+    pe = point_estimate(r)
+    z = 1.959963984540054
+    se_mat = length(r.se) == length(pe) ? reshape(r.se, size(pe)) : fill(NaN, size(pe))
+    return (pe .- z .* se_mat, pe .+ z .* se_mat)
+end
+has_uncertainty(::MaxShareResult) = false
+uncertainty_bounds(::MaxShareResult) = nothing
+has_uncertainty(::SVECResult) = false
+uncertainty_bounds(::SVECResult) = nothing
+
+point_estimate(r::DIDResult) = r.att
+has_uncertainty(::DIDResult) = true
+uncertainty_bounds(r::DIDResult) = (r.ci_lower, r.ci_upper)
+
+point_estimate(r::EventStudyLP) = r.coefficients
+has_uncertainty(::EventStudyLP) = true
+uncertainty_bounds(r::EventStudyLP) = (r.ci_lower, r.ci_upper)
+
+point_estimate(r::LPDiDResult) = r.coefficients
+has_uncertainty(::LPDiDResult) = true
+uncertainty_bounds(r::LPDiDResult) = (r.ci_lower, r.ci_upper)
+
+point_estimate(r::RDDResult{T}) where {T} = T[r.tau_conventional, r.tau_bias_corrected]
+has_uncertainty(::RDDResult) = true
+uncertainty_bounds(r::RDDResult{T}) where {T} =
+    (T[r.ci_conventional[1], r.ci_robust[1]], T[r.ci_conventional[2], r.ci_robust[2]])
+
+point_estimate(r::LPImpulseResponse) = r.values
+has_uncertainty(::LPImpulseResponse) = true
+uncertainty_bounds(r::LPImpulseResponse) = (r.ci_lower, r.ci_upper)
+
+point_estimate(r::LPFEVD) = r.bias_corrected
+has_uncertainty(::LPFEVD) = true
+uncertainty_bounds(r::LPFEVD) = (r.ci_lower, r.ci_upper)
+
+point_estimate(r::ACFResult) = r.acf
+has_uncertainty(r::ACFResult) = isfinite(r.ci)
+uncertainty_bounds(r::ACFResult) = isfinite(r.ci) ? (fill(-r.ci, length(r.acf)), fill(r.ci, length(r.acf))) : nothing
+
+point_estimate(r::SpectralDensityResult) = r.density
+has_uncertainty(r::SpectralDensityResult) = !isempty(r.ci_lower) && !isempty(r.ci_upper)
+uncertainty_bounds(r::SpectralDensityResult) = has_uncertainty(r) ? (r.ci_lower, r.ci_upper) : nothing
+
+point_estimate(r::CrossSpectrumResult) = r.coherence
+has_uncertainty(::CrossSpectrumResult) = false
+uncertainty_bounds(::CrossSpectrumResult) = nothing
+
+point_estimate(r::TransferFunctionResult) = r.gain
+has_uncertainty(::TransferFunctionResult) = false
+uncertainty_bounds(::TransferFunctionResult) = nothing
+
+point_estimate(r::KernelDensity) = r.density
+has_uncertainty(::KernelDensity) = false
+uncertainty_bounds(::KernelDensity) = nothing
+
+point_estimate(r::KernelRegression) = r.fitted
+has_uncertainty(r::KernelRegression) = !isempty(r.se) && any(isfinite, r.se)
+function uncertainty_bounds(r::KernelRegression)
+    has_uncertainty(r) || return nothing
+    z = 1.959963984540054
+    return (r.fitted .- z .* r.se, r.fitted .+ z .* r.se)
+end
+
+point_estimate(r::LowessFit) = r.fitted
+has_uncertainty(::LowessFit) = false
+uncertainty_bounds(::LowessFit) = nothing
+
+point_estimate(r::KalmanSmootherResult) = r.smoothed_states
+has_uncertainty(r::KalmanSmootherResult) = !isempty(r.smoothed_covariances)
+function uncertainty_bounds(r::KalmanSmootherResult{T}) where {T}
+    has_uncertainty(r) || return nothing
+    ns, T_obs = size(r.smoothed_states)
+    sd = Matrix{T}(undef, ns, T_obs)
+    @inbounds for t in 1:T_obs, i in 1:ns
+        sd[i, t] = sqrt(max(r.smoothed_covariances[i, i, t], zero(T)))
+    end
+    z = T(1.959963984540054)
+    return (r.smoothed_states .- z .* sd, r.smoothed_states .+ z .* sd)
+end
+
+function point_estimate(r::SignIdentifiedSet{T}) where {T}
+    isempty(r.irf_draws) && return Array{T,3}(undef, 0, 0, 0)
+    return dropdims(median(r.irf_draws; dims=1); dims=1)
+end
+has_uncertainty(r::SignIdentifiedSet) = !isempty(r.irf_draws) && size(r.irf_draws, 1) >= 2
+function uncertainty_bounds(r::SignIdentifiedSet{T}) where {T}
+    has_uncertainty(r) || return nothing
+    _, H, nv, ns = size(r.irf_draws)
+    lo = Array{T,3}(undef, H, nv, ns)
+    hi = Array{T,3}(undef, H, nv, ns)
+    @inbounds for s in 1:ns, v in 1:nv, h in 1:H
+        col = @view r.irf_draws[:, h, v, s]
+        lo[h, v, s] = T(quantile(col, 0.16))
+        hi[h, v, s] = T(quantile(col, 0.84))
+    end
+    return (lo, hi)
+end
+
+point_estimate(r::SSJImpulseResponse) = r.paths
+has_uncertainty(::SSJImpulseResponse) = false
+uncertainty_bounds(::SSJImpulseResponse) = nothing
+
+point_estimate(r::OccBinIRF) = r.piecewise
+has_uncertainty(::OccBinIRF) = false
+uncertainty_bounds(::OccBinIRF) = nothing
+
+point_estimate(r::DSGEVARIRFAudit) = r.irf_dsge
+has_uncertainty(::DSGEVARIRFAudit) = false
+uncertainty_bounds(::DSGEVARIRFAudit) = nothing
+
+function _posterior_draw_bounds(draws::AbstractArray{T,3}, draw_dim::Int, q_lo::Float64=0.16, q_hi::Float64=0.84) where {T}
+    dims_out = ntuple(i -> i == draw_dim ? 1 : size(draws, i), 3)
+    lo = similar(draws, dims_out)
+    hi = similar(draws, dims_out)
+    if draw_dim == 1
+        for k in axes(draws, 3), j in axes(draws, 2)
+            v = @view draws[:, j, k]
+            lo[1, j, k] = T(quantile(v, q_lo))
+            hi[1, j, k] = T(quantile(v, q_hi))
+        end
+        return (dropdims(lo; dims=1), dropdims(hi; dims=1))
+    else
+        for j in axes(draws, 2), i in axes(draws, 1)
+            v = @view draws[i, j, :]
+            lo[i, j, 1] = T(quantile(v, q_lo))
+            hi[i, j, 1] = T(quantile(v, q_hi))
+        end
+        return (dropdims(lo; dims=3), dropdims(hi; dims=3))
+    end
+end
+
+for PostT in (:BVARPosterior, :BayesianFAVAR, :MFVARPosterior)
+    @eval begin
+        function point_estimate(r::$PostT)
+            dd = size(r.B_draws, 3) == r.n ? 1 : 3
+            return dropdims(mean(r.B_draws; dims=dd); dims=dd)
+        end
+        has_uncertainty(r::$PostT) = !isempty(r.B_draws)
+        function uncertainty_bounds(r::$PostT)
+            has_uncertainty(r) || return nothing
+            dd = size(r.B_draws, 3) == r.n ? 1 : 3
+            return _posterior_draw_bounds(r.B_draws, dd)
+        end
+    end
+end
+
+point_estimate(r::TVPVARPosterior) = dropdims(mean(r.B_draws; dims=1); dims=1)
+has_uncertainty(r::TVPVARPosterior) = !isempty(r.B_draws)
+uncertainty_bounds(r::TVPVARPosterior) = has_uncertainty(r) ? _posterior_draw_bounds(r.B_draws, 1) : nothing
+
+point_estimate(r::VBQuantileFAVAR) = r.loadings_mean
+has_uncertainty(r::VBQuantileFAVAR) = !isempty(r.loadings_mean)
+function uncertainty_bounds(r::VBQuantileFAVAR)
+    has_uncertainty(r) || return nothing
+    return (r.loadings_mean[1], r.loadings_mean[end])
+end
+
 # =============================================================================
 # Table Formatting
 # =============================================================================

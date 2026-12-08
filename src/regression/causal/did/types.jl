@@ -173,7 +173,7 @@ along with per-horizon regression details for diagnostics.
 - Jorda, O. (2005). *AER* 95(1), 161-182.
 - Dube, A. et al. (2025). *JAE*.
 """
-struct EventStudyLP{T<:AbstractFloat}
+struct EventStudyLP{T<:AbstractFloat} <: AbstractFrequentistResult
     coefficients::Vector{T}
     se::Vector{T}
     ci_lower::Vector{T}
@@ -253,7 +253,7 @@ LP-DiD estimation result with full Dube, Girardi, Jordà & Taylor (2025) specifi
 - Dube, A., Girardi, D., Jordà, Ò. & Taylor, A.M. (2025). *JAE*.
 - Acemoglu, D. et al. (2019). *JPE* 127(1), 47-100.
 """
-struct LPDiDResult{T<:AbstractFloat}
+struct LPDiDResult{T<:AbstractFloat} <: AbstractFrequentistResult
     coefficients::Vector{T}
     se::Vector{T}
     ci_lower::Vector{T}

@@ -850,8 +850,11 @@ export trend, cycle, seasonal, adjusted
 # =============================================================================
 
 export fit, coef, vcov, residuals, predict, fitted
-export r2, aic, bic, dof, dof_residual, nobs
-export loglikelihood, confint, stderror, islinear
+export r2, adjr2, aic, bic, dof, dof_residual, nobs
+export loglikelihood, nullloglikelihood, deviance, nulldeviance
+export confint, stderror, islinear, coefnames, coeftable, isfitted
+export modelmatrix, response, responsename, weights
+export thresholds, ModelCoefTable
 
 # =============================================================================
 # Exports - Data Module

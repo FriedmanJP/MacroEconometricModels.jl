@@ -725,7 +725,7 @@ where:
 - `obs_names::Vector{String}` — length-`k` observable labels
 - `shock_names::Vector{String}` — length-`m` structural shock labels
 """
-struct DSGEVARIRFAudit{T<:AbstractFloat}
+struct DSGEVARIRFAudit{T<:AbstractFloat} <: AbstractAnalysisResult
     irf_dsge::Array{T,3}
     irf_wold_best::Array{T,3}
     irf_wold_id::Array{T,3}

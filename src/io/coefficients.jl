@@ -7,7 +7,7 @@
 # coefficients.jl — technical/allocation coefficients & Leontief/Ghosh inverses
 
 "Demand-driven (Leontief) representation of an IO table: `A`, `L = (I-A)⁻¹`, `x`."
-struct LeontiefModel{T}
+struct LeontiefModel{T} <: StatsAPI.StatisticalModel
     A::Matrix{T}
     L::Matrix{T}
     x::Vector{T}
@@ -15,7 +15,7 @@ struct LeontiefModel{T}
 end
 
 "Supply-driven (Ghosh) representation of an IO table: `B`, `G = (I-B)⁻¹`, `x`."
-struct GhoshModel{T}
+struct GhoshModel{T} <: StatsAPI.StatisticalModel
     B::Matrix{T}
     G::Matrix{T}
     x::Vector{T}

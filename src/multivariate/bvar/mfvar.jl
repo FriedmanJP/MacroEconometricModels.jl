@@ -94,7 +94,7 @@ Posterior draws from a mixed-frequency Bayesian VAR.
 - `aggregation::Vector{Symbol}` — aggregation rule per low-frequency series
 - `varnames::Vector{String}` — variable names
 """
-struct MFVARPosterior{T<:AbstractFloat}
+struct MFVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
     B_draws::Array{T,3}
     Sigma_draws::Array{T,3}
     Z_draws::Array{T,3}

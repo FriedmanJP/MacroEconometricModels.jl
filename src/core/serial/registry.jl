@@ -598,4 +598,5 @@ const _SERIALIZATION_EXCLUDED = Dict{String,String}(
     "CompiledEconomy" => "transient compiled artifact rebuilt from EconomyIR on load",
     "PackedKernel" => "transient bytecode kernel rebuilt from EconomyIR on load",
     "PartitionedLikelihood" => "transient compiled likelihood evaluator holding runtime closures",
+    "ModelCoefTable" => "transient coefficient table view rebuilt by StatsAPI.coeftable(m)",
 )

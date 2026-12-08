@@ -64,7 +64,7 @@ Posterior draws from a time-varying-parameter VAR with stochastic volatility.
 - `tvp::Bool` / `sv::Bool` — whether coefficients drift / volatilities drift
 - `varnames::Vector{String}` — variable names
 """
-struct TVPVARPosterior{T<:AbstractFloat}
+struct TVPVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
     B_draws::Array{T,3}
     A_draws::Array{T,3}
     H_draws::Array{T,3}
