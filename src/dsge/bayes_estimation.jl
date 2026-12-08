@@ -791,8 +791,8 @@ and `inv_hessian` falls back to a diagonal matrix.
 - `trends::Union{Nothing,ObservationTrends}=nothing` — deterministic observation trends,
   so the mode is found under the same measurement equation the sampler uses
 - `transform::Bool=true` — optimize in the unconstrained (prior-transformed) space
-- `optimizer=Optim.LBFGS()` — any `Optim.jl` first-order optimizer
-- `f_reltol::Real=1e-8` — relative objective tolerance (`Optim.Options` `f_reltol`)
+- `optimizer=:lbfgs` — optimizer symbol (`:lbfgs`, `:bfgs`, `:nelder_mead`)
+- `f_reltol::Real=1e-8` — relative objective tolerance
 - `max_iter::Int=500` — maximum optimizer iterations
 
 # Returns
@@ -814,7 +814,7 @@ function posterior_mode(spec::ModelSpec{T}, data::AbstractMatrix,
                         solver_kwargs::NamedTuple=NamedTuple(),
                         trends::Union{Nothing,ObservationTrends{T}}=nothing,
                         transform::Bool=true,
-                        optimizer=Optim.LBFGS(),
+                        optimizer=:lbfgs,
                         f_reltol::Real=1e-8,
                         max_iter::Int=500) where {T<:AbstractFloat}
     _require_estimable_spec(:posterior_mode, spec)
@@ -859,18 +859,19 @@ function posterior_mode(spec::ModelSpec{T}, data::AbstractMatrix,
         end
     end
 
-    opts = Optim.Options(f_reltol=T(f_reltol), iterations=max_iter)
     local res, theta_star
     if transform
         pt = ParameterTransform(prior.lower, prior.upper)
         phi0 = to_unconstrained(pt, theta_start)
         obj_phi = phi -> -logpost(to_constrained(pt, phi))
-        res = Optim.optimize(obj_phi, phi0, optimizer, opts)
-        theta_star = to_constrained(pt, Optim.minimizer(res))
+        res = _minimize_unconstrained(obj_phi, phi0; method=optimizer, ad=:auto,
+                                      f_reltol=T(f_reltol), iterations=max_iter)
+        theta_star = to_constrained(pt, res.minimizer)
     else
         obj = theta -> -logpost(Vector{T}(theta))
-        res = Optim.optimize(obj, theta_start, optimizer, opts)
-        theta_star = Vector{T}(Optim.minimizer(res))
+        res = _minimize_unconstrained(obj, theta_start; method=optimizer, ad=:auto,
+                                      f_reltol=T(f_reltol), iterations=max_iter)
+        theta_star = Vector{T}(res.minimizer)
     end
 
     ll_star = ll_fn(theta_star)
@@ -907,10 +908,10 @@ function posterior_mode(spec::ModelSpec{T}, data::AbstractMatrix,
         laplace_log_ml = T(NaN)
     end
 
-    conv = Optim.converged(res)
-    iters = Optim.iterations(res)
+    conv = res.converged
+    iters = res.iterations
     if !conv
-        _warn_nonconvergence("posterior_mode", iters, max_iter; metric=Optim.minimum(res))
+        _warn_nonconvergence("posterior_mode", iters, max_iter; metric=res.minimum)
     end
 
     return PosteriorMode{T}(theta_star, inv_H, H, lpost_star, ll_star,

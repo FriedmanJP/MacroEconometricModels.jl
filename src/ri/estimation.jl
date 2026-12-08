@@ -784,23 +784,24 @@ function estimate_ri(
             return G
         end
 
-        opts = Optim.Options(iterations=500, g_tol=TW(1e-7), f_reltol=TW(1e-10))
-        res = Optim.optimize(nll, g!, u0, Optim.LBFGS(), opts)
-        u_hat = Vector{TW}(Optim.minimizer(res))
-        converged = Optim.converged(res)
+        res = _minimize_unconstrained(nll, u0;
+            method=:lbfgs, grad! = g!, iterations=500, g_tol=TW(1e-7), f_reltol=TW(1e-10))
+        u_hat = Vector{TW}(res.minimizer)
+        converged = res.converged
 
         if !converged
-            res_nm = Optim.optimize(nll, u_hat, Optim.NelderMead(),
-                                    Optim.Options(iterations=400, f_abstol=TW(1e-9)))
-            if Optim.minimum(res_nm) <= Optim.minimum(res)
-                u_nm = Vector{TW}(Optim.minimizer(res_nm))
-                res2 = Optim.optimize(nll, g!, u_nm, Optim.LBFGS(), opts)
-                if Optim.minimum(res2) <= Optim.minimum(res_nm)
-                    u_hat = Vector{TW}(Optim.minimizer(res2))
-                    converged = Optim.converged(res2) || Optim.converged(res_nm)
+            res_nm = _minimize_unconstrained(nll, u_hat;
+                method=:nelder_mead, iterations=400, f_abstol=TW(1e-9))
+            if res_nm.minimum <= res.minimum
+                u_nm = Vector{TW}(res_nm.minimizer)
+                res2 = _minimize_unconstrained(nll, u_nm;
+                    method=:lbfgs, grad! = g!, iterations=500, g_tol=TW(1e-7), f_reltol=TW(1e-10))
+                if res2.minimum <= res_nm.minimum
+                    u_hat = Vector{TW}(res2.minimizer)
+                    converged = res2.converged || res_nm.converged
                 else
                     u_hat = u_nm
-                    converged = Optim.converged(res_nm)
+                    converged = res_nm.converged
                 end
             end
         end
@@ -852,9 +853,9 @@ function estimate_ri(
                     end
                 end
             end
-            res_fi = Optim.optimize(nll_fi, copy(extra_hat), Optim.LBFGS(),
-                                    Optim.Options(iterations=300, g_tol=TW(1e-6)))
-            max(-TW(Optim.minimum(res_fi)), _riest_fullinfo_loglik(prob_hat, ykern, obs_idx, Hobs))
+            res_fi = _minimize_unconstrained(nll_fi, copy(extra_hat);
+                method=:lbfgs, ad=:auto, iterations=300, g_tol=TW(1e-6))
+            max(-TW(res_fi.minimum), _riest_fullinfo_loglik(prob_hat, ykern, obs_idx, Hobs))
         end
 
         lr_stat = max(zero(TW), TW(2) * (ll_hat - ll_fi))

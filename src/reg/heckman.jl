@@ -195,15 +195,14 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
     Zuns = Zm[dv .== zero(T), :]
     par0 = vcat(γ, β, log(σ), atanh(ρ))
     obj = par -> _heckman_negll(par, Zs, Xs, ys, Zuns)
-    g! = (G, par) -> ForwardDiff.gradient!(G, obj, par)
     # The selection likelihood flattens as ρ → 0 (the two-step is then near-singular), so a
     # strict gradient tolerance can fail to flag convergence at a genuine optimum; 1e-6 is ample
     # for delta-method SEs and lets the flat-ρ case converge.
-    opts = Optim.Options(iterations=maxiter, g_tol=T(1e-6))
-    res = Optim.optimize(obj, g!, par0, Optim.BFGS(), opts)
-    p̂ = Optim.minimizer(res)
-    converged = Optim.converged(res)
-    converged || _warn_nonconvergence("estimate_heckman", Optim.iterations(res), maxiter)
+    res = _minimize_unconstrained(obj, par0;
+        method=:bfgs, ad=:forward, iterations=maxiter, g_tol=T(1e-6))
+    p̂ = res.minimizer
+    converged = res.converged
+    converged || _warn_nonconvergence("estimate_heckman", res.iterations, maxiter)
 
     γ̂ = p̂[1:p]; β̂ = p̂[p+1:p+k]; ŝ = p̂[p+k+1]; â = p̂[p+k+2]
     σ̂ = exp(ŝ); ρ̂ = tanh(â); λ̂ = ρ̂ * σ̂
@@ -220,7 +219,7 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
     gλ = [λ̂, σ̂ * dρ]                                   # ∂λ/∂s = λ, ∂λ/∂a = σ(1−ρ²)
     λ_se_ml = sqrt(max(dot(gλ, Vsa * gλ), zero(T)))
 
-    loglik = -Optim.minimum(res)
+    loglik = -res.minimum
     mills_ml = _mills.(Zs * γ̂)
     npar = p + k + 2
     aic = -2 * loglik + 2 * T(npar)

@@ -20,7 +20,6 @@ is built by finite differences (the fractional-weight recursion is not
 ForwardDiff-safe), then plugged into the existing Bollerslev–Wooldridge sandwich.
 """
 
-import Optim
 
 # =============================================================================
 # Transform helpers (log / logit) and a finite-difference score jacobian
@@ -124,13 +123,14 @@ function _figarch_filter(omega_star::T, lambda::AbstractVector{T},
     n = length(resid_sq)
     K = length(lambda)
     h = Vector{T}(undef, n)
+    floorv = eps(float(real(T)))
     @inbounds for t in 1:n
         s = omega_star
         for i in 1:K
             e2 = t - i >= 1 ? resid_sq[t-i] : backcast
             s += lambda[i] * e2
         end
-        h[t] = max(s, eps(T))
+        h[t] = max(s, floorv)
     end
     h
 end
@@ -149,28 +149,28 @@ function _figarch_unpack(params::AbstractVector{T}, p::Int, q::Int) where {T}
     mu, omega, phi, beta, d
 end
 
-function _figarch_sigma2(params::AbstractVector{T}, y::AbstractVector{T},
-                         p::Int, q::Int, K::Int) where {T}
+function _figarch_sigma2(params::AbstractVector{S}, y::AbstractVector,
+                         p::Int, q::Int, K::Int) where {S<:Real}
     mu, omega, phi, beta, d = _figarch_unpack(params, p, q)
     sb = sum(beta)
     resid = y .- mu
     rsq = resid .^ 2
     backcast = mean(rsq)
     lambda = _figarch_lambda(d, phi, beta, K)
-    omega_star = omega / (one(T) - sb)
+    omega_star = omega / (one(S) - sb)
     _figarch_filter(omega_star, lambda, rsq, backcast), rsq
 end
 
-function _figarch_negloglik(params::AbstractVector{T}, y::AbstractVector{T},
-                            p::Int, q::Int, K::Int) where {T}
+function _figarch_negloglik(params::AbstractVector{S}, y::AbstractVector,
+                            p::Int, q::Int, K::Int) where {S<:Real}
     _, _, _, beta, _ = _figarch_unpack(params, p, q)
-    sum(beta) >= one(T) && return T(1e10)
+    sum(beta) >= one(S) && return S(1e10)
     h, rsq = _figarch_sigma2(params, y, p, q, K)
     _volatility_negloglik(h, rsq, length(y))
 end
 
-function _figarch_loglik_contribs(params::AbstractVector{T}, y::AbstractVector{T},
-                                  p::Int, q::Int, K::Int) where {T}
+function _figarch_loglik_contribs(params::AbstractVector{S}, y::AbstractVector,
+                                  p::Int, q::Int, K::Int) where {S<:Real}
     h, rsq = _figarch_sigma2(params, y, p, q, K)
     _volatility_loglik_contribs(h, rsq)
 end
@@ -237,14 +237,12 @@ function estimate_figarch(r::AbstractVector{T}; p::Int=1, q::Int=1, d0::Real=0.4
 
     nm_iters = max_iter >= 1000 ? 3 * max_iter : max_iter
     obj = params -> _figarch_negloglik(params, y, p, q, K)
-    res1 = Optim.optimize(obj, params0, Optim.NelderMead(),
-                          Optim.Options(iterations=nm_iters, show_trace=false))
-    res = Optim.optimize(obj, Optim.minimizer(res1), Optim.LBFGS(),
-                         Optim.Options(iterations=max_iter, g_tol=T(1e-8),
-                                       f_reltol=T(1e-11), show_trace=false))
-    converged = Optim.converged(res) || Optim.converged(res1)
+    res1 = _minimize_unconstrained(obj, params0; method=:nelder_mead, iterations=nm_iters)
+    res = _minimize_unconstrained(obj, res1.minimizer; method=:lbfgs, iterations=max_iter,
+                                  g_tol=T(1e-8), f_reltol=T(1e-11))
+    converged = res.converged || res1.converged
 
-    p_opt = Optim.minimizer(res)
+    p_opt = res.minimizer
     mu, omega, phi, beta, d = _figarch_unpack(p_opt, p, q)
     lambda = _figarch_lambda(d, phi, beta, K)
     omega_star = omega / (one(T) - sum(beta))
@@ -254,7 +252,7 @@ function estimate_figarch(r::AbstractVector{T}; p::Int=1, q::Int=1, d0::Real=0.4
     h = _figarch_filter(omega_star, lambda, rsq, mean(rsq))
     z = resid ./ sqrt.(h)
 
-    loglik = -Optim.minimum(res)
+    loglik = -res.minimum
     k = 3 + q + p
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
@@ -270,7 +268,7 @@ function estimate_figarch(r::AbstractVector{T}; p::Int=1, q::Int=1, d0::Real=0.4
         fill(T(NaN), k, k)
     end
 
-    iters = Optim.iterations(res)
+    iters = res.iterations
     converged || _warn_nonconvergence("estimate_figarch", iters, max_iter; metric=loglik)
 
     FIGARCHModel{T}(y, p, q, mu, omega, phi, beta, d, lambda, h, z, resid, fill(mu, n),
@@ -411,8 +409,8 @@ function _fiegarch_unpack(params::AbstractVector{T}, p::Int, q::Int) where {T}
     mu, omega, theta, gamma, phi, beta, d
 end
 
-function _fiegarch_sigma2(params::AbstractVector{T}, y::AbstractVector{T},
-                          p::Int, q::Int, K::Int) where {T}
+function _fiegarch_sigma2(params::AbstractVector{S}, y::AbstractVector,
+                          p::Int, q::Int, K::Int) where {S<:Real}
     mu, omega, theta, gamma, phi, beta, d = _fiegarch_unpack(params, p, q)
     resid = y .- mu
     psi = _fiegarch_psi(d, phi, beta, K)
@@ -420,14 +418,14 @@ function _fiegarch_sigma2(params::AbstractVector{T}, y::AbstractVector{T},
     h, resid .^ 2
 end
 
-function _fiegarch_negloglik(params::AbstractVector{T}, y::AbstractVector{T},
-                             p::Int, q::Int, K::Int) where {T}
+function _fiegarch_negloglik(params::AbstractVector{S}, y::AbstractVector,
+                             p::Int, q::Int, K::Int) where {S<:Real}
     h, rsq = _fiegarch_sigma2(params, y, p, q, K)
     _volatility_negloglik(h, rsq, length(y))
 end
 
-function _fiegarch_loglik_contribs(params::AbstractVector{T}, y::AbstractVector{T},
-                                   p::Int, q::Int, K::Int) where {T}
+function _fiegarch_loglik_contribs(params::AbstractVector{S}, y::AbstractVector,
+                                   p::Int, q::Int, K::Int) where {S<:Real}
     h, rsq = _fiegarch_sigma2(params, y, p, q, K)
     _volatility_loglik_contribs(h, rsq)
 end
@@ -485,20 +483,18 @@ function estimate_fiegarch(r::AbstractVector{T}; p::Int=1, q::Int=1, d0::Real=0.
 
     nm_iters = max_iter >= 1000 ? 3 * max_iter : max_iter
     obj = params -> _fiegarch_negloglik(params, y, p, q, K)
-    res1 = Optim.optimize(obj, params0, Optim.NelderMead(),
-                          Optim.Options(iterations=nm_iters, show_trace=false))
-    res = Optim.optimize(obj, Optim.minimizer(res1), Optim.LBFGS(),
-                         Optim.Options(iterations=max_iter, g_tol=T(1e-8),
-                                       f_reltol=T(1e-11), show_trace=false))
-    converged = Optim.converged(res) || Optim.converged(res1)
+    res1 = _minimize_unconstrained(obj, params0; method=:nelder_mead, iterations=nm_iters)
+    res = _minimize_unconstrained(obj, res1.minimizer; method=:lbfgs, iterations=max_iter,
+                                  g_tol=T(1e-8), f_reltol=T(1e-11))
+    converged = res.converged || res1.converged
 
-    p_opt = Optim.minimizer(res)
+    p_opt = res.minimizer
     mu, omega, theta, gamma, phi, beta, d = _fiegarch_unpack(p_opt, p, q)
     psi = _fiegarch_psi(d, phi, beta, K)
     resid = y .- mu
     h, z, _ = _fiegarch_filter(omega, theta, gamma, psi, resid)
 
-    loglik = -Optim.minimum(res)
+    loglik = -res.minimum
     k = 5 + q + p
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
@@ -510,7 +506,7 @@ function estimate_fiegarch(r::AbstractVector{T}; p::Int=1, q::Int=1, d0::Real=0.
         fill(T(NaN), k, k)
     end
 
-    iters = Optim.iterations(res)
+    iters = res.iterations
     converged || _warn_nonconvergence("estimate_fiegarch", iters, max_iter; metric=loglik)
 
     FIEGARCHModel{T}(y, p, q, mu, omega, theta, gamma, phi, beta, d, psi, h, z, resid,

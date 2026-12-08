@@ -475,15 +475,14 @@ function estimate_nbreg(y::AbstractVector{T}, X::AbstractMatrix{T};
     alpha0 = clamp(a_mom, T(1e-3), T(10))
 
     obj = p -> _nb2_negll(p, yv, Xm, offv)
-    g! = (G, p) -> ForwardDiff.gradient!(G, obj, p)
     p0 = vcat(beta0, log(alpha0))
-    res = Optim.optimize(obj, g!, p0, Optim.LBFGS(),
-                         Optim.Options(iterations=maxiter, g_tol=tol))
-    p̂ = Optim.minimizer(res)
+    res = _minimize_unconstrained(obj, p0;
+        method=:lbfgs, ad=:forward, iterations=maxiter, g_tol=tol)
+    p̂ = res.minimizer
     beta = Vector{T}(p̂[1:k])
     alpha = max(exp(p̂[k+1]), T(1e-10))
-    converged = Optim.converged(res)
-    converged || _warn_nonconvergence("estimate_nbreg", Optim.iterations(res), maxiter)
+    converged = res.converged
+    converged || _warn_nonconvergence("estimate_nbreg", res.iterations, maxiter)
 
     # Covariance in (β, log α), then delta to (β, α): ∂α/∂logα = α.
     H = ForwardDiff.hessian(obj, p̂)
@@ -500,10 +499,9 @@ function estimate_nbreg(y::AbstractVector{T}, X::AbstractMatrix{T};
     # ---- Null model: intercept-only NegBin2, same offset ----
     ones_n = ones(T, n, 1)
     obj0 = p -> _nb2_negll(p, yv, ones_n, offv)
-    g0! = (G, p) -> ForwardDiff.gradient!(G, obj0, p)
-    res0 = Optim.optimize(obj0, g0!, [log(max(mean(yv), T(1e-6))), log(alpha0)],
-                          Optim.LBFGS(), Optim.Options(iterations=maxiter, g_tol=tol))
-    loglik_null = -Optim.minimum(res0)
+    res0 = _minimize_unconstrained(obj0, [log(max(mean(yv), T(1e-6))), log(alpha0)];
+        method=:lbfgs, ad=:forward, iterations=maxiter, g_tol=tol)
+    loglik_null = -res0.minimum
 
     pseudo_r2 = loglik_null == zero(T) ? T(NaN) : one(T) - loglik_val / loglik_null
     npar = k + 1
@@ -517,16 +515,16 @@ function estimate_nbreg(y::AbstractVector{T}, X::AbstractMatrix{T};
     # The null mean for the deviance is the intercept-only fit at the SAME α (with no
     # offset this is just ȳ, independent of α; with one it is not).
     objf = b -> -_nb2_loglik(b, alpha, yv, ones_n, offv)
-    resf = Optim.optimize(objf, [log(max(mean(yv), T(1e-6)))], Optim.LBFGS(),
-                          Optim.Options(iterations=maxiter, g_tol=tol))
-    mu_null = exp.(Optim.minimizer(resf)[1] .+ offv)
+    resf = _minimize_unconstrained(objf, [log(max(mean(yv), T(1e-6)))];
+        method=:lbfgs, ad=:auto, iterations=maxiter, g_tol=tol)
+    mu_null = exp.(resf.minimizer[1] .+ offv)
     dev = _nb2_deviance(yv, mu, alpha)
     null_dev = _nb2_deviance(yv, mu_null, alpha)
 
     NegBinModel{T}(yv, Xm, beta, alpha, V, alpha_se,
                    _count_dev_residuals(yv, mu, alpha), mu, off,
                    loglik_val, loglik_null, pseudo_r2, dev, null_dev,
-                   aic_val, bic_val, vn, converged, Optim.iterations(res), :mle, depvar)
+                   aic_val, bic_val, vn, converged, res.iterations, :mle, depvar)
 end
 
 estimate_nbreg(y::AbstractVector, X::AbstractMatrix; kwargs...) =

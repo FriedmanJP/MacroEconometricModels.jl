@@ -29,7 +29,6 @@ References:
 """
 
 using LinearAlgebra, Statistics, Distributions, Random
-import Optim
 
 # =============================================================================
 # Result Type
@@ -798,28 +797,25 @@ function _estimate_nongaussian_ml(model::VARModel{T}, distribution::Symbol;
     for s in 1:n_starts
         p0 = _pack_nongaussian_params(angle_starts[s], dist_starts[s])
         res = try
-            cfg = ForwardDiff.GradientConfig(neg_ll, p0)
-            g! = (G, x) -> ForwardDiff.gradient!(G, neg_ll, x, cfg)
-            opts = Optim.Options(iterations=max_iter, g_tol=tol_T,
-                                 f_reltol=(tol_T < T(1e-6) ? zero(T) : T(1e-12)),
-                                 allow_f_increases=true, show_trace=false)
-            Optim.optimize(neg_ll, g!, p0, Optim.LBFGS(), opts)
+            _minimize_unconstrained(neg_ll, p0; method=:lbfgs, ad=:forward,
+                                    iterations=max_iter, g_tol=tol_T,
+                                    f_reltol=(tol_T < T(1e-6) ? zero(T) : T(1e-12)),
+                                    allow_f_increases=true)
         catch
             try
-                Optim.optimize(neg_ll, p0, Optim.NelderMead(),
-                               Optim.Options(iterations=max_iter, g_tol=tol_T,
-                                             show_trace=false))
+                _minimize_unconstrained(neg_ll, p0; method=:nelder_mead,
+                                        iterations=max_iter, g_tol=tol_T)
             catch
                 nothing
             end
         end
         res === nothing && continue
-        val = T(Optim.minimum(res))
+        val = T(res.minimum)
         if isfinite(val) && (!isfinite(best_nll) || val < best_nll - T(1e-10))
             best_nll = val
-            best_params = Vector{T}(Optim.minimizer(res))
-            best_conv = Optim.converged(res)
-            best_iters = Optim.iterations(res)
+            best_params = Vector{T}(res.minimizer)
+            best_conv = res.converged
+            best_iters = res.iterations
         end
     end
 

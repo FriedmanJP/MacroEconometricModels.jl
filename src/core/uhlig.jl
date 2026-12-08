@@ -587,18 +587,16 @@ function identify_uhlig(model::VARModel{T}, restrictions::SVARRestrictions, hori
             theta0 = rand(local_rng, T, n_params) .* T(2π)
 
             res = try
-                Optim.optimize(
-                    obj, theta0, Optim.NelderMead(),
-                    Optim.Options(iterations=max_iter_coarse, f_reltol=tol_coarse),
-                )
+                _minimize_unconstrained(obj, theta0; method=:nelder_mead,
+                                        iterations=max_iter_coarse, f_reltol=tol_coarse)
             catch err
                 _is_rejectable_draw_error(err) ? nothing : rethrow(err)
             end
 
             if res !== nothing
-                val = Optim.minimum(res)
+                val = res.minimum
                 if isfinite(val)
-                    results_phase1[i] = (val, Optim.minimizer(res))
+                    results_phase1[i] = (val, res.minimizer)
                 end
             end
         end
@@ -626,18 +624,16 @@ function identify_uhlig(model::VARModel{T}, restrictions::SVARRestrictions, hori
             end
 
             res = try
-                Optim.optimize(
-                    obj, theta0, Optim.NelderMead(),
-                    Optim.Options(iterations=max_iter_fine, f_reltol=tol_fine),
-                )
+                _minimize_unconstrained(obj, theta0; method=:nelder_mead,
+                                        iterations=max_iter_fine, f_reltol=tol_fine)
             catch err
                 _is_rejectable_draw_error(err) ? nothing : rethrow(err)
             end
 
             if res !== nothing
-                val = Optim.minimum(res)
+                val = res.minimum
                 if isfinite(val)
-                    results_phase2[i] = (val, Optim.minimizer(res))
+                    results_phase2[i] = (val, res.minimizer)
                 end
             end
         end

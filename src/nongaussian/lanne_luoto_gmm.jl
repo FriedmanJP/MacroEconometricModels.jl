@@ -25,7 +25,6 @@ References:
 """
 
 using LinearAlgebra, Statistics, Distributions, Random
-import Optim
 import ForwardDiff
 
 # =============================================================================
@@ -1013,18 +1012,16 @@ function _llgmm_init_theta(model::VARModel{T}, Y_eff::AbstractMatrix{T}, X::Abst
         obj_giv = angs -> _llgmm_cokr_discrepancy(_givens_to_orthogonal(angs, n), Z, asym_pairs, sym_pairs)
         for ang0 in starts
             res = try
-                cfg = ForwardDiff.GradientConfig(obj_giv, ang0)
-                g! = (G, x) -> ForwardDiff.gradient!(G, obj_giv, x, cfg)
-                Optim.optimize(obj_giv, g!, ang0, Optim.LBFGS(),
-                               Optim.Options(iterations=150, g_tol=T(1e-7)))
+                _minimize_unconstrained(obj_giv, ang0;
+                    method=:lbfgs, ad=:forward, iterations=150, g_tol=T(1e-7))
             catch
                 nothing
             end
             res === nothing && continue
-            val = T(Optim.minimum(res))
+            val = T(res.minimum)
             if isfinite(val) && val < best_loss
                 best_loss = val
-                best_Q = _givens_to_orthogonal(Vector{T}(Optim.minimizer(res)), n)
+                best_Q = _givens_to_orthogonal(Vector{T}(res.minimizer), n)
             end
         end
     end
@@ -1042,30 +1039,25 @@ function _llgmm_init_theta(model::VARModel{T}, Y_eff::AbstractMatrix{T}, X::Abst
 end
 
 """
-Run `Optim.LBFGS` on a combined `(G, x) -> val` callback (fills `G` if non-`nothing`),
-caching the most recent evaluation so `Optim.optimize(f, g!, ...)` avoids duplicate work
-and does not depend on `NLSolversBase.only_fg!`.
+Run L-BFGS via `_minimize_unconstrained` on a combined `(G, x) -> val` callback
+(fills `G` if non-`nothing`).
 """
 function _llgmm_lbfgs_fg(fg_eval!, x0::Vector{T}, iterations::Int, g_tol::T) where {T<:AbstractFloat}
-    last_x = Vector{T}()
-    last_val = Ref{T}(T(NaN))
-    last_g = Vector{T}(undef, length(x0))
-    function ensure!(x)
+    function fg!(Fv, G, x)
         xv = Vector{T}(x)
-        if length(last_x) != length(xv) || xv != last_x
-            fill!(last_g, zero(T))
-            val = T(fg_eval!(last_g, xv))
-            resize!(last_x, length(xv))
-            copyto!(last_x, xv)
-            last_val[] = val
+        if G !== nothing
+            fill!(G, zero(T))
+            val = T(fg_eval!(G, xv))
+            return Fv === nothing ? nothing : val
+        elseif Fv !== nothing
+            return T(fg_eval!(nothing, xv))
         end
+        return nothing
     end
-    f_obj(x) = (ensure!(x); last_val[])
-    g_obj!(G, x) = (ensure!(x); copyto!(G, last_g))
-    Optim.optimize(
-        f_obj, g_obj!, x0, Optim.LBFGS(),
-        Optim.Options(iterations=iterations, g_tol=g_tol,
-                      f_reltol=zero(T), allow_f_increases=true),
+    return _minimize_unconstrained(
+        x -> T(fg_eval!(nothing, Vector{T}(x))), x0;
+        method=:lbfgs, fg! = fg!, iterations=iterations, g_tol=g_tol,
+        f_reltol=zero(T), allow_f_increases=true,
     )
 end
 
@@ -1162,8 +1154,8 @@ function _llgmm_solve_fixed_W(theta0::Vector{T}, Y_eff::AbstractMatrix{T}, X::Ab
             nothing
         end
         if res_opt !== nothing
-            iters += Optim.iterations(res_opt)
-            x_opt = Vector{T}(Optim.minimizer(res_opt))
+            iters += res_opt.iterations
+            x_opt = Vector{T}(res_opt.minimizer)
             M_p, g_p, G_p, ok_p = _llgmm_jacobian_impl(x_opt, Y_eff, X, n, p, form, asym_pairs, sym_pairs)
             if ok_p
                 Q_p = T(dot(g_p, W * g_p))
@@ -1173,7 +1165,7 @@ function _llgmm_solve_fixed_W(theta0::Vector{T}, Y_eff::AbstractMatrix{T}, X::Ab
                     Q_curr = Q_p
                 end
             end
-            converged = converged || Optim.converged(res_opt)
+            converged = converged || res_opt.converged
         end
     end
 
@@ -1256,12 +1248,12 @@ function _llgmm_solve_cue(theta_init::Vector{T}, Y_eff::AbstractMatrix{T}, X::Ab
             nothing
         end
         if res !== nothing
-            total_iters += Optim.iterations(res)
-            cand = Vector{T}(Optim.minimizer(res))
+            total_iters += res.iterations
+            cand = Vector{T}(res.minimizer)
             _, _, _, _, _, ok_c = _llgmm_shocks_and_resids(cand, Y_eff, X, n, p, form)
-            if ok_c && isfinite(Optim.minimum(res))
+            if ok_c && isfinite(res.minimum)
                 theta_curr = cand
-                converged = Optim.converged(res)
+                converged = res.converged
             end
         end
         bandwidth isa Symbol || break
@@ -2417,8 +2409,8 @@ function _llgmm_solve_linear_restricted(theta_init::Vector{T}, R::Matrix{T}, r::
             nothing
         end
         if res_opt !== nothing
-            iters += Optim.iterations(res_opt)
-            th_opt = theta0 + M_null * Vector{T}(Optim.minimizer(res_opt))
+            iters += res_opt.iterations
+            th_opt = theta0 + M_null * Vector{T}(res_opt.minimizer)
             _, g_p, _, ok_p = _llgmm_jacobian_impl(th_opt, Y_eff, X, n, p, form, asym_pairs, sym_pairs)
             if ok_p
                 Q_p = T(dot(g_p, W * g_p))
@@ -2427,7 +2419,7 @@ function _llgmm_solve_linear_restricted(theta_init::Vector{T}, R::Matrix{T}, r::
                     Q_cur = Q_p
                 end
             end
-            converged = converged || Optim.converged(res_opt)
+            converged = converged || res_opt.converged
         end
     end
 
@@ -2482,8 +2474,8 @@ function _llgmm_solve_auglag_restricted(theta_init::Vector{T}, g_fn, q_r::Int,
             nothing
         end
         res_opt === nothing && break
-        iters_total += Optim.iterations(res_opt)
-        x_next = Vector{T}(Optim.minimizer(res_opt))
+        iters_total += res_opt.iterations
+        x_next = Vector{T}(res_opt.minimizer)
 
         _, g_p, G_p, ok_p = _llgmm_jacobian_impl(x_next, Y_eff, X, n, p, form, asym_pairs, sym_pairs)
         if !ok_p

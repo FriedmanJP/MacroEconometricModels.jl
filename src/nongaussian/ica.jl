@@ -23,7 +23,6 @@ References:
 """
 
 using LinearAlgebra, Statistics, Random
-import Optim
 
 # =============================================================================
 # Result Type
@@ -665,16 +664,15 @@ function identify_dcov(model::VARModel{T}; max_iter::Int=200,
     Abuf = Matrix{T}(undef, T_obs, T_obs)
     Bbuf = Matrix{T}(undef, T_obs, T_obs)
     Cbuf = Matrix{T}(undef, T_obs, T_obs)
-    result = Optim.optimize(a -> _dcov_objective(a, Z, n, Abuf, Bbuf, Cbuf), angles0,
-                            Optim.NelderMead(),
-                            Optim.Options(iterations=max_iter, g_tol=tol))
+    result = _minimize_unconstrained(a -> _dcov_objective(a, Z, n, Abuf, Bbuf, Cbuf), angles0;
+                                     method=:nelder_mead, iterations=max_iter, g_tol=tol)
 
-    Q_opt = _givens_to_orthogonal(Optim.minimizer(result), n)
+    Q_opt = _givens_to_orthogonal(result.minimizer, n)
     W_full = Q_opt * W_white
     B0, Q, shocks = _ica_to_svar(W_full, model)
 
-    _ica_cvm_finalize_result(B0, W_full, Q, shocks, :dcov, Optim.converged(result),
-                             Optim.iterations(result), T(Optim.minimum(result)), model.U)
+    _ica_cvm_finalize_result(B0, W_full, Q, shocks, :dcov, result.converged,
+                             result.iterations, T(result.minimum), model.U)
 end
 
 # =============================================================================
@@ -789,16 +787,15 @@ function identify_hsic(model::VARModel{T}; kernel::Symbol=:gaussian,
     T_obs = size(Z, 1)
     H = I - ones(T, T_obs, T_obs) / T_obs
     bufs = ntuple(_ -> Matrix{T}(undef, T_obs, T_obs), 6)
-    result = Optim.optimize(a -> _hsic_objective(a, Z, n, bufs..., H; sigma=sigma), angles0,
-                            Optim.NelderMead(),
-                            Optim.Options(iterations=max_iter, g_tol=tol))
+    result = _minimize_unconstrained(a -> _hsic_objective(a, Z, n, bufs..., H; sigma=sigma), angles0;
+                                     method=:nelder_mead, iterations=max_iter, g_tol=tol)
 
-    Q_opt = _givens_to_orthogonal(Optim.minimizer(result), n)
+    Q_opt = _givens_to_orthogonal(result.minimizer, n)
     W_full = Q_opt * W_white
     B0, Q, shocks = _ica_to_svar(W_full, model)
 
-    _ica_cvm_finalize_result(B0, W_full, Q, shocks, :hsic, Optim.converged(result),
-                             Optim.iterations(result), T(Optim.minimum(result)), model.U)
+    _ica_cvm_finalize_result(B0, W_full, Q, shocks, :hsic, result.converged,
+                             result.iterations, T(result.minimum), model.U)
 end
 
 # =============================================================================
@@ -980,27 +977,28 @@ function identify_cvm(model::VARModel{T};
     best_conv = false
     total_iters = 0
 
-    opts = Optim.Options(iterations=max_iter, f_reltol=Float64(tol), g_tol=Float64(tol))
     for st in starts
         if n == 2
             a0 = st[1]
-            res_b = Optim.optimize(x -> cvm_loss([x]), a0 - pi / 18, a0 + pi / 18, Optim.Brent();
-                                   iterations=max_iter, rel_tol=Float64(tol))
-            val = Optim.minimum(res_b)
-            total_iters += Optim.iterations(res_b)
+            res_b = _minimize_1d(x -> cvm_loss([x]), a0 - pi / 18, a0 + pi / 18;
+                                 iterations=max_iter, rel_tol=Float64(tol))
+            val = res_b.minimum
+            total_iters += res_b.iterations
             if val < best_obj
                 best_obj = val
-                best_angles = [Optim.minimizer(res_b)]
-                best_conv = Optim.converged(res_b)
+                best_angles = [res_b.minimizer]
+                best_conv = res_b.converged
             end
         else
-            res_nm = Optim.optimize(cvm_loss, st, Optim.NelderMead(), opts)
-            val = Optim.minimum(res_nm)
-            total_iters += Optim.iterations(res_nm)
+            res_nm = _minimize_unconstrained(cvm_loss, st; method=:nelder_mead,
+                                             iterations=max_iter, f_reltol=Float64(tol),
+                                             g_tol=Float64(tol))
+            val = res_nm.minimum
+            total_iters += res_nm.iterations
             if val < best_obj
                 best_obj = val
-                best_angles = copy(Optim.minimizer(res_nm))
-                best_conv = Optim.converged(res_nm)
+                best_angles = copy(res_nm.minimizer)
+                best_conv = res_nm.converged
             end
         end
     end

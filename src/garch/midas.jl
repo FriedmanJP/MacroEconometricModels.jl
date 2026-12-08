@@ -16,7 +16,6 @@ Reuses the shared volatility helpers (`_volatility_negloglik`,
 helper `_midas_weights(θ, K, :beta2)` (imported — not re-derived).
 """
 
-import Optim
 
 # =============================================================================
 # MIDAS design: build the retained-sample lagged-regressor matrix Z (n_ret × K)
@@ -158,10 +157,10 @@ function _garch_midas_unpack(p::AbstractVector{T}) where {T}
     return mu, alpha, beta, m, theta, w
 end
 
-function _garch_midas_negloglik(p::AbstractVector{T}, r_ret::Vector{T},
-                                Z::Matrix{T}, K::Int) where {T}
+function _garch_midas_negloglik(p::AbstractVector{S}, r_ret::AbstractVector,
+                                Z::AbstractMatrix, K::Int) where {S<:Real}
     mu, alpha, beta, m, theta, w = _garch_midas_unpack(p)
-    (alpha + beta) >= one(T) && return T(1e10)          # short-run stationarity
+    (alpha + beta) >= one(S) && return S(1e10)          # short-run stationarity
     _, _, sigma2 = _garch_midas_filter(mu, alpha, beta, m, theta, w, r_ret, Z, K)
     resid = r_ret .- mu
     _volatility_negloglik(sigma2, resid .^ 2, length(r_ret))
@@ -233,18 +232,19 @@ function estimate_garch_midas(r::AbstractVector, x_lf::AbstractVector;
 
     nm_iters = max_iter >= 1000 ? 3 * max_iter : max_iter
     obj = p -> _garch_midas_negloglik(p, r_ret, Z, K)
-    res1 = Optim.optimize(obj, p0, Optim.NelderMead(),
-                          Optim.Options(iterations=nm_iters, show_trace=false))
+    res1 = _minimize_unconstrained(obj, p0; method=:nelder_mead, iterations=nm_iters)
     # The long-run MIDAS weight `w` sits on a near-flat ridge, so LBFGS's gradient
     # criterion can stall just shy of tolerance; accept an f/x-based stationary point
     # too so a genuinely-flat direction still counts as converged.
-    lbfgs_opts = Optim.Options(iterations=max_iter, g_tol=1e-7,
-                               f_reltol=1e-11, x_reltol=1e-10, show_trace=false)
-    res2 = Optim.optimize(obj, Optim.minimizer(res1), Optim.LBFGS(), lbfgs_opts)
-    res = Optim.optimize(obj, Optim.minimizer(res2), Optim.LBFGS(), lbfgs_opts)
-    converged = Optim.converged(res) || Optim.converged(res2)
+    res2 = _minimize_unconstrained(obj, res1.minimizer; method=:lbfgs,
+                                   iterations=max_iter, g_tol=1e-7,
+                                   f_reltol=1e-11, x_reltol=1e-10)
+    res = _minimize_unconstrained(obj, res2.minimizer; method=:lbfgs,
+                                  iterations=max_iter, g_tol=1e-7,
+                                  f_reltol=1e-11, x_reltol=1e-10)
+    converged = res.converged || res2.converged
 
-    p_opt = Optim.minimizer(res)
+    p_opt = res.minimizer
     mu, alpha, beta, m_const, theta, w = _garch_midas_unpack(p_opt)
 
     tau, g, sigma2 = _garch_midas_filter(mu, alpha, beta, m_const, theta, w, r_ret, Z, K)
@@ -258,7 +258,7 @@ function estimate_garch_midas(r::AbstractVector, x_lf::AbstractVector;
     vr = var(log_sig; corrected=false) > 0 ?
          var(log_tau; corrected=false) / var(log_sig; corrected=false) : 0.0
 
-    loglik = -Optim.minimum(res)
+    loglik = -res.minimum
     aic_val, bic_val = _compute_aic_bic(loglik, 6, n_ret)
 
     # QMLE sandwich covariance in optimization space (evaluated at the optimum)
@@ -270,7 +270,7 @@ function estimate_garch_midas(r::AbstractVector, x_lf::AbstractVector;
         fill(NaN, 6, 6)
     end
 
-    iters = Optim.iterations(res)
+    iters = res.iterations
     converged || _warn_nonconvergence("estimate_garch_midas", iters, max_iter; metric=loglik)
 
     GarchMidasModel{Float64}(r_full, x_full, mu, alpha, beta, m_const, theta, w,

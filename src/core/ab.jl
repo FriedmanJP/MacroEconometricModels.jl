@@ -642,10 +642,9 @@ end
 function _ab_optimize(θ0::Vector{T}, pattern::SVARPattern{T}, Sigma::Matrix{T},
                       Tobs::T, C1, penalty::T, max_iter::Int) where {T<:AbstractFloat}
     obj = θ -> _ab_nll_theta(θ, pattern, Sigma, Tobs, C1, penalty)
-    g! = (G, θ) -> ForwardDiff.gradient!(G, obj, θ)
-    Optim.optimize(obj, g!, θ0, Optim.LBFGS(),
-                   Optim.Options(iterations=max_iter, g_tol=T(1e-8),
-                                 f_reltol=T(1e-12), allow_f_increases=true))
+    return _minimize_unconstrained(obj, θ0; method=:lbfgs, ad=:forward,
+                                   iterations=max_iter, g_tol=T(1e-8),
+                                   f_reltol=T(1e-12), allow_f_increases=true)
 end
 
 """
@@ -733,10 +732,10 @@ function estimate_svar(model::VARModel{T}, pattern::SVARPattern;
                 _is_rejectable_draw_error(err) || rethrow(err)
                 continue
             end
-            nll = T(Optim.minimum(result))
+            nll = T(result.minimum)
             if isfinite(nll) && nll < best_nll
                 best_nll = nll
-                best_θ = Vector{T}(Optim.minimizer(result))
+                best_θ = Vector{T}(result.minimizer)
             end
         end
         isfinite(best_nll) || throw(ConvergenceError(

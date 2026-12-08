@@ -158,13 +158,13 @@ function estimate_transition_params(state_var::AbstractVector{T}, Y::AbstractMat
         end
 
         x0 = T[gamma_to_raw(gamma_init), c_to_raw(c0)]
-        result = Optim.optimize(obj, x0, Optim.NelderMead(),
-                                Optim.Options(f_reltol=T(1e-8), iterations=500))
-        converged = Optim.converged(result)
-        iters = Optim.iterations(result)
+        result = _minimize_unconstrained(obj, x0;
+            method=:nelder_mead, f_reltol=T(1e-8), iterations=500)
+        converged = result.converged
+        iters = result.iterations
         converged || _warn_nonconvergence("estimate_transition_params", iters, 500)
-        gamma_opt = raw_to_gamma(Optim.minimizer(result)[1])
-        c_opt = raw_to_c(Optim.minimizer(result)[2])
+        gamma_opt = raw_to_gamma(result.minimizer[1])
+        c_opt = raw_to_c(result.minimizer[2])
 
         (gamma=gamma_opt, c=c_opt, F_values=logistic_transition(state_var, gamma_opt, c_opt),
          convergence_info=(method=:nlls, iterations=iters,

@@ -467,20 +467,20 @@ function estimate_smm(simulator_fn::Function, moments_fn::Function,
     obj1(phi) = smm_objective(phi, W1)
 
     # Primary: NelderMead (derivative-free, robust for simulation-based objectives)
-    result1 = Optim.optimize(obj1, phi0, Optim.NelderMead(),
-                              Optim.Options(iterations=max_iter, f_reltol=tol_T))
-    if !Optim.converged(result1)
+    result1 = _minimize_unconstrained(obj1, phi0;
+        method=:nelder_mead, iterations=max_iter, f_reltol=tol_T)
+    if !result1.converged
         # Fallback: LBFGS
-        result1_lbfgs = Optim.optimize(obj1, phi0, Optim.LBFGS(),
-                                        Optim.Options(iterations=max_iter, f_reltol=tol_T))
-        if Optim.minimum(result1_lbfgs) < Optim.minimum(result1)
+        result1_lbfgs = _minimize_unconstrained(obj1, phi0;
+            method=:lbfgs, ad=:auto, iterations=max_iter, f_reltol=tol_T)
+        if result1_lbfgs.minimum < result1.minimum
             result1 = result1_lbfgs
         end
     end
 
-    phi_hat = Optim.minimizer(result1)
-    converged = Optim.converged(result1)
-    iterations = Optim.iterations(result1)
+    phi_hat = result1.minimizer
+    converged = result1.converged
+    iterations = result1.iterations
 
     # ------------------------------------------------------------------
     # Step 2: Optimal weighting (if two_step AND contributions_fn available)
@@ -497,20 +497,20 @@ function estimate_smm(simulator_fn::Function, moments_fn::Function,
         W2 = smm_weighting_matrix(data_T, contributions_fn; hac=hac, bandwidth=bw)
 
         obj2(phi) = smm_objective(phi, W2)
-        result2 = Optim.optimize(obj2, phi_hat, Optim.NelderMead(),
-                                  Optim.Options(iterations=max_iter, f_reltol=tol_T))
-        if !Optim.converged(result2)
-            result2_lbfgs = Optim.optimize(obj2, phi_hat, Optim.LBFGS(),
-                                            Optim.Options(iterations=max_iter, f_reltol=tol_T))
-            if Optim.minimum(result2_lbfgs) < Optim.minimum(result2)
+        result2 = _minimize_unconstrained(obj2, phi_hat;
+            method=:nelder_mead, iterations=max_iter, f_reltol=tol_T)
+        if !result2.converged
+            result2_lbfgs = _minimize_unconstrained(obj2, phi_hat;
+                method=:lbfgs, ad=:auto, iterations=max_iter, f_reltol=tol_T)
+            if result2_lbfgs.minimum < result2.minimum
                 result2 = result2_lbfgs
             end
         end
 
-        phi_hat = Optim.minimizer(result2)
+        phi_hat = result2.minimizer
         W_final = W2
-        converged = Optim.converged(result2)
-        iterations += Optim.iterations(result2)
+        converged = result2.converged
+        iterations += result2.iterations
     else
         W_final = W1
     end

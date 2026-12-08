@@ -21,7 +21,6 @@ References:
 """
 
 using LinearAlgebra, Statistics, Distributions, Random
-import Optim
 import ForwardDiff
 
 # =============================================================================
@@ -1006,11 +1005,11 @@ function _lmshyp_solve_linear_restricted(theta_init::Vector{T}, Y_eff::Matrix{T}
                 nothing
             end
             res_s1 === nothing && continue
-            iters_total += Optim.iterations(res_s1)
-            val = T(Optim.minimum(res_s1))
+            iters_total += res_s1.iterations
+            val = T(res_s1.minimum)
             if isfinite(val) && val < best_s1_nll
                 best_s1_nll = val
-                x_opt = Vector{T}(Optim.minimizer(res_s1))
+                x_opt = Vector{T}(res_s1.minimizer)
                 best_gamma = n_free > 0 ? x_opt[idx_g] : T[]
                 best_logsig = x_opt[idx_s]
                 best_lamunc = x_opt[idx_l]
@@ -1061,16 +1060,16 @@ function _lmshyp_solve_linear_restricted(theta_init::Vector{T}, Y_eff::Matrix{T}
     end
 
     res_s2 = _lms_run_lbfgs(eval_fg_s2, x0_s2, max(max_iter, 500), g_tol)
-    iters_total += Optim.iterations(res_s2)
-    x_opt = Vector{T}(Optim.minimizer(res_s2))
+    iters_total += res_s2.iterations
+    x_opt = Vector{T}(res_s2.minimizer)
 
     pi_opt = x_opt[1:n_pi]
     beta_opt = n_free > 0 ? Vector{T}(beta0 + M * @view(x_opt[(o_g + 1):o_s])) : copy(beta0)
     sig_opt = exp.(clamp.(x_opt[(o_s + 1):o_l], T(-20), T(20)))
     lam_opt, _ = _lms_unc_to_con(dists, @view(x_opt[(o_l + 1):end]))
     theta_r = vcat(pi_opt, beta_opt, sig_opt, lam_opt)
-    ll_r = T(T_eff) * (-T(Optim.minimum(res_s2)))
-    (theta=theta_r, loglik=ll_r, converged=Optim.converged(res_s2), iters=iters_total)
+    ll_r = T(T_eff) * (-T(res_s2.minimum))
+    (theta=theta_r, loglik=ll_r, converged=res_s2.converged, iters=iters_total)
 end
 
 function _lmshyp_solve_auglag(theta_init::Vector{T}, Y_eff::Matrix{T}, X::Matrix{T},
@@ -1158,8 +1157,8 @@ function _lmshyp_solve_auglag(theta_init::Vector{T}, Y_eff::Matrix{T}, X::Matrix
             nothing
         end
         res_opt === nothing && break
-        iters_total += Optim.iterations(res_opt)
-        x_next = Vector{T}(Optim.minimizer(res_opt))
+        iters_total += res_opt.iterations
+        x_next = Vector{T}(res_opt.minimizer)
 
         unpack_x!(theta_buf, x_next)
         L_T, sc, ok = _lms_loglik_and_score(theta_buf, Y_eff, X, dists)

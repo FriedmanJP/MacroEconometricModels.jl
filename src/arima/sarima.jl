@@ -252,11 +252,11 @@ function _estimate_sarima_internal(y::Vector{T}, p::Int, q::Int, P::Int, Q::Int,
                                include_intercept=include_intercept)
         obj = params -> _sarima_css_objective(params, y, p, q, P, Q, s;
                                               include_intercept=include_intercept)
-        res = Optim.optimize(obj, params0, Optim.NelderMead(),
-                             Optim.Options(iterations=max_iter, g_tol=tol, show_trace=false))
-        popt = Optim.minimizer(res)
-        converged = Optim.converged(res)
-        iterations = Optim.iterations(res)
+        res = _minimize_unconstrained(obj, params0; method=:nelder_mead,
+                                      iterations=max_iter, g_tol=tol)
+        popt = res.minimizer
+        converged = res.converged
+        iterations = res.iterations
         c_init, phi_init, theta_init, Phi_init, Theta_init, _ =
             _unpack_sarima(popt, p, q, P, Q; include_intercept=include_intercept)
     end
@@ -291,11 +291,11 @@ function _estimate_sarima_internal(y::Vector{T}, p::Int, q::Int, P::Int, Q::Int,
                            log_sigma2=log(max(sigma2_init, T(1e-10))))
     obj = params -> _sarima_negloglik(params, y, p, q, P, Q, s;
                                       include_intercept=include_intercept)
-    res = Optim.optimize(obj, params0, Optim.LBFGS(),
-                         Optim.Options(iterations=max_iter, g_tol=tol, show_trace=false))
-    popt = Optim.minimizer(res)
-    converged = Optim.converged(res)
-    iterations = Optim.iterations(res)
+    res = _minimize_unconstrained(obj, params0; method=:lbfgs,
+                                  iterations=max_iter, g_tol=tol)
+    popt = res.minimizer
+    converged = res.converged
+    iterations = res.iterations
 
     c, phi, theta, Phi, Theta, sigma2 = _unpack_sarima(popt, p, q, P, Q;
                                                        include_intercept=include_intercept,

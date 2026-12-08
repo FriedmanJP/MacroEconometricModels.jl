@@ -979,21 +979,19 @@ function _solve_cayley_for_zeros(Lmat::AbstractMatrix{T}, mask::BitMatrix,
         end
         k0 = zeros(T, n_angles)
         r = try
-            cfg = ForwardDiff.GradientConfig(obj, k0)
-            g! = (G, x) -> ForwardDiff.gradient!(G, obj, x, cfg)
-            Optim.optimize(obj, g!, k0, Optim.LBFGS(),
-                           Optim.Options(iterations=200, g_tol=eps(T),
-                                         f_reltol=zero(T), allow_f_increases=true))
+            _minimize_unconstrained(obj, k0; method=:lbfgs, ad=:forward,
+                                    iterations=200, g_tol=eps(T),
+                                    f_reltol=zero(T), allow_f_increases=true)
         catch
             try
-                Optim.optimize(obj, k0, Optim.NelderMead(),
-                               Optim.Options(iterations=400, g_tol=T(1e-12)))
+                _minimize_unconstrained(obj, k0; method=:nelder_mead,
+                                        iterations=400, g_tol=T(1e-12))
             catch
                 nothing
             end
         end
         r === nothing && break
-        k_star = Vector{T}(Optim.minimizer(r))
+        k_star = Vector{T}(r.minimizer)
         Q_new = _project_so(Q_base * _cayley_orthogonal(k_star, n))
         f_new = _mask_zero_residual(Lmat, Q_new, mask)
         if f_new < f_cur
@@ -1150,25 +1148,23 @@ function _optimize_dp_fixed_Q(Z_chol::Matrix{T}, logdet_inv::T, n::Int, dist::Sy
         best_nll_j = T(Inf)
         for dp0_j in cands
             res = try
-                cfg = ForwardDiff.GradientConfig(obj_j, dp0_j)
-                g! = (G, x) -> ForwardDiff.gradient!(G, obj_j, x, cfg)
-                Optim.optimize(obj_j, g!, dp0_j, Optim.LBFGS(),
-                               Optim.Options(iterations=400, g_tol=max(T(1e-10), eps(T)),
-                                             f_reltol=zero(T), allow_f_increases=true))
+                _minimize_unconstrained(obj_j, dp0_j; method=:lbfgs, ad=:forward,
+                                        iterations=400, g_tol=max(T(1e-10), eps(T)),
+                                        f_reltol=zero(T), allow_f_increases=true)
             catch
                 try
-                    Optim.optimize(obj_j, dp0_j, Optim.NelderMead(),
-                                   Optim.Options(iterations=400, g_tol=T(1e-8),
-                                                 allow_f_increases=true))
+                    _minimize_unconstrained(obj_j, dp0_j; method=:nelder_mead,
+                                            iterations=400, g_tol=T(1e-8),
+                                            allow_f_increases=true)
                 catch
                     nothing
                 end
             end
             res === nothing && continue
-            v = T(Optim.minimum(res))
+            v = T(res.minimum)
             if isfinite(v) && v < best_nll_j
                 best_nll_j = v
-                best_dp_j = Vector{T}(Optim.minimizer(res))
+                best_dp_j = Vector{T}(res.minimizer)
             end
         end
         if !isfinite(best_nll_j)
@@ -1351,16 +1347,14 @@ function _nongaussian_auglag_zeros(Z_chol::Matrix{T}, logdet_inv::T,
         end
         p0 = vcat(zeros(Float64, n_angles), dp_cur)
         res = try
-            cfg = ForwardDiff.GradientConfig(obj_aug, p0)
-            g! = (G, x) -> ForwardDiff.gradient!(G, obj_aug, x, cfg)
-            Optim.optimize(obj_aug, g!, p0, Optim.LBFGS(),
-                           Optim.Options(iterations=250, g_tol=1e-9,
-                                         f_reltol=0.0, allow_f_increases=true))
+            _minimize_unconstrained(obj_aug, p0; method=:lbfgs, ad=:forward,
+                                    iterations=250, g_tol=1e-9,
+                                    f_reltol=0.0, allow_f_increases=true)
         catch
             nothing
         end
         res === nothing && break
-        xstar = Vector{Float64}(Optim.minimizer(res))
+        xstar = Vector{Float64}(res.minimizer)
         k_star = xstar[1:n_angles]
         dp_cur = xstar[(n_angles + 1):n_p]
         Q_cur = _project_so(Q_base * _cayley_orthogonal(k_star, n))
@@ -1987,11 +1981,10 @@ function test_restrictions(result::SmoothTransitionSVARResult{T},
     xγ = _st_x_from_gamma(result.gamma, logγ_lo, logγ_hi)
     p0 = vcat(B_al[free], log.(max.(Λ_al[2], T(1e-8))), xγ, result.threshold)
     obj = p -> _st_restricted_nll(p, U, s, sigma_s, n, logγ_lo, logγ_hi, free, n_free)
-    g! = (G, x) -> ForwardDiff.gradient!(G, obj, x)
-    res = Optim.optimize(obj, g!, p0, Optim.LBFGS(),
-                         Optim.Options(iterations=200, g_tol=T(1e-8),
-                                       allow_f_increases=true))
-    ℓ_r = -T(Optim.minimum(res))
+    res = _minimize_unconstrained(obj, p0; method=:lbfgs, ad=:forward,
+                                  iterations=200, g_tol=T(1e-8),
+                                  allow_f_increases=true)
+    ℓ_r = -T(res.minimum)
     _restriction_lr(result.loglik, ℓ_r, n_free == 0 ? n * n : count(mask))
 end
 
@@ -2007,11 +2000,10 @@ function test_restrictions(result::GARCHSVARResult{T}, restrictions) where {T<:A
     p0 = B_al[free]
     h_al = result.cond_var[:, perm]
     obj = p -> _garch_restricted_nll(p, U, h_al, free, n_free, n)
-    g! = (G, x) -> ForwardDiff.gradient!(G, obj, x)
-    res = Optim.optimize(obj, g!, p0, Optim.LBFGS(),
-                         Optim.Options(iterations=200, g_tol=T(1e-8),
-                                       allow_f_increases=true))
-    ℓ_r = -T(Optim.minimum(res))
+    res = _minimize_unconstrained(obj, p0; method=:lbfgs, ad=:forward,
+                                  iterations=200, g_tol=T(1e-8),
+                                  allow_f_increases=true)
+    ℓ_r = -T(res.minimum)
     _restriction_lr(result.loglik, ℓ_r, count(mask))
 end
 

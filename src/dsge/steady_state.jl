@@ -274,20 +274,17 @@ function _optim_steady_state(spec::ModelSpec{T}, lower::Vector{T}, upper::Vector
     ss_obj_splat = _build_ss_objective(spec.residual_fns, spec.n_exog, spec.param_values)
     obj = _vec_wrap(ss_obj_splat)
 
-    alg = algorithm !== nothing ? algorithm : Optim.Fminbox(Optim.LBFGS())
+    alg = algorithm !== nothing ? algorithm : :lbfgsb
 
-    # Build OnceDifferentiable with explicit ForwardDiff gradient for Fminbox
-    grad! = (G, x) -> ForwardDiff.gradient!(G, obj, x)
-    od = Optim.OnceDifferentiable(obj, grad!, y0)
-    result = Optim.optimize(od, lower, upper, y0, alg,
-                Optim.Options(iterations=5000, g_tol=T(1e-12), show_trace=false))
+    result = _minimize_box(obj, lower, upper, y0;
+                method=alg, ad=:forward, iterations=5000, g_tol=T(1e-12))
 
-    if !Optim.converged(result)
+    if !result.converged
         @warn "Optim steady state solver did not converge. " *
               "Try solver=:madnlp for large-scale interior-point NLP."
     end
 
-    y_ss = Vector{T}(Optim.minimizer(result))
+    y_ss = Vector{T}(result.minimizer)
 
     # Verify residuals are near zero
     final_obj = obj(y_ss)

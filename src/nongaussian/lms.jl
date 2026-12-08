@@ -18,7 +18,6 @@ Reference:
 """
 
 using LinearAlgebra, Statistics, Distributions, Random
-import Optim
 import SpecialFunctions
 
 # =============================================================================
@@ -975,7 +974,7 @@ function _lms_safe_project_init(B0::Matrix{T}, L::Matrix{T}, rng::AbstractRNG) w
     end
 end
 
-"""Shared L-BFGS driver using Optim.only_fg!."""
+"""Shared L-BFGS driver via `src/math/optimize.jl`."""
 function _lms_run_lbfgs(eval_fg, x0::Vector{T}, max_iter::Int, g_tol::T) where {T<:AbstractFloat}
     g_scratch = Vector{T}(undef, length(x0))
     function fg!(F, G, x)
@@ -987,9 +986,9 @@ function _lms_run_lbfgs(eval_fg, x0::Vector{T}, max_iter::Int, g_tol::T) where {
         end
         return F === nothing ? nothing : val
     end
-    opts = Optim.Options(iterations=max_iter, g_tol=g_tol, f_reltol=zero(T),
-                         allow_f_increases=true, show_trace=false)
-    return Optim.optimize(Optim.NLSolversBase.only_fg!(fg!), x0, Optim.LBFGS(), opts)
+    return _minimize_unconstrained(identity, x0; method=:lbfgs, fg! = fg!,
+                                   iterations=max_iter, g_tol=g_tol,
+                                   f_reltol=zero(T), allow_f_increases=true)
 end
 
 """Optimize `(β, log_σ, λ_unc)` holding `π` and `U` fixed."""
@@ -1038,12 +1037,12 @@ function _lms_optimize_gamma(pi_vec::Vector{T}, beta0::Vector{T}, log_sig0::Vect
     end
 
     res = _lms_run_lbfgs(eval_fg, x0, max_iter, g_tol)
-    x_opt = Vector{T}(Optim.minimizer(res))
+    x_opt = Vector{T}(res.minimizer)
     beta_opt = n_beta > 0 ? x_opt[idx_b] : T[]
     sig_opt = exp.(clamp.(x_opt[idx_s], T(-20), T(20)))
     lam_opt, _ = _lms_unc_to_con(dists, @view(x_opt[idx_l]))
-    return (nll=T(Optim.minimum(res)), beta=beta_opt, sigma=sig_opt,
-            lam_con=lam_opt, converged=Optim.converged(res), iters=Optim.iterations(res))
+    return (nll=T(res.minimum), beta=beta_opt, sigma=sig_opt,
+            lam_con=lam_opt, converged=res.converged, iters=res.iterations)
 end
 
 """Adaptive Step 3: optimize `π` holding `(β, σ, λ)` fixed."""
@@ -1071,8 +1070,8 @@ function _lms_optimize_pi(pi0::Vector{T}, beta::Vector{T}, sigma::Vector{T},
     end
 
     res = _lms_run_lbfgs(eval_fg, copy(pi0), max_iter, g_tol)
-    return (nll=T(Optim.minimum(res)), pi=Vector{T}(Optim.minimizer(res)),
-            converged=Optim.converged(res), iters=Optim.iterations(res))
+    return (nll=T(res.minimum), pi=Vector{T}(res.minimizer),
+            converged=res.converged, iters=res.iterations)
 end
 
 """Full 1-step ML: jointly optimize `(π, β, log_σ, λ_unc)`."""
@@ -1117,13 +1116,13 @@ function _lms_optimize_joint(pi0::Vector{T}, beta0::Vector{T}, log_sig0::Vector{
     end
 
     res = _lms_run_lbfgs(eval_fg, x0, max_iter, g_tol)
-    x_opt = Vector{T}(Optim.minimizer(res))
+    x_opt = Vector{T}(res.minimizer)
     pi_opt = x_opt[1:n_pi]
     beta_opt = n_beta > 0 ? x_opt[(o_beta + 1):o_sig] : T[]
     sig_opt = exp.(clamp.(x_opt[(o_sig + 1):o_lam], T(-20), T(20)))
     lam_opt, _ = _lms_unc_to_con(dists, @view(x_opt[(o_lam + 1):n_total]))
-    return (nll=T(Optim.minimum(res)), pi=pi_opt, beta=beta_opt, sigma=sig_opt,
-            lam_con=lam_opt, converged=Optim.converged(res), iters=Optim.iterations(res))
+    return (nll=T(res.minimum), pi=pi_opt, beta=beta_opt, sigma=sig_opt,
+            lam_con=lam_opt, converged=res.converged, iters=res.iterations)
 end
 
 """Project `(beta, sigma, lam_con, dists)` onto `B` via `lms_project_B`, reordering consistently."""

@@ -340,14 +340,13 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
     sigma0 = max(std(resid0), sqrt(eps(T)))
 
     # ---- Optimize ----
-    opts = Optim.Options(iterations=maxiter, g_tol=T(1e-11))
     if dist === :normal
         # Olsen space: params = [δ; η], δ = β/σ, η = log(1/σ)
         p0 = vcat(beta0 ./ sigma0, log(one(T) / sigma0))
         obj = p -> _tobit_negll_olsen(p, yv, Xm, L, U)
-        g! = (G, p) -> ForwardDiff.gradient!(G, obj, p)
-        res = Optim.optimize(obj, g!, p0, Optim.LBFGS(), opts)
-        p̂ = Optim.minimizer(res)
+        res = _minimize_unconstrained(obj, p0;
+            method=:lbfgs, ad=:forward, iterations=maxiter, g_tol=T(1e-11))
+        p̂ = res.minimizer
         δ̂ = p̂[1:k]; η̂ = p̂[k+1]; γ̂ = exp(η̂)
         σ̂ = one(T) / γ̂
         β̂ = δ̂ ./ γ̂
@@ -368,9 +367,9 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
         # Direct (β, log σ) space
         p0 = vcat(beta0, log(sigma0))
         obj = p -> _tobit_negll_direct(p, yv, Xm, L, U, dist)
-        g! = (G, p) -> ForwardDiff.gradient!(G, obj, p)
-        res = Optim.optimize(obj, g!, p0, Optim.LBFGS(), opts)
-        p̂ = Optim.minimizer(res)
+        res = _minimize_unconstrained(obj, p0;
+            method=:lbfgs, ad=:forward, iterations=maxiter, g_tol=T(1e-11))
+        p̂ = res.minimizer
         β̂ = p̂[1:k]; σ̂ = exp(p̂[k+1])
         H = ForwardDiff.hessian(obj, p̂)
         Vp = Matrix{T}(robust_inv(H))
@@ -381,8 +380,8 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
     end
 
     Vfull = Matrix{T}(V)
-    converged = Optim.converged(res)
-    converged || _warn_nonconvergence("estimate_tobit", Optim.iterations(res), maxiter)
+    converged = res.converged
+    converged || _warn_nonconvergence("estimate_tobit", res.iterations, maxiter)
     fitted = Xm * β̂
     resid = yv .- fitted
 
@@ -455,10 +454,9 @@ function estimate_truncreg(y::AbstractVector{T}, X::AbstractMatrix{T};
 
     p0 = vcat(beta0, log(sigma0))
     obj = p -> _truncreg_negll(p, yv, Xm, L, U)
-    g! = (G, p) -> ForwardDiff.gradient!(G, obj, p)
-    opts = Optim.Options(iterations=maxiter, g_tol=T(1e-11))
-    res = Optim.optimize(obj, g!, p0, Optim.LBFGS(), opts)
-    p̂ = Optim.minimizer(res)
+    res = _minimize_unconstrained(obj, p0;
+        method=:lbfgs, ad=:forward, iterations=maxiter, g_tol=T(1e-11))
+    p̂ = res.minimizer
     β̂ = p̂[1:k]; σ̂ = exp(p̂[k+1])
 
     H = ForwardDiff.hessian(obj, p̂)
@@ -467,11 +465,11 @@ function estimate_truncreg(y::AbstractVector{T}, X::AbstractMatrix{T};
     J[k+1, k+1] = σ̂
     Vfull = Matrix{T}(Symmetric(J * Vp * J'))
 
-    converged = Optim.converged(res)
-    converged || _warn_nonconvergence("estimate_truncreg", Optim.iterations(res), maxiter)
+    converged = res.converged
+    converged || _warn_nonconvergence("estimate_truncreg", res.iterations, maxiter)
     fitted = Xm * β̂
     resid = yv .- fitted
-    loglik = -Optim.minimum(res)
+    loglik = -res.minimum
     npar = k + 1
     aic = -2 * loglik + 2 * T(npar)
     bic = -2 * loglik + log(T(n)) * T(npar)

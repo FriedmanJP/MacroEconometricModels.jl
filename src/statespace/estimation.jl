@@ -135,19 +135,19 @@ function estimate_statespace(build::Function, θ0::AbstractVector, y;
     θ0v = collect(T.(θ0))
     nll = θ -> -_ss_loglik_from_build(build, θ, ykern; init_mode=init_mode, kappa=kappa)
     res = _suppress_warnings() do
-        Optim.optimize(nll, θ0v, Optim.LBFGS(),
-                       Optim.Options(iterations=iterations, g_tol=T(g_tol)))
+        _minimize_unconstrained(nll, θ0v;
+            method=:lbfgs, ad=:auto, iterations=iterations, g_tol=T(g_tol))
     end
-    θ̂ = Optim.minimizer(res)
-    converged = Optim.converged(res)
+    θ̂ = res.minimizer
+    converged = res.converged
     spec = _ss_from_namedtuple(build(θ̂); init_mode=init_mode, kappa=kappa)
     fit = _ss_filter_smooth(spec, ydat)
     θ_disp = Vector{T}(theta_transform(θ̂))
     names = display_names !== nothing ? collect(String.(display_names)) :
             (param_names !== nothing ? collect(String.(param_names)) :
              ["θ$i" for i in 1:length(θ̂)])
-    converged || _warn_nonconvergence("estimate_statespace", Optim.iterations(res), iterations;
-                                      metric=Optim.minimum(res))
+    converged || _warn_nonconvergence("estimate_statespace", res.iterations, iterations;
+                                      metric=res.minimum)
     return _ss_assemble(spec, ydat, fit, θ_disp, names, build, converged, :mle)
 end
 
@@ -240,11 +240,11 @@ function estimate_tvp_reg(y, X::AbstractMatrix; intercept::Bool=true,
     ll_of = θ -> _tvp_loglik(ydat[:, 1], Xf, θ, Tt, Rr; kappa=kappa)
     nll = θ -> -ll_of(θ)
     res = _suppress_warnings() do
-        Optim.optimize(nll, θ0, Optim.LBFGS(),
-                       Optim.Options(iterations=iterations, g_tol=g_tol))
+        _minimize_unconstrained(nll, θ0;
+            method=:lbfgs, ad=:auto, iterations=iterations, g_tol=g_tol)
     end
-    θ̂ = Optim.minimizer(res)
-    converged = Optim.converged(res)
+    θ̂ = res.minimizer
+    converged = res.converged
 
     fit = _tvp_filter_smooth(ydat[:, 1], Xf, θ̂, Tt, Rr; kappa=kappa)
     Hh = reshape([exp(θ̂[1])], 1, 1)
@@ -252,8 +252,8 @@ function estimate_tvp_reg(y, X::AbstractMatrix; intercept::Bool=true,
     spec = StateSpaceModel(Xf[1:1, :], Hh, Tt, Qq; R=Rr, init_mode=init_mode, kappa=kappa)
     θ_disp = exp.(θ̂)
     names = vcat("σ²_ε", ["σ²_η[$(j)]" for j in 1:k])
-    converged || _warn_nonconvergence("estimate_tvp_reg", Optim.iterations(res), iterations;
-                                      metric=Optim.minimum(res))
+    converged || _warn_nonconvergence("estimate_tvp_reg", res.iterations, iterations;
+                                      metric=res.minimum)
     return _ss_assemble(spec, ydat, fit, θ_disp, names, nothing, converged, :mle)
 end
 

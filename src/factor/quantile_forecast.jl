@@ -32,7 +32,6 @@ References:
 using LinearAlgebra, Statistics, StatsAPI, Random
 import SpecialFunctions
 import Distributions
-import Optim
 
 # =============================================================================
 # Gauss–Legendre Quadrature Cache & Integration Helper
@@ -1048,21 +1047,19 @@ function _skewt_fit_quantiles(q_vals::AbstractVector{<:Real},
         lbfgs_gtol = fast_mode ? 1e-3 : 1e-10
         nm_iters = fast_mode ? 8 : 300
         nm_gtol = fast_mode ? 1e-3 : 1e-11
-        opts_lbfgs = fast_mode ?
-            Optim.Options(iterations=lbfgs_iters, g_tol=lbfgs_gtol, f_reltol=1e-4, x_abstol=1e-3, show_trace=false) :
-            Optim.Options(iterations=lbfgs_iters, g_tol=lbfgs_gtol, show_trace=false)
 
-        res_lbfgs = Optim.optimize(_obj_shape, θ0, Optim.LBFGS(), opts_lbfgs)
-        θ_mid = Optim.minimizer(res_lbfgs)
-        f_mid = Optim.minimum(res_lbfgs)
+        res_lbfgs = _minimize_unconstrained(_obj_shape, θ0;
+            method=:lbfgs, ad=:auto, iterations=lbfgs_iters, g_tol=lbfgs_gtol,
+            f_reltol=(fast_mode ? 1e-4 : nothing), x_abstol=(fast_mode ? 1e-3 : nothing))
+        θ_mid = res_lbfgs.minimizer
+        f_mid = res_lbfgs.minimum
 
         nm_thresh = fast_mode ? 5e-4 : 1e-18
         if f_mid > nm_thresh
-            opts_nm = fast_mode ?
-                Optim.Options(iterations=nm_iters, g_tol=nm_gtol, f_reltol=1e-4, show_trace=false) :
-                Optim.Options(iterations=nm_iters, g_tol=nm_gtol, show_trace=false)
-            res_nm = Optim.optimize(_obj_shape, θ_mid, Optim.NelderMead(), opts_nm)
-            θ_best, f_best = Optim.minimum(res_nm) <= f_mid ? (Optim.minimizer(res_nm), Optim.minimum(res_nm)) : (θ_mid, f_mid)
+            res_nm = _minimize_unconstrained(_obj_shape, θ_mid;
+                method=:nelder_mead, iterations=nm_iters, g_tol=nm_gtol,
+                f_reltol=(fast_mode ? 1e-4 : nothing))
+            θ_best, f_best = res_nm.minimum <= f_mid ? (res_nm.minimizer, res_nm.minimum) : (θ_mid, f_mid)
             f_best <= best_sse ? θ_best : θ0
         else
             f_mid <= best_sse ? θ_mid : θ0

@@ -1133,11 +1133,10 @@ function _fit_ri_mnl_benchmark(choices::Vector{Int}, menu_attrs::Array{T,4},
     end
 
     psi0 = zeros(T, P_mnl)
-    g! = (G, p) -> ForwardDiff.gradient!(G, _mnl_negll, p)
-    res = Optim.optimize(_mnl_negll, g!, psi0, Optim.LBFGS(),
-                         Optim.Options(iterations=500, g_tol=T(1e-9)))
-    psi_hat = Optim.minimizer(res)
-    loglik_mnl = -T(Optim.minimum(res))
+    res = _minimize_unconstrained(_mnl_negll, psi0;
+        method=:lbfgs, ad=:forward, iterations=500, g_tol=T(1e-9))
+    psi_hat = res.minimizer
+    loglik_mnl = -T(res.minimum)
     gamma_hat = K > 0 ? Vector{T}(psi_hat[J:(J + K - 1)]) : zeros(T, 0)
     eta_hat = has_base ? T(psi_hat[P_mnl]) : one(T)
     (loglik_mnl=loglik_mnl, gamma_mnl=gamma_hat, eta_mnl=eta_hat, n_params=P_mnl)
@@ -1222,7 +1221,6 @@ function _ri_optimize_and_vcov(contribs_fn::_RIContribs{T}, starts::Vector{Vecto
     negll = _RINegLogLik(contribs_fn)
     g! = _RINegLogLikGrad!(negll)
     g_tol_eff = max(tol, T(1e-7))
-    opts = Optim.Options(iterations=max_iter, g_tol=g_tol_eff)
 
     best_theta = nothing
     best_nll = T(Inf)
@@ -1237,50 +1235,52 @@ function _ri_optimize_and_vcov(contribs_fn::_RIContribs{T}, starts::Vector{Vecto
         end
         isfinite(val0) || continue
 
-        res = Optim.optimize(negll, g!, th0, Optim.LBFGS(), opts)
-        cur_th = Vector{T}(Optim.minimizer(res))
-        cur_nll = T(Optim.minimum(res))
-        cur_conv = Optim.converged(res)
-        cur_iters = Optim.iterations(res)
+        res = _minimize_unconstrained(negll, th0;
+            method=:lbfgs, grad! = g!, iterations=max_iter, g_tol=g_tol_eff)
+        cur_th = Vector{T}(res.minimizer)
+        cur_nll = T(res.minimum)
+        cur_conv = res.converged
+        cur_iters = res.iterations
 
         if !cur_conv && isfinite(cur_nll)
-            res_bfgs = Optim.optimize(negll, g!, cur_th, Optim.BFGS(), opts)
-            cur_iters += Optim.iterations(res_bfgs)
-            if Optim.minimum(res_bfgs) <= cur_nll
-                cur_th = Vector{T}(Optim.minimizer(res_bfgs))
-                cur_nll = T(Optim.minimum(res_bfgs))
-                cur_conv = Optim.converged(res_bfgs)
+            res_bfgs = _minimize_unconstrained(negll, cur_th;
+                method=:bfgs, grad! = g!, iterations=max_iter, g_tol=g_tol_eff)
+            cur_iters += res_bfgs.iterations
+            if res_bfgs.minimum <= cur_nll
+                cur_th = Vector{T}(res_bfgs.minimizer)
+                cur_nll = T(res_bfgs.minimum)
+                cur_conv = res_bfgs.converged
             end
         end
 
         # Derivative-free Nelder-Mead check/polish when L-BFGS/BFGS halts at a
         # consideration-set boundary kink (piecewise-smooth V-cusp where g jumps sign)
         if !cur_conv && isfinite(cur_nll)
-            res_nm = Optim.optimize(negll, cur_th, Optim.NelderMead(),
-                                    Optim.Options(iterations=300,
-                                                  f_abstol=max(tol, T(1e-9)),
-                                                  x_abstol=max(tol, T(1e-7))))
-            cur_iters += Optim.iterations(res_nm)
-            if Optim.minimum(res_nm) <= cur_nll + T(1e-12)
-                nm_th = Vector{T}(Optim.minimizer(res_nm))
-                nm_nll = T(Optim.minimum(res_nm))
+            res_nm = _minimize_unconstrained(negll, cur_th;
+                method=:nelder_mead, iterations=300,
+                f_abstol=max(tol, T(1e-9)), x_abstol=max(tol, T(1e-7)))
+            cur_iters += res_nm.iterations
+            if res_nm.minimum <= cur_nll + T(1e-12)
+                nm_th = Vector{T}(res_nm.minimizer)
+                nm_nll = T(res_nm.minimum)
                 if nm_nll < cur_nll - T(1e-6)
                     # Moved off kink into smoother region; do quick L-BFGS polish
-                    res2 = Optim.optimize(negll, g!, nm_th, Optim.LBFGS(), opts)
-                    cur_iters += Optim.iterations(res2)
-                    if Optim.minimum(res2) <= nm_nll
-                        cur_th = Vector{T}(Optim.minimizer(res2))
-                        cur_nll = T(Optim.minimum(res2))
-                        cur_conv = Optim.converged(res2) || Optim.converged(res_nm)
+                    res2 = _minimize_unconstrained(negll, nm_th;
+                        method=:lbfgs, grad! = g!, iterations=max_iter, g_tol=g_tol_eff)
+                    cur_iters += res2.iterations
+                    if res2.minimum <= nm_nll
+                        cur_th = Vector{T}(res2.minimizer)
+                        cur_nll = T(res2.minimum)
+                        cur_conv = res2.converged || res_nm.converged
                     else
                         cur_th = nm_th
                         cur_nll = nm_nll
-                        cur_conv = Optim.converged(res_nm)
+                        cur_conv = res_nm.converged
                     end
                 else
                     cur_th = nm_th
                     cur_nll = nm_nll
-                    cur_conv = Optim.converged(res_nm)
+                    cur_conv = res_nm.converged
                 end
             end
         end

@@ -142,9 +142,9 @@ function _edf_mle_optim(y::AbstractVector{T}, x0::Vector{T}, build) where {T<:Ab
         end
         isfinite(s) ? s : T(1e18)
     end
-    res = Optim.optimize(nll, x0, Optim.NelderMead(),
-                         Optim.Options(g_tol = 1e-10, iterations = 2000))
-    xopt = Optim.minimizer(res)
+    res = _minimize_unconstrained(nll, x0;
+        method=:nelder_mead, g_tol=1e-10, iterations=2000)
+    xopt = res.minimizer
     d = build(xopt)
     return d, T[float(p) for p in params(d)]
 end

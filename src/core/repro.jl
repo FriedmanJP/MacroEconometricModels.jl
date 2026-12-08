@@ -89,6 +89,7 @@ function _repro_dependency_versions()
         "DataFrames"    => _repro_verstr(DataFrames),
         "FFTW"          => _repro_verstr(FFTW),
         "ForwardDiff"   => _repro_verstr(ForwardDiff),
+        "NLopt"         => _repro_verstr(NLopt),
         "Optim"         => _repro_verstr(Optim),
         "Tables"        => _repro_verstr(Tables),
     )

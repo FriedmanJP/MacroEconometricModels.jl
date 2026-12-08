@@ -350,11 +350,10 @@ function estimate_ms(y::AbstractVector, X::AbstractMatrix; k_regimes::Int=2,
     nll = θ -> _ms_reg_nll(θ, yv, Xm, K, nσ, kx)
     theta_hat = theta0
     try
-        g! = (G, θ) -> ForwardDiff.gradient!(G, nll, θ)
-        res = Optim.optimize(nll, g!, theta0, Optim.LBFGS(),
-                             Optim.Options(f_reltol=1e-10, g_tol=1e-7, iterations=500))
-        cand = Optim.minimizer(res)
-        nll(cand) <= nll(theta0) && (theta_hat = cand; converged = converged || Optim.converged(res))
+        res = _minimize_unconstrained(nll, theta0;
+            method=:lbfgs, ad=:forward, f_reltol=1e-10, g_tol=1e-7, iterations=500)
+        cand = res.minimizer
+        nll(cand) <= nll(theta0) && (theta_hat = cand; converged = converged || res.converged)
     catch err
         err isa InterruptException && rethrow()
     end
@@ -559,14 +558,13 @@ function estimate_ms_ar(y::AbstractVector, p::Int; k_regimes::Int=2,
     converged = false
     iters = 0
     try
-        g! = (G, θ) -> ForwardDiff.gradient!(G, nll, θ)
-        res = Optim.optimize(nll, g!, theta0, Optim.LBFGS(),
-                             Optim.Options(f_reltol=1e-11, g_tol=1e-7, iterations=max_iter))
-        cand = Optim.minimizer(res)
-        iters = Optim.iterations(res)
+        res = _minimize_unconstrained(nll, theta0;
+            method=:lbfgs, ad=:forward, f_reltol=1e-11, g_tol=1e-7, iterations=max_iter)
+        cand = res.minimizer
+        iters = res.iterations
         if nll(cand) <= nll(theta0)
             theta_hat = cand
-            converged = Optim.converged(res)
+            converged = res.converged
         end
     catch err
         err isa InterruptException && rethrow()

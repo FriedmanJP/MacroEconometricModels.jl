@@ -256,17 +256,16 @@ function estimate_star(y::AbstractVector, p::Int; s=nothing, d::Int=1,
     theta0 = vcat(phi0, log(g0), c0)
 
     obj(theta) = sum(abs2, _star_resid(theta, y_eff, z, sv, sigma_s, ttype, k, nc))
-    g!(G, theta) = ForwardDiff.gradient!(G, obj, theta)
 
     converged = false
     iters = 0
     theta_hat = theta0
     try
-        res = Optim.optimize(obj, g!, theta0, Optim.LBFGS(),
-                             Optim.Options(f_reltol=1e-10, g_tol=1e-8, iterations=max_iter))
-        theta_hat = Optim.minimizer(res)
-        iters = Optim.iterations(res)
-        converged = Optim.converged(res)
+        res = _minimize_unconstrained(obj, theta0;
+            method=:lbfgs, ad=:forward, f_reltol=1e-10, g_tol=1e-8, iterations=max_iter)
+        theta_hat = res.minimizer
+        iters = res.iterations
+        converged = res.converged
     catch err
         err isa InterruptException && rethrow()
         theta_hat = theta0   # fall back to the grid start

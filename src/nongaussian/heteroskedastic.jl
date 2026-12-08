@@ -22,7 +22,6 @@ References:
 """
 
 using LinearAlgebra, Statistics, Distributions, Random
-import Optim
 import ForwardDiff
 
 # =============================================================================
@@ -580,15 +579,14 @@ function _k_regime_ml(Sigma_hats::Vector{Matrix{T}}, Tks::AbstractVector;
     # K=2 identification is the eigendecomposition (Lanne–Lütkepohl). LBFGS on
     # Optim v1 can report a lower nll at a spurious rotation (Julia 1.10 CI).
     if K > 2
-        g! = (G, x) -> ForwardDiff.gradient!(G, obj, x)
         nll0 = obj(params0)
-        result = Optim.optimize(obj, g!, params0, Optim.LBFGS(),
-                                Optim.Options(iterations=max_iter, g_tol=tol,
-                                              f_reltol=T(1e-12)))
-        p_opt = Vector{T}(Optim.minimizer(result))
+        result = _minimize_unconstrained(obj, params0; method=:lbfgs, ad=:forward,
+                                         iterations=max_iter, g_tol=tol,
+                                         f_reltol=T(1e-12))
+        p_opt = Vector{T}(result.minimizer)
         p = obj(p_opt) <= nll0 ? p_opt : params0
-        conv = Optim.converged(result)
-        nit = Optim.iterations(result)
+        conv = result.converged
+        nit = result.iterations
     end
     B, Q, Lambdas = _k_regime_unpack(p, n, K)
     B, Q, Lambdas, idx = _k_regime_normalize(B, Q, Lambdas, n, K)
@@ -718,11 +716,10 @@ function _k_regime_restricted_ml(B0::Matrix{T}, Lambdas, mask::BitMatrix,
         end
         isfinite(nll) ? nll : Tθ(1e20)
     end
-    g! = (G, x) -> ForwardDiff.gradient!(G, obj, x)
-    res = Optim.optimize(obj, g!, p0, Optim.LBFGS(),
-                         Optim.Options(iterations=max_iter, g_tol=T(1e-8),
-                                       allow_f_increases=true))
-    p = Vector{T}(Optim.minimizer(res))
+    res = _minimize_unconstrained(obj, p0; method=:lbfgs, ad=:forward,
+                                  iterations=max_iter, g_tol=T(1e-8),
+                                  allow_f_increases=true)
+    p = Vector{T}(res.minimizer)
     B = zeros(T, n, n)
     B[free] = p[1:n_free]
     Lambdas_r = Vector{Vector{T}}(undef, K)
@@ -1206,11 +1203,9 @@ function _estimate_garch11(epsilon_sq::Vector{T}) where {T<:AbstractFloat}
         ll = _garch11_loglik(p, epsilon_sq)
         ifelse(isfinite(ll), ll, T(1e20))  # reject Inf / NaN starts inside Nelder-Mead
     end
-    result = Optim.optimize(obj, params0,
-                            Optim.NelderMead(),
-                            Optim.Options(iterations=500))
+    result = _minimize_unconstrained(obj, params0; method=:nelder_mead, iterations=500)
 
-    p = Optim.minimizer(result)
+    p = result.minimizer
     omega = exp(p[1])
     alpha = one(T) / (one(T) + exp(-p[2])) * T(0.5)
     beta = one(T) / (one(T) + exp(-p[3])) * T(0.99)
@@ -1308,9 +1303,8 @@ function identify_garch(model::VARModel{T}; max_iter::Int=500,
                 end
                 val
             end
-            result_opt = Optim.optimize(obj, angles, Optim.NelderMead(),
-                                        Optim.Options(iterations=200))
-            angles = Optim.minimizer(result_opt)
+            result_opt = _minimize_unconstrained(obj, angles; method=:nelder_mead, iterations=200)
+            angles = result_opt.minimizer
         end
     end
 
@@ -1536,12 +1530,11 @@ function identify_smooth_transition(model::VARModel{T}, transition_var::Abstract
     params0 = vcat(_st_pack_L(L_init), θ_init, log.(Lambda_init), xγ_init, c_init)
 
     obj = p -> _smooth_transition_nll(p, model.U, s, sigma_s, n, logγ_lo, logγ_hi)
-    g! = (G, x) -> ForwardDiff.gradient!(G, obj, x)
-    result = Optim.optimize(obj, g!, params0, Optim.LBFGS(),
-                            Optim.Options(iterations=max_iter, g_tol=min(tol, T(1e-8)),
-                                          f_reltol=T(1e-12), allow_f_increases=true))
+    result = _minimize_unconstrained(obj, params0; method=:lbfgs, ad=:forward,
+                                     iterations=max_iter, g_tol=min(tol, T(1e-8)),
+                                     f_reltol=T(1e-12), allow_f_increases=true)
 
-    p_opt = Optim.minimizer(result)
+    p_opt = result.minimizer
     L_mat = Matrix{T}(_st_unpack_L(view(p_opt, 1:n_L), n))
     θ_opt = p_opt[(n_L + 1):(n_L + n_angles)]
     Λ_opt = exp.(p_opt[(n_L + n_angles + 1):(n_L + n_angles + n)])
@@ -1597,7 +1590,7 @@ function identify_smooth_transition(model::VARModel{T}, transition_var::Abstract
     SmoothTransitionSVARResult{T}(B0, Q, [Matrix{T}(Sigma_G0), Matrix{T}(Sigma_G1)],
                                    [ones(T, n), Vector{T}(Λ_opt)],
                                    T(gamma_opt), T(c_opt), s, G_final, T(loglik_final),
-                                   Optim.converged(result), Optim.iterations(result),
+                                   result.converged, result.iterations,
                                    se, V, Matrix{T}(model.U))
 end
 

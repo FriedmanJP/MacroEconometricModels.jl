@@ -11,7 +11,6 @@ fixed; the correlation dynamics `(a, b)` are then estimated by maximizing the se
 correlation quasi-likelihood, conditioning on the fixed standardized residuals.
 """
 
-import Optim
 
 # =============================================================================
 # DCC correlation recursion
@@ -151,11 +150,9 @@ function estimate_dcc(Y::AbstractMatrix{T}; p::Int=1, q::Int=1,
 
     obj = theta -> _dcc_neg_corr_loglik(collect(_dcc_ab(theta)), z, Qbar, correction)
     theta0 = _dcc_theta0(T(0.03), T(0.95))
-    res1 = Optim.optimize(obj, theta0, Optim.NelderMead(),
-                          Optim.Options(iterations=max_iter, show_trace=false))
-    res = Optim.optimize(obj, Optim.minimizer(res1), Optim.NelderMead(),
-                         Optim.Options(iterations=max_iter, show_trace=false))
-    a, b = _dcc_ab(Optim.minimizer(res))
+    res1 = _minimize_unconstrained(obj, theta0; method=:nelder_mead, iterations=max_iter)
+    res = _minimize_unconstrained(obj, res1.minimizer; method=:nelder_mead, iterations=max_iter)
+    a, b = _dcc_ab(res.minimizer)
     ab = T[a, b]
 
     R = _dcc_R_path(z, a, b, Qbar; correction=correction)
@@ -175,8 +172,8 @@ function estimate_dcc(Y::AbstractMatrix{T}; p::Int=1, q::Int=1,
         fill(T(NaN), 2, 2)
     end
 
-    converged = Optim.converged(res) && all(g -> g.converged, margins)
-    converged || _warn_nonconvergence("estimate_dcc", Optim.iterations(res), max_iter; metric=loglik)
+    converged = res.converged && all(g -> g.converged, margins)
+    converged || _warn_nonconvergence("estimate_dcc", res.iterations, max_iter; metric=loglik)
 
     MGARCHModel{T}(Ymat, mu, margins, H, R, _corr_from_cov(Qbar), ab,
                    ["a", "b"], param_vcov, loglik, aic_val, bic_val,

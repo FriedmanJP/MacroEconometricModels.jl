@@ -246,15 +246,14 @@ function optimize_hyperparameters_glp(Y::AbstractMatrix{T}, p::Int;
     best_conv = false
     best_iters = 0
     for x0 in inits
-        res = _suppress_warnings(() -> Optim.optimize(
-            obj, x0, Optim.NelderMead(),
-            Optim.Options(iterations=max_iter, f_reltol=f_reltol, show_trace=false)))
-        f = T(Optim.minimum(res))
+        res = _suppress_warnings(() -> _minimize_unconstrained(
+            obj, x0; method=:nelder_mead, iterations=max_iter, f_reltol=f_reltol))
+        f = T(res.minimum)
         if f < best_f
             best_f = f
-            best_x = T.(Optim.minimizer(res))
-            best_conv = Optim.converged(res)
-            best_iters = Optim.iterations(res)
+            best_x = T.(res.minimizer)
+            best_conv = res.converged
+            best_iters = res.iterations
         end
     end
 

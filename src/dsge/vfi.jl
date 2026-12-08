@@ -712,11 +712,11 @@ function _vfi_resolve_optimizer(optimizer::Symbol, n_ctrl::Integer)
 end
 
 """
-    _vfi_optimizer_options(optimizer, optimizer_opts) -> Optim.Options
+    _vfi_optimizer_options(optimizer, optimizer_opts) -> NamedTuple
 
-Map user `optimizer_opts` onto `Optim.Options`. Recognized keys: `iterations`,
-`x_tol`, `f_tol`, `g_tol`, `show_trace`; anything else throws `ArgumentError`.
-Defaults: 200 iterations for `:fminbox_nm`, 100 for `:fminbox_lbfgs`.
+Map user `optimizer_opts` onto `_minimize_box` keyword options. Recognized keys:
+`iterations`, `x_tol`, `f_tol`, `g_tol`, `show_trace`; anything else throws
+`ArgumentError`. Defaults: 200 iterations for `:fminbox_nm`, 100 for `:fminbox_lbfgs`.
 """
 function _vfi_optimizer_options(optimizer::Symbol, optimizer_opts::NamedTuple)
     allowed = (:iterations, :x_tol, :f_tol, :g_tol, :show_trace)
@@ -725,13 +725,13 @@ function _vfi_optimizer_options(optimizer::Symbol, optimizer_opts::NamedTuple)
             "unknown optimizer_opts key :$k (allowed: $allowed)"))
     end
     default_iter = optimizer === :fminbox_lbfgs ? 100 : 200
-    # Canonical Optim 2 kwarg names (x_abstol/f_reltol/g_abstol).
-    return Optim.Options(;
-        iterations=get(optimizer_opts, :iterations, default_iter),
-        x_abstol=get(optimizer_opts, :x_tol, 1e-8),
-        f_reltol=get(optimizer_opts, :f_tol, 1e-8),
-        g_abstol=get(optimizer_opts, :g_tol, 1e-8),
-        show_trace=get(optimizer_opts, :show_trace, false))
+    return (
+        iterations = Int(get(optimizer_opts, :iterations, default_iter)),
+        x_abstol = Float64(get(optimizer_opts, :x_tol, 1e-8)),
+        f_reltol = Float64(get(optimizer_opts, :f_tol, 1e-8)),
+        g_tol = Float64(get(optimizer_opts, :g_tol, 1e-8)),
+        show_trace = Bool(get(optimizer_opts, :show_trace, false)),
+    )
 end
 
 """
@@ -944,13 +944,12 @@ function _vfi_maximize_fminbox(x, a_guess, spec, utility, consumption,
         "pass control_bounds= explicitly with finite box."))
     x0 = _vfi_best_seed(a_start, rhs, lo, hi)
     options = _vfi_optimizer_options(opt, optimizer_opts)
-    inner = opt === :fminbox_lbfgs ? Optim.LBFGS() : Optim.NelderMead()
-    # LBFGS gradients are Optim's built-in central finite differences (see
-    # docstring): robust to non-Dual-generic user closures.
-    result = Optim.optimize(obj, Vector{Float64}(lo), Vector{Float64}(hi),
-                            Vector{Float64}(x0), Optim.Fminbox(inner), options)
-    best_a = T.(Optim.minimizer(result))
-    best_val = -T(Optim.minimum(result))
+    # LBFGS gradients use central finite differences (ad=:fd) for robustness to
+    # non-Dual-generic user closures.
+    result = _minimize_box(obj, Vector{Float64}(lo), Vector{Float64}(hi),
+                           Vector{Float64}(x0); method=opt, ad=:fd, options...)
+    best_a = T.(result.minimizer)
+    best_val = -T(result.minimum)
     if !isfinite(best_val)
         best_a = T.(0.5 .* (lo .+ hi))
         best_val = rhs(best_a)

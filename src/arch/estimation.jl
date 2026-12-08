@@ -11,7 +11,6 @@ Shared helpers for volatility model estimation are defined here and
 reused by GARCH, EGARCH, GJR-GARCH, and SV modules.
 """
 
-import Optim
 
 # =============================================================================
 # Shared Helpers
@@ -46,7 +45,8 @@ Gaussian log-likelihood for conditional variance models:
 
 Returns negative log-likelihood (for minimization).
 """
-function _volatility_negloglik(h::Vector{T}, eps_sq::Vector{T}, n::Int) where {T}
+function _volatility_negloglik(h::AbstractVector, eps_sq::AbstractVector, n::Int)
+    T = promote_type(eltype(h), eltype(eps_sq))
     ll = -T(n) / 2 * log(T(2π))
     @inbounds for t in 1:n
         ll -= (log(h[t]) + eps_sq[t] / h[t]) / 2
@@ -114,7 +114,7 @@ end
 # ARCH Negative Log-Likelihood
 # =============================================================================
 
-function _arch_negloglik(params::Vector{T}, y::Vector{T}, q::Int) where {T}
+function _arch_negloglik(params::AbstractVector{S}, y::AbstractVector, q::Int) where {S<:Real}
     n = length(y)
 
     # Unpack: mu, log(omega), log(alpha_1), ..., log(alpha_q)
@@ -123,7 +123,7 @@ function _arch_negloglik(params::Vector{T}, y::Vector{T}, q::Int) where {T}
     alpha = exp.(params[3:2+q])
 
     # Stationarity check
-    sum(alpha) >= one(T) && return T(1e10)
+    sum(alpha) >= one(S) && return S(1e10)
 
     resid = y .- mu
     resid_sq = resid .^ 2
@@ -179,14 +179,12 @@ function estimate_arch(y::AbstractVector{T}, q::Int; method::Symbol=:mle, max_it
     # Stage 1: NelderMead
     nm_iters = max_iter >= 500 ? 2 * max_iter : max_iter
     obj = p -> _arch_negloglik(p, y_vec, q)
-    result1 = Optim.optimize(obj, params_init, Optim.NelderMead(),
-        Optim.Options(iterations=nm_iters, show_trace=false))
+    result1 = _minimize_unconstrained(obj, params_init; method=:nelder_mead, iterations=nm_iters)
 
-    # Stage 2: LBFGS refinement
-    result = Optim.optimize(obj, Optim.minimizer(result1), Optim.LBFGS(),
-        Optim.Options(iterations=max_iter, g_tol=T(1e-8), show_trace=false))
+    # Stage 2: LBFGS refinement (single-pass ForwardDiff + DiffResults)
+    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=T(1e-8))
 
-    params_opt = Optim.minimizer(result)
+    params_opt = result.minimizer
     mu = params_opt[1]
     omega = exp(params_opt[2])
     alpha = exp.(params_opt[3:2+q])
@@ -196,13 +194,13 @@ function estimate_arch(y::AbstractVector{T}, q::Int; method::Symbol=:mle, max_it
     h = _arch_filter(omega, alpha, resid_sq)
     z = resid ./ sqrt.(h)
 
-    negll = Optim.minimum(result)
+    negll = result.minimum
     loglik = -negll
     k = 2 + q  # mu + omega + q alphas
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
-    converged = Optim.converged(result)
-    iterations = Optim.iterations(result)
+    converged = result.converged
+    iterations = result.iterations
     converged || _warn_nonconvergence("estimate_arch", iterations, max_iter; metric=loglik)
 
     ARCHModel(y_vec, q, mu, omega, alpha, h, z, resid, fill(mu, n), loglik,

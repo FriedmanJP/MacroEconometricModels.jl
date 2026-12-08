@@ -616,10 +616,10 @@ function _qfm_smooth_single(X_proc::Matrix{T}, F_init::Matrix{T}, tau::T, h::T,
     end
 
     warm_iters = min(max_iter, 40)
-    res_L = Optim.optimize(f_L, g_L!, L_tilde0, Optim.LBFGS(),
-                           Optim.Options(iterations=warm_iters, g_tol=max(tol_opt, S(1e-6)),
-                                         show_trace=false))
-    L_tilde_warm = Optim.minimizer(res_L)
+    res_L = _minimize_unconstrained(f_L, L_tilde0;
+        method=:lbfgs, grad! = g_L!, iterations=warm_iters,
+        g_tol=max(tol_opt, S(1e-6)))
+    L_tilde_warm = res_L.minimizer
 
     # 2. Joint L-BFGS over scaled parameters θ = [vec(F / √T); vec(Λ / √N)]
     nF = T_obs * r
@@ -652,9 +652,9 @@ function _qfm_smooth_single(X_proc::Matrix{T}, F_init::Matrix{T}, tau::T, h::T,
         return G_vec
     end
 
-    res = Optim.optimize(f_joint, g_joint!, theta0, Optim.LBFGS(),
-                         Optim.Options(iterations=max_iter, g_tol=tol_opt, show_trace=false))
-    theta_hat = Optim.minimizer(res)
+    res = _minimize_unconstrained(f_joint, theta0;
+        method=:lbfgs, grad! = g_joint!, iterations=max_iter, g_tol=tol_opt)
+    theta_hat = res.minimizer
     F_raw = sqrt_T .* reshape(theta_hat[1:nF], T_obs, r)
     L_raw = sqrt_N .* reshape(theta_hat[(nF + 1):end], N, r)
 
@@ -669,9 +669,9 @@ function _qfm_smooth_single(X_proc::Matrix{T}, F_init::Matrix{T}, tau::T, h::T,
         loadings = L_norm,
         sigma_sq = sigma_sq,
         objective = obj_check,
-        smooth_obj = T(Optim.minimum(res)),
-        converged = Optim.converged(res),
-        iterations = Optim.iterations(res),
+        smooth_obj = T(res.minimum),
+        converged = res.converged,
+        iterations = res.iterations,
         obj_trace = T[obj_check],
     )
 end

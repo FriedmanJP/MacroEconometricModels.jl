@@ -12,7 +12,6 @@ models with non-fundamental Jacobian and multi-regime Blaschke basin exploration
 
 using LinearAlgebra, Statistics, Distributions, Random
 import ForwardDiff
-import Optim
 
 # =============================================================================
 # Dual-Compatible Schur Partition & Truncated Filter Helpers
@@ -371,7 +370,6 @@ function _svarma_ml_fit_1d_dist(shocks::AbstractMatrix{T}, dist::Symbol) where {
     k_dp = _svarma_ml_n_dp(dist)
     dp_out = Vector{T}(undef, n * k_dp)
     starts_1d = _svarma_ml_dist_starts_1d(T, dist)
-    opts = Optim.Options(iterations=80, g_tol=T(1e-6), allow_f_increases=true, show_trace=false)
 
     for j in 1:n
         s_col = Vector{T}(@view shocks[:, j])
@@ -382,18 +380,18 @@ function _svarma_ml_fit_1d_dist(shocks::AbstractMatrix{T}, dist::Symbol) where {
         best_val = T(Inf)
         best_d = copy(starts_1d[1])
         for d0 in starts_1d
-            cfg = ForwardDiff.GradientConfig(nll_1d, d0)
-            g! = (G, x) -> ForwardDiff.gradient!(G, nll_1d, x, cfg)
             res = try
-                Optim.optimize(nll_1d, g!, d0, Optim.LBFGS(), opts)
+                _minimize_unconstrained(nll_1d, d0;
+                    method=:lbfgs, ad=:forward, iterations=80,
+                    g_tol=T(1e-6), allow_f_increases=true)
             catch
                 nothing
             end
             res === nothing && continue
-            v = T(Optim.minimum(res))
+            v = T(res.minimum)
             if isfinite(v) && v < best_val
                 best_val = v
-                best_d = Vector{T}(Optim.minimizer(res))
+                best_d = Vector{T}(res.minimizer)
             end
         end
         off = (j - 1) * k_dp
@@ -635,14 +633,11 @@ function _svarma_ml_estimate(Y::Matrix{T}, p::Int, q::Int;
         end
     end
 
-    # 3. Explore each regime basin via Optim.LBFGS() + ForwardDiff gradients
+    # 3. Explore each regime basin via L-BFGS + single-pass ForwardDiff AD
     best_nll = T(Inf)
     best_params = T[]
     best_conv = false
     best_iters = 0
-
-    opts = Optim.Options(iterations=max_iter, g_tol=tol_T, f_reltol=T(1e-12),
-                         allow_f_increases=true, show_trace=false)
 
     for (mu0, Phi0, Th0, C0) in seed_pairs
         target_m2 = q == 0 ? 0 : count(z -> abs(z) > 1.0, eigvals(_svarma_companion(Th0)))
@@ -663,20 +658,19 @@ function _svarma_ml_estimate(Y::Matrix{T}, p::Int, q::Int;
         isfinite(v0) || continue
 
         res = try
-            ch_g = length(p0) >= 4 ? ForwardDiff.Chunk{4}() : ForwardDiff.Chunk{max(length(p0), 1)}()
-            cfg = ForwardDiff.GradientConfig(neg_ll_fn, p0, ch_g)
-            g! = (G, x) -> ForwardDiff.gradient!(G, neg_ll_fn, x, cfg)
-            _suppress_warnings(() -> Optim.optimize(neg_ll_fn, g!, p0, Optim.LBFGS(), opts))
+            _suppress_warnings(() -> _minimize_unconstrained(neg_ll_fn, p0;
+                method=:lbfgs, ad=:forward, iterations=max_iter,
+                g_tol=tol_T, f_reltol=T(1e-12), allow_f_increases=true))
         catch
             nothing
         end
         if res !== nothing
-            val = T(Optim.minimum(res))
+            val = T(res.minimum)
             if isfinite(val) && val < best_nll
                 best_nll = val
-                best_params = Vector{T}(Optim.minimizer(res))
-                best_conv = Optim.converged(res)
-                best_iters = Optim.iterations(res)
+                best_params = Vector{T}(res.minimizer)
+                best_conv = res.converged
+                best_iters = res.iterations
             end
         elseif v0 < best_nll
             best_nll = v0

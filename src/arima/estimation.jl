@@ -15,7 +15,6 @@ Implements:
 """
 
 using LinearAlgebra, Statistics, Distributions
-import Optim
 
 # =============================================================================
 # Shared Helpers
@@ -251,12 +250,12 @@ function _estimate_css(y::Vector{T}, p::Int, q::Int; include_intercept::Bool=tru
 
     # Optimize
     obj = params -> _css_objective(params, y, p, q; include_intercept=include_intercept)
-    result = Optim.optimize(obj, params_init, Optim.NelderMead(),
-        Optim.Options(iterations=max_iter, g_tol=tol, show_trace=false))
+    result = _minimize_unconstrained(obj, params_init; method=:nelder_mead,
+                                     iterations=max_iter, g_tol=tol)
 
-    params_opt = Optim.minimizer(result)
-    converged = Optim.converged(result)
-    iterations = Optim.iterations(result)
+    params_opt = result.minimizer
+    converged = result.converged
+    iterations = result.iterations
 
     c, phi, theta, _ = _unpack_arma_params(params_opt, p, q; include_intercept=include_intercept)
 
@@ -312,12 +311,12 @@ function _estimate_mle(y::Vector{T}, p::Int, q::Int; include_intercept::Bool=tru
 
     # Optimize using LBFGS with numerical gradients
     obj = params -> _arma_negloglik(params, y, p, q; include_intercept=include_intercept)
-    result = Optim.optimize(obj, params_init, Optim.LBFGS(),
-        Optim.Options(iterations=max_iter, g_tol=tol, show_trace=false))
+    result = _minimize_unconstrained(obj, params_init; method=:lbfgs,
+                                     iterations=max_iter, g_tol=tol)
 
-    params_opt = Optim.minimizer(result)
-    converged = Optim.converged(result)
-    iterations = Optim.iterations(result)
+    params_opt = result.minimizer
+    converged = result.converged
+    iterations = result.iterations
 
     c, phi, theta, sigma2 = _unpack_arma_params(params_opt, p, q;
                                                  include_intercept=include_intercept,

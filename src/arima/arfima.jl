@@ -25,7 +25,6 @@ strictly inside (−0.5, 0.5) (boundary d breaks the ACF and the CSS objective).
 
 using LinearAlgebra, Statistics, Distributions
 using Distributions: loggamma
-import Optim
 import FFTW
 
 # =============================================================================
@@ -321,21 +320,19 @@ function estimate_arfima(y::AbstractVector{T}, p::Int, q::Int;
 
     obj = pv -> _arfima_negloglik(pv, y_vec, p, q, method; trunc=trunc)
 
-    # LBFGS (numerical gradient) per spec; NelderMead fallback for robustness.
-    result = Optim.optimize(obj, pv0, Optim.LBFGS(),
-        Optim.Options(iterations=max_iter, g_tol=T(1e-8), show_trace=false))
-    converged = Optim.converged(result)
-    if !converged || Optim.minimum(result) >= T(1e9)
-        result2 = Optim.optimize(obj, pv0, Optim.NelderMead(),
-            Optim.Options(iterations=max_iter, show_trace=false))
-        if Optim.minimum(result2) < Optim.minimum(result)
+    # LBFGS (single-pass ForwardDiff + DiffResults) with NelderMead fallback.
+    result = _minimize_unconstrained(obj, pv0; method=:lbfgs, iterations=max_iter, g_tol=T(1e-8))
+    converged = result.converged
+    if !converged || result.minimum >= T(1e9)
+        result2 = _minimize_unconstrained(obj, pv0; method=:nelder_mead, iterations=max_iter)
+        if result2.minimum < result.minimum
             result = result2
-            converged = Optim.converged(result2)
+            converged = result2.converged
         end
     end
 
-    pv = Optim.minimizer(result)
-    iterations = Optim.iterations(result)
+    pv = result.minimizer
+    iterations = result.iterations
     d = _arfima_d(pv[1])
     c = pv[2]
     phi = p > 0 ? pv[3:2+p] : T[]
@@ -480,14 +477,14 @@ function local_whittle(y::AbstractVector{T}; m::Union{Symbol,Int}=:default,
     loglam = log.(λ)
     mlogl = mean(loglam)
     R = d -> log(mean(λ .^ (2d) .* Ij)) - 2 * d * mlogl
-    res = Optim.optimize(R, -0.49, 0.99; iterations=max_iter)
-    Optim.converged(res) || _warn_nonconvergence("local_whittle", Optim.iterations(res), max_iter;
-                                                 metric=Optim.minimum(res))
-    dhat = T(Optim.minimizer(res))
+    res = _minimize_1d(R, -0.49, 0.99; iterations=max_iter)
+    res.converged || _warn_nonconvergence("local_whittle", res.iterations, max_iter;
+                                          metric=res.minimum)
+    dhat = T(res.minimizer)
     se = one(T) / (2 * sqrt(T(mm)))
     tstat = dhat / se
     pval = 2 * (1 - cdf(Normal(), abs(tstat)))
-    LocalWhittleResult{T}(dhat, se, tstat, T(pval), mm, n, T(Optim.minimum(res)))
+    LocalWhittleResult{T}(dhat, se, tstat, T(pval), mm, n, T(res.minimum))
 end
 
 local_whittle(y::AbstractVector; kwargs...) = local_whittle(Float64.(y); kwargs...)

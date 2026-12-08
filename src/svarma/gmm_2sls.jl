@@ -17,7 +17,6 @@ HAC optimal weighting ``\\Omega^* = Q_0^{-1}`` and asymptotic covariance ``\\Sig
 
 using LinearAlgebra, Statistics, Random
 import ForwardDiff
-import Optim
 
 # =============================================================================
 # Step 1: 2SLS Estimation of (μ, Φ₁, ..., Φ_p) (GMR 2020, App. C.1)
@@ -643,21 +642,20 @@ function _svarma_gmm_estimate(Y::Matrix{T}, p::Int, q::Int;
 
     # Stage 1 GMM optimization across all regime candidates
     stage1_results = Tuple{T,Vector{T},Bool,Int}[]
-    opts1 = Optim.Options(iterations=max_iter, g_tol=tol_T, f_reltol=T(1e-12),
-                          allow_f_increases=true, show_trace=false)
     for th0 in candidate_starts
         f1 = th -> stage_obj(th, W1)
-        cfg1 = ForwardDiff.GradientConfig(f1, th0)
-        g1! = (G, x) -> ForwardDiff.gradient!(G, f1, x, cfg1)
         res = try
-            _suppress_warnings(() -> Optim.optimize(f1, g1!, th0, Optim.LBFGS(), opts1))
+            _suppress_warnings(() -> _minimize_unconstrained(
+                f1, th0; method=:lbfgs, ad=:forward,
+                iterations=max_iter, g_tol=tol_T, f_reltol=T(1e-12),
+                allow_f_increases=true))
         catch
             nothing
         end
         res === nothing && continue
-        val = T(Optim.minimum(res))
+        val = T(res.minimum)
         isfinite(val) || continue
-        push!(stage1_results, (val, Vector{T}(Optim.minimizer(res)), Optim.converged(res), Optim.iterations(res)))
+        push!(stage1_results, (val, Vector{T}(res.minimizer), res.converged, res.iterations))
     end
 
     sort!(stage1_results; by=first)
@@ -719,24 +717,22 @@ function _svarma_gmm_estimate(Y::Matrix{T}, p::Int, q::Int;
     best_conv = stage1_results[1][3]
     best_iters = stage1_results[1][4]
 
-    opts2 = Optim.Options(iterations=max_iter, g_tol=tol_T, f_reltol=T(1e-12),
-                          allow_f_increases=true, show_trace=false)
-
     for idx in 1:top_k
         th1 = stage1_results[idx][2]
         _, _, _, Omega_init, _, _ = compute_q0_and_D(th1)
         f2 = th -> stage_obj(th, Omega_init)
-        cfg2 = ForwardDiff.GradientConfig(f2, th1)
-        g2! = (G, x) -> ForwardDiff.gradient!(G, f2, x, cfg2)
         res2 = try
-            _suppress_warnings(() -> Optim.optimize(f2, g2!, th1, Optim.LBFGS(), opts2))
+            _suppress_warnings(() -> _minimize_unconstrained(
+                f2, th1; method=:lbfgs, ad=:forward,
+                iterations=max_iter, g_tol=tol_T, f_reltol=T(1e-12),
+                allow_f_increases=true))
         catch
             nothing
         end
-        th2 = res2 === nothing ? th1 : Vector{T}(Optim.minimizer(res2))
-        val2 = res2 === nothing ? T(f2(th1)) : T(Optim.minimum(res2))
-        conv2 = res2 === nothing ? stage1_results[idx][3] : Optim.converged(res2)
-        iters2 = res2 === nothing ? stage1_results[idx][4] : Optim.iterations(res2)
+        th2 = res2 === nothing ? th1 : Vector{T}(res2.minimizer)
+        val2 = res2 === nothing ? T(f2(th1)) : T(res2.minimum)
+        conv2 = res2 === nothing ? stage1_results[idx][3] : res2.converged
+        iters2 = res2 === nothing ? stage1_results[idx][4] : res2.iterations
         if isfinite(val2) && val2 < best_s2_val
             best_s2_val = val2
             best_th = th2

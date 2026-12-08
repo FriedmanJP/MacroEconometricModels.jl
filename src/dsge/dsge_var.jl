@@ -884,8 +884,8 @@ function select_dsge_var_lambda(
         lo_b = idx_best == 1 ? lam_vec[1] : lam_vec[idx_best - 1]
         hi_b = idx_best == length(lam_vec) ? lam_vec[end] : lam_vec[idx_best + 1]
         if hi_b > lo_b
-            res = Optim.optimize(lam -> -eval_ml(WT(lam)), Float64(lo_b), Float64(hi_b), Optim.Brent())
-            cand_lam = WT(Optim.minimizer(res))
+            res = _minimize_1d(lam -> -eval_ml(WT(lam)), Float64(lo_b), Float64(hi_b))
+            cand_lam = WT(res.minimizer)
             cand_ml = eval_ml(cand_lam)
             if isfinite(cand_ml) && cand_ml > best_ml_w
                 best_lam_w = cand_lam

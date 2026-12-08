@@ -214,13 +214,13 @@ function _beveridge_nelson_statespace(y::Vector{T}; ar_order::Int=2) where {T<:A
 
     # Optimize (suppress inner trial loglik warnings; warn cleanly at end if non-convergent)
     result = _suppress_warnings() do
-        Optim.optimize(neg_loglik, theta0, Optim.NelderMead(),
-                       Optim.Options(iterations=5000, f_reltol=T(1e-8)))
+        _minimize_unconstrained(neg_loglik, theta0;
+            method=:nelder_mead, iterations=5000, f_reltol=T(1e-8))
     end
-    Optim.converged(result) || _warn_nonconvergence(
-        "beveridge_nelson", Optim.iterations(result), 5000;
-        metric=Optim.minimum(result))
-    theta_hat = Optim.minimizer(result)
+    result.converged || _warn_nonconvergence(
+        "beveridge_nelson", result.iterations, 5000;
+        metric=result.minimum)
+    theta_hat = result.minimizer
 
     mu, phi, sig2_eta, sig2_eps, rho = _unpack_uc_params(theta_hat, ar_order)
 

@@ -160,10 +160,10 @@ function nowcast_bvar(Y::AbstractMatrix, nM::Int, nQ::Int;
     # (and the box-edge `converged` flag would not catch that). The conjugate default is
     # left at 200 so existing fits are bit-identical.
     iters = max_iter === nothing ? (prior == :litterman ? 2000 : 200) : max_iter
-    result = Optim.optimize(obj, par0, Optim.NelderMead(),
-                            Optim.Options(iterations=iters, f_reltol=Tf(thresh)))
+    result = _minimize_unconstrained(obj, par0; method=:nelder_mead,
+                                     iterations=iters, f_reltol=Tf(thresh))
 
-    par_opt = Optim.minimizer(result)
+    par_opt = result.minimizer
     lambda_opt = exp(par_opt[1])
     theta_opt = exp(par_opt[2])
     theta_cross_opt = prior == :litterman ? exp(par_opt[3]) : Tf(NaN)
@@ -185,8 +185,8 @@ function nowcast_bvar(Y::AbstractMatrix, nM::Int, nQ::Int;
     # Use Kalman smoother to fill missing data
     X_sm = _bvar_smooth_missing(Ymat, beta, sigma, lags, t_complete)
 
-    (!converged || !Optim.converged(result)) && _warn_nonconvergence(
-        "nowcast_bvar", Optim.iterations(result), iters; metric=ml)
+    (!converged || !result.converged) && _warn_nonconvergence(
+        "nowcast_bvar", result.iterations, iters; metric=ml)
 
     return NowcastBVAR{Tf}(X_sm, beta, sigma, lambda_opt, theta_opt, miu_opt,
                            alpha_opt, lags, ml, nM, nQ, Ymat, converged,

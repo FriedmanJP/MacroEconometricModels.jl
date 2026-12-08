@@ -194,18 +194,18 @@ function estimate_midas(y_lf::AbstractVector, X_hf::AbstractVector;
         end
         local res
         try
-            res = _suppress_warnings(() -> Optim.optimize(
-                f, g!, theta0, Optim.LBFGS(),
-                Optim.Options(iterations=max_iter, g_tol=1e-8, show_trace=false)))
+            res = _suppress_warnings(() -> _minimize_unconstrained(
+                f, theta0; method=:lbfgs, grad! = g!,
+                iterations=max_iter, g_tol=1e-8))
         catch
             continue
         end
-        ssr_st = Optim.minimum(res)
+        ssr_st = res.minimum
         if isfinite(ssr_st) && ssr_st < best_ssr
             best_ssr = ssr_st
-            best_theta = convert(Vector{T}, Optim.minimizer(res))
-            best_conv = Optim.converged(res)
-            best_iters = Optim.iterations(res)
+            best_theta = convert(Vector{T}, res.minimizer)
+            best_conv = res.converged
+            best_iters = res.iterations
         end
     end
 

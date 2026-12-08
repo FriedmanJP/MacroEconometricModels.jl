@@ -11,7 +11,6 @@ covariance `Σ̄`; only the news (A) and persistence (B) parameters are estimate
 QMLE. Targeting keeps the recursion positive semidefinite and the estimator stable.
 """
 
-import Optim
 
 # =============================================================================
 # Per-observation Gaussian contributions (type-generic, ForwardDiff-friendly)
@@ -154,21 +153,17 @@ function estimate_bekk(Y::AbstractMatrix{T}; kind::Symbol=:scalar,
     if kind === :scalar
         theta0 = _dcc_theta0(T(0.05), T(0.90))  # a≈0.05, b≈0.90
         obj = theta -> _bekk_negloglik(_bekk_scalar_ab(theta), resid, Sigbar, :scalar, n)
-        res1 = Optim.optimize(obj, theta0, Optim.NelderMead(),
-                              Optim.Options(iterations=iters, show_trace=false))
-        res = Optim.optimize(obj, Optim.minimizer(res1), Optim.NelderMead(),
-                             Optim.Options(iterations=iters, show_trace=false))
-        natural = _bekk_scalar_ab(Optim.minimizer(res))
+        res1 = _minimize_unconstrained(obj, theta0; method=:nelder_mead, iterations=iters)
+        res = _minimize_unconstrained(obj, res1.minimizer; method=:nelder_mead, iterations=iters)
+        natural = _bekk_scalar_ab(res.minimizer)
         pnames = ["a", "b"]
     else
         theta0 = vcat(fill(_dcc_theta0(T(0.05), T(0.90))[1], n),
                       fill(_dcc_theta0(T(0.05), T(0.90))[2], n))
         obj = theta -> _bekk_negloglik(_bekk_diag_ab(theta, n), resid, Sigbar, :diagonal, n)
-        res1 = Optim.optimize(obj, theta0, Optim.NelderMead(),
-                              Optim.Options(iterations=iters, show_trace=false))
-        res = Optim.optimize(obj, Optim.minimizer(res1), Optim.NelderMead(),
-                             Optim.Options(iterations=iters, show_trace=false))
-        natural = _bekk_diag_ab(Optim.minimizer(res), n)
+        res1 = _minimize_unconstrained(obj, theta0; method=:nelder_mead, iterations=iters)
+        res = _minimize_unconstrained(obj, res1.minimizer; method=:nelder_mead, iterations=iters)
+        natural = _bekk_diag_ab(res.minimizer, n)
         pnames = vcat(["a$i" for i in 1:n], ["b$i" for i in 1:n])
     end
 
@@ -189,8 +184,8 @@ function estimate_bekk(Y::AbstractMatrix{T}; kind::Symbol=:scalar,
     end
 
     Rbar = _corr_from_cov(Sigbar)
-    converged = Optim.converged(res)
-    converged || _warn_nonconvergence("estimate_bekk", Optim.iterations(res), iters; metric=loglik)
+    converged = res.converged
+    converged || _warn_nonconvergence("estimate_bekk", res.iterations, iters; metric=loglik)
 
     MGARCHModel{T}(Ymat, mu, Vector{GARCHModel{T}}(), H, Rbar, Rbar, natural,
                    pnames, param_vcov, loglik, aic_val, bic_val,

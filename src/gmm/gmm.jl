@@ -331,23 +331,23 @@ function minimize_gmm(moment_fn::Function, theta0::AbstractVector{T}, data,
     obj(t) = gmm_objective(t, moment_fn, data, W)
 
     # Primary: LBFGS
-    result = Optim.optimize(obj, theta0, Optim.LBFGS(),
-                            Optim.Options(iterations=max_iter, f_reltol=tol))
+    result = _minimize_unconstrained(obj, theta0;
+        method=:lbfgs, ad=:auto, iterations=max_iter, f_reltol=tol)
 
-    if !Optim.converged(result)
+    if !result.converged
         # Fallback: NelderMead
-        result_nm = Optim.optimize(obj, theta0, Optim.NelderMead(),
-                                    Optim.Options(iterations=max_iter * 10, f_reltol=tol))
-        if Optim.minimum(result_nm) < Optim.minimum(result)
+        result_nm = _minimize_unconstrained(obj, theta0;
+            method=:nelder_mead, iterations=max_iter * 10, f_reltol=tol)
+        if result_nm.minimum < result.minimum
             result = result_nm
         end
     end
 
-    conv = Optim.converged(result)
-    iters = Optim.iterations(result)
+    conv = result.converged
+    iters = result.iterations
     warn_nonconv && (conv || _warn_nonconvergence("minimize_gmm", iters, max_iter))
 
-    (theta=Optim.minimizer(result), objective=Optim.minimum(result),
+    (theta=result.minimizer, objective=result.minimum,
      converged=conv, iterations=iters)
 end
 
@@ -423,18 +423,18 @@ function _minimize_gmm_cue(moment_fn::Function, theta0::AbstractVector{T}, data;
         )
         for _ in 1:3
             obj_pass(t) = _gmm_cue_objective(t, moment_fn, data; hac=true, fixed_bw=bw_curr)
-            res = Optim.optimize(obj_pass, theta_curr, Optim.LBFGS(),
-                                 Optim.Options(iterations=max_iter, f_reltol=tol))
-            total_iter += Optim.iterations(res)
-            cand = Optim.minimizer(res)
-            converged = Optim.converged(res)
+            res = _minimize_unconstrained(obj_pass, theta_curr;
+                method=:lbfgs, ad=:auto, iterations=max_iter, f_reltol=tol)
+            total_iter += res.iterations
+            cand = res.minimizer
+            converged = res.converged
             if !converged
-                res_nm = Optim.optimize(obj_pass, theta_curr, Optim.NelderMead(),
-                                        Optim.Options(iterations=max_iter * 10, f_reltol=tol))
-                total_iter += Optim.iterations(res_nm)
-                if Optim.minimum(res_nm) < Optim.minimum(res)
-                    cand = Optim.minimizer(res_nm)
-                    converged = Optim.converged(res_nm)
+                res_nm = _minimize_unconstrained(obj_pass, theta_curr;
+                    method=:nelder_mead, iterations=max_iter * 10, f_reltol=tol)
+                total_iter += res_nm.iterations
+                if res_nm.minimum < res.minimum
+                    cand = res_nm.minimizer
+                    converged = res_nm.converged
                 end
             end
             theta_curr = Vector{T}(cand)
@@ -446,20 +446,20 @@ function _minimize_gmm_cue(moment_fn::Function, theta0::AbstractVector{T}, data;
         end
     else
         obj_direct(t) = _gmm_cue_objective(t, moment_fn, data; hac=hac, bandwidth=bandwidth)
-        res = Optim.optimize(obj_direct, theta_curr, Optim.LBFGS(),
-                             Optim.Options(iterations=max_iter, f_reltol=tol))
-        total_iter += Optim.iterations(res)
-        cand = Optim.minimizer(res)
-        converged = Optim.converged(res)
-        best_obj = T(Optim.minimum(res))
+        res = _minimize_unconstrained(obj_direct, theta_curr;
+            method=:lbfgs, ad=:auto, iterations=max_iter, f_reltol=tol)
+        total_iter += res.iterations
+        cand = res.minimizer
+        converged = res.converged
+        best_obj = T(res.minimum)
         if !converged
-            res_nm = Optim.optimize(obj_direct, theta_curr, Optim.NelderMead(),
-                                    Optim.Options(iterations=max_iter * 10, f_reltol=tol))
-            total_iter += Optim.iterations(res_nm)
-            if Optim.minimum(res_nm) < Optim.minimum(res)
-                cand = Optim.minimizer(res_nm)
-                converged = Optim.converged(res_nm)
-                best_obj = T(Optim.minimum(res_nm))
+            res_nm = _minimize_unconstrained(obj_direct, theta_curr;
+                method=:nelder_mead, iterations=max_iter * 10, f_reltol=tol)
+            total_iter += res_nm.iterations
+            if res_nm.minimum < res.minimum
+                cand = res_nm.minimizer
+                converged = res_nm.converged
+                best_obj = T(res_nm.minimum)
             end
         end
         theta_curr = Vector{T}(cand)

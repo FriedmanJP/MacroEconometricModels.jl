@@ -241,9 +241,8 @@ function _svsvar_rotation_step(Zt::Matrix{T}, W::Matrix{T},
         E = Zt * Q
         T(0.5) * sum(W .* E .^ 2)
     end
-    res = Optim.optimize(obj, Vector{T}(theta0), Optim.LBFGS(),
-        Optim.Options(iterations=b_iter))
-    return Vector{T}(Optim.minimizer(res))
+    res = _minimize_unconstrained(obj, Vector{T}(theta0); method=:lbfgs, iterations=b_iter)
+    return Vector{T}(res.minimizer)
 end
 
 """Grid-refined rotation start: exhaustive grid over Givens angles (up to a

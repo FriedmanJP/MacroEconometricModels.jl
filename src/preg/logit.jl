@@ -867,11 +867,10 @@ function _xtlogit_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     # Maximize the adaptive-GH marginal loglik with LBFGS on ForwardDiff gradients (replaces
     # the ad-hoc gradient ascent whose function-value stopping rule reported false convergence).
     nll(th) = -_re_logit_agh_loglik(th, y, X_c, unique_groups, group_obs, nodes, weights)
-    g!(G, th) = (G .= ForwardDiff.gradient(nll, th))
-    res = Optim.optimize(nll, g!, theta0, Optim.LBFGS(),
-                         Optim.Options(g_tol=T(1e-8), iterations=maxiter, f_reltol=tol))
-    theta = Optim.minimizer(res)
-    iterations = Optim.iterations(res)
+    res = _minimize_unconstrained(nll, theta0;
+        method=:lbfgs, ad=:forward, g_tol=T(1e-8), iterations=maxiter, f_reltol=tol)
+    theta = res.minimizer
+    iterations = res.iterations
     theta, g_pol = _agh_newton_polish(nll, theta)
     gnorm = norm(g_pol)
 
@@ -1011,11 +1010,10 @@ function _xtlogit_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     theta0 = vcat(beta_init, zero(T))
 
     nll(th) = -_re_logit_agh_loglik(th, y, X_c, unique_groups, group_obs, nodes, weights)
-    g!(G, th) = (G .= ForwardDiff.gradient(nll, th))
-    res = Optim.optimize(nll, g!, theta0, Optim.LBFGS(),
-                         Optim.Options(g_tol=T(1e-8), iterations=maxiter, f_reltol=tol))
-    theta = Optim.minimizer(res)
-    iterations = Optim.iterations(res)
+    res = _minimize_unconstrained(nll, theta0;
+        method=:lbfgs, ad=:forward, g_tol=T(1e-8), iterations=maxiter, f_reltol=tol)
+    theta = res.minimizer
+    iterations = res.iterations
     theta, g_pol = _agh_newton_polish(nll, theta)
     gnorm = norm(g_pol)
 

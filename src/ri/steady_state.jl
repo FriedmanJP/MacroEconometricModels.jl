@@ -227,20 +227,18 @@ function _ri_lb_step(
 
     L0_hat = L_init === nothing ? (T(0.5) * Matrix{T}(I, n, n)) : (L_init * s_scale)
     th0 = _ri_pack_tril(L0_hat)
-    cfg = ForwardDiff.GradientConfig(f_barrier, th0)
-    g! = (G, th) -> ForwardDiff.gradient!(G, f_barrier, th, cfg)
-    alg = Optim.LBFGS(m=min(max(12, 2 * n), 30))
-    opts = Optim.Options(g_tol=g_tol, iterations=600, show_trace=false)
+    lbfgs_m = min(max(12, 2 * n), 30)
 
-    res = Optim.optimize(f_barrier, g!, th0, alg, opts)
+    res = _minimize_unconstrained(f_barrier, th0;
+        method=:lbfgs, m=lbfgs_m, ad=:forward, g_tol=g_tol, iterations=600)
 
     # Global zero-attention check: if L = 0 beats or ties optimizer minimum, snap to exact zero
-    if Optim.minimum(res) >= base_loss_hat - T(1e-15)
+    if res.minimum >= base_loss_hat - T(1e-15)
         zeros_mat = zeros(T, n, n)
         return copy(Sp), copy(Oeff), zero(T), zeros_mat, zeros_mat
     end
 
-    Lstar = _ri_unpack_tril(Optim.minimizer(res), n) / s_scale
+    Lstar = _ri_unpack_tril(res.minimizer, n) / s_scale
     Wstar = Lstar' * Sp * Lstar
     @inbounds for i in 1:n
         Wstar[i, i] += one(T)
@@ -257,9 +255,10 @@ function _ri_lb_step(
     lam_max = eigmax(Symmetric(_ri_symmetrize(Sh_post * Oeff * Sh_post)))
     if lam_max > (omega / T(2)) * (one(T) + T(1e-7))
         th_fresh = _ri_pack_tril(Lstar * s_scale + T(0.25) * Matrix{T}(I, n, n))
-        res2 = Optim.optimize(f_barrier, g!, th_fresh, alg, opts)
-        if Optim.minimum(res2) < Optim.minimum(res)
-            Lstar = _ri_unpack_tril(Optim.minimizer(res2), n) / s_scale
+        res2 = _minimize_unconstrained(f_barrier, th_fresh;
+            method=:lbfgs, m=lbfgs_m, ad=:forward, g_tol=g_tol, iterations=600)
+        if res2.minimum < res.minimum
+            Lstar = _ri_unpack_tril(res2.minimizer, n) / s_scale
             Wstar = Lstar' * Sp * Lstar
             @inbounds for i in 1:n
                 Wstar[i, i] += one(T)

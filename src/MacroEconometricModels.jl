@@ -104,6 +104,7 @@ include("core/kalman.jl")
 include("core/kalman_kernel.jl")
 include("core/quadrature.jl")
 include("math/nonlinear_solve.jl")
+include("math/optimize.jl")
 
 # Data containers, validation, transforms, panel, summary stats, examples
 include("data/types.jl")

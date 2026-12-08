@@ -8,8 +8,6 @@
 GARCH(p,q), EGARCH(p,q), and GJR-GARCH(p,q) estimation via MLE.
 """
 
-import Optim
-
 # =============================================================================
 # GARCH Filter
 # =============================================================================
@@ -130,8 +128,8 @@ end
 # Negative Log-Likelihoods
 # =============================================================================
 
-function _garch_negloglik(params::Vector{T}, y::Vector{T}, p::Int, q::Int;
-                          dist::Symbol=:normal) where {T}
+function _garch_negloglik(params::AbstractVector{S}, y::AbstractVector, p::Int, q::Int;
+                          dist::Symbol=:normal) where {S<:Real}
     n = length(y)
     # Unpack: mu, log(omega), log(alpha_1..q), log(beta_1..p)
     mu = params[1]
@@ -140,7 +138,7 @@ function _garch_negloglik(params::Vector{T}, y::Vector{T}, p::Int, q::Int;
     beta = exp.(params[3+q:2+q+p])
 
     # Stationarity check
-    sum(alpha) + sum(beta) >= one(T) && return T(1e10)
+    sum(alpha) + sum(beta) >= one(S) && return S(1e10)
 
     resid = y .- mu
     resid_sq = resid .^ 2
@@ -149,8 +147,8 @@ function _garch_negloglik(params::Vector{T}, y::Vector{T}, p::Int, q::Int;
     _vol_negloglik_dist(h, resid_sq, n, dist, shape)
 end
 
-function _egarch_negloglik(params::Vector{T}, y::Vector{T}, p::Int, q::Int;
-                           dist::Symbol=:normal) where {T}
+function _egarch_negloglik(params::AbstractVector{S}, y::AbstractVector, p::Int, q::Int;
+                           dist::Symbol=:normal) where {S<:Real}
     n = length(y)
     # Unpack: mu, omega, alpha_1..q, gamma_1..q, beta_1..p (all unconstrained)
     mu = params[1]
@@ -160,7 +158,7 @@ function _egarch_negloglik(params::Vector{T}, y::Vector{T}, p::Int, q::Int;
     beta = params[3+2q:2+2q+p]
 
     # Stationarity of log-variance check
-    sum(abs.(beta)) >= one(T) && return T(1e10)
+    sum(abs.(beta)) >= one(S) && return S(1e10)
 
     resid = y .- mu
     backcast_logh = log(var(resid; corrected=false))
@@ -170,8 +168,8 @@ function _egarch_negloglik(params::Vector{T}, y::Vector{T}, p::Int, q::Int;
     _vol_negloglik_dist(h, resid_sq, n, dist, shape)
 end
 
-function _gjr_negloglik(params::Vector{T}, y::Vector{T}, p::Int, q::Int;
-                        dist::Symbol=:normal) where {T}
+function _gjr_negloglik(params::AbstractVector{S}, y::AbstractVector, p::Int, q::Int;
+                        dist::Symbol=:normal) where {S<:Real}
     n = length(y)
     # Unpack: mu, log(omega), log(alpha_1..q), log(gamma_1..q), log(beta_1..p)
     mu = params[1]
@@ -181,7 +179,7 @@ function _gjr_negloglik(params::Vector{T}, y::Vector{T}, p::Int, q::Int;
     beta = exp.(params[3+2q:2+2q+p])
 
     # Stationarity check: α + γ/2 + β < 1
-    sum(alpha) + sum(gamma) / 2 + sum(beta) >= one(T) && return T(1e10)
+    sum(alpha) + sum(gamma) / 2 + sum(beta) >= one(S) && return S(1e10)
 
     resid = y .- mu
     h = _gjr_garch_filter(omega, alpha, gamma, beta, resid)
@@ -281,12 +279,10 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
     # Two-stage optimization
     nm_iters = max_iter >= 1000 ? 2 * max_iter : max_iter
     obj = params -> _garch_negloglik(params, y_vec, p, q; dist=dist)
-    result1 = Optim.optimize(obj, params_init, Optim.NelderMead(),
-        Optim.Options(iterations=nm_iters, show_trace=false))
-    result = Optim.optimize(obj, Optim.minimizer(result1), Optim.LBFGS(),
-        Optim.Options(iterations=max_iter, g_tol=T(1e-8), show_trace=false))
+    result1 = _minimize_unconstrained(obj, params_init; method=:nelder_mead, iterations=nm_iters)
+    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=T(1e-8))
 
-    params_opt = Optim.minimizer(result)
+    params_opt = result.minimizer
     mu = params_opt[1]
     omega = exp(params_opt[2])
     alpha = exp.(params_opt[3:2+q])
@@ -298,7 +294,7 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
     h = _garch_filter(omega, alpha, beta, resid_sq)
     z = resid ./ sqrt.(h)
 
-    loglik = -Optim.minimum(result)
+    loglik = -result.minimum
     k = 2 + q + p + _vol_dist_nparams(dist)      # the shape counts toward AIC/BIC
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
@@ -326,7 +322,7 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
     # not): at a genuine QMLE optimum the summed score is ≈ 0 (~1e-6 here), whereas
     # true non-convergence leaves an O(1) score. This only ever upgrades a
     # spuriously-false flag; it never downgrades a real convergence.
-    converged = Optim.converged(result)
+    converged = result.converged
     if !converged
         converged = try
             score = ForwardDiff.jacobian(θ -> _garch_loglik_contribs(θ, y_vec, p, q; dist=dist),
@@ -337,7 +333,7 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
         end
     end
 
-    iters = Optim.iterations(result)
+    iters = result.iterations
     converged || _warn_nonconvergence("estimate_garch", iters, max_iter; metric=loglik)
 
     GARCHModel{T}(y_vec, p, q, mu, omega, alpha, beta, h, z, resid, fill(mu, n),
@@ -443,12 +439,10 @@ function estimate_egarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
 
     nm_iters = max_iter >= 1000 ? 2 * max_iter : max_iter
     obj = params -> _egarch_negloglik(params, y_vec, p, q; dist=dist)
-    result1 = Optim.optimize(obj, params_init, Optim.NelderMead(),
-        Optim.Options(iterations=nm_iters, show_trace=false))
-    result = Optim.optimize(obj, Optim.minimizer(result1), Optim.LBFGS(),
-        Optim.Options(iterations=max_iter, g_tol=T(1e-8), show_trace=false))
+    result1 = _minimize_unconstrained(obj, params_init; method=:nelder_mead, iterations=nm_iters)
+    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=T(1e-8))
 
-    params_opt = Optim.minimizer(result)
+    params_opt = result.minimizer
     mu = params_opt[1]
     omega = params_opt[2]
     alpha = params_opt[3:2+q]
@@ -460,7 +454,7 @@ function estimate_egarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
     backcast_logh = log(var(resid; corrected=false))
     h, z, _ = _egarch_filter(omega, alpha, gamma, beta, resid, backcast_logh)
 
-    loglik = -Optim.minimum(result)
+    loglik = -result.minimum
     k = 2 + 2q + p + _vol_dist_nparams(dist)
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
@@ -476,8 +470,8 @@ function estimate_egarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
         fill(T(NaN), k, k)
     end
 
-    converged = Optim.converged(result)
-    iters = Optim.iterations(result)
+    converged = result.converged
+    iters = result.iterations
     converged || _warn_nonconvergence("estimate_egarch", iters, max_iter; metric=loglik)
 
     EGARCHModel{T}(y_vec, p, q, mu, omega, alpha, gamma, beta, h, z, resid, fill(mu, n),
@@ -571,12 +565,10 @@ function estimate_gjr_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Sy
 
     nm_iters = max_iter >= 1000 ? 2 * max_iter : max_iter
     obj = params -> _gjr_negloglik(params, y_vec, p, q; dist=dist)
-    result1 = Optim.optimize(obj, params_init, Optim.NelderMead(),
-        Optim.Options(iterations=nm_iters, show_trace=false))
-    result = Optim.optimize(obj, Optim.minimizer(result1), Optim.LBFGS(),
-        Optim.Options(iterations=max_iter, g_tol=T(1e-8), show_trace=false))
+    result1 = _minimize_unconstrained(obj, params_init; method=:nelder_mead, iterations=nm_iters)
+    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=T(1e-8))
 
-    params_opt = Optim.minimizer(result)
+    params_opt = result.minimizer
     mu = params_opt[1]
     omega = exp(params_opt[2])
     alpha = exp.(params_opt[3:2+q])
@@ -588,7 +580,7 @@ function estimate_gjr_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Sy
     h = _gjr_garch_filter(omega, alpha, gamma, beta, resid)
     z = resid ./ sqrt.(h)
 
-    loglik = -Optim.minimum(result)
+    loglik = -result.minimum
     k = 2 + 2q + p + _vol_dist_nparams(dist)
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
@@ -604,8 +596,8 @@ function estimate_gjr_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Sy
         fill(T(NaN), k, k)
     end
 
-    converged = Optim.converged(result)
-    iters = Optim.iterations(result)
+    converged = result.converged
+    iters = result.iterations
     converged || _warn_nonconvergence("estimate_gjr_garch", iters, max_iter; metric=loglik)
 
     GJRGARCHModel{T}(y_vec, p, q, mu, omega, alpha, gamma, beta, h, z, resid, fill(mu, n),
@@ -760,12 +752,10 @@ function estimate_igarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
 
     nm_iters = max_iter >= 1000 ? 2 * max_iter : max_iter
     obj = params -> _igarch_negloglik(params, y_vec, p, q)
-    result1 = Optim.optimize(obj, params_init, Optim.NelderMead(),
-        Optim.Options(iterations=nm_iters, show_trace=false))
-    result = Optim.optimize(obj, Optim.minimizer(result1), Optim.LBFGS(),
-        Optim.Options(iterations=max_iter, g_tol=T(1e-8), show_trace=false))
+    result1 = _minimize_unconstrained(obj, params_init; method=:nelder_mead, iterations=nm_iters)
+    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=T(1e-8))
 
-    params_opt = Optim.minimizer(result)
+    params_opt = result.minimizer
     mu, omega, alpha, beta = _igarch_unpack(params_opt, p, q)
     alpha = Vector{T}(alpha); beta = Vector{T}(beta)
 
@@ -774,7 +764,7 @@ function estimate_igarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
     h = _garch_filter(omega, alpha, beta, rsq)
     z = resid ./ sqrt.(h)
 
-    loglik = -Optim.minimum(result)
+    loglik = -result.minimum
     k = 1 + q + p
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
@@ -786,8 +776,8 @@ function estimate_igarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
         fill(T(NaN), k, k)
     end
 
-    converged = Optim.converged(result)
-    iters = Optim.iterations(result)
+    converged = result.converged
+    iters = result.iterations
     converged || _warn_nonconvergence("estimate_igarch", iters, max_iter; metric=loglik)
 
     IGARCHModel{T}(y_vec, p, q, mu, omega, alpha, beta, h, z, resid, fill(mu, n),
@@ -959,12 +949,10 @@ function estimate_cgarch(y::AbstractVector{T}; method::Symbol=:mle, max_iter::In
 
     nm_iters = max_iter >= 1000 ? 3 * max_iter : max_iter
     obj = params -> _cgarch_negloglik(params, y_vec)
-    result1 = Optim.optimize(obj, params_init, Optim.NelderMead(),
-        Optim.Options(iterations=nm_iters, show_trace=false))
-    result = Optim.optimize(obj, Optim.minimizer(result1), Optim.LBFGS(),
-        Optim.Options(iterations=max_iter, g_tol=T(1e-8), show_trace=false))
+    result1 = _minimize_unconstrained(obj, params_init; method=:nelder_mead, iterations=nm_iters)
+    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=T(1e-8))
 
-    params_opt = Optim.minimizer(result)
+    params_opt = result.minimizer
     mu, omega, rho, phi, alpha, beta = _cgarch_unpack(params_opt)
 
     resid = y_vec .- mu
@@ -975,7 +963,7 @@ function estimate_cgarch(y::AbstractVector{T}; method::Symbol=:mle, max_iter::In
     transitory = h .- qperm
     z = resid ./ sqrt.(h)
 
-    loglik = -Optim.minimum(result)
+    loglik = -result.minimum
     k = 6
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
@@ -987,8 +975,8 @@ function estimate_cgarch(y::AbstractVector{T}; method::Symbol=:mle, max_iter::In
         fill(T(NaN), k, k)
     end
 
-    converged = Optim.converged(result)
-    iters = Optim.iterations(result)
+    converged = result.converged
+    iters = result.iterations
     converged || _warn_nonconvergence("estimate_cgarch", iters, max_iter; metric=loglik)
 
     CGARCHModel{T}(y_vec, T(mu), T(omega), T(rho), T(phi), T(alpha), T(beta),
@@ -1168,12 +1156,10 @@ function estimate_aparch(y::AbstractVector{T}, p::Int=1, q::Int=1;
 
     nm_iters = max_iter >= 1500 ? max(4000, 2 * max_iter) : max_iter
     obj = params -> _aparch_negloglik(params, y_vec, lay)
-    result1 = Optim.optimize(obj, params_init, Optim.NelderMead(),
-        Optim.Options(iterations=nm_iters, show_trace=false))
-    result = Optim.optimize(obj, Optim.minimizer(result1), Optim.LBFGS(),
-        Optim.Options(iterations=max_iter, g_tol=T(1e-8), show_trace=false))
+    result1 = _minimize_unconstrained(obj, params_init; method=:nelder_mead, iterations=nm_iters)
+    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=T(1e-8))
 
-    params_opt = Optim.minimizer(result)
+    params_opt = result.minimizer
     mu, omega, alpha, gamma, beta, delta = _aparch_unpack(params_opt, lay)
     alpha = Vector{T}(alpha); gamma = Vector{T}(gamma); beta = Vector{T}(beta)
 
@@ -1182,7 +1168,7 @@ function estimate_aparch(y::AbstractVector{T}, p::Int=1, q::Int=1;
     h = Vector{T}(h); s = Vector{T}(s)
     z = resid ./ sqrt.(h)
 
-    loglik = -Optim.minimum(result)
+    loglik = -result.minimum
     n_params = length(params_opt)
     aic_val, bic_val = _compute_aic_bic(loglik, n_params, n)
 
@@ -1194,8 +1180,8 @@ function estimate_aparch(y::AbstractVector{T}, p::Int=1, q::Int=1;
         fill(T(NaN), n_params, n_params)
     end
 
-    converged = Optim.converged(result)
-    iters = Optim.iterations(result)
+    converged = result.converged
+    iters = result.iterations
     converged || _warn_nonconvergence("estimate_aparch", iters, max_iter; metric=loglik)
 
     APARCHModel{T}(y_vec, p, q, T(mu), T(omega), alpha, gamma, beta, T(delta),
