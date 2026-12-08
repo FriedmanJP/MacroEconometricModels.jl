@@ -14,6 +14,7 @@ report(hd)</code></pre><pre class="documenter-example-output"><code class="nohig
   Identification method   dsge_linear
   Variables                         4
   Shocks                            1
+  Sample (adjusted)           1 – 100
   Time periods                    100
 
 Contribution Summary (mean absolute contribution)
@@ -47,6 +48,7 @@ report(hd_all)</code></pre><pre class="documenter-example-output"><code class="n
   Identification method   dsge_linear
   Variables                         4
   Shocks                            1
+  Sample (adjusted)           1 – 100
   Time periods                    100
 
 Contribution Summary (mean absolute contribution)
@@ -74,6 +76,7 @@ report(hd_nl)</code></pre><pre class="documenter-example-output"><code class="no
   Identification method   dsge_nonlinear
   Variables                            2
   Shocks                               1
+  Sample (adjusted)              1 – 100
   Time periods                       100
 
 Contribution Summary (mean absolute contribution)
@@ -108,6 +111,8 @@ report(hd_mode)</code></pre><pre class="documenter-example-output"><code class="
 │     0.024781327931926493
 │     0.00600760301925449
 └ @ MacroEconometricModels ~/Desktop/CODES/MacroEconometricModels/src/dsge/bayes_estimation.jl:177
+┌ Warning: estimate_dsge_bayes: MCMC convergence diagnostics indicate poor mixing or short chain (max R-hat = 1.004, min ESS = 15.6; recommended R-hat &lt;= 1.05, ESS &gt;= 100). Consider increasing `n_draws` / `burnin`.
+└ @ MacroEconometricModels ~/Desktop/CODES/MacroEconometricModels/src/core/logging.jl:148
          Historical Decomposition
 
   Specification
@@ -115,6 +120,7 @@ report(hd_mode)</code></pre><pre class="documenter-example-output"><code class="
   Identification method   dsge_bayes_mode
   Variables                             2
   Shocks                                1
+  Sample (adjusted)               1 – 100
   Time periods                        100
 
 Contribution Summary (mean absolute contribution)
@@ -136,6 +142,7 @@ report(hd_bayes)</code></pre><pre class="documenter-example-output"><code class=
   Identification method            dsge_bayes
   Variables                                 2
   Shocks                                    1
+  Sample (adjusted)                   1 – 100
   Time periods                            100
   Quantiles               16.0%, 50.0%, 84.0%
 
@@ -156,23 +163,25 @@ data_dev = Matrix(_data_hd[:, [1, 4]]&#39; .- _spec_hd.steady_state[[1, 4]])
 
 # Run the RTS smoother
 smoother = dsge_smoother(ss, data_dev)
-smoother</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Kalman Smoother Result
-════════════════════════════════════════
-  States:         4
-  Shocks:         1
-  Periods:        100
-  Log-likelihood: -77261.0541
+smoother</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">     Kalman Smoother Result
+
+  States                     4
+  Shocks                     1
+  Periods                  100
+  Log-likelihood   -77261.0541
+
 </code></pre><p>The result carries the full filtering and smoothing output: <code>smoothed_states</code> and <code>smoothed_shocks</code> are what the linear decomposition consumes, while <code>log_likelihood</code> from the forward pass is the same quantity <code>estimate_dsge_bayes</code> maximizes. Reach for the standalone smoother when the smoothed shock series or the state covariances are the object of interest and the decomposition itself is not.</p><p>The smoother handles missing data (NaN entries) by reducing the observation dimension for periods with missing values. This enables estimation with ragged-edge or mixed-frequency data.</p><h3 id="FFBSi-Particle-Smoother-(Nonlinear)"><a class="docs-heading-anchor" href="#FFBSi-Particle-Smoother-(Nonlinear)">FFBSi Particle Smoother (Nonlinear)</a><a id="FFBSi-Particle-Smoother-(Nonlinear)-1"></a><a class="docs-heading-anchor-permalink" href="#FFBSi-Particle-Smoother-(Nonlinear)" title="Permalink"></a></h3><pre><code class="language-julia hljs"># Build nonlinear state space (internal helper — subject to change)
 nss = MacroEconometricModels._build_nonlinear_state_space(psol, Z, d, H)
 
 # Run the particle smoother
 psmoother = dsge_particle_smoother(nss, data_dev; N=200, N_back=50)
-psmoother</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Kalman Smoother Result
-════════════════════════════════════════
-  States:         4
-  Shocks:         1
-  Periods:        100
-  Log-likelihood: -3.7169644691e6
+psmoother</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">    Kalman Smoother Result
+
+  States                   4
+  Shocks                   1
+  Periods                100
+  Log-likelihood   -3.72e+06
+
 </code></pre><p>The particle smoother returns the same <code>KalmanSmootherResult</code> type, so downstream code is unchanged, but the covariances are particle approximations rather than exact Riccati recursions and the whole result is stochastic. Pass an explicit <code>rng</code> whenever the smoothed shocks feed a reported number, and raise <code>N</code> and <code>N_back</code> until repeated runs agree to the precision being reported. By default (<code>threaded=true</code>), the backward simulation pass runs across Julia threads with pre-generated per-trajectory seeds so results are bit-identical across thread counts.</p><h3 id="KalmanSmootherResult-Fields"><a class="docs-heading-anchor" href="#KalmanSmootherResult-Fields">KalmanSmootherResult Fields</a><a id="KalmanSmootherResult-Fields-1"></a><a class="docs-heading-anchor-permalink" href="#KalmanSmootherResult-Fields" title="Permalink"></a></h3><table><tr><th style="text-align: right">Field</th><th style="text-align: right">Type</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>smoothed_states</code></td><td style="text-align: right"><code>Matrix{T}</code></td><td style="text-align: right"><span>$n_{states} \times T$</span> smoothed state means</td></tr><tr><td style="text-align: right"><code>smoothed_covariances</code></td><td style="text-align: right"><code>Array{T,3}</code></td><td style="text-align: right"><span>$n_{states} \times n_{states} \times T$</span> smoothed covariances</td></tr><tr><td style="text-align: right"><code>smoothed_shocks</code></td><td style="text-align: right"><code>Matrix{T}</code></td><td style="text-align: right"><span>$n_{shocks} \times T$</span> smoothed structural shocks</td></tr><tr><td style="text-align: right"><code>filtered_states</code></td><td style="text-align: right"><code>Matrix{T}</code></td><td style="text-align: right"><span>$n_{states} \times T$</span> filtered state means</td></tr><tr><td style="text-align: right"><code>filtered_covariances</code></td><td style="text-align: right"><code>Array{T,3}</code></td><td style="text-align: right"><span>$n_{states} \times n_{states} \times T$</span> filtered covariances</td></tr><tr><td style="text-align: right"><code>predicted_states</code></td><td style="text-align: right"><code>Matrix{T}</code></td><td style="text-align: right"><span>$n_{states} \times T$</span> one-step-ahead predicted means</td></tr><tr><td style="text-align: right"><code>predicted_covariances</code></td><td style="text-align: right"><code>Array{T,3}</code></td><td style="text-align: right"><span>$n_{states} \times n_{states} \times T$</span> predicted covariances</td></tr><tr><td style="text-align: right"><code>log_likelihood</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">Log-likelihood from the forward pass</td></tr></table><hr/><h2 id="Complete-Example"><a class="docs-heading-anchor" href="#Complete-Example">Complete Example</a><a id="Complete-Example-1"></a><a class="docs-heading-anchor-permalink" href="#Complete-Example" title="Permalink"></a></h2><p>This example builds a complete DSGE historical decomposition workflow: specify, solve, simulate data, decompose, verify, and visualize.</p><pre><code class="language-julia hljs"># Specify and solve an RBC model
 spec = @dsge begin
     parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.9, σ = 0.01
@@ -206,6 +215,7 @@ report(hd_ce)</code></pre><pre class="documenter-example-output"><code class="no
   Identification method   dsge_linear
   Variables                         4
   Shocks                            1
+  Sample (adjusted)           1 – 100
   Time periods                    100
 
 Contribution Summary (mean absolute contribution)
@@ -225,4 +235,4 @@ contribution(hd_ce, &quot;Y&quot;, &quot;ε_A&quot;)[1:5]</code></pre><pre class
  -18.04781914612123
  -16.701505358126692
  -15.608218461298813
- -14.685265693387302</code></pre><pre><code class="language-julia hljs">plot_result(hd_ce)</code></pre><iframe src="../assets/plots/dsge_hd.html" width="100%" height="600" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe><p>The stacked bar chart shows the technology shock&#39;s contribution to each variable over time. In this single-shock model, the shock explains all variation beyond initial conditions. The actual vs reconstructed line chart confirms the decomposition identity holds: the sum of shock contributions and initial conditions exactly recovers the observed data.</p><hr/><h2 id="Common-Pitfalls"><a class="docs-heading-anchor" href="#Common-Pitfalls">Common Pitfalls</a><a id="Common-Pitfalls-1"></a><a class="docs-heading-anchor-permalink" href="#Common-Pitfalls" title="Permalink"></a></h2><ol><li><p><strong>Data must be in levels, not deviations.</strong> The <code>historical_decomposition</code> function subtracts the steady state internally. Passing data already in deviations double-subtracts and produces incorrect decompositions.</p></li><li><p><strong>Observable list must match data columns.</strong> The <code>observables</code> vector specifies which endogenous variables are observed. The ordering must match the column ordering of the data matrix. Mismatched ordering silently produces wrong decompositions.</p></li><li><p><strong>Nonlinear HD is not additive.</strong> For higher-order perturbation solutions, shock contributions computed via counterfactual simulation do not sum exactly to the observed data. The interaction terms are attributed to initial conditions. Use <code>verify_decomposition</code> with a looser tolerance for nonlinear models.</p></li><li><p><strong>Particle smoother is stochastic.</strong> The FFBSi smoother produces different results across runs. Set <code>rng=Random.MersenneTwister(seed)</code> for reproducibility. Increase <code>N</code> and <code>N_back</code> to reduce Monte Carlo variance.</p></li><li><p><strong>Bayesian HD discards indeterminate draws.</strong> When re-solving at posterior parameter draws, any draw that produces an indeterminate solution is silently discarded. If many draws are discarded, the credible bands may be too narrow. Check that the prior supports the determinacy region.</p></li><li><p><strong>More observables than shocks requires measurement error.</strong> With zero measurement error the model-implied observation covariance is singular whenever <code>n_obs &gt; n_shocks</code>, and the smoother throws a <code>StochasticSingularityError</code>. Pass <code>measurement_error</code> as a vector of standard deviations (or <code>:auto</code> for 10% of each series&#39; variance) or reduce the observable set.</p></li></ol><hr/><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><ul><li><p>Canova, F. (2007). <em>Methods for Applied Macroeconomic Research</em>. Princeton University Press. ISBN 978-0-691-11504-7. <a href="https://doi.org/10.2307/j.ctvcm4hrv">DOI</a></p></li><li><p>Godsill, S. J., Doucet, A., &amp; West, M. (2004). Monte Carlo Smoothing for Nonlinear Time Series. <em>Journal of the American Statistical Association</em>, 99(465), 156–168. <a href="https://doi.org/10.1198/016214504000000151">DOI</a></p></li><li><p>Herbst, E. P., &amp; Schorfheide, F. (2015). <em>Bayesian Estimation of DSGE Models</em>. Princeton University Press. ISBN 978-0-691-16108-2. <a href="https://doi.org/10.23943/princeton/9780691161082.001.0001">DOI</a></p></li><li><p>Rauch, H. E., Tung, F., &amp; Striebel, C. T. (1965). Maximum Likelihood Estimates of Linear Dynamic Systems. <em>AIAA Journal</em>, 3(8), 1445–1450. <a href="https://doi.org/10.2514/3.3166">DOI</a></p></li></ul></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../dsge_estimation/">« Estimation</a><a class="docs-footer-nextpage" href="../dsge_heterogeneity/">Overview »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.17.0 on <span class="colophon-date" title="Monday 7 December 2026 20:48">Monday 7 December 2026</span>. Using Julia version 1.13.0.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+ -14.685265693387302</code></pre><pre><code class="language-julia hljs">plot_result(hd_ce)</code></pre><iframe src="../assets/plots/dsge_hd.html" width="100%" height="600" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe><p>The stacked bar chart shows the technology shock&#39;s contribution to each variable over time. In this single-shock model, the shock explains all variation beyond initial conditions. The actual vs reconstructed line chart confirms the decomposition identity holds: the sum of shock contributions and initial conditions exactly recovers the observed data.</p><hr/><h2 id="Common-Pitfalls"><a class="docs-heading-anchor" href="#Common-Pitfalls">Common Pitfalls</a><a id="Common-Pitfalls-1"></a><a class="docs-heading-anchor-permalink" href="#Common-Pitfalls" title="Permalink"></a></h2><ol><li><p><strong>Data must be in levels, not deviations.</strong> The <code>historical_decomposition</code> function subtracts the steady state internally. Passing data already in deviations double-subtracts and produces incorrect decompositions.</p></li><li><p><strong>Observable list must match data columns.</strong> The <code>observables</code> vector specifies which endogenous variables are observed. The ordering must match the column ordering of the data matrix. Mismatched ordering silently produces wrong decompositions.</p></li><li><p><strong>Nonlinear HD is not additive.</strong> For higher-order perturbation solutions, shock contributions computed via counterfactual simulation do not sum exactly to the observed data. The interaction terms are attributed to initial conditions. Use <code>verify_decomposition</code> with a looser tolerance for nonlinear models.</p></li><li><p><strong>Particle smoother is stochastic.</strong> The FFBSi smoother produces different results across runs. Set <code>rng=Random.MersenneTwister(seed)</code> for reproducibility. Increase <code>N</code> and <code>N_back</code> to reduce Monte Carlo variance.</p></li><li><p><strong>Bayesian HD discards indeterminate draws.</strong> When re-solving at posterior parameter draws, any draw that produces an indeterminate solution is silently discarded. If many draws are discarded, the credible bands may be too narrow. Check that the prior supports the determinacy region.</p></li><li><p><strong>More observables than shocks requires measurement error.</strong> With zero measurement error the model-implied observation covariance is singular whenever <code>n_obs &gt; n_shocks</code>, and the smoother throws a <code>StochasticSingularityError</code>. Pass <code>measurement_error</code> as a vector of standard deviations (or <code>:auto</code> for 10% of each series&#39; variance) or reduce the observable set.</p></li></ol><hr/><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><ul><li><p>Canova, F. (2007). <em>Methods for Applied Macroeconomic Research</em>. Princeton University Press. ISBN 978-0-691-11504-7. <a href="https://doi.org/10.2307/j.ctvcm4hrv">DOI</a></p></li><li><p>Godsill, S. J., Doucet, A., &amp; West, M. (2004). Monte Carlo Smoothing for Nonlinear Time Series. <em>Journal of the American Statistical Association</em>, 99(465), 156–168. <a href="https://doi.org/10.1198/016214504000000151">DOI</a></p></li><li><p>Herbst, E. P., &amp; Schorfheide, F. (2015). <em>Bayesian Estimation of DSGE Models</em>. Princeton University Press. ISBN 978-0-691-16108-2. <a href="https://doi.org/10.23943/princeton/9780691161082.001.0001">DOI</a></p></li><li><p>Rauch, H. E., Tung, F., &amp; Striebel, C. T. (1965). Maximum Likelihood Estimates of Linear Dynamic Systems. <em>AIAA Journal</em>, 3(8), 1445–1450. <a href="https://doi.org/10.2514/3.3166">DOI</a></p></li></ul></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../dsge_estimation/">« Estimation</a><a class="docs-footer-nextpage" href="../dsge_heterogeneity/">Overview »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.17.0 on <span class="colophon-date" title="Tuesday 8 December 2026 10:14">Tuesday 8 December 2026</span>. Using Julia version 1.13.0.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

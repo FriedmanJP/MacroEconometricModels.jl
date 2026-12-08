@@ -8,12 +8,12 @@ show(stdout, is_stationary(m))</code></pre><pre class="documenter-example-output
 
   Index        Eigenvalue   Modulus
 
-      1   -0.1827-0.4623i     0.497
-      2   -0.1827+0.4623i     0.497
+      1   -0.1827-0.4623i    0.4970
+      2   -0.1827+0.4623i    0.4970
       3    0.1517-0.3872i    0.4158
       4    0.1517+0.3872i    0.4158
-      5    0.2029-0.1974i     0.283
-      6    0.2029+0.1974i     0.283
+      5    0.2029-0.1974i    0.2830
+      6    0.2029+0.1974i    0.2830
 
                                  Summary
 
@@ -41,44 +41,42 @@ show(stdout, is_stationary(m))</code></pre><pre class="documenter-example-output
 
 
   Conclusion   Reject H₀ at 5% level — Variable 3 Granger-causes Variable 1
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p><strong>Recipe 3: Normality suite on the residuals</strong></p><pre><code class="language-julia hljs">report(normality_test_suite(m))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">          Multivariate Normality Test Suite (n=797, k=3)
+  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p><strong>Recipe 3: Normality suite on the residuals</strong></p><pre><code class="language-julia hljs">report(normality_test_suite(m))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                         Multivariate Normality Test Suite (n=797, k=3)
 
-  Test                             Statistic   P-value   H₀ (5%)
+  Test                                 Statistic   P-value   Conclusion
 
-  Jarque–Bera (multivariate)     128189.3734    &lt;0.001   Reject
-  Jarque–Bera (component-wise)   159604.9688    &lt;0.001   Reject
-  Mardia skewness                  2135.3847    &lt;0.001   Reject
-  Mardia kurtosis                   275.0134    &lt;0.001   Reject
-  Mardia Both                     77767.7779    &lt;0.001   Reject
-  Doornik–Hansen                 120768.2408    &lt;0.001   Reject
-  Henze–Zirkler                       8.2093    &lt;0.001   Reject</code></pre><p><strong>Recipe 4: ARCH-LM test on a raw series</strong></p><pre><code class="language-julia hljs">Random.seed!(7)
+  Jarque–Bera (multivariate)     128189.3734 ***   &lt;0.0001   Reject H₀ at 1% significance level
+  Jarque–Bera (component-wise)   159604.9688 ***   &lt;0.0001   Reject H₀ at 1% significance level
+  Mardia skewness                  2135.3847 ***   &lt;0.0001   Reject H₀ at 1% significance level
+  Mardia kurtosis                   275.0134 ***   &lt;0.0001   Reject H₀ at 1% significance level
+  Mardia Both                     77767.7779 ***   &lt;0.0001   Reject H₀ at 1% significance level
+  Doornik–Hansen                 120768.2408 ***   &lt;0.0001   Reject H₀ at 1% significance level
+  Henze–Zirkler                       8.2093 ***   &lt;0.0001   Reject H₀ at 1% significance level
+
+H₀: Residuals are multivariate normal | H₁: Residuals are non-normal | *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p><strong>Recipe 4: ARCH-LM test on a raw series</strong></p><pre><code class="language-julia hljs">Random.seed!(7)
 arch_iid = arch_lm_test(randn(500), 5)
 (statistic = round(arch_iid.statistic, digits=4),
  pvalue = round(arch_iid.pvalue, digits=4),
- q = arch_iid.q)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(statistic = 1.7303, pvalue = 0.8851, q = 5)</code></pre><p><strong>Recipe 5: Likelihood ratio test for lag order</strong></p><pre><code class="language-julia hljs">report(lr_test(estimate_var(Y, 1), m))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                       Likelihood Ratio Test
+ q = arch_iid.q)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(statistic = 1.7303, pvalue = 0.8851, q = 5)</code></pre><p><strong>Recipe 5: Likelihood ratio test for lag order</strong></p><pre><code class="language-julia hljs">report(lr_test(estimate_var(Y, 1), m))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                         Likelihood Ratio Test
 
-  Specification
+  Null hypothesis (H₀)                   Restricted model is adequate
+  Alternative (H₁)       Unrestricted model fits significantly better
+  Restricted dof                                                   12
+  Unrestricted dof                                                 21
+  Restricted nobs                                                 799
+  Unrestricted nobs                                               799
 
-  H₀                                  Restricted model is adequate
-  H₁                  Unrestricted model fits significantly better
-  Restricted dof                                                12
-  Unrestricted dof                                              21
-  Restricted nobs                                              799
-  Unrestricted nobs                                            799
+                               Results
 
-                    Results
+  LR statistic                                           76.9486 ***
+  Distribution                                                 χ²(9)
+  P-value                                                    &lt;0.0001
+  Degrees of freedom                                               9
+  Log-likelihood (restricted)                              5734.7494
+  Log-likelihood (unrestricted)                            5773.2237
+  Conclusion                      Reject H₀ at 1% significance level
 
-                                        Value
-
-  Log-likelihood (restricted)       5734.7494
-  Log-likelihood (unrestricted)     5773.2237
-  LR statistic                    76.9486 ***
-  Degrees of freedom                        9
-  P-value                              &lt;0.001
-
-
-  Conclusion   Reject H₀ at 1% level — unrestricted model preferred
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><hr/><h2 id="VAR-Stationarity"><a class="docs-heading-anchor" href="#VAR-Stationarity">VAR Stationarity</a><a id="VAR-Stationarity-1"></a><a class="docs-heading-anchor-permalink" href="#VAR-Stationarity" title="Permalink"></a></h2><p>A VAR(<span>$p$</span>) process is covariance-stationary if and only if every eigenvalue of its companion matrix lies strictly inside the unit circle. Stationarity is what makes impulse responses decay, forecasts converge to the unconditional mean, and the asymptotic theory behind coefficient standard errors and Granger tests valid.</p><p>The companion form stacks the VAR(<span>$p$</span>) system into a first-order representation:</p><p class="math-container">\[\xi_t = F \, \xi_{t-1} + v_t\]</p><p>where the <span>$np \times np$</span> companion matrix is:</p><p class="math-container">\[F = \begin{bmatrix} A_1 &amp; A_2 &amp; \cdots &amp; A_p \\ I_n &amp; 0 &amp; \cdots &amp; 0 \\ \vdots &amp; &amp; \ddots &amp; \vdots \\ 0 &amp; \cdots &amp; I_n &amp; 0 \end{bmatrix}\]</p><p>where:</p><ul><li><span>$A_1, \ldots, A_p$</span> are the <span>$n \times n$</span> VAR coefficient matrices</li><li><span>$I_n$</span> is the <span>$n \times n$</span> identity matrix</li><li><span>$\xi_t = (y_t&#39;, y_{t-1}&#39;, \ldots, y_{t-p+1}&#39;)&#39;$</span> is the stacked state vector</li></ul><p>The stability condition is <span>$|\lambda_i(F)| &lt; 1$</span> for every eigenvalue <span>$\lambda_i$</span>.</p><pre><code class="language-julia hljs">stat = is_stationary(m)
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><hr/><h2 id="VAR-Stationarity"><a class="docs-heading-anchor" href="#VAR-Stationarity">VAR Stationarity</a><a id="VAR-Stationarity-1"></a><a class="docs-heading-anchor-permalink" href="#VAR-Stationarity" title="Permalink"></a></h2><p>A VAR(<span>$p$</span>) process is covariance-stationary if and only if every eigenvalue of its companion matrix lies strictly inside the unit circle. Stationarity is what makes impulse responses decay, forecasts converge to the unconditional mean, and the asymptotic theory behind coefficient standard errors and Granger tests valid.</p><p>The companion form stacks the VAR(<span>$p$</span>) system into a first-order representation:</p><p class="math-container">\[\xi_t = F \, \xi_{t-1} + v_t\]</p><p>where the <span>$np \times np$</span> companion matrix is:</p><p class="math-container">\[F = \begin{bmatrix} A_1 &amp; A_2 &amp; \cdots &amp; A_p \\ I_n &amp; 0 &amp; \cdots &amp; 0 \\ \vdots &amp; &amp; \ddots &amp; \vdots \\ 0 &amp; \cdots &amp; I_n &amp; 0 \end{bmatrix}\]</p><p>where:</p><ul><li><span>$A_1, \ldots, A_p$</span> are the <span>$n \times n$</span> VAR coefficient matrices</li><li><span>$I_n$</span> is the <span>$n \times n$</span> identity matrix</li><li><span>$\xi_t = (y_t&#39;, y_{t-1}&#39;, \ldots, y_{t-p+1}&#39;)&#39;$</span> is the stacked state vector</li></ul><p>The stability condition is <span>$|\lambda_i(F)| &lt; 1$</span> for every eigenvalue <span>$\lambda_i$</span>.</p><pre><code class="language-julia hljs">stat = is_stationary(m)
 (is_stationary = stat.is_stationary,
  max_modulus = round(stat.max_modulus, digits=4),
  n_eigenvalues = length(stat.eigenvalues))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(is_stationary = true, max_modulus = 0.497, n_eigenvalues = 6)</code></pre><p>The maximum modulus of 0.497 sits well inside the unit circle, so the fitted VAR(2) is stationary and every downstream object — impulse responses, forecast error variance decompositions, Granger tests — is well defined. The six eigenvalues are the <span>$np = 3 \times 2$</span> roots of the companion matrix, and they arrive in three complex-conjugate pairs, so the system&#39;s dynamics are oscillatory rather than monotone. A modulus close to but below 1.0 signals persistence, common when levels rather than growth rates enter the system; at or above 1.0 the VAR has a unit or explosive root and must be respecified, usually by differencing or by reducing the lag order.</p><p><code>is_stationary</code> returns a <code>VARStationarityResult</code>, which has no <code>report</code> method; use <code>show(stdout, result)</code> for the formatted table, as in Recipe 1.</p><table><tr><th style="text-align: right">Field</th><th style="text-align: right">Type</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>is_stationary</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right"><code>true</code> when every eigenvalue has modulus strictly below 1</td></tr><tr><td style="text-align: right"><code>eigenvalues</code></td><td style="text-align: right"><code>Vector</code></td><td style="text-align: right">Companion matrix eigenvalues (real or complex)</td></tr><tr><td style="text-align: right"><code>max_modulus</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">Largest eigenvalue modulus</td></tr><tr><td style="text-align: right"><code>companion_matrix</code></td><td style="text-align: right"><code>Matrix{T}</code></td><td style="text-align: right">The <span>$np \times np$</span> companion matrix <span>$F$</span></td></tr></table><hr/><h2 id="Granger-Causality"><a class="docs-heading-anchor" href="#Granger-Causality">Granger Causality</a><a id="Granger-Causality-1"></a><a class="docs-heading-anchor-permalink" href="#Granger-Causality" title="Permalink"></a></h2><p>The Granger causality test (Granger 1969) asks whether lagged values of one variable improve the prediction of another within a VAR. The <strong>pairwise test</strong> checks whether all lag coefficients from variable <span>$j$</span> are zero in the equation for variable <span>$i$</span>; the <strong>block test</strong> generalizes it to a group of causing variables.</p><p>For the pairwise test the null is:</p><p class="math-container">\[H_0: A_1[i,j] = A_2[i,j] = \cdots = A_p[i,j] = 0\]</p><p>where <span>$A_l[i,j]$</span> is the coefficient on the <span>$l$</span>-th lag of variable <span>$j$</span> in the equation for variable <span>$i$</span>. The Wald statistic is:</p><p class="math-container">\[W = \hat{\theta}&#39; \hat{V}^{-1} \hat{\theta} \sim \chi^2(p)\]</p><p>where:</p><ul><li><span>$\hat{\theta}$</span> is the <span>$p \times 1$</span> vector of restricted coefficients</li><li><span>$\hat{V} = \hat{\sigma}_{ii} (X&#39;X)^{-1}$</span> restricted to the corresponding rows and columns</li><li><span>$p$</span> is the lag order, which is also the degrees of freedom</li></ul><p>For a block test with <span>$m$</span> causing variables the degrees of freedom become <span>$p \times m$</span>.</p><div class="admonition is-info" id="Technical-Note-bdf96eefce7a4ac0"><header class="admonition-header">Technical Note<a class="admonition-anchor" href="#Technical-Note-bdf96eefce7a4ac0" title="Permalink"></a></header><div class="admonition-body"><p>Granger causality is a <strong>predictive</strong> concept, not a structural one. Variable <span>$j$</span> Granger-causes variable <span>$i$</span> when lags of <span>$j$</span> help forecast <span>$i$</span> beyond the information already in the lags of <span>$i$</span> and of every other variable in the VAR. Adding or removing a variable from the system can reverse the conclusion, which is precisely why it carries no structural content.</p></div></div><pre><code class="language-julia hljs">report(granger_test(m, 3, 1))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                     Granger Causality Test
@@ -119,7 +117,7 @@ arch_iid = arch_lm_test(randn(500), 5)
 
   Wald statistic       19.5165 ***
   Degrees of freedom             4
-  P-value                   &lt;0.001
+  P-value                   0.0006
 
 
   Conclusion   Reject H₀ at 1% level — Variables [2, 3] Granger-causes Variable 1
@@ -134,72 +132,86 @@ g_all = granger_test_all(m)
  (cause = &quot;CPIAUCSL&quot;, effect = &quot;INDPRO&quot;, statistic = 10.502, pvalue = 0.0052)
  (cause = &quot;CPIAUCSL&quot;, effect = &quot;FEDFUNDS&quot;, statistic = 4.755, pvalue = 0.0928)
  (cause = &quot;FEDFUNDS&quot;, effect = &quot;INDPRO&quot;, statistic = 7.9, pvalue = 0.0193)
- (cause = &quot;FEDFUNDS&quot;, effect = &quot;CPIAUCSL&quot;, statistic = 14.787, pvalue = 0.0006)</code></pre><p>Five of the six directions reject at 5%. The exception is industrial production to inflation, at 1.739 with a p-value of 0.419 — output growth carries no predictive content for the change in inflation, while the reverse link is significant at 10.502 with a p-value of 0.005. The strongest single link is output to the funds rate, at 16.455 with a p-value of 0.0003, which is what a policy reaction function implies. Screening the full matrix before imposing an identification scheme is the cheapest way to see whether the recursive ordering a Cholesky decomposition would assume is consistent with the predictive structure of the data.</p><table><tr><th style="text-align: right">Field</th><th style="text-align: right">Type</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>statistic</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">Wald <span>$\chi^2$</span> statistic</td></tr><tr><td style="text-align: right"><code>pvalue</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">P-value from <span>$\chi^2(df)$</span></td></tr><tr><td style="text-align: right"><code>df</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Degrees of freedom (number of restrictions)</td></tr><tr><td style="text-align: right"><code>cause</code></td><td style="text-align: right"><code>Vector{Int}</code></td><td style="text-align: right">Indices of the causing variable(s), sorted</td></tr><tr><td style="text-align: right"><code>effect</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Index of the effect variable</td></tr><tr><td style="text-align: right"><code>n</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Number of variables in the VAR</td></tr><tr><td style="text-align: right"><code>p</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Lag order</td></tr><tr><td style="text-align: right"><code>nobs</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Effective number of observations</td></tr><tr><td style="text-align: right"><code>test_type</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:pairwise</code> or <code>:block</code></td></tr></table><hr/><h2 id="Normality-Tests"><a class="docs-heading-anchor" href="#Normality-Tests">Normality Tests</a><a id="Normality-Tests-1"></a><a class="docs-heading-anchor-permalink" href="#Normality-Tests" title="Permalink"></a></h2><p>Multivariate normality of the residuals is what licenses exact finite-sample inference on coefficient t-statistics and confidence intervals. OLS estimates stay consistent under any residual distribution, but likelihood-based tests and bootstrap intervals can behave poorly when normality fails badly. Every test below accepts either a <code>VARModel</code>, from which residuals are extracted automatically, or a raw residual matrix.</p><h3 id="Jarque-Bera"><a class="docs-heading-anchor" href="#Jarque-Bera">Jarque-Bera</a><a id="Jarque-Bera-1"></a><a class="docs-heading-anchor-permalink" href="#Jarque-Bera" title="Permalink"></a></h3><p>The multivariate Jarque-Bera test (Jarque &amp; Bera 1980; Lutkepohl 2005, Section 4.5) combines multivariate skewness and kurtosis into one statistic. The <code>:multivariate</code> method computes:</p><p class="math-container">\[\lambda_{JB} = \lambda_s + \lambda_k = \frac{T \, b_{1,k}}{6} + \frac{T \, (b_{2,k} - k(k+2))^2}{24k}\]</p><p>where:</p><ul><li><span>$b_{1,k} = \frac{1}{T^2} \sum_{i,j} (u_i&#39; \Sigma^{-1} u_j)^3$</span> is multivariate skewness</li><li><span>$b_{2,k} = \frac{1}{T} \sum_i (u_i&#39; \Sigma^{-1} u_i)^2$</span> is multivariate kurtosis</li><li><span>$k$</span> is the number of variables</li><li>under <span>$H_0$</span>, <span>$\lambda_{JB} \sim \chi^2(2k)$</span></li></ul><pre><code class="language-julia hljs">report(jarque_bera_test(m; method=:multivariate))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">               Normality Test: Jarque–Bera
+ (cause = &quot;FEDFUNDS&quot;, effect = &quot;CPIAUCSL&quot;, statistic = 14.787, pvalue = 0.0006)</code></pre><p>Five of the six directions reject at 5%. The exception is industrial production to inflation, at 1.739 with a p-value of 0.419 — output growth carries no predictive content for the change in inflation, while the reverse link is significant at 10.502 with a p-value of 0.005. The strongest single link is output to the funds rate, at 16.455 with a p-value of 0.0003, which is what a policy reaction function implies. Screening the full matrix before imposing an identification scheme is the cheapest way to see whether the recursive ordering a Cholesky decomposition would assume is consistent with the predictive structure of the data.</p><table><tr><th style="text-align: right">Field</th><th style="text-align: right">Type</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>statistic</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">Wald <span>$\chi^2$</span> statistic</td></tr><tr><td style="text-align: right"><code>pvalue</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">P-value from <span>$\chi^2(df)$</span></td></tr><tr><td style="text-align: right"><code>df</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Degrees of freedom (number of restrictions)</td></tr><tr><td style="text-align: right"><code>cause</code></td><td style="text-align: right"><code>Vector{Int}</code></td><td style="text-align: right">Indices of the causing variable(s), sorted</td></tr><tr><td style="text-align: right"><code>effect</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Index of the effect variable</td></tr><tr><td style="text-align: right"><code>n</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Number of variables in the VAR</td></tr><tr><td style="text-align: right"><code>p</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Lag order</td></tr><tr><td style="text-align: right"><code>nobs</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Effective number of observations</td></tr><tr><td style="text-align: right"><code>test_type</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:pairwise</code> or <code>:block</code></td></tr></table><hr/><h2 id="Normality-Tests"><a class="docs-heading-anchor" href="#Normality-Tests">Normality Tests</a><a id="Normality-Tests-1"></a><a class="docs-heading-anchor-permalink" href="#Normality-Tests" title="Permalink"></a></h2><p>Multivariate normality of the residuals is what licenses exact finite-sample inference on coefficient t-statistics and confidence intervals. OLS estimates stay consistent under any residual distribution, but likelihood-based tests and bootstrap intervals can behave poorly when normality fails badly. Every test below accepts either a <code>VARModel</code>, from which residuals are extracted automatically, or a raw residual matrix.</p><h3 id="Jarque-Bera"><a class="docs-heading-anchor" href="#Jarque-Bera">Jarque-Bera</a><a id="Jarque-Bera-1"></a><a class="docs-heading-anchor-permalink" href="#Jarque-Bera" title="Permalink"></a></h3><p>The multivariate Jarque-Bera test (Jarque &amp; Bera 1980; Lutkepohl 2005, Section 4.5) combines multivariate skewness and kurtosis into one statistic. The <code>:multivariate</code> method computes:</p><p class="math-container">\[\lambda_{JB} = \lambda_s + \lambda_k = \frac{T \, b_{1,k}}{6} + \frac{T \, (b_{2,k} - k(k+2))^2}{24k}\]</p><p>where:</p><ul><li><span>$b_{1,k} = \frac{1}{T^2} \sum_{i,j} (u_i&#39; \Sigma^{-1} u_j)^3$</span> is multivariate skewness</li><li><span>$b_{2,k} = \frac{1}{T} \sum_i (u_i&#39; \Sigma^{-1} u_i)^2$</span> is multivariate kurtosis</li><li><span>$k$</span> is the number of variables</li><li>under <span>$H_0$</span>, <span>$\lambda_{JB} \sim \chi^2(2k)$</span></li></ul><pre><code class="language-julia hljs">report(jarque_bera_test(m; method=:multivariate))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                Normality Test: Jarque–Bera
 
-  H₀                   Residuals are multivariate normal
-  H₁                            Residuals are non-normal
-  Test Statistic                         128189.3734 ***
-  P-value                                         &lt;0.001
-  Degrees of freedom                                   6
-  Variables                                            3
-  Observations                                       797
+  Null hypothesis (H₀)   Residuals are multivariate normal
+  Alternative (H₁)                Residuals are non-normal
+  Variables                                              3
+  Observations                                         797
 
+                          Results
 
-  Conclusion   Reject H₀ (residuals are non-normal)
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The statistic of 128189.37 on 6 degrees of freedom rejects normality at any level whatsoever. That is the normal state of affairs for monthly macroeconomic residuals: the funds-rate equation alone spans the 1980-82 Volcker episode and the 2008 collapse, and no two-moment family absorbs those. The practical consequence is documented in the pitfalls below — it invalidates exact small-sample inference, not the coefficient estimates.</p><p>The <code>:component</code> method runs univariate Jarque-Bera tests on each standardized residual and sums them, which localizes the failure:</p><pre><code class="language-julia hljs">jb_comp = jarque_bera_test(m; method=:component)
+  Test Statistic                          128189.3734 ***
+  Distribution                                      χ²(6)
+  P-value                                         &lt;0.0001
+  Degrees of freedom                                    6
+  Conclusion           Reject H₀ at 1% significance level
+
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The statistic of 128189.37 on 6 degrees of freedom rejects normality at any level whatsoever. That is the normal state of affairs for monthly macroeconomic residuals: the funds-rate equation alone spans the 1980-82 Volcker episode and the 2008 collapse, and no two-moment family absorbs those. The practical consequence is documented in the pitfalls below — it invalidates exact small-sample inference, not the coefficient estimates.</p><p>The <code>:component</code> method runs univariate Jarque-Bera tests on each standardized residual and sums them, which localizes the failure:</p><pre><code class="language-julia hljs">jb_comp = jarque_bera_test(m; method=:component)
 [(variable = v, statistic = round(s, digits=1), pvalue = round(p, digits=4))
  for (v, s, p) in zip(names_var, jb_comp.components, jb_comp.component_pvalues)]</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">3-element Vector{@NamedTuple{variable::String, statistic::Float64, pvalue::Float64}}:
  (variable = &quot;INDPRO&quot;, statistic = 77859.0, pvalue = 0.0)
  (variable = &quot;CPIAUCSL&quot;, statistic = 720.4, pvalue = 0.0)
- (variable = &quot;FEDFUNDS&quot;, statistic = 81025.7, pvalue = 0.0)</code></pre><p>Every equation rejects, but not equally: the funds-rate residual contributes 81025.7 and industrial production 77859.0, while the inflation equation contributes only 720.4 — two orders of magnitude less. Reading the components rather than the aggregate is what turns a rejection into a modelling decision, and here it says the tail problem lives in the real-activity and policy-rate equations, not in the price equation.</p><h3 id="Mardia"><a class="docs-heading-anchor" href="#Mardia">Mardia</a><a id="Mardia-1"></a><a class="docs-heading-anchor-permalink" href="#Mardia" title="Permalink"></a></h3><p>Mardia&#39;s tests (Mardia 1970) assess multivariate normality through skewness and kurtosis, separately or jointly:</p><ul><li><code>:skewness</code> tests <span>$H_0: b_{1,k} = 0$</span>, with <span>$T \cdot b_{1,k} / 6 \sim \chi^2(k(k+1)(k+2)/6)$</span></li><li><code>:kurtosis</code> tests <span>$H_0: b_{2,k} = k(k+2)$</span>, with <span>$(b_{2,k} - k(k+2)) / \sqrt{8k(k+2)/T} \sim N(0,1)$</span></li><li><code>:both</code> combines the two into a single <span>$\chi^2$</span> statistic</li></ul><pre><code class="language-julia hljs">report(mardia_test(m; type=:skewness))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">             Normality Test: Mardia skewness
+ (variable = &quot;FEDFUNDS&quot;, statistic = 81025.7, pvalue = 0.0)</code></pre><p>Every equation rejects, but not equally: the funds-rate residual contributes 81025.7 and industrial production 77859.0, while the inflation equation contributes only 720.4 — two orders of magnitude less. Reading the components rather than the aggregate is what turns a rejection into a modelling decision, and here it says the tail problem lives in the real-activity and policy-rate equations, not in the price equation.</p><h3 id="Mardia"><a class="docs-heading-anchor" href="#Mardia">Mardia</a><a id="Mardia-1"></a><a class="docs-heading-anchor-permalink" href="#Mardia" title="Permalink"></a></h3><p>Mardia&#39;s tests (Mardia 1970) assess multivariate normality through skewness and kurtosis, separately or jointly:</p><ul><li><code>:skewness</code> tests <span>$H_0: b_{1,k} = 0$</span>, with <span>$T \cdot b_{1,k} / 6 \sim \chi^2(k(k+1)(k+2)/6)$</span></li><li><code>:kurtosis</code> tests <span>$H_0: b_{2,k} = k(k+2)$</span>, with <span>$(b_{2,k} - k(k+2)) / \sqrt{8k(k+2)/T} \sim N(0,1)$</span></li><li><code>:both</code> combines the two into a single <span>$\chi^2$</span> statistic</li></ul><pre><code class="language-julia hljs">report(mardia_test(m; type=:skewness))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">              Normality Test: Mardia skewness
 
-  H₀                   Residuals are multivariate normal
-  H₁                            Residuals are non-normal
-  Test Statistic                           2135.3847 ***
-  P-value                                         &lt;0.001
-  Degrees of freedom                                  10
-  Variables                                            3
-  Observations                                       797
+  Null hypothesis (H₀)   Residuals are multivariate normal
+  Alternative (H₁)                Residuals are non-normal
+  Variables                                              3
+  Observations                                         797
 
+                          Results
 
-  Conclusion   Reject H₀ (residuals are non-normal)
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><pre><code class="language-julia hljs">report(mardia_test(m; type=:kurtosis))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">             Normality Test: Mardia kurtosis
+  Test Statistic                            2135.3847 ***
+  Distribution                                     χ²(10)
+  P-value                                         &lt;0.0001
+  Degrees of freedom                                   10
+  Conclusion           Reject H₀ at 1% significance level
 
-  H₀                   Residuals are multivariate normal
-  H₁                            Residuals are non-normal
-  Test Statistic                            275.0134 ***
-  P-value                                         &lt;0.001
-  Degrees of freedom                                   1
-  Variables                                            3
-  Observations                                       797
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><pre><code class="language-julia hljs">report(mardia_test(m; type=:kurtosis))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">              Normality Test: Mardia kurtosis
 
+  Null hypothesis (H₀)   Residuals are multivariate normal
+  Alternative (H₁)                Residuals are non-normal
+  Variables                                              3
+  Observations                                         797
 
-  Conclusion   Reject H₀ (residuals are non-normal)
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>Skewness gives 2135.38 on 10 degrees of freedom and kurtosis gives 275.01 as a standardized deviate; both reject overwhelmingly. Because the two have different null distributions their levels are not directly comparable, but the kurtosis statistic is a <span>$z$</span>-score of 275 — an unambiguous statement about tail thickness. That distinction matters operationally: heavy tails argue for robust or bootstrap standard errors, while asymmetry would argue for a transformation or an asymmetric error distribution.</p><h3 id="Doornik-Hansen"><a class="docs-heading-anchor" href="#Doornik-Hansen">Doornik-Hansen</a><a id="Doornik-Hansen-1"></a><a class="docs-heading-anchor-permalink" href="#Doornik-Hansen" title="Permalink"></a></h3><p>The Doornik-Hansen omnibus test (Doornik &amp; Hansen 2008) applies the Bowman-Shenton transformation to each component&#39;s skewness and kurtosis, producing approximately <span>$N(0,1)$</span> values <span>$z_1$</span> and <span>$z_2$</span>, then sums their squares:</p><p class="math-container">\[DH = \sum_{j=1}^{k} (z_{1,j}^2 + z_{2,j}^2) \sim \chi^2(2k)\]</p><p>where:</p><ul><li><span>$k$</span> is the dimension of the multivariate system (number of variables)</li><li><span>$z_{1,j}$</span> is the transformed skewness measure for equation <span>$j$</span> under the Bowman-Shenton transformation</li><li><span>$z_{2,j}$</span> is the transformed kurtosis measure for equation <span>$j$</span></li><li><span>$DH$</span> is the Doornik-Hansen test statistic distributed asymptotically as <span>$\chi^2(2k)$</span> under the multivariate normality null</li></ul><p>The transformation improves finite-sample size relative to the raw Jarque-Bera statistic, which is why it is the default omnibus test in most modern software.</p><pre><code class="language-julia hljs">report(doornik_hansen_test(m))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">              Normality Test: Doornik–Hansen
+                          Results
 
-  H₀                   Residuals are multivariate normal
-  H₁                            Residuals are non-normal
-  Test Statistic                         120768.2408 ***
-  P-value                                         &lt;0.001
-  Degrees of freedom                                   6
-  Variables                                            3
-  Observations                                       797
+  Test Statistic                             275.0134 ***
+  Distribution                                     N(0,1)
+  P-value                                         &lt;0.0001
+  Degrees of freedom                                    1
+  Conclusion           Reject H₀ at 1% significance level
 
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>Skewness gives 2135.38 on 10 degrees of freedom and kurtosis gives 275.01 as a standardized deviate; both reject overwhelmingly. Because the two have different null distributions their levels are not directly comparable, but the kurtosis statistic is a <span>$z$</span>-score of 275 — an unambiguous statement about tail thickness. That distinction matters operationally: heavy tails argue for robust or bootstrap standard errors, while asymmetry would argue for a transformation or an asymmetric error distribution.</p><h3 id="Doornik-Hansen"><a class="docs-heading-anchor" href="#Doornik-Hansen">Doornik-Hansen</a><a id="Doornik-Hansen-1"></a><a class="docs-heading-anchor-permalink" href="#Doornik-Hansen" title="Permalink"></a></h3><p>The Doornik-Hansen omnibus test (Doornik &amp; Hansen 2008) applies the Bowman-Shenton transformation to each component&#39;s skewness and kurtosis, producing approximately <span>$N(0,1)$</span> values <span>$z_1$</span> and <span>$z_2$</span>, then sums their squares:</p><p class="math-container">\[DH = \sum_{j=1}^{k} (z_{1,j}^2 + z_{2,j}^2) \sim \chi^2(2k)\]</p><p>where:</p><ul><li><span>$k$</span> is the dimension of the multivariate system (number of variables)</li><li><span>$z_{1,j}$</span> is the transformed skewness measure for equation <span>$j$</span> under the Bowman-Shenton transformation</li><li><span>$z_{2,j}$</span> is the transformed kurtosis measure for equation <span>$j$</span></li><li><span>$DH$</span> is the Doornik-Hansen test statistic distributed asymptotically as <span>$\chi^2(2k)$</span> under the multivariate normality null</li></ul><p>The transformation improves finite-sample size relative to the raw Jarque-Bera statistic, which is why it is the default omnibus test in most modern software.</p><pre><code class="language-julia hljs">report(doornik_hansen_test(m))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">               Normality Test: Doornik–Hansen
 
-  Conclusion   Reject H₀ (residuals are non-normal)
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The statistic of 120768.24 on 6 degrees of freedom rejects, marginally below the multivariate Jarque-Bera value of 128189.37 on the same residuals and the same degrees of freedom. The two agreeing this closely is the expected outcome in a sample of 797: the Bowman-Shenton transformation buys its size improvement in small samples, and there is nothing small about this one. The <code>components</code> and <code>component_pvalues</code> fields give the per-equation breakdown.</p><h3 id="Henze-Zirkler"><a class="docs-heading-anchor" href="#Henze-Zirkler">Henze-Zirkler</a><a id="Henze-Zirkler-1"></a><a class="docs-heading-anchor-permalink" href="#Henze-Zirkler" title="Permalink"></a></h3><p>The Henze-Zirkler test (Henze &amp; Zirkler 1990) works from the empirical characteristic function and is consistent against <em>any</em> non-normal alternative, not only against moment deviations:</p><p class="math-container">\[T_{\beta} = \frac{1}{n} \sum_{i,j} e^{-\beta^2 D_{ij}/2} - 2(1+\beta^2)^{-k/2} \sum_i e^{-\beta^2 d_i^2/(2(1+\beta^2))} + n(1+2\beta^2)^{-k/2}\]</p><p>where:</p><ul><li><span>$D_{ij} = (z_i - z_j)&#39;(z_i - z_j)$</span> is the squared distance between standardized residuals</li><li><span>$d_i = z_i&#39; z_i$</span> is the squared norm of the <span>$i$</span>-th standardized residual</li><li><span>$\beta$</span> is a bandwidth chosen as a function of <span>$k$</span> and <span>$n$</span></li><li>the p-value uses a log-normal approximation under <span>$H_0$</span></li></ul><pre><code class="language-julia hljs">report(henze_zirkler_test(m))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">              Normality Test: Henze–Zirkler
+  Null hypothesis (H₀)   Residuals are multivariate normal
+  Alternative (H₁)                Residuals are non-normal
+  Variables                                              3
+  Observations                                         797
 
-  H₀                   Residuals are multivariate normal
-  H₁                            Residuals are non-normal
-  Test Statistic                              8.2093 ***
-  P-value                                         &lt;0.001
-  Degrees of freedom                                   0
-  Variables                                            3
-  Observations                                       797
+                          Results
 
+  Test Statistic                          120768.2408 ***
+  Distribution                                      χ²(6)
+  P-value                                         &lt;0.0001
+  Degrees of freedom                                    6
+  Conclusion           Reject H₀ at 1% significance level
 
-  Conclusion   Reject H₀ (residuals are non-normal)
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The statistic of 8.2093 rejects with a p-value below 0.001. Because it is consistent against every alternative, the interesting case for Henze-Zirkler is a rejection alongside a Mardia non-rejection — non-normality in a shape the first four moments do not capture. Here all four tests agree, so the extra generality buys nothing beyond confirmation.</p><h3 id="Test-suite"><a class="docs-heading-anchor" href="#Test-suite">Test suite</a><a id="Test-suite-1"></a><a class="docs-heading-anchor-permalink" href="#Test-suite" title="Permalink"></a></h3><p><code>normality_test_suite</code> runs all seven tests — multivariate Jarque-Bera, component-wise Jarque-Bera, Mardia skewness, Mardia kurtosis, Mardia combined, Doornik-Hansen, and Henze-Zirkler — and returns a <code>NormalityTestSuite</code> with a consolidated display. It also accepts a raw residual matrix, so it works for any model whose residuals can be extracted.</p><pre><code class="language-julia hljs">suite = normality_test_suite(m)
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The statistic of 120768.24 on 6 degrees of freedom rejects, marginally below the multivariate Jarque-Bera value of 128189.37 on the same residuals and the same degrees of freedom. The two agreeing this closely is the expected outcome in a sample of 797: the Bowman-Shenton transformation buys its size improvement in small samples, and there is nothing small about this one. The <code>components</code> and <code>component_pvalues</code> fields give the per-equation breakdown.</p><h3 id="Henze-Zirkler"><a class="docs-heading-anchor" href="#Henze-Zirkler">Henze-Zirkler</a><a id="Henze-Zirkler-1"></a><a class="docs-heading-anchor-permalink" href="#Henze-Zirkler" title="Permalink"></a></h3><p>The Henze-Zirkler test (Henze &amp; Zirkler 1990) works from the empirical characteristic function and is consistent against <em>any</em> non-normal alternative, not only against moment deviations:</p><p class="math-container">\[T_{\beta} = \frac{1}{n} \sum_{i,j} e^{-\beta^2 D_{ij}/2} - 2(1+\beta^2)^{-k/2} \sum_i e^{-\beta^2 d_i^2/(2(1+\beta^2))} + n(1+2\beta^2)^{-k/2}\]</p><p>where:</p><ul><li><span>$D_{ij} = (z_i - z_j)&#39;(z_i - z_j)$</span> is the squared distance between standardized residuals</li><li><span>$d_i = z_i&#39; z_i$</span> is the squared norm of the <span>$i$</span>-th standardized residual</li><li><span>$\beta$</span> is a bandwidth chosen as a function of <span>$k$</span> and <span>$n$</span></li><li>the p-value uses a log-normal approximation under <span>$H_0$</span></li></ul><pre><code class="language-julia hljs">report(henze_zirkler_test(m))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">               Normality Test: Henze–Zirkler
+
+  Null hypothesis (H₀)   Residuals are multivariate normal
+  Alternative (H₁)                Residuals are non-normal
+  Variables                                              3
+  Observations                                         797
+
+                        Results
+
+  Test Statistic                           8.2093 ***
+  Distribution                     Log-normal approx.
+  P-value                                     &lt;0.0001
+  Conclusion       Reject H₀ at 1% significance level
+
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The statistic of 8.2093 rejects with a p-value below 0.001. Because it is consistent against every alternative, the interesting case for Henze-Zirkler is a rejection alongside a Mardia non-rejection — non-normality in a shape the first four moments do not capture. Here all four tests agree, so the extra generality buys nothing beyond confirmation.</p><h3 id="Test-suite"><a class="docs-heading-anchor" href="#Test-suite">Test suite</a><a id="Test-suite-1"></a><a class="docs-heading-anchor-permalink" href="#Test-suite" title="Permalink"></a></h3><p><code>normality_test_suite</code> runs all seven tests — multivariate Jarque-Bera, component-wise Jarque-Bera, Mardia skewness, Mardia kurtosis, Mardia combined, Doornik-Hansen, and Henze-Zirkler — and returns a <code>NormalityTestSuite</code> with a consolidated display. It also accepts a raw residual matrix, so it works for any model whose residuals can be extracted.</p><pre><code class="language-julia hljs">suite = normality_test_suite(m)
 [(test = r.test_name, statistic = round(r.statistic, digits=2), pvalue = round(r.pvalue, digits=4))
  for r in suite.results]</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">7-element Vector{@NamedTuple{test::Symbol, statistic::Float64, pvalue::Float64}}:
  (test = :jarque_bera, statistic = 128189.37, pvalue = 0.0)
@@ -222,74 +234,71 @@ arch_std = arch_lm_test(g_e, 10)
 lb_std = ljung_box_squared(g_e, 10)
 (raw = (statistic = round(lb_raw.statistic, digits=3), pvalue = round(lb_raw.pvalue, digits=6)),
  standardized = (statistic = round(lb_std.statistic, digits=3), pvalue = round(lb_std.pvalue, digits=4)))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(raw = (statistic = 72.928, pvalue = 0.0), standardized = (statistic = 7.722, pvalue = 0.656))</code></pre><p>The squared raw series gives <span>$Q^2 = 72.928$</span> on 10 lags with a p-value of zero, and the squared standardized residuals give 7.722 with a p-value of 0.656. Ljung-Box and ARCH-LM reach the same verdict because they are near-equivalent here: ARCH-LM is a Lagrange-multiplier test of exactly the autocorrelation that <span>$Q^2$</span> measures directly. Running both is cheap insurance, since they weight the lags differently and can diverge when the variance dynamics are long-memory.</p><div class="admonition is-info" id="Technical-Note-fc75e5736b76dafe"><header class="admonition-header">Technical Note<a class="admonition-anchor" href="#Technical-Note-fc75e5736b76dafe" title="Permalink"></a></header><div class="admonition-body"><p>Apply <code>arch_lm_test</code> to a raw series to decide <em>whether</em> to fit a volatility model, and apply both <code>arch_lm_test</code> and <code>ljung_box_squared</code> to the fitted model object — which routes to the standardized residuals <span>$\hat\varepsilon_t/\hat\sigma_t$</span> — to check that the specification is adequate. Running either test on the raw returns after fitting merely re-detects the clustering the model has already accounted for.</p></div></div><hr/><h2 id="BDS-Independence-Test"><a class="docs-heading-anchor" href="#BDS-Independence-Test">BDS Independence Test</a><a id="BDS-Independence-Test-1"></a><a class="docs-heading-anchor-permalink" href="#BDS-Independence-Test" title="Permalink"></a></h2><p>Ljung-Box and ARCH-LM detect only <em>linear</em> dependence or conditional heteroskedasticity of a known form. The Brock-Dechert-Scheinkman-LeBaron (BDS) test (Brock, Dechert, Scheinkman &amp; LeBaron 1996) detects <em>any</em> departure from independence and identical distribution — nonlinear serial dependence, neglected heteroskedasticity, or deterministic chaos — which makes it the canonical post-ARIMA and post-GARCH adequacy check.</p><p>The test compares the correlation integral of the <span>$m$</span>-dimensional embedding of the series with what independence would imply. For a distance threshold <span>$\varepsilon$</span> and the indicator <span>$\Theta_{ij} = \mathbf{1}(|y_i - y_j| &lt; \varepsilon)$</span>, the correlation integral is</p><p class="math-container">\[C_m(\varepsilon) = \frac{2}{T_m(T_m-1)} \sum_{s &lt; t} \prod_{k=0}^{m-1} \Theta_{s+k,\, t+k}, \qquad T_m = T - m + 1 ,\]</p><p>where:</p><ul><li><span>$m$</span> is the embedding dimension</li><li><span>$T_m = T - m + 1$</span> is the effective number of <span>$m$</span>-histories constructed from a sample of size <span>$T$</span></li><li><span>$\varepsilon$</span> is the spatial metric distance threshold</li><li><span>$\Theta_{ij} = \mathbf{1}(|y_i - y_j| &lt; \varepsilon)$</span> is the proximity indicator function</li></ul><p>and the standardized statistic is</p><p class="math-container">\[w_m = \sqrt{T}\, \frac{C_m(\varepsilon) - C_1(\varepsilon)^m}{\sigma_m(\varepsilon)} \xrightarrow{d} N(0, 1) ,\]</p><p>where:</p><ul><li><span>$C_1(\varepsilon)$</span> is the first-order correlation integral over the full sample</li><li><span>$\sigma_m(\varepsilon)$</span> is the asymptotic standard deviation (Brock et al. 1996), a function of <span>$C_1$</span> and the triple-overlap probability <span>$K$</span></li><li><span>$m$</span> is the embedding dimension and <span>$\varepsilon = \texttt{eps\_frac} \cdot \operatorname{sd}(y)$</span></li></ul><p>Under <span>$H_0$</span> the observations are i.i.d., and a large <span>$|w_m|$</span> rejects independence in a two-sided test. The result carries one cell per <span>$(m, \varepsilon)$</span> pair.</p><pre><code class="language-julia hljs">Random.seed!(13)
-report(bds_test(randn(400); m=2:3, eps_frac=1.0))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">         BDS Independence Test (Brock-Dechert-Scheinkman-LeBaron 1996)
+report(bds_test(randn(400); m=2:3, eps_frac=1.0))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">          BDS Independence Test (Brock-Dechert-Scheinkman-LeBaron 1996)
 
-  Specification
-
-  H₀                                        Observations are iid (independent)
-  H₁                   Observations are not iid (nonlinear dependence / chaos)
-  Embedding dims (m)                                                    [2, 3]
-  ε multipliers                                                  [1.0000] × sd
-  Sample sd                                                             0.9798
-  Observations (T)                                                         400
-  Bootstrap                                                               none
-
-Results (two-sided N(0,1); one row per (m, ε))
-
-  m        ε      C_m      w (z)   P-value
-
-  2   0.9798   0.2672   -1.1546     0.2483
-  3   0.9798   0.1395   -0.3181     0.7504
-
-
-  Conclusion   Fail to reject H₀ — no evidence against iid
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>On 400 i.i.d. normal draws both statistics are small — <span>$w_2 = -1.155$</span> and <span>$w_3 = -0.318$</span>, with p-values of 0.248 and 0.750 — and independence survives, as it must. The threshold <span>$\varepsilon$</span> is one sample standard deviation here, which is the middle of the range Brock et al. recommend; too small and the correlation integrals rest on too few close pairs, too large and every pair counts as close and the test loses power.</p><p>Deterministic chaos is the clearest demonstration of what linear diagnostics miss:</p><pre><code class="language-julia hljs">z_chaos = Vector{Float64}(undef, 400); z_chaos[1] = 0.3
-for t in 2:400
-    z_chaos[t] = 4 * z_chaos[t-1] * (1 - z_chaos[t-1])     # logistic map
-end
-report(bds_test(z_chaos; m=2:3, eps_frac=0.7))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">         BDS Independence Test (Brock-Dechert-Scheinkman-LeBaron 1996)
-
-  Specification
-
-  H₀                                        Observations are iid (independent)
-  H₁                   Observations are not iid (nonlinear dependence / chaos)
-  Embedding dims (m)                                                    [2, 3]
-  ε multipliers                                                  [0.7000] × sd
-  Sample sd                                                             0.3494
-  Observations (T)                                                         400
-  Bootstrap                                                               none
-
- Results (two-sided N(0,1); one row per (m, ε))
-
-  m        ε      C_m          w (z)   P-value
-
-  2   0.2446   0.2172   475.8258 ***    &lt;0.001
-  3   0.2446   0.1279   556.8093 ***    &lt;0.001
-
-
-  Conclusion   Reject H₀ at 1% — series is not iid
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The logistic map is perfectly deterministic yet has essentially zero autocorrelation, so Ljung-Box would find nothing. BDS returns <span>$w_2 = 475.83$</span> and <span>$w_3 = 556.81$</span>, both with p-values below machine precision, because the correlation integrals of a chaotic orbit are nothing like the <span>$C_1(\varepsilon)^m$</span> that independence implies. This is exactly the structure BDS exists to catch, and the reason to run it on residuals that have already passed the linear tests.</p><p>For fitted models, pass the object: <code>bds_test(model)</code> tests ARIMA residuals, and for volatility models it tests the <strong>standardized</strong> residuals, since running it on raw returns would merely re-detect the clustering the model has removed.</p><pre><code class="language-julia hljs">report(bds_test(g_e; m=2, eps_frac=[1.0, 1.5]))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">         BDS Independence Test (Brock-Dechert-Scheinkman-LeBaron 1996)
-
-  Specification
-
-  H₀                                        Observations are iid (independent)
-  H₁                   Observations are not iid (nonlinear dependence / chaos)
-  Embedding dims (m)                                                       [2]
-  ε multipliers                                          [1.0000, 1.5000] × sd
-  Sample sd                                                             1.0019
-  Observations (T)                                                         600
-  Bootstrap                                                               none
+  Null hypothesis (H₀)                        Observations are iid (independent)
+  Alternative (H₁)       Observations are not iid (nonlinear dependence / chaos)
+  Embedding dims (m)                                                      [2, 3]
+  ε multipliers                                                    [1.0000] × sd
+  Sample sd                                                               0.9798
+  Observations (T)                                                           400
+  Bootstrap                                                                 none
 
 Results (two-sided N(0,1); one row per (m, ε))
 
   m        ε      C_m     w (z)   P-value
 
-  2   1.0019   0.2635   0.3856     0.6998
-  2   1.5029   0.4969   0.2797     0.7797
+  2   0.9798   0.2672   -1.1546    0.2483
+  3   0.9798   0.1395   -0.3181    0.7504
 
 
-  Conclusion   Fail to reject H₀ — no evidence against iid
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>At <span>$\varepsilon = 1.0\,\text{sd}$</span> the statistic is 0.386 with a p-value of 0.700, and at <span>$1.5\,\text{sd}$</span> it is 0.280 with 0.780, so the fitted GARCH(1,1) leaves no detectable nonlinear structure. Passing a vector to <code>eps_frac</code> produces one row per threshold, which is how to check that a conclusion is not an artefact of a single bandwidth — a rejection at one <span>$\varepsilon$</span> and not another usually means the sample is too short rather than that the truth changes with the threshold.</p><div class="admonition is-info" id="Small-samples-and-the-bootstrap-b4d1ebb2e579f748"><header class="admonition-header">Small samples and the bootstrap<a class="admonition-anchor" href="#Small-samples-and-the-bootstrap-b4d1ebb2e579f748" title="Permalink"></a></header><div class="admonition-body"><p>The asymptotic <span>$N(0,1)$</span> approximation is unreliable for <span>$T &lt; 200$</span>, and a warning is emitted below that threshold. For short series pass <code>bootstrap=500</code> or more: each replication permutes the series to impose the i.i.d. null and recomputes <span>$w_m$</span>, yielding a permutation p-value in <code>boot_pvalue</code> that does not rely on the asymptotic distribution.</p></div></div><table><tr><th style="text-align: right">Keyword</th><th style="text-align: right">Type</th><th style="text-align: right">Default</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>m</code></td><td style="text-align: right"><code>AbstractVector{Int}</code></td><td style="text-align: right"><code>2:6</code></td><td style="text-align: right">Embedding dimensions; values with <span>$T - m + 1 &lt; 2$</span> are dropped</td></tr><tr><td style="text-align: right"><code>eps_frac</code></td><td style="text-align: right"><code>Real</code> or <code>AbstractVector</code></td><td style="text-align: right"><code>0.7</code></td><td style="text-align: right">Threshold multipliers of the sample standard deviation</td></tr><tr><td style="text-align: right"><code>bootstrap</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>0</code></td><td style="text-align: right">Permutation replications for an i.i.d.-null p-value</td></tr><tr><td style="text-align: right"><code>seed</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>1234</code></td><td style="text-align: right">RNG seed for the permutation bootstrap</td></tr></table><p><code>BDSResult</code> stores <code>m</code>, <code>eps</code>, <code>eps_frac</code>, <code>sd</code>, the <code>statistic</code> and <code>pvalue</code> matrices (<span>$|m| \times |\varepsilon|$</span>), <code>boot_pvalue</code>, the raw correlation integrals <code>C</code>, <code>nobs</code>, <code>small_sample</code>, <code>bootstrap</code>, and <code>seed</code>.</p><hr/><h2 id="EDF-Goodness-of-Fit-Tests"><a class="docs-heading-anchor" href="#EDF-Goodness-of-Fit-Tests">EDF Goodness-of-Fit Tests</a><a id="EDF-Goodness-of-Fit-Tests-1"></a><a class="docs-heading-anchor-permalink" href="#EDF-Goodness-of-Fit-Tests" title="Permalink"></a></h2><p>Empirical-distribution-function tests compare the sample distribution with a hypothesized continuous distribution through the probability-integral transform <span>$z_{(i)} = F(y_{(i)}; \theta)$</span>. Unlike the moment-based normality suite above, <code>edf_test</code> tests fit against any of seven parametric families and reports one of five statistics. It is the standard tool for checking residuals, PIT transforms, or loss series in risk and forecast-evaluation work.</p><p>The statistics summarize the gap between the empirical and hypothesized CDFs differently:</p><p class="math-container">\[\begin{aligned}
+  Conclusion   Fail to reject H₀ at 10% significance level (min P-value across (m, ε))
+
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>On 400 i.i.d. normal draws both statistics are small — <span>$w_2 = -1.155$</span> and <span>$w_3 = -0.318$</span>, with p-values of 0.248 and 0.750 — and independence survives, as it must. The threshold <span>$\varepsilon$</span> is one sample standard deviation here, which is the middle of the range Brock et al. recommend; too small and the correlation integrals rest on too few close pairs, too large and every pair counts as close and the test loses power.</p><p>Deterministic chaos is the clearest demonstration of what linear diagnostics miss:</p><pre><code class="language-julia hljs">z_chaos = Vector{Float64}(undef, 400); z_chaos[1] = 0.3
+for t in 2:400
+    z_chaos[t] = 4 * z_chaos[t-1] * (1 - z_chaos[t-1])     # logistic map
+end
+report(bds_test(z_chaos; m=2:3, eps_frac=0.7))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">          BDS Independence Test (Brock-Dechert-Scheinkman-LeBaron 1996)
+
+  Null hypothesis (H₀)                        Observations are iid (independent)
+  Alternative (H₁)       Observations are not iid (nonlinear dependence / chaos)
+  Embedding dims (m)                                                      [2, 3]
+  ε multipliers                                                    [0.7000] × sd
+  Sample sd                                                               0.3494
+  Observations (T)                                                           400
+  Bootstrap                                                                 none
+
+ Results (two-sided N(0,1); one row per (m, ε))
+
+  m        ε      C_m          w (z)   P-value
+
+  2   0.2446   0.2172   475.8258 ***   &lt;0.0001
+  3   0.2446   0.1279   556.8093 ***   &lt;0.0001
+
+
+  Conclusion   Reject H₀ at 1% significance level (min P-value across (m, ε))
+
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The logistic map is perfectly deterministic yet has essentially zero autocorrelation, so Ljung-Box would find nothing. BDS returns <span>$w_2 = 475.83$</span> and <span>$w_3 = 556.81$</span>, both with p-values below machine precision, because the correlation integrals of a chaotic orbit are nothing like the <span>$C_1(\varepsilon)^m$</span> that independence implies. This is exactly the structure BDS exists to catch, and the reason to run it on residuals that have already passed the linear tests.</p><p>For fitted models, pass the object: <code>bds_test(model)</code> tests ARIMA residuals, and for volatility models it tests the <strong>standardized</strong> residuals, since running it on raw returns would merely re-detect the clustering the model has removed.</p><pre><code class="language-julia hljs">report(bds_test(g_e; m=2, eps_frac=[1.0, 1.5]))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">          BDS Independence Test (Brock-Dechert-Scheinkman-LeBaron 1996)
+
+  Null hypothesis (H₀)                        Observations are iid (independent)
+  Alternative (H₁)       Observations are not iid (nonlinear dependence / chaos)
+  Embedding dims (m)                                                         [2]
+  ε multipliers                                            [1.0000, 1.5000] × sd
+  Sample sd                                                               1.0019
+  Observations (T)                                                           600
+  Bootstrap                                                                 none
+
+Results (two-sided N(0,1); one row per (m, ε))
+
+  m        ε      C_m    w (z)   P-value
+
+  2   1.0019   0.2635   0.3856    0.6998
+  2   1.5029   0.4969   0.2797    0.7797
+
+
+  Conclusion   Fail to reject H₀ at 10% significance level (min P-value across (m, ε))
+
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>At <span>$\varepsilon = 1.0\,\text{sd}$</span> the statistic is 0.386 with a p-value of 0.700, and at <span>$1.5\,\text{sd}$</span> it is 0.280 with 0.780, so the fitted GARCH(1,1) leaves no detectable nonlinear structure. Passing a vector to <code>eps_frac</code> produces one row per threshold, which is how to check that a conclusion is not an artefact of a single bandwidth — a rejection at one <span>$\varepsilon$</span> and not another usually means the sample is too short rather than that the truth changes with the threshold.</p><div class="admonition is-info" id="Small-samples-and-the-bootstrap-b4d1ebb2e579f748"><header class="admonition-header">Small samples and the bootstrap<a class="admonition-anchor" href="#Small-samples-and-the-bootstrap-b4d1ebb2e579f748" title="Permalink"></a></header><div class="admonition-body"><p>The asymptotic <span>$N(0,1)$</span> approximation is unreliable for <span>$T &lt; 200$</span>, and a warning is emitted below that threshold. For short series pass <code>bootstrap=500</code> or more: each replication permutes the series to impose the i.i.d. null and recomputes <span>$w_m$</span>, yielding a permutation p-value in <code>boot_pvalue</code> that does not rely on the asymptotic distribution.</p></div></div><table><tr><th style="text-align: right">Keyword</th><th style="text-align: right">Type</th><th style="text-align: right">Default</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>m</code></td><td style="text-align: right"><code>AbstractVector{Int}</code></td><td style="text-align: right"><code>2:6</code></td><td style="text-align: right">Embedding dimensions; values with <span>$T - m + 1 &lt; 2$</span> are dropped</td></tr><tr><td style="text-align: right"><code>eps_frac</code></td><td style="text-align: right"><code>Real</code> or <code>AbstractVector</code></td><td style="text-align: right"><code>0.7</code></td><td style="text-align: right">Threshold multipliers of the sample standard deviation</td></tr><tr><td style="text-align: right"><code>bootstrap</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>0</code></td><td style="text-align: right">Permutation replications for an i.i.d.-null p-value</td></tr><tr><td style="text-align: right"><code>seed</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>1234</code></td><td style="text-align: right">RNG seed for the permutation bootstrap</td></tr></table><p><code>BDSResult</code> stores <code>m</code>, <code>eps</code>, <code>eps_frac</code>, <code>sd</code>, the <code>statistic</code> and <code>pvalue</code> matrices (<span>$|m| \times |\varepsilon|$</span>), <code>boot_pvalue</code>, the raw correlation integrals <code>C</code>, <code>nobs</code>, <code>small_sample</code>, <code>bootstrap</code>, and <code>seed</code>.</p><hr/><h2 id="EDF-Goodness-of-Fit-Tests"><a class="docs-heading-anchor" href="#EDF-Goodness-of-Fit-Tests">EDF Goodness-of-Fit Tests</a><a id="EDF-Goodness-of-Fit-Tests-1"></a><a class="docs-heading-anchor-permalink" href="#EDF-Goodness-of-Fit-Tests" title="Permalink"></a></h2><p>Empirical-distribution-function tests compare the sample distribution with a hypothesized continuous distribution through the probability-integral transform <span>$z_{(i)} = F(y_{(i)}; \theta)$</span>. Unlike the moment-based normality suite above, <code>edf_test</code> tests fit against any of seven parametric families and reports one of five statistics. It is the standard tool for checking residuals, PIT transforms, or loss series in risk and forecast-evaluation work.</p><p>The statistics summarize the gap between the empirical and hypothesized CDFs differently:</p><p class="math-container">\[\begin{aligned}
 D   &amp;= \max_i\left[\max\left(\tfrac{i}{n} - z_{(i)},\; z_{(i)} - \tfrac{i-1}{n}\right)\right] &amp; &amp;\text{(Kolmogorov-Smirnov)}\\
 W^2 &amp;= \frac{1}{12n} + \sum_{i=1}^n\left(z_{(i)} - \frac{2i-1}{2n}\right)^2 &amp; &amp;\text{(Cramér-von Mises)}\\
 A^2 &amp;= -n - \frac{1}{n}\sum_{i=1}^n (2i-1)\left[\ln z_{(i)} + \ln\!\left(1 - z_{(n+1-i)}\right)\right] &amp; &amp;\text{(Anderson-Darling)}\\
@@ -297,25 +306,23 @@ U^2 &amp;= W^2 - n\left(\bar{z} - \tfrac{1}{2}\right)^2 &amp; &amp;\text{(Watson
 \end{aligned}\]</p><p>where:</p><ul><li><span>$z_{(i)}$</span> are the sorted PIT values</li><li><span>$n$</span> is the sample size</li><li><span>$\bar{z}$</span> is the mean of the PIT values</li></ul><p>Anderson-Darling weights the tails most heavily and is the recommended default.</p><div class="admonition is-warning" id="Estimated-parameters-change-the-null-distribution-e6c05c5f3d38decd"><header class="admonition-header">Estimated parameters change the null distribution<a class="admonition-anchor" href="#Estimated-parameters-change-the-null-distribution-e6c05c5f3d38decd" title="Permalink"></a></header><div class="admonition-body"><p>With <code>params=:specified</code> the statistics are distribution-free, and the p-values use the Marsaglia-Tsang-Wang exact Kolmogorov CDF for <span>$n \le 100$</span>, the Marsaglia ADinf distribution for <span>$A^2$</span>, and asymptotic tables for <span>$W^2$</span> and <span>$U^2$</span>. With <code>params=:estimate</code> they are not distribution-free. Only the <strong>normal</strong> family has tabulated null distributions — the Stephens (1974) modified statistics with D&#39;Agostino &amp; Stephens (1986) closed-form p-values, and the Dallal-Wilkinson (1986) approximation for Lilliefors. Every other family under <code>params=:estimate</code> returns <code>pvalue = NaN</code> with the reason in the <code>case</code> label, rather than a wrong number.</p></div></div><pre><code class="language-julia hljs">Random.seed!(19)
 z_norm = rand(Normal(0.5, 2.0), 300)
 
-report(edf_test(z_norm; dist=:normal, test=:ad, params=:estimate))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                           EDF Goodness-of-Fit Test
+report(edf_test(z_norm; dist=:normal, test=:ad, params=:estimate))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                               EDF Goodness-of-Fit Test
 
-  Specification
+  Null hypothesis (H₀)                           Data follow the Normal distribution
+  Alternative (H₁)                        Data do not follow the Normal distribution
+  Statistic                                                    Anderson–Darling (A²)
+  Distribution                                                                Normal
+  Parameters                                          estimated (ML): 0.4340, 1.7811
+  Null case              Case 3 (μ,σ estimated) — Stephens A²* / D&#39;Agostino–Stephens
+  Observations                                                                   300
 
-  H₀                                      Data follow the Normal distribution
-  H₁                               Data do not follow the Normal distribution
-  Statistic                                             Anderson–Darling (A²)
-  Distribution                                                         Normal
-  Parameters                                   estimated (ML): 0.4340, 1.7811
-  Null case       Case 3 (μ,σ estimated) — Stephens A²* / D&#39;Agostino–Stephens
-  Observations                                                            300
+                              Results
 
-     Results (right-tailed)
-
-                         Value
-
-  Modified statistic   0.2671
-  Raw EDF statistic     0.2664
-  P-value               0.6875
+  Modified statistic                                        0.2671
+  Distribution                                  EDF (right-tailed)
+  P-value                                                   0.6875
+  Raw EDF statistic                                         0.2664
+  Conclusion           Fail to reject H₀ at 10% significance level
 
       Critical Values
 
@@ -323,27 +330,23 @@ report(edf_test(z_norm; dist=:normal, test=:ad, params=:estimate))</code></pre><
 
   1.0920   0.7870   0.6560
 
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The modified Anderson-Darling statistic <span>$A^{2*} = 0.2671$</span>, with mean and variance estimated from the data at 0.434 and 1.781, gives a p-value of 0.6875 against a 5% critical value of 0.787 — normality is not rejected, the right answer for 300 Gaussian draws. The <code>case</code> label records Stephens Case 3, both parameters estimated, which is what selects those modified critical values; the unmodified <code>raw_statistic</code> of 0.2664 is reported alongside for reference. Testing the same series against a <em>fully specified</em> null takes the distribution-free route and gives a very different answer:</p><pre><code class="language-julia hljs">report(edf_test(z_norm; dist=:normal, test=:ks, params=:specified, theta=(0.0, 1.0)))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                        EDF Goodness-of-Fit Test
 
-  Conclusion   Fail to reject H₀ — no evidence against the Normal fit
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The modified Anderson-Darling statistic <span>$A^{2*} = 0.2671$</span>, with mean and variance estimated from the data at 0.434 and 1.781, gives a p-value of 0.6875 against a 5% critical value of 0.787 — normality is not rejected, the right answer for 300 Gaussian draws. The <code>case</code> label records Stephens Case 3, both parameters estimated, which is what selects those modified critical values; the unmodified <code>raw_statistic</code> of 0.2664 is reported alongside for reference. Testing the same series against a <em>fully specified</em> null takes the distribution-free route and gives a very different answer:</p><pre><code class="language-julia hljs">report(edf_test(z_norm; dist=:normal, test=:ks, params=:specified, theta=(0.0, 1.0)))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                     EDF Goodness-of-Fit Test
+  Null hypothesis (H₀)              Data follow the Normal distribution
+  Alternative (H₁)           Data do not follow the Normal distribution
+  Statistic                                      Kolmogorov–Smirnov (D)
+  Distribution                                                   Normal
+  Parameters                                  specified: 0.0000, 1.0000
+  Null case              Case 0 (fully specified) — KS exact/asymptotic
+  Observations                                                      300
 
-  Specification
+                         Results
 
-  H₀                         Data follow the Normal distribution
-  H₁                  Data do not follow the Normal distribution
-  Statistic                               Kolmogorov–Smirnov (D)
-  Distribution                                            Normal
-  Parameters                           specified: 0.0000, 1.0000
-  Null case       Case 0 (fully specified) — KS exact/asymptotic
-  Observations                                               300
-
-      Results (right-tailed)
-
-                           Value
-
-  Statistic           0.2370 ***
-  Raw EDF statistic       0.2370
-  P-value                 &lt;0.001
+  Statistic                                   0.2370 ***
+  Distribution                        EDF (right-tailed)
+  P-value                                        &lt;0.0001
+  Raw EDF statistic                               0.2370
+  Conclusion          Reject H₀ at 1% significance level
 
       Critical Values
 
@@ -351,45 +354,42 @@ report(edf_test(z_norm; dist=:normal, test=:ad, params=:estimate))</code></pre><
 
   0.0940   0.0784   0.0707
 
-
-  Conclusion   Reject H₀ at 1% — data do not follow the Normal distribution
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The Kolmogorov-Smirnov statistic of 0.2370 against <span>$N(0,1)$</span> rejects with a p-value below 0.001, more than three times the 1% critical value of 0.094. That is correct: the data are <span>$N(0.5, 2.0)$</span>, so the specified null has both the location and the scale wrong. The contrast between the two blocks is the whole point of the <code>params</code> keyword — the first asks &quot;is this Gaussian?&quot;, the second asks &quot;is this <em>this particular</em> Gaussian?&quot;, and only the second can detect a calibration failure in a forecast distribution or a risk model.</p><p>Non-normal families are supported for the specified route, and for the estimated route wherever a published null table exists:</p><pre><code class="language-julia hljs">Random.seed!(20)
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The Kolmogorov-Smirnov statistic of 0.2370 against <span>$N(0,1)$</span> rejects with a p-value below 0.001, more than three times the 1% critical value of 0.094. That is correct: the data are <span>$N(0.5, 2.0)$</span>, so the specified null has both the location and the scale wrong. The contrast between the two blocks is the whole point of the <code>params</code> keyword — the first asks &quot;is this Gaussian?&quot;, the second asks &quot;is this <em>this particular</em> Gaussian?&quot;, and only the second can detect a calibration failure in a forecast distribution or a risk model.</p><p>Non-normal families are supported for the specified route, and for the estimated route wherever a published null table exists:</p><pre><code class="language-julia hljs">Random.seed!(20)
 d_exp = rand(Exponential(1.5), 200)
 r_exp = edf_test(d_exp; dist=:exponential, test=:ad, params=:specified, theta=(1.5,))
 (statistic = round(r_exp.statistic, digits=4), pvalue = round(r_exp.pvalue, digits=4), case = r_exp.case)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(statistic = 0.7459, pvalue = 0.5217, case = &quot;Case 0 (fully specified) — AD asymptotic (ADinf)&quot;)</code></pre><p>The exponential draws give an Anderson-Darling statistic of 0.7459 with a p-value of 0.5217 against the correct rate, so the fit is accepted. The <code>case</code> label reads &quot;Case 0 (fully specified)&quot;, which is the signal that the distribution-free ADinf p-value applies; had <code>params=:estimate</code> been used here the p-value would have come back <code>NaN</code> with the reason spelled out, since no published null table covers the estimated-parameter exponential case.</p><table><tr><th style="text-align: right">Keyword</th><th style="text-align: right">Type</th><th style="text-align: right">Default</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>dist</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:normal</code></td><td style="text-align: right"><code>:normal</code>, <code>:exponential</code>, <code>:logistic</code>, <code>:gumbel</code>, <code>:gamma</code>, <code>:weibull</code>, <code>:chisq</code></td></tr><tr><td style="text-align: right"><code>test</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:ad</code></td><td style="text-align: right"><code>:ks</code>, <code>:lilliefors</code>, <code>:cvm</code>, <code>:ad</code>, <code>:watson</code></td></tr><tr><td style="text-align: right"><code>params</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:estimate</code></td><td style="text-align: right"><code>:estimate</code> (ML fit) or <code>:specified</code> (supply <code>theta</code>)</td></tr><tr><td style="text-align: right"><code>theta</code></td><td style="text-align: right"><code>Tuple</code>/<code>Vector</code></td><td style="text-align: right"><code>nothing</code></td><td style="text-align: right">Parameters when <code>params=:specified</code></td></tr></table><p><code>EDFTestResult</code> stores <code>test</code>, <code>dist</code>, <code>params</code>, <code>statistic</code> (the value compared with the critical values), <code>raw_statistic</code> (the unmodified EDF statistic), <code>pvalue</code>, <code>nobs</code>, the fitted or specified <code>theta</code>, a <code>critical_values</code> dictionary, and a human-readable <code>case</code> label.</p><hr/><h2 id="Variance-Ratio-Tests"><a class="docs-heading-anchor" href="#Variance-Ratio-Tests">Variance-Ratio Tests</a><a id="Variance-Ratio-Tests-1"></a><a class="docs-heading-anchor-permalink" href="#Variance-Ratio-Tests" title="Permalink"></a></h2><p>The variance-ratio test evaluates the <strong>random-walk (martingale) hypothesis</strong> for a level series such as a log price or log exchange rate. Under a random walk the variance of the <span>$q$</span>-period increment grows linearly in <span>$q$</span>, so the ratio equals one at every aggregation:</p><p class="math-container">\[VR(q) = \frac{\operatorname{Var}(y_t - y_{t-q})}{q \, \operatorname{Var}(y_t - y_{t-1})}.\]</p><p>where:</p><ul><li><span>$y_t$</span> is the observed series in log levels</li><li><span>$q$</span> is the sampling aggregation interval</li><li><span>$\operatorname{Var}(y_t - y_{t-q})$</span> is the variance of the <span>$q$</span>-period increment</li><li><span>$\operatorname{Var}(y_t - y_{t-1})$</span> is the 1-period increment variance</li><li><span>$VR(q) = 1$</span> holds identically under the random walk null hypothesis</li></ul><p><code>variance_ratio_test</code> treats its argument as the <strong>level</strong> series and works internally with the first differences <span>$x_t = y_t - y_{t-1}$</span>. It reports the overlapping Lo-MacKinlay (1988) estimator with the unbiased normalizer <span>$m = q(N-q+1)(1-q/N)$</span>, the homoskedastic statistic <span>$Z(q)$</span> and the heteroskedasticity-robust <span>$Z^*(q)$</span> (both asymptotically <span>$N(0,1)$</span>), and the Chow-Denning (1993) joint statistic <span>$\max_q |Z(q)|$</span> whose p-value comes from the studentized-maximum-modulus complement <span>$1 - (2\Phi(\cdot) - 1)^m$</span>.</p><ul><li><span>$VR(q) &gt; 1$</span> — positive autocorrelation in the increments (trending, momentum)</li><li><span>$VR(q) &lt; 1$</span> — negative autocorrelation (mean reversion)</li></ul><pre><code class="language-julia hljs">Random.seed!(16)
 rw = cumsum(randn(600))                          # a simulated random walk (level series)
-report(variance_ratio_test(rw; q=[2, 4, 8, 16]))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">              Variance-Ratio (Random-Walk) Test
+report(variance_ratio_test(rw; q=[2, 4, 8, 16]))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                Variance-Ratio (Random-Walk) Test
 
-  Specification
-
-  H₀                   Series is a random walk (VR(q)=1 ∀ q)
-  H₁                 Increments serially dependent (VR(q)≠1)
-  Method                                        Lo-MacKinlay
-  Aggregations (q)                             [2, 4, 8, 16]
-  Observations                                           600
-  Bootstrap                                             none
+  Null hypothesis (H₀)     Series is a random walk (VR(q)=1 ∀ q)
+  Alternative (H₁)       Increments serially dependent (VR(q)≠1)
+  Method                                            Lo-MacKinlay
+  Aggregations (q)                                 [2, 4, 8, 16]
+  Observations                                               600
+  Bootstrap                                                 none
 
          Lo-MacKinlay Variance Ratios
 
    q    VR(q)       Z(q)      Z*(q)    P(Z*)
 
-   2   1.0448    1.0968     1.1254    0.2604
-   4   1.1138    1.4881     1.5027    0.1329
+   2   1.0448     1.0968     1.1254   0.2604
+   4   1.1138     1.4881     1.5027   0.1329
    8   1.2313   1.9139 *   1.9208 *   0.0548
-  16   1.1996    1.1096     1.1079    0.2679
+  16   1.1996     1.1096     1.1079   0.2679
 
 Chow-Denning Joint Test (max|Z|)
 
-  Statistic              Value
+  Statistic             Value
 
   CD (homoskedastic)   1.9139
-    P-value (SMM)       0.2046
+    P-value (SMM)      0.2046
   CD* (robust)         1.9208
-    P-value (SMM)       0.2017
+    P-value (SMM)      0.2017
 
 
-  Conclusion   Fail to reject H₀ — series consistent with a random walk
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10 (two-sided)</code></pre><p>The ratios range from 1.045 to 1.231 and the joint test does not reject: the Chow-Denning statistic of 1.921 has a p-value of 0.202, so the random-walk null survives. This block is also the cleanest possible illustration of why the joint test exists. The individual <span>$Z^*(8) = 1.921$</span> carries a p-value of 0.0548 and picks up a significance star, and a reader scanning the four rows for the smallest p-value would report a near-rejection. The Chow-Denning statistic is the same 1.921 read against the studentized-maximum-modulus distribution instead of the normal, and once the search over four aggregations is priced in, the evidence disappears.</p><h3 id="Wright-rank/sign-and-wild-bootstrap-variants"><a class="docs-heading-anchor" href="#Wright-rank/sign-and-wild-bootstrap-variants">Wright rank/sign and wild-bootstrap variants</a><a id="Wright-rank/sign-and-wild-bootstrap-variants-1"></a><a class="docs-heading-anchor-permalink" href="#Wright-rank/sign-and-wild-bootstrap-variants" title="Permalink"></a></h3><p><code>method=:wright</code> adds Wright&#39;s (2000) rank (<span>$R1$</span>, <span>$R2$</span>) and sign (<span>$S1$</span>) statistics, whose exact i.i.d.-null distributions are simulated on demand and cached. These are robust to non-normality and often more powerful in small samples. <code>bootstrap=B</code> adds Kim&#39;s (2006) wild-bootstrap p-values for <span>$Z^*(q)$</span> and for the Chow-Denning statistic.</p><pre><code class="language-julia hljs">Random.seed!(17)
+  Conclusion   Fail to reject H₀ at 10% significance level (robust Chow-Denning)
+
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10 (two-sided)</code></pre><p>The ratios range from 1.045 to 1.231 and the joint test does not reject: the Chow-Denning statistic of 1.921 has a p-value of 0.202, so the random-walk null survives. This block is also the cleanest possible illustration of why the joint test exists. The individual <span>$Z^*(8) = 1.921$</span> carries a p-value of 0.0548 and picks up a significance star, and a reader scanning the four rows for the smallest p-value would report a near-rejection. The Chow-Denning statistic is the same 1.921 read against the studentized-maximum-modulus distribution instead of the normal, and once the search over four aggregations is priced in, the evidence disappears.</p><h3 id="Wright-rank/sign-and-wild-bootstrap-variants"><a class="docs-heading-anchor" href="#Wright-rank/sign-and-wild-bootstrap-variants">Wright rank/sign and wild-bootstrap variants</a><a id="Wright-rank/sign-and-wild-bootstrap-variants-1"></a><a class="docs-heading-anchor-permalink" href="#Wright-rank/sign-and-wild-bootstrap-variants" title="Permalink"></a></h3><p><code>method=:wright</code> adds Wright&#39;s (2000) rank (<span>$R1$</span>, <span>$R2$</span>) and sign (<span>$S1$</span>) statistics, whose exact i.i.d.-null distributions are simulated on demand and cached. These are robust to non-normality and often more powerful in small samples. <code>bootstrap=B</code> adds Kim&#39;s (2006) wild-bootstrap p-values for <span>$Z^*(q)$</span> and for the Chow-Denning statistic.</p><pre><code class="language-julia hljs">Random.seed!(17)
 ar1 = zeros(800)
 for t in 2:800
     ar1[t] = 0.5 * ar1[t-1] + randn()            # mean-reverting level: not a random walk
@@ -403,214 +403,172 @@ g3 = [7.0, 7.5, 6.9, 8.1, 7.3, 7.8]
 y_grp = vcat(g1, g2, g3)
 grp = vcat(fill(1, 6), fill(2, 5), fill(3, 6))
 
-report(anova_test(y_grp, grp))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                 Equality Test: One-Way ANOVA (F)
+report(anova_test(y_grp, grp))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                    Equality Test: One-Way ANOVA (F)
 
-  Specification
+  Null hypothesis (H₀)   Groups share a common distribution / parameter
+  Alternative (H₁)                                        Groups differ
+  Method                                       classic (equal variance)
+  Groups                                                              3
+  Group sizes                                                 [6, 5, 6]
+  Null                                                            exact
 
-  H₀              Groups share a common distribution / parameter
-  H₁                                               Groups differ
-  Method                                classic (equal variance)
-  Groups                                                       3
-  Group sizes                                          [6, 5, 6]
-  Null                                                     exact
+                          Results
 
-                 Results
+  F statistic                                 21.2302 ***
+  P-value                                         &lt;0.0001
+  Degrees of freedom                    (2.0000, 14.0000)
+  Conclusion           Reject H₀ at 1% significance level
 
-                                   Value
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The classic equal-variance <span>$F$</span> of 21.2302 on <span>$(2, 14)$</span> degrees of freedom gives a p-value below 0.001, so the three group means differ. <code>anova_test</code> is a thin wrapper for <code>equality_test(y, g; test=:anova)</code>; <code>equal_var=false</code> switches to Welch&#39;s unequal-variance <span>$F$</span>, which is the safer default whenever the group variances are not known to match.</p><pre><code class="language-julia hljs">report(equality_test(y_grp, grp; test=:kruskal_wallis))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                  Equality Test: Kruskal-Wallis H Test
 
-  F statistic                21.2302 ***
-  Degrees of freedom   (2.0000, 14.0000)
-  P-value                         &lt;0.001
+  Null hypothesis (H₀)   Groups share a common distribution / parameter
+  Alternative (H₁)                                        Groups differ
+  Method                                                  tie-corrected
+  Groups                                                              3
+  Group sizes                                                 [6, 5, 6]
+  Null                                         asymptotic approximation
 
+                          Results
 
-  Conclusion   Reject H₀ at 1% significance level
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The classic equal-variance <span>$F$</span> of 21.2302 on <span>$(2, 14)$</span> degrees of freedom gives a p-value below 0.001, so the three group means differ. <code>anova_test</code> is a thin wrapper for <code>equality_test(y, g; test=:anova)</code>; <code>equal_var=false</code> switches to Welch&#39;s unequal-variance <span>$F$</span>, which is the safer default whenever the group variances are not known to match.</p><pre><code class="language-julia hljs">report(equality_test(y_grp, grp; test=:kruskal_wallis))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">               Equality Test: Kruskal-Wallis H Test
+  H statistic                                 12.1712 ***
+  P-value                                          0.0023
+  Degrees of freedom                               2.0000
+  Conclusion           Reject H₀ at 1% significance level
 
-  Specification
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The tie-corrected Kruskal-Wallis <span>$H$</span> of 12.1712 on 2 degrees of freedom gives 0.0023 and reaches the same conclusion without assuming normality. Agreement between the parametric and rank tests, as here, means the ANOVA rejection is not driven by an outlier or by skew — the check worth running whenever a group has fewer than ten observations.</p><pre><code class="language-julia hljs">report(equality_test(y_grp, grp; test=:brown_forsythe))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">          Equality Test: Brown-Forsythe Test (center = median)
 
-  H₀              Groups share a common distribution / parameter
-  H₁                                               Groups differ
-  Method                                           tie-corrected
-  Groups                                                       3
-  Group sizes                                          [6, 5, 6]
-  Null                                  asymptotic approximation
+  Null hypothesis (H₀)   Groups share a common distribution / parameter
+  Alternative (H₁)                                        Groups differ
+  Method                                   deviations from group median
+  Groups                                                              3
+  Group sizes                                                 [6, 5, 6]
+  Null                                         asymptotic approximation
 
-              Results
+                              Results
 
-                             Value
+  F statistic                                               0.0338
+  P-value                                                   0.9668
+  Degrees of freedom                             (2.0000, 14.0000)
+  Conclusion           Fail to reject H₀ at 10% significance level
 
-  H statistic          12.1712 ***
-  Degrees of freedom        2.0000
-  P-value                   0.0023
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>Brown-Forsythe returns 0.0338 with a p-value of 0.9668, so the group dispersions are indistinguishable and the equal-variance <span>$F$</span> above was the right choice. Bartlett&#39;s test (<code>test=:bartlett</code>) is more powerful when the data really are normal but is notoriously sensitive to departures from it; Brown-Forsythe, centred at the group median, is the robust alternative and the one to reach for by default.</p><pre><code class="language-julia hljs">y_12 = vcat(g1, g2); grp_12 = vcat(fill(1, 6), fill(2, 5))
+report(equality_test(y_12, grp_12; test=:mann_whitney))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                   Equality Test: Mann-Whitney U Test
 
+  Null hypothesis (H₀)   Groups share a common distribution / parameter
+  Alternative (H₁)                                        Groups differ
+  Method                                                     exact null
+  Groups                                                              2
+  Group sizes                                                    [6, 5]
+  Null                                                            exact
 
-  Conclusion   Reject H₀ at 1% significance level
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The tie-corrected Kruskal-Wallis <span>$H$</span> of 12.1712 on 2 degrees of freedom gives 0.0023 and reaches the same conclusion without assuming normality. Agreement between the parametric and rank tests, as here, means the ANOVA rejection is not driven by an outlier or by skew — the check worth running whenever a group has fewer than ten observations.</p><pre><code class="language-julia hljs">report(equality_test(y_grp, grp; test=:brown_forsythe))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">       Equality Test: Brown-Forsythe Test (center = median)
+                          Results
 
-  Specification
+  U statistic                                   3.0000 **
+  P-value                                          0.0303
+  Degrees of freedom                               6.0000
+  Conclusion           Reject H₀ at 5% significance level
 
-  H₀              Groups share a common distribution / parameter
-  H₁                                               Groups differ
-  Method                            deviations from group median
-  Groups                                                       3
-  Group sizes                                          [6, 5, 6]
-  Null                                  asymptotic approximation
-
-                 Results
-
-                                   Value
-
-  F statistic                    0.0338
-  Degrees of freedom   (2.0000, 14.0000)
-  P-value                         0.9668
-
-
-  Conclusion   Fail to reject H₀
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>Brown-Forsythe returns 0.0338 with a p-value of 0.9668, so the group dispersions are indistinguishable and the equal-variance <span>$F$</span> above was the right choice. Bartlett&#39;s test (<code>test=:bartlett</code>) is more powerful when the data really are normal but is notoriously sensitive to departures from it; Brown-Forsythe, centred at the group median, is the robust alternative and the one to reach for by default.</p><pre><code class="language-julia hljs">y_12 = vcat(g1, g2); grp_12 = vcat(fill(1, 6), fill(2, 5))
-report(equality_test(y_12, grp_12; test=:mann_whitney))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                Equality Test: Mann-Whitney U Test
-
-  Specification
-
-  H₀              Groups share a common distribution / parameter
-  H₁                                               Groups differ
-  Method                                              exact null
-  Groups                                                       2
-  Group sizes                                             [6, 5]
-  Null                                                     exact
-
-             Results
-
-                           Value
-
-  U statistic          3.0000 **
-  Degrees of freedom      6.0000
-  P-value                 0.0303
-
-
-  Conclusion   Reject H₀ at 5% significance level
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>Restricted to the first two groups, the Mann-Whitney <span>$U$</span> of 3.0 gives a p-value of 0.0303 and rejects equality of distributions at 5%. With six and five observations and no ties, the exact null is used rather than the normal approximation, which matters at these sample sizes: the asymptotic p-value would overstate the significance. The two-sample, paired, variance-ratio, and Siegel-Tukey tests all require exactly two groups and raise an <code>ArgumentError</code> otherwise.</p><p>Association between two series is measured by <code>cor_test</code>, whose Kendall statistic counts concordant minus discordant pairs in <span>$O(n \log n)$</span> with a merge-sort inversion counter — <span>$\tau_a$</span> under the exact null for small tie-free samples, and the tie-adjusted <span>$\tau_b$</span> otherwise:</p><pre><code class="language-julia hljs">x_cor = [10.0, 8, 13, 9, 11, 14, 6, 4, 12, 7, 5]
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>Restricted to the first two groups, the Mann-Whitney <span>$U$</span> of 3.0 gives a p-value of 0.0303 and rejects equality of distributions at 5%. With six and five observations and no ties, the exact null is used rather than the normal approximation, which matters at these sample sizes: the asymptotic p-value would overstate the significance. The two-sample, paired, variance-ratio, and Siegel-Tukey tests all require exactly two groups and raise an <code>ArgumentError</code> otherwise.</p><p>Association between two series is measured by <code>cor_test</code>, whose Kendall statistic counts concordant minus discordant pairs in <span>$O(n \log n)$</span> with a merge-sort inversion counter — <span>$\tau_a$</span> under the exact null for small tie-free samples, and the tie-adjusted <span>$\tau_b$</span> otherwise:</p><pre><code class="language-julia hljs">x_cor = [10.0, 8, 13, 9, 11, 14, 6, 4, 12, 7, 5]
 z_cor = [8.04, 6.95, 7.58, 8.81, 8.33, 9.96, 7.24, 4.26, 10.84, 4.82, 5.68]
-report(cor_test(x_cor, z_cor; method=:pearson))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">       Correlation Test: Pearson product-moment
+report(cor_test(x_cor, z_cor; method=:pearson))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">          Correlation Test: Pearson product-moment
 
-  Specification
+  Null hypothesis (H₀)     No association (coefficient = 0)
+  Alternative (H₁)                      Nonzero association
+  Method                 Pearson product-moment correlation
+  Observations                                           11
+  Null                             asymptotic approximation
 
-  H₀                No association (coefficient = 0)
-  H₁                             Nonzero association
-  Method          Pearson product-moment correlation
-  Observations                                    11
-  Null                      asymptotic approximation
+                       Results
 
-              Results
+  t statistic                             4.2415 ***
+  P-value                                     0.0022
+  Correlation r                               0.8164
+  95% CI                            [0.4244, 0.9507]
+  Conclusion      Reject H₀ at 1% significance level
 
-                             Value
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><pre><code class="language-julia hljs">report(cor_test(x_cor, z_cor; method=:kendall))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">              Correlation Test: Kendall rank
 
-  Correlation r         0.8164 ***
-  t statistic               4.2415
-  P-value                   0.0022
-  95% CI          [0.4244, 0.9507]
+  Null hypothesis (H₀)   No association (coefficient = 0)
+  Alternative (H₁)                    Nonzero association
+  Method                       Kendall&#39;s τ_a (exact null)
+  Observations                                         11
+  Null                                              exact
 
+                        Results
 
-  Conclusion   Reject H₀ at 1% — significant association
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><pre><code class="language-julia hljs">report(cor_test(x_cor, z_cor; method=:kendall))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">           Correlation Test: Kendall rank
+  T (concordant)                          45.0000 ***
+  P-value                                      0.0057
+  τ_a                                          0.6364
+  Conclusion       Reject H₀ at 1% significance level
 
-  Specification
-
-  H₀              No association (coefficient = 0)
-  H₁                           Nonzero association
-  Method                Kendall&#39;s τ_a (exact null)
-  Observations                                  11
-  Null                                       exact
-
-            Results
-
-                        Value
-
-  τ_a              0.6364 ***
-  T (concordant)      45.0000
-  P-value              0.0057
-
-
-  Conclusion   Reject H₀ at 1% — significant association
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>Pearson gives <span>$r = 0.8164$</span> with <span>$t = 4.24$</span>, a p-value of 0.0022, and a 95% interval of <span>$[0.424, 0.951]$</span>; Kendall gives <span>$\tau_a = 0.6364$</span> with an exact p-value of 0.0057. Spearman (<code>method=:spearman</code>) sits between them. The three answer different questions — Pearson measures linear association and assumes it, Spearman measures monotone association on ranks, Kendall measures the probability that two randomly chosen pairs are concordant — so a large gap between Pearson and the rank measures signals nonlinearity or a single influential point, not a contradiction.</p><hr/><h2 id="Model-Comparison-Tests"><a class="docs-heading-anchor" href="#Model-Comparison-Tests">Model Comparison Tests</a><a id="Model-Comparison-Tests-1"></a><a class="docs-heading-anchor-permalink" href="#Model-Comparison-Tests" title="Permalink"></a></h2><p>The classical trinity — Wald, likelihood ratio, and Lagrange multiplier — gives asymptotically equivalent tests of nested hypotheses. This package implements the LR and LM tests with automatic detection of which model is restricted.</p><p>The <strong>likelihood ratio test</strong> (Wilks 1938) compares maximized log-likelihoods:</p><p class="math-container">\[LR = -2(\ell_R - \ell_U) \sim \chi^2(df)\]</p><p>where:</p><ul><li><span>$\ell_R$</span> is the maximized log-likelihood of the restricted model</li><li><span>$\ell_U$</span> is the maximized log-likelihood of the unrestricted model</li><li><span>$df = k_U - k_R$</span> is the difference in the number of parameters</li></ul><p>The <strong>Lagrange multiplier test</strong> (Rao 1948) evaluates the score of the unrestricted log-likelihood at the restricted estimates:</p><p class="math-container">\[LM = s&#39; (-H)^{-1} s \sim \chi^2(df)\]</p><p>where:</p><ul><li><span>$s$</span> is the score vector at the restricted estimates</li><li><span>$H$</span> is the Hessian of the negative log-likelihood at those estimates</li></ul><div class="admonition is-info" id="Technical-Note-f356ea538d52206b"><header class="admonition-header">Technical Note<a class="admonition-anchor" href="#Technical-Note-f356ea538d52206b" title="Permalink"></a></header><div class="admonition-body"><p>In the linear regression model with normal errors the three statistics satisfy <span>$W \geq LR \geq LM$</span> (Berndt &amp; Savin 1977). The ordering is not guaranteed outside that setting, and it need not hold at all when the score and Hessian are obtained numerically, as they are here by central differences. LR needs both models estimated, LM needs only the restricted model plus the unrestricted parameterization for the score, and Wald needs only the unrestricted model.</p></div></div><p><code>lr_test</code> works for any pair implementing <code>loglikelihood</code>, <code>dof</code>, and <code>nobs</code> from <code>StatsAPI</code>. <code>lm_test</code> requires same-family nesting, because it must embed the restricted parameters into the unrestricted parameter space.</p><table><tr><th style="text-align: right">Test</th><th style="text-align: right">Supported pairs</th><th style="text-align: right">Notes</th></tr><tr><td style="text-align: right"><code>lr_test</code></td><td style="text-align: right">Any pair with <code>loglikelihood</code>, <code>dof</code>, <code>nobs</code></td><td style="text-align: right">Generic; detects restricted vs. unrestricted automatically</td></tr><tr><td style="text-align: right"><code>lm_test</code></td><td style="text-align: right">ARIMA × ARIMA</td><td style="text-align: right">Same differencing order <span>$d$</span> required</td></tr><tr><td style="text-align: right"><code>lm_test</code></td><td style="text-align: right">VAR × VAR</td><td style="text-align: right">Same data matrix, different lag orders</td></tr><tr><td style="text-align: right"><code>lm_test</code></td><td style="text-align: right">ARCH × ARCH, GARCH × GARCH</td><td style="text-align: right">Same family, different orders</td></tr><tr><td style="text-align: right"><code>lm_test</code></td><td style="text-align: right">ARCH × GARCH</td><td style="text-align: right">Cross-type nesting (ARCH is GARCH with <span>$p = 0$</span>)</td></tr><tr><td style="text-align: right"><code>lm_test</code></td><td style="text-align: right">EGARCH × EGARCH, GJR × GJR</td><td style="text-align: right">Same family, different orders</td></tr></table><pre><code class="language-julia hljs">Random.seed!(18)
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>Pearson gives <span>$r = 0.8164$</span> with <span>$t = 4.24$</span>, a p-value of 0.0022, and a 95% interval of <span>$[0.424, 0.951]$</span>; Kendall gives <span>$\tau_a = 0.6364$</span> with an exact p-value of 0.0057. Spearman (<code>method=:spearman</code>) sits between them. The three answer different questions — Pearson measures linear association and assumes it, Spearman measures monotone association on ranks, Kendall measures the probability that two randomly chosen pairs are concordant — so a large gap between Pearson and the rank measures signals nonlinearity or a single influential point, not a contradiction.</p><hr/><h2 id="Model-Comparison-Tests"><a class="docs-heading-anchor" href="#Model-Comparison-Tests">Model Comparison Tests</a><a id="Model-Comparison-Tests-1"></a><a class="docs-heading-anchor-permalink" href="#Model-Comparison-Tests" title="Permalink"></a></h2><p>The classical trinity — Wald, likelihood ratio, and Lagrange multiplier — gives asymptotically equivalent tests of nested hypotheses. This package implements the LR and LM tests with automatic detection of which model is restricted.</p><p>The <strong>likelihood ratio test</strong> (Wilks 1938) compares maximized log-likelihoods:</p><p class="math-container">\[LR = -2(\ell_R - \ell_U) \sim \chi^2(df)\]</p><p>where:</p><ul><li><span>$\ell_R$</span> is the maximized log-likelihood of the restricted model</li><li><span>$\ell_U$</span> is the maximized log-likelihood of the unrestricted model</li><li><span>$df = k_U - k_R$</span> is the difference in the number of parameters</li></ul><p>The <strong>Lagrange multiplier test</strong> (Rao 1948) evaluates the score of the unrestricted log-likelihood at the restricted estimates:</p><p class="math-container">\[LM = s&#39; (-H)^{-1} s \sim \chi^2(df)\]</p><p>where:</p><ul><li><span>$s$</span> is the score vector at the restricted estimates</li><li><span>$H$</span> is the Hessian of the negative log-likelihood at those estimates</li></ul><div class="admonition is-info" id="Technical-Note-f356ea538d52206b"><header class="admonition-header">Technical Note<a class="admonition-anchor" href="#Technical-Note-f356ea538d52206b" title="Permalink"></a></header><div class="admonition-body"><p>In the linear regression model with normal errors the three statistics satisfy <span>$W \geq LR \geq LM$</span> (Berndt &amp; Savin 1977). The ordering is not guaranteed outside that setting, and it need not hold at all when the score and Hessian are obtained numerically, as they are here by central differences. LR needs both models estimated, LM needs only the restricted model plus the unrestricted parameterization for the score, and Wald needs only the unrestricted model.</p></div></div><p><code>lr_test</code> works for any pair implementing <code>loglikelihood</code>, <code>dof</code>, and <code>nobs</code> from <code>StatsAPI</code>. <code>lm_test</code> requires same-family nesting, because it must embed the restricted parameters into the unrestricted parameter space.</p><table><tr><th style="text-align: right">Test</th><th style="text-align: right">Supported pairs</th><th style="text-align: right">Notes</th></tr><tr><td style="text-align: right"><code>lr_test</code></td><td style="text-align: right">Any pair with <code>loglikelihood</code>, <code>dof</code>, <code>nobs</code></td><td style="text-align: right">Generic; detects restricted vs. unrestricted automatically</td></tr><tr><td style="text-align: right"><code>lm_test</code></td><td style="text-align: right">ARIMA × ARIMA</td><td style="text-align: right">Same differencing order <span>$d$</span> required</td></tr><tr><td style="text-align: right"><code>lm_test</code></td><td style="text-align: right">VAR × VAR</td><td style="text-align: right">Same data matrix, different lag orders</td></tr><tr><td style="text-align: right"><code>lm_test</code></td><td style="text-align: right">ARCH × ARCH, GARCH × GARCH</td><td style="text-align: right">Same family, different orders</td></tr><tr><td style="text-align: right"><code>lm_test</code></td><td style="text-align: right">ARCH × GARCH</td><td style="text-align: right">Cross-type nesting (ARCH is GARCH with <span>$p = 0$</span>)</td></tr><tr><td style="text-align: right"><code>lm_test</code></td><td style="text-align: right">EGARCH × EGARCH, GJR × GJR</td><td style="text-align: right">Same family, different orders</td></tr></table><pre><code class="language-julia hljs">Random.seed!(18)
 y_mc = cumsum(randn(200))
 ar2 = estimate_ar(diff(y_mc), 2; method=:mle)
 ar4 = estimate_ar(diff(y_mc), 4; method=:mle)
 
-report(lr_test(ar2, ar4))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                       Likelihood Ratio Test
+report(lr_test(ar2, ar4))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                         Likelihood Ratio Test
 
-  Specification
+  Null hypothesis (H₀)                   Restricted model is adequate
+  Alternative (H₁)       Unrestricted model fits significantly better
+  Restricted dof                                                    4
+  Unrestricted dof                                                  6
+  Restricted nobs                                                 199
+  Unrestricted nobs                                               199
 
-  H₀                                  Restricted model is adequate
-  H₁                  Unrestricted model fits significantly better
-  Restricted dof                                                 4
-  Unrestricted dof                                               6
-  Restricted nobs                                              199
-  Unrestricted nobs                                            199
+                               Results
 
-                   Results
+  LR statistic                                             7.2828 **
+  Distribution                                                 χ²(2)
+  P-value                                                     0.0262
+  Degrees of freedom                                               2
+  Log-likelihood (restricted)                              -279.4091
+  Log-likelihood (unrestricted)                            -275.7677
+  Conclusion                      Reject H₀ at 5% significance level
 
-                                      Value
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The LR statistic of 7.2828 on 2 degrees of freedom gives a p-value of 0.0262, so the AR(2) is rejected against the AR(4) at the 5% level. The two maximized log-likelihoods, <span>$-279.41$</span> and <span>$-275.77$</span>, differ by only 3.64 — a reminder of how little separation a rejection at this level represents. The arguments may be passed in either order, since the function identifies the restricted model as the one with fewer parameters.</p><pre><code class="language-julia hljs">report(lm_test(ar2, ar4))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                   Lagrange Multiplier (Score) Test
 
-  Log-likelihood (restricted)     -279.4091
-  Log-likelihood (unrestricted)   -275.7677
-  LR statistic                    7.2828 **
-  Degrees of freedom                      2
-  P-value                            0.0262
+  Null hypothesis (H₀)                   Restricted model is adequate
+  Alternative (H₁)       Unrestricted model fits significantly better
+  Observations                                                    199
 
+                          Results
 
-  Conclusion   Reject H₀ at 5% level — unrestricted model preferred
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The LR statistic of 7.2828 on 2 degrees of freedom gives a p-value of 0.0262, so the AR(2) is rejected against the AR(4) at the 5% level. The two maximized log-likelihoods, <span>$-279.41$</span> and <span>$-275.77$</span>, differ by only 3.64 — a reminder of how little separation a rejection at this level represents. The arguments may be passed in either order, since the function identifies the restricted model as the one with fewer parameters.</p><pre><code class="language-julia hljs">report(lm_test(ar2, ar4))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                Lagrange Multiplier (Score) Test
+  LM statistic                                  7.7057 **
+  Distribution                                      χ²(2)
+  P-value                                          0.0212
+  Degrees of freedom                                    2
+  Score norm (‖s‖₂)                               37.9334
+  Conclusion           Reject H₀ at 5% significance level
 
-  Specification
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The LM statistic of 7.7057 gives a p-value of 0.0212 and agrees with LR on the decision. It also exceeds the LR statistic of 7.2828, which the Berndt-Savin inequality would forbid in the linear model with normal errors; here the score and Hessian come from central differences of an ARMA likelihood, so a discrepancy of this size is a numerical-differentiation artefact rather than evidence about the models. When the two diverge materially, prefer LR, which uses both maximized likelihoods, over LM, which extrapolates from one.</p><p><code>lr_test</code> handles the VAR case identically:</p><pre><code class="language-julia hljs">report(lr_test(estimate_var(Y, 2), estimate_var(Y, 3)))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                         Likelihood Ratio Test
 
-  H₀                              Restricted model is adequate
-  H₁              Unrestricted model fits significantly better
-  Observations                                             199
+  Null hypothesis (H₀)                   Restricted model is adequate
+  Alternative (H₁)       Unrestricted model fits significantly better
+  Restricted dof                                                   21
+  Unrestricted dof                                                 30
+  Restricted nobs                                                 799
+  Unrestricted nobs                                               799
 
-             Results
+                               Results
 
-                           Value
+  LR statistic                                           42.8681 ***
+  Distribution                                                 χ²(9)
+  P-value                                                    &lt;0.0001
+  Degrees of freedom                                               9
+  Log-likelihood (restricted)                              5773.2237
+  Log-likelihood (unrestricted)                            5794.6577
+  Conclusion                      Reject H₀ at 1% significance level
 
-  LM statistic         7.7057 **
-  Degrees of freedom           2
-  P-value                 0.0212
-  Score norm (‖s‖₂)      37.9334
-
-
-  Conclusion   Reject H₀ at 5% level — unrestricted model preferred
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The LM statistic of 7.7057 gives a p-value of 0.0212 and agrees with LR on the decision. It also exceeds the LR statistic of 7.2828, which the Berndt-Savin inequality would forbid in the linear model with normal errors; here the score and Hessian come from central differences of an ARMA likelihood, so a discrepancy of this size is a numerical-differentiation artefact rather than evidence about the models. When the two diverge materially, prefer LR, which uses both maximized likelihoods, over LM, which extrapolates from one.</p><p><code>lr_test</code> handles the VAR case identically:</p><pre><code class="language-julia hljs">report(lr_test(estimate_var(Y, 2), estimate_var(Y, 3)))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                       Likelihood Ratio Test
-
-  Specification
-
-  H₀                                  Restricted model is adequate
-  H₁                  Unrestricted model fits significantly better
-  Restricted dof                                                21
-  Unrestricted dof                                              30
-  Restricted nobs                                              799
-  Unrestricted nobs                                            799
-
-                    Results
-
-                                        Value
-
-  Log-likelihood (restricted)       5773.2237
-  Log-likelihood (unrestricted)     5794.6577
-  LR statistic                    42.8681 ***
-  Degrees of freedom                        9
-  P-value                              &lt;0.001
-
-
-  Conclusion   Reject H₀ at 1% level — unrestricted model preferred
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The LR statistic of 42.8681 on 9 degrees of freedom rejects VAR(2) against VAR(3) with a p-value below 0.001, so the third lag carries information the first two do not. Sequential LR testing of this kind over-selects in large samples relative to BIC, because its critical value does not grow with <span>$T$</span>; use it as a complement to the information criteria reported by <code>estimate_var</code>, not as a substitute.</p><p><strong><code>LRTestResult</code> fields</strong></p><table><tr><th style="text-align: right">Field</th><th style="text-align: right">Type</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>statistic</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">LR statistic <span>$-2(\ell_R - \ell_U)$</span></td></tr><tr><td style="text-align: right"><code>pvalue</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">P-value from <span>$\chi^2(df)$</span></td></tr><tr><td style="text-align: right"><code>df</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Degrees of freedom <span>$k_U - k_R$</span></td></tr><tr><td style="text-align: right"><code>loglik_restricted</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">Log-likelihood of the restricted model</td></tr><tr><td style="text-align: right"><code>loglik_unrestricted</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">Log-likelihood of the unrestricted model</td></tr><tr><td style="text-align: right"><code>dof_restricted</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Parameters in the restricted model</td></tr><tr><td style="text-align: right"><code>dof_unrestricted</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Parameters in the unrestricted model</td></tr><tr><td style="text-align: right"><code>nobs_restricted</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Observations in the restricted model</td></tr><tr><td style="text-align: right"><code>nobs_unrestricted</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Observations in the unrestricted model</td></tr></table><p><strong><code>LMTestResult</code> fields</strong></p><table><tr><th style="text-align: right">Field</th><th style="text-align: right">Type</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>statistic</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">LM statistic <span>$s&#39;(-H)^{-1}s$</span></td></tr><tr><td style="text-align: right"><code>pvalue</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">P-value from <span>$\chi^2(df)$</span></td></tr><tr><td style="text-align: right"><code>df</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Degrees of freedom <span>$k_U - k_R$</span></td></tr><tr><td style="text-align: right"><code>nobs</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Number of observations</td></tr><tr><td style="text-align: right"><code>score_norm</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">Euclidean norm of the score vector</td></tr></table><hr/><h2 id="Complete-Example"><a class="docs-heading-anchor" href="#Complete-Example">Complete Example</a><a id="Complete-Example-1"></a><a class="docs-heading-anchor-permalink" href="#Complete-Example" title="Permalink"></a></h2><p>A full post-estimation diagnostic pass on the FRED-MD VAR(2): stability, causal structure, residual distribution, residual dependence, and lag order.</p><pre><code class="language-julia hljs">show(stdout, is_stationary(m))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">VAR Model Stationarity Test — Companion Matrix Eigenvalues
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The LR statistic of 42.8681 on 9 degrees of freedom rejects VAR(2) against VAR(3) with a p-value below 0.001, so the third lag carries information the first two do not. Sequential LR testing of this kind over-selects in large samples relative to BIC, because its critical value does not grow with <span>$T$</span>; use it as a complement to the information criteria reported by <code>estimate_var</code>, not as a substitute.</p><p><strong><code>LRTestResult</code> fields</strong></p><table><tr><th style="text-align: right">Field</th><th style="text-align: right">Type</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>statistic</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">LR statistic <span>$-2(\ell_R - \ell_U)$</span></td></tr><tr><td style="text-align: right"><code>pvalue</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">P-value from <span>$\chi^2(df)$</span></td></tr><tr><td style="text-align: right"><code>df</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Degrees of freedom <span>$k_U - k_R$</span></td></tr><tr><td style="text-align: right"><code>loglik_restricted</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">Log-likelihood of the restricted model</td></tr><tr><td style="text-align: right"><code>loglik_unrestricted</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">Log-likelihood of the unrestricted model</td></tr><tr><td style="text-align: right"><code>dof_restricted</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Parameters in the restricted model</td></tr><tr><td style="text-align: right"><code>dof_unrestricted</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Parameters in the unrestricted model</td></tr><tr><td style="text-align: right"><code>nobs_restricted</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Observations in the restricted model</td></tr><tr><td style="text-align: right"><code>nobs_unrestricted</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Observations in the unrestricted model</td></tr></table><p><strong><code>LMTestResult</code> fields</strong></p><table><tr><th style="text-align: right">Field</th><th style="text-align: right">Type</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>statistic</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">LM statistic <span>$s&#39;(-H)^{-1}s$</span></td></tr><tr><td style="text-align: right"><code>pvalue</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">P-value from <span>$\chi^2(df)$</span></td></tr><tr><td style="text-align: right"><code>df</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Degrees of freedom <span>$k_U - k_R$</span></td></tr><tr><td style="text-align: right"><code>nobs</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Number of observations</td></tr><tr><td style="text-align: right"><code>score_norm</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">Euclidean norm of the score vector</td></tr></table><hr/><h2 id="Complete-Example"><a class="docs-heading-anchor" href="#Complete-Example">Complete Example</a><a id="Complete-Example-1"></a><a class="docs-heading-anchor-permalink" href="#Complete-Example" title="Permalink"></a></h2><p>A full post-estimation diagnostic pass on the FRED-MD VAR(2): stability, causal structure, residual distribution, residual dependence, and lag order.</p><pre><code class="language-julia hljs">show(stdout, is_stationary(m))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">VAR Model Stationarity Test — Companion Matrix Eigenvalues
 
   Index        Eigenvalue   Modulus
 
-      1   -0.1827-0.4623i     0.497
-      2   -0.1827+0.4623i     0.497
+      1   -0.1827-0.4623i    0.4970
+      2   -0.1827+0.4623i    0.4970
       3    0.1517-0.3872i    0.4158
       4    0.1517+0.3872i    0.4158
-      5    0.2029-0.1974i     0.283
-      6    0.2029+0.1974i     0.283
+      5    0.2029-0.1974i    0.2830
+      6    0.2029+0.1974i    0.2830
 
                                  Summary
 
@@ -626,27 +584,23 @@ u_std = [m.U[:, j] ./ std(m.U[:, j]) for j in 1:3]
  for (j, v) in enumerate(names_var)]</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">3-element Vector{@NamedTuple{variable::String, arch_lm_pvalue::Float64, bds_min_pvalue::Float64}}:
  (variable = &quot;INDPRO&quot;, arch_lm_pvalue = 0.0, bds_min_pvalue = 0.0)
  (variable = &quot;CPIAUCSL&quot;, arch_lm_pvalue = 0.0, bds_min_pvalue = 0.0)
- (variable = &quot;FEDFUNDS&quot;, arch_lm_pvalue = 0.0, bds_min_pvalue = 0.0)</code></pre><pre><code class="language-julia hljs">report(lr_test(m, estimate_var(Y, 3)))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                       Likelihood Ratio Test
+ (variable = &quot;FEDFUNDS&quot;, arch_lm_pvalue = 0.0, bds_min_pvalue = 0.0)</code></pre><pre><code class="language-julia hljs">report(lr_test(m, estimate_var(Y, 3)))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                         Likelihood Ratio Test
 
-  Specification
+  Null hypothesis (H₀)                   Restricted model is adequate
+  Alternative (H₁)       Unrestricted model fits significantly better
+  Restricted dof                                                   21
+  Unrestricted dof                                                 30
+  Restricted nobs                                                 799
+  Unrestricted nobs                                               799
 
-  H₀                                  Restricted model is adequate
-  H₁                  Unrestricted model fits significantly better
-  Restricted dof                                                21
-  Unrestricted dof                                              30
-  Restricted nobs                                              799
-  Unrestricted nobs                                            799
+                               Results
 
-                    Results
+  LR statistic                                           42.8681 ***
+  Distribution                                                 χ²(9)
+  P-value                                                    &lt;0.0001
+  Degrees of freedom                                               9
+  Log-likelihood (restricted)                              5773.2237
+  Log-likelihood (unrestricted)                            5794.6577
+  Conclusion                      Reject H₀ at 1% significance level
 
-                                        Value
-
-  Log-likelihood (restricted)       5773.2237
-  Log-likelihood (unrestricted)     5794.6577
-  LR statistic                    42.8681 ***
-  Degrees of freedom                        9
-  P-value                              &lt;0.001
-
-
-  Conclusion   Reject H₀ at 1% level — unrestricted model preferred
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The VAR(2) is stable with a maximum companion modulus of 0.497, and the Granger screen above showed the funds rate predicting industrial production while industrial production does not predict inflation — the asymmetry a monetary VAR is built to exploit. The residual diagnostics are the sobering part: all three equations reject no-ARCH and reject independence at any level, so the residuals are neither homoskedastic nor i.i.d. even though the conditional mean is correctly specified in the linear sense. Bootstrap or heteroskedasticity-robust inference is mandatory here, and the LR test&#39;s rejection of VAR(2) against VAR(3) at 42.87 should be read with that in mind, since the likelihood it maximizes assumes exactly the Gaussian homoskedastic errors the diagnostics have ruled out.</p><hr/><h2 id="Common-Pitfalls"><a class="docs-heading-anchor" href="#Common-Pitfalls">Common Pitfalls</a><a id="Common-Pitfalls-1"></a><a class="docs-heading-anchor-permalink" href="#Common-Pitfalls" title="Permalink"></a></h2><ol><li><p><strong>Reading Granger causality as causation.</strong> Granger causality is predictive and conditional on the information set in the VAR. It can arise from an omitted common cause, from the timing of measurement, or from temporal aggregation. Adding a fourth variable to a three-variable system routinely reverses a Granger conclusion, which is the clearest evidence that it carries no structural content.</p></li><li><p><strong>Treating a normality rejection as fatal.</strong> OLS coefficients in a VAR stay consistent and asymptotically normal whatever the residual distribution. A rejection says that <em>exact finite-sample</em> inference — t-tests, F-tests, and normal-quantile confidence intervals — is unreliable, not that the model is wrong. The remedy is robust standard errors or bootstrap intervals, not a different estimator.</p></li><li><p><strong>Testing raw and standardized residuals interchangeably.</strong> Apply <code>arch_lm_test</code> to a raw series to decide whether a volatility model is needed; apply it to the fitted model object afterwards, which routes to the standardized residuals, to check that the model is adequate. Passing the raw returns after fitting simply re-detects the clustering the model already removed, and passing the standardized residuals before fitting is not defined.</p></li><li><p><strong>Feeding a very small-scale series to <code>arch_lm_test</code>.</strong> The auxiliary regression puts an intercept column of ones next to columns of squared residuals. When the series has a standard deviation of order <span>$10^{-3}$</span> — routine for a twice-differenced price index — those columns differ by twelve orders of magnitude, <span>$X&#39;X$</span> becomes numerically singular, and the reported <span>$T R^2$</span> collapses toward zero with a p-value near 1. Divide by the sample standard deviation first, as the Complete Example does: on the CPIAUCSL residuals the raw call returns a p-value of exactly 1.0 while the standardized call rejects at any level.</p></li><li><p><strong>Feeding returns to <code>variance_ratio_test</code>.</strong> The function expects the <strong>level</strong> series — a log price, not a log return — and differences it internally. Passing returns tests whether the <em>returns</em> follow a random walk, which is a different and usually uninteresting hypothesis, and will produce ratios far below one for any stationary return series.</p></li><li><p><strong>Trusting an estimated-parameter EDF p-value outside the normal family.</strong> Only the normal family has tabulated null distributions for <code>params=:estimate</code>. Every other family returns <code>pvalue = NaN</code> and records the reason in <code>case</code>; that is deliberate, and an <code>NaN</code> there must not be read as a non-rejection. Either specify the parameters or use a parametric bootstrap.</p></li><li><p><strong>Running BDS on short series without the bootstrap.</strong> The asymptotic <span>$N(0,1)$</span> approximation is unreliable below <span>$T = 200$</span>, where the test is badly over-sized. A warning is emitted, but the statistic is still returned; pass <code>bootstrap=500</code> or more to get a permutation p-value that does not depend on the asymptotics.</p></li><li><p><strong>Using <code>lm_test</code> across model families.</strong> The Lagrange multiplier test embeds the restricted parameters into the unrestricted parameter space, which is family-specific: an ARIMA model cannot be compared with a GARCH model this way. Use <code>lr_test</code>, which needs only <code>loglikelihood</code>, <code>dof</code>, and <code>nobs</code>, for cross-family comparisons.</p></li></ol><hr/><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><ul><li><p>Anderson, T. W., &amp; Darling, D. A. (1954). A test of goodness of fit. <em>Journal of the American Statistical Association</em>, 49(268), 765-769. <a href="https://doi.org/10.1080/01621459.1954.10501232">DOI</a></p></li><li><p>Bartlett, M. S. (1937). Properties of sufficiency and statistical tests. <em>Proceedings of the Royal Society A</em>, 160(901), 268-282. <a href="https://doi.org/10.1098/rspa.1937.0109">DOI</a></p></li><li><p>Berndt, E. R., &amp; Savin, N. E. (1977). Conflict among criteria for testing hypotheses in the multivariate linear regression model. <em>Econometrica</em>, 45(5), 1263-1277. <a href="https://doi.org/10.2307/1914072">DOI</a></p></li><li><p>Brock, W. A., Dechert, W. D., Scheinkman, J. A., &amp; LeBaron, B. (1996). A test for independence based on the correlation dimension. <em>Econometric Reviews</em>, 15(3), 197-235. <a href="https://doi.org/10.1080/07474939608800353">DOI</a></p></li><li><p>Brock, W. A., Hsieh, D. A., &amp; LeBaron, B. (1991). <em>Nonlinear Dynamics, Chaos, and Instability: Statistical Theory and Economic Evidence</em>. Cambridge, MA: MIT Press. ISBN 978-0-262-02329-0.</p></li><li><p>Brown, M. B., &amp; Forsythe, A. B. (1974). Robust tests for the equality of variances. <em>Journal of the American Statistical Association</em>, 69(346), 364-367. <a href="https://doi.org/10.1080/01621459.1974.10482955">DOI</a></p></li><li><p>Chow, K. V., &amp; Denning, K. C. (1993). A simple multiple variance ratio test. <em>Journal of Econometrics</em>, 58(3), 385-401. <a href="https://doi.org/10.1016/0304-4076(93)90051-6">DOI</a></p></li><li><p>D&#39;Agostino, R. B., &amp; Stephens, M. A. (1986). <em>Goodness-of-Fit Techniques</em>. New York: Marcel Dekker. ISBN 978-0-8247-7487-5.</p></li><li><p>Dallal, G. E., &amp; Wilkinson, L. (1986). An analytic approximation to the distribution of Lilliefors&#39;s test statistic for normality. <em>The American Statistician</em>, 40(4), 294-296. <a href="https://doi.org/10.1080/00031305.1986.10475419">DOI</a></p></li><li><p>Doornik, J. A., &amp; Hansen, H. (2008). An omnibus test for univariate and multivariate normality. <em>Oxford Bulletin of Economics and Statistics</em>, 70(s1), 927-939. <a href="https://doi.org/10.1111/j.1468-0084.2008.00537.x">DOI</a></p></li><li><p>Engle, R. F. (1982). Autoregressive conditional heteroscedasticity with estimates of the variance of United Kingdom inflation. <em>Econometrica</em>, 50(4), 987-1007. <a href="https://doi.org/10.2307/1912773">DOI</a></p></li><li><p>Granger, C. W. J. (1969). Investigating causal relations by econometric models and cross-spectral methods. <em>Econometrica</em>, 37(3), 424-438. <a href="https://doi.org/10.2307/1912791">DOI</a></p></li><li><p>Henze, N., &amp; Zirkler, B. (1990). A class of invariant consistent tests for multivariate normality. <em>Communications in Statistics — Theory and Methods</em>, 19(10), 3595-3617. <a href="https://doi.org/10.1080/03610929008830400">DOI</a></p></li><li><p>Jarque, C. M., &amp; Bera, A. K. (1980). Efficient tests for normality, homoscedasticity and serial independence of regression residuals. <em>Economics Letters</em>, 6(3), 255-259. <a href="https://doi.org/10.1016/0165-1765(80)90024-5">DOI</a></p></li><li><p>Kendall, M. G. (1938). A new measure of rank correlation. <em>Biometrika</em>, 30(1/2), 81-93. <a href="https://doi.org/10.1093/biomet/30.1-2.81">DOI</a></p></li><li><p>Kim, J. H. (2006). Wild bootstrapping variance ratio tests. <em>Economics Letters</em>, 92(1), 38-43. <a href="https://doi.org/10.1016/j.econlet.2006.01.007">DOI</a></p></li><li><p>Knight, W. R. (1966). A computer method for calculating Kendall&#39;s tau with ungrouped data. <em>Journal of the American Statistical Association</em>, 61(314), 436-439. <a href="https://doi.org/10.1080/01621459.1966.10480879">DOI</a></p></li><li><p>Kruskal, W. H., &amp; Wallis, W. A. (1952). Use of ranks in one-criterion variance analysis. <em>Journal of the American Statistical Association</em>, 47(260), 583-621. <a href="https://doi.org/10.1080/01621459.1952.10483441">DOI</a></p></li><li><p>Lilliefors, H. W. (1967). On the Kolmogorov-Smirnov test for normality with mean and variance unknown. <em>Journal of the American Statistical Association</em>, 62(318), 399-402. <a href="https://doi.org/10.1080/01621459.1967.10482916">DOI</a></p></li><li><p>Ljung, G. M., &amp; Box, G. E. P. (1978). On a measure of lack of fit in time series models. <em>Biometrika</em>, 65(2), 297-303. <a href="https://doi.org/10.1093/biomet/65.2.297">DOI</a></p></li><li><p>Lo, A. W., &amp; MacKinlay, A. C. (1988). Stock market prices do not follow random walks: Evidence from a simple specification test. <em>Review of Financial Studies</em>, 1(1), 41-66. <a href="https://doi.org/10.1093/rfs/1.1.41">DOI</a></p></li><li><p>Lutkepohl, H. (2005). <em>New Introduction to Multiple Time Series Analysis</em>. Berlin: Springer. ISBN 978-3-540-40172-8.</p></li><li><p>Mann, H. B., &amp; Whitney, D. R. (1947). On a test of whether one of two random variables is stochastically larger than the other. <em>The Annals of Mathematical Statistics</em>, 18(1), 50-60. <a href="https://doi.org/10.1214/aoms/1177730491">DOI</a></p></li><li><p>Mardia, K. V. (1970). Measures of multivariate skewness and kurtosis with applications. <em>Biometrika</em>, 57(3), 519-530. <a href="https://doi.org/10.1093/biomet/57.3.519">DOI</a></p></li><li><p>Marsaglia, G., Tsang, W. W., &amp; Wang, J. (2003). Evaluating Kolmogorov&#39;s distribution. <em>Journal of Statistical Software</em>, 8(18), 1-4. <a href="https://doi.org/10.18637/jss.v008.i18">DOI</a></p></li><li><p>McCracken, M. W., &amp; Ng, S. (2016). FRED-MD: A monthly database for macroeconomic research. <em>Journal of Business &amp; Economic Statistics</em>, 34(4), 574-589. <a href="https://doi.org/10.1080/07350015.2015.1086655">DOI</a></p></li><li><p>Rao, C. R. (1948). Large sample tests of statistical hypotheses concerning several parameters with applications to problems of estimation. <em>Mathematical Proceedings of the Cambridge Philosophical Society</em>, 44(1), 50-57. <a href="https://doi.org/10.1017/S0305004100023987">DOI</a></p></li><li><p>Spearman, C. (1904). The proof and measurement of association between two things. <em>The American Journal of Psychology</em>, 15(1), 72-101. <a href="https://doi.org/10.2307/1412159">DOI</a></p></li><li><p>Stephens, M. A. (1974). EDF statistics for goodness of fit and some comparisons. <em>Journal of the American Statistical Association</em>, 69(347), 730-737. <a href="https://doi.org/10.1080/01621459.1974.10480196">DOI</a></p></li><li><p>van der Waerden, B. L. (1952). Order tests for the two-sample problem and their power. <em>Indagationes Mathematicae</em>, 14, 453-458.</p></li><li><p>Watson, G. S. (1961). Goodness-of-fit tests on a circle. <em>Biometrika</em>, 48(1/2), 109-114. <a href="https://doi.org/10.1093/biomet/48.1-2.109">DOI</a></p></li><li><p>Wilcoxon, F. (1945). Individual comparisons by ranking methods. <em>Biometrics Bulletin</em>, 1(6), 80-83. <a href="https://doi.org/10.2307/3001968">DOI</a></p></li><li><p>Wilks, S. S. (1938). The large-sample distribution of the likelihood ratio for testing composite hypotheses. <em>Annals of Mathematical Statistics</em>, 9(1), 60-62. <a href="https://doi.org/10.1214/aoms/1177732360">DOI</a></p></li><li><p>Wright, J. H. (2000). Alternative variance-ratio tests using ranks and signs. <em>Journal of Business &amp; Economic Statistics</em>, 18(1), 1-9. <a href="https://doi.org/10.1080/07350015.2000.10524842">DOI</a></p></li></ul></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../tests_panel/">« Panel Tests</a><a class="docs-footer-nextpage" href="../plotting/">Visualization »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.17.0 on <span class="colophon-date" title="Monday 7 December 2026 20:48">Monday 7 December 2026</span>. Using Julia version 1.13.0.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The VAR(2) is stable with a maximum companion modulus of 0.497, and the Granger screen above showed the funds rate predicting industrial production while industrial production does not predict inflation — the asymmetry a monetary VAR is built to exploit. The residual diagnostics are the sobering part: all three equations reject no-ARCH and reject independence at any level, so the residuals are neither homoskedastic nor i.i.d. even though the conditional mean is correctly specified in the linear sense. Bootstrap or heteroskedasticity-robust inference is mandatory here, and the LR test&#39;s rejection of VAR(2) against VAR(3) at 42.87 should be read with that in mind, since the likelihood it maximizes assumes exactly the Gaussian homoskedastic errors the diagnostics have ruled out.</p><hr/><h2 id="Common-Pitfalls"><a class="docs-heading-anchor" href="#Common-Pitfalls">Common Pitfalls</a><a id="Common-Pitfalls-1"></a><a class="docs-heading-anchor-permalink" href="#Common-Pitfalls" title="Permalink"></a></h2><ol><li><p><strong>Reading Granger causality as causation.</strong> Granger causality is predictive and conditional on the information set in the VAR. It can arise from an omitted common cause, from the timing of measurement, or from temporal aggregation. Adding a fourth variable to a three-variable system routinely reverses a Granger conclusion, which is the clearest evidence that it carries no structural content.</p></li><li><p><strong>Treating a normality rejection as fatal.</strong> OLS coefficients in a VAR stay consistent and asymptotically normal whatever the residual distribution. A rejection says that <em>exact finite-sample</em> inference — t-tests, F-tests, and normal-quantile confidence intervals — is unreliable, not that the model is wrong. The remedy is robust standard errors or bootstrap intervals, not a different estimator.</p></li><li><p><strong>Testing raw and standardized residuals interchangeably.</strong> Apply <code>arch_lm_test</code> to a raw series to decide whether a volatility model is needed; apply it to the fitted model object afterwards, which routes to the standardized residuals, to check that the model is adequate. Passing the raw returns after fitting simply re-detects the clustering the model already removed, and passing the standardized residuals before fitting is not defined.</p></li><li><p><strong>Feeding a very small-scale series to <code>arch_lm_test</code>.</strong> The auxiliary regression puts an intercept column of ones next to columns of squared residuals. When the series has a standard deviation of order <span>$10^{-3}$</span> — routine for a twice-differenced price index — those columns differ by twelve orders of magnitude, <span>$X&#39;X$</span> becomes numerically singular, and the reported <span>$T R^2$</span> collapses toward zero with a p-value near 1. Divide by the sample standard deviation first, as the Complete Example does: on the CPIAUCSL residuals the raw call returns a p-value of exactly 1.0 while the standardized call rejects at any level.</p></li><li><p><strong>Feeding returns to <code>variance_ratio_test</code>.</strong> The function expects the <strong>level</strong> series — a log price, not a log return — and differences it internally. Passing returns tests whether the <em>returns</em> follow a random walk, which is a different and usually uninteresting hypothesis, and will produce ratios far below one for any stationary return series.</p></li><li><p><strong>Trusting an estimated-parameter EDF p-value outside the normal family.</strong> Only the normal family has tabulated null distributions for <code>params=:estimate</code>. Every other family returns <code>pvalue = NaN</code> and records the reason in <code>case</code>; that is deliberate, and an <code>NaN</code> there must not be read as a non-rejection. Either specify the parameters or use a parametric bootstrap.</p></li><li><p><strong>Running BDS on short series without the bootstrap.</strong> The asymptotic <span>$N(0,1)$</span> approximation is unreliable below <span>$T = 200$</span>, where the test is badly over-sized. A warning is emitted, but the statistic is still returned; pass <code>bootstrap=500</code> or more to get a permutation p-value that does not depend on the asymptotics.</p></li><li><p><strong>Using <code>lm_test</code> across model families.</strong> The Lagrange multiplier test embeds the restricted parameters into the unrestricted parameter space, which is family-specific: an ARIMA model cannot be compared with a GARCH model this way. Use <code>lr_test</code>, which needs only <code>loglikelihood</code>, <code>dof</code>, and <code>nobs</code>, for cross-family comparisons.</p></li></ol><hr/><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><ul><li><p>Anderson, T. W., &amp; Darling, D. A. (1954). A test of goodness of fit. <em>Journal of the American Statistical Association</em>, 49(268), 765-769. <a href="https://doi.org/10.1080/01621459.1954.10501232">DOI</a></p></li><li><p>Bartlett, M. S. (1937). Properties of sufficiency and statistical tests. <em>Proceedings of the Royal Society A</em>, 160(901), 268-282. <a href="https://doi.org/10.1098/rspa.1937.0109">DOI</a></p></li><li><p>Berndt, E. R., &amp; Savin, N. E. (1977). Conflict among criteria for testing hypotheses in the multivariate linear regression model. <em>Econometrica</em>, 45(5), 1263-1277. <a href="https://doi.org/10.2307/1914072">DOI</a></p></li><li><p>Brock, W. A., Dechert, W. D., Scheinkman, J. A., &amp; LeBaron, B. (1996). A test for independence based on the correlation dimension. <em>Econometric Reviews</em>, 15(3), 197-235. <a href="https://doi.org/10.1080/07474939608800353">DOI</a></p></li><li><p>Brock, W. A., Hsieh, D. A., &amp; LeBaron, B. (1991). <em>Nonlinear Dynamics, Chaos, and Instability: Statistical Theory and Economic Evidence</em>. Cambridge, MA: MIT Press. ISBN 978-0-262-02329-0.</p></li><li><p>Brown, M. B., &amp; Forsythe, A. B. (1974). Robust tests for the equality of variances. <em>Journal of the American Statistical Association</em>, 69(346), 364-367. <a href="https://doi.org/10.1080/01621459.1974.10482955">DOI</a></p></li><li><p>Chow, K. V., &amp; Denning, K. C. (1993). A simple multiple variance ratio test. <em>Journal of Econometrics</em>, 58(3), 385-401. <a href="https://doi.org/10.1016/0304-4076(93)90051-6">DOI</a></p></li><li><p>D&#39;Agostino, R. B., &amp; Stephens, M. A. (1986). <em>Goodness-of-Fit Techniques</em>. New York: Marcel Dekker. ISBN 978-0-8247-7487-5.</p></li><li><p>Dallal, G. E., &amp; Wilkinson, L. (1986). An analytic approximation to the distribution of Lilliefors&#39;s test statistic for normality. <em>The American Statistician</em>, 40(4), 294-296. <a href="https://doi.org/10.1080/00031305.1986.10475419">DOI</a></p></li><li><p>Doornik, J. A., &amp; Hansen, H. (2008). An omnibus test for univariate and multivariate normality. <em>Oxford Bulletin of Economics and Statistics</em>, 70(s1), 927-939. <a href="https://doi.org/10.1111/j.1468-0084.2008.00537.x">DOI</a></p></li><li><p>Engle, R. F. (1982). Autoregressive conditional heteroscedasticity with estimates of the variance of United Kingdom inflation. <em>Econometrica</em>, 50(4), 987-1007. <a href="https://doi.org/10.2307/1912773">DOI</a></p></li><li><p>Granger, C. W. J. (1969). Investigating causal relations by econometric models and cross-spectral methods. <em>Econometrica</em>, 37(3), 424-438. <a href="https://doi.org/10.2307/1912791">DOI</a></p></li><li><p>Henze, N., &amp; Zirkler, B. (1990). A class of invariant consistent tests for multivariate normality. <em>Communications in Statistics — Theory and Methods</em>, 19(10), 3595-3617. <a href="https://doi.org/10.1080/03610929008830400">DOI</a></p></li><li><p>Jarque, C. M., &amp; Bera, A. K. (1980). Efficient tests for normality, homoscedasticity and serial independence of regression residuals. <em>Economics Letters</em>, 6(3), 255-259. <a href="https://doi.org/10.1016/0165-1765(80)90024-5">DOI</a></p></li><li><p>Kendall, M. G. (1938). A new measure of rank correlation. <em>Biometrika</em>, 30(1/2), 81-93. <a href="https://doi.org/10.1093/biomet/30.1-2.81">DOI</a></p></li><li><p>Kim, J. H. (2006). Wild bootstrapping variance ratio tests. <em>Economics Letters</em>, 92(1), 38-43. <a href="https://doi.org/10.1016/j.econlet.2006.01.007">DOI</a></p></li><li><p>Knight, W. R. (1966). A computer method for calculating Kendall&#39;s tau with ungrouped data. <em>Journal of the American Statistical Association</em>, 61(314), 436-439. <a href="https://doi.org/10.1080/01621459.1966.10480879">DOI</a></p></li><li><p>Kruskal, W. H., &amp; Wallis, W. A. (1952). Use of ranks in one-criterion variance analysis. <em>Journal of the American Statistical Association</em>, 47(260), 583-621. <a href="https://doi.org/10.1080/01621459.1952.10483441">DOI</a></p></li><li><p>Lilliefors, H. W. (1967). On the Kolmogorov-Smirnov test for normality with mean and variance unknown. <em>Journal of the American Statistical Association</em>, 62(318), 399-402. <a href="https://doi.org/10.1080/01621459.1967.10482916">DOI</a></p></li><li><p>Ljung, G. M., &amp; Box, G. E. P. (1978). On a measure of lack of fit in time series models. <em>Biometrika</em>, 65(2), 297-303. <a href="https://doi.org/10.1093/biomet/65.2.297">DOI</a></p></li><li><p>Lo, A. W., &amp; MacKinlay, A. C. (1988). Stock market prices do not follow random walks: Evidence from a simple specification test. <em>Review of Financial Studies</em>, 1(1), 41-66. <a href="https://doi.org/10.1093/rfs/1.1.41">DOI</a></p></li><li><p>Lutkepohl, H. (2005). <em>New Introduction to Multiple Time Series Analysis</em>. Berlin: Springer. ISBN 978-3-540-40172-8.</p></li><li><p>Mann, H. B., &amp; Whitney, D. R. (1947). On a test of whether one of two random variables is stochastically larger than the other. <em>The Annals of Mathematical Statistics</em>, 18(1), 50-60. <a href="https://doi.org/10.1214/aoms/1177730491">DOI</a></p></li><li><p>Mardia, K. V. (1970). Measures of multivariate skewness and kurtosis with applications. <em>Biometrika</em>, 57(3), 519-530. <a href="https://doi.org/10.1093/biomet/57.3.519">DOI</a></p></li><li><p>Marsaglia, G., Tsang, W. W., &amp; Wang, J. (2003). Evaluating Kolmogorov&#39;s distribution. <em>Journal of Statistical Software</em>, 8(18), 1-4. <a href="https://doi.org/10.18637/jss.v008.i18">DOI</a></p></li><li><p>McCracken, M. W., &amp; Ng, S. (2016). FRED-MD: A monthly database for macroeconomic research. <em>Journal of Business &amp; Economic Statistics</em>, 34(4), 574-589. <a href="https://doi.org/10.1080/07350015.2015.1086655">DOI</a></p></li><li><p>Rao, C. R. (1948). Large sample tests of statistical hypotheses concerning several parameters with applications to problems of estimation. <em>Mathematical Proceedings of the Cambridge Philosophical Society</em>, 44(1), 50-57. <a href="https://doi.org/10.1017/S0305004100023987">DOI</a></p></li><li><p>Spearman, C. (1904). The proof and measurement of association between two things. <em>The American Journal of Psychology</em>, 15(1), 72-101. <a href="https://doi.org/10.2307/1412159">DOI</a></p></li><li><p>Stephens, M. A. (1974). EDF statistics for goodness of fit and some comparisons. <em>Journal of the American Statistical Association</em>, 69(347), 730-737. <a href="https://doi.org/10.1080/01621459.1974.10480196">DOI</a></p></li><li><p>van der Waerden, B. L. (1952). Order tests for the two-sample problem and their power. <em>Indagationes Mathematicae</em>, 14, 453-458.</p></li><li><p>Watson, G. S. (1961). Goodness-of-fit tests on a circle. <em>Biometrika</em>, 48(1/2), 109-114. <a href="https://doi.org/10.1093/biomet/48.1-2.109">DOI</a></p></li><li><p>Wilcoxon, F. (1945). Individual comparisons by ranking methods. <em>Biometrics Bulletin</em>, 1(6), 80-83. <a href="https://doi.org/10.2307/3001968">DOI</a></p></li><li><p>Wilks, S. S. (1938). The large-sample distribution of the likelihood ratio for testing composite hypotheses. <em>Annals of Mathematical Statistics</em>, 9(1), 60-62. <a href="https://doi.org/10.1214/aoms/1177732360">DOI</a></p></li><li><p>Wright, J. H. (2000). Alternative variance-ratio tests using ranks and signs. <em>Journal of Business &amp; Economic Statistics</em>, 18(1), 1-9. <a href="https://doi.org/10.1080/07350015.2000.10524842">DOI</a></p></li></ul></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../tests_panel/">« Panel Tests</a><a class="docs-footer-nextpage" href="../plotting/">Visualization »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.17.0 on <span class="colophon-date" title="Tuesday 8 December 2026 10:14">Tuesday 8 December 2026</span>. Using Julia version 1.13.0.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

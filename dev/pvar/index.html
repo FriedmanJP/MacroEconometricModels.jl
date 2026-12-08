@@ -5,34 +5,30 @@ dep_vars = [&quot;rgdpna&quot;, &quot;emp&quot;, &quot;hc&quot;]
 # Arellano-Bond two-step GMM; collapse the instruments because N is only 38
 model = estimate_pvar(pd, 1; dependent_vars=dep_vars, steps=:twostep,
                       collapse=true, max_lag_endo=6)
-report(model)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">        Panel VAR(1) — FD-GMM
+report(model)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                             Panel VAR(1) — FD-GMM
 
-  Method                      FD-GMM
-  Transformation    First-Difference
-  Steps                      twostep
-  Endogenous vars                  3
-  Lags                             1
-  Parameters                       9
-  Groups                          38
-  Obs/group               28/28.0/28
-  Observations                  1064
-  Instruments        15 (groups: 38)
+  Method                      FD-GMM   Sample (adjusted)                2 – 30
+  Transformation    First-Difference   Groups                               38
+  Steps                      twostep   Obs/group                    28/28.0/28
+  Endogenous vars    rgdpna, emp, hc   Included observations              1064
+  Lags                             1   Parameters                            9
+                                       Instruments             15 (groups: 38)
 
                                    Equation: rgdpna
 
-                Coef.   Std.Err.         z    P&gt;|z|   68% CI Low   68% CI High
+                Coef.   Std.Err.         z     P&gt;|z|   68% CI Low   68% CI High
 
-  L1.rgdpna    0.2513     0.0539    4.6666   &lt;0.001       0.1978        0.3049   ***
-  L1.emp      -0.1237     0.0778   -1.5894    0.112      -0.2011       -0.0463
-  L1.hc        1.0148     0.5364    1.8918   0.0585       0.4814        1.5483   *
+  L1.rgdpna    0.2513     0.0539    4.6666   &lt;0.0001       0.1978        0.3049   ***
+  L1.emp      -0.1237     0.0778   -1.5894    0.1120      -0.2011       -0.0463
+  L1.hc        1.0148     0.5364    1.8918    0.0585       0.4814        1.5483   *
 
-                                   Equation: emp
+                                    Equation: emp
 
-               Coef.   Std.Err.        z    P&gt;|z|   68% CI Low   68% CI High
+               Coef.   Std.Err.        z     P&gt;|z|   68% CI Low   68% CI High
 
-  L1.rgdpna   0.1969     0.0503   3.9180   &lt;0.001       0.1469        0.2469   ***
-  L1.emp      0.0913     0.1045   0.8737   0.3823      -0.0126        0.1951
-  L1.hc       0.0178     0.3527   0.0506   0.9597      -0.3329        0.3686
+  L1.rgdpna   0.1969     0.0503   3.9180   &lt;0.0001       0.1469        0.2469   ***
+  L1.emp      0.0913     0.1045   0.8737    0.3823      -0.0126        0.1951
+  L1.hc       0.0178     0.3527   0.0506    0.9597      -0.3329        0.3686
 
                                    Equation: hc
 
@@ -40,73 +36,69 @@ report(model)</code></pre><pre class="documenter-example-output"><code class="no
 
   L1.rgdpna   -0.0003     0.0035   -0.0995   0.9208      -0.0038        0.0031
   L1.emp      -0.0110     0.0071   -1.5560   0.1197      -0.0181       -0.0040
-  L1.hc        0.2804     0.1850    1.5160   0.1295       0.0965        0.4644</code></pre><p><strong>Recipe 2: System GMM (Blundell-Bond)</strong></p><pre><code class="language-julia hljs"># System GMM adds level equations instrumented by lagged differences
+  L1.hc        0.2804     0.1850    1.5160   0.1295       0.0965        0.4644
+
+Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p><strong>Recipe 2: System GMM (Blundell-Bond)</strong></p><pre><code class="language-julia hljs"># System GMM adds level equations instrumented by lagged differences
 model_sys = estimate_pvar(pd, 1; dependent_vars=dep_vars, system_instruments=true,
                           steps=:twostep, collapse=true, max_lag_endo=6)
-report(model_sys)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">      Panel VAR(1) — System GMM
+report(model_sys)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                           Panel VAR(1) — System GMM
 
-  Method                  System GMM
-  Transformation    First-Difference
-  Steps                      twostep
-  Endogenous vars                  3
-  Lags                             1
-  Parameters                       9
-  Groups                          38
-  Obs/group               56/56.0/56
-  Observations                  2128
-  Instruments        19 (groups: 38)
+  Method                  System GMM   Sample (adjusted)                2 – 30
+  Transformation    First-Difference   Groups                               38
+  Steps                      twostep   Obs/group                    56/56.0/56
+  Endogenous vars    rgdpna, emp, hc   Included observations              2128
+  Lags                             1   Parameters                            9
+                                       Instruments             19 (groups: 38)
 
                                    Equation: rgdpna
 
-                Coef.   Std.Err.         z    P&gt;|z|   68% CI Low   68% CI High
+                Coef.   Std.Err.         z     P&gt;|z|   68% CI Low   68% CI High
 
-  L1.rgdpna    0.2952     0.0850    3.4730   &lt;0.001       0.2107        0.3797   ***
-  L1.emp      -0.0796     0.1087   -0.7319   0.4642      -0.1877        0.0285
-  L1.hc        3.0713     0.3606    8.5166   &lt;0.001       2.7127        3.4299   ***
-
-                                   Equation: emp
-
-               Coef.   Std.Err.        z    P&gt;|z|   68% CI Low   68% CI High
-
-  L1.rgdpna   0.2276     0.0505   4.5105   &lt;0.001       0.1774        0.2777   ***
-  L1.emp      0.1153     0.0869   1.3279   0.1842       0.0290        0.2017
-  L1.hc       0.7390     0.2805   2.6343   0.0084       0.4600        1.0179   ***
-
-                                    Equation: hc
-
-               Coef.   Std.Err.         z    P&gt;|z|   68% CI Low   68% CI High
-
-  L1.rgdpna   0.0148     0.0114    1.2987    0.194       0.0035        0.0261
-  L1.emp      0.0089     0.0080    1.1120   0.2662       0.0009        0.0168
-  L1.hc       0.9092     0.0618   14.7056   &lt;0.001       0.8477        0.9707   ***</code></pre><p><strong>Recipe 3: Fixed-effects OLS</strong></p><pre><code class="language-julia hljs"># Within estimator with cluster-robust SEs
-model_fe = estimate_pvar_feols(pd, 1; dependent_vars=dep_vars)
-report(model_fe)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">        Panel VAR(1) — FE-OLS
-
-  Method                      FE-OLS
-  Transformation    Within Demeaning
-  Steps                            —
-  Endogenous vars                  3
-  Lags                             1
-  Parameters                       9
-  Groups                          38
-  Obs/group               29/29.0/29
-  Observations                  1102
-
-                                   Equation: rgdpna
-
-                Coef.   Std.Err.         z    P&gt;|z|   68% CI Low   68% CI High
-
-  L1.rgdpna    0.2486     0.0605    4.1102   &lt;0.001       0.1885        0.3088   ***
-  L1.emp      -0.1957     0.0870   -2.2494   0.0245      -0.2822       -0.1092   **
-  L1.hc        0.1701     0.3184    0.5341   0.5932      -0.1466        0.4867
+  L1.rgdpna    0.2952     0.0850    3.4730    0.0005       0.2107        0.3797   ***
+  L1.emp      -0.0796     0.1087   -0.7319    0.4642      -0.1877        0.0285
+  L1.hc        3.0713     0.3606    8.5166   &lt;0.0001       2.7127        3.4299   ***
 
                                     Equation: emp
 
-                Coef.   Std.Err.         z    P&gt;|z|   68% CI Low   68% CI High
+               Coef.   Std.Err.        z     P&gt;|z|   68% CI Low   68% CI High
 
-  L1.rgdpna    0.1865     0.0350    5.3310   &lt;0.001       0.1517        0.2213   ***
-  L1.emp       0.0895     0.0676    1.3226    0.186       0.0222        0.1567
-  L1.hc       -0.2635     0.2006   -1.3133   0.1891      -0.4630       -0.0640
+  L1.rgdpna   0.2276     0.0505   4.5105   &lt;0.0001       0.1774        0.2777   ***
+  L1.emp      0.1153     0.0869   1.3279    0.1842       0.0290        0.2017
+  L1.hc       0.7390     0.2805   2.6343    0.0084       0.4600        1.0179   ***
+
+                                     Equation: hc
+
+               Coef.   Std.Err.         z     P&gt;|z|   68% CI Low   68% CI High
+
+  L1.rgdpna   0.0148     0.0114    1.2987    0.1940       0.0035        0.0261
+  L1.emp      0.0089     0.0080    1.1120    0.2662       0.0009        0.0168
+  L1.hc       0.9092     0.0618   14.7056   &lt;0.0001       0.8477        0.9707   ***
+
+Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p><strong>Recipe 3: Fixed-effects OLS</strong></p><pre><code class="language-julia hljs"># Within estimator with cluster-robust SEs
+model_fe = estimate_pvar_feols(pd, 1; dependent_vars=dep_vars)
+report(model_fe)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                           Panel VAR(1) — FE-OLS
+
+  Method                      FE-OLS   Sample (adjusted)           2 – 30
+  Transformation    Within Demeaning   Groups                          38
+  Steps                            —   Obs/group               29/29.0/29
+  Endogenous vars    rgdpna, emp, hc   Included observations         1102
+  Lags                             1   Parameters                       9
+
+                                   Equation: rgdpna
+
+                Coef.   Std.Err.         z     P&gt;|z|   68% CI Low   68% CI High
+
+  L1.rgdpna    0.2486     0.0605    4.1102   &lt;0.0001       0.1885        0.3088   ***
+  L1.emp      -0.1957     0.0870   -2.2494    0.0245      -0.2822       -0.1092   **
+  L1.hc        0.1701     0.3184    0.5341    0.5932      -0.1466        0.4867
+
+                                     Equation: emp
+
+                Coef.   Std.Err.         z     P&gt;|z|   68% CI Low   68% CI High
+
+  L1.rgdpna    0.1865     0.0350    5.3310   &lt;0.0001       0.1517        0.2213   ***
+  L1.emp       0.0895     0.0676    1.3226    0.1860       0.0222        0.1567
+  L1.hc       -0.2635     0.2006   -1.3133    0.1891      -0.4630       -0.0640
 
                                     Equation: hc
 
@@ -114,16 +106,26 @@ report(model_fe)</code></pre><pre class="documenter-example-output"><code class=
 
   L1.rgdpna    0.0068     0.0035    1.9461   0.0516       0.0033        0.0102   *
   L1.emp      -0.0119     0.0076   -1.5657   0.1174      -0.0194       -0.0043
-  L1.hc        0.3495     0.1653    2.1144   0.0345       0.1851        0.5139   **</code></pre><p><strong>Recipe 4: Specification tests and lag selection</strong></p><pre><code class="language-julia hljs"># Hansen J-test for overidentifying restrictions
-j = pvar_hansen_j(model)
-report(j)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">             Hansen J-test
+  L1.hc        0.3495     0.1653    2.1144   0.0345       0.1851        0.5139   **
 
-  Test                   Hansen J-test
-  Statistic                    55.8422
-  P-value                       0.0185
-  DF                                36
-  Instruments (system)              45
-  Parameters (system)                9</code></pre><pre><code class="language-julia hljs"># Andrews-Lu MMSC across candidate lag orders
+Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p><strong>Recipe 4: Specification tests and lag selection</strong></p><pre><code class="language-julia hljs"># Hansen J-test for overidentifying restrictions
+j = pvar_hansen_j(model)
+report(j)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                              Hansen J-test
+
+  Null hypothesis (H₀)   All overidentifying moment conditions are valid
+  Alternative (H₁)                    Some moment conditions are invalid
+  Instruments (system)                                                45
+  Parameters (system)                                                  9
+
+                          Results
+
+  Test Statistic                               55.8422 **
+  Distribution                                     χ²(36)
+  P-value                                          0.0185
+  Degrees of freedom                                   36
+  Conclusion           Reject H₀ at 5% significance level
+
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><pre><code class="language-julia hljs"># Andrews-Lu MMSC across candidate lag orders
 sel = pvar_lag_selection(pd, 4; dependent_vars=dep_vars,
                          collapse=true, max_lag_endo=6)
 (best_bic = sel.best_bic, best_aic = sel.best_aic, best_hqic = sel.best_hqic)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(best_bic = 1, best_aic = 4, best_hqic = 4)</code></pre><p><strong>Recipe 5: Structural analysis with bootstrap CIs</strong></p><pre><code class="language-julia hljs"># Orthogonalized IRFs and FEVD
@@ -168,69 +170,63 @@ m3 = estimate_pvar(pd, 1; dependent_vars=dep_vars, transformation=:fod,
  twostep = round(model.Phi[1, 1], digits=4),
  fod     = round(m3.Phi[1, 1], digits=4))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(onestep = 0.3164, twostep = 0.2513, fod = 0.2695)</code></pre><p>The three estimates of the own-persistence coefficient on GDP growth bracket each other closely: 0.3164 one-step, 0.2513 two-step, and 0.2695 under forward orthogonal deviations. One-step and two-step differ only in the weighting matrix, so a gap of this size is ordinary sampling variation rather than a specification difference; the two-step version is the efficient one and is the default. The forward orthogonal deviations (FOD) transformation subtracts the mean of all <em>future</em> observations instead of the previous one, which preserves orthogonality of the transformed errors and — unlike first-differencing — does not lose an observation at every internal gap, making it the better choice on unbalanced panels.</p><h3 id="System-GMM-(Blundell-Bond)"><a class="docs-heading-anchor" href="#System-GMM-(Blundell-Bond)">System GMM (Blundell-Bond)</a><a id="System-GMM-(Blundell-Bond)-1"></a><a class="docs-heading-anchor-permalink" href="#System-GMM-(Blundell-Bond)" title="Permalink"></a></h3><p>System GMM adds level equations instrumented by lagged <strong>differences</strong>, improving efficiency when the data are persistent (Blundell &amp; Bond 1998):</p><p class="math-container">\[\underbrace{\begin{pmatrix} \Delta \mathbf{y}_{i,t} \\ \mathbf{y}_{i,t} \end{pmatrix}}_{\text{stacked}} = \mathbf{X}_{i,t} \, \boldsymbol{\Phi} + \begin{pmatrix} \Delta \boldsymbol{\varepsilon}_{i,t} \\ \boldsymbol{\varepsilon}_{i,t} \end{pmatrix}\]</p><p>where:</p><ul><li>The top block uses lagged levels <span>$\mathbf{y}_{i,t-2}, \ldots$</span> as instruments (as in FD-GMM)</li><li>The bottom block uses lagged differences <span>$\Delta \mathbf{y}_{i,t-1}$</span> as instruments for the level equation</li></ul><pre><code class="language-julia hljs">m_sys = estimate_pvar(pd, 1; dependent_vars=dep_vars, system_instruments=true,
                       steps=:twostep, collapse=true, max_lag_endo=6)
-report(m_sys)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">      Panel VAR(1) — System GMM
+report(m_sys)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                           Panel VAR(1) — System GMM
 
-  Method                  System GMM
-  Transformation    First-Difference
-  Steps                      twostep
-  Endogenous vars                  3
-  Lags                             1
-  Parameters                       9
-  Groups                          38
-  Obs/group               56/56.0/56
-  Observations                  2128
-  Instruments        19 (groups: 38)
+  Method                  System GMM   Sample (adjusted)                2 – 30
+  Transformation    First-Difference   Groups                               38
+  Steps                      twostep   Obs/group                    56/56.0/56
+  Endogenous vars    rgdpna, emp, hc   Included observations              2128
+  Lags                             1   Parameters                            9
+                                       Instruments             19 (groups: 38)
 
                                    Equation: rgdpna
 
-                Coef.   Std.Err.         z    P&gt;|z|   68% CI Low   68% CI High
+                Coef.   Std.Err.         z     P&gt;|z|   68% CI Low   68% CI High
 
-  L1.rgdpna    0.2952     0.0850    3.4730   &lt;0.001       0.2107        0.3797   ***
-  L1.emp      -0.0796     0.1087   -0.7319   0.4642      -0.1877        0.0285
-  L1.hc        3.0713     0.3606    8.5166   &lt;0.001       2.7127        3.4299   ***
-
-                                   Equation: emp
-
-               Coef.   Std.Err.        z    P&gt;|z|   68% CI Low   68% CI High
-
-  L1.rgdpna   0.2276     0.0505   4.5105   &lt;0.001       0.1774        0.2777   ***
-  L1.emp      0.1153     0.0869   1.3279   0.1842       0.0290        0.2017
-  L1.hc       0.7390     0.2805   2.6343   0.0084       0.4600        1.0179   ***
-
-                                    Equation: hc
-
-               Coef.   Std.Err.         z    P&gt;|z|   68% CI Low   68% CI High
-
-  L1.rgdpna   0.0148     0.0114    1.2987    0.194       0.0035        0.0261
-  L1.emp      0.0089     0.0080    1.1120   0.2662       0.0009        0.0168
-  L1.hc       0.9092     0.0618   14.7056   &lt;0.001       0.8477        0.9707   ***</code></pre><p>Adding the level equations doubles the effective sample from 1064 to 2128 observations and raises the instrument count only from 15 to 19, which is why system GMM is the standard remedy for weak instruments under persistence. Its estimates diverge sharply from FD-GMM on the human-capital equation: own-persistence rises from 0.2804 (insignificant) to 0.9092 (<span>$z = 14.71$</span>), and the GDP equation&#39;s loading on lagged human capital jumps from 1.0148 to 3.0713. That divergence is itself diagnostic — human-capital growth is highly persistent, exactly the case where lagged levels are weak instruments for differences and the extra level moments carry most of the identification. It is also the case where the additional assumption bites hardest: system GMM requires that first differences be uncorrelated with the fixed effects (mean stationarity), and a large FD/system gap should prompt a Hansen J on the system moments before the level results are believed.</p><h3 id="Keyword-Arguments"><a class="docs-heading-anchor" href="#Keyword-Arguments">Keyword Arguments</a><a id="Keyword-Arguments-1"></a><a class="docs-heading-anchor-permalink" href="#Keyword-Arguments" title="Permalink"></a></h3><table><tr><th style="text-align: right">Keyword</th><th style="text-align: right">Type</th><th style="text-align: right">Default</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>dependent_vars</code></td><td style="text-align: right"><code>Union{Vector{String},Nothing}</code></td><td style="text-align: right"><code>nothing</code></td><td style="text-align: right">Endogenous variable names (<code>nothing</code> = all columns)</td></tr><tr><td style="text-align: right"><code>predet_vars</code></td><td style="text-align: right"><code>Vector{String}</code></td><td style="text-align: right"><code>String[]</code></td><td style="text-align: right">Predetermined variable names</td></tr><tr><td style="text-align: right"><code>exog_vars</code></td><td style="text-align: right"><code>Vector{String}</code></td><td style="text-align: right"><code>String[]</code></td><td style="text-align: right">Strictly exogenous variable names</td></tr><tr><td style="text-align: right"><code>transformation</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:fd</code></td><td style="text-align: right"><code>:fd</code> (first-difference) or <code>:fod</code> (forward orthogonal deviations)</td></tr><tr><td style="text-align: right"><code>steps</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:twostep</code></td><td style="text-align: right"><code>:onestep</code>, <code>:twostep</code>, or <code>:mstep</code> (iterated)</td></tr><tr><td style="text-align: right"><code>system_instruments</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right"><code>false</code></td><td style="text-align: right">Use System GMM (Blundell-Bond)</td></tr><tr><td style="text-align: right"><code>system_constant</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right"><code>true</code></td><td style="text-align: right">Include constant in level equation (System GMM)</td></tr><tr><td style="text-align: right"><code>min_lag_endo</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>2</code></td><td style="text-align: right">Minimum instrument lag for endogenous variables</td></tr><tr><td style="text-align: right"><code>max_lag_endo</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>99</code></td><td style="text-align: right">Maximum instrument lag (99 = all available)</td></tr><tr><td style="text-align: right"><code>collapse</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right"><code>false</code></td><td style="text-align: right">Collapse instruments to limit proliferation</td></tr><tr><td style="text-align: right"><code>pca_instruments</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right"><code>false</code></td><td style="text-align: right">Apply PCA reduction to instruments</td></tr><tr><td style="text-align: right"><code>pca_max_components</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>0</code></td><td style="text-align: right">Maximum PCA components (0 = auto)</td></tr><tr><td style="text-align: right"><code>max_iter</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>100</code></td><td style="text-align: right">Maximum iterations for iterated GMM</td></tr></table><h3 id="Return-Value"><a class="docs-heading-anchor" href="#Return-Value">Return Value</a><a id="Return-Value-1"></a><a class="docs-heading-anchor-permalink" href="#Return-Value" title="Permalink"></a></h3><table><tr><th style="text-align: right">Field</th><th style="text-align: right">Type</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>Phi</code></td><td style="text-align: right"><code>Matrix{T}</code></td><td style="text-align: right"><span>$m \times K$</span> coefficient matrix</td></tr><tr><td style="text-align: right"><code>Sigma</code></td><td style="text-align: right"><code>Matrix{T}</code></td><td style="text-align: right"><span>$m \times m$</span> residual covariance</td></tr><tr><td style="text-align: right"><code>se</code></td><td style="text-align: right"><code>Matrix{T}</code></td><td style="text-align: right">Robust standard errors (same shape as <code>Phi</code>)</td></tr><tr><td style="text-align: right"><code>pvalues</code></td><td style="text-align: right"><code>Matrix{T}</code></td><td style="text-align: right">P-values (same shape as <code>Phi</code>)</td></tr><tr><td style="text-align: right"><code>m</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Number of endogenous variables</td></tr><tr><td style="text-align: right"><code>p</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Number of lags</td></tr><tr><td style="text-align: right"><code>varnames</code></td><td style="text-align: right"><code>Vector{String}</code></td><td style="text-align: right">Endogenous variable names</td></tr><tr><td style="text-align: right"><code>method</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:fd_gmm</code>, <code>:system_gmm</code>, or <code>:fe_ols</code></td></tr><tr><td style="text-align: right"><code>transformation</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:fd</code>, <code>:fod</code>, or <code>:demean</code></td></tr><tr><td style="text-align: right"><code>steps</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:onestep</code>, <code>:twostep</code>, or <code>:mstep</code></td></tr><tr><td style="text-align: right"><code>n_predet</code> / <code>n_exog</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Counts of predetermined and strictly exogenous regressors</td></tr><tr><td style="text-align: right"><code>predet_names</code> / <code>exog_names</code></td><td style="text-align: right"><code>Vector{String}</code></td><td style="text-align: right">Their names</td></tr><tr><td style="text-align: right"><code>system_constant</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right">Whether the level equation carries a constant</td></tr><tr><td style="text-align: right"><code>n_groups</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Number of panel groups</td></tr><tr><td style="text-align: right"><code>n_periods</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Number of distinct time periods</td></tr><tr><td style="text-align: right"><code>n_obs</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Total effective observations</td></tr><tr><td style="text-align: right"><code>obs_per_group</code></td><td style="text-align: right"><code>NamedTuple</code></td><td style="text-align: right"><code>(min, avg, max)</code> observations per group</td></tr><tr><td style="text-align: right"><code>n_instruments</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Number of moment conditions</td></tr><tr><td style="text-align: right"><code>instruments</code></td><td style="text-align: right"><code>Vector{Matrix{T}}</code></td><td style="text-align: right">Per-group instrument blocks</td></tr><tr><td style="text-align: right"><code>weighting_matrix</code></td><td style="text-align: right"><code>Matrix{T}</code></td><td style="text-align: right">GMM weighting matrix used</td></tr><tr><td style="text-align: right"><code>coef_vcov</code></td><td style="text-align: right"><code>Vector{Matrix{T}}</code></td><td style="text-align: right">Per-equation <span>$K \times K$</span> coefficient covariance</td></tr><tr><td style="text-align: right"><code>data</code></td><td style="text-align: right"><code>PanelData{T}</code></td><td style="text-align: right">The panel the model was fitted on</td></tr></table><p><code>StatsAPI</code> accessors are defined: <code>coef(m)</code> returns <code>vec(m.Phi)</code>, <code>stderror(m)</code> returns <code>vec(m.se)</code>, and <code>vcov(m)</code> assembles the block-diagonal coefficient covariance from <code>coef_vcov</code>.</p><hr/><h2 id="Fixed-Effects-OLS"><a class="docs-heading-anchor" href="#Fixed-Effects-OLS">Fixed-Effects OLS</a><a id="Fixed-Effects-OLS-1"></a><a class="docs-heading-anchor-permalink" href="#Fixed-Effects-OLS" title="Permalink"></a></h2><p>For panels with large <span>$T$</span>, the within (FE-OLS) estimator provides a simpler alternative. The estimator demeans each entity&#39;s data (removing <span>$\boldsymbol{\mu}_i$</span>) and runs pooled OLS on the stacked system with cluster-robust standard errors at the group level:</p><pre><code class="language-julia hljs">m_fe = estimate_pvar_feols(pd, 1; dependent_vars=dep_vars)
-report(m_fe)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">        Panel VAR(1) — FE-OLS
-
-  Method                      FE-OLS
-  Transformation    Within Demeaning
-  Steps                            —
-  Endogenous vars                  3
-  Lags                             1
-  Parameters                       9
-  Groups                          38
-  Obs/group               29/29.0/29
-  Observations                  1102
-
-                                   Equation: rgdpna
-
-                Coef.   Std.Err.         z    P&gt;|z|   68% CI Low   68% CI High
-
-  L1.rgdpna    0.2486     0.0605    4.1102   &lt;0.001       0.1885        0.3088   ***
-  L1.emp      -0.1957     0.0870   -2.2494   0.0245      -0.2822       -0.1092   **
-  L1.hc        0.1701     0.3184    0.5341   0.5932      -0.1466        0.4867
+  L1.rgdpna    0.2952     0.0850    3.4730    0.0005       0.2107        0.3797   ***
+  L1.emp      -0.0796     0.1087   -0.7319    0.4642      -0.1877        0.0285
+  L1.hc        3.0713     0.3606    8.5166   &lt;0.0001       2.7127        3.4299   ***
 
                                     Equation: emp
 
-                Coef.   Std.Err.         z    P&gt;|z|   68% CI Low   68% CI High
+               Coef.   Std.Err.        z     P&gt;|z|   68% CI Low   68% CI High
 
-  L1.rgdpna    0.1865     0.0350    5.3310   &lt;0.001       0.1517        0.2213   ***
-  L1.emp       0.0895     0.0676    1.3226    0.186       0.0222        0.1567
-  L1.hc       -0.2635     0.2006   -1.3133   0.1891      -0.4630       -0.0640
+  L1.rgdpna   0.2276     0.0505   4.5105   &lt;0.0001       0.1774        0.2777   ***
+  L1.emp      0.1153     0.0869   1.3279    0.1842       0.0290        0.2017
+  L1.hc       0.7390     0.2805   2.6343    0.0084       0.4600        1.0179   ***
+
+                                     Equation: hc
+
+               Coef.   Std.Err.         z     P&gt;|z|   68% CI Low   68% CI High
+
+  L1.rgdpna   0.0148     0.0114    1.2987    0.1940       0.0035        0.0261
+  L1.emp      0.0089     0.0080    1.1120    0.2662       0.0009        0.0168
+  L1.hc       0.9092     0.0618   14.7056   &lt;0.0001       0.8477        0.9707   ***
+
+Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>Adding the level equations doubles the effective sample from 1064 to 2128 observations and raises the instrument count only from 15 to 19, which is why system GMM is the standard remedy for weak instruments under persistence. Its estimates diverge sharply from FD-GMM on the human-capital equation: own-persistence rises from 0.2804 (insignificant) to 0.9092 (<span>$z = 14.71$</span>), and the GDP equation&#39;s loading on lagged human capital jumps from 1.0148 to 3.0713. That divergence is itself diagnostic — human-capital growth is highly persistent, exactly the case where lagged levels are weak instruments for differences and the extra level moments carry most of the identification. It is also the case where the additional assumption bites hardest: system GMM requires that first differences be uncorrelated with the fixed effects (mean stationarity), and a large FD/system gap should prompt a Hansen J on the system moments before the level results are believed.</p><h3 id="Keyword-Arguments"><a class="docs-heading-anchor" href="#Keyword-Arguments">Keyword Arguments</a><a id="Keyword-Arguments-1"></a><a class="docs-heading-anchor-permalink" href="#Keyword-Arguments" title="Permalink"></a></h3><table><tr><th style="text-align: right">Keyword</th><th style="text-align: right">Type</th><th style="text-align: right">Default</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>dependent_vars</code></td><td style="text-align: right"><code>Union{Vector{String},Nothing}</code></td><td style="text-align: right"><code>nothing</code></td><td style="text-align: right">Endogenous variable names (<code>nothing</code> = all columns)</td></tr><tr><td style="text-align: right"><code>predet_vars</code></td><td style="text-align: right"><code>Vector{String}</code></td><td style="text-align: right"><code>String[]</code></td><td style="text-align: right">Predetermined variable names</td></tr><tr><td style="text-align: right"><code>exog_vars</code></td><td style="text-align: right"><code>Vector{String}</code></td><td style="text-align: right"><code>String[]</code></td><td style="text-align: right">Strictly exogenous variable names</td></tr><tr><td style="text-align: right"><code>transformation</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:fd</code></td><td style="text-align: right"><code>:fd</code> (first-difference) or <code>:fod</code> (forward orthogonal deviations)</td></tr><tr><td style="text-align: right"><code>steps</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:twostep</code></td><td style="text-align: right"><code>:onestep</code>, <code>:twostep</code>, or <code>:mstep</code> (iterated)</td></tr><tr><td style="text-align: right"><code>system_instruments</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right"><code>false</code></td><td style="text-align: right">Use System GMM (Blundell-Bond)</td></tr><tr><td style="text-align: right"><code>system_constant</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right"><code>true</code></td><td style="text-align: right">Include constant in level equation (System GMM)</td></tr><tr><td style="text-align: right"><code>min_lag_endo</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>2</code></td><td style="text-align: right">Minimum instrument lag for endogenous variables</td></tr><tr><td style="text-align: right"><code>max_lag_endo</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>99</code></td><td style="text-align: right">Maximum instrument lag (99 = all available)</td></tr><tr><td style="text-align: right"><code>collapse</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right"><code>false</code></td><td style="text-align: right">Collapse instruments to limit proliferation</td></tr><tr><td style="text-align: right"><code>pca_instruments</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right"><code>false</code></td><td style="text-align: right">Apply PCA reduction to instruments</td></tr><tr><td style="text-align: right"><code>pca_max_components</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>0</code></td><td style="text-align: right">Maximum PCA components (0 = auto)</td></tr><tr><td style="text-align: right"><code>max_iter</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>100</code></td><td style="text-align: right">Maximum iterations for iterated GMM</td></tr></table><h3 id="Return-Value"><a class="docs-heading-anchor" href="#Return-Value">Return Value</a><a id="Return-Value-1"></a><a class="docs-heading-anchor-permalink" href="#Return-Value" title="Permalink"></a></h3><table><tr><th style="text-align: right">Field</th><th style="text-align: right">Type</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>Phi</code></td><td style="text-align: right"><code>Matrix{T}</code></td><td style="text-align: right"><span>$m \times K$</span> coefficient matrix</td></tr><tr><td style="text-align: right"><code>Sigma</code></td><td style="text-align: right"><code>Matrix{T}</code></td><td style="text-align: right"><span>$m \times m$</span> residual covariance</td></tr><tr><td style="text-align: right"><code>se</code></td><td style="text-align: right"><code>Matrix{T}</code></td><td style="text-align: right">Robust standard errors (same shape as <code>Phi</code>)</td></tr><tr><td style="text-align: right"><code>pvalues</code></td><td style="text-align: right"><code>Matrix{T}</code></td><td style="text-align: right">P-values (same shape as <code>Phi</code>)</td></tr><tr><td style="text-align: right"><code>m</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Number of endogenous variables</td></tr><tr><td style="text-align: right"><code>p</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Number of lags</td></tr><tr><td style="text-align: right"><code>varnames</code></td><td style="text-align: right"><code>Vector{String}</code></td><td style="text-align: right">Endogenous variable names</td></tr><tr><td style="text-align: right"><code>method</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:fd_gmm</code>, <code>:system_gmm</code>, or <code>:fe_ols</code></td></tr><tr><td style="text-align: right"><code>transformation</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:fd</code>, <code>:fod</code>, or <code>:demean</code></td></tr><tr><td style="text-align: right"><code>steps</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:onestep</code>, <code>:twostep</code>, or <code>:mstep</code></td></tr><tr><td style="text-align: right"><code>n_predet</code> / <code>n_exog</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Counts of predetermined and strictly exogenous regressors</td></tr><tr><td style="text-align: right"><code>predet_names</code> / <code>exog_names</code></td><td style="text-align: right"><code>Vector{String}</code></td><td style="text-align: right">Their names</td></tr><tr><td style="text-align: right"><code>system_constant</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right">Whether the level equation carries a constant</td></tr><tr><td style="text-align: right"><code>n_groups</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Number of panel groups</td></tr><tr><td style="text-align: right"><code>n_periods</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Number of distinct time periods</td></tr><tr><td style="text-align: right"><code>n_obs</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Total effective observations</td></tr><tr><td style="text-align: right"><code>obs_per_group</code></td><td style="text-align: right"><code>NamedTuple</code></td><td style="text-align: right"><code>(min, avg, max)</code> observations per group</td></tr><tr><td style="text-align: right"><code>n_instruments</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Number of moment conditions</td></tr><tr><td style="text-align: right"><code>instruments</code></td><td style="text-align: right"><code>Vector{Matrix{T}}</code></td><td style="text-align: right">Per-group instrument blocks</td></tr><tr><td style="text-align: right"><code>weighting_matrix</code></td><td style="text-align: right"><code>Matrix{T}</code></td><td style="text-align: right">GMM weighting matrix used</td></tr><tr><td style="text-align: right"><code>coef_vcov</code></td><td style="text-align: right"><code>Vector{Matrix{T}}</code></td><td style="text-align: right">Per-equation <span>$K \times K$</span> coefficient covariance</td></tr><tr><td style="text-align: right"><code>data</code></td><td style="text-align: right"><code>PanelData{T}</code></td><td style="text-align: right">The panel the model was fitted on</td></tr></table><p><code>StatsAPI</code> accessors are defined: <code>coef(m)</code> returns <code>vec(m.Phi)</code>, <code>stderror(m)</code> returns <code>vec(m.se)</code>, and <code>vcov(m)</code> assembles the block-diagonal coefficient covariance from <code>coef_vcov</code>.</p><hr/><h2 id="Fixed-Effects-OLS"><a class="docs-heading-anchor" href="#Fixed-Effects-OLS">Fixed-Effects OLS</a><a id="Fixed-Effects-OLS-1"></a><a class="docs-heading-anchor-permalink" href="#Fixed-Effects-OLS" title="Permalink"></a></h2><p>For panels with large <span>$T$</span>, the within (FE-OLS) estimator provides a simpler alternative. The estimator demeans each entity&#39;s data (removing <span>$\boldsymbol{\mu}_i$</span>) and runs pooled OLS on the stacked system with cluster-robust standard errors at the group level:</p><pre><code class="language-julia hljs">m_fe = estimate_pvar_feols(pd, 1; dependent_vars=dep_vars)
+report(m_fe)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                           Panel VAR(1) — FE-OLS
+
+  Method                      FE-OLS   Sample (adjusted)           2 – 30
+  Transformation    Within Demeaning   Groups                          38
+  Steps                            —   Obs/group               29/29.0/29
+  Endogenous vars    rgdpna, emp, hc   Included observations         1102
+  Lags                             1   Parameters                       9
+
+                                   Equation: rgdpna
+
+                Coef.   Std.Err.         z     P&gt;|z|   68% CI Low   68% CI High
+
+  L1.rgdpna    0.2486     0.0605    4.1102   &lt;0.0001       0.1885        0.3088   ***
+  L1.emp      -0.1957     0.0870   -2.2494    0.0245      -0.2822       -0.1092   **
+  L1.hc        0.1701     0.3184    0.5341    0.5932      -0.1466        0.4867
+
+                                     Equation: emp
+
+                Coef.   Std.Err.         z     P&gt;|z|   68% CI Low   68% CI High
+
+  L1.rgdpna    0.1865     0.0350    5.3310   &lt;0.0001       0.1517        0.2213   ***
+  L1.emp       0.0895     0.0676    1.3226    0.1860       0.0222        0.1567
+  L1.hc       -0.2635     0.2006   -1.3133    0.1891      -0.4630       -0.0640
 
                                     Equation: hc
 
@@ -238,7 +234,9 @@ report(m_fe)</code></pre><pre class="documenter-example-output"><code class="noh
 
   L1.rgdpna    0.0068     0.0035    1.9461   0.0516       0.0033        0.0102   *
   L1.emp      -0.0119     0.0076   -1.5657   0.1174      -0.0194       -0.0043
-  L1.hc        0.3495     0.1653    2.1144   0.0345       0.1851        0.5139   **</code></pre><p>On this panel FE-OLS and two-step FD-GMM agree closely on the GDP equation — own-persistence 0.2486 against 0.2513 — which is what the theory predicts once <span>$T$</span> is large enough for the <span>$O(1/T)$</span> Nickell bias to be small. With 29 periods per country the bias is on the order of a few percent, so the within estimator is a reasonable cross-check and its standard errors are noticeably tighter because it uses no instruments. The two disagree more on the human-capital equation (0.3495 against 0.2804), the most persistent series, where GMM&#39;s weak-instrument problem and FE-OLS&#39;s Nickell bias both bite hardest.</p><p>The FE-OLS estimator accepts the same <code>dependent_vars</code>, <code>predet_vars</code>, and <code>exog_vars</code> keywords as the GMM estimator, but none of the instrument keywords, since it uses no instruments. Standard errors are clustered at the group level.</p><hr/><h2 id="Instrument-Management"><a class="docs-heading-anchor" href="#Instrument-Management">Instrument Management</a><a id="Instrument-Management-1"></a><a class="docs-heading-anchor-permalink" href="#Instrument-Management" title="Permalink"></a></h2><p>When the number of instruments is large relative to <span>$N$</span>, standard errors become unreliable and the Hansen J-test loses power. Several options control instrument proliferation:</p><pre><code class="language-julia hljs"># The moment count does not depend on `steps`, so compare with the cheap one-step fit
+  L1.hc        0.3495     0.1653    2.1144   0.0345       0.1851        0.5139   **
+
+Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>On this panel FE-OLS and two-step FD-GMM agree closely on the GDP equation — own-persistence 0.2486 against 0.2513 — which is what the theory predicts once <span>$T$</span> is large enough for the <span>$O(1/T)$</span> Nickell bias to be small. With 29 periods per country the bias is on the order of a few percent, so the within estimator is a reasonable cross-check and its standard errors are noticeably tighter because it uses no instruments. The two disagree more on the human-capital equation (0.3495 against 0.2804), the most persistent series, where GMM&#39;s weak-instrument problem and FE-OLS&#39;s Nickell bias both bite hardest.</p><p>The FE-OLS estimator accepts the same <code>dependent_vars</code>, <code>predet_vars</code>, and <code>exog_vars</code> keywords as the GMM estimator, but none of the instrument keywords, since it uses no instruments. Standard errors are clustered at the group level.</p><hr/><h2 id="Instrument-Management"><a class="docs-heading-anchor" href="#Instrument-Management">Instrument Management</a><a id="Instrument-Management-1"></a><a class="docs-heading-anchor-permalink" href="#Instrument-Management" title="Permalink"></a></h2><p>When the number of instruments is large relative to <span>$N$</span>, standard errors become unreliable and the Hansen J-test loses power. Several options control instrument proliferation:</p><pre><code class="language-julia hljs"># The moment count does not depend on `steps`, so compare with the cheap one-step fit
 counts = map(kw -&gt; estimate_pvar(pd, 1; dependent_vars=dep_vars,
                                  steps=:onestep, kw...).n_instruments,
              [NamedTuple(),                            # defaults: every available lag
@@ -269,7 +267,12 @@ report(stab)</code></pre><pre class="documenter-example-output"><code class="noh
 
   1   0.2651   Inside
   2   0.2651   Inside
-  3   0.1585   Inside</code></pre><p>All three moduli — 0.2651, 0.2651, and 0.1585 — sit well inside the unit circle, so the estimated PVAR is stationary and its impulse responses converge to zero. This is expected: the panel was differenced with <code>apply_tcode(pwt, 5)</code>, so the variables are growth rates rather than levels. A modulus at or above 1 would mean the growth-rate system is itself explosive and would invalidate every IRF and FEVD on this page.</p><pre><code class="language-julia hljs">plot_result(model; view=:stability)</code></pre><iframe src="../assets/plots/pvar_stability.html" style="width:100%;height:420px;border:1px solid #eee;border-radius:8px;" loading="lazy"></iframe><table><tr><th style="text-align: right">Field</th><th style="text-align: right">Type</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>eigenvalues</code></td><td style="text-align: right"><code>Vector{Complex{T}}</code></td><td style="text-align: right">Eigenvalues of companion matrix</td></tr><tr><td style="text-align: right"><code>moduli</code></td><td style="text-align: right"><code>Vector{T}</code></td><td style="text-align: right">Moduli sorted in descending order</td></tr><tr><td style="text-align: right"><code>is_stable</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right"><code>true</code> if all moduli are strictly less than 1</td></tr></table><hr/><h2 id="Bootstrap-Confidence-Intervals"><a class="docs-heading-anchor" href="#Bootstrap-Confidence-Intervals">Bootstrap Confidence Intervals</a><a id="Bootstrap-Confidence-Intervals-1"></a><a class="docs-heading-anchor-permalink" href="#Bootstrap-Confidence-Intervals" title="Permalink"></a></h2><p>Group-level block bootstrap preserves the within-group time structure. For each bootstrap draw, <span>$N$</span> groups are resampled with replacement, the PVAR is re-estimated, and IRFs are computed. Quantile-based confidence intervals are constructed from the bootstrap distribution:</p><div class="admonition is-info" id="One-keyword-the-bootstrap-does-not-inherit-1748949c22dde8ea"><header class="admonition-header">One keyword the bootstrap does not inherit<a class="admonition-anchor" href="#One-keyword-the-bootstrap-does-not-inherit-1748949c22dde8ea" title="Permalink"></a></header><div class="admonition-body"><p><code>pvar_bootstrap_irf</code> re-estimates each draw with the fitted model&#39;s <code>transformation</code>, <code>steps</code>, <code>system_instruments</code>, <code>system_constant</code>, <code>collapse</code>, <code>min_lag_endo</code>, <code>max_lag_endo</code>, <code>pca_instruments</code>, and <code>pca_max_components</code>, so the resampled estimator matches the one being bootstrapped. <code>max_iter</code> is the exception: a <code>steps=:mstep</code> model is re-estimated at the default iteration cap rather than the one it was fitted with.</p></div></div><pre><code class="language-julia hljs">Random.seed!(7)
+  3   0.1585   Inside
+
+          Summary
+
+  Maximum modulus   0.2651
+  Stable               Yes</code></pre><p>All three moduli — 0.2651, 0.2651, and 0.1585 — sit well inside the unit circle, so the estimated PVAR is stationary and its impulse responses converge to zero. This is expected: the panel was differenced with <code>apply_tcode(pwt, 5)</code>, so the variables are growth rates rather than levels. A modulus at or above 1 would mean the growth-rate system is itself explosive and would invalidate every IRF and FEVD on this page.</p><pre><code class="language-julia hljs">plot_result(model; view=:stability)</code></pre><iframe src="../assets/plots/pvar_stability.html" style="width:100%;height:420px;border:1px solid #eee;border-radius:8px;" loading="lazy"></iframe><table><tr><th style="text-align: right">Field</th><th style="text-align: right">Type</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>eigenvalues</code></td><td style="text-align: right"><code>Vector{Complex{T}}</code></td><td style="text-align: right">Eigenvalues of companion matrix</td></tr><tr><td style="text-align: right"><code>moduli</code></td><td style="text-align: right"><code>Vector{T}</code></td><td style="text-align: right">Moduli sorted in descending order</td></tr><tr><td style="text-align: right"><code>is_stable</code></td><td style="text-align: right"><code>Bool</code></td><td style="text-align: right"><code>true</code> if all moduli are strictly less than 1</td></tr></table><hr/><h2 id="Bootstrap-Confidence-Intervals"><a class="docs-heading-anchor" href="#Bootstrap-Confidence-Intervals">Bootstrap Confidence Intervals</a><a id="Bootstrap-Confidence-Intervals-1"></a><a class="docs-heading-anchor-permalink" href="#Bootstrap-Confidence-Intervals" title="Permalink"></a></h2><p>Group-level block bootstrap preserves the within-group time structure. For each bootstrap draw, <span>$N$</span> groups are resampled with replacement, the PVAR is re-estimated, and IRFs are computed. Quantile-based confidence intervals are constructed from the bootstrap distribution:</p><div class="admonition is-info" id="One-keyword-the-bootstrap-does-not-inherit-1748949c22dde8ea"><header class="admonition-header">One keyword the bootstrap does not inherit<a class="admonition-anchor" href="#One-keyword-the-bootstrap-does-not-inherit-1748949c22dde8ea" title="Permalink"></a></header><div class="admonition-body"><p><code>pvar_bootstrap_irf</code> re-estimates each draw with the fitted model&#39;s <code>transformation</code>, <code>steps</code>, <code>system_instruments</code>, <code>system_constant</code>, <code>collapse</code>, <code>min_lag_endo</code>, <code>max_lag_endo</code>, <code>pca_instruments</code>, and <code>pca_max_components</code>, so the resampled estimator matches the one being bootstrapped. <code>max_iter</code> is the exception: a <code>steps=:mstep</code> model is re-estimated at the default iteration cap rather than the one it was fitted with.</p></div></div><pre><code class="language-julia hljs">Random.seed!(7)
 # n_draws=200 is fast for FE-OLS; use 500+ for publication
 boot = pvar_bootstrap_irf(model_fe, 10;
     irf_type=:oirf,   # or :girf
@@ -280,14 +283,22 @@ boot = pvar_bootstrap_irf(model_fe, 10;
 (impact = round(boot.irf[1, 1, 1], digits=4),
  lower  = round(boot.lower[1, 1, 1], digits=4),
  upper  = round(boot.upper[1, 1, 1], digits=4))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(impact = 0.0308, lower = 0.0276, upper = 0.0337)</code></pre><p>The own-impact response of GDP growth is 0.0308 with a 90% interval of <span>$[0.0281, 0.0338]$</span>, comfortably away from zero and closely matching the 0.0314 the GMM fit reports. Because groups rather than observations are resampled, the interval accounts for arbitrary serial correlation within a country while treating countries as exchangeable. The percentile interval is not bias-corrected, so at horizons where the response is near zero the point estimate can fall outside the band — at <span>$h = 2$</span> the point estimate rounds to 0.0000 against an interval of <span>$[-0.0007, 0.0012]$</span>, which is a statement about bootstrap skewness rather than about the data.</p><p>Pass the result to <code>plot_result</code> through the <code>ci</code> keyword to draw the bands on the IRF panel:</p><pre><code class="language-julia hljs">plot_result(model_fe; view=:oirf, H=10, ci=boot)</code></pre><p>The returned named tuple contains <code>boot.irf</code> (point estimate), <code>boot.lower</code> and <code>boot.upper</code> (CI bounds), and <code>boot.draws</code> (all bootstrap draws). All arrays have shape <span>$(H+1) \times m \times m$</span>.</p><table><tr><th style="text-align: right">Keyword</th><th style="text-align: right">Type</th><th style="text-align: right">Default</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>irf_type</code></td><td style="text-align: right"><code>Symbol</code></td><td style="text-align: right"><code>:oirf</code></td><td style="text-align: right"><code>:oirf</code> (orthogonalized) or <code>:girf</code> (generalized)</td></tr><tr><td style="text-align: right"><code>n_draws</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right"><code>500</code></td><td style="text-align: right">Number of bootstrap replications</td></tr><tr><td style="text-align: right"><code>ci</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>0.68</code></td><td style="text-align: right">Confidence level</td></tr><tr><td style="text-align: right"><code>rng</code></td><td style="text-align: right"><code>AbstractRNG</code></td><td style="text-align: right"><code>Random.default_rng()</code></td><td style="text-align: right">Generator for the per-draw seeds</td></tr></table><table><tr><th style="text-align: right">Field</th><th style="text-align: right">Type</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>irf</code></td><td style="text-align: right"><code>Array{T,3}</code></td><td style="text-align: right">Point estimate <span>$(H+1) \times m \times m$</span></td></tr><tr><td style="text-align: right"><code>lower</code></td><td style="text-align: right"><code>Array{T,3}</code></td><td style="text-align: right">Lower CI bound</td></tr><tr><td style="text-align: right"><code>upper</code></td><td style="text-align: right"><code>Array{T,3}</code></td><td style="text-align: right">Upper CI bound</td></tr><tr><td style="text-align: right"><code>draws</code></td><td style="text-align: right"><code>Array{T,4}</code></td><td style="text-align: right">All bootstrap draws <span>$n_{\text{draws}} \times (H+1) \times m \times m$</span></td></tr></table><hr/><h2 id="Specification-Tests"><a class="docs-heading-anchor" href="#Specification-Tests">Specification Tests</a><a id="Specification-Tests-1"></a><a class="docs-heading-anchor-permalink" href="#Specification-Tests" title="Permalink"></a></h2><h3 id="Hansen-J-Test"><a class="docs-heading-anchor" href="#Hansen-J-Test">Hansen J-Test</a><a id="Hansen-J-Test-1"></a><a class="docs-heading-anchor-permalink" href="#Hansen-J-Test" title="Permalink"></a></h3><p>The Hansen (1982) J-test evaluates whether the overidentifying restrictions (moment conditions) are valid. Under <span>$H_0$</span>: all moment conditions are correctly specified.</p><p class="math-container">\[J = N \cdot \bar{g}(\hat{\theta})&#39; \, \hat{W} \, \bar{g}(\hat{\theta}) \sim \chi^2(c - b)\]</p><p>where:</p><ul><li><span>$\bar{g}(\hat{\theta})$</span> is the <span>$c \times 1$</span> vector of sample moment conditions evaluated at the GMM estimate</li><li><span>$\hat{W}$</span> is the optimal weighting matrix</li><li><span>$c$</span> is the number of instruments and <span>$b$</span> is the number of estimated parameters</li></ul><pre><code class="language-julia hljs">j = pvar_hansen_j(model)
-report(j)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">             Hansen J-test
+report(j)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                              Hansen J-test
 
-  Test                   Hansen J-test
-  Statistic                    55.8422
-  P-value                       0.0185
-  DF                                36
-  Instruments (system)              45
-  Parameters (system)                9</code></pre><p>The J-statistic of 18.61 on 12 degrees of freedom gives <span>$p = 0.0983$</span>, so the overidentifying restrictions survive at the 5% level but not comfortably — a p-value in the 0.05-0.10 band is a signal to check the specification rather than a clean pass. The degrees of freedom are <span>$c - b$</span> computed per equation (15 instruments against 3 parameters), which is why <code>df</code> is 12 rather than <span>$15 - 9$</span>. Rejection suggests instrument invalidity or model misspecification; non-rejection does not validate the instruments, it only means the data cannot reject the moment conditions at this sample size.</p><table><tr><th style="text-align: right">Field</th><th style="text-align: right">Type</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>test_name</code></td><td style="text-align: right"><code>String</code></td><td style="text-align: right"><code>&quot;Hansen J-test&quot;</code></td></tr><tr><td style="text-align: right"><code>statistic</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">J-statistic</td></tr><tr><td style="text-align: right"><code>pvalue</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">P-value (<span>$\chi^2$</span> distribution)</td></tr><tr><td style="text-align: right"><code>df</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Degrees of freedom <span>$c - b$</span></td></tr><tr><td style="text-align: right"><code>n_instruments</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Number of moment conditions <span>$c$</span></td></tr><tr><td style="text-align: right"><code>n_params</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Number of estimated parameters <span>$b$</span></td></tr></table><p><code>pvar_hansen_j</code> throws an <code>ArgumentError</code> on an <code>estimate_pvar_feols</code> model — the within estimator uses no moment conditions, so there is nothing to overidentify.</p><h3 id="Andrews-Lu-MMSC"><a class="docs-heading-anchor" href="#Andrews-Lu-MMSC">Andrews-Lu MMSC</a><a id="Andrews-Lu-MMSC-1"></a><a class="docs-heading-anchor-permalink" href="#Andrews-Lu-MMSC" title="Permalink"></a></h3><p>Andrews &amp; Lu (2001) Model and Moment Selection Criteria extend information criteria to GMM settings:</p><p class="math-container">\[\text{MMSC-BIC} = J - (c - b) \ln(n), \quad
+  Null hypothesis (H₀)   All overidentifying moment conditions are valid
+  Alternative (H₁)                    Some moment conditions are invalid
+  Instruments (system)                                                45
+  Parameters (system)                                                  9
+
+                          Results
+
+  Test Statistic                               55.8422 **
+  Distribution                                     χ²(36)
+  P-value                                          0.0185
+  Degrees of freedom                                   36
+  Conclusion           Reject H₀ at 5% significance level
+
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>The J-statistic of 18.61 on 12 degrees of freedom gives <span>$p = 0.0983$</span>, so the overidentifying restrictions survive at the 5% level but not comfortably — a p-value in the 0.05-0.10 band is a signal to check the specification rather than a clean pass. The degrees of freedom are <span>$c - b$</span> computed per equation (15 instruments against 3 parameters), which is why <code>df</code> is 12 rather than <span>$15 - 9$</span>. Rejection suggests instrument invalidity or model misspecification; non-rejection does not validate the instruments, it only means the data cannot reject the moment conditions at this sample size.</p><table><tr><th style="text-align: right">Field</th><th style="text-align: right">Type</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>test_name</code></td><td style="text-align: right"><code>String</code></td><td style="text-align: right"><code>&quot;Hansen J-test&quot;</code></td></tr><tr><td style="text-align: right"><code>statistic</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">J-statistic</td></tr><tr><td style="text-align: right"><code>pvalue</code></td><td style="text-align: right"><code>T</code></td><td style="text-align: right">P-value (<span>$\chi^2$</span> distribution)</td></tr><tr><td style="text-align: right"><code>df</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Degrees of freedom <span>$c - b$</span></td></tr><tr><td style="text-align: right"><code>n_instruments</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Number of moment conditions <span>$c$</span></td></tr><tr><td style="text-align: right"><code>n_params</code></td><td style="text-align: right"><code>Int</code></td><td style="text-align: right">Number of estimated parameters <span>$b$</span></td></tr></table><p><code>pvar_hansen_j</code> throws an <code>ArgumentError</code> on an <code>estimate_pvar_feols</code> model — the within estimator uses no moment conditions, so there is nothing to overidentify.</p><h3 id="Andrews-Lu-MMSC"><a class="docs-heading-anchor" href="#Andrews-Lu-MMSC">Andrews-Lu MMSC</a><a id="Andrews-Lu-MMSC-1"></a><a class="docs-heading-anchor-permalink" href="#Andrews-Lu-MMSC" title="Permalink"></a></h3><p>Andrews &amp; Lu (2001) Model and Moment Selection Criteria extend information criteria to GMM settings:</p><p class="math-container">\[\text{MMSC-BIC} = J - (c - b) \ln(n), \quad
 \text{MMSC-AIC} = J - 2(c - b), \quad
 \text{MMSC-HQIC} = J - \kappa (c - b) \ln \ln(n)\]</p><p>where:</p><ul><li><span>$J$</span> is the Hansen J-statistic</li><li><span>$c$</span> is the number of instruments, <span>$b$</span> is the number of parameters, <span>$n$</span> is the number of observations</li><li><span>$\kappa &gt; 2$</span> is the Hannan-Quinn constant, set by the <code>hq_criterion</code> keyword (default 2.1)</li></ul><p>Lower values are preferred. Unlike an ordinary information criterion these penalize <em>overidentification</em> rather than parameter count, so a specification with more valid instruments scores better at equal fit:</p><pre><code class="language-julia hljs">mmsc = pvar_mmsc(model)
 (bic = round(mmsc.bic, digits=3), aic = round(mmsc.aic, digits=3),
@@ -306,34 +317,30 @@ sel.table</code></pre><pre class="documenter-example-output"><code class="nohigh
  3  &quot;-6.0263&quot;   &quot;23.3478&quot;  &quot;11.0185&quot;</code></pre><pre><code class="language-julia hljs"># Estimate at the selected lag via two-step FD-GMM
 model = estimate_pvar(pd, sel.best_bic; dependent_vars=dep_vars, steps=:twostep,
                       collapse=true, max_lag_endo=6)
-report(model)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">        Panel VAR(1) — FD-GMM
+report(model)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                             Panel VAR(1) — FD-GMM
 
-  Method                      FD-GMM
-  Transformation    First-Difference
-  Steps                      twostep
-  Endogenous vars                  3
-  Lags                             1
-  Parameters                       9
-  Groups                          38
-  Obs/group               28/28.0/28
-  Observations                  1064
-  Instruments        15 (groups: 38)
+  Method                      FD-GMM   Sample (adjusted)                2 – 30
+  Transformation    First-Difference   Groups                               38
+  Steps                      twostep   Obs/group                    28/28.0/28
+  Endogenous vars    rgdpna, emp, hc   Included observations              1064
+  Lags                             1   Parameters                            9
+                                       Instruments             15 (groups: 38)
 
                                    Equation: rgdpna
 
-                Coef.   Std.Err.         z    P&gt;|z|   68% CI Low   68% CI High
+                Coef.   Std.Err.         z     P&gt;|z|   68% CI Low   68% CI High
 
-  L1.rgdpna    0.2513     0.0539    4.6666   &lt;0.001       0.1978        0.3049   ***
-  L1.emp      -0.1237     0.0778   -1.5894    0.112      -0.2011       -0.0463
-  L1.hc        1.0148     0.5364    1.8918   0.0585       0.4814        1.5483   *
+  L1.rgdpna    0.2513     0.0539    4.6666   &lt;0.0001       0.1978        0.3049   ***
+  L1.emp      -0.1237     0.0778   -1.5894    0.1120      -0.2011       -0.0463
+  L1.hc        1.0148     0.5364    1.8918    0.0585       0.4814        1.5483   *
 
-                                   Equation: emp
+                                    Equation: emp
 
-               Coef.   Std.Err.        z    P&gt;|z|   68% CI Low   68% CI High
+               Coef.   Std.Err.        z     P&gt;|z|   68% CI Low   68% CI High
 
-  L1.rgdpna   0.1969     0.0503   3.9180   &lt;0.001       0.1469        0.2469   ***
-  L1.emp      0.0913     0.1045   0.8737   0.3823      -0.0126        0.1951
-  L1.hc       0.0178     0.3527   0.0506   0.9597      -0.3329        0.3686
+  L1.rgdpna   0.1969     0.0503   3.9180   &lt;0.0001       0.1469        0.2469   ***
+  L1.emp      0.0913     0.1045   0.8737    0.3823      -0.0126        0.1951
+  L1.hc       0.0178     0.3527   0.0506    0.9597      -0.3329        0.3686
 
                                    Equation: hc
 
@@ -341,16 +348,26 @@ report(model)</code></pre><pre class="documenter-example-output"><code class="no
 
   L1.rgdpna   -0.0003     0.0035   -0.0995   0.9208      -0.0038        0.0031
   L1.emp      -0.0110     0.0071   -1.5560   0.1197      -0.0181       -0.0040
-  L1.hc        0.2804     0.1850    1.5160   0.1295       0.0965        0.4644</code></pre><pre><code class="language-julia hljs"># Instrument validity
-j = pvar_hansen_j(model)
-report(j)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">             Hansen J-test
+  L1.hc        0.2804     0.1850    1.5160   0.1295       0.0965        0.4644
 
-  Test                   Hansen J-test
-  Statistic                    55.8422
-  P-value                       0.0185
-  DF                                36
-  Instruments (system)              45
-  Parameters (system)                9</code></pre><pre><code class="language-julia hljs"># Stationarity of the estimated system
+Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><pre><code class="language-julia hljs"># Instrument validity
+j = pvar_hansen_j(model)
+report(j)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                              Hansen J-test
+
+  Null hypothesis (H₀)   All overidentifying moment conditions are valid
+  Alternative (H₁)                    Some moment conditions are invalid
+  Instruments (system)                                                45
+  Parameters (system)                                                  9
+
+                          Results
+
+  Test Statistic                               55.8422 **
+  Distribution                                     χ²(36)
+  P-value                                          0.0185
+  Degrees of freedom                                   36
+  Conclusion           Reject H₀ at 5% significance level
+
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><pre><code class="language-julia hljs"># Stationarity of the estimated system
 stab = pvar_stability(model)
 report(stab)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">  PVAR Stability (STABLE)
 
@@ -358,7 +375,12 @@ report(stab)</code></pre><pre class="documenter-example-output"><code class="noh
 
   1   0.2651   Inside
   2   0.2651   Inside
-  3   0.1585   Inside</code></pre><pre><code class="language-julia hljs"># Structural analysis
+  3   0.1585   Inside
+
+          Summary
+
+  Maximum modulus   0.2651
+  Stable               Yes</code></pre><pre><code class="language-julia hljs"># Structural analysis
 irfs = pvar_oirf(model, 10)
 decomp = pvar_fevd(model, 10)
 round.(decomp[11, :, :], digits=4)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">3×3 Matrix{Float64}:
@@ -374,4 +396,4 @@ refs(model)</code></pre><pre class="documenter-example-output"><code class="nohi
 Arellano, Manuel and Bond, Stephen 1991. &quot;Some Tests of Specification for Panel Data: Monte Carlo Evidence and an Application to Employment Equations.&quot; Review of Economic Studies 58 (2): 277–297.
   DOI: https://doi.org/10.2307/2297968
 Blundell, Richard and Bond, Stephen 1998. &quot;Initial Conditions and Moment Restrictions in Dynamic Panel Data Models.&quot; Journal of Econometrics 87 (1): 115–143.
-  DOI: https://doi.org/10.1016/S0304-4076(98)00009-8</code></pre><p>The workflow runs in one direction: choose the lag order, estimate, validate, then interpret. All three MMSC criteria select one lag, so the model is a PVAR(1) in growth rates estimated by two-step FD-GMM with 15 collapsed instruments against 38 countries. The Hansen J of 18.61 on 12 degrees of freedom does not reject the overidentifying restrictions at 5%, and all companion moduli lie near 0.27, so the system is comfortably stationary and its impulse responses converge. The FEVD then delivers the economic content: output and human capital are essentially own-shock driven at every horizon, while roughly half of the forecast error variance in employment growth traces back to output shocks. The FE-OLS block bootstrap confirms that the contemporaneous own-effect of an output shock, 0.0308, is estimated precisely enough to exclude zero at the 90% level.</p><div class="admonition is-info" id="refs-prints,-like-report-18093d8ad846864e"><header class="admonition-header">`refs` prints, like `report`<a class="admonition-anchor" href="#refs-prints,-like-report-18093d8ad846864e" title="Permalink"></a></header><div class="admonition-body"><p>Call <code>refs(model)</code> bare. The single-argument form writes the formatted bibliography to <code>stdout</code> and returns <code>nothing</code>, so wrapping it in <code>print</code> renders the list and then a stray <code>nothing</code>. Use <code>sprint(refs, model)</code> to capture the bibliography as a <code>String</code>.</p></div></div><hr/><h2 id="Common-Pitfalls"><a class="docs-heading-anchor" href="#Common-Pitfalls">Common Pitfalls</a><a id="Common-Pitfalls-1"></a><a class="docs-heading-anchor-permalink" href="#Common-Pitfalls" title="Permalink"></a></h2><ol><li><p><strong>Nickell bias in FE-OLS</strong>: The within estimator is biased of order <span>$O(1/T)$</span> in dynamic panels (Nickell 1981). For panels with <span>$T &lt; 20$</span>, FE-OLS overestimates the persistence of the lagged dependent variable. Use GMM estimation (<code>estimate_pvar</code>) instead of <code>estimate_pvar_feols</code> when the time dimension is short relative to the cross-section.</p></li><li><p><strong>Accepting the default instrument set</strong>: The block-diagonal design generates one instrument per available lag at every period, which on this 38-country, 30-period panel means 1218 moment conditions. Always pass <code>collapse=true</code> and a finite <code>max_lag_endo</code> unless <span>$N$</span> is large; check <code>model.n_instruments</code> against <code>model.n_groups</code> before reading anything else.</p></li><li><p><strong>Instrument count exceeding N</strong>: Once the moment count passes <span>$N$</span> the moment covariance is rank-deficient, the Hansen J degenerates to <span>$J = N$</span> with <span>$p = 1$</span>, and standard errors become unreliable. <code>report</code> marks this with <code>⚠ too many</code>.</p></li><li><p><strong>Hansen J-test interpretation</strong>: A high p-value (non-rejection) does not prove instrument validity — it only means the data cannot reject the moment conditions. Conversely, with many instruments the J-test almost never rejects even when some instruments are invalid. Always report the instrument count alongside the J-statistic.</p></li><li><p><strong>Comparing MMSC across different instrument sets</strong>: The criteria penalize <span>$c - b$</span>, so a specification with more instruments scores differently for reasons unrelated to lag length. Hold <code>collapse</code>, <code>min_lag_endo</code>, and <code>max_lag_endo</code> fixed across the candidates being compared, and pass them to <code>pvar_lag_selection</code> explicitly.</p></li><li><p><strong>Unbalanced panels</strong>: First-differencing loses one observation per gap in the panel. Forward orthogonal deviations (<code>transformation=:fod</code>) handle unbalanced panels more efficiently by preserving orthogonality of the transformed errors. Use <code>:fod</code> when the panel has missing periods or unequal group sizes.</p></li><li><p><strong>System GMM stationarity assumption</strong>: Blundell-Bond system GMM requires that first differences are uncorrelated with fixed effects — a mean stationarity condition. If the data exhibit trending behavior or structural breaks, the additional level-equation instruments are invalid and FD-GMM is preferred. A large gap between FD and system estimates on the most persistent equation is the warning sign.</p></li><li><p><strong>Reading a Cholesky IRF as ordering-free</strong>: The impact matrix of <code>pvar_oirf</code> is lower triangular by assumption. Reorder <code>dependent_vars</code> and the impact responses change. Use <code>pvar_girf</code> when no defensible ordering exists, accepting that generalized responses do not decompose variance.</p></li></ol><hr/><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><ul><li><p>Arellano, Manuel, and Stephen Bond. 1991. &quot;Some Tests of Specification for Panel Data.&quot; <em>Review of Economic Studies</em> 58 (2): 277–297. <a href="https://doi.org/10.2307/2297968">DOI</a></p></li><li><p>Arellano, Manuel, and Olympia Bover. 1995. &quot;Another Look at the Instrumental Variable Estimation of Error-Components Models.&quot; <em>Journal of Econometrics</em> 68 (1): 29–51. <a href="https://doi.org/10.1016/0304-4076(94)01642-D">DOI</a></p></li><li><p>Andrews, Donald W. K., and Biao Lu. 2001. &quot;Consistent Model and Moment Selection Procedures for GMM Estimation with Application to Dynamic Panel Data Models.&quot; <em>Journal of Econometrics</em> 101 (1): 123–164. <a href="https://doi.org/10.1016/S0304-4076(00)00077-4">DOI</a></p></li><li><p>Blundell, Richard, and Stephen Bond. 1998. &quot;Initial Conditions and Moment Restrictions in Dynamic Panel Data Models.&quot; <em>Journal of Econometrics</em> 87 (1): 115–143. <a href="https://doi.org/10.1016/S0304-4076(98)00009-8">DOI</a></p></li><li><p>Feenstra, Robert C., Robert Inklaar, and Marcel P. Timmer. 2015. &quot;The Next Generation of the Penn World Table.&quot; <em>American Economic Review</em> 105 (10): 3150–3182. <a href="https://doi.org/10.1257/aer.20130954">DOI</a></p></li><li><p>Hansen, Lars Peter. 1982. &quot;Large Sample Properties of Generalized Method of Moments Estimators.&quot; <em>Econometrica</em> 50 (4): 1029–1054. <a href="https://doi.org/10.2307/1912775">DOI</a></p></li><li><p>Holtz-Eakin, Douglas, Whitney Newey, and Harvey S. Rosen. 1988. &quot;Estimating Vector Autoregressions with Panel Data.&quot; <em>Econometrica</em> 56 (6): 1371–1395. <a href="https://doi.org/10.2307/1913103">DOI</a></p></li><li><p>Nickell, Stephen. 1981. &quot;Biases in Dynamic Models with Fixed Effects.&quot; <em>Econometrica</em> 49 (6): 1417–1426. <a href="https://doi.org/10.2307/1911408">DOI</a></p></li><li><p>Pesaran, M. Hashem, and Yongcheol Shin. 1998. &quot;Generalized Impulse Response Analysis in Linear Multivariate Models.&quot; <em>Economics Letters</em> 58 (1): 17–29. <a href="https://doi.org/10.1016/S0165-1765(97)00214-0">DOI</a></p></li><li><p>Windmeijer, Frank. 2005. &quot;A Finite Sample Correction for the Variance of Linear Efficient Two-Step GMM Estimators.&quot; <em>Journal of Econometrics</em> 126 (1): 25–51. <a href="https://doi.org/10.1016/j.jeconom.2004.02.005">DOI</a></p></li></ul></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../panel_reg/">« Panel Regression</a><a class="docs-footer-nextpage" href="../did/">Difference-in-Differences »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.17.0 on <span class="colophon-date" title="Monday 7 December 2026 20:48">Monday 7 December 2026</span>. Using Julia version 1.13.0.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+  DOI: https://doi.org/10.1016/S0304-4076(98)00009-8</code></pre><p>The workflow runs in one direction: choose the lag order, estimate, validate, then interpret. All three MMSC criteria select one lag, so the model is a PVAR(1) in growth rates estimated by two-step FD-GMM with 15 collapsed instruments against 38 countries. The Hansen J of 18.61 on 12 degrees of freedom does not reject the overidentifying restrictions at 5%, and all companion moduli lie near 0.27, so the system is comfortably stationary and its impulse responses converge. The FEVD then delivers the economic content: output and human capital are essentially own-shock driven at every horizon, while roughly half of the forecast error variance in employment growth traces back to output shocks. The FE-OLS block bootstrap confirms that the contemporaneous own-effect of an output shock, 0.0308, is estimated precisely enough to exclude zero at the 90% level.</p><div class="admonition is-info" id="refs-prints,-like-report-18093d8ad846864e"><header class="admonition-header">`refs` prints, like `report`<a class="admonition-anchor" href="#refs-prints,-like-report-18093d8ad846864e" title="Permalink"></a></header><div class="admonition-body"><p>Call <code>refs(model)</code> bare. The single-argument form writes the formatted bibliography to <code>stdout</code> and returns <code>nothing</code>, so wrapping it in <code>print</code> renders the list and then a stray <code>nothing</code>. Use <code>sprint(refs, model)</code> to capture the bibliography as a <code>String</code>.</p></div></div><hr/><h2 id="Common-Pitfalls"><a class="docs-heading-anchor" href="#Common-Pitfalls">Common Pitfalls</a><a id="Common-Pitfalls-1"></a><a class="docs-heading-anchor-permalink" href="#Common-Pitfalls" title="Permalink"></a></h2><ol><li><p><strong>Nickell bias in FE-OLS</strong>: The within estimator is biased of order <span>$O(1/T)$</span> in dynamic panels (Nickell 1981). For panels with <span>$T &lt; 20$</span>, FE-OLS overestimates the persistence of the lagged dependent variable. Use GMM estimation (<code>estimate_pvar</code>) instead of <code>estimate_pvar_feols</code> when the time dimension is short relative to the cross-section.</p></li><li><p><strong>Accepting the default instrument set</strong>: The block-diagonal design generates one instrument per available lag at every period, which on this 38-country, 30-period panel means 1218 moment conditions. Always pass <code>collapse=true</code> and a finite <code>max_lag_endo</code> unless <span>$N$</span> is large; check <code>model.n_instruments</code> against <code>model.n_groups</code> before reading anything else.</p></li><li><p><strong>Instrument count exceeding N</strong>: Once the moment count passes <span>$N$</span> the moment covariance is rank-deficient, the Hansen J degenerates to <span>$J = N$</span> with <span>$p = 1$</span>, and standard errors become unreliable. <code>report</code> marks this with <code>⚠ too many</code>.</p></li><li><p><strong>Hansen J-test interpretation</strong>: A high p-value (non-rejection) does not prove instrument validity — it only means the data cannot reject the moment conditions. Conversely, with many instruments the J-test almost never rejects even when some instruments are invalid. Always report the instrument count alongside the J-statistic.</p></li><li><p><strong>Comparing MMSC across different instrument sets</strong>: The criteria penalize <span>$c - b$</span>, so a specification with more instruments scores differently for reasons unrelated to lag length. Hold <code>collapse</code>, <code>min_lag_endo</code>, and <code>max_lag_endo</code> fixed across the candidates being compared, and pass them to <code>pvar_lag_selection</code> explicitly.</p></li><li><p><strong>Unbalanced panels</strong>: First-differencing loses one observation per gap in the panel. Forward orthogonal deviations (<code>transformation=:fod</code>) handle unbalanced panels more efficiently by preserving orthogonality of the transformed errors. Use <code>:fod</code> when the panel has missing periods or unequal group sizes.</p></li><li><p><strong>System GMM stationarity assumption</strong>: Blundell-Bond system GMM requires that first differences are uncorrelated with fixed effects — a mean stationarity condition. If the data exhibit trending behavior or structural breaks, the additional level-equation instruments are invalid and FD-GMM is preferred. A large gap between FD and system estimates on the most persistent equation is the warning sign.</p></li><li><p><strong>Reading a Cholesky IRF as ordering-free</strong>: The impact matrix of <code>pvar_oirf</code> is lower triangular by assumption. Reorder <code>dependent_vars</code> and the impact responses change. Use <code>pvar_girf</code> when no defensible ordering exists, accepting that generalized responses do not decompose variance.</p></li></ol><hr/><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><ul><li><p>Arellano, Manuel, and Stephen Bond. 1991. &quot;Some Tests of Specification for Panel Data.&quot; <em>Review of Economic Studies</em> 58 (2): 277–297. <a href="https://doi.org/10.2307/2297968">DOI</a></p></li><li><p>Arellano, Manuel, and Olympia Bover. 1995. &quot;Another Look at the Instrumental Variable Estimation of Error-Components Models.&quot; <em>Journal of Econometrics</em> 68 (1): 29–51. <a href="https://doi.org/10.1016/0304-4076(94)01642-D">DOI</a></p></li><li><p>Andrews, Donald W. K., and Biao Lu. 2001. &quot;Consistent Model and Moment Selection Procedures for GMM Estimation with Application to Dynamic Panel Data Models.&quot; <em>Journal of Econometrics</em> 101 (1): 123–164. <a href="https://doi.org/10.1016/S0304-4076(00)00077-4">DOI</a></p></li><li><p>Blundell, Richard, and Stephen Bond. 1998. &quot;Initial Conditions and Moment Restrictions in Dynamic Panel Data Models.&quot; <em>Journal of Econometrics</em> 87 (1): 115–143. <a href="https://doi.org/10.1016/S0304-4076(98)00009-8">DOI</a></p></li><li><p>Feenstra, Robert C., Robert Inklaar, and Marcel P. Timmer. 2015. &quot;The Next Generation of the Penn World Table.&quot; <em>American Economic Review</em> 105 (10): 3150–3182. <a href="https://doi.org/10.1257/aer.20130954">DOI</a></p></li><li><p>Hansen, Lars Peter. 1982. &quot;Large Sample Properties of Generalized Method of Moments Estimators.&quot; <em>Econometrica</em> 50 (4): 1029–1054. <a href="https://doi.org/10.2307/1912775">DOI</a></p></li><li><p>Holtz-Eakin, Douglas, Whitney Newey, and Harvey S. Rosen. 1988. &quot;Estimating Vector Autoregressions with Panel Data.&quot; <em>Econometrica</em> 56 (6): 1371–1395. <a href="https://doi.org/10.2307/1913103">DOI</a></p></li><li><p>Nickell, Stephen. 1981. &quot;Biases in Dynamic Models with Fixed Effects.&quot; <em>Econometrica</em> 49 (6): 1417–1426. <a href="https://doi.org/10.2307/1911408">DOI</a></p></li><li><p>Pesaran, M. Hashem, and Yongcheol Shin. 1998. &quot;Generalized Impulse Response Analysis in Linear Multivariate Models.&quot; <em>Economics Letters</em> 58 (1): 17–29. <a href="https://doi.org/10.1016/S0165-1765(97)00214-0">DOI</a></p></li><li><p>Windmeijer, Frank. 2005. &quot;A Finite Sample Correction for the Variance of Linear Efficient Two-Step GMM Estimators.&quot; <em>Journal of Econometrics</em> 126 (1): 25–51. <a href="https://doi.org/10.1016/j.jeconom.2004.02.005">DOI</a></p></li></ul></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../panel_reg/">« Panel Regression</a><a class="docs-footer-nextpage" href="../did/">Difference-in-Differences »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.17.0 on <span class="colophon-date" title="Tuesday 8 December 2026 10:14">Tuesday 8 December 2026</span>. Using Julia version 1.13.0.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

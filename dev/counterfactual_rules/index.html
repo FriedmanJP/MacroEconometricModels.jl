@@ -7,39 +7,39 @@ report(pc)</code></pre><pre class="documenter-example-output"><code class="nohig
   Horizon H                         20
   Draws used (failed)            0 (0)
 
-               infl
+                 infl
 
-   h   Baseline   Counterfactual
+  Horizon   Baseline   Counterfactual
 
-   1     0.0870        -1.39e-17
-   4     0.0000        -2.49e-18
-   8     0.0000        -7.17e-19
-  16     0.0000        -5.72e-20
-  20     0.0000        -8.07e-21
+        1     0.0870        -1.39e-17
+        4     0.0000        -2.49e-18
+        8     0.0000        -7.17e-19
+       16     0.0000        -5.72e-20
+       20     0.0000        -8.07e-21
 
-               ygap
+                 ygap
 
-   h   Baseline   Counterfactual
+  Horizon   Baseline   Counterfactual
 
-   1     0.8696           0.0000
-   4     0.0000        -6.83e-18
-   8     0.0000        -1.97e-18
-  16     0.0000        -1.73e-19
-  20     0.0000        -8.07e-20
+        1     0.8696           0.0000
+        4     0.0000        -6.83e-18
+        8     0.0000        -1.97e-18
+       16     0.0000        -1.73e-19
+       20     0.0000        -8.07e-20
 
-        rate (instrument)
+           rate (instrument)
 
-   h   Baseline   Counterfactual
+  Horizon   Baseline   Counterfactual
 
-   1     0.1304           1.0000
-   4     0.0000        -2.95e-33
-   8     0.0000        -2.87e-34
-  16     0.0000         2.73e-35
-  20     0.0000         8.07e-20
+        1     0.1304           1.0000
+        4     0.0000        -2.95e-33
+        8     0.0000        -2.87e-34
+       16     0.0000         2.73e-35
+       20     0.0000         8.07e-20
 
 Enforcing shock vector ν* (first 8 of 20)
 
-  shock                     ν
+  Shock                     ν
 
   eps_i (s=0)          1.0000
   eps_i news (s=1)   6.94e-18
@@ -50,7 +50,7 @@ Enforcing shock vector ν* (first 8 of 20)
   eps_i news (s=6)   1.47e-18
   eps_i news (s=7)   1.08e-18
 
-Rule enforceable within shock span: yes (rel. residual = 5.36e-33)</code></pre><p><strong>Recipe 2: optimal policy under a dual-mandate loss</strong></p><pre><code class="language-julia hljs">loss = policy_loss([:infl, :ygap], H; lambda=[1.0, 0.25], beta=0.99)
+Rule enforceable within shock span: Yes (rel. residual = 5.36e-33)</code></pre><p><strong>Recipe 2: optimal policy under a dual-mandate loss</strong></p><pre><code class="language-julia hljs">loss = policy_loss([:infl, :ygap], H; lambda=[1.0, 0.25], beta=0.99)
 po = optimal_policy(base, ce, loss)
 round.(po.nu[1:4], digits=4)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">4-element Vector{Float64}:
   1.0
@@ -72,16 +72,16 @@ cm = counterfactual_moments(w, ce3, rate_peg_rule(40; outcomes=[:x1, :x2], instr
                             outcomes=[:x1 =&gt; 1, :x2 =&gt; 2], instruments=[:z =&gt; 3],
                             warn_invertibility=false)
 report(cm)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">┌ Warning: counterfactual_moments: tail_share = 0.033 &gt; 1% — the VMA sum has not converged; increase H (and the Wold horizon)
-└ @ MacroEconometricModels ~/Desktop/CODES/MacroEconometricModels/src/counterfactual/moments.jl:171
+└ @ MacroEconometricModels ~/Desktop/CODES/MacroEconometricModels/src/counterfactual/moments.jl:177
         Second-Moment Counterfactual &quot;rate peg&quot;
 
-  variable   sd baseline   sd counterfactual    ratio
+  Variable   SD Baseline   SD Counterfactual    Ratio
 
   x1              1.0466              1.0491   1.0024
   x2              1.0155              1.0186   1.0031
   z               1.0269              1.0240   0.9972
 
-⚠ VMA tail share (last 10 rows): 3.2954% — the VMA sum has NOT converged; increase H</code></pre><p>The <code>tail_share</code> diagnostic warns when the VMA sum has not converged (persistent counterfactual rules push mass into the tail — increase <code>H</code>). Band-limited variances are available via <code>frequencies=:business_cycle</code> (<span>$\omega \in [2\pi/32, 2\pi/6]$</span>).</p><pre><code class="language-julia hljs">plot_result(cm)</code></pre><iframe src="../assets/plots/cf_moments.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe><hr/><h2 id="Complete-Example"><a class="docs-heading-anchor" href="#Complete-Example">Complete Example</a><a id="Complete-Example-1"></a><a class="docs-heading-anchor-permalink" href="#Complete-Example" title="Permalink"></a></h2><p>A rule counterfactual on US data: identify a monetary shock in a small VAR on <code>load_example(:mp_shocks)</code>, extract the causal effects with uncertainty, and ask how the demand-driven component of the early 1980s would have evolved under NGDP targeting.</p><pre><code class="language-julia hljs">Random.seed!(7)
+Warning: VMA tail share (last 10 rows): 3.2954% — the VMA sum has NOT converged; increase H.</code></pre><p>The <code>tail_share</code> diagnostic warns when the VMA sum has not converged (persistent counterfactual rules push mass into the tail — increase <code>H</code>). Band-limited variances are available via <code>frequencies=:business_cycle</code> (<span>$\omega \in [2\pi/32, 2\pi/6]$</span>).</p><pre><code class="language-julia hljs">plot_result(cm)</code></pre><iframe src="../assets/plots/cf_moments.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe><hr/><h2 id="Complete-Example"><a class="docs-heading-anchor" href="#Complete-Example">Complete Example</a><a id="Complete-Example-1"></a><a class="docs-heading-anchor-permalink" href="#Complete-Example" title="Permalink"></a></h2><p>A rule counterfactual on US data: identify a monetary shock in a small VAR on <code>load_example(:mp_shocks)</code>, extract the causal effects with uncertainty, and ask how the demand-driven component of the early 1980s would have evolved under NGDP targeting.</p><pre><code class="language-julia hljs">Random.seed!(7)
 td = load_example(:mp_shocks)
 rows = findall(t -&gt; all(isfinite, td.data[t, 1:3]), 1:size(td.data, 1))
 Y = td.data[rows, 1:3]                       # ygap, infl, ffr (1969Q1–2007Q4)
@@ -94,48 +94,48 @@ pc_emp = policy_counterfactual(base_emp, ce_emp, ngdp_rule(Hc; pi_var=:infl, y_v
                                                            outcomes=[:ygap, :infl],
                                                            instruments=[:ffr]))
 report(pc_emp)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">┌ Warning: the alternative rule &quot;NGDP targeting&quot; is not enforceable within the span of the supplied policy shocks (rel_residual = 0.996); the counterfactual is a best approximation — inspect error_path/rel_residual
-└ @ MacroEconometricModels ~/Desktop/CODES/MacroEconometricModels/src/counterfactual/counterfactual.jl:184
+└ @ MacroEconometricModels ~/Desktop/CODES/MacroEconometricModels/src/counterfactual/counterfactual.jl:190
    Policy Counterfactual (McKay–Wolf)
 
   Rule / loss           NGDP targeting
   Horizon H                         20
   Draws used (failed)           50 (0)
 
-                         ygap
+                           ygap
 
-   h   Baseline   Counterfactual     Lower     Upper
+  Horizon   Baseline   Counterfactual     Lower     Upper
 
-   1     0.6422           0.6422    0.6422    0.6422
-   4     0.5914           0.5858    0.5113    0.6367
-   8     0.0113           0.0200   -0.0546    0.0550
-  16    -0.0894          -0.0781   -0.1216   -0.0527
-  20    -0.0129          -0.0074   -0.0223    0.0085
+        1     0.6422           0.6422    0.6422    0.6422
+        4     0.5914           0.5858    0.5113    0.6367
+        8     0.0113           0.0200   -0.0546    0.0550
+       16    -0.0894          -0.0781   -0.1216   -0.0527
+       20    -0.0129          -0.0074   -0.0223    0.0085
 
-                        infl
+                           infl
 
-   h   Baseline   Counterfactual     Lower    Upper
+  Horizon   Baseline   Counterfactual     Lower    Upper
 
-   1     0.0613           0.0613    0.0613   0.0613
-   4     0.2865           0.2706    0.1534   0.2937
-   8     0.3032           0.2944    0.2131   0.3032
-  16     0.0826           0.0994   -0.0233   0.0989
-  20     0.0454           0.0680   -0.0544   0.0701
+        1     0.0613           0.0613    0.0613   0.0613
+        4     0.2865           0.2706    0.1534   0.2937
+        8     0.3032           0.2944    0.2131   0.3032
+       16     0.0826           0.0994   -0.0233   0.0989
+       20     0.0454           0.0680   -0.0544   0.0701
 
-         ffr (instrument)
+           ffr (instrument)
 
-   h   Baseline   Counterfactual
+  Horizon   Baseline   Counterfactual
 
-   1     0.2418           0.0631
-   4     0.7243           0.5945
-   8     0.6288           0.5174
-  16     0.2954           0.2434
-  20     0.2692           0.2362
+        1     0.2418           0.0631
+        4     0.7243           0.5945
+        8     0.6288           0.5174
+       16     0.2954           0.2434
+       20     0.2692           0.2362
 
 Enforcing shock vector ν*
 
-  shock         ν
+  Shock         ν
 
   y3      -0.2311
 
-Rule enforceable within shock span: NO (rel. residual = 0.9961)
-⚠ the counterfactual is a best approximation — inspect error_path</code></pre><p>A single identified shock cannot enforce an <span>$H$</span>-period rule exactly — the report&#39;s relative residual quantifies how far the projection falls short, which is exactly the McKay–Wolf spanning discussion: transitory rule changes are nearly enforceable, persistent ones are not. The <a href="../api/counterfactual/#MacroEconometricModels.spanning_diagnostic-Union{Tuple{T}, Tuple{BaselinePath{T}, PolicyCausalEffects{T}, PolicyCausalEffects{T}, Union{PolicyLoss{T}, PolicyRule{T}}}} where T&lt;:AbstractFloat"><code>spanning_diagnostic</code></a> on the <a href="../counterfactual_bank/#counterfactual_bank_page">Model Bank &amp; Diagnostics</a> page turns this observation into a formal comparison against a model-extrapolated menu.</p><hr/><h2 id="Common-Pitfalls"><a class="docs-heading-anchor" href="#Common-Pitfalls">Common Pitfalls</a><a id="Common-Pitfalls-1"></a><a class="docs-heading-anchor-permalink" href="#Common-Pitfalls" title="Permalink"></a></h2><ol><li><strong>Solve horizon vs. reporting horizon.</strong> The container&#39;s <code>H</code> must exceed the horizon you plot: truncation-edge bias contaminates the last columns of news menus. McKay–Wolf use <code>H = 100</code> and report 40; the adapters error when <code>H</code> exceeds the stored IRF horizon.</li><li><strong>Thin-container columns are not horizon-ordered.</strong> Columns of an empirical container are whatever shocks were identified — never assume column <span>$k$</span> is a horizon-<span>$k$</span> news shock.</li><li><strong><code>baseline_draws</code> semantics.</strong> <code>:fixed</code> (default) holds the baseline at its point — correct when the baseline and policy IRFs come from different estimations. <code>:match</code> pairs draw <span>$d$</span> with draw <span>$d$</span> — correct only for a joint posterior, and errors on mismatched counts.</li><li><strong>One <code>ν</code>, applied once.</strong> Period-by-period re-shocking (Sims–Zha) enforces a rule ex post but answers a different, non-Lucas-robust question; the API deliberately provides no such path.</li><li><strong>Invertibility is a moments-only assumption.</strong> <code>policy_counterfactual</code> never needs it; <code>counterfactual_moments</code> does — do not carry the assumption where it is not required.</li></ol><hr/><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><ul><li>McKay, A., and C. K. Wolf (2023). &quot;What Can Time-Series Regressions Tell Us About Policy Counterfactuals?&quot; <em>Econometrica</em> 91(5), 1695–1725. doi:10.3982/ECTA21045</li><li>Caravello, T. E., A. McKay, and C. K. Wolf (2025). &quot;Evaluating Policy Counterfactuals: A VAR-Plus Approach.&quot; Working Paper, MIT.</li><li>Plagborg-Møller, M., and C. K. Wolf (2021). &quot;Local Projections and VARs Estimate the Same Impulse Responses.&quot; <em>Econometrica</em> 89(2), 955–980. doi:10.3982/ECTA17813</li></ul></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../counterfactual/">« Overview</a><a class="docs-footer-nextpage" href="../counterfactual_opp/">Optimal Policy Perturbations (Barnichon-Mesters) »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.17.0 on <span class="colophon-date" title="Monday 7 December 2026 20:48">Monday 7 December 2026</span>. Using Julia version 1.13.0.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+Rule enforceable within shock span: No (rel. residual = 0.9961)
+Warning: the counterfactual is a best approximation — inspect error_path.</code></pre><p>A single identified shock cannot enforce an <span>$H$</span>-period rule exactly — the report&#39;s relative residual quantifies how far the projection falls short, which is exactly the McKay–Wolf spanning discussion: transitory rule changes are nearly enforceable, persistent ones are not. The <a href="../api/counterfactual/#MacroEconometricModels.spanning_diagnostic-Union{Tuple{T}, Tuple{BaselinePath{T}, PolicyCausalEffects{T}, PolicyCausalEffects{T}, Union{PolicyLoss{T}, PolicyRule{T}}}} where T&lt;:AbstractFloat"><code>spanning_diagnostic</code></a> on the <a href="../counterfactual_bank/#counterfactual_bank_page">Model Bank &amp; Diagnostics</a> page turns this observation into a formal comparison against a model-extrapolated menu.</p><hr/><h2 id="Common-Pitfalls"><a class="docs-heading-anchor" href="#Common-Pitfalls">Common Pitfalls</a><a id="Common-Pitfalls-1"></a><a class="docs-heading-anchor-permalink" href="#Common-Pitfalls" title="Permalink"></a></h2><ol><li><strong>Solve horizon vs. reporting horizon.</strong> The container&#39;s <code>H</code> must exceed the horizon you plot: truncation-edge bias contaminates the last columns of news menus. McKay–Wolf use <code>H = 100</code> and report 40; the adapters error when <code>H</code> exceeds the stored IRF horizon.</li><li><strong>Thin-container columns are not horizon-ordered.</strong> Columns of an empirical container are whatever shocks were identified — never assume column <span>$k$</span> is a horizon-<span>$k$</span> news shock.</li><li><strong><code>baseline_draws</code> semantics.</strong> <code>:fixed</code> (default) holds the baseline at its point — correct when the baseline and policy IRFs come from different estimations. <code>:match</code> pairs draw <span>$d$</span> with draw <span>$d$</span> — correct only for a joint posterior, and errors on mismatched counts.</li><li><strong>One <code>ν</code>, applied once.</strong> Period-by-period re-shocking (Sims–Zha) enforces a rule ex post but answers a different, non-Lucas-robust question; the API deliberately provides no such path.</li><li><strong>Invertibility is a moments-only assumption.</strong> <code>policy_counterfactual</code> never needs it; <code>counterfactual_moments</code> does — do not carry the assumption where it is not required.</li></ol><hr/><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><ul><li>McKay, A., and C. K. Wolf (2023). &quot;What Can Time-Series Regressions Tell Us About Policy Counterfactuals?&quot; <em>Econometrica</em> 91(5), 1695–1725. doi:10.3982/ECTA21045</li><li>Caravello, T. E., A. McKay, and C. K. Wolf (2025). &quot;Evaluating Policy Counterfactuals: A VAR-Plus Approach.&quot; Working Paper, MIT.</li><li>Plagborg-Møller, M., and C. K. Wolf (2021). &quot;Local Projections and VARs Estimate the Same Impulse Responses.&quot; <em>Econometrica</em> 89(2), 955–980. doi:10.3982/ECTA17813</li></ul></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../counterfactual/">« Overview</a><a class="docs-footer-nextpage" href="../counterfactual_opp/">Optimal Policy Perturbations (Barnichon-Mesters) »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.17.0 on <span class="colophon-date" title="Tuesday 8 December 2026 10:14">Tuesday 8 December 2026</span>. Using Julia version 1.13.0.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

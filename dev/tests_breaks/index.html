@@ -20,7 +20,7 @@ report(andrews_test(y, X; test=:supwald))</code></pre><pre class="documenter-exa
                                Value
 
   Test statistic       1692.7647 ***
-  P-value                      0.005
+  P-value                     0.0050
   Break date (index)             100
   Break fraction                 0.5
 
@@ -50,20 +50,20 @@ report(bai_perron_test(y_bp, X_bp; max_breaks=5))</code></pre><pre class="docume
 
   Test           Statistic   P-value
 
-  sup-F(1)    248.3693 ***     0.001
-  sup-F(2)   1699.8129 ***     0.001
-  sup-F(3)   1157.3417 ***     0.001
-  sup-F(4)    869.0569 ***     0.001
-  sup-F(5)     694.091 ***     0.001
+  sup-F(1)    248.3693 ***    0.0010
+  sup-F(2)   1699.8129 ***    0.0010
+  sup-F(3)   1157.3417 ***    0.0010
+  sup-F(4)    869.0569 ***    0.0010
+  sup-F(5)     694.091 ***    0.0010
 
 Sequential Tests (l+1 breaks vs. l breaks)
 
   Test             Statistic   P-value
 
-  sup-F(2|1)   1719.2088 ***     0.001
+  sup-F(2|1)   1719.2088 ***    0.0010
   sup-F(3|2)         6.7365     0.3557
   sup-F(4|3)         1.2516     0.8878
-  sup-F(5|4)         0.4702       0.96
+  sup-F(5|4)         0.4702     0.9600
 
 Information Criteria (* = selected)
 
@@ -127,34 +127,32 @@ x_gh = cumsum(randn(200))                        # I(1) regressor
 y_gh = vcat(1.0 .+ 0.8 .* x_gh[1:100],           # slope and intercept both shift
             3.0 .+ 1.5 .* x_gh[101:end]) + 0.5 * randn(200)
 
-report(gregory_hansen_test(hcat(y_gh, x_gh); model=:CS))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi"> Gregory-Hansen Cointegration Test with Structural Break
+report(gregory_hansen_test(hcat(y_gh, x_gh); model=:CS))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">    Gregory-Hansen Cointegration Test with Structural Break
 
-  Specification
-
-  H₀                                    No cointegration
-  H₁               Cointegration with a structural break
-  Model                               C/S (regime shift)
-  Regressors (m)                                       1
-  Observations                                       200
+  Null hypothesis (H₀)                        No cointegration
+  Alternative (H₁)       Cointegration with a structural break
+  Model                                     C/S (regime shift)
+  Regressors (m)                                             1
+  Observations                                             200
 
                 Test Statistics
 
   Statistic           Value   Break   P-value
 
-  ADF*         -15.4195 ***     101     0.001
-  Zt*          -15.7494 ***     101     0.001
-  Za*         -213.6044 ***     101     0.001
+  ADF*         -15.4195 ***     101     &lt;0.01
+  Zt*          -15.7494 ***     101     &lt;0.01
+  Za*         -213.6044 ***     101     &lt;0.01
 
-            Critical Values
+               Critical Values
 
-                 1%       5%      10%
+                   1%         5%        10%
 
-  ADF*/Zt*    -5.47    -4.95    -4.68
-       Za*   -57.17   -47.04   -41.85
+  ADF*/Zt*    -5.4700    -4.9500    -4.6800
+       Za*   -57.1700   -47.0400   -41.8500
 
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10
 
-  Conclusion   Reject H₀ (cointegration with structural break)
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><hr/><h2 id="Andrews-Structural-Break-Test"><a class="docs-heading-anchor" href="#Andrews-Structural-Break-Test">Andrews Structural Break Test</a><a id="Andrews-Structural-Break-Test-1"></a><a class="docs-heading-anchor-permalink" href="#Andrews-Structural-Break-Test" title="Permalink"></a></h2><p>The Andrews (1993) test detects a single structural break at an unknown date in a linear regression. The null hypothesis is parameter constancy: every coefficient is the same over the whole sample. The test evaluates a break statistic at each candidate date in a trimmed range and aggregates the resulting sequence with a functional.</p><p>Consider the linear model:</p><p class="math-container">\[y_t = X_t&#39; \beta + u_t, \quad t = 1, \ldots, T\]</p><p>where:</p><ul><li><span>$y_t$</span> is the dependent variable at time <span>$t$</span></li><li><span>$X_t$</span> is the <span>$k \times 1$</span> vector of regressors</li><li><span>$\beta$</span> is the <span>$k \times 1$</span> parameter vector</li><li><span>$u_t$</span> is the error term</li></ul><p>Under the alternative the parameter vector shifts at an unknown break date <span>$t_b$</span>:</p><p class="math-container">\[\beta = \begin{cases} \beta_1 &amp; t \leq t_b \\ \beta_2 &amp; t &gt; t_b \end{cases}\]</p><p>where:</p><ul><li><span>$\beta_1$</span> is the <span>$k \times 1$</span> parameter vector before candidate break date <span>$t_b$</span></li><li><span>$\beta_2$</span> is the <span>$k \times 1$</span> parameter vector after candidate break date <span>$t_b$</span></li><li><span>$t_b$</span> is the candidate structural break date in the sample</li></ul><p>The <strong>Wald statistic</strong> at a candidate break date <span>$t_b$</span> compares the two sub-sample estimates:</p><p class="math-container">\[W(t_b) = (\hat{\beta}_1 - \hat{\beta}_2)&#39; \left[ V_1 + V_2 \right]^{-1} (\hat{\beta}_1 - \hat{\beta}_2)\]</p><p>where:</p><ul><li><span>$\hat{\beta}_1$</span> and <span>$\hat{\beta}_2$</span> are OLS estimates from observations <span>$1{:}t_b$</span> and <span>$(t_b{+}1){:}T$</span></li><li><span>$V_1 = \hat{\sigma}_1^2 (X_1&#39; X_1)^{-1}$</span> and <span>$V_2 = \hat{\sigma}_2^2 (X_2&#39; X_2)^{-1}$</span> are their covariance matrices, each using the degrees-of-freedom-corrected sub-sample variance</li></ul><p>The <strong>LR statistic</strong> compares the full-sample and split-sample residual sums of squares:</p><p class="math-container">\[\text{LR}(t_b) = T \left[ \ln(\text{SSR}_0 / T) - \ln(\text{SSR}_{\text{split}} / T) \right]\]</p><p>where:</p><ul><li><span>$T$</span> is the sample size</li><li><span>$\text{SSR}_0$</span> is the full-sample sum of squared residuals under parameter constancy</li><li><span>$\text{SSR}_{\text{split}}$</span> is the combined sum of squared residuals from the two sub-samples partitioned at <span>$t_b$</span></li></ul><p>The <strong>LM statistic</strong> is a score test that needs only the full-sample estimates:</p><p class="math-container">\[\text{LM}(t_b) = \frac{S(t_b)&#39; (X&#39;X)^{-1} S(t_b)}{\hat{\sigma}^2 \cdot \tau (1 - \tau)}\]</p><p>where:</p><ul><li><span>$S(t_b) = \sum_{t=1}^{t_b} X_t \hat{u}_t$</span> is the partial sum of regression scores up to candidate date <span>$t_b$</span></li><li><span>$X$</span> is the <span>$T \times k$</span> regressor matrix</li><li><span>$\hat{\sigma}^2 = \text{SSR}_0 / T$</span> is the full-sample residual variance estimate</li><li><span>$\tau = t_b / T$</span> is the candidate break fraction in the sample</li></ul><p>Three <strong>functionals</strong> aggregate the base statistic over the trimmed range <span>$[\pi T, (1 - \pi) T]$</span>:</p><table><tr><th style="text-align: right">Variant</th><th style="text-align: right">Functional</th><th style="text-align: right">Base statistic</th><th style="text-align: right">Reference</th></tr><tr><td style="text-align: right"><code>:supwald</code></td><td style="text-align: right">Supremum</td><td style="text-align: right">Wald</td><td style="text-align: right">Andrews (1993)</td></tr><tr><td style="text-align: right"><code>:suplr</code></td><td style="text-align: right">Supremum</td><td style="text-align: right">LR</td><td style="text-align: right">Andrews (1993)</td></tr><tr><td style="text-align: right"><code>:suplm</code></td><td style="text-align: right">Supremum</td><td style="text-align: right">LM</td><td style="text-align: right">Andrews (1993)</td></tr><tr><td style="text-align: right"><code>:expwald</code></td><td style="text-align: right">Exponential</td><td style="text-align: right">Wald</td><td style="text-align: right">Andrews-Ploberger (1994)</td></tr><tr><td style="text-align: right"><code>:explr</code></td><td style="text-align: right">Exponential</td><td style="text-align: right">LR</td><td style="text-align: right">Andrews-Ploberger (1994)</td></tr><tr><td style="text-align: right"><code>:explm</code></td><td style="text-align: right">Exponential</td><td style="text-align: right">LM</td><td style="text-align: right">Andrews-Ploberger (1994)</td></tr><tr><td style="text-align: right"><code>:meanwald</code></td><td style="text-align: right">Mean</td><td style="text-align: right">Wald</td><td style="text-align: right">Andrews-Ploberger (1994)</td></tr><tr><td style="text-align: right"><code>:meanlr</code></td><td style="text-align: right">Mean</td><td style="text-align: right">LR</td><td style="text-align: right">Andrews-Ploberger (1994)</td></tr><tr><td style="text-align: right"><code>:meanlm</code></td><td style="text-align: right">Mean</td><td style="text-align: right">LM</td><td style="text-align: right">Andrews-Ploberger (1994)</td></tr></table><p>The <strong>supremum</strong> functional takes the maximum statistic over all candidate dates and has optimal power against a single large break. The <strong>exponential</strong> functional computes <span>$\log(\text{mean}(\exp(W/2)))$</span> and the <strong>mean</strong> functional computes <span>$\text{mean}(W)$</span>; both weight every candidate date and gain power against small or gradual parameter changes (Andrews &amp; Ploberger 1994). All three report the same <code>break_index</code> — the date at which the base statistic peaks — because only the aggregation, not the argmax, differs across functionals.</p><div class="admonition is-info" id="Technical-Note-3081435c90a5274b"><header class="admonition-header">Technical Note<a class="admonition-anchor" href="#Technical-Note-3081435c90a5274b" title="Permalink"></a></header><div class="admonition-body"><p>P-values interpolate the Hansen (1997) critical-value tables, which are indexed by the number of parameters <span>$k$</span> and the functional. Models with <span>$k &gt; 10$</span> reuse the <span>$k = 10$</span> column. The tables are computed for the standard trimming <span>$\pi = 0.15$</span>, so a different <code>trimming</code> changes the statistic but not the reference distribution. Interpolated p-values are floored at 0.005 beyond the 1% critical value and rise toward 1.0 below the 10% value; the asymptotic null distribution is a functional of a <span>$k$</span>-dimensional Brownian bridge.</p></div></div><pre><code class="language-julia hljs">Random.seed!(101)
+  Conclusion   Reject H₀ at 1% significance level (ADF*; 3/3 statistics reject at 5%)</code></pre><hr/><h2 id="Andrews-Structural-Break-Test"><a class="docs-heading-anchor" href="#Andrews-Structural-Break-Test">Andrews Structural Break Test</a><a id="Andrews-Structural-Break-Test-1"></a><a class="docs-heading-anchor-permalink" href="#Andrews-Structural-Break-Test" title="Permalink"></a></h2><p>The Andrews (1993) test detects a single structural break at an unknown date in a linear regression. The null hypothesis is parameter constancy: every coefficient is the same over the whole sample. The test evaluates a break statistic at each candidate date in a trimmed range and aggregates the resulting sequence with a functional.</p><p>Consider the linear model:</p><p class="math-container">\[y_t = X_t&#39; \beta + u_t, \quad t = 1, \ldots, T\]</p><p>where:</p><ul><li><span>$y_t$</span> is the dependent variable at time <span>$t$</span></li><li><span>$X_t$</span> is the <span>$k \times 1$</span> vector of regressors</li><li><span>$\beta$</span> is the <span>$k \times 1$</span> parameter vector</li><li><span>$u_t$</span> is the error term</li></ul><p>Under the alternative the parameter vector shifts at an unknown break date <span>$t_b$</span>:</p><p class="math-container">\[\beta = \begin{cases} \beta_1 &amp; t \leq t_b \\ \beta_2 &amp; t &gt; t_b \end{cases}\]</p><p>where:</p><ul><li><span>$\beta_1$</span> is the <span>$k \times 1$</span> parameter vector before candidate break date <span>$t_b$</span></li><li><span>$\beta_2$</span> is the <span>$k \times 1$</span> parameter vector after candidate break date <span>$t_b$</span></li><li><span>$t_b$</span> is the candidate structural break date in the sample</li></ul><p>The <strong>Wald statistic</strong> at a candidate break date <span>$t_b$</span> compares the two sub-sample estimates:</p><p class="math-container">\[W(t_b) = (\hat{\beta}_1 - \hat{\beta}_2)&#39; \left[ V_1 + V_2 \right]^{-1} (\hat{\beta}_1 - \hat{\beta}_2)\]</p><p>where:</p><ul><li><span>$\hat{\beta}_1$</span> and <span>$\hat{\beta}_2$</span> are OLS estimates from observations <span>$1{:}t_b$</span> and <span>$(t_b{+}1){:}T$</span></li><li><span>$V_1 = \hat{\sigma}_1^2 (X_1&#39; X_1)^{-1}$</span> and <span>$V_2 = \hat{\sigma}_2^2 (X_2&#39; X_2)^{-1}$</span> are their covariance matrices, each using the degrees-of-freedom-corrected sub-sample variance</li></ul><p>The <strong>LR statistic</strong> compares the full-sample and split-sample residual sums of squares:</p><p class="math-container">\[\text{LR}(t_b) = T \left[ \ln(\text{SSR}_0 / T) - \ln(\text{SSR}_{\text{split}} / T) \right]\]</p><p>where:</p><ul><li><span>$T$</span> is the sample size</li><li><span>$\text{SSR}_0$</span> is the full-sample sum of squared residuals under parameter constancy</li><li><span>$\text{SSR}_{\text{split}}$</span> is the combined sum of squared residuals from the two sub-samples partitioned at <span>$t_b$</span></li></ul><p>The <strong>LM statistic</strong> is a score test that needs only the full-sample estimates:</p><p class="math-container">\[\text{LM}(t_b) = \frac{S(t_b)&#39; (X&#39;X)^{-1} S(t_b)}{\hat{\sigma}^2 \cdot \tau (1 - \tau)}\]</p><p>where:</p><ul><li><span>$S(t_b) = \sum_{t=1}^{t_b} X_t \hat{u}_t$</span> is the partial sum of regression scores up to candidate date <span>$t_b$</span></li><li><span>$X$</span> is the <span>$T \times k$</span> regressor matrix</li><li><span>$\hat{\sigma}^2 = \text{SSR}_0 / T$</span> is the full-sample residual variance estimate</li><li><span>$\tau = t_b / T$</span> is the candidate break fraction in the sample</li></ul><p>Three <strong>functionals</strong> aggregate the base statistic over the trimmed range <span>$[\pi T, (1 - \pi) T]$</span>:</p><table><tr><th style="text-align: right">Variant</th><th style="text-align: right">Functional</th><th style="text-align: right">Base statistic</th><th style="text-align: right">Reference</th></tr><tr><td style="text-align: right"><code>:supwald</code></td><td style="text-align: right">Supremum</td><td style="text-align: right">Wald</td><td style="text-align: right">Andrews (1993)</td></tr><tr><td style="text-align: right"><code>:suplr</code></td><td style="text-align: right">Supremum</td><td style="text-align: right">LR</td><td style="text-align: right">Andrews (1993)</td></tr><tr><td style="text-align: right"><code>:suplm</code></td><td style="text-align: right">Supremum</td><td style="text-align: right">LM</td><td style="text-align: right">Andrews (1993)</td></tr><tr><td style="text-align: right"><code>:expwald</code></td><td style="text-align: right">Exponential</td><td style="text-align: right">Wald</td><td style="text-align: right">Andrews-Ploberger (1994)</td></tr><tr><td style="text-align: right"><code>:explr</code></td><td style="text-align: right">Exponential</td><td style="text-align: right">LR</td><td style="text-align: right">Andrews-Ploberger (1994)</td></tr><tr><td style="text-align: right"><code>:explm</code></td><td style="text-align: right">Exponential</td><td style="text-align: right">LM</td><td style="text-align: right">Andrews-Ploberger (1994)</td></tr><tr><td style="text-align: right"><code>:meanwald</code></td><td style="text-align: right">Mean</td><td style="text-align: right">Wald</td><td style="text-align: right">Andrews-Ploberger (1994)</td></tr><tr><td style="text-align: right"><code>:meanlr</code></td><td style="text-align: right">Mean</td><td style="text-align: right">LR</td><td style="text-align: right">Andrews-Ploberger (1994)</td></tr><tr><td style="text-align: right"><code>:meanlm</code></td><td style="text-align: right">Mean</td><td style="text-align: right">LM</td><td style="text-align: right">Andrews-Ploberger (1994)</td></tr></table><p>The <strong>supremum</strong> functional takes the maximum statistic over all candidate dates and has optimal power against a single large break. The <strong>exponential</strong> functional computes <span>$\log(\text{mean}(\exp(W/2)))$</span> and the <strong>mean</strong> functional computes <span>$\text{mean}(W)$</span>; both weight every candidate date and gain power against small or gradual parameter changes (Andrews &amp; Ploberger 1994). All three report the same <code>break_index</code> — the date at which the base statistic peaks — because only the aggregation, not the argmax, differs across functionals.</p><div class="admonition is-info" id="Technical-Note-3081435c90a5274b"><header class="admonition-header">Technical Note<a class="admonition-anchor" href="#Technical-Note-3081435c90a5274b" title="Permalink"></a></header><div class="admonition-body"><p>P-values interpolate the Hansen (1997) critical-value tables, which are indexed by the number of parameters <span>$k$</span> and the functional. Models with <span>$k &gt; 10$</span> reuse the <span>$k = 10$</span> column. The tables are computed for the standard trimming <span>$\pi = 0.15$</span>, so a different <code>trimming</code> changes the statistic but not the reference distribution. Interpolated p-values are floored at 0.005 beyond the 1% critical value and rise toward 1.0 below the 10% value; the asymptotic null distribution is a functional of a <span>$k$</span>-dimensional Brownian bridge.</p></div></div><pre><code class="language-julia hljs">Random.seed!(101)
 X_a = hcat(ones(200), randn(200))
 y_a = vcat(X_a[1:100, :] * [1.0, 2.0],           # slope 2.0 for the first half
            X_a[101:end, :] * [1.0, 5.0]) + 0.5 * randn(200)
@@ -175,7 +173,7 @@ report(andrews_test(y_a, X_a; test=:supwald))</code></pre><pre class="documenter
                                Value
 
   Test statistic       1803.7666 ***
-  P-value                      0.005
+  P-value                     0.0050
   Break date (index)             100
   Break fraction                 0.5
 
@@ -203,7 +201,7 @@ report(andrews_test(y_a, X_a; test=:supwald))</code></pre><pre class="documenter
                              Value
 
   Test statistic       896.939 ***
-  P-value                    0.005
+  P-value                   0.0050
   Break date (index)           100
   Break fraction               0.5
 
@@ -231,7 +229,7 @@ report(andrews_test(y_a, X_a; test=:supwald))</code></pre><pre class="documenter
                               Value
 
   Test statistic       411.7328 ***
-  P-value                     0.005
+  P-value                    0.0050
   Break date (index)            100
   Break fraction                0.5
 
@@ -270,17 +268,17 @@ report(bp)</code></pre><pre class="documenter-example-output"><code class="nohig
 
   Test           Statistic   P-value
 
-  sup-F(1)    225.7862 ***     0.001
-  sup-F(2)   1554.5077 ***     0.001
-  sup-F(3)   1052.9676 ***     0.001
-  sup-F(4)    798.1265 ***     0.001
-  sup-F(5)    643.2769 ***     0.001
+  sup-F(1)    225.7862 ***    0.0010
+  sup-F(2)   1554.5077 ***    0.0010
+  sup-F(3)   1052.9676 ***    0.0010
+  sup-F(4)    798.1265 ***    0.0010
+  sup-F(5)    643.2769 ***    0.0010
 
 Sequential Tests (l+1 breaks vs. l breaks)
 
   Test             Statistic   P-value
 
-  sup-F(2|1)   1142.2137 ***     0.001
+  sup-F(2|1)   1142.2137 ***    0.0010
   sup-F(3|2)         3.2071     0.7651
   sup-F(4|3)         2.4403     0.8297
   sup-F(5|4)          1.994     0.8668
@@ -366,7 +364,7 @@ size(X_stable, 1), size(X_stable, 2)</code></pre><pre class="documenter-example-
                              Value
 
   Test statistic       485.021 ***
-  P-value                   &lt;0.001
+  P-value                   0.0005
   Break date (index)           100
 
   Largest per-series break statistics
@@ -428,7 +426,7 @@ size(X_stable, 1), size(X_stable, 2)</code></pre><pre class="documenter-example-
                               Value
 
   Test statistic       283.7718 ***
-  P-value                    &lt;0.001
+  P-value                    0.0005
   Break date (index)            100
 
   Largest per-series break statistics
@@ -476,34 +474,32 @@ x_c = cumsum(randn(250))                         # I(1) regressor
 y_c = vcat(2.0 .+ 1.0 .* x_c[1:120],             # intercept jumps 2.0 -&gt; 5.0 at t = 120
            5.0 .+ 1.0 .* x_c[121:end]) + 0.3 * randn(250)
 
-report(gregory_hansen_test(hcat(y_c, x_c); model=:C))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi"> Gregory-Hansen Cointegration Test with Structural Break
+report(gregory_hansen_test(hcat(y_c, x_c); model=:C))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">    Gregory-Hansen Cointegration Test with Structural Break
 
-  Specification
-
-  H₀                                    No cointegration
-  H₁               Cointegration with a structural break
-  Model                                  C (level shift)
-  Regressors (m)                                       1
-  Observations                                       250
+  Null hypothesis (H₀)                        No cointegration
+  Alternative (H₁)       Cointegration with a structural break
+  Model                                        C (level shift)
+  Regressors (m)                                             1
+  Observations                                             250
 
                 Test Statistics
 
   Statistic           Value   Break   P-value
 
-  ADF*         -16.7034 ***     121     0.001
-  Zt*          -15.5435 ***     121     0.001
-  Za*         -297.1176 ***     119     0.001
+  ADF*         -16.7034 ***     121     &lt;0.01
+  Zt*          -15.5435 ***     121     &lt;0.01
+  Za*         -297.1176 ***     119     &lt;0.01
 
-            Critical Values
+               Critical Values
 
-                 1%       5%      10%
+                   1%         5%        10%
 
-  ADF*/Zt*    -5.13    -4.61    -4.34
-       Za*   -50.07   -40.48   -36.19
+  ADF*/Zt*    -5.1300    -4.6100    -4.3400
+       Za*   -50.0700   -40.4800   -36.1900
 
+*** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10
 
-  Conclusion   Reject H₀ (cointegration with structural break)
-  Note         *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>ADF* of <span>$-16.70$</span> clears the 1% critical value of <span>$-5.13$</span> by a wide margin, so the null of no cointegration is rejected and the two series share a long-run relationship once the level shift is allowed. ADF* and Zt* both date the break at observation 121, one period after the true shift at 120, while Za* — built on the coefficient rather than the t-ratio — settles on 119. Disagreement of one or two observations across the three statistics is normal and is a useful informal measure of how sharply the break is identified.</p><p>When the series genuinely do not cointegrate, the test says so:</p><pre><code class="language-julia hljs">Random.seed!(106)
+  Conclusion   Reject H₀ at 1% significance level (ADF*; 3/3 statistics reject at 5%)</code></pre><p>ADF* of <span>$-16.70$</span> clears the 1% critical value of <span>$-5.13$</span> by a wide margin, so the null of no cointegration is rejected and the two series share a long-run relationship once the level shift is allowed. ADF* and Zt* both date the break at observation 121, one period after the true shift at 120, while Za* — built on the coefficient rather than the t-ratio — settles on 119. Disagreement of one or two observations across the three statistics is normal and is a useful informal measure of how sharply the break is identified.</p><p>When the series genuinely do not cointegrate, the test says so:</p><pre><code class="language-julia hljs">Random.seed!(106)
 x_i = cumsum(randn(250))                         # two independent random walks
 y_i = cumsum(randn(250))
 g_i = gregory_hansen_test(hcat(y_i, x_i); model=:C)
@@ -531,7 +527,7 @@ report(andrews_test(y_ar, X_ar; test=:supwald))</code></pre><pre class="document
                              Value
 
   Test statistic       18.1888 ***
-  P-value                    0.005
+  P-value                   0.0050
   Break date (index)           200
   Break fraction             0.755
 
@@ -571,7 +567,7 @@ Sequential Tests (l+1 breaks vs. l breaks)
   sup-F(2|1)     2.7378     0.7839
   sup-F(3|2)      1.504     0.8899
   sup-F(4|3)     1.0121     0.9294
-  sup-F(5|4)        0.0     &gt;0.999
+  sup-F(5|4)        0.0    &gt;0.9999
 
 Information Criteria (* = selected)
 
@@ -598,4 +594,4 @@ Information Criteria (* = selected)
   se_ar1 = round(s[2], digits=3))
  for (j, (c, s)) in enumerate(zip(bp_gdp.regime_coefs, bp_gdp.regime_ses))]</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">2-element Vector{@NamedTuple{regime::Int64, intercept::Float64, ar1::Float64, se_ar1::Float64}}:
  (regime = 1, intercept = 0.0054, ar1 = 0.301, se_ar1 = 0.067)
- (regime = 2, intercept = 0.0077, ar1 = -0.283, se_ar1 = 0.122)</code></pre><p>The economics is in the AR(1) coefficient. Before the break, growth is positively autocorrelated at 0.301 with a standard error of 0.067 — a strong quarter tends to be followed by another. After it, the coefficient turns to <span>$-0.283$</span> with a standard error of 0.122, so growth now reverses itself from quarter to quarter. Both estimates are more than two standard errors from zero and of opposite sign, which is a change in the character of the process, not a change in its scale: forecasting rules and impulse responses estimated on the pooled sample describe neither regime.</p><hr/><h2 id="Common-Pitfalls"><a class="docs-heading-anchor" href="#Common-Pitfalls">Common Pitfalls</a><a id="Common-Pitfalls-1"></a><a class="docs-heading-anchor-permalink" href="#Common-Pitfalls" title="Permalink"></a></h2><ol><li><p><strong>Reading a break date from a test that does not reject.</strong> Every test on this page reports the date that maximizes its statistic, and that date always exists — even in i.i.d. data with no break at all. The Andrews example above returns <code>break_index = 96</code> for a series generated with constant coefficients. The date is only interpretable once the null has been rejected.</p></li><li><p><strong>Trimming too aggressively or too leniently.</strong> <code>trimming</code> controls how much of the sample is excluded from the break search. The default <span>$\pi = 0.15$</span> leaves candidate dates in <span>$[0.15T, 0.85T]$</span>. Setting it near 0.05 admits splits in which one sub-sample has too few observations to estimate <span>$\beta$</span> reliably; setting it near 0.30 excludes breaks in the first or last third of the sample entirely. The Bai-Perron critical-value tables are only defined on the <span>$\{0.05, 0.10, 0.15, 0.20, 0.25\}$</span> grid, so off-grid values snap to the nearest with a warning.</p></li><li><p><strong>Confusing the power properties of <code>:supwald</code> and <code>:expwald</code>.</strong> The supremum has optimal power against one sharp break at an unknown date. The exponential and mean functionals (Andrews &amp; Ploberger 1994) average information over all candidate dates and do better against small or gradual shifts. When the shape of the break is unknown, run all three: agreement, as in the example above, means the result is not an artefact of the weighting.</p></li><li><p><strong>Bai-Perron silently reducing <code>max_breaks</code>.</strong> Each regime needs at least <span>$\max(k+1, \lceil \pi T \rceil)$</span> observations, so the feasible maximum is <span>$\lfloor T/h \rfloor - 1$</span>. With many regressors or a short sample the requested <code>max_breaks</code> is cut without an error. Check <code>length(result.supf_stats)</code> to see how many breaks were actually searched.</p></li><li><p><strong>Reading the per-series statistics as an attribution under a big break.</strong> <code>series_statistics</code> ranks the breaking series reliably when a modest subset of the panel breaks — with 6 of 60 series breaking, the six largest statistics are exactly the breakers in simulation. But a break large enough to rotate the estimated factor space, such as half the panel flipping sign, elevates the <em>stable</em> series&#39; statistics too, because loading breaks are only identified relative to the factor normalization. Pooled rejection first, attribution second, and only when the rejection is not a panel-wide rotation.</p></li><li><p><strong>Expecting power from a narrow cross-section.</strong> Size holds in small panels for Breitung-Eickmeier — it rejects 4.3% of stable panels at <span>$T = 35$</span>, <span>$N = 8$</span>, while Han-Inoue over-rejects there (11.5%), so prefer <code>:breitung_eickmeier</code> on very narrow panels. Power, though, comes from pooling across units: a break confined to a few series in a narrow panel goes undetected. For small panels, apply <code>andrews_test</code> or <code>bai_perron_test</code> to the individual equations instead.</p></li><li><p><strong>Choosing the Gregory-Hansen model by fit rather than by theory.</strong> The <code>:CS</code> regime shift lets every slope change at the break, which makes it the most flexible alternative and therefore the least powerful: it estimates <span>$m$</span> extra coefficients under <span>$H_1$</span>. Start with <code>:C</code> and move to <code>:CT</code> or <code>:CS</code> only when theory says the trend or the slopes should shift.</p></li></ol><hr/><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><ul><li><p>Andrews, D. W. K. (1993). Tests for parameter instability and structural change with unknown change point. <em>Econometrica</em>, 61(4), 821-856. <a href="https://doi.org/10.2307/2951764">DOI</a></p></li><li><p>Andrews, D. W. K., &amp; Ploberger, W. (1994). Optimal tests when a nuisance parameter is present only under the alternative. <em>Econometrica</em>, 62(6), 1383-1414. <a href="https://doi.org/10.2307/2951753">DOI</a></p></li><li><p>Bai, J. (1997). Estimation of a change point in multiple regression models. <em>Review of Economics and Statistics</em>, 79(4), 551-563. <a href="https://doi.org/10.1162/003465397557132">DOI</a></p></li><li><p>Bai, J., &amp; Ng, S. (2002). Determining the number of factors in approximate factor models. <em>Econometrica</em>, 70(1), 191-221. <a href="https://doi.org/10.1111/1468-0262.00273">DOI</a></p></li><li><p>Bai, J., &amp; Perron, P. (1998). Estimating and testing linear models with multiple structural changes. <em>Econometrica</em>, 66(1), 47-78. <a href="https://doi.org/10.2307/2998540">DOI</a></p></li><li><p>Bai, J., &amp; Perron, P. (2003). Computation and analysis of multiple structural change models. <em>Journal of Applied Econometrics</em>, 18(1), 1-22. <a href="https://doi.org/10.1002/jae.659">DOI</a></p></li><li><p>Breitung, J., &amp; Eickmeier, S. (2011). Testing for structural breaks in dynamic factor models. <em>Journal of Econometrics</em>, 163(1), 71-84. <a href="https://doi.org/10.1016/j.jeconom.2010.11.008">DOI</a></p></li><li><p>Chen, L., Dolado, J. J., &amp; Gonzalo, J. (2014). Detecting big structural breaks in large factor models. <em>Journal of Econometrics</em>, 180(1), 30-48. <a href="https://doi.org/10.1016/j.jeconom.2014.01.006">DOI</a></p></li><li><p>Gregory, A. W., &amp; Hansen, B. E. (1996). Residual-based tests for cointegration in models with regime shifts. <em>Journal of Econometrics</em>, 70(1), 99-126. <a href="https://doi.org/10.1016/0304-4076(69)41685-7">DOI</a></p></li><li><p>Han, X., &amp; Inoue, A. (2015). Tests for parameter instability in dynamic factor models. <em>Econometric Theory</em>, 31(5), 1117-1152. <a href="https://doi.org/10.1017/S0266466614000486">DOI</a></p></li><li><p>Hansen, B. E. (1997). Approximate asymptotic p values for structural-change tests. <em>Journal of Business &amp; Economic Statistics</em>, 15(1), 60-67. <a href="https://doi.org/10.1080/07350015.1997.10524687">DOI</a></p></li><li><p>Liu, J., Wu, S., &amp; Zidek, J. V. (1997). On segmented multivariate regression. <em>Statistica Sinica</em>, 7(2), 497-525.</p></li><li><p>McCracken, M. W., &amp; Ng, S. (2021). FRED-QD: A quarterly database for macroeconomic research. <em>Federal Reserve Bank of St. Louis Review</em>, 103(1), 1-44. <a href="https://doi.org/10.20955/r.103.1-44">DOI</a></p></li><li><p>Newey, W. K., &amp; West, K. D. (1994). Automatic lag selection in covariance matrix estimation. <em>Review of Economic Studies</em>, 61(4), 631-653. <a href="https://doi.org/10.2307/2297912">DOI</a></p></li></ul></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../tests_cointegration/">« Residual-Based Cointegration</a><a class="docs-footer-nextpage" href="../tests_panel/">Panel Tests »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.17.0 on <span class="colophon-date" title="Monday 7 December 2026 20:48">Monday 7 December 2026</span>. Using Julia version 1.13.0.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+ (regime = 2, intercept = 0.0077, ar1 = -0.283, se_ar1 = 0.122)</code></pre><p>The economics is in the AR(1) coefficient. Before the break, growth is positively autocorrelated at 0.301 with a standard error of 0.067 — a strong quarter tends to be followed by another. After it, the coefficient turns to <span>$-0.283$</span> with a standard error of 0.122, so growth now reverses itself from quarter to quarter. Both estimates are more than two standard errors from zero and of opposite sign, which is a change in the character of the process, not a change in its scale: forecasting rules and impulse responses estimated on the pooled sample describe neither regime.</p><hr/><h2 id="Common-Pitfalls"><a class="docs-heading-anchor" href="#Common-Pitfalls">Common Pitfalls</a><a id="Common-Pitfalls-1"></a><a class="docs-heading-anchor-permalink" href="#Common-Pitfalls" title="Permalink"></a></h2><ol><li><p><strong>Reading a break date from a test that does not reject.</strong> Every test on this page reports the date that maximizes its statistic, and that date always exists — even in i.i.d. data with no break at all. The Andrews example above returns <code>break_index = 96</code> for a series generated with constant coefficients. The date is only interpretable once the null has been rejected.</p></li><li><p><strong>Trimming too aggressively or too leniently.</strong> <code>trimming</code> controls how much of the sample is excluded from the break search. The default <span>$\pi = 0.15$</span> leaves candidate dates in <span>$[0.15T, 0.85T]$</span>. Setting it near 0.05 admits splits in which one sub-sample has too few observations to estimate <span>$\beta$</span> reliably; setting it near 0.30 excludes breaks in the first or last third of the sample entirely. The Bai-Perron critical-value tables are only defined on the <span>$\{0.05, 0.10, 0.15, 0.20, 0.25\}$</span> grid, so off-grid values snap to the nearest with a warning.</p></li><li><p><strong>Confusing the power properties of <code>:supwald</code> and <code>:expwald</code>.</strong> The supremum has optimal power against one sharp break at an unknown date. The exponential and mean functionals (Andrews &amp; Ploberger 1994) average information over all candidate dates and do better against small or gradual shifts. When the shape of the break is unknown, run all three: agreement, as in the example above, means the result is not an artefact of the weighting.</p></li><li><p><strong>Bai-Perron silently reducing <code>max_breaks</code>.</strong> Each regime needs at least <span>$\max(k+1, \lceil \pi T \rceil)$</span> observations, so the feasible maximum is <span>$\lfloor T/h \rfloor - 1$</span>. With many regressors or a short sample the requested <code>max_breaks</code> is cut without an error. Check <code>length(result.supf_stats)</code> to see how many breaks were actually searched.</p></li><li><p><strong>Reading the per-series statistics as an attribution under a big break.</strong> <code>series_statistics</code> ranks the breaking series reliably when a modest subset of the panel breaks — with 6 of 60 series breaking, the six largest statistics are exactly the breakers in simulation. But a break large enough to rotate the estimated factor space, such as half the panel flipping sign, elevates the <em>stable</em> series&#39; statistics too, because loading breaks are only identified relative to the factor normalization. Pooled rejection first, attribution second, and only when the rejection is not a panel-wide rotation.</p></li><li><p><strong>Expecting power from a narrow cross-section.</strong> Size holds in small panels for Breitung-Eickmeier — it rejects 4.3% of stable panels at <span>$T = 35$</span>, <span>$N = 8$</span>, while Han-Inoue over-rejects there (11.5%), so prefer <code>:breitung_eickmeier</code> on very narrow panels. Power, though, comes from pooling across units: a break confined to a few series in a narrow panel goes undetected. For small panels, apply <code>andrews_test</code> or <code>bai_perron_test</code> to the individual equations instead.</p></li><li><p><strong>Choosing the Gregory-Hansen model by fit rather than by theory.</strong> The <code>:CS</code> regime shift lets every slope change at the break, which makes it the most flexible alternative and therefore the least powerful: it estimates <span>$m$</span> extra coefficients under <span>$H_1$</span>. Start with <code>:C</code> and move to <code>:CT</code> or <code>:CS</code> only when theory says the trend or the slopes should shift.</p></li></ol><hr/><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><ul><li><p>Andrews, D. W. K. (1993). Tests for parameter instability and structural change with unknown change point. <em>Econometrica</em>, 61(4), 821-856. <a href="https://doi.org/10.2307/2951764">DOI</a></p></li><li><p>Andrews, D. W. K., &amp; Ploberger, W. (1994). Optimal tests when a nuisance parameter is present only under the alternative. <em>Econometrica</em>, 62(6), 1383-1414. <a href="https://doi.org/10.2307/2951753">DOI</a></p></li><li><p>Bai, J. (1997). Estimation of a change point in multiple regression models. <em>Review of Economics and Statistics</em>, 79(4), 551-563. <a href="https://doi.org/10.1162/003465397557132">DOI</a></p></li><li><p>Bai, J., &amp; Ng, S. (2002). Determining the number of factors in approximate factor models. <em>Econometrica</em>, 70(1), 191-221. <a href="https://doi.org/10.1111/1468-0262.00273">DOI</a></p></li><li><p>Bai, J., &amp; Perron, P. (1998). Estimating and testing linear models with multiple structural changes. <em>Econometrica</em>, 66(1), 47-78. <a href="https://doi.org/10.2307/2998540">DOI</a></p></li><li><p>Bai, J., &amp; Perron, P. (2003). Computation and analysis of multiple structural change models. <em>Journal of Applied Econometrics</em>, 18(1), 1-22. <a href="https://doi.org/10.1002/jae.659">DOI</a></p></li><li><p>Breitung, J., &amp; Eickmeier, S. (2011). Testing for structural breaks in dynamic factor models. <em>Journal of Econometrics</em>, 163(1), 71-84. <a href="https://doi.org/10.1016/j.jeconom.2010.11.008">DOI</a></p></li><li><p>Chen, L., Dolado, J. J., &amp; Gonzalo, J. (2014). Detecting big structural breaks in large factor models. <em>Journal of Econometrics</em>, 180(1), 30-48. <a href="https://doi.org/10.1016/j.jeconom.2014.01.006">DOI</a></p></li><li><p>Gregory, A. W., &amp; Hansen, B. E. (1996). Residual-based tests for cointegration in models with regime shifts. <em>Journal of Econometrics</em>, 70(1), 99-126. <a href="https://doi.org/10.1016/0304-4076(69)41685-7">DOI</a></p></li><li><p>Han, X., &amp; Inoue, A. (2015). Tests for parameter instability in dynamic factor models. <em>Econometric Theory</em>, 31(5), 1117-1152. <a href="https://doi.org/10.1017/S0266466614000486">DOI</a></p></li><li><p>Hansen, B. E. (1997). Approximate asymptotic p values for structural-change tests. <em>Journal of Business &amp; Economic Statistics</em>, 15(1), 60-67. <a href="https://doi.org/10.1080/07350015.1997.10524687">DOI</a></p></li><li><p>Liu, J., Wu, S., &amp; Zidek, J. V. (1997). On segmented multivariate regression. <em>Statistica Sinica</em>, 7(2), 497-525.</p></li><li><p>McCracken, M. W., &amp; Ng, S. (2021). FRED-QD: A quarterly database for macroeconomic research. <em>Federal Reserve Bank of St. Louis Review</em>, 103(1), 1-44. <a href="https://doi.org/10.20955/r.103.1-44">DOI</a></p></li><li><p>Newey, W. K., &amp; West, K. D. (1994). Automatic lag selection in covariance matrix estimation. <em>Review of Economic Studies</em>, 61(4), 631-653. <a href="https://doi.org/10.2307/2297912">DOI</a></p></li></ul></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../tests_cointegration/">« Residual-Based Cointegration</a><a class="docs-footer-nextpage" href="../tests_panel/">Panel Tests »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.17.0 on <span class="colophon-date" title="Tuesday 8 December 2026 10:14">Tuesday 8 December 2026</span>. Using Julia version 1.13.0.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
