@@ -28,7 +28,7 @@ jobs:
       fail-fast: false
       matrix:
         version:
-          - '1'      # current Julia 1.x stable; default cells resolve Optim v2
+          - '1'      # Julia 1.13+ stable; Optim v2
         os:
           - ubuntu-latest
         arch:
@@ -38,23 +38,35 @@ jobs:
           - empirical
           - empirical2
           - serialization
+        coverage:
+          - true
+        check_bounds:
+          - 'yes'
         include:
           - version: '1'
             os: macos-latest
             arch: arm64
             suite: dsge
+            coverage: false
+            check_bounds: 'yes'
           - version: '1'
             os: macos-latest
             arch: arm64
             suite: empirical
+            coverage: false
+            check_bounds: 'yes'
           - version: '1'
             os: macos-latest
             arch: arm64
             suite: empirical2
+            coverage: false
+            check_bounds: 'yes'
           - version: '1'
             os: macos-latest
             arch: arm64
             suite: serialization
+            coverage: false
+            check_bounds: 'yes'
           # Windows FAST: four suites. One combined cell ran 48–56 min and
           # raced serialization helpers with DSER in the same process (#708).
           - version: '1'
@@ -62,44 +74,29 @@ jobs:
             arch: x64
             suite: dsge
             fast: true
+            coverage: false
+            check_bounds: 'auto'
           - version: '1'
             os: windows-latest
             arch: x64
             suite: empirical
             fast: true
+            coverage: false
+            check_bounds: 'auto'
           - version: '1'
             os: windows-latest
             arch: x64
             suite: empirical2
             fast: true
+            coverage: false
+            check_bounds: 'auto'
           - version: '1'
             os: windows-latest
             arch: x64
             suite: serialization
             fast: true
-          # Dual-major Optim compat (T153/#252): Julia 1.10, Optim@1,
-          # MACRO_NUMERICAL_CI. Split like the other full-sampling cells so
-          # no job sits near the 60 min timeout.
-          - version: '1.10'
-            os: ubuntu-latest
-            arch: x64
-            optim_v1: true
-            suite: dsge
-          - version: '1.10'
-            os: ubuntu-latest
-            arch: x64
-            optim_v1: true
-            suite: empirical
-          - version: '1.10'
-            os: ubuntu-latest
-            arch: x64
-            optim_v1: true
-            suite: empirical2
-          - version: '1.10'
-            os: ubuntu-latest
-            arch: x64
-            optim_v1: true
-            suite: serialization
+            coverage: false
+            check_bounds: 'auto'
 
     steps:
       - uses: actions/checkout@v7
@@ -136,51 +133,38 @@ jobs:
           # cpu= splits native pkgimages across GitHub-hosted CPU SKUs.
           cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};cpu=${{ steps.cpu.outputs.name }}
 
-      # Optim v1 dual-major compat cell (T153/#252): pin Optim to the v1 major before
-      # instantiate/precompile so the suite runs against Optim v1 (default cells resolve v2).
-      - name: Pin Optim to the v1 major
-        if: matrix.optim_v1
-        run: julia --project=. -e 'using Pkg; Pkg.add(Pkg.PackageSpec(name="Optim", version="1"))'
-
       - uses: julia-actions/julia-buildpkg@v1
 
-      # Cell roles:
-      #   ubuntu stable  — full suite, split dsge | empirical | serialization; Optim v2; no coverage
-      #   ubuntu 1.10    — numerical profile, same three suites, Optim v1 pin, --check-bounds=yes
-      #   macos          — FAST=1 smoke, split dsge | empirical | serialization; Codecov every run
-      #   ubuntu stable serialization — also Codecov (full sampling + Coverage-A/B/C)
-      #   windows        — FAST=1 smoke, split dsge | empirical | serialization (#708)
+      # Cell roles (Julia 1.13+ / Optim v2, #995):
+      #   ubuntu stable  — full suite across 4 suites (dsge | empirical | empirical2 | serialization),
+      #                    --check-bounds=yes, Codecov upload (lcov.info only)
+      #   macos          — FAST=1 smoke across 4 suites, --check-bounds=yes, no coverage bottleneck
+      #   windows        — FAST=1 smoke across 4 suites, --check-bounds=auto (#708)
       #
-      # Default cells use the threaded single-process runner (package loaded
-      # once). Julia 1.12 compile is 2–3× 1.10; multiprocess paid that per
-      # child. HA-DSGE still gets 2 OpenBLAS threads via the runner; every
-      # other group stays at 1. The 1.10 numerical cell stays multiprocess
-      # (smaller set, cheaper compile).
+      # All cells use the threaded single-process runner (package loaded once).
+      # HA-DSGE still gets 2 OpenBLAS threads via the runner; every other group stays at 1.
       - uses: julia-actions/julia-runtest@v1
         with:
-          coverage: ${{ matrix.os == 'macos-latest' || (matrix.os == 'ubuntu-latest' && matrix.version == '1' && matrix.suite == 'serialization') }}
-          # Pkg.test / julia-runtest default is --check-bounds=yes, which
-          # re-precompiles the depot vs julia-buildpkg and honors no @inbounds.
-          # Windows: auto (REPL default) so NTFS does not pay that wave.
-          # 1.10 Optim-v1 cell: yes (MACRO_CHECK_BOUNDS also forces children).
-          check_bounds: ${{ matrix.os == 'windows-latest' && 'auto' || 'yes' }}
+          coverage: ${{ matrix.coverage }}
+          # Julia 1.13 Pkg.test() inherits --check-bounds=auto; explicitly pin
+          # --check-bounds=yes on Ubuntu & macOS, auto on Windows NTFS (#995).
+          check_bounds: ${{ matrix.check_bounds }}
         env:
-          JULIA_NUM_THREADS: ${{ matrix.version == '1.10' && '1' || 'auto' }}
+          JULIA_NUM_THREADS: auto
           OPENBLAS_NUM_THREADS: "1"
-          MACRO_MULTIPROCESS_TESTS: ${{ matrix.version == '1.10' && '1' || '0' }}
+          MACRO_MULTIPROCESS_TESTS: "0"
           # Windows (`fast: true`) and macOS: reduced-sampling smoke. Ubuntu: full.
           MACRO_FAST_TESTS: ${{ (matrix.fast || matrix.os == 'macos-latest') && '1' || '0' }}
-          MACRO_NUMERICAL_CI: ${{ matrix.optim_v1 && '1' || '0' }}
-          MACRO_CHECK_BOUNDS: ${{ matrix.optim_v1 && '1' || '0' }}
           MACRO_CI_SUITE: ${{ matrix.suite }}
 
       - uses: julia-actions/julia-processcoverage@v1
-        if: matrix.os == 'macos-latest' || (matrix.os == 'ubuntu-latest' && matrix.version == '1' && matrix.suite == 'serialization')
+        if: matrix.coverage
 
       - uses: codecov/codecov-action@v7
-        if: matrix.os == 'macos-latest' || (matrix.os == 'ubuntu-latest' && matrix.version == '1' && matrix.suite == 'serialization')
+        if: matrix.coverage
         with:
           files: lcov.info
+          disable_search: true
           slug: FriedmanJP/MacroEconometricModels.jl
           fail_ci_if_error: false
           flags: ${{ matrix.suite }}
@@ -256,6 +240,7 @@ jobs:
             @assert !haskey(proj["deps"], "PATHSolver") "PATHSolver must remain in [weakdeps], not [deps]"
             @assert haskey(proj["weakdeps"], "PATHSolver") "PATHSolver must be declared in [weakdeps]"
             @assert !haskey(proj["deps"], "MadNLP") "MadNLP umbrella package must not be in [deps]; use MadNLPCore + SuiteSparse (#944)"
+            @assert !haskey(proj["deps"], "ScopedValues") "Use Base.ScopedValues stdlib on Julia 1.13+ (#986)"
             @assert haskey(proj["deps"], "MadNLPCore") "MadNLPCore must be declared in [deps] (#944)"
             @assert haskey(proj["deps"], "SuiteSparse") "SuiteSparse must be declared in [deps] to activate MadCoreSuiteSparseExt (#944)"
             @assert haskey(proj["deps"], "NLPModels") "NLPModels must be declared in [deps] (#930)"

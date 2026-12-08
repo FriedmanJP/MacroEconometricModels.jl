@@ -62,34 +62,6 @@ function _with_group_blas(f, group_name::AbstractString)
     end
 end
 
-# Ubuntu 1.10 Optim-v1 cell (`MACRO_NUMERICAL_CI=1`): skip display/
-# plotting/coverage-harness groups. ubuntu LTS keeps the full list.
-# Serialization round-trip groups are kept — they are their own 1.10 cell.
-# Coverage-A/B/C skip here too (they ride the serialization *stable* cell).
-const _NUMERICAL_SKIP_GROUPS = Set([
-    "Plotting", "Display", "Coverage-A", "Coverage-B", "Coverage-C",
-])
-const _NUMERICAL_SKIP_CORE = Set([
-    "core/test_aqua.jl",
-    "core/test_display_backends.jl",
-])
-
-function _numerical_groups(groups, numerical::Bool)
-    numerical || return groups
-    out = Pair{String, Vector{String}}[]
-    for (name, files) in groups
-        name in _NUMERICAL_SKIP_GROUPS && continue
-        fs = if name == "Core & VAR"
-            filter(f -> f ∉ _NUMERICAL_SKIP_CORE, files)
-        else
-            files
-        end
-        isempty(fs) && continue
-        push!(out, String(name) => Vector{String}(fs))
-    end
-    return out
-end
-
 # CI job split (`MACRO_CI_SUITE=dsge|empirical|empirical2|serialization`):
 # DSGE/HA vs round-trip files vs balanced empirical halves. julia-actions/cache@v3
 # keys on the full matrix (include-matrix), so suite jobs do not share a compiled/ depot.

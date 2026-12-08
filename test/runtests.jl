@@ -9,8 +9,6 @@ using LinearAlgebra
 
 # FAST mode for development iteration (shared across all test files in threaded mode)
 const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-# Ubuntu 1.10 Optim-v1 cell: important numerical tests only (see _numerical_groups).
-const NUMERICAL = get(ENV, "MACRO_NUMERICAL_CI", "") == "1"
 # CI job split: "dsge" | "empirical" | "empirical2" | "serialization" | "" (local full suite).
 const SUITE = get(ENV, "MACRO_CI_SUITE", "")
 
@@ -411,13 +409,11 @@ const TEST_GROUPS = [
 ]
 
 # Flags every multiprocess child must share so they reuse one compile cache.
-# Coverage follows the parent (Pkg.test / julia-runtest). check-bounds is
-# only the Ubuntu 1.10 Optim-v1 cell (MACRO_CHECK_BOUNDS=1); 1.12 cells
-# keep the faster default (~10-20%, #127 P1.4).
+# Coverage and --check-bounds=yes follow the parent process (Julia 1.13+ #995).
 function _child_julia_cmd(code::String; group_name::String="_warmup")
     test_dir = replace(string(@__DIR__), '\\' => '/')
     cov_flag = Base.JLOptions().code_coverage != 0 ? `--code-coverage=user` : ``
-    cb_flag = get(ENV, "MACRO_CHECK_BOUNDS", "") == "1" ? `--check-bounds=yes` : ``
+    cb_flag = (Base.JLOptions().check_bounds == 1 || get(ENV, "MACRO_CHECK_BOUNDS", "") == "1") ? `--check-bounds=yes` : ``
     julia_exe = joinpath(Sys.BINDIR, Base.julia_exename())
     proj = dirname(test_dir)
     cmd = `$julia_exe $cov_flag $cb_flag --startup-file=no --project=$proj -e $code`
@@ -453,7 +449,6 @@ function run_test_group(group_name::String, files::Vector{String})
     code = """
     using Test, MacroEconometricModels
     const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-    const NUMERICAL = get(ENV, "MACRO_NUMERICAL_CI", "") == "1"
     include("$(fixtures_path)")
     @testset "$group_name" begin
         $includes
@@ -483,11 +478,10 @@ if !SERIAL && (MULTIPROCESS || (!SERIAL && Threads.nthreads() == 1 && Sys.CPU_TH
     # Triggered by MACRO_MULTIPROCESS_TESTS=1 or as fallback with CPUs >= 2.
     # ─────────────────────────────────────────────────────────────────────
     cov_level = Base.JLOptions().code_coverage
-    run_groups = _ci_suite_groups(_numerical_groups(TEST_GROUPS, NUMERICAL), SUITE)
+    run_groups = _ci_suite_groups(TEST_GROUPS, SUITE)
     println("Running $(length(run_groups)) test groups in parallel processes ($(Sys.CPU_THREADS) CPUs)")
     println("Code coverage level: $cov_level (0=none, 1=user, 2=all)")
     FAST && println("FAST mode enabled (reduced sampling)")
-    NUMERICAL && println("NUMERICAL CI profile (important numerical tests only)")
     !isempty(SUITE) && println("CI suite part: $SUITE")
     println("Set MACRO_SERIAL_TESTS=1 to run sequentially\n")
 
@@ -529,10 +523,9 @@ elseif !SERIAL && Threads.nthreads() > 1
     # ─────────────────────────────────────────────────────────────────────
     test_dir = replace(string(@__DIR__), '\\' => '/')
 
-    run_groups = _ci_suite_groups(_numerical_groups(TEST_GROUPS, NUMERICAL), SUITE)
+    run_groups = _ci_suite_groups(TEST_GROUPS, SUITE)
     println("Running $(length(run_groups)) test groups in $(Threads.nthreads()) threads (single process, max_conc=$(_runner_max_conc(Threads.nthreads())))")
     FAST && println("FAST mode enabled (reduced sampling)")
-    NUMERICAL && println("NUMERICAL CI profile (important numerical tests only)")
     !isempty(SUITE) && println("CI suite part: $SUITE")
     println("Set MACRO_SERIAL_TESTS=1 to run sequentially\n")
 

@@ -3,11 +3,10 @@ coverage:
   round: down
   range: "70...100"
 
-  # Coverage-A/B/C run on the serialization suite. macOS FAST uploads every
-  # suite flag; ubuntu stable serialization uploads the full-sampling harness.
-  # Carryforward so a cancelled macos-empirical cell cannot drop the default
-  # to ~50%. GitHub checks stay informational (a thin FAST report must not
-  # block a PR) but the project target is 95%.
+  # Ubuntu stable runs full-sampling coverage across all 4 CI suites
+  # (dsge, empirical, empirical2, serialization) and uploads lcov.info only
+  # (disable_search: true, #995). Carryforward prevents a cancelled cell from
+  # dropping overall coverage. GitHub checks stay informational, target 95%.
   status:
     project:
       default:
@@ -27,6 +26,8 @@ flag_management:
     - name: dsge
       carryforward: true
     - name: empirical
+      carryforward: true
+    - name: empirical2
       carryforward: true
     - name: serialization
       carryforward: true

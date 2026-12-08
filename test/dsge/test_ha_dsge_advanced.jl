@@ -15,9 +15,6 @@ using Distributions
 if !@isdefined(FAST)
     const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
 end
-if !@isdefined(NUMERICAL)
-    const NUMERICAL = get(ENV, "MACRO_NUMERICAL_CI", "") == "1"
-end
 
 # Shared Huggett (1993) credit-limit −2 steady state (T209/#308): three testsets
 # (the Table-1 SS loop, SSJ, and Reiter) recompute the identical cl=−2 equilibrium.
@@ -66,7 +63,7 @@ const _HUG_SS_M2 = compute_steady_state(_HUG_SPEC_M2; max_iter=FAST ? 80 : 200, 
     # and the Ubuntu 1.10 numerical cell keep the cheap helper above; ubuntu LTS
     # still runs the rest.
     # Do not `return` — inside the wrapping HA-DSGE Types testset that aborts siblings.
-    if !(FAST || NUMERICAL)
+    if !FAST
     # Compute steady state for generating fake data
     ss = compute_steady_state(spec; K_init=10.0, r_bounds=(-0.02, 0.04), max_iter=50, tol=1e-3)
     K_ss = ss.aggregates[:K]
@@ -262,7 +259,7 @@ end
     spec = load_ha_example(:krusell_smith)
     @test _hh(spec).model == :aiyagari                       # new field defaults correctly
 
-    if !(FAST || NUMERICAL)
+    if !FAST
     ss = compute_steady_state(spec; r_bounds=(-0.02, 0.04), max_iter=100, tol=1e-3)
     @test ss.aggregates[:K] > 0
     # T159: kept — the clearing + r*-bracket pins below guard the SS price.
@@ -281,7 +278,7 @@ end
     # Six model periods per year (Huggett 1993): annualize the per-period rate.
     annualize(rp) = (1 + rp)^6 - 1
     # Table 1 (σ = 1.5): credit limit => equilibrium annual risk-free rate.
-    targets = (FAST || NUMERICAL) ? [(-2.0, -0.071)] :
+    targets = FAST ? [(-2.0, -0.071)] :
               [(-2.0, -0.071), (-4.0, 0.023), (-6.0, 0.034), (-8.0, 0.040)]
 
     r_annuals = Float64[]
@@ -360,7 +357,7 @@ end
 
 @testset "Den Haan (2010) accuracy" begin
     # --- Aiyagari capital model (z-augmented PLM makes the test meaningful) ---
-    if !(FAST || NUMERICAL)
+    if !FAST
     ks_spec = load_ha_example(:krusell_smith)
     ss_a = compute_steady_state(ks_spec; r_bounds=(-0.02, 0.04), max_iter=80, tol=1e-3)
     ks = solve(ks_spec; method=:krusell_smith, ss=ss_a, T_sim=200, T_burn=100, max_outer=3)
@@ -837,7 +834,7 @@ end
     # ── INDEPENDENT ORACLE: dense-grid backward-induction VFI on the same model ──
     # No EGM, no envelope, no Euler equation — just brute-force maximization.
     # Julia 1 numerical CI / FAST skip this grid; LTS still runs it.
-    if !(FAST || NUMERICAL)
+    if !FAST
     function _vfi_retirement(; T_end, beta, R, wage, delta, Mmax, nM, nC)
         Mg = collect(range(1e-4, Mmax; length=nM))
         V = fill(-Inf, T_end, nM, 2); C = zeros(T_end, nM, 2); D = zeros(Int, T_end, nM, 2)
@@ -1296,7 +1293,7 @@ end
 
     # Remaining testsets solve shipped HA examples (SS + Reiter). Smoke / numerical
     # CI keep the quadrature / max-entropy oracles above; LTS still runs these.
-    if !(FAST || NUMERICAL)
+    if !FAST
     @testset "moment fixed point is genuinely stationary and tracks Young" begin
         spec = _win_small_spec()
         ss = compute_steady_state(spec; grid_check=:none)
@@ -1588,7 +1585,7 @@ end # @testset "HA-DSGE Types"
     end
 end
 
-if !(FAST || NUMERICAL)
+if !FAST
     @testset "Two-asset compute_steady_state closer is live (MSR-14)" begin
         spec = MacroEconometricModels._two_asset_hank_example(;
             n_liquid=8, n_illiquid=6, n_e=2, B_supply=2.0)

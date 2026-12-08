@@ -307,23 +307,6 @@ const MEM_IH = MacroEconometricModels
         @test _expected_rank("Volatility & Filters") > _expected_rank("IRF & VECM")
         @test _expected_rank("Volatility & Filters") > _expected_rank("Bayesian & SVAR")
 
-        dummy = ["Plotting" => ["plotting/test_plot_render.jl"],
-                 "HA-DSGE" => ["dsge/test_ha_dsge.jl"],
-                 "Coverage-C" => ["coverage/test_misc_coverage.jl"],
-                 "IO" => ["io/test_io_types.jl"],
-                 "Core & VAR" => ["core/test_aqua.jl", "core/test_kalman.jl"]]
-        kept = _numerical_groups(dummy, true)
-        names = first.(kept)
-        @test names == ["HA-DSGE", "IO", "Core & VAR"]
-        @test last(kept[2]) == ["io/test_io_types.jl"]
-        @test last(kept[3]) == ["core/test_kalman.jl"]
-        @test collect(_numerical_groups(dummy, false)) == collect(dummy)
-        # Serialization round-trips stay on the 1.10 cell; Coverage-* drop.
-        dummy_ser = ["Serialization" => ["core/test_serialization.jl"],
-                     "Coverage-A" => ["coverage/test_dsge_coverage.jl"],
-                     "Plotting" => ["plotting/test_plot_render.jl"]]
-        @test first.(_numerical_groups(dummy_ser, true)) == ["Serialization"]
-
         dummy2 = ["HA-DSGE" => ["dsge/test_ha_dsge.jl"],
                   "DSGE Core" => ["dsge/test_dsge.jl"],
                   "Coverage-A" => ["coverage/test_dsge_coverage.jl"],

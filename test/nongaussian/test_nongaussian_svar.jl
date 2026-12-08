@@ -228,8 +228,7 @@ end
                     end
                     theta_true = MacroEconometricModels._orthogonal_to_givens(Q_pop, 2)[1]
 
-                    num_ci = get(ENV, "MACRO_NUMERICAL_CI", "") == "1"
-                    n_reps = num_ci ? 60 : 100
+                    n_reps = 100
                     cov_th_sand = 0
                     cov_th_hess = 0
                     cov_B12_sand = 0
