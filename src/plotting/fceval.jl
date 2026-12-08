@@ -49,10 +49,11 @@ function plot_result(ev::ForecastEvaluation{T};
             push!(rows, ["x" => _json(ev.models[j]), "s1" => _json(ev.values[j, k])])
         end
         data = _json_array_of_objects(rows)
-        s = _series_json([metric], [_PLOT_COLORS[2]]; keys=["s1"])
-        js = _render_bar_js(id, data, s; mode="stacked", xlabel="Model", ylabel=metric)
+        s = _series_json([metric], [_PLOT_SERIES[2]]; keys=["s1"])
+        js = _render_bar_js(id, data, s; mode="stacked", orientation="h", xlabel=metric, ylabel="")
         isempty(title) && (title = "Forecast Accuracy — $metric (n=$(ev.n))")
-        p = _make_plot([_PanelSpec(id, title, js)]; title=title)
+        sub = "Ranked lower-is-better ($(ev.n) out-of-sample evaluations)"
+        p = _make_plot([_PanelSpec(id, "", js)]; title=title, subtitle=sub)
         save_path !== nothing && save_plot(p, save_path)
         return p
     elseif view === :metrics
@@ -67,8 +68,8 @@ function plot_result(ev::ForecastEvaluation{T};
                 push!(rows, ["x" => _json(ev.models[j]), "s1" => _json(ev.values[j, mi])])
             end
             data = _json_array_of_objects(rows)
-            s = _series_json([mname], [_PLOT_COLORS[mod1(mi, length(_PLOT_COLORS))]]; keys=["s1"])
-            js = _render_bar_js(id, data, s; mode="stacked", xlabel="Model", ylabel=mname)
+            s = _series_json([mname], [_PLOT_SERIES[mod1(mi, length(_PLOT_SERIES))]]; keys=["s1"])
+            js = _render_bar_js(id, data, s; mode="stacked", orientation="h", xlabel=mname, ylabel="")
             push!(panels, _PanelSpec(id, mname, js))
         end
         isempty(title) && (title = "Forecast Accuracy Metrics (n=$(ev.n))")
@@ -87,10 +88,11 @@ function plot_result(ev::ForecastEvaluation{T};
         end
         data = _json_array_of_objects(rows)
         s = _series_json(comp, _colors_for(comp); keys=["s1", "s2", "s3"])
-        js = _render_bar_js(id, data, s; mode="stacked", xlabel="Model",
-                            ylabel="Theil MSE proportion")
+        js = _render_bar_js(id, data, s; mode="stacked", orientation="h",
+                            xlabel="Theil MSE proportion", ylabel="")
         isempty(title) && (title = "Theil MSE Decomposition (n=$(ev.n))")
-        p = _make_plot([_PanelSpec(id, title, js)]; title=title)
+        sub = "Bias, variance, and covariance proportions (sum = 1.0, n=$(ev.n))"
+        p = _make_plot([_PanelSpec(id, "", js)]; title=title, subtitle=sub)
         save_path !== nothing && save_plot(p, save_path)
         return p
     end
@@ -121,7 +123,7 @@ function plot_result(r::MincerZarnowitzResult{T};
     end
     data = _json_array_of_objects(rows)
     s = _series_json(["Efficiency a+b·fc", "45° (a=0, b=1)"],
-                     [_PLOT_COLORS[1], _PLOT_ALERT]; keys=["eff", "ident"], dash=["", "6,3"])
+                     [_PLOT_SERIES[1], _PLOT_ALERT]; keys=["eff", "ident"], dash=["", "6,3"])
     js = _render_line_js(id, data, s; xlabel="Forecast (normalized)", ylabel="Actual")
     ann = "a=$(_fmt(r.a)), b=$(_fmt(r.b)), Wald p=$(_format_pvalue(r.pvalue_wald))"
     isempty(title) && (title = "Mincer–Zarnowitz Efficiency")
@@ -206,7 +208,7 @@ function plot_result(fc::ForecastCombination{T};
         push!(rows1, ["x" => _json(fc.models[j]), "s1" => _json(fc.weights[j])])
     end
     data1 = _json_array_of_objects(rows1)
-    s1 = _series_json(["Weight"], [_PLOT_COLORS[1]]; keys=["s1"])
+    s1 = _series_json(["Weight"], [_PLOT_SERIES[1]]; keys=["s1"])
     js1 = _render_bar_js(id1, data1, s1; mode="stacked", orientation="h",
                          xlabel="Combination weight", ylabel="")
     p1 = _PanelSpec(id1, "Combination Weights ($(fc.method))", js1)
@@ -218,7 +220,7 @@ function plot_result(fc::ForecastCombination{T};
         push!(rows2, ["x" => _json(fc.models[j]), "s1" => _json(fc.mse[j])])
     end
     data2 = _json_array_of_objects(rows2)
-    s2 = _series_json(["MSE"], [_PLOT_COLORS[2]]; keys=["s1"])
+    s2 = _series_json(["MSE"], [_PLOT_SERIES[2]]; keys=["s1"])
     js2 = _render_bar_js(id2, data2, s2; mode="stacked", orientation="h",
                          xlabel="Standalone MSE", ylabel="")
     p2 = _PanelSpec(id2, "Standalone MSE", js2)
@@ -254,7 +256,7 @@ function plot_result(m::StateLPModel{T};
     resp_names = String[m.varnames[m.response_vars[j]] for j in 1:length(m.response_vars)]
     vars_to_plot = var === nothing ? (1:length(resp_names)) : [_resolve_var(var, resp_names)]
     H1 = m.horizon + 1
-    refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
+    refs = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
 
     panels = _PanelSpec[]
     for vi in vars_to_plot
@@ -404,4 +406,122 @@ function plot_result(m::PropensityLPModel{T};
                      save_path::Union{String,Nothing}=nothing) where {T}
     plot_result(propensity_irf(m; conf_level=conf_level); var=var, ncols=ncols,
                 title=title, save_path=save_path)
+end
+
+# =============================================================================
+# LPIVARBand (#968 / PDES-06)
+# =============================================================================
+
+"""
+    plot_result(b::LPIVARBand; var=nothing, vars=nothing, show_wald=true,
+                share_y=:none, ncols=0, title="", save_path=nothing)
+
+Plot weak-IV robust Anderson–Rubin impulse-response confidence bands ([`LPIVARBand`](@ref))
+with optional Wald IV interval comparison (`show_wald=true`). Unbounded horizons are
+clipped cleanly to finite display bounds with an explanatory figure note.
+"""
+function plot_result(b::LPIVARBand{T}; var=nothing, vars=nothing,
+                     show_wald::Bool=true, share_y::Symbol=:none, ncols::Int=0,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    sel = var !== nothing ? var : vars
+    vidxs = if sel === nothing
+        collect(1:length(b.response_names))
+    elseif sel isa AbstractVector
+        Int[_resolve_var(v, b.response_names) for v in sel]
+    else
+        Int[_resolve_var(sel, b.response_names)]
+    end
+    shown = min(length(vidxs), 9)
+    vshow = vidxs[1:shown]
+    cap_note = _cap_note("responses", shown, length(vidxs), "var")
+
+    H = b.horizon
+    xs = collect(0:(H - 1))
+    pct = round(Int, 100 * b.level)
+    n_unbounded = 0
+
+    fin_lo_vec = Dict{Int,Vector{Float64}}()
+    fin_hi_vec = Dict{Int,Vector{Float64}}()
+    ext = Matrix{Tuple{Float64,Float64}}(undef, length(vshow), 1)
+
+    for (ri, vi) in enumerate(vshow)
+        fin_vals = Float64[0.0]
+        for h in 1:H
+            for v in (b.point[h, vi], b.wald_lower[h, vi], b.wald_upper[h, vi],
+                      b.lower[h, vi], b.upper[h, vi])
+                isfinite(v) && push!(fin_vals, Float64(v))
+            end
+        end
+        dlo, dhi = extrema(fin_vals)
+        pad = max(0.2 * (dhi - dlo), 0.5)
+        clip_lo = dlo - pad
+        clip_hi = dhi + pad
+
+        lov = Vector{Float64}(undef, H)
+        hiv = Vector{Float64}(undef, H)
+        for h in 1:H
+            if b.is_empty[h, vi]
+                lov[h] = NaN; hiv[h] = NaN
+            else
+                if !b.bounded[h, vi]
+                    n_unbounded += 1
+                end
+                lov[h] = isfinite(b.lower[h, vi]) ? Float64(b.lower[h, vi]) : clip_lo
+                hiv[h] = isfinite(b.upper[h, vi]) ? Float64(b.upper[h, vi]) : clip_hi
+            end
+        end
+        fin_lo_vec[vi] = lov
+        fin_hi_vec[vi] = hiv
+        pt = @view(b.point[1:H, vi])
+        wlo = @view(b.wald_lower[1:H, vi])
+        whi = @view(b.wald_upper[1:H, vi])
+        ext[ri, 1] = show_wald ? _finite_minmax(pt, lov, hiv, wlo, whi) :
+                                 _finite_minmax(pt, lov, hiv)
+    end
+    ydoms = _compute_shared_ydomains(ext, share_y)
+
+    s_json = if show_wald
+        _series_json(["Point Est.", "Wald $(pct)% Lower", "Wald $(pct)% Upper"],
+                     [_PLOT_SERIES[1], _PLOT_SERIES[2], _PLOT_SERIES[2]];
+                     keys=["pt", "wlo", "whi"], dash=["", "5,3", "5,3"])
+    else
+        _series_json(["Point Est."], [_PLOT_SERIES[1]]; keys=["pt"])
+    end
+    b_json = "[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"color\":$(_json(_PLOT_SERIES[1])),\"alpha\":0.16,\"name\":\"AR $(pct)% Band\"}]"
+    refs = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
+
+    panels = _PanelSpec[]
+    for (ri, vi) in enumerate(vshow)
+        lov = fin_lo_vec[vi]
+        hiv = fin_hi_vec[vi]
+        rows = Vector{Pair{String,String}}[]
+        for h in 1:H
+            row = Pair{String,String}[
+                "x" => _json(xs[h]),
+                "pt" => _json(b.point[h, vi]),
+                "lo" => _json(lov[h]),
+                "hi" => _json(hiv[h]),
+            ]
+            if show_wald
+                push!(row, "wlo" => _json(b.wald_lower[h, vi]),
+                           "whi" => _json(b.wald_upper[h, vi]))
+            end
+            push!(rows, row)
+        end
+        id = _next_plot_id("lpiv_ar")
+        js = _render_line_js(id, _json_array_of_objects(rows), s_json;
+                             bands_json=b_json, ref_lines_json=refs,
+                             integer_x=true, y_domain=ydoms[ri, 1],
+                             xlabel="Horizon", ylabel="Response")
+        push!(panels, _PanelSpec(id, "$(b.response_names[vi]) ← $(b.shock_name)", js))
+    end
+
+    unb_note = n_unbounded > 0 ?
+        "$(n_unbounded) horizon-response cell(s) unbounded (clipped to finite display range)." : ""
+    note = isempty(cap_note) ? unb_note : (isempty(unb_note) ? cap_note : cap_note * " " * unb_note)
+    ftitle = isempty(title) ? "Weak-IV Robust LP-IV Impulse Responses ($(pct)% AR Band)" : title
+    sub = "Shock: $(b.shock_name), crit = $(_fmt(float(b.critical_value); digits=3))"
+    p = _make_plot(panels; title=ftitle, subtitle=sub, ncols=ncols, note=note, share_y=share_y)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
 end

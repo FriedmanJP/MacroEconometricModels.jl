@@ -1319,10 +1319,10 @@ end
 @testset "parser.jl: _extract_linear_value true/false/error" begin
     @test MacroEconometricModels._extract_linear_value(:(linear:true)) === true
     @test MacroEconometricModels._extract_linear_value(:(linear:false)) === false
-    # Non-boolean value -> error
-    @test_throws ErrorException MacroEconometricModels._extract_linear_value(:(linear:maybe))
-    # Wrong AST shape (not a `:` call) -> error
-    @test_throws ErrorException MacroEconometricModels._extract_linear_value(:(linear = true))
+    # Non-boolean value -> SpecificationError
+    @test_throws SpecificationError MacroEconometricModels._extract_linear_value(:(linear:maybe))
+    # Wrong AST shape (not a `:` call) -> SpecificationError
+    @test_throws SpecificationError MacroEconometricModels._extract_linear_value(:(linear = true))
 end
 
 @testset "display.jl: linear flag in text show" begin

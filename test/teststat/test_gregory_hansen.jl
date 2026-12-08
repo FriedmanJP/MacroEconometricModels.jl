@@ -104,5 +104,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, StatsAPI
         @test_throws ArgumentError gregory_hansen_test(randn(rng, 50, 1))
         @test_throws ArgumentError gregory_hansen_test(Y; model=:invalid)
         @test_throws ArgumentError gregory_hansen_test(randn(rng, 30, 2))
+        @test_throws DataValidationError gregory_hansen_test(ones(100, 2))
+        @test_throws DataValidationError gregory_hansen_test(hcat(y[1:100], ones(100)))
     end
 end

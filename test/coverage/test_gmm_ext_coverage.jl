@@ -114,11 +114,11 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         @test pt.upper == [1.0, 1.0]
     end
 
-    @testset "ParameterTransform assertion errors" begin
+    @testset "ParameterTransform validation errors" begin
         # Length mismatch
-        @test_throws AssertionError ParameterTransform([0.0, 1.0], [1.0])
+        @test_throws DimensionMismatch ParameterTransform([0.0, 1.0], [1.0])
         # lower >= upper (non-Inf)
-        @test_throws AssertionError ParameterTransform([2.0], [1.0])
+        @test_throws ArgumentError ParameterTransform([2.0], [1.0])
     end
 
     @testset "Negative lower-only bound" begin
@@ -239,12 +239,12 @@ end
         end
     end
 
-    @testset "SMMModel assertion failures" begin
+    @testset "SMMModel validation failures" begin
         W = Matrix{Float64}(I, 3, 3)
         weighting = MacroEconometricModels.GMMWeighting{Float64}(:identity, 100, 1e-8)
 
         # n_moments < n_params
-        @test_throws AssertionError MacroEconometricModels.SMMModel{Float64}(
+        @test_throws IdentificationError MacroEconometricModels.SMMModel{Float64}(
             [0.5, 0.3, 0.1], [0.01 0.0 0.0; 0.0 0.02 0.0; 0.0 0.0 0.01],
             2, 3, 100, weighting,
             Matrix{Float64}(I, 2, 2), zeros(2),
@@ -252,21 +252,21 @@ end
         )
 
         # sim_ratio < 1
-        @test_throws AssertionError MacroEconometricModels.SMMModel{Float64}(
+        @test_throws ArgumentError MacroEconometricModels.SMMModel{Float64}(
             [0.5], reshape([0.01], 1, 1),
             3, 1, 100, weighting, W, zeros(3),
             0.0, 1.0, true, 5, 0
         )
 
         # theta length mismatch
-        @test_throws AssertionError MacroEconometricModels.SMMModel{Float64}(
+        @test_throws DimensionMismatch MacroEconometricModels.SMMModel{Float64}(
             [0.5, 0.3], reshape([0.01], 1, 1),
             3, 1, 100, weighting, W, zeros(3),
             0.0, 1.0, true, 5, 3
         )
 
         # W size mismatch
-        @test_throws AssertionError MacroEconometricModels.SMMModel{Float64}(
+        @test_throws DimensionMismatch MacroEconometricModels.SMMModel{Float64}(
             [0.5], reshape([0.01], 1, 1),
             3, 1, 100, weighting,
             Matrix{Float64}(I, 2, 2), zeros(3),
@@ -274,7 +274,7 @@ end
         )
 
         # g_bar length mismatch
-        @test_throws AssertionError MacroEconometricModels.SMMModel{Float64}(
+        @test_throws DimensionMismatch MacroEconometricModels.SMMModel{Float64}(
             [0.5], reshape([0.01], 1, 1),
             3, 1, 100, weighting, W, zeros(2),
             0.0, 1.0, true, 5, 3
@@ -324,7 +324,8 @@ end
         @test occursin("Converged", str)
         @test occursin("No", str)  # converged = false
         # Just-identified: no Hansen J-test block
-        @test !occursin("Hansen J-test", str)
+        @test !occursin("Hansen J(", str)
+        @test occursin("Overid. df", str)
     end
 
     @testset "SMMModel show with overidentified (J-test block)" begin
@@ -341,9 +342,10 @@ end
         io = IOBuffer()
         show(io, smm)
         str = String(take!(io))
-        @test occursin("Hansen J-test", str)
-        @test occursin("J-statistic", str)
-        @test occursin("P-value", str)
+        @test occursin("Hansen J(2)", str)
+        @test occursin("2.5000", str)
+        @test occursin("Prob > J", str)
+        @test occursin("0.2800", str)
     end
 
     @testset "autocovariance_moments with integer input" begin
@@ -354,7 +356,7 @@ end
         @test all(m .== 0.0)  # constant data has zero (co)variance
     end
 
-    @testset "estimate_smm moment count assertion" begin
+    @testset "estimate_smm moment count identification" begin
         # n_moments < n_params should fail
         _suppress_warnings() do
             rng = Random.Xoshiro(42)
@@ -365,7 +367,7 @@ end
             end
 
             # moments_fn returns 1 moment but theta has 3 params
-            @test_throws AssertionError estimate_smm(
+            @test_throws IdentificationError estimate_smm(
                 sim_fn_bad,
                 d -> [mean(d)],
                 [0.1, 0.2, 0.3], data;

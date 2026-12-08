@@ -465,28 +465,28 @@ using MacroEconometricModels
         @test_throws ArgumentError sdfm_legacy(X, 2; p=1, H=10, shock_names=["only_one"])
     end
 
-    @testset "NaN/Inf panel data throw ArgumentError" begin
+    @testset "NaN/Inf panel data throw DataValidationError" begin
         X, q = make_sdfm_data()
         Xnan = copy(X)
         Xnan[1, 1] = NaN
         err = try
             sdfm_legacy(Xnan, q; p=1, H=10)
-            error("expected ArgumentError")
+            error("expected DataValidationError")
         catch e
             e
         end
-        @test err isa ArgumentError
+        @test err isa DataValidationError
         @test occursin("NaN", err.msg) || occursin("Inf", err.msg)
 
         Xinf = copy(X)
         Xinf[2, 1] = Inf
         err2 = try
             sdfm_legacy(Xinf, q; p=1, H=10)
-            error("expected ArgumentError")
+            error("expected DataValidationError")
         catch e
             e
         end
-        @test err2 isa ArgumentError
+        @test err2 isa DataValidationError
         @test occursin("NaN", err2.msg) || occursin("Inf", err2.msg)
     end
 
@@ -1175,6 +1175,43 @@ using MacroEconometricModels
             @test irb.ci_type === :bootstrap
             @test all(irb.ci_lower .<= irb.values .<= irb.ci_upper)
         end
+    end
+
+    @testset "DIAG-04 singular impact / long-run identification guards" begin
+        rng = Random.Xoshiro(98104)
+        X_s = randn(rng, 100, 10)
+        for (meth, id, kw) in (
+            (:fglr, :cholesky, (r=2, p=1, order=[1, 1])),
+            (:fglr, :long_run, (r=2, p=1, target_vars=[1, 1])),
+            (:fhlz, :cholesky, (n_perm=2, order=[1, 1])),
+            (:fhlz, :long_run, (n_perm=2, target_vars=[1, 1])),
+        )
+            err = try
+                estimate_structural_dfm(X_s, 2; method=meth, identification=id, seed=1, kw...)
+                nothing
+            catch e
+                e
+            end
+            @test err isa SingularSystemError
+            @test err.cond !== nothing
+        end
+
+        X_col = copy(X_s)
+        X_col[:, 3] .= X_col[:, 1] .+ X_col[:, 2]
+        err_col = try
+            estimate_structural_dfm(X_col, 3; method=:fglr, identification=:cholesky,
+                                    r=3, p=1, order=[1, 2, 3], seed=1)
+            nothing
+        catch e
+            e
+        end
+        @test err_col isa SingularSystemError
+        @test err_col.cond !== nothing
+
+        # Independent target subset still succeeds even when another column is collinear
+        m_ok = estimate_structural_dfm(X_col, 3; method=:fglr, identification=:cholesky,
+                                       r=3, p=1, order=[1, 2, 4], seed=1)
+        @test m_ok isa StructuralDFM{Float64}
     end
 
 end

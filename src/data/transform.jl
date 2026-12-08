@@ -83,7 +83,7 @@ d = TimeSeriesData(rand(200, 3) .+ 1; varnames=["GDP","CPI","FFR"])
 d2 = apply_tcode(d, [5, 5, 1])  # log-diff GDP and CPI, leave FFR in levels
 ```
 """
-function apply_tcode(d::TimeSeriesData{T}, tcodes::Vector{Int}) where {T}
+function _apply_tcode_ts(d::TimeSeriesData{T}, tcodes::Vector{Int}) where {T}
     n = d.n_vars
     length(tcodes) != n && throw(ArgumentError(
         "tcodes length ($(length(tcodes))) must match n_vars ($n)"))
@@ -101,13 +101,13 @@ function apply_tcode(d::TimeSeriesData{T}, tcodes::Vector{Int}) where {T}
     # budget must come from the EFFECTIVE codes, not the declared ones (#588).
     effective_tcodes = copy(tcodes)
     cols = Vector{Vector{Float64}}(undef, n)
+    fallback_labels = String[]
     for j in 1:n
         cols[j] = try
             apply_tcode(d.data[:, j], tcodes[j])
         catch e
             if e isa ArgumentError && tcodes[j] >= 4
-                @warn "Variable '$(d.varnames[j])' (tcode=$(tcodes[j])): $(e.msg). " *
-                      "Falling back to tcode 2 (first difference)." maxlog=5
+                push!(fallback_labels, "'$(d.varnames[j])' (tcode=$(tcodes[j]))")
                 effective_tcodes[j] = 2
                 apply_tcode(d.data[:, j], 2)
             else
@@ -131,15 +131,25 @@ function apply_tcode(d::TimeSeriesData{T}, tcodes::Vector{Int}) where {T}
     new_ti = d.time_index[(max_lost + 1):end]
 
     new_dates = isempty(d.dates) ? nothing : d.dates[(max_lost + 1):end]
-    TimeSeriesData(new_data;
-                   varnames=copy(d.varnames),
-                   frequency=d.frequency,
-                   tcode=effective_tcodes,
-                   time_index=new_ti,
-                   desc=desc(d),
-                   vardesc=copy(d.vardesc),
-                   source_refs=copy(d.source_refs),
-                   dates=new_dates)
+    ts = TimeSeriesData(new_data;
+                        varnames=copy(d.varnames),
+                        frequency=d.frequency,
+                        tcode=effective_tcodes,
+                        time_index=new_ti,
+                        desc=desc(d),
+                        vardesc=copy(d.vardesc),
+                        source_refs=copy(d.source_refs),
+                        dates=new_dates)
+    return ts, fallback_labels
+end
+
+function apply_tcode(d::TimeSeriesData{T}, tcodes::Vector{Int}) where {T}
+    ts, fallback_labels = _apply_tcode_ts(d, tcodes)
+    if !isempty(fallback_labels)
+        @warn "apply_tcode: non-positive values in $(join(fallback_labels, ", ")) — " *
+              "falling back to tcode 2 (first difference)."
+    end
+    return ts
 end
 
 """
@@ -189,9 +199,18 @@ function apply_tcode(d::PanelData{T}, tcodes::Vector{Int}) where {T}
 
     # Transform each group independently
     group_datas = Vector{TimeSeriesData}(undef, d.n_groups)
+    fallback_labels = String[]
     for g in 1:d.n_groups
         gd = group_data(d, g)
-        group_datas[g] = apply_tcode(gd, tcodes)
+        gd_t, fb = _apply_tcode_ts(gd, tcodes)
+        group_datas[g] = gd_t
+        for lbl in fb
+            lbl in fallback_labels || push!(fallback_labels, lbl)
+        end
+    end
+    if !isempty(fallback_labels)
+        @warn "apply_tcode: non-positive values in $(join(fallback_labels, ", ")) — " *
+              "falling back to tcode 2 (first difference)."
     end
 
     # Reassemble into PanelData

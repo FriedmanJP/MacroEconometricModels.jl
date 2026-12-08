@@ -87,7 +87,7 @@ function beveridge_nelson(y::AbstractVector{T}; method::Symbol=:arima, p=:auto, 
 
     # Determine ARMA order for Δy (already stationary, so max_d=0)
     if p === :auto || q === :auto
-        sel = auto_arima(dy; max_p=6, max_q=6, max_d=0)
+        sel = _suppress_warnings(() -> auto_arima(dy; max_p=6, max_q=6, max_d=0))
         p_use = p === :auto ? ar_order(sel) : Int(p)
         q_use = q === :auto ? ma_order(sel) : Int(q)
     else
@@ -212,9 +212,14 @@ function _beveridge_nelson_statespace(y::Vector{T}; ar_order::Int=2) where {T<:A
         isfinite(ll) ? -ll : T(1e10)
     end
 
-    # Optimize
-    result = Optim.optimize(neg_loglik, theta0, Optim.NelderMead(),
-                            Optim.Options(iterations=5000, f_reltol=T(1e-8)))
+    # Optimize (suppress inner trial loglik warnings; warn cleanly at end if non-convergent)
+    result = _suppress_warnings() do
+        Optim.optimize(neg_loglik, theta0, Optim.NelderMead(),
+                       Optim.Options(iterations=5000, f_reltol=T(1e-8)))
+    end
+    Optim.converged(result) || _warn_nonconvergence(
+        "beveridge_nelson", Optim.iterations(result), 5000;
+        metric=Optim.minimum(result))
     theta_hat = Optim.minimizer(result)
 
     mu, phi, sig2_eta, sig2_eps, rho = _unpack_uc_params(theta_hat, ar_order)

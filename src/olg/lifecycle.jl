@@ -640,7 +640,7 @@ decreasing in `K/L` and crosses zero once, which makes bisection globally reliab
 | `tol` | `Real` | ``10^{-6}`` | Absolute tolerance on excess capital supply |
 | `max_iter` | `Int` | `60` | Bisection iterations |
 | `bequest_iter` | `Int` | `50` | Inner iterations for the bequest rebate (`annuities=false` only) |
-| `verbose` | `Bool` | `false` | Print bisection diagnostics |
+| `verbose` | `Bool` | `false` | Emit per-iteration `@debug` diagnostics |
 
 Non-convergence is reported in `converged`/`excess_demand`, never silently
 accepted: a life-cycle economy whose asset grid truncates the pre-retirement peak
@@ -685,7 +685,13 @@ function lifecycle_steady_state(m::LifeCycleOLG{T};
             if abs(fm) < abs(best_f)
                 best = res; best_kl = mid; best_f = fm
             end
-            verbose && println("lifecycle bisection $it: K/L = $mid, excess = $fm")
+            if verbose
+                let _msg = "lifecycle bisection $it: K/L = $mid, excess = $fm"
+                    with_min_level(() -> @debug(_msg), Logging.Debug)
+                end
+            else
+                @debug "lifecycle bisection $it: K/L = $mid, excess = $fm"
+            end
             if abs(fm) < T(tol)
                 converged = true
                 best = res; best_kl = mid; best_f = fm
@@ -979,7 +985,7 @@ silently accepted.
 | `tol` | ``10^{-5}`` | Absolute tolerance on ``\\max_t |K_t^{\\mathrm{new}} − K_t|`` |
 | `max_iter` | `80` | Shooting iterations |
 | `relax` | `0.5` | Damping on the capital (and bequest) update |
-| `verbose` | `false` | Print shooting diagnostics |
+| `verbose` | `false` | Emit per-iteration `@debug` diagnostics |
 """
 function lifecycle_transition(m::LifeCycleOLG{T}, k0::Real;
                               Z_path::Union{Nothing,AbstractVector}=nothing,
@@ -1098,7 +1104,13 @@ function _lifecycle_transition(m::LifeCycleOLG{T}, ss::LifeCycleSteadyState{T},
 
         diffK = maximum(abs.(K_new .- K))
         diffB = m.annuities ? zero(T) : maximum(abs.(transfer_new .- transfer))
-        verbose && println("lifecycle transition $outer: max|ΔK| = $diffK, max|Δbeq| = $diffB")
+        if verbose
+            let _msg = "lifecycle transition $outer: max|ΔK| = $diffK, max|Δbeq| = $diffB"
+                with_min_level(() -> @debug(_msg), Logging.Debug)
+            end
+        else
+            @debug "lifecycle transition $outer: max|ΔK| = $diffK, max|Δbeq| = $diffB"
+        end
 
         if diffK < tol_T && diffB < tol_T
             K .= K_new
@@ -1143,7 +1155,7 @@ function _lifecycle_transition(m::LifeCycleOLG{T}, ss::LifeCycleSteadyState{T},
     end
 
     if !converged
-        @warn "lifecycle_transition did not converge in $iters shooting iterations" maxlog=1
+        @warn "lifecycle_transition did not converge in $iters shooting iterations"
     end
 
     return LifeCycleTransition{T}(copy(K), rpath, wpath, Ypath, Cpath, copy(Z),

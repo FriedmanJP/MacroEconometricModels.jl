@@ -54,7 +54,8 @@ result.break_dates # Approximately [100]
 function bai_perron_test(y::AbstractVector{T}, X::AbstractMatrix{T};
                          max_breaks::Int=5, trimming::Real=0.15,
                          criterion::Symbol=:bic,
-                         conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
+                         conf_level::Real=DEFAULT_CI_MACRO,
+                         dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
 
     # -------------------------------------------------------------------------
     # Input validation
@@ -85,7 +86,8 @@ function bai_perron_test(y::AbstractVector{T}, X::AbstractMatrix{T};
             [coefs_0], [ses_0],
             T[], T[], T[], T[],
             [bic_0], [lwz_0],
-            T(trimming), n, T(lv)
+            T(trimming), n, T(lv),
+            dates === nothing ? nothing : copy(dates)
         )
     end
 
@@ -134,6 +136,14 @@ function bai_perron_test(y::AbstractVector{T}, X::AbstractMatrix{T};
         n_breaks = argmin(lwz_values) - 1
     end
 
+    # Check trimming snap once per bai_perron_test call (rather than per-l in Steps 5-6)
+    eps_keys = sort(collect(keys(BAIPERRON_SUPF_CV_Q)))
+    eps_used = eps_keys[argmin(abs.(eps_keys .- Float64(trimming)))]
+    if abs(eps_used - Float64(trimming)) > 1e-8
+        @warn "Bai-Perron critical values are tabulated for trimming ∈ $(eps_keys); " *
+              "using ε=$(eps_used) for requested trimming=$(trimming)"
+    end
+
     # -------------------------------------------------------------------------
     # Step 5: sup-F(l) statistics
     # -------------------------------------------------------------------------
@@ -150,7 +160,7 @@ function bai_perron_test(y::AbstractVector{T}, X::AbstractMatrix{T};
         else
             supf_stats[l] = zero(T)
         end
-        supf_pvalues[l] = _baiperron_pvalue(supf_stats[l], l, k, T(trimming), :supf)
+        supf_pvalues[l] = _baiperron_pvalue(supf_stats[l], l, k, T(trimming), :supf; warn_snap=false)
     end
 
     # -------------------------------------------------------------------------
@@ -173,7 +183,7 @@ function bai_perron_test(y::AbstractVector{T}, X::AbstractMatrix{T};
         else
             sequential_stats[l] = zero(T)
         end
-        sequential_pvalues[l] = _baiperron_pvalue(sequential_stats[l], l + 1, k, T(trimming), :seqf)
+        sequential_pvalues[l] = _baiperron_pvalue(sequential_stats[l], l + 1, k, T(trimming), :seqf; warn_snap=false)
     end
 
     # -------------------------------------------------------------------------
@@ -238,7 +248,8 @@ function bai_perron_test(y::AbstractVector{T}, X::AbstractMatrix{T};
         supf_stats, supf_pvalues,
         sequential_stats, sequential_pvalues,
         bic_values, lwz_values,
-        T(trimming), n, T(lv)
+        T(trimming), n, T(lv),
+        dates === nothing ? nothing : copy(dates)
     )
 end
 
@@ -435,7 +446,7 @@ Returns NaN when `l` exceeds the tabulated number of breaks for the trimming
 (sup-F is tabulated up to 9/8/5/3/2 breaks for ε = 0.05/0.10/0.15/0.20/0.25).
 """
 function _baiperron_pvalue(stat::T, l::Int, q::Int, trimming::T,
-                           test_type::Symbol) where {T<:AbstractFloat}
+                           test_type::Symbol; warn_snap::Bool=true) where {T<:AbstractFloat}
     q > 10 && throw(ArgumentError(
         "Bai-Perron critical values are tabulated for at most 10 breaking " *
         "regressors; got q=$q. Reduce the number of regressors."))
@@ -444,9 +455,9 @@ function _baiperron_pvalue(stat::T, l::Int, q::Int, trimming::T,
     tbl_by_eps = test_type == :supf ? BAIPERRON_SUPF_CV_Q : BAIPERRON_SEQF_CV_Q
     eps_keys = sort(collect(keys(tbl_by_eps)))
     eps_used = eps_keys[argmin(abs.(eps_keys .- Float64(trimming)))]
-    if abs(eps_used - Float64(trimming)) > 1e-8
+    if warn_snap && abs(eps_used - Float64(trimming)) > 1e-8
         @warn "Bai-Perron critical values are tabulated for trimming ∈ $(eps_keys); " *
-              "using ε=$(eps_used) for requested trimming=$(trimming)" maxlog = 1
+              "using ε=$(eps_used) for requested trimming=$(trimming)"
     end
     tbl = tbl_by_eps[eps_used]
     (1 <= l <= size(tbl[0.05], 2)) || return T(NaN)

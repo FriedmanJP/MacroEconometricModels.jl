@@ -650,7 +650,7 @@ function _svarma_gmm_estimate(Y::Matrix{T}, p::Int, q::Int;
         cfg1 = ForwardDiff.GradientConfig(f1, th0)
         g1! = (G, x) -> ForwardDiff.gradient!(G, f1, x, cfg1)
         res = try
-            Optim.optimize(f1, g1!, th0, Optim.LBFGS(), opts1)
+            _suppress_warnings(() -> Optim.optimize(f1, g1!, th0, Optim.LBFGS(), opts1))
         catch
             nothing
         end
@@ -729,7 +729,7 @@ function _svarma_gmm_estimate(Y::Matrix{T}, p::Int, q::Int;
         cfg2 = ForwardDiff.GradientConfig(f2, th1)
         g2! = (G, x) -> ForwardDiff.gradient!(G, f2, x, cfg2)
         res2 = try
-            Optim.optimize(f2, g2!, th1, Optim.LBFGS(), opts2)
+            _suppress_warnings(() -> Optim.optimize(f2, g2!, th1, Optim.LBFGS(), opts2))
         catch
             nothing
         end
@@ -846,6 +846,9 @@ function _svarma_gmm_estimate(Y::Matrix{T}, p::Int, q::Int;
     vn_vec = varnames === nothing ? default_var_names(n) : String[string(v) for v in varnames]
     sn_vec = shock_names === nothing ? default_shock_names(n) : String[string(s) for s in shock_names]
 
+    best_conv || _warn_nonconvergence("estimate_ssvarma", best_iters, max_iter; metric=T(T2) * best_s2_val)
+    _svarma_check_boundary_roots("estimate_ssvarma", Phi_3d, Theta_norm)
+
     model = SVARMAModel{T}(
         Y, p, q, mu_hat, Phi_3d, Theta_norm, C0_norm, f_res.shocks,
         re_vec, im_vec, reg.regime, reg.gmr_region, dists_vec, dp_vec,
@@ -866,4 +869,27 @@ function _svarma_gmm_estimate(Y::Matrix{T}, p::Int, q::Int;
         T1 = s1.T1,
         T2 = T2,
     )
+end
+
+function _svarma_check_boundary_roots(fn::AbstractString, Phi_3d::Array{T,3},
+                                      Theta_3d::Array{T,3}) where {T<:AbstractFloat}
+    p = size(Phi_3d, 3)
+    if p > 0 && all(isfinite, Phi_3d)
+        F_ar = _svarma_companion(-Phi_3d)
+        max_ar = maximum(abs, eigvals(F_ar))
+        if isfinite(max_ar) && max_ar >= 0.999
+            @warn "$fn: AR companion matrix has maximum modulus $(round(max_ar; digits=5)) (>= 0.999); model may be non-stationary or near-unit-root."
+        end
+    end
+    q = size(Theta_3d, 3)
+    if q > 0 && all(isfinite, Theta_3d)
+        eigs_ma = eigvals(_svarma_companion(Theta_3d))
+        if all(isfinite, eigs_ma)
+            min_dist = minimum(z -> abs(abs(z) - 1.0), eigs_ma)
+            if min_dist <= 1e-3
+                @warn "$fn: MA companion matrix has root near the unit circle (min ||λ| - 1| = $(round(min_dist; sigdigits=4))); Schur filter near boundary."
+            end
+        end
+    end
+    return nothing
 end

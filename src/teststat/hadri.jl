@@ -26,7 +26,7 @@ References:
                cs_demean=false) -> HadriResult{T}
 
 Hadri (2000) LM panel stationarity test. `X` is `T×N`; a `PanelData` method is
-also provided. Follows the Stata `xtunitroot hadri` Methods and Formulas.
+also provided. Follows the Hadri (2000) LM panel stationarity formulation.
 
 For each unit, regress `yᵢₜ` on a panel-specific intercept (`:constant`) or
 intercept+trend (`:trend`), form partial sums `Sᵢₜ = Σ_{j≤t} ε̂ᵢⱼ`, and the LM

@@ -70,24 +70,6 @@ function _smoothed_state_json(states::AbstractMatrix, covs::AbstractArray{<:Any,
     _json_array_of_objects(rows)
 end
 
-"""
-    _dsge_coef_json(names, est, se; z=_conf_z(DEFAULT_CI_MACRO)) -> String
-
-Coefficient-plot `data_json` `[{name, effect, ci_lo, ci_hi}, …]` for a parameter
-estimate/standard-error pair (`ci = est ± z·se`). Used for the DSGE-GMM parameter
-plot; DSGE deep parameters carry no intercept row, so none is omitted.
-"""
-function _dsge_coef_json(names::AbstractVector, est::AbstractVector,
-                         se::AbstractVector; z::Real=_conf_z(DEFAULT_CI_MACRO))
-    rows = Vector{Pair{String,String}}[]
-    for i in eachindex(names)
-        push!(rows, ["name" => _json(string(names[i])), "effect" => _json(est[i]),
-                     "ci_lo" => _json(est[i] - z * se[i]),
-                     "ci_hi" => _json(est[i] + z * se[i])])
-    end
-    _json_array_of_objects(rows)
-end
-
 # Which variable indices to draw, honoring an optional `var` selector and a panel cap
 # (plotrule C7). Returns (indices, note): `note` is a figure-level cap note or "".
 function _dsge_extra_indices(var, names::Vector{String}, max_panels::Int)
@@ -135,9 +117,9 @@ function plot_result(pf::PerfectForesightPath{T};
             ssj = (j <= length(ss)) ? ss[j] : zero(T)
             refs = "[{\"value\":$(_json(ssj)),\"axis\":\"y\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,4\"}]"
         else
-            refs = "[{\"value\":0,\"axis\":\"y\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"}]"
+            refs = "[{\"value\":0,\"axis\":\"y\",\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
         end
-        js = _render_line_js(id, data_json, series_json; ref_lines_json=refs,
+        js = _render_line_js(id, data_json, series_json; ref_lines_json=refs, integer_x=true,
                              xlabel="Period", ylabel=view === :levels ? "Level" : "Deviation")
         push!(panels, _PanelSpec(id, names[j], js))
     end
@@ -359,7 +341,7 @@ function _abcd_unit_circle_scatter(prefix::String, ptitle::String,
     id = _next_plot_id(prefix)
     js = _render_scatter_js(id, data_json, groups_json;
                             ref_lines_json=ref_lines, ref_shapes_json=ref_shapes,
-                            xlabel="Real", ylabel="Imaginary")
+                            aspect=:equal, xlabel="Real", ylabel="Imaginary")
     _PanelSpec(id, ptitle, js)
 end
 

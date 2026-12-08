@@ -214,9 +214,11 @@ m.d            # long-memory parameter
 ```
 """
 function estimate_figarch(r::AbstractVector{T}; p::Int=1, q::Int=1, d0::Real=0.4,
-                          truncation::Int=1000, dist::Symbol=:normal) where {T<:AbstractFloat}
+                          truncation::Int=1000, dist::Symbol=:normal,
+                          max_iter::Int=1000) where {T<:AbstractFloat}
     _validate_data(r, "r")
     _validate_volatility_inputs(r, p, q)
+    max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     dist === :normal || throw(ArgumentError("estimate_figarch only supports dist=:normal (Gaussian QMLE), got :$dist"))
     truncation >= 1 || throw(ArgumentError("truncation must be ≥ 1, got $truncation"))
     (0 < d0 < 1) || throw(ArgumentError("d0 must be in (0,1), got $d0"))
@@ -233,11 +235,12 @@ function estimate_figarch(r::AbstractVector{T}; p::Int=1, q::Int=1, d0::Real=0.4
     params0 = _sanitize_init_params(vcat(mu0, log(omega0),
                                          _logit.(phi0), _logit.(beta0), _logit(T(d0))))
 
+    nm_iters = max_iter >= 1000 ? 3 * max_iter : max_iter
     obj = params -> _figarch_negloglik(params, y, p, q, K)
     res1 = Optim.optimize(obj, params0, Optim.NelderMead(),
-                          Optim.Options(iterations=3000, show_trace=false))
+                          Optim.Options(iterations=nm_iters, show_trace=false))
     res = Optim.optimize(obj, Optim.minimizer(res1), Optim.LBFGS(),
-                         Optim.Options(iterations=1000, g_tol=T(1e-8),
+                         Optim.Options(iterations=max_iter, g_tol=T(1e-8),
                                        f_reltol=T(1e-11), show_trace=false))
     converged = Optim.converged(res) || Optim.converged(res1)
 
@@ -267,9 +270,12 @@ function estimate_figarch(r::AbstractVector{T}; p::Int=1, q::Int=1, d0::Real=0.4
         fill(T(NaN), k, k)
     end
 
+    iters = Optim.iterations(res)
+    converged || _warn_nonconvergence("estimate_figarch", iters, max_iter; metric=loglik)
+
     FIGARCHModel{T}(y, p, q, mu, omega, phi, beta, d, lambda, h, z, resid, fill(mu, n),
                     loglik, aic_val, bic_val, K, n_neg, :qmle, converged,
-                    Optim.iterations(res), param_vcov)
+                    iters, param_vcov)
 end
 
 estimate_figarch(r::AbstractVector; kwargs...) = estimate_figarch(Float64.(r); kwargs...)
@@ -455,9 +461,11 @@ m.gamma        # magnitude / leverage coefficient
 ```
 """
 function estimate_fiegarch(r::AbstractVector{T}; p::Int=1, q::Int=1, d0::Real=0.4,
-                           truncation::Int=1000, dist::Symbol=:normal) where {T<:AbstractFloat}
+                           truncation::Int=1000, dist::Symbol=:normal,
+                           max_iter::Int=1000) where {T<:AbstractFloat}
     _validate_data(r, "r")
     _validate_volatility_inputs(r, p, q)
+    max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     dist === :normal || throw(ArgumentError("estimate_fiegarch only supports dist=:normal (Gaussian QMLE), got :$dist"))
     truncation >= 1 || throw(ArgumentError("truncation must be ≥ 1, got $truncation"))
     (0 < d0 < 1) || throw(ArgumentError("d0 must be in (0,1), got $d0"))
@@ -475,11 +483,12 @@ function estimate_fiegarch(r::AbstractVector{T}; p::Int=1, q::Int=1, d0::Real=0.
     params0 = _sanitize_init_params(vcat(mu0, omega0, theta0, gamma0,
                                          _logit.(phi0), _logit.(beta0), _logit(T(d0))))
 
+    nm_iters = max_iter >= 1000 ? 3 * max_iter : max_iter
     obj = params -> _fiegarch_negloglik(params, y, p, q, K)
     res1 = Optim.optimize(obj, params0, Optim.NelderMead(),
-                          Optim.Options(iterations=3000, show_trace=false))
+                          Optim.Options(iterations=nm_iters, show_trace=false))
     res = Optim.optimize(obj, Optim.minimizer(res1), Optim.LBFGS(),
-                         Optim.Options(iterations=1000, g_tol=T(1e-8),
+                         Optim.Options(iterations=max_iter, g_tol=T(1e-8),
                                        f_reltol=T(1e-11), show_trace=false))
     converged = Optim.converged(res) || Optim.converged(res1)
 
@@ -501,9 +510,12 @@ function estimate_fiegarch(r::AbstractVector{T}; p::Int=1, q::Int=1, d0::Real=0.
         fill(T(NaN), k, k)
     end
 
+    iters = Optim.iterations(res)
+    converged || _warn_nonconvergence("estimate_fiegarch", iters, max_iter; metric=loglik)
+
     FIEGARCHModel{T}(y, p, q, mu, omega, theta, gamma, phi, beta, d, psi, h, z, resid,
                      fill(mu, n), loglik, aic_val, bic_val, K, :qmle, converged,
-                     Optim.iterations(res), param_vcov)
+                     iters, param_vcov)
 end
 
 estimate_fiegarch(r::AbstractVector; kwargs...) = estimate_fiegarch(Float64.(r); kwargs...)

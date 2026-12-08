@@ -110,7 +110,8 @@ function _estimate_twfe(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
                         covariate_cols::Vector{Int}=Int[],
                         control_group::Symbol=:never_treated,
                         cluster::Symbol=:unit,
-                        conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
+                        conf_level::Real=DEFAULT_CI_MICRO,
+                        collinearity::Symbol=:omit) where {T<:AbstractFloat}
     _validate_conf_level(conf_level)
     N_obs = pd.T_obs
     timing = _extract_treatment_timing(pd, treat_col)
@@ -166,26 +167,42 @@ function _estimate_twfe(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
     y_dm = _double_demean(y, pd.group_id, pd.time_id)
     X_dm = _double_demean_matrix(X_raw, pd.group_id, pd.time_id)
 
-    # OLS
-    XtX_inv = robust_inv(X_dm' * X_dm; silent=true)
-    beta = XtX_inv * (X_dm' * y_dm)
-    resid = y_dm - X_dm * beta
+    # Order-preserving collinearity check (#980)
+    x_names = vcat(["e=" * string(e) for e in event_times_est],
+                   [pd.varnames[c] for c in covariate_cols])
+    keep_mask, omit_names, cond_est = _resolve_collinearity(X_dm, x_names, collinearity;
+                                                            caller="estimate_did")
+    keep_idx = findall(keep_mask)
+    isempty(keep_idx) && throw(SingularSystemError(
+        "estimate_did: all event-study dummies and covariates are zero or collinear with two-way fixed effects.";
+        cond=cond_est, collinear_vars=omit_names))
+    X_dm_red = X_dm[:, keep_idx]
+
+    # OLS on kept columns
+    beta_red = robust_inv(X_dm_red' * X_dm_red) * (X_dm_red' * y_dm)
+    resid = y_dm - X_dm_red * beta_red
 
     # Clustered SEs
-    V = _did_vcov(X_dm, resid, pd.group_id, pd.time_id, cluster)
+    V_red = _did_vcov(X_dm_red, resid, pd.group_id, pd.time_id, cluster)
+    beta = zeros(T, size(X_dm, 2))
+    beta[keep_idx] .= beta_red
+    V = zeros(T, size(X_dm, 2), size(X_dm, 2))
+    V[keep_idx, keep_idx] .= V_red
     se_all = sqrt.(max.(diag(V), zero(T)))
 
     # Extract event-time coefficients
     att_est = beta[1:n_dummies]
     se_est = se_all[1:n_dummies]
 
-    # Insert zero for reference period
+    # Insert zero for reference period & omitted flags
     att = zeros(T, length(event_times_all))
     se = zeros(T, length(event_times_all))
+    omitted_evt = fill(false, length(event_times_all))
     for (j, e) in enumerate(event_times_est)
         idx = findfirst(==(e), event_times_all)
         att[idx] = att_est[j]
         se[idx] = se_est[j]
+        omitted_evt[idx] = !keep_mask[j]
     end
 
     # CIs
@@ -193,11 +210,6 @@ function _estimate_twfe(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
     ci_lower = att .- z .* se
     ci_upper = att .+ z .* se
 
-    # Full covariance of the event-study ATT vector (aligned to event_times_all).
-    # V (the clustered vcov of beta) has its first n_dummies rows/cols = event-time
-    # dummy coefficients ordered by event_times_est; the omitted reference period maps
-    # to a zero row/col. Populates DIDResult.att_vcov so overall-ATT aggregation (T068)
-    # and the joint pre-trend Wald test (T069) reuse the cross-horizon covariance.
     E = length(event_times_all)
     att_vcov = zeros(T, E, E)
     dummy_pos = [findfirst(==(e), event_times_all) for e in event_times_est]
@@ -209,9 +221,6 @@ function _estimate_twfe(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
     post_idx = findall(>=(0), event_times_all)
     n_post = length(post_idx)
     overall_att = mean(att[post_idx])
-    # SE via the full covariance of the contrast: sqrt(w'V_post w), w = 1/n_post.
-    # The old sqrt(sum(se^2))/n_post dropped every cross-horizon Cov(ATT_h,ATT_k),
-    # biasing the overall SE downward (shared units/controls => positive off-diagonals).
     w = fill(one(T) / n_post, n_post)
     V_post = att_vcov[post_idx, post_idx]
     overall_se = sqrt(max(dot(w, V_post * w), zero(T)))
@@ -220,27 +229,26 @@ function _estimate_twfe(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
                  nothing, nothing, overall_att, overall_se,
                  N_obs, pd.n_groups, n_treated, n_control,
                  :twfe, pd.varnames[outcome_col], pd.varnames[treat_col],
-                 control_group, cluster, T(conf_level), att_vcov)
+                 control_group, cluster, T(conf_level), att_vcov, :universal,
+                 omitted_evt, pd.varnames[outcome_col], nothing)
 end
 
 # =============================================================================
 # Double-demeaning helpers
 # =============================================================================
 
-"""
-    _double_demean(y::Vector{T}, group_id::Vector{Int}, time_id::Vector{Int}) where {T}
-
-Remove unit and time fixed effects via iterative demeaning (Frisch-Waugh).
-Converges in a few iterations for balanced panels, more for unbalanced.
-"""
-function _double_demean(y::Vector{T}, group_id::Vector{Int},
-                        time_id::Vector{Int}; max_iter::Int=100,
-                        tol::Real=1e-10) where {T<:AbstractFloat}
+function _double_demean_impl(y::Vector{T}, group_id::Vector{Int},
+                             time_id::Vector{Int}; max_iter::Int=100,
+                             tol::Real=1e-10) where {T<:AbstractFloat}
     y_dm = copy(y)
     groups = unique(group_id)
     times = unique(time_id)
 
+    converged = false
+    iters = 0
+    delta = T(Inf)
     for iter in 1:max_iter
+        iters = iter
         y_prev = copy(y_dm)
 
         # Demean by unit
@@ -256,13 +264,27 @@ function _double_demean(y::Vector{T}, group_id::Vector{Int},
         end
 
         # Check convergence
-        if maximum(abs.(y_dm .- y_prev)) < tol
+        delta = maximum(abs.(y_dm .- y_prev))
+        if delta < tol
+            converged = true
             break
         end
-        if iter == max_iter
-            @warn "Double-demeaning did not converge in $max_iter iterations" maxlog=1
-        end
     end
+    return y_dm, converged, iters, delta
+end
+
+"""
+    _double_demean(y::Vector{T}, group_id::Vector{Int}, time_id::Vector{Int}) where {T}
+
+Remove unit and time fixed effects via iterative demeaning (Frisch-Waugh).
+Converges in a few iterations for balanced panels, more for unbalanced.
+"""
+function _double_demean(y::Vector{T}, group_id::Vector{Int},
+                        time_id::Vector{Int}; max_iter::Int=100,
+                        tol::Real=1e-10) where {T<:AbstractFloat}
+    y_dm, converged, iters, delta = _double_demean_impl(y, group_id, time_id;
+                                                        max_iter=max_iter, tol=tol)
+    converged || _warn_nonconvergence("_double_demean", iters, max_iter; metric=delta)
     y_dm
 end
 
@@ -273,11 +295,24 @@ end
 Apply double-demeaning to each column of X.
 """
 function _double_demean_matrix(X::Matrix{T}, group_id::Vector{Int},
-                               time_id::Vector{Int}) where {T<:AbstractFloat}
+                               time_id::Vector{Int}; max_iter::Int=100,
+                               tol::Real=1e-10) where {T<:AbstractFloat}
     K = size(X, 2)
     X_dm = similar(X)
+    any_nonconv = false
+    worst_iters = 0
+    worst_delta = zero(T)
     for k in 1:K
-        X_dm[:, k] = _double_demean(X[:, k], group_id, time_id)
+        col_dm, conv, iters, delta = _double_demean_impl(X[:, k], group_id, time_id;
+                                                         max_iter=max_iter, tol=tol)
+        X_dm[:, k] = col_dm
+        if !conv
+            any_nonconv = true
+            worst_iters = max(worst_iters, iters)
+            worst_delta = max(worst_delta, delta)
+        end
     end
+    any_nonconv && _warn_nonconvergence("_double_demean_matrix", worst_iters, max_iter;
+                                        metric=worst_delta)
     X_dm
 end

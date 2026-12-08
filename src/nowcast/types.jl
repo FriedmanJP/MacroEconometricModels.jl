@@ -42,6 +42,8 @@ using EM algorithm + Kalman smoother.
 - `nQ::Int` — number of quarterly variables
 - `idio::Symbol` — idiosyncratic spec (:ar1 or :iid)
 - `data::Matrix{T}` — original data with NaN (the vintage `nowcast_news` needs)
+- `converged::Bool` — whether EM log-likelihood converged
+- `iterations::Int` — EM iterations run
 
 `X_sm` and `data` both store the panel, so a serialized `NowcastDFM` duplicates it
 on disk; rely on `compress=` (DSER-14) when persisting large vintages.
@@ -66,7 +68,18 @@ struct NowcastDFM{T<:AbstractFloat} <: AbstractNowcastModel
     nQ::Int
     idio::Symbol
     data::Matrix{T}
+    converged::Bool
+    iterations::Int
+    dates::Union{Nothing,Vector{String}}
 end
+NowcastDFM{T}(X_sm, F, C, A, Q, R, Mx, Wx, Z_0, V_0,
+              r, p, blocks, loglik, n_iter, nM, nQ, idio, data) where {T<:AbstractFloat} =
+    NowcastDFM{T}(X_sm, F, C, A, Q, R, Mx, Wx, Z_0, V_0,
+                  r, p, blocks, loglik, n_iter, nM, nQ, idio, data, true, Int(n_iter), nothing)
+NowcastDFM{T}(X_sm, F, C, A, Q, R, Mx, Wx, Z_0, V_0,
+              r, p, blocks, loglik, n_iter, nM, nQ, idio, data, converged, iterations) where {T<:AbstractFloat} =
+    NowcastDFM{T}(X_sm, F, C, A, Q, R, Mx, Wx, Z_0, V_0,
+                  r, p, blocks, loglik, n_iter, nM, nQ, idio, data, converged, iterations, nothing)
 
 # =============================================================================
 # Large BVAR Nowcasting Result
@@ -123,15 +136,19 @@ struct NowcastBVAR{T<:AbstractFloat} <: AbstractNowcastModel
     converged::Bool   # GLP hyperparameter optimizer reached an interior optimum (not the box edge)
     theta_cross::T
     prior::Symbol
+    dates::Union{Nothing,Vector{String}}
 end
 
-# Back-compat outer constructor: the pre-#602 13-argument positional form defaults to the
-# conjugate prior, for which `theta_cross` is not a parameter (hence NaN, not 1.0 — there is
-# no cross-variable knob to report a value for).
+# Back-compat outer constructors: the pre-#602 13-argument positional form defaults to the
+# conjugate prior, and the 15-arg form defaults dates to nothing.
 NowcastBVAR{T}(X_sm, beta, sigma, lambda, theta, miu, alpha, lags, loglik,
                nM, nQ, data, converged) where {T<:AbstractFloat} =
     NowcastBVAR{T}(X_sm, beta, sigma, lambda, theta, miu, alpha, lags, loglik,
-                   nM, nQ, data, converged, T(NaN), :conjugate)
+                   nM, nQ, data, converged, T(NaN), :conjugate, nothing)
+NowcastBVAR{T}(X_sm, beta, sigma, lambda, theta, miu, alpha, lags, loglik,
+               nM, nQ, data, converged, theta_cross, prior) where {T<:AbstractFloat} =
+    NowcastBVAR{T}(X_sm, beta, sigma, lambda, theta, miu, alpha, lags, loglik,
+                   nM, nQ, data, converged, theta_cross, prior, nothing)
 
 # =============================================================================
 # Bridge Equation Nowcasting Result
@@ -170,7 +187,13 @@ struct NowcastBridge{T<:AbstractFloat} <: AbstractNowcastModel
     lagQ::Int
     lagY::Int
     data::Matrix{T}
+    dates::Union{Nothing,Vector{String}}
 end
+
+NowcastBridge{T}(X_sm, Y_nowcast, Y_individual, n_equations, coefficients,
+                 nM, nQ, lagM, lagQ, lagY, data) where {T<:AbstractFloat} =
+    NowcastBridge{T}(X_sm, Y_nowcast, Y_individual, n_equations, coefficients,
+                     nM, nQ, lagM, lagQ, lagY, data, nothing)
 
 # =============================================================================
 # Unified Nowcast Result
@@ -196,7 +219,15 @@ struct NowcastResult{T<:AbstractFloat}
     nowcast::T
     forecast::T
     method::Symbol
+    dates::Union{Nothing,Vector{String}}
 end
+
+NowcastResult{T}(model, X_sm, target_index, nowcast, forecast, method) where {T<:AbstractFloat} =
+    NowcastResult{T}(model, X_sm, target_index, nowcast, forecast, method, nothing)
+
+NowcastResult(model::AbstractNowcastModel, X_sm::Matrix{T}, target_index::Int,
+              nowcast::T, forecast::T, method::Symbol) where {T<:AbstractFloat} =
+    NowcastResult{T}(model, X_sm, target_index, nowcast, forecast, method, nothing)
 
 # =============================================================================
 # News Decomposition Result
@@ -276,25 +307,21 @@ Base.eltype(::Type{NowcastForecast{T}}) where {T} = T
 function Base.show(io::IO, f::NowcastForecast{T}) where {T}
     v = f.values
     if f.target_var !== nothing
-        _pretty_table(io, Any["Horizons" f.h; "Target variable" f.target_var];
-            title = "Nowcast Forecast", column_labels = ["", ""], alignment = [:l, :r])
-        data = Matrix{Any}(undef, length(v), 2)
-        for i in 1:length(v)
-            data[i, 1] = "h=$i"; data[i, 2] = _fmt(v[i])
-        end
-        _pretty_table(io, data; title = "Forecast Path",
-            column_labels = ["", "Value"], alignment = [:r, :r])
+        _estimation_header(io, "Nowcast Forecast",
+                           Pair["Horizons" => f.h],
+                           Pair["Target variable" => f.target_var])
+        _forecast_horizon_table(io, "Forecast Path", 1:length(v), v;
+                                point_label="Value", digits=4)
     else
         hh, N = size(v)
-        _pretty_table(io, Any["Horizons" hh; "Variables" N];
-            title = "Nowcast Forecast", column_labels = ["", ""], alignment = [:l, :r])
         labels = f.varnames === nothing ? ["y$j" for j in 1:N] : f.varnames
-        data = Matrix{Any}(undef, hh, N + 1)
-        for i in 1:hh
-            data[i, 1] = "h=$i"
-            for j in 1:N; data[i, j+1] = _fmt(v[i, j]); end
+        _estimation_header(io, "Nowcast Forecast",
+                           Pair["Horizons" => hh],
+                           Pair["Variables" => N])
+        for j in 1:N
+            _forecast_horizon_table(io, "Forecast Path — $(labels[j])",
+                                    1:hh, @view(v[:, j]);
+                                    point_label="Value", digits=4)
         end
-        _pretty_table(io, data; title = "Forecast Path",
-            column_labels = vcat([""], labels), alignment = vcat([:r], fill(:r, N)))
     end
 end

@@ -41,7 +41,7 @@ function is_stationary(model::VARModel{T}) where {T}
     VARStationarityResult(max_mod < one(T), eigs, max_mod, F)
 end
 
-"""Stata/EViews-style report for [`VARStationarityResult`](@ref) (issue #585)."""
+"""Publication-style report for [`VARStationarityResult`](@ref) (issue #585)."""
 function report(io::IO, r::VARStationarityResult)
     show(io, r)
     return r

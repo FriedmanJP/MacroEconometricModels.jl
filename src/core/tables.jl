@@ -39,15 +39,15 @@ function _coef_nt_simple(names, coefs, se, dist::Symbol, dof_r::Int;
     lv = _validate_conf_level(level)
     est = Float64.(collect(coefs))
     s = Float64.(collect(se))
-    stat = est ./ s
+    stat = Float64[(s[i] == 0.0 || !isfinite(s[i]) || !isfinite(est[i])) ? NaN : est[i] / s[i] for i in eachindex(est)]
     a = 1.0 - lv
     use_t = dist === :t && dof_r >= 1          # fall back to z when dof is degenerate
     if use_t
         zc = quantile(TDist(dof_r), 1 - a / 2)
-        pval = Float64[2 * (1 - cdf(TDist(dof_r), abs(z))) for z in stat]
+        pval = Float64[isnan(z) ? NaN : 2 * (1 - cdf(TDist(dof_r), abs(z))) for z in stat]
     else
         zc = quantile(Normal(), 1 - a / 2)
-        pval = Float64[2 * (1 - cdf(Normal(), abs(z))) for z in stat]
+        pval = Float64[isnan(z) ? NaN : 2 * (1 - cdf(Normal(), abs(z))) for z in stat]
     end
     return (
         term=string.(collect(names)),
@@ -177,7 +177,7 @@ function _coef_nt(model::VARModel; level::Real=default_ci_level(model))
     p = model.p
     coef_names = vcat(
         _INTERCEPT_LABEL,
-        ["$(model.varnames[v]).L$l" for l in 1:p for v in 1:n],
+        ["L$l.$(model.varnames[v])" for l in 1:p for v in 1:n],
     )
     _, X = construct_var_matrices(model.Y, p)
     XtX_inv = robust_inv(Matrix(X' * X))

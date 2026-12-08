@@ -164,6 +164,8 @@ function estimate_favar(X::AbstractMatrix{T}, Y_key::AbstractMatrix{T}, r::Int, 
     log_det = logdet_safe(Sigma_ml)
     loglik = -T_eff / 2 * (n_var * log(T(2pi)) + log_det + n_var)
 
+    _favar_check_boundary_roots("estimate_favar", var_model.B, n_var, p)
+
     FAVARModel{T}(
         Y_aug,
         p,
@@ -681,6 +683,8 @@ function _estimate_favar_bayesian(X::Matrix{T}, Y_key::Matrix{T}, r::Int, p::Int
     # Build augmented data from final factor draws (use posterior mean factors)
     F_final = dropdims(mean(factor_draws, dims=1), dims=1)
     data_aug = hcat(F_final, Y_key)
+    B_mean = dropdims(mean(B_draws; dims=1); dims=1)
+    _favar_check_boundary_roots("estimate_favar", B_mean, n_var, p)
 
     BayesianFAVAR{T}(
         B_draws,
@@ -698,4 +702,16 @@ function _estimate_favar_bayesian(X::Matrix{T}, Y_key::Matrix{T}, r::Int, p::Int
         data_aug,
         aug_varnames
     )
+end
+
+function _favar_check_boundary_roots(fn::AbstractString, B::AbstractMatrix{T},
+                                     n::Int, p::Int) where {T<:AbstractFloat}
+    p > 0 && n > 0 && all(isfinite, B) || return nothing
+    F = companion_matrix(B, n, p)
+    all(isfinite, F) || return nothing
+    max_mod = maximum(abs, eigvals(F))
+    if isfinite(max_mod) && max_mod >= 0.999
+        @warn "$fn: FAVAR companion matrix has maximum eigenvalue modulus $(round(max_mod; digits=5)) (>= 0.999); factor-augmented dynamics may be non-stationary or near unit root."
+    end
+    return nothing
 end

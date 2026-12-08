@@ -103,8 +103,8 @@ function _plot_arima_fit(m::AbstractARIMAModel; title::String, ncols::Int)
         push!(rows, ["x" => _json(i), "actual" => _json(ya[i]), "fit" => _json(f[i])])
     end
     data_json = _json_array_of_objects(rows)
-    s_json = "[{\"name\":$(_json("Actual")),\"color\":$(_json(_PLOT_COLORS[1])),\"key\":\"actual\",\"dash\":\"\"}," *
-             "{\"name\":$(_json("Fitted")),\"color\":$(_json(_PLOT_COLORS[2])),\"key\":\"fit\",\"dash\":\"6,3\"}]"
+    s_json = "[{\"name\":$(_json("Actual")),\"color\":$(_json(_PLOT_SERIES[1])),\"key\":\"actual\",\"dash\":\"\"}," *
+             "{\"name\":$(_json("Fitted")),\"color\":$(_json(_PLOT_SERIES[2])),\"key\":\"fit\",\"dash\":\"6,3\"}]"
     id = _next_plot_id("arima_fit")
     js = _render_line_js(id, data_json, s_json; integer_x=true,
                          xlabel="Observation", ylabel="Value")
@@ -129,7 +129,7 @@ function _correlogram_vbar_panel(prefix::String, lags::AbstractVector,
         "[{\"value\":$(_json(ci)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,4\"}," *
         "{\"value\":$(_json(-ci)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,4\"}]" : "[]"
     id = _next_plot_id(prefix)
-    js = _render_vbar_js(id, data_json; bar_color=_PLOT_COLORS[1], ref_lines_json=refs,
+    js = _render_vbar_js(id, data_json; bar_color=_PLOT_SERIES[1], ref_lines_json=refs,
                          integer_x=true, xlabel="Lag", ylabel=ylabel)
     _PanelSpec(id, ptitle, js)
 end
@@ -174,8 +174,8 @@ function _plot_arima_roots(m::AbstractARIMAModel; title::String, ncols::Int)
     data_json = _json_array_of_objects(rows)
 
     # Groups in canonical order, entity-stable colors; outside-circle roots = alert.
-    order = ["AR inverse root" => _PLOT_COLORS[1],
-             "MA inverse root" => _PLOT_COLORS[2],
+    order = ["AR inverse root" => _PLOT_SERIES[1],
+             "MA inverse root" => _PLOT_SERIES[2],
              "Outside unit circle" => _PLOT_ALERT]
     gparts = String[]
     for (nm, col) in order
@@ -189,7 +189,8 @@ function _plot_arima_roots(m::AbstractARIMAModel; title::String, ncols::Int)
            "{\"value\":0,\"axis\":\"y\",\"color\":\"#ccc\",\"dash\":\"2,2\"}]"
     id = _next_plot_id("arima_roots")
     js = _render_scatter_js(id, data_json, groups_json; ref_lines_json=refs,
-                            ref_shapes_json=shapes, xlabel="Real", ylabel="Imaginary")
+                            ref_shapes_json=shapes, aspect=:equal,
+                            xlabel="Real", ylabel="Imaginary")
     ptitle = "Inverse Roots" * (outside[] ? " — UNSTABLE" : "")
     ft = isempty(title) ? _arima_label(m) : title
     _make_plot([_PanelSpec(id, ptitle, js)]; title=ft, ncols=ncols)
@@ -198,24 +199,6 @@ end
 # =============================================================================
 # ARIMA order-selection IC grid (heatmap)
 # =============================================================================
-
-"""
-    _plot_ic_grid_json(M, row_labels, col_labels) -> String
-
-Heatmap payload `[{x, y, v}, …]` for an information-criterion `(p,q)` matrix: `x` is
-the column (q) label, `y` is the row (p) label, `v` is the IC value. Non-finite cells
-(failed fits are stored as `Inf`) serialize to `null` so they render as the neutral
-"missing" grey (plotrule Heatmaps rule 2).
-"""
-function _plot_ic_grid_json(M::AbstractMatrix, row_labels::Vector{String},
-                            col_labels::Vector{String})
-    rows = Vector{Pair{String,String}}[]
-    for i in axes(M, 1), j in axes(M, 2)
-        push!(rows, ["x" => _json(col_labels[j]), "y" => _json(row_labels[i]),
-                     "v" => _json(M[i, j])])          # _json(Number) → "null" for NaN/Inf
-    end
-    _json_array_of_objects(rows)
-end
 
 """
     plot_result(sel::ARIMAOrderSelection; view=:aic, title="", ncols=0, save_path=nothing)

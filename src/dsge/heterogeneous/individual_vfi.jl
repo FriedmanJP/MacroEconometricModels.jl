@@ -177,8 +177,10 @@ function _vfi_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
                      howard_steps::Int=20,
                      init_value::Union{Nothing,AbstractMatrix{T}}=nothing,
                      init_policy::Union{Nothing,AbstractMatrix{T}}=nothing) where {T<:AbstractFloat}
-    @assert ip.n_asset_dims == 1 "VFI solver requires n_asset_dims == 1"
-    @assert grid.n_dims == 1 "VFI solver requires a one-dimensional grid"
+    ip.n_asset_dims == 1 || throw(ArgumentError(
+        "VFI solver: one-asset VFI requires n_asset_dims == 1, got $(ip.n_asset_dims) — use the two-asset VFI solver for 2-asset models."))
+    grid.n_dims == 1 || throw(ArgumentError(
+        "VFI solver: one-asset VFI requires a 1-D grid, got grid.n_dims = $(grid.n_dims) — pass a 1-D HAGrid."))
 
     a_grid = grid.grids[1]
     n_a = length(a_grid)
@@ -448,8 +450,10 @@ function _two_asset_vfi_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
                               max_iter::Int=200, tol::T=T(1e-6),
                               howard_steps::Int=10,
                               init_value::Union{Nothing,AbstractArray{T,3}}=nothing) where {T<:AbstractFloat}
-    @assert ip.n_asset_dims == 2 "Two-asset VFI requires n_asset_dims == 2"
-    @assert grid.n_dims == 2 "Two-asset VFI requires a two-dimensional grid"
+    ip.n_asset_dims == 2 || throw(ArgumentError(
+        "two-asset VFI solver: requires n_asset_dims == 2, got $(ip.n_asset_dims) — use the one-asset VFI solver for 1-asset models."))
+    grid.n_dims == 2 || throw(ArgumentError(
+        "two-asset VFI solver: requires a 2-D grid, got grid.n_dims = $(grid.n_dims) — pass a 2-D HAGrid."))
 
     b_grid = grid.grids[1]
     a_grid = grid.grids[2]

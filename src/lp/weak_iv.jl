@@ -141,7 +141,7 @@ shrinks), so the effective `F` is computed once, at horizon 0.
 function montiel_olea_pflueger_f(model::LPIVModel{T}; tau::Real=0.10,
                                  bandwidth::Int=0) where {T<:AbstractFloat}
     haskey(_MOP_SIMPLIFIED_CV, Float64(tau)) || throw(ArgumentError(
-        "tau must be one of $(sort(collect(keys(_MOP_SIMPLIFIED_CV)))), got $tau"))
+        "montiel_olea_pflueger_f: tau must be one of $(sort(collect(keys(_MOP_SIMPLIFIED_CV)))), got tau=$tau — select a tabulated bias target."))
 
     _, endog, Z, W = _lp_iv_horizon_pieces(model, 0)
     Zt = _partial_out(Z, W)
@@ -282,12 +282,13 @@ function lp_iv_ar_band(model::LPIVModel{T}; level::Real=DEFAULT_CI_MACRO,
                        span::Real=20, bandwidth::Int=0,
                        responses::Union{Nothing,Vector{Int}}=nothing) where {T<:AbstractFloat}
     lv = _validate_conf_level(level)
-    n_grid >= 5 || throw(ArgumentError("n_grid must be at least 5"))
+    n_grid >= 5 || throw(ArgumentError(
+        "lp_iv_ar_band: n_grid must be at least 5, got n_grid=$n_grid — increase n_grid to ≥ 5."))
     H = model.horizon
     n_resp_all = length(model.response_vars)
     resp_idx = responses === nothing ? collect(1:n_resp_all) : responses
     all(1 .<= resp_idx .<= n_resp_all) || throw(ArgumentError(
-        "responses must index into 1:$n_resp_all"))
+        "lp_iv_ar_band: responses=$resp_idx contains indices outside 1:$n_resp_all — choose indices in 1:$n_resp_all."))
     nr = length(resp_idx)
 
     wald = lp_iv_irf(model; conf_level=level)

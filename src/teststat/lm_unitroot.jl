@@ -64,6 +64,8 @@ function lm_unitroot_test(y::AbstractVector{T};
 
     n = length(y)
     n < 50 && throw(ArgumentError("Need at least 50 observations, got $n"))
+    _validate_data(y, "y")
+    _validate_nonconstant_series(y, "lm_unitroot_test")
 
     max_p = isnothing(max_lags) ? floor(Int, 12 * (n / 100)^0.25) : max_lags
 
@@ -121,7 +123,8 @@ function _lm_detrend(y::AbstractVector{T}, Z::AbstractMatrix{T},
     delta = zeros(T, k)
     if !isempty(keep)
         dZ_kept = dZ_raw[:, keep]
-        delta_kept = dZ_kept \ dy
+        delta_kept = _singular_guard(() -> dZ_kept \ dy, dZ_kept, "lm_unitroot_test",
+                                     "differenced deterministic design matrix is singular")
         delta[keep] = delta_kept
     else
         dZ_kept = Matrix{T}(undef, n - 1, 0)
@@ -173,13 +176,16 @@ function _lm_second_stage(S::AbstractVector{T}, dZ::AbstractMatrix{T},
         κ = cond(XtX)
         (!isfinite(κ) || κ > 1e12) && continue
 
-        B = XtX \ (X'Y)
+        B = _singular_guard(() -> XtX \ (X'Y), XtX, "lm_unitroot_test",
+                            "design matrix is singular in LM unit root regression")
         resid_vec = Y - X * B
         k_params = size(X, 2)
         dof = nobs - k_params
         dof < 1 && continue
         sigma2 = sum(abs2, resid_vec) / dof
-        se1 = sqrt(max(sigma2 * inv(XtX)[1, 1], zero(T)))
+        XtX_inv = _singular_guard(() -> inv(XtX), XtX, "lm_unitroot_test",
+                                  "Gram matrix is singular in LM unit root regression")
+        se1 = sqrt(max(sigma2 * XtX_inv[1, 1], zero(T)))
         stat = se1 > zero(T) ? B[1] / se1 : T(Inf)
 
         if lags_spec isa Symbol
@@ -204,6 +210,9 @@ function _lm_unitroot_nobreak(y::AbstractVector{T}, n::Int, max_p::Int,
     Z, dZ_raw, keep = _lm_build_Z(n, Int[], regression, T)
     S, dZ = _lm_detrend(y, Z, dZ_raw, keep)
     best_stat, best_p = _lm_second_stage(S, dZ, max_p, lags_spec)
+    isinf(best_stat) && throw(SingularSystemError(
+        "lm_unitroot_test: all candidate regressions produced singular design matrices";
+        cond=Inf))
 
     nobs = n - 1 - best_p
     cv_row = _lm_unitroot_cv_row(0, n, regression)
@@ -231,6 +240,10 @@ function _lm_unitroot_1break(y::AbstractVector{T}, n::Int, max_p::Int,
             best_lags = p_tb
         end
     end
+
+    isinf(min_stat) && throw(SingularSystemError(
+        "lm_unitroot_test: all candidate break/lag regressions produced singular design matrices";
+        cond=Inf))
 
     nobs = n - 1 - best_lags
     cv_row = _lm_unitroot_cv_row(1, n, regression)
@@ -265,6 +278,10 @@ function _lm_unitroot_2break(y::AbstractVector{T}, n::Int, max_p::Int,
             end
         end
     end
+
+    isinf(min_stat) && throw(SingularSystemError(
+        "lm_unitroot_test: all candidate break/lag regressions produced singular design matrices";
+        cond=Inf))
 
     nobs = n - 1 - best_lags
     cv_row = _lm_unitroot_cv_row(2, n, regression)

@@ -735,11 +735,11 @@ end
         Xnan[3, 2] = NaN
         err = try
             estimate_gdfm(Xnan, q)
-            error("expected ArgumentError")
+            error("expected DataValidationError")
         catch e
             e
         end
-        @test err isa ArgumentError
+        @test err isa DataValidationError
         @test occursin("NaN", err.msg) || occursin("Inf", err.msg)
 
         # In-memory serialization round-trip of the new varnames field
@@ -1343,9 +1343,9 @@ end
         obs_mask = .!miss_mask
 
         # Default allow_missing=false rejects NaN and Inf
-        @test_throws ArgumentError estimate_gdfm(X_nan, q)
+        @test_throws DataValidationError estimate_gdfm(X_nan, q)
         X_inf = copy(X); X_inf[5, 3] = Inf
-        @test_throws ArgumentError estimate_gdfm(X_inf, q)
+        @test_throws DataValidationError estimate_gdfm(X_inf, q)
         @test_throws ArgumentError estimate_gdfm(X_inf, q; allow_missing=true)
 
         # All-NaN row/column and invalid EM keyword arguments
@@ -1452,7 +1452,7 @@ end
         nc = nowcast_gdfm(gdfm_clean, X_nan, 0)
         @test nc isa GDFMNowcastResult{Float64}
         @test fieldnames(GDFMNowcastResult) == (
-            :nowcast, :se, :panel_imputed, :horizon, :n_lags, :observed_mask, :varnames)
+            :nowcast, :se, :panel_imputed, :horizon, :n_lags, :observed_mask, :varnames, :dates)
         @test length(nc.nowcast) == N
         @test length(nc.se) == N
         @test size(nc.panel_imputed) == size(X_nan)

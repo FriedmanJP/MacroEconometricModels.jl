@@ -159,7 +159,8 @@ function adf_select_lags(y::AbstractVector{T}, max_lags::Int, regression::Symbol
         k = size(X, 2)
         XtX = X'X
         det(XtX) ≈ 0 && continue
-        B = XtX \ (X'Y)
+        B = _singular_guard(() -> XtX \ (X'Y), XtX, "adf_select_lags",
+                            "Gram matrix is singular in ADF lag selection")
         resid = Y - X * B
         sse = sum(abs2, resid)
         sigma2 = sse / (nobs_fixed - k)
@@ -386,4 +387,49 @@ function _hegy_critical_values(frequency::Int, deterministic::Symbol,
     tn = Dict{Int,TF}(k => TF(v) for (k, v) in block[:t_nyquist])
     pf = Dict{Int,TF}(k => TF(v) for (k, v) in block[:pair_F])
     return (tz, tn, pf)
+end
+
+# =============================================================================
+# Guarded OLS / QR Helpers (DIAG-04 #981)
+# =============================================================================
+
+"""
+    _assert_full_rank_qr(X::AbstractMatrix{T}, caller::AbstractString) -> (qrX, R_mat)
+
+Verify via column-normalized QR that `X` has full column rank, throwing
+`ArgumentError` if `size(X, 1) < size(X, 2)` and `SingularSystemError` with
+`cond(X)` when any column collapses within `max(1e-12, 100 * eps(T))`.
+"""
+function _assert_full_rank_qr(X::AbstractMatrix{T}, caller::AbstractString) where {T<:AbstractFloat}
+    m_rows, k = size(X)
+    m_rows < k && throw(ArgumentError("$caller: insufficient observations ($m_rows) for $k regressors"))
+    qrX = qr(X)
+    R_mat = Matrix(qrX.R)
+    Rdiag = abs.(diag(R_mat))
+    col_norms = T[norm(@view X[:, j]) for j in 1:k]
+    tol_r = max(T(1e-12), T(100) * eps(T))
+    if isempty(Rdiag) || maximum(Rdiag) == zero(T) ||
+       any(j -> col_norms[j] == zero(T) || Rdiag[j] <= tol_r * col_norms[j], 1:k)
+        c = try Float64(cond(X)) catch; Inf end
+        throw(SingularSystemError(
+            "$caller: design matrix is singular or rank-deficient"; cond=c))
+    end
+    return qrX, R_mat
+end
+
+"""
+    _guarded_qr_ols(X::AbstractMatrix{T}, Y::AbstractVector{T}, caller::AbstractString) -> (B, XtX_inv)
+
+Solve OLS `Y ≈ X * B` via QR factorization and compute `(X'X)⁻¹ = R⁻¹R⁻ᵀ`, verifying
+full column rank and wrapping solves/inversions in [`_singular_guard`](@ref).
+"""
+function _guarded_qr_ols(X::AbstractMatrix{T}, Y::AbstractVector{T},
+                         caller::AbstractString) where {T<:AbstractFloat}
+    qrX, R_mat = _assert_full_rank_qr(X, caller)
+    B = _singular_guard(() -> qrX \ Y, X, caller,
+                        "design matrix is singular in QR solve")
+    Rinv = _singular_guard(() -> inv(UpperTriangular(R_mat)), X, caller,
+                           "upper triangular QR factor is singular")
+    XtX_inv = Rinv * Rinv'
+    return B, XtX_inv
 end

@@ -198,7 +198,7 @@ function _sargan_test(resid::Vector{T}, Z::Matrix{T},
         sigma2 = dot(resid, resid) / T(n)
         dot(resid, P_Z_e) / sigma2
     else
-        # Robust Hansen J (HC0 moment-covariance meat, matching Stata ivreg2):
+        # Robust Hansen J (HC0 moment-covariance meat, standard 2SLS/IV convention):
         # J = g' Ω̂⁻¹ g,  g = Z'e (length m),  Ω̂ = Σᵢ eᵢ² ZᵢZᵢ' = Z' diag(e²) Z.
         # No n/(n−m) or hc1 scaling — the small-sample factors cancel in N·ḡ'Ŵ⁻¹ḡ.
         g = Z' * resid
@@ -289,6 +289,7 @@ fall *below 1* — that is the intended finite-sample correction and is **not** 
 - `fuller_a::Real` — Fuller constant `a` (default `1.0`); ignored unless `method=:fuller`
 - `cov_type::Symbol` — covariance estimator: `:ols`, `:hc0`, `:hc1` (default), `:hc2`, `:hc3`
 - `varnames::Union{Nothing,Vector{String}}` — coefficient names (auto-generated if nothing)
+- `depvar::String` — dependent variable name (default `"y"`)
 
 # Returns
 `RegModel{T}` with `method=:iv`, the first-stage F, Cragg-Donald / Kleibergen-Paap F, Sargan
@@ -333,7 +334,8 @@ function estimate_iv(y::AbstractVector{T}, X::AbstractMatrix{T},
                      k::Union{Nothing,Real}=nothing,
                      fuller_a::Real=1.0,
                      cov_type::Symbol=:hc1,
-                     varnames::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+                     varnames::Union{Nothing,Vector{String}}=nothing,
+                     depvar::String="y") where {T<:AbstractFloat}
     # ---- Input validation ----
     _validate_data(y, "y")
     _validate_data(X, "X")
@@ -377,48 +379,79 @@ function estimate_iv(y::AbstractVector{T}, X::AbstractMatrix{T},
     Zm = Matrix{T}(Z)
     yv = Vector{T}(y)
 
-    # ---- Stage 1: Project X onto instrument space ----
-    ZtZinv = robust_inv(Zm' * Zm)
-    P_Z = Zm * ZtZinv * Zm'   # n x n projection matrix
-    X_hat = P_Z * Xm          # projected regressors
+    # ---- Collinear exogenous controls & IV rank condition (#980) ----
+    incl = setdiff(1:k, endogenous)
+    W_raw = Xm[:, incl]
+    keep_w, omit_w, _ = _detect_collinear_columns(W_raw, vn[incl])
+    for nm in omit_w
+        @info "Note: '$nm' omitted due to collinearity."
+    end
+    W_eff = W_raw[:, keep_w]
+    kept_excl_orig = vcat(incl[keep_w], sort(unique(endogenous)))
+    has_exog_omit = !all(keep_w)
+    _, Zm_eff, keep_z = _check_iv_rank(W_eff, Xm[:, endogenous], Zm; caller="estimate_iv")
+    Zm_use = all(keep_z) ? Zm : Zm_eff
+
+    # Check if any excluded instrument was dropped vs full rank when exog omitted
+    if has_exog_omit
+        # Re-map estimation onto full-rank regressor subset [W_eff; X_endog]
+        # while expanding outputs back to k width
+        keep_x = falses(k)
+        keep_x[incl[keep_w]] .= true
+        keep_x[endogenous] .= true
+        keep_idx = findall(keep_x)
+        endog_eff = Int[findfirst(==(e), keep_idx) for e in endogenous]
+        X_use = Xm[:, keep_idx]
+        k_eff = length(keep_idx)
+
+        ZtZinv = robust_inv(Zm_use' * Zm_use)
+        P_Z = Zm_use * ZtZinv * Zm_use'
+        X_hat = P_Z * X_use
+    else
+        keep_idx = collect(1:k)
+        endog_eff = endogenous
+        X_use = Xm
+        k_eff = k
+
+        # ---- Stage 1: Project X onto instrument space ----
+        ZtZinv = robust_inv(Zm_use' * Zm_use)
+        P_Z = Zm_use * ZtZinv * Zm_use'   # n x n projection matrix
+        X_hat = P_Z * X_use               # projected regressors
+    end
 
     # k-class dispatch. The classic :tsls path (k=1) is preserved BIT-FOR-BIT: β̂, the bread
-    # (X'P_Z X)⁻¹, and the covariance design X_hat are computed exactly as before. The k-class
-    # members instead use β̂(k)=(X'(I−k·M_Z)X)⁻¹X'(I−k·M_Z)y and the sandwich design (I−k·M_Z)X.
+    # (X'P_Z X)⁻¹, and the covariance design X_hat are computed on X_use.
     is_kclass = method in (:liml, :fuller, :kclass)
     kappa_hat_val = nothing
     kclass_k_val = nothing
     if is_kclass
         kappa_hat_val = (method == :liml || method == :fuller) ?
-            _liml_kappa(yv, Xm, Zm, endogenous) : nothing
+            _liml_kappa(yv, X_use, Zm_use, endog_eff) : nothing
         k_val = if method == :liml
             kappa_hat_val
         elseif method == :fuller
-            # Fuller's k = κ̂ − a/(n − m); intentionally NOT clamped to ≥ 1.
-            kappa_hat_val - T(fuller_a) / T(n - m)
+            kappa_hat_val - T(fuller_a) / T(n - size(Zm_use, 2))
         else  # :kclass
             T(user_k)
         end
         kclass_k_val = k_val
-        # X'(I − k·M_Z)X = (1−k)X'X + k·X'P_Z X ; X'(I − k·M_Z)y = (1−k)X'y + k·X'P_Z y.
-        # (X'P_Z X = X_hat'X, X'P_Z y = X_hat'y since P_Z is symmetric idempotent.)
-        A = (one(T) - k_val) .* (Xm' * Xm) .+ k_val .* (X_hat' * Xm)
+        A = (one(T) - k_val) .* (X_use' * X_use) .+ k_val .* (X_hat' * X_use)
         Ainv = robust_inv(A)
-        rhs = (one(T) - k_val) .* (Xm' * yv) .+ k_val .* (X_hat' * yv)
-        beta = Ainv * rhs
+        rhs = (one(T) - k_val) .* (X_use' * yv) .+ k_val .* (X_hat' * yv)
+        beta_red = Ainv * rhs
         bread_inv = Ainv
-        vcov_design = (one(T) - k_val) .* Xm .+ k_val .* X_hat   # (I − k·M_Z)X
+        vcov_design = (one(T) - k_val) .* X_use .+ k_val .* X_hat
     else
         # ---- Stage 2: classic 2SLS (k=1) — DO NOT ALTER (golden-path guard) ----
-        XhX = X_hat' * Xm
+        XhX = X_hat' * X_use
         XhXinv = robust_inv(XhX)
-        beta = XhXinv * (X_hat' * yv)
+        beta_red = XhXinv * (X_hat' * yv)
         bread_inv = XhXinv
         vcov_design = X_hat
     end
 
-    # ---- Residuals from ORIGINAL X (not X_hat) ----
-    fitted_vals = Xm * beta
+    # ---- Residuals from ORIGINAL X_use (not X_hat) ----
+    fitted_vals = X_use * beta_red
     resid = yv .- fitted_vals
 
     # ---- Fit statistics ----
@@ -428,41 +461,48 @@ function estimate_iv(y::AbstractVector{T}, X::AbstractMatrix{T},
     tss = max(tss, T(1e-300))
 
     r2_val = one(T) - ssr / tss
-    adj_r2_val = one(T) - (one(T) - r2_val) * T(n - 1) / T(n - k)
+    adj_r2_val = one(T) - (one(T) - r2_val) * T(n - 1) / T(n - k_eff)
 
     # ---- F-test (using the k-class point estimates) ----
-    f_stat, f_pval = _ols_f_test(beta, bread_inv, ssr, n, k)
+    f_stat, f_pval = _ols_f_test(beta_red, bread_inv, ssr, n, k_eff)
 
     # ---- Log-likelihood, AIC, BIC ----
     sigma2_ml = ssr / T(n)
     loglik = -T(n) / 2 * log(T(2) * T(pi)) - T(n) / 2 * log(sigma2_ml) - T(n) / 2
-    aic_val = -2 * loglik + 2 * T(k + 1)
-    bic_val = -2 * loglik + log(T(n)) * T(k + 1)
+    aic_val = -2 * loglik + 2 * T(k_eff + 1)
+    bic_val = -2 * loglik + log(T(n)) * T(k_eff + 1)
 
     # ---- Covariance matrix ----
     if cov_type == :ols
-        # Homoskedastic k-class VCV. 2SLS keeps the classic (n−k) divisor bit-for-bit; the
-        # k-class members use σ̂² = û'û/n (matches the LIML/Fuller asymptotic VCV, linearmodels
-        # "unadjusted", and spec point 5).
-        sigma2 = is_kclass ? ssr / T(n) : ssr / T(n - k)
-        vcov_mat = sigma2 .* bread_inv
+        sigma2 = is_kclass ? ssr / T(n) : ssr / T(n - k_eff)
+        vcov_red = sigma2 .* bread_inv
     else
-        vcov_mat = _reg_vcov(vcov_design, resid, cov_type, bread_inv)
+        vcov_red = _reg_vcov(vcov_design, resid, cov_type, bread_inv)
     end
 
+    beta = zeros(T, k)
+    beta[keep_idx] .= beta_red
+    vcov_mat = zeros(T, k, k)
+    vcov_mat[keep_idx, keep_idx] .= vcov_red
+    omitted = Bool[!(j in keep_idx) for j in 1:k]
+
     # ---- Weak-instrument diagnostics ----
-    fs_f = _first_stage_f(Xm, Zm, endogenous)                       # excluded-instrument partial F
-    cd_f = _cragg_donald_f(Xm, Zm, endogenous)                     # Cragg-Donald F
+    m_use = size(Zm_use, 2)
+    fs_f = _first_stage_f(X_use, Zm_use, endog_eff)
+    if isfinite(fs_f) && fs_f < T(10)
+        @warn "estimate_iv: weak instruments detected (first-stage F = $(round(fs_f, digits=2)) < 10; Staiger & Stock 1997 / Stock & Yogo 2005). 2SLS estimates may be biased and standard errors unreliable; consider `method=:liml`, `method=:fuller`, or `anderson_rubin_ci`."
+    end
+    cd_f = _cragg_donald_f(X_use, Zm_use, endog_eff)
     kp_cov = cov_type == :ols ? :hc1 : cov_type
-    kp_f = _kleibergen_paap_f(Xm, Zm, endogenous; cov_type=kp_cov)  # Kleibergen-Paap rk Wald F
-    q_excl = m - (k - length(endogenous))
-    sy = _stock_yogo_cv(length(endogenous), q_excl)                # Stock-Yogo 10% critical value
+    kp_f = _kleibergen_paap_f(X_use, Zm_use, endog_eff; cov_type=kp_cov)
+    q_excl = m_use - (k_eff - length(endog_eff))
+    sy = _stock_yogo_cv(length(endog_eff), q_excl)
     cd_val = (cd_f === nothing || isnan(cd_f)) ? nothing : cd_f
     kp_val = (kp_f === nothing || isnan(kp_f)) ? nothing : kp_f
     sy_val = sy === nothing ? nothing : T(sy)
 
     # ---- Diagnostics: Sargan-Hansen test ----
-    sargan_s, sargan_p = _sargan_test(resid, Zm, length(endogenous), k, cov_type)
+    sargan_s, sargan_p = _sargan_test(resid, Zm_use, length(endog_eff), k_eff, cov_type)
 
     RegModel{T}(
         yv, Xm, beta, vcov_mat,
@@ -471,10 +511,12 @@ function estimate_iv(y::AbstractVector{T}, X::AbstractMatrix{T},
         loglik, aic_val, bic_val,
         vn, :iv, cov_type,
         nothing,                        # weights
-        Zm, endogenous,                 # Z, endogenous
+        Zm_use, endogenous,             # Z, endogenous
         fs_f, sargan_s, sargan_p,       # first_stage_f, sargan_stat, sargan_pval
         cd_val, kp_val, sy_val,         # cragg_donald_f, kleibergen_paap_f, stock_yogo_10pct
-        kclass_k_val, kappa_hat_val     # kclass_k, kappa_hat (EV-36)
+        kclass_k_val, kappa_hat_val,    # kclass_k, kappa_hat (EV-36)
+        omitted,
+        depvar
     )
 end
 

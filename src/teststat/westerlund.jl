@@ -11,7 +11,7 @@ estimated; the four statistics test `H0: α_i = 0` (no error correction ⇒ no
 cointegration). Two group-mean statistics (`Gt`, `Ga`) average per-unit
 quantities; two panel statistics (`Pt`, `Pa`) pool a common error-correction
 coefficient. All are standardized to N(0,1) with moments from Westerlund (2007,
-Table 1) — as tabulated in Persyn & Westerlund's Stata `xtwest` — and are
+Table 1) — as tabulated in Persyn & Westerlund (2008) — and are
 **left-tailed** (large negative rejects). An optional seeded bootstrap gives
 p-values robust to cross-sectional dependence.
 

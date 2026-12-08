@@ -42,7 +42,7 @@ Poisson regression on the log link, `E[y | x] = exp(x'β + offset)`. See [`estim
 - `pseudo_r2::T` — McFadden `1 - loglik/loglik_null`.
 - `deviance`, `null_deviance` — `2Σ[y log(y/μ) - (y-μ)]` at the fit and at the null.
 - `aic`, `bic` — information criteria (`k` parameters).
-- `varnames::Vector{String}`, `converged::Bool`, `iterations::Int`, `cov_type::Symbol`.
+- `varnames::Vector{String}`, `converged::Bool`, `iterations::Int`, `cov_type::Symbol`, `depvar::String`.
 
 # References
 - Gourieroux, C., Monfort, A. & Trognon, A. (1984). *Econometrica* 52(3), 701-720.
@@ -67,7 +67,15 @@ struct PoissonModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     converged::Bool
     iterations::Int
     cov_type::Symbol
+    depvar::String
 end
+
+PoissonModel{T}(y, X, beta, vcov_mat, residuals, fitted, offset, loglik, loglik_null,
+                pseudo_r2, deviance, null_deviance, aic, bic, varnames, converged,
+                iterations, cov_type) where {T<:AbstractFloat} =
+    PoissonModel{T}(y, X, beta, vcov_mat, residuals, fitted, offset, loglik, loglik_null,
+                    pseudo_r2, deviance, null_deviance, aic, bic, varnames, converged,
+                    iterations, cov_type, "y")
 
 """
     NegBinModel{T} <: StatsAPI.RegressionModel
@@ -110,7 +118,15 @@ struct NegBinModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     converged::Bool
     iterations::Int
     cov_type::Symbol
+    depvar::String
 end
+
+NegBinModel{T}(y, X, beta, alpha, vcov_mat, alpha_se, residuals, fitted, offset, loglik,
+               loglik_null, pseudo_r2, deviance, null_deviance, aic, bic, varnames,
+               converged, iterations, cov_type) where {T<:AbstractFloat} =
+    NegBinModel{T}(y, X, beta, alpha, vcov_mat, alpha_se, residuals, fitted, offset, loglik,
+                   loglik_null, pseudo_r2, deviance, null_deviance, aic, bic, varnames,
+                   converged, iterations, cov_type, "y")
 
 """
     DispersionTest{T}
@@ -368,7 +384,8 @@ function estimate_poisson(y::AbstractVector{T}, X::AbstractMatrix{T};
                           varnames::Union{Nothing,Vector{String}}=nothing,
                           clusters::Union{Nothing,AbstractVector}=nothing,
                           maxiter::Int=100,
-                          tol::T=T(1e-10)) where {T<:AbstractFloat}
+                          tol::T=T(1e-10),
+                          depvar::String="y") where {T<:AbstractFloat}
     yv, Xm, off, vn, n, k = _count_prepare(y, X, offset, exposure, varnames)
 
     cov_type in (:robust, :mle, :hc0, :hc1, :hc2, :hc3, :cluster) ||
@@ -382,7 +399,7 @@ function estimate_poisson(y::AbstractVector{T}, X::AbstractMatrix{T};
 
     beta, mu, w, loglik_val, converged, iterations =
         _irls_poisson(yv, Xm, offv; maxiter=maxiter, tol=tol)
-    converged || @warn "Poisson IRLS did not converge in $maxiter iterations; results are unreliable"
+    converged || _warn_nonconvergence("estimate_poisson", iterations, maxiter)
 
     # ---- Null model (intercept only, same offset) ----
     _, mu0, _, loglik_null, _, _ = _irls_poisson(yv, ones(T, n, 1), offv;
@@ -407,7 +424,7 @@ function estimate_poisson(y::AbstractVector{T}, X::AbstractMatrix{T};
     PoissonModel{T}(yv, Xm, beta, Matrix{T}(vcov_mat),
                     _count_dev_residuals(yv, mu, zero(T)), mu, off,
                     loglik_val, loglik_null, pseudo_r2, dev, null_dev,
-                    aic_val, bic_val, vn, converged, iterations, cov_type)
+                    aic_val, bic_val, vn, converged, iterations, cov_type, depvar)
 end
 
 estimate_poisson(y::AbstractVector, X::AbstractMatrix; kwargs...) =
@@ -447,7 +464,8 @@ function estimate_nbreg(y::AbstractVector{T}, X::AbstractMatrix{T};
                         exposure::Union{Nothing,AbstractVector}=nothing,
                         varnames::Union{Nothing,Vector{String}}=nothing,
                         maxiter::Int=1000,
-                        tol::T=T(1e-10)) where {T<:AbstractFloat}
+                        tol::T=T(1e-10),
+                        depvar::String="y") where {T<:AbstractFloat}
     yv, Xm, off, vn, n, k = _count_prepare(y, X, offset, exposure, varnames)
     offv = off === nothing ? zeros(T, n) : off
 
@@ -465,7 +483,7 @@ function estimate_nbreg(y::AbstractVector{T}, X::AbstractMatrix{T};
     beta = Vector{T}(p̂[1:k])
     alpha = max(exp(p̂[k+1]), T(1e-10))
     converged = Optim.converged(res)
-    converged || @warn "NegBin2 optimization did not converge; results are unreliable"
+    converged || _warn_nonconvergence("estimate_nbreg", Optim.iterations(res), maxiter)
 
     # Covariance in (β, log α), then delta to (β, α): ∂α/∂logα = α.
     H = ForwardDiff.hessian(obj, p̂)
@@ -508,7 +526,7 @@ function estimate_nbreg(y::AbstractVector{T}, X::AbstractMatrix{T};
     NegBinModel{T}(yv, Xm, beta, alpha, V, alpha_se,
                    _count_dev_residuals(yv, mu, alpha), mu, off,
                    loglik_val, loglik_null, pseudo_r2, dev, null_dev,
-                   aic_val, bic_val, vn, converged, Optim.iterations(res), :mle)
+                   aic_val, bic_val, vn, converged, Optim.iterations(res), :mle, depvar)
 end
 
 estimate_nbreg(y::AbstractVector, X::AbstractMatrix; kwargs...) =
@@ -764,73 +782,99 @@ end
 # Display
 # =============================================================================
 
-function Base.show(io::IO, m::PoissonModel{T}) where {T}
-    spec = Any[
-        "Model"          "Poisson (log link)";
-        "Observations"   nobs(m);
-        "Covariates"     length(m.beta);
-        "Offset"         (m.offset === nothing ? "None" : "Yes");
-        "Log-lik."       _fmt(m.loglik; digits=2);
-        "Null log-lik."  _fmt(m.loglik_null; digits=2);
-        "Pseudo R-sq."   _fmt(m.pseudo_r2);
-        "Deviance"       _fmt(m.deviance; digits=2);
-        "Null deviance"  _fmt(m.null_deviance; digits=2);
-        "AIC"            _fmt(m.aic; digits=2);
-        "BIC"            _fmt(m.bic; digits=2);
-        "Cov. type"      _label(m.cov_type);
-        "Iterations"     m.iterations;
-        "Converged"      _yesno(m.converged)
+function Base.show(io::IO, m::PoissonModel{T};
+                   conf_level::Real=DEFAULT_CI_MICRO) where {T}
+    banner = m.converged ? nothing :
+        "Warning: Convergence not achieved after $(m.iterations) iterations."
+    chi_lbl, chi_val, chi_p = _reg_lr_or_wald(
+        m.beta, vcov(m), m.X, m.cov_type, m.loglik, m.loglik_null)
+    left_pairs = Pair{String,Any}[
+        "Dependent variable"  => m.depvar,
+        "Estimator"           => "Poisson (log link)",
+        "Cov. type"           => _label(m.cov_type),
+        "Offset"              => (m.offset === nothing ? "None" : "Yes"),
+        "Converged"           => _yesno(m.converged),
+        "Iterations"          => m.iterations,
+        "Log-likelihood"      => _fmt(m.loglik),
+        "Null log-likelihood" => _fmt(m.loglik_null),
     ]
-    _pretty_table(io, spec; title="Poisson Regression",
-                  column_labels=["Specification", ""], alignment=[:l, :r])
-    _coef_table(io, "Coefficients", m.varnames, m.beta, stderror(m); dist=:z)
+    right_pairs = Pair{String,Any}[
+        "Number of obs"          => nobs(m),
+        chi_lbl                  => chi_val,
+        "Prob > χ²"              => chi_p,
+        "Pseudo R² (McFadden)"   => _fmt(m.pseudo_r2),
+        "Deviance / Null"        => "$(_fmt(m.deviance)) / $(_fmt(m.null_deviance))",
+        "AIC / BIC"              => "$(_fmt(m.aic)) / $(_fmt(m.bic))",
+    ]
+    _estimation_header(io, "Poisson Regression", left_pairs, right_pairs;
+                       banner_warning=banner)
+    _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
+                dist=:z, level=conf_level)
     _sig_legend(io)
 end
 
-function Base.show(io::IO, m::NegBinModel{T}) where {T}
-    spec = Any[
-        "Model"          "Negative Binomial 2 (log link)";
-        "Observations"   nobs(m);
-        "Covariates"     length(m.beta);
-        "Offset"         (m.offset === nothing ? "None" : "Yes");
-        "alpha"          _fmt(m.alpha);
-        "theta = 1/alpha" _fmt(one(T) / m.alpha);
-        "Log-lik."       _fmt(m.loglik; digits=2);
-        "Null log-lik."  _fmt(m.loglik_null; digits=2);
-        "Pseudo R-sq."   _fmt(m.pseudo_r2);
-        "Deviance"       _fmt(m.deviance; digits=2);
-        "AIC"            _fmt(m.aic; digits=2);
-        "BIC"            _fmt(m.bic; digits=2);
-        "Converged"      _yesno(m.converged)
+function Base.show(io::IO, m::NegBinModel{T};
+                   conf_level::Real=DEFAULT_CI_MICRO) where {T}
+    banner = m.converged ? nothing :
+        "Warning: Convergence not achieved after $(m.iterations) iterations."
+    chi_lbl, chi_val, chi_p = _reg_lr_or_wald(
+        m.beta, vcov(m), m.X, m.cov_type, m.loglik, m.loglik_null)
+    left_pairs = Pair{String,Any}[
+        "Dependent variable"  => m.depvar,
+        "Estimator"           => "Negative Binomial 2 (log link)",
+        "Cov. type"           => _label(m.cov_type),
+        "Offset"              => (m.offset === nothing ? "None" : "Yes"),
+        "Converged"           => _yesno(m.converged),
+        "Iterations"          => m.iterations,
+        "Log-likelihood"      => _fmt(m.loglik),
+        "Null log-likelihood" => _fmt(m.loglik_null),
     ]
-    _pretty_table(io, spec; title="Negative Binomial Regression",
-                  column_labels=["Specification", ""], alignment=[:l, :r])
-    _coef_table(io, "Coefficients", m.varnames, m.beta, stderror(m); dist=:z)
-    _coef_table(io, "Dispersion", ["alpha"], [m.alpha], [m.alpha_se]; dist=:z)
+    right_pairs = Pair{String,Any}[
+        "Number of obs"          => nobs(m),
+        chi_lbl                  => chi_val,
+        "Prob > χ²"              => chi_p,
+        "Pseudo R² (McFadden)"   => _fmt(m.pseudo_r2),
+        "alpha / theta"          => "$(_fmt(m.alpha)) / $(_fmt(one(T) / m.alpha))",
+        "Deviance / Null"        => "$(_fmt(m.deviance)) / $(_fmt(m.null_deviance))",
+        "AIC / BIC"              => "$(_fmt(m.aic)) / $(_fmt(m.bic))",
+    ]
+    _estimation_header(io, "Negative Binomial Regression", left_pairs, right_pairs;
+                       banner_warning=banner)
+    _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
+                dist=:z, level=conf_level)
+    _coef_table(io, "Dispersion", ["alpha"], [m.alpha], [m.alpha_se];
+                dist=:z, level=conf_level)
     _sig_legend(io)
 end
 
 function Base.show(io::IO, r::DispersionTest{T}) where {T}
-    rows = Any[
-        "H0"                    "Equidispersion (alpha = 0)";
-        "Observations"          r.n;
-        "NB2  Var = mu+a*mu^2"  "";
-        "  alpha"               _fmt(r.nb2.alpha);
-        "  std. error"          _fmt(r.nb2.se);
-        "  t"                   _fmt(r.nb2.t_stat; digits=3);
-        "  p-value"             _format_pvalue(r.nb2.p_value);
-        "NB1  Var = (1+a)*mu"   "";
-        "  alpha"               _fmt(r.nb1.alpha);
-        "  std. error"          _fmt(r.nb1.se);
-        "  t"                   _fmt(r.nb1.t_stat; digits=3);
-        "  p-value"             _format_pvalue(r.nb1.p_value)
-    ]
-    _pretty_table(io, rows; title="Cameron-Trivedi (1990) Overdispersion Test",
-                  column_labels=["", ""], alignment=[:l, :r])
-    verdict = r.nb2.p_value < T(0.05) ?
-        (r.nb2.alpha > zero(T) ?
-            "Reject equidispersion: overdispersion detected — prefer estimate_nbreg." :
-            "Reject equidispersion: UNDERdispersion — neither Poisson nor NegBin2 fits the variance.") :
-        "Fail to reject equidispersion — Poisson is adequate."
-    println(io, verdict)
+    nb1_stars = _significance_stars(r.nb1.p_value)
+    nb1_t_cell = isempty(nb1_stars) ? _fmt(r.nb1.t_stat) : string(_fmt(r.nb1.t_stat), " ", nb1_stars)
+    base_concl = _graded_test_conclusion(pvalue=r.nb2.p_value)
+    concl = if r.nb2.p_value < T(0.10)
+        r.nb2.alpha > zero(T) ?
+            string(base_concl, " — overdispersion detected; prefer estimate_nbreg") :
+            string(base_concl, " — underdispersion detected")
+    else
+        string(base_concl, " — Poisson is adequate")
+    end
+    _hypothesis_test_table(io, "Cameron-Trivedi (1990) Overdispersion Test";
+        h0 = "Equidispersion (α = 0, Var[y|x] = μ)",
+        h1 = "Over- or underdispersion (α ≠ 0)",
+        spec_rows = Pair{String,Any}[
+            "Observations" => r.n,
+        ],
+        statistic = r.nb2.t_stat,
+        stat_label = "NB2 t statistic (Var = μ + αμ²)",
+        dist_label = "N(0,1)",
+        pvalue = r.nb2.p_value,
+        extra_rows = Pair{String,Any}[
+            "NB2 α̂ (Std.Err.)" => string(_fmt(r.nb2.alpha), " (", _fmt(r.nb2.se), ")"),
+            "NB1 t statistic (Var = (1+α)μ)" => nb1_t_cell,
+            "NB1 α̂ (Std.Err.)" => string(_fmt(r.nb1.alpha), " (", _fmt(r.nb1.se), ")"),
+            "NB1 P-value" => _format_pvalue(r.nb1.p_value),
+        ],
+        conclusion = concl,
+        reject_direction = :abs,
+    )
 end

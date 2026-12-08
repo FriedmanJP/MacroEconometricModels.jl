@@ -59,7 +59,16 @@ struct VECMModel{T<:AbstractFloat} <: AbstractVARModel
     method::Symbol
     johansen_result::Union{Nothing,JohansenResult{T}}
     varnames::Vector{String}
+    dates::Union{Nothing,Vector{String}}
 end
+
+# Backward-compatible constructor (pre-RPT-03 dates field).
+VECMModel{T}(Y, p, rank, alpha, beta, Pi, Gamma, mu, U, Sigma,
+             aic, bic, hqic, loglik, deterministic, method, johansen_result,
+             varnames) where {T<:AbstractFloat} =
+    VECMModel{T}(Y, p, rank, alpha, beta, Pi, Gamma, mu, U, Sigma,
+                 aic, bic, hqic, loglik, deterministic, method, johansen_result,
+                 varnames, nothing)
 
 function Base.getproperty(m::VECMModel, s::Symbol)
     if s === :eigenvalues
@@ -98,25 +107,25 @@ varnames(m::VECMModel) = m.varnames
 # =============================================================================
 
 function Base.show(io::IO, m::VECMModel{T}) where {T}
-    n = nvars(m)
     p_diff = m.p - 1
-    spec = Any[
-        "Variables"             n;
-        "VAR order (p)"         m.p;
-        "Lagged differences"    p_diff;
-        "Cointegrating rank"    m.rank;
-        "Observations"          size(m.Y, 1);
-        "Effective obs"         effective_nobs(m);
-        "Deterministic"         string(m.deterministic);
-        "Method"                string(m.method);
-        "AIC"                   _fmt(m.aic; digits=2);
-        "BIC"                   _fmt(m.bic; digits=2)
+    T_obs = size(m.Y, 1)
+    left = Pair[
+        "Endogenous variables"  => join(m.varnames, ", "),
+        "VAR order (p)"         => m.p,
+        "Lagged differences"    => p_diff,
+        "Cointegrating rank"    => m.rank,
+        "Sample (adjusted)"     => _sample_span_str(m.dates, m.p, T_obs),
+        "Included observations" => effective_nobs(m),
+        "Deterministic"         => string(m.deterministic),
+        "Method"                => string(m.method),
     ]
-    _pretty_table(io, spec;
-        title = "VECM($(p_diff)) — Rank $(m.rank)",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
+    right = Pair[
+        "Log-likelihood" => _fmt(m.loglik; digits=2),
+        "AIC"            => _fmt(m.aic; digits=2),
+        "BIC"            => _fmt(m.bic; digits=2),
+        "HQIC"           => _fmt(m.hqic; digits=2),
+    ]
+    _estimation_header(io, "VECM($(p_diff)) — Rank $(m.rank)", left, right)
 end
 
 # =============================================================================
@@ -145,26 +154,41 @@ struct VECMForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     ci_method::Symbol
     conf_level::T
     varnames::Vector{String}
+    dates::Union{Nothing,Vector{String}}
 end
+
+VECMForecast{T}(levels, differences, ci_lower, ci_upper, horizon, ci_method, conf_level, varnames) where {T} =
+    VECMForecast{T}(levels, differences, ci_lower, ci_upper, horizon, ci_method, conf_level, varnames, nothing)
+
+VECMForecast(levels::Matrix{T}, differences::Matrix{T}, ci_lower::Matrix{T}, ci_upper::Matrix{T},
+             horizon::Int, ci_method::Symbol, conf_level::T, varnames::Vector{String}) where {T<:AbstractFloat} =
+    VECMForecast{T}(levels, differences, ci_lower, ci_upper, horizon, ci_method, conf_level, varnames, nothing)
 
 # VECMForecast stores its point forecast in `.levels`, not `.forecast`
 point_forecast(f::VECMForecast) = f.levels
 
 function Base.show(io::IO, f::VECMForecast{T}) where {T}
     h, n = size(f.levels)
-    horizons = _select_horizons(h)
-    data = Matrix{Any}(undef, length(horizons), n + 1)
-    for (row, hi) in enumerate(horizons)
-        data[row, 1] = "h=$hi"
-        for j in 1:n
-            data[row, j+1] = _fmt(f.levels[hi, j])
-        end
+    has_ci = f.ci_method != :none
+    ci_pct = has_ci ? _ci_pct(f.conf_level) : 0
+    left = Pair[
+        "Horizon"   => f.horizon,
+        "Variables" => n,
+    ]
+    right = Pair[
+        "CI method"   => string(f.ci_method),
+        "Conf. level" => has_ci ? "$(ci_pct)%" : "—",
+    ]
+    _estimation_header(io, "VECM Forecast", left, right)
+
+    for j in 1:n
+        _forecast_horizon_table(io, "$(f.varnames[j]) (levels)", 1:h, @view(f.levels[:, j]);
+            lower = has_ci ? @view(f.ci_lower[:, j]) : nothing,
+            upper = has_ci ? @view(f.ci_upper[:, j]) : nothing,
+            conf_level = f.conf_level,
+            point_label = "Level",
+            digits = 4)
     end
-    _pretty_table(io, data;
-        title = "VECM Forecast — levels ($(f.ci_method == :none ? "no CI" : "$(f.ci_method) CI"))",
-        column_labels = vcat(["Horizon"], [f.varnames[j] for j in 1:n]),
-        alignment = vcat([:l], fill(:r, n)),
-    )
 end
 
 # =============================================================================
@@ -197,16 +221,35 @@ struct VECMGrangerResult{T<:AbstractFloat}
 end
 
 function Base.show(io::IO, g::VECMGrangerResult{T}) where {T}
-    data = Any[
-        "Short-run (Γ)"  _fmt(g.short_run_stat)  g.short_run_df  _format_pvalue(g.short_run_pvalue)  _significance_stars(g.short_run_pvalue);
-        "Long-run (α)"   _fmt(g.long_run_stat)   g.long_run_df   _format_pvalue(g.long_run_pvalue)   _significance_stars(g.long_run_pvalue);
-        "Strong (joint)"  _fmt(g.strong_stat)     g.strong_df     _format_pvalue(g.strong_pvalue)     _significance_stars(g.strong_pvalue)
+    spec_data = Any[
+        "Null hypothesis (H₀)" "Var $(g.cause_var) does not Granger-cause Var $(g.effect_var)";
+        "Alternative (H₁)"     "Var $(g.cause_var) Granger-causes Var $(g.effect_var)"
     ]
-    _pretty_table(io, data;
+    _pretty_table(io, spec_data;
         title = "VECM Granger Causality: Var $(g.cause_var) → Var $(g.effect_var)",
-        column_labels = ["Test", "Wald χ²", "df", "P-value", ""],
+        column_labels = ["", ""],
+        alignment = [:l, :r],
+    )
+    rows = (
+        ("Short-run (Γ)",  g.short_run_stat, g.short_run_df, g.short_run_pvalue),
+        ("Long-run (α)",   g.long_run_stat,  g.long_run_df,  g.long_run_pvalue),
+        ("Strong (joint)", g.strong_stat,    g.strong_df,    g.strong_pvalue),
+    )
+    data = Matrix{Any}(undef, 3, 5)
+    for (i, (lbl, stat, df, pval)) in enumerate(rows)
+        stars = _significance_stars(pval)
+        data[i, 1] = lbl
+        data[i, 2] = isempty(stars) ? _fmt(stat) : string(_fmt(stat), " ", stars)
+        data[i, 3] = df
+        data[i, 4] = _format_pvalue(pval)
+        data[i, 5] = _graded_test_conclusion(pvalue=pval)
+    end
+    _pretty_table(io, data;
+        title = "Results",
+        column_labels = ["Test", "Wald χ²", "df", "P-value", "Conclusion"],
         alignment = [:l, :r, :r, :r, :l],
     )
+    _show_note(io, "*** p<0.01, ** p<0.05, * p<0.10")
 end
 
 # =============================================================================
@@ -258,12 +301,21 @@ struct VECMRestrictionTest{T<:AbstractFloat}
 end
 
 function Base.show(io::IO, res::VECMRestrictionTest{T}) where {T}
-    data = Any[
-        _fmt(res.lr_stat)  res.df  _format_pvalue(res.pvalue)  _significance_stars(res.pvalue)
-    ]
-    _pretty_table(io, data;
-        title = "VECM Restriction Test — $(res.description)",
-        column_labels = ["LR χ²", "df", "P-value", ""],
-        alignment = [:r, :r, :r, :l],
+    _hypothesis_test_table(io, "VECM Restriction Test — $(res.description)";
+        h0 = res.description,
+        h1 = "Restriction on cointegrating structure violated",
+        spec_rows = Pair{String,Any}[
+            "Restriction type" => string(res.kind),
+            "Cointegrating rank" => res.rank,
+            "Converged" => _yesno(res.converged),
+        ],
+        statistic = res.lr_stat,
+        stat_label = "LR χ² statistic",
+        dist_label = "χ²($(res.df))",
+        pvalue = res.pvalue,
+        extra_rows = Pair{String,Any}[
+            "Degrees of freedom" => res.df,
+        ],
+        reject_direction = :greater,
     )
 end

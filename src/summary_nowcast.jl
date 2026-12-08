@@ -11,28 +11,23 @@
 function Base.show(io::IO, m::NowcastDFM{T}) where {T}
     T_obs, N = size(m.data)
     n_nan = count(isnan, m.data)
-    n_filled = count(isnan, m.data) - count(isnan, m.X_sm)
 
-    spec_data = Any[
-        "Method"        "Dynamic Factor Model (EM)";
-        "Variables"     "$N ($(m.nM) monthly, $(m.nQ) quarterly)";
-        "Observations"  T_obs;
-        "Factors"       m.r;
-        "Factor lags"   m.p;
-        "Idiosyncratic" _label(m.idio);
-        "Blocks"        size(m.blocks, 2);
-        "EM iterations" m.n_iter;
-        "Log-likelihood" _fmt(m.loglik);
-        "Missing values" n_nan;
+    left_spec = Pair[
+        "Method"        => "Dynamic Factor Model (EM)",
+        "Variables"     => "$N ($(m.nM) monthly, $(m.nQ) quarterly)",
+        "Observations"  => T_obs,
+        "Factors"       => m.r,
+        "Factor lags"   => m.p,
     ]
-    _pretty_table(io, spec_data;
-        title = "DFM Nowcasting",
-        column_labels = ["", ""],
-        alignment = [:l, :r],
-    )
-    # The headline the model exists to produce (default target = last variable). (S4/T168)
-    _pretty_table(io, Any["Current nowcast" _fmt(m.X_sm[end, end])];
-        title = "Nowcast", column_labels = ["", ""], alignment = [:l, :r])
+    right_spec = Pair[
+        "Idiosyncratic"   => _label(m.idio),
+        "Blocks"          => size(m.blocks, 2),
+        "EM iterations"   => m.n_iter,
+        "Log-likelihood"  => _fmt(m.loglik),
+        "Missing values"  => n_nan,
+        "Current nowcast" => _fmt(m.X_sm[end, end]),
+    ]
+    _estimation_header(io, "DFM Nowcasting", left_spec, right_spec)
 end
 
 function Base.show(io::IO, m::NowcastBVAR{T}) where {T}
@@ -40,33 +35,8 @@ function Base.show(io::IO, m::NowcastBVAR{T}) where {T}
     n_nan = count(isnan, m.data)
 
     lit = m.prior == :litterman
-    spec_data = Any[
-        "Method"           (lit ? "Large BVAR (Litterman prior)" : "Large BVAR (GLP prior)");
-        "Variables"        "$N ($(m.nM) monthly, $(m.nQ) quarterly)";
-        "Observations"     T_obs;
-        "Lags"             m.lags;
-        "Log marg. lik."   _fmt(m.loglik);
-        "Lambda (shrinkage)" _fmt(m.lambda);
-        "Theta (lag decay)"  _fmt(m.theta);
-        "Miu (unit root)"    _fmt(m.miu);
-        "Alpha (co-persist)" _fmt(m.alpha);
-        # Only the non-conjugate prior has a cross-variable knob; under the conjugate NIW
-        # prior the own/cross ratio is fixed at √(Σ_mm/Σ_jj), so there is no value to show.
-        "Theta_cross (cross-var)" (lit ? _fmt(m.theta_cross) : "— (fixed by Σ⊗V)");
-        "Missing values"   n_nan;
-    ]
-    _pretty_table(io, spec_data;
-        title = "BVAR Nowcasting",
-        column_labels = ["", ""],
-        alignment = [:l, :r],
-    )
-    # The headline the model exists to produce (default target = last variable). (S4/T168)
-    _pretty_table(io, Any["Current nowcast" _fmt(m.X_sm[end, end])];
-        title = "Nowcast", column_labels = ["", ""], alignment = [:l, :r])
-    # Sanity flag: a boundary-hit optimizer parks a hyperparameter at exp(±5) — never
-    # present it bare. Name which ones and which edge: the ceiling (exp(5) ≈ 148.4) and the
-    # floor (exp(-5) ≈ 0.0067) mean opposite things, and the old text said "λ = exp(5)"
-    # even when the hit was a floor on a different hyperparameter. (B4/T173, #602)
+    banner = nothing
+    cross_note = nothing
     if !m.converged
         hi, lo = exp(one(T) * 5), exp(-one(T) * 5)
         atedge(v, e) = isfinite(v) && abs(log(v) - log(e)) < T(1e-3)
@@ -78,15 +48,35 @@ function Base.show(io::IO, m::NowcastBVAR{T}) where {T}
         isempty(ceil_hits) || push!(parts, "$(join(ceil_hits, ", ")) at the ceiling exp(5) ≈ 148.4")
         isempty(floor_hits) || push!(parts, "$(join(floor_hits, ", ")) at the floor exp(-5) ≈ 0.0067")
         detail = isempty(parts) ? "a hyperparameter reached the edge" : join(parts, "; ")
-        println(io, "WARNING: hyperparameters hit the |log-param| ≤ 5 box — $detail. The " *
-                    "marginal likelihood was still improving, so these are truncation " *
-                    "points, not optima; treat them as bounds, not estimates.")
+        banner = "WARNING: hyperparameters hit the |log-param| ≤ 5 box — $detail. The " *
+                 "marginal likelihood was still improving, so these are truncation " *
+                 "points, not optima; treat them as bounds, not estimates."
         if "theta_cross" in floor_hits
-            println(io, "NOTE: theta_cross at the floor means the criterion wants " *
-                        "cross-variable lags shrunk essentially to zero — the panel " *
-                        "supports little more than N separate autoregressions.")
+            cross_note = "theta_cross at the floor means the criterion wants " *
+                         "cross-variable lags shrunk essentially to zero — the panel " *
+                         "supports little more than N separate autoregressions."
         end
     end
+
+    left_spec = Pair[
+        "Method"          => (lit ? "Large BVAR (Litterman prior)" : "Large BVAR (GLP prior)"),
+        "Variables"       => "$N ($(m.nM) monthly, $(m.nQ) quarterly)",
+        "Observations"    => T_obs,
+        "Lags"            => m.lags,
+        "Log marg. lik."  => _fmt(m.loglik),
+        "Missing values"  => n_nan,
+    ]
+    right_spec = Pair[
+        "Lambda (shrinkage)"      => _fmt(m.lambda),
+        "Theta (lag decay)"       => _fmt(m.theta),
+        "Miu (unit root)"         => _fmt(m.miu),
+        "Alpha (co-persist)"      => _fmt(m.alpha),
+        "Theta_cross (cross-var)" => (lit ? _fmt(m.theta_cross) : "— (fixed by Σ⊗V)"),
+        "Current nowcast"         => _fmt(m.X_sm[end, end]),
+    ]
+    _estimation_header(io, "BVAR Nowcasting", left_spec, right_spec;
+                       banner_warning=banner)
+    cross_note !== nothing && _show_note(io, cross_note)
 end
 
 function Base.show(io::IO, m::NowcastBridge{T}) where {T}
@@ -94,21 +84,19 @@ function Base.show(io::IO, m::NowcastBridge{T}) where {T}
     n_quarters = length(m.Y_nowcast)
     last_nowcast = m.Y_nowcast[n_quarters]
 
-    spec_data = Any[
-        "Method"            "Bridge Equation Combination";
-        "Variables"         "$N ($(m.nM) monthly, $(m.nQ) quarterly)";
-        "Observations"      T_obs;
-        "Bridge equations"  m.n_equations;
-        "Monthly lags"      m.lagM;
-        "Quarterly lags"    m.lagQ;
-        "AR lags"           m.lagY;
-        "Current nowcast"   isnan(last_nowcast) ? "N/A" : string(_fmt(last_nowcast));
+    left_spec = Pair[
+        "Method"           => "Bridge Equation Combination",
+        "Variables"        => "$N ($(m.nM) monthly, $(m.nQ) quarterly)",
+        "Observations"     => T_obs,
+        "Bridge equations" => m.n_equations,
     ]
-    _pretty_table(io, spec_data;
-        title = "Bridge Equation Nowcasting",
-        column_labels = ["", ""],
-        alignment = [:l, :r],
-    )
+    right_spec = Pair[
+        "Monthly lags"    => m.lagM,
+        "Quarterly lags"  => m.lagQ,
+        "AR lags"         => m.lagY,
+        "Current nowcast" => isnan(last_nowcast) ? "N/A" : string(_fmt(last_nowcast)),
+    ]
+    _estimation_header(io, "Bridge Equation Nowcasting", left_spec, right_spec)
 end
 
 function Base.show(io::IO, r::NowcastResult{T}) where {T}
@@ -168,6 +156,9 @@ end
 
 Print comprehensive nowcasting model summary.
 """
-report(m::AbstractNowcastModel) = show(stdout, m)
-report(r::NowcastResult) = show(stdout, r)
-report(n::NowcastNews) = show(stdout, n)
+report(m::AbstractNowcastModel) = report(stdout, m)
+report(io::IO, m::AbstractNowcastModel) = (show(io, m); nothing)
+report(r::NowcastResult) = report(stdout, r)
+report(io::IO, r::NowcastResult) = (show(io, r); nothing)
+report(n::NowcastNews) = report(stdout, n)
+report(io::IO, n::NowcastNews) = (show(io, n); nothing)

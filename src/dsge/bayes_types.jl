@@ -9,20 +9,7 @@ Type definitions for Bayesian DSGE estimation — priors, state spaces, particle
 workspace, SMC state, and posterior result container.
 """
 
-"""
-    StochasticSingularityError <: Exception
-
-Raised when a DSGE observation equation is stochastically singular — more observables
-than structural shocks (`n_obs > n_shocks`) with no measurement error — so the
-model-implied observation covariance is singular and the likelihood is ill-defined.
-Distinct from a per-θ numeric failure: it is a model/data misspecification the user
-must fix (add measurement error or reduce observables), so it is NOT swallowed to
--Inf by the likelihood closures (it is not in `_benign_solve_error`).
-"""
-struct StochasticSingularityError <: Exception
-    msg::String
-end
-Base.showerror(io::IO, e::StochasticSingularityError) = print(io, "StochasticSingularityError: ", e.msg)
+# (`StochasticSingularityError <: MacroModelError` is defined in `src/core/exceptions.jl`.)
 
 # =============================================================================
 # DSGEPrior — prior specification for Bayesian DSGE
@@ -50,9 +37,12 @@ struct DSGEPrior{T<:AbstractFloat}
                           lower::Vector{T},
                           upper::Vector{T}) where {T<:AbstractFloat}
         n = length(param_names)
-        @assert length(distributions) == n "distributions length must match param_names"
-        @assert length(lower) == n "lower bounds length must match param_names"
-        @assert length(upper) == n "upper bounds length must match param_names"
+        length(distributions) == n || throw(DimensionMismatch(
+            "DSGEPrior: distributions length ($(length(distributions))) must match param_names length ($n) — supply one prior distribution per parameter."))
+        length(lower) == n || throw(DimensionMismatch(
+            "DSGEPrior: lower bounds length ($(length(lower))) must match param_names length ($n) — supply one lower bound per parameter."))
+        length(upper) == n || throw(DimensionMismatch(
+            "DSGEPrior: upper bounds length ($(length(upper))) must match param_names length ($n) — supply one upper bound per parameter."))
         new{T}(param_names, distributions, lower, upper)
     end
 end
@@ -110,10 +100,14 @@ struct DSGEStateSpace{T<:AbstractFloat}
                                 Z::Matrix{T}, d::Vector{T},
                                 H::Matrix{T}, Q::Matrix{T}) where {T<:AbstractFloat}
         n_obs = size(Z, 1)
-        @assert size(H) == (n_obs, n_obs) "H must be n_obs x n_obs"
-        @assert size(G1, 1) == size(G1, 2) "G1 must be square"
-        @assert size(Z, 2) == size(G1, 1) "Z columns must match G1 dimension"
-        @assert length(d) == n_obs "d length must match n_obs"
+        size(H) == (n_obs, n_obs) || throw(DimensionMismatch(
+            "DSGEStateSpace: H must be $(n_obs)×$(n_obs), got $(size(H)) — match measurement-error covariance to the $n_obs rows of Z."))
+        size(G1, 1) == size(G1, 2) || throw(DimensionMismatch(
+            "DSGEStateSpace: G1 must be square, got $(size(G1)) — transition matrix G1 must have equal row and column counts."))
+        size(Z, 2) == size(G1, 1) || throw(DimensionMismatch(
+            "DSGEStateSpace: Z has $(size(Z, 2)) columns, expected $(size(G1, 1)) to match G1 — align observation matrix Z with state dimension."))
+        length(d) == n_obs || throw(DimensionMismatch(
+            "DSGEStateSpace: d length ($(length(d))) must match n_obs ($n_obs) — supply one intercept per observable."))
         if all(iszero, H)
             H_inv = zeros(T, n_obs, n_obs)
             log_det_H = T(-Inf)
@@ -197,10 +191,13 @@ struct NonlinearStateSpace{T<:AbstractFloat}
                                      hxxx, gxxx, hsigmax, gsigmax,
                                      hsigmasigmasigma, gsigmasigmasigma,
                                      Z, d, H) where {T<:AbstractFloat}
-        @assert order in (1, 2, 3) "order must be 1, 2, or 3"
+        order in (1, 2, 3) || throw(ArgumentError(
+            "NonlinearStateSpace: perturbation order must be 1, 2, or 3, got $order — pass order=1, 2, or 3."))
         n_obs = size(Z, 1)
-        @assert size(H) == (n_obs, n_obs) "H must be n_obs x n_obs"
-        @assert length(d) == n_obs "d length must match n_obs"
+        size(H) == (n_obs, n_obs) || throw(DimensionMismatch(
+            "NonlinearStateSpace: H must be $(n_obs)×$(n_obs), got $(size(H)) — match measurement-error covariance to the $n_obs rows of Z."))
+        length(d) == n_obs || throw(DimensionMismatch(
+            "NonlinearStateSpace: d length ($(length(d))) must match n_obs ($n_obs) — supply one intercept per observable."))
         if all(iszero, H)
             H_inv = zeros(T, n_obs, n_obs)
             log_det_H = T(-Inf)
@@ -265,8 +262,10 @@ struct ProjectionStateSpace{T<:AbstractFloat}
                                       impact, state_bounds, scale, shift,
                                       Z, d, H) where {T<:AbstractFloat}
         n_obs = size(Z, 1)
-        @assert size(H) == (n_obs, n_obs) "H must be n_obs × n_obs"
-        @assert length(d) == n_obs "d length must match n_obs"
+        size(H) == (n_obs, n_obs) || throw(DimensionMismatch(
+            "ProjectionStateSpace: H must be $(n_obs)×$(n_obs), got $(size(H)) — match measurement-error covariance to the $n_obs rows of Z."))
+        length(d) == n_obs || throw(DimensionMismatch(
+            "ProjectionStateSpace: d length ($(length(d))) must match n_obs ($n_obs) — supply one intercept per observable."))
         if all(iszero, H)
             H_inv = zeros(T, n_obs, n_obs)
             log_det_H = T(-Inf)
@@ -624,11 +623,16 @@ struct BayesianDSGE{T<:AbstractFloat} <: AbstractDSGEModel
                               n_chains::Int=1,
                               manifest=nothing) where {T<:AbstractFloat}
         n_draws, n_params = size(theta_draws)
-        @assert length(log_posterior) == n_draws "log_posterior length must match n_draws"
-        @assert length(param_names) == n_params "param_names length must match n_params"
-        @assert method in (:smc, :rwmh, :csmc, :smc2, :importance) "unknown method: $method"
-        @assert solved_at in (:posterior_mean, :highest_posterior_draw) "solved_at must be :posterior_mean or :highest_posterior_draw"
-        @assert n_chains >= 1 "n_chains must be >= 1"
+        length(log_posterior) == n_draws || throw(DimensionMismatch(
+            "BayesianDSGE: log_posterior length ($(length(log_posterior))) must match n_draws ($n_draws) — align posterior log-density vector with draw rows."))
+        length(param_names) == n_params || throw(DimensionMismatch(
+            "BayesianDSGE: param_names length ($(length(param_names))) must match n_params ($n_params) — supply one name per parameter column."))
+        method in (:smc, :rwmh, :csmc, :smc2, :importance) || throw(ArgumentError(
+            "BayesianDSGE: unknown estimation method :$method — use :smc, :rwmh, :csmc, :smc2, or :importance."))
+        solved_at in (:posterior_mean, :highest_posterior_draw) || throw(ArgumentError(
+            "BayesianDSGE: solved_at must be :posterior_mean or :highest_posterior_draw, got :$solved_at — pass a valid solution reference symbol."))
+        n_chains >= 1 || throw(ArgumentError(
+            "BayesianDSGE: n_chains must be >= 1, got $n_chains — pass a positive chain count."))
         me = measurement_error === nothing ? nothing : Vector{T}(measurement_error)
         new{T}(theta_draws, log_posterior, param_names, priors,
                log_marginal_likelihood, method, acceptance_rate,

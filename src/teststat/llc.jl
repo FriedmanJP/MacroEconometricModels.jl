@@ -75,8 +75,7 @@ end
 Levin-Lin-Chu (2002) panel unit root test. `X` is `T×N` (time in rows, units in
 columns); a `PanelData` method is also provided.
 
-Follows the three-step procedure of LLC (2002) as documented in the Stata
-`xtunitroot llc` Methods and Formulas: (1) per-unit ADF regressions produce
+Follows the three-step procedure of LLC (2002): (1) per-unit ADF regressions produce
 orthogonalized residuals `ẽ`, `ṽ` normalized by `σ̂_εi`; (2) the ratio of
 long-run to short-run standard deviations `S̄_N` is formed from a Bartlett-kernel
 long-run variance (bandwidth `int(3.21·T^{1/3})`); (3) a pooled OLS of `ẽ` on `ṽ`
@@ -149,7 +148,7 @@ function llc_test(X::AbstractMatrix{T};
         e_hat = dY - W * (WtW_inv * (W'dY))       # (8) residualized Δy
         v_hat = y_lag - W * (WtW_inv * (W'y_lag))  # (9) residualized y_{t-1}
 
-        # δ̂_i and short-run σ̂_εi (Stata: /(T - p - 1))
+        # δ̂_i and short-run σ̂_εi (LLC degrees-of-freedom divisor: /(T - p - 1))
         svv = dot(v_hat, v_hat)
         svv <= zero(T) && continue
         delta_i = dot(v_hat, e_hat) / svv

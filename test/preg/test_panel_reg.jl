@@ -184,8 +184,8 @@ end
         show(io, m)
         output = String(take!(io))
         @test occursin("Fixed Effects", output)
-        @test occursin("R-sq. within", output)
-        @test occursin("Groups", output)
+        @test occursin("Within", output)
+        @test occursin("Number of groups", output)
         @test occursin("x1", output)
     end
 
@@ -1118,4 +1118,221 @@ end
     # `_label` still falls back to title-case for symbols it does not know, so an
     # unregistered type degrades to "Some New Type" rather than dumping the symbol.
     @test MacroEconometricModels._label(:some_new_type) == "Some New Type"
+end
+
+@testset "DIAG-03 (#980) panel collinearity, NaN filter, HDFE singletons, xtiv rank" begin
+    rng = Random.Xoshiro(9802)
+    N_g = 12; T_p = 8; n = N_g * T_p
+    ids = repeat(1:N_g, inner=T_p)
+    ts = repeat(1:T_p, N_g)
+    x1 = randn(rng, n)
+    x2 = randn(rng, n)
+    x3 = x1 .+ x2
+    alpha = repeat(randn(rng, N_g), inner=T_p)
+    y = alpha .+ 1.2 .* x1 .- 0.7 .* x2 .+ 0.25 .* randn(rng, n)
+
+    df = DataFrame(id=ids, t=ts, y=y, x1=x1, x2=x2, x3=x3)
+    pd = xtset(df, :id, :t)
+
+    m_ref = estimate_xtreg(pd, :y, [:x1, :x2]; model=:fe)
+    m_col = estimate_xtreg(pd, :y, [:x1, :x2, :x3]; model=:fe)
+    @test m_col.omitted == [false, false, true]
+    @test coef(m_col)[3] == 0.0
+    @test stderror(m_col)[3] == 0.0
+    @test coef(m_col)[1:2] ≈ coef(m_ref) atol = 1e-12
+    @test stderror(m_col)[1:2] ≈ stderror(m_ref) atol = 1e-12
+    @test_throws SingularSystemError estimate_xtreg(pd, :y, [:x1, :x2, :x3]; model=:fe, collinearity=:error)
+
+    # Panel listwise filter handles missing values cleanly
+    df_miss = DataFrame(id=ids, t=ts, y=Vector{Union{Float64,Missing}}(y), x1=Vector{Union{Float64,Missing}}(x1), x2=x2)
+    df_miss.y[1] = missing
+    df_miss.x1[5] = missing
+    pd_miss = xtset(df_miss, :id, :t)
+    m_miss = estimate_xtreg(pd_miss, :y, [:x1, :x2]; model=:fe)
+    @test all(isfinite, coef(m_miss))
+    @test m_miss.n_obs == n - 2
+
+    df_all_miss = DataFrame(id=ids, t=ts, y=Vector{Union{Float64,Missing}}(fill(missing, n)), x1=x1)
+    pd_all_miss = xtset(df_all_miss, :id, :t)
+    @test_throws DataValidationError estimate_xtreg(pd_all_miss, :y, [:x1]; model=:fe)
+
+    # Multi-way FE iterative singleton dropping matches non-singleton reference + explicit dummy OLS
+    rows_kept = [(g, t) for g in 1:5 for t in 1:4]
+    rows_s = vcat(rows_kept, [(5, 5), (6, 5)]) # entity 6 is singleton -> t=5 becomes singleton -> both dropped!
+    ns = length(rows_s)
+    id_s = [r[1] for r in rows_s]
+    t_s = [r[2] for r in rows_s]
+    xs1 = randn(rng, ns); xs2 = randn(rng, ns)
+    ys = 0.5 .* id_s .- 0.3 .* t_s .+ 1.5 .* xs1 .- 0.8 .* xs2 .+ 0.2 .* randn(rng, ns)
+    pd_s = xtset(DataFrame(id=id_s, t=t_s, y=ys, x1=xs1, x2=xs2), :id, :t)
+    pd_kept = xtset(DataFrame(id=id_s[1:length(rows_kept)], t=t_s[1:length(rows_kept)],
+                              y=ys[1:length(rows_kept)], x1=xs1[1:length(rows_kept)], x2=xs2[1:length(rows_kept)]), :id, :t)
+    m_s = estimate_xtreg(pd_s, :y, [:x1, :x2]; absorb=[:entity, :time], drop_singletons=true, cov_type=:cluster)
+    m_kept = estimate_xtreg(pd_kept, :y, [:x1, :x2]; absorb=[:entity, :time], drop_singletons=true, cov_type=:cluster)
+    @test m_s.n_obs == length(rows_kept)
+    @test m_s.n_groups == 5
+    @test coef(m_s) ≈ coef(m_kept) atol = 1e-12
+    @test stderror(m_s) ≈ stderror(m_kept) atol = 1e-12
+
+    # Explicit-dummy OLS and classic two-way FE cross-checks on non-singleton rows:
+    # - exact match to classic two-way FE (`model=:fe, twoway=true`) on the filtered data
+    # - cluster SEs match explicit-dummy OLS adjusted for nested entity-FE cluster DoF
+    nk = length(rows_kept)
+    D_g = [Float64(id_s[i] == g) for i in 1:nk, g in 1:5]
+    D_t = [Float64(t_s[i] == t) for i in 1:nk, t in 2:4]
+    X_dum = hcat(xs1[1:nk], xs2[1:nk], D_g, D_t)
+    m_tw = estimate_xtreg(pd_kept, :y, [:x1, :x2]; model=:fe, twoway=true, cov_type=:cluster)
+    @test coef(m_s) ≈ coef(m_tw) atol = 1e-10
+    @test stderror(m_s) ≈ stderror(m_tw) atol = 1e-10
+    m_ols_cl = estimate_reg(ys[1:nk], X_dum; cov_type=:cluster, clusters=id_s[1:nk])
+    @test coef(m_s) ≈ coef(m_ols_cl)[1:2] atol = 1e-10
+    @test stderror(m_s) .* sqrt((nk - 5) / (nk - 10)) ≈ stderror(m_ols_cl)[1:2] atol = 1e-10
+    @test m_s.sigma_e ≈ sqrt(sum(residuals(m_ols_cl) .^ 2) / (nk - 10)) atol = 1e-10
+    @test MacroEconometricModels.dof_residual(m_s) == nk - 2 - 8
+
+    # Panel IV rank check throws IdentificationError when m >= k fails rank
+    z_zero = zeros(n)
+    x_end = 0.5 .* x1 .+ randn(rng, n)
+    df_iv = DataFrame(id=ids, t=ts, y=y, x1=x1, x_end=x_end, z_zero=z_zero)
+    pd_iv = xtset(df_iv, :id, :t)
+    @test_throws IdentificationError estimate_xtiv(pd_iv, :y, [:x1], [:x_end]; instruments=[:z_zero], model=:fe)
+    @test_throws IdentificationError estimate_xtiv(pd_iv, :y, [:x1], [:x_end]; instruments=[:z_zero], model=:re)
+end
+
+@testset "DIAG-05 (#982) HDFE non-convergence & AB/BB instrument proliferation warnings" begin
+    rng = Random.Xoshiro(9823)
+    worker = repeat(1:150, inner=6)
+    frm = [1 + ((w - 1) ÷ 3 + (j % 2)) % 50 for w in 1:150 for j in 1:6]
+    Xs = randn(rng, length(worker), 1)
+    for _ in 1:5
+        ab = @test_logs (:warn, r"did not converge") absorb_fe(Xs[:, 1], Xs, [worker, frm]; maxiter=3, accel=false)
+        @test !ab.converged
+    end
+
+    # Instrument proliferation: small N, large T without collapse -> n_instruments > n_groups
+    N_p = 15; T_p = 12; n_p = N_p * T_p
+    ids_p = repeat(1:N_p, inner=T_p)
+    ts_p = repeat(1:T_p, N_p)
+    xp = randn(rng, n_p)
+    yp = zeros(n_p)
+    for g in 1:N_p
+        base = (g - 1) * T_p
+        yp[base + 1] = 0.5 * xp[base + 1] + 0.3 * randn(rng)
+        for tt in 2:T_p
+            yp[base + tt] = 0.3 * yp[base + tt - 1] + 0.5 * xp[base + tt] + 0.3 * randn(rng)
+        end
+    end
+    pd_p = xtset(DataFrame(id=ids_p, t=ts_p, x=xp, y=yp), :id, :t)
+    m_ab = @test_logs (:warn, r"instrument proliferation") match_mode=:any estimate_xtreg(
+        pd_p, :y, [:x]; model=:ab)
+    @test m_ab.dynamic_diagnostics.n_instruments > m_ab.n_groups
+
+    # Collapsing instruments keeps n_instruments <= n_groups and avoids proliferation warning
+    logs_col, m_ab_col = Test.collect_test_logs() do
+        estimate_xtreg(pd_p, :y, [:x]; model=:ab, collapse=true)
+    end
+    @test m_ab_col.dynamic_diagnostics.n_instruments <= m_ab_col.n_groups
+    @test !any(r -> r.level >= Test.Logging.Warn && occursin("instrument proliferation", string(r.message)), logs_col)
+end
+
+@testset "RPT-02 (#972): PanelRegModel display header, conf_level forwarding & compat constructors" begin
+    rng = Random.Xoshiro(9721)
+    N_g = 12; T_p = 8; n = N_g * T_p
+    ids = repeat(1:N_g, inner=T_p)
+    ts = repeat(1:T_p, N_g)
+    x1 = randn(rng, n)
+    x2 = randn(rng, n)
+    alpha = repeat(randn(rng, N_g), inner=T_p)
+    wage = alpha .+ 1.2 .* x1 .- 0.6 .* x2 .+ 0.3 .* randn(rng, n)
+
+    df = DataFrame(id=ids, t=ts, x1=x1, x2=x2, wage=wage)
+    # Drop one row to create an unbalanced panel (7 vs 8 obs/group)
+    df = df[1:(end - 1), :]
+    pd = xtset(df, :id, :t)
+
+    m_fe = estimate_xtreg(pd, :wage, [:x1, :x2]; model=:fe)
+    @test m_fe.depvar == "wage"
+
+    io = IOBuffer()
+    show(io, m_fe)
+    s = String(take!(io))
+    @test occursin("Dependent variable", s)
+    @test occursin("wage", s)
+    @test occursin("Sample", s)
+    @test occursin("1 – 8", s)
+    @test occursin("Obs per group", s)
+    @test occursin("7 /", s)
+    @test occursin("/ 8", s)
+    @test occursin("Root MSE", s)
+    @test occursin("Log-likelihood", s)
+    @test occursin("Within / Between / Overall R²", s)
+    @test occursin("Prob > F", s)
+    @test occursin("No", s)       # Balanced == No
+    @test !occursin(r"\b(?:true|false)\b", s)
+    @test occursin("90% CI Low", s)
+
+    # conf_level forwarding via report() and show()
+    io_rep = IOBuffer()
+    report(io_rep, m_fe; conf_level=0.95)
+    s_95 = String(take!(io_rep))
+    @test occursin("95% CI Low", s_95)
+    @test occursin("95% CI High", s_95)
+
+    io_sh = IOBuffer()
+    show(io_sh, m_fe; conf_level=0.99)
+    s_99 = String(take!(io_sh))
+    @test occursin("99% CI Low", s_99)
+
+    @test_throws ArgumentError report(IOBuffer(), m_fe; conf_level=1.5)
+
+    # Multi-backend rendering
+    for be in (:text, :latex, :html)
+        out = with_display_backend(be) do
+            sprint(io_b -> report(io_b, m_fe; conf_level=0.95))
+        end
+        @test !isempty(strip(out))
+    end
+
+    # HDFE uses Yes/No via _yesno (no "yes"/"NO")
+    m_hdfe = estimate_xtreg(pd, :wage, [:x1, :x2]; absorb=[:entity, :time])
+    @test m_hdfe.depvar == "wage"
+    s_hd = sprint(show, m_hdfe)
+    @test occursin("MAP converged", s_hd)
+    @test occursin("Yes", s_hd)
+    @test !occursin("NO", s_hd)
+
+    # Backward-compatible 29-, 30-, and 31-arg positional constructors + empty PanelData guard
+    pd_empty = PanelData{Float64}(zeros(0, 1), ["y"], Other, [1], Int[], Int[], nothing,
+                                  String[], 0, 1, 0, true, [""], Dict{String,String}(), Symbol[])
+    m_29 = PanelRegModel{Float64}(
+        m_fe.beta, m_fe.vcov_mat, m_fe.residuals, m_fe.fitted, m_fe.y, m_fe.X,
+        m_fe.r2_within, m_fe.r2_between, m_fe.r2_overall, m_fe.sigma_u, m_fe.sigma_e,
+        m_fe.rho, m_fe.theta, m_fe.f_stat, m_fe.f_pval, m_fe.loglik, m_fe.aic, m_fe.bic,
+        m_fe.varnames, m_fe.method, m_fe.twoway, m_fe.cov_type, m_fe.n_obs, m_fe.n_groups,
+        m_fe.n_periods_avg, m_fe.group_effects, pd_empty, nothing, nothing)
+    @test m_29.depvar == "y"
+    @test m_29.hdfe === nothing
+    @test m_29.omitted == [false, false]
+    s_empty = sprint(show, m_29)
+    @test occursin("Dependent variable", s_empty)
+    @test occursin("Sample", s_empty)
+    @test occursin("Obs per group", s_empty)
+
+    m_30 = PanelRegModel{Float64}(
+        m_fe.beta, m_fe.vcov_mat, m_fe.residuals, m_fe.fitted, m_fe.y, m_fe.X,
+        m_fe.r2_within, m_fe.r2_between, m_fe.r2_overall, m_fe.sigma_u, m_fe.sigma_e,
+        m_fe.rho, m_fe.theta, m_fe.f_stat, m_fe.f_pval, m_fe.loglik, m_fe.aic, m_fe.bic,
+        m_fe.varnames, m_fe.method, m_fe.twoway, m_fe.cov_type, m_fe.n_obs, m_fe.n_groups,
+        m_fe.n_periods_avg, m_fe.group_effects, m_fe.data, nothing, nothing, nothing)
+    @test m_30.depvar == "y"
+    @test m_30.omitted == [false, false]
+
+    m_31 = PanelRegModel{Float64}(
+        m_fe.beta, m_fe.vcov_mat, m_fe.residuals, m_fe.fitted, m_fe.y, m_fe.X,
+        m_fe.r2_within, m_fe.r2_between, m_fe.r2_overall, m_fe.sigma_u, m_fe.sigma_e,
+        m_fe.rho, m_fe.theta, m_fe.f_stat, m_fe.f_pval, m_fe.loglik, m_fe.aic, m_fe.bic,
+        m_fe.varnames, m_fe.method, m_fe.twoway, m_fe.cov_type, m_fe.n_obs, m_fe.n_groups,
+        m_fe.n_periods_avg, m_fe.group_effects, m_fe.data, nothing, nothing, nothing,
+        m_fe.omitted)
+    @test m_31.depvar == "y"
 end

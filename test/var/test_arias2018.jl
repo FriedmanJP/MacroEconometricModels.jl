@@ -492,7 +492,7 @@ end
         # Mismatched dimensions
         restrictions_wrong = SVARRestrictions(3)  # 3-var restrictions for 2-var model
 
-        @test_throws AssertionError identify_arias(model, restrictions_wrong, 5)
+        @test_throws DimensionMismatch identify_arias(model, restrictions_wrong, 5)
     end
 
     # ==========================================================================
@@ -1481,7 +1481,7 @@ end
         # 3-var restrictions for 2-var model
         restrictions = SVARRestrictions(3)
 
-        @test_throws AssertionError identify_arias(model, restrictions, 5)
+        @test_throws DimensionMismatch identify_arias(model, restrictions, 5)
     end
 
 end

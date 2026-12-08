@@ -162,7 +162,9 @@ Time subscripts: `y_t`, `y_{t-1}`, `y_{t+1}`.
 Subscripted variable names like `ε_d[t]` render as `ε_{d,t}`.
 """
 function _ref_to_text(ex::Expr, endog::Vector{Symbol})
-    @assert ex.head == :ref && length(ex.args) == 2
+    (ex.head == :ref && length(ex.args) == 2) || throw(SpecificationError(
+        "@dsge display: expected var[t±k] reference expression, got `$ex` — check equation expression structure.";
+        context="@dsge"))
     varname = ex.args[1]
     offset = _time_offset(ex.args[2])
 
@@ -204,7 +206,9 @@ Forward-looking endogenous variables are wrapped in `\\mathbb{E}_t[...]`.
 Uses Greek letter mapping for variable names.
 """
 function _ref_to_latex(ex::Expr, endog::Vector{Symbol})
-    @assert ex.head == :ref && length(ex.args) == 2
+    (ex.head == :ref && length(ex.args) == 2) || throw(SpecificationError(
+        "@dsge display: expected var[t±k] reference expression, got `$ex` — check equation expression structure.";
+        context="@dsge"))
     varname = ex.args[1]
     offset = _time_offset(ex.args[2])
 

@@ -490,5 +490,28 @@ end
         @test reproduce(ir, model).matched === true
         @test reproduce(ir).matched === missing
     end
+
+    @testset "RPT-05 ReproManifest & ReproReport tri-backend display (#975)" begin
+        Y = randn(Xoshiro(11), 80, 2)
+        post = estimate_bvar(Y, 2; n_draws=40, seed=99)
+        m = post.manifest
+        rep_ok = reproduce(post)
+        m_diff = _MEM.ReproManifest(1, Threads.nthreads() + 1, "1.11.0", "2.0.0",
+                                    Dict{String,String}(), "os", "mach", "ts", "sha", false,
+                                    Dict{String,Any}())
+        rep_fail = _MEM._finalize_repro([_MEM.ReproFieldDiff("B_draws", false, 0.12345678901234)], m_diff)
+
+        for obj in (m, rep_ok, rep_fail), be in (:text, :latex, :html)
+            s = with_display_backend(be) do
+                sprint(show, obj)
+            end
+            @test !isempty(strip(s))
+            @test !occursin("═", s)
+            @test !occursin(r"\b(?:true|false)\b", s)
+            @test !occursin(r"\.\d{8,}", s)
+            be === :latex && @test occursin("\\begin{tabular}", s)
+            be === :html && @test occursin("<table", s)
+        end
+    end
 end
 

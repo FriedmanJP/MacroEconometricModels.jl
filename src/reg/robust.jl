@@ -230,6 +230,7 @@ Fit an outlier-resistant linear regression by M- or MM-estimation.
 - `rng::Random.AbstractRNG` — RNG seeding the MM fast-S subsampling (reproducible).
 - `n_resample::Int` — number of fast-S random p-subsets (MM only).
 - `varnames::Union{Nothing,Vector{String}}` — coefficient names.
+- `depvar::String` — dependent variable name (default `"y"`).
 
 # Estimation
 M-estimation runs IRLS: at each step form scaled residuals `uᵢ = rᵢ/ŝ` (ŝ = normalized
@@ -270,7 +271,8 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
                          rng::Random.AbstractRNG=Random.default_rng(),
                          seed::Union{Integer,Nothing}=nothing,
                          n_resample::Int=500,
-                         varnames::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+                         varnames::Union{Nothing,Vector{String}}=nothing,
+                         depvar::String="y") where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     _validate_data(y, "y")
     _validate_data(X, "X")
@@ -299,6 +301,7 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
         beta = Vector{T}(beta)
         converged = false
         iters = 0
+        delta = T(Inf)
         r = yv .- Xm * beta
         for it in 1:maxiter
             iters = it
@@ -313,6 +316,7 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
                 break
             end
         end
+        converged || _warn_nonconvergence("estimate_robust (:mm)", iters, maxiter; metric=delta)
         scale = s_scale
         tuning = c
         u = r ./ scale
@@ -331,6 +335,7 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
         rwfun = psi == :huber ? (uu -> _rw_huber(uu, c)) : (uu -> _rw_bisq(uu, c))
         converged = false
         iters = 0
+        delta = T(Inf)
         r = yv .- Xm * beta
         s = _mad_scale(r)
         for it in 1:maxiter
@@ -347,6 +352,7 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
                 break
             end
         end
+        converged || _warn_nonconvergence("estimate_robust (:m)", iters, maxiter; metric=delta)
         scale = scale_update == :proposal2 ? _prop2_scale(r, s, c, n, p) : _mad_scale(r)
         tuning = c
         u = r ./ scale
@@ -381,7 +387,7 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
 
     result = RobustRegModel{T}(yv, Xm, Vector{T}(beta), vcov_mat, T(scale), Vector{T}(weights),
                                Vector{T}(resid), Vector{T}(fitted), psi, method, T(tuning),
-                               T(robust_r2), vn, converged, iters)
+                               T(robust_r2), vn, converged, iters; depvar=depvar)
     return _with_manifest(result, capture_manifest(; seed=seed,
         settings=Dict{String,Any}("n_resample" => n_resample, "psi" => String(psi),
                                   "method" => String(method))))
@@ -403,6 +409,7 @@ function estimate_robust(d::CrossSectionData{T}, y::Union{Symbol,String,Int},
     _colidx(v) = (i = findfirst(==(String(v)), d.varnames);
                   i === nothing ? throw(ArgumentError("column $v not found")) : i)
     yi = _colidx(y)
+    depname = d.varnames[yi]
     xis = Int[_colidx(v) for v in xs]
     yv = Vector{T}(d.data[:, yi])
     Xcore = Matrix{T}(d.data[:, xis])
@@ -414,5 +421,5 @@ function estimate_robust(d::CrossSectionData{T}, y::Union{Symbol,String,Int},
         Xmat = Xcore
         vn = xnames
     end
-    estimate_robust(yv, Xmat; varnames=vn, kwargs...)
+    estimate_robust(yv, Xmat; varnames=vn, depvar=depname, kwargs...)
 end

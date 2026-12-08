@@ -127,7 +127,8 @@ AR models pass `theta=T[]`, MA models pass `phi=T[]`.
 """
 function _forecast_arma(y::Vector{T}, resid::Vector{T}, c::T,
                         phi::Vector{T}, theta::Vector{T},
-                        sigma2::T, h::Int, conf_level::T) where {T<:AbstractFloat}
+                        sigma2::T, h::Int, conf_level::T;
+                        dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     p, q = length(phi), length(theta)
     n = length(y)
 
@@ -157,7 +158,8 @@ function _forecast_arma(y::Vector{T}, resid::Vector{T}, c::T,
     se = sqrt.(var_fc)
     ci_lower, ci_upper = _confidence_band(forecasts, se, conf_level)
 
-    ARIMAForecast(forecasts, ci_lower, ci_upper, se, h, conf_level)
+    ARIMAForecast{T}(forecasts, ci_lower, ci_upper, se, h, conf_level,
+                     dates === nothing ? nothing : copy(dates))
 end
 
 # =============================================================================
@@ -172,7 +174,8 @@ Compute h-step ahead forecasts with confidence intervals (default 68%) for AR mo
 function forecast(model::ARModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
     conf_level = T(_validate_conf_level(conf_level))
     h < 1 && throw(ArgumentError("Forecast horizon h must be positive"))
-    _forecast_arma(model.y, model.residuals, model.c, model.phi, T[], model.sigma2, h, conf_level)
+    _forecast_arma(model.y, model.residuals, model.c, model.phi, T[], model.sigma2, h, conf_level;
+                   dates=model.dates)
 end
 
 """
@@ -183,7 +186,8 @@ Compute h-step ahead forecasts with confidence intervals (default 68%) for MA mo
 function forecast(model::MAModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
     conf_level = T(_validate_conf_level(conf_level))
     h < 1 && throw(ArgumentError("Forecast horizon h must be positive"))
-    _forecast_arma(model.y, model.residuals, model.c, T[], model.theta, model.sigma2, h, conf_level)
+    _forecast_arma(model.y, model.residuals, model.c, T[], model.theta, model.sigma2, h, conf_level;
+                   dates=model.dates)
 end
 
 """
@@ -194,7 +198,8 @@ Compute h-step ahead forecasts with confidence intervals (default 68%) for ARMA 
 function forecast(model::ARMAModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
     conf_level = T(_validate_conf_level(conf_level))
     h < 1 && throw(ArgumentError("Forecast horizon h must be positive"))
-    _forecast_arma(model.y, model.residuals, model.c, model.phi, model.theta, model.sigma2, h, conf_level)
+    _forecast_arma(model.y, model.residuals, model.c, model.phi, model.theta, model.sigma2, h, conf_level;
+                   dates=model.dates)
 end
 
 """
@@ -209,7 +214,8 @@ function forecast(model::ARIMAModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACR
     h < 1 && throw(ArgumentError("Forecast horizon h must be positive"))
 
     fc_diff = _forecast_arma(model.y_diff, model.residuals, model.c,
-                              model.phi, model.theta, model.sigma2, h, conf_level)
+                             model.phi, model.theta, model.sigma2, h, conf_level;
+                             dates=model.dates)
     model.d == 0 && return fc_diff
 
     forecasts = _integrate_forecasts(model.y, fc_diff.forecast, model.d)
@@ -222,7 +228,8 @@ function forecast(model::ARIMAModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACR
     se = sqrt.(_forecast_variance(model.sigma2, psi_full, h))
     ci_lower, ci_upper = _confidence_band(forecasts, se, conf_level)
 
-    ARIMAForecast(forecasts, ci_lower, ci_upper, se, h, conf_level)
+    fc_dates = model.dates === nothing ? nothing : copy(model.dates)
+    ARIMAForecast{T}(forecasts, ci_lower, ci_upper, se, h, conf_level, fc_dates)
 end
 
 """
@@ -352,7 +359,8 @@ function forecast(model::ARFIMAModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MAC
     var_fc = model.sigma2 .* cumsum(psi .^ 2)
     se = sqrt.(var_fc)
     ci_lower, ci_upper = _confidence_band(forecasts, se, conf_level)
-    ARIMAForecast(forecasts, ci_lower, ci_upper, se, h, conf_level)
+    fc_dates = model.dates === nothing ? nothing : copy(model.dates)
+    ARIMAForecast{T}(forecasts, ci_lower, ci_upper, se, h, conf_level, fc_dates)
 end
 
 # =============================================================================

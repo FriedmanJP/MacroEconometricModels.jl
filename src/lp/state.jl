@@ -112,7 +112,8 @@ function estimate_transition_params(state_var::AbstractVector{T}, Y::AbstractMat
                                     shock_var::Int; method::Symbol=:nlls,
                                     gamma_init::T=T(1.5), lags::Int=4,
                                     c_init::Union{T,Symbol}=:median) where {T<:AbstractFloat}
-    @assert length(state_var) == size(Y, 1)
+    length(state_var) == size(Y, 1) || throw(DimensionMismatch(
+        "estimate_transition_params: state_var length ($(length(state_var))) must equal Y row count ($(size(Y, 1))) — align state_var with Y."))
     size(Y, 2) == 1 && throw(ArgumentError(
         "estimate_transition_params: cannot identify the state-dependent transition (γ, c) from a " *
         "single series that is also the shock — its horizon-0 own response is fit mechanically for " *
@@ -159,12 +160,15 @@ function estimate_transition_params(state_var::AbstractVector{T}, Y::AbstractMat
         x0 = T[gamma_to_raw(gamma_init), c_to_raw(c0)]
         result = Optim.optimize(obj, x0, Optim.NelderMead(),
                                 Optim.Options(f_reltol=T(1e-8), iterations=500))
+        converged = Optim.converged(result)
+        iters = Optim.iterations(result)
+        converged || _warn_nonconvergence("estimate_transition_params", iters, 500)
         gamma_opt = raw_to_gamma(Optim.minimizer(result)[1])
         c_opt = raw_to_c(Optim.minimizer(result)[2])
 
         (gamma=gamma_opt, c=c_opt, F_values=logistic_transition(state_var, gamma_opt, c_opt),
-         convergence_info=(method=:nlls, iterations=Optim.iterations(result),
-                          converged=Optim.converged(result)))
+         convergence_info=(method=:nlls, iterations=iters,
+                          converged=converged))
     end
 end
 
@@ -181,7 +185,8 @@ function estimate_state_lp(Y::AbstractMatrix{T}, shock_var::Int, state_var::Abst
                            cov_type::Symbol=:newey_west, bandwidth::Int=0,
                            varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)]) where {T<:AbstractFloat}
     T_obs, n = size(Y)
-    @assert length(state_var) == T_obs
+    length(state_var) == T_obs || throw(DimensionMismatch(
+        "estimate_state_lp: state_var length ($(length(state_var))) must equal Y row count (T_obs=$T_obs) — align state_var with Y."))
 
     # Estimate or set transition parameters
     gamma_val, c_val, F_values = if gamma == :estimate || threshold == :estimate
@@ -348,7 +353,8 @@ function test_regime_difference(model::StateLPModel{T}; h::Union{Int,Nothing}=no
     k_per_regime = size(model.B_expansion[1], 1)
 
     if !isnothing(h)
-        @assert 0 <= h <= H
+        0 <= h <= H || throw(ArgumentError(
+            "test_regime_difference: horizon h=$h is out of bounds for model horizon H=$H — choose h in 0:$H."))
         t_stats = Vector{T}(undef, n_response)
         p_values = Vector{T}(undef, n_response)
 

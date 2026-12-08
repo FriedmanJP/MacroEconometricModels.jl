@@ -234,8 +234,8 @@ end
         @test_throws ArgumentError plot_result(sol; view=:bogus)
 
         # :ssj has no distribution basis → both views re-raise the informative error.
-        @test_throws ErrorException plot_result(_LANEF_SSJ; view=:distribution_dynamics)
-        @test_throws ErrorException plot_result(_LANEF_SSJ; view=:inequality)
+        @test_throws ArgumentError plot_result(_LANEF_SSJ; view=:distribution_dynamics)
+        @test_throws ArgumentError plot_result(_LANEF_SSJ; view=:inequality)
     end
 
     # -------------------------------------------------------------------------

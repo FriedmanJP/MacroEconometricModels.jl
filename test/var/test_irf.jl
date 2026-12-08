@@ -243,8 +243,8 @@ end
     @test Q_lr * Q_lr' ≈ I(3) atol = 1e-8
 
     # C-18: the irf/fevd/hd input-validation guard rejects NaN/Inf in model matrices
-    @test_throws ArgumentError MacroEconometricModels._validate_data([1.0 NaN; 2.0 3.0], "Sigma")
-    @test_throws ArgumentError MacroEconometricModels._validate_data([Inf, 1.0], "B")
+    @test_throws DataValidationError MacroEconometricModels._validate_data([1.0 NaN; 2.0 3.0], "Sigma")
+    @test_throws DataValidationError MacroEconometricModels._validate_data([Inf, 1.0], "B")
 end
 
 @testset "compute_irf exported" begin

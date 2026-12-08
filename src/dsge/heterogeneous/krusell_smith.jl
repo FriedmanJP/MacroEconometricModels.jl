@@ -337,9 +337,12 @@ function _krusell_smith_solve(ss::HASteadyState{T},
             T_sim=T_sim, T_burn=T_burn, max_outer=max_outer,
             rho_z=rho_z, sigma_z=sigma_z, tol=tol, damping=damping, seed=seed)
     end
-    @assert grid.n_dims == 1 "Krusell-Smith solver requires a one- or two-asset grid"
-    @assert ip.n_asset_dims == 1 "One-asset Krusell-Smith requires n_asset_dims == 1"
-    @assert T_sim > T_burn "T_sim must exceed T_burn"
+    grid.n_dims == 1 || throw(ArgumentError(
+        "solve (Krusell-Smith): requires a 1- or 2-asset grid, got grid.n_dims = $(grid.n_dims) — pass a 1-D or 2-D HAGrid."))
+    ip.n_asset_dims == 1 || throw(ArgumentError(
+        "solve (Krusell-Smith): one-asset Krusell-Smith requires n_asset_dims == 1, got $(ip.n_asset_dims) — pass a matching IndividualProblem."))
+    T_sim > T_burn || throw(ArgumentError(
+        "solve (Krusell-Smith): T_sim ($T_sim) must exceed T_burn ($T_burn) — increase T_sim or decrease T_burn."))
 
     if model === :huggett
         return _krusell_smith_huggett(ss, ip, grid, income;
@@ -460,7 +463,9 @@ function _simulate_explicit_r(ss::HASteadyState{T}, ip::IndividualProblem{T},
     _, ap1 = _egm_solve(ip, grid, income, Dict{Symbol,T}(:r => r_ss + dr0, :w => one(T));
                         max_iter=1000, tol=T(1e-10))
     A_r = (sum(vec(ap1) .* dist_ss) - sum(vec(ap0) .* dist_ss)) / dr0
-    @assert A_r > zero(T) "Huggett KS: non-positive aggregate-savings slope"
+    A_r > zero(T) || throw(SingularSystemError(
+        "solve (Huggett Krusell-Smith): aggregate-savings slope dA/dr = $A_r <= 0 — Newton bond clearing requires a positive savings response dA/dr > 0; check discount factor or grid bounds.";
+        cond=(A_r == zero(T) ? Inf : abs(one(T) / A_r))))
 
     r_ceil = one(T) / ip.beta - one(T) - T(1e-5)
     r_series = zeros(T, T_sim)
@@ -826,10 +831,12 @@ function den_haan_test(ks::KrusellSmithSolution{T};
                        T_sim::Int=10000, T_burn::Int=1000,
                        rho_z::Real=0.95, sigma_z::Real=0.007,
                        seed::Int=98765) where {T<:AbstractFloat}
-    @assert T_sim > T_burn + 10 "T_sim must exceed T_burn by at least 10"
+    T_sim > T_burn + 10 || throw(ArgumentError(
+        "den_haan_test: T_sim ($T_sim) must exceed T_burn + 10 ($(T_burn + 10)) — increase T_sim or decrease T_burn."))
     _den_haan_check_model(ks.spec)
     b = ks.plm_coefficients[:K]
-    @assert length(b) == 3 "den_haan_test expects a z-augmented PLM (log K' = b1 + b2 log K + b3 z)"
+    length(b) == 3 || throw(DimensionMismatch(
+        "den_haan_test: PLM coefficient vector has length $(length(b)), expected 3 (for log K' = b1 + b2*log K + b3*z) — pass a z-augmented Krusell-Smith PLM."))
     return _den_haan_core(ks.spec, ks.steady_state, Vector{T}(b), T_sim, T_burn,
                           T(rho_z), T(sigma_z), Random.Xoshiro(seed), :plm,
                           :effective_capital)
@@ -838,10 +845,8 @@ end
 # Shared model guard for both methods.
 function _den_haan_check_model(spec::ModelSpec)
     if _hh(spec).model === :huggett
-        error("den_haan_test is implemented for the capital models (:aiyagari — " *
-              ":krusell_smith and :one_asset_hank). The Huggett clearing rate is driven by " *
-              "the wealth distribution, not the aggregate shock alone, so a meaningful " *
-              "accuracy test there needs a distribution-augmented PLM (out of scope).")
+        throw(ArgumentError(
+            "den_haan_test: only implemented for capital models (:aiyagari — :krusell_smith and :one_asset_hank), got :$(_hh(spec).model) — Huggett clearing depends on the wealth distribution and requires a distribution-augmented PLM."))
     end
     return nothing
 end
@@ -890,12 +895,13 @@ function den_haan_test(sol::HADSGESolution{T};
                        T_sim::Int=2000, T_burn::Int=200, T_fit::Int=4000,
                        rho_z::Real=0.95, sigma_z::Real=0.007,
                        seed::Int=98765) where {T<:AbstractFloat}
-    @assert T_sim > T_burn + 10 "T_sim must exceed T_burn by at least 10"
-    @assert T_fit > 100 "T_fit must be > 100 to fit the implied law of motion"
+    T_sim > T_burn + 10 || throw(ArgumentError(
+        "den_haan_test: T_sim ($T_sim) must exceed T_burn + 10 ($(T_burn + 10)) — increase T_sim or decrease T_burn."))
+    T_fit > 100 || throw(ArgumentError(
+        "den_haan_test: T_fit ($T_fit) must exceed 100 to fit the implied law of motion — increase T_fit."))
     _den_haan_check_model(sol.spec)
-    sol.method in (:ssj, :reiter) || error(
-        "den_haan_test(::HADSGESolution) supports the linearized methods :ssj and :reiter; " *
-        "got :$(sol.method). For a Krusell-Smith solution pass the KrusellSmithSolution.")
+    sol.method in (:ssj, :reiter) || throw(ArgumentError(
+        "den_haan_test: HADSGESolution method must be :ssj or :reiter, got :$(sol.method) — pass a KrusellSmithSolution or solve with :ssj / :reiter."))
 
     ss = sol.steady_state
     K_ss = ss.aggregates[:K]
@@ -910,10 +916,8 @@ function den_haan_test(sol::HADSGESolution{T};
         Vector{T}(@view Y[:, 1])
     else
         iK = sol.n_reduced + 1
-        size(Y, 2) >= sol.n_reduced + 2 || error(
-            "den_haan_test: Reiter reduced system has $(size(Y, 2)) outputs but " *
-            "capital and TFP are expected at indices $(iK) and $(iK + 1).",
-        )
+        size(Y, 2) >= sol.n_reduced + 2 || throw(DimensionMismatch(
+            "den_haan_test: Reiter reduced system has $(size(Y, 2)) output(s), expected at least $(sol.n_reduced + 2) for capital (index $iK) and TFP (index $(iK + 1)) — re-solve with full aggregate states."))
         Vector{T}(@view Y[:, iK])
     end
     # TFP state: read off the Reiter state, else rebuild the AR(1) from its own innovations.
@@ -928,8 +932,9 @@ function den_haan_test(sol::HADSGESolution{T};
     end
 
     logK = log.(K_ss .+ dK)
-    all(isfinite, logK) || error("den_haan_test: the linear solution drove K non-positive " *
-                                 "at sigma_z = $sigma_z; reduce sigma_z.")
+    all(isfinite, logK) || throw(ConvergenceError(
+        "den_haan_test: linearized solution drove aggregate capital non-positive at sigma_z = $sigma_z — reduce shock std dev sigma_z.";
+        iters=T_fit))
     # OLS of log K_{t+1} on (1, log K_t, z_t) — the solution's own two-state forecast rule.
     n_fit = T_fit - 1
     X = hcat(ones(T, n_fit), logK[1:n_fit], z_path[1:n_fit])

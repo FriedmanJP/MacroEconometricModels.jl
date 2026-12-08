@@ -599,7 +599,9 @@ function _collocation_newton(coeffs_vec::Vector{T}, n_vars::Int, n_basis::Int,
         residual_norm = norm(R)
 
         if verbose
-            @info "Iteration $k: ||R|| = $(residual_norm)"
+            let _msg = "Iteration $k: ||R|| = $(residual_norm)"
+                with_min_level(() -> @debug(_msg), Logging.Debug)
+            end
         else
             @debug "Iteration $k: ||R|| = $(residual_norm)"
         end
@@ -713,7 +715,7 @@ Solve DSGE model via Chebyshev collocation (projection method).
 - `tol::Real=1e-8`: Newton convergence tolerance
 - `max_iter::Int=100`: maximum Newton iterations
 - `threaded::Bool=false`: enable multi-threaded Jacobian evaluation
-- `verbose::Bool=false`: print iteration info
+- `verbose::Bool=false`: emit per-iteration `@debug` progress
 - `initial_coeffs::Union{Nothing,AbstractMatrix{<:Real}}=nothing`: warm-start coefficients (n_vars x n_basis)
 - `adaptive::Bool=false`: enable dimension-adaptive Smolyak refinement (requires a Smolyak
   grid; `grid=:auto` selects one automatically when `adaptive=true`)
@@ -780,7 +782,7 @@ function collocation_solver(spec::ModelSpec{T};
     end
 
     if grid == :tensor && nx > 4
-        @warn "Tensor grid with nx=$nx states is expensive. Consider grid=:smolyak." maxlog=1
+        @warn "Tensor grid with nx=$nx states is expensive. Consider grid=:smolyak."
     end
 
     # Step 2: Compute state bounds
@@ -877,8 +879,13 @@ function collocation_solver(spec::ModelSpec{T};
                                         state_idx, ss, euler_qn, euler_qw, impact_mat,
                                         test_points)
         if verbose
-            @info "Refinement round $refine_round: $(size(nodes_unit, 1)) nodes, " *
-                  "max Euler error = $euler_err"
+            let _msg = "Refinement round $refine_round: $(size(nodes_unit, 1)) nodes, " *
+                       "max Euler error = $euler_err"
+                with_min_level(() -> @debug(_msg), Logging.Debug)
+            end
+        else
+            @debug "Refinement round $refine_round: $(size(nodes_unit, 1)) nodes, " *
+                   "max Euler error = $euler_err"
         end
         if euler_err <= T(euler_tol)
             hit_target = true
@@ -911,8 +918,15 @@ function collocation_solver(spec::ModelSpec{T};
         trial_levels = sort(vcat(levels, [best_block]))
         n_trial = size(_smolyak_grid_from_levels(trial_levels)[1], 1)
         if n_trial > max_nodes
-            verbose && @info "Refinement stopped: adding block $best_block would need " *
-                             "$n_trial nodes (max_nodes = $max_nodes)"
+            if verbose
+                let _msg = "Refinement stopped: adding block $best_block would need " *
+                           "$n_trial nodes (max_nodes = $max_nodes)"
+                    with_min_level(() -> @debug(_msg), Logging.Debug)
+                end
+            else
+                @debug "Refinement stopped: adding block $best_block would need " *
+                       "$n_trial nodes (max_nodes = $max_nodes)"
+            end
             break
         end
 
@@ -922,13 +936,13 @@ function collocation_solver(spec::ModelSpec{T};
         n_refine += 1
     end
 
-    if !converged && verbose
-        @warn "Collocation solver did not converge after $max_iter iterations (||R|| = $residual_norm)"
+    if !converged
+        _warn_nonconvergence("collocation_solver", iter, max_iter; metric=residual_norm)
     end
     if adaptive && !hit_target
         @warn "Adaptive refinement finished at $(size(nodes_unit, 1)) nodes " *
               "($n_refine refinements) with max Euler error $euler_err > euler_tol = " *
-              "$euler_tol; raise `max_nodes`/`max_refinements` or relax `euler_tol`." maxlog=1
+              "$euler_tol; raise `max_nodes`/`max_refinements` or relax `euler_tol`."
     end
 
     # Step 10: Package result
@@ -997,6 +1011,23 @@ function physical_nodes(sol::ProjectionSolution{T}) where {T}
     Matrix{T}(_scale_from_unit(sol.collocation_nodes, sol.state_bounds))
 end
 
+function _evaluate_policy(sol::ProjectionSolution{T}, x_state::AbstractVector,
+                          warned::Ref{Bool}) where {T}
+    nx = nstates(sol)
+    length(x_state) == nx || throw(DimensionMismatch(
+        "evaluate_policy: x_state has length $(length(x_state)), expected $nx state variable(s) — supply a vector matching nstates(sol) = $nx."))
+
+    z = _scale_to_unit(Vector{T}(x_state), sol.state_bounds)
+
+    if any(abs.(z) .> 1) && !warned[]
+        @warn "State outside approximation domain — extrapolating"
+        warned[] = true
+    end
+
+    return _proj_eval(sol.coefficients, sol.multi_indices, sol.state_bounds,
+                      sol.steady_state, x_state)
+end
+
 """
     evaluate_policy(sol::ProjectionSolution{T}, x_state::AbstractVector) -> Vector{T}
 
@@ -1005,17 +1036,7 @@ Evaluate the global policy function at a state vector.
 Returns n_vars-vector of all endogenous variable levels.
 """
 function evaluate_policy(sol::ProjectionSolution{T}, x_state::AbstractVector) where {T}
-    nx = nstates(sol)
-    @assert length(x_state) == nx "x_state must have $nx elements"
-
-    z = _scale_to_unit(Vector{T}(x_state), sol.state_bounds)
-
-    if any(abs.(z) .> 1)
-        @warn "State outside approximation domain — extrapolating" maxlog=1
-    end
-
-    return _proj_eval(sol.coefficients, sol.multi_indices, sol.state_bounds,
-                      sol.steady_state, x_state)
+    return _evaluate_policy(sol, x_state, Ref(false))
 end
 
 """
@@ -1028,8 +1049,9 @@ function evaluate_policy(sol::ProjectionSolution{T}, X_states::AbstractMatrix) w
     n_points = size(X_states, 1)
     n_vars = nvars(sol)
     Y = zeros(T, n_points, n_vars)
+    warned = Ref(false)
     for i in 1:n_points
-        Y[i, :] = evaluate_policy(sol, X_states[i, :])
+        Y[i, :] = _evaluate_policy(sol, X_states[i, :], warned)
     end
     return Y
 end

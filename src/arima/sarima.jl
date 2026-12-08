@@ -356,8 +356,12 @@ m = estimate_sarima(y, 0, 1, 1, 0, 1, 1, 12)
 function estimate_sarima(y::AbstractVector{T}, p::Int, d::Int, q::Int,
                          P::Int, D::Int, Q::Int, s::Int;
                          method::Symbol=:css_mle, include_intercept::Bool=true,
-                         max_iter::Int=500) where {T<:AbstractFloat}
+                         max_iter::Int=500,
+                         dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     _validate_data(y, "y")
+    dates !== nothing && length(dates) != length(y) && throw(ArgumentError(
+        "dates length ($(length(dates))) must equal series length ($(length(y)))"))
+    dts = dates === nothing ? nothing : copy(dates)
     all(>=(0), (p, d, q, P, D, Q)) ||
         throw(ArgumentError("orders p,d,q,P,D,Q must be non-negative"))
     if P > 0 || D > 0 || Q > 0
@@ -384,10 +388,12 @@ function estimate_sarima(y::AbstractVector{T}, p::Int, d::Int, q::Int,
     N_ic = method === :css ? length(residuals) - max(length(phi_e), length(theta_e)) :
                              length(residuals)
     aic, bic = _compute_aic_bic(loglik, k, N_ic)
+    converged || _warn_nonconvergence("estimate_sarima", iterations, max_iter; metric=loglik)
+    _check_arima_boundary_roots("estimate_sarima", phi, theta; Phi=Phi, Theta=Theta)
 
     SARIMAModel(y_vec, y_diff, p, d, q, P, D, Q, s, c, phi, theta, Phi, Theta,
                 phi_e, theta_e, sigma2, residuals, fitted, loglik, aic, bic,
-                method, converged, iterations)
+                method, converged, iterations, dts)
 end
 
 estimate_sarima(y::AbstractVector, p::Int, d::Int, q::Int, P::Int, D::Int, Q::Int, s::Int;
@@ -455,7 +461,7 @@ function forecast(model::SARIMAModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MAC
 
     fc_diff = _forecast_arma(model.y_diff, model.residuals, model.c,
                              model.phi_expanded, model.theta_expanded,
-                             model.sigma2, h, conf_level)
+                             model.sigma2, h, conf_level; dates=model.dates)
     (model.d == 0 && model.D == 0) && return fc_diff
 
     delta = _sarima_diff_poly(model.d, model.D, model.s, T)   # [1, δ₁, …]
@@ -466,7 +472,8 @@ function forecast(model::SARIMAModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MAC
     se = sqrt.(_forecast_variance(model.sigma2, psi, h))
     ci_lower, ci_upper = _confidence_band(forecasts, se, conf_level)
 
-    ARIMAForecast(forecasts, ci_lower, ci_upper, se, h, conf_level)
+    fc_dates = model.dates === nothing ? nothing : copy(model.dates)
+    ARIMAForecast{T}(forecasts, ci_lower, ci_upper, se, h, conf_level, fc_dates)
 end
 
 """
@@ -552,7 +559,8 @@ function auto_sarima(y::AbstractVector{T}, s::Int;
                      d::Union{Nothing,Int}=nothing, D::Union{Nothing,Int}=nothing,
                      max_p::Int=2, max_q::Int=2, max_P::Int=1, max_Q::Int=1,
                      criterion::Symbol=:aic, method::Symbol=:css_mle,
-                     include_intercept::Bool=true) where {T<:AbstractFloat}
+                     include_intercept::Bool=true,
+                     dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     criterion in (:aic, :bic) ||
         throw(ArgumentError("criterion must be :aic or :bic, got :$criterion"))
     s >= 1 || throw(ArgumentError("seasonal period s must be ≥ 1, got $s"))
@@ -579,12 +587,12 @@ function auto_sarima(y::AbstractVector{T}, s::Int;
             best_orders = (pp, qq, PP, QQ)
         end
     end
-    best_orders === nothing && throw(ErrorException(
-        "auto_sarima: no candidate model could be estimated on this series"))
+    best_orders === nothing && throw(ConvergenceError(
+        "auto_sarima: no candidate SARIMA model could be estimated on this series (length=$(length(y))) — relax search bounds or inspect series stationarity."))
 
     pp, qq, PP, QQ = best_orders
     return estimate_sarima(y_vec, pp, d_use, qq, PP, D_use, QQ, s;
-                           method=method, include_intercept=include_intercept)
+                           method=method, include_intercept=include_intercept, dates=dates)
 end
 
 auto_sarima(y::AbstractVector, s::Int; kwargs...) = auto_sarima(Float64.(y), s; kwargs...)

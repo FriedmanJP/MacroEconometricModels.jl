@@ -406,8 +406,8 @@ end
 
         X_nan = copy(X); X_nan[1, 1] = NaN
         X_inf = copy(X); X_inf[2, 2] = Inf
-        @test_throws ArgumentError estimate_qfm(X_nan, 2)
-        @test_throws ArgumentError estimate_qfm(X_inf, 2)
+        @test_throws DataValidationError estimate_qfm(X_nan, 2)
+        @test_throws DataValidationError estimate_qfm(X_inf, 2)
         @test_throws ArgumentError estimate_qfm(X, 0)
         @test_throws ArgumentError estimate_qfm(X, -1)
         @test_throws ArgumentError estimate_qfm(X, 13)
@@ -619,8 +619,13 @@ end
             @test m_boot1.loadings == m_asy.loadings
             @test m_boot2.se_loadings == m_boot2_rep.se_loadings
             @test m_boot2.se_factors == m_boot2_rep.se_factors
-            @test isapprox(m_boot1.se_loadings, m_boot2.se_loadings; rtol=0.12)
-            @test isapprox(m_boot1.se_factors, m_boot2.se_factors; rtol=0.12)
+            @test isapprox(m_boot1.se_loadings, m_boot2.se_loadings; rtol=1e-12)
+            @test isapprox(m_boot1.se_factors, m_boot2.se_factors; rtol=1e-12)
+            # Verify zero Core.Box captures in _qfm_se_bootstrap and _qfm_grid_constancy_core (#985)
+            for fn in (:_qfm_se_bootstrap, :_qfm_grid_constancy_core)
+                ci = Base.uncompressed_ir(only(methods(getfield(MacroEconometricModels, fn))))
+                @test !any(stmt -> occursin("Core.Box", string(stmt)), ci.code)
+            end
             @test size(m_boot1.se_loadings) == (N, r)
             @test size(m_boot1.se_factors) == (T_obs, r)
             @test all(x -> isfinite(x) && x > 0, m_boot1.se_loadings)

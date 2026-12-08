@@ -139,6 +139,22 @@ using StatsAPI: pvalue
         @test occursin("Normality Test", s)
         @test occursin("Statistic", s)
         @test occursin("P-value", s)
+        @test occursin("H₀", s) && occursin("H₁", s)
+        @test occursin("Conclusion", s)
+
+        for (pv, star_tok, lvl_tok) in (
+            (0.002, "***", "1% significance level"),
+            (0.030, "**",  "5% significance level"),
+            (0.075, "*",   "10% significance level"),
+            (0.450, "",    "Fail to reject H₀ at 10% significance level"),
+        )
+            sr = sprint(show, NormalityTestResult{Float64}(:jarque_bera, 10.0, pv, 4, 2, 100, nothing, nothing))
+            @test occursin(lvl_tok, sr)
+            !isempty(star_tok) && @test occursin(star_tok, sr)
+        end
+
+        suite_s = sprint(show, normality_test_suite(model_nong))
+        @test occursin("H₀", suite_s) && occursin("P-value", suite_s) && occursin("Conclusion", suite_s)
     end
 
     @testset "Bivariate case" begin

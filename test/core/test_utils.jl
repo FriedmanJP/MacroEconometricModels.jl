@@ -9,6 +9,7 @@ using Test
 using LinearAlgebra
 using Statistics
 using Random
+using ForwardDiff
 
 @testset "Utility Functions" begin
     rng = Xoshiro(12345)  # DGP-02: explicit rng
@@ -383,19 +384,19 @@ using Random
     @testset "NaN/Inf Validation" begin
         # Matrix with NaN
         Y_nan = [1.0 2.0; NaN 4.0; 5.0 6.0]
-        @test_throws ArgumentError MacroEconometricModels._validate_data(Y_nan)
+        @test_throws DataValidationError MacroEconometricModels._validate_data(Y_nan)
 
         # Matrix with Inf
         Y_inf = [1.0 2.0; Inf 4.0; 5.0 6.0]
-        @test_throws ArgumentError MacroEconometricModels._validate_data(Y_inf)
+        @test_throws DataValidationError MacroEconometricModels._validate_data(Y_inf)
 
         # Vector with NaN
         y_nan = [1.0, NaN, 3.0]
-        @test_throws ArgumentError MacroEconometricModels._validate_data(y_nan)
+        @test_throws DataValidationError MacroEconometricModels._validate_data(y_nan)
 
         # Vector with Inf
         y_inf = [1.0, Inf, 3.0]
-        @test_throws ArgumentError MacroEconometricModels._validate_data(y_inf)
+        @test_throws DataValidationError MacroEconometricModels._validate_data(y_inf)
 
         # Clean data should pass without error
         Y_clean = randn(rng, 10, 3)
@@ -434,5 +435,39 @@ using Random
         m = estimate_var(Yi, 1)
         @test m isa VARModel
         @test eltype(m.Y) === Float64
+    end
+
+    @testset "DIAG-04 (#981) ForwardDiff Dual safe_cholesky + _validate_nonconstant_series" begin
+        # 1. Positive-definite Dual matrix: exact Jacobian vs central finite differences
+        f_chol(v) = vec(MacroEconometricModels.safe_cholesky([v[1] v[2]; v[2] v[3]]))
+        x0 = [4.0, 1.2, 3.0]
+        J_ad = ForwardDiff.jacobian(f_chol, x0)
+        h = 1e-6
+        J_fd = hcat([(f_chol(x0 .+ h .* e) .- f_chol(x0 .- h .* e)) ./ (2h) for e in ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0])]...)
+        @test J_ad ≈ J_fd atol = 1e-8
+
+        # 2. Rank-deficient PSD Dual matrix succeeds with dual-preserving jitter
+        f_psd(v) = MacroEconometricModels.safe_cholesky([v[1]^2 v[1]*v[2]; v[1]*v[2] v[2]^2]; silent=true)
+        res_dual = ForwardDiff.jacobian(v -> vec(f_psd(v)), [1.0, 1.0])
+        @test all(isfinite, res_dual)
+        L_psd = @test_logs (:warn, r"required jitter") MacroEconometricModels.safe_cholesky(
+            ForwardDiff.Dual.(Float64[1.0 1.0; 1.0 1.0], Ref(ForwardDiff.Partials((1.0, 0.0)))); silent=false)
+        @test all(x -> isfinite(ForwardDiff.value(x)) && all(isfinite, ForwardDiff.partials(x)), L_psd)
+
+        # 3. Indefinite Dual matrix throws SingularSystemError with cond
+        A_bad = ForwardDiff.Dual.(Float64[-10.0 0.0; 0.0 -10.0], Ref(ForwardDiff.Partials((1.0,))))
+        err = try
+            MacroEconometricModels.safe_cholesky(A_bad; silent=true)
+            nothing
+        catch e
+            e
+        end
+        @test err isa SingularSystemError
+        @test err.cond !== nothing && err.cond ≈ 1.0
+
+        # 4. _validate_nonconstant_series
+        @test MacroEconometricModels._validate_nonconstant_series([1.0, 2.0, 3.0], "test_fn") === nothing
+        @test_throws DataValidationError MacroEconometricModels._validate_nonconstant_series(ones(50), "test_fn")
+        @test_throws DataValidationError MacroEconometricModels._validate_nonconstant_series(fill(-3.5, 20), "test_fn")
     end
 end

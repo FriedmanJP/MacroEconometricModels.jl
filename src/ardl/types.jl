@@ -45,7 +45,7 @@ struct ARDLLongRun{T<:AbstractFloat}
     varnames::Vector{String}
 end
 
-"""Print long-run multipliers as a Stata-style coefficient table (#534)."""
+"""Print long-run multipliers as a publication-style coefficient table (#534)."""
 function Base.show(io::IO, lr::ARDLLongRun{T}) where {T}
     _coef_table(io, "ARDL Long-Run Multipliers", lr.varnames, lr.theta, lr.se;
                 dist=:z, level=DEFAULT_CI_MACRO)
@@ -128,7 +128,27 @@ mutable struct ARDLModel{T<:AbstractFloat}
     selected::Bool
     ic::Symbol
     longrun::Union{Nothing,ARDLLongRun{T}}
+    omitted::Vector{Bool}
+    dates::Union{Nothing,Vector{String}}
 end
+
+ARDLModel{T}(y, X, coef, vcov, residuals, fitted, p, q, case, trend,
+             ssr, sigma2, loglik, aic, bic, n, K, ar_idx, x_idx, det_idx,
+             intercept_col, trend_col, coefnames, xnames, yname,
+             selected, ic, longrun) where {T<:AbstractFloat} =
+    ARDLModel{T}(y, X, coef, vcov, residuals, fitted, p, q, case, trend,
+                 ssr, sigma2, loglik, aic, bic, n, K, ar_idx, x_idx, det_idx,
+                 intercept_col, trend_col, coefnames, xnames, yname,
+                 selected, ic, longrun, fill(false, length(coef)), nothing)
+
+ARDLModel{T}(y, X, coef, vcov, residuals, fitted, p, q, case, trend,
+             ssr, sigma2, loglik, aic, bic, n, K, ar_idx, x_idx, det_idx,
+             intercept_col, trend_col, coefnames, xnames, yname,
+             selected, ic, longrun, omitted) where {T<:AbstractFloat} =
+    ARDLModel{T}(y, X, coef, vcov, residuals, fitted, p, q, case, trend,
+                 ssr, sigma2, loglik, aic, bic, n, K, ar_idx, x_idx, det_idx,
+                 intercept_col, trend_col, coefnames, xnames, yname,
+                 selected, ic, longrun, omitted, nothing)
 
 # =============================================================================
 # ARDLBoundsTest — Pesaran–Shin–Smith (2001) bounds test

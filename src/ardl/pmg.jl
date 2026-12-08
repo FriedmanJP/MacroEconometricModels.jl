@@ -19,7 +19,7 @@ All three methods build each unit's ARDL(p, q) in the conditional error-correcti
 References:
 - Pesaran, Shin & Smith (1999, JASA 94:621–634) — PMG.
 - Pesaran & Smith (1995, J.Econometrics 68:79–113) — MG.
-- Blackburne & Frank (2007, Stata Journal 7:197–208) — Stata `xtpmg`.
+- Blackburne & Frank (2007, Stata Journal 7:197–208) — PMG/MG/DFE panel ARDL.
 """
 
 using LinearAlgebra, Statistics, Distributions
@@ -326,7 +326,7 @@ function _pmg_pooled_mg(dys, ylags, Xlags, Ws, srnames, Ti,
 
     phi_i = zeros(T, N); sigma2_i = ones(T, N)
     sr_i = Matrix{T}(undef, N, m_sr)
-    converged = false; iters = 0
+    converged = false; iters = 0; delta = T(Inf)
     for it in 1:maxiter
         iters = it
         # --- inner: given θ, per-unit OLS of Δy on [ξ_i(θ)  W_i] ---
@@ -349,12 +349,14 @@ function _pmg_pooled_mg(dys, ylags, Xlags, Ws, srnames, Ti,
         end
         theta_new = Matrix{T}(robust_inv(Symmetric(A))) * bvec
         Δ = maximum(abs.(theta_new .- theta))
+        delta = Δ
         theta = theta_new
         if Δ < T(tol)
             converged = true
             break
         end
     end
+    converged || _warn_nonconvergence("estimate_pmg", iters, maxiter; metric=delta)
 
     # --- final inner pass at converged θ (refresh unit params) ---
     for i in 1:N

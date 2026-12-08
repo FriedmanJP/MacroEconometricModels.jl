@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # parse.jl — turn downloaded files into IOData (zip/xlsx via package extensions)
 #
 # Generic block parser (`parse_io`) plus source-specific recipes (`parse_icio`,
@@ -51,26 +57,21 @@ end
 
 # Extension entry points — real methods live in ext/ and override these.
 _parse_zip_io(path; kwargs...) =
-    error("Parsing zipped IO archives requires the ZipFile package. " *
-          "Run `]add ZipFile` and `using ZipFile` to enable it.")
+    throw(ArgumentError("parse_io: parsing zipped IO archives requires the ZipFile package — run `]add ZipFile` and `using ZipFile`."))
 _parse_xlsx_io(path; kwargs...) =
-    error("Parsing Excel IO tables requires the XLSX package. " *
-          "Run `]add XLSX` and `using XLSX` to enable it.")
+    throw(ArgumentError("parse_io: parsing Excel IO tables requires the XLSX package — run `]add XLSX` and `using XLSX`."))
 
 # Read a zip member as text (ICIO labeled CSVs). Overridden by ZipFile extension.
 _zip_member_text(path; member::AbstractString="", max_uncompressed::Integer=1_000_000_000) =
-    error("Reading zip members requires the ZipFile package. " *
-          "Run `]add ZipFile` and `using ZipFile` to enable it.")
+    throw(ArgumentError("parse_io: reading zip members requires the ZipFile package — run `]add ZipFile` and `using ZipFile`."))
 
 # List member names in a zip archive. Overridden by ZipFile extension.
 _zip_member_names(path) =
-    error("Listing zip members requires the ZipFile package. " *
-          "Run `]add ZipFile` and `using ZipFile` to enable it.")
+    throw(ArgumentError("parse_io: listing zip members requires the ZipFile package — run `]add ZipFile` and `using ZipFile`."))
 
 # Raw used-range matrix from an Excel sheet (mixed Any cells). Overridden by XLSX.
 _xlsx_sheet_matrix(path; sheet=1) =
-    error("Reading Excel sheets requires the XLSX package. " *
-          "Run `]add XLSX` and `using XLSX` to enable it.")
+    throw(ArgumentError("parse_io: reading Excel sheets requires the XLSX package — run `]add XLSX` and `using XLSX`."))
 
 
 # ══════════════════════════════════════════════════════════════════════════════

@@ -134,8 +134,10 @@ function estimate_statespace(build::Function, θ0::AbstractVector, y;
     ykern = Matrix{T}(permutedims(ydat))
     θ0v = collect(T.(θ0))
     nll = θ -> -_ss_loglik_from_build(build, θ, ykern; init_mode=init_mode, kappa=kappa)
-    res = Optim.optimize(nll, θ0v, Optim.LBFGS(),
-                         Optim.Options(iterations=iterations, g_tol=T(g_tol)))
+    res = _suppress_warnings() do
+        Optim.optimize(nll, θ0v, Optim.LBFGS(),
+                       Optim.Options(iterations=iterations, g_tol=T(g_tol)))
+    end
     θ̂ = Optim.minimizer(res)
     converged = Optim.converged(res)
     spec = _ss_from_namedtuple(build(θ̂); init_mode=init_mode, kappa=kappa)
@@ -144,6 +146,8 @@ function estimate_statespace(build::Function, θ0::AbstractVector, y;
     names = display_names !== nothing ? collect(String.(display_names)) :
             (param_names !== nothing ? collect(String.(param_names)) :
              ["θ$i" for i in 1:length(θ̂)])
+    converged || _warn_nonconvergence("estimate_statespace", Optim.iterations(res), iterations;
+                                      metric=Optim.minimum(res))
     return _ss_assemble(spec, ydat, fit, θ_disp, names, build, converged, :mle)
 end
 
@@ -235,8 +239,10 @@ function estimate_tvp_reg(y, X::AbstractMatrix; intercept::Bool=true,
 
     ll_of = θ -> _tvp_loglik(ydat[:, 1], Xf, θ, Tt, Rr; kappa=kappa)
     nll = θ -> -ll_of(θ)
-    res = Optim.optimize(nll, θ0, Optim.LBFGS(),
-                         Optim.Options(iterations=iterations, g_tol=g_tol))
+    res = _suppress_warnings() do
+        Optim.optimize(nll, θ0, Optim.LBFGS(),
+                       Optim.Options(iterations=iterations, g_tol=g_tol))
+    end
     θ̂ = Optim.minimizer(res)
     converged = Optim.converged(res)
 
@@ -246,6 +252,8 @@ function estimate_tvp_reg(y, X::AbstractMatrix; intercept::Bool=true,
     spec = StateSpaceModel(Xf[1:1, :], Hh, Tt, Qq; R=Rr, init_mode=init_mode, kappa=kappa)
     θ_disp = exp.(θ̂)
     names = vcat("σ²_ε", ["σ²_η[$(j)]" for j in 1:k])
+    converged || _warn_nonconvergence("estimate_tvp_reg", Optim.iterations(res), iterations;
+                                      metric=Optim.minimum(res))
     return _ss_assemble(spec, ydat, fit, θ_disp, names, nothing, converged, :mle)
 end
 

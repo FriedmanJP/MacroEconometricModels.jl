@@ -703,7 +703,9 @@ function intermediary_steady_state(sys::IntermediarySystem{T};
     end
 
     pe = pe_last[]
-    pe === nothing && throw(ErrorException("intermediary_steady_state: no PE evaluate"))
+    pe === nothing && throw(ConvergenceError(
+        "intermediary_steady_state: partial-equilibrium bank problem did not produce a valid evaluation over bracket [$lo, $hi] — widen r_bounds or verify calibration.";
+        iters=it, max_iter=max_iter))
     d = d_last[]
     aggs = _agg_from_policy(pe.l_policy, sys.grid.grids[1], d, sys.Z, sys.alpha)
     return IntermediarySteadyState{T}(
@@ -841,12 +843,19 @@ function Base.show(io::IO, ss::IntermediarySteadyState{T}) where {T}
 end
 
 function report(io::IO, ss::IntermediarySteadyState{T}) where {T}
-    println(io, "IntermediarySteadyState{$T}")
-    println(io, "  Converged            ", ss.converged ? "Yes" : "No")
-    println(io, "  Iterations           ", ss.iterations)
-    println(io, "  r^k                  ", ss.prices[:rk])
-    println(io, "  L                    ", ss.aggregates[:L])
-    println(io, "  Excess demand        ", ss.excess_demand)
+    spec = Any[
+        "Converged"     _yesno(ss.converged);
+        "Iterations"    ss.iterations;
+        "rᵏ"            _fmt(ss.prices[:rk]; digits=6);
+        "L"             _fmt(ss.aggregates[:L]);
+        "Leverage"      _fmt(get(ss.aggregates, :leverage, T(NaN)));
+        "Excess demand" _fmt(ss.excess_demand; digits=6);
+    ]
+    _pretty_table(io, spec;
+        title="Intermediary Steady State (Bewley Banks)",
+        column_labels=["", ""],
+        alignment=[:l, :r])
+    return nothing
 end
 report(ss::IntermediarySteadyState) = report(stdout, ss)
 

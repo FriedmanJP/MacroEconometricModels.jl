@@ -302,7 +302,7 @@ end
         d1q, d2q = M._x13_period_to_daterange((2020, 1), 1, 4)
         @test d1q == Date(2020, 1, 1) && month(d2q) == 3
 
-        @test_throws ErrorException M._x13_period_to_daterange((2020, 1), 1, 7)
+        @test_throws ArgumentError M._x13_period_to_daterange((2020, 1), 1, 7)
     end
 
     @testset "trading day" begin

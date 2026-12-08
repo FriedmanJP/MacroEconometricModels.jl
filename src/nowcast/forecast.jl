@@ -54,7 +54,8 @@ function nowcast(model::NowcastDFM{T}; target_var::Union{Int,Nothing}=nothing) w
     end
     fc_val = dot(model.C[tv, :], x_fc) * model.Wx[tv] + model.Mx[tv]
 
-    NowcastResult{T}(model, model.X_sm, tv, now_val, fc_val, :dfm)
+    dts = model.dates === nothing ? nothing : copy(model.dates)
+    NowcastResult{T}(model, model.X_sm, tv, now_val, fc_val, :dfm, dts)
 end
 
 function nowcast(model::NowcastBVAR{T}; target_var::Union{Int,Nothing}=nothing) where {T}
@@ -77,7 +78,8 @@ function nowcast(model::NowcastBVAR{T}; target_var::Union{Int,Nothing}=nothing) 
     y_fc = model.beta' * x_lag
     fc_val = y_fc[tv]
 
-    NowcastResult{T}(model, model.X_sm, tv, now_val, fc_val, :bvar)
+    dts = model.dates === nothing ? nothing : copy(model.dates)
+    NowcastResult{T}(model, model.X_sm, tv, now_val, fc_val, :bvar, dts)
 end
 
 function nowcast(model::NowcastBridge{T}; target_var::Union{Int,Nothing}=nothing) where {T}
@@ -97,7 +99,8 @@ function nowcast(model::NowcastBridge{T}; target_var::Union{Int,Nothing}=nothing
         now_val
     end
 
-    NowcastResult{T}(model, model.X_sm, tv, now_val, fc_val, :bridge)
+    dts = model.dates === nothing ? nothing : copy(model.dates)
+    NowcastResult{T}(model, model.X_sm, tv, now_val, fc_val, :bridge, dts)
 end
 
 # =============================================================================

@@ -209,9 +209,11 @@ m.variance_ratio            # long-run share of total variance variation
 """
 function estimate_garch_midas(r::AbstractVector, x_lf::AbstractVector;
                               K::Int=12, m_freq::Int,
-                              rv::Symbol=:macro, span::Symbol=:fixed)
+                              rv::Symbol=:macro, span::Symbol=:fixed,
+                              max_iter::Int=1000)
     K >= 2 || throw(ArgumentError("K must be ≥ 2 (Beta MIDAS weights), got K=$K"))
     m_freq >= 1 || throw(ArgumentError("m_freq must be ≥ 1, got $m_freq"))
+    max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     r_full = Vector{Float64}(r)
     x_full = Vector{Float64}(x_lf)
     length(r_full) >= 20 || throw(ArgumentError("need at least 20 observations, got $(length(r_full))"))
@@ -229,13 +231,14 @@ function estimate_garch_midas(r::AbstractVector, x_lf::AbstractVector;
     wt0 = log(2.0)                 # w = 1 + exp(w̃) = 3 (moderate decay)
     p0 = _sanitize_init_params([mu0, log(a0), log(b0), m0, th0, wt0])
 
+    nm_iters = max_iter >= 1000 ? 3 * max_iter : max_iter
     obj = p -> _garch_midas_negloglik(p, r_ret, Z, K)
     res1 = Optim.optimize(obj, p0, Optim.NelderMead(),
-                          Optim.Options(iterations=3000, show_trace=false))
+                          Optim.Options(iterations=nm_iters, show_trace=false))
     # The long-run MIDAS weight `w` sits on a near-flat ridge, so LBFGS's gradient
     # criterion can stall just shy of tolerance; accept an f/x-based stationary point
     # too so a genuinely-flat direction still counts as converged.
-    lbfgs_opts = Optim.Options(iterations=1000, g_tol=1e-7,
+    lbfgs_opts = Optim.Options(iterations=max_iter, g_tol=1e-7,
                                f_reltol=1e-11, x_reltol=1e-10, show_trace=false)
     res2 = Optim.optimize(obj, Optim.minimizer(res1), Optim.LBFGS(), lbfgs_opts)
     res = Optim.optimize(obj, Optim.minimizer(res2), Optim.LBFGS(), lbfgs_opts)
@@ -267,10 +270,13 @@ function estimate_garch_midas(r::AbstractVector, x_lf::AbstractVector;
         fill(NaN, 6, 6)
     end
 
+    iters = Optim.iterations(res)
+    converged || _warn_nonconvergence("estimate_garch_midas", iters, max_iter; metric=loglik)
+
     GarchMidasModel{Float64}(r_full, x_full, mu, alpha, beta, m_const, theta, w,
                              phi, tau, g, sigma2, ret_idx, resid, std_resid, vr,
                              K, m_freq, n_blocks, rv, span, loglik, aic_val, bic_val,
-                             :qmle, converged, Optim.iterations(res), param_vcov)
+                             :qmle, converged, iters, param_vcov)
 end
 
 # convenience: realized-variance driver (no exogenous x_lf needed)
@@ -281,8 +287,9 @@ Convenience method with the long-run component driven by realized variance
 computed from `r` itself (no exogenous low-frequency series).
 """
 function estimate_garch_midas(r::AbstractVector; K::Int=12, m_freq::Int,
-                              rv::Symbol=:realized, span::Symbol=:fixed)
-    estimate_garch_midas(r, Float64[]; K=K, m_freq=m_freq, rv=rv, span=span)
+                              rv::Symbol=:realized, span::Symbol=:fixed,
+                              max_iter::Int=1000)
+    estimate_garch_midas(r, Float64[]; K=K, m_freq=m_freq, rv=rv, span=span, max_iter=max_iter)
 end
 
 # =============================================================================

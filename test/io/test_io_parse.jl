@@ -20,7 +20,7 @@ using MacroEconometricModels: _parse_csv_io
     catch e
         e
     end
-    @test err isa ErrorException
+    @test err isa ArgumentError
     @test occursin("ZipFile", sprint(showerror, err))
 
     # parsing a .xlsx without XLSX loaded errors helpfully (runs before the
@@ -31,7 +31,7 @@ using MacroEconometricModels: _parse_csv_io
     catch e
         e
     end
-    @test err2 isa ErrorException
+    @test err2 isa ArgumentError
     @test occursin("XLSX", sprint(showerror, err2))
 
     # tsv via delim + the n_fd default

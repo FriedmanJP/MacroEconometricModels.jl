@@ -40,7 +40,7 @@ function plot_result(f::FEVD{T};
                               keys=["s$j" for j in 1:n_shocks])
 
         js = _render_area_js(id, data_json, s_json;
-                             xlabel="Horizon", ylabel="Proportion")
+                             integer_x=true, xlabel="Horizon", ylabel="Proportion")
         push!(panels, _PanelSpec(id, ptitle, js))
     end
 
@@ -155,7 +155,7 @@ function plot_result(f::LPFEVD{T};
                               keys=["s$j" for j in 1:n_shocks])
 
         js = _render_area_js(id, data_json, s_json;
-                             xlabel="Horizon", ylabel="Proportion")
+                             integer_x=true, xlabel="Horizon", ylabel="Proportion")
         push!(panels, _PanelSpec(id, ptitle, js))
     end
 

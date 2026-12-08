@@ -147,4 +147,11 @@ using Random
             @test all(eigs .> -1e-10)  # PD (up to numerical precision)
         end
     end
+
+    @testset "DIAG-05 Gibbs MCMC health & boundary check" begin
+        rng = Xoshiro(139)
+        @test_logs (:warn, r"MCMC convergence diagnostics") match_mode=:any estimate_bvar(
+            Y, p; n_draws=20, burnin=5, sampler=:gibbs, rng=rng)
+        @test_nowarn estimate_bvar(Y, p; n_draws=20, sampler=:direct, rng=Xoshiro(140))
+    end
 end

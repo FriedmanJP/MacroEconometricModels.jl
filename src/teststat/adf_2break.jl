@@ -47,11 +47,14 @@ function adf_2break_test(y::AbstractVector{T};
                           model::Symbol=:level,
                           lags::Union{Int,Symbol}=:aic,
                           max_lags::Union{Int,Nothing}=nothing,
-                          trim::Real=0.10) where {T<:AbstractFloat}
+                          trim::Real=0.10,
+                          dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     model in (:level, :both) || throw(ArgumentError("model must be :level or :both"))
 
     n = length(y)
     n < 50 && throw(ArgumentError("Need at least 50 observations, got $n"))
+    _validate_data(y, "y")
+    _validate_nonconstant_series(y, "adf_2break_test")
 
     max_p = isnothing(max_lags) ? floor(Int, 12 * (n / 100)^0.25) : max_lags
 
@@ -78,13 +81,18 @@ function adf_2break_test(y::AbstractVector{T};
         end
     end
 
+    isinf(min_stat) && throw(SingularSystemError(
+        "adf_2break_test: all candidate break/lag regressions produced singular design matrices";
+        cond=Inf))
+
     nobs = n - 1 - best_lags_used
     cv_row = _adf_2break_cv_row(model, n)
     cv = _cv_dict(cv_row, T)
     pval = _break_test_pvalue(min_stat, cv_row)
 
-    ADF2BreakResult(min_stat, pval, best_tb1, best_tb2,
-                    T(best_tb1) / n, T(best_tb2) / n, best_lags_used, model, cv, nobs)
+    ADF2BreakResult{T}(min_stat, pval, best_tb1, best_tb2,
+                       T(best_tb1) / n, T(best_tb2) / n, best_lags_used, model, cv, nobs,
+                       dates === nothing ? nothing : copy(dates))
 end
 
 function _adf_2break_at(y::AbstractVector{T}, dy::AbstractVector{T}, tb1::Int, tb2::Int,
@@ -127,10 +135,12 @@ function _adf_2break_at(y::AbstractVector{T}, dy::AbstractVector{T}, tb1::Int, t
             X = X_base
         end
 
+        nobs <= size(X, 2) && continue
         XtX = X'X
         cond(XtX) > 1e12 && continue
 
-        B = XtX \ (X'Y)
+        B = _singular_guard(() -> XtX \ (X'Y), XtX, "adf_2break_test",
+                            "design matrix is singular in two-break ADF regression")
         resid_vec = Y - X * B
         sigma2 = sum(resid_vec.^2) / (nobs - size(X, 2))
 
@@ -143,12 +153,16 @@ function _adf_2break_at(y::AbstractVector{T}, dy::AbstractVector{T}, tb1::Int, t
 
             if ic < best_ic
                 best_ic = ic
-                se = sqrt.(max.(sigma2 * diag(inv(XtX)), zero(T)))
+                XtX_inv = _singular_guard(() -> inv(XtX), XtX, "adf_2break_test",
+                                          "Gram matrix is singular in two-break ADF regression")
+                se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
                 best_stat = se[gamma_idx] > zero(T) ? B[gamma_idx] / se[gamma_idx] : T(Inf)
                 best_p = p
             end
         else
-            se = sqrt.(max.(sigma2 * diag(inv(XtX)), zero(T)))
+            XtX_inv = _singular_guard(() -> inv(XtX), XtX, "adf_2break_test",
+                                      "Gram matrix is singular in two-break ADF regression")
+            se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
             best_stat = se[gamma_idx] > zero(T) ? B[gamma_idx] / se[gamma_idx] : T(Inf)
             best_p = p
         end

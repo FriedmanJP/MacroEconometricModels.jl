@@ -431,7 +431,8 @@ function historical_decomposition(post::BayesianDSGE{T}, data::AbstractMatrix,
                                            states=states, measurement_error=measurement_error,
                                            rng=rng, threaded=threaded)
         else
-            error("Unsupported solution type $(typeof(mode_sol)) for mode_only HD")
+            throw(ArgumentError(
+                "historical_decomposition: unsupported solution type $(typeof(mode_sol)) for mode_only=true — expected DSGESolution or PerturbationSolution."))
         end
         # Re-wrap with Bayesian mode method tag
         return HistoricalDecomposition{T}(
@@ -544,7 +545,9 @@ function historical_decomposition(post::BayesianDSGE{T}, data::AbstractMatrix,
     end
 
     n_valid = length(all_contributions)
-    n_valid == 0 && error("All posterior draws failed to produce valid historical decompositions")
+    n_valid == 0 && throw(ConvergenceError(
+        "historical_decomposition: all $n_sim posterior draws failed to produce valid historical decompositions — inspect posterior parameter support or solver convergence.";
+        iters=n_sim))
 
     # =========================================================================
     # Compute quantiles and point estimates across valid draws

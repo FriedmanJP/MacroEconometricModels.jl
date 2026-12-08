@@ -73,10 +73,13 @@ function estimate_did(pd::PanelData{T}, outcome::Union{String,Symbol},
                       conf_level::Real=DEFAULT_CI_MICRO,
                       n_boot::Int=200,
                       base_period::Symbol=:varying,
+                      collinearity::Symbol=:omit,
                       seed::Union{Integer,Nothing}=nothing,
                       rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     _validate_conf_level(conf_level)
+    collinearity in (:omit, :error) || throw(ArgumentError(
+        "estimate_did: collinearity must be :omit or :error, got :$collinearity."))
     # Validate inputs
     outcome_col = _resolve_varindex(pd, outcome)
     treat_col = _resolve_varindex(pd, treatment)
@@ -89,30 +92,35 @@ function estimate_did(pd::PanelData{T}, outcome::Union{String,Symbol},
     horizon >= 0 || throw(ArgumentError("horizon must be non-negative"))
     leads >= 0 || throw(ArgumentError("leads must be non-negative"))
 
+    # Automatic listwise NaN exclusion (#980)
+    pd_clean, _ = _panel_listwise_filter(pd, unique(vcat([outcome_col, treat_col], cov_cols));
+                                         caller="estimate_did")
+
     result = if method == :twfe
-        _estimate_twfe(pd, outcome_col, treat_col;
+        _estimate_twfe(pd_clean, outcome_col, treat_col;
                        leads=leads, horizon=horizon,
                        covariate_cols=cov_cols,
                        control_group=control_group,
-                       cluster=cluster, conf_level=conf_level)
+                       cluster=cluster, conf_level=conf_level,
+                       collinearity=collinearity)
     elseif method == :callaway_santanna
-        _estimate_callaway_santanna(pd, outcome_col, treat_col;
+        _estimate_callaway_santanna(pd_clean, outcome_col, treat_col;
                                     leads=leads, horizon=horizon,
                                     control_group=control_group,
                                     cluster=cluster, conf_level=conf_level,
                                     base_period=base_period)
     elseif method == :sun_abraham
-        _estimate_sun_abraham(pd, outcome_col, treat_col;
+        _estimate_sun_abraham(pd_clean, outcome_col, treat_col;
                               leads=leads, horizon=horizon,
                               control_group=control_group,
                               cluster=cluster, conf_level=conf_level)
     elseif method == :bjs
-        _estimate_bjs(pd, outcome_col, treat_col;
+        _estimate_bjs(pd_clean, outcome_col, treat_col;
                       leads=leads, horizon=horizon,
                       control_group=control_group,
                       cluster=cluster, conf_level=conf_level)
     elseif method == :did_multiplegt
-        _estimate_did_multiplegt(pd, outcome_col, treat_col;
+        _estimate_did_multiplegt(pd_clean, outcome_col, treat_col;
                                  leads=leads, horizon=horizon,
                                  control_group=control_group,
                                  conf_level=conf_level, n_boot=n_boot, rng=rng)

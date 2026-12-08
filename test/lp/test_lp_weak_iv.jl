@@ -293,4 +293,14 @@ end
     @test all(s2[e] > 1e-3 for e in 1:length(s2) if e != m.shock_var)
 end
 
+@testset "DIAG-05 (#982) estimate_lp_iv emits weak-IV warning with horizon range" begin
+    rng = Random.Xoshiro(9824)
+    T_obs = 150
+    Y = randn(rng, T_obs, 2)
+    Z_uncorr = randn(rng, T_obs, 1)
+    m = @test_logs (:warn, r"weak instruments.*h ="i) match_mode=:any estimate_lp_iv(
+        Y, 1, Z_uncorr, 3; lags=2)
+    @test any(<(10.0), m.first_stage_F)
+end
+
 end  # @testset "LP-IV weak-instrument-robust inference"

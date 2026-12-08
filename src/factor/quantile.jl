@@ -897,20 +897,22 @@ function _qfm_se_bootstrap(X_proc::Matrix{T}, F_hat::Matrix{T}, Λ_hat::Matrix{T
         X_pool = [Matrix{T}(undef, T_obs, N) for _ in 1:n_workers]
         Xt_pool = [Matrix{T}(undef, N, T_obs) for _ in 1:n_workers]
         base, rem = divrem(n_boot, n_workers)
-        Threads.@threads for c in 1:n_workers
-            X_b = X_pool[c]
-            X_bt = Xt_pool[c]
-            start_b = (c - 1) * base + min(c - 1, rem) + 1
-            len_b = base + (c <= rem ? 1 : 0)
-            for b in start_b:(start_b + len_b - 1)
-                _run_boot_rep!(b, X_b, X_bt)
+        _with_single_blas_thread() do
+            Threads.@threads for c in 1:n_workers
+                local X_w = X_pool[c]
+                local X_wt = Xt_pool[c]
+                start_b = (c - 1) * base + min(c - 1, rem) + 1
+                len_b = base + (c <= rem ? 1 : 0)
+                for b in start_b:(start_b + len_b - 1)
+                    _run_boot_rep!(b, X_w, X_wt)
+                end
             end
         end
     else
-        X_b = Matrix{T}(undef, T_obs, N)
-        X_bt = Matrix{T}(undef, N, T_obs)
+        X_b_ser = Matrix{T}(undef, T_obs, N)
+        X_bt_ser = Matrix{T}(undef, N, T_obs)
         for b in 1:n_boot
-            _run_boot_rep!(b, X_b, X_bt)
+            _run_boot_rep!(b, X_b_ser, X_bt_ser)
         end
     end
 
@@ -1167,6 +1169,8 @@ function estimate_qfm(X::AbstractMatrix{T}, r::Int, tau::Real=0.5;
                               n_boot=n_boot,
                               rng=rng,
                               seed=seed)
+    model.converged || _warn_nonconvergence(
+        "estimate_qfm", model.iterations, max_iter; metric=model.objective)
     return model
 end
 
@@ -1545,7 +1549,7 @@ function ic_criteria_qfm(X::AbstractMatrix{T}, r_max::Int, tau::Real=0.5;
     X_proc = std_flag ? _qfm_standardize(X_orig, rob_flag)[1] : X_orig
 
     # Fit r_max model once for rank-minimization & k = r_max check loss
-    qfm_max = estimate_qfm(X_orig, r_max, tau_T; method=method, fit_kw..., se=:none)
+    qfm_max = _suppress_warnings(() -> estimate_qfm(X_orig, r_max, tau_T; method=method, fit_kw..., se=:none))
     sigma_sq = copy(qfm_max.sigma_sq)
 
     L_NT = min(sqrt(T(N)), sqrt(T(T_obs)))
@@ -1567,7 +1571,7 @@ function ic_criteria_qfm(X::AbstractMatrix{T}, r_max::Int, tau::Real=0.5;
 
     for k in 1:r_max
         qfm_k = k < r_max ?
-            estimate_qfm(X_orig, k, tau_T; method=method, fit_kw..., se=:none) :
+            _suppress_warnings(() -> estimate_qfm(X_orig, k, tau_T; method=method, fit_kw..., se=:none)) :
             qfm_max
         best_obj = qfm_k.objective
         best_F = qfm_k.factors
@@ -2441,21 +2445,18 @@ function _qfm_grid_constancy_core(m1::QuantileFactorModel{T}, m2::QuantileFactor
     std_flag = m1.standardized
     X_proc = std_flag ? _qfm_standardize(X_orig, true)[1] : X_orig
 
-    # Precompute PCA decomposition for wild-panel bootstrap
-    M_pca = Matrix{T}(undef, 0, 0)
-    E_pca = Matrix{T}(undef, 0, 0)
-    if bootstrap === :wild
+    # Precompute PCA decomposition for wild-panel bootstrap (single assignment -> zero Core.Box)
+    M_pca, E_pca = if bootstrap === :wild
         r_pca = min(max(r1, r2), min(T_obs, N))
         pca_ref = estimate_factors(X_proc, r_pca; standardize=false)
-        M_pca = pca_ref.factors * pca_ref.loadings'
-        E_pca = X_proc - M_pca
+        m_mat = pca_ref.factors * pca_ref.loadings'
+        (m_mat, X_proc - m_mat)
+    else
+        (Matrix{T}(undef, 0, 0), Matrix{T}(undef, 0, 0))
     end
 
     method_b = m1.method
-    h_b = zero(T)
-    if method_b === :smoothed_iqr
-        h_b = _qfm_smooth_bandwidth(X_proc, F1, :auto)
-    end
+    h_b = method_b === :smoothed_iqr ? _qfm_smooth_bandwidth(X_proc, F1, :auto) : zero(T)
     tol_eff = max(T(tol), T(10) * eps(T))
     sqrt_T = sqrt(T(T_obs))
 
@@ -2513,21 +2514,23 @@ function _qfm_grid_constancy_core(m1::QuantileFactorModel{T}, m2::QuantileFactor
         F1_pool = [Matrix{T}(undef, T_obs, r1) for _ in 1:n_workers]
         F2_pool = [Matrix{T}(undef, T_obs, r2) for _ in 1:n_workers]
         base, rem = divrem(n_boot, n_workers)
-        Threads.@threads for c in 1:n_workers
-            start_b = (c - 1) * base + min(c - 1, rem) + 1
-            len_b = base + (c <= rem ? 1 : 0)
-            for b in start_b:(start_b + len_b - 1)
-                _run_boot!(b, X_pool[c], Xt_pool[c], idx_pool[c], F1_pool[c], F2_pool[c])
+        _with_single_blas_thread() do
+            Threads.@threads for c in 1:n_workers
+                start_b = (c - 1) * base + min(c - 1, rem) + 1
+                len_b = base + (c <= rem ? 1 : 0)
+                for b in start_b:(start_b + len_b - 1)
+                    _run_boot!(b, X_pool[c], Xt_pool[c], idx_pool[c], F1_pool[c], F2_pool[c])
+                end
             end
         end
     else
-        X_b = Matrix{T}(undef, T_obs, N)
-        X_bt = Matrix{T}(undef, N, T_obs)
-        idx = Vector{Int}(undef, T_obs)
-        F1_init = Matrix{T}(undef, T_obs, r1)
-        F2_init = Matrix{T}(undef, T_obs, r2)
+        X_b_ser = Matrix{T}(undef, T_obs, N)
+        X_bt_ser = Matrix{T}(undef, N, T_obs)
+        idx_ser = Vector{Int}(undef, T_obs)
+        F1_init_ser = Matrix{T}(undef, T_obs, r1)
+        F2_init_ser = Matrix{T}(undef, T_obs, r2)
         for b in 1:n_boot
-            _run_boot!(b, X_b, X_bt, idx, F1_init, F2_init)
+            _run_boot!(b, X_b_ser, X_bt_ser, idx_ser, F1_init_ser, F2_init_ser)
         end
     end
 

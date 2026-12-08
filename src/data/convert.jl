@@ -72,13 +72,30 @@ end
 # Multivariate dispatch wrappers (TimeSeriesData → Matrix)
 # =============================================================================
 
+_ts_dates(d::TimeSeriesData) = isempty(d.dates) ? nothing : copy(d.dates)
+
 # VAR
 estimate_var(d::TimeSeriesData, p::Int; kwargs...) =
-    estimate_var(to_matrix(d), p; varnames=d.varnames, kwargs...)
+    estimate_var(to_matrix(d), p; varnames=d.varnames, dates=_ts_dates(d), kwargs...)
 
 # VECM
 estimate_vecm(d::TimeSeriesData, p::Int; kwargs...) =
-    estimate_vecm(to_matrix(d), p; varnames=d.varnames, kwargs...)
+    estimate_vecm(to_matrix(d), p; varnames=d.varnames, dates=_ts_dates(d), kwargs...)
+
+# ARDL
+estimate_ardl(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
+    estimate_ardl(to_vector(y), to_matrix(X); xnames=X.varnames, yname=y.varnames[1],
+                  dates=_ts_dates(y), kwargs...)
+estimate_ardl(y::TimeSeriesData, X::AbstractMatrix; kwargs...) =
+    estimate_ardl(to_vector(y), X; yname=y.varnames[1], dates=_ts_dates(y), kwargs...)
+estimate_ardl(y::TimeSeriesData, x::AbstractVector; kwargs...) =
+    estimate_ardl(to_vector(y), x; yname=y.varnames[1], dates=_ts_dates(y), kwargs...)
+
+# MIDAS
+estimate_midas(y_lf::TimeSeriesData, X_hf::TimeSeriesData; kwargs...) =
+    estimate_midas(to_vector(y_lf), to_vector(X_hf); dates=_ts_dates(y_lf), kwargs...)
+estimate_midas(y_lf::TimeSeriesData, X_hf::AbstractVector; kwargs...) =
+    estimate_midas(to_vector(y_lf), X_hf; dates=_ts_dates(y_lf), kwargs...)
 
 # BVAR
 estimate_bvar(d::TimeSeriesData, p::Int; kwargs...) =
@@ -186,7 +203,7 @@ estimate_tv_gdfm(d::TimeSeriesData, q::Int; kwargs...) =
     estimate_tv_gdfm(to_matrix(d), q; varnames=d.varnames, kwargs...)
 
 nowcast_gdfm(gdfm::GeneralizedDynamicFactorModel, d::TimeSeriesData, h::Int=0; kwargs...) =
-    nowcast_gdfm(gdfm, to_matrix(d), h; kwargs...)
+    nowcast_gdfm(gdfm, to_matrix(d), h; dates=_ts_dates(d), kwargs...)
 
 dsge_var_logml(prior::DSGEVARPrior, d::TimeSeriesData) =
     dsge_var_logml(prior, to_matrix(d))
@@ -253,16 +270,75 @@ johansen_test(d::TimeSeriesData, p::Int; kwargs...) =
 
 # ARIMA family
 estimate_ar(d::TimeSeriesData, p::Int; kwargs...) =
-    estimate_ar(to_vector(d), p; kwargs...)
+    estimate_ar(to_vector(d), p; dates=_ts_dates(d), kwargs...)
 
 estimate_ma(d::TimeSeriesData, q::Int; kwargs...) =
-    estimate_ma(to_vector(d), q; kwargs...)
+    estimate_ma(to_vector(d), q; dates=_ts_dates(d), kwargs...)
 
 estimate_arma(d::TimeSeriesData, p::Int, q::Int; kwargs...) =
-    estimate_arma(to_vector(d), p, q; kwargs...)
+    estimate_arma(to_vector(d), p, q; dates=_ts_dates(d), kwargs...)
 
 estimate_arima(d::TimeSeriesData, p::Int, dd::Int, q::Int; kwargs...) =
-    estimate_arima(to_vector(d), p, dd, q; kwargs...)
+    estimate_arima(to_vector(d), p, dd, q; dates=_ts_dates(d), kwargs...)
+
+estimate_sarima(d::TimeSeriesData, p::Int, dd::Int, q::Int, P::Int, D::Int, Q::Int, s::Int; kwargs...) =
+    estimate_sarima(to_vector(d), p, dd, q, P, D, Q, s; dates=_ts_dates(d), kwargs...)
+
+auto_sarima(d::TimeSeriesData, s::Int; kwargs...) =
+    auto_sarima(to_vector(d), s; dates=_ts_dates(d), kwargs...)
+
+estimate_arfima(d::TimeSeriesData, p::Int, q::Int; kwargs...) =
+    estimate_arfima(to_vector(d), p, q; dates=_ts_dates(d), kwargs...)
+
+# Nonlinear time-series models
+function estimate_threshold(y::TimeSeriesData, X::AbstractMatrix, q::AbstractVector; kwargs...)
+    m = estimate_threshold(to_vector(y), X, q; kwargs...)
+    dts = _ts_dates(y)
+    dts === nothing ? m : _with_dates(m, dts)
+end
+
+function estimate_threshold(y::TimeSeriesData, X::TimeSeriesData, q::TimeSeriesData; kwargs...)
+    m = estimate_threshold(to_vector(y), to_matrix(X), to_vector(q);
+                           xnames=X.varnames, qname=q.varnames[1], kwargs...)
+    dts = _ts_dates(y)
+    dts === nothing ? m : _with_dates(m, dts)
+end
+
+function estimate_setar(d::TimeSeriesData, p::Int, delay=1; kwargs...)
+    m = estimate_setar(to_vector(d), p, delay; kwargs...)
+    dts = _ts_dates(d)
+    dts === nothing ? m : _with_dates(m, dts)
+end
+
+function estimate_star(d::TimeSeriesData, p::Int; kwargs...)
+    m = estimate_star(to_vector(d), p; kwargs...)
+    dts = _ts_dates(d)
+    dts === nothing ? m : _with_dates(m, dts)
+end
+
+function estimate_ms(y::TimeSeriesData, X::AbstractMatrix; kwargs...)
+    m = estimate_ms(to_vector(y), X; kwargs...)
+    dts = _ts_dates(y)
+    dts === nothing ? m : _with_dates(m, dts)
+end
+
+function estimate_ms(y::TimeSeriesData, X::TimeSeriesData; kwargs...)
+    m = estimate_ms(to_vector(y), to_matrix(X); xnames=X.varnames, kwargs...)
+    dts = _ts_dates(y)
+    dts === nothing ? m : _with_dates(m, dts)
+end
+
+function estimate_ms(d::TimeSeriesData; kwargs...)
+    m = estimate_ms(to_vector(d); kwargs...)
+    dts = _ts_dates(d)
+    dts === nothing ? m : _with_dates(m, dts)
+end
+
+function estimate_ms_ar(d::TimeSeriesData, p::Int; kwargs...)
+    m = estimate_ms_ar(to_vector(d), p; yname=d.varnames[1], kwargs...)
+    dts = _ts_dates(d)
+    dts === nothing ? m : _with_dates(m, dts)
+end
 
 # Volatility models
 estimate_arch(d::TimeSeriesData, q::Int; kwargs...) =
@@ -296,7 +372,10 @@ baxter_king(d::TimeSeriesData; kwargs...) =
 boosted_hp(d::TimeSeriesData; kwargs...) =
     boosted_hp(to_vector(d); kwargs...)
 
-# Unit root tests
+x13_filter(d::TimeSeriesData; kwargs...) =
+    x13_filter(to_vector(d); dates=_ts_dates(d), kwargs...)
+
+# Unit root & structural break tests
 adf_test(d::TimeSeriesData; kwargs...) =
     adf_test(to_vector(d); kwargs...)
 
@@ -307,23 +386,47 @@ pp_test(d::TimeSeriesData; kwargs...) =
     pp_test(to_vector(d); kwargs...)
 
 za_test(d::TimeSeriesData; kwargs...) =
-    za_test(to_vector(d); kwargs...)
+    za_test(to_vector(d); dates=_ts_dates(d), kwargs...)
 
 ngperron_test(d::TimeSeriesData; kwargs...) =
     ngperron_test(to_vector(d); kwargs...)
+
+sadf_test(d::TimeSeriesData; kwargs...) =
+    sadf_test(to_vector(d); dates=_ts_dates(d), kwargs...)
+
+gsadf_test(d::TimeSeriesData; kwargs...) =
+    gsadf_test(to_vector(d); dates=_ts_dates(d), kwargs...)
+
+adf_2break_test(d::TimeSeriesData; kwargs...) =
+    adf_2break_test(to_vector(d); dates=_ts_dates(d), kwargs...)
+
+gregory_hansen_test(d::TimeSeriesData; kwargs...) =
+    gregory_hansen_test(to_matrix(d); dates=_ts_dates(d), kwargs...)
+
+andrews_test(d::TimeSeriesData, X::AbstractMatrix; kwargs...) =
+    andrews_test(to_vector(d), X; dates=_ts_dates(d), kwargs...)
+
+andrews_test(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
+    andrews_test(to_vector(y), to_matrix(X); dates=_ts_dates(y), kwargs...)
+
+bai_perron_test(d::TimeSeriesData, X::AbstractMatrix; kwargs...) =
+    bai_perron_test(to_vector(d), X; dates=_ts_dates(d), kwargs...)
+
+bai_perron_test(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
+    bai_perron_test(to_vector(y), to_matrix(X); dates=_ts_dates(y), kwargs...)
 
 # =============================================================================
 # Nowcast dispatch wrappers (TimeSeriesData → Matrix)
 # =============================================================================
 
 nowcast_dfm(d::TimeSeriesData, nM::Int, nQ::Int; kwargs...) =
-    nowcast_dfm(to_matrix(d), nM, nQ; kwargs...)
+    nowcast_dfm(to_matrix(d), nM, nQ; dates=_ts_dates(d), kwargs...)
 
 nowcast_bvar(d::TimeSeriesData, nM::Int, nQ::Int; kwargs...) =
-    nowcast_bvar(to_matrix(d), nM, nQ; kwargs...)
+    nowcast_bvar(to_matrix(d), nM, nQ; dates=_ts_dates(d), kwargs...)
 
 nowcast_bridge(d::TimeSeriesData, nM::Int, nQ::Int; kwargs...) =
-    nowcast_bridge(to_matrix(d), nM, nQ; kwargs...)
+    nowcast_bridge(to_matrix(d), nM, nQ; dates=_ts_dates(d), kwargs...)
 
 # =============================================================================
 # Bayesian DSGE dispatch wrapper (TimeSeriesData → Matrix)
@@ -345,7 +448,7 @@ function estimate_reg(d::CrossSectionData{T}, depvar::Symbol,
     any(isnothing, X_cols) && throw(ArgumentError("Variable not found in $(d.varnames)"))
     X = hcat(ones(T, d.N_obs), d.data[:, X_cols])
     names = ["(Intercept)"; String.(indepvars)]
-    estimate_reg(y, X; varnames=names, kwargs...)
+    estimate_reg(y, X; varnames=names, depvar=string(depvar), kwargs...)
 end
 
 function estimate_logit(d::CrossSectionData{T}, depvar::Symbol,
@@ -357,7 +460,7 @@ function estimate_logit(d::CrossSectionData{T}, depvar::Symbol,
     any(isnothing, X_cols) && throw(ArgumentError("Variable not found in $(d.varnames)"))
     X = hcat(ones(T, d.N_obs), d.data[:, X_cols])
     names = ["(Intercept)"; String.(indepvars)]
-    estimate_logit(y, X; varnames=names, kwargs...)
+    estimate_logit(y, X; varnames=names, depvar=string(depvar), kwargs...)
 end
 
 function estimate_probit(d::CrossSectionData{T}, depvar::Symbol,
@@ -369,7 +472,7 @@ function estimate_probit(d::CrossSectionData{T}, depvar::Symbol,
     any(isnothing, X_cols) && throw(ArgumentError("Variable not found in $(d.varnames)"))
     X = hcat(ones(T, d.N_obs), d.data[:, X_cols])
     names = ["(Intercept)"; String.(indepvars)]
-    estimate_probit(y, X; varnames=names, kwargs...)
+    estimate_probit(y, X; varnames=names, depvar=string(depvar), kwargs...)
 end
 
 function estimate_iv(d::CrossSectionData{T}, depvar::Symbol,
@@ -393,7 +496,7 @@ function estimate_iv(d::CrossSectionData{T}, depvar::Symbol,
     # Map endogenous symbols to column indices in X (offset by 1 for intercept)
     endog_idx = [findfirst(==(e), indepvars) + 1 for e in endogenous]  # +1 for intercept
     names = ["(Intercept)"; String.(indepvars)]
-    estimate_iv(y, X, Z; endogenous=endog_idx, varnames=names, kwargs...)
+    estimate_iv(y, X, Z; endogenous=endog_idx, varnames=names, depvar=string(depvar), kwargs...)
 end
 
 # =============================================================================

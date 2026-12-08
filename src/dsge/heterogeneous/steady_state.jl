@@ -241,7 +241,8 @@ function _ha_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
     # r_lo < r_hi and then returned the closest midpoint even when the interval
     # bracketed no root — a spurious rate (#240/H-18). The sign-change check is
     # done below, after the excess closure is defined.
-    @assert r_lo < r_hi "r_bounds must satisfy r_lo < r_hi"
+    r_lo < r_hi || throw(ArgumentError(
+        "compute_steady_state: r_bounds must satisfy r_lo < r_hi, got ($r_lo, $r_hi) — pass an increasing interest-rate bracket."))
 
     n_a = grid.n_points[1]
     n_e = grid.n_income
@@ -355,11 +356,9 @@ function _ha_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
         widen += 1
     end
     if !(res_lo.excess <= zero(T) <= res_hi.excess)
-        error("_ha_steady_state: could not bracket a market-clearing rate after " *
-              "widening r_bounds to ($r_lo, $r_hi) — excess demand K_s − K_d does " *
-              "not change sign (excess(r_lo) = $(res_lo.excess), " *
-              "excess(r_hi) = $(res_hi.excess)). The model may admit no interior " *
-              "stationary equilibrium.")
+        throw(ConvergenceError(
+            "compute_steady_state (HA): could not bracket a market-clearing interest rate after $widen expansions to ($r_lo, $r_hi) (excess(r_lo)=$(res_lo.excess), excess(r_hi)=$(res_hi.excess)) — widen r_bounds or verify calibration admits an interior stationary equilibrium.";
+            iters=widen, max_iter=60))
     end
     warm_c = res_lo.c_pol !== nothing ? res_lo.c_pol : res_hi.c_pol
     warm_V = res_lo.value_fn !== nothing ? res_lo.value_fn :
@@ -395,13 +394,16 @@ function _ha_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
         warm_V = res.value_fn
         excess = res.excess
 
-        _bisect_msg = "Bisection iter $iter: r = $(round(r_mid; digits=6)), " *
-                      "K_s = $(round(res.K_s; digits=4)), K_d = $(round(res.K_d; digits=4)), " *
-                      "excess = $(round(excess; digits=6))"
         if verbose
-            @info _bisect_msg
+            let _bisect_msg = "Bisection iter $iter: r = $(round(r_mid; digits=6)), " *
+                              "K_s = $(round(res.K_s; digits=4)), K_d = $(round(res.K_d; digits=4)), " *
+                              "excess = $(round(excess; digits=6))"
+                with_min_level(() -> @debug(_bisect_msg), Logging.Debug)
+            end
         else
-            @debug _bisect_msg
+            @debug "Bisection iter $iter: r = $(round(r_mid; digits=6)), " *
+                   "K_s = $(round(res.K_s; digits=4)), K_d = $(round(res.K_d; digits=4)), " *
+                   "excess = $(round(excess; digits=6))"
         end
 
         # Store best solution
@@ -518,7 +520,7 @@ function _ha_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
         stat.converged || @warn "compute_steady_state(distribution=:winberry): the " *
             "moment fixed point did not reach its tolerance; treat " *
             "aggregates[:K_winberry] and any :reiter solution built on it as " *
-            "provisional." maxlog = 1
+            "provisional."
     end
 
     # Aiyagari (1994) existence condition. With β(1+r) ≥ 1 an infinite-horizon
@@ -528,7 +530,7 @@ function _ha_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
     if bR >= one(T) - T(1e-10)
         @warn "beta*(1+r) = $bR ≥ 1 at the computed steady state: household wealth " *
               "diverges, so no stationary distribution exists and no finite a_max " *
-              "will produce one. Check beta, the clearing rule, or r_bounds." maxlog = 1
+              "will produce one. Check beta, the clearing rule, or r_bounds."
     end
 
     grid_check === :none ||

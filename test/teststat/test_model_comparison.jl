@@ -363,6 +363,17 @@ end
     @test occursin("Log-likelihood", output)
     @test occursin("Degrees of freedom", output)
     @test occursin("Conclusion", output)
+    @test occursin("H₀", output) && occursin("H₁", output)
+    for (pv, star_tok, lvl_tok) in (
+        (0.003, "***", "1% significance level"),
+        (0.035, "**",  "5% significance level"),
+        (0.080, "*",   "10% significance level"),
+        (0.500, "",    "Fail to reject H₀ at 10% significance level"),
+    )
+        sr = sprint(show, LRTestResult{Float64}(8.0, pv, 2, -100.0, -96.0, 3, 5, 100, 100))
+        @test occursin(lvl_tok, sr)
+        !isempty(star_tok) && @test occursin(star_tok, sr)
+    end
 end
 
 @testset "Display — LM" begin
@@ -379,6 +390,13 @@ end
     @test occursin("P-value", output)
     @test occursin("Score norm", output)
     @test occursin("Conclusion", output)
+    @test occursin("H₀", output) && occursin("H₁", output)
+    for be in (:text, :latex, :html)
+        out_be = with_display_backend(be) do
+            sprint(show, result)
+        end
+        @test !isempty(strip(out_be))
+    end
 end
 
 # =============================================================================

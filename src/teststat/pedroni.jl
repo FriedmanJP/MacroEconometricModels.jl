@@ -32,11 +32,11 @@ References:
 # =============================================================================
 
 """
-Stata/EViews-convention Bartlett long-run variance: uncentered autocovariances
+Standard empirical-econometrics Bartlett long-run variance: uncentered autocovariances
 scaled by `1/n` (NOT `1/(n-j)`) and `nodemean` (assumes `x` already centered).
 Distinct from `_long_run_variance` (which centers via `var(;corrected=false)`);
 the residual-based panel-cointegration statistics require this exact convention
-to reproduce Pedroni's `pco`/Stata `xtcointtest`/`xtwest` reference values.
+to reproduce Pedroni (1999, 2004) and Westerlund (2007) reference values.
 """
 function _stata_lrv(x::AbstractVector{T}, maxlag::Int) where {T<:AbstractFloat}
     n = length(x)

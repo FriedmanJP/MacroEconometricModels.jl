@@ -26,6 +26,7 @@ const TEST_GROUPS = [
     # Group 1: Core & VAR (lightweight tests, many files)
     ("Core & VAR" => [
         "core/test_aqua.jl",
+        "core/test_exceptions.jl",
         "core/test_kalman.jl",
         "core/test_quadrature.jl",
         "var/test_core_var.jl",
@@ -33,6 +34,7 @@ const TEST_GROUPS = [
         "core/test_summary.jl",
         "core/test_tables.jl",
         "core/test_logging.jl",
+        "core/test_diagnostic_lint.jl",
         "core/test_repro.jl",
         "core/test_utils.jl",
         "core/test_edge_cases.jl",
@@ -234,6 +236,9 @@ const TEST_GROUPS = [
         "plotting/test_plot_ngid.jl",       # v1.1.0 (#908): NGID, LL-GMM, Hypothesis & SSVARMA
         "plotting/test_plot_abcd.jl",       # v1.1.0 (#915): ABCD, Invertibility & DSGE-VAR
         "plotting/test_plot_ri.jl",         # v1.1.0 (#923): Rational Inattention & Discrete Choice
+        "plotting/test_plot_new_dispatches.jl", # v1.1.5 (#968): PDES-06 priority plot_result dispatches
+        "plotting/test_plotrule_lint.jl",       # v1.1.5 (#969): PDES-07 plotrule lint gate
+        "plotting/test_static_export.jl",       # v1.1.5 (#960): PX-07 SVG/PNG/PDF export suite
         "dsge/test_dcegm_plot.jl",
     ]),
     # Nonlinear time series (EV-05 threshold/SETAR; EV-06 STAR & EV-07 Markov
@@ -343,6 +348,7 @@ const TEST_GROUPS = [
     ("Display" => [
         "display/test_display_invariants.jl",
         "display/test_display_goldens.jl",
+        "display/test_display_parity.jl",
     ]),
     # Group 12: Policy counterfactuals (CF-01, #381). Later CF tasks append their
     # test files here. Lightest group; ranked last in _expected_rank.

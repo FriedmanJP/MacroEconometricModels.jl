@@ -31,7 +31,7 @@ References:
                         cs_demean=false) -> BreitungPanelResult{T}
 
 Breitung (2000) panel unit root test. `X` is `T×N`; a `PanelData` method is also
-provided. Follows the Stata `xtunitroot breitung` Methods and Formulas.
+provided. Follows the standard Breitung (2000) panel unit-root formulation.
 
 For `deterministic ∈ (:none, :constant)` the statistic is
 `λ = [Σᵢ Σₜ yℓᵢₜ Δyᵢₜ / σᵢ²] / √(Σᵢ Σₜ (yℓᵢₜ)² / σᵢ²)`, where `yℓᵢₜ = y_{i,t-1}`

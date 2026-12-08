@@ -552,6 +552,18 @@ function _rank_q_reduction(Sigma::AbstractMatrix{T}, q::Int) where {T<:AbstractF
     K, share
 end
 
+"""Guarded linear solve `P \\ rhs` that rejects singular or numerically rank-deficient `P` with `SingularSystemError`."""
+function _sdfm_solve_guarded(P::AbstractMatrix{T}, rhs::AbstractVecOrMat,
+                             caller::AbstractString, msg::AbstractString) where {T<:AbstractFloat}
+    sv = svdvals(Matrix{Float64}(P))
+    rtol = T === Float64 ? 1e-12 : Float64(T(100) * eps(T))
+    if isempty(sv) || sv[1] == 0.0 || !isfinite(sv[1]) || sv[end] <= rtol * sv[1]
+        c = (isempty(sv) || sv[end] == 0.0) ? Inf : sv[1] / sv[end]
+        throw(SingularSystemError("$caller: $msg"; cond=c))
+    end
+    return _singular_guard(() -> P \ rhs, P, caller, msg)
+end
+
 """q×q identification H. Cholesky / long-run on selected observables; Haar / compute_Q otherwise.
 Fourth return is `true` when `H` is a VAR-space `compute_Q` rotation (`B0 = chol(Σ) H`)."""
 function _fglr_identify_H(Lambda::AbstractMatrix{T}, K::AbstractMatrix{T},
@@ -572,7 +584,11 @@ function _fglr_identify_H(Lambda::AbstractMatrix{T}, K::AbstractMatrix{T},
         C0 = Lambda * K
         P = C0[order, :]
         L = safe_cholesky(P * P')
-        return Matrix{T}(P \ L), nothing, one(T), false, nothing, nanF
+        H = Matrix{T}(_sdfm_solve_guarded(
+            P, L, "estimate_structural_dfm",
+            "impact submatrix P is singular for :cholesky identification",
+        ))
+        return H, nothing, one(T), false, nothing, nanF
     end
 
     if identification === :long_run
@@ -661,12 +677,12 @@ function _sdfm_proxy_H(Lambda::AbstractMatrix{T}, K::AbstractMatrix{T},
     Uc = Uu .- mean(Uu; dims=1)
     nobs = length(zz)
     Suz = vec(Uc' * zc) / T(nobs - 1)
-    k_raw = K * (K \ Suz)
+    k_raw = K * _singular_guard(() -> K \ Suz, K, "_sdfm_proxy_H", "factor impact matrix K is singular")
     scale = dot(Lambda[i_norm, :], k_raw)
     abs(scale) < T(1e-12) && throw(ArgumentError(
         "proxy impact on the normalising observable is numerically zero"))
     k1 = k_raw ./ scale .* T(nval)
-    h1 = K \ k1
+    h1 = _singular_guard(() -> K \ k1, K, "_sdfm_proxy_H", "factor impact matrix K is singular")
     H = Matrix{T}(I, q, q)
     H[:, 1] = h1
     Fq = qr(H)
@@ -714,7 +730,10 @@ function _sdfm_long_run_H(Lambda::AbstractMatrix{T}, K::AbstractMatrix{T},
     C_lr = Lambda * Psi_inf * K          # N × q
     P = C_lr[idx, :]                     # q × q
     L = safe_cholesky(P * P')
-    H = Matrix{T}(P \ L)
+    H = Matrix{T}(_sdfm_solve_guarded(
+        P, L, "_sdfm_long_run_H",
+        "long-run impact submatrix P is singular",
+    ))
     Clr = C_lr * H
     if Clr[idx[1], 1] < 0
         H[:, 1] .*= -one(T)
@@ -1070,13 +1089,19 @@ function _estimate_sdfm_fhlz(gdfm::GeneralizedDynamicFactorModel{T}, q::Int,
     if identification === :cholesky
         P = B0_panel[ord, :]
         L = safe_cholesky(P * P')
-        H_id = Matrix{T}(P \ L)
+        H_id = Matrix{T}(_sdfm_solve_guarded(
+            P, L, "estimate_structural_dfm",
+            "impact submatrix P is singular for :cholesky identification",
+        ))
     elseif identification === :long_run
         C_lr = dropdims(sum(B_panel; dims=1); dims=1)
         idx = _sdfm_resolve_targets(target_vars, vn, N, q)
         P = C_lr[idx, :]
         L = safe_cholesky(P * P')
-        H_id = Matrix{T}(P \ L)
+        H_id = Matrix{T}(_sdfm_solve_guarded(
+            P, L, "estimate_structural_dfm",
+            "long-run impact submatrix P is singular for :long_run identification",
+        ))
         Clr = C_lr * H_id
         Clr[idx[1], 1] < zero(T) && (H_id[:, 1] .*= -one(T))
     elseif identification === :proxy
@@ -1202,7 +1227,11 @@ function _estimate_sdfm_gdfm_var(gdfm::GeneralizedDynamicFactorModel{T}, q::Int,
     elseif identification === :proxy
         Idim = Matrix{T}(I, q, q)
         Hpr, z_store, Fstat = _sdfm_proxy_H(Lambda, Idim, factor_var, instrument, normalize, vn)
-        Q = Matrix{T}(safe_cholesky(factor_var.Sigma) \ Hpr)
+        L_sig = safe_cholesky(factor_var.Sigma)
+        Q = Matrix{T}(_sdfm_solve_guarded(
+            L_sig, Hpr, "estimate_structural_dfm",
+            "Cholesky factor of factor VAR Sigma is singular",
+        ))
     elseif identification === :long_run
         Q = identify_long_run(factor_var)
     elseif identification === :max_share

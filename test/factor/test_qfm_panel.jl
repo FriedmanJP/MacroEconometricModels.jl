@@ -280,4 +280,23 @@ const M_PAN = MacroEconometricModels
         @test_throws DimensionMismatch StatsAPI.predict(m_asym, zeros(N, T_obs + 1, p))
         @test_throws DimensionMismatch StatsAPI.predict(m_asym, zeros(5, p + 1))
     end
+
+    @testset "DIAG-05 QuantileFactorPanelModel non-convergence & show banner" begin
+        rng = Random.Xoshiro(98202)
+        N_d, T_d, p_d = 20, 25, 2
+        W_d = randn(rng, N_d, T_d, p_d)
+        Y_d = 1.2 .* W_d[:, :, 1] .+ randn(rng, N_d, T_d)
+        local m_nc
+        for _ in 1:5
+            m_nc = @test_logs (:warn, r"did not converge") match_mode=:any estimate_xtqreg_factors(
+                Y_d, W_d, 1, 0.5; maxiter=1, tol=1e-12, bias_correct=false, threaded=false, seed=982)
+            @test !m_nc.converged
+            @test m_nc.iterations == 1
+        end
+        s_txt = @test_nowarn sprint(show, m_nc)
+        r_txt = @test_nowarn sprint(report, m_nc)
+        @test occursin("WARNING", s_txt)
+        @test occursin("did not converge", s_txt)
+        @test occursin("WARNING", r_txt)
+    end
 end

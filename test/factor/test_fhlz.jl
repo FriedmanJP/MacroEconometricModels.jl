@@ -134,7 +134,7 @@ using MacroEconometricModels
         @test_throws ArgumentError estimate_gdfm_fhlz(X, 2; irf_horizon=0)
         @test_throws ArgumentError estimate_gdfm_fhlz(X, 2; varnames=["a"])
         Xnan = copy(X); Xnan[3, 2] = NaN
-        @test_throws ArgumentError estimate_gdfm_fhlz(Xnan, 2)
+        @test_throws DataValidationError estimate_gdfm_fhlz(Xnan, 2)
         Xshort = randn(Random.Xoshiro(4), 4, 8)
         @test_throws ArgumentError estimate_gdfm_fhlz(Xshort, 3; p_max=5)
     end
@@ -362,7 +362,7 @@ using MacroEconometricModels
         obs_mask = .!miss_mask
 
         # Default allow_missing=false rejects NaN and Inf
-        @test_throws ArgumentError estimate_gdfm_fhlz(X_nan, q; n_perm=8, seed=42)
+        @test_throws DataValidationError estimate_gdfm_fhlz(X_nan, q; n_perm=8, seed=42)
         X_inf = copy(X); X_inf[3, 4] = Inf
         @test_throws ArgumentError estimate_gdfm_fhlz(X_inf, q; allow_missing=true, n_perm=8, seed=42)
 
@@ -476,5 +476,17 @@ using MacroEconometricModels
         @test_throws ArgumentError dgp_infinite_gdfm(Random.Xoshiro(1); a_coef=1.0)
         @test_throws ArgumentError dgp_infinite_gdfm(Random.Xoshiro(1); signal_share=0.0)
         @test_throws ArgumentError dgp_infinite_gdfm(Random.Xoshiro(1); idio_ar=1.0)
+    end
+
+    @testset "DIAG-04 singular / non-PD block-Toeplitz guard" begin
+        Gamma_bad = [-10.0 * Matrix{Float64}(I, 3, 3), zeros(3, 3)]
+        err = try
+            MacroEconometricModels._fhlz_fit_block_var(Gamma_bad, [1, 2, 3], 2, 1, 50, :bic)
+            nothing
+        catch e
+            e
+        end
+        @test err isa SingularSystemError
+        @test err.cond !== nothing
     end
 end

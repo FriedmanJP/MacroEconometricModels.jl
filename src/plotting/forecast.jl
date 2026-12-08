@@ -40,36 +40,64 @@ _fc_history_col(history, vi::Int) = history === nothing ? nothing :
 function _forecast_panel_js(id::String, fc::AbstractVector, lo::AbstractVector,
                             hi::AbstractVector; has_ci::Bool, fc_name::String,
                             history::Union{AbstractVector,Nothing}, n_history::Int,
+                            dates::Union{AbstractVector,Nothing}=nothing,
+                            shade::Union{AbstractVector,Nothing}=nothing,
                             base_color::String=_PLOT_SERIES[1],
+                            fc_color::Union{Nothing,String}=nothing,
                             xlabel::String, ylabel::String,
                             extra_line::Union{AbstractVector,Nothing}=nothing,
                             extra_name::String="Reference")
+    H = length(fc)
     data_json = _forecast_data_json(fc, lo, hi; history=history, n_history=n_history,
                                     extra=extra_line)
+    xvals = history === nothing ? collect(1:H) : collect((1 - min(n_history, length(history))):H)
+    dlabels = nothing
+    if dates !== nothing && !isempty(dates)
+        ds = String[String(d) for d in dates]
+        fut = _extrapolate_forecast_dates(ds, H)
+        if history === nothing
+            dlabels = fut
+        else
+            nh = min(n_history, length(history))
+            hist_slice = length(ds) >= nh ? ds[(end - nh + 1):end] : ds
+            length(hist_slice) == nh || throw(ArgumentError(
+                "dates length ($(length(ds))) must cover history window ($nh)"))
+            dlabels = vcat(hist_slice, fut)
+        end
+    end
+    x_ticks_json = dlabels === nothing ? "null" : _x_ticks_json(xvals, dlabels)
+    eff_xlabel = dlabels === nothing ? xlabel : "Date"
+    user_regs = _resolve_shade_regions(shade, xvals, dlabels)
+
     has_extra = extra_line !== nothing
+    eff_fc_col = something(fc_color, history === nothing ? base_color : _PLOT_SERIES[2])
     if history === nothing
         names = has_extra ? [fc_name, extra_name] : [fc_name]
-        colors = has_extra ? [base_color, _PLOT_SERIES[3]] : [base_color]
+        colors = has_extra ? [eff_fc_col, _PLOT_SERIES[3]] : [eff_fc_col]
         keys = has_extra ? ["fc", "extra"] : ["fc"]
         dash = has_extra ? ["", "4,4"] : [""]
         s_json = _series_json(names, colors; keys=keys, dash=dash)
         bands = has_ci ?
-            "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\",\"color\":\"$(base_color)\",\"alpha\":$(_PLOT_CI_ALPHA)}]" : "[]"
+            "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\",\"color\":\"$(eff_fc_col)\",\"alpha\":$(_PLOT_CI_ALPHA)}]" : "[]"
         refs = "[]"
+        regions_json = user_regs
     else
         names = has_extra ? ["History", fc_name, extra_name] : ["History", fc_name]
-        colors = has_extra ? [_PLOT_SERIES[1], _PLOT_SERIES[2], _PLOT_SERIES[3]] :
-                             [_PLOT_SERIES[1], _PLOT_SERIES[2]]
+        colors = has_extra ? [_PLOT_SERIES[1], eff_fc_col, _PLOT_SERIES[3]] :
+                             [_PLOT_SERIES[1], eff_fc_col]
         keys = has_extra ? ["hist", "fc", "extra"] : ["hist", "fc"]
         dash = has_extra ? ["", "6,3", "4,4"] : ["", "6,3"]
         s_json = _series_json(names, colors; keys=keys, dash=dash)
         bands = has_ci ?
-            "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\",\"color\":\"$(_PLOT_SERIES[2])\",\"alpha\":$(_PLOT_CI_ALPHA)}]" : "[]"
-        # Vertical reference line at the forecast origin (x = 0 in the joined domain).
-        refs = "[{\"value\":0,\"color\":\"$(_PLOT_ALERT)\",\"dash\":\"5,3\",\"axis\":\"x\"}]"
+            "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\",\"color\":\"$(eff_fc_col)\",\"alpha\":$(_PLOT_CI_ALPHA)}]" : "[]"
+        origin_ref, origin_reg = _forecast_origin_json(H)
+        refs = "[" * origin_ref * "]"
+        regions_json = _merge_regions_json("[" * origin_reg * "]", user_regs)
     end
     _render_line_js(id, data_json, s_json; bands_json=bands, ref_lines_json=refs,
-                    xlabel=xlabel, ylabel=ylabel)
+                    regions_json=regions_json, x_ticks_json=x_ticks_json,
+                    integer_x=(x_ticks_json == "null"),
+                    xlabel=eff_xlabel, ylabel=ylabel)
 end
 
 # =============================================================================
@@ -77,42 +105,30 @@ end
 # =============================================================================
 
 """
-    plot_result(fc::ARIMAForecast; history=nothing, n_history=50, title="", save_path=nothing)
+    plot_result(fc::ARIMAForecast; history=nothing, n_history=50, dates=nothing, shade=nothing, title="", save_path=nothing)
 
 Plot ARIMA forecast with CI fan. Pass original series as `history` to show context.
 """
 function plot_result(fc::ARIMAForecast{T};
                      history::Union{AbstractVector,Nothing}=nothing,
-                     n_history::Int=50, title::String="",
+                     n_history::Int=50,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
+                     title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
     id = _next_plot_id("arima_fc")
-    data_json = _forecast_data_json(fc.forecast, fc.ci_lower, fc.ci_upper;
-                                     history=history, n_history=n_history)
+    eff_dates = dates !== nothing ? dates : fc.dates
+    js = _forecast_panel_js(id, fc.forecast, fc.ci_lower, fc.ci_upper;
+                            has_ci=true, fc_name="Forecast",
+                            history=history, n_history=n_history,
+                            dates=eff_dates, shade=shade,
+                            fc_color=_PLOT_SERIES[2],
+                            xlabel="Period", ylabel="Value")
+    ci_pct = round(Int, 100 * fc.conf_level)
+    ftitle = isempty(title) ? "ARIMA Forecast" : title
+    sub = "Horizon h = $(fc.horizon), $(ci_pct)% confidence interval"
 
-    series_keys = String[]
-    series_names = String[]
-    series_colors = String[]
-    series_dash = String[]
-
-    if history !== nothing
-        push!(series_keys, "hist"); push!(series_names, "History")
-        push!(series_colors, _PLOT_COLORS[1]); push!(series_dash, "")
-    end
-    push!(series_keys, "fc"); push!(series_names, "Forecast")
-    push!(series_colors, _PLOT_COLORS[2]); push!(series_dash, "6,3")
-
-    s_json = _series_json(series_names, series_colors; keys=series_keys, dash=series_dash)
-    bands = "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\",\"color\":\"$(_PLOT_COLORS[2])\",\"alpha\":$(_PLOT_CI_ALPHA)}]"
-
-    js = _render_line_js(id, data_json, s_json;
-                         bands_json=bands, xlabel="Period", ylabel="Value")
-
-    if isempty(title)
-        ci_pct = round(Int, 100 * fc.conf_level)
-        title = "ARIMA Forecast (h=$(fc.horizon), $(ci_pct)% CI)"
-    end
-
-    p = _make_plot([_PanelSpec(id, title, js)]; title=title)
+    p = _make_plot([_PanelSpec(id, "", js)]; title=ftitle, subtitle=sub)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -122,42 +138,29 @@ end
 # =============================================================================
 
 """
-    plot_result(fc::VolatilityForecast; history=nothing, n_history=50, title="", save_path=nothing)
+    plot_result(fc::VolatilityForecast; history=nothing, n_history=50, dates=nothing, shade=nothing, title="", save_path=nothing)
 
 Plot volatility forecast (conditional variance).
 """
 function plot_result(fc::VolatilityForecast{T};
                      history::Union{AbstractVector,Nothing}=nothing,
-                     n_history::Int=50, title::String="",
+                     n_history::Int=50,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
+                     title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
     id = _next_plot_id("vol_fc")
-    data_json = _forecast_data_json(fc.forecast, fc.ci_lower, fc.ci_upper;
-                                     history=history, n_history=n_history)
+    js = _forecast_panel_js(id, fc.forecast, fc.ci_lower, fc.ci_upper;
+                            has_ci=true, fc_name="Forecast σ²",
+                            history=history, n_history=n_history,
+                            dates=dates, shade=shade,
+                            fc_color=_PLOT_SERIES[2],
+                            xlabel="Horizon", ylabel="Conditional Variance")
+    ci_pct = round(Int, 100 * fc.conf_level)
+    ftitle = isempty(title) ? "Volatility Forecast ($(fc.model_type))" : title
+    sub = "Horizon h = $(fc.horizon), $(ci_pct)% confidence interval"
 
-    series_keys = String[]
-    series_names = String[]
-    series_colors = String[]
-    series_dash = String[]
-
-    if history !== nothing
-        push!(series_keys, "hist"); push!(series_names, "History")
-        push!(series_colors, _PLOT_COLORS[1]); push!(series_dash, "")
-    end
-    push!(series_keys, "fc"); push!(series_names, "Forecast σ²")
-    push!(series_colors, _PLOT_COLORS[2]); push!(series_dash, "6,3")
-
-    s_json = _series_json(series_names, series_colors; keys=series_keys, dash=series_dash)
-    bands = "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\",\"color\":\"$(_PLOT_COLORS[2])\",\"alpha\":$(_PLOT_CI_ALPHA)}]"
-
-    js = _render_line_js(id, data_json, s_json;
-                         bands_json=bands, xlabel="Horizon", ylabel="Conditional Variance")
-
-    if isempty(title)
-        ci_pct = round(Int, 100 * fc.conf_level)
-        title = "Volatility Forecast ($(fc.model_type), h=$(fc.horizon), $(ci_pct)% CI)"
-    end
-
-    p = _make_plot([_PanelSpec(id, title, js)]; title=title)
+    p = _make_plot([_PanelSpec(id, "", js)]; title=ftitle, subtitle=sub)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -167,7 +170,7 @@ end
 # =============================================================================
 
 """
-    plot_result(fc::VARForecast; var=nothing, history=nothing, n_history=50, ncols=0, title="", save_path=nothing)
+    plot_result(fc::VARForecast; var=nothing, history=nothing, n_history=50, dates=nothing, shade=nothing, ncols=0, title="", save_path=nothing)
 
 Plot VAR forecast with bootstrap CI bands. Pass `history` (a `T×n_vars` matrix, or a
 vector when a single `var` is selected) to draw a pre-sample History line joined to
@@ -177,12 +180,15 @@ function plot_result(fc::VARForecast{T};
                      var::Union{Int,String,Nothing}=nothing,
                      history::Union{AbstractVector,AbstractMatrix,Nothing}=nothing,
                      n_history::Int=50,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
     h, n_vars = size(fc.forecast)
     vars_to_plot = var === nothing ? (1:n_vars) : [_resolve_var(var, fc.varnames)]
     _fc_validate_history(history, length(vars_to_plot), n_vars)
     has_ci = fc.ci_method != :none
+    eff_dates = dates !== nothing ? dates : fc.dates
 
     panels = _PanelSpec[]
     for vi in vars_to_plot
@@ -191,6 +197,7 @@ function plot_result(fc::VARForecast{T};
         js = _forecast_panel_js(id, fc.forecast[:, vi], fc.ci_lower[:, vi], fc.ci_upper[:, vi];
                                 has_ci=has_ci, fc_name="Forecast",
                                 history=_fc_history_col(history, vi), n_history=n_history,
+                                dates=eff_dates, shade=shade,
                                 xlabel="Horizon", ylabel="Forecast")
         push!(panels, _PanelSpec(id, ptitle, js))
     end
@@ -210,7 +217,7 @@ end
 # =============================================================================
 
 """
-    plot_result(fc::BVARForecast; var=nothing, history=nothing, n_history=50, ncols=0, title="", save_path=nothing)
+    plot_result(fc::BVARForecast; var=nothing, history=nothing, n_history=50, dates=nothing, shade=nothing, ncols=0, title="", save_path=nothing)
 
 Plot Bayesian VAR forecast with posterior credible bands. Pass `history` (a
 `T×n_vars` matrix, or a vector when a single `var` is selected) to draw a pre-sample
@@ -220,6 +227,8 @@ function plot_result(fc::BVARForecast{T};
                      var::Union{Int,String,Nothing}=nothing,
                      history::Union{AbstractVector,AbstractMatrix,Nothing}=nothing,
                      n_history::Int=50,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
     h, n_vars = size(fc.forecast)
@@ -234,6 +243,7 @@ function plot_result(fc::BVARForecast{T};
         js = _forecast_panel_js(id, fc.forecast[:, vi], fc.ci_lower[:, vi], fc.ci_upper[:, vi];
                                 has_ci=true, fc_name=pe_label,
                                 history=_fc_history_col(history, vi), n_history=n_history,
+                                dates=dates, shade=shade,
                                 xlabel="Horizon", ylabel="Forecast")
         push!(panels, _PanelSpec(id, ptitle, js))
     end
@@ -253,7 +263,7 @@ end
 # =============================================================================
 
 """
-    plot_result(fc::ConditionalForecast; var=nothing, history=nothing, n_history=50, ncols=0, title="", save_path=nothing)
+    plot_result(fc::ConditionalForecast; var=nothing, history=nothing, n_history=50, dates=nothing, shade=nothing, ncols=0, title="", save_path=nothing)
 
 Plot a Waggoner-Zha conditional forecast with its bands. The unconditional forecast is
 drawn alongside as a reference line, so the effect of the conditioning path is visible
@@ -263,6 +273,8 @@ function plot_result(fc::ConditionalForecast{T};
                      var::Union{Int,String,Nothing}=nothing,
                      history::Union{AbstractVector,AbstractMatrix,Nothing}=nothing,
                      n_history::Int=50,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
     h, n_vars = size(fc.forecast)
@@ -277,6 +289,7 @@ function plot_result(fc::ConditionalForecast{T};
         js = _forecast_panel_js(id, fc.forecast[:, vi], fc.ci_lower[:, vi], fc.ci_upper[:, vi];
                                 has_ci=true, fc_name="Conditional",
                                 history=_fc_history_col(history, vi), n_history=n_history,
+                                dates=dates, shade=shade,
                                 xlabel="Horizon", ylabel="Forecast",
                                 extra_line=fc.unconditional[:, vi],
                                 extra_name="Unconditional")
@@ -298,7 +311,7 @@ end
 # =============================================================================
 
 """
-    plot_result(fc::VECMForecast; var=nothing, history=nothing, n_history=50, ncols=0, title="", save_path=nothing)
+    plot_result(fc::VECMForecast; var=nothing, history=nothing, n_history=50, dates=nothing, shade=nothing, ncols=0, title="", save_path=nothing)
 
 Plot VECM forecast in levels with CI bands. Pass `history` (a `T×n_vars` matrix, or a
 vector when a single `var` is selected) to draw a pre-sample History line joined to
@@ -308,12 +321,15 @@ function plot_result(fc::VECMForecast{T};
                      var::Union{Int,String,Nothing}=nothing,
                      history::Union{AbstractVector,AbstractMatrix,Nothing}=nothing,
                      n_history::Int=50,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
     h, n_vars = size(fc.levels)
     vars_to_plot = var === nothing ? (1:n_vars) : [_resolve_var(var, fc.varnames)]
     _fc_validate_history(history, length(vars_to_plot), n_vars)
     has_ci = fc.ci_method != :none
+    eff_dates = dates !== nothing ? dates : fc.dates
 
     panels = _PanelSpec[]
     for vi in vars_to_plot
@@ -322,6 +338,7 @@ function plot_result(fc::VECMForecast{T};
         js = _forecast_panel_js(id, fc.levels[:, vi], fc.ci_lower[:, vi], fc.ci_upper[:, vi];
                                 has_ci=has_ci, fc_name="Forecast",
                                 history=_fc_history_col(history, vi), n_history=n_history,
+                                dates=eff_dates, shade=shade,
                                 xlabel="Horizon", ylabel="Level")
         push!(panels, _PanelSpec(id, ptitle, js))
     end
@@ -342,7 +359,7 @@ end
 
 """
     plot_result(fc::FactorForecast; type=:both, var=nothing, ncols=0, title="",
-                n_obs=6, save_path=nothing)
+                n_obs=6, dates=nothing, shade=nothing, save_path=nothing)
 
 Plot factor model forecast.
 
@@ -363,6 +380,8 @@ function plot_result(fc::FactorForecast{T};
                      type::Symbol=:both, var::Union{Int,String,Nothing}=nothing,
                      history::Union{AbstractVector,AbstractMatrix,Nothing}=nothing,
                      n_history::Int=50,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
                      n_obs::Int=6,
                      save_path::Union{String,Nothing}=nothing) where {T}
@@ -386,6 +405,7 @@ function plot_result(fc::FactorForecast{T};
             js = _forecast_panel_js(id, fc.factors[:, vi], fc.factors_lower[:, vi],
                                     fc.factors_upper[:, vi]; has_ci=has_ci, fc_name="Forecast",
                                     history=nothing, n_history=n_history,
+                                    dates=dates, shade=shade,
                                     base_color=_PLOT_SERIES[1], xlabel="Horizon", ylabel="Factor")
             push!(panels, _PanelSpec(id, ptitle, js))
         end
@@ -408,6 +428,7 @@ function plot_result(fc::FactorForecast{T};
             js = _forecast_panel_js(id, fc.observables[:, vi], fc.observables_lower[:, vi],
                                     fc.observables_upper[:, vi]; has_ci=has_ci, fc_name="Forecast",
                                     history=_fc_history_col(history, vi), n_history=n_history,
+                                    dates=dates, shade=shade,
                                     base_color=_PLOT_SERIES[2], xlabel="Horizon", ylabel="Observable")
             push!(panels, _PanelSpec(id, ptitle, js))
         end
@@ -428,7 +449,7 @@ end
 # =============================================================================
 
 """
-    plot_result(fc::LPForecast; var=nothing, history=nothing, n_history=50, ncols=0, title="", save_path=nothing)
+    plot_result(fc::LPForecast; var=nothing, history=nothing, n_history=50, dates=nothing, shade=nothing, ncols=0, title="", save_path=nothing)
 
 Plot LP direct multi-step forecast. Pass `history` (a `T×n_response` matrix, or a
 vector when a single `var` is selected) to draw a pre-sample History line joined to
@@ -438,6 +459,8 @@ function plot_result(fc::LPForecast{T};
                      var::Union{Int,String,Nothing}=nothing,
                      history::Union{AbstractVector,AbstractMatrix,Nothing}=nothing,
                      n_history::Int=50,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
     h, n_resp = size(fc.forecast)
@@ -454,6 +477,7 @@ function plot_result(fc::LPForecast{T};
         js = _forecast_panel_js(id, fc.forecast[:, vi], fc.ci_lower[:, vi], fc.ci_upper[:, vi];
                                 has_ci=has_ci, fc_name="LP Forecast",
                                 history=_fc_history_col(history, vi), n_history=n_history,
+                                dates=dates, shade=shade,
                                 xlabel="Horizon", ylabel="Forecast")
         push!(panels, _PanelSpec(id, ptitle, js))
     end
@@ -484,9 +508,22 @@ const _GAR_PLOT_VIEWS = (:fan, :gar, :density)
 # Build the time-series fan / Growth-at-Risk panel for GrowthAtRiskResult.
 function _plot_gar_fan(g::GrowthAtRiskResult{T};
                        quantile_idx::Int=0,
+                       dates::Union{AbstractVector,Nothing}=nothing,
+                       shade::Union{AbstractVector,Nothing}=nothing,
                        ncols::Int=0,
                        title::String="") where {T}
     T_eff = g.n_eff
+    eff_dates = if dates !== nothing
+        length(dates) >= T_eff || throw(ArgumentError(
+            "dates length ($(length(dates))) must be >= n_eff ($T_eff)"))
+        String[String(d) for d in dates[(end - T_eff + 1):end]]
+    else
+        nothing
+    end
+    xs = collect(1:T_eff)
+    x_ticks_json = eff_dates === nothing ? "null" : _x_ticks_json(xs, eff_dates)
+    regions_json = _resolve_shade_regions(shade, xs, eff_dates)
+    xlabel = eff_dates === nothing ? "Period" : "Date"
     M = length(g.taus)
     perm = sortperm(g.taus)
 
@@ -563,7 +600,8 @@ function _plot_gar_fan(g::GrowthAtRiskResult{T};
     id = _next_plot_id("gar_fan")
     js = _render_line_js(id, data_json, s_json;
                          bands_json=bands_json, ref_lines_json=refs_json,
-                         integer_x=true, xlabel="Period", ylabel=g.target_name)
+                         regions_json=regions_json, x_ticks_json=x_ticks_json,
+                         integer_x=(eff_dates === nothing), xlabel=xlabel, ylabel=g.target_name)
     ptitle = "$(g.target_name) (h=$(g.horizon), α=$(_fmt(g.alpha; digits=2)), $(g.density))"
     ftitle = isempty(title) ? "Growth-at-Risk Forecast Fan — $(g.target_name)" : title
     return _make_plot([_PanelSpec(id, ptitle, js)]; title=ftitle, ncols=(ncols <= 0 ? 1 : ncols))
@@ -707,6 +745,8 @@ Plot Growth-at-Risk conditional quantile forecasts and predictive density metric
 function plot_result(g::GrowthAtRiskResult{T};
                      view::Symbol=:fan,
                      quantile_idx::Int=0,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0,
                      title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
@@ -719,8 +759,173 @@ function plot_result(g::GrowthAtRiskResult{T};
     p = if view === :density
         _plot_gar_density(g; quantile_idx=quantile_idx, ncols=ncols, title=title)
     else
-        _plot_gar_fan(g; quantile_idx=quantile_idx, ncols=ncols, title=title)
+        _plot_gar_fan(g; quantile_idx=quantile_idx, dates=dates, shade=shade, ncols=ncols, title=title)
     end
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end
+
+# =============================================================================
+# Univariate & Multi-Horizon Forecasts (#968 / PDES-06)
+# =============================================================================
+
+function _single_forecast_plot(prefix::String, fc_vec::AbstractVector, lo::AbstractVector,
+                               hi::AbstractVector; has_ci::Bool, fc_name::String,
+                               default_title::String, sub::String,
+                               history::Union{AbstractVector,Nothing}=nothing,
+                               n_history::Int=50,
+                               dates::Union{AbstractVector,Nothing}=nothing,
+                               shade::Union{AbstractVector,Nothing}=nothing,
+                               title::String="", save_path::Union{String,Nothing}=nothing)
+    id = _next_plot_id(prefix)
+    hist_vec = history === nothing ? nothing : vec(history)
+    js = _forecast_panel_js(id, fc_vec, lo, hi; has_ci=has_ci, fc_name=fc_name,
+                            history=hist_vec, n_history=n_history,
+                            dates=dates, shade=shade,
+                            xlabel="Horizon", ylabel="Value")
+    ftitle = isempty(title) ? default_title : title
+    p = _make_plot([_PanelSpec(id, "", js)]; title=ftitle, subtitle=sub)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end
+
+"""
+    plot_result(fc::MidasForecast; history=nothing, n_history=50, dates=nothing,
+                shade=nothing, title="", save_path=nothing)
+
+Plot a multi-horizon MIDAS forecast ([`MidasForecast`](@ref)) with confidence
+interval, optional trailing `history` context, forecast-origin divider, and
+calendar `dates` / `shade` bands.
+"""
+function plot_result(fc::MidasForecast{T};
+                     history::Union{AbstractVector,Nothing}=nothing,
+                     n_history::Int=50,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    sub = "h = $(fc.horizon), $(round(Int, 100 * fc.conf_level))% CI"
+    return _single_forecast_plot("midas_fc", fc.forecast, fc.ci_lower, fc.ci_upper;
+                                 has_ci=true, fc_name="MIDAS Forecast",
+                                 default_title="MIDAS Forecast", sub=sub,
+                                 history=history, n_history=n_history,
+                                 dates=dates, shade=shade,
+                                 title=title, save_path=save_path)
+end
+
+"""
+    plot_result(fc::ThresholdForecast; history=nothing, n_history=50, dates=nothing,
+                shade=nothing, title="", save_path=nothing)
+
+Plot a multi-horizon threshold-autoregressive forecast ([`ThresholdForecast`](@ref)).
+"""
+function plot_result(fc::ThresholdForecast{T};
+                     history::Union{AbstractVector,Nothing}=nothing,
+                     n_history::Int=50,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    sub = "h = $(fc.horizon), $(round(Int, 100 * fc.conf_level))% CI ($(fc.reps) reps)"
+    return _single_forecast_plot("tar_fc", fc.forecast, fc.ci_lower, fc.ci_upper;
+                                 has_ci=true, fc_name="Threshold Forecast",
+                                 default_title="Threshold AR Forecast", sub=sub,
+                                 history=history, n_history=n_history,
+                                 dates=dates, shade=shade,
+                                 title=title, save_path=save_path)
+end
+
+"""
+    plot_result(fc::STARForecast; history=nothing, n_history=50, dates=nothing,
+                shade=nothing, title="", save_path=nothing)
+
+Plot a multi-horizon smooth-transition autoregressive forecast ([`STARForecast`](@ref)).
+"""
+function plot_result(fc::STARForecast{T};
+                     history::Union{AbstractVector,Nothing}=nothing,
+                     n_history::Int=50,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    sub = "h = $(fc.horizon), $(round(Int, 100 * fc.conf_level))% CI ($(fc.reps) reps)"
+    return _single_forecast_plot("star_fc", fc.forecast, fc.ci_lower, fc.ci_upper;
+                                 has_ci=true, fc_name="STAR Forecast",
+                                 default_title="STAR Forecast", sub=sub,
+                                 history=history, n_history=n_history,
+                                 dates=dates, shade=shade,
+                                 title=title, save_path=save_path)
+end
+
+"""
+    plot_result(fc::NowcastForecast; var=nothing, vars=nothing, history=nothing,
+                n_history=50, dates=nothing, shade=nothing, ncols=0,
+                title="", save_path=nothing)
+
+Plot a multi-horizon nowcast forecast ([`NowcastForecast`](@ref)) — single panel
+for a scalar target or grid for multi-series panels (filterable by `var` / `vars`).
+"""
+function plot_result(fc::NowcastForecast{T};
+                     var=nothing, vars=nothing,
+                     history::Union{AbstractVecOrMat,Nothing}=nothing,
+                     n_history::Int=50,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
+                     ncols::Int=0, title::String="",
+                     save_path::Union{String,Nothing}=nothing) where {T}
+    if fc.values isa AbstractVector
+        tlabel = if fc.varnames !== nothing && fc.target_var !== nothing &&
+                    1 <= fc.target_var <= length(fc.varnames)
+            fc.varnames[fc.target_var]
+        elseif fc.target_var !== nothing
+            "Variable $(fc.target_var)"
+        else
+            "Target"
+        end
+        hvec = history === nothing ? nothing :
+               (history isa AbstractVector ? history :
+                @view(history[:, fc.target_var === nothing ? 1 : clamp(fc.target_var, 1, size(history, 2))]))
+        sub = "Target: $(tlabel), h = $(fc.h)"
+        return _single_forecast_plot("nc_fc", fc.values, fc.values, fc.values;
+                                     has_ci=false, fc_name=tlabel,
+                                     default_title="Nowcast Forecast", sub=sub,
+                                     history=hvec, n_history=n_history,
+                                     dates=dates, shade=shade,
+                                     title=title, save_path=save_path)
+    end
+
+    mat = fc.values::Matrix{T}
+    nv = size(mat, 2)
+    names = fc.varnames === nothing ? String["y$j" for j in 1:nv] : fc.varnames
+    sel = var !== nothing ? var : vars
+    vidxs = if sel === nothing
+        collect(1:nv)
+    elseif sel isa AbstractVector
+        Int[_resolve_var(s, names) for s in sel]
+    else
+        Int[_resolve_var(sel, names)]
+    end
+    shown = min(length(vidxs), 9)
+    cap_note = _cap_note("variables", shown, length(vidxs), "var")
+
+    panels = _PanelSpec[]
+    for vi in vidxs[1:shown]
+        fvec = @view(mat[:, vi])
+        hvec = if history === nothing
+            nothing
+        elseif history isa AbstractMatrix && vi <= size(history, 2)
+            @view(history[:, vi])
+        elseif history isa AbstractVector
+            history
+        else
+            nothing
+        end
+        id = _next_plot_id("nc_fc")
+        js = _forecast_panel_js(id, fvec, fvec, fvec; has_ci=false, fc_name=names[vi],
+                                history=hvec, n_history=n_history,
+                                dates=dates, shade=shade,
+                                xlabel="Horizon", ylabel="Value")
+        push!(panels, _PanelSpec(id, names[vi], js))
+    end
+    ftitle = isempty(title) ? "Nowcast Multi-Series Forecast" : title
+    p = _make_plot(panels; title=ftitle, ncols=ncols, note=cap_note)
     save_path !== nothing && save_plot(p, save_path)
     return p
 end

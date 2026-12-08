@@ -583,7 +583,8 @@ _gk_ineq_slack(::AbstractSVARRestriction, k::Int, irf, A0, Aplus, fevd) = 1.0
 
 function _nlopt_identified_set_bounds(model::VARModel{T}, restrictions::SVARRestrictions,
                                       horizon::Int; rng::AbstractRNG, n_starts::Int,
-                                      n_rotations::Int) where {T<:AbstractFloat}
+                                      n_rotations::Int,
+                                      nonconv_counter::Union{Nothing,Threads.Atomic{Int}}=nothing) where {T<:AbstractFloat}
     n = nvars(model)
     max_h = _gk_phi_length(restrictions, horizon)
     Phi = ma_coefficients(model.B, n, model.p, max_h)
@@ -638,6 +639,10 @@ function _nlopt_identified_set_bounds(model::VARModel{T}, restrictions::SVARRest
 
     ineq_rest = AbstractSVARRestriction[sr for sr in restrictions.signs
                                         if !_is_narrative(sr) && _gk_n_ineq(sr) > 0]
+
+    n_solves = 0
+    n_nonconv = 0
+    last_bad_ret = :SUCCESS
 
     for h in 1:horizon, i in 1:n, j in 1:n, sense in (1.0, -1.0)
         opt = NLopt.Opt(:LN_COBYLA, dim)
@@ -695,7 +700,12 @@ function _nlopt_identified_set_bounds(model::VARModel{T}, restrictions::SVARRest
         NLopt.ftol_rel!(opt, 1e-10)
         for z0 in z0_pool
             try
-                (_, zopt, _) = NLopt.optimize(opt, copy(z0))
+                n_solves += 1
+                (_, zopt, ret) = NLopt.optimize(opt, copy(z0))
+                if !(ret in (:SUCCESS, :FTOL_REACHED, :XTOL_REACHED, :STOPVAL_REACHED, :ROUNDOFF_LIMITED))
+                    n_nonconv += 1
+                    last_bad_ret = ret
+                end
                 irf, A0, Aplus, fevd = packed(zopt)
                 irf === nothing && continue
                 feasible = true
@@ -717,6 +727,13 @@ function _nlopt_identified_set_bounds(model::VARModel{T}, restrictions::SVARRest
                 (inner isa IdentificationError || _is_rejectable_draw_error(inner)) && continue
                 rethrow(err)
             end
+        end
+    end
+    if n_nonconv > 0
+        if nonconv_counter === nothing
+            @warn "identified_set_bounds: NLopt did not converge in $n_nonconv of $n_solves optimization solve(s) (last status: :$last_bad_ret; maxeval=400); identified-set bounds may be conservative."
+        else
+            Threads.atomic_add!(nonconv_counter, n_nonconv)
         end
     end
     (lower, upper)
@@ -823,16 +840,24 @@ function identify_robust_bayes(
     empty = fill(true, n_samples)
     seeds = rand(rng, UInt64, n_samples)
     threaded = solver === :optimize && n == 2 && _gk_linear_in_Q(restrictions)
+    nlopt_nonconv = Threads.Atomic{Int}(0)
 
     process_draw = function (s::Int)
         local_rng = Random.Xoshiro(seeds[s])
         m = parameters_to_model(b_vecs[s, :], sigmas[s, :], p, n, use_data;
                                 varnames=post.varnames)
         try
-            lo, hi = identified_set_bounds(m, restrictions, horizon;
-                                           solver=solver, n_draws=n_draws,
-                                           rng=local_rng, n_rotations=n_rotations,
-                                           threaded=false)
+            lo, hi = if solver === :optimize && !(n == 2 && _gk_linear_in_Q(restrictions))
+                _nlopt_identified_set_bounds(m, restrictions, horizon;
+                                             rng=local_rng, n_starts=4,
+                                             n_rotations=n_rotations,
+                                             nonconv_counter=nlopt_nonconv)
+            else
+                identified_set_bounds(m, restrictions, horizon;
+                                      solver=solver, n_draws=n_draws,
+                                      rng=local_rng, n_rotations=n_rotations,
+                                      threaded=false)
+            end
             lo_store[s, :, :, :] = lo
             hi_store[s, :, :, :] = hi
             empty[s] = false
@@ -853,6 +878,9 @@ function identify_robust_bayes(
         for s in 1:n_samples
             process_draw(s)
         end
+    end
+    if nlopt_nonconv[] > 0
+        @warn "identify_robust_bayes: NLopt did not converge in $(nlopt_nonconv[]) optimization solve(s) across posterior draws (maxeval=400); identified-set bounds may be conservative."
     end
 
     n_empty = count(empty)

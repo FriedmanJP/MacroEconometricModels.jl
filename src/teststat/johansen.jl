@@ -134,8 +134,12 @@ function _johansen_moments(Y::AbstractMatrix{T}, p::Int,
     end
 
     if size(Z, 2) > 0
-        R0 = dY_eff - Z * (Z \ dY_eff)
-        R1 = Y_lag_aug - Z * (Z \ Y_lag_aug)
+        B0 = _singular_guard(() -> Z \ dY_eff, Z, "johansen_test",
+                             "concentrated difference regression matrix Z is singular")
+        B1 = _singular_guard(() -> Z \ Y_lag_aug, Z, "johansen_test",
+                             "concentrated level regression matrix Z is singular")
+        R0 = dY_eff - Z * B0
+        R1 = Y_lag_aug - Z * B1
     else
         R0 = copy(dY_eff)
         R1 = copy(Y_lag_aug)
@@ -158,7 +162,7 @@ the Doornik (1998) gamma approximation: the asymptotic distribution for
 surfaces, reproducing the MacKinnon-Haug-Michelis (1999) numerical
 distributions to simulation accuracy.
 
-Deterministic cases map to Doornik/gretl rows: `:none` -> no constant,
+Deterministic cases map to Doornik (1998) rows: `:none` -> no constant,
 `:constant` -> restricted constant, `:trend` -> restricted trend (matching the
 Osterwald-Lenum critical-value tables used for the rank decision).
 """
@@ -212,6 +216,7 @@ function johansen_test(Y::AbstractMatrix{T}, p::Int;
         "Not enough observations for Johansen test"
     ))
     p < 1 && throw(ArgumentError("Number of lags p must be at least 1"))
+    _validate_data(Y, "Y")
 
     # Compute concentrated moments matching Johansen (1991, 1995) cases
     mom = _johansen_moments(Y, p, det_sym)
@@ -222,9 +227,30 @@ function johansen_test(Y::AbstractMatrix{T}, p::Int;
     S01 = mom.S01
     S10 = S01'
 
+    # Guard against rank-deficient or singular S00 / S11 (e.g. exact linear
+    # column identities or constant columns in Y) before generalized eigenproblem.
+    sv0 = svdvals(mom.R0)
+    tol0 = max(T(1e-12), T(100) * eps(T)) * (isempty(sv0) ? zero(T) : first(sv0))
+    if isempty(sv0) || first(sv0) == zero(T) || last(sv0) <= tol0
+        c0 = try Float64(cond(S00)) catch; Inf end
+        throw(SingularSystemError(
+            "johansen_test: residual covariance matrix S00 is singular or rank-deficient";
+            cond=c0))
+    end
+    sv1 = svdvals(mom.R1)
+    tol1 = max(T(1e-12), T(100) * eps(T)) * (isempty(sv1) ? zero(T) : first(sv1))
+    if isempty(sv1) || first(sv1) == zero(T) || last(sv1) <= tol1
+        c1 = try Float64(cond(S11)) catch; Inf end
+        throw(SingularSystemError(
+            "johansen_test: lagged level moment matrix S11 is singular or rank-deficient";
+            cond=c1))
+    end
+
     # Solve generalized eigenvalue problem: |λS₁₁ - S₁₀S₀₀⁻¹S₀₁| = 0
-    S00_inv = robust_inv(S00)
-    A = S11 \ (S10 * S00_inv * S01)
+    S00_inv = _singular_guard(() -> inv(S00), S00, "johansen_test",
+                              "residual covariance matrix S00 is singular")
+    A = _singular_guard(() -> S11 \ (S10 * S00_inv * S01), S11, "johansen_test",
+                        "lagged level moment matrix S11 is singular")
 
     # Eigendecomposition
     eig = eigen(A)

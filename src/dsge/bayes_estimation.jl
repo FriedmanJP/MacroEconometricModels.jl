@@ -658,13 +658,15 @@ function estimate_dsge_bayes(spec::ModelSpec{T}, data::AbstractMatrix,
                 draws = draws[keep+1:end, :]
                 log_posterior = log_posterior[keep+1:end]
             end
-            return _mh_to_bayesian_dsge(draws, log_posterior, acceptance_rate,
-                                         prior, param_names, spec,
-                                         observables, measurement_error,
-                                         solver, solver_kwargs,
-                                         _mh_diag.n_failed, _mh_diag.n_evals, data_mat,
-                                         prefilter_spec, trends_record;
-                                         n_chains=1, manifest=manifest)
+            res_obj = _mh_to_bayesian_dsge(draws, log_posterior, acceptance_rate,
+                                           prior, param_names, spec,
+                                           observables, measurement_error,
+                                           solver, solver_kwargs,
+                                           _mh_diag.n_failed, _mh_diag.n_evals, data_mat,
+                                           prefilter_spec, trends_record;
+                                           n_chains=1, manifest=manifest)
+            _check_mcmc_health(draws, "estimate_dsge_bayes"; n_chains=1)
+            return res_obj
         else
             # Multi-chain parallel RWMH with deterministic per-chain seeding (#948)
             chain_seeds = rand(rng, UInt64, n_chains)
@@ -728,13 +730,15 @@ function estimate_dsge_bayes(spec::ModelSpec{T}, data::AbstractMatrix,
             draws = reduce(vcat, chain_draws)
             log_posterior = reduce(vcat, chain_lps)
             acceptance_rate = mean(chain_accs)
-            return _mh_to_bayesian_dsge(draws, log_posterior, acceptance_rate,
-                                         prior, param_names, spec,
-                                         observables, measurement_error,
-                                         solver, solver_kwargs,
-                                         sum(chain_fails), sum(chain_evals), data_mat,
-                                         prefilter_spec, trends_record;
-                                         n_chains=n_chains, manifest=manifest)
+            res_obj = _mh_to_bayesian_dsge(draws, log_posterior, acceptance_rate,
+                                           prior, param_names, spec,
+                                           observables, measurement_error,
+                                           solver, solver_kwargs,
+                                           sum(chain_fails), sum(chain_evals), data_mat,
+                                           prefilter_spec, trends_record;
+                                           n_chains=n_chains, manifest=manifest)
+            _check_mcmc_health(draws, "estimate_dsge_bayes"; n_chains=n_chains)
+            return res_obj
         end
     end
 end
@@ -903,29 +907,41 @@ function posterior_mode(spec::ModelSpec{T}, data::AbstractMatrix,
         laplace_log_ml = T(NaN)
     end
 
+    conv = Optim.converged(res)
+    iters = Optim.iterations(res)
+    if !conv
+        _warn_nonconvergence("posterior_mode", iters, max_iter; metric=Optim.minimum(res))
+    end
+
     return PosteriorMode{T}(theta_star, inv_H, H, lpost_star, ll_star,
                             laplace_log_ml, param_names,
-                            Optim.converged(res), Optim.iterations(res))
+                            conv, iters)
 end
 
 function Base.show(io::IO, pm::PosteriorMode{T}) where {T}
     d = length(pm.param_names)
-    spec_data = Any[
-        "Parameters"           d;
-        "Log posterior"        round(pm.log_posterior; digits=4);
-        "Log likelihood"       round(pm.log_likelihood; digits=4);
-        "Laplace log-ML"       round(pm.laplace_log_ml; digits=4);
-        "Converged"            pm.converged;
-        "Iterations"           pm.n_iterations;
+    left_pairs = Pair{String,Any}[
+        "Parameters" => d,
+        "Converged"  => _yesno(pm.converged),
+        "Iterations" => pm.n_iterations,
     ]
-    _pretty_table(io, spec_data;
-        title="DSGE Posterior Mode (Laplace)",
-        column_labels=["", ""],
-        alignment=[:l, :r])
+    right_pairs = Pair{String,Any}[
+        "Log posterior"  => _fmt(pm.log_posterior),
+        "Log likelihood" => _fmt(pm.log_likelihood),
+        "Laplace log-ML" => _fmt(pm.laplace_log_ml),
+    ]
+    banner = pm.converged ? nothing :
+        "Warning: Posterior mode optimization did not converge after $(pm.n_iterations) iterations."
+    _estimation_header(io, "DSGE Posterior Mode (Laplace)", left_pairs, right_pairs;
+                       banner_warning=banner)
 
     sds = [pm.inv_hessian[i, i] > 0 ? sqrt(pm.inv_hessian[i, i]) : T(NaN) for i in 1:d]
-    mode_data = hcat([string(p) for p in pm.param_names],
-                     round.(pm.mode; digits=4), round.(sds; digits=4))
+    mode_data = Matrix{Any}(undef, d, 3)
+    for i in 1:d
+        mode_data[i, 1] = string(pm.param_names[i])
+        mode_data[i, 2] = _fmt(pm.mode[i])
+        mode_data[i, 3] = _fmt(sds[i])
+    end
     _pretty_table(io, mode_data;
         title="Posterior Mode",
         column_labels=["Parameter", "Mode", "Std (Laplace)"],
@@ -1800,8 +1816,7 @@ function _predictive_stats_loop(spec::ModelSpec{T}, thetas::AbstractMatrix{T},
             slot_names[s] = names
             slot_vals[s] = vals
         catch e
-            (e isa LinearAlgebra.SingularException || e isa DomainError ||
-             e isa ArgumentError || e isa ErrorException) || rethrow(e)
+            (_is_recoverable_draw_error(e) || e isa ArgumentError) || rethrow(e)
             slot_errs[s] = e
         end
         return nothing
@@ -2139,7 +2154,9 @@ function irf(result::BayesianDSGE{T}, horizon::Int;
     n_skipped = n_sim - n_valid
     n_skipped > 0 && @warn "Bayesian IRF: skipped $(n_skipped)/$(n_sim) posterior draws " *
         "($(round(100*n_skipped/n_sim; digits=1))%) that failed to solve; bands conditioned on $(n_valid) draws."
-    n_valid == 0 && error("All posterior draws failed to produce valid IRFs")
+    n_valid == 0 && throw(ConvergenceError(
+        "irf(::BayesianDSGE): all $n_sim posterior draws failed to produce valid IRFs — inspect posterior parameter support or solver convergence.";
+        iters=n_sim))
 
     # Stack into (n_valid x H x n_vars x n_shocks) array
     stacked = zeros(T, n_valid, horizon, n_vars, n_shocks)
@@ -2239,7 +2256,9 @@ function fevd(result::BayesianDSGE{T}, horizon::Int;
     n_skipped = n_sim - n_valid
     n_skipped > 0 && @warn "Bayesian FEVD: skipped $(n_skipped)/$(n_sim) posterior draws " *
         "($(round(100*n_skipped/n_sim; digits=1))%) that failed to solve; bands conditioned on $(n_valid) draws."
-    n_valid == 0 && error("All posterior draws failed to produce valid FEVDs")
+    n_valid == 0 && throw(ConvergenceError(
+        "fevd(::BayesianDSGE): all $n_sim posterior draws failed to produce valid FEVDs — inspect posterior parameter support or solver convergence.";
+        iters=n_sim))
 
     # Stack: FEVD proportions are (n_vars × n_shocks × horizon) — keep that order so
     # BayesianFEVD matches FEVD.proportions axis layout (#527).
@@ -2343,7 +2362,9 @@ function simulate(result::BayesianDSGE{T}, T_periods::Int;
     n_skipped = n_sim - n_valid
     n_skipped > 0 && @warn "Bayesian simulate: skipped $(n_skipped)/$(n_sim) posterior draws " *
         "($(round(100*n_skipped/n_sim; digits=1))%) that failed to solve; bands conditioned on $(n_valid) draws."
-    n_valid == 0 && error("All posterior draws failed to produce valid simulations")
+    n_valid == 0 && throw(ConvergenceError(
+        "simulate(::BayesianDSGE): all $n_sim posterior draws failed to produce valid simulations — inspect posterior parameter support or solver convergence.";
+        iters=n_sim))
 
     # Stack into (n_valid x T_periods x n_vars)
     stacked = zeros(T, n_valid, T_periods, n_vars)
@@ -2384,17 +2405,17 @@ function _show_bayesian_dsge(io::IO, result::BayesianDSGE{T};
 
     # Summary table
     fail_share = result.n_lik_evals > 0 ?
-        round(100 * result.n_failed_draws / result.n_lik_evals; digits=1) : 0.0
+        _fmt_pct(result.n_failed_draws / result.n_lik_evals; digits=1) : "0.0%"
     spec_data = Any[
         "Method"                string(result.method);
         "Parameters"            n_params;
         "Posterior draws"       n_draws;
-        "Log marginal lik."    round(result.log_marginal_likelihood; digits=4);
-        "Acceptance rate"      round(result.acceptance_rate; digits=4);
-        "Tempering stages"     length(result.phi_schedule);
-        "Failed lik. evals"    string(result.n_failed_draws, " / ", result.n_lik_evals,
-                                        " (", fail_share, "%)");
-        "Solution built at"    string(result.solved_at);
+        "Log marginal lik."     _fmt(result.log_marginal_likelihood);
+        "Acceptance rate"       _fmt(result.acceptance_rate);
+        "Tempering stages"      length(result.phi_schedule);
+        "Failed lik. evals"     string(result.n_failed_draws, " / ", result.n_lik_evals,
+                                       " (", fail_share, ")");
+        "Solution built at"     string(result.solved_at);
     ]
     _pretty_table(io, spec_data;
         title="Bayesian DSGE Estimation",
@@ -2410,16 +2431,11 @@ function _show_bayesian_dsge(io::IO, result::BayesianDSGE{T};
     ci_lo = [ps[n][:ci_lower] for n in result.param_names]
     ci_hi = [ps[n][:ci_upper] for n in result.param_names]
 
-    post_data = hcat(pnames, round.(means; digits=4), round.(stds; digits=4),
-                     round.(medians; digits=4), round.(ci_lo; digits=4),
-                     round.(ci_hi; digits=4))
-    _pretty_table(io, post_data;
-        title="Posterior Summary",
-        column_labels=["Parameter", "Mean", "Std", "Median", lo_lbl, hi_lbl],
-        alignment=[:l, :r, :r, :r, :r, :r])
+    _bayesian_summary_table(io, "Posterior Summary", pnames, means, stds,
+                            ci_lo, medians, ci_hi; conf_level=lv)
 
     if any(get(ps[s], :low_ess, zero(T)) == one(T) for s in result.param_names)
-        println(io, "† bulk ESS below threshold — credible intervals may be unreliable.")
+        _show_note(io, "† bulk ESS below threshold — credible intervals may be unreliable.")
     end
 
     # Prior vs posterior table (min_ess=0: the ESS warning already fired above)
@@ -2430,12 +2446,12 @@ function _show_bayesian_dsge(io::IO, result::BayesianDSGE{T};
         for (ri, row) in enumerate(pt)
             pp_data[ri, 1] = string(row.param)
             pp_data[ri, 2] = row.prior_dist
-            pp_data[ri, 3] = round(row.prior_mean; digits=4)
-            pp_data[ri, 4] = round(row.prior_std; digits=4)
-            pp_data[ri, 5] = round(row.post_mean; digits=4)
-            pp_data[ri, 6] = round(row.post_std; digits=4)
-            pp_data[ri, 7] = round(row.ci_lower; digits=4)
-            pp_data[ri, 8] = round(row.ci_upper; digits=4)
+            pp_data[ri, 3] = _fmt(row.prior_mean)
+            pp_data[ri, 4] = _fmt(row.prior_std)
+            pp_data[ri, 5] = _fmt(row.post_mean)
+            pp_data[ri, 6] = _fmt(row.post_std)
+            pp_data[ri, 7] = _fmt(row.ci_lower)
+            pp_data[ri, 8] = _fmt(row.ci_upper)
         end
         _pretty_table(io, pp_data;
             title="Prior vs Posterior",
@@ -2449,11 +2465,26 @@ end
 Base.show(io::IO, result::BayesianDSGE) = _show_bayesian_dsge(io, result)
 
 function Base.show(io::IO, result::BayesianDSGESimulation{T}) where {T}
-    println(io, "BayesianDSGESimulation{$T}")
-    println(io, "  Periods:    $(result.T_periods)")
-    println(io, "  Variables:  $(length(result.variables))")
-    println(io, "  Draws:      $(size(result.all_paths, 1))")
-    println(io, "  Quantiles:  $(result.quantile_levels)")
+    if get(io, :compact, false)
+        print(io, "BayesianDSGESimulation{$T}(T=$(result.T_periods), vars=$(length(result.variables)), draws=$(size(result.all_paths, 1)))")
+        return
+    end
+    n_v = length(result.variables)
+    v_str = n_v <= 6 ? join(result.variables, ", ") :
+        string(join(result.variables[1:6], ", "), ", … ($n_v total)")
+    q_str = isempty(result.quantile_levels) ? "—" :
+        join(_fmt_pct.(result.quantile_levels; digits=1), ", ")
+    spec = Any[
+        "Periods"        result.T_periods;
+        "Variables"      n_v;
+        "Variable names" v_str;
+        "Draws"          size(result.all_paths, 1);
+        "Quantiles"      q_str;
+    ]
+    _pretty_table(io, spec;
+        title="Bayesian DSGE Simulation",
+        column_labels=["", ""],
+        alignment=[:l, :r])
     _manifest_footer(io, result.manifest)
 end
 

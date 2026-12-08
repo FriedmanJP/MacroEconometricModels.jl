@@ -1154,6 +1154,33 @@ function main()
         end
     end
 
+    # 90-92. PDES-06 priority dispatches (#968)
+    println("\n-- PDES-06 priority dispatch assets --")
+    try_save("tvpvar_volatility.html") do
+        rng_tv = Xoshiro(9681)
+        tvp = TVPVARPosterior{Float64}(
+            0.05 .* randn(rng_tv, 12, 36, 10),
+            0.05 .* randn(rng_tv, 12, 36, 1),
+            -0.5 .+ 0.25 .* randn(rng_tv, 12, 36, 2),
+            fill(0.01, 12, 10, 10), fill(0.01, 12, 1, 1), fill(0.02, 12, 2),
+            randn(rng_tv, 40, 2), 2, 2, 36, 2, true, true, ["Output Growth", "Inflation"],
+        )
+        plot_result(tvp; title="TVP-VAR Stochastic Volatility")
+    end
+    try_save("qvar_coefficients.html") do
+        rng_qv = Xoshiro(9682)
+        Y_q = randn(rng_qv, 100, 2)
+        qv = estimate_qvar(Y_q, 1, [0.10, 0.25, 0.50, 0.75, 0.90]; seed=42)
+        plot_result(qv; eq=1)
+    end
+    try_save("anderson_rubin_ci.html") do
+        ar_ci = AndersonRubinCI{Float64}(
+            [(-0.45, 0.25), (0.85, 1.35)], false, false, true, 0.95, 3.841,
+            -0.8, 1.6, -0.05, 0.75, 0.35, 1, :chi2, "Education Return",
+        )
+        plot_result(ar_ci)
+    end
+
     println("\nDone! Generated $(length(readdir(PLOT_DIR))) HTML files in $PLOT_DIR")
 end
 

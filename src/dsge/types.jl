@@ -42,11 +42,16 @@ struct LinearDSGE{T<:AbstractFloat}
 
     function LinearDSGE{T}(Gamma0, Gamma1, C, Psi, Pi, spec) where {T<:AbstractFloat}
         n = spec.n_endog
-        @assert size(Gamma0) == (n, n) "Gamma0 must be n×n"
-        @assert size(Gamma1) == (n, n) "Gamma1 must be n×n"
-        @assert length(C) == n "C must be length n"
-        @assert size(Psi, 1) == n "Psi must have n rows"
-        @assert size(Pi, 1) == n "Pi must have n rows"
+        size(Gamma0) == (n, n) || throw(DimensionMismatch(
+            "LinearDSGE: Gamma0 must be $(n)×$(n), got $(size(Gamma0)) — ensure linearized matrix dimensions match spec.n_endog = $n."))
+        size(Gamma1) == (n, n) || throw(DimensionMismatch(
+            "LinearDSGE: Gamma1 must be $(n)×$(n), got $(size(Gamma1)) — ensure linearized matrix dimensions match spec.n_endog = $n."))
+        length(C) == n || throw(DimensionMismatch(
+            "LinearDSGE: C must have length $n, got $(length(C)) — ensure constant vector length matches spec.n_endog = $n."))
+        size(Psi, 1) == n || throw(DimensionMismatch(
+            "LinearDSGE: Psi must have $n rows, got $(size(Psi, 1)) — ensure shock loading matrix rows match spec.n_endog = $n."))
+        size(Pi, 1) == n || throw(DimensionMismatch(
+            "LinearDSGE: Pi must have $n rows, got $(size(Pi, 1)) — ensure expectational error matrix rows match spec.n_endog = $n."))
         new{T}(Gamma0, Gamma1, C, Psi, Pi, spec)
     end
 end
@@ -508,9 +513,12 @@ struct DSGEEstimation{T<:AbstractFloat} <: AbstractDSGEModel
 
     function DSGEEstimation{T}(theta, vcov, param_names, method, J_stat, J_pvalue,
                                 solution, converged, spec) where {T<:AbstractFloat}
-        @assert length(theta) == length(param_names)
-        @assert size(vcov) == (length(theta), length(theta))
-        @assert method ∈ (:irf_matching, :euler_gmm, :smm, :analytical_gmm)
+        length(theta) == length(param_names) || throw(DimensionMismatch(
+            "DSGEEstimation: theta length ($(length(theta))) must match param_names length ($(length(param_names))) — pass one parameter estimate per parameter name."))
+        size(vcov) == (length(theta), length(theta)) || throw(DimensionMismatch(
+            "DSGEEstimation: vcov must be $(length(theta))×$(length(theta)), got $(size(vcov)) — ensure covariance matrix matches parameter vector length."))
+        method ∈ (:irf_matching, :euler_gmm, :smm, :analytical_gmm) || throw(ArgumentError(
+            "DSGEEstimation: unknown estimation method :$method — use :irf_matching, :euler_gmm, :smm, or :analytical_gmm."))
         new{T}(theta, vcov, param_names, method, J_stat, J_pvalue, solution, converged, spec)
     end
 end
@@ -679,28 +687,19 @@ report(oirf::OccBinIRF) = report(stdout, oirf)
 # =============================================================================
 # Exception taxonomy for Bayesian DSGE solve/likelihood failures
 # =============================================================================
-
-"""
-    DSGESolveError <: Exception
-
-Internal DSGE solve/estimation failure that legitimately implies zero posterior
-mass (indeterminacy, no-solution, steady-state non-convergence) — as opposed to a
-code bug. Likelihood closures catch this (and the concrete numeric-failure types in
-`_benign_solve_error`) and return `-Inf`, counting the draw as failed;
-everything else is rethrown.
-"""
-struct DSGESolveError <: Exception
-    msg::String
-end
-Base.showerror(io::IO, e::DSGESolveError) = print(io, "DSGESolveError: ", e.msg)
+# (`DSGESolveError <: MacroModelError` is defined in `src/core/exceptions.jl`.)
 
 """
     _benign_solve_error(e) -> Bool
 
 True when `e` is a legitimate per-θ numeric failure that should be caught and
-counted as a failed draw (return `-Inf`), rather than a bug that must propagate.
+counted as a failed draw (return `-Inf`), rather than a structural/data
+misspecification (`StochasticSingularityError`, `SpecificationError`,
+`DataValidationError`) or a bug that must propagate.
 """
 _benign_solve_error(e) = e isa DSGESolveError ||
+                         e isa ConvergenceError ||
+                         e isa SingularSystemError ||
                          e isa DomainError ||
                          e isa LinearAlgebra.SingularException ||
                          e isa LinearAlgebra.PosDefException ||

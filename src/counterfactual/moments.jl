@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Counterfactual module — second-moment (Wold) counterfactuals (CF-12, #392)
 #
 # "How volatile would the economy have been under rule A-tilde?" Under
@@ -117,7 +123,7 @@ function counterfactual_moments(wold::WoldRepresentation{T}, ce::PolicyCausalEff
     end
 
     warn_invertibility &&
-        @warn "counterfactual_moments assumes the Wold innovations span the structural shocks (invertibility / forecast-sufficiency, CF-19); level counterfactuals do not need this. Pass warn_invertibility=false to silence." maxlog = 1
+        @warn "counterfactual_moments assumes the Wold innovations span the structural shocks (invertibility / forecast-sufficiency, CF-19); level counterfactuals do not need this. Pass warn_invertibility=false to silence."
 
     n_innov = size(wold.Theta, 3)
     vars = vcat(ce.outcomes, ce.instruments)

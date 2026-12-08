@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Counterfactual module — Barnichon-Mesters OPP statistic (CF-13, #393)
 #
 # The Optimal Policy Perturbation evaluates whether an announced policy path

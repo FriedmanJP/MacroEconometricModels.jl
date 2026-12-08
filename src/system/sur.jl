@@ -226,7 +226,10 @@ function estimate_sur(eqs::AbstractVector; iterate::Bool=false, tol::Real=1e-8,
     Sigma = _sigma_from_resids(resids, Tn)
     A = Matrix{T}(undef, K, K)
     iters = 1
-    for it in 1:max(maxiter, 1)
+    converged = !iterate
+    delta = T(Inf)
+    eff_maxiter = max(maxiter, 1)
+    for it in 1:eff_maxiter
         Sinv = Matrix{T}(robust_inv(Hermitian(Sigma); rcond_tol=eps(T)))
         Amat, rhs = _gls_normal_eqs(Xs, Xs, ys, Sinv)
         A = Matrix{T}(robust_inv(Symmetric(Amat); rcond_tol=eps(T)))
@@ -236,6 +239,7 @@ function estimate_sur(eqs::AbstractVector; iterate::Bool=false, tol::Real=1e-8,
         if !iterate
             beta = beta_new
             iters = 1
+            converged = true
             break
         end
         delta = maximum(abs.(beta_new .- beta))
@@ -243,8 +247,12 @@ function estimate_sur(eqs::AbstractVector; iterate::Bool=false, tol::Real=1e-8,
         iters = it
         # Update Σ̂ for the next sweep (iterated FGLS → Gaussian MLE).
         Sigma = _sigma_from_resids(resids, Tn)
-        delta < tol && break
+        if delta < tol
+            converged = true
+            break
+        end
     end
+    converged || _warn_nonconvergence("estimate_sur", iters, eff_maxiter; metric=delta)
 
     restricted = restrict !== nothing
     if restricted

@@ -92,18 +92,37 @@ end
 # OLS core + Gaussian IC
 # =============================================================================
 
-"""Return `(coef, vcov, resid, fitted, ssr, sigma2)` for OLS of `yeff` on `Xd`."""
-function _ardl_ols(Xd::Matrix{T}, yeff::Vector{T}) where {T<:AbstractFloat}
+function _ardl_ols(Xd::Matrix{T}, yeff::Vector{T};
+                   keep_mask::Union{Nothing,AbstractVector{Bool}}=nothing) where {T<:AbstractFloat}
     n, K = size(Xd)
-    XtX = Symmetric(Xd' * Xd)
-    XtXinv = Matrix{T}(robust_inv(XtX))
-    coef = XtXinv * (Xd' * yeff)
-    fitted = Xd * coef
+    if keep_mask === nothing || all(keep_mask)
+        XtX = Symmetric(Xd' * Xd)
+        XtXinv = Matrix{T}(robust_inv(XtX))
+        coef = XtXinv * (Xd' * yeff)
+        fitted = Xd * coef
+        resid = yeff .- fitted
+        ssr = sum(abs2, resid)
+        dof = max(n - K, 1)
+        sigma2 = ssr / dof
+        vcov = sigma2 .* XtXinv
+        return (coef, vcov, resid, fitted, ssr, sigma2)
+    end
+    keep_idx = findall(keep_mask)
+    k_eff = length(keep_idx)
+    X_red = Xd[:, keep_idx]
+    XtX = Symmetric(X_red' * X_red)
+    XtXinv_red = Matrix{T}(robust_inv(XtX))
+    coef_red = XtXinv_red * (X_red' * yeff)
+    fitted = X_red * coef_red
     resid = yeff .- fitted
     ssr = sum(abs2, resid)
-    dof = max(n - K, 1)
+    dof = max(n - k_eff, 1)
     sigma2 = ssr / dof
-    vcov = sigma2 .* XtXinv
+    vcov_red = sigma2 .* XtXinv_red
+    coef = zeros(T, K)
+    coef[keep_idx] .= coef_red
+    vcov = zeros(T, K, K)
+    vcov[keep_idx, keep_idx] .= vcov_red
     (coef, vcov, resid, fitted, ssr, sigma2)
 end
 
@@ -201,9 +220,15 @@ function estimate_ardl(y::AbstractVector{T}, X::AbstractMatrix{T};
                        max_p::Int=4, max_q::Int=4, ic::Symbol=:aic,
                        case::Int=3, trend::Symbol=:none,
                        xnames::Union{Nothing,Vector{String}}=nothing,
-                       yname::AbstractString="y") where {T<:AbstractFloat}
+                       yname::AbstractString="y",
+                       collinearity::Symbol=:omit,
+                       dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+    collinearity in (:omit, :error) || throw(ArgumentError(
+        "estimate_ardl: collinearity must be :omit or :error, got :$collinearity."))
     N, k = size(X)
     length(y) == N || throw(ArgumentError("y has length $(length(y)); X has $N rows"))
+    dates !== nothing && length(dates) != N && throw(ArgumentError(
+        "dates length ($(length(dates))) must equal sample length ($N)"))
     (1 <= case <= 5) || throw(ArgumentError("case must be in 1:5; got $case"))
     ic in (:aic, :bic) || throw(ArgumentError("ic must be :aic or :bic; got :$ic"))
     max_p >= 1 || throw(ArgumentError("max_p must be ≥ 1"))
@@ -236,15 +261,23 @@ function estimate_ardl(y::AbstractVector{T}, X::AbstractMatrix{T};
     Xd, yeff, ar_idx, x_idx, det_idx, intercept_col, trend_col, names =
         _ardl_design(y, X, pp, qq, case; row_start=row_start, xnames=vnames, yname=yn)
     n, K = size(Xd)
-    n > K || throw(ArgumentError("effective sample ($n) ≤ #coefficients ($K); reduce lags"))
+    keep_mask, omit_names, cond_est = _resolve_collinearity(Xd, names, collinearity;
+                                                            caller="estimate_ardl")
+    k_eff = count(keep_mask)
+    k_eff == 0 && throw(SingularSystemError(
+        "estimate_ardl: all design columns are zero or linearly dependent.";
+        cond=cond_est, collinear_vars=omit_names))
+    n > k_eff || throw(ArgumentError("effective sample ($n) ≤ #coefficients ($k_eff); reduce lags"))
 
-    coef, vcov, resid, fitted, ssr, sigma2 = _ardl_ols(Xd, yeff)
-    ll, aic, bic = _ardl_ic(ssr, n, K)
+    coef, vcov, resid, fitted, ssr, sigma2 = _ardl_ols(Xd, yeff; keep_mask=keep_mask)
+    ll, aic, bic = _ardl_ic(ssr, n, k_eff)
+    omitted = collect(.!keep_mask)
 
+    dts = dates === nothing ? nothing : copy(dates)
     m = ARDLModel{T}(yeff, Xd, coef, vcov, resid, fitted, pp, qq, case,
                      _case_trend(case), ssr, sigma2, ll, aic, bic, n, K,
                      ar_idx, x_idx, det_idx, intercept_col, trend_col,
-                     names, vnames, yn, selected, ic, nothing)
+                     names, vnames, yn, selected, ic, nothing, omitted, dts)
     m.longrun = _compute_long_run(m)
     m
 end
@@ -335,8 +368,8 @@ StatsAPI.vcov(m::ARDLModel) = m.vcov
 StatsAPI.residuals(m::ARDLModel) = m.residuals
 StatsAPI.predict(m::ARDLModel) = m.fitted
 StatsAPI.nobs(m::ARDLModel) = m.n
-StatsAPI.dof(m::ARDLModel) = m.K
-StatsAPI.dof_residual(m::ARDLModel) = m.n - m.K
+StatsAPI.dof(m::ARDLModel) = isempty(m.omitted) ? m.K : count(.!m.omitted)
+StatsAPI.dof_residual(m::ARDLModel) = m.n - StatsAPI.dof(m)
 StatsAPI.loglikelihood(m::ARDLModel) = m.loglik
 StatsAPI.aic(m::ARDLModel) = m.aic
 StatsAPI.bic(m::ARDLModel) = m.bic
@@ -357,24 +390,35 @@ const _ARDL_CASE_DESC = Dict(
 
 function Base.show(io::IO, m::ARDLModel{T}) where {T}
     qstr = join(m.q, ", ")
-    spec = Any[
-        "Model"          "ARDL($(m.p); $(qstr))";
-        "Dependent"      m.yname;
-        "Regressors"     length(m.q);
-        "Case"           get(_ARDL_CASE_DESC, m.case, string(m.case));
-        "Selection"      m.selected ? uppercase(string(m.ic)) * " grid" : "fixed";
-        "Observations"   m.n;
-        "Coefficients"   m.K;
-        "σ̂²"             _fmt(m.sigma2);
-        "Log-lik."       _fmt(m.loglik; digits=2);
-        "AIC"            _fmt(m.aic; digits=2);
-        "BIC"            _fmt(m.bic; digits=2)
+    L = max(m.p, isempty(m.q) ? 0 : maximum(m.q))
+    T_raw = m.n + L
+    sample_span = if m.dates !== nothing && length(m.dates) >= T_raw
+        "$(m.dates[L + 1]) – $(m.dates[T_raw])"
+    elseif m.dates !== nothing && length(m.dates) >= m.n && m.n > 0
+        "$(m.dates[1]) – $(m.dates[m.n])"
+    else
+        "$(L + 1) – $(T_raw)"
+    end
+    left = Pair[
+        "Dependent variable"    => m.yname,
+        "Regressors"            => join(m.xnames, ", "),
+        "Case"                  => get(_ARDL_CASE_DESC, m.case, string(m.case)),
+        "Selection"             => m.selected ? uppercase(string(m.ic)) * " grid" : "fixed",
+        "Sample (adjusted)"     => sample_span,
+        "Included observations" => m.n,
+        "Coefficients"          => dof(m),
     ]
-    _pretty_table(io, spec; title="ARDL Model", column_labels=["Specification", ""],
-                  alignment=[:l, :r])
+    right = Pair[
+        "σ̂²"             => _fmt(m.sigma2),
+        "Log-likelihood" => _fmt(m.loglik; digits=2),
+        "AIC"            => _fmt(m.aic; digits=2),
+        "BIC"            => _fmt(m.bic; digits=2),
+    ]
+    _estimation_header(io, "ARDL($(m.p); $(qstr)) Model", left, right)
 
     _coef_table(io, "Coefficients (levels form)", m.coefnames, m.coef, stderror(m);
-                dist=:t, dof_r=max(m.n - m.K, 1), level=DEFAULT_CI_MACRO)
+                dist=:t, dof_r=max(dof_residual(m), 1), level=DEFAULT_CI_MACRO,
+                omitted_rows=isempty(m.omitted) ? nothing : findall(m.omitted))
 
     lr = long_run(m)
     _coef_table(io, "Long-run coefficients", lr.varnames, lr.theta, lr.se;
@@ -382,10 +426,10 @@ function Base.show(io::IO, m::ARDLModel{T}) where {T}
 
     ecm = ecm_form(m)
     ecm_data = Any[
-        "Speed of adj. α (ΔECₜ₋₁)"  _fmt(ecm.alpha);
-        "  Std.Err."                _fmt(ecm.alpha_se);
-        "  t-ratio"                 _fmt(ecm.alpha_t);
-        "1 − Σφ̂ (long-run denom.)"  _fmt(lr.denom)
+        "Speed of adj. α (EC1)"    _fmt(ecm.alpha);
+        "  Std.Err."               _fmt(ecm.alpha_se);
+        "  t-ratio"                _fmt(ecm.alpha_t);
+        "1 − Σφ̂ (long-run denom.)" _fmt(lr.denom)
     ]
     _pretty_table(io, ecm_data; title="Error-correction form",
                   column_labels=["", "Value"], alignment=[:l, :r])

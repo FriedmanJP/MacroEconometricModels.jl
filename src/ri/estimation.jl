@@ -1301,24 +1301,19 @@ function report(io::IO, r::RIEstimationResult{T}; conf_level::Real=DEFAULT_CI_MA
         _sig_legend(io)
     else
         q_lo, _, q_hi = _conf_level_to_quantiles(lv)
-        lo_lbl = "$(_quantile_pct_label(q_lo)) CI"
-        hi_lbl = "$(_quantile_pct_label(q_hi)) CI"
         k = length(r.params)
-        post_tbl = Matrix{Any}(undef, k, 6)
+        q_lo_vals = Vector{T}(undef, k)
+        q_med_vals = Vector{T}(undef, k)
+        q_hi_vals = Vector{T}(undef, k)
         for j in 1:k
             col = @view r.draws[:, j]
-            post_tbl[j, 1] = r.param_names[j]
-            post_tbl[j, 2] = _fmt(r.params[j])
-            post_tbl[j, 3] = _fmt(T(median(col)))
-            post_tbl[j, 4] = _fmt(r.stderr[j])
-            post_tbl[j, 5] = _fmt(T(quantile(col, q_lo)))
-            post_tbl[j, 6] = _fmt(T(quantile(col, q_hi)))
+            q_lo_vals[j] = T(quantile(col, q_lo))
+            q_med_vals[j] = T(median(col))
+            q_hi_vals[j] = T(quantile(col, q_hi))
         end
-        _pretty_table(io, post_tbl;
-            title = "Posterior Parameter Summary",
-            column_labels = ["Parameter", "Mean", "Median", "Std.Dev.", lo_lbl, hi_lbl],
-            alignment = [:l, :r, :r, :r, :r, :r],
-        )
+        _bayesian_summary_table(io, "Posterior Parameter Summary",
+                                r.param_names, r.params, r.stderr,
+                                q_lo_vals, q_med_vals, q_hi_vals; conf_level=lv)
         _manifest_footer(io, r.manifest)
     end
     return nothing

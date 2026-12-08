@@ -138,9 +138,12 @@ m = estimate_bekk(Y)             # scalar
 md = estimate_bekk(Y; kind=:diagonal)
 ```
 """
-function estimate_bekk(Y::AbstractMatrix{T}; kind::Symbol=:scalar) where {T<:AbstractFloat}
+function estimate_bekk(Y::AbstractMatrix{T}; kind::Symbol=:scalar,
+                       max_iter::Union{Int,Nothing}=nothing) where {T<:AbstractFloat}
     kind in (:scalar, :diagonal) ||
         throw(ArgumentError("kind must be :scalar or :diagonal, got :$kind"))
+    iters = max_iter === nothing ? (kind === :diagonal ? 5000 : 3000) : Int(max_iter)
+    iters >= 1 || throw(ArgumentError("max_iter must be >= 1, got $iters"))
     Ymat, Tn, n = _mgarch_validate(Y)
 
     mu = vec(mean(Ymat; dims=1))
@@ -152,9 +155,9 @@ function estimate_bekk(Y::AbstractMatrix{T}; kind::Symbol=:scalar) where {T<:Abs
         theta0 = _dcc_theta0(T(0.05), T(0.90))  # a≈0.05, b≈0.90
         obj = theta -> _bekk_negloglik(_bekk_scalar_ab(theta), resid, Sigbar, :scalar, n)
         res1 = Optim.optimize(obj, theta0, Optim.NelderMead(),
-                              Optim.Options(iterations=3000, show_trace=false))
+                              Optim.Options(iterations=iters, show_trace=false))
         res = Optim.optimize(obj, Optim.minimizer(res1), Optim.NelderMead(),
-                             Optim.Options(iterations=3000, show_trace=false))
+                             Optim.Options(iterations=iters, show_trace=false))
         natural = _bekk_scalar_ab(Optim.minimizer(res))
         pnames = ["a", "b"]
     else
@@ -162,9 +165,9 @@ function estimate_bekk(Y::AbstractMatrix{T}; kind::Symbol=:scalar) where {T<:Abs
                       fill(_dcc_theta0(T(0.05), T(0.90))[2], n))
         obj = theta -> _bekk_negloglik(_bekk_diag_ab(theta, n), resid, Sigbar, :diagonal, n)
         res1 = Optim.optimize(obj, theta0, Optim.NelderMead(),
-                              Optim.Options(iterations=5000, show_trace=false))
+                              Optim.Options(iterations=iters, show_trace=false))
         res = Optim.optimize(obj, Optim.minimizer(res1), Optim.NelderMead(),
-                             Optim.Options(iterations=5000, show_trace=false))
+                             Optim.Options(iterations=iters, show_trace=false))
         natural = _bekk_diag_ab(Optim.minimizer(res), n)
         pnames = vcat(["a$i" for i in 1:n], ["b$i" for i in 1:n])
     end
@@ -187,6 +190,7 @@ function estimate_bekk(Y::AbstractMatrix{T}; kind::Symbol=:scalar) where {T<:Abs
 
     Rbar = _corr_from_cov(Sigbar)
     converged = Optim.converged(res)
+    converged || _warn_nonconvergence("estimate_bekk", Optim.iterations(res), iters; metric=loglik)
 
     MGARCHModel{T}(Ymat, mu, Vector{GARCHModel{T}}(), H, Rbar, Rbar, natural,
                    pnames, param_vcov, loglik, aic_val, bic_val,

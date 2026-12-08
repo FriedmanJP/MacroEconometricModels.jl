@@ -177,4 +177,32 @@ end
         @test occursin("AIC", output)
         @test occursin("BIC", output)
     end
+
+    @testset "RPT-03 ARIMA dates propagation and header" begin
+        rng = Xoshiro(9735)
+        y = zeros(150)
+        for t in 2:150
+            y[t] = 0.6 * y[t - 1] + 0.4 * randn(rng)
+        end
+        dates_vec = ["$(1985 + div(t - 1, 4))Q$(mod1(t, 4))" for t in 1:150]
+        ts = TimeSeriesData(y; varname="gdp", dates=dates_vec)
+
+        m = estimate_ar(ts, 2)
+        @test m.dates == dates_vec
+        s = sprint(show, m)
+        @test occursin("Sample (adjusted)", s)
+        @test occursin("1985Q3 – 2022Q2", s)
+        @test !occursin(r"\b(true|false)\b", s)
+
+        ma = estimate_arima(ts, 1, 1, 0)
+        @test ma.dates == dates_vec
+        @test occursin("1985Q2 – 2022Q2", sprint(show, ma))
+
+        fc = forecast(m, 5)
+        s_fc = sprint(show, fc)
+        @test occursin("Std.Err.", s_fc)
+        ci_pct = round(Int, 100 * fc.conf_level)
+        @test occursin("$(ci_pct)% Lower", s_fc)
+        @test occursin("$(ci_pct)% Upper", s_fc)
+    end
 end

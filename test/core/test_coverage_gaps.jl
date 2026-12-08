@@ -192,7 +192,7 @@ end
 
     @test Base.length(post) == 20
     @test Base.size(post, 1) == 20
-    @test_throws ErrorException Base.size(post, 2)
+    @test_throws ArgumentError Base.size(post, 2)
 end
 
 # =============================================================================

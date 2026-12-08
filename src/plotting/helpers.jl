@@ -29,8 +29,9 @@ Figure-level note for a truncation (plotrule C7): `"Showing <shown> of <total>
 <kind> (raise with <kw>=)."` — used when the cap applies across every panel of a
 multi-panel figure rather than to one panel's title. Empty when nothing is capped.
 """
-_cap_note(kind::AbstractString, shown::Integer, total::Integer, kw::AbstractString) =
-    shown < total ? "Showing $(shown) of $(total) $(kind) (raise with $(kw)=)." : ""
+_cap_note(kind::AbstractString, shown::Integer, total::Integer, kw::AbstractString="") =
+    shown < total ? (isempty(kw) ? "Showing $(shown) of $(total) $(kind)." :
+                                   "Showing $(shown) of $(total) $(kind) (raise with $(kw)=).") : ""
 
 """Resolve a variable name or index to an integer index."""
 function _resolve_var(var::Union{Int,String,Nothing}, names::Vector{String}, default::Int=1)
@@ -107,11 +108,14 @@ end
 # =============================================================================
 
 """Convert HD contributions to JSON data array with x + shock columns."""
-function _hd_data_json(contributions::AbstractMatrix, shock_names::Vector{String}, T_eff::Int)
+function _hd_data_json(contributions::AbstractMatrix, shock_names::Vector{String}, T_eff::Int;
+                       date_labels::Union{Nothing,AbstractVector{<:AbstractString}}=nothing)
     # contributions: T_eff × n_shocks (for a single variable)
     rows = Vector{Pair{String,String}}[]
+    use_dates = date_labels !== nothing && length(date_labels) >= T_eff
     for t in 1:T_eff
-        row = Pair{String,String}["x" => _json(t)]
+        xv = use_dates ? _json(String(date_labels[t])) : _json(t)
+        row = Pair{String,String}["x" => xv]
         for (j, name) in enumerate(shock_names)
             push!(row, "s$j" => _json(contributions[t, j]))
         end
@@ -553,7 +557,7 @@ function _fan_data_json(quantiles::AbstractMatrix, levels::AbstractVector,
 end
 
 """
-    _fan_bands_json(levels; color=_PLOT_COLORS[1], alpha_min=0.12, alpha_max=0.35) -> String
+    _fan_bands_json(levels; color=_PLOT_SERIES[1], alpha_min=0.12, alpha_max=0.35) -> String
 
 Build the `fan_json` nested-band specs for `_render_fan_js` from `levels`: each
 symmetric pair `(levels[i], levels[k+1-i])` becomes a band keyed `q{i}`/`q{k+1-i}`
@@ -561,7 +565,7 @@ symmetric pair `(levels[i], levels[k+1-i])` becomes a band keyed `q{i}`/`q{k+1-i
 (e.g. "5–95%"), in one `color` with alpha ramped from `alpha_min` (outer, widest)
 to `alpha_max` (inner). The median level is not a band.
 """
-function _fan_bands_json(levels::AbstractVector; color::String=_PLOT_COLORS[1],
+function _fan_bands_json(levels::AbstractVector; color::String=_PLOT_SERIES[1],
                          alpha_min::Real=0.12, alpha_max::Real=0.35)
     ls = sort(Float64[Float64(l) for l in levels])
     k = length(ls)
@@ -580,7 +584,7 @@ function _fan_bands_json(levels::AbstractVector; color::String=_PLOT_COLORS[1],
 end
 
 """
-    _ols_fit_line(x, y; degree=1, color="#d62728", dash="", n_seg=60) -> String
+    _ols_fit_line(x, y; degree=1, color=_PLOT_ALERT, dash="", n_seg=60) -> String
 
 Fit a degree-`degree` polynomial of `y` on `x` by OLS (non-finite pairs dropped)
 and emit `line_overlays_json` rows `[{x1, y1, x2, y2, color, dash}, …]` for the
@@ -588,7 +592,7 @@ scatter renderer's data-coordinate overlay (A4). `degree == 1` returns one segme
 higher degrees return an `n_seg`-segment polyline across the x-range.
 """
 function _ols_fit_line(x::AbstractVector, y::AbstractVector; degree::Int=1,
-                       color::String="#d62728", dash::String="", n_seg::Int=60)
+                       color::String=_PLOT_ALERT, dash::String="", n_seg::Int=60)
     idx = [i for i in eachindex(x) if isfinite(x[i]) && isfinite(y[i])]
     length(idx) < degree + 1 && return "[]"
     xv = Float64[Float64(x[i]) for i in idx]
@@ -701,8 +705,8 @@ function _residual_diagnostics_panels(resid::AbstractVector, fitted::AbstractVec
     for i in eachindex(rv)
         push!(rows1, ["x" => _json(fv[i]), "y" => _json(rv[i]), "group" => _json("resid")])
     end
-    groups1 = "[{\"name\":\"resid\",\"color\":$(_json(_PLOT_COLORS[1]))}]"
-    refs1 = "[{\"value\":0,\"color\":\"#d62728\",\"dash\":\"4,3\"}]"
+    groups1 = "[{\"name\":\"resid\",\"color\":$(_json(_PLOT_SERIES[1]))}]"
+    refs1 = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
     js1 = _render_scatter_js(id1, _json_array_of_objects(rows1), groups1;
                              ref_lines_json=refs1, xlabel="Fitted", ylabel=rlabel)
     push!(panels, _PanelSpec(id1, "Residual vs Fitted", js1))
@@ -724,8 +728,8 @@ function _residual_diagnostics_panels(resid::AbstractVector, fitted::AbstractVec
             dens2 = _json_array_of_objects(rows2)
         end
     end
-    series2 = "[{\"name\":\"Residuals\",\"color\":$(_json(_PLOT_COLORS[1]))}," *
-              "{\"name\":\"Normal\",\"color\":\"#d62728\"}]"
+    series2 = "[{\"name\":\"Residuals\",\"color\":$(_json(_PLOT_SERIES[1]))}," *
+              "{\"name\":\"Normal\",\"color\":$(_json(_PLOT_SERIES[2]))}]"
     js2 = _render_histogram_js(id2, bins2, series2; density_json=dens2,
                                xlabel=rlabel, ylabel="Density")
     push!(panels, _PanelSpec(id2, "Residual Distribution", js2))
@@ -743,10 +747,10 @@ function _residual_diagnostics_panels(resid::AbstractVector, fitted::AbstractVec
             push!(rows3, ["x" => _json(theo), "y" => _json(samp), "group" => _json("qq")])
         end
     end
-    groups3 = "[{\"name\":\"qq\",\"color\":$(_json(_PLOT_COLORS[1]))}]"
+    groups3 = "[{\"name\":\"qq\",\"color\":$(_json(_PLOT_SERIES[1]))}]"
     a = 3.5
     overlay3 = "[{\"x1\":$(_json(-a)),\"y1\":$(_json(-a)),\"x2\":$(_json(a)),\"y2\":$(_json(a))," *
-               "\"color\":\"#d62728\",\"dash\":\"4,3\"}]"
+               "\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"}]"
     js3 = _render_scatter_js(id3, _json_array_of_objects(rows3), groups3;
                              line_overlays_json=overlay3,
                              xlabel="Theoretical Quantiles", ylabel="Sample Quantiles")
@@ -763,11 +767,11 @@ function _residual_diagnostics_panels(resid::AbstractVector, fitted::AbstractVec
             push!(rows4, ["x" => _json(ar.lags[i]), "y" => _json(ar.acf[i])])
         end
         data4 = _json_array_of_objects(rows4)
-        ci4 = "[{\"value\":$(_json(ar.ci)),\"color\":\"#d62728\",\"dash\":\"5,4\"}," *
-              "{\"value\":$(_json(-ar.ci)),\"color\":\"#d62728\",\"dash\":\"5,4\"}]"
+        ci4 = "[{\"value\":$(_json(ar.ci)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,4\"}," *
+              "{\"value\":$(_json(-ar.ci)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,4\"}]"
     end
     js4 = _render_vbar_js(id4, data4;
-                          bar_color=_PLOT_COLORS[1], ref_lines_json=ci4,
+                          bar_color=_PLOT_SERIES[1], ref_lines_json=ci4,
                           xlabel="Lag", ylabel="Residual ACF")
     push!(panels, _PanelSpec(id4, "Residual ACF", js4))
 
@@ -817,4 +821,241 @@ function _matrix_heat_json(M::AbstractMatrix, row_labels::Vector{String},
                      "v" => _json(M[r, c])])
     end
     _json_array_of_objects(rows)
+end
+
+# Consolidated domain JSON converters (Rule A6 / #963)
+_matrix_heatmap_json(M::AbstractMatrix, row_labels::Vector{String}, col_labels::Vector{String}) =
+    _matrix_heat_json(M, row_labels, col_labels)
+
+_plot_ic_grid_json(M::AbstractMatrix, row_labels::Vector{String}, col_labels::Vector{String}) =
+    _matrix_heat_json(M, row_labels, col_labels)
+
+_cf_tick_json(labels::Vector{String}) =
+    "[" * join(("{\"v\":$(i),\"label\":$(_json(labels[i]))}" for i in eachindex(labels)), ",") * "]"
+
+function _np_scatter_json(x::AbstractVector, y::AbstractVector, group::String)
+    rows = String[]
+    for i in eachindex(x)
+        push!(rows, "{\"x\":$(_json(x[i])),\"y\":$(_json(y[i])),\"group\":$(_json(group))}")
+    end
+    "[" * join(rows, ",\n") * "]"
+end
+
+function _ri_coef_data_json(names::AbstractVector{<:AbstractString},
+                            ests::AbstractVector{<:Real},
+                            ses::AbstractVector{<:Real},
+                            z::Real)
+    rows = Vector{Pair{String,String}}[]
+    for i in eachindex(names)
+        est = ests[i]
+        se = ses[i]
+        push!(rows, [
+            "name"   => _json(String(names[i])),
+            "effect" => _json(est),
+            "ci_lo"  => _json(est - z * se),
+            "ci_hi"  => _json(est + z * se),
+        ])
+    end
+    _json_array_of_objects(rows)
+end
+
+_dsge_coef_json(names::AbstractVector, est::AbstractVector, se::AbstractVector;
+                 z::Real=_conf_z(DEFAULT_CI_MACRO)) =
+    _ri_coef_data_json(String[string(nm) for nm in names], est, se, z)
+
+# =============================================================================
+# Calendar Date Extrapolation, Origin Divider & Date-Pair Shading (PDES-05)
+# =============================================================================
+
+function _find_shade_endpoint(ep, xvals::AbstractVector, dls::Vector{String}, is_end::Bool)
+    ep isa Real && return Float64(ep)
+    s = ep isa Dates.AbstractTime ? string(ep) : String(ep)
+    idx = is_end ? findlast(==(s), dls) : findfirst(==(s), dls)
+    if idx === nothing
+        idx = is_end ? findlast(d -> startswith(d, s), dls) : findfirst(d -> startswith(d, s), dls)
+    end
+    if idx === nothing
+        if is_end
+            idx = findlast(d -> d <= s, dls)
+            (idx === nothing || s < dls[1]) && throw(ArgumentError(
+                "Calendar shade endpoint '$s' precedes earliest date $(dls[1])."))
+        else
+            idx = findfirst(d -> d >= s, dls)
+            (idx === nothing || s > dls[end]) && throw(ArgumentError(
+                "Calendar shade endpoint '$s' exceeds latest date $(dls[end])."))
+        end
+    end
+    return Float64(xvals[idx])
+end
+
+"""
+    _resolve_shade_regions(shade, xvals, date_labels; color="#94A3B8", alpha=0.14) -> String
+
+Resolve a sequence of `(start, stop[, color[, alpha]])` shade tuples into
+`regions_json`. Accepts numeric index/x endpoints `[(t0, t1)]` or calendar date
+strings / `Date` endpoints `[("2007Q4", "2009Q2")]` matched against `date_labels`.
+Throws an `ArgumentError` if string/`Date` endpoints are passed without `date_labels`.
+"""
+function _resolve_shade_regions(shade, xvals::AbstractVector,
+                                date_labels::Union{Nothing,AbstractVector{<:AbstractString}}=nothing;
+                                color::String="#94A3B8", alpha::Real=0.14)::String
+    (shade === nothing || isempty(shade)) && return "[]"
+    dls = date_labels === nothing ? nothing : String[String(d) for d in date_labels]
+    parts = String[]
+    for item in shade
+        (2 <= length(item) <= 4) || throw(ArgumentError(
+            "Each shade specification must be a 2-, 3-, or 4-tuple (start, stop[, color[, alpha]]), got $item"))
+        s0, s1 = item[1], item[2]
+        col = length(item) >= 3 ? String(item[3]) : color
+        alp = length(item) >= 4 ? Float64(item[4]) : Float64(alpha)
+        needs_dates = !(s0 isa Real && s1 isa Real)
+        if needs_dates && (dls === nothing || isempty(dls))
+            throw(ArgumentError("Calendar date shade endpoints require dated series or `dates=` labels."))
+        end
+        x0 = s0 isa Real ? Float64(s0) : _find_shade_endpoint(s0, xvals, dls, false)
+        x1 = s1 isa Real ? Float64(s1) : _find_shade_endpoint(s1, xvals, dls, true)
+        x0 > x1 && ((x0, x1) = (x1, x0))
+        push!(parts, "{\"x0\":$(_json(x0)),\"x1\":$(_json(x1)),\"color\":$(_json(col)),\"alpha\":$(_json(alp))}")
+    end
+    return "[" * join(parts, ",") * "]"
+end
+
+"""
+    _extrapolate_forecast_dates(hist_dates, H) -> Vector{String}
+
+Extrapolate `H` future period labels following `hist_dates[end]` for quarterly
+(`YYYYQ1`/`YYYY-Q1`), monthly (`YYYY-MM`/`YYYYM01`/`YYYY-MM-DD`), or annual
+(`YYYY`) strings, falling back to `"+1".."+H"` when no calendar pattern matches.
+"""
+function _extrapolate_forecast_dates(hist_dates::AbstractVector{<:AbstractString}, H::Int)::Vector{String}
+    H <= 0 && return String[]
+    isempty(hist_dates) && return String["+$h" for h in 1:H]
+    last_d = strip(String(hist_dates[end]))
+    m_q = match(r"^(\d{4})(-?)Q([1-4])$"i, last_d)
+    if m_q !== nothing
+        yr = parse(Int, m_q.captures[1])
+        sep = m_q.captures[2]
+        q = parse(Int, m_q.captures[3])
+        return String[let total_q = (yr * 4 + (q - 1)) + h
+            "$(fld(total_q, 4))$(sep)Q$(mod1(total_q + 1, 4))"
+        end for h in 1:H]
+    end
+    m_ymd = match(r"^(\d{4})-(\d{2})-(\d{2})$", last_d)
+    if m_ymd !== nothing
+        dt = Dates.Date(parse(Int, m_ymd.captures[1]),
+                        parse(Int, m_ymd.captures[2]),
+                        parse(Int, m_ymd.captures[3]))
+        return String[Dates.format(dt + Dates.Month(h), "yyyy-mm-dd") for h in 1:H]
+    end
+    m_ym = match(r"^(\d{4})(-|M)(\d{2})$"i, last_d)
+    if m_ym !== nothing
+        yr = parse(Int, m_ym.captures[1])
+        sep = m_ym.captures[2]
+        mo = parse(Int, m_ym.captures[3])
+        return String[let total_m = (yr * 12 + (mo - 1)) + h
+            "$(fld(total_m, 12))$(sep)$(lpad(mod1(total_m + 1, 12), 2, '0'))"
+        end for h in 1:H]
+    end
+    m_y = match(r"^(\d{4})$", last_d)
+    if m_y !== nothing
+        yr = parse(Int, m_y.captures[1])
+        return String[string(yr + h) for h in 1:H]
+    end
+    return String["+$h" for h in 1:H]
+end
+
+"""
+    _forecast_origin_json(H) -> (ref_line_json::String, region_json::String)
+
+Build the canonical dotted vertical forecast-origin divider at `x = 0` and subtle
+forecast-zone tint region over `[0, H]` when `history` context is present.
+"""
+function _forecast_origin_json(H::Int)::Tuple{String,String}
+    ref = "{\"value\":0,\"axis\":\"x\",\"color\":\"#6B7280\",\"dash\":\"3,3\"}"
+    reg = "{\"x0\":0,\"x1\":$(_json(H)),\"color\":\"var(--mem-forecast-tint)\",\"alpha\":0.65}"
+    return ref, reg
+end
+
+"""
+    _merge_regions_json(r1, r2) -> String
+
+Concatenate two JSON array strings of region objects cleanly.
+"""
+function _merge_regions_json(r1::String, r2::String)::String
+    s1 = strip(r1); s2 = strip(r2)
+    (isempty(s1) || s1 == "[]") && return isempty(s2) ? "[]" : String(s2)
+    (isempty(s2) || s2 == "[]") && return String(s1)
+    if startswith(s1, "[") && endswith(s1, "]") && startswith(s2, "[") && endswith(s2, "]")
+        inner1 = strip(s1[2:end-1])
+        inner2 = strip(s2[2:end-1])
+        isempty(inner1) && return String(s2)
+        isempty(inner2) && return String(s1)
+        return "[" * inner1 * "," * inner2 * "]"
+    end
+    return String(s1)
+end
+
+"""
+    _compute_shared_ydomains(ext, share_y) -> Matrix{Union{Nothing,Tuple{Float64,Float64}}}
+
+Given an `n_rows × n_cols` matrix of finite `(y_min, y_max)` panel extents, compute
+shared padded y-domains according to `share_y ∈ (:row, :all, :none)`.
+"""
+function _compute_shared_ydomains(ext::Matrix{Tuple{Float64,Float64}},
+                                  share_y::Symbol)::Matrix{Union{Nothing,Tuple{Float64,Float64}}}
+    share_y in (:row, :all, :none) || throw(ArgumentError(
+        "share_y must be :row, :all, or :none, got :$share_y"))
+    nr, nc = size(ext)
+    out = Matrix{Union{Nothing,Tuple{Float64,Float64}}}(nothing, nr, nc)
+    (share_y === :none || (nr == 1 && nc == 1) || (share_y === :row && nc <= 1)) && return out
+
+    _pad_dom(lo::Float64, hi::Float64) = begin
+        lo2 = min(lo, 0.0)
+        hi2 = max(hi, 0.0)
+        pad = (hi2 - lo2) * 0.08
+        pad <= 0 && (pad = 1.0)
+        (lo2 - pad, hi2 + pad)
+    end
+
+    if share_y === :all
+        gl_lo = Inf; gl_hi = -Inf
+        for j in 1:nc, i in 1:nr
+            lo, hi = ext[i, j]
+            isfinite(lo) && (gl_lo = min(gl_lo, lo))
+            isfinite(hi) && (gl_hi = max(gl_hi, hi))
+        end
+        if isfinite(gl_lo) && isfinite(gl_hi)
+            fill!(out, _pad_dom(gl_lo, gl_hi))
+        end
+    else
+        for i in 1:nr
+            r_lo = Inf; r_hi = -Inf
+            for j in 1:nc
+                lo, hi = ext[i, j]
+                isfinite(lo) && (r_lo = min(r_lo, lo))
+                isfinite(hi) && (r_hi = max(r_hi, hi))
+            end
+            if isfinite(r_lo) && isfinite(r_hi)
+                dom = _pad_dom(r_lo, r_hi)
+                for j in 1:nc
+                    out[i, j] = dom
+                end
+            end
+        end
+    end
+    return out
+end
+
+function _finite_minmax(arrays...)::Tuple{Float64,Float64}
+    lo = Inf; hi = -Inf
+    for a in arrays
+        a === nothing && continue
+        for x in a
+            v = Float64(x)
+            isfinite(v) || continue
+            lo = min(lo, v)
+            hi = max(hi, v)
+        end
+    end
+    return (lo, hi)
 end

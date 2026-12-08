@@ -252,4 +252,29 @@ const TSLS_OI_SE  = [30.985759302, 0.015573021, 0.023105637, 7.356168244, 0.0144
         @test_throws ArgumentError estimate_3sls(grunfeld_eqs(),
             [hcat(ones(_T), _GE.data[:, 3], _WH.data[:, 3])]; instruments = :perequation)
     end
+
+    @testset "DIAG-03 (#980) 3SLS rank check" begin
+        Z_rank_def = hcat(ones(_T), zeros(_T), zeros(_T))
+        @test_throws IdentificationError estimate_3sls(grunfeld_eqs(), Z_rank_def)
+    end
+
+    @testset "DIAG-05 (#982) SUR non-convergence & 3SLS weak-IV warnings" begin
+        ms_nc = @test_logs (:warn, r"did not converge") estimate_sur(
+            grunfeld_eqs(); iterate=true, tol=1e-12, maxiter=1)
+        @test ms_nc.iterations == 1
+
+        rng = Random.Xoshiro(9825)
+        n = 80
+        x1 = randn(rng, n)
+        x2 = randn(rng, n)
+        z_uncorr = randn(rng, n)
+        y1_w = 1.0 .+ 2.0 .* x1 .+ randn(rng, n)
+        y2_w = -0.5 .+ 1.5 .* x2 .+ randn(rng, n)
+        Z_w = hcat(ones(n), z_uncorr)
+        eqs_w = [(y1_w, hcat(ones(n), x1), ["const", "x1"]),
+                 (y2_w, hcat(ones(n), x2), ["const", "x2"])]
+        m3_w = @test_logs (:warn, r"weak instruments"i) (:warn, r"weak instruments"i) estimate_3sls(
+            eqs_w, Z_w; eqnames=["eq1", "eq2"])
+        @test length(m3_w.betas) == 2
+    end
 end

@@ -27,10 +27,14 @@ Estimate VAR(p) via OLS: Yₜ = c + A₁Yₜ₋₁ + ... + AₚYₜ₋ₚ + uₜ
 # Returns
 `VARModel` with estimated coefficients, residuals, covariance matrix, and information criteria.
 """
-function estimate_var(Y::AbstractMatrix{T}, p::Int; check_stability::Bool=true, varnames::Union{Vector{String},Nothing}=nothing) where {T<:AbstractFloat}
+function estimate_var(Y::AbstractMatrix{T}, p::Int; check_stability::Bool=true,
+                      varnames::Union{Vector{String},Nothing}=nothing,
+                      dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     _validate_data(Y, "Y")
     T_obs, n = size(Y)
     validate_var_inputs(T_obs, n, p)
+    dates !== nothing && length(dates) != T_obs && throw(ArgumentError(
+        "dates length ($(length(dates))) must equal number of observations ($T_obs)"))
 
     Y_eff, X = construct_var_matrices(Y, p)
     T_eff, k = size(Y_eff, 1), size(X, 2)
@@ -46,7 +50,7 @@ function estimate_var(Y::AbstractMatrix{T}, p::Int; check_stability::Bool=true, 
     Sigma = (U'U) / T_eff
 
     # Information criteria (ML estimate). Penalty uses the *system* parameter
-    # count n·k = n(1 + n p) (Lütkepohl 2005 eq. 4.3.2; Stata varsoc / EViews),
+    # count n·k = n(1 + n p) (Lütkepohl 2005 eq. 4.3.2),
     # not the per-equation regressor count k = 1+n p. The latter under-penalizes
     # by a factor ~n and makes select_lag_order return max_p on short samples (#522).
     Sigma_ml = (U'U) / T_eff
@@ -57,7 +61,8 @@ function estimate_var(Y::AbstractMatrix{T}, p::Int; check_stability::Bool=true, 
     hqic = log_det + 2k_sys * log(log(T_eff)) / T_eff
 
     vn = something(varnames, ["y$i" for i in 1:n])
-    model = VARModel(Y, p, B, U, Sigma, aic, bic, hqic, vn)
+    dts = dates === nothing ? nothing : copy(dates)
+    model = VARModel(Y, p, B, U, Sigma, aic, bic, hqic, vn, dts)
 
     # Check stationarity via companion matrix eigenvalues
     if check_stability
@@ -242,7 +247,7 @@ function forecast(model::VARModel{T}, h::Int;
             # Bootstrap-B: rebuild a pseudo-sample from the point estimate, re-estimate.
             U_boot = model.U[rand(rng, 1:T_eff, T_eff), :]
             Y_boot = _simulate_var(Y_init, model.B, U_boot, T_eff + p)
-            m_star = estimate_var(Y_boot, p; check_stability=false)
+            m_star = _suppress_warnings(() -> estimate_var(Y_boot, p; check_stability=false))
             if stationary_only
                 max_mod = maximum(abs.(eigvals(companion_matrix(m_star.B, n, p))))
                 max_mod >= one(T) && continue        # discard explosive re-estimate
@@ -291,13 +296,14 @@ function forecast(model::VARModel{T}, h::Int;
         end
     end
 
-    VARForecast{T}(point, ci_lower, ci_upper, h, ci_method, T(conf_level), model.varnames, sim_draws)
+    fc_dates = model.dates === nothing ? nothing : copy(model.dates)
+    VARForecast{T}(point, ci_lower, ci_upper, h, ci_method, T(conf_level), model.varnames, sim_draws, fc_dates)
 end
 
 """Select optimal lag order via information criterion (:aic, :bic, :hqic).
 
 All candidates are estimated on the common sample `t = max_p+1, …, T` (Lütkepohl
-2005 §4.3; Stata `varsoc`): each candidate `p` drops the same `max_p` initial
+2005 §4.3): each candidate `p` drops the same `max_p` initial
 conditions, so the `log det Σ̃` terms are computed on identical data and the
 criteria are comparable across `p`. Ragged per-candidate samples bias the
 selection toward `max_p` on short samples (#522).
@@ -307,7 +313,7 @@ function select_lag_order(Y::AbstractMatrix{T}, max_p::Int; criterion::Symbol=:b
     size(Y, 1) <= max_p + 2 && throw(ArgumentError("Not enough observations"))
 
     ic = map(1:max_p) do p
-        m = estimate_var(@view(Y[(max_p - p + 1):end, :]), p)
+        m = _suppress_warnings(() -> estimate_var(@view(Y[(max_p - p + 1):end, :]), p; check_stability=false))
         criterion == :aic ? m.aic : criterion == :bic ? m.bic :
         criterion == :hqic ? m.hqic : throw(ArgumentError("Unknown criterion: $criterion"))
     end

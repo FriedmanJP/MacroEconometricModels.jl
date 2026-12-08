@@ -45,6 +45,7 @@ Ordered logistic regression model estimated via maximum likelihood.
 - `converged::Bool` -- whether optimization converged
 - `iterations::Int` -- number of iterations performed
 - `cov_type::Symbol` -- covariance estimator
+- `depvar::String` -- dependent variable name
 
 # References
 - McCullagh, P. (1980). *JRSS B* 42(2), 109-142.
@@ -67,7 +68,15 @@ struct OrderedLogitModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     converged::Bool
     iterations::Int
     cov_type::Symbol
+    depvar::String
 end
+
+OrderedLogitModel{T}(y, X, beta, cutpoints, vcov_mat, fitted, loglik, loglik_null,
+                     pseudo_r2, aic, bic, varnames, categories, converged, iterations,
+                     cov_type) where {T<:AbstractFloat} =
+    OrderedLogitModel{T}(y, X, beta, cutpoints, vcov_mat, fitted, loglik, loglik_null,
+                         pseudo_r2, aic, bic, varnames, categories, converged, iterations,
+                         cov_type, "y")
 
 """
     OrderedProbitModel{T} <: StatsAPI.RegressionModel
@@ -98,7 +107,15 @@ struct OrderedProbitModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     converged::Bool
     iterations::Int
     cov_type::Symbol
+    depvar::String
 end
+
+OrderedProbitModel{T}(y, X, beta, cutpoints, vcov_mat, fitted, loglik, loglik_null,
+                      pseudo_r2, aic, bic, varnames, categories, converged, iterations,
+                      cov_type) where {T<:AbstractFloat} =
+    OrderedProbitModel{T}(y, X, beta, cutpoints, vcov_mat, fitted, loglik, loglik_null,
+                          pseudo_r2, aic, bic, varnames, categories, converged, iterations,
+                          cov_type, "y")
 
 const OrderedModel{T} = Union{OrderedLogitModel{T}, OrderedProbitModel{T}}
 
@@ -487,9 +504,10 @@ function estimate_ologit(y::AbstractVector, X::AbstractMatrix{T};
                          varnames::Union{Nothing,Vector{String}}=nothing,
                          clusters::Union{Nothing,AbstractVector}=nothing,
                          maxiter::Int=200,
-                         tol::T=T(1e-8)) where {T<:AbstractFloat}
+                         tol::T=T(1e-8),
+                         depvar::String="y") where {T<:AbstractFloat}
     _estimate_ordered(y, X, :logit; cov_type=cov_type, varnames=varnames,
-                      clusters=clusters, maxiter=maxiter, tol=tol)
+                      clusters=clusters, maxiter=maxiter, tol=tol, depvar=depvar)
 end
 
 """
@@ -531,9 +549,10 @@ function estimate_oprobit(y::AbstractVector, X::AbstractMatrix{T};
                           varnames::Union{Nothing,Vector{String}}=nothing,
                           clusters::Union{Nothing,AbstractVector}=nothing,
                           maxiter::Int=200,
-                          tol::T=T(1e-8)) where {T<:AbstractFloat}
+                          tol::T=T(1e-8),
+                          depvar::String="y") where {T<:AbstractFloat}
     _estimate_ordered(y, X, :probit; cov_type=cov_type, varnames=varnames,
-                      clusters=clusters, maxiter=maxiter, tol=tol)
+                      clusters=clusters, maxiter=maxiter, tol=tol, depvar=depvar)
 end
 
 """Internal: common estimation logic for ordered logit/probit."""
@@ -542,7 +561,8 @@ function _estimate_ordered(y::AbstractVector, X::AbstractMatrix{T}, link::Symbol
                            varnames::Union{Nothing,Vector{String}}=nothing,
                            clusters::Union{Nothing,AbstractVector}=nothing,
                            maxiter::Int=200,
-                           tol::T=T(1e-8)) where {T<:AbstractFloat}
+                           tol::T=T(1e-8),
+                           depvar::String="y") where {T<:AbstractFloat}
     # ---- Input validation ----
     _validate_data(X, "X")
 
@@ -583,6 +603,8 @@ function _estimate_ordered(y::AbstractVector, X::AbstractMatrix{T}, link::Symbol
     # ---- Newton-Raphson estimation ----
     beta, alpha, loglik_val, converged, iterations = _nr_ordered(
         yint, Xm, J, F_cdf, F_pdf, F_dpdf; maxiter=maxiter, tol=tol)
+    converged || _warn_nonconvergence(link == :logit ? "estimate_ologit" : "estimate_oprobit",
+                                      iterations, maxiter)
 
     # ---- Null model log-likelihood ----
     loglik_null = _ordered_null_loglik(yint, J, T)
@@ -597,7 +619,7 @@ function _estimate_ordered(y::AbstractVector, X::AbstractMatrix{T}, link::Symbol
 
     # ---- Covariance matrix ----
     if cov_type == :ols
-        # Classical MLE: V = (-H)^{-1} = observed-information inverse (Stata vce(oim))
+        # Classical MLE: V = (-H)^{-1} = observed-information inverse (OIM)
         _, _, H = _ordered_loglik_score_hessian(
             yint, Xm, beta, alpha, J, F_cdf, F_pdf, F_dpdf)
         vcov_mat = Matrix{T}(robust_inv(Hermitian(-H)))
@@ -644,13 +666,13 @@ function _estimate_ordered(y::AbstractVector, X::AbstractMatrix{T}, link::Symbol
         OrderedLogitModel{T}(
             yint, Xm, beta, alpha, vcov_mat, fitted_probs,
             loglik_val, loglik_null, pseudo_r2, aic_val, bic_val,
-            vn, collect(cats), converged, iterations, cov_type
+            vn, collect(cats), converged, iterations, cov_type, depvar
         )
     else
         OrderedProbitModel{T}(
             yint, Xm, beta, alpha, vcov_mat, fitted_probs,
             loglik_val, loglik_null, pseudo_r2, aic_val, bic_val,
-            vn, collect(cats), converged, iterations, cov_type
+            vn, collect(cats), converged, iterations, cov_type, depvar
         )
     end
 end
@@ -860,58 +882,74 @@ end
 # Display
 # =============================================================================
 
-function Base.show(io::IO, m::OrderedLogitModel{T}) where {T}
-    _show_ordered(io, m, "Ordered Logit")
+function Base.show(io::IO, m::OrderedLogitModel{T};
+                   conf_level::Real=DEFAULT_CI_MICRO) where {T}
+    _show_ordered(io, m, "Ordered Logit"; conf_level=conf_level)
 end
 
-function Base.show(io::IO, m::OrderedProbitModel{T}) where {T}
-    _show_ordered(io, m, "Ordered Probit")
+function Base.show(io::IO, m::OrderedProbitModel{T};
+                   conf_level::Real=DEFAULT_CI_MICRO) where {T}
+    _show_ordered(io, m, "Ordered Probit"; conf_level=conf_level)
 end
 
-function _show_ordered(io::IO, m, model_name::String)
+function _show_ordered(io::IO, m, model_name::String;
+                       conf_level::Real=DEFAULT_CI_MICRO)
     n = nobs(m)
     K = length(m.beta)
     J = length(m.cutpoints) + 1
-    p = dof(m)
+    banner = m.converged ? nothing :
+        "Warning: Convergence not achieved after $(m.iterations) iterations."
+    V_beta = m.vcov_mat[1:K, 1:K]
+    chi_lbl, chi_val, chi_p = _reg_lr_or_wald(
+        m.beta, V_beta, m.X, m.cov_type, m.loglik, m.loglik_null;
+        has_const_check=false)
 
-    spec = Any[
-        "Model"         model_name;
-        "Observations"  n;
-        "Covariates"    K;
-        "Categories"    J;
-        "Parameters"    p;
-        "Log-lik."      _fmt(m.loglik; digits=2);
-        "Log-lik. null" _fmt(m.loglik_null; digits=2);
-        "Pseudo R-sq."  _fmt(m.pseudo_r2);
-        "AIC"           _fmt(m.aic; digits=2);
-        "BIC"           _fmt(m.bic; digits=2);
-        "Converged"     m.converged ? "Yes" : "No";
-        "Iterations"    m.iterations
+    left_pairs = Pair{String,Any}[
+        "Dependent variable"  => m.depvar,
+        "Estimator"           => "$model_name (MLE)",
+        "Cov. type"           => _label(m.cov_type),
+        "Categories"          => J,
+        "Converged"           => _yesno(m.converged),
+        "Iterations"          => m.iterations,
+        "Log-likelihood"      => _fmt(m.loglik),
+        "Null log-likelihood" => _fmt(m.loglik_null),
     ]
-    _pretty_table(io, spec;
-        title = "$model_name Regression",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
+    right_pairs = Pair{String,Any}[
+        "Number of obs"          => n,
+        chi_lbl                  => chi_val,
+        "Prob > χ²"              => chi_p,
+        "Pseudo R² (McFadden)"   => _fmt(m.pseudo_r2),
+        "AIC / BIC"              => "$(_fmt(m.aic)) / $(_fmt(m.bic))",
+    ]
+    _estimation_header(io, "$model_name Regression", left_pairs, right_pairs;
+                       banner_warning=banner)
 
     se_all = stderror(m)
     se_beta = se_all[1:K]
     se_cut = se_all[K+1:end]
 
     # Slope coefficients
-    _coef_table(io, "Coefficients", m.varnames, m.beta, se_beta; dist=:z)
+    _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, se_beta;
+                dist=:z, level=conf_level)
 
     # Cutpoints
     cut_names = ["cut$(j)" for j in 1:length(m.cutpoints)]
-    _coef_table(io, "Cutpoints", cut_names, m.cutpoints, se_cut; dist=:z)
+    _coef_table(io, "Cutpoints", cut_names, m.cutpoints, se_cut;
+                dist=:z, level=conf_level)
 
     _degenerate_fit_banner(io, m.beta)
     _sig_legend(io)
 end
 
 # report dispatches
-report(m::OrderedLogitModel) = show(stdout, m)
-report(m::OrderedProbitModel) = show(stdout, m)
+report(m::OrderedLogitModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    report(stdout, m; conf_level=conf_level)
+report(io::IO, m::OrderedLogitModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    (show(io, m; conf_level=conf_level); nothing)
+report(m::OrderedProbitModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    report(stdout, m; conf_level=conf_level)
+report(io::IO, m::OrderedProbitModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    (show(io, m; conf_level=conf_level); nothing)
 
 # =============================================================================
 # Marginal Effects (AME) for Ordered Models

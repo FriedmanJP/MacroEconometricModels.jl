@@ -62,7 +62,8 @@ function lp_fevd(slp::StructuralLP{T}, horizon::Int;
     # RNG so the bootstrap bands are reproducible bit-for-bit.
     rng = _resolve_repro_rng(rng, seed)
     _validate_conf_level(conf_level)
-    @assert method ∈ (:r2, :lp_a, :lp_b) "method must be :r2, :lp_a, or :lp_b"
+    method ∈ (:r2, :lp_a, :lp_b) || throw(ArgumentError(
+        "lp_fevd: unknown FEVD method :$method — choose :r2, :lp_a, or :lp_b."))
 
     n = nvars(slp)
     H = min(horizon, size(slp.irf.values, 1))

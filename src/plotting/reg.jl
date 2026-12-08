@@ -35,7 +35,7 @@ function plot_result(m::RegModel{T}; view::Symbol=:diagnostics, acf_lags::Int=0,
         title = "$method_str Regression Diagnostics"
     end
 
-    p = _make_plot(panels; title=title, ncols=2)
+    p = _make_plot(panels; title=title, ncols=2, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -104,7 +104,7 @@ function _plot_binary_choice(y::AbstractVector{T}, fitted_probs::AbstractVector{
         title = "$model_name Model Diagnostics"
     end
 
-    p = _make_plot([p1, p2]; title=title, ncols=1)
+    p = _make_plot([p1, p2]; title=title, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -184,10 +184,10 @@ function _plot_binary_classification(y::AbstractVector, fitted::AbstractVector,
         ["x" => _json("FN"), "s1" => _json(fn)],
     ]
     data1 = _json_array_of_objects(rows1)
-    s1 = _series_json(["Count"], [_PLOT_COLORS[1]]; keys=["s1"])
+    s1 = _series_json(["Count"], [_PLOT_SERIES[1]]; keys=["s1"])
     js1 = _render_bar_js(id1, data1, s1; mode="stacked", xlabel="Cell", ylabel="Count")
     acc0 = (tp + tn) / max(n, 1)
-    p1 = _PanelSpec(id1, "Confusion @ $(thr0) (acc=$(round(acc0; digits=3)))", js1)
+    p1 = _PanelSpec(id1, "Confusion @ $(_fmt(thr0; digits=2)) (acc=$(_fmt(acc0; digits=3)))", js1)
 
     # Threshold sweep
     sweep = thresholds === nothing ? range(0.05, 0.95; length=19) : thresholds
@@ -211,11 +211,11 @@ function _plot_binary_classification(y::AbstractVector, fitted::AbstractVector,
     s2 = _series_json(["Accuracy", "Sensitivity", "Specificity"],
                       _colors_for(["Accuracy", "Sensitivity", "Specificity"]);
                       keys=["acc", "sens", "spec"])
-    js2 = _render_line_js(id2, data2, s2; xlabel="Threshold", ylabel="Rate")
+    js2 = _render_line_js(id2, data2, s2; frame=:open, xlabel="Threshold", ylabel="Rate")
     p2 = _PanelSpec(id2, "Metrics vs Threshold", js2)
 
     isempty(title) && (title = "$model_name Classification Diagnostics")
-    p = _make_plot([p1, p2]; title=title, ncols=1)
+    p = _make_plot([p1, p2]; title=title, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -256,7 +256,7 @@ function plot_result(me::MarginalEffects{T};
         title = type_str
     end
 
-    p = _make_plot([panel]; title=title, ncols=1)
+    p = _make_plot([panel]; title=title, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -289,17 +289,17 @@ function plot_result(r::StabilityResult{T};
     lvl_pct = round(Int, 100 * r.level)
     series = _series_json(
         [stat_name, "$(lvl_pct)% bound", "$(lvl_pct)% bound"],
-        [_PLOT_COLORS[1], "#d62728", "#d62728"];
+        [_PLOT_SERIES[1], _PLOT_ALERT, _PLOT_ALERT];
         keys = ["stat", "upper", "lower"],
         dash = ["", "6,3", "6,3"])
     ylabel = r.kind == :cusum ? "CUSUM statistic" : "CUSUM of squares"
-    js = _render_line_js(id, data, series; xlabel = "Observation", ylabel = ylabel)
+    js = _render_line_js(id, data, series; integer_x=true, frame=:open, xlabel = "Observation", ylabel = ylabel)
     ptitle = (r.kind == :cusum ? "CUSUM Test" : "CUSUM of Squares Test") *
              (r.crossed ? " — bound crossed" : " — stable")
     panel = _PanelSpec(id, ptitle, js)
     isempty(title) && (title = r.kind == :cusum ? "CUSUM Stability Test" :
                                                   "CUSUM of Squares Stability Test")
-    p = _make_plot([panel]; title = title, ncols = 1)
+    p = _make_plot([panel]; title = title, ncols = 1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -330,7 +330,7 @@ function plot_result(s::InfluenceStats{T};
     # legitimately keeps the reserved alert red; "Leverage" uses a series hue (PLT-13).
     groups1 = "[{\"name\":\"Leverage\",\"color\":\"$(_PLOT_SERIES[1])\"}," *
               "{\"name\":\"High leverage\",\"color\":\"$(_PLOT_ALERT)\"}]"
-    refs1 = "[{\"value\":$(_json(hi_cut)),\"color\":\"#d62728\",\"dash\":\"6,3\"}]"
+    refs1 = "[{\"value\":$(_json(hi_cut)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"6,3\"}]"
     js1 = _render_scatter_js(id1, data1, groups1; ref_lines_json = refs1,
                              xlabel = "Observation", ylabel = "Leverage (h_ii)")
     p1 = _PanelSpec(id1, "Leverage (2k/n cutoff)", js1)
@@ -342,13 +342,13 @@ function plot_result(s::InfluenceStats{T};
         push!(bar_rows, ["x" => _json(i), "s1" => _json(s.cooksd[i])])
     end
     data2 = _json_array_of_objects(bar_rows)
-    s2 = _series_json(["Cook's D"], [_PLOT_COLORS[2]]; keys = ["s1"])
+    s2 = _series_json(["Cook's D"], [_PLOT_SERIES[2]]; keys = ["s1"])
     js2 = _render_bar_js(id2, data2, s2; mode = "stacked",
                          xlabel = "Observation", ylabel = "Cook's distance")
     p2 = _PanelSpec(id2, "Cook's Distance", js2)
 
     isempty(title) && (title = "Influence Diagnostics")
-    p = _make_plot([p1, p2]; title = title, ncols = 1)
+    p = _make_plot([p1, p2]; title = title, ncols = 1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -370,9 +370,9 @@ function plot_result(m::PoissonModel{T}; title::String="",
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
     z = _conf_z(conf_level)
     panel = _coef_panel("pois_coef", m.varnames, m.beta, _diag_se(m.vcov_mat);
-                        z=z, ptitle="Coefficients ($(_ci_pct(conf_level))% CI)")
+                        z=z, ptitle="Coefficients ($(m.cov_type), $(_ci_pct(conf_level))% CI, pseudo-R²=$(_fmt(m.pseudo_r2; digits=3)))")
     ftitle = isempty(title) ? "Poisson Regression Coefficients" : title
-    p = _make_plot([panel]; title=ftitle, ncols=1)
+    p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -392,9 +392,9 @@ function plot_result(m::NegBinModel{T}; title::String="",
     K = length(m.beta)
     se_beta = _diag_se(m.vcov_mat)[1:K]
     panel = _coef_panel("nb_coef", m.varnames, m.beta, se_beta;
-                        z=z, ptitle="Coefficients ($(_ci_pct(conf_level))% CI)")
+                        z=z, ptitle="Coefficients ($(_ci_pct(conf_level))% CI, α=$(_fmt(m.alpha; digits=3)), pseudo-R²=$(_fmt(m.pseudo_r2; digits=3)))")
     ftitle = isempty(title) ? "Negative-Binomial Coefficients" : title
-    p = _make_plot([panel]; title=ftitle, ncols=1)
+    p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -422,12 +422,12 @@ function plot_result(m::QuantileRegModel{T}; title::String="",
         push!(rows, row)
     end
     data = _json_array_of_objects(rows)
-    colors = [_PLOT_COLORS[mod1(j, length(_PLOT_COLORS))] for j in 1:K]
+    colors = [_PLOT_SERIES[mod1(j, length(_PLOT_SERIES))] for j in 1:K]
     series = _series_json(m.varnames, colors; keys=["s$j" for j in 1:K])
-    js = _render_line_js(id, data, series; xlabel="Quantile τ", ylabel="Coefficient")
+    js = _render_line_js(id, data, series; frame=:open, xlabel="Quantile τ", ylabel="Coefficient")
     panel = _PanelSpec(id, "Coefficient Paths", js)
     isempty(title) && (title = "Quantile Regression Coefficient Paths")
-    p = _make_plot([panel]; title=title, ncols=1)
+    p = _make_plot([panel]; title=title, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -451,11 +451,12 @@ function plot_result(m::RobustRegModel{T}; title::String="",
     rows = [["x" => _json(i), "w" => _json(m.weights[i])]
             for i in eachindex(m.weights)]
     js2 = _render_line_js(id2, _json_array_of_objects(rows),
-                          _series_json(["Weight"], [_PLOT_COLORS[2]]; keys=["w"]);
+                          _series_json(["Weight"], [_PLOT_SERIES[2]]; keys=["w"]);
+                          integer_x=true, frame=:open,
                           xlabel="Observation", ylabel="Weight")
     p2 = _PanelSpec(id2, "Estimation Weights", js2)
     ftitle = isempty(title) ? "Robust Regression" : title
-    p = _make_plot([p1, p2]; title=ftitle, ncols=1)
+    p = _make_plot([p1, p2]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -486,7 +487,7 @@ function plot_result(r::RDDResult{T}; title::String="",
     fs = r.first_stage === nothing ? "" : ", first-stage=$(_fmt(r.first_stage; digits=3))"
     ftitle = isempty(title) ?
         "RDD Treatment Effect (cutoff=$(_fmt(r.cutoff; digits=3))$(fs))" : title
-    p = _make_plot([panel]; title=ftitle, ncols=1)
+    p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -514,4 +515,131 @@ function plot_result(r::RegDiagnosticResult{T}; title::String="",
         "$(r.test_name): $(r.h0) (df=$(dfstr), aux-R²=$(_fmt(r.aux_r2; digits=3)), " *
         "n=$(r.n))";
         title=title, save_path=save_path, level=level)
+end
+
+# =============================================================================
+# SelectionResult, WildClusterBootstrap & AndersonRubinCI (#968 / PDES-06)
+# =============================================================================
+
+"""
+    plot_result(r::SelectionResult; view=:path, title="", save_path=nothing)
+
+Plot automated variable-selection diagnostics ([`SelectionResult`](@ref)):
+- `:path` (default): search criterion value across selection steps (falls back to `:final` if empty).
+- `:final`: delegates to the selected final `RegModel` plot.
+"""
+function plot_result(r::SelectionResult{T}; view::Symbol=:path,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    view in (:path, :final) ||
+        throw(ArgumentError("view must be :path or :final, got :$view"))
+    if view === :final || isempty(r.path)
+        ft = isempty(title) ? "Selected Model ($(r.method))" : title
+        return plot_result(r.final; title=ft, save_path=save_path)
+    end
+
+    rows = Vector{Pair{String,String}}[
+        Pair{String,String}["x" => _json(i), "crit" => _json(Float64(r.path[i][3]))]
+        for i in eachindex(r.path)
+    ]
+    crit_str = uppercase(string(r.criterion))
+    id = _next_plot_id("sel_path")
+    js = _render_line_js(id, _json_array_of_objects(rows),
+                         _series_json([crit_str], [_PLOT_SERIES[1]]; keys=["crit"]);
+                         integer_x=true, frame=:open, xlabel="Step", ylabel=crit_str)
+    enc = r.encompassing_pval === nothing ? "" :
+          ", enc. F p = $(_fmt(float(r.encompassing_pval); digits=3))"
+    ftitle = isempty(title) ? "Variable Selection Search Path ($(r.method))" : title
+    sub = "Selected $(length(r.selected))/$(r.n_gum) regressors ($(crit_str))$(enc)"
+    p = _make_plot([_PanelSpec(id, "", js)]; title=ftitle, subtitle=sub,
+                   profile=:cross_section)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end
+
+"""
+    plot_result(r::WildClusterBootstrap; bins=30, title="", save_path=nothing)
+
+Plot the wild-cluster bootstrap ``t``-statistic distribution ([`WildClusterBootstrap`](@ref))
+with observed `t_stat` and symmetric level-`r.level` empirical critical cutoffs.
+"""
+function plot_result(r::WildClusterBootstrap{T}; bins::Int=30,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    bins >= 1 || throw(ArgumentError("bins must be >= 1, got $bins"))
+    tvals = Float64[Float64(v) for v in r.t_boot if isfinite(v)]
+    isempty(tvals) && (tvals = Float64[Float64(r.t_stat)])
+    bins_json = _histogram_bins(tvals; n_bins=bins, density=false)
+    crit = quantile(abs.(tvals), clamp(Float64(r.level), 0.5, 0.9999))
+    refs = "[{\"value\":$(_json(Float64(r.t_stat))),\"axis\":\"x\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"\"}," *
+           "{\"value\":$(_json(-crit)),\"axis\":\"x\",\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"5,3\"}," *
+           "{\"value\":$(_json(crit)),\"axis\":\"x\",\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"5,3\"}]"
+    s_json = _series_json(["Bootstrap t"], [_PLOT_SERIES[1]])
+    id = _next_plot_id("wcb_hist")
+    js = _render_histogram_js(id, bins_json, s_json; ref_lines_json=refs,
+                              frame=:open, xlabel="t-statistic", ylabel="Frequency")
+    ftitle = isempty(title) ? "Wild Cluster Bootstrap — $(r.coefname)" : title
+    sub = "est = $(_fmt(float(r.estimate); digits=4)), t = $(_fmt(float(r.t_stat); digits=3)), " *
+          "p = $(_fmt(float(r.p_value); digits=4)) ($(r.n_boot) draws, $(r.n_clusters) clusters)"
+    p = _make_plot([_PanelSpec(id, "", js)]; title=ftitle, subtitle=sub,
+                   profile=:cross_section)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end
+
+"""
+    plot_result(ci::AndersonRubinCI; title="", save_path=nothing)
+
+Visualize an identification-robust Anderson–Rubin confidence set ([`AndersonRubinCI`](@ref)),
+showing connected/disconnected/unbounded intervals alongside the conventional Wald interval,
+point estimate, and zero reference line.
+"""
+function plot_result(ci::AndersonRubinCI{T}; title::String="",
+                     save_path::Union{String,Nothing}=nothing) where {T}
+    pts_x = Float64[float(ci.grid_lo), float(ci.grid_hi), float(ci.wald_lower),
+                    float(ci.wald_upper), float(ci.estimate), 0.0]
+    for (a, b) in ci.intervals
+        isfinite(a) && push!(pts_x, Float64(a))
+        isfinite(b) && push!(pts_x, Float64(b))
+    end
+    fin_x = Float64[v for v in pts_x if isfinite(v)]
+    xlo, xhi = isempty(fin_x) ? (-1.0, 1.0) : extrema(fin_x)
+    pad = max(0.12 * (xhi - xlo), 0.5)
+    disp_lo = xlo - pad
+    disp_hi = xhi + pad
+
+    rows = Vector{Pair{String,String}}[]
+    wlo = isfinite(ci.wald_lower) ? Float64(ci.wald_lower) : disp_lo
+    whi = isfinite(ci.wald_upper) ? Float64(ci.wald_upper) : disp_hi
+    push!(rows, Pair{String,String}["x" => _json(wlo), "ar" => "null", "wald" => _json(1.0)])
+    push!(rows, Pair{String,String}["x" => _json(whi), "ar" => "null", "wald" => _json(1.0)])
+    push!(rows, Pair{String,String}["x" => _json(whi), "ar" => "null", "wald" => "null"])
+
+    segs = if ci.is_empty
+        Tuple{Float64,Float64}[]
+    elseif ci.is_whole_line
+        [(disp_lo, disp_hi)]
+    else
+        [(isfinite(a) ? Float64(a) : disp_lo, isfinite(b) ? Float64(b) : disp_hi)
+         for (a, b) in ci.intervals]
+    end
+    for (a, b) in segs
+        push!(rows, Pair{String,String}["x" => _json(a), "ar" => _json(2.0), "wald" => "null"])
+        push!(rows, Pair{String,String}["x" => _json(b), "ar" => _json(2.0), "wald" => "null"])
+        push!(rows, Pair{String,String}["x" => _json(b), "ar" => "null", "wald" => "null"])
+    end
+
+    pct = round(Int, 100 * ci.level)
+    s_json = _series_json(["AR $(pct)% Set", "Wald $(pct)% CI"],
+                          [_PLOT_SERIES[1], _PLOT_SERIES[2]]; keys=["ar", "wald"], dash=["", "6,3"])
+    refs = "[{\"value\":$(_json(Float64(ci.estimate))),\"axis\":\"x\",\"color\":$(_json(_PLOT_SERIES[1])),\"dash\":\"4,3\"}," *
+           "{\"value\":0,\"axis\":\"x\",\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"2,2\"}]"
+    id = _next_plot_id("ar_ci")
+    js = _render_line_js(id, _json_array_of_objects(rows), s_json;
+                         ref_lines_json=refs, y_domain=(0.4, 2.6), frame=:open,
+                         xlabel="Parameter Value", ylabel="Wald (1) vs. AR (2)")
+    ftitle = isempty(title) ? "Anderson–Rubin $(pct)% Confidence Set — $(ci.endog_name)" : title
+    sub = "AR = $(_ar_set_string(ci)), 2SLS est = $(_fmt(float(ci.estimate); digits=4)) (crit = $(_fmt(float(ci.critical_value); digits=3)))"
+    p = _make_plot([_PanelSpec(id, "", js)]; title=ftitle, subtitle=sub,
+                   profile=:cross_section)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
 end

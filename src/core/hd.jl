@@ -51,13 +51,19 @@ struct HistoricalDecomposition{T<:AbstractFloat} <: AbstractHistoricalDecomposit
     shock_names::Vector{String}
     method::Symbol
     n_effective::Int
+    dates::Union{Nothing,Vector{String}}
 end
 
-# Backward-compatible constructor (pre-SID-05, no accepted-rotation count).
+# Backward-compatible constructors (pre-SID-05 / pre-RPT-03 dates).
+HistoricalDecomposition{T}(contributions, initial_conditions, actual, shocks, T_eff,
+        variables, shock_names, method, n_effective) where {T} =
+    HistoricalDecomposition{T}(contributions, initial_conditions, actual, shocks, T_eff,
+        variables, shock_names, method, n_effective, nothing)
+
 HistoricalDecomposition{T}(contributions, initial_conditions, actual, shocks, T_eff,
         variables, shock_names, method) where {T} =
     HistoricalDecomposition{T}(contributions, initial_conditions, actual, shocks, T_eff,
-        variables, shock_names, method, 0)
+        variables, shock_names, method, 0, nothing)
 
 """
     BayesianHistoricalDecomposition{T} <: AbstractHistoricalDecomposition
@@ -93,16 +99,18 @@ struct BayesianHistoricalDecomposition{T<:AbstractFloat} <: AbstractHistoricalDe
     n_requested::Int
     n_effective::Int
     n_failed::Int
+    dates::Union{Nothing,Vector{String}}
     manifest::Union{ReproManifest,Nothing}
 end
 
 BayesianHistoricalDecomposition{T}(quantiles, point_estimate, initial_quantiles,
         initial_point_estimate, shocks_point_estimate, actual, T_eff, variables,
         shock_names, quantile_levels, method, n_requested, n_effective, n_failed;
-        manifest=nothing) where {T} =
+        dates=nothing, manifest=nothing) where {T} =
     BayesianHistoricalDecomposition{T}(quantiles, point_estimate, initial_quantiles,
         initial_point_estimate, shocks_point_estimate, actual, T_eff, variables,
-        shock_names, quantile_levels, method, n_requested, n_effective, n_failed, manifest)
+        shock_names, quantile_levels, method, n_requested, n_effective, n_failed,
+        dates, manifest)
 
 # Backward-compatible constructor (pre-#244, no MC counts ⇒ untracked, no dropped draws).
 BayesianHistoricalDecomposition{T}(quantiles, point_estimate, initial_quantiles,
@@ -110,7 +118,7 @@ BayesianHistoricalDecomposition{T}(quantiles, point_estimate, initial_quantiles,
         shock_names, quantile_levels, method) where {T} =
     BayesianHistoricalDecomposition{T}(quantiles, point_estimate, initial_quantiles,
         initial_point_estimate, shocks_point_estimate, actual, T_eff, variables,
-        shock_names, quantile_levels, method, 0, 0, 0)
+        shock_names, quantile_levels, method, 0, 0, 0, nothing, nothing)
 
 # =============================================================================
 # Helper Functions
@@ -284,7 +292,7 @@ function historical_decomposition(model::VARModel{T}, horizon::Int=effective_nob
         model.varnames
     end
     if _is_partial(method)
-        @warn "historical_decomposition: method=:$method is partially identified; contributions of unidentified shocks are not identified." maxlog = 1
+        @warn "historical_decomposition: method=:$method is partially identified; contributions of unidentified shocks are not identified."
     end
 
     # SID-05/19: HD of each accepted rotation, then pointwise median. The adding-up
@@ -334,9 +342,11 @@ function historical_decomposition(model::VARModel{T}, horizon::Int=effective_nob
                 end
             end
         end
+        hd_dates = (model.dates !== nothing && length(model.dates) >= size(model.Y, 1)) ?
+            copy(model.dates[(model.p + 1):end]) : nothing
         return HistoricalDecomposition{T}(
             contributions, initial_conditions, actual, shocks, T_eff,
-            model.varnames, snames, method, n_acc
+            model.varnames, snames, method, n_acc, hd_dates
         )
     end
 
@@ -359,9 +369,11 @@ function historical_decomposition(model::VARModel{T}, horizon::Int=effective_nob
     end
     contributions, initial_conditions, shocks = _hd_from_Q(model, Q, horizon, actual)
 
+    hd_dates = (model.dates !== nothing && length(model.dates) >= size(model.Y, 1)) ?
+        copy(model.dates[(model.p + 1):end]) : nothing
     HistoricalDecomposition{T}(
         contributions, initial_conditions, actual, shocks, T_eff,
-        model.varnames, snames, method
+        model.varnames, snames, method, 0, hd_dates
     )
 end
 
@@ -408,9 +420,12 @@ function historical_decomposition(slp::StructuralLP{T}, T_hd::Int=effective_nobs
     initial_conditions = _compute_initial_conditions(actual, contributions)
 
     snames = isnothing(shock_names) ? slp.var_model.varnames : shock_names
+    vm = slp.var_model
+    hd_dates = (vm.dates !== nothing && length(vm.dates) >= vm.p + T_hd) ?
+        copy(vm.dates[(vm.p + 1):(vm.p + T_hd)]) : nothing
     HistoricalDecomposition{T}(
         contributions, initial_conditions, actual, shocks, T_hd,
-        slp.var_model.varnames, snames, slp.method
+        slp.var_model.varnames, snames, slp.method, 0, hd_dates
     )
 end
 
@@ -686,7 +701,8 @@ function historical_decomposition(model::VARModel{T}, restrictions::SVARRestrict
 ) where {T<:AbstractFloat}
 
     n = nvars(model)
-    @assert restrictions.n_vars == n "Restriction dimension must match model"
+    restrictions.n_vars == n || throw(DimensionMismatch(
+        "historical_decomposition: restriction dimension ($(restrictions.n_vars)) must match model variable count ($n)."))
 
     T_eff = effective_nobs(model)
     horizon = min(horizon, T_eff)
@@ -759,10 +775,13 @@ function historical_decomposition(model::VARModel{T}, restrictions::SVARRestrict
     end
     # MC honesty (#244): n_acc rotations survived Arias sign/zero restrictions
     # out of n_draws.
+    hd_dates = (model.dates !== nothing && length(model.dates) >= size(model.Y, 1)) ?
+        copy(model.dates[(model.p + 1):end]) : nothing
     BayesianHistoricalDecomposition{T}(
         contrib_q, contrib_m, initial_q, initial_m, shocks_m, actual, T_eff,
         model.varnames, snames, q_vec, :arias,
-        n_draws, n_acc, max(0, n_draws - n_acc)
+        n_draws, n_acc, max(0, n_draws - n_acc);
+        dates=hd_dates
     )
 end  # manifest attached by the public historical_decomposition(BVARPosterior) path
 
@@ -809,10 +828,13 @@ function _bayesian_hd_from_Qs(model::VARModel{T}, Qs, weights, horizon::Int,
             end
         end
     end
+    hd_dates = (model.dates !== nothing && length(model.dates) >= size(model.Y, 1)) ?
+        copy(model.dates[(model.p + 1):end]) : nothing
     BayesianHistoricalDecomposition{T}(
         contrib_q, contrib_m, initial_q, initial_m, shocks_m, actual, T_eff,
         varnames, shock_names, q_vec, method,
-        n_requested, n_acc, n_failed
+        n_requested, n_acc, n_failed;
+        dates=hd_dates
     )
 end
 
@@ -856,9 +878,11 @@ function historical_decomposition(
     actual = model.Y[(model.p + 1):end, :]
     contributions, initial_conditions, shocks = _hd_from_Q(model, r.Q, horizon, actual)
     snames = isnothing(shock_names) ? r.shock_names : Vector{String}(shock_names)
+    hd_dates = (model.dates !== nothing && length(model.dates) >= size(model.Y, 1)) ?
+        copy(model.dates[(model.p + 1):end]) : nothing
     return HistoricalDecomposition{T}(
         contributions, initial_conditions, actual, shocks, T_eff,
-        r.varnames, snames, :uhlig,
+        r.varnames, snames, :uhlig, 0, hd_dates
     )
 end
 
@@ -883,8 +907,10 @@ contrib_y1_s1 = contribution(hd, "Var 1", "Shock 1")
 ```
 """
 function contribution(hd::HistoricalDecomposition{T}, var::Int, shock::Int) where {T}
-    @assert 1 <= var <= length(hd.variables) "Variable index out of bounds"
-    @assert 1 <= shock <= length(hd.shock_names) "Shock index out of bounds"
+    1 <= var <= length(hd.variables) || throw(ArgumentError(
+        "contribution: variable index $var out of bounds (1:$(length(hd.variables)))."))
+    1 <= shock <= length(hd.shock_names) || throw(ArgumentError(
+        "contribution: shock index $shock out of bounds (1:$(length(hd.shock_names)))."))
     hd.contributions[:, var, shock]
 end
 
@@ -909,13 +935,16 @@ Get contribution time series for specific variable and shock (Bayesian).
 """
 function contribution(hd::BayesianHistoricalDecomposition{T}, var::Int, shock::Int;
                       stat::Union{Symbol,Int}=:mean) where {T}
-    @assert 1 <= var <= length(hd.variables) "Variable index out of bounds"
-    @assert 1 <= shock <= length(hd.shock_names) "Shock index out of bounds"
+    1 <= var <= length(hd.variables) || throw(ArgumentError(
+        "contribution: variable index $var out of bounds (1:$(length(hd.variables)))."))
+    1 <= shock <= length(hd.shock_names) || throw(ArgumentError(
+        "contribution: shock index $shock out of bounds (1:$(length(hd.shock_names)))."))
 
     if stat == :mean
         return hd.point_estimate[:, var, shock]
     elseif stat isa Int
-        @assert 1 <= stat <= length(hd.quantile_levels) "Quantile index out of bounds"
+        1 <= stat <= length(hd.quantile_levels) || throw(ArgumentError(
+            "contribution: quantile index $stat out of bounds (1:$(length(hd.quantile_levels)))."))
         return hd.quantiles[:, var, shock, stat]
     else
         throw(ArgumentError("stat must be :mean or a quantile index (Int)"))
@@ -936,7 +965,8 @@ end
 Get total contribution from all shocks to a variable over time.
 """
 function total_shock_contribution(hd::HistoricalDecomposition{T}, var::Int) where {T}
-    @assert 1 <= var <= length(hd.variables) "Variable index out of bounds"
+    1 <= var <= length(hd.variables) || throw(ArgumentError(
+        "total_shock_contribution: variable index $var out of bounds (1:$(length(hd.variables)))."))
     vec(sum(hd.contributions[:, var, :], dims=2))
 end
 
@@ -947,7 +977,8 @@ function total_shock_contribution(hd::HistoricalDecomposition, var::String)
 end
 
 function total_shock_contribution(hd::BayesianHistoricalDecomposition{T}, var::Int) where {T}
-    @assert 1 <= var <= length(hd.variables) "Variable index out of bounds"
+    1 <= var <= length(hd.variables) || throw(ArgumentError(
+        "total_shock_contribution: variable index $var out of bounds (1:$(length(hd.variables)))."))
     vec(sum(hd.point_estimate[:, var, :], dims=2))
 end
 
@@ -1005,11 +1036,14 @@ function Base.show(io::IO, hd::HistoricalDecomposition{T}) where {T}
     n_vars = length(hd.variables)
     n_shocks = length(hd.shock_names)
 
+    sample_span = (hd.dates !== nothing && length(hd.dates) >= hd.T_eff && hd.T_eff > 0) ?
+        "$(hd.dates[1]) – $(hd.dates[hd.T_eff])" : "1 – $(hd.T_eff)"
     # Specification table
-    spec_data = [
+    spec_data = Any[
         "Identification method" string(hd.method);
         "Variables" n_vars;
         "Shocks" n_shocks;
+        "Sample (adjusted)" sample_span;
         "Time periods" hd.T_eff
     ]
     hd.n_effective > 0 && (spec_data = vcat(spec_data, ["Accepted rotations" hd.n_effective]))
@@ -1056,10 +1090,13 @@ function Base.show(io::IO, hd::BayesianHistoricalDecomposition{T}) where {T}
 
     # Specification table
     q_str = join([string(round(q * 100, digits=0), "%") for q in hd.quantile_levels], ", ")
+    sample_span = (hd.dates !== nothing && length(hd.dates) >= hd.T_eff && hd.T_eff > 0) ?
+        "$(hd.dates[1]) – $(hd.dates[hd.T_eff])" : "1 – $(hd.T_eff)"
     spec_data = Any[
         "Identification method" string(hd.method);
         "Variables" n_vars;
         "Shocks" n_shocks;
+        "Sample (adjusted)" sample_span;
         "Time periods" hd.T_eff;
         "Quantiles" q_str
     ]

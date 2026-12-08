@@ -71,6 +71,7 @@ function estimate_xtprobit(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{S
         push!(x_idxs, idx)
     end
 
+    pd, _ = _panel_listwise_filter(pd, vcat([y_idx], x_idxs); caller="estimate_xtprobit")
     y = pd.data[:, y_idx]
     X = pd.data[:, x_idxs]
     n = length(y)
@@ -84,11 +85,11 @@ function estimate_xtprobit(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{S
     N = length(unique_groups)
 
     if model == :pooled
-        return _xtprobit_pooled(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol))
+        return _xtprobit_pooled(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol); depvar_name=string(depvar))
     elseif model == :re
-        return _xtprobit_re(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol), n_quadrature)
+        return _xtprobit_re(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol), n_quadrature; depvar_name=string(depvar))
     elseif model == :cre
-        return _xtprobit_cre(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol), n_quadrature)
+        return _xtprobit_cre(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol), n_quadrature; depvar_name=string(depvar))
     end
 end
 
@@ -99,12 +100,14 @@ end
 function _xtprobit_pooled(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                           groups::Vector{Int}, unique_groups::Vector{Int},
                           N::Int, n::Int, k::Int, indepvars::Vector{Symbol},
-                          cov_type::Symbol, maxiter::Int, tol::T) where {T}
+                          cov_type::Symbol, maxiter::Int, tol::T;
+                          depvar_name::String="y") where {T}
     X_c = hcat(ones(T, n), X)
     k_full = k + 1
     vn = vcat(["_cons"], [String(v) for v in indepvars])
 
     beta, mu, w, loglik_val, converged, iterations = _irls_probit(y, X_c; maxiter=maxiter, tol=tol)
+    converged || _warn_nonconvergence("estimate_xtprobit (:pooled)", iterations, maxiter)
 
     p_bar = clamp(mean(y), T(1e-10), one(T) - T(1e-10))
     loglik_null = T(n) * (p_bar * log(p_bar) + (one(T) - p_bar) * log(one(T) - p_bar))
@@ -128,7 +131,7 @@ function _xtprobit_pooled(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         beta, vcov_mat, y, X_c, mu,
         loglik_val, loglik_null, pseudo_r2, aic_val, bic_val,
         nothing, nothing,
-        vn, :pooled, cov_type, converged, iterations, n, N, pd
+        vn, :pooled, cov_type, converged, iterations, n, N, pd, depvar_name
     )
 end
 
@@ -203,7 +206,7 @@ function _xtprobit_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                       groups::Vector{Int}, unique_groups::Vector{Int},
                       N::Int, n::Int, k::Int, indepvars::Vector{Symbol},
                       cov_type::Symbol, maxiter::Int, tol::T,
-                      n_quadrature::Int) where {T}
+                      n_quadrature::Int; depvar_name::String="y") where {T}
     X_c = hcat(ones(T, n), X)
     k_full = k + 1
     vn = vcat(["_cons"], [String(v) for v in indepvars])
@@ -251,10 +254,7 @@ function _xtprobit_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     sigma_u = exp(theta[k_full + 1])
     loglik_final = loglik_old
 
-    if !converged
-        @warn "RE probit did not converge in $iterations iterations (maxiter=$maxiter). " *
-              "Raise maxiter or relax tol." maxlog=1
-    end
+    converged || _warn_nonconvergence("estimate_xtprobit (:re)", iterations, maxiter)
 
     vcov_full = _re_probit_vcov(theta, y, X_c, groups, unique_groups, group_obs,
                                 nodes, weights, cov_type)
@@ -293,7 +293,7 @@ function _xtprobit_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         beta, vcov_mat, y, X_c, fitted,
         loglik_final, loglik_null, pseudo_r2, aic_val, bic_val,
         sigma_u, rho,
-        vn, :re, cov_type, converged, iterations, n, N, pd
+        vn, :re, cov_type, converged, iterations, n, N, pd, depvar_name
     )
 end
 
@@ -354,7 +354,7 @@ function _xtprobit_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                        groups::Vector{Int}, unique_groups::Vector{Int},
                        N::Int, n::Int, k::Int, indepvars::Vector{Symbol},
                        cov_type::Symbol, maxiter::Int, tol::T,
-                       n_quadrature::Int) where {T}
+                       n_quadrature::Int; depvar_name::String="y") where {T}
     # Compute group means
     X_means = zeros(T, n, k)
     for g in unique_groups
@@ -416,10 +416,7 @@ function _xtprobit_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     sigma_u = exp(theta[k_full + 1])
     loglik_final = loglik_old
 
-    if !converged
-        @warn "CRE probit did not converge in $iterations iterations (maxiter=$maxiter). " *
-              "Raise maxiter or relax tol." maxlog=1
-    end
+    converged || _warn_nonconvergence("estimate_xtprobit (:cre)", iterations, maxiter)
 
     n_params = k_full + 1
     vcov_full = _re_probit_vcov(theta, y, X_c, groups, unique_groups, group_obs,
@@ -458,6 +455,6 @@ function _xtprobit_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         beta, vcov_mat, y, X_c, fitted,
         loglik_final, loglik_null, pseudo_r2, aic_val, bic_val,
         sigma_u, rho,
-        vn, :cre, cov_type, converged, iterations, n, N, pd
+        vn, :cre, cov_type, converged, iterations, n, N, pd, depvar_name
     )
 end

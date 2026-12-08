@@ -85,7 +85,8 @@ Uses the marginal asset distribution (summed over income states) and
 finds the asset level at which cumulative mass reaches `p`.
 """
 function _wealth_percentile(d::Vector{T}, grid::HAGrid{T}, p::T) where {T<:AbstractFloat}
-    @assert zero(T) < p < one(T) "Percentile must be in (0, 1)"
+    zero(T) < p < one(T) || throw(ArgumentError(
+        "wealth percentile: p must lie in (0, 1), got $p — supply a strictly interior quantile fraction."))
 
     a_grid = grid.grids[1]
     n_a = grid.n_points[1]
@@ -350,9 +351,8 @@ end
 Print a detailed summary of the linearized HA-DSGE solution including
 method, dimensionality reduction info, and the underlying steady state.
 """
-function report(sol::HADSGESolution{T}) where {T}
-    io = stdout
-
+report(sol::HADSGESolution) = report(stdout, sol)
+function report(io::IO, sol::HADSGESolution{T}) where {T}
     red_data = Any[
         "Method"              string(sol.method);
         "Full state dim"      sol.n_full_states;
@@ -365,7 +365,7 @@ function report(sol::HADSGESolution{T}) where {T}
         alignment=[:l, :r])
 
     # Delegate to steady state report
-    report(sol.steady_state)
+    report(io, sol.steady_state)
 
     return nothing
 end
@@ -376,9 +376,8 @@ end
 Print a detailed summary of the Krusell-Smith solution including PLM
 coefficients, R² values, convergence, and the underlying steady state.
 """
-function report(sol::KrusellSmithSolution{T}) where {T}
-    io = stdout
-
+report(sol::KrusellSmithSolution) = report(stdout, sol)
+function report(io::IO, sol::KrusellSmithSolution{T}) where {T}
     # --- Header ---
     conv_data = Any[
         "Converged"    sol.converged ? "Yes" : "No";
@@ -416,7 +415,7 @@ function report(sol::KrusellSmithSolution{T}) where {T}
     end
 
     # Delegate to steady state report
-    report(sol.steady_state)
+    report(io, sol.steady_state)
 
     return nothing
 end
@@ -428,8 +427,8 @@ Print the Den Haan (2010) accuracy diagnostics: maximum and mean errors between 
 reference (explicit cross-sectional) and PLM-only aggregate paths, and the
 standard-deviation comparison.
 """
-function report(dh::DenHaanAccuracy{T}) where {T}
-    io = stdout
+report(dh::DenHaanAccuracy) = report(stdout, dh)
+function report(io::IO, dh::DenHaanAccuracy{T}) where {T}
     unit = dh.aggregate === :K ? "%" : "pp"
     agg_label = dh.aggregate === :K ? "log K" : "r"
     sig_ratio = dh.sigma_ref > zero(T) ? dh.sigma_plm / dh.sigma_ref : T(NaN)

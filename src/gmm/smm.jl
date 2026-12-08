@@ -62,12 +62,19 @@ struct SMMModel{T<:AbstractFloat} <: AbstractGMMModel
     function SMMModel{T}(theta, vcov, n_moments, n_params, n_obs, weighting, W,
                           g_bar, J_stat, J_pvalue, converged, iterations,
                           sim_ratio, manifest::Union{ReproManifest,Nothing}=nothing) where {T<:AbstractFloat}
-        @assert length(theta) == n_params
-        @assert size(vcov) == (n_params, n_params)
-        @assert size(W) == (n_moments, n_moments)
-        @assert length(g_bar) == n_moments
-        @assert n_moments >= n_params "SMM requires at least as many moments as parameters"
-        @assert sim_ratio >= 1
+        length(theta) == n_params || throw(DimensionMismatch(
+            "SMMModel: length(theta)=$(length(theta)) does not match n_params=$n_params — supply a parameter vector of length $n_params."))
+        size(vcov) == (n_params, n_params) || throw(DimensionMismatch(
+            "SMMModel: size(vcov)=$(size(vcov)) does not match ($n_params, $n_params) — supply a $n_params × $n_params covariance matrix."))
+        size(W) == (n_moments, n_moments) || throw(DimensionMismatch(
+            "SMMModel: size(W)=$(size(W)) does not match ($n_moments, $n_moments) — supply an $n_moments × $n_moments weighting matrix."))
+        length(g_bar) == n_moments || throw(DimensionMismatch(
+            "SMMModel: length(g_bar)=$(length(g_bar)) does not match n_moments=$n_moments — supply a moment vector of length $n_moments."))
+        n_moments >= n_params || throw(IdentificationError(
+            "SMMModel: order condition fails with n_moments=$n_moments < n_params=$n_params — supply at least $n_params moment conditions.";
+            rank=n_moments, required_rank=n_params))
+        sim_ratio >= 1 || throw(ArgumentError(
+            "SMMModel: sim_ratio must be ≥ 1, got sim_ratio=$sim_ratio — set sim_ratio to at least 1."))
         new{T}(theta, vcov, n_moments, n_params, n_obs, weighting, W,
                g_bar, J_stat, J_pvalue, converged, iterations, sim_ratio, manifest)
     end
@@ -98,37 +105,41 @@ end
 # Display
 # =============================================================================
 
-function Base.show(io::IO, m::SMMModel{T}) where {T}
-    spec = Any[
-        "Parameters"    m.n_params;
-        "Moments"       m.n_moments;
-        "Observations"  m.n_obs;
-        "Sim ratio (τ)" m.sim_ratio;
-        "Weighting"     string(m.weighting.method);
-        "Converged"     m.converged ? "Yes" : "No";
-        "Iterations"    m.iterations
+function Base.show(io::IO, m::SMMModel{T};
+                   conf_level::Real=DEFAULT_CI_MICRO) where {T}
+    banner = m.converged ? nothing :
+        "Warning: Convergence not achieved after $(m.iterations) iterations."
+    left_pairs = Pair{String,Any}[
+        "Parameters" => m.n_params,
+        "Moments"    => m.n_moments,
+        "Weighting"  => string(m.weighting.method),
+        "Converged"  => _yesno(m.converged),
+        "Iterations" => m.iterations,
     ]
-    _pretty_table(io, spec;
-        title = "SMM Estimation Result",
-        column_labels = ["", ""],
-        alignment = [:l, :r],
-    )
+    right_pairs = Pair{String,Any}[
+        "Number of obs"  => m.n_obs,
+        "Sim ratio (τ)"  => m.sim_ratio,
+    ]
+    if is_overidentified(m)
+        pv_str = isnan(m.J_pvalue) ? "n/a" : _format_pvalue(m.J_pvalue)
+        push!(right_pairs, "Hansen J($(overid_df(m)))" => _fmt(m.J_stat))
+        push!(right_pairs, "Prob > J" => pv_str)
+    else
+        push!(right_pairs, "Overid. df" => 0)
+    end
+    _estimation_header(io, "SMM Estimation Result", left_pairs, right_pairs;
+                       banner_warning=banner)
+
     se = stderror(m)
     param_names = ["θ[$i]" for i in 1:m.n_params]
-    _coef_table(io, "Coefficients", param_names, m.theta, se; dist=:z)
+    _coef_table(io, "Coefficients", param_names, m.theta, se;
+                dist=:z, level=conf_level)
     _degenerate_fit_banner(io, m.theta)
-    if is_overidentified(m)
-        j_data = Any[
-            "J-statistic" _fmt(m.J_stat);
-            "P-value"     _format_pvalue(m.J_pvalue);
-            "DF"          overid_df(m)
-        ]
-        _pretty_table(io, j_data;
-            title = "Hansen J-test",
-            column_labels = ["", ""],
-            alignment = [:l, :r],
-        )
+    if is_overidentified(m) && isnan(m.J_pvalue)
+        _show_note(io, "Note: the J-statistic under identity weighting is not χ²-distributed; " *
+                       "the p-value is invalid — use two-step weighting for the J-test.")
     end
+    _sig_legend(io)
 end
 
 # =============================================================================
@@ -422,7 +433,9 @@ function estimate_smm(simulator_fn::Function, moments_fn::Function,
     m_data = moments_fn(data_T)
     n_moments = length(m_data)
 
-    @assert n_moments >= n_params "SMM requires at least as many moments ($n_moments) as parameters ($n_params)"
+    n_moments >= n_params || throw(IdentificationError(
+        "estimate_smm: order condition fails with n_moments=$n_moments < n_params=$n_params — supply at least $n_params moment conditions.";
+        rank=n_moments, required_rank=n_params))
 
     # Set up parameter transform
     has_bounds = bounds !== nothing
@@ -473,7 +486,7 @@ function estimate_smm(simulator_fn::Function, moments_fn::Function,
     # Step 2: Optimal weighting (if two_step AND contributions_fn available)
     # ------------------------------------------------------------------
     if weighting == :two_step && contributions_fn === nothing
-        @warn "estimate_smm: two-step weighting requires `contributions_fn` (per-observation moment contributions whose column-mean equals moments_fn(data)) for a valid Ω; falling back to identity weighting." maxlog=1
+        @warn "estimate_smm: two-step weighting requires `contributions_fn` (per-observation moment contributions whose column-mean equals moments_fn(data)) for a valid Ω; falling back to identity weighting."
     end
     use_optimal = weighting == :two_step && contributions_fn !== nothing
     # The stored weighting honestly records what W was: any non-efficient path
@@ -501,6 +514,7 @@ function estimate_smm(simulator_fn::Function, moments_fn::Function,
     else
         W_final = W1
     end
+    converged || _warn_nonconvergence("estimate_smm", iterations, max_iter)
 
     # Map back to constrained space
     theta_hat = has_bounds ? to_constrained(bounds, phi_hat) : phi_hat

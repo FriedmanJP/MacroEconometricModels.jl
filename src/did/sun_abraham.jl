@@ -188,5 +188,6 @@ function _estimate_sun_abraham(pd::PanelData{T}, outcome_col::Int, treat_col::In
                  group_time_att, cohorts, overall_att, overall_se,
                  pd.T_obs, pd.n_groups, n_treated, n_control,
                  :sun_abraham, pd.varnames[outcome_col], pd.varnames[treat_col],
-                 control_group, cluster, T(conf_level), att_vcov)
+                 control_group, cluster, T(conf_level), att_vcov, :universal;
+                 depvar=pd.varnames[outcome_col])
 end

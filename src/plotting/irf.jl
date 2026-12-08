@@ -26,7 +26,7 @@ Plot frequentist impulse response functions with confidence bands.
 function plot_result(r::ImpulseResponse{T};
                      var::Union{Int,String,AbstractVector,Nothing}=nothing,
                      shock::Union{Int,String,AbstractVector,Nothing}=nothing,
-                     ncols::Int=0, title::String="",
+                     share_y::Symbol=:row, ncols::Int=0, title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
     H = r.horizon
     n_vars = length(r.variables)
@@ -48,9 +48,24 @@ function plot_result(r::ImpulseResponse{T};
         [_resolve_var(shock, r.shocks)]
     end
 
+    if ncols <= 0
+        ncols = length(shocks_to_plot) == 1 ?
+            min(length(vars_to_plot), 3) : length(shocks_to_plot)
+    end
+    nr = length(vars_to_plot); nc = length(shocks_to_plot)
+    has_ci = r.ci_type != :none
+    ext = Matrix{Tuple{Float64,Float64}}(undef, nr, nc)
+    for (ri, vi) in enumerate(vars_to_plot), (ci, si) in enumerate(shocks_to_plot)
+        ext[ri, ci] = has_ci ?
+            _finite_minmax(r.values[1:H, vi, si], r.ci_lower[1:H, vi, si], r.ci_upper[1:H, vi, si]) :
+            _finite_minmax(r.values[1:H, vi, si])
+    end
+    ydoms = _compute_shared_ydomains(ext, share_y)
+    is_grid = nr > 1 && nc > 1 && ncols == nc
+
     panels = _PanelSpec[]
-    for vi in vars_to_plot
-        for si in shocks_to_plot
+    for (ri, vi) in enumerate(vars_to_plot)
+        for (ci, si) in enumerate(shocks_to_plot)
             id = _next_plot_id("irf")
             ptitle = "$(r.variables[vi]) ← $(r.shocks[si])"
 
@@ -59,16 +74,18 @@ function plot_result(r::ImpulseResponse{T};
             ci_hi = r.ci_upper[1:H, vi, si]
             data_json = _irf_data_json(vals, ci_lo, ci_hi, H)
 
-            s_json = _series_json(["IRF"], [_PLOT_COLORS[1]]; keys=["irf"])
-            has_ci = r.ci_type != :none
+            s_json = _series_json(["IRF"], [_PLOT_SERIES[1]]; keys=["irf"])
             bands = has_ci ?
                 "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\"," *
-                "\"color\":\"$(_PLOT_COLORS[1])\",\"alpha\":$(_PLOT_CI_ALPHA)}]" : "[]"
+                "\"color\":\"$(_PLOT_SERIES[1])\",\"alpha\":$(_PLOT_CI_ALPHA)}]" : "[]"
             refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
 
+            xlab = (is_grid && ri < nr) ? "" : "Horizon"
+            ylab = (is_grid && ci > 1) ? "" : "Response"
             js = _render_line_js(id, data_json, s_json;
                                  bands_json=bands, ref_lines_json=refs, integer_x=true,
-                                 xlabel="Horizon", ylabel="Response")
+                                 y_domain=ydoms[ri, ci],
+                                 xlabel=xlab, ylabel=ylab)
             push!(panels, _PanelSpec(id, ptitle, js))
         end
     end
@@ -77,12 +94,8 @@ function plot_result(r::ImpulseResponse{T};
         title = r.ci_type == :none ? "Impulse Response Functions" :
                 "Impulse Response Functions ($(r.ci_type) CI)"
     end
-    if ncols <= 0
-        ncols = length(shocks_to_plot) == 1 ?
-            min(length(vars_to_plot), 3) : length(shocks_to_plot)
-    end
 
-    p = _make_plot(panels; title=title, ncols=ncols)
+    p = _make_plot(panels; title=title, ncols=ncols, share_y=share_y)
     save_path !== nothing && save_plot(p, save_path)
     return p
 end
@@ -105,7 +118,7 @@ function plot_result(r::BayesianImpulseResponse{T};
                      var::Union{Int,String,AbstractVector,Nothing}=nothing,
                      shock::Union{Int,String,AbstractVector,Nothing}=nothing,
                      stat::Symbol=:median, draws::Int=0,
-                     ncols::Int=0, title::String="",
+                     share_y::Symbol=:row, ncols::Int=0, title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
     stat in (:median, :mean) ||
         throw(ArgumentError("stat must be :median or :mean, got :$stat"))
@@ -132,10 +145,29 @@ function plot_result(r::BayesianImpulseResponse{T};
     central_label = stat === :mean ? "Mean" : "Median"
     has_draws = r._draws !== nothing
 
+    if ncols <= 0
+        ncols = length(shocks_to_plot) == 1 ?
+            min(length(vars_to_plot), 3) : length(shocks_to_plot)
+    end
+    nr = length(vars_to_plot); nc = length(shocks_to_plot)
+    ext = Matrix{Tuple{Float64,Float64}}(undef, nr, nc)
+    for (ri, vi) in enumerate(vars_to_plot), (ci, si) in enumerate(shocks_to_plot)
+        qmat = r.quantiles[1:H, vi, si, :]
+        central = if stat === :mean && has_draws
+            vec(sum(@view(r._draws[:, 1:H, vi, si]), dims=1)) ./ max(size(r._draws, 1), 1)
+        else
+            _median_from_quantiles(qmat, levels, r.point_estimate[1:H, vi, si])
+        end
+        draw_paths = (draws > 0 && has_draws) ? _subsample_draw_paths(r._draws[:, 1:H, vi, si], draws)[1] : nothing
+        ext[ri, ci] = _finite_minmax(qmat, central, draw_paths)
+    end
+    ydoms = _compute_shared_ydomains(ext, share_y)
+    is_grid = nr > 1 && nc > 1 && ncols == nc
+
     panels = _PanelSpec[]
     note = ""
-    for vi in vars_to_plot
-        for si in shocks_to_plot
+    for (ri, vi) in enumerate(vars_to_plot)
+        for (ci, si) in enumerate(shocks_to_plot)
             ptitle = "$(r.variables[vi]) ← $(r.shocks[si])"
             qmat = r.quantiles[1:H, vi, si, :]                 # H×nq
             central = if stat === :mean && has_draws
@@ -145,9 +177,12 @@ function plot_result(r::BayesianImpulseResponse{T};
                 _median_from_quantiles(qmat, levels, r.point_estimate[1:H, vi, si])
             end
             draw_paths = (draws > 0 && has_draws) ? r._draws[:, 1:H, vi, si] : nothing
+            xlab = (is_grid && ri < nr) ? "" : "Horizon"
+            ylab = (is_grid && ci > 1) ? "" : "Response"
             panel, n = _bayes_fan_panel("birf", ptitle, xs, qmat, levels,
                                         central, central_label, draw_paths, draws;
-                                        xlabel="Horizon", ylabel="Response")
+                                        y_domain=ydoms[ri, ci], integer_x=true,
+                                        xlabel=xlab, ylabel=ylab)
             push!(panels, panel)
             isempty(note) && (note = n)
         end
@@ -158,12 +193,8 @@ function plot_result(r::BayesianImpulseResponse{T};
         hi_q = round(Int, 100 * levels[end])
         title = "Bayesian IRF ($(central_label), $(lo_q)%–$(hi_q)% posterior bands)"
     end
-    if ncols <= 0
-        ncols = length(shocks_to_plot) == 1 ?
-            min(length(vars_to_plot), 3) : length(shocks_to_plot)
-    end
 
-    p = _make_plot(panels; title=title, ncols=ncols, note=note)
+    p = _make_plot(panels; title=title, ncols=ncols, note=note, share_y=share_y)
     save_path !== nothing && save_plot(p, save_path)
     return p
 end
@@ -196,9 +227,9 @@ function plot_result(r::LPImpulseResponse{T};
         ci_hi = r.ci_upper[1:H, vi]
         data_json = _irf_data_json(vals, ci_lo, ci_hi, H)
 
-        s_json = _series_json(["LP-IRF"], [_PLOT_COLORS[1]]; keys=["irf"])
+        s_json = _series_json(["LP-IRF"], [_PLOT_SERIES[1]]; keys=["irf"])
         bands = "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\"," *
-            "\"color\":\"$(_PLOT_COLORS[1])\",\"alpha\":$(_PLOT_CI_ALPHA)}]"
+            "\"color\":\"$(_PLOT_SERIES[1])\",\"alpha\":$(_PLOT_CI_ALPHA)}]"
         refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
 
         js = _render_line_js(id, data_json, s_json;
@@ -257,7 +288,7 @@ function plot_result(qirf_res::QuantileImpulseResponse{T};
                      var::Union{Int,String,AbstractVector,Nothing}=nothing,
                      shock::Union{Int,String,AbstractVector,Nothing}=nothing,
                      max_vars::Int=12,
-                     ncols::Int=0, title::String="",
+                     share_y::Symbol=:row, ncols::Int=0, title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
     H = qirf_res.horizon
     n_vars = length(qirf_res.variables)
@@ -287,9 +318,23 @@ function plot_result(qirf_res::QuantileImpulseResponse{T};
                 "τ=$(_fmt(tp[1]; digits=2))" :
                 "τ∈[$(_fmt(minimum(tp); digits=2)),$(_fmt(maximum(tp); digits=2))]")
 
+    if ncols <= 0
+        ncols = length(shocks_to_plot) == 1 ?
+            min(length(vars_to_plot), 3) : length(shocks_to_plot)
+    end
+    nr = length(vars_to_plot); nc = length(shocks_to_plot)
+    ext = Matrix{Tuple{Float64,Float64}}(undef, nr, nc)
+    for (ri, vi) in enumerate(vars_to_plot), (ci, si) in enumerate(shocks_to_plot)
+        ext[ri, ci] = has_ci ?
+            _finite_minmax(qirf_res.values[1:H, vi, si], qirf_res.ci_lower[1:H, vi, si], qirf_res.ci_upper[1:H, vi, si]) :
+            _finite_minmax(qirf_res.values[1:H, vi, si])
+    end
+    ydoms = _compute_shared_ydomains(ext, share_y)
+    is_grid = nr > 1 && nc > 1 && ncols == nc
+
     panels = _PanelSpec[]
-    for vi in vars_to_plot
-        for si in shocks_to_plot
+    for (ri, vi) in enumerate(vars_to_plot)
+        for (ci, si) in enumerate(shocks_to_plot)
             id = _next_plot_id("qirf")
             ptitle = "$(qirf_res.variables[vi]) ← $(qirf_res.shocks[si])"
             vals = qirf_res.values[1:H, vi, si]
@@ -301,9 +346,12 @@ function plot_result(qirf_res::QuantileImpulseResponse{T};
                 "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\"," *
                 "\"color\":\"$(_PLOT_SERIES[1])\",\"alpha\":$(_PLOT_CI_ALPHA)}]" : "[]"
             refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
+            xlab = (is_grid && ri < nr) ? "" : "Horizon"
+            ylab = (is_grid && ci > 1) ? "" : "Response"
             js = _render_line_js(id, data_json, s_json;
                                  bands_json=bands, ref_lines_json=refs, integer_x=true,
-                                 xlabel="Horizon", ylabel="Response")
+                                 y_domain=ydoms[ri, ci],
+                                 xlabel=xlab, ylabel=ylab)
             push!(panels, _PanelSpec(id, ptitle, js))
         end
     end
@@ -312,13 +360,9 @@ function plot_result(qirf_res::QuantileImpulseResponse{T};
         ci_part = has_ci ? ", $(qirf_res.ci_type) $(round(Int, 100 * qirf_res.conf_level))% CI" : ""
         title = "Quantile Impulse Responses ($(tp_label), $(qirf_res.method)$(ci_part))"
     end
-    if ncols <= 0
-        ncols = length(shocks_to_plot) == 1 ?
-            min(length(vars_to_plot), 3) : length(shocks_to_plot)
-    end
     note = var === nothing ? _cap_note("response variables", length(vars_to_plot), n_vars, "max_vars") : ""
 
-    p = _make_plot(panels; title=title, ncols=ncols, note=note)
+    p = _make_plot(panels; title=title, ncols=ncols, note=note, share_y=share_y)
     save_path !== nothing && save_plot(p, save_path)
     return p
 end

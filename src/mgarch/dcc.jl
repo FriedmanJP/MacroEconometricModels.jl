@@ -140,9 +140,10 @@ Rt = correlations(m)     # n×n×T time-varying correlations
 ```
 """
 function estimate_dcc(Y::AbstractMatrix{T}; p::Int=1, q::Int=1,
-                      correction::Symbol=:none) where {T<:AbstractFloat}
+                      correction::Symbol=:none, max_iter::Int=2000) where {T<:AbstractFloat}
     correction in (:none, :aielli) ||
         throw(ArgumentError("correction must be :none or :aielli, got :$correction"))
+    max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     Ymat, Tn, n = _mgarch_validate(Y)
     margins, mu, D, z, resid = _fit_margins(Ymat, p, q)
 
@@ -151,9 +152,9 @@ function estimate_dcc(Y::AbstractMatrix{T}; p::Int=1, q::Int=1,
     obj = theta -> _dcc_neg_corr_loglik(collect(_dcc_ab(theta)), z, Qbar, correction)
     theta0 = _dcc_theta0(T(0.03), T(0.95))
     res1 = Optim.optimize(obj, theta0, Optim.NelderMead(),
-                          Optim.Options(iterations=2000, show_trace=false))
+                          Optim.Options(iterations=max_iter, show_trace=false))
     res = Optim.optimize(obj, Optim.minimizer(res1), Optim.NelderMead(),
-                         Optim.Options(iterations=2000, show_trace=false))
+                         Optim.Options(iterations=max_iter, show_trace=false))
     a, b = _dcc_ab(Optim.minimizer(res))
     ab = T[a, b]
 
@@ -175,6 +176,7 @@ function estimate_dcc(Y::AbstractMatrix{T}; p::Int=1, q::Int=1,
     end
 
     converged = Optim.converged(res) && all(g -> g.converged, margins)
+    converged || _warn_nonconvergence("estimate_dcc", Optim.iterations(res), max_iter; metric=loglik)
 
     MGARCHModel{T}(Ymat, mu, margins, H, R, _corr_from_cov(Qbar), ab,
                    ["a", "b"], param_vcov, loglik, aic_val, bic_val,

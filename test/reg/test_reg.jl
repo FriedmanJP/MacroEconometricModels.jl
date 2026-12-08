@@ -407,12 +407,12 @@ using LinearAlgebra, Statistics, Random, Distributions
         y = randn(rng, n)
         y[10] = NaN
 
-        @test_throws ArgumentError estimate_reg(y, X)
+        @test_throws DataValidationError estimate_reg(y, X)
 
         y2 = randn(rng, n)
         X2 = hcat(ones(n), randn(rng, n))
         X2[5, 2] = NaN
-        @test_throws ArgumentError estimate_reg(y2, X2)
+        @test_throws DataValidationError estimate_reg(y2, X2)
     end
 
     @testset "Dimension mismatch" begin
@@ -476,7 +476,7 @@ using LinearAlgebra, Statistics, Random, Distributions
         show(io, m)
         output = String(take!(io))
         @test occursin("IV/2SLS", output)
-        @test occursin("1st-stage F", output)
+        @test occursin("First-stage F", output)
     end
 
     @testset "confint at different levels" begin
@@ -746,7 +746,7 @@ end
         show(io, m)
         output = String(take!(io))
         @test occursin("IV/2SLS", output)
-        @test occursin("1st-stage F", output)
+        @test occursin("First-stage F", output)
     end
 
     @testset "IV — AIC/BIC/loglik finite" begin
@@ -919,7 +919,7 @@ end
         show(io, m)
         output = String(take!(io))
         @test occursin("Logit Regression", output)
-        @test occursin("Pseudo R-sq", output)
+        @test occursin("Pseudo R² (McFadden)", output)
     end
 
 end
@@ -1094,7 +1094,7 @@ end
         show(io, m)
         output = String(take!(io))
         @test occursin("Probit Regression", output)
-        @test occursin("Pseudo R-sq", output)
+        @test occursin("Pseudo R² (McFadden)", output)
     end
 
 end
@@ -1901,11 +1901,13 @@ end
 
         m_logit = estimate_logit(d, :y_bin, [:x1, :x2])
         @test m_logit isa LogitModel
+        @test m_logit.depvar == "y_bin"
         @test length(coef(m_logit)) == 3
         @test m_logit.varnames == ["(Intercept)", "x1", "x2"]
 
         m_probit = estimate_probit(d, :y_bin, [:x1, :x2])
         @test m_probit isa ProbitModel
+        @test m_probit.depvar == "y_bin"
         @test length(coef(m_probit)) == 3
     end
 
@@ -2665,5 +2667,284 @@ end
         @test_throws ArgumentError estimate_rdd(y, x; cutoff=0.0, fuzzy=ones(5))
         @test_throws ArgumentError estimate_rdd(y, x; cutoff=99.0)     # nothing above
         @test_throws ArgumentError estimate_rdd(y, x; cutoff=-99.0)    # nothing below
+    end
+
+    @testset "DIAG-03 (#980)" begin
+        rng = Xoshiro(9801)
+        n = 80
+        d1 = randn(rng, n)
+        d2 = randn(rng, n)
+        X_ref = hcat(ones(n), d1, d2)
+        X_col = hcat(ones(n), d1, d2, d1 .+ d2)
+        y = 1.5 .+ 2.0 .* d1 .- 1.0 .* d2 .+ 0.3 .* randn(rng, n)
+
+        m_ref = estimate_reg(y, X_ref; varnames=["const", "x1", "x2"])
+        m_full = estimate_reg(y, X_col; varnames=["const", "x1", "x2", "x3"])
+        @test m_full.omitted == [false, false, false, true]
+        @test coef(m_full)[4] == 0.0
+        @test stderror(m_full)[4] == 0.0
+        @test dof_residual(m_full) == n - 3
+        @test coef(m_full)[1:3] ≈ coef(m_ref) atol = 1e-12
+        @test stderror(m_full)[1:3] ≈ stderror(m_ref) atol = 1e-12
+        @test m_full.r2 ≈ m_ref.r2 atol = 1e-12
+        @test m_full.adj_r2 ≈ m_ref.adj_r2 atol = 1e-12
+        @test m_full.f_stat ≈ m_ref.f_stat atol = 1e-12
+        @test m_full.f_pval ≈ m_ref.f_pval atol = 1e-12
+
+        rep = sprint(report, m_full)
+        @test occursin("x3 (omitted)", rep)
+        @test occursin("—", rep)
+
+        @test_throws SingularSystemError estimate_reg(y, X_col; collinearity=:error)
+
+        # IV rank check (order condition passes, excluded rank fails)
+        z1 = randn(rng, n)
+        x_end1 = 0.8 .* z1 .+ randn(rng, n)
+        x_end2 = randn(rng, n)
+        X_iv1 = hcat(ones(n), d1, x_end1)
+        Z_zero = hcat(ones(n), d1, zeros(n))
+        @test_throws IdentificationError estimate_iv(y, X_iv1, Z_zero; endogenous=[3])
+
+        X_iv2 = hcat(ones(n), d1, x_end1, x_end2)
+        Z_dup = hcat(ones(n), d1, z1, 2.0 .* z1)
+        @test_throws IdentificationError estimate_iv(y, X_iv2, Z_dup; endogenous=[3, 4])
+    end
+
+    @testset "DIAG-05 (#982) non-convergence & weak-IV warnings" begin
+        rng = Xoshiro(9821)
+        n = 120
+        X = hcat(ones(n), randn(rng, n, 2))
+        y = X * [1.0, 0.5, -0.3] .+ randn(rng, n)
+        p = 1.0 ./ (1.0 .+ exp.(-(0.3 .* X[:, 2] .- 0.2 .* X[:, 3])))
+        y_bin = Float64.(rand(rng, n) .< p)
+
+        # Repeated non-convergence calls 1..5 all emit @warn (no maxlog suppression)
+        mq_nc = nothing
+        for _ in 1:5
+            mq_nc = @test_logs (:warn, r"did not converge") estimate_qreg(y, X, 0.5; maxiter=1)
+            @test !mq_nc.converged[1]
+            ml = @test_logs (:warn, r"did not converge") estimate_logit(y_bin, X; maxiter=1)
+            @test !ml.converged
+            mp = @test_logs (:warn, r"did not converge") estimate_probit(y_bin, X; maxiter=1)
+            @test !mp.converged
+        end
+
+        # show / report on non-convergent QuantileRegModel emit 0 @warn and print banner
+        show_str = @test_logs min_level=Test.Logging.Warn sprint(show, mq_nc)
+        @test occursin("did not converge", show_str)
+        rep_str = @test_logs min_level=Test.Logging.Warn sprint(report, mq_nc)
+        @test occursin("WARNING", rep_str)
+        @test occursin("did not converge", rep_str)
+
+        # Weak IV (Z uncorrelated with X_endog) triggers weak-IV @warn
+        x_end = randn(rng, n)
+        z_uncorr = randn(rng, n)
+        X_w = hcat(ones(n), x_end)
+        Z_w = hcat(ones(n), z_uncorr)
+        y_w = 1.0 .+ 2.0 .* x_end .+ randn(rng, n)
+        m_w = @test_logs (:warn, r"weak instruments"i) estimate_iv(y_w, X_w, Z_w; endogenous=[2])
+        @test m_w.first_stage_f < 10.0
+    end
+
+    @testset "RPT-02 (#972) cross-sectional display & depvar acceptance" begin
+        rng = Xoshiro(97201)
+        n = 160
+        x1 = randn(rng, n)
+        x2 = randn(rng, n)
+        X = hcat(ones(n), x1, x2)
+        y = 1.0 .+ 1.5 .* x1 .- 0.8 .* x2 .+ 0.4 .* randn(rng, n)
+
+        # 1. depvar kwarg + Root MSE + two-column header + conf_level forwarding on RegModel
+        m_ols = estimate_reg(y, X; varnames=["const", "x1", "x2"], depvar="wage")
+        @test m_ols.depvar == "wage"
+        s_ols = sprint(show, m_ols)
+        @test occursin("Dependent variable", s_ols) && occursin("wage", s_ols)
+        @test occursin("Root MSE", s_ols)
+        @test occursin("Number of obs", s_ols)
+        @test occursin("90% CI Low", s_ols)
+        s_ols_95 = sprint(io -> show(io, m_ols; conf_level=0.95))
+        @test occursin("95% CI Low", s_ols_95) && occursin("95% CI High", s_ols_95)
+
+        # CrossSectionData wrappers propagate depvar name
+        df_cs = DataFrames.DataFrame(lwage=y, educ=x1, exper=x2)
+        d_cs = CrossSectionData(df_cs)
+        @test estimate_reg(d_cs, :lwage, [:educ, :exper]).depvar == "lwage"
+        @test estimate_robust(d_cs, :lwage, [:educ, :exper]).depvar == "lwage"
+        z1 = randn(rng, n); z2 = randn(rng, n)
+        x_end = 0.7 .* z1 .+ 0.4 .* z2 .+ 0.3 .* randn(rng, n)
+        df_iv = DataFrames.DataFrame(lwage=1.0 .+ 1.2 .* x_end .+ 0.3 .* randn(rng, n),
+                                     x_end=x_end, educ=x1, z1=z1, z2=z2)
+        d_iv = CrossSectionData(df_iv)
+        m_iv_cs = estimate_iv(d_iv, :lwage, [:educ, :x_end], [:z1, :z2]; endogenous=[:x_end])
+        @test m_iv_cs.depvar == "lwage"
+        s_iv = sprint(show, m_iv_cs)
+        @test occursin("lwage", s_iv)
+        @test occursin("First-stage F", s_iv)
+        @test occursin("Sargan/Hansen J p", s_iv)
+        @test occursin("Cragg-Donald F", s_iv)
+        @test occursin("Kleibergen-Paap F", s_iv)
+
+        # 2. Robust & Penalized depvar + Root MSE
+        m_rob = estimate_robust(y, X; varnames=["const", "x1", "x2"], depvar="earn")
+        @test m_rob.depvar == "earn"
+        s_rob = sprint(show, m_rob)
+        @test occursin("earn", s_rob) && occursin("Root MSE", s_rob)
+        @test occursin("95% CI Low", sprint(io -> show(io, m_rob; conf_level=0.95)))
+
+        m_pen = estimate_lasso(y, X[:, 2:3]; lambda=0.05, varnames=["x1", "x2"], depvar="earn")
+        @test m_pen.depvar == "earn"
+        s_pen = sprint(show, m_pen)
+        @test occursin("earn", s_pen) && occursin("Root MSE", s_pen)
+
+        # 3. Logit / Probit LR chi2, Wald chi2 under HC1, non-convergence banner (0 @warn)
+        p_b = 1.0 ./ (1.0 .+ exp.(-(0.2 .+ 1.1 .* x1 .- 0.7 .* x2)))
+        yb = Float64.(rand(rng, n) .< p_b)
+        m_log = estimate_logit(yb, X; varnames=["const", "x1", "x2"], depvar="inlf")
+        @test m_log.depvar == "inlf"
+        s_log = sprint(show, m_log)
+        @test occursin("inlf", s_log) && occursin("LR χ²(2)", s_log) && occursin("Prob > χ²", s_log)
+        @test occursin("Null log-likelihood", s_log) && occursin("Pseudo R² (McFadden)", s_log)
+        @test occursin("95% CI Low", sprint(io -> show(io, m_log; conf_level=0.95)))
+
+        m_log_hc = estimate_logit(yb, X; cov_type=:hc1, depvar="inlf")
+        @test occursin("Wald χ²(2)", sprint(show, m_log_hc))
+
+        m_log_nc = @test_logs (:warn, r"did not converge") estimate_logit(yb, X; maxiter=1, depvar="inlf")
+        s_nc = @test_logs min_level=Test.Logging.Warn sprint(show, m_log_nc)
+        @test occursin("Warning: Convergence not achieved", s_nc)
+        @test occursin("Converged", s_nc) && occursin("No", s_nc)
+
+        m_prob = estimate_probit(yb, X; varnames=["const", "x1", "x2"], depvar="inlf")
+        @test m_prob.depvar == "inlf"
+        @test occursin("LR χ²(2)", sprint(show, m_prob))
+        @test occursin("95% CI Low", sprint(io -> show(io, m_prob; conf_level=0.95)))
+
+        # 4. OddsRatio intact headers, z, P>|z|, stars, and IRR preservation
+        orr = odds_ratio(m_log)
+        s_or = sprint(show, orr)
+        @test occursin("Odds Ratio", s_or)
+        @test occursin("Std.Err.", s_or)
+        @test occursin("P>|z|", s_or)
+        @test occursin("90% CI Low", s_or) && occursin("90% CI High", s_or)
+        @test !occursin("[90%", s_or) && !occursin("CI]", s_or)
+        @test occursin("Significance:", s_or)
+        @test occursin("95% CI Low", sprint(io -> show(io, orr; conf_level=0.95)))
+
+        # 5. Count (Poisson / NegBin2) + IRR
+        mu_c = exp.(0.3 .+ 0.5 .* x1 .- 0.3 .* x2)
+        yc = Float64[rand(rng, Poisson(mu_c[i])) for i in 1:n]
+        m_pois = estimate_poisson(yc, X; varnames=["const", "x1", "x2"], depvar="patents")
+        @test m_pois.depvar == "patents"
+        s_pois = sprint(show, m_pois)
+        @test occursin("patents", s_pois) && occursin("Wald χ²(2)", s_pois)
+        @test occursin("95% CI Low", sprint(io -> show(io, m_pois; conf_level=0.95)))
+        m_pois_mle = estimate_poisson(yc, X; cov_type=:mle, depvar="patents")
+        @test occursin("LR χ²(2)", sprint(show, m_pois_mle))
+
+        irr = incidence_rate_ratio(m_pois)
+        s_irr = sprint(show, irr)
+        @test occursin("IRR", s_irr) && occursin("90% CI Low", s_irr) && occursin("P>|z|", s_irr)
+        @test !occursin("Odds Ratio", s_irr)
+
+        m_nb = estimate_nbreg(yc, X; varnames=["const", "x1", "x2"], depvar="patents")
+        @test m_nb.depvar == "patents"
+        s_nb = sprint(show, m_nb)
+        @test occursin("patents", s_nb) && occursin("LR χ²(2)", s_nb)
+        @test occursin("95% CI Low", sprint(io -> show(io, m_nb; conf_level=0.95)))
+
+        # 6. Tobit & Truncated Regression
+        ystar = 0.5 .+ 0.8 .* x1 .- 0.5 .* x2 .+ 0.5 .* randn(rng, n)
+        yt = max.(ystar, 0.0)
+        m_tob = estimate_tobit(yt, X; lower=0.0, varnames=["const", "x1", "x2"], depvar="hours")
+        @test m_tob.depvar == "hours"
+        s_tob = sprint(show, m_tob)
+        @test occursin("hours", s_tob) && occursin("Wald χ²(2)", s_tob)
+        @test occursin("95% CI Low", sprint(io -> show(io, m_tob; conf_level=0.95)))
+
+        keep_tr = ystar .> 0.0
+        m_tr = estimate_truncreg(ystar[keep_tr], X[keep_tr, :]; lower=0.0,
+                                 varnames=["const", "x1", "x2"], depvar="hours")
+        @test m_tr.depvar == "hours"
+        s_tr = sprint(show, m_tr)
+        @test occursin("hours", s_tr) && occursin("Wald χ²(2)", s_tr)
+        @test occursin("95% CI Low", sprint(io -> show(io, m_tr; conf_level=0.95)))
+
+        # 7. Heckman
+        z_h = randn(rng, n)
+        d_h = Float64.((0.3 .+ 0.9 .* z_h .+ 0.3 .* x1 .+ randn(rng, n)) .> 0.0)
+        y_h = ifelse.(d_h .== 1.0, 1.0 .+ 0.8 .* x1 .+ 0.5 .* randn(rng, n), NaN)
+        X_h = hcat(ones(n), x1)
+        Z_h = hcat(ones(n), z_h, x1)
+        m_hk = estimate_heckman(y_h, X_h, d_h, Z_h; outcome_names=["const", "x1"],
+                                select_names=["const", "z", "x1"], depvar="lwage")
+        @test m_hk.depvar == "lwage"
+        s_hk = sprint(show, m_hk)
+        @test occursin("lwage", s_hk) && occursin("Wald χ²(1)", s_hk)
+        @test occursin("95% CI Low", sprint(io -> show(io, m_hk; conf_level=0.95)))
+
+        # 8. Ordered Logit & Probit + report(io, m; conf_level=...)
+        X_ord = hcat(x1, x2)
+        xb_ord = X_ord * [1.0, -0.7]
+        u_ord = rand(rng, n)
+        y_ord = [u_ord[i] < 1 / (1 + exp(-(0.0 - xb_ord[i]))) ? 1 :
+                 u_ord[i] < 1 / (1 + exp(-(1.2 - xb_ord[i]))) ? 2 : 3 for i in 1:n]
+        m_ol = estimate_ologit(y_ord, X_ord; varnames=["x1", "x2"], depvar="rating")
+        @test m_ol.depvar == "rating"
+        s_ol = sprint(show, m_ol)
+        @test occursin("rating", s_ol) && occursin("LR χ²(2)", s_ol)
+        @test occursin("95% CI Low", sprint(io -> report(io, m_ol; conf_level=0.95)))
+
+        m_op = estimate_oprobit(y_ord, X_ord; varnames=["x1", "x2"], cov_type=:hc1, depvar="rating")
+        @test m_op.depvar == "rating"
+        s_op = sprint(show, m_op)
+        @test occursin("rating", s_op) && occursin("Wald χ²(2)", s_op)
+        @test occursin("95% CI Low", sprint(io -> report(io, m_op; conf_level=0.95)))
+
+        # 9. Multinomial Logit + MultinomialMarginalEffects
+        V_ml = X * [0.2 -0.3; 1.0 -0.6; -0.6 0.8]
+        y_ml = Vector{Int}(undef, n)
+        for i in 1:n
+            sc = [0.0, V_ml[i, 1], V_ml[i, 2]]
+            sc .-= maximum(sc)
+            pr = exp.(sc); pr ./= sum(pr)
+            u_i = rand(rng); acc = 0.0; y_ml[i] = 3
+            for j in 1:3
+                acc += pr[j]
+                if u_i < acc
+                    y_ml[i] = j; break
+                end
+            end
+        end
+        m_ml = estimate_mlogit(y_ml, X; varnames=["const", "x1", "x2"], depvar="choice")
+        @test m_ml.depvar == "choice"
+        s_ml = sprint(show, m_ml)
+        @test occursin("choice", s_ml) && occursin("LR χ²(4)", s_ml)
+        @test occursin("95% CI Low", sprint(io -> report(io, m_ml; conf_level=0.95)))
+
+        mme = marginal_effects(m_ml)
+        @test mme.conf_level == DEFAULT_CI_MICRO
+        s_mme = sprint(show, mme)
+        @test occursin("dy/dx", s_mme)
+        @test occursin("Std.Err.", s_mme)
+        @test occursin("P>|z|", s_mme)
+        @test occursin("90% CI Low", s_mme) && occursin("90% CI High", s_mme)
+        @test occursin("Significance:", s_mme)
+        mme95 = marginal_effects(m_ml; conf_level=0.95)
+        @test mme95.conf_level == 0.95
+        @test occursin("95% CI Low", sprint(show, mme95))
+
+        # 10. QuantileRegModel header cleanup & conf_level forwarding across backends
+        mq = estimate_qreg(y, X, [0.25, 0.75]; varnames=["const", "x1", "x2"])
+        s_q95 = sprint(io -> report(io, mq; conf_level=0.95))
+        @test occursin("95% CI Low", s_q95) && occursin("Converged", s_q95)
+        for be in (:text, :latex, :html)
+            with_display_backend(be) do
+                @test !isempty(strip(sprint(show, m_ols)))
+                @test !isempty(strip(sprint(show, m_log)))
+                @test !isempty(strip(sprint(show, orr)))
+                @test !isempty(strip(sprint(show, mme)))
+                @test !isempty(strip(sprint(io -> report(io, mq))))
+            end
+        end
     end
 end

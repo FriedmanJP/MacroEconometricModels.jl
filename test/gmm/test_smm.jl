@@ -503,7 +503,25 @@ end
     str = String(take!(io))
     @test occursin("SMM", str)
     @test occursin("Sim ratio", str)
+    @test occursin("Converged", str)
+    @test occursin("90% CI Low", str)
+    @test occursin("95% CI Low", sprint(io2 -> show(io2, result; conf_level=0.95)))
     @test redirect_stdout(devnull) do; report(result) end === nothing  # should not error
+
+    smm_nc = SMMModel{Float64}(
+        result.theta, result.vcov, result.n_moments, result.n_params, result.n_obs,
+        result.weighting, result.W, result.g_bar, result.J_stat, result.J_pvalue,
+        false, 50, result.sim_ratio,
+    )
+    s_nc = @test_logs min_level=Test.Logging.Warn sprint(show, smm_nc)
+    @test occursin("Warning: Convergence not achieved", s_nc)
+    @test occursin("No", s_nc)
+
+    for be in (:text, :latex, :html)
+        with_display_backend(be) do
+            @test !isempty(strip(sprint(show, result)))
+        end
+    end
 end
 
 @testset "SMM refs()" begin

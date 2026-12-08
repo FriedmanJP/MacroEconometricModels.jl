@@ -11,36 +11,49 @@
 # This file adds report() convenience wrappers.
 
 """
-    report(m::PanelRegModel)
+    report(m::PanelRegModel; conf_level=DEFAULT_CI_MICRO)
 
-Print a Stata-style regression table for a panel linear model to stdout.
+Print a regression table for a panel linear model.
 """
-report(m::PanelRegModel) = show(stdout, m)
-
-"""
-    report(m::PanelIVModel)
-
-Print a Stata-style regression table for a panel IV model to stdout.
-"""
-report(m::PanelIVModel) = show(stdout, m)
+report(m::PanelRegModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    report(stdout, m; conf_level=conf_level)
+report(io::IO, m::PanelRegModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    (show(io, m; conf_level=conf_level); nothing)
 
 """
-    report(m::PanelLogitModel)
+    report(m::PanelIVModel; conf_level=DEFAULT_CI_MICRO)
 
-Print a Stata-style regression table for a panel logit model to stdout.
+Print a regression table for a panel IV model.
 """
-report(m::PanelLogitModel) = show(stdout, m)
+report(m::PanelIVModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    report(stdout, m; conf_level=conf_level)
+report(io::IO, m::PanelIVModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    (show(io, m; conf_level=conf_level); nothing)
 
 """
-    report(m::PanelProbitModel)
+    report(m::PanelLogitModel; conf_level=DEFAULT_CI_MICRO)
 
-Print a Stata-style regression table for a panel probit model to stdout.
+Print a regression table for a panel logit model.
 """
-report(m::PanelProbitModel) = show(stdout, m)
+report(m::PanelLogitModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    report(stdout, m; conf_level=conf_level)
+report(io::IO, m::PanelLogitModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    (show(io, m; conf_level=conf_level); nothing)
+
+"""
+    report(m::PanelProbitModel; conf_level=DEFAULT_CI_MICRO)
+
+Print a regression table for a panel probit model.
+"""
+report(m::PanelProbitModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    report(stdout, m; conf_level=conf_level)
+report(io::IO, m::PanelProbitModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    (show(io, m; conf_level=conf_level); nothing)
 
 """
     report(t::PanelTestResult)
 
-Print a specification test result to stdout.
+Print a specification test result.
 """
-report(t::PanelTestResult) = show(stdout, t)
+report(t::PanelTestResult) = report(stdout, t)
+report(io::IO, t::PanelTestResult) = (show(io, t); nothing)

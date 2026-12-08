@@ -79,6 +79,7 @@ using Test, MacroEconometricModels, Random, StatsAPI
     @testset "Error handling" begin
         @test_throws ArgumentError adf_2break_test(randn(rng, 30))
         @test_throws ArgumentError adf_2break_test(y_2break; model=:invalid)
+        @test_throws DataValidationError adf_2break_test(ones(100))
     end
 
     # Issue #577: the Narayan-Popp tables do not describe this additive-outlier

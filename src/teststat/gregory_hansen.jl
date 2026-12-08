@@ -32,14 +32,19 @@ function gregory_hansen_test(Y::AbstractMatrix{T};
                               model::Symbol=:C,
                               lags::Union{Int,Symbol}=:aic,
                               max_lags::Union{Int,Nothing}=nothing,
-                              trim::Real=0.15) where {T<:AbstractFloat}
+                              trim::Real=0.15,
+                              dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     model ∈ (:C, :CT, :CS) || throw(ArgumentError("model must be :C, :CT, or :CS"))
 
     n_obs, n_vars = size(Y)
     n_vars >= 2 || throw(ArgumentError("Need at least 2 columns (dependent + regressor)"))
     n_obs < 50 && throw(ArgumentError("Need at least 50 observations, got $n_obs"))
+    _validate_data(Y, "Y")
 
     y = Y[:, 1]
+    for j in 1:n_vars
+        _validate_nonconstant_series(view(Y, :, j), "gregory_hansen_test")
+    end
     X_regs = Y[:, 2:end]
     m = n_vars - 1
 
@@ -67,7 +72,8 @@ function gregory_hansen_test(Y::AbstractMatrix{T};
             hcat(ones(T, n_obs), DU, X_regs, X_shift)
         end
 
-        beta = Z \ y
+        beta = _singular_guard(() -> Z \ y, Z, "gregory_hansen_test",
+                               "cointegrating design matrix is singular")
         resid_vec = y - Z * beta
 
         adf_stat, _ = _gh_adf_on_residuals(resid_vec, n_obs, max_p, lags, T)
@@ -88,6 +94,10 @@ function gregory_hansen_test(Y::AbstractMatrix{T};
         end
     end
 
+    isinf(min_adf) && throw(SingularSystemError(
+        "gregory_hansen_test: all candidate break/lag residual regressions are singular";
+        cond=Inf))
+
     m_clamped = clamp(m, 1, 4)
     cv_key = (model, m_clamped)
     if haskey(GREGORY_HANSEN_CV, cv_key)
@@ -102,9 +112,10 @@ function gregory_hansen_test(Y::AbstractMatrix{T};
     zt_pval = _gh_pvalue(min_zt, adf_cv)
     za_pval = _gh_pvalue(min_za, za_cv)
 
-    GregoryHansenResult(min_adf, adf_pval, min_zt, zt_pval, min_za, za_pval,
-                        best_adf_break, best_zt_break, best_za_break,
-                        model, m, adf_cv, za_cv, n_obs)
+    GregoryHansenResult{T}(min_adf, adf_pval, min_zt, zt_pval, min_za, za_pval,
+                           best_adf_break, best_zt_break, best_za_break,
+                           model, m, adf_cv, za_cv, n_obs,
+                           dates === nothing ? nothing : copy(dates))
 end
 
 function _gh_adf_on_residuals(resid_vec::AbstractVector{T}, n::Int, max_p::Int,
@@ -133,10 +144,12 @@ function _gh_adf_on_residuals(resid_vec::AbstractVector{T}, n::Int, max_p::Int,
             X = reshape(r_lag, :, 1)
         end
 
+        nobs <= size(X, 2) && continue
         XtX = X'X
         cond(XtX) > 1e12 && continue
 
-        B = XtX \ (X'Y_dep)
+        B = _singular_guard(() -> XtX \ (X'Y_dep), XtX, "gregory_hansen_test",
+                            "design matrix is singular in Gregory-Hansen ADF residual regression")
         e = Y_dep - X * B
         sigma2 = sum(e.^2) / (nobs - size(X, 2))
 
@@ -147,12 +160,16 @@ function _gh_adf_on_residuals(resid_vec::AbstractVector{T}, n::Int, max_p::Int,
 
             if ic < best_ic
                 best_ic = ic
-                se = sqrt.(max.(sigma2 * diag(inv(XtX)), zero(T)))
+                XtX_inv = _singular_guard(() -> inv(XtX), XtX, "gregory_hansen_test",
+                                          "Gram matrix is singular in Gregory-Hansen ADF residual regression")
+                se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
                 best_stat = se[1] > zero(T) ? B[1] / se[1] : T(Inf)
                 best_p = p
             end
         else
-            se = sqrt.(max.(sigma2 * diag(inv(XtX)), zero(T)))
+            XtX_inv = _singular_guard(() -> inv(XtX), XtX, "gregory_hansen_test",
+                                      "Gram matrix is singular in Gregory-Hansen ADF residual regression")
+            se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
             best_stat = se[1] > zero(T) ? B[1] / se[1] : T(Inf)
             best_p = p
         end

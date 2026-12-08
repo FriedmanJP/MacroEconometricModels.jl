@@ -36,7 +36,7 @@ end
 
         Y_nan = copy(Y_ok)
         Y_nan[3, 1] = NaN
-        @test_throws ArgumentError estimate_ssvarma(Y_nan, 1, 1)
+        @test_throws DataValidationError estimate_ssvarma(Y_nan, 1, 1)
     end
 
     @testset "2. Dual Schur-Sylvester Gradient & Hessian Verification" begin
@@ -286,6 +286,30 @@ end
             @test 0.0 <= f_bq.pvalue <= 1.0
             @test irf(est_bq, 8) isa ImpulseResponse{Float64}
         end
+    end
+
+    @testset "7b. DIAG-05 Non-Convergence & Non-Fundamental MA Boundary Checks" begin
+        phi_s = reshape([0.5 0.05; -0.05 0.4], 2, 2, 1)
+        th_nf = reshape([-0.5 0.0; 1.0 -2.0], 2, 2, 1)
+        @test_nowarn MEM._svarma_check_boundary_roots("estimate_ssvarma", phi_s, th_nf)
+
+        phi_ur = reshape([0.9995 0.0; 0.0 0.4], 2, 2, 1)
+        @test_logs (:warn, r"AR companion") MEM._svarma_check_boundary_roots("estimate_ssvarma", phi_ur, th_nf)
+
+        th_uc = reshape([1.0 0.0; 0.0 0.3], 2, 2, 1)
+        @test_logs (:warn, r"MA companion") MEM._svarma_check_boundary_roots("estimate_ssvarma", phi_s, th_uc)
+
+        sim_nc = dgp_ssvarma(; T=160, Phi=[0.35 0.05; -0.05 0.30],
+                             Theta=[-0.5 0.0; 1.0 -2.0], C=[0.6 1.0; 0.8 0.4],
+                             dist=:student_t, nu=5.0, seed=98220)
+        tl = Test.TestLogger()
+        Base.CoreLogging.with_logger(tl) do
+            for _ in 1:5
+                m_nc = estimate_ssvarma(sim_nc.Y, 1, 1; method=:pml, n_starts=1, max_iter=1, seed=98221)
+                @test !m_nc.converged
+            end
+        end
+        @test count(r -> occursin("did not converge", r.message), tl.logs) == 5
     end
 
 end

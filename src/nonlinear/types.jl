@@ -129,16 +129,25 @@ struct ThresholdModel{T<:AbstractFloat} <: AbstractNonlinearTSModel
     qname::String
     trim::T
     linearity::Union{Nothing,HansenLinearityTest{T}}
+    dates::Union{Nothing,Vector{String}}
     manifest::Union{ReproManifest,Nothing}
 end
 
 ThresholdModel{T}(y, X, q, gamma, gamma_ci, gamma_ci_level, beta1, beta2, se1, se2,
                   regime, ssr1, ssr2, ssr, sigma2, residuals, n, k, n1, n2, p, d,
                   is_setar, aic, bic, xnames, qname, trim, linearity;
-                  manifest=nothing) where {T<:AbstractFloat} =
+                  dates=nothing, manifest=nothing) where {T<:AbstractFloat} =
     ThresholdModel{T}(y, X, q, gamma, gamma_ci, gamma_ci_level, beta1, beta2, se1, se2,
                       regime, ssr1, ssr2, ssr, sigma2, residuals, n, k, n1, n2, p, d,
-                      is_setar, aic, bic, xnames, qname, trim, linearity, manifest)
+                      is_setar, aic, bic, xnames, qname, trim, linearity, dates, manifest)
+
+function _with_dates(m::ThresholdModel{T}, dts::Union{Nothing,Vector{String}}) where {T}
+    ThresholdModel{T}(m.y, m.X, m.q, m.gamma, m.gamma_ci, m.gamma_ci_level,
+                      m.beta1, m.beta2, m.se1, m.se2, m.regime, m.ssr1, m.ssr2,
+                      m.ssr, m.sigma2, m.residuals, m.n, m.k, m.n1, m.n2, m.p,
+                      m.d, m.is_setar, m.aic, m.bic, m.xnames, m.qname, m.trim,
+                      m.linearity, dts, m.manifest)
+end
 
 """
     ThresholdForecast{T} <: AbstractForecastResult{T}
@@ -195,39 +204,58 @@ end
 # Display
 # =============================================================================
 
+function _nonlinear_sample_span(dates::Union{Nothing,Vector{String}}, n_eff::Int, lag_offset::Int)
+    n_eff <= 0 && return "—"
+    if dates !== nothing && length(dates) > n_eff
+        off = length(dates) - n_eff
+        return "$(dates[off + 1]) – $(dates[end])"
+    elseif dates !== nothing && length(dates) == n_eff
+        return "$(dates[1]) – $(dates[n_eff])"
+    end
+    return "$(lag_offset + 1) – $(n_eff + lag_offset)"
+end
+
 function Base.show(io::IO, m::ThresholdModel{T}) where {T}
     header = m.is_setar ? "SETAR(2; $(m.p), $(m.p)) Model  [delay d=$(m.d)]" :
                           "Two-Regime Threshold Regression"
     lvl = _ci_pct(m.gamma_ci_level)
     ci_lv = default_ci_level(m)
+    lag_off = m.is_setar ? max(m.p, m.d) : 0
+
+    left_spec = Pair[
+        "Threshold variable q"  => m.qname,
+        "Threshold γ̂"           => _fmt(m.gamma),
+        "$(lvl)% CI for γ"      => "[$(_fmt(m.gamma_ci[1])), $(_fmt(m.gamma_ci[2]))]",
+        "Sample (adjusted)"     => _nonlinear_sample_span(m.dates, m.n, lag_off),
+        "Included observations" => m.n,
+        "Regime 1 / 2 obs."     => "$(m.n1) / $(m.n2)",
+    ]
+    right_spec = Pair[
+        "Total SSR"    => _fmt(m.ssr),
+        "σ̂² (pooled)"  => _fmt(m.sigma2),
+        "AIC"          => _fmt(m.aic),
+        "BIC"          => _fmt(m.bic),
+    ]
+    _estimation_header(io, header, left_spec, right_spec)
 
     # Regime 1: q ≤ γ̂
-    _coef_table(io, "$header — Regime 1: $(m.qname) ≤ $(_fmt(m.gamma)) (n=$(m.n1))",
+    _coef_table(io, "Regime 1: $(m.qname) ≤ $(_fmt(m.gamma)) (n=$(m.n1))",
                 m.xnames, m.beta1, m.se1; dist=:t, dof_r=max(m.n1 - m.k, 1), level=ci_lv)
     # Regime 2: q > γ̂
     _coef_table(io, "Regime 2: $(m.qname) > $(_fmt(m.gamma)) (n=$(m.n2))",
                 m.xnames, m.beta2, m.se2; dist=:t, dof_r=max(m.n2 - m.k, 1), level=ci_lv)
 
-    fit_data = Any[
-        "Threshold γ̂"          _fmt(m.gamma);
-        "$(lvl)% CI for γ"      "[$(_fmt(m.gamma_ci[1])), $(_fmt(m.gamma_ci[2]))]";
-        "Observations"         m.n;
-        "Total SSR"            _fmt(m.ssr);
-        "σ̂² (pooled)"          _fmt(m.sigma2);
-        "AIC"                  _fmt(m.aic);
-        "BIC"                  _fmt(m.bic)
-    ]
     if m.linearity !== nothing
         lt = m.linearity
-        fit_data = vcat(fit_data, Any[
+        lt_data = Any[
             "Hansen sup-LM"        _fmt(lt.sup_lm);
             "  p-value (boot)"     _format_pvalue(lt.pvalue_lm);
             "Hansen sup-Wald"      _fmt(lt.sup_wald);
             "  p-value (boot)"     _format_pvalue(lt.pvalue_wald)
-        ])
+        ]
+        _pretty_table(io, lt_data; column_labels=["Linearity Test", "Value"],
+                      alignment=[:l, :r])
     end
-    _pretty_table(io, fit_data; column_labels=["Threshold & Fit", "Value"],
-                  alignment=[:l, :r])
 
     _show_note(io, "Hansen (2000) $(lvl)% CI inverts LR(γ)=n·(S(γ)−S(γ̂))/S(γ̂) " *
                    "with c(α)=−2·ln(1−√α) = $(_fmt(_hansen2000_crit(m.gamma_ci_level); digits=2)).")
@@ -235,20 +263,18 @@ function Base.show(io::IO, m::ThresholdModel{T}) where {T}
 end
 
 function Base.show(io::IO, f::ThresholdForecast{T}) where {T}
-    ci_pct = round(Int, 100 * f.conf_level)
     n_show = min(10, f.horizon)
-    data = Matrix{Any}(undef, n_show, 5)
-    for i in 1:n_show
-        data[i, 1] = i
-        data[i, 2] = _fmt(f.forecast[i])
-        data[i, 3] = _fmt(f.se[i])
-        data[i, 4] = _fmt(f.ci_lower[i])
-        data[i, 5] = _fmt(f.ci_upper[i])
+    _forecast_horizon_table(io, "SETAR Bootstrap Forecast ($(f.reps) paths)",
+                            1:n_show, @view(f.forecast[1:n_show]);
+                            se = @view(f.se[1:n_show]),
+                            lower = @view(f.ci_lower[1:n_show]),
+                            upper = @view(f.ci_upper[1:n_show]),
+                            conf_level = f.conf_level,
+                            point_label = "Mean",
+                            digits = 4)
+    if f.horizon > n_show
+        _show_note(io, "... ($(f.horizon - n_show) more horizons)")
     end
-    _pretty_table(io, data;
-        title = "SETAR Bootstrap Forecast ($(f.reps) paths)",
-        column_labels = ["h", "Mean", "Std.Dev.", "$(ci_pct)% Lo", "$(ci_pct)% Hi"],
-        alignment = [:r, :r, :r, :r, :r])
 end
 
 """
@@ -366,17 +392,26 @@ struct STARModel{T<:AbstractFloat} <: AbstractNonlinearTSModel
     lm3_fpvalue::T
     sel_pvalues::Union{Nothing,NTuple{3,T}}
     converged::Bool
+    dates::Union{Nothing,Vector{String}}
     manifest::Union{ReproManifest,Nothing}
 end
 
 STARModel{T}(y, z, s, phi1, phi2, se_phi1, se_phi2, gamma, c, se_gamma, se_c, G,
              trans_type, residuals, ssr, sigma2, n, p, d, k, sigma_s, aic, bic,
              znames, sname, lm3_stat, lm3_pvalue, lm3_fstat, lm3_fpvalue, sel_pvalues,
-             converged; manifest=nothing) where {T<:AbstractFloat} =
+             converged; dates=nothing, manifest=nothing) where {T<:AbstractFloat} =
     STARModel{T}(y, z, s, phi1, phi2, se_phi1, se_phi2, gamma, c, se_gamma, se_c, G,
                  trans_type, residuals, ssr, sigma2, n, p, d, k, sigma_s, aic, bic,
                  znames, sname, lm3_stat, lm3_pvalue, lm3_fstat, lm3_fpvalue, sel_pvalues,
-                 converged, manifest)
+                 converged, dates, manifest)
+
+function _with_dates(m::STARModel{T}, dts::Union{Nothing,Vector{String}}) where {T}
+    STARModel{T}(m.y, m.z, m.s, m.phi1, m.phi2, m.se_phi1, m.se_phi2, m.gamma,
+                 m.c, m.se_gamma, m.se_c, m.G, m.trans_type, m.residuals, m.ssr,
+                 m.sigma2, m.n, m.p, m.d, m.k, m.sigma_s, m.aic, m.bic, m.znames,
+                 m.sname, m.lm3_stat, m.lm3_pvalue, m.lm3_fstat, m.lm3_fpvalue,
+                 m.sel_pvalues, m.converged, dts, m.manifest)
+end
 
 """
     STARForecast{T} <: AbstractForecastResult{T}
@@ -436,6 +471,21 @@ MSForecast{T}(forecast, ci_lower, ci_upper, se, regime_prob, horizon, conf_level
     MSForecast{T}(forecast, ci_lower, ci_upper, se, regime_prob, horizon, conf_level, reps,
                   manifest)
 
+function Base.show(io::IO, f::MSForecast{T}) where {T}
+    n_show = min(10, f.horizon)
+    _forecast_horizon_table(io, "Markov-Switching Forecast ($(f.reps) paths)",
+                            1:n_show, @view(f.forecast[1:n_show]);
+                            se = @view(f.se[1:n_show]),
+                            lower = @view(f.ci_lower[1:n_show]),
+                            upper = @view(f.ci_upper[1:n_show]),
+                            conf_level = f.conf_level,
+                            point_label = "Mean",
+                            digits = 4)
+    if f.horizon > n_show
+        _show_note(io, "... ($(f.horizon - n_show) more horizons)")
+    end
+end
+
 # Human-readable transition-type label.
 function _star_type_label(t::Symbol)
     t === :lstr1 ? "LSTR1 (logistic, one location)" :
@@ -445,8 +495,28 @@ end
 
 function Base.show(io::IO, m::STARModel{T}) where {T}
     dof_r = max(m.n - (2 * m.k + 1 + length(m.c)), 1)
+    lag_off = max(m.p, m.d)
+    banner = m.converged ? nothing :
+        "Warning: NLS optimization did not converge; parameter estimates may not reflect the optimum."
 
-    _coef_table(io, "STAR($(m.p)) — Regime 1 weight (1 − G): $(m.sname) low  (n=$(m.n))",
+    left_spec = Pair[
+        "Transition"            => _star_type_label(m.trans_type),
+        "Transition var s"      => m.sname,
+        "Slope scaling σ̂_s"     => _fmt(m.sigma_s),
+        "Sample (adjusted)"     => _nonlinear_sample_span(m.dates, m.n, lag_off),
+        "Included observations" => m.n,
+        "Converged"             => _yesno(m.converged),
+    ]
+    right_spec = Pair[
+        "Total SSR" => _fmt(m.ssr),
+        "σ̂²"        => _fmt(m.sigma2),
+        "AIC"       => _fmt(m.aic),
+        "BIC"       => _fmt(m.bic),
+    ]
+    _estimation_header(io, "STAR($(m.p)) Model", left_spec, right_spec;
+                       banner_warning=banner)
+
+    _coef_table(io, "Regime 1 weight (1 − G): $(m.sname) low (n=$(m.n))",
                 m.znames, m.phi1, m.se_phi1; dist=:t, dof_r=dof_r, level=DEFAULT_CI_MACRO)
     _coef_table(io, "Regime 2 weight (G): $(m.sname) high",
                 m.znames, m.phi2, m.se_phi2; dist=:t, dof_r=dof_r, level=DEFAULT_CI_MACRO)
@@ -457,30 +527,21 @@ function Base.show(io::IO, m::STARModel{T}) where {T}
                 vcat(m.gamma, m.c), vcat(m.se_gamma, m.se_c);
                 dist=:t, dof_r=dof_r, level=DEFAULT_CI_MACRO)
 
-    fit_data = Any[
-        "Transition"           _star_type_label(m.trans_type);
-        "Transition var s"     m.sname;
-        "Slope scaling σ̂_s"    _fmt(m.sigma_s);
-        "Observations"         m.n;
-        "Total SSR"            _fmt(m.ssr);
-        "σ̂²"                   _fmt(m.sigma2);
-        "AIC"                  _fmt(m.aic);
-        "BIC"                  _fmt(m.bic);
+    lm_data = Any[
         "LM3 linearity χ²"     _fmt(m.lm3_stat);
         "  p-value"            _format_pvalue(m.lm3_pvalue);
         "LM3 linearity F"      _fmt(m.lm3_fstat);
-        "  p-value"            _format_pvalue(m.lm3_fpvalue);
-        "Converged"            m.converged
+        "  p-value"            _format_pvalue(m.lm3_fpvalue)
     ]
     if m.sel_pvalues !== nothing
         sp = m.sel_pvalues
-        fit_data = vcat(fit_data, Any[
+        lm_data = vcat(lm_data, Any[
             "Teräsvirta H₀₄ p"  _format_pvalue(sp[1]);
             "Teräsvirta H₀₃ p"  _format_pvalue(sp[2]);
             "Teräsvirta H₀₂ p"  _format_pvalue(sp[3])
         ])
     end
-    _pretty_table(io, fit_data; column_labels=["Transition & Fit", "Value"],
+    _pretty_table(io, lm_data; column_labels=["Linearity & Transition Test", "Value"],
                   alignment=[:l, :r])
 
     _show_note(io, "STAR: yₜ = φ₁'zₜ·(1−G) + φ₂'zₜ·G + uₜ, G=G(sₜ;γ,c). " *
@@ -489,20 +550,18 @@ function Base.show(io::IO, m::STARModel{T}) where {T}
 end
 
 function Base.show(io::IO, f::STARForecast{T}) where {T}
-    ci_pct = round(Int, 100 * f.conf_level)
     n_show = min(10, f.horizon)
-    data = Matrix{Any}(undef, n_show, 5)
-    for i in 1:n_show
-        data[i, 1] = i
-        data[i, 2] = _fmt(f.forecast[i])
-        data[i, 3] = _fmt(f.se[i])
-        data[i, 4] = _fmt(f.ci_lower[i])
-        data[i, 5] = _fmt(f.ci_upper[i])
+    _forecast_horizon_table(io, "STAR Bootstrap Forecast ($(f.reps) paths)",
+                            1:n_show, @view(f.forecast[1:n_show]);
+                            se = @view(f.se[1:n_show]),
+                            lower = @view(f.ci_lower[1:n_show]),
+                            upper = @view(f.ci_upper[1:n_show]),
+                            conf_level = f.conf_level,
+                            point_label = "Mean",
+                            digits = 4)
+    if f.horizon > n_show
+        _show_note(io, "... ($(f.horizon - n_show) more horizons)")
     end
-    _pretty_table(io, data;
-        title = "STAR Bootstrap Forecast ($(f.reps) paths)",
-        column_labels = ["h", "Mean", "Std.Dev.", "$(ci_pct)% Lo", "$(ci_pct)% Hi"],
-        alignment = [:r, :r, :r, :r, :r])
 end
 
 """
@@ -632,6 +691,7 @@ struct MSRegModel{T<:AbstractFloat} <: AbstractNonlinearTSModel
     # `fitted` falls back to `y - residuals`, which is what it is by construction.
     fitted::Vector{T}
     fitted_filtered::Vector{T}
+    dates::Union{Nothing,Vector{String}}
 
     function MSRegModel{T}(model_type, y, X, k_regimes, p, mu, coefs, se_coefs, ar, se_ar,
                            sigma2, se_sigma2, P, ergodic, expected_durations,
@@ -639,38 +699,68 @@ struct MSRegModel{T<:AbstractFloat} <: AbstractNonlinearTSModel
                            n, n_params, switching_var, switching_ar, converged,
                            iterations, xnames, yname;
                            fitted::Vector{T}=T[],
-                           fitted_filtered::Vector{T}=T[]) where {T<:AbstractFloat}
+                           fitted_filtered::Vector{T}=T[],
+                           dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
         fit = isempty(fitted) ? Vector{T}(y) .- Vector{T}(residuals) : fitted
         new{T}(model_type, y, X, k_regimes, p, mu, coefs, se_coefs, ar, se_ar,
                sigma2, se_sigma2, P, ergodic, expected_durations,
                filtered_prob, smoothed_prob, residuals, loglik, aic, bic,
                n, n_params, switching_var, switching_ar, converged,
-               iterations, xnames, yname, fit, fitted_filtered)
+               iterations, xnames, yname, fit, fitted_filtered, dates)
     end
+end
+
+function _with_dates(m::MSRegModel{T}, dts::Union{Nothing,Vector{String}}) where {T}
+    MSRegModel{T}(m.model_type, m.y, m.X, m.k_regimes, m.p, m.mu, m.coefs,
+                  m.se_coefs, m.ar, m.se_ar, m.sigma2, m.se_sigma2, m.P,
+                  m.ergodic, m.expected_durations, m.filtered_prob,
+                  m.smoothed_prob, m.residuals, m.loglik, m.aic, m.bic,
+                  m.n, m.n_params, m.switching_var, m.switching_ar,
+                  m.converged, m.iterations, m.xnames, m.yname;
+                  fitted=m.fitted, fitted_filtered=m.fitted_filtered, dates=dts)
 end
 
 function Base.show(io::IO, m::MSRegModel{T}) where {T}
     K = m.k_regimes
     header = m.model_type === :ms_ar ?
-        "Markov-Switching AR($(m.p)) — $(K) regimes (mean-switching, Hamilton 1989)" :
+        "Markov-Switching AR($(m.p)) — $(K) regimes (Hamilton 1989)" :
         "Markov-Switching Regression — $(K) regimes"
     dof_r = max(m.n - m.n_params, 1)
+    banner = m.converged ? nothing :
+        "Warning: EM/ML optimization did not converge; parameter estimates may not reflect the optimum."
+
+    left_spec = Pair[
+        "Dependent variable"    => m.yname,
+        "Regimes"               => K,
+        "Sample (adjusted)"     => _nonlinear_sample_span(m.dates, m.n, m.p),
+        "Included observations" => m.n,
+        "Switching variance"    => _yesno(m.switching_var),
+        "Converged"             => _yesno(m.converged),
+    ]
+    right_spec = Pair[
+        "Parameters"     => m.n_params,
+        "Log-likelihood" => _fmt(m.loglik),
+        "AIC"            => _fmt(m.aic),
+        "BIC"            => _fmt(m.bic),
+    ]
+    _estimation_header(io, header, left_spec, right_spec; banner_warning=banner)
 
     if m.model_type === :ms_ar
-        # Per-regime switching means μ_k (+ regime variance) then the common AR block.
+        # Per-regime switching means μ_k then the common AR block.
         for k in 1:K
             lbl = k == 1 ? "low" : (k == K ? "high" : "mid-$k")
-            _coef_table(io, "$header — Regime $k ($lbl):  μ (level)",
+            _coef_table(io, "Regime $k ($lbl): μ (level)",
                         ["μ"], [m.mu[k]], [m.se_coefs[1, k]]; dist=:z, level=DEFAULT_CI_MACRO)
         end
         if m.p > 0
             _coef_table(io, "Common AR coefficients (φ)",
-                        ["φ$i" for i in 1:m.p], m.ar, m.se_ar; dist=:z, level=DEFAULT_CI_MACRO)
+                        ["L$i.$(m.yname)" for i in 1:m.p], m.ar, m.se_ar;
+                        dist=:z, level=DEFAULT_CI_MACRO)
         end
     else
         for k in 1:K
             lbl = k == 1 ? "low" : (k == K ? "high" : "mid-$k")
-            _coef_table(io, "$header — Regime $k ($lbl)",
+            _coef_table(io, "Regime $k ($lbl)",
                         m.xnames, m.coefs[:, k], m.se_coefs[:, k];
                         dist=:t, dof_r=dof_r, level=DEFAULT_CI_MACRO)
         end
@@ -686,22 +776,14 @@ function Base.show(io::IO, m::MSRegModel{T}) where {T}
                   row_labels=["Regime $i" for i in 1:K],
                   col_labels=["→ $j" for j in 1:K])
 
-    fit_data = Any[
-        "Observations"      m.n;
-        "Log-likelihood"    _fmt(m.loglik);
-        "Parameters"        m.n_params;
-        "AIC"               _fmt(m.aic);
-        "BIC"               _fmt(m.bic);
-        "Switching variance" m.switching_var;
-        "Converged"         m.converged
-    ]
+    reg_data = Matrix{Any}(undef, 2 * K, 2)
     for k in 1:K
-        fit_data = vcat(fit_data, Any[
-            "Ergodic Pr(regime $k)"  _fmt(m.ergodic[k]);
-            "Exp. duration reg. $k"  _fmt(m.expected_durations[k])
-        ])
+        reg_data[2k - 1, 1] = "Ergodic Pr(regime $k)"
+        reg_data[2k - 1, 2] = _fmt(m.ergodic[k])
+        reg_data[2k, 1] = "Exp. duration reg. $k"
+        reg_data[2k, 2] = _fmt(m.expected_durations[k])
     end
-    _pretty_table(io, fit_data; column_labels=["Fit & Regimes", "Value"],
+    _pretty_table(io, reg_data; column_labels=["Regime Dynamics", "Value"],
                   alignment=[:l, :r])
 
     _show_note(io, "Hamilton (1989) filter + Kim (1994) smoother + EM/ML; regimes " *

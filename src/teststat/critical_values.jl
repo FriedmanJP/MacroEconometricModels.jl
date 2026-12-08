@@ -1139,9 +1139,9 @@ const GREGORY_HANSEN_CV = Dict(
 # Doornik (1998, Journal of Economic Surveys 12(5), 573-593) approximates the
 # asymptotic Johansen trace / max-eigenvalue distributions by Gamma
 # distributions whose mean and variance follow response surfaces in
-# m = n - r (common trends under the null). Coefficients transcribed
-# programmatically from gretl (GPL-3) plugin/johansen.c; they reproduce the
-# MacKinnon-Haug-Michelis (1999) quantiles to simulation accuracy.
+# m = n - r (common trends under the null). Response-surface coefficients
+# follow Doornik (1998); they reproduce the MacKinnon-Haug-Michelis (1999)
+# quantiles to simulation accuracy.
 # Rows = Johansen deterministic cases 1..5: no constant, restricted constant,
 # unrestricted constant, restricted trend, unrestricted trend.
 # Trace regressors: [m^2, m, 1, m==1, m==2, sqrt(m)];

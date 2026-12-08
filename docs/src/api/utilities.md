@@ -132,6 +132,10 @@ ConvergenceError
 IdentificationError
 SingularSystemError
 SerializationError
+SpecificationError
+DataValidationError
+DSGESolveError
+StochasticSingularityError
 ```
 
 ---

@@ -45,6 +45,7 @@ function estimate_vecm(
     method::Symbol=:johansen,
     significance::Real=0.05,
     varnames::AbstractVector{<:AbstractString}=["y$i" for i in 1:size(Y, 2)],
+    dates::Union{Nothing,Vector{String}}=nothing,
 ) where {T<:AbstractFloat}
     vnames = String.(varnames)
     case, det_sym = _parse_deterministic(deterministic)
@@ -56,15 +57,26 @@ function estimate_vecm(
     T_obs < n + p + 10 && throw(ArgumentError(
         "Not enough observations for VECM estimation"
     ))
+    dates !== nothing && length(dates) != T_obs && throw(ArgumentError(
+        "dates length ($(length(dates))) must equal number of observations ($T_obs)"))
+    dts = dates === nothing ? nothing : copy(dates)
+    if rank !== :auto
+        r_chk = rank::Int
+        r_chk < 0 && throw(ArgumentError("rank must be non-negative"))
+        r_chk > n && throw(ArgumentError("rank cannot exceed number of variables ($n)"))
+    end
+
+    _validate_data(Y, "Y")
+    _vecm_validate_noncollinear(Y, vnames, "estimate_vecm")
 
     if method == :engle_granger
-        return _estimate_vecm_engle_granger(Y, p, det_sym, rank, vnames)
+        return _estimate_vecm_engle_granger(Y, p, det_sym, rank, vnames, dts)
     end
 
     # === Johansen MLE ===
 
     # Run Johansen test for rank selection
-    joh = johansen_test(Y, p; deterministic=det_sym, significance=significance)
+    joh = _vecm_johansen_guarded(Y, p, det_sym, significance, "estimate_vecm")
 
     # Determine rank
     r = if rank === :auto
@@ -78,7 +90,7 @@ function estimate_vecm(
 
     # Handle edge case: r == 0
     if r == 0
-        return _vecm_rank_zero(Matrix{T}(Y), p, n, det_sym, joh, vnames)
+        return _vecm_rank_zero(Matrix{T}(Y), p, n, det_sym, joh, vnames, dts)
     end
 
     mom = _johansen_moments(Y, p, det_sym)
@@ -93,7 +105,12 @@ function estimate_vecm(
 
     # Solve generalized eigenvalue problem: |λ S11 - S10 S00⁻¹ S01| = 0
     S00_inv = robust_inv(S00)
-    A = S11 \ (S10 * S00_inv * S01)
+    A = _singular_guard(
+        () -> S11 \ (S10 * S00_inv * S01),
+        S11,
+        "estimate_vecm",
+        "moment matrix S11 is singular in generalized eigenvalue problem",
+    )
     eig = eigen(A)
     idx = sortperm(real.(eig.values), rev=true)
     eigvecs = real.(eig.vectors[:, idx])
@@ -202,7 +219,7 @@ function estimate_vecm(
     return VECMModel{T}(
         Matrix{T}(Y), p, r, alpha, beta, Pi, Gamma, mu, U, Sigma,
         aic_val, bic_val, hqic_val, loglik,
-        det_sym, :johansen, joh, vnames,
+        det_sym, :johansen, joh, vnames, dts,
     )
 end
 
@@ -228,7 +245,14 @@ function select_vecm_rank(
         throw(ArgumentError("criterion must be :trace or :max_eigen"))
 
     _, det_sym = _parse_deterministic(deterministic)
-    joh = johansen_test(Y, p; deterministic=det_sym, significance=significance)
+    T_obs, n = size(Y)
+    p < 1 && throw(ArgumentError("Number of lags p must be at least 1"))
+    T_obs < n + p + 10 && throw(ArgumentError(
+        "Not enough observations for Johansen test"
+    ))
+    _validate_data(Y, "Y")
+    _vecm_validate_noncollinear(Y, ["y$i" for i in 1:n], "select_vecm_rank")
+    joh = _vecm_johansen_guarded(Y, p, det_sym, significance, "select_vecm_rank")
 
     if criterion == :trace
         return _select_rank_trace(joh, significance)
@@ -298,7 +322,7 @@ function to_var(vecm::VECMModel{T}) where {T}
     bic_val = log_det + k_sys * log(T_eff) / T_eff
     hqic_val = log_det + 2 * k_sys * log(log(T_eff)) / T_eff
 
-    VARModel(vecm.Y, p, B, U, Sigma, aic_val, bic_val, hqic_val, vecm.varnames)
+    VARModel(vecm.Y, p, B, U, Sigma, aic_val, bic_val, hqic_val, vecm.varnames, vecm.dates)
 end
 
 # =============================================================================
@@ -334,6 +358,57 @@ end
 # Internal Helpers
 # =============================================================================
 
+"""Validate that `Y` and `diff(Y; dims=1)` have no exact or near-exact column linear identities."""
+function _vecm_validate_noncollinear(
+    Y::AbstractMatrix{T},
+    vnames::AbstractVector{<:AbstractString},
+    caller::AbstractString,
+) where {T<:AbstractFloat}
+    rtol = max(T(1e-10), T(100) * eps(T))
+    _, omitted_y, cond_y = _detect_collinear_columns(Y, vnames; rtol=rtol)
+    if !isempty(omitted_y)
+        throw(SingularSystemError(
+            "$caller: Y has exact or near-exact column linear dependence " *
+            "(collinear columns: $(join(omitted_y, ", "))).";
+            cond=cond_y, collinear_vars=omitted_y,
+        ))
+    end
+    if size(Y, 1) >= 2
+        dY = diff(Y; dims=1)
+        _, omitted_dy, cond_dy = _detect_collinear_columns(dY, vnames; rtol=rtol)
+        if !isempty(omitted_dy)
+            throw(SingularSystemError(
+                "$caller: first-differenced Y has exact or near-exact column linear dependence " *
+                "(collinear columns: $(join(omitted_dy, ", "))).";
+                cond=cond_dy, collinear_vars=omitted_dy,
+            ))
+        end
+    end
+    return nothing
+end
+
+"""Call `johansen_test` with a narrowed singularity guard converting LAPACK failures into `SingularSystemError`."""
+function _vecm_johansen_guarded(
+    Y::AbstractMatrix{T},
+    p::Int,
+    det_sym::Symbol,
+    significance::Real,
+    caller::AbstractString,
+) where {T<:AbstractFloat}
+    try
+        return johansen_test(Y, p; deterministic=det_sym, significance=significance)
+    catch e
+        if e isa LinearAlgebra.SingularException ||
+           e isa LinearAlgebra.PosDefException ||
+           e isa LinearAlgebra.LAPACKException
+            mom_err = _johansen_moments(Y, p, det_sym)
+            c = try Float64(cond(mom_err.S11)) catch; Inf end
+            throw(SingularSystemError("$caller: Johansen moment matrix S11 is singular"; cond=c))
+        end
+        rethrow(e)
+    end
+end
+
 # Convenience overload: recompute the moments from an estimated VECMModel.
 _johansen_moments(m::VECMModel) = _johansen_moments(m.Y, m.p, m.deterministic)
 
@@ -361,6 +436,7 @@ function _vecm_rank_zero(
     deterministic::Union{Symbol,Int},
     joh::JohansenResult{T},
     varnames::Vector{String},
+    dates::Union{Nothing,Vector{String}}=nothing,
 ) where {T}
     case, det_sym = _parse_deterministic(deterministic)
     # No cointegration: model in first differences
@@ -417,7 +493,7 @@ function _vecm_rank_zero(
         zeros(T, n, 0), zeros(T, n, 0), zeros(T, n, n),
         Gamma, mu, U, Sigma,
         aic_val, bic_val, hqic_val, loglik,
-        det_sym, :johansen, joh, varnames,
+        det_sym, :johansen, joh, varnames, dates,
     )
 end
 
@@ -427,6 +503,7 @@ function _estimate_vecm_engle_granger(
     deterministic::Union{Symbol,Int},
     rank_input::Union{Symbol,Int},
     varnames::Vector{String},
+    dates::Union{Nothing,Vector{String}}=nothing,
 ) where {T}
     case, det_sym = _parse_deterministic(deterministic)
     T_obs, n = size(Y)
@@ -438,7 +515,12 @@ function _estimate_vecm_engle_granger(
     # Step 1: Static OLS cointegrating regression (Y₁ on Y₂,...,Yₙ)
     y_dep = Y[:, 1]
     x_regs = hcat(ones(T, T_obs), Y[:, 2:end])
-    beta_ols = x_regs \ y_dep
+    beta_ols = _singular_guard(
+        () -> x_regs \ y_dep,
+        x_regs,
+        "estimate_vecm",
+        "cointegrating regression design matrix is singular",
+    )
     resid_coint = y_dep - x_regs * beta_ols
 
     # Cointegrating vector: [1, -β₂, ..., -βₙ] (normalized on first variable)
@@ -501,6 +583,6 @@ function _estimate_vecm_engle_granger(
     return VECMModel{T}(
         Y, p, 1, alpha, beta, Pi, Gamma, mu, U, Sigma,
         aic_val, bic_val, hqic_val, loglik,
-        det_sym, :engle_granger, nothing, varnames,
+        det_sym, :engle_granger, nothing, varnames, dates,
     )
 end

@@ -100,3 +100,52 @@ function set_log_level(level)
     Logging.global_logger(Logging.ConsoleLogger(stderr, lvl))
     return lvl
 end
+
+"""
+    _warn_nonconvergence(fn, iters, max_iter; metric=nothing)
+
+Emit a standardized non-convergence warning from iterative estimators and solvers
+when `!converged`. Always fires without session-muting `maxlog` limits.
+"""
+function _warn_nonconvergence(fn::AbstractString, iters::Integer, max_iter::Integer;
+                              metric=nothing)
+    detail = metric === nothing ? "" : " (final criterion = $metric)"
+    @warn "$fn did not converge after $iters / $max_iter iterations$detail. Increase `max_iter` or relax convergence tolerance; results may be unreliable."
+    return nothing
+end
+
+"""
+    _check_mcmc_health(draws::AbstractMatrix{<:Real}, fn::AbstractString; n_chains::Int=1)
+
+Compute per-parameter split-chain R-hat and bulk ESS across columns of `draws` and emit
+a single summary `@warn` if `max(R̂) > 1.05` or `min(ESS) < 100`.
+"""
+function _check_mcmc_health(draws::AbstractMatrix{<:Real}, fn::AbstractString;
+                            n_chains::Int=1)
+    n_draws, n_params = size(draws)
+    (n_draws < 8 || n_params == 0) && return nothing
+    max_rhat = -Inf
+    min_ess = Inf
+    any_valid = false
+    for j in 1:n_params
+        col = Float64.(view(draws, :, j))
+        all(isfinite, col) || continue
+        rh = _rhat_rank(col; n_chains=n_chains)
+        es = _ess_bulk(col; n_chains=n_chains)
+        if isfinite(rh)
+            max_rhat = max(max_rhat, rh)
+            any_valid = true
+        end
+        if isfinite(es)
+            min_ess = min(min_ess, es)
+            any_valid = true
+        end
+    end
+    any_valid || return nothing
+    if (isfinite(max_rhat) && max_rhat > 1.05) || (isfinite(min_ess) && min_ess < 100.0)
+        rhat_str = isfinite(max_rhat) ? string(round(max_rhat; digits=3)) : "NaN"
+        ess_str = isfinite(min_ess) ? string(round(min_ess; digits=1)) : "NaN"
+        @warn "$fn: MCMC convergence diagnostics indicate poor mixing or short chain (max R-hat = $rhat_str, min ESS = $ess_str; recommended R-hat <= 1.05, ESS >= 100). Consider increasing `n_draws` / `burnin`."
+    end
+    return nothing
+end

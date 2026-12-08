@@ -122,8 +122,8 @@ function hausman_test(fe::PanelRegModel{T}, re::PanelRegModel{T}) where {T}
 
     # ---- Hausman statistic ----
     # Under H0, Var(b_FE - b_RE) = Var(b_FE) - Var(b_RE) is PSD; in finite samples it can be
-    # indefinite. Use the Moore-Penrose generalized inverse with df = rank(dV) (Stata `hausman`
-    # convention) rather than masking a negative quadratic form with abs() and a fixed df=k.
+    # indefinite. Use the Moore-Penrose generalized inverse with df = rank(dV) (generalized
+    # Hausman convention) rather than masking a negative quadratic form with abs() and a fixed df=k.
     db = b_fe .- b_re
     dV = V_fe .- V_re
     chi2, df, nonpsd = _hausman_quadratic_form(db, dV)
@@ -131,7 +131,7 @@ function hausman_test(fe::PanelRegModel{T}, re::PanelRegModel{T}) where {T}
         @warn "Hausman test: V_FE - V_RE is not positive semidefinite (a common finite-sample " *
               "outcome; the asymptotic assumption that RE is efficient under H0 may be violated). " *
               "Reporting the generalized-inverse statistic with df = rank(dV) = $(df); the statistic " *
-              "may be negative — interpret with caution (cf. Stata `hausman`)." maxlog=1
+              "may be negative — interpret with caution."
     end
     pval = chi2 > zero(T) ? T(1 - cdf(Chisq(df), chi2)) : one(T)
 

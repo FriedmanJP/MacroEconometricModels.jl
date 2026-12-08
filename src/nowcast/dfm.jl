@@ -47,7 +47,8 @@ are quarterly variables (observed every 3rd month, NaN otherwise).
 function nowcast_dfm(Y::AbstractMatrix, nM::Int, nQ::Int;
                      r::Int=2, p::Int=1, idio::Symbol=:ar1,
                      blocks::Union{Matrix{Int},Nothing}=nothing,
-                     max_iter::Int=100, thresh::Real=1e-4)
+                     max_iter::Int=100, thresh::Real=1e-4,
+                     dates::Union{Nothing,Vector{String}}=nothing)
     T_obs, N = size(Y)
     N == nM + nQ || throw(ArgumentError("nM ($nM) + nQ ($nQ) must equal number of columns ($N)"))
     r >= 1 || throw(ArgumentError("r must be >= 1, got $r"))
@@ -89,6 +90,8 @@ function nowcast_dfm(Y::AbstractMatrix, nM::Int, nQ::Int;
     prev_loglik = Tf(-Inf)
     loglik = Tf(-Inf)
     n_iter = 0
+    converged = false
+    warned_dec = false
 
     for iter in 1:max_iter
         # E-step: Kalman smoother
@@ -97,10 +100,15 @@ function nowcast_dfm(Y::AbstractMatrix, nM::Int, nQ::Int;
             xNaN, A, C, Q, R, Z_0, V_0, r, p, nQ, i_idio, blocks, idio)
 
         # Check convergence
-        if iter > 1 && _em_converged(loglik_new, prev_loglik, Tf(thresh))
-            loglik = loglik_new
-            n_iter = iter
-            break
+        if iter > 1
+            if _em_converged(loglik_new, prev_loglik, Tf(thresh); warn=!warned_dec)
+                loglik = loglik_new
+                n_iter = iter
+                converged = true
+                break
+            elseif loglik_new < prev_loglik - Tf(1e-6) * max(one(Tf), abs(prev_loglik))
+                warned_dec = true
+            end
         end
         prev_loglik = loglik_new
         loglik = loglik_new
@@ -128,8 +136,10 @@ function nowcast_dfm(Y::AbstractMatrix, nM::Int, nQ::Int;
         end
     end
 
+    converged || _warn_nonconvergence("nowcast_dfm", n_iter, max_iter; metric=loglik)
     NowcastDFM{Tf}(X_sm, F, C, A, Q, R, Mx, Wx, Z_0, V_0,
-                   r, p, blocks, loglik, n_iter, nM, nQ, idio, Ymat)
+                   r, p, blocks, loglik, n_iter, nM, nQ, idio, Ymat,
+                   converged, n_iter, dates === nothing ? nothing : copy(dates))
 end
 
 # =============================================================================
@@ -137,8 +147,12 @@ end
 # =============================================================================
 
 """Check EM convergence via relative log-likelihood change."""
-function _em_converged(loglik::T, prev_loglik::T, thresh::T) where {T}
+function _em_converged(loglik::T, prev_loglik::T, thresh::T; warn::Bool=true) where {T}
     prev_loglik == T(-Inf) && return false
+    if loglik < prev_loglik - T(1e-6) * max(one(T), abs(prev_loglik))
+        warn && @warn "nowcast_dfm: EM log-likelihood decreased from $(round(prev_loglik; digits=4)) to $(round(loglik; digits=4)); ignoring step for convergence."
+        return false
+    end
     denom = abs(prev_loglik)
     denom < T(1e-10) && (denom = one(T))
     return abs((loglik - prev_loglik) / denom) < thresh
@@ -207,7 +221,23 @@ function _dfm_init_cond(xNaN::Matrix{T}, r::Int, p::Int, blocks::Matrix{Int},
             for lag in 1:p
                 X_f = hcat(X_f, F0[(p + 1 - lag):(end - lag), 1:n_f])
             end
-            B_f = (X_f' * X_f) \ (X_f' * Y_f)
+            rtol_f = T === Float64 ? 1e-10 : Float64(max(T(1e-10), T(100) * eps(T)))
+            sv_f = svdvals(Matrix{Float64}(X_f))
+            if size(X_f, 1) < size(X_f, 2) || isempty(sv_f) || sv_f[1] == 0.0 ||
+               !isfinite(sv_f[1]) || sv_f[end] <= rtol_f * sv_f[1]
+                c_f = (size(X_f, 1) < size(X_f, 2) || isempty(sv_f) || sv_f[end] == 0.0) ? Inf : sv_f[1] / sv_f[end]
+                throw(SingularSystemError(
+                    "nowcast_dfm: initial factor VAR design matrix X_f is rank-deficient or singular";
+                    cond=c_f,
+                ))
+            end
+            XtX_f = X_f' * X_f
+            B_f = _singular_guard(
+                () -> XtX_f \ (X_f' * Y_f),
+                XtX_f,
+                "nowcast_dfm",
+                "initial factor VAR design matrix X_f'X_f is singular",
+            )
             for lag in 1:p
                 row_start = (lag - 1) * n_f + 1
                 row_end = lag * n_f
@@ -390,7 +420,12 @@ function _dfm_em_step(xNaN::Matrix{T}, A::Matrix{T}, C::Matrix{T},
             EZZ_lag_f = EZZ_lag[fi, fi_var]
             EZZ_prev_f = EZZ_prev[fi_var, fi_var]
             EZZ_prev_reg = EZZ_prev_f + T(1e-8) * I(length(fi_var))
-            A_new_f = EZZ_lag_f / EZZ_prev_reg
+            A_new_f = _singular_guard(
+                () -> EZZ_lag_f / EZZ_prev_reg,
+                EZZ_prev_reg,
+                "_dfm_em_step",
+                "factor VAR covariance matrix EZZ_prev is singular",
+            )
             A[fi, fi_var] = A_new_f
         end
     end
@@ -473,7 +508,12 @@ function _dfm_em_step(xNaN::Matrix{T}, A::Matrix{T}, C::Matrix{T},
                 zz += P_smooth[load_idx, load_idx, t] + z_t * z_t'
             end
             zz_reg = zz + T(1e-8) * I(length(load_idx))
-            C[i, load_idx] = zz_reg \ xz
+            C[i, load_idx] = _singular_guard(
+                () -> zz_reg \ xz,
+                zz_reg,
+                "_dfm_em_step",
+                "monthly loading normal-equation matrix is singular",
+            )
         else
             # Quarterly variable: Mariano-Murasawa [1,2,3,2,1] constrained loadings
             # Estimate base loading Lambda_i via OLS on aggregated factor
@@ -518,7 +558,12 @@ function _dfm_em_step(xNaN::Matrix{T}, A::Matrix{T}, C::Matrix{T},
                 zz += P_agg + z_agg * z_agg'
             end
             zz_reg = zz + T(1e-8) * I(n_load)
-            Lambda_i = zz_reg \ xz
+            Lambda_i = _singular_guard(
+                () -> zz_reg \ xz,
+                zz_reg,
+                "_dfm_em_step",
+                "quarterly loading normal-equation matrix is singular",
+            )
 
             # Write structured loadings: C[i, k*n_f + c] = w_k * Lambda_i[c]
             # First clear old factor loadings

@@ -332,9 +332,9 @@ end
 
         # Input validation
         X_nan = copy(X); X_nan[1, 1] = NaN
-        @test_throws ArgumentError onatski_q_test(X_nan, 0, 4)
-        @test_throws ArgumentError ahn_horenstein(X_nan, 4)
-        @test_throws ArgumentError onatski_ed(X_nan, 4)
+        @test_throws DataValidationError onatski_q_test(X_nan, 0, 4)
+        @test_throws DataValidationError ahn_horenstein(X_nan, 4)
+        @test_throws DataValidationError onatski_ed(X_nan, 4)
 
         @test_throws ArgumentError onatski_q_test(X, -1, 4)
         @test_throws ArgumentError onatski_q_test(X, 3, 3)

@@ -234,7 +234,7 @@ const _CT = MacroEconometricModels
         @test_throws ArgumentError CTTwoAsset(; a_power=0.0)
         @test_throws ArgumentError CTTwoAsset(; a_power=1.5)
         @test_throws ArgumentError CTTwoAsset(; b_power=-0.2)
-        @test_throws AssertionError CTTwoAsset(; r_a=0.01, r_b=0.02)   # premium must be > 0
+        @test_throws ArgumentError CTTwoAsset(; r_a=0.01, r_b=0.02)   # premium must be > 0
     end
 
     @testset "stationarity diagnostic" begin
@@ -575,4 +575,16 @@ end
     catch e
         @test e isa _CT.SingularSystemError
     end
+end
+
+@testset "DIAG-05: CTTwoAsset verbose uses @debug & no maxlog" begin
+    m2 = CTTwoAsset(; Ib=10, Ia=10, a_max=6.0, b_max=5.0, rho=0.06, sigma=2.0,
+                    z=[0.6, 1.4], lambda=[0.4, 0.4], alpha=0.36, delta=0.05,
+                    Z=1.0, B_supply=0.69, chi=2.0, a_power=0.5, b_power=0.5)
+    logs_ge, _ = Test.collect_test_logs(min_level=Logging.Info) do
+        ct_two_asset_ge(m2; max_iter=2, tol=1e-12, hjb_max_iter=30, verbose=true)
+    end
+    @test any(l -> l.level == Logging.Debug && occursin("GE iteration", string(l.message)), logs_ge)
+    @test any(l -> l.level == Logging.Warn && occursin("ct_two_asset_ge did not fully converge", string(l.message)), logs_ge)
+    @test !any(l -> l.level == Logging.Info, logs_ge)
 end

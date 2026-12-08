@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 module MacroEconometricModelsPATHExt
 
 using MacroEconometricModels
@@ -82,7 +88,7 @@ function MacroEconometricModels._path_perfect_foresight(
     total_vars = n * T_periods
     if total_vars > 300
         @warn "PATH free-tier limit: 300 variables, this problem has $total_vars. " *
-              "Obtain a PATH license for larger problems." maxlog=1
+              "Obtain a PATH license for larger problems."
     end
 
     model = JuMP.Model(PATHSolver.Optimizer)

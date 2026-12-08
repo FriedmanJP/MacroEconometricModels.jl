@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Regression construction: trading day, Easter, and length-of-month regressors
 
 function _x13_easter_date(year::Int)
@@ -23,7 +29,7 @@ function _x13_period_to_daterange(start::Tuple{Int,Int}, t::Int, frequency::Int)
         m1 = (per - 1) * 3 + 1
         d1 = Date(yr, m1, 1); d2 = lastdayofmonth(Date(yr, m1 + 2, 1))
     else
-        error("Unsupported frequency: $frequency")
+        throw(ArgumentError("Unsupported frequency: $frequency"))
     end
     return d1, d2
 end

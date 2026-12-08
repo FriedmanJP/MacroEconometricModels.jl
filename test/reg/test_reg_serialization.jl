@@ -410,4 +410,38 @@ end
         _assert_consumers(ft, ft2)
         @test ft2.df isa NTuple{2,Int}
     end
+
+    @testset "RPT-02 depvar round-trip & missing-depvar fallback (#972)" begin
+        rng = Xoshiro(97202)
+        n = 80
+        Xr = hcat(ones(n), randn(rng, n))
+        yr = 1.0 .+ 2.0 .* Xr[:, 2] .+ 0.3 .* randn(rng, n)
+
+        m_ols = estimate_reg(yr, Xr; varnames=["const", "x1"], depvar="lwage")
+        m_ols2 = _assert_roundtrip(m_ols)
+        @test m_ols2.depvar == "lwage"
+
+        # Legacy payload without "depvar" falls back to "y"
+        c_old = _MEM._build_container(m_ols)
+        delete!(c_old["payload"], "depvar")
+        @test _MEM._reconstruct_from_container(c_old).depvar == "y"
+
+        m_rob = estimate_robust(yr, Xr; varnames=["const", "x1"], depvar="lwage")
+        m_rob2 = _assert_roundtrip(m_rob)
+        @test m_rob2.depvar == "lwage"
+        c_rob_old = _MEM._build_container(m_rob)
+        delete!(c_rob_old["payload"], "depvar")
+        @test _MEM._reconstruct_from_container(c_rob_old).depvar == "y"
+
+        yb = Float64.(yr .> median(yr))
+        m_lg = estimate_logit(yb, Xr; varnames=["const", "x1"], depvar="inlf")
+        m_lg2 = _assert_roundtrip(m_lg)
+        @test m_lg2.depvar == "inlf"
+
+        m_tob = estimate_tobit(max.(yr, 0.0), Xr; lower=0.0, varnames=["const", "x1"], depvar="hours")
+        @test _assert_roundtrip(m_tob).depvar == "hours"
+        c_tob_old = _MEM._build_container(m_tob)
+        delete!(c_tob_old["payload"], "depvar")
+        @test _MEM._reconstruct_from_container(c_tob_old).depvar == "y"
+    end
 end

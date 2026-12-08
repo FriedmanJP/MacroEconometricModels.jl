@@ -47,7 +47,8 @@ function za_test(y::AbstractVector{T};
                  trim::Real=0.15,
                  lags::Union{Int,Symbol}=:aic,
                  max_lags::Union{Int,Nothing}=nothing,
-                 outlier::Symbol=:io) where {T<:AbstractFloat}
+                 outlier::Symbol=:io,
+                 dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
 
     regression ∈ (:constant, :trend, :both) ||
         throw(ArgumentError("regression must be :constant, :trend, or :both"))
@@ -57,6 +58,8 @@ function za_test(y::AbstractVector{T};
 
     n = length(y)
     n < 50 && throw(ArgumentError("Time series too short for ZA test (n=$n), need at least 50"))
+    _validate_data(y, "y")
+    _validate_nonconstant_series(y, "za_test")
 
     # Maximum lags
     max_p = isnothing(max_lags) ? floor(Int, 12 * (n / 100)^0.25) : max_lags
@@ -86,12 +89,17 @@ function za_test(y::AbstractVector{T};
         end
     end
 
+    isinf(min_stat) && throw(SingularSystemError(
+        "za_test: all candidate break/lag regressions produced singular design matrices";
+        cond=Inf))
+
     # Critical values and p-value
     cv = Dict{Int,T}(k => T(v) for (k, v) in ZA_CRITICAL_VALUES[regression])
     pval = za_pvalue(min_stat, regression)
     break_frac = T(best_break) / n
 
-    ZAResult(min_stat, pval, best_break, break_frac, regression, cv, best_lags, n - 1 - best_lags)
+    ZAResult{T}(min_stat, pval, best_break, break_frac, regression, cv, best_lags, n - 1 - best_lags,
+                dates === nothing ? nothing : copy(dates))
 end
 
 """
@@ -146,10 +154,12 @@ function _za_io_at_break(y::AbstractVector{T}, dy::AbstractVector{T}, tb::Int, n
         end
 
         # OLS
+        nobs <= size(X, 2) && continue
         XtX = X'X
         cond(XtX) > 1e12 && continue
 
-        B = XtX \ (X'Y)
+        B = _singular_guard(() -> XtX \ (X'Y), XtX, "za_test",
+                            "design matrix is singular in Zivot-Andrews IO regression")
         resid_vec = Y - X * B
 
         sigma2 = sum(resid_vec.^2) / (nobs - size(X, 2))
@@ -169,12 +179,16 @@ function _za_io_at_break(y::AbstractVector{T}, dy::AbstractVector{T}, tb::Int, n
 
             if ic < best_ic
                 best_ic = ic
-                se = sqrt.(max.(sigma2 * diag(inv(XtX)), zero(T)))
+                XtX_inv = _singular_guard(() -> inv(XtX), XtX, "za_test",
+                                          "Gram matrix is singular in Zivot-Andrews IO regression")
+                se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
                 best_stat = se[gamma_idx] > zero(T) ? B[gamma_idx] / se[gamma_idx] : T(Inf)
                 best_p = p
             end
         else
-            se = sqrt.(max.(sigma2 * diag(inv(XtX)), zero(T)))
+            XtX_inv = _singular_guard(() -> inv(XtX), XtX, "za_test",
+                                      "Gram matrix is singular in Zivot-Andrews IO regression")
+            se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
             best_stat = se[gamma_idx] > zero(T) ? B[gamma_idx] / se[gamma_idx] : T(Inf)
             best_p = p
         end
@@ -207,7 +221,8 @@ function _za_ao_at_break(y::AbstractVector{T}, dy::AbstractVector{T}, tb::Int, n
         hcat(ones_col, trend, DU, DT)
     end
 
-    beta_detrend = Z \ y
+    beta_detrend = _singular_guard(() -> Z \ y, Z, "za_test",
+                                   "detrending matrix is singular in Zivot-Andrews AO step")
     e = y - Z * beta_detrend
     de = diff(e)
 
@@ -254,10 +269,12 @@ function _za_ao_at_break(y::AbstractVector{T}, dy::AbstractVector{T}, tb::Int, n
         X = hcat(X_parts...)
 
         # OLS
+        nobs <= size(X, 2) && continue
         XtX = X'X
         cond(XtX) > 1e12 && continue
 
-        B = XtX \ (X'Y)
+        B = _singular_guard(() -> XtX \ (X'Y), XtX, "za_test",
+                            "design matrix is singular in Zivot-Andrews AO regression")
         resid_vec = Y - X * B
         sigma2 = sum(resid_vec.^2) / (nobs - size(X, 2))
 
@@ -273,12 +290,16 @@ function _za_ao_at_break(y::AbstractVector{T}, dy::AbstractVector{T}, tb::Int, n
 
             if ic < best_ic
                 best_ic = ic
-                se = sqrt.(max.(sigma2 * diag(inv(XtX)), zero(T)))
+                XtX_inv = _singular_guard(() -> inv(XtX), XtX, "za_test",
+                                          "Gram matrix is singular in Zivot-Andrews AO regression")
+                se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
                 best_stat = se[1] > zero(T) ? B[1] / se[1] : T(Inf)
                 best_p = p
             end
         else
-            se = sqrt.(max.(sigma2 * diag(inv(XtX)), zero(T)))
+            XtX_inv = _singular_guard(() -> inv(XtX), XtX, "za_test",
+                                      "Gram matrix is singular in Zivot-Andrews AO regression")
+            se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
             best_stat = se[1] > zero(T) ? B[1] / se[1] : T(Inf)
             best_p = p
         end

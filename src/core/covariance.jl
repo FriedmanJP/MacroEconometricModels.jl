@@ -367,7 +367,8 @@ function newey_west(X::AbstractMatrix{T}, residuals::AbstractVector{T};
                     prewhiten::Bool=false,
                     XtX_inv::Union{Nothing,AbstractMatrix{T}}=nothing) where {T<:AbstractFloat}
     n, k = size(X)
-    @assert length(residuals) == n "X and residuals must have same number of rows"
+    length(residuals) == n || throw(DimensionMismatch(
+        "newey_west: X row count ($n) must match residuals length ($(length(residuals)))."))
 
     bw = bandwidth == 0 ? optimal_bandwidth_nw(residuals; kernel=kernel) : bandwidth
 
@@ -384,7 +385,7 @@ function newey_west(X::AbstractMatrix{T}, residuals::AbstractVector{T};
     if prewhiten
         Ghat, A = _prewhiten_moments(G)
         if Ghat === nothing
-            @warn "Andrews–Monahan prewhitening skipped: moment VAR(1) is non-stable (near unit root); falling back to no prewhitening." maxlog=1
+            @warn "Andrews–Monahan prewhitening skipped: moment VAR(1) is non-stable (near unit root); falling back to no prewhitening."
         else
             M = Ghat
             recolor_A = A
@@ -491,7 +492,8 @@ function white_vcov(X::AbstractMatrix{T}, residuals::AbstractVector{T};
                     variant::Symbol=:hc0,
                     XtX_inv::Union{Nothing,AbstractMatrix{T}}=nothing) where {T<:AbstractFloat}
     n, k = size(X)
-    @assert length(residuals) == n
+    length(residuals) == n || throw(DimensionMismatch(
+        "white_vcov: X row count ($n) must match residuals length ($(length(residuals)))."))
 
     # Use cached XtX_inv if provided, otherwise compute
     XtX_inv_use = isnothing(XtX_inv) ? robust_inv(X' * X) : XtX_inv

@@ -732,7 +732,8 @@ function _onesided_Z(Γχ0::AbstractMatrix{T}, Γξ0::AbstractMatrix{T}, r::Int)
             continue
         end
     end
-    E === nothing && error("generalized eigenproblem (Γχ(0), Γξ(0)) failed even with jitter")
+    E === nothing && throw(SingularSystemError(
+        "estimate_gdfm_fhlz: generalized eigenproblem (Γχ(0), Γξ(0)) failed even after regularization jitter."))
     idx = sortperm(real.(E.values); rev=true)
     vecs = real.(E.vectors[:, idx[1:r]])
     ΓX0 = T.(real.((Γχ0 + Γξ0 + (Γχ0 + Γξ0)') / 2))
@@ -1165,7 +1166,16 @@ struct GDFMNowcastResult{T<:AbstractFloat}
     n_lags::Int
     observed_mask::BitMatrix
     varnames::Vector{String}
+    dates::Union{Nothing,Vector{String}}
 end
+
+GDFMNowcastResult{T}(nowcast, se, panel_imputed, horizon, n_lags, observed_mask, varnames) where {T<:AbstractFloat} =
+    GDFMNowcastResult{T}(nowcast, se, panel_imputed, horizon, n_lags, observed_mask, varnames, nothing)
+
+GDFMNowcastResult(nowcast::Vector{T}, se::Vector{T}, panel_imputed::Matrix{T},
+                  horizon::Int, n_lags::Int, observed_mask::BitMatrix,
+                  varnames::Vector{String}) where {T<:AbstractFloat} =
+    GDFMNowcastResult{T}(nowcast, se, panel_imputed, horizon, n_lags, observed_mask, varnames, nothing)
 
 function Base.show(io::IO, res::GDFMNowcastResult{T}) where {T}
     T_r, N = size(res.panel_imputed)
@@ -1241,6 +1251,7 @@ function nowcast_gdfm(
     X_ragged::AbstractMatrix{<:Real},
     h::Int=0;
     n_lags::Int=2,
+    dates::Union{Nothing,Vector{String}}=nothing,
 ) where {T<:AbstractFloat}
     n_lags >= 0 || throw(ArgumentError("n_lags must be >= 0, got $n_lags"))
     T_r, N_r = size(X_ragged)
@@ -1294,7 +1305,7 @@ function nowcast_gdfm(
     end
 
     GDFMNowcastResult{T}(
-        nowcast_vec, se_vec, panel_imputed, h, n_lags, obs_mask, copy(gdfm.varnames))
+        nowcast_vec, se_vec, panel_imputed, h, n_lags, obs_mask, copy(gdfm.varnames), dates)
 end
 
 # =============================================================================

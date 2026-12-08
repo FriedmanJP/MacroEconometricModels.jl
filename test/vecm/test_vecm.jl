@@ -827,3 +827,122 @@ end
         @test maximum(abs, lr[:, 3]) < 1e-5
     end
 end
+
+@testset "DIAG-04 VECM/SVEC collinearity and singular system guards" begin
+    rng = Xoshiro(98101)
+    Y_base = _vecm_dgp(rng, 100)
+    Y_col = copy(Y_base)
+    Y_col[:, 3] .= Y_col[:, 1] .+ Y_col[:, 2]
+
+    for (rk, meth) in ((:auto, :johansen), (1, :johansen), (1, :engle_granger))
+        err = try
+            estimate_vecm(Y_col, 2; rank=rk, method=meth)
+            nothing
+        catch e
+            e
+        end
+        @test err isa SingularSystemError
+        @test err.cond !== nothing
+    end
+
+    Y_aff = copy(Y_base)
+    Y_aff[:, 3] .= Y_aff[:, 1] .+ Y_aff[:, 2] .+ 5.0
+    err_aff = try
+        estimate_vecm(Y_aff, 2)
+        nothing
+    catch e
+        e
+    end
+    @test err_aff isa SingularSystemError
+    @test err_aff.cond !== nothing
+
+    Y_const = copy(Y_base)
+    Y_const[:, 3] .= 2.0
+    err_const = try
+        estimate_vecm(Y_const, 2)
+        nothing
+    catch e
+        e
+    end
+    @test err_const isa SingularSystemError
+    @test err_const.cond !== nothing
+
+    err_rank = try
+        select_vecm_rank(Y_col, 2)
+        nothing
+    catch e
+        e
+    end
+    @test err_rank isa SingularSystemError
+    @test err_rank.cond !== nothing
+
+    m_ok = estimate_vecm(Y_base, 2; rank=1)
+    m_col = VECMModel{Float64}(
+        Y_col, m_ok.p, m_ok.rank, m_ok.alpha, m_ok.beta, m_ok.Pi, m_ok.Gamma,
+        m_ok.mu, m_ok.U, m_ok.Sigma, m_ok.aic, m_ok.bic, m_ok.hqic, m_ok.loglik,
+        m_ok.deterministic, m_ok.method, m_ok.johansen_result, m_ok.varnames,
+    )
+    err_svec_col = try
+        identify_svec(m_col)
+        nothing
+    catch e
+        e
+    end
+    @test err_svec_col isa SingularSystemError
+    @test err_svec_col.cond !== nothing
+
+    m_zero_sig = VECMModel{Float64}(
+        m_ok.Y, m_ok.p, m_ok.rank, m_ok.alpha, m_ok.beta, m_ok.Pi, m_ok.Gamma,
+        m_ok.mu, m_ok.U, zeros(3, 3), m_ok.aic, m_ok.bic, m_ok.hqic, m_ok.loglik,
+        m_ok.deterministic, m_ok.method, m_ok.johansen_result, m_ok.varnames,
+    )
+    err_svec_sig = try
+        identify_svec(m_zero_sig)
+        nothing
+    catch e
+        e
+    end
+    @test err_svec_sig isa SingularSystemError
+    @test err_svec_sig.cond !== nothing
+
+    m_indef_sig = VECMModel{Float64}(
+        m_ok.Y, m_ok.p, m_ok.rank, m_ok.alpha, m_ok.beta, m_ok.Pi, m_ok.Gamma,
+        m_ok.mu, m_ok.U, -Matrix{Float64}(I, 3, 3), m_ok.aic, m_ok.bic, m_ok.hqic, m_ok.loglik,
+        m_ok.deterministic, m_ok.method, m_ok.johansen_result, m_ok.varnames,
+    )
+    err_svec_indef = try
+        identify_svec(m_indef_sig)
+        nothing
+    catch e
+        e
+    end
+    @test err_svec_indef isa SingularSystemError
+    @test err_svec_indef.cond !== nothing
+end
+
+@testset "RPT-03 VECM dates propagation and VECMForecast CIs" begin
+    rng = Xoshiro(9732)
+    Y = dgp_vecm(rng; T=120).Y
+    dates_vec = ["$(1990 + div(t - 1, 4))Q$(mod1(t, 4))" for t in 1:120]
+    ts = TimeSeriesData(Y; varnames=["GDP", "INF", "FFR"], dates=dates_vec)
+    vecm = estimate_vecm(ts, 2; rank=1)
+    @test vecm.dates == dates_vec
+
+    s_show = sprint(show, vecm)
+    @test occursin("Sample (adjusted)", s_show)
+    @test occursin("1990Q3 – 2019Q4", s_show)
+
+    rpt = sprint(report, vecm)
+    @test occursin("EC1", rpt)
+    @test occursin("L1.D.GDP", rpt)
+    @test occursin("1990Q3 – 2019Q4", rpt)
+
+    v_var = to_var(vecm)
+    @test v_var.dates == dates_vec
+
+    fc_ci = forecast(vecm, 4; ci_method=:simulation, reps=40, conf_level=0.90, rng=rng)
+    s_fc = sprint(show, fc_ci)
+    @test occursin("VECM Forecast", s_fc)
+    @test occursin("90% Lower", s_fc)
+    @test occursin("90% Upper", s_fc)
+end

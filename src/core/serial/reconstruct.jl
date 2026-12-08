@@ -97,7 +97,7 @@ end
 # knows exactly the v1 field set via `fieldnames(T)`.
 function _from_serializable(::Type{T}, p::AbstractDict, ::Int) where {T}
     args = Any[]
-    for f in fieldnames(T)
+    for (i, f) in enumerate(fieldnames(T))
         key = String(f)
         # A field added to the struct after the file was written must surface as
         # the format's typed error, not a raw KeyError (#538). Trailing `manifest`
@@ -122,6 +122,33 @@ function _from_serializable(::Type{T}, p::AbstractDict, ::Int) where {T}
                 push!(args, T <: BaiPerronResult ? DEFAULT_CI_MACRO : 0.95)  # added in v1.1.2 (#939, #940)
                 continue
             end
+            if f === :converged && T <: NowcastDFM
+                push!(args, true)
+                continue
+            end
+            if f === :iterations && T <: NowcastDFM
+                push!(args, Int(_deser_field(p["n_iter"])))
+                continue
+            end
+            if f === :depvar && i <= fieldcount(T) && fieldtype(T, i) <: AbstractString
+                push!(args, "y")  # added in v1.1.5 (#972)
+                continue
+            end
+            if f === :dates && i <= fieldcount(T)
+                push!(args, fieldtype(T, i) >: Nothing ? nothing : String[])  # added in v1.1.5 (#973)
+                continue
+            end
+            if f === :omitted && (T <: PanelRegModel || T <: ARDLModel || T <: DIDResult)
+                len = if T <: PanelRegModel
+                    length(_deser_field(p["beta"]))
+                elseif T <: ARDLModel
+                    length(_deser_field(p["coef"]))
+                else
+                    length(_deser_field(p["att"]))
+                end
+                push!(args, fill(false, len))  # added in v1.1.5 (#980)
+                continue
+            end
             throw(SerializationError(
                 "field '$key' of $(nameof(T)) is missing from the payload — the file " *
                 "was saved by an older package version, before this field existed. " *
@@ -135,7 +162,9 @@ end
 # ── explicit overrides where the constructor is not a plain positional call ──
 
 function _from_serializable(::Type{VARModel}, p::AbstractDict, ::Int)
-    VARModel(p["Y"], p["p"], p["B"], p["U"], p["Sigma"], p["aic"], p["bic"], p["hqic"], p["varnames"])
+    dates_raw = get(p, "dates", nothing)
+    dates = dates_raw === nothing ? nothing : String[string(d) for d in dates_raw]
+    VARModel(p["Y"], p["p"], p["B"], p["U"], p["Sigma"], p["aic"], p["bic"], p["hqic"], p["varnames"], dates)
 end
 
 # `manifest` is a keyword-defaulted constructor argument, not a positional field.
@@ -149,26 +178,32 @@ end
 
 function _from_serializable(::Type{RegModel}, p::AbstractDict, ::Int)
     T = eltype(p["y"])
+    omitted_raw = get(p, "omitted", nothing)
+    omitted = omitted_raw === nothing ? fill(false, length(p["beta"])) : Bool.(omitted_raw)
     RegModel{T}(p["y"], p["X"], p["beta"], p["vcov_mat"], p["residuals"], p["fitted"],
                 p["ssr"], p["tss"], p["r2"], p["adj_r2"], p["f_stat"], p["f_pval"],
                 p["loglik"], p["aic"], p["bic"], p["varnames"], _as_symbol(p["method"]),
                 _as_symbol(p["cov_type"]), p["weights"], p["Z"], p["endogenous"],
                 p["first_stage_f"], p["sargan_stat"], p["sargan_pval"],
-                p["cragg_donald_f"], p["kleibergen_paap_f"], p["stock_yogo_10pct"])
+                p["cragg_donald_f"], p["kleibergen_paap_f"], p["stock_yogo_10pct"],
+                get(p, "kclass_k", nothing), get(p, "kappa_hat", nothing), omitted,
+                get(p, "depvar", "y"))
 end
 
 function _from_serializable(::Type{LogitModel}, p::AbstractDict, ::Int)
     T = eltype(p["y"])
     LogitModel{T}(p["y"], p["X"], p["beta"], p["vcov_mat"], p["residuals"], p["fitted"],
                   p["loglik"], p["loglik_null"], p["pseudo_r2"], p["aic"], p["bic"],
-                  p["varnames"], p["converged"], p["iterations"], _as_symbol(p["cov_type"]))
+                  p["varnames"], p["converged"], p["iterations"], _as_symbol(p["cov_type"]),
+                  get(p, "depvar", "y"))
 end
 
 function _from_serializable(::Type{ProbitModel}, p::AbstractDict, ::Int)
     T = eltype(p["y"])
     ProbitModel{T}(p["y"], p["X"], p["beta"], p["vcov_mat"], p["residuals"], p["fitted"],
                    p["loglik"], p["loglik_null"], p["pseudo_r2"], p["aic"], p["bic"],
-                   p["varnames"], p["converged"], p["iterations"], _as_symbol(p["cov_type"]))
+                   p["varnames"], p["converged"], p["iterations"], _as_symbol(p["cov_type"]),
+                   get(p, "depvar", "y"))
 end
 
 function _from_serializable(::Type{LPModel}, p::AbstractDict, ::Int)
@@ -226,6 +261,8 @@ end
 # Keyword inner constructor: 29 positionals + `fitted` / `fitted_filtered`.
 function _from_serializable(::Type{MSRegModel}, p::AbstractDict, ::Int)
     Tf = eltype(p["y"])
+    dates_raw = get(p, "dates", nothing)
+    dates_val = dates_raw === nothing ? nothing : String[string(d) for d in dates_raw]
     MSRegModel{Tf}(
         _as_symbol(p["model_type"]),
         p["y"], p["X"], p["k_regimes"], p["p"],
@@ -237,6 +274,7 @@ function _from_serializable(::Type{MSRegModel}, p::AbstractDict, ::Int)
         p["converged"], p["iterations"], p["xnames"], p["yname"];
         fitted=p["fitted"],
         fitted_filtered=p["fitted_filtered"],
+        dates=dates_val,
     )
 end
 
@@ -778,10 +816,8 @@ function _from_serializable_ssjgejacobian(p::AbstractDict, ::Int)
     H_Z = Matrix{T}(_deser_field(p["H_Z"]))
     curlyJ = _ssj_curlyJ(T, _deser_field(p["curlyJ"]))
     fact = lu(H_U; check=false)
-    issuccess(fact) || error(
-        "ssj_jacobian: the clearing Jacobian H_U is singular. Check that every " *
-        "target actually responds to the unknowns (targets=$(p["targets"]), unknowns=$(p["unknowns"])) and " *
-        "that the DAG closes the model.")
+    issuccess(fact) || throw(SingularSystemError(
+        "load_model: clearing Jacobian H_U for SSJGEJacobian is singular — verify targets $(p["targets"]) respond to unknowns $(p["unknowns"])."))
     SSJGEJacobian{T}(
         _deser_field(p["model"]),
         Symbol[_as_symbol(s) for s in _deser_field(p["unknowns"])],

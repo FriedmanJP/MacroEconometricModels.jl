@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # sda.jl — Structural Decomposition Analysis (Dietzenbacher & Los 1998)
 # General n-determinant two-polar average (additive) + 2-factor multiplicative.
 

@@ -590,7 +590,7 @@ function conditional_forecast(post::BVARPosterior{T}, conditions, h::Int;
         shock_acc .+= _cf_reshape_shocks(mu, h, n)
     end
 
-    valid == 0 && error("All posterior draws are non-stationary")
+    valid == 0 && throw(ConvergenceError("All posterior draws are non-stationary"))
     valid < n_use ÷ 2 && @warn "$(n_use - valid)/$n_use posterior draws non-stationary, skipped"
 
     sim = sim[1:valid, :, :]

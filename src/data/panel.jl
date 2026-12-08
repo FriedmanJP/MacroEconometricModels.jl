@@ -5,7 +5,7 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 """
-Panel data support for MacroEconometricModels.jl — Stata-style `xtset`,
+Panel data support for MacroEconometricModels.jl — `xtset`,
 balanced/unbalanced detection, group extraction.
 """
 
@@ -18,7 +18,7 @@ balanced/unbalanced detection, group extraction.
           varnames=nothing, frequency=Other, tcode=nothing,
           cohort=nothing) -> PanelData{Float64}
 
-Construct a `PanelData` container from a DataFrame, analogous to Stata's `xtset`.
+Construct a `PanelData` container from a DataFrame (`xtset`).
 
 Extracts all numeric columns (excluding `group_col`, `time_col`, and `cohort`),
 sorts by (group, time), validates no duplicate (group, time) pairs, and detects
@@ -185,7 +185,7 @@ function xtset(df::DataFrame, group_col::Symbol, time_col::Symbol;
             @warn "Cohort value 0 is the never-treated sentinel, but 0 is also a period of " *
                   "this panel, so units adopting at period 0 are indistinguishable from " *
                   "never-treated ones and DiD estimators will treat them as controls. " *
-                  "Shift the time axis (e.g. periods 1:T) so that 0 is reserved." maxlog = 1
+                  "Shift the time axis (e.g. periods 1:T) so that 0 is reserved."
         end
         mapped
     else
@@ -559,4 +559,69 @@ function balance_panel(ts::TimeSeriesData{T}; method::Symbol=:dfm,
     TimeSeriesData{T}(dfm_result.X_sm, copy(ts.varnames), ts.frequency,
                       copy(ts.tcode), copy(ts.time_index), ts.T_obs, ts.n_vars,
                       copy(ts.desc), copy(ts.vardesc), copy(ts.source_refs), copy(ts.dates))
+end
+
+# =============================================================================
+# Row Subsetting & Listwise Missing-Value Filtering (#980)
+# =============================================================================
+
+"""
+    _panel_subset_rows(pd::PanelData{T}, keep::AbstractVector{Bool}) -> PanelData{T}
+
+Slice `pd` to rows where `keep[i]` is `true` and densely re-index `group_id` to
+`1:n_groups` while preserving entity names and cohort encoding.
+"""
+function _panel_subset_rows(pd::PanelData{T}, keep::AbstractVector{Bool}) where {T}
+    idx = findall(keep)
+    n_kept = length(idx)
+    new_mat = pd.data[idx, :]
+    old_gid = pd.group_id[idx]
+    new_tid = pd.time_id[idx]
+    new_cid = pd.cohort_id === nothing ? nothing : pd.cohort_id[idx]
+    kept_orig_groups = sort(unique(old_gid))
+    gid_map = Dict{Int,Int}(g => j for (j, g) in enumerate(kept_orig_groups))
+    new_gid = Int[gid_map[g] for g in old_gid]
+    new_gnames = String[1 <= g <= length(pd.group_names) ? pd.group_names[g] : string(g)
+                        for g in kept_orig_groups]
+    n_groups_new = length(kept_orig_groups)
+    obs_per_group = [count(==(g), new_gid) for g in 1:n_groups_new]
+    balanced = n_groups_new > 0 && all(==(obs_per_group[1]), obs_per_group)
+    PanelData{T}(new_mat, copy(pd.varnames), pd.frequency, copy(pd.tcode),
+                 new_gid, new_tid, new_cid, new_gnames, n_groups_new, pd.n_vars,
+                 n_kept, balanced, copy(pd.desc), copy(pd.vardesc), copy(pd.source_refs))
+end
+
+"""
+    _panel_listwise_filter(pd::PanelData{T}, cols; caller="panel estimation") -> (PanelData{T}, Int)
+
+Drop rows containing non-finite (`NaN`/`Inf`) entries across column indices
+`cols`, returning the cleaned `PanelData` and number of excluded observations.
+Throws `DataValidationError` when zero complete rows remain and emits a structured
+`@info` note whenever rows are excluded.
+"""
+function _panel_listwise_filter(pd::PanelData{T}, cols::AbstractVector{Int};
+                                caller::AbstractString="panel estimation") where {T}
+    all_ok = true
+    @inbounds for j in cols
+        for i in 1:pd.T_obs
+            if !isfinite(pd.data[i, j])
+                all_ok = false
+                break
+            end
+        end
+        all_ok || break
+    end
+    all_ok && return (pd, 0)
+
+    keep = Bool[all(j -> isfinite(pd.data[i, j]), cols) for i in 1:pd.T_obs]
+    n_kept = count(keep)
+    n_dropped = pd.T_obs - n_kept
+    if n_kept == 0
+        throw(DataValidationError(
+            "$caller: all $(pd.T_obs) observations contain non-finite (NaN/Inf) entries in the selected variables — " *
+            "no complete observations remain for estimation.";
+            n_missing=n_dropped, columns=String[pd.varnames[j] for j in cols]))
+    end
+    @info "Note: $n_dropped observations with missing values excluded (effective sample N = $n_kept)."
+    return (_panel_subset_rows(pd, keep), n_dropped)
 end

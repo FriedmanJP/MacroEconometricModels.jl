@@ -217,7 +217,7 @@ function _estimate_callaway_santanna(pd::PanelData{T}, outcome_col::Int, treat_c
     # clustering is non-standard for CS (cross-sectional asymptotics) → warn, use unit level.
     if cluster != :unit
         @warn "Callaway-Sant'Anna variance uses unit-level (cross-sectional) influence-function " *
-              "clustering; cluster=:$cluster is treated as unit-level." maxlog=1
+              "clustering; cluster=:$cluster is treated as unit-level."
     end
     att_vcov = Phi' * Phi
     att_vcov = (att_vcov .+ att_vcov') ./ 2               # symmetrize FP asymmetry
@@ -251,5 +251,6 @@ function _estimate_callaway_santanna(pd::PanelData{T}, outcome_col::Int, treat_c
                  pd.T_obs, pd.n_groups, n_treated, n_control,
                  :callaway_santanna,
                  pd.varnames[outcome_col], pd.varnames[treat_col],
-                 control_group, cluster, T(conf_level), att_vcov, base_period)
+                 control_group, cluster, T(conf_level), att_vcov, base_period;
+                 depvar=pd.varnames[outcome_col])
 end

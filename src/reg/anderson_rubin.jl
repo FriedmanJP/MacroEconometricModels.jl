@@ -61,19 +61,21 @@ end
 
 function Base.show(io::IO, t::AndersonRubinTest{T}) where {T}
     dist = t.distribution === :F ? "F($(t.df1), $(t.df2))" : "χ²($(t.df1))/$(t.df1)"
-    data = Any[
-        "H₀"             join(["$(n) = $(_fmt(b))" for (n, b) in zip(t.endog_names, t.beta0)], ", ");
-        "AR statistic"   _fmt(t.statistic);
-        "Reference"      dist;
-        "p-value"        _fmt(t.p_value; digits=4);
-        "Covariance"     string(t.cov_type)
-    ]
-    _pretty_table(io, data;
-        title = "Anderson-Rubin Test (weak-instrument robust)",
-        column_labels = ["", ""],
-        alignment = [:l, :r],
+    h0 = join(["$(n) = $(_fmt(b))" for (n, b) in zip(t.endog_names, t.beta0)], ", ")
+    h1 = join(["$(n) ≠ $(_fmt(b))" for (n, b) in zip(t.endog_names, t.beta0)], " or ")
+    _hypothesis_test_table(io, "Anderson-Rubin Test (weak-instrument robust)";
+        h0 = h0,
+        h1 = h1,
+        spec_rows = Pair{String,Any}[
+            "Covariance" => _label(t.cov_type),
+            "Excluded instruments" => t.df1,
+        ],
+        statistic = t.statistic,
+        stat_label = "AR statistic",
+        dist_label = dist,
+        pvalue = t.p_value,
+        reject_direction = :greater,
     )
-    return nothing
 end
 
 """

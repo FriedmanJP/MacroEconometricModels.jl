@@ -108,8 +108,8 @@ function _plot_ha_dist_dynamics(sol::HADSGESolution{T}; horizon::Int, shock_inde
                                 shock_size::Real, max_bins::Int, title::String) where {T}
     # `distribution_irf` itself re-raises for :ssj; guard here too so the view route
     # errors before building anything (plotrule C5, same message).
-    sol.method === :ssj && error("distribution IRFs are unavailable for method=:ssj " *
-        "(the Ho-Kalman realization has no distribution basis); use method=:reiter.")
+    sol.method === :ssj && throw(ArgumentError("distribution IRFs are unavailable for method=:ssj " *
+        "(the Ho-Kalman realization has no distribution basis); use method=:reiter."))
 
     dirf = distribution_irf(sol, horizon; shock_index=shock_index, shock_size=shock_size)
     n_a, n_e, H = size(dirf)
@@ -144,8 +144,8 @@ end
 """Gini (top panel) + p10…p90 wealth-percentile (bottom panel) response paths."""
 function _plot_ha_inequality(sol::HADSGESolution{T}; horizon::Int, shock_index::Int,
                              shock_size::Real, title::String) where {T}
-    sol.method === :ssj && error("distribution IRFs are unavailable for method=:ssj " *
-        "(the Ho-Kalman realization has no distribution basis); use method=:reiter.")
+    sol.method === :ssj && throw(ArgumentError("distribution IRFs are unavailable for method=:ssj " *
+        "(the Ho-Kalman realization has no distribution basis); use method=:reiter."))
 
     ineq = inequality_irf(sol, horizon; shock_index=shock_index, shock_size=shock_size)
     H = length(ineq[:gini])
@@ -274,7 +274,7 @@ function plot_result(dh::DenHaanAccuracy{T};
                           [_PLOT_SERIES[1], _PLOT_SERIES[2]];
                           keys=["ref", "plm"], dash=["", "6,3"])
     js = _render_line_js(id, data_json, s_json;
-                         xlabel="Period", ylabel=string(dh.aggregate))
+                         integer_x=true, xlabel="Period", ylabel=string(dh.aggregate))
     ptitle = "Den Haan: max err = $(_fmt(float(dh.dh_max); digits=3)), " *
              "mean = $(_fmt(float(dh.dh_mean); digits=3))"
     ptitle = _cap_title(ptitle, length(idx), total)
@@ -284,4 +284,201 @@ function plot_result(dh::DenHaanAccuracy{T};
     p = _make_plot([p1]; title=title, ncols=1)
     save_path !== nothing && save_plot(p, save_path)
     p
+end
+
+# =============================================================================
+# SSJImpulseResponse, HAGridDiagnostics & Transition Paths (#968 / PDES-06)
+# =============================================================================
+
+function _select_key_list(sel, all_keys::Vector{Symbol})
+    sel === nothing && return all_keys
+    str_keys = String[string(k) for k in all_keys]
+    items = sel isa AbstractVector ? collect(sel) : Any[sel]
+    out = Symbol[]
+    for item in items
+        if item isa Symbol
+            idx = findfirst(==(item), all_keys)
+            idx === nothing && throw(ArgumentError(
+                "Unknown variable :$item. Valid choices: $(join(str_keys, ", "))"))
+            push!(out, all_keys[idx])
+        elseif item isa Integer
+            1 <= item <= length(all_keys) || throw(ArgumentError(
+                "Variable index $item out of bounds 1:$(length(all_keys))"))
+            push!(out, all_keys[item])
+        elseif item isa AbstractString
+            idx = _resolve_var(String(item), str_keys)
+            push!(out, all_keys[idx])
+        else
+            throw(ArgumentError("Unsupported variable selector $(typeof(item))"))
+        end
+    end
+    return out
+end
+
+function _plot_transition_paths(prefix::String, entries::Vector{Tuple{Symbol,String,Vector{T},Float64}},
+                                xs::AbstractVector; vars=nothing, integer_x::Bool=true,
+                                xlabel::String="Horizon", ncols::Int=0,
+                                default_title::String, subtitle::String="",
+                                title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    all_keys = Symbol[e[1] for e in entries]
+    sel_keys = _select_key_list(vars, all_keys)
+    by_key = Dict(e[1] => e for e in entries)
+    shown = min(length(sel_keys), 9)
+    cap_note = _cap_note("variables", shown, length(sel_keys), "vars")
+
+    panels = _PanelSpec[]
+    for k in sel_keys[1:shown]
+        _, lbl, vec_vals, ss_val = by_key[k]
+        m = min(length(xs), length(vec_vals))
+        has_ss = isfinite(ss_val)
+        rows = Vector{Pair{String,String}}[]
+        for i in 1:m
+            push!(rows, Pair{String,String}["x" => _json(xs[i]), "v" => _json(vec_vals[i])])
+        end
+        s_json = _series_json([lbl], [_PLOT_SERIES[1]]; keys=["v"])
+        refs = has_ss ?
+            "[{\"value\":$(_json(ss_val)),\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]" :
+            "[]"
+        id = _next_plot_id(prefix)
+        js = _render_line_js(id, _json_array_of_objects(rows), s_json;
+                             ref_lines_json=refs, integer_x=integer_x,
+                             xlabel=xlabel, ylabel="Level")
+        push!(panels, _PanelSpec(id, lbl, js))
+    end
+
+    ftitle = isempty(title) ? default_title : title
+    p = _make_plot(panels; title=ftitle, subtitle=subtitle, ncols=ncols, note=cap_note)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end
+
+"""
+    plot_result(r::SSJImpulseResponse; var=nothing, vars=nothing,
+                show_decomposition=false, ncols=0, title="", save_path=nothing)
+
+Plot sequence-space Jacobian general-equilibrium impulse response paths
+([`SSJImpulseResponse`](@ref)), with optional first- vs. second-order decomposition
+overlay when `r.order >= 2`.
+"""
+function plot_result(r::SSJImpulseResponse{T}; var=nothing, vars=nothing,
+                     show_decomposition::Bool=false, ncols::Int=0,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    rem = sort(collect(setdiff(keys(r.paths), r.unknowns)); by=string)
+    all_keys = vcat(Symbol[k for k in r.unknowns if haskey(r.paths, k)], rem)
+    isempty(all_keys) && throw(ArgumentError("SSJImpulseResponse has no response paths to plot"))
+    sel_keys = _select_key_list(var !== nothing ? var : vars, all_keys)
+    shown = min(length(sel_keys), 9)
+    cap_note = _cap_note("variables", shown, length(sel_keys), "vars")
+
+    xs = collect(0:(r.T_horizon - 1))
+    refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
+    panels = _PanelSpec[]
+    for k in sel_keys[1:shown]
+        pv = r.paths[k]
+        m = min(length(xs), length(pv))
+        decomp = show_decomposition && r.order >= 2 &&
+                 haskey(r.first_order, k) && haskey(r.correction, k)
+        rows = Vector{Pair{String,String}}[]
+        for i in 1:m
+            row = Pair{String,String}["x" => _json(xs[i]), "tot" => _json(pv[i])]
+            if decomp
+                push!(row, "fo" => _json(r.first_order[k][i]),
+                           "co" => _json(r.correction[k][i]))
+            end
+            push!(rows, row)
+        end
+        s_json = if decomp
+            _series_json(["Total", "1st Order", "2nd-Order Corr."],
+                         _PLOT_SERIES[1:3]; keys=["tot", "fo", "co"],
+                         dash=["", "5,3", "2,2"])
+        else
+            _series_json([string(k)], [_PLOT_SERIES[1]]; keys=["tot"])
+        end
+        id = _next_plot_id("ssj_irf")
+        js = _render_line_js(id, _json_array_of_objects(rows), s_json;
+                             ref_lines_json=refs, integer_x=true,
+                             xlabel="Horizon", ylabel="Deviation")
+        push!(panels, _PanelSpec(id, string(k), js))
+    end
+
+    ftitle = isempty(title) ? "SSJ General-Equilibrium Impulse Responses" : title
+    sub = "Order $(r.order), horizon T = $(r.T_horizon)"
+    p = _make_plot(panels; title=ftitle, subtitle=sub, ncols=ncols, note=cap_note)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end
+
+"""
+    plot_result(d::HAGridDiagnostics; title="", save_path=nothing)
+
+Plot heterogeneous-agent grid boundary mass, truncation flux, and market-clearing
+residuals ([`HAGridDiagnostics`](@ref)) as a horizontal diagnostic bar chart.
+"""
+function plot_result(d::HAGridDiagnostics{T}; title::String="",
+                     save_path::Union{String,Nothing}=nothing) where {T}
+    cats = String["Ceiling mass", "Floor mass", "Trunc. flux up",
+                  "Trunc. flux down", "|Clearing resid.|", "Rel. residual"]
+    vals = Float64[d.ceiling_mass, d.floor_mass, d.truncation_flux_up,
+                   d.truncation_flux_down, abs(d.clearing_residual), d.relative_residual]
+    rows = Vector{Pair{String,String}}[
+        Pair{String,String}["x" => _json(cats[i]), "v" => _json(vals[i])] for i in eachindex(cats)
+    ]
+    id = _next_plot_id("ha_grid")
+    s_json = _series_json(["Diagnostic"], [_PLOT_SERIES[1]]; keys=["v"])
+    js = _render_bar_js(id, _json_array_of_objects(rows), s_json;
+                        mode="grouped", orientation="h", xlabel="Magnitude", ylabel="")
+    ftitle = isempty(title) ? "HA Asset-Grid Diagnostics" : title
+    sub = "Grid [$(_fmt(float(d.a_min); digits=2)), $(_fmt(float(d.a_max); digits=2))] " *
+          "(n_a=$(d.n_a), n_e=$(d.n_e)) — $(d.adequate ? "ADEQUATE" : "INADEQUATE")"
+    p = _make_plot([_PanelSpec(id, "", js)]; title=ftitle, subtitle=sub, profile=:cross_section)
+    save_path !== nothing && save_plot(p, save_path)
+    return p
+end
+
+"""
+    plot_result(tr::KhanThomasTransition; vars=nothing, ncols=0, title="", save_path=nothing)
+
+Plot aggregate perfect-foresight transition paths from a Khan–Thomas lumpy investment
+economy ([`KhanThomasTransition`](@ref)) with dashed stationary-equilibrium levels.
+"""
+function plot_result(tr::KhanThomasTransition{T}; vars=nothing, ncols::Int=0,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    ss = tr.ss
+    entries = Tuple{Symbol,String,Vector{T},Float64}[
+        (:Z, "TFP (Z)", tr.Z, 1.0),
+        (:Y, "Output (Y)", tr.Y, Float64(ss.Y)),
+        (:I, "Investment (I)", tr.I, Float64(ss.I)),
+        (:K, "Capital (K)", tr.K, Float64(ss.K)),
+        (:N, "Labor (N)", tr.N, Float64(ss.N)),
+        (:C, "Consumption (C)", tr.C, Float64(ss.C)),
+        (:w, "Wage (w)", tr.w, Float64(ss.w)),
+    ]
+    xs = collect(0:(length(tr.Y) - 1))
+    sub = "Method: $(tr.method), $(tr.converged ? "converged" : "not converged")"
+    return _plot_transition_paths("kt_tr", entries, xs; vars=vars, integer_x=true,
+                                  ncols=ncols, default_title="Khan–Thomas Transition Paths",
+                                  subtitle=sub, title=title, save_path=save_path)
+end
+
+"""
+    plot_result(tr::IntermediaryTransition; vars=nothing, ncols=0, title="", save_path=nothing)
+
+Plot perfect-foresight transition paths for the financial-intermediary HA model
+([`IntermediaryTransition`](@ref)).
+"""
+function plot_result(tr::IntermediaryTransition{T}; vars=nothing, ncols::Int=0,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    ss = tr.ss
+    entries = Tuple{Symbol,String,Vector{T},Float64}[
+        (:Z, "TFP (Z)", tr.Z, Float64(get(ss.aggregates, :Z, 1.0))),
+        (:Y, "Output (Y)", tr.Y, Float64(get(ss.aggregates, :Y, NaN))),
+        (:K, "Capital (K)", tr.K, Float64(get(ss.aggregates, :K, NaN))),
+        (:L, "Loans / Assets (L)", tr.L, Float64(get(ss.aggregates, :L, NaN))),
+        (:rk, "Capital Return (rᵏ)", tr.rk, Float64(get(ss.prices, :rk, get(ss.prices, :r_k, NaN)))),
+    ]
+    xs = collect(0:(length(tr.Y) - 1))
+    sub = "Method: $(tr.method), $(tr.converged ? "converged" : "not converged")"
+    return _plot_transition_paths("int_tr", entries, xs; vars=vars, integer_x=true,
+                                  ncols=ncols, default_title="Intermediary HA Transition Paths",
+                                  subtitle=sub, title=title, save_path=save_path)
 end

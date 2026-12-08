@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # registry.jl — registry of downloadable MRIO sources (pymrio-derived catalog)
 
 "Catalog of downloadable IO/MRIO sources. Per-version URL tables live in `sources.jl`."
@@ -33,13 +39,23 @@ whether each requires credentials.
 list_io_sources() = IOSourceTable([(k, IO_SOURCES[k]) for k in sort(collect(keys(IO_SOURCES)))])
 
 function Base.show(io::IO, t::IOSourceTable)
-    println(io, "Available IO/MRIO sources:")
-    for (k, v) in t.rows
-        cred = v.needs_credentials ? " (credentials required)" : ""
-        println(io, "  :$k — $(v.name)$cred")
-        println(io, "      versions: $(join(v.versions, ", "))")
-        println(io, "      $(v.note)")
+    if get(io, :compact, false)
+        print(io, "IOSourceTable($(length(t.rows)) sources)")
+        return
     end
+    n = length(t.rows)
+    data = Matrix{Any}(undef, n, 5)
+    for (i, (k, v)) in enumerate(t.rows)
+        data[i, 1] = string(k)
+        data[i, 2] = v.name
+        data[i, 3] = join(v.versions, ", ")
+        data[i, 4] = _yesno(v.needs_credentials)
+        data[i, 5] = v.note
+    end
+    _pretty_table(io, data;
+        title="Available IO/MRIO Sources",
+        column_labels=["Key", "Source", "Versions", "Credentials", "Notes"],
+        alignment=[:l, :l, :l, :l, :l])
 end
 
 # --- Integrity verification (#250) -------------------------------------------
@@ -88,7 +104,7 @@ function _verify_download(url::AbstractString, path::AbstractString; registry=IO
         return path
     end
     actual = io_file_digest(path)
-    actual == expected || throw(ErrorException(
+    actual == expected || throw(DataValidationError(
         "SHA-256 checksum mismatch for $url\n" *
         "  expected: $expected\n" *
         "  actual:   $actual\n" *

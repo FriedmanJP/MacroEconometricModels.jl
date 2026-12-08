@@ -609,7 +609,43 @@ StatsAPI.dof_residual(m::GarchMidasModel) = length(m.ret_idx) - 6
 """`false` — GARCH-MIDAS is nonlinear."""
 StatsAPI.islinear(::GarchMidasModel) = false
 
-Base.show(io::IO, m::GarchMidasModel) = _show_garch_midas(io, m)
+Base.show(io::IO, m::GarchMidasModel) = _show_garch_midas_header(io, m)
+
+function _show_garch_midas_header(io::IO, m::GarchMidasModel{T}) where {T}
+    banner = m.converged ? nothing :
+        "Warning: Optimization did not converge; parameter estimates may not reflect the optimum."
+    left_spec = Pair[
+        "Sample (retained)"  => "1 – $(length(m.ret_idx))",
+        "HF observations"    => length(m.y),
+        "Retained obs"       => length(m.ret_idx),
+        "LF blocks"          => m.n_blocks,
+        "Persistence α+β"    => _fmt(persistence(m)),
+        "Variance ratio"     => _fmt(m.variance_ratio),
+        "Converged"          => _yesno(m.converged),
+    ]
+    right_spec = Pair[
+        "Log-likelihood" => _fmt(m.loglik; digits=4),
+        "AIC"            => _fmt(m.aic; digits=4),
+        "BIC"            => _fmt(m.bic; digits=4),
+    ]
+    _estimation_header(io, "GARCH-MIDAS ($(m.rv), span=$(m.span), K=$(m.K), m=$(m.m_freq))",
+                       left_spec, right_spec; banner_warning=banner)
+
+    se = try
+        stderror(m)
+    catch
+        fill(T(NaN), 6)
+    end
+    sr_names = String["μ (mean)", "α (ARCH)", "β (GARCH)"]
+    sr_vals = T[m.mu, m.alpha, m.beta]
+    _coef_table(io, "Short-run parameters", sr_names, sr_vals, se[1:3];
+                dist=:z, level=DEFAULT_CI_MACRO)
+    lr_names = String["m (LR const)", "θ (MIDAS)", "w (Beta shape)"]
+    lr_vals = T[m.m_const, m.theta, m.w]
+    _coef_table(io, "Long-run (MIDAS) parameters", lr_names, lr_vals, se[4:6];
+                dist=:z, level=DEFAULT_CI_MACRO)
+    _sig_legend(io)
+end
 
 # =============================================================================
 # FIGARCH / FIEGARCH accessors / StatsAPI / display (EV-14, #422)
@@ -656,8 +692,77 @@ StatsAPI.islinear(::FIEGARCHModel) = false
 StatsAPI.dof_residual(m::FIGARCHModel) = length(m.residuals) - dof(m)
 StatsAPI.dof_residual(m::FIEGARCHModel) = length(m.residuals) - dof(m)
 
-Base.show(io::IO, m::FIGARCHModel) = _show_figarch(io, m)
-Base.show(io::IO, m::FIEGARCHModel) = _show_fiegarch(io, m)
+Base.show(io::IO, m::FIGARCHModel) = _show_figarch_header(io, m)
+Base.show(io::IO, m::FIEGARCHModel) = _show_fiegarch_header(io, m)
+
+function _show_figarch_header(io::IO, m::FIGARCHModel{T}) where {T}
+    banner = m.converged ? nothing :
+        "Warning: Optimization did not converge; parameter estimates may not reflect the optimum."
+    n_obs = length(m.y)
+    left_spec = Pair[
+        "Sample"         => "1 – $(n_obs)",
+        "Observations"   => n_obs,
+        "Memory d"       => _fmt(m.d),
+        "Truncation K"   => m.truncation,
+        "Neg. λ-weights" => m.n_neg_lambda,
+        "Converged"      => _yesno(m.converged),
+    ]
+    right_spec = Pair[
+        "Log-likelihood" => _fmt(m.loglik; digits=4),
+        "AIC"            => _fmt(m.aic; digits=4),
+        "BIC"            => _fmt(m.bic; digits=4),
+    ]
+    _estimation_header(io, "FIGARCH($(m.p),d,$(m.q)) Model  [ARCH(∞) truncation K=$(m.truncation)]",
+                       left_spec, right_spec; banner_warning=banner)
+
+    se = try
+        stderror(m)
+    catch
+        fill(T(NaN), 3 + m.q + m.p)
+    end
+    names = String["μ (mean)", "ω (intercept)"]
+    vals = T[m.mu, m.omega]
+    for i in 1:m.q; push!(names, "φ[$i]"); push!(vals, m.phi[i]); end
+    for j in 1:m.p; push!(names, "β[$j]"); push!(vals, m.beta[j]); end
+    push!(names, "d (frac. int.)"); push!(vals, m.d)
+    _coef_table(io, "Parameter Estimates", names, vals, se; dist=:z, level=DEFAULT_CI_MACRO)
+    m.n_neg_lambda > 0 && _show_note(io,
+        "$(m.n_neg_lambda) negative λ-weight(s) — BBM non-negativity conditions violated.")
+    _sig_legend(io)
+end
+
+function _show_fiegarch_header(io::IO, m::FIEGARCHModel{T}) where {T}
+    banner = m.converged ? nothing :
+        "Warning: Optimization did not converge; parameter estimates may not reflect the optimum."
+    n_obs = length(m.y)
+    left_spec = Pair[
+        "Sample"       => "1 – $(n_obs)",
+        "Observations" => n_obs,
+        "Memory d"     => _fmt(m.d),
+        "Truncation K" => m.truncation,
+        "Converged"    => _yesno(m.converged),
+    ]
+    right_spec = Pair[
+        "Log-likelihood" => _fmt(m.loglik; digits=4),
+        "AIC"            => _fmt(m.aic; digits=4),
+        "BIC"            => _fmt(m.bic; digits=4),
+    ]
+    _estimation_header(io, "FIEGARCH($(m.p),d,$(m.q)) Model  [MA(∞) truncation K=$(m.truncation)]",
+                       left_spec, right_spec; banner_warning=banner)
+
+    se = try
+        stderror(m)
+    catch
+        fill(T(NaN), 5 + m.q + m.p)
+    end
+    names = String["μ (mean)", "ω (intercept)", "θ (sign)", "γ (magnitude)"]
+    vals = T[m.mu, m.omega, m.theta, m.gamma]
+    for i in 1:m.q; push!(names, "φ[$i]"); push!(vals, m.phi[i]); end
+    for j in 1:m.p; push!(names, "β[$j]"); push!(vals, m.beta[j]); end
+    push!(names, "d (frac. int.)"); push!(vals, m.d)
+    _coef_table(io, "Parameter Estimates", names, vals, se; dist=:z, level=DEFAULT_CI_MACRO)
+    _sig_legend(io)
+end
 
 # =============================================================================
 # IGARCH / Component-GARCH / APARCH Model Types (EV-15, #423)
@@ -948,6 +1053,25 @@ Base.show(io::IO, m::CGARCHModel) = _show_cgarch(io, m)
 Base.show(io::IO, m::APARCHModel) = _show_aparch(io, m)
 
 function _show_cgarch(io::IO, m::CGARCHModel{T}) where {T}
+    banner = m.converged ? nothing :
+        "Warning: Optimization did not converge; parameter estimates may not reflect the optimum."
+    n_obs = length(m.y)
+    left_spec = Pair[
+        "Sample"                => "1 – $(n_obs)",
+        "Observations"          => n_obs,
+        "Perm. persistence ρ"   => _fmt(m.rho),
+        "Transitory α+β"        => _fmt(m.alpha + m.beta),
+        "Unconditional σ²"      => _fmt(m.omega),
+        "Converged"             => _yesno(m.converged),
+    ]
+    right_spec = Pair[
+        "Log-likelihood" => _fmt(m.loglik; digits=4),
+        "AIC"            => _fmt(m.aic; digits=4),
+        "BIC"            => _fmt(m.bic; digits=4),
+    ]
+    _estimation_header(io, "Component-GARCH(1,1) Model", left_spec, right_spec;
+                       banner_warning=banner)
+
     se = try
         stderror(m)
     catch
@@ -956,23 +1080,36 @@ function _show_cgarch(io::IO, m::CGARCHModel{T}) where {T}
     names = String["μ (mean)", "ω (long-run σ²)", "ρ (perm. persist.)",
                    "φ (perm. loading)", "α (transitory)", "β (transitory)"]
     vals = T[m.mu, m.omega, m.rho, m.phi, m.alpha, m.beta]
-    _coef_table(io, "Component-GARCH(1,1) Model", names, vals, se; dist=:z, level=DEFAULT_CI_MACRO)
-
-    fit_data = Any[
-        "Observations"          length(m.y);
-        "Log-likelihood"        _fmt(m.loglik; digits=4);
-        "AIC"                   _fmt(m.aic; digits=4);
-        "BIC"                   _fmt(m.bic; digits=4);
-        "Perm. persistence ρ"   _fmt(m.rho);
-        "Transitory α+β"        _fmt(m.alpha + m.beta);
-        "Unconditional σ²"      _fmt(m.omega);
-        "Converged"             _yesno(m.converged)
-    ]
-    _pretty_table(io, fit_data; column_labels=["Fit", "Value"], alignment=[:l, :r])
+    _coef_table(io, "Parameter Estimates", names, vals, se; dist=:z, level=DEFAULT_CI_MACRO)
     _sig_legend(io)
 end
 
 function _show_aparch(io::IO, m::APARCHModel{T}) where {T}
+    tag = m.fixed_delta || m.fixed_gamma ?
+        "  [" * (m.fixed_delta ? "δ=$(round(m.delta;digits=3)) fixed" : "") *
+        (m.fixed_delta && m.fixed_gamma ? ", " : "") *
+        (m.fixed_gamma ? "γ fixed" : "") * "]" : ""
+    banner = m.converged ? nothing :
+        "Warning: Optimization did not converge; parameter estimates may not reflect the optimum."
+    n_obs = length(m.y)
+    pers = persistence(m)
+    uv = unconditional_variance(m)
+    left_spec = Pair[
+        "Sample"           => "1 – $(n_obs)",
+        "Observations"     => n_obs,
+        "Power δ"          => _fmt(m.delta),
+        "Persistence"      => _fmt(pers),
+        "Unconditional σ²" => (isfinite(uv) ? _fmt(uv) : "∞"),
+        "Converged"        => _yesno(m.converged),
+    ]
+    right_spec = Pair[
+        "Log-likelihood" => _fmt(m.loglik; digits=4),
+        "AIC"            => _fmt(m.aic; digits=4),
+        "BIC"            => _fmt(m.bic; digits=4),
+    ]
+    _estimation_header(io, "APARCH($(m.p),$(m.q)) Model" * tag, left_spec, right_spec;
+                       banner_warning=banner)
+
     se = try
         stderror(m)
     catch
@@ -984,25 +1121,6 @@ function _show_aparch(io::IO, m::APARCHModel{T}) where {T}
     for i in 1:m.q; push!(names, "γ[$i]"); push!(vals, m.gamma[i]); end
     for j in 1:m.p; push!(names, "β[$j]"); push!(vals, m.beta[j]); end
     push!(names, "δ (power)"); push!(vals, m.delta)
-
-    tag = m.fixed_delta || m.fixed_gamma ?
-        "  [" * (m.fixed_delta ? "δ=$(round(m.delta;digits=3)) fixed" : "") *
-        (m.fixed_delta && m.fixed_gamma ? ", " : "") *
-        (m.fixed_gamma ? "γ fixed" : "") * "]" : ""
-    _coef_table(io, "APARCH($(m.p),$(m.q)) Model" * tag, names, vals, se; dist=:z, level=DEFAULT_CI_MACRO)
-
-    pers = persistence(m)
-    uv = unconditional_variance(m)
-    fit_data = Any[
-        "Observations"     length(m.y);
-        "Log-likelihood"   _fmt(m.loglik; digits=4);
-        "AIC"              _fmt(m.aic; digits=4);
-        "BIC"              _fmt(m.bic; digits=4);
-        "Power δ"          _fmt(m.delta);
-        "Persistence"      _fmt(pers);
-        "Unconditional σ²" (isfinite(uv) ? _fmt(uv) : "∞");
-        "Converged"        _yesno(m.converged)
-    ]
-    _pretty_table(io, fit_data; column_labels=["Fit", "Value"], alignment=[:l, :r])
+    _coef_table(io, "Parameter Estimates", names, vals, se; dist=:z, level=DEFAULT_CI_MACRO)
     _sig_legend(io)
 end

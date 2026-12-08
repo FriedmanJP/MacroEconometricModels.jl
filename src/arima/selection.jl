@@ -68,11 +68,13 @@ function select_arima_order(y::AbstractVector{T}, max_p::Int, max_q::Int;
     for p in 0:max_p
         for q in 0:max_q
             try
-                # Fit model
-                model = if d == 0
-                    estimate_arma(y_work, p, q; method=method, include_intercept=include_intercept)
-                else
-                    estimate_arima(y_vec, p, d, q; method=method, include_intercept=include_intercept)
+                # Fit model (suppress candidate-search diagnostics)
+                model = _suppress_warnings() do
+                    if d == 0
+                        estimate_arma(y_work, p, q; method=method, include_intercept=include_intercept)
+                    else
+                        estimate_arima(y_vec, p, d, q; method=method, include_intercept=include_intercept)
+                    end
                 end
 
                 # Store IC values (matrix is 1-indexed, p and q are 0-indexed)
@@ -232,10 +234,12 @@ function _stepwise_arima(y::Vector{T}, max_p::Int, max_q::Int, d::Int;
         # only fired when q > max_q, not for the earlier disjuncts (audit R-23 / #117).
         (p < 0 || q < 0 || p > max_p || q > max_q) && return nothing
         try
-            model = if d == 0
-                estimate_arma(y_work, p, q; method=method, include_intercept=include_intercept)
-            else
-                estimate_arima(y, p, d, q; method=method, include_intercept=include_intercept)
+            model = _suppress_warnings() do
+                if d == 0
+                    estimate_arma(y_work, p, q; method=method, include_intercept=include_intercept)
+                else
+                    estimate_arima(y, p, d, q; method=method, include_intercept=include_intercept)
+                end
             end
             ic = method == :css ? _css_ic(model, m_max, criterion, include_intercept) :
                                   (criterion == :aic ? model.aic : model.bic)

@@ -671,8 +671,13 @@ function estimate_tvpvar(Y::AbstractMatrix{T}, p::Int;
         end
     end
 
-    kept == n_keep || throw(ErrorException(
-        "TVP-VAR Gibbs retained $kept of $n_keep draws — increase n_draws or reduce thin"))
+    kept == n_keep || throw(ConvergenceError(
+        "estimate_tvpvar: Gibbs sampler retained $kept of $n_keep requested draws — increase n_draws or reduce thinning.";
+        iters=kept, max_iter=n_keep))
+
+    _check_mcmc_health(_tvpvar_mcmc_draw_matrix(W_out, Q_out, S_out, H_out, B_out, A_out, tvp, sv),
+                       "estimate_tvpvar")
+    _tvpvar_check_boundary_roots("estimate_tvpvar", B_out, n, p)
 
     result = TVPVARPosterior{T}(B_out, A_out, H_out, Q_out, S_out, W_out,
                                Ym, p, n, T_eff, ntr, tvp, sv, vn)
@@ -681,6 +686,65 @@ function estimate_tvpvar(Y::AbstractMatrix{T}, p::Int;
                                   "n_train" => ntr, "tvp" => tvp, "sv" => sv,
                                   "k_Q" => Float64(k_Q), "k_S" => Float64(k_S),
                                   "k_W" => Float64(k_W))))
+end
+
+function _tvpvar_mcmc_draw_matrix(W_out::Matrix{T}, Q_out::Array{T,3}, S_out::Array{T,3},
+                                  H_out::Array{T,3}, B_out::Array{T,3}, A_out::Array{T,3},
+                                  tvp::Bool, sv::Bool; max_cols::Int=50) where {T<:AbstractFloat}
+    n_draws, T_eff, _ = size(B_out)
+    cols = Vector{Vector{T}}()
+    if sv
+        for j in 1:size(W_out, 2)
+            length(cols) >= max_cols && break
+            push!(cols, Vector{T}(@view(W_out[:, j])))
+        end
+    end
+    if tvp
+        for j in 1:size(Q_out, 2)
+            length(cols) >= max_cols && break
+            push!(cols, Vector{T}(@view(Q_out[:, j, j])))
+        end
+        for j in 1:size(S_out, 2)
+            length(cols) >= max_cols && break
+            push!(cols, Vector{T}(@view(S_out[:, j, j])))
+        end
+    end
+    if sv
+        for j in 1:size(H_out, 3)
+            length(cols) >= max_cols && break
+            push!(cols, Vector{T}(@view(H_out[:, T_eff, j])))
+        end
+    end
+    for j in 1:size(B_out, 3)
+        length(cols) >= max_cols && break
+        push!(cols, Vector{T}(@view(B_out[:, T_eff, j])))
+    end
+    for j in 1:size(A_out, 3)
+        length(cols) >= max_cols && break
+        push!(cols, Vector{T}(@view(A_out[:, T_eff, j])))
+    end
+    isempty(cols) && return zeros(T, n_draws, 0)
+    return reduce(hcat, cols)
+end
+
+function _tvpvar_check_boundary_roots(fn::AbstractString, B_out::Array{T,3},
+                                      n::Int, p::Int) where {T<:AbstractFloat}
+    (p > 0 && n > 0 && size(B_out, 1) >= 1) || return nothing
+    T_eff = size(B_out, 2)
+    m = 1 + n * p
+    b_mean = vec(mean(@view(B_out[:, T_eff, :]); dims=1))
+    all(isfinite, b_mean) || return nothing
+    companion = zeros(T, n * p, n * p)
+    for i in 1:n, lag in 1:p, j in 1:n
+        companion[i, (lag - 1) * n + j] = b_mean[(i - 1) * m + 1 + (lag - 1) * n + j]
+    end
+    p > 1 && (companion[(n + 1):end, 1:(n * (p - 1))] = Matrix{T}(I, n * (p - 1), n * (p - 1)))
+    all(isfinite, companion) || return nothing
+    max_mod = maximum(abs, eigvals(companion))
+    if isfinite(max_mod) && max_mod >= one(T)
+        @warn "$fn: posterior mean VAR companion matrix at t=$T_eff has maximum eigenvalue modulus $(round(max_mod; digits=5)) (>= 1.0); system may be non-stationary or explosive."
+    end
+    return nothing
 end
 
 estimate_tvpvar(Y::AbstractMatrix, p::Int; kwargs...) =
@@ -762,7 +826,9 @@ function irf(post::TVPVARPosterior{T}, horizon::Int;
             sims[valid, hh, :, :] = acc * P
         end
     end
-    valid == 0 && error("All posterior draws were explosive at t=$t")
+    valid == 0 && throw(ConvergenceError(
+        "irf(::TVPVARPosterior): all $n_use posterior draws were explosive at time t=$t — check priors or stationary filtering.";
+        iters=n_use))
 
     sims = sims[1:valid, :, :, :]
     point = dropdims(mean(sims; dims=1); dims=1)

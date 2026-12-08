@@ -764,7 +764,7 @@ QuantileRegModel(y::Vector{T}, X::Matrix{T}, taus::Vector{T}, beta::Matrix{T},
 
 """
     estimate_qreg(y, X, tau=0.5; se=:iid, solver=:ipm, varnames=nothing, n_boot=500,
-                  seed=nothing, rng=Random.default_rng(), alpha=0.10) → QuantileRegModel
+                  seed=nothing, rng=Random.default_rng(), alpha=0.10, maxiter=nothing) → QuantileRegModel
 
 Quantile regression (Koenker & Bassett 1978): estimate `β(τ)` by minimizing the
 check-function loss
@@ -793,6 +793,7 @@ the upper tail. `tau` may be a scalar or a vector; one fit is returned per quant
 - `rng` — random number generator for the bootstrap
 - `alpha::Real = 0.10` — significance level (`1 - conf_level`, default `0.10` for 90% CIs)
   used for the Hall-Sheather bandwidth, `Tables.jl` / `DataFrame(m)`, `confint(m)`, and `report(m)`
+- `maxiter::Union{Nothing,Int} = nothing` — maximum solver iterations (defaults to `60` for `:ipm`, `200` for `:irls`)
 - `varnames` — coefficient names
 
 # Returns
@@ -822,7 +823,8 @@ function estimate_qreg(y::AbstractVector{T}, X::AbstractMatrix{T},
                        n_boot::Int=500,
                        seed::Union{Integer,Nothing}=nothing,
                        rng=Random.default_rng(),
-                       alpha::Real=1 - DEFAULT_CI_MICRO) where {T<:AbstractFloat}
+                       alpha::Real=1 - DEFAULT_CI_MICRO,
+                       maxiter::Union{Nothing,Int}=nothing) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     _validate_conf_level(1 - (alpha isa Bool ? alpha : Float64(alpha)))
     _validate_data(y, "y")
@@ -836,6 +838,8 @@ function estimate_qreg(y::AbstractVector{T}, X::AbstractMatrix{T},
     solver in (:ipm, :irls) ||
         throw(ArgumentError("solver must be :ipm or :irls; got :$solver"))
     n_boot > 0 || throw(ArgumentError("n_boot must be positive, got $n_boot"))
+    maxit_use = something(maxiter, solver === :ipm ? 60 : 200)
+    maxit_use >= 1 || throw(ArgumentError("maxiter must be >= 1, got $maxit_use"))
 
     taus = tau isa Real ? T[T(tau)] : Vector{T}(collect(T, tau))
     isempty(taus) && throw(ArgumentError("tau must not be empty"))
@@ -860,11 +864,15 @@ function estimate_qreg(y::AbstractVector{T}, X::AbstractMatrix{T},
     for (j, t) in enumerate(taus)
         b, ok = if solver === :ipm
             bj = Vector{T}(undef, k)
-            _, conv_j = _qreg_ipm!(bj, Xm, yv, t, ws)
+            _, conv_j = _qreg_ipm!(bj, Xm, yv, t, ws; maxit=maxit_use)
             bj, conv_j
         else
-            _qreg_fit(Xm, yv, t)
+            _qreg_fit(Xm, yv, t; maxit=maxit_use)
         end
+        ok || _warn_nonconvergence("estimate_qreg (tau = $(round(t; digits=3)))",
+                                   solver === :ipm ? ws.iters : maxit_use,
+                                   maxit_use;
+                                   metric=(solver === :ipm ? ws.gap : nothing))
         beta[:, j] = b
         conv[j] = ok
         f = Xm * b
@@ -1011,29 +1019,49 @@ StatsAPI.predict(m::QuantileRegModel) = StatsAPI.fitted(m)
 function Base.show(io::IO, m::QuantileRegModel{T}) where {T}
     ts = join(string.(round.(m.taus; digits=3)), ", ")
     print(io, "QuantileRegModel{$T}: n=$(m.n_obs), k=$(size(m.X, 2)), tau=[$ts], se=:$(m.se_type)")
+    if !all(m.converged)
+        nonconv = join(string.(round.(m.taus[.!m.converged]; digits=3)), ", ")
+        print(io, " [WARNING: did not converge at tau = $nonconv]")
+    end
 end
 
 """
     report(m::QuantileRegModel)
 
-Print one Stata-style coefficient table per quantile, plus the check-function loss and the
+Print one publication-style coefficient table per quantile, plus the check-function loss and the
 Koenker-Machado pseudo-`R¹`.
 """
-function report(io::IO, m::QuantileRegModel{T}) where {T}
+function report(io::IO, m::QuantileRegModel{T};
+                conf_level::Real=default_ci_level(m)) where {T}
     n, k = size(m.X)
-    se_label = m.se_type === :iid ? "sparsity (iid)" :
+    se_label = m.se_type === :iid ? "Sparsity (i.i.d.)" :
                m.se_type === :robust ? "Powell kernel (robust)" : "xy-pair bootstrap"
-    _show_spec_table(io, "Quantile Regression (Koenker-Bassett)",
-        ["Observations" => string(n), "Coefficients" => string(k),
-         "Quantiles" => join(string.(round.(m.taus; digits=3)), ", "),
-         "Std. errors" => se_label])
+    banner = all(m.converged) ? nothing :
+        "WARNING: Quantile regression did not converge at tau = " *
+        join(string.(round.(m.taus[.!m.converged]; digits=3)), ", ") * "."
+    left_pairs = Pair{String,Any}[
+        "Estimator"   => "Quantile Regression (Koenker–Bassett)",
+        "Std. errors" => se_label,
+        "Converged"   => _yesno(all(m.converged)),
+    ]
+    right_pairs = Pair{String,Any}[
+        "Number of obs" => n,
+        "Coefficients"  => k,
+        "Quantiles"     => join(string.(round.(m.taus; digits=3)), ", "),
+    ]
+    _estimation_header(io, "Quantile Regression (Koenker-Bassett)",
+                       left_pairs, right_pairs; banner_warning=banner)
     for (j, t) in enumerate(m.taus)
-        m.converged[j] || @warn "Quantile regression at tau = $t did not converge." maxlog = 1
+        m.converged[j] || _show_note(io,
+            "WARNING: Quantile regression at tau = $(round(t; digits=3)) did not converge; results may be unreliable.")
         _coef_table(io, "tau = $(round(t; digits=3))  (loss = $(_fmt(m.objective[j]; digits=4)), " *
                         "pseudo R1 = $(_fmt(m.pseudo_r2[j]; digits=4)))",
-                    m.varnames, Vector{T}(m.beta[:, j]), Vector{T}(m.stderr[:, j]);
-                    dist=:t, dof_r=n - k, level=default_ci_level(m))
+                    _display_intercept.(m.varnames), Vector{T}(m.beta[:, j]),
+                    Vector{T}(m.stderr[:, j]);
+                    dist=:t, dof_r=max(n - k, 1), level=conf_level)
     end
+    _sig_legend(io)
     return nothing
 end
-report(m::QuantileRegModel) = report(stdout, m)
+report(m::QuantileRegModel; conf_level::Real=default_ci_level(m)) =
+    report(stdout, m; conf_level=conf_level)

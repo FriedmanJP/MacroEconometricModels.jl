@@ -382,30 +382,65 @@ end
 _manifest_footer(::IO, ::Nothing) = nothing
 
 function Base.show(io::IO, m::ReproManifest)
-    println(io, "ReproManifest")
-    println(io, "  seed         : ", m.seed === nothing ? "unset" : m.seed)
-    println(io, "  threads      : ", m.n_threads)
-    println(io, "  julia        : ", m.julia_version)
-    println(io, "  package      : v", m.package_version)
+    if get(io, :compact, false)
+        seedstr = m.seed === nothing ? "unset" : string(m.seed)
+        print(io, "ReproManifest(seed=", seedstr, ", threads=", m.n_threads,
+              ", pkg=v", m.package_version, ")")
+        return
+    end
+    rows = Any[
+        "seed"    (m.seed === nothing ? "unset" : m.seed);
+        "threads" m.n_threads;
+        "julia"   m.julia_version;
+        "package" string("v", m.package_version);
+    ]
     # The git line is the only volatile field: it pins a revision that goes stale
     # and flags a dirty tree. `:repro => false` drops it so built docs and other
     # durable artifacts stay stable across commits (#521).
     if get(io, :repro, true) !== false
-        println(io, "  git          : ", m.git_sha, m.git_dirty ? " (dirty)" : "")
+        rows = vcat(rows, Any["git" string(m.git_sha, m.git_dirty ? " (dirty)" : "")])
     end
-    println(io, "  os / machine : ", m.os, " / ", m.machine)
-    print(io,   "  captured     : ", m.timestamp)
+    rows = vcat(rows, Any[
+        "os / machine" string(m.os, " / ", m.machine);
+        "captured"     m.timestamp;
+    ])
+    _pretty_table(io, rows;
+        title="ReproManifest",
+        column_labels=["", ""],
+        alignment=[:l, :r])
 end
 
 function Base.show(io::IO, r::ReproReport)
     status = r.matched === missing ? "N/A" : (r.matched ? "PASS" : "FAIL")
-    println(io, "ReproReport: ", status)
-    for d in r.fields
-        tail = isnan(d.max_abs_diff) ? "" : "  (max|Δ|=" * string(d.max_abs_diff) * ")"
-        println(io, "  ", d.matched ? "✓" : "✗", " ", d.name, tail)
+    if get(io, :compact, false)
+        print(io, "ReproReport(", status, ")")
+        return
+    end
+    spec = Any["Status" status]
+    if r.seed !== nothing
+        spec = vcat(spec, Any["Seed" r.seed])
     end
     if r.threads_captured > 0
-        println(io, "  threads: captured=", r.threads_captured, " current=", r.threads_current)
+        spec = vcat(spec, Any[
+            "Threads (captured)" r.threads_captured;
+            "Threads (current)"  r.threads_current;
+        ])
     end
-    print(io, "  ", r.note)
+    _pretty_table(io, spec;
+        title="ReproReport",
+        column_labels=["", ""],
+        alignment=[:l, :r])
+    if !isempty(r.fields)
+        fdata = Matrix{Any}(undef, length(r.fields), 3)
+        for (i, d) in enumerate(r.fields)
+            fdata[i, 1] = d.name
+            fdata[i, 2] = _yesno(d.matched)
+            fdata[i, 3] = isnan(d.max_abs_diff) ? "—" : _fmt(d.max_abs_diff)
+        end
+        _pretty_table(io, fdata;
+            title="Field Verification",
+            column_labels=["Field", "Matched", "Max |Δ|"],
+            alignment=[:l, :l, :r])
+    end
+    isempty(strip(r.note)) || _show_note(io, r.note)
 end

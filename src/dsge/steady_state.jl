@@ -141,15 +141,17 @@ function compute_steady_state(spec::ModelSpec{T};
     # Auto-detect: if spec has an analytical ss_fn, use it
     if method == :auto && spec.ss_fn !== nothing
         y_ss = T.(spec.ss_fn(θ))
-        @assert length(y_ss) == n "ss_fn must return vector of length $n"
+        length(y_ss) == n || throw(DimensionMismatch(
+            "compute_steady_state: analytical ss_fn returned $(length(y_ss)) values, expected $n (matching endogenous variables) — fix ss_fn output length."))
         return _update_steady_state(spec, y_ss)
     end
 
     if method == :analytical
         fn = ss_fn === nothing ? spec.ss_fn : ss_fn
-        fn === nothing && throw(ArgumentError("method=:analytical requires ss_fn"))
+        fn === nothing && throw(ArgumentError("compute_steady_state: method=:analytical requires an ss_fn function — supply ss_fn or use method=:auto."))
         y_ss = T.(fn(θ))
-        @assert length(y_ss) == n "ss_fn must return vector of length $n"
+        length(y_ss) == n || throw(DimensionMismatch(
+            "compute_steady_state: analytical ss_fn returned $(length(y_ss)) values, expected $n (matching endogenous variables) — fix ss_fn output length."))
         return _update_steady_state(spec, y_ss)
     end
 
@@ -209,7 +211,8 @@ function _nonlinearsolve_steady_state(spec::ModelSpec{T}, lower::Vector{T}, uppe
     else
         y0 = ones(T, n)
     end
-    @assert length(y0) == n "initial_guess must have length $n"
+    length(y0) == n || throw(DimensionMismatch(
+        "compute_steady_state: initial_guess has length $(length(y0)), expected $n (matching endogenous variables) — supply a vector of length $n."))
 
     θ = spec.param_values
     ε_zero = zeros(T, spec.n_exog)
@@ -301,7 +304,8 @@ function _optim_steady_state(spec::ModelSpec{T}, lower::Vector{T}, upper::Vector
     else
         y0 = ones(T, n)
     end
-    @assert length(y0) == n "initial_guess must have length $n"
+    length(y0) == n || throw(DimensionMismatch(
+        "compute_steady_state: initial_guess has length $(length(y0)), expected $n (matching endogenous variables) — supply a vector of length $n."))
 
     # Clamp initial guess to bounds, nudging slightly into interior for Fminbox
     eps_nudge = T(1e-8)
@@ -359,7 +363,8 @@ function _nlopt_steady_state(spec::ModelSpec{T}, constraints::Vector;
     else
         y0 = ones(Float64, n)
     end
-    @assert length(y0) == n "initial_guess must have length $n"
+    length(y0) == n || throw(DimensionMismatch(
+        "compute_steady_state: initial_guess has length $(length(y0)), expected $n (matching endogenous variables) — supply a vector of length $n."))
 
     # Build objective: sum of squared residuals
     ss_obj_splat = _build_ss_objective(spec.residual_fns, spec.n_exog, spec.param_values)

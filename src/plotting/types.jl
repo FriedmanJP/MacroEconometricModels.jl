@@ -13,11 +13,14 @@ vendored (inline) D3.js.
 # Output Types
 # =============================================================================
 
+abstract type _AbstractPanelSpec end
+abstract type _AbstractFigureSpec end
+
 """
     PlotOutput
 
-Self-contained HTML visualization with **vendored (inline) D3.js** — it renders
-offline, with no CDN dependency.
+Self-contained HTML visualization with **vendored (inline) D3.js** and typed scene
+representation (`spec`) for static `.svg`, `.png`, and `.pdf` export (#955–#959).
 
 # Fields
 - `html::String`: complete standalone HTML document (used by `save_plot` /
@@ -26,29 +29,70 @@ offline, with no CDN dependency.
   `<body>`), emitted by `show(::MIME"text/html")` so multiple plots can be embedded
   in one notebook/Documenter page without nesting whole documents. Empty for
   directly-constructed outputs (falls back to `html` on show).
+- `spec::Union{Nothing,_AbstractFigureSpec}`: structured pure-Julia scene
+  specification backing `render_svg`, `render_png`, and `render_pdf`.
 
 # Usage
 ```julia
 p = plot_result(irf_result)
-save_plot(p, "irf.html")       # save to file
-display_plot(p)                 # open in browser
+save_plot(p, "irf.html")       # interactive HTML
+save_plot(p, "irf.svg")        # pure-Julia SVG 1.1
+save_plot(p, "irf.png")        # 300 DPI PNG via resvg_jll
+save_plot(p, "irf.pdf")        # vector PDF via svg2pdf_jll
+display_plot(p)                # open in browser
 ```
 """
 struct PlotOutput
     html::String
     fragment::String
+    spec::Union{Nothing,_AbstractFigureSpec}
 end
 
-# Back-compatible single-argument constructor: no embeddable fragment (show falls
-# back to the full document). Keeps `PlotOutput(html)` call sites working.
-PlotOutput(html::AbstractString) = PlotOutput(String(html), "")
+# Back-compatible single- and two-argument constructors: keeps existing PlotOutput(html)
+# and PlotOutput(html, fragment) call sites working when no structured scene spec exists.
+PlotOutput(html::AbstractString) = PlotOutput(String(html), "", nothing)
+PlotOutput(html::AbstractString, fragment::AbstractString) =
+    PlotOutput(String(html), String(fragment), nothing)
 
 """Internal panel specification for multi-panel figures."""
 struct _PanelSpec
     id::String
     title::String
     js::String
+    spec::Union{Nothing,_AbstractPanelSpec}
 end
+
+_PanelSpec(id::AbstractString, title::AbstractString, js::AbstractString) =
+    _PanelSpec(String(id), String(title), String(js), nothing)
+
+"""
+Wrapper returned by the 12 `_render_*_js` panel renderers combining the generated
+D3/HTML JavaScript snippet with the parsed concrete `<: _AbstractPanelSpec` IR.
+Implements the `AbstractString` interface so existing JS tests and string
+operations keep working seamlessly while `_PanelSpec` captures `spec`.
+"""
+struct _RenderedJS <: AbstractString
+    code::String
+    spec::_AbstractPanelSpec
+end
+
+Base.ncodeunits(r::_RenderedJS) = ncodeunits(r.code)
+Base.codeunit(r::_RenderedJS) = codeunit(r.code)
+Base.codeunit(r::_RenderedJS, i::Integer) = codeunit(r.code, i)
+Base.isvalid(r::_RenderedJS, i::Integer) = isvalid(r.code, i)
+Base.iterate(r::_RenderedJS) = iterate(r.code)
+Base.iterate(r::_RenderedJS, i::Integer) = iterate(r.code, i)
+Base.String(r::_RenderedJS) = r.code
+Base.print(io::IO, r::_RenderedJS) = print(io, r.code)
+Base.occursin(re::Regex, r::_RenderedJS) = occursin(re, r.code)
+Base.occursin(sub::AbstractString, r::_RenderedJS) = occursin(sub, r.code)
+Base.match(re::Regex, r::_RenderedJS, idx::Integer=firstindex(r.code),
+           add_opts::UInt32=UInt32(0)) = match(re, r.code, idx, add_opts)
+Base.eachmatch(re::Regex, r::_RenderedJS; overlap::Bool=false) =
+    eachmatch(re, r.code; overlap=overlap)
+
+_PanelSpec(id::AbstractString, title::AbstractString, js::_RenderedJS) =
+    _PanelSpec(String(id), String(title), js.code, js.spec)
 
 # =============================================================================
 # Theme Constants
@@ -99,40 +143,49 @@ _palette_take(n::Int)::Vector{String} = String[_palette(i) for i in 1:n]
 """
     _PLOT_ALERT
 
-The single reserved alert / reference hue (`#d62728`). Used for CI bounds,
-treatment / zero reference lines, binding-region shading — never as an ordinary
-series color (plotrule Color: "red is the alert/reference color").
+The single reserved alert / reference crimson hue (`#C0262D`). Used for CI
+bounds, treatment / null / break reference lines, and optimal-cell markers —
+never as an ordinary series color (plotrule Color: "red is the alert/reference
+color").
 """
-const _PLOT_ALERT = "#d62728"
+const _PLOT_ALERT = "#C0262D"
+
+"""Dark-surface-validated counterpart of [`_PLOT_ALERT`](@ref) (WCAG AA on `#171d24`)."""
+const _PLOT_ALERT_DARK = "#F26B6B"
+
+"""Neutral dark ink (`#1F2937`) for `y = 0` equilibrium and baseline lines."""
+const _PLOT_ZERO = "#1F2937"
 
 """
     _PLOT_SERIES
 
-The categorical **series** palette, with the reserved alert reds (`#d62728` and its
-desaturated twin `#ff9896`) excluded so no ordinary series is drawn in a hue that
-collides with a red reference element (plotrule Color). CVD-validated; see
-docs/plotrule.md. Assign hues in fixed order and keep them entity-stable via
-`_color_map` / `_color_for`.
+The 16-slot CVD-validated, grayscale-distinguishable categorical **series**
+palette (8 authoritative primaries + 8 paired medium tints), with alert crimson
+excluded so no ordinary series collides with a threshold/break reference line.
+See `docs/plotrule.md` for the deuteranopia/protanopia/tritanopia contrast
+matrix. Assign hues via `_color_map` / `_colors_for` so entity colors stay
+stable across panels and filtered replots.
 """
 const _PLOT_SERIES = [
-    "#1f77b4", "#ff7f0e", "#2ca02c", "#9467bd",
-    "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf",
-    "#aec7e8", "#ffbb78", "#98df8a", "#c5b0d5",
-    "#c49c94", "#f7b6d2", "#c7c7c7", "#dbdb8d", "#9edae5"
+    "#1B4F8A", "#D96B27", "#1E7E68", "#6B4C9A",
+    "#8C564B", "#2B8CBE", "#9C8A23", "#525965",
+    "#5B88BD", "#E89A63", "#5AA897", "#9B82C2",
+    "#B58980", "#6EB5D9", "#C4B55C", "#8B93A0",
 ]
 
 """
     _PLOT_SERIES_DARK
 
-Dark-surface-validated series variants (NOT an automatic inversion) selected when
-the plot renders on a dark background (plotrule Theming; PLT-14). Same length /
-order as `_PLOT_SERIES` so an entity keeps its slot across themes.
+Dark-surface-validated series variants (NOT an automatic inversion; every slot
+achieves WCAG AA contrast `>= 4.5:1` against `#171d24`), wired dynamically via
+`--mem-series-1..16` CSS custom properties and `theme=:dark` static exports.
+Same length and slot order as [`_PLOT_SERIES`](@ref).
 """
 const _PLOT_SERIES_DARK = [
-    "#4e9bd1", "#ffa64d", "#54c254", "#b18ed6",
-    "#b07d6f", "#ef9ad6", "#a3a3a3", "#d4d551", "#4fd4e5",
-    "#c9dcef", "#ffd3a3", "#c0e8b3", "#dccbeb",
-    "#dcc7c0", "#fbd4e8", "#e0e0e0", "#ececa8", "#c6ecf2"
+    "#6BA8E5", "#F4A261", "#4FD1B5", "#B79CED",
+    "#D49B8E", "#64C4ED", "#D9CA62", "#A9B2BE",
+    "#9EC4EC", "#F7BE8F", "#8AE3CE", "#D2C1F3",
+    "#E3BCB3", "#9BD9F4", "#E8DE92", "#CBD2DB",
 ]
 
 """`_PLOT_SEQUENTIAL` — single-hue D3 interpolator NAME for **nonnegative** matrices
@@ -224,6 +277,22 @@ function _d3_source()
     end
     _D3_SOURCE[]
 end
+
+"""
+    _plot_fonts_dir() -> String
+
+Return the path to the vendored DejaVu Sans TrueType font directory
+(`src/plotting/assets/fonts/`) for deterministic headless SVG→PNG/PDF rendering.
+"""
+_plot_fonts_dir() = joinpath(@__DIR__, "assets", "fonts")
+
+"""
+    _plot_xdg_dir() -> String
+
+Return an `XDG_DATA_HOME`-compatible parent directory whose `fonts/` subdirectory
+contains the vendored DejaVu Sans `.ttf` files (for headless `svg2pdf` font discovery).
+"""
+_plot_xdg_dir() = joinpath(@__DIR__, "assets")
 
 # =============================================================================
 # HTML / JSON escaping (plotrule A7/A8)

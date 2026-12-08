@@ -215,7 +215,8 @@ end
 function _bubble_core(y::AbstractVector{T}, kind::Symbol;
                       r0::Union{Symbol,Real}=:auto, adflag::Int=0,
                       mc_reps::Int=999, cv::Symbol=:asymptotic,
-                      seed::Int=20240716) where {T<:AbstractFloat}
+                      seed::Int=20240716,
+                      dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     adflag >= 0 || throw(ArgumentError("adflag must be ≥ 0"))
     cv ∈ (:asymptotic, :wildboot) ||
         throw(ArgumentError("cv must be :asymptotic or :wildboot"))
@@ -256,7 +257,8 @@ function _bubble_core(y::AbstractVector{T}, kind::Symbol;
     episodes = _date_stamp(seq_for_stamp, cv_seq, r2_index, Tn)
 
     return BubbleResult{T}(kind, stat, pval, cvals, seq_for_stamp, cv_seq,
-                           r2_index, episodes, r0f, adflag, cv, mc_reps, Tn)
+                           r2_index, episodes, r0f, adflag, cv, mc_reps, Tn,
+                           dates === nothing ? nothing : copy(dates))
 end
 
 """
@@ -290,8 +292,9 @@ sequence used for date-stamping.
 """
 function sadf_test(y::AbstractVector{T}; r0::Union{Symbol,Real}=:auto,
                    adflag::Int=0, mc_reps::Int=999, cv::Symbol=:asymptotic,
-                   seed::Int=20240716) where {T<:AbstractFloat}
-    _bubble_core(y, :sadf; r0=r0, adflag=adflag, mc_reps=mc_reps, cv=cv, seed=seed)
+                   seed::Int=20240716,
+                   dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+    _bubble_core(y, :sadf; r0=r0, adflag=adflag, mc_reps=mc_reps, cv=cv, seed=seed, dates=dates)
 end
 sadf_test(y::AbstractVector; kwargs...) = sadf_test(float.(collect(y)); kwargs...)
 
@@ -325,7 +328,8 @@ p-value, the `BSADF` sequence, the per-`r₂` CV sequence, and the stamped
 """
 function gsadf_test(y::AbstractVector{T}; r0::Union{Symbol,Real}=:auto,
                     adflag::Int=0, mc_reps::Int=999, cv::Symbol=:asymptotic,
-                    seed::Int=20240716) where {T<:AbstractFloat}
-    _bubble_core(y, :gsadf; r0=r0, adflag=adflag, mc_reps=mc_reps, cv=cv, seed=seed)
+                    seed::Int=20240716,
+                    dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+    _bubble_core(y, :gsadf; r0=r0, adflag=adflag, mc_reps=mc_reps, cv=cv, seed=seed, dates=dates)
 end
 gsadf_test(y::AbstractVector; kwargs...) = gsadf_test(float.(collect(y)); kwargs...)

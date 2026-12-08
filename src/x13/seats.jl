@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # SEATS — Signal Extraction in ARIMA Time Series
 
 function _x13_seats(model::_X13ARIMAModel, y::Vector{Float64}, frequency::Int,

@@ -67,7 +67,8 @@ function forecast(vecm::VECMModel{T}, h::Int;
         end
     end
 
-    VECMForecast{T}(levels, differences, ci_lower, ci_upper, h, ci_method, T(conf_level), vecm.varnames)
+    fc_dates = vecm.dates === nothing ? nothing : copy(vecm.dates)
+    VECMForecast{T}(levels, differences, ci_lower, ci_upper, h, ci_method, T(conf_level), vecm.varnames, fc_dates)
 end
 
 # =============================================================================

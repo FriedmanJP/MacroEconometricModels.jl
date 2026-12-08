@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # X-13ARIMA-SEATS seasonal adjustment
 #
 # Pure-Julia port of the US Census Bureau's X-13ARIMA-SEATS program.
@@ -58,7 +64,8 @@ function x13_filter(y::AbstractVector{T};
                     easter::Bool=false,
                     easter_window::Int=8,
                     outliers::Bool=true,
-                    critical_value::Float64=0.0) where {T<:AbstractFloat}
+                    critical_value::Float64=0.0,
+                    dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     n = length(y)
     n < 3 * frequency && throw(ArgumentError(
         "x13_filter requires at least 3 × frequency = $(3 * frequency) observations, got $n"))
@@ -98,14 +105,15 @@ function x13_filter(y::AbstractVector{T};
         irr_v = x.irregular
         adj_v = x.seasonally_adjusted
     else
-        throw(ErrorException("X-13 decomposition failed: neither X-11 nor SEATS produced results"))
+        throw(ConvergenceError(
+            "x13_filter: X-13 decomposition failed — neither X-11 nor SEATS produced results."))
     end
 
     X13FilterResult{T}(
         T.(trend_v), T.(seas_v), T.(irr_v), T.(adj_v), Vector{T}(y),
         used_method, arima_order, frequency, trans_sym,
         T(result.model.sigma2), T(result.model.aic),
-        length(result.outliers), n
+        length(result.outliers), n, dates === nothing ? nothing : copy(dates)
     )
 end
 

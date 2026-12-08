@@ -29,8 +29,10 @@ For `xi` outside the range of `x`, returns `y[1]` or `y[end]` (flat).
 """
 function _linear_interp(x::AbstractVector{T}, y::AbstractVector{T}, xi::T) where {T<:AbstractFloat}
     n = length(x)
-    @assert n == length(y) "x and y must have the same length"
-    @assert n >= 2 "Need at least 2 knots"
+    n == length(y) || throw(DimensionMismatch(
+        "interpolation: knot vector x (length $n) and value vector y (length $(length(y))) must have equal length — pass matching vectors."))
+    n >= 2 || throw(ArgumentError(
+        "interpolation: need at least 2 grid knots, got $n — increase grid size to ≥ 2."))
 
     # Flat extrapolation below
     if xi <= x[1]
@@ -62,7 +64,8 @@ function _bilinear_interp(x1::AbstractVector{T}, x2::AbstractVector{T},
                            z::AbstractMatrix{T}, xi1::T, xi2::T) where {T<:AbstractFloat}
     n1 = length(x1)
     n2 = length(x2)
-    @assert size(z) == (n1, n2) "z must be n1 × n2"
+    size(z) == (n1, n2) || throw(DimensionMismatch(
+        "bilinear interpolation: value matrix z has size $(size(z)), expected ($n1, $n2) matching grid lengths — align grid dimensions."))
 
     # Clamp query points to grid range
     xi1_c = clamp(xi1, x1[1], x1[end])
@@ -195,8 +198,10 @@ function _egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
                      income::IncomeProcess{T}, prices::Dict{Symbol,T};
                      max_iter::Int=1000, tol::T=T(1e-10),
                      init_policy::Union{Nothing,AbstractMatrix{T}}=nothing) where {T<:AbstractFloat}
-    @assert ip.n_asset_dims == 1 "One-asset EGM requires n_asset_dims == 1"
-    @assert grid.n_dims == 1 "One-asset EGM requires a one-dimensional grid"
+    ip.n_asset_dims == 1 || throw(ArgumentError(
+        "EGM solver: one-asset EGM requires n_asset_dims == 1, got $(ip.n_asset_dims) — use the two-asset solver for 2-asset problems."))
+    grid.n_dims == 1 || throw(ArgumentError(
+        "EGM solver: one-asset EGM requires a 1-D grid, got grid.n_dims = $(grid.n_dims) — pass a 1-D HAGrid."))
 
     a_grid = grid.grids[1]
     n_a = length(a_grid)
@@ -460,10 +465,12 @@ function _two_asset_egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
                                howard_steps::Int=30,
                                stable_iters::Int=1,
                                init_value::Union{Nothing,AbstractArray{T,3}}=nothing) where {T<:AbstractFloat}
-    @assert ip.n_asset_dims == 2 "Two-asset EGM requires n_asset_dims == 2"
-    @assert grid.n_dims == 2 "Two-asset EGM requires a two-dimensional grid"
+    ip.n_asset_dims == 2 || throw(ArgumentError(
+        "two-asset EGM solver: requires n_asset_dims == 2, got $(ip.n_asset_dims) — use the one-asset solver for 1-asset problems."))
+    grid.n_dims == 2 || throw(ArgumentError(
+        "two-asset EGM solver: requires a 2-D grid, got grid.n_dims = $(grid.n_dims) — pass a 2-D HAGrid."))
     stable_iters >= 1 || throw(ArgumentError(
-        "_two_asset_egm_solve: stable_iters must be ≥ 1, got $stable_iters"))
+        "two-asset EGM solver: stable_iters must be ≥ 1, got $stable_iters — set stable_iters >= 1."))
 
     b_grid = grid.grids[1]   # liquid
     a_grid = grid.grids[2]   # illiquid

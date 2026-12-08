@@ -522,6 +522,8 @@ function estimate_sv(y::AbstractVector{T};
         end
     end
 
+    _check_mcmc_health(hcat(mu_draws, phi_draws, sigma_eta_draws), "estimate_sv")
+
     result = SVModel(y_vec, h_draws, mu_draws, phi_draws, sigma_eta_draws,
                      vol_mean, vol_quantiles, ql, dist, leverage, n_samples)
     return _with_manifest(result, capture_manifest(; seed=seed,

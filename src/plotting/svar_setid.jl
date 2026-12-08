@@ -66,7 +66,11 @@ end
 function _setid_fan_panel(id::String, data_json::String,
                           quantiles::AbstractVector{Float64},
                           central_label::String, ptitle::String;
-                          band_label::Union{Nothing,String}=nothing)
+                          band_label::Union{Nothing,String}=nothing,
+                          y_domain::Union{Nothing,Tuple{<:Real,<:Real}}=nothing,
+                          integer_x::Bool=true,
+                          xlabel::String="Horizon",
+                          ylabel::String="Response")
     if band_label === nothing
         fan_json = _fan_bands_json(quantiles; color=_PLOT_SERIES[1])
     else
@@ -75,10 +79,11 @@ function _setid_fan_panel(id::String, data_json::String,
             "\"label\":$(_json(band_label)),\"alpha\":0.35," *
             "\"color\":$(_json(_PLOT_SERIES[1]))}]"
     end
-    refs = "[{\"value\":0,\"axis\":\"y\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"}]"
+    refs = "[{\"value\":0,\"axis\":\"y\",\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
     js = _render_fan_js(id, data_json, fan_json; median_key="med",
                         central_label=central_label, ref_lines_json=refs,
-                        xlabel="Horizon", ylabel="Response")
+                        integer_x=integer_x, y_domain=y_domain,
+                        xlabel=xlabel, ylabel=ylabel)
     return _PanelSpec(id, ptitle, js)
 end
 
@@ -103,15 +108,15 @@ function plot_result(s::SignIdentifiedSet{T};
                      var::Union{Int,String,AbstractVector,Nothing}=nothing,
                      shock::Union{Int,String,AbstractVector,Nothing}=nothing,
                      quantiles::AbstractVector{Float64}=[0.16, 0.5, 0.84],
-                     ncols::Int=0, title::String="",
+                     share_y::Symbol=:row, ncols::Int=0, title::String="",
                      save_path::Union{String,Nothing}=nothing,
                      view::Symbol=:default,
                      level::Real=0.68) where {T}
-    view === :joint && return _plot_signset_joint(s; var=var, shock=shock, ncols=ncols,
+    view === :joint && return _plot_signset_joint(s; var=var, shock=shock, share_y=share_y, ncols=ncols,
                                                   title=title, save_path=save_path,
                                                   level=level)
     view === :median_target && return _plot_signset_median_target(s; var=var, shock=shock,
-                                                                  ncols=ncols, title=title,
+                                                                  share_y=share_y, ncols=ncols, title=title,
                                                                   save_path=save_path)
     view === :default || throw(ArgumentError(
         "view must be :default, :joint, or :median_target; got :$view"))
@@ -131,16 +136,38 @@ function plot_result(s::SignIdentifiedSet{T};
         [_resolve_var(shock, s.shocks)]
     end
 
+    if ncols <= 0
+        ncols = length(shocks_to_plot) == 1 ?
+            min(length(vars_to_plot), 3) : length(shocks_to_plot)
+    end
+    nr = length(vars_to_plot); nc = length(shocks_to_plot)
+    qcache = Matrix{Tuple{Matrix{Float64},Vector{Float64}}}(undef, nr, nc)
+    ext = Matrix{Tuple{Float64,Float64}}(undef, nr, nc)
+    for (ri, vi) in enumerate(vars_to_plot), (ci, sj) in enumerate(shocks_to_plot)
+        draws_ij = s.irf_draws[:, :, vi, sj]
+        Q = Array{Float64}(undef, horizon, length(quantiles))
+        for h in 1:horizon, (qi, q) in enumerate(quantiles)
+            Q[h, qi] = _pw_quantile(Base.view(draws_ij, :, h), q)
+        end
+        central = Float64[_pw_quantile(Base.view(draws_ij, :, h), 0.5) for h in 1:horizon]
+        qcache[ri, ci] = (Q, central)
+        ext[ri, ci] = _finite_minmax(Q, central)
+    end
+    ydoms = _compute_shared_ydomains(ext, share_y)
+    is_grid = nr > 1 && nc > 1 && ncols == nc
+
     panels = _PanelSpec[]
-    for vi in vars_to_plot
-        for sj in shocks_to_plot
+    for (ri, vi) in enumerate(vars_to_plot)
+        for (ci, sj) in enumerate(shocks_to_plot)
             id = _next_plot_id("signset")
-            draws_ij = s.irf_draws[:, :, vi, sj]                      # n_draws × horizon
-            central = Float64[_pw_quantile(Base.view(draws_ij, :, h), 0.5)
-                              for h in 1:horizon]
-            data_json = _setid_quantile_json(draws_ij, quantiles, central; xstart=0)
+            Q, central = qcache[ri, ci]
+            data_json = _fan_data_json(Q, quantiles, central; xvals=collect(0:(horizon - 1)))
             ptitle = "$(s.variables[vi]) ← $(s.shocks[sj])"
-            push!(panels, _setid_fan_panel(id, data_json, quantiles, "Median", ptitle))
+            xlab = (is_grid && ri < nr) ? "" : "Horizon"
+            ylab = (is_grid && ci > 1) ? "" : "Response"
+            push!(panels, _setid_fan_panel(id, data_json, quantiles, "Median", ptitle;
+                                           y_domain=ydoms[ri, ci], integer_x=true,
+                                           xlabel=xlab, ylabel=ylab))
         end
     end
 
@@ -148,17 +175,13 @@ function plot_result(s::SignIdentifiedSet{T};
         bpct = _setid_band_pct(quantiles)
         title = "Sign-Identified IRF set ($(bpct)% band, $(s.n_accepted) draws)"
     end
-    if ncols <= 0
-        ncols = length(shocks_to_plot) == 1 ?
-            min(length(vars_to_plot), 3) : length(shocks_to_plot)
-    end
-    p = _make_plot(panels; title=title, ncols=ncols)
+    p = _make_plot(panels; title=title, ncols=ncols, share_y=share_y)
     save_path !== nothing && save_plot(p, save_path)
     return p
 end
 
 function _plot_signset_joint(s::SignIdentifiedSet{T};
-                             var=nothing, shock=nothing, ncols::Int=0,
+                             var=nothing, shock=nothing, share_y::Symbol=:row, ncols::Int=0,
                              title::String="", save_path=nothing,
                              level::Real=0.68) where {T}
     _, horizon, n_vars, n_shocks = size(s.irf_draws)
@@ -180,37 +203,47 @@ function _plot_signset_joint(s::SignIdentifiedSet{T};
     mt = median_target(s)
     pct = round(Int, level * 100)
     band_label = "$(pct)% joint"
-    # Envelope columns only (lower, upper); dummy levels are column keys, not
-    # a pointwise quantile pair — the legend uses `band_label`.
     col_levels = [0.0, 1.0]
+    if ncols <= 0
+        ncols = length(shocks_to_plot) == 1 ?
+            min(length(vars_to_plot), 3) : length(shocks_to_plot)
+    end
+    nr = length(vars_to_plot); nc = length(shocks_to_plot)
+    ext = Matrix{Tuple{Float64,Float64}}(undef, nr, nc)
+    for (ri, vi) in enumerate(vars_to_plot), (ci, sj) in enumerate(shocks_to_plot)
+        ext[ri, ci] = _finite_minmax(lo[:, vi, sj], hi[:, vi, sj], mt.irf[:, vi, sj])
+    end
+    ydoms = _compute_shared_ydomains(ext, share_y)
+    is_grid = nr > 1 && nc > 1 && ncols == nc
+
     panels = _PanelSpec[]
-    for vi in vars_to_plot
-        for sj in shocks_to_plot
+    for (ri, vi) in enumerate(vars_to_plot)
+        for (ci, sj) in enumerate(shocks_to_plot)
             id = _next_plot_id("signsetj")
             Q = hcat(lo[:, vi, sj], hi[:, vi, sj])
             central = mt.irf[:, vi, sj]
             data_json = _fan_data_json(Q, col_levels, central;
                                        xvals=collect(0:(horizon - 1)))
             ptitle = "$(s.variables[vi]) ← $(s.shocks[sj])"
+            xlab = (is_grid && ri < nr) ? "" : "Horizon"
+            ylab = (is_grid && ci > 1) ? "" : "Response"
             push!(panels, _setid_fan_panel(id, data_json, col_levels,
                                            "Median-target", ptitle;
-                                           band_label=band_label))
+                                           band_label=band_label,
+                                           y_domain=ydoms[ri, ci], integer_x=true,
+                                           xlabel=xlab, ylabel=ylab))
         end
     end
     if isempty(title)
         title = "Sign-Identified IRF $(pct)% joint band ($(s.n_accepted) draws)"
     end
-    if ncols <= 0
-        ncols = length(shocks_to_plot) == 1 ?
-            min(length(vars_to_plot), 3) : length(shocks_to_plot)
-    end
-    p = _make_plot(panels; title=title, ncols=ncols)
+    p = _make_plot(panels; title=title, ncols=ncols, share_y=share_y)
     save_path !== nothing && save_plot(p, save_path)
     return p
 end
 
 function _plot_signset_median_target(s::SignIdentifiedSet{T};
-                                     var=nothing, shock=nothing, ncols::Int=0,
+                                     var=nothing, shock=nothing, share_y::Symbol=:row, ncols::Int=0,
                                      title::String="", save_path=nothing) where {T}
     horizon = size(s.irf_draws, 2)
     n_vars = size(s.irf_draws, 3)
@@ -230,10 +263,22 @@ function _plot_signset_median_target(s::SignIdentifiedSet{T};
         [_resolve_var(shock, s.shocks)]
     end
     mt = median_target(s)
-    refs = "[{\"value\":0,\"axis\":\"y\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"}]"
+    if ncols <= 0
+        ncols = length(shocks_to_plot) == 1 ?
+            min(length(vars_to_plot), 3) : length(shocks_to_plot)
+    end
+    nr = length(vars_to_plot); nc = length(shocks_to_plot)
+    ext = Matrix{Tuple{Float64,Float64}}(undef, nr, nc)
+    for (ri, vi) in enumerate(vars_to_plot), (ci, sj) in enumerate(shocks_to_plot)
+        ext[ri, ci] = _finite_minmax(mt.irf[:, vi, sj])
+    end
+    ydoms = _compute_shared_ydomains(ext, share_y)
+    is_grid = nr > 1 && nc > 1 && ncols == nc
+
+    refs = "[{\"value\":0,\"axis\":\"y\",\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
     panels = _PanelSpec[]
-    for vi in vars_to_plot
-        for sj in shocks_to_plot
+    for (ri, vi) in enumerate(vars_to_plot)
+        for (ci, sj) in enumerate(shocks_to_plot)
             id = _next_plot_id("signsetmt")
             rows = Vector{Pair{String,String}}[]
             for h in 1:horizon
@@ -241,8 +286,10 @@ function _plot_signset_median_target(s::SignIdentifiedSet{T};
             end
             data_json = _json_array_of_objects(rows)
             s_json = _series_json(["Median-target"], [_PLOT_SERIES[1]]; keys=["val"])
+            xlab = (is_grid && ri < nr) ? "" : "Horizon"
+            ylab = (is_grid && ci > 1) ? "" : "Response"
             js = _render_line_js(id, data_json, s_json; ref_lines_json=refs, integer_x=true,
-                                 xlabel="Horizon", ylabel="Response")
+                                 y_domain=ydoms[ri, ci], xlabel=xlab, ylabel=ylab)
             ptitle = "$(s.variables[vi]) ← $(s.shocks[sj])"
             push!(panels, _PanelSpec(id, ptitle, js))
         end
@@ -250,11 +297,7 @@ function _plot_signset_median_target(s::SignIdentifiedSet{T};
     if isempty(title)
         title = "Median-target IRF (Fry–Pagan, $(s.n_accepted) draws)"
     end
-    if ncols <= 0
-        ncols = length(shocks_to_plot) == 1 ?
-            min(length(vars_to_plot), 3) : length(shocks_to_plot)
-    end
-    p = _make_plot(panels; title=title, ncols=ncols)
+    p = _make_plot(panels; title=title, ncols=ncols, share_y=share_y)
     save_path !== nothing && save_plot(p, save_path)
     return p
 end
@@ -279,16 +322,16 @@ function plot_result(r::BayesianSetIdentifiedSVAR{T};
                      var::Union{Int,String,AbstractVector,Nothing}=nothing,
                      shock::Union{Int,String,AbstractVector,Nothing}=nothing,
                      quantiles::AbstractVector{Float64}=[0.16, 0.5, 0.84],
-                     ncols::Int=0, title::String="",
+                     share_y::Symbol=:row, ncols::Int=0, title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
     t = isempty(title) ? "Bayesian Set-Identified IRF" : title
     return plot_result(irf(r; quantiles=quantiles); var=var, shock=shock,
-                       ncols=ncols, title=t, save_path=save_path)
+                       share_y=share_y, ncols=ncols, title=t, save_path=save_path)
 end
 
 """
     plot_result(r::RobustBayesResult; var=nothing, shock=nothing,
-                ncols=0, title="", save_path=nothing)
+                share_y=:row, ncols=0, title="", save_path=nothing)
 
 Giacomini–Kitagawa robust band versus the Haar single-prior comparison band
 (not necessarily nested inside the robust region), with the midpoint of the
@@ -299,7 +342,7 @@ function plot_result(r::RobustBayesResult{T};
                      shock::Union{Int,String,AbstractVector,Nothing}=nothing,
                      variables::Union{Vector{String},Nothing}=nothing,
                      shocks::Union{Vector{String},Nothing}=nothing,
-                     ncols::Int=0, title::String="",
+                     share_y::Symbol=:row, ncols::Int=0, title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
     horizon, n_vars, n_shocks = size(r.lower)
     varnames = variables === nothing ? r.varnames : variables
@@ -330,11 +373,25 @@ function plot_result(r::RobustBayesResult{T};
         "\"alpha\":0.20,\"color\":$(_json(_PLOT_SERIES[1]))}," *
         "{\"lo_key\":\"q2\",\"hi_key\":\"q3\",\"label\":$(_json("Single-prior $(pct)%"))," *
         "\"alpha\":0.40,\"color\":$(_json(_PLOT_SERIES[2]))}]"
-    refs = "[{\"value\":0,\"axis\":\"y\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"}]"
+    refs = "[{\"value\":0,\"axis\":\"y\",\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
+
+    if ncols <= 0
+        ncols = length(shocks_to_plot) == 1 ?
+            min(length(vars_to_plot), 3) : length(shocks_to_plot)
+    end
+    nr = length(vars_to_plot); nc = length(shocks_to_plot)
+    ext = Matrix{Tuple{Float64,Float64}}(undef, nr, nc)
+    for (ri, vi) in enumerate(vars_to_plot), (ci, sj) in enumerate(shocks_to_plot)
+        ext[ri, ci] = _finite_minmax(r.robust_lower[:, vi, sj], r.robust_upper[:, vi, sj],
+                                     r.single_prior_lower[:, vi, sj], r.single_prior_upper[:, vi, sj],
+                                     r.lower[:, vi, sj], r.upper[:, vi, sj])
+    end
+    ydoms = _compute_shared_ydomains(ext, share_y)
+    is_grid = nr > 1 && nc > 1 && ncols == nc
 
     panels = _PanelSpec[]
-    for vi in vars_to_plot
-        for sj in shocks_to_plot
+    for (ri, vi) in enumerate(vars_to_plot)
+        for (ci, sj) in enumerate(shocks_to_plot)
             id = _next_plot_id("gkbayes")
             Q = hcat(r.robust_lower[:, vi, sj], r.single_prior_lower[:, vi, sj],
                      r.single_prior_upper[:, vi, sj], r.robust_upper[:, vi, sj])
@@ -342,10 +399,13 @@ function plot_result(r::RobustBayesResult{T};
             data_json = _fan_data_json(Q, col_levels, central;
                                        xvals=collect(0:(horizon - 1)))
             ptitle = "$(varnames[vi]) ← $(shocknames[sj])"
+            xlab = (is_grid && ri < nr) ? "" : "Horizon"
+            ylab = (is_grid && ci > 1) ? "" : "Response"
             js = _render_fan_js(id, data_json, fan_json; median_key="med",
                                 central_label="Set of posterior means",
-                                ref_lines_json=refs, xlabel="Horizon",
-                                ylabel="Response")
+                                ref_lines_json=refs, integer_x=true,
+                                y_domain=ydoms[ri, ci],
+                                xlabel=xlab, ylabel=ylab)
             push!(panels, _PanelSpec(id, ptitle, js))
         end
     end
@@ -353,11 +413,7 @@ function plot_result(r::RobustBayesResult{T};
     if isempty(title)
         title = "Giacomini–Kitagawa robust Bayes ($(pct)% region)"
     end
-    if ncols <= 0
-        ncols = length(shocks_to_plot) == 1 ?
-            min(length(vars_to_plot), 3) : length(shocks_to_plot)
-    end
-    p = _make_plot(panels; title=title, ncols=ncols)
+    p = _make_plot(panels; title=title, ncols=ncols, share_y=share_y)
     save_path !== nothing && save_plot(p, save_path)
     return p
 end
@@ -368,7 +424,7 @@ function plot_result(r::AriasSVARResult{T};
                      quantiles::AbstractVector{Float64}=[0.16, 0.5, 0.84],
                      variables::Union{Vector{String},Nothing}=nothing,
                      shocks::Union{Vector{String},Nothing}=nothing,
-                     ncols::Int=0, title::String="",
+                     share_y::Symbol=:row, ncols::Int=0, title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
     n_draws, horizon, n_vars, n_shocks = size(r.irf_draws)
     varnames = variables === nothing ? r.varnames : variables
@@ -396,16 +452,32 @@ function plot_result(r::AriasSVARResult{T};
     pct = irf_percentiles(r; quantiles=Float64.(quantiles))
     mean_irf = irf_mean(r)
 
+    if ncols <= 0
+        ncols = length(shocks_to_plot) == 1 ?
+            min(length(vars_to_plot), 3) : length(shocks_to_plot)
+    end
+    nr = length(vars_to_plot); nc = length(shocks_to_plot)
+    ext = Matrix{Tuple{Float64,Float64}}(undef, nr, nc)
+    for (ri, vi) in enumerate(vars_to_plot), (ci, sj) in enumerate(shocks_to_plot)
+        ext[ri, ci] = _finite_minmax(pct[:, vi, sj, :], mean_irf[:, vi, sj])
+    end
+    ydoms = _compute_shared_ydomains(ext, share_y)
+    is_grid = nr > 1 && nc > 1 && ncols == nc
+
     panels = _PanelSpec[]
-    for vi in vars_to_plot
-        for sj in shocks_to_plot
+    for (ri, vi) in enumerate(vars_to_plot)
+        for (ci, sj) in enumerate(shocks_to_plot)
             id = _next_plot_id("ariasset")
             Q = pct[:, vi, sj, :]                             # horizon × nq
             central = mean_irf[:, vi, sj]
             data_json = _fan_data_json(Q, quantiles, central;
                                        xvals=collect(0:(horizon - 1)))
             ptitle = "$(varnames[vi]) ← $(shocknames[sj])"
-            push!(panels, _setid_fan_panel(id, data_json, quantiles, "Mean", ptitle))
+            xlab = (is_grid && ri < nr) ? "" : "Horizon"
+            ylab = (is_grid && ci > 1) ? "" : "Response"
+            push!(panels, _setid_fan_panel(id, data_json, quantiles, "Mean", ptitle;
+                                           y_domain=ydoms[ri, ci], integer_x=true,
+                                           xlabel=xlab, ylabel=ylab))
         end
     end
 
@@ -413,11 +485,7 @@ function plot_result(r::AriasSVARResult{T};
         bpct = _setid_band_pct(quantiles)
         title = "Arias Set-Identified IRF ($(bpct)% band, $(n_draws) draws)"
     end
-    if ncols <= 0
-        ncols = length(shocks_to_plot) == 1 ?
-            min(length(vars_to_plot), 3) : length(shocks_to_plot)
-    end
-    p = _make_plot(panels; title=title, ncols=ncols)
+    p = _make_plot(panels; title=title, ncols=ncols, share_y=share_y)
     save_path !== nothing && save_plot(p, save_path)
     return p
 end
@@ -428,7 +496,7 @@ end
 
 """
     plot_result(r::UhligSVARResult; var=nothing, shock=nothing,
-                variables=nothing, shocks=nothing, ncols=0, title="", save_path=nothing)
+                variables=nothing, shocks=nothing, share_y=:row, ncols=0, title="", save_path=nothing)
 
 Draw the Mountford–Uhlig penalty-optimal identification as a single IRF **line** per
 (response ← shock) — this is one rotation, not a set, so **no band** is drawn (scope
@@ -440,7 +508,7 @@ function plot_result(r::UhligSVARResult{T};
                      shock::Union{Int,String,AbstractVector,Nothing}=nothing,
                      variables::Union{Vector{String},Nothing}=nothing,
                      shocks::Union{Vector{String},Nothing}=nothing,
-                     ncols::Int=0, title::String="",
+                     share_y::Symbol=:row, ncols::Int=0, title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
     horizon, n_vars, n_shocks = size(r.irf)
     varnames = variables === nothing ? r.varnames : variables
@@ -465,10 +533,22 @@ function plot_result(r::UhligSVARResult{T};
         [_resolve_var(shock, shocknames)]
     end
 
-    refs = "[{\"value\":0,\"axis\":\"y\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"}]"
+    if ncols <= 0
+        ncols = length(shocks_to_plot) == 1 ?
+            min(length(vars_to_plot), 3) : length(shocks_to_plot)
+    end
+    nr = length(vars_to_plot); nc = length(shocks_to_plot)
+    ext = Matrix{Tuple{Float64,Float64}}(undef, nr, nc)
+    for (ri, vi) in enumerate(vars_to_plot), (ci, sj) in enumerate(shocks_to_plot)
+        ext[ri, ci] = _finite_minmax(r.irf[:, vi, sj])
+    end
+    ydoms = _compute_shared_ydomains(ext, share_y)
+    is_grid = nr > 1 && nc > 1 && ncols == nc
+
+    refs = "[{\"value\":0,\"axis\":\"y\",\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
     panels = _PanelSpec[]
-    for vi in vars_to_plot
-        for sj in shocks_to_plot
+    for (ri, vi) in enumerate(vars_to_plot)
+        for (ci, sj) in enumerate(shocks_to_plot)
             id = _next_plot_id("uhlig")
             rows = Vector{Pair{String,String}}[]
             for h in 1:horizon
@@ -476,8 +556,11 @@ function plot_result(r::UhligSVARResult{T};
             end
             data_json = _json_array_of_objects(rows)
             s_json = _series_json(["IRF"], [_PLOT_SERIES[1]]; keys=["val"])
+            xlab = (is_grid && ri < nr) ? "" : "Horizon"
+            ylab = (is_grid && ci > 1) ? "" : "Response"
             js = _render_line_js(id, data_json, s_json; ref_lines_json=refs,
-                                 integer_x=true, xlabel="Horizon", ylabel="Response")
+                                 integer_x=true, y_domain=ydoms[ri, ci],
+                                 xlabel=xlab, ylabel=ylab)
             ptitle = "$(varnames[vi]) ← $(shocknames[sj])"
             push!(panels, _PanelSpec(id, ptitle, js))
         end
@@ -487,11 +570,7 @@ function plot_result(r::UhligSVARResult{T};
         conv = r.converged ? "converged" : "NOT converged"
         title = "Mountford–Uhlig Penalty-Optimal IRF ($(conv))"
     end
-    if ncols <= 0
-        ncols = length(shocks_to_plot) == 1 ?
-            min(length(vars_to_plot), 3) : length(shocks_to_plot)
-    end
-    p = _make_plot(panels; title=title, ncols=ncols)
+    p = _make_plot(panels; title=title, ncols=ncols, share_y=share_y)
     save_path !== nothing && save_plot(p, save_path)
     return p
 end

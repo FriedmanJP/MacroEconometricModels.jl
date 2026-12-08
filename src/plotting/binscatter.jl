@@ -146,7 +146,7 @@ function _plot_binscatter(data::AbstractMatrix, varnames::Vector{String}, x, y;
 
     id = _next_plot_id("bins")
     data_json = _xy_scatter_json(res.xbar, res.ybar; group=varnames[iy])
-    groups_json = _series_json([varnames[iy]], [_palette(1)])
+    groups_json = _series_json([varnames[iy]], [_PLOT_SERIES[1]])
     overlays = if fitn === :none
         "[]"
     else
@@ -164,7 +164,7 @@ function _plot_binscatter(data::AbstractMatrix, varnames::Vector{String}, x, y;
     ptitle = "$(varnames[iy]) vs $(varnames[ix]) — " * join(parts, "; ")
 
     isempty(title) && (title = "Binscatter")
-    p = _make_plot([_PanelSpec(id, ptitle, js)]; title=title, ncols=ncols)
+    p = _make_plot([_PanelSpec(id, ptitle, js)]; title=title, ncols=ncols, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end

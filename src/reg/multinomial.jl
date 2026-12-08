@@ -42,6 +42,7 @@ Multinomial logistic regression model estimated via maximum likelihood.
 - `converged::Bool` -- whether optimization converged
 - `iterations::Int` -- number of iterations performed
 - `cov_type::Symbol` -- covariance estimator
+- `depvar::String` -- dependent variable name
 
 # References
 - McFadden, D. (1974). Conditional logit analysis of qualitative choice behavior.
@@ -64,7 +65,15 @@ struct MultinomialLogitModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     converged::Bool
     iterations::Int
     cov_type::Symbol
+    depvar::String
 end
+
+MultinomialLogitModel{T}(y, X, beta, vcov_mat, fitted, loglik, loglik_null, pseudo_r2,
+                         aic, bic, varnames, categories, converged, iterations,
+                         cov_type) where {T<:AbstractFloat} =
+    MultinomialLogitModel{T}(y, X, beta, vcov_mat, fitted, loglik, loglik_null, pseudo_r2,
+                             aic, bic, varnames, categories, converged, iterations,
+                             cov_type, "y")
 
 # =============================================================================
 # Softmax with log-sum-exp trick
@@ -261,8 +270,8 @@ end
 
 # Constants-only (intercept-only) null log-likelihood. The intercept-only MLE
 # probabilities equal the empirical category shares p̄ⱼ = nⱼ/n, so
-# LL₀ = Σⱼ nⱼ·log(nⱼ/n) exactly (no optimization needed) — the standard McFadden /
-# Stata `mlogit` baseline. `yint` is the remapped 1:J integer label vector.
+# LL₀ = Σⱼ nⱼ·log(nⱼ/n) exactly (no optimization needed) — the standard McFadden
+# multinomial logit baseline. `yint` is the remapped 1:J integer label vector.
 function _mlogit_null_loglik(yint::Vector{Int}, J::Int, ::Type{T}) where {T<:AbstractFloat}
     n = length(yint)
     ll = zero(T)
@@ -317,7 +326,8 @@ function estimate_mlogit(y::AbstractVector, X::AbstractMatrix{T};
                          varnames::Union{Nothing,Vector{String}}=nothing,
                          clusters::Union{Nothing,AbstractVector}=nothing,
                          maxiter::Int=200,
-                         tol::T=T(1e-8)) where {T<:AbstractFloat}
+                         tol::T=T(1e-8),
+                         depvar::String="y") where {T<:AbstractFloat}
     # ---- Input validation ----
     _validate_data(X, "X")
 
@@ -353,8 +363,9 @@ function estimate_mlogit(y::AbstractVector, X::AbstractMatrix{T};
     # ---- Newton-Raphson estimation ----
     beta, loglik_val, converged, iterations = _nr_mlogit(
         yint, Xm, J; maxiter=maxiter, tol=tol)
+    converged || _warn_nonconvergence("estimate_mlogit", iterations, maxiter)
 
-    # ---- Null model log-likelihood (constants-only, Stata-comparable) ----
+    # ---- Null model log-likelihood (constants-only, standard multinomial logit) ----
     loglik_null = _mlogit_null_loglik(yint, J, T)
 
     # ---- McFadden pseudo R-squared ----
@@ -408,7 +419,7 @@ function estimate_mlogit(y::AbstractVector, X::AbstractMatrix{T};
     MultinomialLogitModel{T}(
         yint, Xm, beta, vcov_mat, fitted_probs,
         loglik_val, loglik_null, pseudo_r2, aic_val, bic_val,
-        vn, collect(cats), converged, iterations, cov_type
+        vn, collect(cats), converged, iterations, cov_type, depvar
     )
 end
 
@@ -493,35 +504,63 @@ end
 # Display
 # =============================================================================
 
-function Base.show(io::IO, m::MultinomialLogitModel{T}) where {T}
+function Base.show(io::IO, m::MultinomialLogitModel{T};
+                   conf_level::Real=DEFAULT_CI_MICRO) where {T}
     n = nobs(m)
     K = size(m.X, 2)
     J = size(m.fitted, 2)
-    p = dof(m)
+    Jm1 = J - 1
+    banner = m.converged ? nothing :
+        "Warning: Convergence not achieved after $(m.iterations) iterations."
 
-    spec = Any[
-        "Model"         "Multinomial Logit";
-        "Observations"  n;
-        "Covariates"    K;
-        "Categories"    J;
-        "Base category" string(m.categories[1]);
-        "Parameters"    p;
-        "Log-lik."      _fmt(m.loglik; digits=2);
-        "Log-lik. null" _fmt(m.loglik_null; digits=2);
-        "Pseudo R-sq."  _fmt(m.pseudo_r2);
-        "AIC"           _fmt(m.aic; digits=2);
-        "BIC"           _fmt(m.bic; digits=2);
-        "Converged"     m.converged ? "Yes" : "No";
-        "Iterations"    m.iterations
+    slope_cols = Int[j for j in 1:K
+                     if let c = @view m.X[:, j]; isempty(c) || !all(==(first(c)), c) end]
+    df_m = length(slope_cols) * Jm1
+    chi_lbl, chi_val, chi_p = if df_m == 0
+        ("LR χ²(0)", "—", "—")
+    elseif m.cov_type in (:ols, :mle)
+        stat = (isfinite(m.loglik) && isfinite(m.loglik_null)) ?
+               max(T(2) * (m.loglik - m.loglik_null), zero(T)) : T(NaN)
+        pval = isfinite(stat) ? T(ccdf(Chisq(df_m), stat)) : T(NaN)
+        ("LR χ²($df_m)", _fmt(stat), _format_pvalue(pval))
+    else
+        slope_idx = Int[(m_alt - 1) * K + j for m_alt in 1:Jm1 for j in slope_cols]
+        b_s = vec(m.beta)[slope_idx]
+        V_s = m.vcov_mat[slope_idx, slope_idx]
+        stat = if !all(isfinite, b_s) || !all(isfinite, V_s) || all(iszero, V_s)
+            T(NaN)
+        else
+            try
+                max(T(dot(b_s, robust_inv(Symmetric(Matrix{T}(V_s)); silent=true) * b_s)), zero(T))
+            catch
+                T(NaN)
+            end
+        end
+        pval = isfinite(stat) ? T(ccdf(Chisq(df_m), stat)) : T(NaN)
+        ("Wald χ²($df_m)", _fmt(stat), _format_pvalue(pval))
+    end
+
+    left_pairs = Pair{String,Any}[
+        "Dependent variable"  => m.depvar,
+        "Estimator"           => "Multinomial Logit (MLE)",
+        "Cov. type"           => _label(m.cov_type),
+        "Categories"          => "$J (base: $(m.categories[1]))",
+        "Converged"           => _yesno(m.converged),
+        "Iterations"          => m.iterations,
+        "Log-likelihood"      => _fmt(m.loglik),
+        "Null log-likelihood" => _fmt(m.loglik_null),
     ]
-    _pretty_table(io, spec;
-        title = "Multinomial Logit Regression",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
+    right_pairs = Pair{String,Any}[
+        "Number of obs"          => n,
+        chi_lbl                  => chi_val,
+        "Prob > χ²"              => chi_p,
+        "Pseudo R² (McFadden)"   => _fmt(m.pseudo_r2),
+        "AIC / BIC"              => "$(_fmt(m.aic)) / $(_fmt(m.bic))",
+    ]
+    _estimation_header(io, "Multinomial Logit Regression", left_pairs, right_pairs;
+                       banner_warning=banner)
 
     se_all = stderror(m)
-    Jm1 = J - 1
 
     # Per-alternative coefficient blocks
     for j in 1:Jm1
@@ -530,7 +569,8 @@ function Base.show(io::IO, m::MultinomialLogitModel{T}) where {T}
         se_j = se_all[offset+1:offset+K]
         cat_label = string(m.categories[j + 1])
         _coef_table(io, "Alternative $cat_label (vs $(m.categories[1]))",
-                    _display_intercept.(m.varnames), beta_j, se_j; dist=:z)
+                    _display_intercept.(m.varnames), beta_j, se_j;
+                    dist=:z, level=conf_level)
     end
 
     _degenerate_fit_banner(io, vec(m.beta))
@@ -538,36 +578,36 @@ function Base.show(io::IO, m::MultinomialLogitModel{T}) where {T}
 end
 
 # report dispatch
-report(m::MultinomialLogitModel) = show(stdout, m)
+report(m::MultinomialLogitModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    report(stdout, m; conf_level=conf_level)
+report(io::IO, m::MultinomialLogitModel; conf_level::Real=DEFAULT_CI_MICRO) =
+    (show(io, m; conf_level=conf_level); nothing)
 
 # =============================================================================
 # Marginal Effects (AME) for Multinomial Logit
 # =============================================================================
 
 """
-    marginal_effects(m::MultinomialLogitModel{T}) -> NamedTuple
+    marginal_effects(m::MultinomialLogitModel{T}; conf_level=DEFAULT_CI_MICRO) -> MultinomialMarginalEffects{T}
 
 Compute average marginal effects (AME) for a multinomial logit model.
 
-Returns a K x J matrix of AMEs where element (k,j) is the average
-marginal effect of variable k on P(y = j).
+Returns a `MultinomialMarginalEffects{T}` containing a `K × J` matrix of AMEs
+where element `(k, j)` is the average marginal effect of variable `k` on `P(y = j)`,
+together with delta-method standard errors.
 
 Formula: dP(y=j)/dx_k = p_j * (beta_{j,k} - sum_m p_m * beta_{m,k})
 where beta for the base category = 0.
 
 Key property: AMEs sum to zero across categories for each variable.
 
-# Returns
-Named tuple with fields:
-- `effects::Matrix{T}` -- K x J matrix of AMEs
-- `varnames::Vector{String}` -- variable names
-- `categories::Vector` -- category labels
-
 # References
 - Cameron, A. C. & Trivedi, P. K. (2005). *Microeconometrics*. Cambridge University Press, ch. 15.
 - Train, K. E. (2009). *Discrete Choice Methods with Simulation*. 2nd ed. Cambridge Univ. Press.
 """
-function marginal_effects(m::MultinomialLogitModel{T}) where {T<:AbstractFloat}
+function marginal_effects(m::MultinomialLogitModel{T};
+                          conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
+    lv = _validate_conf_level(conf_level)
     n = length(m.y)
     K = size(m.X, 2)
     J = size(m.fitted, 2)
@@ -582,7 +622,7 @@ function marginal_effects(m::MultinomialLogitModel{T}) where {T<:AbstractFloat}
     ame = _mlogit_ame(m.beta, m.X, keep, J)
     se = _mlogit_ame_se(m, keep, ame)
 
-    MultinomialMarginalEffects{T}(ame, se, m.varnames[keep], string.(m.categories))
+    MultinomialMarginalEffects{T}(ame, se, m.varnames[keep], string.(m.categories), T(lv))
 end
 
 """Average marginal effects for non-intercept columns `keep` of an mlogit."""
@@ -658,11 +698,19 @@ struct MultinomialMarginalEffects{T<:AbstractFloat}
     se::Union{Matrix{T},Nothing}
     varnames::Vector{String}
     categories::Vector{String}
+    conf_level::T
 end
 
-"""Confidence intervals for MultinomialMarginalEffects (normal distribution, default 90%)."""
+MultinomialMarginalEffects{T}(effects, se, varnames, categories) where {T<:AbstractFloat} =
+    MultinomialMarginalEffects{T}(effects, se, varnames, categories, T(DEFAULT_CI_MICRO))
+
+MultinomialMarginalEffects(effects::Matrix{T}, se, varnames::Vector{String},
+                           categories::Vector{String}) where {T<:AbstractFloat} =
+    MultinomialMarginalEffects{T}(effects, se, varnames, categories, T(DEFAULT_CI_MICRO))
+
+"""Confidence intervals for MultinomialMarginalEffects (normal distribution; defaults to stored `conf_level`)."""
 function StatsAPI.confint(me::MultinomialMarginalEffects{T};
-                          level::Real=DEFAULT_CI_MICRO) where {T}
+                          level::Real=me.conf_level) where {T}
     lv = _validate_conf_level(level)
     crit = T(_conf_z(lv))
     est = vec(me.effects)
@@ -670,27 +718,26 @@ function StatsAPI.confint(me::MultinomialMarginalEffects{T};
     return hcat(est .- crit .* se, est .+ crit .* se)
 end
 
-function Base.show(io::IO, me::MultinomialMarginalEffects{T}) where {T}
+function Base.show(io::IO, me::MultinomialMarginalEffects{T};
+                   conf_level::Real=me.conf_level) where {T}
     K, J = size(me.effects)
     # intercept rows are already dropped at construction; keep defensive filter
     keep = findall(v -> _display_intercept(v) != _INTERCEPT_LABEL, me.varnames)
     isempty(keep) && (keep = collect(1:K))
     has_se = me.se !== nothing
+    names_keep = me.varnames[keep]
     for j in 2:J   # skip base category (column 1 is all zeros by construction)
-        ncols = has_se ? 3 : 2
-        data = Matrix{Any}(undef, length(keep), ncols)
-        for (row, i) in enumerate(keep)
-            data[row, 1] = me.varnames[i]
-            data[row, 2] = _fmt(me.effects[i, j])
-            has_se && (data[row, 3] = _fmt(me.se[i, j]))
-        end
-        _pretty_table(io, data;
-            title = "Marginal Effects — $(me.categories[j]) (vs $(me.categories[1]))",
-            column_labels = has_se ? ["", "dy/dx", "Std.Err."] : ["", "dy/dx"],
-            alignment = has_se ? [:l, :r, :r] : [:l, :r])
+        eff_j = Vector{T}(me.effects[keep, j])
+        se_j = has_se ? Vector{T}(me.se[keep, j]) : fill(T(NaN), length(keep))
+        _coef_table(io, "Marginal Effects — $(me.categories[j]) (vs $(me.categories[1]))",
+                    names_keep, eff_j, se_j;
+                    coef_label="dy/dx", dist=:z, level=conf_level)
     end
-    has_se ||
-        println(io, "Note: standard errors unavailable (model covariance missing).")
+    if !has_se
+        _show_note(io, "Note: standard errors unavailable (model covariance missing).")
+    else
+        _sig_legend(io)
+    end
 end
 
 # =============================================================================

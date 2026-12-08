@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Likelihood and regression utilities ported from X-13ARIMA-SEATS Fortran sources
 
 function _x13_yprmy(y::AbstractVector{Float64})
@@ -10,7 +16,7 @@ function _x13_olsreg!(Xy::AbstractMatrix{Float64}, nrxy::Integer, ncxy::Integer,
                       pcxy::Integer, b::AbstractVector{Float64},
                       chlxpx::AbstractVector{Float64}, pxpx::Integer)
     needed = ncxy * (ncxy + 1) ÷ 2
-    needed > pxpx && error("_x13_olsreg!: packed storage too small")
+    needed > pxpx && throw(DimensionMismatch("_x13_olsreg!: packed storage too small"))
     nb = ncxy - 1
     fill!(chlxpx, 0.0)
     ielt = 0

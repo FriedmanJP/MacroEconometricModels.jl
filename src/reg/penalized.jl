@@ -340,7 +340,8 @@ end
 
 function _build_penalized(X, y, α, λpath, B, dfs, xbar, xsd, ybar,
                           idx, select, cv_mse, cv_se, λ_min, λ_1se,
-                          adaptive, post, standardize, varnames, cv, nfolds)
+                          adaptive, post, standardize, varnames, cv, nfolds;
+                          depvar::String="y")
     T = eltype(y)
     n, p = size(X)
     β_std = B[:, idx]
@@ -378,7 +379,7 @@ function _build_penalized(X, y, α, λpath, B, dfs, xbar, xsd, ybar,
         cv_mse, cv_se, λ_min, λ_1se,
         select, cv, nfolds, adaptive, post_flag, standardize,
         Vector{T}(xbar), Vector{T}(xsd), ybar,
-        varnames)
+        varnames, depvar)
 end
 
 # =============================================================================
@@ -413,6 +414,7 @@ Elastic-net penalized linear regression. `alpha=1` is LASSO, `alpha=0` is ridge;
   compute them.
 - `standardize::Bool=true` — scale regressors to unit variance before penalizing.
 - `varnames`, `seed`, `tol`, `maxit` — names, CV RNG seed, and CD tolerance / iteration cap.
+- `depvar::String` — dependent variable name (default `"y"`).
 
 # Returns
 `PenalizedRegModel{T}` with natural-scale coefficients, intercept, the full lambda path and
@@ -437,7 +439,8 @@ function estimate_elastic_net(y::AbstractVector{T}, X::AbstractMatrix{T};
                               varnames::Union{Nothing,Vector{String}}=nothing,
                               seed::Int=1234,
                               tol::Real=1e-9,
-                              maxit::Int=100_000) where {T<:AbstractFloat}
+                              maxit::Int=100_000,
+                              depvar::String="y") where {T<:AbstractFloat}
     n, p = size(X)
     length(y) == n || throw(ArgumentError("y has length $(length(y)); X has $n rows"))
     n > 1 || throw(ArgumentError("need n > 1"))
@@ -509,7 +512,7 @@ function estimate_elastic_net(y::AbstractVector{T}, X::AbstractMatrix{T};
 
     _build_penalized(X, y, α, λpath, B, dfs, xbar, xsd, ybar,
                      idx, sel, cv_mse, cv_se, λ_min, λ_1se,
-                     adaptive, post, standardize, vnames, cv, nfolds)
+                     adaptive, post, standardize, vnames, cv, nfolds; depvar=depvar)
 end
 
 # convenience: accept Integer/other element types

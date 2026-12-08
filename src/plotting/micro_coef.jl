@@ -11,7 +11,7 @@ coefficient names read horizontally, via the frozen `_render_coef_plot_js` (A1):
 
 - `PanelRegModel`, `PanelIVModel`, `PMGModel` — coefficient plot from the slope
   vector, its standard errors, and the coefficient names.
-- `OrderedModel` (ordered logit/probit) — slope coefficients; cutpoints in a note.
+- `OrderedModel` (ordered logit/probit) — slope coefficients and cutpoints in two panels.
 - `MultinomialLogitModel` — one coefficient facet per non-base outcome (or a single
   chosen `category`).
 - `MultinomialMarginalEffects` — per-outcome AME facets; **dots only** when standard
@@ -101,11 +101,11 @@ function plot_result(m::PanelRegModel{T};
         panel = _coef_panel("preg_coef", m.varnames, m.beta, _diag_se(m.vcov_mat);
                             z=z, ptitle="Coefficients ($(m.method), $(_ci_pct(conf_level))% CI)")
         ftitle = isempty(title) ? "Panel Regression Coefficients" : title
-        p = _make_plot([panel]; title=ftitle, ncols=1)
+        p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     elseif view === :diagnostics
         panels = _residual_diagnostics_panels(m.residuals, m.fitted; acf_lags=acf_lags)
         ftitle = isempty(title) ? "Panel Regression Residual Diagnostics ($(m.method))" : title
-        p = _make_plot(panels; title=ftitle, ncols=2)
+        p = _make_plot(panels; title=ftitle, ncols=2, profile=:cross_section)
     else
         throw(ArgumentError("Unknown view :$view. Valid views: :coef, :diagnostics"))
     end
@@ -132,11 +132,11 @@ function plot_result(m::PanelIVModel{T};
         panel = _coef_panel("piv_coef", m.varnames, m.beta, _diag_se(m.vcov_mat);
                             z=z, ptitle="Coefficients ($(m.method), $(_ci_pct(conf_level))% CI)")
         ftitle = isempty(title) ? "Panel IV Coefficients" : title
-        p = _make_plot([panel]; title=ftitle, ncols=1)
+        p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     elseif view === :diagnostics
         panels = _residual_diagnostics_panels(m.residuals, m.fitted; acf_lags=acf_lags)
         ftitle = isempty(title) ? "Panel IV Residual Diagnostics ($(m.method))" : title
-        p = _make_plot(panels; title=ftitle, ncols=2)
+        p = _make_plot(panels; title=ftitle, ncols=2, profile=:cross_section)
     else
         throw(ArgumentError("Unknown view :$view. Valid views: :coef, :diagnostics"))
     end
@@ -159,7 +159,7 @@ function plot_result(m::PMGModel{T};
                         xlabel="Long-run coefficient", z=z,
                         ptitle="Long-run Coefficients ($(m.method), $(_ci_pct(conf_level))% CI)")
     ftitle = isempty(title) ? "PMG Long-run Coefficients" : title
-    p = _make_plot([panel]; title=ftitle, ncols=1)
+    p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -189,7 +189,7 @@ function plot_result(m::OrderedModel{T};
     p2 = _coef_panel("ord_cut", cut_names, m.cutpoints, se_all[K+1:end];
                      xlabel="Threshold", z=z, ptitle="Cutpoints ($(_ci_pct(conf_level))% CI)")
     ftitle = isempty(title) ? "Ordered Model Coefficients" : title
-    p = _make_plot([p1, p2]; title=ftitle, ncols=1)
+    p = _make_plot([p1, p2]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -226,7 +226,7 @@ function plot_result(m::MultinomialLogitModel{T};
         push!(panels, panel)
     end
     ftitle = isempty(title) ? "Multinomial Logit Coefficients" : title
-    p = _make_plot(panels; title=ftitle, ncols=ncols)
+    p = _make_plot(panels; title=ftitle, ncols=ncols, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -272,7 +272,7 @@ function plot_result(me::MultinomialMarginalEffects{T};
         push!(panels, _PanelSpec(id, "$(nonbase[c]) (vs $base)$sub", js))
     end
     ftitle = isempty(title) ? "Multinomial Marginal Effects" : title
-    p = _make_plot(panels; title=ftitle, ncols=ncols)
+    p = _make_plot(panels; title=ftitle, ncols=ncols, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -310,7 +310,7 @@ function plot_result(r::OddsRatio{T};
                               xlabel="Odds ratio (log scale)", ylabel="")
     panel = _PanelSpec(id, "$(r.title) ($(_ci_pct(conf_level))% CI, ref = 1)", js)
     ftitle = isempty(title) ? r.title : title
-    p = _make_plot([panel]; title=ftitle, ncols=1)
+    p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -345,7 +345,7 @@ function plot_result(m::HeckmanModel{T};
     else
         throw(ArgumentError("Unknown view :$view. Valid views: :outcome, :selection"))
     end
-    p = _make_plot([panel]; title=ftitle, ncols=1)
+    p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -369,7 +369,7 @@ function plot_result(m::TobitModel{T};
     panel = _coef_panel("tobit_coef", m.varnames, m.beta, se_beta;
                         z=z, ptitle="Coefficients ($(_ci_pct(conf_level))% CI)")
     ftitle = isempty(title) ? "Tobit Coefficients" : title
-    p = _make_plot([panel]; title=ftitle, ncols=1)
+    p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -389,7 +389,7 @@ function plot_result(m::TruncRegModel{T};
     panel = _coef_panel("trunc_coef", m.varnames, m.beta, se_beta;
                         z=z, ptitle="Coefficients ($(_ci_pct(conf_level))% CI)")
     ftitle = isempty(title) ? "Truncated Regression Coefficients" : title
-    p = _make_plot([panel]; title=ftitle, ncols=1)
+    p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -408,7 +408,7 @@ function plot_result(m::CointRegModel{T};
     panel = _coef_panel("cr_coef", m.varnames, m.coef, _diag_se(m.vcov);
                         z=z, ptitle="Cointegrating Coefficients ($(m.method), $(_ci_pct(conf_level))% CI)")
     ftitle = isempty(title) ? "Cointegrating Regression Coefficients" : title
-    p = _make_plot([panel]; title=ftitle, ncols=1)
+    p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -431,7 +431,7 @@ function _system_coef_plot(eqnames::Vector{String}, varnames::Vector{Vector{Stri
         push!(panels, panel)
     end
     ftitle = isempty(title) ? label : title
-    p = _make_plot(panels; title=ftitle, ncols=ncols)
+    p = _make_plot(panels; title=ftitle, ncols=ncols, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -478,9 +478,9 @@ function plot_result(m::PanelLogitModel{T}; title::String="",
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
     z = _conf_z(conf_level)
     panel = _coef_panel("plogit_coef", m.varnames, m.beta, _diag_se(m.vcov_mat);
-                        z=z, ptitle="Coefficients ($(m.method), $(_ci_pct(conf_level))% CI)")
+                        z=z, ptitle="Coefficients ($(m.method), $(_ci_pct(conf_level))% CI, pseudo-R²=$(_fmt(m.pseudo_r2; digits=3)))")
     ftitle = isempty(title) ? "Panel Logit Coefficients" : title
-    p = _make_plot([panel]; title=ftitle, ncols=1)
+    p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -498,9 +498,9 @@ function plot_result(m::PanelProbitModel{T}; title::String="",
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
     z = _conf_z(conf_level)
     panel = _coef_panel("pprobit_coef", m.varnames, m.beta, _diag_se(m.vcov_mat);
-                        z=z, ptitle="Coefficients ($(m.method), $(_ci_pct(conf_level))% CI)")
+                        z=z, ptitle="Coefficients ($(m.method), $(_ci_pct(conf_level))% CI, pseudo-R²=$(_fmt(m.pseudo_r2; digits=3)))")
     ftitle = isempty(title) ? "Panel Probit Coefficients" : title
-    p = _make_plot([panel]; title=ftitle, ncols=1)
+    p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -521,7 +521,7 @@ function plot_result(m::PanelCointRegModel{T}; title::String="",
                         z=z, ptitle="Cointegrating Coefficients ($(m.method)/" *
                         "$(m.pooling), N=$(m.N), $(_ci_pct(conf_level))% CI)")
     ftitle = isempty(title) ? "Panel Cointegrating Regression Coefficients" : title
-    p = _make_plot([panel]; title=ftitle, ncols=1)
+    p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -543,7 +543,7 @@ function _ri_dc_cond_panel(sol::RIDiscreteChoiceSolution{T}) where {T}
            "{\"value\":1,\"color\":\"#999\",\"dash\":\"4,3\"}]"
     id = _next_plot_id("ridc_cond")
     js = _render_line_js(id, data_json, s_json; ref_lines_json=refs, integer_x=true,
-                         xlabel="State s", ylabel="P(j | s)")
+                         frame=:open, xlabel="State s", ylabel="P(j | s)")
     ptitle = "State-Contingent Choice Probabilities (I = $(_fmt(sol.mutual_info_bits; digits=3)) bits)"
     _PanelSpec(id, ptitle, js)
 end
@@ -598,7 +598,7 @@ function plot_result(sol::RIDiscreteChoiceSolution{T};
     else
         throw(ArgumentError("Unknown view :$view. Valid views: :choice_curves, :kkt"))
     end
-    p = _make_plot(panels; title=ftitle, ncols=1)
+    p = _make_plot(panels; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -628,7 +628,7 @@ function plot_result(d::RIIIADiagnostic{T};
         _fmt(d.expanded_solution.uncond_probs[end]; digits=3) : "0.000"
     ptitle = "Unconditional Shares Across Shared Alternatives (New Alt $(J + 1) P = $(new_p), max IIA = $(_fmt(d.max_iia_violation; digits=3)))"
     ftitle = isempty(title) ? "RI IIA Breakdown Diagnostic" : title
-    p = _make_plot([_PanelSpec(id, ptitle, js)]; title=ftitle, ncols=1)
+    p = _make_plot([_PanelSpec(id, ptitle, js)]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -651,7 +651,7 @@ function plot_result(m::RILogitModel{T};
     ptitle = "Preferences & Attention Cost ($(m.normalize), $(_ci_pct(conf_level))% CI; ω = $(_fmt(m.omega; digits=3)))"
     panel = _coef_panel("rilogit_coef", names, est, se; z=z, xlabel="Estimate", ptitle=ptitle)
     ftitle = isempty(title) ? "Rational Inattention Logit Coefficients" : title
-    p = _make_plot([panel]; title=ftitle, ncols=1)
+    p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end

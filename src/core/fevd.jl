@@ -107,7 +107,7 @@ function fevd(model::VARModel{T}, horizon::Int;
     # The impact matrix P = IRF[1,:,:] = chol(Σ)·Q; the squared-IRF FEVD accumulation is a
     # proper variance decomposition only when P is Σ-orthonormal (P*P' = Σ ⇔ Q*Q' = I).
     if _is_partial(method)
-        @warn "fevd: method=:$method is partially identified; FEVD shares of unidentified shocks are not identified." maxlog = 1
+        @warn "fevd: method=:$method is partially identified; FEVD shares of unidentified shocks are not identified."
     end
     _check_fevd_orthogonality(@view(irf_result.values[1, :, :]), model.Sigma; method=method)
     decomp, props = _compute_fevd(irf_result.values, nvars(model), horizon)
@@ -170,7 +170,7 @@ function _check_fevd_orthogonality(P::AbstractMatrix{T}, Sigma::AbstractMatrix{T
     ok || @warn string("fevd: impact matrix for method=:", method,
         " is not orthonormal in the Σ-metric (‖PP′−Σ‖=", resid, " > tol=", tol,
         "); the returned proportions are NOT a proper forecast-error-variance ",
-        "decomposition. Use a generalized (Pesaran–Shin 1998) FEVD instead.") maxlog = 1
+        "decomposition. Use a generalized (Pesaran–Shin 1998) FEVD instead.")
     return ok
 end
 

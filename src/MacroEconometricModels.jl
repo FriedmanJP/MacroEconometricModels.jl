@@ -83,6 +83,8 @@ import SuiteSparse
 import NLPModels
 using Logging
 import Tables
+import resvg_jll
+import svg2pdf_jll
 
 # =============================================================================
 # Include Source Files (Order Matters)
@@ -698,7 +700,14 @@ include("data/filter.jl")
 
 # Plotting (after all types — inline D3.js rendering, no extra dependencies)
 include("plotting/types.jl")
+include("plotting/font_metrics.jl")
+include("plotting/scene.jl")
+include("plotting/svg_core.jl")
 include("plotting/render.jl")
+include("plotting/svg_panels_a.jl")
+include("plotting/svg_panels_b.jl")
+include("plotting/svg_compose.jl")
+include("plotting/raster.jl")
 include("plotting/helpers.jl")
 include("plotting/irf.jl")
 include("plotting/fevd.jl")
@@ -1169,6 +1178,7 @@ export point_estimate, has_uncertainty, uncertainty_bounds
 export set_display_backend, get_display_backend, with_display_backend
 export default_abstol, default_reltol
 export MacroModelError, ConvergenceError, IdentificationError, SingularSystemError, SerializationError
+export SpecificationError, DataValidationError, DSGESolveError, StochasticSingularityError
 
 # =============================================================================
 # Exports - Factor Models
@@ -1674,7 +1684,7 @@ export GrowthAtRiskResult, growth_at_risk
 # Exports - Plotting
 # =============================================================================
 
-export plot_result, PlotOutput, save_plot, display_plot
+export plot_result, PlotOutput, save_plot, display_plot, render_svg, render_png, render_pdf
 
 # =============================================================================
 # Exports - License

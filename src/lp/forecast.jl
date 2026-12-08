@@ -56,8 +56,10 @@ function forecast(lp::LPModel{T}, shock_path::AbstractVector{<:Real};
                   rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     _validate_conf_level(conf_level)
     H = lp.horizon
-    @assert length(shock_path) == H "shock_path must have length H=$H"
-    @assert ci_method ∈ (:analytical, :bootstrap, :none) "ci_method must be :analytical, :bootstrap, or :none"
+    length(shock_path) == H || throw(DimensionMismatch(
+        "forecast: shock_path length ($(length(shock_path))) must equal LP horizon H=$H — supply a shock vector of length $H."))
+    ci_method ∈ (:analytical, :bootstrap, :none) || throw(ArgumentError(
+        "forecast: unknown ci_method :$ci_method — choose :analytical, :bootstrap, or :none."))
 
     n_response = length(lp.response_vars)
     shock_path_T = T.(shock_path)
@@ -222,7 +224,8 @@ function forecast(slp::StructuralLP{T}, shock_idx::Int,
                   rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     _validate_conf_level(conf_level)
     n = nvars(slp)
-    @assert 1 <= shock_idx <= n "shock_idx must be in 1:$n"
+    1 <= shock_idx <= n || throw(ArgumentError(
+        "forecast: shock_idx=$shock_idx is out of bounds for $n structural shocks — choose an index in 1:$n."))
 
     lp_model = slp.lp_models[shock_idx]
     fc = forecast(lp_model, shock_path; ci_method=ci_method, conf_level=conf_level,

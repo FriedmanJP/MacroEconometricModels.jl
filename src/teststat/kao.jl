@@ -19,7 +19,6 @@ of the DF residual given Δx.
 References:
 - Kao, C. (1999). Spurious Regression and Residual-Based Tests for Cointegration
   in Panel Data. Journal of Econometrics, 90(1), 1-44.
-- StataCorp, xtcointtest (Kao tests), Methods and Formulas.
 """
 
 # =============================================================================

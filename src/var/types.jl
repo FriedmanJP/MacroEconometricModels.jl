@@ -29,24 +29,27 @@ struct VARModel{T<:AbstractFloat} <: AbstractVARModel
     bic::T
     hqic::T
     varnames::Vector{String}
+    dates::Union{Nothing,Vector{String}}
 
     function VARModel(Y::Matrix{T}, p::Int, B::Matrix{T}, U::Matrix{T},
                       Sigma::Matrix{T}, aic::T, bic::T, hqic::T,
-                      varnames::Vector{String}=["y$i" for i in 1:size(Y,2)]) where {T<:AbstractFloat}
+                      varnames::Vector{String}=["y$i" for i in 1:size(Y,2)],
+                      dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
         n = size(Y, 2)
-        @assert size(B, 1) == 1 + n*p && size(B, 2) == n "B dimensions mismatch"
-        @assert size(Sigma) == (n, n) "Sigma must be n × n"
-        new{T}(Y, p, B, U, Sigma, aic, bic, hqic, varnames)
+        size(B, 1) == 1 + n*p && size(B, 2) == n || throw(DimensionMismatch("B dimensions mismatch"))
+        size(Sigma) == (n, n) || throw(DimensionMismatch("Sigma must be n × n"))
+        new{T}(Y, p, B, U, Sigma, aic, bic, hqic, varnames, dates)
     end
 end
 
 # Convenience constructor with type promotion
 function VARModel(Y::AbstractMatrix, p::Int, B::AbstractMatrix, U::AbstractMatrix,
                   Sigma::AbstractMatrix, aic::Real, bic::Real, hqic::Real,
-                  varnames::Vector{String}=["y$i" for i in 1:size(Y,2)])
+                  varnames::Vector{String}=["y$i" for i in 1:size(Y,2)],
+                  dates::Union{Nothing,Vector{String}}=nothing)
     T = promote_type(eltype(Y), eltype(B), eltype(U), eltype(Sigma), typeof(aic))
     VARModel(Matrix{T}(Y), p, Matrix{T}(B), Matrix{T}(U), Matrix{T}(Sigma),
-             T(aic), T(bic), T(hqic), varnames)
+             T(aic), T(bic), T(hqic), varnames, dates)
 end
 
 function Base.getproperty(m::VARModel, s::Symbol)
@@ -102,67 +105,68 @@ struct VARForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     # Optional raw bootstrap draws (reps × h × n) for consumers that must push
     # uncertainty through a linear map (e.g. favar_panel_forecast; #524).
     _draws::Union{Nothing,Array{T,3}}
+    dates::Union{Nothing,Vector{String}}
 end
 
-# Backward-compatible constructor (no draws)
+# Backward-compatible constructors (no draws / pre-#967 dates)
 VARForecast{T}(forecast, ci_lower, ci_upper, horizon, ci_method, conf_level, varnames) where {T} =
-    VARForecast{T}(forecast, ci_lower, ci_upper, horizon, ci_method, conf_level, varnames, nothing)
+    VARForecast{T}(forecast, ci_lower, ci_upper, horizon, ci_method, conf_level, varnames, nothing, nothing)
+
+VARForecast{T}(forecast, ci_lower, ci_upper, horizon, ci_method, conf_level, varnames, _draws) where {T} =
+    VARForecast{T}(forecast, ci_lower, ci_upper, horizon, ci_method, conf_level, varnames, _draws, nothing)
+
+function _sample_span_str(dates::Union{Nothing,Vector{String}}, offset::Int, T_obs::Int)
+    T_obs <= offset && return "—"
+    if dates !== nothing && length(dates) >= T_obs
+        return "$(dates[offset + 1]) – $(dates[T_obs])"
+    end
+    return "$(offset + 1) – $(T_obs)"
+end
 
 function Base.show(io::IO, fc::VARForecast{T}) where {T}
     n_vars = length(fc.varnames)
     has_ci = fc.ci_method != :none
-    ci_pct = has_ci ? round(Int, 100 * fc.conf_level) : 0
+    ci_pct = has_ci ? _ci_pct(fc.conf_level) : 0
 
-    spec = Any[
-        "Horizon"     fc.horizon;
-        "Variables"   n_vars;
-        "CI method"   string(fc.ci_method);
-        "Conf. level" has_ci ? "$(ci_pct)%" : "—"
+    left = Pair[
+        "Horizon"   => fc.horizon,
+        "Variables" => n_vars,
     ]
-    _pretty_table(io, spec;
-        title = "VAR Forecast",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
+    right = Pair[
+        "CI method"   => string(fc.ci_method),
+        "Conf. level" => has_ci ? "$(ci_pct)%" : "—",
+    ]
+    _estimation_header(io, "VAR Forecast", left, right)
 
-    # Per-variable forecast table
     for vi in 1:n_vars
-        data = Matrix{Any}(undef, fc.horizon, has_ci ? 4 : 2)
-        for h in 1:fc.horizon
-            data[h, 1] = h
-            data[h, 2] = _fmt(fc.forecast[h, vi])
-            if has_ci
-                data[h, 3] = _fmt(fc.ci_lower[h, vi])
-                data[h, 4] = _fmt(fc.ci_upper[h, vi])
-            end
-        end
-        labels = has_ci ?
-            ["h", "Forecast", "Lower $(ci_pct)%", "Upper $(ci_pct)%"] :
-            ["h", "Forecast"]
-        align = has_ci ? [:r, :r, :r, :r] : [:r, :r]
-        _pretty_table(io, data;
-            title = "$(fc.varnames[vi])",
-            column_labels = labels,
-            alignment = align,
-        )
+        _forecast_horizon_table(io, fc.varnames[vi], 1:fc.horizon, @view(fc.forecast[:, vi]);
+            lower = has_ci ? @view(fc.ci_lower[:, vi]) : nothing,
+            upper = has_ci ? @view(fc.ci_upper[:, vi]) : nothing,
+            conf_level = fc.conf_level,
+            digits = 4)
     end
 end
 
 function Base.show(io::IO, m::VARModel{T}) where {T}
     n = nvars(m)
-    spec = Any[
-        "Variables"    n;
-        "Lags"         m.p;
-        "Observations" size(m.Y, 1);
-        "AIC"          _fmt(m.aic; digits=2);
-        "BIC"          _fmt(m.bic; digits=2);
-        "HQIC"         _fmt(m.hqic; digits=2)
+    T_obs = size(m.Y, 1)
+    T_eff = effective_nobs(m)
+    logdet_S = logdet_safe(m.Sigma)
+    loglik_val = T_eff > 0 ?
+        -T(T_eff * n) / 2 * log(T(2π)) - T(T_eff) / 2 * logdet_S - T(T_eff * n) / 2 : zero(T)
+    left = Pair[
+        "Endogenous variables"  => join(m.varnames, ", "),
+        "Lags"                  => m.p,
+        "Sample (adjusted)"     => _sample_span_str(m.dates, m.p, T_obs),
+        "Included observations" => T_eff,
     ]
-    _pretty_table(io, spec;
-        title = "VAR($(m.p)) Model",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
+    right = Pair[
+        "Log-likelihood" => _fmt(loglik_val; digits=2),
+        "AIC"            => _fmt(m.aic; digits=2),
+        "BIC"            => _fmt(m.bic; digits=2),
+        "HQIC"           => _fmt(m.hqic; digits=2),
+    ]
+    _estimation_header(io, "VAR($(m.p)) Model", left, right)
 end
 
 # =============================================================================
@@ -372,11 +376,21 @@ function SignIdentifiedSet{T}(Q_draws, irf_draws, n_accepted::Integer, n_total::
 end
 
 function Base.show(io::IO, s::SignIdentifiedSet{T}) where {T}
-    println(io, "Sign-Identified Set")
-    println(io, "  Accepted draws: $(s.n_accepted) / $(s.n_total) ($(round(s.acceptance_rate * 100, digits=1))%)")
-    println(io, "  Variables: $(length(s.variables))")
+    if get(io, :compact, false)
+        print(io, "SignIdentifiedSet{$T}(accepted=$(s.n_accepted)/$(s.n_total), vars=$(length(s.variables)))")
+        return
+    end
+    spec = Any[
+        "Accepted draws"  "$(s.n_accepted) / $(s.n_total)";
+        "Acceptance rate" _fmt_pct(s.acceptance_rate; digits=1);
+        "Variables"       length(s.variables);
+    ]
     if s.n_accepted > 0
         H = size(s.irf_draws, 2)
-        println(io, "  IRF horizon: $H")
+        spec = vcat(spec, Any["IRF horizon" H])
     end
+    _pretty_table(io, spec;
+        title="Sign-Identified Set",
+        column_labels=["", ""],
+        alignment=[:l, :r])
 end

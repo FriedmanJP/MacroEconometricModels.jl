@@ -40,15 +40,19 @@ function plot_result(nr::NowcastResult{T};
                      groups::Union{Vector{Int},Nothing}=nothing,
                      group_names::Union{Vector{String},Nothing}=nothing,
                      variable_names::Union{Vector{String},Nothing}=nothing,
-                     dates::Union{Vector{String},Nothing}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      n_periods::Int=18) where {T}
+    eff_dates = dates !== nothing ? String[String(d) for d in dates] : nr.dates
     if view == :default
-        p = _plot_nowcast_default(nr; ncols=ncols, title=title, variable_names=variable_names)
+        p = _plot_nowcast_default(nr; ncols=ncols, title=title,
+                                  variable_names=variable_names,
+                                  dates=eff_dates, shade=shade)
     elseif view == :heatmap
         p = _plot_nowcast_heatmap(nr; title=title, groups=groups,
                                   group_names=group_names,
                                   variable_names=variable_names,
-                                  dates=dates,
+                                  dates=eff_dates,
                                   n_periods=n_periods)
     elseif view == :contributions
         p = _plot_nowcast_contributions(nr; title=title, ncols=ncols,
@@ -65,12 +69,32 @@ end
 # =============================================================================
 
 function _plot_nowcast_default(nr::NowcastResult{T}; ncols::Int=0, title::String="",
-                               variable_names::Union{Vector{String},Nothing}=nothing) where {T}
+                               variable_names::Union{Vector{String},Nothing}=nothing,
+                               dates::Union{Vector{String},Nothing}=nothing,
+                               shade::Union{AbstractVector,Nothing}=nothing) where {T}
     T_obs, n_vars = size(nr.X_sm)
     n_show = min(n_vars, 6)
     # Resolve display labels (#595)
     vlab(i) = (variable_names !== nothing && 1 <= i <= length(variable_names)) ?
               variable_names[i] : "Variable $i"
+
+    eff_dates = if dates !== nothing
+        length(dates) >= T_obs || throw(ArgumentError(
+            "dates length ($(length(dates))) must be >= T_obs ($T_obs)"))
+        String[String(d) for d in dates[1:T_obs]]
+    else
+        nothing
+    end
+    xs_hist = collect(1:T_obs)
+    x_ticks_hist = eff_dates === nothing ? "null" : _x_ticks_json(xs_hist, eff_dates)
+    regions_hist = _resolve_shade_regions(shade, xs_hist, eff_dates)
+    xlabel = eff_dates === nothing ? "Period" : "Date"
+
+    # Target panel extends to T_obs + 2 with nowcast & forecast
+    xs_tgt = collect(1:(T_obs + 2))
+    dlabels_tgt = eff_dates === nothing ? nothing : vcat(eff_dates, _extrapolate_forecast_dates(eff_dates, 2))
+    x_ticks_tgt = dlabels_tgt === nothing ? "null" : _x_ticks_json(xs_tgt, dlabels_tgt)
+    regions_tgt = _resolve_shade_regions(shade, xs_tgt, dlabels_tgt)
 
     panels = _PanelSpec[]
 
@@ -100,8 +124,11 @@ function _plot_nowcast_default(nr::NowcastResult{T}; ncols::Int=0, title::String
     ])
     data_json = _json_array_of_objects(rows)
     s_json = _series_json(["Smoothed", "Nowcast/Forecast"],
-                          [_PLOT_COLORS[1], _PLOT_COLORS[2]]; keys=["v1", "v2"])
-    js = _render_line_js(id, data_json, s_json; xlabel="Period", ylabel="Value")
+                          [_PLOT_SERIES[1], _PLOT_SERIES[2]]; keys=["v1", "v2"])
+    js = _render_line_js(id, data_json, s_json;
+                         regions_json=regions_tgt, x_ticks_json=x_ticks_tgt,
+                         integer_x=(eff_dates === nothing),
+                         xlabel=xlabel, ylabel="Value")
     push!(panels, _PanelSpec(id, ptitle, js))
 
     # Additional variable panels
@@ -117,9 +144,12 @@ function _plot_nowcast_default(nr::NowcastResult{T}; ncols::Int=0, title::String
             ])
         end
         data_v = _json_array_of_objects(rows_v)
-        s_v = _series_json(["Smoothed $(vlab(vi))"], [_PLOT_COLORS[mod1(vi, length(_PLOT_COLORS))]];
+        s_v = _series_json(["Smoothed $(vlab(vi))"], [_PLOT_SERIES[mod1(vi, length(_PLOT_SERIES))]];
                            keys=["v1"])
-        js_v = _render_line_js(id_v, data_v, s_v; xlabel="Period", ylabel="")
+        js_v = _render_line_js(id_v, data_v, s_v;
+                               regions_json=regions_hist, x_ticks_json=x_ticks_hist,
+                               integer_x=(eff_dates === nothing),
+                               xlabel=xlabel, ylabel="")
         push!(panels, _PanelSpec(id_v, vlab(vi), js_v))
     end
 
@@ -140,9 +170,12 @@ function _plot_nowcast_default(nr::NowcastResult{T}; ncols::Int=0, title::String
                 ])
             end
             data_f = _json_array_of_objects(rows_f)
-            s_f = _series_json(["Factor $fi"], [_PLOT_COLORS[mod1(fi + 2, length(_PLOT_COLORS))]];
+            s_f = _series_json(["Factor $fi"], [_PLOT_SERIES[mod1(fi + 2, length(_PLOT_SERIES))]];
                                keys=["v1"])
-            js_f = _render_line_js(id_f, data_f, s_f; xlabel="Period", ylabel="")
+            js_f = _render_line_js(id_f, data_f, s_f;
+                                   regions_json=regions_hist, x_ticks_json=x_ticks_hist,
+                                   integer_x=(eff_dates === nothing),
+                                   xlabel=xlabel, ylabel="")
             push!(panels, _PanelSpec(id_f, "Factor $fi", js_f))
         end
     end
@@ -338,7 +371,7 @@ function _plot_nowcast_contributions(nr::NowcastResult{T};
     keys_arr = String[]
     for g in 1:n_groups
         push!(names, g <= length(gnames) ? gnames[g] : "Block $g")
-        push!(colors, _PLOT_COLORS[mod1(g, length(_PLOT_COLORS))])
+        push!(colors, _PLOT_SERIES[mod1(g, length(_PLOT_SERIES))])
         push!(keys_arr, "g$g")
     end
     s_json = _series_json(names, colors; keys=keys_arr)
@@ -403,7 +436,7 @@ function _plot_news_releases(nn::NowcastNews{T}; title::String="") where {T}
         ])
     end
     data_json = _json_array_of_objects(rows)
-    s_json = _series_json(["News Impact"], [_PLOT_COLORS[1]]; keys=["impact"])
+    s_json = _series_json(["News Impact"], [_PLOT_SERIES[1]]; keys=["impact"])
 
     js = _render_bar_js(id, data_json, s_json; mode="grouped", orientation="h",
                         xlabel="Impact", ylabel="")
@@ -445,7 +478,7 @@ function _plot_news_groups(nn::NowcastNews{T}; title::String="") where {T}
     keys_arr = String[]
     for g in 1:n_groups
         push!(names, g <= length(nn.group_names) ? nn.group_names[g] : "Group $g")
-        push!(colors, _PLOT_COLORS[mod1(g, length(_PLOT_COLORS))])
+        push!(colors, _PLOT_SERIES[mod1(g, length(_PLOT_SERIES))])
         push!(keys_arr, "g$g")
     end
     s_json = _series_json(names, colors; keys=keys_arr)
@@ -472,7 +505,7 @@ function _plot_news_individual(nn::NowcastNews{T}; title::String="") where {T}
         ])
     end
     data_json = _json_array_of_objects(rows)
-    s_json = _series_json(["News Impact"], [_PLOT_COLORS[1]]; keys=["impact"])
+    s_json = _series_json(["News Impact"], [_PLOT_SERIES[1]]; keys=["impact"])
 
     # sorted_idx is largest-|impact| first; the y-band runs top→bottom, so the
     # largest impact sits at the top of the horizontal chart.
@@ -528,6 +561,8 @@ uncertainty bands (`nowcast ± z * se`) for selected series.
 function plot_result(r::GDFMNowcastResult{T};
                      vars=1:min(6, length(r.nowcast)),
                      conf_level::Real=DEFAULT_CI_MACRO,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0,
                      title::String="",
                      save_path::Union{Nothing,String}=nothing) where {T}
@@ -537,6 +572,15 @@ function plot_result(r::GDFMNowcastResult{T};
     var_idxs = _gdfm_resolve_vars(vars, r.varnames)
     z_val = T(_conf_z(lv))
     x_nc = T_r + r.horizon
+    eff_dates = if dates !== nothing
+        length(dates) >= T_r || throw(ArgumentError(
+            "dates length ($(length(dates))) must be >= T_r ($T_r)"))
+        String[String(d) for d in dates[1:T_r]]
+    elseif r.dates !== nothing && length(r.dates) >= T_r
+        String[String(d) for d in r.dates[1:T_r]]
+    else
+        nothing
+    end
 
     panels = _PanelSpec[]
     for vi in var_idxs
@@ -611,10 +655,29 @@ function plot_result(r::GDFMNowcastResult{T};
                 "\"color\":$(_json(_PLOT_SERIES[2])),\"alpha\":$(_PLOT_CI_ALPHA)}]"
         refs = "[{\"value\":$(_json(x_nc)),\"axis\":\"x\"," *
                "\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,3\"}]"
+        x_ticks_json = "null"
+        dlabels = nothing
+        if eff_dates !== nothing
+            dlabels = if r.horizon > 0
+                vcat(eff_dates, _extrapolate_forecast_dates(eff_dates, r.horizon)[end:end])
+            elseif x_nc < 1
+                vcat([string(x_nc)], eff_dates)
+            elseif T_r == 1 && x_nc == 1
+                nothing
+            else
+                eff_dates
+            end
+            if dlabels !== nothing && length(dlabels) == length(xs)
+                x_ticks_json = _x_ticks_json(xs, dlabels)
+            end
+        end
+        regions_json = _resolve_shade_regions(shade, xs, dlabels)
         js = _render_line_js(id, data_json, s_json;
                              bands_json=bands, ref_lines_json=refs,
-                             integer_x=(T_r > 1 || r.horizon != 0),
-                             xlabel="Period", ylabel=r.varnames[vi])
+                             regions_json=regions_json, x_ticks_json=x_ticks_json,
+                             integer_x=((T_r > 1 || r.horizon != 0) && x_ticks_json == "null"),
+                             xlabel=(x_ticks_json == "null" ? "Period" : "Date"),
+                             ylabel=r.varnames[vi])
         status = r.observed_mask[end, vi] ? "" : " [missing at T]"
         ptitle = "$(r.varnames[vi])$(status): $(_fmt(nc; digits=3)) (±$(_fmt(z_val * se; digits=3)))"
         push!(panels, _PanelSpec(id, ptitle, js))

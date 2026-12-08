@@ -38,7 +38,7 @@ end
     IO_CHECKSUMS[url] = bytes2hex(SHA.sha256(authentic))
     try
         tamper = (u, dest; kwargs...) -> (write(dest, b"tampered payload"); dest)
-        err = @test_throws ErrorException download_oecd(mktempdir();
+        err = @test_throws DataValidationError download_oecd(mktempdir();
                     version="v2016", years=[1995], fetch=tamper, verify=true)
         @test occursin(url, err.value.msg)          # error names the source URL
         @test occursin("mismatch", lowercase(err.value.msg))

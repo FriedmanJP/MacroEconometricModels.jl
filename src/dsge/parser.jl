@@ -64,7 +64,9 @@ Returns a `ModelSpec{Float64,NoAgents}` with callable residual functions
 `f(y_t, y_lag, y_lead, ε, θ) → scalar`.
 """
 macro dsge(block)
-    block.head == :block || error("@dsge requires a begin...end block")
+    block.head == :block || throw(SpecificationError(
+        "@dsge: expected a `begin ... end` model block, got `$(block.head)` — wrap declarations and equations in `@dsge begin ... end`.";
+        context="@dsge"))
     _dsge_impl(block)
 end
 
@@ -121,7 +123,9 @@ function _dsge_impl(block::Expr)
            length(stmt.args[1].args) >= 3
             third = stmt.args[1].args[3]
             if third isa Expr && (third.head === :ref || third.head === :call)
-                error("@dsge: '$label' is a reserved declaration label and cannot name an equation; rename the equation.")
+                throw(SpecificationError(
+                    "@dsge: `:$label` is a reserved declaration label and cannot name an equation — rename the equation to avoid collision.";
+                    context="@dsge"))
             end
         end
         if label === :parameters
@@ -165,20 +169,30 @@ function _dsge_impl(block::Expr)
         elseif label !== nothing
             # Unknown `name: LHS = RHS` is a named equation
             stmt isa Expr && stmt.head == :(=) ||
-                error("@dsge: unrecognized declaration :$label")
+                throw(SpecificationError(
+                    "@dsge: unrecognized declaration `:$label` — use `parameters:`, `endogenous:`, `exogenous:`, or write a named equation `name: LHS = RHS`.";
+                    context="@dsge"))
             push!(raw_eq_stmts, (label, stmt))
         elseif stmt isa Expr && stmt.head == :(=) && stmt.args[1] === :steady_state
             ss_body = stmt.args[2]
         elseif stmt isa Expr && stmt.head == :(=)
             push!(raw_eq_stmts, (nothing, stmt))
         else
-            error("@dsge: unrecognized statement: $stmt")
+            throw(SpecificationError(
+                "@dsge: unrecognized statement `$stmt` — write a valid declaration (`parameters:`, `endogenous:`, `exogenous:`) or equation `LHS = RHS`.";
+                context="@dsge"))
         end
     end
 
-    isempty(params) && error("@dsge: no parameters declared")
-    isempty(endog) && error("@dsge: no endogenous variables declared")
-    isempty(exog) && error("@dsge: no exogenous variables declared")
+    isempty(params) && throw(SpecificationError(
+        "@dsge: no parameters declared (0 found) — add a `parameters: ...` declaration.";
+        context="@dsge"))
+    isempty(endog) && throw(SpecificationError(
+        "@dsge: no endogenous variables declared (0 found) — add an `endogenous: ...` declaration.";
+        context="@dsge"))
+    isempty(exog) && throw(SpecificationError(
+        "@dsge: no exogenous variables declared (0 found) — add an `exogenous: ...` declaration.";
+        context="@dsge"))
 
     if bellman_util_ex isa QuoteNode && bellman_util_ex.value isa Expr &&
        bellman_cons_ex === nothing
@@ -194,14 +208,16 @@ function _dsge_impl(block::Expr)
         if length(candidates) == 1
             bellman_cons_ex = candidates[1]
         else
-            error("@dsge: utility: expression references $(candidates) — " *
-                  "need exactly one consumption symbol (or write utility: log(C))")
+            throw(SpecificationError(
+                "@dsge: `utility:` expression references $(length(candidates)) candidate variable(s) $(candidates) — reference exactly one consumption variable or write `utility: log(C)`.";
+                context="@dsge"))
         end
     end
     if bellman_cons_ex !== nothing &&
        !(bellman_cons_ex in endog) && !(bellman_cons_ex in bellman_ctrl_ex)
-        error("@dsge: utility: consumption :$bellman_cons_ex is not an " *
-              "endogenous or control variable (endog = $endog)")
+        throw(SpecificationError(
+            "@dsge: `utility:` consumption variable `:$bellman_cons_ex` is not in endogenous or controls (`endog = $endog`) — declare `:$bellman_cons_ex` in `endogenous:` or `controls:`.";
+            context="@dsge"))
     end
 
     raw_equations = Expr[]
@@ -226,7 +242,9 @@ function _dsge_impl(block::Expr)
             eq = Expr(:(=), lhs, rhs)
             def = _lhs_defines(lhs, endog)
             name = given_name
-            name in used_names && error("@dsge: duplicate equation name :$name")
+            name in used_names && throw(SpecificationError(
+                "@dsge: duplicate equation name `:$name` — give each named equation a unique label.";
+                context="@dsge"))
         end
         push!(used_names, name)
         push!(eq_names, name)
@@ -235,7 +253,9 @@ function _dsge_impl(block::Expr)
     end
 
     length(raw_equations) != length(endog) &&
-        error("@dsge: expected $(length(endog)) equations (one per endogenous variable), got $(length(raw_equations))")
+        throw(SpecificationError(
+            "@dsge: equation count mismatch — expected $(length(endog)) equations (one per endogenous variable), got $(length(raw_equations)); add or remove equations to square the system.";
+            context="@dsge"))
 
     for eq in raw_equations
         _reject_expectation_operator(eq)
@@ -272,13 +292,17 @@ function _dsge_impl(block::Expr)
         for aux_eq in aux_equations
             aux_name = aux_eq.args[1]
             aux_sym = aux_name isa Expr && aux_name.head == :ref ? aux_name.args[1] : aux_name
-            aux_sym isa Symbol || error("@dsge: augmentation produced unnamed identity")
+            aux_sym isa Symbol || throw(SpecificationError(
+                "@dsge: lag/lead augmentation produced unnamed auxiliary identity `$aux_name` — check deep lag/lead expressions.";
+                context="@dsge"))
             push!(eq_names, aux_sym)
             push!(eq_defines, aux_sym)
         end
 
         length(raw_equations) != length(endog) &&
-            error("@dsge: augmentation error — $(length(endog)) endogenous but $(length(raw_equations)) equations")
+            throw(SpecificationError(
+                "@dsge: lag/lead augmentation produced $(length(endog)) endogenous variables but $(length(raw_equations)) equations — verify deep lag/lead expressions.";
+                context="@dsge"))
     end
 
     aug_flag = needs_augmentation
@@ -501,7 +525,9 @@ function _extract_constraint_decls(stmt::Expr)
                    (arg.args[1] === :(>=) || arg.args[1] === :(<=))
                 push!(out, _constraint_from_cmp(arg, nothing))
             else
-                error("@dsge: cannot parse constraint in list: $arg")
+                throw(SpecificationError(
+                    "@dsge: cannot parse constraint `$arg` in constraint list — write `var[t] >= bound` or `var[t] <= bound`.";
+                    context="@dsge"))
             end
             first = false
         end
@@ -509,18 +535,24 @@ function _extract_constraint_decls(stmt::Expr)
         on = stmt.args[1]
         on isa Expr && on.head == :call && length(on.args) >= 3 &&
             on.args[1] === :(:) && on.args[2] === :constraint ||
-            error("@dsge: cannot parse constraint declaration: $stmt")
+            throw(SpecificationError(
+                "@dsge: cannot parse constraint declaration `$stmt` — write `constraint: var[t] >= bound` or `constraint: eqname = var[t] >= bound`.";
+                context="@dsge"))
         eqname = on.args[3]
-        eqname isa Symbol || error("@dsge: `constraint: <eqname> = var[t] >= bound` " *
-                                   "needs an equation name, got $eqname. " *
-                                   "For the default mapping write `constraint: var[t] >= bound`.")
+        eqname isa Symbol || throw(SpecificationError(
+            "@dsge: `constraint: <eqname> = var[t] >= bound` requires an equation name symbol, got `$eqname` — write `constraint: var[t] >= bound` or supply a valid equation name.";
+            context="@dsge"))
         rhs = _unwrap_eq_rhs(stmt.args[2])
         rhs isa Expr && rhs.head == :call && length(rhs.args) == 3 &&
             (rhs.args[1] === :(>=) || rhs.args[1] === :(<=)) ||
-            error("@dsge: `constraint: $eqname = ...` must be `var[t] >= bound` or `var[t] <= bound`")
+            throw(SpecificationError(
+                "@dsge: `constraint: $eqname = ...` has invalid comparison `$rhs` — write `var[t] >= bound` or `var[t] <= bound`.";
+                context="@dsge"))
         push!(out, _constraint_from_cmp(rhs, eqname))
     else
-        error("@dsge: cannot parse constraint declaration: $stmt")
+        throw(SpecificationError(
+            "@dsge: cannot parse constraint declaration `$stmt` — write `constraint: var[t] >= bound` or `constraint: eqname = var[t] >= bound`.";
+            context="@dsge"))
     end
     return out
 end
@@ -546,7 +578,9 @@ function _constraint_lhs_var(lhs)
        lhs.args[1] isa Symbol && lhs.args[2] === :t
         return lhs.args[1]::Symbol
     end
-    error("@dsge: constraint LHS must be var[t], got: $lhs")
+    throw(SpecificationError(
+        "@dsge: constraint LHS must be `var[t]`, got `$lhs` — index the constrained variable at `[t]`.";
+        context="@dsge"))
 end
 
 """
@@ -560,20 +594,23 @@ function _resolve_constraint_equation(var::Symbol, on::Union{Nothing,Symbol},
                                       eq_defines::Vector{<:Union{Nothing,Symbol}})
     if on !== nothing
         idx = findfirst(==(on), eq_names)
-        idx === nothing && error("@dsge: constraint on :$on: no equation named :$on. " *
-                                 "Write `constraint: $on = $var[t] >= bound` with a declared name.")
+        idx === nothing && throw(SpecificationError(
+            "@dsge: constraint on `:$on` found no equation named `:$on` — write `constraint: $on = $var[t] >= bound` with a declared equation name.";
+            context="@dsge"))
         return idx
     end
     idxs = findall(d -> d === var, eq_defines)
     if length(idxs) == 1
         return idxs[1]
     elseif isempty(idxs)
-        error("@dsge: no equation defines :$var. Name the defining equation " *
-              "(e.g. `taylor: $var[t] = ...`) or write `constraint: <eqname> = $var[t] >= bound`.")
+        throw(SpecificationError(
+            "@dsge: no equation defines `:$var` — name the defining equation (e.g. `taylor: $var[t] = ...`) or write `constraint: <eqname> = $var[t] >= bound`.";
+            context="@dsge"))
     else
         names = eq_names[idxs]
-        error("@dsge: $(length(idxs)) equations define :$var ($(join(names, ", "))). " *
-              "Disambiguate with `constraint: <eqname> = $var[t] >= bound`.")
+        throw(SpecificationError(
+            "@dsge: $(length(idxs)) equations define `:$var` ($(join(names, ", "))) — disambiguate with `constraint: <eqname> = $var[t] >= bound`.";
+            context="@dsge"))
     end
 end
 
@@ -587,12 +624,15 @@ function _constraint_binding_exprs(constraint_decls::Vector{_ConstraintDecl},
     for c in constraint_decls
         idx = _resolve_constraint_equation(c.variable, c.on, eq_names, eq_defines)
         if haskey(used, idx)
-            error("@dsge: constraints on :$(used[idx]) and :$(c.variable) both replace " *
-                  "equation :$(eq_names[idx])")
+            throw(SpecificationError(
+                "@dsge: constraints on `:$(used[idx])` and `:$(c.variable)` both replace equation `:$(eq_names[idx])` — assign each constraint to a distinct equation.";
+                context="@dsge"))
         end
         used[idx] = c.variable
         var_idx = findfirst(==(c.variable), endog)
-        var_idx === nothing && error("@dsge: constraint variable :$(c.variable) is not endogenous")
+        var_idx === nothing && throw(SpecificationError(
+            "@dsge: constraint variable `:$(c.variable)` is not an endogenous variable — declare it in `endogenous:`.";
+            context="@dsge"))
         bind_fn = :((y_t, y_lag, y_lead, epsilon, theta) -> y_t[$var_idx] - $(c.bound))
         bind_expr = Expr(:(=), Expr(:ref, c.variable, :t), c.bound)
         binding[idx] = :(NamedEquation($(QuoteNode(eq_names[idx])), $(QuoteNode(c.variable)),
@@ -620,7 +660,9 @@ function _extract_parameters!(stmt::Expr, params::Vector{Symbol}, defaults::Dict
     # Unwrap block wrapper if present: (block LineNumberNode value)
     if rhs isa Expr && rhs.head == :block
         inner_stmts = filter(a -> !(a isa LineNumberNode), rhs.args)
-        length(inner_stmts) == 1 || error("@dsge: malformed parameter declaration")
+        length(inner_stmts) == 1 || throw(SpecificationError(
+            "@dsge: malformed `parameters:` declaration (got $(length(inner_stmts)) statements in RHS block) — use `parameters: name = value, ...`.";
+            context="@dsge"))
         rhs = inner_stmts[1]
     end
 
@@ -655,7 +697,9 @@ function _collect_param_chain!(name::Symbol, rhs, params::Vector{Symbol}, defaul
             defaults[name] = value
             _collect_param_chain!(next_name, rest, params, defaults)
         else
-            error("@dsge: cannot parse parameter declaration for $name")
+            throw(SpecificationError(
+                "@dsge: cannot parse parameter declaration for `$name` (`$rhs`) — use `parameters: $name = value, ...`.";
+                context="@dsge"))
         end
     else
         # Terminal case: rhs is just a value
@@ -675,9 +719,13 @@ function _extract_linear_value(stmt::Expr)
         val = stmt.args[3]
         val === true && return true
         val === false && return false
-        error("@dsge: linear declaration must be `linear: true` or `linear: false`, got: $val")
+        throw(SpecificationError(
+            "@dsge: `linear:` declaration must be `true` or `false`, got `$val` — write `linear: true` or `linear: false`.";
+            context="@dsge"))
     end
-    error("@dsge: cannot parse linear declaration: $stmt")
+    throw(SpecificationError(
+        "@dsge: cannot parse `linear:` declaration `$stmt` — write `linear: true` or `linear: false`.";
+        context="@dsge"))
 end
 
 """
@@ -702,7 +750,9 @@ function _extract_names(stmt::Expr)
             push!(names, stmt.args[i]::Symbol)
         end
     else
-        error("@dsge: cannot extract names from: $stmt")
+        throw(SpecificationError(
+            "@dsge: cannot extract variable names from `$stmt` — write a comma-separated list like `endogenous: y, k`.";
+            context="@dsge"))
     end
     return names
 end
@@ -819,7 +869,9 @@ function _extract_varnames(stmt::Expr)
             push!(raw, stmt.args[i])
         end
     else
-        error("@dsge: cannot extract varnames from: $stmt")
+        throw(SpecificationError(
+            "@dsge: cannot extract `varnames:` from `$stmt` — write a comma-separated list of symbols or strings.";
+            context="@dsge"))
     end
     names = String[]
     for v in raw
@@ -828,7 +880,9 @@ function _extract_varnames(stmt::Expr)
         elseif v isa Symbol
             push!(names, string(v))
         else
-            error("@dsge: varnames entries must be symbols or strings, got $v")
+            throw(SpecificationError(
+                "@dsge: `varnames:` entries must be symbols or strings, got `$v` ($(typeof(v))) — pass quoted strings or bare identifiers.";
+                context="@dsge"))
         end
     end
     return names
@@ -839,7 +893,9 @@ const _VALID_HORIZON = (:infinite, :finite, :ages, :perpetual_youth)
 
 function _validate_clock_horizon(label::Symbol, val::Symbol)
     allowed = label === :clock ? _VALID_CLOCK : _VALID_HORIZON
-    val in allowed || error("@dsge: $label must be $(join(allowed, ", ")), got :$val")
+    val in allowed || throw(SpecificationError(
+        "@dsge: `$label` must be one of $(join(allowed, ", ")), got `:$val` — choose a supported option.";
+        context="@dsge"))
     return val
 end
 
@@ -854,7 +910,9 @@ an `IRDecl` for a later compile.
 function _extract_clock_horizon_flag(stmt::Expr, label::Symbol)
     if stmt.head == :call && length(stmt.args) >= 3 && stmt.args[1] === :(:)
         val = stmt.args[3]
-        val isa Symbol || error("@dsge: $label declaration must be a symbol, got: $val")
+        val isa Symbol || throw(SpecificationError(
+            "@dsge: `$label` declaration must be a symbol, got `$val` — write e.g. `$label: $(label === :clock ? :discrete : :infinite)`.";
+            context="@dsge"))
         return _validate_clock_horizon(label, val)
     end
     # `horizon: ages, J = 60, retire = 45` → (= (tuple (call : horizon ages) J) ...)
@@ -863,11 +921,15 @@ function _extract_clock_horizon_flag(stmt::Expr, label::Symbol)
         if first isa Expr && first.head == :call && length(first.args) >= 3 &&
            first.args[1] === :(:) && first.args[2] === label
             val = first.args[3]
-            val isa Symbol || error("@dsge: $label declaration must be a symbol, got: $val")
+            val isa Symbol || throw(SpecificationError(
+                "@dsge: `$label` declaration must be a symbol, got `$val` — write e.g. `$label: $(label === :clock ? :discrete : :infinite)`.";
+                context="@dsge"))
             return _validate_clock_horizon(label, val)
         end
     end
-    error("@dsge: cannot parse $label declaration: $stmt")
+    throw(SpecificationError(
+        "@dsge: cannot parse `$label` declaration `$stmt` — write `$label: <symbol>`.";
+        context="@dsge"))
 end
 
 function _equation_timing(eq::Expr, endog::Vector{Symbol})
@@ -895,7 +957,9 @@ Error if `ex` contains the removed `E[t](...)` call form. A bare endogenous
 function _reject_expectation_operator(ex)
     _walk_expr(ex) do node
         if _is_expectation_operator(node)
-            error("@dsge: E[t](...) was removed; write the lead directly (x[t+1] is E_t x_{t+1})")
+            throw(SpecificationError(
+                "@dsge: explicit expectation operator `E[t](...)` is not supported (found `$node`) — write leads directly as `x[t+1]`.";
+                context="@dsge"))
         end
     end
     return nothing

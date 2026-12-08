@@ -29,9 +29,11 @@ struct ParameterTransform{T<:AbstractFloat}
     upper::Vector{T}
 
     function ParameterTransform{T}(lower::Vector{T}, upper::Vector{T}) where {T<:AbstractFloat}
-        @assert length(lower) == length(upper) "lower and upper must have same length"
+        length(lower) == length(upper) || throw(DimensionMismatch(
+            "ParameterTransform: lower bound length ($(length(lower))) must equal upper bound length ($(length(upper))) — supply matching bound vectors."))
         for i in eachindex(lower)
-            @assert lower[i] < upper[i] || (isinf(lower[i]) && isinf(upper[i])) "lower[$i] must be < upper[$i]"
+            (lower[i] < upper[i] || (isinf(lower[i]) && isinf(upper[i]))) || throw(ArgumentError(
+                "ParameterTransform: lower[$i]=$(lower[i]) must be strictly less than upper[$i]=$(upper[i]) — supply a non-empty parameter interval."))
         end
         new{T}(lower, upper)
     end

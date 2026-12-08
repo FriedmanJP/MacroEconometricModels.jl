@@ -299,4 +299,36 @@ end
         @test_throws ArgumentError estimate_star(fill(1.0, 100), 1)  # zero-variance s
         @test_throws ArgumentError star_linearity_test(y, 0)
     end
+
+    @testset "RPT-03 Nonlinear display, _yesno booleans, and dates propagation" begin
+        rng = Xoshiro(9734)
+        y = _sim_lstar(n=200, seed=5)
+        dates_vec = ["$(1970 + div(t - 1, 4))Q$(mod1(t, 4))" for t in 1:length(y)]
+        ts = TimeSeriesData(y; varname="y", dates=dates_vec)
+
+        ms = estimate_star(ts, 1; type=:lstr1)
+        @test ms.dates == dates_vec
+        s_star = sprint(show, ms)
+        @test occursin("Sample (adjusted)", s_star)
+        @test occursin("1970Q2 – 2019Q4", s_star)
+        @test occursin(r"\bYes\b|\bNo\b", s_star)
+        @test !occursin(r"\b(true|false)\b", s_star)
+
+        mt = estimate_setar(ts, 1)
+        @test mt.dates == dates_vec
+        @test occursin("1970Q2 – 2019Q4", sprint(show, mt))
+
+        mms = estimate_ms_ar(ts, 1)
+        @test mms.dates == dates_vec
+        s_ms = sprint(show, mms)
+        @test occursin("1970Q2 – 2019Q4", s_ms)
+        @test !occursin(r"\b(true|false)\b", s_ms)
+
+        f_ms = forecast(mms, 4; reps=40, rng=rng)
+        @test occursin("Std.Err.", sprint(show, f_ms))
+        f_st = forecast(ms, 4; reps=40, rng=rng)
+        @test occursin("68% Lower", sprint(show, f_st))
+        f_th = forecast(mt, 4; reps=40, rng=rng)
+        @test occursin("68% Lower", sprint(show, f_th))
+    end
 end

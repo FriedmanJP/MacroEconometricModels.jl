@@ -39,14 +39,14 @@ For CCF results (when `r.ccf` is populated), a single cross-correlation bar char
 function plot_result(r::ACFResult{T};
                      title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
-    ci_refs = "[{\"value\":$(_json(r.ci)),\"color\":\"#d62728\",\"dash\":\"5,4\"},{\"value\":$(_json(-r.ci)),\"color\":\"#d62728\",\"dash\":\"5,4\"}]"
+    ci_refs = "[{\"value\":$(_json(r.ci)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,4\"},{\"value\":$(_json(-r.ci)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,4\"}]"
 
     if r.ccf !== nothing
         # CCF plot — single panel
         id = _next_plot_id("ccf")
         data_json = _acf_bar_data_json(r.lags, r.ccf)
         js = _render_vbar_js(id, data_json;
-                             bar_color=_PLOT_COLORS[1],
+                             bar_color=_PLOT_SERIES[1],
                              ref_lines_json=ci_refs, integer_x=true,
                                      xlabel="Lag", ylabel="CCF")
         panels = [_PanelSpec(id, "Cross-Correlation Function", js)]
@@ -64,7 +64,7 @@ function plot_result(r::ACFResult{T};
             id_acf = _next_plot_id("acf")
             data_acf = _acf_bar_data_json(r.lags, r.acf)
             js_acf = _render_vbar_js(id_acf, data_acf;
-                                     bar_color=_PLOT_COLORS[1],
+                                     bar_color=_PLOT_SERIES[1],
                                      ref_lines_json=ci_refs, integer_x=true,
                                      xlabel="Lag", ylabel="ACF")
             push!(panels, _PanelSpec(id_acf, "Autocorrelation", js_acf))
@@ -76,7 +76,7 @@ function plot_result(r::ACFResult{T};
             id_pacf = _next_plot_id("pacf")
             data_pacf = _acf_bar_data_json(r.lags, r.pacf)
             js_pacf = _render_vbar_js(id_pacf, data_pacf;
-                                      bar_color=_PLOT_COLORS[2],
+                                      bar_color=_PLOT_SERIES[2],
                                       ref_lines_json=ci_refs, integer_x=true,
                                      xlabel="Lag", ylabel="PACF")
             push!(panels, _PanelSpec(id_pacf, "Partial Autocorrelation", js_pacf))
@@ -87,7 +87,7 @@ function plot_result(r::ACFResult{T};
             id_acf = _next_plot_id("acf")
             data_acf = _acf_bar_data_json(r.lags, r.acf)
             js_acf = _render_vbar_js(id_acf, data_acf;
-                                     bar_color=_PLOT_COLORS[1],
+                                     bar_color=_PLOT_SERIES[1],
                                      ref_lines_json=ci_refs, integer_x=true,
                                      xlabel="Lag", ylabel="ACF")
             push!(panels, _PanelSpec(id_acf, "Autocorrelation", js_acf))
@@ -145,8 +145,8 @@ function plot_result(r::SpectralDensityResult{T};
 
     series_label = log_scale ? "Log Spectral Density" : "Spectral Density"
     ylabel = log_scale ? "log₁₀ Spectral Density" : "Spectral Density"
-    s_json = _series_json([series_label], [_PLOT_COLORS[1]]; keys=["density"])
-    bands = "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\",\"color\":\"$(_PLOT_COLORS[1])\",\"alpha\":$(_PLOT_CI_ALPHA)}]"
+    s_json = _series_json([series_label], [_PLOT_SERIES[1]]; keys=["density"])
+    bands = "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\",\"color\":\"$(_PLOT_SERIES[1])\",\"alpha\":$(_PLOT_CI_ALPHA)}]"
 
     js = _render_line_js(id, data_json, s_json;
                          bands_json=bands,
@@ -194,7 +194,7 @@ function plot_result(r::CrossSpectrumResult{T};
     # Panel 1: Coherence
     id_coh = _next_plot_id("coh")
     data_coh = _cross_spectrum_data_json(r.freq, r.coherence; key="coh")
-    s_coh = _series_json(["Squared Coherence"], [_PLOT_COLORS[1]]; keys=["coh"])
+    s_coh = _series_json(["Squared Coherence"], [_PLOT_SERIES[1]]; keys=["coh"])
     js_coh = _render_line_js(id_coh, data_coh, s_coh;
                              xlabel="Frequency (radians)", ylabel="Coherence")
     push!(panels, _PanelSpec(id_coh, "Squared Coherence", js_coh))
@@ -202,7 +202,7 @@ function plot_result(r::CrossSpectrumResult{T};
     # Panel 2: Phase
     id_ph = _next_plot_id("phase")
     data_ph = _cross_spectrum_data_json(r.freq, r.phase; key="phase")
-    s_ph = _series_json(["Phase"], [_PLOT_COLORS[2]]; keys=["phase"])
+    s_ph = _series_json(["Phase"], [_PLOT_SERIES[2]]; keys=["phase"])
     refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
     js_ph = _render_line_js(id_ph, data_ph, s_ph;
                             ref_lines_json=refs,
@@ -235,7 +235,7 @@ function plot_result(r::TransferFunctionResult{T};
     # Panel 1: Gain
     id_gain = _next_plot_id("tfgain")
     data_gain = _cross_spectrum_data_json(r.freq, r.gain; key="gain")
-    s_gain = _series_json(["Gain"], [_PLOT_COLORS[1]]; keys=["gain"])
+    s_gain = _series_json(["Gain"], [_PLOT_SERIES[1]]; keys=["gain"])
     js_gain = _render_line_js(id_gain, data_gain, s_gain;
                               xlabel="Frequency (radians)", ylabel="Gain")
     push!(panels, _PanelSpec(id_gain, "Gain (Amplitude)", js_gain))
@@ -243,7 +243,7 @@ function plot_result(r::TransferFunctionResult{T};
     # Panel 2: Phase
     id_ph = _next_plot_id("tfphase")
     data_ph = _cross_spectrum_data_json(r.freq, r.phase; key="phase")
-    s_ph = _series_json(["Phase"], [_PLOT_COLORS[2]]; keys=["phase"])
+    s_ph = _series_json(["Phase"], [_PLOT_SERIES[2]]; keys=["phase"])
     refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
     js_ph = _render_line_js(id_ph, data_ph, s_ph;
                             ref_lines_json=refs,
@@ -315,7 +315,7 @@ function _gdfm_irf_panels(
 )
     H = size(irf_slice, 1)
     xs = collect(0:(H - 1))
-    zero_ref = "[{\"value\":0,\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"}]"
+    zero_ref = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
     panels = _PanelSpec[]
     for vi in var_idxs
         id = _next_plot_id(prefix)
@@ -381,7 +381,7 @@ function plot_result(m::FHLZModel{T};
     elseif view === :innovations || view === :factors
         xs = collect((offset + 1):T_obs)
         n_show = min(m.q, 6)
-        zero_ref = "[{\"value\":0,\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"}]"
+        zero_ref = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
         panels = _PanelSpec[]
         for k in 1:n_show
             id = _next_plot_id("fhlz_inn")
@@ -482,7 +482,7 @@ function plot_result(m::CointegratedGDFM{T};
     elseif view === :idiosyncratic
         var_idxs = _gdfm_resolve_vars(vars, m.varnames)
         xs = collect(1:T_obs)
-        zero_ref = "[{\"value\":0,\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"}]"
+        zero_ref = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
         panels = _gdfm_comparison_panels(
             "gdfmi1_id", xs, m.idiosyncratic, nothing, var_idxs, m.varnames,
             vi -> "$(m.varnames[vi]) idiosyncratic", "";

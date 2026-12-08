@@ -1100,11 +1100,11 @@ function _solve_kronecker_sylvester(f_c::Matrix{T}, f_f::Matrix{T},
         @warn "Generalized-Schur Sylvester solve $detail (min pivot $(info.min_pivot)); " *
               "order-$order perturbation coefficients may be inaccurate. The Sylvester equation " *
               "is singular when a generalized eigenvalue of (f_c, f_f) equals an order-$order " *
-              "product of eigenvalues of the transition matrix." maxlog = 1
+              "product of eigenvalues of the transition matrix."
         return X === nothing ? (total <= 5000 ? dense_solve() : gmres_solve()) : X
     end
 
     @warn "Generalized-Schur Sylvester solve $detail; falling back to the " *
-          "$(total <= 5000 ? ":dense" : ":gmres") path for the order-$order coefficients." maxlog = 1
+          "$(total <= 5000 ? ":dense" : ":gmres") path for the order-$order coefficients."
     return total <= 5000 ? dense_solve() : gmres_solve()
 end

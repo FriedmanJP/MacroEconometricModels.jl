@@ -53,6 +53,8 @@ First-Difference (FD), Between, or Correlated Random Effects (CRE).
   (`nothing` unless `absorb` was used): `absorb` (dimension names), `n_absorbed`,
   `n_levels`, `n_components`, `marginal`, `n_absorbed_cluster`, `converged`,
   `iterations`, `sweeps`, `change`, `tol`, `accel`
+- `omitted::Vector{Bool}` — collinearity-omitted regressor flags
+- `depvar::String` — dependent variable name
 
 # References
 - Baltagi, B. H. (2021). *Econometric Analysis of Panel Data*. 6th ed. Springer.
@@ -94,10 +96,13 @@ struct PanelRegModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     ar1_rho::Union{Nothing,T,Vector{T}}
     # HDFE absorption diagnostics (T272, #371); `nothing` unless `absorb` was used.
     hdfe::Union{Nothing,NamedTuple}
+    # Collinearity-omitted regressor flags (#980).
+    omitted::Vector{Bool}
+    # Dependent variable name (#972).
+    depvar::String
 end
 
-# Back-compatible arity: every pre-HDFE construction site omits the trailing
-# `hdfe` field, which defaults to `nothing`.
+# Back-compatible arity: pre-HDFE (29-arg), pre-#980 (30-arg), pre-#972 (31-arg) call sites.
 PanelRegModel{T}(beta, vcov_mat, residuals, fitted, y, X,
                  r2_within, r2_between, r2_overall, sigma_u, sigma_e, rho, theta,
                  f_stat, f_pval, loglik, aic, bic, varnames, method, twoway,
@@ -107,7 +112,29 @@ PanelRegModel{T}(beta, vcov_mat, residuals, fitted, y, X,
                      r2_within, r2_between, r2_overall, sigma_u, sigma_e, rho, theta,
                      f_stat, f_pval, loglik, aic, bic, varnames, method, twoway,
                      cov_type, n_obs, n_groups, n_periods_avg, group_effects, data,
-                     dynamic_diagnostics, ar1_rho, nothing)
+                     dynamic_diagnostics, ar1_rho, nothing, fill(false, length(beta)), "y")
+
+PanelRegModel{T}(beta, vcov_mat, residuals, fitted, y, X,
+                 r2_within, r2_between, r2_overall, sigma_u, sigma_e, rho, theta,
+                 f_stat, f_pval, loglik, aic, bic, varnames, method, twoway,
+                 cov_type, n_obs, n_groups, n_periods_avg, group_effects, data,
+                 dynamic_diagnostics, ar1_rho, hdfe) where {T<:AbstractFloat} =
+    PanelRegModel{T}(beta, vcov_mat, residuals, fitted, y, X,
+                     r2_within, r2_between, r2_overall, sigma_u, sigma_e, rho, theta,
+                     f_stat, f_pval, loglik, aic, bic, varnames, method, twoway,
+                     cov_type, n_obs, n_groups, n_periods_avg, group_effects, data,
+                     dynamic_diagnostics, ar1_rho, hdfe, fill(false, length(beta)), "y")
+
+PanelRegModel{T}(beta, vcov_mat, residuals, fitted, y, X,
+                 r2_within, r2_between, r2_overall, sigma_u, sigma_e, rho, theta,
+                 f_stat, f_pval, loglik, aic, bic, varnames, method, twoway,
+                 cov_type, n_obs, n_groups, n_periods_avg, group_effects, data,
+                 dynamic_diagnostics, ar1_rho, hdfe, omitted) where {T<:AbstractFloat} =
+    PanelRegModel{T}(beta, vcov_mat, residuals, fitted, y, X,
+                     r2_within, r2_between, r2_overall, sigma_u, sigma_e, rho, theta,
+                     f_stat, f_pval, loglik, aic, bic, varnames, method, twoway,
+                     cov_type, n_obs, n_groups, n_periods_avg, group_effects, data,
+                     dynamic_diagnostics, ar1_rho, hdfe, omitted, "y")
 
 # =============================================================================
 # PanelIVModel — Panel IV
@@ -146,6 +173,7 @@ Panel instrumental-variables regression model (FE-IV, RE-IV, FD-IV, Hausman-Tayl
 - `n_obs::Int` — number of observations
 - `n_groups::Int` — number of groups
 - `data::PanelData{T}` — original panel data
+- `depvar::String` — dependent variable name
 
 # References
 - Baltagi, B. H. (2021). *Econometric Analysis of Panel Data*. 6th ed. Springer.
@@ -179,7 +207,21 @@ struct PanelIVModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     n_obs::Int
     n_groups::Int
     data::PanelData{T}
+    depvar::String
 end
+
+PanelIVModel{T}(beta, vcov_mat, residuals, fitted, y, X, Z,
+                r2_within, r2_between, r2_overall, sigma_u, sigma_e, rho,
+                first_stage_f, sargan_stat, sargan_pval,
+                cragg_donald_f, kleibergen_paap_f, stock_yogo_10pct,
+                varnames, endog_names, instrument_names,
+                method, cov_type, n_obs, n_groups, data) where {T<:AbstractFloat} =
+    PanelIVModel{T}(beta, vcov_mat, residuals, fitted, y, X, Z,
+                    r2_within, r2_between, r2_overall, sigma_u, sigma_e, rho,
+                    first_stage_f, sargan_stat, sargan_pval,
+                    cragg_donald_f, kleibergen_paap_f, stock_yogo_10pct,
+                    varnames, endog_names, instrument_names,
+                    method, cov_type, n_obs, n_groups, data, "y")
 
 # =============================================================================
 # PanelLogitModel — Panel Logit
@@ -211,6 +253,7 @@ Panel logistic regression model (pooled, FE conditional, RE, CRE).
 - `n_obs::Int` — number of observations
 - `n_groups::Int` — number of groups
 - `data::PanelData{T}` — original panel data
+- `depvar::String` — dependent variable name
 
 # References
 - Chamberlain, G. (1980). *Review of Economic Studies* 47(1), 225-238.
@@ -237,7 +280,15 @@ struct PanelLogitModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     n_obs::Int
     n_groups::Int
     data::PanelData{T}
+    depvar::String
 end
+
+PanelLogitModel{T}(beta, vcov_mat, y, X, fitted, loglik, loglik_null,
+                   pseudo_r2, aic, bic, sigma_u, rho, varnames, method,
+                   cov_type, converged, iterations, n_obs, n_groups, data) where {T<:AbstractFloat} =
+    PanelLogitModel{T}(beta, vcov_mat, y, X, fitted, loglik, loglik_null,
+                       pseudo_r2, aic, bic, sigma_u, rho, varnames, method,
+                       cov_type, converged, iterations, n_obs, n_groups, data, "y")
 
 # =============================================================================
 # PanelProbitModel — Panel Probit (identical structure to PanelLogitModel)
@@ -273,7 +324,15 @@ struct PanelProbitModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     n_obs::Int
     n_groups::Int
     data::PanelData{T}
+    depvar::String
 end
+
+PanelProbitModel{T}(beta, vcov_mat, y, X, fitted, loglik, loglik_null,
+                    pseudo_r2, aic, bic, sigma_u, rho, varnames, method,
+                    cov_type, converged, iterations, n_obs, n_groups, data) where {T<:AbstractFloat} =
+    PanelProbitModel{T}(beta, vcov_mat, y, X, fitted, loglik, loglik_null,
+                        pseudo_r2, aic, bic, sigma_u, rho, varnames, method,
+                        cov_type, converged, iterations, n_obs, n_groups, data, "y")
 
 # =============================================================================
 # PanelTestResult — Specification tests
@@ -308,7 +367,7 @@ StatsAPI.vcov(m::PanelRegModel) = m.vcov_mat
 StatsAPI.residuals(m::PanelRegModel) = m.residuals
 StatsAPI.predict(m::PanelRegModel) = m.fitted
 StatsAPI.nobs(m::PanelRegModel) = m.n_obs
-StatsAPI.dof(m::PanelRegModel) = length(m.beta)
+StatsAPI.dof(m::PanelRegModel) = isempty(m.omitted) ? length(m.beta) : count(.!m.omitted)
 StatsAPI.loglikelihood(m::PanelRegModel) = m.loglik
 StatsAPI.aic(m::PanelRegModel) = m.aic
 StatsAPI.bic(m::PanelRegModel) = m.bic
@@ -318,8 +377,9 @@ StatsAPI.r2(m::PanelRegModel) = m.r2_within
 function StatsAPI.dof_residual(m::PanelRegModel)
     # HDFE absorption reports the exact rank of the dummy design (one-way: G;
     # two-way: G₁+G₂−components), which subsumes the `n_groups` shortcut.
-    m.hdfe !== nothing && return m.n_obs - length(m.beta) - m.hdfe.n_absorbed
-    m.n_obs - length(m.beta) - (m.method == :fe ? m.n_groups : 0)
+    k_eff = StatsAPI.dof(m)
+    m.hdfe !== nothing && return m.n_obs - k_eff - m.hdfe.n_absorbed
+    m.n_obs - k_eff - (m.method == :fe ? m.n_groups : 0)
 end
 
 function StatsAPI.stderror(m::PanelRegModel{T}) where {T}
@@ -420,10 +480,128 @@ function StatsAPI.confint(m::PanelProbitModel{T}; level::Real=DEFAULT_CI_MICRO) 
 end
 
 # =============================================================================
+# Shared Panel Display Helpers (RPT-02 / #972)
+# =============================================================================
+
+"""Format time span of a `PanelData` container (`t_min – t_max`), guarded for empty data."""
+function _panel_sample_span(pd::PanelData)
+    isempty(pd.time_id) && return "—"
+    t_min, t_max = extrema(pd.time_id)
+    return "$(t_min) – $(t_max)"
+end
+
+"""Compute min / avg / max observations per group from `pd.group_id` (guarded if empty)."""
+function _panel_obs_per_group(pd::PanelData, n_obs::Int, n_groups::Int)
+    if isempty(pd.group_id)
+        n_groups > 0 || return "—"
+        avg_str = _fmt(float(n_obs) / float(n_groups); digits=1)
+        return "— / $(avg_str) / —"
+    end
+    counts = Dict{Int,Int}()
+    for g in pd.group_id
+        counts[g] = get(counts, g, 0) + 1
+    end
+    vals = values(counts)
+    g_min, g_max = extrema(vals)
+    g_avg = mean(vals)
+    return "$(g_min) / $(_fmt(g_avg; digits=1)) / $(g_max)"
+end
+
+"""Compute joint Wald F-statistic `(df1, df2, f_stat, f_pval)` for `PanelIVModel`."""
+function _panel_iv_f_stat(m::PanelIVModel{T}) where {T}
+    k = length(m.beta)
+    df2 = m.cov_type == :ols ? max(dof_residual(m), 1) : max(m.n_groups - 1, 1)
+    k == 0 && return (0, df2, zero(T), one(T))
+    f_stat = try
+        T(dot(m.beta, robust_inv(m.vcov_mat) * m.beta) / k)
+    catch
+        T(NaN)
+    end
+    if isfinite(f_stat)
+        f_stat = max(f_stat, zero(T))
+        f_pval = T(1 - cdf(FDist(k, df2), f_stat))
+        return (k, df2, f_stat, f_pval)
+    end
+    return (k, df2, T(NaN), T(NaN))
+end
+
+"""Compute joint LR or Wald χ² test `(label, stat, pval)` for panel Logit/Probit."""
+function _panel_binary_joint_test(m::Union{PanelLogitModel{T},PanelProbitModel{T}}) where {T}
+    slope_idx = findall(v -> _display_intercept(v) != _INTERCEPT_LABEL, m.varnames)
+    df_chi = length(slope_idx)
+    if df_chi == 0
+        return ("Wald χ²(0)", zero(T), one(T))
+    elseif m.cov_type == :ols && isfinite(m.loglik) && isfinite(m.loglik_null)
+        chi2 = max(T(2) * (m.loglik - m.loglik_null), zero(T))
+        pval = T(1 - cdf(Chisq(df_chi), chi2))
+        return ("LR χ²($df_chi)", chi2, pval)
+    else
+        b_s = m.beta[slope_idx]
+        V_s = m.vcov_mat[slope_idx, slope_idx]
+        chi2 = try
+            T(dot(b_s, robust_inv(V_s) * b_s))
+        catch
+            T(NaN)
+        end
+        if isfinite(chi2)
+            chi2 = max(chi2, zero(T))
+            pval = T(1 - cdf(Chisq(df_chi), chi2))
+            return ("Wald χ²($df_chi)", chi2, pval)
+        end
+        return ("Wald χ²($df_chi)", T(NaN), T(NaN))
+    end
+end
+
+"""Shared `Base.show` renderer for `PanelLogitModel` and `PanelProbitModel`."""
+function _show_panel_binary(io::IO, m::Union{PanelLogitModel{T},PanelProbitModel{T}},
+                            family::String; conf_level::Real=DEFAULT_CI_MICRO) where {T}
+    lv = _validate_conf_level(conf_level)
+    method_str = m.method == :pooled ? "Pooled" :
+                 m.method == :fe ? "Fixed Effects" :
+                 m.method == :re ? "Random Effects" : "Correlated RE"
+
+    left = Pair{String,Any}[
+        "Dependent variable" => m.depvar,
+        "Estimator"          => "$family ($method_str)",
+        "Sample"             => _panel_sample_span(m.data),
+        "Balanced"           => _yesno(m.data.balanced),
+        "Cov. type"          => _label(m.cov_type),
+        "Converged"          => _yesno(m.converged),
+        "Iterations"         => m.iterations,
+    ]
+    isfinite(m.loglik) && push!(left, "Log-likelihood" => _fmt(m.loglik; digits=2))
+    isfinite(m.loglik_null) && push!(left, "Null log-likelihood" => _fmt(m.loglik_null; digits=2))
+    if m.sigma_u !== nothing
+        push!(left, "sigma_u / rho" => "$(_fmt(m.sigma_u)) / $(_fmt(m.rho))")
+    end
+
+    chi_label, chi_val, chi_p = _panel_binary_joint_test(m)
+    right = Pair{String,Any}[
+        "Number of obs"             => m.n_obs,
+        "Number of groups"          => m.n_groups,
+        "Obs per group (min/avg/max)" => _panel_obs_per_group(m.data, m.n_obs, m.n_groups),
+        chi_label                   => _fmt(chi_val; digits=2),
+        "Prob > χ²"                 => _format_pvalue(chi_p),
+        "Pseudo R²"                 => _fmt(m.pseudo_r2),
+        "AIC / BIC"                 => "$(_fmt(m.aic; digits=2)) / $(_fmt(m.bic; digits=2))",
+    ]
+
+    banner = m.converged ? nothing :
+        "Warning: Convergence not achieved after $(m.iterations) iterations."
+    _estimation_header(io, "Panel $family — $method_str", left, right; banner_warning=banner)
+
+    _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
+        dist = :z, level = lv)
+    _degenerate_fit_banner(io, m.beta)
+    _sig_legend(io)
+end
+
+# =============================================================================
 # Base.show — PanelRegModel
 # =============================================================================
 
-function Base.show(io::IO, m::PanelRegModel{T}) where {T}
+function Base.show(io::IO, m::PanelRegModel{T}; conf_level::Real=DEFAULT_CI_MICRO) where {T}
+    lv = _validate_conf_level(conf_level)
     method_str = m.method == :fe ? "Fixed Effects" :
                  m.method == :re ? "Random Effects" :
                  m.method == :fd ? "First-Difference" :
@@ -433,65 +611,70 @@ function Base.show(io::IO, m::PanelRegModel{T}) where {T}
     twoway_str = m.twoway ? " (Two-way)" :
                  m.hdfe !== nothing ? " (HDFE)" : ""
 
-    spec = Any[
-        "Method"         method_str * twoway_str;
-        "Observations"   m.n_obs;
-        "Groups"         m.n_groups;
-        "Avg. periods"   _fmt(m.n_periods_avg; digits=1);
-        "R-sq. within"   _fmt(m.r2_within);
-        "R-sq. between"  _fmt(m.r2_between);
-        "R-sq. overall"  _fmt(m.r2_overall);
-        "sigma_u"        _fmt(m.sigma_u);
-        "sigma_e"        _fmt(m.sigma_e);
-        "rho"            _fmt(m.rho);
-        "F-statistic"    _fmt(m.f_stat; digits=2);
-        "F p-value"      _format_pvalue(m.f_pval);
-        "Cov. type"      _label(m.cov_type)
+    left = Pair{String,Any}[
+        "Dependent variable" => m.depvar,
+        "Estimator"          => method_str * twoway_str,
+        "Sample"             => _panel_sample_span(m.data),
+        "Balanced"           => _yesno(m.data.balanced),
+        "Cov. type"          => _label(m.cov_type),
     ]
     if m.theta !== nothing
-        spec = vcat(spec, Any["theta" _fmt(m.theta)])
+        push!(left, "RE theta" => _fmt(m.theta))
     end
     if m.ar1_rho !== nothing
         rho_str = m.ar1_rho isa AbstractVector ?
             "panel-specific (mean " * _fmt(mean(m.ar1_rho)) * ")" : _fmt(m.ar1_rho)
-        spec = vcat(spec, Any["AR(1) rho (PW)" rho_str])
+        push!(left, "AR(1) rho (PW)" => rho_str)
     end
     if m.hdfe !== nothing
         h = m.hdfe
         lvl_str = join(("$(d)=$(g)" for (d, g) in zip(h.absorb, h.n_levels)), ", ")
         # "Mobility groups" is the count that makes the FE parameter total correct on
         # an unbalanced panel; showing it for twoway=true too is the point.
-        spec = vcat(spec, Any[
-            "Absorbed FE"       lvl_str;
-            "FE parameters"     h.n_absorbed;
-            "Mobility groups"   (length(h.absorb) >= 2 ? string(h.n_components) : "n/a");
-            "MAP iterations"    h.iterations;
-            "MAP converged"     (h.converged ? "yes" : "NO");
-        ])
+        push!(left, "Absorbed FEs" => lvl_str)
+        push!(left, "FE parameters" => h.n_absorbed)
+        push!(left, "Mobility groups" => (length(h.absorb) >= 2 ? string(h.n_components) : "n/a"))
+        push!(left, "MAP converged" => "$(_yesno(h.converged)) ($(h.iterations) iters)")
+    end
+    if m.dynamic_diagnostics === nothing && isfinite(m.loglik)
+        push!(left, "Log-likelihood" => _fmt(m.loglik; digits=2))
     end
     if m.dynamic_diagnostics !== nothing
         d = m.dynamic_diagnostics
-        spec = vcat(spec, Any[
-            "AR(1) z"        _fmt(d.ar1; digits=3);
-            "AR(1) p"        _format_pvalue(d.ar1_p);
-            "AR(2) z"        _fmt(d.ar2; digits=3);
-            "AR(2) p"        _format_pvalue(d.ar2_p);
-            "Hansen J"       _fmt(d.hansen; digits=2);
-            "Hansen df"      d.hansen_df;
-            "Hansen p"       _format_pvalue(d.hansen_p);
-            "# instruments"  d.n_instruments
-        ])
+        push!(left, "Instruments" => d.n_instruments)
+        push!(left, "AR(1) z (p)" => "$(_fmt(d.ar1; digits=3)) ($(_format_pvalue(d.ar1_p)))")
+        push!(left, "AR(2) z (p)" => "$(_fmt(d.ar2; digits=3)) ($(_format_pvalue(d.ar2_p)))")
     end
 
-    _pretty_table(io, spec;
-        title = "Panel Regression — $method_str$twoway_str",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-        display_size = (-1, -1),   # never vertically crop the model-summary table (non-TTY)
-    )
+    df1 = StatsAPI.dof(m)
+    df2 = m.method == :between ? max(m.n_groups - df1 - 1, 1) : max(m.n_groups - 1, 1)
+    right = Pair{String,Any}[
+        "Number of obs"             => m.n_obs,
+        "Number of groups"          => m.n_groups,
+        "Obs per group (min/avg/max)" => _panel_obs_per_group(m.data, m.n_obs, m.n_groups),
+        "F($df1, $df2)"             => _fmt(m.f_stat; digits=2),
+        "Prob > F"                  => _format_pvalue(m.f_pval),
+    ]
+    if m.dynamic_diagnostics === nothing
+        push!(right, "Within / Between / Overall R²" =>
+            "$(_fmt(m.r2_within)) / $(_fmt(m.r2_between)) / $(_fmt(m.r2_overall))")
+        push!(right, "Root MSE" => _fmt(m.sigma_e))
+        push!(right, "sigma_u / rho" => "$(_fmt(m.sigma_u)) / $(_fmt(m.rho))")
+    else
+        d = m.dynamic_diagnostics
+        push!(right, "Hansen J (df=$(d.hansen_df))" => _fmt(d.hansen; digits=2))
+        push!(right, "Prob > J" => _format_pvalue(d.hansen_p))
+    end
+
+    banner = (m.hdfe !== nothing && !m.hdfe.converged) ?
+        "Warning: HDFE alternating projections did not converge after $(m.hdfe.iterations) iterations." :
+        nothing
+    _estimation_header(io, "Panel Regression — $method_str$twoway_str", left, right;
+                       banner_warning=banner)
 
     _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
-        dist = :t, dof_r = dof_residual(m))
+        dist = :t, dof_r = dof_residual(m), level = lv,
+        omitted_rows = isempty(m.omitted) ? nothing : findall(m.omitted))
     _sig_legend(io)
 end
 
@@ -499,146 +682,139 @@ end
 # Base.show — PanelIVModel
 # =============================================================================
 
-function Base.show(io::IO, m::PanelIVModel{T}) where {T}
+function Base.show(io::IO, m::PanelIVModel{T}; conf_level::Real=DEFAULT_CI_MICRO) where {T}
+    lv = _validate_conf_level(conf_level)
     method_str = m.method == :fe_iv ? "FE-IV" :
                  m.method == :re_iv ? "RE-IV" :
                  m.method == :fd_iv ? "FD-IV" : "Hausman-Taylor"
 
-    spec = Any[
-        "Method"           method_str;
-        "Observations"     m.n_obs;
-        "Groups"           m.n_groups;
-        "R-sq. within"     _fmt(m.r2_within);
-        "R-sq. between"    _fmt(m.r2_between);
-        "R-sq. overall"    _fmt(m.r2_overall);
-        "sigma_u"          _fmt(m.sigma_u);
-        "sigma_e"          _fmt(m.sigma_e);
-        "rho"              _fmt(m.rho);
-        "1st-stage F"      _fmt(m.first_stage_f; digits=2);
-        "Endogenous"       join(m.endog_names, ", ");
-        "Instruments"      join(m.instrument_names, ", ");
-        "Cov. type"        _label(m.cov_type)
+    left = Pair{String,Any}[
+        "Dependent variable" => m.depvar,
+        "Estimator"          => method_str,
+        "Sample"             => _panel_sample_span(m.data),
+        "Balanced"           => _yesno(m.data.balanced),
+        "Cov. type"          => _label(m.cov_type),
+        "Endogenous"         => join(m.endog_names, ", "),
+        "Instruments"        => join(m.instrument_names, ", "),
+        "1st-stage F"        => _fmt(m.first_stage_f; digits=2),
     ]
     if m.sargan_stat !== nothing
         # Robust cov_type ⇒ the overid statistic is the clustered Hansen J, not Sargan.
         overid_label = m.cov_type == :ols ? "Sargan" : "Hansen J"
-        spec = vcat(spec, Any[
-            "$overid_label stat." _fmt(m.sargan_stat; digits=2);
-            "$overid_label p-val" _format_pvalue(m.sargan_pval)
-        ])
+        push!(left, "$overid_label stat." => _fmt(m.sargan_stat; digits=2))
+        push!(left, "$overid_label p-val" => _format_pvalue(m.sargan_pval))
     end
-    m.cragg_donald_f !== nothing && (spec = vcat(spec, Any[
-        "Cragg-Donald F" _fmt(m.cragg_donald_f; digits=2)]))
-    m.kleibergen_paap_f !== nothing && (spec = vcat(spec, Any[
-        "Kleibergen-Paap F" _fmt(m.kleibergen_paap_f; digits=2)]))
-    m.stock_yogo_10pct !== nothing && (spec = vcat(spec, Any[
-        "Stock-Yogo 10%" _fmt(m.stock_yogo_10pct; digits=2)]))
+    m.cragg_donald_f !== nothing && push!(left, "Cragg-Donald F" => _fmt(m.cragg_donald_f; digits=2))
+    m.kleibergen_paap_f !== nothing && push!(left, "Kleibergen-Paap F" => _fmt(m.kleibergen_paap_f; digits=2))
+    m.stock_yogo_10pct !== nothing && push!(left, "Stock-Yogo 10%" => _fmt(m.stock_yogo_10pct; digits=2))
 
-    _pretty_table(io, spec;
-        title = "Panel IV Regression — $method_str",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
-
-    _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
-        dist = :t, dof_r = dof_residual(m))
-    _sig_legend(io)
-end
-
-# =============================================================================
-# Base.show — PanelLogitModel
-# =============================================================================
-
-function Base.show(io::IO, m::PanelLogitModel{T}) where {T}
-    method_str = m.method == :pooled ? "Pooled" :
-                 m.method == :fe ? "Fixed Effects" :
-                 m.method == :re ? "Random Effects" : "Correlated RE"
-
-    spec = Any[
-        "Model"          "Logit ($method_str)";
-        "Observations"   m.n_obs;
-        "Groups"         m.n_groups;
-        "Log-lik."       _fmt(m.loglik; digits=2);
-        "Log-lik. null"  _fmt(m.loglik_null; digits=2);
-        "Pseudo R-sq."   _fmt(m.pseudo_r2);
-        "AIC"            _fmt(m.aic; digits=2);
-        "BIC"            _fmt(m.bic; digits=2);
-        "Converged"      m.converged ? "Yes" : "No";
-        "Iterations"     m.iterations
+    df1, df2, f_stat, f_pval = _panel_iv_f_stat(m)
+    right = Pair{String,Any}[
+        "Number of obs"             => m.n_obs,
+        "Number of groups"          => m.n_groups,
+        "Obs per group (min/avg/max)" => _panel_obs_per_group(m.data, m.n_obs, m.n_groups),
+        "F($df1, $df2)"             => _fmt(f_stat; digits=2),
+        "Prob > F"                  => _format_pvalue(f_pval),
+        "Within / Between / Overall R²" =>
+            "$(_fmt(m.r2_within)) / $(_fmt(m.r2_between)) / $(_fmt(m.r2_overall))",
+        "Root MSE"                  => _fmt(m.sigma_e),
+        "sigma_u / rho"             => "$(_fmt(m.sigma_u)) / $(_fmt(m.rho))",
     ]
-    if m.sigma_u !== nothing
-        spec = vcat(spec, Any[
-            "sigma_u" _fmt(m.sigma_u);
-            "rho"     _fmt(m.rho)
-        ])
-    end
 
-    _pretty_table(io, spec;
-        title = "Panel Logit — $method_str",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
+    _estimation_header(io, "Panel IV Regression — $method_str", left, right)
 
     _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
-        dist = :z)
+        dist = :t, dof_r = dof_residual(m), level = lv)
     _sig_legend(io)
 end
 
 # =============================================================================
-# Base.show — PanelProbitModel
+# Base.show — PanelLogitModel & PanelProbitModel
 # =============================================================================
 
-function Base.show(io::IO, m::PanelProbitModel{T}) where {T}
-    method_str = m.method == :pooled ? "Pooled" :
-                 m.method == :fe ? "Fixed Effects" :
-                 m.method == :re ? "Random Effects" : "Correlated RE"
+Base.show(io::IO, m::PanelLogitModel{T}; conf_level::Real=DEFAULT_CI_MICRO) where {T} =
+    _show_panel_binary(io, m, "Logit"; conf_level=conf_level)
 
-    spec = Any[
-        "Model"          "Probit ($method_str)";
-        "Observations"   m.n_obs;
-        "Groups"         m.n_groups;
-        "Log-lik."       _fmt(m.loglik; digits=2);
-        "Log-lik. null"  _fmt(m.loglik_null; digits=2);
-        "Pseudo R-sq."   _fmt(m.pseudo_r2);
-        "AIC"            _fmt(m.aic; digits=2);
-        "BIC"            _fmt(m.bic; digits=2);
-        "Converged"      m.converged ? "Yes" : "No";
-        "Iterations"     m.iterations
-    ]
-    if m.sigma_u !== nothing
-        spec = vcat(spec, Any[
-            "sigma_u" _fmt(m.sigma_u);
-            "rho"     _fmt(m.rho)
-        ])
-    end
-
-    _pretty_table(io, spec;
-        title = "Panel Probit — $method_str",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
-
-    _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
-        dist = :z)
-    _sig_legend(io)
-end
+Base.show(io::IO, m::PanelProbitModel{T}; conf_level::Real=DEFAULT_CI_MICRO) where {T} =
+    _show_panel_binary(io, m, "Probit"; conf_level=conf_level)
 
 # =============================================================================
 # Base.show — PanelTestResult
 # =============================================================================
 
+function _panel_test_hypotheses(t::PanelTestResult)
+    nm = lowercase(t.test_name)
+    df_str = t.df isa Tuple ? "($(t.df[1]), $(t.df[2]))" : string(t.df)
+    if occursin("hausman", nm)
+        return (
+            "Random effects is consistent (both FE and RE consistent)",
+            "Random effects is inconsistent (use fixed effects)",
+            "χ² statistic",
+            "χ²($(df_str))",
+        )
+    elseif occursin("breusch-pagan", nm)
+        return (
+            "Zero random-effects variance (σ²_u = 0; pooled OLS adequate)",
+            "Random effects variance nonzero (σ²_u > 0)",
+            "χ² statistic",
+            "χ²($(df_str))",
+        )
+    elseif occursin("fixed effects", nm)
+        return (
+            "All entity fixed effects are zero (α_i = 0)",
+            "At least one entity fixed effect is nonzero",
+            "F statistic",
+            "F$(df_str)",
+        )
+    elseif occursin("pesaran", nm)
+        return (
+            "No cross-sectional dependence in residuals",
+            "Cross-sectional dependence present",
+            "CD statistic",
+            "N(0,1)",
+        )
+    elseif occursin("wooldridge", nm)
+        return (
+            "No first-order serial correlation in idiosyncratic errors",
+            "AR(1) serial correlation present",
+            "F statistic",
+            "F$(df_str)",
+        )
+    elseif occursin("wald", nm)
+        return (
+            "Homoskedasticity across groups (σ²_i = σ²)",
+            "Groupwise heteroskedasticity present",
+            "χ² statistic",
+            "χ²($(df_str))",
+        )
+    else
+        return (
+            "Null hypothesis holds",
+            "Null hypothesis violated",
+            (t.df isa Tuple ? "F statistic" : "Test statistic"),
+            (t.df isa Tuple ? "F$(df_str)" : "χ²($(df_str))"),
+        )
+    end
+end
+
 function Base.show(io::IO, t::PanelTestResult{T}) where {T}
     df_str = t.df isa Tuple ? "($(t.df[1]), $(t.df[2]))" : string(t.df)
-    data = Any[
-        "Test"        t.test_name;
-        "Statistic"   _fmt(t.statistic);
-        "P-value"     _format_pvalue(t.pvalue);
-        "DF"          df_str;
-        "Result"      t.description
-    ]
-    _pretty_table(io, data;
-        title = t.test_name,
-        column_labels = ["", ""],
-        alignment = [:l, :r],
+    h0, h1, stat_lbl, dist_lbl = _panel_test_hypotheses(t)
+    nonpsd = occursin("non-PSD", t.description)
+    extra = Pair{String,Any}["Degrees of freedom" => df_str]
+    nonpsd && push!(extra, "Covariance check" => "non-PSD (V_FE − V_RE); generalized inverse used")
+    note = nonpsd ?
+        "Note: V_FE − V_RE is non-PSD (generalized-inverse statistic); *** p<0.01, ** p<0.05, * p<0.10" :
+        "*** p<0.01, ** p<0.05, * p<0.10"
+    _hypothesis_test_table(io, t.test_name;
+        h0 = h0,
+        h1 = h1,
+        statistic = t.statistic,
+        stat_label = stat_lbl,
+        dist_label = dist_lbl,
+        pvalue = t.pvalue,
+        extra_rows = extra,
+        reject_direction = (occursin("pesaran", lowercase(t.test_name)) ? :abs : :greater),
+        note = note,
     )
 end

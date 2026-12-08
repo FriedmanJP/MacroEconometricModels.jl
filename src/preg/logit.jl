@@ -72,6 +72,7 @@ function estimate_xtlogit(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{Sy
         push!(x_idxs, idx)
     end
 
+    pd, _ = _panel_listwise_filter(pd, vcat([y_idx], x_idxs); caller="estimate_xtlogit")
     y = pd.data[:, y_idx]
     X = pd.data[:, x_idxs]
     n = length(y)
@@ -86,14 +87,14 @@ function estimate_xtlogit(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{Sy
     N = length(unique_groups)
 
     if model == :pooled
-        return _xtlogit_pooled(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol))
+        return _xtlogit_pooled(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol); depvar_name=string(depvar))
     elseif model == :fe
         return _xtlogit_fe(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type,
-                           maxiter, T(tol))
+                           maxiter, T(tol); depvar_name=string(depvar))
     elseif model == :re
-        return _xtlogit_re(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol), n_quadrature)
+        return _xtlogit_re(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol), n_quadrature; depvar_name=string(depvar))
     elseif model == :cre
-        return _xtlogit_cre(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol), n_quadrature)
+        return _xtlogit_cre(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, maxiter, T(tol), n_quadrature; depvar_name=string(depvar))
     end
 end
 
@@ -104,7 +105,8 @@ end
 function _xtlogit_pooled(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                          groups::Vector{Int}, unique_groups::Vector{Int},
                          N::Int, n::Int, k::Int, indepvars::Vector{Symbol},
-                         cov_type::Symbol, maxiter::Int, tol::T) where {T}
+                         cov_type::Symbol, maxiter::Int, tol::T;
+                         depvar_name::String="y") where {T}
     # Add intercept
     X_c = hcat(ones(T, n), X)
     k_full = k + 1
@@ -112,6 +114,7 @@ function _xtlogit_pooled(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
 
     # IRLS logit
     beta, mu, w, loglik_val, converged, iterations = _irls_logit(y, X_c; maxiter=maxiter, tol=tol)
+    converged || _warn_nonconvergence("estimate_xtlogit (:pooled)", iterations, maxiter)
 
     # Null log-likelihood
     p_bar = clamp(mean(y), T(1e-10), one(T) - T(1e-10))
@@ -138,7 +141,7 @@ function _xtlogit_pooled(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         beta, vcov_mat, y, X_c, mu,
         loglik_val, loglik_null, pseudo_r2, aic_val, bic_val,
         nothing, nothing,  # sigma_u, rho
-        vn, :pooled, cov_type, converged, iterations, n, N, pd
+        vn, :pooled, cov_type, converged, iterations, n, N, pd, depvar_name
     )
 end
 
@@ -267,7 +270,8 @@ end
 function _xtlogit_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                      groups::Vector{Int}, unique_groups::Vector{Int},
                      N::Int, n::Int, k::Int, indepvars::Vector{Symbol},
-                     cov_type::Symbol, maxiter::Int, tol::T) where {T}
+                     cov_type::Symbol, maxiter::Int, tol::T;
+                     depvar_name::String="y") where {T}
     # No intercept for conditional logit (conditioned out)
     vn = [String(v) for v in indepvars]
 
@@ -324,13 +328,9 @@ function _xtlogit_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         beta .+= t_step .* step
     end
 
-    if !converged
-        @warn "FE conditional logit did not converge in $iterations iterations " *
-              "(maxiter=$maxiter, score tolerance $gtol). Coefficient estimates may be " *
-              "unreliable. Raise maxiter or relax tol." maxlog=1
-    end
+    converged || _warn_nonconvergence("estimate_xtlogit (:fe)", iterations, maxiter)
 
-    # Covariance from the conditional information (Stata `clogit`), optionally sandwiched
+    # Covariance from the conditional logit information, optionally sandwiched
     # with the per-group score meat when entity-clustered SEs are requested. The
     # independent-Bernoulli matrix used previously is not the conditional information: it
     # scales with the LEVEL of X, which the conditional likelihood conditions away (#543).
@@ -388,7 +388,7 @@ function _xtlogit_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         beta, vcov_mat, y, X, fitted_all,
         loglik_final, loglik_null, pseudo_r2, aic_val, bic_val,
         nothing, nothing,  # sigma_u, rho (not applicable for conditional)
-        vn, :fe, cov_type, converged, iterations, n_used, length(keep_groups), pd
+        vn, :fe, cov_type, converged, iterations, n_used, length(keep_groups), pd, depvar_name
     )
 end
 
@@ -845,7 +845,7 @@ function _xtlogit_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                      groups::Vector{Int}, unique_groups::Vector{Int},
                      N::Int, n::Int, k::Int, indepvars::Vector{Symbol},
                      cov_type::Symbol, maxiter::Int, tol::T,
-                     n_quadrature::Int) where {T}
+                     n_quadrature::Int; depvar_name::String="y") where {T}
     # Add intercept
     X_c = hcat(ones(T, n), X)
     k_full = k + 1
@@ -888,10 +888,7 @@ function _xtlogit_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     # information metric (stiff surfaces float the raw gradient on rounding noise > 1e-5).
     converged = isfinite(gnorm) && (gnorm < T(1e-5) ||
                                     _agh_foc_stationary(g_pol, info_L, theta))
-    if !converged
-        @warn "RE logit did not reach a stationary point (‖∇nll‖=$gnorm after " *
-              "$iterations LBFGS iterations + Newton polish). Raise maxiter/tol." maxlog=1
-    end
+    converged || _warn_nonconvergence("estimate_xtlogit (:re)", iterations, maxiter; metric=gnorm)
 
     # Covariance: Louis observed-information bread, optionally sandwich-clustered by entity.
     n_params = k_full + 1
@@ -930,7 +927,7 @@ function _xtlogit_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         beta, vcov_mat, y, X_c, fitted,
         loglik_final, loglik_null, pseudo_r2, aic_val, bic_val,
         sigma_u, rho,
-        vn, :re, cov_type, converged, iterations, n, N, pd
+        vn, :re, cov_type, converged, iterations, n, N, pd, depvar_name
     )
 end
 
@@ -946,7 +943,7 @@ default) forms the group-score sandwich
 
 carrying the pooled path's `G/(G−1)·(n−1)/(n−k)` finite-sample correction, so the dof
 convention does not silently change between `:pooled` and `:re`/`:cre` (#542). This is
-the standard panel-robust VCE (Stata `xtlogit, re vce(robust)`); the pure information
+the standard panel-robust random-effects logit VCE; the pure information
 inverse overstates precision on moderately long panels.
 """
 function _re_logit_vcov(info::Matrix{T}, group_scores::Matrix{T}, n::Int,
@@ -972,7 +969,7 @@ function _xtlogit_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                       groups::Vector{Int}, unique_groups::Vector{Int},
                       N::Int, n::Int, k::Int, indepvars::Vector{Symbol},
                       cov_type::Symbol, maxiter::Int, tol::T,
-                      n_quadrature::Int) where {T}
+                      n_quadrature::Int; depvar_name::String="y") where {T}
     # Compute group means
     X_means = zeros(T, n, k)
     for g in unique_groups
@@ -1031,10 +1028,7 @@ function _xtlogit_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                                                        group_obs, nodes, weights)
     converged = isfinite(gnorm) && (gnorm < T(1e-5) ||
                                     _agh_foc_stationary(g_pol, info_L, theta))
-    if !converged
-        @warn "CRE logit did not reach a stationary point (‖∇nll‖=$gnorm after " *
-              "$iterations LBFGS iterations + Newton polish). Raise maxiter/tol." maxlog=1
-    end
+    converged || _warn_nonconvergence("estimate_xtlogit (:cre)", iterations, maxiter; metric=gnorm)
 
     n_params = k_full + 1
     vcov_full = _re_logit_vcov(info_L, group_scores, n, cov_type)
@@ -1072,6 +1066,6 @@ function _xtlogit_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         beta, vcov_mat, y, X_c, fitted,
         loglik_final, loglik_null, pseudo_r2, aic_val, bic_val,
         sigma_u, rho,
-        vn, :cre, cov_type, converged, iterations, n, N, pd
+        vn, :cre, cov_type, converged, iterations, n, N, pd, depvar_name
     )
 end

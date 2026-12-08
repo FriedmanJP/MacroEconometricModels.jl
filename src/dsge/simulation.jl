@@ -38,7 +38,8 @@ function simulate(sol::DSGESolution{T}, T_periods::Int;
 
     # Draw or use provided shocks
     if shock_draws !== nothing
-        @assert size(shock_draws) == (T_periods, n_e) "shock_draws must be ($T_periods, $n_e)"
+        size(shock_draws) == (T_periods, n_e) || throw(DimensionMismatch(
+            "simulate: shock_draws has size $(size(shock_draws)), expected ($T_periods, $n_e) — supply a T_periods × n_shocks matrix."))
         e = T.(shock_draws)
     else
         e = randn(rng, T, T_periods, n_e)
@@ -214,7 +215,8 @@ function simulate(sol::ProjectionSolution{T}, T_periods::Int;
     ss = sol.steady_state
 
     if shock_draws !== nothing
-        @assert size(shock_draws) == (T_periods, n_eps) "shock_draws must be ($T_periods, $n_eps)"
+        size(shock_draws) == (T_periods, n_eps) || throw(DimensionMismatch(
+            "simulate: shock_draws has size $(size(shock_draws)), expected ($T_periods, $n_eps) — supply a T_periods × n_shocks matrix."))
         e = T.(shock_draws)
     else
         e = randn(rng, T, T_periods, n_eps)
@@ -226,9 +228,10 @@ function simulate(sol::ProjectionSolution{T}, T_periods::Int;
     # Cached first-order shock-impact matrix (companion-QZ); no per-call re-solve (#225).
     impact = sol.impact
 
+    warned = Ref(false)
     for t in 1:T_periods
         # Evaluate policy at current state
-        y_t = evaluate_policy(sol, x_state)
+        y_t = _evaluate_policy(sol, x_state, warned)
         levels[t, :] = y_t
 
         # Next-period state: policy state components + linear shock propagation
@@ -284,6 +287,7 @@ function irf(sol::ProjectionSolution{T}, horizon::Int;
 
     point_irf = zeros(T, horizon, n, n_eps)
     base_seed = rand(rng, UInt64)          # one entropy draw ⇒ reproducible per (shock, rep)
+    warned = Ref(false)
 
     # Simulate the policy `horizon` periods from initial state `x0`, propagating the shared
     # future shocks `e` through the linear impact rows (mirrors `simulate`).
@@ -291,7 +295,7 @@ function irf(sol::ProjectionSolution{T}, horizon::Int;
         x = copy(x0)
         path = zeros(T, horizon, n)
         for t in 1:horizon
-            y = evaluate_policy(sol, x)
+            y = _evaluate_policy(sol, x, warned)
             path[t, :] = y
             x = y[sol.state_indices]
             for (ii, si) in enumerate(sol.state_indices), k in 1:n_eps

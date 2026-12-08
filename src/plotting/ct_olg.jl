@@ -410,7 +410,7 @@ end
 _lc_retire_ref(ss::LifeCycleSteadyState) =
     ss.spec.J_retire <= ss.spec.J ?
     "[{\"axis\":\"x\",\"value\":$(_json(float(ss.spec.J_retire)))," *
-    "\"color\":\"#999999\",\"dash\":\"5,4\",\"label\":\"retirement\"}]" : "[]"
+    "\"color\":\"#999999\",\"dash\":\"5,4\"}]" : "[]"
 
 function _plot_lc_profiles(ss::LifeCycleSteadyState{T}; title::String) where {T}
     J = ss.spec.J
@@ -463,10 +463,10 @@ function _plot_lc_distribution(ss::LifeCycleSteadyState{T}; title::String) where
     id = _next_plot_id("lc_dist")
     rows = [Pair{String,String}["x" => _json(float(j)),
                                 "mean" => _json(float(ss.asset_profile[j])),
-                                "med" => _json(med[j])] for j in 1:J]
-    bands = "[{\"key\":\"mean\",\"lower\":[" *
-            join((_json(lo[j]) for j in 1:J), ",") * "],\"upper\":[" *
-            join((_json(hi[j]) for j in 1:J), ",") * "]}]"
+                                "med" => _json(med[j]),
+                                "lo" => _json(lo[j]),
+                                "hi" => _json(hi[j])] for j in 1:J]
+    bands = "[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"color\":$(_json(_PLOT_SERIES[1])),\"alpha\":0.18,\"name\":\"IQR (25–75%)\"}]"
     s_json = _series_json(["Mean wealth", "Median wealth"],
                           [_PLOT_SERIES[1], _PLOT_SERIES[2]]; keys=["mean", "med"],
                           dash=["", "5,3"])
@@ -501,7 +501,7 @@ function _plot_lc_policy(ss::LifeCycleSteadyState{T}; title::String) where {T}
         push!(rows, row)
     end
     id = _next_plot_id("lc_pol")
-    s_json = _series_json(labels, [_PLOT_SERIES[k] for k in 1:length(sel)];
+    s_json = _series_json(labels, [_PLOT_SERIES[mod1(k, length(_PLOT_SERIES))] for k in 1:length(sel)];
                           keys=["a$k" for k in 1:length(sel)])
     js = _render_line_js(id, _json_array_of_objects(rows), s_json;
                          xlabel="Assets", ylabel="Consumption")
@@ -509,4 +509,58 @@ function _plot_lc_policy(ss::LifeCycleSteadyState{T}; title::String) where {T}
 
     isempty(title) && (title = "Life-Cycle OLG — Consumption Policy")
     _make_plot([p1]; title=title, ncols=1)
+end
+
+# =============================================================================
+# CTTwoAssetTransition & LifeCycleTransition (#968 / PDES-06)
+# =============================================================================
+
+"""
+    plot_result(tr::CTTwoAssetTransition; vars=nothing, ncols=0, title="", save_path=nothing)
+
+Plot continuous-time two-asset HACT MIT-shock transition paths
+([`CTTwoAssetTransition`](@ref)).
+"""
+function plot_result(tr::CTTwoAssetTransition{T}; vars=nothing, ncols::Int=0,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    entries = Tuple{Symbol,String,Vector{T},Float64}[
+        (:Z, "TFP (Z)", tr.Z, NaN),
+        (:K, "Illiquid Capital (K)", tr.K, NaN),
+        (:B, "Liquid Assets (B)", tr.B, NaN),
+        (:C, "Consumption (C)", tr.C, NaN),
+        (:r_a, "Illiquid Return (rᵃ)", tr.r_a, NaN),
+        (:r_b, "Liquid Return (rᵇ)", tr.r_b, NaN),
+        (:w, "Wage (w)", tr.w, NaN),
+    ]
+    sub = "$(tr.converged ? "Converged" : "Not converged") in $(tr.iterations) iterations"
+    return _plot_transition_paths("ct2a_tr", entries, tr.t; vars=vars, integer_x=false,
+                                  xlabel="Time", ncols=ncols,
+                                  default_title="Two-Asset Continuous-Time Transition",
+                                  subtitle=sub, title=title, save_path=save_path)
+end
+
+"""
+    plot_result(tr::LifeCycleTransition; vars=nothing, ncols=0, title="", save_path=nothing)
+
+Plot aggregate life-cycle OLG transition paths ([`LifeCycleTransition`](@ref))
+with dashed initial/terminal steady-state reference lines.
+"""
+function plot_result(tr::LifeCycleTransition{T}; vars=nothing, ncols::Int=0,
+                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+    ss = tr.ss
+    entries = Tuple{Symbol,String,Vector{T},Float64}[
+        (:Z, "TFP (Z)", tr.Z, 1.0),
+        (:Y, "Output (Y)", tr.Y, Float64(ss.Y)),
+        (:K, "Capital (K)", tr.K, Float64(ss.K)),
+        (:C, "Consumption (C)", tr.C, NaN),
+        (:r, "Interest Rate (r)", tr.r, Float64(ss.r)),
+        (:w, "Wage (w)", tr.w, Float64(ss.w)),
+        (:pension, "Pension", tr.pension, Float64(ss.pension)),
+        (:transfer, "Transfer", tr.transfer, Float64(ss.transfer)),
+    ]
+    xs = collect(0:(length(tr.K) - 1))
+    sub = "τ = $(round(tr.tau; digits=3)), $(tr.converged ? "converged" : "not converged") ($(tr.iterations) iters)"
+    return _plot_transition_paths("lc_tr", entries, xs; vars=vars, integer_x=true,
+                                  ncols=ncols, default_title="Life-Cycle OLG Transition Paths",
+                                  subtitle=sub, title=title, save_path=save_path)
 end

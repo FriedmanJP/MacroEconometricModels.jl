@@ -591,7 +591,7 @@ using Random
         t_f = table(fc, 1; type=:factor)
         @test size(t_f) == (5, 4)
         # Bounds check
-        @test_throws AssertionError table(fc, 100)
+        @test_throws ArgumentError table(fc, 100)
     end
 
     @testset "print_table() for FactorForecast" begin
@@ -1262,6 +1262,117 @@ using Random
         @test occursin("Std.Err.", txt_ms)
         @test findlast("Structural Impact Matrix", txt_ms).start >
               findfirst("Markov-Switching", txt_ms).start
+    end
+
+    @testset "RPT-05 tri-backend display & invariants (#975)" begin
+        rng = Xoshiro(97501)
+
+        # KhanThomasSteadyState: Converged printed ONCE as Yes/No
+        fs = khan_thomas_example(; n_k=10, n_eps=2)
+        kt_ss = khan_thomas_steady_state(fs; max_iter=8, tol=1e-3, vfi_tol=1e-4, vfi_max_iter=40)
+        for be in (:text, :latex, :html)
+            s = with_display_backend(be) do
+                sprint(report, kt_ss)
+            end
+            @test length(collect(eachmatch(r"\bConverged\b", s))) == 1
+            @test occursin(r"Converged.*?(?:Yes|No)"s, s)
+            @test !occursin("═", s)
+            @test !occursin(r"\b(?:true|false)\b", s)
+            @test !occursin(r"\.\d{8,}", s)
+            be === :latex && @test occursin("\\begin{tabular}", s)
+            be === :html && @test occursin("<table", s)
+        end
+
+        # IntermediarySteadyState
+        isys = IntermediarySystem(; n_min=0.08, n_max=6.0, n_n=15, n_xi=2)
+        iss = intermediary_steady_state(isys; tol=5e-3, max_iter=10, pe_max_iter=60, pe_tol=1e-4)
+        for be in (:text, :latex, :html)
+            s = with_display_backend(be) do
+                sprint(report, iss)
+            end
+            @test occursin(r"Converged.*?(?:Yes|No)"s, s)
+            @test !occursin("═", s)
+            @test !occursin(r"\b(?:true|false)\b", s)
+            @test !occursin(r"\.\d{8,}", s)
+            be === :latex && @test occursin("\\begin{tabular}", s)
+            be === :html && @test occursin("<table", s)
+        end
+
+        # KalmanSmootherResult
+        ks = KalmanSmootherResult(
+            randn(rng, 2, 10), zeros(2, 2, 10), randn(rng, 1, 10),
+            randn(rng, 2, 10), zeros(2, 2, 10), randn(rng, 2, 10), zeros(2, 2, 10),
+            -42.12345678901234)
+        for be in (:text, :latex, :html)
+            s = with_display_backend(be) do
+                sprint(show, ks)
+            end
+            @test occursin("Kalman Smoother Result", s)
+            @test !occursin("═", s)
+            @test !occursin(r"\b(?:true|false)\b", s)
+            @test !occursin(r"\.\d{8,}", s)
+            be === :latex && @test occursin("\\begin{tabular}", s)
+            be === :html && @test occursin("<table", s)
+        end
+
+        # StateSpaceModel (fitted + unfitted)
+        ssm = local_level(load_example(:nile))
+        ssm_spec = StateSpaceModel(reshape([1.0], 1, 1), reshape([1.0], 1, 1),
+                                   reshape([1.0], 1, 1), reshape([1.0], 1, 1))
+        for obj in (ssm, ssm_spec), be in (:text, :latex, :html)
+            s = with_display_backend(be) do
+                sprint(report, obj)
+            end
+            @test !occursin("═", s)
+            @test !occursin(r"\b(?:true|false)\b", s)
+            @test !occursin(r"\.\d{8,}", s)
+            be === :latex && @test occursin("\\begin{tabular}", s)
+            be === :html && @test occursin("<table", s)
+        end
+
+        # BayesianDSGESimulation
+        pe = reshape(collect(1.0:12.0), 4, 3)
+        bsim = MacroEconometricModels.BayesianDSGESimulation{Float64}(
+            cat(pe .- 1, pe, pe .+ 1; dims=3), pe, 4,
+            ["y", "pi", "r"], [0.16, 0.5, 0.84], zeros(10, 4, 3))
+        for be in (:text, :latex, :html)
+            s = with_display_backend(be) do
+                sprint(show, bsim)
+            end
+            @test !occursin("═", s)
+            @test !occursin(r"\b(?:true|false)\b", s)
+            @test !occursin(r"\.\d{8,}", s)
+            be === :latex && @test occursin("\\begin{tabular}", s)
+            be === :html && @test occursin("<table", s)
+        end
+
+        # SVARRestrictions & SignIdentifiedSet
+        restr = SVARRestrictions([ZeroRestriction(1, 2, 0)], [SignRestriction(1, 1, 0, 1)], 2, 2)
+        restr_empty = SVARRestrictions(2)
+        m_var = estimate_var(randn(rng, 100, 2), 1)
+        sis = identify_sign(m_var, 4, ir -> ir[1, 1, 1] > 0; store_all=true, max_draws=50, rng=rng)
+        for obj in (restr, restr_empty, sis), be in (:text, :latex, :html)
+            s = with_display_backend(be) do
+                sprint(show, obj)
+            end
+            @test !occursin("═", s)
+            @test !occursin(r"\b(?:true|false)\b", s)
+            @test !occursin(r"\.\d{8,}", s)
+            be === :latex && @test occursin("\\begin{tabular}", s)
+            be === :html && @test occursin("<table", s)
+        end
+
+        # PanelUnitRootSummary
+        pur = panel_unit_root_summary(randn(rng, 50, 12); r=1)
+        for be in (:text, :latex, :html)
+            s = with_display_backend(be) do
+                sprint(show, pur)
+            end
+            @test occursin("Panel Unit Root Test Battery", s)
+            @test !occursin("═", s)
+            be === :latex && @test occursin("\\begin{tabular}", s)
+            be === :html && @test occursin("<table", s)
+        end
     end
 
 end

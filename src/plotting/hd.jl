@@ -22,11 +22,26 @@ Plot historical decomposition: stacked bar of shock contributions + actual line.
 """
 function plot_result(hd::HistoricalDecomposition{T};
                      var::Union{Int,String,AbstractVector,Nothing}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
     T_eff = hd.T_eff
     n_vars = length(hd.variables)
     n_shocks = length(hd.shock_names)
+    eff_dates = if dates !== nothing
+        length(dates) >= T_eff || throw(ArgumentError(
+            "dates length ($(length(dates))) must be >= T_eff ($T_eff)"))
+        String[String(d) for d in dates[1:T_eff]]
+    elseif hd.dates !== nothing && length(hd.dates) >= T_eff
+        String[String(d) for d in hd.dates[1:T_eff]]
+    else
+        nothing
+    end
+    xs = collect(1:T_eff)
+    x_ticks_json = eff_dates === nothing ? "null" : _x_ticks_json(xs, eff_dates)
+    regions_json = _resolve_shade_regions(shade, xs, eff_dates)
+    xlabel = eff_dates === nothing ? "Period" : "Date"
 
     vars_to_plot = if var === nothing
         collect(1:n_vars)
@@ -41,11 +56,11 @@ function plot_result(hd::HistoricalDecomposition{T};
         # Panel 1: Stacked bar of contributions
         id_bar = _next_plot_id("hd_bar")
         contributions = hd.contributions[:, vi, :]  # T_eff × n_shocks
-        data_bar = _hd_data_json(contributions, hd.shock_names, T_eff)
+        data_bar = _hd_data_json(contributions, hd.shock_names, T_eff; date_labels=eff_dates)
         s_bar = _series_json(hd.shock_names, _colors_for(hd.shock_names);
                              keys=["s$j" for j in 1:n_shocks])
         js_bar = _render_bar_js(id_bar, data_bar, s_bar;
-                                mode="stacked", xlabel="Period",
+                                mode="stacked", xlabel=xlabel,
                                 ylabel="Contribution")
         push!(panels, _PanelSpec(id_bar,
                                  "$(hd.variables[vi]) — Shock Contributions",
@@ -66,13 +81,16 @@ function plot_result(hd::HistoricalDecomposition{T};
         end
         data_line = _json_array_of_objects(rows)
         s_line = _series_json(["Actual", "Reconstructed"],
-                              [_PLOT_COLORS[1], _PLOT_COLORS[2]];
+                              [_PLOT_SERIES[1], _PLOT_SERIES[2]];
                               keys=["actual", "recon"],
                               dash=["", "6,3"])
         ref_json = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
         js_line = _render_line_js(id_line, data_line, s_line;
                                   ref_lines_json=ref_json,
-                                  xlabel="Period", ylabel="Value")
+                                  regions_json=regions_json,
+                                  x_ticks_json=x_ticks_json,
+                                  integer_x=(eff_dates === nothing),
+                                  xlabel=xlabel, ylabel="Value")
         push!(panels, _PanelSpec(id_line,
                                  "$(hd.variables[vi]) — Actual vs Decomposition",
                                  js_line))
@@ -117,6 +135,8 @@ central line:
 function plot_result(hd::BayesianHistoricalDecomposition{T};
                      var::Union{Int,String,AbstractVector,Nothing}=nothing,
                      shock::Union{Int,String,AbstractVector,Nothing}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
                      stat::Symbol=:mean, view::Symbol=:fan, ncols::Int=0,
                      title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
@@ -129,6 +149,18 @@ function plot_result(hd::BayesianHistoricalDecomposition{T};
     n_shocks = length(hd.shock_names)
     levels = hd.quantile_levels
     xs = collect(1:T_eff)
+    eff_dates = if dates !== nothing
+        length(dates) >= T_eff || throw(ArgumentError(
+            "dates length ($(length(dates))) must be >= T_eff ($T_eff)"))
+        String[String(d) for d in dates[1:T_eff]]
+    elseif hd.dates !== nothing && length(hd.dates) >= T_eff
+        String[String(d) for d in hd.dates[1:T_eff]]
+    else
+        nothing
+    end
+    x_ticks_json = eff_dates === nothing ? "null" : _x_ticks_json(xs, eff_dates)
+    regions_json = _resolve_shade_regions(shade, xs, eff_dates)
+    xlabel = eff_dates === nothing ? "Period" : "Date"
 
     qidx = 0
     if stat == :median
@@ -164,11 +196,11 @@ function plot_result(hd::BayesianHistoricalDecomposition{T};
                 [hd.point_estimate[t, vi, si] for t in 1:T_eff, si in shocks_to_plot]
             end
             id_bar = _next_plot_id("bhd_bar")
-            data_bar = _hd_data_json(central, snames, T_eff)
+            data_bar = _hd_data_json(central, snames, T_eff; date_labels=eff_dates)
             s_bar = _series_json(snames, _colors_for(snames);
                                  keys=["s$j" for j in eachindex(snames)])
             js_bar = _render_bar_js(id_bar, data_bar, s_bar;
-                                    mode="stacked", xlabel="Period",
+                                    mode="stacked", xlabel=xlabel,
                                     ylabel="Contribution")
             push!(panels, _PanelSpec(id_bar,
                 "$(hd.variables[vi]) — Shock Contributions ($(stat_word))", js_bar))
@@ -186,10 +218,13 @@ function plot_result(hd::BayesianHistoricalDecomposition{T};
             ref_json = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}]"
             js_line = _render_line_js(id_line, _json_array_of_objects(rows),
                 _series_json(["Actual", "Reconstructed"],
-                             [_PLOT_COLORS[1], _PLOT_COLORS[2]];
+                             [_PLOT_SERIES[1], _PLOT_SERIES[2]];
                              keys=["actual", "recon"], dash=["", "6,3"]);
                 ref_lines_json=ref_json,
-                xlabel="Period", ylabel="Value")
+                regions_json=regions_json,
+                x_ticks_json=x_ticks_json,
+                integer_x=(eff_dates === nothing),
+                xlabel=xlabel, ylabel="Value")
             push!(panels, _PanelSpec(id_line,
                 "$(hd.variables[vi]) — Actual vs Decomposition", js_line))
         end
@@ -202,7 +237,10 @@ function plot_result(hd::BayesianHistoricalDecomposition{T};
                                             hd.point_estimate[1:T_eff, vi, si]
                 panel, _ = _bayes_fan_panel("bhd", ptitle, xs, qmat, levels,
                                             central, central_label, nothing, 0;
-                                            xlabel="Period", ylabel="Contribution")
+                                            x_ticks_json=x_ticks_json,
+                                            regions_json=regions_json,
+                                            integer_x=(eff_dates === nothing),
+                                            xlabel=xlabel, ylabel="Contribution")
                 push!(panels, panel)
             end
         end

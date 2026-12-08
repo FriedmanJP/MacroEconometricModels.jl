@@ -11,6 +11,7 @@ using LinearAlgebra
 using Random
 using Statistics
 using Distributions
+using Logging
 
 if !@isdefined(FAST)
     const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
@@ -71,13 +72,13 @@ end
 
 @testset "DSGEPrior validation" begin
     # Mismatched lengths
-    @test_throws AssertionError MacroEconometricModels.DSGEPrior{Float64}(
+    @test_throws DimensionMismatch MacroEconometricModels.DSGEPrior{Float64}(
         [:a, :b], [Normal()], [0.0, 0.0], [1.0, 1.0]
     )
-    @test_throws AssertionError MacroEconometricModels.DSGEPrior{Float64}(
+    @test_throws DimensionMismatch MacroEconometricModels.DSGEPrior{Float64}(
         [:a], [Normal()], [0.0, 0.0], [1.0]
     )
-    @test_throws AssertionError MacroEconometricModels.DSGEPrior{Float64}(
+    @test_throws DimensionMismatch MacroEconometricModels.DSGEPrior{Float64}(
         [:a], [Normal()], [0.0], [1.0, 2.0]
     )
 end
@@ -113,19 +114,19 @@ end
 
 @testset "DSGEStateSpace validation" begin
     # Non-square G1
-    @test_throws AssertionError MacroEconometricModels.DSGEStateSpace{Float64}(
+    @test_throws DimensionMismatch MacroEconometricModels.DSGEStateSpace{Float64}(
         randn(Random.Xoshiro(1410), 3, 4), randn(Random.Xoshiro(1411), 3, 2),
         randn(Random.Xoshiro(1412), 2, 3), zeros(2),
         0.01 * Matrix{Float64}(I(2)), Matrix{Float64}(I(2))
     )
     # Z columns don't match G1
-    @test_throws AssertionError MacroEconometricModels.DSGEStateSpace{Float64}(
+    @test_throws DimensionMismatch MacroEconometricModels.DSGEStateSpace{Float64}(
         0.5 * Matrix{Float64}(I(3)), randn(Random.Xoshiro(1413), 3, 2),
         randn(Random.Xoshiro(1414), 2, 4), zeros(2),
         0.01 * Matrix{Float64}(I(2)), Matrix{Float64}(I(2))
     )
     # d length mismatch
-    @test_throws AssertionError MacroEconometricModels.DSGEStateSpace{Float64}(
+    @test_throws DimensionMismatch MacroEconometricModels.DSGEStateSpace{Float64}(
         0.5 * Matrix{Float64}(I(3)), randn(Random.Xoshiro(1415), 3, 2),
         randn(Random.Xoshiro(1416), 2, 3), zeros(3),
         0.01 * Matrix{Float64}(I(2)), Matrix{Float64}(I(2))
@@ -197,7 +198,7 @@ end
 
 @testset "NonlinearStateSpace validation" begin
     # Invalid order
-    @test_throws AssertionError MacroEconometricModels.NonlinearStateSpace{Float64}(
+    @test_throws ArgumentError MacroEconometricModels.NonlinearStateSpace{Float64}(
         randn(Random.Xoshiro(1418), 2, 3), randn(Random.Xoshiro(1419), 1, 3),
         zeros(3, 1), ones(3), [1, 2], [3], 4,
         nothing, nothing, nothing, nothing,
@@ -1275,7 +1276,7 @@ end
     prior = MacroEconometricModels.DSGEPrior(Dict(:ρ => Beta(2, 2));
         lower=Dict(:ρ => 0.01), upper=Dict(:ρ => 0.99))
     # An informative 200-obs AR(1) SMC needs many tempering stages; capping at 2 must raise.
-    @test_throws ErrorException MacroEconometricModels._smc_sample(
+    @test_throws ConvergenceError MacroEconometricModels._smc_sample(
         spec, data, [:ρ], prior, [0.5];
         n_smc=100, n_mh_steps=1, ess_target=0.5, observables=[:y],
         solver=:gensys, max_stages=2, rng=Random.Xoshiro(123))
@@ -1284,10 +1285,10 @@ end
 
 @testset "_check_tempering_progress: min_dphi + max_stages guards (#145 T046)" begin
     # A degenerate step Δφ < min_dphi while φ < 1 raises (stall).
-    @test_throws ErrorException MacroEconometricModels._check_tempering_progress(
+    @test_throws ConvergenceError MacroEconometricModels._check_tempering_progress(
         3, 500, 0.5, 0.5 + 1e-9, 1e-6)
     # Exceeding the stage cap raises.
-    @test_throws ErrorException MacroEconometricModels._check_tempering_progress(
+    @test_throws ConvergenceError MacroEconometricModels._check_tempering_progress(
         501, 500, 0.9, 0.95, 1e-6)
     # A legitimate final jump to exactly φ=1 is never flagged, even if the step is small.
     @test MacroEconometricModels._check_tempering_progress(10, 500, 0.9999, 1.0, 1e-6) === nothing
@@ -1317,7 +1318,7 @@ end
     data = simulate(solve(true_spec; method=:gensys), 100; rng=Random.Xoshiro(42))'
     prior = MacroEconometricModels.DSGEPrior(Dict(:ρ => Beta(2, 2));
         lower=Dict(:ρ => 0.01), upper=Dict(:ρ => 0.99))
-    @test_throws ErrorException MacroEconometricModels._smc2_sample(
+    @test_throws ConvergenceError MacroEconometricModels._smc2_sample(
         spec, data, [:ρ], prior, [0.5];
         n_smc=40, n_particles=20, n_mh_steps=1, ess_target=0.5,
         observables=[:y], measurement_error=[0.5], solver=:gensys,
@@ -2332,8 +2333,30 @@ end
     @test occursin("Posterior Summary", output)
     @test occursin("Parameter", output)
     @test occursin("Mean", output)
-    @test occursin("Std", output)
+    @test occursin("Std.Dev.", output)
+    @test occursin("16%", output)
+    @test occursin("50%", output)
+    @test occursin("84%", output)
     @test occursin("Prior vs Posterior", output)
+
+    # Canonical column order in Posterior Summary: Parameter | Mean | Std.Dev. | 16% | 50% | 84%
+    hdr_lines = filter(l -> occursin("Parameter", l) && occursin("Std.Dev.", l), split(output, '\n'))
+    @test !isempty(hdr_lines)
+    hdr = first(hdr_lines)
+    idxs = [findfirst(tok, hdr).start for tok in ("Parameter", "Mean", "Std.Dev.", "16%", "50%", "84%")]
+    @test issorted(idxs)
+
+    # Fixed-decimal _fmt formatting and no raw negative zero
+    @test occursin(r"\d+\.\d{4}", output)
+    @test !occursin(r"-0\.0+(?![0-9])", output)
+
+    # conf_level=0.95 override via report()
+    rep95 = sprint(io -> report(io, result; conf_level=0.95))
+    hdr95_lines = filter(l -> occursin("Parameter", l) && occursin("Std.Dev.", l), split(rep95, '\n'))
+    @test !isempty(hdr95_lines)
+    hdr95 = first(hdr95_lines)
+    idxs95 = [findfirst(tok, hdr95).start for tok in ("Parameter", "Mean", "Std.Dev.", "2.5%", "50%", "97.5%")]
+    @test issorted(idxs95)
     end
 end
 
@@ -3738,11 +3761,21 @@ end
         n_smc=300, rng=Random.Xoshiro(11))
     @test abs(pm.laplace_log_ml - marginal_likelihood(smc_fit)) < 1.0
 
-    # show does not error
+    # show does not error and uses Yes/No via _yesno (no raw true/false)
     io = IOBuffer()
     show(io, pm)
     out = String(take!(io))
     @test occursin("Posterior Mode", out)
+    @test occursin("Yes", out)
+    @test !occursin(r"\b(?:true|false)\b", out)
+
+    pm_nc = PosteriorMode{Float64}(pm.mode, pm.inv_hessian, pm.hessian,
+        pm.log_posterior, pm.log_likelihood, pm.laplace_log_ml,
+        pm.param_names, false, 1)
+    out_nc = sprint(show, pm_nc)
+    @test occursin("No", out_nc)
+    @test !occursin(r"\b(?:true|false)\b", out_nc)
+    @test occursin(r"\d+\.\d{4}", out_nc)
     end
 end
 
@@ -5283,7 +5316,7 @@ end
     pr1 = M._build_bayes_prior(Dict(:x => Normal(0.0, 1.0)))
 
     # 1. All-failed SMC errors cleanly instead of silently finishing with -1e10 sentinel
-    @test_throws ErrorException M._smc_from_likelihood(
+    @test_throws ConvergenceError M._smc_from_likelihood(
         _ -> -Inf, [:x], pr1, [0.0]; n_smc=20, rng=Xoshiro(9501))
 
     # 2. High-indeterminacy SMC (70% -Inf prior region) recovers exact log-ML
@@ -5488,4 +5521,70 @@ end
         rng=Xoshiro(9512))
     @test isfinite(r_da_b2.log_marginal_likelihood)
     @test size(r_da_b2.theta_draws) == (24, 3)
+end
+
+@testset "DIAG-05: posterior_mode non-convergence & estimate_dsge_bayes MCMC health" begin
+    rng = Xoshiro(98202)
+    spec = compute_steady_state(@dsge begin
+        parameters: ρ = 0.5, σ = 0.5
+        endogenous: y
+        exogenous: ε
+        y[t] = ρ * y[t-1] + σ * ε[t]
+        steady_state = [0.0]
+    end)
+    sol = solve(spec; method=:gensys)
+    sim_data = simulate(sol, 120; rng=rng)
+    priors = Dict(:ρ => Uniform(0.1, 0.8))
+
+    # posterior_mode warns via _warn_nonconvergence when !Optim.converged
+    logs_pm, pm = Test.collect_test_logs() do
+        posterior_mode(spec, sim_data, [0.2]; priors=priors, observables=[:y], max_iter=1)
+    end
+    @test !pm.converged
+    @test any(l -> l.level == Logging.Warn && occursin("posterior_mode did not converge", string(l.message)), logs_pm)
+
+    # estimate_dsge_bayes(:mh) emits single summary MCMC health warning on short chain
+    logs_mh, _ = Test.collect_test_logs() do
+        estimate_dsge_bayes(spec, sim_data, [0.5]; priors=priors, method=:mh,
+                            n_draws=30, burnin=10, observables=[:y], rng=Xoshiro(98203))
+    end
+    @test count(l -> l.level == Logging.Warn && occursin("MCMC convergence diagnostics", string(l.message)), logs_mh) == 1
+
+    # SMC keeps existing semantics (no MCMC autocorrelation warning)
+    logs_smc, _ = Test.collect_test_logs() do
+        estimate_dsge_bayes(spec, sim_data, [0.5]; priors=priors, method=:smc,
+                            n_smc=30, observables=[:y], rng=Xoshiro(98204))
+    end
+    @test !any(l -> occursin("MCMC convergence diagnostics", string(l.message)), logs_smc)
+end
+
+@testset "RPT-03: BayesianDSGE low-ESS note uses _show_note across backends" begin
+    rng = Xoshiro(97301)
+    spec = compute_steady_state(@dsge begin
+        parameters: ρ = 0.5, σ = 0.5
+        endogenous: y
+        exogenous: ε
+        y[t] = ρ * y[t-1] + σ * ε[t]
+        steady_state = [0.0]
+    end)
+    sol = solve(spec; method=:gensys)
+    sim_data = simulate(sol, 120; rng=rng)
+    priors = Dict(:ρ => Beta(2, 2))
+    mh_low = _suppress_warnings() do
+        estimate_dsge_bayes(spec, sim_data, [0.5]; priors=priors, method=:mh,
+                            n_draws=25, burnin=10, observables=[:y], rng=Xoshiro(97302))
+    end
+    txt = _suppress_warnings() do
+        with_display_backend(:text) do; sprint(show, mh_low); end
+    end
+    ltx = _suppress_warnings() do
+        with_display_backend(:latex) do; sprint(show, mh_low); end
+    end
+    htm = _suppress_warnings() do
+        with_display_backend(:html) do; sprint(show, mh_low); end
+    end
+    @test occursin("† bulk ESS below threshold", txt)
+    @test occursin("% † bulk ESS below threshold", ltx)
+    @test occursin("<p class=\"table-note\">", htm)
+    @test occursin("† bulk ESS below threshold", htm)
 end

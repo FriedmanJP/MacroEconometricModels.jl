@@ -213,7 +213,7 @@ coefficients via least squares.
   `:nonlinear` = Newton-solve the residuals at the quadrature shock)
 - `threaded::Bool=false`: multi-thread the per-node Euler solve **and** the
   expectation quadrature
-- `verbose::Bool=false`: print iteration info
+- `verbose::Bool=false`: emit per-iteration `@debug` progress
 - `initial_coeffs`: optional `n_vars × n_basis` warm-start coefficients
 """
 function pfi_solver(spec::ModelSpec{T};
@@ -454,7 +454,9 @@ function pfi_solver(spec::ModelSpec{T};
         sup_norm = maximum(abs.(y_updated_nodes .- y_current_nodes))
 
         if verbose
-            @info "PFI iteration $k: sup-norm = $(sup_norm)"
+            let _msg = "PFI iteration $k: sup-norm = $(sup_norm)"
+                with_min_level(() -> @debug(_msg), Logging.Debug)
+            end
         else
             @debug "PFI iteration $k: sup-norm = $(sup_norm)"
         end
@@ -467,8 +469,8 @@ function pfi_solver(spec::ModelSpec{T};
         end
     end
 
-    if !converged && verbose
-        @warn "PFI solver did not converge after $max_iter iterations (sup-norm = $sup_norm)"
+    if !converged
+        _warn_nonconvergence("pfi_solver", iter, max_iter; metric=sup_norm)
     end
 
     # Step 4: Package result (reuse ProjectionSolution with method=:pfi)

@@ -70,7 +70,9 @@ function _validate_data(Y::AbstractMatrix, name::String="data")
         inf_rows = isempty(findall(isinf, Y)) ? Int[] : unique(getindex.(findall(isinf, Y), 1))
         bad_rows = sort(unique(vcat(nan_rows, inf_rows)))
         row_info = length(bad_rows) <= 5 ? " in rows $(bad_rows)" : " in $(length(bad_rows)) rows"
-        throw(ArgumentError("$name contains $nan_count NaN and $inf_count Inf values$row_info. Use `fix()` or remove missing data before estimation."))
+        throw(DataValidationError(
+            "_validate_data: $name contains $nan_count NaN and $inf_count Inf values$row_info — remove or impute non-finite entries before estimation.";
+            n_missing=nan_count + inf_count))
     end
 end
 
@@ -78,8 +80,9 @@ function _validate_data(y::AbstractVector, name::String="data")
     nan_count = count(isnan, y)
     inf_count = count(isinf, y)
     if nan_count > 0 || inf_count > 0
-        throw(ArgumentError(
-            "$name contains $nan_count NaN and $inf_count Inf values. Use `fix()` or remove missing data before estimation."))
+        throw(DataValidationError(
+            "_validate_data: $name contains $nan_count NaN and $inf_count Inf values — remove or impute non-finite entries before estimation.";
+            n_missing=nan_count + inf_count))
     end
     return nothing
 end
@@ -132,13 +135,13 @@ function robust_inv(A::AbstractMatrix{T}; silent::Bool=false,
         # Near-singularity guard: reuse Ai for a cheap 1-norm condition estimate.
         kappa = opnorm(A, 1) * opnorm(Ai, 1)
         if !isfinite(kappa) || kappa > one(T) / rcond_tol
-            silent || @warn "Matrix near-singular (1-norm cond ≈ $(kappa)). Using pseudo-inverse." maxlog=3
+            silent || @warn "Matrix near-singular (1-norm cond ≈ $(kappa)). Using pseudo-inverse."
             return pinv(A; rtol=rcond_tol)
         end
         return Ai   # preserves the inverse's type (e.g. inv(Hermitian)::Hermitian)
     catch e
         if e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException
-            silent || @warn "Matrix singular. Using pseudo-inverse." maxlog=3
+            silent || @warn "Matrix singular. Using pseudo-inverse."
             return pinv(A; rtol=rcond_tol)
         else
             rethrow(e)
@@ -154,7 +157,7 @@ function robust_inv(A::AbstractMatrix{D}; silent::Bool=false,
         return inv(A)
     catch e
         if e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException
-            silent || @warn "Matrix singular. Using pseudo-inverse." maxlog=3
+            silent || @warn "Matrix singular. Using pseudo-inverse."
             return pinv(A)
         else
             rethrow(e)
@@ -186,13 +189,14 @@ function safe_cholesky_jitter(A::AbstractMatrix{T}; rel_jitter::T=T(1e-10),
             applied = T(scale) * base
             try
                 L = cholesky(Hermitian(A + applied * I)).L
-                silent || @warn "Covariance matrix required jitter (absolute=$(applied), relative=$(applied / s_ref), mean diagonal=$(s)) for Cholesky decomposition. Results may be affected by near-collinearity." maxlog=3
+                silent || @warn "Covariance matrix required jitter (absolute=$(applied), relative=$(applied / s_ref), mean diagonal=$(s)) for Cholesky decomposition. Results may be affected by near-collinearity."
                 return L, applied
             catch
                 continue
             end
         end
-        error("Failed to compute Cholesky decomposition even with scale-relative regularization")
+        c = try Float64(cond(A)) catch; Inf end
+        throw(SingularSystemError("safe_cholesky_jitter: Cholesky decomposition failed even with scale-relative regularization (max_jitter=$(T(100_000) * base))."; cond=c))
     end
 end
 
@@ -207,7 +211,75 @@ end
 
 function safe_cholesky(A::AbstractMatrix{D}; jitter=nothing,
                        silent::Bool=false, kwargs...) where {D<:ForwardDiff.Dual}
-    cholesky(Symmetric(A)).L
+    try
+        return cholesky(Symmetric(A)).L
+    catch
+        n = size(A, 1)
+        A_val = ForwardDiff.value.(A)
+        T_val = float(eltype(A_val))
+        s = T_val(tr(A_val)) / n
+        rel = jitter === nothing ? T_val(1e-10) : T_val(jitter)
+        base = s > zero(T_val) ? rel * s : rel
+        s_ref = s > zero(T_val) ? s : one(T_val)
+        for scale in (1, 10, 100, 1_000, 10_000, 100_000, 1_000_000)
+            applied = T_val(scale) * base
+            try
+                L = cholesky(Symmetric(A + applied * I)).L
+                silent || @warn "Covariance matrix required jitter (absolute=$(applied), relative=$(applied / s_ref), mean diagonal=$(s)) for Cholesky decomposition. Results may be affected by near-collinearity."
+                return L
+            catch
+                continue
+            end
+        end
+        c = try Float64(cond(A_val)) catch; Inf end
+        throw(SingularSystemError(
+            "safe_cholesky (Dual): Cholesky decomposition failed even with scale-relative regularization (max_jitter=$(T_val(1_000_000) * base)).";
+            cond=c))
+    end
+end
+
+"""
+    _validate_nonconstant_series(y::AbstractVector{<:Real}, caller::AbstractString)
+
+Throw `DataValidationError` when `y` has zero variance (all elements identical or
+range within floating-point rounding of `first(y)`), so unit-root tests and
+regression estimators fail clearly instead of leaking `SingularException`.
+"""
+function _validate_nonconstant_series(y::AbstractVector{<:Real}, caller::AbstractString)
+    length(y) < 2 && return nothing
+    y0 = first(y)
+    ymin, ymax = extrema(y)
+    tol = 10 * eps(float(max(one(eltype(y)), abs(float(y0)))))
+    if all(==(y0), y) || (ymax - ymin) <= tol
+        throw(DataValidationError(
+            "$caller: input series has zero variance (constant value = $(y0)) — requires time-varying data."))
+    end
+    return nothing
+end
+
+"""
+    _singular_guard(f, A, caller::AbstractString, msg::AbstractString)
+
+Execute linear-algebra operation `f()`, catching `SingularException`, `PosDefException`,
+or `LAPACKException` and rethrowing a typed `SingularSystemError` with estimated `cond(A)`.
+"""
+function _singular_guard(f, A, caller::AbstractString, msg::AbstractString)
+    try
+        return f()
+    catch e
+        if e isa LinearAlgebra.SingularException ||
+           e isa LinearAlgebra.PosDefException ||
+           e isa LinearAlgebra.LAPACKException
+            c = try
+                A_num = eltype(A) <: ForwardDiff.Dual ? ForwardDiff.value.(A) : A
+                Float64(cond(A_num))
+            catch
+                Inf
+            end
+            throw(SingularSystemError("$caller: $msg"; cond=c))
+        end
+        rethrow(e)
+    end
 end
 
 """Log determinant with eigenvalue fallback for numerical issues."""
@@ -215,7 +287,7 @@ function logdet_safe(A::AbstractMatrix{T}) where {T<:AbstractFloat}
     try
         logdet(A)
     catch
-        @warn "logdet_safe: matrix not positive-definite; returning pseudo-logdet (sum of logs of positive eigenvalues only); downstream likelihood values are approximate." maxlog=3
+        @warn "logdet_safe: matrix not positive-definite; returning pseudo-logdet (sum of logs of positive eigenvalues only); downstream likelihood values are approximate."
         eigenvals = eigvals(Hermitian(A))
         pos = filter(x -> x > zero(T), eigenvals)
         isempty(pos) ? T(-Inf) : sum(log, pos)
@@ -440,4 +512,150 @@ function _parallel_for_worksteal(f::F, N::Int; n_workers::Int=Threads.nthreads()
         end
     end
     return nothing
+end
+
+# =============================================================================
+# Collinearity Detection & IV Rank Condition (#980)
+# =============================================================================
+
+"""
+    _detect_collinear_columns(X, varnames; rtol=1e-10) -> (keep_mask, omitted_names, cond_est)
+
+Order-preserving two-pass modified Gram–Schmidt collinearity detection. Columns
+are orthogonalized sequentially in user order `1:k`, so earlier columns (such
+as an intercept and primary regressors) are retained while trailing zero or
+linearly dependent columns are flagged in `keep_mask` (`false`).
+"""
+function _detect_collinear_columns(X::AbstractMatrix{T},
+                                   varnames::AbstractVector{<:AbstractString};
+                                   rtol::Real=T(1e-10)) where {T<:AbstractFloat}
+    n, k = size(X)
+    k == 0 && return trues(0), String[], 1.0
+    length(varnames) == k || throw(DimensionMismatch(
+        "_detect_collinear_columns: expected $k varnames, got $(length(varnames))."))
+    col_norms = T[norm(@view X[:, j]) for j in 1:k]
+    max_norm = maximum(col_norms)
+    zero_tol = eps(T) * max(max_norm, one(T))
+    keep_mask = trues(k)
+    Q = Matrix{T}(undef, n, k)
+    ncols = 0
+    rtol_T = T(rtol)
+    v = Vector{T}(undef, n)
+
+    for j in 1:k
+        cnorm = col_norms[j]
+        if !isfinite(cnorm) || cnorm <= zero_tol
+            keep_mask[j] = false
+            continue
+        end
+        copyto!(v, @view(X[:, j]))
+        # Second pass preserves orthogonality under finite-precision arithmetic
+        for _pass in 1:2
+            for i in 1:ncols
+                qi = @view Q[:, i]
+                v .-= dot(qi, v) .* qi
+            end
+        end
+        res_norm = norm(v)
+        if !isfinite(res_norm) || res_norm <= rtol_T * cnorm
+            keep_mask[j] = false
+        else
+            ncols += 1
+            @views Q[:, ncols] .= v ./ res_norm
+        end
+    end
+
+    omitted_names = String[String(varnames[j]) for j in 1:k if !keep_mask[j]]
+    cond_est = if n == 0
+        Inf
+    else
+        sv = svdvals(Matrix{Float64}(X))
+        isempty(sv) ? 1.0 : (sv[end] > 0.0 ? sv[1] / sv[end] : Inf)
+    end
+    return keep_mask, omitted_names, cond_est
+end
+
+"""
+    _resolve_collinearity(X, varnames, collinearity; caller="estimation", rtol=1e-10, emit_notes=true)
+
+Validate `collinearity` (`:omit` or `:error`), run order-preserving QR detection
+on `X`, and either emit diagnostic notes (`:omit`) or throw `SingularSystemError` (`:error`).
+"""
+function _resolve_collinearity(X::AbstractMatrix{T},
+                               varnames::AbstractVector{<:AbstractString},
+                               collinearity::Symbol;
+                               caller::AbstractString="estimation",
+                               rtol::Real=T(1e-10),
+                               emit_notes::Bool=true) where {T<:AbstractFloat}
+    collinearity in (:omit, :error) || throw(ArgumentError(
+        "$caller: collinearity must be :omit or :error, got :$collinearity."))
+    keep_mask, omitted_names, cond_est = _detect_collinear_columns(X, varnames; rtol=rtol)
+    if !isempty(omitted_names)
+        if collinearity === :error
+            throw(SingularSystemError(
+                "$caller: design matrix is rank-deficient (collinear columns: " *
+                "$(join(omitted_names, ", "))); remove redundant regressors or pass collinearity=:omit.";
+                cond=cond_est, collinear_vars=omitted_names))
+        elseif emit_notes
+            for nm in omitted_names
+                @info "Note: '$nm' omitted due to collinearity."
+            end
+        end
+    end
+    return keep_mask, omitted_names, cond_est
+end
+
+"""
+    _check_iv_rank(W, X_endog, Z; caller="IV estimation", rtol=1e-10) -> (rank_endog, Z_eff, keep_z)
+
+Drop zero/collinear columns of `Z`, project `X_endog` onto `col(Z_eff)` partialed
+out by `W`, and verify full numerical rank (`>= size(X_endog, 2)`). Throws
+`IdentificationError` on rank deficiency.
+"""
+function _check_iv_rank(W::AbstractMatrix{T}, X_endog::AbstractMatrix{T},
+                        Z::AbstractMatrix{T};
+                        caller::AbstractString="IV estimation",
+                        rtol::Real=T(1e-10)) where {T<:AbstractFloat}
+    k_endog = size(X_endog, 2)
+    znames = String["z$i" for i in 1:size(Z, 2)]
+    keep_z, omit_z, _ = _detect_collinear_columns(Z, znames; rtol=rtol)
+    Z_eff = Matrix{T}(Z[:, keep_z])
+    if size(Z_eff, 2) == 0
+        throw(IdentificationError(
+            "$caller: all instrument columns have zero norm or are collinear; " *
+            "cannot identify $k_endog endogenous regressor(s).";
+            rank=0, required_rank=k_endog))
+    end
+    sv_z = svd(Z_eff)
+    tol_z = T(rtol) * max(maximum(sv_z.S; init=zero(T)), one(T))
+    rz = count(>(tol_z), sv_z.S)
+    Q_z = sv_z.U[:, 1:rz]
+    X_hat_endog = Q_z * (Q_z' * X_endog)
+
+    if size(W, 2) > 0
+        sv_w = svd(Matrix{T}(W))
+        tol_w = T(rtol) * max(maximum(sv_w.S; init=zero(T)), one(T))
+        rw = count(>(tol_w), sv_w.S)
+        if rw > 0
+            X_hat_w = Q_z * (Q_z' * W)
+            sv_wh = svd(X_hat_w)
+            rwh = count(>(tol_w), sv_wh.S)
+            if rwh > 0
+                Q_wh = sv_wh.U[:, 1:rwh]
+                X_hat_endog = X_hat_endog - Q_wh * (Q_wh' * X_hat_endog)
+            end
+        end
+    end
+
+    sv_r = svdvals(X_hat_endog)
+    tol_r = T(rtol) * max(norm(X_endog), one(T))
+    r_endog = count(>(tol_r), sv_r)
+    if r_endog < k_endog
+        detail = isempty(omit_z) ? "" : " Zero/collinear instrument column(s): $(join(omit_z, ", "))."
+        throw(IdentificationError(
+            "$caller: rank condition violated — projected endogenous design has numerical rank " *
+            "$r_endog < $k_endog endogenous regressor(s).$detail Provide linearly independent relevant instruments.";
+            rank=r_endog, required_rank=k_endog))
+    end
+    return r_endog, Z_eff, keep_z
 end

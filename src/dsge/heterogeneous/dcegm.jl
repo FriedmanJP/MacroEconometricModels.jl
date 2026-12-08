@@ -538,7 +538,7 @@ the same backward step to a stationary fixed point and reports convergence.
 |---|---|---|---|
 | `max_iter` | `Int` | `500` | Infinite-horizon iteration cap |
 | `tol` | `Real` | ``10^{-8}`` | Sup-norm policy tolerance (infinite horizon) |
-| `verbose` | `Bool` | `false` | Print iteration diagnostics |
+| `verbose` | `Bool` | `false` | Emit per-iteration `@debug` diagnostics |
 
 # Returns
 [`DCEGMSolution{T}`](@ref).
@@ -604,7 +604,13 @@ function dcegm_solve(prob::DCEGMProblem{T}; max_iter::Int=500, tol::Real=1e-8,
                 prev_M[d, j] = copy(M[1, d, j])
                 prev_c[d, j] = copy(c[1, d, j])
             end
-            verbose && println("DCEGM iter $it: sup|Δc| = $diff")
+            if verbose
+                let _msg = "DCEGM iter $it: sup|Δc| = $diff"
+                    with_min_level(() -> @debug(_msg), Logging.Debug)
+                end
+            else
+                @debug "DCEGM iter $it: sup|Δc| = $diff"
+            end
             if diff < T(tol)
                 converged = true
                 break
@@ -665,10 +671,9 @@ function _dcegm_backward!(sol::DCEGMSolution{T}, t::Int, t_next::Int,
         # value is genuinely −∞; such a point carries no interpolable information and
         # would otherwise contaminate the envelope's max and every later interpolation.
         keep = [i for i in 1:n_a if isfinite(Mc[i]) && isfinite(cc[i]) && isfinite(vc[i])]
-        length(keep) >= 2 || error(
-            "DCEGM: option :$(prob.options[d]) in income state $j left " *
-            "$(length(keep)) usable grid points. Widen `asset_grid`, relax " *
-            "`credit_limit`, or give the option a positive income floor.")
+        length(keep) >= 2 || throw(ConvergenceError(
+            "dcegm_solve: option :$(prob.options[d]) in income state $j at period $t left $(length(keep)) usable grid point(s) (need ≥ 2) — widen asset_grid, relax credit_limit, or give the option a positive income floor.";
+            iters=t, max_iter=prob.n_periods))
         Me, ce, ve, nk = _upper_envelope(Mc[keep], cc[keep], vc[keep])
         new_M[d, j] = Me; new_c[d, j] = ce; new_v[d, j] = ve; new_k[d, j] = nk
     end
@@ -1189,7 +1194,7 @@ problem is read as a stationary overlapping-generations cross-section
 | `tol` | `Real` | ``10^{-4}`` | Absolute tolerance on `|A − K^d|` |
 | `max_iter` | `Int` | `40` | Bisection cap |
 | `hh_max_iter`, `hh_tol` | | `200`, ``10^{-8}`` | Forwarded to [`dcegm_solve`](@ref) (infinite horizon) |
-| `verbose` | `Bool` | `false` | Print bisection diagnostics |
+| `verbose` | `Bool` | `false` | Emit per-iteration `@debug` diagnostics |
 
 Non-convergence is reported in `converged` / `excess_demand`, never silently
 accepted. `R` remains a primitive on [`DCEGMProblem`](@ref); this helper is
@@ -1278,7 +1283,13 @@ function dcegm_steady_state(source::Union{DCEGMProblem,Function,ModelSpec},
             if abs(fm) < abs(best.excess)
                 best = res
             end
-            verbose && println("DCEGM GE $it: r = $mid, A = $(res.A), K^d = $(res.Kd), excess = $fm")
+            if verbose
+                let _msg = "DCEGM GE $it: r = $mid, A = $(res.A), K^d = $(res.Kd), excess = $fm"
+                    with_min_level(() -> @debug(_msg), Logging.Debug)
+                end
+            else
+                @debug "DCEGM GE $it: r = $mid, A = $(res.A), K^d = $(res.Kd), excess = $fm"
+            end
             if abs(fm) < FT(tol)
                 converged = true
                 best = res
@@ -1596,8 +1607,8 @@ end
 
 Print the discrete-choice shares, mean consumption, and mean assets by period.
 """
-function report(d::DCEGMDistribution{T}) where {T}
-    io = stdout
+report(d::DCEGMDistribution) = report(stdout, d)
+function report(io::IO, d::DCEGMDistribution{T}) where {T}
     n_d = size(d.shares, 2)
     rows = min(d.n_periods, 25)
     data = Matrix{Any}(undef, rows, 3 + n_d)

@@ -1492,6 +1492,7 @@ function irf(sol::OccBinSolution{T}, horizon::Int;
         occbin_irf(sol.spec, sol.constraints[1], sol.constraints[2],
                    shock_idx, horizon; magnitude=magnitude, maxiter=maxiter)
     else
-        error("OccBinSolution has $(length(sol.constraints)) constraints; expected 1 or 2")
+        throw(ArgumentError(
+            "irf(::OccBinSolution): expected 1 or 2 constraints, got $(length(sol.constraints)) — pass an OccBinSolution with 1 or 2 constraints."))
     end
 end

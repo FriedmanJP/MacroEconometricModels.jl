@@ -355,7 +355,7 @@ function _estimate_arma_internal(y::Vector{T}, p::Int, q::Int;
         return _estimate_mle(y, p, q; include_intercept=include_intercept, max_iter=max_iter)
     elseif method == :css_mle
         css_c, css_phi, css_theta, css_sigma2, _, _, _, _, _ =
-            _estimate_css(y, p, q; include_intercept=include_intercept)
+            _estimate_css(y, p, q; include_intercept=include_intercept, max_iter=max_iter)
         init_params = _pack_arma_params(css_c, css_phi, css_theta; include_intercept=include_intercept)
         return _estimate_mle(y, p, q; include_intercept=include_intercept,
                             init_params=init_params, init_sigma2=css_sigma2, max_iter=max_iter)
@@ -389,19 +389,27 @@ model = estimate_ar(y, 2)
 println(model.phi)  # AR coefficients
 ```
 """
-function estimate_ar(y::AbstractVector{T}, p::Int; method::Symbol=:ols, include_intercept::Bool=true) where {T<:AbstractFloat}
+function estimate_ar(y::AbstractVector{T}, p::Int; method::Symbol=:ols, include_intercept::Bool=true, max_iter::Int=500,
+                     dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     _validate_data(y, "y")
     _validate_arima_inputs(y, p, 0, 0)
+    dates !== nothing && length(dates) != length(y) && throw(ArgumentError(
+        "dates length ($(length(dates))) must equal series length ($(length(y)))"))
+    dts = dates === nothing ? nothing : copy(dates)
     y_vec = Vector{T}(y)
 
     if method == :ols
-        return _estimate_ar_ols(y_vec, p; include_intercept=include_intercept)
+        m = _estimate_ar_ols(y_vec, p; include_intercept=include_intercept, dates=dts)
+        _check_arima_boundary_roots("estimate_ar", m.phi, T[])
+        return m
     elseif method == :mle
         c, phi, _, sigma2, loglik, residuals, fitted, converged, iterations =
-            _estimate_arma_internal(y_vec, p, 0; method=:mle, include_intercept=include_intercept)
+            _estimate_arma_internal(y_vec, p, 0; method=:mle, include_intercept=include_intercept, max_iter=max_iter)
         k = _count_params(p, 0; include_intercept=include_intercept)
         aic, bic = _compute_aic_bic(loglik, k, length(residuals))
-        return ARModel(y_vec, p, c, phi, sigma2, residuals, fitted, loglik, aic, bic, :mle, converged, iterations)
+        converged || _warn_nonconvergence("estimate_ar", iterations, max_iter; metric=loglik)
+        _check_arima_boundary_roots("estimate_ar", phi, T[])
+        return ARModel(y_vec, p, c, phi, sigma2, residuals, fitted, loglik, aic, bic, :mle, converged, iterations, dts)
     else
         throw(ArgumentError("Unknown method: $method. Use :ols or :mle."))
     end
@@ -410,7 +418,8 @@ end
 estimate_ar(y::AbstractVector, p::Int; kwargs...) = estimate_ar(Float64.(y), p; kwargs...)
 
 """Estimate AR model via OLS."""
-function _estimate_ar_ols(y::Vector{T}, p::Int; include_intercept::Bool=true) where {T<:AbstractFloat}
+function _estimate_ar_ols(y::Vector{T}, p::Int; include_intercept::Bool=true,
+                          dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     n = length(y)
     n_eff = n - p
 
@@ -452,7 +461,7 @@ function _estimate_ar_ols(y::Vector{T}, p::Int; include_intercept::Bool=true) wh
     k = _count_params(p, 0; include_intercept=include_intercept)
     aic, bic = _compute_aic_bic(loglik, k, n_eff)
 
-    ARModel(y, p, c, phi, sigma2, residuals, fitted, loglik, aic, bic, :ols, true, 0)
+    ARModel(y, p, c, phi, sigma2, residuals, fitted, loglik, aic, bic, :ols, true, 0, dates)
 end
 
 # =============================================================================
@@ -481,9 +490,13 @@ model = estimate_ma(y, 1)
 println(model.theta)  # MA coefficient
 ```
 """
-function estimate_ma(y::AbstractVector{T}, q::Int; method::Symbol=:css_mle, include_intercept::Bool=true, max_iter::Int=500) where {T<:AbstractFloat}
+function estimate_ma(y::AbstractVector{T}, q::Int; method::Symbol=:css_mle, include_intercept::Bool=true, max_iter::Int=500,
+                     dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     _validate_data(y, "y")
     _validate_arima_inputs(y, 0, 0, q)
+    dates !== nothing && length(dates) != length(y) && throw(ArgumentError(
+        "dates length ($(length(dates))) must equal series length ($(length(y)))"))
+    dts = dates === nothing ? nothing : copy(dates)
     y_vec = Vector{T}(y)
     c, _, theta, sigma2, loglik, residuals, fitted, converged, iterations =
         _estimate_arma_internal(y_vec, 0, q; method=method, include_intercept=include_intercept, max_iter=max_iter)
@@ -491,7 +504,9 @@ function estimate_ma(y::AbstractVector{T}, q::Int; method::Symbol=:css_mle, incl
     # For :css the loglik is conditional on the first max(p,q)=q obs, so BIC's N must match.
     N_ic = method == :css ? length(residuals) - q : length(residuals)
     aic, bic = _compute_aic_bic(loglik, k, N_ic)
-    MAModel(y_vec, q, c, theta, sigma2, residuals, fitted, loglik, aic, bic, method, converged, iterations)
+    converged || _warn_nonconvergence("estimate_ma", iterations, max_iter; metric=loglik)
+    _check_arima_boundary_roots("estimate_ma", T[], theta)
+    MAModel(y_vec, q, c, theta, sigma2, residuals, fitted, loglik, aic, bic, method, converged, iterations, dts)
 end
 
 estimate_ma(y::AbstractVector, q::Int; kwargs...) = estimate_ma(Float64.(y), q; kwargs...)
@@ -524,16 +539,22 @@ model = estimate_arma(y, 1, 1)
 println("AR: ", model.phi, " MA: ", model.theta)
 ```
 """
-function estimate_arma(y::AbstractVector{T}, p::Int, q::Int; method::Symbol=:css_mle, include_intercept::Bool=true, max_iter::Int=500) where {T<:AbstractFloat}
+function estimate_arma(y::AbstractVector{T}, p::Int, q::Int; method::Symbol=:css_mle, include_intercept::Bool=true, max_iter::Int=500,
+                       dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     _validate_data(y, "y")
     _validate_arima_inputs(y, p, 0, q)
+    dates !== nothing && length(dates) != length(y) && throw(ArgumentError(
+        "dates length ($(length(dates))) must equal series length ($(length(y)))"))
+    dts = dates === nothing ? nothing : copy(dates)
     y_vec = Vector{T}(y)
     c, phi, theta, sigma2, loglik, residuals, fitted, converged, iterations =
         _estimate_arma_internal(y_vec, p, q; method=method, include_intercept=include_intercept, max_iter=max_iter)
     k = _count_params(p, q; include_intercept=include_intercept)
     N_ic = method == :css ? length(residuals) - max(p, q) : length(residuals)
     aic, bic = _compute_aic_bic(loglik, k, N_ic)
-    ARMAModel(y_vec, p, q, c, phi, theta, sigma2, residuals, fitted, loglik, aic, bic, method, converged, iterations)
+    converged || _warn_nonconvergence("estimate_arma", iterations, max_iter; metric=loglik)
+    _check_arima_boundary_roots("estimate_arma", phi, theta)
+    ARMAModel(y_vec, p, q, c, phi, theta, sigma2, residuals, fitted, loglik, aic, bic, method, converged, iterations, dts)
 end
 
 estimate_arma(y::AbstractVector, p::Int, q::Int; kwargs...) = estimate_arma(Float64.(y), p, q; kwargs...)
@@ -568,9 +589,13 @@ println(model.phi)
 """
 function estimate_arima(y::AbstractVector{T}, p::Int, d::Int, q::Int;
                         method::Symbol=:css_mle, include_intercept::Bool=true,
-                        max_iter::Int=500) where {T<:AbstractFloat}
+                        max_iter::Int=500,
+                        dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     _validate_data(y, "y")
     _validate_arima_inputs(y, p, d, q)
+    dates !== nothing && length(dates) != length(y) && throw(ArgumentError(
+        "dates length ($(length(dates))) must equal series length ($(length(y)))"))
+    dts = dates === nothing ? nothing : copy(dates)
     y_vec = Vector{T}(y)
     y_diff = _difference(y_vec, d)
 
@@ -579,9 +604,11 @@ function estimate_arima(y::AbstractVector{T}, p::Int, d::Int, q::Int;
     k = _count_params(p, q; include_intercept=include_intercept)
     N_ic = method == :css ? length(residuals) - max(p, q) : length(residuals)
     aic, bic = _compute_aic_bic(loglik, k, N_ic)
+    converged || _warn_nonconvergence("estimate_arima", iterations, max_iter; metric=loglik)
+    _check_arima_boundary_roots("estimate_arima", phi, theta)
 
     ARIMAModel(y_vec, y_diff, p, d, q, c, phi, theta, sigma2, residuals, fitted,
-               loglik, aic, bic, method, converged, iterations)
+               loglik, aic, bic, method, converged, iterations, dts)
 end
 
 estimate_arima(y::AbstractVector, p::Int, d::Int, q::Int; kwargs...) =

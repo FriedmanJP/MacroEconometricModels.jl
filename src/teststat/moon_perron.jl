@@ -318,20 +318,29 @@ function panel_unit_root_summary(io::IO, X::AbstractMatrix; r::Union{Int,Symbol}
 end
 
 function Base.show(io::IO, s::PanelUnitRootSummary)
-    # Borderless title (dropped the ='^60 ASCII banner for dialect consistency). (S5/T169)
-    println(io, "\n  Panel Unit Root Test Battery\n")
-    # First-generation (cross-sectional independence).
-    s.llc !== nothing && (show(io, s.llc); println(io))
-    s.ips !== nothing && (show(io, s.ips); println(io))
-    s.breitung !== nothing && (show(io, s.breitung); println(io))
-    s.fisher !== nothing && (show(io, s.fisher); println(io))
-    s.hadri !== nothing && (show(io, s.hadri); println(io))
-    # Second-generation (cross-sectional dependence robust).
-    s.panic !== nothing && (show(io, s.panic); println(io))
-    s.cips !== nothing && (show(io, s.cips); println(io))
-    s.moon_perron !== nothing && (show(io, s.moon_perron); println(io))
+    if get(io, :compact, false)
+        n_ok = count(!isnothing, (s.llc, s.ips, s.breitung, s.fisher, s.hadri,
+                                  s.panic, s.cips, s.moon_perron))
+        print(io, "PanelUnitRootSummary($n_ok tests, $(length(s.errors)) errors)")
+        return nothing
+    end
+    tests = Any[
+        s.llc, s.ips, s.breitung, s.fisher, s.hadri,
+        s.panic, s.cips, s.moon_perron,
+    ]
+    spec = Any[
+        "Tests completed" count(!isnothing, tests);
+        "Errors"          length(s.errors);
+    ]
+    _pretty_table(io, spec;
+        title="Panel Unit Root Test Battery",
+        column_labels=["", ""],
+        alignment=[:l, :r])
+    for t in tests
+        t !== nothing && show(io, t)
+    end
     for e in s.errors
-        println(io, e)
+        _show_note(io, string(e))
     end
     return nothing
 end

@@ -57,23 +57,23 @@ function _plot_penalized_path(m::PenalizedRegModel{T}; title::String="", log_sca
     end
     data = _json_array_of_objects(rows)
 
-    colors = [_PLOT_COLORS[mod1(j, length(_PLOT_COLORS))] for j in 1:p]
+    colors = [_PLOT_SERIES[mod1(j, length(_PLOT_SERIES))] for j in 1:p]
     series = _series_json(m.varnames, colors; keys=["s$j" for j in 1:p])
 
     # Zero coefficient line + dashed vertical marker at the selected λ, both via
     # the line renderer's ref-line options (axis:"x" for the vertical — plotrule A4,
     # no scale-clone).
     x_sel = log_scale ? log(max(m.lambda, floatmin(T))) : Float64(m.lambda)
-    refs = "[{\"value\":0,\"color\":\"#999\",\"dash\":\"4,3\"}," *
-           "{\"value\":$(_json(x_sel)),\"color\":\"#666\",\"dash\":\"5,4\",\"axis\":\"x\"}]"
+    refs = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}," *
+           "{\"value\":$(_json(x_sel)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,4\",\"axis\":\"x\"}]"
     xlabel = log_scale ? "log(λ)" : "λ"
     js = _render_line_js(id, data, series;
-                         ref_lines_json=refs,
+                         ref_lines_json=refs, frame=:open,
                          xlabel=xlabel, ylabel="Coefficient")
     panel = _PanelSpec(id, "Coefficient Path", js)
 
     isempty(title) && (title = "Penalized Regression Coefficient Path")
-    _make_plot([panel]; title=title, ncols=1)
+    _make_plot([panel]; title=title, ncols=1, profile=:cross_section)
 end
 
 function _plot_penalized_cv(m::PenalizedRegModel{T}; title::String="", log_scale::Bool=true) where {T}
@@ -94,21 +94,21 @@ function _plot_penalized_cv(m::PenalizedRegModel{T}; title::String="", log_scale
         ])
     end
     data = _json_array_of_objects(rows)
-    series = _series_json(["CV MSE"], [_PLOT_COLORS[1]]; keys=["mse"])
-    bands = "[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"color\":\"$(_PLOT_COLORS[1])\"}]"
+    series = _series_json(["CV MSE"], [_PLOT_SERIES[1]]; keys=["mse"])
+    bands = "[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"color\":$(_json(_PLOT_SERIES[1]))}]"
 
     # Dashed vertical markers at λ_min and the 1-SE-rule λ, via the line
     # renderer's axis:"x" ref-line option (plotrule A4, no scale-clone).
     x_min = log_scale ? log(max(m.lambda_min, floatmin(T))) : Float64(m.lambda_min)
     x_1se = log_scale ? log(max(m.lambda_1se, floatmin(T))) : Float64(m.lambda_1se)
-    refs = "[{\"value\":$(_json(x_min)),\"color\":\"#2ca02c\",\"dash\":\"5,4\",\"axis\":\"x\"}," *
+    refs = "[{\"value\":$(_json(x_min)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,4\",\"axis\":\"x\"}," *
            "{\"value\":$(_json(x_1se)),\"color\":\"#999\",\"dash\":\"3,3\",\"axis\":\"x\"}]"
     xlabel = log_scale ? "log(λ)" : "λ"
     js = _render_line_js(id, data, series;
-                         bands_json=bands, ref_lines_json=refs,
+                         bands_json=bands, ref_lines_json=refs, frame=:open,
                          xlabel=xlabel, ylabel="Mean CV MSE")
     panel = _PanelSpec(id, "Cross-Validation Curve", js)
 
     isempty(title) && (title = "Penalized Regression CV Curve")
-    _make_plot([panel]; title=title, ncols=1)
+    _make_plot([panel]; title=title, ncols=1, profile=:cross_section)
 end

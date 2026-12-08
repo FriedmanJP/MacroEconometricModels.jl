@@ -326,7 +326,10 @@ function estimate_gdfm_i1(
     shocks = if _q_is_orthogonal(B0)
         Matrix{T}(U_final * B0)
     else
-        Matrix{T}((B0 \ U_final')')
+        Matrix{T}(_sdfm_solve_guarded(
+            B0, U_final', "estimate_gdfm_i1",
+            "structural impact matrix B0 is singular",
+        )')
     end
 
     default_sn = if shock_names !== nothing
@@ -382,7 +385,12 @@ function _gdfmi1_detrend(X::Matrix{T}, det_trend::Symbol) where {T<:AbstractFloa
         return X .- tau, trend_coef, tau
     else  # :linear
         D = hcat(ones(T, T_obs), T.(1:T_obs))
-        beta_det = D \ X
+        beta_det = _singular_guard(
+            () -> D \ X,
+            D,
+            "_gdfmi1_detrend",
+            "detrending design matrix D is singular",
+        )
         trend_coef .= beta_det
         tau = D * beta_det
         return X - tau, trend_coef, tau
@@ -412,7 +420,9 @@ function _gdfmi1_detect_n_permanent(
         try
             joh = johansen_test(F_scaled, p_joh; deterministic=:constant, significance=0.05)
             return clamp(q - joh.rank, 1, q)
-        catch
+        catch e
+            (e isa MacroModelError || e isa LinearAlgebra.SingularException ||
+             e isa LinearAlgebra.PosDefException || e isa LinearAlgebra.LAPACKException) || rethrow(e)
         end
     end
 
@@ -848,12 +858,18 @@ function _gdfmi1_identify_B0(
     elseif identification === :cholesky
         P = B_final[1, ord, :]
         L = safe_cholesky(Matrix{T}(P * P'); silent=true)
-        return Matrix{T}(P \ L)
+        return Matrix{T}(_sdfm_solve_guarded(
+            P, L, "_gdfmi1_identify_B0",
+            "impact submatrix P is singular for :cholesky identification",
+        ))
     elseif identification === :long_run
         idx = _sdfm_resolve_targets(target_vars, vn, N, q)
         P = C_inf_final[idx, :]
         L = safe_cholesky(Matrix{T}(P * P'); silent=true)
-        H_lr = Matrix{T}(P \ L)
+        H_lr = Matrix{T}(_sdfm_solve_guarded(
+            P, L, "_gdfmi1_identify_B0",
+            "long-run impact submatrix P is singular for :long_run identification",
+        ))
         (C_inf_final * H_lr)[idx[1], 1] < zero(T) && (H_lr[:, 1] .*= -one(T))
         return H_lr
     elseif identification === :sign

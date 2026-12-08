@@ -159,13 +159,12 @@ const MEM_IH = MacroEconometricModels
         # _fmt_pct returns a string with %
         @test occursin("%", MEM_IH._fmt_pct(0.5))
 
-        # _format_pvalue
-        pv_str = MEM_IH._format_pvalue(0.0001)
-        @test pv_str == "<0.001"
-        pv_str2 = MEM_IH._format_pvalue(0.5)
-        @test pv_str2 isa String
-        pv_str3 = MEM_IH._format_pvalue(0.9999)
-        @test pv_str3 == ">0.999"
+        # _format_pvalue (fixed 4-decimal thresholds: <0.0001 and >0.9999)
+        @test MEM_IH._format_pvalue(0.00005) == "<0.0001"
+        @test MEM_IH._format_pvalue(0.0001) == "0.0001"
+        @test MEM_IH._format_pvalue(0.5) == "0.5000"
+        @test MEM_IH._format_pvalue(0.9999) == "0.9999"
+        @test MEM_IH._format_pvalue(0.99999) == ">0.9999"
 
         # _significance_stars
         @test MEM_IH._significance_stars(0.001) == "***"

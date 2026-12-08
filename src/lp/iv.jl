@@ -93,9 +93,13 @@ function estimate_lp_iv(Y::AbstractMatrix{T}, shock_var::Int, instruments::Abstr
     T_obs, n = size(Y)
     n_inst = size(instruments, 2)
 
-    @assert size(instruments, 1) == T_obs "instruments must have same T as Y"
-    @assert n_inst >= 1 "need at least one instrument"
-    @assert 1 <= shock_var <= n "shock_var must be in 1:$n"
+    size(instruments, 1) == T_obs || throw(DimensionMismatch(
+        "estimate_lp_iv: instruments row count ($(size(instruments, 1))) must equal Y row count (T_obs=$T_obs) — align instruments with Y."))
+    n_inst >= 1 || throw(IdentificationError(
+        "estimate_lp_iv: order condition fails with n_instruments=$n_inst < 1 — supply at least 1 instrument column.";
+        rank=n_inst, required_rank=1))
+    1 <= shock_var <= n || throw(ArgumentError(
+        "estimate_lp_iv: shock_var=$shock_var is out of bounds for $n variables — choose an index in 1:$n."))
 
     cov_estimator = create_cov_estimator(cov_type, T; bandwidth=bandwidth)
     n_response = length(response_vars)
@@ -139,6 +143,17 @@ function estimate_lp_iv(Y::AbstractMatrix{T}, shock_var::Int, instruments::Abstr
         B[h + 1] = ss.coefficients
         residuals_store[h + 1] = ss.residuals
         vcov[h + 1] = ss.vcov
+    end
+
+    weak_idx = findall(f -> isfinite(f) && f < T(10), first_stage_F)
+    if !isempty(weak_idx)
+        weak_hs = weak_idx .- 1
+        h_range = length(weak_hs) == 1 ? "h = $(weak_hs[1])" :
+                  (weak_hs == collect(first(weak_hs):last(weak_hs)) ?
+                   "h = $(first(weak_hs)):$(last(weak_hs))" :
+                   "h in $(weak_hs)")
+        min_f = minimum(first_stage_F[weak_idx])
+        @warn "estimate_lp_iv: weak instruments detected ($h_range; min first-stage F = $(round(min_f, digits=2)) < 10; Stock & Yogo 2005 / Montiel Olea & Pflueger 2013). Consider `montiel_olea_pflueger_f` and `lp_iv_ar_band`."
     end
 
     LPIVModel{T}(Matrix{T}(Y), shock_var, response_vars, Matrix{T}(instruments),

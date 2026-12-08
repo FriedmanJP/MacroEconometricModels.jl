@@ -45,10 +45,12 @@ struct GMMWeighting{T<:AbstractFloat}
     tol::T
 
     function GMMWeighting{T}(method::Symbol, max_iter::Int, tol::T) where {T<:AbstractFloat}
-        method ∉ (:identity, :optimal, :two_step, :iterated, :cue) &&
-            throw(ArgumentError("method must be :identity, :optimal, :two_step, :iterated, or :cue"))
-        @assert max_iter > 0
-        @assert tol > 0
+        method ∉ (:identity, :optimal, :two_step, :iterated, :cue) && throw(ArgumentError(
+            "GMMWeighting: unknown weighting method :$method — choose :identity, :optimal, :two_step, :iterated, or :cue."))
+        max_iter > 0 || throw(ArgumentError(
+            "GMMWeighting: max_iter must be positive, got max_iter=$max_iter — set max_iter ≥ 1."))
+        tol > 0 || throw(ArgumentError(
+            "GMMWeighting: tol must be positive, got tol=$tol — set tol > 0 (e.g., 1e-8)."))
         new{T}(method, max_iter, tol)
     end
 end
@@ -98,14 +100,22 @@ struct GMMModel{T<:AbstractFloat} <: AbstractGMMModel
                          n_obs::Int, weighting::GMMWeighting{T}, W::Matrix{T}, g_bar::Vector{T},
                          J_stat::T, J_pvalue::T, converged::Bool, iterations::Int,
                          first_stage_F::Real=T(NaN)) where {T<:AbstractFloat}
-        @assert length(theta) == n_params
-        @assert size(vcov) == (n_params, n_params)
-        @assert size(W) == (n_moments, n_moments)
-        @assert length(g_bar) == n_moments
-        @assert n_moments >= n_params "GMM requires at least as many moments as parameters"
-        @assert J_stat >= 0
+        length(theta) == n_params || throw(DimensionMismatch(
+            "GMMModel: length(theta)=$(length(theta)) does not match n_params=$n_params — supply a parameter vector of length $n_params."))
+        size(vcov) == (n_params, n_params) || throw(DimensionMismatch(
+            "GMMModel: size(vcov)=$(size(vcov)) does not match ($n_params, $n_params) — supply a $n_params × $n_params covariance matrix."))
+        size(W) == (n_moments, n_moments) || throw(DimensionMismatch(
+            "GMMModel: size(W)=$(size(W)) does not match ($n_moments, $n_moments) — supply an $n_moments × $n_moments weighting matrix."))
+        length(g_bar) == n_moments || throw(DimensionMismatch(
+            "GMMModel: length(g_bar)=$(length(g_bar)) does not match n_moments=$n_moments — supply a moment vector of length $n_moments."))
+        n_moments >= n_params || throw(IdentificationError(
+            "GMMModel: order condition fails with n_moments=$n_moments < n_params=$n_params — supply at least $n_params moment conditions.";
+            rank=n_moments, required_rank=n_params))
+        J_stat >= 0 || throw(ArgumentError(
+            "GMMModel: Hansen J-statistic must be non-negative, got J_stat=$J_stat — verify positive semi-definiteness of weighting matrix W."))
         # NaN marks an invalid p-value (J is not χ² under :identity weighting)
-        @assert isnan(J_pvalue) || 0 <= J_pvalue <= 1
+        (isnan(J_pvalue) || 0 <= J_pvalue <= 1) || throw(ArgumentError(
+            "GMMModel: J_pvalue must lie in [0, 1] or be NaN, got J_pvalue=$J_pvalue — supply a valid χ² tail probability."))
         new{T}(theta, vcov, n_moments, n_params, n_obs, weighting, W, g_bar,
                J_stat, J_pvalue, converged, iterations, T(first_stage_F))
     end
@@ -114,55 +124,49 @@ end
 is_overidentified(model::GMMModel) = model.n_moments > model.n_params
 overid_df(model::GMMModel) = model.n_moments - model.n_params
 
-function Base.show(io::IO, m::GMMModel{T}) where {T}
-    spec = Any[
-        "Parameters"  m.n_params;
-        "Moments"     m.n_moments;
-        "Observations" m.n_obs;
-        "Weighting"   string(m.weighting.method);
-        "Converged"   m.converged ? "Yes" : "No";
-        "Iterations"  m.iterations
+function Base.show(io::IO, m::GMMModel{T};
+                   conf_level::Real=DEFAULT_CI_MICRO) where {T}
+    banner = m.converged ? nothing :
+        "Warning: Convergence not achieved after $(m.iterations) iterations."
+    left_pairs = Pair{String,Any}[
+        "Parameters" => m.n_params,
+        "Moments"    => m.n_moments,
+        "Weighting"  => string(m.weighting.method),
+        "Converged"  => _yesno(m.converged),
+        "Iterations" => m.iterations,
     ]
-    _pretty_table(io, spec;
-        title = "GMM Estimation Result",
-        column_labels = ["", ""],
-        alignment = [:l, :r],
-    )
+    right_pairs = Pair{String,Any}[
+        "Number of obs" => m.n_obs,
+    ]
+    if is_overidentified(m)
+        pv_str = isnan(m.J_pvalue) ? "n/a" : _format_pvalue(m.J_pvalue)
+        push!(right_pairs, "Hansen J($(overid_df(m)))" => _fmt(m.J_stat))
+        push!(right_pairs, "Prob > J" => pv_str)
+    else
+        push!(right_pairs, "Overid. df" => 0)
+    end
+    if isfinite(m.first_stage_F)
+        push!(right_pairs, "1st-stage F" => _fmt(m.first_stage_F; digits=2))
+    end
+    _estimation_header(io, "GMM Estimation Result", left_pairs, right_pairs;
+                       banner_warning=banner)
+
     # Coefficient table
     se = sqrt.(max.(diag(m.vcov), zero(T)))
     param_names = ["θ[$i]" for i in 1:m.n_params]
-    _coef_table(io, "Coefficients", param_names, m.theta, se; dist=:z)
+    _coef_table(io, "Coefficients", param_names, m.theta, se;
+                dist=:z, level=conf_level)
     _degenerate_fit_banner(io, m.theta)
-    # J-test
-    if is_overidentified(m)
-        pv_str = isnan(m.J_pvalue) ? "n/a" : _format_pvalue(m.J_pvalue)
-        j_data = Any[
-            "J-statistic" _fmt(m.J_stat);
-            "P-value"     pv_str;
-            "DF"          overid_df(m)
-        ]
-        _pretty_table(io, j_data;
-            title = "Hansen J-test",
-            column_labels = ["", ""],
-            alignment = [:l, :r],
-        )
-        if isnan(m.J_pvalue)
-            println(io, "Note: the J-statistic under identity weighting is not χ²-distributed;")
-            println(io, "the p-value is invalid — use two-step/optimal weighting for the J-test.")
-        end
+
+    if is_overidentified(m) && isnan(m.J_pvalue)
+        _show_note(io, "Note: the J-statistic under identity weighting is not χ²-distributed; " *
+                       "the p-value is invalid — use two-step/optimal weighting for the J-test.")
     end
-    if isfinite(m.first_stage_F)
-        fs_data = Any["1st-stage F" _fmt(m.first_stage_F; digits=2)]
-        _pretty_table(io, fs_data;
-            title = "Weak-identification diagnostic",
-            column_labels = ["", ""],
-            alignment = [:l, :r],
-        )
-        if m.first_stage_F < T(10)
-            println(io, "Weak instruments: 1st-stage F = $(_fmt(m.first_stage_F; digits=2)) < 10 ",
-                        "(Stock & Yogo 2005).")
-        end
+    if isfinite(m.first_stage_F) && m.first_stage_F < T(10)
+        _show_note(io, "Weak instruments: 1st-stage F = $(_fmt(m.first_stage_F; digits=2)) < 10 " *
+                       "(Stock & Yogo 2005).")
     end
+    _sig_legend(io)
 end
 
 # StatsAPI interface for GMMModel
@@ -322,7 +326,8 @@ Returns:
 - iterations: Number of iterations
 """
 function minimize_gmm(moment_fn::Function, theta0::AbstractVector{T}, data,
-                      W::AbstractMatrix{T}; max_iter::Int=100, tol::T=T(1e-8)) where {T<:AbstractFloat}
+                      W::AbstractMatrix{T}; max_iter::Int=100, tol::T=T(1e-8),
+                      warn_nonconv::Bool=true) where {T<:AbstractFloat}
     obj(t) = gmm_objective(t, moment_fn, data, W)
 
     # Primary: LBFGS
@@ -338,8 +343,12 @@ function minimize_gmm(moment_fn::Function, theta0::AbstractVector{T}, data,
         end
     end
 
+    conv = Optim.converged(result)
+    iters = Optim.iterations(result)
+    warn_nonconv && (conv || _warn_nonconvergence("minimize_gmm", iters, max_iter))
+
     (theta=Optim.minimizer(result), objective=Optim.minimum(result),
-     converged=Optim.converged(result), iterations=Optim.iterations(result))
+     converged=conv, iterations=iters)
 end
 
 # =============================================================================
@@ -392,13 +401,13 @@ function _minimize_gmm_cue(moment_fn::Function, theta0::AbstractVector{T}, data;
     n_obs, n_moments = size(G0)
     if n_obs <= 1
         W1 = identity_weighting(n_moments, T)
-        r1 = minimize_gmm(moment_fn, theta0, data, W1; max_iter=max_iter, tol=tol)
+        r1 = minimize_gmm(moment_fn, theta0, data, W1; max_iter=max_iter, tol=tol, warn_nonconv=false)
         return (theta=r1.theta, objective=r1.objective, converged=r1.converged, iterations=r1.iterations)
     end
 
     # Warm-start from 1-step identity GMM (avoids |θ| -> ∞ CUE plateaus) unless theta0 is already better
     W1 = identity_weighting(n_moments, T)
-    r1 = minimize_gmm(moment_fn, theta0, data, W1; max_iter=max_iter, tol=tol)
+    r1 = minimize_gmm(moment_fn, theta0, data, W1; max_iter=max_iter, tol=tol, warn_nonconv=false)
     q_init = _gmm_cue_objective(theta0, moment_fn, data; hac=hac, bandwidth=bandwidth)
     q_step1 = _gmm_cue_objective(r1.theta, moment_fn, data; hac=hac, bandwidth=bandwidth)
     theta_curr = (isfinite(q_step1) && q_step1 <= q_init) ? copy(r1.theta) : copy(theta0)
@@ -503,7 +512,9 @@ function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
     G0 = moment_fn(theta0, data)
     n_obs, n_moments = size(G0)
 
-    @assert n_moments >= n_params "GMM requires at least as many moments as parameters"
+    n_moments >= n_params || throw(IdentificationError(
+        "estimate_gmm: order condition fails with n_moments=$n_moments < n_params=$n_params — supply at least $n_params moment conditions.";
+        rank=n_moments, required_rank=n_params))
 
     # Set up parameter transform
     has_bounds = bounds !== nothing
@@ -523,45 +534,50 @@ function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
     if weighting == :identity
         # One-step GMM with identity weighting
         W = identity_weighting(n_moments, T)
-        result = minimize_gmm(working_fn, working_theta0, data, W; max_iter=max_iter, tol=tol)
+        result = minimize_gmm(working_fn, working_theta0, data, W; max_iter=max_iter, tol=tol, warn_nonconv=false)
         theta_hat = result.theta
         W_final = W
         converged = result.converged
         iterations = result.iterations
+        converged || _warn_nonconvergence("estimate_gmm (:identity)", iterations, max_iter)
 
     elseif weighting == :optimal
         # Optimal GMM assuming consistent initial estimate available
         W = optimal_weighting_matrix(working_fn, working_theta0, data; hac=hac, bandwidth=bandwidth)
-        result = minimize_gmm(working_fn, working_theta0, data, W; max_iter=max_iter, tol=tol)
+        result = minimize_gmm(working_fn, working_theta0, data, W; max_iter=max_iter, tol=tol, warn_nonconv=false)
         theta_hat = result.theta
         W_final = W
         converged = result.converged
         iterations = result.iterations
+        converged || _warn_nonconvergence("estimate_gmm (:optimal)", iterations, max_iter)
 
     elseif weighting == :two_step
         # Two-step efficient GMM
         # Step 1: Identity weighting
         W1 = identity_weighting(n_moments, T)
-        result1 = minimize_gmm(working_fn, working_theta0, data, W1; max_iter=max_iter, tol=tol)
+        result1 = minimize_gmm(working_fn, working_theta0, data, W1; max_iter=max_iter, tol=tol, warn_nonconv=false)
 
         # Step 2: Optimal weighting based on step 1
         W2 = optimal_weighting_matrix(working_fn, result1.theta, data; hac=hac, bandwidth=bandwidth)
-        result2 = minimize_gmm(working_fn, result1.theta, data, W2; max_iter=max_iter, tol=tol)
+        result2 = minimize_gmm(working_fn, result1.theta, data, W2; max_iter=max_iter, tol=tol, warn_nonconv=false)
 
         theta_hat = result2.theta
         W_final = W2
         converged = result2.converged
         iterations = result1.iterations + result2.iterations
+        converged || _warn_nonconvergence("estimate_gmm (:two_step)", result2.iterations, max_iter)
 
     elseif weighting == :iterated
         # Iterated GMM (alternate θ and W(θ) until convergence)
         theta_curr = copy(working_theta0)
         converged = false
         total_iter = 0
+        outer_iters = 0
 
         for iter in 1:max_iter
+            outer_iters = iter
             W_curr = optimal_weighting_matrix(working_fn, theta_curr, data; hac=hac, bandwidth=bandwidth)
-            result = minimize_gmm(working_fn, theta_curr, data, W_curr; max_iter=max_iter, tol=tol)
+            result = minimize_gmm(working_fn, theta_curr, data, W_curr; max_iter=max_iter, tol=tol, warn_nonconv=false)
 
             total_iter += result.iterations
 
@@ -578,6 +594,7 @@ function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
 
         theta_hat = theta_curr
         iterations = total_iter
+        converged || _warn_nonconvergence("estimate_gmm (:iterated)", outer_iters, max_iter)
 
     elseif weighting == :cue
         # Continuous Updating Estimator (Hansen, Heaton & Yaron 1996):
@@ -590,9 +607,11 @@ function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
             optimal_weighting_matrix(working_fn, theta_hat, data; hac=hac, bandwidth=bandwidth)
         converged = res_cue.converged
         iterations = res_cue.iterations
+        converged || _warn_nonconvergence("estimate_gmm (:cue)", iterations, max_iter)
 
     else
-        throw(ArgumentError("weighting must be :identity, :optimal, :two_step, :iterated, or :cue"))
+        throw(ArgumentError(
+            "estimate_gmm: unknown weighting method :$weighting — choose :identity, :optimal, :two_step, :iterated, or :cue."))
     end
 
     # Map back to constrained space if bounded
@@ -666,7 +685,7 @@ function _gmm_first_stage_F(X, Z, endogenous, ::Type{T}) where {T<:AbstractFloat
     Xm = Matrix{T}(X)
     Zm = Matrix{T}(Z)
     size(Xm, 1) == size(Zm, 1) || throw(ArgumentError(
-        "X and Z must have the same number of rows, got $(size(Xm, 1)) and $(size(Zm, 1))"))
+        "estimate_gmm: X row count ($(size(Xm, 1))) must equal Z row count ($(size(Zm, 1))) — align regressor and instrument matrices."))
     idx = if endogenous === nothing
         Int[j for j in 1:size(Xm, 2) if maximum(abs, Xm[:, j] .- Xm[1, j]) > T(1e-12)]
     else
@@ -756,7 +775,8 @@ function lp_gmm_moments(Y::AbstractMatrix{T}, shock_var::Int, h::Int, theta,
     k = 2 + n * lags  # intercept + shock + lagged controls
 
     # theta is k-vector for single response variable
-    @assert length(theta) == k
+    length(theta) == k || throw(DimensionMismatch(
+        "lp_gmm_moments: length(theta)=$(length(theta)) does not match k=$k LP regressors (2 + n*lags with n=$n, lags=$lags) — supply a parameter vector of length $k."))
 
     # Construct moments: Z_t * ε_{t+h}
     # Z = X (exogenous instruments = regressors in LP)

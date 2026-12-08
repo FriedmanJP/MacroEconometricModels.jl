@@ -6,6 +6,77 @@ output, not just documentation.
 
 ---
 
+## v1.1.5
+
+Static publication-quality plot export, plot-design overhaul, unified estimation reporting, and
+typed diagnostic hardening release (closes `#954`–`#985`), adding pure-Julia SVG and
+self-contained PNG/PDF export pipelines, a domain-adaptive publication plot theme with 26 new
+`plot_result` dispatches, tri-backend estimation report parity across all model families, and a
+complete `MacroModelError` diagnostic hierarchy with automated lint gates.
+
+**Static Plot Export (`#954`–`#962`)**
+
+- **Pure-Julia Scene IR, Font Metrics & SVG 1.1 Renderer (`#954`–`#957`)**: Added
+  `resvg_jll` (`0.48`, MIT/Apache-2.0), `svg2pdf_jll` (`0.10`, MIT), and vendored DejaVu Sans
+  fonts (`src/plotting/assets/fonts/`, Bitstream Vera / Public Domain; uncompressed footprint
+  ~10.7 MB macOS ARM64 / ~16.8 MB Linux x64 / ~23.3 MB Windows x64, GPL-3.0-only compatible). Introduced an immutable scene IR
+  (`_FigureSpec` and 12 `_PanelSpec` subtypes), bundled glyph metrics, pure-Julia SVG 1.1
+  renderers for all 12 panel primitives, and a multi-panel grid composer (`render_svg`).
+- **Self-Contained PNG/PDF Export, Extension-Aware `save_plot` & Rich MIME (`#958`–`#961`)**:
+  Exported `render_svg`, `render_png` (via `resvg_jll` with RFC 2083 `pHYs` DPI metadata), and
+  `render_pdf` (via `svg2pdf_jll` vector PDF output). Extended `save_plot` to dispatch
+  automatically by file extension (`.html`, `.svg`, `.png`, `.pdf`), added `Base.show` methods
+  for `"image/svg+xml"`, `"image/png"`, and `"application/pdf"`, and added
+  `test/plotting/test_static_export.jl` alongside updated visualization documentation and
+  downstream CLI export contracts.
+
+**Publication Plot Scheme & New `plot_result` Dispatches (`#963`–`#970`)**
+
+- **Rendering Fixes, CVD Palette & Domain-Adaptive `:default` Theme (`#963`–`#965`)**: Resolved
+  plotting rendering edge cases, consolidated shared plotting helpers, migrated the default
+  series palette to a color-vision-deficiency-safe scheme (`_PLOT_SERIES` / `_PLOT_SERIES_DARK`),
+  and introduced the `:default` publication theme (distinguishing `:cross_section` open L-spines
+  from `:time_series` closed four-spine frames, dashed-perimeter confidence ribbons, external
+  non-occluding bottom legends, and three-tier figure headers).
+- **Grid Ergonomics & Calendar/Shading Primitives (`#966`–`#967`)**: Added `share_y=:row` matrix
+  grids, `aspect=:equal` square unit-circle eigenvalue/root plots, integer horizon/lag ticks,
+  horizontal entity bar charts, calendar date axes, date-pair `shade=` bands, and forecast-origin
+  reference dividers.
+- **26 New `plot_result` Dispatches & Lint Gate (`#968`–`#969`)**: Added `plot_result` methods
+  for `TVPVARPosterior`, `MFVARPosterior`, `GLPHyperparameters`, `QuantileVARModel`,
+  `QuantileFAVAR`, `VBQuantileFAVAR`, `MidasForecast`, `ThresholdForecast`, `STARForecast`,
+  `NowcastForecast`, `SSJImpulseResponse`, `HAGridDiagnostics`, `DCEGMDistribution`,
+  `DCEGMEquilibrium`, `DCEGMTransition`, `KhanThomasTransition`, `IntermediaryTransition`,
+  `CTTwoAssetTransition`, `LifeCycleTransition`, `PolicyCausalEffects`, `BaselinePath`,
+  `PolicyForecast`, `SelectionResult`, `WildClusterBootstrap`, `AndersonRubinCI`, and
+  `LPIVARBand`, verified by `test/plotting/test_plot_new_dispatches.jl` and the automated
+  `test/plotting/test_plotrule_lint.jl` gate.
+
+**Unified Estimation Reporting & Tri-Backend Parity (`#971`–`#977`)**
+
+- **Unified Headers & Tables Across All Model Families (`#971`–`#975`)**: Standardized
+  two-column estimation summary headers and report tables across microeconometric, panel,
+  GLM/MLE, IV, DiD, GMM/SMM, macro, time-series, forecast, Bayesian posterior, and hypothesis
+  test result types, eliminating raw `println` display bypasses.
+- **Tri-Backend Parity Gate (`#976`)**: Added automated `:text` / `:latex` / `:html`
+  `report(io, x)` parity testing across result types and refreshed display goldens.
+
+**Typed Diagnostics, Numerical Robustness & Concurrency (`#978`–`#985`)**
+
+- **Complete `MacroModelError` Hierarchy (`#978`–`#979`)**: Exported `SpecificationError`,
+  `DataValidationError`, `DSGESolveError`, and `StochasticSingularityError` alongside existing
+  `MacroModelError` subtypes, replacing bare `ErrorException` and `@assert` validation sites
+  across `src/` with typed diagnostics.
+- **Collinearity, Singularity & Convergence Guards (`#980`–`#983`)**: Added QR collinearity
+  omission, IV rank checks, panel `NaN` filtering, HDFE singleton dropping, `LinearAlgebra`
+  singularity guards, `ForwardDiff.Dual`-safe jitter in `safe_cholesky`, universal
+  convergence/health warnings without session-muting `maxlog=` traps, and the automated
+  `test/core/test_diagnostic_lint.jl` regression gate.
+- **Factor Bootstrap Concurrency Fix (`#985`)**: Eliminated a mutable `Core.Box` capture race
+  in `_qfm_se_bootstrap`.
+
+---
+
 ## v1.1.4
 
 Constrained DSGE solver engine upgrade release (closes `#944`), migrating the built-in GPL-3.0-only

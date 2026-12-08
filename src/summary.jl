@@ -31,7 +31,8 @@ Get the point estimate from an analysis result.
 
 Returns the main values/estimates (IRF values, FEVD proportions, HD contributions).
 """
-point_estimate(r::AbstractAnalysisResult) = error("point_estimate not implemented for $(typeof(r))")
+point_estimate(r::AbstractAnalysisResult) = throw(ArgumentError(
+    "point_estimate: not implemented for result type $(typeof(r))."))
 
 """
     has_uncertainty(result::AbstractAnalysisResult) -> Bool
@@ -108,29 +109,39 @@ end
 # =============================================================================
 
 """
-    report(model::VARModel)
+    report(model::VARModel; conf_level=DEFAULT_CI_MACRO)
 
 Print comprehensive VAR model summary including specification, per-equation
 coefficient estimates with standard errors and significance, information
 criteria, residual covariance, and stationarity check.
 """
-report(model::VARModel) = report(stdout, model)
-function report(io::IO, model::VARModel{T}) where {T}
+report(model::VARModel; conf_level::Real=DEFAULT_CI_MACRO) =
+    report(stdout, model; conf_level=conf_level)
+function report(io::IO, model::VARModel{T};
+                conf_level::Real=DEFAULT_CI_MACRO) where {T}
+    lv = _validate_conf_level(conf_level)
     n, p = nvars(model), model.p
+    T_obs = size(model.Y, 1)
     T_eff = effective_nobs(model)
     k = ncoefs(model)
 
-    spec_data = [
-        "Variables" n;
-        "Lags" p;
-        "Observations (effective)" T_eff;
-        "Parameters per equation" k
+    logdet_Sigma = logdet_safe(model.Sigma)
+    loglik_val = -T(T_eff * n) / 2 * log(T(2π)) - T(T_eff) / 2 * logdet_Sigma - T(T_eff * n) / 2
+
+    left_spec = Pair[
+        "Endogenous variables"    => join(model.varnames, ", "),
+        "Lags"                    => p,
+        "Sample (adjusted)"       => _sample_span_str(model.dates, p, T_obs),
+        "Included observations"   => T_eff,
+        "Parameters per equation" => k,
     ]
-    _pretty_table(io, spec_data;
-        title = "Vector Autoregression — VAR($p)",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
+    right_spec = Pair[
+        "Log-likelihood" => _fmt(loglik_val; digits=4),
+        "AIC (per obs.)" => _fmt(model.aic; digits=4),
+        "BIC (per obs.)" => _fmt(model.bic; digits=4),
+        "HQIC (per obs.)" => _fmt(model.hqic; digits=4),
+    ]
+    _estimation_header(io, "Vector Autoregression — VAR($p)", left_spec, right_spec)
 
     # --- Per-equation fit summary ---
     _, X = construct_var_matrices(model.Y, p)
@@ -143,20 +154,20 @@ function report(io::IO, model::VARModel{T}) where {T}
         sst = sum(abs2, model.U[:, j] .+ (X * model.B[:, j]) .- mean(model.Y[(p+1):end, j]))
         r2 = sst > 0 ? one(T) - ssr / sst : zero(T)
         adj_r2 = one(T) - (one(T) - r2) * (T_eff - 1) / max(dof_r, 1)
-        rmse = sqrt(ssr / T_eff)
+        se_eq = sqrt(ssr / max(dof_r, 1))
         # F-statistic: (SSR_restricted - SSR_unrestricted) / (k-1) / (SSR_unrestricted / dof_r)
         # Restricted = constant only
         f_stat = dof_r > 0 && (k - 1) > 0 ? (r2 / (k - 1)) / ((one(T) - r2) / dof_r) : zero(T)
         eq_data[j, 1] = model.varnames[j]
         eq_data[j, 2] = k
-        eq_data[j, 3] = _fmt(rmse)
+        eq_data[j, 3] = _fmt(se_eq)
         eq_data[j, 4] = _fmt(r2)
         eq_data[j, 5] = _fmt(adj_r2)
         eq_data[j, 6] = _fmt(f_stat; digits=3)
     end
     _pretty_table(io, eq_data;
         title = "Equation Summary",
-        column_labels = ["Equation", "Parms", "RMSE", "R²", "Adj. R²", "F-stat"],
+        column_labels = ["Equation", "Parms", "S.E. of eq. (dfk)", "R²", "Adj. R²", "F-stat"],
         alignment = [:l, :r, :r, :r, :r, :r],
     )
 
@@ -164,7 +175,7 @@ function report(io::IO, model::VARModel{T}) where {T}
     coef_names = String[_INTERCEPT_LABEL]
     for l in 1:p
         for v in 1:n
-            push!(coef_names, "$(model.varnames[v]).L$l")
+            push!(coef_names, "L$l.$(model.varnames[v])")
         end
     end
 
@@ -172,22 +183,8 @@ function report(io::IO, model::VARModel{T}) where {T}
         se_j = sqrt.(max.(diag(XtX_inv) .* model.Sigma[j, j], zero(T)))
         coef_vals = model.B[:, j]
         _coef_table(io, "Equation: $(model.varnames[j])", coef_names, coef_vals, se_j;
-                    dist=:t, dof_r=dof_r, level=DEFAULT_CI_MACRO)
+                    dist=:t, dof_r=dof_r, level=lv)
     end
-
-    # --- Information Criteria ---
-    # Compute log-likelihood: -(T_eff*n/2)*log(2π) - (T_eff/2)*logdet(Σ) - T_eff*n/2
-    logdet_Sigma = logdet(model.Sigma)
-    loglik_val = -T(T_eff * n) / 2 * log(T(2π)) - T(T_eff) / 2 * logdet_Sigma - T(T_eff * n) / 2
-    ic_data = ["Log-likelihood" _fmt(loglik_val; digits=4);
-               "AIC (per obs.)" _fmt(model.aic; digits=4);
-               "BIC (per obs.)" _fmt(model.bic; digits=4);
-               "HQIC (per obs.)" _fmt(model.hqic; digits=4)]
-    _pretty_table(io, ic_data;
-        title = "Information Criteria",
-        column_labels = ["Criterion", "Value"],
-        alignment = [:l, :r],
-    )
 
     # --- Residual Covariance ---
     _matrix_table(io, model.Sigma, "Residual Covariance (Σ)";
@@ -204,8 +201,7 @@ function report(io::IO, model::VARModel{T}) where {T}
     # --- Stationarity ---
     F = companion_matrix(model.B, n, p)
     max_mod = maximum(abs.(eigvals(F)))
-    stable = max_mod < 1 ? "Yes" : "No"
-    stab_data = Any["Stationary" stable; "Max |λ|" _fmt(max_mod)]
+    stab_data = Any["Stationary" _yesno(max_mod < 1); "Max |λ|" _fmt(max_mod)]
     _pretty_table(io, stab_data;
         title = "Stationarity",
         column_labels = ["", ""],
@@ -224,10 +220,10 @@ Print comprehensive Bayesian VAR posterior summary (default 68% credible interva
 `repro = true` appends the reproducibility footer; see `report(::ImpulseResponse)`
 for why it is opt-in.
 """
-report(io::IO, post::BVARPosterior; conf_level::Real = DEFAULT_CI_MACRO) =
-    _show_bvar_posterior(io, post; conf_level=conf_level)
+report(io::IO, post::BVARPosterior; repro::Bool = false, conf_level::Real = DEFAULT_CI_MACRO) =
+    _show_bvar_posterior(IOContext(io, :repro => repro), post; conf_level=conf_level)
 report(post::BVARPosterior; repro::Bool = false, conf_level::Real = DEFAULT_CI_MACRO) =
-    _show_bvar_posterior(IOContext(stdout, :repro => repro), post; conf_level=conf_level)
+    report(stdout, post; repro=repro, conf_level=conf_level)
 
 """
     report(vecm::VECMModel)
@@ -240,34 +236,40 @@ function report(io::IO, m::VECMModel{T}) where {T}
     n = nvars(m)
     r = m.rank
     p_diff = m.p - 1
+    T_obs = size(m.Y, 1)
     T_eff = effective_nobs(m)
 
     # --- Specification ---
-    spec_data = [
-        "Variables" n;
-        "VAR order (p)" m.p;
-        "Lagged differences" p_diff;
-        "Cointegrating rank (r)" r;
-        "Observations (effective)" T_eff;
-        "Deterministic" string(m.deterministic);
-        "Method" string(m.method)
+    left_spec = Pair[
+        "Endogenous variables"   => join(m.varnames, ", "),
+        "VAR order (p)"          => m.p,
+        "Lagged differences"     => p_diff,
+        "Cointegrating rank (r)" => r,
+        "Sample (adjusted)"      => _sample_span_str(m.dates, m.p, T_obs),
+        "Included observations"  => T_eff,
+        "Deterministic"          => string(m.deterministic),
+        "Method"                 => string(m.method),
     ]
-    _pretty_table(io, spec_data;
-        title = "Vector Error Correction Model — VECM($p_diff), Rank $r",
-        column_labels = ["Specification", ""],
-        alignment = [:l, :r],
-    )
+    right_spec = Pair[
+        "Log-likelihood"  => _fmt(m.loglik; digits=4),
+        "AIC (per obs.)"  => _fmt(m.aic; digits=4),
+        "BIC (per obs.)"  => _fmt(m.bic; digits=4),
+        "HQIC (per obs.)" => _fmt(m.hqic; digits=4),
+    ]
+    _estimation_header(io, "Vector Error Correction Model — VECM($p_diff), Rank $r",
+                       left_spec, right_spec)
 
     # --- Cointegrating vectors (β) ---
     if r > 0
+        ec_labels = ["EC$j" for j in 1:r]
         _matrix_table(io, m.beta, "Cointegrating Vectors (β)";
             row_labels=m.varnames,
-            col_labels=["β$j" for j in 1:r])
+            col_labels=ec_labels)
 
         # --- Adjustment coefficients (α) ---
         _matrix_table(io, m.alpha, "Adjustment Coefficients (α)";
             row_labels=m.varnames,
-            col_labels=["α$j" for j in 1:r])
+            col_labels=ec_labels)
 
         # --- Long-run matrix (Π = αβ') ---
         _matrix_table(io, m.Pi, "Long-Run Matrix (Π = αβ')";
@@ -279,7 +281,7 @@ function report(io::IO, m::VECMModel{T}) where {T}
     for (i, Gi) in enumerate(m.Gamma)
         _matrix_table(io, Gi, "Short-Run Dynamics Γ$i";
             row_labels=m.varnames,
-            col_labels=m.varnames)
+            col_labels=["L$i.D.$v" for v in m.varnames])
     end
 
     # --- Intercept ---
@@ -291,17 +293,6 @@ function report(io::IO, m::VECMModel{T}) where {T}
     _pretty_table(io, mu_data;
         title = "Intercept (μ)",
         column_labels = ["Variable", "Value"],
-        alignment = [:l, :r],
-    )
-
-    # --- Information Criteria ---
-    ic_data = ["Log-likelihood" _fmt(m.loglik; digits=4);
-               "AIC (per obs.)" _fmt(m.aic; digits=4);
-               "BIC (per obs.)" _fmt(m.bic; digits=4);
-               "HQIC (per obs.)" _fmt(m.hqic; digits=4)]
-    _pretty_table(io, ic_data;
-        title = "Information Criteria",
-        column_labels = ["Criterion", "Value"],
         alignment = [:l, :r],
     )
 
@@ -318,7 +309,7 @@ function report(io::IO, m::VECMModel{T}) where {T}
         col_labels=m.varnames)
 
     # --- Notes ---
-    println(io, "Note: Standard errors for α/β not available (asymptotic SEs: future release)")
+    _show_note(io, "Standard errors for α/β not available (asymptotic SEs: future release)")
 end
 
 """
@@ -326,14 +317,16 @@ end
 
 Print VECM forecast summary.
 """
-report(f::VECMForecast) = show(stdout, f)
+report(f::VECMForecast) = report(stdout, f)
+report(io::IO, f::VECMForecast) = (show(io, f); nothing)
 
 """
     report(g::VECMGrangerResult)
 
 Print VECM Granger causality test results.
 """
-report(g::VECMGrangerResult) = show(stdout, g)
+report(g::VECMGrangerResult) = report(stdout, g)
+report(io::IO, g::VECMGrangerResult) = (show(io, g); nothing)
 
 """
     report(res::VECMRestrictionTest)
@@ -380,42 +373,48 @@ end
 
 Print HP filter summary.
 """
-report(r::HPFilterResult) = show(stdout, r)
+report(r::HPFilterResult) = report(stdout, r)
+report(io::IO, r::HPFilterResult) = (show(io, r); nothing)
 
 """
     report(r::HamiltonFilterResult)
 
 Print Hamilton filter summary.
 """
-report(r::HamiltonFilterResult) = show(stdout, r)
+report(r::HamiltonFilterResult) = report(stdout, r)
+report(io::IO, r::HamiltonFilterResult) = (show(io, r); nothing)
 
 """
     report(r::BeveridgeNelsonResult)
 
 Print Beveridge-Nelson decomposition summary.
 """
-report(r::BeveridgeNelsonResult) = show(stdout, r)
+report(r::BeveridgeNelsonResult) = report(stdout, r)
+report(io::IO, r::BeveridgeNelsonResult) = (show(io, r); nothing)
 
 """
     report(r::BaxterKingResult)
 
 Print Baxter-King band-pass filter summary.
 """
-report(r::BaxterKingResult) = show(stdout, r)
+report(r::BaxterKingResult) = report(stdout, r)
+report(io::IO, r::BaxterKingResult) = (show(io, r); nothing)
 
 """
     report(r::BoostedHPResult)
 
 Print boosted HP filter summary.
 """
-report(r::BoostedHPResult) = show(stdout, r)
+report(r::BoostedHPResult) = report(stdout, r)
+report(io::IO, r::BoostedHPResult) = (show(io, r); nothing)
 
 """
     report(r::X13FilterResult)
 
 Print X-13ARIMA-SEATS seasonal adjustment summary.
 """
-report(r::X13FilterResult) = show(stdout, r)
+report(r::X13FilterResult) = report(stdout, r)
+report(io::IO, r::X13FilterResult) = (show(io, r); nothing)
 
 """
     report(irf::ImpulseResponse; repro = false)
@@ -433,8 +432,11 @@ leaves as `nothing`; `irf.manifest` holds the same information and stays readabl
 regardless of this keyword.
 """
 report(irf::ImpulseResponse; repro::Bool = false) =
-    show(IOContext(stdout, :repro => repro), irf)
-report(irf::BayesianImpulseResponse) = show(stdout, irf)
+    report(stdout, irf; repro=repro)
+report(io::IO, irf::ImpulseResponse; repro::Bool = false) =
+    (show(IOContext(io, :repro => repro), irf); nothing)
+report(irf::BayesianImpulseResponse) = report(stdout, irf)
+report(io::IO, irf::BayesianImpulseResponse) = (show(io, irf); nothing)
 
 """
     report(f::FEVD)
@@ -442,8 +444,10 @@ report(irf::BayesianImpulseResponse) = show(stdout, irf)
 
 Print FEVD summary with decomposition at selected horizons.
 """
-report(f::FEVD) = show(stdout, f)
-report(f::BayesianFEVD) = show(stdout, f)
+report(f::FEVD) = report(stdout, f)
+report(io::IO, f::FEVD) = (show(io, f); nothing)
+report(f::BayesianFEVD) = report(stdout, f)
+report(io::IO, f::BayesianFEVD) = (show(io, f); nothing)
 
 """
     report(hd::HistoricalDecomposition)
@@ -451,38 +455,64 @@ report(f::BayesianFEVD) = show(stdout, f)
 
 Print HD summary with contribution statistics.
 """
-report(hd::HistoricalDecomposition) = show(stdout, hd)
-report(hd::BayesianHistoricalDecomposition) = show(stdout, hd)
+report(hd::HistoricalDecomposition) = report(stdout, hd)
+report(io::IO, hd::HistoricalDecomposition) = (show(io, hd); nothing)
+report(hd::BayesianHistoricalDecomposition) = report(stdout, hd)
+report(io::IO, hd::BayesianHistoricalDecomposition) = (show(io, hd); nothing)
 
 # =============================================================================
 # report() - Universal coverage for all package types
 # =============================================================================
 
 # --- Models via abstract dispatch ---
-report(x::AbstractARIMAModel) = show(stdout, x)
+report(x::AbstractARIMAModel) = report(stdout, x)
+report(io::IO, x::AbstractARIMAModel) = (show(io, x); nothing)
 report(x::AbstractFactorModel) = report(stdout, x)
 report(io::IO, x::AbstractFactorModel) = (show(io, x); nothing)
-report(x::AbstractVolatilityModel) = show(stdout, x)
-report(x::AbstractMGARCHModel) = show(stdout, x)   # EV-16 (#424): CCC/DCC/BEKK
-report(x::AbstractLPModel) = show(stdout, x)
-report(x::AbstractGMMModel) = show(stdout, x)
+report(x::AbstractVolatilityModel) = report(stdout, x)
+report(io::IO, x::AbstractVolatilityModel) = (show(io, x); nothing)
+report(x::AbstractMGARCHModel) = report(stdout, x)   # EV-16 (#424): CCC/DCC/BEKK
+report(io::IO, x::AbstractMGARCHModel) = (show(io, x); nothing)
+report(x::AbstractLPModel) = report(stdout, x)
+report(io::IO, x::AbstractLPModel) = (show(io, x); nothing)
+report(x::AbstractGMMModel; conf_level::Real=DEFAULT_CI_MICRO) = report(stdout, x; conf_level=conf_level)
+report(io::IO, x::AbstractGMMModel; conf_level::Real=DEFAULT_CI_MICRO) = (show(io, x; conf_level=conf_level); nothing)
 # Nonparametric regression & density (EV-33, #441)
-report(x::KernelDensity) = show(stdout, x)
-report(x::KernelRegression) = show(stdout, x)
-report(x::LowessFit) = show(stdout, x)
+report(x::KernelDensity) = report(stdout, x)
+report(io::IO, x::KernelDensity) = (show(io, x); nothing)
+report(x::KernelRegression) = report(stdout, x)
+report(io::IO, x::KernelRegression) = (show(io, x); nothing)
+report(x::LowessFit) = report(stdout, x)
+report(io::IO, x::LowessFit) = (show(io, x); nothing)
 
 # --- State-space models (EV-37, #445) ---
 report(ss::StateSpaceModel) = report(stdout, ss)
 function report(io::IO, ss::StateSpaceModel{T}) where {T}
     if !isfitted(ss)
-        println(io, "State-Space Model (unfitted spec)")
-        println(io, "  n_obs = $(ss.n_obs), n_state = $(ss.n_state), init = :$(ss.init_mode)")
+        spec = Any[
+            "Obs dim"        ss.n_obs;
+            "State dim"      ss.n_state;
+            "Initialization" string(ss.init_mode);
+        ]
+        _pretty_table(io, spec;
+            title="State-Space Model (unfitted spec)",
+            column_labels=["", ""],
+            alignment=[:l, :r])
         return nothing
     end
-    println(io, "State-Space Model — Maximum Likelihood (prediction-error decomposition)")
-    println(io, "  Observations: $(ss.T_obs)   State dim: $(ss.n_state)   Obs dim: $(ss.n_obs)")
-    println(io, "  Log-likelihood: $(round(ss.loglik, digits=4))   Converged: $(ss.converged)   Init: :$(ss.init_mode)")
-    println(io)
+    left = Pair[
+        "Observations" => ss.T_obs,
+        "State dim"    => ss.n_state,
+        "Obs dim"      => ss.n_obs,
+    ]
+    right = Pair[
+        "Log-likelihood" => _fmt(ss.loglik),
+        "Converged"      => _yesno(ss.converged),
+        "Initialization" => string(ss.init_mode),
+    ]
+    _estimation_header(io,
+        "State-Space Model — Maximum Likelihood (prediction-error decomposition)",
+        left, right)
     if !isempty(ss.theta)
         # Hyper-parameters (variances / builder θ̂) printed as a plain estimate table.
         # Standard errors are not delta-propagated here; the "—" columns are intentional.
@@ -495,55 +525,93 @@ function report(io::IO, ss::StateSpaceModel{T}) where {T}
     r = r[.!isnan.(r)]
     if length(r) > 8
         lb = ljung_box_test(r; lags=min(10, length(r) ÷ 2))
-        println(io)
-        println(io, "  Std. residual Ljung–Box(", lb.lags, "): Q = ", round(lb.statistic, digits=3),
-                "  p = ", round(lb.pvalue, digits=4))
+        diag = Any[
+            "Lags"        lb.lags;
+            "Q statistic" _fmt(lb.statistic; digits=3);
+            "P-value"     _format_pvalue(lb.pvalue);
+        ]
+        _pretty_table(io, diag;
+            title="Standardized Residual Diagnostics (Ljung–Box)",
+            column_labels=["", ""],
+            alignment=[:l, :r])
     end
     return nothing
 end
 
 # --- Hypothesis test results ---
-report(x::AbstractUnitRootTest) = show(stdout, x)
-report(x::AbstractNormalityTest) = show(stdout, x)
+report(x::AbstractUnitRootTest) = report(stdout, x)
+report(io::IO, x::AbstractUnitRootTest) = (show(io, x); nothing)
+report(x::AbstractNormalityTest) = report(stdout, x)
+report(io::IO, x::AbstractNormalityTest) = (show(io, x); nothing)
 report(x::AbstractNonGaussianSVAR) = report(stdout, x)
 report(io::IO, x::AbstractNonGaussianSVAR) = (show(io, x); nothing)
 # Equality-of-distribution + rank-correlation battery (EV-34, #442)
-report(x::EqualityTestResult) = show(stdout, x)
-report(x::CorTestResult) = show(stdout, x)
+report(x::EqualityTestResult) = report(stdout, x)
+report(io::IO, x::EqualityTestResult) = (show(io, x); nothing)
+report(x::CorTestResult) = report(stdout, x)
+report(io::IO, x::CorTestResult) = (show(io, x); nothing)
 
 # --- Types without abstract parents ---
-report(x::ARIMAForecast) = show(stdout, x)
-report(x::ARIMAOrderSelection) = show(stdout, x)
+report(x::ARIMAForecast) = report(stdout, x)
+report(io::IO, x::ARIMAForecast) = (show(io, x); nothing)
+report(x::ARIMAOrderSelection) = report(stdout, x)
+report(io::IO, x::ARIMAOrderSelection) = (show(io, x); nothing)
 report(x::FactorForecast) = report(stdout, x)
 report(io::IO, x::FactorForecast) = (show(io, x); nothing)
-report(x::VolatilityForecast) = show(stdout, x)
-report(x::WildClusterBootstrap) = show(stdout, x)
-report(x::AndersonRubinTest) = show(stdout, x)
-report(x::AndersonRubinCI) = show(stdout, x)
-report(x::MontielOleaPfluegerF) = show(stdout, x)
-report(x::LPIVARBand) = show(stdout, x)
-report(x::VARForecast) = show(stdout, x)
-report(x::BVARForecast) = show(stdout, x)
-report(x::TVPVARPosterior) = show(stdout, x)
-report(x::MFVARPosterior) = show(stdout, x)
-report(x::GLPHyperparameters) = show(stdout, x)
-report(x::ConditionalForecast) = show(stdout, x)
-report(x::LPForecast) = show(stdout, x)
-report(x::LPImpulseResponse) = show(stdout, x)
-report(x::LPFEVD) = show(stdout, x)
-report(x::StructuralLP) = show(stdout, x)
-report(x::IdentifiabilityTestResult) = show(stdout, x)
-report(x::NormalityTestSuite) = show(stdout, x)
+report(x::VolatilityForecast) = report(stdout, x)
+report(io::IO, x::VolatilityForecast) = (show(io, x); nothing)
+report(x::WildClusterBootstrap) = report(stdout, x)
+report(io::IO, x::WildClusterBootstrap) = (show(io, x); nothing)
+report(x::AndersonRubinTest) = report(stdout, x)
+report(io::IO, x::AndersonRubinTest) = (show(io, x); nothing)
+report(x::AndersonRubinCI) = report(stdout, x)
+report(io::IO, x::AndersonRubinCI) = (show(io, x); nothing)
+report(x::MontielOleaPfluegerF) = report(stdout, x)
+report(io::IO, x::MontielOleaPfluegerF) = (show(io, x); nothing)
+report(x::LPIVARBand) = report(stdout, x)
+report(io::IO, x::LPIVARBand) = (show(io, x); nothing)
+report(x::VARForecast) = report(stdout, x)
+report(io::IO, x::VARForecast) = (show(io, x); nothing)
+report(x::BVARForecast) = report(stdout, x)
+report(io::IO, x::BVARForecast) = (show(io, x); nothing)
+report(x::TVPVARPosterior) = report(stdout, x)
+report(io::IO, x::TVPVARPosterior) = (show(io, x); nothing)
+report(x::MFVARPosterior) = report(stdout, x)
+report(io::IO, x::MFVARPosterior) = (show(io, x); nothing)
+report(x::GLPHyperparameters) = report(stdout, x)
+report(io::IO, x::GLPHyperparameters) = (show(io, x); nothing)
+report(x::ConditionalForecast) = report(stdout, x)
+report(io::IO, x::ConditionalForecast) = (show(io, x); nothing)
+report(x::LPForecast) = report(stdout, x)
+report(io::IO, x::LPForecast) = (show(io, x); nothing)
+report(x::LPImpulseResponse) = report(stdout, x)
+report(io::IO, x::LPImpulseResponse) = (show(io, x); nothing)
+report(x::LPFEVD) = report(stdout, x)
+report(io::IO, x::LPFEVD) = (show(io, x); nothing)
+report(x::StructuralLP) = report(stdout, x)
+report(io::IO, x::StructuralLP) = (show(io, x); nothing)
+report(x::IdentifiabilityTestResult) = report(stdout, x)
+report(io::IO, x::IdentifiabilityTestResult) = (show(io, x); nothing)
+report(x::NormalityTestSuite) = report(stdout, x)
+report(io::IO, x::NormalityTestSuite) = (show(io, x); nothing)
 
 # --- Auxiliary types ---
-report(x::BSplineBasis) = show(stdout, x)
-report(x::StateTransition) = show(stdout, x)
-report(x::PropensityScoreConfig) = show(stdout, x)
-report(x::MinnesotaHyperparameters) = show(stdout, x)
-report(x::AriasSVARResult) = show(stdout, x)
-report(x::BayesianSetIdentifiedSVAR) = show(stdout, x)
-report(x::RobustBayesResult) = show(stdout, x)
-report(x::UhligSVARResult) = show(stdout, x)
+report(x::BSplineBasis) = report(stdout, x)
+report(io::IO, x::BSplineBasis) = (show(io, x); nothing)
+report(x::StateTransition) = report(stdout, x)
+report(io::IO, x::StateTransition) = (show(io, x); nothing)
+report(x::PropensityScoreConfig) = report(stdout, x)
+report(io::IO, x::PropensityScoreConfig) = (show(io, x); nothing)
+report(x::MinnesotaHyperparameters) = report(stdout, x)
+report(io::IO, x::MinnesotaHyperparameters) = (show(io, x); nothing)
+report(x::AriasSVARResult) = report(stdout, x)
+report(io::IO, x::AriasSVARResult) = (show(io, x); nothing)
+report(x::BayesianSetIdentifiedSVAR) = report(stdout, x)
+report(io::IO, x::BayesianSetIdentifiedSVAR) = (show(io, x); nothing)
+report(x::RobustBayesResult) = report(stdout, x)
+report(io::IO, x::RobustBayesResult) = (show(io, x); nothing)
+report(x::UhligSVARResult) = report(stdout, x)
+report(io::IO, x::UhligSVARResult) = (show(io, x); nothing)
 report(x::ProxySVARResult) = report(stdout, x)
 report(io::IO, r::ProxySVARResult) = (show(io, r); nothing)
 report(x::SVARModel) = report(stdout, x)
@@ -552,8 +620,10 @@ report(x::MaxShareResult) = report(stdout, x)
 report(io::IO, r::MaxShareResult) = (show(io, r); nothing)
 report(x::SVECResult) = report(stdout, x)
 report(io::IO, r::SVECResult) = (show(io, r); nothing)
-report(x::SVARRestrictions) = show(stdout, x)
-report(x::IdentificationStatus) = show(stdout, x)
+report(x::SVARRestrictions) = report(stdout, x)
+report(io::IO, x::SVARRestrictions) = (show(io, x); nothing)
+report(x::IdentificationStatus) = report(stdout, x)
+report(io::IO, x::IdentificationStatus) = (show(io, x); nothing)
 report(s::SignIdentifiedSet) = report(stdout, s)
 function report(io::IO, s::SignIdentifiedSet{T}) where {T}
     n = length(s.variables)
@@ -597,94 +667,149 @@ report(io::IO, x::BayesianDSGESimulation) = show(io, x)
 report(x::BayesianDSGESimulation) = report(stdout, x)
 
 # Cross-sectional models
-report(m::RegModel) = show(stdout, m)
-report(m::LogitModel) = show(stdout, m)
-report(m::ProbitModel) = show(stdout, m)
-report(me::MarginalEffects) = show(stdout, me)
-report(m::PenalizedRegModel) = show(stdout, m)  # EV-03 (#411)
-report(r::SelectionResult) = show(stdout, r)    # EV-04 (#412)
-report(io::IO, r::SelectionResult) = show(io, r)  # EV-04 (#412)
-report(m::TobitModel) = show(stdout, m)         # EV-17 (#425)
-report(m::TruncRegModel) = show(stdout, m)      # EV-17 (#425)
-report(m::HeckmanModel) = show(stdout, m)       # EV-18 (#426)
-report(m::PoissonModel) = show(stdout, m)            # EV-19 (#427)
-report(io::IO, m::PoissonModel) = show(io, m)        # EV-19 (#427)
-report(m::NegBinModel) = show(stdout, m)             # EV-19 (#427)
-report(io::IO, m::NegBinModel) = show(io, m)         # EV-19 (#427)
-report(r::DispersionTest) = show(stdout, r)          # EV-19 (#427)
-report(io::IO, r::DispersionTest) = show(io, r)      # EV-19 (#427)
-report(m::RobustRegModel) = show(stdout, m)          # EV-40 (#448)
-report(io::IO, m::RobustRegModel) = show(io, m)      # EV-40 (#448)
-report(m::CointRegModel) = show(stdout, m)      # EV-10 (#418)
-report(io::IO, m::CointRegModel) = show(io, m)  # EV-10 (#418)
-report(m::SURModel) = show(stdout, m)           # EV-35 (#443)
-report(io::IO, m::SURModel) = show(io, m)       # EV-35 (#443)
-report(m::ThreeSLSModel) = show(stdout, m)      # EV-35 (#443)
-report(io::IO, m::ThreeSLSModel) = show(io, m)  # EV-35 (#443)
-report(m::PanelCointRegModel) = show(stdout, m)      # EV-22 (#430)
-report(io::IO, m::PanelCointRegModel) = show(io, m)  # EV-22 (#430)
+report(m::RegModel; conf_level::Real=DEFAULT_CI_MICRO) = report(stdout, m; conf_level=conf_level)
+report(io::IO, m::RegModel; conf_level::Real=DEFAULT_CI_MICRO) = (show(io, m; conf_level=conf_level); nothing)
+report(m::LogitModel; conf_level::Real=DEFAULT_CI_MICRO) = report(stdout, m; conf_level=conf_level)
+report(io::IO, m::LogitModel; conf_level::Real=DEFAULT_CI_MICRO) = (show(io, m; conf_level=conf_level); nothing)
+report(m::ProbitModel; conf_level::Real=DEFAULT_CI_MICRO) = report(stdout, m; conf_level=conf_level)
+report(io::IO, m::ProbitModel; conf_level::Real=DEFAULT_CI_MICRO) = (show(io, m; conf_level=conf_level); nothing)
+report(me::MarginalEffects; conf_level::Real=me.conf_level) = report(stdout, me; conf_level=conf_level)
+report(io::IO, me::MarginalEffects; conf_level::Real=me.conf_level) = (show(io, me; conf_level=conf_level); nothing)
+report(m::PenalizedRegModel; conf_level::Real=DEFAULT_CI_MICRO) = report(stdout, m; conf_level=conf_level)  # EV-03 (#411)
+report(io::IO, m::PenalizedRegModel; conf_level::Real=DEFAULT_CI_MICRO) = (show(io, m; conf_level=conf_level); nothing)
+report(r::SelectionResult) = report(stdout, r)    # EV-04 (#412)
+report(io::IO, r::SelectionResult) = (show(io, r); nothing)  # EV-04 (#412)
+report(m::TobitModel; conf_level::Real=DEFAULT_CI_MICRO) = report(stdout, m; conf_level=conf_level)         # EV-17 (#425)
+report(io::IO, m::TobitModel; conf_level::Real=DEFAULT_CI_MICRO) = (show(io, m; conf_level=conf_level); nothing)
+report(m::TruncRegModel; conf_level::Real=DEFAULT_CI_MICRO) = report(stdout, m; conf_level=conf_level)      # EV-17 (#425)
+report(io::IO, m::TruncRegModel; conf_level::Real=DEFAULT_CI_MICRO) = (show(io, m; conf_level=conf_level); nothing)
+report(m::HeckmanModel; conf_level::Real=DEFAULT_CI_MICRO) = report(stdout, m; conf_level=conf_level)       # EV-18 (#426)
+report(io::IO, m::HeckmanModel; conf_level::Real=DEFAULT_CI_MICRO) = (show(io, m; conf_level=conf_level); nothing)
+report(m::PoissonModel; conf_level::Real=DEFAULT_CI_MICRO) = report(stdout, m; conf_level=conf_level)            # EV-19 (#427)
+report(io::IO, m::PoissonModel; conf_level::Real=DEFAULT_CI_MICRO) = (show(io, m; conf_level=conf_level); nothing)        # EV-19 (#427)
+report(m::NegBinModel; conf_level::Real=DEFAULT_CI_MICRO) = report(stdout, m; conf_level=conf_level)             # EV-19 (#427)
+report(io::IO, m::NegBinModel; conf_level::Real=DEFAULT_CI_MICRO) = (show(io, m; conf_level=conf_level); nothing)         # EV-19 (#427)
+report(r::DispersionTest) = report(stdout, r)          # EV-19 (#427)
+report(io::IO, r::DispersionTest) = (show(io, r); nothing)      # EV-19 (#427)
+report(m::RobustRegModel; conf_level::Real=DEFAULT_CI_MICRO) = report(stdout, m; conf_level=conf_level)          # EV-40 (#448)
+report(io::IO, m::RobustRegModel; conf_level::Real=DEFAULT_CI_MICRO) = (show(io, m; conf_level=conf_level); nothing)      # EV-40 (#448)
+report(m::CointRegModel) = report(stdout, m)      # EV-10 (#418)
+report(io::IO, m::CointRegModel) = (show(io, m); nothing)  # EV-10 (#418)
+report(m::SURModel) = report(stdout, m)           # EV-35 (#443)
+report(io::IO, m::SURModel) = (show(io, m); nothing)       # EV-35 (#443)
+report(m::ThreeSLSModel) = report(stdout, m)      # EV-35 (#443)
+report(io::IO, m::ThreeSLSModel) = (show(io, m); nothing)  # EV-35 (#443)
+report(m::PanelCointRegModel) = report(stdout, m)      # EV-22 (#430)
+report(io::IO, m::PanelCointRegModel) = (show(io, m); nothing)  # EV-22 (#430)
 
 # Panel VAR
-report(x::PVARModel) = show(stdout, x)
-report(x::PVARStability) = show(stdout, x)
-report(x::PVARTestResult) = show(stdout, x)
+report(x::PVARModel) = report(stdout, x)
+report(io::IO, x::PVARModel) = (show(io, x); nothing)
+report(x::PVARStability) = report(stdout, x)
+report(io::IO, x::PVARStability) = (show(io, x); nothing)
+report(x::PVARTestResult) = report(stdout, x)
+report(io::IO, x::PVARTestResult) = (show(io, x); nothing)
 
 # DiD
-report(x::DIDResult) = show(stdout, x)
-report(x::EventStudyLP) = show(stdout, x)
-report(x::LPDiDResult) = show(stdout, x)
-report(x::BaconDecomposition) = show(stdout, x)
-report(x::HonestDiDResult) = show(stdout, x)
+report(x::DIDResult; conf_level::Real=x.conf_level) = report(stdout, x; conf_level=conf_level)
+report(io::IO, x::DIDResult; conf_level::Real=x.conf_level) = (show(io, x; conf_level=conf_level); nothing)
+report(x::EventStudyLP) = report(stdout, x)
+report(io::IO, x::EventStudyLP) = (show(io, x); nothing)
+report(x::LPDiDResult) = report(stdout, x)
+report(io::IO, x::LPDiDResult) = (show(io, x); nothing)
+report(x::BaconDecomposition) = report(stdout, x)
+report(io::IO, x::BaconDecomposition) = (show(io, x); nothing)
+report(x::HonestDiDResult) = report(stdout, x)
+report(io::IO, x::HonestDiDResult) = (show(io, x); nothing)
 
 # Input-Output analysis
-report(x::IOData) = show(stdout, x)
-report(x::LeontiefModel) = show(stdout, x)
-report(x::GhoshModel) = show(stdout, x)
-report(x::IOMultipliers) = show(stdout, x)
-report(x::LinkageResult) = show(stdout, x)
-report(x::SDAResult) = show(stdout, x)
-report(x::RASResult) = show(stdout, x)
-report(x::ExtractionResult) = show(stdout, x)
+report(x::IOData) = report(stdout, x)
+report(io::IO, x::IOData) = (show(io, x); nothing)
+report(x::LeontiefModel) = report(stdout, x)
+report(io::IO, x::LeontiefModel) = (show(io, x); nothing)
+report(x::GhoshModel) = report(stdout, x)
+report(io::IO, x::GhoshModel) = (show(io, x); nothing)
+report(x::IOMultipliers) = report(stdout, x)
+report(io::IO, x::IOMultipliers) = (show(io, x); nothing)
+report(x::LinkageResult) = report(stdout, x)
+report(io::IO, x::LinkageResult) = (show(io, x); nothing)
+report(x::SDAResult) = report(stdout, x)
+report(io::IO, x::SDAResult) = (show(io, x); nothing)
+report(x::RASResult) = report(stdout, x)
+report(io::IO, x::RASResult) = (show(io, x); nothing)
+report(x::ExtractionResult) = report(stdout, x)
+report(io::IO, x::ExtractionResult) = (show(io, x); nothing)
 
-report(x::PriceModelResult) = show(stdout, x)
-report(x::ImpactResult) = show(stdout, x)
-report(x::NetworkStatsResult) = show(stdout, x)
-report(x::BaqaeeFarhiResult) = show(stdout, x)
-report(x::ProductionNetwork) = show(stdout, x)
-report(x::BFEquilibrium) = show(stdout, x)
-report(x::BFLocal) = show(stdout, x)
-report(x::BFElasticities) = show(stdout, x)
-report(x::BFShockCurve) = show(stdout, x)
-report(x::BFWedgeDecomp) = show(stdout, x)
-report(x::BFMisallocation) = show(stdout, x)
-report(x::FootprintResult) = show(stdout, x)
-report(x::RegionalFootprintResult) = show(stdout, x)
-report(x::VerticalSpecialization) = show(stdout, x)
-report(x::ExportDecomposition) = show(stdout, x)
+report(x::PriceModelResult) = report(stdout, x)
+report(io::IO, x::PriceModelResult) = (show(io, x); nothing)
+report(x::ImpactResult) = report(stdout, x)
+report(io::IO, x::ImpactResult) = (show(io, x); nothing)
+report(x::NetworkStatsResult) = report(stdout, x)
+report(io::IO, x::NetworkStatsResult) = (show(io, x); nothing)
+report(x::BaqaeeFarhiResult) = report(stdout, x)
+report(io::IO, x::BaqaeeFarhiResult) = (show(io, x); nothing)
+report(x::ProductionNetwork) = report(stdout, x)
+report(io::IO, x::ProductionNetwork) = (show(io, x); nothing)
+report(x::BFEquilibrium) = report(stdout, x)
+report(io::IO, x::BFEquilibrium) = (show(io, x); nothing)
+report(x::BFLocal) = report(stdout, x)
+report(io::IO, x::BFLocal) = (show(io, x); nothing)
+report(x::BFElasticities) = report(stdout, x)
+report(io::IO, x::BFElasticities) = (show(io, x); nothing)
+report(x::BFShockCurve) = report(stdout, x)
+report(io::IO, x::BFShockCurve) = (show(io, x); nothing)
+report(x::BFWedgeDecomp) = report(stdout, x)
+report(io::IO, x::BFWedgeDecomp) = (show(io, x); nothing)
+report(x::BFMisallocation) = report(stdout, x)
+report(io::IO, x::BFMisallocation) = (show(io, x); nothing)
+report(x::FootprintResult) = report(stdout, x)
+report(io::IO, x::FootprintResult) = (show(io, x); nothing)
+report(x::RegionalFootprintResult) = report(stdout, x)
+report(io::IO, x::RegionalFootprintResult) = (show(io, x); nothing)
+report(x::VerticalSpecialization) = report(stdout, x)
+report(io::IO, x::VerticalSpecialization) = (show(io, x); nothing)
+report(x::ExportDecomposition) = report(stdout, x)
+report(io::IO, x::ExportDecomposition) = (show(io, x); nothing)
 
 # --- Show-existing types that lacked a report() dispatch (S3/T167) ---
-report(x::GrangerCausalityResult) = show(stdout, x)
-report(x::FAVARModel) = show(stdout, x)
+report(x::GrangerCausalityResult) = report(stdout, x)
+report(io::IO, x::GrangerCausalityResult) = (show(io, x); nothing)
+report(x::FAVARModel) = report(stdout, x)
+report(io::IO, x::FAVARModel) = (show(io, x); nothing)
 report(io::IO, x::BayesianFAVAR; conf_level::Real=DEFAULT_CI_MACRO) =
     _show_bayesian_favar(io, x; conf_level=conf_level)
 report(x::BayesianFAVAR; conf_level::Real=DEFAULT_CI_MACRO) =
     report(stdout, x; conf_level=conf_level)
-report(x::ACFResult) = show(stdout, x)
-report(x::SpectralDensityResult) = show(stdout, x)
-report(x::CrossSpectrumResult) = show(stdout, x)
-report(x::TransferFunctionResult) = show(stdout, x)
-report(x::LjungBoxResult) = show(stdout, x)
-report(x::BoxPierceResult) = show(stdout, x)
-report(x::DurbinWatsonResult) = show(stdout, x)
-report(x::LRTestResult) = show(stdout, x)
-report(x::LMTestResult) = show(stdout, x)
-report(x::PretrendTestResult) = show(stdout, x)
+report(x::ACFResult) = report(stdout, x)
+report(io::IO, x::ACFResult) = (show(io, x); nothing)
+report(x::SpectralDensityResult) = report(stdout, x)
+report(io::IO, x::SpectralDensityResult) = (show(io, x); nothing)
+report(x::CrossSpectrumResult) = report(stdout, x)
+report(io::IO, x::CrossSpectrumResult) = (show(io, x); nothing)
+report(x::TransferFunctionResult) = report(stdout, x)
+report(io::IO, x::TransferFunctionResult) = (show(io, x); nothing)
+report(x::LjungBoxResult) = report(stdout, x)
+report(io::IO, x::LjungBoxResult) = (show(io, x); nothing)
+report(x::BoxPierceResult) = report(stdout, x)
+report(io::IO, x::BoxPierceResult) = (show(io, x); nothing)
+report(x::DurbinWatsonResult) = report(stdout, x)
+report(io::IO, x::DurbinWatsonResult) = (show(io, x); nothing)
+report(x::LRTestResult) = report(stdout, x)
+report(io::IO, x::LRTestResult) = (show(io, x); nothing)
+report(x::LMTestResult) = report(stdout, x)
+report(io::IO, x::LMTestResult) = (show(io, x); nothing)
+report(x::PretrendTestResult) = report(stdout, x)
+report(io::IO, x::PretrendTestResult) = (show(io, x); nothing)
 
 # --- Wrapped bare-return display types (S3/T167) ---
-report(x::OddsRatio) = show(stdout, x)
-report(x::MultinomialMarginalEffects) = show(stdout, x)
-report(x::NowcastForecast) = show(stdout, x)
-report(x::PanelUnitRootSummary) = show(stdout, x)
+report(x::OddsRatio; conf_level::Real=x.conf_level) = report(stdout, x; conf_level=conf_level)
+report(io::IO, x::OddsRatio; conf_level::Real=x.conf_level) = (show(io, x; conf_level=conf_level); nothing)
+report(x::MultinomialMarginalEffects; conf_level::Real=x.conf_level) = report(stdout, x; conf_level=conf_level)
+report(io::IO, x::MultinomialMarginalEffects; conf_level::Real=x.conf_level) = (show(io, x; conf_level=conf_level); nothing)
+report(x::NowcastForecast) = report(stdout, x)
+report(io::IO, x::NowcastForecast) = (show(io, x); nothing)
+report(x::PanelUnitRootSummary) = report(stdout, x)
+report(io::IO, x::PanelUnitRootSummary) = (show(io, x); nothing)
 
 # --- Wave-6 v1.1.0 report() IO fallbacks ---
 report(io::IO, r::LMSSVARResult; repro::Bool=false) = (show(IOContext(io, :repro => repro), r); nothing)

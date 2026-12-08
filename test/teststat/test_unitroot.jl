@@ -764,3 +764,228 @@ end
         @test all(isfinite.(res.trace_pvalues)) && all(isfinite.(res.max_eigen_pvalues))  # T159: (see note above)
     end
 end
+
+@testset "DIAG-04 (#981) Constant-series & singular-system guards" begin
+    rng = Random.Xoshiro(981)
+
+    @testset "Constant series (ones(100)) throws DataValidationError across all 11 tests" begin
+        c100 = ones(100)
+        @test_throws DataValidationError adf_test(c100)
+        @test_throws DataValidationError pp_test(c100)
+        @test_throws DataValidationError dfgls_test(c100)
+        @test_throws DataValidationError za_test(c100)
+        @test_throws DataValidationError kpss_test(c100)
+        @test_throws DataValidationError adf_2break_test(c100)
+        @test_throws DataValidationError fourier_adf_test(c100)
+        @test_throws DataValidationError fourier_kpss_test(c100)
+        @test_throws DataValidationError gregory_hansen_test(ones(100, 2))
+        @test_throws DataValidationError hegy_test(c100)
+        @test_throws DataValidationError lm_unitroot_test(c100)
+        @test_throws DataValidationError ers_test(c100)
+    end
+
+    @testset "NaN/Inf validation throws DataValidationError" begin
+        y_nan = randn(rng, 100)
+        y_nan[10] = NaN
+        @test_throws DataValidationError adf_test(y_nan)
+        @test_throws DataValidationError pp_test(y_nan)
+        @test_throws DataValidationError kpss_test(y_nan)
+        Y_inf = randn(rng, 100, 3)
+        Y_inf[5, 2] = Inf
+        @test_throws DataValidationError johansen_test(Y_inf, 2)
+    end
+
+    @testset "Johansen exact column identity throws SingularSystemError with cond" begin
+        Y_id = randn(rng, 100, 3)
+        Y_id[:, 3] = Y_id[:, 1] + Y_id[:, 2]
+        for (p, det) in ((2, :constant), (1, :none), (2, :unrestricted_trend))
+            err = try
+                johansen_test(Y_id, p; deterministic=det)
+                nothing
+            catch e
+                e
+            end
+            @test err isa SingularSystemError
+            @test err.cond !== nothing
+        end
+
+        Y_const_col = randn(rng, 100, 3)
+        Y_const_col[:, 3] .= 4.0
+        err_c = try
+            johansen_test(Y_const_col, 2; deterministic=:none)
+            nothing
+        catch e
+            e
+        end
+        @test err_c isa SingularSystemError
+        @test err_c.cond !== nothing
+    end
+
+    @testset "Singular OLS/QR fallback in teststat helpers throws SingularSystemError" begin
+        y_step = vcat(ones(49), 2.0)
+        y_zero_step = vcat(zeros(49), 1.0)
+        y_per2 = repeat([1.0, -1.0], 30)
+        y_per4 = repeat([1.0, 0.0, 0.0, 0.0], 25)
+
+        for fn in (
+            () -> adf_test(y_zero_step; regression=:none, lags=0),
+            () -> adf_test(y_step; regression=:constant, lags=0),
+            () -> adf_test(y_per2; lags=2),
+            () -> pp_test(y_step; regression=:constant),
+            () -> pp_test(y_zero_step; regression=:none),
+            () -> fourier_adf_test(y_step; lags=0),
+            () -> hegy_test(y_per4; lags=0),
+            () -> MacroEconometricModels._guarded_qr_ols(hcat(ones(25), ones(25)), randn(rng, 25), "test"),
+            () -> MacroEconometricModels._guarded_qr_ols(zeros(25, 2), randn(rng, 25), "test"),
+            () -> MacroEconometricModels._singular_guard(() -> [1.0 1.0; 1.0 1.0] \ [1.0, 2.0], [1.0 1.0; 1.0 1.0], "adf_select_lags", "singular"),
+        )
+            err = try
+                fn()
+                nothing
+            catch e
+                e
+            end
+            @test err isa SingularSystemError
+            @test err.cond !== nothing
+        end
+    end
+end
+
+@testset "RPT-04 unified test display invariants (#974)" begin
+        # 1. Static hygiene on owned show files: zero round(), zero ASCII H0/H1, zero 5%-hardcoded Reject
+        repo_root = normpath(joinpath(@__DIR__, "..", ".."))
+        for rel in (
+            "src/teststat/show.jl",
+            "src/teststat/normality.jl",
+            "src/teststat/model_comparison.jl",
+            "src/spectral/show.jl",
+        )
+            txt = read(joinpath(repo_root, rel), String)
+            @test !occursin(r"\bround\s*\(", txt)
+            @test !occursin(r"\"H0\"|\"H1\"|\"H0\(", txt)
+            @test !occursin(r"Reject H0|Reject H₀ at 5%\s*(?:level\s*)?:", txt)
+        end
+
+        # 2. Render all teststat test types and verify unified invariants
+        rng = Random.Xoshiro(97401)
+        y_stat = let y = zeros(140)
+            y[1] = randn(rng)
+            for t in 2:140
+                y[t] = 0.5 * y[t - 1] + randn(rng)
+            end
+            y
+        end
+        y_rw = cumsum(randn(rng, 140))
+        Y_mv = randn(rng, 120, 3)
+        X_panel = randn(rng, 60, 8)
+        y_c1 = cumsum(randn(rng, 120))
+        y_c2 = 1.5 .* y_c1 .+ 0.3 .* randn(rng, 120)
+        cm = estimate_cointreg(y_c2, y_c1; method=:fmols, trend=:const)
+
+        N_pc, T_pc = 8, 40
+        n_pc = N_pc * T_pc
+        gid_pc = repeat(1:N_pc, inner=T_pc)
+        tid_pc = repeat(1:T_pc, N_pc)
+        x_pc = vcat([cumsum(randn(rng, T_pc)) for _ in 1:N_pc]...)
+        y_pc = 1.2 .* x_pc .+ 0.2 .* randn(rng, n_pc)
+        pd_pc = PanelData{Float64}(
+            hcat(y_pc, x_pc), ["y", "x"], Quarterly, [1, 1],
+            gid_pc, tid_pc, nothing, ["u$i" for i in 1:N_pc],
+            N_pc, 2, n_pc, true, ["RPT-04 panel"],
+            Dict{String,String}(), Symbol[],
+        )
+
+        objs = Any[
+            adf_test(y_stat),
+            kpss_test(y_rw),
+            pp_test(y_stat),
+            za_test(y_stat),
+            ngperron_test(y_stat),
+            johansen_test(Y_mv, 2),
+            fourier_adf_test(y_stat),
+            fourier_kpss_test(y_rw),
+            dfgls_test(y_stat),
+            lm_unitroot_test(y_stat; breaks=1),
+            adf_2break_test(y_stat),
+            gregory_hansen_test(hcat(y_c2, y_c1)),
+            llc_test(X_panel),
+            ips_test(X_panel),
+            breitung_panel_test(X_panel),
+            fisher_panel_test(X_panel),
+            hadri_test(X_panel),
+            pedroni_test(pd_pc, :y, :x),
+            kao_test(pd_pc, :y, :x),
+            westerlund_test(pd_pc, :y, :x),
+            fisher_johansen_test(pd_pc, :y, :x; lags=1),
+            engle_granger_test(y_c2, y_c1),
+            phillips_ouliaris_test(y_c2, y_c1),
+            hansen_instability_test(cm),
+            park_added_test(cm; q_add=2),
+            edf_test(randn(rng, 80); dist=:normal, test=:ad, params=:estimate),
+            ttest(randn(rng, 40), randn(rng, 40)),
+            cor_test(randn(rng, 40), randn(rng, 40)),
+            variance_ratio_test(y_rw; q=[2, 4]),
+            bds_test(randn(rng, 100)),
+            ers_test(y_stat),
+        ]
+
+        for obj in objs
+            s = sprint(show, obj)
+            @test occursin("H₀", s)
+            @test occursin("Conclusion", s)
+            @test !occursin("\"H0\"", s)
+            @test !occursin(" H0 ", s)
+            @test !occursin(" H1 ", s)
+            @test !occursin(r"-0\.0+(?![0-9])", s)
+            @test !occursin(r"\b(?:true|false)\b", s)
+        end
+
+        # 3. Johansen 1% | 5% | 10% CV columns exposed on both Trace and Max Eigenvalue tables
+        sj = sprint(show, johansen_test(Y_mv, 2))
+        @test occursin("1% CV", sj) && occursin("5% CV", sj) && occursin("10% CV", sj)
+        for line in filter(l -> occursin("1% CV", l), split(sj, '\n'))
+            i1 = first(findfirst("1% CV", line))
+            i5 = first(findfirst("5% CV", line))
+            i10 = first(findfirst("10% CV", line))
+            @test i1 < i5 < i10
+        end
+
+        # 4. Graded 1% / 5% / 10% conclusions matching printed significance stars
+        cv_adf = Dict(1 => -3.50, 5 => -2.89, 10 => -2.58)
+        for (stat, pval, star_pat, lvl_pat) in (
+            (-4.20, 0.001, "***", "1% significance level"),
+            (-3.10, 0.025, "**",  "5% significance level"),
+            (-2.70, 0.075, "*",   "10% significance level"),
+            (-1.20, 0.650, "",    "Fail to reject H₀ at 10% significance level"),
+        )
+            r = MacroEconometricModels.ADFResult(stat, pval, 1, :constant, cv_adf, 100)
+            sr = sprint(show, r)
+            @test occursin(lvl_pat, sr)
+            if !isempty(star_pat)
+                @test occursin(star_pat, sr)
+            else
+                @test !occursin("*", replace(sr, "*** p<0.01, ** p<0.05, * p<0.10" => ""))
+            end
+        end
+
+        # 5. Bounded CV-interpolated displays (<0.01 / >0.10) match stars & conclusion
+        cv_kpss = Dict(1 => 0.739, 5 => 0.463, 10 => 0.347)
+        s_kpss_hi = sprint(show, MacroEconometricModels.KPSSResult(0.90, 0.01, :constant, cv_kpss, 3, 100))
+        @test occursin("<0.01", s_kpss_hi)
+        @test occursin("***", s_kpss_hi)
+        @test occursin("1% significance level", s_kpss_hi)
+
+        s_kpss_lo = sprint(show, MacroEconometricModels.KPSSResult(0.15, 0.30, :constant, cv_kpss, 3, 100))
+        @test occursin(">0.10", s_kpss_lo)
+        @test occursin("Fail to reject H₀ at 10% significance level", s_kpss_lo)
+
+        # 6. Backend parity (:text, :latex, :html) on representative tests
+        for obj in (adf_test(y_stat), kpss_test(y_rw), johansen_test(Y_mv, 2), llc_test(X_panel), hadri_test(X_panel))
+            for be in (:text, :latex, :html)
+                out = with_display_backend(be) do
+                    sprint(show, obj)
+                end
+                @test !isempty(strip(out))
+            end
+        end
+    end

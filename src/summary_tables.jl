@@ -17,8 +17,10 @@ Returns matrix with columns: [Horizon, IRF] or [Horizon, IRF, CI_lo, CI_hi].
 function table(irf::ImpulseResponse{T}, var::Int, shock::Int;
                horizons::Union{Nothing,AbstractVector{Int}}=nothing) where {T}
     n_vars, n_shocks = length(irf.variables), length(irf.shocks)
-    @assert 1 <= var <= n_vars "Variable index out of bounds"
-    @assert 1 <= shock <= n_shocks "Shock index out of bounds"
+    1 <= var <= n_vars || throw(ArgumentError(
+        "table: variable index $var out of bounds (1:$n_vars)."))
+    1 <= shock <= n_shocks || throw(ArgumentError(
+        "table: shock index $shock out of bounds (1:$n_shocks)."))
 
     hs = isnothing(horizons) ? (1:irf.horizon) : horizons
     has_ci = irf.ci_type != :none
@@ -48,8 +50,10 @@ Extract Bayesian IRF values. Returns [Horizon, Mean, Q1, Q2, ...].
 """
 function table(irf::BayesianImpulseResponse{T}, var::Int, shock::Int;
                horizons::Union{Nothing,AbstractVector{Int}}=nothing) where {T}
-    @assert 1 <= var <= length(irf.variables)
-    @assert 1 <= shock <= length(irf.shocks)
+    1 <= var <= length(irf.variables) || throw(ArgumentError(
+        "table: variable index $var out of bounds (1:$(length(irf.variables)))."))
+    1 <= shock <= length(irf.shocks) || throw(ArgumentError(
+        "table: shock index $shock out of bounds (1:$(length(irf.shocks)))."))
 
     hs = isnothing(horizons) ? (1:irf.horizon) : horizons
     nq = length(irf.quantile_levels)
@@ -78,7 +82,8 @@ Extract FEVD proportions for a variable. Returns [Horizon, Shock1, Shock2, ...].
 function table(f::FEVD{T}, var::Int;
                horizons::Union{Nothing,AbstractVector{Int}}=nothing) where {T}
     n_vars, n_shocks, H = size(f.proportions)
-    @assert 1 <= var <= n_vars
+    1 <= var <= n_vars || throw(ArgumentError(
+        "table: variable index $var out of bounds (1:$n_vars)."))
 
     hs = isnothing(horizons) ? (1:H) : horizons
 
@@ -100,7 +105,8 @@ Extract Bayesian FEVD values. stat can be :mean or quantile index.
 function table(f::BayesianFEVD{T}, var::Int;
                horizons::Union{Nothing,AbstractVector{Int}}=nothing,
                stat::Union{Symbol,Int}=:mean) where {T}
-    @assert 1 <= var <= length(f.variables)
+    1 <= var <= length(f.variables) || throw(ArgumentError(
+        "table: variable index $var out of bounds (1:$(length(f.variables)))."))
 
     hs = isnothing(horizons) ? (1:f.horizon) : horizons
     n_shocks = length(f.shocks)
@@ -125,7 +131,8 @@ Returns [Period, Actual, Shock1, ..., ShockN, Initial].
 """
 function table(hd::HistoricalDecomposition{T}, var::Int;
                periods::Union{Nothing,AbstractVector{Int}}=nothing) where {T}
-    @assert 1 <= var <= length(hd.variables)
+    1 <= var <= length(hd.variables) || throw(ArgumentError(
+        "table: variable index $var out of bounds (1:$(length(hd.variables)))."))
 
     ps = isnothing(periods) ? (1:hd.T_eff) : periods
     n_shocks = length(hd.shock_names)
@@ -150,7 +157,8 @@ Extract Bayesian HD contributions. stat can be :mean or quantile index.
 function table(hd::BayesianHistoricalDecomposition{T}, var::Int;
                periods::Union{Nothing,AbstractVector{Int}}=nothing,
                stat::Union{Symbol,Int}=:mean) where {T}
-    @assert 1 <= var <= length(hd.variables)
+    1 <= var <= length(hd.variables) || throw(ArgumentError(
+        "table: variable index $var out of bounds (1:$(length(hd.variables)))."))
 
     ps = isnothing(periods) ? (1:hd.T_eff) : periods
     n_shocks = length(hd.shock_names)
@@ -222,7 +230,8 @@ function table(fc::FactorForecast{T}, var_idx::Int; type::Symbol=:observable) wh
     h = fc.horizon
     if type == :observable
         N = size(fc.observables, 2)
-        @assert 1 <= var_idx <= N "Variable index $var_idx out of bounds (1:$N)"
+        1 <= var_idx <= N || throw(ArgumentError(
+            "table: variable index $var_idx out of bounds (1:$N)."))
         result = Matrix{T}(undef, h, 4)
         for i in 1:h
             result[i, 1] = i
@@ -232,7 +241,8 @@ function table(fc::FactorForecast{T}, var_idx::Int; type::Symbol=:observable) wh
         end
     else
         r = size(fc.factors, 2)
-        @assert 1 <= var_idx <= r "Factor index $var_idx out of bounds (1:$r)"
+        1 <= var_idx <= r || throw(ArgumentError(
+            "table: factor index $var_idx out of bounds (1:$r)."))
         result = Matrix{T}(undef, h, 4)
         for i in 1:h
             result[i, 1] = i
@@ -254,7 +264,8 @@ Returns matrix with columns: [Horizon, IRF, SE, CI_lo, CI_hi].
 """
 function table(irf::LPImpulseResponse{T}, var_idx::Int) where {T}
     n_resp = length(irf.response_vars)
-    @assert 1 <= var_idx <= n_resp "Variable index $var_idx out of bounds (1:$n_resp)"
+    1 <= var_idx <= n_resp || throw(ArgumentError(
+        "table: variable index $var_idx out of bounds (1:$n_resp)."))
     H = irf.horizon
     result = Matrix{T}(undef, H + 1, 5)
     for i in 0:H

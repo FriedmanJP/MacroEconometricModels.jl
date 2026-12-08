@@ -47,7 +47,8 @@ result.pvalue < 0.05  # should reject H0
   tests. Journal of Business & Economic Statistics, 15(1), 60-67.
 """
 function andrews_test(y::AbstractVector{T}, X::AbstractMatrix{T};
-                      test::Symbol=:supwald, trimming::Real=0.15) where {T<:AbstractFloat}
+                      test::Symbol=:supwald, trimming::Real=0.15,
+                      dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
 
     # --- Validate inputs ---
     valid_tests = (:supwald, :suplr, :suplm, :expwald, :explr, :explm,
@@ -111,8 +112,9 @@ function andrews_test(y::AbstractVector{T}, X::AbstractMatrix{T};
     cv = _andrews_critical_values(k, functional, T)
     pval = _andrews_pvalue(statistic, k, functional, T)
 
-    AndrewsResult(statistic, pval, break_index, break_fraction, test,
-                  cv, stat_seq, trimming_T, n, k)
+    AndrewsResult{T}(statistic, pval, break_index, break_fraction, test,
+                     cv, stat_seq, trimming_T, n, k,
+                     dates === nothing ? nothing : copy(dates))
 end
 
 # Float64 fallback for non-float inputs

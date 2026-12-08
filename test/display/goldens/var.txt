@@ -1,15 +1,14 @@
 Vector Autoregression — VAR(N)
 
-Specification
-
-Variables N
-Lags N
-Observations (effective) N
+Endogenous variables yN, yN Log-likelihood N
+Lags N AIC (per obs.) N
+Sample (adjusted) N – N BIC (per obs.) N
+Included observations N HQIC (per obs.) N
 Parameters per equation N
 
 Equation Summary
 
-Equation Parms RMSE R² Adj. R² F-stat
+Equation Parms S.E. of eq. (dfk) R² Adj. R² F-stat
 
 yN N N N N N
 yN N N N N N
@@ -19,29 +18,20 @@ Equation: yN
 Coef. Std.Err. t P>|t| N% CI Low N% CI High
 
 (Intercept) N N N N N N
-yN.LN N N N N N N
-yN.LN N N N N N N
-yN.LN N N N N N N
-yN.LN N N N N N N
+LN.yN N N N N N N
+LN.yN N N N N N N
+LN.yN N N N N N N
+LN.yN N N N N N N
 
 Equation: yN
 
 Coef. Std.Err. t P>|t| N% CI Low N% CI High
 
 (Intercept) N N N N N N
-yN.LN N N N N N N
-yN.LN N N N N N N
-yN.LN N N N N N N
-yN.LN N N N N N N
-
-Information Criteria
-
-Criterion Value
-
-Log-likelihood N
-AIC (per obs.) N
-BIC (per obs.) N
-HQIC (per obs.) N
+LN.yN N N N N N N
+LN.yN N N N N N N
+LN.yN N N N N N N
+LN.yN N N N N N N
 
 Residual Covariance (Σ)
 

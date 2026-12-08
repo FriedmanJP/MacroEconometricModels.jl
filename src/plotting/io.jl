@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # io.jl — plotting recipes for Input-Output results (inline D3.js)
 
 """
@@ -14,13 +20,14 @@ function plot_result(r::ExtractionResult; title::String="",
     data_json = _json_array_of_objects(rows)
     series_json = "[" * _json_obj(Pair{String,String}[
         "key" => _json("Loss"), "name" => _json("Output loss"),
-        "color" => _json(_PLOT_COLORS[1])]) * "]"
+        "color" => _json(_PLOT_SERIES[1])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
-                        mode="grouped", xlabel="Sector", ylabel="Output loss")
-    ttl = isempty(title) ?
-        "Extraction loss (mode=$(r.mode), total=$(_fmt(r.total_loss)))" : title
-    panel = _PanelSpec(id, ttl, js)
-    p = _make_plot([panel]; title=ttl, ncols=1)
+                        mode="grouped", orientation="h",
+                        xlabel="Output loss", ylabel="")
+    fttl = isempty(title) ? "Hypothetical Extraction Loss" : title
+    sub = "Mode: $(r.mode), total gross-output loss = $(_fmt(r.total_loss))"
+    panel = _PanelSpec(id, "", js)
+    p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -38,12 +45,14 @@ function plot_result(r::PriceModelResult; title::String="",
     data_json = _json_array_of_objects(rows)
     series_json = "[" * _json_obj(Pair{String,String}[
         "key" => _json("Δp"), "name" => _json("Δp"),
-        "color" => _json(_PLOT_COLORS[1])]) * "]"
+        "color" => _json(_PLOT_SERIES[1])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
-                        mode="grouped", xlabel="Sector", ylabel="Δp")
-    ttl = isempty(title) ? "Price model ($(r.mode))" : title
-    panel = _PanelSpec(id, ttl, js)
-    p = _make_plot([panel]; title=ttl, ncols=1)
+                        mode="grouped", orientation="h",
+                        xlabel="Δp", ylabel="")
+    fttl = isempty(title) ? "Leontief Price Model" : title
+    sub = "Cost-push price incidence (mode = $(r.mode))"
+    panel = _PanelSpec(id, "", js)
+    p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -62,13 +71,14 @@ function plot_result(r::ImpactResult; title::String="",
     data_json = _json_array_of_objects(rows)
     series_json = "[" * _json_obj(Pair{String,String}[
         "key" => _json("Impact"), "name" => _json("Impact"),
-        "color" => _json(_PLOT_COLORS[1])]) * "]"
+        "color" => _json(_PLOT_SERIES[1])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
-                        mode="grouped", xlabel="Sector", ylabel="Impact")
-    ttl = isempty(title) ?
-        "Impact ($(r.type) $(r.kind); total=$(_fmt(r.total)))" : title
-    panel = _PanelSpec(id, ttl, js)
-    p = _make_plot([panel]; title=ttl, ncols=1)
+                        mode="grouped", orientation="h",
+                        xlabel="Impact", ylabel="")
+    fttl = isempty(title) ? "Input-Output Demand Impact" : title
+    sub = "Model: $(r.type) $(r.kind), total = $(_fmt(r.total))"
+    panel = _PanelSpec(id, "", js)
+    p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -87,13 +97,14 @@ function plot_result(r::NetworkStatsResult; title::String="",
     data_json = _json_array_of_objects(rows)
     series_json = "[" * _json_obj(Pair{String,String}[
         "key" => _json("Domar"), "name" => _json("Domar λ"),
-        "color" => _json(_PLOT_COLORS[1])]) * "]"
+        "color" => _json(_PLOT_SERIES[1])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
-                        mode="grouped", xlabel="Sector", ylabel="Domar weight")
-    ttl = isempty(title) ?
-        "NetworkStats Domar (HHI=$(_fmt(r.herfindahl)))" : title
-    panel = _PanelSpec(id, ttl, js)
-    p = _make_plot([panel]; title=ttl, ncols=1)
+                        mode="grouped", orientation="h",
+                        xlabel="Domar weight", ylabel="")
+    fttl = isempty(title) ? "Network Domar Weights" : title
+    sub = "Herfindahl concentration index HHI = $(_fmt(r.herfindahl))"
+    panel = _PanelSpec(id, "", js)
+    p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -110,12 +121,14 @@ function plot_result(m::IOMultipliers; title::String="", save_path::Union{String
     data_json = _json_array_of_objects(rows)
     series_json = "[" * _json_obj(Pair{String,String}[
         "key" => _json("Multiplier"), "name" => _json("Multiplier"),
-        "color" => _json(_PLOT_COLORS[1])]) * "]"
+        "color" => _json(_PLOT_SERIES[1])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
-                        mode="grouped", xlabel="Sector", ylabel="Multiplier")
-    ttl = isempty(title) ? "$(m.type) $(m.kind) multipliers" : title
-    panel = _PanelSpec(id, ttl, js)
-    p = _make_plot([panel]; title=ttl, ncols=1)
+                        mode="grouped", orientation="h",
+                        xlabel="Multiplier", ylabel="")
+    fttl = isempty(title) ? "$(m.type) $(m.kind) Multipliers" : title
+    sub = "Sectoral multipliers ($(length(m.sectors)) sectors)"
+    panel = _PanelSpec(id, "", js)
+    p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -133,8 +146,9 @@ function plot_result(lk::LinkageResult; title::String="Rasmussen linkages",
                                 "group" => _json(lk.sectors[i])]
             for i in 1:length(lk.sectors)]
     data_json = _json_array_of_objects(rows)
+    sec_cols = _colors_for(lk.sectors)
     grows = [Pair{String,String}["name" => _json(lk.sectors[i]),
-             "color" => _json(_PLOT_COLORS[mod1(i, length(_PLOT_COLORS))])]
+             "color" => _json(sec_cols[i])]
              for i in 1:length(lk.sectors)]
     groups_json = _json_array_of_objects(grows)
     ref = "[" *
@@ -145,8 +159,9 @@ function plot_result(lk::LinkageResult; title::String="Rasmussen linkages",
     js = _render_scatter_js(id, data_json, groups_json;
                             ref_lines_json=ref,
                             xlabel="U_i (backward)", ylabel="U_j (forward)")
-    panel = _PanelSpec(id, title, js)
-    p = _make_plot([panel]; title=title, ncols=1)
+    sub = "Backward (U_i) vs forward (U_j) dispersion indices ($(length(lk.sectors)) sectors)"
+    panel = _PanelSpec(id, "", js)
+    p = _make_plot([panel]; title=title, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -173,8 +188,9 @@ function plot_result(m::LeontiefModel; title::String="Leontief inverse",
     js = _render_heatmap_js(id, data_json, _json(secs), _json(secs);
                             xlabel="using sector", ylabel="supplying sector",
                             scale=:sequential, color_domain=[0.0, float(mx)])
-    panel = _PanelSpec(id, title, js)
-    p = _make_plot([panel]; title=title, ncols=1)
+    sub = "Direct & indirect output requirements (n = $(n) sectors)"
+    panel = _PanelSpec(id, "", js)
+    p = _make_plot([panel]; title=title, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -194,12 +210,14 @@ function plot_result(eq::BFEquilibrium; title::String="",
     data_json = _json_array_of_objects(rows)
     series_json = "[" * _json_obj(Pair{String,String}[
         "key" => _json("dlog x"), "name" => _json("dlog x"),
-        "color" => _json(_PLOT_COLORS[1])]) * "]"
+        "color" => _json(_PLOT_SERIES[1])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
-                        mode="grouped", xlabel="Sector", ylabel="dlog x")
-    ttl = isempty(title) ? "B&F equilibrium: sectoral dlog x (dlogY=$(eq.dlogY))" : title
-    panel = _PanelSpec(id, ttl, js)
-    p = _make_plot([panel]; title=ttl, ncols=1)
+                        mode="grouped", orientation="h",
+                        xlabel="dlog x", ylabel="")
+    fttl = isempty(title) ? "Baqaee–Farhi Counterfactual Output Changes" : title
+    sub = "Aggregate counterfactual dlogY = $(_fmt(eq.dlogY))"
+    panel = _PanelSpec(id, "", js)
+    p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -226,23 +244,25 @@ function plot_result(net::ProductionNetwork; title::String="",
         series_json = "[" *
             _json_obj(Pair{String,String}[
                 "key" => _json("Cost-based λ̃"), "name" => _json("Cost-based λ̃"),
-                "color" => _json(_PLOT_COLORS[1])]) * "," *
+                "color" => _json(_PLOT_SERIES[1])]) * "," *
             _json_obj(Pair{String,String}[
                 "key" => _json("Revenue-based λ"), "name" => _json("Revenue-based λ"),
-                "color" => _json(_PLOT_COLORS[2])]) * "]"
+                "color" => _json(_PLOT_SERIES[2])]) * "]"
     else
         rows = [Pair{String,String}["x" => _json(secs[i]), "Domar" => _json(λ[i])]
                 for i in 1:length(secs)]
         data_json = _json_array_of_objects(rows)
         series_json = "[" * _json_obj(Pair{String,String}[
             "key" => _json("Domar"), "name" => _json("Domar λ̃"),
-            "color" => _json(_PLOT_COLORS[1])]) * "]"
+            "color" => _json(_PLOT_SERIES[1])]) * "]"
     end
     js = _render_bar_js(id, data_json, series_json;
-                        mode="grouped", xlabel="Sector", ylabel="Domar weight")
-    ttl = isempty(title) ? "ProductionNetwork Domar weights ($(net.nests))" : title
-    panel = _PanelSpec(id, ttl, js)
-    p = _make_plot([panel]; title=ttl, ncols=1)
+                        mode="grouped", orientation="h",
+                        xlabel="Domar weight", ylabel="")
+    fttl = isempty(title) ? "Production Network Domar Weights" : title
+    sub = "Nests = $(net.nests)" * (has_wedges ? ", cost-based vs revenue-based" : "")
+    panel = _PanelSpec(id, "", js)
+    p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -263,17 +283,17 @@ function plot_result(w::BFWedgeDecomp; title::String="",
     series_json = "[" *
         _json_obj(Pair{String,String}[
             "key" => _json("Cost-based λ̃"), "name" => _json("Cost-based λ̃"),
-            "color" => _json(_PLOT_COLORS[1])]) * "," *
+            "color" => _json(_PLOT_SERIES[1])]) * "," *
         _json_obj(Pair{String,String}[
             "key" => _json("Revenue-based λ"), "name" => _json("Revenue-based λ"),
-            "color" => _json(_PLOT_COLORS[2])]) * "]"
+            "color" => _json(_PLOT_SERIES[2])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
-                        mode="grouped", xlabel="Sector", ylabel="Domar weight")
-    ttl = isempty(title) ?
-        "B&F 2020 Domar: tech=$(_fmt(w.technology)), AE=$(_fmt(w.allocative))" :
-        title
-    panel = _PanelSpec(id, ttl, js)
-    p = _make_plot([panel]; title=ttl, ncols=1)
+                        mode="grouped", orientation="h",
+                        xlabel="Domar weight", ylabel="")
+    fttl = isempty(title) ? "Baqaee–Farhi Wedge Decomposition" : title
+    sub = "Technology = $(_fmt(w.technology)), allocative efficiency = $(_fmt(w.allocative))"
+    panel = _PanelSpec(id, "", js)
+    p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -297,23 +317,22 @@ function plot_result(m::BFMisallocation; title::String="",
     series_json = "[" *
         _json_obj(Pair{String,String}[
             "key" => _json("Exact L"), "name" => _json("Exact L"),
-            "color" => _json(_PLOT_COLORS[1])]) * "," *
+            "color" => _json(_PLOT_SERIES[1])]) * "," *
         _json_obj(Pair{String,String}[
             "key" => _json("Second-order"), "name" => _json("Second-order"),
-            "color" => _json(_PLOT_COLORS[2])])
+            "color" => _json(_PLOT_SERIES[2])])
     if show_fo
         series_json *= "," * _json_obj(Pair{String,String}[
             "key" => _json("First-order"), "name" => _json("First-order"),
-            "color" => _json(_PLOT_COLORS[3])])
+            "color" => _json(_PLOT_SERIES[3])])
     end
     series_json *= "]"
     js = _render_bar_js(id, data_json, series_json;
                         mode="grouped", xlabel="Misallocation", ylabel="L")
-    ttl = isempty(title) ?
-        "B&F 2020 Prop 5: L=$(_fmt(m.distance)), 2nd=$(_fmt(m.second_order)) ($(m.point))" :
-        title
-    panel = _PanelSpec(id, ttl, js)
-    p = _make_plot([panel]; title=ttl, ncols=1)
+    fttl = isempty(title) ? "Baqaee–Farhi Second-Order Misallocation" : title
+    sub = "Distance L = $(_fmt(m.distance)), 2nd-order = $(_fmt(m.second_order)) ($(m.point))"
+    panel = _PanelSpec(id, "", js)
+    p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -333,12 +352,14 @@ function plot_result(bf::BFLocal; title::String="",
     data_json = _json_array_of_objects(rows)
     series_json = "[" * _json_obj(Pair{String,String}[
         "key" => _json("Hulten"), "name" => _json("Hulten λ̃"),
-        "color" => _json(_PLOT_COLORS[1])]) * "]"
+        "color" => _json(_PLOT_SERIES[1])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
-                        mode="grouped", xlabel="Sector", ylabel="∂logY/∂logA")
-    ttl = isempty(title) ? "BFLocal Hulten elasticities ($(bf.nests))" : title
-    panel = _PanelSpec(id, ttl, js)
-    p = _make_plot([panel]; title=ttl, ncols=1)
+                        mode="grouped", orientation="h",
+                        xlabel="∂logY/∂logA", ylabel="")
+    fttl = isempty(title) ? "Hulten First-Order Elasticities" : title
+    sub = "Nests = $(bf.nests), $(length(bf.sectors)) sectors"
+    panel = _PanelSpec(id, "", js)
+    p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -363,9 +384,10 @@ function plot_result(e::BFElasticities; title::String="",
     js = _render_heatmap_js(id, data_json, _json(secs), _json(secs);
                             xlabel="shock sector j", ylabel="price sector i",
                             scale=:diverging, color_domain=[-float(mx), float(mx)])
-    ttl = isempty(title) ? "Price incidence ∂log p / ∂log A" : title
-    panel = _PanelSpec(id, ttl, js)
-    p = _make_plot([panel]; title=ttl, ncols=1)
+    fttl = isempty(title) ? "Price Incidence ∂log p / ∂log A" : title
+    sub = "General-equilibrium sectoral price elasticities ($(n)×$(n))"
+    panel = _PanelSpec(id, "", js)
+    p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -389,18 +411,19 @@ function plot_result(sc::BFShockCurve; title::String="",
     series_json = "[" *
         _json_obj(Pair{String,String}[
             "key" => _json("Exact"), "name" => _json("Exact"),
-            "color" => _json(_PLOT_COLORS[1])]) * "," *
+            "color" => _json(_PLOT_SERIES[1])]) * "," *
         _json_obj(Pair{String,String}[
             "key" => _json("Hulten"), "name" => _json("Hulten"),
-            "color" => _json(_PLOT_COLORS[2])]) * "," *
+            "color" => _json(_PLOT_SERIES[2])]) * "," *
         _json_obj(Pair{String,String}[
             "key" => _json("Second-order"), "name" => _json("Second-order"),
-            "color" => _json(_PLOT_COLORS[3])]) * "]"
-    js = _render_line_js(id, data_json, series_json;
+            "color" => _json(_PLOT_SERIES[3])]) * "]"
+    js = _render_line_js(id, data_json, series_json; frame=:open,
                          xlabel="Δ log A ($(sc.sector))", ylabel="Δ log Y")
-    ttl = isempty(title) ? "B&F shock curve: $(sc.sector)" : title
-    panel = _PanelSpec(id, ttl, js)
-    p = _make_plot([panel]; title=ttl, ncols=1)
+    fttl = isempty(title) ? "Baqaee–Farhi Nonlinear Shock Curve: $(sc.sector)" : title
+    sub = "Exact vs Hulten first-order vs second-order Taylor approximation"
+    panel = _PanelSpec(id, "", js)
+    p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -408,7 +431,7 @@ end
 """
     plot_result(ed::ExportDecomposition; title="", save_path=nothing) -> PlotOutput
 
-Stacked bar of KWW (2014) DVA / RDV / FVA / PDC components of gross exports.
+Grouped bar chart of KWW (2014) DVA / RDV / FVA / PDC components of gross exports.
 """
 function plot_result(ed::ExportDecomposition; title::String="",
                      save_path::Union{String,Nothing}=nothing)
@@ -420,14 +443,13 @@ function plot_result(ed::ExportDecomposition; title::String="",
     data_json = _json_array_of_objects(rows)
     series_json = "[" * _json_obj(Pair{String,String}[
         "key" => _json("Value"), "name" => _json("Value"),
-        "color" => _json(_PLOT_COLORS[1])]) * "]"
+        "color" => _json(_PLOT_SERIES[1])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
                         mode="grouped", xlabel="Component", ylabel="Value")
-    ttl = isempty(title) ?
-        "KWW export decomposition ($(ed.region); GE=$(_fmt(ed.gross_exports)))" :
-        title
-    panel = _PanelSpec(id, ttl, js)
-    p = _make_plot([panel]; title=ttl, ncols=1)
+    fttl = isempty(title) ? "KWW Gross Export Decomposition" : title
+    sub = "Region: $(ed.region), gross exports = $(_fmt(ed.gross_exports))"
+    panel = _PanelSpec(id, "", js)
+    p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -447,14 +469,14 @@ function plot_result(vs::VerticalSpecialization; title::String="",
     data_json = _json_array_of_objects(rows)
     series_json = "[" * _json_obj(Pair{String,String}[
         "key" => _json("VS"), "name" => _json("Foreign content"),
-        "color" => _json(_PLOT_COLORS[1])]) * "]"
+        "color" => _json(_PLOT_SERIES[1])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
-                        mode="grouped", xlabel="Sector", ylabel="Foreign content")
-    ttl = isempty(title) ?
-        "Vertical specialization ($(vs.region); share=$(_fmt(vs.vs_share)))" :
-        title
-    panel = _PanelSpec(id, ttl, js)
-    p = _make_plot([panel]; title=ttl, ncols=1)
+                        mode="grouped", orientation="h",
+                        xlabel="Foreign content", ylabel="")
+    fttl = isempty(title) ? "Vertical Specialization in Exports" : title
+    sub = "Region: $(vs.region), aggregate VS share = $(_fmt(vs.vs_share))"
+    panel = _PanelSpec(id, "", js)
+    p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -462,11 +484,9 @@ end
 """
     plot_result(r::SDAResult; title="", save_path=nothing) -> PlotOutput
 
-Grouped bar of per-factor structural-decomposition effects (first element of
-each effect vector when the indicator is multi-dimensional — typically sector 1
-for output SDA, stressor 1 for emission SDA). For a full multi-sector view the
-stacked contributions across all components of `total` are shown when
-`length(total) ≤ 24`.
+Stacked bar chart of structural-decomposition factor effects across all
+components `c1..cn` of `total` (one bar per component, stacked by factor in
+`r.factors`).
 """
 function plot_result(r::SDAResult; title::String="",
                      save_path::Union{String,Nothing}=nothing)
@@ -490,15 +510,17 @@ function plot_result(r::SDAResult; title::String="",
         haskey(r.effects, f) || continue
         push!(series_parts, _json_obj(Pair{String,String}[
             "key" => _json(string(f)), "name" => _json(string(f)),
-            "color" => _json(_PLOT_COLORS[mod1(k, length(_PLOT_COLORS))])]))
+            "color" => _json(_PLOT_SERIES[mod1(k, length(_PLOT_SERIES))])]))
     end
     series_json = "[" * join(series_parts, ",") * "]"
     js = _render_bar_js(id, data_json, series_json;
-                        mode="stacked", xlabel="Component", ylabel="Effect")
+                        mode="stacked", orientation="h",
+                        xlabel="Effect", ylabel="")
     on_str = r.on isa Symbol ? String(r.on) : string(r.on)
-    ttl = isempty(title) ? "SDA ($(r.method); on=$(on_str))" : title
-    panel = _PanelSpec(id, ttl, js)
-    p = _make_plot([panel]; title=ttl, ncols=1)
+    fttl = isempty(title) ? "Structural Decomposition Analysis (SDA)" : title
+    sub = "Method: $(r.method), indicator = $(on_str)"
+    panel = _PanelSpec(id, "", js)
+    p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -521,13 +543,16 @@ function plot_result(r::RASResult; title::String="",
     data_json = _json_array_of_objects(rows)
     mx = maximum(abs, r.X; init=0.0)
     mx = mx > 0 ? mx : 1.0
+    is_nonneg = minimum(r.X; init=0.0) >= 0
+    hscale = is_nonneg ? :sequential : :diverging
+    cdom = is_nonneg ? [0.0, float(mx)] : [-float(mx), float(mx)]
     js = _render_heatmap_js(id, data_json, _json(row_labs), _json(col_labs);
                             xlabel="Column", ylabel="Row",
-                            scale=:diverging, color_domain=[-float(mx), float(mx)])
-    ttl = isempty(title) ?
-        "RAS/GRAS balanced matrix ($(r.method); iters=$(r.iterations))" : title
-    panel = _PanelSpec(id, ttl, js)
-    p = _make_plot([panel]; title=ttl, ncols=1)
+                            scale=hscale, color_domain=cdom)
+    fttl = isempty(title) ? "RAS/GRAS Balanced Matrix" : title
+    sub = "Method: $(r.method), converged in $(r.iterations) iterations ($(m)×$(n))"
+    panel = _PanelSpec(id, "", js)
+    p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -552,16 +577,17 @@ function plot_result(fp::RegionalFootprintResult; title::String="",
     series_json = "[" *
         _json_obj(Pair{String,String}[
             "key" => _json("Production"), "name" => _json("Production"),
-            "color" => _json(_PLOT_COLORS[1])]) * "," *
+            "color" => _json(_PLOT_SERIES[1])]) * "," *
         _json_obj(Pair{String,String}[
             "key" => _json("Consumption"), "name" => _json("Consumption"),
-            "color" => _json(_PLOT_COLORS[2])]) * "]"
+            "color" => _json(_PLOT_SERIES[2])]) * "]"
     js = _render_bar_js(id, data_json, series_json;
-                        mode="grouped", xlabel="Region", ylabel=fp.stressors[s])
-    ttl = isempty(title) ?
-        "Regional footprint ($(fp.name) / $(fp.stressors[s]))" : title
-    panel = _PanelSpec(id, ttl, js)
-    p = _make_plot([panel]; title=ttl, ncols=1)
+                        mode="grouped", orientation="h",
+                        xlabel=fp.stressors[s], ylabel="")
+    fttl = isempty(title) ? "Regional Footprint" : title
+    sub = "$(fp.name) — stressor: $(fp.stressors[s]) (production vs consumption)"
+    panel = _PanelSpec(id, "", js)
+    p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end

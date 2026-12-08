@@ -42,7 +42,8 @@ the target quarterly variable (last column).
   Nowcasting Employment in the Euro Area. ECB Working Paper No 2815.
 """
 function nowcast_bridge(Y::AbstractMatrix, nM::Int, nQ::Int;
-                        lagM::Int=1, lagQ::Int=1, lagY::Int=1)
+                        lagM::Int=1, lagQ::Int=1, lagY::Int=1,
+                        dates::Union{Nothing,Vector{String}}=nothing)
     T_obs, N = size(Y)
     N == nM + nQ || throw(ArgumentError("nM ($nM) + nQ ($nQ) must equal N ($N)"))
     nQ >= 1 || throw(ArgumentError("nQ must be >= 1"))
@@ -132,7 +133,8 @@ function nowcast_bridge(Y::AbstractMatrix, nM::Int, nQ::Int;
     end
 
     NowcastBridge{Tf}(X_sm, Y_nowcast, Y_individual, n_equations,
-                      coefficients, nM, nQ, lagM, lagQ, lagY, Ymat)
+                      coefficients, nM, nQ, lagM, lagQ, lagY, Ymat,
+                      dates === nothing ? nothing : copy(dates))
 end
 
 # =============================================================================

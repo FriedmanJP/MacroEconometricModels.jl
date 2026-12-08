@@ -268,4 +268,27 @@ import ForwardDiff
         @test p2 isa PlotOutput
         @test_throws ArgumentError plot_result(model; view=:nonsense)
     end
+
+    @testset "RPT-03 MIDAS dates propagation, canonical labels, and header" begin
+        rng = Xoshiro(9736)
+        m_freq, K, T_lf = 3, 6, 80
+        x = randn(rng, m_freq * T_lf)
+        s = zeros(T_lf)
+        for t in 2:T_lf
+            hi = t * m_freq
+            hi - K + 1 >= 1 || continue
+            s[t] = dot(x[hi:-1:(hi - K + 1)], fill(1.0 / K, K))
+        end
+        y = 0.5 .+ 1.2 .* s .+ 0.2 .* randn(rng, T_lf)
+        dates_lf = ["$(2000 + div(t - 1, 4))Q$(mod1(t, 4))" for t in 1:T_lf]
+        ts_y = TimeSeriesData(y; varname="gdp", dates=dates_lf)
+
+        md = estimate_midas(ts_y, x; m=m_freq, K=K, weights=:umidas, p_ar=1)
+        @test md.dates !== nothing && !isempty(md.dates)
+        sm = sprint(show, md)
+        @test occursin("Sample (adjusted)", sm)
+        @test occursin("L1.HF", sm)
+        @test occursin("L1.y", sm)
+        @test occursin("$(md.dates[1]) – $(md.dates[end])", sm)
+    end
 end

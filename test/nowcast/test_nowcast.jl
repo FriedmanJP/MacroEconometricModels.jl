@@ -1438,4 +1438,53 @@ end
         @test m isa NowcastDFM{Float32}
         @test !any(isnan, m.X_sm)
     end
+
+    @testset "DIAG-04 singular DFM initialization guard" begin
+        rng = Random.Xoshiro(98102)
+        for Y_bad in (zeros(40, 4), ones(40, 4))
+            err = try
+                nowcast_dfm(Y_bad, 4, 0; r=2, p=1, max_iter=5)
+                nothing
+            catch e
+                e
+            end
+            @test err isa SingularSystemError
+            @test err.cond !== nothing
+        end
+
+        x = randn(rng, 40)
+        Y_rank1 = hcat(x, 2 .* x, 3 .* x, 4 .* x)
+        err_r2 = try
+            nowcast_dfm(Y_rank1, 4, 0; r=2, p=1, max_iter=5)
+            nothing
+        catch e
+            e
+        end
+        @test err_r2 isa SingularSystemError
+        @test err_r2.cond !== nothing
+
+        # r=1 on rank-1 panel remains valid
+        m_r1 = nowcast_dfm(Y_rank1, 4, 0; r=1, p=1, max_iter=5)
+        @test m_r1 isa NowcastDFM{Float64}
+    end
+
+    @testset "DIAG-05 nowcast_dfm convergence & EM guard" begin
+        rng = Random.Xoshiro(98201)
+        Y = randn(rng, 60, 3)
+        Y[55:60, 3] .= NaN
+
+        for _ in 1:5
+            m_nc = @test_logs (:warn, r"nowcast_dfm did not converge") match_mode=:any nowcast_dfm(
+                Y, 3, 0; r=1, p=1, max_iter=2, thresh=1e-12)
+            @test !m_nc.converged
+            @test m_nc.iterations == 2
+        end
+
+        m_conv = nowcast_dfm(Y, 3, 0; r=1, p=1, max_iter=200, thresh=1e-3)
+        @test m_conv.converged
+        @test m_conv.iterations <= 200
+
+        @test !(@test_logs (:warn, r"decreased") MacroEconometricModels._em_converged(90.0, 100.0, 1e-4))
+        @test MacroEconometricModels._em_converged(100.001, 100.0, 1e-4)
+    end
 end

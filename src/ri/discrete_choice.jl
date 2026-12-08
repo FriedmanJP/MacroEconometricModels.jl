@@ -1297,7 +1297,8 @@ function _ri_optimize_and_vcov(contribs_fn::_RIContribs{T}, starts::Vector{Vecto
         end
     end
 
-    best_theta === nothing && error("RI logit optimization failed from all starting points")
+    best_theta === nothing && throw(ConvergenceError(
+        "estimate_ri_logit: log-likelihood optimization failed from all starting points."))
     theta_hat = best_theta
 
     H_raw = ForwardDiff.hessian(negll, theta_hat)

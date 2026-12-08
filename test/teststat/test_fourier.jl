@@ -75,6 +75,10 @@ using Test, MacroEconometricModels, Random, StatsAPI
         @test_throws ArgumentError fourier_adf_test(y_stat; fmax=0)
         @test_throws ArgumentError fourier_adf_test(y_stat; fmax=6)
 
+        # Constant series & singular regression
+        @test_throws DataValidationError fourier_adf_test(ones(100))
+        @test_throws SingularSystemError fourier_adf_test(vcat(ones(49), 2.0); lags=0)
+
         # StatsAPI interface
         @test StatsAPI.nobs(result) == result.nobs
         @test StatsAPI.pvalue(result) == result.pvalue
@@ -119,6 +123,9 @@ using Test, MacroEconometricModels, Random, StatsAPI
 
         # Invalid regression
         @test_throws ArgumentError fourier_kpss_test(y_stat; regression=:none)
+
+        # Constant series
+        @test_throws DataValidationError fourier_kpss_test(ones(100))
 
         # StatsAPI interface
         @test StatsAPI.nobs(result) == result.nobs

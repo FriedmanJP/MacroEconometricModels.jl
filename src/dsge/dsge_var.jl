@@ -1614,7 +1614,8 @@ function _to_bvar_posterior(post::DSGEVARPosterior{T}) where {T<:AbstractFloat}
 end
 
 Base.size(post::DSGEVARPosterior, dim::Int) =
-    dim == 1 ? post.n_draws : error("DSGEVARPosterior has 1 dimension (n_draws)")
+    dim == 1 ? post.n_draws : throw(ArgumentError(
+        "size(::DSGEVARPosterior, dim): DSGEVARPosterior has 1 dimension (n_draws=$(post.n_draws)), got dim=$dim — pass dim=1."))
 Base.length(post::DSGEVARPosterior) = post.n_draws
 varnames(post::DSGEVARPosterior) = post.varnames
 marginal_likelihood(post::DSGEVARPosterior) = post.log_marginal_likelihood
@@ -2250,9 +2251,6 @@ function _show_dsge_var_posterior(io::IO, post::DSGEVARPosterior{T};
                                   conf_level::Real=DEFAULT_CI_MACRO) where {T}
     lv = _validate_conf_level(conf_level)
     q_lo, q_med, q_hi = _conf_level_to_quantiles(lv)
-    lo_lbl = _quantile_pct_label(q_lo)
-    med_lbl = _quantile_pct_label(q_med)
-    hi_lbl = _quantile_pct_label(q_hi)
 
     k = size(post.B_draws, 2)
     m = length(post.shock_names)
@@ -2289,24 +2287,29 @@ function _show_dsge_var_posterior(io::IO, post::DSGEVARPosterior{T};
         alignment = [:l, :r],
     )
 
+    function _emit_draws_table(title_str, names, M, ncols)
+        means = Vector{T}(undef, ncols)
+        stds = Vector{T}(undef, ncols)
+        q_lo_vals = Vector{T}(undef, ncols)
+        q_med_vals = Vector{T}(undef, ncols)
+        q_hi_vals = Vector{T}(undef, ncols)
+        for i in 1:ncols
+            col = @view M[:, i]
+            means[i] = T(mean(col))
+            stds[i] = T(std(col))
+            q_lo_vals[i] = T(quantile(col, q_lo))
+            q_med_vals[i] = T(quantile(col, q_med))
+            q_hi_vals[i] = T(quantile(col, q_hi))
+        end
+        _bayesian_summary_table(io, title_str, names, means, stds,
+                                q_lo_vals, q_med_vals, q_hi_vals; conf_level=lv)
+    end
+
     if post.theta_draws !== nothing && !isempty(post.param_names)
         d = length(post.param_names)
-        th_tbl = Matrix{Any}(undef, d, 6)
-        for i in 1:d
-            col = @view post.theta_draws[:, i]
-            th_tbl[i, 1] = string(post.param_names[i])
-            th_tbl[i, 2] = _fmt(mean(col))
-            th_tbl[i, 3] = _fmt(std(col))
-            th_tbl[i, 4] = _fmt(T(quantile(col, q_lo)))
-            th_tbl[i, 5] = _fmt(T(quantile(col, q_med)))
-            th_tbl[i, 6] = _fmt(T(quantile(col, q_hi)))
-        end
         println(io)
-        _pretty_table(io, th_tbl;
-            title = "DSGE Structural Parameter Posterior",
-            column_labels = ["Parameter", "Mean", "Std", lo_lbl, med_lbl, hi_lbl],
-            alignment = [:l, :r, :r, :r, :r, :r],
-        )
+        _emit_draws_table("DSGE Structural Parameter Posterior",
+                          [string(p) for p in post.param_names], post.theta_draws, d)
     end
 
     has_int = (k == 1 + post.n * post.p)
@@ -2319,22 +2322,9 @@ function _show_dsge_var_posterior(io::IO, post::DSGEVARPosterior{T};
     for eq in 1:post.n
         draws_eq = @view post.B_draws[:, :, eq]
         n_show = min(k, length(coef_names))
-        tbl = Matrix{Any}(undef, n_show, 6)
-        for i in 1:n_show
-            col = @view draws_eq[:, i]
-            tbl[i, 1] = coef_names[i]
-            tbl[i, 2] = _fmt(mean(col))
-            tbl[i, 3] = _fmt(std(col))
-            tbl[i, 4] = _fmt(T(quantile(col, q_lo)))
-            tbl[i, 5] = _fmt(T(quantile(col, q_med)))
-            tbl[i, 6] = _fmt(T(quantile(col, q_hi)))
-        end
         println(io)
-        _pretty_table(io, tbl;
-            title = "Equation: $(post.varnames[eq])",
-            column_labels = ["", "Mean", "Std", lo_lbl, med_lbl, hi_lbl],
-            alignment = [:l, :r, :r, :r, :r, :r],
-        )
+        _emit_draws_table("Equation: $(post.varnames[eq])",
+                          coef_names[1:n_show], draws_eq, n_show)
     end
 
     Sigma_mean = dropdims(mean(post.Sigma_draws; dims=1); dims=1)

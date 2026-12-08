@@ -56,7 +56,8 @@ function _ers_gls_detrend(y::AbstractVector{T}, regression::Symbol) where {T<:Ab
     end
 
     # GLS coefficients from QD regression, applied to original Z
-    delta = Z_qd \ y_qd
+    delta = _singular_guard(() -> Z_qd \ y_qd, Z_qd, "_ers_gls_detrend",
+                            "GLS quasi-differenced design matrix is singular")
     y_d = y - Z_orig * delta
     return (; y_d, delta, Z_orig, Z_qd, y_qd, c_bar, alpha, n)
 end
@@ -76,7 +77,8 @@ function _ers_lrv(y_d::AbstractVector{T}, n::Int) where {T<:AbstractFloat}
     if k_ar > 0 && length(dy_d_full) > k_ar + 5
         Y_ar = dy_d_full[(k_ar+1):end]
         X_ar = hcat([dy_d_full[(k_ar+1-j):(end-j)] for j in 1:k_ar]...)
-        rho_ar = X_ar \ Y_ar
+        rho_ar = _singular_guard(() -> X_ar \ Y_ar, X_ar, "_ers_lrv",
+                                 "AR spectral regression matrix is singular")
         resid_ar = Y_ar - X_ar * rho_ar
         s2 = var(resid_ar; corrected=true)
         ar_sum = 1 - sum(rho_ar)
@@ -108,7 +110,9 @@ function _ers_pt_statistic(y::AbstractVector{T}, regression::Symbol) where {T<:A
     y_q1[2:end] = y[2:end] - y[1:end-1]
     Z_q1 = copy(d.Z_orig)
     Z_q1[2:end, :] = d.Z_orig[2:end, :] - d.Z_orig[1:end-1, :]
-    ssr_1 = sum((y_q1 - Z_q1 * (Z_q1 \ y_q1)) .^ 2)
+    beta_q1 = _singular_guard(() -> Z_q1 \ y_q1, Z_q1, "_ers_pt_statistic",
+                              "unit-root quasi-differenced design matrix is singular")
+    ssr_1 = sum((y_q1 - Z_q1 * beta_q1) .^ 2)
     f00 = _ers_lrv(d.y_d, d.n)
     pt_stat = (ssr_qd - d.alpha * ssr_1) / f00
     return (; pt_stat, f00, y_d = d.y_d, delta = d.delta, c_bar = d.c_bar, alpha = d.alpha, n = d.n)
@@ -151,6 +155,8 @@ function dfgls_test(y::AbstractVector{T};
         throw(ArgumentError("regression must be :constant or :trend"))
     n = length(y)
     n < 30 && throw(ArgumentError("Need at least 30 observations, got $n"))
+    _validate_data(y, "y")
+    _validate_nonconstant_series(y, "dfgls_test")
 
     max_p = isnothing(max_lags) ? floor(Int, 12 * (n / 100)^0.25) : max_lags
 
@@ -167,6 +173,7 @@ function dfgls_test(y::AbstractVector{T};
     best_ic = T(Inf)
     best_stat = T(NaN)
     best_p = 0
+    any_fit = false
 
     p_range = lags isa Int ? [lags] : collect(0:max_p)
 
@@ -187,10 +194,12 @@ function dfgls_test(y::AbstractVector{T};
             X = reshape(y_lag, :, 1)
         end
 
+        nobs <= size(X, 2) && continue
         XtX = X'X
         cond(XtX) > 1e12 && continue
 
-        B = XtX \ (X'Y)
+        B = _singular_guard(() -> XtX \ (X'Y), XtX, "dfgls_test",
+                            "design matrix is singular in DF-GLS regression")
         resid_vec = Y - X * B
         sigma2 = sum(resid_vec.^2) / (nobs - size(X, 2))
 
@@ -201,16 +210,25 @@ function dfgls_test(y::AbstractVector{T};
 
             if ic < best_ic
                 best_ic = ic
-                se = sqrt.(max.(sigma2 * diag(inv(XtX)), zero(T)))
+                XtX_inv = _singular_guard(() -> inv(XtX), XtX, "dfgls_test",
+                                          "Gram matrix is singular in DF-GLS regression")
+                se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
                 best_stat = se[1] > zero(T) ? B[1] / se[1] : T(NaN)
                 best_p = p
+                any_fit = true
             end
         else
-            se = sqrt.(max.(sigma2 * diag(inv(XtX)), zero(T)))
+            XtX_inv = _singular_guard(() -> inv(XtX), XtX, "dfgls_test",
+                                      "Gram matrix is singular in DF-GLS regression")
+            se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
             best_stat = se[1] > zero(T) ? B[1] / se[1] : T(NaN)
             best_p = p
+            any_fit = true
         end
     end
+    any_fit || throw(SingularSystemError(
+        "dfgls_test: all candidate lag regressions produced singular design matrices";
+        cond=Inf))
 
     # MGLS statistics (Ng-Perron on GLS-detrended data)
     sum_yd2 = sum(y_d[1:end-1].^2) / n^2
@@ -285,6 +303,8 @@ Elliott et al. (1996, Table 1), hard-coded by `trend`.
 function ers_test(y::AbstractVector{T}; trend::Bool=false) where {T<:AbstractFloat}
     n = length(y)
     n < 30 && throw(ArgumentError("Need at least 30 observations, got $n"))
+    _validate_data(y, "y")
+    _validate_nonconstant_series(y, "ers_test")
     regression = trend ? :trend : :constant
 
     ers = _ers_pt_statistic(y, regression)

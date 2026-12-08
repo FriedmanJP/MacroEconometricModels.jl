@@ -41,7 +41,8 @@ eigendecomposition of the Legendre Jacobi matrix.  Exact for polynomials of
 degree `≤ 2n − 1`.
 """
 function _gauss_legendre(::Type{T}, n::Int) where {T<:AbstractFloat}
-    @assert n >= 1 "Gauss–Legendre needs at least one node"
+    n >= 1 || throw(ArgumentError(
+        "Winberry quadrature: Gauss–Legendre node count n ($n) must be >= 1 — pass n >= 1."))
     n == 1 && return T[0], T[2]
     beta = T[k / sqrt(T(4 * k^2 - 1)) for k in 1:(n - 1)]
     F = eigen(SymTridiagonal(zeros(T, n), beta))
@@ -59,8 +60,10 @@ rule exact on the piecewise-linear savings policy and inherits the grid's own
 curvature near the borrowing constraint, where the density is steepest.
 """
 function _composite_quadrature(edges::AbstractVector{T}, k::Int) where {T<:AbstractFloat}
-    @assert length(edges) >= 2 "Need at least two edges"
-    @assert k >= 1 "Need at least one node per segment"
+    length(edges) >= 2 || throw(ArgumentError(
+        "Winberry quadrature: need at least 2 grid edges, got $(length(edges)) — supply a multi-point asset grid."))
+    k >= 1 || throw(ArgumentError(
+        "Winberry quadrature: segment node count k ($k) must be >= 1 — pass k >= 1."))
     x0, w0 = _gauss_legendre(T, k)
     m = length(edges) - 1
     nodes = Vector{T}(undef, m * k)
@@ -1039,11 +1042,13 @@ function _ergodic_income_mass(income::IncomeProcess{T}) where {T<:AbstractFloat}
     A[n, :] .= one(T)
     b = zeros(T, n)
     b[n] = one(T)
-    local m
-    try
-        m = A \ b
-        all(isfinite, m) || error("non-finite")
+    m = try
+        sol = A \ b
+        all(isfinite, sol) ? sol : T[]
     catch
+        T[]
+    end
+    if isempty(m)
         m = fill(one(T) / n, n)
         for _ in 1:10_000
             m = vec(transpose(Pi) * m)
@@ -1174,7 +1179,7 @@ function _winberry_linearize(ss::HASteadyState{T}, ip::IndividualProblem{T},
     M_ss, mass, lam_ss = stat.moments, stat.mass, stat.lambdas
     stat.converged ||
         @warn "Winberry linearization: the moment steady state did not fully " *
-              "converge; the linearization point carries residual drift." maxlog = 1
+              "converge; the linearization point carries residual drift."
 
     s_scale = _winberry_scales(M_ss)
     n_dist = n_e * n_moments
@@ -1243,8 +1248,9 @@ function _winberry_linearize(ss::HASteadyState{T}, ip::IndividualProblem{T},
         A_w = dot(K_load, J_w)
         sav_load = transpose(J_M) * K_load          # ∂(∫a′)/∂x at fixed prices
 
-        abs(A_r) > eps(T) || error("Winberry Reiter (Huggett): ∂(asset demand)/∂r ≈ 0 " *
-                                   "(cannot pin the rate).")
+        abs(A_r) > eps(T) || throw(SingularSystemError(
+            "solve (Winberry Huggett): asset demand sensitivity ∂(asset demand)/∂r = $A_r is numerically zero (|∂A/∂r| ≤ $(eps(T))) — cannot pin equilibrium interest rate; check grid bounds or discount factor.";
+            cond=(A_r == zero(T) ? Inf : abs(one(T) / A_r))))
 
         channel_w = J_w .- J_r .* (A_w / A_r)
         n_total = n_dist + 1
@@ -1268,8 +1274,9 @@ function _winberry_linearize(ss::HASteadyState{T}, ip::IndividualProblem{T},
     end
 
     for k in (:alpha, :delta, :rho_z)
-        haskey(het_params, k) ||
-            error("Winberry (Aiyagari) linearization requires parameter :$k in spec params")
+        haskey(het_params, k) || throw(SpecificationError(
+            "solve (Winberry Aiyagari): model specification missing required parameter :$k (present keys: $(sort!(collect(keys(het_params))))) — declare :$k in model parameters.";
+            context="winberry"))
     end
     alpha_val = T(het_params[:alpha])
     delta_val = T(het_params[:delta])
