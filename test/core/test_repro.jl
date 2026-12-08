@@ -9,6 +9,7 @@ using Test
 using Random
 using LinearAlgebra
 using Distributions
+import TOML
 
 const _MEM = MacroEconometricModels
 
@@ -111,9 +112,9 @@ const _MEM = MacroEconometricModels
     @testset "thread-count caveat wording in the report note" begin
         # A fabricated manifest whose thread count differs from the current one
         # exercises both caveat branches deterministically.
-        m = _MEM.ReproManifest(1, Threads.nthreads() + 1, "v", "p",
-                               Dict{String,String}(), "os", "mach", "ts", "sha", false,
-                               Dict{String,Any}())
+        m = _MEM.ReproManifest(1, "Xoshiro", Threads.nthreads() + 1, "OpenBLAS", 1,
+                               "v", "p", Dict{String,String}(), "os", "mach", "ts",
+                               "sha", false, nothing, nothing, Dict{String,Any}())
         matched = _MEM._finalize_repro([_MEM.ReproFieldDiff("x", true, 0.0)], m)
         @test matched.matched === true
         @test occursin("thread-count-invariant", matched.note)
@@ -432,9 +433,16 @@ end
                               leads=1, horizon=2, n_boot=8, seed=1234)
         @test r.att == r_same.att
         @test r.se == r_same.se
-        @test reproduce(r).matched === true
+        @test !haskey(r.manifest.settings, "data")
+        @test r.manifest.data_sha256 isa String
+        @test reproduce(r).matched === missing
+        @test reproduce(r, pd).matched === true
         r2 = _MEM._reconstruct_from_container(_MEM._build_container(r))
-        @test reproduce(r2).matched === true
+        @test reproduce(r2, pd).matched === true
+        pd_bad = _rser13_did_panel(; seed=99)
+        rep_bad = reproduce(r, pd_bad)
+        @test rep_bad.matched === false
+        @test occursin("SHA-256 mismatch", rep_bad.note)
         @test estimate_did(pd, :outcome, :treat_time; method=:did_multiplegt,
                            leads=1, horizon=2, n_boot=6,
                            rng=Xoshiro(1)) isa DIDResult
@@ -457,9 +465,12 @@ end
         @test fc.manifest isa ReproManifest
         @test fc.manifest.seed == 77
         @test forecast(ms, 4; reps=30, seed=77).forecast == fc.forecast
-        @test reproduce(fc).matched === true
+        @test !haskey(fc.manifest.settings, "model")
+        @test fc.manifest.data_sha256 isa String
+        @test reproduce(fc).matched === missing
+        @test reproduce(fc, ms).matched === true
         fc2 = _MEM._reconstruct_from_container(_MEM._build_container(fc))
-        @test reproduce(fc2).matched === true
+        @test reproduce(fc2, ms).matched === true
         @test forecast(ms, 3; reps=10, rng=Xoshiro(2)) isa MSForecast
     end
 
@@ -477,9 +488,14 @@ end
         @test r.manifest isa ReproManifest
         @test r.manifest.seed == 5
         @test estimate_opp(fc, ce, loss; n_sim=24, seed=5).delta_draws == r.delta_draws
-        @test reproduce(r).matched === true
+        @test !haskey(r.manifest.settings, "fc")
+        @test !haskey(r.manifest.settings, "ce")
+        @test !haskey(r.manifest.settings, "loss")
+        @test r.manifest.data_sha256 isa String
+        @test reproduce(r).matched === missing
+        @test reproduce(r, fc, ce, loss).matched === true
         r2 = _MEM._reconstruct_from_container(_MEM._build_container(r))
-        @test reproduce(r2).matched === true
+        @test reproduce(r2, fc, ce, loss).matched === true
         @test estimate_opp(fc, ce, loss; n_sim=16,
                            rng=Xoshiro(3)) isa OPPResult
     end
@@ -497,9 +513,9 @@ end
         post = estimate_bvar(Y, 2; n_draws=40, seed=99)
         m = post.manifest
         rep_ok = reproduce(post)
-        m_diff = _MEM.ReproManifest(1, Threads.nthreads() + 1, "1.11.0", "2.0.0",
-                                    Dict{String,String}(), "os", "mach", "ts", "sha", false,
-                                    Dict{String,Any}())
+        m_diff = _MEM.ReproManifest(1, "Xoshiro", Threads.nthreads() + 1, "OpenBLAS", 1,
+                                    "1.11.0", "2.0.0", Dict{String,String}(), "os", "mach",
+                                    "ts", "sha", false, nothing, nothing, Dict{String,Any}())
         rep_fail = _MEM._finalize_repro([_MEM.ReproFieldDiff("B_draws", false, 0.12345678901234)], m_diff)
 
         for obj in (m, rep_ok, rep_fail), be in (:text, :latex, :html)
@@ -513,6 +529,271 @@ end
             be === :latex && @test occursin("\\begin{tabular}", s)
             be === :html && @test occursin("<table", s)
         end
+    end
+end
+
+# =============================================================================
+# INFRA-02 (#1009) — Reproducibility v2 provenance engine
+# =============================================================================
+
+@testset "INFRA-02: Reproducibility v2 provenance engine (#1009)" begin
+
+    @testset "v2 ReproManifest schema, auto-discovered deps & primitive-only settings" begin
+        rng = Xoshiro(1009)
+        Y = randn(rng, 40, 2)
+        m = capture_manifest(; seed=42, data=Y, spec=(p=2, trend=:const),
+                             settings=Dict{String,Any}("reps" => 10, "tags" => ["a", "b"]))
+        @test m.seed == 42
+        @test m.rng_type == "Xoshiro"
+        @test !isempty(m.blas_config)
+        @test m.blas_threads >= 1
+        @test m.data_sha256 isa String && length(m.data_sha256) == 64
+        @test m.spec_sha256 isa String && length(m.spec_sha256) == 64
+        # Auto-discovered active [deps]
+        for pkg in ("Distributions", "StatsAPI", "JLD2", "MadNLPCore", "SuiteSparse", "NLopt")
+            @test haskey(m.dependency_versions, pkg)
+        end
+
+        # rng_type captured when seed=nothing and rng is passed
+        m_mt = capture_manifest(; rng=MersenneTwister(1))
+        @test m_mt.seed === nothing
+        @test m_mt.rng_type == "MersenneTwister"
+
+        # Primitive-only guard rejects matrices, oversized vectors, containers & model structs
+        @test_throws ArgumentError capture_manifest(; settings=Dict{String,Any}("X" => randn(rng, 5, 2)))
+        @test_throws ArgumentError capture_manifest(; settings=Dict{String,Any}("v" => zeros(300)))
+        pd = _rser13_did_panel(; seed=7)
+        @test_throws ArgumentError capture_manifest(; settings=Dict{String,Any}("pd" => pd))
+        vm = estimate_var(Y, 1)
+        @test_throws ArgumentError capture_manifest(; settings=Dict{String,Any}("m" => vm))
+    end
+
+    @testset "manifest, has_manifest, export_manifest, diff_manifests, repro_script" begin
+        rng = Xoshiro(1010)
+        Y = randn(rng, 60, 2)
+        post1 = estimate_bvar(Y, 1; n_draws=20, seed=11)
+        post2 = estimate_bvar(Y, 1; n_draws=20, seed=22)
+
+        @test has_manifest(post1)
+        @test manifest(post1) === post1.manifest
+        @test manifest(post1.manifest) === post1.manifest
+        @test !has_manifest(42)
+        @test manifest(42) === nothing
+
+        d_same = diff_manifests(post1, post1)
+        @test isempty(d_same)
+        d_diff = diff_manifests(post1, post2)
+        @test haskey(d_diff, "seed")
+        @test d_diff["seed"] == (11, 22)
+
+        mktempdir() do dir
+            toml_path = joinpath(dir, "m.toml")
+            json_path = joinpath(dir, "m.json")
+            @test export_manifest(post1, toml_path) == toml_path
+            @test export_manifest(post1, json_path) == json_path
+            parsed_toml = TOML.parsefile(toml_path)
+            @test parsed_toml["seed"] == 11
+            @test parsed_toml["rng_type"] == "Xoshiro"
+            @test haskey(parsed_toml, "data_sha256")
+            json_txt = read(json_path, String)
+            @test startswith(strip(json_txt), "{") && endswith(strip(json_txt), "}")
+            @test occursin("\"seed\": 11", json_txt)
+            @test occursin("\"rng_type\": \"Xoshiro\"", json_txt)
+            @test_throws ArgumentError export_manifest(42, toml_path)
+            @test_throws ArgumentError export_manifest(post1, toml_path; format=:xml)
+        end
+
+        scr = repro_script(post1; path="bvar_out.jld2")
+        @test occursin("using MacroEconometricModels", scr)
+        @test occursin("load_model(\"bvar_out.jld2\")", scr)
+        @test occursin("reproduce(res)", scr)
+        @test occursin("seed=11", scr)
+        @test_throws ArgumentError repro_script(42)
+    end
+
+    @testset "BayesianDSGE multi-chain + BayesianDSGESimulation + DSGEVARPosterior reproduce()" begin
+        spec = @model Infra02AR1 begin
+            @parameters ρ = 0.85 σ = 0.02
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
+            @steady_state begin
+                y = 0.0
+            end
+        end
+        sol = solve(spec)
+        data = simulate(sol, 40; seed=101)
+        priors = Dict(:ρ => Beta(2, 2))
+        b_mc = _MEM._suppress_warnings() do
+            estimate_dsge_bayes(spec, data, [0.5];
+                priors=priors, method=:mh, observables=[:y],
+                n_draws=24, burnin=6, n_chains=2,
+                measurement_error=[0.01], seed=19)
+        end
+        @test b_mc.n_chains == 2
+        @test reproduce(b_mc).matched === true
+
+        bsim = simulate(b_mc, 10; n_draws=6, seed=23)
+        @test reproduce(bsim).matched === missing
+        @test reproduce(bsim, b_mc).matched === true
+
+        # DSGEVARPosterior (now delegated to shared NIW engine — bit-for-bit!)
+        Y_dv = hcat(vec(data), vec(data) .+ 0.05 .* randn(Xoshiro(77), length(data)))
+        spec2 = @model Infra02DV begin
+            @parameters ρ1 = 0.7 ρ2 = 0.6 σ1 = 0.02 σ2 = 0.02
+            @variables y1 y2
+            @shocks ε1 ε2
+            @equations begin
+                y1[t] = ρ1 * y1[t-1] + σ1 * ε1[t]
+                y2[t] = ρ2 * y2[t-1] + 0.2 * y1[t-1] + σ2 * ε2[t]
+            end
+            @steady_state begin
+                y1 = 0.0
+                y2 = 0.0
+            end
+        end
+        sol2 = solve(spec2)
+        dv_post = estimate_dsge_var(sol2, Y_dv, 1; lambda=2.0, n_draws=25,
+                                    observables=[:y1, :y2], seed=55)
+        @test reproduce(dv_post).matched === true
+    end
+
+    @testset "All 12 previously-stubbed types + nonlinear source types reproduce bit-for-bit" begin
+        rng = Xoshiro(2026)
+
+        # 1. QuantileRegModel
+        Xq = hcat(ones(60), randn(rng, 60, 2))
+        yq = Xq * [1.0, 0.5, -0.3] + 0.4 .* randn(rng, 60)
+        qreg = estimate_qreg(yq, Xq, [0.25, 0.5, 0.75]; se=:boot, n_boot=15, seed=101)
+        @test reproduce(qreg).matched === true
+
+        # 2. RobustRegModel
+        rob = estimate_robust(yq, Xq; method=:mm, psi=:bisquare, n_resample=30, seed=102)
+        @test reproduce(rob).matched === true
+
+        # 3. ThresholdModel + ThresholdForecast + HansenLinearityTest
+        y_nl = zeros(80)
+        for t in 2:80
+            y_nl[t] = (y_nl[t-1] <= 0.0 ? 0.6 : -0.4) * y_nl[t-1] + 0.5 * randn(rng)
+        end
+        setar = estimate_setar(y_nl, 1, 1; reps=20, seed=103)
+        @test reproduce(setar).matched === true
+        tfc = forecast(setar, 3; reps=20, seed=104)
+        @test !haskey(tfc.manifest.settings, "model")
+        @test reproduce(tfc).matched === missing
+        @test reproduce(tfc, setar).matched === true
+        hlt = hansen_linearity_test(setar.y, setar.X, setar.q; reps=20, seed=105)
+        @test !haskey(hlt.manifest.settings, "y")
+        @test reproduce(hlt).matched === missing
+        @test reproduce(hlt, setar.y, setar.X, setar.q).matched === true
+        @test reproduce(hlt, setar.y .+ 1.0, setar.X, setar.q).matched === false
+
+        # 4. STARModel + STARForecast
+        star = _MEM._suppress_warnings() do
+            estimate_star(y_nl, 1; type=:lstr1, n_gamma=5, n_c=5, max_iter=50)
+        end
+        @test star.manifest isa ReproManifest
+        @test reproduce(star).matched === true
+        sfc = forecast(star, 3; reps=20, seed=106)
+        @test !haskey(sfc.manifest.settings, "model")
+        @test reproduce(sfc).matched === missing
+        @test reproduce(sfc, star).matched === true
+
+        # 5. BayesianFAVAR
+        X_panel = randn(rng, 60, 8)
+        Y_key = randn(rng, 60, 1)
+        bfavar = estimate_favar(X_panel, Y_key, 2, 1; method=:bayesian,
+                                n_draws=12, burnin=6, seed=107)
+        @test reproduce(bfavar).matched === true
+
+        # 6. FHLZModel
+        fhlz = estimate_gdfm_fhlz(X_panel, 2; p_max=2, n_perm=4, irf_horizon=6, seed=108)
+        @test reproduce(fhlz).matched === true
+
+        # 7. CointegratedGDFM
+        X_i1 = cumsum(randn(rng, 65, 8); dims=1)
+        cgdfm = estimate_gdfm_i1(X_i1, 2; p_max=2, n_perm=4, irf_horizon=6, seed=109)
+        @test reproduce(cgdfm).matched === true
+
+        # 8. QuantileFactorModel
+        qfm = estimate_qfm(X_panel, 2, 0.5; n_starts=2, max_iter=30, seed=110)
+        @test reproduce(qfm).matched === true
+
+        # 9. GrowthAtRiskResult (always attaches manifest, 2-arg + hash mismatch)
+        gar_ns = growth_at_risk(X_panel, 1, 1; r=2, taus=[0.10, 0.25, 0.50, 0.75, 0.90], density=:normal)
+        @test gar_ns.manifest isa ReproManifest
+        @test gar_ns.manifest.seed === nothing
+        gar = growth_at_risk(X_panel, 1, 1; r=2, taus=[0.10, 0.25, 0.50, 0.75, 0.90],
+                             density=:normal, seed=111)
+        @test reproduce(gar).matched === missing
+        @test reproduce(gar, X_panel).matched === true
+        @test reproduce(gar, X_panel .+ 1.0).matched === false
+
+        # 10. QuantileVARModel
+        Y_qv = randn(rng, 70, 2)
+        qvar = estimate_qvar(Y_qv, 1, [0.25, 0.5, 0.75]; se=:bootstrap, n_boot=10, seed=112)
+        @test reproduce(qvar).matched === true
+
+        # 11. QuantileFAVAR (two-step)
+        qfav = estimate_qfavar(X_panel, [1], 1, 1, [0.25, 0.5, 0.75]; method=:twostep, seed=113)
+        @test reproduce(qfav).matched === true
+
+        # 12. VBQuantileFAVAR (variational Bayes)
+        vbqfav = estimate_qfavar(X_panel, [1], 1, 1, [0.25, 0.5]; method=:vb,
+                                 vb_maxiter=15, n_draws=10, seed=114)
+        @test reproduce(vbqfav).matched === true
+    end
+
+    @testset "Universal report(; repro=true) & symmetric (rng, seed) reflection gates" begin
+        M = MacroEconometricModels
+        manifest_types = DataType[]
+        for n in names(M; all=false)
+            v = getfield(M, n)
+            ub = v isa UnionAll ? Base.unwrap_unionall(v) : v
+            if ub isa DataType && isconcretetype(ub) && hasfield(ub, :manifest)
+                push!(manifest_types, ub)
+            elseif v isa UnionAll && ub isa DataType && hasfield(ub, :manifest)
+                push!(manifest_types, ub)
+            end
+        end
+        unique!(manifest_types)
+        @test length(manifest_types) >= 47
+        missing_report = Symbol[]
+        for T in manifest_types
+            ms2 = methods(report, Tuple{IO, T})
+            ms1 = methods(report, Tuple{T})
+            ok2 = any(m -> :repro in Base.kwarg_decl(m), ms2)
+            ok1 = any(m -> :repro in Base.kwarg_decl(m), ms1)
+            (ok2 && ok1) || push!(missing_report, nameof(T))
+        end
+        @test isempty(missing_report)
+
+        # Zero asymmetric keyword (rng, seed) exported functions
+        # (positional-AbstractRNG functions like dgp_*(rng) / sample_prior(rng, p) follow Base.rand(rng, ...);
+        #  any method accepting keyword `rng` must also accept `seed`, and any method accepting keyword
+        #  `seed` must also accept either keyword `rng` or a positional `AbstractRNG`.)
+        asym_fns = Symbol[]
+        for n in names(M; all=false)
+            v = getfield(M, n)
+            v isa Function || continue
+            n === :capture_manifest && continue
+            for m in methods(v)
+                kws = Base.kwarg_decl(m)
+                any(k -> startswith(string(k), "..."), kws) && continue
+                has_kw_r = :rng in kws
+                has_kw_s = :seed in kws
+                (has_kw_r || has_kw_s) || continue
+                sig_params = Base.unwrap_unionall(m.sig).parameters
+                pos_rng = any(p -> p isa Type && p <: Random.AbstractRNG, sig_params[2:end])
+                if (has_kw_r && !has_kw_s) || (has_kw_s && !(has_kw_r || pos_rng))
+                    push!(asym_fns, n)
+                    break
+                end
+            end
+        end
+        @test isempty(asym_fns)
     end
 end
 

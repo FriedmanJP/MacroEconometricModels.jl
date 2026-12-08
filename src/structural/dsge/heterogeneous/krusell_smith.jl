@@ -837,15 +837,17 @@ See also [`den_haan_test(::HADSGESolution)`](@ref) for SSJ/Reiter solutions.
 function den_haan_test(ks::KrusellSmithSolution{T};
                        T_sim::Int=10000, T_burn::Int=1000,
                        rho_z::Real=0.95, sigma_z::Real=0.007,
-                       seed::Int=98765) where {T<:AbstractFloat}
+                       seed::Union{Integer,Nothing}=nothing,
+                       rng::Union{Random.AbstractRNG,Nothing}=nothing) where {T<:AbstractFloat}
     T_sim > T_burn + 10 || throw(ArgumentError(
         "den_haan_test: T_sim ($T_sim) must exceed T_burn + 10 ($(T_burn + 10)) — increase T_sim or decrease T_burn."))
     _den_haan_check_model(ks.spec)
     b = ks.plm_coefficients[:K]
     length(b) == 3 || throw(DimensionMismatch(
         "den_haan_test: PLM coefficient vector has length $(length(b)), expected 3 (for log K' = b1 + b2*log K + b3*z) — pass a z-augmented Krusell-Smith PLM."))
+    rng_use = seed !== nothing ? Random.Xoshiro(Int(seed)) : (rng !== nothing ? rng : Random.Xoshiro(98765))
     return _den_haan_core(ks.spec, ks.steady_state, Vector{T}(b), T_sim, T_burn,
-                          T(rho_z), T(sigma_z), Random.Xoshiro(seed), :plm,
+                          T(rho_z), T(sigma_z), rng_use, :plm,
                           :effective_capital)
 end
 
@@ -901,7 +903,8 @@ aggregate capital, and for `:reiter` capital and TFP are explicit states at redu
 function den_haan_test(sol::HADSGESolution{T};
                        T_sim::Int=2000, T_burn::Int=200, T_fit::Int=4000,
                        rho_z::Real=0.95, sigma_z::Real=0.007,
-                       seed::Int=98765) where {T<:AbstractFloat}
+                       seed::Union{Integer,Nothing}=nothing,
+                       rng::Union{Random.AbstractRNG,Nothing}=nothing) where {T<:AbstractFloat}
     T_sim > T_burn + 10 || throw(ArgumentError(
         "den_haan_test: T_sim ($T_sim) must exceed T_burn + 10 ($(T_burn + 10)) — increase T_sim or decrease T_burn."))
     T_fit > 100 || throw(ArgumentError(
@@ -915,7 +918,8 @@ function den_haan_test(sol::HADSGESolution{T};
     ρ = T(rho_z); σ = T(sigma_z)
 
     # ── Recover the implied aggregate law of motion from the linear solution ──
-    rng_fit = Random.Xoshiro(seed)
+    eff_seed = seed !== nothing ? Int(seed) : (rng !== nothing ? Int(rand(rng, UInt32)) : 98765)
+    rng_fit = Random.Xoshiro(eff_seed)
     innov = σ .* randn(rng_fit, T, T_fit, 1)
     Y = simulate(sol, T_fit; shock_draws=innov)
 
@@ -950,5 +954,5 @@ function den_haan_test(sol::HADSGESolution{T};
     # The linearizations put the aggregate shock in TFP, not in effective capital, so the
     # reference simulation must be priced that way to match the law fitted from them.
     return _den_haan_core(sol.spec, ss, b, T_sim, T_burn, ρ, σ,
-                          Random.Xoshiro(seed), :linear, :tfp)
+                          Random.Xoshiro(eff_seed), :linear, :tfp)
 end

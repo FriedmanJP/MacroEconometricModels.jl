@@ -367,7 +367,9 @@ fc.observables_lower # h×N lower CI bounds
 """
 function forecast(m::DynamicFactorModel{T}, h::Int; ci_method::Symbol=:theoretical,
     conf_level::Real=DEFAULT_CI_MACRO, n_boot::Int=1000,
-    rng::AbstractRNG=Random.default_rng()) where {T}
+    rng::AbstractRNG=Random.default_rng(),
+    seed::Union{Integer,Nothing}=nothing) where {T}
+    rng = _resolve_repro_rng(rng, seed)
 
     h < 1 && throw(ArgumentError("h must be ≥ 1"))
     _validate_conf_level(conf_level)

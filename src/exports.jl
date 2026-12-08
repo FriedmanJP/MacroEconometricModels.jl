@@ -476,6 +476,7 @@ export long_table, write_csv                 # Tables.jl-compatible tidy exports
 export coef_table                            # Configurable CI coefficient table (#936)
 export DEFAULT_CI_MACRO, DEFAULT_CI_MICRO, DEFAULT_QUANTILES_MACRO, DEFAULT_QUANTILES_MICRO, default_ci_level
 export ReproManifest, capture_manifest, reproduce, ReproReport   # reproducibility manifest (#345)
+export manifest, has_manifest, export_manifest, diff_manifests, repro_script  # Reproducibility v2 (#1009)
 export save_model, load_model, model_info, list_bundle_keys, SERIALIZATION_FORMAT_VERSION  # versioned serialization (#347, #785, #1008)
 export point_estimate, has_uncertainty, uncertainty_bounds
 export set_display_backend, get_display_backend, with_display_backend

@@ -216,7 +216,9 @@ function identify_lewis_tvv(model::VARModel{T};
         n_starts::Int=10,
         max_iter::Int=100,
         tol::T=T(1e-8),
-        rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+        rng::AbstractRNG=Random.default_rng(),
+        seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     weighting in (:one_step, :two_step, :cue) || throw(ArgumentError(
         "weighting must be :one_step, :two_step, or :cue, got :$weighting"))
     n_starts >= 1 || throw(ArgumentError("n_starts must be ≥ 1"))

@@ -55,6 +55,26 @@ HansenLinearityTest{T}(sup_lm, sup_wald, pvalue_lm, pvalue_wald, gamma_sup, reps
     HansenLinearityTest{T}(sup_lm, sup_wald, pvalue_lm, pvalue_wald, gamma_sup, reps, trim,
                            n_grid, manifest)
 
+function Base.show(io::IO, t::HansenLinearityTest{T}) where {T}
+    spec = Any[
+        "Sup-LM statistic"   _fmt(t.sup_lm);
+        "  p-value (boot)"   _format_pvalue(t.pvalue_lm);
+        "Sup-Wald statistic" _fmt(t.sup_wald);
+        "  p-value (boot)"   _format_pvalue(t.pvalue_wald);
+        "Threshold γ̂ (sup)"  _fmt(t.gamma_sup);
+        "Bootstrap reps"     t.reps;
+        "Trimming / grid"    "$(_fmt(t.trim; digits=2)) / $(t.n_grid)";
+    ]
+    _pretty_table(io, spec;
+        title = "Hansen (1996) Linearity Test",
+        column_labels = ["", "Value"],
+        alignment = [:l, :r])
+    _manifest_footer(io, t.manifest)
+end
+
+report(t::HansenLinearityTest; repro::Bool=false) = report(stdout, t; repro=repro)
+report(io::IO, t::HansenLinearityTest; repro::Bool=false) = (show(IOContext(io, :repro => repro), t); nothing)
+
 # =============================================================================
 # Threshold / SETAR model
 # =============================================================================
@@ -260,6 +280,7 @@ function Base.show(io::IO, m::ThresholdModel{T}) where {T}
     _show_note(io, "Hansen (2000) $(lvl)% CI inverts LR(γ)=n·(S(γ)−S(γ̂))/S(γ̂) " *
                    "with c(α)=−2·ln(1−√α) = $(_fmt(_hansen2000_crit(m.gamma_ci_level); digits=2)).")
     _sig_legend(io)
+    _manifest_footer(io, m.manifest)
 end
 
 function Base.show(io::IO, f::ThresholdForecast{T}) where {T}
@@ -275,6 +296,7 @@ function Base.show(io::IO, f::ThresholdForecast{T}) where {T}
     if f.horizon > n_show
         _show_note(io, "... ($(f.horizon - n_show) more horizons)")
     end
+    _manifest_footer(io, f.manifest)
 end
 
 """
@@ -284,10 +306,10 @@ Print a two-block regime coefficient summary with the estimated threshold, its
 Hansen (2000) confidence interval, information criteria, and the Hansen (1996)
 linearity test.
 """
-report(m::ThresholdModel) = show(stdout, m)
-report(io::IO, m::ThresholdModel) = show(io, m)
-report(f::ThresholdForecast) = show(stdout, f)
-report(io::IO, f::ThresholdForecast) = show(io, f)
+report(m::ThresholdModel; repro::Bool=false) = report(stdout, m; repro=repro)
+report(io::IO, m::ThresholdModel; repro::Bool=false) = (show(IOContext(io, :repro => repro), m); nothing)
+report(f::ThresholdForecast; repro::Bool=false) = report(stdout, f; repro=repro)
+report(io::IO, f::ThresholdForecast; repro::Bool=false) = (show(IOContext(io, :repro => repro), f); nothing)
 
 # =============================================================================
 # StatsAPI interface
@@ -484,7 +506,11 @@ function Base.show(io::IO, f::MSForecast{T}) where {T}
     if f.horizon > n_show
         _show_note(io, "... ($(f.horizon - n_show) more horizons)")
     end
+    _manifest_footer(io, f.manifest)
 end
+
+report(f::MSForecast; repro::Bool=false) = report(stdout, f; repro=repro)
+report(io::IO, f::MSForecast; repro::Bool=false) = (show(IOContext(io, :repro => repro), f); nothing)
 
 # Human-readable transition-type label.
 function _star_type_label(t::Symbol)
@@ -547,6 +573,7 @@ function Base.show(io::IO, m::STARModel{T}) where {T}
     _show_note(io, "STAR: yₜ = φ₁'zₜ·(1−G) + φ₂'zₜ·G + uₜ, G=G(sₜ;γ,c). " *
                    "γ scaled by 1/σ̂_s (Teräsvirta 1994); NLS with delta-method SEs.")
     _sig_legend(io)
+    _manifest_footer(io, m.manifest)
 end
 
 function Base.show(io::IO, f::STARForecast{T}) where {T}
@@ -562,6 +589,7 @@ function Base.show(io::IO, f::STARForecast{T}) where {T}
     if f.horizon > n_show
         _show_note(io, "... ($(f.horizon - n_show) more horizons)")
     end
+    _manifest_footer(io, f.manifest)
 end
 
 """
@@ -571,10 +599,10 @@ Print two regime-coefficient blocks (`1−G` and `G` weighted), the transition
 parameters (γ̂, ĉ) with delta-method standard errors, the selected transition
 type, and the LM3 linearity test.
 """
-report(m::STARModel) = show(stdout, m)
-report(io::IO, m::STARModel) = show(io, m)
-report(f::STARForecast) = show(stdout, f)
-report(io::IO, f::STARForecast) = show(io, f)
+report(m::STARModel; repro::Bool=false) = report(stdout, m; repro=repro)
+report(io::IO, m::STARModel; repro::Bool=false) = (show(IOContext(io, :repro => repro), m); nothing)
+report(f::STARForecast; repro::Bool=false) = report(stdout, f; repro=repro)
+report(io::IO, f::STARForecast; repro::Bool=false) = (show(IOContext(io, :repro => repro), f); nothing)
 
 StatsAPI.nobs(m::STARModel) = m.n
 StatsAPI.residuals(m::STARModel) = m.residuals

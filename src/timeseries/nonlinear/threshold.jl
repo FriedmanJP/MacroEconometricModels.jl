@@ -416,9 +416,8 @@ function hansen_linearity_test(y::AbstractVector, X::AbstractMatrix, q::Abstract
     pval_wald = T(exceed_wald) / T(reps)
     result = HansenLinearityTest{T}(sup_lm, sup_wald, pval_lm, pval_wald, gamma_sup,
                                     reps, T(trim), count(valid))
-    return _with_manifest(result, capture_manifest(; seed=seed,
-        settings=Dict{String,Any}("reps" => reps, "trim" => Float64(trim),
-                                  "y" => yv, "X" => Xm, "q" => qv)))
+    return _with_manifest(result, capture_manifest(; seed=seed, rng=rng, data=(yv, Xm, qv),
+        settings=Dict{String,Any}("reps" => reps, "trim" => Float64(trim))))
 end
 
 # =============================================================================
@@ -562,7 +561,7 @@ function forecast(m::ThresholdModel{T}, h::Int; reps::Int=1000,
     lo = T[Statistics.quantile(view(paths, :, s), alpha) for s in 1:h]
     hi = T[Statistics.quantile(view(paths, :, s), 1 - alpha) for s in 1:h]
     result = ThresholdForecast{T}(fmean, lo, hi, fse, h, T(level), reps)
-    return _with_manifest(result, capture_manifest(; seed=seed,
+    return _with_manifest(result, capture_manifest(; seed=seed, rng=rng, data=m,
         settings=Dict{String,Any}("reps" => reps, "level" => Float64(level),
-                                  "h" => h, "model" => m)))
+                                  "h" => h)))
 end

@@ -43,8 +43,10 @@ function fevd(model::VARModel{T}, horizon::Int;
     restrictions=nothing,
     max_draws::Int=1000,
     rng::AbstractRNG=Random.default_rng(),
+    seed::Union{Integer,Nothing}=nothing,
     kwargs...
 ) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     _validate_data(model.Sigma, "Sigma")
     _validate_data(model.B, "B")
     snames = if shock_names !== nothing

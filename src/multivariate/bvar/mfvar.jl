@@ -156,6 +156,7 @@ function Base.show(io::IO, post::MFVARPosterior{T}) where {T}
             alignment = vcat(:r, fill(:r, 3 * n_lf)),
         )
     end
+    _manifest_footer(io, post.manifest)
     return nothing
 end
 

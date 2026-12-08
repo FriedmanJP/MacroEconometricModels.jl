@@ -52,7 +52,9 @@ where controls_T are the last `lags` observations of Y.
 function forecast(lp::LPModel{T}, shock_path::AbstractVector{<:Real};
                   ci_method::Symbol=:analytical, conf_level::Real=DEFAULT_CI_MACRO,
                   n_boot::Int=500,
-                  rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+                  rng::AbstractRNG=Random.default_rng(),
+                  seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     _validate_conf_level(conf_level)
     H = lp.horizon
     length(shock_path) == H || throw(DimensionMismatch(
@@ -226,7 +228,9 @@ function forecast(slp::StructuralLP{T}, shock_idx::Int,
                   shock_path::AbstractVector{<:Real};
                   ci_method::Symbol=:analytical, conf_level::Real=DEFAULT_CI_MACRO,
                   n_boot::Int=500,
-                  rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+                  rng::AbstractRNG=Random.default_rng(),
+                  seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     _validate_conf_level(conf_level)
     n = nvars(slp)
     1 <= shock_idx <= n || throw(ArgumentError(

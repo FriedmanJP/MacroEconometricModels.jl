@@ -259,6 +259,7 @@ function Base.show(io::IO, model::PVARModel{T}) where {T}
                     dist=:z, level=DEFAULT_CI_MACRO)
     end
     _sig_legend(io)
+    _manifest_footer(io, model.manifest)
 end
 
 function Base.show(io::IO, s::PVARStability{T}) where {T}

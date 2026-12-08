@@ -1267,8 +1267,8 @@ function _llgmm_run_hyp_test(res::LanneLuotoGMMResult{T}, hyp_kind::Symbol, g_fn
         V_g_inv = Matrix{T}(robust_inv(V_g_sym; silent=true))
         stat = max(zero(T), T(dot(g_hat, V_g_inv * g_hat)))
         pval = T(ccdf(Chisq(q_r), Float64(stat)))
-        manifest = seed !== nothing ? capture_manifest(; seed=seed, settings=Dict{String,Any}(
-            "hypothesis_kind" => String(hyp_kind), "method" => "wald")) : nothing
+        manifest = capture_manifest(; seed=seed, data=res, settings=Dict{String,Any}(
+            "hypothesis_kind" => String(hyp_kind), "method" => "wald"))
         return SVARHypothesisTest{T}(
             hyp_kind, :wald, stat, pval, q_r, nothing, :none, 0,
             T(-0.5) * T(T_eff) * T(dot(res.g_bar, res.W * res.g_bar)),
@@ -1304,8 +1304,8 @@ function _llgmm_run_hyp_test(res::LanneLuotoGMMResult{T}, hyp_kind::Symbol, g_fn
         D_T = max(zero(T), T(T_eff) * (rsol.Q - Q_u))
         pval = T(ccdf(Chisq(q_r), Float64(D_T)))
         g_val = Vector{T}(g_fn(rsol.theta))
-        manifest = seed !== nothing ? capture_manifest(; seed=seed, settings=Dict{String,Any}(
-            "hypothesis_kind" => String(hyp_kind), "method" => "gmm_lr")) : nothing
+        manifest = capture_manifest(; seed=seed, data=res, settings=Dict{String,Any}(
+            "hypothesis_kind" => String(hyp_kind), "method" => "gmm_lr"))
         return SVARHypothesisTest{T}(
             hyp_kind, :gmm_lr, D_T, pval, q_r, nothing, :none, 0,
             T(-0.5) * T(T_eff) * Q_u, T(-0.5) * T(T_eff) * rsol.Q,

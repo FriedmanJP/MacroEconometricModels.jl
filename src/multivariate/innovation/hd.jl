@@ -251,10 +251,12 @@ function historical_decomposition(model::VARModel{T}, horizon::Int=effective_nob
     regime_indicator::Union{Nothing,AbstractVector{Int}}=nothing,
     restrictions=nothing,
     rng::AbstractRNG=Random.default_rng(),
+    seed::Union{Integer,Nothing}=nothing,
     normalize::Union{Nothing,Symbol}=nothing,
     shock_size::Union{Nothing,Pair}=nothing,
     kwargs...
 ) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
 
     _validate_data(model.Sigma, "Sigma")
     _validate_data(model.B, "B")
@@ -474,10 +476,11 @@ function historical_decomposition(post::BVARPosterior, horizon::Int=0;
     shock_size::Union{Nothing,Pair}=nothing,
     threaded::Bool=true,
     seed::Union{Integer,Nothing}=nothing,
+    rng::AbstractRNG=Random.default_rng(),
     kwargs...
 )
-    rng = _resolve_repro_rng(get(kwargs, :rng, Random.default_rng()), seed)
-    pass_kwargs = (; (k => v for (k, v) in pairs(kwargs) if k !== :rng)...)
+    rng = _resolve_repro_rng(rng, seed)
+    pass_kwargs = (; pairs(kwargs)...)
     use_data = isempty(data) ? post.data : data
     isempty(use_data) && throw(ArgumentError("Data required for historical decomposition"))
     _validate_narrative_data(method, use_data)
@@ -679,8 +682,10 @@ function historical_decomposition(model::VARModel{T}, restrictions::SVARRestrict
     quantiles::Vector{<:Real}=[0.16, 0.5, 0.84],
     shock_names::Union{Nothing,Vector{String}}=nothing,
     rng::AbstractRNG=Random.default_rng(),
+    seed::Union{Integer,Nothing}=nothing,
     n_narrative_sims::Int=1000
 ) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
 
     n = nvars(model)
     restrictions.n_vars == n || throw(DimensionMismatch(
@@ -1108,4 +1113,5 @@ function Base.show(io::IO, hd::BayesianHistoricalDecomposition{T}) where {T}
         column_labels = col_labels,
         alignment = vcat([:l], fill(:r, n_shocks + 1)),
     )
+    _manifest_footer(io, hd.manifest)
 end

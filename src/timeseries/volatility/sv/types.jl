@@ -130,7 +130,7 @@ function Base.show(io::IO, m::SVModel{T}; conf_level::Real=DEFAULT_CI_MACRO) whe
     _manifest_footer(io, m.manifest)
 end
 
-report(io::IO, m::SVModel; conf_level::Real=DEFAULT_CI_MACRO) =
-    (show(io, m; conf_level=conf_level); nothing)
-report(m::SVModel; conf_level::Real=DEFAULT_CI_MACRO) =
-    report(stdout, m; conf_level=conf_level)
+report(io::IO, m::SVModel; conf_level::Real=DEFAULT_CI_MACRO, repro::Bool=false) =
+    (show(IOContext(io, :repro => repro), m; conf_level=conf_level); nothing)
+report(m::SVModel; conf_level::Real=DEFAULT_CI_MACRO, repro::Bool=false) =
+    report(stdout, m; conf_level=conf_level, repro=repro)

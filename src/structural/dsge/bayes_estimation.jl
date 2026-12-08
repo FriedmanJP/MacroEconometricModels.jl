@@ -222,6 +222,7 @@ end
 function _dsge_bayes_manifest(; seed, method, n_particles, n_draws, n_smc, n_mh_steps,
                                burnin, ess_target, solver, solver_kwargs, theta0,
                                keep_burnin=false, transform=true, proposal=:adaptive,
+                               rng=nothing, data=nothing, spec=nothing,
                                extra=Dict{String,Any}())
     settings = Dict{String,Any}(
         "method"         => String(method),
@@ -239,7 +240,7 @@ function _dsge_bayes_manifest(; seed, method, n_particles, n_draws, n_smc, n_mh_
         "proposal"       => String(proposal),
     )
     merge!(settings, extra)
-    return capture_manifest(; seed=seed, settings=settings)
+    return capture_manifest(; seed=seed, rng=rng, data=data, spec=spec, settings=settings)
 end
 
 # =============================================================================
@@ -565,10 +566,13 @@ function estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
         n_mh_steps=n_mh_steps, burnin=burnin, ess_target=ess_target,
         solver=solver, solver_kwargs=solver_kwargs, theta0=theta0_sorted,
         keep_burnin=keep_burnin, transform=transform, proposal=proposal,
+        rng=rng, data=data_mat, spec=spec,
         extra=Dict{String,Any}("n_blocks" => n_blocks,
                                "n_chains" => n_chains,
                                "delayed_acceptance" => delayed_acceptance,
-                               "n_screen" => n_screen))
+                               "n_screen" => n_screen,
+                               "max_stages" => max_stages,
+                               "min_dphi" => Float64(min_dphi)))
 
     if method == :smc
         state = _smc_sample(spec, data_mat, param_names, prior, theta0_sorted;
@@ -1402,7 +1406,9 @@ function bridge_sampling_ml(result::BayesianDSGE{T};
                             max_iter::Int=1000,
                             tol::Real=1e-10,
                             threaded::Bool=true,
-                            rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+                            rng::AbstractRNG=Random.default_rng(),
+                            seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     proposal in (:normal, :t) ||
         throw(ArgumentError("proposal must be :normal or :t, got :$proposal"))
     N, d = size(result.theta_draws)
@@ -2062,7 +2068,9 @@ function irf(result::BayesianDSGE{T}, horizon::Int;
              solver::Symbol=:gensys,
              solver_kwargs::NamedTuple=NamedTuple(),
              threaded::Bool=true,
-             rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+             rng::AbstractRNG=Random.default_rng(),
+             seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     q_vec = T.(_validate_quantiles(quantiles))
     spec = result.spec
     n_draws_total = size(result.theta_draws, 1)
@@ -2154,7 +2162,9 @@ function fevd(result::BayesianDSGE{T}, horizon::Int;
               solver::Symbol=:gensys,
               solver_kwargs::NamedTuple=NamedTuple(),
               threaded::Bool=true,
-              rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+              rng::AbstractRNG=Random.default_rng(),
+              seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     q_vec = T.(_validate_quantiles(quantiles))
     spec = result.spec
     n_draws_total = size(result.theta_draws, 1)
@@ -2311,9 +2321,10 @@ function simulate(result::BayesianDSGE{T}, T_periods::Int;
     q_vec = T.(quantiles)
     sim_q, sim_m = compute_posterior_quantiles(stacked, q_vec; threaded=(threaded && Threads.nthreads() > 1))
 
-    sim_manifest = capture_manifest(; seed=seed, settings=Dict{String,Any}(
+    sim_manifest = capture_manifest(; seed=seed, rng=rng, data=result, settings=Dict{String,Any}(
         "T_periods" => T_periods, "n_draws" => n_sim, "solver" => String(solver),
-        "solver_kwargs" => _plain_nt_settings(solver_kwargs)))
+        "solver_kwargs" => _plain_nt_settings(solver_kwargs),
+        "quantiles" => Float64.(q_vec)))
     BayesianDSGESimulation{T}(sim_q, sim_m, T_periods, var_names, q_vec, stacked;
                               manifest=sim_manifest)
 end
@@ -2460,6 +2471,8 @@ function reproduce(result::BayesianDSGE)
     n_screen = n_screen_raw === nothing ? nothing : Int(n_screen_raw)
     proposal_scale = Float64(get(s, "proposal_scale", 0.01))
     adapt_interval = Int(get(s, "adapt_interval", 100))
+    max_stages = Int(get(s, "max_stages", 500))
+    min_dphi = Float64(get(s, "min_dphi", 1e-10))
     fresh = if !(result.spec isa _CompiledSpec)
         _reproduce_estimation_result(result)
     elseif _spec_has_household(result.spec)
@@ -2479,6 +2492,7 @@ function reproduce(result::BayesianDSGE)
             n_particles=n_particles, burnin=burnin, ess_target=ess_target,
             n_blocks=n_blocks, n_chains=n_chains,
             delayed_acceptance=delayed_acceptance, n_screen=n_screen,
+            max_stages=max_stages, min_dphi=min_dphi,
             keep_burnin=keep_burnin, transform=transform, proposal=proposal,
             solver=result.solver, solver_kwargs=result.solver_kwargs,
             prefilter=:none, observation_trends=result.trends, warn_trends=false)

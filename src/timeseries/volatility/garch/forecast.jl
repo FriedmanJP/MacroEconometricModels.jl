@@ -21,7 +21,9 @@ Uses analytical iteration for point forecasts and simulation for CIs.
 Point forecasts converge to unconditional variance as h → ∞.
 """
 function forecast(m::GARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, n_sim::Int=10000,
-                  rng::AbstractRNG=Random.default_rng()) where {T}
+                  rng::AbstractRNG=Random.default_rng(),
+                  seed::Union{Integer,Nothing}=nothing) where {T}
+    rng = _resolve_repro_rng(rng, seed)
     conf_level = T(_validate_conf_level(conf_level))
     h < 1 && throw(ArgumentError("Forecast horizon must be ≥ 1"))
 
@@ -74,7 +76,9 @@ end
 Forecast conditional variance from an EGARCH(p,q) model via simulation (default 68% CIs).
 """
 function forecast(m::EGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, n_sim::Int=10000,
-                  rng::AbstractRNG=Random.default_rng()) where {T}
+                  rng::AbstractRNG=Random.default_rng(),
+                  seed::Union{Integer,Nothing}=nothing) where {T}
+    rng = _resolve_repro_rng(rng, seed)
     conf_level = T(_validate_conf_level(conf_level))
     h < 1 && throw(ArgumentError("Forecast horizon must be ≥ 1"))
 
@@ -124,7 +128,9 @@ end
 Forecast conditional variance from a GJR-GARCH(p,q) model via simulation (default 68% CIs).
 """
 function forecast(m::GJRGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, n_sim::Int=10000,
-                  rng::AbstractRNG=Random.default_rng()) where {T}
+                  rng::AbstractRNG=Random.default_rng(),
+                  seed::Union{Integer,Nothing}=nothing) where {T}
+    rng = _resolve_repro_rng(rng, seed)
     conf_level = T(_validate_conf_level(conf_level))
     h < 1 && throw(ArgumentError("Forecast horizon must be ≥ 1"))
 
@@ -202,7 +208,9 @@ future shocks), which grows without bound (strictly increasing when `ω > 0`);
 confidence bands come from simulated paths (default 68%).
 """
 function forecast(m::IGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, n_sim::Int=10000,
-                  rng::AbstractRNG=Random.default_rng()) where {T}
+                  rng::AbstractRNG=Random.default_rng(),
+                  seed::Union{Integer,Nothing}=nothing) where {T}
+    rng = _resolve_repro_rng(rng, seed)
     conf_level = T(_validate_conf_level(conf_level))
     h < 1 && throw(ArgumentError("Forecast horizon must be ≥ 1"))
     q, p = m.q, m.p
@@ -264,7 +272,9 @@ Forecast conditional variance from a Component-GARCH(1,1) model via simulation o
 the permanent/transitory recursion (default 68% CIs); point forecasts revert to the long-run level `ω`.
 """
 function forecast(m::CGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, n_sim::Int=10000,
-                  rng::AbstractRNG=Random.default_rng()) where {T}
+                  rng::AbstractRNG=Random.default_rng(),
+                  seed::Union{Integer,Nothing}=nothing) where {T}
+    rng = _resolve_repro_rng(rng, seed)
     conf_level = T(_validate_conf_level(conf_level))
     h < 1 && throw(ArgumentError("Forecast horizon must be ≥ 1"))
     last_eps_sq = m.residuals[end]^2
@@ -296,7 +306,9 @@ Forecast conditional variance from an APARCH(p,q) model via simulation of the
 power-`δ` recursion (default 68% CIs).
 """
 function forecast(m::APARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, n_sim::Int=10000,
-                  rng::AbstractRNG=Random.default_rng()) where {T}
+                  rng::AbstractRNG=Random.default_rng(),
+                  seed::Union{Integer,Nothing}=nothing) where {T}
+    rng = _resolve_repro_rng(rng, seed)
     conf_level = T(_validate_conf_level(conf_level))
     h < 1 && throw(ArgumentError("Forecast horizon must be ≥ 1"))
     q, p = m.q, m.p

@@ -292,9 +292,11 @@ sequence used for date-stamping.
 """
 function sadf_test(y::AbstractVector{T}; r0::Union{Symbol,Real}=:auto,
                    adflag::Int=0, mc_reps::Int=999, cv::Symbol=:asymptotic,
-                   seed::Int=20240716,
+                   seed::Union{Integer,Nothing}=nothing,
+                   rng::Union{Random.AbstractRNG,Nothing}=nothing,
                    dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
-    _bubble_core(y, :sadf; r0=r0, adflag=adflag, mc_reps=mc_reps, cv=cv, seed=seed, dates=dates)
+    eff_seed = seed !== nothing ? Int(seed) : (rng !== nothing ? Int(rand(rng, UInt32)) : 20240716)
+    _bubble_core(y, :sadf; r0=r0, adflag=adflag, mc_reps=mc_reps, cv=cv, seed=eff_seed, dates=dates)
 end
 sadf_test(y::AbstractVector; kwargs...) = sadf_test(float.(collect(y)); kwargs...)
 
@@ -328,8 +330,10 @@ p-value, the `BSADF` sequence, the per-`r₂` CV sequence, and the stamped
 """
 function gsadf_test(y::AbstractVector{T}; r0::Union{Symbol,Real}=:auto,
                     adflag::Int=0, mc_reps::Int=999, cv::Symbol=:asymptotic,
-                    seed::Int=20240716,
+                    seed::Union{Integer,Nothing}=nothing,
+                    rng::Union{Random.AbstractRNG,Nothing}=nothing,
                     dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
-    _bubble_core(y, :gsadf; r0=r0, adflag=adflag, mc_reps=mc_reps, cv=cv, seed=seed, dates=dates)
+    eff_seed = seed !== nothing ? Int(seed) : (rng !== nothing ? Int(rand(rng, UInt32)) : 20240716)
+    _bubble_core(y, :gsadf; r0=r0, adflag=adflag, mc_reps=mc_reps, cv=cv, seed=eff_seed, dates=dates)
 end
 gsadf_test(y::AbstractVector; kwargs...) = gsadf_test(float.(collect(y)); kwargs...)

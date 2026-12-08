@@ -137,14 +137,17 @@ res.pvalues                 # asymptotic (Gt, Ga, Pt, Pa)
 function westerlund_test(pd::PanelData{TT}, y::Symbol, xs::Symbol...;
                          trend::Symbol=:constant,
                          lags::Int=1, leads::Int=0, lrwindow::Int=2,
-                         bootstrap::Int=0, seed::Int=20240716) where {TT}
+                         bootstrap::Int=0,
+                         seed::Union{Integer,Nothing}=nothing,
+                         rng::Union{Random.AbstractRNG,Nothing}=nothing) where {TT}
     trend in (:none, :constant, :trend) || throw(ArgumentError(
         "trend must be :none, :constant, or :trend, got :$trend"))
     isempty(xs) && throw(ArgumentError("westerlund_test needs at least one regressor"))
     length(xs) <= 6 || throw(ArgumentError("Westerlund test supports at most 6 regressors"))
+    eff_seed = seed !== nothing ? Int(seed) : (rng !== nothing ? Int(rand(rng, UInt32)) : 20240716)
     T = float(TT)
     Y, X = _panel_coint_data(pd, y, xs)
-    return _westerlund_core(Y, X, trend, lags, leads, lrwindow, bootstrap, seed)
+    return _westerlund_core(Y, X, trend, lags, leads, lrwindow, bootstrap, eff_seed)
 end
 
 function _westerlund_core(Y::Matrix{T}, X::Array{T,3}, trend::Symbol,

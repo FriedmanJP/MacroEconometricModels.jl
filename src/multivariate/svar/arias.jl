@@ -1021,7 +1021,9 @@ has more independent zeros than the null space admits; `identify_arias` and
 function check_identification(restrictions::SVARRestrictions, model::VARModel{T};
                               n_points::Int=10,
                               rng::AbstractRNG=Random.default_rng(),
+                              seed::Union{Integer,Nothing}=nothing,
                               kwargs...) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     n = nvars(model)
     n_points >= 1 || throw(ArgumentError("n_points must be ≥ 1, got $n_points"))
     restrictions.n_vars == n || throw(ArgumentError(

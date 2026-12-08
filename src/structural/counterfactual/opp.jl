@@ -318,9 +318,9 @@ function estimate_opp(fc::PolicyForecast{T}, ce::PolicyCausalEffects{T},
     result = _opp_package(fc, ce, loss, delta_med, r0.delta_plugin, r0.gradient,
                  P_base, p_syms, wz, ix_ce, ix_fc, iz_p,
                  delta_draws, bands, reject, n_failed)
-    return _with_manifest(result, capture_manifest(; seed=seed,
+    return _with_manifest(result, capture_manifest(; seed=seed, rng=rng,
+        data=(fc, ce, loss),
         settings=Dict{String,Any}(
             "n_sim" => n_sim, "independent" => independent,
-            "levels" => collect(Float64, levels),
-            "fc" => fc, "ce" => ce, "loss" => loss)))
+            "levels" => collect(Float64, levels))))
 end

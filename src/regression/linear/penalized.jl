@@ -436,7 +436,8 @@ function estimate_elastic_net(y::AbstractVector{T}, X::AbstractMatrix{T};
                               post::Bool=false,
                               standardize::Bool=true,
                               varnames::Union{Nothing,Vector{String}}=nothing,
-                              seed::Int=1234,
+                              seed::Union{Integer,Nothing}=nothing,
+                              rng::Union{Random.AbstractRNG,Nothing}=nothing,
                               tol::Real=1e-9,
                               maxit::Int=100_000,
                               depvar::String="y") where {T<:AbstractFloat}
@@ -478,9 +479,9 @@ function estimate_elastic_net(y::AbstractVector{T}, X::AbstractMatrix{T};
         idx = 1
         sel = lambda isa Union{Real,AbstractVector} ? :fixed : select
     elseif use_cv
-        rng = Xoshiro(seed)
+        rng_cv = seed !== nothing ? Xoshiro(Int(seed)) : (rng !== nothing ? rng : Xoshiro(1234))
         cv_mse, cv_se = _cv_curve(X, y, α, λpath, cv, nfolds, adaptive,
-                                  T(adaptive_gamma), standardize, T(tol), maxit, rng)
+                                  T(adaptive_gamma), standardize, T(tol), maxit, rng_cv)
         imin = argmin(cv_mse)
         λ_min = λpath[imin]
         # 1-SE rule: largest lambda (most parsimonious) within 1 SE of the min

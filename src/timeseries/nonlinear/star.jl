@@ -308,10 +308,17 @@ function estimate_star(y::AbstractVector, p::Int; s=nothing, d::Int=1,
 
     znames = vcat("const", ["y[t-$i]" for i in 1:p])
 
-    return STARModel{T}(y_eff, z, sv, phi1, phi2, se_phi1, se_phi2, gamma, c,
+    model = STARModel{T}(y_eff, z, sv, phi1, phi2, se_phi1, se_phi2, gamma, c,
         se_gamma, se_c, G, ttype, resid, ssr, sigma2, n, p, d, k, sigma_s,
         aic, bic, znames, sname, lm.stat, lm.pvalue, lm.fstat, lm.fpvalue,
         sel_pvalues, converged)
+    return _with_manifest(model, capture_manifest(; seed=nothing, data=yv,
+        settings=Dict{String,Any}(
+            "type" => String(type),
+            "n_gamma" => n_gamma,
+            "n_c" => n_c,
+            "max_iter" => max_iter,
+        )))
 end
 
 # =============================================================================
@@ -508,7 +515,7 @@ function forecast(m::STARModel{T}, h::Int; reps::Int=1000,
     lo = T[Statistics.quantile(view(paths, :, s), alpha) for s in 1:h]
     hi = T[Statistics.quantile(view(paths, :, s), 1 - alpha) for s in 1:h]
     result = STARForecast{T}(fmean, lo, hi, fse, h, T(level), reps)
-    return _with_manifest(result, capture_manifest(; seed=seed,
+    return _with_manifest(result, capture_manifest(; seed=seed, rng=rng, data=m,
         settings=Dict{String,Any}("reps" => reps, "level" => Float64(level),
-                                  "h" => h, "model" => m)))
+                                  "h" => h)))
 end

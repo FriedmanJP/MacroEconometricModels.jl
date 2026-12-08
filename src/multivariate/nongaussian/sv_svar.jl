@@ -294,7 +294,9 @@ function identify_sv_svar(
     theta_grid::Int=12,
     c::Real=1e-5,
     rng::AbstractRNG=Random.default_rng(),
+    seed::Union{Integer,Nothing}=nothing,
 )
+    rng = _resolve_repro_rng(rng, seed)
     smoother === :ksc || throw(ArgumentError(
         "smoother must be :ksc (KSC-mixture FFBS, BB EM-2); EKF linearization " *
         "rejected: it biases the log-χ² state space where the mixture is exact"))

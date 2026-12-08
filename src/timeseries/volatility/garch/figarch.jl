@@ -576,7 +576,9 @@ innovations back into `σ²_{t} = ω* + Σ λ_i ε²_{t-i}`. Point forecasts are
 means; CI bounds are empirical quantiles (default 68%).
 """
 function forecast(m::FIGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, n_sim::Int=10000,
-                  rng::AbstractRNG=Random.default_rng()) where {T}
+                  rng::AbstractRNG=Random.default_rng(),
+                  seed::Union{Integer,Nothing}=nothing) where {T}
+    rng = _resolve_repro_rng(rng, seed)
     h < 1 && throw(ArgumentError("Forecast horizon must be ≥ 1"))
     conf_level = T(_validate_conf_level(conf_level))
     K = length(m.lambda)
@@ -611,7 +613,9 @@ standardized innovations `z ~ N(0,1)` are simulated and fed through the news
 function `g(z)` (default 68% CIs).
 """
 function forecast(m::FIEGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, n_sim::Int=10000,
-                  rng::AbstractRNG=Random.default_rng()) where {T}
+                  rng::AbstractRNG=Random.default_rng(),
+                  seed::Union{Integer,Nothing}=nothing) where {T}
+    rng = _resolve_repro_rng(rng, seed)
     h < 1 && throw(ArgumentError("Forecast horizon must be ≥ 1"))
     conf_level = T(_validate_conf_level(conf_level))
     K = length(m.psi) - 1

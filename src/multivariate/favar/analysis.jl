@@ -984,7 +984,9 @@ interval endpoints. Identification is not re-run.
 """
 function forecast(sdfm::StructuralDFM{T}, h::Int;
     ci_method::Symbol=:none, reps::Int=200, conf_level::Real=DEFAULT_CI_MACRO,
-    rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+    rng::AbstractRNG=Random.default_rng(),
+    seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     _validate_conf_level(conf_level)
     h < 1 && throw(ArgumentError("h must be ≥ 1"))
     ci_method in (:none, :bootstrap) || throw(ArgumentError(

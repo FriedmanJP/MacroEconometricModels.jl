@@ -131,8 +131,10 @@ Returns `(lower, upper)` arrays of size `(H, n, n)`. Throws
 function identified_set_bounds(model::VARModel{T}, restrictions::SVARRestrictions, horizon::Int;
                                solver::Symbol=:draws, n_draws::Int=1000,
                                rng::AbstractRNG=Random.default_rng(),
+                               seed::Union{Integer,Nothing}=nothing,
                                n_starts::Int=4, n_rotations::Int=200,
                                threaded::Bool=true) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     horizon >= 1 || throw(ArgumentError("horizon must be ≥ 1"))
     n_draws >= 1 || throw(ArgumentError("n_draws must be ≥ 1"))
     solver === :draws || solver === :optimize ||
@@ -772,8 +774,10 @@ function identify_robust_bayes(
     level::Real=0.68, solver::Symbol=:optimize,
     n_draws::Int=200, n_rotations::Int=100,
     rng::AbstractRNG=Random.default_rng(),
+    seed::Union{Integer,Nothing}=nothing,
     data::Union{Nothing,AbstractMatrix}=nothing,
 )
+    rng = _resolve_repro_rng(rng, seed)
     (0 < level < 1) || throw(ArgumentError("level must lie in (0, 1)"))
     horizon >= 1 || throw(ArgumentError("horizon must be ≥ 1"))
     solver === :draws || solver === :optimize ||

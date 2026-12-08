@@ -139,7 +139,7 @@ function estimate_bvar(Y::AbstractMatrix{T}, p::Int;
     # Effective burn-in (Gibbs defaults 0 → 200); recorded in the manifest so
     # reproduce() re-runs the exact same draw stream.
     eff_burnin = sampler == :gibbs ? (burnin == 0 ? 200 : burnin) : burnin
-    manifest = capture_manifest(; seed=seed,
+    manifest = capture_manifest(; seed=seed, rng=rng, data=Y,
         settings=Dict{String,Any}("burnin" => eff_burnin, "thin" => thin))
 
     post = if sampler == :direct
@@ -432,7 +432,9 @@ function forecast(post::BVARPosterior{T}, h::Int;
                   conf_level::Real=DEFAULT_CI_MACRO,
                   point_estimate::Symbol=:mean,
                   store_draws::Bool=false,
-                  rng::AbstractRNG=Random.default_rng()) where {T}
+                  rng::AbstractRNG=Random.default_rng(),
+                  seed::Union{Integer,Nothing}=nothing) where {T}
+    rng = _resolve_repro_rng(rng, seed)
     h < 1 && throw(ArgumentError("Forecast horizon must be positive"))
     _validate_conf_level(conf_level)
 

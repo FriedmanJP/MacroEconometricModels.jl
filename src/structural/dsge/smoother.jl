@@ -600,7 +600,9 @@ approximation).
 function dsge_particle_smoother(nss::NonlinearStateSpace{T}, data::Matrix{T};
                                  N::Int=1000, N_back::Int=100,
                                  rng::AbstractRNG=Random.default_rng(),
+                                 seed::Union{Integer,Nothing}=nothing,
                                  threaded::Bool=true) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     n_obs, T_obs = size(data)
     nx = length(nss.state_indices)
     ny = length(nss.control_indices)

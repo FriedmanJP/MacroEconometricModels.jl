@@ -2084,7 +2084,9 @@ function posterior_predictive(result::BayesianDSGE{T};
                               n_draws::Int=100,
                               h::Int=0,
                               quantiles::Vector{<:Real}=T.(DEFAULT_QUANTILES_MACRO),
-                              rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+                              rng::AbstractRNG=Random.default_rng(),
+                              seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     q_vec = T.(_validate_quantiles(quantiles))
     T_sim = h > 0 ? h : max(size(result.data, 2), 10)
     n_total = size(result.theta_draws, 1)
@@ -2162,7 +2164,9 @@ terminal state, automatically adding back `result.trends` and inverting
 function forecast(result::BayesianDSGE{T}, h::Int;
                   quantiles::Vector{<:Real}=T.(DEFAULT_QUANTILES_MACRO),
                   n_draws::Int=200,
-                  rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+                  rng::AbstractRNG=Random.default_rng(),
+                  seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     h >= 1 || throw(ArgumentError("forecast: horizon h must be >= 1, got $h."))
     ss_ref = result.state_space
     ss_ref isa DSGEStateSpace || throw(ArgumentError(

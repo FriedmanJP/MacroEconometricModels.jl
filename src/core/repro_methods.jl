@@ -67,15 +67,15 @@ function reproduce(model::PVARModel)
     return _finalize_repro(diffs, man)
 end
 
-function reproduce(r::DIDResult)
+function reproduce(r::DIDResult, pd::PanelData)
     man = _reproduce_or_decline(r, "estimate_did(pd, y, d; seed=N)")
     man isa ReproReport && return man
+    hchk = _verify_repro_source_hash(man, pd, "PanelData")
+    hchk !== nothing && return hchk
     s = man.settings
-    haskey(s, "data") || return _needs_source_report("DIDResult",
-        "estimate_did(pd, y, d; seed=N) (panel data was not stored on the manifest)")
     covs = get(s, "covariates", String[])
     covs = covs isa AbstractVector ? String[string(c) for c in covs] : String[]
-    fresh = estimate_did(s["data"], Symbol(s["outcome"]), Symbol(s["treatment"]);
+    fresh = estimate_did(pd, Symbol(s["outcome"]), Symbol(s["treatment"]);
                          method=Symbol(get(s, "method", "did_multiplegt")),
                          leads=Int(get(s, "leads", 0)),
                          horizon=Int(get(s, "horizon", 5)),
@@ -91,36 +91,54 @@ function reproduce(r::DIDResult)
     return _finalize_repro(diffs, man)
 end
 
-function reproduce(fc::MSForecast)
+reproduce(::DIDResult) =
+    _needs_source_report("DIDResult", "reproduce(res, panel_data)")
+
+function reproduce(fc::MSForecast, m::MSRegModel)
     man = _reproduce_or_decline(fc, "forecast(ms, h; seed=N)")
     man isa ReproReport && return man
+    hchk = _verify_repro_source_hash(man, m, "MSRegModel")
+    hchk !== nothing && return hchk
     s = man.settings
-    haskey(s, "model") || return _needs_source_report("MSForecast",
-        "forecast(ms, h; seed=N) (source MSRegModel was not stored on the manifest)")
-    msrc = s["model"]
-    fresh = if haskey(s, "X_new")
-        forecast(msrc, s["X_new"]; reps=Int(get(s, "reps", fc.reps)),
-                 level=get(s, "level", fc.conf_level), seed=man.seed)
-    else
-        forecast(msrc, Int(get(s, "h", fc.horizon)); reps=Int(get(s, "reps", fc.reps)),
-                 level=get(s, "level", fc.conf_level), seed=man.seed)
-    end
+    fresh = forecast(m, Int(get(s, "h", fc.horizon));
+                     reps=Int(get(s, "reps", fc.reps)),
+                     level=get(s, "level", fc.conf_level),
+                     seed=man.seed)
     diffs = [_repro_field_diff("forecast", fc.forecast, fresh.forecast),
              _repro_field_diff("ci_lower", fc.ci_lower, fresh.ci_lower),
              _repro_field_diff("ci_upper", fc.ci_upper, fresh.ci_upper)]
     return _finalize_repro(diffs, man)
 end
 
-function reproduce(r::OPPResult)
+function reproduce(fc::MSForecast{T}, m::MSRegModel, X_new::AbstractMatrix) where {T}
+    man = _reproduce_or_decline(fc, "forecast(ms, X_new; seed=N)")
+    man isa ReproReport && return man
+    Xf = Matrix{T}(X_new)
+    hchk = _verify_repro_source_hash(man, (m, Xf), "(MSRegModel, X_new)")
+    hchk !== nothing && return hchk
+    s = man.settings
+    fresh = forecast(m, Xf;
+                     reps=Int(get(s, "reps", fc.reps)),
+                     level=get(s, "level", fc.conf_level),
+                     seed=man.seed)
+    diffs = [_repro_field_diff("forecast", fc.forecast, fresh.forecast),
+             _repro_field_diff("ci_lower", fc.ci_lower, fresh.ci_lower),
+             _repro_field_diff("ci_upper", fc.ci_upper, fresh.ci_upper)]
+    return _finalize_repro(diffs, man)
+end
+
+reproduce(::MSForecast) =
+    _needs_source_report("MSForecast", "reproduce(fc, ms_model) or reproduce(fc, ms_model, X_new)")
+
+function reproduce(r::OPPResult, fc::PolicyForecast, ce::PolicyCausalEffects, loss::PolicyLoss)
     man = _reproduce_or_decline(r, "estimate_opp(fc, ce, loss; seed=N)")
     man isa ReproReport && return man
+    hchk = _verify_repro_source_hash(man, (fc, ce, loss), "(PolicyForecast, PolicyCausalEffects, PolicyLoss)")
+    hchk !== nothing && return hchk
     s = man.settings
-    (haskey(s, "fc") && haskey(s, "ce") && haskey(s, "loss")) ||
-        return _needs_source_report("OPPResult",
-            "estimate_opp(fc, ce, loss; seed=N) (forecast/causal-effects/loss were not stored)")
     lv = get(s, "levels", [0.60, 0.75, 0.90])
     levels = lv isa AbstractVector ? Tuple(Float64.(lv)) : Tuple(lv)
-    fresh = estimate_opp(s["fc"], s["ce"], s["loss"];
+    fresh = estimate_opp(fc, ce, loss;
                          n_sim=Int(get(s, "n_sim", 2000)),
                          independent=Bool(get(s, "independent", true)),
                          levels=levels,
@@ -129,6 +147,9 @@ function reproduce(r::OPPResult)
              _repro_field_diff("delta", r.delta, fresh.delta)]
     return _finalize_repro(diffs, man)
 end
+
+reproduce(::OPPResult) =
+    _needs_source_report("OPPResult", "reproduce(res, fc, ce, loss)")
 
 function reproduce(post::MFVARPosterior)
     man = _reproduce_or_decline(post, "estimate_mfvar(data, p; seed=N)")
@@ -146,47 +167,85 @@ function reproduce(post::MFVARPosterior)
     return _finalize_repro(diffs, man)
 end
 
-function reproduce(fc::STARForecast)
+function reproduce(fc::STARForecast, m::STARModel)
     man = _reproduce_or_decline(fc, "forecast(star, h; seed=N)")
     man isa ReproReport && return man
+    hchk = _verify_repro_source_hash(man, m, "STARModel")
+    hchk !== nothing && return hchk
     s = man.settings
-    haskey(s, "model") || return _needs_source_report("STARForecast",
-        "forecast(star, h; seed=N)")
-    fresh = forecast(s["model"], Int(get(s, "h", fc.horizon));
+    fresh = forecast(m, Int(get(s, "h", fc.horizon));
                      reps=Int(get(s, "reps", fc.reps)),
                      level=get(s, "level", fc.conf_level), seed=man.seed)
     diffs = [_repro_field_diff("forecast", fc.forecast, fresh.forecast),
-             _repro_field_diff("ci_lower", fc.ci_lower, fresh.ci_lower)]
+             _repro_field_diff("ci_lower", fc.ci_lower, fresh.ci_lower),
+             _repro_field_diff("ci_upper", fc.ci_upper, fresh.ci_upper)]
     return _finalize_repro(diffs, man)
 end
 
-function reproduce(fc::ThresholdForecast)
+reproduce(::STARForecast) =
+    _needs_source_report("STARForecast", "reproduce(fc, star_model)")
+
+function reproduce(fc::ThresholdForecast, m::ThresholdModel)
     man = _reproduce_or_decline(fc, "forecast(setar, h; seed=N)")
     man isa ReproReport && return man
+    hchk = _verify_repro_source_hash(man, m, "ThresholdModel")
+    hchk !== nothing && return hchk
     s = man.settings
-    haskey(s, "model") || return _needs_source_report("ThresholdForecast",
-        "forecast(setar, h; seed=N)")
-    fresh = forecast(s["model"], Int(get(s, "h", fc.horizon));
+    fresh = forecast(m, Int(get(s, "h", fc.horizon));
                      reps=Int(get(s, "reps", fc.reps)),
                      level=get(s, "level", fc.conf_level), seed=man.seed)
     diffs = [_repro_field_diff("forecast", fc.forecast, fresh.forecast),
-             _repro_field_diff("ci_lower", fc.ci_lower, fresh.ci_lower)]
+             _repro_field_diff("ci_lower", fc.ci_lower, fresh.ci_lower),
+             _repro_field_diff("ci_upper", fc.ci_upper, fresh.ci_upper)]
     return _finalize_repro(diffs, man)
 end
 
-function reproduce(t::HansenLinearityTest)
+reproduce(::ThresholdForecast) =
+    _needs_source_report("ThresholdForecast", "reproduce(fc, threshold_model)")
+
+function reproduce(t::HansenLinearityTest{T}, y::AbstractVector, X::AbstractMatrix, q::AbstractVector) where {T}
     man = _reproduce_or_decline(t, "hansen_linearity_test(y, X, q; seed=N)")
     man isa ReproReport && return man
+    yv = Vector{T}(y)
+    Xm = Matrix{T}(X)
+    qv = Vector{T}(q)
+    hchk = _verify_repro_source_hash(man, (yv, Xm, qv), "(y, X, q)")
+    hchk !== nothing && return hchk
     s = man.settings
-    (haskey(s, "y") && haskey(s, "X") && haskey(s, "q")) ||
-        return _needs_source_report("HansenLinearityTest", "hansen_linearity_test(y, X, q; seed=N)")
-    fresh = hansen_linearity_test(s["y"], s["X"], s["q"];
+    fresh = hansen_linearity_test(yv, Xm, qv;
                                   trim=get(s, "trim", t.trim),
                                   reps=Int(get(s, "reps", t.reps)), seed=man.seed)
     diffs = [_repro_field_diff("sup_lm", t.sup_lm, fresh.sup_lm),
              _repro_field_diff("pvalue_lm", t.pvalue_lm, fresh.pvalue_lm)]
     return _finalize_repro(diffs, man)
 end
+
+reproduce(::HansenLinearityTest) =
+    _needs_source_report("HansenLinearityTest", "reproduce(test, y, X, q)")
+
+function reproduce(sim::BayesianDSGESimulation, post::BayesianDSGE)
+    man = _reproduce_or_decline(sim, "simulate(post, T_periods; seed=N)")
+    man isa ReproReport && return man
+    hchk = _verify_repro_source_hash(man, post, "BayesianDSGE")
+    hchk !== nothing && return hchk
+    s = man.settings
+    q_raw = get(s, "quantiles", sim.quantile_levels)
+    qs = Float64[Float64(q) for q in q_raw]
+    skw = _nt_from_settings(get(s, "solver_kwargs", Dict{String,Any}()))
+    fresh = simulate(post, Int(get(s, "T_periods", sim.T_periods));
+                     n_draws=Int(get(s, "n_draws", size(sim.all_paths, 1))),
+                     quantiles=qs,
+                     solver=Symbol(get(s, "solver", "gensys")),
+                     solver_kwargs=skw,
+                     seed=man.seed)
+    diffs = [_repro_field_diff("all_paths", sim.all_paths, fresh.all_paths),
+             _repro_field_diff("point_estimate", sim.point_estimate, fresh.point_estimate),
+             _repro_field_diff("quantiles", sim.quantiles, fresh.quantiles)]
+    return _finalize_repro(diffs, man)
+end
+
+reproduce(::BayesianDSGESimulation) =
+    _needs_source_report("BayesianDSGESimulation", "reproduce(sim, post)")
 
 function reproduce(b::WildClusterBootstrap)
     man = _reproduce_or_decline(b, "wild_cluster_bootstrap(model, coef; seed=N)")
@@ -195,8 +254,21 @@ function reproduce(b::WildClusterBootstrap)
         "wild_cluster_bootstrap(model, coefficient; seed=N) (source regression is not retained)")
 end
 
-function reproduce(::BayesianFAVAR)
-    _needs_source_report("BayesianFAVAR", "estimate_favar(X, Y_key, r, p; method=:bayesian, seed=N)")
+function reproduce(post::BayesianFAVAR)
+    man = _reproduce_or_decline(post, "estimate_favar(X, Y_key, r, p; method=:bayesian, seed=N)")
+    man isa ReproReport && return man
+    s = man.settings
+    Y_key = post.data[:, (post.n_factors + 1):end]
+    fresh = estimate_favar(post.X_panel, Y_key, post.n_factors, post.p;
+                           method=:bayesian,
+                           panel_varnames=post.panel_varnames,
+                           n_draws=Int(get(s, "n_draws", size(post.B_draws, 1))),
+                           burnin=Int(get(s, "burnin", 1000)),
+                           seed=man.seed)
+    diffs = [_repro_field_diff("B_draws", post.B_draws, fresh.B_draws),
+             _repro_field_diff("Sigma_draws", post.Sigma_draws, fresh.Sigma_draws),
+             _repro_field_diff("factor_draws", post.factor_draws, fresh.factor_draws)]
+    return _finalize_repro(diffs, man)
 end
 
 function reproduce(::StructuralDFM)
@@ -207,20 +279,96 @@ function reproduce(::SMMModel)
     _needs_source_report("SMMModel", "estimate_smm(simulator, moments, theta0, data; seed=N)")
 end
 
-function reproduce(::QuantileRegModel)
-    _needs_source_report("QuantileRegModel", "estimate_qreg(y, X; seed=N)")
+function reproduce(m::QuantileRegModel)
+    man = _reproduce_or_decline(m, "estimate_qreg(y, X, taus; seed=N)")
+    man isa ReproReport && return man
+    s = man.settings
+    fresh = estimate_qreg(m.y, m.X, m.taus;
+                          se=m.se_type,
+                          solver=Symbol(get(s, "solver", "ipm")),
+                          varnames=m.varnames,
+                          n_boot=Int(get(s, "n_boot", 500)),
+                          alpha=m.alpha,
+                          seed=man.seed)
+    diffs = [_repro_field_diff("beta", m.beta, fresh.beta),
+             _repro_field_diff("stderr", m.stderr, fresh.stderr),
+             _repro_field_diff("objective", m.objective, fresh.objective)]
+    return _finalize_repro(diffs, man)
 end
 
-function reproduce(::RobustRegModel)
-    _needs_source_report("RobustRegModel", "estimate_robust(y, X; seed=N)")
+function reproduce(m::RobustRegModel)
+    man = _reproduce_or_decline(m, "estimate_robust(y, X; seed=N)")
+    man isa ReproReport && return man
+    s = man.settings
+    fresh = estimate_robust(m.y, m.X;
+                            psi=m.psi,
+                            method=m.method,
+                            k=m.tuning,
+                            maxiter=Int(get(s, "maxiter", 50)),
+                            tol=Float64(get(s, "tol", 1e-6)),
+                            scale_update=Symbol(get(s, "scale_update", "mad")),
+                            n_resample=Int(get(s, "n_resample", 500)),
+                            varnames=m.varnames,
+                            depvar=m.depvar,
+                            seed=man.seed)
+    diffs = [_repro_field_diff("beta", m.beta, fresh.beta),
+             _repro_field_diff("scale", [m.scale], [fresh.scale]),
+             _repro_field_diff("vcov_mat", m.vcov_mat, fresh.vcov_mat)]
+    return _finalize_repro(diffs, man)
 end
 
-function reproduce(::ThresholdModel)
-    _needs_source_report("ThresholdModel", "estimate_threshold(y, X, q; seed=N)")
+function reproduce(m::ThresholdModel)
+    man = _reproduce_or_decline(m, "estimate_threshold(y, X, q; seed=N)")
+    man isa ReproReport && return man
+    s = man.settings
+    fresh = estimate_threshold(m.y, m.X, m.q;
+                               trim=m.trim,
+                               linearity=(m.linearity !== nothing),
+                               reps=Int(get(s, "reps", 1000)),
+                               ci_level=m.gamma_ci_level,
+                               het=Bool(get(s, "het", false)),
+                               xnames=m.xnames,
+                               qname=m.qname,
+                               p=m.p,
+                               d=m.d,
+                               is_setar=m.is_setar,
+                               seed=man.seed)
+    diffs = [_repro_field_diff("gamma", [m.gamma], [fresh.gamma]),
+             _repro_field_diff("beta1", m.beta1, fresh.beta1),
+             _repro_field_diff("beta2", m.beta2, fresh.beta2)]
+    if m.linearity !== nothing && fresh.linearity !== nothing
+        push!(diffs, _repro_field_diff("linearity.pvalue_lm",
+                                       [m.linearity.pvalue_lm], [fresh.linearity.pvalue_lm]))
+    end
+    return _finalize_repro(diffs, man)
 end
 
-function reproduce(::STARModel)
-    _needs_source_report("STARModel", "estimate_star(y, p; seed=N)")
+function reproduce(m::STARModel{T}) where {T}
+    s = m.manifest === nothing ? Dict{String,Any}() : m.manifest.settings
+    y_full = vcat(m.z[1, 2:end][end:-1:1], m.y)
+    s_arg = if m.sname == "y[t-$(m.d)]" && m.d <= m.p
+        nothing
+    else
+        vcat(zeros(T, m.p), m.s)
+    end
+    ttype = Symbol(get(s, "type", String(m.trans_type)))
+    fresh = estimate_star(y_full, m.p;
+                          s=s_arg,
+                          d=m.d,
+                          type=ttype,
+                          n_gamma=Int(get(s, "n_gamma", 15)),
+                          n_c=Int(get(s, "n_c", 15)),
+                          max_iter=Int(get(s, "max_iter", 1000)))
+    diffs = [_repro_field_diff("phi1", m.phi1, fresh.phi1),
+             _repro_field_diff("phi2", m.phi2, fresh.phi2),
+             _repro_field_diff("gamma", [m.gamma], [fresh.gamma]),
+             _repro_field_diff("c", m.c, fresh.c)]
+    matched = all(d.matched for d in diffs)
+    tc = Threads.nthreads()
+    note = matched ?
+        "STARModel is a deterministic NLS estimator; re-estimated via estimate_star(...) and matched bit-for-bit." :
+        "STARModel is a deterministic NLS estimator, but re-estimation via estimate_star(...) differed (code or dependency version may have changed)."
+    return ReproReport(matched, diffs, nothing, tc, tc, note)
 end
 
 function reproduce(::StructuralLP)
@@ -260,12 +408,55 @@ function reproduce(::NARDLMultipliers)
     _needs_source_report("NARDLMultipliers", "dynamic_multipliers(m, H; seed=N)")
 end
 
-function reproduce(::QuantileFactorModel)
-    _needs_source_report("QuantileFactorModel", "estimate_qfm(X, r, tau; seed=N)")
+function reproduce(m::QuantileFactorModel)
+    man = _reproduce_or_decline(m, "estimate_qfm(X, r, tau; seed=N)")
+    man isa ReproReport && return man
+    s = man.settings
+    bw_raw = get(s, "bandwidth", "auto")
+    bw = bw_raw isa AbstractString ? Symbol(bw_raw) : Float64(bw_raw)
+    hbw_raw = get(s, "hac_bandwidth", "auto")
+    hbw = hbw_raw isa AbstractString ? Symbol(hbw_raw) : Float64(hbw_raw)
+    fresh = estimate_qfm(m.X, m.r, m.tau;
+                         standardize=m.standardized,
+                         robust_scale=Bool(get(s, "robust_scale", true)),
+                         init=Symbol(get(s, "init", "pca")),
+                         n_starts=Int(get(s, "n_starts", 3)),
+                         max_iter=Int(get(s, "max_iter", 200)),
+                         tol=Float64(get(s, "tol", 1e-7)),
+                         threaded=Bool(get(s, "threaded", true)),
+                         varnames=m.varnames,
+                         method=m.method,
+                         bandwidth=bw,
+                         kernel=Symbol(get(s, "kernel", "gaussian")),
+                         se=Symbol(get(s, "se", "none")),
+                         hac_bandwidth=hbw,
+                         n_boot=Int(get(s, "n_boot", 200)),
+                         seed=man.seed)
+    diffs = [_repro_field_diff("factors", m.factors, fresh.factors),
+             _repro_field_diff("loadings", m.loadings, fresh.loadings),
+             _repro_field_diff("objective", [m.objective], [fresh.objective])]
+    return _finalize_repro(diffs, man)
 end
 
-function reproduce(::FHLZModel)
-    _needs_source_report("FHLZModel", "estimate_gdfm_fhlz(X, q; seed=N)")
+function reproduce(m::FHLZModel)
+    man = _reproduce_or_decline(m, "estimate_gdfm_fhlz(X, q; seed=N)")
+    man isa ReproReport && return man
+    s = man.settings
+    fresh = estimate_gdfm_fhlz(m.X, m.q;
+                               bandwidth=m.bandwidth,
+                               kernel=m.kernel,
+                               p_max=Int(get(s, "p_max", 5)),
+                               lag_criterion=Symbol(get(s, "lag_criterion", "bic")),
+                               n_perm=m.n_perm,
+                               irf_horizon=Int(get(s, "irf_horizon", size(m.impulse_filters, 1))),
+                               standardize=m.standardized,
+                               threaded=Bool(get(s, "threaded", true)),
+                               varnames=m.varnames,
+                               seed=man.seed)
+    diffs = [_repro_field_diff("common_component", m.common_component, fresh.common_component),
+             _repro_field_diff("innovations", m.innovations, fresh.innovations),
+             _repro_field_diff("impulse_filters", m.impulse_filters, fresh.impulse_filters)]
+    return _finalize_repro(diffs, man)
 end
 
 function reproduce(::LMSSVARResult)
@@ -310,8 +501,33 @@ function reproduce(::QuantileFactorPanelModel)
     _needs_source_report("QuantileFactorPanelModel", "estimate_xtqreg_factors(pd, y, x; seed=N)")
 end
 
-function reproduce(::CointegratedGDFM)
-    _needs_source_report("CointegratedGDFM", "estimate_gdfm_i1(X, r, q; seed=N)")
+function reproduce(m::CointegratedGDFM)
+    man = _reproduce_or_decline(m, "estimate_gdfm_i1(X, q; seed=N)")
+    man isa ReproReport && return man
+    if m.identification === :sign
+        return _needs_source_report("CointegratedGDFM (identification=:sign)",
+            "estimate_gdfm_i1(X, q; identification=:sign, sign_check=..., seed=N)")
+    end
+    s = man.settings
+    fresh = estimate_gdfm_i1(m.X, m.q;
+                             p_max=Int(get(s, "p_max", 4)),
+                             n_perm=m.n_perm,
+                             bandwidth=m.bandwidth,
+                             kernel=m.kernel,
+                             det_trend=m.det_trend,
+                             irf_horizon=m.irf_horizon,
+                             identification=m.identification,
+                             n_permanent=m.n_permanent,
+                             lag_criterion=Symbol(get(s, "lag_criterion", "bic")),
+                             standardize=Bool(get(s, "standardize", true)),
+                             threaded=Bool(get(s, "threaded", true)),
+                             varnames=m.varnames,
+                             shock_names=m.shock_names,
+                             seed=man.seed)
+    diffs = [_repro_field_diff("common_levels", m.common_levels, fresh.common_levels),
+             _repro_field_diff("irf_matrices", m.irf_matrices, fresh.irf_matrices),
+             _repro_field_diff("B0", m.B0, fresh.B0)]
+    return _finalize_repro(diffs, man)
 end
 
 function reproduce(::LanneLuotoGMMResult)
@@ -323,18 +539,109 @@ function reproduce(::RIEstimationResult)
 end
 
 # --- Wave-5 v1.1.0 (#889, #890) ---
-function reproduce(::GrowthAtRiskResult)
-    _needs_source_report("GrowthAtRiskResult", "growth_at_risk(X, target_col, h; seed=N)")
+function reproduce(r::GrowthAtRiskResult{T}, source::Union{AbstractMatrix,QuantileFactorGrid}) where {T}
+    man = _reproduce_or_decline(r, "growth_at_risk(source, target, h; seed=N)")
+    man isa ReproReport && return man
+    src_chk = source isa AbstractMatrix ? Matrix{T}(source) : source
+    hchk = _verify_repro_source_hash(man, src_chk, source isa AbstractMatrix ? "Matrix" : "QuantileFactorGrid")
+    hchk !== nothing && return hchk
+    s = man.settings
+    tc_raw = get(s, "target_col", nothing)
+    target_arg = tc_raw === nothing ? r.y : tc_raw
+    fresh = if source isa QuantileFactorGrid
+        growth_at_risk(source, target_arg, r.horizon;
+                       taus=r.taus,
+                       lags=r.lags,
+                       rearrange=r.rearrange,
+                       alpha=r.alpha,
+                       density=r.density,
+                       oos_split=r.oos_split,
+                       seed=man.seed)
+    else
+        r_raw = get(s, "r", 2)
+        r_val = r_raw isa AbstractString ? Symbol(r_raw) : Int(r_raw)
+        growth_at_risk(src_chk, target_arg, r.horizon;
+                       r=r_val,
+                       taus=r.taus,
+                       lags=r.lags,
+                       rearrange=r.rearrange,
+                       alpha=r.alpha,
+                       density=r.density,
+                       standardize=Bool(get(s, "standardize", true)),
+                       oos_split=r.oos_split,
+                       seed=man.seed)
+    end
+    diffs = [_repro_field_diff("fitted_quantiles", r.fitted_quantiles, fresh.fitted_quantiles),
+             _repro_field_diff("gar", r.gar, fresh.gar),
+             _repro_field_diff("expected_shortfall", r.expected_shortfall, fresh.expected_shortfall),
+             _repro_field_diff("oos_quantiles", r.oos_quantiles, fresh.oos_quantiles)]
+    return _finalize_repro(diffs, man)
 end
 
-function reproduce(::QuantileVARModel)
-    _needs_source_report("QuantileVARModel", "estimate_qvar(Y, p, taus; seed=N)")
+reproduce(::GrowthAtRiskResult) =
+    _needs_source_report("GrowthAtRiskResult", "reproduce(res, X_or_grid)")
+
+function reproduce(m::QuantileVARModel)
+    man = _reproduce_or_decline(m, "estimate_qvar(Y, p, taus; seed=N)")
+    man isa ReproReport && return man
+    s = man.settings
+    fresh = estimate_qvar(m.Y, m.p, m.taus;
+                          ordering=m.ordering,
+                          se=Symbol(get(s, "se", "asymptotic")),
+                          n_boot=Int(get(s, "n_boot", 199)),
+                          varnames=m.varnames,
+                          seed=man.seed)
+    diffs = ReproFieldDiff[]
+    for j in eachindex(m.taus)
+        push!(diffs, _repro_field_diff("A0_list[$j]", m.A0_list[j], fresh.A0_list[j]))
+        push!(diffs, _repro_field_diff("B_list[$j]", m.B_list[j], fresh.B_list[j]))
+        push!(diffs, _repro_field_diff("se_list[$j]", m.se_list[j], fresh.se_list[j]))
+    end
+    return _finalize_repro(diffs, man)
 end
 
-function reproduce(::QuantileFAVAR)
-    _needs_source_report("QuantileFAVAR", "estimate_qfavar(X_panel, Y_key, r, p; seed=N)")
+function reproduce(m::QuantileFAVAR)
+    man = _reproduce_or_decline(m, "estimate_qfavar(X_panel, Y_key, r, p; seed=N)")
+    man isa ReproReport && return man
+    s = man.settings
+    y_arg = isempty(m.Y_key_indices) ? m.Y_key : m.Y_key_indices
+    knames = m.varnames[(m.n_factors + 1):end]
+    fresh = estimate_qfavar(m.X_panel, y_arg, m.n_factors, m.p, m.taus;
+                            method=:twostep,
+                            standardize=m.standardize,
+                            panel_varnames=m.panel_varnames,
+                            key_names=knames,
+                            se=Symbol(get(s, "se", "none")),
+                            seed=man.seed)
+    diffs = ReproFieldDiff[]
+    for j in eachindex(m.taus)
+        push!(diffs, _repro_field_diff("factors_list[$j]", m.factors_list[j], fresh.factors_list[j]))
+        push!(diffs, _repro_field_diff("loadings_list[$j]", m.loadings_list[j], fresh.loadings_list[j]))
+        push!(diffs, _repro_field_diff("qvar.B_list[$j]", m.qvar.B_list[j], fresh.qvar.B_list[j]))
+    end
+    return _finalize_repro(diffs, man)
 end
 
-function reproduce(::VBQuantileFAVAR)
-    _needs_source_report("VBQuantileFAVAR", "estimate_qfavar(X_panel, Y_key, r, p; method=:vb, seed=N)")
+function reproduce(m::VBQuantileFAVAR)
+    man = _reproduce_or_decline(m, "estimate_qfavar(X_panel, Y_key, r, p; method=:vb, seed=N)")
+    man isa ReproReport && return man
+    s = man.settings
+    y_arg = isempty(m.Y_key_indices) ? m.Y_key : m.Y_key_indices
+    knames = m.varnames[(m.n_factors + 1):end]
+    fresh = estimate_qfavar(m.X_panel, y_arg, m.n_factors, m.p, m.taus;
+                            method=:vb,
+                            standardize=m.standardize,
+                            panel_varnames=m.panel_varnames,
+                            key_names=knames,
+                            vb_maxiter=Int(get(s, "vb_maxiter", 100)),
+                            vb_tol=Float64(get(s, "vb_tol", 1e-4)),
+                            n_draws=Int(get(s, "n_draws", size(m.A0_draws[1], 1))),
+                            seed=man.seed)
+    diffs = ReproFieldDiff[]
+    for j in eachindex(m.taus)
+        push!(diffs, _repro_field_diff("A0_draws[$j]", m.A0_draws[j], fresh.A0_draws[j]))
+        push!(diffs, _repro_field_diff("B_draws[$j]", m.B_draws[j], fresh.B_draws[j]))
+        push!(diffs, _repro_field_diff("factors_mean[$j]", m.factors_mean[j], fresh.factors_mean[j]))
+    end
+    return _finalize_repro(diffs, man)
 end

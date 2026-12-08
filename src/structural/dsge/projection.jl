@@ -740,7 +740,9 @@ function collocation_solver(spec::_CompiledSpec{T};
                             max_nodes::Int=1000,
                             max_refinements::Int=10,
                             n_euler_test::Int=200,
-                            rng=Random.default_rng()) where {T<:AbstractFloat}
+                            rng=Random.default_rng(),
+                            seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
 
     n_eq = spec.n_endog
     n_eps = spec.n_exog
@@ -1151,7 +1153,9 @@ end
 Compute maximum Euler equation error on random test points within the state domain.
 """
 function max_euler_error(sol::ProjectionSolution{T}; n_test::Int=1000,
-                          rng=Random.default_rng()) where {T}
+                          rng=Random.default_rng(),
+                          seed::Union{Integer,Nothing}=nothing) where {T}
+    rng = _resolve_repro_rng(rng, seed)
     quad_nodes, quad_weights = _euler_quadrature(T, sol.quadrature, nshocks(sol))
 
     # First-order shock impact so the Euler-error diagnostic integrates over next-period

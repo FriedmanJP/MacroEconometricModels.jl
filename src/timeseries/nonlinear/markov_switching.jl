@@ -833,9 +833,9 @@ function forecast(m::MSRegModel{T}, h::Int; reps::Int=1000,
     end
 
     fc = _ms_bands(fmean, paths, xi_h, h, level, reps)
-    return _with_manifest(fc, capture_manifest(; seed=seed,
+    return _with_manifest(fc, capture_manifest(; seed=seed, rng=rng, data=m,
         settings=Dict{String,Any}("reps" => reps, "level" => Float64(level),
-                                  "h" => h, "model" => m)))
+                                  "h" => h)))
 end
 
 function forecast(m::MSRegModel{T}, X_new::AbstractMatrix; reps::Int=1000,
@@ -880,9 +880,9 @@ function forecast(m::MSRegModel{T}, X_new::AbstractMatrix; reps::Int=1000,
     end
 
     fc = _ms_bands(fmean, paths, xi_h, h, level, reps)
-    return _with_manifest(fc, capture_manifest(; seed=seed,
+    return _with_manifest(fc, capture_manifest(; seed=seed, rng=rng, data=(m, Xf),
         settings=Dict{String,Any}("reps" => reps, "level" => Float64(level),
-                                  "X_new" => Matrix{T}(Xf), "model" => m)))
+                                  "mode" => "regression")))
 end
 
 # Draw a categorical index from a probability vector.

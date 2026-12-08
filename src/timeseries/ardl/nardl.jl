@@ -559,7 +559,8 @@ function Base.show(io::IO, mm::NARDLMultipliers{T}) where {T}
                    "from a recursive-design (condition-on-x) residual bootstrap " *
                    "($(mm.nreps) reps). Multipliers converge to θ⁺/θ⁻ as h→∞ (H=$H).")
     end
+    _manifest_footer(io, mm.manifest)
 end
 
-report(mm::NARDLMultipliers) = show(stdout, mm)
-report(io::IO, mm::NARDLMultipliers) = show(io, mm)
+report(mm::NARDLMultipliers; repro::Bool=false) = report(stdout, mm; repro=repro)
+report(io::IO, mm::NARDLMultipliers; repro::Bool=false) = (show(IOContext(io, :repro => repro), mm); nothing)

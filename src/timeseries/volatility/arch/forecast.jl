@@ -23,7 +23,9 @@ Confidence intervals are computed via simulation.
 - `n_sim`: Number of simulation paths for CIs (default 10000)
 """
 function forecast(m::ARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, n_sim::Int=10000,
-                  rng::AbstractRNG=Random.default_rng()) where {T}
+                  rng::AbstractRNG=Random.default_rng(),
+                  seed::Union{Integer,Nothing}=nothing) where {T}
+    rng = _resolve_repro_rng(rng, seed)
     conf_level = T(_validate_conf_level(conf_level))
     h < 1 && throw(ArgumentError("Forecast horizon must be ≥ 1"))
 

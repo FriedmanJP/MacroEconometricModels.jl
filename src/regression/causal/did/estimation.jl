@@ -128,14 +128,13 @@ function estimate_did(pd::PanelData{T}, outcome::Union{String,Symbol},
         throw(ArgumentError("Unknown DiD method :$method. " *
             "Available: :twfe, :callaway_santanna, :sun_abraham, :bjs, :did_multiplegt"))
     end
-    return _with_manifest(result, capture_manifest(; seed=seed,
+    return _with_manifest(result, capture_manifest(; seed=seed, rng=rng, data=pd,
         settings=Dict{String,Any}(
             "method" => String(method), "leads" => leads, "horizon" => horizon,
             "covariates" => copy(covariates), "control_group" => String(control_group),
             "cluster" => String(cluster), "conf_level" => Float64(conf_level),
             "n_boot" => n_boot, "base_period" => String(base_period),
-            "outcome" => string(outcome), "treatment" => string(treatment),
-            "data" => pd)))
+            "outcome" => string(outcome), "treatment" => string(treatment))))
 end
 
 

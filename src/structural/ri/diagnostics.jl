@@ -1117,12 +1117,15 @@ function Base.show(io::IO, r::RIEstimationResult{T}) where {T}
         column_labels = ["", ""],
         alignment = [:l, :r],
     )
+    _manifest_footer(io, r.manifest)
     return nothing
 end
 
-function report(io::IO, r::RIEstimationResult{T}; conf_level::Real=DEFAULT_CI_MACRO) where {T}
+function report(io::IO, r::RIEstimationResult{T};
+                repro::Bool=false,
+                conf_level::Real=DEFAULT_CI_MACRO) where {T}
     lv = _validate_conf_level(conf_level)
-    show(io, r)
+    show(IOContext(io, :repro => false), r)
     println(io)
     if r.method === :mle
         _coef_table(io, "Parameter Estimates (Delta-Method SEs)",
@@ -1143,12 +1146,12 @@ function report(io::IO, r::RIEstimationResult{T}; conf_level::Real=DEFAULT_CI_MA
         _bayesian_summary_table(io, "Posterior Parameter Summary",
                                 r.param_names, r.params, r.stderr,
                                 q_lo_vals, q_med_vals, q_hi_vals; conf_level=lv)
-        _manifest_footer(io, r.manifest)
     end
+    _manifest_footer(IOContext(io, :repro => repro), r.manifest)
     return nothing
 end
 report(r::RIEstimationResult; repro::Bool=false, conf_level::Real=DEFAULT_CI_MACRO) =
-    report(IOContext(stdout, :repro => repro), r; conf_level=conf_level)
+    report(stdout, r; repro=repro, conf_level=conf_level)
 
 function Base.show(io::IO, r::CGTestResult{T}) where {T}
     spec = Any[

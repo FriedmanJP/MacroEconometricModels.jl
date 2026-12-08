@@ -173,6 +173,8 @@ function Base.show(io::IO, sol::KrusellSmithSolution{T}) where {T}
         "N/A"
     end
     print(io, "KrusellSmithSolution{$T}: converged=$(sol.converged), R²=$r2_val")
+    get(io, :repro, false) === true && sol.manifest !== nothing && println(io)
+    _manifest_footer(io, sol.manifest)
 end
 
 function Base.show(io::IO, dh::DenHaanAccuracy{T}) where {T}
@@ -376,8 +378,8 @@ end
 Print a detailed summary of the Krusell-Smith solution including PLM
 coefficients, R² values, convergence, and the underlying steady state.
 """
-report(sol::KrusellSmithSolution) = report(stdout, sol)
-function report(io::IO, sol::KrusellSmithSolution{T}) where {T}
+report(sol::KrusellSmithSolution; repro::Bool=false) = report(stdout, sol; repro=repro)
+function report(io::IO, sol::KrusellSmithSolution{T}; repro::Bool=false) where {T}
     # --- Header ---
     conv_data = Any[
         "Converged"    sol.converged ? "Yes" : "No";
@@ -416,6 +418,7 @@ function report(io::IO, sol::KrusellSmithSolution{T}) where {T}
 
     # Delegate to steady state report
     report(io, sol.steady_state)
+    _manifest_footer(IOContext(io, :repro => repro), sol.manifest)
 
     return nothing
 end

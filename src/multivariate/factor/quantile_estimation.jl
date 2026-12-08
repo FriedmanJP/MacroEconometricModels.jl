@@ -377,15 +377,21 @@ function _qfm_iqr_trace(X::AbstractMatrix{T}, r::Int, tau::Real=0.5;
         common_component, resid, best.objective, pr2, r, method, standardize,
         best.converged, best.iterations, se_loadings, se_factors, vn, nothing,
     )
-    model = _with_manifest(model, capture_manifest(; seed=seed,
+    model = _with_manifest(model, capture_manifest(; seed=seed, rng=rng, data=X_orig,
         settings=Dict{String,Any}(
             "r" => r,
             "tau" => Float64(tau),
+            "robust_scale" => robust_scale,
             "init" => String(init),
             "n_starts" => n_starts,
+            "max_iter" => max_iter,
+            "tol" => Float64(tol),
+            "threaded" => threaded,
             "method" => String(method),
+            "bandwidth" => bandwidth isa Symbol ? String(bandwidth) : Float64(bandwidth),
             "kernel" => String(kernel),
             "se" => String(se),
+            "hac_bandwidth" => hac_bandwidth isa Symbol ? String(hac_bandwidth) : Float64(hac_bandwidth),
             "n_boot" => n_boot,
         )))
     return model, best.obj_trace

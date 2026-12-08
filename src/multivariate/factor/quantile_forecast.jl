@@ -1510,7 +1510,8 @@ end
 function _gar_core(F_list::Vector{Matrix{T}}, y::Vector{T}, target_name::String,
                    taus::Vector{T}, h::Int, lags::Int, rearrange::Bool,
                    alpha_T::T, density::Symbol, oos_split::Union{Nothing,Int},
-                   seed::Union{Integer,Nothing}, settings::Dict{String,Any}) where {T<:AbstractFloat}
+                   seed::Union{Integer,Nothing}, settings::Dict{String,Any};
+                   rng=nothing, source_data=nothing) where {T<:AbstractFloat}
     T_obs = length(y)
     M = length(taus)
     validate_option(density, "density", (:skewed_t, :normal, :none))
@@ -1688,7 +1689,7 @@ function _gar_core(F_list::Vector{Matrix{T}}, y::Vector{T}, target_name::String,
         oos_quantile_scores = T.(qs_accum ./ n_oos)
     end
 
-    mani = seed === nothing ? nothing : capture_manifest(; seed=seed, settings=settings)
+    mani = capture_manifest(; seed=seed, rng=rng, data=source_data, settings=settings)
 
     return GrowthAtRiskResult{T}(
         y, target_name, taus, h, lags, alpha_T, density, rearrange,
@@ -1809,7 +1810,9 @@ function growth_at_risk(grid::QuantileFactorGrid{T},
     end
 
     settings = Dict{String,Any}(
+        "source" => "grid",
         "target" => target_name,
+        "target_col" => y_or_col isa Int ? y_or_col : (y_or_col isa AbstractVector ? nothing : String(y_or_col)),
         "h" => h,
         "lags" => lags,
         "taus" => Float64.(taus_T),
@@ -1819,7 +1822,8 @@ function growth_at_risk(grid::QuantileFactorGrid{T},
         "oos_split" => oos_split,
     )
     return _gar_core(F_list, y, target_name, taus_T, h, lags, rearrange,
-                     T(alpha), density, oos_split, seed, settings)
+                     T(alpha), density, oos_split, seed, settings;
+                     rng=rng, source_data=grid)
 end
 
 function growth_at_risk(X::AbstractMatrix{<:Real},
@@ -1880,7 +1884,9 @@ function growth_at_risk(X::AbstractMatrix{<:Real},
 
     F_list = Matrix{FP}[m.factors for m in grid.models]
     settings = Dict{String,Any}(
+        "source" => "matrix",
         "target" => target_name,
+        "target_col" => target_col isa Int ? target_col : (target_col isa AbstractVector ? nothing : String(target_col)),
         "h" => h,
         "r" => r isa Symbol ? String(r) : r,
         "lags" => lags,
@@ -1892,7 +1898,8 @@ function growth_at_risk(X::AbstractMatrix{<:Real},
         "oos_split" => oos_split,
     )
     return _gar_core(F_list, y, target_name, taus_T, h, lags, rearrange,
-                     alpha_T, density, oos_split, seed, settings)
+                     alpha_T, density, oos_split, seed, settings;
+                     rng=rng_use, source_data=X_mat)
 end
 
 # =============================================================================

@@ -172,6 +172,7 @@ function Base.show(io::IO, fc::ConditionalForecast{T}) where {T}
             alignment = [:r, :r, :r, :r, :r],
         )
     end
+    _manifest_footer(io, fc.manifest)
     return nothing
 end
 

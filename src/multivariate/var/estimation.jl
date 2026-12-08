@@ -218,7 +218,9 @@ function forecast(model::VARModel{T}, h::Int;
                   reps::Int=500,
                   conf_level::Real=DEFAULT_CI_MACRO,
                   stationary_only::Bool=false,
-                  rng::AbstractRNG=Random.default_rng()) where {T}
+                  rng::AbstractRNG=Random.default_rng(),
+                  seed::Union{Integer,Nothing}=nothing) where {T}
+    rng = _resolve_repro_rng(rng, seed)
     h < 1 && throw(ArgumentError("Forecast horizon must be positive"))
     _validate_conf_level(conf_level)
     ci_method ∈ (:none, :bootstrap, :analytic) ||

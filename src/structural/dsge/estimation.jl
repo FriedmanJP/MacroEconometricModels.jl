@@ -60,6 +60,7 @@ function estimate_dsge(spec::_CompiledSpec{T}, data::AbstractMatrix,
                         bounds::Union{Nothing,ParameterTransform,AbstractDict}=nothing,
                         lags::Int=1,
                         rng=Random.default_rng(),
+                        seed::Union{Integer,Nothing}=nothing,
                         # Perturbation-order GMM kwargs
                         solve_method::Symbol=:gensys,
                         solve_order::Int=1,
@@ -69,6 +70,7 @@ function estimate_dsge(spec::_CompiledSpec{T}, data::AbstractMatrix,
                             AbstractVector{<:Integer},
                         }=nothing,
 ) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     _require_estimable_spec(:estimate_dsge, spec)
     data_T = Matrix{T}(data)
 

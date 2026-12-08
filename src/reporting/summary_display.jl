@@ -398,6 +398,7 @@ function Base.show(io::IO, slp::StructuralLP{T}) where {T}
     end
 
     _show_note(io, has_ci ? "* CI excludes zero" : _lp_irf_note())
+    _manifest_footer(io, slp.manifest)
 end
 
 point_estimate(r::StructuralLP) = r.irf.values

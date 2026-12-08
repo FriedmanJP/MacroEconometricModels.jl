@@ -841,4 +841,5 @@ function Base.show(io::IO, m::FHLZModel{T}) where {T}
         column_labels = ["", "Variance", "Cumulative"],
         alignment = [:l, :r, :r],
     )
+    _manifest_footer(io, m.manifest)
 end

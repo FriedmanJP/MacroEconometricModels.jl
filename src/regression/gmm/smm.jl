@@ -139,6 +139,7 @@ function Base.show(io::IO, m::SMMModel{T};
                        "the p-value is invalid — use two-step weighting for the J-test.")
     end
     _sig_legend(io)
+    _manifest_footer(io, m.manifest)
 end
 
 # =============================================================================

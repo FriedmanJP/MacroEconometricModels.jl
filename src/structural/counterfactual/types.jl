@@ -845,6 +845,8 @@ function Base.show(io::IO, ce::PolicyCausalEffects{T}) where {T}
     print(io, "PolicyCausalEffects{$T}: $n_x outcome$(_cf_plural(n_x)), ",
           "$n_z instrument$(_cf_plural(n_z)), H=$(ce.H), n_s=$(n_shocks(ce)) ($shape), ",
           "$(n_draws(ce)) draws, source=:$(ce.source)")
+    get(io, :repro, false) === true && ce.manifest !== nothing && println(io)
+    _manifest_footer(io, ce.manifest)
 end
 
 function Base.show(io::IO, r::PolicyRule{T}) where {T}
@@ -879,6 +881,8 @@ function Base.show(io::IO, pf::PolicyForecast{T}) where {T}
     origin = isempty(pf.origin) ? "" : ", origin=$(pf.origin)"
     print(io, "PolicyForecast{$T}: $n_x outcome$(_cf_plural(n_x)) (gaps), ",
           "H=$(pf.H), $(n_draws(pf)) draws$origin")
+    get(io, :repro, false) === true && pf.manifest !== nothing && println(io)
+    _manifest_footer(io, pf.manifest)
 end
 
 function Base.show(io::IO, pc::PolicyCounterfactual{T}) where {T}
@@ -903,6 +907,8 @@ function Base.show(io::IO, r::OPPResult{T}) where {T}
           "H=$(r.H)$origin",
           r.delta_draws === nothing ? "" :
           ", $(size(r.delta_draws, 2)) sims ($(r.n_failed) failed)")
+    get(io, :repro, false) === true && r.manifest !== nothing && println(io)
+    _manifest_footer(io, r.manifest)
 end
 
 function Base.show(io::IO, sd::SpanningDiagnostic{T}) where {T}
@@ -910,6 +916,8 @@ function Base.show(io::IO, sd::SpanningDiagnostic{T}) where {T}
           "max gap_rel = $(round(maximum(sd.gap_rel; init=zero(T)), sigdigits=3)), ",
           "loading_inside = $(round(sd.loading_inside, sigdigits=4)), ",
           "thin rel_residual = $(round(sd.rel_residual_emp, sigdigits=3))")
+    get(io, :repro, false) === true && sd.manifest !== nothing && println(io)
+    _manifest_footer(io, sd.manifest)
 end
 
 function Base.show(io::IO, fs::ForecastSufficiency{T}) where {T}
@@ -931,6 +939,8 @@ function Base.show(io::IO, mb::ModelBankMember{T}) where {T}
           "$(length(mb.param_names)) parameter$(_cf_plural(length(mb.param_names))), ",
           "log-ML = $(round(mb.log_marglik, sigdigits=6)), ",
           "acc = $(round(mb.acceptance_rate, sigdigits=3)), H_news = $(mb.H_news)")
+    get(io, :repro, false) === true && mb.manifest !== nothing && println(io)
+    _manifest_footer(io, mb.manifest)
 end
 
 function Base.show(io::IO, sq::OPPSequence{T}) where {T}
@@ -939,6 +949,8 @@ function Base.show(io::IO, sq::OPPSequence{T}) where {T}
     print(io, "OPPSequence{$T} \"$(sq.loss_name)\": $n_d date$(_cf_plural(n_d)) ",
           "($n_ok valid), $n_s shock direction$(_cf_plural(n_s))",
           sq.bands === nothing ? "" : ", with bands")
+    get(io, :repro, false) === true && sq.manifest !== nothing && println(io)
+    _manifest_footer(io, sq.manifest)
 end
 
 function Base.show(io::IO, cm::CounterfactualMoments{T}) where {T}

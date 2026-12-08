@@ -169,7 +169,10 @@ res.Ztilde, res.Ztilde_pvalue
 - Dumitrescu & Hurlin (2012), Economic Modelling 29(4).
 """
 function dh_causality_test(pd::PanelData{TT}, x::Symbol, y::Symbol;
-                           p::Int=1, bootstrap::Int=0, seed::Int=1234) where {TT}
+                           p::Int=1, bootstrap::Int=0,
+                           seed::Union{Integer,Nothing}=nothing,
+                           rng::Union{Random.AbstractRNG,Nothing}=nothing) where {TT}
+    eff_seed = seed !== nothing ? Int(seed) : (rng !== nothing ? Int(rand(rng, UInt32)) : 1234)
     p >= 1 || throw(ArgumentError("lag order p must be ≥ 1, got $p"))
     bootstrap >= 0 || throw(ArgumentError("bootstrap must be ≥ 0, got $bootstrap"))
     T = float(TT)
@@ -227,13 +230,13 @@ function dh_causality_test(pd::PanelData{TT}, x::Symbol, y::Symbol;
 
     boot_p = T(NaN)
     if bootstrap > 0
-        boot_p = _dh_bootstrap(yvecs[kept], xvecs[kept], p, N, bootstrap, seed, Zbar, T)
+        boot_p = _dh_bootstrap(yvecs[kept], xvecs[kept], p, N, bootstrap, eff_seed, Zbar, T)
     end
 
     Tbar = round(Int, sum(Tvals) / N)
     return DumitrescuHurlinResult{T}(Wbar, Zbar, Zbar_p, Ztilde, Ztilde_p,
                                      Wvals, p, N, Tbar, n_skipped, bootstrap,
-                                     seed, boot_p, x, y)
+                                     eff_seed, boot_p, x, y)
 end
 
 # String-name convenience.

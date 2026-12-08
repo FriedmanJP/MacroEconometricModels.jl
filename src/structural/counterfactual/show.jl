@@ -12,14 +12,14 @@
 # read. Base.show stays the cheap one-liner (types.jl); the rich content
 # lives on report(io, x).
 
-report(x::AbstractCounterfactual) = report(stdout, x)
-report(io::IO, x::AbstractCounterfactual) = (show(io, x); nothing)
+report(x::AbstractCounterfactual; repro::Bool=false) = report(stdout, x; repro=repro)
+report(io::IO, x::AbstractCounterfactual; repro::Bool=false) = (show(IOContext(io, :repro => repro), x); nothing)
 
 _cf_hsel(H::Int) = sort(unique(filter(<=(H), [1, 4, 8, 16, H])))
 
 const _OPP_POLARITY_NOTE = "60/75/90% credible bands; rejection at LOWER levels is the conservative choice for a policymaker averse to non-optimality"
 
-function report(io::IO, ce::PolicyCausalEffects{T}) where {T}
+function report(io::IO, ce::PolicyCausalEffects{T}; repro::Bool=false) where {T}
     spec = Any["Source" string(ce.source);
                "Horizon H" ce.H;
                "Shock columns n_s" n_shocks(ce);
@@ -41,6 +41,7 @@ function report(io::IO, ce::PolicyCausalEffects{T}) where {T}
     _pretty_table(io, data; title="Impact responses (h = 1)$note",
                   column_labels=vcat(["Variable"], [ce.shock_labels[k] for k in 1:n_show]),
                   alignment=vcat([:l], fill(:r, n_show)))
+    _manifest_footer(IOContext(io, :repro => repro), ce.manifest)
     return nothing
 end
 
@@ -103,7 +104,7 @@ function report(io::IO, pc::PolicyCounterfactual{T}) where {T}
     return nothing
 end
 
-function report(io::IO, r::OPPResult{T}) where {T}
+function report(io::IO, r::OPPResult{T}; repro::Bool=false) where {T}
     origin = isempty(r.origin) ? "—" : r.origin
     spec = Any["Forecast origin" origin;
                "Horizon H" r.H;
@@ -140,10 +141,11 @@ function report(io::IO, r::OPPResult{T}) where {T}
                       column_labels=labels, alignment=vcat([:l], fill(:r, size(data, 2) - 2), [:l]))
         _show_note(io, string("Note: ", _OPP_POLARITY_NOTE, "."))
     end
+    _manifest_footer(IOContext(io, :repro => repro), r.manifest)
     return nothing
 end
 
-function report(io::IO, sq::OPPSequence{T}) where {T}
+function report(io::IO, sq::OPPSequence{T}; repro::Bool=false) where {T}
     n_s, n_d = size(sq.delta)
     ok = [t for t in 1:n_d if all(isfinite, @view(sq.delta[:, t]))]
     spec = Any["Loss" sq.loss_name;
@@ -174,6 +176,7 @@ function report(io::IO, sq::OPPSequence{T}) where {T}
         _pretty_table(io, data; title="Largest |δ| episodes",
                       column_labels=["Date", "Max |δ|"], alignment=[:l, :r])
     end
+    _manifest_footer(IOContext(io, :repro => repro), sq.manifest)
     return nothing
 end
 
@@ -208,7 +211,7 @@ function report(io::IO, cm::CounterfactualMoments{T}) where {T}
     return nothing
 end
 
-function report(io::IO, sd::SpanningDiagnostic{T}) where {T}
+function report(io::IO, sd::SpanningDiagnostic{T}; repro::Bool=false) where {T}
     verdict = sd.spanned ? "Data suffice — the model choice does not matter for this counterfactual" :
               "NOT spanned — the counterfactual loads on directions outside the empirical span"
     spec = Any["Verdict" verdict;
@@ -225,6 +228,7 @@ function report(io::IO, sd::SpanningDiagnostic{T}) where {T}
     _pretty_table(io, data; title="Empirical-vs-model counterfactual gap",
                   column_labels=["Outcome", "Max |Gap|", "Relative L2 Gap"],
                   alignment=[:l, :r, :r])
+    _manifest_footer(IOContext(io, :repro => repro), sd.manifest)
     return nothing
 end
 
@@ -244,7 +248,7 @@ function report(io::IO, fs::ForecastSufficiency{T}) where {T}
     return nothing
 end
 
-function report(io::IO, mb::ModelBankMember{T}) where {T}
+function report(io::IO, mb::ModelBankMember{T}; repro::Bool=false) where {T}
     spec = Any["Model" mb.name;
                "Kept draws" size(mb.theta_draws, 1);
                "Log marginal likelihood" _fmt(mb.log_marglik);
@@ -264,6 +268,7 @@ function report(io::IO, mb::ModelBankMember{T}) where {T}
     _pretty_table(io, data; title="Posterior (limited-information)",
                   column_labels=["Parameter", "Median", "16%", "84%"],
                   alignment=[:l, :r, :r, :r])
+    _manifest_footer(IOContext(io, :repro => repro), mb.manifest)
     return nothing
 end
 

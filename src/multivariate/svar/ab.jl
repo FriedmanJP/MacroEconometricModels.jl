@@ -478,8 +478,10 @@ end
 function check_identification(pattern::SVARPattern, model::VARModel{T};
                               n_points::Int=10,
                               rng::AbstractRNG=Random.default_rng(),
+                              seed::Union{Integer,Nothing}=nothing,
                               long_run_matrix=nothing,
                               kwargs...) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     n = nvars(model)
     n_points >= 1 || throw(ArgumentError("n_points must be ≥ 1, got $n_points"))
     pattern = _ab_promote(pattern, T)
@@ -645,9 +647,11 @@ function estimate_svar(model::VARModel{T}, pattern::SVARPattern;
                        n_starts::Int=5,
                        max_iter::Int=400,
                        rng::AbstractRNG=Random.default_rng(),
+                       seed::Union{Integer,Nothing}=nothing,
                        long_run_matrix=nothing,
                        shock_names::Union{Nothing,Vector{String}}=nothing,
                        kwargs...) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     n = nvars(model)
     n_starts >= 1 || throw(ArgumentError("n_starts must be ≥ 1, got $n_starts"))
     pattern = _ab_promote(pattern, T)

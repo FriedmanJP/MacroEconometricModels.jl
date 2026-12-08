@@ -456,7 +456,9 @@ to produce multi-step forecasts and confidence intervals.
 """
 function forecast(m::FactorModel{T}, h::Int; p::Int=1, ci_method::Symbol=:theoretical,
     conf_level::Real=DEFAULT_CI_MACRO, n_boot::Int=1000,
-    rng::AbstractRNG=Random.default_rng()) where {T}
+    rng::AbstractRNG=Random.default_rng(),
+    seed::Union{Integer,Nothing}=nothing) where {T}
+    rng = _resolve_repro_rng(rng, seed)
 
     h < 1 && throw(ArgumentError("h must be ≥ 1"))
     p < 1 && throw(ArgumentError("p must be ≥ 1"))

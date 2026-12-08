@@ -275,7 +275,10 @@ r.vr, r.cd_star_stat, r.cd_star_pvalue
 function variance_ratio_test(y::AbstractVector;
                              q=[2, 4, 8, 16], method::Symbol=:lomackinlay,
                              bootstrap::Int=0, robust::Bool=true,
-                             boot_weights::Symbol=:rademacher, seed::Int=1234)
+                             boot_weights::Symbol=:rademacher,
+                             seed::Union{Integer,Nothing}=nothing,
+                             rng::Union{Random.AbstractRNG,Nothing}=nothing)
+    eff_seed = seed !== nothing ? Int(seed) : (rng !== nothing ? Int(rand(rng, UInt32)) : 1234)
     method in (:lomackinlay, :wright) ||
         throw(ArgumentError("method must be :lomackinlay or :wright, got :$method"))
     boot_weights in (:rademacher, :normal) ||
@@ -338,13 +341,13 @@ function variance_ratio_test(y::AbstractVector;
     zstar_boot_p = T[]
     cd_boot_p = T(NaN)
     if bootstrap > 0
-        zstar_boot_p, cd_boot_p = _kim_bootstrap(x, qvec, bootstrap, boot_weights, seed)
+        zstar_boot_p, cd_boot_p = _kim_bootstrap(x, qvec, bootstrap, boot_weights, eff_seed)
     end
 
     return VarianceRatioResult{T}(qvec, vr, z, zstar, z_pvalue, zstar_pvalue,
                                   cd, cd_pvalue, cd_star, cd_star_pvalue,
                                   method, robust, do_wright,
                                   R1, R2, S1, R1p, R2p, S1p,
-                                  bootstrap, boot_weights, seed,
+                                  bootstrap, boot_weights, eff_seed,
                                   zstar_boot_p, cd_boot_p, nlev)
 end

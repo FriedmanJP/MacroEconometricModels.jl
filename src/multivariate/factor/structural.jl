@@ -1283,6 +1283,7 @@ function Base.show(io::IO, m::StructuralDFM{T}) where {T}
             alignment = vcat([:l], fill(:r, qshow)),
         )
     end
+    _manifest_footer(io, m.manifest)
 end
 
 """Label for identification method in display."""

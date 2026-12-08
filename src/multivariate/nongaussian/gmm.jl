@@ -167,7 +167,9 @@ function identify_gmm_moments(model::VARModel{T};
                               max_iter::Int=100,
                               tol::T=T(1e-8),
                               n_starts::Int=1,
-                              rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+                              rng::AbstractRNG=Random.default_rng(),
+                              seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     moments in (:coskewness, :cokurtosis, :both) || throw(ArgumentError(
         "moments must be :coskewness, :cokurtosis, or :both, got :$moments"))
     weighting in (:two_step, :cue) || throw(ArgumentError(

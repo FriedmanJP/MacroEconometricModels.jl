@@ -332,8 +332,10 @@ fevd(sol::SSJEconomySolution, horizon::Int; kwargs...) =
 
 function simulate(sol::SSJEconomySolution{T}, T_periods::Int;
                   rng::AbstractRNG=Random.default_rng(),
+                  seed::Union{Integer,Nothing}=nothing,
                   shock_draws::Union{Nothing,AbstractMatrix{<:Real}}=nothing,
                   kwargs...) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     T_periods > 0 || throw(ArgumentError("simulate: T_periods must be positive, got $T_periods."))
     G1 = sol.G1
     B = sol.impact

@@ -247,7 +247,10 @@ r = bds_test(estimate_garch(returns, 1, 1))   # post-GARCH adequacy check
 """
 function bds_test(y::AbstractVector{<:Real};
                   m=2:6, eps_frac::Union{Real,AbstractVector{<:Real}}=0.7,
-                  bootstrap::Int=0, seed::Int=1234)
+                  bootstrap::Int=0,
+                  seed::Union{Integer,Nothing}=nothing,
+                  rng::Union{Random.AbstractRNG,Nothing}=nothing)
+    eff_seed = seed !== nothing ? Int(seed) : (rng !== nothing ? Int(rand(rng, UInt32)) : 1234)
     yv = float.(collect(y))
     T = eltype(yv)
     n = length(yv)
@@ -274,7 +277,7 @@ function bds_test(y::AbstractVector{<:Real};
 
     boot_p = fill(T(NaN), size(W))
     if bootstrap > 0
-        boot_p = _bds_bootstrap(yv, ms, epsvals, W, bootstrap, seed, T)
+        boot_p = _bds_bootstrap(yv, ms, epsvals, W, bootstrap, eff_seed, T)
     end
 
     small = n < 200

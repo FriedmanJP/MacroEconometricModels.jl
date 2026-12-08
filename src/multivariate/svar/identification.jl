@@ -1033,7 +1033,9 @@ function compute_Q(model::VARModel{T}, method::Symbol;
                    pattern=nothing, target=nothing, max_draws::Int=1000,
                    transition_var=nothing, regime_indicator=nothing,
                    rng::AbstractRNG=Random.default_rng(),
+                   seed::Union{Integer,Nothing}=nothing,
                    kwargs...) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     haskey(IDENTIFICATION_REGISTRY, method) || throw(ArgumentError("Unknown method: $method"))
     n = nvars(model)
     Q = if method == :cholesky

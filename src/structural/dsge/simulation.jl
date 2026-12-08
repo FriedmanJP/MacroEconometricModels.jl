@@ -275,7 +275,9 @@ future shocks cancel exactly and the GIRF reduces to the deterministic IRF.
 """
 function irf(sol::ProjectionSolution{T}, horizon::Int;
              n_sim::Int=500, shock_size::Real=1.0,
-             ci_type::Symbol=:none, rng=Random.default_rng(), kwargs...) where {T<:AbstractFloat}
+             ci_type::Symbol=:none, rng=Random.default_rng(),
+             seed::Union{Integer,Nothing}=nothing, kwargs...) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     n = nvars(sol)
     n_eps = nshocks(sol)
     nx = nstates(sol)

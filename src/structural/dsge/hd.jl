@@ -248,7 +248,9 @@ function historical_decomposition(sol::PerturbationSolution{T}, data::AbstractMa
                                    measurement_error=nothing,
                                    N::Int=1000, N_back::Int=100,
                                    rng::AbstractRNG=Random.default_rng(),
+                                   seed::Union{Integer,Nothing}=nothing,
                                    threaded::Bool=true) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     spec = sol.spec
     n_endog = spec.n_endog
     n_shocks = spec.n_exog
@@ -414,7 +416,9 @@ function historical_decomposition(post::BayesianDSGE{T}, data::AbstractMatrix,
                                    measurement_error=nothing,
                                    states::Symbol=:observables,
                                    threaded::Bool=true,
-                                   rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+                                   rng::AbstractRNG=Random.default_rng(),
+                                   seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     # Resolve :auto once here so per-draw inner calls receive a plain vector
     # (and the resolver's warning fires once, not once per draw).
     measurement_error = _resolve_me_hd(measurement_error, post.spec, data, observables)

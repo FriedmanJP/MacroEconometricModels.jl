@@ -22,7 +22,9 @@ h_{T+1}, ..., h_{T+h} and returns quantiles of exp(hₜ).
 - `conf_level`: Confidence level for intervals (default `0.68`, `DEFAULT_CI_MACRO`)
 """
 function forecast(m::SVModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO,
-                  rng::AbstractRNG=Random.default_rng()) where {T}
+                  rng::AbstractRNG=Random.default_rng(),
+                  seed::Union{Integer,Nothing}=nothing) where {T}
+    rng = _resolve_repro_rng(rng, seed)
     conf_level = T(_validate_conf_level(conf_level))
     h < 1 && throw(ArgumentError("Forecast horizon must be ≥ 1"))
 

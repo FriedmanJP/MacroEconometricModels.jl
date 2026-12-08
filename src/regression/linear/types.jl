@@ -223,6 +223,7 @@ function Base.show(io::IO, m::RobustRegModel{T};
     _coef_table(io, "Coefficients", _display_intercept.(m.varnames), m.beta, stderror(m);
         dist = :t, dof_r = dof_residual(m), level = conf_level)
     _sig_legend(io)
+    _manifest_footer(io, m.manifest)
 end
 
 # =============================================================================

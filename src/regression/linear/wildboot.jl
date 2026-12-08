@@ -115,6 +115,7 @@ function Base.show(io::IO, b::WildClusterBootstrap{T}) where {T}
         column_labels = ["Result", "Value"],
         alignment = [:l, :r],
     )
+    _manifest_footer(io, b.manifest)
     return nothing
 end
 

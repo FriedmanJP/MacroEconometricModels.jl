@@ -202,7 +202,7 @@ function irf(model::VARModel{T}, horizon::Int;
                 end
                 return ImpulseResponse{T}(med, lo, hi, horizon, model.varnames, snames,
                                           :identified_set, draws, T(conf_level);
-                                          manifest=capture_manifest(; seed=seed, settings=Dict{String,Any}(
+                                          manifest=capture_manifest(; seed=seed, rng=rng, data=model, settings=Dict{String,Any}(
                                               "method" => String(method), "ci_type" => "identified_set",
                                               "max_draws" => max_draws, "acceptance_rate" => s.acceptance_rate)))
             end
@@ -223,7 +223,7 @@ function irf(model::VARModel{T}, horizon::Int;
             end
             return ImpulseResponse{T}(med, lo, hi, horizon, model.varnames, snames,
                                       :identified_set, draws, T(conf_level);
-                                      manifest=capture_manifest(; seed=seed, settings=Dict{String,Any}(
+                                      manifest=capture_manifest(; seed=seed, rng=rng, data=model, settings=Dict{String,Any}(
                                           "method" => String(method), "ci_type" => "identified_set",
                                           "max_draws" => max_draws, "acceptance_rate" => s.acceptance_rate)))
         end
@@ -315,7 +315,7 @@ function irf(model::VARModel{T}, horizon::Int;
     cl = ci_type == :none ? zero(T) : T(conf_level)
     # Attach a reproducibility manifest whenever the bands consume randomness.
     manifest = ci_type == :none ? nothing :
-        capture_manifest(; seed=seed, settings=Dict{String,Any}(
+        capture_manifest(; seed=seed, rng=rng, data=model, settings=Dict{String,Any}(
             "method" => String(method), "ci_type" => String(ci_type),
             "reps" => reps, "stationary_only" => stationary_only,
             "bootstrap" => String(bootstrap), "block_length" => block_length,
@@ -845,11 +845,12 @@ function lp_irf(Y::AbstractMatrix, shock_var::Int, horizon::Int;
                 conf_level::Real=DEFAULT_CI_MACRO,
                 ci_type::Symbol=:analytical, bootstrap::Symbol=:wild, block_length::Int=0,
                 wild_dist::Symbol=:rademacher, reps::Int=500,
-                seed::Union{Integer,Nothing}=nothing, kwargs...)
+                seed::Union{Integer,Nothing}=nothing,
+                rng::AbstractRNG=Random.default_rng(), kwargs...)
     _validate_conf_level(conf_level)
     model = estimate_lp(Y, shock_var, horizon; kwargs...)
     lp_irf(model; conf_level=conf_level, ci_type=ci_type, bootstrap=bootstrap,
-           block_length=block_length, wild_dist=wild_dist, reps=reps, seed=seed)
+           block_length=block_length, wild_dist=wild_dist, reps=reps, seed=seed, rng=rng)
 end
 
 # =============================================================================
@@ -964,6 +965,8 @@ function reproduce(ir::ImpulseResponse, model::VARModel)
     m = ir.manifest
     m === nothing && return _no_manifest_report("ImpulseResponse")
     m.seed === nothing && return _no_seed_report(m, "irf(model, H; ci_type=:bootstrap, seed=N)")
+    hchk = _verify_repro_source_hash(m, model, "VARModel")
+    hchk !== nothing && return hchk
     s = m.settings
     fresh = irf(model, ir.horizon;
                 method = Symbol(get(s, "method", "cholesky")),
@@ -971,6 +974,11 @@ function reproduce(ir::ImpulseResponse, model::VARModel)
                 reps = Int(get(s, "reps", ir._draws === nothing ? 0 : size(ir._draws, 1))),
                 conf_level = ir._conf_level,
                 stationary_only = Bool(get(s, "stationary_only", false)),
+                bootstrap = Symbol(get(s, "bootstrap", "iid")),
+                block_length = get(s, "block_length", nothing),
+                wild_dist = Symbol(get(s, "wild_dist", "rademacher")),
+                bias_correct = Bool(get(s, "bias_correct", false)),
+                bias_reps = Int(get(s, "bias_reps", 0)),
                 seed = m.seed)
     diffs = [_repro_field_diff("values", ir.values, fresh.values),
              _repro_field_diff("ci_lower", ir.ci_lower, fresh.ci_lower),

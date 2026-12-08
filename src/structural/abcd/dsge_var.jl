@@ -1021,13 +1021,30 @@ function estimate_dsge_var(
                            observables=observables,
                            include_intercept=include_intercept,
                            measurement_jitter=measurement_jitter)
+    return _estimate_dsge_var_from_prior(prior, Y;
+                                         n_draws=n_draws,
+                                         logml_val=logml_val,
+                                         threaded=threaded,
+                                         rng=rng,
+                                         seed=seed)
+end
+
+function _estimate_dsge_var_from_prior(prior::DSGEVARPrior, Y::AbstractMatrix;
+                                       n_draws::Int=2000,
+                                       logml_val::Union{Nothing,Real}=nothing,
+                                       threaded::Bool=true,
+                                       rng::AbstractRNG=Random.default_rng(),
+                                       seed::Union{Integer,Nothing}=nothing)
     T = promote_type(eltype(prior.Gamma_yy), float(eltype(Y)))
     WT = promote_type(T, Float64)
     n = length(prior.obs_names)
+    p = prior.p
     k = size(prior.Gamma_xx, 1)
     m = size(prior.Omega_star, 2)
+    lam_val = Float64(prior.lambda)
+    include_intercept = _dsgevar_has_intercept(prior)
 
-    Y_eff, X, _, XtY, XtX, _ = _dsgevar_data_stats(WT, Y, p, n, include_intercept)
+    Y_eff, X, _, XtY, XtX, T_eff = _dsgevar_data_stats(WT, Y, p, n, include_intercept)
     prior_T = DSGEVARPrior{T}(
         Matrix{T}(prior.Gamma_yy), Matrix{T}(prior.Gamma_xy), Matrix{T}(prior.Gamma_xx),
         Matrix{T}(prior.Phi_star), Matrix{T}(prior.Sigma_u_star), Matrix{T}(prior.Omega_star),
@@ -1035,9 +1052,7 @@ function estimate_dsge_var(
         copy(prior.obs_names), copy(prior.shock_names),
     )
 
-    if logml_val === nothing
-        logml_val = dsge_var_logml(prior_T, Y)
-    end
+    lml = logml_val === nothing ? dsge_var_logml(prior_T, Y) : T(logml_val)
 
     B_draws = Array{T,3}(undef, n_draws, k, n)
     Sigma_draws = Array{T,3}(undef, n_draws, n, n)
@@ -1105,7 +1120,7 @@ function estimate_dsge_var(
         method_sym = :direct
     end
 
-    manifest = capture_manifest(; seed=seed, settings=Dict{String,Any}(
+    manifest = capture_manifest(; seed=seed, rng=rng, data=Y, settings=Dict{String,Any}(
         "mode" => "fixed",
         "method" => String(method_sym),
         "lambda" => Float64(lam_val),
@@ -1116,7 +1131,7 @@ function estimate_dsge_var(
 
     return DSGEVARPosterior{T}(
         B_draws, Sigma_draws, B0_draws,
-        T(lam_val), T(logml_val),
+        T(lam_val), T(lml),
         n_draws, p, n, Matrix{T}(Y),
         method_sym, copy(prior_T.obs_names), copy(prior_T.shock_names),
         nothing, Symbol[], nothing, one(T),
@@ -1892,6 +1907,7 @@ function historical_decomposition(
     point_estimate::Symbol=:mean,
     shock_names::Union{Nothing,Vector{String}}=nothing,
     seed::Union{Integer,Nothing}=nothing,
+    rng::AbstractRNG=Random.default_rng(),
     threaded::Bool=true,
     kwargs...,
 ) where {T<:AbstractFloat}
@@ -1900,7 +1916,7 @@ function historical_decomposition(
         return historical_decomposition(_to_bvar_posterior(post), horizon;
                                         data=data, method=method, quantiles=quantiles,
                                         point_estimate=point_estimate,
-                                        shock_names=shock_names, seed=seed,
+                                        shock_names=shock_names, seed=seed, rng=rng,
                                         threaded=threaded, kwargs...)
     end
 
@@ -2057,62 +2073,17 @@ function reproduce(post::DSGEVARPosterior)
     end
 
     s = m.settings
-    T = eltype(post.B_draws)
-    WT = promote_type(T, Float64)
-    rng = _resolve_repro_rng(Random.default_rng(), m.seed)
     n_draws = Int(get(s, "n_draws", post.n_draws))
-    prior = post.dsge_prior
-    n = post.n
-    p = post.p
-    k = size(prior.Gamma_xx, 1)
-    sh_m = size(prior.Omega_star, 2)
-    include_intercept = _dsgevar_has_intercept(prior)
-    Y_eff, X, _, XtY, XtX, T_eff = _dsgevar_data_stats(WT, post.data, p, n, include_intercept)
-
-    B_fresh = Array{T,3}(undef, n_draws, k, n)
-    S_fresh = Array{T,3}(undef, n_draws, n, n)
-    B0_fresh = Array{T,3}(undef, n_draws, n, sh_m)
-    Omega_w = Matrix{WT}(prior.Omega_star)
-
-    if isinf(post.lambda)
-        L_star = Matrix{WT}(safe_cholesky(Hermitian(Matrix{WT}(prior.Sigma_u_star)); silent=true))
-        B0_star_T = Matrix{T}(L_star * Omega_w)
-        @inbounds for i in 1:n_draws
-            B_fresh[i, :, :] = prior.Phi_star
-            S_fresh[i, :, :] = prior.Sigma_u_star
-            B0_fresh[i, :, :] = B0_star_T
-        end
-    else
-        B_post, V_post, _, _, _, S_post, _, nu_post, _, _ =
-            _dsgevar_posterior_params(
-                Matrix{WT}(prior.Gamma_yy),
-                Matrix{WT}(prior.Gamma_xy),
-                Matrix{WT}(prior.Gamma_xx),
-                Matrix{WT}(prior.Phi_star),
-                Matrix{WT}(prior.Sigma_u_star),
-                prior.T_obs,
-                WT(post.lambda),
-                Y_eff, X, XtY, XtX, T_eff,
-            )
-        L_V = Matrix{WT}(safe_cholesky(Hermitian(V_post); silent=true))
-        L_S = Matrix{WT}(safe_cholesky(Hermitian(S_post); silent=true))
-        Z_buf = Matrix{WT}(undef, k, n)
-        @inbounds for i in 1:n_draws
-            Sigma_i = _dsgevar_draw_iw(nu_post, L_S, rng)
-            L_Sigma = Matrix{WT}(safe_cholesky(Hermitian(Sigma_i); silent=true))
-            randn!(rng, Z_buf)
-            Phi_i = B_post + L_V * Z_buf * transpose(L_Sigma)
-            B0_i = L_Sigma * Omega_w
-            B_fresh[i, :, :] = Matrix{T}(Phi_i)
-            S_fresh[i, :, :] = Matrix{T}(Sigma_i)
-            B0_fresh[i, :, :] = Matrix{T}(B0_i)
-        end
-    end
+    rng = _resolve_repro_rng(Random.default_rng(), m.seed)
+    fresh = _estimate_dsge_var_from_prior(post.dsge_prior, post.data;
+                                          n_draws=n_draws,
+                                          rng=rng,
+                                          seed=m.seed)
 
     diffs = [
-        _repro_field_diff("B_draws", post.B_draws, B_fresh),
-        _repro_field_diff("Sigma_draws", post.Sigma_draws, S_fresh),
-        _repro_field_diff("B0_draws", post.B0_draws, B0_fresh),
+        _repro_field_diff("B_draws", post.B_draws, fresh.B_draws),
+        _repro_field_diff("Sigma_draws", post.Sigma_draws, fresh.Sigma_draws),
+        _repro_field_diff("B0_draws", post.B0_draws, fresh.B0_draws),
     ]
     return _finalize_repro(diffs, m)
 end
@@ -2344,8 +2315,9 @@ parameter summaries (in joint mode), per-equation VAR coefficient posteriors, po
 innovation covariance ``\\Sigma_u``, and posterior mean DSGE-QR structural impact matrix ``B_0``.
 """
 function report(io::IO, post::DSGEVARPosterior{T};
+                repro::Bool=false,
                 conf_level::Real=DEFAULT_CI_MACRO) where {T}
-    _show_dsge_var_posterior(io, post; conf_level=conf_level)
+    _show_dsge_var_posterior(IOContext(io, :repro => repro), post; conf_level=conf_level)
     m = length(post.shock_names)
     if 0 < post.n <= 12 && 0 < m <= 12
         B0_mean = dropdims(mean(post.B0_draws; dims=1); dims=1)
@@ -2357,4 +2329,4 @@ function report(io::IO, post::DSGEVARPosterior{T};
 end
 
 report(post::DSGEVARPosterior; repro::Bool=false, conf_level::Real=DEFAULT_CI_MACRO) =
-    report(IOContext(stdout, :repro => repro), post; conf_level=conf_level)
+    report(stdout, post; repro=repro, conf_level=conf_level)

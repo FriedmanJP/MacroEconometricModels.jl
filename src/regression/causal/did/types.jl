@@ -496,6 +496,7 @@ function Base.show(io::IO, r::DIDResult{T}; conf_level::Real=r.conf_level) where
         alignment = [:l, :r],
     )
     _sig_legend(io)
+    _manifest_footer(io, r.manifest)
 end
 
 function Base.show(io::IO, r::EventStudyLP{T}; conf_level::Real=r.conf_level) where {T}

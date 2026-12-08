@@ -282,7 +282,9 @@ function identify_svec(vecm::VECMModel{T};
                        pattern=nothing,
                        n_starts::Int=5,
                        max_iter::Int=400,
-                       rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+                       rng::AbstractRNG=Random.default_rng(),
+                       seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     n = nvars(vecm)
     r = vecm.rank
     n_perm = n - r

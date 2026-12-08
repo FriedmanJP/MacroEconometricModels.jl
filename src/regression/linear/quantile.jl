@@ -1035,6 +1035,8 @@ function Base.show(io::IO, m::QuantileRegModel{T}) where {T}
         nonconv = join(string.(round.(m.taus[.!m.converged]; digits=3)), ", ")
         print(io, " [WARNING: did not converge at tau = $nonconv]")
     end
+    get(io, :repro, false) === true && m.manifest !== nothing && println(io)
+    _manifest_footer(io, m.manifest)
 end
 
 """
@@ -1044,7 +1046,8 @@ Print one publication-style coefficient table per quantile, plus the check-funct
 Koenker-Machado pseudo-`R¹`.
 """
 function report(io::IO, m::QuantileRegModel{T};
-                conf_level::Real=default_ci_level(m)) where {T}
+                conf_level::Real=default_ci_level(m),
+                repro::Bool=false) where {T}
     n, k = size(m.X)
     se_label = m.se_type === :iid ? "Sparsity (i.i.d.)" :
                m.se_type === :robust ? "Powell kernel (robust)" : "xy-pair bootstrap"
@@ -1073,7 +1076,8 @@ function report(io::IO, m::QuantileRegModel{T};
                     dist=:t, dof_r=max(n - k, 1), level=conf_level)
     end
     _sig_legend(io)
+    _manifest_footer(IOContext(io, :repro => repro), m.manifest)
     return nothing
 end
-report(m::QuantileRegModel; conf_level::Real=default_ci_level(m)) =
-    report(stdout, m; conf_level=conf_level)
+report(m::QuantileRegModel; conf_level::Real=default_ci_level(m), repro::Bool=false) =
+    report(stdout, m; conf_level=conf_level, repro=repro)

@@ -137,6 +137,7 @@ function Base.show(io::IO, post::TVPVARPosterior{T}) where {T}
         column_labels = ["", "Posterior mean"],
         alignment = [:l, :r],
     )
+    _manifest_footer(io, post.manifest)
     return nothing
 end
 

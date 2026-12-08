@@ -337,8 +337,10 @@ There is **no p-value**: this is a descriptive match-fraction, not a hypothesis 
 function test_label_stability(model::VARModel{T}; method::Symbol=:fastica,
                               n_bootstrap::Int=999,
                               rng::AbstractRNG=Random.default_rng(),
+                              seed::Union{Integer,Nothing}=nothing,
                               transition_var=nothing,
                               regime_indicator=nothing) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     n = nvars(model)
     p = model.p
     T_eff = size(model.U, 1)

@@ -248,7 +248,9 @@ deviations. `shock_draws`/`rng` are forwarded.
 """
 function simulate(sol::HADSGESolution{T}, T_periods::Int;
                   shock_draws::Union{Nothing,AbstractMatrix}=nothing,
-                  rng=Random.default_rng()) where {T<:AbstractFloat}
+                  rng=Random.default_rng(),
+                  seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     lsol = sol.linear_solution
     G1 = lsol.G1
     B = lsol.impact
@@ -635,7 +637,9 @@ Returns an `N_agents × T_periods` matrix of asset holdings.
 function simulate_panel(ss::HASteadyState{T};
                          N_agents::Int=1000,
                          T_periods::Int=100,
-                         rng=Random.default_rng()) where {T<:AbstractFloat}
+                         rng=Random.default_rng(),
+                         seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     grid = ss.grid
     grid.n_dims == 1 || throw(ArgumentError(
         "simulate_panel: requires a 1-asset steady state (got grid.n_dims=$(grid.n_dims)) — pass a 1-asset HASteadyState."))

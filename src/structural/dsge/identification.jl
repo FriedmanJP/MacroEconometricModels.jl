@@ -297,7 +297,9 @@ function learning_rate_check(result::BayesianDSGE{T};
                              fractions::Vector{<:Real}=[0.5, 1.0],
                              n_smc::Int=300,
                              threshold::Real=0.2,
-                             rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+                             rng::AbstractRNG=Random.default_rng(),
+                             seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     isempty(result.data) &&
         throw(ArgumentError("result carries no estimation data (hand-constructed?); " *
                             "learning_rate_check needs the stored sample"))

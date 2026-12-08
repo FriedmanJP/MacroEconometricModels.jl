@@ -387,9 +387,11 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
     result = RobustRegModel{T}(yv, Xm, Vector{T}(beta), vcov_mat, T(scale), Vector{T}(weights),
                                Vector{T}(resid), Vector{T}(fitted), psi, method, T(tuning),
                                T(robust_r2), vn, converged, iters; depvar=depvar)
-    return _with_manifest(result, capture_manifest(; seed=seed,
-        settings=Dict{String,Any}("n_resample" => n_resample, "psi" => String(psi),
-                                  "method" => String(method))))
+    return _with_manifest(result, capture_manifest(; seed=seed, rng=rng, data=(yv, Xm),
+        settings=Dict{String,Any}(
+            "n_resample" => n_resample, "psi" => String(psi),
+            "method" => String(method), "maxiter" => maxiter,
+            "tol" => Float64(tol), "scale_update" => String(scale_update))))
 end
 
 # Convenience: estimate directly from a CrossSectionData response/regressor selection.
