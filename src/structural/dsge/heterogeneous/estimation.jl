@@ -582,12 +582,11 @@ function _ha_estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
                               theta0::Union{AbstractVector{<:Real},
                                             AbstractDict{Symbol,<:Real},NamedTuple};
                               priors::Dict{Symbol,<:Distribution},
-                              method::Symbol=:mh,
+                              method::Symbol=:rwmh,
                               observables::Vector{Symbol}=Symbol[],
                               n_draws::Int=5000,
                               burnin::Int=1000,
                               n_chains::Int=1,
-                              n_smc::Int=500,
                               n_mh_steps::Int=1,
                               n_blocks::Int=1,
                               ess_target::Float64=0.5,
@@ -600,16 +599,16 @@ function _ha_estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
                               transform::Bool=true,
                               seed::Union{Nothing,Integer}=nothing,
                               rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
-    if method ∉ (:mh, :smc)
+    if method ∉ (:rwmh, :smc)
         throw(ArgumentError(
-            "HA Bayesian estimation supports only method=:mh (RWMH) and method=:smc; " *
+            "HA Bayesian estimation supports only method=:rwmh (RWMH) and method=:smc; " *
             "got :$method. SMC², HA GMM/SMM, and CT Bayes are out of scope (#649)."))
     end
     n_chains >= 1 || throw(ArgumentError("n_chains must be >= 1, got $n_chains"))
     n_blocks >= 1 || throw(ArgumentError("n_blocks must be >= 1, got $n_blocks"))
-    if n_chains > 1 && method !== :mh
+    if n_chains > 1 && method !== :rwmh
         throw(ArgumentError(
-            "n_chains > 1 is only supported for method=:mh; got method=:$method"))
+            "n_chains > 1 is only supported for method=:rwmh; got method=:$method"))
     end
     if n_blocks > 1 && method !== :smc
         throw(ArgumentError(
@@ -662,7 +661,7 @@ function _ha_estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
     # comment claimed a reordering that never happened — it only cast T.(theta0).)
     theta0_sorted = _resolve_theta0(theta0, param_names, T)
     manifest = _dsge_bayes_manifest(; seed=seed, method=method,
-        n_particles=0, n_draws=n_draws, n_smc=n_smc, n_mh_steps=n_mh_steps,
+        n_particles=0, n_draws=n_draws, n_mh_steps=n_mh_steps,
         burnin=burnin, ess_target=ess_target, solver=ha_method,
         solver_kwargs=ha_kwargs, theta0=theta0_sorted, transform=transform,
         extra=Dict{String,Any}("ha_method" => String(ha_method),
@@ -681,7 +680,7 @@ function _ha_estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
 
     if method === :smc
         state = _smc_from_likelihood(ll_fn, param_names, prior, theta0_sorted;
-                                     n_smc=n_smc, n_mh_steps=n_mh_steps,
+                                     n_smc=n_draws, n_mh_steps=n_mh_steps,
                                      ess_target=ess_target, n_blocks=n_blocks,
                                      max_stages=max_stages,
                                      min_dphi=min_dphi, rng=rng)

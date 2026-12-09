@@ -61,20 +61,20 @@ _match_year(key::AbstractString, years) =
     years === nothing || any(string(y) == key || occursin(string(y), key) for y in years)
 
 """
-    download_oecd(folder; version="v2023", years=nothing, overwrite_existing=false) -> IOMetaData
+    download_icio(folder; version="v2023", years=nothing, overwrite=false) -> IOMetadata
 
 Download OECD ICIO tables for `version` into `folder`. `years` filters the files.
 """
-function download_oecd(folder; version::AbstractString="v2023", years=nothing,
-                       overwrite_existing::Bool=false, fetch=fetch_file, verify::Bool=true)
+function download_icio(folder::AbstractString; version::AbstractString="v2023", years=nothing,
+                       overwrite::Bool=false, fetch=fetch_file, verify::Bool=true)
     haskey(OECD_URLS, version) ||
-        throw(ArgumentError("unknown OECD version $version; have $(sort(collect(keys(OECD_URLS))))"))
-    meta = IOMetaData(; source="OECD ICIO", version=version)
+        throw(ArgumentError("unknown OECD ICIO version $version; have $(sort(collect(keys(OECD_URLS))))"))
+    meta = IOMetadata(; source="OECD ICIO", version=version)
     for (key, url) in sort(collect(OECD_URLS[version]))
         _match_year(key, years) || continue
         fn = "ICIO_$(version)_$(key).zip"
         dest = joinpath(folder, fn)
-        fetch(url, dest; overwrite=overwrite_existing)
+        fetch(url, dest; overwrite=overwrite)
         verify && _verify_download(url, dest)
         _log_download!(meta, url, fn)
     end
@@ -82,18 +82,18 @@ function download_oecd(folder; version::AbstractString="v2023", years=nothing,
 end
 
 """
-    download_wiod(folder; years=nothing, overwrite_existing=false) -> IOMetaData
+    download_wiod(folder; years=nothing, overwrite=false) -> IOMetadata
 
 Download WIOD 2013 release national IO tables (`wiot*.xlsx`) into `folder`.
 """
-function download_wiod(folder; years=nothing, overwrite_existing::Bool=false,
+function download_wiod(folder::AbstractString; years=nothing, overwrite::Bool=false,
                        fetch=fetch_file, fetch_text=fetch_text, verify::Bool=true)
-    meta = IOMetaData(; source="WIOD 2013", version="2013")
+    meta = IOMetadata(; source="WIOD 2013", version="2013")
     html = fetch_text(WIOD_VIEW)
     for url in scrape_links(html, WIOD_REGEX)
         fn = _url_filename(url)
         dest = joinpath(folder, fn)
-        fetch(url, dest; overwrite=overwrite_existing)
+        fetch(url, dest; overwrite=overwrite)
         verify && _verify_download(url, dest)
         _log_download!(meta, url, fn)
     end
@@ -101,23 +101,26 @@ function download_wiod(folder; years=nothing, overwrite_existing::Bool=false,
 end
 
 """
-    download_exiobase3(folder; years=nothing, system="pxp", overwrite_existing=false) -> IOMetaData
+    download_exiobase3(folder; years=nothing, system=:pxp, overwrite=false) -> IOMetadata
 
-Download EXIOBASE 3 IO tables from Zenodo into `folder`. `system` is `"pxp"`
-(product-by-product) or `"ixi"` (industry-by-industry).
+Download EXIOBASE 3 IO tables from Zenodo into `folder`. `system` is `:pxp`
+(product-by-product) or `:ixi` (industry-by-industry).
 """
-function download_exiobase3(folder; years=nothing, system::AbstractString="pxp",
-                            overwrite_existing::Bool=false,
+function download_exiobase3(folder::AbstractString; years=nothing, system::Symbol=:pxp,
+                            overwrite::Bool=false,
                             fetch=fetch_file, fetch_text=fetch_text, verify::Bool=true)
-    meta = IOMetaData(; source="EXIOBASE3", version="3.8.2")
+    system in (:pxp, :ixi) || throw(ArgumentError(
+        "download_exiobase3: system must be :pxp or :ixi, got :$system"))
+    sys_str = String(system)
+    meta = IOMetadata(; source="EXIOBASE3", version="3.8.2")
     html = fetch_text(EXIO3_ZENODO)
     for url in scrape_links(html, EXIO3_REGEX)
-        occursin(system, url) || continue
+        occursin(sys_str, url) || continue
         m = match(r"IOT_(\d{4})_", url)
         (m === nothing || _match_year(m.captures[1], years)) || continue
         fn = _url_filename(url)
         dest = joinpath(folder, fn)
-        fetch(url, dest; overwrite=overwrite_existing)
+        fetch(url, dest; overwrite=overwrite)
         verify && _verify_download(url, dest)
         _log_download!(meta, url, fn)
     end
@@ -125,39 +128,17 @@ function download_exiobase3(folder; years=nothing, system::AbstractString="pxp",
 end
 
 """
-    download_eora26(folder; email, password, years=nothing, overwrite_existing=false,
-                    fetch=fetch_file, verify=true) -> IOMetaData
-
-Download EORA26 tables (requires a worldmrio.com account).
-
-!!! warning
-    Automated fetch is **not implemented**: worldmrio.com requires an interactive
-    session login that cannot be reproduced headlessly. This function accepts the
-    standard `verify`/`fetch` keywords for API parity with other downloaders and
-    then throws a clear `ErrorException` directing the user to download manually.
-"""
-function download_eora26(folder; email, password, years=nothing,
-                         overwrite_existing::Bool=false, fetch=fetch_file,
-                         verify::Bool=true)
-    isempty(email) && throw(ArgumentError("EORA26 requires an email"))
-    # Accept verify/fetch for download_io kwargs forwarding (#518); do not silently
-    # return an empty metadata object that looks like a successful download.
-    throw(ArgumentError(
-        "download_eora26: automated download is not supported (worldmrio.com requires interactive login for user '$(email)'). Download tables manually into '$(folder)' and parse via `parse_io` (verify=$verify accepted for API parity)."))
-end
-
-"""
-    download_gloria(folder; years=nothing, overwrite_existing=false) -> IOMetaData
+    download_gloria(folder; years=nothing, overwrite=false) -> IOMetadata
 
 Download GLORIA MRIO tables into `folder` (URL set populated from the registry).
 """
-function download_gloria(folder; years=nothing, overwrite_existing::Bool=false,
+function download_gloria(folder::AbstractString; years=nothing, overwrite::Bool=false,
                          fetch=fetch_file, verify::Bool=true)
-    meta = IOMetaData(; source="GLORIA", version="053")
+    meta = IOMetadata(; source="GLORIA", version="053")
     for url in GLORIA_URLS
         fn = _url_filename(url)
         dest = joinpath(folder, fn)
-        fetch(url, dest; overwrite=overwrite_existing)
+        fetch(url, dest; overwrite=overwrite)
         verify && _verify_download(url, dest)
         _log_download!(meta, url, fn)
     end
@@ -165,36 +146,30 @@ function download_gloria(folder; years=nothing, overwrite_existing::Bool=false,
 end
 
 """
-    download_io(source; storage_folder, years=nothing, overwrite_existing=false,
-                version=nothing, email=nothing, password=nothing) -> IOMetaData
+    download_io(source, folder; years=nothing, overwrite=false, version=nothing, kwargs...) -> IOMetadata
 
-Dispatch to the per-source downloader for `source` (`:oecd`, `:wiod`,
-`:exiobase3`, `:eora26`, `:gloria`). Returns the [`IOMetaData`](@ref) log.
+Dispatch to the per-source downloader for `source` (`:icio`, `:wiod`,
+`:exiobase3`, `:gloria`) saving into `folder`. Returns the [`IOMetadata`](@ref) log.
 
 Pass `verify=true` (default) to check each downloaded archive's SHA-256 against
 `IO_CHECKSUMS`: a registered digest that mismatches throws (corrupt or
 substituted file), while a URL with no registered digest downloads with a warning.
 Set `verify=false` to skip integrity checks entirely.
 """
-function download_io(source::Symbol; storage_folder, years=nothing,
-                     overwrite_existing::Bool=false, version=nothing,
-                     email=nothing, password=nothing, kwargs...)
-    if source == :oecd
-        download_oecd(storage_folder; version=something(version, "v2023"),
-                      years=years, overwrite_existing=overwrite_existing, kwargs...)
+function download_io(source::Symbol, folder::AbstractString; years=nothing,
+                     overwrite::Bool=false, version=nothing, kwargs...)
+    if source == :icio
+        download_icio(folder; version=something(version, "v2023"),
+                      years=years, overwrite=overwrite, kwargs...)
     elseif source == :wiod
-        download_wiod(storage_folder; years=years,
-                      overwrite_existing=overwrite_existing, kwargs...)
+        download_wiod(folder; years=years,
+                      overwrite=overwrite, kwargs...)
     elseif source == :exiobase3
-        download_exiobase3(storage_folder; years=years,
-                           overwrite_existing=overwrite_existing, kwargs...)
-    elseif source == :eora26
-        download_eora26(storage_folder; email=something(email, ""),
-                        password=something(password, ""), years=years,
-                        overwrite_existing=overwrite_existing, kwargs...)
+        download_exiobase3(folder; years=years,
+                           overwrite=overwrite, kwargs...)
     elseif source == :gloria
-        download_gloria(storage_folder; years=years,
-                        overwrite_existing=overwrite_existing, kwargs...)
+        download_gloria(folder; years=years,
+                        overwrite=overwrite, kwargs...)
     else
         throw(ArgumentError("unknown source :$source; see list_io_sources()"))
     end

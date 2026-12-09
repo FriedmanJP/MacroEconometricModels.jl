@@ -24,7 +24,7 @@ function _cf21_fixtures(rng)
                                      nothing, nothing, H, "demand")
     rule = rate_peg_rule(H; outcomes=[:infl, :ygap], instruments=[:rate])
     pc = MEM._suppress_warnings() do
-        policy_counterfactual(base, ce, rule)
+        counterfactual_rule(base, ce, rule)
     end
     loss = policy_loss([:infl, :ygap], H; lambda=[1.0, 0.25])
     po = MEM._suppress_warnings() do

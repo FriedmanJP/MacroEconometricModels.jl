@@ -87,7 +87,7 @@ _backward_J(n, rho) = [t >= s ? rho^(t - s) : 0.0 for t in 1:n, s in 1:n]
         @test snorm_at(0.0) >= snorm_at(0.4) >= snorm_at(0.8) - 1e-14
     end
 
-    @testset "behavioral(ce)" begin
+    @testset "apply_behavioral(ce)" begin
         H = 6
         Jx = _fisher_J(H, 1.5)
         Jz = _backward_J(H, 0.5)
@@ -97,7 +97,7 @@ _backward_J(n, rho) = [t >= s ? rho^(t - s) : 0.0 for t in 1:n, s in 1:n]
                                  Theta_x=[Jx], Theta_z=[Jz],
                                  Theta_x_draws=[Dx], Theta_z_draws=[Dz],
                                  source=:dsge)
-        bc = behavioral(ce; m=0.8, theta=0.3)
+        bc = apply_behavioral(ce; m=0.8, theta=0.3)
         @test bc isa PolicyCausalEffects{Float64}
         @test bc.Theta_x[1] ≈ sticky_expectations(cognitive_discounting(Jx, 0.8), 0.3) atol = 1e-12
         @test bc.Theta_x_draws[1][:, :, 2] ≈
@@ -106,7 +106,7 @@ _backward_J(n, rho) = [t >= s ? rho^(t - s) : 0.0 for t in 1:n, s in 1:n]
         @test occursin("0.3", bc.shock_labels[1])
         @test bc.source == :dsge
 
-        bc_ri = behavioral(ce; m=0.8, theta=0.2, ri_gain=0.45, ri_rho=0.75)
+        bc_ri = apply_behavioral(ce; m=0.8, theta=0.2, ri_gain=0.45, ri_rho=0.75)
         @test bc_ri isa PolicyCausalEffects{Float64}
         @test bc_ri.Theta_x[1] ≈ rational_inattention_jacobian(
             sticky_expectations(cognitive_discounting(Jx, 0.8), 0.2), 0.45; mode=:gain, rho_news=0.75) atol = 1e-12
@@ -116,14 +116,14 @@ _backward_J(n, rho) = [t >= s ? rho^(t - s) : 0.0 for t in 1:n, s in 1:n]
         @test occursin("G_RI=0.45", bc_ri.shock_labels[1])
         @test occursin("ρ_RI=0.75", bc_ri.shock_labels[1])
 
-        bc_ri_only = behavioral(ce; ri_gain=1.0)
+        bc_ri_only = apply_behavioral(ce; ri_gain=1.0)
         @test bc_ri_only.Theta_x[1] ≈ Jx atol = 1e-12
         @test bc_ri_only.Theta_z[1] ≈ Jz atol = 1e-12
 
         # thin containers must not be behavioralized
         thin = PolicyCausalEffects(outcomes=[:pi], Theta_x=[ones(6, 2)])
         err = try
-            behavioral(thin; m=0.9)
+            apply_behavioral(thin; m=0.9)
             nothing
         catch e
             e
@@ -225,15 +225,13 @@ _backward_J(n, rho) = [t >= s ? rho^(t - s) : 0.0 for t in 1:n, s in 1:n]
         @test_throws ArgumentError apply_information(JF, mb_sol; block=0)
         @test_throws ArgumentError apply_information(JF, mb_sol; block=3)
 
-        # 4. behavioral(ce, info) & apply_behavioral(ce, info)
+        # 4. apply_behavioral(ce, info)
         ce_info = PolicyCausalEffects(
             outcomes=[:pi], instruments=[:i],
             Theta_x=[JF], Theta_z=[JB], source=:dsge,
         )
         ce_sh = apply_behavioral(ce_info, ch_cap)
-        ce_sh2 = behavioral(ce_info, ch_cap)
         @test ce_sh.Theta_x[1] ≈ J_sh atol = 1e-12
-        @test ce_sh2.Theta_x[1] ≈ J_sh atol = 1e-12
         @test ce_sh.Theta_z[1] ≈ apply_information(JB, ch_cap) atol = 1e-12
 
         ce_mb = apply_behavioral(ce_info, mb_sol)
@@ -255,7 +253,7 @@ _backward_J(n, rho) = [t >= s ? rho^(t - s) : 0.0 for t in 1:n, s in 1:n]
         ce_small = PolicyCausalEffects(outcomes=[:pi], instruments=[:i],
                                        Theta_x=[_fisher_J(4, 1.5)], Theta_z=[_backward_J(4, 0.5)],
                                        source=:dsge)
-        @test_throws ArgumentError behavioral(ce_small; ri_gain=1.2)
-        @test_throws ArgumentError behavioral(ce_small; ri_gain=0.5, ri_rho=-0.1)
+        @test_throws ArgumentError apply_behavioral(ce_small; ri_gain=1.2)
+        @test_throws ArgumentError apply_behavioral(ce_small; ri_gain=0.5, ri_rho=-0.1)
     end
 end

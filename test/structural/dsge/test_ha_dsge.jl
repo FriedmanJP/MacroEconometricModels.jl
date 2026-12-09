@@ -1247,7 +1247,7 @@ end
         K_init=10.0, r_bounds=(-0.02, 0.04), max_iter=60, tol=1e-3)
 
     # simulate_panel
-    panel = MacroEconometricModels.simulate_panel(ss; N_agents=100, T_periods=50,
+    panel = MacroEconometricModels.simulate_panel(ss; N_agents=100, n_periods=50,
         rng=Random.Xoshiro(42))
     @test size(panel) == (100, 50)
     @test all(panel .>= 0)
@@ -1258,7 +1258,7 @@ end
     @test mean_assets > 0
 
     # inequality_irf (using steady state directly — simplified)
-    ineq = MacroEconometricModels.inequality_irf(ss; T_periods=20)
+    ineq = MacroEconometricModels.inequality_irf(ss; n_periods=20)
     @test haskey(ineq, :gini)
     @test haskey(ineq, :p50)
     @test haskey(ineq, :p90)
@@ -1695,7 +1695,7 @@ end
             _VFI_HUG_SS, Dict(:K => [0.0, 0.95, 0.0]), Dict(:K => 0.99),
             _VFI_HUG_SPEC, true, 1)
         err = try
-            den_haan_test(ks_h); nothing
+            test_den_haan(ks_h); nothing
         catch e
             sprint(showerror, e)
         end
@@ -2246,15 +2246,15 @@ end
 
     # Validation guards
     @test_throws ArgumentError estimate_dsge_bayes(spec_h, sim_h, th0_h;
-        priors=priors_h, observables=[:r], method=:smc, n_chains=2, n_smc=6, ha_kwargs=ha_kw)
+        priors=priors_h, observables=[:r], method=:smc, n_chains=2, n_draws=6, ha_kwargs=ha_kw)
     @test_throws ArgumentError estimate_dsge_bayes(spec_h, sim_h, th0_h;
-        priors=priors_h, observables=[:r], method=:mh, n_blocks=2, n_draws=4, burnin=1, ha_kwargs=ha_kw)
+        priors=priors_h, observables=[:r], method=:rwmh, n_blocks=2, n_draws=4, burnin=1, ha_kwargs=ha_kw)
 
     # Multi-chain HA RWMH
     res_ha_mc = MacroEconometricModels._suppress_warnings() do
         estimate_dsge_bayes(spec_h, sim_h, th0_h;
             priors=priors_h, observables=[:r], measurement_error=[0.01],
-            method=:mh, n_draws=6, burnin=2, n_chains=2, ha_kwargs=ha_kw,
+            method=:rwmh, n_draws=6, burnin=2, n_chains=2, ha_kwargs=ha_kw,
             rng=Random.Xoshiro(94831))
     end
     @test res_ha_mc.n_chains == 2
@@ -2264,7 +2264,7 @@ end
     res_ha_smc = MacroEconometricModels._suppress_warnings() do
         estimate_dsge_bayes(spec_h, sim_h, th0_h;
             priors=priors_h, observables=[:r], measurement_error=[0.01],
-            method=:smc, n_smc=6, n_mh_steps=1, n_blocks=2, ha_kwargs=ha_kw,
+            method=:smc, n_draws=6, n_mh_steps=1, n_blocks=2, ha_kwargs=ha_kw,
             rng=Random.Xoshiro(94832))
     end
     @test isfinite(res_ha_smc.log_marginal_likelihood)

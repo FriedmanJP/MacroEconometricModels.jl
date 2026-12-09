@@ -9,14 +9,14 @@ using MacroEconometricModels: _parse_csv_io
     io = _parse_csv_io(csv; n_sectors=2, n_fd=1)
     @test io.x ≈ [1000.0, 2000.0]
 
-    # parse_io dispatches .csv to the in-core parser
-    io_disp = parse_io(csv; source=:oecd, n_sectors=2, n_fd=1)
+    # parse_io dispatches .csv to the in-core parser (default source=:generic)
+    io_disp = parse_io(csv; n_sectors=2, n_fd=1)
     @test io_disp.x ≈ [1000.0, 2000.0]
 
     # parsing a .zip without ZipFile loaded errors helpfully
     z = joinpath(dir, "x.zip"); touch(z)
     err = try
-        parse_io(z; source=:oecd)
+        parse_io(z; source=:generic)
     catch e
         e
     end
@@ -40,5 +40,19 @@ using MacroEconometricModels: _parse_csv_io
     @test _parse_csv_io(tsv; n_sectors=2, delim='\t').x ≈ [1000.0, 2000.0]
 
     # unsupported extension
-    @test_throws ArgumentError parse_io(joinpath(dir, "x.foo"); source=:oecd)
+    @test_throws ArgumentError parse_io(joinpath(dir, "x.foo"); source=:generic)
+
+    # source=:icio dispatches directly to parse_icio (API-05)
+    icio_csv = joinpath(dir, "ICIO2023_2020.csv")
+    write(icio_csv, """
+    ,USA_A,USA_B,USA_HFCE,OUT
+    USA_A,10,20,70,100
+    USA_B,30,10,60,100
+    VA,60,70,0,130
+    OUT,100,100,130,330
+    """)
+    io_icio = parse_io(icio_csv; source=:icio, check=true)
+    @test io_icio.source == "OECD ICIO"
+    @test io_icio.year == 2020
+    @test io_icio.x ≈ [100.0, 100.0]
 end

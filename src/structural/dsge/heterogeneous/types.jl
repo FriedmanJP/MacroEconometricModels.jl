@@ -868,7 +868,7 @@ Fields:
 - `bounds::Tuple{T,T}` — reference interval
 - `converged::Bool` — `true` iff every income state's `λ` solve converged
 
-See [`fit_winberry`](@ref), [`winberry_moments`](@ref), [`winberry_histogram`](@ref).
+See [`estimate_winberry`](@ref), [`winberry_moments`](@ref), [`winberry_histogram`](@ref).
 """
 struct WinberryFamily{T<:AbstractFloat}
     densities::Vector{ParametricDensity{T}}
@@ -916,7 +916,7 @@ The `parametric` field is a trailing **keyword** on the constructor
 (`HASteadyState{T}(…11 positional…; parametric=nothing)`), so existing
 positional call sites are unaffected.
 """
-struct HASteadyState{T<:AbstractFloat}
+struct HASteadyState{T<:AbstractFloat} <: AbstractSteadyState
     policies::Dict{Symbol,Array{T}}
     distribution::Array{T}
     value_fn::Array{T}

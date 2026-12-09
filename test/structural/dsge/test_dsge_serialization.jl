@@ -306,7 +306,7 @@ end
     spec = _dser04_ar1()
     shocks = zeros(30, 1); shocks[1, 1] = 1.0
     pf = _suppress_warnings() do
-        solve(spec; method=:perfect_foresight, T_periods=30, shock_path=shocks)
+        solve(spec; method=:perfect_foresight, n_periods=30, shock_path=shocks)
     end
     @test pf isa PerfectForesightPath
     pf2 = _roundtrip(pf)
@@ -343,7 +343,7 @@ end
         @test r2.A == A && r2.B == B && r2.C == C && r2.D == D
 
         shock_path = zeros(20, 1); shock_path[1, 1] = -2.0
-        osol = occbin_solve(spec, constraint; shock_path=shock_path, nperiods=20)
+        osol = occbin_solve(spec, constraint; shock_path=shock_path, n_periods=20)
         @test osol isa OccBinSolution
         o2 = _roundtrip(osol)
         @test o2.linear_path == osol.linear_path
@@ -352,7 +352,7 @@ end
         @test length(o2.constraints) == length(osol.constraints)
         @test o2.constraints[1].variable == osol.constraints[1].variable
 
-        oirf = occbin_irf(spec, constraint, 1, 20; magnitude=-2.0)
+        oirf = occbin_irf(spec, constraint, 1, 20; shock_size=-2.0)
         @test oirf isa OccBinIRF
         i2 = _roundtrip(oirf)
         @test i2.linear == oirf.linear && i2.piecewise == oirf.piecewise
@@ -398,7 +398,7 @@ end
     Z, d, H = _MEM._build_observation_equation(sol.spec, [:y], nothing)
     ss = _MEM._build_state_space(sol, Z, d, H)
     data_dev = Matrix{Float64}(sim' .- sol.spec.steady_state)
-    sm = dsge_smoother(ss, data_dev)
+    sm = smoother(ss, Matrix(data_dev'))
     @test sm isa KalmanSmootherResult
     sm2 = _roundtrip(sm)
     @test sm2.smoothed_states == sm.smoothed_states
@@ -668,7 +668,7 @@ end
         priors = Dict(:ρ => Beta(2, 2))
         estimate_dsge_bayes(spec, sim, [0.5];
             priors=priors, method=:smc, observables=[:y],
-            n_smc=30, n_mh_steps=1, ess_target=0.5,
+            n_draws=30, n_mh_steps=1, ess_target=0.5,
             measurement_error=[0.01],
             rng=Xoshiro(7631))
     end
@@ -683,12 +683,12 @@ end
     @test marginal_likelihood(b2) == marginal_likelihood(b)
     @test bayes_factor(b2, b2) == 0.0
     @test prior_posterior_table(b2) == prior_posterior_table(b)
-    @test trace(b2, :ρ) == trace(b, :ρ)
+    @test mcmc_trace(b2, :ρ) == mcmc_trace(b, :ρ)
     @test sprint(show, b2) == sprint(show, b)
 
     rng = Xoshiro(1)
-    @test posterior_predictive(b2, 5; T_periods=8, rng=Xoshiro(1)) ==
-          posterior_predictive(b, 5; T_periods=8, rng=Xoshiro(1))
+    @test posterior_predictive(b2, 5; n_periods=8, rng=Xoshiro(1)) ==
+          posterior_predictive(b, 5; n_periods=8, rng=Xoshiro(1))
 
     d1 = mcmc_diagnostics(b)
     d2 = mcmc_diagnostics(b2)
@@ -731,7 +731,7 @@ end
 
         bp = estimate_dsge_bayes(spec, data_obs, θ0;
             priors=priors, method=:smc2, observables=[:y],
-            n_smc=8, n_particles=20, n_mh_steps=1, ess_target=0.5,
+            n_draws=8, n_particles=20, n_mh_steps=1, ess_target=0.5,
             measurement_error=[0.005],
             solver=:perturbation, solver_kwargs=(order=2,),
             rng=Xoshiro(7632))
@@ -743,7 +743,7 @@ end
 
         bj = estimate_dsge_bayes(spec, data_obs, θ0;
             priors=priors, method=:smc2, observables=[:y],
-            n_smc=8, n_particles=20, n_mh_steps=1, ess_target=0.5,
+            n_draws=8, n_particles=20, n_mh_steps=1, ess_target=0.5,
             measurement_error=[0.005],
             solver=:projection, solver_kwargs=(degree=3, scale=5.0),
             rng=Xoshiro(7633))
@@ -763,7 +763,7 @@ end
         priors = Dict(:ρ => Beta(2, 2))
 
         bpf = estimate_dsge_bayes(spec, y_level, [0.5];
-            priors=priors, method=:mh, n_draws=40, burnin=10,
+            priors=priors, method=:rwmh, n_draws=40, burnin=10,
             observables=[:y], prefilter=:linear_detrend,
             warn_trends=false, rng=Xoshiro(7635))
         @test bpf.prefilter isa PrefilterSpec
@@ -773,7 +773,7 @@ end
         @test bpf2.prefilter.slopes == bpf.prefilter.slopes
 
         btr = estimate_dsge_bayes(spec, y_level, [0.5];
-            priors=priors, method=:mh, n_draws=40, burnin=10,
+            priors=priors, method=:rwmh, n_draws=40, burnin=10,
             observables=[:y],
             observation_trends=Dict(:y => (constant=0.5, linear=0.01)),
             warn_trends=false, rng=Xoshiro(7636))
@@ -1647,7 +1647,7 @@ end
         @test plot_result(ss2) isa PlotOutput
 
         Z = [m.Z * (1 + 0.02 * 0.5^(n - 1)) for n in 1:8]
-        tr = ct_mit_shock(m, ss, Z; dt=0.5, max_iter=40, tol=1e-4, relax=0.5)
+        tr = ct_mit_shock(m, ss, Z; dt=0.5, max_iter=40, tol=1e-4, damping=0.5)
         tr2 = _assert_roundtrip(tr)
         @test tr2.K == tr.K && tr2.r == tr.r
         @test plot_result(tr2) isa PlotOutput
@@ -1820,10 +1820,10 @@ end
     @test v2.coefficients == v1.coefficients
     shocks = zeros(20, 1); shocks[1, 1] = 1.0
     pf1 = _suppress_warnings() do
-        solve(ar1; method=:perfect_foresight, T_periods=20, shock_path=shocks)
+        solve(ar1; method=:perfect_foresight, n_periods=20, shock_path=shocks)
     end
     pf2 = _suppress_warnings() do
-        solve(ar1b; method=:perfect_foresight, T_periods=20, shock_path=shocks)
+        solve(ar1b; method=:perfect_foresight, n_periods=20, shock_path=shocks)
     end
     @test pf1.converged && pf2.converged
     # Round-trip-vs-original solve agreement at solver precision: Newton abstol is
@@ -1841,9 +1841,9 @@ end
     nk2 = _roundtrip(nk)
     cons = parse_constraint(:(i[t] >= 0), nk)
     shock_path = zeros(16, 1); shock_path[1, 1] = -2.0
-    o1 = occbin_solve(nk, cons; shock_path=shock_path, nperiods=16)
+    o1 = occbin_solve(nk, cons; shock_path=shock_path, n_periods=16)
     o2 = occbin_solve(nk2, parse_constraint(:(i[t] >= 0), nk2);
-                      shock_path=shock_path, nperiods=16)
+                      shock_path=shock_path, n_periods=16)
     @test o2.piecewise_path ≈ o1.piecewise_path atol=1e-8
 end
 
@@ -1938,7 +1938,7 @@ end
 
 @testset "DSER-12 ABCDSystem round-trip (#909)" begin
     sol = solve(_dser04_rbc(); method=:gensys)
-    sys = abcd_representation(sol)
+    sys = to_abcd(sol)
     @test sys isa ABCDSystem
     @test haskey(_MEM._SERIALIZABLE_TYPES, "ABCDSystem")
     @test _from_serializable_is_generic(ABCDSystem)
@@ -1962,7 +1962,7 @@ end
 
 @testset "DSER-12 InvertibilityResult & InnovationsRepresentation round-trip (#910, #911)" begin
     sys_sq = ABCDSystem([0.5;;], [1.0;;], [0.2;;], [1.0;;])
-    inv_sq = poor_mans_invertibility(sys_sq)
+    inv_sq = check_invertibility(sys_sq)
     @test inv_sq isa InvertibilityResult
     @test !isempty(inv_sq.var_lag_matrices)
     @test haskey(_MEM._SERIALIZABLE_TYPES, "InvertibilityResult")
@@ -1972,7 +1972,7 @@ end
     @test inv_sq2.var_lag_matrices == inv_sq.var_lag_matrices
 
     sys_tall = ABCDSystem([0.5;;], [1.0;;], [1.0; 0.3;;], [1.0; 0.0;;])
-    inv_tall = poor_mans_invertibility(sys_tall)
+    inv_tall = check_invertibility(sys_tall)
     @test inv_tall isa InvertibilityResult
     @test isempty(inv_tall.var_lag_matrices)
     inv_tall2 = _assert_roundtrip(inv_tall)
@@ -2136,7 +2136,7 @@ end
     res_mc = _suppress_warnings() do
         estimate_dsge_bayes(spec_mc, Y_mc, Dict(:rho => 0.7);
             priors=Dict(:rho => Beta(6, 2)), observables=[:y],
-            measurement_error=[0.02], method=:mh,
+            measurement_error=[0.02], method=:rwmh,
             n_draws=40, burnin=15, n_chains=2, seed=94821)
     end
     @test res_mc.n_chains == 2
@@ -2177,7 +2177,7 @@ end
     @test sol_sims_rt.K_gain == sol_sims1.K_gain
 
     # DynamicRISolution (Afrouzi-Yang transition) round-trip
-    dyn_ri = solve_ri_transition(sol_sims1.problem, 2.0 .* sol_sims1.Sigma_prior; T_path=8)
+    dyn_ri = solve_ri_transition(sol_sims1.problem, 2.0 .* sol_sims1.Sigma_prior; n_periods=8)
     @test dyn_ri isa DynamicRISolution
     dyn_ri_rt = _roundtrip(dyn_ri)
     @test dyn_ri_rt isa DynamicRISolution

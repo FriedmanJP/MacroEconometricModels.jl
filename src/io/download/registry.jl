@@ -8,7 +8,7 @@
 
 "Catalog of downloadable IO/MRIO sources. Per-version URL tables live in `sources.jl`."
 const IO_SOURCES = Dict{Symbol,NamedTuple}(
-    :oecd => (name="OECD ICIO", needs_credentials=false,
+    :icio => (name="OECD ICIO", needs_credentials=false,
               versions=["v2016", "v2018", "v2021", "v2023"],
               note="Inter-Country Input-Output tables; fixed per-version URLs."),
     :wiod => (name="WIOD 2013", needs_credentials=false,
@@ -17,9 +17,6 @@ const IO_SOURCES = Dict{Symbol,NamedTuple}(
     :exiobase3 => (name="EXIOBASE 3", needs_credentials=false,
               versions=["3.8.2"],
               note="Zenodo-hosted; record page scraped for IOT_YYYY_{pxp,ixi}.zip."),
-    :eora26 => (name="EORA26", needs_credentials=true,
-              versions=["26"],
-              note="Requires worldmrio.com account (email/password)."),
     :gloria => (name="GLORIA", needs_credentials=false,
               versions=["053"],
               note="Global Resource Input-Output Assessment; fixed URL set."),

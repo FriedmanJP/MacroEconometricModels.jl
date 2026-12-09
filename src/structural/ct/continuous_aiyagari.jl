@@ -92,7 +92,7 @@ Stationary equilibrium of a continuous-time Aiyagari model.
 - `A` — sparse infinitesimal generator (`2I × 2I`)
 - `converged` — HJB and equilibrium convergence flag
 """
-struct CTSteadyState{T<:AbstractFloat}
+struct CTSteadyState{T<:AbstractFloat} <: AbstractSteadyState
     r::T
     w::T
     K::T
@@ -353,7 +353,7 @@ end
 
 """
     ct_mit_shock(m::CTAiyagari, ss0::CTSteadyState, Z_path; dt=0.25, max_iter=300,
-                 tol=1e-6, relax=0.3) → CTTransition
+                 tol=1e-6, damping=0.3) → CTTransition
 
 Compute the perfect-foresight transition after an unanticipated aggregate TFP shock. The
 economy begins at the initial steady state `ss0` (distribution `g_0 = ss0.g`) and, given
@@ -365,16 +365,16 @@ state is `ss0`), converges back to `ss0`. The algorithm shoots on the capital pa
 3. Solve the KFE **forward** from `g(·,0) = ss0.g` using the time-`t` generators (implicit).
 4. Update `K_t = ∫ a g_t` by relaxation until the path converges.
 
-`K_0` is pinned by the initial distribution. `dt` is the time step, `relax ∈ (0,1]` the
+`K_0` is pinned by the initial distribution. `dt` is the time step, `damping ∈ (0,1]` the
 damping on the capital-path update.
 """
 function ct_mit_shock(m::CTAiyagari{T}, ss0::CTSteadyState{T}, Z_path::AbstractVector;
                        dt::Real=0.25, max_iter::Int=300, tol::Real=1e-6,
-                       relax::Real=0.3) where {T<:AbstractFloat}
+                       damping::Real=0.3) where {T<:AbstractFloat}
     Np1 = length(Z_path)          # number of time points (N+1)
     N = Np1 - 1
     Z = collect(T, Z_path)
-    dt_T = T(dt); relax_T = T(relax)
+    dt_T = T(dt); relax_T = T(damping)
     a = ss0.a; da = a[2] - a[1]; I = m.I; L = ss0.L
     Aswitch = _ct_aswitch(m)
     avec = vcat(a, a)             # asset value per state index (column-major (a,z))

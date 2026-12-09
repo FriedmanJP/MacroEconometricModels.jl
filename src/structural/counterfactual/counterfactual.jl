@@ -103,10 +103,10 @@ function _mw_assemble(base::BaselinePath{T}, ce::PolicyCausalEffects{T},
 end
 
 """
-    policy_counterfactual(base::BaselinePath, ce::PolicyCausalEffects,
-                          rule::PolicyRule; method=:auto, draws=:auto,
-                          baseline_draws=:fixed, quantiles=(0.16, 0.5, 0.84),
-                          spanned_tol=0.05) -> PolicyCounterfactual
+    counterfactual_rule(base::BaselinePath, ce::PolicyCausalEffects,
+                        rule::PolicyRule; method=:auto, draws=:auto,
+                        baseline_draws=:fixed, quantiles=(0.16, 0.5, 0.84),
+                        spanned_tol=0.05) -> PolicyCounterfactual
 
 McKay–Wolf rule counterfactual: find the date-0 policy-shock vector
 
@@ -139,7 +139,7 @@ Existence caveat: the construction assumes the counterfactual rule induces a
 unique equilibrium (MW Assumption 2); a huge `rel_residual` in the *square*
 case signals non-existence — it is surfaced, not crashed on.
 """
-function policy_counterfactual(base::BaselinePath{T}, ce::PolicyCausalEffects{T},
+function counterfactual_rule(base::BaselinePath{T}, ce::PolicyCausalEffects{T},
                                rule::PolicyRule{T};
                                method::Symbol=:auto,
                                draws::Symbol=:auto,

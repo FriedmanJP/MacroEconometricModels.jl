@@ -9,10 +9,9 @@ Public API for Bayesian DSGE estimation and posterior analysis functions.
 
 Provides:
 - `estimate_dsge_bayes` — main estimation entry point (SMC, SMC², RWMH)
-- `posterior_mode` — posterior mode + Laplace marginal likelihood + RWMH proposal seed
+- `estimate_mode` — posterior mode + Laplace marginal likelihood + RWMH proposal seed
 - `posterior_summary` — posterior mean, median, std, credible intervals
-- `marginal_likelihood` — log marginal likelihood accessor
-- `bridge_sampling_ml` — bridge sampling log marginal likelihood (Meng & Wong 1996)
+- `marginal_likelihood` — log marginal likelihood (`method=:stored` or `:bridge`)
 - `bayes_factor` — log Bayes factor between two models
 - `prior_posterior_table` — prior vs posterior comparison
 - `posterior_predictive` — simulate from posterior draws
@@ -211,15 +210,19 @@ function _require_estimable_spec(fn::Symbol, spec::_CompiledSpec)
     return nothing
 end
 
-"""Resolve omitted Bayes draw counts: RA (10000, 5000, 5000) vs HA (5000, 1000, 500)."""
-function _resolve_bayes_defaults(is_ha::Bool, n_draws, burnin, n_smc)
-    d = n_draws === nothing ? (is_ha ? 5000 : 10000) : Int(n_draws)
-    b = burnin === nothing ? (is_ha ? 1000 : 5000) : Int(burnin)
-    s = n_smc === nothing ? (is_ha ? 500 : 5000) : Int(n_smc)
-    return (n_draws=d, burnin=b, n_smc=s)
+"""Resolve omitted Bayes draw counts: RA (RWMH 10000/5000, SMC/SMC2 5000) vs HA (RWMH 5000/1000, SMC 500)."""
+function _resolve_bayes_defaults(is_ha::Bool, method::Symbol, n_draws, burnin)
+    if method === :smc || method === :smc2
+        d = n_draws === nothing ? (is_ha ? 500 : 5000) : Int(n_draws)
+        b = burnin === nothing ? 0 : Int(burnin)
+    else
+        d = n_draws === nothing ? (is_ha ? 5000 : 10000) : Int(n_draws)
+        b = burnin === nothing ? (is_ha ? 1000 : 5000) : Int(burnin)
+    end
+    return (n_draws=d, burnin=b)
 end
 
-function _dsge_bayes_manifest(; seed, method, n_particles, n_draws, n_smc, n_mh_steps,
+function _dsge_bayes_manifest(; seed, method, n_particles, n_draws, n_mh_steps,
                                burnin, ess_target, solver, solver_kwargs, theta0,
                                keep_burnin=false, transform=true, proposal=:adaptive,
                                rng=nothing, data=nothing, spec=nothing,
@@ -228,7 +231,6 @@ function _dsge_bayes_manifest(; seed, method, n_particles, n_draws, n_smc, n_mh_
         "method"         => String(method),
         "n_particles"    => Int(n_particles),
         "n_draws"        => Int(n_draws),
-        "n_smc"          => Int(n_smc),
         "n_mh_steps"     => Int(n_mh_steps),
         "burnin"         => Int(burnin),
         "ess_target"     => Float64(ess_target),
@@ -265,30 +267,28 @@ SMC², or Random-Walk Metropolis-Hastings (RWMH).
 
 # Keywords
 - `priors::Dict{Symbol,<:Distribution}` — prior distributions keyed by parameter name
-- `method::Symbol=:smc` — estimation method: `:smc`, `:smc2`, or `:mh`.
-  Representative-agent default is `:smc`. `HouseholdSystem` defaults to `:mh`
+- `method::Symbol=:smc` — estimation method: `:smc`, `:smc2`, or `:rwmh`.
+  Representative-agent default is `:smc`. `HouseholdSystem` defaults to `:rwmh`
   (RWMH) when `method` is omitted, so existing HA callers keep their sampler;
   pass `method=:smc` explicitly to run HA SMC. `:smc2` is not implemented for HA.
 - `observables::Vector{Symbol}=Symbol[]` — which endogenous variables are observed
   (default: all `spec.endog`)
-- `n_smc` — SMC particles (for `:smc` and `:smc2`). Default `5000` for
-  representative-agent specs and `500` for `HouseholdSystem` (HA SMC is a
-  full HA solve per particle).
-- `n_particles::Int=500` — number of PF particles (for `:smc2` only)
+- `n_draws` — number of outer SMC particles (for `:smc` and `:smc2`; default `5000`
+  for representative-agent specs and `500` for `HouseholdSystem`) or total draws
+  for `:rwmh` (including burnin; default `10000` for RA and `5000` for HA).
+- `n_particles::Int=500` — number of inner PF particles (for `:smc2` only)
 - `n_mh_steps::Int=1` — MH mutation steps per SMC stage
 - `n_blocks::Int=1` — number of randomized parameter blocks per SMC/SMC² mutation stage
   (Herbst & Schorfheide 2014 §3.3). When `n_blocks > 1`, parameters are randomly
   partitioned at each stage and mutated block-by-block using conditional covariance
   proposals `Σ_{b|-b}`, maintaining high acceptance in medium/large-scale DSGE models.
-- `n_draws` — total draws for `:mh` (including burnin). Default `10000` for
-  representative-agent specs and `5000` for `HouseholdSystem`.
-- `burnin` — burn-in draws discarded from `:mh` output; the posterior uses
+- `burnin` — burn-in draws discarded from `:rwmh` output; the posterior uses
   `n_draws - burnin`. Default `5000` (RA) / `1000` (HA).
-- `n_chains::Int=1` — number of independent RWMH chains run in parallel (`method=:mh` only);
+- `n_chains::Int=1` — number of independent RWMH chains run in parallel (`method=:rwmh` only);
   when `n_chains > 1`, draws are stacked vertically (`n_chains * retained` rows) and
   [`mcmc_diagnostics`](@ref) computes true multi-chain split-R̂ and ESS across `2 * n_chains`
   half-chains.
-- `keep_burnin::Bool=false` — if true, retain the full `:mh` chain (e.g. for trace plots)
+- `keep_burnin::Bool=false` — if true, retain the full `:rwmh` chain (e.g. for trace plots)
 - `ess_target::Float64=0.5` — target ESS fraction for adaptive tempering
 - `measurement_error::Union{Nothing,Symbol,Vector{<:Real}}=nothing` — measurement error SDs;
   `nothing` means zero ME (requires `n_obs ≤ n_shocks`, else a `StochasticSingularityError`
@@ -303,7 +303,7 @@ SMC², or Random-Walk Metropolis-Hastings (RWMH).
   `Real`/`Symbol` (linear term), a `NamedTuple` of `constant`/`linear`/`quadratic`, or a
   tuple read in that order. `Symbol` coefficients name **declared model parameters** and are
   therefore estimated whenever they are given a prior (Dynare's `observation_trends`).
-  Estimated (symbolic) trends require a Kalman method (`:smc`/`:mh`).
+  Estimated (symbolic) trends require a Kalman method (`:smc`/`:rwmh`).
 - `warn_trends::Bool=true` — emit the [`detect_trend`](@ref) guidance warning when strongly
   trending observables are estimated with no prefilter and no observation trends
 - `likelihood::Symbol=:auto` — likelihood evaluation method (currently auto = Kalman)
@@ -326,13 +326,13 @@ SMC², or Random-Walk Metropolis-Hastings (RWMH).
   default is deliberately small: informative likelihoods legitimately take small first steps
   (e.g. ~1e-8), so this only trips on genuine numerical degeneracy (the bisection returning
   ~1e-12); `max_stages` is the primary loop bound
-- `proposal::Symbol=:adaptive` — RWMH proposal initialization (`:mh` only). `:adaptive`
+- `proposal::Symbol=:adaptive` — RWMH proposal initialization (`:rwmh` only). `:adaptive`
   keeps the current behavior (identity proposal, adapted along the chain). `:mode` first
-  runs [`posterior_mode`](@ref) and seeds the chain at the mode with proposal covariance
+  runs [`estimate_mode`](@ref) and seeds the chain at the mode with proposal covariance
   `c²·H⁻¹` where `c = 2.38/√d` (Roberts & Rosenthal 2001 optimal scaling) and `H` is the
   negative-log-posterior Hessian at the mode.
 - `transform::Bool=true` — RWMH walks in the prior-transformed unconstrained space
-  (`:mh` only): log for positive supports, logit for bounded intervals, with the
+  (`:rwmh` only): log for positive supports, logit for bounded intervals, with the
   log-Jacobian added to the target so the θ-space posterior is preserved. No proposal
   is ever wasted outside the parameter support. `transform=false` restores the
   natural-space walk.
@@ -390,7 +390,6 @@ function estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
                               priors::Dict{Symbol,<:Distribution},
                               method::Union{Symbol,Nothing}=nothing,
                               observables::Vector{Symbol}=Symbol[],
-                              n_smc::Union{Nothing,Int}=nothing,
                               n_particles::Int=500,
                               n_mh_steps::Int=1,
                               n_blocks::Int=1,
@@ -433,8 +432,8 @@ function estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
             "estimation is out of scope (#651)."))
         # `method === nothing` is the omitted-keyword case: keep historical HA
         # RWMH. An explicit `method=:smc` requests HA SMC (#649).
-        ha_method_est = method === nothing ? :mh : method
-        defs = _resolve_bayes_defaults(true, n_draws, burnin, n_smc)
+        ha_method_est = method === nothing ? :rwmh : method
+        defs = _resolve_bayes_defaults(true, ha_method_est, n_draws, burnin)
         prefilter === :none || throw(ArgumentError(
             "estimate_dsge_bayes: `prefilter` is not supported for HA specs " *
             "(HA likelihood is built on the reduced SS; filter the data first)."))
@@ -455,7 +454,7 @@ function estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
         return _ha_estimate_dsge_bayes(spec, data, theta0;
             priors=priors, method=ha_method_est, observables=observables,
             n_draws=defs.n_draws, burnin=defs.burnin, n_chains=n_chains,
-            n_smc=defs.n_smc, n_mh_steps=n_mh_steps, n_blocks=n_blocks,
+            n_mh_steps=n_mh_steps, n_blocks=n_blocks,
             ess_target=ess_target, measurement_error=measurement_error,
             transform=transform,
             max_stages=max_stages, min_dphi=min_dphi, rng=rng, seed=seed, kwargs...)
@@ -463,12 +462,10 @@ function estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
 
     isempty(kwargs) || throw(ArgumentError(
         "estimate_dsge_bayes: unsupported keyword(s) for RA specs: $(join(keys(kwargs), ", "))"))
-    defs = _resolve_bayes_defaults(false, n_draws, burnin, n_smc)
+    method = method === nothing ? :smc : method
+    defs = _resolve_bayes_defaults(false, method, n_draws, burnin)
     n_draws = defs.n_draws
     burnin = defs.burnin
-    n_smc = defs.n_smc
-
-    method = method === nothing ? :smc : method
 
     # ── 1. Build DSGEPrior from priors dict (bounds inferred from support) ─
     prior = _build_bayes_prior(priors)
@@ -525,13 +522,13 @@ function estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
     end
 
     # ── 5. Validate method / proposal ────────────────────────────────────
-    if method ∉ (:smc, :smc2, :mh)
-        throw(ArgumentError("method must be :smc, :smc2, or :mh, got :$method"))
+    if method ∉ (:smc, :smc2, :rwmh)
+        throw(ArgumentError("method must be :smc, :smc2, or :rwmh, got :$method"))
     end
-    if method != :mh && n_chains > 1
-        throw(ArgumentError("n_chains > 1 is only supported for method=:mh, got method=:$method"))
+    if method != :rwmh && n_chains > 1
+        throw(ArgumentError("n_chains > 1 is only supported for method=:rwmh, got method=:$method"))
     end
-    if method == :mh && n_blocks > 1
+    if method == :rwmh && n_blocks > 1
         throw(ArgumentError("n_blocks > 1 is only supported for method=:smc and method=:smc2, got method=:$method"))
     end
     if proposal ∉ (:adaptive, :mode)
@@ -545,7 +542,7 @@ function estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
     if trends !== nothing && method == :smc2
         _has_estimated_terms(trends) && throw(ArgumentError(
             "observation_trends with parameter symbols $(_trend_param_symbols(trends)) " *
-            "requires a Kalman method (method=:smc or :mh); the :smc2 particle filter " *
+            "requires a Kalman method (method=:smc or :rwmh); the :smc2 particle filter " *
             "cannot re-evaluate the trend per draw. Fix the coefficients numerically or " *
             "switch method."))
         data_mat = data_mat .- _trend_matrix(trends, spec.param_values, size(data_mat, 2), T)
@@ -562,7 +559,7 @@ function estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
 
     # ── 6. Dispatch to sampler ───────────────────────────────────────────
     manifest = _dsge_bayes_manifest(; seed=seed, method=method,
-        n_particles=n_particles, n_draws=n_draws, n_smc=n_smc,
+        n_particles=n_particles, n_draws=n_draws,
         n_mh_steps=n_mh_steps, burnin=burnin, ess_target=ess_target,
         solver=solver, solver_kwargs=solver_kwargs, theta0=theta0_sorted,
         keep_burnin=keep_burnin, transform=transform, proposal=proposal,
@@ -576,7 +573,7 @@ function estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
 
     if method == :smc
         state = _smc_sample(spec, data_mat, param_names, prior, theta0_sorted;
-                             n_smc=n_smc, n_mh_steps=n_mh_steps,
+                             n_smc=n_draws, n_mh_steps=n_mh_steps,
                              ess_target=ess_target, n_blocks=n_blocks,
                              observables=observables,
                              measurement_error=measurement_error,
@@ -591,7 +588,7 @@ function estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
 
     elseif method == :smc2
         state = _smc2_sample(spec, data_mat, param_names, prior, theta0_sorted;
-                              n_smc=n_smc, n_particles=n_particles,
+                              n_smc=n_draws, n_particles=n_particles,
                               n_mh_steps=n_mh_steps, ess_target=ess_target,
                               n_blocks=n_blocks,
                               observables=observables,
@@ -606,15 +603,15 @@ function estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
                                             prefilter_spec, trends_record;
                                             manifest=manifest)
 
-    else  # :mh
+    else  # :rwmh
         theta_init = theta0_sorted
         init_proposal_cov = nothing
         if proposal == :mode
-            pm = posterior_mode(spec, data_mat, theta0_sorted;
-                                priors=priors, observables=observables,
-                                measurement_error=measurement_error,
-                                solver=solver, solver_kwargs=solver_kwargs,
-                                trends=trends)
+            pm = estimate_mode(spec, data_mat, theta0_sorted;
+                               priors=priors, observables=observables,
+                               measurement_error=measurement_error,
+                               solver=solver, solver_kwargs=solver_kwargs,
+                               trends=trends)
             c2 = T(2.38)^2 / T(length(param_names))
             init_proposal_cov = c2 .* pm.inv_hessian
             theta_init = pm.mode
@@ -722,13 +719,13 @@ end
 # =============================================================================
 
 """
-    posterior_mode(spec, data, θ0; priors, kwargs...) → PosteriorMode
+    estimate_mode(spec, data, θ0; priors, kwargs...) → PosteriorMode
 
 Find the posterior mode of a DSGE model by numerically maximizing
 `log p(θ|Y) ∝ log L(θ) + log π(θ)`, and compute the Laplace approximation of
 the log marginal likelihood plus the inverse Hessian at the mode (the
 asymptotic posterior covariance, usable as an RWMH proposal via
-`estimate_dsge_bayes(...; method=:mh, proposal=:mode)`).
+`estimate_dsge_bayes(...; method=:rwmh, proposal=:mode)`).
 
 Optimization runs in a prior-transformed unconstrained space by default
 (log for positive supports, logit for bounded intervals, via
@@ -779,19 +776,19 @@ the mode, and the Laplace log marginal likelihood.
 - Roberts, G. O. & Rosenthal, J. S. (2001). Optimal Scaling for Various
   Metropolis-Hastings Algorithms. *Statistical Science*, 16(4), 351-367.
 """
-function posterior_mode(spec::_CompiledSpec{T}, data::AbstractMatrix,
-                        theta0::Union{AbstractVector{<:Real},AbstractDict{Symbol,<:Real},NamedTuple};
-                        priors::Dict{Symbol,<:Distribution},
-                        observables::Vector{Symbol}=Symbol[],
-                        measurement_error=nothing,
-                        solver::Symbol=:gensys,
-                        solver_kwargs::NamedTuple=NamedTuple(),
-                        trends::Union{Nothing,ObservationTrends{T}}=nothing,
-                        transform::Bool=true,
-                        optimizer=:lbfgs,
-                        f_reltol::Real=default_abstol(T),
-                        max_iter::Int=500) where {T<:AbstractFloat}
-    _require_estimable_spec(:posterior_mode, spec)
+function estimate_mode(spec::_CompiledSpec{T}, data::AbstractMatrix,
+                       theta0::Union{AbstractVector{<:Real},AbstractDict{Symbol,<:Real},NamedTuple};
+                       priors::Dict{Symbol,<:Distribution},
+                       observables::Vector{Symbol}=Symbol[],
+                       measurement_error=nothing,
+                       solver::Symbol=:gensys,
+                       solver_kwargs::NamedTuple=NamedTuple(),
+                       trends::Union{Nothing,ObservationTrends{T}}=nothing,
+                       transform::Bool=true,
+                       optimizer=:lbfgs,
+                       f_reltol::Real=default_abstol(T),
+                       max_iter::Int=500) where {T<:AbstractFloat}
+    _require_estimable_spec(:estimate_mode, spec)
     prior = _build_bayes_prior(priors)
     param_names = prior.param_names
     d = length(param_names)
@@ -877,7 +874,7 @@ function posterior_mode(spec::_CompiledSpec{T}, data::AbstractMatrix,
         inv_H = Matrix{T}(robust_inv(Hh))
         laplace_log_ml = lpost_star + T(d) / 2 * log(T(2) * T(pi)) - logdet_safe(H) / 2
     else
-        @warn "posterior_mode: Hessian at the mode is not finite positive definite; " *
+        @warn "estimate_mode: Hessian at the mode is not finite positive definite; " *
               "Laplace log-ML set to NaN and inv_hessian falls back to a diagonal matrix"
         diag_fallback = ones(T, d)
         for i in 1:d
@@ -893,7 +890,7 @@ function posterior_mode(spec::_CompiledSpec{T}, data::AbstractMatrix,
     conv = res.converged
     iters = res.iterations
     if !conv
-        _warn_nonconvergence("posterior_mode", iters, max_iter; metric=res.minimum)
+        _warn_nonconvergence("estimate_mode", iters, max_iter; metric=res.minimum)
     end
 
     return PosteriorMode{T}(theta_star, inv_H, H, lpost_star, ll_star,
@@ -1313,23 +1310,48 @@ function posterior_summary(result::BayesianDSGE{T};
 end
 
 """
-    marginal_likelihood(result::BayesianDSGE) → T
+    marginal_likelihood(result::BayesianDSGE; method=:stored, proposal=:normal,
+                        df=5, n_proposal=0, max_iter=1000, tol=1e-10,
+                        threaded=true, rng=Random.default_rng(), seed=nothing) → T
 
 Return the log marginal likelihood (model evidence) from Bayesian estimation.
 
-For SMC methods, this is the normalizing-constant estimate from the adaptive
-tempering schedule (preferred when available). For RWMH (`:mh`), it is the
-Geweke (1999) modified harmonic mean (MHM) estimate computed from the
-post-burn-in draws — the Dynare standard — on the same additive scale as the
-SMC estimate. The MHM returns `NaN` (with a warning) when the chain is too
-short to form a usable estimate.
+When `method === :stored` (default), returns the stored log marginal likelihood:
+for SMC methods this is the normalizing-constant estimate from the adaptive
+tempering schedule, and for RWMH (`:rwmh`) it is the Geweke (1999) modified
+harmonic mean (MHM) estimate on the same additive scale.
+
+When `method === :bridge`, computes the Meng & Wong (1996) / Gronau et al. (2017)
+bridge sampling estimate from stored posterior draws in prior-transformed
+unconstrained space (`proposal` in `(:normal, :t)`).
 
 # References
 - Geweke, J. (1999). Using simulation methods for Bayesian econometric models.
   *Econometric Reviews*, 18(1), 1-73.
+- Meng, X.-L. & Wong, W. H. (1996). Simulating Ratios of Normalizing Constants
+  via a Simple Identity. *Statistica Sinica*, 6, 831-860.
+- Gronau, Q. F. et al. (2017). A Tutorial on Bridge Sampling.
+  *Journal of Mathematical Psychology*, 81, 80-97.
 """
-function marginal_likelihood(result::BayesianDSGE)
-    return result.log_marginal_likelihood
+function marginal_likelihood(result::BayesianDSGE{T};
+                             method::Symbol=:stored,
+                             proposal::Symbol=:normal,
+                             df::Real=5,
+                             n_proposal::Int=0,
+                             max_iter::Int=1000,
+                             tol::Real=1e-10,
+                             threaded::Bool=true,
+                             rng::AbstractRNG=Random.default_rng(),
+                             seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+    if method === :stored
+        return result.log_marginal_likelihood
+    elseif method === :bridge
+        return _bridge_sampling_ml(result; proposal=proposal, df=df,
+                                   n_proposal=n_proposal, max_iter=max_iter,
+                                   tol=tol, threaded=threaded, rng=rng, seed=seed)
+    else
+        throw(ArgumentError("marginal_likelihood: method must be :stored or :bridge, got :$method"))
+    end
 end
 
 """
@@ -1342,7 +1364,7 @@ A positive value favors model 1; negative favors model 2.
 Following Kass & Raftery (1995), `2 * log BF > 6` is strong evidence.
 
 Both marginal likelihoods must be on the same additive scale: SMC (tempering
-path) and `:mh` (Geweke MHM) estimates are comparable by construction, but
+path) and `:rwmh` (Geweke MHM) estimates are comparable by construction, but
 compare estimators consistently and prefer SMC when available.
 
 # References
@@ -1353,73 +1375,28 @@ function bayes_factor(r1::BayesianDSGE, r2::BayesianDSGE)
     return r1.log_marginal_likelihood - r2.log_marginal_likelihood
 end
 
-"""
-    bridge_sampling_ml(result::BayesianDSGE; proposal=:normal, df=5,
-                       n_proposal=0, max_iter=1000, tol=1e-10,
-                       rng=Random.default_rng()) → T
-
-Bridge sampling estimate of the log marginal likelihood from stored posterior
-draws (Meng & Wong 1996), using the optimal bridge function with the iterative
-implementation of Gronau et al. (2017).
-
-The estimator works in the **prior-transformed unconstrained space** (same
-[`ParameterTransform`](@ref) as [`posterior_mode`](@ref)): the posterior draws
-are mapped through the transform, a multivariate normal (or Student-t) proposal
-`g` is fitted to the first half of the transformed draws, and the bridge
-recursion
-
-```math
-r_{t+1} = \\frac{\\tfrac{1}{N_2}\\sum_j \\ell_{2,j} / (s_1 \\ell_{2,j} + s_2 r_t)}
-               {\\tfrac{1}{N_1}\\sum_i 1 / (s_1 \\ell_{1,i} + s_2 r_t)},
-\\qquad \\ell = \\frac{p(Y|\\theta)\\,\\pi(\\theta)\\,|J(\\phi)|}{g(\\phi)}
-```
-
-is iterated to convergence on the second half (`ℓ₁`) and fresh draws from `g`
-(`ℓ₂`); `log p̂(Y) = log r^*`. All averages run in shifted log space to avoid
-overflow. Bridge sampling is markedly more stable than the modified harmonic
-mean, whose importance weights can have infinite variance.
-
-Returns `NaN` with a warning when the chain is too short, the result carries no
-estimation data, too few proposal draws yield a finite posterior kernel, or the
-recursion fails to converge — never a silently wrong number. The additive
-constant convention matches the SMC tempering-path estimate, so the two are
-comparable via [`bayes_factor`](@ref).
-
-# Keywords
-- `proposal::Symbol=:normal` — proposal family: `:normal` or `:t` (Student-t)
-- `df::Real=5` — degrees of freedom for the `:t` proposal
-- `n_proposal::Int=0` — number of proposal draws (`0` → same as bridge half)
-- `max_iter::Int=1000` — maximum bridge iterations
-- `tol::Real=1e-10` — relative convergence tolerance on `r`
-- `rng::AbstractRNG` — random number generator for proposal draws
-
-# References
-- Meng, X.-L. & Wong, W. H. (1996). Simulating Ratios of Normalizing Constants
-  via a Simple Identity. *Statistica Sinica*, 6, 831-860.
-- Gronau, Q. F. et al. (2017). A Tutorial on Bridge Sampling.
-  *Journal of Mathematical Psychology*, 81, 80-97.
-"""
-function bridge_sampling_ml(result::BayesianDSGE{T};
-                            proposal::Symbol=:normal,
-                            df::Real=5,
-                            n_proposal::Int=0,
-                            max_iter::Int=1000,
-                            tol::Real=1e-10,
-                            threaded::Bool=true,
-                            rng::AbstractRNG=Random.default_rng(),
-                            seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+# Internal bridge sampling implementation (invoked via `marginal_likelihood(res; method=:bridge)`).
+function _bridge_sampling_ml(result::BayesianDSGE{T};
+                             proposal::Symbol=:normal,
+                             df::Real=5,
+                             n_proposal::Int=0,
+                             max_iter::Int=1000,
+                             tol::Real=1e-10,
+                             threaded::Bool=true,
+                             rng::AbstractRNG=Random.default_rng(),
+                             seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     proposal in (:normal, :t) ||
         throw(ArgumentError("proposal must be :normal or :t, got :$proposal"))
     N, d = size(result.theta_draws)
 
     if isempty(result.data)
-        @warn "bridge_sampling_ml: result carries no estimation data " *
+        @warn "marginal_likelihood(method=:bridge): result carries no estimation data " *
               "(hand-constructed result?); returning NaN"
         return T(NaN)
     end
     if N < max(20, 4 * d)
-        @warn "bridge_sampling_ml: chain too short (N=$N draws for d=$d " *
+        @warn "marginal_likelihood(method=:bridge): chain too short (N=$N draws for d=$d " *
               "parameters); returning NaN"
         return T(NaN)
     end
@@ -1436,7 +1413,7 @@ function bridge_sampling_ml(result::BayesianDSGE{T};
     if !all(finite_rows)
         keep = findall(finite_rows)
         length(keep) < max(20, 4 * d) &&
-            (@warn "bridge_sampling_ml: too few interior draws after transform"; return T(NaN))
+            (@warn "marginal_likelihood(method=:bridge): too few interior draws after transform"; return T(NaN))
         phi = phi[keep, :]
         N = length(keep)
     end
@@ -1497,7 +1474,7 @@ function bridge_sampling_ml(result::BayesianDSGE{T};
     _parallel_for(_eval_bridge_j!, n2; threaded=threaded)
     n2_finite = count(isfinite, l2)
     if n2_finite < max(10, n2 ÷ 20)
-        @warn "bridge_sampling_ml: only $n2_finite of $n2 proposal draws yield a " *
+        @warn "marginal_likelihood(method=:bridge): only $n2_finite of $n2 proposal draws yield a " *
               "finite posterior kernel; proposal too diffuse — returning NaN"
         return T(NaN)
     end
@@ -1527,7 +1504,7 @@ function bridge_sampling_ml(result::BayesianDSGE{T};
     end
 
     if !converged || !isfinite(r) || r <= 0
-        @warn "bridge_sampling_ml: bridge recursion did not converge in " *
+        @warn "marginal_likelihood(method=:bridge): bridge recursion did not converge in " *
               "$max_iter iterations; returning NaN"
         return T(NaN)
     end
@@ -1581,28 +1558,28 @@ end
 
 """
     posterior_predictive(result::BayesianDSGE{T}, n_sim::Int;
-                          T_periods::Int=100,
+                          n_periods::Int=100,
                           rng::AbstractRNG=Random.default_rng()) → Array{T,3}
 
 Simulate from the posterior predictive distribution.
 
 For `n_sim` randomly selected posterior draws, solves the model at those
-parameter values and simulates forward `T_periods` periods.
+parameter values and simulates forward `n_periods` periods.
 
 # Arguments
 - `result` — Bayesian estimation result
 - `n_sim` — number of simulated paths
 
 # Keywords
-- `T_periods::Int=100` — number of periods per simulation
+- `n_periods::Int=100` — number of periods per simulation
 - `rng::AbstractRNG` — random number generator
 - `seed::Union{Nothing,Integer}=nothing` — owns the RNG when given (`seed` wins over `rng`)
 
 # Returns
-`n_sim × T_periods × n_vars` array of simulated paths.
+`n_sim × n_periods × n_vars` array of simulated paths.
 """
 function posterior_predictive(result::BayesianDSGE{T}, n_sim::Int;
-                               T_periods::Int=100,
+                               n_periods::Int=100,
                                threaded::Bool=true,
                                seed::Union{Nothing,Integer}=nothing,
                                rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
@@ -1630,7 +1607,7 @@ function posterior_predictive(result::BayesianDSGE{T}, n_sim::Int;
             new_spec = compute_steady_state(new_spec)
             sol = solve(new_spec; method=:gensys)
             if is_determined(sol)
-                sim = simulate(sol, T_periods; rng=local_rng)  # T_periods × n_vars
+                sim = simulate(sol, n_periods; rng=local_rng)  # n_periods × n_vars
                 slots[s] = Matrix{T}(sim)
             end
         catch e
@@ -1647,8 +1624,8 @@ function posterior_predictive(result::BayesianDSGE{T}, n_sim::Int;
     n_dropped > 0 && @warn "posterior_predictive: dropped $(n_dropped)/$(n_sim) draws " *
         "($(round(100*n_dropped/n_sim; digits=1))%) that failed to solve."
 
-    # Stack into (n_valid × T_periods × n_vars); first dim is successful draws only.
-    paths = Array{T,3}(undef, n_valid, T_periods, n_vars)
+    # Stack into (n_valid × n_periods × n_vars); first dim is successful draws only.
+    paths = Array{T,3}(undef, n_valid, n_periods, n_vars)
     for s in 1:n_valid
         paths[s, :, :] = paths_list[s]
     end
@@ -1829,13 +1806,13 @@ function _predictive_stats_loop(spec::_CompiledSpec{T}, thetas::AbstractMatrix{T
 end
 
 """
-    prior_predictive(spec, priors; n_draws=500, T_periods=200,
+    prior_predictive(spec, priors; n_draws=500, n_periods=200,
                      observables=Symbol[], stats=nothing, solver=:gensys,
                      solver_kwargs=NamedTuple(), rng=Random.default_rng())
         → PriorPredictiveResult
 
 Prior predictive analysis (Geweke 2005): draw parameters from the prior, solve
-the model, simulate `T_periods` of observables, and record summary statistics
+the model, simulate `n_periods` of observables, and record summary statistics
 per draw — the implied *prior predictive distribution* of the statistics. Use
 this to check whether a prior implies economically absurd data **before**
 estimating.
@@ -1845,7 +1822,7 @@ a warning reports the skipped fraction when it exceeds 10%.
 
 # Keywords
 - `n_draws::Int=500` — prior draws
-- `T_periods::Int=200` — simulated periods per draw
+- `n_periods::Int=200` — simulated periods per draw
 - `observables::Vector{Symbol}=Symbol[]` — observables (default: all endogenous)
 - `stats=nothing` — statistic function `Y::Matrix → (names, values)` or
   `NamedTuple`; default: mean/variance/AR(1) per observable + cross-correlations
@@ -1855,7 +1832,7 @@ a warning reports the skipped fraction when it exceeds 10%.
 function prior_predictive(spec::_CompiledSpec{T},
                           priors::Dict{Symbol,<:Distribution};
                           n_draws::Int=500,
-                          T_periods::Int=200,
+                          n_periods::Int=200,
                           observables::Vector{Symbol}=Symbol[],
                           stats=nothing,
                           solver::Symbol=:gensys,
@@ -1890,7 +1867,7 @@ function prior_predictive(spec::_CompiledSpec{T},
     end
 
     stat_names, stats_mat, n_eff = _predictive_stats_loop(
-        spec, thetas, param_names, observables, T_periods, stats_fn,
+        spec, thetas, param_names, observables, n_periods, stats_fn,
         solver, solver_kwargs, rng; threaded=threaded)
 
     skipped = n_draws - n_eff
@@ -1901,7 +1878,7 @@ function prior_predictive(spec::_CompiledSpec{T},
     end
     n_eff == 0 && @warn "prior_predictive: no prior draw produced a valid simulation"
 
-    return PriorPredictiveResult{T}(stat_names, stats_mat, n_draws, n_eff, T_periods)
+    return PriorPredictiveResult{T}(stat_names, stats_mat, n_draws, n_eff, n_periods)
 end
 
 """
@@ -2449,15 +2426,14 @@ function reproduce(result::BayesianDSGE)
     m.seed === nothing && return _no_seed_report(m, "estimate_dsge_bayes(...; seed=N)")
     s = m.settings
     method_raw = Symbol(get(s, "method", String(result.method)))
-    est_method = method_raw === :rwmh ? :mh : method_raw
+    est_method = method_raw === :mh ? :rwmh : method_raw
     T = eltype(result.theta_draws)
     theta0 = Vector{T}(get(s, "theta0", vec(mean(result.theta_draws; dims=1))))
     priors = Dict{Symbol,Distribution}(
         result.priors.param_names[i] => result.priors.distributions[i]
         for i in eachindex(result.priors.param_names))
-    n_smc = Int(get(s, "n_smc", 500))
     n_mh_steps = Int(get(s, "n_mh_steps", 1))
-    n_draws = Int(get(s, "n_draws", size(result.theta_draws, 1)))
+    n_draws = Int(get(s, "n_draws", get(s, "n_smc", size(result.theta_draws, 1))))
     n_particles = Int(get(s, "n_particles", 500))
     burnin = Int(get(s, "burnin", 0))
     ess_target = Float64(get(s, "ess_target", 0.5))
@@ -2479,7 +2455,7 @@ function reproduce(result::BayesianDSGE)
         estimate_dsge_bayes(result.spec, result.data, theta0;
             priors=priors, method=est_method, observables=result.observables,
             measurement_error=result.measurement_error, seed=m.seed,
-            n_smc=n_smc, n_mh_steps=n_mh_steps, n_draws=n_draws,
+            n_mh_steps=n_mh_steps, n_draws=n_draws,
             n_particles=n_particles, burnin=burnin, ess_target=ess_target,
             n_blocks=n_blocks, n_chains=n_chains, transform=transform,
             proposal_scale=proposal_scale, adapt_interval=adapt_interval,
@@ -2488,7 +2464,7 @@ function reproduce(result::BayesianDSGE)
         estimate_dsge_bayes(result.spec, result.data, theta0;
             priors=priors, method=est_method, observables=result.observables,
             measurement_error=result.measurement_error, seed=m.seed,
-            n_smc=n_smc, n_mh_steps=n_mh_steps, n_draws=n_draws,
+            n_mh_steps=n_mh_steps, n_draws=n_draws,
             n_particles=n_particles, burnin=burnin, ess_target=ess_target,
             n_blocks=n_blocks, n_chains=n_chains,
             delayed_acceptance=delayed_acceptance, n_screen=n_screen,

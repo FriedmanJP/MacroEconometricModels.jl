@@ -512,7 +512,7 @@ end
         @test_throws MacroEconometricModels.StochasticSingularityError estimate_dsge_bayes(
             spec1c, data1, [0.5]; priors=Dict(:rho => Beta(2, 2)),
             method=:smc, observables=[:y, :k], measurement_error=nothing,
-            n_smc=20, rng=Random.Xoshiro(0))
+            n_draws=20, rng=Random.Xoshiro(0))
     end
 
     # (e) :auto scales per-observable to √(0.1·var) and warns (outside suppression).
@@ -1168,7 +1168,7 @@ end
     priors = Dict(:ρ => Uniform(0.0, 1.4))
     result = estimate_dsge_bayes(spec, data, [0.5];
         priors=priors, method=:smc, observables=[:y],
-        n_smc=200, n_mh_steps=1, rng=Random.Xoshiro(123))
+        n_draws=200, n_mh_steps=1, rng=Random.Xoshiro(123))
     @test result.n_lik_evals > 0
     @test result.n_failed_draws > 0
     @test occursin("Failed lik. evals", sprint(show, result))
@@ -1199,7 +1199,7 @@ end
     prior = MacroEconometricModels.DSGEPrior{Float64}([:ρ], [Uniform(0.0, 2.0)], [0.0], [2.0])
     post = BayesianDSGE{Float64}(td, zeros(n), [:ρ], prior, 0.0, :smc, 0.5,
         Float64[], Float64[], spec, sol, ss, 0, 0, :posterior_mean)
-    Y = @test_warn r"dropped" posterior_predictive(post, 30; T_periods=25,
+    Y = @test_warn r"dropped" posterior_predictive(post, 30; n_periods=25,
         rng=Random.Xoshiro(9))
     @test size(Y, 1) < 30                                    # dropped, not zero-filled to 30
     @test all(any(!iszero, Y[s, :, :]) for s in 1:size(Y, 1))   # no zero path survived
@@ -1635,7 +1635,7 @@ end
     priors = Dict(:ρ => Beta(2, 2))
     result = estimate_dsge_bayes(spec, sim_data, [0.5];
         priors=priors, method=:smc, observables=[:y],
-        n_smc=200, n_mh_steps=1,
+        n_draws=200, n_mh_steps=1,
         rng=Random.Xoshiro(123))
 
     @test result isa BayesianDSGE{Float64}
@@ -1670,7 +1670,7 @@ end
 
     priors = Dict(:ρ => Beta(2, 2))
     result = estimate_dsge_bayes(spec, sim_data, [0.5];
-        priors=priors, method=:mh, observables=[:y],
+        priors=priors, method=:rwmh, observables=[:y],
         n_draws=1000, burnin=200,
         rng=Random.Xoshiro(123))
 
@@ -1683,7 +1683,7 @@ end
 
     # keep_burnin=true retains the full chain (smaller run to stay fast)
     result_full = estimate_dsge_bayes(spec, sim_data, [0.5];
-        priors=priors, method=:mh, observables=[:y],
+        priors=priors, method=:rwmh, observables=[:y],
         n_draws=300, burnin=100, keep_burnin=true,
         rng=Random.Xoshiro(7))
     @test size(result_full.theta_draws, 1) == 300
@@ -1711,7 +1711,7 @@ end
     priors = Dict(:ρ => Beta(2, 2))
     result = estimate_dsge_bayes(spec, sim_data, [0.5];
         priors=priors, method=:smc, observables=[:y],
-        n_smc=100, rng=Random.Xoshiro(1))
+        n_draws=100, rng=Random.Xoshiro(1))
     @test result isa BayesianDSGE{Float64}
     end
 end
@@ -1779,12 +1779,12 @@ end
 
     # Dict theta0 in scrambled order runs end-to-end (order-independent).
     r = estimate_dsge_bayes(spec, sim_data, Dict(:σ => 0.5, :ρ => 0.5);
-        priors=priors, method=:smc, observables=[:y], n_smc=100,
+        priors=priors, method=:smc, observables=[:y], n_draws=100,
         rng=Random.Xoshiro(1))
     @test r isa BayesianDSGE{Float64}
     # Wrong-length positional vector errors before sampling.
     @test_throws ArgumentError estimate_dsge_bayes(spec, sim_data, [0.5];
-        priors=priors, method=:smc, observables=[:y], n_smc=100,
+        priors=priors, method=:smc, observables=[:y], n_draws=100,
         rng=Random.Xoshiro(1))
     end
 end
@@ -1819,13 +1819,13 @@ end
     priors = Dict(:ρ => Beta(2, 2))
 
     r_tn = estimate_dsge_bayes(spec, sim, [0.5]; priors=priors, method=:smc,
-        observables=[:y], n_smc=100, rng=Random.Xoshiro(5))
+        observables=[:y], n_draws=100, rng=Random.Xoshiro(5))
     r_nt = estimate_dsge_bayes(spec, permutedims(sim), [0.5]; priors=priors, method=:smc,
-        observables=[:y], n_smc=100, rng=Random.Xoshiro(5))
+        observables=[:y], n_draws=100, rng=Random.Xoshiro(5))
     @test r_tn.log_marginal_likelihood ≈ r_nt.log_marginal_likelihood
     # A shape where neither dimension equals n_obs errors instead of guessing.
     @test_throws ArgumentError estimate_dsge_bayes(spec, randn(Random.Xoshiro(1424), 3, 100), [0.5];
-        priors=priors, method=:smc, observables=[:y], n_smc=50)
+        priors=priors, method=:smc, observables=[:y], n_draws=50)
     end
 end
 
@@ -1850,20 +1850,20 @@ end
     data = simulate(solve(spec; method=:gensys), 120; rng=Random.Xoshiro(7))  # 120×1 (T×n)
     priors = Dict(:ρ => Beta(2, 2), :σ => InverseGamma(3.0, 1.0))
 
-    pm_vec  = posterior_mode(spec, data, [0.5, 0.5]; priors=priors, observables=[:y])
+    pm_vec  = estimate_mode(spec, data, [0.5, 0.5]; priors=priors, observables=[:y])
     # Scrambled Dict / NamedTuple land on the right parameters → identical mode.
-    pm_dict = posterior_mode(spec, data, Dict(:σ => 0.5, :ρ => 0.5); priors=priors, observables=[:y])
-    pm_nt   = posterior_mode(spec, data, (σ = 0.5, ρ = 0.5); priors=priors, observables=[:y])
+    pm_dict = estimate_mode(spec, data, Dict(:σ => 0.5, :ρ => 0.5); priors=priors, observables=[:y])
+    pm_nt   = estimate_mode(spec, data, (σ = 0.5, ρ = 0.5); priors=priors, observables=[:y])
     @test pm_dict.mode ≈ pm_vec.mode
     @test pm_nt.mode ≈ pm_vec.mode
     # n×T data (row count == n_obs) accepted and gives the same mode as T×n.
-    pm_nxt = posterior_mode(spec, permutedims(data), [0.5, 0.5]; priors=priors, observables=[:y])
+    pm_nxt = estimate_mode(spec, permutedims(data), [0.5, 0.5]; priors=priors, observables=[:y])
     @test pm_nxt.mode ≈ pm_vec.mode
 
     # Wrong-length vector, missing/unknown Dict key, and neither-dim-matches shape all error.
-    @test_throws ArgumentError posterior_mode(spec, data, [0.5]; priors=priors, observables=[:y])
-    @test_throws ArgumentError posterior_mode(spec, data, Dict(:ρ => 0.5); priors=priors, observables=[:y])
-    @test_throws ArgumentError posterior_mode(spec, randn(Random.Xoshiro(1425), 3, 120), [0.5, 0.5];
+    @test_throws ArgumentError estimate_mode(spec, data, [0.5]; priors=priors, observables=[:y])
+    @test_throws ArgumentError estimate_mode(spec, data, Dict(:ρ => 0.5); priors=priors, observables=[:y])
+    @test_throws ArgumentError estimate_mode(spec, randn(Random.Xoshiro(1425), 3, 120), [0.5, 0.5];
                                               priors=priors, observables=[:y])
     end
 end
@@ -1885,7 +1885,7 @@ end
     data = simulate(solve(spec; method=:gensys), 120; rng=Random.Xoshiro(7))
     priors = Dict(:ρ => Beta(2, 2), :σ => InverseGamma(3.0, 1.0))
     fit = estimate_dsge_bayes(spec, data, [0.5, 0.5]; priors=priors, method=:smc,
-                              observables=[:y], n_smc=80, rng=Random.Xoshiro(3))
+                              observables=[:y], n_draws=80, rng=Random.Xoshiro(3))
     ppc_tn = posterior_predictive_check(fit; data=data, n_draws=40, rng=Random.Xoshiro(1))
     ppc_nt = posterior_predictive_check(fit; data=permutedims(data), n_draws=40,
                                         rng=Random.Xoshiro(1))
@@ -1919,7 +1919,7 @@ end
     priors = Dict(:ρ => Beta(2, 2))
     result = estimate_dsge_bayes(spec, sim_data, [0.5];
         priors=priors, method=:smc, observables=[:y],
-        n_smc=100, rng=Random.Xoshiro(1))
+        n_draws=100, rng=Random.Xoshiro(1))
 
     ps = posterior_summary(result)
     @test haskey(ps, :ρ)
@@ -1951,7 +1951,7 @@ end
     priors = Dict(:ρ => Beta(2, 2))
     result = estimate_dsge_bayes(spec, sim_data, [0.5];
         priors=priors, method=:smc, observables=[:y],
-        n_smc=300, rng=Random.Xoshiro(1))
+        n_draws=300, rng=Random.Xoshiro(1))
 
     ps = posterior_summary(result)
     d = result.theta_draws[:, 1]
@@ -1986,7 +1986,7 @@ end
     priors = Dict(:ρ => Beta(2, 2))
     result = estimate_dsge_bayes(spec, sim_data, [0.5];
         priors=priors, method=:smc, observables=[:y],
-        n_smc=100, rng=Random.Xoshiro(1))
+        n_draws=100, rng=Random.Xoshiro(1))
 
     ml = marginal_likelihood(result)
     # T159: kept — negativity below guards the marginal likelihood.
@@ -2015,9 +2015,9 @@ end
 
     priors = Dict(:ρ => Beta(2, 2))
     r1 = estimate_dsge_bayes(spec, sim_data, [0.5]; priors=priors, method=:smc,
-        observables=[:y], n_smc=100, rng=Random.Xoshiro(1))
+        observables=[:y], n_draws=100, rng=Random.Xoshiro(1))
     r2 = estimate_dsge_bayes(spec, sim_data, [0.5]; priors=priors, method=:smc,
-        observables=[:y], n_smc=100, rng=Random.Xoshiro(2))
+        observables=[:y], n_draws=100, rng=Random.Xoshiro(2))
 
     bf = bayes_factor(r1, r2)
     @test isfinite(bf)
@@ -2096,8 +2096,8 @@ end
 
     priors = Dict(:ρ => Beta(2, 2))
     r_smc = estimate_dsge_bayes(spec, sim_data, [0.5]; priors=priors, method=:smc,
-        observables=[:y], n_smc=400, rng=Random.Xoshiro(11))
-    r_mh = estimate_dsge_bayes(spec, sim_data, [0.5]; priors=priors, method=:mh,
+        observables=[:y], n_draws=400, rng=Random.Xoshiro(11))
+    r_mh = estimate_dsge_bayes(spec, sim_data, [0.5]; priors=priors, method=:rwmh,
         observables=[:y], n_draws=6000, burnin=2000, rng=Random.Xoshiro(12))
 
     ml_smc = marginal_likelihood(r_smc)
@@ -2158,7 +2158,7 @@ end
     priors = Dict(:ρ => Beta(2, 2), :σ => Gamma(2, 0.5))
 
     run_cfg(ess) = [marginal_likelihood(estimate_dsge_bayes(spec, sim_data, [0.5, 1.0];
-                        priors=priors, method=:smc, observables=[:y], n_smc=400,
+                        priors=priors, method=:smc, observables=[:y], n_draws=400,
                         ess_target=ess, rng=Random.Xoshiro(sd)))
                     for sd in 1:6]
 
@@ -2292,12 +2292,12 @@ end
     merr = [0.1]
 
     r_smc = estimate_dsge_bayes(spec, sim_data, [0.5]; priors=priors, method=:smc,
-        observables=[:y], n_smc=300, measurement_error=merr,
+        observables=[:y], n_draws=300, measurement_error=merr,
         rng=Random.Xoshiro(1))
     # n_particles=400 puts the bootstrap PF log-likelihood variance in the Doucet et al. (2015)
     # optimal band (Var ≈ 1.6 vs ≈ 4.9 at 200), keeping cross-seed SD ≈ 0.007 across Julia 1.10/1.13.
     r_smc2 = estimate_dsge_bayes(spec, sim_data, [0.5]; priors=priors, method=:smc2,
-        observables=[:y], n_smc=200, n_particles=400, n_mh_steps=2,
+        observables=[:y], n_draws=200, n_particles=400, n_mh_steps=2,
         measurement_error=merr, solver=:gensys,
         rng=Random.Xoshiro(101))
 
@@ -2515,7 +2515,7 @@ end
     priors = Dict(:ρ => Beta(2, 2))
     result = estimate_dsge_bayes(spec, sim_data, [0.5];
         priors=priors, method=:smc, observables=[:y],
-        n_smc=100, rng=Random.Xoshiro(1))
+        n_draws=100, rng=Random.Xoshiro(1))
 
     io = IOBuffer()
     show(io, result)
@@ -2574,7 +2574,7 @@ end
     priors = Dict(:ρ => Beta(2, 2))
     result = estimate_dsge_bayes(spec, sim_data, [0.5];
         priors=priors, method=:smc, observables=[:y],
-        n_smc=100, rng=Random.Xoshiro(1))
+        n_draws=100, rng=Random.Xoshiro(1))
 
     # report() calls show(stdout, result); capture stdout
     io = IOBuffer()
@@ -2606,7 +2606,7 @@ end
     priors = Dict(:ρ => Beta(2, 2))
     result = estimate_dsge_bayes(spec, sim_data, [0.5];
         priors=priors, method=:smc, observables=[:y],
-        n_smc=100, rng=Random.Xoshiro(1))
+        n_draws=100, rng=Random.Xoshiro(1))
 
     io = IOBuffer()
     refs(io, result)
@@ -2637,7 +2637,7 @@ end
     priors = Dict(:ρ => Beta(2, 2))
     result = estimate_dsge_bayes(spec, sim_data, [0.5];
         priors=priors, method=:smc, observables=[:y],
-        n_smc=100, rng=Random.Xoshiro(1))
+        n_draws=100, rng=Random.Xoshiro(1))
 
     # Default view is :trace (MCMC diagnostics) after the PLT plotting overhaul.
     p = plot_result(result)
@@ -2674,7 +2674,7 @@ end
     priors = Dict(:ρ => Beta(2, 2))
     result = estimate_dsge_bayes(spec, sim_data, [0.5];
         priors=priors, method=:smc, observables=[:y],
-        n_smc=100, rng=Random.Xoshiro(1))
+        n_draws=100, rng=Random.Xoshiro(1))
 
     c = StatsAPI.coef(result)
     @test length(c) == 1
@@ -2714,7 +2714,7 @@ end
     priors = Dict(:ρ => Beta(2, 2))
     result = estimate_dsge_bayes(spec, ts, [0.5];
         priors=priors, method=:smc, observables=[:y],
-        n_smc=100, rng=Random.Xoshiro(1))
+        n_draws=100, rng=Random.Xoshiro(1))
     @test result isa BayesianDSGE{Float64}
     end
 end
@@ -2769,7 +2769,7 @@ end
     result = estimate_dsge_bayes(spec, data, [0.5, 0.3];
         priors=priors, method=:smc, observables=[:y, :k],
         measurement_error=[0.01, 0.01],
-        n_smc=300, n_mh_steps=1,
+        n_draws=300, n_mh_steps=1,
         rng=Random.Xoshiro(123))
 
     @test result isa BayesianDSGE{Float64}
@@ -2811,11 +2811,11 @@ end
 
     priors = Dict(:ρ => Beta(2, 2))
     result = estimate_dsge_bayes(spec, data, [0.5];
-        priors=priors, method=:mh, observables=[:y],
+        priors=priors, method=:rwmh, observables=[:y],
         n_draws=500, burnin=100,
         rng=Random.Xoshiro(1))
 
-    @test result.method == :mh || result.method == :rwmh
+    @test result.method == :rwmh
     @test size(result.theta_draws, 1) == 500 - 100   # burn-in discarded (E-03 / #122)
     @test 0.0 < result.acceptance_rate < 1.0
     end
@@ -3624,7 +3624,7 @@ end
     result = estimate_dsge_bayes(
         spec, data_obs, θ0;
         priors=priors, method=:smc2, observables=[:y],
-        n_smc=10, n_particles=25, n_mh_steps=3,
+        n_draws=10, n_particles=25, n_mh_steps=3,
         ess_target=0.5, measurement_error=[0.005],
         solver=:projection, solver_kwargs=(degree=3, scale=5.0),
         rng=Xoshiro(123))
@@ -3750,7 +3750,7 @@ end
     result = estimate_dsge_bayes(
         spec, data_obs, θ0;
         priors=priors, method=:smc2, observables=[:y],
-        n_smc=10, n_particles=25, n_mh_steps=2,
+        n_draws=10, n_particles=25, n_mh_steps=2,
         ess_target=0.5, measurement_error=[0.005],
         solver=:projection, solver_kwargs=(degree=3, scale=5.0),
         rng=Xoshiro(999))
@@ -3784,7 +3784,7 @@ end
     result = estimate_dsge_bayes(
         spec, data_obs, θ0;
         priors=priors, method=:smc2, observables=[:y],
-        n_smc=10, n_particles=25, n_mh_steps=2,
+        n_draws=10, n_particles=25, n_mh_steps=2,
         ess_target=0.5, measurement_error=[0.005],
         solver=:projection, solver_kwargs=(degree=3, scale=5.0),
         delayed_acceptance=true, n_screen=15,
@@ -3819,7 +3819,7 @@ end
     result_std = estimate_dsge_bayes(
         spec, data_obs, θ0;
         priors=priors, method=:smc2, observables=[:y],
-        n_smc=20, n_particles=50, n_mh_steps=2,
+        n_draws=20, n_particles=50, n_mh_steps=2,
         ess_target=0.5, measurement_error=[0.005],
         solver=:projection, solver_kwargs=(degree=3, scale=5.0),
         rng=Xoshiro(777))
@@ -3828,7 +3828,7 @@ end
     result_da = estimate_dsge_bayes(
         spec, data_obs, θ0;
         priors=priors, method=:smc2, observables=[:y],
-        n_smc=20, n_particles=50, n_mh_steps=2,
+        n_draws=20, n_particles=50, n_mh_steps=2,
         ess_target=0.5, measurement_error=[0.005],
         solver=:projection, solver_kwargs=(degree=3, scale=5.0),
         delayed_acceptance=true, n_screen=30,
@@ -3871,7 +3871,7 @@ _bayes_dsge_irf_test_result = _suppress_warnings() do
     estimate_dsge_bayes(
         spec, data_obs, theta0;
         priors=priors, method=:smc, observables=[:y],
-        n_smc=30, n_mh_steps=1, ess_target=0.5,
+        n_draws=30, n_mh_steps=1, ess_target=0.5,
         measurement_error=[0.01],
         rng=Xoshiro(123))
 end
@@ -4051,7 +4051,7 @@ end
 
     priors = Dict(:ρ => Beta(2, 2))
 
-    pm = posterior_mode(spec, data, [0.5]; priors=priors, observables=[:y])
+    pm = estimate_mode(spec, data, [0.5]; priors=priors, observables=[:y])
 
     @test pm isa PosteriorMode{Float64}
     @test length(pm.mode) == 1
@@ -4081,7 +4081,7 @@ end
     @test pm.log_posterior ≥ lp(pm.mode[1] - 0.05) - 1e-8
 
     # transform=false path reaches the same interior mode
-    pm2 = posterior_mode(spec, data, [0.5]; priors=priors, observables=[:y],
+    pm2 = estimate_mode(spec, data, [0.5]; priors=priors, observables=[:y],
                          transform=false)
     @test abs(pm2.mode[1] - pm.mode[1]) < 0.02
 
@@ -4089,7 +4089,7 @@ end
     # tolerance: 1.0 nat on this 1-parameter linear-Gaussian model)
     smc_fit = estimate_dsge_bayes(spec, data, [0.5];
         priors=priors, method=:smc, observables=[:y],
-        n_smc=300, rng=Random.Xoshiro(11))
+        n_draws=300, rng=Random.Xoshiro(11))
     @test abs(pm.laplace_log_ml - marginal_likelihood(smc_fit)) < 1.0
 
     # show does not error and uses Yes/No via _yesno (no raw true/false)
@@ -4145,7 +4145,7 @@ end
     priors = Dict(:ρ => Beta(2, 2))
 
     fit = estimate_dsge_bayes(spec, data, [0.5];
-        priors=priors, method=:mh, proposal=:mode,
+        priors=priors, method=:rwmh, proposal=:mode,
         n_draws=1500, burnin=500, observables=[:y],
         rng=Random.Xoshiro(7))
 
@@ -4158,7 +4158,7 @@ end
 
     # Invalid proposal symbol throws
     @test_throws ArgumentError estimate_dsge_bayes(spec, data, [0.5];
-        priors=priors, method=:mh, proposal=:bogus,
+        priors=priors, method=:rwmh, proposal=:bogus,
         n_draws=10, burnin=2, observables=[:y])
     end
 end
@@ -4186,7 +4186,7 @@ end
 
     priors = Dict(:κ => Uniform(0.0, 1.0))
     pm = @test_logs (:warn, r"not finite positive definite") match_mode=:any begin
-        posterior_mode(spec, data, [0.5]; priors=priors, observables=[:y])
+        estimate_mode(spec, data, [0.5]; priors=priors, observables=[:y])
     end
     @test isnan(pm.laplace_log_ml)
     # Diagonal fallback proposal is still usable
@@ -4271,7 +4271,7 @@ end
 
     priors = Dict(:ρ => Beta(2, 2))
     fit = estimate_dsge_bayes(spec, data, [0.5];
-        priors=priors, method=:mh, n_draws=2000, burnin=500,
+        priors=priors, method=:rwmh, n_draws=2000, burnin=500,
         observables=[:y], rng=Random.Xoshiro(123))
 
     # mcmc_diagnostics returns per-parameter stats on the retained chain
@@ -4297,10 +4297,10 @@ end
     @test occursin("ESS", out)
 
     # trace accessor
-    tr = trace(fit, :ρ)
+    tr = mcmc_trace(fit, :ρ)
     @test tr == fit.theta_draws[:, 1]
     @test length(tr) == 1500
-    @test_throws ArgumentError trace(fit, :bogus)
+    @test_throws ArgumentError mcmc_trace(fit, :bogus)
 
     # acf accessor dispatches to the spectral acf
     a = acf(fit, :ρ; lags=10)
@@ -4322,7 +4322,7 @@ end
 
     # SMC results carry no ESS annotation (weighted particles, not a chain)
     smc_fit = estimate_dsge_bayes(spec, data, [0.5];
-        priors=priors, method=:smc, n_smc=100,
+        priors=priors, method=:smc, n_draws=100,
         observables=[:y], rng=Random.Xoshiro(5))
     pss = posterior_summary(smc_fit)
     @test !haskey(pss[:ρ], :ess_bulk)
@@ -4373,7 +4373,7 @@ end
     priors = Dict(:ρ => Beta(2, 2))
 
     fit = estimate_dsge_bayes(spec, data, [0.5];
-        priors=priors, method=:mh, proposal=:mode,
+        priors=priors, method=:rwmh, proposal=:mode,
         n_draws=3000, burnin=1000, observables=[:y],
         rng=Random.Xoshiro(7))
 
@@ -4383,33 +4383,34 @@ end
     @test fit.observables == [:y]
     @test fit.solver == :gensys
 
-    bml = bridge_sampling_ml(fit; rng=Random.Xoshiro(3))
+    bml = marginal_likelihood(fit; method=:bridge, rng=Random.Xoshiro(3))
     # T159: kept — 1-nat agreement with SMC/Laplace below guards the estimate.
     @test isfinite(bml)
 
     # Documented tolerance: 1 nat against the SMC tempering path and Laplace
     smc_fit = estimate_dsge_bayes(spec, data, [0.5];
         priors=priors, method=:smc, observables=[:y],
-        n_smc=300, rng=Random.Xoshiro(11))
+        n_draws=300, rng=Random.Xoshiro(11))
     @test abs(bml - marginal_likelihood(smc_fit)) < 1.0
 
-    pm = posterior_mode(spec, data, [0.5]; priors=priors, observables=[:y])
+    pm = estimate_mode(spec, data, [0.5]; priors=priors, observables=[:y])
     @test abs(bml - pm.laplace_log_ml) < 1.0
 
     # Student-t proposal agrees closely with the normal proposal
-    bml_t = bridge_sampling_ml(fit; proposal=:t, df=5, rng=Random.Xoshiro(3))
+    bml_t = marginal_likelihood(fit; method=:bridge, proposal=:t, df=5, rng=Random.Xoshiro(3))
     # T159: kept — t↔normal agreement below guards the proposal path.
     @test isfinite(bml_t)
     @test abs(bml_t - bml) < 0.5
 
     # Works on SMC draws too (context stored for all methods)
-    bml_smc = bridge_sampling_ml(smc_fit; rng=Random.Xoshiro(3))
+    bml_smc = marginal_likelihood(smc_fit; method=:bridge, rng=Random.Xoshiro(3))
     # T159: kept — SMC↔MH agreement below guards the context path.
     @test isfinite(bml_smc)
     @test abs(bml_smc - bml) < 0.5
 
-    # Invalid proposal family throws
-    @test_throws ArgumentError bridge_sampling_ml(fit; proposal=:bogus)
+    # Invalid proposal family & invalid method throw
+    @test_throws ArgumentError marginal_likelihood(fit; method=:bridge, proposal=:bogus)
+    @test_throws ArgumentError marginal_likelihood(fit; method=:invalid)
     end
 end
 
@@ -4435,10 +4436,10 @@ end
 
     # Chain too short → NaN + warning
     fit_short = estimate_dsge_bayes(spec, data, [0.5];
-        priors=priors, method=:mh, n_draws=15, burnin=5, observables=[:y],
+        priors=priors, method=:rwmh, n_draws=15, burnin=5, observables=[:y],
         rng=Random.Xoshiro(9))
     bml = @test_logs (:warn, r"chain too short") match_mode=:any begin
-        bridge_sampling_ml(fit_short)
+        marginal_likelihood(fit_short; method=:bridge)
     end
     @test isnan(bml)
     end
@@ -4540,7 +4541,7 @@ end
 
     priors = Dict(:ρ => Beta(2, 2), :κ => Beta(2, 2))
     fit = estimate_dsge_bayes(spec, data, [0.5, 0.5];
-        priors=priors, method=:smc, n_smc=300, observables=[:y],
+        priors=priors, method=:smc, n_draws=300, observables=[:y],
         rng=Random.Xoshiro(11))
 
     # Overlap: κ's posterior is essentially the prior; ρ's is not
@@ -4557,7 +4558,7 @@ end
     @test occursin("Overlap", String(take!(io)))
 
     # KPS learning rate: ρ's posterior variance shrinks with T, κ's does not
-    lrc = learning_rate_check(fit; fractions=[0.4, 1.0], n_smc=200,
+    lrc = learning_rate_check(fit; fractions=[0.4, 1.0], n_draws=200,
                               rng=Random.Xoshiro(3))
     @test lrc isa LearningRateCheck{Float64}
     @test lrc.flagged[findfirst(==(:κ), lrc.param_names)]
@@ -4596,7 +4597,7 @@ end
     priors = Dict(:ρ => Beta(2, 2))
 
     # Prior predictive: draw-level statistic distribution, sensible variance
-    ppr = prior_predictive(spec, priors; n_draws=100, T_periods=150,
+    ppr = prior_predictive(spec, priors; n_draws=100, n_periods=150,
                            observables=[:y], rng=Random.Xoshiro(1))
     @test ppr isa PriorPredictiveResult{Float64}
     @test ppr.n_draws == 100
@@ -4628,7 +4629,7 @@ end
     true_spec = compute_steady_state(true_spec)
     data = simulate(solve(true_spec; method=:gensys), 300; rng=rng)'
     fit = estimate_dsge_bayes(spec, data, [0.5];
-        priors=priors, method=:smc, n_smc=200, observables=[:y],
+        priors=priors, method=:smc, n_draws=200, observables=[:y],
         rng=Random.Xoshiro(11))
 
     ppc = posterior_predictive_check(fit; n_draws=150, rng=Random.Xoshiro(2))
@@ -4648,7 +4649,7 @@ end
     # → replicated persistence is far below observed → extreme p-value
     tight = Dict(:ρ => Beta(60, 240))
     fit_bad = estimate_dsge_bayes(spec, data, [0.2];
-        priors=tight, method=:smc, n_smc=200, observables=[:y],
+        priors=tight, method=:smc, n_draws=200, observables=[:y],
         rng=Random.Xoshiro(12))
     ppc_bad = posterior_predictive_check(fit_bad; n_draws=150,
                                          rng=Random.Xoshiro(3))
@@ -4680,7 +4681,7 @@ end
     data2 = simulate(solve(spec2; method=:gensys), 150; rng=Random.Xoshiro(6))
     # Pass only the observed column (dev convention: data columns == observables, #142)
     fit2 = estimate_dsge_bayes(spec2, data2[:, [1]], [0.5];
-        priors=Dict(:ρ2 => Beta(2, 2)), method=:smc, n_smc=100,
+        priors=Dict(:ρ2 => Beta(2, 2)), method=:smc, n_draws=100,
         observables=[:y], rng=Random.Xoshiro(13))
     ppc2 = posterior_predictive_check(fit2; n_draws=25,
                                       rng=Random.Xoshiro(14))
@@ -4757,11 +4758,11 @@ end
     # to mix on this near-boundary problem; with burnin=1000 the frozen baseline
     # proposal stays under-scaled and the two parameterizations disagree.
     fit_t = estimate_dsge_bayes(spec, data, [0.5, 0.1];
-        priors=priors, method=:mh, transform=true,
+        priors=priors, method=:rwmh, transform=true,
         n_draws=5000, burnin=2000, observables=[:y],
         rng=Random.Xoshiro(7))
     fit_u = estimate_dsge_bayes(spec, data, [0.5, 0.1];
-        priors=priors, method=:mh, transform=false,
+        priors=priors, method=:rwmh, transform=false,
         n_draws=5000, burnin=2000, observables=[:y],
         rng=Random.Xoshiro(7))
 
@@ -4782,7 +4783,7 @@ end
 
     # transform composes with the mode-seeded proposal (Σ mapped through D⁻¹)
     fit_mt = estimate_dsge_bayes(spec, data, [0.5, 0.1];
-        priors=priors, method=:mh, transform=true, proposal=:mode,
+        priors=priors, method=:rwmh, transform=true, proposal=:mode,
         n_draws=1500, burnin=500, observables=[:y],
         rng=Random.Xoshiro(9))
     @test 0.1 < fit_mt.acceptance_rate < 0.6
@@ -4900,7 +4901,7 @@ end
         :ρ => BetaMS(0.5, 0.2),
         :σ => InvGamma1MS(0.5, 0.3))
     fit = estimate_dsge_bayes(spec, data, [0.5, 0.5];
-        priors=priors, method=:smc, n_smc=200, observables=[:y],
+        priors=priors, method=:smc, n_draws=200, observables=[:y],
         rng=Random.Xoshiro(3))
     ps = posterior_summary(fit)
     @test abs(ps[:ρ][:mean] - 0.8) < 0.25
@@ -5020,47 +5021,50 @@ end
     obs = [:y, :c]
 
     # A bare Real/Symbol is the linear (growth) term, matching Dynare
-    tr = observation_trends(Dict(:y => 0.01, :c => :g), obs, Float64)
+    tr = observation_trends(Float64, Dict(:y => 0.01, :c => :g), obs)
     @test tr.constants == [0.0, 0.0]
     @test tr.linears == [0.01, :g]
     @test tr.quadratics == [0.0, 0.0]
+    # 2-arg form defaults to Float64
+    tr_default = observation_trends(Dict(:y => 0.01), obs)
+    @test tr_default isa ObservationTrends{Float64}
 
     # NamedTuple and tuple forms
-    tr2 = observation_trends(Dict(:y => (constant=1.0, linear=:g, quadratic=0.5)), obs, Float64)
+    tr2 = observation_trends(Float64, Dict(:y => (constant=1.0, linear=:g, quadratic=0.5)), obs)
     @test tr2.constants[1] == 1.0
     @test tr2.linears[1] === :g
     @test tr2.quadratics[1] == 0.5
     @test tr2.linears[2] == 0.0                      # absent observable → zero trend
 
-    tr3 = observation_trends(Dict(:c => (2.0, 0.3)), obs, Float64)
+    tr3 = observation_trends(Float64, Dict(:c => (2.0, 0.3)), obs)
     @test tr3.constants[2] == 2.0
     @test tr3.linears[2] == 0.3
     @test tr3.quadratics[2] == 0.0
 
     # Re-validating an existing ObservationTrends
-    @test observation_trends(tr, obs, Float64).linears == tr.linears
-    @test_throws ArgumentError observation_trends(tr, [:y], Float64)
+    @test observation_trends(Float64, tr, obs).linears == tr.linears
+    @test_throws ArgumentError observation_trends(Float64, tr, [:y])
 
     # Symbol bookkeeping
     @test MacroEconometricModels._trend_param_symbols(tr) == [:g]
     @test MacroEconometricModels._has_estimated_terms(tr)
     @test !MacroEconometricModels._has_estimated_terms(
-        observation_trends(Dict(:y => 0.01), obs, Float64))
+        observation_trends(Float64, Dict(:y => 0.01), obs))
     @test !MacroEconometricModels._has_estimated_terms(nothing)
 
     # Error paths
-    @test_throws ArgumentError observation_trends(Dict(:zzz => 1.0), obs, Float64)
-    @test_throws ArgumentError observation_trends(Dict(:y => (cubic=1.0,)), obs, Float64)
-    @test_throws ArgumentError observation_trends(Dict(:y => (1.0, 2.0, 3.0, 4.0)), obs, Float64)
-    @test_throws ArgumentError observation_trends(Dict(:y => "linear"), obs, Float64)
-    @test_throws ArgumentError observation_trends([1.0, 2.0], obs, Float64)
+    @test_throws ArgumentError observation_trends(Float64, Dict(:zzz => 1.0), obs)
+    @test_throws ArgumentError observation_trends(Float64, Dict(:y => (cubic=1.0,)), obs)
+    @test_throws ArgumentError observation_trends(Float64, Dict(:y => (1.0, 2.0, 3.0, 4.0)), obs)
+    @test_throws ArgumentError observation_trends(Float64, Dict(:y => "linear"), obs)
+    @test_throws ArgumentError observation_trends(Float64, [1.0, 2.0], obs)
 
     @test occursin("ObservationTrends", sprint(show, tr))
 end
 
 @testset "T240 _trend_matrix evaluates c0 + c1 t + c2 t^2" begin
-    tr = observation_trends(Dict(:y => (constant=1.0, linear=:g, quadratic=0.5),
-                                 :c => 2.0), [:y, :c], Float64)
+    tr = observation_trends(Float64, Dict(:y => (constant=1.0, linear=:g, quadratic=0.5),
+                                          :c => 2.0), [:y, :c])
     M = MacroEconometricModels._trend_matrix(tr, Dict(:g => 0.1), 3, Float64)
     @test size(M) == (2, 3)
     for t in 1:3
@@ -5081,9 +5085,9 @@ end
             y = 0.0
         end
     end
-    ok = observation_trends(Dict(:y => :g), [:y], Float64)
+    ok = observation_trends(Float64, Dict(:y => :g), [:y])
     @test MacroEconometricModels._validate_trend_params(ok, spec) === nothing
-    bad = observation_trends(Dict(:y => :not_a_param), [:y], Float64)
+    bad = observation_trends(Float64, Dict(:y => :not_a_param), [:y])
     err = try
         MacroEconometricModels._validate_trend_params(bad, spec)
         nothing
@@ -5164,7 +5168,7 @@ end
         spec, [:ρ], stat_mat, [:y], nothing, :gensys, NamedTuple())
 
     # Fixed trend coefficients
-    tr_fixed = observation_trends(Dict(:y => (constant=a, linear=b)), [:y], Float64)
+    tr_fixed = observation_trends(Float64, Dict(:y => (constant=a, linear=b)), [:y])
     ll_trend = MacroEconometricModels._build_likelihood_fn(
         spec, [:ρ], level_mat, [:y], nothing, :gensys, NamedTuple(); trends=tr_fixed)
 
@@ -5178,7 +5182,7 @@ end
     @test ll_ignored([0.8]) < ll_plain([0.8]) - 1.0
 
     # Symbolic coefficient: the trend is rebuilt from θ at every evaluation
-    tr_est = observation_trends(Dict(:y => (constant=a, linear=:g)), [:y], Float64)
+    tr_est = observation_trends(Float64, Dict(:y => (constant=a, linear=:g)), [:y])
     ll_est = MacroEconometricModels._build_likelihood_fn(
         spec, [:g, :ρ], level_mat, [:y], nothing, :gensys, NamedTuple(); trends=tr_est)
     @test ll_est([b, 0.8]) ≈ ll_plain([0.8]) atol = 1e-10
@@ -5230,7 +5234,7 @@ end
     # Fixed observation trend on the level series recovers ρ and is recorded on the result
     res_tr = _suppress_warnings() do
         estimate_dsge_bayes(spec, y_level, Dict(:ρ => 0.5); priors=priors,
-                            method=:mh, n_draws=400, burnin=150, observables=[:y],
+                            method=:rwmh, n_draws=400, burnin=150, observables=[:y],
                             observation_trends=Dict(:y => (constant=a, linear=b)),
                             rng=Random.Xoshiro(11))
     end
@@ -5241,7 +5245,7 @@ end
     # The same data through the :linear_detrend prefilter lands in the same place
     res_pf = _suppress_warnings() do
         estimate_dsge_bayes(spec, y_level, Dict(:ρ => 0.5); priors=priors,
-                            method=:mh, n_draws=400, burnin=150, observables=[:y],
+                            method=:rwmh, n_draws=400, burnin=150, observables=[:y],
                             prefilter=:linear_detrend,
                             rng=Random.Xoshiro(11))
     end
@@ -5256,7 +5260,7 @@ end
     # :first_difference shortens the sample by one observation
     res_fd = _suppress_warnings() do
         estimate_dsge_bayes(spec, y_level, Dict(:ρ => 0.5); priors=priors,
-                            method=:mh, n_draws=120, burnin=40, observables=[:y],
+                            method=:rwmh, n_draws=120, burnin=40, observables=[:y],
                             prefilter=:first_difference,
                             rng=Random.Xoshiro(11))
     end
@@ -5273,24 +5277,24 @@ end
 
     @test emits_trend_warning() do
         estimate_dsge_bayes(spec, y_level, Dict(:ρ => 0.5); priors=priors,
-                            method=:mh, n_draws=30, burnin=10, observables=[:y],
+                            method=:rwmh, n_draws=30, burnin=10, observables=[:y],
                             rng=Random.Xoshiro(11))
     end
 
     # ... and is silenced by either remedy, or by warn_trends=false
     @test !emits_trend_warning() do
         estimate_dsge_bayes(spec, y_level, Dict(:ρ => 0.5); priors=priors,
-                            method=:mh, n_draws=30, burnin=10, observables=[:y],
+                            method=:rwmh, n_draws=30, burnin=10, observables=[:y],
                             warn_trends=false, rng=Random.Xoshiro(11))
     end
     @test !emits_trend_warning() do
         estimate_dsge_bayes(spec, y_level, Dict(:ρ => 0.5); priors=priors,
-                            method=:mh, n_draws=30, burnin=10, observables=[:y],
+                            method=:rwmh, n_draws=30, burnin=10, observables=[:y],
                             prefilter=:linear_detrend, rng=Random.Xoshiro(11))
     end
     @test !emits_trend_warning() do
         estimate_dsge_bayes(spec, y_level, Dict(:ρ => 0.5); priors=priors,
-                            method=:mh, n_draws=30, burnin=10, observables=[:y],
+                            method=:rwmh, n_draws=30, burnin=10, observables=[:y],
                             observation_trends=Dict(:y => (constant=a, linear=b)),
                             rng=Random.Xoshiro(11))
     end
@@ -5299,7 +5303,7 @@ end
     res_est = _suppress_warnings() do
         estimate_dsge_bayes(spec, y_level, Dict(:ρ => 0.5, :g => 0.0);
                             priors=Dict(:ρ => Beta(2, 2), :g => Normal(0.0, 0.1)),
-                            method=:mh, n_draws=1200, burnin=400, observables=[:y],
+                            method=:rwmh, n_draws=1200, burnin=400, observables=[:y],
                             observation_trends=Dict(:y => (constant=a, linear=:g)),
                             rng=Random.Xoshiro(12))
     end
@@ -5310,7 +5314,7 @@ end
     err = try
         estimate_dsge_bayes(spec, y_level, Dict(:ρ => 0.5, :g => 0.0);
                             priors=Dict(:ρ => Beta(2, 2), :g => Normal(0.0, 0.1)),
-                            method=:smc2, n_smc=4, n_particles=4, observables=[:y],
+                            method=:smc2, n_draws=4, n_particles=4, observables=[:y],
                             observation_trends=Dict(:y => (constant=a, linear=:g)),
                             rng=Random.Xoshiro(13))
         nothing
@@ -5345,7 +5349,7 @@ end  # @testset "Bayesian DSGE"
     Y = simulate(sol, 150; rng=Random.Xoshiro(13901))
     b = estimate_dsge_bayes(spec, Y[:, [1]], [0.8];
                             priors=Dict(:ρ => Beta(5, 2)),
-                            method=:mh, n_draws=200, burnin=80,
+                            method=:rwmh, n_draws=200, burnin=80,
                             observables=[:Y],
                             rng=Random.Xoshiro(13902))
     r = irf(b, 8; n_draws=4)
@@ -5380,7 +5384,7 @@ end
 
         r_smc = estimate_dsge_bayes(econ_est, data, theta0;
             priors=priors, method=:smc, observables=[:z],
-            n_smc=80, n_mh_steps=1,
+            n_draws=80, n_mh_steps=1,
             rng=Random.Xoshiro(64902))
         @test r_smc isa BayesianDSGE{Float64}
         @test r_smc.method === :smc
@@ -5392,7 +5396,7 @@ end
         @test abs(rho_smc - rho_true) < abs(rho_smc - 0.50) || abs(rho_smc - rho_true) < 0.25
 
         r_mh = estimate_dsge_bayes(econ_est, data, theta0;
-            priors=priors, method=:mh, observables=[:z],
+            priors=priors, method=:rwmh, observables=[:z],
             n_draws=400, burnin=120,
             rng=Random.Xoshiro(64903))
         @test r_mh isa BayesianDSGE{Float64}
@@ -5451,14 +5455,14 @@ end
 
     err_smc2 = try
         estimate_dsge_bayes(spec, dummy, Dict(:rho_z => 0.9);
-            priors=priors, method=:smc2, observables=[:r], n_smc=4)
+            priors=priors, method=:smc2, observables=[:r], n_draws=4)
         nothing
     catch e
         e
     end
     @test err_smc2 isa ArgumentError
     msg2 = sprint(showerror, err_smc2)
-    @test occursin(":mh", msg2)
+    @test occursin(":rwmh", msg2)
     @test occursin(":smc", msg2)
     @test occursin("#649", msg2)
 
@@ -5470,7 +5474,7 @@ end
         e
     end
     @test err_bad isa ArgumentError
-    @test occursin(":mh", sprint(showerror, err_bad))
+    @test occursin(":rwmh", sprint(showerror, err_bad))
 
     # Omitted method keeps historical HA RWMH (does not inherit the RA :smc default).
     r_default = _suppress_warnings() do
@@ -5485,7 +5489,7 @@ end
     r_smc = _suppress_warnings() do
         estimate_dsge_bayes(spec, dummy, Dict(:rho_z => 0.9);
             priors=priors, method=:smc, observables=[:r],
-            n_smc=6, n_mh_steps=1,
+            n_draws=6, n_mh_steps=1,
             ha_method=:ssj, ha_kwargs=(T_horizon=20, n_reduced=8),
             rng=Random.Xoshiro(64911))
     end
@@ -5523,7 +5527,7 @@ end
           occursin("estimate_dsge_bayes", sprint(showerror, err))
 
     err = try
-        posterior_mode(dc, Y, Dict(:beta => 0.96); priors=Dict(:beta => Beta(2, 2)))
+        estimate_mode(dc, Y, Dict(:beta => 0.96); priors=Dict(:beta => Beta(2, 2)))
         error("no throw")
     catch e
         e
@@ -5553,7 +5557,7 @@ end
     end
     err = try
         prior_predictive(ra, Dict(:ρ => Normal(0.5, 0.1)); n_draws=2,
-                         T_periods=8, solver=:not_a_solver)
+                         n_periods=8, solver=:not_a_solver)
         error("no throw")
     catch e
         e
@@ -5563,14 +5567,20 @@ end
 end
 
 @testset "_resolve_bayes_defaults (MSR-06)" begin
-    r = MacroEconometricModels._resolve_bayes_defaults(false, nothing, nothing, nothing)
-    @test r == (n_draws=10000, burnin=5000, n_smc=5000)
-    h = MacroEconometricModels._resolve_bayes_defaults(true, nothing, nothing, nothing)
-    @test h == (n_draws=5000, burnin=1000, n_smc=500)
-    @test MacroEconometricModels._resolve_bayes_defaults(true, 12, nothing, 7) ==
-          (n_draws=12, burnin=1000, n_smc=7)
-    @test MacroEconometricModels._resolve_bayes_defaults(false, 3, 1, nothing) ==
-          (n_draws=3, burnin=1, n_smc=5000)
+    @test MacroEconometricModels._resolve_bayes_defaults(false, :rwmh, nothing, nothing) ==
+          (n_draws=10000, burnin=5000)
+    @test MacroEconometricModels._resolve_bayes_defaults(false, :smc, nothing, nothing) ==
+          (n_draws=5000, burnin=0)
+    @test MacroEconometricModels._resolve_bayes_defaults(true, :rwmh, nothing, nothing) ==
+          (n_draws=5000, burnin=1000)
+    @test MacroEconometricModels._resolve_bayes_defaults(true, :smc, nothing, nothing) ==
+          (n_draws=500, burnin=0)
+    @test MacroEconometricModels._resolve_bayes_defaults(true, :rwmh, 12, nothing) ==
+          (n_draws=12, burnin=1000)
+    @test MacroEconometricModels._resolve_bayes_defaults(false, :smc, 7, nothing) ==
+          (n_draws=7, burnin=0)
+    @test MacroEconometricModels._resolve_bayes_defaults(false, :rwmh, 3, 1) ==
+          (n_draws=3, burnin=1)
 end
 
 @testset "estimate_dsge_bayes kwarg validation (MSR-06)" begin
@@ -5689,7 +5699,7 @@ end
     Z_s, d_s, H_s = M._build_observation_equation(spec, [:z], [0.5])
     ll_kf_sm = M._kalman_loglikelihood(M._build_state_space(sol_lin, Z_s, d_s, H_s), data_z)
     nss_sm = M._build_nonlinear_state_space(solve(spec; method=:perturbation, order=2), Z_s, d_s, H_s)
-    res_sm = dsge_particle_smoother(nss_sm, data_z; N=600, N_back=30, rng=Xoshiro(9493))
+    res_sm = particle_smoother(nss_sm, Matrix(data_z'); n_particles=600, n_back=30, rng=Xoshiro(9493))
     @test abs(res_sm.log_likelihood - ll_kf_sm) < 1.0
 
     # RBC orders 1-3: _pf_transition_pruned! and _nonlinear_transition match _pss_step to ~1e-12
@@ -5892,9 +5902,9 @@ end
 
     # Validation guards
     @test_throws ArgumentError estimate_dsge_bayes(nk, Y_nk, th0_nk; priors=priors_nk,
-        observables=[:y, :pi], method=:smc, n_chains=2, n_smc=20)
+        observables=[:y, :pi], method=:smc, n_chains=2, n_draws=20)
     @test_throws ArgumentError estimate_dsge_bayes(nk, Y_nk, th0_nk; priors=priors_nk,
-        observables=[:y, :pi], method=:mh, n_blocks=2, n_draws=20, burnin=5)
+        observables=[:y, :pi], method=:rwmh, n_blocks=2, n_draws=20, burnin=5)
     @test_throws ArgumentError M._resolve_n_screen(0, 100)
     @test_logs (:warn, r"n_screen") M._resolve_n_screen(150, 100)
     @test M._resolve_n_screen(nothing, 200) == 40
@@ -5921,7 +5931,7 @@ end
     # Multi-chain MH (n_chains=2) + multi-chain diagnostics + post-estimation threaded parity
     res_mc = _suppress_warnings() do
         estimate_dsge_bayes(nk, Y_nk, th0_nk; priors=priors_nk, observables=[:y, :pi],
-            measurement_error=[0.05, 0.05], method=:mh, proposal=:mode,
+            measurement_error=[0.05, 0.05], method=:rwmh, proposal=:mode,
             n_draws=120, burnin=40, n_chains=2, rng=Xoshiro(9482))
     end
     @test res_mc.n_chains == 2
@@ -5931,8 +5941,8 @@ end
     @test all(v -> v > 0, values(diag_mc.ess_bulk))
 
     # Threaded vs serial bit-exact parity across post-estimation utilities
-    b_s = bridge_sampling_ml(res_mc; n_proposal=60, rng=Xoshiro(9483), threaded=false)
-    b_t = bridge_sampling_ml(res_mc; n_proposal=60, rng=Xoshiro(9483), threaded=true)
+    b_s = marginal_likelihood(res_mc; method=:bridge, n_proposal=60, rng=Xoshiro(9483), threaded=false)
+    b_t = marginal_likelihood(res_mc; method=:bridge, n_proposal=60, rng=Xoshiro(9483), threaded=true)
     @test isfinite(b_s) && b_s === b_t
 
     ir_s = irf(res_mc, 8; n_draws=20, rng=Xoshiro(9484), threaded=false)
@@ -5947,12 +5957,12 @@ end
     sm_t = simulate(res_mc, 15; n_draws=20, rng=Xoshiro(9486), threaded=true)
     @test sm_s.all_paths == sm_t.all_paths && sm_s.quantiles == sm_t.quantiles
 
-    pp_s = posterior_predictive(res_mc, 15; T_periods=15, rng=Xoshiro(9487), threaded=false)
-    pp_t = posterior_predictive(res_mc, 15; T_periods=15, rng=Xoshiro(9487), threaded=true)
+    pp_s = posterior_predictive(res_mc, 15; n_periods=15, rng=Xoshiro(9487), threaded=false)
+    pp_t = posterior_predictive(res_mc, 15; n_periods=15, rng=Xoshiro(9487), threaded=true)
     @test pp_s == pp_t
 
-    pr_s = prior_predictive(nk, priors_nk; T_periods=20, n_draws=15, rng=Xoshiro(9488), threaded=false)
-    pr_t = prior_predictive(nk, priors_nk; T_periods=20, n_draws=15, rng=Xoshiro(9488), threaded=true)
+    pr_s = prior_predictive(nk, priors_nk; n_periods=20, n_draws=15, rng=Xoshiro(9488), threaded=false)
+    pr_t = prior_predictive(nk, priors_nk; n_periods=20, n_draws=15, rng=Xoshiro(9488), threaded=true)
     @test pr_s.stats == pr_t.stats
 
     ppc_s = posterior_predictive_check(res_mc; n_draws=15, rng=Xoshiro(9489), threaded=false)
@@ -5961,14 +5971,14 @@ end
 
     # Blocked SMC (n_blocks=2) and blocked Perturb-2 SMC2 with single-solve DA (n_screen=nothing)
     r_smc_b2 = estimate_dsge_bayes(nk, Y_nk, th0_nk; priors=priors_nk, observables=[:y, :pi],
-        measurement_error=[0.05, 0.05], method=:smc, n_smc=40, n_mh_steps=1, n_blocks=2,
+        measurement_error=[0.05, 0.05], method=:smc, n_draws=40, n_mh_steps=1, n_blocks=2,
         rng=Xoshiro(9511))
     @test isfinite(r_smc_b2.log_marginal_likelihood)
     @test size(r_smc_b2.theta_draws) == (40, 3)
 
     r_da_b2 = estimate_dsge_bayes(nk, Y_nk, th0_nk; priors=priors_nk, observables=[:y, :pi],
         measurement_error=[0.5, 0.2], method=:smc2, solver=:perturbation, solver_kwargs=(order=2,),
-        n_smc=24, n_particles=60, n_mh_steps=1, n_blocks=2, delayed_acceptance=true,
+        n_draws=24, n_particles=60, n_mh_steps=1, n_blocks=2, delayed_acceptance=true,
         rng=Xoshiro(9512))
     @test isfinite(r_da_b2.log_marginal_likelihood)
     @test size(r_da_b2.theta_draws) == (24, 3)
@@ -5993,14 +6003,14 @@ end
 
     # posterior_mode warns via _warn_nonconvergence when !Optim.converged
     logs_pm, pm = Test.collect_test_logs() do
-        posterior_mode(spec, sim_data, [0.2]; priors=priors, observables=[:y], max_iter=1)
+        estimate_mode(spec, sim_data, [0.2]; priors=priors, observables=[:y], max_iter=1)
     end
     @test !pm.converged
-    @test any(l -> l.level == Logging.Warn && occursin("posterior_mode did not converge", string(l.message)), logs_pm)
+    @test any(l -> l.level == Logging.Warn && occursin("estimate_mode did not converge", string(l.message)), logs_pm)
 
     # estimate_dsge_bayes(:mh) emits single summary MCMC health warning on short chain
     logs_mh, _ = Test.collect_test_logs() do
-        estimate_dsge_bayes(spec, sim_data, [0.5]; priors=priors, method=:mh,
+        estimate_dsge_bayes(spec, sim_data, [0.5]; priors=priors, method=:rwmh,
                             n_draws=30, burnin=10, observables=[:y], rng=Xoshiro(98203))
     end
     @test count(l -> l.level == Logging.Warn && occursin("MCMC convergence diagnostics", string(l.message)), logs_mh) == 1
@@ -6008,7 +6018,7 @@ end
     # SMC keeps existing semantics (no MCMC autocorrelation warning)
     logs_smc, _ = Test.collect_test_logs() do
         estimate_dsge_bayes(spec, sim_data, [0.5]; priors=priors, method=:smc,
-                            n_smc=30, observables=[:y], rng=Xoshiro(98204))
+                            n_draws=30, observables=[:y], rng=Xoshiro(98204))
     end
     @test !any(l -> occursin("MCMC convergence diagnostics", string(l.message)), logs_smc)
 end
@@ -6030,7 +6040,7 @@ end
     sim_data = simulate(sol, 120; rng=rng)
     priors = Dict(:ρ => Beta(2, 2))
     mh_low = _suppress_warnings() do
-        estimate_dsge_bayes(spec, sim_data, [0.5]; priors=priors, method=:mh,
+        estimate_dsge_bayes(spec, sim_data, [0.5]; priors=priors, method=:rwmh,
                             n_draws=25, burnin=10, observables=[:y], rng=Xoshiro(97302))
     end
     txt = _suppress_warnings() do

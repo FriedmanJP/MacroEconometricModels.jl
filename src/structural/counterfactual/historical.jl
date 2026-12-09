@@ -83,7 +83,7 @@ function _revision_baseline(m, data::AbstractMatrix{T}, t::Int, H::Int,
 end
 
 _cf18_solve(base, ce, policy::PolicyRule; draws, z_wedge) =
-    policy_counterfactual(base, ce, policy; draws=draws)
+    counterfactual_rule(base, ce, policy; draws=draws)
 _cf18_solve(base, ce, policy::PolicyLoss; draws, z_wedge) =
     optimal_policy(base, ce, policy; draws=draws, z_wedge=z_wedge)
 
@@ -95,7 +95,7 @@ _cf18_solve(base, ce, policy::PolicyLoss; draws, z_wedge) =
 
 Conditional-forecast counterfactual at one decision date `t*` (the last row
 of `data_through_tstar`): the date-`t*` forecast **revision** is re-solved
-under `policy` (a `PolicyRule` via [`policy_counterfactual`](@ref), a
+under `policy` (a `PolicyRule` via [`counterfactual_rule`](@ref), a
 `PolicyLoss` via [`optimal_policy`](@ref)) and, with `add_back = :forecast`,
 added back onto the pre-existing trajectory `E_{t*−1}[y]` — CMW's
 `E_{t*}[ỹ] = Θ̃·ε_{t*} + ỹ*`. `add_back = :none` returns the pure revision

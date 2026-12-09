@@ -9,18 +9,18 @@ using Test, MacroEconometricModels
 
     r = sda(io0, io1; method=:additive)
     dx = io1.x .- io0.x
-    @test r.effects[:L] .+ r.effects[:Y] ≈ dx atol=1e-8     # additive & exact
+    @test r.effects[:technology] .+ r.effects[:final_demand] ≈ dx atol=1e-8     # additive & exact
     @test all(abs.(r.residual) .< 1e-8)
     @test r.total ≈ dx atol=1e-8
     @test r.on === :output
-    @test r.factors == [:L, :Y]
+    @test r.factors == [:technology, :final_demand]
 
     rm = sda(io0, io1; method=:multiplicative)
-    @test haskey(rm.effects, :L)
-    @test haskey(rm.effects, :Y)
+    @test haskey(rm.effects, :technology)
+    @test haskey(rm.effects, :final_demand)
     @test rm.method == :multiplicative
     # Two-polar geometric mean: product of effects recovers the output ratio.
-    @test rm.effects[:L] .* rm.effects[:Y] ≈ rm.total rtol=1e-8
+    @test rm.effects[:technology] .* rm.effects[:final_demand] ≈ rm.total rtol=1e-8
 end
 
 @testset "SDA multiplicative is genuinely two-polar (#517)" begin
@@ -43,10 +43,10 @@ end
     L_p2 = (L1 * y1) ./ (L0 * y1)
     Y_p1 = (L0 * y1) ./ x0
     Y_p2 = (L1 * y1) ./ (L1 * y0)
-    @test rm.effects[:L] ≈ sqrt.(L_p1 .* L_p2) rtol=1e-10
-    @test rm.effects[:Y] ≈ sqrt.(Y_p1 .* Y_p2) rtol=1e-10
-    @test !(rm.effects[:L] ≈ L_p1)          # ≠ single polar
-    @test rm.effects[:L] .* rm.effects[:Y] ≈ rm.total rtol=1e-10
+    @test rm.effects[:technology] ≈ sqrt.(L_p1 .* L_p2) rtol=1e-10
+    @test rm.effects[:final_demand] ≈ sqrt.(Y_p1 .* Y_p2) rtol=1e-10
+    @test !(rm.effects[:technology] ≈ L_p1)          # ≠ single polar
+    @test rm.effects[:technology] .* rm.effects[:final_demand] ≈ rm.total rtol=1e-10
     @test all(abs.(rm.residual) .< 1e-10)
 end
 
@@ -73,17 +73,18 @@ end
     @test maximum(abs, r3b.effects[:fd_mix]) > 1e-8
 end
 
-@testset "SDA 2-factor path matches legacy keys" begin
+@testset "SDA default factors match explicit 2-factor path" begin
     io0 = load_example(:wiot)
     Z1 = io0.Z .* 1.1
     Y1 = io0.Y .* 1.2
     io1 = IOData(Z1, Y1, [330.0 1100.0; 385.0 440.0]; sectors=io0.sectors, check=false)
 
-    r_legacy = sda(io0, io1)
-    r_named  = sda(io0, io1; factors=[:technology, :final_demand])
-    @test r_legacy.effects[:L] ≈ r_named.effects[:technology] rtol=1e-12
-    @test r_legacy.effects[:Y] ≈ r_named.effects[:final_demand] rtol=1e-12
-    @test r_legacy.total ≈ r_named.total rtol=1e-12
+    r_default = sda(io0, io1)
+    r_named   = sda(io0, io1; factors=[:technology, :final_demand])
+    @test r_default.effects[:technology] ≈ r_named.effects[:technology] rtol=1e-12
+    @test r_default.effects[:final_demand] ≈ r_named.effects[:final_demand] rtol=1e-12
+    @test r_default.total ≈ r_named.total rtol=1e-12
+    @test r_default.factors == r_named.factors
 end
 
 @testset "SDA emission (extension) decomposition" begin
@@ -142,8 +143,8 @@ end
     r2 = MacroEconometricModels._reconstruct_from_container(
         MacroEconometricModels._build_container(r))
     @test r2 isa SDAResult
-    @test r2.effects[:L] ≈ r.effects[:L]
-    @test r2.effects[:Y] ≈ r.effects[:Y]
+    @test r2.effects[:technology] ≈ r.effects[:technology]
+    @test r2.effects[:final_demand] ≈ r.effects[:final_demand]
     @test r2.total ≈ r.total
     @test r2.method === r.method
     @test r2.factors == r.factors

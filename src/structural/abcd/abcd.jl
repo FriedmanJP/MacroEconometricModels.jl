@@ -512,11 +512,11 @@ function _finalize_abcd(A::Matrix{T}, B::Matrix{T}, C::Matrix{T}, D::Matrix{T},
 end
 
 # =============================================================================
-# abcd_representation dispatches
+# to_abcd dispatches
 # =============================================================================
 
 """
-    abcd_representation(sol, observables=Symbol[]; kwargs...) -> ABCDSystem
+    to_abcd(sol, observables=Symbol[]; kwargs...) -> ABCDSystem
 
 Extract a canonical [`ABCDSystem`](@ref) from a solved model (`DSGESolution`,
 `PerturbationSolution`, `HADSGESolution`, or `StateSpaceModel`).
@@ -531,7 +531,7 @@ Extract a canonical [`ABCDSystem`](@ref) from a solved model (`DSGESolution`,
   deflation; `:none` (default for `StateSpaceModel`) keeps all state coordinates
 - `tol::Real=1e-10`: tolerance for predetermined-column detection and staircase SVD rank cutoff
 """
-function abcd_representation(sol::DSGESolution{T},
+function to_abcd(sol::DSGESolution{T},
                              observables::AbstractVector=Symbol[];
                              measurement_error=nothing,
                              reduction::Symbol=:predetermined,
@@ -571,7 +571,7 @@ function abcd_representation(sol::DSGESolution{T},
                           reduction=reduction, measurement_error=measurement_error, tol=tol)
 end
 
-function abcd_representation(sol::PerturbationSolution{T},
+function to_abcd(sol::PerturbationSolution{T},
                              observables::AbstractVector=Symbol[];
                              measurement_error=nothing,
                              reduction::Symbol=:predetermined,
@@ -626,7 +626,7 @@ function abcd_representation(sol::PerturbationSolution{T},
                           reduction=reduction, measurement_error=measurement_error, tol=tol)
 end
 
-function abcd_representation(sol::HADSGESolution{T},
+function to_abcd(sol::HADSGESolution{T},
                              observables::AbstractVector=Symbol[];
                              measurement_error=nothing,
                              reduction::Symbol=:predetermined,
@@ -707,7 +707,7 @@ function abcd_representation(sol::HADSGESolution{T},
                           reduction=reduction, measurement_error=measurement_error, tol=tol)
 end
 
-function abcd_representation(ss::StateSpaceModel{T},
+function to_abcd(ss::StateSpaceModel{T},
                              observables::AbstractVector=Symbol[];
                              reduction::Symbol=:none,
                              tol::Real=1e-10) where {T<:AbstractFloat}
@@ -1089,8 +1089,8 @@ function _abcd_inv_transmission_zeros(A::Matrix{WT}, B::Matrix{WT},
 end
 
 """
-    poor_mans_invertibility(abcd::ABCDSystem{T}; tol=1e-8, max_var_lags=50) -> InvertibilityResult{T}
-    poor_mans_invertibility(sol, observables=Symbol[]; kwargs...) -> InvertibilityResult
+    check_invertibility(abcd::ABCDSystem{T}; tol=1e-8, max_var_lags=50) -> InvertibilityResult{T}
+    check_invertibility(sol, observables=Symbol[]; kwargs...) -> InvertibilityResult
 
 Evaluate the Fernández-Villaverde, Rubio-Ramírez, Sargent, and Watson (2007) Poor Man's
 Invertibility Condition and Komunjer–Ng (2011) transmission-zero criterion on an
@@ -1117,7 +1117,7 @@ where:
 - Komunjer, I., & Ng, S. (2011). Dynamic Identification of Dynamic Stochastic General
   Equilibrium Models. *Econometrica*, 79(6), 1995–2032.
 """
-function poor_mans_invertibility(abcd::ABCDSystem{T};
+function check_invertibility(abcd::ABCDSystem{T};
                                  tol::Real=1e-8,
                                  max_var_lags::Int=50) where {T<:AbstractFloat}
     tol >= 0 || throw(ArgumentError("tol must be non-negative; got $tol"))
@@ -1303,7 +1303,7 @@ function poor_mans_invertibility(abcd::ABCDSystem{T};
     )
 end
 
-function poor_mans_invertibility(
+function check_invertibility(
     sol::Union{DSGESolution,PerturbationSolution,HADSGESolution},
     observables::AbstractVector=Symbol[];
     measurement_error=nothing,
@@ -1312,14 +1312,14 @@ function poor_mans_invertibility(
     tol::Real=1e-8,
     max_var_lags::Int=50,
 )
-    sys = abcd_representation(sol, observables;
-                              measurement_error=measurement_error,
-                              reduction=reduction,
-                              tol=abcd_tol)
-    return poor_mans_invertibility(sys; tol=tol, max_var_lags=max_var_lags)
+    sys = to_abcd(sol, observables;
+                  measurement_error=measurement_error,
+                  reduction=reduction,
+                  tol=abcd_tol)
+    return check_invertibility(sys; tol=tol, max_var_lags=max_var_lags)
 end
 
-function poor_mans_invertibility(
+function check_invertibility(
     ss::StateSpaceModel,
     observables::AbstractVector=Symbol[];
     reduction::Symbol=:none,
@@ -1327,8 +1327,8 @@ function poor_mans_invertibility(
     tol::Real=1e-8,
     max_var_lags::Int=50,
 )
-    sys = abcd_representation(ss, observables; reduction=reduction, tol=abcd_tol)
-    return poor_mans_invertibility(sys; tol=tol, max_var_lags=max_var_lags)
+    sys = to_abcd(ss, observables; reduction=reduction, tol=abcd_tol)
+    return check_invertibility(sys; tol=tol, max_var_lags=max_var_lags)
 end
 
 """
@@ -1337,12 +1337,12 @@ end
     is_invertible(r::InvertibilityResult) -> Bool
 
 Return `true` if structural shocks are recoverable from current and past observables
-under [`poor_mans_invertibility`](@ref).
+under [`check_invertibility`](@ref).
 """
 is_invertible(r::InvertibilityResult) = r.invertible
 
 is_invertible(abcd::ABCDSystem; tol::Real=1e-8) =
-    poor_mans_invertibility(abcd; tol=tol, max_var_lags=0).invertible
+    check_invertibility(abcd; tol=tol, max_var_lags=0).invertible
 
 function is_invertible(
     sol::Union{DSGESolution,PerturbationSolution,HADSGESolution},
@@ -1350,7 +1350,7 @@ function is_invertible(
     tol::Real=1e-8,
     kwargs...,
 )
-    return poor_mans_invertibility(sol, observables; tol=tol, max_var_lags=0, kwargs...).invertible
+    return check_invertibility(sol, observables; tol=tol, max_var_lags=0, kwargs...).invertible
 end
 
 function is_invertible(
@@ -1359,5 +1359,5 @@ function is_invertible(
     tol::Real=1e-8,
     kwargs...,
 )
-    return poor_mans_invertibility(ss, observables; tol=tol, max_var_lags=0, kwargs...).invertible
+    return check_invertibility(ss, observables; tol=tol, max_var_lags=0, kwargs...).invertible
 end

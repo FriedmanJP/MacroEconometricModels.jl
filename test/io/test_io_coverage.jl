@@ -1,12 +1,13 @@
 using Test, MacroEconometricModels, LinearAlgebra
 using MacroEconometricModels: _classify, _household_coeffs, _match_year,
-    download_wiod, download_exiobase3, download_gloria, download_eora26,
-    fetch_file, fetch_text, labels
+    fetch_file, fetch_text
 
 @testset "IO coverage — types & accessors" begin
     io = load_example(:wiot)
     @test labels(io) == io.sectors
     @test size(io) == (2, 1)
+    @test io isa AbstractMacroData
+    @test nobs(io) == 2 && nvars(io) == 2 && varnames(io) == io.sectors
     # x-form constructor with explicit va
     io2 = IOData(io.Z, io.Y, [1000.0, 2000.0]; va=[650.0 1400.0])
     @test size(io2.va) == (1, 2)
@@ -22,12 +23,11 @@ end
 @testset "IO coverage — multipliers branches" begin
     io = load_example(:wiot)
     @test_throws ArgumentError _household_coeffs(io, :bogus)
-    @test_throws ArgumentError multipliers(io; type=:bogus)
-    @test multipliers(io; kind=:income, type=:II) isa MacroEconometricModels.IOMultipliers
-    @test multipliers(io; kind=:employment, type=:II) isa MacroEconometricModels.IOMultipliers
+    @test io_multipliers(io; kind=:income, closed=true) isa IOMultipliers
+    @test io_multipliers(io; kind=:employment, closed=true) isa IOMultipliers
     # employment multiplier without an employment extension errors
     bare = IOData(io.Z, io.Y, io.va; sectors=io.sectors)
-    @test_throws ArgumentError multipliers(bare; kind=:employment)
+    @test_throws ArgumentError io_multipliers(bare; kind=:employment)
 end
 
 @testset "IO coverage — linkages, sda, extraction" begin
@@ -36,7 +36,7 @@ end
     @test _classify(1.5, 0.5) == :backward
     @test _classify(0.5, 1.5) == :forward
     @test _classify(0.5, 0.5) == :weak
-    @test_throws ArgumentError linkages(io; forward=:bogus)
+    @test_throws ArgumentError io_linkages(io; forward=:bogus)
     @test_throws ArgumentError sda(io, io; method=:bogus)
     @test_throws ArgumentError hypothetical_extraction(io, "Nonexistent")
     r = hypothetical_extraction(io, ["Agriculture", "Manufacturing"])
@@ -49,7 +49,7 @@ end
                                               stressors=["s"], unit=["u"])
     add_extension!(io, "land", [5.0 7.0]; stressors=["ha"], unit=["kha"],
                    F_Y=reshape([1.0], 1, 1))         # F_Y non-nothing branch
-    fp = footprint(io, "land")
+    fp = io_footprint(io, "land")
     @test sum(fp.total) ≈ sum(io.extensions["land"].F) + sum(io.extensions["land"].F_Y) atol=1e-6
 end
 
@@ -96,26 +96,23 @@ end
         https://zenodo.org/record/5589597/files/IOT_2010_pxp.zip
         https://zenodo.org/record/5589597/files/IOT_2011_pxp.zip"""
     mt2 = (u; kwargs...) -> exio_html
-    m2 = download_exiobase3(dir; system="pxp", years=[2010], fetch=mf, fetch_text=mt2)
+    m2 = download_exiobase3(dir; system=:pxp, years=[2010], fetch=mf, fetch_text=mt2)
     @test m2.source == "EXIOBASE3"
+    @test_throws ArgumentError download_exiobase3(dir; system=:bogus, fetch=mf, fetch_text=mt2)
 
     # GLORIA (Dropbox '?dl=0' URLs): local filenames must strip the query string, else
     # they contain '?' — legal on Linux/macOS but illegal on Windows (open throws EINVAL).
     mg = download_gloria(dir; fetch=mf)
-    @test mg isa MacroEconometricModels.IOMetaData
+    @test mg isa IOMetadata
     @test !isempty(mg.files)                                # GLORIA_URLS is populated
     @test all(!occursin('?', fn) for (_, fn) in mg.files)   # query stripped -> Windows-safe
-    # EORA26: not implemented — clear error (not a silent empty success); accepts verify (#518)
-    @test_throws ArgumentError download_eora26(dir; email="you@example.com", password="pw")
-    @test_throws ArgumentError download_eora26(dir; email="you@example.com", password="pw", verify=false)
-    @test_throws ArgumentError download_eora26(dir; email="", password="")
 
     # _match_year occursin branch on range keys, plus download_io dispatch routes
     @test _match_year("2000-2004", [2000])
     @test !_match_year("2000-2004", [1990])
-    download_oecd(dir; version="v2021", years=[2000], fetch=mf)
-    @test download_io(:wiod; storage_folder=dir, fetch=mf, fetch_text=mt) isa MacroEconometricModels.IOMetaData
-    @test download_io(:exiobase3; storage_folder=dir, fetch=mf, fetch_text=mt2) isa MacroEconometricModels.IOMetaData
-    @test download_io(:gloria; storage_folder=dir, fetch=mf) isa MacroEconometricModels.IOMetaData
-    @test_throws ArgumentError download_io(:eora26; storage_folder=dir, email="a@b.c", password="p", verify=false)
+    download_icio(dir; version="v2021", years=[2000], fetch=mf)
+    @test download_io(:wiod, dir; fetch=mf, fetch_text=mt) isa IOMetadata
+    @test download_io(:exiobase3, dir; fetch=mf, fetch_text=mt2) isa IOMetadata
+    @test download_io(:gloria, dir; fetch=mf) isa IOMetadata
+    @test_throws ArgumentError download_io(:eora26, dir)
 end

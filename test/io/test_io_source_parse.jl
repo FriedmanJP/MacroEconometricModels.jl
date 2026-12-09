@@ -197,6 +197,9 @@ end
     @test occursin("million", lowercase(io.unit)) || occursin("US", io.unit)
 
     @test region_block(io, "USA", "CHN") ≈ [1.0 0.0; 0.0 1.0] atol=1e-12
+
+    # Invalid names= throws ArgumentError (API-05)
+    @test_throws ArgumentError _parse_wiod_matrix(A; year=2010, last_interind_code="c2", names=:bogus)
 end
 
 @testset "parse_wiod xlsx (XLSX extension)" begin

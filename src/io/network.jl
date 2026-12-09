@@ -7,39 +7,39 @@
 # network.jl — network / granularity statistics for IO tables
 
 """
-    NetworkStatsResult
+    NetworkStatsResult{T<:AbstractFloat} <: AbstractIOResult
 
-Output of [`network_stats`](@ref): concentration, multiplier dispersion, average
+Output of [`io_network_stats`](@ref): concentration, multiplier dispersion, average
 propagation lengths, and degree structure of an IO table.
 
 # Fields
 - `domar` — Domar weights ``\\lambda_i = x_i / \\mathrm{GDP}``
 - `herfindahl` — Herfindahl index of Domar weights ``\\sum_i \\lambda_i^2``
   (Gabaix granular-residual concentration ingredient)
-- `multipliers` — Type I output multipliers (column sums of ``L``)
+- `multipliers` — Open output multipliers (column sums of ``L``)
 - `multiplier_dispersion` — standard deviation of output multipliers
 - `apl` — ``n \\times n`` average-propagation-length matrix (Dietzenbacher et al. 2005)
 - `in_degree` — weighted in-degrees of ``A`` (row sums: intermediate sales intensity)
 - `out_degree` — weighted out-degrees of ``A`` (column sums: intermediate purchase intensity)
 - `upstreamness` — Antràs-style upstreamness ``\\sum_j L_{ij}`` (row sums of ``L``)
-- `downstreamness` — column sums of ``L`` (equals output multipliers under Type I)
+- `downstreamness` — column sums of ``L`` (equals output multipliers under open model)
 - `sectors` — sector labels
 """
-struct NetworkStatsResult
-    domar::Vector{Float64}
-    herfindahl::Float64
-    multipliers::Vector{Float64}
-    multiplier_dispersion::Float64
-    apl::Matrix{Float64}
-    in_degree::Vector{Float64}
-    out_degree::Vector{Float64}
-    upstreamness::Vector{Float64}
-    downstreamness::Vector{Float64}
+struct NetworkStatsResult{T<:AbstractFloat} <: AbstractIOResult
+    domar::Vector{T}
+    herfindahl::T
+    multipliers::Vector{T}
+    multiplier_dispersion::T
+    apl::Matrix{T}
+    in_degree::Vector{T}
+    out_degree::Vector{T}
+    upstreamness::Vector{T}
+    downstreamness::Vector{T}
     sectors::Vector{String}
 end
 
 """
-    network_stats(io) -> NetworkStatsResult
+    io_network_stats(io) -> NetworkStatsResult{T}
 
 Network and granularity statistics for a classical IO table (column orientation).
 
@@ -65,27 +65,27 @@ v_{ij} = \\frac{H_{ij}}{L_{ij} - \\delta_{ij}}
 Column orientation: ``A = Z\\hat{x}^{-1}``, ``L = (I - A)^{-1}``.
 APL is identical under the Ghosh dual (Dietzenbacher et al. 2005, §3).
 """
-function network_stats(io::IOData)
-    λ = Float64.(domar_weights(io))
-    HHI = sum(abs2, λ)
+function io_network_stats(io::IOData{T}) where {T<:AbstractFloat}
+    λ = Vector{T}(domar_weights(io))
+    HHI = T(sum(abs2, λ))
 
     L = leontief_inverse(io)
-    mult = vec(sum(L, dims=1))                     # Type I output multipliers
-    mult_sd = length(mult) > 1 ? std(Float64.(mult); corrected=true) : 0.0
+    mult = Vector{T}(vec(sum(L, dims=1)))          # Open output multipliers
+    mult_sd = length(mult) > 1 ? T(std(mult; corrected=true)) : zero(T)
 
-    apl = _apl_matrix(Matrix{Float64}(L))
+    apl = _apl_matrix(L)
 
     A = technical_coefficients(io)
-    in_deg = vec(sum(A, dims=2))                   # intermediate sales intensity
-    out_deg = vec(sum(A, dims=1))                  # intermediate purchase intensity
+    in_deg = Vector{T}(vec(sum(A, dims=2)))        # intermediate sales intensity
+    out_deg = Vector{T}(vec(sum(A, dims=1)))       # intermediate purchase intensity
 
     # Reuse the same definitions as baqaee_farhi (do not invent alternatives).
-    up = vec(sum(L, dims=2))
-    down = vec(sum(L, dims=1))
+    up = Vector{T}(vec(sum(L, dims=2)))
+    down = Vector{T}(vec(sum(L, dims=1)))
 
-    NetworkStatsResult(λ, Float64(HHI), Float64.(mult), Float64(mult_sd),
-                       apl, Float64.(in_deg), Float64.(out_deg),
-                       Float64.(up), Float64.(down), copy(io.sectors))
+    NetworkStatsResult{T}(λ, HHI, mult, mult_sd,
+                          apl, in_deg, out_deg,
+                          up, down, copy(io.sectors))
 end
 
 """
@@ -96,13 +96,15 @@ Average propagation length matrix from a Leontief inverse
 (Dietzenbacher, Romero & Bosma 2005). Zero when the linkage is null.
 """
 function _apl_matrix(L::AbstractMatrix{<:Real})
+    T = float(eltype(L))
     n = size(L, 1)
-    Lf = Matrix{Float64}(L)
+    Lf = Matrix{T}(L)
     H = Lf * (Lf - I)                              # Σ_k k A^k = L(L − I)
-    V = zeros(Float64, n, n)
+    V = zeros(T, n, n)
+    tol_d = T === Float64 ? T(1e-14) : T(10) * eps(T)
     @inbounds for j in 1:n, i in 1:n
-        denom = Lf[i, j] - (i == j ? 1.0 : 0.0)
-        V[i, j] = abs(denom) > 1e-14 ? H[i, j] / denom : 0.0
+        denom = Lf[i, j] - (i == j ? one(T) : zero(T))
+        V[i, j] = abs(denom) > tol_d ? H[i, j] / denom : zero(T)
     end
     return V
 end

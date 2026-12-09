@@ -2719,7 +2719,7 @@ end
     T_periods = 50
     shocks = zeros(T_periods, 1)
     shocks[1, 1] = 1.0  # unit shock at t=1
-    pf = solve(spec; method=:perfect_foresight, T_periods=T_periods, shock_path=shocks)
+    pf = solve(spec; method=:perfect_foresight, n_periods=T_periods, shock_path=shocks)
     @test pf isa PerfectForesightPath{Float64}
     @test pf.converged
     @test size(pf.path) == (T_periods, 1)
@@ -2742,7 +2742,7 @@ end
     end
     spec = compute_steady_state(spec)
     T_periods = 20
-    pf = solve(spec; method=:perfect_foresight, T_periods=T_periods)
+    pf = solve(spec; method=:perfect_foresight, n_periods=T_periods)
     @test pf.converged
     # With no shocks, path should stay at steady state
     @test all(abs.(pf.deviations) .< 1e-6)
@@ -2762,7 +2762,7 @@ end
     T_periods = 30
     shocks = zeros(T_periods, 2)
     shocks[1, 1] = 1.0  # shock to y only
-    pf = solve(spec; method=:perfect_foresight, T_periods=T_periods, shock_path=shocks)
+    pf = solve(spec; method=:perfect_foresight, n_periods=T_periods, shock_path=shocks)
     @test pf isa PerfectForesightPath{Float64}
     @test pf.converged
     @test size(pf.path) == (T_periods, 2)
@@ -2784,7 +2784,7 @@ end
     spec = compute_steady_state(spec)
     shocks = zeros(20, 1)
     shocks[1, 1] = 1.0
-    pf = solve(spec; method=:perfect_foresight, T_periods=20, shock_path=shocks)
+    pf = solve(spec; method=:perfect_foresight, n_periods=20, shock_path=shocks)
     @test pf.converged
     @test pf.iterations >= 1
     @test pf.iterations <= 100
@@ -2803,7 +2803,7 @@ end
     T_periods = 40
     shocks = zeros(T_periods, 1)
     shocks[1:5, 1] .= 1.0  # sustained shock for 5 periods
-    pf = solve(spec; method=:perfect_foresight, T_periods=T_periods, shock_path=shocks)
+    pf = solve(spec; method=:perfect_foresight, n_periods=T_periods, shock_path=shocks)
     @test pf.converged
     # After persistent shocks, deviation should be larger than single-period
     @test abs(pf.deviations[5, 1]) > abs(pf.deviations[1, 1]) * 0.5
@@ -2819,7 +2819,7 @@ end
         end
     end
     # solve() auto-computes SS, so this should work
-    pf = solve(spec; method=:perfect_foresight, T_periods=10)
+    pf = solve(spec; method=:perfect_foresight, n_periods=10)
     @test pf isa PerfectForesightPath{Float64}
     @test pf.converged
 end
@@ -2834,7 +2834,7 @@ end
         end
     end
     spec = compute_steady_state(spec)
-    pf = solve(spec; method=:perfect_foresight, T_periods=10)
+    pf = solve(spec; method=:perfect_foresight, n_periods=10)
     io = IOBuffer()
     show(io, pf)
     s = String(take!(io))
@@ -2854,13 +2854,13 @@ end
     spec = compute_steady_state(spec)
     shocks = zeros(30, 1)
     shocks[1, 1] = 1.0
-    pf = solve(spec; method=:perfect_foresight, T_periods=30, shock_path=shocks,
+    pf = solve(spec; method=:perfect_foresight, n_periods=30, shock_path=shocks,
                solver=:native)
     @test pf isa PerfectForesightPath{Float64}
     @test pf.converged
     @test pf.deviations[1, 1] ≈ 1.0 atol=0.1
     if !MacroEconometricModels._nonlinearsolve_available()
-        @test_throws ArgumentError solve(spec; method=:perfect_foresight, T_periods=10,
+        @test_throws ArgumentError solve(spec; method=:perfect_foresight, n_periods=10,
             shock_path=zeros(10, 1), solver=:nonlinearsolve)
     end
 end
@@ -2881,13 +2881,13 @@ end
     shocks = zeros(20, 1)
     shocks[1, 1] = -1.0
     # Non-binding lower bound: unconstrained path stays above -5
-    pf = solve(spec; method=:perfect_foresight, T_periods=20, shock_path=shocks,
+    pf = solve(spec; method=:perfect_foresight, n_periods=20, shock_path=shocks,
                constraints=[variable_bound(:y, lower=-5.0)])
     @test pf isa PerfectForesightPath
     @test pf.converged
     @test all(pf.path[:, 1] .>= -5.0 - 1e-4)
     # Matches unconstrained
-    pf_unc = solve(spec; method=:perfect_foresight, T_periods=20, shock_path=shocks)
+    pf_unc = solve(spec; method=:perfect_foresight, n_periods=20, shock_path=shocks)
     @test maximum(abs.(pf.path .- pf_unc.path)) < 1e-6
 end
 
@@ -2909,7 +2909,7 @@ end
     shocks[1, 1] = -3.0
     # Binding: unconstrained goes below 0; without JuMP loaded, returns unconstrained
     # When JuMP is loaded, auto-escalates to Ipopt/PATH
-    pf = solve(spec; method=:perfect_foresight, T_periods=30, shock_path=shocks,
+    pf = solve(spec; method=:perfect_foresight, n_periods=30, shock_path=shocks,
                constraints=[variable_bound(:y, lower=0.0)])
     @test pf isa PerfectForesightPath
     @test pf.converged  # unconstrained solve converges
@@ -3269,7 +3269,7 @@ end
     spec = AR1_SPEC
     shocks = zeros(50, 1)
     shocks[1, 1] = 1.0
-    pf = solve(spec; method=:perfect_foresight, T_periods=50, shock_path=shocks)
+    pf = solve(spec; method=:perfect_foresight, n_periods=50, shock_path=shocks)
     @test pf isa PerfectForesightPath
     @test pf.converged
 end
@@ -3817,7 +3817,7 @@ end
     shock_path = zeros(40, 1)
     shock_path[1, 1] = -2.0
 
-    sol = occbin_solve(spec, constraint; shock_path=shock_path, nperiods=40)
+    sol = occbin_solve(spec, constraint; shock_path=shock_path, n_periods=40)
     @test isa(sol, OccBinSolution{Float64})
     @test sol.converged
     @test size(sol.piecewise_path) == (40, 2)
@@ -3851,7 +3851,7 @@ end
 
     shock_path = zeros(20, 1)
     shock_path[1, 1] = 0.01
-    sol = occbin_solve(spec, constraint; shock_path=shock_path, nperiods=20)
+    sol = occbin_solve(spec, constraint; shock_path=shock_path, n_periods=20)
     @test sol.converged
     @test sum(sol.regime_history) == 0
     # When no binding, piecewise should equal linear
@@ -3879,7 +3879,7 @@ end
     shock_path[1, 1] = -2.0
 
     sol = occbin_solve(cspec, constraint, alt_spec;
-                       shock_path=shock_path, nperiods=40)
+                       shock_path=shock_path, n_periods=40)
     @test isa(sol, OccBinSolution{Float64})
     @test sol.converged
     end
@@ -3902,7 +3902,7 @@ end
     shock_path = zeros(30, 1)
     shock_path[1, 1] = 2.0  # large positive shock pushes above cap
 
-    sol = occbin_solve(spec, constraint; shock_path=shock_path, nperiods=30)
+    sol = occbin_solve(spec, constraint; shock_path=shock_path, n_periods=30)
     @test sol.converged
     cap_idx = 2
     ss_cap = spec.values[cap_idx]
@@ -3928,7 +3928,7 @@ end
     constraint = parse_constraint(:(i[t] >= -100.0), spec)
     shock_path = zeros(10, 1)
     shock_path[1, 1] = 0.1
-    sol = occbin_solve(spec, constraint; shock_path=shock_path, nperiods=10)
+    sol = occbin_solve(spec, constraint; shock_path=shock_path, n_periods=10)
 
     io = IOBuffer()
     show(io, sol)
@@ -3963,7 +3963,7 @@ end
     shock_path = zeros(30, 1)
     shock_path[1, 1] = -3.0
 
-    sol = occbin_solve(spec, c1, c2; shock_path=shock_path, nperiods=30)
+    sol = occbin_solve(spec, c1, c2; shock_path=shock_path, n_periods=30)
     @test isa(sol, OccBinSolution{Float64})
     @test sol.converged
     @test size(sol.regime_history, 2) == 2
@@ -3998,7 +3998,7 @@ end
     # uniquely defined y and i no longer collide (the Jacobian heuristic is gone)
     c_y = parse_constraint(:(y[t] >= -10.0), spec_ss)
     c_i = parse_constraint(:(i[t] >= 0.0), spec_ss)
-    sol = occbin_solve(spec_ss, c_y, c_i; shock_path=zeros(10, 1), nperiods=10)
+    sol = occbin_solve(spec_ss, c_y, c_i; shock_path=zeros(10, 1), n_periods=10)
     @test sol isa OccBinSolution{Float64}
 end
 
@@ -4015,7 +4015,7 @@ end
     spec = compute_steady_state(spec)
     c1 = parse_constraint(:(i[t] >= 0.0), spec)
     c2 = parse_constraint(:(i[t] <= 1.0), spec)
-    @test_throws ArgumentError occbin_solve(spec, c1, c2; shock_path=zeros(10, 1), nperiods=10)
+    @test_throws ArgumentError occbin_solve(spec, c1, c2; shock_path=zeros(10, 1), n_periods=10)
 end
 
 @testset "OccBin no defining equation throws (#635)" begin
@@ -4030,7 +4030,7 @@ end
     end
     spec = compute_steady_state(spec)
     c = parse_constraint(:(i[t] >= 0), spec)
-    @test_throws ArgumentError occbin_solve(spec, c; shock_path=zeros(10, 1), nperiods=10)
+    @test_throws ArgumentError occbin_solve(spec, c; shock_path=zeros(10, 1), n_periods=10)
 end
 
 @testset "OccBin several defining equations throws (#635)" begin
@@ -4045,7 +4045,7 @@ end
     end
     spec = compute_steady_state(spec)
     c = parse_constraint(:(i[t] >= 0), spec)
-    @test_throws ArgumentError occbin_solve(spec, c; shock_path=zeros(10, 1), nperiods=10)
+    @test_throws ArgumentError occbin_solve(spec, c; shock_path=zeros(10, 1), n_periods=10)
 end
 
 @testset "OccBin: Expr constraint and @constraints complementarity (#635)" begin
@@ -4066,7 +4066,7 @@ end
     cspec = MacroEconometricModels._economy_to_compiled_spec(spec, spec_ss)
     shock_path = zeros(40, 1)
     shock_path[1, 1] = -2.0
-    sol = occbin_solve(spec_ss, :(i[t] >= 0); shock_path=shock_path, nperiods=40)
+    sol = occbin_solve(spec_ss, :(i[t] >= 0); shock_path=shock_path, n_periods=40)
     @test sol.converged
     @test minimum(sol.piecewise_path[:, 2]) >= -1e-8
     @test haskey(cspec.equations[2].regimes, :binding)
@@ -4093,7 +4093,7 @@ end
     shock_path = zeros(20, 1)
     shock_path[1, 1] = 0.01
 
-    sol = occbin_solve(spec, c1, c2; shock_path=shock_path, nperiods=20)
+    sol = occbin_solve(spec, c1, c2; shock_path=shock_path, n_periods=20)
     @test sol.converged
     @test sum(sol.regime_history) == 0
     @test sol.piecewise_path ≈ sol.linear_path atol=1e-10
@@ -4126,7 +4126,7 @@ end
     shock_path = zeros(30, 1)
     shock_path[1, 1] = -3.0
 
-    sol = occbin_solve(spec, c1, c2, alt_specs; shock_path=shock_path, nperiods=30)
+    sol = occbin_solve(spec, c1, c2, alt_specs; shock_path=shock_path, n_periods=30)
     @test isa(sol, OccBinSolution{Float64})
     @test sol.converged
     @test size(sol.regime_history, 2) == 2
@@ -4153,7 +4153,7 @@ end
     shock_path = zeros(30, 1)
     shock_path[1, 1] = -3.0
 
-    sol = occbin_solve(spec, c1, c2; shock_path=shock_path, nperiods=30,
+    sol = occbin_solve(spec, c1, c2; shock_path=shock_path, n_periods=30,
                        curb_retrench=true)
     @test isa(sol, OccBinSolution{Float64})
     @test sol.converged
@@ -4193,7 +4193,7 @@ end
 
     shock_path = zeros(10, 1)
     shock_path[1, 1] = 0.1
-    sol = occbin_solve(spec, c1, c2; shock_path=shock_path, nperiods=10)
+    sol = occbin_solve(spec, c1, c2; shock_path=shock_path, n_periods=10)
 
     io = IOBuffer()
     show(io, sol)
@@ -4223,7 +4223,7 @@ end
     constraint = parse_constraint(:(i[t] >= 0), spec)
     shock_path = zeros(20, 1)
     shock_path[1, 1] = -1.0
-    sol = occbin_solve(spec, constraint; shock_path=shock_path, nperiods=20)
+    sol = occbin_solve(spec, constraint; shock_path=shock_path, n_periods=20)
 
     r = sprint(io -> refs(io, sol))
     @test occursin("Guerrieri", r)
@@ -4255,7 +4255,7 @@ end
     constraint = parse_constraint(:(i[t] >= 0), spec)
 
     # Large negative shock triggers ZLB
-    oirf = occbin_irf(spec, constraint, 1, 30; magnitude=-2.0)
+    oirf = occbin_irf(spec, constraint, 1, 30; shock_size=-2.0)
     @test isa(oirf, OccBinIRF{Float64})
     @test size(oirf.linear, 1) == 30
     @test size(oirf.piecewise, 1) == 30
@@ -4285,7 +4285,7 @@ end
     spec = compute_steady_state(spec)
     constraint = parse_constraint(:(i[t] >= -100.0), spec)
 
-    oirf = occbin_irf(spec, constraint, 1, 20; magnitude=0.5)
+    oirf = occbin_irf(spec, constraint, 1, 20; shock_size=0.5)
     @test oirf.linear ≈ oirf.piecewise atol=1e-10
     @test sum(oirf.regime_history) == 0
     end
@@ -4307,7 +4307,7 @@ end
     c1 = parse_constraint(:(i[t] >= 0), spec)
     c2 = parse_constraint(:(c[t] >= 0), spec)
 
-    oirf = occbin_irf(spec, c1, c2, 1, 30; magnitude=-3.0)
+    oirf = occbin_irf(spec, c1, c2, 1, 30; shock_size=-3.0)
     @test isa(oirf, OccBinIRF{Float64})
     @test size(oirf.regime_history, 2) == 2
     @test oirf.shock_name == "e"
@@ -4343,7 +4343,7 @@ end
     end
     spec = compute_steady_state(spec)
     constraint = parse_constraint(:(i[t] >= 0), spec)
-    oirf = occbin_irf(spec, constraint, 1, 20; magnitude=-2.0)
+    oirf = occbin_irf(spec, constraint, 1, 20; shock_size=-2.0)
 
     io = IOBuffer()
     show(io, oirf)
@@ -4386,7 +4386,7 @@ end
 
     shock_path = zeros(30, 1)
     shock_path[1, 1] = -2.0
-    sol = occbin_solve(spec, constraint, alt_spec; shock_path=shock_path, nperiods=30)
+    sol = occbin_solve(spec, constraint, alt_spec; shock_path=shock_path, n_periods=30)
     @test sol.converged
     @test minimum(sol.piecewise_path[:, 2]) >= -1e-8
     end
@@ -4412,7 +4412,7 @@ end
     shock_path = zeros(20, 1)
     shock_path[1, 1] = 3.0  # positive shock pushes debt above bound
 
-    sol = occbin_solve(spec, constraint; shock_path=shock_path, nperiods=20)
+    sol = occbin_solve(spec, constraint; shock_path=shock_path, n_periods=20)
     @test sol.converged
     debt_idx = 2
     @test maximum(sol.piecewise_path[:, debt_idx]) <= 1.0 + 1e-8
@@ -4437,7 +4437,7 @@ end
 
     # With max_iter=1, should warn about not converging
     sol = @test_warn r"did not converge" occbin_solve(spec, constraint;
-        shock_path=shock_path, nperiods=5, max_iter=1)
+        shock_path=shock_path, n_periods=5, max_iter=1)
     @test !sol.converged
 end
 
@@ -4456,7 +4456,7 @@ end
     constraint = parse_constraint(:(i[t] >= 0), spec)
     shock_path = zeros(20, 1)
     shock_path[1, 1] = -2.0
-    sol = occbin_solve(spec, constraint; shock_path=shock_path, nperiods=20)
+    sol = occbin_solve(spec, constraint; shock_path=shock_path, n_periods=20)
 
     io = IOBuffer()
     show(io, sol)
@@ -4642,7 +4642,7 @@ end
     @test all(isfinite.(result.piecewise))
 
     # With custom shock
-    result2 = irf(sol, 40; shock_idx=1, magnitude=-0.5)
+    result2 = irf(sol, 40; shock=1, shock_size=-0.5)
     @test result2 isa OccBinIRF{Float64}
 end
 
@@ -4663,7 +4663,7 @@ end
     end
     spec = compute_steady_state(spec)
     constraint = parse_constraint(:(i[t] >= 0), spec)
-    oirf = occbin_irf(spec, constraint, 1, 30; magnitude=-2.0)
+    oirf = occbin_irf(spec, constraint, 1, 30; shock_size=-2.0)
 
     p = plot_result(oirf)
     @test isa(p, PlotOutput)
@@ -4687,7 +4687,7 @@ end
     constraint = parse_constraint(:(i[t] >= 0), spec)
     shock_path = zeros(30, 1)
     shock_path[1, 1] = -2.0
-    sol = occbin_solve(spec, constraint; shock_path=shock_path, nperiods=30)
+    sol = occbin_solve(spec, constraint; shock_path=shock_path, n_periods=30)
 
     p = plot_result(sol)
     @test isa(p, PlotOutput)
@@ -8635,7 +8635,7 @@ end
     @test length(spec.values) == 1
     @test abs(spec.values[1]) < 1e-6
 
-    pf = solve(spec; method=:perfect_foresight, T_periods=10)
+    pf = solve(spec; method=:perfect_foresight, n_periods=10)
     @test pf isa PerfectForesightPath
     @test pf.converged
 end
@@ -8735,7 +8735,7 @@ end
     shocks = zeros(30, 1)
     shocks[1, 1] = -3.0
     # Binding: unconstrained goes below 0; projected Newton should enforce y >= 0
-    pf = solve(spec; method=:perfect_foresight, T_periods=30, shock_path=shocks,
+    pf = solve(spec; method=:perfect_foresight, n_periods=30, shock_path=shocks,
                constraints=[variable_bound(:y, lower=0.0)])
     @test pf isa PerfectForesightPath
     @test pf.converged
@@ -8759,7 +8759,7 @@ end
     shocks = zeros(20, 1)
     shocks[1, 1] = -3.0
     # Escalation path: native unconstrained → bounds violated → projected Newton
-    pf = solve(spec; method=:perfect_foresight, T_periods=20, shock_path=shocks,
+    pf = solve(spec; method=:perfect_foresight, n_periods=20, shock_path=shocks,
                constraints=[variable_bound(:y, lower=0.0)], solver=:native)
     @test pf isa PerfectForesightPath
     @test pf.converged
@@ -8788,7 +8788,7 @@ end
         variable_bound(:y, lower=-1.0),
         nonlinear_constraint((y, yl, yld, e, th) -> y[1] - 1.0; label="cap_y")
     ]
-    pf = solve(spec; method=:perfect_foresight, T_periods=5, shock_path=shocks,
+    pf = solve(spec; method=:perfect_foresight, n_periods=5, shock_path=shocks,
                constraints=constraints, solver=:nlopt)
     @test pf isa PerfectForesightPath
     @test all(pf.path[:, 1] .>= -1.0 - 1e-3)
@@ -8836,8 +8836,8 @@ end
     # Non-binding NL constraint PF (auto-routes to :madnlp)
     shocks = zeros(20, 1)
     shocks[1, 1] = 1.0
-    pf_unc = solve(spec; method=:perfect_foresight, T_periods=20, shock_path=shocks)
-    pf_nl = solve(spec; method=:perfect_foresight, T_periods=20, shock_path=shocks,
+    pf_unc = solve(spec; method=:perfect_foresight, n_periods=20, shock_path=shocks)
+    pf_nl = solve(spec; method=:perfect_foresight, n_periods=20, shock_path=shocks,
                   constraints=[nlc_nb])
     @test pf_nl isa PerfectForesightPath
     @test pf_nl.converged
@@ -8846,7 +8846,7 @@ end
     # Infeasible binding box + hard equality PF via explicit solver=:madnlp
     shocks_inf = zeros(10, 1)
     shocks_inf[1, 1] = -3.0
-    pf_inf = solve(spec; method=:perfect_foresight, T_periods=10, shock_path=shocks_inf,
+    pf_inf = solve(spec; method=:perfect_foresight, n_periods=10, shock_path=shocks_inf,
                    constraints=[variable_bound(:y, lower=0.0)], solver=:madnlp)
     @test pf_inf isa PerfectForesightPath
     @test !pf_inf.converged
@@ -8883,8 +8883,8 @@ end
 
     shocks_rbc = zeros(15, 1)
     shocks_rbc[1, 1] = 1.0
-    pf_rbc_unc = solve(spec_rbc; method=:perfect_foresight, T_periods=15, shock_path=shocks_rbc)
-    pf_rbc_nl = solve(spec_rbc; method=:perfect_foresight, T_periods=15, shock_path=shocks_rbc,
+    pf_rbc_unc = solve(spec_rbc; method=:perfect_foresight, n_periods=15, shock_path=shocks_rbc)
+    pf_rbc_nl = solve(spec_rbc; method=:perfect_foresight, n_periods=15, shock_path=shocks_rbc,
                       constraints=[variable_bound(:k, lower=0.1), variable_bound(:c, lower=0.1), nlc_rbc])
     @test pf_rbc_nl.converged
     @test maximum(abs.(pf_rbc_nl.path .- pf_rbc_unc.path)) < 1e-4

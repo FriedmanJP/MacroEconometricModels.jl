@@ -22,7 +22,7 @@ include(joinpath(@__DIR__, "oracles_fixtures.jl"))
 
         # Taylor-variant closure via _respec
         direct = orc_direct_paths(orc_respec(ORC_NK, Dict(:φπ => 3.0)), H)
-        pc = policy_counterfactual(base, ce,
+        pc = counterfactual_rule(base, ce,
                                    taylor_rule(H; rho=0.0, phi_pi=3.0, phi_y=0.0,
                                                pi_var=:pi, y_var=:ygap,
                                                outcomes=[:pi, :ygap], instruments=[:rate]))
@@ -32,7 +32,7 @@ include(joinpath(@__DIR__, "oracles_fixtures.jl"))
 
         # NGDP-level target closure (policy equation replaced)
         direct_n = orc_direct_paths(ORC_NK_NGDP, H)
-        pc_n = policy_counterfactual(base, ce,
+        pc_n = counterfactual_rule(base, ce,
                                      ngdp_rule(H; pi_var=:pi, y_var=:ygap,
                                                outcomes=[:pi, :ygap], instruments=[:rate]))
         @test pc_n.x_cf[1] ≈ direct_n.pi atol = 1e-6
@@ -41,7 +41,7 @@ include(joinpath(@__DIR__, "oracles_fixtures.jl"))
 
         # A rate PEG is indeterminate under RE (no direct solve exists) — the
         # news construction still enforces it exactly; assert enforcement.
-        pc_p = policy_counterfactual(base, ce,
+        pc_p = counterfactual_rule(base, ce,
                                      rate_peg_rule(H; outcomes=[:pi, :ygap],
                                                    instruments=[:rate]))
         @test norm(pc_p.z_cf[1]) < 1e-8
@@ -66,7 +66,7 @@ include(joinpath(@__DIR__, "oracles_fixtures.jl"))
         base = MEM.BaselinePath{Float64}([:cons], [:rate],
                                          [C_base[1:Hh]], [dr[1:Hh]],
                                          nothing, nothing, Hh, "wage shock")
-        pc = policy_counterfactual(base, ce,
+        pc = counterfactual_rule(base, ce,
                                    rate_peg_rule(Hh; outcomes=[:cons], instruments=[:rate]))
         # the peg strips exactly the controllable J_Cr·dr part over the window;
         # the beyond-window dr tail couples in through J_Cr's anticipation block
@@ -86,8 +86,8 @@ include(joinpath(@__DIR__, "oracles_fixtures.jl"))
         @test !(ce_a.Theta_x[1] ≈ ce_b.Theta_x[1])          # menus differ...
         rule = ngdp_rule(H; pi_var=:pi, y_var=:ygap,
                          outcomes=[:pi, :ygap], instruments=[:rate])
-        pc_a = policy_counterfactual(base, ce_a, rule)
-        pc_b = policy_counterfactual(base_b, ce_b, rule)
+        pc_a = counterfactual_rule(base, ce_a, rule)
+        pc_b = counterfactual_rule(base_b, ce_b, rule)
         @test pc_a.x_cf[1] ≈ pc_b.x_cf[1] atol = 1e-8       # ...counterfactuals do not
         @test pc_a.x_cf[2] ≈ pc_b.x_cf[2] atol = 1e-8
         @test pc_a.z_cf[1] ≈ pc_b.z_cf[1] atol = 1e-8
@@ -100,7 +100,7 @@ include(joinpath(@__DIR__, "oracles_fixtures.jl"))
         po = optimal_policy(base, ce, loss)
         @test po.foc_norm < 1e-8
         pc = MEM._suppress_warnings() do
-            policy_counterfactual(base, ce, optimal_rule(ce, loss))
+            counterfactual_rule(base, ce, optimal_rule(ce, loss))
         end
         @test pc.x_cf[1] ≈ po.x_cf[1] atol = 1e-8
         @test pc.x_cf[2] ≈ po.x_cf[2] atol = 1e-8
@@ -153,7 +153,7 @@ include(joinpath(@__DIR__, "oracles_fixtures.jl"))
                 i_p[s] += m * col_i[s-t+1]
             end
         end
-        pc = policy_counterfactual(base, ce,
+        pc = counterfactual_rule(base, ce,
                                    taylor_rule(H; rho=0.0, phi_pi=phi, phi_y=0.0,
                                                pi_var=:pi, y_var=:ygap,
                                                outcomes=[:pi, :ygap], instruments=[:rate]))
@@ -177,7 +177,7 @@ include(joinpath(@__DIR__, "oracles_fixtures.jl"))
                 zb[s] += m * cz[s-t+1]
             end
         end
-        pc_b = policy_counterfactual(base_b, ce_b,
+        pc_b = counterfactual_rule(base_b, ce_b,
                                      inflation_target_rule(Hb; pi_var=:x,
                                                            outcomes=[:x], instruments=[:z]))
         @test xb ≈ pc_b.x_cf[1] atol = 1e-8

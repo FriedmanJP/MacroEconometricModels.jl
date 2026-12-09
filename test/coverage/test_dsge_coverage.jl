@@ -833,7 +833,7 @@ end
         spec = compute_steady_state(spec)
         constraint = parse_constraint(:(i[t] >= 0), spec)
 
-        oirf = occbin_irf(spec, constraint, 1, 30; magnitude=-2.0)
+        oirf = occbin_irf(spec, constraint, 1, 30; shock_size=-2.0)
         @test oirf isa OccBinIRF{Float64}
         @test size(oirf.linear) == (30, 2)
         @test size(oirf.piecewise) == (30, 2)
@@ -882,7 +882,7 @@ end
         shock_path = zeros(30, 1)
         shock_path[1, 1] = -2.0  # negative shock to trigger ZLB
 
-        sol = occbin_solve(spec, c1, c2; shock_path=shock_path, nperiods=30)
+        sol = occbin_solve(spec, c1, c2; shock_path=shock_path, n_periods=30)
         @test sol isa OccBinSolution{Float64}
         @test size(sol.regime_history, 2) == 2
         @test size(sol.piecewise_path, 1) == 30
@@ -906,7 +906,7 @@ end
         c1 = parse_constraint(:(i[t] >= 0), spec)
         c2 = parse_constraint(:(cap[t] <= 0.5), spec)
 
-        oirf = occbin_irf(spec, c1, c2, 1, 20; magnitude=-2.0)
+        oirf = occbin_irf(spec, c1, c2, 1, 20; shock_size=-2.0)
         @test oirf isa OccBinIRF{Float64}
         @test size(oirf.regime_history, 2) == 2
     end
@@ -958,7 +958,7 @@ end
         shock_path = zeros(30, 1)
         shock_path[1, 1] = -2.0
 
-        sol = occbin_solve(spec, c1, c2; shock_path=shock_path, nperiods=30,
+        sol = occbin_solve(spec, c1, c2; shock_path=shock_path, n_periods=30,
                            curb_retrench=true)
         @test sol isa OccBinSolution{Float64}
     end

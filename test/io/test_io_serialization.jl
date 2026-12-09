@@ -31,7 +31,7 @@ const _RSER11_IO = ("FootprintResult", "IOExtension", "IOMultipliers", "LinkageR
 
     @testset "FootprintResult" begin
         @test _from_serializable_is_generic(FootprintResult)
-        fp = footprint(io, "CO2")
+        fp = io_footprint(io, "CO2")
         @test fp isa FootprintResult
         fp2 = _assert_roundtrip(fp)
         _assert_consumers(fp, fp2)
@@ -53,18 +53,18 @@ const _RSER11_IO = ("FootprintResult", "IOExtension", "IOMultipliers", "LinkageR
 
     @testset "IOMultipliers" begin
         @test _from_serializable_is_generic(IOMultipliers)
-        om = multipliers(io; kind=:output, type=:I)
+        om = io_multipliers(io; kind=:output, closed=false)
         @test om isa IOMultipliers
         om2 = _assert_roundtrip(om)
         _assert_consumers(om, om2)
         @test om2.kind === :output
-        @test om2.type === :I
+        @test om2.type === :open
         @test om2.values == om.values
     end
 
     @testset "LinkageResult" begin
         @test _from_serializable_is_generic(LinkageResult)
-        lk = linkages(io)
+        lk = io_linkages(io)
         @test lk isa LinkageResult
         lk2 = _assert_roundtrip(lk)
         _assert_consumers(lk, lk2)
@@ -73,8 +73,8 @@ const _RSER11_IO = ("FootprintResult", "IOExtension", "IOMultipliers", "LinkageR
     end
 
     @testset "disk round-trip FootprintResult / IOMultipliers" begin
-        fp = footprint(io, "CO2")
-        om = multipliers(io; kind=:income, type=:I)
+        fp = io_footprint(io, "CO2")
+        om = io_multipliers(io; kind=:income, closed=false)
         dir = mktempdir()
         save_model(fp, joinpath(dir, "fp.jld2"))
         save_model(om, joinpath(dir, "om.jld2"))
@@ -90,18 +90,18 @@ end
     loc = baqaee_farhi(net)
     fixtures = Pair{String,Any}[
         "ExtractionResult" => hypothetical_extraction(io, 1),
-        "PriceModelResult" => price_model(io; dva=fill(0.01, n)),
-        "ImpactResult" => impact(io, [1.0, 0.0]),
-        "NetworkStatsResult" => network_stats(io),
+        "PriceModelResult" => io_price_model(io; dva=fill(0.01, n)),
+        "ImpactResult" => io_impact(io, [1.0, 0.0]),
+        "NetworkStatsResult" => io_network_stats(io),
         "VerticalSpecialization" => vertical_specialization(io),
         "ExportDecomposition" => export_decomposition(io),
-        "RegionalFootprintResult" => footprint(io, "CO2"; by=:region),
+        "RegionalFootprintResult" => io_footprint(io, "CO2"; by=:region),
         "SDAResult" => sda(io, io),
         "RASResult" => ras(Matrix(io.Z), vec(sum(io.Z; dims=2)), vec(sum(io.Z; dims=1))),
         "ProductionNetwork" => net,
         "BFElasticities" => loc.elasticities,
         "BFLocal" => loc,
-        "BFShockCurve" => bf_shock_curve(net, 1; points=3),
+        "BFShockCurve" => bf_shock_curve(net, 1; n_points=3),
         "BFEquilibrium" => bf_equilibrium(net),
         "BFWedgeDecomp" => bf_wedge_decomp(net),
         "BFMisallocation" => bf_misallocation(net),

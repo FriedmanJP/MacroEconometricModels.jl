@@ -357,7 +357,7 @@ end
     @test_throws ArgumentError lifecycle_transition(m, -1.0; ss=ss)
     @test_throws ArgumentError lifecycle_transition(m, k0; H=1, ss=ss)
     @test_throws ArgumentError lifecycle_transition(m, [m.Z, m.Z]; ss=ss)
-    @test_throws ArgumentError lifecycle_transition(m, k0; ss=ss, relax=0.0)
+    @test_throws ArgumentError lifecycle_transition(m, k0; ss=ss, damping=0.0)
 end
 
 @testset "DIAG-05: LifeCycle OLG verbose @info & non-convergence warning" begin

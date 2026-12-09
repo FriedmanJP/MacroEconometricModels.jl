@@ -131,7 +131,7 @@ shock_path[1, 2] = _k_init^_alpha - _k_ss^_alpha
 println("\n=== Perfect Foresight Solve (T=$T_periods) ===")
 @printf("  Shock eps_k[1] = %.8f  (capital accumulation correction)\n", shock_path[1, 1])
 @printf("  Shock eps_y[1] = %.8f  (production function correction)\n", shock_path[1, 2])
-pf = perfect_foresight(econ; ss=ss_obj, T_periods=T_periods, shock_path=shock_path, tol=1e-10)
+pf = perfect_foresight(econ; ss=ss_obj, n_periods=T_periods, shock_path=shock_path, tol=1e-10)
 println("  Converged: ", pf.converged)
 println("  Iterations: ", pf.iterations)
 println("  Path size: ", size(pf.path))

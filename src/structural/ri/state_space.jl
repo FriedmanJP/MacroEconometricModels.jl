@@ -163,7 +163,7 @@ function _riss_build_ssm(
             if T <: Union{Float16, Float32}
                 RQR_64 = Matrix{Float64}(R_joint) * Matrix{Float64}(R_joint)'
                 P1_64 = _dlyap(Matrix{Float64}(T_joint), _symmetrize(RQR_64);
-                               warn_label="to_statespace")
+                               warn_label="to_state_space")
                 P1_sym = Matrix{T}(_symmetrize(P1_64))
                 return StateSpaceModel(Z_obs, H_obs, T_joint, Q_shocks;
                     R=R_joint, a1=zeros(T, n_joint), P1=P1_sym)
@@ -182,18 +182,18 @@ function _riss_build_ssm(
 end
 
 # =============================================================================
-# Public API: to_statespace, to_state_space & to_abcd
+# Public API: to_state_space & to_abcd
 # =============================================================================
 
 """
-    to_statespace(sol::SimsKalmanSolution{T}; observables=:all, init_mode=nothing, kappa=1e6) -> StateSpaceModel{T}
-    to_statespace(r::MultiBlockRISolution{T}; observables=:all, init_mode=nothing, kappa=1e6) -> StateSpaceModel{T}
+    to_state_space(sol::SimsKalmanSolution{T}; observables=:all, init_mode=nothing, kappa=1e6) -> StateSpaceModel{T}
+    to_state_space(r::MultiBlockRISolution{T}; observables=:all, init_mode=nothing, kappa=1e6) -> StateSpaceModel{T}
 
 Construct a linear-Gaussian [`StateSpaceModel`](@ref) over the joint
 ``(x_t, \\hat{x}_{t|t})`` state-and-belief vector driven by orthogonal
 fundamental and RI processing-noise shocks.
 """
-function to_statespace(
+function to_state_space(
     sol::SimsKalmanSolution{T};
     observables::Symbol=:all,
     init_mode::Union{Nothing,Symbol}=nothing,
@@ -204,7 +204,7 @@ function to_statespace(
     return _riss_build_ssm(T, jm.T_joint, jm.R_joint, obs.Z, init_mode, kappa)
 end
 
-function to_statespace(
+function to_state_space(
     r::MultiBlockRISolution{T};
     observables::Symbol=:all,
     init_mode::Union{Nothing,Symbol}=nothing,
@@ -213,13 +213,6 @@ function to_statespace(
     mb = _riss_multiblock_matrices(r, observables)
     return _riss_build_ssm(T, mb.T_joint, mb.R_joint, mb.Z, init_mode, kappa)
 end
-
-"""
-    to_state_space(sol; kwargs...) -> StateSpaceModel
-
-Canonical alias for [`to_statespace`](@ref) on Rational Inattention solutions.
-"""
-const to_state_space = to_statespace
 
 """
     to_abcd(sol::SimsKalmanSolution{T}; observables=:actions) -> ABCDSystem{T}

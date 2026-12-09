@@ -154,8 +154,8 @@ const _cov_suppress = _COV_M._suppress_warnings
         C_ab = [1.0 0.3; 0.0 0.8]; D_ab = [1.0 0.1; 0.0 1.0]
         sys_ab = ABCDSystem(A_ab, B_ab, C_ab, D_ab)
         ts_dv = TimeSeriesData(randn(rng, 50, 2); varnames=["y1", "y2"])
-        @test isfinite(dsge_var_logml(dsge_var_prior(sys_ab, 1, 1.0, 49), ts_dv))
-        @test isfinite(dsge_var_logml(sys_ab, ts_dv, 1, 1.0))
+        @test isfinite(marginal_likelihood(dsge_var_prior(sys_ab, 1, 1.0, 49), ts_dv))
+        @test isfinite(marginal_likelihood(sys_ab, ts_dv, 1, 1.0))
         dv_prof_ts = select_dsge_var_lambda(sys_ab, ts_dv, 1; lambda_grid=[0.5, 2.0, Inf])
         dv_post_ts = estimate_dsge_var(sys_ab, ts_dv, 1; lambda=1.0, n_draws=15, seed=11)
         @test dv_prof_ts isa DSGEVARLambdaProfile
@@ -166,7 +166,7 @@ const _cov_suppress = _COV_M._suppress_warnings
         prob_ri2 = RationalInattentionProblem([0.85 0.05; 0.0 0.70], [1.0 0.0; 0.0 1.0],
                                               [1.0, 0.5]; capacity=1.0)
         sol_ri2 = solve_ri_kalman(prob_ri2)
-        ss_ri = to_statespace(sol_ri2; observables=:all)
+        ss_ri = to_state_space(sol_ri2; observables=:all)
         abcd_ri = to_abcd(sol_ri2; observables=:actions_and_states)
         @test ss_ri isa StateSpaceModel
         @test abcd_ri isa ABCDSystem
@@ -263,7 +263,7 @@ const _cov_suppress = _COV_M._suppress_warnings
         @test irf(dv_rw, 4) isa BayesianImpulseResponse
         @test fevd(dv_rw, 4) isa BayesianFEVD
         @test forecast(dv_rw, 3) isa BVARForecast
-        @test poor_mans_invertibility(sys_sq) isa InvertibilityResult
+        @test check_invertibility(sys_sq) isa InvertibilityResult
         @test innovations_representation(sys_sq) isa InnovationsRepresentation
         @test shock_recoverability(sys_sq) isa ShockRecoverabilityResult
         @test compare_dsge_svar_irf(sys_sq, 1, 4) isa DSGEVARIRFAudit
@@ -285,7 +285,7 @@ const _cov_suppress = _COV_M._suppress_warnings
         dc_ri = solve_ri_discrete([1.0 0.0; 0.0 1.0; 0.2 0.2], [0.4, 0.6]; capacity=0.5)
         iia_ri = test_ri_iia([1.0 0.0; 0.0 1.0], [0.5, 0.5], [1.0, 0.0]; omega=0.8)
         m_ril = estimate_ri_logit([1, 2, 1, 2], randn(rng, 2, 2, 2), [1, 1, 2, 2])
-        d_ri = solve_ri_transition(RationalInattentionProblem(0.8, 1.0, 1.0; capacity=1.0), [2.0;;]; T_path=4)
+        d_ri = solve_ri_transition(RationalInattentionProblem(0.8, 1.0, 1.0; capacity=1.0), [2.0;;]; n_periods=4)
 
         nd_s = diagnose_nongaussian_svar(lms3; lags=2)
         cg_s = test_coibion_gorodnichenko(randn(rng, 30), randn(rng, 30), randn(rng, 30))

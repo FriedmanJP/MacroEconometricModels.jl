@@ -243,7 +243,7 @@ end
     @testset "DynamicRISolution" begin
         prob_om = RationalInattentionProblem(A, B, H; omega=0.4)
         sol_ss = solve_ri_kalman(prob_om)
-        dyn = solve_ri_transition(prob_om, 3.0 * sol_ss.Sigma_prior; T_path=30)
+        dyn = solve_ri_transition(prob_om, 3.0 * sol_ss.Sigma_prior; n_periods=30)
 
         p_att = plot_result(dyn; view=:attention_path)
         check_plot(p_att)
@@ -262,7 +262,7 @@ end
 
         prob_om32 = RationalInattentionProblem(Float32.(A), Float32.(B), Float32.(H); omega=0.4f0)
         sol_ss32 = solve_ri_kalman(prob_om32)
-        dyn32 = solve_ri_transition(prob_om32, 2.5f0 * sol_ss32.Sigma_prior; T_path=20)
+        dyn32 = solve_ri_transition(prob_om32, 2.5f0 * sol_ss32.Sigma_prior; n_periods=20)
         for vw in (:attention_path, :omega)
             p32 = plot_result(dyn32; view=vw)
             check_plot(p32)

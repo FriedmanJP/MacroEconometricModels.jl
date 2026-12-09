@@ -16,7 +16,7 @@ const IO_HEADERS = Dict(
 )
 
 "Append a `url => filename` record and a timestamped history line to `meta`."
-function _log_download!(meta::IOMetaData, url::AbstractString, filename::AbstractString)
+function _log_download!(meta::IOMetadata, url::AbstractString, filename::AbstractString)
     push!(meta.files, String(url) => String(filename))
     push!(meta.history, "$(Dates.now()): downloaded $(filename) from $(url)")
     meta

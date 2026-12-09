@@ -223,25 +223,25 @@ const _MEM = MacroEconometricModels
         b = _MEM._suppress_warnings() do
             estimate_dsge_bayes(spec, data, [0.5];
                 priors=priors, method=:smc, observables=[:y],
-                n_smc=20, n_mh_steps=1, ess_target=0.5,
+                n_draws=20, n_mh_steps=1, ess_target=0.5,
                 measurement_error=[0.01], seed=7)
         end
         @test b.manifest isa ReproManifest
         @test b.manifest.seed == 7
         @test b.manifest.settings["method"] == "smc"
-        @test b.manifest.settings["n_smc"] == 20
+        @test b.manifest.settings["n_draws"] == 20
         c = _MEM._build_container(b)
         @test c["manifest"] isa AbstractDict
         @test c["manifest"]["seed"] == 7
         b2 = _MEM._reconstruct_from_container(c)
         @test b2.manifest.seed == 7
-        @test b2.manifest.settings["n_smc"] == 20
+        @test b2.manifest.settings["n_draws"] == 20
         rep = reproduce(b2)
         @test rep isa ReproReport
         @test rep.matched === true
 
-        pp1 = posterior_predictive(b, 8; T_periods=10, seed=2)
-        pp2 = posterior_predictive(b, 8; T_periods=10, seed=2)
+        pp1 = posterior_predictive(b, 8; n_periods=10, seed=2)
+        pp2 = posterior_predictive(b, 8; n_periods=10, seed=2)
         @test pp1 == pp2
         bsim = simulate(b, 12; n_draws=5, seed=11)
         @test bsim isa BayesianDSGESimulation
@@ -632,7 +632,7 @@ end
         priors = Dict(:ρ => Beta(2, 2))
         b_mc = _MEM._suppress_warnings() do
             estimate_dsge_bayes(spec, data, [0.5];
-                priors=priors, method=:mh, observables=[:y],
+                priors=priors, method=:rwmh, observables=[:y],
                 n_draws=24, burnin=6, n_chains=2,
                 measurement_error=[0.01], seed=19)
         end

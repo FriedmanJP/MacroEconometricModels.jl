@@ -18,7 +18,7 @@
 #      nested `Dict`s. No custom struct survives into the payload: the
 #      reproducibility manifest, the LP covariance estimator, and every *nested*
 #      MacroEconometricModels struct (a `VECMModel`'s `JohansenResult`, an
-#      `IOData`'s `IOMetaData`, a `StructuralDFM`'s wrapped `VARModel`, …) are
+#      `IOData`'s `IOMetadata`, a `StructuralDFM`'s wrapped `VARModel`, …) are
 #      flattened recursively to tagged dicts. Leaf codecs also flatten `Expr`,
 #      `NamedTuple`, `Pair`, named `Function`, `SparseMatrixCSC`, and named
 #      `Distributions.jl` objects (`__distribution__`); anonymous functions and

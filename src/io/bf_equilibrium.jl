@@ -41,7 +41,7 @@ markup/wedge shocks `dlogmu` (Baqaee–Farhi 2019; wedges B&F 2020).
 - `converged`, `iterations`, `residual` — solver diagnostics.
 - `sectors` — real-sector labels length `n`.
 """
-struct BFEquilibrium{T<:AbstractFloat}
+struct BFEquilibrium{T<:AbstractFloat} <: AbstractIOResult
     dlogY::T
     p::Vector{T}
     w::Vector{T}
@@ -67,7 +67,7 @@ end
 
 """
     bf_equilibrium(net::ProductionNetwork; dlogA, dlogL, dlogmu,
-                   method=:newton, tol=1e-10, maxiter=500,
+                   method=:newton, tol=1e-10, max_iter=500,
                    damping=0.5) -> BFEquilibrium
 
 Solve the exact nested-CES equilibrium of `net` under productivity shocks

@@ -9,8 +9,8 @@ Kalman smoother and particle smoother for DSGE models.
 
 Provides:
 - `KalmanSmootherResult` — result type storing smoothed/filtered/predicted states, covariances, and shocks
-- `dsge_smoother` — Rauch-Tung-Striebel (RTS) fixed-interval smoother for linear DSGE models
-- `dsge_particle_smoother` — FFBSi particle smoother for nonlinear DSGE models
+- `smoother` — Rauch-Tung-Striebel (RTS) fixed-interval smoother for linear DSGE models
+- `particle_smoother` — FFBSi particle smoother for nonlinear DSGE models
 
 References:
 - Rauch, H. E., Tung, F., & Striebel, C. T. (1965). Maximum likelihood estimates of linear
@@ -52,11 +52,13 @@ struct KalmanSmootherResult{T<:AbstractFloat} <: AbstractAnalysisResult
 end
 
 # =============================================================================
-# Smoother stubs
+# Smoother — Public API (T_obs × n_obs) & internal RTS kernel (n_obs × T_obs)
 # =============================================================================
 
 """
-    dsge_smoother(ss::DSGEStateSpace{T}, data::Matrix{T}) where {T}
+    smoother(ss::DSGEStateSpace{T}, data::AbstractMatrix) -> KalmanSmootherResult{T}
+    smoother(sol::DSGESolution{T}, data::AbstractMatrix, observables::Vector{Symbol};
+             measurement_error=nothing) -> KalmanSmootherResult{T}
 
 Rauch-Tung-Striebel (RTS) fixed-interval smoother for linear DSGE state space models.
 
@@ -64,14 +66,60 @@ Runs a forward Kalman filter pass followed by a backward smoothing pass to produ
 optimal state estimates conditional on the full sample.
 
 # Arguments
-- `ss` — `DSGEStateSpace{T}` with transition/observation matrices
-- `data` — `n_obs × T_obs` matrix of observables (each column is one time period)
+- `ss` — [`DSGEStateSpace`](@ref) with transition/observation matrices (or a [`DSGESolution`](@ref) with `observables`)
+- `data` — `T_obs × n_obs` matrix of observables (each row is one time period; deviations from steady state when passing `DSGEStateSpace`, levels when passing `DSGESolution`)
 
 # Returns
-A `KalmanSmootherResult{T}` containing smoothed states, covariances, shocks,
+A [`KalmanSmootherResult`](@ref) containing smoothed states, covariances, shocks,
 filtered quantities, predicted quantities, and log-likelihood.
 """
-function dsge_smoother(ss::DSGEStateSpace{T}, data::Matrix{T}) where {T<:AbstractFloat}
+function smoother(ss::DSGEStateSpace{T}, data::AbstractMatrix) where {T<:AbstractFloat}
+    n_obs = size(ss.Z, 1)
+    size(data, 2) == n_obs || throw(DimensionMismatch(
+        "smoother: expected T_obs × n_obs data with $n_obs columns (matching ss.Z), got $(size(data))"))
+    data_nt = Matrix{T}(permutedims(data))
+    return _dsge_smoother_core(ss, data_nt)
+end
+
+function smoother(sol::DSGESolution{T}, data::AbstractMatrix,
+                  observables::Vector{Symbol};
+                  measurement_error=nothing) where {T<:AbstractFloat}
+    spec = sol.spec
+    T_obs, n_cols = size(data)
+    n_obs = length(observables)
+    obs_indices = Int[]
+    for obs in observables
+        idx = findfirst(==(obs), spec.endog)
+        idx === nothing && throw(ArgumentError(
+            "smoother: observable :$obs not found in model endogenous variables $(spec.endog)"))
+        push!(obs_indices, idx)
+    end
+    measurement_error = _resolve_me_hd(measurement_error, spec, data, observables)
+    Z, d, H = _build_observation_equation(spec, observables, measurement_error)
+    ss = _build_state_space(sol, Z, d, H)
+    data_dev = zeros(T, n_obs, T_obs)
+    if n_cols == n_obs
+        for (i, idx) in enumerate(obs_indices)
+            ss_val = isempty(spec.steady_state) ? zero(T) : spec.steady_state[idx]
+            for t in 1:T_obs
+                data_dev[i, t] = T(data[t, i]) - ss_val
+            end
+        end
+    elseif n_cols == spec.n_endog
+        for (i, idx) in enumerate(obs_indices)
+            ss_val = isempty(spec.steady_state) ? zero(T) : spec.steady_state[idx]
+            for t in 1:T_obs
+                data_dev[i, t] = T(data[t, idx]) - ss_val
+            end
+        end
+    else
+        throw(DimensionMismatch(
+            "smoother: data has $n_cols columns; expected n_obs=$n_obs or n_endog=$(spec.n_endog)"))
+    end
+    return _dsge_smoother_core(ss, data_dev)
+end
+
+function _dsge_smoother_core(ss::DSGEStateSpace{T}, data::Matrix{T}) where {T<:AbstractFloat}
     n_obs, T_obs = size(data)
     n_states = size(ss.G1, 1)
     n_shocks = size(ss.impact, 2)
@@ -569,10 +617,11 @@ end
 # =============================================================================
 
 """
-    dsge_particle_smoother(nss::NonlinearStateSpace{T}, data::Matrix{T};
-                            N::Int=1000, N_back::Int=100,
-                            rng::AbstractRNG=Random.default_rng(),
-                            threaded::Bool=true) where {T}
+    particle_smoother(nss::NonlinearStateSpace{T}, data::AbstractMatrix;
+                      n_particles::Int=1000, n_back::Int=100,
+                      rng::AbstractRNG=Random.default_rng(),
+                      seed::Union{Integer,Nothing}=nothing,
+                      threaded::Bool=true) -> KalmanSmootherResult{T}
 
 Forward-filtering backward-simulation (FFBSi) particle smoother for nonlinear DSGE models.
 
@@ -581,27 +630,43 @@ backward simulation to produce smoothed state trajectories for higher-order pert
 solutions.
 
 # Arguments
-- `nss` — `NonlinearStateSpace{T}` from a higher-order perturbation solution
-- `data` — `n_obs × T_obs` matrix of observables (deviations from steady state)
-- `N` — number of forward particles (default: 1000)
-- `N_back` — number of backward trajectories (default: 100)
+- `nss` — [`NonlinearStateSpace`](@ref) from a higher-order perturbation solution
+- `data` — `T_obs × n_obs` matrix of observables (each row is one time period, deviations from steady state)
+- `n_particles` — number of forward particles (default: 1000)
+- `n_back` — number of backward trajectories (default: 100)
 - `rng` — random number generator (default: `Random.default_rng()`)
+- `seed` — optional integer seed for reproducibility
 - `threaded` — parallelize the backward simulation pass across threads with
   per-trajectory RNG streams (default: `true`; bit-identical to `threaded=false`)
 
 # Returns
-A `KalmanSmootherResult{T}` with smoothed states and shocks (covariances from particle
+A [`KalmanSmootherResult`](@ref) with smoothed states and shocks (covariances from particle
 approximation).
 
 # References
 - Godsill, S. J., Doucet, A., & West, M. (2004). Monte Carlo smoothing for nonlinear
   time series. JASA, 99(465), 156-168.
 """
-function dsge_particle_smoother(nss::NonlinearStateSpace{T}, data::Matrix{T};
-                                 N::Int=1000, N_back::Int=100,
-                                 rng::AbstractRNG=Random.default_rng(),
-                                 seed::Union{Integer,Nothing}=nothing,
-                                 threaded::Bool=true) where {T<:AbstractFloat}
+function particle_smoother(nss::NonlinearStateSpace{T}, data::AbstractMatrix;
+                           n_particles::Int=1000, n_back::Int=100,
+                           rng::AbstractRNG=Random.default_rng(),
+                           seed::Union{Integer,Nothing}=nothing,
+                           threaded::Bool=true) where {T<:AbstractFloat}
+    n_obs = size(nss.Z, 1)
+    size(data, 2) == n_obs || throw(DimensionMismatch(
+        "particle_smoother: expected T_obs × n_obs data with $n_obs columns (matching nss.Z), got $(size(data))"))
+    data_nt = Matrix{T}(permutedims(data))
+    return _dsge_particle_smoother_core(nss, data_nt; n_particles=n_particles, n_back=n_back,
+                                        rng=rng, seed=seed, threaded=threaded)
+end
+
+function _dsge_particle_smoother_core(nss::NonlinearStateSpace{T}, data::Matrix{T};
+                                      n_particles::Int=1000, n_back::Int=100,
+                                      rng::AbstractRNG=Random.default_rng(),
+                                      seed::Union{Integer,Nothing}=nothing,
+                                      threaded::Bool=true) where {T<:AbstractFloat}
+    N = n_particles
+    N_back = n_back
     rng = _resolve_repro_rng(rng, seed)
     n_obs, T_obs = size(data)
     nx = length(nss.state_indices)

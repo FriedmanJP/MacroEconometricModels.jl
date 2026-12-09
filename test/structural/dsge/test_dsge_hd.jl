@@ -44,7 +44,7 @@ end
     sim_data = simulate(sol, 50; rng=rng)
     data_matrix = Matrix{Float64}(sim_data' .- sol.spec.steady_state)
 
-    smoother_result = dsge_smoother(ss, data_matrix)
+    smoother_result = smoother(ss, Matrix(data_matrix'))
     kf_ll = MacroEconometricModels._kalman_loglikelihood(ss, data_matrix)
     @test smoother_result.log_likelihood ≈ kf_ll atol=1e-8
 end
@@ -71,7 +71,7 @@ end
     ss = MacroEconometricModels._build_state_space(sol, Z, d, H_mat)
     data_matrix = Matrix{Float64}(sim_data' .- sol.spec.steady_state)
 
-    result = dsge_smoother(ss, data_matrix)
+    result = smoother(ss, Matrix(data_matrix'))
     recovered = result.smoothed_shocks[1, :]
     @test cor(recovered, true_shocks) > 0.95
 end
@@ -99,7 +99,7 @@ end
     ss = MacroEconometricModels._build_state_space(sol, Z, d, H_mat)
     data_matrix = Matrix{Float64}(sim_data' .- sol.spec.steady_state)
 
-    result = dsge_smoother(ss, data_matrix)
+    result = smoother(ss, Matrix(data_matrix'))
     for j in 1:3
         @test cor(result.smoothed_shocks[j, :], true_shocks[:, j]) > 0.90
     end
@@ -245,9 +245,9 @@ end
     ss = MacroEconometricModels._build_state_space(sol, Z2, d2, H2)
     data_matrix = Matrix{Float64}(sim_data' .- sol.spec.steady_state)
 
-    rts_result = dsge_smoother(ss, data_matrix)
-    pf_result = dsge_particle_smoother(nss, data_matrix; N=2000, N_back=200,
-                                        rng=Random.Xoshiro(42))
+    rts_result = smoother(ss, Matrix(data_matrix'))
+    pf_result = particle_smoother(nss, Matrix(data_matrix'); n_particles=2000, n_back=200,
+                                  rng=Random.Xoshiro(42))
 
     @test pf_result isa KalmanSmootherResult{Float64}
     @test size(pf_result.smoothed_states, 1) == 1
@@ -281,8 +281,8 @@ end
     nss = MacroEconometricModels._build_nonlinear_state_space(psol, Z, d, H_mat)
     data_matrix = Matrix{Float64}(sim_data' .- sol.spec.steady_state)
 
-    pf_result = dsge_particle_smoother(nss, data_matrix; N=1500, N_back=150,
-                                        rng=Random.Xoshiro(55))
+    pf_result = particle_smoother(nss, Matrix(data_matrix'); n_particles=1500, n_back=150,
+                                  rng=Random.Xoshiro(55))
 
     @test size(pf_result.smoothed_states) == (2, T_obs)
     @test size(pf_result.smoothed_shocks) == (2, T_obs)
@@ -311,7 +311,7 @@ end
     observables = [:y]
 
     hd = historical_decomposition(psol, sim_data, observables;
-                                   N=1000, N_back=100,
+                                   n_particles=1000, n_back=100,
                                    rng=Random.Xoshiro(42))
 
     @test hd isa HistoricalDecomposition{Float64}
@@ -341,7 +341,7 @@ end
     observables = [:y, :pi_var]
 
     hd = historical_decomposition(psol, sim_data, observables;
-                                   N=500, N_back=50,
+                                   n_particles=500, n_back=50,
                                    rng=Random.Xoshiro(42))
 
     @test hd isa HistoricalDecomposition{Float64}
@@ -482,7 +482,7 @@ end
     data_nan[1, 20] = NaN
     data_nan[1, 30] = NaN
 
-    result = dsge_smoother(ss, data_nan)
+    result = smoother(ss, Matrix(data_nan'))
     @test isfinite(result.log_likelihood)
     @test all(isfinite, result.smoothed_states)
     @test all(isfinite, result.smoothed_shocks)
@@ -587,7 +587,7 @@ end
     ss = MacroEconometricModels._build_state_space(sol, Z, d, H_mat)
     data_matrix = Matrix{Float64}(sim_data' .- sol.spec.steady_state)
 
-    result = dsge_smoother(ss, data_matrix)
+    result = smoother(ss, Matrix(data_matrix'))
     io = IOBuffer()
     show(io, result)
     output = String(take!(io))
@@ -642,10 +642,10 @@ end
     nss = M._build_nonlinear_state_space(sol_p2, Z, d, H)
     data_dev = Matrix{Float64}(sim[:, 1:1]')
 
-    ps_s = dsge_particle_smoother(nss, data_dev; N=100, N_back=30,
-                                  rng=Random.Xoshiro(94802), threaded=false)
-    ps_t = dsge_particle_smoother(nss, data_dev; N=100, N_back=30,
-                                  rng=Random.Xoshiro(94802), threaded=true)
+    ps_s = particle_smoother(nss, Matrix(data_dev'); n_particles=100, n_back=30,
+                             rng=Random.Xoshiro(94802), threaded=false)
+    ps_t = particle_smoother(nss, Matrix(data_dev'); n_particles=100, n_back=30,
+                             rng=Random.Xoshiro(94802), threaded=true)
     @test ps_s.smoothed_states == ps_t.smoothed_states
     @test ps_s.smoothed_shocks == ps_t.smoothed_shocks
     @test ps_s.smoothed_covariances == ps_t.smoothed_covariances
@@ -655,7 +655,7 @@ end
     bayes = M._suppress_warnings() do
         estimate_dsge_bayes(ss_e, sim[:, 1:1], Dict(:rho => 0.75);
             priors=priors, observables=[:y], measurement_error=[0.01],
-            method=:smc, n_smc=24, n_mh_steps=1, rng=Random.Xoshiro(94803))
+            method=:smc, n_draws=24, n_mh_steps=1, rng=Random.Xoshiro(94803))
     end
     hd_s = historical_decomposition(bayes, sim, [:y]; n_draws=16, measurement_error=[0.01],
                                     rng=Random.Xoshiro(94804), threaded=false)
@@ -664,6 +664,45 @@ end
     @test hd_s.point_estimate == hd_t.point_estimate
     @test hd_s.quantiles == hd_t.quantiles
     @test hd_s.initial_point_estimate == hd_t.initial_point_estimate
+end
+
+@testset "Smoother T×n orientation, TimeSeriesData & abstract supertypes (API-05)" begin
+    M = MacroEconometricModels
+    econ = @model HDOrient linear=true begin
+        @parameters rho = 0.7
+        @variables y
+        @shocks eps
+        @equations begin
+            y[t] = rho * y[t - 1] + eps[t]
+        end
+    end
+    ss_e = steady_state(econ)
+    sol = solve(ss_e)
+    psol = perturbation_solver(ss_e; order=1)
+    sim = simulate(sol, 20; rng=Random.Xoshiro(1027))
+    Z, d, H = M._build_observation_equation(sol.spec, [:y], [1e-4])
+    ss = M._build_state_space(sol, Z, d, H)
+    nss = M._build_nonlinear_state_space(psol, Z, d, H)
+
+    # Matrix T × n_obs and TimeSeriesData dispatch produce identical results
+    ts_y = TimeSeriesData(sim; varnames=["y"])
+    r_mat = smoother(ss, sim)
+    r_ts = smoother(ss, ts_y)
+    @test r_ts.smoothed_states == r_mat.smoothed_states
+    @test r_ts.log_likelihood == r_mat.log_likelihood
+
+    p_mat = particle_smoother(nss, sim; n_particles=80, n_back=20, rng=Random.Xoshiro(1027))
+    p_ts = particle_smoother(nss, ts_y; n_particles=80, n_back=20, rng=Random.Xoshiro(1027))
+    @test p_ts.smoothed_states == p_mat.smoothed_states
+
+    # Passing transposed (n_obs × T) when T != n_obs throws DimensionMismatch
+    @test_throws DimensionMismatch smoother(ss, Matrix(sim'))
+    @test_throws DimensionMismatch particle_smoother(nss, Matrix(sim'); n_particles=20, n_back=5)
+
+    # Abstract supertypes
+    @test CTSteadyState <: AbstractSteadyState
+    @test HASteadyState <: AbstractSteadyState
+    @test PolicyCounterfactual <: AbstractCounterfactual
 end
 
 end  # outer testset

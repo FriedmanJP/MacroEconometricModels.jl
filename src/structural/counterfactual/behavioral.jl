@@ -342,15 +342,14 @@ function _apply_behavioral_op(
 end
 
 """
-    behavioral(ce::PolicyCausalEffects; m=1.0, theta=0.0, ri_gain=nothing, ri_rho=0.8) -> PolicyCausalEffects
-    behavioral(ce::PolicyCausalEffects, info::Union{AbstractInformationStructure,SimsKalmanSolution,MultiBlockRISolution}) -> PolicyCausalEffects
-    apply_behavioral(ce::PolicyCausalEffects, info) -> PolicyCausalEffects
+    apply_behavioral(ce::PolicyCausalEffects; m=1.0, theta=0.0, ri_gain=nothing, ri_rho=0.8) -> PolicyCausalEffects
+    apply_behavioral(ce::PolicyCausalEffects, info::Union{AbstractInformationStructure,SimsKalmanSolution,MultiBlockRISolution}) -> PolicyCausalEffects
 
 Apply sequence-space information frictions via [`apply_information`](@ref) to
 every block (and draw) of a **square** model-implied [`PolicyCausalEffects`](@ref)
 container.
 """
-function behavioral(
+function apply_behavioral(
     ce::PolicyCausalEffects{T};
     m::Real=1.0,
     theta::Real=0.0,
@@ -375,7 +374,7 @@ function behavioral(
     return _apply_behavioral_op(ce, f, tag)
 end
 
-function behavioral(
+function apply_behavioral(
     ce::PolicyCausalEffects{T},
     info::Union{AbstractInformationStructure,SimsKalmanSolution,MultiBlockRISolution},
 ) where {T<:AbstractFloat}
@@ -385,11 +384,3 @@ function behavioral(
           "($(info))"
     return _apply_behavioral_op(ce, f, tag)
 end
-
-"""
-    apply_behavioral(ce::PolicyCausalEffects, info) -> PolicyCausalEffects
-
-Polymorphic alias routing [`behavioral`](@ref) through [`apply_information`](@ref).
-"""
-apply_behavioral(ce::PolicyCausalEffects, info) = behavioral(ce, info)
-apply_behavioral(ce::PolicyCausalEffects; kwargs...) = behavioral(ce; kwargs...)

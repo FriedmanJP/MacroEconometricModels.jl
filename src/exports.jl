@@ -9,18 +9,20 @@
 # =============================================================================
 
 # Input-Output analysis
-export IOData, IOExtension, IOMetaData
+export AbstractIOResult, IOData, IOExtension, IOMetadata
+export nsectors, nregions, labels
+export LeontiefModel, GhoshModel, IOSourceTable
 export technical_coefficients, leontief_inverse, allocation_coefficients, ghosh_inverse
-export leontief, ghosh, multipliers, IOMultipliers, linkages, LinkageResult, key_sectors
+export leontief, ghosh, io_multipliers, IOMultipliers, io_linkages, LinkageResult, key_sectors
 export sda, SDAResult, hypothetical_extraction
-export ras, gras, balance, RASResult
-export price_model, PriceModelResult
-export impact, ImpactResult
-export network_stats, NetworkStatsResult
+export ras, gras, io_balance, RASResult
+export io_price_model, PriceModelResult
+export io_impact, ImpactResult
+export io_network_stats, NetworkStatsResult
 export ExtractionResult
 
-export add_extension!, intensities, emission_multipliers, footprint, FootprintResult
-export aggregate, region_block, region_indices, bilateral_trade, gross_exports
+export add_extension!, intensities, emission_multipliers, io_footprint, FootprintResult
+export io_aggregate, region_block, region_indices, bilateral_trade, gross_exports
 export vertical_specialization, VerticalSpecialization
 export export_decomposition, ExportDecomposition
 export RegionalFootprintResult
@@ -31,8 +33,8 @@ export BFLocal, BFElasticities, BFShockCurve, BFWedgeDecomp
 export bf_elasticities, bf_quadratic, bf_shock_curve
 export bf_wedge_decomp, cost_based_domar, revenue_based_domar
 export BFMisallocation, bf_misallocation, bf_wedge_quadratic
-export list_io_sources, download_io, download_oecd, download_wiod
-export download_exiobase3, download_eora26, download_gloria, parse_io
+export list_io_sources, download_io, download_icio, download_wiod
+export download_exiobase3, download_gloria, parse_io
 export parse_icio, parse_wiod
 export io_file_digest
 
@@ -80,7 +82,7 @@ export balance_panel, balance_series
 
 # Abstract type
 export AbstractDSGEModel
-export AbstractStructuralModel, AbstractStructuralSolution, AbstractTransition
+export AbstractStructuralModel, AbstractStructuralSolution, AbstractSteadyState, AbstractTransition, AbstractCounterfactual
 
 # Pillar 1 Information Structures (DSL-01, #997)
 export AbstractInformationStructure, AbstractInformationCost, ShannonEntropy
@@ -132,8 +134,8 @@ export JointPrior, PriorSpec, @priors, logprior, sample_prior, prior_mean, to_ds
 export ObsEquationIR, ObservationModel, @observe, bind_data, compile_observation, observation_param_defaults
 export EstimationProblem, PartitionedLikelihood
 export MLE, SMC, SMC2, RWMH, DSGEVAR, IRFMatching, SMM, AnalyticalGMM
-export estimate, estimate_mode, identify, check_invertibility, invertibility, smooth, smoother
-export to_state_space_model, to_dsge_state_space
+export estimate, estimate_mode, identify, check_invertibility, smoother, particle_smoother
+export to_dsge_state_space
 
 # Types
 export HouseholdSystem, FirmSystem, IntermediarySystem
@@ -149,9 +151,8 @@ export update_params
 export BayesianDSGE, BayesianDSGESimulation
 export estimate_dsge_bayes, posterior_summary, marginal_likelihood, bayes_factor
 export prior_posterior_table, posterior_predictive
-export posterior_mode, PosteriorMode
-export mcmc_diagnostics, MCMCDiagnostics, trace
-export bridge_sampling_ml
+export PosteriorMode
+export mcmc_diagnostics, MCMCDiagnostics, mcmc_trace
 export identification_diagnostics, IdentificationDiagnostics
 export learning_rate_check, LearningRateCheck
 export prior_posterior_overlap, PriorPosteriorOverlap
@@ -171,9 +172,9 @@ export pruned_state_space
 export evaluate_policy, evaluate_value, physical_nodes, max_euler_error, vfi_solver
 
 # Accessors & ABCD representation
-export ABCDSystem, abcd_representation
-export InvertibilityResult, poor_mans_invertibility, is_invertible
-export InnovationsRepresentation, innovations_representation, to_abcd
+export ABCDSystem, to_abcd
+export InvertibilityResult, is_invertible
+export InnovationsRepresentation, innovations_representation
 export ShockRecoverabilityResult, DSGEVARIRFAudit, shock_recoverability, population_var, compare_dsge_svar_irf
 export ObservableSearchResult, search_invertible_observables
 export nstates, nobservables
@@ -188,8 +189,7 @@ export DSGEConstraint, VariableBound, NonlinearConstraint
 export variable_bound, nonlinear_constraint
 
 # DSGE Smoother and HD
-export KalmanSmootherResult
-export dsge_smoother, dsge_particle_smoother
+export KalmanSmootherResult, DSGEStateSpace, NonlinearStateSpace
 
 # Heterogeneous Agent DSGE types
 export HAGrid, IncomeProcess, IndividualProblem
@@ -200,7 +200,7 @@ export adaptive_asset_grid, adapt_ha_grid
 export LaborSupply, labor_supply, labor_policy
 export rouwenhorst, tauchen
 export load_ha_example
-export distribution_irf, inequality_irf, simulate_panel, den_haan_test
+export distribution_irf, inequality_irf, simulate_panel, test_den_haan
 # Sequence-space block composition (DAG) + second-order SSJ
 export AbstractSSJBlock, SimpleBlock, HetBlock, SSJModel
 export SSJGEJacobian, SSJImpulseResponse
@@ -215,7 +215,7 @@ export dcegm_steady_state, dcegm_capital_demand, dcegm_firm_wage, dcegm_mit
 # Winberry (2018) parametric distribution dynamics
 export ParametricDensity, WinberryFamily
 export fit_parametric_density, parametric_density, parametric_moments
-export fit_winberry, winberry_moments, winberry_histogram, winberry_quadrature
+export estimate_winberry, winberry_moments, winberry_histogram, winberry_quadrature
 
 # Overlapping generations (Blanchard 1985 perpetual youth)
 export BlanchardOLG, BlanchardOLGSteadyState, BlanchardOLGSolution
@@ -251,9 +251,9 @@ export policy_news_matrix
 # HA sequence-space policy effects (CF-08, #388)
 export sequence_jacobian
 # Behavioral-expectations operators (CF-09, #389)
-export cognitive_discounting, sticky_expectations, behavioral
+export cognitive_discounting, sticky_expectations
 # McKay-Wolf rule counterfactuals (CF-10, #390)
-export PolicyCounterfactual, policy_counterfactual
+export PolicyCounterfactual, counterfactual_rule
 # Optimal-policy projection (CF-11, #391)
 export optimal_policy, optimal_rule
 # Second-moment (Wold) counterfactuals (CF-12, #392)
@@ -266,7 +266,7 @@ export constrained_opp, zlb_constraint
 # OPP sequences + time consistency (CF-16, #396)
 export OPPSequence, opp_sequence, opp_sensitivity, robust_weights
 # CMW model bank (CF-17, #397)
-export ModelBankMember, irf_match, posterior_model_probs, model_average
+export ModelBankMember, estimate_irf_matching, posterior_model_probs, model_average
 # Historical/conditional counterfactuals (CF-18, #398)
 export CounterfactualHistory, counterfactual_forecast, counterfactual_history
 # Spanning + forecast-sufficiency diagnostics (CF-19, #399)
@@ -277,7 +277,7 @@ export spanning_diagnostic, forecast_sufficiency
 export RationalInattentionProblem, SimsKalmanSolution, solve_ri_kalman
 export DynamicRISolution, solve_ri_transition
 export MultiBlockRIProblem, MultiBlockRISolution, MWAttentionResult, solve_mw_attention
-export to_statespace, to_state_space
+export to_state_space
 export RIEstimationResult, CGTestResult, estimate_ri, test_coibion_gorodnichenko, implied_cg_slope
 export rational_inattention_jacobian, apply_behavioral
 export information_capacity_bits, information_cost_per_bit
@@ -396,7 +396,7 @@ export optimize_hyperparameters_glp, GLPHyperparameters
 export estimate_bvar
 export posterior_mean_model
 export posterior_median_model
-export DSGEVARPrior, DSGEVARLambdaProfile, DSGEVARPosterior, dsge_var_prior, dsge_var_logml, select_dsge_var_lambda, estimate_dsge_var
+export DSGEVARPrior, DSGEVARLambdaProfile, DSGEVARPosterior, dsge_var_prior, select_dsge_var_lambda, estimate_dsge_var
 
 # =============================================================================
 # Exports - Prior Functions

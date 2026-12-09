@@ -28,7 +28,7 @@ References:
 """
     ObservableSearchResult{T<:AbstractFloat}
 
-Ranked table of candidate observable subsets evaluated by [`poor_mans_invertibility`](@ref)
+Ranked table of candidate observable subsets evaluated by [`check_invertibility`](@ref)
 and [`shock_recoverability`](@ref) (`R²_j(0)`), implementing the `Tables.jl` row interface
 so `DataFrame(result)` works directly.
 
@@ -220,7 +220,7 @@ report(res::ObservableSearchResult; max_rows::Int=25) = report(stdout, res; max_
 _abcd_srch_default_nshocks(sol::Union{DSGESolution,PerturbationSolution,HADSGESolution,ABCDSystem}) =
     nshocks(sol)
 
-_abcd_srch_default_nshocks(ss::StateSpaceModel) = nshocks(abcd_representation(ss))
+_abcd_srch_default_nshocks(ss::StateSpaceModel) = nshocks(to_abcd(ss))
 
 _abcd_srch_default_candidates(sol::Union{DSGESolution,PerturbationSolution}) =
     copy(sol.spec.augmented ? sol.spec.original_endog : sol.spec.endog)
@@ -242,7 +242,7 @@ function _abcd_srch_extract_base(
     measurement_error=nothing,
     abcd_tol::Real=1e-10,
 )
-    return abcd_representation(sol, cand_syms;
+    return to_abcd(sol, cand_syms;
                                measurement_error=measurement_error,
                                reduction=:predetermined,
                                tol=abcd_tol)
@@ -254,7 +254,7 @@ function _abcd_srch_extract_base(
     measurement_error=nothing,
     abcd_tol::Real=1e-10,
 )
-    return abcd_representation(sol, cand_syms;
+    return to_abcd(sol, cand_syms;
                                measurement_error=measurement_error,
                                reduction=:none,
                                tol=abcd_tol)
@@ -266,7 +266,7 @@ function _abcd_srch_extract_base(
     measurement_error=nothing,
     abcd_tol::Real=1e-10,
 )
-    return abcd_representation(ss, cand_syms; reduction=:none, tol=abcd_tol)
+    return to_abcd(ss, cand_syms; reduction=:none, tol=abcd_tol)
 end
 
 function _abcd_srch_extract_base(
@@ -382,7 +382,7 @@ function _abcd_srch_eval_subset(
 
     sys_sub = ABCDSystem{T}(A_m, B_m, C_m, D_sub, c_m, d_sub,
                             sn_m, on_sub, abcd_full.shock_names)
-    inv_res = poor_mans_invertibility(sys_sub; tol=tol, max_var_lags=0)
+    inv_res = check_invertibility(sys_sub; tol=tol, max_var_lags=0)
     cD = _abcd_srch_cond(D_sub)
 
     r2_vec = try
@@ -454,7 +454,7 @@ end
     search_invertible_observables(sol, k::Int=nshocks(sol); candidates=..., must_include=Symbol[], target_shocks=1:nshocks(sol), max_combinations=2000, ...) -> ObservableSearchResult
 
 Search over `k`-element subsets of candidate observables containing `must_include` and rank
-them by invertibility ([`poor_mans_invertibility`](@ref)) and contemporaneous structural
+them by invertibility ([`check_invertibility`](@ref)) and contemporaneous structural
 shock recoverability ([`shock_recoverability`](@ref)):
 
 ```math
@@ -478,10 +478,10 @@ The returned [`ObservableSearchResult`](@ref) implements the `Tables.jl` row int
 - `must_include::AbstractVector{Symbol}=Symbol[]`: observables that must appear in every candidate subset
 - `target_shocks=1:nshocks(sol)`: shock indices or names scored by `min_R2` and `mean_R2`
 - `max_combinations::Int=2000`: maximum combinations for exhaustive enumeration before switching to greedy/beam search
-- `measurement_error=nothing`: optional measurement-error SDs or covariance forwarded to [`abcd_representation`](@ref)
+- `measurement_error=nothing`: optional measurement-error SDs or covariance forwarded to [`to_abcd`](@ref)
 - `reduction::Symbol=:minimal`: state-space reduction mode (`:minimal` removes unobservable states per subset; `:predetermined` or `:none` skips staircase deflation)
 - `abcd_tol::Real=1e-10`: tolerance for minimal realization deflation
-- `tol::Real=1e-8`: unit-circle tolerance for [`poor_mans_invertibility`](@ref)
+- `tol::Real=1e-8`: unit-circle tolerance for [`check_invertibility`](@ref)
 - `rcond_tol::Real=1e-12`: conditioning tolerance for [`shock_recoverability`](@ref)
 
 # References

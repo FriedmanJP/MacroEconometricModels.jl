@@ -1,6 +1,6 @@
 using Test, Random, MacroEconometricModels
 import SHA
-using MacroEconometricModels: scrape_links, _log_download!, IO_HEADERS, IOMetaData,
+using MacroEconometricModels: scrape_links, _log_download!, IO_HEADERS,
                               _verify_download, fetch_file
 
 @testset "scrape_links & download log (no network)" begin
@@ -15,7 +15,7 @@ using MacroEconometricModels: scrape_links, _log_download!, IO_HEADERS, IOMetaDa
     @test !occursin("Mozilla", ua) && !occursin("Firefox", ua)
     @test occursin("MacroEconometricModels", ua)
 
-    meta = IOMetaData(; source="test")
+    meta = IOMetadata(; source="test")
     _log_download!(meta, "http://x/file.zip", "file.zip")
     @test meta.files == ["http://x/file.zip" => "file.zip"]
     @test length(meta.history) == 1

@@ -440,7 +440,7 @@ end
 """
     solve_ri_transition(prob::RationalInattentionProblem{T},
                         Sigma_init::AbstractMatrix{<:Real};
-                        T_path::Int=100,
+                        n_periods::Int=100,
                         omega_path=nothing,
                         capacity_path=nothing,
                         tol::Real=1e-10,
@@ -454,14 +454,14 @@ terminal regime's steady state (`omega_path[end]` / `capacity_path[end]`).
 function solve_ri_transition(
     prob::RationalInattentionProblem{T},
     Sigma_init::AbstractMatrix{<:Real};
-    T_path::Int=100,
+    n_periods::Int=100,
     omega_path=nothing,
     capacity_path=nothing,
     tol::Real=1e-10,
     max_iter::Int=500,
     damping::Real=0.7,
 ) where {T<:AbstractFloat}
-    T_path >= 1 || throw(ArgumentError("T_path must be >= 1, got $T_path"))
+    n_periods >= 1 || throw(ArgumentError("n_periods must be >= 1, got $n_periods"))
     tol > 0 || throw(ArgumentError("tol must be positive, got $tol"))
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     (isfinite(damping) && 0 < damping <= 1) || throw(ArgumentError(
@@ -469,14 +469,14 @@ function solve_ri_transition(
 
     TW = T <: Union{Float16, Float32} ? Float64 : T
     return _solve_ri_transition_impl(
-        TW, prob, Sigma_init, T_path, omega_path, capacity_path,
+        TW, prob, Sigma_init, n_periods, omega_path, capacity_path,
         max(TW(tol), TW(10) * eps(TW)), max_iter, TW(damping),
     )
 end
 
 """
     transition(prob::RationalInattentionProblem{T}, Sigma_init::AbstractMatrix{<:Real};
-               n_periods::Int=100, T_path=nothing, omega_path=nothing,
+               n_periods::Int=100, omega_path=nothing,
                capacity_path=nothing, tol::Real=1e-10, max_iter::Int=500,
                damping::Real=0.7) where {T<:AbstractFloat} -> DynamicRISolution{T}
 
@@ -486,17 +486,15 @@ function transition(
     prob::RationalInattentionProblem{T},
     Sigma_init::AbstractMatrix{<:Real};
     n_periods::Int=100,
-    T_path::Union{Nothing,Int}=nothing,
     omega_path=nothing,
     capacity_path=nothing,
     tol::Real=1e-10,
     max_iter::Int=500,
     damping::Real=0.7,
 ) where {T<:AbstractFloat}
-    Tp = T_path === nothing ? n_periods : T_path
     return solve_ri_transition(
         prob, Sigma_init;
-        T_path=Tp, omega_path=omega_path, capacity_path=capacity_path,
+        n_periods=n_periods, omega_path=omega_path, capacity_path=capacity_path,
         tol=tol, max_iter=max_iter, damping=damping,
     )
 end

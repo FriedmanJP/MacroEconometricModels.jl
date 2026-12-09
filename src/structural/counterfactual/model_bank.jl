@@ -64,17 +64,17 @@ function _bank_loglik(ce::PolicyCausalEffects{T}, rows, n_blocks::Int,
 end
 
 """
-    irf_match(menu_builder, target, priors, param_names;
-              name="model", H_news=25, n_adapt=20_000, n_burn=10_000,
-              n_keep=20_000, thin=20, init=nothing, proposal_scale=0.36,
-              T_store=0, rng=Random.default_rng()) -> ModelBankMember
+    estimate_irf_matching(menu_builder, target, priors, param_names;
+                          name="model", H_news=25, n_adapt=20_000, burnin=10_000,
+                          n_keep=20_000, thin=20, init=nothing, proposal_scale=0.36,
+                          T_store=0, rng=Random.default_rng()) -> ModelBankMember
 
 Estimate one model-bank member by limited-information IRF matching (CMW §4):
 
 - `menu_builder(ψ) -> PolicyCausalEffects` — a user closure composing the
   model's **square** news menu at parameter ψ (e.g. CF-07's
   `policy_news_matrix` on a re-parameterized `@model` `Economy`, optionally through
-  CF-09's `behavioral`). The bank is model-agnostic by design.
+  `apply_behavioral`). The bank is model-agnostic by design.
 - `target = (; theta_hat, V_bar, index)` from [`stacked_irf_target`](@ref)
   (+ [`ctw_covariance`](@ref)); the **non-diagonal** V is load-bearing — a
   diagonal V makes model probabilities artificially decisive.
@@ -92,7 +92,7 @@ Estimate one model-bank member by limited-information IRF matching (CMW §4):
   horizon (memory honesty: a 1000-draw 3-variable 200×200 bank is ≈ 1 GB in
   Float64); `0` keeps the full menu horizon.
 """
-function irf_match(menu_builder::Function, target::NamedTuple,
+function estimate_irf_matching(menu_builder::Function, target::NamedTuple,
                    priors::AbstractVector{<:Distribution},
                    param_names::AbstractVector{Symbol};
                    name::AbstractString="model",
@@ -158,7 +158,7 @@ function irf_match(menu_builder::Function, target::NamedTuple,
     psi = copy(psi0)
     lp_cur = logpost(psi)
     isfinite(lp_cur) || throw(ArgumentError(
-        "irf_match: the initial point (init/prior medians) has zero posterior mass — supply a valid init"))
+        "estimate_irf_matching: the initial point (init/prior medians) has zero posterior mass — supply a valid init"))
     history = Matrix{T}(undef, n_adapt, n_p)
     for s in 1:n_adapt
         prop = psi + prop_chol * randn(rng, T, n_p)
@@ -202,7 +202,7 @@ function irf_match(menu_builder::Function, target::NamedTuple,
         end
     end
     acc = T(n_acc) / T(n_keep)
-    n_fail[] > 0 && @info "irf_match($(name)): $(n_fail[]) menu builds failed (indeterminacy/solver errors) and scored -Inf"
+    n_fail[] > 0 && @info "estimate_irf_matching($(name)): $(n_fail[]) menu builds failed (indeterminacy/solver errors) and scored -Inf"
 
     lml = _geweke_mhm(theta_draws, log_post; p=0.5)
 

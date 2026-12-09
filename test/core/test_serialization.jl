@@ -155,9 +155,9 @@ end
         dfc = DataFrame(y=randn(Xoshiro(4), 60), x1=randn(Xoshiro(5), 60))
         _cover(CrossSectionData(Matrix(dfc); varnames=["y", "x1"]))
 
-        io = load_example(:wiot)          # nested IOMetaData + Dict{String,IOExtension}
+        io = load_example(:wiot)          # nested IOMetadata + Dict{String,IOExtension}
         io2 = _cover(io)
-        @test io2 isa IOData && io2.meta isa IOMetaData
+        @test io2 isa IOData && io2.meta isa IOMetadata
         _assert_roundtrip(io.meta)
     end
 
@@ -295,7 +295,7 @@ end
         @test sol_ri isa SimsKalmanSolution
         sol_ri2 = _assert_roundtrip(sol_ri)
         _assert_report_equal(sol_ri, sol_ri2)
-        dyn_ri = solve_ri_transition(prob_ri, [0.4;;]; T_path=12)
+        dyn_ri = solve_ri_transition(prob_ri, [0.4;;]; n_periods=12)
         @test dyn_ri isa DynamicRISolution
         dyn_ri2 = _cover(dyn_ri)
         @test dyn_ri2.T_path == dyn_ri.T_path

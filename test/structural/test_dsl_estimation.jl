@@ -309,8 +309,8 @@ const M = MacroEconometricModels
                 for (i, j) in zip(1:3, 1:3)]
         @test g_ad ≈ g_fd rtol=1e-4
 
-        # ForwardDiff active in posterior_mode and identify (including forward-looking NK model!)
-        pm_ar = posterior_mode(prob1)
+        # ForwardDiff active in estimate_mode and identify (including forward-looking NK model!)
+        pm_ar = estimate_mode(prob1)
         @test pm_ar isa PosteriorMode{Float64}
         @test pm_ar.converged
         @test abs(pm_ar.mode[1] - 0.75) < 0.20
@@ -388,7 +388,7 @@ const M = MacroEconometricModels
         @test res_smc isa BayesianDSGE{Float64}
         @test res_smc.spec === ar_e
         @test isfinite(res_smc.log_marginal_likelihood)
-        @test isfinite(bridge_sampling_ml(res_smc; n_proposal=20, rng=Random.Xoshiro(42)))
+        @test isfinite(marginal_likelihood(res_smc; method=:bridge, n_proposal=20, rng=Random.Xoshiro(42)))
 
         # RWMH
         res_rwmh = estimate(prob_ar, RWMH(; n_draws=60, burnin=20, n_chains=2); rng=Random.Xoshiro(43))
@@ -411,8 +411,8 @@ const M = MacroEconometricModels
         res_smm = estimate(prob_ar, SMM(; n_sim=3, T_sim=60, n_lags=1, max_iter=40); rng=Random.Xoshiro(45))
         @test res_smm isa DSGEEstimation{Float64}
 
-        # smooth, historical_decomposition, to_abcd, invertibility, posterior_predictive, forecast
-        sm_ar = smooth(prob_ar)
+        # smoother, historical_decomposition, to_abcd, check_invertibility, posterior_predictive, forecast
+        sm_ar = smoother(prob_ar)
         @test sm_ar isa KalmanSmootherResult{Float64}
         @test isfinite(sm_ar.log_likelihood)
 
@@ -422,7 +422,7 @@ const M = MacroEconometricModels
 
         abcd_ar = to_abcd(prob_ar)
         @test abcd_ar isa ABCDSystem{Float64}
-        inv_ar = invertibility(prob_ar)
+        inv_ar = check_invertibility(prob_ar)
         @test inv_ar isa InvertibilityResult
 
         pp_ar = posterior_predictive(res_smc; n_draws=15, h=10, rng=Random.Xoshiro(46))
@@ -483,7 +483,7 @@ const M = MacroEconometricModels
         @test pl_ri.ss_solves[] <= 1
 
         # RI smoother recovers latent states, beliefs & RI noise!
-        sm_ri = smooth(prob_ri_econ; theta=[0.8, 0.85])
+        sm_ri = smoother(prob_ri_econ; theta=[0.8, 0.85])
         @test haskey(sm_ri, :latent_states) && haskey(sm_ri, :beliefs) && haskey(sm_ri, :ri_noise)
         @test size(sm_ri.latent_states) == (1, T_ri)
         @test size(sm_ri.beliefs) == (1, T_ri)
@@ -530,7 +530,7 @@ const M = MacroEconometricModels
         @test ll_q4 ≈ expected_ll_q4 atol=1e-10
         @test ll_q4 != ll_q1
 
-        sm_q4 = dsge_smoother(ss_q4, y_1)
+        sm_q4 = smoother(ss_q4, y_1)
         @test sm_q4.log_likelihood ≈ expected_ll_q4 atol=1e-10
 
         ws_pf = M._allocate_pf_workspace(Float64, 1, 1, 1, 2000)
@@ -568,7 +568,7 @@ const M = MacroEconometricModels
         res_ha_nt = estimate_dsge_bayes(
             spec_hug, y_hug, Dict(:rho_z => 0.85);
             priors=Dict(:rho_z => BetaMS(0.85, 0.08)),
-            method=:mh, n_draws=6, burnin=2, transform=false,
+            method=:rwmh, n_draws=6, burnin=2, transform=false,
             ha_kwargs=(T_horizon=10, n_reduced=3),
             seed=6002)
         @test res_ha_nt isa BayesianDSGE{Float64}
@@ -579,7 +579,7 @@ const M = MacroEconometricModels
         rep_ha = reproduce(res_ha_nt)
         @test rep_ha.matched
 
-        # Bug 3: posterior_mode works cleanly with measurement_error=:auto
+        # Bug 3: estimate_mode works cleanly with measurement_error=:auto
         spec_pm = @model pm_ar1_bug3 begin
             @parameters begin
                 ρ = 0.7
@@ -592,7 +592,7 @@ const M = MacroEconometricModels
             end
         end
         sim_pm = simulate(solve(spec_pm; method=:gensys), 50; rng=Random.Xoshiro(6003))
-        pm_auto = posterior_mode(spec_pm, sim_pm, Dict(:ρ => 0.6);
+        pm_auto = estimate_mode(spec_pm, sim_pm, Dict(:ρ => 0.6);
                                  priors=Dict(:ρ => BetaMS(0.6, 0.15)),
                                  observables=[:y], measurement_error=:auto)
         @test pm_auto isa PosteriorMode{Float64} && isfinite(pm_auto.log_posterior)
@@ -602,23 +602,23 @@ const M = MacroEconometricModels
             spec_pm, sim_pm, Dict(:ρ => 0.6);
             priors=Dict(:ρ => BetaMS(0.6, 0.15)),
             method=:smc2, observables=[:y], measurement_error=nothing,
-            n_smc=6, n_particles=6, rng=Random.Xoshiro(6004))
+            n_draws=6, n_particles=6, rng=Random.Xoshiro(6004))
 
-        # Bug 5: bridge_sampling_ml & learning_rate_check preserve trends; reproduce forwards n_blocks/n_chains
+        # Bug 5: marginal_likelihood(:bridge) & learning_rate_check preserve trends; reproduce forwards n_blocks/n_chains
         y_trend = sim_pm .+ reshape(0.05 .* collect(1:50), :, 1)
         res_tr = estimate_dsge_bayes(
             spec_pm, y_trend, Dict(:ρ => 0.6);
             priors=Dict(:ρ => BetaMS(0.6, 0.15)),
-            method=:smc, observables=[:y], n_smc=24, n_blocks=2,
+            method=:smc, observables=[:y], n_draws=24, n_blocks=2,
             observation_trends=Dict(:y => (linear=0.05,)),
             seed=6005)
         @test res_tr.trends !== nothing
-        lml_tr = bridge_sampling_ml(res_tr; n_proposal=15, rng=Random.Xoshiro(6006))
+        lml_tr = marginal_likelihood(res_tr; method=:bridge, n_proposal=15, rng=Random.Xoshiro(6006))
         @test isfinite(lml_tr)
         rep_tr = reproduce(res_tr)
         @test rep_tr.matched
         @test res_tr.manifest.settings["n_blocks"] == 2
-        lrc_tr = learning_rate_check(res_tr; fractions=[0.6, 1.0], n_smc=16, rng=Random.Xoshiro(6007))
+        lrc_tr = learning_rate_check(res_tr; fractions=[0.6, 1.0], n_draws=16, rng=Random.Xoshiro(6007))
         @test lrc_tr isa LearningRateCheck{Float64} && all(isfinite, lrc_tr.learning_rate)
 
         # Bug 6: Joint estimate_dsge_var works on HA ModelSpec without crashing at _respec!
@@ -633,7 +633,7 @@ const M = MacroEconometricModels
         @test res_dv_ha isa DSGEVARPosterior
 
         # Bug 7: DSGEStateSpace / ABCDSystem / StateSpaceModel adapters give identical Kalman LL
-        ssm_q4 = to_state_space_model(ss_q4)
+        ssm_q4 = to_state_space(ss_q4)
         @test ssm_q4 isa StateSpaceModel{Float64}
         ss_rt = to_dsge_state_space(ssm_q4)
         @test M._kalman_loglikelihood(ss_rt, y_1) ≈ expected_ll_q4 atol=1e-10

@@ -41,7 +41,7 @@ using MacroEconometricModels
     sol_nk = solve(nk_spec)
     @test is_determined(sol_nk)
     obs_nk = [:y, :pi, :r]
-    abcd_nk = abcd_representation(sol_nk, obs_nk)
+    abcd_nk = to_abcd(sol_nk, obs_nk)
     @test nobservables(abcd_nk) == 3
     @test nshocks(abcd_nk) == 3
 
@@ -241,8 +241,8 @@ using MacroEconometricModels
                         (T_eff * n / 2) * log(pi) +
                         _logmvgamma(n, nu_1 / 2) - _logmvgamma(n, nu_0 / 2)
 
-            lml_api_prior = dsge_var_logml(prior, Y_true)
-            lml_api_sol = dsge_var_logml(sol_nk, Y_true, p, lam;
+            lml_api_prior = marginal_likelihood(prior, Y_true)
+            lml_api_sol = marginal_likelihood(sol_nk, Y_true, p, lam;
                                          observables=obs_nk, include_intercept=inc_int)
 
             @test abs(lml_api_prior - lml_dummy) < 1e-10
@@ -250,8 +250,8 @@ using MacroEconometricModels
         end
 
         # Asymptotic convergence of finite-lambda NIW marginal likelihood -> Gaussian loglik at lambda = Inf
-        lml_large = dsge_var_logml(sol_nk, Y_true, p, 1e6; observables=obs_nk)
-        lml_inf = dsge_var_logml(sol_nk, Y_true, p, Inf; observables=obs_nk)
+        lml_large = marginal_likelihood(sol_nk, Y_true, p, 1e6; observables=obs_nk)
+        lml_inf = marginal_likelihood(sol_nk, Y_true, p, Inf; observables=obs_nk)
         @test isfinite(lml_large) && isfinite(lml_inf)
         @test abs(lml_large - lml_inf) < 1e-3
     end
@@ -507,7 +507,7 @@ using MacroEconometricModels
 
         prior32 = dsge_var_prior(abcd32, p, 1.5f0, T_eff)
         @test prior32 isa DSGEVARPrior{Float32}
-        @test dsge_var_logml(prior32, Y32) isa Float32
+        @test marginal_likelihood(prior32, Y32) isa Float32
 
         prof32 = select_dsge_var_lambda(abcd32, Y32, p)
         @test prof32 isa DSGEVARLambdaProfile{Float32}
@@ -639,7 +639,7 @@ using MacroEconometricModels
                                     lambda=:auto, observables=as_obs,
                                     n_draws=200, seed=2007)
         irf_post_as = irf(post_as, 12; method=:dsge_qr, quantiles=[0.025, 0.5, 0.975])
-        irf_true_as = irf(abcd_representation(sol_as, as_obs), 12)
+        irf_true_as = irf(to_abcd(sol_as, as_obs), 12)
         covered = count(
             irf_post_as.quantiles[h, i, j, 1] - 1e-3 <= irf_true_as.values[h, i, j] <=
             irf_post_as.quantiles[h, i, j, 3] + 1e-3

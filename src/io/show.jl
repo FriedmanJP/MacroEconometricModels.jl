@@ -36,7 +36,7 @@ function Base.show(io::IO, m::IOMultipliers)
     end
     data = hcat(m.sectors, _fmt.(m.values))
     _pretty_table(io, data;
-        title="$(m.type) $(_label(m.kind)) Multipliers",
+        title="$(_label(m.type)) $(_label(m.kind)) Multipliers",
         column_labels=["Sector", "Multiplier"], alignment=[:l, :r])
 end
 
@@ -133,7 +133,7 @@ function Base.show(io::IO, r::ImpactResult)
         return
     end
     spec = Any[
-        "Type"         string(r.type);
+        "Type"         _label(r.type);
         "Kind"         _label(r.kind);
         "Total impact" _fmt(r.total);
     ]

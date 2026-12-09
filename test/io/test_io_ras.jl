@@ -76,10 +76,10 @@ end
     @test rg.X ≈ rr.X rtol=1e-8
 end
 
-@testset "balance(io) fixed point and repair" begin
+@testset "io_balance(io) fixed point and repair" begin
     io = load_example(:wiot)
     # Already-balanced Miller–Blair table is a fixed point
-    b = balance(io; method=:ras)
+    b = io_balance(io; method=:ras)
     @test b.Z ≈ io.Z atol=1e-10
     @test b.x ≈ io.x atol=1e-10
     # Row and column identities hold
@@ -93,12 +93,12 @@ end
                     fd_cats=io.fd_cats, va_cats=io.va_cats, check=false)
     @test_throws ArgumentError IOData(Zb, io.Y, io.x; va=io.va, sectors=io.sectors,
                                       check=true)
-    fixed = balance(io_bad; method=:ras)
+    fixed = io_balance(io_bad; method=:ras)
     @test fixed.x ≈ vec(sum(fixed.Z, dims=2)) .+ vec(sum(fixed.Y, dims=2)) atol=1e-8
     @test fixed.x ≈ vec(sum(fixed.Z, dims=1)) .+ vec(sum(fixed.va, dims=1)) atol=1e-8
 end
 
-@testset "balance with GRAS on signed intermediate block" begin
+@testset "io_balance with GRAS on signed intermediate block" begin
     # Tiny table with a negative intermediate flow (inventory drawdown style)
     Z = [10.0 -2.0; 4.0 8.0]
     Y = reshape([12.0, 10.0], 2, 1)
@@ -109,12 +109,12 @@ end
     # col need: x_j = colsum(Z)_j + va_j ⇒ va = x - colsum(Z) = [20-14, 22-6] = [6, 16]
     va_ok = reshape([6.0, 16.0], 1, 2)
     io = IOData(Z, Y, va_ok; sectors=["A", "B"], check=true)
-    b = balance(io; method=:gras)
+    b = io_balance(io; method=:gras)
     @test b.Z ≈ Z atol=1e-10
     # Unbalance Z and repair
     Z2 = copy(Z); Z2[2, 2] += 3.0
     io_bad = IOData(Z2, Y, io.x; va=va_ok, sectors=["A", "B"], check=false)
-    fixed = balance(io_bad; method=:gras)
+    fixed = io_balance(io_bad; method=:gras)
     @test fixed.x ≈ vec(sum(fixed.Z, dims=2)) .+ vec(sum(fixed.Y, dims=2)) atol=1e-8
     @test fixed.x ≈ vec(sum(fixed.Z, dims=1)) .+ vec(sum(fixed.va, dims=1)) atol=1e-8
     # Negative cell keeps its sign

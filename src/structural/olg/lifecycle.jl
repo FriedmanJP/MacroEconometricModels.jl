@@ -502,7 +502,7 @@ Stationary equilibrium of a [`LifeCycleOLG`](@ref) economy.
 | `excess_demand` | `T` | Final `K_supply − K_demand` |
 | `spec` | `LifeCycleOLG{T}` | Model solved |
 """
-struct LifeCycleSteadyState{T<:AbstractFloat}
+struct LifeCycleSteadyState{T<:AbstractFloat} <: AbstractSteadyState
     r::T
     w::T
     K::T
@@ -931,7 +931,7 @@ end
 
 """
     lifecycle_transition(m, k0; H=80, Z_path=nothing, ss=nothing, tol=1e-5,
-                         max_iter=80, relax=0.5, verbose=false) -> LifeCycleTransition
+                         max_iter=80, damping=0.5, verbose=false) -> LifeCycleTransition
     lifecycle_transition(m, Z_path; k0=nothing, ss=nothing, ...) -> LifeCycleTransition
 
 Perfect-foresight transition of a life-cycle OLG economy.
@@ -951,7 +951,7 @@ The algorithm shoots on `{K_t}` (Auerbach–Kotlikoff / MIT):
 3. Push the initial histogram **forward** through those policies.
 4. Relax `K_t` toward household asset supply until the path converges.
 
-`K_0` is pinned by the initial distribution. `relax ∈ (0, 1]` is the damping
+`K_0` is pinned by the initial distribution. `damping ∈ (0, 1]` is the damping
 on the capital-path update. Non-convergence is reported in `converged`, never
 silently accepted.
 
@@ -963,7 +963,7 @@ silently accepted.
 | `ss` | `nothing` | Precomputed [`LifeCycleSteadyState`](@ref); computed if omitted |
 | `tol` | ``10^{-5}`` | Absolute tolerance on ``\\max_t |K_t^{\\mathrm{new}} − K_t|`` |
 | `max_iter` | `80` | Shooting iterations |
-| `relax` | `0.5` | Damping on the capital (and bequest) update |
+| `damping` | `0.5` | Damping on the capital (and bequest) update |
 | `verbose` | `false` | Emit per-iteration `@info` diagnostics (`@debug` when `false`) |
 """
 function lifecycle_transition(m::LifeCycleOLG{T}, k0::Real;
@@ -971,7 +971,7 @@ function lifecycle_transition(m::LifeCycleOLG{T}, k0::Real;
                               H::Int=80,
                               ss::Union{Nothing,LifeCycleSteadyState{T}}=nothing,
                               tol::Real=1e-5, max_iter::Int=80,
-                              relax::Real=0.5,
+                              damping::Real=0.5,
                               verbose::Bool=false) where {T<:AbstractFloat}
     ss0 = ss === nothing ? lifecycle_steady_state(m) : ss
     Z = if Z_path === nothing
@@ -983,14 +983,14 @@ function lifecycle_transition(m::LifeCycleOLG{T}, k0::Real;
         collect(T, Z_path)
     end
     return _lifecycle_transition(m, ss0, T(k0), Z; tol=tol, max_iter=max_iter,
-                                 relax=relax, verbose=verbose)
+                                 damping=damping, verbose=verbose)
 end
 
 function lifecycle_transition(m::LifeCycleOLG{T}, Z_path::AbstractVector;
                               k0::Union{Nothing,Real}=nothing,
                               ss::Union{Nothing,LifeCycleSteadyState{T}}=nothing,
                               tol::Real=1e-5, max_iter::Int=80,
-                              relax::Real=0.5,
+                              damping::Real=0.5,
                               verbose::Bool=false) where {T<:AbstractFloat}
     ss0 = ss === nothing ? lifecycle_steady_state(m) : ss
     k = k0 === nothing ? ss0.K : T(k0)
@@ -998,17 +998,17 @@ function lifecycle_transition(m::LifeCycleOLG{T}, Z_path::AbstractVector;
         "`Z_path` must have at least 3 points (got $(length(Z_path)))"))
     return _lifecycle_transition(m, ss0, k, collect(T, Z_path);
                                  tol=tol, max_iter=max_iter,
-                                 relax=relax, verbose=verbose)
+                                 damping=damping, verbose=verbose)
 end
 
 function _lifecycle_transition(m::LifeCycleOLG{T}, ss::LifeCycleSteadyState{T},
                                k0::T, Z::Vector{T};
                                tol::Real=1e-5, max_iter::Int=80,
-                               relax::Real=0.5,
+                               damping::Real=0.5,
                                verbose::Bool=false) where {T<:AbstractFloat}
     k0 > zero(T) || throw(ArgumentError("`k0` must be positive, got $k0"))
     all(>(zero(T)), Z) || throw(ArgumentError("every TFP value must be strictly positive"))
-    0 < relax <= 1 || throw(ArgumentError("`relax` must lie in (0, 1], got $relax"))
+    0 < damping <= 1 || throw(ArgumentError("`damping` must lie in (0, 1], got $damping"))
     max_iter >= 1 || throw(ArgumentError("`max_iter` must be at least 1"))
     ss.K > zero(T) || throw(ArgumentError("steady-state capital must be positive"))
 
@@ -1020,7 +1020,7 @@ function _lifecycle_transition(m::LifeCycleOLG{T}, ss::LifeCycleSteadyState{T},
     mu = _lc_cohort_mass(m)
     L = _lc_labor(m, mu)
     L = max(L, T(1e-12))
-    relax_T = T(relax)
+    relax_T = T(damping)
     tol_T = T(tol)
 
     lambda = k0 / ss.K

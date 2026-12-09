@@ -535,17 +535,17 @@ end
         dg = DataFrame(gm)
         @test names(dg) == ["sector_i", "sector_j", "B", "G"]
         @test dg.G ≈ vec([gm.G[i, j] for i in 1:n for j in 1:n])
-        lr = linkages(io)
+        lr = io_linkages(io)
         dlink = DataFrame(lr)
         @test names(dlink) ==
             ["sector", "backward", "forward", "Ui", "Uj", "classification"]
         @test dlink.sector == io.sectors
         @test dlink.backward ≈ lr.backward
-        mu = multipliers(io)
+        mu = io_multipliers(io)
         dmu = DataFrame(mu)
         @test dmu.value ≈ mu.values
-        @test dmu.kind == fill("output", n) && dmu.type == fill("I", n)
-        fp = footprint(io, "CO2")
+        @test dmu.kind == fill("output", n) && dmu.type == fill("open", n)
+        fp = io_footprint(io, "CO2")
         dfp = DataFrame(fp)
         @test names(dfp) == ["stressor", "sector", "value", "total"]
         @test dfp.total ≈ repeat([sum(fp.total[i, :]) for i in 1:size(fp.total, 1)];
@@ -565,7 +565,7 @@ end
         io2 = IOData(Z2, Y2, va2; sectors=["USA_e", "CHN_e"], regions=["USA", "CHN"],
             fd_cats=["USA_fd", "CHN_fd"], va_cats=["VA"])
         add_extension!(io2, "co2", [5.0 8.0]; stressors=["CO2"], unit="Mt")
-        rf = footprint(io2, "co2"; by=:region)
+        rf = io_footprint(io2, "co2"; by=:region)
         drf = DataFrame(rf)
         @test names(drf) == ["stressor", "region", "production", "consumption"]
         @test nrow(drf) == 2
@@ -1117,7 +1117,7 @@ end
         A_ab = [0.7 0.0; 0.0 0.5]; B_ab = [1.0 0.0; 0.0 1.0]
         C_ab = [1.0 0.3; 0.0 0.8]; D_ab = [1.0 0.1; 0.0 1.0]
         sys_ab = ABCDSystem(A_ab, B_ab, C_ab, D_ab)
-        inv_res = poor_mans_invertibility(sys_ab)
+        inv_res = check_invertibility(sys_ab)
         inn_res = innovations_representation(sys_ab)
         rec_res = shock_recoverability(sys_ab; max_lead=3)
         srch_res = search_invertible_observables(sys_ab, 2)
@@ -1132,7 +1132,7 @@ end
         sol_ri = solve_ri_kalman(prob_ri)
         ssk_ri = SteadyStateKalman(sol_ri.Sigma_prior, sol_ri.Sigma_post, sol_ri.K_gain,
                                    A_ri - sol_ri.K_gain * [1.0;;], ComplexF64[0.3 + 0.0im])
-        d_ri = solve_ri_transition(prob_ri, [2.0;;]; T_path=4)
+        d_ri = solve_ri_transition(prob_ri, [2.0;;]; n_periods=4)
         U_ri = randn(rng, 2, 4) # S > J regression test (Bug 4a)
         dc_ri = solve_ri_discrete(U_ri, [0.25, 0.25, 0.25, 0.25]; omega=1.0)
         iia_ri = test_ri_iia([1.0 0.0; 0.0 1.0], [0.5, 0.5], [1.0, 0.0]; omega=0.8)

@@ -327,7 +327,7 @@ quantities should be interpreted with caution.
 
 # Example
 ```julia
-fit = estimate_dsge_bayes(spec, data, θ0; priors=priors, method=:mh)
+fit = estimate_dsge_bayes(spec, data, θ0; priors=priors, method=:rwmh)
 diag = mcmc_diagnostics(fit)
 diag.rhat, diag.ess_bulk
 ```
@@ -372,12 +372,12 @@ function mcmc_diagnostics(result::BayesianDSGE{T}) where {T<:AbstractFloat}
 end
 
 """
-    trace(result::BayesianDSGE, param::Symbol) → Vector
+    mcmc_trace(result::BayesianDSGE, param::Symbol) → Vector
 
 Return the retained (post-burn-in) draw sequence for `param`, for trace plots
 and custom diagnostics.
 """
-function trace(result::BayesianDSGE{T}, param::Symbol) where {T<:AbstractFloat}
+function mcmc_trace(result::BayesianDSGE{T}, param::Symbol) where {T<:AbstractFloat}
     i = findfirst(==(param), result.param_names)
     i === nothing &&
         throw(ArgumentError("unknown parameter :$param; available: $(result.param_names)"))

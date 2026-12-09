@@ -408,7 +408,7 @@ end
         priors = Dict(:rho => Beta(2, 2))
         result = estimate_dsge_bayes(spec, sim_data, [0.5];
             priors=priors, method=:smc, observables=[:y],
-            n_smc=20, rng=Random.Xoshiro(8002))
+            n_draws=20, rng=Random.Xoshiro(8002))
 
         # StatsAPI.coef
         c = StatsAPI.coef(result)
@@ -442,7 +442,7 @@ end
         priors = Dict(:rho => Beta(2, 2))
         result = estimate_dsge_bayes(spec, sim_data, [0.5];
             priors=priors, method=:smc, observables=[:y],
-            n_smc=20, rng=Random.Xoshiro(8004))
+            n_draws=20, rng=Random.Xoshiro(8004))
 
         pt = prior_posterior_table(result)
         @test length(pt) == 1
@@ -477,7 +477,7 @@ end
         priors = Dict(:rho => Beta(2, 2))
         result = estimate_dsge_bayes(spec, sim_data, [0.5];
             priors=priors, method=:smc, observables=[:y],
-            n_smc=20, rng=Random.Xoshiro(8006))
+            n_draws=20, rng=Random.Xoshiro(8006))
 
         io = IOBuffer()
         show(io, result)
@@ -511,7 +511,7 @@ end
 
         priors = Dict(:rho => Beta(2, 2))
         result = estimate_dsge_bayes(spec, sim_data, [0.5];
-            priors=priors, method=:mh, observables=[:y],
+            priors=priors, method=:rwmh, observables=[:y],
             n_draws=80, burnin=20,
             rng=Random.Xoshiro(8008))
 
@@ -557,7 +557,7 @@ end
         priors = Dict(:rho => Beta(2, 2))
         result = estimate_dsge_bayes(spec, sim_data, [0.5];
             priors=priors, method=:smc, observables=[:y],
-            n_smc=20, rng=Random.Xoshiro(8010))
+            n_draws=20, rng=Random.Xoshiro(8010))
 
         @test result isa BayesianDSGE{Float64}
     end
@@ -1023,7 +1023,7 @@ end
         shock_path[1, 1] = -2.0
 
         sol = occbin_solve(spec, constraint;
-                           shock_path=shock_path, nperiods=20)
+                           shock_path=shock_path, n_periods=20)
         @test sol isa OccBinSolution{Float64}
         @test size(sol.linear_path, 1) == 20
         @test size(sol.piecewise_path, 1) == 20
@@ -1048,7 +1048,7 @@ end
         shock_path[1, 1] = -2.0
 
         sol = occbin_solve(spec, constraint, alt_spec;
-                           shock_path=shock_path, nperiods=20)
+                           shock_path=shock_path, n_periods=20)
         @test sol isa OccBinSolution{Float64}
         @test sol.converged
     end
@@ -1108,13 +1108,13 @@ end
         constraint = parse_constraint(:(i[t] >= 0), spec)
 
         # Large negative shock to trigger binding
-        oirf = occbin_irf(spec, constraint, 1, 20; magnitude=-3.0)
+        oirf = occbin_irf(spec, constraint, 1, 20; shock_size=-3.0)
         @test oirf isa OccBinIRF{Float64}
         @test size(oirf.linear, 1) == 20
         @test size(oirf.piecewise, 1) == 20
 
         # Small shock that might not trigger binding
-        oirf_small = occbin_irf(spec, constraint, 1, 20; magnitude=-0.01)
+        oirf_small = occbin_irf(spec, constraint, 1, 20; shock_size=-0.01)
         @test oirf_small isa OccBinIRF{Float64}
     end
 end
@@ -1139,12 +1139,12 @@ end
         shock_path = zeros(25, 1)
         shock_path[1, 1] = -2.5
 
-        sol = occbin_solve(spec, c1, c2; shock_path=shock_path, nperiods=25)
+        sol = occbin_solve(spec, c1, c2; shock_path=shock_path, n_periods=25)
         @test sol isa OccBinSolution{Float64}
         @test size(sol.regime_history, 2) == 2
 
         # Two-constraint IRF
-        oirf = occbin_irf(spec, c1, c2, 1, 20; magnitude=-3.0)
+        oirf = occbin_irf(spec, c1, c2, 1, 20; shock_size=-3.0)
         @test oirf isa OccBinIRF{Float64}
         @test size(oirf.regime_history, 2) == 2
     end
@@ -1173,7 +1173,7 @@ end
 
         shock_path = zeros(20, 1)
         shock_path[1, 1] = -2.0
-        sol = occbin_solve(spec, constraint; shock_path=shock_path, nperiods=20)
+        sol = occbin_solve(spec, constraint; shock_path=shock_path, n_periods=20)
 
         io = IOBuffer()
         show(io, sol)
@@ -1280,7 +1280,7 @@ end
                       :sigma => InverseGamma(2.0, 0.5))
         result = estimate_dsge_bayes(spec, data, [0.5, 0.5];
             priors=priors, method=:smc, observables=[:y],
-            n_smc=30, n_mh_steps=1,
+            n_draws=30, n_mh_steps=1,
             rng=Random.Xoshiro(10002))
 
         @test result isa BayesianDSGE{Float64}

@@ -7,14 +7,21 @@
 # types.jl — Input-Output data container & metadata
 
 """
-    IOExtension{T}
+    AbstractIOResult
+
+Abstract supertype for Input-Output analysis result containers.
+"""
+abstract type AbstractIOResult end
+
+"""
+    IOExtension{T<:AbstractFloat}
 
 Satellite / extension account attached to an [`IOData`](@ref) table, e.g.
 emissions or employment. `F` holds stressor flows (`n_stressor × n`), `F_Y`
 the stressor content of final demand (`n_stressor × n_fd`, may be empty), and
 `S = F x̂⁻¹` the per-unit-output intensities.
 """
-struct IOExtension{T}
+struct IOExtension{T<:AbstractFloat}
     F::Matrix{T}            # stressor flows           (n_stressor × n)
     F_Y::Matrix{T}          # stressor in final demand (n_stressor × n_fd), may be empty
     S::Matrix{T}            # intensities S = F x̂⁻¹    (n_stressor × n)
@@ -23,23 +30,23 @@ struct IOExtension{T}
 end
 
 """
-    IOMetaData
+    IOMetadata
 
-Provenance / download log for an IO table (analogue of pymrio's `MRIOMetaData`).
+Provenance / download log for an IO table.
 `files` maps each source `url => local filename`; `history` is a list of
 timestamped log lines.
 """
-mutable struct IOMetaData
+mutable struct IOMetadata
     source::String
     version::String
     history::Vector{String}
     files::Vector{Pair{String,String}}   # url => local filename
 end
-IOMetaData(; source="", version="") =
-    IOMetaData(source, version, String[], Pair{String,String}[])
+IOMetadata(; source="", version="") =
+    IOMetadata(source, version, String[], Pair{String,String}[])
 
 """
-    IOData{T}
+    IOData{T<:AbstractFloat} <: AbstractMacroData
 
 Input-Output table container.
 
@@ -60,7 +67,7 @@ the second takes `x` directly (and derives a single value-added row when `va`
 is not supplied). When `check=true` (default) the accounting identities are
 validated with a relaxed tolerance.
 """
-struct IOData{T}
+struct IOData{T<:AbstractFloat} <: AbstractMacroData
     Z::Matrix{T}
     Y::Matrix{T}
     va::Matrix{T}
@@ -73,7 +80,7 @@ struct IOData{T}
     unit::String
     year::Union{Int,Nothing}
     source::String
-    meta::IOMetaData
+    meta::IOMetadata
 end
 
 "Guarded reciprocal of a vector (`0 ↦ 0`), used to form `x̂⁻¹`."
@@ -82,9 +89,9 @@ _invdiag(x::AbstractVector{T}) where {T} = T[xi == zero(T) ? zero(T) : one(T) / 
 function IOData(Z::AbstractMatrix, Y::AbstractMatrix, va::AbstractMatrix;
                 sectors=String[], regions=["total"],
                 fd_cats=String[], va_cats=String[],
-                unit="", year=nothing, source="", meta=IOMetaData(),
+                unit="", year=nothing, source="", meta=IOMetadata(),
                 check::Bool=true)
-    T = promote_type(eltype(Z), eltype(Y), eltype(va), Float64)
+    T = promote_type(float(eltype(Z)), float(eltype(Y)), float(eltype(va)))
     Zm = Matrix{T}(Z); Ym = Matrix{T}(Y); Vm = Matrix{T}(va)
     x = vec(sum(Zm, dims=2)) .+ vec(sum(Ym, dims=2))
     _build_iodata(Zm, Ym, Vm, x, sectors, regions, fd_cats, va_cats,
@@ -94,9 +101,9 @@ end
 function IOData(Z::AbstractMatrix, Y::AbstractMatrix, x::AbstractVector;
                 va=nothing, sectors=String[], regions=["total"],
                 fd_cats=String[], va_cats=String[],
-                unit="", year=nothing, source="", meta=IOMetaData(),
+                unit="", year=nothing, source="", meta=IOMetadata(),
                 check::Bool=true)
-    T = promote_type(eltype(Z), eltype(Y), eltype(x), Float64)
+    T = promote_type(float(eltype(Z)), float(eltype(Y)), float(eltype(x)))
     Zm = Matrix{T}(Z); Ym = Matrix{T}(Y); xv = Vector{T}(x)
     Vm = va === nothing ? reshape(xv .- vec(sum(Zm, dims=1)), 1, length(xv)) : Matrix{T}(va)
     _build_iodata(Zm, Ym, Vm, xv, sectors, regions, fd_cats, va_cats,
@@ -113,11 +120,12 @@ function _build_iodata(Zm::Matrix{T}, Ym, Vm, x, sectors, regions, fd_cats, va_c
     fds  = isempty(fd_cats) ? ["fd$(j)" for j in 1:size(Ym, 2)] : collect(String.(fd_cats))
     vas  = isempty(va_cats) ? ["va$(j)" for j in 1:size(Vm, 1)] : collect(String.(va_cats))
     if check
+        tol_c = T === Float64 ? T(1e-6) : T(1e-4)
         rowbal = vec(sum(Zm, dims=2)) .+ vec(sum(Ym, dims=2))
         colbal = vec(sum(Zm, dims=1)) .+ vec(sum(Vm, dims=1))
-        all(abs.(rowbal .- x) .<= 1e-6 .* max.(1.0, abs.(x))) ||
+        all(abs.(rowbal .- x) .<= tol_c .* max.(one(T), abs.(x))) ||
             throw(ArgumentError("row balance violated: x ≠ rowsum(Z)+rowsum(Y)"))
-        all(abs.(colbal .- x) .<= 1e-6 .* max.(1.0, abs.(x))) ||
+        all(abs.(colbal .- x) .<= tol_c .* max.(one(T), abs.(x))) ||
             throw(ArgumentError("column balance violated: x ≠ colsum(Z)+colsum(va)"))
     end
     IOData{T}(Zm, Ym, Vm, x, secs, collect(String.(regions)), fds, vas,
@@ -131,3 +139,6 @@ nregions(io::IOData) = length(io.regions)
 "Sector labels of the table."
 labels(io::IOData) = io.sectors
 Base.size(io::IOData) = (length(io.x), size(io.Y, 2))
+StatsAPI.nobs(io::IOData) = length(io.x)
+nvars(io::IOData) = length(io.sectors)
+varnames(io::IOData) = io.sectors

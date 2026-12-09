@@ -9,16 +9,16 @@ using Test, MacroEconometricModels
     io = load_example(:wiot)
     @test occursin("Leontief", sprint(refs, io))
     @test occursin("Baqaee", sprint(refs, baqaee_farhi(production_network(io))))
-    @test occursin("Rasmussen", sprint(refs, linkages(io)))
+    @test occursin("Rasmussen", sprint(refs, io_linkages(io)))
 
     # every IO result type resolves references
-    for obj in (leontief(io), ghosh(io), multipliers(io), sda(io, io),
+    for obj in (leontief(io), ghosh(io), io_multipliers(io), sda(io, io),
                 ras([2.0 1.0; 1.0 2.0], [4.0, 5.0], [3.0, 6.0]),
                 hypothetical_extraction(io, 1),
-                price_model(io; dva=[0.1, 0.0]),
-                impact(io, [1.0, 0.0]),
-                network_stats(io),
-                footprint(io, "CO2"))
+                io_price_model(io; dva=[0.1, 0.0]),
+                io_impact(io, [1.0, 0.0]),
+                io_network_stats(io),
+                io_footprint(io, "CO2"))
         @test !isempty(sprint(refs, obj))
     end
 
@@ -31,7 +31,7 @@ using Test, MacroEconometricModels
     add_extension!(mrio, "CO2", [10.0 0.0]; stressors=["CO2"], unit=["kt"])
     for obj in (export_decomposition(mrio, "A"),
                 vertical_specialization(mrio, "B"),
-                footprint(mrio, "CO2"; by=:region))
+                io_footprint(mrio, "CO2"; by=:region))
         @test !isempty(sprint(refs, obj))
     end
 

@@ -710,12 +710,12 @@ function _kalman_loglikelihood_generic(G1::AbstractMatrix, impact::AbstractMatri
 end
 
 """
-    to_state_space_model(ss::DSGEStateSpace{T}) -> StateSpaceModel{T}
+    to_state_space(ss::DSGEStateSpace{T}) -> StateSpaceModel{T}
 
 Convert a [`DSGEStateSpace`](@ref) into a public [`StateSpaceModel`](@ref)
 sharing the same `(G1, impact, Z, d, H, Q)` linear Gaussian representation.
 """
-function to_state_space_model(ss::DSGEStateSpace{T}) where {T<:AbstractFloat}
+function to_state_space(ss::DSGEStateSpace{T}) where {T<:AbstractFloat}
     n_states = size(ss.G1, 1)
     RQR = ss.impact * ss.Q * ss.impact'
     P1 = if maximum(abs, eigvals(ss.G1)) >= one(T) - T(1e-6)

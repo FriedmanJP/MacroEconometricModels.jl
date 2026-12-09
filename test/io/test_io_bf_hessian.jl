@@ -146,7 +146,7 @@ end
     # ── bf_shock_curve ────────────────────────────────────────────────────────
     @testset "bf_shock_curve" begin
         net = production_network(io; theta=0.5, sigma=0.9)
-        sc = bf_shock_curve(net, 1; range=(-0.2, 0.2), points=5)
+        sc = bf_shock_curve(net, 1; range=(-0.2, 0.2), n_points=5)
         @test sc isa BFShockCurve
         @test length(sc.shocks) == 5
         @test sc.sector_index == 1
@@ -160,7 +160,7 @@ end
         # At negative shock end, exact ≤ Hulten + tol (losses amplified)
         @test sc.exact[1] <= sc.hulten[1] + 1e-6
 
-        sc2 = bf_shock_curve(net, "Manufacturing"; points=3)
+        sc2 = bf_shock_curve(net, "Manufacturing"; n_points=3)
         @test sc2.sector_index == 2
     end
 
@@ -169,7 +169,7 @@ end
         net = production_network(io; theta=2.0, sigma=0.9)
         bf = baqaee_farhi(net)
         e = bf.elasticities
-        sc = bf_shock_curve(net, 1; points=5, range=(-0.1, 0.1))
+        sc = bf_shock_curve(net, 1; n_points=5, range=(-0.1, 0.1))
         for obj in (bf, e, sc)
             s = sprint(show, obj)
             @test !isempty(s)

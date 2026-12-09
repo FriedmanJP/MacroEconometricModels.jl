@@ -35,7 +35,7 @@ _cf17_menu(psi) = policy_news_matrix(
     update_params(CF17_NK, :κ => psi[1]),
     :eps_i, [:pi => :π, :y => :y]; H=CF17_H)
 # mis-specified member: cognitive discounting m = 0.3 distorts the menu
-_cf17_menu_b(psi) = behavioral(_cf17_menu(psi); m=0.3)
+_cf17_menu_b(psi) = apply_behavioral(_cf17_menu(psi); m=0.3)
 # φπ-parameterized builder: determinacy fails below φπ = 1 — used to exercise
 # the failure-counting path (φπ itself is unidentified, which is fine there)
 _cf17_menu_phi(psi) = policy_news_matrix(
@@ -104,9 +104,9 @@ end
         priors = [truncated(Normal(0.1, 0.05), 0.01, 0.5)]
         kw = (; H_news=3, n_adapt=400, burnin=200, n_keep=800, thin=8,
               proposal_scale=5.66)      # 2.38²/d with d = 1
-        mA = irf_match(_cf17_menu, target, priors, [:kappa];
+        mA = estimate_irf_matching(_cf17_menu, target, priors, [:kappa];
                        name="RE", rng=Xoshiro(1), kw...)
-        mB = irf_match(_cf17_menu_b, target, priors, [:kappa];
+        mB = estimate_irf_matching(_cf17_menu_b, target, priors, [:kappa];
                        name="behavioral", rng=Xoshiro(2), kw...)
         @test mA isa ModelBankMember{Float64}
         @test size(mA.theta_draws, 1) == 100
@@ -121,7 +121,7 @@ end
         @test sum(probs) ≈ 1.0 atol = 1e-12
 
         # determinism under a fixed rng
-        mA2 = irf_match(_cf17_menu, target, priors, [:kappa];
+        mA2 = estimate_irf_matching(_cf17_menu, target, priors, [:kappa];
                         name="RE", rng=Xoshiro(1), kw...)
         @test mA2.theta_draws == mA.theta_draws
         @test mA2.log_marglik == mA.log_marglik
@@ -146,7 +146,7 @@ end
         @test MEM.n_draws(pooled_A) == 20
 
         # T_store truncation
-        mT = irf_match(_cf17_menu, target, priors, [:kappa];
+        mT = estimate_irf_matching(_cf17_menu, target, priors, [:kappa];
                        name="trunc", rng=Xoshiro(5), T_store=4, kw...)
         @test mT.menu_draws[1].H == 4
         @test is_square(mT.menu_draws[1])
@@ -159,7 +159,7 @@ end
         # testset only exercises the failure-counting mechanics)
         priors_wide = [truncated(Normal(1.1, 0.3), 0.5, 3.0)]
         m = @test_logs (:info, r"menu builds failed") match_mode = :any begin
-            irf_match(_cf17_menu_phi, target, priors_wide, [:phi];
+            estimate_irf_matching(_cf17_menu_phi, target, priors_wide, [:phi];
                       H_news=3, n_adapt=200, burnin=100, n_keep=300, thin=6,
                       rng=Xoshiro(6))
         end
@@ -168,17 +168,17 @@ end
         @test all(isfinite, m.log_post)
 
         priors = [truncated(Normal(0.1, 0.05), 0.01, 0.5)]
-        @test_throws ArgumentError irf_match(_cf17_menu, target, priors, [:a, :b];
+        @test_throws ArgumentError estimate_irf_matching(_cf17_menu, target, priors, [:a, :b];
                                              rng=Xoshiro(7))
-        @test_throws ArgumentError irf_match(_cf17_menu, (; theta_hat=[1.0]),
+        @test_throws ArgumentError estimate_irf_matching(_cf17_menu, (; theta_hat=[1.0]),
                                              priors, [:phi]; rng=Xoshiro(8))
         # H_news larger than the menu
-        @test_throws ArgumentError irf_match(_cf17_menu, target, priors, [:phi];
+        @test_throws ArgumentError estimate_irf_matching(_cf17_menu, target, priors, [:phi];
                                              H_news=CF17_H + 1, n_adapt=10,
                                              burnin=5, n_keep=20, thin=2,
                                              rng=Xoshiro(9))
         # thin/keep guards
-        @test_throws ArgumentError irf_match(_cf17_menu, target, priors, [:phi];
+        @test_throws ArgumentError estimate_irf_matching(_cf17_menu, target, priors, [:phi];
                                              n_keep=2, thin=5, rng=Xoshiro(10))
         # probs validation
         @test_throws ArgumentError posterior_model_probs(ModelBankMember{Float64}[])

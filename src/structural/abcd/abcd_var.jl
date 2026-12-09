@@ -55,7 +55,7 @@ function _abcd_var_to_abcd(
 )
     obs_arg = observables === nothing ? Symbol[] :
         (observables isa AbstractVector ? observables : [observables])
-    return abcd_representation(sol, obs_arg;
+    return to_abcd(sol, obs_arg;
                                measurement_error=measurement_error,
                                reduction=reduction,
                                tol=abcd_tol)
@@ -69,7 +69,7 @@ function _abcd_var_to_abcd(
 )
     obs_arg = observables === nothing ? Symbol[] :
         (observables isa AbstractVector ? observables : [observables])
-    return abcd_representation(ss, obs_arg; reduction=reduction, tol=abcd_tol)
+    return to_abcd(ss, obs_arg; reduction=reduction, tol=abcd_tol)
 end
 
 """Symmetric Moore–Penrose pseudoinverse of a PSD covariance matrix with relative eigval cutoff."""

@@ -49,7 +49,7 @@ is zero to first order (Hulten / Corollary 1).
 - `dlog_Lambda` — change in revenue factor shares (length `F`).
 - `sectors` — real-sector labels.
 """
-struct BFWedgeDecomp{T<:AbstractFloat}
+struct BFWedgeDecomp{T<:AbstractFloat} <: AbstractIOResult
     dlogY::T
     technology::T
     allocative::T
@@ -69,7 +69,7 @@ struct BFWedgeDecomp{T<:AbstractFloat}
 end
 
 """
-    bf_wedge_decomp(net::ProductionNetwork; dlogA=0, dlogmu=0, dlogL=0,
+    bf_wedge_decomp(net::ProductionNetwork; dlogA=0, dlogL=0, dlogmu=0,
                     kwargs...) -> BFWedgeDecomp
 
 Solve the exact equilibrium under the given shocks via [`bf_equilibrium`](@ref)
@@ -87,8 +87,8 @@ Row (B&F). See [`BFWedgeDecomp`](@ref).
 """
 function bf_wedge_decomp(net::ProductionNetwork{T};
                          dlogA=nothing,
-                         dlogmu=nothing,
                          dlogL=nothing,
+                         dlogmu=nothing,
                          kwargs...) where {T<:AbstractFloat}
     eq = bf_equilibrium(net; dlogA=dlogA, dlogL=dlogL, dlogmu=dlogmu, kwargs...)
     n, M, F = net.n, net.M, net.F

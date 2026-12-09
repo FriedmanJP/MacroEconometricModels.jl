@@ -304,7 +304,7 @@ function innovations_representation(
     abcd_tol::Real=1e-10,
     rcond_tol::Real=1e-12,
 )
-    sys = abcd_representation(sol, observables;
+    sys = to_abcd(sol, observables;
                               measurement_error=measurement_error,
                               reduction=reduction,
                               tol=abcd_tol)
@@ -318,7 +318,7 @@ function innovations_representation(
     abcd_tol::Real=1e-10,
     rcond_tol::Real=1e-12,
 )
-    sys = abcd_representation(ss, observables; reduction=reduction, tol=abcd_tol)
+    sys = to_abcd(ss, observables; reduction=reduction, tol=abcd_tol)
     return innovations_representation(sys; rcond_tol=rcond_tol)
 end
 

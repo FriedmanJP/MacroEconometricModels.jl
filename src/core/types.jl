@@ -199,6 +199,13 @@ sequence-space Jacobian, rational inattention, or global solutions).
 abstract type AbstractStructuralSolution end
 
 """
+    AbstractSteadyState
+
+Abstract supertype for structural model steady-state solutions.
+"""
+abstract type AbstractSteadyState end
+
+"""
     AbstractTransition
 
 Abstract supertype for deterministic transition paths (perfect foresight,

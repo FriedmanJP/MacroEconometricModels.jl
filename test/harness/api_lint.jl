@@ -28,38 +28,10 @@ const _API_TRADEMARK_RE = r"\bStata\b(?!\s+Journal)|\bEViews\b|\bMATLAB\b|\bGret
 # --- Gate 1: plot_result `level=` ratcheted until API-06 (#1028) ---
 const _API06_PENDING_PLOT_LEVEL = Set([:plot_result])
 
-# --- Gate 2: Verb-first export naming ratchets ---
-const _API05_PENDING_TEST_SUFFIX = Set([:den_haan_test])
-
 # --- Gate 3: Extended API-track banned kwargs ratchets ---
-const _API05_PENDING_EXT_KW = Set{Tuple{Symbol,Symbol}}([
-    (:solve_ri_transition, :T_path),
-    (:transition, :T_path),
-    (:inequality_irf, :T_periods),
-    (:perfect_foresight, :T_periods),
-    (:posterior_predictive, :T_periods),
-    (:prior_predictive, :T_periods),
-    (:simulate_panel, :T_periods),
-    (:transition, :T_periods),
-    (:khan_thomas_mit, :dampen),
-    (:khan_thomas_steady_state, :dampen),
-    (:irf, :magnitude),
-    (:occbin_irf, :magnitude),
-    (:estimate_dsge_bayes, :n_smc),
-    (:learning_rate_check, :n_smc),
-    (:occbin_solve, :nperiods),
-    (:ct_mit_shock, :relax),
-    (:lifecycle_transition, :relax),
-    (:irf, :shock_idx),
-    (:distribution_irf, :shock_index),
-    (:inequality_irf, :shock_index),
-])
 const _API06_PENDING_EXT_KW = Set{Tuple{Symbol,Symbol}}([
     (:plot_result, :shock_index),
 ])
-
-# --- Gate 4: Abstract type export ratchets ---
-const _API05_PENDING_ABSTRACT = Set([:AbstractCounterfactual])
 
 # --- Gate 7: Plotting module boundary constructor ratchets ---
 const _API06_PENDING_PLOT_CONSTRUCTORS = Set([
@@ -123,9 +95,7 @@ end
     # =========================================================================
     @testset "Gate 2: Verb-first export naming (U1 ratchet)" begin
         found_test_suffix = Set(s for s in exp_funcs if endswith(string(s), "_test"))
-        pending_test_suffix = _API05_PENDING_TEST_SUFFIX
-        @test isempty(setdiff(found_test_suffix, pending_test_suffix))
-        @test isempty(setdiff(pending_test_suffix, found_test_suffix))
+        @test isempty(found_test_suffix)
 
         found_filter_suffix = Set(s for s in exp_funcs if endswith(string(s), "_filter") && s !== :apply_filter)
         @test isempty(found_filter_suffix)
@@ -170,10 +140,7 @@ end
                 end
             end
         end
-        pending_ext = union(
-            _API05_PENDING_EXT_KW,
-            _API06_PENDING_EXT_KW,
-        )
+        pending_ext = _API06_PENDING_EXT_KW
         @test isempty(setdiff(found_ext, pending_ext))
         @test isempty(setdiff(pending_ext, found_ext))
     end
@@ -190,9 +157,7 @@ end
             obj = getfield(_API_MEM, sym)
             obj isa Type && isabstracttype(obj) && push!(unexported_abstract, sym)
         end
-        pending_abs = _API05_PENDING_ABSTRACT
-        @test isempty(setdiff(unexported_abstract, pending_abs))
-        @test isempty(setdiff(pending_abs, unexported_abstract))
+        @test isempty(unexported_abstract)
 
         allowed_non_abstract_prefix = Set([:MacroModelError, :DSGEConstraint, :OPPConstraint])
         bad_abs_names = Symbol[]

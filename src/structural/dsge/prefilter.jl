@@ -293,22 +293,26 @@ function Base.show(io::IO, tr::ObservationTrends{T}) where {T}
 end
 
 """
-    observation_trends(userspec, observables, ::Type{T}=Float64) -> ObservationTrends{T}
+    observation_trends(::Type{T}, userspec, observables::Vector{Symbol}) -> ObservationTrends{T}
+    observation_trends(userspec, observables::Vector{Symbol}) -> ObservationTrends{Float64}
 
 Build an [`ObservationTrends`](@ref) for `observables` from a user specification. This is
 the same conversion `estimate_dsge_bayes(...; observation_trends=...)` applies internally,
 exposed so trends can be built and inspected ahead of estimation.
 
 Accepted per-observable values in a `Dict{Symbol,<:Any}`:
-- a `Real` or `Symbol` — the **linear** (growth) term, matching Dynare's convention;
+- a `Real` or `Symbol` — the **linear** (growth) term;
 - a `NamedTuple` with any of `constant`, `linear`, `quadratic`;
 - a `Tuple`/`AbstractVector` of length ≤ 3 read as `(constant, linear, quadratic)`.
 
 Observables absent from the dict get a zero trend. Passing an `ObservationTrends`
 re-validates it against `observables`.
 """
-observation_trends(userspec, observables::Vector{Symbol}, ::Type{T}=Float64) where {T<:AbstractFloat} =
+observation_trends(::Type{T}, userspec, observables::Vector{Symbol}) where {T<:AbstractFloat} =
     _build_observation_trends(userspec, observables, T)
+
+observation_trends(userspec, observables::Vector{Symbol}) =
+    _build_observation_trends(userspec, observables, Float64)
 
 function _build_observation_trends(userspec, observables::Vector{Symbol},
                                    ::Type{T}) where {T<:AbstractFloat}

@@ -164,7 +164,7 @@ end
             plot_result(filter_hp(Y[:, 1])),
             plot_result(reg; view=:diagnostics),
             plot_result(did),
-            plot_result(multipliers(io_w)),
+            plot_result(io_multipliers(io_w)),
             plot_result(ras([2.0 1.0; 1.0 2.0], [4.0, 5.0], [3.0, 6.0])),
             plot_result(ar; view=:roots),
             plot_result(g),

@@ -11,11 +11,11 @@ isdefined(@__MODULE__, :check_plot) ||
     io = load_example(:wiot)
 
     # IOMultipliers, LinkageResult, LeontiefModel + new IO2-A result types.
-    for obj in (multipliers(io), linkages(io), leontief(io),
+    for obj in (io_multipliers(io), io_linkages(io), leontief(io),
                 hypothetical_extraction(io, 1),
-                price_model(io; dva=[0.1, 0.0]),
-                impact(io, [1.0, 0.0]),
-                network_stats(io),
+                io_price_model(io; dva=[0.1, 0.0]),
+                io_impact(io, [1.0, 0.0]),
+                io_network_stats(io),
                 sda(io, io),
                 ras([2.0 1.0; 1.0 2.0], [4.0, 5.0], [3.0, 6.0]))
         p = plot_result(obj)
@@ -33,7 +33,7 @@ isdefined(@__MODULE__, :check_plot) ||
     add_extension!(mrio, "CO2", [10.0 0.0]; stressors=["CO2"], unit=["kt"])
     for obj in (export_decomposition(mrio, "A"),
                 vertical_specialization(mrio, "B"),
-                footprint(mrio, "CO2"; by=:region))
+                io_footprint(mrio, "CO2"; by=:region))
         p = plot_result(obj)
         check_plot(p)
         assert_all_json_valid(p)
@@ -41,12 +41,12 @@ isdefined(@__MODULE__, :check_plot) ||
 
     # save_path branch for each recipe (C8): writes a self-contained document.
     d = mktempdir()
-    for (obj, name) in ((multipliers(io), "m.html"),
-                        (linkages(io), "l.html"),
+    for (obj, name) in ((io_multipliers(io), "m.html"),
+                        (io_linkages(io), "l.html"),
                         (leontief(io), "h.html"),
-                        (price_model(io; dva=[0.1, 0.0]), "p.html"),
-                        (impact(io, [1.0, 0.0]), "i.html"),
-                        (network_stats(io), "n.html"),
+                        (io_price_model(io; dva=[0.1, 0.0]), "p.html"),
+                        (io_impact(io, [1.0, 0.0]), "i.html"),
+                        (io_network_stats(io), "n.html"),
                         (hypothetical_extraction(io, 1), "e.html"))
         p = plot_result(obj; save_path=joinpath(d, name))
         @test p isa PlotOutput

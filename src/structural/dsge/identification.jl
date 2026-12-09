@@ -276,7 +276,7 @@ struct LearningRateCheck{T<:AbstractFloat}
 end
 
 """
-    learning_rate_check(result::BayesianDSGE; fractions=[0.5, 1.0], n_smc=300,
+    learning_rate_check(result::BayesianDSGE; fractions=[0.5, 1.0], n_draws=300,
                         threshold=0.2, rng=Random.default_rng()) → LearningRateCheck
 
 Koop-Pesaran-Smith (2013) identification check: for an identified parameter the
@@ -284,7 +284,7 @@ posterior variance shrinks at the `1/T` rate, so re-estimating on nested
 subsamples `⌊f·T⌋` and regressing `log var` on `log T` should give a slope near
 `−1`. A weakly identified parameter's posterior barely updates (`α ≈ 0`).
 
-Each subsample is re-estimated with a fresh SMC run (`n_smc` particles) using
+Each subsample is re-estimated with a fresh SMC run (`n_draws` particles) using
 the stored estimation context, so the variances are comparable across sample
 sizes regardless of the original sampler. Parameters with `α < threshold` are
 flagged with a warning. This is a Monte Carlo procedure — expect noise in `α`;
@@ -295,7 +295,7 @@ it is a screening device, not a hypothesis test.
 """
 function learning_rate_check(result::BayesianDSGE{T};
                              fractions::Vector{<:Real}=[0.5, 1.0],
-                             n_smc::Int=300,
+                             n_draws::Int=300,
                              threshold::Real=0.2,
                              rng::AbstractRNG=Random.default_rng(),
                              seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
@@ -320,17 +320,17 @@ function learning_rate_check(result::BayesianDSGE{T};
     for (k, Tk) in enumerate(sizes)
         sub = result.data[:, 1:Tk]
         fit = if !(result.spec isa _CompiledSpec)
-            _learning_rate_subsample_fit(result, sub, theta0, n_smc, rng)
+            _learning_rate_subsample_fit(result, sub, theta0, n_draws, rng)
         elseif _spec_has_household(result.spec)
             estimate_dsge_bayes(result.spec, sub, theta0;
-                                priors=priors_dict, method=:smc, n_smc=n_smc,
+                                priors=priors_dict, method=:smc, n_draws=n_draws,
                                 observables=result.observables,
                                 measurement_error=result.measurement_error,
                                 ha_method=result.solver,
                                 ha_kwargs=result.solver_kwargs, rng=rng)
         else
             estimate_dsge_bayes(result.spec, sub, theta0;
-                                priors=priors_dict, method=:smc, n_smc=n_smc,
+                                priors=priors_dict, method=:smc, n_draws=n_draws,
                                 observables=result.observables,
                                 measurement_error=result.measurement_error,
                                 solver=result.solver,

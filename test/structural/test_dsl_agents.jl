@@ -571,7 +571,7 @@ end
         shk_zlb = zeros(12, 1)
         shk_zlb[1, 1] = -0.20
         shk_zlb[2, 1] = -0.10
-        ob_sol = occbin_solve(ha_nk2, shk_zlb; nperiods=12)
+        ob_sol = occbin_solve(ha_nk2, shk_zlb; n_periods=12)
         @test ob_sol isa OccBinSolution{Float64}
         @test ob_sol.converged
         i_col = findfirst(==("i"), ob_sol.varnames)

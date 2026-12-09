@@ -79,7 +79,7 @@ end
 Steady state of a Blanchard OLG model: capital `k`, consumption `C`, interest rate `r`,
 wage `w`, aggregate human wealth `H`, the log-utility MPC `mpc = 1 − βγ`, debt `b`.
 """
-struct BlanchardOLGSteadyState{T<:AbstractFloat}
+struct BlanchardOLGSteadyState{T<:AbstractFloat} <: AbstractSteadyState
     k::T
     C::T
     r::T

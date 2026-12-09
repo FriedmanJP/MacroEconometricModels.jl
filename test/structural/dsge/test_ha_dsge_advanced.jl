@@ -376,7 +376,7 @@ end
     ks = solve(ks_spec; method=:krusell_smith, ss=ss_a, T_sim=200, T_burn=100, max_outer=3)
     @test length(ks.plm_coefficients[:K]) == 3          # z-augmented PLM
 
-    dh = den_haan_test(ks; T_sim=150, burnin=100)
+    dh = test_den_haan(ks; T_sim=150, burnin=100)
     @test dh isa DenHaanAccuracy
     @test dh.aggregate === :K
     # T159: kept — the ordering is the pin here; dh_max < 1.0 below guards accuracy.
@@ -393,7 +393,7 @@ end
     ks_h = KrusellSmithSolution{Float64}(
         _HUG_SS_M2, Dict(:r => [_HUG_SS_M2.prices[:r], 0.0]), Dict(:r => 1.0),
         _HUG_SPEC_M2, false, 0)
-    @test_throws ArgumentError den_haan_test(ks_h)
+    @test_throws ArgumentError test_den_haan(ks_h)
 end
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1287,7 +1287,7 @@ end
         # lands at 7.5e-11 (75% of the threshold), so `converged` is decided by
         # rounding rather than by the fit. The lambda vector and the reconstructed
         # histogram are identical to 4e-10 / 1e-11 across tol in [1e-10, 1e-6].
-        fam = fit_winberry(d, g; n_moments=3, tol=1e-8)
+        fam = estimate_winberry(d, g; n_moments=3, tol=1e-8)
         @test fam isa WinberryFamily{Float64}
         @test fam.converged
         @test length(fam.densities) == 2

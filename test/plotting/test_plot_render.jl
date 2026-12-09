@@ -1380,7 +1380,7 @@ end
 
         # Single-panel duplicate title suppression, .figure-subtitle, horizontal bars, & RASResult
         io = load_example(:wiot)
-        pm = plot_result(multipliers(io))
+        pm = plot_result(io_multipliers(io))
         check_plot(pm); assert_all_json_valid(pm)
         @test !occursin("<div class=\"panel-title\">", pm.html)
         @test occursin("<div class=\"figure-title\">", pm.html)

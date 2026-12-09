@@ -19,7 +19,7 @@ For a model `f(y_t, y_{t-1}, y_{t+1}, ε_t, θ) = 0`:
 
 
 """
-    perfect_foresight(spec::_CompiledSpec{FT}; T_periods=100, shock_path=nothing,
+    perfect_foresight(spec::_CompiledSpec{FT}; n_periods=100, shock_path=nothing,
                        max_iter=100, tol=1e-8, constraints=DSGEConstraint[],
                        solver=nothing, algorithm=nothing) → PerfectForesightPath{FT}
 
@@ -30,8 +30,8 @@ and O(T n³) Thomas kernel by default (optional NonlinearSolve.jl extension avai
 `solver=:nonlinearsolve` or caller-supplied SciML `algorithm=`).
 
 # Keywords
-- `T_periods::Int=100` — number of simulation periods
-- `shock_path::Matrix` — T_periods × n_exog matrix of shock realizations
+- `n_periods::Int=100` — number of simulation periods
+- `shock_path::Matrix` — n_periods × n_exog matrix of shock realizations
 - `max_iter::Int=100` — Newton iteration limit
 - `tol::Real=1e-8` — convergence tolerance (max abs residual); default is `default_abstol(Float64)`
 - `abstol::Real=tol` — absolute residual gate passed to the solver; overrides `tol` for the convergence test
@@ -40,7 +40,7 @@ and O(T n³) Thomas kernel by default (optional NonlinearSolve.jl extension avai
 - `algorithm` — optional algorithm passed to chosen backend (passing a SciML `NonlinearSolve` algorithm routes to the optional `NonlinearSolve` extension)
 """
 function perfect_foresight(spec::_CompiledSpec{FT};
-        T_periods::Int=100,
+        n_periods::Int=100,
         shock_path::Union{Nothing,AbstractMatrix}=nothing,
         max_iter::Int=100,
         tol::Real=default_abstol(Float64),
@@ -52,6 +52,7 @@ function perfect_foresight(spec::_CompiledSpec{FT};
         sparsity::Symbol=:auto) where {FT<:AbstractFloat}
     sparsity in (:auto, :dense) || throw(ArgumentError(
         "perfect_foresight: sparsity must be :auto or :dense, got :$sparsity"))
+    T_periods = n_periods
 
     n = spec.n_endog
     n_ε = spec.n_exog
@@ -66,9 +67,9 @@ function perfect_foresight(spec::_CompiledSpec{FT};
         zeros(FT, T_periods, n_ε)
     else
         size(shock_path, 1) == T_periods || throw(DimensionMismatch(
-            "perfect_foresight: shock_path has $(size(shock_path, 1)) rows, expected T_periods = $T_periods — pass a T_periods × n_exog shock matrix."))
+            "perfect_foresight: shock_path has $(size(shock_path, 1)) rows, expected n_periods = $T_periods — pass an n_periods × n_exog shock matrix."))
         size(shock_path, 2) == n_ε || throw(DimensionMismatch(
-            "perfect_foresight: shock_path has $(size(shock_path, 2)) columns, expected n_exog = $n_ε — pass a T_periods × n_exog shock matrix."))
+            "perfect_foresight: shock_path has $(size(shock_path, 2)) columns, expected n_exog = $n_ε — pass an n_periods × n_exog shock matrix."))
         FT.(shock_path)
     end
 

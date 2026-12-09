@@ -73,7 +73,7 @@ end
                      ngdp_rule(H; outcomes=[:infl, :ygap], instruments=[:rate]),
                      taylor_rule(H; outcomes=[:infl, :ygap], instruments=[:rate]))
             pc_rule = MEM._suppress_warnings() do
-                policy_counterfactual(base, ce, rule)
+                counterfactual_rule(base, ce, rule)
             end
             L_rule = MEM._policy_loss_value(loss,
                                             [pc_rule.x_cf[1], pc_rule.x_cf[2]],
@@ -119,7 +119,7 @@ end
         @test rule isa PolicyRule{Float64}
         @test occursin("optimal targeting", rule.name)
         pc_rule = MEM._suppress_warnings() do
-            policy_counterfactual(base, ce, rule)
+            counterfactual_rule(base, ce, rule)
         end
         @test pc_rule.x_cf[1] ≈ pc_opt.x_cf[1] atol = 1e-8
         @test pc_rule.x_cf[2] ≈ pc_opt.x_cf[2] atol = 1e-8

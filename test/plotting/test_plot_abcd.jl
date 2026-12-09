@@ -47,8 +47,8 @@ isdefined(Main, :check_plot) || include(joinpath(@__DIR__, "plot_test_helpers.jl
         end
     end
     sol_fv = solve(spec_fv; method=:gensys)
-    abcd_fv_ni = abcd_representation(sol_fv, [:surplus])
-    abcd_fv_inv = abcd_representation(sol_fv, [:c])
+    abcd_fv_ni = to_abcd(sol_fv, [:surplus])
+    abcd_fv_inv = to_abcd(sol_fv, [:c])
 
     nk_spec = @model PlotABCDNK begin
         @parameters begin
@@ -79,7 +79,7 @@ isdefined(Main, :check_plot) || include(joinpath(@__DIR__, "plot_test_helpers.jl
     end
     sol_nk = solve(nk_spec)
     obs_nk = [:y, :pi, :r]
-    abcd_nk = abcd_representation(sol_nk, obs_nk)
+    abcd_nk = to_abcd(sol_nk, obs_nk)
 
     sim_all = simulate(sol_nk, 350; seed=2026)
     obs_idx = [findfirst(==(sym), sol_nk.spec.endog) for sym in obs_nk]
@@ -158,13 +158,13 @@ isdefined(Main, :check_plot) || include(joinpath(@__DIR__, "plot_test_helpers.jl
     # 2. InvertibilityResult
     # -------------------------------------------------------------------------
     @testset "2. InvertibilityResult" begin
-        inv_ni = poor_mans_invertibility(abcd_fv_ni)
+        inv_ni = check_invertibility(abcd_fv_ni)
         p_ni = plot_result(inv_ni)
         check_plot(p_ni); assert_all_json_valid(p_ni)
         @test occursin("NON-INVERTIBLE", p_ni.html)
         @test occursin("ellipse", p_ni.html)
 
-        inv_ok = poor_mans_invertibility(abcd_fv_inv)
+        inv_ok = check_invertibility(abcd_fv_inv)
         p_ok = plot_result(inv_ok)
         check_plot(p_ok); assert_all_json_valid(p_ok)
         @test occursin("INVERTIBLE", p_ok.html)
@@ -172,18 +172,18 @@ isdefined(Main, :check_plot) || include(joinpath(@__DIR__, "plot_test_helpers.jl
         # Complex zeros
         sys_cx = ABCDSystem([0.5 0.3; -0.3 0.5], [1.0 0.0; 0.0 1.0],
                             [0.2 0.1; -0.1 0.2], [1.0 0.0; 0.0 1.0])
-        p_cx = plot_result(poor_mans_invertibility(sys_cx))
+        p_cx = plot_result(check_invertibility(sys_cx))
         check_plot(p_cx); assert_all_json_valid(p_cx)
 
         # Infinite zeros (delayed news shock)
         sys_delay = ABCDSystem([0.0 0.0; 1.0 0.0], [1.0; 0.0;;], [1.0 -0.5], [0.0;;])
-        p_infz = plot_result(poor_mans_invertibility(sys_delay))
+        p_infz = plot_result(check_invertibility(sys_delay))
         check_plot(p_infz); assert_all_json_valid(p_infz)
         @test occursin("infinite zero", p_infz.html)
 
         # Underdetermined (k < m -> empty zeros, NaN max_modulus)
         sys_wide = ABCDSystem([0.5;;], [1.0 0.5], [1.0;;], [1.0 0.5])
-        p_wide = plot_result(poor_mans_invertibility(sys_wide))
+        p_wide = plot_result(check_invertibility(sys_wide))
         check_plot(p_wide); assert_all_json_valid(p_wide)
         @test occursin("Underdetermined", p_wide.html)
 

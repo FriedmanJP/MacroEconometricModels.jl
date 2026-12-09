@@ -103,7 +103,7 @@ the full solver-scale steady state `values` (including compiler auxiliaries and
 log-transformed coordinates) and user-level `original` variable values alongside
 any `@calibrate`-solved free parameter values `params`.
 """
-struct EconomySteadyState{T<:AbstractFloat, E<:Economy}
+struct EconomySteadyState{T<:AbstractFloat, E<:Economy} <: AbstractSteadyState
     values::Vector{T}
     original::Vector{T}
     params::Vector{T}
@@ -1089,7 +1089,7 @@ function solve(
 end
 
 """
-    transition(econ::Economy, shock_path; T_periods=..., ss=nothing, solver=nothing, kwargs...) -> PerfectForesightPath
+    transition(econ::Economy, shock_path; n_periods=..., ss=nothing, solver=nothing, kwargs...) -> PerfectForesightPath
 
 Compute a deterministic perfect-foresight transition path of `econ`,
 automatically enforcing all unified `@constraints` (box bounds with parameter
@@ -1099,12 +1099,12 @@ function transition(
     econ::Economy,
     shock_path::AbstractVecOrMat{<:Real};
     ss=nothing,
-    T_periods::Int=size(shock_path, 1),
+    n_periods::Int=size(shock_path, 1),
     solver::Union{Nothing,Symbol}=nothing,
     kwargs...,
 )
     if _economy_is_multi_block_dag(econ)
-        return _multi_block_transition(econ, shock_path; ss=ss, T_periods=T_periods, kwargs...)
+        return _multi_block_transition(econ, shock_path; ss=ss, n_periods=n_periods, kwargs...)
     end
     ce = _ensure_compiled(econ)
     ss_use = ss === nothing ? steady_state(econ) : ss
@@ -1112,7 +1112,7 @@ function transition(
     θ_full = Float64.(_build_full_params(ce, ss_use.params))
     cons = _constraints_to_dsge(ce, θ_full; include_complementarity_as_bound=true)
     sp = shock_path isa AbstractVector ? reshape(Float64.(shock_path), :, 1) : Matrix{Float64}(shock_path)
-    return perfect_foresight(spec; T_periods=T_periods, shock_path=sp,
+    return perfect_foresight(spec; n_periods=n_periods, shock_path=sp,
                              constraints=cons, solver=solver, kwargs...)
 end
 
@@ -1120,12 +1120,12 @@ function occbin_solve(
     econ::Economy,
     shock_path::AbstractVecOrMat{<:Real};
     ss=nothing,
-    nperiods::Int=size(shock_path, 1),
+    n_periods::Int=size(shock_path, 1),
     max_iter::Int=100,
     kwargs...,
 )
     if _economy_is_multi_block_dag(econ)
-        return _multi_block_occbin_solve(econ, shock_path; ss=ss, nperiods=nperiods, max_iter=max_iter, kwargs...)
+        return _multi_block_occbin_solve(econ, shock_path; ss=ss, n_periods=n_periods, max_iter=max_iter, kwargs...)
     end
     ce = _ensure_compiled(econ)
     ss_use = ss === nothing ? steady_state(econ) : ss
@@ -1164,9 +1164,9 @@ function occbin_solve(
 
     sp = shock_path isa AbstractVector ? reshape(Float64.(shock_path), :, 1) : Matrix{Float64}(shock_path)
     if length(ob_cons) == 1
-        return occbin_solve(spec, ob_cons[1]; shock_path=sp, nperiods=nperiods, max_iter=max_iter)
+        return occbin_solve(spec, ob_cons[1]; shock_path=sp, n_periods=n_periods, max_iter=max_iter)
     end
-    return occbin_solve(spec, ob_cons[1], ob_cons[2]; shock_path=sp, nperiods=nperiods, max_iter=max_iter)
+    return occbin_solve(spec, ob_cons[1], ob_cons[2]; shock_path=sp, n_periods=n_periods, max_iter=max_iter)
 end
 
 function vfi_solver(
@@ -1309,8 +1309,8 @@ estimate_dsge(ss::EconomySteadyState, args...; kwargs...) =
     estimate_dsge(ss.economy, args...; kwargs...)
 estimate_dsge_bayes(ss::EconomySteadyState, args...; kwargs...) =
     estimate_dsge_bayes(ss.economy, args...; kwargs...)
-posterior_mode(ss::EconomySteadyState, args...; kwargs...) =
-    posterior_mode(ss.economy, args...; kwargs...)
+estimate_mode(ss::EconomySteadyState, args...; kwargs...) =
+    estimate_mode(ss.economy, args...; kwargs...)
 prior_predictive(ss::EconomySteadyState, args...; kwargs...) =
     prior_predictive(ss.economy, args...; kwargs...)
 identification_diagnostics(ss::EconomySteadyState, args...; kwargs...) =
@@ -1413,13 +1413,13 @@ occbin_solve(econ::Economy, e1::Expr, e2::Expr;
              ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
     occbin_solve(_economy_to_compiled_spec(econ, ss), e1, e2; kwargs...)
 
-occbin_irf(econ::Economy, constraint::OccBinConstraint, shock_idx::Int, horizon::Int;
+occbin_irf(econ::Economy, constraint::OccBinConstraint, shock::Union{Int,Symbol,String}, horizon::Int;
            ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
-    occbin_irf(_economy_to_compiled_spec(econ, ss), constraint, shock_idx, horizon; kwargs...)
+    occbin_irf(_economy_to_compiled_spec(econ, ss), constraint, shock, horizon; kwargs...)
 
-occbin_irf(econ::Economy, c1::OccBinConstraint, c2::OccBinConstraint, shock_idx::Int, horizon::Int;
+occbin_irf(econ::Economy, c1::OccBinConstraint, c2::OccBinConstraint, shock::Union{Int,Symbol,String}, horizon::Int;
            ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
-    occbin_irf(_economy_to_compiled_spec(econ, ss), c1, c2, shock_idx, horizon; kwargs...)
+    occbin_irf(_economy_to_compiled_spec(econ, ss), c1, c2, shock, horizon; kwargs...)
 
 function determinacy_region(
     econ::Economy,
@@ -1489,9 +1489,9 @@ function estimate_dsge_bayes(econ::Economy, data::AbstractMatrix, args...; kwarg
     return estimate_dsge_bayes(_economy_to_compiled_spec(econ), data, args...; kwargs...)
 end
 
-function posterior_mode(econ::Economy, data::AbstractMatrix, args...; kwargs...)
-    _require_estimable_economy(:posterior_mode, econ)
-    return posterior_mode(_economy_to_compiled_spec(econ), data, args...; kwargs...)
+function estimate_mode(econ::Economy, data::AbstractMatrix, args...; kwargs...)
+    _require_estimable_economy(:estimate_mode, econ)
+    return estimate_mode(_economy_to_compiled_spec(econ), data, args...; kwargs...)
 end
 
 function prior_predictive(econ::Economy, args...; kwargs...)
@@ -1504,8 +1504,8 @@ function identification_diagnostics(econ::Economy, param_names::Vector{Symbol}; 
     return identification_diagnostics(_economy_to_compiled_spec(econ), param_names; kwargs...)
 end
 
-to_abcd(econ::Economy; kwargs...) = to_abcd(solve(econ); kwargs...)
-check_invertibility(econ::Economy; kwargs...) = check_invertibility(to_abcd(econ); kwargs...)
+to_abcd(econ::Economy, args...; kwargs...) = to_abcd(solve(econ), args...; kwargs...)
+check_invertibility(econ::Economy, args...; kwargs...) = check_invertibility(solve(econ), args...; kwargs...)
 innovations_representation(econ::Economy; kwargs...) = innovations_representation(to_abcd(econ); kwargs...)
 shock_recoverability(econ::Economy; kwargs...) = shock_recoverability(to_abcd(econ); kwargs...)
 search_invertible_observables(econ::Economy, args...; kwargs...) =
@@ -1518,8 +1518,8 @@ _dsgevar_to_abcd(econ::Economy; kwargs...) =
     _dsgevar_to_abcd(_economy_to_compiled_spec(econ); kwargs...)
 dsge_var_prior(econ::Economy, p::Int, lambda::Real, T_obs::Int; kwargs...) =
     dsge_var_prior(solve(econ), p, lambda, T_obs; kwargs...)
-abcd_representation(econ::Economy, args...; kwargs...) =
-    abcd_representation(solve(econ), args...; kwargs...)
+marginal_likelihood(econ::Economy, Y::AbstractMatrix, p::Int, lambda::Real; kwargs...) =
+    marginal_likelihood(solve(econ), Y, p, lambda; kwargs...)
 _build_observation_equation(econ::Economy, observables, me) =
     _build_observation_equation(_economy_to_compiled_spec(econ), observables, me)
 _build_observation_equation(ss::EconomySteadyState, observables, me) =

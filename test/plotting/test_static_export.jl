@@ -203,7 +203,7 @@ end
             plot_result(irf(bvd, 5); ncols=2),         # 2. fan
             plot_result(fevd(vd, 5)),                  # 3. area
             plot_result(historical_decomposition(vd, 20); var=1), # 4a. bar (diverging) + line
-            plot_result(multipliers(io_w)),            # 4b. bar (horizontal)
+            plot_result(io_multipliers(io_w)),            # 4b. bar (horizontal)
             plot_result(leontief(io_w)),               # 5. heatmap
             plot_result(ar; view=:roots),              # 6. scatter (equal unit circle)
             plot_result(vd; view=:diagnostics),        # 7+8+6. line + histogram + scatter + vbar

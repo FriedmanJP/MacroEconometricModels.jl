@@ -150,10 +150,10 @@ end
     end
 end
 
-@testset "aggregate regions and sectors" begin
+@testset "io_aggregate regions and sectors" begin
     io = _three_country()
     # Collapse R2 and R3 into "ROW"
-    agg = aggregate(io; region_map=Dict("R2" => "ROW", "R3" => "ROW"))
+    agg = io_aggregate(io; region_map=Dict("R2" => "ROW", "R3" => "ROW"))
     @test nregions(agg) == 2
     @test Set(agg.regions) == Set(["R1", "ROW"])
     @test length(agg.x) == 2
@@ -164,7 +164,7 @@ end
 
     # Extensions carried along
     add_extension!(io, "CO2", [1.0 2.0 3.0]; stressors=["CO2"], unit=["kt"])
-    agg2 = aggregate(io; region_map=Dict("R2" => "ROW", "R3" => "ROW"))
+    agg2 = io_aggregate(io; region_map=Dict("R2" => "ROW", "R3" => "ROW"))
     @test haskey(agg2.extensions, "CO2")
     @test sum(agg2.extensions["CO2"].F) ≈ 6.0 atol=1e-12
 
@@ -191,13 +191,13 @@ end
     # Map both types to "all" via the actual first-block names
     sec_types = MacroEconometricModels._sector_types(io4)
     smap = Dict(sec_types[1] => "all", sec_types[2] => "all")
-    aggs = aggregate(io4; sector_map=smap)
+    aggs = io_aggregate(io4; sector_map=smap)
     @test nsectors(aggs) == 1
     @test nregions(aggs) == 2
     @test sum(aggs.x) ≈ sum(io4.x) atol=1e-10
 
     # No-op identity
-    id = aggregate(io)
+    id = io_aggregate(io)
     @test id.Z == io.Z
 end
 
@@ -205,7 +205,7 @@ end
     io = _three_country()
     F = [10.0 20.0 30.0]
     add_extension!(io, "CO2", F; stressors=["CO2"], unit=["kt"])
-    fp = footprint(io, "CO2"; by=:region)
+    fp = io_footprint(io, "CO2"; by=:region)
     @test fp isa RegionalFootprintResult
     @test size(fp.production) == (1, 3)
     @test size(fp.consumption) == (1, 3)
@@ -216,7 +216,7 @@ end
 
     # Single-region: production ≈ consumption
     wiot = load_example(:wiot)
-    fp1 = footprint(wiot, "CO2"; by=:region)
+    fp1 = io_footprint(wiot, "CO2"; by=:region)
     @test size(fp1.production, 2) == 1
     @test sum(fp1.production) ≈ sum(fp1.consumption) atol=1e-8
 end
@@ -226,7 +226,7 @@ end
     ed = export_decomposition(io, "A")
     vs = vertical_specialization(io, "A")
     add_extension!(io, "CO2", [10.0 0.0]; stressors=["CO2"], unit=["kt"])
-    rfp = footprint(io, "CO2"; by=:region)
+    rfp = io_footprint(io, "CO2"; by=:region)
 
     for obj in (ed, vs, rfp)
         @test !isempty(sprint(show, obj))

@@ -536,7 +536,7 @@ end
         n, m, d, r_s = 2, 2, 1, sol.signal_rank
 
         # Validation errors
-        @test_throws ArgumentError to_statespace(sol; observables=:invalid)
+        @test_throws ArgumentError to_state_space(sol; observables=:invalid)
         @test_throws ArgumentError to_abcd(sol; observables=:invalid)
         @test_throws ArgumentError irf(sol, 0)
         @test_throws ArgumentError fevd(sol, 0)
@@ -547,7 +547,7 @@ end
 
         # to_statespace across observables modes
         for (obs_sym, k_exp) in ((:actions, d), (:actions_and_states, n + d), (:all, 2n + d))
-            ssm = to_statespace(sol; observables=obs_sym)
+            ssm = to_state_space(sol; observables=obs_sym)
             @test ssm isa StateSpaceModel{Float64}
             @test ssm.n_obs == k_exp
             @test ssm.n_state == 2n
@@ -579,7 +579,7 @@ end
 
         # Check control feedback B_u inside T_joint and analytical covariance parity
         abcd_all = to_abcd(sol; observables=:all)
-        ssm_all = to_statespace(sol; observables=:all)
+        ssm_all = to_state_space(sol; observables=:all)
         @test isapprox(abcd_all.A[1:n, (n + 1):2n], B_u * sol.F_policy; atol=1e-12)
         G0_abcd = analytical_moments(abcd_all; lags=0, format=:matrices)[1]
         G0_ssm = ssm_all.Z * ssm_all.P1 * ssm_all.Z'
@@ -588,7 +588,7 @@ end
         # r_s == 0 zero-attention corner case
         sol_zero = solve_ri_kalman(RationalInattentionProblem(0.8, 1.0, 1.0; omega=100.0))
         @test sol_zero.signal_rank == 0
-        ssm_z = to_statespace(sol_zero; observables=:all)
+        ssm_z = to_state_space(sol_zero; observables=:all)
         abcd_z = to_abcd(sol_zero; observables=:all)
         ir_z = irf(sol_zero, 10; observables=:all)
         fv_z = fevd(sol_zero, 10; observables=:actions)
@@ -732,7 +732,7 @@ end
         H32 = Float32[1.0, 0.5]
         p32 = RationalInattentionProblem(A32, B32, H32; beta=0.95f0, capacity=1.2f0)
         sol32 = solve_ri_kalman(p32)
-        ssm32 = to_statespace(sol32; observables=:all)
+        ssm32 = to_state_space(sol32; observables=:all)
         abcd32 = to_abcd(sol32; observables=:all)
         ir32 = irf(sol32, 12; observables=:all)
         fv32 = fevd(sol32, 12; observables=:actions)
@@ -799,7 +799,7 @@ end
 
         for scale_init in (0.1, 10.0)
             Sigma_init = scale_init * sol_ss.Sigma_prior
-            dyn = solve_ri_transition(prob2, Sigma_init; T_path=120, tol=1e-10, max_iter=500)
+            dyn = solve_ri_transition(prob2, Sigma_init; n_periods=120, tol=1e-10, max_iter=500)
             @test dyn.converged
             @test dyn.Sigma_prior_path[:, :, end] ≈ sol_ss.Sigma_prior rtol=1e-5 atol=1e-6
             @test dyn.Sigma_post_path[:, :, end] ≈ sol_ss.Sigma_post rtol=1e-5 atol=1e-6

@@ -686,8 +686,8 @@ end
 """
     occbin_solve(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T};
                  shock_path::Matrix{T}=zeros(T, 40, spec.n_exog),
-                 nperiods::Int=size(shock_path, 1),
-                 maxiter::Int=100) → OccBinSolution{T}
+                 n_periods::Int=size(shock_path, 1),
+                 max_iter::Int=100) → OccBinSolution{T}
 
 Solve a DSGE model with a single occasionally binding constraint using the
 piecewise-linear algorithm of Guerrieri & Iacoviello (2015).
@@ -704,8 +704,8 @@ The algorithm:
 
 # Keyword Arguments
 - `shock_path` — T_periods × n_exog matrix of shock realizations
-- `nperiods` — number of periods to simulate (default: rows of shock_path)
-- `maxiter` — maximum guess-and-verify iterations (default: 100)
+- `n_periods` — number of periods to simulate (default: rows of shock_path)
+- `max_iter` — maximum guess-and-verify iterations (default: 100)
 
 # Returns
 An `OccBinSolution{T}` with linear and piecewise-linear paths.
@@ -721,8 +721,9 @@ continuous-time HJB constraints throw `ArgumentError` citing #654.
 """
 function occbin_solve(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T};
                       shock_path::Matrix{T}=zeros(T, 40, spec.n_exog),
-                      nperiods::Int=size(shock_path, 1),
+                      n_periods::Int=size(shock_path, 1),
                       max_iter::Int=100) where {T<:AbstractFloat}
+    nperiods = n_periods
     _occbin_check_kind!(spec, constraint.variable)
     spec, sol = _occbin_reference_solution(spec)
     P, Q = _occbin_transition(sol)
@@ -830,8 +831,9 @@ deriving it automatically from the constraint.
 function occbin_solve(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T},
                       alt_spec::_CompiledSpec{T};
                       shock_path::Matrix{T}=zeros(T, 40, spec.n_exog),
-                      nperiods::Int=size(shock_path, 1),
+                      n_periods::Int=size(shock_path, 1),
                       max_iter::Int=100) where {T<:AbstractFloat}
+    nperiods = n_periods
     _occbin_check_kind!(spec, constraint.variable)
     spec, sol = _occbin_reference_solution(spec)
     P, Q = _occbin_transition(sol)
@@ -1139,7 +1141,7 @@ end
 
 """
     occbin_solve(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBinConstraint{T};
-                 shock_path, nperiods, maxiter, curb_retrench) → OccBinSolution{T}
+                 shock_path, n_periods, max_iter, curb_retrench) → OccBinSolution{T}
 
 Solve a DSGE model with two occasionally binding constraints using the
 piecewise-linear algorithm of Guerrieri & Iacoviello (2015).
@@ -1157,8 +1159,8 @@ The algorithm generalizes the one-constraint solver to 4 regimes:
 
 # Keyword Arguments
 - `shock_path` — T_periods × n_exog matrix of shock realizations
-- `nperiods` — number of periods to simulate (default: rows of shock_path)
-- `maxiter` — maximum guess-and-verify iterations (default: 100)
+- `n_periods` — number of periods to simulate (default: rows of shock_path)
+- `max_iter` — maximum guess-and-verify iterations (default: 100)
 - `curb_retrench` — limit constraint relaxation to one period per iteration (default: false)
 
 # Returns
@@ -1173,9 +1175,10 @@ end
 
 function occbin_solve(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBinConstraint{T};
                       shock_path::Matrix{T}=zeros(T, 40, spec.n_exog),
-                      nperiods::Int=size(shock_path, 1),
+                      n_periods::Int=size(shock_path, 1),
                       max_iter::Int=100,
                       curb_retrench::Bool=false) where {T<:AbstractFloat}
+    nperiods = n_periods
     _occbin_check_kind!(spec, c1.variable)
     _occbin_check_kind!(spec, c2.variable)
     spec, sol = _occbin_reference_solution(spec)
@@ -1295,9 +1298,10 @@ regime indicators to `_CompiledSpec`:
 function occbin_solve(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBinConstraint{T},
                       alt_specs::Dict;
                       shock_path::Matrix{T}=zeros(T, 40, spec.n_exog),
-                      nperiods::Int=size(shock_path, 1),
+                      n_periods::Int=size(shock_path, 1),
                       max_iter::Int=100,
                       curb_retrench::Bool=false) where {T<:AbstractFloat}
+    nperiods = n_periods
     _occbin_check_kind!(spec, c1.variable)
     _occbin_check_kind!(spec, c2.variable)
     spec, sol = _occbin_reference_solution(spec)
@@ -1398,10 +1402,24 @@ function occbin_solve(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBi
     end
 end
 
+function _resolve_occbin_shock(shock::Union{Int,Symbol,String}, spec::_CompiledSpec,
+                                fname::AbstractString)
+    if shock isa Int
+        1 <= shock <= spec.n_exog || throw(ArgumentError(
+            "$fname: shock=$shock out of range [1, $(spec.n_exog)]"))
+        return shock
+    end
+    sym = Symbol(shock)
+    idx = findfirst(==(sym), spec.exog)
+    idx === nothing && throw(ArgumentError(
+        "$fname: unknown shock :$sym; available shocks: $(spec.exog)"))
+    return idx
+end
+
 """
     occbin_irf(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T},
-               shock_idx::Int, horizon::Int;
-               magnitude::Real=one(T), maxiter::Int=100) → OccBinIRF{T}
+               shock::Union{Int,Symbol,String}, horizon::Int;
+               shock_size::Real=one(T), max_iter::Int=100) → OccBinIRF{T}
 
 Compute impulse response functions under an occasionally binding constraint.
 
@@ -1410,60 +1428,58 @@ Compares the unconstrained linear IRF with the piecewise-linear OccBin IRF.
 # Arguments
 - `spec` — DSGE model specification
 - `constraint` — the occasionally binding constraint
-- `shock_idx` — index of the shock to perturb (1-based)
+- `shock` — shock index (1-based) or name (`Symbol` / `String`) to perturb
 - `horizon` — number of periods for the IRF
 
 # Keyword Arguments
-- `magnitude` — size of the shock (default: 1.0)
-- `maxiter` — max guess-and-verify iterations (default: 100)
+- `shock_size` — size of the shock (default: 1.0)
+- `max_iter` — max guess-and-verify iterations (default: 100)
 """
 function occbin_irf(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T},
-                    shock_idx::Int, horizon::Int;
-                    magnitude::Real=one(T), max_iter::Int=100) where {T<:AbstractFloat}
-    1 <= shock_idx <= spec.n_exog || throw(ArgumentError(
-        "shock_idx=$shock_idx out of range [1, $(spec.n_exog)]"))
+                    shock::Union{Int,Symbol,String}, horizon::Int;
+                    shock_size::Real=one(T), max_iter::Int=100) where {T<:AbstractFloat}
+    s_idx = _resolve_occbin_shock(shock, spec, "occbin_irf")
 
     shock_path = zeros(T, horizon, spec.n_exog)
-    shock_path[1, shock_idx] = T(magnitude)
+    shock_path[1, s_idx] = T(shock_size)
 
     sol = occbin_solve(spec, constraint; shock_path=shock_path,
-                       nperiods=horizon, max_iter=max_iter)
+                       n_periods=horizon, max_iter=max_iter)
 
-    shock_name = string(spec.exog[shock_idx])
+    shock_name = string(spec.exog[s_idx])
     OccBinIRF{T}(sol.linear_path, sol.piecewise_path, sol.regime_history,
                   sol.varnames, shock_name)
 end
 
 """
     occbin_irf(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBinConstraint{T},
-               shock_idx::Int, horizon::Int;
-               magnitude::Real=one(T), max_iter::Int=100,
+               shock::Union{Int,Symbol,String}, horizon::Int;
+               shock_size::Real=one(T), max_iter::Int=100,
                curb_retrench::Bool=false) → OccBinIRF{T}
 
 Two-constraint variant of OccBin IRF.
 """
 function occbin_irf(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBinConstraint{T},
-                    shock_idx::Int, horizon::Int;
-                    magnitude::Real=one(T), max_iter::Int=100,
+                    shock::Union{Int,Symbol,String}, horizon::Int;
+                    shock_size::Real=one(T), max_iter::Int=100,
                     curb_retrench::Bool=false) where {T<:AbstractFloat}
-    1 <= shock_idx <= spec.n_exog || throw(ArgumentError(
-        "shock_idx=$shock_idx out of range [1, $(spec.n_exog)]"))
+    s_idx = _resolve_occbin_shock(shock, spec, "occbin_irf")
 
     shock_path = zeros(T, horizon, spec.n_exog)
-    shock_path[1, shock_idx] = T(magnitude)
+    shock_path[1, s_idx] = T(shock_size)
 
     sol = occbin_solve(spec, c1, c2; shock_path=shock_path,
-                       nperiods=horizon, max_iter=max_iter,
+                       n_periods=horizon, max_iter=max_iter,
                        curb_retrench=curb_retrench)
 
-    shock_name = string(spec.exog[shock_idx])
+    shock_name = string(spec.exog[s_idx])
     OccBinIRF{T}(sol.linear_path, sol.piecewise_path, sol.regime_history,
                   sol.varnames, shock_name)
 end
 
 """
     irf(sol::OccBinSolution{T}, horizon::Int;
-        shock_idx::Int=1, magnitude::Real=one(T),
+        shock::Union{Int,Symbol,String}=1, shock_size::Real=one(T),
         max_iter::Int=100) → OccBinIRF{T}
 
 Compute OccBin IRF from a solved OccBin model. Uses the constraint(s) stored in `sol`.
@@ -1474,19 +1490,19 @@ Preferred over `occbin_irf`.
 - `horizon` — number of IRF periods
 
 # Keyword Arguments
-- `shock_idx` — index of shock to perturb (default: 1)
-- `magnitude` — shock size (default: 1.0)
+- `shock` — shock index (1-based) or name (`Symbol` / `String`) to perturb (default: 1)
+- `shock_size` — shock size (default: 1.0)
 - `max_iter` — max iterations (default: 100)
 """
 function irf(sol::OccBinSolution{T}, horizon::Int;
-             shock_idx::Int=1, magnitude::Real=one(T),
+             shock::Union{Int,Symbol,String}=1, shock_size::Real=one(T),
              max_iter::Int=100) where {T<:AbstractFloat}
     if length(sol.constraints) == 1
-        occbin_irf(sol.spec, sol.constraints[1], shock_idx, horizon;
-                   magnitude=magnitude, max_iter=max_iter)
+        occbin_irf(sol.spec, sol.constraints[1], shock, horizon;
+                   shock_size=shock_size, max_iter=max_iter)
     elseif length(sol.constraints) == 2
         occbin_irf(sol.spec, sol.constraints[1], sol.constraints[2],
-                   shock_idx, horizon; magnitude=magnitude, max_iter=max_iter)
+                   shock, horizon; shock_size=shock_size, max_iter=max_iter)
     else
         throw(ArgumentError(
             "irf(::OccBinSolution): expected 1 or 2 constraints, got $(length(sol.constraints)) — pass an OccBinSolution with 1 or 2 constraints."))

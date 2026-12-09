@@ -6,7 +6,7 @@ using Test, MacroEconometricModels, LinearAlgebra
     @test S ≈ [100.0/1000 300.0/2000]               # F x̂⁻¹
     M = emission_multipliers(io, "CO2")
     @test M ≈ S * leontief_inverse(io) atol=1e-10
-    fp = footprint(io, "CO2")
+    fp = io_footprint(io, "CO2")
     # total consumption-based footprint equals total direct emissions
     @test sum(fp.total) ≈ sum(io.extensions["CO2"].F) atol=1e-6
     @test sum(fp.by_sector) ≈ sum(fp.total) atol=1e-6

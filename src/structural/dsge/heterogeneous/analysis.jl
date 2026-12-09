@@ -372,7 +372,7 @@ function historical_decomposition(sol::HADSGESolution{T}, data::AbstractMatrix,
         data_dev[i, t] = T(data_obs[t, i]) - ss_level[i]
     end
 
-    smoother_result = dsge_smoother(kss, data_dev)
+    smoother_result = _dsge_smoother_core(kss, data_dev)
     shocks_mat = Matrix{T}(smoother_result.smoothed_shocks')  # T_obs × n_e
 
     Theta = Vector{Matrix{T}}(undef, T_obs)
@@ -414,9 +414,24 @@ end
 # distribution_irf — wealth distribution dynamics after an aggregate shock
 # =============================================================================
 
+function _resolve_ha_shock_idx(shock::Union{Int,Symbol,String}, sol::HADSGESolution,
+                                n_shocks::Int, fname::AbstractString)
+    if shock isa Int
+        1 <= shock <= n_shocks || throw(ArgumentError(
+            "$fname: shock=$shock out of bounds 1:$n_shocks — pass an integer index in 1:$n_shocks."))
+        return shock
+    end
+    exog = sol.linear_solution.spec.exog
+    sym = Symbol(shock)
+    idx = findfirst(==(sym), exog)
+    idx === nothing && throw(ArgumentError(
+        "$fname: unknown shock :$sym; available shocks: $exog"))
+    return idx
+end
+
 """
     distribution_irf(sol::HADSGESolution{T}, horizon::Int;
-                     shock_index=1, shock_size=1.0) -> Array{T,3}
+                     shock=1, shock_size=1.0) -> Array{T,3}
 
 Compute how the wealth distribution evolves after a one-standard-deviation
 aggregate shock.
@@ -434,11 +449,11 @@ the reduced system in `G1`.
 - `horizon::Int` — number of periods to track
 
 # Keyword Arguments
-- `shock_index::Int` — which aggregate shock to hit (default 1)
+- `shock::Union{Int,Symbol,String}` — which aggregate shock to hit (default 1)
 - `shock_size::Real` — shock magnitude in standard deviations (default 1.0)
 """
 function distribution_irf(sol::HADSGESolution{T}, horizon::Int;
-                           shock_index::Int=1,
+                           shock::Union{Int,Symbol,String}=1,
                            shock_size::Real=1.0) where {T<:AbstractFloat}
     # SSJ/Ho-Kalman has no distribution reduction basis — its reduced coordinates are
     # abstract minimal-realization states (reduction_basis is genuinely identity in
@@ -451,12 +466,11 @@ function distribution_irf(sol::HADSGESolution{T}, horizon::Int;
     n_state = size(G1, 1)
     n_shocks = size(impact, 2)
 
-    1 <= shock_index <= n_shocks || throw(ArgumentError(
-        "distribution_irf: shock_index=$shock_index out of bounds 1:$n_shocks — pass an integer index in 1:$n_shocks."))
+    s_idx = _resolve_ha_shock_idx(shock, sol, n_shocks, "distribution_irf")
 
     # Simulate the reduced state path after a one-time shock at t=1
     state = zeros(T, n_state)
-    state .= impact[:, shock_index] .* T(shock_size)
+    state .= impact[:, s_idx] .* T(shock_size)
 
     grid = sol.steady_state.grid
     n_a = grid.n_points[1]
@@ -499,7 +513,7 @@ end
 
 """
     inequality_irf(sol::HADSGESolution{T}, horizon::Int;
-                   shock_index=1, shock_size=1.0) -> Dict{Symbol,Vector{T}}
+                   shock=1, shock_size=1.0) -> Dict{Symbol,Vector{T}}
 
 Compute Gini coefficient and wealth percentile responses over time after
 an aggregate shock.
@@ -513,17 +527,17 @@ Returns a Dict with keys:
 - `horizon::Int` — number of periods
 
 # Keyword Arguments
-- `shock_index::Int` — which aggregate shock (default 1)
+- `shock::Union{Int,Symbol,String}` — which aggregate shock (default 1)
 - `shock_size::Real` — shock magnitude (default 1.0)
 """
 function inequality_irf(sol::HADSGESolution{T}, horizon::Int;
-                         shock_index::Int=1,
+                         shock::Union{Int,Symbol,String}=1,
                          shock_size::Real=1.0) where {T<:AbstractFloat}
     ss = sol.steady_state
     grid = ss.grid
 
     # Get distribution IRF deviations
-    d_irf = distribution_irf(sol, horizon; shock_index=shock_index,
+    d_irf = distribution_irf(sol, horizon; shock=shock,
                               shock_size=shock_size)
 
     # Steady-state distribution (flattened)
@@ -573,9 +587,9 @@ function inequality_irf(sol::HADSGESolution{T}, horizon::Int;
 end
 
 """
-    inequality_irf(ss::HASteadyState{T}; T_periods=50) -> Dict{Symbol,Vector{T}}
+    inequality_irf(ss::HASteadyState{T}; n_periods=50) -> Dict{Symbol,Vector{T}}
 
-Compute inequality measures at steady state over `T_periods` periods.
+Compute inequality measures at steady state over `n_periods` periods.
 
 Since the steady state is stationary, the Gini and percentile values are
 constant over time. This method is useful as a baseline or when no aggregate
@@ -585,9 +599,9 @@ dynamics have been solved.
 - `ss::HASteadyState{T}` — stationary equilibrium
 
 # Keyword Arguments
-- `T_periods::Int` — number of periods to report (default 50)
+- `n_periods::Int` — number of periods to report (default 50)
 """
-function inequality_irf(ss::HASteadyState{T}; T_periods::Int=50) where {T<:AbstractFloat}
+function inequality_irf(ss::HASteadyState{T}; n_periods::Int=50) where {T<:AbstractFloat}
     grid = ss.grid
     d_vec = vec(ss.distribution)
     d_vec_norm = d_vec ./ sum(d_vec)
@@ -600,12 +614,12 @@ function inequality_irf(ss::HASteadyState{T}; T_periods::Int=50) where {T<:Abstr
     p90_val = _wealth_percentile(d_vec_norm, grid, T(0.90))
 
     return Dict{Symbol,Vector{T}}(
-        :gini => fill(gini_val, T_periods),
-        :p10 => fill(p10_val, T_periods),
-        :p25 => fill(p25_val, T_periods),
-        :p50 => fill(p50_val, T_periods),
-        :p75 => fill(p75_val, T_periods),
-        :p90 => fill(p90_val, T_periods)
+        :gini => fill(gini_val, n_periods),
+        :p10 => fill(p10_val, n_periods),
+        :p25 => fill(p25_val, n_periods),
+        :p50 => fill(p50_val, n_periods),
+        :p75 => fill(p75_val, n_periods),
+        :p90 => fill(p90_val, n_periods)
     )
 end
 
@@ -614,12 +628,12 @@ end
 # =============================================================================
 
 """
-    simulate_panel(ss::HASteadyState{T}; N_agents=1000, T_periods=100,
+    simulate_panel(ss::HASteadyState{T}; N_agents=1000, n_periods=100,
                    rng=Random.default_rng()) -> Matrix{T}
 
 Simulate individual-level panel data from the steady-state policy functions.
 
-Returns an `N_agents × T_periods` matrix of asset holdings.
+Returns an `N_agents × n_periods` matrix of asset holdings.
 
 # Algorithm
 1. Draw initial assets from the steady-state marginal asset distribution.
@@ -631,12 +645,12 @@ Returns an `N_agents × T_periods` matrix of asset holdings.
 
 # Keyword Arguments
 - `N_agents::Int` — number of agents to simulate (default 1000)
-- `T_periods::Int` — number of time periods (default 100)
+- `n_periods::Int` — number of time periods (default 100)
 - `rng` — random number generator (default `Random.default_rng()`)
 """
 function simulate_panel(ss::HASteadyState{T};
                          N_agents::Int=1000,
-                         T_periods::Int=100,
+                         n_periods::Int=100,
                          rng=Random.default_rng(),
                          seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
@@ -672,7 +686,7 @@ function simulate_panel(ss::HASteadyState{T};
     cdf_asset[end] = one(T)  # ensure exact
 
     # Draw initial asset indices
-    panel = zeros(T, N_agents, T_periods)
+    panel = zeros(T, N_agents, n_periods)
     income_states = zeros(Int, N_agents)
 
     for i in 1:N_agents
@@ -696,7 +710,7 @@ function simulate_panel(ss::HASteadyState{T};
         cdf_rows[j, end] = one(T)
     end
 
-    for t in 2:T_periods
+    for t in 2:n_periods
         for i in 1:N_agents
             a_curr = panel[i, t-1]
             e_idx = income_states[i]

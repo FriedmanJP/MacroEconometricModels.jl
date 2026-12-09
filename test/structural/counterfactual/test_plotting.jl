@@ -27,7 +27,7 @@ function _cf22_pc(rng; spanned::Bool)
                                      nothing, nothing, H, "d")
     rule = inflation_target_rule(H; outcomes=[:infl], instruments=[:rate])
     MEM._suppress_warnings() do
-        policy_counterfactual(base, ce, rule)
+        counterfactual_rule(base, ce, rule)
     end
 end
 

@@ -9,7 +9,7 @@ Unified structural estimation container (`EstimationProblem`), typed estimator
 structs (`MLE`, `SMC`, `SMC2`, `RWMH`, `DSGEVAR`, `IRFMatching`, `SMM`,
 `AnalyticalGMM`), partitioned AD likelihood evaluator (`PartitionedLikelihood`),
 RI joint estimation integration, and unified empirical verbs (`estimate`,
-`estimate_mode`, `identify`, `invertibility`, `smooth`,
+`estimate_mode`, `identify`, `check_invertibility`, `smoother`,
 `historical_decomposition`, `marginal_likelihood`, `posterior_predictive`,
 `forecast`, `implied_cg_slope`) (`DSL-04`, #1000).
 """
@@ -1204,15 +1204,14 @@ function _problem_bounds(prob::EstimationProblem)
 end
 
 """
-    posterior_mode(prob::EstimationProblem; optimizer=:lbfgs, transform=true,
-                   f_reltol=1e-8, max_iter=500) -> PosteriorMode{Float64}
-    estimate_mode(prob::EstimationProblem; kwargs...) -> PosteriorMode{Float64}
+    estimate_mode(prob::EstimationProblem; optimizer=:lbfgs, transform=true,
+                  f_reltol=1e-8, max_iter=500) -> PosteriorMode{Float64}
 
 Compute the posterior mode (or MLE when `prob.priors === nothing`) and exact
 Laplace Hessian on `prob`, using `ForwardDiff` gradients through the compiled
 `TapeKernel` + implicit RE differentiation when available.
 """
-function posterior_mode(prob::EstimationProblem;
+function estimate_mode(prob::EstimationProblem;
                         optimizer::Symbol=:lbfgs,
                         transform::Bool=true,
                         f_reltol::Real=1e-8,
@@ -1279,8 +1278,6 @@ function posterior_mode(prob::EstimationProblem;
                                   res.converged, res.iterations)
 end
 
-const estimate_mode = posterior_mode
-
 """
     estimate(prob::EstimationProblem, algo::AbstractEstimator; rng=..., seed=..., kwargs...)
 
@@ -1296,8 +1293,8 @@ Unified estimation verb dispatching on the typed estimator `algo`:
 function Distributions.estimate(prob::EstimationProblem, algo::MLE;
                   rng::AbstractRNG=Random.default_rng(),
                   seed::Union{Nothing,Integer}=nothing)
-    pm = posterior_mode(prob; optimizer=algo.optimizer, transform=algo.transform,
-                        f_reltol=algo.f_reltol, max_iter=algo.max_iter)
+    pm = estimate_mode(prob; optimizer=algo.optimizer, transform=algo.transform,
+                       f_reltol=algo.f_reltol, max_iter=algo.max_iter)
     # On RationalInattentionProblem, enrich with exact boundary-mixture ½χ²(0)+½χ²(1) LR test
     if prob.model isa RationalInattentionProblem
         rp_hat, sol_hat, comp_hat = _solve_problem_at_theta(prob, pm.mode)
@@ -1448,7 +1445,7 @@ function Distributions.estimate(prob::EstimationProblem, algo::RWMH;
     theta_init = copy(prob.theta0)
     init_cov = (algo.proposal_scale^2) * Matrix{Float64}(I, d, d)
     if algo.proposal === :mode
-        pm = posterior_mode(prob; transform=algo.transform)
+        pm = estimate_mode(prob; transform=algo.transform)
         theta_init = pm.mode
         c2 = 2.38^2 / d
         init_cov = c2 .* pm.inv_hessian
@@ -1981,26 +1978,18 @@ end
 
 """
     check_invertibility(prob::EstimationProblem; theta=prob.theta0, kwargs...)
-    invertibility(prob::EstimationProblem; kwargs...)
 
 Check fundamentalness / poor man's invertibility (Fernández-Villaverde et al.
 2007) on `prob` at parameter vector `theta`.
 """
-function check_invertibility(abcd::ABCDSystem; kwargs...)
-    return poor_mans_invertibility(abcd; kwargs...)
-end
-
 function check_invertibility(prob::EstimationProblem;
                              theta::AbstractVector{<:Real}=prob.theta0,
                              kwargs...)
-    return poor_mans_invertibility(to_abcd(prob; theta=theta); kwargs...)
+    return check_invertibility(to_abcd(prob; theta=theta); kwargs...)
 end
-
-const invertibility = check_invertibility
 
 """
     smoother(prob::EstimationProblem; theta=prob.theta0) -> NamedTuple / KalmanSmootherResult
-    smooth(prob::EstimationProblem; theta=prob.theta0)
 
 Run the Rauch–Tung–Striebel Kalman smoother on `prob` at parameter vector
 `theta`. For Rational Inattention models (`RationalInattentionProblem` or RI
@@ -2011,7 +2000,7 @@ explicit `latent_states` (``x_{t|T}``), `beliefs` (``\\hat{x}_{t|t,T}``), and
 function smoother(prob::EstimationProblem; theta::AbstractVector{<:Real}=prob.theta0)
     _, sol, comp = _solve_problem_at_theta(prob, theta)
     data_eff = comp.trend_mat === nothing ? prob.data : (prob.data .- comp.trend_mat)
-    sm = dsge_smoother(comp.state_space, Matrix{Float64}(data_eff))
+    sm = _dsge_smoother_core(comp.state_space, Matrix{Float64}(data_eff))
     if sol isa SimsKalmanSolution
         n_x = size(sol.problem.A, 1)
         m_fund = size(sol.problem.B, 2)
@@ -2024,8 +2013,6 @@ function smoother(prob::EstimationProblem; theta::AbstractVector{<:Real}=prob.th
     return sm
 end
 
-const smooth = smoother
-
 """
     historical_decomposition(prob::EstimationProblem; theta=prob.theta0)
 
@@ -2036,7 +2023,7 @@ function historical_decomposition(prob::EstimationProblem;
                                   theta::AbstractVector{<:Real}=prob.theta0)
     _, sol, comp = _solve_problem_at_theta(prob, theta)
     data_eff = comp.trend_mat === nothing ? prob.data : (prob.data .- comp.trend_mat)
-    sm = dsge_smoother(comp.state_space, Matrix{Float64}(data_eff))
+    sm = _dsge_smoother_core(comp.state_space, Matrix{Float64}(data_eff))
     n_obs, T_obs = size(data_eff)
     n_shk = size(comp.impact, 2)
     n_st = size(comp.G1, 1)
@@ -2183,7 +2170,7 @@ function forecast(result::BayesianDSGE{T}, h::Int;
         else
             result.data
         end
-        sm = dsge_smoother(ss_ref, data_sm)
+        sm = _dsge_smoother_core(ss_ref, data_sm)
         copy(sm.smoothed_states[:, end])
     else
         zeros(T, n_st)
@@ -2288,7 +2275,7 @@ function _bridge_likelihood_for_model(result::BayesianDSGE)
         return th -> pl(th)
     end
     throw(ArgumentError(
-        "bridge_sampling_ml: BayesianDSGE over $(typeof(result.spec)) has no attached EstimationProblem."))
+        "marginal_likelihood(method=:bridge): BayesianDSGE over $(typeof(result.spec)) has no attached EstimationProblem."))
 end
 
 function _reproduce_estimation_result(result::BayesianDSGE)

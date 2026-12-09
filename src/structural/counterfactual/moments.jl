@@ -68,7 +68,7 @@ end
 
 Second-moment counterfactual: re-solve every orthonormalized Wold column of
 `wold` under the alternative `policy` (a `PolicyRule` via
-[`policy_counterfactual`](@ref) or a `PolicyLoss` via
+[`counterfactual_rule`](@ref) or a `PolicyLoss` via
 [`optimal_policy`](@ref)) and sum the re-solved VMA:
 `Σ^cf = Σ_h Θ̃_h Θ̃_h'`.
 
@@ -140,7 +140,7 @@ function counterfactual_moments(wold::WoldRepresentation{T}, ce::PolicyCausalEff
                 base_j = BaselinePath{T}(copy(ce_use.outcomes), copy(ce_use.instruments),
                                          x, z, nothing, nothing, H, "wold innovation $j")
                 pc = policy isa PolicyRule ?
-                     policy_counterfactual(base_j, ce_use, policy; draws=:off) :
+                     counterfactual_rule(base_j, ce_use, policy; draws=:off) :
                      optimal_policy(base_j, ce_use, policy; draws=:off)
                 for (v, _) in enumerate(ce_use.outcomes)
                     Tcf[:, v, j] = pc.x_cf[v]

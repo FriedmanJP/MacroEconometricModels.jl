@@ -57,21 +57,21 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics
         @test_throws ArgumentError solve_ri_transition(prob, [1.0 NaN; 0.0 1.0])
         @test_throws ArgumentError solve_ri_transition(prob, [1.0 0.5; 0.0 1.0]) # asymmetric
         @test_throws ArgumentError solve_ri_transition(prob, [1.0 0.0; 0.0 -0.5]) # indefinite
-        @test_throws ArgumentError solve_ri_transition(prob, S_ok; T_path=0)
+        @test_throws ArgumentError solve_ri_transition(prob, S_ok; n_periods=0)
         @test_throws ArgumentError solve_ri_transition(prob, S_ok; tol=0.0)
         @test_throws ArgumentError solve_ri_transition(prob, S_ok; max_iter=0)
         @test_throws ArgumentError solve_ri_transition(prob, S_ok; damping=0.0)
         @test_throws ArgumentError solve_ri_transition(prob, S_ok; damping=1.2)
-        @test_throws ArgumentError solve_ri_transition(prob, S_ok; T_path=5,
+        @test_throws ArgumentError solve_ri_transition(prob, S_ok; n_periods=5,
             omega_path=ones(5), capacity_path=ones(5))
-        @test_throws ArgumentError solve_ri_transition(prob, S_ok; T_path=5, omega_path=ones(4))
-        @test_throws ArgumentError solve_ri_transition(prob, S_ok; T_path=5, omega_path=[1.0, 0.0, 1.0, 1.0, 1.0])
-        @test_throws ArgumentError solve_ri_transition(prob, S_ok; T_path=5, capacity_path=ones(4))
-        @test_throws ArgumentError solve_ri_transition(prob, S_ok; T_path=5, capacity_path=[1.0, -0.1, 1.0, 1.0, 1.0])
+        @test_throws ArgumentError solve_ri_transition(prob, S_ok; n_periods=5, omega_path=ones(4))
+        @test_throws ArgumentError solve_ri_transition(prob, S_ok; n_periods=5, omega_path=[1.0, 0.0, 1.0, 1.0, 1.0])
+        @test_throws ArgumentError solve_ri_transition(prob, S_ok; n_periods=5, capacity_path=ones(4))
+        @test_throws ArgumentError solve_ri_transition(prob, S_ok; n_periods=5, capacity_path=[1.0, -0.1, 1.0, 1.0, 1.0])
 
         # Degenerate zero initial prior cannot support strictly positive capacity at t = 1
         prob_cap = RationalInattentionProblem(0.8, 1.0, 1.0; capacity=1.0)
-        @test_throws ArgumentError solve_ri_transition(prob_cap, [0.0;;]; T_path=10)
+        @test_throws ArgumentError solve_ri_transition(prob_cap, [0.0;;]; n_periods=10)
     end
 
     # =========================================================================
@@ -92,7 +92,7 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics
 
         for prob in (p1_om, p1_cap, p3_om, p3_cap)
             ss = solve_ri_kalman(prob; method=:water_filling)
-            dyn = solve_ri_transition(prob, ss.Sigma_prior; T_path=40)
+            dyn = solve_ri_transition(prob, ss.Sigma_prior; n_periods=40)
             @test dyn isa DynamicRISolution{Float64}
             @test dyn.converged
             @test dyn.iterations == 1
@@ -122,7 +122,7 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics
         p1 = RationalInattentionProblem(0.85, 1.0, 1.0; beta=0.98, omega=0.35)
         ss1 = solve_ri_kalman(p1)
 
-        dyn1_hi = solve_ri_transition(p1, 10.0 * ss1.Sigma_prior; T_path=100)
+        dyn1_hi = solve_ri_transition(p1, 10.0 * ss1.Sigma_prior; n_periods=100)
         @test dyn1_hi.converged
         @test dyn1_hi.residual < 1e-10
         _check_transition_laws(dyn1_hi, p1; atol=1e-10)
@@ -136,7 +136,7 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics
         @test abs(dyn1_hi.capacity_bits_path[end] - ss1.capacity_bits) < 1e-6
 
         # Low initial uncertainty
-        dyn1_lo = solve_ri_transition(p1, 0.05 * ss1.Sigma_prior; T_path=100)
+        dyn1_lo = solve_ri_transition(p1, 0.05 * ss1.Sigma_prior; n_periods=100)
         @test dyn1_lo.converged
         _check_transition_laws(dyn1_lo, p1; atol=1e-10)
         @test dyn1_lo.capacity_bits_path[1] < dyn1_lo.capacity_bits_path[end]
@@ -152,7 +152,7 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics
         p3_om = RationalInattentionProblem(A3, B3, H3; M=M3, beta=0.95, omega=0.6)
         ss3_om = solve_ri_kalman(p3_om)
 
-        dyn3_hi = solve_ri_transition(p3_om, 10.0 * ss3_om.Sigma_prior; T_path=120)
+        dyn3_hi = solve_ri_transition(p3_om, 10.0 * ss3_om.Sigma_prior; n_periods=120)
         @test dyn3_hi.converged
         _check_transition_laws(dyn3_hi, p3_om; atol=1e-10)
         @test dyn3_hi.capacity_bits_path[1] > dyn3_hi.capacity_bits_path[end]
@@ -160,7 +160,7 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics
         @test isapprox(dyn3_hi.Sigma_prior_path[:, :, end], ss3_om.Sigma_prior; atol=1e-6)
         @test isapprox(dyn3_hi.K_gain_path[:, :, end], ss3_om.K_gain * ss3_om.Y_signal'; atol=1e-6)
 
-        dyn3_lo = solve_ri_transition(p3_om, 0.05 * ss3_om.Sigma_prior; T_path=120)
+        dyn3_lo = solve_ri_transition(p3_om, 0.05 * ss3_om.Sigma_prior; n_periods=120)
         @test dyn3_lo.converged
         _check_transition_laws(dyn3_lo, p3_om; atol=1e-10)
         @test dyn3_lo.capacity_bits_path[1] < dyn3_lo.capacity_bits_path[end]
@@ -170,7 +170,7 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics
         # Multivariate fixed-capacity: shadow price omega_t spikes at high uncertainty
         p3_cap = RationalInattentionProblem(A3, B3, H3; M=M3, beta=0.95, capacity=1.5, units=:bits)
         ss3_cap = solve_ri_kalman(p3_cap)
-        dyn3_cap_hi = solve_ri_transition(p3_cap, 10.0 * ss3_cap.Sigma_prior; T_path=120)
+        dyn3_cap_hi = solve_ri_transition(p3_cap, 10.0 * ss3_cap.Sigma_prior; n_periods=120)
         @test dyn3_cap_hi.converged
         _check_transition_laws(dyn3_cap_hi, p3_cap; atol=1e-10)
         @test dyn3_cap_hi.omega_path[1] > dyn3_cap_hi.omega_path[end]
@@ -178,7 +178,7 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics
         @test isapprox(dyn3_cap_hi.Sigma_post_path[:, :, end], ss3_cap.Sigma_post; atol=1e-6)
         @test abs(dyn3_cap_hi.omega_path[end] - ss3_cap.omega) < 1e-6
 
-        dyn3_cap_lo = solve_ri_transition(p3_cap, 0.05 * ss3_cap.Sigma_prior; T_path=120)
+        dyn3_cap_lo = solve_ri_transition(p3_cap, 0.05 * ss3_cap.Sigma_prior; n_periods=120)
         @test dyn3_cap_lo.converged
         @test dyn3_cap_lo.omega_path[1] < dyn3_cap_lo.omega_path[end]
         @test isapprox(dyn3_cap_lo.Sigma_post_path[:, :, end], ss3_cap.Sigma_post; atol=1e-6)
@@ -194,7 +194,7 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics
 
         # Temporary attention blackout (cap = 0 for t = 1..3), then recovery
         cap_path = vcat([0.0, 0.0, 0.0], fill(1.0, 47))
-        dyn_blk = solve_ri_transition(prob, ss.Sigma_prior; T_path=50, capacity_path=cap_path)
+        dyn_blk = solve_ri_transition(prob, ss.Sigma_prior; n_periods=50, capacity_path=cap_path)
         @test dyn_blk.converged
         _check_transition_laws(dyn_blk, prob; atol=1e-10)
         @test all(dyn_blk.signal_rank_path[1:3] .== 0)
@@ -204,7 +204,7 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics
 
         # Temporary shadow-cost spike in omega_path
         om_path = vcat(fill(3.0 * ss.omega, 5), fill(ss.omega, 55))
-        dyn_om = solve_ri_transition(prob, ss.Sigma_prior; T_path=60, omega_path=om_path)
+        dyn_om = solve_ri_transition(prob, ss.Sigma_prior; n_periods=60, omega_path=om_path)
         @test dyn_om.converged
         @test dyn_om.capacity_bits_path[1] < dyn_om.capacity_bits_path[end]
         @test isapprox(dyn_om.Sigma_post_path[:, :, end], ss.Sigma_post; atol=1e-6)
@@ -248,7 +248,7 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics
         @test sim_dyn1.actions == sim_dyn2.actions
 
         # T_path = 1 edge case
-        dyn_1 = solve_ri_transition(prob, 2.0 * ss.Sigma_prior; T_path=1)
+        dyn_1 = solve_ri_transition(prob, 2.0 * ss.Sigma_prior; n_periods=1)
         @test dyn_1.converged
         _check_transition_laws(dyn_1, prob; atol=1e-10)
 
@@ -258,7 +258,7 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics
         H32 = Float32[1.0, 0.5]
         p32 = RationalInattentionProblem(A32, B32, H32; beta=0.96f0, omega=0.5f0)
         ss32 = solve_ri_kalman(p32)
-        dyn32 = solve_ri_transition(p32, 4.0f0 * ss32.Sigma_prior; T_path=60)
+        dyn32 = solve_ri_transition(p32, 4.0f0 * ss32.Sigma_prior; n_periods=60)
         @test dyn32 isa DynamicRISolution{Float32}
         @test dyn32.converged
         @test eltype(dyn32.Sigma_prior_path) === Float32
@@ -279,7 +279,7 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics
         prob = RationalInattentionProblem([0.8 0.1; 0.0 0.6], [1.0 0.0; 0.0 0.8], [1.0, 0.5];
             omega=0.4, state_names=["output", "inflation"], action_names=["rate"])
         ss = solve_ri_kalman(prob)
-        dyn = solve_ri_transition(prob, 4.0 * ss.Sigma_prior; T_path=30)
+        dyn = solve_ri_transition(prob, 4.0 * ss.Sigma_prior; n_periods=30)
 
         # RSER-01 positional constructor parity
         flds = [getfield(dyn, f) for f in fieldnames(DynamicRISolution)]

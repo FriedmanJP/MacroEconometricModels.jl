@@ -677,7 +677,7 @@ Result of the Den Haan (2010) dynamic accuracy test for a Krusell-Smith solution
 - `source::Symbol` — where the aggregate law of motion came from: `:plm` (the Krusell-Smith
   fitted PLM) or `:linear` (recovered from an `:ssj`/`:reiter` linear solution). For
   `:linear` the statistic also carries linearization error — see
-  [`den_haan_test(::HADSGESolution)`](@ref).
+  [`test_den_haan(::HADSGESolution)`](@ref).
 """
 struct DenHaanAccuracy{T<:AbstractFloat}
     aggregate::Symbol
@@ -805,7 +805,7 @@ function reproduce(ks::KrusellSmithSolution)
 end
 
 """
-    den_haan_test(ks::KrusellSmithSolution; T_sim=10000, T_burn=1000,
+    test_den_haan(ks::KrusellSmithSolution; T_sim=10000, burnin=1000,
                   rho_z=0.95, sigma_z=0.007, seed=98765) → DenHaanAccuracy
 
 Den Haan (2010) accuracy test for a Krusell-Smith solution. Simulates the aggregate two
@@ -828,13 +828,13 @@ wealth distribution rather than the shock alone; a robust rate-accuracy test the
 a distribution-augmented PLM and is out of scope, so `den_haan_test` raises an informative
 error for `:huggett`.
 
-See also [`den_haan_test(::HADSGESolution)`](@ref) for SSJ/Reiter solutions.
+See also [`test_den_haan(::HADSGESolution)`](@ref) for SSJ/Reiter solutions.
 
 # References
 - den Haan, W. J. (2010). Assessing the accuracy of the aggregate law of motion in models
   with heterogeneous agents. *Journal of Economic Dynamics and Control*, 34(1), 79–99.
 """
-function den_haan_test(ks::KrusellSmithSolution{T};
+function test_den_haan(ks::KrusellSmithSolution{T};
                        T_sim::Int=10000, burnin::Int=1000,
                        rho_z::Real=0.95, sigma_z::Real=0.007,
                        seed::Union{Integer,Nothing}=nothing,
@@ -861,7 +861,7 @@ function _den_haan_check_model(spec::_CompiledSpec)
 end
 
 """
-    den_haan_test(sol::HADSGESolution; T_sim=2000, T_burn=200, T_fit=4000,
+    test_den_haan(sol::HADSGESolution; T_sim=2000, burnin=200, T_fit=4000,
                   rho_z=0.95, sigma_z=0.007, seed=98765) → DenHaanAccuracy
 
 Den Haan (2010) accuracy test for a **linearized** HA solution (`:ssj` or `:reiter`).
@@ -900,7 +900,7 @@ aggregate capital, and for `:reiter` capital and TFP are explicit states at redu
 - den Haan, W. J. (2010). Assessing the accuracy of the aggregate law of motion in models
   with heterogeneous agents. *Journal of Economic Dynamics and Control*, 34(1), 79–99.
 """
-function den_haan_test(sol::HADSGESolution{T};
+function test_den_haan(sol::HADSGESolution{T};
                        T_sim::Int=2000, burnin::Int=200, T_fit::Int=4000,
                        rho_z::Real=0.95, sigma_z::Real=0.007,
                        seed::Union{Integer,Nothing}=nothing,

@@ -77,7 +77,7 @@ println("  Running SMC (N=500, 3 params)...")
 result_sw = estimate_dsge_bayes(
     sw07_econ, Y_obs', true_vals_sw;
     priors=priors_sw, method=:smc, observables=obs_vars,
-    n_smc=500, n_mh_steps=2, ess_target=0.5,
+    n_draws=500, n_mh_steps=2, ess_target=0.5,
     rng=Xoshiro(42)
 )
 
@@ -142,7 +142,7 @@ println("\n  B1: SMC + Kalman")
 result_smc = _sw() do
     estimate_dsge_bayes(toy_econ, toy_data, [0.5, 0.5];
         priors=toy_priors, method=:smc, observables=[:y, :pi_v],
-        n_smc=500, n_mh_steps=2, ess_target=0.5, rng=Xoshiro(42))
+        n_draws=500, n_mh_steps=2, ess_target=0.5, rng=Xoshiro(42))
 end
 smc_pass = _check_recovery(result_smc, toy_true, "SMC")
 
@@ -150,7 +150,7 @@ smc_pass = _check_recovery(result_smc, toy_true, "SMC")
 println("\n  B2: RWMH")
 result_mh = _sw() do
     estimate_dsge_bayes(toy_econ, toy_data, [0.5, 0.5];
-        priors=toy_priors, method=:mh, observables=[:y, :pi_v],
+        priors=toy_priors, method=:rwmh, observables=[:y, :pi_v],
         n_draws=5000, burnin=1000, rng=Xoshiro(42))
 end
 mh_pass = _check_recovery(result_mh, toy_true, "MH")
@@ -161,7 +161,7 @@ println("\n  B3: SMC²")
 result_smc2 = _sw() do
     estimate_dsge_bayes(toy_econ, toy_data, [0.5, 0.5];
         priors=toy_priors, method=:smc2, observables=[:y, :pi_v],
-        n_smc=200, n_particles=100, n_mh_steps=1, ess_target=0.5,
+        n_draws=200, n_particles=100, n_mh_steps=1, ess_target=0.5,
         measurement_error=[0.1, 0.1], rng=Xoshiro(42))
 end
 smc2_pass = _check_recovery(result_smc2, toy_true, "SMC²")

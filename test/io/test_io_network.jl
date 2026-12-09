@@ -2,7 +2,7 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics
 
 @testset "Network statistics" begin
     io = load_example(:wiot)
-    ns = network_stats(io)
+    ns = io_network_stats(io)
 
     # Domar weights and Herfindahl.
     λ = domar_weights(io)
@@ -11,7 +11,7 @@ using Test, MacroEconometricModels, LinearAlgebra, Statistics
     @test ns.herfindahl > 0
 
     # Multipliers match Type I output multipliers; dispersion is their sd.
-    om = multipliers(io; kind=:output, type=:I)
+    om = io_multipliers(io; kind=:output, closed=false)
     @test ns.multipliers ≈ om.values atol=1e-10
     @test ns.multiplier_dispersion ≈ std(om.values; corrected=true) atol=1e-12
 

@@ -124,7 +124,7 @@ end
         shock_path[1, 1] = -2.0   # large negative demand → unconstrained i < 0
 
         sol = _suppress_warnings() do
-            occbin_solve(spec, :(i[t] >= 0); shock_path=shock_path, nperiods=40)
+            occbin_solve(spec, :(i[t] >= 0); shock_path=shock_path, n_periods=40)
         end
         @test sol isa OccBinSolution{Float64}
         @test size(sol.linear_path) == (40, 3)
@@ -159,7 +159,7 @@ end
         shock_path = zeros(40, 1)
         shock_path[1, 1] = -2.0
         sol = _suppress_warnings() do
-            occbin_solve(econ, shock_path; nperiods=40)
+            occbin_solve(econ, shock_path; n_periods=40)
         end
         @test sol isa OccBinSolution{Float64}
         @test sol.converged

@@ -10,11 +10,11 @@
 # GRAS — sign-preserving generalized RAS (Junius & Oosterhaven 2003; target
 #         function corrected by Lenzen, Wood & Gallego 2007 / Temurshoev et al.).
 #
-# Orientation: operates on an arbitrary flow matrix; when used via `balance(io)`
+# Orientation: operates on an arbitrary flow matrix; when used via `io_balance(io)`
 # the intermediate block Z is treated in the package's column orientation.
 
 """
-    RASResult{T}
+    RASResult{T<:AbstractFloat} <: AbstractIOResult
 
 Result of a biproportional matrix update ([`ras`](@ref) or [`gras`](@ref)).
 
@@ -26,7 +26,7 @@ Result of a biproportional matrix update ([`ras`](@ref) or [`gras`](@ref)).
 - `method` — `:ras` or `:gras`
 - `residual_u`, `residual_v` — final row- and column-sum residuals
 """
-struct RASResult{T<:AbstractFloat}
+struct RASResult{T<:AbstractFloat} <: AbstractIOResult
     X::Matrix{T}
     r::Vector{T}
     s::Vector{T}
@@ -42,7 +42,7 @@ end
 # ---------------------------------------------------------------------------
 
 """
-    ras(A0, u, v; tol=1e-10, maxiter=1000) -> RASResult
+    ras(A0, u, v; tol=1e-10, max_iter=1000) -> RASResult
 
 Biproportional (RAS) update of a non-negative prior matrix `A0` to target row
 sums `u` and column sums `v` (Bacharach 1970; Stone 1961).
@@ -62,7 +62,7 @@ non-negative `A0`, `u`, `v`.
 
 # Orientation
 Generic flow-matrix operator; no IO orientation is implied. For intermediate
-flows of an [`IOData`](@ref), see [`balance`](@ref).
+flows of an [`IOData`](@ref), see [`io_balance`](@ref).
 """
 function ras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
              tol::Union{Nothing,Real}=nothing, max_iter::Integer=1000)
@@ -135,7 +135,7 @@ end
 # ---------------------------------------------------------------------------
 
 """
-    gras(A0, u, v; tol=1e-10, maxiter=1000) -> RASResult
+    gras(A0, u, v; tol=1e-10, max_iter=1000) -> RASResult
 
 Sign-preserving biproportional update of a prior matrix that may contain
 **negative** entries (Junius & Oosterhaven 2003; algorithm with the Lenzen,
@@ -163,7 +163,7 @@ When `A0 ≥ 0`, GRAS reduces to (a reparameterization of) classical RAS.
 
 # Orientation
 Generic flow-matrix operator. For intermediate flows of an [`IOData`](@ref),
-see [`balance`](@ref).
+see [`io_balance`](@ref).
 """
 function gras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
               tol::Union{Nothing,Real}=nothing, max_iter::Integer=1000)
@@ -259,11 +259,11 @@ function _gras_mult(t::T, p::T, n::T) where {T<:AbstractFloat}
 end
 
 # ---------------------------------------------------------------------------
-# balance — repair IOData intermediate flows
+# io_balance — repair IOData intermediate flows
 # ---------------------------------------------------------------------------
 
 """
-    balance(io; method=:ras, tol=1e-10, maxiter=1000) -> IOData
+    io_balance(io; method=:ras, tol=1e-10, max_iter=1000) -> IOData
 
 Repair an [`IOData`](@ref) whose intermediate block fails the accounting
 identities, by biproportionally adjusting ``Z`` to the intermediate margins
@@ -278,7 +278,7 @@ so that after balancing, ``\\mathrm{rowsum}(Z) + \\mathrm{rowsum}(Y) = x`` and
 
 # Arguments
 - `method` — `:ras` (default; non-negative ``Z``) or `:gras` (sign-preserving)
-- `tol`, `maxiter` — passed to [`ras`](@ref) / [`gras`](@ref)
+- `tol`, `max_iter` — passed to [`ras`](@ref) / [`gras`](@ref)
 
 Labels, extensions, and metadata are copied through. The returned table is
 constructed with `check=true`. If the prior is already balanced, it is a fixed
@@ -288,7 +288,7 @@ point of the procedure (returned essentially unchanged).
 Column orientation: ``Z_{ij}`` is the flow of ``i`` into ``j``; ``u`` are
 intermediate *sales* by row, ``v`` intermediate *purchases* by column.
 """
-function balance(io::IOData{T};
+function io_balance(io::IOData{T};
                  method::Symbol=:ras,
                  tol::Real=(T === Float64 ? T(1e-10) : default_abstol(T)),
                  max_iter::Integer=1000) where {T<:AbstractFloat}

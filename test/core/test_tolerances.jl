@@ -103,9 +103,9 @@ const _TOL_MEM = MacroEconometricModels
     T_periods = 50
     shocks = zeros(T_periods, 1); shocks[1, 1] = 1.0
 
-    pf_default  = solve(spec; method=:perfect_foresight, T_periods=T_periods, shock_path=shocks)
-    pf_explicit = solve(spec; method=:perfect_foresight, T_periods=T_periods, shock_path=shocks, abstol=1e-8)
-    pf_loose    = solve(spec; method=:perfect_foresight, T_periods=T_periods, shock_path=shocks, abstol=1e-1)
+    pf_default  = solve(spec; method=:perfect_foresight, n_periods=T_periods, shock_path=shocks)
+    pf_explicit = solve(spec; method=:perfect_foresight, n_periods=T_periods, shock_path=shocks, abstol=1e-8)
+    pf_loose    = solve(spec; method=:perfect_foresight, n_periods=T_periods, shock_path=shocks, abstol=1e-1)
     @test pf_default.converged
     @test pf_loose.converged
     # Wiring the default through default_abstol(Float64) is byte-identical to the literal 1e-8.
@@ -113,7 +113,7 @@ const _TOL_MEM = MacroEconometricModels
 
     # A sub-roundoff abstol the linear solve can never satisfy proves the kwarg genuinely
     # reaches the solver's convergence test (it would converge if abstol were ignored).
-    pf_tight = solve(spec; method=:perfect_foresight, T_periods=T_periods, shock_path=shocks,
+    pf_tight = solve(spec; method=:perfect_foresight, n_periods=T_periods, shock_path=shocks,
                      abstol=1e-30, max_iter=3)
     @test !pf_tight.converged
 end

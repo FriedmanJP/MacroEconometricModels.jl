@@ -97,7 +97,7 @@ end
 
     sys_ab = ABCDSystem([0.7 0.0; 0.0 0.5], [1.0 0.0; 0.0 1.0],
                         [1.0 0.3; 0.0 0.8], [1.0 0.1; 0.0 1.0])
-    inv_res = poor_mans_invertibility(sys_ab)
+    inv_res = check_invertibility(sys_ab)
     Y_dv = randn(rng, 60, 2)
     dv_prof = select_dsge_var_lambda(sys_ab, Y_dv, 1; lambda_grid=[0.5, 2.0, Inf])
 

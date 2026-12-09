@@ -14,7 +14,7 @@
 #   • Den Haan accuracy        — reference vs PLM-only aggregate simulation
 #
 # All statistics already live in `src/dsge/heterogeneous/analysis.jl`
-# (`distribution_irf`, `inequality_irf`) and `krusell_smith.jl` (`den_haan_test`);
+# (`distribution_irf`, `inequality_irf`) and `krusell_smith.jl` (`test_den_haan`);
 # this file is the view-route selection + assembly layer only (plotrule A5). No new
 # return type is introduced — the plot dispatches directly on `HADSGESolution`,
 # `KrusellSmithSolution`, and `DenHaanAccuracy`, reaching the grid geometry through
@@ -111,7 +111,7 @@ function _plot_ha_dist_dynamics(sol::HADSGESolution{T}; horizon::Int, shock_inde
     sol.method === :ssj && throw(ArgumentError("distribution IRFs are unavailable for method=:ssj " *
         "(the Ho-Kalman realization has no distribution basis); use method=:reiter."))
 
-    dirf = distribution_irf(sol, horizon; shock_index=shock_index, shock_size=shock_size)
+    dirf = distribution_irf(sol, horizon; shock=shock_index, shock_size=shock_size)
     n_a, n_e, H = size(dirf)
     # Marginalize over income states → (n_a × H) signed deviations.
     marg = dropdims(sum(dirf; dims=2); dims=2)
@@ -147,7 +147,7 @@ function _plot_ha_inequality(sol::HADSGESolution{T}; horizon::Int, shock_index::
     sol.method === :ssj && throw(ArgumentError("distribution IRFs are unavailable for method=:ssj " *
         "(the Ho-Kalman realization has no distribution basis); use method=:reiter."))
 
-    ineq = inequality_irf(sol, horizon; shock_index=shock_index, shock_size=shock_size)
+    ineq = inequality_irf(sol, horizon; shock=shock_index, shock_size=shock_size)
     H = length(ineq[:gini])
     xs = collect(0:(H - 1))                                     # IRF horizon starts at 0
     panels = _PanelSpec[]

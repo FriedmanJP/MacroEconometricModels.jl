@@ -8,7 +8,7 @@
 # General n-determinant two-polar average (additive) + 2-factor multiplicative.
 
 """
-    SDAResult
+    SDAResult{T<:AbstractFloat} <: AbstractIOResult
 
 Result of a structural decomposition: per-determinant `effects`, the `total`
 change (or ratio), the additive/multiplicative `residual`, the `method`, the
@@ -18,10 +18,10 @@ indicator `on` (`:output` or an extension name), and the ordered `factors`.
 Column orientation: ``A = Z\\hat{x}^{-1}``, ``x = L y``. Emission SDA uses the
 same Leontief inverse with intensities ``S = F\\hat{x}^{-1}``.
 """
-struct SDAResult
-    effects::Dict{Symbol,Vector{Float64}}
-    total::Vector{Float64}
-    residual::Vector{Float64}
+struct SDAResult{T<:AbstractFloat} <: AbstractIOResult
+    effects::Dict{Symbol,Vector{T}}
+    total::Vector{T}
+    residual::Vector{T}
     method::Symbol
     on::Any                 # :output or String extension name
     factors::Vector{Symbol}
@@ -46,8 +46,7 @@ average**.
 
 # Factors
 Pass an ordered `Vector{Symbol}` of determinants. Defaults:
-- `on=:output` → `[:technology, :final_demand]` (keys stored as `:L`, `:Y` for
-  backward compatibility when `factors` is omitted)
+- `on=:output` → `[:technology, :final_demand]`
 - extension → `[:intensity, :technology, :final_demand]`
 
 Recognized determinants:
@@ -77,22 +76,20 @@ Final-demand splits are mutually exclusive with bare `:final_demand`:
 Column orientation throughout: ``A = Z\\hat{x}^{-1}``, ``x = L y``,
 ``A_{ij}`` = input of ``i`` per unit output of ``j``.
 """
-function sda(io0::IOData, io1::IOData;
+function sda(io0::IOData{T0}, io1::IOData{T1};
              method::Symbol=:additive,
              factors=nothing,
-             on=:output)
+             on=:output) where {T0<:AbstractFloat,T1<:AbstractFloat}
     length(io0.x) == length(io1.x) ||
         throw(ArgumentError("io0 and io1 must have the same number of sectors; " *
                             "got $(length(io0.x)) and $(length(io1.x))"))
 
+    T = promote_type(T0, T1)
     on_key, is_ext = _sda_parse_on(on)
     default_facs = is_ext ?
         [:intensity, :technology, :final_demand] :
         [:technology, :final_demand]
 
-    # Backward-compat path: no factors kw → classical :L / :Y keys
-    use_legacy_keys = factors === nothing && !is_ext &&
-                      method in (:additive, :multiplicative)
     facs = factors === nothing ? default_facs : collect(Symbol.(factors))
     isempty(facs) && throw(ArgumentError("factors must be non-empty"))
     _sda_validate_factors(facs, is_ext)
@@ -101,13 +98,12 @@ function sda(io0::IOData, io1::IOData;
         (is_ext || facs != [:technology, :final_demand]) && throw(ArgumentError(
             "method=:multiplicative is only implemented for the two-factor " *
             "output path factors=[:technology, :final_demand]"))
-        return _sda_multiplicative_output(io0, io1; legacy_keys=use_legacy_keys)
+        return _sda_multiplicative_output(T, io0, io1)
     elseif method != :additive
         throw(ArgumentError("method must be :additive or :multiplicative"))
     end
 
-    return _sda_additive(io0, io1, facs, on_key, is_ext;
-                         legacy_keys=use_legacy_keys)
+    return _sda_additive(T, io0, io1, facs, on_key, is_ext)
 end
 
 # ---------------------------------------------------------------------------
@@ -235,7 +231,7 @@ end
 Evaluate the indicator given an ordered factor state vector aligned with `facs`.
 Returns a `Vector{Float64}` (length-n for output; length-k stressors for extension).
 """
-function _sda_eval(facs::Vector{Symbol}, states::Vector{Any}, is_ext::Bool)
+function _sda_eval(::Type{T}, facs::Vector{Symbol}, states::Vector{Any}, is_ext::Bool) where {T<:AbstractFloat}
     # Collect named pieces
     L = nothing
     S = nothing
@@ -277,10 +273,10 @@ function _sda_eval(facs::Vector{Symbol}, states::Vector{Any}, is_ext::Bool)
 
     x = L * y                                    # n-vector gross output
     if !is_ext
-        return Vector{Float64}(x)
+        return Vector{T}(x)
     else
         # total stressor: e = S * x  (k-vector)
-        return Vector{Float64}(vec(S * x))
+        return Vector{T}(vec(S * x))
     end
 end
 
@@ -297,75 +293,64 @@ Polar 2 (reverse): start at period 1, switch factors n…1 to period 0 in revers
 (equivalently: start at 0, switch factors n…1 to period 1 in reverse order).
 Average the two polar contributions.
 """
-function _two_polar_additive(facs::Vector{Symbol},
+function _two_polar_additive(::Type{T},
+                             facs::Vector{Symbol},
                              states0::Vector{Any},
                              states1::Vector{Any},
-                             is_ext::Bool)
+                             is_ext::Bool) where {T<:AbstractFloat}
     n = length(facs)
-    v0 = _sda_eval(facs, states0, is_ext)
-    v1 = _sda_eval(facs, states1, is_ext)
+    v0 = _sda_eval(T, facs, states0, is_ext)
+    v1 = _sda_eval(T, facs, states1, is_ext)
     total = v1 .- v0
     dim = length(total)
 
     # Polar 1: forward order 1 → n
-    e1 = [zeros(Float64, dim) for _ in 1:n]
+    e1 = [zeros(T, dim) for _ in 1:n]
     cur = copy(states0)
     prev_val = v0
     for k in 1:n
         cur[k] = states1[k]
-        new_val = _sda_eval(facs, cur, is_ext)
+        new_val = _sda_eval(T, facs, cur, is_ext)
         e1[k] = new_val .- prev_val
         prev_val = new_val
     end
 
     # Polar 2: reverse order n → 1
-    e2 = [zeros(Float64, dim) for _ in 1:n]
+    e2 = [zeros(T, dim) for _ in 1:n]
     cur = copy(states0)
     prev_val = v0
     for k in n:-1:1
         cur[k] = states1[k]
-        new_val = _sda_eval(facs, cur, is_ext)
+        new_val = _sda_eval(T, facs, cur, is_ext)
         e2[k] = new_val .- prev_val
         prev_val = new_val
     end
 
-    effects = Dict{Symbol,Vector{Float64}}()
+    effects = Dict{Symbol,Vector{T}}()
     for k in 1:n
-        effects[facs[k]] = 0.5 .* (e1[k] .+ e2[k])
+        effects[facs[k]] = T(0.5) .* (e1[k] .+ e2[k])
     end
-    summed = reduce(.+, values(effects); init=zeros(Float64, dim))
+    summed = reduce(.+, values(effects); init=zeros(T, dim))
     resid = total .- summed
     return effects, total, resid
 end
 
-function _sda_additive(io0::IOData, io1::IOData,
-                       facs::Vector{Symbol}, on_key, is_ext::Bool;
-                       legacy_keys::Bool=false)
+function _sda_additive(::Type{T}, io0::IOData, io1::IOData,
+                       facs::Vector{Symbol}, on_key, is_ext::Bool) where {T<:AbstractFloat}
     s0 = _sda_states(io0, facs, on_key, is_ext)
     s1 = _sda_states(io1, facs, on_key, is_ext)
-    effects, total, resid = _two_polar_additive(facs, s0, s1, is_ext)
-
-    if legacy_keys
-        # Map :technology → :L, :final_demand → :Y for frozen API
-        effects = Dict{Symbol,Vector{Float64}}(
-            :L => effects[:technology],
-            :Y => effects[:final_demand])
-        out_facs = [:L, :Y]
-    else
-        out_facs = copy(facs)
-    end
-    return SDAResult(effects, total, resid, :additive, on_key, out_facs)
+    effects, total, resid = _two_polar_additive(T, facs, s0, s1, is_ext)
+    return SDAResult{T}(effects, total, resid, :additive, on_key, copy(facs))
 end
 
 # ---------------------------------------------------------------------------
-# Multiplicative two-factor (output only) — frozen path
+# Multiplicative two-factor (output only)
 # ---------------------------------------------------------------------------
 
-function _sda_multiplicative_output(io0::IOData, io1::IOData; legacy_keys::Bool=true)
-    L0 = leontief_inverse(io0); L1 = leontief_inverse(io1)
-    y0 = _sda_y(io0); y1 = _sda_y(io1)
+function _sda_multiplicative_output(::Type{T}, io0::IOData, io1::IOData) where {T<:AbstractFloat}
+    L0 = Matrix{T}(leontief_inverse(io0)); L1 = Matrix{T}(leontief_inverse(io1))
+    y0 = Vector{T}(_sda_y(io0)); y1 = Vector{T}(_sda_y(io1))
     x0 = L0 * y0; x1 = L1 * y1
-    T = eltype(x0)
     epsT = eps(T)
     ratio = x1 ./ max.(x0, epsT)
     L_p1 = (L1 * y0) ./ max.(x0, epsT)
@@ -374,16 +359,10 @@ function _sda_multiplicative_output(io0::IOData, io1::IOData; legacy_keys::Bool=
     Y_p2 = (L1 * y1) ./ max.(L1 * y0, epsT)
     L_eff = sqrt.(max.(L_p1 .* L_p2, zero(T)))
     Y_eff = sqrt.(max.(Y_p1 .* Y_p2, zero(T)))
-    if legacy_keys
-        eff = Dict{Symbol,Vector{Float64}}(:L => Vector{Float64}(L_eff),
-                                           :Y => Vector{Float64}(Y_eff))
-        out_facs = [:L, :Y]
-    else
-        eff = Dict{Symbol,Vector{Float64}}(:technology => Vector{Float64}(L_eff),
-                                           :final_demand => Vector{Float64}(Y_eff))
-        out_facs = [:technology, :final_demand]
-    end
-    return SDAResult(eff, Vector{Float64}(ratio),
-                     Vector{Float64}(ratio .- (L_eff .* Y_eff)),
-                     :multiplicative, :output, out_facs)
+    eff = Dict{Symbol,Vector{T}}(:technology => Vector{T}(L_eff),
+                                 :final_demand => Vector{T}(Y_eff))
+    out_facs = [:technology, :final_demand]
+    return SDAResult{T}(eff, Vector{T}(ratio),
+                        Vector{T}(ratio .- (L_eff .* Y_eff)),
+                        :multiplicative, :output, out_facs)
 end

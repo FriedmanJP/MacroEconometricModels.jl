@@ -418,7 +418,7 @@ function reproduce(::SpanningDiagnostic)
 end
 
 function reproduce(::ModelBankMember)
-    _needs_source_report("ModelBankMember", "irf_match(...; seed=N)")
+    _needs_source_report("ModelBankMember", "estimate_irf_matching(...; seed=N)")
 end
 
 function reproduce(::NARDLMultipliers)

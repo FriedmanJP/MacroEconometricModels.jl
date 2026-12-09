@@ -574,7 +574,7 @@ end
 Stationary equilibrium of a [`FirmSystem`](@ref). Prices `(w, p)` iterate the
 representative household FOC `w = φ C` at `p = 1`. `method === :steady_state`.
 """
-struct KhanThomasSteadyState{T<:AbstractFloat}
+struct KhanThomasSteadyState{T<:AbstractFloat} <: AbstractSteadyState
     firm::FirmSystem{T}
     w::T
     p::T
@@ -641,7 +641,7 @@ representative household. Does **not** call `_hh` or any
 - `p` — output price numeraire (default 1)
 - `tol` — outer `|w − φ C|` tolerance
 - `max_iter` — outer wage iterations
-- `dampen` — relaxation on the wage update
+- `damping` — relaxation on the wage update
 - `hh_solver` — ignored (accepted so household kwargs cannot silently reroute)
 """
 function khan_thomas_steady_state(fs::FirmSystem{T};
@@ -650,7 +650,7 @@ function khan_thomas_steady_state(fs::FirmSystem{T};
                                   z::Union{Nothing,Real}=nothing,
                                   tol::Real=1e-5,
                                   max_iter::Int=16,
-                                  dampen::Real=0.5,
+                                  damping::Real=0.5,
                                   vfi_tol::Real=1e-6,
                                   vfi_max_iter::Int=200,
                                   howard_steps::Int=15,
@@ -676,7 +676,7 @@ function khan_thomas_steady_state(fs::FirmSystem{T};
             C = agg.C
             isfinite(C) && C > zero(T) || break
             w_tgt = fs.phi * C
-            Δ = T(dampen) * (w_tgt - w)
+            Δ = T(damping) * (w_tgt - w)
             cap = T(0.25) * max(abs(w), one(T))
             w = max(w + clamp(Δ, -cap, cap), T(1e-6))
             pol, μ, agg, resid = _kt_eval_wage(fs, w, z_ss, p_ss;
@@ -720,7 +720,7 @@ function khan_thomas_mit(ss::KhanThomasSteadyState{T}, Z_path::AbstractVector;
                          howard_steps::Int=0,
                          max_iter::Int=16,
                          tol::Real=1e-4,
-                         dampen::Real=0.5) where {T<:AbstractFloat}
+                         damping::Real=0.5) where {T<:AbstractFloat}
     prices in (:ss, :ge) || throw(ArgumentError(
         "khan_thomas_mit: prices must be :ss or :ge, got :$prices"))
     Z = collect(T, Z_path)
@@ -774,7 +774,7 @@ function khan_thomas_mit(ss::KhanThomasSteadyState{T}, Z_path::AbstractVector;
                 break
             end
             @inbounds for t in 1:H
-                w_path[t] = (one(T) - T(dampen)) * w_path[t] + T(dampen) * w_imp[t]
+                w_path[t] = (one(T) - T(damping)) * w_path[t] + T(damping) * w_imp[t]
             end
             Y, I, K, N, C, ok = _pf_pass!(w_path)
         end

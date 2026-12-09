@@ -305,7 +305,7 @@ function _riest_kalman_loglik(
     Hobs::Matrix{TW};
     return_contribs::Bool=false,
 ) where {TW<:AbstractFloat}
-    ssm = to_statespace(sol; observables=:all)
+    ssm = to_state_space(sol; observables=:all)
     Z_sub = Matrix{TW}(ssm.Z[obs_idx, :])
     RQR = _symmetrize(Matrix{TW}(ssm.R * ssm.Q * ssm.R'))
     if !return_contribs

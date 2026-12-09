@@ -570,7 +570,7 @@ end
 Stationary Bewley-bank equilibrium: franchise value, lending policy, Young
 histogram over `(n, ξ)`, prices, and aggregates (`L`, `N`, leverage, `Y`).
 """
-struct IntermediarySteadyState{T<:AbstractFloat}
+struct IntermediarySteadyState{T<:AbstractFloat} <: AbstractSteadyState
     system::IntermediarySystem{T}
     V::Matrix{T}
     l_policy::Matrix{T}

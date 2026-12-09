@@ -244,12 +244,21 @@ estimate_tv_gdfm(d::TimeSeriesData, q::Int; kwargs...) =
 nowcast(gdfm::GeneralizedDynamicFactorModel, d::TimeSeriesData, h::Int=0; kwargs...) =
     nowcast(gdfm, to_matrix(d), h; dates=_ts_dates(d), kwargs...)
 
-dsge_var_logml(prior::DSGEVARPrior, d::TimeSeriesData) =
-    dsge_var_logml(prior, to_matrix(d))
+marginal_likelihood(prior::DSGEVARPrior, d::TimeSeriesData) =
+    marginal_likelihood(prior, to_matrix(d))
 
-dsge_var_logml(sys_or_sol::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,StateSpaceModel,_CompiledSpec},
-               d::TimeSeriesData, p::Int, lambda::Real; kwargs...) =
-    dsge_var_logml(sys_or_sol, to_matrix(d), p, lambda; kwargs...)
+marginal_likelihood(sys_or_sol::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,StateSpaceModel,_CompiledSpec},
+                    d::TimeSeriesData, p::Int, lambda::Real; kwargs...) =
+    marginal_likelihood(sys_or_sol, to_matrix(d), p, lambda; kwargs...)
+
+smoother(ss::DSGEStateSpace, d::TimeSeriesData) =
+    smoother(ss, to_matrix(d))
+
+smoother(sol::DSGESolution, d::TimeSeriesData, observables::Vector{Symbol}; kwargs...) =
+    smoother(sol, to_matrix(d), observables; kwargs...)
+
+particle_smoother(nss::NonlinearStateSpace, d::TimeSeriesData; kwargs...) =
+    particle_smoother(nss, to_matrix(d); kwargs...)
 
 select_dsge_var_lambda(sol_or_sys::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,StateSpaceModel,_CompiledSpec},
                        d::TimeSeriesData, p::Int; kwargs...) =

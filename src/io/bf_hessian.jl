@@ -28,7 +28,7 @@ base point (Baqaee–Farhi 2019 §4).
 - `factor_names` — length-`F` labels
 - `sectors` — length-`n` real-sector labels
 """
-struct BFElasticities{T<:AbstractFloat}
+struct BFElasticities{T<:AbstractFloat} <: AbstractIOResult
     dlogw_dlogA::Matrix{T}
     dlogp_dlogA::Matrix{T}
     dlambda_dlogA::Matrix{T}
@@ -54,7 +54,7 @@ or nested.
 - `sectors` — real-sector labels
 - `nests` — nesting scheme of the source network
 """
-struct BFLocal{T<:AbstractFloat}
+struct BFLocal{T<:AbstractFloat} <: AbstractIOResult
     first_order::Vector{T}
     second_order::Matrix{T}
     lambda::Vector{T}
@@ -78,7 +78,7 @@ against Hulten's first-order line and the local second-order Taylor curve.
 - `sector` — shocked sector label
 - `sector_index` — 1-based real-sector index
 """
-struct BFShockCurve{T<:AbstractFloat}
+struct BFShockCurve{T<:AbstractFloat} <: AbstractIOResult
     shocks::Vector{T}
     exact::Vector{T}
     hulten::Vector{T}
@@ -367,7 +367,7 @@ function bf_elasticities(net::ProductionNetwork{T}) where {T<:AbstractFloat}
 end
 
 """
-    bf_shock_curve(net, sector; range=(-0.5, 0.5), points=41, kwargs...) -> BFShockCurve
+    bf_shock_curve(net, sector; range=(-0.5, 0.5), n_points=41, kwargs...) -> BFShockCurve
 
 Sweep a single real-sector productivity shock over a grid and compare
 
@@ -382,9 +382,9 @@ Additional `kwargs` are forwarded to `bf_equilibrium` (e.g. `tol`, `method`).
 """
 function bf_shock_curve(net::ProductionNetwork{T}, sector;
                         range::Tuple{<:Real,<:Real}=(-0.5, 0.5),
-                        points::Int=41,
+                        n_points::Int=41,
                         kwargs...) where {T<:AbstractFloat}
-    points >= 2 || throw(ArgumentError("points must be ≥ 2"))
+    n_points >= 2 || throw(ArgumentError("n_points must be ≥ 2"))
     lo, hi = T(range[1]), T(range[2])
     lo < hi || throw(ArgumentError("range must be increasing"))
 
@@ -396,10 +396,10 @@ function bf_shock_curve(net::ProductionNetwork{T}, sector;
     sys = _bf_local_system(net)
     H_ii = sys.H[idx, idx]
 
-    shocks = collect(Base.range(lo, hi; length=points))
-    exact = Vector{T}(undef, points)
-    hult = Vector{T}(undef, points)
-    so = Vector{T}(undef, points)
+    shocks = collect(Base.range(lo, hi; length=n_points))
+    exact = Vector{T}(undef, n_points)
+    hult = Vector{T}(undef, n_points)
+    so = Vector{T}(undef, n_points)
     dA = zeros(T, net.n)
     for (t, s) in enumerate(shocks)
         dA[idx] = s

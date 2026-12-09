@@ -11,18 +11,23 @@
 # and WIOD 2013 WIOT xlsx layouts (pymrio-compatible).
 
 """
-    parse_io(path; source, year=nothing, kwargs...) -> IOData
+    parse_io(path; source=:generic, year=nothing, kwargs...) -> IOData
 
-Parse a downloaded IO file into an [`IOData`](@ref). Dispatches on the file
+Parse a downloaded IO file into an [`IOData`](@ref).
+
+When `source === :icio`, dispatches directly to [`parse_icio`](@ref); when
+`source === :wiod`, dispatches directly to [`parse_wiod`](@ref). For generic
+tables (`source === :generic` or other labels), dispatches on the file
 extension: `.csv`/`.tsv`/`.txt` are parsed in-core (via `DelimitedFiles`), while
 `.zip` and `.xlsx` require the optional `ZipFile` / `XLSX` packages (loaded as
 package extensions) and raise an actionable error if those are not available.
-
-For labeled OECD ICIO / WIOD recipes that recover regions, sectors, and final-
-demand categories automatically, see [`parse_icio`](@ref) and
-[`parse_wiod`](@ref).
 """
-function parse_io(path::AbstractString; source::Symbol, year=nothing, kwargs...)
+function parse_io(path::AbstractString; source::Symbol=:generic, year=nothing, kwargs...)
+    if source === :icio
+        return parse_icio(path; year=year, kwargs...)
+    elseif source === :wiod
+        return parse_wiod(path; year=year, kwargs...)
+    end
     ext = lowercase(splitext(path)[2])
     # Always forward provenance so the returned IOData carries source/year (#519).
     src = String(source)
@@ -290,7 +295,7 @@ function _parse_icio_csv_text(text::AbstractString; year=nothing,
     end
 
     yr = year === nothing ? nothing : Int(year)
-    meta = IOMetaData(; source="OECD ICIO", version=yr === nothing ? "" : string(yr))
+    meta = IOMetadata(; source="OECD ICIO", version=yr === nothing ? "" : string(yr))
     if !isempty(source_path)
         push!(meta.history, string(Dates.now()) * ": parsed " * source_path)
     end
@@ -549,6 +554,8 @@ Column model (package convention): `Z[i,j]` sales from `i` to `j`.
 function parse_wiod(path::AbstractString; year=nothing, sheet::Integer=1,
                     last_interind_code::AbstractString="c35",
                     check::Bool=false, names::Symbol=:isic)
+    names in (:isic, :full, :c_codes) || throw(ArgumentError(
+        "parse_wiod: names must be :isic, :full, or :c_codes, got :$names"))
     resolved, yr = _wiod_resolve_path(path; year)
     raw = _xlsx_sheet_matrix(resolved; sheet=Int(sheet))
     _parse_wiod_matrix(raw; year=yr, last_interind_code=String(last_interind_code),
@@ -599,6 +606,8 @@ function _parse_wiod_matrix(raw::AbstractMatrix; year=nothing,
                             last_interind_code::AbstractString="c35",
                             check::Bool=false, names::Symbol=:isic,
                             source_path::AbstractString="")
+    names in (:isic, :full, :c_codes) || throw(ArgumentError(
+        "parse_wiod: names must be :isic, :full, or :c_codes, got :$names"))
     A = _wiod_as_any_matrix(raw)
     nrows, ncols = size(A)
     nrows >= 8 && ncols >= 8 || throw(ArgumentError(
@@ -742,7 +751,7 @@ function _parse_wiod_matrix(raw::AbstractMatrix; year=nothing,
                (isempty(fd_cc[j]) ? "fd$j" : fd_cc[j]) for j in 1:n_fd]
     end
 
-    meta = IOMetaData(; source="WIOD 2013",
+    meta = IOMetadata(; source="WIOD 2013",
                       version=yr === nothing ? "2013" : string(yr))
     if !isempty(source_path)
         push!(meta.history, string(Dates.now()) * ": parsed " * source_path)

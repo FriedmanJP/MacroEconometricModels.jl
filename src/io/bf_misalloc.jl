@@ -32,7 +32,7 @@ the Hessian of log real output in log markups (`H_μ`).
 # Orientation
 Row (B&F).
 """
-struct BFMisallocation{T<:AbstractFloat}
+struct BFMisallocation{T<:AbstractFloat} <: AbstractIOResult
     distance::T                 # exact L = log(Y*/Y) from bf_equilibrium
     first_order::T              # 0 at :efficient; eq. 14 g'Δlogμ at :observed
     second_order::T             # −½ Δlogμ' H Δlogμ (Harberger of L only at :efficient)

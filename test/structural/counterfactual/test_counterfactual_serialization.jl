@@ -61,7 +61,7 @@ function _rser10_fixtures()
         b = BaselinePath{Float64}([:infl], [:rate],
                                   [[0.9^t for t in 1:H]], [zeros(H)],
                                   nothing, nothing, H, "d")
-        policy_counterfactual(b, ce_sq,
+        counterfactual_rule(b, ce_sq,
                               inflation_target_rule(H; outcomes=[:infl],
                                                     instruments=[:rate]))
     end

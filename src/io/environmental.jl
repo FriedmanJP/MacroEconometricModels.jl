@@ -8,9 +8,9 @@
 
 "Consumption-based footprint of a stressor account: total (stressor × fd_cat)
 and the per-sector contribution (stressor × sector)."
-struct FootprintResult
-    total::Matrix{Float64}        # stressor × fd_cat (consumption-based)
-    by_sector::Matrix{Float64}    # stressor × sector
+struct FootprintResult{T<:AbstractFloat} <: AbstractIOResult
+    total::Matrix{T}              # stressor × fd_cat (consumption-based)
+    by_sector::Matrix{T}          # stressor × sector
     stressors::Vector{String}
     name::String
 end
@@ -73,8 +73,8 @@ emission_multipliers(io::IOData, name::AbstractString) =
     _get_ext(io, name).S * leontief_inverse(io)
 
 """
-    footprint(io, name; by=:sector) -> FootprintResult
-    footprint(io, name; by=:region) -> RegionalFootprintResult
+    io_footprint(io, name; by=:sector) -> FootprintResult{T}
+    io_footprint(io, name; by=:region) -> RegionalFootprintResult{T}
 
 Consumption-based account of extension `name`.
 
@@ -84,7 +84,7 @@ Consumption-based account of extension `name`.
 - `by=:region` — production-based vs consumption-based totals per region. Returns
   [`RegionalFootprintResult`](@ref) (defined in the MRIO trade-accounting layer).
 """
-function footprint(io::IOData, name::AbstractString; by::Symbol=:sector)
+function io_footprint(io::IOData{T}, name::AbstractString; by::Symbol=:sector) where {T<:AbstractFloat}
     if by === :region
         return _footprint_by_region(io, name)
     elseif by !== :sector
@@ -93,8 +93,8 @@ function footprint(io::IOData, name::AbstractString; by::Symbol=:sector)
     ext = _get_ext(io, name)
     L = leontief_inverse(io)
     M = ext.S * L                                  # stressor × sector
-    total = M * io.Y .+ ext.F_Y                    # stressor × fd_cat
+    total = Matrix{T}(M * io.Y .+ ext.F_Y)         # stressor × fd_cat
     y = vec(sum(io.Y, dims=2))
-    by_sector = M .* reshape(y, 1, :)              # stressor × sector contribution
-    FootprintResult(total, by_sector, ext.stressors, String(name))
+    by_sector = Matrix{T}(M .* reshape(y, 1, :))   # stressor × sector contribution
+    FootprintResult{T}(total, by_sector, ext.stressors, String(name))
 end

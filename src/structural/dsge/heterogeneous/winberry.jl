@@ -619,8 +619,8 @@ end
 # =============================================================================
 
 """
-    fit_winberry(distribution, grid; n_moments=3, n_quad=4, kwargs...) → WinberryFamily{T}
-    fit_winberry(ss::HASteadyState; n_moments=3, kwargs...) → WinberryFamily{T}
+    estimate_winberry(distribution, grid; n_moments=3, n_quad=4, kwargs...) → WinberryFamily{T}
+    estimate_winberry(ss::HASteadyState; n_moments=3, kwargs...) → WinberryFamily{T}
 
 Fit the Winberry (2018) parametric family to a Young histogram — one
 exponential-family density per income state, matching that state's first
@@ -635,7 +635,7 @@ exponential-family density per income state, matching that state's first
 The returned family's `converged` field is `true` only if *every* income
 state's `λ` solve converged.
 """
-function fit_winberry(distribution::AbstractArray{T}, grid::HAGrid{T};
+function estimate_winberry(distribution::AbstractArray{T}, grid::HAGrid{T};
                        n_moments::Int=3, n_quad::Int=4,
                        max_iter::Int=100, tol::Real=1e-10) where {T<:AbstractFloat}
     M, mass = winberry_moments(distribution, grid; n_moments=n_moments)
@@ -644,8 +644,8 @@ function fit_winberry(distribution::AbstractArray{T}, grid::HAGrid{T};
                          max_iter=max_iter, tol=T(tol))
 end
 
-fit_winberry(ss::HASteadyState{T}; kwargs...) where {T<:AbstractFloat} =
-    fit_winberry(ss.distribution, ss.grid; kwargs...)
+estimate_winberry(ss::HASteadyState{T}; kwargs...) where {T<:AbstractFloat} =
+    estimate_winberry(ss.distribution, ss.grid; kwargs...)
 
 # Assemble a WinberryFamily from a moment matrix (n_e × n_moments), fitting each
 # income state's λ. `lambda_warm` re-uses the previous solve as a starting point,

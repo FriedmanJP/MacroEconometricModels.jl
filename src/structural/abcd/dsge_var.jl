@@ -319,10 +319,10 @@ function _dsgevar_to_abcd(sol::DSGESolution; observables=nothing, measurement_er
         "DSGESolution is indeterminate or has no solution; cannot construct DSGE-VAR prior"))
     obs_arg = observables === nothing ? Symbol[] :
         (observables isa AbstractVector ? observables : [observables])
-    return abcd_representation(sol, obs_arg;
-                               measurement_error=measurement_error,
-                               reduction=reduction,
-                               tol=abcd_tol)
+    return to_abcd(sol, obs_arg;
+                   measurement_error=measurement_error,
+                   reduction=reduction,
+                   tol=abcd_tol)
 end
 
 function _dsgevar_to_abcd(sol::Union{PerturbationSolution,HADSGESolution};
@@ -330,17 +330,17 @@ function _dsgevar_to_abcd(sol::Union{PerturbationSolution,HADSGESolution};
                           reduction::Symbol=:predetermined, abcd_tol::Real=1e-10)
     obs_arg = observables === nothing ? Symbol[] :
         (observables isa AbstractVector ? observables : [observables])
-    return abcd_representation(sol, obs_arg;
-                               measurement_error=measurement_error,
-                               reduction=reduction,
-                               tol=abcd_tol)
+    return to_abcd(sol, obs_arg;
+                   measurement_error=measurement_error,
+                   reduction=reduction,
+                   tol=abcd_tol)
 end
 
 function _dsgevar_to_abcd(ss::StateSpaceModel; observables=nothing,
                           reduction::Symbol=:none, abcd_tol::Real=1e-10, kwargs...)
     obs_arg = observables === nothing ? Symbol[] :
         (observables isa AbstractVector ? observables : [observables])
-    return abcd_representation(ss, obs_arg; reduction=reduction, tol=abcd_tol)
+    return to_abcd(ss, obs_arg; reduction=reduction, tol=abcd_tol)
 end
 
 function _dsgevar_to_abcd(spec::_CompiledSpec; observables=nothing, measurement_error=nothing,
@@ -698,14 +698,14 @@ function dsge_var_prior(
 end
 
 # =============================================================================
-# Public API 2: dsge_var_logml & select_dsge_var_lambda
+# Public API 2: marginal_likelihood (DSGE-VAR) & select_dsge_var_lambda
 # =============================================================================
 
 """
-    dsge_var_logml(prior::DSGEVARPrior, Y::AbstractMatrix)
-    dsge_var_logml(sys_or_sol, Y::AbstractMatrix, p::Int, lambda::Real;
-                   observables=nothing, include_intercept::Bool=true,
-                   measurement_jitter::Real=1e-8)
+    marginal_likelihood(prior::DSGEVARPrior, Y::AbstractMatrix)
+    marginal_likelihood(sys_or_sol, Y::AbstractMatrix, p::Int, lambda::Real;
+                        observables=nothing, include_intercept::Bool=true,
+                        measurement_jitter::Real=1e-8)
 
 Compute the closed-form Normal-Inverse-Wishart log marginal likelihood ``\\log p_\\lambda(Y \\mid \\theta)``
 for a DSGE-VAR(``\\lambda``) model (Del Negro & Schorfheide 2004, eqs. 11–12):
@@ -730,7 +730,7 @@ When `isinf(lambda)`, returns the exact Gaussian VAR(``p``) log-likelihood evalu
 - Del Negro, M., & Schorfheide, F. (2004). Priors from General Equilibrium Models for VARs.
   *International Economic Review*, 45(2), 643–673.
 """
-function dsge_var_logml(prior::DSGEVARPrior{Tp}, Y::AbstractMatrix) where {Tp<:AbstractFloat}
+function marginal_likelihood(prior::DSGEVARPrior{Tp}, Y::AbstractMatrix) where {Tp<:AbstractFloat}
     T = promote_type(Tp, float(eltype(Y)))
     WT = promote_type(T, Float64)
     n = length(prior.obs_names)
@@ -750,7 +750,7 @@ function dsge_var_logml(prior::DSGEVARPrior{Tp}, Y::AbstractMatrix) where {Tp<:A
     return T(lml)
 end
 
-function dsge_var_logml(
+function marginal_likelihood(
     sys_or_sol::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,StateSpaceModel,_CompiledSpec},
     Y::AbstractMatrix,
     p::Int,
@@ -769,7 +769,7 @@ function dsge_var_logml(
                            observables=observables,
                            include_intercept=include_intercept,
                            measurement_jitter=measurement_jitter)
-    return dsge_var_logml(prior, Y)
+    return marginal_likelihood(prior, Y)
 end
 
 """
@@ -788,7 +788,7 @@ dogmatic DSGE limit ``\\lambda = \\infty``:
 
 where:
 - ``\\lambda`` balances empirical VAR flexibility against DSGE cross-equation restrictions
-- ``\\log p_\\lambda(Y \\mid \\theta)`` is evaluated by [`dsge_var_logml`](@ref)
+- ``\\log p_\\lambda(Y \\mid \\theta)`` is evaluated by [`marginal_likelihood`](@ref)
 
 # Arguments
 - `sol_or_sys`: `ABCDSystem`, `DSGESolution`, `PerturbationSolution`, `HADSGESolution`, `StateSpaceModel`, or `_CompiledSpec`
@@ -1052,7 +1052,7 @@ function _estimate_dsge_var_from_prior(prior::DSGEVARPrior, Y::AbstractMatrix;
         copy(prior.obs_names), copy(prior.shock_names),
     )
 
-    lml = logml_val === nothing ? dsge_var_logml(prior_T, Y) : T(logml_val)
+    lml = logml_val === nothing ? marginal_likelihood(prior_T, Y) : T(logml_val)
 
     B_draws = Array{T,3}(undef, n_draws, k, n)
     Sigma_draws = Array{T,3}(undef, n_draws, n, n)
@@ -1718,7 +1718,7 @@ end
 """
     irf(post::DSGEVARPosterior, horizon::Int;
         method::Symbol=:dsge_qr, quantiles::Vector{<:Real}=[0.16, 0.5, 0.84],
-        point_estimate::Symbol=:mean, shock_names=nothing, threaded::Bool=true,
+        central::Symbol=:mean, shock_names=nothing, threaded::Bool=true,
         normalize=nothing, shock_size=nothing, kwargs...) -> BayesianImpulseResponse
 
 Compute Bayesian impulse response functions from a [`DSGEVARPosterior`](@ref).
@@ -1730,7 +1730,7 @@ draws `post.B0_draws` directly. For any other identification scheme (`:cholesky`
 function irf(post::DSGEVARPosterior{T}, horizon::Int;
              method::Symbol=:dsge_qr,
              quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO,
-             point_estimate::Symbol=:mean,
+             central::Symbol=:mean,
              shock_names::Union{Nothing,Vector{String}}=nothing,
              threaded::Bool=true,
              normalize::Union{Nothing,Symbol}=nothing,
@@ -1738,12 +1738,12 @@ function irf(post::DSGEVARPosterior{T}, horizon::Int;
              kwargs...) where {T<:AbstractFloat}
     horizon >= 1 || throw(ArgumentError("horizon must be >= 1; got $horizon"))
     _validate_quantiles(quantiles)
-    point_estimate in (:mean, :median) || throw(ArgumentError(
-        "point_estimate must be :mean or :median; got :$point_estimate"))
+    central in (:mean, :median) || throw(ArgumentError(
+        "central must be :mean or :median; got :$central"))
 
     if method !== :dsge_qr
         return irf(_to_bvar_posterior(post), horizon;
-                   method=method, quantiles=quantiles, point_estimate=point_estimate,
+                   method=method, quantiles=quantiles, point_estimate=central,
                    shock_names=shock_names, threaded=threaded,
                    normalize=normalize, shock_size=shock_size, kwargs...)
     end
@@ -1798,7 +1798,7 @@ function irf(post::DSGEVARPosterior{T}, horizon::Int;
 
     q_vec = T.(quantiles)
     irf_q, irf_m = compute_posterior_quantiles(irfs_valid, q_vec;
-                                               threaded=threaded, central=point_estimate)
+                                               threaded=threaded, central=central)
 
     return BayesianImpulseResponse{T}(
         irf_q, irf_m, horizon, copy(post.varnames), snames, q_vec, irfs_valid,
@@ -1809,7 +1809,7 @@ end
 """
     fevd(post::DSGEVARPosterior, horizon::Int;
          method::Symbol=:dsge_qr, quantiles::Vector{<:Real}=[0.16, 0.5, 0.84],
-         point_estimate::Symbol=:mean, shock_names=nothing,
+         central::Symbol=:mean, shock_names=nothing,
          threaded::Bool=true, kwargs...) -> BayesianFEVD
 
 Compute Bayesian forecast error variance decomposition from a [`DSGEVARPosterior`](@ref).
@@ -1820,18 +1820,18 @@ For any other identification method, delegates to [`BVARPosterior`](@ref).
 function fevd(post::DSGEVARPosterior{T}, horizon::Int;
               method::Symbol=:dsge_qr,
               quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO,
-              point_estimate::Symbol=:mean,
+              central::Symbol=:mean,
               shock_names::Union{Nothing,Vector{String}}=nothing,
               threaded::Bool=true,
               kwargs...) where {T<:AbstractFloat}
     horizon >= 1 || throw(ArgumentError("horizon must be >= 1; got $horizon"))
     _validate_quantiles(quantiles)
-    point_estimate in (:mean, :median) || throw(ArgumentError(
-        "point_estimate must be :mean or :median; got :$point_estimate"))
+    central in (:mean, :median) || throw(ArgumentError(
+        "central must be :mean or :median; got :$central"))
 
     if method !== :dsge_qr
         return fevd(_to_bvar_posterior(post), horizon;
-                    method=method, quantiles=quantiles, point_estimate=point_estimate,
+                    method=method, quantiles=quantiles, point_estimate=central,
                     shock_names=shock_names, threaded=threaded, kwargs...)
     end
 
@@ -1879,7 +1879,7 @@ function fevd(post::DSGEVARPosterior{T}, horizon::Int;
 
     q_vec = T.(quantiles)
     fevd_q, fevd_m = compute_posterior_quantiles(fevds_valid, q_vec;
-                                                 threaded=threaded, central=point_estimate)
+                                                 threaded=threaded, central=central)
 
     return BayesianFEVD{T}(
         fevd_q, fevd_m, horizon, copy(post.varnames), snames, q_vec,
@@ -1890,7 +1890,7 @@ end
 """
     historical_decomposition(post::DSGEVARPosterior, horizon::Int=0;
                              method::Symbol=..., quantiles=[0.16, 0.5, 0.84],
-                             point_estimate::Symbol=:mean, shock_names=nothing,
+                             central::Symbol=:mean, shock_names=nothing,
                              seed=nothing, threaded::Bool=true, kwargs...) -> BayesianHistoricalDecomposition
 
 Compute Bayesian historical decomposition from a [`DSGEVARPosterior`](@ref).
@@ -1904,7 +1904,7 @@ function historical_decomposition(
     method::Symbol=(size(post.B0_draws, 3) == post.n ? :dsge_qr : :cholesky),
     data::AbstractMatrix=Matrix{T}(undef, 0, 0),
     quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO,
-    point_estimate::Symbol=:mean,
+    central::Symbol=:mean,
     shock_names::Union{Nothing,Vector{String}}=nothing,
     seed::Union{Integer,Nothing}=nothing,
     rng::AbstractRNG=Random.default_rng(),
@@ -1912,10 +1912,12 @@ function historical_decomposition(
     kwargs...,
 ) where {T<:AbstractFloat}
     _validate_quantiles(quantiles)
+    central in (:mean, :median) || throw(ArgumentError(
+        "central must be :mean or :median; got :$central"))
     if method !== :dsge_qr
         return historical_decomposition(_to_bvar_posterior(post), horizon;
                                         data=data, method=method, quantiles=quantiles,
-                                        point_estimate=point_estimate,
+                                        point_estimate=central,
                                         shock_names=shock_names, seed=seed, rng=rng,
                                         threaded=threaded, kwargs...)
     end
@@ -2000,7 +2002,7 @@ function historical_decomposition(
     initial_q = zeros(T, T_eff, n, nq)
     initial_m = zeros(T, T_eff, n)
     shocks_m = zeros(T, T_eff, n)
-    _central = point_estimate == :median ? median : mean
+    _central = central == :median ? median : mean
 
     function _reduce_dsgevar_hd_t!(t::Int)
         @inbounds for i in 1:n
@@ -2041,7 +2043,7 @@ end
 
 """
     forecast(post::DSGEVARPosterior, h::Int;
-             reps=nothing, conf_level::Real=DEFAULT_CI_MACRO, point_estimate::Symbol=:mean,
+             n_draws=nothing, conf_level::Real=DEFAULT_CI_MACRO, central::Symbol=:mean,
              store_draws::Bool=false, rng::AbstractRNG=Random.default_rng(),
              seed::Union{Integer,Nothing}=nothing) -> BVARForecast
 
@@ -2051,7 +2053,7 @@ Compute out-of-sample forecasts with posterior credible intervals (default 68%) 
 function forecast(post::DSGEVARPosterior{T}, h::Int;
                   n_draws::Union{Nothing,Int}=nothing,
                   conf_level::Real=DEFAULT_CI_MACRO,
-                  point_estimate::Symbol=:mean,
+                  central::Symbol=:mean,
                   store_draws::Bool=false,
                   rng::AbstractRNG=Random.default_rng(),
                   seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
@@ -2059,7 +2061,7 @@ function forecast(post::DSGEVARPosterior{T}, h::Int;
     _validate_conf_level(conf_level)
     return forecast(_to_bvar_posterior(post), h;
                     n_draws=n_draws, conf_level=conf_level,
-                    point_estimate=point_estimate,
+                    point_estimate=central,
                     store_draws=store_draws, rng=rng)
 end
 

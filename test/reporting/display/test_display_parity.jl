@@ -180,7 +180,7 @@ function _build_parity_matrix()
     )
     rule_cf = rate_peg_rule(H_cf; outcomes=[:infl, :ygap], instruments=[:rate])
     pc_m = MacroEconometricModels._suppress_warnings() do
-        policy_counterfactual(base_cf, ce_cf, rule_cf)
+        counterfactual_rule(base_cf, ce_cf, rule_cf)
     end
 
     return [

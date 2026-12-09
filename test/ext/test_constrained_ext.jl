@@ -101,10 +101,10 @@ end
     shocks = zeros(20, 1)
     shocks[1, 1] = -1.0
 
-    pf_unc = solve(ss; method=:perfect_foresight, T_periods=20, shock_path=shocks)
+    pf_unc = solve(ss; method=:perfect_foresight, n_periods=20, shock_path=shocks)
     @test pf_unc.converged
 
-    pf_con = solve(ss; method=:perfect_foresight, T_periods=20, shock_path=shocks,
+    pf_con = solve(ss; method=:perfect_foresight, n_periods=20, shock_path=shocks,
                    constraints=[variable_bound(:y, lower=-5.0)], solver=:ipopt)
     @test pf_con isa PerfectForesightPath
     @test pf_con.converged
@@ -115,7 +115,7 @@ end
 
     shocks2 = zeros(20, 1)
     shocks2[1, 1] = 2.0
-    pf_upper = solve(ss; method=:perfect_foresight, T_periods=20, shock_path=shocks2,
+    pf_upper = solve(ss; method=:perfect_foresight, n_periods=20, shock_path=shocks2,
                      constraints=[variable_bound(:y, upper=5.0)], solver=:ipopt)
     @test pf_upper isa PerfectForesightPath
     @test pf_upper.converged
@@ -134,7 +134,7 @@ end
 
     shocks = zeros(10, 1)
     shocks[1, 1] = -3.0
-    pf = solve(ss; method=:perfect_foresight, T_periods=10, shock_path=shocks,
+    pf = solve(ss; method=:perfect_foresight, n_periods=10, shock_path=shocks,
                constraints=[variable_bound(:y, lower=0.0)], solver=:ipopt)
     @test pf isa PerfectForesightPath
     @test !pf.converged
@@ -168,9 +168,9 @@ end
 
     shocks = zeros(20, 1)
     shocks[1, 1] = 1.0
-    pf = solve(ss; method=:perfect_foresight, T_periods=20, shock_path=shocks,
+    pf = solve(ss; method=:perfect_foresight, n_periods=20, shock_path=shocks,
                constraints=[nlc_nb], solver=:ipopt)
-    pf_mad = solve(ss; method=:perfect_foresight, T_periods=20, shock_path=shocks,
+    pf_mad = solve(ss; method=:perfect_foresight, n_periods=20, shock_path=shocks,
                    constraints=[nlc_nb])
     @test pf isa PerfectForesightPath
     @test pf.converged
@@ -208,7 +208,7 @@ end
             nlc = nonlinear_constraint(
                 (y, y_lag, y_lead, e, theta) -> y[1] - 5.0;
                 label="cap_y")
-            pf = solve(ss; method=:perfect_foresight, T_periods=10,
+            pf = solve(ss; method=:perfect_foresight, n_periods=10,
                        shock_path=shocks,
                        constraints=[variable_bound(:y, lower=-1.0), nlc])
             @test pf isa PerfectForesightPath
@@ -222,7 +222,7 @@ end
             ss = steady_state(econ)
             shocks = zeros(15, 1)
             shocks[1, 1] = 3.0
-            pf = solve(ss; method=:perfect_foresight, T_periods=15,
+            pf = solve(ss; method=:perfect_foresight, n_periods=15,
                        shock_path=shocks,
                        constraints=[variable_bound(:y, upper=5.0)])
             @test pf isa PerfectForesightPath
@@ -272,8 +272,8 @@ end
 
     shocks = zeros(20, 1)
     shocks[1, 1] = -1.0
-    pf_unc = solve(ss; method=:perfect_foresight, T_periods=20, shock_path=shocks)
-    pf_mcp = solve(ss; method=:perfect_foresight, T_periods=20, shock_path=shocks,
+    pf_unc = solve(ss; method=:perfect_foresight, n_periods=20, shock_path=shocks)
+    pf_mcp = solve(ss; method=:perfect_foresight, n_periods=20, shock_path=shocks,
                    constraints=[variable_bound(:y, lower=-5.0)], solver=:path)
     @test pf_mcp isa PerfectForesightPath
     @test pf_mcp.converged
@@ -281,10 +281,10 @@ end
 
     shocks_big = zeros(30, 1)
     shocks_big[1, 1] = -3.0
-    pf_unc2 = solve(ss; method=:perfect_foresight, T_periods=30, shock_path=shocks_big)
+    pf_unc2 = solve(ss; method=:perfect_foresight, n_periods=30, shock_path=shocks_big)
     @test minimum(pf_unc2.path[:, 1]) < -0.5
 
-    pf_zlb = solve(ss; method=:perfect_foresight, T_periods=30, shock_path=shocks_big,
+    pf_zlb = solve(ss; method=:perfect_foresight, n_periods=30, shock_path=shocks_big,
                    constraints=[variable_bound(:y, lower=0.0)], solver=:path)
     @test pf_zlb isa PerfectForesightPath
     @test pf_zlb.converged
@@ -295,7 +295,7 @@ end
 
     shocks_pos = zeros(20, 1)
     shocks_pos[1, 1] = 3.0
-    pf_cap = solve(ss; method=:perfect_foresight, T_periods=20, shock_path=shocks_pos,
+    pf_cap = solve(ss; method=:perfect_foresight, n_periods=20, shock_path=shocks_pos,
                    constraints=[variable_bound(:y, upper=0.5)], solver=:path)
     @test pf_cap isa PerfectForesightPath
     @test pf_cap.converged
@@ -319,7 +319,7 @@ end
 
     shocks = zeros(10, 1)
     @test_throws ArgumentError solve(ss; method=:perfect_foresight,
-        T_periods=10, shock_path=shocks, constraints=mixed, solver=:path)
+        n_periods=10, shock_path=shocks, constraints=mixed, solver=:path)
 end
 
 @testset "PATH Extension coverage" begin
@@ -348,7 +348,7 @@ end
             ss = steady_state(econ)
             shocks = zeros(1, 1)
             shocks[1, 1] = 0.5
-            pf = solve(ss; method=:perfect_foresight, T_periods=1,
+            pf = solve(ss; method=:perfect_foresight, n_periods=1,
                        shock_path=shocks,
                        constraints=[variable_bound(:y, lower=-5.0)],
                        solver=:path)
@@ -363,7 +363,7 @@ end
             ss = steady_state(econ)
             shocks = zeros(10, 1)
             shocks[1, 1] = 3.0
-            pf = solve(ss; method=:perfect_foresight, T_periods=10,
+            pf = solve(ss; method=:perfect_foresight, n_periods=10,
                        shock_path=shocks,
                        constraints=[variable_bound(:y, upper=0.5)],
                        solver=:path)
@@ -395,9 +395,9 @@ if _nlsolve_available
         ss = steady_state(econ)
         shocks = zeros(30, 1)
         shocks[1, 1] = 1.0
-        pf_alg = solve(ss; method=:perfect_foresight, T_periods=30, shock_path=shocks,
+        pf_alg = solve(ss; method=:perfect_foresight, n_periods=30, shock_path=shocks,
                        algorithm=NonlinearSolve.NewtonRaphson())
-        pf_sym = solve(ss; method=:perfect_foresight, T_periods=30, shock_path=shocks,
+        pf_sym = solve(ss; method=:perfect_foresight, n_periods=30, shock_path=shocks,
                        solver=:nonlinearsolve)
         @test pf_alg isa PerfectForesightPath{Float64}
         @test pf_alg.converged
@@ -416,7 +416,7 @@ if _nlsolve_available
 
             shocks = zeros(20, 1)
             shocks[1, 1] = -3.0
-            pf = solve(ss; method=:perfect_foresight, T_periods=20, shock_path=shocks,
+            pf = solve(ss; method=:perfect_foresight, n_periods=20, shock_path=shocks,
                        constraints=[variable_bound(:y, lower=0.0)], solver=:nonlinearsolve)
             @test pf.converged
             @test all(pf.path[:, 1] .>= -1e-4)

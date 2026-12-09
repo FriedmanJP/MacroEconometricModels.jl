@@ -126,7 +126,7 @@ function historical_decomposition(sol::DSGESolution{T}, data::AbstractMatrix,
     # =========================================================================
     # Step 3: Run Kalman smoother to get smoothed shocks
     # =========================================================================
-    smoother_result = dsge_smoother(ss, data_dev)
+    smoother_result = _dsge_smoother_core(ss, data_dev)
     # smoothed_shocks is n_shocks × T_obs
     smoothed_shocks = smoother_result.smoothed_shocks
 
@@ -234,8 +234,8 @@ Contribution of shock j = baseline - counterfactual_without_j.
 - `states::Symbol=:observables`: Decompose `:observables` (default) or `:all` states
 - `measurement_error`: Vector of measurement error std devs, `:auto` (per-observable,
   10% of each series' variance), or `nothing` for zero ME (requires `n_obs ≤ n_shocks`)
-- `N::Int=1000`: Number of forward particles for the smoother
-- `N_back::Int=100`: Number of backward trajectories for the smoother
+- `n_particles::Int=1000`: Number of forward particles for the smoother
+- `n_back::Int=100`: Number of backward trajectories for the smoother
 - `rng::AbstractRNG`: Random number generator
 - `threaded::Bool=true`: Parallelize the backward simulation pass of the particle smoother
 
@@ -246,7 +246,7 @@ function historical_decomposition(sol::PerturbationSolution{T}, data::AbstractMa
                                    observables::Vector{Symbol};
                                    states::Symbol=:observables,
                                    measurement_error=nothing,
-                                   N::Int=1000, N_back::Int=100,
+                                   n_particles::Int=1000, n_back::Int=100,
                                    rng::AbstractRNG=Random.default_rng(),
                                    seed::Union{Integer,Nothing}=nothing,
                                    threaded::Bool=true) where {T<:AbstractFloat}
@@ -284,8 +284,8 @@ function historical_decomposition(sol::PerturbationSolution{T}, data::AbstractMa
     # =========================================================================
     # Step 3: Run particle smoother to get smoothed shocks
     # =========================================================================
-    smoother_result = dsge_particle_smoother(nss, data_dev; N=N, N_back=N_back,
-                                              rng=rng, threaded=threaded)
+    smoother_result = _dsge_particle_smoother_core(nss, data_dev; n_particles=n_particles, n_back=n_back,
+                                                   rng=rng, threaded=threaded)
     # smoothed_shocks is n_shocks × T_obs
     shocks_mat = Matrix{T}(smoother_result.smoothed_shocks')  # T_obs × n_shocks
 

@@ -77,7 +77,7 @@ smoothing constant common to both) and `foc_norm` — the norm of the MW
 optimality condition `Σᵢ Θ_x'W_x·x_cf (+ z-terms)`, ≈ 0 at the optimum ("IRFs
 ⊥ optimal forecasts", eq. 26). By certainty equivalence this projection on
 expected paths solves the stochastic LQ problem. Draw propagation as in
-[`policy_counterfactual`](@ref).
+[`counterfactual_rule`](@ref).
 """
 function optimal_policy(base::BaselinePath{T}, ce::PolicyCausalEffects{T},
                         loss::PolicyLoss{T};
@@ -220,7 +220,7 @@ can enforce —
 
 `Σᵢ (Θ_x[i]'W_x[i])·xᵢ + Σₖ (Θ_z[k]'W_z[k])·zₖ = Σₖ Θ_z[k]'·wedge_k`.
 
-Handing this rule to [`policy_counterfactual`](@ref) with the same
+Handing this rule to [`counterfactual_rule`](@ref) with the same
 `(base, ce)` reproduces the `optimal_policy` paths — the MW "optimal policy is
 itself a rule" circle, asserted end-to-end in the CF-23 oracle suite.
 """

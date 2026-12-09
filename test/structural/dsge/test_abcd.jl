@@ -127,7 +127,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         sol_fv = solve(spec_fv; method=:gensys)
         @test is_determined(sol_fv)
 
-        abcd = abcd_representation(sol_fv, [:y_m_c])
+        abcd = to_abcd(sol_fv, [:y_m_c])
         @test nstates(abcd) == 1
         @test nobservables(abcd) == 1
         @test nshocks(abcd) == 1
@@ -153,7 +153,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
             end
         end
         sol_surplus = solve(spec_surplus; method=:gensys)
-        abcd_surplus = abcd_representation(sol_surplus, [:surplus])
+        abcd_surplus = to_abcd(sol_surplus, [:surplus])
         @test nstates(abcd_surplus) == 1
         @test abcd_surplus.state_names == ["c"]
         @test abcd_surplus.A ≈ [1.0;;] atol=1e-10
@@ -167,18 +167,18 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         @test ir_abcd.values[:, 1, 1] ≈ ir_sol.values[:, 3, 1] atol=1e-12
 
         # All-variable ABCD parity (IRF and FEVD) and String/Int selectors
-        abcd_all = abcd_representation(sol_fv)
+        abcd_all = to_abcd(sol_fv)
         @test nobservables(abcd_all) == 3
         @test irf(abcd_all, 8).values ≈ ir_sol.values atol=1e-12
         @test fevd(abcd_all, 8).proportions ≈ fevd(sol_fv, 8).proportions atol=1e-12
 
-        abcd_str = abcd_representation(sol_fv, ["y_m_c"])
-        abcd_int = abcd_representation(sol_fv, [3])
+        abcd_str = to_abcd(sol_fv, ["y_m_c"])
+        abcd_int = to_abcd(sol_fv, [3])
         @test abcd_str.A ≈ abcd.A
         @test abcd_int.C ≈ abcd.C
 
         # reduction=:none preserves all 3 states
-        abcd_none = abcd_representation(sol_fv, [:y_m_c]; reduction=:none)
+        abcd_none = to_abcd(sol_fv, [:y_m_c]; reduction=:none)
         @test nstates(abcd_none) == 3
         @test irf(abcd_none, 8).values ≈ ir_abcd.values atol=1e-12
 
@@ -204,7 +204,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         sol_lin = solve(spec_lin; method=:gensys)
         @test is_determined(sol_lin)
 
-        abcd_lin = abcd_representation(sol_lin, [:dy, :y])
+        abcd_lin = to_abcd(sol_lin, [:dy, :y])
         @test nstates(abcd_lin) == 2  # y and a have nonzero G1 columns; dy does not
         @test nobservables(abcd_lin) == 2
         @test irf(abcd_lin, 12).values ≈ irf(sol_lin, 12).values[:, [2, 1], :] atol=1e-12
@@ -216,7 +216,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         @test eff_ss_abcd ≈ eff_ss_sol atol=1e-10
 
         # Minimal reduction removes duplicate/redundant state a!
-        abcd_lin_min = abcd_representation(sol_lin, [:dy, :y]; reduction=:minimal)
+        abcd_lin_min = to_abcd(sol_lin, [:dy, :y]; reduction=:minimal)
         @test nstates(abcd_lin_min) == 1
         @test irf(abcd_lin_min, 12).values ≈ irf(abcd_lin, 12).values atol=1e-10
         @test analytical_moments(abcd_lin_min; lags=2, format=:matrices) ≈
@@ -232,7 +232,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
             end
         end
         sol_fwd = solve(spec_fwd; method=:gensys)
-        abcd_fwd = abcd_representation(sol_fwd)
+        abcd_fwd = to_abcd(sol_fwd)
         @test nstates(abcd_fwd) == 1
         eff_fwd = (abcd_fwd.d_obs + abcd_fwd.C * ((I - abcd_fwd.A) \ abcd_fwd.c_state))[1]
         @test eff_fwd ≈ ((I - sol_fwd.G1) \ sol_fwd.C_sol)[1] atol=1e-12
@@ -259,8 +259,8 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         sol_nk3 = solve(spec_nk3; method=:gensys)
         psol_nk3 = perturbation_solver(spec_nk3; order=1)
 
-        abcd_d3 = abcd_representation(sol_nk3)
-        abcd_p3 = abcd_representation(psol_nk3)
+        abcd_d3 = to_abcd(sol_nk3)
+        abcd_p3 = to_abcd(psol_nk3)
         @test nstates(abcd_d3) == 0
         @test nstates(abcd_p3) == 0
         @test is_stable(abcd_d3) == true
@@ -284,8 +284,8 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         sol_nk = solve(spec_nk; method=:gensys)
         psol_nk = perturbation_solver(spec_nk; order=1)
 
-        abcd_dsge = abcd_representation(sol_nk)
-        abcd_pert = abcd_representation(psol_nk)
+        abcd_dsge = to_abcd(sol_nk)
+        abcd_pert = to_abcd(psol_nk)
         @test nstates(abcd_dsge) == 2
         @test nstates(abcd_pert) == 2
         @test nobservables(abcd_dsge) == 4
@@ -299,12 +299,12 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         @test analytical_moments(abcd_pert; lags=1:3) ≈ analytical_moments(psol_nk; lags=1:3) atol=1e-9
 
         # Subset observables & reduction=:none on PerturbationSolution
-        abcd_sub = abcd_representation(psol_nk, [:y, :pi_v])
+        abcd_sub = to_abcd(psol_nk, [:y, :pi_v])
         @test nobservables(abcd_sub) == 2
         @test abcd_sub.obs_names == ["y", "pi_v"]
         @test irf(abcd_sub, 10).values ≈ irf(psol_nk, 10).values[:, 1:2, :] atol=1e-10
 
-        abcd_pert_none = abcd_representation(psol_nk; reduction=:none)
+        abcd_pert_none = to_abcd(psol_nk; reduction=:none)
         @test nstates(abcd_pert_none) == 4
         @test irf(abcd_pert_none, 10).values ≈ irf(psol_nk, 10).values atol=1e-10
 
@@ -320,8 +320,8 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         end)
         sol_aug = solve(spec_aug; method=:gensys)
         psol_aug = perturbation_solver(spec_aug; order=1)
-        abcd_aug_d = abcd_representation(sol_aug)
-        abcd_aug_p = abcd_representation(psol_aug)
+        abcd_aug_d = to_abcd(sol_aug)
+        abcd_aug_p = to_abcd(psol_aug)
         @test abcd_aug_d.obs_names == ["y", "c"]
         @test abcd_aug_p.obs_names == ["y", "c"]
         @test irf(abcd_aug_d, 10).values ≈ irf(sol_aug, 10).values atol=1e-10
@@ -336,10 +336,10 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         ha_ss = compute_steady_state(ha_spec; max_iter=100, tol=1e-4)
         ha_sol = solve(ha_spec; method=:ssj, ss=ha_ss, T_horizon=50, n_reduced=10)
 
-        abcd_ha = abcd_representation(ha_sol)
+        abcd_ha = to_abcd(ha_sol)
         @test abcd_ha isa ABCDSystem{Float64}
         @test abcd_ha.obs_names == ["K", "r", "w", "Y"]
-        abcd_ha_K = abcd_representation(ha_sol, [:K])
+        abcd_ha_K = to_abcd(ha_sol, [:K])
         @test abcd_ha_K.obs_names == ["K"]
         @test is_square(abcd_ha_K) == true
         @test nstates(abcd_ha) == size(ha_sol.linear_solution.G1, 1)
@@ -350,18 +350,18 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         @test fevd(abcd_ha, 20).proportions ≈ fevd(ha_sol, 20).proportions atol=1e-12
 
         # Minimal reduction on HA system preserves IRF
-        abcd_ha_min = abcd_representation(ha_sol; reduction=:minimal, tol=1e-12)
+        abcd_ha_min = to_abcd(ha_sol; reduction=:minimal, tol=1e-12)
         @test nstates(abcd_ha_min) <= nstates(abcd_ha)
         @test irf(abcd_ha_min, 20).values ≈ ir_ha.values atol=1e-8
 
         # Measurement error on HA system
-        abcd_ha_me = abcd_representation(ha_sol, [:K]; measurement_error=[0.02])
+        abcd_ha_me = to_abcd(ha_sol, [:K]; measurement_error=[0.02])
         @test nshocks(abcd_ha_me) == 2
         @test abcd_ha_me.shock_names[end] == "me_K"
         @test abcd_ha_me.D[1, 2] ≈ 0.02
 
         # Fallback to linear_solution.spec.endog symbols
-        abcd_ha_red = abcd_representation(ha_sol, [:x_1, :x_2])
+        abcd_ha_red = to_abcd(ha_sol, [:x_1, :x_2])
         @test abcd_ha_red.obs_names == ["x_1", "x_2"]
         @test irf(abcd_ha_red, 10).values ≈ irf(ha_sol.linear_solution, 10).values[:, 1:2, :] atol=1e-12
 
@@ -379,7 +379,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         C_syn = [0.7 1.0]
         D_syn = [0.2;;]
         ha_syn = HADSGESolution{Float64}(ha_ss, lsol_syn, :ssj, ha_spec, Matrix{Float64}(I, 2, 2), 2, 2, 1.0, nothing, C_syn, D_syn)
-        abcd_syn = abcd_representation(ha_syn)
+        abcd_syn = to_abcd(ha_syn)
         @test irf(abcd_syn, 8).values ≈ irf(ha_syn, 8).values atol=1e-12
     end
 
@@ -397,7 +397,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         d_vec = [1.5, -0.5]
         ss_uncorr = StateSpaceModel(Z, H, Tt, Q; d=d_vec, c=c_vec, R=R)
 
-        abcd_u = abcd_representation(ss_uncorr)
+        abcd_u = to_abcd(ss_uncorr)
         @test abcd_u.A ≈ Tt atol=1e-12
         @test abcd_u.C ≈ Z atol=1e-12
         @test abcd_u.c_state ≈ c_vec atol=1e-12
@@ -432,7 +432,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         d_c = [0.5, -0.3]
 
         ss_corr = StateSpaceModel(Z_c, H_c, Tt_c, Q_c; d=d_c, c=c_c, R=R_c, G=G_c)
-        abcd_c = abcd_representation(ss_corr)
+        abcd_c = to_abcd(ss_corr)
         @test abcd_c.A ≈ Tt_c atol=1e-12
         @test abcd_c.C ≈ Z_c atol=1e-12
         @test abcd_c.c_state ≈ c_c atol=1e-12
@@ -451,26 +451,26 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         @test moms_c[3] ≈ G2_c_true atol=1e-11
 
         # Subset observables on StateSpaceModel
-        abcd_c_sub = abcd_representation(ss_corr, [:obs_2])
+        abcd_c_sub = to_abcd(ss_corr, [:obs_2])
         @test nobservables(abcd_c_sub) == 1
         @test abcd_c_sub.obs_names == ["obs_2"]
         @test abcd_c_sub.D * abcd_c_sub.D' ≈ H_c[2:2, 2:2] atol=1e-11
         @test abcd_c_sub.B * abcd_c_sub.D' ≈ (R_c * G_c)[:, 2:2] atol=1e-11
 
         # Minimal reduction on StateSpaceModel
-        abcd_c_min = abcd_representation(ss_corr; reduction=:minimal)
+        abcd_c_min = to_abcd(ss_corr; reduction=:minimal)
         @test analytical_moments(abcd_c_min; lags=2, format=:matrices) ≈ moms_c atol=1e-10
 
         # Predetermined reduction on StateSpaceModel keeps lag-1 Z-active state and drops dead state
         ss_pred = StateSpaceModel([1.0 0.5 0.0], [0.05;;], [0.8 0.0 0.0; 0.0 0.0 0.0; 0.0 0.0 0.0], [1.0 0.0; 0.0 1.0];
                                   R=[1.0 0.0; 0.0 1.0; 0.0 0.0])
-        abcd_pred = abcd_representation(ss_pred; reduction=:predetermined)
+        abcd_pred = to_abcd(ss_pred; reduction=:predetermined)
         @test nstates(abcd_pred) == 2
         @test abcd_pred.state_names == ["x_1", "x_2"]
 
         # Non-PSD joint covariance raises ArgumentError
         ss_bad = StateSpaceModel([1.0;;], [0.01;;], [0.5;;], [0.01;;]; G=[1.0;;])
-        @test_throws ArgumentError abcd_representation(ss_bad)
+        @test_throws ArgumentError to_abcd(ss_bad)
     end
 
     # =========================================================================
@@ -559,12 +559,12 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         sol_nk = solve(spec_nk; method=:gensys)
         psol_nk = perturbation_solver(spec_nk; order=1)
 
-        abcd_base = abcd_representation(sol_nk, [:y, :pi_v])
+        abcd_base = to_abcd(sol_nk, [:y, :pi_v])
         m0_base = analytical_moments(abcd_base; lags=2, format=:matrices)
 
         # Vector SDs
         me_vec = [0.05, 0.12]
-        abcd_me_vec = abcd_representation(sol_nk, [:y, :pi_v]; measurement_error=me_vec)
+        abcd_me_vec = to_abcd(sol_nk, [:y, :pi_v]; measurement_error=me_vec)
         @test nshocks(abcd_me_vec) == 3
         @test abcd_me_vec.shock_names == ["eps_y", "me_y", "me_pi_v"]
         @test all(iszero, abcd_me_vec.B[:, 2:3])
@@ -576,7 +576,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
 
         # Correlated k × k measurement error covariance matrix
         me_cov = [0.04 0.015; 0.015 0.09]
-        abcd_me_mat = abcd_representation(psol_nk, [:y, :pi_v]; measurement_error=me_cov)
+        abcd_me_mat = to_abcd(psol_nk, [:y, :pi_v]; measurement_error=me_cov)
         @test nshocks(abcd_me_mat) == 3
         @test abcd_me_mat.shock_names == ["eps_y", "me_y", "me_pi_v"]
         @test abcd_me_mat.D[:, 2:3] * abcd_me_mat.D[:, 2:3]' ≈ me_cov atol=1e-12
@@ -584,11 +584,11 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         @test m0_mat[1] ≈ m0_base[1] + me_cov atol=1e-10
 
         # Validation checks
-        @test_throws ArgumentError abcd_representation(sol_nk, [:y, :pi_v]; measurement_error=[0.1])
-        @test_throws ArgumentError abcd_representation(sol_nk, [:y, :pi_v]; measurement_error=[-0.1, 0.1])
-        @test_throws ArgumentError abcd_representation(sol_nk, [:y, :pi_v]; measurement_error=ones(3, 3))
-        @test_throws ArgumentError abcd_representation(sol_nk, [:y, :pi_v]; measurement_error=[0.1 0.5; 0.0 0.1])
-        @test_throws ArgumentError abcd_representation(sol_nk, [:y, :pi_v]; measurement_error=:auto)
+        @test_throws ArgumentError to_abcd(sol_nk, [:y, :pi_v]; measurement_error=[0.1])
+        @test_throws ArgumentError to_abcd(sol_nk, [:y, :pi_v]; measurement_error=[-0.1, 0.1])
+        @test_throws ArgumentError to_abcd(sol_nk, [:y, :pi_v]; measurement_error=ones(3, 3))
+        @test_throws ArgumentError to_abcd(sol_nk, [:y, :pi_v]; measurement_error=[0.1 0.5; 0.0 0.1])
+        @test_throws ArgumentError to_abcd(sol_nk, [:y, :pi_v]; measurement_error=:auto)
     end
 
     # =========================================================================
@@ -652,8 +652,8 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         )
         sol32 = solve(spec32; method=:gensys)
         psol32 = perturbation_solver(spec32; order=1)
-        abcd_d32 = abcd_representation(sol32)
-        abcd_p32 = abcd_representation(psol32)
+        abcd_d32 = to_abcd(sol32)
+        abcd_p32 = to_abcd(psol32)
         @test abcd_d32 isa ABCDSystem{Float32}
         @test abcd_p32 isa ABCDSystem{Float32}
         @test irf(abcd_d32, 8).values ≈ irf(sol32, 8).values atol=1e-5
@@ -661,15 +661,15 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
 
         ss32 = StateSpaceModel(Float32[1.0 0.0], Float32[0.1;;], Float32[0.8 0.0; 0.0 0.5], Float32[0.2;;];
                                R=Float32[1.0; 0.0;;])
-        abcd_ss32 = abcd_representation(ss32)
+        abcd_ss32 = to_abcd(ss32)
         @test abcd_ss32 isa ABCDSystem{Float32}
 
         # Error handling
-        @test_throws ArgumentError abcd_representation(sol32, [:nonexistent])
-        @test_throws BoundsError abcd_representation(sol32, [99])
-        @test_throws ArgumentError abcd_representation(sol32, [:y]; reduction=:invalid)
-        @test_throws ArgumentError abcd_representation(psol32, [:y]; reduction=:invalid)
-        @test_throws ArgumentError abcd_representation(ss32; reduction=:invalid)
+        @test_throws ArgumentError to_abcd(sol32, [:nonexistent])
+        @test_throws BoundsError to_abcd(sol32, [99])
+        @test_throws ArgumentError to_abcd(sol32, [:y]; reduction=:invalid)
+        @test_throws ArgumentError to_abcd(psol32, [:y]; reduction=:invalid)
+        @test_throws ArgumentError to_abcd(ss32; reduction=:invalid)
         @test_throws ArgumentError irf(sys, 0)
         @test_throws ArgumentError fevd(sys, 0)
         @test_throws ArgumentError analytical_moments(sys; lags=-1)
@@ -697,7 +697,7 @@ end
         sol_fv = solve(spec_fv; method=:gensys)
 
         # (a) Observable = y_m_c (saving): M = [1.2], non-invertible!
-        res_ymc = poor_mans_invertibility(sol_fv, [:y_m_c])
+        res_ymc = check_invertibility(sol_fv, [:y_m_c])
         @test res_ymc isa InvertibilityResult{Float64}
         @test res_ymc isa MEM.StatsAPI.HypothesisTest
         @test res_ymc.status === :non_invertible_zeros
@@ -715,7 +715,7 @@ end
         @test MEM.StatsAPI.pvalue(res_ymc) == 0.0
 
         # (b) Observable = c (consumption): M = [0.0], exact AR(1) random walk!
-        res_c = poor_mans_invertibility(sol_fv, [:c]; max_var_lags=10)
+        res_c = check_invertibility(sol_fv, [:c]; max_var_lags=10)
         @test res_c.status === :invertible
         @test res_c.invertible
         @test is_invertible(res_c)
@@ -732,14 +732,14 @@ end
         @test MEM.StatsAPI.pvalue(res_c) == 1.0
 
         # (c) Observable = y (white noise) with minimal reduction -> 0 states, invertible
-        res_y_min = poor_mans_invertibility(sol_fv, [:y]; reduction=:minimal)
+        res_y_min = check_invertibility(sol_fv, [:y]; reduction=:minimal)
         @test res_y_min.status === :invertible
         @test res_y_min.invertible
         @test res_y_min.n_states == 0
         @test res_y_min.max_modulus == 0.0
 
         # (d) Tall pair [:c, :y_m_c] (k=2, m=1): observable c_t kills the zero -> invertible_tall!
-        res_tall = poor_mans_invertibility(sol_fv, [:c, :y_m_c])
+        res_tall = check_invertibility(sol_fv, [:c, :y_m_c])
         @test res_tall.status === :invertible_tall
         @test res_tall.invertible
         @test is_invertible(sol_fv, [:c, :y_m_c])
@@ -755,7 +755,7 @@ end
     @testset "Square ARMA(1,1) VAR(∞) parity and borderline unit circle" begin
         # y_{t+1} = (1 + 0.4L)/(1 - 0.7L) w_{t+1} => x_{t+1} = 0.7 x_t + w_{t+1}, y_{t+1} = 1.1 x_t + w_{t+1}
         sys_arma = ABCDSystem([0.7;;], [1.0;;], [1.1;;], [1.0;;])
-        res_arma = poor_mans_invertibility(sys_arma; max_var_lags=15)
+        res_arma = check_invertibility(sys_arma; max_var_lags=15)
         @test res_arma.status === :invertible
         @test res_arma.invertible
         @test res_arma.M ≈ [-0.4;;] atol=1e-12
@@ -770,14 +770,14 @@ end
         C_cx = [0.2 0.1; -0.1 0.2]
         D_cx = [1.0 0.0; 0.0 1.0]
         sys_cx = ABCDSystem(A_cx, B_cx, C_cx, D_cx)
-        res_cx = poor_mans_invertibility(sys_cx; max_var_lags=5)
+        res_cx = check_invertibility(sys_cx; max_var_lags=5)
         @test res_cx.status === :invertible
         @test !all(iszero, res_cx.zero_im)
         @test res_cx.eigenvalues ≈ eigvals(A_cx - B_cx * inv(D_cx) * C_cx) atol=1e-12
 
         # Over-differenced MA(1): y_{t+1} = w_{t+1} - w_t => M = [1.0], unit circle
         sys_uc = ABCDSystem([0.0;;], [1.0;;], [-1.0;;], [1.0;;])
-        res_uc = poor_mans_invertibility(sys_uc)
+        res_uc = check_invertibility(sys_uc)
         @test res_uc.status === :borderline_unit_circle
         @test !res_uc.invertible
         @test res_uc.max_modulus ≈ 1.0 atol=1e-12
@@ -791,7 +791,7 @@ end
     @testset "Underdetermined (k < m) and singular D / news shocks" begin
         # Wide system k = 1 < m = 2
         sys_wide = ABCDSystem([0.5;;], [1.0 0.5], [1.0;;], [1.0 0.5])
-        res_wide = poor_mans_invertibility(sys_wide)
+        res_wide = check_invertibility(sys_wide)
         @test res_wide.status === :non_invertible_underdetermined
         @test !res_wide.invertible
         @test isnan(res_wide.max_modulus)
@@ -801,7 +801,7 @@ end
 
         # Pure delayed news shock (GMR 2020 eq. 2.10 root at L = 0): y_{t+1} = w_t
         sys_delay1 = ABCDSystem([0.0;;], [1.0;;], [1.0;;], [0.0;;])
-        res_d1 = poor_mans_invertibility(sys_delay1)
+        res_d1 = check_invertibility(sys_delay1)
         @test res_d1.status === :non_invertible_singular_D
         @test !res_d1.invertible
         @test res_d1.rank_D == 0
@@ -815,7 +815,7 @@ end
         C_d2 = [1.0 -0.5]
         D_d2 = [0.0;;]
         sys_d2 = ABCDSystem(A_d2, B_d2, C_d2, D_d2)
-        res_d2 = poor_mans_invertibility(sys_d2)
+        res_d2 = check_invertibility(sys_d2)
         @test res_d2.status === :non_invertible_singular_D
         @test !res_d2.invertible
         @test res_d2.n_infinite_zeros == 1
@@ -825,7 +825,7 @@ end
 
         # Delayed news shock with unstable finite zero: y_{t+1} = w_t - 1.4 w_{t-1}
         sys_d2u = ABCDSystem(A_d2, B_d2, [1.0 -1.4], D_d2)
-        res_d2u = poor_mans_invertibility(sys_d2u)
+        res_d2u = check_invertibility(sys_d2u)
         @test res_d2u.status === :non_invertible_singular_D
         @test res_d2u.transmission_zeros ≈ [1.4 + 0.0im] atol=1e-12
         @test res_d2u.n_unstable == 1
@@ -835,7 +835,7 @@ end
         B_sp = [1.0 0.0; 0.0 1.0]
         C_sp = [1.0 0.0; 2.0 0.0]
         D_sp = [1.0 0.0; 2.0 0.0]
-        res_sp = poor_mans_invertibility(ABCDSystem(A_sp, B_sp, C_sp, D_sp))
+        res_sp = check_invertibility(ABCDSystem(A_sp, B_sp, C_sp, D_sp))
         @test res_sp.status === :non_invertible_singular_D
         @test !res_sp.invertible
         @test res_sp.rank_D == 1
@@ -846,7 +846,7 @@ end
         B_tr = [1.0 0.0; 0.0 1.0]
         C_tr = [1.0 0.0; 0.0 1.0; 1.0 2.0]
         D_tr = [1.0 0.0; 0.0 0.0; 0.0 0.0]
-        res_tr = poor_mans_invertibility(ABCDSystem(A_tr, B_tr, C_tr, D_tr))
+        res_tr = check_invertibility(ABCDSystem(A_tr, B_tr, C_tr, D_tr))
         @test res_tr.status === :non_invertible_singular_D
         @test !res_tr.invertible
         @test res_tr.rank_D == 1
@@ -860,7 +860,7 @@ end
     @testset "Komunjer-Ng (2011) tall full-column-rank systems" begin
         # 4a. Unstable eigenvalue in A_red = [1.5] that IS observable via C_2 -> NO zeros -> invertible_tall!
         sys_tall_obs = ABCDSystem([1.5;;], [1.0;;], [0.0; 1.0;;], [1.0; 0.0;;])
-        res_to = poor_mans_invertibility(sys_tall_obs)
+        res_to = check_invertibility(sys_tall_obs)
         @test res_to.status === :invertible_tall
         @test res_to.invertible
         @test isempty(res_to.transmission_zeros)
@@ -880,7 +880,7 @@ end
         C_raw_st = vcat(C1_st, C2_st)
         D_raw_st = vcat(R1_st, zeros(2, 1))
         sys_tall_st = ABCDSystem(Q_st * A_raw_st * Q_st', Q_st * B_st, Q_ob * C_raw_st * Q_st', Q_ob * D_raw_st)
-        res_tall_st = poor_mans_invertibility(sys_tall_st)
+        res_tall_st = check_invertibility(sys_tall_st)
         @test res_tall_st.status === :invertible_tall
         @test res_tall_st.invertible
         @test res_tall_st.transmission_zeros ≈ [0.4 + 0.0im] atol=1e-10
@@ -892,7 +892,7 @@ end
         A_red_un = [1.5 0.3; 0.0 0.4]
         A_raw_un = A_red_un + B_st * inv(R1_st) * C1_st
         sys_tall_un = ABCDSystem(Q_st * A_raw_un * Q_st', Q_st * B_st, Q_ob * C_raw_st * Q_st', Q_ob * D_raw_st)
-        res_tall_un = poor_mans_invertibility(sys_tall_un)
+        res_tall_un = check_invertibility(sys_tall_un)
         @test res_tall_un.status === :non_invertible_tall_zeros
         @test !res_tall_un.invertible
         @test res_tall_un.transmission_zeros ≈ [1.5 + 0.0im] atol=1e-10
@@ -918,20 +918,20 @@ end
         sol_nk = solve(spec_nk; method=:gensys)
         psol_nk = perturbation_solver(spec_nk; order=1)
 
-        r_dsge = poor_mans_invertibility(sol_nk, [:y])
-        r_pert = poor_mans_invertibility(psol_nk, [:y])
+        r_dsge = check_invertibility(sol_nk, [:y])
+        r_pert = check_invertibility(psol_nk, [:y])
         @test r_dsge.status === r_pert.status
         @test r_dsge.max_modulus ≈ r_pert.max_modulus atol=1e-8
         @test is_invertible(sol_nk, [:y]) == r_dsge.invertible
 
         # Adding measurement error makes 1-obs / 2-shock underdetermined
-        r_me = poor_mans_invertibility(sol_nk, [:y]; measurement_error=[0.05])
+        r_me = check_invertibility(sol_nk, [:y]; measurement_error=[0.05])
         @test r_me.status === :non_invertible_underdetermined
         @test !is_invertible(sol_nk, [:y]; measurement_error=[0.05])
 
         # StateSpaceModel dispatch
         ss = StateSpaceModel([1.0 0.0], [0.2;;], [0.6 0.1; 0.0 0.4], [0.5;;]; R=[1.0; 0.2;;])
-        r_ss = poor_mans_invertibility(ss)
+        r_ss = check_invertibility(ss)
         @test r_ss.status === :non_invertible_underdetermined  # 1 obs, 2 uncorrelated shocks (state + H)
         @test !is_invertible(ss)
 
@@ -939,13 +939,13 @@ end
         ha_spec = load_ha_example(:krusell_smith)
         ha_ss = compute_steady_state(ha_spec; max_iter=100, tol=1e-4)
         ha_sol = solve(ha_spec; method=:ssj, ss=ha_ss, T_horizon=50, n_reduced=10)
-        r_ha = poor_mans_invertibility(ha_sol)
+        r_ha = check_invertibility(ha_sol)
         @test r_ha isa InvertibilityResult{Float64}
         @test is_invertible(ha_sol) == r_ha.invertible
 
         # Float32 precision preservation
         sys32 = ABCDSystem(Float32[0.7;;], Float32[1.0;;], Float32[1.1;;], Float32[1.0;;])
-        res32 = poor_mans_invertibility(sys32; max_var_lags=5)
+        res32 = check_invertibility(sys32; max_var_lags=5)
         @test res32 isa InvertibilityResult{Float32}
         @test res32.invertible
         @test eltype(res32.zero_re) === Float32
@@ -958,8 +958,8 @@ end
         @test MEM.StatsAPI.pvalue(res32) === 1.0f0
 
         # show and report across text and LaTeX backends
-        res_d2_loc = poor_mans_invertibility(ABCDSystem([0.0 0.0; 1.0 0.0], [1.0; 0.0;;], [1.0 -0.5], [0.0;;]))
-        res_wide_loc = poor_mans_invertibility(ABCDSystem([0.5;;], [1.0 0.5], [1.0;;], [1.0 0.5]))
+        res_d2_loc = check_invertibility(ABCDSystem([0.0 0.0; 1.0 0.0], [1.0; 0.0;;], [1.0 -0.5], [0.0;;]))
+        res_wide_loc = check_invertibility(ABCDSystem([0.5;;], [1.0 0.5], [1.0;;], [1.0 0.5]))
 
         io = IOBuffer()
         show(io, res32)
@@ -1006,8 +1006,8 @@ end
         @test :Pi in pnames
 
         # Validation errors
-        @test_throws ArgumentError poor_mans_invertibility(sys32; tol=-1e-5)
-        @test_throws ArgumentError poor_mans_invertibility(sys32; max_var_lags=-1)
+        @test_throws ArgumentError check_invertibility(sys32; tol=-1e-5)
+        @test_throws ArgumentError check_invertibility(sys32; max_var_lags=-1)
     end
 end
 
@@ -1029,7 +1029,7 @@ end
             end
         end
         sol_fv = solve(spec_fv; method=:gensys)
-        abcd_fv = abcd_representation(sol_fv, [:y_m_c])
+        abcd_fv = to_abcd(sol_fv, [:y_m_c])
         innov = innovations_representation(abcd_fv)
 
         @test innov isa InnovationsRepresentation{Float64}
@@ -1053,7 +1053,7 @@ end
         wold_fv = to_abcd(innov)
         @test wold_fv isa ABCDSystem{Float64}
         @test is_invertible(wold_fv)
-        @test poor_mans_invertibility(wold_fv).M ≈ [1.0 / 1.2;;] atol=1e-11
+        @test check_invertibility(wold_fv).M ≈ [1.0 / 1.2;;] atol=1e-11
         ir_wold = irf(innov, 8)
         @test ir_wold isa ImpulseResponse{Float64}
         @test ir_wold.values ≈ irf(wold_fv, 8).values atol=1e-12
@@ -1067,7 +1067,7 @@ end
         @test fs_fv.one_step_ratio[1] ≈ 1.44 atol=1e-11  # 1.0 / (25/36) = 36/25
 
         # Invertible observable (:c) -> zero state error, zero info loss, exact Sigma_u = D*D'
-        abcd_c = abcd_representation(sol_fv, [:c])
+        abcd_c = to_abcd(sol_fv, [:c])
         innov_c = innovations_representation(sol_fv, [:c])
         @test innov_c.invertible
         @test norm(innov_c.P) < 1e-12
@@ -1104,7 +1104,7 @@ end
                               shock_names=[:u_A, :eps_tau_news])
 
         @test !is_invertible(abcd_lwy)
-        @test poor_mans_invertibility(abcd_lwy).status === :non_invertible_singular_D
+        @test check_invertibility(abcd_lwy).status === :non_invertible_singular_D
 
         innov_lwy = innovations_representation(abcd_lwy)
         @test !innov_lwy.invertible
@@ -1161,7 +1161,7 @@ end
         @test inn_ss isa InnovationsRepresentation{Float64}
         @test inn_ss.dare_residual < 1e-12
         @test analytical_moments(to_abcd(inn_ss); lags=4, format=:matrices) ≈
-              analytical_moments(abcd_representation(ss_corr); lags=4, format=:matrices) atol=1e-11
+              analytical_moments(to_abcd(ss_corr); lags=4, format=:matrices) atol=1e-11
 
         # Zero-state system (n == 0)
         sys_zero = ABCDSystem(zeros(0, 0), zeros(0, 2), zeros(2, 0), [1.0 0.0; 0.0 2.0])
@@ -1350,7 +1350,7 @@ end
             end
         end
         sol_fv = solve(spec_fv; method=:gensys)
-        abcd_s = abcd_representation(sol_fv, [:surplus])
+        abcd_s = to_abcd(sol_fv, [:surplus])
         innov_s = innovations_representation(abcd_s)
 
         ir_dsge = irf(abcd_s, 201)
@@ -1679,7 +1679,7 @@ end
 
         # Baseline [output, tax] is non-invertible (singular D due to delayed tax news)
         @test !is_invertible(sol_ff, [:output, :tax])
-        @test poor_mans_invertibility(sol_ff, [:output, :tax]; reduction=:minimal).status === :non_invertible_singular_D
+        @test check_invertibility(sol_ff, [:output, :tax]; reduction=:minimal).status === :non_invertible_singular_D
 
         # Search over realistic macro observables (excluding latent news_lag) with must_include=[:output]
         res_ff = search_invertible_observables(
@@ -1844,10 +1844,10 @@ end
     for R_val in (1.05, 1.2, 1.5)
         spec_pih = update_params(spec_pih_base, :R_gross => R_val, :sigma_w => 1.0)
         sol_pih = solve(spec_pih; method=:gensys)
-        abcd_s = abcd_representation(sol_pih, [:surplus])
+        abcd_s = to_abcd(sol_pih, [:surplus])
 
         # Exact FVRSW (2007) closed-form benchmarks for arbitrary R > 1
-        inv_s = poor_mans_invertibility(abcd_s)
+        inv_s = check_invertibility(abcd_s)
         @test !inv_s.invertible
         @test inv_s.M ≈ [R_val;;] atol=1e-10
         @test inv_s.max_modulus ≈ R_val atol=1e-10

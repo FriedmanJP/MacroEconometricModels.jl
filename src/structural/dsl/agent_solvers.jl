@@ -226,7 +226,7 @@ solve(prob::MultiBlockRIProblem, ::RationalInattention; kwargs...) =
 Stationary general-equilibrium steady state of a composable multi-block /
 heterogeneous-agent [`Economy`](@ref).
 """
-struct MultiBlockSteadyState{T<:AbstractFloat, E<:Economy}
+struct MultiBlockSteadyState{T<:AbstractFloat, E<:Economy} <: AbstractSteadyState
     aggregates::Dict{Symbol,T}
     prices::Dict{Symbol,T}
     block_states::Dict{Symbol,Any}
@@ -1103,7 +1103,7 @@ function _multi_block_transition(
     econ::Economy,
     shock_path::Union{AbstractVecOrMat{<:Real},AbstractDict};
     ss::Union{Nothing,MultiBlockSteadyState}=nothing,
-    T_periods::Union{Nothing,Int}=nothing,
+    n_periods::Union{Nothing,Int}=nothing,
     unknowns=nothing,
     targets=nothing,
     shocks=nothing,
@@ -1134,13 +1134,13 @@ function _multi_block_transition(
         end
     else
         sp = shock_path isa AbstractVector ? reshape(Float64.(shock_path), :, 1) : Matrix{Float64}(shock_path)
-        T_len = T_periods === nothing ? size(sp, 1) : T_periods
+        T_len = n_periods === nothing ? size(sp, 1) : n_periods
         shk_syms = isempty(ge.shocks) ? Symbol[:Z] : ge.shocks
         for j in 1:min(size(sp, 2), length(shk_syms))
             shock_dict[shk_syms[j]] = sp[1:T_len, j]
         end
     end
-    T_use = T_periods === nothing ? T_len : T_periods
+    T_use = n_periods === nothing ? T_len : n_periods
     T_use >= 2 || throw(ArgumentError("transition: horizon must be >= 2, got $T_use."))
 
     # Fast-path single-agent preset MIT transition when available
@@ -1323,7 +1323,7 @@ function _multi_block_occbin_solve(
     econ::Economy,
     shock_path::AbstractVecOrMat{<:Real};
     ss::Union{Nothing,MultiBlockSteadyState}=nothing,
-    nperiods::Int=size(shock_path, 1),
+    n_periods::Int=size(shock_path, 1),
     max_iter::Int=100,
     unknowns=nothing,
     targets=nothing,
@@ -1374,7 +1374,7 @@ function _multi_block_occbin_solve(
     t_idx = teq !== nothing ? findfirst(==(teq), G) : u_idx
     t_idx === nothing && (t_idx = u_idx)
 
-    Th = nperiods
+    Th = n_periods
     exog_ss = copy(ge.exogenous)
     for u in U
         exog_ss[u] = get(ss_use.aggregates, u, 0.0)

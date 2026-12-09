@@ -490,7 +490,7 @@ end
 """
     PolicyCounterfactual{T<:AbstractFloat} <: AbstractCounterfactual
 
-Result of a McKay–Wolf rule counterfactual ([`policy_counterfactual`](@ref)):
+Result of a McKay–Wolf rule counterfactual ([`counterfactual_rule`](@ref)):
 baseline and counterfactual paths, the enforcing date-0 policy-shock vector
 `ν*`, uncertainty bands, and the honesty diagnostics.
 
@@ -675,7 +675,7 @@ OPPSequence{T}(dates, delta, delta_tc, news_part, pref_part, aging_part, bands, 
     ModelBankMember{T<:AbstractFloat} <: AbstractCounterfactual
 
 One structural model estimated by limited-information IRF matching
-([`irf_match`](@ref), CMW 2025 §4): the RWMH posterior over its parameters,
+([`estimate_irf_matching`](@ref), CMW 2025 §4): the RWMH posterior over its parameters,
 the Geweke log marginal likelihood, and the thinned posterior menus.
 
 # Fields

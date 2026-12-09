@@ -580,7 +580,7 @@ Equilibrium solution to a ``K``-block (``K \\ge 2``), multi-shock
 Stores full per-block multi-shock price and output IRFs (`horizon × m_k`),
 equilibrium per-block Shannon capacities, common shadow cost `omega`, and
 converged [`SimsKalmanSolution`](@ref)s for every block. Supports
-[`to_statespace`](@ref), [`to_state_space`](@ref), [`to_abcd`](@ref),
+[`to_state_space`](@ref), [`to_abcd`](@ref),
 [`irf`](@ref), [`fevd`](@ref), [`simulate`](@ref), and [`implied_cg_slope`](@ref).
 
 Also accessible under the compatibility alias `MWAttentionResult`.

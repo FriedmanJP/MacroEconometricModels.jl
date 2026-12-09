@@ -54,7 +54,7 @@ end
     T_periods = 50
     shocks = zeros(T_periods, 1)
     shocks[1, 1] = 1.0
-    pf = solve(ss; method=:perfect_foresight, T_periods=T_periods, shock_path=shocks)
+    pf = solve(ss; method=:perfect_foresight, n_periods=T_periods, shock_path=shocks)
     @test pf isa PerfectForesightPath{Float64}
     @test pf.converged
     @test size(pf.path) == (T_periods, 1)
@@ -78,7 +78,7 @@ end
     end
     ss = steady_state(econ)
     T_periods = 20
-    pf = solve(ss; method=:perfect_foresight, T_periods=T_periods)
+    pf = solve(ss; method=:perfect_foresight, n_periods=T_periods)
     @test pf.converged
     @test all(abs.(pf.deviations) .< 1e-8)
 end
@@ -97,7 +97,7 @@ end
     T_periods = 30
     shocks = zeros(T_periods, 2)
     shocks[1, 1] = 1.0
-    pf = solve(ss; method=:perfect_foresight, T_periods=T_periods, shock_path=shocks)
+    pf = solve(ss; method=:perfect_foresight, n_periods=T_periods, shock_path=shocks)
     @test pf isa PerfectForesightPath{Float64}
     @test pf.converged
     @test size(pf.path) == (T_periods, 2)
@@ -134,7 +134,7 @@ end
     u_lu = J \ F
     @test u_bt ≈ u_lu rtol=1e-8 atol=1e-8
 
-    pf = perfect_foresight(spec; T_periods=Tp, shock_path=shocks)
+    pf = perfect_foresight(spec; n_periods=Tp, shock_path=shocks)
     @test pf.converged
     @test size(pf.path) == (Tp, n)
     # First variable absorbs the shock; neighbors respond contemporaneously.
@@ -182,7 +182,7 @@ end
     ss = steady_state(econ)
     shocks = zeros(30, 1)
     shocks[1, 1] = 1.0
-    pf = solve(ss; method=:perfect_foresight, T_periods=30, shock_path=shocks)
+    pf = solve(ss; method=:perfect_foresight, n_periods=30, shock_path=shocks)
     @test pf.converged
     @test pf.deviations[1, 1] ≈ 1.0 atol=1e-8
 end
@@ -225,7 +225,7 @@ end
     spec = _MEM._CompiledSpec{Float64}(
         [:r], [:ε], [:ρ, :rss], Dict(:ρ => 0.5, :rss => 0.05),
         [:(log(r[t]) - log(rss))], [fn], 0, Int[], [0.05])
-    pf = perfect_foresight(spec; T_periods=8)
+    pf = perfect_foresight(spec; n_periods=8)
     @test all(isfinite, pf.path)
     @test pf.path ≈ fill(0.05, 8, 1) atol = 1e-12  # T159: zero shocks ⇒ path sits at SS (observed bit-exact)
 end
@@ -243,8 +243,8 @@ end
     Tp = 20
     shocks = zeros(Tp, 1)
     shocks[1, 1] = 1.0
-    pf_s = perfect_foresight(ss; T_periods=Tp, shock_path=shocks, sparsity=:auto)
-    pf_d = perfect_foresight(ss; T_periods=Tp, shock_path=shocks, sparsity=:dense)
+    pf_s = perfect_foresight(ss; n_periods=Tp, shock_path=shocks, sparsity=:auto)
+    pf_d = perfect_foresight(ss; n_periods=Tp, shock_path=shocks, sparsity=:dense)
     @test maximum(abs, pf_s.path .- pf_d.path) < 1e-8
 end
 
@@ -254,7 +254,7 @@ end
     spec = _MEM._CompiledSpec{Float64}(
         [:y], [:ε], [:ρ], Dict(:ρ => 0.5),
         [:(y[t] - ρ * y[t-1])], [fn], 0, Int[], [0.0])
-    pf = perfect_foresight(spec; T_periods=10, sparsity=:dense)
+    pf = perfect_foresight(spec; n_periods=10, sparsity=:dense)
     @test all(isfinite, pf.path)
     @test maximum(abs, pf.path) < 1e-12  # T159: zero shocks ⇒ path sits at SS = 0 (observed bit-exact)
 end
