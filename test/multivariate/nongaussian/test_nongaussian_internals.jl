@@ -12,9 +12,6 @@ using Statistics
 using Distributions
 
 const MEM = MacroEconometricModels
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 @testset "Non-Gaussian Internals" begin
 

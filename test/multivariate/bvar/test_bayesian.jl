@@ -12,9 +12,6 @@ using Random
 using Distributions: loggamma
 using StatsAPI
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 @testset "BVAR Bayesian Parameter Recovery" begin
     _tprint("Generating Data for Bayesian Verification...")

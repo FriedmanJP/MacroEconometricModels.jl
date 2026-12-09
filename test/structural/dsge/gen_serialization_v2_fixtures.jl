@@ -9,7 +9,7 @@
 
 using MacroEconometricModels
 
-const _DIR = joinpath((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "fixtures", "serialization", "v2")
+const _DIR = joinpath((@isdefined(TEST_ROOT) ? TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "fixtures", "serialization", "v2")
 mkpath(_DIR)
 
 econ = @model dsge_rbc_fixture begin

@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # =============================================================================
 # NGID & SSVARMA plotting tests (#908 / NGID-08)
 #
@@ -22,7 +28,7 @@ const _MN = MacroEconometricModels
 const _suppress_warnings = _MN._suppress_warnings
 
 # Shared plotting test assertions (self-bootstrap when run standalone)
-isdefined(Main, :check_plot) || include(joinpath(@__DIR__, "plot_test_helpers.jl"))
+@isdefined(check_plot) || include(joinpath(@__DIR__, "plot_test_helpers.jl"))
 
 @testset "NGID & SSVARMA Plots (plot_result)" begin
 

@@ -7,7 +7,7 @@
 using Test, Random, LinearAlgebra, SparseArrays, Distributions, MacroEconometricModels
 
 if !@isdefined(_assert_roundtrip)
-    include(joinpath((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "serialization_helpers.jl"))
+    include(joinpath(TEST_ROOT, "serialization_helpers.jl"))
 end
 const _suppress_warnings = _MEM._suppress_warnings
 _nested_roundtrip(x) = _MEM._deser_field(_MEM._ser_field(x))
@@ -1706,10 +1706,10 @@ end
 # =============================================================================
 
 if !@isdefined(_DSER12_FAST)
-    const _DSER12_FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
+    const _DSER12_FAST = FAST
 end
 
-const _DSER12_FIXTURE_DIR = joinpath((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "fixtures", "serialization", "v2")
+const _DSER12_FIXTURE_DIR = joinpath(TEST_ROOT, "fixtures", "serialization", "v2")
 
 _dser12_load_and_solve(p) = solve(load_model(p))
 _dser12_load_and_ss(p) = steady_state(load_model(p))
@@ -2331,7 +2331,7 @@ end
 end
 
 @testset "DSL-05 static zero Core.eval & zero Base.invokelatest audit" begin
-    src_root = joinpath(dirname((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end)), "src")
+    src_root = joinpath(dirname(TEST_ROOT), "src")
     hits = String[]
     for sub in ("structural", joinpath("core", "serial"))
         dir = joinpath(src_root, sub)

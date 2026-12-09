@@ -14,9 +14,6 @@ using StatsAPI
 const MEM = MacroEconometricModels
 const _suppress_warnings = MEM._suppress_warnings
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 @testset "NGID-07: Fundamentalness & Informational Sufficiency Tests (#907)" begin
 

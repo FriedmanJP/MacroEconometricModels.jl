@@ -10,10 +10,6 @@ using Random
 using LinearAlgebra
 using Statistics
 
-# Standalone-runnable: runtests.jl defines FAST for workers; default it here.
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 @testset "Structural LP" begin
     # Diagonal AR(1) on the shared simulator (DGP-05 #794): same design as

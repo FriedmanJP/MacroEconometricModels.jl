@@ -13,9 +13,6 @@ using LinearAlgebra
 using Random
 using Statistics
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 const _M = MacroEconometricModels
 

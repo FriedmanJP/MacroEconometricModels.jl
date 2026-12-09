@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # CF-17 (#397): model-bank IRF matching, marginal likelihoods, averaging.
 # Budget: tiny specs + short chains — machinery testing, not inference quality.
 using Test

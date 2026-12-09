@@ -16,9 +16,6 @@ using ForwardDiff
 const MEM = MacroEconometricModels
 const _suppress_warnings = MEM._suppress_warnings
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 function _simulate_var2_t5(rng::AbstractRNG, T_obs::Int;
                            A1::Matrix{Float64}=[0.45 0.12 -0.05; -0.08 0.40 0.10; 0.05 -0.10 0.35],

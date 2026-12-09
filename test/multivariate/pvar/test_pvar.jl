@@ -681,7 +681,7 @@ end
     # The two-step GMM Windmeijer (2005) finite-sample correction must make the corrected SE
     # track the empirical sampling SD of the estimator; the uncorrected/optimistic two-step SE
     # is far too small. Monte Carlo over a dynamic panel, robust (MAD-based) spread.
-    _fast = (@isdefined(FAST)) ? FAST : (get(ENV, "MACRO_FAST_TESTS", "") == "1")
+    _fast = FAST
     function _wm_panel(rng, N, Tt, ρ)
         data = zeros(N * Tt, 2); A = [ρ 0.0; 0.1 0.4]
         for i in 1:N

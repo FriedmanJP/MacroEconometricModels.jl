@@ -10,9 +10,6 @@
 
 using DataFrames
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 if !@isdefined(M)
     const M = MacroEconometricModels

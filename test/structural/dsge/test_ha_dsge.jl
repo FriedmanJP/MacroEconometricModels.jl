@@ -12,9 +12,6 @@ using SparseArrays
 using Random
 using Distributions
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 # Shared coarse Huggett VFI SS — reused by the hh_solver=:vfi / Reiter / SSJ smokes.
 const _VFI_HUG_SPEC = MacroEconometricModels._huggett_example(; n_a=40)
@@ -2063,9 +2060,10 @@ end
         @test_throws ArgumentError load_ha_example(:not_a_model)
         # ψ = 3 is calibrated so efficiency units land on the L = 1 normalization
         # the exogenous-labor examples impose, making the two comparable.
-        FAST && return
-        ss = compute_steady_state(spec)
-        @test ss.aggregates[:L] ≈ 1.0 atol=0.05
+        if !FAST
+            ss = compute_steady_state(spec)
+            @test ss.aggregates[:L] ≈ 1.0 atol=0.05
+        end
     end
 end
 

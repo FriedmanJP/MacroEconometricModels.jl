@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # test/oracle/checks_irf.jl — Cholesky IRF, FEVD, structural shocks, HD identity vs reference.
 # Run from repo root (after ref_irf_fevd.m):  $JULIA --project=. test/oracle/checks_irf.jl
 using MacroEconometricModels, LinearAlgebra, Random

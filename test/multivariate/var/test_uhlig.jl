@@ -18,9 +18,6 @@ using Random
 using Statistics
 using Test
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 if !@isdefined(_tprint)
     _tprint(args...) = println(args...)
 end

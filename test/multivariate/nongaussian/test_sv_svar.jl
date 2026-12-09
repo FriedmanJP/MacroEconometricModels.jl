@@ -13,12 +13,9 @@ using Statistics
 const MEM = MacroEconometricModels
 
 if !@isdefined(simulate_svar)
-    include(joinpath((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "multivariate", "var", "id_dgps.jl"))
+    include(joinpath(TEST_ROOT, "multivariate", "var", "id_dgps.jl"))
 end
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 @testset "BB SV-SVAR (#825)" begin
     # Full-T MCEM recovery runs only outside FAST (ubuntu-full gate). Default

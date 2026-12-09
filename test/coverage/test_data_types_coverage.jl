@@ -11,9 +11,6 @@
 
 using DataFrames, StatsAPI
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 const M = MacroEconometricModels
 const _suppress_warnings = M._suppress_warnings

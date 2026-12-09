@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # =============================================================================
 # Lane E — PLT-24 (generic residual diagnostics), PLT-28 (Bayesian nested fans),
 # PLT-37 (GMM/SMM + GARCH news-impact), PLT-38 (forecast-eval + LP extras).
@@ -11,6 +17,10 @@
 
 using MacroEconometricModels, Test, Random, DataFrames
 const _MEM = MacroEconometricModels
+
+if !isdefined(@__MODULE__, :check_plot)
+    include(joinpath(@__DIR__, "plot_test_helpers.jl"))
+end
 
 # Extract the `const fan = [...]` literal (the fan renderer's band-spec array, which
 # `extract_json_blocks` does not name) using the shared balance helper, so band counts

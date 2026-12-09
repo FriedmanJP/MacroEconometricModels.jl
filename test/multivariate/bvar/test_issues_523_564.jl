@@ -1,6 +1,12 @@
 # MacroEconometricModels.jl
 # Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
 #
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
 # Regression tests for issues #523, #524, #525, #526, #527, #528, #529, #538, #563, #564.
 
 using Test

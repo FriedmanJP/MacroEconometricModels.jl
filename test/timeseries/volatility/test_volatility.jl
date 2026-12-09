@@ -9,9 +9,6 @@ using MacroEconometricModels
 using Random
 using Statistics
 using LinearAlgebra
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 # ARCH/GARCH/GJR simulation now comes from the shared dgp_garch_family
 # simulator (DGP-10 #799), which additionally returns the true conditional-

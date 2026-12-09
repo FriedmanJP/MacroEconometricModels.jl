@@ -25,9 +25,6 @@ using Logging
 using ForwardDiff
 using MacroEconometricModels
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 @testset "Arias et al. (2018) SVAR Identification" begin
 

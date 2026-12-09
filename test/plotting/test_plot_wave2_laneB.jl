@@ -11,6 +11,10 @@
 
 using Test, Random, Distributions, LinearAlgebra
 
+if !isdefined(@__MODULE__, :check_plot)
+    include(joinpath(@__DIR__, "plot_test_helpers.jl"))
+end
+
 const MEM = MacroEconometricModels
 
 # First `const data = [...]` literal of a figure, parsed to a Julia value (used to

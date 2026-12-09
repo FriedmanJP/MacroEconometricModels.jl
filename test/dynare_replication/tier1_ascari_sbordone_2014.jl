@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Tier 1: Ascari & Sbordone (2014) — NK with Trend Inflation
 # "The Macroeconomics of Trend Inflation", JEL, 52(3), 679-739
 # Dynare source: DSGE_mod/Ascari_Sbordone_2014/Ascari_Sbordone_2014.mod

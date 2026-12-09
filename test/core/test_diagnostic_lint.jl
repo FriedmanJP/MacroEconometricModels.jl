@@ -75,7 +75,7 @@ end
 const _DIAG_TRADEMARK_RE = r"\bStata\b(?!\s+Journal)|\bEViews\b|\bMATLAB\b|\bGretl\b|\bOxMetrics\b|\bSPSS\b|\bMicrofit\b|\bPcGive\b|\bMinitab\b|\bSHAZAM\b|\bLIMDEP\b|\bNLOGIT\b"i
 
 @testset "DIAG-06 (#983): Diagnostic & Codebase Hygiene Gate" begin
-    repo_root = dirname((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end))
+    repo_root = dirname(TEST_ROOT)
     src_files = _collect_jl_files(joinpath(repo_root, "src"))
     ext_files = isdir(joinpath(repo_root, "ext")) ? _collect_jl_files(joinpath(repo_root, "ext")) : String[]
     all_files = vcat(src_files, ext_files)

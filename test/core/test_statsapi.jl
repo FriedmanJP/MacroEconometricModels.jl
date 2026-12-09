@@ -5,7 +5,6 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 using DataFrames
-using InteractiveUtils: subtypes
 using LinearAlgebra
 using MacroEconometricModels
 using Random
@@ -15,6 +14,31 @@ using Tables
 using Test
 
 const _MEM = MacroEconometricModels
+
+function _subtypes(T::Type)
+    out = Type[]
+    seen = Set{Module}()
+    target = Base.unwrap_unionall(T)
+    function _walk(m::Module)
+        m in seen && return
+        push!(seen, m)
+        for nm in names(m; all=true, imported=false)
+            isdefined(m, nm) || continue
+            v = getfield(m, nm)
+            if v isa Module && parentmodule(v) === m && v !== m
+                _walk(v)
+            elseif v isa Type && v !== T && v !== Union{}
+                dt = Base.unwrap_unionall(v)
+                dt isa DataType || continue
+                if Base.unwrap_unionall(supertype(dt)) === target
+                    push!(out, v)
+                end
+            end
+        end
+    end
+    _walk(_MEM)
+    return unique(out)
+end
 
 @testset "INFRA-04 (#1011): Full StatsAPI.jl Conformance & Type Hierarchy" begin
 
@@ -35,9 +59,9 @@ const _MEM = MacroEconometricModels
             @test supertype(MT) !== Any
         end
 
-        @test length(subtypes(AbstractBayesianResult)) >= 6
-        @test length(subtypes(AbstractFrequentistResult)) >= 5
-        @test length(subtypes(AbstractPrior)) >= 4
+        @test length(_subtypes(AbstractBayesianResult)) >= 6
+        @test length(_subtypes(AbstractFrequentistResult)) >= 5
+        @test length(_subtypes(AbstractPrior)) >= 4
         @test _MEM.NowcastForecast <: AbstractForecastResult
         @test _MEM.PolicyForecast <: AbstractForecastResult
         @test _MEM.SSJImpulseResponse <: AbstractImpulseResponse
@@ -48,7 +72,7 @@ const _MEM = MacroEconometricModels
     @testset "AbstractAnalysisResult point_estimate / has_uncertainty / uncertainty_bounds contract" begin
         function _all_concrete_subtypes(T)
             out = Type[]
-            for st in subtypes(T)
+            for st in _subtypes(T)
                 if isconcretetype(st) || st isa UnionAll
                     push!(out, st)
                 else

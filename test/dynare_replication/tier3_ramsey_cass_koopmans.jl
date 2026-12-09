@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Tier 3: Ramsey-Cass-Koopmans Model — Perfect Foresight Transition
 # Dynare source: DSGE_mod/Ramsey_Cass_Koopmans/Ramsey_Cass_Koopmans.mod
 #

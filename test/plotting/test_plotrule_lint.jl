@@ -114,7 +114,7 @@ end
     rng = Xoshiro(969)
 
     @testset "Source invariants across all src/plotting/**/*.jl" begin
-        plot_dir = joinpath(dirname((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end)), "src", "plotting")
+        plot_dir = joinpath(dirname(TEST_ROOT), "src", "plotting")
         jl_files = String[]
         for (root, _, files) in walkdir(plot_dir)
             for f in files

@@ -5,7 +5,7 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 if !@isdefined(_assert_roundtrip)
-    include(joinpath((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "serialization_helpers.jl"))
+    include(joinpath(TEST_ROOT, "serialization_helpers.jl"))
 end
 
 const _RSER05 = ("NowcastDFM", "NowcastBVAR", "NowcastBridge",
@@ -114,7 +114,7 @@ end
         @test nr2.model isa NowcastDFM{Float64}
         @test !(nr2.model isa AbstractDict)
         _assert_consumers(nr, nr2)
-        for v in (:default, :heatmap, :contributions)
+        for v in (:overview, :heatmap, :contributions)
             _assert_plot_view_equal(nr, nr2, v)
         end
         let path = joinpath(mktempdir(), "nowcast_result.jld2")
@@ -124,7 +124,7 @@ end
             @test nr3.model isa NowcastDFM{Float64}
             _assert_report_equal(nr, nr3)
             _assert_plot_equal(nr, nr3)
-            for v in (:default, :heatmap, :contributions)
+            for v in (:overview, :heatmap, :contributions)
                 _assert_plot_view_equal(nr, nr3, v)
             end
         end

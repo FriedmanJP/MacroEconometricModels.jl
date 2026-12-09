@@ -62,7 +62,7 @@ const MEM = MacroEconometricModels
     # 2. Static Literal Drift Gate (CI-06)
     # =========================================================================
     @testset "Static literal drift gate across src/" begin
-        src_root = joinpath(dirname((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end)), "src")
+        src_root = joinpath(dirname(TEST_ROOT), "src")
 
         # Allowlisted files where 1.96 appears only in tabulated critical values or prose
         allow_196 = Set([

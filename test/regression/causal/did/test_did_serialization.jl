@@ -5,12 +5,9 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 if !@isdefined(_assert_roundtrip)
-    include(joinpath((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "serialization_helpers.jl"))
+    include(joinpath(TEST_ROOT, "serialization_helpers.jl"))
 end
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 const _RSER07 = ("DIDResult", "EventStudyLP", "LPDiDResult", "BaconDecomposition",
                  "PretrendTestResult", "NegativeWeightResult", "HonestDiDResult")
@@ -223,24 +220,25 @@ end
         @test nw2.cohort_time_pairs == nw.cohort_time_pairs
     end
 
-    FAST && return
-    @testset "HonestDiDResult disk" begin
-        @test _from_serializable_is_generic(HonestDiDResult)
-        did = estimate_did(pd, :y, :treat_time;
-                           method=FAST ? :twfe : :callaway_santanna,
-                           leads=_RSER07_LEADS, horizon=_RSER07_H,
-                           base_period=FAST ? :varying : :universal)
-        hd = sensitivity_honest_did(did; Mbar=1.0)
-        @test hd isa HonestDiDResult{Float64}
-        hd2 = _assert_roundtrip(hd)
-        _assert_consumers(hd, hd2)
-        if !FAST
-            let path = joinpath(mktempdir(), "sensitivity_honest_did.jld2")
-                save_model(hd, path)
-                hd3 = load_model(path)
-                @test hd3 isa HonestDiDResult{Float64}
-                _assert_report_equal(hd, hd3)
-                _assert_plot_equal(hd, hd3)
+    if !FAST
+        @testset "HonestDiDResult disk" begin
+            @test _from_serializable_is_generic(HonestDiDResult)
+            did = estimate_did(pd, :y, :treat_time;
+                               method=FAST ? :twfe : :callaway_santanna,
+                               leads=_RSER07_LEADS, horizon=_RSER07_H,
+                               base_period=FAST ? :varying : :universal)
+            hd = sensitivity_honest_did(did; Mbar=1.0)
+            @test hd isa HonestDiDResult{Float64}
+            hd2 = _assert_roundtrip(hd)
+            _assert_consumers(hd, hd2)
+            if !FAST
+                let path = joinpath(mktempdir(), "sensitivity_honest_did.jld2")
+                    save_model(hd, path)
+                    hd3 = load_model(path)
+                    @test hd3 isa HonestDiDResult{Float64}
+                    _assert_report_equal(hd, hd3)
+                    _assert_plot_equal(hd, hd3)
+                end
             end
         end
     end

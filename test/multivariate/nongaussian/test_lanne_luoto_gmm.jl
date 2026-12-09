@@ -13,7 +13,7 @@ using Distributions
 using ForwardDiff
 using StatsAPI
 
-const _LLGMM_FAST = get(ENV, "MACRO_FAST_TESTS", "0") == "1"
+const _LLGMM_FAST = FAST
 
 # ---------------------------------------------------------------------------
 # Local Simulation Helpers (deterministic given rng)

@@ -1,4 +1,11 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 using Test, MacroEconometricModels, LinearAlgebra
+using ZipFile, XLSX
 using MacroEconometricModels: nsectors, nregions, _parse_icio_csv_text, _parse_wiod_matrix
 
 const FIX = joinpath(@__DIR__, "fixtures")
@@ -89,10 +96,7 @@ end
 end
 
 @testset "parse_icio zip (ZipFile extension)" begin
-    if Base.find_package("ZipFile") === nothing
-        @test_broken false
-    else
-        @eval using ZipFile
+    begin
         ext = Base.get_extension(MacroEconometricModels, :MacroEconometricModelsZipFileExt)
         @test ext !== nothing
 
@@ -203,10 +207,7 @@ end
 end
 
 @testset "parse_wiod xlsx (XLSX extension)" begin
-    if Base.find_package("XLSX") === nothing
-        @test_broken false
-    else
-        @eval using XLSX
+    begin
         ext = Base.get_extension(MacroEconometricModels, :MacroEconometricModelsXLSXExt)
         @test ext !== nothing
 

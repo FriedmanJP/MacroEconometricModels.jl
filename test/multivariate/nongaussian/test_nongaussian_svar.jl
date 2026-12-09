@@ -12,12 +12,8 @@ using Distributions
 using StatsAPI
 
 const _suppress_warnings = MacroEconometricModels._suppress_warnings
-# Allow standalone include (runtests.jl also defines FAST at the suite root).
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 if !@isdefined(simulate_two_regime)
-    include(joinpath((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "multivariate", "var", "id_dgps.jl"))
+    include(joinpath(TEST_ROOT, "multivariate", "var", "id_dgps.jl"))
 end
 
 @testset "Non-Gaussian SVAR Identification" begin

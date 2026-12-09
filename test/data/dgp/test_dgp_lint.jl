@@ -15,7 +15,7 @@
 
 using Test
 
-const _RNG_FIRST_ARG = r"^\s*(rng\b|Xoshiro|Random\.Xoshiro|Xoshiro|RandomDevice|TaskLocalRNG)"
+const _RNG_FIRST_ARG = r"^\s*(rng\b|Xoshiro|Random\.Xoshiro|RandomDevice|TaskLocalRNG)"
 const _DRAW_CALL = r"\brandn?!?\s*\("
 const _EST_CALL =
     r"(?<![\w.])(estimate_\w+|identify_\w+|nowcast_\w+|forecast|fevd|irf|historical_decomposition|\w+_test)\s*\("
@@ -128,7 +128,7 @@ function _read_allowlist(path::String)
 end
 
 @testset "white-noise lint (DGP-01 #790)" begin
-    testdir = (isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end)
+    testdir = (@isdefined(TEST_ROOT) ? TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end)
     allowed = _read_allowlist(joinpath(testdir, "data", "dgp", "ALLOWLIST.md"))
     @test !isempty(allowed)  # allowlist must exist and be non-empty
     bad = Dict{String,NamedTuple}()

@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # test/oracle/checks_factor.jl — factor PCA + Bai-Ng selection vs reference baing.m.
 # Data is already standardized (by ref_factor.m), so standardize=false on both sides.
 # Run from repo root (after ref_factor.m):  $JULIA --project=. test/oracle/checks_factor.jl

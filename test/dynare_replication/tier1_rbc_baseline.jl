@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Tier 1: RBC Baseline (King & Rebelo, 1999) — Dynare Replication
 # Dynare source: DSGE_mod/RBC_baseline/RBC_baseline.mod
 using MacroEconometricModels, MAT, Printf, Statistics, Random

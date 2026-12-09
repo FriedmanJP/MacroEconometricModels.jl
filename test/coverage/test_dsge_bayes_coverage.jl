@@ -14,9 +14,6 @@
 
 using Distributions, StatsAPI
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 const M = MacroEconometricModels
 const _suppress_warnings = M._suppress_warnings
@@ -681,26 +678,27 @@ end
 end
 
 @testset "pruning: analytical_moments order 3 GMM format" begin
-    FAST && return
-    _suppress_warnings() do
-        spec = @model testdsgebayescoverage9 begin
-            @parameters rho = 0.9
-            @variables y
-            @shocks e
-            @equations begin
-                y[t] = rho * y[t-1] + e[t]
+    if !FAST
+        _suppress_warnings() do
+            spec = @model testdsgebayescoverage9 begin
+                @parameters rho = 0.9
+                @variables y
+                @shocks e
+                @equations begin
+                    y[t] = rho * y[t-1] + e[t]
+                end
             end
-        end
-        spec = compute_steady_state(spec)
-        sol = perturbation_solver(spec; order=3)
+            spec = compute_steady_state(spec)
+            sol = perturbation_solver(spec; order=3)
 
-        m = analytical_moments(sol; format=:gmm, lags=1)
-        @test length(m) > 0
-        @test all(isfinite, m)
-        # T159: order-3 = order-1 on a linear model; AR(1) closed form (observed [0, 5.263157894736843, 4.736842105263158]).
-        @test m[1] == 0.0
-        @test m[2] ≈ 1 / (1 - 0.9^2) rtol = 1e-12
-        @test m[3] ≈ 0.9 * m[2] rtol = 1e-12
+            m = analytical_moments(sol; format=:gmm, lags=1)
+            @test length(m) > 0
+            @test all(isfinite, m)
+            # T159: order-3 = order-1 on a linear model; AR(1) closed form (observed [0, 5.263157894736843, 4.736842105263158]).
+            @test m[1] == 0.0
+            @test m[2] ≈ 1 / (1 - 0.9^2) rtol = 1e-12
+            @test m[3] ≈ 0.9 * m[2] rtol = 1e-12
+        end
     end
 end
 
@@ -1245,68 +1243,69 @@ end
 # =====================================================================
 
 @testset "full pipeline: estimate_dsge_bayes with 2 params via SMC" begin
-    FAST && return
-    _suppress_warnings() do
-        rng = Random.Xoshiro(10001)
-        spec = @model testdsgebayescoverage16 begin
-            @parameters rho = 0.5 sigma = 0.5
-            @variables y
-            @shocks e
-            @equations begin
-                y[t] = rho * y[t-1] + sigma * e[t]
+    if !FAST
+        _suppress_warnings() do
+            rng = Random.Xoshiro(10001)
+            spec = @model testdsgebayescoverage16 begin
+                @parameters rho = 0.5 sigma = 0.5
+                @variables y
+                @shocks e
+                @equations begin
+                    y[t] = rho * y[t-1] + sigma * e[t]
+                end
+                @steady_state begin
+                    y = 0.0
+                end
             end
-            @steady_state begin
-                y = 0.0
+            spec = compute_steady_state(spec)
+
+            true_spec = @model testdsgebayescoverage17 begin
+                @parameters rho = 0.8 sigma = 0.3
+                @variables y
+                @shocks e
+                @equations begin
+                    y[t] = rho * y[t-1] + sigma * e[t]
+                end
+                @steady_state begin
+                    y = 0.0
+                end
             end
+            true_spec = compute_steady_state(true_spec)
+            sol_true = solve(true_spec; method=:gensys)
+            data = simulate(sol_true, 150; rng=rng)
+
+            priors = Dict(:rho => Beta(2, 2),
+                          :sigma => InverseGamma(2.0, 0.5))
+            result = estimate_dsge_bayes(spec, data, [0.5, 0.5];
+                priors=priors, method=:smc, observables=[:y],
+                n_draws=30, n_mh_steps=1,
+                rng=Random.Xoshiro(10002))
+
+            @test result isa BayesianDSGE{Float64}
+            @test length(result.param_names) == 2
+            @test :rho in result.param_names
+            @test :sigma in result.param_names
+            @test result.phi_schedule[end] ≈ 1.0
+
+            # Posterior summary
+            ps = posterior_summary(result)
+            @test haskey(ps, :rho)
+            @test haskey(ps, :sigma)
+
+            # Prior-posterior table
+            pt = prior_posterior_table(result)
+            @test length(pt) == 2
+
+            # Show
+            io = IOBuffer()
+            show(io, result)
+            output = String(take!(io))
+            @test occursin("Bayesian DSGE Estimation", output)
+
+            # Bayes factor with itself (should be 0)
+            bf = bayes_factor(result, result)
+            @test bf ≈ 0.0 atol=1e-10
         end
-        spec = compute_steady_state(spec)
-
-        true_spec = @model testdsgebayescoverage17 begin
-            @parameters rho = 0.8 sigma = 0.3
-            @variables y
-            @shocks e
-            @equations begin
-                y[t] = rho * y[t-1] + sigma * e[t]
-            end
-            @steady_state begin
-                y = 0.0
-            end
-        end
-        true_spec = compute_steady_state(true_spec)
-        sol_true = solve(true_spec; method=:gensys)
-        data = simulate(sol_true, 150; rng=rng)
-
-        priors = Dict(:rho => Beta(2, 2),
-                      :sigma => InverseGamma(2.0, 0.5))
-        result = estimate_dsge_bayes(spec, data, [0.5, 0.5];
-            priors=priors, method=:smc, observables=[:y],
-            n_draws=30, n_mh_steps=1,
-            rng=Random.Xoshiro(10002))
-
-        @test result isa BayesianDSGE{Float64}
-        @test length(result.param_names) == 2
-        @test :rho in result.param_names
-        @test :sigma in result.param_names
-        @test result.phi_schedule[end] ≈ 1.0
-
-        # Posterior summary
-        ps = posterior_summary(result)
-        @test haskey(ps, :rho)
-        @test haskey(ps, :sigma)
-
-        # Prior-posterior table
-        pt = prior_posterior_table(result)
-        @test length(pt) == 2
-
-        # Show
-        io = IOBuffer()
-        show(io, result)
-        output = String(take!(io))
-        @test occursin("Bayesian DSGE Estimation", output)
-
-        # Bayes factor with itself (should be 0)
-        bf = bayes_factor(result, result)
-        @test bf ≈ 0.0 atol=1e-10
     end
 end
 

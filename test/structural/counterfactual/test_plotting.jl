@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # CF-22 (#402): plot_result dispatches for the counterfactual result types.
 # Structural assertions run on EXTRACTED JSON, never raw p.html (plotrule).
 using Test
@@ -5,7 +11,7 @@ using LinearAlgebra
 using Random
 using MacroEconometricModels
 
-include(joinpath((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "plotting", "plot_test_helpers.jl"))
+include(joinpath(TEST_ROOT, "plotting", "plot_test_helpers.jl"))
 
 const MEM = MacroEconometricModels
 

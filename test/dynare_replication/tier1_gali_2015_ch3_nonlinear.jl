@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Tier 1: Gali (2015) Chapter 3 — Baseline NK Model (Nonlinear)
 # Dynare source: DSGE_mod/Gali_2015/Gali_2015_chapter_3_nonlinear.mod
 # Mat ref: dynare_results/gali_2015_ch3_nl.mat

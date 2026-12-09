@@ -128,34 +128,29 @@ jobs:
           cache-artifacts: ${{ matrix.os != 'windows-latest' }}
           # include-matrix (default true) puts matrix.suite in the key, so the
           # dsge, empirical, and serialization jobs do not share compiled/.
-          # Intra-job pidfile races are handled by _warm_compile_cache in
-          # test/runtests.jl, not by splitting this cache further.
           # cpu= splits native pkgimages across GitHub-hosted CPU SKUs.
           cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};cpu=${{ steps.cpu.outputs.name }}
 
       - uses: julia-actions/julia-buildpkg@v1
 
-      # Cell roles (Julia 1.13+ / Optim v2, #995):
+      # Cell roles (Julia 1.13+ / Optim v2, #995, #1018):
       #   ubuntu stable  — full suite across 4 suites (dsge | empirical | empirical2 | serialization),
       #                    --check-bounds=yes, Codecov upload (lcov.info only)
-      #   macos          — FAST=1 smoke across 4 suites, --check-bounds=yes, no coverage bottleneck
-      #   windows        — FAST=1 smoke across 4 suites, --check-bounds=auto (#708)
+      #   macos          — --fast smoke across 4 suites, --check-bounds=yes, no coverage bottleneck
+      #   windows        — --fast smoke across 4 suites, --check-bounds=auto (#708)
       #
-      # All cells use the threaded single-process runner (package loaded once).
-      # HA-DSGE still gets 2 OpenBLAS threads via the runner; every other group stays at 1.
+      # All cells run under ParallelTestRunner.jl multi-process workers (per-file
+      # module isolation, single-threaded OpenBLAS per worker, see docs/testrule.md).
       - uses: julia-actions/julia-runtest@v1
         with:
           coverage: ${{ matrix.coverage }}
           # Julia 1.13 Pkg.test() inherits --check-bounds=auto; explicitly pin
           # --check-bounds=yes on Ubuntu & macOS, auto on Windows NTFS (#995).
           check_bounds: ${{ matrix.check_bounds }}
+          test_args: --suite=${{ matrix.suite }} ${{ (matrix.fast || matrix.os == 'macos-latest') && '--fast' || '' }}
         env:
           JULIA_NUM_THREADS: auto
           OPENBLAS_NUM_THREADS: "1"
-          MACRO_MULTIPROCESS_TESTS: "0"
-          # Windows (`fast: true`) and macOS: reduced-sampling smoke. Ubuntu: full.
-          MACRO_FAST_TESTS: ${{ (matrix.fast || matrix.os == 'macos-latest') && '1' || '0' }}
-          MACRO_CI_SUITE: ${{ matrix.suite }}
 
       - uses: julia-actions/julia-processcoverage@v1
         if: matrix.coverage

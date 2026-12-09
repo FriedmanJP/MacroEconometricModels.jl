@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Tier 6: RBC News Shock Model (Beaudry & Portier 2004 style)
 # Reference: Beaudry, P. & Portier, F. (2004), "An exploration into Pigou's theory
 #   of cycles", Journal of Monetary Economics, 51, pp. 1183-1216.

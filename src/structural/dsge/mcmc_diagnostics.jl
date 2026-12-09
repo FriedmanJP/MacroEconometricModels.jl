@@ -390,7 +390,7 @@ end
 Autocorrelation function of the retained draw sequence for `param` (dispatches
 to the spectral [`acf`](@ref)); useful for assessing chain mixing.
 """
-acf(result::BayesianDSGE, param::Symbol; kwargs...) = acf(trace(result, param); kwargs...)
+acf(result::BayesianDSGE, param::Symbol; kwargs...) = acf(mcmc_trace(result, param); kwargs...)
 
 function Base.show(io::IO, d::MCMCDiagnostics{T}) where {T}
     header = Any[

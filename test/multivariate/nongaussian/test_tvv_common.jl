@@ -13,7 +13,7 @@ using Statistics
 const MEM = MacroEconometricModels
 
 if !@isdefined(simulate_svar)
-    include(joinpath((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "multivariate", "var", "id_dgps.jl"))
+    include(joinpath(TEST_ROOT, "multivariate", "var", "id_dgps.jl"))
 end
 
 _ar1_coef(x::AbstractVector) = cor(x[1:(end - 1)], x[2:end])

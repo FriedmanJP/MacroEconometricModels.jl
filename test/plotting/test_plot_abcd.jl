@@ -26,7 +26,7 @@ using Distributions
 using MacroEconometricModels
 const _MAB = MacroEconometricModels
 
-isdefined(Main, :check_plot) || include(joinpath(@__DIR__, "plot_test_helpers.jl"))
+@isdefined(check_plot) || include(joinpath(@__DIR__, "plot_test_helpers.jl"))
 
 @testset "ABCD & DSGE-VAR Plotting (#915 / ABCD-07)" begin
 

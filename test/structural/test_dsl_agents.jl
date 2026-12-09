@@ -583,7 +583,7 @@ end
         @test any(ob_sol.regime_history[:, 1] .== 1)
 
         # 4c. Static code hygiene: zero has_kind switches across all 7 audited files & zero Core.eval in DSL/Presets
-        root = dirname((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end))
+        root = dirname(TEST_ROOT)
         audited_7 = [
             "src/structural/dsge/gensys.jl",
             "src/structural/dsge/steady_state.jl",

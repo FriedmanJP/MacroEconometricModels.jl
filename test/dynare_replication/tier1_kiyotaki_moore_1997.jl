@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Tier 1: Kiyotaki & Moore (1997) — Credit Cycles — Dynare Replication
 # Dynare source: DSGE_mod/Kiyotaki_Moore_1997/Kiyotaki_Moore_1997.mod
 #

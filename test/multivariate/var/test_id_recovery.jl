@@ -11,9 +11,6 @@ using Random
 using Statistics
 using Distributions
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 if !@isdefined(simulate_svar)
     include("id_dgps.jl")

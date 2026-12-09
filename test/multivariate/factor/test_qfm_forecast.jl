@@ -12,9 +12,6 @@ using Random
 using StatsAPI
 using MacroEconometricModels
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 const M_QF = MacroEconometricModels
 

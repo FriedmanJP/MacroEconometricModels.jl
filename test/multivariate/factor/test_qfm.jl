@@ -13,9 +13,6 @@ using ForwardDiff
 using StatsAPI
 using MacroEconometricModels
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 const M = MacroEconometricModels
 const qfm_predict = MacroEconometricModels.predict

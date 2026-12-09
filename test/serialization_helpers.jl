@@ -168,7 +168,7 @@ function _assert_forecast_eval(a, b)
 end
 function _assert_consumers(a, b)
     _assert_report_equal(a, b)
-    fast = get(ENV, "MACRO_FAST_TESTS", "") == "1"
+    fast = FAST
     if !fast
         applicable(plot_result, a) && _assert_plot_equal(a, b)
         applicable(long_table, a) && _assert_tables_equal(a, b)

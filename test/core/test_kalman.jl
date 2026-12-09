@@ -10,9 +10,6 @@ using Random
 using LinearAlgebra
 using Statistics
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 @testset "Core Kalman operations" begin
     rng = Xoshiro(42)  # DGP-02: explicit rng
@@ -500,14 +497,9 @@ end
         P20, K20, F20, res20 = MEM._solve_dare(A20, Q20, C20, R20; S=S20)
         @test res20 < 1e-12
         @test maximum(abs, eigvals(A20 - K20 * C20)) < 1.0
-        old_blas_threads = BLAS.get_num_threads()
-        t_min_s = try
-            BLAS.set_num_threads(1)
-            MEM._solve_dare(A20, Q20, C20, R20; S=S20)  # single-thread warmup
-            minimum(@elapsed(MEM._solve_dare(A20, Q20, C20, R20; S=S20)) for _ in 1:10)
-        finally
-            BLAS.set_num_threads(old_blas_threads)
-        end
+        # Test workers already run single-thread BLAS (ParallelTestRunner).
+        MEM._solve_dare(A20, Q20, C20, R20; S=S20)  # warmup
+        t_min_s = minimum(@elapsed(MEM._solve_dare(A20, Q20, C20, R20; S=S20)) for _ in 1:10)
         @test t_min_s < 0.005
 
         # Dimension guards

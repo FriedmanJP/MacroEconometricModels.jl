@@ -1,8 +1,14 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 using Test, MacroEconometricModels
+using ZipFile, XLSX
 
 @testset "Parser extensions" begin
-    if Base.find_package("ZipFile") !== nothing
-        @eval using ZipFile
+    begin
         ext = Base.get_extension(MacroEconometricModels, :MacroEconometricModelsZipFileExt)
         @test ext !== nothing
         # build a tiny zip with one csv and parse it
@@ -15,12 +21,9 @@ using Test, MacroEconometricModels
         # bytes is refused before it is read into memory.
         @test_throws DataValidationError MacroEconometricModels._parse_zip_io(
             zp; n_sectors=2, n_fd=1, member="io.csv", max_uncompressed=3)
-    else
-        @test_broken false  # ZipFile not installed in this environment
     end
 
-    if Base.find_package("XLSX") !== nothing
-        @eval using XLSX
+    begin
         ext = Base.get_extension(MacroEconometricModels, :MacroEconometricModelsXLSXExt)
         @test ext !== nothing
         dir = mktempdir(); xp = joinpath(dir, "t.xlsx")
@@ -31,7 +34,5 @@ using Test, MacroEconometricModels
         end
         io = MacroEconometricModels._parse_xlsx_io(xp; n_sectors=2, n_fd=1)
         @test io.x ≈ [1000.0, 2000.0]
-    else
-        @test_broken false  # XLSX not installed in this environment
     end
 end

@@ -10,9 +10,6 @@ using LinearAlgebra
 using Statistics
 using Random
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 @testset "IRF Tests with Theoretical Verification" begin
     # Non-diagonal A + non-identity B0 (DGP-02 #791): shock ordering matters,

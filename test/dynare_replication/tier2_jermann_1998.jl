@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Tier 2: Jermann_1998 (Asset Pricing with Adjustment Costs) — Dynare Replication
 # Dynare source: DSGE_mod/Jermann_1998/Jermann_1998.mod
 # Reference: Jermann (1998), "Asset pricing in production economies",

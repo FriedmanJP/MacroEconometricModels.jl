@@ -17,31 +17,14 @@ Random.seed!(9006)
 
 const _suppress_warnings = MacroEconometricModels._suppress_warnings
 
-# JuMP + Ipopt availability (single consolidated guard)
-_jump_available = try
-    @eval import JuMP
-    @eval import Ipopt
-    true
-catch
-    false
-end
-
-# PATHSolver availability (single consolidated guard — needs JuMP + PATHSolver)
-_path_available = try
-    @eval import JuMP
-    @eval import PATHSolver
-    true
-catch
-    false
-end
-
-# NonlinearSolve availability (optional weakdep extension #987)
-_nlsolve_available = try
-    @eval import NonlinearSolve
-    true
-catch
-    false
-end
+# Optional solver backends are test dependencies ([targets].test), loaded at top level.
+import JuMP
+import Ipopt
+import PATHSolver
+import NonlinearSolve
+_jump_available = true
+_path_available = true
+_nlsolve_available = true
 
 function _ext_ar1(σ_val::Float64=0.01)
     econ = @model ConstrainedExtAR1 linear=true begin

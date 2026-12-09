@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # test/oracle/checks_bvar_posterior.jl — BVAR sampler reproduces the analytic NIW posterior.
 # Confirms _sample_direct / _draw_inverse_wishart draw from the intended posterior moments.
 # Run from repo root:  $JULIA --project=. test/oracle/checks_bvar_posterior.jl

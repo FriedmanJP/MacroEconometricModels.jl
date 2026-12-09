@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # EV-25 (#433): Beck-Katz panel-corrected SE (PCSE) + Prais-Winsten AR(1) FGLS.
 #
 # Oracle discipline (Stata `xtpcse` / `plm` are NOT available in this environment):

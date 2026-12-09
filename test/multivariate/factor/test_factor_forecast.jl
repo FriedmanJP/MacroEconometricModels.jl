@@ -7,9 +7,6 @@
 using Test
 using MacroEconometricModels
 using Random, Statistics, LinearAlgebra
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 @testset "FactorForecast Struct" begin
     rng = Random.Xoshiro(77701)

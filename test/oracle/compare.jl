@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # test/oracle/compare.jl — comparison primitive reused by every checks_*.jl driver.
 using DelimitedFiles
 include(joinpath(@__DIR__, "fixtures.jl"))

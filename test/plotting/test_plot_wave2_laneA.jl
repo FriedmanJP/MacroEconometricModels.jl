@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # =============================================================================
 # Wave-2 Lane A — data-analysis views (PLT-20..23)
 #   PLT-20 TimeSeriesData views, PLT-21 PanelData views,
@@ -12,6 +18,10 @@
 using MacroEconometricModels, Test, Random, DataFrames
 using MacroEconometricModels: _binscatter_compute, _ols_fit_line, _fan_bands_json,
                               _regions_json
+
+if !isdefined(@__MODULE__, :check_plot)
+    include(joinpath(@__DIR__, "plot_test_helpers.jl"))
+end
 
 const MEM = MacroEconometricModels
 

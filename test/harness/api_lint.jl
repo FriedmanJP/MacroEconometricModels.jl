@@ -21,8 +21,8 @@ function _api_base_type(t)
 end
 
 function _api_repo_root()
-    test_root = if isdefined(Main, :TEST_ROOT)
-        Main.TEST_ROOT
+    test_root = if @isdefined(TEST_ROOT)
+        TEST_ROOT
     else
         d = @__DIR__
         while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d

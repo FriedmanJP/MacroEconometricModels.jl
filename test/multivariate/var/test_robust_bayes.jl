@@ -14,9 +14,6 @@ using Statistics
 using Random
 using MacroEconometricModels
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 # n=2 VAR with a known contemporaneous covariance. Impact IRFs depend only on Σ.
 function _gk_n2_model(; Sigma=[1.0 0.4; 0.4 1.0], B=nothing)

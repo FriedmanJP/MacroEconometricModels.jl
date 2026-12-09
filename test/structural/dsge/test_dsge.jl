@@ -13,9 +13,6 @@ using Statistics
 import Logging
 import Distributions   # qualified: `quantile` would clash with Statistics
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 const _suppress_warnings = MacroEconometricModels._suppress_warnings
 

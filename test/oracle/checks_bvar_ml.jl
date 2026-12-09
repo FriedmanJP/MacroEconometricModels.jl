@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # test/oracle/checks_bvar_ml.jl — BVAR marginal likelihood vs reference matrictint (F-02).
 # Run from repo root (after ref_matrictint.m):  $JULIA --project=. test/oracle/checks_bvar_ml.jl
 using MacroEconometricModels, LinearAlgebra

@@ -11,9 +11,6 @@ using LinearAlgebra
 using Random
 import StatsAPI
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 @testset "GMM Estimation" begin
 

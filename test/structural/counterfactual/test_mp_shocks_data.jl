@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # CF-20 (#400): load_example(:mp_shocks) — US monetary panel with published
 # policy-shock series (McKay-Wolf 2023 data appendix).
 using Test

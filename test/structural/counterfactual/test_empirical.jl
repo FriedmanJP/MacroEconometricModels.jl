@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # CF-04 (#384): empirical causal-effect adapters — round-trips from
 # VAR/BVAR/sign-set/LP IRFs, baseline paths, Wold representation, stacking.
 using Test

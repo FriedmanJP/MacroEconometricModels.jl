@@ -12,9 +12,6 @@ using Test
 using MacroEconometricModels
 using Random, Statistics, Printf
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 @testset "IRF CI band width diagnostic" begin
     rng = Random.Xoshiro(2024)

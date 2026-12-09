@@ -13,9 +13,6 @@ using Statistics
 using Distributions
 using Logging
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 const _suppress_warnings = MacroEconometricModels._suppress_warnings
 
@@ -1347,40 +1344,41 @@ end
 end
 
 @testset "SMC² tempering: max_stages guard (#145 T046)" begin
-    FAST && return
-    _suppress_warnings() do
-    spec = @model BayesMod15 begin
-        @parameters ρ = 0.5 σ = 0.5
-        @variables y
-        @shocks ε
-        @equations begin
-            y[t] = ρ * y[t-1] + σ * ε[t]
+    if !FAST
+        _suppress_warnings() do
+        spec = @model BayesMod15 begin
+            @parameters ρ = 0.5 σ = 0.5
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
+            @steady_state begin
+                y = 0.0
+            end
         end
-        @steady_state begin
-            y = 0.0
+        spec = compute_steady_state(spec)
+        true_spec = @model BayesMod16 begin
+            @parameters ρ = 0.8 σ = 0.5
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
+            @steady_state begin
+                y = 0.0
+            end
         end
-    end
-    spec = compute_steady_state(spec)
-    true_spec = @model BayesMod16 begin
-        @parameters ρ = 0.8 σ = 0.5
-        @variables y
-        @shocks ε
-        @equations begin
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        true_spec = compute_steady_state(true_spec)
+        data = simulate(solve(true_spec; method=:gensys), 100; rng=Random.Xoshiro(42))'
+        prior = MacroEconometricModels.DSGEPrior(Dict(:ρ => Beta(2, 2));
+            lower=Dict(:ρ => 0.01), upper=Dict(:ρ => 0.99))
+        @test_throws ConvergenceError MacroEconometricModels._smc2_sample(
+            spec, data, [:ρ], prior, [0.5];
+            n_smc=40, n_particles=20, n_mh_steps=1, ess_target=0.5,
+            observables=[:y], measurement_error=[0.5], solver=:gensys,
+            max_stages=2, rng=Random.Xoshiro(5))
         end
-        @steady_state begin
-            y = 0.0
-        end
-    end
-    true_spec = compute_steady_state(true_spec)
-    data = simulate(solve(true_spec; method=:gensys), 100; rng=Random.Xoshiro(42))'
-    prior = MacroEconometricModels.DSGEPrior(Dict(:ρ => Beta(2, 2));
-        lower=Dict(:ρ => 0.01), upper=Dict(:ρ => 0.99))
-    @test_throws ConvergenceError MacroEconometricModels._smc2_sample(
-        spec, data, [:ρ], prior, [0.5];
-        n_smc=40, n_particles=20, n_mh_steps=1, ess_target=0.5,
-        observables=[:y], measurement_error=[0.5], solver=:gensys,
-        max_stages=2, rng=Random.Xoshiro(5))
     end
 end
 
@@ -1550,50 +1548,51 @@ end
 end
 
 @testset "SMC² with particle filter: AR(1)" begin
-    FAST && return
-    _suppress_warnings() do
-    rng = Random.Xoshiro(42)
+    if !FAST
+        _suppress_warnings() do
+        rng = Random.Xoshiro(42)
 
-    spec = @model BayesMod22 begin
-        @parameters ρ = 0.5 σ = 0.5
-        @variables y
-        @shocks ε
-        @equations begin
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        spec = @model BayesMod22 begin
+            @parameters ρ = 0.5 σ = 0.5
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
+            @steady_state begin
+                y = 0.0
+            end
         end
-        @steady_state begin
-            y = 0.0
-        end
-    end
-    spec = compute_steady_state(spec)
+        spec = compute_steady_state(spec)
 
-    true_spec = @model BayesMod23 begin
-        @parameters ρ = 0.8 σ = 0.5
-        @variables y
-        @shocks ε
-        @equations begin
-            y[t] = ρ * y[t-1] + σ * ε[t]
+        true_spec = @model BayesMod23 begin
+            @parameters ρ = 0.8 σ = 0.5
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t-1] + σ * ε[t]
+            end
+            @steady_state begin
+                y = 0.0
+            end
         end
-        @steady_state begin
-            y = 0.0
+        true_spec = compute_steady_state(true_spec)
+        sol_true = solve(true_spec; method=:gensys)
+        data = simulate(sol_true, 100; rng=rng)'
+
+        priors = Dict(:ρ => Beta(2, 2))
+        result = MacroEconometricModels._smc2_sample(spec, data, [:ρ],
+            MacroEconometricModels.DSGEPrior(priors; lower=Dict(:ρ => 0.01), upper=Dict(:ρ => 0.99)),
+            [0.5];
+            n_smc=50, n_particles=50, n_mh_steps=1, ess_target=0.5,
+            observables=[:y], measurement_error=[0.1],
+            solver=:gensys, solver_kwargs=NamedTuple(),
+            rng=Random.Xoshiro(123))
+
+        @test result.phi_schedule[end] ≈ 1.0
+        @test isfinite(result.log_marginal_likelihood)
+        @test result.log_marginal_likelihood < 0.0  # T159: SMC log-ML is deeply negative
         end
-    end
-    true_spec = compute_steady_state(true_spec)
-    sol_true = solve(true_spec; method=:gensys)
-    data = simulate(sol_true, 100; rng=rng)'
-
-    priors = Dict(:ρ => Beta(2, 2))
-    result = MacroEconometricModels._smc2_sample(spec, data, [:ρ],
-        MacroEconometricModels.DSGEPrior(priors; lower=Dict(:ρ => 0.01), upper=Dict(:ρ => 0.99)),
-        [0.5];
-        n_smc=50, n_particles=50, n_mh_steps=1, ess_target=0.5,
-        observables=[:y], measurement_error=[0.1],
-        solver=:gensys, solver_kwargs=NamedTuple(),
-        rng=Random.Xoshiro(123))
-
-    @test result.phi_schedule[end] ≈ 1.0
-    @test isfinite(result.log_marginal_likelihood)
-    @test result.log_marginal_likelihood < 0.0  # T159: SMC log-ML is deeply negative
     end
 end
 

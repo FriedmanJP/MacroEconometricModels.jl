@@ -17,9 +17,6 @@ const fm_predict = MacroEconometricModels.predict
 const fm_nobs = MacroEconometricModels.nobs
 const fm_dof = MacroEconometricModels.dof
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 # DGP-06 (#795): sine of the largest principal angle between the column spaces
 # of A and B (0 = same subspace, 1 = orthogonal). PCA identifies loadings only

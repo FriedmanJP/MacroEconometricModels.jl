@@ -13,9 +13,6 @@ using Random
 using Statistics
 using Distributions
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 const _M = MacroEconometricModels
 const _suppress_warnings = MacroEconometricModels._suppress_warnings

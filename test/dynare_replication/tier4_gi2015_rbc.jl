@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Tier 4: Guerrieri & Iacoviello (2015) RBC — OccBin Replication
 # Dynare source: DSGE_mod/Guerrieri_Iacoviello_2015/Guerrieri_Iacoviello_2015_rbc.mod
 # Reference: Guerrieri & Iacoviello (2015), "OccBin: A toolkit for solving dynamic

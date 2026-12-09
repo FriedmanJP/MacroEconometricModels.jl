@@ -10,9 +10,6 @@ using LinearAlgebra
 using Random
 using Statistics
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 if !@isdefined(simulate_proxy_svar)
     include("id_dgps.jl")

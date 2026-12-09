@@ -32,9 +32,6 @@ using Random
 using Statistics
 using LinearAlgebra
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 # -----------------------------------------------------------------------------
 # GARCH-MIDAS data generator (fixed calendar-block long-run component)

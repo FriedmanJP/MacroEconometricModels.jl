@@ -1,6 +1,11 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # SDFM-17 recovery / oracle + SDFM-18 proxy identification.
-# Included from test_structural_dfm.jl. Run standalone:
-#   MACRO_FAST_TESTS=1 julia --project=. -e 'include("test/fixtures.jl"); include("test/factor/test_sdfm_recovery.jl")'
+# Include-only: executed inside test_structural_dfm.jl (not discovered as its own test).
 
 using Test
 using LinearAlgebra
@@ -9,11 +14,7 @@ using Random
 using DelimitedFiles
 using MacroEconometricModels
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
-
-const _SDFM_REF = joinpath((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "oracle", "sdfm_ref")
+const _SDFM_REF = joinpath(TEST_ROOT, "oracle", "sdfm_ref")
 
 function _align_irf_columns(est::Array{T,3}, truth::Array{T,3}) where {T}
     _, _, q = size(est)

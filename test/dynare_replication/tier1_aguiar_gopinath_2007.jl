@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Tier 1: Aguiar & Gopinath (2007) — Emerging Market Business Cycles — Dynare Replication
 # Dynare source: DSGE_mod/Aguiar_Gopinath_2007/Aguiar_Gopinath_2007.mod
 #

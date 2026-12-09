@@ -38,7 +38,11 @@ julia --project=. -e 'using Pkg; Pkg.instantiate()'
 3. Add tests in the appropriate `test/` subdirectory (mirror the `src/` structure)
 4. Run the test suite and confirm all tests pass:
    ```bash
-   julia --project=. -e 'using Pkg; Pkg.test()'
+   # Fast local unit & lint loop (< 60 s)
+   julia --project=. -e 'using Pkg; Pkg.test(; julia_args=["--check-bounds=yes"], test_args=["--unit"])'
+
+   # Full default suite
+   julia --project=. -e 'using Pkg; Pkg.test(; julia_args=["--check-bounds=yes"])'
    ```
 5. Submit a pull request against `main`
 
@@ -52,21 +56,22 @@ julia --project=. -e 'using Pkg; Pkg.instantiate()'
 
 ### Test Architecture
 
-The test suite contains ~7,739 tests organized into 7 parallel groups (run by default):
+Tests run via `ParallelTestRunner.jl` in isolated per-file sandbox modules across
+persistent multi-process workers, organized into three tiers (`:unit`, `:integration`,
+`:slow`) and four CI suite partitions (`dsge`, `empirical`, `empirical2`, `serialization`).
+See [`docs/testrule.md`](docs/testrule.md) for the full test constitution, fixture
+library, and hygiene rules.
 
-| Group | Contents |
-|-------|----------|
-| **Core & Bayesian** | core/{aqua,coverage_gaps}, var/core_var, bvar/{bayesian,samplers,utils,minnesota,bgr} |
-| **IRF & FEVD + PVAR** | var/{irf,irf_ci,statsapi,fevd,hd}, core/summary, vecm/test_vecm, pvar/test_pvar |
-| **Factor Models** | factor/{factormodel,dynamicfactormodel,gdfm,factor_forecast} |
-| **Local Projections** | lp/{lp,lp_structural,lp_forecast,lp_fevd} |
-| **ARIMA & Utilities** | teststat/unitroot, arima/{arima,arima_coverage}, core/{utils,edge_cases,examples}, gmm/gmm, core/covariance, filters/filters, teststat/{model_comparison,granger}, data/test_data |
-| **Non-Gaussian & Display** | teststat/normality, nongaussian/{svar,internals}, core/{display_backends,error_paths,internal_helpers}, var/{arias2018,uhlig} |
-| **Volatility** | volatility/{volatility,volatility_coverage} — bottleneck group (SV Gibbs sampler) |
-
-For sequential execution (useful for debugging):
+Common invocations:
 ```bash
-MACRO_SERIAL_TESTS=1 julia --project=. -e 'using Pkg; Pkg.test()'
+# Run a single file or directory prefix sequentially for debugging
+julia --project=. -e 'using Pkg; Pkg.test(; julia_args=["--check-bounds=yes"], test_args=["core/test_kalman", "--jobs=1"])'
+
+# List all discovered tests
+julia --project=. -e 'using Pkg; Pkg.test(; test_args=["--list"])'
+
+# Run the standalone DGP white-noise lint after editing test files
+julia --project=. test/data/dgp/test_dgp_lint.jl
 ```
 
 ### Code Architecture

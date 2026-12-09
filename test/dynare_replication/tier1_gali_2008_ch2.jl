@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Tier 1: Gali (2008) Chapter 2 — Classical Monetary Economy
 # Dynare source: DSGE_mod/Gali_2008/Gali_2008_chapter_2.mod
 # Mat ref: dynare_results/gali_2008_ch2.mat

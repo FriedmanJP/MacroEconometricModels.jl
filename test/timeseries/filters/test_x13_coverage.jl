@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # X-13ARIMA-SEATS coverage tests — exercises internal functions and code paths
 # not reached by the basic test_x13.jl suite.
 

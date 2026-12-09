@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Tier 2: Born_Pfeifer_2014 (Risk Matters: A Comment) — Dynare Replication
 # Dynare source: DSGE_mod/Born_Pfeifer_2014/Born_Pfeifer_RM_Comment.mod
 # Reference: Born, B. & Pfeifer, J. (2014), "Risk Matters: A comment",

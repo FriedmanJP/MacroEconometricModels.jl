@@ -10,9 +10,6 @@ using LinearAlgebra
 using Statistics
 using Random
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 @testset "Historical Decomposition Tests" begin
 

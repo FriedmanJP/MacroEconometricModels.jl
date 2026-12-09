@@ -21,10 +21,6 @@ using Random
 using Statistics
 using StatsAPI
 
-# Standalone-runnable: runtests.jl defines FAST for workers; default it here.
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 # =============================================================================
 # SV Leverage Variant

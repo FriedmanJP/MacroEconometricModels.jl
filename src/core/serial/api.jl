@@ -14,6 +14,8 @@
     return nothing
 end
 
+@inline _sha256_typename(T) = sprint(print, T; context=(:module => @__MODULE__))
+
 function _sha256_update!(ctx::SHA.SHA256_CTX, x)
     if x isa AbstractDict
         SHA.update!(ctx, UInt8[0x01])
@@ -25,7 +27,7 @@ function _sha256_update!(ctx::SHA.SHA256_CTX, x)
         end
     elseif x isa AbstractArray
         SHA.update!(ctx, UInt8[0x02])
-        et = string(eltype(x))
+        et = _sha256_typename(eltype(x))
         _sha256_update_int64!(ctx, ncodeunits(et))
         SHA.update!(ctx, codeunits(et))
         _sha256_update_int64!(ctx, ndims(x))
@@ -51,7 +53,7 @@ function _sha256_update!(ctx::SHA.SHA256_CTX, x)
         SHA.update!(ctx, UInt8[0x0b, x ? 0x01 : 0x00])
     elseif x isa Number
         SHA.update!(ctx, UInt8[0x04])
-        tn = string(typeof(x))
+        tn = _sha256_typename(typeof(x))
         _sha256_update_int64!(ctx, ncodeunits(tn))
         SHA.update!(ctx, codeunits(tn))
         if isbitstype(typeof(x))
@@ -76,7 +78,7 @@ function _sha256_update!(ctx::SHA.SHA256_CTX, x)
         SHA.update!(ctx, reinterpret(UInt8, UInt32[UInt32(x)]))
     elseif x isa Enum
         SHA.update!(ctx, UInt8[0x08])
-        tn = string(typeof(x))
+        tn = _sha256_typename(typeof(x))
         _sha256_update_int64!(ctx, ncodeunits(tn))
         SHA.update!(ctx, codeunits(tn))
         _sha256_update_int64!(ctx, Integer(x))
@@ -86,7 +88,7 @@ function _sha256_update!(ctx::SHA.SHA256_CTX, x)
         SHA.update!(ctx, UInt8[0x0a])
     else
         SHA.update!(ctx, UInt8[0x0f])
-        s = string(typeof(x), ":", x)
+        s = sprint(print, _sha256_typename(typeof(x)), ":", x; context=(:module => @__MODULE__))
         _sha256_update_int64!(ctx, ncodeunits(s))
         SHA.update!(ctx, codeunits(s))
     end

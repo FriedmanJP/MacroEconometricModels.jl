@@ -760,7 +760,7 @@ end
 
 @testset "SID-16 structural VECM" begin
     if !@isdefined(simulate_common_trend_svec)
-        include(joinpath((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "multivariate", "var", "id_dgps.jl"))
+        include(joinpath(TEST_ROOT, "multivariate", "var", "id_dgps.jl"))
     end
 
     @testset "KPSW recovery, PT, FEVD, long-run IRF" begin

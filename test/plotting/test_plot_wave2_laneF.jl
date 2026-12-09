@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # =============================================================================
 # Lane F — HA-DSGE dynamics + OLG/continuous-time plots (PLT-34, PLT-35).
 #
@@ -18,7 +24,7 @@ using MacroEconometricModels
 const _MF = MacroEconometricModels
 
 # Shared assertions (self-bootstrap when this file is run standalone).
-isdefined(Main, :check_plot) || include(joinpath(@__DIR__, "plot_test_helpers.jl"))
+@isdefined(check_plot) || include(joinpath(@__DIR__, "plot_test_helpers.jl"))
 
 # -----------------------------------------------------------------------------
 # Synthetic fixtures (fast; plot methods only read the fields they draw).

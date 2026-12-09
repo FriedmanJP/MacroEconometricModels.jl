@@ -5,12 +5,9 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 if !@isdefined(_assert_roundtrip)
-    include(joinpath((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "serialization_helpers.jl"))
+    include(joinpath(TEST_ROOT, "serialization_helpers.jl"))
 end
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 const _RSER03 = ("ImpulseResponse", "BayesianImpulseResponse", "FEVD", "BayesianFEVD",
                  "HistoricalDecomposition", "BayesianHistoricalDecomposition",
@@ -104,30 +101,31 @@ end
         @test st2.max_modulus == st.max_modulus
     end
 
-    FAST && return
-    @testset "BayesianImpulseResponse / BayesianFEVD / BayesianHD" begin
-        post = estimate_bvar(Y, 2; n_draws=_RSER03_DRAWS, seed=2)
-        bir = irf(post, _RSER03_H)
-        bir2 = _assert_roundtrip(bir)
-        _assert_consumers(bir, bir2)
-        if !FAST
-            let path = joinpath(mktempdir(), "bir.jld2")
-                save_model(bir, path)
-                bir3 = load_model(path)
-                @test bir3 isa BayesianImpulseResponse{Float64}
-                _assert_report_equal(bir, bir3)
-                _assert_plot_equal(bir, bir3)
+    if !FAST
+        @testset "BayesianImpulseResponse / BayesianFEVD / BayesianHD" begin
+            post = estimate_bvar(Y, 2; n_draws=_RSER03_DRAWS, seed=2)
+            bir = irf(post, _RSER03_H)
+            bir2 = _assert_roundtrip(bir)
+            _assert_consumers(bir, bir2)
+            if !FAST
+                let path = joinpath(mktempdir(), "bir.jld2")
+                    save_model(bir, path)
+                    bir3 = load_model(path)
+                    @test bir3 isa BayesianImpulseResponse{Float64}
+                    _assert_report_equal(bir, bir3)
+                    _assert_plot_equal(bir, bir3)
+                end
             end
+
+            bfv = fevd(post, _RSER03_H)
+            args_bfv = Any[getfield(bfv, i) for i in 1:nfields(bfv)]
+            @test _MEM._infer_float_param(args_bfv) === Float64
+            _assert_consumers(bfv, _assert_roundtrip(bfv))
+
+            bhd = historical_decomposition(post)
+            @test bhd isa BayesianHistoricalDecomposition
+            _assert_consumers(bhd, _assert_roundtrip(bhd))
         end
-
-        bfv = fevd(post, _RSER03_H)
-        args_bfv = Any[getfield(bfv, i) for i in 1:nfields(bfv)]
-        @test _MEM._infer_float_param(args_bfv) === Float64
-        _assert_consumers(bfv, _assert_roundtrip(bfv))
-
-        bhd = historical_decomposition(post)
-        @test bhd isa BayesianHistoricalDecomposition
-        _assert_consumers(bhd, _assert_roundtrip(bhd))
     end
 
     @testset "LPImpulseResponse / LPFEVD / StructuralLP" begin

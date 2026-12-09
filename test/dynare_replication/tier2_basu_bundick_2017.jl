@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Tier 2: Basu_Bundick_2017 (Uncertainty Shocks in Effective Demand) — Dynare Replication
 # Dynare source: DSGE_mod/Basu_Bundick_2017/Basu_Bundick_2017.mod
 # Reference: Basu, S. & Bundick, B. (2017), "Uncertainty shocks in a model of

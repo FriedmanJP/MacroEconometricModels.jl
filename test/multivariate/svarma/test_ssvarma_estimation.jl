@@ -15,9 +15,6 @@ using ForwardDiff
 const MEM = MacroEconometricModels
 const _suppress_warnings = MEM._suppress_warnings
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 @testset "NGID-06: GMR (2020) SSVARMA(p, q) Estimation (#906)" begin
 

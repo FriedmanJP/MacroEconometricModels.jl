@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # CF-23 (#403): cross-method oracle suite — theorem-level identities that
 # hold exactly in linear laboratories. Every equality below is guaranteed by
 # theory; a failure is an implementation bug, not statistical noise. All

@@ -5,7 +5,7 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 if !@isdefined(_assert_roundtrip)
-    include(joinpath((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "serialization_helpers.jl"))
+    include(joinpath(TEST_ROOT, "serialization_helpers.jl"))
 end
 
 const _RSER10 = ("BaselinePath", "CounterfactualHistory", "CounterfactualMoments",
@@ -15,7 +15,7 @@ const _RSER10 = ("BaselinePath", "CounterfactualHistory", "CounterfactualMoments
                  "PolicyLoss", "PolicyRule", "SpanningDiagnostic",
                  "WoldRepresentation")
 
-# Named Main callback for FunctionConstraint (anonymous g must error at save).
+# Named module-level callback for FunctionConstraint (anonymous g must error at save).
 rser10_g(δ, paths) = [1.0]
 
 function _rser10_ce(; H=6, n_s=2, draws=false, rng=Xoshiro(783))
@@ -197,7 +197,7 @@ end
         payload = _MEM._to_serializable(fcon)
         @test payload["g"] isa AbstractDict
         @test payload["g"]["__function__"] == "rser10_g"
-        @test payload["g"]["module"] == "Main"
+        @test payload["g"]["module"] == string(nameof(@__MODULE__))
         f2 = _assert_roundtrip(fcon)
         @test f2.g === rser10_g
         @test f2.n_out == 1

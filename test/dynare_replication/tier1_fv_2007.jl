@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 # Tier 1: Fernandez-Villaverde, Rubio-Ramirez, Sargent & Watson (2007)
 # "ABCs (and Ds) of Understanding VARs", AER, 97(3), 1021-1026
 # Permanent Income Model — ABCD Test

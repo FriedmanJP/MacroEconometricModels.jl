@@ -17,7 +17,6 @@ using LinearAlgebra
 using Distributions
 using DataFrames
 
-isdefined(@__MODULE__, :make_var1_data) || include(joinpath((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end), "fixtures.jl"))
 isdefined(@__MODULE__, :build_display_fixtures) || include(joinpath(@__DIR__, "display_helpers.jl"))
 
 function _build_parity_matrix()
@@ -272,16 +271,14 @@ const _TRADEMARK_PATTERN = r"\b(?:Stata(?!\s+Journal)|EViews|MATLAB|Gretl|OxMetr
             @test position(buf) > 0
         end
 
-        if Threads.nthreads() == 1 || get(ENV, "MACRO_SERIAL_TESTS", "") == "1"
-            mktemp() do path, f
-                redirect_stdout(f) do
-                    for (_, obj) in matrix
-                        report(IOBuffer(), obj)
-                    end
+        mktemp() do path, f
+            redirect_stdout(f) do
+                for (_, obj) in matrix
+                    report(IOBuffer(), obj)
                 end
-                flush(f)
-                @test filesize(path) == 0
             end
+            flush(f)
+            @test filesize(path) == 0
         end
     end
 end

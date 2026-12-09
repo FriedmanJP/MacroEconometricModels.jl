@@ -17,9 +17,6 @@ using LinearAlgebra
 using Statistics
 using Random
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 @testset "Generalized Dynamic Factor Model" begin
 
@@ -1532,4 +1529,4 @@ end
 end
 
 # Run all tests
-isdefined(Main, :_tprint) && _tprint("Running GDFM tests...")
+_tprint("Running GDFM tests...")

@@ -856,7 +856,7 @@ end
 
 @testset "RPT-04 unified test display invariants (#974)" begin
         # 1. Static hygiene on owned show files: zero round(), zero ASCII H0/H1, zero 5%-hardcoded Reject
-        repo_root = dirname((isdefined(Main, :TEST_ROOT) ? Main.TEST_ROOT : let d = @__DIR__; while !isfile(joinpath(d, "runtests.jl")) && dirname(d) != d; d = dirname(d); end; d; end))
+        repo_root = dirname(TEST_ROOT)
         for rel in (
             "src/teststat/show.jl",
             "src/teststat/specification/normality.jl",

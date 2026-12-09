@@ -13,9 +13,6 @@ using LinearAlgebra
 using Random
 using Statistics
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 # A 2-variable VAR whose Cholesky impact matrix is known by construction: the first
 # shock loads +0.6 onto the second variable on impact, so a positive condition on y1

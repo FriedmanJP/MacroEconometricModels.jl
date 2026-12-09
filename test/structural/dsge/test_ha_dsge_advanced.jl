@@ -12,9 +12,6 @@ using SparseArrays
 using Random
 using Distributions
 
-if !@isdefined(FAST)
-    const FAST = get(ENV, "MACRO_FAST_TESTS", "") == "1"
-end
 
 # Shared Huggett (1993) credit-limit −2 steady state (T209/#308): three testsets
 # (the Table-1 SS loop, SSJ, and Reiter) recompute the identical cl=−2 equilibrium.
