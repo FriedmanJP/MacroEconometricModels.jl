@@ -11,7 +11,7 @@
 - **IV first-stage F**: pass `X` and `Z` to `estimate_gmm` to report the Stock–Yogo partial F on `GMMModel`
 - **StatsAPI interface**: `coef`, `vcov`, `stderror`, `confint`, `nobs`, and `report` for both estimators
 
-This page documents the general-purpose GMM/SMM surface. For Local Projections estimated by GMM see [Local Projections](@ref lp_page); for DSGE parameter estimation with `method=:smm` see [DSGE Estimation](@ref dsge_estimation).
+This page documents the general-purpose GMM/SMM surface. For Local Projections estimated by GMM see [Local Projections](@ref lp_page); for DSGE parameter estimation with `method=:smm` see [Structural Estimation & Filtering](@ref structural_estimation).
 
 ```@setup gmm
 using MacroEconometricModels, Random, LinearAlgebra, Statistics

@@ -64,11 +64,11 @@ that supplies it never changes the downstream IRF, FEVD, or historical decomposi
 | ``z_t`` | Higher-order perturbation stacked endogenous vector (order ``\geq 2`` solutions) |
 
 The symbol ``z_t`` denotes the stacked endogenous vector of a higher-order perturbation solution
-(the pruned state-space state used at order ``\geq 2``; see [Nonlinear Solution Methods](@ref dsge_nonlinear)).
+(the pruned state-space state used at order ``\geq 2``; see [Perturbation & Linear Solvers](@ref solvers_perturbation)).
 It is scoped to that context and never overlaps ``y_t``.
 
 !!! note "Continuous-time override"
-    In [Continuous Time](@ref dsge_continuous) the symbol ``z`` locally denotes the
+    In [OLG & Continuous Time](@ref olg_continuous_time) the symbol ``z`` locally denotes the
     labor-productivity / idiosyncratic income state of the heterogeneous-agent problem, not the
     perturbation stacked vector. Continuous-time pages define ``z`` locally; the two meanings do not
     interact.

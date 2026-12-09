@@ -116,23 +116,17 @@ makedocs(;
             "Event Studies" => "event_study.md",
         ],
         "GMM & SMM" => "gmm.md",
-        "DSGE Models" => [
-            "Overview" => "dsge.md",
-            "Solvers & Constraints" => [
-                "Linear Solvers" => "dsge_linear.md",
-                "Nonlinear Methods" => "dsge_nonlinear.md",
-                "Constraints" => "dsge_constraints.md",
-            ],
-            "Estimation & Tracking" => [
-                "Estimation" => "dsge_estimation.md",
-                "Historical Decomposition" => "dsge_hd.md",
-            ],
-            "Heterogeneity & Continuous Time" => [
-                "Overview" => "dsge_heterogeneity.md",
-                "Heterogeneous Agents" => "dsge_ha.md",
-                "Overlapping Generations" => "dsge_olg.md",
-                "Continuous Time" => "dsge_continuous.md",
-            ],
+        "Structural Macro Models" => [
+            "Macro DSL & Economy IR" => "dsl_overview.md",
+            "Perturbation & Linear Solvers" => "solvers_perturbation.md",
+            "Global, Constrained & PF Solvers" => "solvers_global.md",
+            "Heterogeneous Agents" => "heterogeneous_agents.md",
+            "OLG & Continuous Time" => "olg_continuous_time.md",
+            "Structural Estimation & Filtering" => "structural_estimation.md",
+            "Rational Inattention" => "rational_inattention.md",
+            "Policy Counterfactuals" => "policy_counterfactuals.md",
+            "Extending Blocks & Agents" => "extending_blocks.md",
+            "v1 to v2 Migration Cookbook" => "dsge_migration_v2.md",
         ],
         "Input-Output Analysis" => [
             "Overview" => "io.md",
@@ -141,13 +135,6 @@ makedocs(;
             "MRIO Trade Accounting" => "io_mrio.md",
             "Baqaee & Farhi (2019)" => "io_baqaee_farhi.md",
             "Downloading Data" => "io_download.md",
-        ],
-        "Policy Counterfactuals" => [
-            "Overview" => "counterfactual.md",
-            "Rule Counterfactuals (McKay-Wolf)" => "counterfactual_rules.md",
-            "Optimal Policy Perturbations (Barnichon-Mesters)" => "counterfactual_opp.md",
-            "Model Bank & Diagnostics (CMW)" => "counterfactual_bank.md",
-            "Rational Inattention" => "rational_inattention.md",
         ],
         "Structural Analysis" => [
             "Structural Identification" => "structural_identification.md",

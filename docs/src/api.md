@@ -754,13 +754,13 @@ Low-level matrix construction and numerical utilities used internally.
 | `robust_inv(A)` | Robust matrix inverse |
 | `safe_cholesky(A; ...)` | Stable Cholesky decomposition |
 
-Specify, solve, simulate, and estimate Dynamic Stochastic General Equilibrium models. See [DSGE Models](@ref dsge_page) for the full guide.
+Specify, solve, simulate, and estimate Dynamic Stochastic General Equilibrium models. See [Macro DSL & Economy Architecture](@ref dsl_overview) for the full guide.
 
 ### DSGE Specification and Solution
 
 | Function | Description |
 |----------|-------------|
-| `@dsge begin ... end` | Parse DSGE model specification |
+| `@model Name begin ... end` | Parse structural macro model specification |
 | `compute_steady_state(spec)` | Compute deterministic steady state |
 | `linearize(spec)` | Linearize around steady state (Sims canonical form) |
 | `solve(spec; method=:gensys)` | Solve rational expectations model |
@@ -800,15 +800,15 @@ Specify, solve, simulate, and estimate Dynamic Stochastic General Equilibrium mo
 | `estimate_dsge(spec, data, params; method)` | GMM estimation (IRF matching, Euler, SMM, analytical) |
 | `estimate_dsge_bayes(spec, data, θ0; ...)` | Bayesian estimation (SMC/SMC²/MH) |
 
-Heterogeneous-agent (Reiter/SSJ/Krusell-Smith), continuous-time (HJB/KFE), and OLG solvers. See [Heterogeneous Agents](@ref dsge_ha), [Continuous Time](@ref dsge_continuous), and [Overlapping Generations](@ref dsge_olg).
+Heterogeneous-agent (Reiter/SSJ/Krusell-Smith), continuous-time (HJB/KFE), and OLG solvers. See [Heterogeneous Agents](@ref heterogeneous_agents) and [OLG & Continuous Time](@ref olg_continuous_time).
 
 ### Heterogeneous-Agent DSGE
 
 | Function | Description |
 |----------|-------------|
-| `load_ha_example(:krusell_smith)` | Built-in HA-DSGE model specs (see [Heterogeneous Agents](@ref dsge_ha)) |
-| `compute_steady_state(spec::ModelSpec)` | HA stationary equilibrium (EGM + distribution + market clearing) |
-| `solve(spec::ModelSpec; method=:ssj)` | HA-DSGE solution (SSJ/Reiter/Krusell-Smith via `combine_blocks`) |
+| `Presets.krusell_smith()` | Built-in HA-DSGE economy presets (see [Heterogeneous Agents](@ref heterogeneous_agents)) |
+| `steady_state(econ::Economy)` | HA stationary equilibrium (EGM + distribution + market clearing) |
+| `solve(econ::Economy; method=:ssj)` | HA-DSGE solution (SSJ/Reiter/Krusell-Smith via `combine_blocks`) |
 | `rouwenhorst(ρ, σ, n)` / `tauchen(ρ, σ, n)` | Income process discretization (`σ` = **innovation** sd; pass `sigma_is=:unconditional` for sd(y)) |
 | `distribution_irf(sol, H)` / `inequality_irf(sol, H)` | Distribution dynamics / Gini response |
 | `simulate_panel(ss; N_agents, T_periods)` | Simulate individual-level panel from HA steady state |

@@ -466,7 +466,7 @@ Beyond this gallery, worked visualizations are embedded on each section page:
 | VECM, factor, and LP forecasts | [VECM](@ref vecm_page), [Factor Models](@ref factor_page), [Local Projections](@ref lp_page) |
 | Data containers | [Data Management](@ref data_page) |
 | Nowcast results and news | [Nowcasting](@ref nowcast_page) |
-| DSGE IRF, FEVD, OccBin | [DSGE Models](@ref dsge_page) |
+| DSGE IRF, FEVD, OccBin | [Macro DSL & Economy IR](@ref dsl_overview) |
 
 ---
 

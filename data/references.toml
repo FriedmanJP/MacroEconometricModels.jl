@@ -5614,6 +5614,202 @@ publisher = ""
 title = "Regularization and Variable Selection via the Elastic Net"
 volume = "67"
 year = 2005
+
+[references.achdou_etal2022]
+authors = "Achdou, Yves and Han, Jiequn and Lasry, Jean-Michel and Lions, Pierre-Louis and Moll, Benjamin"
+doi = "10.1093/restud/rdab002"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Review of Economic Studies"
+pages = "45--86"
+publisher = ""
+title = "Income and Wealth Distribution in Macroeconomics: A Continuous-Time Approach"
+volume = "89"
+year = 2022
+
+[references.aiyagari1994]
+authors = "Aiyagari, S. Rao"
+doi = "10.2307/2118417"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Quarterly Journal of Economics"
+pages = "659--684"
+publisher = ""
+title = "Uninsured Idiosyncratic Risk and Aggregate Saving"
+volume = "109"
+year = 1994
+
+[references.auerbach_kotlikoff1987]
+authors = "Auerbach, Alan J. and Kotlikoff, Laurence J."
+doi = ""
+entry_type = "book"
+isbn = ""
+issue = ""
+journal = ""
+pages = ""
+publisher = "Cambridge University Press"
+title = "Dynamic Fiscal Policy"
+volume = ""
+year = 1987
+
+[references.blanchard1985]
+authors = "Blanchard, Olivier J."
+doi = "10.1086/261297"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Political Economy"
+pages = "223--247"
+publisher = ""
+title = "Debt, Deficits, and Finite Horizons"
+volume = "93"
+year = 1985
+
+[references.christen_fox2005]
+authors = "Christen, J. Andrés and Fox, Colin"
+doi = "10.1198/106186005X76983"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Journal of Computational and Graphical Statistics"
+pages = "795--810"
+publisher = ""
+title = "Markov Chain Monte Carlo Using an Approximation"
+volume = "14"
+year = 2005
+
+[references.den_haan2010]
+authors = "Den Haan, Wouter J."
+doi = "10.1016/j.jedc.2009.07.001"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Economic Dynamics and Control"
+pages = "4--27"
+publisher = ""
+title = "Comparison of Solutions to the Incomplete Markets Model with Aggregate Uncertainty"
+volume = "34"
+year = 2010
+
+[references.huggett1993]
+authors = "Huggett, Mark"
+doi = "10.1016/0165-1889(93)90024-M"
+entry_type = "article"
+isbn = ""
+issue = "5--6"
+journal = "Journal of Economic Dynamics and Control"
+pages = "953--969"
+publisher = ""
+title = "The Risk-Free Rate in Heterogeneous-Agent Incomplete-Insurance Economies"
+volume = "17"
+year = 1993
+
+[references.iskhakov_etal2017]
+authors = "Iskhakov, Fedor and Jørgensen, Thomas H. and Rust, John and Schjerning, Bertel"
+doi = "10.3982/QE643"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Quantitative Economics"
+pages = "317--365"
+publisher = ""
+title = "The Endogenous Grid Method for Discrete-Continuous Dynamic Choice Models with (or without) Taste Shocks"
+volume = "8"
+year = 2017
+
+[references.kaplan_moll_violante2018]
+authors = "Kaplan, Greg and Moll, Benjamin and Violante, Giovanni L."
+doi = "10.1257/aer.20160042"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "American Economic Review"
+pages = "697--743"
+publisher = ""
+title = "Monetary Policy According to HANK"
+volume = "108"
+year = 2018
+
+[references.krusell_smith1998]
+authors = "Krusell, Per and Smith, Anthony A., Jr."
+doi = "10.1086/250034"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "Journal of Political Economy"
+pages = "867--896"
+publisher = ""
+title = "Income and Wealth Heterogeneity in the Macroeconomy"
+volume = "106"
+year = 1998
+
+[references.mankiw_reis2002]
+authors = "Mankiw, N. Gregory and Reis, Ricardo"
+doi = "10.1162/003355302320935034"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Quarterly Journal of Economics"
+pages = "1295--1328"
+publisher = ""
+title = "Sticky Information versus Sticky Prices: A Proposal to Replace the New Keynesian Phillips Curve"
+volume = "117"
+year = 2002
+
+[references.reiter2009]
+authors = "Reiter, Michael"
+doi = "10.1016/j.jedc.2008.08.010"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Economic Dynamics and Control"
+pages = "649--665"
+publisher = ""
+title = "Solving Heterogeneous-Agent Models by Projection and Perturbation"
+volume = "33"
+year = 2009
+
+[references.rouwenhorst1995]
+authors = "Rouwenhorst, K. Geert"
+doi = ""
+entry_type = "incollection"
+isbn = ""
+issue = ""
+journal = "Frontiers of Business Cycle Research"
+pages = "294--330"
+publisher = "Princeton University Press"
+title = "Asset Pricing Implications of Equilibrium Business Cycle Models"
+volume = ""
+year = 1995
+
+[references.tauchen1986]
+authors = "Tauchen, George"
+doi = "10.1016/0165-1765(86)90168-0"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Economics Letters"
+pages = "177--181"
+publisher = ""
+title = "Finite State Markov-Chain Approximations to Univariate and Vector Autoregressions"
+volume = "20"
+year = 1986
+
+[references.winberry2018]
+authors = "Winberry, Thomas"
+doi = "10.3982/QE740"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Quantitative Economics"
+pages = "1141--1179"
+publisher = ""
+title = "A Method for Solving and Estimating Heterogeneous Agent Macro Models"
+volume = "9"
+year = 2018
+
 [type_refs]
 ABCDSystem = ["fernandez_villaverde_rubio_ramirez_sargent_watson2007"]
 ADFResult = ["dickey_fuller1979"]

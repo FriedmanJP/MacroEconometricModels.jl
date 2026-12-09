@@ -366,7 +366,7 @@ obs = dgp_dsge_observed(rng103, randn(rng103, 100, 2); H=[0.1, 0.1])
 !!! note "Technical Note"
     In `dgp_gmm`, the invalid instruments are the last `invalid_k` (the overidentifying ones). Contaminating the relevant first instrument instead lets the slope absorb the violation — the slope turns biased while the J-test stays silent — so that variant belongs in-test, not here.
 
-See [Generalized & Simulated Method of Moments](@ref gmm_page) for GMM estimation and [DSGE Estimation](@ref dsge_estimation) for measurement-error designs.
+See [Generalized & Simulated Method of Moments](@ref gmm_page) for GMM estimation and [Structural Estimation & Filtering](@ref structural_estimation) for measurement-error designs.
 
 ---
 

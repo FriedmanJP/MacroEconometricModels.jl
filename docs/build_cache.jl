@@ -38,8 +38,17 @@ function _bib_escape_val(s::AbstractString)
     return replace(strip(String(s)), r"\s+" => " ")
 end
 
+function _bib_escape_tex(s::AbstractString)
+    v = _bib_escape_val(s)
+    v = replace(v, r"(?<!\\)&" => "\\&")
+    v = replace(v, r"(?<!\\)%" => "\\%")
+    v = replace(v, r"(?<!\\)#" => "\\#")
+    v = replace(v, r"(?<!\\)_" => "\\_")
+    return v
+end
+
 function _bib_normalize_authors(s::AbstractString)
-    parts = split(_bib_escape_val(s), " and ")
+    parts = split(_bib_escape_tex(s), " and ")
     fixed = map(parts) do p
         segs = strip.(split(p, ","))
         if length(segs) == 3 && occursin(r"^(?:Jr\.?|Sr\.?|II|III|IV)$", segs[3])
@@ -73,13 +82,13 @@ function sync_references_bib!(;
         println(io, "@$(etype){$(k),")
 
         authors = _bib_normalize_authors(string(get(entry, "authors", "")))
-        title   = _bib_escape_val(string(get(entry, "title", "")))
+        title   = _bib_escape_tex(string(get(entry, "title", "")))
         year    = strip(string(get(entry, "year", "")))
-        journal = _bib_escape_val(string(get(entry, "journal", "")))
+        journal = _bib_escape_tex(string(get(entry, "journal", "")))
         volume  = _bib_escape_val(string(get(entry, "volume", "")))
         issue   = _bib_escape_val(string(get(entry, "issue", "")))
         pages   = _bib_escape_val(string(get(entry, "pages", "")))
-        pub     = _bib_escape_val(string(get(entry, "publisher", "")))
+        pub     = _bib_escape_tex(string(get(entry, "publisher", "")))
         isbn    = _bib_escape_val(string(get(entry, "isbn", "")))
         doi     = _bib_escape_val(string(get(entry, "doi", "")))
 
@@ -429,8 +438,8 @@ function _load_cached_page(cache_path::String)::Vector{CachedExampleOutput}
 end
 
 const _BC_HEAVY_PAGES = Set{String}([
-    "id_heteroskedastic.md", "dsge_estimation.md", "dsge_nonlinear.md",
-    "dsge_ha.md", "id_nongaussian.md", "nonlinear.md",
+    "id_heteroskedastic.md", "structural_estimation.md", "solvers_global.md",
+    "heterogeneous_agents.md", "id_nongaussian.md", "nonlinear.md",
     "tests_unitroot_advanced.md", "id_testing.md", "factormodels.md",
     "nongaussian.md", "id_ab.md", "rational_inattention.md",
 ])
@@ -440,9 +449,7 @@ const _BC_HEAVY_PAGES = Set{String}([
 # (native pkgimage specialization) than at -O0, whereas ForwardDiff/Optim/macro
 # pages run 4-6x faster at -O0.
 const _BC_LOOP_PAGES = Set{String}([
-    "dsge_ha.md", "dsge_estimation.md", "statespace.md",
-    "counterfactual_bank.md", "dsge_heterogeneity.md", "dsge_olg.md",
-    "id_sv_svar.md", "volatility.md",
+    "statespace.md", "policy_counterfactuals.md", "id_sv_svar.md", "volatility.md",
 ])
 
 function warm_doc_cache!(;

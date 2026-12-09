@@ -357,7 +357,7 @@ function _reiter_linearize(ss::HASteadyState{T}, ip::IndividualProblem{T},
 
     # Read alpha/delta/rho_z from the spec (no magic-number literals). solve(:reiter)
     # merges the aggregate-spec parameters into het_params, so examples (which store
-    # these in agg_spec) and @dsge models (which store them in het_params) both work
+    # these in agg_spec) and @model economies (which store them in het_params) both work
     # (#236). A genuinely missing key errors informatively rather than defaulting.
     for k in (:alpha, :delta, :rho_z)
         haskey(het_params, k) || throw(SpecificationError(

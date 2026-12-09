@@ -1,6 +1,6 @@
 # [DSGE Models API](@id api_dsge)
 
-Specify, solve, simulate, and estimate Dynamic Stochastic General Equilibrium models. See [DSGE Models](@ref dsge_page) for the representative-agent guide and [Heterogeneity & Continuous Time](@ref dsge_heterogeneity) for the heterogeneous-agent, life-cycle, and continuous-time families documented in the second half of this page.
+Specify, solve, simulate, and estimate Dynamic Stochastic General Equilibrium models. See [Macro DSL & Economy Architecture](@ref dsl_overview) for the representative-agent guide and [Heterogeneous Agents](@ref heterogeneous_agents) for the heterogeneous-agent, life-cycle, and continuous-time families documented in the second half of this page.
 
 ## Exported Public API
 

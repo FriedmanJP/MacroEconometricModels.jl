@@ -15,7 +15,7 @@ The first question is what your data looks like. Everything else follows from it
 | An estimated system needing economic shocks | `irf`, `identify_sign`, `fevd` | Reduced form is not structural | [Structural Analysis](@ref mg_structural) |
 | Independent observations, no time dimension | `estimate_reg`, `estimate_logit` | Cross-sectional inference | [Cross-Section and Panel](@ref mg_micro) |
 | Many units observed over time | `estimate_xtreg`, `estimate_did`, `estimate_pvar` | Unobserved heterogeneity handled | [Cross-Section and Panel](@ref mg_micro) |
-| A theoretical model rather than data | `@dsge`, `solve` | Structural equilibrium restrictions | [DSGE Models](@ref mg_dsge) |
+| A theoretical model rather than data | `@model`, `solve` | Structural equilibrium restrictions | [DSGE Models](@ref mg_dsge) |
 | An inter-industry transactions table | `IOData`, `leontief` | Production-network accounting | [Input-Output](@ref mg_io) |
 | Series released at different frequencies and lags | `nowcast_dfm`, `estimate_midas` | Ragged edge handled explicitly | [Nowcasting and Forecasting](@ref mg_forecasting) |
 | Raw input of any of the above | `load_example`, `apply_tcode`, `xtset` | Typed containers dispatch everywhere | [Data Management](@ref data_page) |
@@ -128,20 +128,20 @@ Two-way fixed effects is biased under staggered adoption with heterogeneous effe
 
 ## [DSGE Models](@id mg_dsge)
 
-Structural equilibrium models specified with the `@dsge` macro. The solution method follows from the accuracy you need and the nonlinearity you cannot linearize away.
+Structural equilibrium models specified with the `@model`, `@block`, and `@agent` macros. The solution method follows from the accuracy you need and the nonlinearity you cannot linearize away.
 
 | If you want to | Use | Why | Page |
 |----------------|-----|-----|------|
-| Understand the toolchain end to end | `@dsge`, `compute_steady_state`, `solve` | Specification through analysis | [DSGE Models](@ref dsge_page) |
-| Solve a linearized model | `solve` (`:gensys`, `:klein`, `:blanchard_kahn`) | First-order accuracy, near-instant | [Linear Solvers](@ref dsge_linear) |
-| Capture risk premia or precaution | `perturbation_solver` (order 2 or 3) | Certainty equivalence broken | [Nonlinear Methods](@ref dsge_nonlinear) |
-| Solve accurately far from steady state | `collocation_solver`, `pfi_solver`, `vfi_solver` | Global accuracy on the state space | [Nonlinear Methods](@ref dsge_nonlinear) |
-| Impose a zero lower bound | `occbin_solve`, `perfect_foresight` | Occasionally binding constraints | [Constraints](@ref dsge_constraints) |
-| Estimate structural parameters | `estimate_dsge`, `estimate_dsge_bayes` | GMM/SMM and SMC/MH posteriors | [Estimation](@ref dsge_estimation) |
-| Attribute observed data to shocks | `historical_decomposition` | Smoothed structural shock contributions | [Historical Decomposition](@ref dsge_hd_page) |
-| Model household heterogeneity | `solve` on a `ModelSpec` with a `HouseholdSystem` | Krusell-Smith, HANK, multi-pop, plants, banks | [Heterogeneous Agents](@ref dsge_ha) |
-| Model finite lifetimes or cohorts | `blanchard_solve` | Life-cycle and generational effects | [Overlapping Generations](@ref dsge_olg) |
-| Work in continuous time | `ct_steady_state`, `ct_two_asset_solve`, `ct_hjb`, `ct_kfe` | HJB and Kolmogorov forward equations | [Continuous Time](@ref dsge_continuous) |
+| Understand the toolchain end to end | `@model`, `steady_state`, `solve` | Specification through analysis | [Macro DSL & Economy IR](@ref dsl_overview) |
+| Solve a linearized model | `solve` (`:gensys`, `:klein`, `:blanchard_kahn`) | First-order accuracy, near-instant | [Perturbation & Linear Solvers](@ref solvers_perturbation) |
+| Capture risk premia or precaution | `perturbation_solver` (order 2 or 3) | Certainty equivalence broken | [Perturbation & Linear Solvers](@ref solvers_perturbation) |
+| Solve accurately far from steady state | `collocation_solver`, `pfi_solver`, `vfi_solver` | Global accuracy on the state space | [Global & Constrained Solvers](@ref solvers_global) |
+| Impose a zero lower bound | `occbin_solve`, `perfect_foresight` | Occasionally binding constraints | [Global & Constrained Solvers](@ref solvers_global) |
+| Estimate structural parameters | `EstimationProblem`, `estimate_dsge`, `estimate_dsge_bayes` | GMM/SMM and SMC/MH posteriors | [Structural Estimation & Filtering](@ref structural_estimation) |
+| Attribute observed data to shocks | `historical_decomposition` | Smoothed structural shock contributions | [Structural Estimation & Filtering](@ref structural_estimation) |
+| Model household heterogeneity | `solve` on an `Economy` with `@agent` blocks | Krusell-Smith, HANK, multi-pop, plants, banks | [Heterogeneous Agents](@ref heterogeneous_agents) |
+| Model finite lifetimes or cohorts | `Presets.blanchard_olg`, `Presets.lifecycle_olg` | Life-cycle and generational effects | [OLG & Continuous Time](@ref olg_continuous_time) |
+| Work in continuous time | `Presets.continuous_aiyagari`, `Presets.kmv_two_asset` | HJB and Kolmogorov forward equations | [OLG & Continuous Time](@ref olg_continuous_time) |
 
 Solve linearly first. Move to higher-order perturbation or a global method only when the question depends on curvature — risk pricing, large shocks, or a binding constraint.
 
@@ -156,7 +156,7 @@ Estimation from moment conditions rather than a likelihood.
 | Analytic | `estimate_gmm`, `j_test` | One-step, two-step, iterated weighting | [Generalized & Simulated Method of Moments](@ref gmm_page) |
 | Computable only by simulation | `estimate_smm` | Simulated moments match the data | [Generalized & Simulated Method of Moments](@ref gmm_page) |
 | Dynamic-panel orthogonality conditions | `estimate_pvar`, `pvar_hansen_j`, `pvar_mmsc` | Arellano-Bond instruments, overidentification tested | [Panel VAR](@ref pvar_page) |
-| Implied by a solved DSGE | `estimate_dsge` | IRF matching, Euler equations, SMM | [Estimation](@ref dsge_estimation) |
+| Implied by a solved DSGE | `estimate_dsge` | IRF matching, Euler equations, SMM | [Structural Estimation & Filtering](@ref structural_estimation) |
 
 ---
 

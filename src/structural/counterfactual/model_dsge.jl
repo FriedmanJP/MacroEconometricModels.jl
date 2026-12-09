@@ -13,7 +13,7 @@
 #
 # IMPLEMENTATION ROUTE (deviation from both options sketched in #387, with
 # reason): the issue's route (a) — textual substitution + rebuild through the
-# parser — is impossible at runtime: `@dsge` compiles `residual_fns` at macro
+# parser — is impossible at runtime: `@model` compiles `TapeKernel` residuals at macro
 # expansion, and closures rebuilt via runtime `eval` hit the world-age problem
 # inside the same `policy_news_matrix` call. Route (b) — raw Γ0/Γ1/Ψ/Π
 # surgery — bypasses tested machinery. Instead we COMPOSE the existing

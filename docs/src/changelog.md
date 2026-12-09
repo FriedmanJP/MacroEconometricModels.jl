@@ -362,7 +362,7 @@ standard errors (`#901`).
   multi-block attention allocation and sequence-space RI Jacobian (`solve_mw_attention`,
   `rational_inattention_jacobian`, `#921`), Matějka–McKay (2015) and Caplin–Dean–Leahy
   (2019) discrete-choice RI (`solve_ri_discrete`, `ri_iia_diagnostic`, `estimate_ri_logit`,
-  `#922`), and the dedicated [Rational Inattention](@ref rational_inattention_page) documentation guide (`#923`).
+  `#922`), and the dedicated [Rational Inattention](@ref rational_inattention) documentation guide (`#923`).
 - **Ecosystem Integration (`#891`, `#892`, `#900`, `#908`, `#915`, `#923`)**: 45 new
   1-arg `plot_result` interactive D3.js dispatches across all five series (277 total),
   complete `Tables.jl` / `long_table` support across all 48 new result structs, versioned
@@ -1079,8 +1079,8 @@ Baqaee-Farhi (2019), and the pymrio-style MRIO downloaders.
 
 ## v0.5.1
 
-Continuous-time and life-cycle heterogeneous-agent methods: [Continuous Time](@ref dsge_continuous)
-(HJB / Kolmogorov-Forward), [Overlapping Generations](@ref dsge_olg) (Blanchard 1985 perpetual youth),
+Continuous-time and life-cycle heterogeneous-agent methods: [OLG & Continuous Time](@ref olg_continuous_time)
+(HJB / Kolmogorov-Forward and Blanchard 1985 perpetual youth),
 and the Huggett (1993) pure-exchange example.
 
 ---
@@ -1089,10 +1089,10 @@ and the Huggett (1993) pure-exchange example.
 
 Heterogeneous-agent DSGE and higher-order analysis.
 
-- [Heterogeneous Agent DSGE](@ref dsge_ha): SSJ (Auclert et al. 2021), Reiter (2009), and
+- [Heterogeneous-Agent Economies](@ref heterogeneous_agents): SSJ (Auclert et al. 2021), Reiter (2009), and
   Krusell-Smith (1998) solvers; EGM/VFI individual solvers; Young (2010) histogram.
 - Dynare replication suite (22 models); order ``\geq 2`` unconditional FEVD.
-- Pre-linearized models via `model(linear=true)`; [Linear Solution Methods](@ref dsge_linear) rewrite
+- Pre-linearized models via `model(linear=true)`; [Perturbation & Linear Solvers](@ref solvers_perturbation) rewrite
   on a companion-QZ core.
 - [X-13ARIMA-SEATS](@ref x13_page) coverage.
 

@@ -1,6 +1,6 @@
 # [Policy Counterfactuals API](@id api_counterfactual)
 
-Complete API reference for the policy-counterfactual module (`src/counterfactual/`): sufficient-statistic containers, rule and loss templates, the McKay–Wolf engine, the Barnichon–Mesters OPP, the Caravello–McKay–Wolf model bank, and the spanning/forecast-sufficiency diagnostics. See [Policy Counterfactuals](@ref counterfactual_page) for the methodology.
+Complete API reference for the policy-counterfactual module (`src/counterfactual/`): sufficient-statistic containers, rule and loss templates, the McKay–Wolf engine, the Barnichon–Mesters OPP, the Caravello–McKay–Wolf model bank, and the spanning/forecast-sufficiency diagnostics. See [Policy Counterfactuals](@ref policy_counterfactuals) for the methodology.
 
 ## Exported Public API
 
