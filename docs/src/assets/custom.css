@@ -1,575 +1,242 @@
-/* ==========================================================================
-   Solarized Theme Override for Documenter.jl
-   Light: Solarized Light  |  Dark: Solarized Dark
-   https://ethanschoonover.com/solarized/
+/* MacroEconometricModels.jl — Academic Econometric Manual Theme (C1)
+ * Licensed under GPL-3.0-only. See LICENSE for details.
+ */
 
-   Light rules scoped under html:not(.theme--documenter-dark) to prevent
-   bleed-through when dark theme is active.
-   ========================================================================== */
-
-/* --- Solarized Palette ---
-   base03:  #002b36   base02:  #073642
-   base01:  #586e75   base00:  #657b83
-   base0:   #839496   base1:   #93a1a1
-   base2:   #eee8d5   base3:   #fdf6e3
-   yellow:  #b58900   orange:  #cb4b16
-   red:     #dc322f   magenta: #d33682
-   violet:  #6c71c4   blue:    #268bd2
-   cyan:    #2aa198   green:   #859900
-*/
-
-/* =====================================================================
-   LIGHT THEME (Solarized Light)
-   Scoped: html:not(.theme--documenter-dark)
-   #fff → #fdf6e3 (base3),  #f5f5f5 → #eee8d5 (base2)
-   ===================================================================== */
-
-/* Page-level backgrounds */
-html:not(.theme--documenter-dark),
-html:not(.theme--documenter-dark) body,
-html:not(.theme--documenter-dark) #documenter,
-html:not(.theme--documenter-dark) #documenter .docs-main,
-html:not(.theme--documenter-dark) .box,
-html:not(.theme--documenter-dark) .card,
-html:not(.theme--documenter-dark) .panel,
-html:not(.theme--documenter-dark) .dropdown-content,
-html:not(.theme--documenter-dark) .modal-card-body,
-html:not(.theme--documenter-dark) .message-body {
-    background-color: #fdf6e3;
-    color: #657b83;
+:root {
+    --c1-bg: #FFFFFF;
+    --c1-sidebar: #F7F7F5;
+    --c1-surface: #F5F6F8;
+    --c1-border: #E2E2DE;
+    --c1-border-strong: #C5C7C2;
+    --c1-ink: #1A1A1A;
+    --c1-muted: #525860;
+    --c1-accent: #1B4965;
+    --c1-accent-hover: #123246;
+    --c1-accent-soft: #EEF4F8;
+    --c1-syn-kw: #1B4965;
+    --c1-syn-str: #1E5631;
+    --c1-syn-num: #7A3B00;
+    --c1-syn-type: #5B2C6F;
+    --c1-syn-comment: #525860;
+    --c1-syn-del: #8B1E1E;
+    --c1-warn: #7A4B00;
+    --c1-font-sans: "Lato", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --c1-font-mono: "JuliaMono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 }
 
-/* Component-level backgrounds */
-html:not(.theme--documenter-dark) .button,
-html:not(.theme--documenter-dark) .button.is-static,
-html:not(.theme--documenter-dark) .content blockquote,
-html:not(.theme--documenter-dark) .notification,
-html:not(.theme--documenter-dark) .tag:not(body),
-html:not(.theme--documenter-dark) .content kbd:not(body),
-html:not(.theme--documenter-dark) details.docstring > section > a.docs-sourcelink:not(body),
-html:not(.theme--documenter-dark) .number,
-html:not(.theme--documenter-dark) .file-cta,
-html:not(.theme--documenter-dark) .modal-card-head,
-html:not(.theme--documenter-dark) .modal-card-foot,
-html:not(.theme--documenter-dark) .panel-heading,
-html:not(.theme--documenter-dark) .panel-block {
-    background-color: #eee8d5;
+:root[data-theme="dark"], html.theme--documenter-dark {
+    --c1-bg: #0F1419;
+    --c1-sidebar: #171D24;
+    --c1-surface: #171D24;
+    --c1-border: #27313D;
+    --c1-border-strong: #3B4758;
+    --c1-ink: #E6EDF3;
+    --c1-muted: #9BA6B2;
+    --c1-accent: #7AB8F5;
+    --c1-accent-hover: #A3CEF9;
+    --c1-accent-soft: #1D2836;
+    --c1-syn-kw: #7AB8F5;
+    --c1-syn-str: #7EE787;
+    --c1-syn-num: #F2B872;
+    --c1-syn-type: #D2A8FF;
+    --c1-syn-comment: #9BA6B2;
+    --c1-syn-del: #FF8E8E;
+    --c1-warn: #F2C46D;
 }
 
-/* Form elements */
-html:not(.theme--documenter-dark) .select select,
-html:not(.theme--documenter-dark) .textarea,
-html:not(.theme--documenter-dark) .input {
-    background-color: #fdf6e3;
-    color: #657b83;
-    border-color: #d3cbb7;
+/* Base canvas, typography & reading measure */
+html, body, #documenter, #documenter .docs-main {
+    background-color: var(--c1-bg);
+    color: var(--c1-ink);
+    font-family: var(--c1-font-sans);
+    line-height: 1.62;
+}
+#documenter #documenter-page { max-width: 78ch; color: var(--c1-ink); }
+#documenter #documenter-page p, #documenter #documenter-page li { max-width: 68ch; }
+#documenter #documenter-page h1, #documenter #documenter-page h2,
+#documenter #documenter-page h3, #documenter #documenter-page h4 {
+    color: var(--c1-ink);
+    letter-spacing: -0.01em;
+}
+#documenter #documenter-page h2 { border-bottom: 1px solid var(--c1-border); padding-bottom: 0.3rem; }
+#documenter a { color: var(--c1-accent); }
+#documenter a:hover { color: var(--c1-accent-hover); }
+#documenter hr { background-color: var(--c1-border); height: 1px; }
+#documenter blockquote {
+    background-color: var(--c1-surface);
+    border-left: 3px solid var(--c1-accent);
+    color: var(--c1-ink);
 }
 
-/* Sidebar */
-html:not(.theme--documenter-dark) #documenter .docs-sidebar {
-    background-color: #eee8d5 !important;
-    border-right: 1px solid #d3cbb7 !important;
+/* Sidebar, search trigger & version selector */
+#documenter nav.docs-sidebar {
+    background-color: var(--c1-sidebar);
+    border-right: 1px solid var(--c1-border);
+    color: var(--c1-ink);
 }
-html:not(.theme--documenter-dark) #documenter .docs-sidebar .docs-package-name {
-    background-color: #eee8d5 !important;
+#documenter nav.docs-sidebar .docs-package-name a { color: var(--c1-ink); font-weight: 700; }
+#documenter nav.docs-sidebar ul.docs-menu a { color: var(--c1-ink); border-radius: 3px; }
+#documenter nav.docs-sidebar ul.docs-menu a:hover {
+    background-color: var(--c1-accent-soft);
+    color: var(--c1-accent);
 }
-html:not(.theme--documenter-dark) #documenter .docs-sidebar nav.docs-menu a {
-    color: #586e75;
+#documenter nav.docs-sidebar ul.docs-menu li.is-active > a {
+    background-color: var(--c1-accent-soft);
+    color: var(--c1-accent);
+    font-weight: 600;
 }
-/* Base tocitem background (overrides theme #f5f5f5) */
-html:not(.theme--documenter-dark) #documenter .docs-sidebar ul.docs-menu .tocitem,
-html:not(.theme--documenter-dark) #documenter .docs-sidebar ul.docs-menu .tocitem:hover {
-    background: #eee8d5 !important;
-    background-color: #eee8d5 !important;
-    color: #586e75;
+#documenter #documenter-search-query {
+    background-color: var(--c1-bg);
+    color: var(--c1-muted);
+    border: 1px solid var(--c1-border);
 }
-html:not(.theme--documenter-dark) #documenter .docs-sidebar ul.docs-menu a.tocitem:hover,
-html:not(.theme--documenter-dark) #documenter .docs-sidebar ul.docs-menu label.tocitem:hover {
-    color: #268bd2;
-    background: #d6cfc0 !important;
-    background-color: #d6cfc0 !important;
-}
-html:not(.theme--documenter-dark) .menu-list a:hover {
-    background-color: #d6cfc0 !important;
-}
-html:not(.theme--documenter-dark) #documenter .docs-sidebar nav.docs-menu .tocitem.is-active,
-html:not(.theme--documenter-dark) #documenter .docs-sidebar nav.docs-menu a.is-active {
-    color: #268bd2;
-}
-html:not(.theme--documenter-dark) #documenter .docs-sidebar ul.docs-menu li.is-active {
-    background-color: #fdf6e3 !important;
-    border-color: #d3cbb7 !important;
-}
-html:not(.theme--documenter-dark) #documenter .docs-sidebar ul.docs-menu li.is-active .tocitem,
-html:not(.theme--documenter-dark) #documenter .docs-sidebar ul.docs-menu li.is-active .tocitem:hover {
-    background: #fdf6e3 !important;
-    background-color: #fdf6e3 !important;
-    color: #586e75;
-}
-html:not(.theme--documenter-dark) #documenter .docs-sidebar ul.docs-menu li.is-active ul.internal .tocitem:hover {
-    background: #d6cfc0 !important;
-    background-color: #d6cfc0 !important;
-}
-html:not(.theme--documenter-dark) #documenter .docs-sidebar .docs-version-selector,
-html:not(.theme--documenter-dark) #documenter .docs-sidebar ul.docs-menu,
-html:not(.theme--documenter-dark) #documenter .docs-sidebar ul.docs-menu ul.internal {
-    border-color: #d3cbb7;
-}
-html:not(.theme--documenter-dark) #documenter .docs-sidebar ul.docs-menu > li li {
-    border-left-color: #d3cbb7;
-}
-html:not(.theme--documenter-dark) #documenter .docs-sidebar form.docs-search > input {
-    background-color: #fdf6e3 !important;
-    color: #657b83;
-    border-color: #d3cbb7;
-}
-/* Scrollbar in sidebar */
-html:not(.theme--documenter-dark) #documenter .docs-sidebar ul.docs-menu::-webkit-scrollbar-thumb,
-html:not(.theme--documenter-dark) #documenter .docs-sidebar::-webkit-scrollbar-thumb {
-    background: #d3cbb7 !important;
-}
-html:not(.theme--documenter-dark) #documenter .docs-sidebar ul.docs-menu::-webkit-scrollbar-thumb:hover,
-html:not(.theme--documenter-dark) #documenter .docs-sidebar::-webkit-scrollbar-thumb:hover {
-    background: #c4b8a4 !important;
+#documenter .select select, #documenter #documenter-version-selector {
+    background-color: var(--c1-bg);
+    color: var(--c1-ink);
+    border-color: var(--c1-border);
 }
 
-/* Headings — override link color inside headings */
-html:not(.theme--documenter-dark) .content h1,
-html:not(.theme--documenter-dark) .content h2,
-html:not(.theme--documenter-dark) .content h3,
-html:not(.theme--documenter-dark) .content h4,
-html:not(.theme--documenter-dark) .content h5,
-html:not(.theme--documenter-dark) .content h6,
-html:not(.theme--documenter-dark) .content h1 a,
-html:not(.theme--documenter-dark) .content h2 a,
-html:not(.theme--documenter-dark) .content h3 a,
-html:not(.theme--documenter-dark) .content h4 a,
-html:not(.theme--documenter-dark) .content h5 a,
-html:not(.theme--documenter-dark) .content h6 a,
-html:not(.theme--documenter-dark) .content h1 .docs-heading-anchor,
-html:not(.theme--documenter-dark) .content h2 .docs-heading-anchor,
-html:not(.theme--documenter-dark) .content h3 .docs-heading-anchor {
-    color: #073642 !important;
+/* Navbar, theme toggle & restored docstring collapse/expand button */
+#documenter header.docs-navbar {
+    background-color: var(--c1-bg);
+    border-bottom: 1px solid var(--c1-border);
 }
-/* Page title */
-html:not(.theme--documenter-dark) article#documenter-page > h1,
-html:not(.theme--documenter-dark) article#documenter-page > h1 a,
-html:not(.theme--documenter-dark) .docs-main h1:first-child,
-html:not(.theme--documenter-dark) .docs-main h1:first-child a {
-    color: #073642 !important;
+#documenter header.docs-navbar .breadcrumb a, #documenter .docs-navbar-link { color: var(--c1-muted); }
+#documenter .docs-navbar .docs-right button.docs-navbar-link {
+    background: transparent;
+    border: 1px solid var(--c1-border);
+    border-radius: 4px;
+    color: var(--c1-ink);
+    cursor: pointer;
+    padding: 0.2rem 0.5rem;
+    line-height: 1.2;
 }
+#documenter #documenter-article-toggle-button { display: inline-flex; color: var(--c1-accent); }
 
-/* Links */
-html:not(.theme--documenter-dark) a { color: #268bd2; }
-html:not(.theme--documenter-dark) a:hover { color: #2aa198; }
+/* Documenter 1.17 docstrings (<details class="docstring"> > summary) */
+#documenter details.docstring {
+    background-color: var(--c1-bg);
+    border: 1px solid var(--c1-border);
+    border-radius: 4px;
+    margin: 1rem 0;
+    padding: 0;
+}
+#documenter details.docstring > summary {
+    background-color: var(--c1-surface);
+    color: var(--c1-ink);
+    border-bottom: 1px solid var(--c1-border);
+    font-family: var(--c1-font-mono);
+    font-size: 0.88rem;
+    padding: 0.55rem 0.85rem;
+    cursor: pointer;
+}
+#documenter .docstring-binding { color: var(--c1-accent); font-weight: 600; }
+#documenter .docstring-category, #documenter a.docs-sourcelink { color: var(--c1-muted); }
+#documenter details.docstring > section { padding: 0.75rem 1rem; }
 
-/* Code */
-html:not(.theme--documenter-dark) .content pre {
-    background-color: #eee8d5;
-    border: 1px solid #d3cbb7;
+/* Code blocks, syntax highlighting & visible @example report() outputs */
+#documenter code {
+    font-family: var(--c1-font-mono);
+    background-color: var(--c1-surface);
+    color: var(--c1-ink);
+    border-radius: 3px;
+    font-size: 0.86em;
 }
-html:not(.theme--documenter-dark) .content code {
-    background-color: #eee8d5;
-    color: #657b83;
+#documenter pre {
+    background-color: var(--c1-surface);
+    color: var(--c1-ink);
+    border: 1px solid var(--c1-border);
+    border-radius: 4px;
+    overflow-x: auto;
 }
-html:not(.theme--documenter-dark) .content pre code {
+#documenter pre code, #documenter pre code.hljs {
     background-color: transparent;
+    color: var(--c1-ink);
+    font-size: 0.85rem;
+    line-height: 1.48;
 }
+#documenter .hljs-keyword, #documenter .hljs-built_in { color: var(--c1-syn-kw); font-weight: 600; }
+#documenter .hljs-string, #documenter .hljs-addition { color: var(--c1-syn-str); }
+#documenter .hljs-number, #documenter .hljs-literal, #documenter .hljs-symbol { color: var(--c1-syn-num); }
+#documenter .hljs-type, #documenter .hljs-title, #documenter .hljs-meta { color: var(--c1-syn-type); }
+#documenter .hljs-comment, #documenter .hljs-quote { color: var(--c1-syn-comment); font-style: italic; }
+#documenter .hljs-deletion { color: var(--c1-syn-del); }
 
-/* Syntax highlighting — Solarized Light */
-html:not(.theme--documenter-dark) .hljs { background: #eee8d5; color: #657b83; }
-html:not(.theme--documenter-dark) .hljs-keyword { color: #859900; }
-html:not(.theme--documenter-dark) .hljs-built_in { color: #859900; }
-html:not(.theme--documenter-dark) .hljs-type { color: #b58900; }
-html:not(.theme--documenter-dark) .hljs-title { color: #268bd2; }
-html:not(.theme--documenter-dark) .hljs-string { color: #2aa198; }
-html:not(.theme--documenter-dark) .hljs-meta { color: #2aa198; }
-html:not(.theme--documenter-dark) .hljs-number { color: #d33682; }
-html:not(.theme--documenter-dark) .hljs-literal { color: #d33682; }
-html:not(.theme--documenter-dark) .hljs-comment { color: #93a1a1; font-style: italic; }
-html:not(.theme--documenter-dark) .hljs-function { color: #268bd2; }
-html:not(.theme--documenter-dark) .hljs-symbol { color: #cb4b16; }
-html:not(.theme--documenter-dark) .hljs-variable { color: #657b83; }
-
-/* Admonitions */
-html:not(.theme--documenter-dark) .admonition { background-color: #eee8d5; }
-html:not(.theme--documenter-dark) .admonition.is-info { border-left-color: #268bd2; }
-html:not(.theme--documenter-dark) .admonition.is-info > .admonition-header { background-color: rgba(38, 139, 210, 0.12); }
-html:not(.theme--documenter-dark) .admonition.is-warning { border-left-color: #b58900; }
-html:not(.theme--documenter-dark) .admonition.is-warning > .admonition-header { background-color: rgba(181, 137, 0, 0.12); }
-html:not(.theme--documenter-dark) .admonition.is-danger { border-left-color: #dc322f; }
-html:not(.theme--documenter-dark) .admonition.is-danger > .admonition-header { background-color: rgba(220, 50, 47, 0.12); }
-html:not(.theme--documenter-dark) .admonition.is-success { border-left-color: #859900; }
-html:not(.theme--documenter-dark) .admonition.is-success > .admonition-header { background-color: rgba(133, 153, 0, 0.12); }
-html:not(.theme--documenter-dark) .admonition.is-default { border-left-color: #268bd2; }
-html:not(.theme--documenter-dark) .admonition.is-default > .admonition-header { background-color: rgba(38, 139, 210, 0.12); }
-
-/* Tables */
-html:not(.theme--documenter-dark) table thead { background-color: #eee8d5; }
-html:not(.theme--documenter-dark) table thead th { color: #073642; border-bottom: 2px solid #d3cbb7; }
-html:not(.theme--documenter-dark) table tbody tr:nth-child(even),
-html:not(.theme--documenter-dark) .table.is-striped tbody tr:not(.is-selected):nth-child(even),
-html:not(.theme--documenter-dark) .table.is-hoverable tbody tr:not(.is-selected):hover {
-    background-color: rgba(238, 232, 213, 0.4);
-}
-html:not(.theme--documenter-dark) table td,
-html:not(.theme--documenter-dark) table th { border-color: #d3cbb7; }
-
-/* Navbar — same as page bg to avoid seam at left/right edges */
-html:not(.theme--documenter-dark) nav.navbar,
-html:not(.theme--documenter-dark) .navbar,
-html:not(.theme--documenter-dark) .docs-navbar,
-html:not(.theme--documenter-dark) .navbar-menu,
-html:not(.theme--documenter-dark) .navbar-dropdown,
-html:not(.theme--documenter-dark) #documenter .docs-main header.docs-navbar {
-    background-color: #fdf6e3 !important;
-    border-bottom: 1px solid #d3cbb7 !important;
-    box-shadow: none !important;
-}
-html:not(.theme--documenter-dark) #documenter .docs-main header.docs-navbar.headroom--not-top {
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.08) !important;
-}
-html:not(.theme--documenter-dark) .navbar.has-shadow {
-    box-shadow: none !important;
-}
-html:not(.theme--documenter-dark) a.navbar-item:hover,
-html:not(.theme--documenter-dark) a.navbar-item:focus,
-html:not(.theme--documenter-dark) a.navbar-item:focus-within,
-html:not(.theme--documenter-dark) a.navbar-item.is-active,
-html:not(.theme--documenter-dark) .navbar-link:hover,
-html:not(.theme--documenter-dark) .navbar-link:focus,
-html:not(.theme--documenter-dark) .navbar-link:focus-within,
-html:not(.theme--documenter-dark) .navbar-link.is-active,
-html:not(.theme--documenter-dark) .navbar-item.has-dropdown:focus .navbar-link,
-html:not(.theme--documenter-dark) .navbar-item.has-dropdown:hover .navbar-link,
-html:not(.theme--documenter-dark) .navbar-item.has-dropdown.is-active .navbar-link {
-    background-color: #eee8d5;
-}
-html:not(.theme--documenter-dark) .navbar-dropdown a.navbar-item:hover,
-html:not(.theme--documenter-dark) .navbar-dropdown a.navbar-item:focus,
-html:not(.theme--documenter-dark) .navbar-dropdown a.navbar-item.is-active {
-    background-color: #d6cfc0;
-}
-html:not(.theme--documenter-dark) .navbar-divider { background-color: #d3cbb7; }
-
-/* Breadcrumb */
-html:not(.theme--documenter-dark) .breadcrumb a { color: #586e75; }
-html:not(.theme--documenter-dark) .breadcrumb li.is-active a { color: #073642; }
-
-/* Search */
-html:not(.theme--documenter-dark) #documenter .search-modal .modal-card-body { background-color: #fdf6e3; }
-
-/* Footer */
-html:not(.theme--documenter-dark) footer.footer { background-color: #eee8d5; color: #93a1a1; }
-
-/* Docstring blocks */
-html:not(.theme--documenter-dark) .docstring { border-color: #d3cbb7; }
-html:not(.theme--documenter-dark) .docstring header { background-color: #eee8d5; }
-
-/* Hide collapse-all-docstrings chevron and settings gear */
-#documenter-article-toggle-button,
-#documenter-settings-button {
-    display: none !important;
-}
-
-/* Hide draft-mode placeholder output from @example blocks */
-.documenter-example-output {
-    display: none !important;
-}
-
-/* Settings modal */
-html:not(.theme--documenter-dark) #documenter .docs-settings { background-color: #fdf6e3; }
-
-/* Horizontal rule */
-html:not(.theme--documenter-dark) .content hr,
-html:not(.theme--documenter-dark) hr { background-color: #d3cbb7; }
-
-
-/* =====================================================================
-   DARK THEME (Solarized Dark)
-   Prefix: html.theme--documenter-dark
-   #1f2424 → #002b36 (base03),  #282f2f → #073642 (base02)
-   ===================================================================== */
-
-/* Page-level backgrounds */
-html.theme--documenter-dark,
-html.theme--documenter-dark body,
-html.theme--documenter-dark #documenter,
-html.theme--documenter-dark #documenter .docs-main {
-    background-color: #002b36;
-    color: #839496;
-}
-
-/* Component-level backgrounds */
-html.theme--documenter-dark pre,
-html.theme--documenter-dark .button,
-html.theme--documenter-dark .button.is-static,
-html.theme--documenter-dark .content blockquote,
-html.theme--documenter-dark .notification,
-html.theme--documenter-dark .tag:not(body),
-html.theme--documenter-dark .content kbd:not(body),
-html.theme--documenter-dark details.docstring > section > a.docs-sourcelink:not(body),
-html.theme--documenter-dark .number,
-html.theme--documenter-dark .file-cta,
-html.theme--documenter-dark .dropdown-content,
-html.theme--documenter-dark .menu-list a:hover,
-html.theme--documenter-dark .message,
-html.theme--documenter-dark .modal-card-head,
-html.theme--documenter-dark .modal-card-body,
-html.theme--documenter-dark .modal-card-foot,
-html.theme--documenter-dark .panel,
-html.theme--documenter-dark .panel-heading,
-html.theme--documenter-dark .panel-block,
-html.theme--documenter-dark .card,
-html.theme--documenter-dark .box,
-html.theme--documenter-dark .message-body {
-    background-color: #073642;
-}
-
-/* Form elements */
-html.theme--documenter-dark .select select,
-html.theme--documenter-dark .textarea,
-html.theme--documenter-dark .input,
-html.theme--documenter-dark #documenter .docs-sidebar form.docs-search > input {
-    background-color: #002b36;
-    color: #839496;
-    border-color: #0a4050;
-}
-
-/* Documenter-specific */
-html.theme--documenter-dark .documenter-example-output,
-html.theme--documenter-dark .footnote-preview {
-    background-color: #002b36;
-}
-
-/* Sidebar */
-html.theme--documenter-dark #documenter .docs-sidebar {
-    background-color: #073642 !important;
-    border-right: 1px solid #0a4050 !important;
-}
-html.theme--documenter-dark #documenter .docs-sidebar .docs-package-name {
-    background-color: #073642 !important;
-}
-html.theme--documenter-dark #documenter .docs-sidebar nav.docs-menu a {
-    color: #93a1a1;
-}
-/* Base tocitem background (overrides theme defaults) */
-html.theme--documenter-dark #documenter .docs-sidebar ul.docs-menu .tocitem,
-html.theme--documenter-dark #documenter .docs-sidebar ul.docs-menu .tocitem:hover {
-    background: #073642 !important;
-    background-color: #073642 !important;
-    color: #93a1a1;
-}
-html.theme--documenter-dark #documenter .docs-sidebar ul.docs-menu a.tocitem:hover,
-html.theme--documenter-dark #documenter .docs-sidebar ul.docs-menu label.tocitem:hover {
-    color: #268bd2;
-    background: #0a4a5c !important;
-    background-color: #0a4a5c !important;
-}
-html.theme--documenter-dark #documenter .docs-sidebar nav.docs-menu .tocitem.is-active,
-html.theme--documenter-dark #documenter .docs-sidebar nav.docs-menu a.is-active {
-    color: #268bd2;
-}
-html.theme--documenter-dark #documenter .docs-sidebar ul.docs-menu li.is-active {
-    background-color: #002b36 !important;
-    border-color: #0a4050 !important;
-}
-html.theme--documenter-dark #documenter .docs-sidebar ul.docs-menu li.is-active .tocitem,
-html.theme--documenter-dark #documenter .docs-sidebar ul.docs-menu li.is-active .tocitem:hover {
-    background: #002b36 !important;
-    background-color: #002b36 !important;
-    color: #93a1a1;
-}
-html.theme--documenter-dark #documenter .docs-sidebar ul.docs-menu li.is-active ul.internal .tocitem:hover {
-    background: #0a4a5c !important;
-    background-color: #0a4a5c !important;
-}
-html.theme--documenter-dark #documenter .docs-sidebar .docs-version-selector,
-html.theme--documenter-dark #documenter .docs-sidebar ul.docs-menu,
-html.theme--documenter-dark #documenter .docs-sidebar ul.docs-menu ul.internal {
-    border-color: #0a4050;
-}
-html.theme--documenter-dark #documenter .docs-sidebar ul.docs-menu > li li {
-    border-left-color: #0a4050;
-}
-/* Scrollbar in sidebar */
-html.theme--documenter-dark #documenter .docs-sidebar ul.docs-menu::-webkit-scrollbar-thumb,
-html.theme--documenter-dark #documenter .docs-sidebar::-webkit-scrollbar-thumb {
-    background: #0a4050 !important;
-}
-html.theme--documenter-dark #documenter .docs-sidebar ul.docs-menu::-webkit-scrollbar-thumb:hover,
-html.theme--documenter-dark #documenter .docs-sidebar::-webkit-scrollbar-thumb:hover {
-    background: #0d5060 !important;
-}
-
-/* Headings — override link color inside headings */
-html.theme--documenter-dark .content h1,
-html.theme--documenter-dark .content h2,
-html.theme--documenter-dark .content h3,
-html.theme--documenter-dark .content h4,
-html.theme--documenter-dark .content h5,
-html.theme--documenter-dark .content h6,
-html.theme--documenter-dark .content h1 a,
-html.theme--documenter-dark .content h2 a,
-html.theme--documenter-dark .content h3 a,
-html.theme--documenter-dark .content h4 a,
-html.theme--documenter-dark .content h5 a,
-html.theme--documenter-dark .content h6 a,
-html.theme--documenter-dark .content h1 .docs-heading-anchor,
-html.theme--documenter-dark .content h2 .docs-heading-anchor,
-html.theme--documenter-dark .content h3 .docs-heading-anchor {
-    color: #93a1a1 !important;
-}
-html.theme--documenter-dark article#documenter-page > h1,
-html.theme--documenter-dark article#documenter-page > h1 a,
-html.theme--documenter-dark .docs-main h1:first-child,
-html.theme--documenter-dark .docs-main h1:first-child a {
-    color: #93a1a1 !important;
-}
-
-/* Text color */
-html.theme--documenter-dark .content p,
-html.theme--documenter-dark .content li,
-html.theme--documenter-dark .content td,
-html.theme--documenter-dark .content th,
-html.theme--documenter-dark .content dd,
-html.theme--documenter-dark .content dt {
-    color: #839496;
-}
-
-/* Links */
-html.theme--documenter-dark a { color: #268bd2; }
-html.theme--documenter-dark a:hover { color: #2aa198; }
-
-/* Code */
-html.theme--documenter-dark .content pre {
-    background-color: #073642;
-    border: 1px solid #0a4050;
-}
-html.theme--documenter-dark .content code {
-    background-color: #073642;
-    color: #93a1a1;
-}
-html.theme--documenter-dark .content pre code { background-color: transparent; }
-
-/* Syntax highlighting — Solarized Dark */
-html.theme--documenter-dark .hljs { background: #073642; color: #839496; }
-html.theme--documenter-dark .hljs-keyword { color: #859900; }
-html.theme--documenter-dark .hljs-built_in { color: #859900; }
-html.theme--documenter-dark .hljs-type { color: #b58900; }
-html.theme--documenter-dark .hljs-title { color: #268bd2; }
-html.theme--documenter-dark .hljs-string { color: #2aa198; }
-html.theme--documenter-dark .hljs-meta { color: #2aa198; }
-html.theme--documenter-dark .hljs-number { color: #d33682; }
-html.theme--documenter-dark .hljs-literal { color: #d33682; }
-html.theme--documenter-dark .hljs-comment { color: #586e75; font-style: italic; }
-html.theme--documenter-dark .hljs-function { color: #268bd2; }
-html.theme--documenter-dark .hljs-symbol { color: #cb4b16; }
-html.theme--documenter-dark .hljs-variable { color: #839496; }
-
-/* Admonitions */
-html.theme--documenter-dark .admonition { background-color: #073642; }
-html.theme--documenter-dark .admonition.is-info { border-left-color: #268bd2; }
-html.theme--documenter-dark .admonition.is-info > .admonition-header { background-color: rgba(38, 139, 210, 0.15); }
-html.theme--documenter-dark .admonition.is-warning { border-left-color: #b58900; }
-html.theme--documenter-dark .admonition.is-warning > .admonition-header { background-color: rgba(181, 137, 0, 0.15); }
-html.theme--documenter-dark .admonition.is-danger { border-left-color: #dc322f; }
-html.theme--documenter-dark .admonition.is-danger > .admonition-header { background-color: rgba(220, 50, 47, 0.15); }
-html.theme--documenter-dark .admonition.is-success { border-left-color: #859900; }
-html.theme--documenter-dark .admonition.is-success > .admonition-header { background-color: rgba(133, 153, 0, 0.15); }
-html.theme--documenter-dark .admonition.is-default { border-left-color: #268bd2; }
-html.theme--documenter-dark .admonition.is-default > .admonition-header { background-color: rgba(38, 139, 210, 0.15); }
-
-/* Tables */
-html.theme--documenter-dark table thead { background-color: #073642; }
-html.theme--documenter-dark table thead th { color: #93a1a1; border-bottom: 2px solid #0a4050; }
-html.theme--documenter-dark table tbody tr:nth-child(even),
-html.theme--documenter-dark .table.is-striped tbody tr:not(.is-selected):nth-child(even),
-html.theme--documenter-dark .table.is-hoverable tbody tr:not(.is-selected):hover {
-    background-color: rgba(7, 54, 66, 0.5);
-}
-html.theme--documenter-dark table td,
-html.theme--documenter-dark table th { border-color: #0a4050; color: #839496; }
-
-/* Navbar — same as page bg to avoid seam at left/right edges */
-html.theme--documenter-dark nav.navbar,
-html.theme--documenter-dark .navbar,
-html.theme--documenter-dark .docs-navbar,
-html.theme--documenter-dark .navbar-menu,
-html.theme--documenter-dark .navbar-dropdown,
-html.theme--documenter-dark #documenter .docs-main header.docs-navbar {
-    background-color: #002b36 !important;
-    border-bottom: 1px solid #0a4050 !important;
-    box-shadow: none !important;
-}
-html.theme--documenter-dark #documenter .docs-main header.docs-navbar.headroom--not-top {
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3) !important;
-}
-html.theme--documenter-dark .navbar.has-shadow {
-    box-shadow: none !important;
-}
-html.theme--documenter-dark a.navbar-item:hover,
-html.theme--documenter-dark a.navbar-item:focus,
-html.theme--documenter-dark a.navbar-item:focus-within,
-html.theme--documenter-dark a.navbar-item.is-active,
-html.theme--documenter-dark .navbar-link:hover,
-html.theme--documenter-dark .navbar-link:focus,
-html.theme--documenter-dark .navbar-link:focus-within,
-html.theme--documenter-dark .navbar-link.is-active,
-html.theme--documenter-dark .navbar-item.has-dropdown:focus .navbar-link,
-html.theme--documenter-dark .navbar-item.has-dropdown:hover .navbar-link,
-html.theme--documenter-dark .navbar-item.has-dropdown.is-active .navbar-link {
-    background-color: #073642;
-}
-html.theme--documenter-dark .navbar-dropdown a.navbar-item:hover,
-html.theme--documenter-dark .navbar-dropdown a.navbar-item:focus,
-html.theme--documenter-dark .navbar-dropdown a.navbar-item.is-active {
-    background-color: #0a4a5c;
-}
-html.theme--documenter-dark .navbar-divider { background-color: #0a4050; }
-
-/* Breadcrumb */
-html.theme--documenter-dark .breadcrumb a { color: #93a1a1; }
-html.theme--documenter-dark .breadcrumb li.is-active a { color: #eee8d5; }
-
-/* Search */
-html.theme--documenter-dark #documenter .search-modal .modal-card-body { background-color: #002b36; }
-
-/* Footer */
-html.theme--documenter-dark footer.footer { background-color: #073642; color: #586e75; }
-
-/* Docstring blocks */
-html.theme--documenter-dark .docstring { border-color: #0a4050; }
-html.theme--documenter-dark .docstring header { background-color: #073642; }
-
-/* Settings modal */
-html.theme--documenter-dark #documenter .docs-settings { background-color: #002b36; }
-
-/* Horizontal rule */
-html.theme--documenter-dark .content hr,
-html.theme--documenter-dark hr { background-color: #0a4050; }
-
-/* Version selector */
-html.theme--documenter-dark .select select {
-    background-color: #073642;
-    color: #839496;
-    border-color: #0a4050;
-}
-
-/* Tabs */
-html.theme--documenter-dark .tabs.is-boxed li.is-active a { background-color: #002b36; }
-
-/* Native PX light/dark SVG plot pairs (DOCS-02; refined in DOCS-03 C1) */
-img[src*="assets/plots/"] {
+#documenter pre.documenter-example-output {
     display: block;
+    background-color: var(--c1-surface);
+    color: var(--c1-ink);
+    border: 1px solid var(--c1-border);
+    border-left: 3px solid var(--c1-accent);
+    border-radius: 4px;
+    margin: -0.35rem 0 1.1rem;
+    padding: 0.6rem 0;
+    font-family: var(--c1-font-mono);
+    font-size: 0.84rem;
+    line-height: 1.44;
+    font-variant-numeric: tabular-nums;
+    overflow-x: auto;
+    white-space: pre;
+}
+
+/* Booktabs tables with horizontal scroll protection */
+#documenter #documenter-page table {
+    display: block;
+    width: max-content;
     max-width: 100%;
-    height: auto;
-    margin: 1rem auto;
+    overflow-x: auto;
+    border-collapse: collapse;
+    margin: 1.1rem 0;
+    border-top: 2px solid var(--c1-border-strong);
+    border-bottom: 2px solid var(--c1-border-strong);
+    font-size: 0.92rem;
+    font-variant-numeric: tabular-nums;
 }
-html:not(.theme--documenter-dark):not([data-theme="dark"]) img[src*="assets/plots/"][src$="_dark.svg"] {
-    display: none;
+#documenter #documenter-page thead tr { border-bottom: 1px solid var(--c1-border-strong); }
+#documenter #documenter-page th, #documenter #documenter-page td {
+    border: none;
+    background: transparent;
+    color: var(--c1-ink);
+    padding: 0.42rem 0.75rem;
+    text-align: left;
 }
-html.theme--documenter-dark img[src*="assets/plots/"]:not([src$="_dark.svg"]),
-html[data-theme="dark"] img[src*="assets/plots/"]:not([src$="_dark.svg"]) {
-    display: none;
+
+/* Admonitions, modals, footer & KaTeX display spacing */
+#documenter .admonition {
+    background-color: var(--c1-surface);
+    border: 1px solid var(--c1-border);
+    border-left: 3px solid var(--c1-accent);
+    border-radius: 4px;
+}
+#documenter .admonition > .admonition-header { background-color: transparent; color: var(--c1-accent); font-weight: 600; }
+#documenter .admonition > .admonition-body { color: var(--c1-ink); }
+#documenter .admonition.is-warning { border-left-color: var(--c1-warn); }
+#documenter .admonition.is-warning > .admonition-header { color: var(--c1-warn); }
+#documenter .admonition.is-danger { border-left-color: var(--c1-syn-del); }
+#documenter .admonition.is-danger > .admonition-header { color: var(--c1-syn-del); }
+#documenter .modal-card, #documenter .modal-card-head,
+#documenter .modal-card-body, #documenter .modal-card-foot {
+    background-color: var(--c1-bg); color: var(--c1-ink); border-color: var(--c1-border);
+}
+#documenter nav.docs-footer { border-top: 1px solid var(--c1-border); }
+#documenter .katex-display { overflow-x: auto; overflow-y: hidden; padding: 0.25rem 0; }
+
+/* Native PX light/dark SVG figure pairs */
+#documenter img[src*="assets/plots/"] {
+    display: block; max-width: 100%; height: auto; margin: 1.1rem auto;
+    border: 1px solid var(--c1-border); border-radius: 4px; background-color: var(--c1-bg);
+}
+html:not(.theme--documenter-dark):not([data-theme="dark"]) #documenter img[src*="assets/plots/"][src$="_dark.svg"] { display: none; }
+html.theme--documenter-dark #documenter img[src*="assets/plots/"]:not([src$="_dark.svg"]),
+html[data-theme="dark"] #documenter img[src*="assets/plots/"]:not([src$="_dark.svg"]) { display: none; }
+
+/* Academic monograph print layout */
+@media print {
+    html, body, #documenter, #documenter .docs-main { background: #FFFFFF; color: #000000; }
+    #documenter nav.docs-sidebar, #documenter header.docs-navbar,
+    #documenter nav.docs-footer, #documenter #documenter-article-toggle-button,
+    #documenter img[src*="assets/plots/"][src$="_dark.svg"] { display: none; }
+    #documenter img[src*="assets/plots/"]:not([src$="_dark.svg"]) { display: block; border: none; }
+    #documenter #documenter-page { max-width: 100%; }
+    #documenter pre, #documenter table, #documenter details.docstring, #documenter img { break-inside: avoid; }
 }

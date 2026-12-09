@@ -192,6 +192,49 @@ function run_tier1_tests(audit_mode::Bool=false)
             @test isempty(missing_refs)
             @test isempty(non_terminal_refs)
         end
+
+        @testset "1.6 Theme Assets: C1 CSS, WCAG AA/AAA, Zero !important & DOM Parity" begin
+            V_live = Violation[]
+            check_theme_assets!(V_live)
+            if !isempty(V_live)
+                for v in V_live
+                    println("  [T1.6] $(v.file):$(v.line) [$(v.rule)] $(v.msg)")
+                end
+            end
+            @test isempty(V_live)
+
+            css_orig = read(joinpath(SRCDOCS, "assets", "custom.css"), String)
+            js_path  = joinpath(SRCDOCS, "assets", "theme-toggle.js")
+            mktempdir() do tmpd
+                # Negative 1: !important rejected
+                p1 = joinpath(tmpd, "imp.css")
+                write(p1, css_orig * "\n#documenter a { color: #1B4965 !important; }\n")
+                V1 = Violation[]
+                check_theme_assets!(V1; css_path=p1, js_path=js_path, build_dir=joinpath(tmpd, "nobuild"))
+                @test any(v -> v.rule == "CSS_IMPORTANT", V1)
+
+                # Negative 2: hidden .documenter-example-output rejected
+                p2 = joinpath(tmpd, "hide.css")
+                write(p2, replace(css_orig, "display: block;" => "display: none;"; count=1))
+                V2 = Violation[]
+                check_theme_assets!(V2; css_path=p2, js_path=js_path, build_dir=joinpath(tmpd, "nobuild"))
+                @test any(v -> v.rule == "CSS_VISIBLE_OUTPUT", V2)
+
+                # Negative 3: WCAG contrast failure rejected
+                p3 = joinpath(tmpd, "wcag.css")
+                write(p3, replace(css_orig, "--c1-muted: #525860;" => "--c1-muted: #999999;"; count=1))
+                V3 = Violation[]
+                check_theme_assets!(V3; css_path=p3, js_path=js_path, build_dir=joinpath(tmpd, "nobuild"))
+                @test any(v -> v.rule == "CSS_WCAG", V3)
+
+                # Negative 4: dead selector / unknown class rejected
+                p4 = joinpath(tmpd, "dead.css")
+                write(p4, css_orig * "\n.search-modal, .unknown-dead-class { color: var(--c1-ink); }\n")
+                V4 = Violation[]
+                check_theme_assets!(V4; css_path=p4, js_path=js_path, build_dir=joinpath(tmpd, "nobuild"))
+                @test count(v -> v.rule == "CSS_SELECTOR", V4) >= 2
+            end
+        end
     end
     return nothing
 end

@@ -130,6 +130,7 @@ jobs:
           assert not broken, f"Broken plot embeds ({len(broken)}): {broken[:10]}"
           print("All docs build budgets & asset link checks PASSED.")
           PY
+          julia --project=docs docs/lint_docs.jl
 
       - name: Deploy documentation to gh-pages (main -> dev/, tag v* -> release)
         if: >-

@@ -839,6 +839,285 @@ function collect_pages()
     return sort(pages)
 end
 
+# ----------------------------------------------------------------- theme assets (DOCS-03 / #1015)
+
+const _DEAD_DOC_SELECTORS = Pair{Regex,String}[
+    r"\.docstring\s+header\b" => ".docstring header (use details.docstring > summary)",
+    r"\bnav\.docs-menu\b"     => "nav.docs-menu (use nav.docs-sidebar ul.docs-menu)",
+    r"\bform\.docs-search\b"  => "form.docs-search (use #documenter-search-query)",
+    r"\bnav\.navbar\b"        => "nav.navbar (use header.docs-navbar)",
+    r"\bfooter\.footer\b"     => "footer.footer (use nav.docs-footer)",
+    r"\.search-modal\b"       => ".search-modal (use .modal-card)",
+]
+
+const _RUNTIME_DOM_CLASSES = Set{String}([
+    "katex-display", "theme--documenter-dark",
+])
+
+const _DOC117_KNOWN_CLASSES = Set{String}([
+    "admonition", "admonition-body", "admonition-header",
+    "breadcrumb", "docs-article-toggle-button", "docs-footer",
+    "docs-main", "docs-menu", "docs-navbar", "docs-navbar-link",
+    "docs-package-name", "docs-right", "docs-search-query",
+    "docs-sidebar", "docs-sourcelink", "docstring",
+    "docstring-binding", "docstring-category", "documenter-example-output",
+    "hljs", "hljs-addition", "hljs-built_in", "hljs-comment",
+    "hljs-deletion", "hljs-keyword", "hljs-literal", "hljs-meta",
+    "hljs-number", "hljs-quote", "hljs-string", "hljs-symbol",
+    "hljs-title", "hljs-type", "is-active", "is-danger", "is-info",
+    "is-warning", "katex-display", "modal", "modal-card",
+    "modal-card-body", "modal-card-foot", "modal-card-head",
+    "select", "theme--documenter-dark",
+])
+
+const _DOC117_KNOWN_IDS = Set{String}([
+    "documenter", "documenter-article-toggle-button", "documenter-page",
+    "documenter-search-query", "documenter-settings",
+    "documenter-settings-button", "documenter-sidebar-button",
+    "documenter-themepicker", "documenter-version-selector",
+])
+
+function _srgb_linearize(v::Int)::Float64
+    c = v / 255.0
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055)^2.4
+end
+
+function _wcag_contrast(hex1::AbstractString, hex2::AbstractString)::Float64
+    h1 = lstrip(String(hex1), '#')
+    h2 = lstrip(String(hex2), '#')
+    L1 = 0.2126 * _srgb_linearize(parse(Int, h1[1:2]; base=16)) +
+         0.7152 * _srgb_linearize(parse(Int, h1[3:4]; base=16)) +
+         0.0722 * _srgb_linearize(parse(Int, h1[5:6]; base=16))
+    L2 = 0.2126 * _srgb_linearize(parse(Int, h2[1:2]; base=16)) +
+         0.7152 * _srgb_linearize(parse(Int, h2[3:4]; base=16)) +
+         0.0722 * _srgb_linearize(parse(Int, h2[5:6]; base=16))
+    hi, lo = max(L1, L2), min(L1, L2)
+    return (hi + 0.05) / (lo + 0.05)
+end
+
+function _parse_css_rules(css_nocomments::String)
+    # Returns Vector of (in_media_print::Bool, selector::String, body::String)
+    rules = Tuple{Bool,String,String}[]
+    n = lastindex(css_nocomments)
+    i = firstindex(css_nocomments)
+    function _scan(stop_at_rbrace::Bool, in_print::Bool)
+        sel_buf = IOBuffer()
+        while i <= n
+            ch = css_nocomments[i]
+            if ch == '}'
+                i = nextind(css_nocomments, i)
+                stop_at_rbrace && return
+                continue
+            elseif ch == '{'
+                sel = strip(String(take!(sel_buf)))
+                i = nextind(css_nocomments, i)
+                if startswith(sel, "@media")
+                    _scan(true, in_print || occursin(r"\bprint\b", sel))
+                else
+                    body_buf = IOBuffer()
+                    depth = 1
+                    while i <= n && depth > 0
+                        c2 = css_nocomments[i]
+                        if c2 == '{'
+                            depth += 1
+                            write(body_buf, c2)
+                        elseif c2 == '}'
+                            depth -= 1
+                            depth > 0 && write(body_buf, c2)
+                        else
+                            write(body_buf, c2)
+                        end
+                        i = nextind(css_nocomments, i)
+                    end
+                    push!(rules, (in_print, sel, String(take!(body_buf))))
+                end
+            else
+                write(sel_buf, ch)
+                i = nextind(css_nocomments, i)
+            end
+        end
+    end
+    _scan(false, false)
+    return rules
+end
+
+function _extract_c1_hex_tokens(body::String)::Dict{String,String}
+    toks = Dict{String,String}()
+    for m in eachmatch(r"(--c1-[a-z0-9-]+)\s*:\s*(#[0-9A-Fa-f]{6})\b", body)
+        toks[String(m.captures[1])] = uppercase(String(m.captures[2]))
+    end
+    return toks
+end
+
+function _harvest_live_dom_tokens(build_dir::String)
+    classes = copy(_RUNTIME_DOM_CLASSES)
+    ids = Set{String}()
+    n_html = 0
+    isdir(build_dir) || return (false, classes, ids)
+    for (root, _, files) in walkdir(build_dir), f in files
+        endswith(f, ".html") || continue
+        n_html += 1
+        txt = read(joinpath(root, f), String)
+        for m in eachmatch(r"\bclass=\"([^\"]+)\"", txt)
+            for c in split(m.captures[1])
+                !isempty(c) && push!(classes, String(c))
+            end
+        end
+        for m in eachmatch(r"\bid=\"([^\"]+)\"", txt)
+            push!(ids, String(m.captures[1]))
+        end
+    end
+    n_html == 0 && return (false, classes, ids)
+    light_css = joinpath(build_dir, "assets", "themes", "documenter-light.css")
+    if isfile(light_css)
+        ct = read(light_css, String)
+        for m in eachmatch(r"\.([A-Za-z_][A-Za-z0-9_-]*)", ct)
+            push!(classes, String(m.captures[1]))
+        end
+    end
+    return (true, classes, ids)
+end
+
+function check_theme_assets!(
+    V::Vector{Violation};
+    css_path::String=joinpath(SRCDOCS, "assets", "custom.css"),
+    js_path::String=joinpath(SRCDOCS, "assets", "theme-toggle.js"),
+    build_dir::String=joinpath(DOCS_DIR, "build"),
+)
+    css_rel = "docs/src/assets/custom.css"
+    js_rel  = "docs/src/assets/theme-toggle.js"
+
+    if !isfile(css_path)
+        push!(V, Violation(css_rel, 1, "CSS_LINES", "missing docs/src/assets/custom.css"))
+    else
+        css_lines = readlines(css_path)
+        css_raw = join(css_lines, "\n")
+        if length(css_lines) >= 250
+            push!(V, Violation(css_rel, length(css_lines), "CSS_LINES",
+                "custom.css has $(length(css_lines)) lines (must be < 250)"))
+        end
+
+        css_nc = replace(css_raw, r"/\*[\s\S]*?\*/" => "")
+        for (ln, line) in enumerate(split(css_nc, "\n"))
+            if occursin(r"!\s*important\b"i, line)
+                push!(V, Violation(css_rel, ln, "CSS_IMPORTANT",
+                    "`!important` forbidden in custom.css (use #documenter specificity)"))
+            end
+        end
+
+        rules = _parse_css_rules(css_nc)
+        has_output_rule = false
+        has_toggle_rule = false
+        light_toks = Dict{String,String}()
+        dark_toks  = Dict{String,String}()
+
+        has_live, live_classes, live_ids = _harvest_live_dom_tokens(build_dir)
+        valid_classes = has_live ? live_classes : _DOC117_KNOWN_CLASSES
+        valid_ids     = has_live ? live_ids     : _DOC117_KNOWN_IDS
+
+        for (in_print, sel, body) in rules
+            if sel == ":root"
+                merge!(light_toks, _extract_c1_hex_tokens(body))
+            elseif occursin("data-theme=\"dark\"", sel) || occursin("theme--documenter-dark", sel)
+                if occursin("--c1-", body)
+                    merge!(dark_toks, _extract_c1_hex_tokens(body))
+                end
+            end
+
+            if occursin(".documenter-example-output", sel)
+                has_output_rule = true
+                if occursin(r"display\s*:\s*none\b"i, body)
+                    push!(V, Violation(css_rel, 1, "CSS_VISIBLE_OUTPUT",
+                        "`.documenter-example-output` must never have `display: none`"))
+                end
+            end
+            if !in_print && occursin("#documenter-article-toggle-button", sel)
+                has_toggle_rule = true
+                if occursin(r"display\s*:\s*none\b"i, body)
+                    push!(V, Violation(css_rel, 1, "CSS_VISIBLE_OUTPUT",
+                        "`#documenter-article-toggle-button` must remain visible on screen"))
+                end
+            end
+
+            for (dead_rx, hint) in _DEAD_DOC_SELECTORS
+                if occursin(dead_rx, sel)
+                    push!(V, Violation(css_rel, 1, "CSS_SELECTOR",
+                        "dead pre-1.x Documenter selector `$(hint)`"))
+                end
+            end
+
+            sel_no_attr = replace(sel, r"\[[^\]]*\]" => "")
+            for m in eachmatch(r"\.([A-Za-z_][A-Za-z0-9_-]*)", sel_no_attr)
+                cls = String(m.captures[1])
+                if !(cls in valid_classes)
+                    push!(V, Violation(css_rel, 1, "CSS_SELECTOR",
+                        "CSS class `.$(cls)` not found in Documenter 1.17 DOM"))
+                end
+            end
+            for m in eachmatch(r"#([A-Za-z_][A-Za-z0-9_-]*)", sel_no_attr)
+                idv = String(m.captures[1])
+                if !(idv in valid_ids)
+                    push!(V, Violation(css_rel, 1, "CSS_SELECTOR",
+                        "CSS id `#$(idv)` not found in Documenter 1.17 DOM"))
+                end
+            end
+        end
+
+        !has_output_rule && push!(V, Violation(css_rel, 1, "CSS_VISIBLE_OUTPUT",
+            "custom.css must style `.documenter-example-output` visibly"))
+        !has_toggle_rule && push!(V, Violation(css_rel, 1, "CSS_VISIBLE_OUTPUT",
+            "custom.css must style `#documenter-article-toggle-button` visibly"))
+
+        fg_keys = ("--c1-ink", "--c1-muted", "--c1-accent", "--c1-accent-hover",
+                   "--c1-syn-kw", "--c1-syn-str", "--c1-syn-num", "--c1-syn-type",
+                   "--c1-syn-comment", "--c1-syn-del", "--c1-warn")
+        bg_keys = ("--c1-bg", "--c1-sidebar", "--c1-surface")
+        for (mode, toks) in (("light", light_toks), ("dark", dark_toks))
+            missing_k = [k for k in (fg_keys..., bg_keys...) if !haskey(toks, k)]
+            if !isempty(missing_k)
+                push!(V, Violation(css_rel, 1, "CSS_WCAG",
+                    "missing $(mode) C1 color token(s): $(join(missing_k, ", "))"))
+                continue
+            end
+            for bgk in bg_keys, fgk in fg_keys
+                cr = _wcag_contrast(toks[fgk], toks[bgk])
+                if cr < 4.5
+                    push!(V, Violation(css_rel, 1, "CSS_WCAG",
+                        "$(mode) $(fgk) ($(toks[fgk])) on $(bgk) ($(toks[bgk])) contrast $(round(cr; digits=2)):1 < 4.5:1 AA"))
+                end
+            end
+            body_cr = _wcag_contrast(toks["--c1-ink"], toks["--c1-bg"])
+            if body_cr < 7.0
+                push!(V, Violation(css_rel, 1, "CSS_WCAG",
+                    "$(mode) body ink ($(toks["--c1-ink"])) on bg ($(toks["--c1-bg"])) contrast $(round(body_cr; digits=2)):1 < 7.0:1 AAA"))
+            end
+        end
+    end
+
+    if !isfile(js_path)
+        push!(V, Violation(js_rel, 1, "JS_THEME", "missing docs/src/assets/theme-toggle.js"))
+    else
+        js_raw = read(js_path, String)
+        js_nc = replace(js_raw, r"//[^\n]*" => "", r"/\*[\s\S]*?\*/" => "")
+        occursin(r"createElement\s*\(\s*[\"']button[\"']\s*\)", js_nc) ||
+            push!(V, Violation(js_rel, 1, "JS_THEME", "theme toggle must use an accessible <button> element"))
+        occursin("aria-label", js_nc) ||
+            push!(V, Violation(js_rel, 1, "JS_THEME", "theme toggle button must set aria-label"))
+        occursin("aria-pressed", js_nc) ||
+            push!(V, Violation(js_rel, 1, "JS_THEME", "theme toggle button must set aria-pressed"))
+        occursin("data-theme", js_nc) ||
+            push!(V, Violation(js_rel, 1, "JS_THEME", "theme controller must sync data-theme attribute"))
+        occursin("prefers-color-scheme", js_nc) ||
+            push!(V, Violation(js_rel, 1, "JS_THEME", "theme controller must respect prefers-color-scheme"))
+        n_set = length(collect(eachmatch(r"localStorage\.setItem\b", js_nc)))
+        if n_set != 1
+            push!(V, Violation(js_rel, 1, "JS_THEME",
+                "expected exactly 1 localStorage.setItem call (manual toggle only), found $(n_set)"))
+        end
+    end
+    return nothing
+end
+
 function run_lint(args::Vector{String}=String[])
     strict_mode = any(a -> a == "--strict", args)
     page_args = filter(a -> !startswith(a, "--"), args)
@@ -853,6 +1132,7 @@ function run_lint(args::Vector{String}=String[])
     V = Violation[]
 
     !targeted && check_docrule!(V)
+    !targeted && check_theme_assets!(V)
 
     pending_pages_violating = Set{String}()
     for rel in pages
