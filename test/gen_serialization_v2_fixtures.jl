@@ -6,7 +6,7 @@
 
 # Regenerates test/fixtures/serialization/v2/*.jld2 (RSER family). Run only
 # when SERIALIZATION_FORMAT_VERSION bumps. DSER RBC/HA fixtures are written
-# by test/dsge/gen_serialization_v2_fixtures.jl and are not overwritten here.
+# by test/structural/dsge/gen_serialization_v2_fixtures.jl and are not overwritten here.
 
 using MacroEconometricModels, Random, LinearAlgebra, DataFrames, Statistics
 

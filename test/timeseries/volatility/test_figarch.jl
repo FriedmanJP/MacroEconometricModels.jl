@@ -22,7 +22,7 @@
 #       yields a warning + recorded negative-λ count (no throw).
 #   (5) CROSS-IMPL KNOWN-VALUE (documented, NOT asserted): R `rugarch` `fiGARCH`
 #       spec. `rugarch` is NOT installed in this environment (only the Octave/BVAR
-#       oracle harness is, per test/oracle/README.md), and the classic BBM (1996)
+#       oracle discipline), and the classic BBM (1996)
 #       DM/£ estimates depend on their proprietary dataset, so no decimals are
 #       hard-coded (fabrication is disallowed). The reference cross-check would be
 #       (Ghalanos, rugarch ≥ 1.4, on the built-in `dmbp[,1]` series):

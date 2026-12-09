@@ -16,7 +16,7 @@ const _HYGIENE_TEST_ROOT = @isdefined(TEST_ROOT) ? TEST_ROOT : normpath(joinpath
 # Explicit one-file allowlist for BLAS.set_num_threads: tests the #944 MadNLPCore
 # BLAS thread-count preservation contract (restored inside `finally`).
 const _ALLOWED_BLAS_MUTATION_FILES = Set([
-    "structural/dsge/test_dsge.jl",
+    "structural/dsge/test_dsge_constraints.jl",
 ])
 
 # Explicit allowlist of non-runner ENV keys read inside test files.
@@ -27,48 +27,15 @@ const _ALLOWED_TEST_ENV_KEYS = Set([
 ])
 
 # =============================================================================
-# Bidirectional ratchets — Pillars 1-7 emptied in TEST-03 (#1020);
-# remaining Pillars 8-11 entries emptied in TEST-04 (#1021)
+# Bidirectional ratchets — all emptied across TEST-03 (#1020) and TEST-04 (#1021)
+# Zero Random.seed!, zero FAST, zero >800 LOC files across the entire test suite.
 # =============================================================================
 
-const _TEST01_PENDING_SEED_FILES = Set([
-    "core/test_summary.jl",
-    "ext/test_constrained_ext.jl",
-    "plotting/test_plot_forecast_filters.jl",
-    "plotting/test_plot_irf_fevd_hd.jl",
-    "plotting/test_plot_models.jl",
-    "plotting/test_plot_reg_micro.jl",
-    "plotting/test_plot_render.jl",
-    "plotting/test_plot_wave2_laneA.jl",
-    "plotting/test_plot_wave2_laneB.jl",
-    "plotting/test_plot_wave2_laneE.jl",
-    "reporting/display/display_helpers.jl",
-    "structural/dsge/test_dsge.jl",
-])
+const _TEST01_PENDING_SEED_FILES = Set{String}()
 
-const _TEST01_PENDING_FAST_FILES = Set([
-    "coverage/test_display_coverage.jl",
-    "coverage/test_dsge_bayes_coverage.jl",
-    "structural/dsge/test_bayesian_dsge.jl",
-    "structural/dsge/test_dsge.jl",
-    "structural/dsge/test_ha_dsge.jl",
-    "structural/dsge/test_ha_dsge_advanced.jl",
-])
+const _TEST01_PENDING_FAST_FILES = Set{String}()
 
-const _TEST01_PENDING_OVERSIZE_FILES = Set([
-    "core/test_summary.jl",
-    "core/test_tables.jl",
-    "coverage/test_dsge_bayes_coverage.jl",
-    "coverage/test_dsge_coverage.jl",
-    "plotting/test_plot_render.jl",
-    "structural/dsge/test_abcd.jl",
-    "structural/dsge/test_bayesian_dsge.jl",
-    "structural/dsge/test_dsge.jl",
-    "structural/dsge/test_ha_dsge.jl",
-    "structural/dsge/test_ha_dsge_advanced.jl",
-    "structural/ri/test_ri_kalman.jl",
-    "structural/test_dsl_agents.jl",
-])
+const _TEST01_PENDING_OVERSIZE_FILES = Set{String}()
 
 @testset "TEST-01 (#1018): Test Suite Hygiene & Isolation Lint Gate" begin
     root = _HYGIENE_TEST_ROOT
@@ -168,7 +135,9 @@ const _TEST01_PENDING_OVERSIZE_FILES = Set([
                        "harness/catalog_data_ts", "harness/catalog_multivariate",
                        "harness/catalog_reg_teststat_io", "harness/catalog_structural_dsl_ra",
                        "harness/catalog_structural_ha", "plotting/plot_test_helpers",
-                       "reporting/display/display_helpers",
+                       "reporting/display_helpers",
+                       "structural/counterfactual/oracles_fixtures",
+                       "structural/dsge/gen_serialization_v2_fixtures",
                        "multivariate/svar/id_dgps",
                        "regression/causal/did/did_helpers")
             @test !(helper in disc_keys)
@@ -188,7 +157,7 @@ const _TEST01_PENDING_OVERSIZE_FILES = Set([
             @test counts[s] >= 1
         end
 
-        @test ci_suite("structural/dsge/test_dsge") == "dsge"
+        @test ci_suite("structural/dsge/test_dsge_types_parser") == "dsge"
         @test ci_suite("harness/test_contracts_structural_ra") == "serialization"
         @test ci_suite("core/test_serialization") == "serialization"
         @test ci_suite("multivariate/nongaussian/test_lms_svar") == "empirical2"

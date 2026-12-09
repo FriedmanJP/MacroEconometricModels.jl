@@ -23,7 +23,7 @@
 #     asserted with loose tolerance on load_example(:gnp_hamilton).
 # (3) CROSS-IMPLEMENTATION oracle (statsmodels 0.14.4, computed externally on the
 #     SAME rgnp series; statsmodels IS installed at ~/miniconda3 but the numerics
-#     are pinned here as documented constants per test/oracle/ convention):
+#     are pinned here as documented constants per cross-implementation oracle discipline):
 #       sm.tsa.MarkovRegression(rgnp, k_regimes=2, trend="c", switching_variance=True).fit()
 #         const  = [-0.22427, 1.17650]      (statsmodels labels regime 0 = low mean)
 #         sigma2 = [ 0.94235, 0.61975]

@@ -8,8 +8,8 @@
 # (ParallelTestRunner). Plain definitions only; included by runtests.jl and by
 # harness/hygiene_lint.jl. See docs/testrule.md.
 
-# Directories that hold data, oracles and replication scripts, not test files.
-const EXCLUDED_DIRS = ("oracle", "dynare_replication", "fixtures", "fixtures_data")
+# Directories that hold data and golden fixtures, not test files.
+const EXCLUDED_DIRS = ("fixtures", "fixtures_data")
 
 # `test_*.jl` files that are only `include`d by another test file (not entry points).
 const INCLUDED_ONLY = Set{String}()
@@ -60,6 +60,7 @@ const UNIT_TESTS = Set([
 
 # Heavy Monte Carlo / convergence studies (`--slow`, nightly / pre-release).
 const SLOW_TESTS = Set([
+    "multivariate/bvar/test_bvar_niw_oracle_slow",
     "multivariate/svar/test_svar_mc_slow",
     "multivariate/nongaussian/test_nongaussian_mc_slow",
     "multivariate/nongaussian/test_ng_lms_mc_slow",
@@ -70,7 +71,7 @@ const ISOLATED_TESTS = Set([
     "ext/test_constrained_ext",
     "io/test_io_ext_parse",
     "io/test_io_source_parse",
-    "core/test_display_backends",
+    "reporting/test_display_backends",
 ])
 
 """
@@ -95,7 +96,7 @@ CI job partition (`--suite=dsge|empirical|empirical2|serialization`), first matc
 """
 function ci_suite(name::AbstractString)
     if endswith(name, "_serialization") || startswith(name, "harness/test_contracts") ||
-       name == "core/test_serialization" || startswith(name, "coverage/") ||
+       name == "core/test_serialization" ||
        startswith(name, "multivariate/bvar/") || startswith(name, "multivariate/svar/") ||
        name in _SERIALIZATION_EXTRA_TESTS
         return "serialization"

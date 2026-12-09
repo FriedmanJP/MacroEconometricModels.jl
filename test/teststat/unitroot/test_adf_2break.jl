@@ -85,7 +85,7 @@ using Test, MacroEconometricModels, Random, StatsAPI
     # Issue #577: the Narayan-Popp tables do not describe this additive-outlier
     # statistic; they left a driftless random walk rejecting ~70% of the time at
     # 5%. Critical values are now simulated from the null of this implementation
-    # (test/oracle/gen_lm_adf2break_cvs.jl).
+    # (scripts/gen_lm_adf2break_cvs.jl).
     @testset "Simulated critical values (#577)" begin
         M = MacroEconometricModels
         grid = M.BREAK_TEST_SIM_T

@@ -13,7 +13,7 @@ using LinearAlgebra
 using Statistics
 using StatsAPI
 
-Random.seed!(9006)
+rng = Xoshiro(9006)
 
 const _suppress_warnings = MacroEconometricModels._suppress_warnings
 

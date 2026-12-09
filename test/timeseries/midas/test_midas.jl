@@ -7,7 +7,7 @@
 # MIDAS regression tests (EV-01, issue #409).
 #
 # Oracle strategy (R `midasr` is NOT installed in this environment, so no live
-# cross-implementation check is possible; the repo oracle harness in test/oracle/
+# cross-implementation check is possible; published analytical benchmarks
 # is Octave/Python only). Correctness is proven with analytic-property oracles
 # and a fixed-seed parameter-recovery end-to-end oracle — no invented numerics:
 #   (O1) `_midas_weights` sums to 1 for every kind.

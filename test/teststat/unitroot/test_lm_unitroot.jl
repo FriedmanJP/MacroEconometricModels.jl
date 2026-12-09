@@ -117,7 +117,7 @@ using Test, MacroEconometricModels, Random, StatsAPI
 
     # Issue #577: the shipped tables were computed for other statistics, leaving
     # the break searches grossly mis-sized. They are now simulated from the null
-    # of this implementation (test/oracle/gen_lm_adf2break_cvs.jl).
+    # of this implementation (scripts/gen_lm_adf2break_cvs.jl).
     @testset "Simulated critical values (#577)" begin
         M = MacroEconometricModels
         grid = M.BREAK_TEST_SIM_T

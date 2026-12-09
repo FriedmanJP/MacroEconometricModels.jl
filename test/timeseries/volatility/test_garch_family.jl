@@ -29,7 +29,7 @@
 #   (4) CROSS-IMPL KNOWN-VALUE (documented, NOT asserted): R `rugarch`
 #       `ugarchspec(model="csGARCH"/"apARCH"/"iGARCH")` + `ugarchfit`. `rugarch`
 #       is NOT installed in this environment (only the Octave/BVAR oracle harness
-#       is, per test/oracle/README.md) and it fails to build here, so no decimals
+#       is, per cross-implementation oracle discipline) and it fails to build here, so no decimals
 #       are hard-coded (fabrication is disallowed). The reference cross-check would
 #       be, on a `set.seed(1)`-fixed simulated series:
 #           library(rugarch)

@@ -231,12 +231,17 @@ end
     io = _kww_example1()
     ed = export_decomposition(io, "A")
     vs = vertical_specialization(io, "A")
+    vsB = vertical_specialization(io, "B")
     add_extension!(io, "CO2", [10.0 0.0]; stressors=["CO2"], unit=["kt"])
     rfp = io_footprint(io, "CO2"; by=:region)
 
-    for obj in (ed, vs, rfp)
+    for obj in (ed, vs, vsB, rfp)
         @test !isempty(sprint(show, obj))
-        report(obj)
+        mktemp() do _path, ioh
+            redirect_stdout(ioh) do
+                report(obj)
+            end
+        end
         @test !isempty(sprint(refs, obj))
     end
 

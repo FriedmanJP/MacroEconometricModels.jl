@@ -24,7 +24,7 @@ Julia `>= 1.13`). Static rules in this document are enforced automatically by
 - **Dedicated isolated workers (`ISOLATED_TESTS`)**: Files that load optional
   weakdeps (`ext/test_constrained_ext`, `io/test_io_ext_parse`,
   `io/test_io_source_parse`) or toggle process-global display state
-  (`core/test_display_backends`) run on dedicated workers that are shut down
+  (`reporting/test_display_backends`) run on dedicated workers that are shut down
   immediately after the file finishes.
 - **Bounds-check & coverage propagation**: `--check-bounds=yes` and
   `Pkg.test(coverage=true)` propagate automatically from the parent Julia process
@@ -91,10 +91,9 @@ julia --project=. test/data/dgp/test_dgp_lint.jl
 
 ## 3. Execution Tiers & Discovery (`test/harness/tiers.jl`)
 
-Discovery walks `test/`, skipping out-of-suite directories (`oracle/`,
-`dynare_replication/`, `fixtures/`, `fixtures_data/`). Every `test_*.jl` file
-outside those directories plus `harness/*_lint.jl` and
-`harness/ci_defaults_audit.jl` is discovered automatically.
+Discovery walks `test/`, skipping out-of-suite fixture directories (`fixtures/`,
+`fixtures_data/`). Every `test_*.jl` file outside those directories plus
+`harness/*_lint.jl` and `harness/ci_defaults_audit.jl` is discovered automatically.
 
 - **`:unit`** (`< 60 s` wall time): Fast deterministic unit tests, IR/DSL checks,
   and all static lint gates (`harness/api_lint`, `harness/hygiene_lint`,
@@ -137,7 +136,7 @@ outside those directories plus `harness/*_lint.jl` and
    must be imported at top level in files listed in `ISOLATED_TESTS` (and will move
    to isolated `test/ext/Project.toml` in `TEST-05`).
 7. **Zero `BLAS.set_num_threads` Mutations**: Workers already pin single-threaded
-   OpenBLAS. Only `structural/dsge/test_dsge.jl` is allowlisted to verify the
+   OpenBLAS. Only `structural/dsge/test_dsge_constraints.jl` is allowlisted to verify the
    `MadNLPCore` BLAS thread-preservation contract (`#944`) inside `try ... finally`.
 8. **Zero `Base.IOError` Swallowing**: Never catch and ignore `Base.IOError` as a
    passing test or silent print fallback.
@@ -151,15 +150,15 @@ outside those directories plus `harness/*_lint.jl` and
     `report()`/`show()`, `plot_result()`) belong in universal contract harnesses
     under `test/harness/` rather than duplicated per-model boilerplate files.
 
-### Transitional Ratchets (`TEST-03` / `TEST-04`)
+### Hygiene Ratchets (Emptied in `TEST-04` / `#1021`)
 
-Legacy files predating `v2.0.0` that still reference `Random.seed!`, `FAST`, or
-exceed 800 LOC are frozen in bidirectional ratchet sets inside
-`test/harness/hygiene_lint.jl` (`_TEST01_PENDING_SEED_FILES`,
-`_TEST01_PENDING_FAST_FILES`, `_TEST01_PENDING_OVERSIZE_FILES`). New violations
-fail immediately, and cleaned-up files must be removed from their ratchet set in
-the same commit. All three ratchets and the transitional `--fast` flag will be
-emptied and removed across `TEST-03` (`#1020`) and `TEST-04` (`#1021`).
+All three bidirectional ratchet sets inside `test/harness/hygiene_lint.jl`
+(`_TEST01_PENDING_SEED_FILES`, `_TEST01_PENDING_FAST_FILES`,
+`_TEST01_PENDING_OVERSIZE_FILES`) are now permanently empty (`Set{String}()`):
+zero files across `test/` use `Random.seed!`, reference `FAST`, or exceed 800
+LOC. Any new violation fails `harness/hygiene_lint` immediately. The deprecated
+`--fast` CLI flag remains accepted as a no-op until CI workflows migrate in
+`TEST-05` (`#1022`).
 
 ---
 

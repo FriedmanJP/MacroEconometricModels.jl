@@ -15,7 +15,7 @@
 #       GARCH(1,1) matching `estimate_garch` loglik/params to tolerance.
 #   (4) R mfGARCH known-value oracle: `mfGARCH` is NOT installed in this
 #       environment (only the Octave/BVAR oracle harness is, per
-#       test/oracle/README.md) and the published Engle-Ghysels-Sohn/Conrad-Kleen
+#       cross-implementation oracle discipline and the published Engle-Ghysels-Sohn/Conrad-Kleen
 #       estimates depend on their proprietary CRSP/NFCI dataset, so no exact
 #       decimals are hard-coded here (fabrication is disallowed). The reference
 #       cross-check would be, for the mfGARCH `df_financial` example:
