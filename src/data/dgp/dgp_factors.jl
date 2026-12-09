@@ -10,16 +10,33 @@
 
 
 """
-    dgp_dynamic_factors(rng; A, Lambda, r, p, N, T, Sigma_F, idio, idio_ar,
-                        signal_share, blocks, burn) -> NamedTuple
+    dgp_dynamic_factors(rng=Random.default_rng(); A=[0.6 0.15; 0.1 0.5],
+                        Lambda=nothing, r=2, p=1, N=40, T=400,
+                        Sigma_F=nothing, idio=:iid, idio_ar=0.5, idio_sd=1.0,
+                        signal_share=0.7, blocks=nothing, burn=200,
+                        seed=nothing) -> NamedTuple
 
-Dynamic factor model: `F_t = A_1 F_{t-1} + … + A_p F_{t-p} + η_t`,
-`X = F Λ′ + e` with idiosyncratic `e` iid (`idio = :iid`) or AR(1)
-(`idio = :ar1` with `idio_ar`). `blocks::Dict{Int,Vector{Int}}` restricts
-columns of `Λ` to row blocks (zero elsewhere). Loadings default to a
-`signal_share ≈ 0.7` common component. Returns
-`(X, F, Lambda, A, Sigma_F, idio_var, eps)` with `eps` the standardized
-factor innovations (pre-`Sigma_F`-impact, same convention as `dgp_var`).
+Simulate a dynamic factor model ``F_t = A_1 F_{t-1} + \\dots + A_p F_{t-p} + \\eta_t``,
+``X_t = \\Lambda F_t + e_t`` with iid or AR(1) idiosyncratic errors and optional block-sparse loadings.
+
+# Keyword Arguments
+- `A=[0.6 0.15; 0.1 0.5]`: factor VAR coefficient matrix or vector of lag matrices.
+- `Lambda=nothing`: ``N \\times r`` loading matrix (defaults to random unit-norm rows scaled to `signal_share`).
+- `r::Int=2`: number of latent factors (used when inferring defaults).
+- `p::Int=1`: factor VAR lag order.
+- `N::Int=40`: number of cross-sectional series.
+- `T::Int=400`: retained sample length after burn-in.
+- `Sigma_F=nothing`: factor innovation covariance matrix (defaults to identity).
+- `idio::Symbol=:iid`: idiosyncratic error process (`:iid` or `:ar1`).
+- `idio_ar::Float64=0.5`: AR(1) persistence when `idio == :ar1`.
+- `idio_sd::Float64=1.0`: standard deviation scale of idiosyncratic shocks.
+- `signal_share::Float64=0.7`: target population common-component variance share when `Lambda === nothing`.
+- `blocks=nothing`: optional `Dict{Int,Vector{Int}}` restricting each factor column to specified row blocks.
+- `burn::Int=200`: number of burn-in periods discarded.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(X, F, Lambda, A, Sigma_F, idio_var, eps, r, p)`.
 """
 function dgp_dynamic_factors(rng::AbstractRNG=Random.default_rng();
                              A=[0.6 0.15; 0.1 0.5], Lambda=nothing,
@@ -90,16 +107,33 @@ function dgp_dynamic_factors(rng::AbstractRNG=Random.default_rng();
 end
 
 """
-    dgp_mixed_frequency_panel(rng; A, Lambda_M, Lambda_Q, r, nM, nQ, T,
-                              idio_ar, blocks, ragged, ragged_target)
-        -> NamedTuple
+    dgp_mixed_frequency_panel(rng=Random.default_rng(); A=[0.7 0.1; 0.05 0.6],
+                              Lambda_M=nothing, Lambda_Q=nothing, r=2,
+                              nM=10, nQ=2, T=240, idio_ar=0.0, blocks=nothing,
+                              ragged=0, ragged_target=false, burn=200,
+                              seed=nothing) -> NamedTuple
 
-Monthly VAR(1) factors; monthly series `X_M = F Λ_M′ + e`; quarterly series
-as the Mariano–Murasawa aggregate
-`X_Q[t] = Λ_Q (F_t + 2F_{t-1} + 3F_{t-2} + 2F_{t-3} + F_{t-4}) + e_Q`,
-observed at `t ≡ 0 (mod 3)`, `NaN` elsewhere. `ragged = k` blanks the last
-`k` monthly releases (`ragged_target = true` also cuts the target quarter).
-Returns `(Y, is_quarterly, F, Lambda_M, Lambda_Q, A, withheld)`.
+Simulate a mixed-frequency monthly/quarterly factor panel with Mariano–Murasawa
+triangular aggregation ``(1, 2, 3, 2, 1)`` for quarterly series observed at ``t \\equiv 0 \\pmod 3``
+(with `NaN` in non-release months) and optional ragged-edge missingness.
+
+# Keyword Arguments
+- `A=[0.7 0.1; 0.05 0.6]`: monthly VAR(1) factor transition matrix.
+- `Lambda_M=nothing`: ``n_M \\times r`` monthly loading matrix (defaults to standard normal draws).
+- `Lambda_Q=nothing`: ``n_Q \\times r`` quarterly loading matrix (defaults to standard normal draws).
+- `r::Int=2`: number of latent factors.
+- `nM::Int=10`: number of monthly indicator series.
+- `nQ::Int=2`: number of quarterly target series.
+- `T::Int=240`: retained monthly sample length after burn-in.
+- `idio_ar::Float64=0.0`: AR(1) persistence of idiosyncratic errors (`0.0` for iid).
+- `blocks=nothing`: optional `Dict{Int,Vector{Int}}` imposing block-zero restrictions on `Lambda_M`.
+- `ragged::Int=0`: number of trailing monthly observations withheld as `NaN`.
+- `ragged_target::Bool=false`: if `true`, also withhold trailing quarterly target releases.
+- `burn::Int=200`: number of burn-in months discarded.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(Y, is_quarterly, F, Lambda_M, Lambda_Q, A, agg_weights, withheld)`.
 """
 function dgp_mixed_frequency_panel(rng::AbstractRNG=Random.default_rng();
                                    A=[0.7 0.1; 0.05 0.6], Lambda_M=nothing,
@@ -174,9 +208,9 @@ end
 
 """
     dgp_quantile_factors(rng::AbstractRNG=Random.default_rng();
-                         T_obs::Int=200, N::Int=80,
+                         T::Int=200, N::Int=80,
                          location_factors::Int=1, scale_factors::Int=1,
-                         asym_factors::Int=0, df_idio::Real=2.0,
+                         asym_factors::Int=0, nu::Real=2.0,
                          idio_scale::Real=1.0, loadings_scale::Real=1.0,
                          r::Union{Int,Nothing}=nothing,
                          seed::Union{Integer,Nothing}=nothing) -> NamedTuple
@@ -191,7 +225,7 @@ X_{it} = \\sum_{k=1}^{r_{\\text{loc}}} f_{t,k}^{\\text{loc}} \\lambda_{i,k}^{\\t
 ```
 
 where ``e_{it} \\stackrel{\\text{iid}}{\\sim} t_{\\nu}`` (or ``\\mathcal{N}(0, 1)``
-when `df_idio == Inf`), ``\\sigma_0`` is `idio_scale`, and
+when `nu == Inf`), ``\\sigma_0`` is `idio_scale`, and
 ``\\psi(u) = \\min(u, 0) + 0.4 \\max(u, 0)``. Because the conditional quantile map
 is strictly increasing in ``e_{it}`` with ``Q_{0.5}(e) = 0``, only location
 factors carry nonzero loadings at the symmetric median (``\\tau = 0.5``), whereas
@@ -199,16 +233,16 @@ at tail quantiles (``\\tau \\neq 0.5``) the scale and asymmetry factors become
 active.
 
 # Keyword Arguments
-- `T_obs::Int = 200` — number of time-series observations
-- `N::Int = 80` — cross-sectional panel dimension
-- `location_factors::Int = 1` — number of location (mean-shifting) factors
-- `scale_factors::Int = 1` — number of positive scale (volatility) factors
-- `asym_factors::Int = 0` — number of tail-asymmetry factors
-- `df_idio::Real = 2.0` — Student-`t` degrees of freedom for idiosyncratic shocks (`Inf` for Gaussian)
-- `idio_scale::Real = 1.0` — baseline idiosyncratic shock multiplier
-- `loadings_scale::Real = 1.0` — scaling factor for factor loadings
-- `r::Union{Int,Nothing} = nothing` — optional total factor count override across location/scale/asymmetry blocks
-- `seed::Union{Integer,Nothing} = nothing` — optional seed overriding `rng` via `Xoshiro(seed)`
+- `T::Int=200` — number of time-series observations
+- `N::Int=80` — cross-sectional panel dimension
+- `location_factors::Int=1` — number of location (mean-shifting) factors
+- `scale_factors::Int=1` — number of positive scale (volatility) factors
+- `asym_factors::Int=0` — number of tail-asymmetry factors
+- `nu::Real=2.0` — Student-`t` degrees of freedom for idiosyncratic shocks (`Inf` for Gaussian)
+- `idio_scale::Real=1.0` — baseline idiosyncratic shock multiplier
+- `loadings_scale::Real=1.0` — scaling factor for factor loadings
+- `r::Union{Int,Nothing}=nothing` — optional total factor count override across location/scale/asymmetry blocks
+- `seed::Union{Integer,Nothing}=nothing` — optional seed overriding `rng` via `Xoshiro(seed)`
 
 # Returns
 A `NamedTuple` with fields `(X, F_loc, F_scale, F_asym, Lambda_loc, Lambda_scale,
@@ -352,8 +386,8 @@ end
 
 """
     dgp_qfavar(rng::AbstractRNG=Random.default_rng();
-               T_obs::Int=250, N::Int=40, r::Int=2, p::Int=1, n_key::Int=1,
-               df_idio::Real=4.0, tail_amplification::Real=1.5, burn::Int=100,
+               T::Int=250, N::Int=40, r::Int=2, p::Int=1, n_key::Int=1,
+               nu::Real=4.0, tail_amplification::Real=1.5, burn::Int=100,
                seed::Union{Integer,Nothing}=nothing) -> NamedTuple
 
 Generate a Quantile Factor-Augmented VAR (Korobilis & Schröder 2025) panel and
@@ -372,15 +406,15 @@ is scaled up by `tail_amplification` for ``\\tau \\le 0.10`` relative to the
 median and upper tail, and the first `n_key` columns of `X_panel` equal `Y_key`.
 
 # Keyword Arguments
-- `T_obs::Int = 250` — post-burn-in sample length
-- `N::Int = 40` — total number of panel variables (including `n_key` key variables)
-- `r::Int = 2` — number of latent slow-moving factors
-- `p::Int = 1` — VAR lag order (`>= 1`)
-- `n_key::Int = 1` — number of observed key variables placed in columns `1:n_key` of `X_panel`
-- `df_idio::Real = 4.0` — Student-`t` degrees of freedom for factor/panel innovations (`Inf` for Gaussian)
-- `tail_amplification::Real = 1.5` — lower-tail multiplier (`>= 1.0`) on lag-1 `Y_key` transmission to factors
-- `burn::Int = 100` — burn-in periods discarded before returning `T_obs` observations
-- `seed::Union{Integer,Nothing} = nothing` — optional seed overriding `rng` via `Xoshiro(seed)`
+- `T::Int=250` — post-burn-in sample length
+- `N::Int=40` — total number of panel variables (including `n_key` key variables)
+- `r::Int=2` — number of latent slow-moving factors
+- `p::Int=1` — VAR lag order (`>= 1`)
+- `n_key::Int=1` — number of observed key variables placed in columns `1:n_key` of `X_panel`
+- `nu::Real=4.0` — Student-`t` degrees of freedom for factor/panel innovations (`Inf` for Gaussian)
+- `tail_amplification::Real=1.5` — lower-tail multiplier (`>= 1.0`) on lag-1 `Y_key` transmission to factors
+- `burn::Int=100` — burn-in periods discarded before returning `T` observations
+- `seed::Union{Integer,Nothing}=nothing` — optional seed overriding `rng` via `Xoshiro(seed)`
 
 # Returns
 A `NamedTuple` containing `(X_panel, X, Y_key, Y_key_indices, true_factors, F,

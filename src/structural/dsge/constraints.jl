@@ -10,9 +10,13 @@
 # These types are always available; the JuMP extension provides the actual solvers.
 
 """
-    DSGEConstraint{T}
+    DSGEConstraint{T<:AbstractFloat}
 
-Abstract type for DSGE model constraints (variable bounds and nonlinear inequalities).
+Abstract supertype for DSGE model constraints used by constrained steady-state
+and perfect-foresight solvers, including box bounds and nonlinear inequalities.
+
+# See Also
+[`VariableBound`](@ref), [`NonlinearConstraint`](@ref), [`variable_bound`](@ref), [`nonlinear_constraint`](@ref)
 """
 abstract type DSGEConstraint{T<:AbstractFloat} end
 
@@ -63,7 +67,20 @@ end
 """
     variable_bound(var::Symbol; lower=nothing, upper=nothing) -> VariableBound{Float64}
 
-Create a variable bound constraint.
+Create a box bound constraint ``\\text{lower} \\le \\text{var} \\le \\text{upper}`` on an endogenous variable.
+
+# Arguments
+- `var::Symbol`: endogenous variable name (must appear in the model specification).
+
+# Keyword Arguments
+- `lower::Union{Real,Nothing}=nothing`: lower bound on `var` (`nothing` for unbounded below).
+- `upper::Union{Real,Nothing}=nothing`: upper bound on `var` (`nothing` for unbounded above).
+
+# Returns
+- `VariableBound{Float64}`: box constraint object for constrained steady-state or perfect-foresight solvers.
+
+# Throws
+- `ArgumentError`: if both `lower` and `upper` are `nothing`, or if `lower > upper`.
 
 # Examples
 ```julia
@@ -88,6 +105,15 @@ end
     nonlinear_constraint(fn::Function; label="constraint") -> NonlinearConstraint{Float64}
 
 Create a nonlinear inequality constraint `fn(y, y_lag, y_lead, e, theta) <= 0`.
+
+# Arguments
+- `fn::Function`: constraint function `(y, y_lag, y_lead, e, theta) -> scalar` satisfied when `<= 0`.
+
+# Keyword Arguments
+- `label::String="constraint"`: display label used in solver diagnostics and reports.
+
+# Returns
+- `NonlinearConstraint{Float64}`: nonlinear inequality constraint object.
 
 # Examples
 ```julia

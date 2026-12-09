@@ -97,6 +97,16 @@ Returns [`BFEquilibrium`](@ref) including the B&F (2020) Theorem 1 first-order
 decomposition (`technology`, `allocative`). Unconverged solves `@warn` and set
 `converged=false`.
 
+# Keyword Arguments
+- `dlogA=nothing`: length-`n` log productivity shock vector (zeros when `nothing`).
+- `dlogL=nothing`: length-`F` log factor-supply shock vector (zeros when `nothing`).
+- `dlogmu=nothing`: length-`n` log markup/wedge shock vector (zeros when `nothing`).
+- `method::Symbol=:newton`: inner producer-price fixed-point solver (`:newton` or `:fixedpoint`).
+- `tol::Real=(T === Float64 ? T(1e-10) : default_abstol(T))`: convergence tolerance on
+  price and factor-market clearing residuals.
+- `max_iter::Int=500`: maximum number of equilibrium solver iterations.
+- `damping::Real=0.5`: step damping factor in `(0, 1]` used for quasi-Newton / Picard updates.
+
 # Orientation
 Row orientation throughout (B&F).
 """

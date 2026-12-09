@@ -304,6 +304,14 @@ where:
 - ``\\Sigma_u^{+}`` is the symmetric pseudoinverse of ``\\Sigma_u``
 - ``w_{j,t}`` is the ``j``-th unit-variance structural shock and ``y^{t+\\ell}`` is the observable history through ``t+\\ell``
 
+# Keyword Arguments
+- `max_lead::Int=12`: maximum future observable lead ``\\ell_{\\max}`` for smoothed shock recoverability.
+- `observables=nothing`: optional subset of observables (`Symbol`, `String`, or integer indices; `nothing` uses all available observables).
+- `rcond_tol::Real=1e-12`: conditioning threshold passed to [`innovations_representation`](@ref) and symmetric pseudoinverse computation.
+- `measurement_error=nothing`: optional measurement-error specification forwarded to [`to_abcd`](@ref) for DSGE, perturbation, and HA-DSGE solutions.
+- `reduction::Symbol=:minimal`: state-space reduction strategy passed to [`to_abcd`](@ref) (`:minimal` for DSGE/perturbation/HA-DSGE solutions; `:none` for [`StateSpaceModel`](@ref)).
+- `abcd_tol::Real=1e-10`: numerical tolerance passed to [`to_abcd`](@ref) during state-space reduction.
+
 # References
 - Sims, E. R. (2012). News, non-invertibility, and structural VARs. *Advances in Econometrics*, 28, 81–135.
 - Gouriéroux, C., Monfort, A., & Renne, J.-P. (2020). Identification and estimation in non-fundamental structural VARMA models. *Review of Economic Studies*, 87(4), 1915–1953.
@@ -507,6 +515,14 @@ stabilizes the Lyapunov equation before forming ``\\Gamma_y``. The returned [`VA
 carries a deterministic population-moment surrogate sample of effective length
 `n_obs_effective` and works directly with [`irf`](@ref), [`fevd`](@ref), [`compute_Q`](@ref),
 and all structural identification schemes.
+
+# Keyword Arguments
+- `observables=nothing`: optional subset of observables (`Symbol`, `String`, or integer indices; `nothing` uses all available observables).
+- `n_obs_effective::Int=1000`: effective sample length of the deterministic surrogate sample carried by the returned [`VARModel`](@ref).
+- `unit_root_damping::Real=1e-5`: gentle stationary damping applied to unit-root eigenvalues of `A` before solving the Lyapunov equation.
+- `measurement_error=nothing`: optional measurement-error specification forwarded to [`to_abcd`](@ref) for DSGE, perturbation, and HA-DSGE solutions.
+- `reduction::Symbol=:minimal`: state-space reduction strategy passed to [`to_abcd`](@ref) (`:minimal` for DSGE/perturbation/HA-DSGE solutions; `:none` for [`StateSpaceModel`](@ref)).
+- `abcd_tol::Real=1e-10`: numerical tolerance passed to [`to_abcd`](@ref) during state-space reduction.
 
 # References
 - Fernández-Villaverde, J., Rubio-Ramírez, J. F., Sargent, T. J., & Watson, M. W. (2007).
@@ -988,6 +1004,9 @@ where:
 # Keyword Arguments
 - `identification::Symbol=:best_rotation`: structural rotation scheme (`:best_rotation`, `:cholesky`, `:long_run`, `:sign`, or residual-free `compute_Q` scheme)
 - `observables=nothing`: optional observable subset selector
+- `measurement_error=nothing`: optional measurement-error specification forwarded to [`to_abcd`](@ref) for DSGE, perturbation, and HA-DSGE solutions
+- `reduction::Symbol=:minimal`: state-space reduction strategy passed to [`to_abcd`](@ref) (`:minimal` for DSGE/perturbation/HA-DSGE solutions; `:none` for [`StateSpaceModel`](@ref))
+- `abcd_tol::Real=1e-10`: numerical tolerance passed to [`to_abcd`](@ref) during state-space reduction
 - `n_obs_effective::Int=1000`: effective sample size carried by the population `VAR(p)` model
 - `unit_root_damping::Real=1e-5`: gentle stationary damping applied when `A` has unit roots
 - `rcond_tol::Real=1e-12`: conditioning threshold passed to [`innovations_representation`](@ref)

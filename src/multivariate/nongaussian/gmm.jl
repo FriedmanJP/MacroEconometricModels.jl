@@ -29,7 +29,7 @@ References:
 
 Result from moment-based non-Gaussian GMM SVAR identification.
 
-Fields:
+# Fields
 - `B0::Matrix{T}` — structural impact matrix (n × n)
 - `Q::Matrix{T}` — rotation matrix (`B₀ = L Q`)
 - `theta::Vector{T}` — Givens angles
@@ -147,8 +147,12 @@ end
 # =============================================================================
 
 """
-    identify_gmm_moments(model::VARModel; moments=:coskewness|:cokurtosis|:both,
-                         weighting=:two_step|:cue, se=:sandwich) -> NonGaussianGMMResult
+    identify_gmm_moments(model::VARModel; moments::Symbol=:both,
+                         weighting::Symbol=:two_step, cov_type::Symbol=:sandwich,
+                         hac::Bool=true, bandwidth::Int=0, max_iter::Int=100,
+                         tol::Real=default_abstol(T), n_starts::Int=1,
+                         rng::AbstractRNG=Random.default_rng(),
+                         seed::Union{Integer,Nothing}=nothing) -> NonGaussianGMMResult
 
 Identify ``B₀ = L Q(θ)`` from higher-moment conditions (Keweloh 2021; Lanne & Luoto 2021).
 
@@ -157,6 +161,18 @@ fourth-moment cokurtosis, or both. `weighting=:two_step` is Hansen two-step GMM;
 `:cue` is the Continuous Updating Estimator minimizing ``\\bar{g}(\\theta)' S(\\theta)^{-1} \\bar{g}(\\theta)``
 directly. Sandwich standard errors for `θ` are converted to ``B₀`` SEs by the
 delta method. Covariance moments are automatic under the ``LQ`` parameterisation.
+
+# Keyword Arguments
+- `moments::Symbol=:both`: higher-moment block (`:coskewness`, `:cokurtosis`, or `:both`).
+- `weighting::Symbol=:two_step`: GMM weighting scheme (`:two_step` or `:cue`).
+- `cov_type::Symbol=:sandwich`: asymptotic covariance estimator (`:sandwich`).
+- `hac::Bool=true`: use Newey–West HAC weighting matrix in GMM estimation.
+- `bandwidth::Int=0`: HAC truncation lag (`0` selects automatic bandwidth).
+- `max_iter::Int=100`: maximum GMM optimization iterations per start.
+- `tol::Real=default_abstol(T)`: convergence tolerance for the GMM optimizer.
+- `n_starts::Int=1`: number of Givens-angle starting points (first start at `0`, remaining random).
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for multi-start initialization.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
 """
 function identify_gmm_moments(model::VARModel{T};
                               moments::Symbol=:both,

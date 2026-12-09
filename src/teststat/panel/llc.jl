@@ -69,7 +69,7 @@ end
 # =============================================================================
 
 """
-    llc_test(X::AbstractMatrix{T}; deterministic=:constant, lags=:auto,
+    test_llc(X::AbstractMatrix{T}; trend=:constant, lags=:auto,
              max_lags=nothing, criterion=:aic, cs_demean=false) -> LLCResult{T}
 
 Levin-Lin-Chu (2002) panel unit root test. `X` is `T×N` (time in rows, units in
@@ -82,18 +82,18 @@ long-run variance (bandwidth `int(3.21·T^{1/3})`); (3) a pooled OLS of `ẽ` on
 gives `t_δ`, adjusted to `t*_δ = (t_δ − N·T̃·S̄_N·se(δ̂)·μ*_T̃)/σ*_T̃ ~ N(0,1)`.
 
 # Keyword Arguments
-- `deterministic`: `:none`, `:constant` (default), or `:trend`
-- `lags`: common integer lag `p` for all units, or `:auto` for per-unit IC selection
-- `max_lags`: cap for `:auto` selection (default `floor(12·(T/100)^{1/4})`)
-- `criterion`: `:aic` (default), `:bic`, or `:hqic` for `:auto` selection
-- `cs_demean`: subtract the cross-sectional mean at each `t` before testing — a
+- `trend::Symbol=:constant`: Deterministic specification (`:none`, `:constant`, or `:trend`)
+- `lags::Union{Int,Symbol}=:auto`: Common integer lag `p` for all units, or `:auto` for per-unit IC selection
+- `max_lags::Union{Int,Nothing}=nothing`: Cap for `:auto` selection (default `floor(12·(T/100)^{1/4})`)
+- `criterion::Symbol=:aic`: Information criterion (`:aic`, `:bic`, or `:hqic`) for `:auto` selection
+- `cs_demean::Bool=false`: Subtract the cross-sectional mean at each `t` before testing — a
   crude cross-sectional-dependence mitigation. This alters the null distribution;
   for genuine CSD prefer [`test_pesaran_cips`](@ref) / [`test_panic`](@ref).
 
-# Example
+# Examples
 ```julia
 X = cumsum(randn(60, 20); dims=1)   # random-walk panel
-result = llc_test(X; deterministic=:constant)
+result = test_llc(X; trend=:constant)
 result.pvalue      # large ⇒ fail to reject the panel unit root
 ```
 

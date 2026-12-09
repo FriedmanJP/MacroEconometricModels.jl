@@ -925,7 +925,7 @@ end
 """
     estimate_qfavar(X_panel, Y_key, r, p, taus=[0.10, 0.50, 0.90];
                     method=:two_step, standardize=true, panel_varnames=nothing,
-                    key_names=nothing, se=:none, vb_maxiter=100, vb_tol=1e-4,
+                    key_names=nothing, cov_type=:none, vb_maxiter=100, vb_tol=1e-4,
                     n_draws=200, rng=Random.default_rng(), seed=nothing)
         -> Union{QuantileFAVAR, VBQuantileFAVARPosterior}
 
@@ -943,7 +943,7 @@ where:
 - ``F_t(\\tau)`` is the ``r \\times 1`` latent quantile factor vector
 - ``Y_{\\text{key}, t}`` is the ``n_{\\text{key}} \\times 1`` vector of observed key variables
 - ``z_t = [F_t(\\tau)', Y_{\\text{key}, t}']'`` is the augmented ``(r + n_{\\text{key}}) \\times 1`` state vector
-- ``\\Lambda(\\tau), \\Lambda_y(\\tau)`` are factor and direct key-variable loadings honoring `#528` unit-impact identity on `Y_key_indices`
+- ``\\Lambda(\\tau), \\Lambda_y(\\tau)`` are factor and direct key-variable loadings honoring the unit-impact identity on `Y_key_indices`
 
 # Arguments
 - `X_panel::AbstractMatrix` — large panel matrix (``T_{\\text{obs}} \\times N``)
@@ -957,7 +957,7 @@ where:
 - `standardize::Bool = true` — standardize panel series prior to factor extraction
 - `panel_varnames::Union{Nothing,AbstractVector{<:AbstractString}} = nothing` — names for the ``N`` panel series
 - `key_names::Union{Nothing,AbstractVector{<:AbstractString}} = nothing` — names for the ``n_{\\text{key}}`` key variables
-- `se::Symbol = :none` — standard error mode passed to two-step QVAR (`:none`, `:asymptotic`, or `:bootstrap`)
+- `cov_type::Symbol = :none` — standard error mode passed to two-step QVAR (`:none`, `:asymptotic`, or `:bootstrap`)
 - `vb_maxiter::Int = 100` — maximum CAVI iterations per quantile when `method == :vb`
 - `vb_tol::Real = 1e-4` — CAVI convergence tolerance when `method == :vb`
 - `n_draws::Int = 200` — number of variational posterior credible draws when `method == :vb`
@@ -967,7 +967,7 @@ where:
 # Returns
 A [`QuantileFAVAR`](@ref) when `method == :two_step` or [`VBQuantileFAVARPosterior`](@ref) when `method == :vb`.
 
-# Example
+# Examples
 ```julia
 X = randn(200, 30)
 qf = estimate_qfavar(X, [1], 2, 1, [0.10, 0.50, 0.90]; method=:two_step, seed=42)

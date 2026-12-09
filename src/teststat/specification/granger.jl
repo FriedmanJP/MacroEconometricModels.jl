@@ -80,7 +80,7 @@ Uses a Wald χ² test with df = p (number of lags).
 # Returns
 [`GrangerCausalityResult`](@ref) with Wald statistic, p-value, and test details.
 
-# Example
+# Examples
 ```julia
 Y = randn(200, 3)
 m = estimate_var(Y, 2)
@@ -120,7 +120,7 @@ Uses a Wald χ² test with df = p × length(cause).
 # Returns
 [`GrangerCausalityResult`](@ref) with Wald statistic, p-value, and test details.
 
-# Example
+# Examples
 ```julia
 Y = randn(200, 4)
 m = estimate_var(Y, 2)
@@ -194,7 +194,7 @@ variable i. Diagonal entries are `nothing`.
 # Returns
 n×n matrix of [`GrangerCausalityResult`](@ref) (or `nothing` on diagonal).
 
-# Example
+# Examples
 ```julia
 Y = randn(200, 3)
 m = estimate_var(Y, 2)

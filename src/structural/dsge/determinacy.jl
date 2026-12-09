@@ -35,9 +35,21 @@ ramp over them is meaningful: worse outcomes are more negative.
 const DETERMINACY_CODES = (determinate=1, indeterminate=0, no_solution=-1, failed=-2)
 
 """
-    determinacy_label(code::Integer) → String
+    determinacy_label(code::Integer) -> String
 
-Human-readable name for a [`DETERMINACY_CODES`](@ref) verdict code.
+Return the human-readable verdict name for a [`DETERMINACY_CODES`](@ref) integer code.
+
+# Arguments
+- `code::Integer`: verdict code (`1`, `0`, `-1`, or `-2`).
+
+# Returns
+- `String`: one of `"determinate"`, `"indeterminate"`, `"no stable solution"`, or `"solve failed"`.
+
+# Throws
+- `ArgumentError`: if `code` is not a recognized [`DETERMINACY_CODES`](@ref) value.
+
+# See Also
+[`DETERMINACY_CODES`](@ref), [`DeterminacyMap`](@ref), [`determinacy_region`](@ref)
 """
 function determinacy_label(code::Integer)
     code == 1 && return "determinate"
@@ -97,20 +109,19 @@ point.
 - `θ_base` — parameter values to hold fixed away from the swept dimensions. Defaults to the
   model's own values.
 
-# Keywords
+# Keyword Arguments
 - `params` — a `Symbol` or a 1-2 element collection of `Symbol`s to sweep
 - `grids` — matching grid values: one vector for a single parameter, or a 2-element
   collection of vectors
 - `div::Real=1.0+1e-8` — stable/unstable eigenvalue boundary, forwarded to the solver so
   knife-edge classification is controllable
-- `rank_rtol::Real=1e-8` — relative tolerance of the Sims rank tests
+- `rank_rtol::Real=default_abstol(T)` — relative tolerance of the Sims rank tests
 - `method::Symbol=:gensys` — linear solver (`:gensys`, `:klein`, `:blanchard_kahn`)
 - `threaded::Bool=true` — evaluate grid points on all available threads. Each point builds
   its own spec and solution, so there is no shared mutable state; results are written to
   disjoint indices and are therefore identical to the serial sweep.
-- `quiet::Bool=true` — suppress per-point solver warnings. A 40×40 sweep crosses the
-  determinacy boundary hundreds of times and would otherwise emit a warning at each; the
-  information is not lost, since every non-determinate cell is recorded in `verdict` and
+- `verbose::Bool=false` — when `false` (default), suppress per-point solver warnings across
+  determinacy boundaries; every non-determinate cell is still recorded in `verdict` and
   every failure in `failures`.
 
 # Failures
@@ -118,7 +129,7 @@ A grid point that cannot be solved at all — a steady state that does not conve
 system, a parameter value outside the model's domain — is recorded as code `-2` with its error
 message in `failures`, and the sweep continues. Only `InterruptException` propagates.
 
-# Example
+# Examples
 ```julia
 spec = compute_steady_state(nk_spec)
 m = determinacy_region(spec; params=:phi_pi, grids=range(0.0, 3.0; length=61))

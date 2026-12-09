@@ -299,7 +299,7 @@ end
 
 """
     estimate_qvar(Y, p, taus=[0.10, 0.50, 0.90]; ordering=1:size(Y,2),
-                  se=:asymptotic, n_boot=199, varnames=nothing,
+                  cov_type=:asymptotic, n_boot=199, varnames=nothing,
                   rng=Random.default_rng(), seed=nothing) -> QuantileVARModel
 
 Estimate a recursive structural Quantile VAR(p) model (Chavleishvili & Manganelli 2024)
@@ -329,8 +329,8 @@ where:
 
 # Keyword Arguments
 - `ordering::AbstractVector{<:Integer} = 1:size(Y, 2)` — recursive Cholesky ordering permutation
-- `se::Symbol = :asymptotic` — standard error method (`:asymptotic` Powell sandwich, `:bootstrap` moving-block pairs, or `:none`)
-- `n_boot::Int = 199` — bootstrap replications when `se == :bootstrap`
+- `cov_type::Symbol = :asymptotic` — standard error method (`:asymptotic` Powell sandwich, `:bootstrap` moving-block pairs, or `:none`)
+- `n_boot::Int = 199` — bootstrap replications when `cov_type == :bootstrap`
 - `varnames::Union{Nothing,AbstractVector{<:AbstractString}} = nothing` — variable names (default `"y1"`, …)
 - `rng::AbstractRNG = Random.default_rng()` — random number generator for bootstrap inference
 - `seed::Union{Integer,Nothing} = nothing` — optional integer seed recorded in `manifest`
@@ -338,7 +338,7 @@ where:
 # Returns
 A [`QuantileVARModel`](@ref) subtyping `AbstractVARModel`.
 
-# Example
+# Examples
 ```julia
 Y = randn(200, 3)
 qv = estimate_qvar(Y, 2, [0.10, 0.50, 0.90]; seed=42)
@@ -635,7 +635,7 @@ end
 
 """
     irf(qvar::QuantileVARModel, horizon; shock=nothing, shock_size=1.0, tau_profile=0.10, baseline_tau=0.50,
-         method=:analytical, ci_type=:none, n_boot=199, conf_level=DEFAULT_CI_MACRO,
+         method=:analytical, ci_method=:none, n_boot=199, conf_level=DEFAULT_CI_MACRO,
          rng=Random.default_rng(), seed=nothing) -> QuantileImpulseResponse
 
 Compute Quantile Impulse Response Functions (QIRFs) from a [`QuantileVARModel`](@ref)
@@ -670,7 +670,7 @@ common uniform quantile draws across the recursive structural equations and eval
 - `tau_profile::Union{Real,AbstractVector{<:Real}} = 0.10` — scalar quantile or vector of horizon-specific quantiles
 - `baseline_tau::Real = 0.50` — baseline quantile used for initial conditions and tail-padding `tau_profile`
 - `method::Symbol = :analytical` — `:analytical` or `:simulation`
-- `ci_type::Symbol = :none` — `:none` or `:bootstrap` (moving-block pairs bootstrap)
+- `ci_method::Symbol = :none` — `:none` or `:bootstrap` (moving-block pairs bootstrap)
 - `n_boot::Int = 199` — bootstrap replications (also controls simulation draws when `method == :simulation`)
 - `conf_level::Real = 0.68` — confidence level strictly in ``(0, 1)`` (`DEFAULT_CI_MACRO`)
 - `rng::AbstractRNG = Random.default_rng()` — random number generator
@@ -679,7 +679,7 @@ common uniform quantile draws across the recursive structural equations and eval
 # Returns
 A [`QuantileImpulseResponse`](@ref) object.
 
-# Example
+# Examples
 ```julia
 qv = estimate_qvar(randn(200, 3), 2, [0.10, 0.50, 0.90]; seed=1)
 ir = irf(qv, 10; tau_profile=0.10)

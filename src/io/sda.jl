@@ -10,13 +10,23 @@
 """
     SDAResult{T<:AbstractFloat} <: AbstractIOResult
 
-Result of a structural decomposition: per-determinant `effects`, the `total`
-change (or ratio), the additive/multiplicative `residual`, the `method`, the
-indicator `on` (`:output` or an extension name), and the ordered `factors`.
+Result of a Dietzenbacher & Los (1998) structural decomposition analysis returned by
+[`sda`](@ref).
+
+# Fields
+- `effects::Dict{Symbol,Vector{T}}`: per-determinant contribution vectors keyed by factor symbol.
+- `total::Vector{T}`: total change (additive) or ratio (multiplicative) across the indicator vector.
+- `residual::Vector{T}`: unexplained decomposition residual vector (near zero for exact two-polar forms).
+- `method::Symbol`: decomposition scheme (`:additive` or `:multiplicative`).
+- `on::Any`: decomposed indicator (`:output` or a `String` satellite extension name).
+- `factors::Vector{Symbol}`: ordered list of determinant symbols included in the decomposition.
 
 # Orientation
 Column orientation: ``A = Z\\hat{x}^{-1}``, ``x = L y``. Emission SDA uses the
 same Leontief inverse with intensities ``S = F\\hat{x}^{-1}``.
+
+# See Also
+[`sda`](@ref), [`AbstractIOResult`](@ref)
 """
 struct SDAResult{T<:AbstractFloat} <: AbstractIOResult
     effects::Dict{Symbol,Vector{T}}
@@ -71,6 +81,15 @@ Final-demand splits are mutually exclusive with bare `:final_demand`:
 - `method=:additive` — two-polar arithmetic average; residual ≈ 0 by construction
 - `method=:multiplicative` — two-polar geometric mean (supported for the
   classical two-factor output path only)
+
+# Keyword Arguments
+- `method::Symbol=:additive`: decomposition form (`:additive` two-polar arithmetic average
+  or `:multiplicative` two-polar geometric mean for the two-factor output path).
+- `factors=nothing`: ordered `Vector{Symbol}` of determinants (defaults to
+  `[:technology, :final_demand]` when `on=:output`, or
+  `[:intensity, :technology, :final_demand]` for an extension account).
+- `on=:output`: indicator to decompose (`:output` for gross output ``x = L y``, or an
+  extension name string/symbol for ``e = S L y``).
 
 # Orientation
 Column orientation throughout: ``A = Z\\hat{x}^{-1}``, ``x = L y``,

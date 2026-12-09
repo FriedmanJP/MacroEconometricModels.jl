@@ -644,9 +644,10 @@ Returns an `N_agents × n_periods` matrix of asset holdings.
 - `ss::HASteadyState{T}` — stationary equilibrium
 
 # Keyword Arguments
-- `N_agents::Int` — number of agents to simulate (default 1000)
-- `n_periods::Int` — number of time periods (default 100)
-- `rng` — random number generator (default `Random.default_rng()`)
+- `N_agents::Int=1000` — number of agents to simulate
+- `n_periods::Int=100` — number of time periods
+- `rng=Random.default_rng()` — random number generator
+- `seed::Union{Integer,Nothing}=nothing` — optional integer seed overriding `rng`
 """
 function simulate_panel(ss::HASteadyState{T};
                          N_agents::Int=1000,

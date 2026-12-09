@@ -31,7 +31,7 @@ References:
 
 Result from an identifiability or specification test.
 
-Fields:
+# Fields
 - `test_name::Symbol` — test identifier
 - `statistic::T` — test statistic
 - `pvalue::T` — p-value
@@ -321,8 +321,11 @@ end
 # =============================================================================
 
 """
-    test_label_stability(model::VARModel; method=:fastica, n_boot=999,
-                         rng) -> IdentifiabilityTestResult
+    test_label_stability(model::VARModel; method::Symbol=:fastica, n_boot::Int=999,
+                         rng::AbstractRNG=Random.default_rng(),
+                         seed::Union{Integer,Nothing}=nothing,
+                         transition_var=nothing,
+                         regime_indicator=nothing) -> IdentifiabilityTestResult
 
 Residual-bootstrap diagnostic of shock **label stability**.
 
@@ -333,6 +336,14 @@ replications whose signed permutation is the **identity** (column order unchange
 There is **no p-value**: this is a descriptive match-fraction, not a hypothesis test.
 
 `identified` is `true` when the match fraction is at least 1/2.
+
+# Keyword Arguments
+- `method::Symbol=:fastica`: statistical identification method evaluated on each bootstrap draw.
+- `n_boot::Int=999`: number of residual-bootstrap replications.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for residual resampling and stochastic identification methods.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+- `transition_var=nothing`: transition variable forwarded when `method == :smooth_transition`.
+- `regime_indicator=nothing`: external regime indicator forwarded when `method == :external_volatility`.
 """
 function test_label_stability(model::VARModel{T}; method::Symbol=:fastica,
                               n_boot::Int=999,
@@ -461,11 +472,22 @@ end
 # =============================================================================
 
 """
-    test_gaussian_vs_nongaussian(model::VARModel; distribution=:student_t) -> IdentifiabilityTestResult
+    test_gaussian_vs_nongaussian(model::VARModel;
+                                 distribution::Symbol=:student_t) -> IdentifiabilityTestResult
 
-Likelihood ratio test: H₀ Gaussian vs H₁ non-Gaussian structural shocks.
+Likelihood ratio test comparing ``H_0`` (Gaussian structural shocks) against
+``H_1`` (independent non-Gaussian structural shocks) using [`identify_nongaussian_ml`](@ref).
 
-Under H₀, the LR statistic LR = 2(ℓ₁ - ℓ₀) ~ χ²(n_extra_params).
+Under ``H_0``, ``\\mathrm{LR} = 2(\\ell_1 - \\ell_0) \\sim \\chi^2(n_{\\text{extra}})``.
+
+# Arguments
+- `model::VARModel`: estimated reduced-form VAR model.
+
+# Keyword Arguments
+- `distribution::Symbol=:student_t`: non-Gaussian shock density family (`:student_t`, `:mixture_normal`, `:mixture_normal_asym`, `:pml`, or `:skew_normal`).
+
+# Returns
+- [`IdentifiabilityTestResult`](@ref): LR statistic, chi-square p-value, and `identified = (pvalue < 0.05)`.
 """
 function test_gaussian_vs_nongaussian(model::VARModel{T};
                                        distribution::Symbol=:student_t) where {T<:AbstractFloat}
@@ -491,7 +513,9 @@ end
 # =============================================================================
 
 """
-    test_shock_independence(result; max_lag=10) -> IdentifiabilityTestResult
+    test_shock_independence(result; max_lag::Int=10,
+                            seed::Union{Integer,Nothing}=nothing,
+                            rng::AbstractRNG=Random.default_rng()) -> IdentifiabilityTestResult
 
 Test independence of recovered structural shocks.
 
@@ -499,6 +523,11 @@ Uses both cross-correlation (portmanteau) and distance covariance tests.
 Independence is a necessary condition for valid identification. Dispatches on
 every result that stores (or can form) shocks, including Markov-switching and
 external-volatility identification.
+
+# Keyword Arguments
+- `max_lag::Int=10`: maximum lag for the cross-correlation portmanteau statistic.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator used for distance-covariance permutation p-values and large-sample subsampling.
 """
 function test_shock_independence(result; max_lag::Int=10,
                                   seed::Union{Integer,Nothing}=nothing,
@@ -1523,6 +1552,12 @@ Overidentification test for statistical and parametric SVARs.
   label-stability** and records `details[:fallback] = :label_stability`.
 
 With no extra restrictions a just-identified parametric fit returns p-value 1.
+
+# Keyword Arguments
+- `restrictions=nothing`: optional zero-restriction mask (`BitMatrix`/`Matrix`), `SVARPattern`, or hypothesis specification tested against the unrestricted model.
+- `n_boot::Int=999`: number of bootstrap replications used for the ICA label-stability fallback.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for bootstrap and constrained re-estimation.
 """
 function test_overidentification(model::VARModel{T}, result::ICASVARResult{T};
                                   restrictions=nothing,

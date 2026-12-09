@@ -76,7 +76,7 @@ correlation. Returns a [`CointRegModel`](@ref).
 - `y::AbstractVector` — dependent variable (levels).
 - `X::AbstractVecOrMat` — `I(1)` stochastic regressor(s); a vector is treated as one column.
 
-# Keywords
+# Keyword Arguments
 - `method`: `:fmols` (Phillips–Hansen fully-modified OLS, default), `:ccr` (Park canonical
   cointegrating regression), or `:dols` (Saikkonen / Stock–Watson dynamic OLS).
 - `trend`: deterministics appended to `X` — `:none`, `:const` (default), or `:linear`.

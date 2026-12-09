@@ -28,13 +28,29 @@ References:
 """
     GeneralizedDynamicFactorModel{T} <: AbstractFactorModel
 
-GDFM with frequency-dependent loadings: Xₜ = χₜ + ξₜ.
+Generalized Dynamic Factor Model with frequency-dependent loadings: ``X_t = \\chi_t + \\xi_t``.
 
-Fields: X, factors, common_component, idiosyncratic, loadings_spectral,
-spectral_density_X, spectral_density_chi, eigenvalues_spectral, frequencies,
-q (dynamic factors), r (static factors), bandwidth, kernel, standardized, variance_explained,
-varnames, spectral, Z (one-sided generalized-PC weights), factors_onesided,
-common_component_onesided.
+# Fields
+- `X::Matrix{T}`: Panel data matrix (`T_obs × N`, or EM-imputed panel when `allow_missing=true`).
+- `factors::Matrix{T}`: Two-sided dynamic factor scores (`T_obs × q`).
+- `common_component::Matrix{T}`: Two-sided common component estimate (`T_obs × N`).
+- `idiosyncratic::Matrix{T}`: Two-sided idiosyncratic remainder (`T_obs × N`).
+- `loadings_spectral::Array{Complex{T},3}`: Spectral factor loadings across frequencies (`N × q × n_freq`).
+- `spectral_density_X::Array{Complex{T},3}`: Estimated spectral density of observables (`N × N × n_freq`).
+- `spectral_density_chi::Array{Complex{T},3}`: Estimated spectral density of the common component (`N × N × n_freq`).
+- `eigenvalues_spectral::Matrix{T}`: Dynamic eigenvalues by frequency (`N × n_freq`).
+- `frequencies::Vector{T}`: Angular frequency grid in `[0, π]`.
+- `q::Int`: Number of dynamic common factors.
+- `r::Int`: Number of static factors in the one-sided projection.
+- `bandwidth::Int`: Lag-window truncation parameter `M`.
+- `kernel::Symbol`: Spectral lag-window kernel (`:bartlett`, `:parzen`, or `:tukey`).
+- `standardized::Bool`: Whether input columns were standardized before estimation.
+- `variance_explained::Vector{T}`: Frequency-averaged variance share explained by each dynamic factor.
+- `varnames::Vector{String}`: Panel variable names (length `N`).
+- `spectral::Symbol`: Spectral density estimator identifier (e.g., `:lag_window`).
+- `Z::Matrix{T}`: One-sided generalized principal-component weight matrix (`N(s + 1) × r`).
+- `factors_onesided::Matrix{T}`: One-sided static factor estimates (`T_obs × r`).
+- `common_component_onesided::Matrix{T}`: One-sided common component estimate (`T_obs × N`).
 """
 struct GeneralizedDynamicFactorModel{T<:AbstractFloat} <: AbstractFactorModel
     X::Matrix{T}
@@ -115,7 +131,7 @@ the converged finite EM-imputed panel so downstream `forecast`, `bandpass_gdfm`,
 `historical_decomposition` remain finite. Use `forecast(gdfm, h; method=:one_sided)`
 for the projection forecast.
 
-# Example
+# Examples
 ```julia
 gdfm = estimate_gdfm(X, 3)
 common_variance_share(gdfm)  # Fraction of variance explained by common component
@@ -509,6 +525,15 @@ idiosyncratic remainder via finite-lag symmetric time-domain filtering
 ``\\hat{\\chi}_t^{(j)} = \\sum_{k=-M}^{M} K_k^{(j)} X_{t-k}`` with reflection boundary
 padding. The `q` paths reconstruct `gdfm.common_component` (including the series
 mean under `standardize=true`, matching `estimate_gdfm`).
+
+# Arguments
+- `gdfm::GeneralizedDynamicFactorModel{T}`: Estimated generalized dynamic factor model.
+
+# Keyword Arguments
+- `by::Symbol=:dynamic_pc`: Decomposition basis (currently `:dynamic_pc`).
+
+# Returns
+- `HistoricalDecomposition{T}`: Historical decomposition into dynamic principal components and idiosyncratic remainder.
 """
 function historical_decomposition(gdfm::GeneralizedDynamicFactorModel{T};
     by::Symbol=:dynamic_pc) where {T<:AbstractFloat}
@@ -988,6 +1013,7 @@ where:
 - `n_lags::Int`: Lag window depth `n_lags` used in conditioning
 - `observed_mask::BitMatrix`: Observation mask (`T_r × N`, `true` where `X_ragged` is finite)
 - `varnames::Vector{String}`: Variable names inherited from the GDFM (length `N`)
+- `dates::Union{Nothing,Vector{String}}`: Optional observation date labels corresponding to the rows of `panel_imputed`
 """
 struct GDFMNowcastResult{T<:AbstractFloat}
     nowcast::Vector{T}
@@ -1072,10 +1098,11 @@ where:
 
 # Keyword Arguments
 - `n_lags::Int=2`: Number of past lags included in the conditioning window `[max(1, T_r - n_lags), T_r]` (`≥ 0`)
+- `dates::Union{Nothing,Vector{String}}=nothing`: Optional vector of date labels attached to the returned result.
 
 # Returns
 [`GDFMNowcastResult`](@ref) storing unstandardized `nowcast`, `se`, conditional-expectation
-`panel_imputed`, `horizon`, `n_lags`, `observed_mask`, and `varnames`.
+`panel_imputed`, `horizon`, `n_lags`, `observed_mask`, `varnames`, and `dates`.
 """
 function nowcast(
     gdfm::GeneralizedDynamicFactorModel{T},
@@ -1432,6 +1459,19 @@ Bai–Ng (2007) rank statistics on the residual covariance of a VAR(`p`) in `r`
 static PCA factors. ``D_{1,k} = (\\lambda_{k+1}^2 / \\sum_j \\lambda_j^2)^{1/2}`` and
 ``D_{2,k} = (\\sum_{j>k} \\lambda_j^2 / \\sum_j \\lambda_j^2)^{1/2}``; ``\\hat q`` is the
 smallest ``k`` with the statistic below ``m / \\min(N^{1/2-\\delta}, T^{1/2-\\delta})``.
+
+# Arguments
+- `X::AbstractMatrix{T}`: `T_obs × N` panel data matrix.
+- `r::Int`: Number of static PCA factors (`1 ≤ r ≤ min(T_obs, N)`).
+
+# Keyword Arguments
+- `p::Int=1`: Lag order of the VAR fitted to the static factors.
+- `δ::Real=0.1`: Rate exponent adjustment in the threshold denominator ``\\min(N^{1/2-\\delta}, T^{1/2-\\delta})``.
+- `m::Real=1`: Threshold scaling constant.
+- `standardize::Bool=true`: Standardize panel columns before extracting static PCA factors.
+
+# Returns
+- `BaiNgQResult{T}`: Selected dynamic factor counts `q_D1`, `q_D2`, test statistics `D1`, `D2`, and threshold.
 """
 function bai_ng_q(X::AbstractMatrix{T}, r::Int;
     p::Int=1, δ::Real=0.1, m::Real=1, standardize::Bool=true,
@@ -1474,8 +1514,23 @@ end
 """
     amengual_watson_q(X, r; p=1, standardize=true) -> AmengualWatsonResult
 
-Amengual–Watson (2007): project ``X_t`` on lags ``1,…,p`` of ``r`` static PCA
-factors and apply Bai–Ng (2002) IC to the residuals. ``\\hat q`` is IC2.
+Estimate the number of dynamic factors ``q`` using the Amengual–Watson (2007) estimator,
+which projects ``X_t`` onto lags ``1, \\ldots, p`` of ``r`` static PCA factors and applies
+Bai–Ng (2002) information criteria to the resulting residuals (using ``IC_2`` as ``\\hat{q}``).
+
+# Arguments
+- `X::AbstractMatrix{T}`: `T_obs × N` panel data matrix.
+- `r::Int`: Number of static PCA factors (`1 ≤ r ≤ min(T_obs, N)`).
+
+# Keyword Arguments
+- `p::Int=1`: Number of factor lags used in the projection regression.
+- `standardize::Bool=true`: Standardize panel columns prior to PCA extraction and regression.
+
+# Returns
+- `AmengualWatsonResult`: Selected dynamic factor counts (`q`, `q_IC1`, `q_IC2`, `q_IC3`) and lag order `p`.
+
+# References
+- Amengual, D., & Watson, M. W. (2007). Consistent estimation of the number of dynamic factors in a large N and T panel. *Journal of Business & Economic Statistics*, 25(1), 91–96.
 """
 function amengual_watson_q(X::AbstractMatrix{T}, r::Int;
     p::Int=1, standardize::Bool=true,
@@ -1976,7 +2031,14 @@ end
 """
     spectral_eigenvalue_plot_data(model::GeneralizedDynamicFactorModel)
 
-Return data for plotting eigenvalues across frequencies.
+Extract the angular frequency grid and dynamic spectral eigenvalues from a fitted
+[`GeneralizedDynamicFactorModel`](@ref) for spectral scree plotting.
+
+# Arguments
+- `model::GeneralizedDynamicFactorModel`: Estimated generalized dynamic factor model.
+
+# Returns
+- `NamedTuple`: `(frequencies, eigenvalues)` containing the frequency grid (`Vector{T}`) and spectral eigenvalue matrix (`N × n_freq`).
 """
 spectral_eigenvalue_plot_data(m::GeneralizedDynamicFactorModel) =
     (frequencies=m.frequencies, eigenvalues=m.eigenvalues_spectral)

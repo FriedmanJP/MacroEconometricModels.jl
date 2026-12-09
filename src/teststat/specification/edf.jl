@@ -453,13 +453,13 @@ data or fully specified) against `H₁`: `y` is not.
 # Arguments
 - `y`: data vector (`AbstractVector`, converted to floats internally).
 
-# Keyword arguments
-- `dist`: null family — one of `:normal`, `:exponential`, `:logistic`, `:gumbel`,
+# Keyword Arguments
+- `dist::Symbol=:normal`: null family — one of `:normal`, `:exponential`, `:logistic`, `:gumbel`,
   `:gamma`, `:weibull`, `:chisq`.
-- `test`: EDF statistic — `:ks`, `:lilliefors` (estimated-normal KS), `:cvm`,
-  `:ad` (default), `:watson`.
-- `params`: `:estimate` (default, ML-fit θ) or `:specified` (supply `theta`).
-- `theta`: parameter tuple/vector when `params=:specified`
+- `test::Symbol=:ad`: EDF statistic — `:ks`, `:lilliefors` (estimated-normal KS), `:cvm`,
+  `:ad`, `:watson`.
+- `params::Symbol=:estimate`: `:estimate` (ML-fit θ) or `:specified` (supply `theta`).
+- `theta=nothing`: parameter tuple/vector when `params=:specified`
   (e.g. `theta=(0.0, 1.0)` for `dist=:normal`).
 
 # Returns
@@ -472,7 +472,7 @@ in the ADF style via `report`/`show`.
   under `params=:estimate` and report the reason in the case label.
 - Constant / zero-variance input raises an `ArgumentError`.
 
-# Example
+# Examples
 ```julia
 using Random
 y = randn(Xoshiro(1), 200)

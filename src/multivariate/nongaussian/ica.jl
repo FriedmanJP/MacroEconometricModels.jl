@@ -32,7 +32,7 @@ References:
 
 Result from ICA-based SVAR identification.
 
-Fields:
+# Fields
 - `B0::Matrix{T}` — structural impact matrix (n × n): u_t = B₀ ε_t
 - `W::Matrix{T}` — unmixing matrix (n × n): ε_t = W u_t
 - `Q::Matrix{T}` — rotation matrix for `compute_Q` integration
@@ -354,21 +354,26 @@ end
 # =============================================================================
 
 """
-    identify_fastica(model::VARModel; contrast=:logcosh, approach=:deflation,
-                     max_iter=200, tol=1e-6) -> ICASVARResult
+    identify_fastica(model::VARModel; contrast::Symbol=:logcosh,
+                     approach::Symbol=:deflation, max_iter::Int=200,
+                     tol::T=T(1e-6), seed::Union{Integer,Nothing}=nothing,
+                     rng::AbstractRNG=Random.default_rng()) -> ICASVARResult
 
 Identify SVAR via FastICA (Hyvärinen 1999).
 
 Recovers independent non-Gaussian structural shocks by maximizing non-Gaussianity
 of the recovered sources.
 
-Arguments:
-- `contrast` — non-Gaussianity measure: `:logcosh` (default, robust), `:exp`, `:kurtosis`
-- `approach` — `:deflation` (one-by-one) or `:symmetric` (simultaneous)
-- `max_iter` — maximum iterations per component
-- `tol` — convergence tolerance
+# Keyword Arguments
+- `contrast::Symbol=:logcosh`: non-Gaussianity measure (`:logcosh`, `:exp`, or `:kurtosis`).
+- `approach::Symbol=:deflation`: extraction mode (`:deflation` one-by-one or `:symmetric` simultaneous).
+- `max_iter::Int=200`: maximum fixed-point iterations per component.
+- `tol::T=T(1e-6)`: convergence tolerance on unmixing vector updates.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for initial unmixing vectors.
 
-**Reference**: Hyvärinen (1999)
+# References
+- Hyvärinen, A. (1999). Fast and robust fixed-point algorithms for independent component analysis. *IEEE Transactions on Neural Networks*, 10(3), 626–634.
 """
 function identify_fastica(model::VARModel{T}; contrast::Symbol=:logcosh,
                           approach::Symbol=:deflation, max_iter::Int=200,
@@ -488,13 +493,18 @@ function _joint_diagonalization(matrices::Vector{Matrix{T}}; max_iter::Int=100,
 end
 
 """
-    identify_jade(model::VARModel; max_iter=100, tol=1e-6) -> ICASVARResult
+    identify_jade(model::VARModel; max_iter::Int=100, tol::T=T(1e-6)) -> ICASVARResult
 
 Identify SVAR via JADE (Joint Approximate Diagonalization of Eigenmatrices).
 
 Uses fourth-order cumulant matrices and joint diagonalization via Jacobi rotations.
 
-**Reference**: Cardoso & Souloumiac (1993)
+# Keyword Arguments
+- `max_iter::Int=100`: maximum Jacobi joint-diagonalization sweeps.
+- `tol::T=T(1e-6)`: convergence tolerance on off-diagonal rotation angles.
+
+# References
+- Cardoso, J.-F., & Souloumiac, A. (1993). Blind beamforming for non-Gaussian signals. *IEE Proceedings F (Radar and Signal Processing)*, 140(6), 362–370.
 """
 function identify_jade(model::VARModel{T}; max_iter::Int=100,
                         tol::T=T(1e-6)) where {T<:AbstractFloat}
@@ -537,14 +547,21 @@ function _sobi_autocovariance(Z::Matrix{T}, lag::Int) where {T<:AbstractFloat}
 end
 
 """
-    identify_sobi(model::VARModel; lags=1:12, max_iter=100, tol=1e-6) -> ICASVARResult
+    identify_sobi(model::VARModel; lags::AbstractRange=1:12,
+                  max_iter::Int=100, tol::T=T(1e-6)) -> ICASVARResult
 
 Identify SVAR via SOBI (Second-Order Blind Identification).
 
 Uses autocovariance matrices at multiple lags and joint diagonalization.
 Exploits temporal structure rather than higher-order statistics.
 
-**Reference**: Belouchrani et al. (1997)
+# Keyword Arguments
+- `lags::AbstractRange=1:12`: range of autocorrelation lags included in joint diagonalization.
+- `max_iter::Int=100`: maximum Jacobi joint-diagonalization sweeps.
+- `tol::T=T(1e-6)`: convergence tolerance on off-diagonal rotation angles.
+
+# References
+- Belouchrani, A., Abed-Meraim, K., Cardoso, J.-F., & Moulines, É. (1997). A blind source separation technique using second-order statistics. *IEEE Transactions on Signal Processing*, 45(2), 434–444.
 """
 function identify_sobi(model::VARModel{T}; lags::AbstractRange=1:12,
                         max_iter::Int=100, tol::T=T(1e-6)) where {T<:AbstractFloat}
@@ -641,14 +658,19 @@ function _dcov_objective(angles::AbstractVector{T}, Z::Matrix{T}, n::Int) where 
 end
 
 """
-    identify_dcov(model::VARModel; max_iter=200, tol=1e-6) -> ICASVARResult
+    identify_dcov(model::VARModel; max_iter::Int=200, tol::T=T(1e-6)) -> ICASVARResult
 
 Identify SVAR by minimizing pairwise distance covariance between recovered shocks.
 
 Distance covariance (Székely et al. 2007) is zero iff the variables are independent,
 making it a natural criterion for ICA.
 
-**Reference**: Matteson & Tsay (2017)
+# Keyword Arguments
+- `max_iter::Int=200`: maximum Nelder–Mead iterations over Givens rotation angles.
+- `tol::T=T(1e-6)`: convergence tolerance for the optimizer.
+
+# References
+- Matteson, D. S., & Tsay, R. S. (2017). Independent component analysis via distance covariance. *Journal of the American Statistical Association*, 112(518), 623–637.
 """
 function identify_dcov(model::VARModel{T}; max_iter::Int=200,
                         tol::T=T(1e-6)) where {T<:AbstractFloat}
@@ -748,14 +770,25 @@ function _hsic_objective(angles::AbstractVector{T}, Z::Matrix{T}, n::Int;
 end
 
 """
-    identify_hsic(model::VARModel; kernel=:gaussian, sigma=1.0,
-                  max_iter=200, tol=1e-6) -> ICASVARResult
+    identify_hsic(model::VARModel; kernel::Symbol=:gaussian, sigma::T=T(1.0),
+                  max_iter::Int=200, tol::T=T(1e-6),
+                  seed::Union{Integer,Nothing}=nothing,
+                  rng::AbstractRNG=Random.default_rng()) -> ICASVARResult
 
 Identify SVAR by minimizing pairwise HSIC between recovered shocks.
 
 HSIC with a characteristic kernel (Gaussian) is zero iff variables are independent.
 
-**Reference**: Gretton et al. (2005)
+# Keyword Arguments
+- `kernel::Symbol=:gaussian`: kernel family (`:gaussian`).
+- `sigma::T=T(1.0)`: Gaussian kernel bandwidth (`1.0` triggers the median heuristic on a subsample).
+- `max_iter::Int=200`: maximum Nelder–Mead iterations over Givens rotation angles.
+- `tol::T=T(1e-6)`: convergence tolerance for the optimizer.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator used for the median-heuristic subsample.
+
+# References
+- Gretton, A., Bousquet, O., Smola, A., & Schölkopf, B. (2005). Measuring statistical dependence with Hilbert–Schmidt norms. *Algorithmic Learning Theory*, 63–77.
 """
 function identify_hsic(model::VARModel{T}; kernel::Symbol=:gaussian,
                         sigma::T=T(1.0), max_iter::Int=200,
@@ -888,14 +921,16 @@ where:
   rotations.
 
 # Arguments
-- `model::VARModel{T}`: estimated reduced-form VAR model
-- `max_iter::Int=200`: maximum Nelder–Mead iterations per start
-- `n_starts::Int=3`: number of additional random starting rotations (augmented by identity, FastICA, and JADE warm starts)
-- `tol::Real=1e-6`: optimizer convergence tolerance
-- `rng::AbstractRNG=Random.default_rng()`: random number generator
-- `seed::Union{Integer,Nothing}=nothing`: optional random seed
+- `model::VARModel{T}`: estimated reduced-form VAR model.
 
-# Example
+# Keyword Arguments
+- `max_iter::Int=200`: maximum Nelder–Mead iterations per start.
+- `n_starts::Int=3`: number of additional random starting rotations (augmented by identity, FastICA, and JADE warm starts).
+- `tol::Real=1e-6`: optimizer convergence tolerance.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator.
+- `seed::Union{Integer,Nothing}=nothing`: optional random seed.
+
+# Examples
 ```julia
 sim = dgp_var(; T=500, n=2, seed=1)
 m = estimate_var(sim.Y, 1)

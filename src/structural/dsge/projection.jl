@@ -1150,9 +1150,24 @@ function _euler_quadrature(::Type{T}, quadrature::Symbol, n_eps::Int) where {T}
 end
 
 """
-    max_euler_error(sol::ProjectionSolution{T}; n_test::Int=1000, rng=Random.default_rng()) -> T
+    max_euler_error(sol::ProjectionSolution{T}; n_test::Int=1000,
+                    rng=Random.default_rng(), seed=nothing) -> T
 
-Compute maximum Euler equation error on random test points within the state domain.
+Compute the maximum absolute Euler equation residual across random test points within the state domain.
+
+# Arguments
+- `sol::ProjectionSolution{T}`: global projection, policy-function iteration, or value-function iteration solution.
+
+# Keyword Arguments
+- `n_test::Int=1000`: number of uniformly sampled state-space test points.
+- `rng=Random.default_rng()`: random number generator for test-point sampling.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `T`: maximum absolute Euler equation residual evaluated across the `n_test` sampled points.
+
+# See Also
+[`ProjectionSolution`](@ref), [`collocation_solver`](@ref), [`pfi_solver`](@ref), [`vfi_solver`](@ref)
 """
 function max_euler_error(sol::ProjectionSolution{T}; n_test::Int=1000,
                           rng=Random.default_rng(),

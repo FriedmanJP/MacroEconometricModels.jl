@@ -253,6 +253,8 @@ Estimate a linear panel regression model.
 - `hdfe_tol::Real` — absorption convergence tolerance (default: `1e-8`)
 - `hdfe_maxiter::Int` — maximum alternating-projection iterations (default: `1000`)
 - `hdfe_accel::Bool` — Irons-Tuck acceleration of the projection loop (default: `true`)
+- `collinearity::Symbol=:omit` — rank-deficiency handling (`:omit` to drop collinear columns or `:error` to throw)
+- `drop_singletons::Bool=true` — iteratively drop singleton fixed-effect observations before HDFE absorption (`model=:fe`)
 - `cov_type::Symbol` — covariance type: `:ols`, `:cluster` (default), `:twoway`,
   `:driscoll_kraay`, or `:pcse` (Beck-Katz 1995 panel-corrected SE)
 - `bandwidth::Union{Nothing,Int}` — Driscoll-Kraay bandwidth (default: auto)

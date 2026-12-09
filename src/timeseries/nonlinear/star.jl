@@ -192,7 +192,7 @@ end
 # =============================================================================
 
 """
-    estimate_star(y, p; s=nothing, d=1, type=:auto, n_gamma=15, n_c=15) -> STARModel
+    estimate_star(y, p; s=nothing, d=1, type=:auto, n_gamma=15, n_c=15, max_iter=1000) -> STARModel
 
 Estimate a two-regime smooth-transition autoregression (STAR) by nonlinear least
 squares (Teräsvirta 1994).
@@ -212,12 +212,13 @@ errors are the Gauss–Newton delta-method SEs `robust_inv(Hermitian(J'J))·σ̂
 - `y::AbstractVector`: the series.
 - `p::Int`: autoregressive order (per regime).
 
-# Keywords
-- `s`: transition variable (a vector aligned with `y`); default `nothing` ⇒ `y_{t-d}`.
-- `d::Int`: transition delay for the self-exciting case (default `1`).
-- `type::Symbol`: `:lstr1`, `:lstr2`, `:estr`, or `:auto` (default) to run the
+# Keyword Arguments
+- `s=nothing`: transition variable (a vector aligned with `y`); default `nothing` ⇒ `y_{t-d}`.
+- `d::Int=1`: transition delay for the self-exciting case.
+- `type::Symbol=:auto`: `:lstr1`, `:lstr2`, `:estr`, or `:auto` (default) to run the
   Teräsvirta (1994) sequential-test selection and store its three p-values.
-- `n_gamma`, `n_c`: grid resolution for the start values.
+- `n_gamma::Int=15`, `n_c::Int=15`: grid resolution for the start values.
+- `max_iter::Int=1000`: maximum LBFGS iterations for NLS refinement.
 
 Returns a [`STARModel`](@ref).
 """
@@ -396,9 +397,9 @@ size) are returned.
 # Arguments
 - `y::AbstractVector`, `p::Int`: series and AR order.
 
-# Keywords
-- `s`: transition variable aligned with `y` (default `y_{t-d}`).
-- `d::Int`: transition delay (default `1`).
+# Keyword Arguments
+- `s=nothing`: transition variable aligned with `y` (default `y_{t-d}`).
+- `d::Int=1`: transition delay.
 
 Returns a [`STARLinearityTest`](@ref) (`<: StatsAPI.HypothesisTest`).
 """

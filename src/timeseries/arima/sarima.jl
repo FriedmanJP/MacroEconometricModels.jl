@@ -312,7 +312,7 @@ end
 
 """
     estimate_sarima(y, p, d, q, P, D, Q, s; method=:css_mle, include_intercept=true,
-                    max_iter=500) -> SARIMAModel
+                    max_iter=500, dates=nothing) -> SARIMAModel
 
 Estimate a multiplicative seasonal ARIMA model
 
@@ -334,15 +334,16 @@ With `P = D = Q = 0` this reduces exactly to `estimate_arima(y, p, d, q)`.
 - `P`, `D`, `Q` — seasonal AR order, seasonal differencing order, seasonal MA order
 - `s` — seasonal period (12 monthly, 4 quarterly)
 
-# Keywords
+# Keyword Arguments
 - `method::Symbol=:css_mle` — `:css`, `:mle`, or `:css_mle`
 - `include_intercept::Bool=true` — include a constant on the differenced series
 - `max_iter::Int=500` — optimizer iteration cap
+- `dates::Union{Nothing,Vector{String}}=nothing` — optional date labels matching `length(y)`
 
 # Returns
 [`SARIMAModel`](@ref).
 
-# Example
+# Examples
 ```julia
 # Airline model (0,1,1)(0,1,1)₁₂
 m = estimate_sarima(y, 0, 1, 1, 0, 1, 1, 12)
@@ -525,7 +526,8 @@ end
 
 """
     auto_sarima(y, s; d=nothing, D=nothing, max_p=2, max_q=2, max_P=1, max_Q=1,
-                criterion=:aic, method=:css_mle, include_intercept=true) -> SARIMAModel
+                criterion=:aic, method=:css_mle, include_intercept=true,
+                dates=nothing) -> SARIMAModel
 
 Search seasonal and non-seasonal orders for a SARIMA model at period `s`, returning the
 best-fitting [`SARIMAModel`](@ref) by `criterion` (`:aic` or `:bic`).
@@ -543,12 +545,13 @@ series (`d = 1` when level stationarity is rejected at 5%). Both are capped at 1
 The ARMA order search runs with `method=:css` for speed — the Hyndman–Khandakar
 convention — and the winning orders are refit with `method` before being returned.
 
-# Keywords
-- `d`, `D` — fix the differencing orders instead of selecting them
-- `max_p`, `max_q`, `max_P`, `max_Q` — search bounds on the ARMA orders
+# Keyword Arguments
+- `d::Union{Nothing,Int}=nothing`, `D::Union{Nothing,Int}=nothing` — fix the differencing orders instead of selecting them
+- `max_p::Int=2`, `max_q::Int=2`, `max_P::Int=1`, `max_Q::Int=1` — search bounds on the ARMA orders
 - `criterion::Symbol=:aic` — `:aic` or `:bic`
-- `method`, `include_intercept` — used for the final refit and passed to
+- `method::Symbol=:css_mle`, `include_intercept::Bool=true` — used for the final refit and passed to
   [`estimate_sarima`](@ref)
+- `dates::Union{Nothing,Vector{String}}=nothing` — optional date labels matching `length(y)`
 
 # References
 - Hyndman, R. J. & Khandakar, Y. (2008). Automatic Time Series Forecasting.

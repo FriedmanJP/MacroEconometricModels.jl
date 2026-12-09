@@ -238,12 +238,29 @@ end
     estimate_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
                 lags::Int=4, response_vars::Vector{Int}=collect(1:size(Y,2)),
                 cov_type::Symbol=:newey_west, bandwidth::Int=0,
-                conf_level::Real=DEFAULT_CI_MACRO) -> LPModel{T}
+                conf_level::Real=DEFAULT_CI_MACRO,
+                varnames::Vector{String}=["y\$i" for i in 1:size(Y, 2)]) -> LPModel{T}
 
 Estimate Local Projection impulse response functions (Jordà 2005).
 
-The LP regression for horizon h:
-    y_{t+h} = α_h + β_h * shock_t + Γ_h * controls_t + ε_{t+h}
+The LP regression for horizon ``h`` is
+``y_{t+h} = \\alpha_h + \\beta_h \\cdot \\text{shock}_t + \\Gamma_h \\cdot \\text{controls}_t + \\varepsilon_{t+h}``.
+
+# Arguments
+- `Y::AbstractMatrix{T}`: `T_obs × n` multivariate time-series matrix.
+- `shock_var::Int`: Column index of the shock variable in `Y`.
+- `horizon::Int`: Maximum impulse response horizon `H` (`h = 0, ..., H`).
+
+# Keyword Arguments
+- `lags::Int=4`: Number of control lags included in each horizon regression.
+- `response_vars::Vector{Int}=collect(1:size(Y, 2))`: Column indices of response variables.
+- `cov_type::Symbol=:newey_west`: Robust covariance estimator (`:newey_west`, `:white`, or `:driscoll_kraay`).
+- `bandwidth::Int=0`: HAC lag truncation bandwidth (`0` selects horizon-aware automatic bandwidth).
+- `conf_level::Real=DEFAULT_CI_MACRO`: Nominal confidence level (default `0.68`).
+- `varnames::Vector{String}=["y1", ..., "yn"]`: Names for the columns of `Y`.
+
+# Returns
+- `LPModel{T}`: Estimated local projection model across horizons `0:horizon`.
 """
 function estimate_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
                      lags::Int=4, response_vars::Vector{Int}=collect(1:size(Y, 2)),
@@ -328,7 +345,18 @@ estimate_lp(Y::AbstractMatrix, shock_var::Int, horizon::Int; kwargs...) =
     estimate_lp_multi(Y::AbstractMatrix{T}, shock_vars::Vector{Int}, horizon::Int;
                       kwargs...) -> Vector{LPModel{T}}
 
-Estimate LP for multiple shock variables.
+Estimate separate Local Projection models for each shock variable index in `shock_vars`.
+
+# Arguments
+- `Y::AbstractMatrix{T}`: `T_obs × n` multivariate time-series matrix.
+- `shock_vars::Vector{Int}`: Column indices of shock variables to estimate.
+- `horizon::Int`: Maximum impulse response horizon.
+
+# Keyword Arguments
+- `kwargs...`: Keyword arguments forwarded to [`estimate_lp`](@ref).
+
+# Returns
+- `Vector{LPModel{T}}`: Vector of estimated [`LPModel`](@ref) objects aligned with `shock_vars`.
 """
 function estimate_lp_multi(Y::AbstractMatrix{T}, shock_vars::Vector{Int}, horizon::Int;
                            kwargs...) where {T<:AbstractFloat}
@@ -343,7 +371,20 @@ end
     estimate_lp_cholesky(Y::AbstractMatrix{T}, horizon::Int;
                          lags::Int=4, cov_type::Symbol=:newey_west, kwargs...) -> Vector{LPModel{T}}
 
-Estimate LP with Cholesky-orthogonalized shocks.
+Estimate Local Projections using Cholesky-orthogonalized structural shocks extracted from an
+auxiliary `VAR(lags)` model.
+
+# Arguments
+- `Y::AbstractMatrix{T}`: `T_obs × n` multivariate time-series matrix.
+- `horizon::Int`: Maximum impulse response horizon.
+
+# Keyword Arguments
+- `lags::Int=4`: Lag order for both the auxiliary VAR and LP control lags.
+- `cov_type::Symbol=:newey_west`: Robust covariance estimator forwarded to [`estimate_lp`](@ref).
+- `kwargs...`: Additional keyword arguments forwarded to [`estimate_lp`](@ref).
+
+# Returns
+- `Vector{LPModel{T}}`: Vector of length `n` containing one [`LPModel`](@ref) per orthogonalized shock.
 """
 function estimate_lp_cholesky(Y::AbstractMatrix{T}, horizon::Int;
                               lags::Int=4, cov_type::Symbol=:newey_west,
@@ -406,8 +447,12 @@ Algorithm:
 - `check_func`: Sign restriction check function (for :sign/:narrative)
 - `narrative_check`: Narrative check function (for :narrative)
 - `max_draws`: Maximum draws for sign/narrative identification
-- `transition_var`: Transition variable (for :smooth_transition)
-- `regime_indicator`: Regime indicator (for :external_volatility)
+- `transition_var::Union{Nothing,AbstractVector}=nothing`: Transition variable (for `:smooth_transition`).
+- `regime_indicator::Union{Nothing,AbstractVector{Int}}=nothing`: Regime indicator (for `:external_volatility`).
+- `varnames::Vector{String}=["y1", ..., "yn"]`: Names for the columns of `Y`.
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: Optional names for the identified structural shocks.
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed for reproducible identification and bootstrap inference.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator used when `seed=nothing`.
 
 # Methods
 `:cholesky`, `:sign`, `:narrative`, `:long_run`,
@@ -631,9 +676,20 @@ end
 # =============================================================================
 
 """
-    compare_var_lp(Y::AbstractMatrix{T}, horizon::Int; lags::Int=4) where T
+    compare_var_lp(Y::AbstractMatrix{T}, horizon::Int; lags::Int=4) -> NamedTuple
 
-Compare VAR-based and LP-based impulse responses.
+Estimate both a recursive Cholesky SVAR and Cholesky-orthogonalized Local Projections on `Y`
+and compare their impulse responses across identical horizons.
+
+# Arguments
+- `Y::AbstractMatrix{T}`: `T_obs × n` multivariate time-series matrix.
+- `horizon::Int`: Number of impulse response horizons to compare.
+
+# Keyword Arguments
+- `lags::Int=4`: Lag order used for both the VAR and the Local Projections.
+
+# Returns
+- `NamedTuple`: Comparison summary containing aligned VAR and LP impulse response arrays and discrepancy metrics.
 """
 function compare_var_lp(Y::AbstractMatrix{T}, horizon::Int; lags::Int=4) where {T<:AbstractFloat}
     n = size(Y, 2)

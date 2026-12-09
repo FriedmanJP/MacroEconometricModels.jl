@@ -22,10 +22,19 @@ References:
 """
     FactorModel{T} <: AbstractFactorModel
 
-Static factor model via PCA: Xₜ = Λ Fₜ + eₜ.
+Static factor model estimated via PCA or block-restricted EM: ``X_t = \\Lambda F_t + e_t``.
 
-Fields: X, factors, loadings, eigenvalues, explained_variance, cumulative_variance, r,
-standardized, block_names, varnames.
+# Fields
+- `X::Matrix{T}`: Original `T_obs × N` panel data matrix.
+- `factors::Matrix{T}`: Extracted `T_obs × r` static factors.
+- `loadings::Matrix{T}`: Estimated `N × r` factor loading matrix.
+- `eigenvalues::Vector{T}`: Sample covariance eigenvalues sorted in descending order.
+- `explained_variance::Vector{T}`: Fraction of total variance explained by each principal component.
+- `cumulative_variance::Vector{T}`: Cumulative fraction of total variance explained.
+- `r::Int`: Number of extracted factors.
+- `standardized::Bool`: Whether panel columns were standardized prior to estimation.
+- `block_names::Union{Vector{Symbol},Nothing}`: Block factor names when estimated with block restrictions, otherwise `nothing`.
+- `varnames::Vector{String}`: Names of the `N` panel variables.
 """
 struct FactorModel{T<:AbstractFloat} <: AbstractFactorModel
     X::Matrix{T}
@@ -68,7 +77,7 @@ or via block-restricted EM when `blocks` is provided.
 When `blocks` is provided, `block_names` is set on the returned model.
 
 
-# Example
+# Examples
 ```julia
 X = randn(200, 50)  # 200 observations, 50 variables
 fm = estimate_factors(X, 3)  # Extract 3 factors via PCA
@@ -424,7 +433,7 @@ end
 
 Return data for scree plot: factor indices, explained variance, cumulative variance.
 
-# Example
+# Examples
 ```julia
 data = scree_plot_data(fm)
 # Plot: data.factors vs data.explained_variance

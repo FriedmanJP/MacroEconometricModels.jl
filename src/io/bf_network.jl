@@ -74,22 +74,22 @@ These are stored as **cost shares** `Ω̃` (they sum to 1 per producer). Sectora
 markups `mu` leave `Ω̃` unchanged; revenue shares are `Ω = diag(1/μ) Ω̃` on
 producer rows (Baqaee–Farhi 2020).
 
-# Keyword arguments
-- `theta` — scalar or length-`n` vector: elasticity across intermediate inputs
+# Keyword Arguments
+- `theta=1.0` — scalar or length-`n` vector: elasticity across intermediate inputs
   (`:single` → all inputs; `:two` → within the intermediate bundle).
-- `sigma` — household elasticity across goods.
-- `epsilon` — scalar or length-`n`: outer elasticity VA-bundle vs intermediate
+- `sigma=1.0` — household elasticity across goods.
+- `epsilon=1.0` — scalar or length-`n`: outer elasticity VA-bundle vs intermediate
   bundle (`:two` only).
-- `eta` — scalar or length-`n`: across-factor elasticity inside the VA bundle
+- `eta=1.0` — scalar or length-`n`: across-factor elasticity inside the VA bundle
   (`:two` only).
-- `nests` — `:single` (M = n) or `:two` (M = 3n; outer + intermediate + VA
+- `nests::Symbol=:single` — `:single` (M = n) or `:two` (M = 3n; outer + intermediate + VA
   fictitious nodes per sector). `:custom` is reserved for a future constructor.
-- `factors` — `:single` (sum VA rows), `:va_cats` (one factor per VA row), or an
+- `factors=:single` — `:single` (sum VA rows), `:va_cats` (one factor per VA row), or an
   `F×n` matrix of factor payments.
-- `mu` — scalar or length-`n` vector of sectoral markups/wedges `μ ≥ 1` (default
+- `mu=1.0` — scalar or length-`n` vector of sectoral markups/wedges `μ ≥ 1` (default
   `1` = efficient). Applied to real-sector **outer** nodes; fictitious nest
   nodes remain competitive (`μ = 1`).
-- `check` — if `true` (default), error when clipped negative mass exceeds 1% of
+- `check::Bool=true` — if `true` (default), error when clipped negative mass exceeds 1% of
   any row.
 
 Negative table entries (net taxes, inventory drawdowns) are clipped to zero and

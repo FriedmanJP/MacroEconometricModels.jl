@@ -1,9 +1,6 @@
-# [Hypothesis Tests API](@id api_tests)
+# [Hypothesis Testing API](@id api_teststat)
 
-Every hypothesis test in the package: unit root and cointegration, structural breaks, panel unit roots, model comparison, Granger causality, portmanteau serial correlation, and the higher-moment, bubble, and distribution tests. The [Hypothesis Tests](@ref unit_root) hub routes each family to the child page that interprets it.
-
-!!! note "Where the worked examples live"
-    The portmanteau tests (`ljung_box_test`, `box_pierce_test`, `durbin_watson_test`) are demonstrated on [Spectral Analysis](@ref spectral), next to their frequency-domain counterparts. The regression specification tests (`chow_test`, `cusum_test`, `breusch_godfrey_test`, `reset_test`, `white_test`, `breusch_pagan_test`) are on [Linear Regression](@ref linear_iv_systems), since each takes a fitted `RegModel`.
+Verb-first `test_<name>` hypothesis and specification testing suite: unit roots, long-memory and explosive bubbles, system and residual cointegration, single/multiple/factor structural breaks, first- and second-generation panel tests, and causality, normality, EDF, variance-ratio, LR/LM, ARCH-LM, and regression diagnostics. See [Unit Root, Long Memory & Bubbles](@ref unit_root), [Cointegration Tests](@ref cointegration_tests), [Structural Break Tests](@ref structural_breaks), [Panel Tests](@ref panel_tests), and [Specification Diagnostics](@ref specification_diagnostics) for theory and examples.
 
 ## Exported Public API
 
@@ -27,6 +24,21 @@ Pages   = [
     "src/teststat/includes_diagnostics.jl",
     "src/teststat/includes_panel.jl",
     "src/teststat/includes_spec.jl",
+    "src/teststat/panel/breitung_panel.jl",
+    "src/teststat/panel/dumitrescu_hurlin.jl",
+    "src/teststat/panel/fisher_johansen.jl",
+    "src/teststat/panel/fisher_panel.jl",
+    "src/teststat/panel/hadri.jl",
+    "src/teststat/panel/ips.jl",
+    "src/teststat/panel/kao.jl",
+    "src/teststat/panel/llc.jl",
+    "src/teststat/panel/moon_perron.jl",
+    "src/teststat/panel/panic.jl",
+    "src/teststat/panel/pedroni.jl",
+    "src/teststat/panel/pesaran_cips.jl",
+    "src/teststat/panel/pvar_ar_test.jl",
+    "src/teststat/panel/pvar_hansen_j.jl",
+    "src/teststat/panel/westerlund.jl",
     "src/teststat/show.jl",
     "src/teststat/specification/arch_diagnostics.jl",
     "src/teststat/specification/bds.jl",
@@ -55,3 +67,7 @@ Pages   = [
 Order   = [:module, :constant, :type, :function, :macro]
 Private = false
 ```
+
+## Module-Public API
+
+All public bindings in `src/teststat/` are exported into `MacroEconometricModels` and documented under **Exported Public API** above.

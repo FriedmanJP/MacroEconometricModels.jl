@@ -126,7 +126,7 @@ end
 
 Multi-dimensional grid over individual state variables (assets and income).
 
-Fields:
+# Fields
 - `grids::Vector{Vector{T}}` — grid vectors per asset dimension
 - `n_points::Vector{Int}` — number of grid points per asset dimension
 - `n_dims::Int` — number of asset dimensions (1 or 2)
@@ -223,7 +223,7 @@ end
 
 Discretized idiosyncratic income Markov chain.
 
-Fields:
+# Fields
 - `transition::Matrix{T}` — `n × n` transition matrix (rows sum to 1)
 - `states::Vector{T}` — `n` income state values
 - `stationary_dist::Vector{T}` — stationary distribution
@@ -441,7 +441,7 @@ leaves labor exogenous and every solver path bitwise unchanged.
 Disutility of hours is isoelastic, `v(n) = ψ n^{1 + 1/φ} / (1 + 1/φ)`, so
 `v'(n) = ψ n^{1/φ}`.
 
-Fields:
+# Fields
 - `kind::Symbol` — `:ghh` or `:separable`
 - `psi::T` — disutility scale `ψ > 0`
 - `frisch::T` — Frisch elasticity `φ > 0`
@@ -545,32 +545,50 @@ end
 # =============================================================================
 
 """
-    CRRAUtility{T}(sigma)
+    CRRAUtility{T<:AbstractFloat}
 
-Callable CRRA utility `u(c) = c^(1-σ)/(1-σ)`, or `log(c)` when `σ == 1`.
-Consumption is floored at `1e-15`. This is the saveable way to write `utility`
+Callable CRRA utility ``u(c) = c^{1-\\sigma}/(1-\\sigma)`` (or ``\\log(c)`` when ``\\sigma = 1``),
+with consumption floored at `1e-15`. This is the saveable way to specify `utility`
 on [`IndividualProblem`](@ref); anonymous `c -> …` closures still solve but
 cannot be persisted by `save_model`.
+
+# Fields
+- `sigma::T`: coefficient of relative risk aversion ``\\sigma > 0``.
+
+# See Also
+[`CRRAMarginalUtility`](@ref), [`CRRAInverseMarginalUtility`](@ref), [`IndividualProblem`](@ref)
 """
 struct CRRAUtility{T<:AbstractFloat}
     sigma::T
 end
 
 """
-    CRRAMarginalUtility{T}(sigma)
+    CRRAMarginalUtility{T<:AbstractFloat}
 
-Callable CRRA marginal utility `u'(c) = c^(-σ)` (`1/c` when `σ == 1`), with
-the same `1e-15` floor as [`CRRAUtility`](@ref).
+Callable CRRA marginal utility ``u'(c) = c^{-\\sigma}`` (``1/c`` when ``\\sigma = 1``),
+with consumption floored at `1e-15` matching [`CRRAUtility`](@ref).
+
+# Fields
+- `sigma::T`: coefficient of relative risk aversion ``\\sigma > 0``.
+
+# See Also
+[`CRRAUtility`](@ref), [`CRRAInverseMarginalUtility`](@ref), [`IndividualProblem`](@ref)
 """
 struct CRRAMarginalUtility{T<:AbstractFloat}
     sigma::T
 end
 
 """
-    CRRAInverseMarginalUtility{T}(sigma)
+    CRRAInverseMarginalUtility{T<:AbstractFloat}
 
-Callable inverse CRRA marginal utility `(u')⁻¹(m) = m^(-1/σ)` (`1/m` when
-`σ == 1`), with the same `1e-15` floor as [`CRRAUtility`](@ref).
+Callable inverse CRRA marginal utility ``(u')^{-1}(m) = m^{-1/\\sigma}`` (``1/m`` when ``\\sigma = 1``),
+with marginal utility floored at `1e-15` matching [`CRRAUtility`](@ref).
+
+# Fields
+- `sigma::T`: coefficient of relative risk aversion ``\\sigma > 0``.
+
+# See Also
+[`CRRAUtility`](@ref), [`CRRAMarginalUtility`](@ref), [`IndividualProblem`](@ref)
 """
 struct CRRAInverseMarginalUtility{T<:AbstractFloat}
     sigma::T
@@ -614,7 +632,7 @@ end
 
 Specification of the individual household optimization problem.
 
-Fields:
+# Fields
 - `utility` — `u(c)` utility function ([`CRRAUtility`](@ref) is the saveable CRRA form)
 - `utility_prime` — `u'(c)` marginal utility ([`CRRAMarginalUtility`](@ref))
 - `utility_prime_inv` — `(u')⁻¹(v)` inverse marginal utility ([`CRRAInverseMarginalUtility`](@ref))
@@ -676,13 +694,24 @@ end
 # =============================================================================
 
 """
-    HouseholdSystem{T}
+    HouseholdSystem{T<:AbstractFloat}
 
-Consumption-savings (optionally labor) population. The `_CompiledSpec.agents`
-NamedTuple key is the population name; this type is the problem kind.
+Consumption-savings (and optionally endogenous-labor) heterogeneous household population.
+The `_CompiledSpec.agents` NamedTuple key is the population name; this type is the problem kind.
 
-Fields hold the household problem (individual, income, grid, aggregation,
-`het_params`); the aggregate residual block lives on `_CompiledSpec`.
+# Fields
+- `individual::IndividualProblem{T}`: household optimization problem (utility, budget, borrowing limit, optional labor).
+- `income::IncomeProcess{T}`: idiosyncratic income Markov process.
+- `grid::HAGrid{T}`: one- or two-asset state space grid.
+- `aggregation::Vector{Pair{Symbol,Function}}`: `(aggregate_name => aggregator_fn)` pairs mapping individual policies and distributions to aggregate variables.
+- `het_params::Dict{Symbol,T}`: heterogeneous-agent parameter dictionary.
+- `n_assets::Int`: number of asset dimensions (`1` or `2`).
+- `n_income::Int`: number of idiosyncratic income states.
+- `model::Symbol`: household economy variant (constructor keyword `model::Symbol=:aiyagari`).
+- `distribution::Symbol`: cross-sectional distribution representation (constructor keyword `distribution::Symbol=:young`, or `:winberry`).
+
+# See Also
+[`IndividualProblem`](@ref), [`HAGrid`](@ref), [`IncomeProcess`](@ref), [`HASteadyState`](@ref)
 """
 struct HouseholdSystem{T<:AbstractFloat}
     individual::IndividualProblem{T}
@@ -827,7 +856,7 @@ state (Winberry 2018).  On the standardized variable
 which integrates to one over the reference interval and reproduces `moments`
 exactly at a converged fit.
 
-Fields:
+# Fields
 - `lambda::Vector{T}` — exponential-family coefficients (length `n_moments`)
 - `moments::Vector{T}` — target centered moments `(mean, variance, m_3, …)`
 - `center::T` / `scale::T` — standardization, `moments[1]` and `sqrt(moments[2])`
@@ -860,7 +889,7 @@ income-state masses.
 The distribution state is the `n_income × n_moments` moment matrix rather than
 the `n_a × n_income` histogram, which is what shrinks the linearized system.
 
-Fields:
+# Fields
 - `densities::Vector{ParametricDensity{T}}` — one density per income state
 - `mass::Vector{T}` — income-state masses (sum to one)
 - `n_moments::Int` — moments carried per income state
@@ -889,7 +918,7 @@ end
 
 Stationary equilibrium of a heterogeneous agent model.
 
-Fields:
+# Fields
 - `policies::Dict{Symbol,Array{T}}` — policy functions (e.g., `:savings`, `:consumption`)
 - `distribution::Array{T}` — stationary distribution over individual states
 - `value_fn::Array{T}` — value function over individual states
@@ -952,7 +981,7 @@ end
 Linearized solution of a heterogeneous agent DSGE model, combining dimensionality
 reduction of the distribution with a standard linear RE solution.
 
-Fields:
+# Fields
 - `steady_state::HASteadyState{T}` — stationary equilibrium
 - `linear_solution::DSGESolution{T}` — RE solution of the reduced system
 - `method::Symbol` — solution method (e.g., `:reiter`, `:boppart_krusell_mitman`)
@@ -964,6 +993,7 @@ Fields:
 - `jacobians::Union{Nothing,Dict{Symbol,Matrix{T}}}` — optional Jacobian matrices
 - `C_obs::Matrix{T}` — reduced-state → aggregate-output map (Ho-Kalman `C`; identity for Reiter)
 - `D_obs::Matrix{T}` — direct shock feed-through to aggregate outputs (`D = h[0]`)
+- `obs_names::Vector{String}` — names of aggregate outputs corresponding to rows of `C_obs`/`D_obs` (constructor keyword `obs_names::Vector{String}=String[]`)
 """
 struct HADSGESolution{T<:AbstractFloat}
     steady_state::HASteadyState{T}
@@ -1005,7 +1035,7 @@ is_stable(sol::HADSGESolution) = is_stable(sol.linear_solution)
 Simulation-based solution using the Krusell-Smith (1998) algorithm. Approximates
 the distribution via a perceived law of motion (PLM) for aggregate state variables.
 
-Fields:
+# Fields
 - `steady_state::HASteadyState{T}` — stationary equilibrium
 - `plm_coefficients::Dict{Symbol,Vector{T}}` — PLM regression coefficients per aggregate
 - `r_squared::Dict{Symbol,T}` — PLM R² values (accuracy measure)

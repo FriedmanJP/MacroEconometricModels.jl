@@ -18,28 +18,30 @@ For LP-DiD with clean control samples, see `estimate_lp_did` in `lpdid.jl`.
 
 
 """
-    estimate_event_study_lp(pd::PanelData{T}, outcome::Union{String,Symbol},
-                            treatment::Union{String,Symbol}, H::Int;
-                            leads::Int=3, lags::Int=4,
-                            covariates::Vector{String}=String[],
-                            cluster::Symbol=:unit,
-                            conf_level::Real=DEFAULT_CI_MICRO) where {T}
+    estimate_did_event_study(pd::PanelData{T}, outcome::Union{String,Symbol},
+                             treatment::Union{String,Symbol};
+                             horizon::Int=5, leads::Int=3, lags::Int=4,
+                             covariates::AbstractVector=String[],
+                             cluster::Symbol=:unit,
+                             conf_level::Real=DEFAULT_CI_MICRO) where {T} -> EventStudyLP{T}
 
 Estimate event study impulse responses using local projections with panel FE.
 
-Uses the switching indicator ΔD_{it} (= 1 only at the treatment onset period)
+Uses the switching indicator ``\\Delta D_{it}`` (= 1 only at the treatment onset period)
 and time-only FE. Already-treated observations are excluded from the sample.
 
 # Arguments
-- `pd`: Panel data
-- `outcome`: Outcome variable name
-- `treatment`: Treatment variable (binary 0/1 or timing column)
-- `H`: Maximum post-treatment horizon
-- `leads`: Number of pre-treatment leads to estimate (for pre-trends)
-- `lags`: Number of outcome lags as controls
-- `covariates`: Additional control variable names
-- `cluster`: Clustering level (:unit, :time, :twoway)
-- `conf_level`: Confidence level (default: `0.90`, `DEFAULT_CI_MICRO`)
+- `pd::PanelData{T}`: Panel data
+- `outcome::Union{String,Symbol}`: Outcome variable name
+- `treatment::Union{String,Symbol}`: Treatment variable (binary 0/1 or timing column)
+
+# Keyword Arguments
+- `horizon::Int=5`: Maximum post-treatment horizon
+- `leads::Int=3`: Number of pre-treatment leads to estimate (for pre-trends)
+- `lags::Int=4`: Number of outcome lags as controls
+- `covariates::AbstractVector=String[]`: Additional control variable names
+- `cluster::Symbol=:unit`: Clustering level (`:unit`, `:time`, `:twoway`)
+- `conf_level::Real=DEFAULT_CI_MICRO`: Confidence level (default: `0.90`, `DEFAULT_CI_MICRO`)
 
 # Returns
 `EventStudyLP{T}` with dynamic treatment effect coefficients.

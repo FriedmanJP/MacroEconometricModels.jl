@@ -14,17 +14,23 @@ VAR estimation via OLS with StatsAPI interface.
 # =============================================================================
 
 """
-    estimate_var(Y::AbstractMatrix{T}, p::Int; check_stability::Bool=true) -> VARModel{T}
+    estimate_var(Y::AbstractMatrix{T}, p::Int; check_stability::Bool=true,
+                 varnames::Union{Vector{String},Nothing}=nothing,
+                 dates::Union{Nothing,Vector{String}}=nothing) -> VARModel{T}
 
-Estimate VAR(p) via OLS: Yₜ = c + A₁Yₜ₋₁ + ... + AₚYₜ₋ₚ + uₜ.
+Estimate VAR(p) via OLS: ``Y_t = c + A_1 Y_{t-1} + \\dots + A_p Y_{t-p} + u_t``.
 
 # Arguments
-- `Y`: Data matrix (T × n)
-- `p`: Number of lags
-- `check_stability`: If true (default), warns if estimated VAR is non-stationary
+- `Y::AbstractMatrix{T}`: Data matrix (`T_obs × n`).
+- `p::Int`: Number of lags.
+
+# Keyword Arguments
+- `check_stability::Bool=true`: Emit a warning if the estimated VAR companion matrix is non-stationary.
+- `varnames::Union{Vector{String},Nothing}=nothing`: Optional variable names (defaults to `["y1", ..., "yn"]`).
+- `dates::Union{Nothing,Vector{String}}=nothing`: Optional length-`T_obs` observation date labels attached to the model.
 
 # Returns
-`VARModel` with estimated coefficients, residuals, covariance matrix, and information criteria.
+- `VARModel{T}`: Estimated VAR with coefficients, residuals, ML covariance matrix, and information criteria.
 """
 function estimate_var(Y::AbstractMatrix{T}, p::Int; check_stability::Bool=true,
                       varnames::Union{Vector{String},Nothing}=nothing,
@@ -171,8 +177,8 @@ end
 # =============================================================================
 
 """
-    forecast(model::VARModel, h; ci_method=:bootstrap, reps=500, conf_level=DEFAULT_CI_MACRO,
-             stationary_only=false, rng=Random.default_rng()) -> VARForecast{T}
+    forecast(model::VARModel, h; ci_method=:bootstrap, n_boot=500, conf_level=DEFAULT_CI_MACRO,
+             stationary_only=false, rng=Random.default_rng(), seed=nothing) -> VARForecast{T}
 
 Forecast from VAR model for `h` steps ahead with optional confidence intervals.
 
@@ -187,7 +193,7 @@ of:
   coefficients plus fresh resampled future shocks. This propagates both future
   innovation uncertainty and coefficient-estimation uncertainty, so the bands are
   wider (and closer to nominal coverage in small samples) than a residual-only
-  bootstrap. Cost: `reps` VAR re-estimations.
+  bootstrap. Cost: `n_boot` VAR re-estimations.
 - `:analytic` — Lütkepohl (2005, §3.5) known-coefficient forecast MSE
   `Σ_y(h) = Σ_{i=0}^{h-1} Φ_i Σ_u Φ_i'` with symmetric Gaussian bands
   `point ± z·√diag`. This ignores coefficient-estimation uncertainty (the leading
@@ -195,19 +201,21 @@ of:
 - `:none` — point forecast only (zero-width bands).
 
 # Arguments
-- `model`: Estimated VAR model
-- `h`: Forecast horizon (number of steps ahead)
-- `ci_method`: `:bootstrap` (default), `:analytic`, or `:none`
-- `n_boot`: Number of bootstrap replications (default 500)
-- `conf_level`: Confidence level for intervals (default `0.68`, `DEFAULT_CI_MACRO`)
-- `stationary_only`: reject bootstrap draws whose re-estimated companion matrix is
-  non-stationary (default `false`)
-- `rng`: random number generator for the bootstrap (default `Random.default_rng()`)
+- `model::VARModel{T}`: Estimated VAR model.
+- `h::Int`: Forecast horizon (number of steps ahead).
+
+# Keyword Arguments
+- `ci_method::Symbol=:bootstrap`: Confidence interval method (`:bootstrap`, `:analytic`, or `:none`).
+- `n_boot::Int=500`: Number of bootstrap replications when `ci_method=:bootstrap`.
+- `conf_level::Real=DEFAULT_CI_MACRO`: Nominal confidence level for intervals (default `0.68`).
+- `stationary_only::Bool=false`: Reject bootstrap draws whose re-estimated companion matrix is non-stationary.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator for bootstrap resampling.
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`.
 
 # Returns
 `VARForecast{T}` with point forecasts and CIs.
 
-# Example
+# Examples
 ```julia
 model = estimate_var(Y, 4)
 fc = forecast(model, 12)  # 12-step ahead forecast with bootstrap-B CIs
@@ -301,13 +309,26 @@ function forecast(model::VARModel{T}, h::Int;
     VARForecast{T}(point, ci_lower, ci_upper, h, ci_method, T(conf_level), model.varnames, sim_draws, fc_dates)
 end
 
-"""Select optimal lag order via information criterion (:aic, :bic, :hqic).
+"""
+    select_lag_order(Y::AbstractMatrix{T}, max_p::Int; criterion::Symbol=:bic) -> Int
 
-All candidates are estimated on the common sample `t = max_p+1, …, T` (Lütkepohl
+Select optimal VAR lag order in `1:max_p` via an information criterion (`:aic`, `:bic`, or `:hqic`).
+
+All candidates are estimated on the common sample `t = max_p + 1, ..., T` (Lütkepohl
 2005 §4.3): each candidate `p` drops the same `max_p` initial
 conditions, so the `log det Σ̃` terms are computed on identical data and the
 criteria are comparable across `p`. Ragged per-candidate samples bias the
 selection toward `max_p` on short samples.
+
+# Arguments
+- `Y::AbstractMatrix{T}`: `T_obs × n` multivariate time-series matrix.
+- `max_p::Int`: Maximum candidate lag order (`>= 1`).
+
+# Keyword Arguments
+- `criterion::Symbol=:bic`: Information criterion minimized across `1:max_p` (`:aic`, `:bic`, or `:hqic`).
+
+# Returns
+- `Int`: Selected optimal lag order `p` in `1:max_p`.
 """
 function select_lag_order(Y::AbstractMatrix{T}, max_p::Int; criterion::Symbol=:bic) where {T<:AbstractFloat}
     max_p < 1 && throw(ArgumentError("max_p must be positive"))

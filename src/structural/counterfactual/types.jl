@@ -602,6 +602,7 @@ announced policy optimal, and if not, by how much to adjust?
   are equal-tailed at the BM levels (default 60/75/90%): **rejection at LOWER
   levels is the conservative choice for a policymaker averse to running
   non-optimal policy** (the reversed test polarity, BM §5.1).
+- `manifest::Union{ReproManifest,Nothing}=nothing`: optional reproducibility manifest.
 """
 struct OPPResult{T<:AbstractFloat} <: AbstractCounterfactual
     delta::Vector{T}
@@ -651,6 +652,7 @@ decision date, with the time-consistency decomposition of its revisions.
 - `bands`/`reject`: per-date CF-14 output (`level => n_s×2×n_dates` /
   `level => n_s×n_dates`), `nothing` without simulation.
 - `shock_labels`, `loss_name`.
+- `manifest::Union{ReproManifest,Nothing}=nothing`: optional reproducibility manifest.
 """
 struct OPPSequence{T<:AbstractFloat} <: AbstractCounterfactual
     dates::Vector{String}
@@ -686,6 +688,7 @@ the Geweke log marginal likelihood, and the thinned posterior menus.
 - `menu_draws::Vector{PolicyCausalEffects{T}}`: menus rebuilt at the kept
   draws (horizon-truncated to the `T_store` kwarg — memory honesty).
 - `acceptance_rate::T`, `H_news::Int`.
+- `manifest::Union{ReproManifest,Nothing}=nothing`: optional reproducibility manifest.
 """
 struct ModelBankMember{T<:AbstractFloat} <: AbstractCounterfactual
     name::String
@@ -751,6 +754,7 @@ with a model-extrapolated (square) menu, with the gap quantified.
 - `rel_residual_emp::T`: implementation error of the thin solve.
 - `spanned::Bool`: convenience verdict — the raw numbers are the result.
 - `outcomes`, `x_cf_emp`/`x_cf_full` (plot overlays), `bands_gap`.
+- `manifest::Union{ReproManifest,Nothing}=nothing`: optional reproducibility manifest.
 
 The comparison is against a *chosen* model extrapolation: it answers "does
 the model choice matter for THIS counterfactual", not "is the model true"

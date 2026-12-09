@@ -368,22 +368,26 @@ end
 # =============================================================================
 
 """
-    honest_did(betahat, sigma; num_pre, num_post, restriction=:rm,
-               Mbar=1.0, M=0.0, l_vec=nothing, conf_level=DEFAULT_CI_MICRO) -> NamedTuple
+    sensitivity_honest_did(betahat, sigma; num_pre, num_post, restriction=:rm,
+                           Mbar=1.0, M=0.0, l_vec=nothing,
+                           conf_level=DEFAULT_CI_MICRO) -> NamedTuple
 
 Rambachan-Roth (2023) robust confidence set for `theta = l_vec'tau_post` from
 event-study coefficients `betahat = [beta_pre; beta_post]` (reference period
 omitted) with joint covariance `sigma`.
 
 # Arguments
-- `betahat` — `num_pre + num_post` event-study coefficients, pre first
-- `sigma` — joint covariance of `betahat`
-- `restriction` — `:rm` (relative magnitudes `Delta^RM(Mbar)`) or `:sd`
-  (second differences `Delta^SD(M)`)
-- `Mbar` — relative-magnitudes bound (dimensionless; used when `restriction=:rm`)
-- `M` — smoothness bound in outcome units (used when `restriction=:sd`)
-- `l_vec` — weights on the post-period effects (default `e_1`)
-- `conf_level` — confidence level
+- `betahat::AbstractVector{<:Real}`: `num_pre + num_post` event-study coefficients, pre first.
+- `sigma::AbstractMatrix{<:Real}`: joint covariance matrix of `betahat`.
+
+# Keyword Arguments
+- `num_pre::Int`: number of pre-treatment coefficients in `betahat` (`>= 1`).
+- `num_post::Int`: number of post-treatment coefficients in `betahat` (`>= 1`).
+- `restriction::Symbol=:rm`: `:rm` (relative magnitudes ``\\Delta^{\\text{RM}}(\\bar{M})``) or `:sd` (second differences ``\\Delta^{\\text{SD}}(M)``).
+- `Mbar::Real=1.0`: relative-magnitudes bound (dimensionless; used when `restriction=:rm`).
+- `M::Real=0.0`: smoothness bound in outcome units (used when `restriction=:sd`).
+- `l_vec::Union{Nothing,AbstractVector{<:Real}}=nothing`: weights on the post-period effects (defaults to `e_1`).
+- `conf_level::Real=DEFAULT_CI_MICRO`: confidence level (default `0.90`).
 
 # Returns
 NamedTuple with `ci_lower`, `ci_upper`, `theta` (point estimate of the target),
@@ -518,7 +522,7 @@ function _honest_did_eventstudy(att::Vector{T}, se::Vector{T}, event_times::Vect
 end
 
 """
-    honest_did(result::DIDResult; restriction=:rm, Mbar=1.0, M=0.0, conf_level=DEFAULT_CI_MICRO)
+    sensitivity_honest_did(result::DIDResult; restriction=:rm, Mbar=1.0, M=0.0, conf_level=DEFAULT_CI_MICRO) -> HonestDiDResult
 
 Rambachan-Roth (2023) sensitivity analysis for a DiD event-study result. Runs
 the robust confidence set for every post-treatment period (target `l_vec = e_k`)
@@ -541,10 +545,10 @@ standard errors (with a warning).
     `base_period=:universal` if you want the sensitivity analysis and the pre-trend test to
     use the same pre-periods.
 
-# Example
+# Examples
 ```julia
 did = estimate_did(pd, :y, :treat)
-h = honest_did(did; restriction=:rm, Mbar=1.0)
+h = sensitivity_honest_did(did; restriction=:rm, Mbar=1.0)
 h.breakdown_value  # smallest Mbar that overturns significance
 ```
 """

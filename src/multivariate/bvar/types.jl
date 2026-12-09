@@ -58,8 +58,15 @@ BVARPosterior{T}(B_draws, Sigma_draws, n_draws, p, n, data, prior, sampler, varn
 
 Bayesian VAR forecast with posterior credible intervals.
 
-Fields: forecast (h×n), ci_lower (h×n), ci_upper (h×n), horizon, conf_level, point_estimate, varnames,
-_draws (optional raw posterior draws, n_draws×h×n; populated by `forecast(...; store_draws=true)`).
+# Fields
+- `forecast::Matrix{T}`: Point forecast matrix (`horizon × n`).
+- `ci_lower::Matrix{T}`: Lower credible interval bound (`horizon × n`).
+- `ci_upper::Matrix{T}`: Upper credible interval bound (`horizon × n`).
+- `horizon::Int`: Forecast horizon.
+- `conf_level::T`: Nominal credible interval level (e.g., `0.68`).
+- `point_estimate::Symbol`: Central tendency summary used (`:mean` or `:median`).
+- `varnames::Vector{String}`: Names of the forecasted variables.
+- `_draws::Union{Nothing,Array{T,3}}`: Optional raw posterior forecast draws (`n_draws × horizon × n`); populated when `forecast(...; store_draws=true)`.
 """
 struct BVARForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     forecast::Matrix{T}

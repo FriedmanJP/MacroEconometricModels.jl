@@ -128,6 +128,10 @@ covariance, followed by a PSD repair:
 This transform is a *statistical regularization* of a noisy draw covariance,
 not an estimator of the true covariance (Christiano, Trabandt & Walentin 2010;
 CMW use `bandwidth = 8, eta = 1`).
+
+# Keyword Arguments
+- `bandwidth::Int=8`: horizon-distance cutoff at and beyond which off-diagonal covariances are zeroed.
+- `eta::Real=1.0`: exponent on the triangular kernel weight `(1 - d / bandwidth)^eta`.
 """
 function ctw_covariance(V_bar::AbstractMatrix{T}, block_len::Int;
                         bandwidth::Int=8, eta::Real=1.0) where {T<:AbstractFloat}

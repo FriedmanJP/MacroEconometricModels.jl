@@ -307,8 +307,8 @@ comparisons. Weights reflect sample size and variance of treatment.
 - `cohort_j::Vector{Int}` — second cohort (or 0 for never-treated)
 - `overall_att::T` — weighted average = TWFE estimate
 
-# Reference
-Goodman-Bacon, A. (2021). *JoE* 225(2), 254-277.
+# References
+- Goodman-Bacon, A. (2021). *JoE* 225(2), 254-277.
 """
 struct BaconDecomposition{T<:AbstractFloat}
     estimates::Vector{T}

@@ -9,15 +9,25 @@
 
 
 """
-    dgp_gmm(rng; kind, beta, n, hetero, overid_k, invalid_k, pi1) -> NamedTuple
+    dgp_gmm(rng=Random.default_rng(); kind=:iv, beta=[1.0, 0.5], N=1000,
+            hetero=true, overid_k=2, invalid_k=0, pi1=1.0, seed=nothing) -> NamedTuple
 
-GMM DGP: heteroskedastic errors (`σᵢ = 0.5 + |x₁|`, so two-step weighting
-matters), `overid_k` instruments, `invalid_k` of them correlated with the
-error (J-test power arm), first-stage strength `pi1`. `kind ∈ :ols|:iv`.
-The invalid instruments are the LAST `invalid_k` (the overidentifying ones):
-contaminating the relevant first instrument instead lets the slope absorb the
-violation (θ̂ biased, J silent) — verified on seed 7 (J p ≈ 0.19) — so that
-variant belongs in-test, not here. Returns `(y, X, Z, beta, pi1)`.
+Simulate a linear OLS or overidentified IV/GMM dataset with optional heteroskedastic
+errors (``\\sigma_i = 0.5 + |x_{i1}|``) and optional invalid overidentifying instruments
+for Hansen J-test power evaluation.
+
+# Keyword Arguments
+- `kind::Symbol=:iv`: data-generating design (`:ols` or `:iv`).
+- `beta=[1.0, 0.5]`: true structural parameter vector.
+- `N::Int=1000`: number of cross-sectional observations.
+- `hetero::Bool=true`: if `true`, generate heteroskedastic error variances so two-step GMM weighting is efficient.
+- `overid_k::Int=2`: number of excluded instruments beyond the constant.
+- `invalid_k::Int=0`: number of trailing overidentifying instruments correlated with the structural error.
+- `pi1::Float64=1.0`: first-stage instrument relevance slope.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(y, X, Z, beta, pi1)`.
 """
 function dgp_gmm(rng::AbstractRNG=Random.default_rng(); kind::Symbol=:iv, beta=[1.0, 0.5],
                  N::Int=1000, hetero::Bool=true, overid_k::Int=2,
@@ -50,13 +60,23 @@ function dgp_gmm(rng::AbstractRNG=Random.default_rng(); kind::Symbol=:iv, beta=[
 end
 
 """
-    dgp_pce_draws(rng, ce_point; sd, corr, n_draws) -> NamedTuple
+    dgp_pce_draws([rng,] ce_point; sd=0.1, corr=0.0, n_draws=500, seed=nothing) -> NamedTuple
 
-Genuine sampling distribution around a point policy menu: independent
-Gaussian perturbations with known `sd` (scalar or per-element) and AR(1)
-`corr` along the horizon. Returns `(draws, point, sd)` for band
-width-scaling / coverage asserts. (Collapses to a point when `sd = 0` —
-the degenerate case the old factories hardcoded.)
+Generate a sampling distribution of policy-counterfactual draws around `ce_point` using
+Gaussian perturbations with optional AR(1) correlation along the horizon axis.
+
+# Arguments
+- `rng::AbstractRNG=Random.default_rng()`: optional random number generator.
+- `ce_point::AbstractArray`: baseline point estimate array.
+
+# Keyword Arguments
+- `sd=0.1`: perturbation standard deviation (scalar or array matching `size(ce_point)`).
+- `corr::Float64=0.0`: AR(1) correlation across the first axis (horizon).
+- `n_draws::Int=500`: number of Monte Carlo draws to generate.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(draws, point, sd)`.
 """
 function dgp_pce_draws(rng::AbstractRNG, ce_point::AbstractArray;
                        sd=0.1, corr::Float64=0.0, n_draws::Int=500,
@@ -82,11 +102,22 @@ dgp_pce_draws(ce_point::AbstractArray; kwargs...) =
     dgp_pce_draws(Random.default_rng(), ce_point; kwargs...)
 
 """
-    dgp_dsge_observed([rng,] y_clean; H, trends, seed) -> NamedTuple
+    dgp_dsge_observed([rng,] y_clean; H=nothing, trends=nothing, seed=nothing) -> NamedTuple
 
-DSGE observation equation: `y_obs = y_clean + trends + sqrt(H)⋅η`.
-Estimating a measurement-error variance the DGP does not contain is a
-misspecification — this helper keeps them matched. Returns `(y_obs, H)`.
+Construct noisy DSGE observables via ``y_{\\text{obs}} = y_{\\text{clean}} + \\text{trends} + \\sqrt{H}\\,\\eta``
+with matched measurement-error variances `H`.
+
+# Arguments
+- `rng::AbstractRNG=Random.default_rng()`: optional random number generator.
+- `y_clean::AbstractMatrix`: ``T \\times n`` noise-free model-implied observables.
+
+# Keyword Arguments
+- `H=nothing`: length-``n`` vector of measurement-error variances (defaults to zeros).
+- `trends=nothing`: ``T \\times n`` deterministic trend matrix added to `y_clean` (defaults to zeros).
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(y_obs, H)`.
 """
 function dgp_dsge_observed(rng::AbstractRNG, y_clean::AbstractMatrix;
                            H=nothing, trends=nothing,

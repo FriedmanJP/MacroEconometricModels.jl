@@ -59,23 +59,70 @@ government bonds in fixed net supply `B_supply` financed by a lump-sum tax `τ =
 # =============================================================================
 
 """
-    CTTwoAsset{T}
+    CTTwoAsset{T<:AbstractFloat}
+    CTTwoAsset(; sigma=2.0, rho=0.06, r_a=0.05, r_b=0.02, chi=2.0, w=1.0,
+               z=[0.8, 1.2], lambda=[0.5, 0.5], b_max=20.0, a_max=20.0,
+               Ib=40, Ia=40, cost=:quadratic, chi0=0.04383, chi1=0.48236,
+               chi2=0.40176, a_kink=0.0219, dmax=0.0, a_power=1.0, b_power=1.0,
+               tau=0.0, alpha=0.36, delta=0.05, Z=1.0, B_supply=1.0)
 
-Continuous-time two-asset model parameters.
-
-Household block: CRRA `sigma`, discount rate `rho`, illiquid and liquid returns `r_a > r_b`,
-wage `w`, lump-sum tax `tau`, the two-state Poisson income process, and the liquid/illiquid
-grids `[0, b_max]` (`Ib` points) and `[0, a_max]` (`Ia` points).
-
-Adjustment cost: `cost = :quadratic` uses `chi`; `cost = :kinked` uses the KMV
-`chi0·|d| + (chi1/2)(d/ā)²ā` with `ā = a + a_kink`.
-
-General-equilibrium block (used only by [`ct_two_asset_ge`](@ref) and
-[`ct_two_asset_mit`](@ref)): capital share `alpha`, depreciation `delta`, TFP `Z`, and the
-net supply of liquid government bonds `B_supply`.
+Continuous-time two-asset household and general-equilibrium model parameters.
 
 Solve stationary equilibrium directly via [`ct_two_asset_ge`](@ref) or
 [`solve`](@ref), or compose via [`Presets.kmv_two_asset`](@ref).
+
+# Fields
+- `sigma::T`: household CRRA risk aversion.
+- `rho::T`: household subjective discount rate.
+- `r_a::T`: return on the illiquid asset (`r_a > r_b`).
+- `r_b::T`: return on the liquid asset.
+- `chi::T`: quadratic adjustment-cost scale (`cost === :quadratic`).
+- `w::T`: wage rate.
+- `income::CTPoissonIncome{T}`: two-state Poisson labor-productivity process.
+- `b_max::T`: upper bound of the liquid asset grid `[0, b_max]`.
+- `a_max::T`: upper bound of the illiquid asset grid `[0, a_max]`.
+- `Ib::Int`: number of liquid asset grid points.
+- `Ia::Int`: number of illiquid asset grid points.
+- `cost::Symbol`: adjustment-cost family (`:quadratic` or `:kinked`).
+- `chi0::T`: linear kinked adjustment-cost parameter (`cost === :kinked`).
+- `chi1::T`: convex scale parameter of the kinked adjustment cost (`cost === :kinked`).
+- `chi2::T`: convex exponent parameter of the kinked adjustment cost (`cost === :kinked`).
+- `a_kink::T`: illiquid-asset regularization offset `ā = a + a_kink` (`cost === :kinked`).
+- `dmax::T`: maximum absolute deposit rate cap for numerical stability.
+- `a_power::T`: power-grid curvature exponent in `(0, 1]` for the illiquid grid (`1` is uniform).
+- `b_power::T`: power-grid curvature exponent in `(0, 1]` for the liquid grid (`1` is uniform).
+- `tau::T`: lump-sum fiscal tax.
+- `alpha::T`: capital share in the Cobb-Douglas production function (GE block).
+- `delta::T`: capital depreciation rate (GE block).
+- `Z::T`: aggregate TFP level (GE block).
+- `B_supply::T`: net supply of liquid government bonds (GE block).
+
+# Keyword Arguments
+- `sigma::Real=2.0`: CRRA risk aversion.
+- `rho::Real=0.06`: discount rate.
+- `r_a::Real=0.05`: illiquid asset return.
+- `r_b::Real=0.02`: liquid asset return.
+- `chi::Real=2.0`: quadratic adjustment-cost parameter.
+- `w::Real=1.0`: wage rate.
+- `z::AbstractVector=[0.8, 1.2]`: two-state labor productivity levels passed to [`CTPoissonIncome`](@ref).
+- `lambda::AbstractVector=[0.5, 0.5]`: two-state Poisson switching intensities passed to [`CTPoissonIncome`](@ref).
+- `b_max::Real=20.0`: upper liquid grid bound.
+- `a_max::Real=20.0`: upper illiquid grid bound.
+- `Ib::Int=40`: number of liquid grid points.
+- `Ia::Int=40`: number of illiquid grid points.
+- `cost::Symbol=:quadratic`: adjustment-cost family (`:quadratic` or `:kinked`).
+- `chi0::Real=0.04383`: linear kink parameter (`:kinked`).
+- `chi1::Real=0.48236`: convex scale parameter (`:kinked`).
+- `chi2::Real=0.40176`: convex exponent parameter (`:kinked`).
+- `a_kink::Real=0.0219`: illiquid regularization offset (`:kinked`).
+- `dmax::Real=0.0`: deposit rate cap (`<= 0` defaults to `a_max + b_max`).
+- `a_power::Real=1.0`: illiquid grid power exponent in `(0, 1]`.
+- `b_power::Real=1.0`: liquid grid power exponent in `(0, 1]`.
+- `tau::Real=0.0`: lump-sum tax.
+- `alpha::Real=0.36`: capital share (GE block).
+- `delta::Real=0.05`: depreciation rate (GE block).
+- `Z::Real=1.0`: aggregate TFP level (GE block).
+- `B_supply::Real=1.0`: net liquid bond supply (GE block).
 """
 struct CTTwoAsset{T<:AbstractFloat}
     sigma::T
@@ -204,17 +251,32 @@ Adjustment cost paid on a deposit `d` at illiquid holdings `a`.
 end
 
 """
-    CTTwoAssetSolution{T}
+    CTTwoAssetSolution{T<:AbstractFloat}
 
-Solution of a continuous-time two-asset model: value `V`, consumption `c`, deposit `d`,
-saving drifts `sb` (liquid) and `sa` (illiquid) — all `Ib×Ia×2` — the stationary joint
-density `g`, aggregate liquid `B` and illiquid `A` holdings, the sparse generator `gen`, and
-convergence flags.
+Stationary partial-equilibrium solution of a continuous-time two-asset household model.
 
 `hjb_converged` is `true` only when **both** the HJB and the stationary KFE converged;
 `kfe_residual` reports the true stationarity residual `‖Aᵀg‖_∞` and `hjb_iterations` the
 number of implicit HJB steps taken, so a non-converged solve is diagnosable rather than
 silent.
+
+# Fields
+- `b::Vector{T}`: liquid asset grid (`Ib` points).
+- `a::Vector{T}`: illiquid asset grid (`Ia` points).
+- `V::Array{T,3}`: value function on `(b, a, z)` (`Ib × Ia × 2`).
+- `c::Array{T,3}`: consumption policy (`Ib × Ia × 2`).
+- `d::Array{T,3}`: illiquid deposit/withdrawal policy (`Ib × Ia × 2`).
+- `sb::Array{T,3}`: liquid asset saving drift (`Ib × Ia × 2`).
+- `sa::Array{T,3}`: illiquid asset saving drift (`Ib × Ia × 2`).
+- `g::Array{T,3}`: stationary joint density (`Ib × Ia × 2`).
+- `B::T`: aggregate liquid wealth holdings.
+- `A::T`: aggregate illiquid wealth holdings.
+- `gen::SparseMatrixCSC{T,Int}`: sparse infinitesimal generator (`2·Ib·Ia × 2·Ib·Ia`).
+- `hjb_converged::Bool`: combined HJB and KFE convergence flag.
+- `kfe_residual::T`: stationarity residual `‖Aᵀg‖_∞` (keyword default `T(NaN)`).
+- `hjb_iterations::Int`: number of implicit HJB iterations performed (keyword default `0`).
+- `bdelta::Vector{T}`: quadrature weights along the liquid grid `b`.
+- `adelta::Vector{T}`: quadrature weights along the illiquid grid `a`.
 """
 struct CTTwoAssetSolution{T<:AbstractFloat}
     b::Vector{T}
@@ -504,6 +566,13 @@ aggregate liquid (`B`) and illiquid (`A`) holdings, and the generator.
 Pass `V_init` (an `Ib×Ia×2` array, e.g. the value function from a nearby price vector) to
 warm-start the HJB. The general-equilibrium loop uses this to cut the cost of re-solving the
 household block at each candidate price.
+
+# Keyword Arguments
+- `max_iter::Int=200`: maximum number of implicit HJB iterations.
+- `tol::Real=1e-6`: sup-norm convergence tolerance on successive value iterates.
+- `Delta::Real=1000.0`: implicit HJB time step size.
+- `check_stationarity::Bool=true`: run [`ct_two_asset_stationarity`](@ref) before solving and warn on excessive illiquid ceiling mass afterward.
+- `V_init::Union{Nothing,AbstractArray}=nothing`: optional `Ib × Ia × 2` initial value function for warm starting.
 """
 function ct_two_asset_solve(m::CTTwoAsset{T}; max_iter::Int=200, tol::Real=1e-6,
                              Delta::Real=1000.0,
@@ -755,13 +824,13 @@ specification. With `V_a/V_b ≥ 0` the largest withdrawal is the one at `V_a/V_
   (KMV) parameterization, so a **larger** `χ₁` is more stationary, not less. Once
   `dmax` binds the cap is a constant again, which re-imposes `a* = dmax/r_a`.
 
-Returns
+# Keyword Arguments
+- `margin::Real=T(0.9)`: safety factor in `(0, 1]` requiring `a_max <= margin * a*` under `:quadratic` adjustment costs.
+- `max_ceiling_mass::Union{Nothing,Real}=nothing`: optional upper threshold on illiquid ceiling mass (requires `solution`; defaults to `0.05` when `solution` is supplied).
+- `solution::Union{Nothing,CTTwoAssetSolution}=nothing`: optional solved stationary distribution evaluated for ceiling-mass pile-up.
 
-- `ok` — the illiquid distribution is bounded on this grid;
-- `bound` — the quantity compared against: `a*` for `:quadratic`, the maximum withdrawal
-  rate for `:kinked`;
-- `a_star` — the illiquid level above which the drift is divergent (`Inf` when none);
-- `message` — a diagnosis naming the failing margin.
+# Returns
+- `NamedTuple` with fields `ok`, `bound` (`a*` for `:quadratic`, maximum withdrawal rate for `:kinked`), `a_star` (divergence threshold, or `Inf`), `message`, and `ceiling_mass`.
 
 # Caveat
 A failing check implies a grid artifact, but a *passing* check does not guarantee a small
@@ -861,20 +930,29 @@ end
 # =============================================================================
 
 """
-    CTTwoAssetGE{T}
+    CTTwoAssetGE{T<:AbstractFloat}
 
 Stationary general equilibrium of the continuous-time two-asset economy.
 
-Fields: equilibrium prices `r_a`, `r_b`, `w` and the lump-sum tax `tau`; the aggregate
-capital stock `K` (= illiquid wealth), liquid bond holdings `B`, effective labor `L` and
-output `Y`; the underlying household `solution`; the two market-clearing residuals
-`resid_illiquid = A − K` and `resid_liquid = B − B_supply`; and
-`markets_cleared` / `converged` / `iterations`.
+The two convergence flags are reported **separately** on purpose: `markets_cleared` is
+`true` when both residuals are within `tol`, whereas `converged` additionally requires that
+the inner household HJB/KFE block converged.
 
-The two flags are reported **separately** on purpose. `markets_cleared` is `true` when both
-residuals are within `tol`; `converged` additionally requires that the household block itself
-converged. Market clearing can succeed while the inner HJB does not, and collapsing the two
-would hide which of them failed.
+# Fields
+- `r_a::T`: equilibrium illiquid return.
+- `r_b::T`: equilibrium liquid return.
+- `w::T`: equilibrium wage rate.
+- `tau::T`: equilibrium lump-sum fiscal tax.
+- `K::T`: aggregate capital stock (illiquid wealth).
+- `B::T`: aggregate liquid bond holdings.
+- `L::T`: aggregate effective labor supply.
+- `Y::T`: aggregate output.
+- `solution::CTTwoAssetSolution{T}`: underlying partial-equilibrium household solution.
+- `resid_illiquid::T`: illiquid market-clearing residual `A - K`.
+- `resid_liquid::T`: liquid market-clearing residual `B - B_supply`.
+- `markets_cleared::Bool`: whether both asset market residuals satisfy the tolerance.
+- `converged::Bool`: whether markets cleared and the household HJB/KFE converged.
+- `iterations::Int`: number of outer GE iterations performed.
 """
 struct CTTwoAssetGE{T<:AbstractFloat}
     r_a::T
@@ -1033,12 +1111,21 @@ end
 # =============================================================================
 
 """
-    CTTwoAssetTransition{T}
+    CTTwoAssetTransition{T<:AbstractFloat}
 
 Deterministic transition of the two-asset economy after an unanticipated aggregate shock.
-All fields are length-`(N+1)` series on the time grid `t`: TFP `Z`, capital `K`, illiquid
-and liquid returns `r_a`, `r_b`, wage `w`, aggregate liquid holdings `B`, and aggregate
-consumption `C`.
+
+# Fields
+- `t::Vector{T}`: length-`(N+1)` time grid.
+- `Z::Vector{T}`: aggregate TFP path along `t`.
+- `K::Vector{T}`: aggregate capital path along `t`.
+- `r_a::Vector{T}`: illiquid asset return path along `t`.
+- `r_b::Vector{T}`: liquid asset return path along `t`.
+- `w::Vector{T}`: wage path along `t`.
+- `B::Vector{T}`: aggregate liquid bond holdings path along `t`.
+- `C::Vector{T}`: aggregate consumption path along `t`.
+- `converged::Bool`: whether the joint shooting iteration converged.
+- `iterations::Int`: number of shooting iterations performed.
 """
 struct CTTwoAssetTransition{T<:AbstractFloat}
     t::Vector{T}

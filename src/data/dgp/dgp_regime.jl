@@ -10,15 +10,36 @@
 
 
 """
-    dgp_regime_switching(rng; kind, T, burn, kwargs...) -> NamedTuple
+    dgp_regime_switching(rng=Random.default_rng(); kind=:ms, T=600, burn=100,
+                         mu=(-1.0, 3.0), phi=0.4, sigma=0.6,
+                         P=[0.9 0.1; 0.15 0.85], phi_lo=0.8, phi_hi=0.3,
+                         c=0.0, d=1, gamma=3.0, c_lo=0.0, c_hi=0.0,
+                         seed=nothing) -> NamedTuple
 
-- `:ms`: mean-switching MS-AR(1) `(y−μ_s) = φ(y_{−1}−μ_{s_{−1}}) + σε`
-  (promoted from `test_markov_switching.jl::_sim_ms_ar1`); returns `(y, s)`.
-- `:setar`: `y_t = φ_lo y_{t-1} + e` if `y_{t-d} ≤ c` else `φ_hi y_{t-1} + e`;
-  returns `(y, regime)`.
-- `:lstar`: logistic `G(y_{t-d}; γ, c)` blending `(φ_lo, c_lo)` / `(φ_hi, c_hi)`;
-  returns `(y, G)`.
-- `:estr`: symmetric `G = 1 − exp(−γ(y_{t-d} − c)²)`; returns `(y, G)`.
+Simulate a univariate nonlinear regime-switching process returning the series and true
+latent state or smooth transition weights:
+
+- `:ms`: two-state mean-switching MS-AR(1) returning `(y, s, mu, phi, P)`.
+- `:setar`: self-exciting threshold AR(1) returning `(y, regime, phi_lo, phi_hi, c)`.
+- `:lstar`: logistic STAR(1) returning `(y, G, phi_lo, phi_hi, gamma, c)`.
+- `:estr`: exponential STAR(1) returning `(y, G, phi_lo, phi_hi, gamma, c)`.
+
+# Keyword Arguments
+- `kind::Symbol=:ms`: model family (`:ms`, `:setar`, `:lstar`, or `:estr`).
+- `T::Int=600`: retained sample length after burn-in.
+- `burn::Int=100`: number of burn-in observations discarded.
+- `mu=(-1.0, 3.0)`: tuple of state means for `:ms`.
+- `phi::Float64=0.4`: AR(1) persistence for `:ms`.
+- `sigma::Float64=0.6`: innovation standard deviation across all model kinds.
+- `P=[0.9 0.1; 0.15 0.85]`: ``2 \\times 2`` Markov transition probability matrix for `:ms`.
+- `phi_lo::Float64=0.8`: lower-regime AR(1) slope for `:setar`, `:lstar`, and `:estr`.
+- `phi_hi::Float64=0.3`: upper-regime AR(1) slope for `:setar`, `:lstar`, and `:estr`.
+- `c::Float64=0.0`: threshold location parameter.
+- `d::Int=1`: delay lag for the threshold variable ``y_{t-d}``.
+- `gamma::Float64=3.0`: transition smoothness parameter for `:lstar` and `:estr`.
+- `c_lo::Float64=0.0`: lower-regime intercept for `:lstar` and `:estr`.
+- `c_hi::Float64=0.0`: upper-regime intercept for `:lstar` and `:estr`.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
 """
 function dgp_regime_switching(rng::AbstractRNG=Random.default_rng(); kind::Symbol=:ms, T::Int=600,
                               burn::Int=100, mu=(-1.0, 3.0), phi::Float64=0.4,

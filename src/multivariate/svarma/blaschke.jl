@@ -255,8 +255,11 @@ complex-conjugate pair ``(\\lambda, \\bar{\\lambda}) \\mapsto (\\lambda^{-1}, \\
 while maintaining exact degree ``\\le q`` and real coefficients. The first element
 corresponds to the unmodified input `(Theta, C)`.
 
-Returns a `Vector` of `NamedTuple`s with fields
-`(Theta, C, Sigma, regime, n_nonfundamental, eigenvalues, gmr_region)`.
+# Keyword Arguments
+- `tol::Real=1e-8`: tolerance for detecting unit-circle MA eigenvalues and grouping real/conjugate roots.
+
+# Returns
+- `Vector{NamedTuple}`: each element contains `(Theta, C, Sigma, regime, n_nonfundamental, eigenvalues, gmr_region)`.
 """
 function blaschke_representations(Theta, C=nothing; tol::Real=1e-8)
     n = _svarma_resolve_theta_n(Theta, C)
@@ -454,6 +457,20 @@ Construct an `SVARMAModel{T}` accepting `Phi` and `Theta` as `Array{<:Real,3}`,
 computes MA companion eigenvalues, `regime`, `gmr_region`, and (when `shocks === nothing`
 and `Theta` has no unit roots with nonsingular `C`) recovers `shocks` via
 [`ssvarma_filter_shocks`](@ref).
+
+# Keyword Arguments
+- `mu::Union{Nothing,AbstractVector}=nothing`: intercept vector of length `n` (defaults to zeros).
+- `shocks::Union{Nothing,AbstractMatrix}=nothing`: precomputed structural shocks matrix (`T_eff × n`); computed automatically when `nothing`.
+- `distributions::Union{Nothing,AbstractVector{Symbol}}=nothing`: marginal shock distribution symbols for each variable.
+- `dist_params::Union{Nothing,AbstractVector}=nothing`: marginal shock distribution parameter vectors.
+- `loglik::Real=T(NaN)`: total log-likelihood value.
+- `aic::Real=T(NaN)`: Akaike information criterion.
+- `bic::Real=T(NaN)`: Bayesian information criterion.
+- `varnames::Union{Nothing,AbstractVector{<:AbstractString}}=nothing`: variable names of length `n`.
+- `shock_names::Union{Nothing,AbstractVector{<:AbstractString}}=nothing`: structural shock names of length `n`.
+- `converged::Bool=true`: optimization convergence indicator.
+- `method::Symbol=:manual`: construction or estimation method tag.
+- `tol::Real=1e-8`: tolerance for unit-circle eigenvalue detection and Schur shock filtering.
 """
 function SVARMAModel{T}(
     Y::AbstractMatrix,

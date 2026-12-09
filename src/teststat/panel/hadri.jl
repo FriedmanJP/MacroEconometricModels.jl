@@ -22,7 +22,7 @@ References:
 # =============================================================================
 
 """
-    hadri_test(X::AbstractMatrix{T}; deterministic=:constant, hetero=true,
+    test_hadri(X::AbstractMatrix{T}; trend=:constant, hetero=true,
                cs_demean=false) -> HadriResult{T}
 
 Hadri (2000) LM panel stationarity test. `X` is `T×N`; a `PanelData` method is
@@ -36,14 +36,14 @@ its own `σ̂ᵢ²`; otherwise a pooled `σ̂²` is used. Standardize
 `(1/15, 11/6300)` (`:trend`). **Very positive `Z` rejects H0 (stationarity).**
 
 # Keyword Arguments
-- `deterministic`: `:constant` (default) or `:trend`
-- `hetero`: per-unit `σ̂ᵢ²` (default, robust to variance heterogeneity) vs. pooled
-- `cs_demean`: subtract the cross-sectional mean at each `t` (crude CSD mitigation)
+- `trend::Symbol=:constant`: Deterministic specification (`:constant` or `:trend`)
+- `hetero::Bool=true`: Per-unit `σ̂ᵢ²` (robust to variance heterogeneity) vs. pooled variance
+- `cs_demean::Bool=false`: Subtract the cross-sectional mean at each `t` (crude CSD mitigation)
 
-# Example
+# Examples
 ```julia
 X = cumsum(randn(60, 20); dims=1)    # random-walk (non-stationary) panel
-result = hadri_test(X; deterministic=:constant)
+result = test_hadri(X; trend=:constant)
 result.pvalue          # small ⇒ reject stationarity (evidence of a unit root)
 ```
 

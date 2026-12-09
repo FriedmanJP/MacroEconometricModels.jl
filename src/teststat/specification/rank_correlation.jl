@@ -153,17 +153,19 @@ end
     test_cor(x, y; method=:pearson, alpha=0.05, conf_level=nothing) -> CorTestResult
 
 Test the null of no association (`H₀: coefficient = 0`) between paired series `x`
-and `y`. `method` ∈ {`:pearson`, `:spearman`, `:kendall`}.
+and `y`.
 
-- `:pearson` — Pearson `r`; `t = r√((n−2)/(1−r²)) ~ t(n−2)`; Fisher-z CI at
-  `conf_level` (defaults to `1 - alpha`).
-- `:spearman` — Pearson on ranks; `S = (1−ρ)(n³−n)/6`; `t(n−2)` approximation
-  (matches R `exact=FALSE`).
-- `:kendall` — τ_a and τ_b via the `O(n log n)` merge-sort concordance counter;
-  exact null for small tie-free `n`, else the tie-adjusted normal approximation.
+# Arguments
+- `x::AbstractVector{<:Real}`: First numeric sample
+- `y::AbstractVector{<:Real}`: Second numeric sample (same length as `x`)
 
-Returns a [`CorTestResult`](@ref). See also [`test_equality`](@ref) for the
-by-group equality battery.
+# Keyword Arguments
+- `method::Symbol=:pearson`: Association measure — `:pearson` (Pearson `r`; `t = r√((n−2)/(1−r²)) ~ t(n−2)` with Fisher-z CI), `:spearman` (Spearman rank correlation `ρ`; `S = (1−ρ)(n³−n)/6` with `t(n−2)` approximation), or `:kendall` (Kendall `τ_a`/`τ_b` via `O(n log n)` merge-sort concordance counting with exact small-sample null or tie-adjusted normal approximation)
+- `alpha::Real=0.05`: Nominal significance level used to derive the default Fisher-z confidence level (`1 - alpha`) when `conf_level === nothing`
+- `conf_level::Union{Nothing,Real}=nothing`: Explicit confidence level in `(0, 1)` for the Pearson Fisher-z confidence interval (overrides `1 - alpha` when provided)
+
+# Returns
+- `CorTestResult{T}`: Association estimate, test statistic, two-sided p-value, and confidence interval. See also [`test_equality`](@ref).
 
 # Examples
 ```julia

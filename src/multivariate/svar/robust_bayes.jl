@@ -115,7 +115,12 @@ function _gk_phi_length(restrictions::SVARRestrictions, horizon::Int)
 end
 
 """
-    identified_set_bounds(model, restrictions, H; solver=:draws, n_draws=1000, rng)
+    identified_set_bounds(model::VARModel, restrictions::SVARRestrictions, horizon::Int;
+                          solver::Symbol=:draws, n_draws::Int=1000,
+                          rng::AbstractRNG=Random.default_rng(),
+                          seed::Union{Integer,Nothing}=nothing,
+                          n_starts::Int=4, n_rotations::Int=200,
+                          threaded::Bool=true) -> Tuple{Array{T,3},Array{T,3}}
 
 Identified-set envelope `[ℓ, u]` of each IRF entry over admissible `Q ∈ O(n)`.
 
@@ -125,8 +130,17 @@ the restrictions: one-shock `n = 2` uses the Gafarov–Meier–Montiel Olea (201
 closed form (no NLopt); larger systems use NLopt on sphere coordinates
 (Giacomini–Kitagawa 2021, Algorithm 1).
 
-Returns `(lower, upper)` arrays of size `(H, n, n)`. Throws
-[`IdentificationError`](@ref) when the identified set is empty.
+# Keyword Arguments
+- `solver::Symbol=:draws`: bound-computation method (`:draws` or `:optimize`).
+- `n_draws::Int=1000`: number of admissible rotation draws for `solver=:draws`.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for rotation draws and optimizer starts.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+- `n_starts::Int=4`: number of multi-start initializations for nonlinear optimization (`solver=:optimize`, ``n > 2``).
+- `n_rotations::Int=200`: number of candidate rotations drawn to seed feasible starting points for `solver=:optimize`.
+- `threaded::Bool=true`: enable multithreaded evaluation of draw-based bounds.
+
+# Returns
+- `(lower, upper)`: arrays of size `(horizon, n, n)`. Throws [`IdentificationError`](@ref) when the identified set is empty.
 """
 function identified_set_bounds(model::VARModel{T}, restrictions::SVARRestrictions, horizon::Int;
                                solver::Symbol=:draws, n_draws::Int=1000,
@@ -758,15 +772,30 @@ function _gk_informativeness(single_lo::Array{T,3}, single_hi::Array{T,3},
 end
 
 """
-    identify_robust_bayes(post, restrictions, H; level=0.68, solver=:optimize, n_draws=200, rng)
+    identify_robust_bayes(post::BVARPosterior, restrictions::SVARRestrictions, horizon::Int;
+                          shock_names=nothing, conf_level::Real=DEFAULT_CI_MACRO,
+                          solver::Symbol=:optimize, n_draws::Int=200, n_rotations::Int=100,
+                          rng::AbstractRNG=Random.default_rng(),
+                          seed::Union{Integer,Nothing}=nothing,
+                          data=nothing) -> RobustBayesSVARResult
 
 Giacomini–Kitagawa (2021) robust Bayes for a set-identified SVAR.
 
 Computes identified-set bounds at each posterior draw of `(B, Σ)`, the set of
-posterior means, a robust credible region (smallest interval containing `level`
+posterior means, a robust credible region (smallest interval containing `conf_level`
 of the draws' sets), the Haar single-prior interval from
 [`identify_arias_bayesian`](@ref), the prior-informativeness diagnostic, and
 `Π(∅)`.
+
+# Keyword Arguments
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: optional length-`n` vector of structural shock labels.
+- `conf_level::Real=DEFAULT_CI_MACRO`: target credible level (default `0.68`) for the robust credible region.
+- `solver::Symbol=:optimize`: identified-set solver passed to [`identified_set_bounds`](@ref) (`:optimize` or `:draws`).
+- `n_draws::Int=200`: number of admissible rotation draws per reduced-form posterior draw when `solver=:draws`.
+- `n_rotations::Int=100`: number of candidate rotations per posterior draw for feasible initialization and Haar prior comparison.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+- `data::Union{Nothing,AbstractMatrix}=nothing`: optional data matrix overriding `post.data` when evaluating narrative restrictions.
 """
 function identify_robust_bayes(
     post::BVARPosterior, restrictions::SVARRestrictions, horizon::Int;

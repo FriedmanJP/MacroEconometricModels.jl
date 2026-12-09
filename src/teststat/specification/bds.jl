@@ -215,17 +215,17 @@ reported per `(m, ε)` cell. Large `|w_m|` rejects iid.
 # Arguments
 - `y`: the series (raw vector, or supply a fitted model to test its residuals).
 
-# Keyword arguments
-- `m`: embedding dimensions (default `2:6`). Values `m ≥ T` are dropped.
-- `eps_frac`: threshold multiplier(s) of the sample sd; `ε = eps_frac · std(y)`.
-  Pass a `Real` (default `0.7`) or a vector (e.g. `[0.5, 1.0, 1.5, 2.0]`) for a
+# Keyword Arguments
+- `m=2:6`: embedding dimensions. Values `m ≥ T` are dropped.
+- `eps_frac::Union{Real,AbstractVector{<:Real}}=0.7`: threshold multiplier(s) of the sample sd; `ε = eps_frac · std(y)`.
+  Pass a `Real` or a vector (e.g. `[0.5, 1.0, 1.5, 2.0]`) for a
   multi-`ε` table.
-- `n_boot`: number of permutation replications for an iid-null p-value
-  (default `0` = asymptotic only; use `≥ 500` when requested). Each replication
+- `n_boot::Int=0`: number of permutation replications for an iid-null p-value
+  (`0` = asymptotic only; use `≥ 500` when requested). Each replication
   permutes `y` (destroying dependence under H₀) and recomputes `w_m`; the
   bootstrap p-value is the fraction of `|w*| ≥ |w_obs|`.
-- `seed`: optional integer seed for the permutation bootstrap.
-- `rng`: random number generator (default `Random.default_rng()`).
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed for the permutation bootstrap.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator.
 
 A small-sample warning is emitted when `T < 200` (the asymptotic N(0,1) is then
 unreliable — prefer `n_boot`).
@@ -236,7 +236,7 @@ For `AbstractARIMAModel` the raw residuals are tested. For volatility models
 running BDS on raw returns would merely re-detect the volatility clustering the
 model already removed.
 
-# Example
+# Examples
 ```julia
 r = test_bds(randn(500))
 r = test_bds(estimate_garch(returns, 1, 1))   # post-GARCH adequacy check

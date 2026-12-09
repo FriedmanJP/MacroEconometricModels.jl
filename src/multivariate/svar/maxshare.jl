@@ -76,8 +76,9 @@ end
 # =============================================================================
 
 """
-    identify_max_share(model; target, horizons=0:20, band=nothing,
-                       cumulative=false, n_shocks=1, previous=nothing) -> MaxShareResult
+    identify_max_share(model::VARModel; target, horizons=nothing, band=nothing,
+                       cumulative::Bool=false, n_shocks::Int=1, previous=nothing,
+                       n_quad::Int=32, shock_names=nothing) -> MaxShareResult
 
 Identify the shock (or `n_shocks` shocks) that maximises the forecast-error
 variance of `target` over `horizons`, or the spectral mass of `target` on
@@ -98,6 +99,16 @@ the maximisation to the orthogonal complement — the Barsky–Sims news-shock
 construction after a surprise-TFP column. Sign-normalise so the target impact
 is positive. Complete `Q` with an orthogonal complement; remaining columns are
 unidentified.
+
+# Keyword Arguments
+- `target::Union{Int,AbstractString}`: index or name of the target variable whose variance share is maximized.
+- `horizons::Union{Nothing,UnitRange{Int},AbstractVector{<:Integer}}=nothing`: forecast horizons in the time domain (defaults to `0:20` when `band === nothing`).
+- `band::Union{Nothing,Tuple{<:Real,<:Real}}=nothing`: frequency band `(ω₁, ω₂)` for spectral max-share identification (mutually exclusive with `horizons`).
+- `cumulative::Bool=false`: when `true`, maximize the variance share of the cumulative response rather than the level response at each horizon.
+- `n_shocks::Int=1`: number of orthogonal shocks to identify sequentially as leading eigenvectors of `S`.
+- `previous::Union{Nothing,AbstractVector,AbstractMatrix}=nothing`: previously identified rotation column(s) to project out of the search space.
+- `n_quad::Int=32`: number of Gauss–Legendre quadrature nodes used for frequency-domain integration on `band`.
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: optional length-`n` vector of structural shock names.
 """
 function identify_max_share(model::VARModel{T};
                            target::Union{Int,AbstractString},

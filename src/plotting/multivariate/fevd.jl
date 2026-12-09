@@ -127,7 +127,15 @@ end
 
 Plot LP-FEVD (Gorodnichenko & Lee 2019).
 
-`f.proportions` and `f.bias_corrected` are n_vars × n_shocks × H.
+`f.proportions` and `f.bias_corrected` are `n_vars × n_shocks × H`.
+
+# Keyword Arguments
+- `var::Union{Int,String,Nothing}=nothing`: optional single response variable selector (`nothing` plots all).
+- `bias_corrected::Bool=true`: when `true` and `f.bias_correction` is available, plot
+  bias-corrected variance shares (`f.bias_corrected`) instead of raw `f.proportions`.
+- `ncols::Int=0`: panel grid column count (`0` for automatic layout).
+- `title::String=""`: optional figure title override.
+- `save_path::Union{String,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
 """
 function plot_result(f::LPFEVD{T};
                      var::Union{Int,String,Nothing}=nothing,

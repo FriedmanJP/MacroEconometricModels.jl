@@ -16,6 +16,13 @@ market-clearing boilerplate).
 
 Canonical competitive Cobb–Douglas production block mapping `(K, Z)` (or
 `(K, L, Z)` when `endogenous_labor=true`) to factor prices and output `(r, w, Y)`.
+
+# Keyword Arguments
+- `alpha::Real=0.36`: capital income share in Cobb–Douglas production.
+- `delta::Real=0.025`: per-period capital depreciation rate.
+- `L::Real=1.0`: fixed aggregate labor supply used when `endogenous_labor=false`.
+- `endogenous_labor::Bool=false`: treat aggregate labor `L` as a time-varying input instead of fixed `L_bar`.
+- `name::Symbol=:firms`: block identifier in the composed [`Economy`](@ref).
 """
 function cobb_douglas_firm_block(; alpha::Real=0.36, delta::Real=0.025,
                                  L::Real=1.0, endogenous_labor::Bool=false,
@@ -52,7 +59,15 @@ end
     two_asset_firm_block(; alpha=0.36, delta=0.025, L=1.0, B_supply=2.0,
                            name=:firms) -> EquationBlock
 
-Competitive production + liquid government bond tax block for two-asset economies.
+Competitive Cobb–Douglas production and liquid government-bond fiscal block
+mapping `(K, r_b, Z)` to `(r_a, w, Y, tau)` for two-asset economies.
+
+# Keyword Arguments
+- `alpha::Real=0.36`: capital income share.
+- `delta::Real=0.025`: capital depreciation rate.
+- `L::Real=1.0`: fixed aggregate labor supply.
+- `B_supply::Real=2.0`: net supply of liquid government bonds financed by lump-sum taxes `tau = r_b * B_supply`.
+- `name::Symbol=:firms`: block identifier in the composed [`Economy`](@ref).
 """
 function two_asset_firm_block(; alpha::Real=0.36, delta::Real=0.025,
                               L::Real=1.0, B_supply::Real=2.0,
@@ -76,8 +91,12 @@ end
 """
     asset_market_block(; endogenous_labor=false, name=:asset_market) -> EquationBlock
 
-Market-clearing residual block `asset_mkt = A - K` (and `labor_mkt = L_s - L`
+Market-clearing residual block defining `asset_mkt = A - K` (and `labor_mkt = L_s - L`
 when `endogenous_labor=true`).
+
+# Keyword Arguments
+- `endogenous_labor::Bool=false`: include the labor-market clearing residual `labor_mkt = L_s - L`.
+- `name::Symbol=:asset_market`: block identifier in the composed [`Economy`](@ref).
 """
 function asset_market_block(; endogenous_labor::Bool=false, name::Symbol=:asset_market)
     if endogenous_labor
@@ -104,7 +123,12 @@ end
 """
     bond_market_block(; B_supply=0.0, name=:bond_market) -> EquationBlock
 
-Pure-exchange bond market-clearing residual block `bond_mkt = A - B_supply`.
+Pure-exchange risk-free bond market-clearing residual block defining
+`bond_mkt = A - B_supply`.
+
+# Keyword Arguments
+- `B_supply::Real=0.0`: net supply of risk-free bonds (`0.0` for Huggett pure exchange).
+- `name::Symbol=:bond_market`: block identifier in the composed [`Economy`](@ref).
 """
 function bond_market_block(; B_supply::Real=0.0, name::Symbol=:bond_market)
     return EquationBlock(
@@ -120,8 +144,12 @@ end
 """
     two_asset_market_block(; B_supply=2.0, name=:markets) -> EquationBlock
 
-Simultaneous illiquid-capital (`A - K`) and liquid-bond (`B - B_supply`)
-market-clearing residual block.
+Simultaneous illiquid-capital (`asset_mkt = A - K`) and liquid-bond
+(`bond_mkt = B - B_supply`) market-clearing residual block.
+
+# Keyword Arguments
+- `B_supply::Real=2.0`: net supply of liquid government bonds.
+- `name::Symbol=:markets`: block identifier in the composed [`Economy`](@ref).
 """
 function two_asset_market_block(; B_supply::Real=2.0, name::Symbol=:markets)
     return EquationBlock(
@@ -140,8 +168,12 @@ end
 """
     kt_wage_clearing_block(; phi=2.400, name=:labor_market) -> EquationBlock
 
-Representative Hansen–Rogerson labor-market clearing block `wage_mkt = w - phi * C`
-for the Khan & Thomas (2008) heterogeneous-plant economy.
+Representative Hansen–Rogerson labor-market clearing block defining
+`wage_mkt = w - phi * C` for the Khan & Thomas (2008) heterogeneous-plant economy.
+
+# Keyword Arguments
+- `phi::Real=2.400`: marginal disutility of labor parameter in the Hansen–Rogerson preference specification.
+- `name::Symbol=:labor_market`: block identifier in the composed [`Economy`](@ref).
 """
 function kt_wage_clearing_block(; phi::Real=2.400, name::Symbol=:labor_market)
     return EquationBlock(
@@ -157,8 +189,13 @@ end
 """
     credit_market_block(; alpha=0.36, name=:credit_market) -> EquationBlock
 
-Credit-market clearing residual block `credit_mkt = L - (alpha * Z / rk)^(1 / (1 - alpha))`
-for heterogeneous intermediary economies (Jamilov & Monacelli 2026).
+Credit-market clearing residual block defining
+`credit_mkt = L - (alpha * Z / rk)^(1 / (1 - alpha))` for heterogeneous
+intermediary economies (Jamilov & Monacelli 2026).
+
+# Keyword Arguments
+- `alpha::Real=0.36`: capital share determining aggregate credit demand from firms.
+- `name::Symbol=:credit_market`: block identifier in the composed [`Economy`](@ref).
 """
 function credit_market_block(; alpha::Real=0.36, name::Symbol=:credit_market)
     return EquationBlock(

@@ -10,10 +10,21 @@ Propensity Score LP (Angrist et al. 2018).
 
 
 """
-    estimate_propensity_score(treatment::AbstractVector{Bool}, X::AbstractMatrix{T};
+    estimate_propensity_score(treatment::AbstractVector, X::AbstractMatrix{T};
                               method::Symbol=:logit) -> Vector{T}
 
-Estimate propensity scores P(D=1|X) via logit or probit.
+Estimate binary treatment propensity scores ``P(D_t = 1 \\mid X_t)`` via Newton–Raphson
+maximum likelihood under a logit or probit link.
+
+# Arguments
+- `treatment::AbstractVector`: Binary treatment indicator vector (`Bool` or integer `0`/`1`).
+- `X::AbstractMatrix{T}`: Covariate matrix (`T_obs × k`) predicting treatment assignment.
+
+# Keyword Arguments
+- `method::Symbol=:logit`: Binary choice link function (`:logit` or `:probit`).
+
+# Returns
+- `Vector{T}`: Estimated propensity scores clamped to `[1e-10, 1 - 1e-10]`.
 """
 function estimate_propensity_score(treatment::AbstractVector{Bool}, X::AbstractMatrix{T};
                                    method::Symbol=:logit) where {T<:AbstractFloat}
@@ -56,9 +67,22 @@ estimate_propensity_score(treatment::AbstractVector{<:Integer}, X::AbstractMatri
 
 """
     inverse_propensity_weights(treatment::AbstractVector{Bool}, propensity::AbstractVector{T};
-                               trimming::Tuple{T,T}=(T(0.01), T(0.99)), normalize::Bool=true) -> Vector{T}
+                               trimming::Tuple{T,T}=(T(0.01), T(0.99)),
+                               normalize::Bool=true) -> Vector{T}
 
-Compute IPW weights with optional trimming.
+Compute inverse propensity score weights (IPW) for treated and control observations with
+optional propensity trimming and within-group Hajek normalization.
+
+# Arguments
+- `treatment::AbstractVector{Bool}`: Binary treatment indicator vector.
+- `propensity::AbstractVector{T}`: Estimated treatment propensity scores.
+
+# Keyword Arguments
+- `trimming::Tuple{T,T}=(T(0.01), T(0.99))`: Lower and upper bounds used to clamp extreme propensity scores.
+- `normalize::Bool=true`: Rescale weights within treated and control groups so group weights sum to group counts.
+
+# Returns
+- `Vector{T}`: Inverse propensity weight vector of length `length(treatment)`.
 """
 function inverse_propensity_weights(treatment::AbstractVector{Bool}, propensity::AbstractVector{T};
                                     trimming::Tuple{T,T}=(T(0.01), T(0.99)),
@@ -79,9 +103,32 @@ end
 
 """
     estimate_propensity_lp(Y::AbstractMatrix{T}, treatment::AbstractVector{Bool},
-                           covariates::AbstractMatrix{T}, horizon::Int; ...) -> PropensityLPModel{T}
+                           covariates::AbstractMatrix{T}, horizon::Int;
+                           ps_method::Symbol=:logit, trimming::Tuple{T,T}=(T(0.01), T(0.99)),
+                           lags::Int=4, response_vars::Vector{Int}=collect(1:size(Y, 2)),
+                           cov_type::Symbol=:newey_west, bandwidth::Int=0,
+                           varnames::Vector{String}=["y1", ..., "yn"]) -> PropensityLPModel{T}
 
-Estimate LP with Inverse Propensity Weighting (Angrist et al. 2018).
+Estimate Local Projections with Inverse Propensity Weighting (Angrist, Jordà & Kuersteiner 2018)
+to recover average treatment effect (ATE) impulse responses across horizons `0:horizon`.
+
+# Arguments
+- `Y::AbstractMatrix{T}`: `T_obs × n` response data matrix.
+- `treatment::AbstractVector{Bool}`: Binary treatment indicator vector of length `T_obs`.
+- `covariates::AbstractMatrix{T}`: `T_obs × n_cov` conditioning covariate matrix for the propensity score model.
+- `horizon::Int`: Maximum impulse response horizon.
+
+# Keyword Arguments
+- `ps_method::Symbol=:logit`: Propensity score link (`:logit` or `:probit`).
+- `trimming::Tuple{T,T}=(T(0.01), T(0.99))`: Lower and upper clipping bounds on estimated propensity scores.
+- `lags::Int=4`: Number of lagged outcome controls included in each weighted LP regression.
+- `response_vars::Vector{Int}=collect(1:size(Y, 2))`: Column indices of response variables.
+- `cov_type::Symbol=:newey_west`: Robust covariance estimator (`:newey_west`, `:white`, or `:driscoll_kraay`).
+- `bandwidth::Int=0`: HAC lag truncation bandwidth (`0` selects horizon-aware automatic bandwidth).
+- `varnames::Vector{String}=["y1", ..., "yn"]`: Names for the columns of `Y`.
+
+# Returns
+- `PropensityLPModel{T}`: Estimated IPW local projection model with ATE responses, robust SEs, and weights.
 """
 function estimate_propensity_lp(Y::AbstractMatrix{T}, treatment::AbstractVector{Bool},
                                 covariates::AbstractMatrix{T}, horizon::Int;
@@ -184,9 +231,32 @@ estimate_propensity_lp(Y::AbstractMatrix, treatment::AbstractVector, covariates:
 
 """
     estimate_doubly_robust_lp(Y::AbstractMatrix{T}, treatment::AbstractVector{Bool},
-                              covariates::AbstractMatrix{T}, horizon::Int; ...) -> PropensityLPModel{T}
+                              covariates::AbstractMatrix{T}, horizon::Int;
+                              ps_method::Symbol=:logit, trimming::Tuple{T,T}=(T(0.01), T(0.99)),
+                              lags::Int=4, response_vars::Vector{Int}=collect(1:size(Y, 2)),
+                              cov_type::Symbol=:newey_west, bandwidth::Int=0,
+                              varnames::Vector{String}=["y1", ..., "yn"]) -> PropensityLPModel{T}
 
-Doubly robust LP estimator combining IPW and regression adjustment.
+Estimate doubly robust Local Projection average treatment effects combining inverse propensity
+weighting with separate treated and control outcome regressions (AIPW).
+
+# Arguments
+- `Y::AbstractMatrix{T}`: `T_obs × n` response data matrix.
+- `treatment::AbstractVector{Bool}`: Binary treatment indicator vector of length `T_obs`.
+- `covariates::AbstractMatrix{T}`: `T_obs × n_cov` covariate matrix entering both the propensity and outcome models.
+- `horizon::Int`: Maximum impulse response horizon.
+
+# Keyword Arguments
+- `ps_method::Symbol=:logit`: Propensity score link (`:logit` or `:probit`).
+- `trimming::Tuple{T,T}=(T(0.01), T(0.99))`: Lower and upper clipping bounds on estimated propensity scores.
+- `lags::Int=4`: Number of lagged outcome controls included in outcome regressions.
+- `response_vars::Vector{Int}=collect(1:size(Y, 2))`: Column indices of response variables.
+- `cov_type::Symbol=:newey_west`: Robust covariance estimator for influence-function HAC standard errors.
+- `bandwidth::Int=0`: HAC lag truncation bandwidth (`0` selects horizon-aware automatic bandwidth).
+- `varnames::Vector{String}=["y1", ..., "yn"]`: Names for the columns of `Y`.
+
+# Returns
+- `PropensityLPModel{T}`: Estimated doubly robust local projection model (`estimator == :doubly_robust`).
 """
 function estimate_doubly_robust_lp(Y::AbstractMatrix{T}, treatment::AbstractVector{Bool},
                                    covariates::AbstractMatrix{T}, horizon::Int;
@@ -328,7 +398,14 @@ end
 """
     propensity_diagnostics(model::PropensityLPModel{T}) -> NamedTuple
 
-Propensity score diagnostics (overlap, balance).
+Compute propensity score overlap and covariate balance diagnostics before and after inverse
+propensity weighting for a fitted [`PropensityLPModel`](@ref).
+
+# Arguments
+- `model::PropensityLPModel{T}`: Estimated IPW or doubly robust local projection model.
+
+# Returns
+- `NamedTuple`: Diagnostic summary containing treated/control propensity score distributions, common-support overlap statistics, and raw vs. weighted standardized covariate mean differences.
 """
 function propensity_diagnostics(model::PropensityLPModel{T}) where {T<:AbstractFloat}
     p = model.propensity_scores

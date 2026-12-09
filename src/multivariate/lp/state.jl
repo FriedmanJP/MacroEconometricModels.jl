@@ -26,7 +26,16 @@ logistic_transition(z::T, gamma::T, c::T) where {T<:AbstractFloat} =
 """
     exponential_transition(z::AbstractVector{T}, gamma::T, c::T) -> Vector{T}
 
-Exponential (symmetric) transition: F(z) = 1 - exp(-γ(z - c)²)
+Evaluate the symmetric exponential smooth transition function
+``F(z) = 1 - \\exp(-\\gamma (z - c)^2)`` elementwise over state vector `z`.
+
+# Arguments
+- `z::AbstractVector{T}`: State variable series.
+- `gamma::T`: Positive smoothness parameter controlling transition steepness.
+- `c::T`: Center threshold value.
+
+# Returns
+- `Vector{T}`: Transition weights in `[0, 1)`.
 """
 exponential_transition(z::AbstractVector{T}, gamma::T, c::T) where {T<:AbstractFloat} =
     @. 1 - exp(-gamma * (z - c)^2)
@@ -34,7 +43,15 @@ exponential_transition(z::AbstractVector{T}, gamma::T, c::T) where {T<:AbstractF
 """
     indicator_transition(z::AbstractVector{T}, c::T) -> Vector{T}
 
-Sharp indicator transition: F(z) = 1 if z ≥ c, else 0
+Evaluate the sharp threshold indicator transition function ``F(z_t) = \\mathbf{1}(z_t \\ge c)``
+elementwise over state vector `z`.
+
+# Arguments
+- `z::AbstractVector{T}`: State variable series.
+- `c::T`: Threshold cutoff value.
+
+# Returns
+- `Vector{T}`: Binary transition weights (`0` or `1`) of element type `T`.
 """
 indicator_transition(z::AbstractVector{T}, c::T) where {T<:AbstractFloat} = T.(z .>= c)
 
@@ -100,12 +117,28 @@ end
 
 """
     estimate_transition_params(Y::AbstractMatrix{T}, shock_var::Int,
-                               state_var::AbstractVector{T}; method::Symbol=:nlls, lags::Int=4, ...) -> NamedTuple
+                               state_var::AbstractVector{T}; method::Symbol=:nlls,
+                               gamma_init::T=T(1.5), lags::Int=4,
+                               c_init::Union{T,Symbol}=:median) -> NamedTuple
 
-Estimate smooth transition parameters (γ, c) by minimizing the horizon-0 state-dependent LP
-SSR (`_state_lp_transition_ssr`) over `(γ, c)` via `:nlls` (Nelder–Mead in an
+Estimate smooth transition parameters ``(\\gamma, c)`` by minimizing the horizon-0 state-dependent LP
+SSR (`_state_lp_transition_ssr`) over ``(\\gamma, c)`` via `:nlls` (Nelder–Mead in an
 unconstrained reparameterization) or `:grid_search`. `lags` should match the lag order of the
 downstream [`estimate_state_lp`](@ref) fit so the objective mirrors it.
+
+# Arguments
+- `Y::AbstractMatrix{T}`: `T_obs × n` multivariate time-series matrix (`n >= 2`).
+- `shock_var::Int`: Column index of the shock variable in `Y`.
+- `state_var::AbstractVector{T}`: Length-`T_obs` state indicator series.
+
+# Keyword Arguments
+- `method::Symbol=:nlls`: Optimization algorithm (`:nlls` for Nelder–Mead or `:grid_search`).
+- `gamma_init::T=T(1.5)`: Initial smoothness parameter value for `:nlls`.
+- `lags::Int=4`: Number of control lags matching the downstream state-dependent LP specification.
+- `c_init::Union{T,Symbol}=:median`: Initial threshold value (`:median`, `:mean`, or numeric scalar).
+
+# Returns
+- `NamedTuple`: `(gamma, c, F_values, convergence_info)` containing estimated transition parameters and weights.
 """
 function estimate_transition_params(Y::AbstractMatrix{T}, shock_var::Int,
                                     state_var::AbstractVector{T}; method::Symbol=:nlls,
@@ -173,9 +206,33 @@ end
 
 """
     estimate_state_lp(Y::AbstractMatrix{T}, shock_var::Int, state_var::AbstractVector{T},
-                      horizon::Int; gamma::Union{T,Symbol}=:estimate, ...) -> StateLPModel{T}
+                      horizon::Int; gamma::Union{T,Symbol}=:estimate,
+                      threshold::Union{T,Symbol}=:estimate, lags::Int=4,
+                      response_vars::Vector{Int}=collect(1:size(Y, 2)),
+                      cov_type::Symbol=:newey_west, bandwidth::Int=0,
+                      varnames::Vector{String}=["y1", ..., "yn"]) -> StateLPModel{T}
 
-Estimate state-dependent LP (Auerbach & Gorodnichenko 2013).
+Estimate state-dependent Local Projections with smooth logistic regime transitions
+(Auerbach & Gorodnichenko 2013), interacting all regressors with predetermined expansion
+weights ``F(z_{t-1})`` and recession weights ``1 - F(z_{t-1})``.
+
+# Arguments
+- `Y::AbstractMatrix{T}`: `T_obs × n` multivariate time-series matrix.
+- `shock_var::Int`: Column index of the shock variable in `Y`.
+- `state_var::AbstractVector{T}`: Length-`T_obs` state indicator series `z_t`.
+- `horizon::Int`: Maximum impulse response horizon (`h = 0, ..., horizon`).
+
+# Keyword Arguments
+- `gamma::Union{T,Symbol}=:estimate`: Smoothness parameter `γ > 0`, or `:estimate` to optimize via [`estimate_transition_params`](@ref).
+- `threshold::Union{T,Symbol}=:estimate`: Transition threshold `c`, `:median`, `:mean`, or `:estimate`.
+- `lags::Int=4`: Number of control lags per regime.
+- `response_vars::Vector{Int}=collect(1:size(Y, 2))`: Column indices of response variables.
+- `cov_type::Symbol=:newey_west`: Robust covariance estimator (`:newey_west`, `:white`, or `:driscoll_kraay`).
+- `bandwidth::Int=0`: HAC lag truncation bandwidth (`0` selects horizon-aware automatic bandwidth).
+- `varnames::Vector{String}=["y1", ..., "yn"]`: Names for the columns of `Y`.
+
+# Returns
+- `StateLPModel{T}`: Estimated two-regime local projection model with expansion, recession, and difference covariance matrices.
 """
 function estimate_state_lp(Y::AbstractMatrix{T}, shock_var::Int, state_var::AbstractVector{T},
                            horizon::Int; gamma::Union{T,Symbol}=:estimate,
@@ -292,10 +349,22 @@ estimate_state_lp(Y::AbstractMatrix, shock_var::Int, state_var::AbstractVector,
     estimate_state_lp(Float64.(Y), shock_var, Float64.(state_var), horizon; kwargs...)
 
 """
-    irf(model::StateLPModel{T}; regime::Symbol=:both, conf_level::Real=DEFAULT_CI_MACRO) -> NamedTuple
-    irf(model::StateLPModel{T}, horizon::Int; regime::Symbol=:both, conf_level::Real=DEFAULT_CI_MACRO) -> NamedTuple
+    irf(model::StateLPModel{T}, horizon::Int=model.horizon; regime::Symbol=:both,
+        conf_level::Real=DEFAULT_CI_MACRO) -> NamedTuple
 
-Extract state-dependent IRFs (default 68% CIs).
+Extract regime-specific and cross-regime difference impulse responses with confidence intervals
+from an estimated [`StateLPModel`](@ref).
+
+# Arguments
+- `model::StateLPModel{T}`: Estimated state-dependent local projection model.
+- `horizon::Int=model.horizon`: Maximum horizon to extract (`0 <= horizon <= model.horizon`).
+
+# Keyword Arguments
+- `regime::Symbol=:both`: Which regime summary to return (`:both`, `:expansion`, `:recession`, or `:difference`).
+- `conf_level::Real=DEFAULT_CI_MACRO`: Nominal confidence level (default `0.68`).
+
+# Returns
+- `NamedTuple`: Regime impulse response values, confidence intervals, and standard errors.
 """
 function irf(model::StateLPModel{T}, horizon::Int=model.horizon; regime::Symbol=:both,
              conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
@@ -347,7 +416,17 @@ end
 """
     test_regime_difference(model::StateLPModel{T}; h::Union{Int,Nothing}=nothing) -> NamedTuple
 
-Test whether IRFs differ across regimes.
+Test the null hypothesis of equal expansion and recession impulse responses in a
+[`StateLPModel`](@ref) at a specific horizon `h` or jointly across all horizons `0:model.horizon`.
+
+# Arguments
+- `model::StateLPModel{T}`: Estimated state-dependent local projection model.
+
+# Keyword Arguments
+- `h::Union{Int,Nothing}=nothing`: Specific horizon `0 <= h <= model.horizon` to test; when `nothing`, computes pointwise t-statistics and p-values across all horizons.
+
+# Returns
+- `NamedTuple`: Test statistics (`t_stats`) and two-sided asymptotic p-values (`p_values`) for the regime difference.
 """
 function test_regime_difference(model::StateLPModel{T}; h::Union{Int,Nothing}=nothing) where {T<:AbstractFloat}
     H = model.horizon

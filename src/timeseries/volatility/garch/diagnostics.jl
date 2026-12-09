@@ -9,16 +9,20 @@ News impact curve for GARCH-family models.
 """
 
 """
-    news_impact_curve(m; range=(-3,3), n_points=200)
+    news_impact_curve(m; range=(-3.0, 3.0), n_points=200) -> NamedTuple
 
 Compute the news impact curve: how a shock εₜ₋₁ maps to σ²ₜ, holding all else at unconditional values.
 
-Returns named tuple `(shocks, variance)` where both are vectors of length `n_points`.
+# Arguments
+- `m::AbstractVolatilityModel`: Fitted volatility model (`GARCHModel`, `GJRGARCHModel`,
+  `EGARCHModel`, `IGARCHModel`, `CGARCHModel`, `APARCHModel`, `FIGARCHModel`, or `FIEGARCHModel`).
 
-# Supported models
-- `GARCHModel`: Symmetric parabola
-- `GJRGARCHModel`: Asymmetric parabola (steeper for negative shocks)
-- `EGARCHModel`: Asymmetric exponential curve
+# Keyword Arguments
+- `range::Tuple{Real,Real}=(-3.0, 3.0)`: Lower and upper shock bounds in multiples of the unconditional standard deviation.
+- `n_points::Int=200`: Number of evenly spaced grid points along `range`.
+
+# Returns
+- `(shocks, variance)::NamedTuple`: Shock grid and implied one-step conditional variances, each of length `n_points`.
 """
 function news_impact_curve(m::GARCHModel{T}; range::Tuple{Real,Real}=(-3.0,3.0), n_points::Int=200) where {T}
     sigma = sqrt(unconditional_variance(m))

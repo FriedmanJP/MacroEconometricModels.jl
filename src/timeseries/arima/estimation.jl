@@ -367,20 +367,24 @@ end
 # =============================================================================
 
 """
-    estimate_ar(y, p; method=:ols, include_intercept=true) -> ARModel
+    estimate_ar(y, p; method=:ols, include_intercept=true, max_iter=500, dates=nothing) -> ARModel
 
 Estimate AR(p) model: yₜ = c + φ₁yₜ₋₁ + ... + φₚyₜ₋ₚ + εₜ
 
 # Arguments
 - `y`: Time series vector
 - `p`: AR order (must be ≥ 1)
-- `method`: Estimation method (:ols or :mle)
-- `include_intercept`: Whether to include constant term
+
+# Keyword Arguments
+- `method::Symbol=:ols`: Estimation method (`:ols` or `:mle`)
+- `include_intercept::Bool=true`: Whether to include constant term
+- `max_iter::Int=500`: Maximum optimization iterations (used when `method=:mle`)
+- `dates::Union{Nothing,Vector{String}}=nothing`: Optional date labels matching `length(y)`
 
 # Returns
 `ARModel` with estimated coefficients and diagnostics.
 
-# Example
+# Examples
 ```julia
 y = randn(200)
 model = estimate_ar(y, 2)
@@ -467,21 +471,24 @@ end
 # =============================================================================
 
 """
-    estimate_ma(y, q; method=:css_mle, include_intercept=true, max_iter=500) -> MAModel
+    estimate_ma(y, q; method=:css_mle, include_intercept=true, max_iter=500, dates=nothing) -> MAModel
 
 Estimate MA(q) model: yₜ = c + εₜ + θ₁εₜ₋₁ + ... + θqεₜ₋q
 
 # Arguments
 - `y`: Time series vector
 - `q`: MA order (must be ≥ 1)
-- `method`: Estimation method (:css, :mle, or :css_mle)
-- `include_intercept`: Whether to include constant term
-- `max_iter`: Maximum optimization iterations
+
+# Keyword Arguments
+- `method::Symbol=:css_mle`: Estimation method (`:css`, `:mle`, or `:css_mle`)
+- `include_intercept::Bool=true`: Whether to include constant term
+- `max_iter::Int=500`: Maximum optimization iterations
+- `dates::Union{Nothing,Vector{String}}=nothing`: Optional date labels matching `length(y)`
 
 # Returns
 `MAModel` with estimated coefficients and diagnostics.
 
-# Example
+# Examples
 ```julia
 y = randn(200)
 model = estimate_ma(y, 1)
@@ -514,7 +521,7 @@ estimate_ma(y::AbstractVector, q::Int; kwargs...) = estimate_ma(Float64.(y), q; 
 # =============================================================================
 
 """
-    estimate_arma(y, p, q; method=:css_mle, include_intercept=true, max_iter=500) -> ARMAModel
+    estimate_arma(y, p, q; method=:css_mle, include_intercept=true, max_iter=500, dates=nothing) -> ARMAModel
 
 Estimate ARMA(p,q) model:
 yₜ = c + φ₁yₜ₋₁ + ... + φₚyₜ₋ₚ + εₜ + θ₁εₜ₋₁ + ... + θqεₜ₋q
@@ -523,14 +530,17 @@ yₜ = c + φ₁yₜ₋₁ + ... + φₚyₜ₋ₚ + εₜ + θ₁εₜ₋₁ + 
 - `y`: Time series vector
 - `p`: AR order
 - `q`: MA order
-- `method`: Estimation method (:css, :mle, or :css_mle)
-- `include_intercept`: Whether to include constant term
-- `max_iter`: Maximum optimization iterations
+
+# Keyword Arguments
+- `method::Symbol=:css_mle`: Estimation method (`:css`, `:mle`, or `:css_mle`)
+- `include_intercept::Bool=true`: Whether to include constant term
+- `max_iter::Int=500`: Maximum optimization iterations
+- `dates::Union{Nothing,Vector{String}}=nothing`: Optional date labels matching `length(y)`
 
 # Returns
 `ARMAModel` with estimated coefficients and diagnostics.
 
-# Example
+# Examples
 ```julia
 y = randn(200)
 model = estimate_arma(y, 1, 1)
@@ -562,7 +572,7 @@ estimate_arma(y::AbstractVector, p::Int, q::Int; kwargs...) = estimate_arma(Floa
 # =============================================================================
 
 """
-    estimate_arima(y, p, d, q; method=:css_mle, include_intercept=true, max_iter=500) -> ARIMAModel
+    estimate_arima(y, p, d, q; method=:css_mle, include_intercept=true, max_iter=500, dates=nothing) -> ARIMAModel
 
 Estimate ARIMA(p,d,q) model by differencing d times and fitting ARMA(p,q).
 
@@ -571,14 +581,17 @@ Estimate ARIMA(p,d,q) model by differencing d times and fitting ARMA(p,q).
 - `p`: AR order
 - `d`: Integration order (number of differences)
 - `q`: MA order
-- `method`: Estimation method (:css, :mle, or :css_mle)
-- `include_intercept`: Whether to include constant term (on differenced series)
-- `max_iter`: Maximum optimization iterations
+
+# Keyword Arguments
+- `method::Symbol=:css_mle`: Estimation method (`:css`, `:mle`, or `:css_mle`)
+- `include_intercept::Bool=true`: Whether to include constant term (on differenced series)
+- `max_iter::Int=500`: Maximum optimization iterations
+- `dates::Union{Nothing,Vector{String}}=nothing`: Optional date labels matching `length(y)`
 
 # Returns
 `ARIMAModel` with estimated coefficients and diagnostics.
 
-# Example
+# Examples
 ```julia
 y = cumsum(randn(200))  # Random walk
 model = estimate_arima(y, 1, 1, 0)  # ARIMA(1,1,0)

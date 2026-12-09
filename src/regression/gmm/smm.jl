@@ -366,9 +366,9 @@ end
 """
     estimate_smm(simulator_fn, moments_fn, theta0, data;
                  sim_ratio=5, burn=100, weighting=:two_step,
-                 bounds=nothing, hac=true, bandwidth=0,
-                 max_iter=1000, tol=1e-8,
-                 rng=Random.default_rng()) -> SMMModel{T}
+                 contributions_fn=nothing, bounds=nothing,
+                 hac=true, bandwidth=0, max_iter=1000, tol=nothing,
+                 seed=nothing, rng=Random.default_rng()) -> SMMModel{T}
 
 Estimate parameters via Simulated Method of Moments.
 
@@ -381,21 +381,22 @@ Minimizes `Q(theta) = (m_data - m_sim(theta))' W (m_data - m_sim(theta))` where
 - `theta0` --- initial parameter guess
 - `data` --- observed data matrix (T x k)
 
-# Keywords
-- `sim_ratio::Int=5` --- tau = simulation periods / data periods
-- `burn::Int=100` --- burn-in periods for simulator
-- `weighting::Symbol=:two_step` --- `:identity` or `:two_step`
-- `contributions_fn::Union{Nothing,Function}=nothing` --- returns the `n × q` matrix of
-  per-observation moment contributions whose column-mean equals `moments_fn(data)`
+# Keyword Arguments
+- `sim_ratio::Int=5`: simulation length ratio (simulation periods / data periods).
+- `burn::Int=100`: burn-in periods discarded by `simulator_fn`.
+- `weighting::Symbol=:two_step`: weighting scheme (`:identity` or `:two_step`).
+- `contributions_fn::Union{Nothing,Function}=nothing`: returns the ``n \\times q`` matrix of
+  per-observation moment contributions whose column mean equals `moments_fn(data)`
   (e.g. `d -> autocovariance_moment_contributions(d; lags=1)`). Required for a valid
-  two-step optimal weighting matrix `Ω⁻¹` and the sandwich SEs; when `nothing`, two-step
-  falls back to identity weighting (with a warning) and SEs use `Ω = I`.
-- `bounds::Union{Nothing,ParameterTransform}=nothing` --- parameter bounds
-- `hac::Bool=true` --- HAC for weighting matrix
-- `bandwidth::Int=0` --- HAC bandwidth (0 = automatic)
-- `max_iter::Int=1000` --- max optimizer iterations
-- `tol=1e-8` --- convergence tolerance
-- `rng` --- random number generator (copied inside objective for deterministic simulation)
+  two-step optimal weighting matrix ``\\Omega^{-1}`` and sandwich SEs; when `nothing`,
+  two-step falls back to identity weighting (with a warning) and SEs use ``\\Omega = I``.
+- `bounds::Union{Nothing,ParameterTransform}=nothing`: optional parameter bounds.
+- `hac::Bool=true`: use HAC covariance estimation for the weighting matrix.
+- `bandwidth::Int=0`: HAC bandwidth (`0` selects automatic bandwidth).
+- `max_iter::Int=1000`: maximum optimizer iterations.
+- `tol::Union{Nothing,Real}=nothing`: convergence tolerance (defaults to `default_abstol(T)`).
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+- `rng=Random.default_rng()`: random number generator (copied inside objective for common random numbers).
 
 # References
 - Ruge-Murcia (2012), Lee & Ingram (1991)

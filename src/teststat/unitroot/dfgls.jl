@@ -96,7 +96,7 @@ differenced regression at `ᾱ = 1 + c̄/T` and `S(1)` the SSR of the a=1
 (unit-root) quasi-differenced regression, and
 `ω̂²` the long-run variance from [`_ers_lrv`](@ref). Returns `pt_stat`, `f00`,
 the detrended series `y_d`, `delta`, `c_bar`, `alpha`, and `n`. Shared by
-`dfgls_test` and `ers_test` (EV-29). Internal helper (not exported).
+`test_dfgls` and `test_ers`. Internal helper (not exported).
 """
 function _ers_pt_statistic(y::AbstractVector{T}, regression::Symbol) where {T<:AbstractFloat}
     d = _ers_gls_detrend(y, regression)
@@ -127,7 +127,7 @@ function _ers_pt_pvalue(stat::T, cv::Dict{Int,T}) where {T<:AbstractFloat}
 end
 
 """
-    dfgls_test(y; regression=:constant, lags=:aic, max_lags=nothing) -> DFGLSResult
+    test_dfgls(y; trend=:constant, lags=:aic, max_lags=nothing) -> DFGLSResult
 
 DF-GLS unit root test (Elliott, Rothenberg & Stock 1996).
 
@@ -135,10 +135,12 @@ Tests H₀: unit root against H₁: stationary using GLS-detrended data.
 Reports DF-GLS τ statistic, ERS Pt statistic, and MGLS statistics.
 
 # Arguments
-- `y`: Time series vector
-- `regression`: `:constant` or `:trend`
-- `lags`: Number of lags, or `:aic`/`:bic` for automatic selection
-- `max_lags`: Maximum lags for IC selection
+- `y::AbstractVector`: Time series vector
+
+# Keyword Arguments
+- `trend::Symbol=:constant`: Deterministic specification (`:constant` or `:trend`)
+- `lags::Union{Int,Symbol}=:aic`: Number of lags, or `:aic`/`:bic` for automatic selection
+- `max_lags::Union{Int,Nothing}=nothing`: Maximum lags for IC selection
 
 # References
 - Elliott, G., Rothenberg, T. J., & Stock, J. H. (1996). Efficient tests for an
@@ -279,22 +281,24 @@ test_dfgls(y::AbstractVector; kwargs...) = test_dfgls(Float64.(y); kwargs...)
 # =============================================================================
 
 """
-    ers_test(y; trend=false) -> ERSResult
+    test_ers(y; trend=:constant) -> ERSResult
 
 Elliott-Rothenberg-Stock (1996) feasible **point-optimal** unit root test `P_T`.
 
 Tests H₀: unit root against H₁: stationary. Reuses the SAME GLS quasi-
 differencing and point-optimal statistic as [`test_dfgls`](@ref) via the shared
 internal helper `_ers_pt_statistic` — so
-`ers_test(y; trend=false).P_T == dfgls_test(y; regression=:constant).pt_statistic`.
+`test_ers(y; trend=:constant).P_T == test_dfgls(y; trend=:constant).pt_statistic`.
 The long-run variance `ω̂²` is the AR-spectral estimate of DF-GLS/Ng-Perron.
 
 Small values of `P_T` reject the unit-root null. Critical values are from
 Elliott et al. (1996, Table 1), hard-coded by `trend`.
 
 # Arguments
-- `y`: Time series vector
-- `trend`: `false` → GLS demeaning (c̄ = -7); `true` → GLS detrending (c̄ = -13.5)
+- `y::AbstractVector`: Time series vector
+
+# Keyword Arguments
+- `trend::Symbol=:constant`: Deterministic specification — `:constant` (GLS demeaning, ``\\bar{c} = -7``) or `:trend` (GLS detrending, ``\\bar{c} = -13.5``)
 
 # References
 - Elliott, G., Rothenberg, T. J., & Stock, J. H. (1996). Efficient tests for an

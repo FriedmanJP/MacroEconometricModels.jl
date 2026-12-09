@@ -81,21 +81,24 @@ Base.show(io::IO, pf::PrefilterSpec) =
 # =============================================================================
 
 """
-    apply_prefilter(data, transform; observables=Symbol[], lambda=1600) -> (filtered, spec)
+    apply_prefilter(data::AbstractMatrix{T}, transform::Symbol;
+                    observables::Vector{Symbol}=Symbol[], lambda::Real=1600) -> (Matrix{T}, PrefilterSpec{T})
 
 Apply a built-in observable transform to `data` (an `n_obs × T_obs` matrix, i.e. the
 internal Kalman orientation with **time in columns**) before estimation.
 
-# Transforms
-- `:none` — pass through unchanged.
-- `:demean` — subtract each observable's sample mean.
-- `:first_difference` — `Δyₜ = yₜ − yₜ₋₁`; drops the first observation.
-- `:linear_detrend` — subtract the OLS fit on `[1, t]` per observable.
-- `:hp` — subtract the Hodrick–Prescott trend (keeps the cycle); `lambda` is the
-  HP smoothing parameter (1600 quarterly, 129600 monthly, 6.25 annual).
+# Arguments
+- `data::AbstractMatrix{T}`: `n_obs × T_obs` matrix of observed series (time in columns).
+- `transform::Symbol`: transformation rule — `:none` (identity), `:demean` (subtract sample mean),
+  `:first_difference` (``\\Delta y_t = y_t - y_{t-1}``, drops first period), `:linear_detrend`
+  (subtract OLS trend on `[1, t]`), or `:hp` (subtract Hodrick–Prescott trend, keeping the cycle).
 
-Returns the filtered data (same orientation) and the [`PrefilterSpec`](@ref) recording
-what was removed.
+# Keyword Arguments
+- `observables::Vector{Symbol}=Symbol[]`: observable names stored in the returned [`PrefilterSpec`](@ref) (defaults to `[:y1, :y2, ...]`).
+- `lambda::Real=1600`: Hodrick–Prescott smoothing parameter used when `transform === :hp` (`1600` quarterly, `129600` monthly, `6.25` annual).
+
+# Returns
+- `(filtered::Matrix{T}, spec::PrefilterSpec{T})`: transformed data matrix (same orientation) and specification recording the removed component.
 """
 function apply_prefilter(data::AbstractMatrix{T}, transform::Symbol;
                          observables::Vector{Symbol}=Symbol[],
@@ -266,6 +269,15 @@ observation-trend semantics, where the trend is written in terms of declared
 model parameters).
 
 Build one with [`observation_trends`](@ref) rather than calling the constructor directly.
+
+# Fields
+- `observables::Vector{Symbol}`: ordered names of observed endogenous series.
+- `constants::Vector{Union{T,Symbol}}`: constant term ``c_0`` per observable (fixed scalar or model parameter `Symbol`).
+- `linears::Vector{Union{T,Symbol}}`: linear trend coefficient ``c_1`` per observable (fixed scalar or model parameter `Symbol`).
+- `quadratics::Vector{Union{T,Symbol}}`: quadratic trend coefficient ``c_2`` per observable (fixed scalar or model parameter `Symbol`).
+
+# See Also
+[`observation_trends`](@ref)
 """
 struct ObservationTrends{T<:AbstractFloat}
     observables::Vector{Symbol}
@@ -478,11 +490,20 @@ function detect_trend(y::AbstractVector{<:Real}; tstat_threshold::Real=4.0)
 end
 
 """
-    detect_trend(data::AbstractMatrix; names=Symbol[], tstat_threshold=4.0, warn=false)
+    detect_trend(data::AbstractMatrix; names=Symbol[], tstat_threshold=4.0, warn=false) -> Vector{Bool}
 
-Column-wise trend detection over a `T×n` matrix (package convention: time in rows).
-Returns a `Vector{Bool}`, one flag per column. With `warn=true`, emits the estimation
-guidance warning naming the trending series.
+Column-wise trend detection over a `T × n` matrix (package convention: time in rows).
+
+# Arguments
+- `data::AbstractMatrix{<:Real}`: `T × n` matrix of time series (rows are time periods, columns are variables).
+
+# Keyword Arguments
+- `names::Vector{Symbol}=Symbol[]`: optional column labels reported when `warn=true` (defaults to `[:y1, :y2, ...]`).
+- `tstat_threshold::Real=4.0`: absolute HAC trend t-statistic cutoff above which a column is flagged as trending.
+- `warn::Bool=false`: if `true`, emit an estimation guidance warning naming all trending series.
+
+# Returns
+- `Vector{Bool}`: length-`n` vector of trend flags, one per column.
 """
 function detect_trend(data::AbstractMatrix{<:Real}; names::Vector{Symbol}=Symbol[],
                       tstat_threshold::Real=4.0, warn::Bool=false)

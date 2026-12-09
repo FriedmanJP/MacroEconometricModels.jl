@@ -93,7 +93,9 @@ end
 
 """
     estimate_threshold(y, X, q; trim=0.15, linearity=true, n_boot=1000,
-                       conf_level=DEFAULT_CI_MACRO, het=false, rng=Random.default_rng())
+                       conf_level=DEFAULT_CI_MACRO, het=false,
+                       rng=Random.default_rng(), seed=nothing, xnames=nothing,
+                       qname="q", p=0, d=0, is_setar=false)
 
 Estimate a two-regime threshold regression by conditional least squares.
 
@@ -106,13 +108,19 @@ concentrated SSR `S(γ) = SSR₁(γ) + SSR₂(γ)`; each regime is then fit by O
 - `X::AbstractMatrix`: `n × k` regressor matrix (include an intercept column).
 - `q::AbstractVector`: threshold variable (length `n`).
 
-# Keywords
-- `trim`: fraction of extreme `q` values excluded from the γ grid (default `0.15`).
-- `linearity`: run [`test_hansen_linearity`](@ref) and attach the result (default `true`).
-- `n_boot`: bootstrap replications for the linearity test.
-- `conf_level`: confidence level in `(0, 1)` for the Hansen (2000) threshold CI (default `DEFAULT_CI_MACRO`).
-- `het`: heteroskedasticity-correct the threshold CI (default `false`).
-- `rng`: random number generator for the linearity bootstrap.
+# Keyword Arguments
+- `trim::Real=0.15`: fraction of extreme `q` values excluded from the γ grid.
+- `linearity::Bool=true`: run [`test_hansen_linearity`](@ref) and attach the result.
+- `n_boot::Int=1000`: bootstrap replications for the linearity test.
+- `conf_level::Real=DEFAULT_CI_MACRO`: confidence level in `(0, 1)` for the Hansen (2000) threshold CI.
+- `het::Bool=false`: heteroskedasticity-correct the threshold CI.
+- `rng::Random.AbstractRNG=Random.default_rng()`: random number generator for the linearity bootstrap.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed for reproducible bootstrap draws.
+- `xnames::Union{Nothing,Vector{String}}=nothing`: optional regressor labels (defaults to `["x1", ..., "xk"]`).
+- `qname::String="q"`: display label for the threshold variable.
+- `p::Int=0`: autoregressive order metadata (`0` for generic threshold regression; set by [`estimate_setar`](@ref)).
+- `d::Int=0`: threshold delay metadata (`0` for generic threshold regression; set by [`estimate_setar`](@ref)).
+- `is_setar::Bool=false`: whether this model represents a SETAR specification.
 
 Returns a [`ThresholdModel`](@ref).
 """
@@ -202,7 +210,9 @@ end
 # =============================================================================
 
 """
-    estimate_setar(y, p; d=1, trim=0.15, kwargs...)
+    estimate_setar(y, p; d=1, trim=0.15, linearity=true, n_boot=1000,
+                   conf_level=DEFAULT_CI_MACRO, het=false, seed=nothing,
+                   rng=Random.default_rng())
 
 Estimate a two-regime self-exciting threshold autoregression, SETAR(2; p, p).
 
@@ -214,7 +224,16 @@ grid; the selected `d` is stored in the returned model.
 # Arguments
 - `y::AbstractVector`: the series.
 - `p::Int`: autoregressive order (per regime).
-- `d`: threshold delay — an `Int`, an `AbstractRange`, or `:auto`.
+
+# Keyword Arguments
+- `d=1`: threshold delay — an `Int`, an `AbstractRange`, or `:auto` (searches `1:p`).
+- `trim::Real=0.15`: fraction of extreme threshold values excluded from the γ grid.
+- `linearity::Bool=true`: run [`test_hansen_linearity`](@ref) and attach the result.
+- `n_boot::Int=1000`: bootstrap replications for the linearity test.
+- `conf_level::Real=DEFAULT_CI_MACRO`: confidence level in `(0, 1)` for the Hansen (2000) threshold CI.
+- `het::Bool=false`: heteroskedasticity-correct the threshold CI.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed for reproducible bootstrap draws.
+- `rng::Random.AbstractRNG=Random.default_rng()`: random number generator for the linearity bootstrap.
 
 Returns a [`ThresholdModel`](@ref) with `is_setar = true`.
 """
@@ -301,7 +320,8 @@ end
 # =============================================================================
 
 """
-    test_hansen_linearity(y, X, q; trim=0.15, n_boot=1000, rng=Random.default_rng())
+    test_hansen_linearity(y, X, q; trim=0.15, n_boot=1000, seed=nothing,
+                          rng=Random.default_rng())
 
 Hansen's (1996) sup-LM / sup-Wald test of linearity against a two-regime
 threshold alternative, testing H₀: β₁ = β₂.
@@ -316,8 +336,19 @@ the trimmed γ grid.
 Because γ is unidentified under H₀ (the Davies problem), p-values are computed by
 the **fixed-regressor bootstrap** of Hansen (1996): draw iid `N(0,1)` weights
 `e*ₜ`, form the simulated score `S*(γ) = Z(γ)'(ê ⊙ e*)`, recompute the sup
-statistics over the grid, and report the exceedance frequency across `reps`
+statistics over the grid, and report the exceedance frequency across `n_boot`
 replications.
+
+# Arguments
+- `y::AbstractVector`: dependent variable.
+- `X::AbstractMatrix`: `n × k` regressor matrix.
+- `q::AbstractVector`: threshold variable (length `n`).
+
+# Keyword Arguments
+- `trim::Real=0.15`: trimming fraction for the candidate γ grid.
+- `n_boot::Int=1000`: number of fixed-regressor bootstrap replications.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed for reproducible bootstrap draws.
+- `rng::Random.AbstractRNG=Random.default_rng()`: random number generator for the bootstrap.
 
 Returns a [`HansenLinearityTest`](@ref).
 """

@@ -43,6 +43,7 @@ factors extracted from a large panel X, and Y_key are observed key variables
 - `n_key::Int`: Number of key observed variables
 - `factors::Matrix{T}`: Extracted factors (T_obs × r)
 - `loadings::Matrix{T}`: Factor loadings (N × r)
+- `Lambda_y::Matrix{T}`: Implied direct panel loadings on the key variables (`N × n_key`).
 - `factor_model::FactorModel{T}`: Underlying factor model from PCA
 - `aic::T`: Akaike information criterion
 - `bic::T`: Bayesian information criterion
@@ -96,6 +97,7 @@ factors, and loadings.
 - `p::Int`: VAR lag order
 - `data::Matrix{T}`: Augmented VAR data [F, Y_key]
 - `varnames::Vector{String}`: VAR variable names
+- `manifest::Union{ReproManifest,Nothing}=nothing`: Optional reproducibility manifest (also accepted as a keyword argument in the convenience constructor).
 
 The Gibbs measurement equation follows BBE (2005) eq. 3,
 `X = F Λ' + Y_key Λ_y' + e`, with the factors purged of the key variables' own

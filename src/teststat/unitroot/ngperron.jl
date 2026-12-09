@@ -10,7 +10,7 @@ Ng-Perron unit root tests with GLS detrending (MZα, MZt, MSB, MPT).
 
 
 """
-    ngperron_test(y; regression=:constant) -> NgPerronResult
+    test_ng_perron(y; trend=:constant) -> NgPerronResult
 
 Ng-Perron unit root tests with GLS detrending (MZα, MZt, MSB, MPT).
 
@@ -18,16 +18,18 @@ Tests H₀: y has a unit root against H₁: y is stationary.
 These tests have better size properties than ADF/PP in small samples.
 
 # Arguments
-- `y`: Time series vector
-- `regression`: :constant (default) or :trend
+- `y::AbstractVector`: Time series vector
+
+# Keyword Arguments
+- `trend::Symbol=:constant`: Deterministic specification (`:constant` or `:trend`)
 
 # Returns
 `NgPerronResult` containing MZα, MZt, MSB, MPT statistics and critical values.
 
-# Example
+# Examples
 ```julia
 y = cumsum(randn(100))
-result = ngperron_test(y)
+result = test_ng_perron(y)
 # Check if MZt rejects at 5%
 result.MZt < result.critical_values[:MZt][5]
 ```

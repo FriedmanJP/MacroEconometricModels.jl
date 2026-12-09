@@ -98,7 +98,7 @@ end
 # =============================================================================
 
 """
-    ips_test(X::AbstractMatrix{T}; deterministic=:constant, lags=:auto,
+    test_ips(X::AbstractMatrix{T}; trend=:constant, lags=:auto,
              max_lags=nothing, criterion=:aic, cs_demean=false) -> IPSResult{T}
 
 Im-Pesaran-Shin (2003) `W_tbar` panel unit root test. `X` is `T×N`; a
@@ -106,22 +106,23 @@ Im-Pesaran-Shin (2003) `W_tbar` panel unit root test. `X` is `T×N`; a
 
 Runs a per-unit ADF regression on each column, averages the t-statistics to
 `t̄`, and standardizes with the IPS (2003, Table 3) finite-sample moments
-(linearly interpolated in T per unit's `(deterministic, lag)`):
+(linearly interpolated in T per unit's `(trend, lag)`):
 `W_tbar = √N (t̄ − N⁻¹Σ E[t_iT]) / √(N⁻¹Σ Var[t_iT]) ~ N(0,1)`. Very negative
 values reject H0 (all panels have a unit root).
 
 # Keyword Arguments
-- `deterministic`: `:constant` (default) or `:trend` (IPS tabulates only these)
-- `lags`: common integer lag `p`, or `:auto` for per-unit IC selection (capped at 8,
+- `trend::Symbol=:constant`: Deterministic specification (`:constant` or `:trend`; IPS tabulates only these)
+- `lags::Union{Int,Symbol}=:auto`: Common integer lag `p`, or `:auto` for per-unit IC selection (capped at 8,
   the last tabulated lag)
-- `max_lags`, `criterion`: control `:auto` selection (default `:aic`)
-- `cs_demean`: subtract the cross-sectional mean at each `t` (crude CSD mitigation;
+- `max_lags::Union{Int,Nothing}=nothing`: Maximum lag order for `:auto` selection
+- `criterion::Symbol=:aic`: Information criterion used when `lags=:auto`
+- `cs_demean::Bool=false`: Subtract the cross-sectional mean at each `t` (crude CSD mitigation;
   prefer [`test_pesaran_cips`](@ref) for genuine CSD)
 
-# Example
+# Examples
 ```julia
 X = randn(60, 20)                    # stationary panel
-result = ips_test(X; deterministic=:constant)
+result = test_ips(X; trend=:constant)
 result.pvalue                        # small ⇒ reject the panel unit root
 ```
 

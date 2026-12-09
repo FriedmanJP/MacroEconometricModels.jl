@@ -302,7 +302,7 @@ end
 Identify contiguous blocks of binding (1) and non-binding (0) periods from a
 violation indicator vector.
 
-# Example
+# Examples
 ```
 violvec = BitVector([0, 0, 1, 1, 1, 0, 0, 1, 0, 0])
 regimes, starts = _map_regime(violvec)

@@ -62,6 +62,8 @@ that supplies it never changes the downstream IRF, FEVD, or historical decomposi
 | ``\Psi, \Pi`` | Shock loading matrix and expectation-error selection matrix of the canonical form |
 | ``G_1`` | ``n \times n`` state transition matrix of the solved linear system |
 | ``z_t`` | Higher-order perturbation stacked endogenous vector (order ``\geq 2`` solutions) |
+| ``\mathbb{E}_t[\cdot]`` | Rational-expectations operator (written `𝔼[x[t+1]]`, `𝔼[x[t] \| t - k]`, or `𝔼[x[t+1] \| :channel]` inside `@model`/`@block`/`@agent`) |
+| ``\perp`` | Mixed-complementarity slackness operator (`a \ge 0 \perp b \ge 0`, written `⟂` inside `@constraints`) |
 
 The symbol ``z_t`` denotes the stacked endogenous vector of a higher-order perturbation solution
 (the pruned state-space state used at order ``\geq 2``; see [Perturbation & Linear Solvers](@ref solvers_perturbation)).
@@ -72,6 +74,19 @@ It is scoped to that context and never overlaps ``y_t``.
     labor-productivity / idiosyncratic income state of the heterogeneous-agent problem, not the
     perturbation stacked vector. Continuous-time pages define ``z`` locally; the two meanings do not
     interact.
+
+---
+
+## Input-Output and Production Network Symbols
+
+| Symbol | Description |
+|--------|-------------|
+| ``Z`` | ``N \times N`` intermediate transaction flow matrix (column-oriented in `IOData`) |
+| ``A`` | ``N \times N`` Leontief technical-coefficients matrix, ``A_{ij} = Z_{ij} / x_j`` |
+| ``L`` | ``N \times N`` Leontief inverse (total-requirements matrix), ``L = (I - A)^{-1}`` |
+| ``B, G`` | ``N \times N`` Ghosh allocation-coefficients matrix and Ghosh inverse ``G = (I - B)^{-1}`` |
+| ``\lambda_i`` | Domar weight (gross sales of producer ``i`` divided by aggregate GDP) |
+| ``\mu_i`` | Markup / wedge factor in Baqaee–Farhi distorted production networks |
 
 ---
 

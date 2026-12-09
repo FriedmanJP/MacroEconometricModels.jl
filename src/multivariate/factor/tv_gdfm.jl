@@ -334,7 +334,7 @@ applied with symmetric reflection padding to recover `common_component`.
 [`TimeVaryingGDFM`](@ref) containing the reconstructed `common_component`, `idiosyncratic`
 remainder, local `eigenvalues_path`, and time-varying `variance_share_path`.
 
-# Example
+# Examples
 ```julia
 X = dgp_dynamic_factors(Xoshiro(42); N=20, T=200).X
 tv = estimate_tv_gdfm(X, 2)

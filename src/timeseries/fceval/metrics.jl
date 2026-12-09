@@ -110,15 +110,17 @@ decomposition (whose three proportions sum to 1).
 - `actual::AbstractVector` — realized values (length `T`)
 - `fc` — either an `AbstractVector` (single model) or a `T×M` `AbstractMatrix`
   whose columns are competing forecasts
+
+# Keyword Arguments
 - `seasonal_period::Int=1` — seasonal lag for the MASE naive-forecast scaling
-- `insample` — optional in-sample series for MASE scaling (Hyndman–Koehler); by
+- `insample::Union{Nothing,AbstractVector}=nothing` — optional in-sample series for MASE scaling (Hyndman–Koehler); by
   default the evaluation `actual` is used
-- `model_names` — optional column labels
+- `model_names::Union{Nothing,AbstractVector{<:AbstractString}}=nothing` — optional column labels
 
 Forecast errors follow the convention `e_t = actual_t − fc_t`. MAPE/sMAPE skip
 observations with (near-)zero denominators.
 
-# Example
+# Examples
 ```julia
 ev = forecast_evaluate(y, hcat(f1, f2); model_names=["AR", "RW"])
 report(ev)

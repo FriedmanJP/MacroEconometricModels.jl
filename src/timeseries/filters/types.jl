@@ -212,6 +212,7 @@ both X-11 (iterative moving average) and SEATS (spectral decomposition) methods.
 - `aic::T`: Akaike information criterion
 - `n_outliers::Int`: Number of detected outliers
 - `T_obs::Int`: Number of observations
+- `dates::Union{Nothing,Vector{String}}`: Optional date labels aligned with `original` (`nothing` when not supplied)
 """
 struct X13FilterResult{T<:AbstractFloat} <: AbstractFilterResult
     trend::Vector{T}
@@ -248,7 +249,18 @@ X13FilterResult(trend::Vector{T}, seasonal::Vector{T}, irregular::Vector{T}, adj
 """
     trend(result::AbstractFilterResult) -> Vector
 
-Return the trend component from a filter result.
+Extract the estimated trend (or trend-cycle) component from any univariate filter result.
+
+# Arguments
+- `result::AbstractFilterResult`: Filter result returned by [`filter_hp`](@ref),
+  [`filter_boosted_hp`](@ref), [`filter_hamilton`](@ref), [`filter_beveridge_nelson`](@ref),
+  [`filter_baxter_king`](@ref), [`filter_bandpass`](@ref), or [`filter_x13`](@ref).
+
+# Returns
+- `Vector{T}`: Estimated trend series.
+
+# See Also
+[`cycle`](@ref), [`seasonal`](@ref), [`adjusted`](@ref)
 """
 trend(r::HPFilterResult) = r.trend
 trend(r::HamiltonFilterResult) = r.trend
@@ -261,7 +273,19 @@ trend(r::BandpassFilterResult) = r.trend
 """
     cycle(result::AbstractFilterResult) -> Vector
 
-Return the cyclical component from a filter result.
+Extract the estimated cyclical (or irregular for [`X13FilterResult`](@ref)) component
+from any univariate filter result.
+
+# Arguments
+- `result::AbstractFilterResult`: Filter result returned by [`filter_hp`](@ref),
+  [`filter_boosted_hp`](@ref), [`filter_hamilton`](@ref), [`filter_beveridge_nelson`](@ref),
+  [`filter_baxter_king`](@ref), [`filter_bandpass`](@ref), or [`filter_x13`](@ref).
+
+# Returns
+- `Vector{T}`: Estimated cyclical component (`r.irregular` for [`X13FilterResult`](@ref)).
+
+# See Also
+[`trend`](@ref), [`seasonal`](@ref), [`adjusted`](@ref)
 """
 cycle(r::HPFilterResult) = r.cycle
 cycle(r::HamiltonFilterResult) = r.cycle

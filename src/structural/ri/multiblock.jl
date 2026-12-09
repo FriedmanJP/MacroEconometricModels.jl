@@ -132,6 +132,15 @@ end
 Construct a ``K``-block (``K \\ge 2``), multi-shock Rational Inattention problem.
 `blocks` may be a vector of `Symbol => block` pairs or a vector of block specs
 (`RationalInattentionProblem`, `NamedTuple`, or `Tuple`).
+
+# Keyword Arguments
+- `capacity::Union{Nothing,Real}=nothing`: total shared Shannon capacity across blocks (mutually exclusive with `omega` and `channel`).
+- `omega::Union{Nothing,Real}=nothing`: common marginal shadow cost of attention across blocks.
+- `channel::Union{Nothing,Shannon}=nothing`: [`Shannon`](@ref) information channel specifying shared capacity or cost.
+- `units::Union{Nothing,Symbol}=nothing`: information units (`:bits` or `:nats`; inferred from `channel` or capacity/cost mode when `nothing`).
+- `strategic_complementarity::Union{Real,AbstractVector{<:Real}}=0.85`: scalar or length-`K` vector of strategic complementarity parameters ``r_k \\in [0, 1)``.
+- `horizon::Int=40`: impulse-response truncation horizon for general-equilibrium price feedback.
+- `block_names::Union{Nothing,AbstractVector{<:Union{Symbol,AbstractString}}}=nothing`: optional custom names for unnamed block inputs.
 """
 function MultiBlockRIProblem(
     blocks::AbstractVector;
@@ -431,6 +440,10 @@ Solve a ``K``-block (``K \\ge 2``), multi-shock [`MultiBlockRIProblem`](@ref)
 for equilibrium water-filling capacity shares, common shadow cost ``\\omega``,
 per-block converged [`SimsKalmanSolution`](@ref)s, and full multi-shock price
 and output IRFs (`horizon × m_k`).
+
+# Keyword Arguments
+- `tol::Real=1e-8`: convergence tolerance for the outer capacity-allocation and GE price fixed point.
+- `max_iter::Int=200`: maximum number of outer equilibrium iterations.
 """
 function solve(
     prob::MultiBlockRIProblem{T};
@@ -728,6 +741,16 @@ end
 Solve the Maćkowiak & Wiederholt (2009, 2015) multi-block Rational Inattention
 attention-allocation and general-equilibrium pricing problem for 2 or ``K \\ge 2``
 multi-shock blocks.
+
+# Keyword Arguments
+- `capacity::Union{Nothing,Real}=nothing`: total shared Shannon capacity across blocks.
+- `omega::Union{Nothing,Real}=nothing`: common marginal shadow cost of attention.
+- `channel::Union{Nothing,Shannon}=nothing`: [`Shannon`](@ref) channel specifying shared capacity or cost.
+- `units::Union{Nothing,Symbol}=nothing`: information units (`:bits` or `:nats`; accepted by the vector-of-blocks method).
+- `strategic_complementarity::Union{Real,AbstractVector{<:Real}}=0.85`: scalar or per-block strategic complementarity parameter(s) in `[0, 1)`.
+- `horizon::Int=40`: impulse-response truncation horizon for GE price feedback.
+- `tol::Real=1e-8`: outer equilibrium convergence tolerance.
+- `max_iter::Int=200`: maximum number of outer equilibrium iterations.
 """
 function solve_mw_attention(
     agg_block,

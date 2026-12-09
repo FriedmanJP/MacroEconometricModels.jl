@@ -16,16 +16,29 @@ supplying determinacy (`eu`) and a fallback G1/impact when UC does not converge.
 """
 
 """
-    gensys(Gamma0, Gamma1, C, Psi, Pi; div=1.0+1e-8) -> NamedTuple
+    gensys(Gamma0, Gamma1, C, Psi, Pi; div=1.0+1e-8, cluster_tol=1e-6,
+           rank_rtol=1e-8, f_lead=nothing) -> NamedTuple
 
-Solve the linear RE system via QZ decomposition (Sims 2002).
+Solve the linear rational expectations system via generalized Schur (QZ) decomposition (Sims 2002).
 
-Returns `(G1, impact, C_sol, eu, eigenvalues)` where:
-- `eu = [exist, unique]`: 1=yes, 0=no, from the **Sims (2002) rank conditions**
-  (`_sims_rank_eu`) — existence is `col span(Q₂Ψ) ⊆ col span(Q₂Π)`, uniqueness is
-  `row span(Q₁Π) ⊆ row span(Q₂Π)`. Neither is a root count.
-- `div` is the dividing line between stable (|lambda| < div) and unstable eigenvalues.
-- `rank_rtol` is the relative tolerance for those rank/span tests.
+# Arguments
+- `Gamma0::AbstractMatrix{T}`: contemporaneous coefficient matrix ``\\Gamma_0``.
+- `Gamma1::AbstractMatrix{T}`: lagged coefficient matrix ``\\Gamma_1``.
+- `C::AbstractVector{T}`: constant vector ``C``.
+- `Psi::AbstractMatrix{T}`: exogenous shock impact matrix ``\\Psi``.
+- `Pi::AbstractMatrix{T}`: expectational error loading matrix ``\\Pi``.
+
+# Keyword Arguments
+- `div::Real=1.0 + 1e-8`: dividing line between stable (``|\\lambda| < \\text{div}``) and unstable generalized eigenvalues.
+- `cluster_tol::Real=1e-6`: tolerance for separating eigenvalues clustered near the unit circle.
+- `rank_rtol::Real=1e-8`: relative singular-value tolerance for the Sims (2002) existence and uniqueness rank/span conditions.
+- `f_lead::Union{Nothing,AbstractMatrix{T}}=nothing`: optional lead Jacobian matrix added back to ``\\Gamma_0 - \\Gamma_1`` when computing the steady-state constant `C_sol`.
+
+# Returns
+- `NamedTuple`: `(G1, impact, C_sol, eu, eigenvalues)` where `eu = [exist, unique]` reports the Sims (2002) rank conditions (`1` = yes, `0` = no): existence checks `col span(Q₂Ψ) ⊆ col span(Q₂Π)` and uniqueness checks `row span(Q₁Π) ⊆ row span(Q₂Π)`.
+
+# References
+- Sims, C. A. (2002). Solving Linear Rational Expectations Models. *Computational Economics*, 20(1–2), 1–20.
 """
 function gensys(Gamma0::AbstractMatrix{T}, Gamma1::AbstractMatrix{T},
                 C::AbstractVector{T}, Psi::AbstractMatrix{T}, Pi::AbstractMatrix{T};

@@ -18,7 +18,8 @@ Two samplers:
 
 """
     estimate_bvar(Y, p; n_draws=1000, sampler=:direct, burnin=0, thin=1,
-                  prior=:diffuse, hyper=nothing) -> BVARPosterior
+                  prior=:diffuse, hyper=nothing, hyperopt=:glp,
+                  varnames=nothing, seed=nothing, rng=Random.default_rng()) -> BVARPosterior
 
 Estimate Bayesian VAR via conjugate Normal-Inverse-Wishart posterior.
 
@@ -49,11 +50,14 @@ Estimate Bayesian VAR via conjugate Normal-Inverse-Wishart posterior.
   dummy-initial-observation tightness ([`optimize_hyperparameters_glp`](@ref)); `:grid`
   restores the historical `tau`-only grid ([`optimize_hyperparameters`](@ref)), which
   leaves the other hyperparameters at their defaults.
+- `varnames::Union{Vector{String},Nothing}=nothing`: Variable names (defaults to `["y1", ..., "yn"]`).
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed for reproducible posterior sampling.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator used when `seed=nothing`.
 
 # Returns
 `BVARPosterior{T}` containing coefficient and covariance draws.
 
-# Example
+# Examples
 ```julia
 Y = randn(200, 3)
 post = estimate_bvar(Y, 2; n_draws=1000)
@@ -374,7 +378,20 @@ end
 # Posterior Summary
 # =============================================================================
 
-"""VARModel with posterior mean parameters."""
+"""
+    posterior_mean_model(post::BVARPosterior{T}; data=Matrix{T}(undef, 0, 0)) -> VARModel{T}
+
+Construct a [`VARModel`](@ref) using the posterior mean of the coefficient and covariance draws.
+
+# Arguments
+- `post::BVARPosterior{T}`: Posterior draws returned by [`estimate_bvar`](@ref).
+
+# Keyword Arguments
+- `data::AbstractMatrix=Matrix{T}(undef, 0, 0)`: Optional override data matrix; when empty, `post.data` is used.
+
+# Returns
+- `VARModel{T}`: Point-estimate VAR model evaluated at the posterior mean.
+"""
 function posterior_mean_model(post::BVARPosterior{T}; data::AbstractMatrix=Matrix{T}(undef, 0, 0)) where {T}
     use_data = isempty(data) ? post.data : Matrix{T}(data)
     b, s = extract_chain_parameters(post)
@@ -382,7 +399,20 @@ function posterior_mean_model(post::BVARPosterior{T}; data::AbstractMatrix=Matri
                         varnames=post.varnames)
 end
 
-"""VARModel with posterior median parameters."""
+"""
+    posterior_median_model(post::BVARPosterior{T}; data=Matrix{T}(undef, 0, 0)) -> VARModel{T}
+
+Construct a [`VARModel`](@ref) using the elementwise posterior median of the coefficient and covariance draws.
+
+# Arguments
+- `post::BVARPosterior{T}`: Posterior draws returned by [`estimate_bvar`](@ref).
+
+# Keyword Arguments
+- `data::AbstractMatrix=Matrix{T}(undef, 0, 0)`: Optional override data matrix; when empty, `post.data` is used.
+
+# Returns
+- `VARModel{T}`: Point-estimate VAR model evaluated at the posterior median.
+"""
 function posterior_median_model(post::BVARPosterior{T}; data::AbstractMatrix=Matrix{T}(undef, 0, 0)) where {T}
     use_data = isempty(data) ? post.data : Matrix{T}(data)
     b, s = extract_chain_parameters(post)
@@ -398,8 +428,9 @@ varnames(post::BVARPosterior) = post.varnames
 # =============================================================================
 
 """
-    forecast(post::BVARPosterior, h; reps=nothing, conf_level=DEFAULT_CI_MACRO, point_estimate=:mean,
-             store_draws=false) -> BVARForecast{T}
+    forecast(post::BVARPosterior, h; n_draws=nothing, conf_level=DEFAULT_CI_MACRO,
+             point_estimate=:mean, store_draws=false, rng=Random.default_rng(),
+             seed=nothing) -> BVARForecast{T}
 
 Forecast from Bayesian VAR using posterior draws.
 
@@ -408,21 +439,22 @@ Returns posterior mean forecast with credible intervals from the
 distribution of forecast paths across draws.
 
 # Arguments
-- `post`: BVAR posterior
-- `h`: Forecast horizon
+- `post::BVARPosterior{T}`: BVAR posterior.
+- `h::Int`: Forecast horizon.
 
 # Keyword Arguments
-- `n_draws`: Number of posterior draws to use (default: all)
-- `conf_level`: Credible interval level (default: `0.68`, `DEFAULT_CI_MACRO`)
-- `point_estimate`: `:mean` (default) or `:median` for central tendency
-- `store_draws`: retain the raw posterior forecast draws in `_draws`
-  (n_valid × h × n; default `false` — quantiles only). Consumed by
-  `policy_forecast`.
+- `n_draws::Union{Nothing,Int}=nothing`: Number of posterior draws to use (`nothing` uses all available draws).
+- `conf_level::Real=DEFAULT_CI_MACRO`: Credible interval level (default `0.68`, `DEFAULT_CI_MACRO`).
+- `point_estimate::Symbol=:mean`: Central tendency estimator (`:mean` or `:median`).
+- `store_draws::Bool=false`: Retain the raw posterior forecast draws in `_draws`
+  (`n_valid × h × n`; default `false` — quantiles only). Consumed by `policy_forecast`.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator for forecast innovation simulation.
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`.
 
 # Returns
 `BVARForecast{T}` with posterior mean forecast and credible intervals.
 
-# Example
+# Examples
 ```julia
 post = estimate_bvar(Y, 4; n_draws=1000)
 fc = forecast(post, 12)

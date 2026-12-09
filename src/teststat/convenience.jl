@@ -10,19 +10,21 @@ Convenience functions: unit_root_summary(), test_all_variables().
 
 
 """
-    unit_root_summary(y; tests=[:adf, :kpss, :pp], kwargs...) -> NamedTuple
+    unit_root_summary(y; tests=[:adf, :kpss, :pp], trend=:constant) -> NamedTuple
 
 Run multiple unit root tests and return summary with PrettyTables output.
 
 # Arguments
-- `y`: Time series vector
-- `tests`: Vector of test symbols to run (default: [:adf, :kpss, :pp])
-- `kwargs...`: Additional arguments passed to individual tests
+- `y::AbstractVector`: Time series vector
+
+# Keyword Arguments
+- `tests::Vector{Symbol}=[:adf, :kpss, :pp]`: Vector of test symbols to run (`:adf`, `:kpss`, `:pp`, `:za`, `:ng_perron`, `:fourier_adf`, `:dfgls`)
+- `trend::Symbol=:constant`: Deterministic specification (`:none`, `:constant`, `:trend`) passed to each test
 
 # Returns
 NamedTuple with test results, conclusion, and summary table.
 
-# Example
+# Examples
 ```julia
 y = cumsum(randn(200))
 summary = unit_root_summary(y)
@@ -110,14 +112,16 @@ unit_root_summary(y::AbstractVector; kwargs...) = unit_root_summary(Float64.(y);
 Apply unit root test to each column of Y.
 
 # Arguments
-- `Y`: Data matrix (T × n)
-- `test`: Test to apply (:adf, :kpss, :pp, :za, :ngperron)
-- `kwargs...`: Additional arguments passed to the test
+- `Y::AbstractMatrix`: Data matrix (T × n)
+
+# Keyword Arguments
+- `test::Symbol=:adf`: Test to apply (`:adf`, `:kpss`, `:pp`, `:za`, `:ng_perron`, `:fourier_adf`, `:dfgls`, `:lm_unitroot`)
+- `kwargs...`: Additional keyword arguments forwarded to the selected test
 
 # Returns
 Vector of test results, one per variable.
 
-# Example
+# Examples
 ```julia
 Y = randn(200, 3)
 Y[:, 1] = cumsum(Y[:, 1])  # Make first column non-stationary

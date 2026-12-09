@@ -46,6 +46,11 @@ Build a [`PolicyForecast`](@ref) of objective **gaps** from a package forecast.
 Forecast draws are carried through (gap-transformed) when present:
 `forecast(::VARModel; ci_method=:bootstrap)` always stores them;
 `forecast(::BVARPosterior)` stores them when called with `store_draws=true`.
+
+# Keyword Arguments
+- `targets::AbstractVector{<:Pair}=Pair{Symbol,Float64}[]`: per-outcome target levels subtracted from the forecast to produce gaps.
+- `H::Int=fc.horizon`: truncation horizon (at most `fc.horizon`).
+- `origin::AbstractString=""`: optional forecast-origin label (e.g. `"2021Q4"`).
 """
 function policy_forecast(fc::Union{VARForecast{T},BVARForecast{T}},
                          outcomes::AbstractVector{<:Pair};
@@ -95,6 +100,17 @@ External (SEP/Greenbook-style) route: point **gap** forecasts plus dispersion.
   the caller.
 
 Gaps-not-levels and baseline-rule warnings as in the package-forecast method.
+
+# Keyword Arguments
+- `sd::Union{Nothing,AbstractVector{<:AbstractVector{<:Real}}}=nothing`: per-horizon forecast standard deviations for each outcome.
+- `rho::Real=0.9`: AR(1) cross-horizon error correlation parameter.
+- `n_draws::Int=1000`: number of simulated forecast draws.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for forecast draw simulation.
+- `seed::Union{Integer,Nothing}=nothing`: optional RNG seed for reproducible forecast draw simulation.
+- `H::Int=isempty(values) ? 0 : length(first(values))`: forecast horizon length.
+- `cross_corr::Union{Symbol,AbstractMatrix}=:independent`: `:independent` across outcomes or a full `(n_x * H) × (n_x * H)` covariance matrix.
+- `min_sd::Real=0.0`: lower floor applied to forecast standard deviations.
+- `origin::AbstractString=""`: optional forecast-origin label.
 """
 function policy_forecast(outcomes::AbstractVector{Symbol},
                          values::AbstractVector{<:AbstractVector{<:Real}};

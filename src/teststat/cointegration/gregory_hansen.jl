@@ -10,18 +10,24 @@ Gregory-Hansen cointegration test with structural break (Gregory & Hansen 1996).
 
 
 """
-    gregory_hansen_test(Y; model=:C, lags=:aic, max_lags=nothing, trim=0.15) -> GregoryHansenResult
+    test_gregory_hansen(Y; trend=:const, lags=:aic, max_lags=nothing, trim=0.15, dates=nothing) -> GregoryHansenResult
 
 Gregory-Hansen cointegration test with structural break (Gregory & Hansen 1996).
 
 Tests H₀: no cointegration against H₁: cointegration with a structural break.
 
 # Arguments
-- `Y`: T×n matrix where Y[:,1] is the dependent variable and Y[:,2:end] are regressors
-- `model`: `:C` (level shift), `:CT` (level + trend shift), `:CS` (regime shift)
-- `lags`: Number of augmenting lags for ADF, or `:aic`/`:bic`
-- `max_lags`: Maximum lags for IC selection
-- `trim`: Trimming fraction (default 0.15)
+- `Y::AbstractMatrix`: T×n matrix where `Y[:,1]` is the dependent variable and `Y[:,2:end]` are regressors
+
+# Keyword Arguments
+- `trend::Symbol=:const`: Break specification — `:const` (level shift, model C), `:const_trend` (level + trend shift, model C/T), or `:regime_shift` (regime shift, model C/S)
+- `lags::Union{Int,Symbol}=:aic`: Number of augmenting lags for ADF, or `:aic`/`:bic`
+- `max_lags::Union{Int,Nothing}=nothing`: Maximum lags for IC selection
+- `trim::Real=0.15`: Trimming fraction for candidate break dates
+- `dates::Union{Nothing,Vector{String}}=nothing`: Optional observation date labels
+
+# Returns
+- `GregoryHansenResult{T}`: Minimum ADF, ``Z_t``, and ``Z_\\alpha`` statistics, estimated break indices, critical values, and p-values
 
 # References
 - Gregory, A. W., & Hansen, B. E. (1996). Residual-based tests for cointegration

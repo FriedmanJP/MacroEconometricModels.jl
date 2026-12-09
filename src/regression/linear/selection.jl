@@ -371,7 +371,12 @@ holding the search path, the final selected column set, and a refit
   F-test of the selection against the GUM is stored.
 
 # Arguments
-- `criterion::Symbol` — `:pvalue` (default), `:aic`, or `:bic`. `:pvalue` adds
+- `y::AbstractVector{T}` — dependent variable vector.
+- `X::AbstractMatrix{T}` — general unrestricted model (GUM) regressor matrix.
+
+# Keyword Arguments
+- `method::Symbol=:bidirectional` — search algorithm (`:forward`, `:backward`, `:bidirectional`, `:best_subset`, or `:gets`; see `# Methods` above).
+- `criterion::Symbol=:pvalue` — `:pvalue` (default), `:aic`, or `:bic`. `:pvalue` adds
   candidates with a coefficient p-value below `p_enter` and drops those above
   `p_remove`; `:aic`/`:bic` move in the direction of best information-criterion
   improvement. `:best_subset` and `:gets` ignore `:pvalue` for their final
@@ -382,9 +387,9 @@ holding the search path, the final selected column set, and a refit
 - `diag_level::Real=0.05` — GETS misspecification-gate level (a model passes
   when both diagnostic p-values exceed it).
 - `bg_lags::Int=1` — Breusch–Godfrey lag order for the GETS gate.
-- `keep` — extra column indices to force into every model (intercept columns,
+- `keep::Union{Nothing,AbstractVector{<:Integer}}=nothing` — extra column indices to force into every model (intercept columns,
   detected as numerically constant, are always kept).
-- `varnames` — names for the GUM columns (auto `x1…xk` otherwise).
+- `varnames::Union{Nothing,Vector{String}}=nothing` — names for the GUM columns (auto `x1…xk` otherwise).
 
 # Post-selection inference
 Standard errors, t-statistics, and p-values on `result.final` are **conditional

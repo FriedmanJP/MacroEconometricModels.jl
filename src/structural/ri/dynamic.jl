@@ -450,6 +450,14 @@ end
 Solve the finite-horizon dynamic Rational Inattention transition path (Afrouzi & Yang 2021)
 from initial prior covariance ``\\Sigma_{1|0} = \\Sigma_{\\text{init}}`` anchored at the
 terminal regime's steady state (`omega_path[end]` / `capacity_path[end]`).
+
+# Keyword Arguments
+- `n_periods::Int=100`: number of transition periods ``T_{\\text{path}}``.
+- `omega_path=nothing`: optional length-`n_periods` path of marginal attention shadow costs ``\\omega_t``.
+- `capacity_path=nothing`: optional length-`n_periods` path of Shannon information capacities ``\\kappa_t``.
+- `tol::Real=1e-10`: fixed-point convergence tolerance on the forward-backward transition path.
+- `max_iter::Int=500`: maximum number of shooting iterations.
+- `damping::Real=0.7`: relaxation weight in `(0, 1]` applied between path iterates.
 """
 function solve_ri_transition(
     prob::RationalInattentionProblem{T},
@@ -481,6 +489,14 @@ end
                damping::Real=0.7) where {T<:AbstractFloat} -> DynamicRISolution{T}
 
 Unified transition verb dispatching to [`solve_ri_transition`](@ref).
+
+# Keyword Arguments
+- `n_periods::Int=100`: number of transition periods.
+- `omega_path=nothing`: optional path of marginal attention shadow costs.
+- `capacity_path=nothing`: optional path of Shannon information capacities.
+- `tol::Real=1e-10`: convergence tolerance on the transition path.
+- `max_iter::Int=500`: maximum number of shooting iterations.
+- `damping::Real=0.7`: relaxation weight in `(0, 1]` applied to path updates.
 """
 function transition(
     prob::RationalInattentionProblem{T},

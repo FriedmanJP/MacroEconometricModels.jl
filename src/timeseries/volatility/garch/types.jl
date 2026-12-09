@@ -37,6 +37,11 @@ GARCH(p,q) model (Bollerslev 1986):
 - `converged::Bool`: Whether optimization converged
 - `iterations::Int`: Number of iterations
 - `param_vcov::Matrix{T}`: Cached QMLE sandwich covariance in optimization (transform) space
+- `dist::Symbol`: Innovation distribution (`:normal`, `:student_t`, or `:ged`)
+- `shape::T`: Innovation distribution shape parameter (degrees of freedom for `:student_t`, tail shape for `:ged`, `NaN` for `:normal`)
+
+# Constructors
+- `GARCHModel{T}(...; dist=:normal, shape=T(NaN))`: constructs a `GARCHModel` with trailing keywords `dist::Symbol=:normal` and `shape::Real=T(NaN)`.
 """
 struct GARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     y::Vector{T}
@@ -100,6 +105,32 @@ log(σ²ₜ) = ω + Σαᵢ(|zₜ₋ᵢ| - E|zₜ₋ᵢ|) + Σγᵢzₜ₋ᵢ + 
 
 The log specification ensures σ² > 0 without parameter constraints,
 and γᵢ captures leverage effects (typically γ < 0).
+
+# Fields
+- `y::Vector{T}`: Original data
+- `p::Int`: GARCH order (lagged log variances)
+- `q::Int`: ARCH order (lagged standardized innovations)
+- `mu::T`: Conditional mean intercept
+- `omega::T`: Log-variance intercept
+- `alpha::Vector{T}`: Magnitude news coefficients `[α₁, ..., αq]`
+- `gamma::Vector{T}`: Asymmetric leverage coefficients `[γ₁, ..., γq]`
+- `beta::Vector{T}`: Lagged log-variance coefficients `[β₁, ..., βp]`
+- `conditional_variance::Vector{T}`: Estimated conditional variances σ²ₜ
+- `standardized_residuals::Vector{T}`: Standardized residuals zₜ = εₜ / σₜ
+- `residuals::Vector{T}`: Raw residuals εₜ = yₜ - μ
+- `fitted::Vector{T}`: Fitted mean values
+- `loglik::T`: Log-likelihood
+- `aic::T`: Akaike Information Criterion
+- `bic::T`: Bayesian Information Criterion
+- `method::Symbol`: Estimation method
+- `converged::Bool`: Whether optimization converged
+- `iterations::Int`: Number of optimizer iterations
+- `param_vcov::Matrix{T}`: Cached QMLE sandwich covariance in optimization space
+- `dist::Symbol`: Innovation distribution (`:normal`, `:student_t`, or `:ged`)
+- `shape::T`: Innovation distribution shape parameter (`NaN` for `:normal`)
+
+# Constructors
+- `EGARCHModel{T}(...; dist=:normal, shape=T(NaN))`: constructs an `EGARCHModel` with trailing keywords `dist::Symbol=:normal` and `shape::Real=T(NaN)`.
 """
 struct EGARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     y::Vector{T}
@@ -154,6 +185,32 @@ GJR-GARCH(p,q) model (Glosten, Jagannathan & Runkle 1993):
 σ²ₜ = ω + Σ(αᵢ + γᵢI(εₜ₋ᵢ < 0))ε²ₜ₋ᵢ + Σβⱼσ²ₜ₋ⱼ
 
 γᵢ > 0 means negative shocks increase variance more than positive shocks.
+
+# Fields
+- `y::Vector{T}`: Original data
+- `p::Int`: GARCH order (lagged variances)
+- `q::Int`: ARCH order (lagged squared residuals)
+- `mu::T`: Conditional mean intercept
+- `omega::T`: Variance intercept (ω > 0)
+- `alpha::Vector{T}`: Symmetric ARCH coefficients `[α₁, ..., αq]`
+- `gamma::Vector{T}`: Asymmetric leverage coefficients `[γ₁, ..., γq]`
+- `beta::Vector{T}`: GARCH coefficients `[β₁, ..., βp]`
+- `conditional_variance::Vector{T}`: Estimated conditional variances σ²ₜ
+- `standardized_residuals::Vector{T}`: Standardized residuals zₜ = εₜ / σₜ
+- `residuals::Vector{T}`: Raw residuals εₜ = yₜ - μ
+- `fitted::Vector{T}`: Fitted mean values
+- `loglik::T`: Log-likelihood
+- `aic::T`: Akaike Information Criterion
+- `bic::T`: Bayesian Information Criterion
+- `method::Symbol`: Estimation method
+- `converged::Bool`: Whether optimization converged
+- `iterations::Int`: Number of optimizer iterations
+- `param_vcov::Matrix{T}`: Cached QMLE sandwich covariance in optimization space
+- `dist::Symbol`: Innovation distribution (`:normal`, `:student_t`, or `:ged`)
+- `shape::T`: Innovation distribution shape parameter (`NaN` for `:normal`)
+
+# Constructors
+- `GJRGARCHModel{T}(...; dist=:normal, shape=T(NaN))`: constructs a `GJRGARCHModel` with trailing keywords `dist::Symbol=:normal` and `shape::Real=T(NaN)`.
 """
 struct GJRGARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     y::Vector{T}
@@ -419,12 +476,29 @@ enters through `(1−L)^{−d}` (note the negative exponent), whose MA(∞) weig
 built from `_frac_diff_weights(−d, truncation)` convolved with `φ(L)/(1−β(L))`.
 
 # Fields
-Same layout as [`FIGARCHModel`](@ref) plus the news-function parameters, with
-`psi` the truncated MA(∞) weights and no `n_neg_lambda`:
+- `y::Vector{T}`: Return series
+- `p::Int`: GARCH `β(L)` order
+- `q::Int`: ARCH `φ(L)` order
+- `mu::T`: Conditional mean μ
+- `omega::T`: Log-variance intercept ω
 - `theta::T`: EGARCH sign/leverage coefficient θ
 - `gamma::T`: EGARCH magnitude coefficient γ
+- `phi::Vector{T}`: `φ(L)` coefficients `[φ₁,…,φq]`
+- `beta::Vector{T}`: `β(L)` coefficients `[β₁,…,βp]`
+- `d::T`: Fractional integration order `d ∈ (0,1)`
 - `psi::Vector{T}`: Truncated MA(∞) weights `[ψ₀,…,ψ_{trunc}]`
-- `param_vcov`: ordered `[μ, ω, θ, γ, logit φ, logit β, logit d]`
+- `conditional_variance::Vector{T}`: Fitted conditional variances σ²ₜ
+- `standardized_residuals::Vector{T}`: Standardized residuals zₜ = εₜ / σₜ
+- `residuals::Vector{T}`: Raw residuals εₜ = yₜ − μ
+- `fitted::Vector{T}`: Fitted mean values (constant μ)
+- `loglik::T`: Maximized log-likelihood
+- `aic::T`: Akaike Information Criterion
+- `bic::T`: Bayesian Information Criterion
+- `truncation::Int`: MA(∞) truncation lag
+- `method::Symbol`: Estimation method (`:qmle`)
+- `converged::Bool`: Whether optimization converged
+- `iterations::Int`: Number of optimizer iterations
+- `param_vcov::Matrix{T}`: Cached Bollerslev–Wooldridge QMLE sandwich covariance in optimization space, ordered `[μ, ω, θ, γ, logit φ, logit β, logit d]`
 
 # References
 - Bollerslev & Mikkelsen (1996). *Journal of Econometrics* 73(1), 151–184.
@@ -463,7 +537,21 @@ arch_order(m::GARCHModel) = m.q
 arch_order(m::EGARCHModel) = m.q
 arch_order(m::GJRGARCHModel) = m.q
 
-"""Return GARCH order p."""
+"""
+    garch_order(m::AbstractVolatilityModel) -> Int
+
+Return the GARCH order `p` (number of lagged conditional-variance terms) of a
+fitted GARCH-family model.
+
+# Arguments
+- `m::AbstractVolatilityModel`: Fitted GARCH, EGARCH, GJR-GARCH, IGARCH, APARCH, FIGARCH, or FIEGARCH model.
+
+# Returns
+- `Int`: GARCH lag order `p`.
+
+# See Also
+[`arch_order`](@ref), [`persistence`](@ref)
+"""
 garch_order(m::GARCHModel) = m.p
 garch_order(m::EGARCHModel) = m.p
 garch_order(m::GJRGARCHModel) = m.p
@@ -999,10 +1087,19 @@ function unconditional_variance(m::APARCHModel{T}) where {T}
 end
 
 """
-    component_variances(m::CGARCHModel) -> (permanent, transitory, total)
+    component_variances(m::CGARCHModel) -> NamedTuple
 
 Return the Engle–Lee permanent (`qₜ`, long-run trend), transitory (`σ²ₜ − qₜ`),
 and total (`σ²ₜ`) conditional-variance series as a named tuple of vectors.
+
+# Arguments
+- `m::CGARCHModel`: Fitted component-GARCH model from [`estimate_cgarch`](@ref).
+
+# Returns
+- `(permanent, transitory, total)::NamedTuple`: Vectors of permanent, transitory, and total conditional variances.
+
+# See Also
+[`CGARCHModel`](@ref), [`estimate_cgarch`](@ref)
 """
 component_variances(m::CGARCHModel) =
     (permanent=m.permanent, transitory=m.transitory, total=m.conditional_variance)

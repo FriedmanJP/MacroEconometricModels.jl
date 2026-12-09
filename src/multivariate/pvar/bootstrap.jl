@@ -16,32 +16,33 @@ IRFs, and constructs pointwise quantile-based confidence intervals.
 # =============================================================================
 
 """
-    pvar_bootstrap_irf(model::PVARModel{T}, H::Int;
-                        irf_type::Symbol=:oirf, n_draws::Int=500,
-                        ci::Real=DEFAULT_CI_MACRO, conf_level=nothing,
+    _pvar_bootstrap_irf(model::PVARModel{T}, H::Int;
+                        method::Symbol=:oirf, n_boot::Int=500,
+                        conf_level::Real=DEFAULT_CI_MACRO, seed=nothing,
                         rng::AbstractRNG=Random.default_rng()) -> NamedTuple
 
 Group-level block bootstrap for PVAR impulse response confidence intervals.
 
-Resamples N groups with replacement → re-estimates PVAR → computes IRF → collects
+Resamples N groups with replacement, re-estimates the PVAR, computes IRFs, and collects
 pointwise quantiles.
 
 # Arguments
-- `model::PVARModel` — estimated PVAR
-- `H::Int` — maximum IRF horizon
+- `model::PVARModel`: Estimated PVAR model.
+- `H::Int`: Maximum IRF horizon.
 
-# Keywords
-- `irf_type::Symbol=:oirf` — `:oirf` or `:girf`
-- `n_draws::Int=500` — number of bootstrap replications
-- `conf_level::Real=0.68` — confidence level (`DEFAULT_CI_MACRO`)
-- `rng::AbstractRNG` — random number generator
+# Keyword Arguments
+- `method::Symbol=:oirf`: Impulse response type (`:oirf` or `:girf`).
+- `n_boot::Int=500`: Number of bootstrap replications.
+- `conf_level::Real=DEFAULT_CI_MACRO`: Nominal confidence level (default `0.68`).
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator.
 
 # Returns
 NamedTuple with:
-- `irf::Array{T,3}` — point estimate (H+1 × m × m)
+- `irf::Array{T,3}` — point estimate (`(H + 1) × m × m`)
 - `lower::Array{T,3}` — lower CI bound
 - `upper::Array{T,3}` — upper CI bound
-- `draws::Array{T,4}` — all bootstrap draws (n_draws × H+1 × m × m)
+- `draws::Array{T,4}` — all bootstrap draws (`n_boot × (H + 1) × m × m`)
 """
 function _pvar_bootstrap_irf(model::PVARModel{T}, H::Int;
                               method::Symbol=:oirf,

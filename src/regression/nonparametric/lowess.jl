@@ -160,15 +160,22 @@ function _clowess(x::AbstractVector{T}, y::AbstractVector{T}, f::T,
 end
 
 """
-    lowess(y, x; f=2/3, iter=3, delta=nothing)
+    estimate_lowess(y, x; f=2//3, iter=3, delta=nothing) -> LowessFit
 
-Cleveland (1979) LOWESS: locally-weighted scatterplot smoother. Each fit uses
-the `⌊f·n⌋` nearest neighbours with tricube weights `(1 − (d/dₘₐₓ)³)³`, a local
-linear regression, and `iter` bisquare robustifying passes. `delta` skips
-computation at abscissae within `delta` of the last computed point and linearly
-interpolates (default `0.01·range(x)`, as in R).
+Cleveland (1979) LOWESS locally-weighted scatterplot smoother using ``\\lfloor f n \\rfloor``
+nearest neighbors with tricube weights, local linear fits, and bisquare robustifying passes.
 
-Returns [`LowessFit`](@ref) with values sorted by `x`.
+# Arguments
+- `y::AbstractVector{<:Real}`: dependent variable vector.
+- `x::AbstractVector{<:Real}`: scalar regressor vector of the same length as `y`.
+
+# Keyword Arguments
+- `f::Real=2//3`: smoothing span (fraction of observations used in each local fit).
+- `iter::Int=3`: number of bisquare robustifying iterations.
+- `delta::Union{Real,Nothing}=nothing`: abscissa skip distance for linear interpolation (defaults to `0.01 * (maximum(x) - minimum(x))`).
+
+# Returns
+- `LowessFit`: fitted smoother values sorted by `x`.
 """
 function estimate_lowess(y::AbstractVector{<:Real}, x::AbstractVector{<:Real};
                          f::Real=2//3, iter::Int=3, delta::Union{Real,Nothing}=nothing)

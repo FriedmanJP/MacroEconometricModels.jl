@@ -72,12 +72,29 @@ struct OrderedLogitModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
 end
 
 """
-    OrderedProbitModel{T} <: StatsAPI.RegressionModel
+    OrderedProbitModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
 
-Ordered probit regression model estimated via maximum likelihood.
+Ordered probit regression model estimated via maximum likelihood using the standard
+normal CDF link function.
 
-Same fields as `OrderedLogitModel{T}`, using the standard normal CDF
-as the link function.
+# Fields
+- `y::Vector{Int}`: remapped ordinal outcomes in `1:J`.
+- `X::Matrix{T}`: ``n \\times K`` regressor matrix (without intercept).
+- `beta::Vector{T}`: estimated slope coefficients.
+- `cutpoints::Vector{T}`: length-``(J-1)`` ordered threshold parameters.
+- `vcov_mat::Matrix{T}`: joint covariance matrix of `(beta, cutpoints)`.
+- `fitted::Matrix{T}`: ``n \\times J`` predicted category probabilities.
+- `loglik::T`: maximized log-likelihood.
+- `loglik_null::T`: intercept/threshold-only null log-likelihood.
+- `pseudo_r2::T`: McFadden pseudo-``R^2``.
+- `aic::T`: Akaike Information Criterion.
+- `bic::T`: Bayesian Information Criterion.
+- `varnames::Vector{String}`: regressor names.
+- `categories::Vector`: original ordered category labels.
+- `converged::Bool`: Newton-Raphson convergence flag.
+- `iterations::Int`: Newton-Raphson iterations completed.
+- `cov_type::Symbol`: covariance estimator identifier.
+- `depvar::String`: dependent variable name.
 
 # References
 - McCullagh, P. (1980). *JRSS B* 42(2), 109-142.
@@ -446,7 +463,8 @@ end
 # =============================================================================
 
 """
-    estimate_ologit(y, X; cov_type=:ols, varnames=nothing, clusters=nothing, maxiter=200, tol=1e-8) -> OrderedLogitModel{T}
+    estimate_ologit(y, X; cov_type=:ols, varnames=nothing, clusters=nothing,
+                    max_iter=200, tol=default_abstol(T), depvar="y") -> OrderedLogitModel{T}
 
 Estimate an ordered logistic regression model via maximum likelihood (Newton-Raphson).
 
@@ -457,12 +475,15 @@ X should NOT include an intercept column -- it is absorbed into cutpoints.
 # Arguments
 - `y::AbstractVector` -- ordinal dependent variable (will be remapped to 1:J)
 - `X::AbstractMatrix{T}` -- regressor matrix (n x K, no intercept)
-- `cov_type::Symbol` -- covariance estimator: `:ols` (MLE information), `:hc0`, `:hc1`
+
+# Keyword Arguments
+- `cov_type::Symbol=:ols` -- covariance estimator: `:ols` (MLE information), `:hc0`, `:hc1`
   (sandwich), or `:cluster` (requires `clusters`)
-- `varnames::Union{Nothing,Vector{String}}` -- coefficient names (auto-generated if nothing)
-- `clusters::Union{Nothing,AbstractVector}` -- cluster assignments (for `:cluster`)
-- `maxiter::Int` -- maximum Newton-Raphson iterations (default 200)
-- `tol` -- convergence tolerance (default 1e-8)
+- `varnames::Union{Nothing,Vector{String}}=nothing` -- coefficient names (auto-generated if nothing)
+- `clusters::Union{Nothing,AbstractVector}=nothing` -- cluster assignments (for `:cluster`)
+- `max_iter::Int=200` -- maximum Newton-Raphson iterations
+- `tol::Real=default_abstol(T)` -- convergence tolerance
+- `depvar::String="y"` -- dependent variable display name
 
 # Returns
 `OrderedLogitModel{T}` with estimated coefficients, cutpoints, and joint vcov.
@@ -497,7 +518,8 @@ function estimate_ologit(y::AbstractVector, X::AbstractMatrix{T};
 end
 
 """
-    estimate_oprobit(y, X; cov_type=:ols, varnames=nothing, clusters=nothing, maxiter=200, tol=1e-8) -> OrderedProbitModel{T}
+    estimate_oprobit(y, X; cov_type=:ols, varnames=nothing, clusters=nothing,
+                     max_iter=200, tol=default_abstol(T), depvar="y") -> OrderedProbitModel{T}
 
 Estimate an ordered probit regression model via maximum likelihood (Newton-Raphson).
 
@@ -506,7 +528,16 @@ Cumulative link model: P(y <= j | x) = Phi(alpha_j - x' beta).
 X should NOT include an intercept column -- it is absorbed into cutpoints.
 
 # Arguments
-Same as `estimate_ologit` (including `cov_type ∈ (:ols, :hc0, :hc1, :cluster)`).
+- `y::AbstractVector` -- ordinal dependent variable (remapped to 1:J)
+- `X::AbstractMatrix{T}` -- regressor matrix (n x K, no intercept)
+
+# Keyword Arguments
+- `cov_type::Symbol=:ols` -- covariance estimator (`:ols`, `:hc0`, `:hc1`, or `:cluster`)
+- `varnames::Union{Nothing,Vector{String}}=nothing` -- regressor names (auto-generated if `nothing`)
+- `clusters::Union{Nothing,AbstractVector}=nothing` -- cluster assignments (required for `:cluster`)
+- `max_iter::Int=200` -- maximum Newton-Raphson iterations
+- `tol::Real=default_abstol(T)` -- convergence tolerance
+- `depvar::String="y"` -- dependent variable display name
 
 # Returns
 `OrderedProbitModel{T}` with estimated coefficients, cutpoints, and joint vcov.
@@ -679,8 +710,14 @@ end
 """
     thresholds(m::Union{OrderedLogitModel,OrderedProbitModel}) -> Vector
 
-Return the estimated threshold (cutpoint) parameters of an ordered logit or
-ordered probit model.
+Return the estimated ordered threshold (cutpoint) parameters ``(\\alpha_1, \\dots, \\alpha_{J-1})``
+of an ordered logit or ordered probit model.
+
+# Arguments
+- `m::Union{OrderedLogitModel,OrderedProbitModel}`: estimated ordered choice model.
+
+# Returns
+- `Vector`: strictly increasing vector of estimated threshold cutpoints (`m.cutpoints`).
 """
 thresholds(m::Union{OrderedLogitModel,OrderedProbitModel}) = m.cutpoints
 

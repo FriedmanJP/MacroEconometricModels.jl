@@ -26,27 +26,26 @@ References:
 # =============================================================================
 
 """
-    kao_test(pd::PanelData, y::Symbol, xs::Symbol...; lags=:auto, kernel_lags=:auto)
-        -> KaoResult
+    test_kao(pd::PanelData, y, xs...; lags=:auto, bandwidth=:auto) -> KaoResult
 
 Kao (1999) residual-based panel cointegration test. Within-demeans `y` and `xs`
 (panel-specific fixed effects), fits a pooled cointegrating regression with a
 common slope, and reports five DF-type statistics.
 
 # Keyword Arguments
-- `lags`: lag order `p` of the pooled ADF regression. `:auto` (default) uses
+- `lags::Union{Int,Symbol}=:auto`: Lag order `p` of the pooled ADF regression. `:auto` uses
   `round(4·(T/100)^{2/9})`; or an integer.
-- `kernel_lags`: Bartlett bandwidth for the long-run variances ω̂²_ν. `:auto`
-  (default) uses the same rule; or an integer.
+- `bandwidth::Union{Int,Symbol}=:auto`: Bartlett kernel bandwidth for the long-run variances ω̂²_ν. `:auto`
+  uses `round(4·(T/100)^{2/9})`; or an integer.
 
 # Statistics (all N(0,1), left-tailed, H0: no cointegration)
 `DFrho` and `DFt` assume strict exogeneity (unadjusted); `DFrho_star` (modified
 DFρ) and `DFt_star` (modified DFt) and `ADF` add the endogeneity correction.
 
-# Example
+# Examples
 ```julia
 pd = xtset(df, :country, :year)
-res = kao_test(pd, :lny, :lnx)
+res = test_kao(pd, :lny, :lnx)
 res.pvalues
 ```
 

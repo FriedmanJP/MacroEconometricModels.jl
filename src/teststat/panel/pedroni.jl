@@ -230,29 +230,29 @@ end
 # =============================================================================
 
 """
-    pedroni_test(pd::PanelData, y::Symbol, xs::Symbol...; trend=:constant,
-                 lags=:auto, adf_lags=2) -> PedroniResult
+    test_pedroni(pd::PanelData, y, xs...; trend=:constant,
+                 bandwidth=:auto, lags=2) -> PedroniResult
 
 Pedroni (1999, 2004) residual-based panel cointegration test. Runs the per-unit
 cointegrating regression of `y` on the deterministics and `xs`, then forms the
 seven pooled/group statistics from the residuals.
 
 # Keyword Arguments
-- `trend`: deterministic case of the cointegrating regression — `:none`,
-  `:constant` (default, an intercept), or `:trend` (intercept + linear trend).
-- `lags`: Newey-West bandwidth for the residual long-run variances. `:auto`
-  (default) uses `round(4·(T/100)^{2/9})` (the `pco`/Kao rule); or an integer.
-- `adf_lags`: augmentation order for the parametric (ADF) statistics (default 2).
+- `trend::Symbol=:constant`: Deterministic case of the cointegrating regression — `:none`,
+  `:constant` (an intercept), or `:trend` (intercept + linear trend).
+- `bandwidth::Union{Int,Symbol}=:auto`: Newey-West bandwidth for the residual long-run variances. `:auto`
+  uses `round(4·(T/100)^{2/9})`; or an integer.
+- `lags::Int=2`: Augmentation order for the parametric (ADF) statistics (``\\ge 2``).
 
 # Statistics (all standardized to N(0,1) under H0: no cointegration)
 Within-dimension (panel): `panel-v` (variance ratio, **RIGHT-tailed**), `panel-ρ`,
 `panel-t` (nonparametric), `panel-ADF-t` (parametric). Between-dimension (group):
 `group-ρ`, `group-t`, `group-ADF-t`. All but `panel-v` are left-tailed.
 
-# Example
+# Examples
 ```julia
 pd = xtset(df, :country, :year)
-res = pedroni_test(pd, :lny, :lnx; trend=:constant)
+res = test_pedroni(pd, :lny, :lnx; trend=:constant)
 res.pvalues        # one per statistic
 ```
 

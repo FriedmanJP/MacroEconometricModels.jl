@@ -337,6 +337,12 @@ steady state over `k* ± k_span·k*`, the steady state marked with a scatter poi
 reference circle, and `stable_eig` / `determinate` annotated in the panel title
 (rounded, plotrule C9). The bare `BlanchardOLGSteadyState` (a set of scalars) has no
 chart — read it through `report` (plotrule form rule).
+
+# Keyword Arguments
+- `k_span::Real=0.4`: fractional half-width around steady-state capital `k*` over which
+  the linear saddle path is drawn.
+- `title::String=""`: optional figure title override.
+- `save_path::Union{String,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
 """
 function plot_result(sol::BlanchardOLGSolution{T}; k_span::Real=0.4,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}

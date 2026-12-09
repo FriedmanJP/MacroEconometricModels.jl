@@ -20,6 +20,24 @@ presets (`Presets.krusell_smith`, `one_asset_hank`, `two_asset_hank`,
 Canonical Krusell & Smith (1998) incomplete-markets production economy sharing
 unified `params` and the shared Cobb–Douglas production block. Pass
 `block_only=true` to return just the [`DiscreteHAAgentBlock`](@ref).
+
+# Keyword Arguments
+- `alpha::Real=0.36`: capital income share.
+- `beta::Real=0.99`: household discount factor.
+- `delta::Real=0.025`: capital depreciation rate.
+- `sigma::Real=1.0`: CRRA risk aversion (`1.0` for log utility).
+- `rho_e::Real=0.966`: AR(1) persistence of idiosyncratic log labor productivity.
+- `sd_log_e::Real=0.5`: stationary standard deviation of log idiosyncratic productivity.
+- `n_e::Int=7`: number of discrete idiosyncratic productivity states.
+- `n_a::Int=200`: number of asset grid points.
+- `a_min::Real=0.0`: lower borrowing constraint on assets.
+- `a_max::Real=1000.0`: upper bound of the asset grid.
+- `rho_z::Real=0.95`: AR(1) persistence of aggregate TFP.
+- `sigma_z::Real=0.007`: standard deviation of aggregate TFP innovations.
+- `distribution::Symbol=:young`: stationary distribution solver method.
+- `labor=nothing`: optional endogenous labor-supply specification (`nothing` for inelastic unit labor).
+- `info::AbstractInformationStructure=FullInformation()`: household expectation / information-friction structure.
+- `block_only::Bool=false`: return only the [`DiscreteHAAgentBlock`](@ref) instead of the composed [`Economy`](@ref).
 """
 function krusell_smith(; alpha::Real=0.36, beta::Real=0.99, delta::Real=0.025,
                        sigma::Real=1.0, rho_e::Real=0.966, sd_log_e::Real=0.5,
@@ -68,6 +86,23 @@ end
                              block_only=false)
 
 One-asset heterogeneous-agent New Keynesian economy with borrowing limit `a_min`.
+
+# Keyword Arguments
+- `alpha::Real=0.36`: capital income share.
+- `beta::Real=0.986`: household discount factor.
+- `delta::Real=0.025`: capital depreciation rate.
+- `sigma::Real=1.0`: CRRA risk aversion.
+- `rho_e::Real=0.966`: AR(1) persistence of idiosyncratic log productivity.
+- `sd_log_e::Real=0.5`: stationary standard deviation of log idiosyncratic productivity.
+- `n_e::Int=7`: number of idiosyncratic productivity states.
+- `n_a::Int=200`: number of asset grid points.
+- `a_min::Real=-2.0`: household borrowing limit.
+- `a_max::Real=1000.0`: upper bound of the asset grid.
+- `rho_z::Real=0.95`: AR(1) persistence of aggregate TFP.
+- `sigma_z::Real=0.007`: standard deviation of aggregate TFP innovations.
+- `distribution::Symbol=:young`: stationary distribution solver method.
+- `info::AbstractInformationStructure=FullInformation()`: household information structure.
+- `block_only::Bool=false`: return only the [`DiscreteHAAgentBlock`](@ref) instead of the composed [`Economy`](@ref).
 """
 function one_asset_hank(; alpha::Real=0.36, beta::Real=0.986, delta::Real=0.025,
                         sigma::Real=1.0, rho_e::Real=0.966, sd_log_e::Real=0.5,
@@ -115,6 +150,22 @@ end
 
 Discrete-time two-asset HANK economy with liquid bonds, illiquid capital, and
 portfolio adjustment costs (Kaplan, Moll & Violante 2018).
+
+# Keyword Arguments
+- `alpha::Real=0.36`: capital income share.
+- `beta::Real=0.986`: household discount factor.
+- `delta::Real=0.025`: capital depreciation rate.
+- `sigma::Real=1.0`: CRRA risk aversion.
+- `rho_e::Real=0.966`: AR(1) persistence of idiosyncratic log productivity.
+- `sd_log_e::Real=0.5`: stationary standard deviation of log idiosyncratic productivity.
+- `n_e::Int=7`: number of idiosyncratic productivity states.
+- `n_liquid::Int=50`: number of liquid bond grid points.
+- `n_illiquid::Int=50`: number of illiquid capital grid points.
+- `B_supply::Real=2.0`: net supply of liquid government bonds.
+- `rho_z::Real=0.95`: AR(1) persistence of aggregate TFP.
+- `sigma_z::Real=0.007`: standard deviation of aggregate TFP innovations.
+- `info::AbstractInformationStructure=FullInformation()`: household information structure.
+- `block_only::Bool=false`: return only the [`DiscreteHAAgentBlock`](@ref) instead of the composed [`Economy`](@ref).
 """
 function two_asset_hank(; alpha::Real=0.36, beta::Real=0.986, delta::Real=0.025,
                         sigma::Real=1.0, rho_e::Real=0.966, sd_log_e::Real=0.5,
@@ -159,6 +210,18 @@ end
                       block_only=false)
 
 Huggett (1993) pure-exchange risk-free-bond economy in zero net supply.
+
+# Keyword Arguments
+- `credit_limit::Real=-2.0`: lower borrowing limit on household bond holdings.
+- `a_max::Real=4.0`: upper bound of the bond grid.
+- `n_a::Int=300`: number of bond grid points.
+- `sigma::Real=1.5`: CRRA risk aversion.
+- `beta::Real=0.99322`: household discount factor.
+- `rho_e::Real=0.90`: shock persistence stored in model metadata.
+- `sigma_e::Real=0.01`: shock standard deviation stored in model metadata.
+- `distribution::Symbol=:young`: stationary distribution solver method.
+- `info::AbstractInformationStructure=FullInformation()`: household information structure.
+- `block_only::Bool=false`: return only the [`DiscreteHAAgentBlock`](@ref) instead of the composed [`Economy`](@ref).
 """
 function huggett(; credit_limit::Real=-2.0, a_max::Real=4.0, n_a::Int=300,
                  sigma::Real=1.5, beta::Real=0.99322, rho_e::Real=0.90,
@@ -195,7 +258,7 @@ function huggett(; credit_limit::Real=-2.0, a_max::Real=4.0, n_a::Int=300,
 end
 
 """
-    Presets.khan_thomas(; n_k=25, n_e=5, alpha=0.256, nu=0.640, delta=0.069,
+    Presets.khan_thomas(; n_k=16, n_eps=3, alpha=0.256, nu=0.640, delta=0.069,
                           beta=0.977, gamma=1.016, xi_bar=0.0083, b=0.011,
                           phi=2.400, rho_z=0.859, sigma_z=0.014, Z=1.0,
                           info=FullInformation(), block_only=false)
@@ -203,6 +266,23 @@ end
 Khan & Thomas (2008) heterogeneous-plant lumpy-investment economy supporting
 both standalone `steady_state`/`solve(econ, SSJ())`/`transition` and mixed-agent
 composition (`block_only=true`).
+
+# Keyword Arguments
+- `n_k::Int=16`: number of plant capital grid points.
+- `n_eps::Int=3`: number of idiosyncratic plant productivity states.
+- `alpha::Real=0.256`: plant capital elasticity.
+- `nu::Real=0.640`: plant labor elasticity.
+- `delta::Real=0.069`: capital depreciation rate.
+- `beta::Real=0.977`: discount factor.
+- `gamma::Real=1.016`: trend productivity growth factor.
+- `xi_bar::Real=0.0083`: upper bound of uniform fixed capital-adjustment costs.
+- `b::Real=0.011`: costless maintenance-investment band half-width.
+- `phi::Real=2.400`: representative household disutility of labor parameter.
+- `rho_z::Real=0.859`: AR(1) persistence of aggregate TFP.
+- `sigma_z::Real=0.014`: standard deviation of aggregate TFP innovations.
+- `Z::Real=1.0`: steady-state aggregate TFP level.
+- `info::AbstractInformationStructure=FullInformation()`: plant information structure.
+- `block_only::Bool=false`: return only the [`LumpyFirmAgentBlock`](@ref) instead of the composed [`Economy`](@ref).
 """
 function khan_thomas(; n_k::Int=16, n_eps::Int=3, alpha::Real=0.256, nu::Real=0.640,
                      delta::Real=0.069, beta::Real=0.977, gamma::Real=1.016,
@@ -246,6 +326,23 @@ end
 Jamilov & Monacelli (2026) Bewley Banks heterogeneous-intermediary economy
 supporting standalone `steady_state`/`solve(econ, SSJ())`/`transition` and
 mixed-agent composition (`block_only=true`).
+
+# Keyword Arguments
+- `n_n::Int=25`: number of bank net-worth grid points.
+- `n_xi::Int=3`: number of idiosyncratic intermediary shock states.
+- `kappa::Real=1.0`: bank leverage / moral-hazard divertibility parameter.
+- `beta::Real=0.99`: intermediary discount factor.
+- `sigma::Real=0.95`: intermediary survival probability.
+- `lambda::Real=0.20`: fraction of assets divertible by bankers.
+- `zeta1::Real=0.02`: operating-cost scale parameter.
+- `zeta2::Real=2.0`: operating-cost convexity exponent.
+- `R::Real=1.01`: gross risk-free deposit rate.
+- `rk::Real=0.05`: initial lending return on capital.
+- `Z::Real=0.25`: steady-state aggregate productivity.
+- `alpha::Real=0.33`: capital share in aggregate credit demand.
+- `n_enter::Union{Nothing,Real}=nothing`: entering bank net-worth endowment (`nothing` uses the default calibration).
+- `info::AbstractInformationStructure=FullInformation()`: intermediary information structure.
+- `block_only::Bool=false`: return only the [`IntermediaryAgentBlock`](@ref) instead of the composed [`Economy`](@ref).
 """
 function bewley_banks(; n_n::Int=25, n_xi::Int=3, kappa::Real=1.0,
                       beta::Real=0.99, sigma::Real=0.95, lambda::Real=0.20,
@@ -292,6 +389,23 @@ end
 Discrete-continuous retirement economy (Iskhakov et al. 2017). Advertises
 `HasMITTransition()` only, so `steady_state` and `transition` work cleanly
 while `solve(econ, SSJ())` throws a `SpecificationError` on discrete-choice kinks.
+
+# Keyword Arguments
+- `n_a::Int=100`: number of asset grid points.
+- `n_periods::Int=20`: finite life-cycle horizon in periods.
+- `beta::Real=0.98`: subjective discount factor.
+- `R::Real=1.0`: gross risk-free return on savings.
+- `wage::Real=20.0`: working-period labor wage.
+- `disutility::Real=1.0`: additive utility cost of working.
+- `sigma::Real=0.0`: CRRA risk-aversion parameter (`0.0` for log utility in the DCEGM preset).
+- `n_shocks::Int=1`: number of quadrature shock nodes.
+- `pension::Real=0.0`: per-period retirement pension benefit.
+- `taste_scale::Real=0.0`: extreme-value taste-shock scale smoothing discrete retirement choice.
+- `alpha::Real=0.36`: aggregate production capital share.
+- `delta::Real=0.06`: capital depreciation rate.
+- `Z::Real=1.0`: steady-state aggregate TFP level.
+- `info::AbstractInformationStructure=FullInformation()`: household information structure.
+- `block_only::Bool=false`: return only the [`DCEGMAgentBlock`](@ref) instead of the composed [`Economy`](@ref).
 """
 function dcegm_retirement(; n_a::Int=100, n_periods::Int=20, beta::Real=0.98,
                           R::Real=1.0, wage::Real=20.0, disutility::Real=1.0,

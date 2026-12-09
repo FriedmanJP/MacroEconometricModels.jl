@@ -41,6 +41,14 @@ Baseline (dashed) vs counterfactual (solid, with band when draws were
 propagated) per outcome/instrument. When the rule is NOT enforceable within
 the shock span (`rel_residual > spanned_tol`) an implementation-error panel is
 appended automatically — the honesty signal is visual too.
+
+# Keyword Arguments
+- `vars::Union{AbstractVector,Nothing}=nothing`: subset of outcome or instrument names/symbols/indices to plot.
+- `ncols::Int=0`: panel grid column count (`0` for automatic layout).
+- `title::String=""`: optional figure title override.
+- `save_path::Union{AbstractString,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
+- `spanned_tol::Real=0.05`: relative residual threshold above which an implementation-error
+  diagnostic panel is appended.
 """
 function plot_result(r::PolicyCounterfactual{T};
                      vars::Union{AbstractVector,Nothing}=nothing,
@@ -406,9 +414,19 @@ end
     plot_result(ce::PolicyCausalEffects; kind=:outcomes, outcome=nothing, shock=nothing,
                 conf_level=DEFAULT_CI_MACRO, share_y=:row, ncols=0, title="", save_path=nothing)
 
-Plot dynamic structural causal impulse effects `\\Theta_x` or instrument responses
-`\\Theta_z` ([`PolicyCausalEffects`](@ref)) on a `(variable × shock)` grid with optional
+Plot dynamic structural causal impulse effects ``\\Theta_x`` or instrument responses
+``\\Theta_z`` ([`PolicyCausalEffects`](@ref)) on a `(variable × shock)` grid with optional
 posterior/bootstrap quantile intervals (`conf_level`) and `share_y=:row` scaling.
+
+# Keyword Arguments
+- `kind::Symbol=:outcomes`: series family to plot (`:outcomes` for ``\\Theta_x`` or `:instruments` for ``\\Theta_z``).
+- `outcome=nothing`: single or vector selector of outcome/instrument variables (`nothing` plots all).
+- `shock=nothing`: single or vector selector of structural shocks (`nothing` plots all).
+- `conf_level::Real=DEFAULT_CI_MACRO`: credible/confidence interval level in `(0, 1)`.
+- `share_y::Symbol=:row`: shared y-axis scaling policy across panels.
+- `ncols::Int=0`: panel grid column count (`0` for automatic layout).
+- `title::String=""`: optional figure title override.
+- `save_path::Union{String,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
 """
 function plot_result(ce::PolicyCausalEffects{T}; kind::Symbol=:outcomes,
                      outcome=nothing, shock=nothing,
@@ -549,6 +567,14 @@ end
 
 Plot baseline conditional paths (with uncertainty bands when posterior/bootstrap draws
 are present) for outcomes and policy instruments ([`BaselinePath`](@ref)).
+
+# Keyword Arguments
+- `kind::Symbol=:all`: series group to display (`:all`, `:outcomes`, or `:instruments`).
+- `vars=nothing`: optional variable subset selector.
+- `conf_level::Real=DEFAULT_CI_MACRO`: credible/confidence interval level in `(0, 1)`.
+- `ncols::Int=0`: panel grid column count (`0` for automatic layout).
+- `title::String=""`: optional figure title override.
+- `save_path::Union{String,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
 """
 function plot_result(bp::BaselinePath{T}; kind::Symbol=:all, vars=nothing,
                      conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0,

@@ -246,10 +246,10 @@ prices (B&F §4). Multi-factor systems correct via
 ``[diag(Λ̃)+Γ] dlog w = X dlog A``. The formula is the efficient-economy
 (2019) expansion: if `net.mu` is not identically 1 a warning is emitted.
 
-# Keyword arguments
-- `hessian` — `:full` form the `n×n` matrix; `:none` skip it; `:auto` (default)
+# Keyword Arguments
+- `hessian::Symbol=:auto` — `:full` form the `n×n` matrix; `:none` skip it; `:auto` (default)
   uses `:full` when `n ≤ 500` and `:none` otherwise.
-- `elasticities` — if `true` (default), attach a [`BFElasticities`](@ref) block
+- `elasticities::Bool=true` — if `true` (default), attach a [`BFElasticities`](@ref) block
   (`dlog w/dlogA`, `dlog p/dlogA`, `dλ/dlogA`).
 
 For large shocks use [`bf_equilibrium`](@ref). For large `n` without forming `H`
@@ -376,9 +376,12 @@ Sweep a single real-sector productivity shock over a grid and compare
 3. second-order Taylor ``λ_i · Δ log A + ½ H_{ii} (Δ log A)²``.
 
 `sector` is a 1-based index or a sector name matching `net.io.sectors`.
-`range` is a `(lo, hi)` tuple for ``Δ log A`` (keyword name matches the plan API;
-does not shadow `Base.range` inside the body).
-Additional `kwargs` are forwarded to `bf_equilibrium` (e.g. `tol`, `method`).
+
+# Keyword Arguments
+- `range::Tuple{<:Real,<:Real}=(-0.5, 0.5)`: `(lo, hi)` interval endpoints for the
+  productivity shock ``\\Delta \\log A``.
+- `n_points::Int=41`: number of evenly spaced shock grid points (`>= 2`).
+- `kwargs...`: additional solver options forwarded to [`bf_equilibrium`](@ref) (e.g. `tol`, `method`).
 """
 function bf_shock_curve(net::ProductionNetwork{T}, sector;
                         range::Tuple{<:Real,<:Real}=(-0.5, 0.5),

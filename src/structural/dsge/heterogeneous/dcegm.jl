@@ -209,6 +209,8 @@ where `M` is cash-on-hand, `j` the income state, and `d_-` last period's option.
                    options, absorbing, asset_grid, income_process,
                    n_periods=0, taste_shock_scale=0.0, credit_limit=0.0)
 
+# Fields
+
 | Field | Type | Description |
 |---|---|---|
 | `beta` | `T` | Discount factor |
@@ -247,6 +249,23 @@ end
 solve(prob::DCEGMProblem; kwargs...) = dcegm_solve(prob; kwargs...)
 compute_steady_state(prob::DCEGMProblem; kwargs...) = dcegm_solve(prob; kwargs...)
 
+"""
+    irf(prob::DCEGMProblem, horizon::Int; ss=nothing, firm=DCEGMFirm(), kwargs...) -> ImpulseResponse
+
+Compute MIT impulse responses for a [`DCEGMProblem`](@ref), solving for its stationary
+general equilibrium first when `ss` is not provided.
+
+# Arguments
+- `prob::DCEGMProblem`: discrete-continuous household problem specification.
+- `horizon::Int`: impulse-response horizon (`horizon >= 2`).
+
+# Keyword Arguments
+- `ss::Union{Nothing,DCEGMEquilibrium}=nothing`: precomputed stationary equilibrium (computed via [`dcegm_steady_state`](@ref) when `nothing`).
+- `firm::DCEGMFirm=DCEGMFirm()`: Cobb-Douglas firm specification used to close general equilibrium when `ss === nothing`.
+
+# Returns
+- `ImpulseResponse`: deviations of `(K, r, w, Y, Z)` from steady state.
+"""
 function irf(prob::DCEGMProblem, horizon::Int; ss=nothing, firm=DCEGMFirm(), kwargs...)
     eq = ss === nothing ? dcegm_steady_state(prob, firm) : ss
     return irf(eq, horizon; kwargs...)
@@ -254,6 +273,23 @@ end
 
 fevd(prob::DCEGMProblem, horizon::Int; kwargs...) = _fevd_from_irf(irf(prob, horizon; kwargs...))
 
+"""
+    simulate(prob::DCEGMProblem, T_periods::Int; ss=nothing, firm=DCEGMFirm(), kwargs...) -> Matrix
+
+Simulate aggregate levels `(K, r, w, Y, Z)` of a [`DCEGMProblem`](@ref) along a
+deterministic MIT shock path.
+
+# Arguments
+- `prob::DCEGMProblem`: discrete-continuous household problem specification.
+- `T_periods::Int`: number of periods to simulate (`T_periods >= 2`).
+
+# Keyword Arguments
+- `ss::Union{Nothing,DCEGMEquilibrium}=nothing`: precomputed stationary equilibrium (computed via [`dcegm_steady_state`](@ref) when `nothing`).
+- `firm::DCEGMFirm=DCEGMFirm()`: Cobb-Douglas firm specification used to close general equilibrium when `ss === nothing`.
+
+# Returns
+- `Matrix`: `T_periods × 5` matrix with columns `[K, r, w, Y, Z]`.
+"""
 function simulate(prob::DCEGMProblem, T_periods::Int; ss=nothing, firm=DCEGMFirm(), kwargs...)
     eq = ss === nothing ? dcegm_steady_state(prob, firm) : ss
     return simulate(eq, T_periods; kwargs...)
@@ -290,10 +326,17 @@ function DCEGMProblem(; beta::Real, R::Real, utility, utility_prime,
 end
 
 """
-    DCEGMUtility{T,U}(flow, option_disutility)
+    DCEGMUtility{T<:AbstractFloat,U}
 
-Callable discrete-continuous utility `u(c, d) = flow(c) - option_disutility[d]`.
-Returns `-Inf` when `c ≤ 0`. `flow` is typically [`CRRAUtility`](@ref).
+Callable discrete-continuous flow utility ``u(c, d) = \\text{flow}(c) - \\text{option\\_disutility}[d]``,
+returning `-Inf` when ``c \\le 0``.
+
+# Fields
+- `flow::U`: consumption flow utility functor (typically [`CRRAUtility`](@ref)).
+- `option_disutility::Vector{T}`: additive utility penalty per discrete option index `d`.
+
+# See Also
+[`DCEGMProblem`](@ref), [`CRRAUtility`](@ref)
 """
 struct DCEGMUtility{T<:AbstractFloat,U}
     flow::U
@@ -309,9 +352,19 @@ function (u::DCEGMUtility{T})(c, d::Integer) where {T<:AbstractFloat}
 end
 
 """
-    DCEGMIncome{T}(wage, pension, states, work_option)
+    DCEGMIncome{T<:AbstractFloat}
 
-Income schedule `y(d, j)`: `wage * states[j]` on the work option, else `pension`.
+Callable discrete-continuous income schedule ``y(d, j)`` paying `wage * states[j]`
+on the working option and `pension` otherwise.
+
+# Fields
+- `wage::T`: wage rate per efficiency unit of labor.
+- `pension::T`: flat income received on non-working options.
+- `states::Vector{T}`: idiosyncratic labor-productivity levels across income states `j`.
+- `work_option::Int`: 1-based index of the working discrete option.
+
+# See Also
+[`DCEGMProblem`](@ref), [`DCEGMUtility`](@ref)
 """
 struct DCEGMIncome{T<:AbstractFloat}
     wage::T
@@ -340,6 +393,8 @@ Solution of a [`DCEGMProblem`](@ref).
 Policies are stored per period, per discrete option, and per income state on the
 option's own **endogenous** cash-on-hand grid, which the upper envelope leaves
 non-uniform and generally different across options.
+
+# Fields
 
 | Field | Type | Description |
 |---|---|---|
@@ -703,6 +758,20 @@ a credit limit that implies zero consumption forever the gap is `-Inf`, which is
 perfectly well-signed endpoint and a common one (a retiree with no pension).
 Requiring a finite endpoint there would report "no threshold" for models that
 plainly have one.
+
+# Arguments
+- `sol::DCEGMSolution{T}`: solved discrete-continuous problem.
+- `t::Int`: time period index.
+- `d_prev::Int`: previous-period discrete option index (must admit exactly two feasible options).
+- `j::Int`: idiosyncratic income state index.
+
+# Keyword Arguments
+- `M_lo::Real`: lower endpoint of the cash-on-hand bisection bracket (`M_lo < M_hi`).
+- `M_hi::Real`: upper endpoint of the cash-on-hand bisection bracket.
+- `tol::Real=1e-10`: bracket-width stopping tolerance for bisection.
+
+# Returns
+- `T`: switching cash-on-hand threshold, or `NaN` if the conditional values do not cross on `[M_lo, M_hi]`.
 """
 function dcegm_threshold(sol::DCEGMSolution{T}, t::Int, d_prev::Int, j::Int;
                          M_lo::Real, M_hi::Real, tol::Real=1e-10) where {T<:AbstractFloat}
@@ -747,6 +816,8 @@ end
 
 Distribution of households over cash-on-hand, income state, and discrete option,
 returned by [`dcegm_simulate`](@ref).
+
+# Fields
 
 | Field | Type | Description |
 |---|---|---|
@@ -1077,9 +1148,21 @@ participation-weighted unconditional efficiency units (work-option
 share times the unweighted mean of income-state levels — not
 income-state-conditional selection).
 
-# Constructor
+# Fields
+- `alpha::T`: Cobb-Douglas capital share in `(0, 1)`.
+- `delta::T`: capital depreciation rate (`delta >= 0`).
+- `Z::T`: positive total factor productivity level.
+- `L::T`: positive exogenous labor input.
+
+# Constructors / Accessors
 
     DCEGMFirm(; alpha=0.36, delta=0.08, Z=1.0, L=1.0)
+
+# Keyword Arguments
+- `alpha::Real=0.36`: capital share in `(0, 1)`.
+- `delta::Real=0.08`: non-negative depreciation rate.
+- `Z::Real=1.0`: positive TFP level.
+- `L::Real=1.0`: positive aggregate labor input.
 """
 struct DCEGMFirm{T<:AbstractFloat}
     alpha::T
@@ -1102,10 +1185,21 @@ DCEGMFirm{T}(f::DCEGMFirm) where {T<:AbstractFloat} =
     DCEGMFirm{T}(T(f.alpha), T(f.delta), T(f.Z), T(f.L))
 
 """
-    dcegm_capital_demand(firm, r, L=firm.L) -> K^d
+    dcegm_capital_demand(firm::DCEGMFirm{T}, r::Real, L::Real=firm.L) -> T
 
-Cobb-Douglas capital demand at net return `r`. Returns `Inf` when
-`r + δ ≤ 0`, so a bisection that lands there raises the trial rate.
+Evaluate Cobb-Douglas aggregate capital demand ``K^d(r) = (\\alpha Z / (r + \\delta))^{1/(1-\\alpha)} L``
+at net return `r`.
+
+# Arguments
+- `firm::DCEGMFirm{T}`: Cobb-Douglas firm specification.
+- `r::Real`: trial net return on capital.
+- `L::Real=firm.L`: aggregate labor input.
+
+# Returns
+- `T`: capital demand ``K^d(r)``, returning `Inf` when ``r + \\delta \\le 0`` so bisection raises the trial rate.
+
+# See Also
+[`DCEGMFirm`](@ref), [`dcegm_firm_wage`](@ref), [`dcegm_steady_state`](@ref)
 """
 function dcegm_capital_demand(firm::DCEGMFirm{T}, r::Real, L::Real=firm.L) where {T<:AbstractFloat}
     r_eff = T(r) + firm.delta
@@ -1117,10 +1211,20 @@ function dcegm_capital_demand(firm::DCEGMFirm{T}, r::Real, L::Real=firm.L) where
 end
 
 """
-    dcegm_firm_wage(firm, r) -> w
+    dcegm_firm_wage(firm::DCEGMFirm{T}, r::Real) -> T
 
-Competitive wage implied by the Cobb-Douglas FOC at net return `r`.
-Zero when `r + δ ≤ 0`.
+Compute the competitive wage ``w = (1 - \\alpha) Z (K^d / L)^\\alpha`` implied by the
+Cobb-Douglas first-order condition at net return `r`.
+
+# Arguments
+- `firm::DCEGMFirm{T}`: Cobb-Douglas firm specification.
+- `r::Real`: trial net return on capital.
+
+# Returns
+- `T`: competitive wage, or `zero(T)` when ``r + \\delta \\le 0``.
+
+# See Also
+[`DCEGMFirm`](@ref), [`dcegm_capital_demand`](@ref), [`dcegm_steady_state`](@ref)
 """
 function dcegm_firm_wage(firm::DCEGMFirm{T}, r::Real) where {T<:AbstractFloat}
     r_eff = T(r) + firm.delta
@@ -1134,6 +1238,8 @@ end
 
 Stationary general equilibrium of a DCEGM economy: household asset supply
 equals firm capital demand.
+
+# Fields
 
 | Field | Type | Description |
 |---|---|---|
@@ -1415,6 +1521,20 @@ envelope jumps), so aggregate dynamics are `method = :mit`, not fake-news SSJ.
 
 `K` is predetermined: `r_t` is the firm FOC at `(K_t, Z_t)`, households re-solve
 at `R_t = 1 + r_t`, and `K_{t+1} = A_t`.
+
+# Fields
+- `Z::Vector{T}`: exogenous aggregate TFP sequence.
+- `K::Vector{T}`: predetermined aggregate capital path (`K[1] = eq.K`, `K[t+1] = A[t]`).
+- `r::Vector{T}`: net return path along the transition.
+- `w::Vector{T}`: competitive wage path along the transition.
+- `A::Vector{T}`: aggregate household asset supply path.
+- `Y::Vector{T}`: aggregate output path.
+- `equilibrium::DCEGMEquilibrium{T}`: initial stationary general equilibrium.
+- `method::Symbol`: solution tag (`:mit`).
+- `converged::Bool`: `true` if all period household solves converged.
+
+# See Also
+[`dcegm_mit`](@ref), [`DCEGMEquilibrium`](@ref)
 """
 struct DCEGMTransition{T<:AbstractFloat}
     Z::Vector{T}
@@ -1429,16 +1549,34 @@ struct DCEGMTransition{T<:AbstractFloat}
 end
 
 """
-    dcegm_mit(eq, Z_path; kwargs...) -> DCEGMTransition
+    dcegm_mit(eq::DCEGMEquilibrium{T}, Z_path::AbstractVector;
+              source=eq.solution.prob, labor=:exogenous, reprice_wage=false,
+              work_option=:work, grid=nothing, init=:newborn, n_sim=40,
+              hh_max_iter=200, hh_tol=1e-8) -> DCEGMTransition{T}
 
-Deterministic TFP path around a [`DCEGMEquilibrium`](@ref). This is
-`method=:mit`: each date households take current `r_t` as given (myopic /
-temporary equilibrium). SSJ / fake-news is not offered — the discrete-choice
+Compute a deterministic TFP transition path around a [`DCEGMEquilibrium`](@ref).
+
+This is `method=:mit`: each date households take current `r_t` as given (myopic /
+temporary equilibrium). SSJ / fake-news is not offered because the discrete-choice
 upper envelope is non-differentiable at switching thresholds.
 
-`Z_path` must have at least 2 points. `K_1` is pinned at `eq.K`. Extra keywords
-match [`dcegm_steady_state`](@ref) (`labor`, `reprice_wage`, `work_option`,
-`grid`, `init`, `n_sim`, `hh_max_iter`, `hh_tol`).
+# Arguments
+- `eq::DCEGMEquilibrium{T}`: initial stationary general equilibrium (`K_1` is pinned at `eq.K`).
+- `Z_path::AbstractVector`: positive aggregate TFP path of length `>= 2`.
+
+# Keyword Arguments
+- `source::Union{DCEGMProblem,Function,_CompiledSpec}=eq.solution.prob`: household problem source or `(R, w) -> DCEGMProblem` factory.
+- `labor::Symbol=:exogenous`: `:exogenous` holds firm labor at `eq.firm.L`; `:measured` updates labor from participation-weighted efficiency units.
+- `reprice_wage::Bool=false`: when `true`, updates the household wage income using the period competitive wage `w_t`.
+- `work_option::Symbol=:work`: discrete option symbol counted as working when `labor === :measured` or `reprice_wage=true`.
+- `grid::Union{Nothing,AbstractVector{<:Real}}=nothing`: optional cash-on-hand histogram grid.
+- `init::Union{Symbol,AbstractMatrix{<:Real}}=:newborn`: initial distribution specification for per-period household simulation.
+- `n_sim::Int=40`: simulation periods for infinite-horizon household snapshots.
+- `hh_max_iter::Int=200`: maximum household DC-EGM iterations per period.
+- `hh_tol::Real=1e-8`: household DC-EGM convergence tolerance.
+
+# Returns
+- `DCEGMTransition{T}`: aggregate transition paths and convergence status.
 """
 function dcegm_mit(eq::DCEGMEquilibrium{T}, Z_path::AbstractVector;
                    source::Union{DCEGMProblem,Function,_CompiledSpec}=eq.solution.prob,

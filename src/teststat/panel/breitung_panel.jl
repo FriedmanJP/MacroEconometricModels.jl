@@ -27,31 +27,31 @@ References:
 # =============================================================================
 
 """
-    breitung_panel_test(X::AbstractMatrix{T}; deterministic=:constant, lags=0,
-                        cs_demean=false) -> BreitungPanelResult{T}
+    test_breitung(X::AbstractMatrix{T}; trend=:constant, lags=0,
+                  cs_demean=false) -> BreitungPanelResult{T}
 
 Breitung (2000) panel unit root test. `X` is `T×N`; a `PanelData` method is also
 provided. Follows the standard Breitung (2000) panel unit-root formulation.
 
-For `deterministic ∈ (:none, :constant)` the statistic is
+For `trend ∈ (:none, :constant)` the statistic is
 `λ = [Σᵢ Σₜ yℓᵢₜ Δyᵢₜ / σᵢ²] / √(Σᵢ Σₜ (yℓᵢₜ)² / σᵢ²)`, where `yℓᵢₜ = y_{i,t-1}`
 (`:none`) or `y_{i,t-1} − y_{i,p+1}` (`:constant`) and `σᵢ² = (T−p−2)⁻¹ Σ (Δyᵢₜ)²`.
-For `deterministic = :trend` the differences are forward-orthogonalized (Helmert)
+For `trend = :trend` the differences are forward-orthogonalized (Helmert)
 and the levels detrended before pooling. `λ ~ N(0,1)`; very negative values reject
 H0 (panel unit root).
 
 # Keyword Arguments
-- `deterministic`: `:none`, `:constant` (default), or `:trend`
-- `lags`: prewhitening lag order `p` (default `0`; AR(1) assumption). With `p>0`,
+- `trend::Symbol=:constant`: Deterministic specification (`:none`, `:constant`, or `:trend`)
+- `lags::Int=0`: Prewhitening lag order `p` (`0` corresponds to AR(1)). With `p>0`,
   `Δy` and the level are pre-filtered on `Δy_{t-1},…,Δy_{t-p}` to whiten serial
   correlation.
-- `cs_demean`: subtract the cross-sectional mean at each `t` (crude CSD mitigation;
+- `cs_demean::Bool=false`: Subtract the cross-sectional mean at each `t` (crude CSD mitigation;
   prefer [`test_pesaran_cips`](@ref) for genuine CSD)
 
-# Example
+# Examples
 ```julia
 X = cumsum(randn(60, 20); dims=1)
-result = breitung_panel_test(X; deterministic=:constant)
+result = test_breitung(X; trend=:constant)
 result.pvalue          # large ⇒ fail to reject the panel unit root
 ```
 

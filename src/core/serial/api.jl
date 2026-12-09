@@ -311,9 +311,26 @@ group-structured, version-tagged JLD2 v2 container (`f["header"]` + `f["payload"
 or per-entry `f["entries/<key>/{header,payload}"]` for bundles).
 
 Writes are atomic (temp sibling file + rename), store a single copy of
-`ReproManifest` in `header["manifest"]`, and attach a canonical SHA-256 digest
+[`ReproManifest`](@ref) in `header["manifest"]`, and attach a canonical SHA-256 digest
 (`header["payload_sha256"]`) verified automatically by [`load_model`](@ref).
-Anonymous closures are rejected with [`SerializationError`](@ref) at save time.
+
+# Arguments
+- `model` / `objs`: fitted model, data container, `AbstractDict{String}`, or vector of
+  objects to serialize.
+- `path::AbstractString`: destination file path for the JLD2 container.
+
+# Keyword Arguments
+- `note::AbstractString=""`: optional free-text annotation stored in the container header.
+- `compress::Bool=false`: enable JLD2 dataset compression when writing the payload.
+
+# Returns
+- `path`: the destination path passed in.
+
+# Throws
+- [`SerializationError`](@ref): if the object contains unsupported anonymous closures or cannot be serialized.
+
+# See Also
+[`load_model`](@ref), [`model_info`](@ref), [`SerializationError`](@ref)
 """
 function save_model(model, path::AbstractString; note::AbstractString="", compress::Bool=false)
     container = _build_container(model; note=note)

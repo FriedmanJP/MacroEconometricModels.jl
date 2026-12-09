@@ -68,11 +68,20 @@ end
 # -----------------------------------------------------------------------------
 
 """
-    plot_result(r::PriorPredictiveResult; view=:density, title="", ncols=0, save_path=nothing)
+    plot_result(r::PriorPredictiveResult; view=:density, title="", ncols=0,
+                save_path=nothing, bw=0, n_grid=200)
 
 Histogram + KDE of each prior-predictive summary statistic (one panel per column of
 `stats`), capped at 12 statistics with the cap noted in the title (C7). Only
 `view=:density` is defined; any other view throws `ArgumentError`.
+
+# Keyword Arguments
+- `view::Symbol=:density`: chart view (must be `:density`).
+- `title::String=""`: optional figure title override.
+- `ncols::Int=0`: panel grid column count (`0` for automatic layout).
+- `save_path::Union{String,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
+- `bw::Real=0`: KDE bandwidth (`0` selects automatic plug-in bandwidth).
+- `n_grid::Int=200`: number of evaluation grid points for the KDE curve.
 """
 function plot_result(r::PriorPredictiveResult{T}; view::Symbol=:density, title::String="",
                      ncols::Int=0, save_path::Union{String,Nothing}=nothing,
@@ -100,11 +109,19 @@ end
 # -----------------------------------------------------------------------------
 
 """
-    plot_result(ppc::PosteriorPredictiveCheck; title="", ncols=0, save_path=nothing)
+    plot_result(ppc::PosteriorPredictiveCheck; title="", ncols=0,
+                save_path=nothing, bw=0, n_grid=200)
 
 For each summary statistic, the replicated-data distribution (histogram + KDE) with a
 vertical line at the observed value (axis:"x"); the posterior-predictive p-value is
 `_fmt`'d into the panel title (C9). Capped at 12 statistics with the cap noted (C7).
+
+# Keyword Arguments
+- `title::String=""`: optional figure title override.
+- `ncols::Int=0`: panel grid column count (`0` for automatic layout).
+- `save_path::Union{String,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
+- `bw::Real=0`: KDE bandwidth (`0` selects automatic plug-in bandwidth).
+- `n_grid::Int=200`: number of evaluation grid points for the KDE curve.
 """
 function plot_result(ppc::PosteriorPredictiveCheck{T}; title::String="", ncols::Int=0,
                      save_path::Union{String,Nothing}=nothing,

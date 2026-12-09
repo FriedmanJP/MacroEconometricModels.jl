@@ -549,14 +549,26 @@ function test_known_beta(m::VECMModel{T}, b::AbstractMatrix) where {T<:AbstractF
 end
 
 """
-    test_joint_restriction(m::VECMModel, H, A; maxiter=1000, tol=1e-8) -> VECMRestrictionTest
+    test_joint_restriction(m::VECMModel, H, A; max_iter=1000, tol=default_abstol(T)) -> VECMRestrictionTest
 
-Joint LR test of `β = Hφ` **and** `α = Aψ`, estimated by the Johansen–Juselius
-switching algorithm (alternate: β given α, then α given β, until the restricted
-log-likelihood change `< tol`). The statistic compares the restricted and
-unrestricted Gaussian log-likelihoods, `LR = T (ln|Ω̂_r| − ln|Ω̂_u|) ∼ χ²(df)`
-with **`df = r(p − s) + r(p − a)`**. Non-convergence within `maxiter` sets
+Joint LR test of ``\\beta = H \\phi`` **and** ``\\alpha = A \\psi``, estimated by the Johansen–Juselius
+switching algorithm (alternating ``\\beta`` given ``\\alpha`` and ``\\alpha`` given ``\\beta`` until the restricted
+log-likelihood change is below `tol`). The statistic compares the restricted and
+unrestricted Gaussian log-likelihoods, ``\\text{LR} = T (\\ln|\\hat{\\Omega}_r| - \\ln|\\hat{\\Omega}_u|) \\sim \\chi^2(\\text{df})``
+with ``\\text{df} = r(p - s) + r(p - a)``. Non-convergence within `max_iter` sets
 `converged = false` and emits a warning.
+
+# Arguments
+- `m::VECMModel{T}`: Estimated VECM with cointegrating rank `r >= 1`.
+- `H::AbstractMatrix`: `n × s` design matrix imposing linear restrictions on `beta` (`s >= r`).
+- `A::AbstractMatrix`: `n × a` design matrix imposing linear restrictions on `alpha` (`a >= r`).
+
+# Keyword Arguments
+- `max_iter::Int=1000`: Maximum Johansen–Juselius switching iterations.
+- `tol::Real=default_abstol(T)`: Log-likelihood convergence tolerance.
+
+# Returns
+- `VECMRestrictionTest{T}`: Likelihood-ratio test statistic, degrees of freedom, p-value, restricted estimates, and convergence flag.
 """
 function test_joint_restriction(
     m::VECMModel{T},

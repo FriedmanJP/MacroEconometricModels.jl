@@ -61,9 +61,29 @@ _match_year(key::AbstractString, years) =
     years === nothing || any(string(y) == key || occursin(string(y), key) for y in years)
 
 """
-    download_icio(folder; version="v2023", years=nothing, overwrite=false) -> IOMetadata
+    download_icio(folder; version="v2023", years=nothing, overwrite=false,
+                  fetch=fetch_file, verify=true) -> IOMetadata
 
-Download OECD ICIO tables for `version` into `folder`. `years` filters the files.
+Download OECD Inter-Country Input-Output (ICIO) archive files for `version` into `folder`.
+
+# Arguments
+- `folder::AbstractString`: destination directory for downloaded ZIP archives.
+
+# Keyword Arguments
+- `version::AbstractString="v2023"`: OECD ICIO release key (`"v2016"`, `"v2018"`, `"v2021"`, or `"v2023"`).
+- `years=nothing`: optional collection of years to filter matching archive keys (`nothing` downloads all).
+- `overwrite::Bool=false`: re-download and overwrite existing files in `folder` when `true`.
+- `fetch=fetch_file`: callable `(url, dest; overwrite)` performing the file transfer.
+- `verify::Bool=true`: verify downloaded archives against `IO_CHECKSUMS`.
+
+# Returns
+- [`IOMetadata`](@ref): download log recording source, version, URLs, and filenames.
+
+# Throws
+- `ArgumentError`: if `version` is not a recognized OECD ICIO release.
+
+# See Also
+[`download_io`](@ref), [`parse_icio`](@ref), [`IOMetadata`](@ref)
 """
 function download_icio(folder::AbstractString; version::AbstractString="v2023", years=nothing,
                        overwrite::Bool=false, fetch=fetch_file, verify::Bool=true)
@@ -82,9 +102,26 @@ function download_icio(folder::AbstractString; version::AbstractString="v2023", 
 end
 
 """
-    download_wiod(folder; years=nothing, overwrite=false) -> IOMetadata
+    download_wiod(folder; years=nothing, overwrite=false,
+                  fetch=fetch_file, fetch_text=fetch_text, verify=true) -> IOMetadata
 
-Download WIOD 2013 release national IO tables (`wiot*.xlsx`) into `folder`.
+Download World Input-Output Database (WIOD) 2013 release tables (`wiot*.xlsx`) into `folder`.
+
+# Arguments
+- `folder::AbstractString`: destination directory for downloaded Excel workbooks.
+
+# Keyword Arguments
+- `years=nothing`: optional collection of years to filter (reserved for interface parity across downloaders).
+- `overwrite::Bool=false`: re-download and overwrite existing files in `folder` when `true`.
+- `fetch=fetch_file`: callable `(url, dest; overwrite)` performing binary file transfers.
+- `fetch_text=fetch_text`: callable `(url)` retrieving the WIOD index HTML page.
+- `verify::Bool=true`: verify downloaded files against `IO_CHECKSUMS`.
+
+# Returns
+- [`IOMetadata`](@ref): download provenance log.
+
+# See Also
+[`download_io`](@ref), [`parse_wiod`](@ref), [`IOMetadata`](@ref)
 """
 function download_wiod(folder::AbstractString; years=nothing, overwrite::Bool=false,
                        fetch=fetch_file, fetch_text=fetch_text, verify::Bool=true)
@@ -101,10 +138,30 @@ function download_wiod(folder::AbstractString; years=nothing, overwrite::Bool=fa
 end
 
 """
-    download_exiobase3(folder; years=nothing, system=:pxp, overwrite=false) -> IOMetadata
+    download_exiobase3(folder; years=nothing, system=:pxp, overwrite=false,
+                       fetch=fetch_file, fetch_text=fetch_text, verify=true) -> IOMetadata
 
-Download EXIOBASE 3 IO tables from Zenodo into `folder`. `system` is `:pxp`
-(product-by-product) or `:ixi` (industry-by-industry).
+Download EXIOBASE 3 multi-regional Input-Output ZIP archives from Zenodo into `folder`.
+
+# Arguments
+- `folder::AbstractString`: destination directory for downloaded archives.
+
+# Keyword Arguments
+- `years=nothing`: optional collection of years matching `IOT_YYYY_*.zip` (`nothing` downloads all).
+- `system::Symbol=:pxp`: accounting system, `:pxp` (product-by-product) or `:ixi` (industry-by-industry).
+- `overwrite::Bool=false`: re-download and overwrite existing files when `true`.
+- `fetch=fetch_file`: callable `(url, dest; overwrite)` performing archive downloads.
+- `fetch_text=fetch_text`: callable `(url)` retrieving the Zenodo record page HTML.
+- `verify::Bool=true`: verify downloaded archives against `IO_CHECKSUMS`.
+
+# Returns
+- [`IOMetadata`](@ref): download provenance log.
+
+# Throws
+- `ArgumentError`: if `system` is neither `:pxp` nor `:ixi`.
+
+# See Also
+[`download_io`](@ref), [`IOMetadata`](@ref)
 """
 function download_exiobase3(folder::AbstractString; years=nothing, system::Symbol=:pxp,
                             overwrite::Bool=false,
@@ -128,9 +185,25 @@ function download_exiobase3(folder::AbstractString; years=nothing, system::Symbo
 end
 
 """
-    download_gloria(folder; years=nothing, overwrite=false) -> IOMetadata
+    download_gloria(folder; years=nothing, overwrite=false,
+                    fetch=fetch_file, verify=true) -> IOMetadata
 
-Download GLORIA MRIO tables into `folder` (URL set populated from the registry).
+Download GLORIA release-053 multi-regional Input-Output ZIP archives into `folder`.
+
+# Arguments
+- `folder::AbstractString`: destination directory for downloaded archives.
+
+# Keyword Arguments
+- `years=nothing`: optional year filter (reserved for interface parity across downloaders).
+- `overwrite::Bool=false`: re-download and overwrite existing files when `true`.
+- `fetch=fetch_file`: callable `(url, dest; overwrite)` performing archive downloads.
+- `verify::Bool=true`: verify downloaded archives against `IO_CHECKSUMS`.
+
+# Returns
+- [`IOMetadata`](@ref): download provenance log.
+
+# See Also
+[`download_io`](@ref), [`IOMetadata`](@ref)
 """
 function download_gloria(folder::AbstractString; years=nothing, overwrite::Bool=false,
                          fetch=fetch_file, verify::Bool=true)
@@ -148,13 +221,28 @@ end
 """
     download_io(source, folder; years=nothing, overwrite=false, version=nothing, kwargs...) -> IOMetadata
 
-Dispatch to the per-source downloader for `source` (`:icio`, `:wiod`,
-`:exiobase3`, `:gloria`) saving into `folder`. Returns the [`IOMetadata`](@ref) log.
+Dispatch to the per-source downloader for `source` (`:icio`, `:wiod`, `:exiobase3`, or
+`:gloria`) saving archives into `folder` and returning an [`IOMetadata`](@ref) log.
 
-Pass `verify=true` (default) to check each downloaded archive's SHA-256 against
-`IO_CHECKSUMS`: a registered digest that mismatches throws (corrupt or
-substituted file), while a URL with no registered digest downloads with a warning.
-Set `verify=false` to skip integrity checks entirely.
+# Arguments
+- `source::Symbol`: registered database key (`:icio`, `:wiod`, `:exiobase3`, or `:gloria`).
+- `folder::AbstractString`: destination directory for downloaded files.
+
+# Keyword Arguments
+- `years=nothing`: optional collection of years to filter downloads (`nothing` fetches all available).
+- `overwrite::Bool=false`: re-download and replace existing files when `true`.
+- `version=nothing`: optional source release version (for `:icio`, defaults to `"v2023"` when `nothing`).
+- `kwargs...`: additional downloader options such as `verify=true` (check SHA-256 against
+  `IO_CHECKSUMS`), `system=:pxp` (for `:exiobase3`), `fetch`, or `fetch_text`.
+
+# Returns
+- [`IOMetadata`](@ref): provenance log recording source, version, URLs, and downloaded filenames.
+
+# Throws
+- `ArgumentError`: if `source` is not a recognized database key (see [`list_io_sources`](@ref)).
+
+# See Also
+[`list_io_sources`](@ref), [`download_icio`](@ref), [`download_wiod`](@ref), [`download_exiobase3`](@ref), [`download_gloria`](@ref)
 """
 function download_io(source::Symbol, folder::AbstractString; years=nothing,
                      overwrite::Bool=false, version=nothing, kwargs...)

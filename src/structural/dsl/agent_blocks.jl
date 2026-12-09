@@ -1445,11 +1445,28 @@ end
 # =============================================================================
 
 """
-    DiscreteHAAgentBlock{T} <: AbstractAgentBlock
+    DiscreteHAAgentBlock{T<:AbstractFloat, I<:AbstractInformationStructure} <: AbstractAgentBlock
 
-Fast-path discrete-time 1-asset or 2-asset heterogeneous household block backed
-by EGM / nested-EGM + Young (2010) histogram + fake-news SSJ, sharing unified
-parameter storage `params` and optional pre-GE `information`.
+Fast-path discrete-time one-asset or two-asset heterogeneous household block
+backed by EGM / nested-EGM, Young (2010) histogram iteration, and fake-news
+sequence-space Jacobians, sharing unified parameter storage `params` and
+optional pre-GE `information`.
+
+# Fields
+- `name::Symbol`: unique identifier of the agent block within an [`Economy`](@ref).
+- `inputs::Vector{Symbol}`: aggregate input port symbols (e.g., `:r`, `:w`, or `:r_a`, `:r_b`).
+- `outputs::Vector{Symbol}`: aggregate output port symbols (e.g., `:A`, `:B`, `:C`).
+- `individual::IndividualProblem{T}`: household preference, budget, and labor-supply specification.
+- `grid::HAGrid{T}`: one- or two-dimensional asset discretization grid.
+- `income::IncomeProcess{T}`: discretized idiosyncratic productivity Markov process.
+- `params::Dict{Symbol,T}`: unified block parameter values.
+- `model::Symbol`: model variant tag used by the heterogeneous-agent backend.
+- `distribution::Symbol`: cross-sectional distribution representation (e.g., `:young` or `:winberry`).
+- `information::I`: [`AbstractInformationStructure`](@ref) applied to block Jacobians before general-equilibrium closure.
+- `dx::T`: default finite-difference step size for Jacobian evaluation.
+
+# See Also
+[`AbstractAgentBlock`](@ref), [`@agent`](@ref), [`EGM`](@ref), [`TwoAssetEGM`](@ref), [`SSJ`](@ref)
 """
 struct DiscreteHAAgentBlock{T<:AbstractFloat, I<:AbstractInformationStructure} <: AbstractAgentBlock
     name::Symbol
@@ -1575,9 +1592,23 @@ function block_jacobian(b::DiscreteHAAgentBlock{T}, T_horizon::Int;
 end
 
 """
-    ContinuousTimeAgentBlock{T,M,I} <: AbstractAgentBlock
+    ContinuousTimeAgentBlock{T<:AbstractFloat, M, I<:AbstractInformationStructure} <: AbstractAgentBlock
 
-Fast-path continuous-time HJB-KFE block wrapping `CTAiyagari` or `CTTwoAsset`.
+Fast-path continuous-time HJB-KFE heterogeneous household block wrapping a
+one-asset (`CTAiyagari`) or two-asset (`CTTwoAsset`) continuous-time model.
+
+# Fields
+- `name::Symbol`: unique identifier of the block within an [`Economy`](@ref).
+- `inputs::Vector{Symbol}`: aggregate input port symbols (e.g., `:r`, `:w`, or `:r_a`, `:r_b`, `:tau`).
+- `outputs::Vector{Symbol}`: aggregate output port symbols (e.g., `:K`, `:B`, `:C`).
+- `model::M`: underlying continuous-time HJB-KFE model (`CTAiyagari{T}` or `CTTwoAsset{T}`).
+- `params::Dict{Symbol,T}`: unified block parameter values.
+- `information::I`: [`AbstractInformationStructure`](@ref) applied to block Jacobians before general-equilibrium closure.
+- `dt::T`: transition time-step size used for continuous-time MIT transitions.
+- `dx::T`: default finite-difference step size for [`block_jacobian`](@ref).
+
+# See Also
+[`AbstractAgentBlock`](@ref), [`UpwindHJB`](@ref), [`PoissonJump`](@ref), [`@agent`](@ref)
 """
 struct ContinuousTimeAgentBlock{T<:AbstractFloat, M, I<:AbstractInformationStructure} <: AbstractAgentBlock
     name::Symbol
@@ -1674,9 +1705,23 @@ function block_jacobian(b::ContinuousTimeAgentBlock{T}, T_horizon::Int;
 end
 
 """
-    LifeCycleAgentBlock{T,I} <: AbstractAgentBlock
+    LifeCycleAgentBlock{T<:AbstractFloat, I<:AbstractInformationStructure} <: AbstractAgentBlock
 
-Fast-path finite-age OLG block wrapping `LifeCycleOLG{T}`.
+Fast-path finite-age overlapping-generations household block wrapping
+`LifeCycleOLG{T}` with backward-induction life-cycle policies and age-cohort
+distributions.
+
+# Fields
+- `name::Symbol`: unique identifier of the block within an [`Economy`](@ref).
+- `inputs::Vector{Symbol}`: aggregate input port symbols (e.g., `:r`, `:w`).
+- `outputs::Vector{Symbol}`: aggregate output port symbols (e.g., `:K`, `:C`).
+- `model::LifeCycleOLG{T}`: underlying finite-horizon life-cycle OLG model specification.
+- `params::Dict{Symbol,T}`: unified block parameter values.
+- `information::I`: [`AbstractInformationStructure`](@ref) applied to block Jacobians before general-equilibrium closure.
+- `dx::T`: default finite-difference step size for [`block_jacobian`](@ref).
+
+# See Also
+[`AbstractAgentBlock`](@ref), [`LifeCycleEGM`](@ref), [`@agent`](@ref)
 """
 struct LifeCycleAgentBlock{T<:AbstractFloat, I<:AbstractInformationStructure} <: AbstractAgentBlock
     name::Symbol
@@ -1756,11 +1801,23 @@ function block_jacobian(b::LifeCycleAgentBlock{T}, T_horizon::Int;
 end
 
 """
-    DCEGMAgentBlock{T,P,I} <: AbstractAgentBlock
+    DCEGMAgentBlock{T<:AbstractFloat, P<:DCEGMProblem{T}, I<:AbstractInformationStructure} <: AbstractAgentBlock
 
 Fast-path discrete-continuous choice block wrapping `DCEGMProblem`. Advertises
 strictly `(HasMITTransition(),)` so `solve(econ, SSJ())` errors loudly on
 discrete-choice kinks while `steady_state` and `transition` work seamlessly.
+
+# Fields
+- `name::Symbol`: unique identifier of the block within an [`Economy`](@ref).
+- `inputs::Vector{Symbol}`: aggregate input port symbols (e.g., `:r`, `:w`).
+- `outputs::Vector{Symbol}`: aggregate output port symbols (e.g., `:A`, `:C`).
+- `problem::P`: underlying `DCEGMProblem{T}` specification of discrete options, preferences, and constraints.
+- `firm::DCEGMFirm{T}`: companion firm pricing block used to close partial/general equilibrium prices.
+- `params::Dict{Symbol,T}`: unified block parameter values.
+- `information::I`: [`AbstractInformationStructure`](@ref) attached to the block.
+
+# See Also
+[`AbstractAgentBlock`](@ref), [`DCEGM`](@ref), [`HasMITTransition`](@ref)
 """
 struct DCEGMAgentBlock{T<:AbstractFloat, P<:DCEGMProblem{T}, I<:AbstractInformationStructure} <: AbstractAgentBlock
     name::Symbol
@@ -1819,11 +1876,23 @@ function block_jacobian(b::DCEGMAgentBlock, T_horizon::Int; kwargs...)
 end
 
 """
-    LumpyFirmAgentBlock{T,I} <: AbstractAgentBlock
+    LumpyFirmAgentBlock{T<:AbstractFloat, I<:AbstractInformationStructure} <: AbstractAgentBlock
 
 Fast-path heterogeneous-plant lumpy-investment block wrapping `FirmSystem{T}`
 (Khan & Thomas 2008), composing cleanly in standalone and mixed-agent
-(`Household + Firm + Bank`) `Economy` DAGs.
+(`Household + Firm + Bank`) [`Economy`](@ref) DAGs.
+
+# Fields
+- `name::Symbol`: unique identifier of the block within an [`Economy`](@ref).
+- `inputs::Vector{Symbol}`: aggregate input port symbols (e.g., `:w`, `:Z`).
+- `outputs::Vector{Symbol}`: aggregate output port symbols (e.g., `:K`, `:N`, `:Y`, `:I`, `:C`).
+- `firm::FirmSystem{T}`: underlying heterogeneous-plant lumpy-investment specification.
+- `params::Dict{Symbol,T}`: unified block parameter values.
+- `information::I`: [`AbstractInformationStructure`](@ref) applied to block Jacobians before general-equilibrium closure.
+- `dx::T`: default finite-difference step size for [`block_jacobian`](@ref).
+
+# See Also
+[`AbstractAgentBlock`](@ref), [`HowardVFI`](@ref), [`UniformProcess`](@ref), [`IntermediaryAgentBlock`](@ref)
 """
 struct LumpyFirmAgentBlock{T<:AbstractFloat, I<:AbstractInformationStructure} <: AbstractAgentBlock
     name::Symbol
@@ -1938,11 +2007,24 @@ function block_jacobian(b::LumpyFirmAgentBlock{T}, T_horizon::Int;
 end
 
 """
-    IntermediaryAgentBlock{T,I} <: AbstractAgentBlock
+    IntermediaryAgentBlock{T<:AbstractFloat, I<:AbstractInformationStructure} <: AbstractAgentBlock
 
-Fast-path heterogeneous financial intermediary block wrapping `IntermediarySystem{T}`
-(Jamilov & Monacelli 2026 Bewley Banks), composing cleanly in standalone and
-mixed-agent (`Household + Firm + Bank`) `Economy` DAGs.
+Fast-path heterogeneous financial intermediary block wrapping
+`IntermediarySystem{T}` (Jamilov & Monacelli 2026 Bewley Banks), composing
+cleanly in standalone and mixed-agent (`Household + Firm + Bank`)
+[`Economy`](@ref) DAGs.
+
+# Fields
+- `name::Symbol`: unique identifier of the block within an [`Economy`](@ref).
+- `inputs::Vector{Symbol}`: aggregate input port symbols (e.g., `:R` or `:r`, `:rk`).
+- `outputs::Vector{Symbol}`: aggregate output port symbols (e.g., `:L`, `:N`, `:B`, `:Y`).
+- `system::IntermediarySystem{T}`: underlying heterogeneous financial intermediary specification.
+- `params::Dict{Symbol,T}`: unified block parameter values.
+- `information::I`: [`AbstractInformationStructure`](@ref) applied to block Jacobians before general-equilibrium closure.
+- `dx::T`: default finite-difference step size for [`block_jacobian`](@ref).
+
+# See Also
+[`AbstractAgentBlock`](@ref), [`LumpyFirmAgentBlock`](@ref), [`DiscreteHAAgentBlock`](@ref)
 """
 struct IntermediaryAgentBlock{T<:AbstractFloat, I<:AbstractInformationStructure} <: AbstractAgentBlock
     name::Symbol

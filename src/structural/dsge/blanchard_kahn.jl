@@ -22,7 +22,8 @@ Difference Models under Rational Expectations." Econometrica 48 (5): 1305-1311.
 """
 
 """
-    blanchard_kahn(ld::LinearDSGE{T}, spec::_CompiledSpec{T}; div=1.0+1e-8) → DSGESolution{T}
+    blanchard_kahn(ld::LinearDSGE{T}, spec::_CompiledSpec{T}; div=1.0+1e-8,
+                   cluster_tol=1e-6, sparse=:auto, f_lead=nothing) -> DSGESolution{T}
 
 Solve the linearized DSGE model via the Blanchard-Kahn method.
 
@@ -31,14 +32,17 @@ which correctly counts stable roots from the 2n companion pencil (including
 forward-looking roots). `eu=[1,1]` signals existence and uniqueness (determinacy).
 
 # Arguments
-- `ld`   — `LinearDSGE{T}` from `linearize(spec)`
-- `spec` — `_CompiledSpec{T}` (must have `steady_state` set)
+- `ld::LinearDSGE{T}`: linearized model matrices from `linearize(spec)`.
+- `spec::_CompiledSpec{T}`: compiled model specification (must have `steady_state` set).
 
-# Keywords
-- `div::Real=1.0+1e-8` — stable/unstable boundary for eigenvalue sorting
+# Keyword Arguments
+- `div::Real=1.0 + 1e-8`: stable/unstable boundary for eigenvalue sorting.
+- `cluster_tol::Real=1e-6`: relative tolerance for clustering eigenvalues near the unit circle.
+- `sparse::Union{Bool,Symbol}=:auto`: sparse pencil mode (`:auto`, `true`, or `false`).
+- `f_lead::Union{Nothing,AbstractMatrix{T}}=nothing`: optional precomputed lead Jacobian matrix.
 
 # Returns
-`DSGESolution{T}` with `method=:blanchard_kahn`; `eu=[1,1]` signals determinacy.
+- `DSGESolution{T}`: first-order solution with `method=:blanchard_kahn`; `eu=[1,1]` signals determinacy.
 """
 function blanchard_kahn(ld::LinearDSGE{T}, spec::_CompiledSpec{T};
                         div::Real=1.0 + 1e-8, cluster_tol::Real=1e-6,

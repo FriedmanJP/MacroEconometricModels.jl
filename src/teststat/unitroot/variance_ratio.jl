@@ -231,10 +231,9 @@ end
 # =============================================================================
 
 """
-    variance_ratio_test(y::AbstractVector; q=[2,4,8,16], method=:lomackinlay,
-                        bootstrap::Int=0, robust::Bool=true,
-                        boot_weights::Symbol=:rademacher, seed::Int=1234)
-        -> VarianceRatioResult
+    test_variance_ratio(y::AbstractVector; q=[2, 4, 8, 16], method=:lomackinlay,
+                        n_boot=0, robust=true, boot_weights=:rademacher,
+                        seed=nothing, rng=Random.default_rng()) -> VarianceRatioResult
 
 Variance-ratio test of the random-walk (martingale) hypothesis for the **level**
 series `y` (log-price convention). Works with first differences `x_t = y_t − y_{t−1}`.
@@ -250,20 +249,21 @@ counterpart `max_q |Z*(q)|`) tests all `q` simultaneously; its p-value comes fro
 the studentized-maximum-modulus complement `1 − (2Φ(CD) − 1)^m`, `m = length(q)`.
 
 # Keyword Arguments
-- `q`: aggregation values (each `2 ≤ q < N`). Default `[2,4,8,16]`.
-- `method`: `:lomackinlay` (default) or `:wright` (additionally reports Wright's
+- `q=[2, 4, 8, 16]`: Aggregation values (each `2 ≤ q < N`).
+- `method::Symbol=:lomackinlay`: `:lomackinlay` or `:wright` (additionally reports Wright's
   rank `R1`/`R2` and sign `S1` statistics with simulated iid-null p-values).
-- `bootstrap`: number of Kim (2006) wild-bootstrap replications for `Z*(q)` and the
+- `n_boot::Int=0`: Number of Kim (2006) wild-bootstrap replications for `Z*(q)` and the
   Chow–Denning statistic (`0` = asymptotic only).
-- `robust`: if `true` (default) the robust `Z*`/Chow–Denning branch is the reported
+- `robust::Bool=true`: If `true`, the robust `Z*`/Chow–Denning branch is the reported
   primary; `false` selects the homoskedastic branch.
-- `boot_weights`: `:rademacher` (default) or `:normal` wild-bootstrap weights.
-- `seed`: RNG seed for the wild bootstrap.
+- `boot_weights::Symbol=:rademacher`: `:rademacher` or `:normal` wild-bootstrap weights.
+- `seed::Union{Integer,Nothing}=nothing`: Optional RNG seed for reproducible wild-bootstrap draws.
+- `rng::Random.AbstractRNG=Random.default_rng()`: Random number generator used when `seed === nothing`.
 
-# Example
+# Examples
 ```julia
 y = cumsum(randn(500))                 # a random walk
-r = variance_ratio_test(y; q=[2,4,8,16])
+r = test_variance_ratio(y; q=[2, 4, 8, 16])
 r.vr, r.cd_star_stat, r.cd_star_pvalue
 ```
 

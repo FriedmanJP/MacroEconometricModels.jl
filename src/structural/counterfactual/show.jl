@@ -275,9 +275,18 @@ function report(io::IO, mb::ModelBankMember{T}; repro::Bool=false) where {T}
 end
 
 """
-    report([io,] members::Vector{ModelBankMember}; prior=uniform)
+    report([io::IO], members::AbstractVector{<:ModelBankMember};
+           prior=fill(1 / length(members), length(members)))
 
-CMW-style posterior model-probability table over a bank of members.
+Print a posterior model-probability table across a bank of estimated
+[`ModelBankMember`](@ref) models.
+
+# Arguments
+- `io::IO=stdout`: destination output stream.
+- `members::AbstractVector{<:ModelBankMember}`: estimated model-bank members.
+
+# Keyword Arguments
+- `prior::AbstractVector{<:Real}=fill(1 / length(members), length(members))`: nonnegative prior model weights forwarded to [`posterior_model_probs`](@ref).
 """
 report(members::AbstractVector{<:ModelBankMember};
        prior::AbstractVector{<:Real}=fill(1 / length(members), length(members))) =

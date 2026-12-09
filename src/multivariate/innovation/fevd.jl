@@ -14,22 +14,38 @@ Forecast Error Variance Decomposition for frequentist and Bayesian VAR models.
 # =============================================================================
 
 """
-    fevd(model, horizon; method=:cholesky, ...) -> FEVD
+    fevd(model::VARModel, horizon; method=:cholesky, check_func=nothing,
+         narrative_check=nothing, shock_names=nothing, transition_var=nothing,
+         regime_indicator=nothing, restrictions=nothing, max_draws=1000,
+         rng=Random.default_rng(), seed=nothing, kwargs...) -> FEVD
 
-Compute FEVD showing proportion of h-step forecast error variance attributable to each shock.
+Compute the forecast error variance decomposition (FEVD) showing the proportion of
+h-step forecast error variance attributable to each structural shock.
 
-# Methods
-`:cholesky`, `:sign`, `:narrative`, `:long_run`, `:proxy`, `:ab`, `:max_share`, `:svec`,
-`:fastica`, `:jade`, `:sobi`, `:dcov`, `:hsic`,
-`:student_t`, `:mixture_normal`, `:pml`, `:skew_normal`, `:nongaussian_ml`,
-`:markov_switching`, `:garch`, `:smooth_transition`, `:external_volatility`
+# Arguments
+- `model::VARModel{T}`: Estimated VAR model (or [`BVARPosterior`](@ref) for the Bayesian dispatch).
+- `horizon::Int`: Forecast horizon.
 
-Note: `:smooth_transition` requires `transition_var` kwarg.
-      `:external_volatility` requires `regime_indicator` kwarg.
-      `:proxy` requires `instruments` and is partial when `k < n`.
-      `:ab` requires `pattern::SVARPattern`.
-      `:max_share` requires `target` and is partial; pass `horizons` or `band`.
-      `:svec` is the structural-VECM route (`identify_svec` on a `VECMModel`).
+# Keyword Arguments
+- `method::Symbol=:cholesky`: Identification method (`:cholesky`, `:sign`, `:narrative`, `:long_run`, `:proxy`, `:ab`, `:max_share`, `:svec`, `:arias`, `:fastica`, `:jade`, `:sobi`, `:dcov`, `:hsic`, `:student_t`, `:mixture_normal`, `:pml`, `:skew_normal`, `:nongaussian_ml`, `:markov_switching`, `:garch`, `:smooth_transition`, or `:external_volatility`).
+- `check_func=nothing`: Sign restriction predicate required for `:sign` or `:narrative`.
+- `narrative_check=nothing`: Narrative restriction predicate required for `:narrative`.
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: Optional labels for structural shocks.
+- `transition_var::Union{Nothing,AbstractVector}=nothing`: Transition variable required for `method=:smooth_transition`.
+- `regime_indicator::Union{Nothing,AbstractVector{Int}}=nothing`: Regime indicator required for `method=:external_volatility`.
+- `restrictions=nothing`: Structured zero/sign restrictions (`SVARRestrictions`) for `method=:arias`.
+- `max_draws::Int=1000`: Maximum Haar rotation draws for set-identified methods.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator for stochastic identification.
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`.
+- `data::AbstractMatrix=Matrix{Float64}(undef, 0, 0)`: Optional override data matrix for Bayesian (`BVARPosterior`) dispatches.
+- `quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]`: Posterior quantile levels for Bayesian and set-identified dispatches.
+- `point_estimate::Symbol=:mean`: Central tendency summary (`:mean` or `:median`) for Bayesian dispatches.
+- `threaded::Bool=true`: Parallelize across posterior draws for Bayesian dispatches.
+- `normalize::Union{Nothing,Symbol}=nothing`: Optional shock normalization (`:unit_variance` or `:unit_effect`).
+- `shock_size::Union{Nothing,Pair}=nothing`: Optional `(variable => value)` impact target when `normalize=:unit_effect`.
+
+Note: `:proxy` requires `instruments` and is partial when `k < n`; `:ab` requires `pattern::SVARPattern`;
+`:max_share` requires `target` and `horizons` or `band`; `:svec` is the structural-VECM route (`identify_svec`).
 
 For `:sign`/`:narrative`, each accepted rotation gets its own FEVD; the reported
 decomposition and proportions are the pointwise median. `n_effective` is the
@@ -275,7 +291,17 @@ function fevd(post::BVARPosterior, horizon::Int;
                      n_req, samples, n_req - samples)
 end
 
-"""FEVD of a [`BayesianSetIdentifiedSVAR`](@ref) (weighted per-draw decompositions)."""
+"""
+    fevd(r::BayesianSetIdentifiedSVAR; quantiles=[0.16, 0.5, 0.84]) -> BayesianFEVD
+
+Compute the weighted per-draw FEVD of a [`BayesianSetIdentifiedSVAR`](@ref).
+
+# Arguments
+- `r::BayesianSetIdentifiedSVAR{T}`: Bayesian set-identified SVAR result.
+
+# Keyword Arguments
+- `quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]`: Quantile levels for weighted credible bands.
+"""
 function fevd(r::BayesianSetIdentifiedSVAR{T}; quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]) where {T<:AbstractFloat}
     n_acc, H, n, _ = size(r.irf_draws)
     all_props = zeros(T, n_acc, n, n, H)
@@ -329,11 +355,15 @@ function _fevd_from_irf_draws(irf_draws::Array{T,4}, weights::AbstractVector, H:
 end
 
 """
-    fevd(model, s::SignIdentifiedSet, H; quantiles=[0.16, 0.5, 0.84]) -> BayesianFEVD
+    fevd(model, s::SignIdentifiedSet, H; quantiles=[0.16, 0.5, 0.84], shock_names=nothing) -> BayesianFEVD
 
 FEVD of each stored rotation, summarised by weighted quantiles. The reported
 point estimate is the (weighted) pointwise median of `_compute_fevd` over draws.
 Each draw's shares sum to 1.
+
+# Keyword Arguments
+- `quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]`: Credible-band quantile levels.
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: Optional labels for structural shocks.
 """
 function fevd(model::VARModel{T}, s::SignIdentifiedSet{T}, H::Int;
               quantiles::Vector{<:Real}=[0.16, 0.5, 0.84],
@@ -482,9 +512,9 @@ function generalized_fevd(model::VARModel{T}, horizon::Int;
 end
 
 """
-    generalized_fevd(post::BVARPosterior, horizon; normalize=false, quantiles=[0.16,0.5,0.84],
+    generalized_fevd(post::BVARPosterior, horizon; normalize=false, quantiles=[0.16, 0.5, 0.84],
                      point_estimate=:mean, shock_names=nothing, max_draws=1000,
-                     threaded=false) → BayesianFEVD
+                     threaded=true) -> BayesianFEVD
 
 Bayesian generalized FEVD (Pesaran & Shin 1998) with posterior credible bands.
 
@@ -493,8 +523,23 @@ posterior quantiles across draws. Because the decomposition needs no orthogonali
 `method`/`check_func` machinery of the structural [`fevd`](@ref) does not apply — every draw
 contributes, and there is no rotation to accept or reject.
 
-See [`generalized_fevd(::VARModel, ::Int)`](@ref) for the estimand and for what `normalize`
-does and does not mean.
+# Arguments
+- `post::BVARPosterior`: Posterior draws from [`estimate_bvar`](@ref).
+- `horizon::Int`: Forecast horizon (`>= 1`).
+
+# Keyword Arguments
+- `normalize::Bool=false`: Rescale each variable's shares to sum to one at each horizon.
+- `quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]`: Posterior quantile levels for credible bands.
+- `point_estimate::Symbol=:mean`: Central tendency summary (`:mean` or `:median`).
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: Labels for the shock dimension (defaults to `post.varnames`).
+- `max_draws::Int=1000`: Maximum number of posterior draws processed.
+- `threaded::Bool=true`: Parallelize quantile aggregation across threads when beneficial.
+
+# Returns
+- `BayesianFEVD`: Posterior quantiles and point estimates of generalized forecast error variance shares.
+
+# See Also
+[`generalized_fevd(::VARModel, ::Int)`](@ref), [`fevd`](@ref)
 """
 function generalized_fevd(post::BVARPosterior, horizon::Int;
                           normalize::Bool=false,

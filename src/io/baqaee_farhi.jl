@@ -7,8 +7,19 @@
 # baqaee_farhi.jl — Domar weights helper (generalized Baqaee-Farhi lives on ProductionNetwork in bf_*.jl)
 
 """
-    domar_weights(io) -> Vector
+    domar_weights(io::IOData) -> Vector
 
-Domar weights `λ_i = sales_i / GDP` (gross output over GDP).
+Compute the Hulten/Domar sales-to-GDP weights ``\\lambda_i = x_i / \\text{GDP}`` for each
+sector in an Input-Output table, where ``\\text{GDP} = \\sum \\text{va}``.
+
+# Arguments
+- `io::IOData`: balanced Input-Output table container.
+
+# Returns
+- `Vector{T}`: length-`n` vector of Domar weights summing to at least `1` in economies with
+  intermediate input trade.
+
+# See Also
+[`cost_based_domar`](@ref), [`revenue_based_domar`](@ref), [`production_network`](@ref)
 """
 domar_weights(io::IOData) = io.x ./ sum(io.va)

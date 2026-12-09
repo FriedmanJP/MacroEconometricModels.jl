@@ -103,6 +103,28 @@ Rasterize a `PlotOutput` (or vector/tuple of `PlotOutput`s) via the bundled
 `resvg_jll` binary with embedded DejaVu Sans fonts (`--skip-system-fonts`),
 returning PNG bytes with an RFC 2083 `pHYs` chunk recording exact physical
 `dpi` scaling.
+
+# Arguments
+- `p::Union{PlotOutput,AbstractVector{PlotOutput},Tuple{Vararg{PlotOutput}}}`: figure or
+  collection of figures to rasterize.
+
+# Keyword Arguments
+- `dpi::Real=300`: target raster resolution in dots per inch (must lie in `[10, 2400]`).
+- `width::Int=0`: explicit canvas width in logical pixels (`0` uses automatic layout width).
+- `height::Int=0`: explicit canvas height in logical pixels (`0` uses automatic layout height).
+- `theme::Symbol=:default`: color theme passed to [`render_svg`](@ref) (e.g. `:default`, `:dark`, `:publication`).
+- `frame::Symbol=:auto`: panel frame style (`:auto`, `:box`, or `:axes`).
+- `ci_style::Symbol=:auto`: uncertainty band rendering style (`:auto`, `:ribbon`, or `:lines`).
+- `background::Union{String,Nothing}=nothing`: optional CSS background color override for rasterization.
+
+# Returns
+- `Vector{UInt8}`: encoded PNG image bytes.
+
+# Throws
+- `ArgumentError`: if `dpi` is outside `[10, 2400]`.
+
+# See Also
+[`render_svg`](@ref), [`render_pdf`](@ref), [`save_plot`](@ref)
 """
 function render_png(p::Union{PlotOutput,AbstractVector{PlotOutput},Tuple{Vararg{PlotOutput}}};
                     dpi::Real=300, width::Int=0, height::Int=0,
@@ -141,6 +163,23 @@ end
 Convert a `PlotOutput` (or vector/tuple of `PlotOutput`s) to a standalone vector
 PDF document via the bundled `svg2pdf_jll` converter using `XDG_DATA_HOME`
 pointed at the bundled DejaVu Sans font directory.
+
+# Arguments
+- `p::Union{PlotOutput,AbstractVector{PlotOutput},Tuple{Vararg{PlotOutput}}}`: figure or
+  collection of figures to convert.
+
+# Keyword Arguments
+- `width::Int=0`: explicit canvas width in logical pixels (`0` uses automatic layout width).
+- `height::Int=0`: explicit canvas height in logical pixels (`0` uses automatic layout height).
+- `theme::Symbol=:default`: color theme passed to [`render_svg`](@ref) (e.g. `:default`, `:dark`, `:publication`).
+- `frame::Symbol=:auto`: panel frame style (`:auto`, `:box`, or `:axes`).
+- `ci_style::Symbol=:auto`: uncertainty band rendering style (`:auto`, `:ribbon`, or `:lines`).
+
+# Returns
+- `Vector{UInt8}`: encoded PDF document bytes.
+
+# See Also
+[`render_svg`](@ref), [`render_png`](@ref), [`save_plot`](@ref)
 """
 function render_pdf(p::Union{PlotOutput,AbstractVector{PlotOutput},Tuple{Vararg{PlotOutput}}};
                     width::Int=0, height::Int=0,

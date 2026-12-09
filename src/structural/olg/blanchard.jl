@@ -74,10 +74,19 @@ function BlanchardOLG(; alpha::Real=0.36, beta::Real=0.96, delta::Real=0.08,
 end
 
 """
-    BlanchardOLGSteadyState{T}
+    BlanchardOLGSteadyState{T<:AbstractFloat} <: AbstractSteadyState
 
-Steady state of a Blanchard OLG model: capital `k`, consumption `C`, interest rate `r`,
-wage `w`, aggregate human wealth `H`, the log-utility MPC `mpc = 1 − βγ`, debt `b`.
+Stationary general equilibrium of a Blanchard (1985) perpetual-youth OLG model.
+
+# Fields
+- `k::T`: steady-state capital stock.
+- `C::T`: steady-state aggregate consumption.
+- `r::T`: equilibrium real interest rate.
+- `w::T`: equilibrium wage rate.
+- `H::T`: aggregate human wealth.
+- `mpc::T`: log-utility marginal propensity to consume out of wealth (`1 - βγ`).
+- `b::T`: steady-state government debt stock.
+- `converged::Bool`: whether steady-state bisection converged within `tol`.
 """
 struct BlanchardOLGSteadyState{T<:AbstractFloat} <: AbstractSteadyState
     k::T
@@ -91,12 +100,17 @@ struct BlanchardOLGSteadyState{T<:AbstractFloat} <: AbstractSteadyState
 end
 
 """
-    BlanchardOLGSolution{T}
+    BlanchardOLGSolution{T<:AbstractFloat}
 
-Local (saddle-path) solution of the Blanchard OLG model. `M` is the 2×2 linearized
-transition of `(k − k*, C − C*)`; `stable_eig` is the saddle-path (modulus < 1) eigenvalue
-governing convergence; `policy_slope` is `dC/dk` along the saddle path; `determinate` is
-true when exactly one eigenvalue lies inside the unit circle.
+Local saddle-path solution of a Blanchard (1985) perpetual-youth OLG model.
+
+# Fields
+- `ss::BlanchardOLGSteadyState{T}`: stationary equilibrium around which the system is linearized.
+- `M::Matrix{T}`: `2 × 2` linearized transition matrix for `(k - k*, C - C*)`.
+- `eigenvalues::Vector{ComplexF64}`: eigenvalues of `M`.
+- `stable_eig::T`: saddle-path eigenvalue (modulus `< 1`) governing convergence.
+- `policy_slope::T`: consumption policy slope `dC/dk` along the stable manifold.
+- `determinate::Bool`: `true` when exactly one eigenvalue lies inside the unit circle.
 """
 struct BlanchardOLGSolution{T<:AbstractFloat}
     ss::BlanchardOLGSteadyState{T}
@@ -132,6 +146,10 @@ consumption `C = r k + w` (`= f(k) − δk`; debt service `r·b` cancels in aggr
 equals the Euler-implied consumption
 `C = (1+r) λ (k + b) / (β(1+r) − 1)`, with `λ = (1−βγ)(1−γ)/γ`. For `γ = 1` (Ramsey) the
 interest rate is pinned directly at `1/β − 1`.
+
+# Keyword Arguments
+- `tol::Real=1e-10`: bisection convergence tolerance on capital equilibrium residual.
+- `max_iter::Int=200`: maximum number of bisection iterations.
 """
 function blanchard_steady_state(m::BlanchardOLG{T}; tol::Real=1e-10,
                                  max_iter::Int=200) where {T<:AbstractFloat}
@@ -326,12 +344,23 @@ end
 # =============================================================================
 
 """
-    blanchard_nk_spec(m::BlanchardOLG; rho_z=0, sigma_z=0, kappa=0.1, phi_pi=1.5,
-                      phi_y=0.125, rho_i=0, sigma_i=0, omega=0) → Economy
+    blanchard_nk_spec(m::BlanchardOLG; rho_z=T(0), sigma_z=T(0), kappa=T(0.1),
+                      phi_pi=T(1.5), phi_y=T(0.125), rho_i=T(0), sigma_i=T(0),
+                      omega=T(0)) -> Economy
 
 Build a pure-IR [`Economy`](@ref) combining the Blanchard (1985) perpetual-youth
 OLG core `(k, C, r, w, Z)` with a New Keynesian block `(pi, i, rr)` (Phillips
 curve, Taylor rule, and Fisher equation).
+
+# Keyword Arguments
+- `rho_z=T(0)`: AR(1) persistence of the aggregate TFP shock process.
+- `sigma_z=T(0)`: standard deviation of the TFP innovation `eps_Z`.
+- `kappa=T(0.1)`: slope of the New Keynesian Phillips curve.
+- `phi_pi=T(1.5)`: Taylor-rule response coefficient on inflation `pi`.
+- `phi_y=T(0.125)`: Taylor-rule response coefficient on the consumption/activity gap.
+- `rho_i=T(0)`: interest-rate smoothing coefficient in `[0, 1)`.
+- `sigma_i=T(0)`: standard deviation of the monetary policy innovation `eps_i`.
+- `omega=T(0)`: backward-looking inflation indexation weight in `[0, 1]`.
 """
 function blanchard_nk_spec(m::BlanchardOLG{T}; rho_z=T(0), sigma_z=T(0),
                             kappa=T(0.1), phi_pi=T(1.5), phi_y=T(0.125),

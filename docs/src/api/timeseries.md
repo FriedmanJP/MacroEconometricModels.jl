@@ -1,23 +1,17 @@
-# [Univariate Models API](@id api_univariate)
+# [Univariate Time Series API](@id api_timeseries)
 
-Single-series models: time series filters, ARIMA and long-memory models, state-space models, the ARCH/GARCH/SV volatility family, spectral analysis, nonlinear time series, nonparametric regression, and MIDAS. See [Time Series Filters](@ref filters_seasonal), [ARIMA Models](@ref arima_statespace), [State-Space Models](@ref arima_statespace), [Volatility Models](@ref volatility), [Spectral Analysis](@ref spectral), [Nonlinear Time Series](@ref nonlinear_ts), [Nonparametric Methods](@ref nonparametric), and [MIDAS Regression](@ref ardl_midas_cointreg) for theory and examples.
-
-## X-13ARIMA-SEATS Submodule
-
-```@docs
-MacroEconometricModels.X13
-```
+Trend-cycle filters and pure-Julia X-13ARIMA-SEATS seasonal adjustment, spectral estimation, ARIMA/SARIMA/ARFIMA and state-space models, ARCH/GARCH/SV/MGARCH volatility models, Threshold/STAR/Markov-switching nonlinear models, ARDL/NARDL/PMG/MIDAS/FMOLS-CCR-DOLS regressions, and forecast evaluation. See [Filters & Seasonal Adjustment](@ref filters_seasonal), [Spectral Analysis](@ref spectral), [ARIMA & State-Space](@ref arima_statespace), [Univariate Volatility & SV](@ref volatility), [Nonlinear Time Series](@ref nonlinear_ts), [ARDL, MIDAS & Cointegrating Reg](@ref ardl_midas_cointreg), and [Forecast Evaluation](@ref forecast_evaluation) for theory and examples.
 
 ## Exported Public API
 
 ```@autodocs
 Modules = [MacroEconometricModels]
 Pages   = [
-    "src/regression/nonparametric/density.jl",
-    "src/regression/nonparametric/kernel_reg.jl",
-    "src/regression/nonparametric/lowess.jl",
-    "src/regression/nonparametric/show.jl",
-    "src/regression/nonparametric/types.jl",
+    "src/timeseries/ardl/bounds.jl",
+    "src/timeseries/ardl/estimation.jl",
+    "src/timeseries/ardl/nardl.jl",
+    "src/timeseries/ardl/pmg.jl",
+    "src/timeseries/ardl/types.jl",
     "src/timeseries/arima/arfima.jl",
     "src/timeseries/arima/estimation.jl",
     "src/timeseries/arima/forecast.jl",
@@ -25,6 +19,15 @@ Pages   = [
     "src/timeseries/arima/sarima.jl",
     "src/timeseries/arima/selection.jl",
     "src/timeseries/arima/types.jl",
+    "src/timeseries/cointreg/ccr.jl",
+    "src/timeseries/cointreg/dols.jl",
+    "src/timeseries/cointreg/fmols.jl",
+    "src/timeseries/cointreg/panel.jl",
+    "src/timeseries/cointreg/types.jl",
+    "src/timeseries/fceval/combine.jl",
+    "src/timeseries/fceval/metrics.jl",
+    "src/timeseries/fceval/tests.jl",
+    "src/timeseries/fceval/types.jl",
     "src/timeseries/filters/baxter_king.jl",
     "src/timeseries/filters/beveridge_nelson.jl",
     "src/timeseries/filters/boosted_hp.jl",
@@ -74,7 +77,33 @@ Pages   = [
     "src/timeseries/volatility/sv/forecast.jl",
     "src/timeseries/volatility/sv/types.jl",
     "src/timeseries/x13/X13.jl",
+    "src/timeseries/x13/api.jl",
+    "src/timeseries/x13/armafilter.jl",
+    "src/timeseries/x13/automodel.jl",
+    "src/timeseries/x13/estimate.jl",
+    "src/timeseries/x13/forecast.jl",
+    "src/timeseries/x13/henderson.jl",
+    "src/timeseries/x13/likelihood.jl",
+    "src/timeseries/x13/linalg.jl",
+    "src/timeseries/x13/lmdif.jl",
+    "src/timeseries/x13/outliers.jl",
+    "src/timeseries/x13/polynomials.jl",
+    "src/timeseries/x13/regression.jl",
+    "src/timeseries/x13/seasonalma.jl",
+    "src/timeseries/x13/seats.jl",
+    "src/timeseries/x13/spectrum.jl",
+    "src/timeseries/x13/transform.jl",
+    "src/timeseries/x13/types.jl",
+    "src/timeseries/x13/x11.jl",
 ]
 Order   = [:module, :constant, :type, :function, :macro]
 Private = false
+```
+
+## Module-Public API
+
+Non-exported `public` bindings declared in `MacroEconometricModels` for the `timeseries` pillar (accessible via qualified `MacroEconometricModels.<name>`):
+
+```@docs
+MacroEconometricModels.X13
 ```

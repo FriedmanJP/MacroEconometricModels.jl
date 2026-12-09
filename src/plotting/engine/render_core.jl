@@ -484,7 +484,7 @@ end
 
 """
     save_plot(p::PlotOutput, path::AbstractString; dpi=300, width=0, height=0,
-              theme=:default, frame=:auto, ci_style=:auto, background=nothing)
+              theme=:default, frame=:auto, ci_style=:auto, background=nothing) -> String
 
 Save a `PlotOutput` figure to `path`, dispatching by file extension:
 - `.html` / `.htm`: self-contained HTML with vendored D3.js
@@ -492,7 +492,26 @@ Save a `PlotOutput` figure to `path`, dispatching by file extension:
 - `.png`: high-resolution raster PNG via `resvg_jll` (`render_png`)
 - `.pdf`: vector PDF via `svg2pdf_jll` (`render_pdf`)
 
-# Example
+# Arguments
+- `p::PlotOutput`: rendered plot object to export.
+- `path::AbstractString`: destination path ending in `.html`, `.htm`, `.svg`, `.png`, or `.pdf`.
+
+# Keyword Arguments
+- `dpi::Real=300`: raster resolution in dots per inch for `.png` output.
+- `width::Int=0`: explicit figure width in logical pixels (`0` for automatic sizing).
+- `height::Int=0`: explicit figure height in logical pixels (`0` for automatic sizing).
+- `theme::Symbol=:default`: color theme forwarded to [`render_svg`](@ref), [`render_png`](@ref), and [`render_pdf`](@ref).
+- `frame::Symbol=:auto`: panel frame style (`:auto`, `:box`, or `:axes`).
+- `ci_style::Symbol=:auto`: confidence/credible interval rendering style (`:auto`, `:ribbon`, or `:lines`).
+- `background::Union{String,Nothing}=nothing`: optional CSS background color for `.png` rasterization.
+
+# Returns
+- `String`: normalized output file path written.
+
+# Throws
+- `ArgumentError`: if `path` has an unsupported file extension.
+
+# Examples
 ```julia
 p = plot_result(irf_result)
 save_plot(p, "irf_plot.html")
@@ -600,10 +619,20 @@ end
 """
     save_plot(plots::AbstractVector{PlotOutput}, path::AbstractString;
               title="MacroEconometricModels Plots", dpi=300, width=0, height=0,
-              theme=:default, frame=:auto, ci_style=:auto, background=nothing)
+              theme=:default, frame=:auto, ci_style=:auto, background=nothing) -> String
 
 Save multiple `PlotOutput` figures into a single HTML, SVG, PNG, or PDF file
 based on the file extension of `path` (`.html`/`.htm`, `.svg`, `.png`, `.pdf`).
+
+# Keyword Arguments
+- `title::String="MacroEconometricModels Plots"`: HTML `<title>` for combined multi-figure HTML documents.
+- `dpi::Real=300`: raster resolution in dots per inch for `.png` output.
+- `width::Int=0`: explicit canvas width in logical pixels (`0` for automatic sizing).
+- `height::Int=0`: explicit canvas height in logical pixels (`0` for automatic sizing).
+- `theme::Symbol=:default`: color theme for `.svg`, `.png`, and `.pdf` export.
+- `frame::Symbol=:auto`: panel frame style (`:auto`, `:box`, or `:axes`).
+- `ci_style::Symbol=:auto`: uncertainty band rendering style (`:auto`, `:ribbon`, or `:lines`).
+- `background::Union{String,Nothing}=nothing`: optional CSS background color for `.png` rasterization.
 """
 function save_plot(plots::AbstractVector{PlotOutput}, path::AbstractString;
                    title::String="MacroEconometricModels Plots",

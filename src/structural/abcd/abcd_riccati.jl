@@ -233,6 +233,12 @@ Solves the DARE via `_solve_dare` using a `2n × 2n` generalized real Schur
 symplectic pencil or Van Dooren QR-compressed `(2n+k)` extended pencil when `D * D'`
 is singular or ill-conditioned.
 
+# Keyword Arguments
+- `rcond_tol::Real=1e-12`: reciprocal condition-number threshold for selecting the QR-compressed extended symplectic pencil in the DARE solver.
+- `measurement_error=nothing`: optional measurement-error specification forwarded to [`to_abcd`](@ref) for DSGE, perturbation, and HA-DSGE solutions.
+- `reduction::Symbol=:predetermined`: state-space reduction mode passed to [`to_abcd`](@ref) (`:predetermined` for DSGE/perturbation/HA-DSGE solutions; `:none` for [`StateSpaceModel`](@ref)).
+- `abcd_tol::Real=1e-10`: numerical tolerance passed to [`to_abcd`](@ref) during state-space reduction.
+
 # References
 - Fernández-Villaverde, J., Rubio-Ramírez, J. F., Sargent, T. J., & Watson, M. W. (2007).
   ABCs (and Ds) of Understanding VARs. *American Economic Review*, 97(3), 1021–1026.
@@ -360,10 +366,20 @@ function to_abcd(innov::InnovationsRepresentation{T}) where {T<:AbstractFloat}
 end
 
 """
-    irf(innov::InnovationsRepresentation{T}, horizon::Int=20; ci_type::Symbol=:none) -> ImpulseResponse{T}
+    irf(innov::InnovationsRepresentation{T}, horizon::Int=20; ci_method::Symbol=:none) -> ImpulseResponse{T}
 
-Compute analytical Wold-innovation impulse responses of `y_{t+1}` to orthonormalized
-innovations `ε_{t+1}` by delegating `irf(to_abcd(innov), horizon; ci_type=ci_type)`.
+Compute analytical Wold-innovation impulse responses of ``y_{t+1}`` to orthonormalized
+innovations ``\\varepsilon_{t+1}`` by delegating to `irf(to_abcd(innov), horizon; ci_method=ci_method)`.
+
+# Arguments
+- `innov::InnovationsRepresentation{T}`: Wold innovations representation.
+- `horizon::Int=20`: positive impulse response horizon.
+
+# Keyword Arguments
+- `ci_method::Symbol=:none`: confidence-interval metadata label stored in the returned [`ImpulseResponse`](@ref).
+
+# Returns
+- `ImpulseResponse{T}`: analytical Wold-innovation impulse response trajectories.
 """
 function irf(innov::InnovationsRepresentation{T}, horizon::Int=20;
              ci_method::Symbol=:none) where {T<:AbstractFloat}

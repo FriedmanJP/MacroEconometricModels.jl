@@ -28,7 +28,7 @@ References:
 # =============================================================================
 
 """
-    fisher_johansen_test(pd::PanelData, ys::Symbol...; deterministic=:constant,
+    test_fisher_johansen(pd::PanelData, ys...; trend=:constant,
                          lags=2, combine=:mw) -> FisherJohansenResult
 
 Fisher-type combination of per-unit Johansen trace and max-eigenvalue tests for a
@@ -36,16 +36,15 @@ panel of `n = length(ys)` I(1) series. Returns combined statistics for each rank
 hypothesis `r = 0 … n-1`.
 
 # Keyword Arguments
-- `deterministic`: passed to [`test_johansen`](@ref) — `:none`, `:constant`
-  (default), or `:trend`.
-- `lags`: VAR lag order `p` (≥ 1) for each per-unit Johansen test (default 2).
-- `combine`: `:mw` (Maddala-Wu χ², default) or `:choi` (inverse-normal Z) —
+- `trend::Symbol=:constant`: Deterministic specification passed to [`test_johansen`](@ref) (`:none`, `:constant`, or `:trend`).
+- `lags::Int=2`: VAR lag order `p` (``\\ge 1``) for each per-unit Johansen test.
+- `combine::Symbol=:mw`: `:mw` (Maddala-Wu χ²) or `:choi` (inverse-normal Z) —
   selects the primary `statistics`/`pvalues`; both are always stored.
 
-# Example
+# Examples
 ```julia
 pd = xtset(df, :country, :year)
-res = fisher_johansen_test(pd, :m, :y, :r; lags=2)
+res = test_fisher_johansen(pd, :m, :y, :r; lags=2)
 res.trace_pvalues        # combined trace p-value per rank r = 0,1,2
 ```
 

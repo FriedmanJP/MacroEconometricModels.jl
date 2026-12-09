@@ -22,14 +22,19 @@ References:
     cross_spectrum(x::AbstractVector, y::AbstractVector;
                    window::Symbol=:hann, segment_length::Int=0,
                    overlap::Real=0.5) -> CrossSpectrumResult
+    cross_spectrum(d1::TimeSeriesData, d2::TimeSeriesData;
+                   var1=nothing, var2=nothing, kwargs...) -> CrossSpectrumResult
 
 Estimate the cross-spectral density between `x` and `y` using Welch's method.
 
 # Arguments
-- `x`, `y` — time series vectors (same length)
-- `window` — data window (default: `:hann`)
-- `segment_length` — segment length (default: n ÷ 4)
-- `overlap` — fraction overlap (default: 0.5)
+- `x`, `y` — time series vectors of equal length (or `TimeSeriesData` objects `d1`, `d2`)
+
+# Keyword Arguments
+- `window::Symbol=:hann` — data window/taper
+- `segment_length::Int=0` — segment length (`0` uses `max(16, n ÷ 4)`)
+- `overlap::Real=0.5` — fraction overlap between consecutive segments in `[0, 1)`
+- `var1=nothing`, `var2=nothing` — variable names or indices to extract from `d1` and `d2` when passing `TimeSeriesData`
 
 # Returns
 `CrossSpectrumResult` with co-spectrum, quadrature spectrum, coherence, phase, and gain.
@@ -132,8 +137,23 @@ cross_spectrum(x::AbstractVector{<:Integer}, y::AbstractVector{T}; kwargs...) wh
 
 """
     coherence(x::AbstractVector, y::AbstractVector; kwargs...) -> Tuple{Vector, Vector}
+    coherence(d1::TimeSeriesData, d2::TimeSeriesData; var1=nothing, var2=nothing, kwargs...) -> Tuple{Vector, Vector}
 
-Compute squared coherence between `x` and `y`. Returns `(freq, coherence)`.
+Compute squared magnitude coherence ``|S_{xy}(\\omega)|^2 / (S_{xx}(\\omega) S_{yy}(\\omega))``
+between two series `x` and `y` via [`cross_spectrum`](@ref).
+
+# Arguments
+- `x`, `y`: Time series vectors of equal length (or `TimeSeriesData` objects `d1`, `d2`).
+
+# Keyword Arguments
+- `var1=nothing`, `var2=nothing`: Variable names or indices when calling on `TimeSeriesData`.
+- `kwargs...`: Forwarded to [`cross_spectrum`](@ref) (`window`, `segment_length`, `overlap`).
+
+# Returns
+- `(freq, coherence)::Tuple{Vector,Vector}`: Angular frequency grid in `[0, π]` and squared coherence values in `[0, 1]`.
+
+# See Also
+[`cross_spectrum`](@ref), [`phase`](@ref), [`gain`](@ref)
 """
 function coherence(x::AbstractVector, y::AbstractVector; kwargs...)
     cs = cross_spectrum(x, y; kwargs...)
@@ -143,7 +163,20 @@ end
 """
     phase(x::AbstractVector, y::AbstractVector; kwargs...) -> Tuple{Vector, Vector}
 
-Compute phase spectrum between `x` and `y`. Returns `(freq, phase)`.
+Compute the phase spectrum ``\\operatorname{atan2}(Q_{xy}(\\omega), C_{xy}(\\omega))``
+between two series `x` and `y` via [`cross_spectrum`](@ref).
+
+# Arguments
+- `x::AbstractVector`, `y::AbstractVector`: Time series vectors of equal length.
+
+# Keyword Arguments
+- `kwargs...`: Forwarded to [`cross_spectrum`](@ref) (`window`, `segment_length`, `overlap`).
+
+# Returns
+- `(freq, phase)::Tuple{Vector,Vector}`: Angular frequency grid in `[0, π]` and phase angle in radians.
+
+# See Also
+[`cross_spectrum`](@ref), [`coherence`](@ref), [`gain`](@ref)
 """
 function phase(x::AbstractVector, y::AbstractVector; kwargs...)
     cs = cross_spectrum(x, y; kwargs...)
@@ -153,7 +186,20 @@ end
 """
     gain(x::AbstractVector, y::AbstractVector; kwargs...) -> Tuple{Vector, Vector}
 
-Compute gain (amplitude ratio) between `x` and `y`. Returns `(freq, gain)`.
+Compute the frequency-domain gain (amplitude ratio) ``|S_{xy}(\\omega)| / S_{xx}(\\omega)``
+from `x` to `y` via [`cross_spectrum`](@ref).
+
+# Arguments
+- `x::AbstractVector`, `y::AbstractVector`: Time series vectors of equal length.
+
+# Keyword Arguments
+- `kwargs...`: Forwarded to [`cross_spectrum`](@ref) (`window`, `segment_length`, `overlap`).
+
+# Returns
+- `(freq, gain)::Tuple{Vector,Vector}`: Angular frequency grid in `[0, π]` and non-negative gain values.
+
+# See Also
+[`cross_spectrum`](@ref), [`coherence`](@ref), [`phase`](@ref)
 """
 function gain(x::AbstractVector, y::AbstractVector; kwargs...)
     cs = cross_spectrum(x, y; kwargs...)

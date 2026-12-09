@@ -1,6 +1,6 @@
-# [Multivariate Models API](@id api_multivariate)
+# [Multivariate Time Series API](@id api_multivariate)
 
-Multi-equation models: VAR, VECM, BVAR (including time-varying-parameter and mixed-frequency variants), Local Projections, factor models, FAVAR, and Structural DFM, plus innovation accounting (IRF/FEVD/historical decomposition), multivariate GARCH, cointegrating regression, systems of equations, and ARDL. See [VAR](@ref var_bvar), [VECM](@ref vecm_pvar), [BVAR](@ref var_bvar), [Local Projections](@ref local_projections), [Factor Models](@ref factor_favar), [FAVAR](@ref factor_favar), [ARDL](@ref ardl_midas_cointreg), and [Cointegrating Regression](@ref ardl_midas_cointreg) for theory and examples.
+Multi-equation time-series systems: VAR, Quantile VAR, BVAR/TVP-VAR/MF-VAR, VECM and Panel VAR, SVARMA, economic and statistical SVAR identification, generic innovation accounting (`irf`, `fevd`, `historical_decomposition`, `forecast`, `nowcast`), Local Projections, static/dynamic/spectral/quantile factor models and FAVAR, and mixed-frequency nowcasting. See [VAR, BVAR, TVP & Quantile VAR](@ref var_bvar), [VECM & Panel VAR](@ref vecm_pvar), [SVAR Identification](@ref svar_identification), [Statistical & SVARMA Identification](@ref statistical_identification), [Innovation Accounting](@ref innovation_accounting), [Local Projections](@ref local_projections), [Factor Models & FAVAR](@ref factor_favar), [Mixed-Frequency Nowcasting](@ref nowcasting), and [Multivariate GARCH](@ref mgarch) for theory and examples.
 
 ## Exported Public API
 
@@ -56,6 +56,39 @@ Pages   = [
     "src/multivariate/lp/types.jl",
     "src/multivariate/lp/types_variants.jl",
     "src/multivariate/lp/weak_iv.jl",
+    "src/multivariate/nongaussian/gmm.jl",
+    "src/multivariate/nongaussian/heteroskedastic.jl",
+    "src/multivariate/nongaussian/hypothesis.jl",
+    "src/multivariate/nongaussian/ica.jl",
+    "src/multivariate/nongaussian/lanne_luoto_gmm.jl",
+    "src/multivariate/nongaussian/lanne_luoto_moments.jl",
+    "src/multivariate/nongaussian/lewis_tvv.jl",
+    "src/multivariate/nongaussian/lms.jl",
+    "src/multivariate/nongaussian/ml.jl",
+    "src/multivariate/nongaussian/shared.jl",
+    "src/multivariate/nongaussian/sv_svar.jl",
+    "src/multivariate/nongaussian/tests.jl",
+    "src/multivariate/nongaussian/tvv_common.jl",
+    "src/multivariate/nowcast/bridge.jl",
+    "src/multivariate/nowcast/bvar_nowcast.jl",
+    "src/multivariate/nowcast/dfm.jl",
+    "src/multivariate/nowcast/forecast.jl",
+    "src/multivariate/nowcast/kalman_missing.jl",
+    "src/multivariate/nowcast/news.jl",
+    "src/multivariate/nowcast/types.jl",
+    "src/multivariate/pvar/analysis.jl",
+    "src/multivariate/pvar/bootstrap.jl",
+    "src/multivariate/pvar/estimation.jl",
+    "src/multivariate/pvar/instruments.jl",
+    "src/multivariate/pvar/selection.jl",
+    "src/multivariate/pvar/transforms.jl",
+    "src/multivariate/pvar/types.jl",
+    "src/multivariate/svar/ab.jl",
+    "src/multivariate/svar/arias.jl",
+    "src/multivariate/svar/identification.jl",
+    "src/multivariate/svar/maxshare.jl",
+    "src/multivariate/svar/robust_bayes.jl",
+    "src/multivariate/svar/uhlig.jl",
     "src/multivariate/svarma/blaschke.jl",
     "src/multivariate/svarma/gmm_2sls.jl",
     "src/multivariate/svarma/ml.jl",
@@ -73,17 +106,11 @@ Pages   = [
     "src/multivariate/vecm/granger.jl",
     "src/multivariate/vecm/svec.jl",
     "src/multivariate/vecm/types.jl",
-    "src/timeseries/ardl/bounds.jl",
-    "src/timeseries/ardl/estimation.jl",
-    "src/timeseries/ardl/nardl.jl",
-    "src/timeseries/ardl/pmg.jl",
-    "src/timeseries/ardl/types.jl",
-    "src/timeseries/cointreg/ccr.jl",
-    "src/timeseries/cointreg/dols.jl",
-    "src/timeseries/cointreg/fmols.jl",
-    "src/timeseries/cointreg/panel.jl",
-    "src/timeseries/cointreg/types.jl",
 ]
 Order   = [:module, :constant, :type, :function, :macro]
 Private = false
 ```
+
+## Module-Public API
+
+All public bindings in `src/multivariate/` are exported into `MacroEconometricModels` and documented under **Exported Public API** above.

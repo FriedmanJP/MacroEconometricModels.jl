@@ -145,7 +145,7 @@ end
 # =============================================================================
 
 """
-    estimate_ccc(Y; p=1, q=1) -> MGARCHModel
+    estimate_ccc(Y, p=1, q=1) -> MGARCHModel
 
 Constant Conditional Correlation GARCH (Bollerslev 1990). Fits a univariate GARCH(p,q)
 to each of the `n` columns of `Y` (T×n) — REUSING [`estimate_garch`](@ref) for the margins
@@ -162,9 +162,9 @@ correlation, so there is no second-stage optimization.
 
 # Arguments
 - `Y`: T×n matrix of returns (columns are series).
-- `p`, `q`: GARCH / ARCH orders for every margin (default 1, 1).
+- `p::Int=1`, `q::Int=1`: GARCH / ARCH orders for every margin.
 
-# Example
+# Examples
 ```julia
 m = estimate_ccc(Y)
 Σ = covariances(m)      # n×n×T

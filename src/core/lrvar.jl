@@ -170,8 +170,24 @@ end
     lrcov(U::AbstractMatrix; kernel=:bartlett, bandwidth=:andrews,
           prewhiten=false, demean=true) -> Matrix
 
-Two-sided long-run covariance Ω (a `k×k` matrix), PSD-projected. Matrix analog of `lrvar`.
-See [`lrvar`](@ref).
+Estimate the two-sided long-run covariance matrix ``\\Omega`` (a `k × k` symmetric
+positive semi-definite matrix) for moment series `U`, with PSD projection applied.
+
+# Arguments
+- `U::AbstractMatrix`: `T × k` matrix of time-series observations or score vectors.
+
+# Keyword Arguments
+- `kernel::Symbol=:bartlett`: HAC kernel (`:bartlett`, `:parzen`, `:qs`, or `:tukey_hanning`).
+- `bandwidth::Union{Symbol,Real}=:andrews`: automatic bandwidth rule (`:andrews` or `:nw94`)
+  or an explicit non-negative truncation lag.
+- `prewhiten::Bool=false`: apply Andrews–Monahan (1992) VAR(1) prewhitening and recoloring.
+- `demean::Bool=true`: subtract sample column means before accumulating autocovariances.
+
+# Returns
+- `Matrix`: `k × k` positive semi-definite long-run covariance estimate.
+
+# See Also
+[`lrvar`](@ref), [`lrcov_oneside`](@ref), [`varhac`](@ref)
 """
 function lrcov(U::AbstractMatrix; kernel::Symbol=:bartlett,
                bandwidth::Union{Symbol,Real}=:andrews,
@@ -196,12 +212,27 @@ end
     lrcov_oneside(U::AbstractMatrix; kernel=:bartlett, bandwidth=:andrews,
                   prewhiten=false, demean=true) -> Matrix
 
-One-sided long-run covariance Λ = Σ_{j≥0} Γ_j (a `k×k`, generally **non-symmetric** matrix).
-This is the object fully-modified OLS / CCR and panel cointegration consume; getting the
-transpose wrong (using `Γ_j + Γ_j'`) silently breaks FMOLS. Satisfies Ω = Λ + Λ' − Γ₀ with
-the [`lrcov`](@ref) two-sided estimate on the non-prewhitened path.
+Estimate the one-sided long-run covariance matrix ``\\Lambda = \\sum_{j \\ge 0} \\Gamma_j``
+(a `k × k`, generally non-symmetric matrix) used in FMOLS, CCR, and panel cointegration.
 
-See [`lrvar`](@ref) for keyword semantics.
+Satisfies ``\\Omega = \\Lambda + \\Lambda' - \\Gamma_0`` with the [`lrcov`](@ref)
+two-sided estimate on the non-prewhitened path.
+
+# Arguments
+- `U::AbstractMatrix`: `T × k` matrix of time-series observations or score vectors.
+
+# Keyword Arguments
+- `kernel::Symbol=:bartlett`: HAC kernel (`:bartlett`, `:parzen`, `:qs`, or `:tukey_hanning`).
+- `bandwidth::Union{Symbol,Real}=:andrews`: automatic bandwidth rule (`:andrews` or `:nw94`)
+  or an explicit non-negative truncation lag.
+- `prewhiten::Bool=false`: apply Andrews–Monahan (1992) VAR(1) prewhitening and recoloring.
+- `demean::Bool=true`: subtract sample column means before accumulating autocovariances.
+
+# Returns
+- `Matrix`: `k × k` one-sided long-run covariance matrix.
+
+# See Also
+[`lrcov`](@ref), [`lrvar`](@ref), [`varhac`](@ref)
 """
 function lrcov_oneside(U::AbstractMatrix; kernel::Symbol=:bartlett,
                        bandwidth::Union{Symbol,Real}=:andrews,

@@ -6,7 +6,20 @@
 
 # multipliers.jl — output/income/employment multipliers (open & household-closed)
 
-"Sectoral IO multipliers of a given `kind` (`:output`/`:income`/`:employment`) and `type` (`:open`/`:closed`)."
+"""
+    IOMultipliers{T<:AbstractFloat} <: AbstractIOResult
+
+Container for sectoral Input-Output multipliers computed by [`io_multipliers`](@ref).
+
+# Fields
+- `values::Vector{T}`: length-`n` vector of sectoral multiplier values.
+- `kind::Symbol`: multiplier type (`:output`, `:income`, or `:employment`).
+- `type::Symbol`: model closure (`:open` for Type I or `:closed` for household-closed Type II).
+- `sectors::Vector{String}`: sector labels corresponding to `values`.
+
+# See Also
+[`io_multipliers`](@ref), [`AbstractIOResult`](@ref)
+"""
 struct IOMultipliers{T<:AbstractFloat} <: AbstractIOResult
     values::Vector{T}
     kind::Symbol

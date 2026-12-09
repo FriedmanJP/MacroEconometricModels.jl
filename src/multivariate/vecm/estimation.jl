@@ -14,22 +14,27 @@ VECM estimation via Johansen MLE and Engle-Granger two-step, with VAR conversion
 # =============================================================================
 
 """
-    estimate_vecm(Y, p; rank=:auto, deterministic=:constant, method=:johansen, significance=0.05)
+    estimate_vecm(Y, p; rank=:auto, deterministic=:constant, method=:johansen,
+                  significance=0.05, varnames=..., dates=nothing) -> VECMModel
 
-Estimate a Vector Error Correction Model.
+Estimate a Vector Error Correction Model via Johansen MLE or Engle–Granger two-step regression.
 
 # Arguments
-- `Y`: Data matrix (T × n) in levels
-- `p`: Underlying VAR order (VECM has p-1 lagged differences)
-- `rank`: Cointegrating rank; `:auto` (default) selects via Johansen trace test, or specify an integer
-- `deterministic`: `:none`, `:constant` (default), or `:trend`
-- `method`: `:johansen` (default) or `:engle_granger` (bivariate, rank=1 only)
-- `significance`: Significance level for automatic rank selection (default 0.05)
+- `Y::AbstractMatrix{T}`: Data matrix (`T_obs × n`) in levels.
+- `p::Int`: Underlying VAR order (VECM has `p - 1` lagged differences).
+
+# Keyword Arguments
+- `rank::Union{Symbol,Int}=:auto`: Cointegrating rank; `:auto` selects via Johansen trace test, or pass an integer in `0:n`.
+- `deterministic::Union{Symbol,Int}=:constant`: Deterministic trend specification (`:none`, `:constant`, `:trend`, or Johansen case `1:5`).
+- `method::Symbol=:johansen`: Estimation method (`:johansen` or `:engle_granger` for bivariate `rank=1`).
+- `significance::Real=0.05`: Significance level for automatic rank selection.
+- `varnames::AbstractVector{<:AbstractString}=["y1", ..., "yn"]`: Names for the `n` endogenous series.
+- `dates::Union{Nothing,Vector{String}}=nothing`: Optional length-`T_obs` observation date labels attached to the model.
 
 # Returns
-`VECMModel` with estimated α, β, Γ matrices, residuals, and diagnostics.
+- `VECMModel{T}`: Estimated VECM containing `alpha`, `beta`, `Gamma`, residuals, and diagnostics.
 
-# Example
+# Examples
 ```julia
 Y = cumsum(randn(200, 3), dims=1)
 Y[:, 2] = Y[:, 1] + 0.1 * randn(200)
@@ -229,9 +234,22 @@ end
 # =============================================================================
 
 """
-    select_vecm_rank(Y, p; criterion=:trace, significance=0.05) -> Int
+    select_vecm_rank(Y, p; criterion=:trace, significance=0.05, deterministic=:constant) -> Int
 
-Select cointegrating rank using the Johansen trace or max-eigenvalue test.
+Select the cointegrating rank ``r \\in \\{0, \\dots, n\\}`` of an `n`-variable system in levels
+using sequential Johansen trace or maximum-eigenvalue cointegration tests.
+
+# Arguments
+- `Y::AbstractMatrix{T}`: Data matrix (`T_obs × n`) in levels.
+- `p::Int`: Underlying VAR lag order (`>= 1`).
+
+# Keyword Arguments
+- `criterion::Symbol=:trace`: Sequential Johansen test statistic (`:trace` or `:max_eigen`).
+- `significance::Real=0.05`: Nominal test significance level.
+- `deterministic::Union{Symbol,Int}=:constant`: Deterministic specification (`:none`, `:constant`, `:trend`, or Johansen case `1:5`).
+
+# Returns
+- `Int`: Selected cointegrating rank `r`.
 """
 function select_vecm_rank(
     Y::AbstractMatrix{T},

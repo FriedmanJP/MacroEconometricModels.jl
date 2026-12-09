@@ -54,6 +54,7 @@ dropped and the `K` lags enter with unrestricted coefficients (plain OLS).
 - `loglik::T` / `aic::T` / `bic::T` — Gaussian log-likelihood and information criteria
 - `varnames::Vector{String}` — parameter names aligned with `[β; θ]`
 - `converged::Bool` — NLS convergence flag (always `true` for `:umidas`)
+- `dates::Union{Nothing,Vector{String}}` — optional date labels aligned with the retained low-frequency target (`nothing` when not supplied)
 
 # References
 - Ghysels, Sinko & Valkanov (2007). *Econometric Reviews* 26(1), 53-90.

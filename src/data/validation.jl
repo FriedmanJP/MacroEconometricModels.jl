@@ -122,12 +122,13 @@ end
 
 Fix data issues and return a clean copy.
 
-# Methods
-- `:listwise` — drop rows with any NaN or Inf (default)
-- `:interpolate` — linear interpolation for interior NaN, forward-fill edges
-- `:mean` — replace NaN with column mean of finite values
+# Arguments
+- `d::TimeSeriesData`: input time-series container.
 
-Inf values are always replaced with NaN first (then handled by the chosen method).
+# Keyword Arguments
+- `method::Symbol=:listwise`: missing-value handling strategy — `:listwise` (drop rows with any `NaN` or `Inf`), `:interpolate` (linear interpolation for interior `NaN` with forward/backward-filled edges), or `:mean` (replace `NaN` with the column mean of finite values).
+
+`Inf` values are always replaced with `NaN` first (then handled by the chosen method).
 Constant columns are dropped with a warning.
 
 # Examples

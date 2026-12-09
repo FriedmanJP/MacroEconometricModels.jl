@@ -20,13 +20,17 @@ References:
 
 """
     periodogram(y::AbstractVector; window::Symbol=:rectangular, conf_level::Real=DEFAULT_CI_MACRO) -> SpectralDensityResult
+    periodogram(d::TimeSeriesData; var=nothing, kwargs...) -> SpectralDensityResult
 
 Compute the raw periodogram of `y`.
 
 # Arguments
-- `y` — time series vector
-- `window` — data window/taper (default: `:rectangular`; see `_spectral_window`)
-- `conf_level` — confidence level for chi-squared CI (default: `0.68`, `DEFAULT_CI_MACRO`)
+- `y::AbstractVector` — time series vector (or `d::TimeSeriesData`)
+
+# Keyword Arguments
+- `window::Symbol=:rectangular` — data window/taper (see `_spectral_window`)
+- `conf_level::Real=DEFAULT_CI_MACRO` — confidence level for chi-squared CI (default `0.68`)
+- `var=nothing` — variable name or index to extract when `d` is a `TimeSeriesData`
 
 # Returns
 `SpectralDensityResult` with frequency grid, density, and confidence bounds.
@@ -75,29 +79,21 @@ periodogram(y::AbstractVector{<:Real}; kwargs...) = periodogram(Float64.(y); kwa
 
 """
     spectral_density(y::AbstractVector; method::Symbol=:welch, kwargs...) -> SpectralDensityResult
+    spectral_density(d::Union{TimeSeriesData,PanelData}; var=nothing, kwargs...)
 
 Estimate the spectral density of `y`.
 
-# Methods
-- `:welch` — Welch's averaged modified periodogram (default)
-- `:smoothed` — kernel-smoothed periodogram (Daniell kernel)
-- `:ar` — AR parametric spectrum via Burg's method
-
-# Common Keyword Arguments
-- `window::Symbol=:hann` — data window
+# Keyword Arguments
+- `method::Symbol=:welch` — estimator: `:welch` (Welch's averaged modified periodogram, default),
+  `:smoothed` (kernel-smoothed periodogram with Daniell kernel), or `:ar` (AR parametric spectrum via Burg's method)
+- `var=nothing` — variable name or index to extract when calling on `TimeSeriesData` or `PanelData`
+- `window::Symbol=:hann` — data window (`:welch` and `:smoothed`)
 - `conf_level::Real=DEFAULT_CI_MACRO` — confidence level (default `0.68`)
-
-# Method-Specific Keywords
-## `:welch`
-- `segment_length::Int=0` — segment length (default: n ÷ 4, minimum 16)
-- `overlap::Real=0.5` — fraction overlap ∈ [0, 1)
-
-## `:smoothed`
-- `bandwidth::Int=0` — kernel half-width (default: ⌊√n⌋)
-
-## `:ar`
-- `order::Int=0` — AR order (default: AIC-selected)
-- `n_freq::Int=256` — number of frequency grid points
+- `segment_length::Int=0` — segment length for `:welch` (`0` uses `max(16, n ÷ 4)`)
+- `overlap::Real=0.5` — fraction overlap in `[0, 1)` for `:welch`
+- `bandwidth::Int=0` — kernel half-width for `:smoothed` (`0` uses `⌊√n⌋`)
+- `order::Int=0` — AR order for `:ar` (`0` uses AIC selection)
+- `n_freq::Int=256` — number of frequency grid points for `:ar`
 """
 function spectral_density(y::AbstractVector{T}; method::Symbol=:welch,
                           kwargs...) where {T<:AbstractFloat}

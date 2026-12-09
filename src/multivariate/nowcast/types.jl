@@ -44,9 +44,10 @@ using EM algorithm + Kalman smoother.
 - `data::Matrix{T}` — original data with NaN (the vintage `nowcast_news` needs)
 - `converged::Bool` — whether EM log-likelihood converged
 - `iterations::Int` — EM iterations run
+- `dates::Union{Nothing,Vector{String}}` — optional observation date labels
 
 `X_sm` and `data` both store the panel, so a serialized `NowcastDFM` duplicates it
-on disk; rely on `compress=` (DSER-14) when persisting large vintages.
+on disk; enable compression when persisting large vintages.
 """
 struct NowcastDFM{T<:AbstractFloat} <: AbstractNowcastModel
     X_sm::Matrix{T}
@@ -111,6 +112,8 @@ Two priors are available, selected by `prior`:
 - `nM::Int` — number of monthly variables
 - `nQ::Int` — number of quarterly variables
 - `data::Matrix{T}` — original data with NaN
+- `converged::Bool` — whether hyperparameter optimization reached an interior optimum
+- `dates::Union{Nothing,Vector{String}}` — optional observation date labels
 """
 struct NowcastBVAR{T<:AbstractFloat} <: AbstractNowcastModel
     X_sm::Matrix{T}
@@ -155,6 +158,7 @@ indicators) via median combination.
 - `lagQ::Int` — quarterly indicator lags
 - `lagY::Int` — autoregressive lags
 - `data::Matrix{T}` — original data with NaN
+- `dates::Union{Nothing,Vector{String}}` — optional observation date labels
 """
 struct NowcastBridge{T<:AbstractFloat} <: AbstractNowcastModel
     X_sm::Matrix{T}
@@ -187,6 +191,7 @@ Unified nowcast result wrapping any `AbstractNowcastModel`.
 - `nowcast::T` — current-quarter nowcast value
 - `forecast::T` — next-quarter forecast value
 - `method::Symbol` — `:dfm`, `:bvar`, or `:bridge`
+- `dates::Union{Nothing,Vector{String}}` — optional observation date labels
 """
 struct NowcastResult{T<:AbstractFloat}
     model::AbstractNowcastModel
@@ -258,13 +263,16 @@ StatsAPI.nobs(m::NowcastBridge) = size(m.data, 1)
 # =============================================================================
 
 """
-    NowcastForecast{T}
+    NowcastForecast{T} <: AbstractForecastResult{T}
 
-Wraps a nowcast forecast so the result has a `show`/`report` display (the headline
-nowcast value is otherwise invisible). `values` is a length-`h` `Vector` when a
-`target_var` is given, else an `h × N` `Matrix`. The wrapper forwards
-`size`/`length`/`getindex`/`iterate` to `values`, so it behaves like the underlying array
-for existing numeric consumers.
+Display wrapper for nowcast multi-step forecast output supporting `show`/`report`
+while forwarding `size`, `length`, `getindex`, and `iterate` to `values`.
+
+# Fields
+- `values::Union{Vector{T},Matrix{T}}`: Forecast values (length-`h` `Vector` when `target_var !== nothing`, else `h × N` `Matrix`).
+- `h::Int`: Number of forecast horizons.
+- `target_var::Union{Int,Nothing}`: Target variable column index when forecasting a single series, else `nothing`.
+- `varnames::Union{Vector{String},Nothing}`: Optional variable names for multi-series display.
 """
 struct NowcastForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     values::Union{Vector{T},Matrix{T}}

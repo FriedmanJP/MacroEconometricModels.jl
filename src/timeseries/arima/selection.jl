@@ -25,15 +25,17 @@ order that minimizes the specified information criterion.
 - `y`: Time series vector
 - `max_p`: Maximum AR order to consider
 - `max_q`: Maximum MA order to consider
-- `criterion`: Selection criterion (:aic or :bic, default :bic)
-- `d`: Integration order for ARIMA (default 0 = ARMA)
-- `method`: Estimation method (:css, :mle, or :css_mle)
-- `include_intercept`: Whether to include constant term
+
+# Keyword Arguments
+- `criterion::Symbol=:bic`: Selection criterion (`:aic` or `:bic`)
+- `d::Int=0`: Integration order for ARIMA (`0` = ARMA)
+- `method::Symbol=:css_mle`: Estimation method (`:css`, `:mle`, or `:css_mle`)
+- `include_intercept::Bool=true`: Whether to include constant term
 
 # Returns
 `ARIMAOrderSelection` with best orders, IC matrices, and fitted models.
 
-# Example
+# Examples
 ```julia
 y = randn(200)
 result = select_arima_order(y, 3, 3; criterion=:bic)
@@ -152,7 +154,8 @@ end
 # =============================================================================
 
 """
-    auto_arima(y; max_p=5, max_q=5, max_d=2, criterion=:bic, method=:css_mle, stepwise=true)
+    auto_arima(y; max_p=5, max_q=5, max_d=2, criterion=:bic, method=:css_mle,
+               include_intercept=true, stepwise=true)
 
 Automatically select and fit the best ARIMA model.
 
@@ -161,18 +164,21 @@ For integration order d, uses unit root test heuristics.
 
 # Arguments
 - `y`: Time series vector
-- `max_p`: Maximum AR order (default 5)
-- `max_q`: Maximum MA order (default 5)
-- `max_d`: Maximum integration order (default 2)
-- `criterion`: Selection criterion (:aic or :bic)
-- `method`: Estimation method
-- `stepwise`: If `true` (default), use Hyndman-Khandakar (2008) stepwise search.
-  If `false`, use exhaustive grid search over all (p,q) combinations.
+
+# Keyword Arguments
+- `max_p::Int=5`: Maximum AR order
+- `max_q::Int=5`: Maximum MA order
+- `max_d::Int=2`: Maximum integration order
+- `criterion::Symbol=:bic`: Selection criterion (`:aic` or `:bic`)
+- `method::Symbol=:css_mle`: Estimation method (`:css`, `:mle`, or `:css_mle`)
+- `include_intercept::Bool=true`: Whether to include a constant term
+- `stepwise::Bool=true`: If `true`, use Hyndman-Khandakar (2008) stepwise search;
+  if `false`, use exhaustive grid search over all `(p, q)` combinations.
 
 # Returns
 Best fitted ARIMAModel or ARMAModel.
 
-# Example
+# Examples
 ```julia
 y = cumsum(randn(200))
 model = auto_arima(y)
@@ -332,9 +338,22 @@ end
 # =============================================================================
 
 """
-    ic_table(result::ARIMAOrderSelection; criterion=:bic)
+    ic_table(result::ARIMAOrderSelection; criterion=:bic) -> String
 
-Return a formatted table of IC values for printing.
+Format the `(p, q)` information-criterion grid of an [`ARIMAOrderSelection`](@ref)
+result as a human-readable plain-text table.
+
+# Arguments
+- `result::ARIMAOrderSelection`: Grid-search output from [`select_arima_order`](@ref).
+
+# Keyword Arguments
+- `criterion::Symbol=:bic`: Information criterion matrix to format (`:aic` or `:bic`).
+
+# Returns
+- `String`: Formatted multi-line table of AIC or BIC values indexed by `p` (rows) and `q` (columns).
+
+# See Also
+[`select_arima_order`](@ref), [`ARIMAOrderSelection`](@ref)
 """
 function ic_table(result::ARIMAOrderSelection{T}; criterion::Symbol=:bic) where {T}
     matrix = criterion == :aic ? result.aic_matrix : result.bic_matrix

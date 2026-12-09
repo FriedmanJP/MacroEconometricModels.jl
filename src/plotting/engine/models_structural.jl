@@ -9,7 +9,8 @@
 # =============================================================================
 
 """
-    plot_result(ss::HASteadyState; view=:distribution, title="", save_path=nothing)
+    plot_result(ss::HASteadyState; view=:distribution, max_bars=60,
+                max_states=length(_PLOT_SERIES), title="", save_path=nothing)
 
 Plot heterogeneous agent steady state results.
 
@@ -18,7 +19,14 @@ Plot heterogeneous agent steady state results.
 - `:lorenz` — Lorenz curve with 45-degree equality reference
 - `:policy` — Policy functions (consumption and savings by income state)
 
-# Example
+# Keyword Arguments
+- `view::Symbol=:distribution`: chart view (`:distribution`, `:lorenz`, or `:policy`).
+- `max_bars::Int=60`: maximum number of histogram bins for `:distribution`.
+- `max_states::Int=length(_PLOT_SERIES)`: maximum number of income states plotted in `:policy`.
+- `title::String=""`: optional figure title override.
+- `save_path::Union{AbstractString,Nothing}=nothing`: optional file path to save the figure via [`save_plot`](@ref).
+
+# Examples
 ```julia
 p = plot_result(ss)                        # wealth distribution
 p = plot_result(ss; view=:lorenz)          # Lorenz curve

@@ -10,23 +10,23 @@
 """
     LPIVModel{T} <: AbstractLPModel
 
-Local Projection with Instrumental Variables (Stock & Watson 2018).
-Uses 2SLS estimation at each horizon.
+Local Projection with Instrumental Variables (Stock & Watson 2018), estimated by 2SLS at each horizon.
 
-Fields:
-- Y: Response data matrix
-- shock_var: Index of endogenous shock variable
-- response_vars: Indices of response variables
-- instruments: Instrument matrix (T × n_instruments)
-- horizon: Maximum horizon
-- lags: Number of control lags
-- B: 2SLS coefficient matrices per horizon
-- residuals: Residuals per horizon
-- vcov: Robust covariance matrices per horizon
-- first_stage_F: First-stage F-statistics per horizon (for weak IV test)
-- first_stage_coef: First-stage coefficients per horizon
-- T_eff: Effective sample sizes
-- cov_estimator: Covariance estimator used
+# Fields
+- `Y::Matrix{T}`: Response data matrix (`T_obs × n`).
+- `shock_var::Int`: Column index of the endogenous shock variable.
+- `response_vars::Vector{Int}`: Column indices of response variables.
+- `instruments::Matrix{T}`: External instrument matrix (`T_obs × n_instruments`).
+- `horizon::Int`: Maximum impulse response horizon.
+- `lags::Int`: Number of control lags included.
+- `B::Vector{Matrix{T}}`: 2SLS coefficient matrices per horizon.
+- `residuals::Vector{Matrix{T}}`: Second-stage residuals per horizon.
+- `vcov::Vector{Matrix{T}}`: Robust covariance matrices per horizon.
+- `first_stage_F::Vector{T}`: First-stage F-statistics per horizon (for weak-IV diagnostics).
+- `first_stage_coef::Vector{Vector{T}}`: First-stage instrument coefficient vectors per horizon.
+- `T_eff::Vector{Int}`: Effective sample sizes per horizon.
+- `cov_estimator::AbstractCovarianceEstimator`: Robust covariance estimator used.
+- `varnames::Vector{String}`: Variable names for columns of `Y`.
 """
 struct LPIVModel{T<:AbstractFloat} <: AbstractLPModel
     Y::Matrix{T}
@@ -75,16 +75,16 @@ n_instruments(model::LPIVModel) = size(model.instruments, 2)
 # =============================================================================
 
 """
-    BSplineBasis{T} <: Any
+    BSplineBasis{T}
 
-B-spline basis for smooth LP (Barnichon & Brownlees 2019).
+Clamped B-spline basis for smooth local projections (Barnichon & Brownlees 2019).
 
-Fields:
-- degree: Spline degree (typically 3 for cubic)
-- n_interior_knots: Number of interior knots
-- knots: Full knot vector including boundary knots
-- basis_matrix: Precomputed basis matrix at horizon points (H+1 × n_basis)
-- horizons: Horizon points where basis is evaluated
+# Fields
+- `degree::Int`: Spline degree (typically `3` for cubic).
+- `n_interior_knots::Int`: Number of interior knots.
+- `knots::Vector{T}`: Full knot vector including clamped boundary knots.
+- `basis_matrix::Matrix{T}`: Precomputed basis evaluation matrix (`(H + 1) × n_basis`).
+- `horizons::Vector{Int}`: Horizon points where the basis is evaluated.
 """
 struct BSplineBasis{T<:AbstractFloat}
     degree::Int
@@ -119,24 +119,25 @@ n_basis(basis::BSplineBasis) = basis.n_interior_knots + basis.degree + 1
 
 Smooth Local Projection with B-spline basis (Barnichon & Brownlees 2019).
 
-The IRF is parameterized as: β(h) = Σ_j θ_j B_j(h)
-where B_j are B-spline basis functions.
+The IRF is parameterized as ``\\beta(h) = \\sum_j \\theta_j B_j(h)`` where ``B_j`` are
+B-spline basis functions.
 
-Fields:
-- Y: Response data matrix
-- shock_var: Shock variable index
-- response_vars: Response variable indices
-- horizon: Maximum horizon
-- lags: Number of control lags
-- spline_basis: B-spline basis configuration
-- theta: Spline coefficients (n_basis × n_response)
-- vcov_theta: Covariance of theta (vectorized)
-- lambda: Smoothing penalty parameter
-- irf_values: Smoothed IRF point estimates (H+1 × n_response)
-- irf_se: Standard errors of smoothed IRF
-- residuals: Pooled residuals
-- T_eff: Pooled observation count Σ_h (T − h − p) across horizons (not an ESS)
-- cov_estimator: Covariance estimator used
+# Fields
+- `Y::Matrix{T}`: Response data matrix (`T_obs × n`).
+- `shock_var::Int`: Shock variable column index.
+- `response_vars::Vector{Int}`: Response variable column indices.
+- `horizon::Int`: Maximum impulse response horizon.
+- `lags::Int`: Number of control lags.
+- `spline_basis::BSplineBasis{T}`: B-spline basis configuration.
+- `theta::Matrix{T}`: Spline coefficients (`n_basis × n_response`).
+- `vcov_theta::Matrix{T}`: Covariance matrix of vectorized `theta`.
+- `lambda::T`: Smoothing roughness penalty parameter.
+- `irf_values::Matrix{T}`: Smoothed IRF point estimates (`(H + 1) × n_response`).
+- `irf_se::Matrix{T}`: Standard errors of the smoothed IRF (`(H + 1) × n_response`).
+- `residuals::Matrix{T}`: Pooled residuals across horizons.
+- `T_eff::Int`: Pooled observation count ``\\sum_h (T - h - p)`` across horizons.
+- `cov_estimator::AbstractCovarianceEstimator`: Robust covariance estimator used.
+- `varnames::Vector{String}`: Variable names for columns of `Y`.
 """
 struct SmoothLPModel{T<:AbstractFloat} <: AbstractLPModel
     Y::Matrix{T}
@@ -182,18 +183,17 @@ end
 # =============================================================================
 
 """
-    StateTransition{T} <: Any
+    StateTransition{T}
 
-Smooth state transition function for state-dependent LP.
+Smooth state transition function for state-dependent Local Projections, defaulting to
+``F(z_t) = (1 + \\exp(-\\gamma (z_t - c)))^{-1}`` (increasing in `z`: ``F \\to 1`` for high/expansion states).
 
-F(z_t) = 1 / (1 + exp(-γ(z_t - c)))  (increasing in z: F → 1 for high/expansion states)
-
-Fields:
-- state_var: State variable values (standardized)
-- gamma: Transition smoothness parameter (higher = sharper)
-- threshold: Transition threshold c
-- method: Transition function type (:logistic, :exponential, :indicator)
-- F_values: Precomputed transition function values
+# Fields
+- `state_var::Vector{T}`: State variable series.
+- `gamma::T`: Transition smoothness parameter (`> 0`; higher values produce sharper transitions).
+- `threshold::T`: Transition threshold `c`.
+- `method::Symbol`: Transition function type (`:logistic`, `:exponential`, or `:indicator`).
+- `F_values::Vector{T}`: Precomputed transition function weights.
 """
 struct StateTransition{T<:AbstractFloat}
     state_var::Vector{T}
@@ -229,28 +229,26 @@ end
 """
     StateLPModel{T} <: AbstractLPModel
 
-State-dependent Local Projection (Auerbach & Gorodnichenko 2013).
+State-dependent Local Projection (Auerbach & Gorodnichenko 2013):
+``y_{t+h} = F(z_{t-1})[\\alpha_E + \\beta_E \\cdot \\text{shock}_t + \\dots] + (1 - F(z_{t-1}))[\\alpha_R + \\beta_R \\cdot \\text{shock}_t + \\dots]``,
+where ``F(z)`` is a smooth transition function separating expansion (`E`, high `z`) and recession (`R`, low `z`).
 
-Model: y_{t+h} = F(z_t)[α_E + β_E * shock_t + ...] + (1-F(z_t))[α_R + β_R * shock_t + ...]
-
-F(z) is a smooth transition function, typically logistic.
-State E = expansion (high z), State R = recession (low z).
-
-Fields:
-- Y: Response data matrix
-- shock_var: Shock variable index
-- response_vars: Response variable indices
-- horizon: Maximum horizon
-- lags: Number of control lags
-- state: StateTransition configuration
-- B_expansion: Coefficients in expansion state (per horizon)
-- B_recession: Coefficients in recession state (per horizon)
-- residuals: Residuals per horizon
-- vcov_expansion: Covariance in expansion (per horizon)
-- vcov_recession: Covariance in recession (per horizon)
-- vcov_diff: Covariance of difference (per horizon)
-- T_eff: Effective sample sizes
-- cov_estimator: Covariance estimator used
+# Fields
+- `Y::Matrix{T}`: Response data matrix (`T_obs × n`).
+- `shock_var::Int`: Shock variable column index.
+- `response_vars::Vector{Int}`: Response variable column indices.
+- `horizon::Int`: Maximum impulse response horizon.
+- `lags::Int`: Number of control lags per regime.
+- `state::StateTransition{T}`: State transition configuration and weights.
+- `B_expansion::Vector{Matrix{T}}`: Coefficient matrices in the expansion regime (per horizon).
+- `B_recession::Vector{Matrix{T}}`: Coefficient matrices in the recession regime (per horizon).
+- `residuals::Vector{Matrix{T}}`: Regression residuals per horizon.
+- `vcov_expansion::Vector{Matrix{T}}`: Robust covariance matrices in the expansion regime (per horizon).
+- `vcov_recession::Vector{Matrix{T}}`: Robust covariance matrices in the recession regime (per horizon).
+- `vcov_diff::Vector{Matrix{T}}`: Robust covariance matrices for expansion-minus-recession differences (per horizon).
+- `T_eff::Vector{Int}`: Effective sample sizes per horizon.
+- `cov_estimator::AbstractCovarianceEstimator`: Robust covariance estimator used.
+- `varnames::Vector{String}`: Variable names for columns of `Y`.
 """
 struct StateLPModel{T<:AbstractFloat} <: AbstractLPModel
     Y::Matrix{T}
@@ -298,14 +296,20 @@ end
 # =============================================================================
 
 """
-    PropensityScoreConfig{T} <: Any
+    PropensityScoreConfig{T}
+    PropensityScoreConfig(; method=:logit, trimming=(0.01, 0.99), normalize=true)
 
-Configuration for propensity score estimation and IPW.
+Configuration for propensity score estimation and inverse propensity weighting (IPW).
 
-Fields:
-- method: Propensity model (:logit, :probit)
-- trimming: (lower, upper) bounds for propensity scores
-- normalize: Normalize weights to sum to 1 within groups
+# Fields
+- `method::Symbol`: Propensity score model link (`:logit` or `:probit`).
+- `trimming::Tuple{T,T}`: `(lower, upper)` bounds used to trim estimated propensity scores.
+- `normalize::Bool`: Whether to normalize IPW weights within treatment and control groups.
+
+# Keyword Arguments
+- `method::Symbol=:logit`: Binary choice model (`:logit` or `:probit`).
+- `trimming::Tuple{<:Real,<:Real}=(0.01, 0.99)`: Lower and upper propensity clipping bounds.
+- `normalize::Bool=true`: Enable within-group Hajek weight normalization.
 """
 struct PropensityScoreConfig{T<:AbstractFloat}
     method::Symbol
@@ -335,26 +339,27 @@ end
 """
     PropensityLPModel{T} <: AbstractLPModel
 
-Local Projection with Inverse Propensity Weighting (Angrist et al. 2018).
+Local Projection with Inverse Propensity Weighting or Doubly Robust adjustment
+(Angrist, Jordà & Kuersteiner 2018), estimating Average Treatment Effects (ATE) across horizons.
 
-Estimates Average Treatment Effect (ATE) at each horizon using IPW.
-
-Fields:
-- Y: Response data matrix
-- treatment: Binary treatment indicator vector
-- response_vars: Response variable indices
-- covariates: Covariate matrix for propensity model
-- horizon: Maximum horizon
-- propensity_scores: Estimated propensity scores P(D=1|X)
-- ipw_weights: Inverse propensity weights
-- B: IPW-weighted regression coefficients per horizon
-- residuals: Residuals per horizon
-- vcov: Robust covariance matrices per horizon
-- ate: Average treatment effects per horizon (for each response var)
-- ate_se: Standard errors of ATE
-- config: Propensity score configuration
-- T_eff: Effective sample sizes
-- cov_estimator: Covariance estimator used
+# Fields
+- `Y::Matrix{T}`: Response data matrix (`T_obs × n`).
+- `treatment::Vector{Bool}`: Binary treatment indicator vector.
+- `response_vars::Vector{Int}`: Response variable column indices.
+- `covariates::Matrix{T}`: Covariate matrix used for propensity estimation.
+- `horizon::Int`: Maximum impulse response horizon.
+- `propensity_scores::Vector{T}`: Estimated propensity scores ``P(D_t = 1 \\mid X_t)``.
+- `ipw_weights::Vector{T}`: Inverse propensity weights.
+- `B::Vector{Matrix{T}}`: IPW-weighted regression coefficients per horizon.
+- `residuals::Vector{Matrix{T}}`: Regression residuals per horizon.
+- `vcov::Vector{Matrix{T}}`: Robust covariance matrices per horizon.
+- `ate::Matrix{T}`: Estimated Average Treatment Effects (`(H + 1) × n_response`).
+- `ate_se::Matrix{T}`: Standard errors of the ATE estimates (`(H + 1) × n_response`).
+- `config::PropensityScoreConfig{T}`: Propensity score and trimming configuration.
+- `T_eff::Vector{Int}`: Effective sample sizes per horizon.
+- `cov_estimator::AbstractCovarianceEstimator`: Robust covariance estimator used.
+- `varnames::Vector{String}`: Variable names for columns of `Y`.
+- `estimator::Symbol`: Estimator variant (`:ipw` or `:doubly_robust`).
 """
 struct PropensityLPModel{T<:AbstractFloat} <: AbstractLPModel
     Y::Matrix{T}

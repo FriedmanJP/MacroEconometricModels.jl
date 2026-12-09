@@ -426,20 +426,30 @@ const _TWO_GROUP_TESTS = (:t, :ttest, :mann_whitney, :wilcoxon, :f, :siegel_tuke
 Group the response `y` by the distinct values of the classifier `g` and run the
 requested equality-of-distribution test.
 
-`test` selects the statistic:
-
 | Location | Scale |
 |---|---|
 | `:t`, `:anova`, `:mann_whitney`, `:wilcoxon`, `:kruskal_wallis`, `:van_der_waerden`, `:median` | `:f`, `:bartlett`, `:levene`, `:brown_forsythe`, `:siegel_tukey` |
 
-`equal_var` toggles pooled vs Welch (for `:t` and `:anova`). The two-sample /
-paired / variance-ratio / Siegel–Tukey tests require exactly two groups; the
-others accept `k ≥ 2`. Nonparametric rank tests use the exact null for small
-tie-free samples and otherwise the tie- and continuity-corrected normal
-approximation.
+The two-sample, paired, variance-ratio, and Siegel–Tukey tests require exactly
+two groups; the others accept `k ≥ 2`. Nonparametric rank tests use the exact
+null for small tie-free samples and otherwise the tie- and continuity-corrected
+normal approximation.
 
 Also dispatches on `CrossSectionData`/`PanelData` — see the method taking column
 symbols. See also [`test_t`](@ref), [`test_anova`](@ref), [`test_cor`](@ref).
+
+# Arguments
+- `y::AbstractVector{<:Real}`: Numeric response vector
+- `g::AbstractVector`: Group classifier vector of the same length as `y`
+
+# Keyword Arguments
+- `test::Symbol`: Test statistic to run (required; see table above)
+- `equal_var::Bool=true`: Toggles pooled vs. Welch variance assumption for `:t` and `:anova`
+- `mu::Real=0.0`: Null location shift / reference mean value
+- `alpha::Real=0.05`: Nominal significance level
+
+# Returns
+- `EqualityTestResult{Float64}`: Test statistic, two-sided p-value, degrees of freedom, and group metadata
 
 # Examples
 ```julia
@@ -494,12 +504,25 @@ end
 # =============================================================================
 
 """
-    test_t(x; mu=0.0)              -> EqualityTestResult    # one-sample
+    test_t(x; mu=0.0) -> EqualityTestResult
     test_t(x, y; paired=false, equal_var=true) -> EqualityTestResult
 
-Student's t-test. One-sample tests `H₀: mean(x) = μ₀`; the two-argument form runs
-a paired (`paired=true`) or two-sample (pooled `equal_var=true`, Welch otherwise)
-test. See also [`test_equality`](@ref).
+Student's t-test for one-sample, paired, or two-sample location hypotheses.
+The one-sample form tests ``H_0: \\text{mean}(x) = \\mu``; the two-argument
+form runs a paired (`paired=true`) or two-sample (pooled `equal_var=true`,
+Welch otherwise) test. See also [`test_equality`](@ref).
+
+# Arguments
+- `x::AbstractVector{<:Real}`: First (or sole) numeric sample
+- `y::AbstractVector{<:Real}`: Second numeric sample for paired or two-sample tests
+
+# Keyword Arguments
+- `mu::Real=0.0`: Null mean for the one-sample test
+- `paired::Bool=false`: Whether to run a paired differences t-test (`test_t(x, y)`)
+- `equal_var::Bool=true`: Whether to assume equal group variances (pooled vs. Welch)
+
+# Returns
+- `EqualityTestResult{Float64}`: Student's t-statistic, two-sided p-value, and degrees of freedom
 """
 function test_t(x::AbstractVector{<:Real}; mu::Real=0.0)
     xf = float.(collect(x))
@@ -515,8 +538,19 @@ end
 """
     test_anova(y, g; equal_var=true) -> EqualityTestResult
 
-One-way ANOVA of `y` across the groups defined by `g`: the classic
-equal-variance F when `equal_var=true`, else Welch's unequal-variance F.
+One-way analysis of variance (ANOVA) testing equality of means of `y` across
+the groups defined by `g`. Uses the classic equal-variance F-test when
+`equal_var=true` and Welch's unequal-variance F-test otherwise.
+
+# Arguments
+- `y::AbstractVector{<:Real}`: Numeric response vector
+- `g::AbstractVector`: Group classifier vector of the same length as `y`
+
+# Keyword Arguments
+- `equal_var::Bool=true`: Use classic pooled-variance ANOVA (`true`) or Welch ANOVA (`false`)
+
+# Returns
+- `EqualityTestResult{Float64}`: F-statistic, two-sided p-value, and numerator/denominator degrees of freedom
 """
 function test_anova(y::AbstractVector{<:Real}, g::AbstractVector; equal_var::Bool=true)
     test_equality(y, g; test=:anova, equal_var=equal_var)

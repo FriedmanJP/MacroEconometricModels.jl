@@ -105,22 +105,27 @@ function _kreg_cv(xs::AbstractVector{T}, ys::AbstractVector{T}, h::T,
 end
 
 """
-    kernel_reg(y, x; method=:ll, degree=1, bw=:cv, kernel=:gaussian)
+    estimate_kernel_reg(y, x; method=:ll, degree=1, bw=:cv, kernel=:gaussian) -> KernelRegression
 
-Nonparametric regression of `y` on a scalar `x`.
-
-- `method=:nw` — Nadaraya–Watson (local constant): `m̂(x₀) = Σ K((xᵢ−x₀)/h) yᵢ / Σ K((xᵢ−x₀)/h)`.
-- `method=:ll` — local linear (Fan–Gijbels); has automatic boundary-bias
-  correction that Nadaraya–Watson lacks.
-- `method=:lp` — local polynomial of the given `degree`.
-
-Bandwidth `bw`: `:cv` (leave-one-out cross-validation over a bandwidth grid),
-`:rot` (rule of thumb = Silverman scale of `x`), or a positive real value.
+Nonparametric local-polynomial kernel regression of `y` on a scalar regressor `x`.
 
 Pointwise standard errors use the effective-weight sandwich form
-`Var(m̂(x₀)) = σ̂²·‖ℓ(x₀)‖²`, with `m̂(x₀) = Σ ℓᵢ(x₀) yᵢ` and `σ̂²` the residual
-variance on effective degrees of freedom. Returns [`KernelRegression`](@ref);
-the fit is evaluated at the sorted design points.
+``\\operatorname{Var}(\\hat{m}(x_0)) = \\hat{\\sigma}^2 \\|\\ell(x_0)\\|^2``, with
+``\\hat{m}(x_0) = \\sum_i \\ell_i(x_0) y_i`` and ``\\hat{\\sigma}^2`` the residual
+variance on effective degrees of freedom.
+
+# Arguments
+- `y::AbstractVector{<:Real}`: dependent variable vector.
+- `x::AbstractVector{<:Real}`: scalar regressor vector of the same length as `y`.
+
+# Keyword Arguments
+- `method::Symbol=:ll`: estimator — `:nw` (Nadaraya–Watson local constant), `:ll` (Fan–Gijbels local linear with automatic boundary-bias correction), or `:lp` (local polynomial of order `degree`).
+- `degree::Int=1`: polynomial degree when `method == :lp`.
+- `bw::Union{Symbol,Real}=:cv`: bandwidth rule — `:cv` (leave-one-out cross-validation), `:rot` (Silverman rule of thumb), or a positive numeric bandwidth.
+- `kernel::Symbol=:gaussian`: kernel weighting function (e.g., `:gaussian`, `:epanechnikov`, `:uniform`, `:triangular`, `:quartic`).
+
+# Returns
+- `KernelRegression`: fitted regression evaluated at the sorted design points.
 """
 function estimate_kernel_reg(y::AbstractVector{<:Real}, x::AbstractVector{<:Real};
                              method::Symbol=:ll, degree::Int=1,

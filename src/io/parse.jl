@@ -13,7 +13,7 @@
 """
     parse_io(path; source=:generic, year=nothing, kwargs...) -> IOData
 
-Parse a downloaded IO file into an [`IOData`](@ref).
+Parse a downloaded Input-Output file into an [`IOData`](@ref) container.
 
 When `source === :icio`, dispatches directly to [`parse_icio`](@ref); when
 `source === :wiod`, dispatches directly to [`parse_wiod`](@ref). For generic
@@ -21,6 +21,26 @@ tables (`source === :generic` or other labels), dispatches on the file
 extension: `.csv`/`.tsv`/`.txt` are parsed in-core (via `DelimitedFiles`), while
 `.zip` and `.xlsx` require the optional `ZipFile` / `XLSX` packages (loaded as
 package extensions) and raise an actionable error if those are not available.
+
+# Arguments
+- `path::AbstractString`: path to the local CSV, TSV, TXT, ZIP, or XLSX Input-Output file.
+
+# Keyword Arguments
+- `source::Symbol=:generic`: source layout dispatcher (`:generic`, `:icio`, `:wiod`, or a
+  custom source label recorded on the returned table).
+- `year=nothing`: optional integer reference year attached to `IOData.year` (or used to
+  select a year inside multi-year archives).
+- `kwargs...`: additional format-specific options forwarded to the underlying parser
+  (such as `n_sectors`, `n_fd`, `delim`, or `sectors`).
+
+# Returns
+- `IOData`: parsed and validated Input-Output table container.
+
+# Throws
+- `ArgumentError`: if the file extension is unsupported or required format options are invalid.
+
+# See Also
+[`parse_icio`](@ref), [`parse_wiod`](@ref), [`download_io`](@ref), [`IOData`](@ref)
 """
 function parse_io(path::AbstractString; source::Symbol=:generic, year=nothing, kwargs...)
     if source === :icio

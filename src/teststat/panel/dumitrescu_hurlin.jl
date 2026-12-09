@@ -131,37 +131,35 @@ end
 # =============================================================================
 
 """
-    dh_causality_test(pd::PanelData, x::Symbol, y::Symbol; p::Int=1,
-                      bootstrap::Int=0, seed::Int=1234) -> DumitrescuHurlinResult
+    test_dh_causality(pd::PanelData, cause, effect; lags=1, n_boot=0,
+                      seed=nothing, rng=Random.default_rng()) -> DumitrescuHurlinResult
 
-Dumitrescu-Hurlin (2012) test of whether `x` Granger-causes `y` in a
+Dumitrescu-Hurlin (2012) test of whether `cause` Granger-causes `effect` in a
 heterogeneous panel (unit-specific coefficients).
 
-- `H0`: `x` does not Granger-cause `y` for **any** unit.
-- `H1`: `x` Granger-causes `y` for **some** units.
+- `H0`: `cause` does not Granger-cause `effect` for **any** unit.
+- `H1`: `cause` Granger-causes `effect` for **some** units.
 
-For each unit `i`, `y_it` is regressed on an intercept, `p` lags of `y_i` and `p`
+For each unit `i`, `y_it` is regressed on an intercept, `p = lags` lags of `y_i` and `p`
 lags of `x_i`; the individual Wald statistic `W_i` (χ²(p) convention, `df = p`) is
 averaged to `W̄` and standardized to the asymptotic `Z̄` and small-`T` `Z̃`
 (right-tailed). Units with an effective regression sample `T_i ≤ 2p+5` are skipped
 (the `Z̃` moments are then undefined); the call errors if no unit qualifies.
 
 # Arguments
-- `pd`: a [`PanelData`](@ref) (build with `xtset`).
-- `x`, `y`: cause and effect variable names (resolved via `pd.varnames`).
+- `pd::PanelData`: Panel dataset (built with `xtset`).
+- `cause::Union{Symbol,AbstractString}`, `effect::Union{Symbol,AbstractString}`: Cause and effect variable names (resolved via `pd.varnames`).
 
 # Keyword Arguments
-- `p`: lag order (default 1).
-- `bootstrap`: number of block-bootstrap replications for a cross-sectional-
-  dependence-robust p-value on `Z̄` (default 0 = none). The bootstrap resamples
-  time blocks of the restricted-model residuals **jointly across units** (when the
-  panel is balanced) to preserve cross-sectional dependence under the null.
-- `seed`: RNG seed for the bootstrap (stored for reproducibility).
+- `lags::Int=1`: Lag order `p` (``\\ge 1``).
+- `n_boot::Int=0`: Number of block-bootstrap replications for a cross-sectional-dependence-robust p-value on `Z̄` (`0` disables bootstrap). The bootstrap resamples time blocks of the restricted-model residuals **jointly across units** (when the panel is balanced) to preserve cross-sectional dependence under the null.
+- `seed::Union{Integer,Nothing}=nothing`: Optional RNG seed for reproducible bootstrap draws.
+- `rng::Random.AbstractRNG=Random.default_rng()`: Random number generator used when `seed === nothing`.
 
-# Example
+# Examples
 ```julia
 pd = xtset(df, :country, :year)
-res = dh_causality_test(pd, :credit, :gdp; p=2)
+res = test_dh_causality(pd, :credit, :gdp; lags=2)
 res.Ztilde, res.Ztilde_pvalue
 ```
 

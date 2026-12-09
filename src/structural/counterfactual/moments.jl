@@ -91,6 +91,15 @@ Second-moment counterfactual: re-solve every orthonormalized Wold column of
     shocks (or forecast-sufficiency, CF-19). Level counterfactuals (CF-10/11)
     do NOT need this assumption — the two capabilities are deliberately kept
     separate. Suppress the reminder with `warn_invertibility=false`.
+
+# Keyword Arguments
+- `outcomes::AbstractVector{<:Pair}`: mapping from outcome symbols to Wold rows.
+- `instruments::AbstractVector{<:Pair}=Pair{Symbol,Int}[]`: mapping from policy instrument symbols to Wold rows.
+- `draws::Symbol=:auto`: uncertainty propagation mode (`:auto`, `:on`, or `:off`).
+- `draw_source::Symbol=:ce`: source of uncertainty draws (`:ce`, `:wold`, or `:both`).
+- `quantiles::Union{Tuple,AbstractVector}=(0.16, 0.5, 0.84)`: quantile levels reported for counterfactual standard deviations.
+- `frequencies=:none`: frequency band filter (`:none`, `:business_cycle`, or `(omega_lo, omega_hi)` tuple).
+- `warn_invertibility::Bool=true`: emit a reminder warning about the Wold invertibility / forecast-sufficiency assumption.
 """
 function counterfactual_moments(wold::WoldRepresentation{T}, ce::PolicyCausalEffects{T},
                                 policy::Union{PolicyRule{T},PolicyLoss{T}};

@@ -13,11 +13,39 @@ Structural identification: Cholesky, sign restrictions, narrative, long-run, pro
 # Cholesky Identification
 # =============================================================================
 
-"""Identify via Cholesky decomposition (recursive ordering). Returns Q = I."""
+"""
+    identify_cholesky(model::VARModel{T}) -> Matrix{T}
+
+Identify structural shocks via recursive Cholesky ordering of the reduced-form
+innovation covariance matrix ``\\Sigma = L L'``.
+
+# Arguments
+- `model::VARModel{T}`: estimated reduced-form VAR model.
+
+# Returns
+- `Matrix{T}`: ``n \\times n`` identity rotation matrix ``Q = I_n`` such that ``B_0 = L Q = L``.
+
+# See Also
+[`cholesky_factor`](@ref), [`compute_Q`](@ref)
+"""
 identify_cholesky(model::VARModel{T}) where {T<:AbstractFloat} =
     Matrix{T}(I, nvars(model), nvars(model))
 
-"""Lower-triangular Cholesky factor L of `model.Sigma` (Σ = LL')."""
+"""
+    cholesky_factor(model::VARModel{T}) -> Matrix{T}
+
+Compute the lower-triangular Cholesky factor ``L`` of the reduced-form innovation
+covariance matrix ``\\Sigma = L L'`` using `safe_cholesky`.
+
+# Arguments
+- `model::VARModel{T}`: estimated reduced-form VAR model.
+
+# Returns
+- `Matrix{T}`: ``n \\times n`` lower-triangular impact matrix ``L``.
+
+# See Also
+[`identify_cholesky`](@ref), [`compute_irf`](@ref)
+"""
 cholesky_factor(model::VARModel{T}) where {T<:AbstractFloat} = safe_cholesky(model.Sigma)
 
 _default_shock_names(n::Integer) = ["Shock $j" for j in 1:n]
@@ -27,12 +55,26 @@ _default_shock_names(n::Integer) = ["Shock $j" for j in 1:n]
 # =============================================================================
 
 """
-    ProxySVARResult{T} <: AbstractAnalysisResult
+    ProxySVARResult{T<:AbstractFloat} <: AbstractAnalysisResult
 
-Proxy / external-instrument SVAR identification (Mertens & Ravn 2013; Stock &
+Proxy / external-instrument SVAR identification result (Mertens & Ravn 2013; Stock &
 Watson 2018). The first `k` columns of `Q` (after `shocks` placement) are
 identified; remaining columns are an orthogonal complement (`is_partial=true`
 when `k < n`).
+
+# Fields
+- `Q::Matrix{T}`: ``n \\times n`` rotation / scaling matrix (identified columns placed at `shocks`, completed by an orthogonal complement).
+- `B0::Matrix{T}`: ``n \\times n`` structural impact matrix ``B_0 = L Q``.
+- `k::Int`: number of external instruments (identified structural shocks).
+- `first_stage_F::T`: first-stage relevance F-statistic (values below `10` indicate a weak instrument).
+- `reliability::T`: Mertens–Ravn instrument reliability measure in ``[0, 1]``.
+- `instrument_names::Vector{String}`: names of the external instruments.
+- `varnames::Vector{String}`: endogenous VAR variable names.
+- `shock_names::Vector{String}`: structural shock names.
+- `is_partial::Bool`: `true` when `k < n` (only a subset of shocks is identified).
+
+# See Also
+[`identify_proxy`](@ref), [`proxy_ar_band`](@ref)
 """
 struct ProxySVARResult{T<:AbstractFloat} <: AbstractAnalysisResult
     Q::Matrix{T}
@@ -83,17 +125,20 @@ function Base.show(io::IO, r::ProxySVARResult{T}) where {T}
 end
 
 """
-    identify_proxy(model::VARModel, z; normalize=1, normalize_value=1) -> NamedTuple
+    identify_proxy(model::VARModel, z::AbstractVector;
+                   normalize::Int=1, normalize_value::Real=1) -> NamedTuple
 
 External-instrument identification of the first structural shock (Stock & Watson
 2012; Mertens & Ravn 2013). `z` is aligned to the VAR residual sample (`T_eff`
 rows, or the full `T` with the first `p` observations dropped). Missing/`NaN`
 rows are dropped pairwise.
 
-Returns `(Q, b1, first_stage_F, z_eff)` where `Q` is an orthogonal rotation with
-the first column identified, `b1` is the impact column (`Σ û z` normalised so
-variable `normalize` responds by `normalize_value`), and `first_stage_F` is the
-OLS F-statistic of the residual projection on `z`. Warns when that F is below 10.
+# Keyword Arguments
+- `normalize::Int=1`: index of the variable whose contemporaneous impact response is normalized.
+- `normalize_value::Real=1`: target impact response of variable `normalize` to the identified shock.
+
+# Returns
+- `NamedTuple`: `(Q, b1, first_stage_F, z_eff)` where `Q` is the rotation matrix with the first column identified, `b1` is the normalized impact vector, and `first_stage_F` is the first-stage OLS F-statistic (warns if below `10`).
 """
 function identify_proxy(model::VARModel{T}, z::AbstractVector;
                         normalize::Int=1, normalize_value::Real=one(T)) where {T<:AbstractFloat}
@@ -129,17 +174,23 @@ function identify_proxy(model::VARModel{T}, z::AbstractVector;
 end
 
 """
-    identify_proxy(model::VARModel, Z::AbstractMatrix; shocks=1:k,
-                   normalize=:unit_effect, align=true) -> ProxySVARResult
+    identify_proxy(model::VARModel, Z::AbstractMatrix;
+                   shocks=1:size(Z, 2), normalize::Symbol=:unit_effect,
+                   align::Bool=true, normalize_var::Int=1,
+                   instrument_names=nothing, shock_names=nothing) -> ProxySVARResult
 
 Proxy SVAR with `k = size(Z, 2)` instruments for `k` shocks (Mertens & Ravn 2013,
 Appendix A). `k = 1` is the closed form; `k > 1` identifies the column space of
 the instrumented impacts up to a `k × k` rotation. Missing/`NaN` rows are dropped
 pairwise when `align=true`.
 
-`normalize = :unit_effect` scales identified column `j` so variable
-`normalize_var` (k=1) or variable `j` (k>1) responds by one on impact.
-`:unit_variance` returns an orthogonal `Q` with `B₀ = chol(Σ) Q`.
+# Keyword Arguments
+- `shocks=1:size(Z, 2)`: target column indices in `Q` / `B0` where the `k` identified shocks are placed.
+- `normalize::Symbol=:unit_effect`: `:unit_effect` scales identified column `j` so variable `normalize_var` (`k = 1`) or variable `j` (`k > 1`) responds by one on impact; `:unit_variance` returns an orthogonal `Q` with `B₀ = chol(Σ) Q`.
+- `align::Bool=true`: drop missing/`NaN` rows pairwise across VAR residuals and `Z`.
+- `normalize_var::Int=1`: variable index normalized to unit impact when `k == 1` and `normalize == :unit_effect`.
+- `instrument_names::Union{Nothing,Vector{String}}=nothing`: optional length-`k` vector of external instrument labels.
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: optional length-`n` vector of structural shock labels.
 """
 function identify_proxy(model::VARModel{T}, Z::AbstractMatrix;
                         shocks=1:size(Z, 2),
@@ -340,12 +391,25 @@ function _align_instrument(Z::AbstractMatrix, T_obs::Int, p::Int, T_eff::Int)
 end
 
 """
-    proxy_ar_band(model, z; horizon=0, normalize_var=1, level=DEFAULT_CI_MACRO, ...) -> LPIVARBand
+    proxy_ar_band(model::VARModel, z;
+                  horizon::Int=0, normalize_var::Int=1,
+                  conf_level::Real=DEFAULT_CI_MACRO,
+                  n_grid::Int=401, span::Real=20, bandwidth::Int=0,
+                  responses=nothing) -> LPIVARBand
 
 Weak-instrument-robust Anderson–Rubin bands for a `k = 1` proxy SVAR (Montiel
 Olea, Stock & Watson 2021). Builds the observationally equivalent LP-IV
 (Plagborg-Møller & Wolf 2021) with the VAR lag length as controls and reuses
 [`lp_iv_ar_band`](@ref).
+
+# Keyword Arguments
+- `horizon::Int=0`: maximum impulse-response horizon.
+- `normalize_var::Int=1`: index of the endogenous variable normalized to unit contemporaneous effect.
+- `conf_level::Real=DEFAULT_CI_MACRO`: confidence level for the Anderson–Rubin confidence set (default `0.68`).
+- `n_grid::Int=401`: number of grid points used when inverting the Anderson–Rubin test statistic.
+- `span::Real=20`: half-width of the search grid in units of the 2SLS standard error.
+- `bandwidth::Int=0`: Newey–West HAC truncation lag (`0` selects automatic bandwidth).
+- `responses=nothing`: optional subset of response variable indices to evaluate (`nothing` evaluates all variables).
 """
 function proxy_ar_band(model::VARModel{T}, z;
                        horizon::Int=0, normalize_var::Int=1,
@@ -418,11 +482,21 @@ end
 # Random Orthogonal Matrix
 # =============================================================================
 
-"""Generate random orthogonal matrix via QR decomposition (Haar measure).
+"""
+    generate_Q(n::Int, ::Type{T}=Float64;
+               rng::AbstractRNG=Random.default_rng(),
+               seed::Union{Integer,Nothing}=nothing) -> Matrix{T}
+
+Generate a Haar-uniform random orthogonal matrix ``Q \\in O(n)`` via QR decomposition.
 
 For small `n ≤ 16`, uses in-place pure-Julia re-orthogonalized modified Gram-Schmidt
 (exact Mezzadri 2007 Haar measure with positive `R` diagonal) to avoid OpenBLAS/LAPACK
-mutex contention inside multi-threaded BVAR sign-restriction loops."""
+mutex contention inside multi-threaded BVAR sign-restriction loops.
+
+# Keyword Arguments
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for the standard normal draw.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+"""
 function generate_Q(n::Int, ::Type{T}=Float64; rng::AbstractRNG=Random.default_rng(),
                     seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
@@ -473,10 +547,18 @@ end
 # =============================================================================
 
 """
-    compute_irf(model, Q, horizon) -> Array{T,3}
+    compute_irf(model::VARModel{T}, Q::AbstractMatrix{T}, horizon::Int) -> Array{T,3}
 
-Compute IRFs for rotation matrix Q. Returns (horizon × n × n) array.
-IRF[h, i, j] = response of variable i to shock j at horizon h-1.
+Compute structural impulse response functions for an estimated `VARModel` given an
+identification rotation matrix `Q`.
+
+# Arguments
+- `model::VARModel{T}`: estimated reduced-form VAR model.
+- `Q::AbstractMatrix{T}`: ``n \\times n`` structural rotation matrix mapping Cholesky shocks to structural shocks (``B_0 = L Q``).
+- `horizon::Int`: number of impulse-response horizons (``h = 0, \\ldots, \\text{horizon} - 1``).
+
+# Returns
+- `Array{T,3}`: `(horizon × n × n)` array where `IRF[h, i, j]` is the response of variable `i` to shock `j` at horizon `h - 1`.
 """
 function compute_irf(model::VARModel{T}, Q::AbstractMatrix{T}, horizon::Int) where {T<:AbstractFloat}
     n, p = nvars(model), model.p
@@ -534,13 +616,23 @@ end
 # =============================================================================
 
 """
-    identify_sign(model, check_func, horizon; max_draws=1000, store_all=false)
+    identify_sign(model::VARModel, check_func::Function, horizon::Int;
+                  max_draws::Int=1000, store_all::Bool=false,
+                  shock_names=nothing, seed=nothing,
+                  rng=Random.default_rng())
 
-Find Q satisfying sign restrictions via random draws.
+Find orthogonal rotation matrix `Q` satisfying sign restrictions via random Haar draws.
 
 With `store_all=false` (default), returns `(Q, irf)` — the first valid rotation.
 With `store_all=true`, returns a `SignIdentifiedSet` containing ALL accepted
-rotations and their IRFs (Baumeister & Hamilton, 2015).
+rotations and their IRFs (Baumeister & Hamilton 2015).
+
+# Keyword Arguments
+- `max_draws::Int=1000`: maximum number of candidate Haar orthogonal draws tested.
+- `store_all::Bool=false`: when `true`, collect every accepted draw into a `SignIdentifiedSet` instead of stopping at the first valid rotation.
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: optional length-`n` vector of structural shock labels.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for candidate rotations.
 """
 function identify_sign(model::VARModel{T}, check_func::Function, horizon::Int;
                        max_draws::Int=1000, store_all::Bool=false,
@@ -709,7 +801,17 @@ end
 """
     irf_median(s::SignIdentifiedSet{T}) -> Array{T,3}
 
-Compute pointwise median IRF over the identified set.
+Compute the pointwise median impulse response function across all accepted draws
+in a `SignIdentifiedSet`.
+
+# Arguments
+- `s::SignIdentifiedSet{T}`: set of accepted sign- or narrative-identified rotations and IRFs.
+
+# Returns
+- `Array{T,3}`: `(horizon × n × n)` array of pointwise 50th-percentile impulse responses.
+
+# See Also
+[`irf_bounds`](@ref), [`irf_percentiles`](@ref), [`irf_mean`](@ref)
 """
 function irf_median(s::SignIdentifiedSet{T}) where {T}
     irf_percentiles(s; quantiles=[0.5])[:, :, :, 1]
@@ -720,7 +822,11 @@ end
 # =============================================================================
 
 """
-    identify_narrative(model, sign_check, narrative_check, horizon; max_draws=1000, store_all=false)
+    identify_narrative(model::VARModel, sign_check::Function,
+                       narrative_check::Function, horizon::Int;
+                       max_draws::Int=1000, store_all::Bool=false,
+                       shock_names=nothing, seed=nothing,
+                       rng=Random.default_rng())
 
 Combine sign and narrative restrictions via closures (set-aware `compute_Q(:narrative)`).
 
@@ -730,6 +836,13 @@ as [`identify_sign`](@ref)).
 
 Typed ADRR restrictions belong on [`identify_arias`](@ref) / the
 `identify_narrative(model, restrictions::SVARRestrictions, horizon)` wrapper.
+
+# Keyword Arguments
+- `max_draws::Int=1000`: maximum number of candidate Haar orthogonal draws tested.
+- `store_all::Bool=false`: when `true`, collect every accepted draw into a `SignIdentifiedSet` instead of returning the first valid rotation.
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: optional length-`n` vector of structural shock labels.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for candidate rotations.
 """
 function identify_narrative(model::VARModel{T}, sign_check::Function,
                             narrative_check::Function, horizon::Int;
@@ -840,9 +953,16 @@ end
 """
     IdentificationMethod(name, needs_residuals, is_set_identified, is_partial)
 
-Registry entry for a `compute_Q` / `irf` identification scheme. `needs_residuals`
-is true when the kernel reads `model.U`; `is_set_identified` marks sign / narrative
-/ Arias; `is_partial` marks proxy and max-share (some columns unidentified).
+Registry metadata entry describing a `compute_Q` / `irf` structural identification scheme.
+
+# Fields
+- `name::Symbol`: canonical identification method token registered in `IDENTIFICATION_REGISTRY`.
+- `needs_residuals::Bool`: `true` when the identification kernel reads reduced-form residuals `model.U`.
+- `is_set_identified::Bool`: `true` for set-identified schemes (sign, narrative, Arias).
+- `is_partial::Bool`: `true` for partial-identification schemes (proxy, max-share) where some columns are unidentified.
+
+# See Also
+[`register_identification!`](@ref), [`compute_Q`](@ref)
 """
 struct IdentificationMethod
     name::Symbol
@@ -854,10 +974,20 @@ end
 const IDENTIFICATION_REGISTRY = Dict{Symbol,IdentificationMethod}()
 
 """
-    register_identification!(m::IdentificationMethod)
+    register_identification!(m::IdentificationMethod) -> IdentificationMethod
 
-Insert `m` into `IDENTIFICATION_REGISTRY`. Built-in schemes are registered at
-load time; user schemes use the same hook.
+Insert an [`IdentificationMethod`](@ref) descriptor into `IDENTIFICATION_REGISTRY`
+keyed by `m.name`. Built-in schemes are registered at load time; user-defined
+identification schemes use the same hook.
+
+# Arguments
+- `m::IdentificationMethod`: metadata descriptor for the identification method.
+
+# Returns
+- `IdentificationMethod`: the registered entry `m`.
+
+# See Also
+[`IdentificationMethod`](@ref), [`compute_Q`](@ref)
 """
 register_identification!(m::IdentificationMethod) = (IDENTIFICATION_REGISTRY[m.name] = m)
 
@@ -993,16 +1123,21 @@ Compute identification matrix Q for structural VAR analysis.
 - `:svec` — structural VECM (KPSW); pass `_svec_Q` or call `irf(vecm; method=:svec)`
 
 # Keyword Arguments
-- `horizon::Int=1`: IRF horizon for sign/narrative/Arias/Uhlig
-- `restrictions`: `SVARRestrictions` for `:arias` / `:uhlig`
-- `max_draws::Int=1000`: Maximum draws for sign/narrative/Arias
-- `transition_var`: Transition variable for `:smooth_transition`
-- `regime_indicator`: Regime indicator for `:external_volatility`
-- `instruments`: Instrument vector/matrix for `:proxy`
-- `pattern`: `SVARPattern` for `:ab`
-- `target`: Variable index or name for `:max_share`
-- `horizons`: Time-domain window for `:max_share` (default `0:20`)
-- `band`: Frequency band `(ω₁, ω₂)` for `:max_share`
+- `horizon::Int=1`: IRF horizon for sign/narrative/Arias/Uhlig.
+- `restrictions=nothing`: `SVARRestrictions` for `:arias` / `:uhlig`.
+- `check_func=nothing`: predicate `irf -> Bool` for `:sign` and `:narrative`.
+- `narrative_check=nothing`: predicate `shocks -> Bool` for `:narrative`.
+- `instruments=nothing`: instrument vector or matrix for `:proxy`.
+- `instrument=nothing`: single-instrument alias for `instruments` under `:proxy`.
+- `pattern=nothing`: `SVARPattern` for `:ab`.
+- `target=nothing`: variable index or name for `:max_share`.
+- `max_draws::Int=1000`: maximum draws for sign/narrative/Arias.
+- `transition_var=nothing`: transition variable for `:smooth_transition`.
+- `regime_indicator=nothing`: regime indicator for `:external_volatility`.
+- `horizons`: time-domain window forwarded to `:max_share` (default `0:20`).
+- `band`: frequency band `(ω₁, ω₂)` forwarded to `:max_share`.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for stochastic identification schemes.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
 """
 function compute_Q(model::VARModel{T}, method::Symbol;
                    horizon::Int=1, restrictions=nothing, check_func=nothing,
@@ -1463,24 +1598,21 @@ end
 # =============================================================================
 
 """
-    label_shocks(result; by=:restrictions, restrictions=nothing, B_ref=nothing,
+    label_shocks(result::AbstractNonGaussianSVAR;
+                 by::Symbol=:restrictions, restrictions=nothing, B_ref=nothing,
                  variables=nothing, shock_names=nothing,
-                 sign_convention=:positive_diagonal) -> typeof(result)
+                 sign_convention::Symbol=:positive_diagonal) -> typeof(result)
 
 Relabel statistically identified shocks by a signed permutation of the columns
 of `B₀` (and of `Q`, stored shocks, and column-tied `Λ`).
 
-- `by=:restrictions` — maximise satisfied impact-sign restrictions (`n ≤ 8`
-  exhaustive; greedy otherwise). `restrictions` is a sign matrix (`±1`/`0`),
-  `SVARRestrictions`, or a vector of `SignRestriction`s (horizon 0).
-- `by=:max_impact` — column `j` gets the shock with largest `|B₀[var_j, ·]|`
-  divided by the column norm. `variables` defaults to `1:n`.
-- `by=:reference` — `_match_columns(B_ref, result.B0)`.
-
-`sign_convention=:positive_diagonal` (default) makes `B₀[j,j] > 0`;
-`:unit_effect` makes the impact on `variables[j]` (or variable `j`) positive.
-Restriction labelling keeps the signs that maximise the score.
-`by=:reference` keeps `_match_columns` signs (the convention is not applied).
+# Keyword Arguments
+- `by::Symbol=:restrictions`: matching rule — `:restrictions` maximizes satisfied impact-sign restrictions (`n ≤ 8` exhaustive; greedy otherwise), `:max_impact` assigns column `j` to the shock with largest `|B₀[var_j, ·]|` relative to column norm, and `:reference` aligns columns to `B_ref`.
+- `restrictions=nothing`: sign matrix (`±1`/`0`), `SVARRestrictions`, or vector of horizon-0 `SignRestriction`s (required when `by == :restrictions`).
+- `B_ref=nothing`: reference ``n \\times n`` structural impact matrix (required when `by == :reference`).
+- `variables=nothing`: length-`n` variable indices or names for `by == :max_impact` (defaults to `1:n`).
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: optional length-`n` vector of structural shock labels.
+- `sign_convention::Symbol=:positive_diagonal`: post-permutation sign rule for `by == :max_impact` (`:positive_diagonal` ensures `B₀[j, j] > 0`, `:unit_effect` ensures positive impact on `variables[j]`, `:none` leaves signs unchanged; not applied under `by == :restrictions` or `by == :reference`).
 """
 function label_shocks(result::AbstractNonGaussianSVAR;
                       by::Symbol=:restrictions,

@@ -11,13 +11,25 @@ Lag order selection for Panel VAR via Andrews-Lu MMSC criteria.
 """
     select_gmm_mmsc(model::PVARModel{T}; hq_criterion::Real=2.1) -> NamedTuple
 
-Andrews-Lu (2001) Model and Moment Selection Criteria based on Hansen J-statistic.
+Compute Andrews–Lu (2001) Model and Moment Selection Criteria (MMSC-BIC, MMSC-AIC,
+MMSC-HQIC) based on the Hansen J-statistic of a GMM-estimated [`PVARModel`](@ref).
 
-MMSC_BIC  = J - (c - b) × log(n)
-MMSC_AIC  = J - (c - b) × 2
-MMSC_HQIC = J - Q(c - b) × log(log(n))
+```math
+\\text{MMSC}_{\\text{BIC}} = J - (c - b)\\log(n), \\qquad
+\\text{MMSC}_{\\text{AIC}} = J - 2(c - b), \\qquad
+\\text{MMSC}_{\\text{HQIC}} = J - Q(c - b)\\log(\\log(n))
+```
 
 Lower values are preferred.
+
+# Arguments
+- `model::PVARModel{T}`: Estimated Panel VAR model.
+
+# Keyword Arguments
+- `hq_criterion::Real=2.1`: Scaling constant ``Q > 2`` for the Hannan–Quinn MMSC penalty.
+
+# Returns
+- `NamedTuple`: MMSC criteria values (`bic`, `aic`, `hqic`) and underlying Hansen J components.
 """
 function select_gmm_mmsc(model::PVARModel{T}; hq_criterion::Real=2.1) where {T}
     j = test_hansen_j(model)
@@ -27,14 +39,22 @@ function select_gmm_mmsc(model::PVARModel{T}; hq_criterion::Real=2.1) where {T}
 end
 
 """
-    select_pvar_lags(d::PanelData{T}, max_p::Int; kwargs...) -> NamedTuple
+    select_pvar_lags(d::PanelData{T}, max_p::Int; dependent_vars=nothing, kwargs...) -> NamedTuple
 
-Select optimal PVAR lag order by estimating models for p = 1, ..., max_p
-and comparing Andrews-Lu MMSC criteria.
+Select optimal PVAR lag order by estimating models for `p = 1, ..., max_p`
+and comparing Andrews–Lu MMSC criteria.
+
+# Arguments
+- `d::PanelData{T}`: Panel dataset.
+- `max_p::Int`: Maximum candidate lag order (`>= 1`).
+
+# Keyword Arguments
+- `dependent_vars::Union{Vector{String},Nothing}=nothing`: Subset of variable names in `d` included as endogenous variables (`nothing` uses all variables).
+- `kwargs...`: Additional keyword arguments forwarded to [`estimate_pvar`](@ref).
 
 # Returns
 NamedTuple with:
-- `table::Matrix` — comparison table (max_p × 4: p, BIC, AIC, HQIC)
+- `table::Matrix` — comparison table (`max_p × 4`: `p`, `BIC`, `AIC`, `HQIC`)
 - `best_bic::Int`, `best_aic::Int`, `best_hqic::Int` — optimal lag orders
 - `models::Vector{Union{PVARModel{T},Nothing}}` — estimated models
 

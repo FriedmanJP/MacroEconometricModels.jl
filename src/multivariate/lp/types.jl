@@ -23,10 +23,25 @@ Note: Covariance estimator types are defined in covariance_estimators.jl
 # Abstract Types
 # =============================================================================
 
-"""Abstract supertype for Local Projection models."""
+"""
+    AbstractLPModel <: StatsAPI.RegressionModel
+
+Abstract supertype for all Local Projection model estimators (standard LP, LP-IV,
+smooth B-spline LP, state-dependent LP, and propensity-weighted LP).
+
+# See Also
+[`LPModel`](@ref), [`LPIVModel`](@ref), [`SmoothLPModel`](@ref), [`StateLPModel`](@ref), [`PropensityLPModel`](@ref)
+"""
 abstract type AbstractLPModel <: StatsAPI.RegressionModel end
 
-"""Abstract supertype for LP impulse response results."""
+"""
+    AbstractLPImpulseResponse <: AbstractImpulseResponse
+
+Abstract supertype for impulse response containers returned by Local Projection estimators.
+
+# See Also
+[`LPImpulseResponse`](@ref), [`AbstractLPModel`](@ref)
+"""
 abstract type AbstractLPImpulseResponse <: AbstractImpulseResponse end
 
 # Note: AbstractCovarianceEstimator and its subtypes (NeweyWestEstimator, WhiteEstimator,
@@ -41,20 +56,21 @@ abstract type AbstractLPImpulseResponse <: AbstractImpulseResponse end
 
 Local Projection model estimated via OLS with robust standard errors (Jordà 2005).
 
-The LP regression for horizon h:
-    y_{t+h} = α_h + β_h * shock_t + Γ_h * controls_t + ε_{t+h}
+The LP regression for horizon ``h`` is
+``y_{t+h} = \\alpha_h + \\beta_h \\cdot \\text{shock}_t + \\Gamma_h \\cdot \\text{controls}_t + \\varepsilon_{t+h}``.
 
-Fields:
-- Y: Response data matrix (T_obs × n_vars)
-- shock_var: Index of shock variable in Y
-- response_vars: Indices of response variables (default: all)
-- horizon: Maximum IRF horizon H
-- lags: Number of control lags included
-- B: Vector of coefficient matrices, one per horizon h=0,...,H
-- residuals: Vector of residual matrices per horizon
-- vcov: Vector of robust covariance matrices per horizon
-- T_eff: Effective sample sizes per horizon
-- cov_estimator: Covariance estimator used
+# Fields
+- `Y::Matrix{T}`: Response data matrix (`T_obs × n_vars`).
+- `shock_var::Int`: Column index of the shock variable in `Y`.
+- `response_vars::Vector{Int}`: Column indices of response variables.
+- `horizon::Int`: Maximum IRF horizon `H`.
+- `lags::Int`: Number of control lags included.
+- `B::Vector{Matrix{T}}`: Coefficient matrices, one per horizon `h = 0, ..., H`.
+- `residuals::Vector{Matrix{T}}`: Residual matrices per horizon.
+- `vcov::Vector{Matrix{T}}`: Robust covariance matrices per horizon.
+- `T_eff::Vector{Int}`: Effective sample sizes per horizon.
+- `cov_estimator::AbstractCovarianceEstimator`: Robust covariance estimator used.
+- `varnames::Vector{String}`: Variable names for columns of `Y`.
 """
 struct LPModel{T<:AbstractFloat} <: AbstractLPModel
     Y::Matrix{T}
@@ -122,16 +138,16 @@ nresponse(model::LPModel) = length(model.response_vars)
 
 LP-based impulse response function with confidence intervals from robust standard errors.
 
-Fields:
-- values: Point estimates (H+1 × n_response)
-- ci_lower: Lower CI bounds
-- ci_upper: Upper CI bounds
-- se: Standard errors
-- horizon: Maximum horizon
-- response_vars: Names of response variables
-- shock_var: Name of shock variable
-- cov_type: Covariance estimator type
-- conf_level: Confidence level used
+# Fields
+- `values::Matrix{T}`: Point estimates (`(H + 1) × n_response`).
+- `ci_lower::Matrix{T}`: Lower confidence interval bounds (`(H + 1) × n_response`).
+- `ci_upper::Matrix{T}`: Upper confidence interval bounds (`(H + 1) × n_response`).
+- `se::Matrix{T}`: Standard errors (`(H + 1) × n_response`).
+- `horizon::Int`: Maximum horizon `H`.
+- `response_vars::Vector{String}`: Names of response variables.
+- `shock_var::String`: Name of the shock variable.
+- `cov_type::Symbol`: Covariance estimator type (`:newey_west`, `:white`, etc.).
+- `conf_level::T`: Nominal confidence level used.
 """
 struct LPImpulseResponse{T<:AbstractFloat} <: AbstractLPImpulseResponse
     values::Matrix{T}
@@ -176,16 +192,20 @@ Structural Local Projection result combining VAR-based identification with LP es
 Estimates multi-shock IRFs by computing orthogonalized structural shocks from a VAR model
 and using them as regressors in LP regressions (Plagborg-Møller & Wolf 2021).
 
-Fields:
-- `irf`: 3D impulse responses (H × n × n) — reuses `ImpulseResponse{T}`
-- `structural_shocks`: Structural shocks (T_eff × n)
-- `var_model`: Underlying VAR model used for identification
-- `Q`: Rotation/identification matrix
-- `method`: Identification method used (:cholesky, :sign, :long_run, :fastica, etc.)
-- `lags`: Number of LP control lags
-- `cov_type`: HAC estimator type
-- `se`: Standard errors (H × n × n)
-- `lp_models`: Individual LP model per shock
+# Fields
+- `irf::ImpulseResponse{T}`: 3D impulse responses (`H × n × n`).
+- `structural_shocks::Matrix{T}`: Identified structural shocks (`T_eff × n`).
+- `var_model::VARModel{T}`: Underlying VAR model used for identification.
+- `Q::Matrix{T}`: Rotation/identification matrix (`n × n`).
+- `method::Symbol`: Identification method used (`:cholesky`, `:sign`, `:long_run`, `:fastica`, etc.).
+- `lags::Int`: Number of LP control lags.
+- `cov_type::Symbol`: HAC estimator type.
+- `se::Array{T,3}`: Standard errors (`H × n × n`).
+- `lp_models::Vector{LPModel{T}}`: Individual [`LPModel`](@ref) per structural shock.
+- `n_requested::Int`: Number of bootstrap draws requested (`0` unless `ci_method=:bootstrap`).
+- `n_effective::Int`: Number of usable bootstrap draws retained.
+- `n_failed::Int`: Number of dropped bootstrap draws.
+- `manifest::Union{ReproManifest,Nothing}=nothing`: Optional reproducibility manifest (also accepted as a keyword argument in the convenience constructor).
 """
 struct StructuralLP{T<:AbstractFloat} <: AbstractFrequentistResult
     irf::ImpulseResponse{T}
@@ -218,24 +238,25 @@ nvars(slp::StructuralLP) = nvars(slp.var_model)
 # =============================================================================
 
 """
-    LPForecast{T}
+    LPForecast{T} <: AbstractForecastResult{T}
 
 Direct multi-step LP forecast result.
 
-Each horizon h uses its own regression coefficients directly (no recursion),
-producing ŷ_{T+h} = α_h + β_h·shock_h + Γ_h·controls_T.
+Each horizon ``h`` uses its own regression coefficients directly (no recursion),
+producing ``\\hat{y}_{T+h} = \\alpha_h + \\beta_h \\cdot \\text{shock}_h + \\Gamma_h \\cdot \\text{controls}_T``.
 
-Fields:
-- `forecast`: Point forecasts (H × n_response)
-- `ci_lower`: Lower CI bounds (H × n_response)
-- `ci_upper`: Upper CI bounds (H × n_response)
-- `se`: Standard errors (H × n_response)
-- `horizon`: Maximum forecast horizon
-- `response_vars`: Response variable indices
-- `shock_var`: Shock variable index
-- `shock_path`: Assumed shock trajectory
-- `conf_level`: Confidence level
-- `ci_method`: CI method (:analytical, :bootstrap, :none)
+# Fields
+- `forecast::Matrix{T}`: Point forecasts (`H × n_response`).
+- `ci_lower::Matrix{T}`: Lower CI bounds (`H × n_response`).
+- `ci_upper::Matrix{T}`: Upper CI bounds (`H × n_response`).
+- `se::Matrix{T}`: Standard errors (`H × n_response`).
+- `horizon::Int`: Maximum forecast horizon `H`.
+- `response_vars::Vector{Int}`: Response variable column indices.
+- `shock_var::Int`: Shock variable column index.
+- `shock_path::Vector{T}`: Assumed shock trajectory of length `H`.
+- `conf_level::T`: Nominal confidence level.
+- `ci_method::Symbol`: Confidence interval method (`:analytical`, `:bootstrap`, or `:none`).
+- `varnames::Vector{String}`: Variable names.
 """
 struct LPForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     forecast::Matrix{T}
@@ -285,21 +306,25 @@ structural shocks to measure the share of forecast error variance attributable
 to each shock. Includes VAR-based bootstrap bias correction and CIs.
 
 # Fields
-- `proportions`: Raw FEVD estimates (n × n × H), `[i,j,h]` = share of
-  variable i's h-step forecast error variance due to shock j
-- `bias_corrected`: Bias-corrected FEVD (n × n × H)
-- `se`: Bootstrap standard errors (n × n × H)
-- `ci_lower`: Lower CI bounds (n × n × H)
-- `ci_upper`: Upper CI bounds (n × n × H)
-- `method`: Estimator (:r2, :lp_a, :lp_b)
-- `horizon`: Maximum FEVD horizon
-- `n_boot`: Number of bootstrap replications used
-- `conf_level`: Confidence level for CIs
-- `bias_correction`: Whether bias correction was applied
+- `proportions::Array{T,3}`: Raw FEVD estimates (`n × n × H`), where `[i, j, h]` is the share of variable `i`'s `h`-step forecast error variance due to shock `j`.
+- `bias_corrected::Array{T,3}`: Bias-corrected FEVD (`n × n × H`).
+- `se::Array{T,3}`: Bootstrap standard errors (`n × n × H`).
+- `ci_lower::Array{T,3}`: Lower CI bounds (`n × n × H`).
+- `ci_upper::Array{T,3}`: Upper CI bounds (`n × n × H`).
+- `method::Symbol`: Estimator (`:r2`, `:lp_a`, or `:lp_b`).
+- `horizon::Int`: Maximum FEVD horizon.
+- `n_boot::Int`: Number of bootstrap replications used.
+- `conf_level::T`: Nominal confidence level for CIs.
+- `bias_correction::Bool`: Whether VAR-based bootstrap bias correction was applied.
+- `variables::Vector{String}`: Names of the response variables.
+- `shocks::Vector{String}`: Names of the structural shocks.
+- `n_requested::Int`: Total bootstrap draws attempted across all `(shock, response)` cells (`0` when `n_boot == 0`).
+- `n_effective::Int`: Total usable bootstrap draws retained.
+- `n_failed::Int`: Total bootstrap draws dropped due to numerical or estimation failures.
 
-# Reference
-Gorodnichenko, Y. & Lee, B. (2019). "Forecast Error Variance Decompositions
-with Local Projections." *JBES*, 38(4), 921–933.
+# References
+- Gorodnichenko, Y. & Lee, B. (2019). Forecast Error Variance Decompositions
+  with Local Projections. *Journal of Business & Economic Statistics*, 38(4), 921–933.
 """
 struct LPFEVD{T<:AbstractFloat} <: AbstractFEVD
     proportions::Array{T,3}

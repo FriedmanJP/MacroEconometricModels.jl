@@ -134,7 +134,7 @@ variables that enter the FAVAR directly.
 # Returns
 `ImpulseResponse{T}` with N panel variables as the response dimension.
 
-# Example
+# Examples
 ```julia
 favar = estimate_favar(X, [1, 5], 3, 2)
 irf_aug = irf(favar, 20)             # IRF in factor space (r + n_key vars)
@@ -512,7 +512,10 @@ function _reject_sdfm_ident_kwargs(kwargs, fn::AbstractString)
 end
 
 """
-    irf(sdfm::StructuralDFM, horizon; space=:panel, kwargs...) -> ImpulseResponse
+    irf(sdfm::StructuralDFM, horizon; space=:panel, point=:auto, ci_method=:none,
+        n_boot=200, conf_level=DEFAULT_CI_MACRO, bootstrap=:iid, block_length=0,
+        wild_dist=:rademacher, stationary_only=false, rng=Random.default_rng(),
+        seed=nothing) -> ImpulseResponse
     irf(sdfm::StructuralDFM, irf_result::ImpulseResponse) -> ImpulseResponse
 
 Panel-wide (`space=:panel`, default) or factor-space (`space=:factor`) structural IRFs
@@ -521,6 +524,26 @@ rotation `Q` and time-domain loadings.
 
 Identification is fixed at estimation — `method` / `check_func` / `narrative_check`
 are rejected.
+
+# Arguments
+- `sdfm::StructuralDFM{T}`: Estimated structural dynamic factor model.
+- `horizon::Int`: Maximum impulse response horizon.
+
+# Keyword Arguments
+- `space::Symbol=:panel`: Target response space (`:panel` for all observables or `:factor` for latent factors).
+- `point::Symbol=:auto`: Point summary rule when `sdfm.identified_set` is populated (`:auto` uses the identified-set summary; `:first` uses the first accepted rotation).
+- `ci_method::Symbol=:none`: Confidence interval method (`:none` or `:bootstrap`, panel space only).
+- `n_boot::Int=200`: Number of bootstrap replications when `ci_method=:bootstrap`.
+- `conf_level::Real=DEFAULT_CI_MACRO`: Nominal confidence level (default `0.68`).
+- `bootstrap::Symbol=:iid`: Residual bootstrap scheme (`:iid`, `:wild`, or `:block`).
+- `block_length::Int=0`: Moving-block length for `bootstrap=:block` (`0` = automatic).
+- `wild_dist::Symbol=:rademacher`: Wild bootstrap weight distribution (`:rademacher` or `:mammen`).
+- `stationary_only::Bool=false`: Discard non-stationary bootstrap draws.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator for bootstrap resampling.
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`.
+
+# Returns
+- `ImpulseResponse{T}`: Structural impulse responses (and optional bootstrap confidence bands).
 """
 function irf(sdfm::StructuralDFM{T}, horizon::Int;
     space::Symbol=:panel,
@@ -800,7 +823,8 @@ function _sdfm_panel_from_Q(sdfm::StructuralDFM{T}, Q::AbstractMatrix{T}, horizo
 end
 
 """
-    fevd(sdfm::StructuralDFM, horizon; space=:factor, include_idiosyncratic=false, idio_model=:white) -> FEVD
+    fevd(sdfm::StructuralDFM, horizon; space=:factor, view=:time,
+         band=(2π/32, 2π/6), include_idiosyncratic=false, idio_model=:white) -> Union{FEVD,SpectralFEVDResult}
 
 Factor-space (`space=:factor`) or panel (`space=:panel`) FEVD using the
 identification stored at estimation. Panel FEVD optionally appends an
@@ -808,6 +832,20 @@ identification stored at estimation. Panel FEVD optionally appends an
 
 Identification is fixed at estimation — `method` / `check_func` / `narrative_check`
 are rejected.
+
+# Arguments
+- `sdfm::StructuralDFM{T}`: Estimated structural dynamic factor model.
+- `horizon::Int`: Forecast horizon for time-domain FEVD (`view=:time`).
+
+# Keyword Arguments
+- `space::Symbol=:factor`: Variable space (`:factor` or `:panel`).
+- `view::Symbol=:time`: Decomposition domain (`:time` or `:spectral`).
+- `band::Tuple{Real,Real}=(T(2π / 32), T(2π / 6))`: Angular frequency band used when `view=:spectral`.
+- `include_idiosyncratic::Bool=false`: Append an `"Idiosyncratic"` variance share column when `space=:panel`.
+- `idio_model::Symbol=:white`: Idiosyncratic error dynamics used for multi-step variance accumulation (`:white` or `:ar1`).
+
+# Returns
+- `FEVD{T}` (when `view=:time`) or `SpectralFEVDResult{T}` (when `view=:spectral`).
 """
 function fevd(sdfm::StructuralDFM{T}, horizon::Int;
     space::Symbol=:factor, view::Symbol=:time,

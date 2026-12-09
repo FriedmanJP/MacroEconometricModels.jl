@@ -29,11 +29,26 @@ function _nongauss_shocks(rng::AbstractRNG, T::Int, n::Int, dist::Symbol, nu::Fl
 end
 
 """
-    dgp_nongaussian_var(rng=Random.default_rng(); A, B0, dist, nu, T, burn, seed) -> NamedTuple
+    dgp_nongaussian_var(rng=Random.default_rng();
+                        A=[0.5 0.1 0.0; 0.2 0.4 0.1; 0.0 0.1 0.3],
+                        B0=[1.0 0.0 0.0; 0.5 1.0 0.0; 0.3 0.2 1.0],
+                        dist=:student_t, nu=5.0, T=1000, burn=200,
+                        seed=nothing) -> NamedTuple
 
-VAR with independent non-Gaussian structural shocks
-(`dist ∈ :normal|:student_t|:laplace|:mixture|:skew`, default `:student_t` with `nu = 5`).
-Returns `(Y, eps, A, Sigma, B0, dist)` with `Sigma = B0*B0'`.
+Simulate a stationary VAR(1) driven by mutually independent unit-variance non-Gaussian
+structural shocks with reduced-form covariance ``\\Sigma = B_0 B_0'``.
+
+# Keyword Arguments
+- `A=[0.5 0.1 0.0; 0.2 0.4 0.1; 0.0 0.1 0.3]`: ``n \\times n`` autoregressive transition matrix.
+- `B0=[1.0 0.0 0.0; 0.5 1.0 0.0; 0.3 0.2 1.0]`: ``n \\times n`` structural impact matrix.
+- `dist::Symbol=:student_t`: shock distribution (`:normal`, `:student_t`, `:laplace`, `:mixture`, or `:skew`).
+- `nu::Real=5.0`: degrees of freedom when `dist == :student_t`.
+- `T::Int=1000`: retained sample length after burn-in.
+- `burn::Int=200`: number of burn-in observations discarded.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(Y, eps, A, Sigma, B0, dist)`.
 """
 function dgp_nongaussian_var(rng::AbstractRNG=Random.default_rng();
                              A=[0.5 0.1 0.0; 0.2 0.4 0.1; 0.0 0.1 0.3],
@@ -60,15 +75,33 @@ function dgp_nongaussian_var(rng::AbstractRNG=Random.default_rng();
 end
 
 """
-    dgp_heteroskedastic_var(rng; A, B0, kind, Lambda, T, burn, kwargs...)
-        -> NamedTuple
+    dgp_heteroskedastic_var(rng=Random.default_rng();
+                            A=[0.5 0.1 0.0; 0.2 0.4 0.1; 0.0 0.1 0.3],
+                            B0=[1.0 0.0 0.0; 0.5 1.0 0.0; 0.3 0.2 1.0],
+                            kind=:markov, Lambda=diagm([1.0, 4.0, 0.25]),
+                            T=1000, burn=200, P=[0.95 0.05; 0.05 0.95],
+                            garch_a=0.1, garch_b=0.85, gamma=5.0,
+                            break_at=0.5, seed=nothing) -> NamedTuple
 
-VAR with time-varying shock variances, `u_t = B0 * Λ_t^{1/2} * ε_t`.
-`kind ∈ :markov | :garch | :smooth | :external`. `Lambda` (default
-`diagm([1, 4, 0.25])`) gives genuinely distinct eigenvalue ratios, so the
-heteroskedasticity carries identifying information. Returns
-`(Y, eps, scales, B0, Sigma_full, Lambda, path, kind)` where `scales` is the `T×n`
-variance path and `path` the regime/transition descriptor.
+Simulate a structural VAR(1) with time-varying shock variances
+``u_t = B_0 \\Lambda_t^{1/2} \\varepsilon_t`` identified through heteroskedasticity.
+
+# Keyword Arguments
+- `A=[0.5 0.1 0.0; 0.2 0.4 0.1; 0.0 0.1 0.3]`: ``n \\times n`` autoregressive matrix.
+- `B0=[1.0 0.0 0.0; 0.5 1.0 0.0; 0.3 0.2 1.0]`: ``n \\times n`` structural impact matrix.
+- `kind::Symbol=:markov`: variance mechanism (`:markov`, `:garch`, `:smooth`, or `:external`).
+- `Lambda=diagm([1.0, 4.0, 0.25])`: second-regime relative variance matrix with distinct diagonal entries.
+- `T::Int=1000`: retained sample length after burn-in.
+- `burn::Int=200`: number of burn-in observations discarded.
+- `P=[0.95 0.05; 0.05 0.95]`: ``2 \\times 2`` Markov transition matrix for `kind == :markov`.
+- `garch_a::Float64=0.1`: ARCH coefficient for `kind == :garch`.
+- `garch_b::Float64=0.85`: GARCH persistence coefficient for `kind == :garch`.
+- `gamma::Float64=5.0`: logistic transition steepness for `kind == :smooth`.
+- `break_at::Float64=0.5`: fractional variance-break location for `kind == :external`.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(Y, eps, scales, B0, Sigma_full, Lambda, path, kind)`.
 """
 function dgp_heteroskedastic_var(rng::AbstractRNG=Random.default_rng();
                                  A=[0.5 0.1 0.0; 0.2 0.4 0.1; 0.0 0.1 0.3],
@@ -331,7 +364,21 @@ When `Phi`, `Theta`, and `C` are all omitted (`nothing`), defaults to a mixed
 non-fundamental bivariate SSVARMA(1, 1) benchmark inspired by GMR (2020, eq. 4.27)
 with ``\\Theta_1 = [-0.5\\; 0;\\; 1\\; -2]`` (companion eigenvalues ``0.5`` and ``2.0``).
 
-Returns a `NamedTuple` `(Y, eta, shocks, mu, Phi, Theta, C, p, q, ma_eigenvalues, regime)`.
+# Keyword Arguments
+- `T::Int=400`: retained sample length after burn-in.
+- `mu=nothing`: intercept vector of length `n` (defaults to zeros).
+- `Phi=nothing`: AR lag matrix, 3D array, or vector of ``n \\times n`` matrices.
+- `Theta=nothing`: MA lag matrix, 3D array, or vector of ``n \\times n`` matrices.
+- `C=nothing`: ``n \\times n`` nonsingular structural impact matrix.
+- `dist::Union{Symbol,AbstractVector{Symbol}}=:student_t`: shock distribution (scalar or length-`n` vector of `:student_t`/`:t`, `:laplace`, `:mixture`, `:mixture_asym`, `:skew`, `:skew_normal`, `:ged`, `:gauss`).
+- `nu::Real=5.0`: degrees-of-freedom / shape parameter for `:student_t` or `:ged`.
+- `skew::Real=0.0`: skewness parameter for `:skew_normal`.
+- `burn::Int=200`: number of burn-in observations discarded.
+- `tol::Real=1e-8`: tolerance for classifying MA companion eigenvalues relative to the unit circle.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(Y, eta, shocks, mu, Phi, Theta, C, p, q, ma_eigenvalues, regime)`.
 """
 function dgp_ssvarma(rng::AbstractRNG=Random.default_rng();
                      T::Int=400,

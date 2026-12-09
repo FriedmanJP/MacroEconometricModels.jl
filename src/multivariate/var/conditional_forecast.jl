@@ -40,7 +40,14 @@ condition — the restriction is treated as a noisy observation with standard de
 `sd`, so the conditional shock distribution shrinks toward the target instead of
 pinning it, and `sd → 0` recovers the hard case.
 
-Build with [`forecast_condition`](@ref).
+# Fields
+- `variable::Union{Int,String,Symbol}`: Column index, name string, or symbol identifying the conditioned variable.
+- `horizon::Int`: Forecast horizon step (`>= 1`) at which the condition applies.
+- `value::T`: Target value imposed on `variable` at `horizon`.
+- `sd::T`: Conditioning standard deviation (`0` for a hard condition, `> 0` for a soft condition).
+
+# See Also
+[`forecast_condition`](@ref), [`conditional_forecast`](@ref)
 """
 struct ForecastCondition{T<:AbstractFloat}
     variable::Union{Int,String,Symbol}
@@ -84,19 +91,21 @@ Base.show(io::IO, c::ForecastCondition) =
 """
     ConditionalForecast{T} <: AbstractForecastResult{T}
 
-Waggoner-Zha conditional forecast.
+Waggoner–Zha conditional forecast result with bands and implied structural shocks.
 
-Fields:
-- `forecast::Matrix{T}` — `h × n` conditional mean path
-- `ci_lower::Matrix{T}` / `ci_upper::Matrix{T}` — `h × n` band bounds
-- `horizon::Int` — forecast horizon
-- `conf_level::T` — band coverage
-- `varnames::Vector{String}` — variable names
-- `conditions::Vector{ForecastCondition{T}}` — the restrictions imposed (indices resolved)
-- `unconditional::Matrix{T}` — `h × n` unconditional forecast, for comparison
-- `shocks::Matrix{T}` — `h × n_shocks` mean structural shocks implied by the conditions
-- `identification::Symbol` — `:cholesky` or `:custom`
-- `n_draws::Int` — draws used for the bands
+# Fields
+- `forecast::Matrix{T}`: `h × n` conditional mean path.
+- `ci_lower::Matrix{T}`: `h × n` lower band bounds.
+- `ci_upper::Matrix{T}`: `h × n` upper band bounds.
+- `horizon::Int`: Forecast horizon.
+- `conf_level::T`: Nominal band coverage level.
+- `varnames::Vector{String}`: Variable names.
+- `conditions::Vector{ForecastCondition{T}}`: Conditioning restrictions imposed (indices resolved).
+- `unconditional::Matrix{T}`: `h × n` unconditional forecast for comparison.
+- `shocks::Matrix{T}`: `h × n_shocks` mean structural shocks implied by the conditions.
+- `identification::Symbol`: Structural identification used (`:cholesky` or `:custom`).
+- `n_draws::Int`: Number of simulation or posterior draws used for the bands.
+- `manifest::Union{ReproManifest,Nothing}=nothing`: Optional reproducibility manifest (also accepted as a keyword argument in the convenience constructor).
 
 The standard accessors `point_forecast`, `lower_bound`, `upper_bound` and
 `forecast_horizon` work on this type.
@@ -447,12 +456,13 @@ forecast uses the conditional mean; the bands come from `reps` draws.
   `Dict` keyed by `(variable, horizon)` with values `value` or `(value, sd)`
 - `h::Int` — forecast horizon
 
-# Keywords
-- `Q::Union{Nothing,AbstractMatrix}=nothing` — rotation matrix; `nothing` = Cholesky. Only
-  affects the reported `shocks` (the forecast itself is rotation-invariant, see above)
-- `n_sim::Int=1000` — draws used for the bands
-- `conf_level::Real=0.68` — band coverage (`DEFAULT_CI_MACRO`)
-- `rng::AbstractRNG=Random.default_rng()` — random number generator
+# Keyword Arguments
+- `Q::Union{Nothing,AbstractMatrix}=nothing`: Rotation matrix (`nothing` uses Cholesky). Only
+  affects the reported `shocks` (the forecast itself is rotation-invariant, see above).
+- `n_sim::Int=1000`: Simulation draws used to compute uncertainty bands.
+- `conf_level::Real=DEFAULT_CI_MACRO`: Band coverage level (default `0.68`).
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator.
 
 # Returns
 [`ConditionalForecast`](@ref).
@@ -528,13 +538,14 @@ the point estimate.
 
 Non-stationary posterior draws are skipped (as in `forecast(::BVARPosterior, h)`).
 
-# Keywords
-- `Q::Union{Nothing,AbstractMatrix}=nothing` — rotation matrix; `nothing` = Cholesky. Only
-  affects the reported `shocks` (the forecast itself is rotation-invariant, see above)
-- `n_draws::Union{Nothing,Int}=nothing` — posterior draws used (default: all)
-- `conf_level::Real=0.68` — credible-band coverage (`DEFAULT_CI_MACRO`)
-- `point_estimate::Symbol=:mean` — `:mean` or `:median` across draws
-- `rng::AbstractRNG=Random.default_rng()` — random number generator
+# Keyword Arguments
+- `Q::Union{Nothing,AbstractMatrix}=nothing`: Rotation matrix (`nothing` uses Cholesky). Only
+  affects the reported `shocks` (the forecast itself is rotation-invariant, see above).
+- `n_draws::Union{Nothing,Int}=nothing`: Number of posterior draws used (`nothing` uses all).
+- `conf_level::Real=DEFAULT_CI_MACRO`: Credible-band coverage level (default `0.68`).
+- `point_estimate::Symbol=:mean`: Central tendency summary across draws (`:mean` or `:median`).
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator.
 """
 function conditional_forecast(post::BVARPosterior{T}, conditions, h::Int;
                               Q::Union{Nothing,AbstractMatrix}=nothing,

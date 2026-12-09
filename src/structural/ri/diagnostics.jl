@@ -26,6 +26,28 @@ diagnostics for Pillar 8 Rational Inattention models:
 
 Result of maximum-likelihood (`method = :mle`) or Bayesian MCMC (`method = :bayes`)
 econometric estimation of a steady-state LQG Rational Inattention model.
+
+# Fields
+- `params::Vector{T}`: estimated parameter vector (primary attention parameter followed by optional structural parameters).
+- `param_names::Vector{String}`: display names aligned with `params`.
+- `vcov_mat::Matrix{T}`: asymptotic or posterior parameter covariance matrix (`k × k`).
+- `stderr::Vector{T}`: parameter standard errors (`sqrt.(diag(vcov_mat))`).
+- `capacity::T`: estimated Shannon information capacity ``\\kappa`` in problem units.
+- `omega::T`: estimated shadow information cost ``\\omega`` per nat.
+- `loglik::T`: maximized or posterior-mean Gaussian Kalman log-likelihood.
+- `loglik_fullinfo::T`: log-likelihood under the full-information (FIRE, ``\\kappa = \\infty``) null.
+- `lr_stat::T`: likelihood-ratio statistic `2 * (loglik - loglik_fullinfo)` testing finite attention against FIRE.
+- `lr_pvalue::T`: boundary-mixture ``\\tfrac{1}{2}\\chi^2(0) + \\tfrac{1}{2}\\chi^2(1)`` p-value for `lr_stat`.
+- `aic::T`: Akaike information criterion.
+- `bic::T`: Bayesian information criterion.
+- `n_obs::Int`: number of time-series observations used in estimation.
+- `method::Symbol`: estimation algorithm (`:mle` or `:bayes`).
+- `estimate_param::Symbol`: primary attention parameter estimated (`:capacity` or `:omega`).
+- `solution::SimsKalmanSolution{T}`: solved RI equilibrium at the estimated parameters.
+- `draws::Matrix{T}`: retained posterior parameter draws (`n_kept × k` for `:bayes`; empty for `:mle`).
+- `acceptance_rate::T`: MCMC acceptance rate (`NaN` or `0` for `:mle`).
+- `converged::Bool`: optimizer or sampler convergence flag.
+- `manifest::Union{ReproManifest,Nothing}`: optional reproducibility manifest.
 """
 struct RIEstimationResult{T<:AbstractFloat} <: StatsAPI.StatisticalModel
     params::Vector{T}
@@ -99,6 +121,18 @@ end
 Result of the Coibion & Gorodnichenko (2015) information-rigidity regression:
 ``y_{t+h} - F_t y_{t+h} = \\alpha + \\beta_{\\text{CG}}(F_t y_{t+h} - F_{t-1} y_{t+h}) + e_{t+h}``
 evaluated with Newey–West HAC standard errors and `TDist(n_obs - 2)` inference.
+
+# Fields
+- `alpha::T`: estimated regression intercept.
+- `se_alpha::T`: HAC standard error of `alpha`.
+- `beta_cg::T`: estimated Coibion–Gorodnichenko slope coefficient ``\\hat{\\beta}_{\\text{CG}}``.
+- `se_cg::T`: Newey–West HAC standard error of `beta_cg`.
+- `t_stat::T`: t-statistic testing ``H_0: \\beta_{\\text{CG}} = 0`` (full-information rational expectations).
+- `pvalue::T`: two-sided `TDist(n_obs - 2)` p-value.
+- `n_obs::Int`: number of complete observations used in the regression.
+- `hac_lags::Int`: Bartlett kernel lag truncation bandwidth used for HAC covariance estimation.
+- `implied_gain::T`: implied scalar Kalman gain ``\\hat{G} = 1 / (1 + \\hat{\\beta}_{\\text{CG}})``.
+- `implied_capacity::T`: implied univariate Shannon capacity ``\\hat{\\kappa} = -\\tfrac{1}{2}\\log_2(1 - \\hat{G})`` in bits.
 """
 struct CGTestResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
     alpha::T
@@ -683,6 +717,23 @@ prediction-error-decomposition MLE or Bayesian RWMH, with lifted capacity
 ceiling, FIRE null re-optimization of structural parameters, and exact
 boundary-mixture ``\\tfrac{1}{2}\\chi^2(0) + \\tfrac{1}{2}\\chi^2(1)`` LR test
 against ``H_0: \\kappa = \\infty``.
+
+# Keyword Arguments
+- `method::Symbol=:mle`: estimation algorithm (`:mle` or `:bayes`).
+- `estimate_param::Symbol=:capacity`: primary RI parameter estimated (`:capacity` or `:omega`).
+- `extra_params_init::AbstractVector{<:Real}=Float64[]`: starting values for additional structural parameters passed to a problem-builder function.
+- `extra_param_names::AbstractVector{<:AbstractString}=String[]`: display names matching `extra_params_init`.
+- `priors=nothing`: prior specification required or used under `method === :bayes`.
+- `observables=nothing`: optional observable subset selector passed to the RI state-space representation.
+- `cov_type::Symbol=:hessian`: MLE covariance estimator (`:hessian` or `:sandwich`).
+- `init_param::Union{Nothing,Real}=nothing`: optional starting value for the primary RI attention parameter.
+- `measurement_error::Union{Nothing,Real,AbstractVector{<:Real}}=nothing`: optional scalar or per-observable measurement-error standard deviation.
+- `n_draws::Int=1000`: total RWMH draws when `method === :bayes`.
+- `burnin::Int=250`: burn-in draws discarded when `method === :bayes`.
+- `step_scale::Real=0.1`: RWMH proposal scale in unconstrained space.
+- `dates::Union{Nothing,AbstractVector}=nothing`: optional date stamps associated with `data`.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for Bayesian sampling.
+- `seed::Union{Integer,Nothing}=nothing`: optional RNG seed recorded in `manifest`.
 """
 function estimate_ri(
     build_or_prob,
@@ -921,6 +972,9 @@ y_{t+h} - F_t y_{t+h} = \\alpha + \\beta_{\\text{CG}} \\left(F_t y_{t+h} - F_{t-
 ```
 
 with Newey–West HAC standard errors and two-sided `TDist(n_obs - 2)` inference.
+
+# Keyword Arguments
+- `hac_lags::Union{Symbol,Integer}=:auto`: Bartlett HAC lag truncation (`:auto` selects the Andrews optimal bandwidth; `0` uses White HC0 standard errors).
 """
 function test_coibion_gorodnichenko(
     realized::AbstractVector{<:Real},
@@ -996,6 +1050,11 @@ end
 Compute the exact population Coibion–Gorodnichenko (2015) regression slope
 ``\\beta_{\\text{CG}}(h)`` implied by a steady-state or multi-block Rational
 Inattention solution.
+
+# Keyword Arguments
+- `block::Union{Int,Symbol}=1`: block index or block name selecting the evaluated block on a [`MultiBlockRISolution`](@ref).
+- `horizon::Int=1`: forecast horizon ``h \\ge 1``.
+- `weights::Union{Nothing,AbstractVector{<:Real}}=nothing`: optional length-`n` state projection weights (`nothing` uses the leading nonzero column of `prob.H`).
 """
 function implied_cg_slope(
     sol::SimsKalmanSolution{T};
@@ -1121,6 +1180,17 @@ function Base.show(io::IO, r::RIEstimationResult{T}) where {T}
     return nothing
 end
 
+"""
+    report([io::IO], r::RIEstimationResult; repro::Bool=false, conf_level::Real=DEFAULT_CI_MACRO)
+
+Print a structured summary of an [`RIEstimationResult`](@ref), including model fit,
+FIRE likelihood-ratio test, parameter estimates with confidence/credible intervals,
+and optional reproducibility metadata.
+
+# Keyword Arguments
+- `repro::Bool=false`: include extended reproducibility manifest metadata in the footer.
+- `conf_level::Real=DEFAULT_CI_MACRO`: confidence or credible interval coverage level in `(0, 1)`.
+"""
 function report(io::IO, r::RIEstimationResult{T};
                 repro::Bool=false,
                 conf_level::Real=DEFAULT_CI_MACRO) where {T}
@@ -1172,6 +1242,14 @@ function Base.show(io::IO, r::CGTestResult{T}) where {T}
     return nothing
 end
 
+"""
+    report([io::IO], r::CGTestResult; conf_level::Real=DEFAULT_CI_MACRO)
+
+Print a structured summary and regression table for a [`CGTestResult`](@ref).
+
+# Keyword Arguments
+- `conf_level::Real=DEFAULT_CI_MACRO`: confidence-interval coverage level in `(0, 1)` for displayed coefficients.
+"""
 function report(io::IO, r::CGTestResult{T}; conf_level::Real=DEFAULT_CI_MACRO) where {T}
     lv = _validate_conf_level(conf_level)
     show(io, r)

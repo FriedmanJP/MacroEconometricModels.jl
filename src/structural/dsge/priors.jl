@@ -16,7 +16,7 @@ Type-1 inverse-gamma prior distribution (`InverseGamma1`) on standard deviations
 # =============================================================================
 
 """
-    InverseGamma1(s, ν)
+    InverseGamma1{T<:Real} <: ContinuousUnivariateDistribution
 
 Type-1 inverse-gamma distribution: the distribution of a standard deviation
 ``\\sigma`` when ``\\sigma^2 \\sim \\mathrm{InverseGamma}(\\nu/2, s/2)``
@@ -30,6 +30,14 @@ Density: ``p(\\sigma) \\propto \\sigma^{-(\\nu+1)} \\exp(-s / (2\\sigma^2))`` on
 Moments (for ``\\nu > 2``):
 ``E[\\sigma] = \\sqrt{s/2}\\,\\Gamma((\\nu-1)/2)/\\Gamma(\\nu/2)``,
 ``E[\\sigma^2] = s / (\\nu - 2)``.
+
+# Fields
+- `s::T`: positive scale parameter ``s > 0``.
+- `nu::T`: positive degrees-of-freedom parameter ``\\nu > 0``.
+- `v::InverseGamma{T}`: underlying type-2 `InverseGamma(nu / 2, s / 2)` distribution on ``\\sigma^2``.
+
+# See Also
+[`InvGamma1MS`](@ref), [`@priors`](@ref)
 """
 struct InverseGamma1{T<:Real} <: ContinuousUnivariateDistribution
     s::T

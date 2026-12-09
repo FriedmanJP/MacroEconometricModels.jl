@@ -47,6 +47,7 @@ First-Difference (FD), Between, or Correlated Random Effects (CRE).
 - `n_periods_avg::T` — average number of periods per group
 - `group_effects::Union{Nothing,Vector{T}}` — estimated group effects (FE only)
 - `data::PanelData{T}` — original panel data
+- `dynamic_diagnostics::Union{Nothing,NamedTuple}` — Arellano–Bond / Blundell–Bond dynamic-panel diagnostics (AR(1)/AR(2) serial correlation and Hansen J overidentification tests; `nothing` for static estimators)
 - `ar1_rho::Union{Nothing,T,Vector{T}}` — Prais-Winsten AR(1) ρ̂ (`nothing` when
   `ar1=:none`; scalar for `ar1=:common`; per-unit `Vector{T}` for `ar1=:panel_specific`)
 - `hdfe::Union{Nothing,NamedTuple}` — high-dimensional FE absorption diagnostics
@@ -261,10 +262,32 @@ PanelLogitModel{T}(beta, vcov_mat, y, X, fitted, loglik, loglik_null,
 # =============================================================================
 
 """
-    PanelProbitModel{T} <: StatsAPI.RegressionModel
+    PanelProbitModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
 
-Panel probit regression model (pooled, FE conditional, RE, CRE).
-Identical structure to `PanelLogitModel{T}`, using the standard normal CDF link.
+Panel probit regression model (pooled, RE, or CRE) using the standard normal CDF link.
+
+# Fields
+- `beta::Vector{T}`: estimated probit coefficients.
+- `vcov_mat::Matrix{T}`: variance-covariance matrix of `beta`.
+- `y::Vector{T}`: binary dependent variable (`0`/`1`).
+- `X::Matrix{T}`: regressor design matrix.
+- `fitted::Vector{T}`: predicted event probabilities.
+- `loglik::T`: maximized log-likelihood.
+- `loglik_null::T`: intercept-only null log-likelihood.
+- `pseudo_r2::T`: McFadden pseudo-``R^2``.
+- `aic::T`: Akaike information criterion.
+- `bic::T`: Bayesian information criterion.
+- `sigma_u::Union{Nothing,T}`: random-effect standard deviation (`:re` only).
+- `rho::Union{Nothing,T}`: intra-panel correlation ``\\sigma_u^2 / (\\sigma_u^2 + 1)`` (`:re` only).
+- `varnames::Vector{String}`: regressor display names.
+- `method::Symbol`: estimator (`:pooled`, `:re`, or `:cre`).
+- `cov_type::Symbol`: covariance estimator identifier.
+- `converged::Bool`: optimizer convergence flag.
+- `iterations::Int`: optimizer iterations completed.
+- `n_obs::Int`: total number of observations.
+- `n_groups::Int`: number of panel entities.
+- `data::PanelData{T}`: original panel data container.
+- `depvar::String`: dependent variable display name.
 
 # References
 - Wooldridge, J. M. (2010). *Econometric Analysis of Cross Section and Panel Data*. 2nd ed. MIT Press.

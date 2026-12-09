@@ -67,6 +67,18 @@ nonempty `constraints` route each date through [`constrained_opp`](@ref);
 The revision decomposition (exact, three terms — see the file header) is
 computed from the plug-in linear operator `D_t`; with constraints active it
 describes the *unconstrained* revisions. `delta_tc = delta − pref_part`.
+
+# Keyword Arguments
+- `dates::Union{Nothing,AbstractVector{<:AbstractString}}=nothing`: optional date labels matching `forecasts`.
+- `ce_by_date::Union{Nothing,AbstractVector}=nothing`: optional per-date [`PolicyCausalEffects`](@ref) containers overriding `ce`.
+- `instrument_paths::Union{Nothing,AbstractVector}=nothing`: optional per-date announced instrument path vectors.
+- `constraints::AbstractVector{<:OPPConstraint}=OPPConstraint[]`: optional constraints routed through [`constrained_opp`](@ref) at each date.
+- `z_wedge::Union{Nothing,AbstractVector{<:AbstractVector{<:Real}}}=nothing`: optional instrument target wedges entering the quadratic loss.
+- `n_sim::Int=0`: number of resampling draws per date for uncertainty bands (`0` disables bands).
+- `levels::Union{Tuple,AbstractVector}=(0.6, 0.75, 0.9)`: band coverage levels when `n_sim > 0`.
+- `independent::Bool=true`: resample forecast and causal-effect draws independently when `n_sim > 0`.
+- `seed::Union{Integer,Nothing}=nothing`: optional RNG seed recorded in `manifest`.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for per-date simulation draws.
 """
 function opp_sequence(forecasts::AbstractVector, ce::PolicyCausalEffects{T},
                       loss::PolicyLoss{T};

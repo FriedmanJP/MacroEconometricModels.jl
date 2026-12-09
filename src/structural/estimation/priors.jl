@@ -54,6 +54,10 @@ end
 Construct a moment-matched Beta prior with mean `mean` and standard deviation
 `std` on `(lower, upper)` (generalized shifted/scaled Beta when
 `(lower, upper) != (0, 1)`).
+
+# Keyword Arguments
+- `lower::Real=0.0`: lower endpoint of the Beta support interval.
+- `upper::Real=1.0`: upper endpoint of the Beta support interval (must exceed `lower`).
 """
 function BetaMS(mean_v::Real, std_v::Real;
                 lower::Real=0.0, upper::Real=1.0)
@@ -120,8 +124,15 @@ end
 """
     InvGamma2MS(mean, std) -> InverseGamma{Float64}
 
-Construct a moment-matched type-2 inverse-gamma prior on the **variance** `σ²`,
-matching `E[σ²] = mean` and `SD[σ²] = std`.
+Construct a moment-matched type-2 inverse-gamma prior on the **variance** ``\\sigma^2``,
+matching ``\\mathbb{E}[\\sigma^2] = \\text{mean}`` and ``\\mathrm{SD}[\\sigma^2] = \\text{std}``.
+
+# Arguments
+- `mean::Real`: positive prior mean of the variance parameter.
+- `std::Real`: positive prior standard deviation of the variance parameter.
+
+# Returns
+- `InverseGamma{Float64}`: parameterized inverse-gamma distribution.
 """
 function InvGamma2MS(mean_v::Real, std_v::Real)
     m = Float64(mean_v)
@@ -139,6 +150,10 @@ end
 
 Construct a Uniform prior either from explicit `(lower, upper)` endpoints or
 moment-matched from `(mean, std)`.
+
+# Keyword Arguments
+- `mean::Real`: prior mean for the moment-matched keyword constructor.
+- `std::Real`: positive prior standard deviation for the moment-matched keyword constructor (sets half-width ``\\sqrt{3}\\,\\text{std}``).
 """
 function UniformMS(lower::Real, upper::Real)
     lo = Float64(lower)
@@ -160,10 +175,21 @@ end
 # =============================================================================
 
 """
-    JointPrior{T<:AbstractFloat, D<:MultivariateDistribution}
+    JointPrior{T<:AbstractFloat, D<:MultivariateDistribution} <: AbstractPrior
+    JointPrior(param_names, dist; lower=nothing, upper=nothing)
 
-A multivariate prior block over a named tuple/vector of structural or
-observation parameters, with optional box support `(lower, upper)`.
+A multivariate prior block over an ordered vector of structural or
+observation parameters, with optional elementwise box support `(lower, upper)`.
+
+# Fields
+- `param_names::Vector{Symbol}`: ordered names of the jointly distributed parameters.
+- `dist::D`: multivariate prior distribution (`length(dist) == length(param_names)`).
+- `lower::Vector{T}`: elementwise lower support bounds (`-Inf` when unbounded below).
+- `upper::Vector{T}`: elementwise upper support bounds (`Inf` when unbounded above).
+
+# Keyword Arguments
+- `lower::Union{Nothing,AbstractVector{<:Real}}=nothing`: optional lower support bounds (defaults to `-Inf`).
+- `upper::Union{Nothing,AbstractVector{<:Real}}=nothing`: optional upper support bounds (defaults to `Inf`).
 """
 struct JointPrior{T<:AbstractFloat, D<:MultivariateDistribution} <: AbstractPrior
     param_names::Vector{Symbol}
@@ -407,7 +433,14 @@ end
     sample_prior(rng::AbstractRNG, ps::PriorSpec{T}) -> Vector{T}
 
 Draw a single parameter vector from `ps` respecting all marginal truncations
-and multivariate joint prior blocks. Uses explicit `rng` (thread-safe).
+and multivariate joint prior blocks using an explicit, thread-safe `rng`.
+
+# Arguments
+- `rng::AbstractRNG`: random number generator used for sampling.
+- `ps::PriorSpec{T}`: prior specification combining marginal and joint prior blocks.
+
+# Returns
+- `Vector{T}`: sampled parameter vector aligned with `ps.param_names`.
 """
 function sample_prior(rng::AbstractRNG, ps::PriorSpec{T}) where {T<:AbstractFloat}
     n = length(ps.param_names)

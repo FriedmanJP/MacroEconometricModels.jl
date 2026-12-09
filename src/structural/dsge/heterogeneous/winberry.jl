@@ -522,14 +522,19 @@ end
 # =============================================================================
 
 """
-    winberry_moments(distribution, grid; n_moments=3) → (moments, mass)
+    winberry_moments(distribution, grid; n_moments=3) -> (Matrix{T}, Vector{T})
 
-Per-income-state centered moments of a Young (2010) histogram.
+Compute per-income-state centered moments of a Young (2010) histogram.
 
-`distribution` is the `n_a × n_e` stationary histogram (or its flattened
-`n_a·n_e` vector).  Returns an `n_e × n_moments` matrix whose row `j` holds
-`(m_1, m_2, …, m_n)` of the asset density *conditional* on income state `j`,
-together with the vector of income-state masses.
+# Arguments
+- `distribution::AbstractArray{T}`: `n_a × n_e` stationary histogram (or its flattened `n_a * n_e` vector).
+- `grid::HAGrid{T}`: one-asset heterogeneous-agent grid.
+
+# Keyword Arguments
+- `n_moments::Int=3`: number of moments per income state (`n_moments >= 2`; mean and central moments `2..n_moments`).
+
+# Returns
+- `(moments::Matrix{T}, mass::Vector{T})`: `n_e × n_moments` matrix whose row `j` holds `(m_1, m_2, …, m_n)` of the asset density conditional on income state `j`, together with the length-`n_e` income-state mass vector.
 """
 function winberry_moments(distribution::AbstractArray{T}, grid::HAGrid{T};
                            n_moments::Int=3) where {T<:AbstractFloat}
@@ -561,7 +566,7 @@ function winberry_moments(distribution::AbstractArray{T}, grid::HAGrid{T};
 end
 
 """
-    winberry_histogram(family::WinberryFamily, grid::HAGrid) → Vector{T}
+    winberry_histogram(family::WinberryFamily{T}, grid::HAGrid{T}; n_quad=4) -> Vector{T}
 
 Histogram representation of a fitted parametric family: the mass the family
 assigns to each `(asset, income)` node of `grid`, on the same
@@ -569,9 +574,19 @@ assigns to each `(asset, income)` node of `grid`, on the same
 
 Cell boundaries are the midpoints between adjacent asset nodes (clipped to the
 grid bounds), and each cell mass is an exact composite Gauss–Legendre integral
-of the density over its cell, so the result sums to one by construction.  This
-is what makes a parametric solution plottable and comparable, node by node,
-against a Young histogram.
+of the density over its cell, so the result sums to one by construction. This
+makes a parametric solution plottable and comparable, node by node, against a
+Young histogram.
+
+# Arguments
+- `family::WinberryFamily{T}`: fitted per-income-state parametric asset density family.
+- `grid::HAGrid{T}`: one-asset heterogeneous-agent grid.
+
+# Keyword Arguments
+- `n_quad::Int=4`: Gauss–Legendre quadrature nodes per histogram cell.
+
+# Returns
+- `Vector{T}`: normalized length-`n_a * n_e` histogram weights summing to one.
 """
 function winberry_histogram(family::WinberryFamily{T}, grid::HAGrid{T};
                              n_quad::Int=4) where {T<:AbstractFloat}

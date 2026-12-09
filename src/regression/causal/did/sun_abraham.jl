@@ -13,8 +13,8 @@ the clean control), then aggregates to event-time ATTs with period-specific coho
 weights and reports the requested window. Because the regression is joint, cohort
 coefficients carry a proper cross-cohort covariance for the aggregation SEs.
 
-# Reference
-Sun, L. & Abraham, S. (2021). *JoE* 225(2), 175-199.
+# References
+- Sun, L. & Abraham, S. (2021). *JoE* 225(2), 175-199.
 """
 
 
@@ -39,8 +39,8 @@ Internal Sun & Abraham (2021) interaction-weighted estimator.
 # Returns
 `DIDResult{T}` with interaction-weighted event-time ATTs.
 
-# Reference
-Sun, L. & Abraham, S. (2021). *JoE* 225(2), 175-199.
+# References
+- Sun, L. & Abraham, S. (2021). *JoE* 225(2), 175-199.
 """
 function _estimate_sun_abraham(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
                                 leads::Int=0, horizon::Int=5,

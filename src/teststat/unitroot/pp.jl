@@ -10,24 +10,26 @@ Phillips-Perron unit root test.
 
 
 """
-    pp_test(y; regression=:constant, bandwidth=:auto) -> PPResult
+    test_pp(y; trend=:constant, bandwidth=:auto) -> PPResult
 
 Phillips-Perron test for unit root with non-parametric correction.
 
 Tests H₀: y has a unit root against H₁: y is stationary.
 
 # Arguments
-- `y`: Time series vector
-- `regression`: :none, :constant (default), or :trend
-- `bandwidth`: Newey-West bandwidth, or :auto for automatic selection
+- `y::AbstractVector`: Time series vector
+
+# Keyword Arguments
+- `trend::Symbol=:constant`: Deterministic specification (`:none`, `:constant`, or `:trend`)
+- `bandwidth::Union{Int,Symbol}=:auto`: Newey-West bandwidth, or `:auto` for automatic selection
 
 # Returns
 `PPResult` containing test statistic (Zt), p-value, critical values, etc.
 
-# Example
+# Examples
 ```julia
 y = cumsum(randn(200))  # Random walk
-result = pp_test(y)
+result = test_pp(y)
 result.pvalue > 0.05  # Should fail to reject H₀
 ```
 

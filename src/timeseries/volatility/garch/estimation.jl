@@ -237,7 +237,7 @@ end
 # =============================================================================
 
 """
-    estimate_garch(y, p=1, q=1; method=:mle) -> GARCHModel
+    estimate_garch(y, p=1, q=1; method=:mle, dist=:normal, max_iter=1000) -> GARCHModel
 
 Estimate GARCH(p,q) model via Maximum Likelihood (Bollerslev 1986).
 
@@ -245,11 +245,15 @@ Estimate GARCH(p,q) model via Maximum Likelihood (Bollerslev 1986).
 
 # Arguments
 - `y`: Time series vector
-- `p`: GARCH order (default 1)
-- `q`: ARCH order (default 1)
-- `method`: Estimation method (currently only `:mle`)
+- `p::Int=1`: GARCH order
+- `q::Int=1`: ARCH order
 
-# Example
+# Keyword Arguments
+- `method::Symbol=:mle`: Estimation method (currently only `:mle`)
+- `dist::Symbol=:normal`: Innovation distribution (`:normal`, `:student_t`, or `:ged`)
+- `max_iter::Int=1000`: Maximum optimizer iterations
+
+# Examples
 ```julia
 model = estimate_garch(y, 1, 1)
 println("Persistence: ", persistence(model))
@@ -399,7 +403,7 @@ end
 # =============================================================================
 
 """
-    estimate_egarch(y, p=1, q=1; method=:mle) -> EGARCHModel
+    estimate_egarch(y, p=1, q=1; method=:mle, dist=:normal, max_iter=1000) -> EGARCHModel
 
 Estimate EGARCH(p,q) model via Maximum Likelihood (Nelson 1991).
 
@@ -409,11 +413,15 @@ The γ parameters capture leverage effects (typically γ < 0 for equities).
 
 # Arguments
 - `y`: Time series vector
-- `p`: GARCH order (default 1)
-- `q`: ARCH order (default 1)
-- `method`: Estimation method (currently only `:mle`)
+- `p::Int=1`: GARCH order
+- `q::Int=1`: ARCH order
 
-# Example
+# Keyword Arguments
+- `method::Symbol=:mle`: Estimation method (currently only `:mle`)
+- `dist::Symbol=:normal`: Innovation distribution (`:normal`, `:student_t`, or `:ged`)
+- `max_iter::Int=1000`: Maximum optimizer iterations
+
+# Examples
 ```julia
 model = estimate_egarch(y, 1, 1)
 println("Leverage: ", model.gamma[1])
@@ -526,7 +534,7 @@ end
 # =============================================================================
 
 """
-    estimate_gjr_garch(y, p=1, q=1; method=:mle) -> GJRGARCHModel
+    estimate_gjr_garch(y, p=1, q=1; method=:mle, dist=:normal, max_iter=1000) -> GJRGARCHModel
 
 Estimate GJR-GARCH(p,q) model via Maximum Likelihood (Glosten, Jagannathan & Runkle 1993).
 
@@ -536,11 +544,15 @@ Estimate GJR-GARCH(p,q) model via Maximum Likelihood (Glosten, Jagannathan & Run
 
 # Arguments
 - `y`: Time series vector
-- `p`: GARCH order (default 1)
-- `q`: ARCH order (default 1)
-- `method`: Estimation method (currently only `:mle`)
+- `p::Int=1`: GARCH order
+- `q::Int=1`: ARCH order
 
-# Example
+# Keyword Arguments
+- `method::Symbol=:mle`: Estimation method (currently only `:mle`)
+- `dist::Symbol=:normal`: Innovation distribution (`:normal`, `:student_t`, or `:ged`)
+- `max_iter::Int=1000`: Maximum optimizer iterations
+
+# Examples
 ```julia
 model = estimate_gjr_garch(y, 1, 1)
 println("Asymmetry: ", model.gamma[1])
@@ -720,14 +732,23 @@ _igarch_coef_from_free(params, p::Int, q::Int) =
     (mp = _igarch_unpack(params, p, q); vcat(mp[1], mp[2], mp[3], mp[4]))
 
 """
-    estimate_igarch(y, p=1, q=1; method=:mle) -> IGARCHModel
+    estimate_igarch(y, p=1, q=1; method=:mle, max_iter=1000) -> IGARCHModel
 
 Estimate an Integrated GARCH(p,q) model (Engle & Bollerslev 1986) imposing
 `Σα + Σβ = 1` exactly (persistence = 1, divergent unconditional variance). The
 `q+p` ARCH/GARCH weights are parameterized through a multinomial-logit simplex, so
 `q+p-1` weights are free.
 
-# Example
+# Arguments
+- `y`: Time series vector
+- `p::Int=1`: GARCH order (`≥ 1`)
+- `q::Int=1`: ARCH order
+
+# Keyword Arguments
+- `method::Symbol=:mle`: Estimation method (currently only `:mle`)
+- `max_iter::Int=1000`: Maximum optimizer iterations
+
+# Examples
 ```julia
 m = estimate_igarch(y, 1, 1)
 persistence(m)  # == 1.0 exactly
@@ -925,14 +946,21 @@ end
 _cgarch_coef_from_free(params) = collect(_cgarch_unpack(params))
 
 """
-    estimate_cgarch(y; method=:mle) -> CGARCHModel
+    estimate_cgarch(y; method=:mle, max_iter=1000) -> CGARCHModel
 
 Estimate a Component GARCH(1,1) model (Engle & Lee 1999) splitting conditional
 variance into a persistent long-run component `q` (reverting to `ω` with
 persistence `ρ`) and a transitory component with persistence `α+β`. Identification
 requires `ρ > α+β`, enforced during optimization.
 
-# Example
+# Arguments
+- `y`: Time series vector
+
+# Keyword Arguments
+- `method::Symbol=:mle`: Estimation method (currently only `:mle`)
+- `max_iter::Int=1000`: Maximum optimizer iterations
+
+# Examples
 ```julia
 m = estimate_cgarch(y)
 comp = component_variances(m)   # (permanent, transitory, total)
@@ -1112,7 +1140,8 @@ function _aparch_coef_from_free(params, lay::_APARCHLayout)
 end
 
 """
-    estimate_aparch(y, p=1, q=1; fix_delta=nothing, fix_gamma=nothing, method=:mle) -> APARCHModel
+    estimate_aparch(y, p=1, q=1; fix_delta=nothing, fix_gamma=nothing,
+                    method=:mle, max_iter=1500) -> APARCHModel
 
 Estimate an Asymmetric Power ARCH(p,q) model (Ding, Granger & Engle 1993):
 
@@ -1122,11 +1151,13 @@ with `δ > 0` and leverage `γᵢ ∈ (−1,1)`. Pin parameters to recover neste
 `fix_delta=2.0, fix_gamma=0.0` ≡ GARCH; `fix_delta=2.0` (γ free) ≡ GJR-GARCH;
 `fix_delta=1.0` (γ free) ≡ Zakoïan TARCH.
 
-# Keyword arguments
-- `fix_delta`: pin the power `δ` (default free)
-- `fix_gamma`: pin the leverage `γ` for all lags (default free)
+# Keyword Arguments
+- `fix_delta::Union{Nothing,Real}=nothing`: pin the power `δ` (`nothing` estimates freely)
+- `fix_gamma::Union{Nothing,Real}=nothing`: pin the leverage `γ` for all lags (`nothing` estimates freely)
+- `method::Symbol=:mle`: estimation method (currently only `:mle`)
+- `max_iter::Int=1500`: maximum optimizer iterations
 
-# Example
+# Examples
 ```julia
 m = estimate_aparch(y, 1, 1)                 # full APARCH
 g = estimate_aparch(y, 1, 1; fix_delta=2.0, fix_gamma=0.0)  # ≡ GARCH(1,1)

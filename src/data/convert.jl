@@ -200,6 +200,33 @@ test_sufficient_information(s::TimeSeriesData, x::Union{AbstractMatrix,FactorMod
 test_sufficient_information(s::TimeSeriesData, d::TimeSeriesData; kwargs...) =
     test_sufficient_information(to_matrix(s), to_matrix(d); kwargs...)
 
+"""
+    estimate_ri(build_or_prob, d::TimeSeriesData; observables=nothing, kwargs...) -> RIEstimationResult
+
+Estimate a steady-state LQG Rational Inattention model from a [`TimeSeriesData`](@ref)
+container, forwarding its numeric matrix and calendar dates to the matrix estimator.
+
+# Arguments
+- `build_or_prob`: a [`RationalInattentionProblem`](@ref) or parameter-to-problem builder function.
+- `d::TimeSeriesData`: observed time-series container.
+
+# Keyword Arguments
+- `observables=nothing`: observable variable names; inferred automatically from `d.varnames` when all match state, perceived-state, or action names of a `RationalInattentionProblem`.
+- `method::Symbol=:mle`: estimation method (`:mle` or `:bayes`).
+- `estimate_param::Symbol=:capacity`: attention parameter (`:capacity` or `:omega`).
+- `extra_params_init::AbstractVector{<:Real}=Float64[]`: initial values for additional structural parameters.
+- `extra_param_names::AbstractVector{<:AbstractString}=String[]`: display names for additional structural parameters.
+- `priors=nothing`: prior specification for `:bayes` estimation.
+- `cov_type::Symbol=:hessian`: MLE covariance estimator (`:hessian` or `:sandwich`).
+- `init_param::Union{Nothing,Real}=nothing`: optional starting value for the attention parameter.
+- `measurement_error::Union{Nothing,Real,AbstractVector{<:Real}}=nothing`: optional observation noise variance(s).
+- `n_draws::Int=1000`: posterior draws for `:bayes`.
+- `burnin::Int=250`: burn-in iterations for `:bayes`.
+- `step_scale::Real=0.1`: proposal step scale for `:bayes` RWMH.
+- `dates=nothing`: date vector (auto-populated from `d`).
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for `:bayes`.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+"""
 function estimate_ri(build_or_prob, d::TimeSeriesData; observables=nothing, kwargs...)
     obs_eff = observables
     if obs_eff === nothing && build_or_prob isa RationalInattentionProblem
@@ -271,6 +298,20 @@ estimate_dsge_var(sol_or_sys::Union{ABCDSystem,DSGESolution,PerturbationSolution
 bai_ng_q(d::TimeSeriesData, r::Int; kwargs...) =
     bai_ng_q(to_matrix(d), r; kwargs...)
 
+"""
+    amengual_watson_q(d::TimeSeriesData, r::Int; p::Int=1, standardize::Bool=true) -> AmengualWatsonResult
+
+Estimate the number of dynamic factors ``q`` in a [`TimeSeriesData`](@ref) panel via
+the Amengual–Watson (2007) residual-factor criterion.
+
+# Arguments
+- `d::TimeSeriesData`: multivariate time-series panel.
+- `r::Int`: number of static PCA factors.
+
+# Keyword Arguments
+- `p::Int=1`: number of factor lags included in the projection regression.
+- `standardize::Bool=true`: standardize series before extracting static PCA factors.
+"""
 amengual_watson_q(d::TimeSeriesData, r::Int; p::Int=1, kwargs...) =
     amengual_watson_q(to_matrix(d), r; p=p, kwargs...)
 
@@ -758,27 +799,148 @@ function _ts_extract(d::TimeSeriesData, var)
     to_vector(d, var isa Symbol ? string(var) : var)
 end
 
+"""
+    acf(d::TimeSeriesData; var=nothing, lags::Int=0, kwargs...) -> ACFResult
+
+Compute the sample autocorrelation function for a series extracted from a
+[`TimeSeriesData`](@ref) container.
+
+# Arguments
+- `d::TimeSeriesData`: input time-series container.
+
+# Keyword Arguments
+- `var=nothing`: variable name (`String` or `Symbol`) or column index to extract (defaults to the sole series when univariate).
+- `lags::Int=0`: maximum lag (`0` uses ``\\min(n - 1, \\operatorname{round}(10\\log_{10} n))``).
+- `conf_level::Real=DEFAULT_CI_MACRO`: forwarded confidence level for the white-noise band.
+"""
 acf(d::TimeSeriesData; var=nothing, lags::Int=0, kwargs...) =
     acf(_ts_extract(d, var); lags=lags, kwargs...)
 
+"""
+    pacf(d::TimeSeriesData; var=nothing, lags::Int=0, kwargs...) -> ACFResult
+
+Compute the sample partial autocorrelation function for a series extracted from a
+[`TimeSeriesData`](@ref) container.
+
+# Arguments
+- `d::TimeSeriesData`: input time-series container.
+
+# Keyword Arguments
+- `var=nothing`: variable name (`String` or `Symbol`) or column index to extract.
+- `lags::Int=0`: maximum lag (`0` selects default lag length).
+- `method::Symbol=:levinson`: forwarded PACF estimator (`:levinson` or `:ols`).
+- `conf_level::Real=DEFAULT_CI_MACRO`: forwarded confidence level for the white-noise band.
+"""
 pacf(d::TimeSeriesData; var=nothing, lags::Int=0, kwargs...) =
     pacf(_ts_extract(d, var); lags=lags, kwargs...)
 
+"""
+    acf_pacf(d::TimeSeriesData; var=nothing, lags::Int=0, kwargs...) -> ACFResult
+
+Compute both the sample ACF and PACF for a series extracted from a
+[`TimeSeriesData`](@ref) container.
+
+# Arguments
+- `d::TimeSeriesData`: input time-series container.
+
+# Keyword Arguments
+- `var=nothing`: variable name (`String` or `Symbol`) or column index to extract.
+- `lags::Int=0`: maximum lag (`0` selects default lag length).
+- `method::Symbol=:levinson`: forwarded PACF estimator (`:levinson` or `:ols`).
+- `conf_level::Real=DEFAULT_CI_MACRO`: forwarded confidence level for the white-noise band.
+"""
 acf_pacf(d::TimeSeriesData; var=nothing, lags::Int=0, kwargs...) =
     acf_pacf(_ts_extract(d, var); lags=lags, kwargs...)
 
+"""
+    ccf(d1::TimeSeriesData, d2::TimeSeriesData; var1=nothing, var2=nothing, lags::Int=0, kwargs...) -> ACFResult
+
+Compute the cross-correlation function between two series extracted from
+[`TimeSeriesData`](@ref) containers.
+
+# Arguments
+- `d1::TimeSeriesData`: first time-series container.
+- `d2::TimeSeriesData`: second time-series container.
+
+# Keyword Arguments
+- `var1=nothing`: variable name or column index to extract from `d1`.
+- `var2=nothing`: variable name or column index to extract from `d2`.
+- `lags::Int=0`: maximum lead/lag (`0` selects default lag length).
+- `conf_level::Real=DEFAULT_CI_MACRO`: forwarded confidence level for the white-noise band.
+"""
 ccf(d1::TimeSeriesData, d2::TimeSeriesData; var1=nothing, var2=nothing, lags::Int=0, kwargs...) =
     ccf(_ts_extract(d1, var1), _ts_extract(d2, var2); lags=lags, kwargs...)
 
+"""
+    spectral_density(d::TimeSeriesData; var=nothing, kwargs...) -> SpectralDensityResult
+
+Estimate the spectral density of a series extracted from a [`TimeSeriesData`](@ref)
+container.
+
+# Arguments
+- `d::TimeSeriesData`: input time-series container.
+
+# Keyword Arguments
+- `var=nothing`: variable name (`String` or `Symbol`) or column index to extract.
+- `method::Symbol=:welch`: forwarded spectral estimator (`:welch`, `:smoothed`, or `:ar`).
+"""
 spectral_density(d::TimeSeriesData; var=nothing, kwargs...) =
     spectral_density(_ts_extract(d, var); kwargs...)
 
+"""
+    periodogram(d::TimeSeriesData; var=nothing, kwargs...) -> SpectralDensityResult
+
+Compute the raw periodogram of a series extracted from a [`TimeSeriesData`](@ref)
+container.
+
+# Arguments
+- `d::TimeSeriesData`: input time-series container.
+
+# Keyword Arguments
+- `var=nothing`: variable name (`String` or `Symbol`) or column index to extract.
+- `window::Symbol=:rectangular`: forwarded data taper window.
+- `conf_level::Real=DEFAULT_CI_MACRO`: forwarded confidence level for chi-squared bands.
+"""
 periodogram(d::TimeSeriesData; var=nothing, kwargs...) =
     periodogram(_ts_extract(d, var); kwargs...)
 
+"""
+    cross_spectrum(d1::TimeSeriesData, d2::TimeSeriesData; var1=nothing, var2=nothing, kwargs...) -> CrossSpectrumResult
+
+Estimate the cross-spectral density between two series extracted from
+[`TimeSeriesData`](@ref) containers.
+
+# Arguments
+- `d1::TimeSeriesData`: first time-series container.
+- `d2::TimeSeriesData`: second time-series container.
+
+# Keyword Arguments
+- `var1=nothing`: variable name or column index to extract from `d1`.
+- `var2=nothing`: variable name or column index to extract from `d2`.
+- `window::Symbol=:hann`: forwarded Welch taper window.
+- `segment_length::Int=0`: forwarded Welch segment length.
+- `overlap::Real=0.5`: forwarded segment overlap fraction.
+"""
 cross_spectrum(d1::TimeSeriesData, d2::TimeSeriesData; var1=nothing, var2=nothing, kwargs...) =
     cross_spectrum(_ts_extract(d1, var1), _ts_extract(d2, var2); kwargs...)
 
+"""
+    coherence(d1::TimeSeriesData, d2::TimeSeriesData; var1=nothing, var2=nothing, kwargs...) -> Tuple{Vector,Vector}
+
+Compute squared coherence between two series extracted from [`TimeSeriesData`](@ref)
+containers.
+
+# Arguments
+- `d1::TimeSeriesData`: first time-series container.
+- `d2::TimeSeriesData`: second time-series container.
+
+# Keyword Arguments
+- `var1=nothing`: variable name or column index to extract from `d1`.
+- `var2=nothing`: variable name or column index to extract from `d2`.
+- `window::Symbol=:hann`: forwarded Welch taper window.
+- `segment_length::Int=0`: forwarded Welch segment length.
+- `overlap::Real=0.5`: forwarded segment overlap fraction.
+"""
 coherence(d1::TimeSeriesData, d2::TimeSeriesData; var1=nothing, var2=nothing, kwargs...) =
     coherence(_ts_extract(d1, var1), _ts_extract(d2, var2); kwargs...)
 

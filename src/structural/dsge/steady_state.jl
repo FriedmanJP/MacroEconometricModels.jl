@@ -38,13 +38,14 @@ representative-agent residuals. Specs with a known agent kind dispatch to the
 family stationary solver (`HASteadyState`, `DCEGMSolution`,
 `LifeCycleSteadyState`, `CTSteadyState` / `CTTwoAssetGE`).
 
-# Keywords
-- `initial_guess::Vector{T}` — starting point (default: ones)
-- `method::Symbol` — `:auto` (pure-Julia Dogleg-TR), `:analytical`
-- `ss_fn::Function` — for `:analytical`, a function `θ → y_ss::Vector`
-- `constraints::Vector{<:DSGEConstraint}` — variable bounds and nonlinear inequalities
-- `solver::Symbol` — `:native` (default pure-Julia Dogleg-TR; escalates to Fminbox on binding box bounds), `:optim` (Fminbox), `:nlopt` (SLSQP), `:madnlp` (built-in sparse IPM, default for nonlinear inequalities), or optional weakdeps `:nonlinearsolve` / `:ipopt` (NLP) / `:path` (MCP); auto-detected if not specified
-- `algorithm` — optional algorithm passed to chosen backend (passing a SciML `NonlinearSolve` algorithm routes to the optional `NonlinearSolve` extension)
+# Keyword Arguments
+- `initial_guess::Union{Nothing,AbstractVector}=nothing`: starting point for representative-agent steady-state search (defaults to ones when `nothing`).
+- `method::Symbol=:auto`: steady-state solution strategy (`:auto` for pure-Julia Dogleg trust-region or `:analytical`).
+- `ss_fn::Union{Nothing,Function}=nothing`: analytical steady-state callback `θ -> y_ss::Vector` used with `method=:analytical`.
+- `constraints::Vector=DSGEConstraint[]`: variable bounds and nonlinear inequalities.
+- `solver::Union{Nothing,Symbol}=nothing`: `:native` (default pure-Julia Dogleg-TR; escalates to Fminbox on binding box bounds), `:optim` (Fminbox), `:nlopt` (SLSQP), `:madnlp` (built-in sparse IPM, default for nonlinear inequalities), or optional weakdeps `:nonlinearsolve` / `:ipopt` (NLP) / `:path` (MCP); auto-detected if `nothing`.
+- `algorithm=nothing`: optional algorithm passed to chosen backend (passing a SciML `NonlinearSolve` algorithm routes to the optional `NonlinearSolve` extension).
+- `linear_solver=nothing`: optional linear solver passed to the nonlinear steady-state backend.
 """
 function compute_steady_state(spec::_CompiledSpec{T};
         initial_guess::Union{Nothing,AbstractVector}=nothing,

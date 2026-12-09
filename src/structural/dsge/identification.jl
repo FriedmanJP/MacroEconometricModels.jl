@@ -31,7 +31,7 @@ References:
 
 Result of the Iskrev (2010) local-identification rank test.
 
-Fields:
+# Fields
 - `param_names::Vector{Symbol}` — parameters checked
 - `theta::Vector{T}` — evaluation point
 - `rank::Int` — numerical rank of the moment Jacobian `J(θ)`
@@ -137,7 +137,7 @@ checking several lag horizons.
 - `spec::_CompiledSpec` — model specification
 - `param_names::Vector{Symbol}` — parameters to check
 
-# Keywords
+# Keyword Arguments
 - `theta=nothing` — evaluation point (default: the spec's current parameter values)
 - `observables::Vector{Symbol}=Symbol[]` — observed variables (default: all endogenous)
 - `n_lags::Int=2` — autocovariance lags in the moment vector
@@ -258,7 +258,7 @@ end
 
 Result of the Koop-Pesaran-Smith (2013) posterior-variance learning-rate check.
 
-Fields:
+# Fields
 - `param_names::Vector{Symbol}` — parameters checked
 - `sample_sizes::Vector{Int}` — nested subsample sizes used
 - `post_vars::Matrix{T}` — n_params × n_subsamples posterior variances
@@ -277,7 +277,7 @@ end
 
 """
     learning_rate_check(result::BayesianDSGE; fractions=[0.5, 1.0], n_draws=300,
-                        threshold=0.2, rng=Random.default_rng()) → LearningRateCheck
+                        threshold=0.2, rng=Random.default_rng(), seed=nothing) -> LearningRateCheck
 
 Koop-Pesaran-Smith (2013) identification check: for an identified parameter the
 posterior variance shrinks at the `1/T` rate, so re-estimating on nested
@@ -289,6 +289,19 @@ the stored estimation context, so the variances are comparable across sample
 sizes regardless of the original sampler. Parameters with `α < threshold` are
 flagged with a warning. This is a Monte Carlo procedure — expect noise in `α`;
 it is a screening device, not a hypothesis test.
+
+# Arguments
+- `result::BayesianDSGE{T}`: posterior estimation result carrying stored sample data.
+
+# Keyword Arguments
+- `fractions::Vector{<:Real}=[0.5, 1.0]`: nested subsample fractions in `(0, 1]` (at least two values).
+- `n_draws::Int=300`: number of SMC particles used per subsample re-estimation.
+- `threshold::Real=0.2`: minimum estimated learning-rate exponent `α` below which a parameter is flagged as weakly identified.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for subsample SMC runs.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `LearningRateCheck{T}`: subsample variances, estimated learning rates, and weak-identification flags.
 
 # References
 - Koop, G., Pesaran, M. H. & Smith, R. P. (2013). *JBES*, 31(3), 300-314.
@@ -391,7 +404,7 @@ end
 
 Per-parameter prior/posterior overlap coefficients.
 
-Fields:
+# Fields
 - `param_names::Vector{Symbol}` — parameters
 - `overlap::Vector{T}` — overlap coefficient `∫ min(π(θ), p(θ|Y)) dθ ∈ [0, 1]`
 - `flagged::Vector{Bool}` — overlap ≥ threshold (posterior ≈ prior)

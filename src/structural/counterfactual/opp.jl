@@ -212,6 +212,15 @@ running non-optimal policy prefers rejecting at the LOWER level, which
 rejects more readily (BM §5.1). Only per-dimension bands are reported — BM
 test per shock dimension and report the vector; no joint statistic is
 invented here.
+
+# Keyword Arguments
+- `instrument_path::Union{Nothing,AbstractVector{<:Pair}}=nothing`: optional announced baseline instrument paths (`Symbol => Vector`).
+- `z_wedge::Union{Nothing,AbstractVector{<:AbstractVector{<:Real}}}=nothing`: optional instrument target wedges entering the quadratic loss.
+- `independent::Bool=true`: resample `ce` and `fc` draws independently (`true`) or pair draws index-by-index (`false`).
+- `levels::Union{Tuple,AbstractVector}=(0.60, 0.75, 0.90)`: equal-tailed band coverage levels in `(0, 1)`.
+- `n_sim::Int=2000`: number of simulation draws used when `independent=true`.
+- `seed::Union{Integer,Nothing}=nothing`: optional RNG seed recorded in `manifest`.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for resampling.
 """
 function estimate_opp(fc::PolicyForecast{T}, ce::PolicyCausalEffects{T},
                       loss::PolicyLoss{T};

@@ -241,7 +241,7 @@ above the I(1) upper bound ⇒ `:cointegrated`; below the I(0) lower bound ⇒
 `:not_cointegrated`; in between ⇒ `:inconclusive`. **No p-value is defined** — the
 null distributions are non-standard functionals of Brownian motion, not `F`/`t`.
 
-# Keywords
+# Keyword Arguments
 - `case::Int=m.case` — deterministic case selecting the bounds table (defaults to the
   model's own case). Must match how the model's deterministics were specified.
 - `alpha::Real=0.05` — significance level used for the returned decision (`0.10`, `0.05`,

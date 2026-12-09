@@ -10,18 +10,21 @@ ADF unit root test with two structural breaks (Narayan & Popp 2010).
 
 
 """
-    adf_2break_test(y; model=:level, lags=:aic, max_lags=nothing, trim=0.10) -> ADF2BreakResult
+    test_adf_2break(y; trend=:level, lags=:aic, max_lags=nothing, trim=0.10, dates=nothing) -> ADF2BreakResult
 
 ADF unit root test with two structural breaks (Narayan & Popp 2010).
 
 Tests H₀: unit root with two breaks against H₁: stationary with two breaks.
 
 # Arguments
-- `y`: Time series vector
-- `model`: `:level` (level shifts only) or `:both` (level + trend shifts)
-- `lags`: Number of augmenting lags, or `:aic`/`:bic`
-- `max_lags`: Maximum lags for IC selection
-- `trim`: Trimming fraction (default 0.10)
+- `y::AbstractVector`: Time series vector
+
+# Keyword Arguments
+- `trend::Symbol=:level`: Break specification — `:level` (level shifts only) or `:both` (level + trend shifts)
+- `lags::Union{Int,Symbol}=:aic`: Number of augmenting lags, or `:aic`/`:bic`
+- `max_lags::Union{Int,Nothing}=nothing`: Maximum lags for IC selection
+- `trim::Real=0.10`: Trimming fraction for candidate break dates
+- `dates::Union{Nothing,Vector{String}}=nothing`: Optional observation date labels
 
 # Critical values
 

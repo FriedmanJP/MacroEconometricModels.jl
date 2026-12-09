@@ -16,8 +16,16 @@ Type definitions for AR, MA, ARMA, and ARIMA models.
 """
     AbstractARIMAModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
 
-Abstract supertype for all univariate ARIMA-class models, parametric on
-the floating-point element type `T`.
+Abstract supertype for all univariate ARIMA-class models, parametric on the
+floating-point element type `T`.
+
+Concrete subtypes include [`ARModel`](@ref), [`MAModel`](@ref), [`ARMAModel`](@ref),
+[`ARIMAModel`](@ref), [`SARIMAModel`](@ref), and [`ARFIMAModel`](@ref), which share
+common `StatsAPI` accessors (`coef`, `residuals`, `fitted`, `loglikelihood`, `aic`, `bic`)
+as well as [`ar_order`](@ref), [`ma_order`](@ref), and [`diff_order`](@ref).
+
+# See Also
+[`estimate_ar`](@ref), [`estimate_ma`](@ref), [`estimate_arma`](@ref), [`estimate_arima`](@ref), [`estimate_sarima`](@ref), [`estimate_arfima`](@ref)
 """
 abstract type AbstractARIMAModel{T<:AbstractFloat} <: StatsAPI.RegressionModel end
 
@@ -44,6 +52,7 @@ Autoregressive AR(p) model: yₜ = c + φ₁yₜ₋₁ + ... + φₚyₜ₋ₚ +
 - `method::Symbol`: Estimation method (:ols, :mle)
 - `converged::Bool`: Whether optimization converged
 - `iterations::Int`: Number of iterations (0 for OLS)
+- `dates::Union{Nothing,Vector{String}}`: Optional date labels aligned with `y` (`nothing` when not supplied)
 """
 struct ARModel{T<:AbstractFloat} <: AbstractARIMAModel{T}
     y::Vector{T}
@@ -96,6 +105,7 @@ Moving average MA(q) model: yₜ = c + εₜ + θ₁εₜ₋₁ + ... + θqεₜ
 - `method::Symbol`: Estimation method (:css, :mle, :css_mle)
 - `converged::Bool`: Whether optimization converged
 - `iterations::Int`: Number of iterations
+- `dates::Union{Nothing,Vector{String}}`: Optional date labels aligned with `y` (`nothing` when not supplied)
 """
 struct MAModel{T<:AbstractFloat} <: AbstractARIMAModel{T}
     y::Vector{T}
@@ -151,6 +161,7 @@ yₜ = c + φ₁yₜ₋₁ + ... + φₚyₜ₋ₚ + εₜ + θ₁εₜ₋₁ + 
 - `method::Symbol`: Estimation method (:css, :mle, :css_mle)
 - `converged::Bool`: Whether optimization converged
 - `iterations::Int`: Number of iterations
+- `dates::Union{Nothing,Vector{String}}`: Optional date labels aligned with `y` (`nothing` when not supplied)
 """
 struct ARMAModel{T<:AbstractFloat} <: AbstractARIMAModel{T}
     y::Vector{T}
@@ -210,6 +221,7 @@ The model is fit to the d-times differenced series as ARMA(p,q).
 - `method::Symbol`: Estimation method
 - `converged::Bool`: Whether optimization converged
 - `iterations::Int`: Number of iterations
+- `dates::Union{Nothing,Vector{String}}`: Optional date labels aligned with `y` (`nothing` when not supplied)
 """
 struct ARIMAModel{T<:AbstractFloat} <: AbstractARIMAModel{T}
     y::Vector{T}
@@ -281,6 +293,7 @@ forecasting.
 - `loglik::T`, `aic::T`, `bic::T`: Log-likelihood and information criteria
 - `method::Symbol`: Estimation method (`:css`, `:mle`, `:css_mle`)
 - `converged::Bool`, `iterations::Int`: Optimizer diagnostics
+- `dates::Union{Nothing,Vector{String}}`: Optional date labels aligned with `y` (`nothing` when not supplied)
 """
 struct SARIMAModel{T<:AbstractFloat} <: AbstractARIMAModel{T}
     y::Vector{T}
@@ -344,6 +357,7 @@ Forecast result from an ARIMA-class model.
 - `se::Vector{T}`: Standard errors of forecasts
 - `horizon::Int`: Forecast horizon
 - `conf_level::T`: Confidence level (e.g., 0.95)
+- `dates::Union{Nothing,Vector{String}}`: Optional date labels propagated from the estimated model (`nothing` when not supplied)
 """
 struct ARIMAForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     forecast::Vector{T}
@@ -396,21 +410,60 @@ end
 # Type Accessors
 # =============================================================================
 
-"""Return AR order p."""
+"""
+    ar_order(m::AbstractARIMAModel) -> Int
+
+Return the non-seasonal autoregressive order `p` of an ARIMA-class model (`0` for [`MAModel`](@ref)).
+
+# Arguments
+- `m::AbstractARIMAModel`: Fitted univariate AR, MA, ARMA, ARIMA, SARIMA, or ARFIMA model.
+
+# Returns
+- `Int`: Non-seasonal autoregressive lag order `p`.
+
+# See Also
+[`ma_order`](@ref), [`diff_order`](@ref)
+"""
 ar_order(m::ARModel) = m.p
 ar_order(m::MAModel) = 0
 ar_order(m::ARMAModel) = m.p
 ar_order(m::ARIMAModel) = m.p
 ar_order(m::SARIMAModel) = m.p
 
-"""Return MA order q."""
+"""
+    ma_order(m::AbstractARIMAModel) -> Int
+
+Return the non-seasonal moving-average order `q` of an ARIMA-class model (`0` for [`ARModel`](@ref)).
+
+# Arguments
+- `m::AbstractARIMAModel`: Fitted univariate AR, MA, ARMA, ARIMA, SARIMA, or ARFIMA model.
+
+# Returns
+- `Int`: Non-seasonal moving-average lag order `q`.
+
+# See Also
+[`ar_order`](@ref), [`diff_order`](@ref)
+"""
 ma_order(m::ARModel) = 0
 ma_order(m::MAModel) = m.q
 ma_order(m::ARMAModel) = m.q
 ma_order(m::ARIMAModel) = m.q
 ma_order(m::SARIMAModel) = m.q
 
-"""Return integration order d."""
+"""
+    diff_order(m::AbstractARIMAModel) -> Real
+
+Return the non-seasonal integration (differencing) order `d` of an ARIMA-class model (`0` for stationary `ARModel`, `MAModel`, and `ARMAModel`; fractional `T` for [`ARFIMAModel`](@ref)).
+
+# Arguments
+- `m::AbstractARIMAModel`: Fitted univariate AR, MA, ARMA, ARIMA, SARIMA, or ARFIMA model.
+
+# Returns
+- `Int` (or `T<:AbstractFloat` for [`ARFIMAModel`](@ref)): Non-seasonal integration order `d`.
+
+# See Also
+[`ar_order`](@ref), [`ma_order`](@ref)
+"""
 diff_order(m::ARModel) = 0
 diff_order(m::MAModel) = 0
 diff_order(m::ARMAModel) = 0
@@ -632,6 +685,7 @@ fractional integration order `d ∈ (−0.5, 0.5)`:
 - `method::Symbol`: Estimation method (`:css` or `:mle`)
 - `converged::Bool`: Whether optimization converged
 - `iterations::Int`: Number of iterations
+- `dates::Union{Nothing,Vector{String}}`: Optional date labels aligned with `y` (`nothing` when not supplied)
 """
 struct ARFIMAModel{T<:AbstractFloat} <: AbstractARIMAModel{T}
     y::Vector{T}
@@ -728,11 +782,22 @@ end
 # =============================================================================
 
 """
-    GPHResult{T} <: StatsAPI.HypothesisTest
+    GPHResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
 
-Geweke & Porter-Hudak (1983) log-periodogram estimate of the fractional integration
-order. Fields: `d`, `se`, `tstat`, `pval` (H₀: d=0), `m` (frequencies used), `n`,
-`trim`.
+Geweke & Porter-Hudak (1983) log-periodogram estimate and hypothesis test of the
+fractional integration order `d` under ``H_0: d = 0``.
+
+# Fields
+- `d::T`: Estimated fractional integration order.
+- `se::T`: Asymptotic standard error of `d`.
+- `tstat::T`: Two-sided normal z-statistic for ``H_0: d = 0``.
+- `pval::T`: Two-sided p-value for ``H_0: d = 0``.
+- `m::Int`: Number of Fourier frequencies used in the log-periodogram regression.
+- `n::Int`: Length of the input series.
+- `trim::Int`: Number of lowest Fourier frequencies trimmed.
+
+# See Also
+[`test_gph`](@ref), [`LocalWhittleResult`](@ref)
 """
 struct GPHResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
     d::T
@@ -748,11 +813,22 @@ StatsAPI.nobs(r::GPHResult) = r.n
 StatsAPI.pvalue(r::GPHResult) = r.pval
 
 """
-    LocalWhittleResult{T} <: StatsAPI.HypothesisTest
+    LocalWhittleResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
 
-Robinson (1995) local-Whittle estimate of the fractional integration order. Fields:
-`d`, `se`, `tstat`, `pval` (H₀: d=0), `m` (frequencies used), `n`, `objective`
-(minimized R(d)).
+Robinson (1995) semiparametric local Whittle estimate and hypothesis test of the
+fractional integration order `d` under ``H_0: d = 0``.
+
+# Fields
+- `d::T`: Estimated fractional integration order.
+- `se::T`: Asymptotic standard error ``1 / (2\\sqrt{m})``.
+- `tstat::T`: Two-sided normal z-statistic for ``H_0: d = 0``.
+- `pval::T`: Two-sided p-value for ``H_0: d = 0``.
+- `m::Int`: Number of Fourier frequencies used in the local Whittle objective.
+- `n::Int`: Length of the input series.
+- `objective::T`: Minimized local Whittle objective value ``R(\\hat{d})``.
+
+# See Also
+[`test_local_whittle`](@ref), [`GPHResult`](@ref)
 """
 struct LocalWhittleResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
     d::T

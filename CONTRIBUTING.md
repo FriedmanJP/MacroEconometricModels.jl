@@ -76,13 +76,20 @@ julia --project=. test/data/dgp/test_dgp_lint.jl
 
 ### Code Architecture
 
+`src/` and `test/` share an identical **11-pillar layout**: `core`, `math`, `data`,
+`timeseries`, `multivariate`, `regression`, `teststat`, `structural`, `io`, `reporting`,
+and `plotting`. Governance contracts live in [`docs/apirule.md`](docs/apirule.md),
+[`docs/docrule.md`](docs/docrule.md), [`docs/plotrule.md`](docs/plotrule.md),
+[`docs/diagnosticrule.md`](docs/diagnosticrule.md), and [`docs/testrule.md`](docs/testrule.md).
+
 Key conventions to follow when contributing:
 
-- **Include order matters**: Source files have strict dependency ordering in `MacroEconometricModels.jl` — see `CLAUDE.md` for the full chain
-- **`@float_fallback` macro**: Generates `Float64` conversion methods for `AbstractMatrix` arguments. Write manual fallbacks for `AbstractVector` inputs
-- **Optim qualification**: `Optim` is `import`ed, not `using`; always qualify calls as `Optim.optimize`, `Optim.LBFGS()`, etc.
+- **Include order matters**: Source files follow explicit dependency ordering in `src/MacroEconometricModels.jl` across the 11 pillars
+- **Zero-`[weakdeps]` core**: Every core solver must run without optional weak dependencies (`NonlinearSolve`, `JuMP`/`Ipopt`/`PATHSolver`, `XLSX`, `ZipFile`) installed
+- **Verb-first API grammar**: Use `estimate_*`, `identify_*`, `select_*`, `test_*`, `filter_*`, `dgp_*`, and `io_*`, and pure generic verbs (`irf`, `fevd`, `historical_decomposition`, `forecast`, `nowcast`, `report`, `plot_result`) for post-estimation dispatch
+- **Qualified optimization imports**: `Optim`, `NLopt`, and `ForwardDiff` are `import`ed; always qualify calls (`Optim.optimize`, `Optim.LBFGS()`, `NLopt.Opt`, `ForwardDiff.gradient`)
 - **Numerical safety**: Use `robust_inv(A)` instead of `inv(A)`, `safe_cholesky(A)` instead of `cholesky(A)`
-- **Internal helpers**: Prefix with `_` (e.g., `_unpack_arma_params`, `_numerical_hessian`)
+- **Internal helpers**: Prefix with `_` (e.g., `_unpack_arma_params`, `_numerical_hessian`) and never place helpers between a public docstring and its target definition
 - **Type parameters**: Use `T<:AbstractFloat` throughout; accept `AbstractMatrix`/`AbstractVector` in public APIs
 - **Variable naming**: Never use `eps` (shadows `Base.eps`) — use `resid` instead
 
@@ -90,15 +97,24 @@ Key conventions to follow when contributing:
 
 - Development happens on the `dev` branch
 - Pull requests target `main`
-- Always run the full test suite before submitting a PR
-- The CI pipeline runs on Ubuntu, macOS, and Windows with Julia 1.12+
+- Always run the relevant test tier and lint gates before submitting a PR
+- The CI pipeline runs on Ubuntu, macOS, and Windows with **Julia 1.13+**
 
 ### Running Documentation Locally
 
 ```bash
-julia --project=docs -e 'using Pkg; Pkg.develop(path="."); Pkg.instantiate()'
-julia --project=docs docs/make.jl
+# Mechanical docrule + AST docstring lint (zero package load, < 2 s)
+julia --project=docs docs/lint_docs.jl --strict
+julia --project=docs docs/test/test_docrule_suite.jl
+
+# Fast draft build checking @ref, @cite, and checkdocs=:exports (~35 s)
+DOCS_DRAFT=true julia -O0 --project=docs docs/make.jl
+
+# Full cached build (content-addressed build_cache.jl; < 90 s cold, < 20 s incremental)
+julia -O0 --project=docs docs/make.jl
 ```
+
+> **Note (Julia 1.13)**: If you run `Pkg.develop(path=".")` inside `docs/`, Julia 1.13 writes a machine-local `[sources]` section into `docs/Project.toml`. Revert it with `git checkout -- docs/Project.toml` before committing.
 
 ## Code of Conduct
 

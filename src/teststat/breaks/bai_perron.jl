@@ -14,7 +14,7 @@ Bai-Perron (1998, 2003) multiple structural break test.
 
 """
     test_bai_perron(y, X; max_breaks=5, trimming=0.15, criterion=:bic,
-                    conf_level=DEFAULT_CI_MACRO) -> BaiPerronResult
+                    conf_level=DEFAULT_CI_MACRO, dates=nothing) -> BaiPerronResult
 
 Bai-Perron (1998, 2003) test for multiple structural breaks in a linear regression.
 
@@ -26,16 +26,19 @@ residuals. Break number is selected by BIC or LWZ information criteria.
 # Arguments
 - `y::AbstractVector`: Dependent variable (length n)
 - `X::AbstractMatrix`: Regressor matrix (n × k)
+
+# Keyword Arguments
 - `max_breaks::Int=5`: Maximum number of breaks to consider
 - `trimming::Real=0.15`: Minimum fraction of observations per segment
 - `criterion::Symbol=:bic`: Information criterion for break selection (`:bic` or `:lwz`)
 - `conf_level::Real=DEFAULT_CI_MACRO`: Confidence level in `(0, 1)` for break-date CIs (default `0.68`)
+- `dates::Union{Nothing,Vector{String}}=nothing`: Optional observation date labels
 
 # Returns
 `BaiPerronResult{T}` containing estimated break dates, regime coefficients,
 sup-F and sequential test statistics, BIC/LWZ values, and confidence intervals.
 
-# Example
+# Examples
 ```julia
 T = 200
 X = ones(T, 1)

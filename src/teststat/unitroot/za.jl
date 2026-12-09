@@ -10,31 +10,34 @@ Zivot-Andrews unit root test with endogenous structural break.
 
 
 """
-    za_test(y; regression=:both, trim=0.15, lags=:aic, max_lags=nothing, outlier=:io) -> ZAResult
+    test_za(y; trend=:both, trim=0.15, lags=:aic, max_lags=nothing, outlier=:io, dates=nothing) -> ZAResult
 
 Zivot-Andrews test for unit root with endogenous structural break.
 
 Tests H₀: y has a unit root without break against H₁: y is stationary with break.
 
 # Arguments
-- `y`: Time series vector
-- `regression`: Type of break - :constant (intercept), :trend (slope), or :both
-- `trim`: Trimming fraction for break search (default 0.15)
-- `lags`: Number of augmenting lags, or :aic/:bic for automatic selection
-- `max_lags`: Maximum lags for selection
-- `outlier`: Outlier model - :io (innovational outlier) or :ao (additive outlier)
+- `y::AbstractVector`: Time series vector
+
+# Keyword Arguments
+- `trend::Symbol=:both`: Type of break — `:constant` (intercept), `:trend` (slope), or `:both`
+- `trim::Real=0.15`: Trimming fraction for break search
+- `lags::Union{Int,Symbol}=:aic`: Number of augmenting lags, or `:aic`/`:bic` for automatic selection
+- `max_lags::Union{Int,Nothing}=nothing`: Maximum lags for selection
+- `outlier::Symbol=:io`: Outlier model — `:io` (innovational outlier) or `:ao` (additive outlier)
+- `dates::Union{Nothing,Vector{String}}=nothing`: Optional observation date labels
 
 # Returns
 `ZAResult` containing minimum t-statistic, break point, p-value, etc.
 
-# Example
+# Examples
 ```julia
 # Series with structural break
 y = vcat(randn(100), randn(100) .+ 2)
-result = za_test(y; regression=:constant)
+result = test_za(y; trend=:constant)
 
 # Additive outlier model
-result_ao = za_test(y; regression=:constant, outlier=:ao)
+result_ao = test_za(y; trend=:constant, outlier=:ao)
 ```
 
 # References

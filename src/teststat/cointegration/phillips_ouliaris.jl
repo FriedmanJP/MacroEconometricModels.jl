@@ -20,7 +20,7 @@ static cointegrating-regression residuals, reusing the EV-12 long-run-variance t
     _po_pp_stats(resid; kernel, bandwidth) -> (zt, za, bw)
 
 Phillips–Ouliaris `Ẑ_t` and `Ẑ_α` on residuals `û_t`. Fits the AR(1) `û_t = ρ̂ û_{t-1} + ξ_t`,
-takes the short-run variance `s² = ξ'ξ/T` and the long-run variance `ω² = lrvar(ξ)` (EV-12),
+takes the short-run variance `s² = ξ'ξ/T` and the long-run variance `ω² = lrvar(ξ)`,
 and applies the Phillips (1987) / Phillips–Ouliaris (1990) semiparametric corrections
 
     Ẑ_α = T(ρ̂−1) − (ω²−s²)·T² / (2·Σ û_{t-1}²)
@@ -94,18 +94,17 @@ end
 # =============================================================================
 
 """
-    phillips_ouliaris_test(y, X; trend=:constant, kernel=:bartlett, bandwidth=:nw)
-        -> PhillipsOuliarisResult
+    test_phillips_ouliaris(y, X; trend=:constant, kernel=:bartlett, bandwidth=:auto) -> PhillipsOuliarisResult
 
 Phillips–Ouliaris (1990) residual-based test for **no cointegration** between the `I(1)`
 dependent variable `y` and `I(1)` regressors `X`. Regresses `y` on the deterministics and
 `X` (levels OLS) and applies the Phillips–Perron-style semiparametric corrections to the
 residual AR(1) root, producing the normalized-bias `Ẑ_α` and the `t`-ratio `Ẑ_t`.
 
-# Keywords
-- `trend`: deterministics — `:none`, `:constant` (default), `:trend`.
-- `kernel`: HAC kernel for the residual long-run variance (forwarded to `lrvar`).
-- `bandwidth`: `:nw` (fixed `⌊4(T/100)^{1/4}⌋`, default), `:andrews`, `:nw94`, or a number.
+# Keyword Arguments
+- `trend::Symbol=:constant`: deterministics — `:none`, `:constant`, or `:trend`.
+- `kernel::Symbol=:bartlett`: HAC kernel for the residual long-run variance (forwarded to `lrvar`).
+- `bandwidth=:auto`: `:auto`/`:nw` (fixed `⌊4(T/100)^{1/4}⌋`), `:andrews`, `:nw94`, or a number.
 
 # p-values
 - `Ẑ_t`: MacKinnon (1996/2010) cointegration response surface (`N = k+1`) — asymptotically

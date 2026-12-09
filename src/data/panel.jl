@@ -14,9 +14,9 @@ balanced/unbalanced detection, group extraction.
 # =============================================================================
 
 """
-    xtset(df::DataFrame, group_col::Symbol, time_col::Symbol;
+    xtset(df::DataFrame, group_col, time_col;
           varnames=nothing, frequency=Other, tcode=nothing,
-          cohort=nothing) -> PanelData{Float64}
+          desc="", vardesc=nothing, cohort=nothing) -> PanelData{Float64}
 
 Construct a `PanelData` container from a DataFrame (`xtset`).
 
@@ -26,14 +26,16 @@ whether the panel is balanced.
 
 # Arguments
 - `df::DataFrame` — input data
-- `group_col::Symbol` — column name identifying groups (entities)
-- `time_col::Symbol` — column name identifying time periods
+- `group_col::Union{Symbol,AbstractString}` — column name identifying groups (entities)
+- `time_col::Union{Symbol,AbstractString}` — column name identifying time periods
 
 # Keyword Arguments
-- `varnames::Union{Vector{String},Nothing}` — override variable names (default: column names)
-- `frequency::Frequency` — data frequency (default: `Other`)
-- `tcode::Union{Vector{Int},Nothing}` — transformation codes per variable
-- `cohort::Union{Symbol,Nothing}` — column name identifying treatment-cohort adoption
+- `varnames::Union{Vector{String},Nothing}=nothing` — override variable names (default: column names)
+- `frequency::Frequency=Other` — data frequency (default: `Other`)
+- `tcode::Union{Vector{Int},Nothing}=nothing` — transformation codes per variable
+- `desc::String=""` — optional dataset description
+- `vardesc::Union{Dict{String,String},Nothing}=nothing` — per-variable descriptions keyed by variable name
+- `cohort::Union{Symbol,AbstractString,Nothing}=nothing` — column name identifying treatment-cohort adoption
   periods (default: `nothing`). Stored in the same integer encoding as `time_id`
   so DiD estimators can compare `cohort_id` to `time_id` directly. Convention:
   `0` (and missing) = never-treated; every other value is an adoption period, including
@@ -229,21 +231,39 @@ PanelData(df::DataFrame, group_col::Union{Symbol,AbstractString},
 """
     isbalanced(d::PanelData) -> Bool
 
-Return `true` if all groups have the same number of observations.
+Return `true` if every entity in `d` is observed over the same set of time periods.
+
+# Arguments
+- `d::PanelData`: panel data container.
+
+# Returns
+- `Bool`: balance indicator stored in `d.balanced`.
 """
 isbalanced(d::PanelData) = d.balanced
 
 """
     groups(d::PanelData) -> Vector{String}
 
-Return the group names.
+Return the entity (group) names in panel container `d`.
+
+# Arguments
+- `d::PanelData`: panel data container.
+
+# Returns
+- `Vector{String}`: ordered group names matching `1:d.n_groups`.
 """
 groups(d::PanelData) = d.group_names
 
 """
     ngroups(d::PanelData) -> Int
 
-Return the number of groups.
+Return the number of distinct entities (groups) in panel container `d`.
+
+# Arguments
+- `d::PanelData`: panel data container.
+
+# Returns
+- `Int`: number of groups (`d.n_groups`).
 """
 ngroups(d::PanelData) = d.n_groups
 
@@ -560,9 +580,18 @@ function panel_diff(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}) whe
 end
 
 """
-    add_panel_lag(pd::PanelData{T}, var::Union{String,Symbol}, k::Int=1) -> PanelData{T}
+    add_panel_lag(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1) -> PanelData{T}
 
-Return a new PanelData with a `"lag{k}_{var}"` column appended.
+Return a new [`PanelData`](@ref) container with a within-entity `k`-period lagged column
+named `"lag{k}_{var}"` appended.
+
+# Arguments
+- `pd::PanelData{T}`: input panel data container.
+- `var::Union{Int,Symbol,AbstractString}`: column index or variable name to lag.
+- `k::Int=1`: lag order (positive integer; missing periods are filled with `NaN`).
+
+# Returns
+- `PanelData{T}`: new panel container with `pd.n_vars + 1` variables.
 """
 function add_panel_lag(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1) where {T<:AbstractFloat}
     col = _panel_varindex(pd, var)
@@ -574,7 +603,16 @@ end
 """
     add_panel_lead(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1) -> PanelData{T}
 
-Return a new PanelData with a `"lead{k}_{var}"` column appended.
+Return a new [`PanelData`](@ref) container with a within-entity `k`-period lead column
+named `"lead{k}_{var}"` appended.
+
+# Arguments
+- `pd::PanelData{T}`: input panel data container.
+- `var::Union{Int,Symbol,AbstractString}`: column index or variable name to lead.
+- `k::Int=1`: lead order (positive integer; out-of-range periods are filled with `NaN`).
+
+# Returns
+- `PanelData{T}`: new panel container with `pd.n_vars + 1` variables.
 """
 function add_panel_lead(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}, k::Int=1) where {T<:AbstractFloat}
     col = _panel_varindex(pd, var)
@@ -586,7 +624,15 @@ end
 """
     add_panel_diff(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}) -> PanelData{T}
 
-Return a new PanelData with a `"d_{var}"` column appended.
+Return a new [`PanelData`](@ref) container with a within-entity first-differenced column
+named `"d_{var}"` appended.
+
+# Arguments
+- `pd::PanelData{T}`: input panel data container.
+- `var::Union{Int,Symbol,AbstractString}`: column index or variable name to difference.
+
+# Returns
+- `PanelData{T}`: new panel container with `pd.n_vars + 1` variables.
 """
 function add_panel_diff(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}) where {T<:AbstractFloat}
     col = _panel_varindex(pd, var)
@@ -609,6 +655,14 @@ end
     balance_series(ts::TimeSeriesData; method=:dfm, r=3, p=2) -> TimeSeriesData
 
 Fill missing values (`NaN`) in a [`TimeSeriesData`](@ref) container using DFM nowcasting.
+
+# Arguments
+- `ts::TimeSeriesData`: input multivariate time-series container (returned unchanged if no `NaN` values exist).
+
+# Keyword Arguments
+- `method::Symbol=:dfm`: balancing method (currently `:dfm` dynamic factor model smoother).
+- `r::Int=3`: number of latent dynamic factors (clamped to `1:min(n_vars-1, T_obs-1)`).
+- `p::Int=2`: VAR lag order for factor dynamics (clamped to `1:(T_obs ÷ 3)`).
 
 # Examples
 ```julia

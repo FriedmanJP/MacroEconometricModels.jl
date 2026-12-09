@@ -694,17 +694,23 @@ Quantile regression fit (Koenker & Bassett 1978) at one or several quantiles.
 Every matrix field is stored with **one column per quantile**, in the order the quantiles
 were supplied.
 
-Fields:
-- `y`, `X` — data
-- `taus::Vector{T}` — the quantiles fitted
-- `beta::Matrix{T}` — `k × n_tau` coefficients
-- `vcov_mats::Vector{Matrix{T}}` — covariance per quantile
-- `stderr::Matrix{T}` — `k × n_tau` standard errors
-- `residuals`, `fitted` — `n × n_tau`
-- `objective::Vector{T}` — check-function loss at the optimum, per quantile
-- `pseudo_r2::Vector{T}` — Koenker-Machado `R¹(τ) = 1 − V̂(τ)/Ṽ(τ)`, the loss relative to
-  the intercept-only fit. It is NOT comparable to an OLS `R²`.
-- `varnames`, `se_type`, `n_obs`, `converged`
+# Fields
+- `y::Vector{T}`: dependent variable vector.
+- `X::Matrix{T}`: ``n \\times k`` regressor matrix.
+- `taus::Vector{T}`: fitted quantile levels ``\\tau \\in (0, 1)``.
+- `beta::Matrix{T}`: ``k \\times n_{\\tau}`` coefficient estimates.
+- `vcov_mats::Vector{Matrix{T}}`: covariance matrix per quantile.
+- `stderr::Matrix{T}`: ``k \\times n_{\\tau}`` standard errors.
+- `residuals::Matrix{T}`: ``n \\times n_{\\tau}`` quantile regression residuals.
+- `fitted::Matrix{T}`: ``n \\times n_{\\tau}`` fitted conditional quantiles.
+- `objective::Vector{T}`: minimized check-function loss per quantile.
+- `pseudo_r2::Vector{T}`: Koenker–Machado ``R^1(\\tau) = 1 - \\hat{V}(\\tau)/\\tilde{V}(\\tau)`` relative to the intercept-only fit (not comparable to OLS ``R^2``).
+- `varnames::Vector{String}`: regressor display names.
+- `se_type::Symbol`: covariance estimator identifier (`:iid`, `:sandwich`, or `:bootstrap`).
+- `n_obs::Int`: number of observations.
+- `converged::Vector{Bool}`: solver convergence flags per quantile.
+- `alpha::T`: significance level ``1 - \\text{conf\\_level}`` (convenience constructor keyword `alpha::Real=1 - DEFAULT_CI_MICRO`).
+- `manifest::Union{ReproManifest,Nothing}`: optional reproducibility manifest (convenience constructor keyword `manifest=nothing`).
 """
 struct QuantileRegModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     y::Vector{T}
@@ -763,8 +769,9 @@ QuantileRegModel(y::Vector{T}, X::Matrix{T}, taus::Vector{T}, beta::Matrix{T},
 # =============================================================================
 
 """
-    estimate_qreg(y, X, tau=0.5; se=:iid, solver=:ipm, varnames=nothing, n_boot=500,
-                  seed=nothing, rng=Random.default_rng(), alpha=0.10, maxiter=nothing) → QuantileRegModel
+    estimate_qreg(y, X, tau=0.5; cov_type=:iid, solver=:ipm, varnames=nothing,
+                  n_boot=500, seed=nothing, rng=Random.default_rng(),
+                  conf_level=DEFAULT_CI_MICRO, max_iter=nothing) -> QuantileRegModel
 
 Quantile regression (Koenker & Bassett 1978): estimate `β(τ)` by minimizing the
 check-function loss
@@ -784,17 +791,16 @@ the upper tail. `tau` may be a scalar or a vector; one fit is returned per quant
 - `tau` — quantile(s) in `(0, 1)`; default `0.5` (median regression, i.e. LAD)
 
 # Keyword Arguments
-- `se::Symbol = :iid` — `:iid` (Koenker sparsity, the `qreg` default), `:robust`
-  (Powell kernel sandwich), or `:boot` (xy-pair bootstrap)
-- `solver::Symbol = :ipm` — `:ipm` (Portnoy & Koenker 1997 Frisch–Newton primal–dual
+- `cov_type::Symbol=:iid` — `:iid` (Koenker sparsity), `:sandwich`
+  (Powell kernel sandwich), or `:bootstrap` (xy-pair bootstrap)
+- `solver::Symbol=:ipm` — `:ipm` (Portnoy & Koenker 1997 Frisch–Newton primal–dual
   interior-point method) or `:irls` (annealed iteratively reweighted least squares)
-- `n_boot::Int = 500` — bootstrap replications when `se = :boot`
-- `seed::Union{Integer,Nothing} = nothing` — random seed for reproducible bootstrap draws
-- `rng` — random number generator for the bootstrap
-- `alpha::Real = 0.10` — significance level (`1 - conf_level`, default `0.10` for 90% CIs)
-  used for the Hall-Sheather bandwidth, `Tables.jl` / `DataFrame(m)`, `confint(m)`, and `report(m)`
-- `maxiter::Union{Nothing,Int} = nothing` — maximum solver iterations (defaults to `60` for `:ipm`, `200` for `:irls`)
-- `varnames` — coefficient names
+- `n_boot::Int=500` — bootstrap replications when `cov_type == :bootstrap`
+- `seed::Union{Integer,Nothing}=nothing` — random seed for reproducible bootstrap draws
+- `rng=Random.default_rng()` — random number generator for the bootstrap
+- `conf_level::Real=DEFAULT_CI_MICRO` — confidence level (default `0.90`; sets `alpha = 1 - conf_level` for the Hall–Sheather bandwidth, `Tables.jl`, `confint(m)`, and `report(m)`)
+- `max_iter::Union{Nothing,Int}=nothing` — maximum solver iterations (defaults to `60` for `:ipm`, `200` for `:irls`)
+- `varnames::Union{Nothing,Vector{String}}=nothing` — coefficient names
 
 # Returns
 A [`QuantileRegModel`](@ref). `report(m)` prints one coefficient table per quantile.

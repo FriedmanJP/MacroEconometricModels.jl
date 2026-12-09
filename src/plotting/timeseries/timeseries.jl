@@ -183,15 +183,15 @@ const _TS_VIEWS = (:line, :scatter, :hist, :density, :correlations, :growth, :bi
 
 """
     plot_result(d::TimeSeriesData; view=:line, vars=nothing, ncols=0, title="",
-                save_path=nothing, shade=nothing, fit=:ols, n_bins=0, tcodes=nothing,
-                x=nothing, y=nothing, controls=nothing)
+                save_path=nothing, shade=nothing, fit=:ols, n_bins=0, bw=0,
+                n_grid=200, tcodes=nothing, x=nothing, y=nothing, controls=nothing)
 
 Multi-view plot of a time-series container. `view` selects the chart family; an
 unknown view throws an `ArgumentError` listing the valid set (plotrule C5).
 
 - `:line` (default) — one line panel per variable. The x-axis shows calendar
   labels when `dates(d)` is populated (via `set_dates!`) and integer `time_index`
-  otherwise (PLT-08). `shade=[(x0,x1), …]` draws shaded x-ranges (e.g. recession
+  otherwise. `shade=[(x0,x1), …]` draws shaded x-ranges (e.g. recession
   bands) in grey behind the series; coordinates are in `time_index` units.
 - `:scatter` — a two-variable scatter; pass `vars=[x, y]` (String, Symbol, or Int). `fit=:ols`
   overlays the least-squares line, `fit=:none` suppresses it.
@@ -207,6 +207,10 @@ unknown view throws an `ArgumentError` listing the valid set (plotrule C5).
 
 `vars` accepts variable names, symbols, or 1-based indices; bad input throws (plotrule C3).
 `save_path` also writes the HTML and returns the `PlotOutput` (plotrule C8).
+
+# Keyword Arguments
+- `bw::Real=0`: KDE bandwidth for `view=:density` (`0` selects automatic plug-in bandwidth).
+- `n_grid::Int=200`: evaluation grid size for the KDE curve in `view=:density`.
 """
 function plot_result(d::TimeSeriesData{T};
                      view::Symbol=:line,

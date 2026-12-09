@@ -55,7 +55,8 @@ function _state_control_indices(ld::LinearDSGE{T}) where {T}
 end
 
 """
-    klein(ld::LinearDSGE{T}, spec::_CompiledSpec{T}; div=1.0+1e-8) → DSGESolution{T}
+    klein(ld::LinearDSGE{T}, spec::_CompiledSpec{T}; div=1.0+1e-8,
+          cluster_tol=1e-6, sparse=:auto, f_lead=nothing) -> DSGESolution{T}
 
 Solve the linear RE model represented by `ld`/`spec` via the companion-QZ quadratic
 matrix equation, returning a `DSGESolution{T}`.
@@ -66,14 +67,17 @@ which sizes determinacy by the 2n companion pencil's stable-root count (correct 
 forward-looking, backward-looking, and mixed models).
 
 # Arguments
-- `ld`   — `LinearDSGE{T}` from `linearize(spec)`
-- `spec` — `_CompiledSpec{T}` (must have `steady_state` set)
+- `ld::LinearDSGE{T}`: linearized model matrices from `linearize(spec)`.
+- `spec::_CompiledSpec{T}`: compiled model specification (must have `steady_state` set).
 
-# Keywords
-- `div::Real=1.0+1e-8` — stable/unstable boundary for eigenvalue sorting
+# Keyword Arguments
+- `div::Real=1.0 + 1e-8`: stable/unstable boundary for eigenvalue sorting.
+- `cluster_tol::Real=1e-6`: relative tolerance for clustering eigenvalues near the unit circle.
+- `sparse::Union{Bool,Symbol}=:auto`: sparse pencil mode (`:auto`, `true`, or `false`).
+- `f_lead::Union{Nothing,AbstractMatrix{T}}=nothing`: optional precomputed lead Jacobian matrix.
 
 # Returns
-`DSGESolution{T}` with `method=:klein`; `eu=[1,1]` signals determinacy.
+- `DSGESolution{T}`: first-order solution with `method=:klein`; `eu=[1,1]` signals determinacy.
 """
 function klein(ld::LinearDSGE{T}, spec::_CompiledSpec{T};
                div::Real=1.0 + 1e-8, cluster_tol::Real=1e-6,

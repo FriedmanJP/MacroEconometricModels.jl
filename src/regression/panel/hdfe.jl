@@ -228,7 +228,8 @@ end
 # =============================================================================
 
 """
-    absorb_fe(y, X, fe_groups; tol=1e-8, maxiter=1000, accel=true)
+    absorb_fe(y, X, fe_groups; tol=default_abstol(T), max_iter=1000,
+              accel=true, drop_singletons=true)
 
 Absorb `D` high-dimensional fixed-effect dimensions from `y` and `X` by the
 **method of alternating projections** (Guimarães & Portugal 2010; Correia 2016),
@@ -247,11 +248,13 @@ the returned `X` is therefore the within-all-FE estimator.
   dense-ranked internally.
 
 # Keyword Arguments
-- `tol::Real=1e-8` — convergence tolerance on the relative movement of `[y X]`
+- `tol::Real=default_abstol(T)` — convergence tolerance on the relative movement of `[y X]`
   per iteration, measured against the norm of the column-standardized data
-- `maxiter::Int=1000` — maximum iterations (an iteration is one sweep without
+- `max_iter::Int=1000` — maximum iterations (an iteration is one sweep without
   acceleration, two with)
 - `accel::Bool=true` — Irons–Tuck (vector Aitken Δ²) extrapolation
+- `drop_singletons::Bool=true` — iteratively drop singleton observations (levels with a single
+  observation in any FE dimension) before demeaning, following Correia (2015)
 
 # Returns
 A `NamedTuple`:

@@ -15,9 +15,19 @@ Concrete type definitions for VAR models, IRF, FEVD, and priors.
 """
     VARModel{T} <: AbstractVARModel
 
-VAR model estimated via OLS.
+Reduced-form Vector Autoregression model `VAR(p)` estimated via equation-by-equation OLS.
 
-Fields: Y (data), p (lags), B (coefficients), U (residuals), Sigma (covariance), aic, bic, hqic, varnames.
+# Fields
+- `Y::Matrix{T}`: Original endogenous data matrix (`T_obs × n`).
+- `p::Int`: VAR lag order.
+- `B::Matrix{T}`: Stacked OLS coefficient matrix (`(1 + n * p) × n`), intercept in row 1 followed by lags `1:p`.
+- `U::Matrix{T}`: Reduced-form residual matrix (`(T_obs - p) × n`; also accessible as `.residuals`).
+- `Sigma::Matrix{T}`: ML residual covariance matrix ``U'U / T_{\\text{eff}}`` (`n × n`).
+- `aic::T`: Akaike information criterion.
+- `bic::T`: Bayesian (Schwarz) information criterion.
+- `hqic::T`: Hannan–Quinn information criterion.
+- `varnames::Vector{String}`: Names of the `n` endogenous variables.
+- `dates::Union{Nothing,Vector{String}}`: Optional observation date labels (length `T_obs`).
 """
 struct VARModel{T<:AbstractFloat} <: AbstractVARModel
     Y::Matrix{T}
@@ -65,16 +75,29 @@ end
 nvars(model::VARModel) = size(model.Y, 2)
 
 """
-    nlags(model::VARModel) -> Int
+    nlags(model) -> Int
 
-Number of lags ``p`` in the fitted VAR.
+Return the lag order ``p`` of a fitted VAR, VECM, FAVAR, or Local Projection model.
+
+# Arguments
+- `model`: Fitted multivariate time-series model (e.g., [`VARModel`](@ref), [`VECMModel`](@ref), [`FAVARModel`](@ref), [`LPModel`](@ref)).
+
+# Returns
+- `Int`: Lag order `p`.
 """
 nlags(model::VARModel) = model.p
 
 """
-    ncoefs(model::VARModel) -> Int
+    ncoefs(model) -> Int
 
-Number of estimated coefficients per equation, ``1 + n p`` (intercept plus ``p`` lags of ``n`` variables).
+Return the number of estimated regression coefficients per equation in a fitted VAR, VECM,
+or FAVAR model (e.g., ``1 + n p`` for a `VARModel` with intercept and ``p`` lags of ``n`` variables).
+
+# Arguments
+- `model`: Fitted multivariate model (e.g., [`VARModel`](@ref), [`VECMModel`](@ref), [`FAVARModel`](@ref)).
+
+# Returns
+- `Int`: Per-equation coefficient count.
 """
 ncoefs(model::VARModel) = 1 + nvars(model) * model.p
 
@@ -90,9 +113,18 @@ varnames(model::VARModel) = model.varnames
 """
     VARForecast{T} <: AbstractForecastResult{T}
 
-VAR model forecast with optional bootstrap confidence intervals.
+Multi-step VAR model forecast with optional bootstrap or analytic confidence intervals.
 
-Fields: forecast (h×n), ci_lower (h×n), ci_upper (h×n), horizon, ci_method, conf_level, varnames.
+# Fields
+- `forecast::Matrix{T}`: Point forecast matrix (`horizon × n`).
+- `ci_lower::Matrix{T}`: Lower confidence interval bounds (`horizon × n`).
+- `ci_upper::Matrix{T}`: Upper confidence interval bounds (`horizon × n`).
+- `horizon::Int`: Forecast horizon.
+- `ci_method::Symbol`: Confidence interval method (`:bootstrap`, `:analytic`, or `:none`).
+- `conf_level::T`: Nominal confidence interval level.
+- `varnames::Vector{String}`: Variable names.
+- `_draws::Union{Nothing,Array{T,3}}`: Optional raw bootstrap forecast draws (`n_boot × horizon × n`) retained for downstream linear mappings.
+- `dates::Union{Nothing,Vector{String}}`: Optional historical observation date labels inherited from the model.
 """
 struct VARForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     forecast::Matrix{T}
@@ -173,12 +205,19 @@ end
 """
     ImpulseResponse{T} <: AbstractImpulseResponse
 
-IRF results with optional confidence intervals.
+Frequentist impulse response function container with optional confidence or identified-set bands.
 
-Fields: values (H×n×n), ci_lower, ci_upper, horizon, variables, shocks, ci_type.
-Internal: _draws (raw bootstrap/simulation draws for correct cumulative IRF), _conf_level.
-`manifest::Union{ReproManifest,Nothing}` is set by the bootstrap path when `seed=`
-is passed; `reproduce(ir, model)` re-runs from that seed. Deterministic IRFs store `nothing`.
+# Fields
+- `values::Array{T,3}`: Point-estimate impulse responses (`horizon × n_vars × n_shocks`).
+- `ci_lower::Array{T,3}`: Lower band bounds (`horizon × n_vars × n_shocks`).
+- `ci_upper::Array{T,3}`: Upper band bounds (`horizon × n_vars × n_shocks`).
+- `horizon::Int`: Number of IRF horizons stored.
+- `variables::Vector{String}`: Response variable names.
+- `shocks::Vector{String}`: Structural shock names.
+- `ci_type::Symbol`: Band construction method (`:none`, `:bootstrap`, `:theoretical`, or `:identified_set`).
+- `_draws::Union{Nothing,Array{T,4}}`: Optional raw bootstrap or rotation draws used for cumulative IRF bands.
+- `_conf_level::T`: Nominal confidence level associated with `ci_lower`/`ci_upper`.
+- `manifest::Union{ReproManifest,Nothing}=nothing`: Optional reproducibility manifest populated by stochastic paths (also accepted as a keyword argument in the convenience constructor).
 """
 struct ImpulseResponse{T<:AbstractFloat} <: AbstractImpulseResponse
     values::Array{T,3}
@@ -210,10 +249,19 @@ ImpulseResponse{T}(values, ci_lower, ci_upper, horizon, variables, shocks, ci_ty
 """
     BayesianImpulseResponse{T} <: AbstractImpulseResponse
 
-Bayesian IRF with posterior quantiles.
+Bayesian impulse response function container storing posterior point estimates and credible bands.
 
-Fields: quantiles (H×n×n×q), point_estimate (H×n×n), horizon, variables, shocks, quantile_levels.
-Internal: _draws (raw posterior draws for correct cumulative IRF).
+# Fields
+- `quantiles::Array{T,4}`: Posterior quantile responses (`horizon × n_vars × n_shocks × n_quantiles`).
+- `point_estimate::Array{T,3}`: Posterior central tendency (`horizon × n_vars × n_shocks`).
+- `horizon::Int`: Number of IRF horizons stored.
+- `variables::Vector{String}`: Response variable names.
+- `shocks::Vector{String}`: Structural shock names.
+- `quantile_levels::Vector{T}`: Posterior quantile probabilities (e.g., `[0.16, 0.5, 0.84]`).
+- `_draws::Union{Nothing,Array{T,4}}`: Optional raw posterior draws retained for cumulative IRF bands.
+- `n_requested::Int`: Number of posterior or rotation draws requested.
+- `n_effective::Int`: Number of usable draws retained after stationarity and identification filtering.
+- `n_failed::Int`: Number of dropped draws.
 """
 struct BayesianImpulseResponse{T<:AbstractFloat} <: AbstractImpulseResponse
     quantiles::Array{T,4}
@@ -234,10 +282,18 @@ end
 # FEVD
 # =============================================================================
 
-"""FEVD results: decomposition (n×n×H), proportions, variable/shock names.
+"""
+    FEVD{T} <: AbstractFEVD
 
-`n_effective` is the number of accepted rotations used for a set-ID summary
-(`method=:sign`/`:narrative`); `0` means untracked (point-ID).
+Frequentist forecast error variance decomposition result across variables, structural shocks,
+and forecast horizons.
+
+# Fields
+- `decomposition::Array{T,3}`: Raw forecast error variance contributions (`n_vars × n_shocks × horizon`).
+- `proportions::Array{T,3}`: Variance shares (`n_vars × n_shocks × horizon`), summing to `1` across shocks for orthogonalized decompositions.
+- `variables::Vector{String}`: Response variable names.
+- `shocks::Vector{String}`: Structural shock names.
+- `n_effective::Int`: Number of accepted rotations for set-identified summaries (`method=:sign`/`:narrative`); `0` for point-identified decompositions.
 """
 struct FEVD{T<:AbstractFloat} <: AbstractFEVD
     decomposition::Array{T,3}
@@ -252,11 +308,21 @@ FEVD{T}(decomposition, proportions, variables, shocks) where {T} =
     FEVD{T}(decomposition, proportions, variables, shocks, 0)
 
 """
-Bayesian FEVD with posterior quantiles.
+    BayesianFEVD{T} <: AbstractFEVD
 
-Axis order matches [`FEVD`](@ref) / [`LPFEVD`](@ref):
-- `point_estimate`: (variable, shock, horizon)
-- `quantiles`: (variable, shock, horizon, quantile)
+Bayesian forecast error variance decomposition with posterior credible quantiles.
+Axis order matches [`FEVD`](@ref) and [`LPFEVD`](@ref).
+
+# Fields
+- `quantiles::Array{T,4}`: Posterior quantile variance shares (`n_vars × n_shocks × horizon × n_quantiles`).
+- `point_estimate::Array{T,3}`: Posterior point-estimate variance shares (`n_vars × n_shocks × horizon`).
+- `horizon::Int`: Maximum forecast horizon.
+- `variables::Vector{String}`: Response variable names.
+- `shocks::Vector{String}`: Structural shock names.
+- `quantile_levels::Vector{T}`: Posterior quantile probabilities (e.g., `[0.16, 0.5, 0.84]`).
+- `n_requested::Int`: Number of posterior or rotation draws requested.
+- `n_effective::Int`: Number of usable draws retained.
+- `n_failed::Int`: Number of dropped draws.
 """
 struct BayesianFEVD{T<:AbstractFloat} <: AbstractFEVD
     quantiles::Array{T,4}          # (variable, shock, horizon, quantile)
@@ -277,25 +343,20 @@ end
 
 """
     MinnesotaHyperparameters{T} <: AbstractPrior
+    MinnesotaHyperparameters(; tau=3.0, decay=0.5, lambda=5.0, mu=2.0, omega=1.0)
 
 Minnesota prior hyperparameters (Bańbura–Giannone–Reichlin stacked-dummy parameterization).
 
-- `tau`    — overall shrinkage, as **inverse tightness**: dummy observations are divided by `tau`,
-             so LARGER `tau` ⇒ LOOSER prior. (Opposite direction to the reference `BVAR_`'s
-             `mnprior.tight`, which multiplies.)
-- `decay`  — lag decay; higher lags shrink toward zero faster (scaling `lag^decay`).
-- `lambda` — weight on the **sum-of-coefficients** prior (shrinks toward Σₗ Aₗ = I).
-- `mu`     — weight on the **co-persistence / dummy-initial-observation** prior.
-- `omega`  — residual-covariance prior **weight**: the number of replications of the
-             `diag(σ̂)` dummy block (rounded, minimum 1 when positive). Each copy adds `n`
-             prior degrees of freedom around the same location `E[Σ] ∝ diag(σ̂²)`, so
-             LARGER `omega` ⇒ TIGHTER (more informative) residual-covariance prior —
-             opposite direction to `tau`. `omega ≤ 0` omits the covariance dummy block.
+# Fields
+- `tau::T`: Overall shrinkage as **inverse tightness**: dummy observations are divided by `tau`,
+  so larger `tau` implies a looser prior.
+- `decay::T`: Lag decay exponent; higher lags shrink toward zero faster (scaling ``\\ell^{\\text{decay}}``).
+- `lambda::T`: Weight on the **sum-of-coefficients** prior (shrinking toward ``\\sum_\\ell A_\\ell = I``).
+- `mu::T`: Weight on the **co-persistence / dummy-initial-observation** prior.
+- `omega::T`: Residual-covariance prior weight (replications of the ``\\operatorname{diag}(\\hat{\\sigma})``
+  dummy block); larger `omega` implies a tighter residual-covariance prior, while `omega <= 0` omits the block.
 
-Reference-naming caveat: in Ferroni–Canova `BVAR_`/`rfvar3`, `lambda` is
-co-persistence and `mu` is own/sum-of-coefficients — i.e. our `lambda`/`mu` roles are SWAPPED
-relative to that toolbox. The defaults `lambda=5, mu=2` reuse the reference's numeric guidance
-under our role assignment.
+Note: `lambda` governs sum-of-coefficients and `mu` governs co-persistence (default `lambda=5, mu=2`).
 """
 struct MinnesotaHyperparameters{T<:AbstractFloat} <: AbstractPrior
     tau::T
@@ -323,7 +384,7 @@ Full identified set from sign-restricted SVAR identification.
 Stores all accepted rotation matrices and corresponding IRFs, enabling
 characterization of the identified set (Baumeister & Hamilton, 2015).
 
-Fields:
+# Fields
 - `Q_draws::Vector{Matrix{T}}` — accepted rotation matrices
 - `irf_draws::Array{T,4}` — stacked IRFs (n_accepted × horizon × n × n)
 - `n_accepted::Int` — number of accepted draws

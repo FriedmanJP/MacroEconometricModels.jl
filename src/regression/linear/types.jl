@@ -47,6 +47,8 @@ Linear regression model estimated via OLS, WLS, or IV/2SLS.
 - `cragg_donald_f::Union{Nothing,T}` — Cragg-Donald weak-instrument F (IV only)
 - `kleibergen_paap_f::Union{Nothing,T}` — Kleibergen-Paap rk Wald F, robust (IV only)
 - `stock_yogo_10pct::Union{Nothing,T}` — Stock-Yogo 10% maximal-size critical value (IV only)
+- `kclass_k::Union{Nothing,T}` — k-class scalar parameter (IV k-class estimators only)
+- `kappa_hat::Union{Nothing,T}` — LIML minimum eigenvalue ``\\hat{\\kappa}`` (IV LIML/Fuller only)
 - `omitted::Vector{Bool}` — collinearity-omitted regressor flags
 - `depvar::String` — dependent variable name
 
@@ -125,6 +127,7 @@ points with `wᵢ ≈ 0` are effectively discarded.
 - `converged::Bool` — whether the IRLS M-step converged.
 - `iterations::Int` — number of IRLS iterations in the (final) M-step.
 - `depvar::String` — dependent variable name.
+- `manifest::Union{ReproManifest,Nothing}` — optional reproducibility manifest (`nothing` by default; accepted as keyword `manifest=nothing` by the convenience constructor).
 
 # References
 - Huber, P. J. (1964). *Annals of Mathematical Statistics* 35(1), 73-101.
@@ -609,7 +612,22 @@ end
 Binary probit regression model estimated via maximum likelihood (IRLS).
 
 # Fields
-Same as `LogitModel{T}`, using the standard normal CDF as the link function.
+- `y::Vector{T}` — binary dependent variable (`0`/`1`)
+- `X::Matrix{T}` — ``n \\times k`` regressor matrix
+- `beta::Vector{T}` — estimated probit slope coefficients
+- `vcov_mat::Matrix{T}` — variance-covariance matrix of `beta`
+- `residuals::Vector{T}` — deviance residuals
+- `fitted::Vector{T}` — predicted event probabilities ``\\Phi(X\\hat{\\beta})``
+- `loglik::T` — maximized log-likelihood
+- `loglik_null::T` — intercept-only null log-likelihood
+- `pseudo_r2::T` — McFadden pseudo-``R^2``
+- `aic::T` — Akaike information criterion
+- `bic::T` — Bayesian information criterion
+- `varnames::Vector{String}` — regressor names
+- `converged::Bool` — IRLS convergence indicator
+- `iterations::Int` — IRLS iterations completed
+- `cov_type::Symbol` — covariance estimator identifier
+- `depvar::String` — dependent variable name
 
 # References
 - Wooldridge, J. M. (2010). *Econometric Analysis of Cross Section and Panel Data*. 2nd ed. MIT Press.
@@ -986,11 +1004,20 @@ end
 # =============================================================================
 
 """
-    OddsRatio{T}
+    OddsRatio{T<:AbstractFloat}
 
-Odds ratios for a logit model with delta-method standard errors and log-scale confidence
-intervals. Fields mirror the former `odds_ratio` NamedTuple (`or`, `se`, `ci_lower`,
-`ci_upper`, `varnames`) plus `conf_level`, so field access is unchanged.
+Exponentiated slope ratios (odds ratios for logit models or incidence-rate ratios for
+count models) with delta-method standard errors and log-scale confidence intervals.
+
+# Fields
+- `or::Vector{T}`: exponentiated point estimates ``\\exp(\\hat{\\beta})``.
+- `se::Vector{T}`: delta-method standard errors ``\\exp(\\hat{\\beta}) \\cdot \\operatorname{SE}(\\hat{\\beta})``.
+- `ci_lower::Vector{T}`: lower confidence interval bounds on the exponentiated scale.
+- `ci_upper::Vector{T}`: upper confidence interval bounds on the exponentiated scale.
+- `varnames::Vector{String}`: regressor display names.
+- `conf_level::T`: nominal confidence level in `(0, 1)`.
+- `title::String`: table display title (`"Odds Ratios"` or `"Incidence Rate Ratios"`).
+- `ratio_label::String`: column header label (`"Odds Ratio"` or `"IRR"`).
 """
 struct OddsRatio{T<:AbstractFloat}
     or::Vector{T}

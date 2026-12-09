@@ -241,15 +241,25 @@ Three estimates are reported, and the difference between them is the point of th
 The conventional interval under-covers at the MSE-optimal bandwidth, because that bandwidth
 is deliberately large enough for the bias to matter. **Report the robust interval.**
 
-Fields:
-- `tau_conventional`, `tau_bias_corrected` — point estimates of the jump
-- `se_conventional`, `se_robust` — standard errors
-- `ci_conventional`, `ci_robust` — `(lower, upper)` at `level`
-- `pvalue_robust`, `z_robust`
-- `h`, `b` — main and pilot bandwidths
-- `n_left`, `n_right` — effective observations inside the window on each side
-- `cutoff`, `p`, `kernel`, `level`, `design` (`:sharp` or `:fuzzy`)
-- `first_stage` — the treatment jump for a fuzzy design (`nothing` when sharp)
+# Fields
+- `tau_conventional::T`: conventional local-polynomial jump estimate
+- `tau_bias_corrected::T`: bias-corrected jump estimate
+- `se_conventional::T`: conventional standard error
+- `se_robust::T`: robust bias-corrected standard error
+- `ci_conventional::Tuple{T,T}`: conventional `(lower, upper)` confidence interval at `level`
+- `ci_robust::Tuple{T,T}`: robust `(lower, upper)` confidence interval at `level`
+- `pvalue_robust::T`: two-sided robust p-value
+- `z_robust::T`: robust z-statistic
+- `h::T`: main local-polynomial bandwidth
+- `b::T`: pilot bandwidth for bias estimation
+- `n_left::Int`: effective observations inside the window below the cutoff
+- `n_right::Int`: effective observations inside the window at or above the cutoff
+- `cutoff::T`: running-variable threshold
+- `p::Int`: local polynomial order
+- `kernel::Symbol`: kernel function (`:triangular`, `:epanechnikov`, or `:uniform`)
+- `level::T`: confidence level
+- `design::Symbol`: RDD design (`:sharp` or `:fuzzy`)
+- `first_stage::Union{Nothing,T}`: treatment jump for a fuzzy design (`nothing` when sharp)
 """
 struct RDDResult{T<:AbstractFloat} <: AbstractFrequentistResult
     tau_conventional::T
@@ -278,7 +288,7 @@ end
 
 """
     estimate_rdd(y, running; cutoff=0.0, fuzzy=nothing, kernel=:triangular, p=1,
-                 h=nothing, b=nothing, level=DEFAULT_CI_MICRO) → RDDResult
+                 h=nothing, b=nothing, conf_level=DEFAULT_CI_MICRO) -> RDDResult
 
 Sharp or fuzzy regression discontinuity by local polynomial regression, with
 Calonico-Cattaneo-Titiunik (2014) robust bias-corrected inference.
@@ -302,7 +312,7 @@ ratio, the outcome jump divided by the treatment jump.
 - `kernel::Symbol = :triangular` — `:triangular`, `:epanechnikov`, or `:uniform`
 - `p::Int = 1` — polynomial order (1 = local linear, the standard choice)
 - `h`, `b` — main and pilot bandwidths; omit for the MSE-optimal plug-in
-- `level::Real = 0.90` — confidence level (`DEFAULT_CI_MICRO`)
+- `conf_level::Real=DEFAULT_CI_MICRO` — confidence level (default `0.90`)
 
 # Returns
 An [`RDDResult`](@ref). **Use `ci_robust`**, not `ci_conventional` — see the type's docstring.

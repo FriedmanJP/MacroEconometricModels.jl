@@ -63,7 +63,7 @@ operate on the split regressors.
 - `X::AbstractMatrix` — `N × k₀` distributed-lag regressors (no intercept column);
   a plain `AbstractVector` is treated as a single regressor.
 
-# Keywords
+# Keyword Arguments
 - `asymmetric=:all` — `:all` splits every column; a vector of column indices splits
   only those (symmetric columns pass through unchanged).
 - `p`, `q`, `max_p`, `max_q`, `ic`, `case` — forwarded to [`estimate_ardl`](@ref) on the
@@ -376,7 +376,8 @@ function _bootstrap_multipliers(m::NARDLModel{T}, H::Int, nreps::Int,
 end
 
 """
-    dynamic_multipliers(m::NARDLModel, H; bootstrap=true, nreps=500, level=DEFAULT_CI_MACRO,
+    dynamic_multipliers(m::NARDLModel, H; bootstrap=true, n_boot=500,
+                        conf_level=DEFAULT_CI_MACRO, seed=nothing,
                         rng=Random.default_rng()) -> NARDLMultipliers
 
 Cumulative dynamic multipliers `m⁺_{j,h}` / `m⁻_{j,h}` for `h = 0…H`: the response
@@ -385,12 +386,13 @@ partial sum, obtained by recursively iterating the estimated ARDL difference
 equation to the shock (holding everything else fixed). They converge to the
 long-run θ⁺_j / θ⁻_j.
 
-# Keywords
+# Keyword Arguments
 - `bootstrap::Bool=true` — attach pointwise percentile bands from a recursive-design
   (condition-on-`x`) residual bootstrap.
 - `n_boot::Int=500` — bootstrap replications (≥ 500 recommended).
-- `conf_level::Real=0.68` — band coverage (`DEFAULT_CI_MACRO`).
-- `rng::AbstractRNG` — RNG for the bootstrap (pass a seeded RNG for reproducibility).
+- `conf_level::Real=DEFAULT_CI_MACRO` — band coverage (default `0.68`).
+- `seed::Union{Integer,Nothing}=nothing` — optional integer seed for reproducible bootstrap draws.
+- `rng::AbstractRNG=Random.default_rng()` — RNG for the bootstrap (pass a seeded RNG for reproducibility).
 
 # References
 - Shin, Y., Yu, B. & Greenwood-Nimmo, M. (2014).

@@ -173,7 +173,7 @@ where:
 A [`QFMICResult`](@ref) containing `r_rank`, `r_IC1`, `r_IC2`, `r_IC3`, `sigma_sq`,
 `threshold_PNT`, `loss`, `IC1`, `IC2`, and `IC3`.
 
-# Example
+# Examples
 ```julia
 X = randn(200, 80)
 ic = select_qfm_factors(X, 5, 0.1; init=:quantile_svd, seed=42)

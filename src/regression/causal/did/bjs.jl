@@ -11,8 +11,8 @@ Estimates unit and time fixed effects on the untreated subsample, imputes
 counterfactual Y(0) for treated observations, and aggregates cell-level
 treatment effects to event-time ATTs with cohort-size weights.
 
-# Reference
-Borusyak, K., Jaravel, X. & Spiess, J. (2024). *REStat* 106(2), 391-401.
+# References
+- Borusyak, K., Jaravel, X. & Spiess, J. (2024). *REStat* 106(2), 391-401.
 """
 
 
@@ -49,8 +49,8 @@ Internal Borusyak-Jaravel-Spiess (2024) imputation DiD estimator.
 # Returns
 `DIDResult{T}` with event-study ATTs, SEs, CIs, and group-time ATTs.
 
-# Reference
-Borusyak, K., Jaravel, X. & Spiess, J. (2024). *REStat* 106(2), 391-401.
+# References
+- Borusyak, K., Jaravel, X. & Spiess, J. (2024). *REStat* 106(2), 391-401.
 """
 function _estimate_bjs(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
                         leads::Int=0, horizon::Int=5,

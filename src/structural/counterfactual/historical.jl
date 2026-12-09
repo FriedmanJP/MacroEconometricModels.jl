@@ -103,6 +103,14 @@ response. `m` is a `VARModel` or `BVARPosterior` (posterior mean
 coefficients; CMW condition on the full-sample estimate and vary only the
 conditioning data). `wedge_init` supplies a smoothing-penalty `z_wedge`
 vector set (losses only).
+
+# Keyword Arguments
+- `outcomes::AbstractVector{<:Pair}`: mapping from outcome symbols to data columns (`Symbol => Int` or `Symbol => String`).
+- `instruments::AbstractVector{<:Pair}=Pair{Symbol,Int}[]`: optional mapping from policy instrument symbols to data columns.
+- `H::Int=ce.H`: forecast horizon (must match `ce.H`).
+- `wedge_init::Union{Nothing,AbstractVector{<:AbstractVector{<:Real}}}=nothing`: optional initial smoothing-penalty wedge passed to `optimal_policy`.
+- `draws::Symbol=:auto`: uncertainty propagation mode (`:auto`, `:on`, or `:off`).
+- `add_back::Symbol=:forecast`: whether to add the revision back onto the pre-existing forecast (`:forecast`) or return the pure revision (`:none`).
 """
 function counterfactual_forecast(m::Union{VARModel{T},BVARPosterior{T}},
                                  data_through_tstar::AbstractMatrix{<:Real},
@@ -177,6 +185,15 @@ realized data.
 
 ZLB-era wedge adjustments are a documentation-level pattern: use
 `wedge_builder` and per-date rule wedges rather than any special-casing.
+
+# Keyword Arguments
+- `outcomes::AbstractVector{<:Pair}`: mapping from outcome symbols to data columns.
+- `instruments::AbstractVector{<:Pair}=Pair{Symbol,Int}[]`: optional mapping from policy instrument symbols to data columns.
+- `H::Int=ce.H`: forecast horizon (must match `ce.H`, with `length(t_range) <= H - 1`).
+- `dates::Union{Nothing,AbstractVector{<:AbstractString}}=nothing`: optional display date labels corresponding to `t_range`.
+- `wedge_builder::Union{Nothing,Function}=nothing`: closure `z_lag -> wedge_term::Vector` threading lagged counterfactual instrument levels for smoothing-penalty losses.
+- `draws::Symbol=:auto`: uncertainty propagation mode (`:auto`, `:on`, or `:off`).
+- `quantiles::Union{Tuple,AbstractVector}=(0.16, 0.5, 0.84)`: quantile levels computed across counterfactual path draws.
 """
 function counterfactual_history(m::Union{VARModel{T},BVARPosterior{T}},
                                 data::AbstractMatrix{<:Real},

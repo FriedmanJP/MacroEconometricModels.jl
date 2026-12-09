@@ -117,15 +117,36 @@ report(io::IO, fc::MGARCHForecast) = show(io, fc)
 """
     covariances(m::MGARCHModel) -> Array{T,3}
 
-Conditional covariance path `Hₜ` (n×n×T). `covariances(m)[:,:,t]` is the covariance at t.
+Return the estimated conditional covariance path ``H_t`` as an `n × n × T` array,
+where `covariances(m)[:, :, t]` is the symmetric positive-semidefinite covariance
+matrix at period `t`.
+
+# Arguments
+- `m::MGARCHModel`: Fitted multivariate GARCH model (`:ccc`, `:dcc`, or `:bekk`).
+
+# Returns
+- `Array{T,3}`: `n × n × T` conditional covariance trajectory.
+
+# See Also
+[`correlations`](@ref), [`variances`](@ref), [`MGARCHModel`](@ref)
 """
 covariances(m::MGARCHModel) = m.H
 
 """
     correlations(m::MGARCHModel) -> Array{T,3}
 
-Conditional correlation path `Rₜ` (n×n×T). Constant correlation models (CCC/BEKK) broadcast
-their single correlation matrix across all t.
+Return the estimated conditional correlation path ``R_t`` as an `n × n × T` array.
+Constant-correlation models (`:ccc` and `:bekk`) broadcast their constant correlation
+matrix across all `T` periods.
+
+# Arguments
+- `m::MGARCHModel`: Fitted multivariate GARCH model (`:ccc`, `:dcc`, or `:bekk`).
+
+# Returns
+- `Array{T,3}`: `n × n × T` conditional correlation trajectory.
+
+# See Also
+[`covariances`](@ref), [`variances`](@ref), [`MGARCHModel`](@ref)
 """
 function correlations(m::MGARCHModel{T}) where {T}
     Tn = size(m.H, 3)
@@ -144,8 +165,17 @@ end
 """
     variances(m::MGARCHModel) -> Matrix{T}
 
-Conditional variance series, T×n. Column `i` is the diagonal `Hₜ[i,i]` (the conditional
-variance of series `i` over time).
+Return the conditional variance trajectories as a `T × n` matrix, where column `i`
+extracts the diagonal `H_t[i, i]` for series `i` across time.
+
+# Arguments
+- `m::MGARCHModel`: Fitted multivariate GARCH model (`:ccc`, `:dcc`, or `:bekk`).
+
+# Returns
+- `Matrix{T}`: `T × n` matrix of univariate conditional variances.
+
+# See Also
+[`covariances`](@ref), [`correlations`](@ref), [`MGARCHModel`](@ref)
 """
 function variances(m::MGARCHModel{T}) where {T}
     Tn = size(m.H, 3)

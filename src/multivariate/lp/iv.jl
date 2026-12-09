@@ -80,9 +80,26 @@ end
 """
     estimate_lp_iv(Y::AbstractMatrix{T}, shock_var::Int, instruments::AbstractMatrix{T},
                    horizon::Int; lags::Int=4, response_vars::Vector{Int}=collect(1:size(Y,2)),
-                   cov_type::Symbol=:newey_west, bandwidth::Int=0) -> LPIVModel{T}
+                   cov_type::Symbol=:newey_west, bandwidth::Int=0,
+                   varnames::Vector{String}=["y1", ..., "yn"]) -> LPIVModel{T}
 
-Estimate LP with Instrumental Variables (Stock & Watson 2018) using 2SLS.
+Estimate Local Projections with Instrumental Variables (Stock & Watson 2018) via horizon-by-horizon 2SLS.
+
+# Arguments
+- `Y::AbstractMatrix{T}`: `T_obs × n` multivariate time-series matrix.
+- `shock_var::Int`: Column index of the endogenous shock variable in `Y`.
+- `instruments::AbstractMatrix{T}`: `T_obs × n_inst` external instrument matrix aligned with `Y`.
+- `horizon::Int`: Maximum impulse response horizon (`h = 0, ..., horizon`).
+
+# Keyword Arguments
+- `lags::Int=4`: Number of control lags included in both first and second stages.
+- `response_vars::Vector{Int}=collect(1:size(Y, 2))`: Column indices of response variables.
+- `cov_type::Symbol=:newey_west`: Robust covariance estimator (`:newey_west`, `:white`, or `:driscoll_kraay`).
+- `bandwidth::Int=0`: HAC lag truncation bandwidth (`0` selects horizon-aware automatic bandwidth).
+- `varnames::Vector{String}=["y1", ..., "yn"]`: Variable names for columns of `Y`.
+
+# Returns
+- `LPIVModel{T}`: Estimated LP-IV model containing 2SLS coefficients, robust covariances, and first-stage F-statistics.
 """
 function estimate_lp_iv(Y::AbstractMatrix{T}, shock_var::Int, instruments::AbstractMatrix{T},
                         horizon::Int; lags::Int=4,
@@ -165,9 +182,19 @@ estimate_lp_iv(Y::AbstractMatrix, shock_var::Int, instruments::AbstractMatrix,
     estimate_lp_iv(Float64.(Y), shock_var, Float64.(instruments), horizon; kwargs...)
 
 """
-    test_weak_instruments(model::LPIVModel{T}; threshold::T=T(10.0)) -> NamedTuple
+    test_weak_instruments(model::LPIVModel{T}; threshold::Real=10.0) -> NamedTuple
+    test_weak_instruments(F_stats::Vector{T}; threshold::Real=10.0) -> NamedTuple
 
-Test for weak instruments using Stock-Yogo rule of thumb (F > 10).
+Diagnose instrument relevance across LP-IV horizons using the Stock–Yogo first-stage F-statistic threshold.
+
+# Arguments
+- `model::LPIVModel{T}`: Estimated LP-IV model (or a vector of horizon first-stage `F_stats`).
+
+# Keyword Arguments
+- `threshold::Real=10.0`: Minimum acceptable first-stage F-statistic.
+
+# Returns
+- `NamedTuple`: `(F_stats, weak_horizons, min_F, passes_threshold, threshold)` summarizing weak-instrument horizons.
 """
 function test_weak_instruments(model::LPIVModel{T}; threshold::Real=10.0) where {T<:AbstractFloat}
     th = T(threshold)
@@ -210,7 +237,15 @@ end
 """
     test_sargan(model::LPIVModel{T}, h::Int) -> NamedTuple
 
-Sargan-Hansen J-test for overidentification at horizon h.
+Compute the Sargan–Hansen J-test for overidentifying instrument restrictions at horizon `h`
+after partialling out the included LP control regressors.
+
+# Arguments
+- `model::LPIVModel{T}`: Estimated LP-IV model with more than one excluded instrument.
+- `h::Int`: Target forecast horizon (`0 <= h <= model.horizon`).
+
+# Returns
+- `NamedTuple`: `(J_stat, p_value, df, valid)` containing the overidentification test statistic, p-value, degrees of freedom, and validity flag.
 """
 function test_sargan(model::LPIVModel{T}, h::Int) where {T<:AbstractFloat}
     n_inst = n_instruments(model)

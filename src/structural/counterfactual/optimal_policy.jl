@@ -78,6 +78,12 @@ optimality condition `Σᵢ Θ_x'W_x·x_cf (+ z-terms)`, ≈ 0 at the optimum ("
 ⊥ optimal forecasts", eq. 26). By certainty equivalence this projection on
 expected paths solves the stochastic LQ problem. Draw propagation as in
 [`counterfactual_rule`](@ref).
+
+# Keyword Arguments
+- `z_wedge::Union{Nothing,AbstractVector{<:AbstractVector{<:Real}}}=nothing`: optional smoothing-penalty linear wedge vectors (one per loss instrument).
+- `draws::Symbol=:auto`: uncertainty propagation mode (`:auto`, `:on`, or `:off`).
+- `baseline_draws::Symbol=:fixed`: how baseline draws combine with causal-effect draws (`:fixed` or `:match`).
+- `quantiles::Union{Tuple,AbstractVector}=(0.16, 0.5, 0.84)`: quantile levels computed across counterfactual draws.
 """
 function optimal_policy(base::BaselinePath{T}, ce::PolicyCausalEffects{T},
                         loss::PolicyLoss{T};
@@ -222,7 +228,10 @@ can enforce —
 
 Handing this rule to [`counterfactual_rule`](@ref) with the same
 `(base, ce)` reproduces the `optimal_policy` paths — the MW "optimal policy is
-itself a rule" circle, asserted end-to-end in the CF-23 oracle suite.
+itself a rule" circle.
+
+# Keyword Arguments
+- `z_wedge::Union{Nothing,AbstractVector{<:AbstractVector{<:Real}}}=nothing`: optional smoothing-penalty linear wedge vectors mapped into the rule's `wedge` term.
 """
 function optimal_rule(ce::PolicyCausalEffects{T}, loss::PolicyLoss{T};
                       z_wedge::Union{Nothing,AbstractVector{<:AbstractVector{<:Real}}}=nothing) where {T<:AbstractFloat}

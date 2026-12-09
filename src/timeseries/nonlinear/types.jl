@@ -37,6 +37,10 @@ fixed-regressor bootstrap of Hansen (1996), not a χ² approximation.
 - `reps::Int`: number of bootstrap replications.
 - `trim::T`: trimming fraction used for the γ grid.
 - `n_grid::Int`: number of threshold candidates searched.
+- `manifest::Union{ReproManifest,Nothing}`: optional reproducibility manifest capturing RNG seed and run settings.
+
+# Constructors
+- `HansenLinearityTest{T}(...; manifest=nothing)`: constructs a `HansenLinearityTest` with optional keyword `manifest::Union{ReproManifest,Nothing}=nothing`.
 """
 struct HansenLinearityTest{T<:AbstractFloat} <: StatsAPI.HypothesisTest
     sup_lm::T
@@ -164,6 +168,11 @@ residuals `S(γ) = SSR₁(γ) + SSR₂(γ)`. For SETAR, `q_t = y_{t−d}` and
 - `qname::String`: label of the threshold variable.
 - `trim::T`: trimming fraction.
 - `linearity::Union{Nothing,HansenLinearityTest{T}}`: linearity-test result (if run).
+- `dates::Union{Nothing,Vector{String}}`: optional date labels aligned with the effective sample (`nothing` when not supplied).
+- `manifest::Union{ReproManifest,Nothing}`: optional reproducibility manifest capturing RNG seed and run settings.
+
+# Constructors
+- `ThresholdModel{T}(...; dates=nothing, manifest=nothing)`: constructs a `ThresholdModel` with optional keywords `dates::Union{Nothing,Vector{String}}=nothing` and `manifest::Union{ReproManifest,Nothing}=nothing`.
 """
 struct ThresholdModel{T<:AbstractFloat} <: AbstractNonlinearTSModel
     y::Vector{T}
@@ -227,6 +236,10 @@ Bootstrap-simulation forecast from a SETAR [`ThresholdModel`](@ref).
 - `horizon::Int`: forecast horizon.
 - `conf_level::T`: nominal band coverage (default `0.68`, `DEFAULT_CI_MACRO`).
 - `reps::Int`: number of simulated paths.
+- `manifest::Union{ReproManifest,Nothing}`: optional reproducibility manifest capturing RNG seed and run settings.
+
+# Constructors
+- `ThresholdForecast{T}(...; manifest=nothing)`: constructs a `ThresholdForecast` with optional keyword `manifest::Union{ReproManifest,Nothing}=nothing`.
 """
 struct ThresholdForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     forecast::Vector{T}
@@ -427,6 +440,11 @@ the flat region of `G` (Teräsvirta 1994). The reported `γ̂` is the scaled slo
 - `sel_pvalues::Union{Nothing,NTuple{3,T}}`: Teräsvirta (1994) sequential-test p-values
   `(H₀₄, H₀₃, H₀₂)` when `type=:auto`, else `nothing`.
 - `converged::Bool`: NLS convergence flag.
+- `dates::Union{Nothing,Vector{String}}`: optional date labels aligned with the effective sample (`nothing` when not supplied).
+- `manifest::Union{ReproManifest,Nothing}`: optional reproducibility manifest capturing RNG seed and run settings.
+
+# Constructors
+- `STARModel{T}(...; dates=nothing, manifest=nothing)`: constructs a `STARModel` with optional keywords `dates::Union{Nothing,Vector{String}}=nothing` and `manifest::Union{ReproManifest,Nothing}=nothing`.
 """
 struct STARModel{T<:AbstractFloat} <: AbstractNonlinearTSModel
     y::Vector{T}
@@ -493,6 +511,10 @@ Bootstrap-simulation forecast from a fitted [`STARModel`](@ref).
 - `horizon::Int`: forecast horizon.
 - `conf_level::T`: nominal band coverage (default `0.68`, `DEFAULT_CI_MACRO`).
 - `reps::Int`: number of simulated paths.
+- `manifest::Union{ReproManifest,Nothing}`: optional reproducibility manifest capturing RNG seed and run settings.
+
+# Constructors
+- `STARForecast{T}(...; manifest=nothing)`: constructs a `STARForecast` with optional keyword `manifest::Union{ReproManifest,Nothing}=nothing`.
 """
 struct STARForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     forecast::Vector{T}
@@ -514,13 +536,22 @@ STARForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level, reps;
 
 Multi-step forecast of a Markov-switching model. See [`forecast`](@ref).
 
-Fields mirror [`ThresholdForecast`](@ref) — `forecast`, `ci_lower`, `ci_upper`, `se`,
-`horizon`, `conf_level`, `reps` — plus `regime_prob`, the `h × K` matrix of predicted
-regime probabilities `ξ_{t+h|t} = (P')^h ξ_{t|t}`.
-
 The `forecast` path is the **exact** conditional mean, computed analytically; the bands and
 `se` come from simulating the Gaussian-mixture predictive density, because a Markov mixture
 has no convenient closed-form quantile.
+
+# Fields
+- `forecast::Vector{T}`: exact conditional-mean forecast path (length `horizon`).
+- `ci_lower::Vector{T}`, `ci_upper::Vector{T}`: simulated lower and upper percentile bands.
+- `se::Vector{T}`: standard deviation of the simulated paths at each horizon.
+- `regime_prob::Matrix{T}`: `horizon × K` matrix of predicted regime probabilities `ξ_{t+h|t} = (P')^h ξ_{t|t}`.
+- `horizon::Int`: forecast horizon.
+- `conf_level::T`: nominal band coverage.
+- `reps::Int`: number of simulated paths.
+- `manifest::Union{ReproManifest,Nothing}`: optional reproducibility manifest capturing RNG seed and run settings.
+
+# Constructors
+- `MSForecast{T}(...; manifest=nothing)`: constructs an `MSForecast` with optional keyword `manifest::Union{ReproManifest,Nothing}=nothing`.
 """
 struct MSForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     forecast::Vector{T}
@@ -727,6 +758,12 @@ lowest-mean state.
 - `converged::Bool`, `iterations::Int`: EM/optimiser convergence flag and iteration count.
 - `xnames::Vector{String}`: regressor labels.
 - `yname::String`: dependent-variable label.
+- `fitted::Vector{T}`: regime-probability-weighted conditional mean using smoothed probabilities (`y - fitted == residuals`).
+- `fitted_filtered::Vector{T}`: real-time conditional mean weighted by filtered probabilities.
+- `dates::Union{Nothing,Vector{String}}`: optional date labels aligned with `y` (`nothing` when not supplied).
+
+# Constructors
+- `MSModel{T}(...; fitted=T[], fitted_filtered=T[], dates=nothing)`: constructs an `MSModel` with trailing keywords `fitted::Vector{T}=T[]`, `fitted_filtered::Vector{T}=T[]`, and `dates::Union{Nothing,Vector{String}}=nothing`.
 """
 struct MSModel{T<:AbstractFloat} <: AbstractNonlinearTSModel
     model_type::Symbol

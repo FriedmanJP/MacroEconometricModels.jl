@@ -363,6 +363,23 @@ where:
 
 For ``n \\ge 4``, `method=:msc_rmsc` automatically switches to Lanne & Luoto's (2021, §3.3)
 tractable sequential backward-elimination procedure.
+
+# Keyword Arguments
+- `form::Symbol=:b_model`: structural parameterization (`:b_model` or `:a_model`).
+- `weighting::Symbol=:two_step`: GMM weighting scheme (`:two_step`, `:iterated`, or `:cue`).
+- `method::Symbol=:msc_rmsc`: selection algorithm (`:msc_rmsc` or `:rmsc_seq`).
+- `kernel::Symbol=:bartlett`: HAC kernel (`:bartlett`, `:parzen`, `:qs`/`:quadratic_spectral`, `:tukey_hanning`).
+- `bandwidth=:auto`: HAC lag truncation (`:auto`, `:nw94`, `:andrews`, or non-negative `Int`).
+- `alpha::Real=0.05`: Hansen `J`-test significance level filtering MSC candidates in Stage 2.
+- `max_iter::Int=100`: maximum GMM optimization iterations per candidate evaluation.
+- `tol::Real=1e-7`: GMM optimizer convergence tolerance.
+- `n_starts::Int=5`: number of Givens-angle starting points for the anchor warm-start.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for initial starts.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+- `fixed_sym_pairs::Union{Nothing,Vector{Tuple{Int,Int}}}=nothing`: optional restricted pool of symmetric co-kurtosis pairs `(i, j)` (`i < j`).
+- `fixed_asym_pairs::Union{Nothing,Vector{Tuple{Int,Int}}}=nothing`: optional restricted pool of asymmetric co-kurtosis pairs `(i, j)` (`i ≠ j`).
+- `check_stability::Bool=true`: (`(Y, p)` method) check companion-matrix stability when fitting the auxiliary OLS VAR.
+- `varnames::Union{Nothing,Vector{String}}=nothing`: (`(Y, p)` method) optional length-`n` variable labels.
 """
 function select_gmm_moments(model::VARModel{T};
                             form::Symbol=:b_model,
@@ -662,6 +679,8 @@ Hall et al. RMSC moment selection via [`select_gmm_moments`](@ref).
 - `shock_names::Union{Nothing,Vector{String}}=nothing` — optional structural shock labels
 - `rng::AbstractRNG=Random.default_rng()` — random number generator for initial starts
 - `seed::Union{Integer,Nothing}=nothing` — optional reproducibility seed
+- `check_stability::Bool=true` — (`(Y, p)` method) check companion-matrix stability when fitting the reduced-form OLS VAR
+- `varnames::Union{Nothing,Vector{String}}=nothing` — (`(Y, p)` method) optional length-`n` variable labels
 """
 function estimate_lanne_luoto_gmm(model::VARModel{T};
                                   form::Symbol=:b_model,
@@ -1346,6 +1365,13 @@ where:
 [`mixed_svar_hypothesis`](@ref), or [`nonlinear_svar_hypothesis`](@ref), or an
 `n × n` matrix mask of target values for ``B_0`` (`NaN`/`missing` for free entries;
 `BitMatrix` for zeros), or linear matrices `(R, r)` acting on ``\\theta`` or ``\\operatorname{vec}(B_0)``.
+
+# Keyword Arguments
+- `method::Symbol=:gmm_lr`: test principle (`:gmm_lr` or `:wald`).
+- `max_iter::Int=200`: maximum constrained optimization iterations for `:gmm_lr`.
+- `tol::Real=1e-8`: convergence tolerance for constrained optimization.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
 """
 function test_svar_hypothesis(res::LanneLuotoGMMResult{T}, hyp::_SVARHypothesisSpec;
                               method::Symbol=:gmm_lr,

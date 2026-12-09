@@ -29,7 +29,7 @@ Test statistic: T·R² from regression of ε²ₜ on ε²ₜ₋₁,...,ε²ₜ�
 # Returns
 Named tuple `(statistic, pvalue, q)`.
 
-# Example
+# Examples
 ```julia
 result = test_arch_lm(randn(500), 5)
 println("p-value: ", result.pvalue)

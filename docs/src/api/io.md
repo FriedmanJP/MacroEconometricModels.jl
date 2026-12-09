@@ -1,13 +1,6 @@
-# [Input-Output Analysis API Reference](@id api_io_page)
+# [Input-Output Analysis API](@id api_io)
 
-Complete API documentation for the input-output module in **MacroEconometricModels.jl**. This catalog covers data structures, classical Leontief and Ghosh multipliers, hypothetical extraction, price models, structural decomposition, matrix balancing, network topology, environmental extensions, multi-region trade accounting, nonlinear production networks, and automated database downloaders.
-
-See the [Input-Output Analysis](@ref io_classical_env) hub for an architectural overview, and its child narrative pages:
-- [Classical Input-Output Analysis](@ref io_classical_env) — Leontief and Ghosh models, multipliers, linkages, extraction, prices, and network statistics
-- [Environmental Extensions](@ref io_classical_env) — satellite accounts, intensities, and consumption-based footprints
-- [MRIO Trade Accounting](@ref io_mrio) — vertical specialization (Hummels–Ishii–Yi) and value-added export decompositions (Koopman–Wang–Wei)
-- [Baqaee & Farhi (2019) Nonlinear Input-Output](@ref io_baqaee_farhi) — nonlinear production networks, Domar weights, and allocative efficiency wedges
-- [Downloading IO/MRIO Data](@ref io_data) — recipes and downloaders for WIOD, OECD ICIO, EXIOBASE 3, Eora26, and GLORIA
+`IOData` container, Leontief and Ghosh models, multipliers, linkages, structural decomposition analysis (SDA), hypothetical extraction, RAS/GRAS balancing, environmental footprints, multi-regional value-added trade accounting (MRIO/GVC), Baqaee–Farhi nonlinear production networks and wedges, and public MRIO downloaders/parsers. See [Classical, Regional & Environmental](@ref io_classical_env), [MRIO & GVC Accounting](@ref io_mrio), [Production Networks (Baqaee-Farhi)](@ref io_baqaee_farhi), and [Official IO Data & Balancing](@ref io_data) for theory and examples.
 
 ## Exported Public API
 
@@ -42,3 +35,7 @@ Pages   = [
 Order   = [:module, :constant, :type, :function, :macro]
 Private = false
 ```
+
+## Module-Public API
+
+All public bindings in `src/io/` are exported into `MacroEconometricModels` and documented under **Exported Public API** above.

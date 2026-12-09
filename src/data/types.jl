@@ -157,10 +157,27 @@ Container for time series data with metadata.
 
 # Constructors
 ```julia
-TimeSeriesData(data::Matrix; varnames, frequency=Other, tcode, time_index, desc, vardesc, source_refs, dates)
-TimeSeriesData(data::Vector; varname="x1", frequency=Other, desc, vardesc, source_refs, dates)
-TimeSeriesData(df::DataFrame; frequency=Other, varnames, desc, vardesc, source_refs, dates)
+TimeSeriesData(data::Matrix; varnames=nothing, frequency=Other, tcode=nothing,
+               time_index=nothing, desc="", vardesc=nothing,
+               source_refs=Symbol[], dates=nothing)
+TimeSeriesData(data::Vector; varname="x1", frequency=Other, tcode=1,
+               time_index=nothing, desc="", vardesc=nothing,
+               source_refs=Symbol[], dates=nothing)
+TimeSeriesData(df::DataFrame; frequency=Other, varnames=nothing, tcode=nothing,
+               time_index=nothing, desc="", vardesc=nothing,
+               source_refs=Symbol[], dates=nothing)
 ```
+
+# Keyword Arguments
+- `varname::String="x1"`: variable name for the univariate vector constructor.
+- `varnames::Union{Vector{String},Nothing}=nothing`: variable names for matrix or `DataFrame` constructors.
+- `frequency::Frequency=Other`: observation frequency enum value.
+- `tcode::Union{Int,Vector{Int},Nothing}=nothing`: FRED transformation code(s) in `1:7` (defaults to `1` for levels).
+- `time_index::Union{Vector{Int},Nothing}=nothing`: integer time identifiers (defaults to `1:T_obs`).
+- `desc::AbstractString=""`: dataset description.
+- `vardesc::Union{Dict{String,String},Nothing}=nothing`: per-variable descriptions keyed by variable name.
+- `source_refs::Vector{Symbol}=Symbol[]`: bibliographic citation keys.
+- `dates=nothing`: date labels (`Vector{String}`) or typed calendar dates (`Vector{Dates.Date}` / `Vector{Dates.DateTime}`).
 """
 struct TimeSeriesData{T<:AbstractFloat} <: AbstractMacroData
     data::Matrix{T}
@@ -479,47 +496,85 @@ nvars(d::PanelData) = d.n_vars
 nvars(d::CrossSectionData) = d.n_vars
 
 """
-    varnames(d::AbstractMacroData)
+    varnames(d::AbstractMacroData) -> Vector{String}
 
-Return variable names.
+Return the variable names stored in data container `d`.
+
+# Arguments
+- `d::AbstractMacroData`: a [`TimeSeriesData`](@ref), [`PanelData`](@ref), or [`CrossSectionData`](@ref) container.
+
+# Returns
+- `Vector{String}`: ordered variable names matching the columns of `d.data`.
 """
 varnames(d::AbstractMacroData) = d.varnames
 
 """
-    frequency(d::TimeSeriesData)
-    frequency(d::PanelData)
+    frequency(d::TimeSeriesData) -> Frequency
+    frequency(d::PanelData) -> Frequency
 
-Return the data frequency.
+Return the sampling [`Frequency`](@ref) metadata of container `d`.
+
+# Arguments
+- `d::Union{TimeSeriesData,PanelData}`: time-series or panel data container.
+
+# Returns
+- `Frequency`: data frequency enum value (e.g., `Quarterly`, `Monthly`, `Annual`, `Other`).
 """
 frequency(d::TimeSeriesData) = d.frequency
 frequency(d::PanelData) = d.frequency
 
 """
-    time_index(d::TimeSeriesData)
+    time_index(d::TimeSeriesData) -> Vector{Int}
 
-Return the integer time index vector.
+Return the integer time index vector of `d`.
+
+# Arguments
+- `d::TimeSeriesData`: time-series data container.
+
+# Returns
+- `Vector{Int}`: integer time identifiers of length `d.T_obs`.
 """
 time_index(d::TimeSeriesData) = d.time_index
 
 """
     dates(d::TimeSeriesData) -> Union{Vector{String},Vector{Dates.Date},Vector{Dates.DateTime}}
 
-Return the date labels or typed calendar dates vector. Returns an empty vector if no dates are set.
+Return the date labels or typed calendar dates attached to `d`.
+
+# Arguments
+- `d::TimeSeriesData`: time-series data container.
+
+# Returns
+- `Vector{String}`, `Vector{Dates.Date}`, or `Vector{Dates.DateTime}`: calendar dates of length `d.T_obs`, or an empty `String[]` if unset.
+
+# See Also
+[`with_dates`](@ref), [`set_dates!`](@ref)
 """
 dates(d::TimeSeriesData) = d.dates
 
 """
     time_labels(d::PanelData) -> Union{Vector{String},Vector{Dates.Date},Vector{Dates.DateTime},Nothing}
 
-Return the original non-integer time labels preserved by [`xtset`](@ref) (e.g., `Vector{Date}`,
-`Vector{DateTime}`, or `Vector{String}`), or `nothing` when integer time IDs were supplied.
+Return the original non-integer time labels preserved by [`xtset`](@ref).
+
+# Arguments
+- `d::PanelData`: panel data container.
+
+# Returns
+- `Vector{String}`, `Vector{Dates.Date}`, `Vector{Dates.DateTime}`, or `nothing`: original time labels when non-integer time values were supplied to [`xtset`](@ref), or `nothing` for integer time IDs.
 """
 time_labels(d::PanelData) = d.time_labels
 
 """
-    obs_id(d::CrossSectionData)
+    obs_id(d::CrossSectionData) -> Vector{Int}
 
-Return the observation identifier vector.
+Return the observation identifier vector of cross-sectional container `d`.
+
+# Arguments
+- `d::CrossSectionData`: cross-sectional data container.
+
+# Returns
+- `Vector{Int}`: integer observation identifiers of length `d.N_obs`.
 """
 obs_id(d::CrossSectionData) = d.obs_id
 
@@ -1169,9 +1224,16 @@ end
 # =============================================================================
 
 """
-    set_time_index!(d::TimeSeriesData, idx::Vector{Int})
+    set_time_index!(d::TimeSeriesData, idx::Vector{Int}) -> TimeSeriesData
 
-Set the time index for a TimeSeriesData container.
+Overwrite the integer time index of `d` in place and return `d`.
+
+# Arguments
+- `d::TimeSeriesData`: time-series data container to update.
+- `idx::Vector{Int}`: replacement integer time identifiers of length `d.T_obs`.
+
+# Throws
+- `ArgumentError`: if `length(idx) != d.T_obs`.
 """
 function set_time_index!(d::TimeSeriesData, idx::Vector{Int})
     length(idx) != d.T_obs && throw(ArgumentError("time_index length must match T_obs"))
@@ -1180,9 +1242,16 @@ function set_time_index!(d::TimeSeriesData, idx::Vector{Int})
 end
 
 """
-    set_obs_id!(d::CrossSectionData, ids::Vector{Int})
+    set_obs_id!(d::CrossSectionData, ids::Vector{Int}) -> CrossSectionData
 
-Set observation identifiers for a CrossSectionData container.
+Overwrite the observation identifiers of `d` in place and return `d`.
+
+# Arguments
+- `d::CrossSectionData`: cross-sectional data container to update.
+- `ids::Vector{Int}`: replacement integer observation identifiers of length `d.N_obs`.
+
+# Throws
+- `ArgumentError`: if `length(ids) != d.N_obs`.
 """
 function set_obs_id!(d::CrossSectionData, ids::Vector{Int})
     length(ids) != d.N_obs && throw(ArgumentError("obs_id length must match N_obs"))

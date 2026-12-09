@@ -67,7 +67,8 @@ end
 
 """
     estimate_heckman(y, X, d, Z; method=:two_step, outcome_names=nothing,
-                     select_names=nothing, maxiter=1000, tol=1e-10) -> HeckmanModel{T}
+                     select_names=nothing, max_iter=1000,
+                     tol=default_abstol(T), depvar="y") -> HeckmanModel{T}
 
 Estimate a Heckman (1979) sample-selection model. `y` is the (full-length) outcome, observed
 only where the binary selection indicator `d == 1` (entries of `y` for `d == 0` are ignored and
@@ -77,10 +78,13 @@ should contain at least one regressor excluded from `X` (an exclusion restrictio
 entirely in the column space of `X`, identification rests solely on the nonlinearity of the
 Mills ratio and a warning is emitted.
 
-`method`:
-  * `:two_step` (default) — Heckit: probit selection (`estimate_probit`) → inverse-Mills-augmented
-    OLS, with the Greene corrected two-step covariance.
-  * `:mle` — full-information bivariate-normal ML, started at the two-step estimates.
+# Keyword Arguments
+- `method::Symbol=:two_step`: `:two_step` (Heckit: probit selection followed by inverse-Mills-augmented OLS with Greene-corrected covariance) or `:mle` (full-information bivariate-normal ML started at the two-step estimates).
+- `outcome_names::Union{Nothing,Vector{String}}=nothing`: display names for outcome-equation regressors `X`.
+- `select_names::Union{Nothing,Vector{String}}=nothing`: display names for selection-equation regressors `Z`.
+- `max_iter::Int=1000`: maximum optimizer iterations for `:mle`.
+- `tol::Real=default_abstol(T)`: convergence tolerance for `:mle`.
+- `depvar::String="y"`: dependent variable display name.
 
 # Examples
 ```julia

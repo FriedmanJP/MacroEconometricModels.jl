@@ -105,29 +105,27 @@ end
 # =============================================================================
 
 """
-    westerlund_test(pd::PanelData, y::Symbol, xs::Symbol...; trend=:constant,
-                    lags=1, leads=0, lrwindow=2, bootstrap=0, seed=20240716)
-        -> WesterlundResult
+    test_westerlund(pd::PanelData, y, xs...; trend=:constant,
+                    lags=1, leads=0, bandwidth=2, n_boot=0,
+                    seed=nothing, rng=Random.default_rng()) -> WesterlundResult
 
 Westerlund (2007) ECM panel cointegration test. Estimates a per-unit
 error-correction model of `Δy` and reports the four statistics `Gt`, `Ga`, `Pt`,
 `Pa` (H0: no cointegration).
 
 # Keyword Arguments
-- `trend`: `:none`, `:constant` (default, an intercept), or `:trend`
-  (intercept + linear trend) in the ECM.
-- `lags`: short-run lag order `p` (default 1).
-- `leads`: short-run lead order `q` of `Δx` (default 0).
-- `lrwindow`: Bartlett window for the long-run variances (default 2).
-- `bootstrap`: if `> 0`, number of seeded bootstrap replications for
-  CSD-robust p-values (stored alongside the asymptotic ones); `0` (default)
-  skips the bootstrap.
-- `seed`: RNG seed for the bootstrap (stored in the result for reproducibility).
+- `trend::Symbol=:constant`: Deterministic specification (`:none`, `:constant`, or `:trend`) in the ECM.
+- `lags::Int=1`: Short-run lag order `p`.
+- `leads::Int=0`: Short-run lead order `q` of `Δx`.
+- `bandwidth::Int=2`: Bartlett window for the long-run variances.
+- `n_boot::Int=0`: Number of seeded bootstrap replications for CSD-robust p-values (stored alongside the asymptotic ones); `0` skips the bootstrap.
+- `seed::Union{Integer,Nothing}=nothing`: Optional RNG seed for reproducible bootstrap draws.
+- `rng::Random.AbstractRNG=Random.default_rng()`: Random number generator used when `seed === nothing`.
 
-# Example
+# Examples
 ```julia
 pd = xtset(df, :country, :year)
-res = westerlund_test(pd, :lny, :lnx; trend=:constant, lags=1, leads=0)
+res = test_westerlund(pd, :lny, :lnx; trend=:constant, lags=1, leads=0)
 res.pvalues                 # asymptotic (Gt, Ga, Pt, Pa)
 ```
 

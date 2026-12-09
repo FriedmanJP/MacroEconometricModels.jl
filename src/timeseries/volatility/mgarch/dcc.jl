@@ -105,7 +105,7 @@ _dcc_neg_corr_loglik(ab, z, Qbar, correction) = -sum(_dcc_corr_contribs(ab, z, Q
 # =============================================================================
 
 """
-    estimate_dcc(Y; p=1, q=1, correction=:none) -> MGARCHModel
+    estimate_dcc(Y, p=1, q=1; correction=:none, max_iter=2000) -> MGARCHModel
 
 Dynamic Conditional Correlation GARCH (Engle 2002) via two-step QMLE.
 
@@ -120,18 +120,22 @@ the correlation quasi-likelihood
 subject to `a,b ≥ 0` and `a+b < 1` (enforced by a logit-simplex reparametrization). The
 margins are held fixed inside the `(a,b)` objective — they are NOT re-estimated.
 
-`correction`:
-- `:none` (default) — standard DCC (Engle 2002).
-- `:aielli` — cDCC (Aielli 2013), replacing `zₜz'ₜ` with `q*ₜq*'ₜ`,
-  `q*ₜ = diag(Qₜ)^{1/2} zₜ`, which removes the standard-DCC intercept-targeting bias.
-  (Targeting still uses the sample `Q̄` of `z`; the exact Aielli fixed-point targeting is a
-  documented refinement — see `estimate_dcc` notes.)
+# Arguments
+- `Y::AbstractMatrix`: `T × n` matrix of return series.
+- `p::Int=1`, `q::Int=1`: GARCH / ARCH orders for every univariate margin.
 
-Returns an [`MGARCHModel`](@ref) with `kind = :dcc`, a time-varying `R::Array{T,3}`, and
-the second-stage QML sandwich covariance of `(a,b)` cached in `param_vcov`. Setting
-`a = b = 0` reduces the model exactly to CCC.
+# Keyword Arguments
+- `correction::Symbol=:none`: `:none` for standard DCC (Engle 2002), or `:aielli` for
+  cDCC (Aielli 2013), replacing `zₜz'ₜ` with `q*ₜq*'ₜ`, `q*ₜ = diag(Qₜ)^{1/2} zₜ`, which
+  removes the standard-DCC intercept-targeting bias.
+- `max_iter::Int=2000`: Maximum optimizer iterations per Nelder-Mead stage.
 
-# Example
+# Returns
+- [`MGARCHModel`](@ref) with `kind = :dcc`, a time-varying `R::Array{T,3}`, and
+  the second-stage QML sandwich covariance of `(a,b)` cached in `param_vcov`. Setting
+  `a = b = 0` reduces the model exactly to CCC.
+
+# Examples
 ```julia
 m = estimate_dcc(Y)
 a, b = coef(m)

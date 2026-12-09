@@ -38,16 +38,28 @@ const DEFAULT_CI_MICRO = 0.90
 """
     DEFAULT_QUANTILES_MACRO = [0.16, 0.5, 0.84]
 
-Default `[lower, median, upper]` credible-band quantiles corresponding to
-[`DEFAULT_CI_MACRO`](@ref) (`68%`).
+Default `[lower, median, upper]` credible-band quantiles corresponding to the
+symmetric `68%` interval coverage in [`DEFAULT_CI_MACRO`](@ref).
+
+Used as the default quantile grid for Bayesian VAR, DSGE, impulse response,
+forecast error variance decomposition, and historical decomposition summaries.
+
+# See Also
+[`DEFAULT_CI_MACRO`](@ref), [`DEFAULT_QUANTILES_MICRO`](@ref), [`default_ci_level`](@ref)
 """
 const DEFAULT_QUANTILES_MACRO = [0.16, 0.5, 0.84]
 
 """
     DEFAULT_QUANTILES_MICRO = [0.05, 0.5, 0.95]
 
-Default `[lower, median, upper]` quantiles corresponding to
-[`DEFAULT_CI_MICRO`](@ref) (`90%`).
+Default `[lower, median, upper]` quantiles corresponding to the symmetric `90%`
+confidence interval coverage in [`DEFAULT_CI_MICRO`](@ref).
+
+Used as the default quantile grid for microeconometric, cross-sectional,
+discrete-choice, count, quantile, panel, and non-LP DiD reporting workflows.
+
+# See Also
+[`DEFAULT_CI_MICRO`](@ref), [`DEFAULT_QUANTILES_MACRO`](@ref), [`default_ci_level`](@ref)
 """
 const DEFAULT_QUANTILES_MICRO = [0.05, 0.5, 0.95]
 

@@ -63,15 +63,28 @@ abstract type AbstractStochasticProcess end
 """
     AbstractGrid
 
-Abstract supertype for state-space discretization grids (double-exponential,
-power-spaced, Chebyshev, Smolyak, adaptive, or external grids).
+Abstract supertype for state-space discretization grids used in heterogeneous-agent
+and dynamic-programming blocks.
+
+Built-in concrete subtypes include [`DoubleExpGrid`](@ref), [`GeometricGrid`](@ref),
+[`UniformGrid`](@ref), and [`PowerGrid`](@ref); custom subtypes implement
+[`build_grid`](@ref) to plug into [`@agent`](@ref) specifications.
+
+# See Also
+[`build_grid`](@ref), [`DoubleExpGrid`](@ref), [`GeometricGrid`](@ref), [`UniformGrid`](@ref), [`PowerGrid`](@ref)
 """
 abstract type AbstractGrid end
 
 """
     AbstractSolver
 
-Abstract supertype for structural model equilibrium and dynamics solvers.
+Abstract supertype for structural model equilibrium, policy, and dynamics solvers.
+
+Concrete solver descriptor types configure agent-level or economy-wide solution
+algorithms passed to `solve` and related structural entry points.
+
+# See Also
+[`EGM`](@ref), [`SSJ`](@ref), [`Perturbation`](@ref), [`Projection`](@ref), [`VFI`](@ref)
 """
 abstract type AbstractSolver end
 
@@ -79,6 +92,12 @@ abstract type AbstractSolver end
     AbstractEstimator
 
 Abstract supertype for structural model estimation algorithms.
+
+Concrete estimator types define objective, likelihood, or moment-matching
+configurations for structural economies compiled through the DSL pipeline.
+
+# See Also
+[`AbstractSolver`](@ref), [`Economy`](@ref)
 """
 abstract type AbstractEstimator end
 
@@ -87,6 +106,13 @@ abstract type AbstractEstimator end
 
 Abstract supertype for composable compiler passes transforming [`EconomyIR`](@ref)
 during [`compile`](@ref).
+
+Built-in passes are assembled by [`default_passes`](@ref) and execute sequentially
+to validate ports, lift expectations, transform log-scaled variables, augment
+lags/leads, and compute structural sparsity.
+
+# See Also
+[`compile`](@ref), [`default_passes`](@ref), [`EconomyIR`](@ref)
 """
 abstract type AbstractIRPass end
 
@@ -98,77 +124,155 @@ abstract type AbstractIRPass end
     AbstractBlockCapability
 
 Abstract supertype for capability traits advertised by [`block_capabilities`](@ref).
+
+Solvers and compiler passes query traits via [`has_capability`](@ref) to select
+compatible equilibrium, transition, and Jacobian algorithms without hard-coding
+concrete block types.
+
+# See Also
+[`block_capabilities`](@ref), [`has_capability`](@ref), [`AbstractBlock`](@ref)
 """
 abstract type AbstractBlockCapability end
 
 """
     HasFlatResiduals <: AbstractBlockCapability
 
-Block exposes flat algebraic residual equations `F(y_t, y_lag, y_lead, ε, θ) = 0`.
+Capability trait indicating that a block exposes flat algebraic residual
+equations ``F(y_t, y_{t-1}, y_{t+1}, \\varepsilon_t, \\theta) = 0``.
+
+Blocks advertising `HasFlatResiduals` can be lowered into [`TapeKernel`](@ref)
+residual evaluators during [`compile`](@ref).
+
+# See Also
+[`AbstractBlockCapability`](@ref), [`block_capabilities`](@ref), [`EquationBlock`](@ref)
 """
 struct HasFlatResiduals <: AbstractBlockCapability end
 
 """
     HasFakeNewsSSJ <: AbstractBlockCapability
 
-Block supports fast fake-news sequence-space Jacobian evaluation.
+Capability trait indicating that a block supports fast fake-news sequence-space
+Jacobian evaluation.
+
+Blocks advertising `HasFakeNewsSSJ` compute full ``T \\times T`` Jacobians in
+``O(T)`` backward/forward passes rather than ``T`` separate transition solves.
+
+# See Also
+[`AbstractBlockCapability`](@ref), [`HasMitSSJ`](@ref), [`block_jacobian`](@ref)
 """
 struct HasFakeNewsSSJ <: AbstractBlockCapability end
 
 """
     HasMitSSJ <: AbstractBlockCapability
 
-Block supports sequence-space Jacobian evaluation via MIT-shock transitions.
+Capability trait indicating that a block supports sequence-space Jacobian
+evaluation via MIT-shock transition perturbations.
+
+Used by [`block_jacobian`](@ref) and [`economy_ssj_jacobian`](@ref) when
+direct fake-news differentiation is unavailable.
+
+# See Also
+[`AbstractBlockCapability`](@ref), [`HasFakeNewsSSJ`](@ref), [`block_jacobian`](@ref)
 """
 struct HasMitSSJ <: AbstractBlockCapability end
 
 """
     HasMITTransition <: AbstractBlockCapability
 
-Block supports deterministic perfect-foresight / MIT transition paths.
+Capability trait indicating that a block supports deterministic
+perfect-foresight and MIT-shock transition paths via [`block_transition`](@ref).
+
+Blocks advertising `HasMITTransition` participate in nonlinear and sequence-space
+economy transition simulations.
+
+# See Also
+[`AbstractBlockCapability`](@ref), [`block_transition`](@ref), [`HasMitSSJ`](@ref)
 """
 struct HasMITTransition <: AbstractBlockCapability end
 
 """
     HasPerturbation <: AbstractBlockCapability
 
-Block supports local perturbation solutions (order 1–3).
+Capability trait indicating that a block supports local perturbation solutions
+(first-, second-, and third-order state-space approximations).
+
+Queried by perturbation dispatchers to verify that all blocks in an
+[`Economy`](@ref) admit local Taylor expansion around steady state.
+
+# See Also
+[`AbstractBlockCapability`](@ref), [`Perturbation`](@ref), [`linearize`](@ref)
 """
 struct HasPerturbation <: AbstractBlockCapability end
 
 """
     HasGlobalVFI <: AbstractBlockCapability
 
-Block supports global value-function or policy-function iteration.
+Capability trait indicating that a block supports global value-function or
+policy-function iteration on a discretized state space.
+
+Queried by global nonlinear solvers ([`VFI`](@ref), [`PFI`](@ref), and
+[`Projection`](@ref)) before constructing global grids.
+
+# See Also
+[`AbstractBlockCapability`](@ref), [`VFI`](@ref), [`PFI`](@ref)
 """
 struct HasGlobalVFI <: AbstractBlockCapability end
 
 """
     HasReiter <: AbstractBlockCapability
 
-Block supports Reiter-style projection/linearization of cross-sectional distributions.
+Capability trait indicating that a block supports Reiter-style state-space
+projection and linearization of cross-sectional distributions.
+
+Queried by [`Reiter`](@ref) when solving heterogeneous-agent economies with
+aggregate shocks.
+
+# See Also
+[`AbstractBlockCapability`](@ref), [`Reiter`](@ref), [`AbstractAgentBlock`](@ref)
 """
 struct HasReiter <: AbstractBlockCapability end
 
 """
     HasWinberry <: AbstractBlockCapability
 
-Block supports parametric-density (Winberry 2018) distribution dynamics.
+Capability trait indicating that a block supports parametric-density
+distribution dynamics following Winberry (2018).
+
+Enables low-dimensional exponential-family approximations of the cross-sectional
+wealth and productivity distribution in perturbation solvers.
+
+# See Also
+[`AbstractBlockCapability`](@ref), [`HasReiter`](@ref), [`AbstractAgentBlock`](@ref)
 """
 struct HasWinberry <: AbstractBlockCapability end
 
 """
     HasInformationFriction <: AbstractBlockCapability
 
-Block carries an [`AbstractInformationStructure`](@ref) friction (`StickyInformation`,
+Capability trait indicating that a block carries an
+[`AbstractInformationStructure`](@ref) friction (`StickyInformation`,
 `CognitiveDiscounting`, `NoisyChannel`, or `Shannon`).
+
+Advertised automatically by [`InformationDecoratedBlock`](@ref) and
+[`AgentInformationBlock`](@ref) when wrapping a block with a non-trivial
+information structure.
+
+# See Also
+[`AbstractBlockCapability`](@ref), [`HasRationalInattention`](@ref), [`InformationDecoratedBlock`](@ref)
 """
 struct HasInformationFriction <: AbstractBlockCapability end
 
 """
     HasRationalInattention <: AbstractBlockCapability
 
-Block carries a [`Shannon`](@ref) rational inattention channel.
+Capability trait indicating that a block carries a [`Shannon`](@ref) rational
+inattention channel.
+
+Queried by [`RationalInattention`](@ref) and [`extract_lqg_ri`](@ref) to
+identify blocks with endogenous attention allocation.
+
+# See Also
+[`AbstractBlockCapability`](@ref), [`HasInformationFriction`](@ref), [`RationalInattention`](@ref)
 """
 struct HasRationalInattention <: AbstractBlockCapability end
 
@@ -177,6 +281,16 @@ struct HasRationalInattention <: AbstractBlockCapability end
     has_capability(blk::AbstractBlock, cap::AbstractBlockCapability) -> Bool
 
 Return `true` if `blk` advertises capability `C` in [`block_capabilities`](@ref)`(blk)`.
+
+# Arguments
+- `blk::AbstractBlock`: model block to inspect.
+- `C::Type{<:AbstractBlockCapability}` or `cap::AbstractBlockCapability`: capability trait type or instance to test.
+
+# Returns
+- `Bool`: `true` if any capability returned by `block_capabilities(blk)` is an instance of `C`, `false` otherwise.
+
+# See Also
+[`block_capabilities`](@ref), [`AbstractBlockCapability`](@ref)
 """
 has_capability(blk::AbstractBlock, ::Type{C}) where {C<:AbstractBlockCapability} =
     any(c -> c isa C, block_capabilities(blk))
@@ -190,7 +304,19 @@ has_capability(blk::AbstractBlock, cap::AbstractBlockCapability) =
 """
     block_name(blk::AbstractBlock) -> Symbol
 
-Return the unique identifier symbol of `blk`.
+Return the unique identifier `Symbol` of `blk` within an [`Economy`](@ref) DAG.
+
+# Arguments
+- `blk::AbstractBlock`: model block instance.
+
+# Returns
+- `Symbol`: block name used for DAG validation and diagnostics.
+
+# Throws
+- `SpecificationError`: if `block_name` is not implemented for `typeof(blk)`.
+
+# See Also
+[`AbstractBlock`](@ref), [`block_ports`](@ref), [`validate_block_dag`](@ref)
 """
 function block_name(blk::AbstractBlock)
     throw(SpecificationError(
@@ -202,6 +328,18 @@ end
     block_ports(blk::AbstractBlock) -> NamedTuple{(:inputs, :outputs), Tuple{Vector{Symbol}, Vector{Symbol}}}
 
 Return the declared input and output aggregate variable ports of `blk`.
+
+# Arguments
+- `blk::AbstractBlock`: model block instance.
+
+# Returns
+- `NamedTuple{(:inputs, :outputs)}`: vectors of aggregate input and output port symbols.
+
+# Throws
+- `SpecificationError`: if `block_ports` is not implemented for `typeof(blk)`.
+
+# See Also
+[`AbstractBlock`](@ref), [`block_name`](@ref), [`validate_block_dag`](@ref)
 """
 function block_ports(blk::AbstractBlock)
     throw(SpecificationError(
@@ -213,6 +351,15 @@ end
     block_parameters(blk::AbstractBlock) -> Dict{Symbol,Float64}
 
 Return the default parameter values owned by `blk`.
+
+# Arguments
+- `blk::AbstractBlock`: model block instance.
+
+# Returns
+- `Dict{Symbol,Float64}`: mapping from parameter symbols to default numeric values (empty by default).
+
+# See Also
+[`AbstractBlock`](@ref), [`block_steady_state`](@ref), [`block_transition`](@ref)
 """
 block_parameters(::AbstractBlock) = Dict{Symbol,Float64}()
 
@@ -220,6 +367,15 @@ block_parameters(::AbstractBlock) = Dict{Symbol,Float64}()
     block_capabilities(blk::AbstractBlock) -> Tuple
 
 Return a tuple of [`AbstractBlockCapability`](@ref) traits supported by `blk`.
+
+# Arguments
+- `blk::AbstractBlock`: model block instance.
+
+# Returns
+- `Tuple`: tuple of capability trait instances advertised by `blk` (empty tuple by default).
+
+# See Also
+[`AbstractBlockCapability`](@ref), [`has_capability`](@ref), [`AbstractBlock`](@ref)
 """
 block_capabilities(::AbstractBlock) = ()
 
@@ -242,8 +398,15 @@ block_information(blk::AbstractBlock, ::AbstractDict) = block_information(blk)
 
 Wrapper attaching an [`AbstractInformationStructure`](@ref) to any non-agent
 [`AbstractBlock`](@ref) so [`block_jacobian`](@ref) applies
-[`apply_information`](@ref) before GE closure while keeping
+[`apply_information`](@ref) before general-equilibrium closure while keeping
 [`block_steady_state`](@ref) unchanged.
+
+# Fields
+- `block::B`: underlying non-agent [`AbstractBlock`](@ref) being decorated.
+- `info::I`: [`AbstractInformationStructure`](@ref) applied to the block's sequence-space Jacobians.
+
+# See Also
+[`AgentInformationBlock`](@ref), [`block_information`](@ref), [`HasInformationFriction`](@ref)
 """
 struct InformationDecoratedBlock{B<:AbstractBlock, I<:AbstractInformationStructure} <: AbstractBlock
     block::B
@@ -255,7 +418,15 @@ end
 
 Wrapper attaching an [`AbstractInformationStructure`](@ref) to any
 [`AbstractAgentBlock`](@ref), preserving `isa AbstractAgentBlock` while applying
-[`apply_information`](@ref) inside [`block_jacobian`](@ref) before GE closure.
+[`apply_information`](@ref) inside [`block_jacobian`](@ref) before
+general-equilibrium closure.
+
+# Fields
+- `block::B`: underlying [`AbstractAgentBlock`](@ref) being decorated.
+- `info::I`: [`AbstractInformationStructure`](@ref) applied to the agent block's sequence-space Jacobians.
+
+# See Also
+[`InformationDecoratedBlock`](@ref), [`block_information`](@ref), [`HasInformationFriction`](@ref)
 """
 struct AgentInformationBlock{B<:AbstractAgentBlock, I<:AbstractInformationStructure} <: AbstractAgentBlock
     block::B
@@ -309,7 +480,22 @@ end
 """
     block_steady_state(blk::AbstractBlock, inputs::AbstractDict, params::AbstractDict) -> Dict{Symbol,Float64}
 
-Evaluate the steady-state outputs of `blk` given steady-state `inputs` and `params`.
+Evaluate the steady-state outputs of `blk` given steady-state aggregate
+`inputs` and parameter dictionary `params`.
+
+# Arguments
+- `blk::AbstractBlock`: model block to evaluate.
+- `inputs::AbstractDict`: steady-state values of the block's declared input ports.
+- `params::AbstractDict`: parameter values overriding or supplementing [`block_parameters`](@ref)`(blk)`.
+
+# Returns
+- `Dict{Symbol,Float64}`: steady-state values of the block's output ports (or a richer steady-state object for heterogeneous-agent blocks).
+
+# Throws
+- `SpecificationError`: if `block_steady_state` is not implemented for `typeof(blk)`.
+
+# See Also
+[`block_transition`](@ref), [`block_jacobian`](@ref), [`economy_steady_state`](@ref)
 """
 function block_steady_state(blk::AbstractBlock, inputs::AbstractDict, params::AbstractDict)
     throw(SpecificationError(
@@ -320,8 +506,24 @@ end
 """
     block_transition(blk::AbstractBlock, input_paths::AbstractDict, ss, params::AbstractDict, T::Int) -> Dict{Symbol,Vector{Float64}}
 
-Evaluate the length-`T` transition output paths of `blk` given `input_paths`,
-steady-state object `ss`, and parameter values `params`.
+Evaluate the length-`T` deterministic transition output paths of `blk` given
+`input_paths`, steady-state object `ss`, and parameter values `params`.
+
+# Arguments
+- `blk::AbstractBlock`: model block to simulate.
+- `input_paths::AbstractDict`: length-`T` paths for each declared input port.
+- `ss`: steady-state dictionary or agent steady-state object returned by [`block_steady_state`](@ref).
+- `params::AbstractDict`: parameter dictionary for the transition evaluation.
+- `T::Int`: number of transition periods.
+
+# Returns
+- `Dict{Symbol,Vector{Float64}}`: length-`T` aggregate output paths keyed by output port symbol.
+
+# Throws
+- `SpecificationError`: if `block_transition` is not implemented for `typeof(blk)`.
+
+# See Also
+[`block_steady_state`](@ref), [`block_jacobian`](@ref), [`HasMITTransition`](@ref)
 """
 function block_transition(blk::AbstractBlock, input_paths::AbstractDict, ss,
                           params::AbstractDict, T::Int)
@@ -334,12 +536,35 @@ end
     block_jacobian(blk::AbstractBlock, T_horizon::Int;
                    inputs=nothing, params=nothing, ss=nothing, eps=1e-5) -> Dict{Tuple{Symbol,Symbol}, Matrix{Float64}}
 
-Generic central-difference MIT-shock sequence-space Jacobian for any
-[`AbstractBlock`](@ref) implementing [`block_steady_state`](@ref) and
-[`block_transition`](@ref).
+Compute the sequence-space Jacobian of an [`AbstractBlock`](@ref) over horizon
+`T_horizon`.
 
-Returns `J[(out, inp)]` of size `T_horizon × T_horizon` with entry
-``J[(o, i)][t, s] = \\partial o_t / \\partial i_s``.
+For generic blocks implementing [`block_steady_state`](@ref) and
+[`block_transition`](@ref), evaluates central-difference MIT-shock perturbations;
+specialized heterogeneous-agent blocks dispatch to fast fake-news or
+block-specific algorithms. Each returned matrix `J[(o, i)]` has size
+`T_horizon × T_horizon` with entry ``J[(o, i)][t, s] = \\partial o_t / \\partial i_s``.
+
+# Arguments
+- `blk::AbstractBlock`: model block whose input-to-output Jacobian is computed.
+- `T_horizon::Int`: truncation horizon (number of periods, must be positive).
+
+# Keyword Arguments
+- `inputs::Union{Nothing,AbstractDict}=nothing`: steady-state values for the block's declared input ports.
+- `params::Union{Nothing,AbstractDict}=nothing`: parameter overrides merged onto [`block_parameters`](@ref)`(blk)`.
+- `ss=nothing`: optional precomputed steady-state object from [`block_steady_state`](@ref) to avoid recomputation.
+- `eps::Real=1e-5`: finite-difference step size (specialized agent blocks default to `b.dx` or `1e-4`).
+
+# Returns
+- `Dict{Tuple{Symbol,Symbol},Matrix{Float64}}`: sequence-space Jacobian matrices keyed by `(output, input)` port pairs.
+
+# Throws
+- `ArgumentError`: if `T_horizon <= 0` or `eps` is not finite and positive.
+- `SpecificationError`: if a required steady-state input port is missing.
+- `DimensionMismatch`: if [`block_transition`](@ref) returns a path whose length differs from `T_horizon`.
+
+# See Also
+[`block_steady_state`](@ref), [`block_transition`](@ref), [`economy_ssj_jacobian`](@ref)
 """
 function block_jacobian(blk::AbstractBlock, T_horizon::Int;
                         inputs::Union{Nothing,AbstractDict}=nothing,

@@ -80,7 +80,7 @@ Generic framework for processing posterior samples from BVARPosterior.
   `n_failed` on IRF/FEVD/HD is this gap — unidentified and non-stationary are counted separately
   in the all-fail error and in the unidentified-fraction warning.
 
-# Example
+# Examples
 ```julia
 # Compute IRF for each posterior sample
 post = estimate_bvar(Y, 2; n_draws=500)
@@ -232,7 +232,10 @@ Operates over the first dimension (samples) and computes quantiles/means for all
 - `samples`: Input samples array, size = (n_samples, other_dims...)
 - `q_vec`: Vector of quantile levels (e.g., [0.16, 0.5, 0.84])
 
-# Example
+# Keyword Arguments
+- `central::Symbol=:mean`: Central tendency estimator (`:mean` or `:median`) written into `mean_out`.
+
+# Examples
 ```julia
 samples = randn(1000, 20, 3, 3)  # 1000 samples of 20×3×3 IRF
 q_out = zeros(20, 3, 3, 3)      # 3 quantiles

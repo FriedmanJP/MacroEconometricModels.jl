@@ -39,7 +39,7 @@ and ``c_t`` is a stationary transitory/cycle component.
 # Arguments
 - `y::AbstractVector`: Time series data (assumed I(1), length ≥ 10)
 
-# Keywords
+# Keyword Arguments
 - `method::Symbol=:arima`: Decomposition method
 - `p`: AR order for ARMA model of Δy (method=:arima). `:auto` uses `auto_arima`
 - `q`: MA order for ARMA model of Δy (method=:arima). `:auto` uses `auto_arima`

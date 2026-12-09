@@ -52,6 +52,13 @@ re-estimation.
 - `weighting_matrix::Matrix{T}` — final weighting matrix W
 - `n_instruments::Int` — number of moment conditions
 - `data::PanelData{T}` — original panel data
+- `coef_vcov::Vector{Matrix{T}}` — full per-equation `K × K` GMM/FE coefficient covariance matrices
+- `boot_irf::Union{Nothing,Array{T,3}}=nothing` — optional cached bootstrap IRF point estimates (also a constructor keyword)
+- `boot_lower::Union{Nothing,Array{T,3}}=nothing` — optional cached bootstrap IRF lower confidence bounds (also a constructor keyword)
+- `boot_upper::Union{Nothing,Array{T,3}}=nothing` — optional cached bootstrap IRF upper confidence bounds (also a constructor keyword)
+- `boot_draws::Union{Nothing,Array{T,4}}=nothing` — optional cached bootstrap IRF draws (also a constructor keyword)
+- `dates::Union{Nothing,Vector{String}}=nothing` — optional date labels (also a constructor keyword)
+- `manifest::Union{ReproManifest,Nothing}=nothing` — optional reproducibility manifest (also a constructor keyword)
 
 # References
 - Holtz-Eakin, Newey & Rosen (1988), Econometrica 56(6), 1371-1395.

@@ -22,7 +22,19 @@ const IO_SOURCES = Dict{Symbol,NamedTuple}(
               note="Global Resource Input-Output Assessment; fixed URL set."),
 )
 
-"Printable table of available IO/MRIO sources, returned by [`list_io_sources`](@ref)."
+"""
+    IOSourceTable
+
+Printable summary table of registered downloadable IO/MRIO data sources returned by
+[`list_io_sources`](@ref).
+
+# Fields
+- `rows::Vector{Tuple{Symbol,NamedTuple}}`: sorted `(source_key, metadata)` pairs describing
+  each registered database, its available versions, credential requirements, and notes.
+
+# See Also
+[`list_io_sources`](@ref), [`download_io`](@ref)
+"""
 struct IOSourceTable
     rows::Vector{Tuple{Symbol,NamedTuple}}
 end
@@ -30,8 +42,14 @@ end
 """
     list_io_sources() -> IOSourceTable
 
-List the IO/MRIO sources known to [`download_io`](@ref), with versions and
-whether each requires credentials.
+List the downloadable Input-Output and MRIO databases known to [`download_io`](@ref),
+including supported release versions and credential requirements.
+
+# Returns
+- [`IOSourceTable`](@ref): printable table of registered sources and metadata.
+
+# See Also
+[`IOSourceTable`](@ref), [`download_io`](@ref)
 """
 list_io_sources() = IOSourceTable([(k, IO_SOURCES[k]) for k in sort(collect(keys(IO_SOURCES)))])
 
@@ -75,10 +93,19 @@ MacroEconometricModels.IO_CHECKSUMS[url] = io_file_digest("downloaded_archive.zi
 const IO_CHECKSUMS = Dict{String,String}()
 
 """
-    io_file_digest(path) -> String
+    io_file_digest(path::AbstractString) -> String
 
-Return the SHA-256 digest (lowercase hex) of the file at `path`. Maintainer helper
-for populating `IO_CHECKSUMS` after fetching an archive once.
+Compute and return the lowercase hexadecimal SHA-256 digest of the file at `path`.
+Used to verify downloaded MRIO archives against internal `IO_CHECKSUMS` records.
+
+# Arguments
+- `path::AbstractString`: path to an existing local file.
+
+# Returns
+- `String`: 64-character lowercase hexadecimal SHA-256 digest.
+
+# See Also
+[`download_io`](@ref), [`list_io_sources`](@ref)
 """
 io_file_digest(path::AbstractString) = bytes2hex(SHA.sha256(read(path)))
 

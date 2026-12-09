@@ -10,13 +10,33 @@
 
 
 """
-    dgp_garch_family(rng=Random.default_rng(); kind, omega, alpha, beta, gamma, delta, d, theta,
-                     mu, dist, nu, T, burn, seed) -> NamedTuple
+    dgp_garch_family(rng=Random.default_rng(); kind=:garch, omega=0.02,
+                     alpha=0.08, beta=0.88, gamma=0.06, delta=1.5, d=0.4,
+                     theta=-0.05, mu=0.0, dist=:normal, nu=8.0, T=3000,
+                     burn=500, seed=nothing) -> NamedTuple
 
-GARCH-family simulator, `kind ∈ :arch|:garch|:egarch|:gjr|:aparch|:igarch|`
-`:cgarch|:figarch|:fiegarch`. `dist ∈ :normal|:student_t|:laplace` (standardised).
-Unconditional variance `ω/(1−α−β)` holds for the stationary kinds.
-Returns `(y, h, eps)` — returns, conditional variances, standardised shocks.
+Simulate univariate conditional-heteroskedasticity processes across ARCH, GARCH, EGARCH,
+GJR-GARCH, APARCH, IGARCH, CGARCH, FIGARCH, and FIEGARCH specifications, returning both
+the return series and the exact latent conditional-variance path.
+
+# Keyword Arguments
+- `kind::Symbol=:garch`: volatility family (`:arch`, `:garch`, `:egarch`, `:gjr`, `:aparch`, `:igarch`, `:cgarch`, `:figarch`, or `:fiegarch`).
+- `omega::Float64=0.02`: baseline variance (or log-variance for `:egarch`) intercept.
+- `alpha::Float64=0.08`: ARCH / news-impact parameter.
+- `beta::Float64=0.88`: GARCH persistence parameter (ignored when `kind == :arch`).
+- `gamma::Float64=0.06`: asymmetry / leverage parameter for `:gjr`, `:egarch`, and `:aparch`.
+- `delta::Float64=1.5`: power exponent for `:aparch`.
+- `d::Float64=0.4`: fractional integration parameter for `:figarch` and `:fiegarch`.
+- `theta::Float64=-0.05`: sign-asymmetry parameter for `:fiegarch`.
+- `mu::Float64=0.0`: conditional mean return.
+- `dist::Symbol=:normal`: standardized shock distribution (`:normal`, `:student_t`, or `:laplace`).
+- `nu::Real=8.0`: degrees of freedom when `dist == :student_t`.
+- `T::Int=3000`: retained sample length after burn-in.
+- `burn::Int=500`: number of burn-in observations discarded.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(y, h, eps)`.
 """
 function dgp_garch_family(rng::AbstractRNG=Random.default_rng(); kind::Symbol=:garch,
                           omega::Float64=0.02, alpha::Float64=0.08,
@@ -108,12 +128,25 @@ function dgp_garch_family(rng::AbstractRNG=Random.default_rng(); kind::Symbol=:g
 end
 
 """
-    dgp_sv(rng; mu, phi, sigma_eta, rho_lev, nu, T, burn) -> NamedTuple
+    dgp_sv(rng=Random.default_rng(); mu=-0.5, phi=0.95, sigma_eta=0.2,
+           rho_lev=0.0, nu=Inf, T=1500, burn=200, seed=nothing) -> NamedTuple
 
-Stochastic volatility: `y_t = exp(h_t/2) ε_t`,
-`h_t = μ + φ(h_{t-1} − μ) + σ_η η_t`, leverage `corr(ε, η) = ρ_lev`
-(`nu = Inf` for Gaussian shocks, else standardised t; leverage applies to
-the Gaussian design — under t shocks `ε` is redrawn). Returns `(y, h)`.
+Simulate a univariate stochastic-volatility model ``y_t = \\exp(h_t / 2)\\varepsilon_t``,
+``h_t = \\mu + \\phi(h_{t-1} - \\mu) + \\sigma_\\eta \\eta_t`` with optional leverage
+and heavy-tailed return innovations.
+
+# Keyword Arguments
+- `mu::Float64=-0.5`: unconditional log-variance mean.
+- `phi::Float64=0.95`: AR(1) persistence of log-volatility.
+- `sigma_eta::Float64=0.2`: volatility-of-volatility standard deviation.
+- `rho_lev::Float64=0.0`: leverage correlation ``\\operatorname{corr}(\\varepsilon_t, \\eta_t)`` (Gaussian shocks).
+- `nu::Real=Inf`: Student-`t` degrees of freedom (`Inf` for Gaussian shocks).
+- `T::Int=1500`: retained sample length after burn-in.
+- `burn::Int=200`: number of burn-in observations discarded.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(y, h)`.
 """
 function dgp_sv(rng::AbstractRNG=Random.default_rng(); mu::Float64=-0.5, phi::Float64=0.95,
                 sigma_eta::Float64=0.2, rho_lev::Float64=0.0,
@@ -140,11 +173,29 @@ function dgp_sv(rng::AbstractRNG=Random.default_rng(); mu::Float64=-0.5, phi::Fl
 end
 
 """
-    dgp_mgarch(rng=Random.default_rng(); kind, n_vars, T, R, a, b, C, A, B, burn, seed) -> NamedTuple
+    dgp_mgarch(rng=Random.default_rng(); kind=:ccc, n_vars=2, T=1000,
+               R=[1.0 0.4; 0.4 1.0], a=0.05, b=0.9, C=nothing, A=nothing,
+               B=nothing, burn=200, seed=nothing) -> NamedTuple
 
-Multivariate GARCH: `:ccc` (constant `R`, GARCH(1,1) vols), `:dcc`
-(Engle DCC with `(a, b)`), `:bekk` (diagonal `H_t = CC′ + Aεε′A′ + BHB′`).
-Returns `(Y, H, R)` with the `T×n_vars×n_vars` true covariance path.
+Simulate a multivariate GARCH process (`:ccc`, `:dcc`, or `:bekk`) returning both the
+``T \\times n_{\\text{vars}}`` return matrix and the exact ``T \\times n_{\\text{vars}} \\times n_{\\text{vars}}``
+conditional covariance path.
+
+# Keyword Arguments
+- `kind::Symbol=:ccc`: multivariate GARCH specification (`:ccc`, `:dcc`, or `:bekk`).
+- `n_vars::Int=2`: number of return series.
+- `T::Int=1000`: retained sample length after burn-in.
+- `R=[1.0 0.4; 0.4 1.0]`: constant or unconditional correlation matrix for `:ccc` and `:dcc`.
+- `a::Float64=0.05`: DCC news parameter for `:dcc`.
+- `b::Float64=0.9`: DCC persistence parameter for `:dcc`.
+- `C=nothing`: lower-triangular intercept matrix for `:bekk` (defaults to `0.3 I`).
+- `A=nothing`: ARCH matrix for `:bekk` (defaults to `0.25 I`).
+- `B=nothing`: GARCH persistence matrix for `:bekk` (defaults to `0.9 I`).
+- `burn::Int=200`: number of burn-in observations discarded.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(Y, H, R)`.
 """
 function dgp_mgarch(rng::AbstractRNG=Random.default_rng(); kind::Symbol=:ccc, n_vars::Int=2,
                     T::Int=1000, R=[1.0 0.4; 0.4 1.0], a::Float64=0.05,
@@ -195,11 +246,26 @@ function dgp_mgarch(rng::AbstractRNG=Random.default_rng(); kind::Symbol=:ccc, n_
 end
 
 """
-    dgp_midas(rng=Random.default_rng(); m, K, T, theta, kind, beta, rho, sigma, seed) -> NamedTuple
+    dgp_midas(rng=Random.default_rng(); m=3, K=12, T=200, theta=[-0.5],
+              kind=:expalmon, beta=1.0, rho=0.5, sigma=0.5,
+              seed=nothing) -> NamedTuple
 
-MIDAS: high-frequency AR(1) `x`, low-frequency
-`y_t = β Σ_k w_k x_{t−k} + e_t` with normalised weights `w_true`
-(`:expalmon`, `:beta2`, `:almon`). Returns `(y, x_hf, w_true, beta)`.
+Simulate a Mixed-Data Sampling (MIDAS) regression ``y_t = \\beta \\sum_{k=1}^{K} w_k x_{tm - k + 1} + e_t``
+with high-frequency AR(1) regressor `x` and normalized parametric lag weights.
+
+# Keyword Arguments
+- `m::Int=3`: high-frequency observations per low-frequency period.
+- `K::Int=12`: number of high-frequency lags in the MIDAS polynomial.
+- `T::Int=200`: number of low-frequency observations.
+- `theta=[-0.5]`: lag-weight shape parameter vector.
+- `kind::Symbol=:expalmon`: weighting scheme (`:expalmon`, `:beta2`, or `:almon`).
+- `beta::Float64=1.0`: overall MIDAS slope parameter.
+- `rho::Float64=0.5`: high-frequency AR(1) persistence of `x`.
+- `sigma::Float64=0.5`: low-frequency regression noise standard deviation.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(y, x_hf, w_true, beta)`.
 """
 function dgp_midas(rng::AbstractRNG=Random.default_rng(); m::Int=3, K::Int=12, T::Int=200,
                    theta=[-0.5], kind::Symbol=:expalmon, beta::Float64=1.0,

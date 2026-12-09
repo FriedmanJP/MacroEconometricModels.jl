@@ -24,8 +24,8 @@ References:
 # =============================================================================
 
 """
-    fisher_panel_test(X::AbstractMatrix{T}; base=:adf, combine=:mw, lags=:auto,
-                      deterministic=:constant, cs_demean=false) -> FisherPanelResult{T}
+    test_fisher_panel(X::AbstractMatrix{T}; base=:adf, combine=:mw, lags=:auto,
+                      trend=:constant, cs_demean=false) -> FisherPanelResult{T}
 
 Fisher-type combination panel unit root test. `X` is `T×N`; a `PanelData` method
 is also provided.
@@ -41,20 +41,20 @@ Runs a per-unit unit-root test (`base = :adf` → [`test_adf`](@ref); `:pp` →
 All four are stored in the result; `combine ∈ (:mw, :choi, :logit, :pm)` selects
 which is the primary `statistic`/`pvalue`. H0: all panels have a unit root.
 
-With `N == 1` this reduces exactly to the single-series `adf_test`/`pp_test`
+With `N == 1` this reduces exactly to the single-series `test_adf`/`test_pp`
 p-value (`P = −2 ln p₁`, `p_P = P(χ²(2) > P) = p₁`).
 
 # Keyword Arguments
-- `base`: `:adf` (default) or `:pp`
-- `combine`: primary combination (`:mw` default)
-- `lags`: passed to the per-unit ADF test (`:auto`/`:aic`/`:bic`/`:hqic`/Int)
-- `deterministic`: `:none`, `:constant` (default), or `:trend`
-- `cs_demean`: subtract the cross-sectional mean at each `t` (crude CSD mitigation)
+- `base::Symbol=:adf`: Per-unit base test (`:adf` or `:pp`)
+- `combine::Symbol=:mw`: Primary combination statistic (`:mw`, `:choi`, `:logit`, or `:pm`)
+- `lags::Union{Int,Symbol}=:auto`: Passed to the per-unit ADF test (`:auto`, `:aic`, `:bic`, `:hqic`, or an `Int`)
+- `trend::Symbol=:constant`: Deterministic specification (`:none`, `:constant`, or `:trend`)
+- `cs_demean::Bool=false`: Subtract the cross-sectional mean at each `t` (crude CSD mitigation)
 
-# Example
+# Examples
 ```julia
 X = randn(60, 20)
-result = fisher_panel_test(X; base=:adf, combine=:mw)
+result = test_fisher_panel(X; base=:adf, combine=:mw)
 result.pvalue        # small ⇒ reject the panel unit root
 ```
 

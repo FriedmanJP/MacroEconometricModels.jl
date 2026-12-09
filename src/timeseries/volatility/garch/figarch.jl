@@ -180,7 +180,7 @@ end
 # =============================================================================
 
 """
-    estimate_figarch(r; p=1, q=1, d0=0.4, truncation=1000, dist=:normal) -> FIGARCHModel
+    estimate_figarch(r, p=1, q=1; d0=0.4, trunc_lag=1000, dist=:normal, max_iter=1000) -> FIGARCHModel
 
 Estimate a FIGARCH(p,d,q) model (Baillie, Bollerslev & Mikkelsen 1996) by Gaussian
 QMLE. The conditional variance is the truncated ARCH(∞)
@@ -191,24 +191,28 @@ QMLE. The conditional variance is the truncated ARCH(∞)
 ```
 
 with the λ-weights built from `(1-L)^d` fractional-difference weights and
-truncated at `truncation` lags `K`. The memory parameter `d ∈ (0,1)` yields the
+truncated at `trunc_lag` lags `K`. The memory parameter `d ∈ (0,1)` yields the
 hyperbolic decay `λ_i ∝ i^{-1-d}`.
 
-# Keywords
-- `p`, `q`: `β(L)` (GARCH) and `φ(L)` (ARCH) polynomial orders (default 1, 1).
-- `d0`: initial value for `d ∈ (0,1)` (default 0.4).
-- `truncation`: ARCH(∞) truncation lag `K` (default 1000). The weights decay only
+# Arguments
+- `r::AbstractVector`: Return series.
+- `p::Int=1`, `q::Int=1`: `β(L)` (GARCH) and `φ(L)` (ARCH) polynomial orders.
+
+# Keyword Arguments
+- `d0::Real=0.4`: Initial value for `d ∈ (0,1)`.
+- `trunc_lag::Int=1000`: ARCH(∞) truncation lag `K`. The weights decay only
   ``\\propto i^{-1-d}``, so **do not silently lower it** for small `d`.
-- `dist`: innovation distribution — only `:normal` (Gaussian QMLE) is supported.
+- `dist::Symbol=:normal`: Innovation distribution — only `:normal` (Gaussian QMLE) is supported.
+- `max_iter::Int=1000`: Maximum optimizer iterations.
 
 Standard errors use the Bollerslev–Wooldridge (1992) QML sandwich with a
 delta-method back-transform. Non-negativity of the truncated λ-weights (the BBM
 inequality conditions) is checked after fitting; a violation is **warned** (never
 thrown) and the count stored in `m.n_neg_lambda`.
 
-# Example
+# Examples
 ```julia
-m = estimate_figarch(r; truncation=500)
+m = estimate_figarch(r; trunc_lag=500)
 report(m)
 m.d            # long-memory parameter
 ```
@@ -436,7 +440,7 @@ end
 # =============================================================================
 
 """
-    estimate_fiegarch(r; p=1, q=1, d0=0.4, truncation=1000, dist=:normal) -> FIEGARCHModel
+    estimate_fiegarch(r, p=1, q=1; d0=0.4, trunc_lag=1000, dist=:normal, max_iter=1000) -> FIEGARCHModel
 
 Estimate a FIEGARCH model (Bollerslev & Mikkelsen 1996) by Gaussian QMLE. The log
 conditional variance follows the long-memory MA(∞)
@@ -450,11 +454,21 @@ with news function `g(z) = θz + γ(|z| − E|z|)` (θ the sign/leverage term, �
 magnitude term) and MA(∞) weights `ψ` built from the negative-order fractional
 weights `(1-L)^{-d}` (`_frac_diff_weights(-d, ·)`). Because the log variance
 is unconstrained there is **no positivity constraint**; `d ∈ (0,1)` is
-logit-transformed and `truncation` fixes the MA(∞) lag.
+logit-transformed and `trunc_lag` fixes the MA(∞) lag.
 
-# Example
+# Arguments
+- `r::AbstractVector`: Return series.
+- `p::Int=1`, `q::Int=1`: `β(L)` (GARCH) and `φ(L)` (ARCH) polynomial orders.
+
+# Keyword Arguments
+- `d0::Real=0.4`: Initial value for `d ∈ (0,1)`.
+- `trunc_lag::Int=1000`: MA(∞) truncation lag `K`.
+- `dist::Symbol=:normal`: Innovation distribution — only `:normal` (Gaussian QMLE) is supported.
+- `max_iter::Int=1000`: Maximum optimizer iterations.
+
+# Examples
 ```julia
-m = estimate_fiegarch(r; truncation=500)
+m = estimate_fiegarch(r; trunc_lag=500)
 report(m)
 m.gamma        # magnitude / leverage coefficient
 ```

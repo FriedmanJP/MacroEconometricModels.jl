@@ -23,7 +23,7 @@ Type definitions for DSGE models — specification, linearized form, solution, a
 
 Linearized DSGE in Sims canonical form: `Γ₀·y_t = Γ₁·y_{t-1} + C + Ψ·ε_t + Π·η_t`.
 
-Fields:
+# Fields
 - `Gamma0::Matrix{T}` — n × n coefficient on y_t
 - `Gamma1::Matrix{T}` — n × n coefficient on y_{t-1}
 - `C::Vector{T}` — n × 1 constants
@@ -79,7 +79,7 @@ end
 
 Rational expectations solution: `y_t = G1·y_{t-1} + impact·ε_t + C_sol`.
 
-Fields:
+# Fields
 - `G1::Matrix{T}` — n × n state transition matrix
 - `impact::Matrix{T}` — n × n_shocks impact matrix
 - `C_sol::Vector{T}` — n × 1 constants
@@ -124,7 +124,20 @@ nshocks(sol::DSGESolution) = sol.spec.n_exog
 """
     is_determined(sol) -> Bool
 
-Return `true` if the linear RE solution is unique (Blanchard–Kahn / Sims `eu == [1,1]`).
+Return `true` if a DSGE solution represents a unique determinate equilibrium.
+
+For first-order solutions (`DSGESolution`) and perturbation solutions (`PerturbationSolution`),
+checks the Blanchard–Kahn / Sims existence and uniqueness condition `sol.eu == [1, 1]`. For
+global projection solutions (`ProjectionSolution`), returns `sol.converged`.
+
+# Arguments
+- `sol`: a [`DSGESolution`](@ref), [`PerturbationSolution`](@ref), or [`ProjectionSolution`](@ref).
+
+# Returns
+- `Bool`: `true` if the equilibrium is determinate, `false` otherwise.
+
+# See Also
+[`is_stable`](@ref), [`DSGESolution`](@ref), [`determinacy_region`](@ref)
 """
 is_determined(sol::DSGESolution) = sol.eu[1] == 1 && sol.eu[2] == 1
 
@@ -204,18 +217,21 @@ For order k, the decision rule is:
 - Order 2: `+ (1/2)·g_xx·(x̂_t ⊗ x̂_t) + (1/2)·g_σσ·σ²`
 - Order 3: `+ (1/6)·g_xxx·(x̂_t ⊗ x̂_t ⊗ x̂_t) + (3/6)·g_σσx·σ²·x̂_t`
 
-Fields:
-- `order` — perturbation order (1, 2, or 3)
-- `gx, hx` — first-order coefficients (controls: ny×nv, states: nx×nv)
-- `gxx, hxx, gσσ, hσσ` — second-order (nothing if order < 2)
-- `gxxx, hxxx, gσσx, hσσx, gσσσ, hσσσ` — third-order (nothing if order < 3)
-- `eta` — shock loading matrix (nv × nu)
-- `steady_state` — full steady state vector
-- `state_indices, control_indices` — variable partition
-- `eu` — [existence, uniqueness] from first-order
-- `method` — `:perturbation`
-- `spec` — model specification
-- `linear` — linearized form
+# Fields
+- `order::Int` — perturbation order (1, 2, or 3)
+- `gx::Matrix{T}`, `hx::Matrix{T}` — first-order coefficients (controls: `ny × nv`, states: `nx × nv`)
+- `gxx::Union{Nothing,Matrix{T}}`, `hxx::Union{Nothing,Matrix{T}}` — second-order Kronecker coefficients (`nothing` if `order < 2`)
+- `gσσ::Union{Nothing,Vector{T}}`, `hσσ::Union{Nothing,Vector{T}}` — second-order volatility corrections (`nothing` if `order < 2`)
+- `gxxx::Union{Nothing,Matrix{T}}`, `hxxx::Union{Nothing,Matrix{T}}` — third-order Kronecker coefficients (`nothing` if `order < 3`)
+- `gσσx::Union{Nothing,Matrix{T}}`, `hσσx::Union{Nothing,Matrix{T}}` — third-order state-volatility cross terms (`nothing` if `order < 3`)
+- `gσσσ::Union{Nothing,Vector{T}}`, `hσσσ::Union{Nothing,Vector{T}}` — third-order volatility corrections (`nothing` if `order < 3`)
+- `eta::Matrix{T}` — shock loading matrix (`nv × nu`)
+- `steady_state::Vector{T}` — full steady state vector
+- `state_indices::Vector{Int}`, `control_indices::Vector{Int}` — variable partition
+- `eu::Vector{Int}` — `[existence, uniqueness]` from first-order
+- `method::Symbol` — `:perturbation`
+- `spec::_CompiledSpec{T,_NoAgents}` — model specification
+- `linear::LinearDSGE{T}` — linearized form
 """
 struct PerturbationSolution{T<:AbstractFloat}
     order::Int
@@ -297,7 +313,7 @@ end
 
 Deterministic perfect foresight path.
 
-Fields:
+# Fields
 - `path::Matrix{T}` — T_periods × n_endog level values
 - `deviations::Matrix{T}` — T_periods × n_endog deviations from SS
 - `converged::Bool` — Newton convergence flag
@@ -355,7 +371,7 @@ Global policy function approximation via Chebyshev collocation.
 The policy function is `y = Σ_k coefficients[k] * T_k(x_scaled)` where T_k are
 Chebyshev polynomials evaluated at states mapped to [-1,1].
 
-Fields:
+# Fields
 - `coefficients` — `n_vars × n_basis` Chebyshev coefficients
 - `state_bounds` — `nx × 2` domain bounds `[lower upper]` per state
 - `grid_type` — `:tensor` or `:smolyak`
@@ -488,7 +504,7 @@ end
 
 DSGE model estimated via GMM (IRF matching or Euler equation moments).
 
-Fields:
+# Fields
 - `theta::Vector{T}` — estimated deep parameters
 - `vcov::Matrix{T}` — asymptotic covariance matrix
 - `param_names::Vector{Symbol}` — names of estimated parameters
@@ -564,7 +580,7 @@ end
 
 A single occasionally binding constraint for OccBin piecewise-linear solution.
 
-Fields:
+# Fields
 - `expr::Expr` — full constraint expression (e.g., `:(R >= 0)`)
 - `variable::Symbol` — constrained variable name
 - `bound::T` — constraint bound value
@@ -584,7 +600,7 @@ end
 
 Linearized coefficient matrices for one regime (binding or slack).
 
-Fields:
+# Fields
 - `A::Matrix{T}` — coefficient on `y[t+1]` (expectation terms)
 - `B::Matrix{T}` — coefficient on `y[t]` (contemporaneous terms)
 - `C::Matrix{T}` — coefficient on `y[t-1]` (lagged terms)
@@ -602,7 +618,7 @@ end
 
 Piecewise-linear solution from the OccBin algorithm (Guerrieri & Iacoviello 2015).
 
-Fields:
+# Fields
 - `linear_path::Matrix{T}` — T_periods × n_endog unconstrained linear path
 - `piecewise_path::Matrix{T}` — T_periods × n_endog piecewise-linear path
 - `steady_state::Vector{T}` — steady state values
@@ -652,7 +668,7 @@ report(sol::OccBinSolution) = report(stdout, sol)
 
 Impulse response comparison between unconstrained linear and OccBin piecewise-linear paths.
 
-Fields:
+# Fields
 - `linear::Matrix{T}` — H × n_endog linear IRF
 - `piecewise::Matrix{T}` — H × n_endog piecewise-linear IRF
 - `regime_history::Matrix{Int}` — H × n_constraints regime indicators

@@ -58,6 +58,8 @@ value by VFI, not household `u(c)`.
 - `R`, `rk` — PE deposit rate (gross) and net return on claims
 - `Z`, `alpha` — TFP and capital share for credit-market closing
 - `n_enter` — start-up net worth of replacement banks
+- `het_params::Dict{Symbol,T}` — dictionary of bank heterogeneity and structural parameters
+- `aggregation::Vector{Pair{Symbol,Function}}` — `(output_name => aggregator_fn)` pairs for aggregate lending and net worth
 - `model` — `:bewley_banks` (Gertler–Karadi is the `zeta1 = 0` nest)
 - `distribution` — `:young`
 """
@@ -122,16 +124,21 @@ end
 
 Keyword constructor for a Bewley-bank population.
 
-# Keywords
-- `n_min`, `n_max`, `n_n` — net-worth grid (default `0.05`, `8.0`, `25`)
-- `n_xi`, `rho_xi`, `sigma_xi` — Rouwenhorst `ξ` (default `3`, `0.553`, `0.085`)
-- `kappa` — permanent type (default `1`)
-- `beta`, `sigma`, `lambda` — discount, survival, diversion (GK defaults)
-- `zeta1`, `zeta2` — convex operating cost (default `0.02`, `2`)
-- `R`, `rk` — PE prices (gross deposit rate, net claim return)
-- `Z`, `alpha` — TFP and capital share for `Kᵈ(rᵏ) = (α Z / rᵏ)^{1/(1-α)}`
-- `n_enter` — replacement-bank net worth (default `n_min`)
-- `grid_type` — passed to [`HAGrid`](@ref) (default `:geometric`)
+# Keyword Arguments
+- `n_min::Real=0.05`, `n_max::Real=8.0`, `n_n::Int=25`: net-worth grid endpoints and node count.
+- `n_xi::Int=3`, `rho_xi::Real=0.553`, `sigma_xi::Real=0.085`: Rouwenhorst discretization of idiosyncratic return risk ``\\xi``.
+- `xi_mean::Real=1.0`: target unconditional mean of the ``\\xi`` Markov chain in levels.
+- `kappa::Real=1.0`: permanent bank return type ``\\kappa``.
+- `beta::Real=0.99`, `sigma::Real=0.95`, `lambda::Real=0.20`: discount factor, survival probability, and divertable asset fraction.
+- `zeta1::Real=0.02`, `zeta2::Real=2.0`: convex operating-cost scale and exponent (`zeta2 > 1`).
+- `R::Real=1.01`, `rk::Real=0.05`: partial-equilibrium gross deposit rate and net claim return.
+- `Z::Real=0.25`, `alpha::Real=0.33`: TFP and capital share for `Kᵈ(rᵏ) = (α Z / rᵏ)^{1/(1-α)}`.
+- `n_enter::Union{Nothing,Real}=nothing`: replacement-bank start-up net worth (defaults to `n_min`).
+- `grid_type::Symbol=:geometric`: grid spacing passed to [`HAGrid`](@ref).
+- `model::Symbol=:bewley_banks`: model identifier.
+- `distribution::Symbol=:young`: cross-sectional distribution method (`:young`).
+- `aggregation::Union{Nothing,Vector{Pair{Symbol,Function}}}=nothing`: optional custom `(symbol => aggregator)` list (defaults to `:L` and `:N`).
+- `het_params::Union{Nothing,Dict{Symbol,Float64}}=nothing`: optional bank parameter dictionary (auto-populated from structural keywords when `nothing`).
 """
 function IntermediarySystem(;
         n_min::Real=0.05,
@@ -211,6 +218,23 @@ end
 solve(sys::IntermediarySystem; kwargs...) = intermediary_steady_state(sys; kwargs...)
 compute_steady_state(sys::IntermediarySystem; kwargs...) = intermediary_steady_state(sys; kwargs...)
 
+"""
+    irf(sys::IntermediarySystem, horizon::Int; ss=nothing, kwargs...) -> ImpulseResponse
+
+Compute MIT impulse responses of `(L, Y, Z)` for a Bewley-bank [`IntermediarySystem`](@ref),
+solving for the stationary equilibrium first when `ss` is not provided.
+
+# Arguments
+- `sys::IntermediarySystem`: Bewley-bank population specification.
+- `horizon::Int`: impulse-response horizon (`horizon >= 2`).
+
+# Keyword Arguments
+- `ss::Union{Nothing,IntermediarySteadyState}=nothing`: precomputed stationary equilibrium (computed via [`intermediary_steady_state`](@ref) when `nothing`).
+- `kwargs...`: forwarded to `irf(::IntermediarySteadyState, horizon; kwargs...)`.
+
+# Returns
+- `ImpulseResponse`: deviations of `(L, Y, Z)` from steady state.
+"""
 function irf(sys::IntermediarySystem, horizon::Int; ss=nothing, kwargs...)
     ss_use = ss === nothing ? intermediary_steady_state(sys) : ss
     return irf(ss_use, horizon; kwargs...)
@@ -338,9 +362,21 @@ end
 # =============================================================================
 
 """
-    IntermediaryPE{T}
+    IntermediaryPE{T<:AbstractFloat}
 
-Partial-equilibrium franchise value and policies given `(R, rᵏ)`.
+Partial-equilibrium franchise value and bank lending/deposit policies for an
+[`IntermediarySystem`](@ref) at fixed prices `(R, rk)`.
+
+# Fields
+- `V::Matrix{T}`: `n_n × n_xi` bank franchise value function over net worth and return shock.
+- `l_policy::Matrix{T}`: `n_n × n_xi` optimal lending policy ``l(n, \\xi)``.
+- `b_policy::Matrix{T}`: `n_n × n_xi` implied deposit/borrowing policy ``b(n, \\xi) = l(n, \\xi) - n``.
+- `prices::Dict{Symbol,T}`: fixed prices (`:R` and `:rk`) used for the PE solve.
+- `converged::Bool`: `true` if franchise-value VFI converged within `tol`.
+- `iterations::Int`: number of Bellman iterations performed.
+
+# See Also
+[`intermediary_pe`](@ref), [`IntermediarySystem`](@ref), [`IntermediarySteadyState`](@ref)
 """
 struct IntermediaryPE{T<:AbstractFloat}
     V::Matrix{T}
@@ -360,13 +396,17 @@ Solve `V(n, ξ)` by franchise-value VFI (Howard-accelerated) at given prices.
 The incentive constraint is `l ≤ V/λ` using the previous iterate of `V`.
 Does **not** use household EGM / [`IndividualProblem`](@ref).
 
-# Keywords
-- `n_try` — coarse-scan density on `[0, l_hi]` before golden-section refine
-  (default `16`). The franchise payoff is not concave in `l` (limited-liability
-  kink at each `ξ'` default threshold), so a coarse scan can hit a local
-  optimum; raise `n_try` to densify.
-- `l_cap_mult` — lending search upper bound is `l_cap_mult * n_max`
-  (default `20`), intersected with the incentive-constraint cap `V/λ`.
+# Keyword Arguments
+- `R::Real=sys.R`: gross deposit rate held fixed in partial equilibrium.
+- `rk::Real=sys.rk`: net return on corporate claims held fixed in partial equilibrium.
+- `max_iter::Int=250`: maximum Bellman VFI iterations.
+- `tol::Real=1e-6`: sup-norm convergence tolerance on `V`.
+- `howard_steps::Int=8`: Howard policy-improvement steps per outer VFI iteration.
+- `init_value::Union{Nothing,AbstractMatrix{T}}=nothing`: optional warm-start `n_n × n_xi` matrix for `V`.
+- `n_try::Int=16`: coarse-scan density on `[0, l_hi]` before golden-section refinement.
+  The franchise payoff is not concave in `l` (limited-liability kink at each `ξ'` default
+  threshold), so raise `n_try` to densify the global search.
+- `l_cap_mult::Real=20`: lending search upper bound `l_cap_mult * n_max`, intersected with the incentive-constraint cap `V / λ`.
 """
 function intermediary_pe(sys::IntermediarySystem{T};
                          R::Real=sys.R,
@@ -565,10 +605,27 @@ end
 # =============================================================================
 
 """
-    IntermediarySteadyState{T}
+    IntermediarySteadyState{T<:AbstractFloat} <: AbstractSteadyState
 
-Stationary Bewley-bank equilibrium: franchise value, lending policy, Young
-histogram over `(n, ξ)`, prices, and aggregates (`L`, `N`, leverage, `Y`).
+Stationary Bewley-bank credit-market equilibrium containing bank franchise value,
+policies, Young cross-sectional distribution over `(n, ξ)`, clearing prices, and aggregates.
+
+# Fields
+- `system::IntermediarySystem{T}`: Bewley-bank population specification.
+- `V::Matrix{T}`: `n_n × n_xi` stationary franchise value function.
+- `l_policy::Matrix{T}`: `n_n × n_xi` optimal lending policy.
+- `b_policy::Matrix{T}`: `n_n × n_xi` optimal deposit/borrowing policy.
+- `distribution::Matrix{T}`: `n_n × n_xi` stationary Young histogram over `(n, ξ)`.
+- `prices::Dict{Symbol,T}`: equilibrium prices (`:R`, `:rk`).
+- `aggregates::Dict{Symbol,T}`: aggregate lending (`:L`), net worth (`:N`), leverage, and output (`:Y`).
+- `grid::HAGrid{T}`: net-worth and return-shock state grid.
+- `xi::IncomeProcess{T}`: idiosyncratic return Markov process.
+- `converged::Bool`: `true` if both credit-market bisection and inner VFI converged.
+- `iterations::Int`: number of outer bisection iterations performed.
+- `excess_demand::T`: final credit-market clearing residual ``L - K^d(r^k)``.
+
+# See Also
+[`intermediary_steady_state`](@ref), [`IntermediarySystem`](@ref), [`IntermediaryTransition`](@ref)
 """
 struct IntermediarySteadyState{T<:AbstractFloat} <: AbstractSteadyState
     system::IntermediarySystem{T}
@@ -591,13 +648,15 @@ end
 Bisection on `rᵏ` so bank lending `L = ∫ l(n, ξ) dΓ` equals firm capital
 demand `Kᵈ(rᵏ)`. `R` is held at `sys.R` (no deposit-market power).
 
-# Keywords
-- `n_try` — forwarded to [`intermediary_pe`](@ref) (coarse lending-scan
-  density; default `16`). The payoff is not concave in `l` — see that
-  docstring.
-- `l_cap_mult` — forwarded to [`intermediary_pe`](@ref); lending search
-  cap is `l_cap_mult * n_max` (default `20`).
-- `pe_max_iter`, `pe_tol`, `howard_steps` — PE VFI controls
+# Keyword Arguments
+- `r_bounds::Union{Nothing,Tuple{<:Real,<:Real}}=nothing`: optional `(lo, hi)` bisection bracket for `rk` (auto-bracketed when `nothing`).
+- `tol::Real=1e-4`: credit-market clearing tolerance on `|L - K^d|` and bracket width.
+- `max_iter::Int=24`: maximum outer bisection iterations on `rk`.
+- `pe_max_iter::Int=200`: maximum Bellman iterations forwarded to [`intermediary_pe`](@ref).
+- `pe_tol::Real=1e-6`: inner VFI tolerance forwarded to [`intermediary_pe`](@ref).
+- `howard_steps::Int=8`: Howard policy-improvement steps forwarded to [`intermediary_pe`](@ref).
+- `n_try::Int=16`: coarse lending-scan density forwarded to [`intermediary_pe`](@ref).
+- `l_cap_mult::Real=20`: lending search cap multiplier (`l_cap_mult * n_max`) forwarded to [`intermediary_pe`](@ref).
 """
 function intermediary_steady_state(sys::IntermediarySystem{T};
                                    r_bounds::Union{Nothing,Tuple{<:Real,<:Real}}=nothing,
@@ -707,10 +766,23 @@ end
 # =============================================================================
 
 """
-    IntermediaryTransition{T}
+    IntermediaryTransition{T<:AbstractFloat}
 
-MIT path of a Bewley-bank economy: TFP `{Z_t}`, predetermined capital, lending,
-output, and the claim return.
+Perfect-foresight MIT transition path of a Bewley-bank economy following a
+deterministic aggregate TFP sequence.
+
+# Fields
+- `Z::Vector{T}`: exogenous aggregate TFP path.
+- `L::Vector{T}`: aggregate bank lending path.
+- `Y::Vector{T}`: aggregate output path.
+- `K::Vector{T}`: predetermined aggregate capital path (`K[1] = L_ss`, `K[t+1] = L[t]`).
+- `rk::Vector{T}`: implied net return on corporate claims along the transition.
+- `ss::IntermediarySteadyState{T}`: initial/terminal stationary equilibrium.
+- `method::Symbol`: solution tag (`:mit`).
+- `converged::Bool`: `true` if all simulated aggregate paths remained finite.
+
+# See Also
+[`intermediary_mit`](@ref), [`IntermediarySteadyState`](@ref)
 """
 struct IntermediaryTransition{T<:AbstractFloat}
     Z::Vector{T}
@@ -724,15 +796,29 @@ struct IntermediaryTransition{T<:AbstractFloat}
 end
 
 """
-    intermediary_mit(ss, Z_path; pe_max_iter=80, pe_tol=1e-5,
-                     n_try=16, l_cap_mult=20) → IntermediaryTransition
+    intermediary_mit(ss::IntermediarySteadyState{T}, Z_path::AbstractVector;
+                     pe_max_iter=80, pe_tol=1e-5, howard_steps=6,
+                     n_try=16, l_cap_mult=20) -> IntermediaryTransition{T}
 
-One-pass MIT shock. Capital is predetermined (`K₁ = L_ss`, `K_{t+1} = L_t`);
-`rᵏ_t = α Z_t K_t^{α-1}`; banks reoptimize franchise value at each `t` (warm
-started) and the Young histogram is stepped with `_forward_iterate`.
+Compute a one-pass MIT transition path for a Bewley-bank economy.
 
-`n_try` and `l_cap_mult` are forwarded to [`intermediary_pe`](@ref) (scan
-density and `l ≤ l_cap_mult · n_max` cap).
+Capital is predetermined (`K₁ = L_ss`, `K_{t+1} = L_t`), `rᵏ_t = α Z_t K_t^{α-1}`,
+banks reoptimize franchise value at each `t` (warm-started), and the Young histogram
+is stepped forward with `_forward_iterate`.
+
+# Arguments
+- `ss::IntermediarySteadyState{T}`: initial stationary Bewley-bank equilibrium.
+- `Z_path::AbstractVector`: positive aggregate TFP path of length `>= 2`.
+
+# Keyword Arguments
+- `pe_max_iter::Int=80`: maximum VFI iterations per period forwarded to [`intermediary_pe`](@ref).
+- `pe_tol::Real=1e-5`: VFI convergence tolerance per period forwarded to [`intermediary_pe`](@ref).
+- `howard_steps::Int=6`: Howard policy-improvement steps per VFI iteration forwarded to [`intermediary_pe`](@ref).
+- `n_try::Int=16`: coarse lending-scan density forwarded to [`intermediary_pe`](@ref).
+- `l_cap_mult::Real=20`: lending search upper-bound multiplier (`l_cap_mult * n_max`) forwarded to [`intermediary_pe`](@ref).
+
+# Returns
+- `IntermediaryTransition{T}`: simulated aggregate transition paths.
 """
 function intermediary_mit(ss::IntermediarySteadyState{T}, Z_path::AbstractVector;
                           pe_max_iter::Int=80,

@@ -93,6 +93,7 @@ Posterior draws from a mixed-frequency Bayesian VAR.
 - `freq_ratio::Int` — high-frequency periods per low-frequency period
 - `aggregation::Vector{Symbol}` — aggregation rule per low-frequency series
 - `varnames::Vector{String}` — variable names
+- `manifest::Union{ReproManifest,Nothing}=nothing` — optional reproducibility manifest (also accepted as a keyword argument in the convenience constructor)
 """
 struct MFVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
     B_draws::Array{T,3}
@@ -470,18 +471,17 @@ the conjugate BVAR.
 - `data::AbstractMatrix` — `T × n` high-frequency panel, `NaN` where unobserved
 - `p::Int` — lag order at the high frequency
 
-# Keywords
-- `low_freq::Vector{Int}=Int[]` — column indices observed at the low frequency
-- `freq_ratio::Int=3` — high-frequency periods per low-frequency period (3 = monthly/quarterly)
-- `aggregation::Union{Symbol,Vector{Symbol}}=:growth` — `:growth`, `:flow`, `:average` or
-  `:stock`, either one rule for all low-frequency series or one per series
-- `n_draws::Int=1000` — retained posterior draws
-- `n_burn::Int=500` — burn-in sweeps
-- `prior::Symbol=:minnesota` — `:minnesota` (dummy observations) or `:diffuse`
-- `hyper::Union{Nothing,MinnesotaHyperparameters}=nothing` — fixed Minnesota hyperparameters;
-  `nothing` optimizes them once on the initial path
-- `varnames::Vector{String}` — variable names
-- `rng::AbstractRNG=Random.default_rng()` — random number generator
+# Keyword Arguments
+- `low_freq::Vector{Int}=Int[]`: Column indices observed at the low frequency.
+- `freq_ratio::Int=3`: High-frequency periods per low-frequency period (`3` = monthly/quarterly).
+- `aggregation::Union{Symbol,Vector{Symbol}}=:growth`: Aggregation rule (`:growth`, `:flow`, `:average`, or `:stock`), either one rule for all low-frequency series or one per series.
+- `n_draws::Int=1000`: Retained posterior draws.
+- `burnin::Int=500`: Burn-in sweeps discarded before retaining draws.
+- `prior::Symbol=:minnesota`: Prior specification (`:minnesota` dummy observations or `:diffuse`).
+- `hyper::Union{Nothing,MinnesotaHyperparameters}=nothing`: Fixed Minnesota hyperparameters; `nothing` optimizes them once on the initial path.
+- `varnames::Vector{String}=String[]`: Variable names.
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed for reproducible Gibbs sampling.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator used when `seed=nothing`.
 
 # Returns
 [`MFVARPosterior`](@ref).
@@ -592,11 +592,20 @@ estimate_mfvar(data::AbstractMatrix, p::Int; kwargs...) =
     estimate_mfvar(Float64.(data), p; kwargs...)
 
 """
-    latent_path(post::MFVARPosterior; quantile_levels=[0.16, 0.5, 0.84]) -> (mean, quantiles)
+    latent_path(post::MFVARPosterior; quantiles=DEFAULT_QUANTILES_MACRO) -> (mean, quantiles)
 
 Posterior mean and credible bands of the latent high-frequency paths. Returns a
 `T_hf × n` mean matrix and a `T_hf × n × n_q` quantile array. For high-frequency series the
 path reproduces the data exactly, so its bands are degenerate.
+
+# Arguments
+- `post::MFVARPosterior{T}`: Mixed-frequency BVAR posterior from [`estimate_mfvar`](@ref).
+
+# Keyword Arguments
+- `quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO`: Posterior quantile levels (default `[0.16, 0.5, 0.84]`).
+
+# Returns
+- `(mean::Matrix{T}, qs::Array{T,3})`: Posterior mean path (`T_hf × n`) and quantile array (`T_hf × n × length(quantiles)`).
 """
 function latent_path(post::MFVARPosterior{T};
                      quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO) where {T<:AbstractFloat}

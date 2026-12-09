@@ -79,9 +79,19 @@ function recursive_pattern(n::Integer)
 end
 
 """
-    a_model_pattern(A) -> SVARPattern
+    a_model_pattern(A::AbstractMatrix) -> SVARPattern
 
-A-model: supplied pattern on `A` with `B = I`.
+Construct an A-model structural VAR identification pattern ``A u_t = \\varepsilon_t`` with
+supplied restriction pattern `A` and fixed identity matrix ``B = I``.
+
+# Arguments
+- `A::AbstractMatrix`: ``n \\times n`` pattern matrix where `NaN` marks free parameters and finite entries fix parameter values.
+
+# Returns
+- `SVARPattern`: identification pattern passed to [`check_identification`](@ref) or [`estimate_svar`](@ref).
+
+# See Also
+[`b_model_pattern`](@ref), [`ab_model_pattern`](@ref), [`estimate_svar`](@ref)
 """
 function a_model_pattern(A::AbstractMatrix)
     n = size(A, 1)
@@ -91,9 +101,19 @@ function a_model_pattern(A::AbstractMatrix)
 end
 
 """
-    b_model_pattern(B) -> SVARPattern
+    b_model_pattern(B::AbstractMatrix) -> SVARPattern
 
-B-model: supplied pattern on `B` with `A = I`.
+Construct a B-model structural VAR identification pattern ``u_t = B \\varepsilon_t`` with
+fixed identity matrix ``A = I`` and supplied restriction pattern `B`.
+
+# Arguments
+- `B::AbstractMatrix`: ``n \\times n`` pattern matrix where `NaN` marks free parameters and finite entries fix parameter values.
+
+# Returns
+- `SVARPattern`: identification pattern passed to [`check_identification`](@ref) or [`estimate_svar`](@ref).
+
+# See Also
+[`a_model_pattern`](@ref), [`ab_model_pattern`](@ref), [`estimate_svar`](@ref)
 """
 function b_model_pattern(B::AbstractMatrix)
     n = size(B, 1)
@@ -103,9 +123,23 @@ function b_model_pattern(B::AbstractMatrix)
 end
 
 """
-    ab_model_pattern(A, B; long_run=nothing) -> SVARPattern
+    ab_model_pattern(A::AbstractMatrix, B::AbstractMatrix; long_run=nothing) -> SVARPattern
 
-AB-model with patterns on both `A` and `B`.
+Construct a general Amisano–Giannini AB-model structural VAR identification pattern
+``A u_t = B \\varepsilon_t`` with supplied patterns on both `A` and `B`.
+
+# Arguments
+- `A::AbstractMatrix`: ``n \\times n`` pattern matrix for ``A`` (`NaN` for free entries, finite values for fixed restrictions).
+- `B::AbstractMatrix`: ``n \\times n`` pattern matrix for ``B`` (`NaN` for free entries, finite values for fixed restrictions).
+
+# Keyword Arguments
+- `long_run=nothing`: optional ``n \\times n`` long-run restriction pattern matrix on ``C(1) A^{-1} B`` (`0.0` for zero restrictions, `NaN` for unrestricted entries).
+
+# Returns
+- `SVARPattern`: identification pattern passed to [`check_identification`](@ref) or [`estimate_svar`](@ref).
+
+# See Also
+[`a_model_pattern`](@ref), [`b_model_pattern`](@ref), [`blanchard_quah_pattern`](@ref), [`estimate_svar`](@ref)
 """
 ab_model_pattern(A::AbstractMatrix, B::AbstractMatrix; long_run=nothing) =
     SVARPattern(A, B; long_run=long_run)
@@ -451,16 +485,25 @@ function _ab_classify(n_free::Int, n_lr::Int, n_cov::Int, rank_J::Int,
 end
 
 """
-    check_identification(model::VARModel, pattern::SVARPattern; n_points=10, rng)
-    check_identification(n::Integer, pattern::SVARPattern)
+    check_identification(model::VARModel, pattern::SVARPattern;
+                         n_points::Int=10, rng::AbstractRNG=Random.default_rng(),
+                         seed::Union{Integer,Nothing}=nothing,
+                         long_run_matrix=nothing) -> IdentificationStatus
+    check_identification(n::Integer, pattern::SVARPattern) -> IdentificationStatus
 
-Amisano–Giannini (1997) order and local rank conditions for an AB-model
+Evaluate the Amisano–Giannini (1997) order and local rank conditions for an AB-model
 pattern. The order condition is ``n_{\\mathrm{free}} \\le n(n+1)/2 + n_{\\mathrm{LR}}``.
 The rank condition is that the Jacobian of ``(\\mathrm{vech}(A^{-1}BB'A^{-T}), g_{\\mathrm{LR}})``
 with respect to the free parameters has full column rank at a generic point.
 
 `:under` means the pattern cannot identify ``(A, B)``. Overidentified patterns
 are `:over` and remain estimable (LR test).
+
+# Keyword Arguments
+- `n_points::Int=10`: number of random parameter draws used to evaluate the generic Jacobian rank.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for generic rank evaluation points.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+- `long_run_matrix=nothing`: optional ``n \\times n`` long-run multiplier matrix ``C(1)`` overriding the VAR-implied value.
 """
 function check_identification(n::Integer, pattern::SVARPattern)
     n_int = Int(n)
@@ -603,7 +646,12 @@ function _ab_optimize(θ0::Vector{T}, pattern::SVARPattern{T}, Sigma::Matrix{T},
 end
 
 """
-    estimate_svar(model, pattern; n_starts=5, rng) -> SVARModel
+    estimate_svar(model::VARModel, pattern::SVARPattern;
+                  n_starts::Int=5, max_iter::Int=400,
+                  rng::AbstractRNG=Random.default_rng(),
+                  seed::Union{Integer,Nothing}=nothing,
+                  long_run_matrix=nothing,
+                  shock_names::Union{Nothing,Vector{String}}=nothing) -> SVARModel
 
 Maximum-likelihood estimation of the AB-model ``A u_t = B ε_t``
 (Amisano–Giannini 1997). The concentrated log-likelihood is
@@ -624,6 +672,14 @@ positive.
 
 The overidentification statistic is
 ``\\mathrm{LR} = T(\\log|\\hat\\Sigma_r| - \\log|\\hat\\Sigma|) \\sim \\chi^2(n_{\\mathrm{over}})``.
+
+# Keyword Arguments
+- `n_starts::Int=5`: number of random starting points for L-BFGS optimization.
+- `max_iter::Int=400`: maximum L-BFGS iterations per start.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for multi-start initialization.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+- `long_run_matrix=nothing`: optional ``n \\times n`` long-run multiplier matrix ``C(1)`` overriding the VAR-implied value.
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: optional length-`n` vector of structural shock labels.
 """
 function estimate_svar(model::VARModel{T}, pattern::SVARPattern;
                        n_starts::Int=5,

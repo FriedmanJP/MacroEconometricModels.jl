@@ -9,12 +9,19 @@
 
 
 """
-    dgp_lp_iv(rng; T, pi1, theta) -> NamedTuple
+    dgp_lp_iv(rng=Random.default_rng(); T=400, pi1=1.5, theta=1.0, seed=nothing) -> NamedTuple
 
-LP-IV DGP (promoted from `test_lp_weak_iv.jl::_lpiv_sim`): instrument `z`,
-endogenous shock `s = π₁z + v`, outcome loading on `s` with impact response
-`theta`, endogeneity through the shared `v`. Returns `(Y, Z, pi1, theta)`
-with `Y = [s y x2]`.
+Simulate an LP-IV dataset with external instrument ``z_t``, endogenous shock
+``s_t = \\pi_1 z_t + v_t``, and persistent outcomes loading on ``s_t`` with impact response `theta`.
+
+# Keyword Arguments
+- `T::Int=400`: sample length.
+- `pi1::Float64=1.5`: first-stage instrument relevance slope.
+- `theta::Float64=1.0`: true impact response of outcome ``y_t`` to shock ``s_t``.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(Y, Z, pi1, theta)` where `Y = [s y x2]`.
 """
 function dgp_lp_iv(rng::AbstractRNG=Random.default_rng(); T::Int=400, pi1::Float64=1.5,
                    theta::Float64=1.0, seed::Union{Integer,Nothing}=nothing)
@@ -32,13 +39,25 @@ function dgp_lp_iv(rng::AbstractRNG=Random.default_rng(); T::Int=400, pi1::Float
 end
 
 """
-    dgp_state_dependent_var(rng; A_exp, A_rec, B0, gamma, T, burn)
-        -> NamedTuple
+    dgp_state_dependent_var(rng=Random.default_rng(); A_exp=[0.8 0.1; 0.0 0.6],
+                            A_rec=[0.3 0.0; 0.1 0.2], B0=[1.0 0.0; 0.5 1.0],
+                            gamma=3.0, T=2000, burn=200, H=12, seed=nothing) -> NamedTuple
 
-Two-regime VAR with logistic transition `G(z_t)` (`z` AR(1)):
-`Y_t = (1−G)A_rec Y_{t-1} + G·A_exp Y_{t-1} + B0 ε_t`. Returns
-`(Y, G, z, A_exp, A_rec, B0)` plus each regime's true IRF
-(`irf_exp`, `irf_rec` at `H = 12`).
+Simulate a smooth-transition two-regime VAR with logistic state weight ``G(z_t)``:
+``Y_t = ((1 - G(z_t)) A_{\\text{rec}} + G(z_t) A_{\\text{exp}}) Y_{t-1} + B_0 \\varepsilon_t``.
+
+# Keyword Arguments
+- `A_exp=[0.8 0.1; 0.0 0.6]`: expansion-regime autoregressive matrix.
+- `A_rec=[0.3 0.0; 0.1 0.2]`: recession-regime autoregressive matrix.
+- `B0=[1.0 0.0; 0.5 1.0]`: structural impact matrix.
+- `gamma::Float64=3.0`: logistic transition steepness parameter.
+- `T::Int=2000`: retained sample length after burn-in.
+- `burn::Int=200`: number of burn-in periods discarded.
+- `H::Int=12`: horizon for exact regime-specific population IRFs `irf_exp` and `irf_rec`.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(Y, G, z, A_exp, A_rec, B0, irf_exp, irf_rec)`.
 """
 function dgp_state_dependent_var(rng::AbstractRNG=Random.default_rng();
                                  A_exp=[0.8 0.1; 0.0 0.6],
@@ -70,12 +89,22 @@ function dgp_state_dependent_var(rng::AbstractRNG=Random.default_rng();
 end
 
 """
-    dgp_propensity(rng; beta_ps, tau, gamma_y, n) -> NamedTuple
+    dgp_propensity(rng=Random.default_rng(); beta_ps=[0.5, 0.3], tau=1.0,
+                   gamma_y=[0.7, -0.4], confounding=true, N=2000, seed=nothing) -> NamedTuple
 
-Propensity-score DGP: `X` covariates, `ps = logistic(Xβ_ps)`,
-`D ~ Bernoulli(ps)`, `Y₀ = Xγ_y + e` (`confounding = true`; else `Y₀ = e`),
-`Y = Y₀ + τD`. The naive difference-in-means is biased by the known
-confounding amount. Returns `(Y, D, X, tau, beta_ps, att, ps)`.
+Simulate a binary-treatment observational dataset with logistic propensity scores
+``p(X) = \\operatorname{logistic}(X\\beta_{\\text{ps}})`` and optional covariate confounding.
+
+# Keyword Arguments
+- `beta_ps=[0.5, 0.3]`: propensity-score logit slope vector.
+- `tau::Float64=1.0`: constant treatment effect (ATT/ATE).
+- `gamma_y=[0.7, -0.4]`: untreated potential outcome slope vector on `X`.
+- `confounding::Bool=true`: include `X * gamma_y` in untreated outcomes when `true`.
+- `N::Int=2000`: number of observations.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(Y, D, X, tau, beta_ps, att, ps)`.
 """
 function dgp_propensity(rng::AbstractRNG=Random.default_rng(); beta_ps=[0.5, 0.3], tau::Float64=1.0,
                         gamma_y=[0.7, -0.4], confounding::Bool=true,
@@ -94,19 +123,22 @@ function dgp_propensity(rng::AbstractRNG=Random.default_rng(); beta_ps=[0.5, 0.3
 end
 
 """
-    dgp_hac(rng; rho, T, k, x_first) -> NamedTuple
+    dgp_hac(rng=Random.default_rng(); rho=0.5, T=2000, k=1,
+            x_first=false, seed=nothing) -> NamedTuple
 
-HAC-covariance regression DGP: AR(1) errors
-`u_t = ρ·u_{t-1} + ε_t` with `u_1 = 0` (exactly like the legacy inline
-loops it replaces) and iid regressors `X = [1 X̃]`, `X̃ ~ N(0, I_k)`.
-Returns `(X, u, rho, lrv)` with the population long-run variance
-`lrv = 1/(1−ρ)²` (unit innovations).
+Simulate a regression design with AR(1) errors ``u_t = \\rho u_{t-1} + \\varepsilon_t``
+(``u_1 = 0``) and iid Gaussian regressors ``X = [1,\\, \\tilde{X}]`` for HAC variance testing,
+returning the exact population long-run variance ``1 / (1 - \\rho)^2``.
 
-Draw order matches the legacy LP blocks byte-for-byte so probed
-HAC/White constants hold without re-probing: `u` first by default;
-`x_first = true` draws `X` first (blocks that built `X` first; with
-`rho = 0` the white `u` is one vector draw, as before). `k = 0` skips
-the `X̃` block (no draws).
+# Keyword Arguments
+- `rho::Float64=0.5`: AR(1) error persistence parameter.
+- `T::Int=2000`: sample length.
+- `k::Int=1`: number of non-constant standard normal regressors (`0` yields an intercept-only matrix).
+- `x_first::Bool=false`: draw `X` before `u` when `true` (default draws `u` first).
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(X, u, rho, lrv)`.
 """
 function dgp_hac(rng::AbstractRNG=Random.default_rng(); rho::Float64=0.5, T::Int=2000, k::Int=1,
                  x_first::Bool=false, seed::Union{Integer,Nothing}=nothing)

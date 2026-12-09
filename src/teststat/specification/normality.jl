@@ -28,15 +28,15 @@ References:
 
 Result of a multivariate normality test.
 
-Fields:
-- `test_name::Symbol` — `:jarque_bera`, `:mardia_skewness`, `:mardia_kurtosis`, `:doornik_hansen`, `:henze_zirkler`
-- `statistic::T` — test statistic
-- `pvalue::T` — p-value
-- `df::Int` — degrees of freedom (for chi-squared tests)
-- `n_vars::Int` — number of variables
-- `n_obs::Int` — number of observations
-- `components::Union{Nothing, Vector{T}}` — per-component statistics (for component-wise tests)
-- `component_pvalues::Union{Nothing, Vector{T}}` — per-component p-values
+# Fields
+- `test_name::Symbol`: `:jarque_bera`, `:mardia_skewness`, `:mardia_kurtosis`, `:doornik_hansen`, or `:henze_zirkler`
+- `statistic::T`: test statistic
+- `pvalue::T`: p-value
+- `df::Int`: degrees of freedom (for chi-squared tests)
+- `n_vars::Int`: number of variables
+- `n_obs::Int`: number of observations
+- `components::Union{Nothing, Vector{T}}`: per-component statistics (for component-wise tests)
+- `component_pvalues::Union{Nothing, Vector{T}}`: per-component p-values
 """
 struct NormalityTestResult{T<:AbstractFloat} <: AbstractNormalityTest
     test_name::Symbol
@@ -75,13 +75,13 @@ StatsAPI.pvalue(r::NormalityTestResult) = r.pvalue
 """
     NormalityTestSuite{T}
 
-Collection of normality test results from `normality_test_suite`.
+Collection of normality test results from [`normality_summary`](@ref).
 
-Fields:
-- `results::Vector{NormalityTestResult{T}}` — individual test results
-- `residuals::Matrix{T}` — the residual matrix tested
-- `n_vars::Int`
-- `n_obs::Int`
+# Fields
+- `results::Vector{NormalityTestResult{T}}`: individual test results
+- `residuals::Matrix{T}`: the residual matrix tested
+- `n_vars::Int`: number of variables
+- `n_obs::Int`: number of observations
 """
 struct NormalityTestSuite{T<:AbstractFloat}
     results::Vector{NormalityTestResult{T}}
@@ -181,15 +181,16 @@ end
 
 """
     test_jarque_bera(model::VARModel; method=:multivariate) -> NormalityTestResult
-    test_jarque_bera(U::AbstractMatrix; method=:multivariate)  -> NormalityTestResult
+    test_jarque_bera(U::AbstractMatrix; method=:multivariate) -> NormalityTestResult
 
 Multivariate Jarque-Bera test for normality of VAR residuals.
 
-Methods:
-- `:multivariate` — joint test based on multivariate skewness and kurtosis (Lütkepohl 2005)
-- `:component` — component-wise univariate JB tests on standardized residuals
+# Keyword Arguments
+- `method::Symbol=:multivariate`: Test variant — `:multivariate` (joint test based on multivariate skewness and kurtosis, Lütkepohl 2005) or `:component` (component-wise univariate JB tests on standardized residuals)
 
-**Reference**: Jarque & Bera (1980), Lütkepohl (2005, §4.5)
+# References
+- Jarque, C. M., & Bera, A. K. (1980). Efficient tests for normality, homoscedasticity and serial independence of regression residuals. *Economics Letters*, 6(3), 255–259.
+- Lütkepohl, H. (2005). *New Introduction to Multiple Time Series Analysis*, §4.5.
 """
 function test_jarque_bera(U::AbstractMatrix{<:Real}; method::Symbol=:multivariate)
     Uf = Matrix{Float64}(U)
@@ -242,14 +243,13 @@ end
 
 Mardia's tests for multivariate normality based on multivariate skewness and kurtosis.
 
-Types:
-- `:skewness` — tests multivariate skewness b₁,ₖ
-- `:kurtosis` — tests multivariate kurtosis b₂,ₖ
-- `:both` — combined test (sum of both statistics)
-
 Under H₀: T·b₁,ₖ/6 ~ χ²(k(k+1)(k+2)/6), (b₂,ₖ - k(k+2)) / √(8k(k+2)/T) ~ N(0,1).
 
-**Reference**: Mardia (1970)
+# Keyword Arguments
+- `type::Symbol=:both`: Component to test — `:skewness` (multivariate skewness ``b_{1,k}``), `:kurtosis` (multivariate kurtosis ``b_{2,k}``), or `:both` (combined test)
+
+# References
+- Mardia, K. V. (1970). Measures of multivariate skewness and kurtosis with applications. *Biometrika*, 57(3), 519–530.
 """
 function test_mardia(U::AbstractMatrix{<:Real}; type::Symbol=:both)
     Uf = Matrix{Float64}(U)
@@ -293,14 +293,15 @@ end
 
 """
     test_doornik_hansen(model::VARModel) -> NormalityTestResult
-    test_doornik_hansen(U::AbstractMatrix)  -> NormalityTestResult
+    test_doornik_hansen(U::AbstractMatrix) -> NormalityTestResult
 
 Doornik-Hansen omnibus test for multivariate normality.
 
 Applies the Bowman-Shenton transformation to each component's skewness and kurtosis,
 then sums z₁² + z₂² across components. Under H₀: DH ~ χ²(2k).
 
-**Reference**: Doornik & Hansen (2008)
+# References
+- Doornik, J. A., & Hansen, H. (2008). An omnibus test for univariate and multivariate normality. *Oxford Bulletin of Economics and Statistics*, 70(s1), 927–939.
 """
 function test_doornik_hansen(U::AbstractMatrix{<:Real})
     Uf = Matrix{Float64}(U)
@@ -339,7 +340,7 @@ end
 
 """
     test_henze_zirkler(model::VARModel) -> NormalityTestResult
-    test_henze_zirkler(U::AbstractMatrix)  -> NormalityTestResult
+    test_henze_zirkler(U::AbstractMatrix) -> NormalityTestResult
 
 Henze-Zirkler test for multivariate normality based on the empirical characteristic function.
 
@@ -349,7 +350,8 @@ T_{\\beta} = \\frac{1}{n} \\sum_{i,j} e^{-\\beta^2 D_{ij}/2} - 2(1+\\beta^2)^{-k
 ```
 where ``D_{ij} = (z_i - z_j)'(z_i - z_j)`` and ``d_i = z_i' z_i``.
 
-**Reference**: Henze & Zirkler (1990)
+# References
+- Henze, N., & Zirkler, B. (1990). A class of invariant consistent tests for multivariate normality. *Communications in Statistics - Theory and Methods*, 19(10), 3595–3617.
 """
 function test_henze_zirkler(U::AbstractMatrix{<:Real})
     Uf = Matrix{Float64}(U)

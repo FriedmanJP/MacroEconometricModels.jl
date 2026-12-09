@@ -32,7 +32,7 @@ import ForwardDiff
 
 Result from Markov-switching heteroskedasticity SVAR identification.
 
-Fields:
+# Fields
 - `B0::Matrix{T}` — structural impact matrix
 - `Q::Matrix{T}` — rotation matrix
 - `Sigma_regimes::Vector{Matrix{T}}` — covariance per regime
@@ -130,7 +130,7 @@ end
 
 Result from GARCH-based SVAR identification.
 
-Fields:
+# Fields
 - `B0::Matrix{T}` — structural impact matrix
 - `Q::Matrix{T}` — rotation matrix
 - `garch_params::Matrix{T}` — (n × 3): [ω, α, β] per shock
@@ -211,7 +211,7 @@ end
 
 Result from smooth-transition heteroskedasticity SVAR identification.
 
-Fields:
+# Fields
 - `B0::Matrix{T}` — structural impact matrix
 - `Q::Matrix{T}` — rotation matrix
 - `Sigma_regimes::Vector{Matrix{T}}` — covariance matrices for extreme regimes
@@ -311,7 +311,7 @@ end
 
 Result from external volatility instrument SVAR identification.
 
-Fields:
+# Fields
 - `B0::Matrix{T}` — structural impact matrix
 - `Q::Matrix{T}` — rotation matrix
 - `Sigma_regimes::Vector{Matrix{T}}` — covariance per regime
@@ -1032,8 +1032,10 @@ function _ms_order_regimes(Sigma::Vector{Matrix{T}}, P::Matrix{T},
 end
 
 """
-    identify_markov_switching(model::VARModel; n_regimes=2, max_iter=500, tol=1e-6,
-                              n_starts=5, rng=Random.default_rng()) -> MarkovSwitchingSVARResult
+    identify_markov_switching(model::VARModel; n_regimes::Int=2, max_iter::Int=500,
+                              tol::T=T(1e-6), n_starts::Int=5,
+                              rng::AbstractRNG=Random.default_rng(),
+                              seed::Union{Integer,Nothing}=nothing) -> MarkovSwitchingSVARResult
 
 Identify SVAR via Markov-switching heteroskedasticity (Lanne & Lütkepohl 2008;
 Lanne–Lütkepohl–Maciejowska 2010).
@@ -1044,7 +1046,18 @@ is the lowest-trace (quiet) covariance; `B₀` is unit-variance in that regime.
 Multiple Dirichlet starts (`n_starts`, default 5); the start with the highest
 likelihood is returned.
 
-**Reference**: Lanne & Lütkepohl (2008), LLM (2010), Rigobon (2003)
+# Keyword Arguments
+- `n_regimes::Int=2`: number of Markov volatility regimes (`>= 2`).
+- `max_iter::Int=500`: maximum EM iterations per start.
+- `tol::T=T(1e-6)`: EM log-likelihood convergence tolerance.
+- `n_starts::Int=5`: number of EM initializations (one chunked deterministic start plus Dirichlet draws).
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for Dirichlet starts.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# References
+- Lanne, M., & Lütkepohl, H. (2008). Identifying Monetary Policy Shocks via Changes in Volatility. *Journal of Money, Credit and Banking*, 40(6), 1131–1149.
+- Lanne, M., Lütkepohl, H., & Maciejowska, K. (2010). Structural vector autoregressions with Markov switching. *Journal of Economic Dynamics and Control*, 34(2), 121–131.
+- Rigobon, R. (2003). Identification Through Heteroskedasticity. *Review of Economics and Statistics*, 85(4), 777–792.
 """
 function identify_markov_switching(model::VARModel{T}; n_regimes::Int=2,
                                     max_iter::Int=500,
@@ -1226,18 +1239,23 @@ end
 # =============================================================================
 
 """
-    identify_garch(model::VARModel; max_iter=500, tol=1e-6) -> GARCHSVARResult
+    identify_garch(model::VARModel; max_iter::Int=500, tol::T=T(1e-6)) -> GARCHSVARResult
 
 Identify SVAR via GARCH-based heteroskedasticity (Normandin & Phaneuf 2004).
 
 Iterative procedure:
-1. Start with Cholesky B₀
-2. Compute structural shocks ε_t = B₀⁻¹ u_t
-3. Fit GARCH(1,1) to each ε_j,t
-4. Use conditional covariances to re-estimate B₀
+1. Start with Cholesky `B₀`
+2. Compute structural shocks ``\\varepsilon_t = B_0^{-1} u_t``
+3. Fit GARCH(1,1) to each ``\\varepsilon_{j,t}``
+4. Use conditional covariances to re-estimate `B₀`
 5. Repeat until convergence
 
-**Reference**: Normandin & Phaneuf (2004)
+# Keyword Arguments
+- `max_iter::Int=500`: maximum alternating GARCH/rotation iterations.
+- `tol::T=T(1e-6)`: relative log-likelihood convergence tolerance.
+
+# References
+- Normandin, M., & Phaneuf, L. (2004). Monetary policy shocks: Testing identification conditions under time-varying conditional volatility. *Journal of Monetary Economics*, 51(6), 1217–1243.
 """
 function identify_garch(model::VARModel{T}; max_iter::Int=500,
                          tol::T=T(1e-6)) where {T<:AbstractFloat}
@@ -1468,7 +1486,7 @@ end
 
 """
     identify_smooth_transition(model::VARModel, transition_var::AbstractVector;
-                               max_iter=500, tol=1e-6) -> SmoothTransitionSVARResult
+                               max_iter::Int=500, tol::T=T(1e-6)) -> SmoothTransitionSVARResult
 
 Identify SVAR via smooth-transition heteroskedasticity (Lütkepohl & Netšunajev 2017).
 
@@ -1481,10 +1499,16 @@ initialized from the median-split G=0 Cholesky and estimated jointly with
 `(θ, Λ, γ, c)` so `B₀B₀'` is the G=0 pole, not the unconditional covariance.
 `log γ` is bounded so `γ ∈ [10^{-3}, 20]/std(s)`.
 
-Arguments:
-- `transition_var` — the transition variable s_t (e.g., a lagged endogenous variable)
+# Arguments
+- `model::VARModel`: estimated reduced-form VAR model.
+- `transition_var::AbstractVector`: transition variable ``s_t`` (e.g., a lagged endogenous variable).
 
-**Reference**: Lütkepohl & Netšunajev (2017)
+# Keyword Arguments
+- `max_iter::Int=500`: maximum L-BFGS iterations for joint maximum likelihood.
+- `tol::T=T(1e-6)`: gradient convergence tolerance.
+
+# References
+- Lütkepohl, H., & Netšunajev, A. (2017). Structural vector autoregressions with smooth transition in variances. *Journal of Economic Dynamics and Control*, 84, 43–57.
 """
 function identify_smooth_transition(model::VARModel{T}, transition_var::AbstractVector;
                                      max_iter::Int=500,
@@ -1601,21 +1625,25 @@ end
 
 """
     identify_external_volatility(model::VARModel, regime_indicator::AbstractVector{Int};
-                                 regimes=2) -> ExternalVolatilitySVARResult
+                                 regimes::Int=2) -> ExternalVolatilitySVARResult
 
 Identify SVAR via externally specified volatility regimes (Rigobon 2003;
 Lanne–Lütkepohl–Maciejowska 2010).
 
 Uses a known regime indicator (e.g., NBER recessions, financial crises) to split
 the sample, then jointly estimates `B₀` and `Λ₂…K` from all `K` regime covariances.
-
-Arguments:
-- `regime_indicator` — integer vector of regime labels (1, 2, ..., K)
-- `regimes` — number of distinct regimes (default: 2)
-
 A regime with fewer than `n + 1` observations throws `ArgumentError`.
 
-**Reference**: Rigobon (2003), LLM (2010)
+# Arguments
+- `model::VARModel`: estimated reduced-form VAR model.
+- `regime_indicator::AbstractVector{Int}`: integer vector of regime labels (`1, 2, ..., K`).
+
+# Keyword Arguments
+- `regimes::Int=2`: number of distinct volatility regimes (`>= 2`).
+
+# References
+- Rigobon, R. (2003). Identification Through Heteroskedasticity. *Review of Economics and Statistics*, 85(4), 777–792.
+- Lanne, M., Lütkepohl, H., & Maciejowska, K. (2010). Structural vector autoregressions with Markov switching. *Journal of Economic Dynamics and Control*, 34(2), 121–131.
 """
 function identify_external_volatility(model::VARModel{T},
                                        regime_indicator::AbstractVector{Int};

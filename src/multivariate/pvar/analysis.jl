@@ -253,12 +253,13 @@ end
 
 Compute Panel-VAR impulse response functions as a canonical [`ImpulseResponse`](@ref).
 
-# Keywords
-- `method::Symbol=:oirf` — `:oirf` (orthogonalized, Cholesky) or `:girf` (generalized, Pesaran–Shin)
-- `ci_method::Symbol=:none` — `:none` or `:bootstrap` (group-level block bootstrap)
-- `n_boot::Int=500` — number of bootstrap replications when `ci_method=:bootstrap`
-- `conf_level::Real=DEFAULT_CI_MACRO` — confidence level in `(0, 1)` (default `0.68`)
-- `seed` / `rng` — reproducibility controls for bootstrap bands
+# Keyword Arguments
+- `method::Symbol=:oirf`: Impulse response type (`:oirf` orthogonalized Cholesky or `:girf` generalized Pesaran–Shin).
+- `ci_method::Symbol=:none`: Confidence interval method (`:none` or `:bootstrap` group-level block bootstrap).
+- `n_boot::Int=500`: Number of bootstrap replications when `ci_method=:bootstrap`.
+- `conf_level::Real=DEFAULT_CI_MACRO`: Nominal confidence level in `(0, 1)` (default `0.68`).
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator for bootstrap resampling.
 """
 function irf(model::PVARModel{T}, horizon::Int;
              method::Symbol=:oirf,

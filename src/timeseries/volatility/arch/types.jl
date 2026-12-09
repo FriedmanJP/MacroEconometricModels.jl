@@ -84,13 +84,41 @@ end
 # Type Accessors
 # =============================================================================
 
-"""Return ARCH order q."""
+"""
+    arch_order(m::AbstractVolatilityModel) -> Int
+
+Return the ARCH order `q` (number of lagged squared-residual terms) of a
+fitted volatility model.
+
+# Arguments
+- `m::AbstractVolatilityModel`: Fitted ARCH or GARCH-family volatility model.
+
+# Returns
+- `Int`: ARCH lag order `q`.
+
+# See Also
+[`garch_order`](@ref), [`persistence`](@ref)
+"""
 arch_order(m::ARCHModel) = m.q
 
 """Return persistence Σαᵢ for ARCH model."""
 persistence(m::ARCHModel) = sum(m.alpha)
 
-"""Return half-life of volatility shocks: log(0.5) / log(persistence)."""
+"""
+    halflife(m::AbstractVolatilityModel) -> AbstractFloat
+
+Compute the half-life of volatility shocks ``\\log(0.5) / \\log(\\text{persistence})``
+for a fitted volatility model. Returns `Inf` when persistence is non-positive or `≥ 1`.
+
+# Arguments
+- `m::AbstractVolatilityModel`: Fitted ARCH or GARCH-family volatility model.
+
+# Returns
+- `AbstractFloat`: Number of periods for a volatility shock to decay by half (`Inf` if non-stationary or zero persistence).
+
+# See Also
+[`persistence`](@ref), [`unconditional_variance`](@ref)
+"""
 function halflife(m::ARCHModel)
     p = persistence(m)
     p <= zero(p) && return Inf
@@ -98,7 +126,22 @@ function halflife(m::ARCHModel)
     log(typeof(p)(0.5)) / log(p)
 end
 
-"""Return unconditional variance ω / (1 - Σαᵢ)."""
+"""
+    unconditional_variance(m::AbstractVolatilityModel) -> AbstractFloat
+
+Compute the long-run (unconditional) variance of a fitted volatility model
+(e.g., ``\\omega / (1 - \\sum \\alpha_i)`` for ARCH, ``\\omega / (1 - \\sum \\alpha_i - \\sum \\beta_j)``
+for GARCH). Returns `Inf` when persistence is `≥ 1`.
+
+# Arguments
+- `m::AbstractVolatilityModel`: Fitted ARCH or GARCH-family volatility model.
+
+# Returns
+- `AbstractFloat`: Unconditional variance (`Inf` when variance-nonstationary).
+
+# See Also
+[`persistence`](@ref), [`halflife`](@ref)
+"""
 function unconditional_variance(m::ARCHModel)
     p = persistence(m)
     p >= one(p) && return typeof(m.omega)(Inf)

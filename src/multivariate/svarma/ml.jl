@@ -801,7 +801,7 @@ end
 """
     estimate_svarma(Y::AbstractMatrix, p::Int, q::Int=1;
                      method::Symbol=:pml, distribution::Symbol=:student_t,
-                     k_iv::Int=p+3, se::Symbol=:auto, max_iter::Int=500,
+                     k_iv::Int=p+3, cov_type::Symbol=:auto, max_iter::Int=500,
                      tol::Real=1e-6, n_starts::Int=3,
                      varnames=nothing, shock_names=nothing,
                      rng=Random.default_rng(), seed=nothing) -> SVARMAModel{T}
@@ -836,7 +836,7 @@ Two estimation procedures (`method`) are supported:
 - `method::Symbol=:pml` — `:pml`, `:ml`, or `:gmm`
 - `distribution::Symbol=:student_t` — marginal density for `:pml`/`:ml` (`:student_t`, `:mixture_normal_asym`, `:mixture_normal`, `:pearson_iv`, `:pml`, `:skew_normal`)
 - `k_iv::Int=p+3` — number of lagged instrument lags for Step 1 2SLS
-- `se::Symbol=:auto` — standard error type (`:auto` selects `:sandwich` for `:pml`, `:hessian` for `:ml`, first-step-adjusted GMM covariance for `:gmm`; `:opg` also supported)
+- `cov_type::Symbol=:auto` — covariance/standard error type (`:auto` selects `:sandwich` for `:pml`, `:hessian` for `:ml`, first-step-adjusted GMM covariance for `:gmm`; `:opg` also supported)
 - `max_iter::Int=500` — maximum optimizer iterations per regime start
 - `tol::Real=1e-6` — gradient convergence tolerance
 - `n_starts::Int=3` — additional orthogonal rotations per regime for multi-start search

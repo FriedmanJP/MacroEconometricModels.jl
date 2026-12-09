@@ -104,7 +104,7 @@ function _cusum_a(level::Real)
 end
 
 """
-    cusum_test(m::RegModel{T}; level=0.05) -> StabilityResult{T}
+    test_cusum(m::RegModel{T}; alpha=0.05) -> StabilityResult{T}
 
 Brown–Durbin–Evans (1975) CUSUM test for parameter stability of a fitted OLS/WLS
 [`RegModel`](@ref). Builds the cumulative sum of standardized recursive residuals
@@ -125,6 +125,9 @@ with `a = 0.948` (5%), `1.143` (1%), or `0.850` (10%) from Brown, Durbin & Evans
 
 For the CUSUM-of-squares variant see [`test_cusumsq`](@ref); for the unknown-break
 sup-Wald test see [`test_andrews`](@ref).
+
+# Keyword Arguments
+- `alpha::Real=0.05`: two-sided significance level (`0.01`, `0.05`, or `0.10`).
 
 # References
 - Brown, R. L., Durbin, J. & Evans, J. M. (1975). *JRSS-B* 37(2), 149–192.
@@ -188,7 +191,7 @@ function _cusumsq_c0(nr::Int, level::Real)
 end
 
 """
-    cusumsq_test(m::RegModel{T}; alpha=0.05) -> StabilityResult{T}
+    test_cusumsq(m::RegModel{T}; alpha=0.05) -> StabilityResult{T}
 
 Brown–Durbin–Evans (1975) CUSUM-of-squares test for parameter/variance stability of a
 fitted OLS/WLS [`RegModel`](@ref). Uses the normalized cumulative sum of squared
@@ -209,6 +212,9 @@ c₀ = s₀/√m + s₁/m + s₂/m^{3/2},   m = (n−k)/2 − 1,
 (the same approximation used by statsmodels' `RecursiveLS`; scalars from Edgerton &
 Wells 1994, Table 1). CUSUMSQ is sensitive to a *one-off* variance shift, complementing
 the drift-sensitive [`test_cusum`](@ref).
+
+# Keyword Arguments
+- `alpha::Real=0.05`: two-sided significance level (`0.20`, `0.10`, `0.05`, `0.02`, or `0.01`).
 
 # References
 - Brown, R. L., Durbin, J. & Evans, J. M. (1975). *JRSS-B* 37(2), 149–192.
@@ -253,23 +259,20 @@ function _ols_ssr(y::AbstractVector{T}, X::AbstractMatrix{T}) where {T<:Abstract
 end
 
 """
-    chow_test(m::RegModel{T}, break_index; type=:breakpoint, alpha=0.05) -> RegDiagnosticResult{T}
+    test_chow(m::RegModel{T}, break_index; type=:breakpoint, alpha=0.05) -> RegDiagnosticResult{T}
 
 Chow (1960) known-break-date structural-stability test on a fitted OLS
 [`RegModel`](@ref). `break_index` is an observation index (or a sorted vector of
 indices) that partitions the sample; each break index is the **last** observation of
 the preceding segment.
 
-- `type=:breakpoint` (default): estimate the model separately on each of the `m+1`
-  segments and test coefficient equality. With `SSR_u = Σ SSR_seg` and restricted
-  `SSR_r` from the pooled fit,
-  `F = [(SSR_r − SSR_u)/(k·m)] / [SSR_u/(n − k·(m+1))] ~ F(k·m, n − k·(m+1))`.
-  Each segment must contain at least `k` observations.
-- `type=:forecast`: Chow's predictive-failure test with a single split at `n₁ =
-  break_index`. The first `n₁` observations estimate the model and the remaining
-  `n₂ = n − n₁` are the forecast period:
-  `F = [(SSR_r − SSR₁)/n₂] / [SSR₁/(n₁ − k)] ~ F(n₂, n₁ − k)`,
-  valid (and the only option) when a segment is too short to estimate `k` coefficients.
+# Keyword Arguments
+- `type::Symbol=:breakpoint`: `:breakpoint` estimates the model separately on each of the
+  `m+1` segments and tests coefficient equality (`F(k*m, n - k*(m+1))`, requiring at least
+  `k` observations per segment); `:forecast` performs Chow's predictive-failure test on a
+  single split at `n_1 = break_index` (`F(n_2, n_1 - k)`), valid even when the post-break
+  segment has fewer than `k` observations.
+- `alpha::Real=0.05`: significance level used for critical-value reporting.
 
 For an *unknown* break date, use [`test_andrews`](@ref) (Quandt–Andrews sup-Wald),
 which searches over candidate break points instead of testing a pre-specified one.

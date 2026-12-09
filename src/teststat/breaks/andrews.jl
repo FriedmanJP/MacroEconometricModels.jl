@@ -9,7 +9,7 @@ Andrews (1993) / Andrews-Ploberger (1994) structural break tests.
 """
 
 """
-    test_andrews(y, X; test=:supwald, trimming=0.15) -> AndrewsResult
+    test_andrews(y, X; test=:supwald, trimming=0.15, dates=nothing) -> AndrewsResult
 
 Andrews (1993) / Andrews-Ploberger (1994) structural break test for a single
 unknown break point in a linear regression model y = X*beta + u.
@@ -19,17 +19,20 @@ Tests H0: no structural break vs H1: single structural break at unknown date.
 # Arguments
 - `y::AbstractVector`: Dependent variable (n x 1)
 - `X::AbstractMatrix`: Regressor matrix (n x k)
-- `test::Symbol`: Test variant. One of:
+
+# Keyword Arguments
+- `test::Symbol=:supwald`: Test variant. One of:
   - `:supwald`, `:suplr`, `:suplm` — supremum (Andrews 1993)
   - `:expwald`, `:explr`, `:explm` — exponential average (Andrews-Ploberger 1994)
   - `:meanwald`, `:meanlr`, `:meanlm` — simple average (Andrews-Ploberger 1994)
-- `trimming::Real`: Fraction of sample to trim from each end (default: 0.15)
+- `trimming::Real=0.15`: Fraction of sample to trim from each end
+- `dates::Union{Nothing,Vector{String}}=nothing`: Optional observation date labels
 
 # Returns
 `AndrewsResult{T}` with test statistic, p-value, estimated break date, and
 full sequence of statistics across candidate break dates.
 
-# Example
+# Examples
 ```julia
 X = hcat(ones(100), randn(100))
 y = X * [1.0, 2.0] + randn(100) * 0.5

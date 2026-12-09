@@ -28,11 +28,26 @@ References:
 """
     DynamicFactorModel{T} <: AbstractFactorModel
 
-Dynamic factor model: Xₜ = Λ Fₜ + eₜ, Fₜ = Σᵢ Aᵢ Fₜ₋ᵢ + ηₜ.
+Dynamic factor model with VAR(p) factor dynamics: ``X_t = \\Lambda F_t + e_t``, ``F_t = \\sum_{i=1}^p A_i F_{t-i} + \\eta_t``.
 
-Fields: X, factors, loadings, A (VAR coefficients), factor_residuals, Sigma_eta, Sigma_e,
-eigenvalues, explained_variance, cumulative_variance, r, p, method, standardized,
-converged, iterations, loglik.
+# Fields
+- `X::Matrix{T}`: Original `T_obs × N` panel data matrix.
+- `factors::Matrix{T}`: Estimated `T_obs × r` dynamic factors.
+- `loadings::Matrix{T}`: Estimated `N × r` factor loading matrix.
+- `A::Vector{Matrix{T}}`: Vector of `p` companion VAR coefficient matrices (`r × r`).
+- `factor_residuals::Matrix{T}`: Factor transition residuals (`(T_obs - p) × r`).
+- `Sigma_eta::Matrix{T}`: Factor innovation covariance matrix (`r × r`).
+- `Sigma_e::Matrix{T}`: Idiosyncratic error covariance matrix (`N × N`).
+- `eigenvalues::Vector{T}`: Eigenvalues from initial PCA extraction.
+- `explained_variance::Vector{T}`: Share of variance explained by each factor.
+- `cumulative_variance::Vector{T}`: Cumulative share of variance explained.
+- `r::Int`: Number of dynamic factors.
+- `p::Int`: VAR lag order for factor dynamics.
+- `method::Symbol`: Estimation method (`:two_step` or `:em`).
+- `standardized::Bool`: Whether input data were standardized prior to estimation.
+- `converged::Bool`: Convergence indicator (always `true` for `:two_step`).
+- `iterations::Int`: Number of iterations completed.
+- `loglik::T`: Maximized Kalman log-likelihood.
 """
 struct DynamicFactorModel{T<:AbstractFloat} <: AbstractFactorModel
     X::Matrix{T}
@@ -78,7 +93,7 @@ Estimate dynamic factor model with VAR(p) factor dynamics.
 # Returns
 `DynamicFactorModel` with factors, loadings, VAR coefficients, and diagnostics.
 
-# Example
+# Examples
 ```julia
 dfm = estimate_dynamic_factors(X, 3, 2)  # 3 factors, VAR(2)
 forecast(dfm, 12)  # 12-step ahead forecast
@@ -352,13 +367,15 @@ Forecast factors and observables h steps ahead.
 
 # Keyword Arguments
 - `ci_method::Symbol=:theoretical`: CI method — `:none`, `:theoretical`, `:bootstrap`, or `:simulation`
-- `conf_level::Real=0.68`: Confidence level for intervals (`DEFAULT_CI_MACRO`)
-- `n_boot::Int=1000`: Bootstrap replications (for `:bootstrap` and `:simulation`)
+- `conf_level::Real=DEFAULT_CI_MACRO`: Confidence level for intervals (default `0.68`).
+- `n_boot::Int=1000`: Bootstrap or simulation replications (for `:bootstrap` and `:simulation`).
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator for bootstrap or simulation draws.
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`.
 
 # Returns
 `FactorForecast` with factor and observable forecasts (and CIs if requested).
 
-# Example
+# Examples
 ```julia
 fc = forecast(dfm, 12; ci_method=:theoretical)
 fc.observables       # h×N matrix of forecasts
@@ -472,10 +489,19 @@ end
 """
     select_dynamic_factors(X, max_r, max_p; standardize=true, method=:two_step)
 
-Select (r, p) via AIC/BIC grid search over factor and lag combinations.
+Select `(r, p)` via AIC/BIC grid search over factor counts `1:max_r` and VAR lag orders `1:max_p`.
+
+# Arguments
+- `X::AbstractMatrix{T}`: `T_obs × N` panel data matrix.
+- `max_r::Int`: Maximum number of factors to consider.
+- `max_p::Int`: Maximum factor VAR lag order to consider.
+
+# Keyword Arguments
+- `standardize::Bool=true`: Standardize panel columns before estimating each candidate model.
+- `method::Symbol=:two_step`: Estimation method passed to [`estimate_dynamic_factors`](@ref) (`:two_step` or `:em`).
 
 # Returns
-Named tuple with AIC/BIC matrices and optimal (r, p) combinations.
+Named tuple `(AIC, BIC, r_AIC, p_AIC, r_BIC, p_BIC)` containing information criterion matrices and optimal `(r, p)` selections.
 """
 function select_dynamic_factors(X::AbstractMatrix{T}, max_r::Int, max_p::Int;
     standardize::Bool=true, method::Symbol=:two_step

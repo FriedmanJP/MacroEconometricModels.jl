@@ -279,7 +279,7 @@ end
 
 Per-parameter MCMC convergence diagnostics for a `BayesianDSGE` chain.
 
-Fields:
+# Fields
 - `param_names::Vector{Symbol}` — parameter names
 - `rhat::Vector{T}` — rank-normalized split-R̂ (max of bulk and folded)
 - `ess_bulk::Vector{T}` — rank-normalized bulk effective sample size
@@ -325,7 +325,7 @@ Diagnostics assume Markov chain draws — for `:smc`/`:smc2` results (weighted
 particle systems, not chains) a warning is emitted and autocorrelation-based
 quantities should be interpreted with caution.
 
-# Example
+# Examples
 ```julia
 fit = estimate_dsge_bayes(spec, data, θ0; priors=priors, method=:rwmh)
 diag = mcmc_diagnostics(fit)
@@ -372,10 +372,22 @@ function mcmc_diagnostics(result::BayesianDSGE{T}) where {T<:AbstractFloat}
 end
 
 """
-    mcmc_trace(result::BayesianDSGE, param::Symbol) → Vector
+    mcmc_trace(result::BayesianDSGE{T}, param::Symbol) -> Vector{T}
 
-Return the retained (post-burn-in) draw sequence for `param`, for trace plots
-and custom diagnostics.
+Return the retained (post-burn-in) MCMC draw sequence for a single estimated parameter.
+
+# Arguments
+- `result::BayesianDSGE{T}`: Bayesian DSGE estimation result.
+- `param::Symbol`: name of an estimated parameter in `result.param_names`.
+
+# Returns
+- `Vector{T}`: vector of posterior draws for `param`.
+
+# Throws
+- `ArgumentError`: if `param` is not present in `result.param_names`.
+
+# See Also
+[`mcmc_diagnostics`](@ref), [`BayesianDSGE`](@ref), [`acf`](@ref)
 """
 function mcmc_trace(result::BayesianDSGE{T}, param::Symbol) where {T<:AbstractFloat}
     i = findfirst(==(param), result.param_names)

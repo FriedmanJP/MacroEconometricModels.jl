@@ -263,6 +263,18 @@ end
 Plot posterior draws from a time-varying-parameter VAR ([`TVPVARPosterior`](@ref)):
 - `:volatility` (default): stochastic volatility SD ``\\exp(h_{i,t}/2)`` fans per variable.
 - `:coefficients`: time-varying coefficient fans for equation `var` (default 1, capped at 9).
+
+# Keyword Arguments
+- `view::Symbol=:volatility`: `:volatility` or `:coefficients`.
+- `var=nothing` / `vars=nothing`: single or multiple variable selectors.
+- `stat::Symbol=:median`: central tendency summary (`:median` or `:mean`).
+- `bands::Tuple=(0.68, 0.90)`: nested posterior credible band coverage levels in `(0, 1)`.
+- `draws::Int=0`: number of individual posterior trajectory draws to overlay (`0` disables).
+- `dates::Union{AbstractVector,Nothing}=nothing`: optional x-axis date labels.
+- `shade::Union{AbstractVector,Nothing}=nothing`: optional shaded x-axis intervals.
+- `ncols::Int=0`: panel grid column count (`0` for automatic layout).
+- `title::String=""`: optional figure title override.
+- `save_path::Union{String,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
 """
 function plot_result(post::TVPVARPosterior{T}; view::Symbol=:volatility,
                      var=nothing, vars=nothing, stat::Symbol=:median,
@@ -340,6 +352,17 @@ end
 
 Plot latent high-frequency posterior path fans from [`MFVARPosterior`](@ref).
 Defaults to the low-frequency series indexed in `post.low_freq` (or all variables if empty).
+
+# Keyword Arguments
+- `var=nothing` / `vars=nothing`: single or multiple variable selectors.
+- `stat::Symbol=:median`: central tendency summary (`:median` or `:mean`).
+- `bands::Tuple=(0.68, 0.90)`: nested posterior credible band coverage levels in `(0, 1)`.
+- `draws::Int=0`: number of individual posterior trajectory draws to overlay (`0` disables).
+- `dates::Union{AbstractVector,Nothing}=nothing`: optional x-axis date labels.
+- `shade::Union{AbstractVector,Nothing}=nothing`: optional shaded x-axis intervals.
+- `ncols::Int=0`: panel grid column count (`0` for automatic layout).
+- `title::String=""`: optional figure title override.
+- `save_path::Union{String,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
 """
 function plot_result(post::MFVARPosterior{T}; var=nothing, vars=nothing,
                      stat::Symbol=:median, bands::Tuple=(0.68, 0.90), draws::Int=0,

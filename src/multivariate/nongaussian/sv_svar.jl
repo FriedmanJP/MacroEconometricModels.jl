@@ -49,7 +49,8 @@ References:
 
 Result from Bertsche–Braun (2022) SV-SVAR EM estimation.
 
-Fields (homoskedastic shocks, where `hetero` is false, carry `NaN` SV entries):
+# Fields
+Homoskedastic shocks (where `hetero[i] == false`) carry `NaN` SV entries:
 - `B::Matrix{T}` — structural impact matrix (n × n)
 - `A::Vector{Matrix{T}}` — lag coefficient matrices `A[1:p]`
 - `c::Vector{T}` — intercepts
@@ -227,11 +228,15 @@ end
 # =============================================================================
 
 """
-    identify_sv_svar(Y, p; hetero=trues(n), smoother=:ksc, maxiter=500,
-                     tol=1e-3, b_iter=5, gibbs_burn=5, gibbs_draws=100,
-                     init=:ols_chol, phi_init=0.9, s_init=0.2,
-                     theta_grid=12, c=1e-5,
-                     rng=Random.default_rng()) -> SVSVARResult
+    estimate_sv_svar(Y::AbstractMatrix, p::Int;
+                     varnames=nothing, shock_names=nothing,
+                     hetero=trues(size(Y, 2)), smoother::Symbol=:ksc,
+                     max_iter::Int=500, tol::Real=1e-3, b_iter::Int=5,
+                     gibbs_burn::Int=5, gibbs_draws::Int=100,
+                     init::Symbol=:ols_chol, phi_init::Real=0.9,
+                     s_init::Real=0.2, theta_grid::Int=12, c::Real=1e-5,
+                     rng::AbstractRNG=Random.default_rng(),
+                     seed::Union{Integer,Nothing}=nothing) -> SVSVARResult
 
 Estimate the SV-SVAR by EM maximum likelihood (Bertsche–Braun 2022, EM-2).
 
@@ -261,6 +266,24 @@ noise, so its relative change never reaches BB's deterministic-EM threshold.
 estimator this can land in a worse-but-nearby rotation basin from a single
 start (seen at n=3); in applied work run a few `rng` starts and keep the
 highest final `loglik`, which separates good basins from bad ones.
+
+# Keyword Arguments
+- `varnames::Union{Nothing,Vector{String}}=nothing`: optional length-`n` variable labels.
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: optional length-`n` structural shock labels.
+- `hetero::AbstractVector{Bool}=trues(size(Y, 2))`: boolean indicator selecting shocks modeled with AR(1) stochastic volatility.
+- `smoother::Symbol=:ksc`: log-volatility smoother (`:ksc` KSC-mixture FFBS only).
+- `max_iter::Int=500`: maximum number of MCEM iterations.
+- `tol::Real=1e-3`: parameter-stabilization convergence tolerance across `φ`, `s`, and `Q`.
+- `b_iter::Int=5`: maximum L-BFGS iterations per rotation M-step.
+- `gibbs_burn::Int=5`: KSC Gibbs burn-in sweeps per E-step.
+- `gibbs_draws::Int=100`: KSC Gibbs draws per E-step.
+- `init::Symbol=:ols_chol`: initial rotation scheme (`:ols_chol` or `:haar`).
+- `phi_init::Real=0.9`: initial SV persistence parameter ``\\phi``.
+- `s_init::Real=0.2`: initial SV innovation standard deviation ``s``.
+- `theta_grid::Int=12`: Givens-grid points per angle for globalizing the initial rotation (`0` disables grid search).
+- `c::Real=1e-5`: small positive offset added to squared shocks before taking logs.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for KSC FFBS and `:haar` initialization.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
 
 # Examples
 ```julia
@@ -479,11 +502,15 @@ function estimate_sv_svar(
 end
 
 """
-    identify_sv_svar(model::VARModel; kwargs...) -> SVSVARResult
+    identify_sv_svar(model::VARModel; varnames=copy(model.varnames), kwargs...) -> SVSVARResult
 
 Identify structural shocks of a fitted [`VARModel`](@ref) via stochastic-volatility
 SVAR (Bertsche & Braun 2022) by delegating to [`estimate_sv_svar`](@ref) on
 `(model.Y, model.p)`.
+
+# Keyword Arguments
+- `varnames::Union{Nothing,Vector{String}}=copy(model.varnames)`: variable labels forwarded to [`estimate_sv_svar`](@ref).
+- `kwargs...`: additional options forwarded directly to [`estimate_sv_svar`](@ref).
 """
 function identify_sv_svar(model::VARModel;
                           varnames::Union{Nothing,Vector{String}}=copy(model.varnames),

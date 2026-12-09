@@ -130,10 +130,31 @@ report(r::ArellanoBondARTestResult) = show(stdout, r)
 report(io::IO, r::ArellanoBondARTestResult) = show(io, r)
 
 """
-    test_arellano_bond_ar(m::PanelRegModel; order::Int=2) -> ArellanoBondARTestResult
+    test_arellano_bond_ar(m::PanelRegModel; order=2) -> ArellanoBondARTestResult
 
-Arellano-Bond (1991) test for `order`-th (1 or 2) order serial correlation in the
-first-differenced residuals of a dynamic-panel GMM model (`:ab`/`:bb`).
+Arellano-Bond (1991) test for `order`-th order serial correlation in the
+first-differenced residuals of a dynamic-panel GMM model (`:ab` or `:bb`).
+
+Under a correctly specified dynamic panel with serially uncorrelated level errors,
+first-differenced residuals exhibit negative AR(1) correlation while AR(2)
+autocorrelation is zero.
+
+# Arguments
+- `m::PanelRegModel`: Dynamic-panel GMM model estimated with `:ab` or `:bb`
+
+# Keyword Arguments
+- `order::Int=2`: Serial correlation order to test (`1` or `2`)
+
+# Returns
+- `ArellanoBondARTestResult{T}`: Standard normal `m`-statistic, two-sided p-value, and tested `order`
+
+# Throws
+- `ArgumentError`: If `m` is not a dynamic-panel GMM model (`:ab`/`:bb`) or `order ∉ (1, 2)`
+
+# References
+- Arellano, M., & Bond, S. (1991). Some tests of specification for panel data:
+  Monte Carlo evidence and an application to employment equations.
+  *Review of Economic Studies*, 58(2), 277–297.
 """
 function test_arellano_bond_ar(m::PanelRegModel{T}; order::Int=2) where {T}
     d = m.dynamic_diagnostics

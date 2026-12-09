@@ -18,8 +18,7 @@ a spurious regression (`I(1)` errors) it diverges. Consumes an EV-10 [`CointRegM
 # =============================================================================
 
 """
-    park_added_test(m::CointRegModel; q_add=2, kernel=:bartlett, bandwidth=:nw)
-        -> ParkAddedResult
+    test_park_added(m::CointRegModel; q_add=2, kernel=:bartlett, bandwidth=:auto) -> ParkAddedResult
 
 Park (1990) `H(p, q)` test on the cointegrating regression `m`. Let `p` be the highest
 deterministic-trend order already present (`0` for `:none`/`:const`, `1` for `:linear`).
@@ -32,6 +31,17 @@ are zero is tested by the long-run-variance-corrected Wald statistic
 where `A` indexes the added trends and `ω̂²` is the long-run variance of the augmented-
 regression residuals (`lrvar`). A **large** `H` (small p-value) rejects the null of
 genuine cointegration in favour of a spurious relationship.
+
+# Arguments
+- `m::CointRegModel`: Estimated cointegrating regression model
+
+# Keyword Arguments
+- `q_add::Int=2`: Number of superfluous polynomial time trends added (``\\ge 1``)
+- `kernel::Symbol=:bartlett`: HAC kernel passed to `lrvar` for residual long-run variance
+- `bandwidth=:auto`: Truncation bandwidth (`:auto`/`:nw` for ``\\lfloor 4(T/100)^{1/4} \\rfloor``, or an integer/bandwidth selector forwarded to `lrvar`)
+
+# Returns
+- `ParkAddedResult{T}`: Wald statistic `H(p, q)`, asymptotic ``\\chi^2(q_{\\text{add}})`` p-value, and model metadata
 
 # References
 - Park, J. Y. (1990). Testing for unit roots and cointegration by adding superfluous

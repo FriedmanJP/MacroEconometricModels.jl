@@ -395,6 +395,8 @@ Elastic-net penalized linear regression. `alpha=1` is LASSO, `alpha=0` is ridge;
 # Arguments
 - `y::AbstractVector` — response (length `n`).
 - `X::AbstractMatrix` — regressors (`n × p`), no constant column.
+
+# Keyword Arguments
 - `alpha::Real=1.0` — elastic-net mixing parameter (`1`=LASSO, `0`=ridge).
 - `lambda` — `:cv` (default; build a path and select by CV), a single `Real`, or an explicit
   `AbstractVector` of lambdas (a path). Values are on the `glmnet` `(1/2n)`-SSE scale.
@@ -412,8 +414,12 @@ Elastic-net penalized linear regression. `alpha=1` is LASSO, `alpha=0` is ridge;
   sparsity/beta-min conditions of the honest-inference literature — this function does not
   compute them.
 - `standardize::Bool=true` — scale regressors to unit variance before penalizing.
-- `varnames`, `seed`, `tol`, `maxit` — names, CV RNG seed, and CD tolerance / iteration cap.
-- `depvar::String` — dependent variable name (default `"y"`).
+- `varnames::Union{Nothing,Vector{String}}=nothing` — regressor display names.
+- `seed::Union{Integer,Nothing}=nothing` — optional integer seed for CV fold shuffling.
+- `rng::Union{Random.AbstractRNG,Nothing}=nothing` — optional random number generator for CV fold shuffling.
+- `tol::Real=1e-9` — coordinate-descent convergence tolerance.
+- `maxit::Int=100_000` — maximum coordinate-descent iterations.
+- `depvar::String="y"` — dependent variable name.
 
 # Returns
 `PenalizedRegModel{T}` with natural-scale coefficients, intercept, the full lambda path and

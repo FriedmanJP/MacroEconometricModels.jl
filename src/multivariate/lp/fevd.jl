@@ -38,18 +38,20 @@ shock leads z_{t+h}, z_{t+h-1}, ..., z_t and computing R².
 - `horizon`: Maximum FEVD horizon (capped at IRF horizon)
 
 # Keyword Arguments
-- `method`: Estimator (`:r2`, `:lp_a`, `:lp_b`). Default: `:r2`
-- `bias_correct`: Apply VAR-based bootstrap bias correction. Default: `true`
-- `n_boot`: Number of bootstrap replications. Default: `500`
-- `conf_level`: Confidence level for CIs. Default: `0.68` (`DEFAULT_CI_MACRO`)
-- `var_lags`: VAR lag order for bias correction (default: HQIC-selected)
+- `method::Symbol=:r2`: Estimator (`:r2`, `:lp_a`, or `:lp_b`).
+- `bias_correct::Bool=true`: Apply VAR-based bootstrap bias correction.
+- `n_boot::Int=500`: Number of bootstrap replications.
+- `conf_level::Real=DEFAULT_CI_MACRO`: Confidence level for CIs (default `0.68`).
+- `var_lags::Union{Nothing,Int}=nothing`: VAR lag order for bias correction (`nothing` uses HQIC selection).
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator for bootstrap bias correction and inference.
 
 # Returns
 `LPFEVD{T}` with raw proportions, bias-corrected values, SEs, and CIs.
 
-# Reference
-Gorodnichenko, Y. & Lee, B. (2019). "Forecast Error Variance Decompositions
-with Local Projections." *JBES*, 38(4), 921–933.
+# References
+- Gorodnichenko, Y. & Lee, B. (2019). Forecast Error Variance Decompositions
+  with Local Projections. *Journal of Business & Economic Statistics*, 38(4), 921–933.
 """
 function fevd(slp::StructuralLP{T}, horizon::Int;
               method::Symbol=:r2,

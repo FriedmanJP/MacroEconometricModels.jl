@@ -20,6 +20,13 @@ lifecycle verbs (`steady_state`, `solve`, `transition`) on multi-block / agent
     EGM(; max_iter=1000, tol=1e-10) <: AbstractSolver
 
 One-asset Endogenous Grid Method stationary household solver (Carroll 2006).
+
+# Fields
+- `max_iter::Int`: maximum policy-iteration steps (`default = 1000`).
+- `tol::Float64`: convergence tolerance on policy sup-norm change (`default = 1e-10`).
+
+# See Also
+[`AbstractSolver`](@ref), [`TwoAssetEGM`](@ref), [`DiscreteHAAgentBlock`](@ref)
 """
 struct EGM <: AbstractSolver
     max_iter::Int
@@ -30,7 +37,15 @@ end
 """
     TwoAssetEGM(; max_iter=500, tol=1e-7, howard_steps=10) <: AbstractSolver
 
-Two-asset nested Endogenous Grid Method stationary solver.
+Two-asset nested Endogenous Grid Method stationary household solver.
+
+# Fields
+- `max_iter::Int`: maximum outer policy-iteration steps (`default = 500`).
+- `tol::Float64`: convergence tolerance on policy updates (`default = 1e-7`).
+- `howard_steps::Int`: Howard policy-evaluation acceleration steps per Bellman update (`default = 10`).
+
+# See Also
+[`AbstractSolver`](@ref), [`EGM`](@ref), [`DiscreteHAAgentBlock`](@ref)
 """
 struct TwoAssetEGM <: AbstractSolver
     max_iter::Int
@@ -43,7 +58,15 @@ end
 """
     DCEGM(; max_iter=1000, tol=1e-8) <: AbstractSolver
 
-Discrete-Continuous Endogenous Grid Method solver (Iskhakov et al. 2017).
+Discrete-Continuous Endogenous Grid Method solver (Iskhakov et al. 2017) with
+upper-envelope pruning over non-concave value functions.
+
+# Fields
+- `max_iter::Int`: maximum backward/stationary iteration steps (`default = 1000`).
+- `tol::Float64`: convergence tolerance on value and policy updates (`default = 1e-8`).
+
+# See Also
+[`AbstractSolver`](@ref), [`DCEGMAgentBlock`](@ref), [`EGM`](@ref)
 """
 struct DCEGM <: AbstractSolver
     max_iter::Int
@@ -54,7 +77,16 @@ end
 """
     HowardVFI(; max_iter=1000, tol=1e-8, howard_steps=20) <: AbstractSolver
 
-Howard-accelerated Value Function Iteration stationary agent solver.
+Howard-accelerated Value Function Iteration stationary agent solver for general
+non-convex dynamic programming blocks.
+
+# Fields
+- `max_iter::Int`: maximum Bellman iteration steps (`default = 1000`).
+- `tol::Float64`: convergence tolerance on value-function sup-norm change (`default = 1e-8`).
+- `howard_steps::Int`: number of fixed-policy Howard improvement steps per maximization (`default = 20`).
+
+# See Also
+[`AbstractSolver`](@ref), [`VFI`](@ref), [`LumpyFirmAgentBlock`](@ref)
 """
 struct HowardVFI <: AbstractSolver
     max_iter::Int
@@ -67,7 +99,16 @@ end
 """
     UpwindHJB(; max_iter=500, tol=1e-8, dt=1000.0) <: AbstractSolver
 
-Implicit upwind finite-difference HJB-KFE continuous-time solver (Achdou et al. 2022).
+Implicit upwind finite-difference HJB-KFE continuous-time solver
+(Achdou et al. 2022).
+
+# Fields
+- `max_iter::Int`: maximum implicit HJB iteration steps (`default = 500`).
+- `tol::Float64`: convergence tolerance on value-function residuals (`default = 1e-8`).
+- `dt::Float64`: implicit pseudo-time step size (`default = 1000.0`).
+
+# See Also
+[`AbstractSolver`](@ref), [`ContinuousTimeAgentBlock`](@ref), [`PoissonJump`](@ref)
 """
 struct UpwindHJB <: AbstractSolver
     max_iter::Int
@@ -80,7 +121,14 @@ end
 """
     LifeCycleEGM(; max_iter=200, tol=1e-8) <: AbstractSolver
 
-Finite-age backward-induction life-cycle OLG EGM solver.
+Finite-age backward-induction life-cycle overlapping-generations EGM solver.
+
+# Fields
+- `max_iter::Int`: maximum outer equilibrium iteration steps (`default = 200`).
+- `tol::Float64`: convergence tolerance on aggregate market-clearing residuals (`default = 1e-8`).
+
+# See Also
+[`AbstractSolver`](@ref), [`LifeCycleAgentBlock`](@ref), [`EGM`](@ref)
 """
 struct LifeCycleEGM <: AbstractSolver
     max_iter::Int
@@ -91,7 +139,19 @@ end
 """
     SSJ(; T_horizon=300, n_reduced=30, unknowns=Symbol[], targets=Symbol[], shocks=Symbol[], eps=1e-4) <: AbstractSolver
 
-Sequence-Space Jacobian general-equilibrium dynamics solver (Auclert et al. 2021).
+Sequence-Space Jacobian general-equilibrium dynamics solver (Auclert et al.
+2021) with Ho-Kalman state-space realization.
+
+# Fields
+- `T_horizon::Int`: sequence-space truncation horizon (`T_horizon >= 2`, `default = 300`).
+- `n_reduced::Int`: reduced state dimension for the Ho-Kalman realization (`n_reduced >= 1`, `default = 30`).
+- `unknowns::Vector{Symbol}`: general-equilibrium unknown aggregate paths solved to clear `targets` (`default = Symbol[]`).
+- `targets::Vector{Symbol}`: market-clearing target output ports driven to zero (`default = Symbol[]`).
+- `shocks::Vector{Symbol}`: exogenous aggregate shock input ports (`default = Symbol[]`).
+- `eps::Float64`: finite-difference step size passed to [`economy_ssj_jacobian`](@ref) (`default = 1e-4`).
+
+# See Also
+[`AbstractSolver`](@ref), [`SSJEconomySolution`](@ref), [`economy_ssj_jacobian`](@ref)
 """
 struct SSJ <: AbstractSolver
     T_horizon::Int
@@ -118,7 +178,18 @@ end
 """
     Reiter(; n_reduced=30, hh_solver=:egm, distribution=:young, n_moments=3, n_quad=4) <: AbstractSolver
 
-Reiter (2009) / Winberry (2018) distribution-projection perturbation solver.
+Reiter (2009) and Winberry (2018) distribution-projection perturbation solver
+for heterogeneous-agent economies with aggregate shocks.
+
+# Fields
+- `n_reduced::Int`: reduced basis dimension for distribution projection (`default = 30`).
+- `hh_solver::Symbol`: stationary household policy solver token, e.g., `:egm` (`default = :egm`).
+- `distribution::Symbol`: distribution representation (`:young` histogram or `:winberry` parametric density, `default = :young`).
+- `n_moments::Int`: number of parametric density moments when `distribution=:winberry` (`default = 3`).
+- `n_quad::Int`: Gauss-Legendre quadrature nodes per state dimension (`default = 4`).
+
+# See Also
+[`AbstractSolver`](@ref), [`HasReiter`](@ref), [`HasWinberry`](@ref), [`SSJ`](@ref)
 """
 struct Reiter <: AbstractSolver
     n_reduced::Int
@@ -134,7 +205,17 @@ end
 """
     KrusellSmith(; T_sim=11000, T_burn=1000, max_outer=20, seed=1234) <: AbstractSolver
 
-Krusell & Smith (1998) simulation-based perceived-law-of-motion solver.
+Krusell & Smith (1998) simulation-based perceived-law-of-motion solver for
+one-asset heterogeneous-agent economies with aggregate risk.
+
+# Fields
+- `T_sim::Int`: total simulated aggregate periods per outer iteration (`default = 11000`).
+- `T_burn::Int`: initial burn-in periods discarded before law-of-motion regression (`default = 1000`).
+- `max_outer::Int`: maximum outer fixed-point iterations over perceived law-of-motion coefficients (`default = 20`).
+- `seed::Int`: deterministic random-number seed for aggregate shock simulation (`default = 1234`).
+
+# See Also
+[`AbstractSolver`](@ref), [`Reiter`](@ref), [`SSJ`](@ref)
 """
 struct KrusellSmith <: AbstractSolver
     T_sim::Int
@@ -148,7 +229,15 @@ end
 """
     Perturbation(; order=1, method=:gensys) <: AbstractSolver
 
-Local rational-expectations perturbation solver (order 1–3; Sims 2002 / Klein 2000 / SGU 2004).
+Local rational-expectations perturbation solver (order 1–3; Sims 2002,
+Klein 2000, and Schmitt-Grohé & Uribe 2004).
+
+# Fields
+- `order::Int`: Taylor approximation order in `{1, 2, 3}` (`default = 1`).
+- `method::Symbol`: first-order linear solver backend such as `:gensys`, `:klein`, or `:blanchard_kahn` (`default = :gensys`).
+
+# See Also
+[`AbstractSolver`](@ref), [`HasPerturbation`](@ref), [`linearize`](@ref)
 """
 struct Perturbation <: AbstractSolver
     order::Int
@@ -162,7 +251,16 @@ end
 """
     Projection(; degree=5, max_iter=500, tol=1e-8) <: AbstractSolver
 
-Global Chebyshev projection collocation solver (Judd 1998).
+Global Chebyshev projection collocation solver (Judd 1998) for nonlinear
+representative-agent structural economies.
+
+# Fields
+- `degree::Int`: Chebyshev polynomial approximation degree (`default = 5`).
+- `max_iter::Int`: maximum nonlinear collocation solver iterations (`default = 500`).
+- `tol::Float64`: convergence tolerance on collocation residuals (`default = 1e-8`).
+
+# See Also
+[`AbstractSolver`](@ref), [`PFI`](@ref), [`VFI`](@ref)
 """
 struct Projection <: AbstractSolver
     degree::Int
@@ -175,7 +273,17 @@ end
 """
     PFI(; degree=5, damping=1.0, max_iter=500, tol=1e-8) <: AbstractSolver
 
-Global Policy Function Iteration / time iteration solver (Coleman 1990).
+Global Policy Function Iteration / time-iteration solver (Coleman 1990) for
+nonlinear representative-agent economies.
+
+# Fields
+- `degree::Int`: Chebyshev polynomial basis degree per state dimension (`default = 5`).
+- `damping::Float64`: relaxation weight in `(0, 1]` applied to policy updates (`default = 1.0`).
+- `max_iter::Int`: maximum time-iteration steps (`default = 500`).
+- `tol::Float64`: convergence tolerance on policy-coefficient sup-norm change (`default = 1e-8`).
+
+# See Also
+[`AbstractSolver`](@ref), [`Projection`](@ref), [`VFI`](@ref)
 """
 struct PFI <: AbstractSolver
     degree::Int
@@ -189,7 +297,16 @@ end
 """
     VFI(; max_iter=500, tol=1e-8, howard_steps=20) <: AbstractSolver
 
-Global Bellman Value Function Iteration solver (Howard 1960).
+Global Bellman Value Function Iteration solver (Howard 1960) for nonlinear
+representative-agent structural economies.
+
+# Fields
+- `max_iter::Int`: maximum Bellman iteration steps (`default = 500`).
+- `tol::Float64`: convergence tolerance on value-function updates (`default = 1e-8`).
+- `howard_steps::Int`: Howard policy-evaluation acceleration steps per maximization (`default = 20`).
+
+# See Also
+[`AbstractSolver`](@ref), [`HowardVFI`](@ref), [`PFI`](@ref)
 """
 struct VFI <: AbstractSolver
     max_iter::Int
@@ -202,7 +319,15 @@ end
 """
     RationalInattention(; strategic_complementarity=0.85, horizon=40) <: AbstractSolver
 
-LQG Rational Inattention solver (Sims 2003 / Miao–Wu–Young 2022 / Maćkowiak–Wiederholt 2009).
+Linear-quadratic-Gaussian Rational Inattention solver (Sims 2003,
+Maćkowiak & Wiederholt 2009, and Miao, Wu & Young 2022).
+
+# Fields
+- `strategic_complementarity::Float64`: general-equilibrium strategic complementarity parameter (`default = 0.85`).
+- `horizon::Int`: impulse-response truncation horizon (`default = 40`).
+
+# See Also
+[`AbstractSolver`](@ref), [`HasRationalInattention`](@ref), [`extract_lqg_ri`](@ref)
 """
 struct RationalInattention <: AbstractSolver
     strategic_complementarity::Float64
@@ -221,10 +346,22 @@ solve(prob::MultiBlockRIProblem, ::RationalInattention; kwargs...) =
 # =============================================================================
 
 """
-    MultiBlockSteadyState{T<:AbstractFloat, E<:Economy}
+    MultiBlockSteadyState{T<:AbstractFloat, E<:Economy} <: AbstractSteadyState
 
-Stationary general-equilibrium steady state of a composable multi-block /
+Stationary general-equilibrium steady state of a composable multi-block or
 heterogeneous-agent [`Economy`](@ref).
+
+# Fields
+- `aggregates::Dict{Symbol,T}`: equilibrium steady-state values of all aggregate DAG variables.
+- `prices::Dict{Symbol,T}`: equilibrium steady-state values of market-clearing prices/unknowns.
+- `block_states::Dict{Symbol,Any}`: per-block internal steady-state objects (e.g., `HASteadyState` for agent blocks) keyed by block name.
+- `params::Dict{Symbol,T}`: parameter values at which the steady state was evaluated.
+- `residual_norm::T`: sup-norm of the general-equilibrium market-clearing residuals at convergence.
+- `converged::Bool`: `true` if the steady-state root-finder converged within tolerance.
+- `economy::E`: reference to the parent [`Economy`](@ref).
+
+# See Also
+[`EconomySteadyState`](@ref), [`SSJEconomySolution`](@ref), [`economy_steady_state`](@ref)
 """
 struct MultiBlockSteadyState{T<:AbstractFloat, E<:Economy} <: AbstractSteadyState
     aggregates::Dict{Symbol,T}
@@ -254,9 +391,35 @@ end
 
 First-order sequence-space general-equilibrium dynamics solution of any
 multi-block or heterogeneous-agent [`Economy`](@ref) (including external custom
-`AbstractAgentBlock`s and mixed `Household + Firm + Bank` DAGs), carrying both
-exact sequence-space Jacobians `(H_U, H_Z, G_U, total_J)` and a multi-variable
-Ho-Kalman reduced state-space realization supporting `irf`, `fevd`, and `simulate`.
+[`AbstractAgentBlock`](@ref)s and mixed `Household + Firm + Bank` DAGs),
+carrying both exact sequence-space Jacobians `(H_U, H_Z, G_U, total_J)` and a
+multi-variable Ho-Kalman reduced state-space realization supporting `irf`,
+`fevd`, and `simulate`.
+
+# Fields
+- `economy::E`: parent [`Economy`](@ref) that was solved.
+- `steady_state::MultiBlockSteadyState{T,E}`: stationary general-equilibrium steady state around which Jacobians are evaluated.
+- `unknowns::Vector{Symbol}`: aggregate general-equilibrium unknown port symbols.
+- `targets::Vector{Symbol}`: market-clearing target output symbols.
+- `shocks::Vector{Symbol}`: aggregate exogenous shock symbols.
+- `T_horizon::Int`: sequence-space truncation horizon.
+- `H_U::Matrix{T}`: stacked `(n_targets * T_horizon) × (n_unknowns * T_horizon)` Jacobian of targets with respect to unknowns.
+- `H_Z::Matrix{T}`: stacked `(n_targets * T_horizon) × (n_shocks * T_horizon)` Jacobian of targets with respect to shocks.
+- `G_U::Matrix{T}`: general-equilibrium impulse-response mapping ``G_U = -H_U^{-1} H_Z``.
+- `total_J::Dict{Tuple{Symbol,Symbol},Matrix{T}}`: DAG-composed total `T_horizon × T_horizon` Jacobians keyed by `(output, input)`.
+- `G1::Matrix{T}`: reduced Ho-Kalman state transition matrix.
+- `impact::Matrix{T}`: reduced Ho-Kalman shock impact matrix.
+- `C_obs::Matrix{T}`: reduced Ho-Kalman observation loading matrix.
+- `D_obs::Matrix{T}`: reduced Ho-Kalman contemporaneous shock feedthrough matrix.
+- `obs_names::Vector{String}`: ordered observable variable names.
+- `shock_names::Vector{String}`: ordered aggregate shock names.
+- `eigenvalues::Vector{ComplexF64}`: eigenvalues of `G1`.
+- `eu::Vector{Int}`: existence and uniqueness indicator pair (`[1, 1]` for determinate stability).
+- `explained_variance::T`: fraction of Hankel singular-value energy captured by the reduced state dimension.
+- `irf_paths::Dict{Symbol,Dict{Symbol,Vector{T}}}`: exact sequence-space IRF paths indexed as `irf_paths[shock][variable]`.
+
+# See Also
+[`SSJ`](@ref), [`MultiBlockSteadyState`](@ref), [`EconomyTransition`](@ref)
 """
 struct SSJEconomySolution{T<:AbstractFloat, E<:Economy} <: AbstractStructuralSolution
     economy::E
@@ -367,6 +530,19 @@ end
 
 Deterministic perfect-foresight / MIT transition path of a multi-block or
 heterogeneous-agent [`Economy`](@ref).
+
+# Fields
+- `economy::E`: parent [`Economy`](@ref) simulated along the transition path.
+- `steady_state::MultiBlockSteadyState{T,E}`: initial and terminal stationary general-equilibrium steady state.
+- `paths::Dict{Symbol,Vector{T}}`: length-`T_periods` equilibrium paths of aggregate variables keyed by symbol.
+- `shocks::Dict{Symbol,Vector{T}}`: length-`T_periods` exogenous shock paths keyed by shock symbol.
+- `T_periods::Int`: number of transition periods simulated.
+- `max_residual::T`: maximum absolute market-clearing residual across all targets and periods.
+- `converged::Bool`: `true` if the transition solver met the residual tolerance.
+- `native::Any`: optional backend-specific transition diagnostics or underlying path object.
+
+# See Also
+[`MultiBlockSteadyState`](@ref), [`SSJEconomySolution`](@ref), [`transition`](@ref)
 """
 struct EconomyTransition{T<:AbstractFloat, E<:Economy} <: AbstractTransition
     economy::E
@@ -895,6 +1071,48 @@ function solve(econ::Economy, solver::RationalInattention; ss=nothing, kwargs...
                  horizon=solver.horizon, kwargs...)
 end
 
+"""
+    solve(econ::Economy, solver::SSJ;
+          ss=nothing, unknowns=nothing, targets=nothing, shocks=nothing,
+          exogenous=nothing, params=Dict{Symbol,Float64}(), observables=nothing,
+          rho=nothing, sigma=nothing, kwargs...) -> SSJEconomySolution
+
+Solve a multi-block or heterogeneous-agent [`Economy`](@ref) to first order in
+sequence space using [`SSJ`](@ref) and build a reduced Ho-Kalman state-space
+realization.
+
+Typed solver overloads `solve(econ::Economy, solver::AbstractSolver; ss=nothing, kwargs...)`
+also dispatch [`Perturbation`](@ref), [`Projection`](@ref), [`PFI`](@ref),
+[`VFI`](@ref), [`RationalInattention`](@ref), [`Reiter`](@ref), and
+[`KrusellSmith`](@ref), forwarding solver options such as `tol` and `max_iter`
+through `kwargs...`.
+
+# Arguments
+- `econ::Economy`: assembled single-block or multi-block macroeconomic model.
+- `solver::SSJ`: sequence-space Jacobian solver configuration (or another [`AbstractSolver`](@ref) subtype).
+
+# Keyword Arguments
+- `ss::Union{Nothing,MultiBlockSteadyState}=nothing`: optional precomputed steady state; solved automatically when `nothing`.
+- `unknowns=nothing`: override for general-equilibrium unknown port symbols (falls back to `solver.unknowns` or economy metadata).
+- `targets=nothing`: override for market-clearing target port symbols (falls back to `solver.targets` or economy metadata).
+- `shocks=nothing`: override for aggregate shock input symbols (falls back to `solver.shocks` or economy metadata).
+- `exogenous=nothing`: optional dictionary of steady-state exogenous input values.
+- `params::AbstractDict=Dict{Symbol,Float64}()`: parameter overrides merged onto the economy defaults.
+- `observables::Union{Nothing,AbstractVector{Symbol}}=nothing`: ordered subset of DAG variables included in the Ho-Kalman observation equations (`nothing` selects all non-target, non-shock variables).
+- `rho::Union{Nothing,Real}=nothing`: AR(1) persistence of unit impulse paths used to construct the realization (`nothing` infers from economy metadata/parameters or `0.9`).
+- `sigma::Union{Nothing,Real}=nothing`: impact standard deviation of shock impulses (`nothing` infers from economy metadata/parameters or `1.0`).
+- `tol::Real=1e-8`: convergence tolerance forwarded via `kwargs...` to iterative steady-state or [`MultiBlockRIProblem`](@ref) solvers.
+- `max_iter::Int=200`: iteration limit forwarded via `kwargs...` to iterative steady-state or [`MultiBlockRIProblem`](@ref) solvers.
+
+# Returns
+- `SSJEconomySolution{Float64}`: sequence-space Jacobians, exact IRF paths, and Ho-Kalman reduced state-space realization.
+
+# Throws
+- `SpecificationError`: if any block lacks SSJ capability or required `unknowns`, `targets`, or `shocks` are undeclared.
+
+# See Also
+[`SSJ`](@ref), [`SSJEconomySolution`](@ref), [`economy_ssj_jacobian`](@ref), [`steady_state`](@ref)
+"""
 function solve(econ::Economy, solver::SSJ;
                ss::Union{Nothing,MultiBlockSteadyState}=nothing,
                unknowns=nothing,

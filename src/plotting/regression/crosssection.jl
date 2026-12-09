@@ -20,8 +20,8 @@ const _CS_VIEWS = (:hist, :density, :scatter, :correlations, :pairs, :binscatter
 
 """
     plot_result(d::CrossSectionData; view=:hist, vars=nothing, ncols=0, title="",
-                save_path=nothing, fit=:ols, n_bins=0, x=nothing, y=nothing,
-                controls=nothing)
+                save_path=nothing, fit=:ols, n_bins=0, bw=0, n_grid=200,
+                x=nothing, y=nothing, controls=nothing)
 
 Multi-view plot of a cross-sectional container. Unknown `view` throws (plotrule C5).
 A distribution is the sensible default (no natural time axis).
@@ -38,6 +38,10 @@ A distribution is the sensible default (no natural time axis).
 
 `vars` accepts names, symbols, or 1-based indices; bad input throws (plotrule C3). `save_path`
 writes the HTML and returns the `PlotOutput` (plotrule C8).
+
+# Keyword Arguments
+- `bw::Real=0`: KDE bandwidth for `view=:density` (`0` selects automatic plug-in bandwidth).
+- `n_grid::Int=200`: evaluation grid size for the KDE curve in `view=:density`.
 """
 function plot_result(d::CrossSectionData{T};
                      view::Symbol=:hist,

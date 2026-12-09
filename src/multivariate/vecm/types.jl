@@ -39,6 +39,8 @@ speeds, and β (n × r) are cointegrating vectors.
 - `deterministic`: `:none`, `:constant`, or `:trend`
 - `method`: `:johansen` or `:engle_granger`
 - `johansen_result`: Johansen test result (if applicable)
+- `varnames`: Names of the `n` endogenous variables (`Vector{String}`)
+- `dates`: Optional observation date labels (`Union{Nothing,Vector{String}}`)
 """
 struct VECMModel{T<:AbstractFloat} <: AbstractVARModel
     Y::Matrix{T}
@@ -97,7 +99,14 @@ ncoefs(m::VECMModel) = m.rank + nvars(m) * (m.p - 1) + (m.deterministic != :none
 """
     cointegrating_rank(m::VECMModel) -> Int
 
-Return the cointegrating rank r of the VECM.
+Return the cointegrating rank ``r \\in \\{0, \\dots, n\\}`` of an estimated [`VECMModel`](@ref),
+equal to the number of stationary cointegrating relations in ``\\Pi = \\alpha \\beta'``.
+
+# Arguments
+- `m::VECMModel`: Estimated Vector Error Correction Model.
+
+# Returns
+- `Int`: Cointegrating rank `m.rank`.
 """
 cointegrating_rank(m::VECMModel) = m.rank
 varnames(m::VECMModel) = m.varnames
@@ -148,6 +157,8 @@ Forecast result from a VECM, preserving cointegrating relationships.
 - `horizon`: Forecast horizon
 - `ci_method`: CI method used (`:none`, `:bootstrap`, `:simulation`)
 - `conf_level`: Confidence level for CIs (e.g., 0.95)
+- `varnames`: Names of the forecasted variables (`Vector{String}`)
+- `dates`: Optional historical observation date labels (`Union{Nothing,Vector{String}}`)
 """
 struct VECMForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     levels::Matrix{T}

@@ -32,11 +32,15 @@ borrowing constraint). The stationary density `g` solves `Aᵀ g = 0`, `∫ g = 
 # =============================================================================
 
 """
-    CTPoissonIncome{T}
+    CTPoissonIncome{T<:AbstractFloat}
 
-Two-state Poisson labor-productivity process: states `z = [z1, z2]` with switching
-intensities `λ = [λ12, λ21]` (`λ12` = rate of leaving state 1 for state 2). Stationary
-probabilities are `π1 = λ21/(λ12+λ21)`, `π2 = λ12/(λ12+λ21)`.
+Two-state Poisson labor-productivity process with states `z = [z1, z2]` and switching
+intensities `lambda = [λ12, λ21]` (`λ12` is the rate of leaving state 1 for state 2).
+Stationary probabilities are `π1 = λ21 / (λ12 + λ21)` and `π2 = λ12 / (λ12 + λ21)`.
+
+# Fields
+- `z::Vector{T}`: two-element vector `[z1, z2]` of labor productivity states.
+- `lambda::Vector{T}`: two-element vector `[λ12, λ21]` of Poisson switching intensities.
 """
 struct CTPoissonIncome{T<:AbstractFloat}
     z::Vector{T}        # [z1, z2]
@@ -44,14 +48,37 @@ struct CTPoissonIncome{T<:AbstractFloat}
 end
 
 """
-    CTAiyagari{T}
+    CTAiyagari{T<:AbstractFloat}
+    CTAiyagari(; alpha=0.36, rho=0.05, sigma=2.0, delta=0.05, Z=1.0,
+               z=[0.1, 0.2], lambda=[0.5, 0.5], a_min=0.0, a_max=30.0, I=500)
 
-Continuous-time Aiyagari model parameters: capital share `alpha`, discount rate `rho`,
-CRRA `sigma`, depreciation `delta`, TFP `Z`, the income process, and the wealth grid
-`[a_min, a_max]` with `I` points.
+Continuous-time Aiyagari model parameters and wealth-grid specification.
 
 Solve stationary equilibrium directly via [`ct_steady_state`](@ref) or
 [`solve`](@ref), or compose via [`Presets.continuous_aiyagari`](@ref).
+
+# Fields
+- `alpha::T`: capital share in the Cobb-Douglas production function.
+- `rho::T`: household subjective discount rate.
+- `sigma::T`: coefficient of relative risk aversion (CRRA).
+- `delta::T`: capital depreciation rate.
+- `Z::T`: aggregate total factor productivity level.
+- `income::CTPoissonIncome{T}`: two-state Poisson labor-productivity process.
+- `a_min::T`: lower borrowing limit of the wealth grid.
+- `a_max::T`: upper bound of the wealth grid.
+- `I::Int`: number of wealth grid points.
+
+# Keyword Arguments
+- `alpha::Real=0.36`: capital share.
+- `rho::Real=0.05`: discount rate.
+- `sigma::Real=2.0`: CRRA risk aversion.
+- `delta::Real=0.05`: depreciation rate.
+- `Z::Real=1.0`: aggregate TFP level.
+- `z::AbstractVector=[0.1, 0.2]`: two-state labor productivity levels passed to [`CTPoissonIncome`](@ref).
+- `lambda::AbstractVector=[0.5, 0.5]`: two-state Poisson switching intensities passed to [`CTPoissonIncome`](@ref).
+- `a_min::Real=0.0`: lower wealth grid bound.
+- `a_max::Real=30.0`: upper wealth grid bound.
+- `I::Int=500`: number of wealth grid points.
 """
 struct CTAiyagari{T<:AbstractFloat}
     alpha::T
@@ -174,12 +201,17 @@ end
 # =============================================================================
 
 """
-    ct_hjb(m::CTAiyagari, r, w; max_iter=100, tol=1e-6, Delta=1000.0) → (v, c, s, A)
+    ct_hjb(m::CTAiyagari, r, w; max_iter=100, tol=1e-6, Delta=1000.0) -> (v, c, s, A, a, converged)
 
 Solve the HJB equation at prices `(r, w)` by the implicit upwind finite-difference method
 (Achdou et al. 2022). Returns the value function `v`, consumption `c`, saving drift `s`
-(all `I×2`), and the sparse generator `A` (`2I×2I`) combining the upwinded wealth drift and
-the Poisson income switching. `Delta` is the implicit step size (large = fast convergence).
+(all `I×2`), the sparse generator `A` (`2I×2I`) combining the upwinded wealth drift and
+the Poisson income switching, the wealth grid `a`, and the convergence flag.
+
+# Keyword Arguments
+- `max_iter::Int=100`: maximum number of implicit HJB iterations.
+- `tol::Real=1e-6`: sup-norm convergence tolerance on successive value iterates.
+- `Delta::Real=1000.0`: implicit time step size (larger values yield faster convergence).
 """
 function ct_hjb(m::CTAiyagari{T}, r::T, w::T; max_iter::Int=100, tol::Real=1e-6,
                 Delta::Real=1000.0) where {T<:AbstractFloat}
@@ -273,12 +305,20 @@ end
 
 """
     ct_steady_state(m::CTAiyagari; r_bounds=(0.0001, m.rho-1e-4), max_iter=100, tol=1e-6,
-                    hjb_kwargs...) → CTSteadyState
+                    hjb_max_iter=100, hjb_tol=1e-6, Delta=1000.0) -> CTSteadyState
 
 Compute the stationary general equilibrium by bisecting on the interest rate `r` until the
 capital supplied by households (`∫ a g`) equals the capital demanded by firms (from the
 Cobb-Douglas FOC `r = α Z (K/L)^{α-1} − δ`). At each `r` the wage is `w = (1-α)Z(K/L)^α`,
 the HJB is solved by [`ct_hjb`](@ref), and the distribution by [`ct_kfe`](@ref).
+
+# Keyword Arguments
+- `r_bounds::Tuple{Real,Real}=(0.0001, m.rho - 1e-4)`: bracketing interval `(r_lo, r_hi)` for interest-rate bisection.
+- `max_iter::Int=100`: maximum number of outer interest-rate bisection iterations.
+- `tol::Real=1e-6`: capital-market clearing tolerance on `|K_s - K_d|`.
+- `hjb_max_iter::Int=100`: maximum inner HJB iterations forwarded to [`ct_hjb`](@ref).
+- `hjb_tol::Real=1e-6`: inner HJB convergence tolerance forwarded to [`ct_hjb`](@ref).
+- `Delta::Real=1000.0`: implicit HJB step size forwarded to [`ct_hjb`](@ref).
 """
 function ct_steady_state(m::CTAiyagari{T};
                           r_bounds::Tuple{Real,Real}=(0.0001, m.rho - 1e-4),
@@ -334,11 +374,20 @@ end
 # =============================================================================
 
 """
-    CTTransition{T}
+    CTTransition{T<:AbstractFloat}
 
 Deterministic transition path of a continuous-time Aiyagari economy after an unanticipated
-aggregate shock (an "MIT shock"). Fields are length-`(N+1)` time series on the grid `t`:
-TFP `Z`, aggregate capital `K`, interest rate `r`, wage `w`, aggregate consumption `C`.
+aggregate shock (an "MIT shock").
+
+# Fields
+- `t::Vector{T}`: length-`(N+1)` time grid.
+- `Z::Vector{T}`: aggregate TFP path along `t`.
+- `K::Vector{T}`: aggregate capital path along `t`.
+- `r::Vector{T}`: equilibrium interest-rate path along `t`.
+- `w::Vector{T}`: equilibrium wage path along `t`.
+- `C::Vector{T}`: aggregate consumption path along `t`.
+- `converged::Bool`: whether the capital-path shooting iteration converged.
+- `iterations::Int`: number of shooting iterations performed.
 """
 struct CTTransition{T<:AbstractFloat}
     t::Vector{T}
@@ -365,8 +414,13 @@ state is `ss0`), converges back to `ss0`. The algorithm shoots on the capital pa
 3. Solve the KFE **forward** from `g(·,0) = ss0.g` using the time-`t` generators (implicit).
 4. Update `K_t = ∫ a g_t` by relaxation until the path converges.
 
-`K_0` is pinned by the initial distribution. `dt` is the time step, `damping ∈ (0,1]` the
-damping on the capital-path update.
+`K_0` is pinned by the initial distribution.
+
+# Keyword Arguments
+- `dt::Real=0.25`: time step along the transition grid.
+- `max_iter::Int=300`: maximum number of outer shooting iterations on the capital path.
+- `tol::Real=1e-6`: sup-norm convergence tolerance on successive capital paths.
+- `damping::Real=0.3`: relaxation weight in `(0, 1]` applied to capital-path updates.
 """
 function ct_mit_shock(m::CTAiyagari{T}, ss0::CTSteadyState{T}, Z_path::AbstractVector;
                        dt::Real=0.25, max_iter::Int=300, tol::Real=1e-6,
@@ -556,10 +610,19 @@ function _ct_block_eval(m::CTAiyagari{T}, ss::CTSteadyState{T},
 end
 
 """
-    MitBlock(m::CTAiyagari, ss::CTSteadyState; inputs, outputs, name, dx, dt)
-    HetBlock(m::CTAiyagari, ss::CTSteadyState; ...)
+    MitBlock(m::CTAiyagari, ss::CTSteadyState; inputs=Symbol[:r, :w],
+             outputs=Symbol[:A], name=:household, dx=T(1e-4), dt=T(0.25)) -> MitBlock
+    HetBlock(m::CTAiyagari, ss::CTSteadyState; kwargs...) -> MitBlock
 
-One-asset continuous-time household as a sequence-space block.
+Wrap a one-asset continuous-time Aiyagari household block around `ss` as a
+partial-equilibrium sequence-space [`MitBlock`](@ref).
+
+# Keyword Arguments
+- `inputs::AbstractVector{Symbol}=Symbol[:r, :w]`: aggregate price sequences supplied to the block.
+- `outputs::AbstractVector{Symbol}=Symbol[:A]`: aggregate household outputs evaluated by the block.
+- `name::Symbol=:household`: block identifier in a composed sequence-space model.
+- `dx::Real=T(1e-4)`: finite-difference perturbation step used to compute sequence-space Jacobians.
+- `dt::Real=T(0.25)`: time step used for the backward HJB and forward KFE transition sweep.
 """
 function MitBlock(m::CTAiyagari{T}, ss::CTSteadyState{T};
                   inputs::AbstractVector{Symbol}=Symbol[:r, :w],

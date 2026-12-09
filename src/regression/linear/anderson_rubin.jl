@@ -303,7 +303,7 @@ end
 # =============================================================================
 
 """
-    anderson_rubin_test(model, beta0; cov_type=model.cov_type, clusters=nothing)
+    test_anderson_rubin(model, beta0; cov_type=nothing, clusters=nothing)
         -> AndersonRubinTest
 
 Anderson-Rubin (1949) test of `H₀: β_endog = beta0` on an IV-fitted model, valid under
@@ -320,10 +320,10 @@ Wald test.
 - `model` — a [`RegModel`](@ref) from `estimate_iv`, or a [`PanelIVModel`](@ref)
 - `beta0` — hypothesized value(s): a scalar for one endogenous regressor, else a vector
 
-# Keywords
-- `cov_type::Symbol` — `:ols` (classical `F`), `:hc0`–`:hc3`, or `:cluster`; defaults to
+# Keyword Arguments
+- `cov_type::Union{Nothing,Symbol}=nothing` — `:ols` (classical `F`), `:hc0`–`:hc3`, or `:cluster`; defaults to
   the covariance the model was fitted with, so the test matches the reported standard errors
-- `clusters::AbstractVector` — required when `cov_type=:cluster`
+- `clusters::Union{Nothing,AbstractVector}=nothing` — required when `cov_type=:cluster`
 
 # Returns
 [`AndersonRubinTest`](@ref).
@@ -352,12 +352,12 @@ function test_anderson_rubin(model, beta0;
 end
 
 """
-    anderson_rubin_ci(model; level=DEFAULT_CI_MICRO, n_grid=1001, span=20, grid=nothing,
-                      cov_type=model.cov_type, clusters=nothing) -> AndersonRubinCI
+    anderson_rubin_ci(model; conf_level=DEFAULT_CI_MICRO, n_grid=1001, span=20,
+                      grid=nothing, cov_type=nothing, clusters=nothing) -> AndersonRubinCI
 
 Anderson-Rubin confidence set for the coefficient on a **single** endogenous regressor,
 obtained by inverting [`test_anderson_rubin`](@ref): the set of `β₀` the AR test does not
-reject at `level`.
+reject at `conf_level`.
 
 The set is **not forced to be an interval**. With weak instruments it is routinely
 unbounded on one or both sides, and with over-identification it can be a union of disjoint
@@ -368,12 +368,12 @@ The default search range spans `β̂ ± span·se` around the 2SLS estimate. Comp
 the edge of that range are reported as unbounded; widen `span` or pass an explicit `grid`
 to search further. Component boundaries strictly inside the range are refined by bisection.
 
-# Keywords
-- `level::Real=0.90` — nominal coverage (`DEFAULT_CI_MICRO`)
+# Keyword Arguments
+- `conf_level::Real=DEFAULT_CI_MICRO` — nominal coverage (default `0.90`)
 - `n_grid::Int=1001` — grid points over the search range
 - `span::Real=20` — half-width of the default range, in 2SLS standard errors
-- `grid::AbstractVector` — explicit grid, overriding `span`/`n_grid`
-- `cov_type`, `clusters` — as in [`test_anderson_rubin`](@ref)
+- `grid::Union{Nothing,AbstractVector}=nothing` — explicit grid, overriding `span`/`n_grid`
+- `cov_type::Union{Nothing,Symbol}=nothing`, `clusters::Union{Nothing,AbstractVector}=nothing` — as in [`test_anderson_rubin`](@ref)
 
 # Returns
 [`AndersonRubinCI`](@ref).

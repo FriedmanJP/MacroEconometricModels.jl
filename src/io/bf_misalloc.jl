@@ -387,9 +387,9 @@ This is local curvature at current ``μ``. The Taylor of ``L`` for a
 read ``L ≈ -½ v'H v`` at `:observed`. `first_order` is the eq. 14
 linear term ``g'Δlogμ``.
 
-# Keyword arguments
-- `point` — `:efficient` (default) or `:observed`.
-- `hessian` — `:full` form the `n×n` matrix; `:none` skip it (quadratic
+# Keyword Arguments
+- `point::Symbol=:efficient` — `:efficient` (default) or `:observed`.
+- `hessian::Symbol=:auto` — `:full` form the `n×n` matrix; `:none` skip it (quadratic
   form still via [`bf_wedge_quadratic`](@ref)); `:auto` (default) uses
   `:full` when `n ≤ 500` and `:none` otherwise.
 

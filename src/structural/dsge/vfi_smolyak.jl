@@ -33,7 +33,7 @@
 Read-only Smolyak collocation cache for VFI, built ONCE per solve by
 `_vfi_build_smolyak_grid` and read-only thereafter.
 
-Fields:
+# Fields
 - `nodes` — `N × nx` physical collocation nodes
 - `multi_indices` — `N × nx` unisolvent Chebyshev multi-index set
 - `F` — LU factorization of the `N × N` collocation basis matrix, reused for every

@@ -83,12 +83,27 @@ Negative-Binomial-2 regression: `E[y|x] = μ = exp(x'β + offset)`, `Var[y|x] = 
 See [`estimate_negbin`](@ref).
 
 # Fields
-Mirror [`PoissonModel`](@ref), plus
-
-- `alpha::T` — overdispersion parameter. R's `MASS::glm.nb` reports `theta = 1/alpha`.
-- `alpha_se::T` — delta-method standard error of `α` from the joint `(β, log α)` Hessian.
-- `vcov_mat::Matrix{T}` — the joint `(k+1)×(k+1)` covariance of `(β, α)` with `α` last;
-  `vcov`/`stderror` return the `β` block.
+- `y::Vector{T}`: nonnegative integer-valued count response vector.
+- `X::Matrix{T}`: ``n \\times k`` regressor design matrix.
+- `beta::Vector{T}`: estimated log-link regression coefficients.
+- `alpha::T`: overdispersion parameter (R's `MASS::glm.nb` reports `theta = 1/alpha`).
+- `vcov_mat::Matrix{T}`: joint ``(k+1) \\times (k+1)`` covariance of `(beta, alpha)` with `alpha` last (`vcov`/`stderror` return the `beta` block).
+- `alpha_se::T`: delta-method standard error of `alpha` from the joint `(beta, log(alpha))` Hessian.
+- `residuals::Vector{T}`: deviance residuals.
+- `fitted::Vector{T}`: fitted conditional means ``\\hat{\\mu}_i``.
+- `offset::Union{Nothing,Vector{T}}`: optional offset vector (`log(exposure)` when exposure is supplied).
+- `loglik::T`: maximized log-likelihood.
+- `loglik_null::T`: intercept-only null log-likelihood.
+- `pseudo_r2::T`: McFadden pseudo-``R^2``.
+- `deviance::T`: model deviance.
+- `null_deviance::T`: intercept-only null deviance.
+- `aic::T`: Akaike Information Criterion.
+- `bic::T`: Bayesian Information Criterion.
+- `varnames::Vector{String}`: regressor names.
+- `converged::Bool`: optimizer convergence flag.
+- `iterations::Int`: optimizer iterations completed.
+- `cov_type::Symbol`: covariance estimator identifier.
+- `depvar::String`: dependent variable name.
 
 `α → 0` recovers the Poisson model.
 
@@ -128,14 +143,17 @@ NegBinModel{T}(y, X, beta, alpha, vcov_mat, alpha_se, residuals, fitted, offset,
                    converged, iterations, cov_type, "y")
 
 """
-    DispersionTest{T}
+    DispersionTest{T<:AbstractFloat} <: StatsAPI.HypothesisTest
 
 Cameron & Trivedi (1990) overdispersion test result. See [`test_dispersion`](@ref).
 
-Carries both auxiliary-regression variants: `nb2` tests `Var = μ + αμ²` (the NegBin2
-alternative) and `nb1` tests `Var = (1+α)μ`. Each field is a `NamedTuple`
-`(alpha, se, t_stat, p_value)`. A significantly positive `α̂` rejects equidispersion in
-favour of overdispersion, i.e. prefer [`estimate_negbin`](@ref) over [`estimate_poisson`](@ref).
+A significantly positive `alpha` rejects equidispersion in favour of overdispersion,
+indicating [`estimate_negbin`](@ref) is preferred over [`estimate_poisson`](@ref).
+
+# Fields
+- `nb2::NamedTuple{(:alpha, :se, :t_stat, :p_value),NTuple{4,T}}`: auxiliary-regression test against the NegBin2 alternative ``\\operatorname{Var}[y \\mid x] = \\mu + \\alpha\\mu^2``.
+- `nb1::NamedTuple{(:alpha, :se, :t_stat, :p_value),NTuple{4,T}}`: auxiliary-regression test against the NegBin1 alternative ``\\operatorname{Var}[y \\mid x] = (1 + \\alpha)\\mu``.
+- `n::Int`: sample size used in the auxiliary regression.
 """
 struct DispersionTest{T<:AbstractFloat} <: StatsAPI.HypothesisTest
     nb2::NamedTuple{(:alpha, :se, :t_stat, :p_value),NTuple{4,T}}
@@ -338,13 +356,14 @@ end
 # =============================================================================
 
 """
-    estimate_poisson(y, X; offset=nothing, exposure=nothing, cov_type=:robust,
-                     varnames=nothing, clusters=nothing, maxiter=100, tol=1e-10) -> PoissonModel{T}
+    estimate_poisson(y, X; offset=nothing, exposure=nothing, cov_type=:hc0,
+                     varnames=nothing, clusters=nothing, max_iter=100,
+                     tol=default_abstol(T), depvar="y") -> PoissonModel{T}
 
 Poisson regression on the log link, `E[y | x] = exp(x'β + offset)`, by IRLS (Fisher scoring).
 
 # Covariance
-`cov_type` defaults to **`:robust`** — the Gourieroux–Monfort–Trognon (1984) pseudo-ML
+`cov_type` defaults to **`:hc0`** — the Gourieroux–Monfort–Trognon (1984) pseudo-ML
 sandwich `A⁻¹BA⁻¹` with `A = X'diag(μ)X` and `B = X'diag((y-μ)²)X`. The Poisson QMLE is
 consistent for `β` under a correct conditional mean *regardless of equidispersion*, but the
 naive information-matrix errors are only valid under `Var = μ`. Overdispersed data with
@@ -356,9 +375,16 @@ Other options: `:mle` (inverse information, R's `summary(glm(...))` errors), `:h
 # Arguments
 - `y` — nonnegative, integer-valued counts. Non-integer or negative values raise.
 - `X` — `n × k` regressors; include a constant column for an intercept.
-- `offset` — added to the index with coefficient 1.
-- `exposure` — strictly positive exposure; enters as `offset = log(exposure)`. Supply at
-  most one of `offset` / `exposure`.
+
+# Keyword Arguments
+- `offset::Union{Nothing,AbstractVector}=nothing` — added to the linear index with coefficient 1.
+- `exposure::Union{Nothing,AbstractVector}=nothing` — strictly positive exposure; enters as `offset = log(exposure)`. Supply at most one of `offset` / `exposure`.
+- `cov_type::Symbol=:hc0` — covariance estimator (`:mle`, `:hc0`, `:hc1`, `:hc2`, `:hc3`, or `:cluster`).
+- `varnames::Union{Nothing,Vector{String}}=nothing` — regressor names (auto-generated if `nothing`).
+- `clusters::Union{Nothing,AbstractVector}=nothing` — cluster assignments (required when `cov_type == :cluster`).
+- `max_iter::Int=100` — maximum IRLS iterations.
+- `tol::Real=default_abstol(T)` — IRLS convergence tolerance.
+- `depvar::String="y"` — dependent variable display name.
 
 # Returns
 [`PoissonModel`](@ref). See [`incidence_rate_ratio`](@ref), [`marginal_effects`](@ref) and
@@ -434,10 +460,22 @@ estimate_poisson(y::AbstractVector, X::AbstractMatrix; kwargs...) =
 # =============================================================================
 
 """
-    estimate_nbreg(y, X; offset=nothing, exposure=nothing, varnames=nothing,
-                   maxiter=1000, tol=1e-10) -> NegBinModel{T}
+    estimate_negbin(y, X; offset=nothing, exposure=nothing, varnames=nothing,
+                    max_iter=1000, tol=default_abstol(T), depvar="y") -> NegBinModel{T}
 
 Negative-Binomial-2 regression: `E[y|x] = μ = exp(x'β + offset)`, `Var[y|x] = μ + αμ²`.
+
+# Arguments
+- `y::AbstractVector{T}` — nonnegative, integer-valued counts.
+- `X::AbstractMatrix{T}` — `n × k` regressor matrix (include a constant column for an intercept).
+
+# Keyword Arguments
+- `offset::Union{Nothing,AbstractVector}=nothing` — offset added to the linear index with unit coefficient.
+- `exposure::Union{Nothing,AbstractVector}=nothing` — strictly positive exposure entering as `log(exposure)` (mutually exclusive with `offset`).
+- `varnames::Union{Nothing,Vector{String}}=nothing` — regressor names (auto-generated if `nothing`).
+- `max_iter::Int=1000` — maximum L-BFGS optimizer iterations.
+- `tol::Real=default_abstol(T)` — gradient convergence tolerance.
+- `depvar::String="y"` — dependent variable display name.
 
 # Algorithm
 The log-likelihood is maximized jointly in `(β, log α)` — the log reparameterization keeps
@@ -618,10 +656,16 @@ end
 
 Incidence-rate ratios `exp(βⱼ)` for a count model — the multiplicative effect of a one-unit
 increase in `xⱼ` on the conditional mean — with delta-method standard errors
-`SE(IRR) = IRR · SE(β)` and confidence intervals formed on the log scale (default 90%).
+`SE(IRR) = IRR · SE(β)` and confidence intervals formed on the log scale.
 
 Mirrors [`odds_ratio`](@ref) for binary models and returns the same [`OddsRatio`](@ref)
 container. Accepts [`PoissonModel`](@ref) and [`NegBinModel`](@ref).
+
+# Arguments
+- `m::Union{PoissonModel{T},NegBinModel{T}}`: estimated count regression model.
+
+# Keyword Arguments
+- `conf_level::Real=DEFAULT_CI_MICRO`: confidence level in `(0, 1)` (default `0.90`).
 """
 function incidence_rate_ratio(m::Union{PoissonModel{T},NegBinModel{T}};
                               conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}

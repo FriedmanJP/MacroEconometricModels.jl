@@ -56,7 +56,11 @@ end
 # =============================================================================
 
 """
-    estimate_reg(y, X; cov_type=:hc1, weights=nothing, varnames=nothing, clusters=nothing) -> RegModel{T}
+    estimate_reg(y, X; cov_type=:hc1, weights=nothing, varnames=nothing,
+                 clusters=nothing, coords=nothing, cutoff=0.0,
+                 conley_kernel=:bartlett, conley_metric=:euclidean,
+                 time=nothing, time_cutoff=0, conley_psd=true,
+                 collinearity=:omit, depvar="y") -> RegModel{T}
 
 Estimate a linear regression model via OLS or WLS.
 
@@ -66,11 +70,21 @@ WLS: beta = (X'WX)^{-1} X'Wy where W = diag(weights)
 # Arguments
 - `y::AbstractVector{T}` — dependent variable (n x 1)
 - `X::AbstractMatrix{T}` — regressor matrix (n x k), should include a constant column
-- `cov_type::Symbol` — covariance estimator: `:ols`, `:hc0`, `:hc1` (default), `:hc2`, `:hc3`, `:cluster`
-- `weights::Union{Nothing,AbstractVector}` — WLS weights (nothing for OLS)
-- `varnames::Union{Nothing,Vector{String}}` — coefficient names (auto-generated if nothing)
-- `clusters::Union{Nothing,AbstractVector}` — cluster assignments (required for `:cluster`)
-- `depvar::String` — dependent variable name (default `"y"`)
+
+# Keyword Arguments
+- `cov_type::Symbol=:hc1` — covariance estimator: `:ols`, `:hc0`, `:hc1` (default), `:hc2`, `:hc3`, `:cluster`, or `:conley`
+- `weights::Union{Nothing,AbstractVector}=nothing` — WLS weights (`nothing` for OLS)
+- `varnames::Union{Nothing,Vector{String}}=nothing` — coefficient names (auto-generated if `nothing`)
+- `clusters::Union{Nothing,AbstractVector}=nothing` — cluster assignments (required for `:cluster`)
+- `coords::Union{Nothing,AbstractMatrix}=nothing` — ``n \\times 2`` spatial coordinate matrix (required for `:conley`)
+- `cutoff::Real=0.0` — spatial distance cutoff for Conley HAC covariance
+- `conley_kernel::Symbol=:bartlett` — spatial kernel for `:conley` (`:bartlett` or `:uniform`)
+- `conley_metric::Symbol=:euclidean` — distance metric for `:conley` (`:euclidean` or `:haversine`)
+- `time::Union{Nothing,AbstractVector}=nothing` — optional time index vector for spatial-temporal Conley covariance
+- `time_cutoff::Int=0` — temporal lag truncation cutoff for Conley HAC covariance
+- `conley_psd::Bool=true` — enforce positive semi-definiteness of Conley covariance via eigenvalue clipping
+- `collinearity::Symbol=:omit` — rank-deficiency handling (`:omit` to drop collinear columns or `:error` to throw)
+- `depvar::String="y"` — dependent variable name
 
 # Returns
 `RegModel{T}` with estimated coefficients, robust covariance matrix, fit statistics.

@@ -403,7 +403,7 @@ end
     estimate_qfm(X, r, tau=0.5; standardize=false, robust_scale=true, init=:pca,
                  n_starts=3, max_iter=200, tol=1e-7, threaded=true,
                  varnames=nothing, method=:iqr, bandwidth=:auto, kernel=:gaussian,
-                 se=:none, hac_bandwidth=:auto, n_boot=200,
+                 cov_type=:none, hac_bandwidth=:auto, n_boot=200,
                  rng=Random.default_rng(), seed=nothing) -> QuantileFactorModel
 
 Estimate a Quantile Factor Model (Chen, Dolado & Gonzalo 2021) at quantile level `tau`
@@ -440,7 +440,7 @@ where:
 - `bandwidth::Union{Symbol,Real} = :auto` — smoothing bandwidth `h` for `method=:smoothed_iqr`
   (`:auto` uses `max(0.05, std(resid_init) * (log(N * T_obs) / min(N, T_obs))^0.25)`)
 - `kernel::Symbol = :gaussian` — smoothing kernel (`:gaussian`, `:logistic`, or `:epanechnikov`)
-- `se::Symbol = :none` — standard errors (`:none`, `:asymptotic` CDG Theorem 1 sandwich, or
+- `cov_type::Symbol = :none` — standard error / covariance estimator (`:none`, `:asymptotic` CDG Theorem 1 sandwich, or
   `:bootstrap` asymmetric wild quantile bootstrap with Procrustes alignment)
 - `hac_bandwidth::Union{Symbol,Int} = :auto` — Newey–West Bartlett lag truncation across `t`
   for `se_loadings` (`:auto` selects via Andrews 1991 plug-in; `0` disables HAC lags)
@@ -453,10 +453,10 @@ A [`QuantileFactorModel`](@ref) containing normalized factors (`F'F / T = I_r`),
 (`Λ'Λ / N = diag(σ₁² ≥ … ≥ σ_r²)`), common component, residuals, check-loss objective,
 Koenker–Machado pseudo-R², optional `se_loadings` and `se_factors`, and reproducibility manifest.
 
-# Example
+# Examples
 ```julia
 X = randn(200, 80)
-qfm = estimate_qfm(X, 2, 0.9; method=:smoothed_iqr, se=:asymptotic, seed=42)
+qfm = estimate_qfm(X, 2, 0.9; method=:smoothed_iqr, cov_type=:asymptotic, seed=42)
 report(qfm)
 ```
 

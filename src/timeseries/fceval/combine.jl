@@ -15,24 +15,29 @@
 Combine the columns of a `T×M` forecast matrix `F` against realized series `actual`
 into a single combined series.
 
-# Methods
-- `:equal` — simple average, `wᵢ = 1/M` (Bates–Granger 1969 baseline; robust,
-  no estimation).
-- `:bates_granger` — inverse-MSE weights `wᵢ ∝ 1/MSEᵢ`, normalized to sum to one
-  (ignores cross-forecast error correlation).
-- `:granger_ramanathan` — constrained least squares minimizing
-  `‖actual − F·w‖²` subject to `1'w = 1`, solved in closed form by the KKT
-  system. Weights may be **negative** (this is intended; only the sum-to-one
-  constraint is imposed and no clamping is applied).
+# Arguments
+- `actual::AbstractVector{<:Real}`: Realized target series of length `T`.
+- `F::AbstractMatrix{<:Real}`: `T × M` matrix whose columns are competing forecasts.
 
-Returns a [`ForecastCombination`](@ref) carrying the weights, the combined
-series `F·w`, and the individual-model MSEs.
+# Keyword Arguments
+- `method::Symbol=:equal`: Weighting scheme — `:equal` (simple average `wᵢ = 1/M`),
+  `:bates_granger` (inverse-MSE weights `wᵢ ∝ 1/MSEᵢ`, normalized to sum to one), or
+  `:granger_ramanathan` (constrained least squares minimizing `‖actual − F·w‖²` subject
+  to `1'w = 1`; weights may be negative).
+- `model_names::Union{Nothing,AbstractVector{<:AbstractString}}=nothing`: Optional labels for the `M` forecast columns (defaults to `"Model 1"`, ..., `"Model M"`).
 
-# Example
+# Returns
+- [`ForecastCombination`](@ref): Combination weights, combined series `F·w`, method, individual-model MSEs, and model names.
+
+# Examples
 ```julia
 comb = combine_forecasts(y, hcat(f1, f2, f3); method=:bates_granger)
 comb.weights
 ```
+
+# References
+- Bates, J. M., & Granger, C. W. J. (1969). The Combination of Forecasts. *Operational Research Quarterly*, 20(4), 451–468.
+- Granger, C. W. J., & Ramanathan, R. (1984). Improved Methods of Combining Forecasts. *Journal of Forecasting*, 3(2), 197–204.
 """
 function combine_forecasts(actual::AbstractVector{<:Real}, F::AbstractMatrix{<:Real};
                            method::Symbol=:equal,

@@ -34,6 +34,7 @@ Result from Mountford-Uhlig (2009) penalty function identification.
 - `restrictions::SVARRestrictions`: The imposed restrictions
 - `converged::Bool`: Whether all sign restrictions are satisfied
 - `varnames::Vector{String}`: Variable names
+- `shock_names::Vector{String}`: Structural shock names
 - `id_status::IdentificationStatus`: RWZ rank/order diagnosis used at identification
 """
 struct UhligSVARResult{T<:AbstractFloat}
@@ -386,9 +387,10 @@ end
 
 """
     identify_uhlig(model::VARModel{T}, restrictions::SVARRestrictions, horizon::Int;
-        n_starts=50, n_refine=10, max_iter_coarse=500, max_iter_fine=2000,
+        shock_names=nothing, n_starts=50, n_refine=10,
+        max_iter_coarse=500, max_iter_fine=2000,
         tol_coarse=1e-4, tol_fine=1e-8, penalty_weight=100,
-        scale=:diff) -> UhligSVARResult{T}
+        scale=:diff, seed=nothing, rng=Random.default_rng()) -> UhligSVARResult{T}
 
 Identify SVAR using Mountford & Uhlig (2009) penalty function approach.
 
@@ -427,25 +429,26 @@ remain null-space constraints.
 3. **Phase 2** (refinement): `n_refine` local re-optimizations from best solution
 4. Build final ``Q``, compute IRFs, check convergence
 
-# Keywords
-- `n_starts::Int=50`: Number of random starting points (Phase 1)
-- `n_refine::Int=10`: Number of local refinements (Phase 2)
-- `max_iter_coarse::Int=500`: Max iterations per Phase 1 run
-- `max_iter_fine::Int=2000`: Max iterations per Phase 2 run
-- `tol_coarse::T=1e-4`: Convergence tolerance for Phase 1
-- `tol_fine::T=1e-8`: Convergence tolerance for Phase 2
-- `penalty_weight::T=T(100)`: Multiplier on violated sign restrictions (Uhlig 2005)
-- `scale::Union{Symbol,AbstractVector}=:diff`: Penalty normalization. `:diff`
+# Keyword Arguments
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: Optional length-`n` vector of structural shock names.
+- `n_starts::Int=50`: Number of random starting points (Phase 1).
+- `n_refine::Int=10`: Number of local refinements (Phase 2).
+- `max_iter_coarse::Int=500`: Max iterations per Phase 1 run.
+- `max_iter_fine::Int=2000`: Max iterations per Phase 2 run.
+- `tol_coarse::T=T(1e-4)`: Convergence tolerance for Phase 1.
+- `tol_fine::T=T(1e-8)`: Convergence tolerance for Phase 2.
+- `penalty_weight::Real=100`: Multiplier on violated sign restrictions (Uhlig 2005).
+- `scale::Union{Symbol,AbstractVector{<:Real}}=:diff`: Penalty normalization. `:diff`
   (`:first_difference`) uses `std` of first differences (Uhlig 2005);
-  `:residual` (`:sigma`) uses residual std deviations (Mountford & Uhlig
-  2009; pre-v1.0.2 behavior); `:none` (`:unit`) uses ones; a length-`n`
-  positive vector supplies custom scales
+  `:residual` (`:sigma`) uses residual std deviations (Mountford & Uhlig 2009);
+  `:none` (`:unit`) uses ones; a length-`n` positive vector supplies custom scales.
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator for Phase 1 multi-start angles.
 
 # Returns
-`UhligSVARResult{T}` with optimal rotation matrix, IRFs, penalty values,
-and convergence indicator.
+- `UhligSVARResult{T}`: optimal rotation matrix, IRFs, penalty values, and convergence indicator.
 
-# Example
+# Examples
 ```julia
 model = estimate_var(Y, 2)
 restrictions = SVARRestrictions(3;
@@ -456,7 +459,9 @@ restrictions = SVARRestrictions(3;
 result = identify_uhlig(model, restrictions, 20)
 ```
 
-**Reference**: Mountford & Uhlig (2009)
+# References
+- Mountford, A., & Uhlig, H. (2009). What Are the Effects of Fiscal Policy Shocks? *Journal of Applied Econometrics*, 24(6), 960–992.
+- Uhlig, H. (2005). What Are the Effects of Monetary Policy on Output? Results from an Agnostic Identification Procedure. *Journal of Monetary Economics*, 52(2), 381–419.
 """
 function identify_uhlig(model::VARModel{T}, restrictions::SVARRestrictions, horizon::Int;
                         shock_names::Union{Nothing,Vector{String}}=nothing,

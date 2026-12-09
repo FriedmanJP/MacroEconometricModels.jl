@@ -115,11 +115,11 @@ deterministic case — *not* the univariate ADF surface.
 - `y::AbstractVector` — dependent variable (levels, `I(1)`).
 - `X::AbstractVecOrMat` — `I(1)` regressor(s); a vector is treated as a single column.
 
-# Keywords
-- `trend`: deterministics in the cointegrating regression — `:none`, `:constant` (default),
+# Keyword Arguments
+- `trend::Symbol=:constant`: deterministics in the cointegrating regression — `:none`, `:constant`,
   or `:trend` (constant + linear trend). Selects the MacKinnon surface (`n`/`c`/`ct`).
-- `lags`: augmenting lags `p`, or `:aic`/`:bic` to select over `0:max_lags`.
-- `max_lags`: IC search ceiling (default `⌊12(T/100)^{1/4}⌋`).
+- `lags::Union{Int,Symbol}=:aic`: augmenting lags `p`, or `:aic`/`:bic` to select over `0:max_lags`.
+- `max_lags::Union{Int,Nothing}=nothing`: IC search ceiling (default `⌊12(T/100)^{1/4}⌋`).
 
 # Returns
 An [`EngleGrangerResult`](@ref). `H₀`: no cointegration (unit root in `û`). A small p-value /

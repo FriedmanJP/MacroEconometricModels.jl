@@ -29,15 +29,17 @@ Uses a built-in pure-Julia damped Newton solver with block-tridiagonal sparse Ja
 and O(T n³) Thomas kernel by default (optional NonlinearSolve.jl extension available via
 `solver=:nonlinearsolve` or caller-supplied SciML `algorithm=`).
 
-# Keywords
-- `n_periods::Int=100` — number of simulation periods
-- `shock_path::Matrix` — n_periods × n_exog matrix of shock realizations
-- `max_iter::Int=100` — Newton iteration limit
-- `tol::Real=1e-8` — convergence tolerance (max abs residual); default is `default_abstol(Float64)`
-- `abstol::Real=tol` — absolute residual gate passed to the solver; overrides `tol` for the convergence test
-- `constraints::Vector{<:DSGEConstraint}` — variable bounds and nonlinear inequalities
-- `solver::Symbol` — `:native` (default pure-Julia damped Newton; escalates to projected Newton on binding box bounds), `:nlopt` (SLSQP), `:madnlp` (built-in sparse IPM, default for nonlinear inequalities), or optional weakdeps `:nonlinearsolve` / `:ipopt` (NLP) / `:path` (MCP); auto-detected
-- `algorithm` — optional algorithm passed to chosen backend (passing a SciML `NonlinearSolve` algorithm routes to the optional `NonlinearSolve` extension)
+# Keyword Arguments
+- `n_periods::Int=100`: number of simulation periods.
+- `shock_path::Union{Nothing,AbstractMatrix}=nothing`: `n_periods × n_exog` matrix of shock realizations.
+- `max_iter::Int=100`: Newton iteration limit.
+- `tol::Real=default_abstol(Float64)`: convergence tolerance (max abs residual).
+- `abstol::Real=tol`: absolute residual gate passed to the solver; overrides `tol` for the convergence test.
+- `constraints::Vector=DSGEConstraint[]`: variable bounds and nonlinear inequalities.
+- `solver::Union{Nothing,Symbol}=nothing`: `:native` (default pure-Julia damped Newton; escalates to projected Newton on binding box bounds), `:nlopt` (SLSQP), `:madnlp` (built-in sparse IPM, default for nonlinear inequalities), or optional weakdeps `:nonlinearsolve` / `:ipopt` (NLP) / `:path` (MCP); auto-detected when `nothing`.
+- `algorithm=nothing`: optional algorithm passed to chosen backend (passing a SciML `NonlinearSolve` algorithm routes to the optional `NonlinearSolve` extension).
+- `linear_solver=nothing`: optional linear solver passed to the Newton / nonlinear backend.
+- `sparsity::Symbol=:auto`: Jacobian assembly mode (`:auto` for sparse block-tridiagonal or `:dense`).
 """
 function perfect_foresight(spec::_CompiledSpec{FT};
         n_periods::Int=100,

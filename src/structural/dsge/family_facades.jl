@@ -56,11 +56,23 @@ function _split_solve_kwargs(kwargs)
 end
 
 """
-    irf(m::CTAiyagari, horizon; ss=nothing, shock_size=0.01, persist=0, dt=0.25, kwargs...)
+    irf(m::CTAiyagari{T}, horizon::Int; ss=nothing, shock_size=0.01, persist=0, dt=0.25, kwargs...) -> ImpulseResponse{T}
 
 Wrap [`ct_mit_shock`](@ref) as an [`ImpulseResponse`](@ref) in deviations from the
-stationary equilibrium. `persist=0` is a one-period TFP impulse; `0 < persist < 1`
-is an AR(1) decay. Extra keywords go to `ct_mit_shock`.
+stationary equilibrium.
+
+# Arguments
+- `m::CTAiyagari{T}`: continuous-time Aiyagari model specification.
+- `horizon::Int`: number of MIT transition steps (`horizon >= 2`).
+
+# Keyword Arguments
+- `ss::Union{Nothing,CTSteadyState{T}}=nothing`: precomputed stationary equilibrium (computed via `ct_steady_state(m)` when `nothing`).
+- `shock_size::Real=0.01`: initial relative TFP shock size.
+- `persist::Real=0`: shock persistence (`0` for one-period impulse; `0 < persist < 1` for AR(1) decay).
+- `dt::Real=0.25`: time step size passed to [`ct_mit_shock`](@ref).
+
+# Returns
+- `ImpulseResponse{T}`: deviations of `(K, r, w, C, Z)` from steady state.
 """
 function irf(m::CTAiyagari{T}, horizon::Int;
              ss::Union{Nothing,CTSteadyState{T}}=nothing,
@@ -75,10 +87,23 @@ function irf(m::CTAiyagari{T}, horizon::Int;
 end
 
 """
-    irf(m::CTTwoAsset, horizon; ge=nothing, shock_size=0.01, persist=0, dt=0.25, kwargs...)
+    irf(m::CTTwoAsset{T}, horizon::Int; ge=nothing, shock_size=0.01, persist=0, dt=0.25, kwargs...) -> ImpulseResponse{T}
 
 Wrap [`ct_two_asset_mit`](@ref) as an [`ImpulseResponse`](@ref) in deviations
-from the two-asset stationary GE.
+from the two-asset stationary general equilibrium.
+
+# Arguments
+- `m::CTTwoAsset{T}`: continuous-time two-asset HANK model specification.
+- `horizon::Int`: number of MIT transition steps (`horizon >= 2`).
+
+# Keyword Arguments
+- `ge::Union{Nothing,CTTwoAssetGE{T}}=nothing`: precomputed two-asset stationary GE (computed via `ct_two_asset_ge(m)` when `nothing`).
+- `shock_size::Real=0.01`: initial relative TFP shock size.
+- `persist::Real=0`: shock persistence (`0` for one-period impulse; `0 < persist < 1` for AR(1) decay).
+- `dt::Real=0.25`: time step size passed to [`ct_two_asset_mit`](@ref).
+
+# Returns
+- `ImpulseResponse{T}`: deviations of `(K, r_a, r_b, w, B, Z)` from steady state.
 """
 function irf(m::CTTwoAsset{T}, horizon::Int;
              ge::Union{Nothing,CTTwoAssetGE{T}}=nothing,
@@ -94,6 +119,24 @@ end
 fevd(m::CTAiyagari, horizon::Int; kwargs...) = _fevd_from_irf(irf(m, horizon; kwargs...))
 fevd(m::CTTwoAsset, horizon::Int; kwargs...) = _fevd_from_irf(irf(m, horizon; kwargs...))
 
+"""
+    simulate(m::CTAiyagari{T}, T_periods::Int; ss=nothing, shock_size=0, persist=0, dt=0.25, kwargs...) -> Matrix{T}
+
+Simulate aggregate levels `(K, r, w, C, Z)` of a continuous-time Aiyagari model along a deterministic MIT shock path.
+
+# Arguments
+- `m::CTAiyagari{T}`: continuous-time Aiyagari model specification.
+- `T_periods::Int`: number of simulation steps (`T_periods >= 2`).
+
+# Keyword Arguments
+- `ss::Union{Nothing,CTSteadyState{T}}=nothing`: precomputed stationary equilibrium (computed when `nothing`).
+- `shock_size::Real=0`: initial relative TFP shock size.
+- `persist::Real=0`: AR(1) persistence parameter of the shock path.
+- `dt::Real=0.25`: time step size passed to [`ct_mit_shock`](@ref).
+
+# Returns
+- `Matrix{T}`: `T_periods × 5` matrix with columns `[K, r, w, C, Z]`.
+"""
 function simulate(m::CTAiyagari{T}, T_periods::Int;
                   ss::Union{Nothing,CTSteadyState{T}}=nothing,
                   shock_size::Real=zero(T), persist::Real=zero(T),
@@ -103,6 +146,24 @@ function simulate(m::CTAiyagari{T}, T_periods::Int;
     return hcat(tr.K, tr.r, tr.w, tr.C, tr.Z)
 end
 
+"""
+    simulate(m::CTTwoAsset{T}, T_periods::Int; ge=nothing, shock_size=0, persist=0, dt=0.25, kwargs...) -> Matrix{T}
+
+Simulate aggregate levels `(K, r_a, r_b, w, B, Z)` of a continuous-time two-asset model along a deterministic MIT shock path.
+
+# Arguments
+- `m::CTTwoAsset{T}`: continuous-time two-asset model specification.
+- `T_periods::Int`: number of simulation steps (`T_periods >= 2`).
+
+# Keyword Arguments
+- `ge::Union{Nothing,CTTwoAssetGE{T}}=nothing`: precomputed two-asset stationary GE (computed when `nothing`).
+- `shock_size::Real=0`: initial relative TFP shock size.
+- `persist::Real=0`: AR(1) persistence parameter of the shock path.
+- `dt::Real=0.25`: time step size passed to [`ct_two_asset_mit`](@ref).
+
+# Returns
+- `Matrix{T}`: `T_periods × 6` matrix with columns `[K, r_a, r_b, w, B, Z]`.
+"""
 function simulate(m::CTTwoAsset{T}, T_periods::Int;
                   ge::Union{Nothing,CTTwoAssetGE{T}}=nothing,
                   shock_size::Real=zero(T), persist::Real=zero(T),

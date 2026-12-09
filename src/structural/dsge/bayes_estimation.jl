@@ -265,7 +265,7 @@ SMC², or Random-Walk Metropolis-Hastings (RWMH).
   **must be in sorted (alphabetical) prior-key order** and its length must equal the
   number of estimated parameters (otherwise an informative `ArgumentError` is thrown).
 
-# Keywords
+# Keyword Arguments
 - `priors::Dict{Symbol,<:Distribution}` — prior distributions keyed by parameter name
 - `method::Symbol=:smc` — estimation method: `:smc`, `:smc2`, or `:rwmh`.
   Representative-agent default is `:smc`. `HouseholdSystem` defaults to `:rwmh`
@@ -753,7 +753,7 @@ and `inv_hessian` falls back to a diagonal matrix.
   (order-independent). A positional `AbstractVector` must be in **sorted prior-key order**
   and length-matched, else an informative `ArgumentError` is thrown.
 
-# Keywords
+# Keyword Arguments
 - `priors::Dict{Symbol,<:Distribution}` — prior distributions keyed by parameter name
 - `observables::Vector{Symbol}=Symbol[]` — observed endogenous variables (default: all)
 - `measurement_error=nothing` — measurement error SDs
@@ -1310,11 +1310,11 @@ function posterior_summary(result::BayesianDSGE{T};
 end
 
 """
-    marginal_likelihood(result::BayesianDSGE; method=:stored, proposal=:normal,
+    marginal_likelihood(result::BayesianDSGE{T}; method=:stored, proposal=:normal,
                         df=5, n_proposal=0, max_iter=1000, tol=1e-10,
-                        threaded=true, rng=Random.default_rng(), seed=nothing) → T
+                        threaded=true, rng=Random.default_rng(), seed=nothing) -> T
 
-Return the log marginal likelihood (model evidence) from Bayesian estimation.
+Return the log marginal likelihood (model evidence) from Bayesian DSGE estimation.
 
 When `method === :stored` (default), returns the stored log marginal likelihood:
 for SMC methods this is the normalizing-constant estimate from the adaptive
@@ -1324,6 +1324,23 @@ harmonic mean (MHM) estimate on the same additive scale.
 When `method === :bridge`, computes the Meng & Wong (1996) / Gronau et al. (2017)
 bridge sampling estimate from stored posterior draws in prior-transformed
 unconstrained space (`proposal` in `(:normal, :t)`).
+
+# Arguments
+- `result::BayesianDSGE{T}`: Bayesian DSGE estimation result.
+
+# Keyword Arguments
+- `method::Symbol=:stored`: estimator (`:stored` or `:bridge`).
+- `proposal::Symbol=:normal`: bridge-sampling proposal family (`:normal` or `:t`).
+- `df::Real=5`: degrees of freedom when `proposal === :t`.
+- `n_proposal::Int=0`: number of proposal draws for bridge sampling (`0` matches posterior draw count).
+- `max_iter::Int=1000`: maximum fixed-point iterations for bridge sampling.
+- `tol::Real=1e-10`: relative convergence tolerance for bridge-sampling iteration.
+- `threaded::Bool=true`: parallelize likelihood evaluations across threads during bridge sampling.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for proposal draws.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `T`: estimated log marginal likelihood ``\\log \\hat{p}(Y)``.
 
 # References
 - Geweke, J. (1999). Using simulation methods for Bayesian econometric models.
@@ -1513,21 +1530,29 @@ function _bridge_sampling_ml(result::BayesianDSGE{T};
 end
 
 """
-    prior_posterior_table(result::BayesianDSGE{T}) → Vector{NamedTuple}
+    prior_posterior_table(result::BayesianDSGE{T}; min_ess=400,
+                          conf_level=DEFAULT_CI_MACRO) -> Vector{NamedTuple}
 
 Generate rows for a prior-posterior comparison table.
 
-Each row contains:
-- `param` — parameter name
-- `prior_dist` — prior distribution type
-- `prior_mean` — prior mean
-- `prior_std` — prior standard deviation
-- `post_mean` — posterior mean
-- `post_std` — posterior standard deviation
-- `ci_lower` — posterior lower credible quantile (16th percentile by default for 68%)
-- `ci_upper` — posterior upper credible quantile (84th percentile by default for 68%)
-- `low_ess` — `true` when the parameter's bulk ESS falls below `min_ess`
-  (RWMH chains only; always `false` for SMC results)
+# Arguments
+- `result::BayesianDSGE{T}`: Bayesian DSGE estimation result.
+
+# Keyword Arguments
+- `min_ess::Real=400`: minimum bulk effective sample size threshold below which `low_ess` is flagged (RWMH chains only).
+- `conf_level::Real=DEFAULT_CI_MACRO`: credible interval coverage probability (default `0.68`, corresponding to the 16th and 84th percentiles).
+
+# Returns
+- `Vector{NamedTuple}`: one row per parameter containing:
+  - `param` — parameter name
+  - `prior_dist` — prior distribution type
+  - `prior_mean` — prior mean
+  - `prior_std` — prior standard deviation
+  - `post_mean` — posterior mean
+  - `post_std` — posterior standard deviation
+  - `ci_lower` — posterior lower credible quantile
+  - `ci_upper` — posterior upper credible quantile
+  - `low_ess` — `true` when the parameter's bulk ESS falls below `min_ess` (RWMH chains only; always `false` for SMC results)
 """
 function prior_posterior_table(result::BayesianDSGE{T};
                                min_ess::Real=400,
@@ -1570,10 +1595,11 @@ parameter values and simulates forward `n_periods` periods.
 - `result` — Bayesian estimation result
 - `n_sim` — number of simulated paths
 
-# Keywords
+# Keyword Arguments
 - `n_periods::Int=100` — number of periods per simulation
-- `rng::AbstractRNG` — random number generator
+- `threaded::Bool=true` — evaluate posterior predictive draws across threads with thread-count-invariant per-draw RNG streams
 - `seed::Union{Nothing,Integer}=nothing` — owns the RNG when given (`seed` wins over `rng`)
+- `rng::AbstractRNG=Random.default_rng()` — random number generator
 
 # Returns
 `n_sim × n_periods × n_vars` array of simulated paths.
@@ -1642,7 +1668,7 @@ end
 
 Prior predictive distribution of summary statistics.
 
-Fields:
+# Fields
 - `stat_names::Vector{String}` — statistic labels
 - `stats::Matrix{T}` — `n_effective × n_stats` draw-level statistics
 - `n_draws::Int` — requested prior draws
@@ -1662,7 +1688,7 @@ end
 
 Posterior predictive check result.
 
-Fields:
+# Fields
 - `stat_names::Vector{String}` — statistic labels
 - `observed::Vector{T}` — statistics computed on the observed data
 - `replicated::Matrix{T}` — `n_effective × n_stats` statistics on replicated datasets
@@ -1820,14 +1846,16 @@ estimating.
 Draws where the model fails to solve are dropped and counted (`n_effective`);
 a warning reports the skipped fraction when it exceeds 10%.
 
-# Keywords
+# Keyword Arguments
 - `n_draws::Int=500` — prior draws
 - `n_periods::Int=200` — simulated periods per draw
 - `observables::Vector{Symbol}=Symbol[]` — observables (default: all endogenous)
 - `stats=nothing` — statistic function `Y::Matrix → (names, values)` or
   `NamedTuple`; default: mean/variance/AR(1) per observable + cross-correlations
-- `solver`, `solver_kwargs`, `rng` — as in [`estimate_dsge_bayes`](@ref)
+- `solver::Symbol=:gensys`, `solver_kwargs::NamedTuple=NamedTuple()` — solver method and keyword arguments
+- `threaded::Bool=true` — evaluate prior draws across threads with thread-count-invariant per-draw RNG streams
 - `seed::Union{Nothing,Integer}=nothing` — owns the RNG when given (`seed` wins over `rng`)
+- `rng::AbstractRNG=Random.default_rng()` — random number generator
 """
 function prior_predictive(spec::_CompiledSpec{T},
                           priors::Dict{Symbol,<:Distribution};
@@ -1899,12 +1927,13 @@ Interior p-values (say 0.05–0.95) indicate the model reproduces that feature o
 the data; extreme p-values flag misspecification along that dimension. Failed
 draws are dropped and counted (`n_effective`), never zero-filled.
 
-# Keywords
-- `data=nothing` — observed data; default: the sample stored on the result
+# Keyword Arguments
+- `data::Union{Nothing,AbstractMatrix}=nothing` — observed data; default: the sample stored on the result
 - `n_draws::Int=200` — posterior draws to replicate
 - `stats=nothing` — statistic function (same contract as [`prior_predictive`](@ref))
-- `rng::AbstractRNG` — random number generator
+- `threaded::Bool=true` — evaluate replicated posterior draws across threads with thread-count-invariant per-draw RNG streams
 - `seed::Union{Nothing,Integer}=nothing` — owns the RNG when given (`seed` wins over `rng`)
+- `rng::AbstractRNG=Random.default_rng()` — random number generator
 """
 function posterior_predictive_check(result::BayesianDSGE{T};
                                     data::Union{Nothing,AbstractMatrix}=nothing,
@@ -2026,7 +2055,9 @@ end
         quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO,
         solver::Symbol=:gensys,
         solver_kwargs::NamedTuple=NamedTuple(),
-        rng::AbstractRNG=Random.default_rng()) → BayesianImpulseResponse{T}
+        threaded::Bool=true,
+        rng::AbstractRNG=Random.default_rng(),
+        seed::Union{Integer,Nothing}=nothing) -> BayesianImpulseResponse{T}
 
 Compute Bayesian impulse responses with posterior credible bands.
 
@@ -2034,7 +2065,21 @@ For each of `n_draws` randomly selected posterior parameter draws, re-solves
 the DSGE model and computes analytical IRFs. Reports pointwise posterior median
 and quantile bands.
 
-Default quantiles give 68% credible bands (`[0.16, 0.5, 0.84]`, `DEFAULT_QUANTILES_MACRO`).
+# Arguments
+- `result::BayesianDSGE{T}`: Bayesian DSGE estimation result.
+- `horizon::Int`: impulse-response horizon.
+
+# Keyword Arguments
+- `n_draws::Int=200`: number of posterior draws to subsample.
+- `quantiles::Vector{<:Real}=T.(DEFAULT_QUANTILES_MACRO)`: quantile levels for credible bands (default `[0.16, 0.5, 0.84]`).
+- `solver::Symbol=:gensys`: DSGE solver used when re-solving at each parameter draw.
+- `solver_kwargs::NamedTuple=NamedTuple()`: keyword arguments forwarded to the solver.
+- `threaded::Bool=true`: evaluate draws and quantile reductions in parallel across threads.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for draw subsampling.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `BayesianImpulseResponse{T}`: pointwise posterior median and credible bands across horizons, variables, and shocks.
 
 # References
 - Herbst, E. & Schorfheide, F. (2015). *Bayesian Estimation of DSGE Models*.
@@ -2124,7 +2169,8 @@ end
          solver::Symbol=:gensys,
          solver_kwargs::NamedTuple=NamedTuple(),
          threaded::Bool=true,
-         rng::AbstractRNG=Random.default_rng()) → BayesianFEVD{T}
+         rng::AbstractRNG=Random.default_rng(),
+         seed::Union{Integer,Nothing}=nothing) -> BayesianFEVD{T}
 
 Compute Bayesian forecast error variance decomposition with posterior credible bands.
 
@@ -2132,7 +2178,21 @@ For each of `n_draws` randomly selected posterior parameter draws, re-solves
 the DSGE model and computes FEVD proportions. Reports pointwise posterior median
 and quantile bands.
 
-Default quantiles give 68% credible bands (`[0.16, 0.5, 0.84]`, `DEFAULT_QUANTILES_MACRO`).
+# Arguments
+- `result::BayesianDSGE{T}`: Bayesian DSGE estimation result.
+- `horizon::Int`: forecast horizon.
+
+# Keyword Arguments
+- `n_draws::Int=200`: number of posterior draws to subsample.
+- `quantiles::Vector{<:Real}=T.(DEFAULT_QUANTILES_MACRO)`: quantile levels for credible bands (default `[0.16, 0.5, 0.84]`).
+- `solver::Symbol=:gensys`: DSGE solver used when re-solving at each parameter draw.
+- `solver_kwargs::NamedTuple=NamedTuple()`: keyword arguments forwarded to the solver.
+- `threaded::Bool=true`: evaluate draws and quantile reductions in parallel across threads.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for draw subsampling.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `BayesianFEVD{T}`: pointwise posterior median and credible bands for FEVD proportions.
 """
 function fevd(result::BayesianDSGE{T}, horizon::Int;
               n_draws::Int=200,
@@ -2220,7 +2280,8 @@ end
              solver::Symbol=:gensys,
              solver_kwargs::NamedTuple=NamedTuple(),
              threaded::Bool=true,
-             rng::AbstractRNG=Random.default_rng()) → BayesianDSGESimulation{T}
+             seed::Union{Nothing,Integer}=nothing,
+             rng::AbstractRNG=Random.default_rng()) -> BayesianDSGESimulation{T}
 
 Simulate from the posterior predictive distribution with credible bands.
 
@@ -2228,8 +2289,21 @@ For each of `n_draws` randomly selected posterior parameter draws, re-solves
 the DSGE model and simulates `T_periods` forward. Reports pointwise posterior
 median and quantile bands.
 
-Default quantiles give 68% credible bands (`[0.16, 0.5, 0.84]`, `DEFAULT_QUANTILES_MACRO`).
-`seed` owns the RNG when given (wins over `rng`) and is recorded on `result.manifest`.
+# Arguments
+- `result::BayesianDSGE{T}`: Bayesian DSGE estimation result.
+- `T_periods::Int`: number of periods to simulate per posterior draw.
+
+# Keyword Arguments
+- `n_draws::Int=200`: number of posterior draws to subsample.
+- `quantiles::Vector{<:Real}=T.(DEFAULT_QUANTILES_MACRO)`: quantile levels for credible bands (default `[0.16, 0.5, 0.84]`).
+- `solver::Symbol=:gensys`: DSGE solver used when re-solving at each parameter draw.
+- `solver_kwargs::NamedTuple=NamedTuple()`: keyword arguments forwarded to the solver.
+- `threaded::Bool=true`: evaluate draws across threads with thread-count-invariant per-draw RNG streams.
+- `seed::Union{Nothing,Integer}=nothing`: owns the RNG when given (overrides `rng`) and is recorded on `result.manifest`.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for draw selection and shock simulation.
+
+# Returns
+- `BayesianDSGESimulation{T}`: posterior predictive simulation paths, median, and credible bands.
 """
 function simulate(result::BayesianDSGE{T}, T_periods::Int;
                    n_draws::Int=200,

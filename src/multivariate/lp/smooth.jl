@@ -39,7 +39,19 @@ end
     bspline_basis(horizons::AbstractVector{Int}, degree::Int, n_interior_knots::Int;
                   T::Type{<:AbstractFloat}=Float64) -> BSplineBasis{T}
 
-Construct B-spline basis matrix for given horizons.
+Construct a clamped B-spline basis matrix evaluated at the specified integer horizons for
+smooth local projection estimation.
+
+# Arguments
+- `horizons::AbstractVector{Int}`: Horizon points (e.g., `0:H`) at which to evaluate the basis.
+- `degree::Int`: Polynomial spline degree (typically `3` for cubic B-splines).
+- `n_interior_knots::Int`: Number of evenly spaced interior knots between `minimum(horizons)` and `maximum(horizons)`.
+
+# Keyword Arguments
+- `T::Type{<:AbstractFloat}=Float64`: Floating-point element type for the knot vector and basis matrix.
+
+# Returns
+- `BSplineBasis{T}`: Basis object storing knots, horizons, and the `length(horizons) × n_basis` evaluation matrix.
 """
 function bspline_basis(horizons::AbstractVector{Int}, degree::Int, n_interior_knots::Int;
                        T::Type{<:AbstractFloat}=Float64)
@@ -91,8 +103,9 @@ end
 """
     estimate_smooth_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
                        degree::Int=3, n_knots::Int=4, lambda::T=T(0.0),
-                       lags::Int=4, response_vars::Vector{Int}=collect(1:size(Y,2)),
-                       cov_type::Symbol=:newey_west, bandwidth::Int=0) -> SmoothLPModel{T}
+                       lags::Int=4, response_vars::Vector{Int}=collect(1:size(Y, 2)),
+                       cov_type::Symbol=:newey_west, bandwidth::Int=0,
+                       varnames::Vector{String}=["y1", ..., "yn"]) -> SmoothLPModel{T}
 
 Estimate Smooth LP by a two-step "smooth-the-point-IRF" procedure (NOT the one-step
 Barnichon & Brownlees 2019 penalized regression): fit per-horizon LP point IRFs, then fit a
@@ -100,6 +113,24 @@ penalized B-spline to them. Inference propagates the FULL cross-horizon covarian
 point IRFs (an overlapping-horizon HAC via `_lp_shock_irf_covariance`), not a
 per-horizon diagonal, so the reported bands account for the strong correlation between
 overlapping LP horizons.
+
+# Arguments
+- `Y::AbstractMatrix{T}`: `T_obs × n` multivariate time-series matrix.
+- `shock_var::Int`: Column index of the shock variable in `Y`.
+- `horizon::Int`: Maximum impulse response horizon (`h = 0, ..., horizon`).
+
+# Keyword Arguments
+- `degree::Int=3`: B-spline polynomial degree.
+- `n_knots::Int=4`: Number of interior B-spline knots.
+- `lambda::T=T(0.0)`: Second-derivative roughness penalty weight (`>= 0`).
+- `lags::Int=4`: Number of control lags included in the underlying LP regressions.
+- `response_vars::Vector{Int}=collect(1:size(Y, 2))`: Column indices of response variables.
+- `cov_type::Symbol=:newey_west`: Robust covariance estimator (`:newey_west`, `:white`, or `:driscoll_kraay`).
+- `bandwidth::Int=0`: HAC lag truncation bandwidth (`0` selects automatic bandwidth).
+- `varnames::Vector{String}=["y1", ..., "yn"]`: Names for the columns of `Y`.
+
+# Returns
+- `SmoothLPModel{T}`: Smoothed local projection model with spline basis, coefficients, smoothed IRFs, and standard errors.
 """
 function estimate_smooth_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
                             degree::Int=3, n_knots::Int=4, lambda::T=T(0.0),
@@ -289,8 +320,21 @@ end
                           lambda_grid::Vector{T}=T.(10.0 .^ (-4:0.5:2)),
                           k_folds::Int=5, kwargs...) -> T
 
-Select the optimal smoothing λ by k-fold cross-validation — the λ minimizing the held-out
-error from `_smooth_lp_cv_errors`.
+Select the optimal smoothing parameter ``\\lambda`` by blocked `k_folds` cross-validation,
+minimizing out-of-sample prediction error across candidate penalties in `lambda_grid`.
+
+# Arguments
+- `Y::AbstractMatrix{T}`: `T_obs × n` multivariate time-series matrix.
+- `shock_var::Int`: Column index of the shock variable in `Y`.
+- `horizon::Int`: Maximum impulse response horizon.
+
+# Keyword Arguments
+- `lambda_grid::Vector{T}=T.(10.0 .^ (-4:0.5:2))`: Candidate roughness penalty values to evaluate.
+- `k_folds::Int=5`: Number of cross-validation folds.
+- `kwargs...`: Additional keyword arguments forwarded to [`estimate_smooth_lp`](@ref).
+
+# Returns
+- `T`: Penalty value from `lambda_grid` achieving minimum cross-validation error.
 """
 function cross_validate_lambda(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
                                lambda_grid::Vector{T}=T.(10.0 .^ (-4:0.5:2)),
@@ -327,7 +371,20 @@ end
     compare_smooth_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
                       lambda::T=T(1.0), kwargs...) -> NamedTuple
 
-Compare standard LP and smooth LP.
+Estimate both standard unpenalized Local Projections and penalized B-spline Smooth Local
+Projections on `Y` and report their impulse responses and variance reduction ratio.
+
+# Arguments
+- `Y::AbstractMatrix{T}`: `T_obs × n` multivariate time-series matrix.
+- `shock_var::Int`: Column index of the shock variable in `Y`.
+- `horizon::Int`: Maximum impulse response horizon.
+
+# Keyword Arguments
+- `lambda::T=T(1.0)`: Roughness penalty weight applied to the smooth LP estimator.
+- `kwargs...`: Additional keyword arguments forwarded to [`estimate_lp`](@ref) and [`estimate_smooth_lp`](@ref).
+
+# Returns
+- `NamedTuple`: `(standard_irf, smooth_irf, variance_reduction)` comparing point estimates and mean squared standard errors.
 """
 function compare_smooth_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
                            lambda::T=T(1.0), kwargs...) where {T<:AbstractFloat}

@@ -12,7 +12,16 @@
     warranty([io::IO=stdout])
 
 Display the GPL-3.0 Disclaimer of Warranty and Limitation of Liability
-(Sections 15-16 of the GNU General Public License).
+(Sections 15–16 of the GNU General Public License).
+
+# Arguments
+- `io::IO=stdout`: output stream to print the warranty disclaimer to.
+
+# Returns
+- `Nothing`: writes the legal notice to `io` and returns `nothing`.
+
+# See Also
+[`conditions`](@ref)
 """
 function warranty(io::IO=stdout)
     println(io, """
@@ -44,8 +53,17 @@ end
 """
     conditions([io::IO=stdout])
 
-Display the GPL-3.0 conditions for conveying copies and modified versions
-(Sections 4-5 of the GNU General Public License).
+Display the GPL-3.0 conditions for conveying verbatim copies and modified versions
+(Sections 4–5 of the GNU General Public License).
+
+# Arguments
+- `io::IO=stdout`: output stream to print the redistribution conditions to.
+
+# Returns
+- `Nothing`: writes the legal notice to `io` and returns `nothing`.
+
+# See Also
+[`warranty`](@ref)
 """
 function conditions(io::IO=stdout)
     println(io, """

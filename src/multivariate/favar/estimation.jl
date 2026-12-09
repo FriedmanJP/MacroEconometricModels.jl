@@ -61,16 +61,18 @@ singular, or if fewer than `r` non-key columns are available.
 - `p`: VAR lag order
 
 # Keyword Arguments
-- `method::Symbol=:two_step`: Estimation method (currently only `:two_step`)
-- `panel_varnames::Union{Nothing, Vector{String}}=nothing`: Names for the N panel variables
-- `n_draws::Int=5000`: Number of posterior draws (Bayesian Gibbs path)
-- `burnin::Int=1000`: Burn-in draws (Bayesian Gibbs path)
+- `method::Symbol=:two_step`: Estimation method (`:two_step` or `:bayesian`).
+- `panel_varnames::Union{Nothing, Vector{String}}=nothing`: Names for the N panel variables.
+- `n_draws::Int=5000`: Number of posterior draws (Bayesian Gibbs path).
+- `burnin::Int=1000`: Burn-in draws (Bayesian Gibbs path).
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed for reproducible Bayesian Gibbs sampling.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator used when `seed=nothing`.
 
 # Returns
-`FAVARModel{T}` with estimated VAR on [F_tilde, Y_key], factor loadings,
+`FAVARModel{T}` (for `:two_step`) or `BayesianFAVARPosterior{T}` (for `:bayesian`) with estimated VAR on `[F_tilde, Y_key]`, factor loadings,
 and panel variable metadata for panel-wide IRF mapping.
 
-# Example
+# Examples
 ```julia
 X = randn(200, 50)    # 200 obs, 50 variables
 Y_key = X[:, [1, 5]]  # 2 key variables

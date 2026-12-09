@@ -9,12 +9,29 @@
 
 
 """
-    dgp_arima(rng; phi, theta, d, Phi, Theta, s, c, sigma, T, burn)
-        -> NamedTuple
+    dgp_arima(rng=Random.default_rng(); phi=Float64[], theta=Float64[], d=0,
+              Phi=Float64[], Theta=Float64[], s=0, c=0.0, sigma=1.0,
+              T=500, burn=200, seed=nothing) -> NamedTuple
 
-Seasonal ARIMA: ARMA(`phi`, `theta`) plus `d` differences and seasonal
-AR/MA (`Phi`, `Theta` at lag `s`), `e_t ~ N(0, sigma²)`.
-Returns `(y, phi, theta, d, Phi, Theta, s, c, sigma)`.
+Simulate a univariate (seasonal) ARIMA process with Gaussian innovations
+``e_t \\sim \\mathcal{N}(0, \\sigma^2)``, `d` integration orders, and optional seasonal
+AR/MA polynomials at period `s`.
+
+# Keyword Arguments
+- `phi=Float64[]`: non-seasonal AR coefficients.
+- `theta=Float64[]`: non-seasonal MA coefficients.
+- `d::Int=0`: order of integration (cumulative sums applied after ARMA filtering).
+- `Phi=Float64[]`: seasonal AR coefficients at multiples of lag `s`.
+- `Theta=Float64[]`: seasonal MA coefficients at multiples of lag `s`.
+- `s::Int=0`: seasonal period.
+- `c::Float64=0.0`: constant drift/intercept in the stationary ARMA core.
+- `sigma::Float64=1.0`: innovation standard deviation.
+- `T::Int=500`: retained sample length after burn-in.
+- `burn::Int=200`: number of burn-in observations discarded.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(y, phi, theta, d, Phi, Theta, s, c, sigma)`.
 """
 function dgp_arima(rng::AbstractRNG=Random.default_rng(); phi=Float64[], theta=Float64[], d::Int=0,
                    Phi=Float64[], Theta=Float64[], s::Int=0,
@@ -56,13 +73,27 @@ function dgp_arima(rng::AbstractRNG=Random.default_rng(); phi=Float64[], theta=F
 end
 
 """
-    dgp_trend_cycle(rng; trend, drift, period, rho, sigma_trend, sigma_cycle,
-                    sigma_noise, T) -> NamedTuple
+    dgp_trend_cycle(rng=Random.default_rng(); trend=:rw, drift=0.1,
+                    period=16.0, rho=0.9, sigma_trend=0.3, sigma_cycle=1.0,
+                    sigma_noise=0.2, T=400, seed=nothing) -> NamedTuple
 
-Trend + cycle: random-walk-with-drift (`trend = :rw`) or linear (`:linear`)
-trend plus an AR(2) cycle with complex roots (`period` = 16, damping `rho` =
-0.9 by default: `φ₁ = 2ρcos(2π/period)`, `φ₂ = −ρ²`). Returns
-`(y, trend, cycle)`.
+Simulate an additive trend-cycle-noise series with a random-walk-with-drift (`:rw`) or
+linear (`:linear`) trend and an AR(2) stochastic cycle with complex roots
+``\\phi_1 = 2\\rho\\cos(2\\pi/\\text{period})``, ``\\phi_2 = -\\rho^2``.
+
+# Keyword Arguments
+- `trend::Symbol=:rw`: trend component specification (`:rw` or `:linear`).
+- `drift::Float64=0.1`: per-period trend drift or slope.
+- `period::Float64=16.0`: cycle period in sample observations.
+- `rho::Float64=0.9`: cycle damping modulus in `(0, 1)`.
+- `sigma_trend::Float64=0.3`: trend innovation standard deviation for `:rw`.
+- `sigma_cycle::Float64=1.0`: cycle innovation standard deviation.
+- `sigma_noise::Float64=0.2`: measurement noise standard deviation.
+- `T::Int=400`: sample length.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(y, trend, cycle, phi)`.
 """
 function dgp_trend_cycle(rng::AbstractRNG=Random.default_rng(); trend::Symbol=:rw, drift::Float64=0.1,
                          period::Float64=16.0, rho::Float64=0.9,
@@ -94,11 +125,22 @@ function dgp_trend_cycle(rng::AbstractRNG=Random.default_rng(); trend::Symbol=:r
 end
 
 """
-    dgp_ar2_peak(rng; period, modulus, sigma, T) -> NamedTuple
+    dgp_ar2_peak(rng=Random.default_rng(); period=8.0, modulus=0.9,
+                 sigma=1.0, T=1000, burn=200, seed=nothing) -> NamedTuple
 
-AR(2) with spectral peak at `1/period` (`modulus` < 1 controls sharpness).
-Returns `(y, phi, freqs, spectrum)` with the analytic spectrum
-`S(ω) = σ²/2π / |1 − φ₁e^{−iω} − φ₂e^{−i2ω}|²` on a 256 grid.
+Simulate an AR(2) process with a spectral peak at angular frequency ``2\\pi/\\text{period}``
+and return its exact population spectral density on a 256-point grid in ``[0, \\pi]``.
+
+# Keyword Arguments
+- `period::Float64=8.0`: cycle period locating the spectral peak.
+- `modulus::Float64=0.9`: complex-root modulus in `(0, 1)` controlling peak sharpness.
+- `sigma::Float64=1.0`: innovation standard deviation.
+- `T::Int=1000`: retained sample length after burn-in.
+- `burn::Int=200`: number of burn-in observations discarded.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(y, phi, freqs, spectrum)`.
 """
 function dgp_ar2_peak(rng::AbstractRNG=Random.default_rng(); period::Float64=8.0, modulus::Float64=0.9,
                       sigma::Float64=1.0, T::Int=1000, burn::Int=200,
@@ -114,10 +156,21 @@ function dgp_ar2_peak(rng::AbstractRNG=Random.default_rng(); period::Float64=8.0
 end
 
 """
-    dgp_lagged_pair(rng; d, gain, T, burn) -> NamedTuple
+    dgp_lagged_pair(rng=Random.default_rng(); d=3, gain=2.0, T=1000,
+                    burn=200, seed=nothing) -> NamedTuple
 
-`y_t = gain * x_{t-d} + noise` with AR(1) `x`: known phase `−d·ω` and gain.
-Returns `(x, y, d, gain)`.
+Simulate a bivariate lagged-transfer pair ``y_t = \\text{gain} \\cdot x_{t-d} + 0.5\\varepsilon_t``
+with AR(1) input ``x_t`` for cross-spectral phase (``-d\\omega``) and gain recovery.
+
+# Keyword Arguments
+- `d::Int=3`: integer delay lag between `x` and `y`.
+- `gain::Float64=2.0`: amplitude gain multiplier on ``x_{t-d}``.
+- `T::Int=1000`: retained sample length after burn-in.
+- `burn::Int=200`: number of burn-in observations discarded.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(x, y, d, gain)`.
 """
 function dgp_lagged_pair(rng::AbstractRNG=Random.default_rng(); d::Int=3, gain::Float64=2.0,
                          T::Int=1000, burn::Int=200,
@@ -138,12 +191,27 @@ end
 
 """
     dgp_state_space(rng=Random.default_rng(); Z=[1.0;;], H=[0.5;;], T_mat=[0.9;;],
-                    Q=[0.5;;], d=nothing, c=nothing, a1=nothing, T=300, seed=nothing) -> NamedTuple
+                    Q=[0.5;;], d=nothing, c=nothing, a1=nothing, T=300,
+                    seed=nothing) -> NamedTuple
 
-Linear Gaussian state space matching [`StateSpaceModel`](@ref) Durbin–Koopman notation:
-`α_{t+1} = c + T_mat α_t + η_t`, `y_t = d + Z α_t + ε_t`,
-`η_t ~ N(0, Q)`, `ε_t ~ N(0, H)`. Intercepts `c` (state) and `d` (observation)
-default to zero. Multivariate-capable. Returns `(y, x, Z, H, T, Q, d, c)`.
+Simulate a linear Gaussian state-space model in Durbin–Koopman notation:
+``\\alpha_{t+1} = c + T_{\\text{mat}} \\alpha_t + \\eta_t``,
+``y_t = d + Z \\alpha_t + \\varepsilon_t``, with ``\\eta_t \\sim \\mathcal{N}(0, Q)``
+and ``\\varepsilon_t \\sim \\mathcal{N}(0, H)``.
+
+# Keyword Arguments
+- `Z=[1.0;;]`: ``n \\times k`` observation loading matrix.
+- `H=[0.5;;]`: ``n \\times n`` observation noise covariance matrix.
+- `T_mat=[0.9;;]`: ``k \\times k`` state transition matrix.
+- `Q=[0.5;;]`: ``k \\times k`` state innovation covariance matrix.
+- `d=nothing`: length-``n`` observation intercept vector (defaults to zeros).
+- `c=nothing`: length-``k`` state intercept vector (defaults to zeros).
+- `a1=nothing`: length-``k`` initial state vector (defaults to zeros).
+- `T::Int=300`: number of simulated time periods.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(y, x, Z, H, T, Q, d, c)`.
 """
 function dgp_state_space(rng::AbstractRNG=Random.default_rng();
                          Z=[1.0;;], H=[0.5;;], T_mat=[0.9;;], Q=[0.5;;],
@@ -169,18 +237,27 @@ function dgp_state_space(rng::AbstractRNG=Random.default_rng();
 end
 
 """
-    dgp_unit_root_pair(rng; kind, T, phi, break_at, deterministic, rho, N, csd)
-        -> NamedTuple
+    dgp_unit_root_pair(rng=Random.default_rng(); kind=:adf, T=200, phi=0.5,
+                       break_at=0.5, deterministic=:constant, rho=0.9,
+                       N=20, csd=false, seed=nothing) -> NamedTuple
 
-H0/H1 pair `(h0, h1, truth)` per hypothesis-test family (DGP-12):
-kinds `:adf` (RW vs AR), `:kpss` (reversed), `:trend` (drift-RW vs
-trend-stationary), `:break_level`/`:break_trend` (unit root with break vs
-stationary around broken mean/trend), `:seasonal`, `:fourier` (smooth break
-`2sin(2πt/200)`), `:explosive` (RW vs bubble window), `:cointegrated_pair`
-(with `β`, optional regime shift), `:granger` (`y₂ ← y₁` vs independent),
-`:panel_ur` (ρ = 0.9 alternative, common-factor `csd` option),
-`:nongaussian` (Gaussian vs t₃), `:heteroskedastic_groups`.
-`deterministic ∈ :none|:constant|:trend` is matched to the DGP.
+Generate a matched null/alternative pair `(h0, h1, truth)` for hypothesis-test size and
+power verification across unit-root, structural-break, cointegration, causality, panel,
+normality, and heteroskedasticity test families.
+
+# Keyword Arguments
+- `kind::Symbol=:adf`: test family (`:adf`, `:kpss`, `:trend`, `:break_level`, `:break_trend`, `:seasonal`, `:fourier`, `:explosive`, `:cointegrated_pair`, `:granger`, `:panel_ur`, `:nongaussian`, or `:heteroskedastic_groups`).
+- `T::Int=200`: sample length.
+- `phi::Float64=0.5`: stationary AR(1) persistence under the stationary arm.
+- `break_at::Float64=0.5`: fractional structural-break or bubble-onset location.
+- `deterministic::Symbol=:constant`: deterministic specification (`:none`, `:constant`, or `:trend`).
+- `rho::Float64=0.9`: stationary panel AR(1) persistence for `:panel_ur`.
+- `N::Int=20`: number of cross-sectional units for `:panel_ur`.
+- `csd::Bool=false`: include a common cross-sectional factor for `:panel_ur` when `true`.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(h0, h1, truth)`.
 """
 function dgp_unit_root_pair(rng::AbstractRNG=Random.default_rng(); kind::Symbol=:adf, T::Int=200,
                             phi::Float64=0.5, break_at::Float64=0.5,

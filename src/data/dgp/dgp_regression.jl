@@ -14,19 +14,34 @@
 
 
 """
-    dgp_cross_section(rng; kind, beta, n, hetero, cluster_rho, G, endog_rho,
-                      pi1, overid_k, invalid_k, cutpoints, dispersion, censor,
-                      select_rho, iia_rho) -> NamedTuple
+    dgp_cross_section(rng=Random.default_rng(); kind=:ols, beta=[1.0, 0.5],
+                      N=1000, hetero=false, cluster_rho=0.5, G=50,
+                      endog_rho=0.6, pi1=1.0, overid_k=2, invalid_k=0,
+                      cutpoints=[-0.5, 0.5, 1.5], dispersion=1.5, censor=0.0,
+                      select_rho=0.5, iia_rho=0.0, seed=nothing) -> NamedTuple
 
-Cross-section DGP, `kind ∈ :ols|:hc|:cluster|:iv|:logit|:probit|:ordered|`
-`:mlogit|:poisson|:nb|:tobit|:truncreg|:heckman|:qreg|:rdd`.
-Returns `(y, X, beta, …)` plus kind-specific truth: `:cluster` → `clust`
-ids and Moulton `rho`; `:iv` → `Z` instruments (first `invalid_k` correlated
-with the error); `:ordered` → `cutpoints`; `:nb` → `dispersion`;
-`:heckman` → `select_rho`; `:rdd` → `cutoff`, `tau`; discrete choice →
-closed-form `ame` at the truth. Heteroskedastic binary choice
-(`kind = :logit/:probit` with `hetero = true`, `Var(ε|x)` varying) is the
-sandwich-direction design.
+Simulate a cross-sectional dataset for microeconometric estimation across 15 designs
+(`:ols`, `:hc`, `:cluster`, `:iv`, `:logit`, `:probit`, `:ordered`, `:mlogit`,
+`:poisson`, `:nb`, `:tobit`, `:truncreg`, `:heckman`, `:qreg`, `:rdd`), returning
+`(y, X, beta, ...)` together with design-specific ground truth.
+
+# Keyword Arguments
+- `kind::Symbol=:ols`: cross-sectional DGP family.
+- `beta=[1.0, 0.5]`: true regression slope vector (intercept first).
+- `N::Int=1000`: number of observations.
+- `hetero::Bool=false`: enable heteroskedastic errors/scale (`0.5 + |x_1|`).
+- `cluster_rho::Float64=0.5`: intra-cluster correlation for `:cluster`.
+- `G::Int=50`: number of clusters for `:cluster`.
+- `endog_rho::Float64=0.6`: structural-first-stage error correlation for `:iv`.
+- `pi1::Float64=1.0`: first-stage instrument relevance slope for `:iv`.
+- `overid_k::Int=2`: number of excluded instruments for `:iv`.
+- `invalid_k::Int=0`: number of excluded instruments correlated with the structural error for `:iv`.
+- `cutpoints=[-0.5, 0.5, 1.5]`: ordered threshold cutpoints for `:ordered`.
+- `dispersion::Float64=1.5`: negative-binomial dispersion parameter for `:nb`.
+- `censor::Float64=0.0`: left-censoring or left-truncation threshold for `:tobit` and `:truncreg`.
+- `select_rho::Float64=0.5`: selection-outcome error correlation for `:heckman`.
+- `iia_rho::Float64=0.0`: cross-alternative utility correlation breaking IIA for `:mlogit`.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
 """
 function dgp_cross_section(rng::AbstractRNG=Random.default_rng(); kind::Symbol=:ols,
                            beta=[1.0, 0.5], N::Int=1000,
@@ -130,16 +145,31 @@ function dgp_cross_section(rng::AbstractRNG=Random.default_rng(); kind::Symbol=:
 end
 
 """
-    dgp_panel(rng; N, T, beta, sigma_u, sigma_e, corr_alpha_x, rho_ar,
-              common_shock, hetero, dynamic_rho, kind) -> NamedTuple
+    dgp_panel(rng=Random.default_rng(); N=200, T=20, beta=[1.0, 0.5],
+              sigma_u=1.0, sigma_e=1.0, corr_alpha_x=0.0, rho_ar=0.0,
+              common_shock=false, hetero=false, dynamic_rho=0.0,
+              kind=:linear, seed=nothing) -> NamedTuple
 
-Linear panel `y_{it} = α_i + x_{it}′β + e_{it}` with Mundlak correlated
-effects `α_i = x̄_i′ξ + u_i` (`corr_alpha_x` scales `ξ`; 0 = random
-effects), AR(1) within-entity errors (`rho_ar`), an optional common time
-shock, and an optional lagged dependent variable (`dynamic_rho > 0`,
-Nickell-bias design). `kind ∈ :linear|:logit|:probit` (nonlinear kinds
-use a RE-probit/logit link with planted `sigma_u`). Returns
-`(df, beta, sigma_u, sigma_e, alpha, mundlak)` with a long DataFrame.
+Simulate a balanced panel ``y_{it} = \\alpha_i + x_{it}'\\beta + e_{it}`` with Mundlak
+correlated effects, optional AR(1) idiosyncratic errors, common time shocks, lagged
+dependent variable, or binary logit/probit outcome.
+
+# Keyword Arguments
+- `N::Int=200`: number of cross-sectional entities.
+- `T::Int=20`: number of time periods per entity.
+- `beta=[1.0, 0.5]`: structural slope vector on covariates.
+- `sigma_u::Float64=1.0`: standard deviation of unit random effects.
+- `sigma_e::Float64=1.0`: standard deviation of idiosyncratic errors.
+- `corr_alpha_x::Float64=0.0`: Mundlak loading of unit effects on entity covariate means (`0.0` for pure random effects).
+- `rho_ar::Float64=0.0`: within-entity AR(1) error persistence.
+- `common_shock::Bool=false`: add a common time shock across all units when `true`.
+- `hetero::Bool=false`: scale idiosyncratic errors by `0.5 + |x_{it,1}|` when `true`.
+- `dynamic_rho::Float64=0.0`: lagged dependent variable coefficient for `:linear` panels.
+- `kind::Symbol=:linear`: outcome link (`:linear`, `:logit`, or `:probit`).
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(df, beta, sigma_u, sigma_e, alpha, mundlak, rho_ar, dynamic_rho)`.
 """
 function dgp_panel(rng::AbstractRNG=Random.default_rng(); N::Int=200, T::Int=20, beta=[1.0, 0.5],
                    sigma_u::Float64=1.0, sigma_e::Float64=1.0,
@@ -184,14 +214,29 @@ function dgp_panel(rng::AbstractRNG=Random.default_rng(); N::Int=200, T::Int=20,
 end
 
 """
-    dgp_staggered_did(rng; cohorts, tau, never_treated_share, N, T,
-                      violate_pt, covariate_effect, cluster_rho) -> NamedTuple
+    dgp_staggered_did(rng=Random.default_rng(); cohorts=[6, 11, 16],
+                      tau=(g, e) -> 1.0 + 0.1 * e + 0.05 * (g - 6),
+                      never_treated_share=0.3, N=300, T=25, violate_pt=0.0,
+                      covariate_effect=0.0, cluster_rho=0.0,
+                      seed=nothing) -> NamedTuple
 
-Staggered DiD: units in `cohorts` adopt at `g`, never-treated share
-`never_treated_share`; `tau(g, e)` is the effect for cohort `g` at event
-time `e` (heterogeneous by default). `violate_pt > 0` adds a pre-trend
-slope (parallel-trends violation). Returns `(df, att_by_event_time,
-att_by_cohort, overall_att, cohort_of)` with a long DataFrame.
+Simulate a staggered-adoption difference-in-differences panel with cohort- and
+event-time-heterogeneous treatment effects `tau(g, e)` and optional parallel-trends
+violations.
+
+# Keyword Arguments
+- `cohorts=[6, 11, 16]`: adoption periods for treated cohorts.
+- `tau=(g, e) -> 1.0 + 0.1 * e + 0.05 * (g - 6)`: treatment effect function of cohort `g` and event time `e = t - g`.
+- `never_treated_share::Float64=0.3`: probability a unit is never treated (`cohort = 0`).
+- `N::Int=300`: number of panel units.
+- `T::Int=25`: number of time periods.
+- `violate_pt::Float64=0.0`: pre-treatment linear trend slope added when `e < 0`.
+- `covariate_effect::Float64=0.0`: cross-sectional trend loading proportional to `i / N`.
+- `cluster_rho::Float64=0.0`: within-unit error correlation weight on unit effect ``\\alpha_i``.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(df, att_by_event_time, att_by_cohort, overall_att, cohort_of)`.
 """
 function dgp_staggered_did(rng::AbstractRNG=Random.default_rng(); cohorts=[6, 11, 16],
                            tau=(g, e) -> 1.0 + 0.1 * e + 0.05 * (g - 6),

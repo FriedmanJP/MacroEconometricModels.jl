@@ -16,14 +16,23 @@ These utilities are used by the dynamic factor model estimation.
 # =============================================================================
 
 """
-    FactorForecast{T<:AbstractFloat}
+    FactorForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
 
 Result of factor model forecasting with optional confidence intervals.
+When `ci_method == :none`, confidence interval and standard error fields are zero matrices.
 
-Fields: factors, observables, factors_lower, factors_upper, observables_lower, observables_upper,
-factors_se, observables_se, horizon, conf_level, ci_method.
-
-When `ci_method == :none`, CI and SE fields are zero matrices.
+# Fields
+- `factors::Matrix{T}`: Point forecasts of latent factors (`horizon × r`).
+- `observables::Matrix{T}`: Point forecasts of observable panel variables (`horizon × N`).
+- `factors_lower::Matrix{T}`: Lower confidence bounds for factor forecasts (`horizon × r`).
+- `factors_upper::Matrix{T}`: Upper confidence bounds for factor forecasts (`horizon × r`).
+- `observables_lower::Matrix{T}`: Lower confidence bounds for observable forecasts (`horizon × N`).
+- `observables_upper::Matrix{T}`: Upper confidence bounds for observable forecasts (`horizon × N`).
+- `factors_se::Matrix{T}`: Forecast standard errors for factors (`horizon × r`).
+- `observables_se::Matrix{T}`: Forecast standard errors for observables (`horizon × N`).
+- `horizon::Int`: Forecast horizon.
+- `conf_level::T`: Nominal confidence interval level.
+- `ci_method::Symbol`: Confidence interval method (`:none`, `:theoretical`, `:bootstrap`, or `:simulation`).
 """
 struct FactorForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     factors::Matrix{T}            # h × r factor forecasts

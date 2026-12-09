@@ -20,7 +20,7 @@ References:
 # =============================================================================
 
 """
-    pesaran_cips_test(X::AbstractMatrix{T}; lags=:auto, deterministic=:constant) -> PesaranCIPSResult{T}
+    test_pesaran_cips(X::AbstractMatrix{T}; lags=:auto, trend=:constant) -> PesaranCIPSResult{T}
 
 Pesaran (2007) CIPS panel unit root test.
 
@@ -31,17 +31,17 @@ account for cross-sectional dependence.
 - `X`: Panel data matrix (T x N), time in rows, units in columns
 
 # Keyword Arguments
-- `lags::Union{Int,Symbol}=:auto`: Number of augmenting lags (`:auto` selects via floor(T^(1/3)))
-- `deterministic::Symbol=:constant`: Deterministic terms (`:none`, `:constant`, `:trend`)
+- `lags::Union{Int,Symbol}=:auto`: Number of augmenting lags (`:auto` selects via `floor(T^(1/3))`)
+- `trend::Symbol=:constant`: Deterministic terms (`:none`, `:constant`, `:trend`)
 
 # Returns
 `PesaranCIPSResult{T}` with CIPS statistic, individual CADF statistics,
 critical values, and p-value.
 
-# Example
+# Examples
 ```julia
 X = randn(50, 20)
-result = pesaran_cips_test(X; lags=1)
+result = test_pesaran_cips(X; lags=1)
 result.pvalue  # p-value for panel unit root test
 ```
 

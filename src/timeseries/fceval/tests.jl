@@ -66,7 +66,13 @@ factor `√((T+1−2h+h(h−1)/T)/T)` is applied and the statistic is referenced
 `t_{T−1}`; with `hln=false` it uses `N(0,1)`.
 
 A positive `DM` means model 1 has the *larger* average loss (is worse).
-`alternative ∈ (:two_sided, :less, :greater)`.
+
+# Keyword Arguments
+- `h::Int=1`: Forecast horizon (HAC truncation lag is `h - 1`).
+- `loss=:se`: Loss function (`:se` for squared error, `:ad` for absolute error, or a callable `e -> loss(e)`).
+- `hln::Bool=true`: Apply the Harvey–Leybourne–Newbold (1997) small-sample correction and `t_{T-1}` reference distribution.
+- `kernel::Symbol=:rectangular`: HAC kernel for the long-run variance of the loss differential (`:rectangular`, `:bartlett`, `:parzen`, `:qs`, `:tukey_hanning`).
+- `alternative::Symbol=:two_sided`: Alternative hypothesis (`:two_sided`, `:less`, or `:greater`).
 
 !!! warning
     The DM test is **invalid for nested models** — under the null the forecast
@@ -130,6 +136,11 @@ using the identity `ŷ_small,t − ŷ_big,t = e_big,t − e_small,t`, and tests
 HAC long-run variance of `f̂_t`, referenced to the standard normal (Clark–West
 2007). This is the correct test when [`test_diebold_mariano`](@ref) is invalid because
 the models are nested.
+
+# Keyword Arguments
+- `h::Int=1`: Forecast horizon (HAC truncation lag is `h - 1`).
+- `kernel::Symbol=:rectangular`: HAC kernel for the long-run variance of `f̂_t`.
+- `alternative::Symbol=:greater`: Alternative hypothesis (`:greater`, `:two_sided`, or `:less`).
 """
 function test_clark_west(e_small::AbstractVector{<:Real}, e_big::AbstractVector{<:Real};
                          h::Int=1, kernel::Symbol=:rectangular,
@@ -188,6 +199,10 @@ Mincer–Zarnowitz (1969) forecast-efficiency test. Runs the regression
 HAC covariance (truncation lag `lags`; `lags=0` gives the White sandwich).
 Reports the χ²(2) Wald statistic and the equivalent `F(2, T−2)`. A weakly
 efficient forecast satisfies `a = 0`, `b = 1`.
+
+# Keyword Arguments
+- `lags::Int=0`: HAC truncation lag (`0` uses the White HC0 sandwich; `≥ 1` uses Newey–West HAC).
+- `kernel::Symbol=:bartlett`: HAC kernel passed to the covariance estimator (`:bartlett`, `:parzen`, `:qs`, `:tukey_hanning`).
 """
 function test_mincer_zarnowitz(actual::AbstractVector{<:Real}, fc::AbstractVector{<:Real};
                                lags::Int=0, kernel::Symbol=:bartlett)
@@ -230,6 +245,10 @@ Estimates `actual = a + b₁·fc1 + b₂·fc2 + u` with a Newey–West HAC covar
 tests `b₂ = 0`. Non-rejection means forecast 1 **encompasses** forecast 2 —
 forecast 2 carries no incremental information. The two-sided p-value references
 `t_{T−3}`.
+
+# Keyword Arguments
+- `lags::Int=0`: HAC truncation lag (`0` uses the White HC0 sandwich; `≥ 1` uses Newey–West HAC).
+- `kernel::Symbol=:bartlett`: HAC kernel passed to the covariance estimator (`:bartlett`, `:parzen`, `:qs`, `:tukey_hanning`).
 """
 function test_encompassing(actual::AbstractVector{<:Real}, fc1::AbstractVector{<:Real},
                            fc2::AbstractVector{<:Real};

@@ -276,7 +276,8 @@ function _mlogit_null_loglik(yint::Vector{Int}, J::Int, ::Type{T}) where {T<:Abs
 end
 
 """
-    estimate_mlogit(y, X; cov_type=:ols, varnames=nothing, clusters=nothing, maxiter=200, tol=1e-8) -> MultinomialLogitModel{T}
+    estimate_mlogit(y, X; cov_type=:ols, varnames=nothing, clusters=nothing,
+                    max_iter=200, tol=default_abstol(T), depvar="y") -> MultinomialLogitModel{T}
 
 Estimate a multinomial logistic regression model via maximum likelihood (Newton-Raphson).
 
@@ -287,11 +288,14 @@ with beta_1 = 0 (base category).
 # Arguments
 - `y::AbstractVector` -- categorical dependent variable (will be remapped to 1:J)
 - `X::AbstractMatrix{T}` -- regressor matrix (n x K)
-- `cov_type::Symbol` -- covariance estimator: `:ols` (MLE), `:hc0`, `:hc1` (sandwich), `:cluster`
-- `varnames::Union{Nothing,Vector{String}}` -- coefficient names (auto-generated if nothing)
-- `clusters::Union{Nothing,AbstractVector}` -- cluster assignments (for `:cluster`)
-- `maxiter::Int` -- maximum Newton-Raphson iterations (default 200)
-- `tol` -- convergence tolerance (default 1e-8)
+
+# Keyword Arguments
+- `cov_type::Symbol=:ols` -- covariance estimator: `:ols` (MLE), `:hc0`, `:hc1` (sandwich), `:cluster`
+- `varnames::Union{Nothing,Vector{String}}=nothing` -- coefficient names (auto-generated if nothing)
+- `clusters::Union{Nothing,AbstractVector}=nothing` -- cluster assignments (for `:cluster`)
+- `max_iter::Int=200` -- maximum Newton-Raphson iterations
+- `tol::Real=default_abstol(T)` -- convergence tolerance
+- `depvar::String="y"` -- dependent variable display name
 
 # Returns
 `MultinomialLogitModel{T}` with estimated coefficients and joint vcov.
@@ -680,11 +684,16 @@ end
 # =============================================================================
 
 """
-    MultinomialMarginalEffects{T}
+    MultinomialMarginalEffects{T<:AbstractFloat}
 
-Average marginal effects for a multinomial logit: `effects` is K variables × J categories
-(base category in column 1). `se` holds delta-method standard errors (same shape), or
-`nothing` if the model covariance is unavailable.
+Average marginal effects for a [`MultinomialLogitModel`](@ref) across all outcome categories.
+
+# Fields
+- `effects::Matrix{T}`: ``K \\times J`` matrix of average marginal effects (base category in column 1).
+- `se::Union{Matrix{T},Nothing}`: ``K \\times J`` delta-method standard errors, or `nothing` if model covariance is unavailable.
+- `varnames::Vector{String}`: regressor display names corresponding to rows of `effects`.
+- `categories::Vector{String}`: category labels corresponding to columns of `effects`.
+- `conf_level::T`: confidence level used for interval construction.
 """
 struct MultinomialMarginalEffects{T<:AbstractFloat}
     effects::Matrix{T}

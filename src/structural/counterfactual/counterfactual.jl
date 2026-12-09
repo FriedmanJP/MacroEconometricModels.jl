@@ -138,6 +138,13 @@ honesty signal.
 Existence caveat: the construction assumes the counterfactual rule induces a
 unique equilibrium (MW Assumption 2); a huge `rel_residual` in the *square*
 case signals non-existence — it is surfaced, not crashed on.
+
+# Keyword Arguments
+- `method::Symbol=:auto`: solver strategy forwarded to the projection kernel (`:auto` uses exact inversion for square containers).
+- `draws::Symbol=:auto`: uncertainty propagation mode (`:auto`, `:on`, or `:off`).
+- `baseline_draws::Symbol=:fixed`: how baseline draws combine with causal-effect draws (`:fixed` or `:match`).
+- `quantiles::Union{Tuple,AbstractVector}=(0.16, 0.5, 0.84)`: posterior/bootstrap quantiles computed across counterfactual draws.
+- `spanned_tol::Real=0.05`: threshold on `rel_residual` below which the rule is flagged as `spanned`.
 """
 function counterfactual_rule(base::BaselinePath{T}, ce::PolicyCausalEffects{T},
                                rule::PolicyRule{T};

@@ -9,8 +9,17 @@
 # =============================================================================
 
 """
-Construct VAR design matrices: Y_eff = X * B + U.
-Returns (Y_eff, X) where X = [1, Y_{t-1}, ..., Y_{t-p}].
+    construct_var_matrices(Y::AbstractMatrix{T}, p::Int) -> (Matrix{T}, Matrix{T})
+
+Construct the lagged response and regressor design matrices for a `VAR(p)` model
+``Y_{\\text{eff}} = X B + U``, where ``X = [1, Y_{t-1}, \\dots, Y_{t-p}]``.
+
+# Arguments
+- `Y::AbstractMatrix{T}`: `T_obs × n` endogenous data matrix (`T_obs > p`).
+- `p::Int`: Number of VAR lags.
+
+# Returns
+- `(Y_eff::Matrix{T}, X::Matrix{T})`: Effective response matrix (`(T_obs - p) × n`) and regressor design matrix (`(T_obs - p) × (1 + n * p)`).
 """
 function construct_var_matrices(Y::AbstractMatrix{T}, p::Int) where {T<:AbstractFloat}
     T_obs, n = size(Y)
@@ -30,12 +39,38 @@ function construct_var_matrices(Y::AbstractMatrix{T}, p::Int) where {T<:Abstract
 end
 construct_var_matrices(Y::AbstractMatrix, p::Int) = construct_var_matrices(float.(Y), p)
 
-"""Extract AR coefficient matrices [A₁, ..., Aₚ] from stacked B matrix."""
+"""
+    extract_ar_coefficients(B::AbstractMatrix{T}, n::Int, p::Int) -> Vector{Matrix{T}}
+
+Extract the `p` autoregressive lag coefficient matrices ``[A_1, \\dots, A_p]`` (each `n × n`)
+from the stacked `VAR(p)` coefficient matrix `B` (`(1 + n * p) × n`).
+
+# Arguments
+- `B::AbstractMatrix{T}`: Stacked coefficient matrix with intercept in row 1.
+- `n::Int`: Number of endogenous variables.
+- `p::Int`: VAR lag order.
+
+# Returns
+- `Vector{Matrix{T}}`: Length-`p` vector of `n × n` lag matrices `[A_1, ..., A_p]`.
+"""
 function extract_ar_coefficients(B::AbstractMatrix{T}, n::Int, p::Int) where {T}
     [Matrix{T}(B[(2 + (i-1)*n):(1 + i*n), :]') for i in 1:p]
 end
 
-"""Construct companion matrix F for VAR(p) → VAR(1) representation."""
+"""
+    companion_matrix(B::AbstractMatrix{T}, n::Int, p::Int) -> Matrix{T}
+
+Construct the `(n * p) × (n * p)` companion transition matrix `F` mapping a `VAR(p)`
+model into its equivalent first-order `VAR(1)` state-space representation.
+
+# Arguments
+- `B::AbstractMatrix{T}`: Stacked `VAR(p)` coefficient matrix (`(1 + n * p) × n`).
+- `n::Int`: Number of endogenous variables.
+- `p::Int`: VAR lag order.
+
+# Returns
+- `Matrix{T}`: Companion matrix `F` whose eigenvalues determine VAR stability.
+"""
 function companion_matrix(B::AbstractMatrix{T}, n::Int, p::Int) where {T<:AbstractFloat}
     np = n * p
     F = zeros(T, np, np)

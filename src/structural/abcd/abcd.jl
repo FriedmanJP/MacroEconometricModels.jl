@@ -145,14 +145,26 @@ end
 """
     nstates(sys::ABCDSystem) -> Int
 
-Number of state variables (`size(sys.A, 1)`) in an `ABCDSystem`.
+Return the number of latent state variables in an [`ABCDSystem`](@ref).
+
+# Arguments
+- `sys::ABCDSystem`: canonical linear state-space system.
+
+# Returns
+- `Int`: state dimension `size(sys.A, 1)`.
 """
 nstates(sys::ABCDSystem) = size(sys.A, 1)
 
 """
     nobservables(sys::ABCDSystem) -> Int
 
-Number of observable variables (`size(sys.C, 1)`) in an `ABCDSystem`.
+Return the number of observable series in an [`ABCDSystem`](@ref).
+
+# Arguments
+- `sys::ABCDSystem`: canonical linear state-space system.
+
+# Returns
+- `Int`: observable dimension `size(sys.C, 1)`.
 """
 nobservables(sys::ABCDSystem) = size(sys.C, 1)
 
@@ -187,10 +199,20 @@ is_stable(sys::ABCDSystem{T}) where {T} =
     size(sys.A, 1) == 0 || maximum(abs.(eigvals(sys.A))) < one(T)
 
 """
-    irf(sys::ABCDSystem{T}, horizon::Int; ci_type::Symbol=:none) -> ImpulseResponse{T}
+    irf(sys::ABCDSystem{T}, horizon::Int; ci_method::Symbol=:none) -> ImpulseResponse{T}
 
-Compute analytical impulse responses from an `ABCDSystem`:
-`Θ_1 = D` at impact (`h = 1`), and `Θ_h = C * A^(h - 2) * B` for `h ≥ 2`.
+Compute analytical impulse responses from an [`ABCDSystem`](@ref):
+``\\Theta_1 = D`` at impact (``h = 1``), and ``\\Theta_h = C A^{h - 2} B`` for ``h \\ge 2``.
+
+# Arguments
+- `sys::ABCDSystem{T}`: canonical linear state-space system.
+- `horizon::Int`: positive impulse response horizon.
+
+# Keyword Arguments
+- `ci_method::Symbol=:none`: confidence-interval metadata label stored in the returned [`ImpulseResponse`](@ref).
+
+# Returns
+- `ImpulseResponse{T}`: analytical impulse response trajectories across observables and shocks.
 """
 function irf(sys::ABCDSystem{T}, horizon::Int; ci_method::Symbol=:none) where {T<:AbstractFloat}
     horizon >= 1 || throw(ArgumentError("horizon must be positive; got $horizon"))
@@ -1111,6 +1133,13 @@ where:
 3. `k >= m`, `rank(D) < m` (`:non_invertible_singular_D`): rank-deficient `D` (delayed-impact / news shocks), extracting finite transmission zeros and infinite-zero count via Rosenbrock staircase deflation without `SingularException`.
 4. `k > m`, `rank(D) == m` (Komunjer & Ng 2011 tall system): QR-compresses `D = Q_D [R_1; 0]`, forms `(A_red, C_2)`, extracts invariant transmission zeros as unobservable modes of `(A_red, C_2)`, and classifies `:invertible_tall` (`isempty(zeros) || max_modulus < 1 - tol`) or `:non_invertible_tall_zeros`.
 
+# Keyword Arguments
+- `tol::Real=1e-8`: boundary tolerance around the unit circle classifying borderline eigenvalues and zeros.
+- `max_var_lags::Int=50`: maximum number of convergent `VAR(∞)` lag matrices computed when square and invertible.
+- `measurement_error=nothing`: optional measurement-error specification forwarded to [`to_abcd`](@ref) for DSGE, perturbation, and HA-DSGE solutions.
+- `reduction::Symbol=:predetermined`: state-space reduction strategy passed to [`to_abcd`](@ref) (`:predetermined` for DSGE/perturbation/HA-DSGE solutions; `:none` for [`StateSpaceModel`](@ref)).
+- `abcd_tol::Real=1e-10`: numerical tolerance passed to [`to_abcd`](@ref) during state-space reduction.
+
 # References
 - Fernández-Villaverde, J., Rubio-Ramírez, J. F., Sargent, T. J., & Watson, M. W. (2007).
   ABCs (and Ds) of Understanding VARs. *American Economic Review*, 97(3), 1021–1026.
@@ -1332,12 +1361,23 @@ function check_invertibility(
 end
 
 """
-    is_invertible(abcd::ABCDSystem; tol=1e-8) -> Bool
-    is_invertible(sol, observables=Symbol[]; tol=1e-8, kwargs...) -> Bool
+    is_invertible(abcd::ABCDSystem; tol::Real=1e-8) -> Bool
+    is_invertible(sol, observables=Symbol[]; tol::Real=1e-8, kwargs...) -> Bool
     is_invertible(r::InvertibilityResult) -> Bool
 
 Return `true` if structural shocks are recoverable from current and past observables
 under [`check_invertibility`](@ref).
+
+# Arguments
+- `abcd` / `sol` / `r`: an [`ABCDSystem`](@ref), solved DSGE/HA-DSGE/state-space model, or precomputed [`InvertibilityResult`](@ref).
+- `observables::AbstractVector=Symbol[]`: optional subset of observable symbols when passing a solved model or [`StateSpaceModel`](@ref).
+
+# Keyword Arguments
+- `tol::Real=1e-8`: boundary tolerance around the unit circle passed to [`check_invertibility`](@ref).
+- `kwargs...`: additional keywords forwarded to [`check_invertibility`](@ref).
+
+# Returns
+- `Bool`: `true` when the system is invertible (fundamental), `false` otherwise.
 """
 is_invertible(r::InvertibilityResult) = r.invertible
 

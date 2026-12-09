@@ -1,6 +1,6 @@
-# [Visualization API](@id api_visualization)
+# [Visualization & Plotting API](@id api_plotting)
 
-D3.js interactive plotting via the unified `plot_result` dispatch. See [Visualization](@ref visualization) for the dispatch catalog and worked examples, and [Utilities & Display API](@ref api_utilities) for the display-backend and table infrastructure.
+Unified `plot_result` dispatch emitting self-contained interactive HTML and pure-Julia static SVG (`render_svg`), PNG (`render_png`), and PDF (`render_pdf`) via extension-aware `save_plot` and `display_plot`. See [Visualization & PX Export](@ref visualization) for examples and theme options.
 
 ## Exported Public API
 
@@ -64,3 +64,7 @@ Pages   = [
 Order   = [:module, :constant, :type, :function, :macro]
 Private = false
 ```
+
+## Module-Public API
+
+All public bindings in `src/plotting/` are exported into `MacroEconometricModels` and documented under **Exported Public API** above.

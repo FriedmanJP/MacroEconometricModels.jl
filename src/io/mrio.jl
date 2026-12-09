@@ -40,9 +40,23 @@ function _region_range(io::IOData, r::Integer)
 end
 
 """
-    region_indices(io, region) -> Vector{Int}
+    region_indices(io::IOData, region) -> Vector{Int}
 
-Industry indices belonging to `region` (name or 1-based index).
+Return the 1-based row/column industry indices belonging to `region` in a multi-regional
+Input-Output table.
+
+# Arguments
+- `io::IOData`: single-region or multi-regional Input-Output table container.
+- `region::Union{AbstractString,Integer}`: region name in `io.regions` or 1-based region index.
+
+# Returns
+- `Vector{Int}`: contiguous vector of industry indices for the requested region.
+
+# Throws
+- `ArgumentError`: if `region` is out of bounds or not present in `io.regions`.
+
+# See Also
+[`nregions`](@ref), [`nsectors`](@ref), [`IOData`](@ref)
 """
 function region_indices(io::IOData, region::AbstractString)
     _region_indices(io, region)
@@ -221,10 +235,20 @@ function bilateral_trade(io::IOData{T}, exporter, importer;
 end
 
 """
-    gross_exports(io, region) -> Vector
+    gross_exports(io::IOData, region) -> Vector
 
-N-vector of sectoral gross exports of `region` to all other regions
-(intermediate + final). For a single-region table returns zeros.
+Compute the length-`N` vector of sectoral gross exports (intermediate plus final) from
+`region` to all other regions in an MRIO table. Returns a zero vector for single-region tables.
+
+# Arguments
+- `io::IOData`: multi-regional Input-Output table container.
+- `region::Union{AbstractString,Integer}`: exporting region name or 1-based region index.
+
+# Returns
+- `Vector{T}`: sectoral gross exports summed across all destination regions.
+
+# See Also
+[`bilateral_trade`](@ref), [`export_decomposition`](@ref), [`region_indices`](@ref)
 """
 function gross_exports(io::IOData{T}, region) where {T}
     ri = _resolve_region(io, region)
@@ -566,13 +590,17 @@ aggregates that sum to gross exports:
 | `pdc` | Pure double counting (two-way intermediate trade) | 6, 9 |
 
 # Fields
-- `dva`, `rdv`, `fva`, `pdc` — scalars
-- `gross_exports` — `dva + rdv + fva + pdc`
-- `vax_ratio` — `dva / gross_exports` (Johnson–Noguera VAX ratio)
-- `region` — region name
-- `terms` — 9-vector of the individual KWW (36) terms (zeros when G < 3 for
-  third-country routes that cannot arise)
-- `by_sector` — `N × 4` matrix of (DVA, RDV, FVA, PDC) by sector of export
+- `dva::T`: domestic value-added absorbed abroad (value-added exports).
+- `rdv::T`: domestic value-added returning home.
+- `fva::T`: foreign value-added embodied in gross exports.
+- `pdc::T`: pure double counting from two-way intermediate trade.
+- `gross_exports::T`: total gross exports (`dva + rdv + fva + pdc`).
+- `vax_ratio::T`: Johnson–Noguera ratio `dva / gross_exports`.
+- `region::String`: exporting region name.
+- `terms::Vector{T}`: 9-vector of individual KWW (36) terms (zeros when `G < 3` for
+  third-country routes that cannot arise).
+- `by_sector::Matrix{T}`: `N × 4` matrix of `(DVA, RDV, FVA, PDC)` by exporting sector.
+- `sectors::Vector{String}`: length-`N` sector labels corresponding to the rows of `by_sector`.
 """
 struct ExportDecomposition{T<:AbstractFloat} <: AbstractIOResult
     dva::T

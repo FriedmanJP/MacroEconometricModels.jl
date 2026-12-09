@@ -22,8 +22,15 @@ full generic compatibility with `Float32`, `Float64`, and nested
 """
     AbstractResidualKernel
 
-Abstract supertype for compiled model residual evaluators (`TapeKernel` and
-`PackedKernel`).
+Abstract supertype for compiled structural-model residual evaluators.
+
+Concrete subtypes evaluate dynamic equilibrium residual systems
+``F(y_t, y_{t-1}, y_{t+1}, \\varepsilon_t, \\theta)`` in-place via
+[`residual!`](@ref) or out-of-place via [`residual`](@ref) with zero runtime
+`eval`, zero dynamic dispatch, and full `ForwardDiff.Dual` compatibility.
+
+# See Also
+[`TapeKernel`](@ref), [`PackedKernel`](@ref), [`residual!`](@ref), [`residual`](@ref)
 """
 abstract type AbstractResidualKernel end
 
@@ -100,7 +107,17 @@ const _SUPPORTED_TERNARY_OPS = Dict{Symbol,UInt8}(
 """
     TapeOp(op::UInt8, dst::Int32, arg1::Int32, arg2::Int32, arg3::Int32)
 
-Compact `isbits` bytecode instruction inside [`TapeKernel`](@ref).
+Compact `isbits` register-bytecode instruction stored inside a [`TapeKernel`](@ref).
+
+# Fields
+- `op::UInt8`: numeric opcode identifying the load, arithmetic, transcendental, comparison, conditional, or store operation.
+- `dst::Int32`: destination register index written by the instruction (or source register for `OP_STORE_OUT`).
+- `arg1::Int32`: first operand register index, constant-pool index, variable/shock/parameter slot, or output slot.
+- `arg2::Int32`: second operand register index or integer exponent (`0` when unused).
+- `arg3::Int32`: third operand register index for ternary operations such as `ifelse` and `clamp` (`0` when unused).
+
+# See Also
+[`TapeKernel`](@ref), [`residual!`](@ref)
 """
 struct TapeOp
     op::UInt8
@@ -122,7 +139,19 @@ TapeOp(op::UInt8, dst::Integer, arg1::Integer, arg2::Integer, arg3::Integer) =
 
 Flat, thread-safe, `ForwardDiff.Dual`-compatible register bytecode kernel
 compiled directly from [`SymExpr`](@ref) trees with common subexpression
-elimination and zero `Core.eval` / `Base.invokelatest`.
+elimination and zero `Core.eval` or `Base.invokelatest`.
+
+# Fields
+- `ops::Vector{TapeOp}`: flat sequence of [`TapeOp`](@ref) bytecode instructions executed in linear order.
+- `consts::Vector{Float64}`: deduplicated floating-point literal constant pool indexed by load instructions.
+- `n_regs::Int`: number of temporary scalar registers required during evaluation.
+- `n_out::Int`: number of residual equations produced by the kernel.
+- `n_endog::Int`: number of endogenous state/control variables expected in `y_t`, `y_lag`, and `y_lead`.
+- `n_exog::Int`: number of exogenous shock variables expected in `ε`.
+- `n_params::Int`: number of full parameter entries expected in `θ`.
+
+# See Also
+[`AbstractResidualKernel`](@ref), [`TapeOp`](@ref), [`PackedKernel`](@ref), [`residual!`](@ref)
 """
 struct TapeKernel <: AbstractResidualKernel
     ops::Vector{TapeOp}
@@ -143,9 +172,19 @@ end
 """
     PackedKernel{F} <: AbstractResidualKernel
 
-Single concrete packed-function residual evaluator `fn!(F, y_t, y_lag, y_lead, ε, θ)`
-indexing flat parameter and state vectors with zero dynamic dispatch on
-`Vector{Function}` and zero `Dict` lookups.
+Single concrete packed-function residual evaluator wrapping an in-place
+callable `fn!(F, y_t, y_lag, y_lead, ε, θ)` that indexes flat parameter and
+state vectors with zero dynamic dispatch and zero `Dict` lookups.
+
+# Fields
+- `fn!::F`: concrete callable (`fn!`) computing residuals in-place as `fn!(F, y_t, y_lag, y_lead, ε, θ)`.
+- `n_out::Int`: number of residual equations written into `F`.
+- `n_endog::Int`: number of endogenous variables expected in `y_t`, `y_lag`, and `y_lead`.
+- `n_exog::Int`: number of exogenous shocks expected in `ε`.
+- `n_params::Int`: number of parameters expected in `θ`.
+
+# See Also
+[`AbstractResidualKernel`](@ref), [`TapeKernel`](@ref), [`residual!`](@ref)
 """
 struct PackedKernel{F} <: AbstractResidualKernel
     fn!::F
@@ -413,11 +452,32 @@ end
 end
 
 """
-    residual!(F, kernel::AbstractResidualKernel, y_t, y_lag, y_lead, ε, θ; regs=...) -> F
+    residual!(F, kernel::AbstractResidualKernel, y_t, y_lag, y_lead, ε, θ; regs=Vector{T}(undef, k.n_regs)) -> F
 
-Evaluate model residuals in-place into `F` with zero `Core.eval`, zero `Dict`
-lookups, and full `ForwardDiff.Dual` support across states, shocks, and
-parameters.
+Evaluate compiled structural model residuals in-place into `F` with zero
+`Core.eval`, zero `Dict` lookups, and full `ForwardDiff.Dual` propagation
+across states, shocks, and parameters.
+
+# Arguments
+- `F::AbstractVector{T}`: preallocated output buffer of length `>= kernel.n_out`.
+- `kernel::AbstractResidualKernel`: compiled [`TapeKernel`](@ref) or [`PackedKernel`](@ref).
+- `y_t::AbstractVector`: contemporaneous endogenous variable vector of length `>= kernel.n_endog`.
+- `y_lag::AbstractVector`: lagged endogenous variable vector of length `>= kernel.n_endog`.
+- `y_lead::AbstractVector`: lead endogenous variable vector of length `>= kernel.n_endog`.
+- `ε::AbstractVector`: exogenous shock vector of length `>= kernel.n_exog`.
+- `θ::AbstractVector`: full parameter vector of length `>= kernel.n_params`.
+
+# Keyword Arguments
+- `regs::AbstractVector{T}=Vector{T}(undef, k.n_regs)`: optional caller-supplied register scratch workspace of length `>= k.n_regs` for zero-allocation [`TapeKernel`](@ref) evaluation.
+
+# Returns
+- `F`: the mutated residual vector.
+
+# Throws
+- `DimensionMismatch`: if `F`, `y_t`, `y_lag`, `y_lead`, `ε`, `θ`, or `regs` is shorter than the kernel dimensions.
+
+# See Also
+[`residual`](@ref), [`TapeKernel`](@ref), [`PackedKernel`](@ref)
 """
 function residual!(
     F::AbstractVector{T},

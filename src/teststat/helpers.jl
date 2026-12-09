@@ -371,10 +371,10 @@ function _ers_pt_critical_values(regression::Symbol, nobs::Int, ::Type{TF}=Float
 end
 
 """
-Get HEGY seasonal unit-root critical values (EV-29). Returns a tuple
+Get HEGY seasonal unit-root critical values. Returns a tuple
 `(t_zero_cv, t_nyquist_cv, pair_F_cv)` of (1%,5%,10%) dicts for the given
 `frequency` (4 or 12) and `deterministic` case. Published (HEGY 1990 quarterly /
-Beaulieu-Miron 1993 monthly), not live-verified — see `critical_values.jl`.
+Beaulieu-Miron 1993 monthly) — see `critical_values.jl`.
 """
 function _hegy_critical_values(frequency::Int, deterministic::Symbol,
                                ::Type{TF}=Float64) where {TF<:AbstractFloat}

@@ -139,8 +139,8 @@ end
 # =============================================================================
 
 """
-    estimate_sur(eqs; iterate=false, tol=1e-8, maxiter=100, restrict=nothing,
-                 eqnames=nothing) -> SURModel
+    estimate_sur(eqs; iterate=false, tol=default_abstol(Float64), max_iter=100,
+                 restrict=nothing, eqnames=nothing) -> SURModel
 
 Estimate a seemingly-unrelated regressions system (Zellner 1962) by feasible GLS.
 
@@ -148,11 +148,12 @@ Estimate a seemingly-unrelated regressions system (Zellner 1962) by feasible GLS
 - `eqs::Vector{<:Tuple}` — one `(y, X)` (or `(y, X, names)`) tuple per equation. Each `X`
   must include its own intercept column if wanted; all equations must share the same `T`.
 
-# Keyword arguments
+# Keyword Arguments
 - `iterate::Bool=false` — if `true`, alternate between updating `Σ̂` from the current FGLS
   residuals and re-estimating `β̂` until `max|Δβ| < tol`, which converges to the Gaussian MLE
   (iterated FGLS ≡ SUR/FIML for the linear system; Oberhofer & Kmenta 1974).
-- `tol::Real=1e-8`, `maxiter::Int=100` — iteration controls.
+- `tol::Real=default_abstol(Float64)` — convergence tolerance for iterated SUR.
+- `max_iter::Int=100` — maximum number of iterated SUR updates.
 - `restrict::Union{Nothing,Tuple{<:AbstractMatrix,<:AbstractVector}}=nothing` — linear
   cross-equation restriction `R·vec(B) = r` imposed via restricted GLS
   `β̂_R = β̂ + A R'(R A R')⁻¹(r − Rβ̂)`, `A = (X'(Σ̂⁻¹⊗I)X)⁻¹`. `R` has `q` rows and

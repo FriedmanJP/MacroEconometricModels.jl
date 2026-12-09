@@ -37,6 +37,14 @@ disagreement:
   convenience; the raw numbers are the result.
 - `draws = :auto` adds pairwise-independent draw bands on the gap when BOTH
   containers carry draws (expensive; `n_sim` resamples).
+
+# Keyword Arguments
+- `draws::Symbol=:auto`: uncertainty propagation mode (`:auto`, `:on`, or `:off`).
+- `tol::Real=0.1`: tolerance used to set the convenience `spanned` flag (`gap_rel < tol` and `loading_inside > 1 - tol`).
+- `n_sim::Int=200`: number of pairwise-independent draw resamples when uncertainty bands are computed.
+- `quantiles::Union{Tuple,AbstractVector}=(0.16, 0.5, 0.84)`: quantiles computed for gap uncertainty bands.
+- `seed::Union{Integer,Nothing}=nothing`: optional RNG seed recorded in `manifest`.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for draw resampling.
 """
 function spanning_diagnostic(base::BaselinePath{T}, ce_emp::PolicyCausalEffects{T},
                              ce_full::PolicyCausalEffects{T},
@@ -152,6 +160,9 @@ generalized Schur / Van Dooren DARE solver (`_solve_dare`).
 
 No data enters — that is the diagnostic's value (a laboratory) and its limit
 (model-dependent).
+
+# Keyword Arguments
+- `H::Int=40`: maximum forecast horizon over which full-information and Wold forecast-error variances are compared.
 """
 function forecast_sufficiency(sol::DSGESolution{T},
                               observables::AbstractVector{Symbol};

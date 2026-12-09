@@ -18,39 +18,45 @@ Dube, A., Girardi, D., Jordà, Ò. & Taylor, A.M. (2025).
 # =============================================================================
 
 """
-    estimate_lp_did(pd::PanelData{T}, outcome, treatment, H; kwargs...) -> LPDiDResult{T}
+    estimate_did_lp(pd::PanelData{T}, outcome, treatment;
+                    horizon=5, leads=3, y_lags=0, dy_lags=0,
+                    covariates=String[], control_group=:all,
+                    treatment_type=:absorbing, stabilization_window=nothing,
+                    first_treat_only=false, pre_mean_diff=nothing,
+                    reweight=false, balanced_composition=false,
+                    cluster=:unit, conf_level=DEFAULT_CI_MICRO,
+                    output=:both, post_pooled=nothing,
+                    pre_pooled=nothing) -> LPDiDResult{T}
 
-LP-DiD estimator with full feature parity to the Dube et al. (2025) `lpdid` specification.
+LP-DiD estimator implementing the Dube et al. (2025) clean-control-sample (CCS)
+local-projection difference-in-differences specification.
 
-Uses the switching indicator (ΔD_{it}) as treatment, clean control samples (CCS),
+Uses the switching indicator (``\\Delta D_{it}``) as treatment, clean control samples,
 and time-only fixed effects (long differencing absorbs unit FE).
 
 # Arguments
-- `pd` — panel data
-- `outcome` — outcome variable (name or symbol)
-- `treatment` — treatment variable (binary 0/1 or timing column)
-- `H` — maximum horizon
+- `pd::PanelData{T}`: panel data container.
+- `outcome::Union{String,Symbol}`: outcome variable name or symbol.
+- `treatment::Union{String,Symbol}`: treatment variable (binary 0/1 or timing column).
 
 # Keyword Arguments
-- `pre_window::Int=3` — pre-treatment event-time window
-- `post_window::Int=H` — post-treatment event-time window
-- `ylags::Int=0` — number of outcome lags as controls
-- `dylags::Int=0` — number of ΔY lags as controls
-- `covariates::Vector{String}=String[]` — additional covariates
-- `nonabsorbing::Union{Nothing,Int}=nothing` — stabilization window L for non-absorbing treatment
-- `notyet::Bool=false` — restrict controls to not-yet-treated
-- `nevertreated::Bool=false` — restrict controls to never-treated
-- `firsttreat::Bool=false` — use only first treatment event per unit
-- `oneoff::Bool=false` — one-off treatment (requires `nonabsorbing`)
-- `pmd::Union{Nothing,Symbol,Int}=nothing` — pre-mean differencing (:max or integer k)
-- `reweight::Bool=false` — IPW reweighting for equally weighted ATE
-- `nocomp::Bool=false` — restrict to observations in CCS at all horizons
-- `cluster::Symbol=:unit` — clustering level (:unit, :time, :twoway)
-- `conf_level::Real=0.68` — confidence level (`DEFAULT_CI_MACRO`)
-- `only_pooled::Bool=false` — skip event study, compute pooled only
-- `only_event::Bool=false` — skip pooled estimates
-- `post_pooled::Union{Nothing,Tuple{Int,Int}}=nothing` — pooled post-treatment window (start, end)
-- `pre_pooled::Union{Nothing,Tuple{Int,Int}}=nothing` — pooled pre-treatment window (start, end)
+- `horizon::Int=5`: post-treatment event-time horizon.
+- `leads::Int=3`: number of pre-treatment leads to estimate.
+- `y_lags::Int=0`: number of outcome lags included as controls.
+- `dy_lags::Int=0`: number of first-differenced outcome lags included as controls.
+- `covariates::AbstractVector=String[]`: additional control variable names.
+- `control_group::Symbol=:all`: control restriction (`:all`, `:never_treated`, or `:not_yet_treated`).
+- `treatment_type::Symbol=:absorbing`: treatment persistence (`:absorbing`, `:non_absorbing`, or `:one_off`).
+- `stabilization_window::Union{Nothing,Int}=nothing`: required stabilization window ``L \\ge 1`` for `:non_absorbing` or `:one_off` treatments.
+- `first_treat_only::Bool=false`: use only the first treatment switch per unit.
+- `pre_mean_diff::Union{Nothing,Symbol,Int}=nothing`: pre-mean differencing (`:max` or integer `k`).
+- `reweight::Bool=false`: apply IPW reweighting for equally weighted ATE.
+- `balanced_composition::Bool=false`: restrict to observations in the clean control sample at all horizons.
+- `cluster::Symbol=:unit`: standard-error clustering level (`:unit`, `:time`, or `:twoway`).
+- `conf_level::Real=DEFAULT_CI_MICRO`: confidence level (default `0.90`).
+- `output::Symbol=:both`: estimation output mode (`:both`, `:event`, or `:pooled`).
+- `post_pooled::Union{Nothing,Tuple{Int,Int}}=nothing`: pooled post-treatment window `(start, end)`.
+- `pre_pooled::Union{Nothing,Tuple{Int,Int}}=nothing`: pooled pre-treatment window `(start, end)`.
 
 # References
 - Dube, A., Girardi, D., Jordà, Ò. & Taylor, A.M. (2025). *JAE*.

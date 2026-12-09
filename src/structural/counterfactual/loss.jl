@@ -16,6 +16,10 @@
 The discounted diagonal weight block `λ · Diagonal(β⁰, β¹, …, β^{H−1})`,
 materialized as a dense `Matrix{T}`. This is the elementary building block of
 every quadratic policy loss (Barnichon–Mesters `W = diag(β ⊗ λ)` per variable).
+
+# Keyword Arguments
+- `lambda::Real=1.0`: scalar objective weight multiplying the discount factors.
+- `beta::Real=1.0`: per-period discount factor applied as `beta^(t - 1)`.
 """
 function weight_matrix(::Type{T}, H::Int; lambda::Real=1.0, beta::Real=1.0) where {T<:AbstractFloat}
     H >= 1 || throw(ArgumentError("weight_matrix: expected H >= 1, got $H"))
@@ -36,6 +40,13 @@ weight_matrix(H::Int; kwargs...) = weight_matrix(Float64, H; kwargs...)
 `W = diag(β ⊗ λ)` in per-variable-block form. `lambda` must have one weight per
 outcome. Optional `W_z` (e.g. from [`smoothing_penalty`](@ref)) attaches
 instrument penalties.
+
+# Keyword Arguments
+- `lambda::AbstractVector{<:Real}`: per-outcome scalar weights (length must match `outcomes`).
+- `beta::Real=1.0`: per-period discount factor used to construct each diagonal weight block.
+- `instruments::AbstractVector{Symbol}=Symbol[]`: optional policy instrument symbols when `W_z` is provided.
+- `W_z::Union{Nothing,AbstractVector{<:AbstractMatrix}}=nothing`: optional per-instrument `H × H` quadratic penalty matrices.
+- `name::AbstractString="discounted diagonal"`: descriptive label for the policy loss specification.
 """
 function policy_loss(outcomes::AbstractVector{Symbol}, H::Int;
                      lambda::AbstractVector{<:Real},
@@ -86,6 +97,16 @@ truncated and renormalized near the top),
 Defaults are the McKay–Wolf replication values (the paper's Fig.-5 text uses
 `λ_π = λ_y = 1`); every weight is overridable. Note `Π̄'WΠ̄` is PSD-singular by
 construction — which is why `PolicyLoss` never numerically verifies PSD-ness.
+
+# Keyword Arguments
+- `beta::Real=1/1.01`: per-period discount factor.
+- `lambda_avg::Real=0.6`: weight on the exponentially averaged inflation gap `Π̄' W Π̄`.
+- `lambda_t::Real=0.4`: weight on contemporaneous inflation stabilization `W`.
+- `lambda_y::Real=1.0`: weight on the output gap block `W_y`.
+- `delta::Real=0.1`: exponential decay rate in the backward-averaging weights.
+- `K::Int=19`: maximum backward-averaging window length.
+- `pi_var::Symbol=:infl`: symbol identifying the inflation outcome variable.
+- `y_var::Symbol=:ygap`: symbol identifying the output-gap outcome variable.
 """
 function ait_loss(::Type{T}, H::Int; beta::Real=1/1.01, lambda_avg::Real=0.6,
                   lambda_t::Real=0.4, lambda_y::Real=1.0, delta::Real=0.1,
@@ -119,6 +140,11 @@ Sign convention: `wedge_term` is the **positive** linear-term vector that
 downstream normal equations (CF-11/CF-13/CF-18) consume directly — it equals
 Caravello–McKay–Wolf's `wedge = λ_Δi·(i_hist_last, 0, …)` initial condition.
 (The penalty expansion therefore carries the minus sign shown above.)
+
+# Keyword Arguments
+- `lambda::Real=1.0`: scalar weight on the squared first-difference instrument penalty.
+- `beta::Real=1.0`: per-period discount factor.
+- `z_lag::Real=0.0`: pre-sample initial instrument level `z_0` entering the linear `wedge_term`.
 """
 function smoothing_penalty(::Type{T}, H::Int; lambda::Real=1.0, beta::Real=1.0,
                            z_lag::Real=0.0) where {T<:AbstractFloat}

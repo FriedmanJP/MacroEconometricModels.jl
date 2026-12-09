@@ -48,7 +48,7 @@ refs(model; format = :bibtex)  # BibTeX entries
 refs(io, :multipliers; format = :latex)
 ```
 
-See [Utilities & Display API](@ref api_utilities) for the full `refs` signature.
+See [Reporting & Tables API](@ref api_reporting) for the full `refs` signature.
 
 ---
 

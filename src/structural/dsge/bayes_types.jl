@@ -20,7 +20,7 @@ workspace, SMC state, and posterior result container.
 
 Prior specification for Bayesian DSGE estimation.
 
-Fields:
+# Fields
 - `param_names::Vector{Symbol}` — parameter names
 - `distributions::Vector{Distribution}` — marginal prior distributions
 - `lower::Vector{T}` — lower bounds for truncation / support
@@ -76,7 +76,7 @@ Linear state space for the Kalman / particle filter:
     x_{t+1} = G1 * x_t + impact * varepsilon_t
     y_t     = Z * x_t + d + measurement_error
 
-Fields:
+# Fields
 - `G1::Matrix{T}` — n_states x n_states transition matrix
 - `impact::Matrix{T}` — n_states x n_shocks impact matrix
 - `Z::Matrix{T}` — n_obs x n_states observation matrix
@@ -135,24 +135,29 @@ For order k, the state transition is:
 
 Observation: y_t = Z * z_full_t + d + measurement_error
 
-Fields (1st order — always present):
-- `hx, gx` — state/control first-order policy matrices
-- `eta` — shock loading matrix
-- `steady_state` — steady state vector
-- `state_indices, control_indices` — variable partition
-- `order::Int` — perturbation order (1, 2, or 3)
-
-Fields (2nd order — nothing if order < 2):
-- `hxx, gxx` — 2nd-order Kronecker coefficient matrices
-- `hsigmasigma, gsigmasigma` — volatility correction vectors
-
-Fields (3rd order — nothing if order < 3):
-- `hxxx, gxxx` — 3rd-order Kronecker coefficient matrices
-- `hsigmax, gsigmax` — cross terms
-- `hsigmasigmasigma, gsigmasigmasigma` — 3rd-order volatility correction
-
-Observation mapping:
-- `Z, d, H, H_inv, log_det_H` — observation equation and cached inverses
+# Fields
+- `hx::Matrix{T}`: first-order state transition policy matrix.
+- `gx::Matrix{T}`: first-order control policy matrix.
+- `eta::Matrix{T}`: shock loading matrix.
+- `steady_state::Vector{T}`: deterministic steady-state vector.
+- `state_indices::Vector{Int}`: indices of state variables in the endogenous vector.
+- `control_indices::Vector{Int}`: indices of control variables in the endogenous vector.
+- `order::Int`: perturbation order (`1`, `2`, or `3`).
+- `hxx::Union{Nothing,Matrix{T}}`: second-order Kronecker state coefficient matrix (`nothing` if `order < 2`).
+- `gxx::Union{Nothing,Matrix{T}}`: second-order Kronecker control coefficient matrix (`nothing` if `order < 2`).
+- `hsigmasigma::Union{Nothing,Vector{T}}`: second-order state volatility correction (`nothing` if `order < 2`).
+- `gsigmasigma::Union{Nothing,Vector{T}}`: second-order control volatility correction (`nothing` if `order < 2`).
+- `hxxx::Union{Nothing,Matrix{T}}`: third-order Kronecker state coefficient matrix (`nothing` if `order < 3`).
+- `gxxx::Union{Nothing,Matrix{T}}`: third-order Kronecker control coefficient matrix (`nothing` if `order < 3`).
+- `hsigmax::Union{Nothing,Matrix{T}}`: third-order state cross term (`nothing` if `order < 3`).
+- `gsigmax::Union{Nothing,Matrix{T}}`: third-order control cross term (`nothing` if `order < 3`).
+- `hsigmasigmasigma::Union{Nothing,Vector{T}}`: third-order state volatility correction (`nothing` if `order < 3`).
+- `gsigmasigmasigma::Union{Nothing,Vector{T}}`: third-order control volatility correction (`nothing` if `order < 3`).
+- `Z::Matrix{T}`: `n_obs × n_endog` observation loading matrix.
+- `d::Vector{T}`: `n_obs` observation intercept vector.
+- `H::Matrix{T}`: `n_obs × n_obs` measurement-error covariance matrix.
+- `H_inv::Matrix{T}`: precomputed inverse of `H`.
+- `log_det_H::T`: precomputed log-determinant of `H`.
 """
 struct NonlinearStateSpace{T<:AbstractFloat}
     # First order
@@ -223,7 +228,7 @@ State space for projection/PFI solutions using Chebyshev polynomial policy
 functions. Pre-extracts evaluation primitives from `ProjectionSolution` for
 zero-allocation batch particle filter evaluation.
 
-Fields:
+# Fields
 - `coefficients` — n_vars × n_basis Chebyshev coefficients
 - `multi_indices` — n_basis × nx multi-index matrix (polynomial degrees per basis fn)
 - `max_degree` — maximum Chebyshev polynomial degree
@@ -503,7 +508,7 @@ end
 
 Mutable state container tracking the SMC^2 parameter particle cloud.
 
-Fields:
+# Fields
 - `theta_particles::Matrix{T}` — n_params x N_smc parameter particles
 - `log_weights::Vector{T}` — log importance weights
 - `log_likelihoods::Vector{T}` — per-particle log-likelihoods
@@ -543,7 +548,7 @@ end
 
 Bayesian DSGE estimation result container.
 
-Fields:
+# Fields
 - `theta_draws::Matrix{T}` — n_draws x n_params posterior draws
 - `log_posterior::Vector{T}` — log posterior at each draw
 - `param_names::Vector{Symbol}` — parameter names
@@ -553,9 +558,9 @@ Fields:
 - `acceptance_rate::T` — MCMC acceptance rate
 - `ess_history::Vector{T}` — ESS history (SMC) or empty (MCMC)
 - `phi_schedule::Vector{T}` — tempering schedule (SMC) or empty (MCMC)
-- `spec::_CompiledSpec{T,_NoAgents}` — model specification
-- `solution::Union{DSGESolution{T}, PerturbationSolution{T}}` — solution at posterior mode
-- `state_space::Union{DSGEStateSpace{T}, NonlinearStateSpace{T}}` — state space at posterior mode
+- `spec::S` — model specification
+- `solution::Sol` — solution at posterior mean / highest-posterior draw
+- `state_space::Union{DSGEStateSpace{T}, NonlinearStateSpace{T}, ProjectionStateSpace{T}, Nothing}` — state space at reference solution
 - `n_failed_draws::Int` — number of likelihood evaluations that failed during sampling
 - `n_lik_evals::Int` — total number of likelihood evaluations during sampling
 - `solved_at::Symbol` — which θ the stored `solution`/`state_space` was built at
@@ -572,8 +577,9 @@ Fields:
   to map filtered forecasts back to the observed scale
 - `trends::Union{Nothing,ObservationTrends{T}}` — deterministic trends carried in the
   measurement equation (`nothing` when none were specified)
+- `n_chains::Int` — number of independent MCMC chains stored in `theta_draws` (constructor keyword `n_chains::Int=1`)
 - `manifest::Union{Nothing,ReproManifest}` — seed and environment recorded when
-  `estimate_dsge_bayes` was called with `seed=`; `nothing` unless a seed was owned
+  `estimate_dsge_bayes` was called with `seed=`; `nothing` unless a seed was owned (constructor keyword `manifest=nothing`)
 """
 struct BayesianDSGE{T<:AbstractFloat, S, Sol} <: AbstractDSGEModel
     theta_draws::Matrix{T}
@@ -663,7 +669,7 @@ end
 
 Posterior predictive simulation result with pointwise quantile bands.
 
-Fields:
+# Fields
 - `quantiles::Array{T,3}` — T_periods x n_vars x n_quantiles
 - `point_estimate::Matrix{T}` — T_periods x n_vars (posterior median)
 - `T_periods::Int` — number of simulation periods

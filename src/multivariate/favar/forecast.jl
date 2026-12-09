@@ -30,7 +30,7 @@ panel variables (`space=:panel`) `h` steps ahead.
   - `n_boot::Int=500`: Number of bootstrap replications
   - `conf_level::Real=0.68`: Confidence level (`DEFAULT_CI_MACRO`)
 
-# Example
+# Examples
 ```julia
 favar = estimate_favar(X, [1, 5], 3, 2)
 fc = forecast(favar, 12)                     # forecasts for [F1,F2,F3,Y1,Y5]

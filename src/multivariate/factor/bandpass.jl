@@ -686,6 +686,18 @@ end
 
 Compute the frequency-band (spectral) forecast error variance decomposition for a
 [`StructuralDFM`](@ref) over angular frequencies ``[\\omega_{\\text{low}}, \\omega_{\\text{high}}] \\subseteq [0, \\pi]``.
+
+# Arguments
+- `sdfm::StructuralDFM{T}`: Estimated structural dynamic factor model.
+- `band::Tuple{Real,Real}`: Optional positional frequency band ``(\\omega_{\\text{low}}, \\omega_{\\text{high}})``.
+
+# Keyword Arguments
+- `view::Symbol=:spectral`: Decomposition domain (`:spectral` for frequency-band FEVD; `:time` requires a horizon argument).
+- `band::Tuple{Real,Real}=(T(2π / 32), T(2π / 6))`: Angular frequency band over which spectral variance shares are integrated.
+- `include_idiosyncratic::Bool=false`: Include the idiosyncratic variance share alongside the structural shocks.
+
+# Returns
+- `SpectralFEVDResult{T}`: Band-integrated forecast error variance decomposition shares.
 """
 function fevd(
     sdfm::StructuralDFM{T};

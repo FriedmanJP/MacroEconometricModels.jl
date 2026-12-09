@@ -174,7 +174,7 @@ Implementation uses a pure-Julia O(T) symmetric pentadiagonal `LDLᵀ` factoriza
 # Arguments
 - `y::AbstractVector`: Time series data (length ≥ 3)
 
-# Keywords
+# Keyword Arguments
 - `lambda::Real=1600.0`: Smoothing parameter. Common values: 6.25 (annual),
   1600 (quarterly, default), 129600 (monthly)
 

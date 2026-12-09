@@ -38,7 +38,7 @@ References:
 
 Result from non-Gaussian maximum likelihood SVAR identification.
 
-Fields:
+# Fields
 - `B0::Matrix{T}` — structural impact matrix (n × n)
 - `Q::Matrix{T}` — rotation matrix
 - `shocks::Matrix{T}` — structural shocks (T_eff × n)
@@ -962,17 +962,28 @@ end
 # =============================================================================
 
 """
-    identify_student_t(model::VARModel; max_iter=500, tol=1e-6, vcov_type=:auto,
-                       n_starts=5, rng=Random.default_rng(), seed=nothing) -> NonGaussianMLResult
+    identify_student_t(model::VARModel; max_iter::Int=500,
+                       tol::Real=max(T(1e-6), default_abstol(T)),
+                       cov_type::Symbol=:auto, n_starts::Int=5,
+                       rng::AbstractRNG=Random.default_rng(),
+                       seed::Union{Integer,Nothing}=nothing) -> NonGaussianMLResult
 
 Identify SVAR assuming Student-t distributed structural shocks via multi-start `LBFGS()`
 with `ForwardDiff` gradients.
 
-Each shock εⱼ ~ t(νⱼ) (standardized to unit variance). Identification is achieved
-when at most one νⱼ = ∞ (Gaussian). `vcov_type` controls asymptotic covariance
-(`:auto` selects `:hessian`; `:sandwich` and `:opg` are also supported).
+Each shock ``\\varepsilon_j \\sim t(\\nu_j)`` (standardized to unit variance). Identification is
+achieved when at most one ``\\nu_j = \\infty`` (Gaussian).
 
-**Reference**: Lanne, Meitz & Saikkonen (2017)
+# Keyword Arguments
+- `max_iter::Int=500`: maximum L-BFGS iterations per start.
+- `tol::Real=max(T(1e-6), default_abstol(T))`: gradient convergence tolerance.
+- `cov_type::Symbol=:auto`: asymptotic covariance estimator (`:auto` selects `:hessian`; `:sandwich` and `:opg` are also supported).
+- `n_starts::Int=5`: number of multi-start initializations.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for multi-start initialization.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# References
+- Lanne, M., Meitz, M., & Saikkonen, P. (2017). Identification and estimation of non-Gaussian structural vector autoregressions. *Journal of Econometrics*, 196(2), 288–304.
 """
 function identify_student_t(model::VARModel{T}; max_iter::Int=500,
                             tol::Real=max(T(1e-6), default_abstol(T)), cov_type::Symbol=:auto,
@@ -985,22 +996,34 @@ function identify_student_t(model::VARModel{T}; max_iter::Int=500,
 end
 
 """
-    identify_mixture_normal(model::VARModel; n_components=2, asymmetric=false,
-                            max_iter=500, tol=1e-6, vcov_type=:auto, n_starts=5,
-                            rng=Random.default_rng(), seed=nothing) -> NonGaussianMLResult
+    identify_mixture_normal(model::VARModel; n_components::Int=2, asymmetric::Bool=false,
+                            max_iter::Int=500, tol::Real=max(T(1e-6), default_abstol(T)),
+                            cov_type::Symbol=:auto, n_starts::Int=5,
+                            rng::AbstractRNG=Random.default_rng(),
+                            seed::Union{Integer,Nothing}=nothing) -> NonGaussianMLResult
 
 Identify SVAR assuming two-component Gaussian mixture structural shocks via multi-start
 `LBFGS()` with `ForwardDiff` gradients.
 
-- `asymmetric=false` (default): zero-mean mixture εⱼ ~ pⱼ N(0, σ₁ⱼ²) + (1-pⱼ) N(0, σ₂ⱼ²)
+- `asymmetric=false` (default): zero-mean mixture ``\\varepsilon_j \\sim p_j N(0, \\sigma_{1j}^2) + (1-p_j) N(0, \\sigma_{2j}^2)``
   with unit variance (`:mixture_normal`, Lanne & Lütkepohl 2010).
-- `asymmetric=true`: non-zero-mean mixture εⱼ ~ pⱼ N(μ₁ⱼ, σ₁ⱼ²) + (1-pⱼ) N(μ₂ⱼ, σ₂ⱼ²)
+- `asymmetric=true`: non-zero-mean mixture ``\\varepsilon_j \\sim p_j N(\\mu_{1j}, \\sigma_{1j}^2) + (1-p_j) N(\\mu_{2j}, \\sigma_{2j}^2)``
   with zero mean and unit variance (`:mixture_normal_asym`, Gouriéroux, Monfort & Renne 2020).
 
-`vcov_type=:auto` selects the Gouriéroux, Monfort & Renne (2017) Huber–White sandwich
-covariance; `:hessian` and `:opg` are also supported.
+# Keyword Arguments
+- `n_components::Int=2`: number of Gaussian mixture components (currently `2`).
+- `asymmetric::Bool=false`: allow non-zero component means (`:mixture_normal_asym`) when `true`.
+- `max_iter::Int=500`: maximum L-BFGS iterations per start.
+- `tol::Real=max(T(1e-6), default_abstol(T))`: gradient convergence tolerance.
+- `cov_type::Symbol=:auto`: asymptotic covariance estimator (`:auto` selects the Gouriéroux, Monfort & Renne 2017 Huber–White `:sandwich`; `:hessian` and `:opg` are also supported).
+- `n_starts::Int=5`: number of multi-start initializations.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for multi-start initialization.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
 
-**References**: Lanne & Lütkepohl (2010); Gouriéroux, Monfort & Renne (2017, 2020)
+# References
+- Lanne, M., & Lütkepohl, H. (2010). Structural Vector Autoregressions with Nonnormal Residuals. *Journal of Business & Economic Statistics*, 28(1), 159–168.
+- Gouriéroux, C., Monfort, A., & Renne, J.-P. (2017). Statistical Inference for Independent Component Analysis: Application to Structural VAR Models. *Journal of Econometrics*, 196(1), 111–126.
+- Gouriéroux, C., Monfort, A., & Renne, J.-P. (2020). Identification and Estimation in Non-Fundamental Structural VARMA Models. *Review of Economic Studies*, 87(4), 1915–1953.
 """
 function identify_mixture_normal(model::VARModel{T}; n_components::Int=2,
                                  asymmetric::Bool=false,
@@ -1017,21 +1040,34 @@ function identify_mixture_normal(model::VARModel{T}; n_components::Int=2,
 end
 
 """
-    identify_pml(model::VARModel; max_iter=500, tol=1e-6, vcov_type=:auto,
-                 n_starts=5, rng=Random.default_rng(), seed=nothing) -> NonGaussianMLResult
+    identify_pml(model::VARModel; max_iter::Int=500,
+                 tol::Real=max(T(1e-6), default_abstol(T)),
+                 cov_type::Symbol=:auto, n_starts::Int=5,
+                 rng::AbstractRNG=Random.default_rng(),
+                 seed::Union{Integer,Nothing}=nothing) -> NonGaussianMLResult
 
 Identify SVAR by pseudo-maximum likelihood with Pearson Type IV structural shocks
-via multi-start `LBFGS()` with `ForwardDiff` gradients (genuine normalized density since
+via multi-start `LBFGS()` with `ForwardDiff` gradients (genuine normalized density;
 the `:pml` name is kept for API stability).
 
 Allows both skewness and excess kurtosis in the structural shocks: per shock,
-`dist_params[:kappa]` is the Pearson-IV skewness parameter ν (sign flips the skew
-direction; 0 = symmetric) and `dist_params[:nu]` the tail exponent m (> 2; at ν = 0
-the density is the unit-variance scaled Student t with 2m−1 df). `vcov_type=:auto`
-selects the Gouriéroux, Monfort & Renne (2017) Huber–White sandwich covariance.
+`dist_params[:kappa]` is the Pearson-IV skewness parameter ``\\nu`` (sign flips the skew
+direction; `0` = symmetric) and `dist_params[:nu]` is the tail exponent ``m > 2`` (at
+``\\nu = 0`` the density is the unit-variance scaled Student t with ``2m - 1`` df).
 
-**References**: Pearson (1895); Heinrich (2004); Gouriéroux, Monfort & Renne (2017);
-Herwartz (2018).
+# Keyword Arguments
+- `max_iter::Int=500`: maximum L-BFGS iterations per start.
+- `tol::Real=max(T(1e-6), default_abstol(T))`: gradient convergence tolerance.
+- `cov_type::Symbol=:auto`: asymptotic covariance estimator (`:auto` selects the Gouriéroux, Monfort & Renne 2017 Huber–White `:sandwich`; `:hessian` and `:opg` are also supported).
+- `n_starts::Int=5`: number of multi-start initializations.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for multi-start initialization.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# References
+- Pearson, K. (1895). Contributions to the mathematical theory of evolution, II: Skew variation in homogeneous material. *Philosophical Transactions of the Royal Society of London A*, 186, 343–414.
+- Heinrich, J. (2004). A Guide to the Pearson Type IV Distribution. *CDF/MEMO/STATISTICS/PUBLIC/6820*.
+- Gouriéroux, C., Monfort, A., & Renne, J.-P. (2017). Statistical Inference for Independent Component Analysis: Application to Structural VAR Models. *Journal of Econometrics*, 196(1), 111–126.
+- Herwartz, H. (2018). Hodges–Lehmann detection of structural shocks — An analysis of macroeconomic dynamics in the Euro area. *Oxford Bulletin of Economics and Statistics*, 80(4), 736–754.
 """
 function identify_pml(model::VARModel{T}; max_iter::Int=500,
                       tol::Real=max(T(1e-6), default_abstol(T)), cov_type::Symbol=:auto,
@@ -1044,16 +1080,28 @@ function identify_pml(model::VARModel{T}; max_iter::Int=500,
 end
 
 """
-    identify_skew_normal(model::VARModel; max_iter=500, tol=1e-6, vcov_type=:auto,
-                         n_starts=5, rng=Random.default_rng(), seed=nothing) -> NonGaussianMLResult
+    identify_skew_normal(model::VARModel; max_iter::Int=500,
+                         tol::Real=max(T(1e-6), default_abstol(T)),
+                         cov_type::Symbol=:auto, n_starts::Int=5,
+                         rng::AbstractRNG=Random.default_rng(),
+                         seed::Union{Integer,Nothing}=nothing) -> NonGaussianMLResult
 
 Identify SVAR assuming skew-normal distributed structural shocks via multi-start
 `LBFGS()` with `ForwardDiff` gradients.
 
-Each shock εⱼ has pdf f(x) = 2 φ(x) Φ(αⱼ x), where αⱼ controls skewness.
-`vcov_type=:auto` selects `:hessian`; `:sandwich` and `:opg` are also supported.
+Each shock ``\\varepsilon_j`` has pdf ``f(x) = 2 \\phi(x) \\Phi(\\alpha_j x)``, where
+``\\alpha_j`` controls skewness.
 
-**Reference**: Azzalini (1985)
+# Keyword Arguments
+- `max_iter::Int=500`: maximum L-BFGS iterations per start.
+- `tol::Real=max(T(1e-6), default_abstol(T))`: gradient convergence tolerance.
+- `cov_type::Symbol=:auto`: asymptotic covariance estimator (`:auto` selects `:hessian`; `:sandwich` and `:opg` are also supported).
+- `n_starts::Int=5`: number of multi-start initializations.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for multi-start initialization.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# References
+- Azzalini, A. (1985). A class of distributions which includes the normal ones. *Scandinavian Journal of Statistics*, 12(2), 171–178.
 """
 function identify_skew_normal(model::VARModel{T}; max_iter::Int=500,
                               tol::Real=max(T(1e-6), default_abstol(T)), cov_type::Symbol=:auto,
@@ -1066,19 +1114,25 @@ function identify_skew_normal(model::VARModel{T}; max_iter::Int=500,
 end
 
 """
-    identify_nongaussian_ml(model::VARModel; distribution=:student_t, asymmetric=false,
-                            max_iter=500, tol=1e-6, vcov_type=:auto, n_starts=5,
-                            rng=Random.default_rng(), seed=nothing) -> NonGaussianMLResult
+    identify_nongaussian_ml(model::VARModel; distribution::Symbol=:student_t,
+                            asymmetric::Bool=false, max_iter::Int=500,
+                            tol::Real=max(T(1e-6), default_abstol(T)),
+                            cov_type::Symbol=:auto, n_starts::Int=5,
+                            rng::AbstractRNG=Random.default_rng(),
+                            seed::Union{Integer,Nothing}=nothing) -> NonGaussianMLResult
 
 Unified non-Gaussian ML SVAR identification dispatcher using multi-start `LBFGS()`
 with `ForwardDiff` gradients.
 
-Supported distributions:
-- `:student_t` — independent Student-t shocks (Lanne, Meitz & Saikkonen 2017)
-- `:mixture_normal` — zero-mean mixture of two normals (Lanne & Lütkepohl 2010), or asymmetric when `asymmetric=true`
-- `:mixture_normal_asym` — asymmetric 2-component Gaussian mixture (Gouriéroux, Monfort & Renne 2020)
-- `:pml` — Pearson Type IV pseudo-ML (Heinrich 2004; Gouriéroux, Monfort & Renne 2017; Herwartz 2018)
-- `:skew_normal` — skew-normal (Azzalini 1985)
+# Keyword Arguments
+- `distribution::Symbol=:student_t`: shock density family — `:student_t` (Lanne, Meitz & Saikkonen 2017), `:mixture_normal` (Lanne & Lütkepohl 2010), `:mixture_normal_asym` (Gouriéroux, Monfort & Renne 2020), `:pml` (Pearson Type IV pseudo-ML), or `:skew_normal` (Azzalini 1985).
+- `asymmetric::Bool=false`: when `distribution == :mixture_normal`, dispatch to `:mixture_normal_asym`.
+- `max_iter::Int=500`: maximum L-BFGS iterations per start.
+- `tol::Real=max(T(1e-6), default_abstol(T))`: gradient convergence tolerance.
+- `cov_type::Symbol=:auto`: asymptotic covariance estimator (`:auto`, `:hessian`, `:sandwich`, or `:opg`).
+- `n_starts::Int=5`: number of multi-start initializations.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for multi-start initialization.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
 """
 function identify_nongaussian_ml(model::VARModel{T}; distribution::Symbol=:student_t,
                                  asymmetric::Bool=false,

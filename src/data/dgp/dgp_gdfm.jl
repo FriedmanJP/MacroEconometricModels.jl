@@ -8,7 +8,7 @@
 # (Forni, Hallin, Lippi & Zaffaroni 2015, 2017; Barigozzi, Lippi & Luciani 2021).
 
 """
-    dgp_infinite_gdfm(rng=Random.default_rng(); T_obs=200, N=50, q=2,
+    dgp_infinite_gdfm(rng=Random.default_rng(); T=200, N=50, q=2,
                       a_coef=0.5, b_coef=0.3, n_permanent=0, signal_share=0.75,
                       idio_ar=0.0, burn=100, seed=nothing) -> NamedTuple
 
@@ -41,7 +41,7 @@ equals `signal_share`.
 - `rng::AbstractRNG=Random.default_rng()`: Random number generator for reproducible draws
 
 # Keyword Arguments
-- `T_obs::Int=200`: Sample length after burn-in (``\\ge 2``)
+- `T::Int=200`: Sample length after burn-in (``\\ge 2``)
 - `N::Int=50`: Number of cross-sectional series (``\\ge 1``)
 - `q::Int=2`: Number of dynamic common shocks (``\\ge 1``)
 - `a_coef::Real=0.5`: Maximum pole magnitude ``|\\alpha_{i,k}| \\le |a_{\\text{coef}}| < 1``

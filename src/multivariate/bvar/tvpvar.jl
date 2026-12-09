@@ -63,6 +63,7 @@ Posterior draws from a time-varying-parameter VAR with stochastic volatility.
 - `n_train::Int` — training-sample length used to calibrate the priors
 - `tvp::Bool` / `sv::Bool` — whether coefficients drift / volatilities drift
 - `varnames::Vector{String}` — variable names
+- `manifest::Union{ReproManifest,Nothing}=nothing` — optional reproducibility manifest (also accepted as a keyword argument in the convenience constructor)
 """
 struct TVPVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
     B_draws::Array{T,3}
@@ -460,16 +461,19 @@ Each sweep draws, in the Del Negro & Primiceri (2015) **corrected** order:
 - `Y::AbstractMatrix` — `T × n` data, time in rows
 - `p::Int` — lag order
 
-# Keywords
-- `tvp::Bool=true` — let `B_t` and `a_t` drift; `false` gives the Cogley-Sargent SV-BVAR
-- `sv::Bool=true` — let the volatilities drift; `false` fixes them at their training values
-- `n_draws::Int=2000` — retained posterior draws
-- `n_burn::Int=1000` — burn-in sweeps discarded
-- `thin::Int=1` — keep every `thin`-th post-burn-in sweep
-- `n_train::Int=0` — training-sample length for the prior; `0` uses `max(4p+n+2, T÷4)`
-- `k_Q::Real=0.01`, `k_S::Real=0.1`, `k_W::Real=0.01` — Primiceri's prior-drift constants
-- `varnames::Vector{String}` — variable names
-- `rng::AbstractRNG=Random.default_rng()` — random number generator
+# Keyword Arguments
+- `tvp::Bool=true`: Allow `B_t` and `a_t` to drift; `false` gives the Cogley-Sargent SV-BVAR.
+- `sv::Bool=true`: Allow volatilities to drift; `false` fixes them at their training-sample values.
+- `n_draws::Int=2000`: Retained posterior draws.
+- `burnin::Int=1000`: Burn-in sweeps discarded prior to retention.
+- `thin::Int=1`: Keep every `thin`-th post-burn-in sweep.
+- `n_train::Int=0`: Training-sample length for the prior; `0` uses `max(4p + n + 2, T ÷ 4)`.
+- `k_Q::Real=0.01`: Prior scale constant for drifting-coefficient covariance `Q`.
+- `k_S::Real=0.1`: Prior scale constant for contemporaneous-coefficient covariance `S`.
+- `k_W::Real=0.01`: Prior scale constant for log-volatility innovation variances `W`.
+- `varnames::Vector{String}=String[]`: Variable names.
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed for reproducible Gibbs sampling.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator used when `seed=nothing`.
 
 # Returns
 [`TVPVARPosterior`](@ref).
@@ -752,8 +756,8 @@ estimate_tvpvar(Y::AbstractMatrix, p::Int; kwargs...) =
 # =============================================================================
 
 """
-    irf(post::TVPVARPosterior, horizon; t=post.T_eff, n_draws=500, quantile_levels=..., rng=...)
-        -> BayesianImpulseResponse
+    irf(post::TVPVARPosterior, horizon; t=post.T_eff, n_draws=500,
+        quantiles=DEFAULT_QUANTILES_MACRO, stationary_only=true) -> BayesianImpulseResponse
 
 Impulse response **at date `t`** of the effective sample, integrating over posterior draws.
 
@@ -766,11 +770,18 @@ read off.
 Draws whose companion matrix is explosive are dropped and counted (reported on the result
 as `n_failed`), matching the BVAR IRF convention.
 
-# Keywords
-- `t::Int=post.T_eff` — date within the effective sample (1 = first post-training period)
-- `n_draws::Int=500` — posterior draws used (capped at the number available)
-- `quantile_levels::Vector{<:Real}=DEFAULT_QUANTILES_MACRO` — credible-band levels (default `[0.16, 0.5, 0.84]`, 68%)
-- `stationary_only::Bool=true` — drop explosive draws
+# Arguments
+- `post::TVPVARPosterior{T}`: TVP-VAR posterior from [`estimate_tvpvar`](@ref).
+- `horizon::Int`: Maximum impulse response horizon.
+
+# Keyword Arguments
+- `t::Int=post.T_eff`: Date within the effective sample (`1` = first post-training period).
+- `n_draws::Int=500`: Posterior draws used (capped at the number available).
+- `quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO`: Credible-band quantile levels (default `[0.16, 0.5, 0.84]`, 68%).
+- `stationary_only::Bool=true`: Drop explosive draws.
+
+# Returns
+- `BayesianImpulseResponse{T}`: Posterior point estimates and credible bands of impulse responses at date `t`.
 """
 function irf(post::TVPVARPosterior{T}, horizon::Int;
              t::Int=post.T_eff, n_draws::Int=500,
@@ -840,12 +851,21 @@ function irf(post::TVPVARPosterior{T}, horizon::Int;
 end
 
 """
-    volatility_path(post::TVPVARPosterior; quantile_levels=[0.16, 0.5, 0.84])
+    volatility_path(post::TVPVARPosterior; quantiles=DEFAULT_QUANTILES_MACRO)
         -> (mean, quantiles)
 
 Posterior mean and credible bands of the **standard-deviation** path
 `σ_{i,t} = exp(h_{i,t}/2)`, where `h` is the stored log-variance state.
 Returns a `T_eff × n` mean matrix and a `T_eff × n × n_q` quantile array.
+
+# Arguments
+- `post::TVPVARPosterior{T}`: TVP-VAR posterior from [`estimate_tvpvar`](@ref).
+
+# Keyword Arguments
+- `quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO`: Credible-band quantile levels (default `[0.16, 0.5, 0.84]`).
+
+# Returns
+- `(mean::Matrix{T}, qs::Array{T,3})`: Posterior mean standard deviation path (`T_eff × n`) and quantile array (`T_eff × n × length(quantiles)`).
 """
 function volatility_path(post::TVPVARPosterior{T};
                          quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO) where {T<:AbstractFloat}

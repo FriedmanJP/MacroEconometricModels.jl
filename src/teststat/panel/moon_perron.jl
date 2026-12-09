@@ -21,7 +21,7 @@ References:
 # =============================================================================
 
 """
-    moon_perron_test(X::AbstractMatrix{T}; r=:auto) -> MoonPerronResult{T}
+    test_moon_perron(X::AbstractMatrix{T}; r=:auto) -> MoonPerronResult{T}
 
 Moon-Perron (2004) panel unit root test with factor adjustment.
 
@@ -38,10 +38,10 @@ pooled t-statistics with bias and variance corrections.
 `MoonPerronResult{T}` with two modified t-statistics (t_a^*, t_b^*) and
 their p-values (standard normal under H0).
 
-# Example
+# Examples
 ```julia
 X = randn(80, 15)
-result = moon_perron_test(X; r=1)
+result = test_moon_perron(X; r=1)
 result.pvalue_a  # p-value for t_a^* statistic
 result.pvalue_b  # p-value for t_b^* statistic
 ```
@@ -217,7 +217,7 @@ end
 """
     PanelUnitRootSummary
 
-Container for the panel unit-root test battery, returned by `panel_unit_root_summary`
+Container for the panel unit-root test battery, returned by [`panel_unit_root_summary`](@ref)
 so the battery can be composed, re-displayed, and inspected — not just printed once.
 
 Holds both the **second-generation** (cross-sectional-dependence-robust) tests —
@@ -225,6 +225,17 @@ PANIC, Pesaran CIPS, Moon-Perron — and the **first-generation**
 (cross-sectional-independence) tests: Levin-Lin-Chu, IPS,
 Breitung, Fisher, and Hadri. Any sub-test that errors is recorded in `errors` and
 skipped. Note Hadri flips the null to *stationarity* (right-tailed).
+
+# Fields
+- `panic::Union{PANICResult,Nothing}`: Bai-Ng PANIC test result (or `nothing` if failed)
+- `cips::Union{PesaranCIPSResult,Nothing}`: Pesaran CIPS test result (or `nothing` if failed)
+- `moon_perron::Union{MoonPerronResult,Nothing}`: Moon-Perron test result (or `nothing` if failed)
+- `llc::Union{LLCResult,Nothing}`: Levin-Lin-Chu test result (or `nothing` if failed)
+- `ips::Union{IPSResult,Nothing}`: Im-Pesaran-Shin test result (or `nothing` if failed)
+- `breitung::Union{BreitungPanelResult,Nothing}`: Breitung panel test result (or `nothing` if failed)
+- `fisher::Union{FisherPanelResult,Nothing}`: Fisher-type panel test result (or `nothing` if failed)
+- `hadri::Union{HadriResult,Nothing}`: Hadri stationarity test result (or `nothing` if failed)
+- `errors::Vector{String}`: Error messages for any sub-tests that failed to run
 """
 struct PanelUnitRootSummary
     panic::Union{PANICResult,Nothing}
@@ -288,6 +299,7 @@ end
 
 """
     panel_unit_root_summary(X; r=:auto, lags=:auto) -> PanelUnitRootSummary
+    panel_unit_root_summary(io::IO, X; r=:auto, lags=:auto) -> PanelUnitRootSummary
 
 Run the full panel unit-root battery (eight tests): first-generation
 LLC, IPS, Breitung, Fisher, Hadri; second-generation PANIC (Bai-Ng 2004),
@@ -296,10 +308,12 @@ Pesaran CIPS (2007), and Moon-Perron (2004). Returns a
 
 # Arguments
 - `X::AbstractMatrix`: Panel data (T × N)
-- `r`: Number of factors for PANIC and Moon-Perron (`:auto` for IC selection)
-- `lags`: Number of lags for CIPS (`:auto` for T^{1/3} rule)
 
-# Example
+# Keyword Arguments
+- `r::Union{Int,Symbol}=:auto`: Number of factors for PANIC and Moon-Perron (`:auto` for IC selection)
+- `lags::Union{Int,Symbol}=:auto`: Number of lags for CIPS and ADF-based tests (`:auto` for automatic selection)
+
+# Examples
 ```julia
 X = randn(100, 20)
 s = panel_unit_root_summary(X; r=1)

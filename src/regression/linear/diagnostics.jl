@@ -538,6 +538,9 @@ design.
 
 H₀: correct functional form (added power terms jointly zero).
 
+# Keyword Arguments
+- `powers=2:4`: integer exponent(s) ``\\ge 2`` of fitted values ``\\hat{y}^p`` appended to the auxiliary regression.
+
 # References
 - Ramsey, J. B. (1969). *JRSS-B* 31(2), 350–371.
 """

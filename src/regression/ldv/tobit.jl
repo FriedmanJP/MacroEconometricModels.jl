@@ -121,8 +121,25 @@ observation is assumed drawn from `N(x'β, σ²)` truncated to `(lower, upper)`;
 censored contribution. See [`estimate_truncreg`](@ref).
 
 # Fields
-Mirror [`TobitModel`](@ref) except there are no censoring counts (`n_truncated::Int` records
-how many sample points lie inside the truncation region — i.e. `nobs`). `method` is `:truncreg`.
+- `y::Vector{T}`: observed response values strictly inside `(lower, upper)`.
+- `X::Matrix{T}`: ``n \\times k`` regressor matrix.
+- `beta::Vector{T}`: estimated slope coefficients.
+- `sigma::T`: estimated error standard deviation ``\\hat{\\sigma}``.
+- `vcov_mat::Matrix{T}`: joint ``(k+1) \\times (k+1)`` covariance of `(beta, sigma)`.
+- `sigma_se::T`: delta-method standard error of `sigma`.
+- `residuals::Vector{T}`: raw residuals ``y - X\\hat{\\beta}``.
+- `fitted::Vector{T}`: linear predictor values ``X\\hat{\\beta}``.
+- `loglik::T`: maximized truncated-normal log-likelihood.
+- `aic::T`: Akaike Information Criterion.
+- `bic::T`: Bayesian Information Criterion.
+- `lower::T`: lower truncation bound.
+- `upper::T`: upper truncation bound.
+- `n_truncated::Int`: number of observations lying inside `(lower, upper)` (`nobs`).
+- `dist::Symbol`: error distribution (`:normal`).
+- `varnames::Vector{String}`: regressor display names.
+- `method::Symbol`: estimator identifier (`:truncreg`).
+- `converged::Bool`: optimizer convergence flag.
+- `depvar::String`: dependent variable display name.
 
 # References
 - Hausman, J. A. & Wise, D. A. (1977). *Econometrica* 45(4), 919-938.
@@ -270,7 +287,7 @@ end
 
 """
     estimate_tobit(y, X; lower=0.0, upper=Inf, dist=:normal, varnames=nothing,
-                   maxiter=1000, tol=1e-10) -> TobitModel{T}
+                   max_iter=1000, tol=default_abstol(T), depvar="y") -> TobitModel{T}
 
 Estimate a Type-I Tobit (censored) regression by maximum likelihood.
 
@@ -288,9 +305,15 @@ from the delta method applied to the inverse observed-information matrix. `dist=
 # Arguments
 - `y::AbstractVector` — response (converted to `Float64` internally if needed).
 - `X::AbstractMatrix` — `n × k` regressors; include a constant column for an intercept.
-- `lower`, `upper` — censoring thresholds.
-- `dist::Symbol` — `:normal` (default), `:logistic`, or `:extreme_value`.
-- `varnames` — coefficient names (auto-generated if `nothing`).
+
+# Keyword Arguments
+- `lower::Real=0.0` — left-censoring threshold (`-Inf` for no left censoring).
+- `upper::Real=Inf` — right-censoring threshold (`Inf` for no right censoring).
+- `dist::Symbol=:normal` — error distribution (`:normal`, `:logistic`, or `:extreme_value`).
+- `varnames::Union{Nothing,Vector{String}}=nothing` — coefficient names (auto-generated if `nothing`).
+- `max_iter::Int=1000` — maximum optimizer iterations.
+- `tol::Real=default_abstol(T)` — gradient convergence tolerance.
+- `depvar::String="y"` — dependent variable display name.
 
 # Returns
 [`TobitModel`](@ref). Use [`marginal_effects`](@ref) for the McDonald–Moffitt decomposition.
@@ -404,7 +427,7 @@ estimate_tobit(y::AbstractVector, X::AbstractMatrix; kwargs...) =
 
 """
     estimate_truncreg(y, X; lower=0.0, upper=Inf, varnames=nothing,
-                      maxiter=1000, tol=1e-10) -> TruncRegModel{T}
+                      max_iter=1000, tol=default_abstol(T), depvar="y") -> TruncRegModel{T}
 
 Estimate a truncated-normal regression by maximum likelihood (Hausman & Wise 1977). Unlike
 Tobit, the sample is *truncated*: only observations with `lower < y < upper` are observed, and
@@ -412,6 +435,18 @@ there is no censored mass. All `y` must lie strictly inside `(lower, upper)` or 
 thrown.
 
 Optimizes `(β, log σ)` with `Optim.LBFGS` and forward-mode autodiff; delta-method SEs.
+
+# Arguments
+- `y::AbstractVector{T}` — response values strictly inside `(lower, upper)`.
+- `X::AbstractMatrix{T}` — `n × k` regressor matrix (include a constant column for an intercept).
+
+# Keyword Arguments
+- `lower::Real=0.0` — lower truncation bound (`-Inf` for no lower truncation).
+- `upper::Real=Inf` — upper truncation bound (`Inf` for no upper truncation).
+- `varnames::Union{Nothing,Vector{String}}=nothing` — coefficient names (auto-generated if `nothing`).
+- `max_iter::Int=1000` — maximum optimizer iterations.
+- `tol::Real=default_abstol(T)` — gradient convergence tolerance.
+- `depvar::String="y"` — dependent variable display name.
 
 # Examples
 ```julia
@@ -539,7 +574,7 @@ end
 Marginal effects for a Tobit model via the McDonald–Moffitt (1980) decomposition, with
 delta-method standard errors (Jacobian through `(β, σ)` by forward-mode autodiff).
 
-# Keywords
+# Keyword Arguments
 - `type::Symbol = :ame` — `:ame` (average marginal effect), `:mem` (at sample means), or
   `:mer` (at representative values supplied in `at::Dict`).
 - `target::Symbol = :unconditional` — `:unconditional` (`∂E[y]/∂xⱼ`), `:conditional`

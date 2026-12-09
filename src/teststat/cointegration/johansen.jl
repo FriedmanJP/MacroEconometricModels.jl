@@ -184,7 +184,7 @@ function _johansen_pvalue(stat::T, m::Int, deterministic::Union{Symbol,Int},
 end
 
 """
-    johansen_test(Y, p; deterministic=:constant) -> JohansenResult
+    test_johansen(Y, p; trend=:constant, alpha=0.05) -> JohansenResult
 
 Johansen cointegration test for VAR system.
 
@@ -192,14 +192,17 @@ Tests for the number of cointegrating relationships among variables using
 trace and maximum eigenvalue tests.
 
 # Arguments
-- `Y`: Data matrix (T × n)
-- `p`: Number of lags in the VECM representation
-- `deterministic`: Specification for deterministic terms
-  - :none - No deterministic terms (Case 1)
-  - :constant - Constant in cointegrating relation (Case 2, default)
-  - :unrestricted_constant - Unrestricted constant in differences (Case 3)
-  - :trend - Linear trend in cointegrating relation (Case 4)
-  - :unrestricted_trend - Unrestricted linear trend in differences (Case 5)
+- `Y::AbstractMatrix`: Data matrix (T × n)
+- `p::Int`: Number of lags in the VECM representation
+
+# Keyword Arguments
+- `trend::Union{Symbol,Int}=:constant`: Specification for deterministic terms (or integer case `1`–`5`):
+  - `:none` (`1`) — No deterministic terms (Case 1)
+  - `:constant` (`2`) — Constant in cointegrating relation (Case 2, default)
+  - `:unrestricted_constant` (`3`) — Unrestricted constant in differences (Case 3)
+  - `:trend` (`4`) — Linear trend in cointegrating relation (Case 4)
+  - `:unrestricted_trend` (`5`) — Unrestricted linear trend in differences (Case 5)
+- `alpha::Real=0.05`: Significance level used to determine estimated cointegration rank
 
 # Returns
 `JohansenResult` containing trace and max-eigenvalue statistics, cointegrating

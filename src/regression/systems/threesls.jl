@@ -24,7 +24,7 @@ Estimate a simultaneous system by three-stage least squares (Zellner & Theil 196
   instrument matrices (`instruments=:perequation`). Each instrument block must have at least
   as many columns as its equation's regressors (order condition).
 
-# Keyword arguments
+# Keyword Arguments
 - `instruments::Symbol=:common` — `:common` or `:perequation`; must match the shape of `Z`.
 - `eqnames::Union{Nothing,Vector{String}}=nothing` — equation labels.
 

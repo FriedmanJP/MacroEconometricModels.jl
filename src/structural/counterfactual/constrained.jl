@@ -28,6 +28,11 @@ abstract type OPPConstraint end
 Linear floor on a recommended instrument path: `P⁰ + R_p·δ ≥ floor` on the
 given `horizons` (clamped to `1:H`). Build the ZLB case with
 [`zlb_constraint`](@ref).
+
+# Fields
+- `instrument::Symbol`: symbol of the constrained policy instrument.
+- `floor::T`: lower bound enforced on the recommended instrument path.
+- `horizons::UnitRange{Int}`: range of forecast horizons over which the floor applies.
 """
 struct PathFloorConstraint{T<:AbstractFloat} <: OPPConstraint
     instrument::Symbol
@@ -43,6 +48,11 @@ User constraint `g(δ, paths) ≥ 0` (elementwise over `n_out` outputs), where
 `P⁰ + R_p·δ` (ForwardDiff-compatible). Nonconvex pledges (e.g. BM's
 three-part Sept-2020 FOMC liftoff pledge, products of paths) belong here —
 use `multistart > 1`.
+
+# Fields
+- `g::Function`: callable `g(delta, paths)` returning a vector of `n_out` inequality values required to be non-negative.
+- `n_out::Int`: number of scalar inequality constraints returned by `g`.
+- `name::String`: human-readable constraint label used in diagnostics and error messages.
 """
 struct FunctionConstraint <: OPPConstraint
     g::Function
@@ -51,10 +61,19 @@ struct FunctionConstraint <: OPPConstraint
 end
 
 """
-    zlb_constraint(; floor=0.0, instrument=:rate, horizons=1:typemax(Int))
+    zlb_constraint(; floor::Real=0.0, instrument::Symbol=:rate,
+                   horizons::UnitRange{Int}=1:typemax(Int)) -> PathFloorConstraint{Float64}
 
-Zero-lower-bound [`PathFloorConstraint`](@ref): the recommended `instrument`
-path must satisfy `P ≥ floor` on `horizons`.
+Construct a zero-lower-bound [`PathFloorConstraint`](@ref) requiring the recommended
+`instrument` path to satisfy `P ≥ floor` over `horizons`.
+
+# Keyword Arguments
+- `floor::Real=0.0`: lower bound for the constrained policy instrument.
+- `instrument::Symbol=:rate`: policy instrument symbol subject to the floor.
+- `horizons::UnitRange{Int}=1:typemax(Int)`: horizon range over which the floor is enforced (clamped to `1:H`).
+
+# Returns
+- `PathFloorConstraint{Float64}`: linear floor constraint ready for [`constrained_opp`](@ref).
 """
 zlb_constraint(; floor::Real=0.0, instrument::Symbol=:rate,
                horizons::UnitRange{Int}=1:typemax(Int)) =
@@ -93,6 +112,18 @@ Diagnostics: `binding` lists constraints with |slack| < 1e-6,
 active set (≈ 0 at a KKT point), `warm_start_feasible` reports whether the
 unconstrained OPP already satisfied the constraints. Infeasible problems
 error naming the most-violated constraint.
+
+# Keyword Arguments
+- `instrument_path::Union{Nothing,AbstractVector{<:Pair}}=nothing`: announced baseline instrument paths (`Symbol => Vector`) on which constraints act (required).
+- `z_wedge::Union{Nothing,AbstractVector{<:AbstractVector{<:Real}}}=nothing`: optional instrument target wedges entering the quadratic loss.
+- `method::Symbol=:auto`: solver strategy (`:auto`/`:slsqp` for NLopt SLSQP, or `:projection` for floor-only heuristic fallback).
+- `delta0::Union{Nothing,AbstractVector{<:Real}}=nothing`: optional custom starting vector overriding the unconstrained OPP warm start.
+- `multistart::Int=1`: number of optimization starts used to guard against local optima under nonconvex constraints.
+- `seed::Union{Integer,Nothing}=nothing`: optional RNG seed for reproducible multistart perturbations and simulation draws.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for multistart perturbations and resampling.
+- `n_sim::Int=0`: number of two-source resampling draws (set `> 0` to compute uncertainty bands).
+- `levels::Union{Tuple,AbstractVector}=(0.6, 0.75, 0.9)`: highest-density / credible levels reported when `n_sim > 0`.
+- `independent::Bool=true`: draw forecast and causal-effect uncertainty independently when `n_sim > 0`.
 """
 function constrained_opp(fc::PolicyForecast{T}, ce::PolicyCausalEffects{T},
                          loss::PolicyLoss{T},

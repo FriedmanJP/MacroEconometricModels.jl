@@ -272,6 +272,21 @@ end
 Supremum Augmented Dickey-Fuller (SADF) test for explosive / rational-bubble
 behaviour (Phillips, Wu & Yu 2011).
 
+# Arguments
+- `y::AbstractVector`: Time series vector (minimum length 20)
+
+# Keyword Arguments
+- `r0::Union{Symbol,Real}=:auto`: Minimum window fraction (`:auto` uses ``0.01 + 1.8 / \\sqrt{T}``)
+- `lags::Int=0`: Fixed augmenting lag order for recursive ADF regressions
+- `n_sim::Int=999`: Number of null Monte Carlo or wild-bootstrap replications
+- `cv::Symbol=:asymptotic`: Critical value method — `:asymptotic` (simulated random-walk null) or `:wildboot` (heteroskedasticity-robust wild bootstrap)
+- `seed::Union{Integer,Nothing}=nothing`: Optional RNG seed for reproducible critical values and p-values
+- `rng::Random.AbstractRNG=Random.default_rng()`: Random number generator used when `seed === nothing`
+- `dates::Union{Nothing,Vector{String}}=nothing`: Optional observation date labels
+
+# Returns
+- `BubbleResult{T}`: Right-tailed SADF statistic, Monte Carlo p-value, critical values, date-stamping sequence, and detected bubble episodes
+
 # References
 - Phillips, P. C. B., Wu, Y., & Yu, J. (2011). Explosive behavior in the 1990s
   Nasdaq: When did exuberance escalate asset values? *International Economic
@@ -295,6 +310,21 @@ test_sadf(y::AbstractVector; kwargs...) = test_sadf(float.(collect(y)); kwargs..
 
 Generalized supremum ADF (GSADF) test with backward sup-ADF (BSADF)
 date-stamping (Phillips, Shi & Yu 2015).
+
+# Arguments
+- `y::AbstractVector`: Time series vector (minimum length 20)
+
+# Keyword Arguments
+- `r0::Union{Symbol,Real}=:auto`: Minimum window fraction (`:auto` uses ``0.01 + 1.8 / \\sqrt{T}``)
+- `lags::Int=0`: Fixed augmenting lag order for recursive ADF regressions
+- `n_sim::Int=999`: Number of null Monte Carlo or wild-bootstrap replications
+- `cv::Symbol=:asymptotic`: Critical value method — `:asymptotic` (simulated random-walk null) or `:wildboot` (heteroskedasticity-robust wild bootstrap)
+- `seed::Union{Integer,Nothing}=nothing`: Optional RNG seed for reproducible critical values and p-values
+- `rng::Random.AbstractRNG=Random.default_rng()`: Random number generator used when `seed === nothing`
+- `dates::Union{Nothing,Vector{String}}=nothing`: Optional observation date labels
+
+# Returns
+- `BubbleResult{T}`: Right-tailed GSADF statistic, Monte Carlo p-value, critical values, BSADF date-stamping sequence, and detected bubble episodes
 
 # References
 - Phillips, P. C. B., Shi, S., & Yu, J. (2015). Testing for multiple bubbles:

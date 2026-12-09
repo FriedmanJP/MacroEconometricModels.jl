@@ -24,7 +24,7 @@ make that discrepancy visible.
 Diagnostics on whether a one-asset HA steady state's asset grid is wide enough
 for its stationary distribution.
 
-Fields:
+# Fields
 - `a_min::T`, `a_max::T`, `n_a::Int`, `n_e::Int` — grid geometry
 - `ceiling_mass::T` — stationary mass at the top asset node
 - `floor_mass::T` — stationary mass at the bottom asset node
@@ -216,7 +216,7 @@ node, which conserves mass but destroys assets. `excess_demand` cannot see this,
 because it is measured on the already-clamped aggregate `∫ a dμ`. This function
 compares that against the aggregate the policy actually implies, `∫ a′ dμ`.
 
-# Example
+# Examples
 
 ```julia
 ss = compute_steady_state(load_ha_example(:krusell_smith))

@@ -37,6 +37,11 @@ Key guarantees:
 Pure-data intermediate representation of a single measurement equation:
 `name[t] = expr + v_t`, where `v_t ~ Normal(0, noise_sd)` (or zero when
 `noise_sd === nothing` and no shared covariance matrix is set).
+
+# Fields
+- `name::Symbol`: observable series name matched to columns of `TimeSeriesData`.
+- `expr::SymExpr`: symbolic right-hand-side expression mapping structural variables, lags, trends, and expectations to the observable.
+- `noise_sd::Union{Nothing,SymExpr}`: optional symbolic measurement-error standard deviation (`nothing` when noiseless or governed by a shared covariance matrix).
 """
 struct ObsEquationIR
     name::Symbol
@@ -106,8 +111,14 @@ Base.length(obs::ObservationModel) = length(obs.obs_names)
 """
     observation_param_defaults(obs::ObservationModel{T}) -> Dict{Symbol,T}
 
-Return a dictionary of default values for all observation-only parameters
-declared in `obs.params`.
+Return a dictionary mapping each observation-only parameter name declared in
+`obs.params` with a finite default value to its numeric value of type `T`.
+
+# Arguments
+- `obs::ObservationModel{T}`: pure-data observation model.
+
+# Returns
+- `Dict{Symbol,T}`: default values for declared observation-only parameters.
 """
 function observation_param_defaults(obs::ObservationModel{T}) where {T<:AbstractFloat}
     d = Dict{Symbol,T}()
@@ -130,6 +141,14 @@ end
 
 Programmatic convenience constructor creating a direct-selection
 [`ObservationModel`](@ref) where each `obs_i[t] ~ obs_i[t]`.
+
+# Keyword Arguments
+- `measurement_error=nothing`: measurement-error specification (`nothing` for zero error, `:auto`, a length-`n` vector of standard deviations/parameter symbols, or an `n × n` covariance matrix).
+- `trends=nothing`: optional deterministic trend expressions added to each measurement equation.
+- `prefilter::Symbol=:none`: default data prefilter (`:none`, `:demean`, `:first_diff`, `:hp`, `:hamilton`, or `:bk`).
+- `hp_lambda::Real=1600.0`: Hodrick-Prescott smoothing parameter used when `prefilter === :hp`.
+- `params::Vector{ParameterDecl}=ParameterDecl[]`: optional observation-only parameter declarations.
+- `name::Symbol=:obs`: display name of the observation block.
 """
 function ObservationModel(observables::AbstractVector{Symbol};
                           measurement_error=nothing,
@@ -431,6 +450,10 @@ Bind observed data to `obs.obs_names`:
   and date stamps.
 - For `AbstractMatrix`: validates and orients via `_orient_data` to `n_obs × T_obs`.
 Applies `apply_prefilter` when `prefilter !== :none`.
+
+# Keyword Arguments
+- `prefilter::Symbol=obs.prefilter`: prefilter applied to the bound matrix (`:none`, `:demean`, `:first_diff`, `:hp`, `:hamilton`, or `:bk`).
+- `hp_lambda::Real=obs.hp_lambda`: Hodrick-Prescott smoothing parameter used when `prefilter === :hp`.
 """
 function bind_data(obs::ObservationModel, data::TimeSeriesData;
                    prefilter::Symbol=obs.prefilter,
@@ -927,6 +950,11 @@ with **zero mutation or recompilation** of `econ`:
 - Resolves survey expectations `𝔼[x[t + h] | :channel]` and lagged revisions
   `𝔼[x[t + h] | :channel, t - k]` across `FullInformation`,
   `CognitiveDiscounting`, `StickyInformation`, and `Shannon` RI.
+
+# Keyword Arguments
+- `T_obs::Int=0`: number of observed time periods used when evaluating deterministic trend matrices (`0` infers from `data` or skips trend materialization).
+- `econ=nothing`: optional [`Economy`](@ref) providing baseline parameter values and information-structure definitions.
+- `data=nothing`: optional observation matrix (`n_obs × T_obs`) used to infer `T_obs` or `:auto` measurement-error scaling.
 """
 function compile_observation(obs::ObservationModel, sol,
                              theta_obs::AbstractDict=Dict{Symbol,Float64}();

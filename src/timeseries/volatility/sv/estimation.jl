@@ -390,9 +390,10 @@ end
 # =============================================================================
 
 """
-    estimate_sv(y; n_samples=2000, burnin=1000,
+    estimate_sv(y; n_draws=2000, burnin=1000,
                 dist=:normal, leverage=false,
-                quantile_levels=DEFAULT_QUANTILES_MACRO) -> SVModel
+                quantiles=DEFAULT_QUANTILES_MACRO,
+                seed=nothing, rng=Random.default_rng()) -> SVModel
 
 Estimate a Stochastic Volatility model via Kim-Shephard-Chib (1998) Gibbs sampler
 with Omori et al. (2007) 10-component mixture approximation.
@@ -402,17 +403,21 @@ with Omori et al. (2007) 10-component mixture approximation.
     hₜ = μ + φ(hₜ₋₁ - μ) + σ_η ηₜ,  ηₜ ~ N(0,1)
 
 # Arguments
-- `y`: Time series vector
-- `n_samples`: Number of posterior samples to keep (default 2000)
-- `burnin`: Number of burn-in iterations to discard (default 1000)
-- `dist`: Error distribution (`:normal` or `:studentt`)
-- `leverage`: Whether to include leverage effect (correlated innovations)
-- `quantile_levels`: Quantile levels for volatility posterior (default `DEFAULT_QUANTILES_MACRO = [0.16, 0.5, 0.84]`)
+- `y::AbstractVector`: Time series vector (length ≥ 20)
 
-# Example
+# Keyword Arguments
+- `n_draws::Int=2000`: Number of posterior draws to retain after burn-in
+- `burnin::Int=1000`: Number of burn-in iterations to discard
+- `dist::Symbol=:normal`: Error distribution (`:normal` or `:student_t`)
+- `leverage::Bool=false`: Whether to include leverage effect (correlated return and volatility innovations)
+- `quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO`: Quantile levels for the volatility posterior (default `[0.16, 0.5, 0.84]`)
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed for reproducible MCMC sampling
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator for the Gibbs sampler
+
+# Examples
 ```julia
 y = randn(200) .* exp.(cumsum(0.1 .* randn(200)) ./ 2)
-model = estimate_sv(y; n_samples=1000)
+model = estimate_sv(y; n_draws=1000)
 println("φ = ", mean(model.phi_post))
 ```
 """

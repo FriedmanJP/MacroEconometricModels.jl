@@ -6,8 +6,21 @@
 
 # environmental.jl — satellite accounts, intensities, multipliers, footprints
 
-"Consumption-based footprint of a stressor account: total (stressor × fd_cat)
-and the per-sector contribution (stressor × sector)."
+"""
+    FootprintResult{T<:AbstractFloat} <: AbstractIOResult
+
+Container for consumption-based environmental or satellite footprint accounts returned by
+[`io_footprint`](@ref) when `by=:sector`.
+
+# Fields
+- `total::Matrix{T}`: total consumption-based footprint matrix (`n_stressor × n_fd`).
+- `by_sector::Matrix{T}`: per-sector footprint contribution matrix (`n_stressor × n`).
+- `stressors::Vector{String}`: stressor row labels from the extension account.
+- `name::String`: name of the satellite extension account.
+
+# See Also
+[`io_footprint`](@ref), [`IOExtension`](@ref), [`add_extension!`](@ref)
+"""
 struct FootprintResult{T<:AbstractFloat} <: AbstractIOResult
     total::Matrix{T}              # stressor × fd_cat (consumption-based)
     by_sector::Matrix{T}          # stressor × sector
@@ -65,10 +78,47 @@ end
 _get_ext(io, name) = haskey(io.extensions, name) ? io.extensions[name] :
     throw(ArgumentError("no extension '$name'; available: $(collect(keys(io.extensions)))"))
 
-"Per-unit-output intensities `S = F x̂⁻¹` of extension `name`."
+"""
+    intensities(io::IOData, name::AbstractString) -> Matrix
+
+Return the direct per-unit-output stressor intensity matrix ``S = F \\hat{x}^{-1}`` for
+satellite extension `name` attached to `io`.
+
+# Arguments
+- `io::IOData`: Input-Output table containing the named extension.
+- `name::AbstractString`: key of the extension in `io.extensions`.
+
+# Returns
+- `Matrix`: `n_stressor × n` direct intensity matrix `S`.
+
+# Throws
+- `ArgumentError`: if extension `name` is not registered on `io`.
+
+# See Also
+[`add_extension!`](@ref), [`emission_multipliers`](@ref), [`io_footprint`](@ref)
+"""
 intensities(io::IOData, name::AbstractString) = _get_ext(io, name).S
 
-"Consumption-based emission multipliers `M = S L` of extension `name`."
+"""
+    emission_multipliers(io::IOData, name::AbstractString) -> Matrix
+
+Compute the total (direct plus indirect) consumption-based stressor multiplier matrix
+``M = S L`` for satellite extension `name`, where `S` is the intensity matrix and `L` is
+the Leontief inverse.
+
+# Arguments
+- `io::IOData`: Input-Output table containing the named extension.
+- `name::AbstractString`: key of the extension in `io.extensions`.
+
+# Returns
+- `Matrix`: `n_stressor × n` total multiplier matrix `M`.
+
+# Throws
+- `ArgumentError`: if extension `name` is not registered on `io`.
+
+# See Also
+[`intensities`](@ref), [`leontief_inverse`](@ref), [`io_footprint`](@ref)
+"""
 emission_multipliers(io::IOData, name::AbstractString) =
     _get_ext(io, name).S * leontief_inverse(io)
 

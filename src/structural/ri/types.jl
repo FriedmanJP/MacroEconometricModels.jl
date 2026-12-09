@@ -103,6 +103,39 @@ including `0.0` and `Inf`, or marginal shadow cost ``\\omega \\ge 0`` in `units`
                                beta=1.0, capacity=nothing, omega=nothing,
                                channel=nothing, units=nothing,
                                state_names=nothing, action_names=nothing, shock_names=nothing)
+
+# Fields
+- `A::Matrix{T}`: `n × n` state transition matrix.
+- `B::Matrix{T}`: `n × m` fundamental shock impact matrix.
+- `H::Matrix{T}`: `n × d` tracking-target loading matrix (derived from `R_u` and `N_xu` in general LQG mode).
+- `M::Matrix{T}`: `d × d` symmetric PSD quadratic tracking weight matrix.
+- `B_u::Union{Nothing,Matrix{T}}`: optional `n × d` endogenous control-feedback matrix.
+- `Q_x::Union{Nothing,Matrix{T}}`: optional `n × n` state stage-loss weight matrix in general LQG mode.
+- `N_xu::Union{Nothing,Matrix{T}}`: optional `n × d` state-action cross-loss matrix in general LQG mode.
+- `R_u::Union{Nothing,Matrix{T}}`: optional `d × d` positive-definite action stage-loss matrix in general LQG mode.
+- `beta::T`: discount factor in `(0, 1]`.
+- `capacity::Union{Nothing,T}`: Shannon capacity constraint ``\\kappa \\ge 0`` (or `nothing` when parameterized by `omega`).
+- `omega::Union{Nothing,T}`: marginal shadow cost of information ``\\omega \\ge 0`` (or `nothing` when parameterized by `capacity`).
+- `units::Symbol`: information units (`:bits` or `:nats`).
+- `channel::Shannon{T,ShannonEntropy}`: canonical [`Shannon`](@ref) channel specification.
+- `state_names::Vector{String}`: length-`n` state labels.
+- `action_names::Vector{String}`: length-`d` action labels.
+- `shock_names::Vector{String}`: length-`m` fundamental shock labels.
+
+# Keyword Arguments
+- `M::Union{Nothing,Real,AbstractMatrix{<:Real}}=nothing`: quadratic tracking weight matrix (defaults to `I_d`).
+- `B_u::Union{Nothing,Real,AbstractVecOrMat{<:Real}}=nothing`: optional `n × d` control-to-state feedback matrix.
+- `Q_x::Union{Nothing,Real,AbstractMatrix{<:Real}}=nothing`: optional `n × n` LQG state cost matrix (required in the `(A, B; Q_x, R_u)` constructor).
+- `N_xu::Union{Nothing,Real,AbstractVecOrMat{<:Real}}=nothing`: optional `n × d` LQG state-action cross term.
+- `R_u::Union{Nothing,Real,AbstractMatrix{<:Real}}=nothing`: optional `d × d` positive-definite LQG action cost matrix (required in the `(A, B; Q_x, R_u)` constructor).
+- `beta::Real=1.0`: per-period discount factor in `(0, 1]`.
+- `capacity::Union{Nothing,Real}=nothing`: Shannon capacity constraint (mutually exclusive with `omega` and `channel`).
+- `omega::Union{Nothing,Real}=nothing`: marginal attention shadow cost (mutually exclusive with `capacity` and `channel`).
+- `channel::Union{Nothing,Shannon}=nothing`: [`Shannon`](@ref) information structure specifying capacity or cost.
+- `units::Union{Nothing,Symbol}=nothing`: `:bits` or `:nats` (`nothing` defaults to `:bits` with `capacity` and `:nats` with `omega`).
+- `state_names::Union{Nothing,AbstractVector}=nothing`: optional custom state labels.
+- `action_names::Union{Nothing,AbstractVector}=nothing`: optional custom action labels.
+- `shock_names::Union{Nothing,AbstractVector}=nothing`: optional custom shock labels.
 """
 struct RationalInattentionProblem{T<:AbstractFloat} <: AbstractStructuralModel
     A::Matrix{T}
@@ -460,6 +493,24 @@ end
 
 Solution of a steady-state LQG Rational Inattention Kalman filter problem
 (Sims 2003; Afrouzi & Yang 2021; Miao, Wu & Young 2022).
+
+# Fields
+- `problem::RationalInattentionProblem{T}`: source rational-inattention problem.
+- `Sigma_prior::Matrix{T}`: steady-state prior state error covariance ``\\Sigma_{-1}``.
+- `Sigma_post::Matrix{T}`: steady-state posterior state error covariance ``\\Sigma``.
+- `Omega_benefit::Matrix{T}`: marginal value matrix of reducing state uncertainty.
+- `omega::T`: equilibrium marginal shadow cost of information per nat.
+- `capacity_bits::T`: equilibrium mutual information flow in bits.
+- `capacity_nats::T`: equilibrium mutual information flow in nats.
+- `signal_rank::Int`: effective rank (number of active dimensions) of the optimal endogenous signal.
+- `Y_signal::Matrix{T}`: `n × signal_rank` optimal signal loading matrix.
+- `Sigma_psi::Matrix{T}`: `signal_rank × signal_rank` endogenous signal-noise covariance.
+- `K_gain::Matrix{T}`: `n × signal_rank` steady-state Kalman gain matrix.
+- `F_policy::Matrix{T}`: `d × n` certainty-equivalent linear action policy matrix.
+- `expected_loss::T`: steady-state expected quadratic tracking/LQG loss.
+- `converged::Bool`: whether the solver met `tol` within `max_iter`.
+- `iterations::Int`: number of solver iterations performed.
+- `method::Symbol`: solver algorithm used (`:water_filling` or `:logdet_barrier`).
 """
 struct SimsKalmanSolution{T<:AbstractFloat} <: AbstractStructuralSolution
     problem::RationalInattentionProblem{T}
@@ -494,6 +545,30 @@ and anchored at the terminal regime's steady state ``\\Xi_{T_{\\text{path}}+1} =
 Retains the source `problem` and full per-period signal representations
 `(Y_path, K_path, Sigma_psi_path)` alongside `K_gain_path` to support
 [`simulate`](@ref) along the transition path.
+
+# Fields
+- `problem::RationalInattentionProblem{T}`: source rational-inattention problem.
+- `Sigma_prior_path::Array{T,3}`: `n × n × T_path` sequence of prior error covariances.
+- `Sigma_post_path::Array{T,3}`: `n × n × T_path` sequence of posterior error covariances.
+- `Xi_path::Array{T,3}`: `n × n × T_path` sequence of continuation marginal-benefit matrices.
+- `K_gain_path::Array{T,3}`: `n × n × T_path` sequence of effective Kalman update operators `K_t Y_t'`.
+- `Y_path::Vector{Matrix{T}}`: per-period optimal signal loading matrices `Y_t`.
+- `K_path::Vector{Matrix{T}}`: per-period Kalman gain matrices `K_t`.
+- `Sigma_psi_path::Vector{Matrix{T}}`: per-period endogenous signal-noise covariances.
+- `Y_terminal::Matrix{T}`: terminal steady-state signal loading matrix.
+- `Sigma_psi_terminal::Matrix{T}`: terminal steady-state signal-noise covariance.
+- `omega_path::Vector{T}`: length-`T_path` sequence of shadow costs per nat.
+- `capacity_bits_path::Vector{T}`: length-`T_path` sequence of information flows in bits.
+- `capacity_nats_path::Vector{T}`: length-`T_path` sequence of information flows in nats.
+- `signal_rank_path::Vector{Int}`: length-`T_path` sequence of active signal ranks.
+- `Sigma_init::Matrix{T}`: initial `n × n` prior error covariance ``\\Sigma_{1|0}``.
+- `T_path::Int`: number of transition periods.
+- `converged::Bool`: whether the forward-backward path iteration converged.
+- `iterations::Int`: number of transition solver iterations performed.
+- `residual::T`: final sup-norm fixed-point residual along the transition path.
+- `state_names::Vector{String}`: state variable labels.
+- `action_names::Vector{String}`: action variable labels.
+- `shock_names::Vector{String}`: fundamental shock labels.
 """
 struct DynamicRISolution{T<:AbstractFloat} <: AbstractTransition
     problem::RationalInattentionProblem{T}
@@ -530,6 +605,14 @@ end
 General ``K``-block (``K \\ge 2``), multi-shock Rational Inattention attention
 allocation problem (Maćkowiak & Wiederholt 2009, 2015) with shared [`Shannon`](@ref)
 capacity or shadow cost and per-block strategic complementarities ``r_k \\in [0, 1)``.
+
+# Fields
+- `block_names::Vector{Symbol}`: unique identifiers for each of the `K` attention blocks.
+- `blocks::Vector{RationalInattentionProblem{T}}`: per-block scalar-action RI tracking problems.
+- `channel::Shannon{T,ShannonEntropy}`: shared [`Shannon`](@ref) capacity or shadow-cost channel.
+- `strategic_complementarities::Vector{T}`: length-`K` vector of strategic complementarities ``r_k \\in [0, 1)``.
+- `horizon::Int`: impulse-response truncation horizon for GE price feedback.
+- `units::Symbol`: information units (`:bits` or `:nats`).
 """
 struct MultiBlockRIProblem{T<:AbstractFloat} <: AbstractStructuralModel
     block_names::Vector{Symbol}
@@ -584,6 +667,20 @@ converged [`SimsKalmanSolution`](@ref)s for every block. Supports
 [`irf`](@ref), [`fevd`](@ref), [`simulate`](@ref), and [`implied_cg_slope`](@ref).
 
 Also accessible under the compatibility alias `MWAttentionResult`.
+
+# Fields
+- `problem::MultiBlockRIProblem{T}`: source multi-block RI problem.
+- `block_names::Vector{Symbol}`: ordered names of the `K` blocks.
+- `block_capacities::Vector{T}`: equilibrium Shannon capacity allocated to each block in `units`.
+- `total_kappa::T`: total Shannon capacity used across all blocks.
+- `omega::T`: common equilibrium shadow cost of attention per nat.
+- `strategic_complementarities::Vector{T}`: per-block strategic complementarity parameters.
+- `units::Symbol`: information units (`:bits` or `:nats`).
+- `price_irfs::Vector{Matrix{T}}`: per-block equilibrium price IRF matrices (`horizon × m_k`).
+- `output_irfs::Vector{Matrix{T}}`: per-block real output IRF matrices (`horizon × m_k`).
+- `block_solutions::Vector{SimsKalmanSolution{T}}`: converged per-block steady-state RI Kalman solutions.
+- `converged::Bool`: whether the outer attention-allocation and GE fixed point converged.
+- `iterations::Int`: number of outer fixed-point iterations performed.
 """
 struct MultiBlockRISolution{T<:AbstractFloat} <: AbstractStructuralSolution
     problem::MultiBlockRIProblem{T}

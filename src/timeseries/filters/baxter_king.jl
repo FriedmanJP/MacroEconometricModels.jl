@@ -33,7 +33,7 @@ Loses `K` observations at each end of the sample (2K total).
 # Arguments
 - `y::AbstractVector`: Time series data (length > 2K)
 
-# Keywords
+# Keyword Arguments
 - `pl::Int=6`: Minimum period of oscillation to pass (quarterly: 6 = 1.5 years)
 - `pu::Int=32`: Maximum period of oscillation to pass (quarterly: 32 = 8 years)
 - `K::Int=12`: Truncation length (number of leads/lags in the moving average)

@@ -19,6 +19,16 @@ steady-state ratios and `@shocks` standard deviations (zero manual closures).
 
 Set `include_observables=false` to build the pure 33-variable structural core
 for use with a separate `@observe` `ObservationModel`.
+
+# Keyword Arguments
+- `include_observables::Bool=true`: append the seven Smets & Wouters (2007) measurement equations (`dy`, `dc`, `dinve`, `dw`, `pinfobs`, `robs`, `labobs`).
+- `ctou::Real=0.025`, `clandaw::Real=1.5`, `cg::Real=0.18`, `curvp::Real=10.0`, `curvw::Real=10.0`: calibrated depreciation, steady-state wage markup, government spending share, and Kimball aggregator curvatures.
+- `calfa::Real=0.19280045641815527`, `csigma::Real=1.3951928979514387`, `cfc::Real=1.6149795879763305`, `cgy::Real=0.5261212194708431`, `csadjcost::Real=5.488197009060616`, `chabb::Real=0.7124006351787524`, `csigl::Real=1.9198838416864004`, `czcap::Real=0.5472131292389921`: technology, preference, fixed-cost, habit, investment-adjustment, labor-supply, and capital-utilization parameters.
+- `cprobw::Real=0.737541323772002`, `cprobp::Real=0.6562662602975502`, `cindw::Real=0.5919983094973862`, `cindp::Real=0.22835401911534914`: Calvo wage/price stickiness and indexation parameters.
+- `crpi::Real=2.029467403441132`, `crr::Real=0.8153248720213849`, `cry::Real=0.08468690532858184`, `crdy::Real=0.22292570806394757`: monetary policy rule coefficients.
+- `crhoa::Real=0.9587740953362461`, `crhob::Real=0.18243934512556007`, `crhog::Real=0.9761614150464989`, `crhoqs::Real=0.7095693238736019`, `crhoms::Real=0.1271314763130675`, `crhopinf::Real=0.9038073405580113`, `crhow::Real=0.9718537740244471`, `cmap::Real=0.7448718466831306`, `cmaw::Real=0.8881459266182488`: exogenous AR(1) and MA(1) shock persistence parameters.
+- `constepinf::Real=0.8179822205381722`, `constebeta::Real=0.16065411471321542`, `constelab::Real=-0.10306516698580762`, `ctrend::Real=0.43202637481051603`: steady-state inflation, discount-rate, hours, and trend growth constants.
+- `stderr_ea::Real=0.45178828166212176`, `stderr_eb::Real=0.24246070101377046`, `stderr_eg::Real=0.5200103192082884`, `stderr_eqs::Real=0.45010690608083065`, `stderr_em::Real=0.23983932548400175`, `stderr_epinf::Real=0.141123850778673`, `stderr_ew::Real=0.24439160123349973`: innovation standard deviations for the seven structural shocks.
 """
 function smets_wouters_2007(;
     include_observables::Bool=true,
@@ -166,6 +176,15 @@ end
 
 Sims (2003) linear-quadratic-Gaussian rational inattention tracking problem
 built via `@optimize` + `@information Shannon(...)`.
+
+# Keyword Arguments
+- `rho::Real=0.9`: AR(1) persistence of the target state `x`.
+- `sigma::Real=1.0`: innovation standard deviation of `x`.
+- `beta::Real=0.99`: per-period discount factor.
+- `capacity::Union{Nothing,Real}=0.5`: Shannon information capacity constraint (`nothing` switches to marginal cost `cost`).
+- `cost::Union{Nothing,Real}=nothing`: marginal information cost used when `capacity === nothing` (defaults to `0.1`).
+- `units::Symbol=:bits`: information units (`:bits` or `:nats`).
+- `noise::Symbol=:common`: channel noise structure (`:common` or `:idiosyncratic`).
 """
 function sims_2003(; rho::Real=0.9, sigma::Real=1.0, beta::Real=0.99,
                    capacity::Union{Nothing,Real}=0.5,
@@ -209,6 +228,14 @@ end
 
 Luo (2008) rational-inattention permanent-income tracking economy reproducing
 the exact closed-form Kalman gain ``G = 1 - 2^{-2\\kappa}`` under `solve`.
+
+# Keyword Arguments
+- `rho::Real=0.9`: AR(1) persistence of permanent income `y`.
+- `sigma::Real=1.0`: innovation standard deviation of `y`.
+- `beta::Real=0.99`: per-period discount factor.
+- `capacity::Union{Nothing,Real}=0.5`: Shannon information capacity constraint (`nothing` switches to marginal cost `cost`).
+- `cost::Union{Nothing,Real}=nothing`: marginal information cost used when `capacity === nothing` (defaults to `0.1`).
+- `units::Symbol=:bits`: information units (`:bits` or `:nats`).
 """
 function luo_2008(; rho::Real=0.9, sigma::Real=1.0, beta::Real=0.99,
                   capacity::Union{Nothing,Real}=0.5,
@@ -246,6 +273,16 @@ end
 Maćkowiak & Wiederholt (2009, *AER*) multi-block rational-inattention price-setting
 economy with shared Shannon capacity allocated across aggregate (`:agg`) and
 idiosyncratic (`:idio`) shocks.
+
+# Keyword Arguments
+- `rho_agg::Real=0.9`: AR(1) persistence of the aggregate shock process `q`.
+- `sigma_agg::Real=0.01`: innovation standard deviation of the aggregate process `q`.
+- `rho_idio::Real=0.5`: AR(1) persistence of the idiosyncratic shock process `z`.
+- `sigma_idio::Real=0.05`: innovation standard deviation of the idiosyncratic process `z`.
+- `beta::Real=0.99`: per-period discount factor.
+- `capacity::Union{Nothing,Real}=1.0`: total shared Shannon capacity across blocks (`nothing` switches to marginal cost `cost`).
+- `cost::Union{Nothing,Real}=nothing`: marginal information cost used when `capacity === nothing` (defaults to `0.05`).
+- `units::Symbol=:bits`: information units (`:bits` or `:nats`).
 """
 function mackowiak_wiederholt_2009(; rho_agg::Real=0.9, sigma_agg::Real=0.01,
                                    rho_idio::Real=0.5, sigma_idio::Real=0.05,

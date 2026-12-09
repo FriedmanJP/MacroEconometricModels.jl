@@ -38,7 +38,7 @@ Compute a perturbation approximation to the policy functions of a DSGE model.
 # Arguments
 - `spec` — DSGE model specification (must have computed steady state)
 
-# Keywords
+# Keyword Arguments
 - `order::Int=2` — perturbation order (1, 2, or 3)
 - `method::Symbol=:gensys` — first-order solver (`:gensys` or `:blanchard_kahn`)
 - `sylvester_method::Symbol=:auto` — solver for the order-2/3 Kronecker-Sylvester systems.

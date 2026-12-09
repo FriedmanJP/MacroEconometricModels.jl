@@ -98,7 +98,8 @@ end
 # =============================================================================
 
 """
-    estimate_probit(y, X; cov_type=:ols, varnames=nothing, clusters=nothing, maxiter=100, tol=1e-8) -> ProbitModel{T}
+    estimate_probit(y, X; cov_type=:ols, varnames=nothing, clusters=nothing,
+                    max_iter=100, tol=default_abstol(T), depvar="y") -> ProbitModel{T}
 
 Estimate a binary probit regression model via maximum likelihood (IRLS/Fisher scoring).
 
@@ -110,12 +111,14 @@ in log-likelihood is below `tol * (|loglik| + 1)`.
 # Arguments
 - `y::AbstractVector{T}` — binary dependent variable (0/1), n x 1
 - `X::AbstractMatrix{T}` — regressor matrix (n x k), should include a constant column
-- `cov_type::Symbol` — covariance estimator: `:ols` (information matrix), `:hc0`, `:hc1`, `:hc2`, `:hc3`, `:cluster`
-- `varnames::Union{Nothing,Vector{String}}` — coefficient names (auto-generated if nothing)
-- `clusters::Union{Nothing,AbstractVector}` — cluster assignments (required for `:cluster`)
-- `maxiter::Int` — maximum IRLS iterations (default 100)
-- `tol` — convergence tolerance (default 1e-8)
-- `depvar::String` — dependent variable name (default `"y"`)
+
+# Keyword Arguments
+- `cov_type::Symbol=:ols` — covariance estimator: `:ols` (information matrix), `:hc0`, `:hc1`, `:hc2`, `:hc3`, `:cluster`
+- `varnames::Union{Nothing,Vector{String}}=nothing` — coefficient names (auto-generated if nothing)
+- `clusters::Union{Nothing,AbstractVector}=nothing` — cluster assignments (required for `:cluster`)
+- `max_iter::Int=100` — maximum IRLS iterations
+- `tol::Real=default_abstol(T)` — convergence tolerance
+- `depvar::String="y"` — dependent variable name
 
 # Returns
 `ProbitModel{T}` with estimated coefficients, McFadden pseudo-R-squared, deviance residuals.

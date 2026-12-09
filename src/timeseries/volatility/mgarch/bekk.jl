@@ -112,7 +112,7 @@ end
 # =============================================================================
 
 """
-    estimate_bekk(Y; kind=:scalar) -> MGARCHModel
+    estimate_bekk(Y; kind=:scalar, max_iter=nothing) -> MGARCHModel
 
 Scalar or diagonal BEKK(1,1) (Engle & Kroner 1995) with covariance targeting.
 
@@ -126,11 +126,19 @@ equals the sample covariance `Σ̄` of the demeaned data; only the news/persiste
 are estimated by one-step Gaussian QMLE. BEKK models the covariance directly, so there are
 no univariate margins (`m.margins` is empty). Every `Hₜ` on the fitted path is symmetric PSD.
 
-Returns an [`MGARCHModel`](@ref) with `kind = :bekk`, constant correlation stored as `Rbar`
-(the unconditional correlation), and the QML sandwich covariance of the estimated parameters
-cached in `param_vcov`.
+# Arguments
+- `Y::AbstractMatrix`: `T × n` matrix of return series.
 
-# Example
+# Keyword Arguments
+- `kind::Symbol=:scalar`: BEKK specification (`:scalar` or `:diagonal`).
+- `max_iter::Union{Int,Nothing}=nothing`: Maximum optimizer iterations per Nelder-Mead stage (`nothing` uses `3000` for `:scalar` and `5000` for `:diagonal`).
+
+# Returns
+- [`MGARCHModel`](@ref) with `kind = :bekk`, constant correlation stored as `Rbar`
+  (the unconditional correlation), and the QML sandwich covariance of the estimated parameters
+  cached in `param_vcov`.
+
+# Examples
 ```julia
 m = estimate_bekk(Y)             # scalar
 Σ = covariances(m)               # n×n×T conditional covariances

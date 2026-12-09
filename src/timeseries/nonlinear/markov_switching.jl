@@ -243,8 +243,8 @@ end
 # =============================================================================
 
 """
-    estimate_ms(y, X; k_regimes=2, switching_variance=true, max_iter=500,
-                tol=1e-8, xnames=nothing) -> MSModel
+    estimate_ms(y, X; k_regimes=2, switching_variance=true, max_iter=1000,
+                tol=nothing, xnames=nothing) -> MSModel
     estimate_ms(y; kwargs...) -> MSModel   # intercept-only design
 
 Estimate a K-state Markov-switching regression
@@ -269,11 +269,12 @@ label-switching).
 - `X::AbstractMatrix`: regressor matrix (`n × kx`); include a constant column for
   a switching intercept. The single-argument form uses `X = ones(n, 1)`.
 
-# Keywords
-- `k_regimes::Int`: number of regimes `K` (default `2`).
-- `switching_variance::Bool`: switch `σ²` across regimes (default `true`).
-- `max_iter::Int`, `tol`: EM iteration cap and log-likelihood tolerance.
-- `xnames`: regressor labels.
+# Keyword Arguments
+- `k_regimes::Int=2`: number of regimes `K`.
+- `switching_variance::Bool=true`: switch `σ²` across regimes.
+- `max_iter::Int=1000`: EM iteration cap.
+- `tol::Union{Nothing,Real}=nothing`: EM log-likelihood convergence tolerance (`nothing` uses `default_abstol(T)`).
+- `xnames=nothing`: regressor labels.
 
 Returns an [`MSModel`](@ref) with `model_type = :regression`.
 """
@@ -472,8 +473,8 @@ end
 # =============================================================================
 
 """
-    estimate_ms_ar(y, p; k_regimes=2, switching_variance=false, max_iter=1000,
-                   yname="y") -> MSModel
+    estimate_ms_ar(y, p; k_regimes=2, switching_variance=true, max_iter=1000,
+                   tol=nothing, yname="y") -> MSModel
 
 Estimate the Hamilton (1989) mean-switching Markov-switching autoregression
 
@@ -484,7 +485,7 @@ Estimate the Hamilton (1989) mean-switching Markov-switching autoregression
 
 where only the level `μ` switches with the latent `K`-state Markov chain `sₜ`; the
 autoregressive coefficients `φ` are common across regimes, and the variance
-switches only when `switching_variance=true`.
+switches when `switching_variance=true`.
 
 **Estimation.** Because the conditional density depends on the regime *path*
 `(sₜ, s_{t-1}, …, s_{t-p})`, the model is filtered on the `Kᵖ⁺¹` expanded state
@@ -501,16 +502,16 @@ low-growth (recession) state and regime `K` the high-growth (expansion) state.
 - `y::AbstractVector`: the series.
 - `p::Int`: autoregressive order.
 
-# Keywords
-- `k_regimes::Int`: number of regimes `K` (default `2`).
-- `switching_variance::Bool`: switch `σ²` across regimes (default `false`, the
-  Hamilton 1989 form).
-- `max_iter::Int`: optimiser iteration cap.
-- `yname`: dependent-variable label.
+# Keyword Arguments
+- `k_regimes::Int=2`: number of regimes `K`.
+- `switching_variance::Bool=true`: switch `σ²` across regimes (set `false` for the homoskedastic Hamilton 1989 form).
+- `max_iter::Int=1000`: optimiser iteration cap.
+- `tol::Union{Nothing,Real}=nothing`: optimiser convergence tolerance (`nothing` uses `default_abstol(T)`).
+- `yname::String="y"`: dependent-variable label.
 
 Returns an [`MSModel`](@ref) with `model_type = :ms_ar`.
 
-# Example (Hamilton 1989 GNP)
+# Examples
 ```julia
 ts = load_example(:gnp_hamilton)
 m  = estimate_ms_ar(vec(ts.data), 4)     # μ̂ ≈ (-0.36, 1.16), p₁₁≈0.75, p₂₂≈0.90

@@ -128,9 +128,9 @@ first-stage `F` — the reduction Montiel Olea and Pflueger establish.
 The LP first stage is the same regression at every horizon (only the sample window
 shrinks), so the effective `F` is computed once, at horizon 0.
 
-# Keywords
-- `tau::Real=0.10` — worst-case relative bias of 2SLS to tolerate (`0.05`, `0.10`, `0.20`, `0.30`)
-- `bandwidth::Int=0` — HAC lag length; `0` selects it from the data
+# Keyword Arguments
+- `tau::Real=0.10`: Worst-case relative bias of 2SLS to tolerate (`0.05`, `0.10`, `0.20`, or `0.30`).
+- `bandwidth::Int=0`: HAC lag length (`0` selects it automatically from the data).
 
 # Returns
 [`MontielOleaPfluegerF`](@ref).
@@ -245,8 +245,8 @@ function Base.show(io::IO, b::LPIVARBand{T}) where {T}
 end
 
 """
-    lp_iv_ar_band(model::LPIVModel; level=DEFAULT_CI_MACRO, n_grid=401, span=20, bandwidth=0,
-                  responses=nothing) -> LPIVARBand
+    lp_iv_ar_band(model::LPIVModel; conf_level=DEFAULT_CI_MACRO, n_grid=401, span=20,
+                  bandwidth=0, responses=nothing) -> LPIVARBand
 
 Anderson-Rubin confidence sets for the LP-IV impulse response, horizon by horizon.
 
@@ -264,12 +264,12 @@ bandwidth actually used is returned in `bandwidths` (`(H+1) × n_resp`).
 Sets that reach the edge of the search range are reported as unbounded rather than
 truncated; the search range spans `θ̂ ± span·se` around the 2SLS estimate at each cell.
 
-# Keywords
-- `level::Real=0.68` — nominal coverage (`DEFAULT_CI_MACRO`)
-- `n_grid::Int=401` — grid points per cell
-- `span::Real=20` — half-width of the search range, in 2SLS standard errors
-- `bandwidth::Int=0` — fixed HAC lag length; `0` uses `max(auto, h+1)`
-- `responses::Union{Nothing,Vector{Int}}` — subset of `model.response_vars` positions to compute
+# Keyword Arguments
+- `conf_level::Real=DEFAULT_CI_MACRO`: Nominal coverage level (default `0.68`).
+- `n_grid::Int=401`: Grid points per cell.
+- `span::Real=20`: Half-width of the search range, in 2SLS standard errors.
+- `bandwidth::Int=0`: Fixed HAC lag length (`0` uses `max(auto, h + 1)`).
+- `responses::Union{Nothing,Vector{Int}}=nothing`: Subset of `model.response_vars` positions to compute.
 
 # Returns
 [`LPIVARBand`](@ref).

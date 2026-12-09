@@ -54,6 +54,10 @@ value: `z = 0` in gap space, i.e. `A_z = [I]`, all `A_x = 0`, `wedge = 0`.
 The rule convention is `Σᵢ A_x[i]·x[i] + Σₖ A_z[k]·z[k] = wedge`. This template
 encodes a stabilization rule around a fixed steady state — a permanently
 different instrument *level* is out of scope.
+
+# Keyword Arguments
+- `outcomes::AbstractVector{Symbol}=[:infl, :ygap]`: outcome symbols included in the rule.
+- `instruments::AbstractVector{Symbol}=[:rate]`: single policy instrument symbol pegged to zero.
 """
 function rate_peg_rule(::Type{T}, H::Int;
                        outcomes::AbstractVector{Symbol}=[:infl, :ygap],
@@ -72,6 +76,10 @@ rate_peg_rule(H::Int; kwargs...) = rate_peg_rule(Float64, H; kwargs...)
 [`PolicyRule`](@ref) pegging the (single) policy instrument to an arbitrary
 length-`H` gap path: `A_z = [I]`, `wedge = path` (so the rule reads `z = path`).
 Stabilization-rule convention as in [`rate_peg_rule`](@ref).
+
+# Keyword Arguments
+- `outcomes::AbstractVector{Symbol}=[:infl, :ygap]`: outcome symbols included in the rule.
+- `instruments::AbstractVector{Symbol}=[:rate]`: single policy instrument symbol targeted to `path`.
 """
 function rate_target_rule(::Type{T}, H::Int, path::AbstractVector{<:Real};
                           outcomes::AbstractVector{Symbol}=[:infl, :ygap],
@@ -95,6 +103,11 @@ rate_target_rule(H::Int, path::AbstractVector{<:Real}; kwargs...) =
 (`A_x[pi_var] = I`, everything else zero). Rule convention and steady-state
 caveat as in [`rate_peg_rule`](@ref) — this targets the inflation *gap*, not a
 different target level.
+
+# Keyword Arguments
+- `pi_var::Symbol=:infl`: outcome symbol representing inflation (must belong to `outcomes`).
+- `outcomes::AbstractVector{Symbol}=[:infl, :ygap]`: outcome symbols included in the rule.
+- `instruments::AbstractVector{Symbol}=[:rate]`: policy instrument symbols included in the rule.
 """
 function inflation_target_rule(::Type{T}, H::Int; pi_var::Symbol=:infl,
                                outcomes::AbstractVector{Symbol}=[:infl, :ygap],
@@ -115,6 +128,11 @@ inflation_target_rule(H::Int; kwargs...) = inflation_target_rule(Float64, H; kwa
 [`PolicyRule`](@ref) for strict output-gap targeting: `y = 0` period by period
 (`A_x[y_var] = I`, everything else zero). Rule convention and steady-state
 caveat as in [`rate_peg_rule`](@ref).
+
+# Keyword Arguments
+- `y_var::Symbol=:ygap`: outcome symbol representing the output gap (must belong to `outcomes`).
+- `outcomes::AbstractVector{Symbol}=[:infl, :ygap]`: outcome symbols included in the rule.
+- `instruments::AbstractVector{Symbol}=[:rate]`: policy instrument symbols included in the rule.
 """
 function output_gap_rule(::Type{T}, H::Int; y_var::Symbol=:ygap,
                          outcomes::AbstractVector{Symbol}=[:infl, :ygap],
@@ -137,6 +155,12 @@ output_gap_rule(H::Int; kwargs...) = output_gap_rule(Float64, H; kwargs...)
 edge (`A_x[pi_var] = I`, `A_x[y_var] = I − L`; the first row of `I − L` is
 `e₁'` automatically since `L` has an empty first row). Rule convention and
 steady-state caveat as in [`rate_peg_rule`](@ref).
+
+# Keyword Arguments
+- `pi_var::Symbol=:infl`: outcome symbol representing inflation.
+- `y_var::Symbol=:ygap`: outcome symbol representing the output gap (distinct from `pi_var`).
+- `outcomes::AbstractVector{Symbol}=[:infl, :ygap]`: outcome symbols included in the rule.
+- `instruments::AbstractVector{Symbol}=[:rate]`: policy instrument symbols included in the rule.
 """
 function ngdp_rule(::Type{T}, H::Int; pi_var::Symbol=:infl, y_var::Symbol=:ygap,
                    outcomes::AbstractVector{Symbol}=[:infl, :ygap],
@@ -168,6 +192,16 @@ lagged instrument `z_lag` enters period 1 through the wedge. `rho = 0` reduces
 to the static rule. The Caravello–McKay–Wolf parameterization is reachable via
 `rho=0.85, phi_pi=2.0, phi_y=0.25`. Rule convention and steady-state caveat as
 in [`rate_peg_rule`](@ref).
+
+# Keyword Arguments
+- `rho::Real=0.5`: interest-rate smoothing (inertia) parameter.
+- `phi_pi::Real=1.5`: long-run response coefficient on inflation.
+- `phi_y::Real=1.0`: long-run response coefficient on the output gap.
+- `z_lag::Real=0.0`: pre-sample lagged policy instrument entering period 1 through `wedge[1]`.
+- `pi_var::Symbol=:infl`: outcome symbol representing inflation.
+- `y_var::Symbol=:ygap`: outcome symbol representing the output gap (distinct from `pi_var`).
+- `outcomes::AbstractVector{Symbol}=[:infl, :ygap]`: outcome symbols included in the rule.
+- `instruments::AbstractVector{Symbol}=[:rate]`: single policy instrument symbol governed by the rule.
 """
 function taylor_rule(::Type{T}, H::Int; rho::Real=0.5, phi_pi::Real=1.5,
                      phi_y::Real=1.0, z_lag::Real=0.0,
@@ -191,12 +225,18 @@ end
 taylor_rule(H::Int; kwargs...) = taylor_rule(Float64, H; kwargs...)
 
 """
-    custom_rule(A_x, A_z; outcomes, instruments, wedge=zeros(H), name="custom")
+    custom_rule(A_x, A_z; outcomes, instruments, wedge=nothing, name="custom")
 
 Raw-matrix escape hatch: build a [`PolicyRule`](@ref) directly from `H × H`
 coefficient matrices (one per outcome / instrument, validated by the
 `PolicyRule` constructor). Rule convention
 `Σᵢ A_x[i]·x[i] + Σₖ A_z[k]·z[k] = wedge` as in [`rate_peg_rule`](@ref).
+
+# Keyword Arguments
+- `outcomes::AbstractVector{Symbol}`: outcome symbols matching `A_x`.
+- `instruments::AbstractVector{Symbol}`: policy instrument symbols matching `A_z`.
+- `wedge::Union{Nothing,AbstractVector{<:Real}}=nothing`: optional length-`H` right-hand-side wedge vector (`nothing` defaults to zeros).
+- `name::AbstractString="custom"`: descriptive label for the custom policy rule.
 """
 custom_rule(A_x::AbstractVector{<:AbstractMatrix}, A_z::AbstractVector{<:AbstractMatrix};
             outcomes::AbstractVector{Symbol}, instruments::AbstractVector{Symbol},

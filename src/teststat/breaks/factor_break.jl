@@ -50,8 +50,8 @@ Test for structural breaks in factor models.
   :chen_dolado_gonzalo it is selected by Bai-Ng IC2 when omitted)
 - `fm`: Estimated `FactorModel` (alternative to providing X and r)
 
-# Keyword arguments
-- `method`: Test method (see above)
+# Keyword Arguments
+- `method::Symbol=:breitung_eickmeier`: Test method (`:breitung_eickmeier`, `:chen_dolado_gonzalo`, or `:han_inoue`; default `:chen_dolado_gonzalo` when `r` is omitted)
 - `nsim`, `nboot`, `seed`: control the simulated null reference of the two pooled
   statistics, `:breitung_eickmeier` and `:han_inoue` (`nsim = 0` picks
   `clamp(100N, 2000, 20000)` draws). Ignored by `:chen_dolado_gonzalo`. The
@@ -158,7 +158,7 @@ equality of the pre- and post-break loadings of series `i` and is asymptotically
 
 The break date is unknown here, so the series-level statistic is the supremum
 `M_i = sup_τ LM_i(τ)` over the trimmed grid — which is *not* `χ²(r)`, so neither
-`χ²(r)` moments nor a `χ²(N·r)` bar is a valid reference (issue #583). Instead the
+`χ²(r)` moments nor a `χ²(N·r)` bar is a valid reference. Instead the
 null distribution of `M_i` conditional on `F̂` is obtained by simulation: `nsim`
 independent `N(0,1)` series of length `T` are projected off `F̂` and run through the
 same path, giving a reference pool `{M_b}`. The panel statistic is the standardized
@@ -171,7 +171,7 @@ Monte Carlo p-value of `Σ_i M_i` obtained by resampling `N` pool draws `nboot`
 times (this handles the right skewness of `M_i` that a normal approximation to the
 sum would miss). The reported break date is the maximizer of the pooled path
 `Σ_i LM_i(τ)`; the per-series suprema and their dates are stored on the result as
-`series_statistics`/`series_break_dates` (#606).
+`series_statistics`/`series_break_dates`.
 
 Simulated size at 5% nominal is 0.023 (`T = 200, N = 60, r = 3`), 0.040 (100, 20, 2),
 0.030 (300, 120, 3), 0.017 (60, 30, 2) and 0.043 (35, 8, 2) — mildly conservative,
@@ -372,9 +372,7 @@ other factors and the regression degenerates to a test for a mean shift in `F̂_
 
 The p-value comes from the same Hansen (1997) sup-Wald tables used by
 [`test_andrews`](@ref) (`_andrews_pvalue`, `p = r`), the correct null reference for
-a supremum over unknown break dates. The previous implementation compared a scaled
-maximum of eigenvalue-ratio *differences* — not a quadratic form — against
-`χ²(r_max)`, which rejected essentially always (issue #583).
+a supremum over unknown break dates, avoiding any invalid `χ²(r_max)` comparison.
 
 Estimated factors are serially correlated, so the statistic needs a HAC long-run
 variance of the moments `Z_t·u_t`; see [`_sup_lm_hac`](@ref) for the bandwidth
@@ -536,12 +534,10 @@ ONE common break date on the whole panel — that common-date pooling is what
 distinguishes the two methods here.
 
 At any fixed `τ` each `W_i(τ)` is ≈ χ²(r), so the pooled mean path concentrates
-near its null mean `r` (measured 3.4–4.1 on stable `r = 3` panels), while the
-statistic used to be referred to Hansen's sup-Wald critical value for `k = r`
-(12.96 at 5%). Measured size was 0.000 in every configuration tried — the test
-could only reject on very large breaks (issue #605). The null reference is now
-simulated conditional on the estimated factors, exactly as for
-`:breitung_eickmeier` (#583): `nsim` iid `N(0,1)` series are projected off `F̂`
+near its null mean `r`, whereas Hansen's single-equation sup-Wald critical values
+would be far too conservative. The null reference is therefore
+simulated conditional on the estimated factors, as for
+`:breitung_eickmeier`: `nsim` iid `N(0,1)` series are projected off `F̂`
 and pushed through the same path recursion, giving a pool of per-series null
 *paths*; resampling `N` of them (with replacement) `nboot` times and taking each
 resample's pooled supremum yields the null distribution of `W`, valid because the

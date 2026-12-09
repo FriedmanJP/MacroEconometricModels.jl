@@ -22,13 +22,26 @@ Estimate DSGE deep parameters via GMM.
 - `data::AbstractMatrix` -- T_obs x n_vars data matrix
 - `param_names::Vector{Symbol}` -- which parameters to estimate
 
-# Keywords
-- `method::Symbol` -- `:irf_matching` or `:euler_gmm`
-- `target_irfs::ImpulseResponse` -- pre-computed target IRFs (optional, for IRF matching)
-- `var_lags::Int=4` -- lag order for VAR when computing target IRFs
-- `irf_horizon::Int=20` -- horizon for IRF matching
-- `weighting::Symbol=:two_step` -- GMM weighting
-- `n_lags_instruments::Int=4` -- instrument lags for Euler equation GMM
+# Keyword Arguments
+- `method::Symbol=:irf_matching`: estimation method (`:irf_matching`, `:euler_gmm`, `:smm`, or `:analytical_gmm`).
+- `target_irfs::Union{Nothing,ImpulseResponse}=nothing`: pre-computed target IRFs (optional, for IRF matching).
+- `var_lags::Int=4`: lag order for VAR when computing target IRFs.
+- `irf_horizon::Int=20`: horizon for IRF matching.
+- `weighting::Union{Nothing,Symbol}=nothing`: GMM weighting scheme (defaults to `:two_step` when `nothing`).
+- `n_boot::Int=200`: number of bootstrap replications for target IRF covariance estimation.
+- `n_lags_instruments::Int=4`: instrument lags for Euler equation GMM.
+- `sim_ratio::Int=5`: simulation-to-sample length ratio for SMM.
+- `burn::Int=100`: burn-in periods discarded in SMM simulation.
+- `moments_fn::Function`: moment vector function for SMM (defaults to `d -> autocovariance_moments(d; lags=1)`).
+- `contributions_fn::Function`: per-period moment contribution function for HAC weighting.
+- `bounds::Union{Nothing,ParameterTransform,AbstractDict}=nothing`: optional parameter bounds.
+- `lags::Int=1`: autocovariance lag order for analytical GMM.
+- `rng=Random.default_rng()`: random number generator for reproducible estimation.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+- `solve_method::Symbol=:gensys`: DSGE solver (`:gensys` or `:perturbation`).
+- `solve_order::Int=1`: perturbation order (1, 2, or 3).
+- `auto_lags::AbstractVector{<:Integer}=[1]`: autocovariance lags for higher-order analytical GMM.
+- `observable_indices::Union{Nothing,AbstractVector{<:Integer}}=nothing`: subset of model variables matched to `data`.
 
 # References
 - Christiano, L., Eichenbaum, M., & Evans, C. (2005). "Nominal Rigidities and the
@@ -578,7 +591,7 @@ solutions (gensys), uses covariance + autocovariance matching. For higher-order
 perturbation solutions, uses the richer GMM format with means + product moments +
 autocovariances.
 
-# Keywords
+# Keyword Arguments
 - `lags=1` — autocovariance lags (used when solve_method=:gensys)
 - `weighting=:identity` — GMM weighting
 - `bounds=nothing` — parameter bounds

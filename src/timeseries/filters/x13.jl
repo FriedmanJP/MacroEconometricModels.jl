@@ -34,7 +34,10 @@ X-11 (iterative moving average) or SEATS (spectral decomposition).
 - `model::Union{Symbol,NTuple{6,Int}}=:auto`: ARIMA model (`:auto` for automatic identification, or explicit `(p,d,q,P,D,Q)` tuple)
 - `trading_day::Bool=false`: Include trading day regressors
 - `easter::Bool=false`: Include Easter effect regressor
+- `easter_window::Int=8`: Number of days prior to Easter included in the Easter holiday regressor when `easter=true`
 - `outliers::Bool=true`: Detect additive outliers, level shifts, temporary changes
+- `critical_value::Float64=0.0`: Outlier detection critical t-value (`0.0` selects the automatic sample-size-dependent default)
+- `dates::Union{Nothing,Vector{String}}=nothing`: Optional date labels matching `length(y)`
 
 # Returns
 An `X13FilterResult{T}` with fields:
@@ -133,13 +136,31 @@ filter_x13(y::AbstractVector; kwargs...) = filter_x13(Float64.(y); kwargs...)
 """
     seasonal(r::X13FilterResult) -> Vector
 
-Return the seasonal component from an X-13 result.
+Extract the estimated seasonal component from an [`X13FilterResult`](@ref).
+
+# Arguments
+- `r::X13FilterResult`: Seasonal adjustment result from [`filter_x13`](@ref).
+
+# Returns
+- `Vector{T}`: Estimated seasonal component aligned with `r.original`.
+
+# See Also
+[`adjusted`](@ref), [`trend`](@ref), [`cycle`](@ref), [`filter_x13`](@ref)
 """
 seasonal(r::X13FilterResult) = r.seasonal
 
 """
     adjusted(r::X13FilterResult) -> Vector
 
-Return the seasonally adjusted series from an X-13 result.
+Extract the seasonally adjusted series (trend plus irregular) from an [`X13FilterResult`](@ref).
+
+# Arguments
+- `r::X13FilterResult`: Seasonal adjustment result from [`filter_x13`](@ref).
+
+# Returns
+- `Vector{T}`: Seasonally adjusted series aligned with `r.original`.
+
+# See Also
+[`seasonal`](@ref), [`trend`](@ref), [`cycle`](@ref), [`filter_x13`](@ref)
 """
 adjusted(r::X13FilterResult) = r.adjusted

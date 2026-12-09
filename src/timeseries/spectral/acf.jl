@@ -117,18 +117,22 @@ end
 
 """
     acf(y::AbstractVector; lags::Int=0, conf_level::Real=DEFAULT_CI_MACRO) -> ACFResult
+    acf(d::Union{TimeSeriesData,PanelData}; var=nothing, lags::Int=0, kwargs...)
 
 Compute the sample autocorrelation function.
 
 # Arguments
-- `y` — time series vector
-- `lags` — maximum lag (default: min(n-1, 10*log10(n)))
-- `conf_level` — confidence level for the white-noise band (default: `0.68`, `DEFAULT_CI_MACRO`)
+- `y::AbstractVector` — time series vector (or `d::TimeSeriesData` / `d::PanelData`)
+
+# Keyword Arguments
+- `lags::Int=0` — maximum lag (`0` selects `min(n - 1, round(Int, 10 * log10(n)))`)
+- `conf_level::Real=DEFAULT_CI_MACRO` — confidence level for the white-noise band (default `0.68`)
+- `var=nothing` — variable name or index to extract when `d` is a `TimeSeriesData` or `PanelData`
 
 # Returns
 `ACFResult` with ACF values, empty PACF, Ljung-Box Q-stats, and p-values.
 
-# Example
+# Examples
 ```julia
 result = acf(randn(200), lags=20)
 result.acf          # autocorrelation at lags 1:20
@@ -171,14 +175,18 @@ acf(y::AbstractVector{<:Real}; kwargs...) = acf(Float64.(y); kwargs...)
 
 """
     pacf(y::AbstractVector; lags::Int=0, method::Symbol=:levinson, conf_level::Real=DEFAULT_CI_MACRO) -> ACFResult
+    pacf(d::TimeSeriesData; var=nothing, lags::Int=0, kwargs...) -> ACFResult
 
 Compute the sample partial autocorrelation function.
 
 # Arguments
-- `y` — time series vector
-- `lags` — maximum lag (default: min(n-1, 10*log10(n)))
-- `method` — `:levinson` (Levinson-Durbin, default) or `:ols`
-- `conf_level` — confidence level for the white-noise band (default: `0.68`, `DEFAULT_CI_MACRO`)
+- `y::AbstractVector` — time series vector (or `d::TimeSeriesData`)
+
+# Keyword Arguments
+- `lags::Int=0` — maximum lag (`0` selects `min(n - 1, round(Int, 10 * log10(n)))`)
+- `method::Symbol=:levinson` — `:levinson` (Levinson-Durbin, default) or `:ols`
+- `conf_level::Real=DEFAULT_CI_MACRO` — confidence level for the white-noise band (default `0.68`)
+- `var=nothing` — variable name or index to extract when `d` is a `TimeSeriesData`
 
 # Returns
 `ACFResult` with PACF values, empty ACF, and no Q-stats.
@@ -225,11 +233,18 @@ pacf(y::AbstractVector{<:Real}; kwargs...) = pacf(Float64.(y); kwargs...)
 
 """
     acf_pacf(y::AbstractVector; lags::Int=0, method::Symbol=:levinson, conf_level::Real=DEFAULT_CI_MACRO) -> ACFResult
+    acf_pacf(d::TimeSeriesData; var=nothing, lags::Int=0, kwargs...) -> ACFResult
 
 Compute both ACF and PACF in a single pass.
 
 # Arguments
-Same as `acf()` / `pacf()`.
+- `y::AbstractVector` — time series vector (or `d::TimeSeriesData`)
+
+# Keyword Arguments
+- `lags::Int=0` — maximum lag (`0` selects `min(n - 1, round(Int, 10 * log10(n)))`)
+- `method::Symbol=:levinson` — PACF estimation method (`:levinson` or `:ols`)
+- `conf_level::Real=DEFAULT_CI_MACRO` — confidence level for the white-noise band (default `0.68`)
+- `var=nothing` — variable name or index to extract when `d` is a `TimeSeriesData`
 
 # Returns
 `ACFResult` with both `acf` and `pacf` fields populated, plus Ljung-Box Q-stats.
@@ -275,6 +290,7 @@ acf_pacf(y::AbstractVector{<:Real}; kwargs...) = acf_pacf(Float64.(y); kwargs...
 
 """
     ccf(x::AbstractVector, y::AbstractVector; lags::Int=0, conf_level::Real=DEFAULT_CI_MACRO) -> ACFResult
+    ccf(d1::TimeSeriesData, d2::TimeSeriesData; var1=nothing, var2=nothing, lags::Int=0, kwargs...) -> ACFResult
 
 Compute the cross-correlation function between `x` and `y`.
 
@@ -282,9 +298,12 @@ Returns CCF(k) = Cor(x_{t+k}, y_t) for k = -lags:lags, stored in the `ccf` field
 Positive lags mean `x` leads `y`.
 
 # Arguments
-- `x`, `y` — time series vectors (same length)
-- `lags` — maximum lag (default: min(n-1, 10*log10(n)))
-- `conf_level` — confidence level (default: `0.68`, `DEFAULT_CI_MACRO`)
+- `x`, `y` — time series vectors of equal length (or `TimeSeriesData` objects `d1`, `d2`)
+
+# Keyword Arguments
+- `lags::Int=0` — maximum lag (`0` selects `min(n - 1, round(Int, 10 * log10(n)))`)
+- `conf_level::Real=DEFAULT_CI_MACRO` — confidence level (default `0.68`)
+- `var1=nothing`, `var2=nothing` — variable names or indices to extract from `d1` and `d2` when passing `TimeSeriesData`
 
 # Returns
 `ACFResult` with `ccf` field populated. The `lags` field runs from `-lags` to `+lags`.

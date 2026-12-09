@@ -110,8 +110,8 @@ end
 
 """
     estimate_pmg(pd::PanelData, y::Symbol, xs::Symbol...;
-                 p=1, q=1, method=:pmg, trend=:constant, maxiter=100, tol=1e-8)
-    estimate_pmg(y, X, id, time; kwargs...)
+                 p=1, q=1, method=:pmg, trend=:constant, max_iter=100, tol=default_abstol(T))
+    estimate_pmg(y, X, id, time; xnames=nothing, yname="y", kwargs...)
 
 Estimate a dynamic heterogeneous-panel ARDL(`p`, `q`) in error-correction form.
 `method` selects the estimator:
@@ -125,10 +125,15 @@ Estimate a dynamic heterogeneous-panel ARDL(`p`, `q`) in error-correction form.
   `xs...` the long-run regressor symbols. Alternatively pass `y::AbstractVector`,
   `X::AbstractMatrix`, `id`, and `time` vectors directly.
 
-# Keywords
-- `p::Int=1` — autoregressive order (`≥ 1`); `q::Int=1` — distributed-lag order (`≥ 0`).
-- `method::Symbol=:pmg`; `trend::Symbol=:constant` (`:none`/`:constant`/`:trend`).
-- `maxiter::Int=100`, `tol=1e-8` — PMG outer-loop controls.
+# Keyword Arguments
+- `p::Int=1` — autoregressive order (`≥ 1`).
+- `q::Int=1` — distributed-lag order (`≥ 0`).
+- `method::Symbol=:pmg` — estimator (`:pmg`, `:mg`, or `:dfe`).
+- `trend::Symbol=:constant` — deterministic specification (`:none`, `:constant`, or `:trend`).
+- `max_iter::Int=100` — maximum PMG outer-loop iterations.
+- `tol::Real=default_abstol(T)` — convergence tolerance for the PMG outer loop.
+- `xnames::Union{Nothing,Vector{String}}=nothing` — regressor labels for the `(y, X, id, time)` method.
+- `yname::AbstractString="y"` — dependent-variable label for the `(y, X, id, time)` method.
 
 # Returns
 `PMGModel{T}` with the long-run block (`theta`/`theta_se`/`theta_vcov`), per-unit

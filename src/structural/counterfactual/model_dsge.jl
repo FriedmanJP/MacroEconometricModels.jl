@@ -67,8 +67,7 @@ end
 Append the shared news pipeline (`max_news` registers, one news shock per
 horizon in `active`) to `spec`, composing the existing compiled residual
 functions — no re-parsing, no runtime `eval`. Registers are zero in steady
-state; `ss_fn` is wrapped accordingly; all parse flags propagate (the
-`_respec` lesson, audit E-07).
+state; `ss_fn` is wrapped accordingly; all parse flags propagate cleanly.
 """
 function _augment_policy_news(spec::_CompiledSpec{T}, policy_shock::Symbol, max_news::Int;
                               active::AbstractVector{Int}=1:max_news) where {T<:AbstractFloat}

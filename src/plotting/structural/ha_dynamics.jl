@@ -79,7 +79,7 @@ aggregate shock. Calls the existing analysis functions (`distribution_irf`,
 "use method=:reiter" error that `distribution_irf` raises (plotrule C5). An unknown
 `view` throws an `ArgumentError` listing the valid views.
 
-# Keyword arguments
+# Keyword Arguments
 - `horizon::Int=40` — number of periods to track after the shock.
 - `shock::Union{Int,Symbol,String,Nothing}=nothing` / `shock_size::Real=1.0` — which aggregate shock (`nothing` defaults to shock `1`) and its size.
 - `n_bins::Int=40` — asset-axis bin cap for the distribution heatmap (C7-surfaced).
@@ -364,6 +364,15 @@ end
 Plot sequence-space Jacobian general-equilibrium impulse response paths
 ([`SSJImpulseResponse`](@ref)), with optional first- vs. second-order decomposition
 overlay when `r.order >= 2`.
+
+# Keyword Arguments
+- `var=nothing`: single variable selector (name, symbol, or index).
+- `vars=nothing`: vector of variable selectors to plot (capped at 9 panels).
+- `show_decomposition::Bool=false`: when `true` and `r.order >= 2`, overlay first-order
+  and second-order correction paths alongside the total response.
+- `ncols::Int=0`: panel grid column count (`0` for automatic layout).
+- `title::String=""`: optional figure title override.
+- `save_path::Union{String,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
 """
 function plot_result(r::SSJImpulseResponse{T}; var=nothing, vars=nothing,
                      show_decomposition::Bool=false, ncols::Int=0,

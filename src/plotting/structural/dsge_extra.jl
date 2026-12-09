@@ -750,7 +750,7 @@ Plot the ranked candidate observable subsets from [`search_invertible_observable
 horizontal bar chart color-coded by invertibility (`Invertible` in blue vs `Non-invertible` in
 alert red, paired with `[✓]`/`[✗]` tags on the subset labels).
 
-# Keywords
+# Keyword Arguments
 - `metric::Symbol=:min_R2` — bar metric: `:min_R2` (minimum contemporaneous `R²(0)` across target
   shocks), `:mean_R2`, or `:rho` (spectral radius / max transmission zero modulus).
 - `max_candidates::Int=15` — maximum number of top-ranked subsets to display (capped visibly per

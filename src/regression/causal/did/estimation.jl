@@ -15,10 +15,15 @@ Routes to internal implementations based on `method` keyword.
                  treatment::Union{String,Symbol};
                  method::Symbol=:twfe,
                  leads::Int=0, horizon::Int=5,
-                 covariates::Vector{String}=String[],
+                 covariates::AbstractVector=String[],
                  control_group::Symbol=:never_treated,
                  cluster::Symbol=:unit,
-                 conf_level::Real=DEFAULT_CI_MICRO) where {T}
+                 conf_level::Real=DEFAULT_CI_MICRO,
+                 n_boot::Int=200,
+                 base_period::Symbol=:varying,
+                 collinearity::Symbol=:omit,
+                 seed::Union{Integer,Nothing}=nothing,
+                 rng::AbstractRNG=Random.default_rng()) where {T}
 
 Estimate a Difference-in-Differences model.
 
@@ -42,9 +47,12 @@ Estimate a Difference-in-Differences model.
 - `cluster`: SE clustering: `:unit` (default), `:time`, `:twoway`
 - `conf_level`: Confidence level (default: `0.90`, `DEFAULT_CI_MICRO`)
 - `n_boot`: Number of bootstrap replications for `:did_multiplegt` (default: 200)
-- `base_period`: `:varying` (default, R `did` default) or `:universal`. For `:callaway_santanna` only.
+- `base_period::Symbol=:varying`: `:varying` (default) or `:universal`. For `:callaway_santanna` only.
   `:varying` uses adjacent-period comparisons for pre-treatment cells;
-  `:universal` always uses `g-1` as base period
+  `:universal` always uses `g-1` as base period.
+- `collinearity::Symbol=:omit`: collinearity handling (`:omit` to drop rank-deficient columns, or `:error` to throw).
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng` for bootstrap estimators.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for bootstrap inference (`:did_multiplegt`).
 
 # Returns
 `DIDResult{T}` -- unified result type for all methods.

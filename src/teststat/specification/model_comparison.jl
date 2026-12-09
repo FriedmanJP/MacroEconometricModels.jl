@@ -120,7 +120,7 @@ degrees of freedom.
 # Returns
 [`LRTestResult`](@ref) with test statistic, p-value, and model details.
 
-# Example
+# Examples
 ```julia
 ar2 = estimate_ar(y, 2; method=:mle)
 ar4 = estimate_ar(y, 4; method=:mle)
@@ -420,7 +420,7 @@ to model-family specific implementations for ARIMA, VAR, and volatility models.
 # Returns
 [`LMTestResult`](@ref) with test statistic, p-value, and score norm diagnostic.
 
-# Example
+# Examples
 ```julia
 ar2 = estimate_ar(y, 2; method=:mle)
 ar4 = estimate_ar(y, 4; method=:mle)

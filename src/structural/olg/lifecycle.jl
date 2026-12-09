@@ -56,6 +56,8 @@ Cobb-Douglas technology.
                    n_pop=0.0, replacement=0.4, credit_limit=0.0,
                    annuities=true, grid_type=:double_exp)
 
+# Fields
+
 | Field | Type | Description |
 |---|---|---|
 | `J` | `Int` | Maximum age |
@@ -70,6 +72,12 @@ Cobb-Douglas technology.
 | `replacement` | `T` | Pension as a fraction of average gross labor income (`0` ⇒ no social security) |
 | `credit_limit` | `T` | Lower bound on assets |
 | `annuities` | `Bool` | `true` ⇒ actuarially fair annuities (survivors earn `(1+r)/s_j`, no accidental bequests); `false` ⇒ accidental bequests rebated lump-sum, solved by an inner fixed point |
+
+# Keyword Arguments
+The keyword constructor accepts all model fields above (with `income=lifecycle_income(0.95, 0.2, 5)`) plus the asset-grid construction keywords:
+- `a_max::Real=60.0`: upper bound of the asset grid.
+- `n_a::Int=200`: number of asset grid points (`>= 3`).
+- `grid_type::Symbol=:double_exp`: asset-grid spacing passed to [`HAGrid`](@ref).
 
 # Accidental bequests
 
@@ -100,6 +108,16 @@ end
 solve(m::LifeCycleOLG; kwargs...) = lifecycle_steady_state(m; kwargs...)
 compute_steady_state(m::LifeCycleOLG; kwargs...) = lifecycle_steady_state(m; kwargs...)
 
+"""
+    irf(m::LifeCycleOLG, horizon::Int; ss=nothing, kwargs...)
+
+Compute aggregate impulse responses of a [`LifeCycleOLG`](@ref) model by
+solving (or reusing) its stationary equilibrium `ss` and delegating to `irf(ss, horizon; kwargs...)`.
+
+# Keyword Arguments
+- `ss=nothing`: optional precomputed [`LifeCycleSteadyState`](@ref) (computed via [`lifecycle_steady_state`](@ref) when `nothing`).
+- `kwargs...`: additional keyword arguments forwarded to `irf(ss, horizon; kwargs...)`.
+"""
 function irf(m::LifeCycleOLG, horizon::Int; ss=nothing, kwargs...)
     ss_use = ss === nothing ? lifecycle_steady_state(m) : ss
     return irf(ss_use, horizon; kwargs...)
@@ -107,6 +125,16 @@ end
 
 fevd(m::LifeCycleOLG, horizon::Int; kwargs...) = _fevd_from_irf(irf(m, horizon; kwargs...))
 
+"""
+    simulate(m::LifeCycleOLG, T_periods::Int; ss=nothing, kwargs...)
+
+Simulate aggregate paths of a [`LifeCycleOLG`](@ref) model for `T_periods` by
+solving (or reusing) its stationary equilibrium `ss` and delegating to `simulate(ss, T_periods; kwargs...)`.
+
+# Keyword Arguments
+- `ss=nothing`: optional precomputed [`LifeCycleSteadyState`](@ref) (computed via [`lifecycle_steady_state`](@ref) when `nothing`).
+- `kwargs...`: additional keyword arguments forwarded to `simulate(ss, T_periods; kwargs...)`.
+"""
 function simulate(m::LifeCycleOLG, T_periods::Int; ss=nothing, kwargs...)
     ss_use = ss === nothing ? lifecycle_steady_state(m) : ss
     return simulate(ss_use, T_periods; kwargs...)
@@ -143,6 +171,9 @@ about zero, so their mean is zero rather than one. Feeding that straight into a
 production economy makes aggregate efficiency labor collapse to zero and every
 factor price with it. This helper does the `exp`-and-normalize step, and
 [`LifeCycleOLG`](@ref) rejects any income process whose states are not positive.
+
+# Keyword Arguments
+- `method::Symbol=:rouwenhorst`: AR(1) discretization method (`:rouwenhorst` or `:tauchen`).
 """
 function lifecycle_income(rho::Real, sigma::Real, n::Int; method::Symbol=:rouwenhorst)
     method in (:rouwenhorst, :tauchen) || throw(ArgumentError(
@@ -164,6 +195,12 @@ truncated by `s_J = 0`.
 The defaults give roughly 0.04% annual mortality at age 21 rising to about 8% at
 age 85 — steep enough that late-life mortality actually bends the consumption
 path. A flat survival probability cannot produce a life-cycle consumption hump.
+
+# Keyword Arguments
+- `age0::Real=21`: calendar age corresponding to model age `j = 1`.
+- `makeham::Real=0.0002`: age-independent baseline mortality hazard.
+- `gompertz::Real=2.7e-5`: Gompertz exponential mortality scale parameter.
+- `growth::Real=0.095`: exponential mortality growth rate with calendar age.
 """
 function lifecycle_survival(J::Int; age0::Real=21, makeham::Real=0.0002,
                             gompertz::Real=2.7e-5, growth::Real=0.095)
@@ -337,6 +374,11 @@ Unlike infinite-horizon EGM this is a **finite sweep**: there is no policy fixed
 point, so there is no convergence flag here. The only fixed point in the model is
 the market-clearing price.
 
+# Keyword Arguments
+- `tau::Real=0.0`: flat payroll tax rate levied on working-age labor income.
+- `pension::Real=0.0`: per-period retirement pension benefit received for `j >= m.J_retire`.
+- `transfer::Real=0.0`: lump-sum transfer (such as rebated accidental bequests) paid to all living cohorts.
+
 # Returns
 - `c_pol::Array{T,3}` — consumption, `n_a × n_e × J`
 - `a_pol::Array{T,3}` — end-of-period assets, `n_a × n_e × J`
@@ -483,6 +525,8 @@ end
     LifeCycleSteadyState{T}
 
 Stationary equilibrium of a [`LifeCycleOLG`](@ref) economy.
+
+# Fields
 
 | Field | Type | Description |
 |---|---|---|
@@ -700,13 +744,27 @@ end
 # =============================================================================
 
 """
-    LifeCycleTransition{T}
+    LifeCycleTransition{T<:AbstractFloat}
 
 Deterministic perfect-foresight path of a [`LifeCycleOLG`](@ref) economy.
 
 All series have length `H+1` (dates `t = 0, …, H`). `K[1]` is the predetermined
 initial capital; `K[end]` is household supply after `H` periods and, when the
 horizon is long enough, sits at the stationary [`LifeCycleSteadyState`](@ref).
+
+# Fields
+- `K::Vector{T}`: aggregate capital path of length `H + 1`.
+- `r::Vector{T}`: equilibrium real interest-rate path.
+- `w::Vector{T}`: equilibrium wage path.
+- `Y::Vector{T}`: aggregate output path.
+- `C::Vector{T}`: aggregate consumption path.
+- `Z::Vector{T}`: exogenous aggregate TFP path.
+- `pension::Vector{T}`: pay-as-you-go pension benefit path.
+- `transfer::Vector{T}`: lump-sum accidental-bequest rebate path (`0` under annuities).
+- `tau::T`: payroll tax rate balancing the pay-as-you-go social security budget.
+- `converged::Bool`: whether the capital-path shooting iteration converged.
+- `iterations::Int`: number of shooting iterations performed.
+- `ss::LifeCycleSteadyState{T}`: terminal stationary equilibrium reference.
 """
 struct LifeCycleTransition{T<:AbstractFloat}
     K::Vector{T}
@@ -1277,11 +1335,19 @@ function _lifecycle_block_eval(m::LifeCycleOLG{T}, ss::LifeCycleSteadyState{T},
 end
 
 """
-    MitBlock(m::LifeCycleOLG, ss::LifeCycleSteadyState; inputs, outputs, name, dx)
-    HetBlock(m::LifeCycleOLG, ss::LifeCycleSteadyState; ...)
+    MitBlock(m::LifeCycleOLG, ss::LifeCycleSteadyState; inputs=Symbol[:r, :w],
+             outputs=Symbol[:A], name=:households, dx=T(1e-4)) -> MitBlock
+    HetBlock(m::LifeCycleOLG, ss::LifeCycleSteadyState; kwargs...) -> MitBlock
 
-Life-cycle population as a sequence-space block. Combines with a
-Cobb-Douglas [`SimpleBlock`](@ref) via [`combine_blocks`](@ref).
+Wrap a life-cycle OLG population around `ss` as a partial-equilibrium sequence-space
+[`MitBlock`](@ref). Combines with a Cobb-Douglas [`SimpleBlock`](@ref) via
+[`combine_blocks`](@ref).
+
+# Keyword Arguments
+- `inputs::AbstractVector{Symbol}=Symbol[:r, :w]`: aggregate price sequences supplied to the block.
+- `outputs::AbstractVector{Symbol}=Symbol[:A]`: aggregate household outputs evaluated by the block.
+- `name::Symbol=:households`: block identifier in a composed sequence-space model.
+- `dx::Real=T(1e-4)`: finite-difference perturbation step used to compute sequence-space Jacobians.
 """
 function MitBlock(m::LifeCycleOLG{T}, ss::LifeCycleSteadyState{T};
                   inputs::AbstractVector{Symbol}=Symbol[:r, :w],

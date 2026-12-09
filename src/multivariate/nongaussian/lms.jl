@@ -28,7 +28,7 @@ import SpecialFunctions
 
 Result from Lanne–Meitz–Saikkonen (2017) non-Gaussian SVAR estimation.
 
-Fields:
+# Fields
 - `B0::Matrix{T}` — structural impact matrix `B * Diagonal(sigma)` (n × n)
 - `B::Matrix{T}` — unit-diagonal normalized matrix `B(β̂) ∈ B` (n × n)
 - `sigma::Vector{T}` — positive shock scale parameters `σ̂` (length n)
@@ -248,6 +248,9 @@ representative `B_rep = B * D1 * P * D2 ∈ B` by:
 4. Permuting columns (`C = C1 * P = C1[:, perm]`), normalizing each diagonal to `1`
    (`D2 = Diagonal(1 ./ diag(C))`), and extracting `beta = vecd⁰(B_rep)`, positive
    shock scales `sigma[i] = |C[i, i]| / D1[perm[i], perm[i]]`, and column `signs`.
+
+# Keyword Arguments
+- `tol::Real=1e-10`: tolerance for non-singularity checks and detecting zero or tied maximum-magnitude column entries.
 """
 function lms_project_B(B::AbstractMatrix{<:Real}; tol::Real=1e-10)
     nr, nc = size(B)
@@ -1145,9 +1148,10 @@ end
 
 """
     estimate_lms_svar(model::VARModel; distributions=:student_t, method=:three_step,
-                      se=:hessian, n_starts=5, max_iter=500, tol=nothing,
+                      cov_type=:hessian, n_starts=5, max_iter=500, tol=nothing,
                       shock_names=nothing, rng=Random.default_rng(), seed=nothing) -> LMSSVARResult
-    estimate_lms_svar(Y::AbstractMatrix, p::Int; ...) -> LMSSVARResult
+    estimate_lms_svar(Y::AbstractMatrix, p::Int; check_stability=true,
+                      varnames=nothing, kwargs...) -> LMSSVARResult
 
 Estimate a non-Gaussian SVAR using the Lanne–Meitz–Saikkonen (2017) complete
 identification scheme `Π(B) ∈ B`, analytical score/16-block Hessian, and either:
@@ -1155,18 +1159,18 @@ identification scheme `Π(B) ∈ B`, analytical score/16-block Hessian, and eith
   polish step 2, and adaptive VAR slope `π` ML step 3; or
 - `method=:full_ml` (LMS §4.4): full joint ML warm-started from `:three_step`.
 
-# Supported `distributions` (`Symbol` or `Vector{Symbol}` of length `n`)
-- `:student_t` — standardized Student-t (`ν > 2.05`)
-- `:skewed_t` — Hansen (1994) zero-mean unit-variance skewed Student-t (`ν > 2.05, η ∈ (-0.98, 0.98)`)
-- `:mixture_normal_asym` — zero-mean unit-variance asymmetric 2-component Gaussian mixture (`p, δ, log_rv`)
-- `:pearson_iv` (alias `:pml`) — zero-mean unit-variance Pearson Type IV (`skew, m > 2.05`)
-- `:skew_normal` — zero-mean unit-variance skew-normal (`α`)
-- `:ged` (alias `:laplace_generalized`) — exact unit-variance Generalized Error Distribution (`κ > 0.35`)
-
-# Standard Errors (`se`)
-- `:hessian` — `(-H_T)⁻¹ / T_eff`
-- `:sandwich` — `(-H_T)⁻¹ J_T (-H_T)⁻¹ / T_eff`
-- `:opg` — `J_T⁻¹ / T_eff`
+# Keyword Arguments
+- `distributions::Union{Symbol,AbstractVector{Symbol}}=:student_t`: marginal shock family (single `Symbol` or length-`n` vector) chosen from `:student_t`, `:skewed_t`, `:mixture_normal_asym`, `:pearson_iv` (`:pml`), `:skew_normal`, or `:ged` (`:laplace_generalized`).
+- `method::Symbol=:three_step`: estimation procedure (`:three_step` or `:full_ml`).
+- `cov_type::Symbol=:hessian`: asymptotic covariance / standard-error estimator (`:hessian` for ``(-H_T)^{-1} / T_{\\mathrm{eff}}``, `:sandwich` for ``(-H_T)^{-1} J_T (-H_T)^{-1} / T_{\\mathrm{eff}}``, or `:opg` for ``J_T^{-1} / T_{\\mathrm{eff}}``).
+- `n_starts::Int=5`: number of multi-start initializations for step-2 L-BFGS optimization.
+- `max_iter::Int=500`: maximum optimizer iterations per optimization stage.
+- `tol::Union{Nothing,Real}=nothing`: gradient convergence tolerance (`nothing` selects precision-dependent default `1e-8` for `Float64`, `1e-5` for `Float32`).
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: optional length-`n` structural shock labels.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for multi-start initialization.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+- `check_stability::Bool=true`: (`(Y, p)` method) check companion-matrix stability when estimating the reduced-form OLS VAR.
+- `varnames::Union{Nothing,Vector{String}}=nothing`: (`(Y, p)` method) optional length-`n` variable labels for the reduced-form VAR.
 """
 function estimate_lms_svar(model::VARModel{T};
                            distributions::Union{Symbol,AbstractVector{Symbol}}=:student_t,

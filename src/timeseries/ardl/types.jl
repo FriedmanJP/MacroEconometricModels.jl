@@ -94,6 +94,8 @@ re-parameterisation, and the bounds test are recovered from the stored OLS
 - `xnames::Vector{String}`: regressor labels (`k`-vector); `yname::String`: dependent-variable label.
 - `selected::Bool`: whether `(p, q)` were chosen by IC grid search; `ic::Symbol`: `:aic` / `:bic`.
 - `longrun::Union{Nothing,ARDLLongRun{T}}`: cached long-run block.
+- `omitted::Vector{Bool}`: indicator mask of design columns dropped due to collinearity.
+- `dates::Union{Nothing,Vector{String}}`: optional date labels aligned with the effective sample (`nothing` when not supplied).
 
 # References
 - Pesaran, M. H. & Shin, Y. (1999). *Econometrics and Economic Theory in the 20th Century*.
@@ -313,9 +315,15 @@ equation. `m⁺_{j,h}` and `m⁻_{j,h}` converge to the long-run θ⁺_j / θ⁻
 - `reg_index::Vector{Int}`, `reg_names::Vector{String}`: asymmetric regressors.
 - `m_pos::Matrix{T}`, `m_neg::Matrix{T}`: multipliers, `n_asym × (H+1)`.
 - `m_diff::Matrix{T}`: the asymmetry curve `m⁺ − m⁻`.
-- `m_pos_lo/hi`, `m_neg_lo/hi`, `m_diff_lo/hi::Matrix{T}`: bootstrap bands (empty if `nreps==0`).
+- `m_pos_lo::Matrix{T}`, `m_pos_hi::Matrix{T}`: lower and upper bootstrap bands for `m_pos` (empty if `nreps == 0`).
+- `m_neg_lo::Matrix{T}`, `m_neg_hi::Matrix{T}`: lower and upper bootstrap bands for `m_neg` (empty if `nreps == 0`).
+- `m_diff_lo::Matrix{T}`, `m_diff_hi::Matrix{T}`: lower and upper bootstrap bands for `m_diff` (empty if `nreps == 0`).
 - `theta_pos::Vector{T}`, `theta_neg::Vector{T}`: long-run limits.
 - `nreps::Int`, `level::T`: bootstrap replications and band coverage.
+- `manifest::Union{ReproManifest,Nothing}`: optional reproducibility manifest capturing RNG seed and run settings.
+
+# Constructors
+- `NARDLMultipliers{T}(...; manifest=nothing)`: constructs a `NARDLMultipliers` instance with optional keyword `manifest::Union{ReproManifest,Nothing}=nothing`.
 
 # References
 - Shin, Y., Yu, B. & Greenwood-Nimmo, M. (2014).

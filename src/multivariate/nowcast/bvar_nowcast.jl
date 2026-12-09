@@ -34,7 +34,7 @@ quarterly (observed every 3rd month). The BVAR is estimated on the complete
 
 # Keyword Arguments
 - `lags::Int=5` — number of lags
-- `thresh::Real=1e-6` — optimization convergence threshold
+- `tol::Union{Nothing,Real}=nothing` — optimization convergence tolerance (`nothing` uses `max(1e-6, default_abstol(T))`)
 - `max_iter::Union{Int,Nothing}=nothing` — max Nelder-Mead iterations. Defaults to `200`
   under `:conjugate` (4 hyperparameters) and `2000` under `:litterman`, whose search is
   5-dimensional and typically needs ~1000 iterations to reach a stationary point. An
@@ -49,8 +49,9 @@ quarterly (observed every 3rd month). The BVAR is estimated on the complete
   dummy-observation prior, or `:litterman` for Litterman's (1986) non-conjugate prior with
   `Σ` fixed at `diag(σ̂²)`. Only `:litterman` admits `theta_cross`; see
   `_litterman_prior_rows`.
-- `theta_cross0::Real=1.0` — initial cross-variable relative tightness. `:litterman` only;
+- `theta_cross0::Union{Real,Nothing}=nothing` — initial cross-variable relative tightness. `:litterman` only;
   passing it under `:conjugate` throws, because no dummy-observation prior can express it.
+- `dates::Union{Nothing,Vector{String}}=nothing` — optional observation date labels attached to the returned result.
 
 # Returns
 `NowcastBVAR{T}` with smoothed data and posterior parameters.

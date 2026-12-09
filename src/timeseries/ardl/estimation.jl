@@ -182,7 +182,7 @@ end
 
 """
     estimate_ardl(y, X; p=:auto, q=:auto, max_p=4, max_q=4, ic=:aic, case=3,
-                  trend=:none, xnames=nothing, yname="y") -> ARDLModel{T}
+                  xnames=nothing, yname="y", collinearity=:omit, dates=nothing) -> ARDLModel{T}
 
 Estimate an autoregressive distributed-lag model `ARDL(p, q₁…q_k)` by OLS on the
 lagged **levels** of `y` and the columns of `X`.
@@ -191,9 +191,9 @@ lagged **levels** of `y` and the columns of `X`.
 - `y::AbstractVector` — dependent variable (length `N`).
 - `X::AbstractMatrix` — `N × k` matrix of distributed-lag regressors (no intercept column).
 
-# Keywords
-- `p` — autoregressive order (`Int ≥ 1`) or `:auto` for IC selection.
-- `q` — distributed-lag order: an `Int` applied to every regressor, a length-`k`
+# Keyword Arguments
+- `p::Union{Symbol,Integer}=:auto` — autoregressive order (`Int ≥ 1`) or `:auto` for IC selection.
+- `q::Union{Symbol,Integer,AbstractVector}=:auto` — distributed-lag order: an `Int` applied to every regressor, a length-`k`
   vector, or `:auto` for IC selection.
 - `max_p::Int=4`, `max_q::Int=4` — grid bounds when `p`/`q` are `:auto`.
 - `ic::Symbol=:aic` — information criterion for `:auto` selection (`:aic` or `:bic`).
@@ -202,7 +202,9 @@ lagged **levels** of `y` and the columns of `X`.
   (I: none; II: restricted intercept; III: unrestricted intercept; IV: unrestricted
   intercept + restricted trend; V: unrestricted intercept + trend). `case` sets which
   deterministics enter and which bounds table [`test_bounds`](@ref) uses.
-- `xnames`, `yname` — labels for display.
+- `xnames::Union{Nothing,Vector{String}}=nothing`, `yname::AbstractString="y"` — labels for display.
+- `collinearity::Symbol=:omit` — collinearity handling for the levels design matrix (`:omit` to drop linearly dependent columns or `:error` to throw).
+- `dates::Union{Nothing,Vector{String}}=nothing` — optional date labels of length `N` aligned with `y`.
 
 # Returns
 `ARDLModel{T}` (`T = float(eltype(y))`) carrying the OLS coefficients/vcov, residuals,

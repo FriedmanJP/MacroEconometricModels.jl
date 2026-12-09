@@ -9,25 +9,27 @@ Augmented Dickey-Fuller (ADF) unit root test.
 """
 
 """
-    adf_test(y; lags=:aic, max_lags=nothing, regression=:constant) -> ADFResult
+    test_adf(y; lags=:aic, max_lags=nothing, trend=:constant) -> ADFResult
 
 Augmented Dickey-Fuller test for unit root.
 
 Tests H₀: y has a unit root (non-stationary) against H₁: y is stationary.
 
 # Arguments
-- `y`: Time series vector
-- `lags`: Number of augmenting lags, or :aic/:bic/:hqic for automatic selection
-- `max_lags`: Maximum lags for automatic selection (default: floor(12*(T/100)^0.25))
-- `regression`: Deterministic terms - :none, :constant (default), or :trend
+- `y::AbstractVector`: Time series vector
+
+# Keyword Arguments
+- `lags::Union{Int,Symbol}=:aic`: Number of augmenting lags, or `:aic`/`:bic`/`:hqic` for automatic selection
+- `max_lags::Union{Int,Nothing}=nothing`: Maximum lags for automatic selection (default `floor(12*(T/100)^0.25)`)
+- `trend::Symbol=:constant`: Deterministic terms — `:none`, `:constant`, or `:trend`
 
 # Returns
 `ADFResult` containing test statistic, p-value, critical values, etc.
 
-# Example
+# Examples
 ```julia
 y = cumsum(randn(200))  # Random walk (has unit root)
-result = adf_test(y)
+result = test_adf(y)
 result.pvalue > 0.05  # Should fail to reject H₀
 ```
 

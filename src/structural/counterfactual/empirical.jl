@@ -214,6 +214,13 @@ sampled as `N(value, se)` per `(h, variable, shock)` from `slp.se`.
     LP draws are an **independent-normal approximation** — no cross-horizon or
     cross-variable correlation. Fine for pointwise bands; NOT a joint
     posterior.
+
+# Keyword Arguments
+- `H::Int=slp.irf.horizon`: truncation horizon (at most `slp.irf.horizon`).
+- `normalize::Symbol=:none`: impact normalization (`:none` or `:instrument_impact`).
+- `n_draws::Int=500`: number of independent-normal uncertainty draws sampled from `(slp.irf, slp.se)`.
+- `seed::Union{Integer,Nothing}=nothing`: optional RNG seed for reproducible draw sampling.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for draw sampling.
 """
 function policy_causal_effects(slp::StructuralLP{T}, shocks::AbstractVector,
                                outcomes::AbstractVector{<:Pair},
@@ -255,6 +262,13 @@ Single-shock LP variant (`n_s = 1`): point from `lpr.values`, draws sampled as
 `N(value, se)` (independent-normal approximation — see the
 [`StructuralLP`](@ref) method note). Convenience dispatches on `LPModel` /
 `LPIVModel` route through `irf`. Tagged `source = :lp`.
+
+# Keyword Arguments
+- `H::Int=size(lpr.values, 1)`: truncation horizon (at most `size(lpr.values, 1)`).
+- `normalize::Symbol=:none`: impact normalization (`:none` or `:instrument_impact`).
+- `n_draws::Int=500`: number of independent-normal uncertainty draws sampled from `(lpr.values, lpr.se)`.
+- `seed::Union{Integer,Nothing}=nothing`: optional RNG seed for reproducible draw sampling.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for draw sampling.
 """
 function policy_causal_effects(lpr::LPImpulseResponse{T},
                                outcomes::AbstractVector{<:Pair},
@@ -292,6 +306,10 @@ Works on [`ImpulseResponse`](@ref) (bootstrap draws when present) and
 [`BayesianImpulseResponse`](@ref) (posterior draws). `negate = true` flips the
 sign (e.g. the contractionary version of an identified expansionary shock —
 McKay–Wolf negate their investment shock).
+
+# Keyword Arguments
+- `H::Int=ir.horizon`: truncation horizon (defaults to the full horizon of `ir` / `bir`).
+- `negate::Bool=false`: flip the sign of the extracted baseline impulse response paths.
 """
 function baseline_path(ir::ImpulseResponse{T}, nonpolicy_shock,
                        outcomes::AbstractVector{<:Pair},

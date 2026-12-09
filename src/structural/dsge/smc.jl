@@ -68,7 +68,7 @@ Returns `-Inf` on any failure (non-convergence, singular matrices, etc.).
 - `solver::Symbol` — solver method (e.g., `:gensys`)
 - `solver_kwargs::NamedTuple` — additional keyword arguments for `solve`
 
-# Keywords
+# Keyword Arguments
 - `trends::Union{Nothing,ObservationTrends{T}}` — deterministic trend terms in the
   measurement equation. When supplied, `trendₜ` is re-evaluated at the current θ (its
   coefficients may be model parameters) and subtracted from the data before filtering,
@@ -883,7 +883,7 @@ loop to `_smc_from_likelihood`. Mutation is `_smc_mutation!`.
 - `prior::DSGEPrior{T}` — prior specification
 - `θ0::Vector{T}` — initial parameter guess (used for fallback)
 
-# Keywords
+# Keyword Arguments
 - `n_smc::Int=500` — number of SMC particles
 - `n_mh_steps::Int=1` — MH steps per mutation stage
 - `ess_target::Real=0.5` — target ESS fraction
@@ -958,7 +958,7 @@ acceptance rate (over the last `adapt_interval` draws), not the stale cumulative
 - `prior::DSGEPrior{T}` — prior specification
 - `θ0::Vector{T}` — initial parameter vector
 
-# Keywords
+# Keyword Arguments
 - `n_draws::Int=5000` — total number of draws (including burnin)
 - `burnin::Int=1000` — burn-in length. `_mh_sample` returns the FULL chain; the caller
   (`estimate_dsge_bayes`) discards the first `burnin` draws unless `keep_burnin=true`.
@@ -1652,7 +1652,7 @@ Algorithm:
 - `prior::DSGEPrior{T}` — prior specification
 - `θ0::Vector{T}` — initial parameter guess
 
-# Keywords
+# Keyword Arguments
 - `n_smc::Int=200` — number of outer SMC particles
 - `n_particles::Int=100` — number of inner PF particles
 - `n_mh_steps::Int=1` — MH steps per mutation stage

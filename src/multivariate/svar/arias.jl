@@ -18,13 +18,50 @@ _is_rejectable_draw_error(err) =
     err isa LinearAlgebra.LAPACKException ||
     err isa DomainError
 
-"""Abstract super-type of every SVAR restriction (linear zero or rejection)."""
+"""
+    AbstractSVARRestriction
+
+Abstract supertype for all typed structural VAR identification restrictions used by
+[`SVARRestrictions`](@ref), [`identify_arias`](@ref), [`identify_uhlig`](@ref), and
+[`identify_robust_bayes`](@ref).
+
+Subtypes partition into linear equality (null-space) restrictions (`is_linear_zero(r) == true`)
+and nonlinear or inequality rejection restrictions (`is_linear_zero(r) == false`).
+
+# See Also
+[`SVARRestrictions`](@ref), [`is_linear_zero`](@ref)
+"""
 abstract type AbstractSVARRestriction end
 
-"""True when `r` is a linear equality on a column of `Q` (null-space row)."""
+"""
+    is_linear_zero(r::AbstractSVARRestriction) -> Bool
+
+Return `true` if `r` imposes a linear equality constraint on a column of the
+orthogonal rotation matrix ``Q`` (enforced via null-space projection), and `false`
+for inequality, bound, or narrative rejection restrictions.
+
+# Arguments
+- `r::AbstractSVARRestriction`: restriction instance to classify.
+
+# Returns
+- `Bool`: `true` for [`ZeroRestriction`](@ref), [`LongRunZeroRestriction`](@ref), [`A0ZeroRestriction`](@ref), and [`AplusZeroRestriction`](@ref); `false` otherwise.
+"""
 is_linear_zero(::AbstractSVARRestriction) = false
 
-"""Zero restriction: variable does not respond to shock at a finite horizon."""
+"""
+    ZeroRestriction <: AbstractSVARRestriction
+
+Finite-horizon zero restriction imposing that endogenous `variable` has zero impulse
+response to structural `shock` at forecast `horizon`.
+
+# Fields
+- `variable::Int`: 1-based index of the responding endogenous variable.
+- `shock::Int`: 1-based index of the structural shock.
+- `horizon::Int`: non-negative impulse-response horizon (`0` for contemporaneous impact).
+
+# See Also
+[`zero_restriction`](@ref), [`LongRunZeroRestriction`](@ref)
+"""
 struct ZeroRestriction <: AbstractSVARRestriction
     variable::Int
     shock::Int
@@ -32,21 +69,60 @@ struct ZeroRestriction <: AbstractSVARRestriction
 end
 is_linear_zero(::ZeroRestriction) = true
 
-"""Long-run zero: ``e_v' C(1) L q_s = 0`` with ``C(1) = (I - \\sum A_i)^{-1}``."""
+"""
+    LongRunZeroRestriction <: AbstractSVARRestriction
+
+Blanchard–Quah long-run zero restriction ``e_v' C(1) L q_s = 0`` with
+``C(1) = (I - \\sum_i A_i)^{-1}``, restricting the cumulative long-run response of
+`variable` to `shock` to zero.
+
+# Fields
+- `variable::Int`: 1-based index of the responding endogenous variable.
+- `shock::Int`: 1-based index of the structural shock.
+
+# See Also
+[`zero_restriction`](@ref), [`ZeroRestriction`](@ref)
+"""
 struct LongRunZeroRestriction <: AbstractSVARRestriction
     variable::Int
     shock::Int
 end
 is_linear_zero(::LongRunZeroRestriction) = true
 
-"""Zero on ``A_0[\\mathrm{equation},\\mathrm{shock}]`` in the RWZ form ``A_0 = L^{-T} Q`` (``y'A_0``)."""
+"""
+    A0ZeroRestriction <: AbstractSVARRestriction
+
+Contemporaneous zero restriction on entry ``A_0[\\mathrm{variable}, \\mathrm{shock}]`` in
+the Rubio-Ramírez–Waggoner–Zha structural form ``y_t' A_0 = \\ldots`` where
+``A_0 = L^{-T} Q``.
+
+# Fields
+- `variable::Int`: 1-based row index (variable/equation entering the structural relation).
+- `shock::Int`: 1-based column index (structural shock).
+
+# See Also
+[`a0_zero_restriction`](@ref), [`A0SignRestriction`](@ref)
+"""
 struct A0ZeroRestriction <: AbstractSVARRestriction
     variable::Int
     shock::Int
 end
 is_linear_zero(::A0ZeroRestriction) = true
 
-"""Zero restriction on an entry of ``A_+ = B A_0`` (lag `0` is the intercept row)."""
+"""
+    AplusZeroRestriction <: AbstractSVARRestriction
+
+Zero restriction on an entry of the lagged structural coefficient matrix
+``A_+ = B A_0`` in the Rubio-Ramírez–Waggoner–Zha form.
+
+# Fields
+- `variable::Int`: 1-based row index within the lag block (`1` when `lag == 0`).
+- `shock::Int`: 1-based column index (structural shock).
+- `lag::Int`: lag order (`0` selects the intercept row of `B`; `1..p` selects lag blocks).
+
+# See Also
+[`aplus_zero_restriction`](@ref), [`AplusSignRestriction`](@ref)
+"""
 struct AplusZeroRestriction <: AbstractSVARRestriction
     variable::Int
     shock::Int
@@ -54,7 +130,21 @@ struct AplusZeroRestriction <: AbstractSVARRestriction
 end
 is_linear_zero(::AplusZeroRestriction) = true
 
-"""Sign restriction: variable response to shock has required sign at horizon."""
+"""
+    SignRestriction <: AbstractSVARRestriction
+
+Finite-horizon sign restriction requiring the impulse response of `variable` to
+`shock` at `horizon` to carry the specified `sign`.
+
+# Fields
+- `variable::Int`: 1-based index of the responding endogenous variable.
+- `shock::Int`: 1-based index of the structural shock.
+- `horizon::Int`: non-negative impulse-response horizon (`0` for impact).
+- `sign::Int`: required sign (`+1` for positive, `-1` for negative).
+
+# See Also
+[`sign_restriction`](@ref), [`CumulativeRestriction`](@ref)
+"""
 struct SignRestriction <: AbstractSVARRestriction
     variable::Int
     shock::Int
@@ -62,14 +152,42 @@ struct SignRestriction <: AbstractSVARRestriction
     sign::Int  # +1 or -1
 end
 
-"""Sign on ``A_0[\\mathrm{equation},\\mathrm{shock}]`` in the RWZ form ``A_0 = L^{-T} Q`` (``y'A_0``)."""
+"""
+    A0SignRestriction <: AbstractSVARRestriction
+
+Contemporaneous sign restriction on entry ``A_0[\\mathrm{variable}, \\mathrm{shock}]`` in
+the Rubio-Ramírez–Waggoner–Zha structural form ``y_t' A_0 = \\ldots`` where
+``A_0 = L^{-T} Q``.
+
+# Fields
+- `variable::Int`: 1-based row index (variable/equation entering the structural relation).
+- `shock::Int`: 1-based column index (structural shock).
+- `sign::Int`: required sign (`+1` for positive, `-1` for negative).
+
+# See Also
+[`a0_sign_restriction`](@ref), [`A0ZeroRestriction`](@ref)
+"""
 struct A0SignRestriction <: AbstractSVARRestriction
     variable::Int
     shock::Int
     sign::Int
 end
 
-"""Sign restriction on an entry of ``A_+``."""
+"""
+    AplusSignRestriction <: AbstractSVARRestriction
+
+Sign restriction on an entry of the lagged structural coefficient matrix ``A_+ = B A_0``
+in the Rubio-Ramírez–Waggoner–Zha structural form.
+
+# Fields
+- `variable::Int`: 1-based row index within the lag block (`1` when `lag == 0`).
+- `shock::Int`: 1-based column index (structural shock).
+- `lag::Int`: lag order (`0` for the intercept row; `1..p` for lag blocks).
+- `sign::Int`: required sign (`+1` for positive, `-1` for negative).
+
+# See Also
+[`aplus_sign_restriction`](@ref), [`AplusZeroRestriction`](@ref)
+"""
 struct AplusSignRestriction <: AbstractSVARRestriction
     variable::Int
     shock::Int
@@ -77,7 +195,23 @@ struct AplusSignRestriction <: AbstractSVARRestriction
     sign::Int
 end
 
-"""Kilian–Murphy elasticity bound: ``\\mathrm{IRF}_{\\mathrm{num}} / \\mathrm{IRF}_{\\mathrm{den}} \\in [\\mathrm{lower}, \\mathrm{upper}]``."""
+"""
+    ElasticityBound <: AbstractSVARRestriction
+
+Kilian–Murphy elasticity bound restricting the impulse-response ratio
+``\\mathrm{IRF}_{\\mathrm{numerator\\_var}} / \\mathrm{IRF}_{\\mathrm{denominator\\_var}} \\in [\\mathrm{lower}, \\mathrm{upper}]``.
+
+# Fields
+- `numerator_var::Int`: 1-based index of the numerator response variable.
+- `denominator_var::Int`: 1-based index of the denominator response variable.
+- `shock::Int`: 1-based index of the structural shock.
+- `horizon::Int`: non-negative impulse-response horizon (`0` for impact).
+- `lower::Float64`: finite lower bound on the elasticity ratio.
+- `upper::Float64`: finite upper bound on the elasticity ratio (`lower < upper`).
+
+# See Also
+[`elasticity_bound`](@ref), [`MagnitudeBound`](@ref)
+"""
 struct ElasticityBound <: AbstractSVARRestriction
     numerator_var::Int
     denominator_var::Int
@@ -87,7 +221,22 @@ struct ElasticityBound <: AbstractSVARRestriction
     upper::Float64
 end
 
-"""Magnitude bound on an IRF entry."""
+"""
+    MagnitudeBound <: AbstractSVARRestriction
+
+Box-bound restriction requiring an impulse-response entry to lie within
+``[\\mathrm{lower}, \\mathrm{upper}]`` at the specified horizon.
+
+# Fields
+- `variable::Int`: 1-based index of the responding endogenous variable.
+- `shock::Int`: 1-based index of the structural shock.
+- `horizon::Int`: non-negative impulse-response horizon (`0` for impact).
+- `lower::Float64`: finite lower bound on the impulse response.
+- `upper::Float64`: finite upper bound on the impulse response (`lower < upper`).
+
+# See Also
+[`magnitude_bound`](@ref), [`ElasticityBound`](@ref)
+"""
 struct MagnitudeBound <: AbstractSVARRestriction
     variable::Int
     shock::Int
@@ -96,7 +245,23 @@ struct MagnitudeBound <: AbstractSVARRestriction
     upper::Float64
 end
 
-"""FEVD-share restriction (Ben Zeev / Volpicella): shock's share of MSE in ``[\\mathrm{lower}, \\mathrm{upper}]``."""
+"""
+    FEVDShareRestriction <: AbstractSVARRestriction
+
+Forecast error variance decomposition share restriction (Ben Zeev / Volpicella)
+requiring `shock`'s share of `variable`'s forecast-error MSE at `horizon` to lie in
+``[\\mathrm{lower}, \\mathrm{upper}] \\subseteq [0, 1]``.
+
+# Fields
+- `variable::Int`: 1-based index of the target endogenous variable.
+- `shock::Int`: 1-based index of the structural shock.
+- `horizon::Int`: non-negative forecast horizon.
+- `lower::Float64`: lower bound on the FEVD share in `[0, 1]`.
+- `upper::Float64`: upper bound on the FEVD share in `[0, 1]` (`lower < upper`).
+
+# See Also
+[`fevd_share_restriction`](@ref)
+"""
 struct FEVDShareRestriction <: AbstractSVARRestriction
     variable::Int
     shock::Int
@@ -105,7 +270,22 @@ struct FEVDShareRestriction <: AbstractSVARRestriction
     upper::Float64
 end
 
-"""Cumulative-IRF sign restriction on ``\\sum_{h \\in \\mathrm{horizons}} \\Theta_h``."""
+"""
+    CumulativeRestriction <: AbstractSVARRestriction
+
+Cumulative impulse-response sign restriction requiring
+``\\sum_{h \\in \\mathrm{horizons}} \\Theta_h[\\mathrm{variable}, \\mathrm{shock}]`` to carry
+the specified `sign`.
+
+# Fields
+- `variable::Int`: 1-based index of the responding endogenous variable.
+- `shock::Int`: 1-based index of the structural shock.
+- `horizons::UnitRange{Int}`: inclusive range of non-negative horizons over which IRFs are summed.
+- `sign::Int`: required sign (`+1` for positive, `-1` for negative).
+
+# See Also
+[`cumulative_restriction`](@ref), [`SignRestriction`](@ref)
+"""
 struct CumulativeRestriction <: AbstractSVARRestriction
     variable::Int
     shock::Int
@@ -113,7 +293,20 @@ struct CumulativeRestriction <: AbstractSVARRestriction
     sign::Int
 end
 
-"""Narrative shock-sign restriction: structural `ε[date, shock]` has the given sign."""
+"""
+    NarrativeShockRestriction <: AbstractSVARRestriction
+
+Antolín-Díaz & Rubio-Ramírez (2018) narrative shock-sign restriction requiring the
+recovered structural shock `ε[t, shock]` to carry the specified `sign` on all `dates`.
+
+# Fields
+- `shock::Int`: 1-based index of the structural shock.
+- `dates::Vector{Int}`: 1-based residual-sample observation indices where the sign holds.
+- `sign::Int`: required sign (`+1` for positive, `-1` for negative).
+
+# See Also
+[`narrative_shock_restriction`](@ref), [`NarrativeContributionRestriction`](@ref)
+"""
 struct NarrativeShockRestriction <: AbstractSVARRestriction
     shock::Int
     dates::Vector{Int}
@@ -121,11 +314,23 @@ struct NarrativeShockRestriction <: AbstractSVARRestriction
 end
 
 """
-Narrative contribution restriction.
+    NarrativeContributionRestriction <: AbstractSVARRestriction
+
+Antolín-Díaz & Rubio-Ramírez (2018) narrative historical-decomposition restriction over
+an event `window`.
 
 ADRR Type A (`kind=:most_important`): ``|H_j| > \\max_{k \\neq j}|H_k|``.
 Type B (`kind=:overwhelming`): ``|H_j| > \\sum_{k \\neq j}|H_k|``.
 `kind=:least_important`: ``|H_j| < \\min_{k \\neq j}|H_k|``.
+
+# Fields
+- `variable::Int`: 1-based index of the endogenous variable whose historical decomposition is constrained.
+- `shock::Int`: 1-based index of the structural shock.
+- `window::UnitRange{Int}`: inclusive range of 1-based residual-sample time indices for the historical episode.
+- `kind::Symbol`: dominance criterion (`:most_important`, `:overwhelming`, or `:least_important`).
+
+# See Also
+[`narrative_contribution_restriction`](@ref), [`NarrativeShockRestriction`](@ref)
 """
 struct NarrativeContributionRestriction <: AbstractSVARRestriction
     variable::Int
@@ -145,12 +350,24 @@ function _check_contribution_kind(kind::Symbol)
 end
 
 """
-    SVARRestrictions(n_vars; zeros=[], signs=[])
+    SVARRestrictions(n_vars::Int; zeros=ZeroRestriction[], signs=SignRestriction[])
 
-Typed restriction container. `zeros` holds linear equalities (null-space rows of
-`Q`); `signs` holds rejection restrictions. Nested vectors from
-`sign_restriction(...; horizons=0:K)` are flattened. FEVD is computed only when
-an [`FEVDShareRestriction`](@ref) is present.
+Typed restriction container partitioning linear zero constraints and rejection
+restrictions. Nested vectors from `sign_restriction(...; horizons=0:K)` are flattened
+automatically. FEVD is computed during sampling only when an
+[`FEVDShareRestriction`](@ref) is present.
+
+# Fields
+- `zeros::Vector{AbstractSVARRestriction}`: linear equality restrictions enforced as null-space rows on columns of `Q`.
+- `signs::Vector{AbstractSVARRestriction}`: sign, bound, elasticity, FEVD-share, cumulative, and narrative rejection restrictions.
+- `n_vars::Int`: number of endogenous VAR variables.
+- `n_shocks::Int`: number of structural shocks (`n_vars` by default).
+
+# Constructors / Accessors
+- `SVARRestrictions(n_vars::Int; zeros=ZeroRestriction[], signs=SignRestriction[])`: validates indices and partitions restrictions via [`is_linear_zero`](@ref).
+
+# See Also
+[`identify_arias`](@ref), [`identify_uhlig`](@ref), [`check_identification`](@ref)
 """
 struct SVARRestrictions
     zeros::Vector{AbstractSVARRestriction}
@@ -321,17 +538,32 @@ function _C1_from_B(B::AbstractMatrix{T}, n::Int, p::Int) where {T}
 end
 
 """
-Result from Arias et al. (2018) identification.
+    AriasSVARResult{T<:AbstractFloat}
 
-`ess` is Kish's effective sample size of the importance weights and
-`ess_fraction` is `ess / length(weights)`. Under pure sign restrictions the
-weights are uniform and `ess_fraction == 1`; with zero or narrative restrictions
-a fraction far below 1 means a handful of draws carry most of the posterior mass
-and the weighted summaries rest on far fewer effective draws than `n_draws`
-suggests. `n_narrative_sims` is the Monte Carlo size used for ADRR ``ω̂``
-(0 when no narrative restriction is present). `elapsed` is wall-clock seconds of
-the accept/weight loop; `weights_elapsed` is the summed time in the volume
-element (zero when `compute_weights=false` or there are no zeros).
+Result from Arias, Rubio-Ramírez & Waggoner (2018) zero-, sign-, and narrative-restriction
+SVAR importance sampling.
+
+Under pure sign restrictions the importance weights are uniform and `ess_fraction == 1`;
+with zero or narrative restrictions a low `ess_fraction` indicates that a small subset of
+draws carries most of the posterior weight.
+
+# Fields
+- `Q_draws::Vector{Matrix{T}}`: accepted ``n \\times n`` orthogonal rotation matrices.
+- `irf_draws::Array{T,4}`: accepted structural impulse responses `(n_accepted × horizon × n × n)`.
+- `weights::Vector{T}`: importance weights (normalized to sum to 1 unless `normalize_weights=false`).
+- `acceptance_rate::T`: fraction of candidate rotation attempts accepted.
+- `restrictions::SVARRestrictions`: imposed zero, sign, bound, and narrative restrictions.
+- `ess::T`: Kish's effective sample size of `weights`.
+- `ess_fraction::T`: ratio `ess / length(weights)` in ``(0, 1]``.
+- `varnames::Vector{String}`: endogenous VAR variable names.
+- `shock_names::Vector{String}`: structural shock names.
+- `n_degenerate_weights::Int`: count of candidate draws rejected due to non-finite importance log-weights.
+- `n_narrative_sims::Int`: Monte Carlo size used for ADRR ``\\hat{\\omega}`` (`0` when no narrative restriction is present).
+- `elapsed::T`: wall-clock seconds spent in the acceptance and weighting loop.
+- `weights_elapsed::T`: cumulative seconds spent evaluating volume-element importance weights.
+
+# See Also
+[`identify_arias`](@ref), [`irf_bounds`](@ref), [`irf_percentiles`](@ref), [`irf_mean`](@ref)
 """
 struct AriasSVARResult{T<:AbstractFloat}
     Q_draws::Vector{Matrix{T}}
@@ -352,11 +584,30 @@ end
 _synth_names(prefix::AbstractString, n::Integer) = String["$(prefix) $i" for i in 1:n]
 
 """
-Bayesian set-identified SVAR (Arias et al. 2018 applied to posterior draws).
+    BayesianSetIdentifiedSVAR{T<:AbstractFloat}
 
-`total_accepted` is `size(irf_draws, 1)`. `n_degenerate_weights` counts draws
-skipped because the importance log-weight was non-finite. `n_narrative_sims`
-is the ADRR ``ω̂`` Monte Carlo size (0 when narrative restrictions are absent).
+Bayesian set-identified SVAR result applying Arias, Rubio-Ramírez & Waggoner (2018)
+importance sampling across reduced-form posterior draws from a `BVARPosterior`.
+
+Virtual property `total_accepted` returns `size(irf_draws, 1)`.
+
+# Fields
+- `Q_draws::Vector{Matrix{T}}`: accepted ``n \\times n`` orthogonal rotation matrices pooled across posterior draws.
+- `irf_draws::Array{T,4}`: pooled accepted structural impulse responses `(total_accepted × horizon × n × n)`.
+- `weights::Vector{T}`: pooled normalized importance weights across all accepted draws.
+- `ess::T`: Kish's effective sample size of the pooled importance weights.
+- `restrictions::SVARRestrictions`: imposed identification restrictions.
+- `varnames::Vector{String}`: endogenous VAR variable names.
+- `n_unidentified::Int`: number of reduced-form posterior draws for which no admissible rotation was found.
+- `n_degenerate_weights::Int`: count of draws skipped because the importance log-weight was non-finite.
+- `irf_quantiles::Array{T,4}`: weighted pointwise IRF quantiles `(horizon × n × n × n_quantiles)`.
+- `irf_mean::Array{T,3}`: weighted pointwise posterior mean IRF `(horizon × n × n)`.
+- `acceptance_rates::Vector{T}`: per-posterior-draw rotation acceptance rates.
+- `ess_fraction::T`: ratio `ess / length(weights)`.
+- `n_narrative_sims::Int`: Monte Carlo size used for ADRR ``\\hat{\\omega}`` (`0` when narrative restrictions are absent).
+
+# See Also
+[`identify_arias_bayesian`](@ref), [`AriasSVARResult`](@ref)
 """
 struct BayesianSetIdentifiedSVAR{T<:AbstractFloat}
     Q_draws::Vector{Matrix{T}}
@@ -1066,10 +1317,22 @@ function check_identification(n::Integer, restrictions::SVARRestrictions)
 end
 
 """
-    add_zero!(restr::SVARRestrictions, mat::Symbol, var::Integer, shock::Integer; horizon=0)
+    add_zero!(restr::SVARRestrictions, mat::Symbol, var::Integer, shock::Integer;
+              horizon=0) -> SVARRestrictions
 
-Append a zero restriction to `restr.zeros`. `mat` may be `:A` / `:A0` (contemporaneous),
-`:Ap` / `:Aplus` (lagged), or `:B` / `:L` / `:C` (impulse / long-run impact).
+Validate and append a linear zero restriction to `restr.zeros` in place.
+
+# Arguments
+- `restr::SVARRestrictions`: restriction container mutated in place.
+- `mat::Symbol`: target matrix — `:A` / `:A0` (contemporaneous structural `A₀`), `:Ap` / `:Aplus` (lag-1 structural `A₊`), or `:B` / `:L` / `:C` (impulse response or long-run impact).
+- `var::Integer`: 1-based variable or equation index.
+- `shock::Integer`: 1-based structural shock index.
+
+# Keyword Arguments
+- `horizon=0`: impulse-response horizon (`Int >= 0` or `:long_run`) when `mat` is `:B`, `:L`, or `:C`.
+
+# Returns
+- `SVARRestrictions`: the updated container `restr`.
 """
 function add_zero!(restr::SVARRestrictions, mat::Symbol, var::Integer, shock::Integer;
                    horizon=0)
@@ -1407,7 +1670,12 @@ end
 # --- Main Arias Identification ---
 
 """
-    identify_arias(model, restrictions, horizon; n_draws=1000, n_rotations=1000, compute_weights=true) -> AriasSVARResult
+    identify_arias(model::VARModel, restrictions::SVARRestrictions, horizon::Int;
+                   n_draws::Int=1000, n_rotations::Int=1000,
+                   compute_weights::Bool=true, normalize_weights::Bool=true,
+                   setup=nothing, rng::AbstractRNG=Random.default_rng(),
+                   seed::Union{Integer,Nothing}=nothing, check_id::Bool=true,
+                   n_narrative_sims::Int=1000, shock_names=nothing) -> AriasSVARResult
 
 Identify SVAR using Arias et al. (2018) with zero and sign restrictions.
 
@@ -1423,18 +1691,22 @@ The result reports Kish's **effective sample size** of those weights (`ess`,
 effective draws than `n_draws`; below 10% of the nominal count the sampler is
 reported as degenerate and a warning is emitted.
 
-# Keywords
-- `n_draws::Int=1000`: Target number of accepted draws
-- `n_rotations::Int=1000`: Maximum attempts per target draw
-- `compute_weights::Bool=true`: Compute importance weights (set false for faster exploratory analysis)
-- `normalize_weights::Bool=true`: Scale the stored weights to sum to 1. Pass `false`
+# Keyword Arguments
+- `n_draws::Int=1000`: target number of accepted draws.
+- `n_rotations::Int=1000`: maximum attempts per target draw.
+- `compute_weights::Bool=true`: compute importance weights (set `false` for faster exploratory analysis).
+- `normalize_weights::Bool=true`: scale the stored weights to sum to 1. Pass `false`
   to keep them on the raw volume-element scale, which is required when pooling
   across draws of `(B, Σ)` — see [`identify_arias_bayesian`](@ref). `ess` is
   scale-invariant and unaffected either way.
-- `rng::AbstractRNG`: Random number generator (thread through for reproducible `ess`)
+- `setup::Union{Nothing,_AriasSVARSetup}=nothing`: optional pre-built zero-restriction setup sharing fixed `W` matrices across posterior draws.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator (thread through for reproducible `ess`).
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+- `check_id::Bool=true`: run the RWZ identification rank/order check before sampling.
 - `n_narrative_sims::Int=1000`: Monte Carlo draws of ``ε* ~ N(0,I)`` used to
   estimate ADRR ``ω̂`` when narrative restrictions are present. The importance
   weight is multiplied by ``1/ω̂``. Unused (and stored as 0) when they are absent.
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: optional length-`n` vector of structural shock labels.
 
 Draws are assigned to pre-seeded slots (`seeds = rand(rng, UInt64, n_draws)`,
 per-slot `Xoshiro`) and filled with `Threads.@threads`, so the accepted
@@ -1626,11 +1898,18 @@ end
 # --- Bayesian Integration ---
 
 """
-    identify_arias_bayesian(post::BVARPosterior, restrictions, horizon; data=nothing, n_rotations=100, quantiles=[0.16,0.5,0.84], compute_weights=true, n_narrative_sims=1000)
+    identify_arias_bayesian(post::BVARPosterior, restrictions::SVARRestrictions, horizon::Int;
+                            data=nothing, n_rotations::Int=100,
+                            quantiles::Vector{Float64}=[0.16, 0.5, 0.84],
+                            compute_weights::Bool=true,
+                            rng::AbstractRNG=Random.default_rng(),
+                            seed::Union{Integer,Nothing}=nothing,
+                            n_narrative_sims::Int=1000) -> BayesianSetIdentifiedSVAR
 
-Apply Arias identification to each posterior draw.
+Apply Arias, Rubio-Ramírez & Waggoner (2018) identification across reduced-form draws
+in a `BVARPosterior`.
 
-Creates the `_AriasSVARSetup` once (W matrices fixed across all posterior draws) for consistency.
+Creates the `_AriasSVARSetup` once (`W` matrices fixed across all posterior draws) for consistency.
 The RWZ restriction-pattern check also runs once on the first posterior draw.
 
 Importance weights are pooled across posterior draws on the **raw volume-element
@@ -1638,11 +1917,18 @@ scale** and normalized once at the end. Each per-draw call accepts a single
 rotation, so normalizing there would force every weight to 1 and reduce the
 weighted summaries to unweighted ones.
 
+# Keyword Arguments
+- `data::Union{Nothing,AbstractMatrix}=nothing`: optional observed data matrix overriding `post.data` when evaluating narrative restrictions.
+- `n_rotations::Int=100`: maximum candidate rotation attempts per posterior draw.
+- `quantiles::Vector{Float64}=[0.16, 0.5, 0.84]`: quantile levels stored in `irf_quantiles`.
+- `compute_weights::Bool=true`: compute Proposition 4 volume-element importance weights.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+- `n_narrative_sims::Int=1000`: Monte Carlo draw count for ADRR narrative importance weights when narrative restrictions are present.
+
 # Returns
-[`BayesianSetIdentifiedSVAR`](@ref) with draws, weights, ESS, `n_unidentified`,
-`n_degenerate_weights`, and `n_narrative_sims`. Property `total_accepted` is
-`size(irf_draws, 1)`. `irf_quantiles` / `irf_mean` / `acceptance_rates` are stored
-for back-compat with the previous NamedTuple return.
+- [`BayesianSetIdentifiedSVAR`](@ref): draws, pooled weights, ESS, `n_unidentified`,
+  `n_degenerate_weights`, `n_narrative_sims`, `irf_quantiles`, `irf_mean`, and `acceptance_rates`.
 """
 function identify_arias_bayesian(post::BVARPosterior, restrictions::SVARRestrictions, horizon::Int;
     data::Union{Nothing,AbstractMatrix}=nothing, n_rotations::Int=100,
@@ -1796,9 +2082,21 @@ end
 
 # --- Convenience Functions ---
 
-"""Create zero restriction: variable doesn't respond to shock at horizon.
+"""
+    zero_restriction(variable::Int, shock::Int; horizon::Union{Int,Symbol}=0) -> Union{ZeroRestriction,LongRunZeroRestriction}
 
-Pass `horizon=:long_run` for a Blanchard–Quah long-run zero (``e_v' C(1) L q_s = 0``).
+Construct a zero restriction specifying that `variable` does not respond to `shock`
+at the given `horizon`.
+
+# Arguments
+- `variable::Int`: 1-based index of the responding endogenous variable.
+- `shock::Int`: 1-based index of the structural shock.
+
+# Keyword Arguments
+- `horizon::Union{Int,Symbol}=0`: non-negative integer horizon (`0` for impact) returning a [`ZeroRestriction`](@ref), or `:long_run` returning a Blanchard–Quah [`LongRunZeroRestriction`](@ref) (``e_v' C(1) L q_s = 0``).
+
+# Returns
+- `ZeroRestriction` or `LongRunZeroRestriction`.
 """
 function zero_restriction(variable::Int, shock::Int; horizon::Union{Int,Symbol}=0)
     if horizon === :long_run
@@ -1810,9 +2108,24 @@ function zero_restriction(variable::Int, shock::Int; horizon::Union{Int,Symbol}=
     ZeroRestriction(variable, shock, h)
 end
 
-"""Create sign restriction: variable response has given sign (`:positive`/`:negative`).
+"""
+    sign_restriction(variable::Int, shock::Int, sign::Symbol;
+                     horizon::Int=0, horizons=nothing) -> Union{SignRestriction,Vector{SignRestriction}}
 
-`horizons::UnitRange` expands to `length(horizons)` `SignRestriction`s.
+Construct one or more finite-horizon impulse-response sign restrictions requiring the
+response of `variable` to `shock` to have the given `sign`.
+
+# Arguments
+- `variable::Int`: 1-based index of the responding endogenous variable.
+- `shock::Int`: 1-based index of the structural shock.
+- `sign::Symbol`: `:positive` or `:negative`.
+
+# Keyword Arguments
+- `horizon::Int=0`: single non-negative horizon when `horizons === nothing`.
+- `horizons::Union{Nothing,AbstractUnitRange{<:Integer}}=nothing`: optional inclusive range of horizons expanding to `length(horizons)` [`SignRestriction`](@ref) objects.
+
+# Returns
+- `SignRestriction` (when `horizons === nothing`) or `Vector{SignRestriction}`.
 """
 function sign_restriction(variable::Int, shock::Int, sign::Symbol;
                           horizon::Int=0,
@@ -1851,10 +2164,20 @@ a0_sign_restriction(equation::Int, shock::Int, sign::Symbol) =
     A0SignRestriction(equation, shock, _parse_sign(sign))
 
 """
-    aplus_zero_restriction(equation, shock; lag=1)
+    aplus_zero_restriction(equation::Int, shock::Int; lag::Int=1) -> AplusZeroRestriction
 
-Zero restriction on the `lag`-th block of ``A_+ = B A_0``. `lag=0` is the
-intercept row of `B` (a single row); `equation` must be 1.
+Construct a zero restriction on the `lag`-th block of the lagged structural coefficient
+matrix ``A_+ = B A_0``.
+
+# Arguments
+- `equation::Int`: 1-based variable/equation row within the lag block (must be `1` when `lag == 0`).
+- `shock::Int`: 1-based structural shock column.
+
+# Keyword Arguments
+- `lag::Int=1`: lag order (`0` selects the intercept row of `B`; `1..p` selects lag blocks).
+
+# Returns
+- [`AplusZeroRestriction`](@ref).
 """
 function aplus_zero_restriction(equation::Int, shock::Int; lag::Int=1)
     _check_aplus_lag_equation(lag, equation)
@@ -1862,17 +2185,47 @@ function aplus_zero_restriction(equation::Int, shock::Int; lag::Int=1)
 end
 
 """
-    aplus_sign_restriction(equation, shock, sign; lag=1)
+    aplus_sign_restriction(equation::Int, shock::Int, sign::Symbol; lag::Int=1) -> AplusSignRestriction
 
-Sign restriction on the `lag`-th block of ``A_+``. `lag=0` is the intercept
-row of `B`; `equation` must be 1.
+Construct a sign restriction on the `lag`-th block of the lagged structural coefficient
+matrix ``A_+ = B A_0``.
+
+# Arguments
+- `equation::Int`: 1-based variable/equation row within the lag block (must be `1` when `lag == 0`).
+- `shock::Int`: 1-based structural shock column.
+- `sign::Symbol`: `:positive` or `:negative`.
+
+# Keyword Arguments
+- `lag::Int=1`: lag order (`0` selects the intercept row of `B`; `1..p` selects lag blocks).
+
+# Returns
+- [`AplusSignRestriction`](@ref).
 """
 function aplus_sign_restriction(equation::Int, shock::Int, sign::Symbol; lag::Int=1)
     _check_aplus_lag_equation(lag, equation)
     AplusSignRestriction(equation, shock, lag, _parse_sign(sign))
 end
 
-"""Kilian–Murphy elasticity bound ``\\mathrm{IRF}_{num}/\\mathrm{IRF}_{den} \\in [\\mathrm{lower}, \\mathrm{upper}]``."""
+"""
+    elasticity_bound(numerator_var::Int, denominator_var::Int, shock::Int;
+                     horizon::Int=0, lower::Real, upper::Real) -> ElasticityBound
+
+Construct a Kilian–Murphy elasticity bound requiring
+``\\mathrm{IRF}_{\\mathrm{numerator\\_var}} / \\mathrm{IRF}_{\\mathrm{denominator\\_var}} \\in [\\mathrm{lower}, \\mathrm{upper}]``.
+
+# Arguments
+- `numerator_var::Int`: 1-based index of the numerator variable.
+- `denominator_var::Int`: 1-based index of the denominator variable.
+- `shock::Int`: 1-based index of the structural shock.
+
+# Keyword Arguments
+- `horizon::Int=0`: non-negative impulse-response horizon (`0` for impact).
+- `lower::Real`: finite lower bound on the elasticity ratio.
+- `upper::Real`: finite upper bound on the elasticity ratio (`lower < upper`).
+
+# Returns
+- [`ElasticityBound`](@ref).
+"""
 function elasticity_bound(numerator_var::Int, denominator_var::Int, shock::Int;
                           horizon::Int=0, lower::Real, upper::Real)
     horizon >= 0 || throw(ArgumentError("restriction horizon must be ≥ 0"))
@@ -1880,14 +2233,51 @@ function elasticity_bound(numerator_var::Int, denominator_var::Int, shock::Int;
     ElasticityBound(numerator_var, denominator_var, shock, horizon, Float64(lower), Float64(upper))
 end
 
-"""Magnitude bound on an IRF entry."""
+"""
+    magnitude_bound(variable::Int, shock::Int;
+                    horizon::Int=0, lower::Real, upper::Real) -> MagnitudeBound
+
+Construct a magnitude bound requiring the impulse response of `variable` to `shock`
+at `horizon` to lie inside ``[\\mathrm{lower}, \\mathrm{upper}]``.
+
+# Arguments
+- `variable::Int`: 1-based index of the responding endogenous variable.
+- `shock::Int`: 1-based index of the structural shock.
+
+# Keyword Arguments
+- `horizon::Int=0`: non-negative impulse-response horizon (`0` for impact).
+- `lower::Real`: finite lower bound on the impulse response.
+- `upper::Real`: finite upper bound on the impulse response (`lower < upper`).
+
+# Returns
+- [`MagnitudeBound`](@ref).
+"""
 function magnitude_bound(variable::Int, shock::Int; horizon::Int=0, lower::Real, upper::Real)
     horizon >= 0 || throw(ArgumentError("restriction horizon must be ≥ 0"))
     _check_finite_bounds(lower, upper)
     MagnitudeBound(variable, shock, horizon, Float64(lower), Float64(upper))
 end
 
-"""FEVD-share restriction: shock's contribution to MSE of `variable` at `horizon`."""
+"""
+    fevd_share_restriction(variable::Int, shock::Int;
+                           horizon::Int=0, lower::Real, upper::Real) -> FEVDShareRestriction
+
+Construct a forecast error variance decomposition share restriction requiring
+`shock`'s contribution to the forecast-error MSE of `variable` at `horizon` to lie in
+``[\\mathrm{lower}, \\mathrm{upper}] \\subseteq [0, 1]``.
+
+# Arguments
+- `variable::Int`: 1-based index of the target endogenous variable.
+- `shock::Int`: 1-based index of the structural shock.
+
+# Keyword Arguments
+- `horizon::Int=0`: non-negative forecast horizon.
+- `lower::Real`: lower bound on the variance share in `[0, 1]`.
+- `upper::Real`: upper bound on the variance share in `[0, 1]` (`lower < upper`).
+
+# Returns
+- [`FEVDShareRestriction`](@ref).
+"""
 function fevd_share_restriction(variable::Int, shock::Int;
                                 horizon::Int=0, lower::Real, upper::Real)
     horizon >= 0 || throw(ArgumentError("restriction horizon must be ≥ 0"))
@@ -1897,14 +2287,45 @@ function fevd_share_restriction(variable::Int, shock::Int;
     FEVDShareRestriction(variable, shock, horizon, Float64(lower), Float64(upper))
 end
 
-"""Cumulative IRF sign restriction over `horizons`."""
+"""
+    cumulative_restriction(variable::Int, shock::Int, sign::Symbol;
+                           horizons::AbstractUnitRange{<:Integer}) -> CumulativeRestriction
+
+Construct a cumulative impulse-response sign restriction requiring
+``\\sum_{h \\in \\mathrm{horizons}} \\Theta_h[\\mathrm{variable}, \\mathrm{shock}]`` to carry
+the specified `sign`.
+
+# Arguments
+- `variable::Int`: 1-based index of the responding endogenous variable.
+- `shock::Int`: 1-based index of the structural shock.
+- `sign::Symbol`: `:positive` or `:negative`.
+
+# Keyword Arguments
+- `horizons::AbstractUnitRange{<:Integer}`: inclusive range of non-negative horizons to sum over.
+
+# Returns
+- [`CumulativeRestriction`](@ref).
+"""
 function cumulative_restriction(variable::Int, shock::Int, sign::Symbol;
                                 horizons::AbstractUnitRange{<:Integer})
     _check_horizon_range(horizons)
     CumulativeRestriction(variable, shock, UnitRange{Int}(horizons), _parse_sign(sign))
 end
 
-"""Narrative shock-sign restriction: structural shock `shock` has `sign` at `dates`."""
+"""
+    narrative_shock_restriction(shock::Int, dates, sign::Symbol) -> NarrativeShockRestriction
+
+Construct an Antolín-Díaz & Rubio-Ramírez (2018) narrative shock-sign restriction
+requiring the structural shock `shock` to have `sign` at each observation index in `dates`.
+
+# Arguments
+- `shock::Int`: 1-based index of the structural shock.
+- `dates`: non-empty iterable of 1-based residual-sample date indices.
+- `sign::Symbol`: `:positive` or `:negative`.
+
+# Returns
+- [`NarrativeShockRestriction`](@ref).
+"""
 function narrative_shock_restriction(shock::Int, dates, sign::Symbol)
     ds = collect(Int, dates)
     isempty(ds) && throw(ArgumentError("narrative dates must be nonempty"))
@@ -1941,19 +2362,59 @@ remains the set-aware path used by `compute_Q(:narrative)`.
 identify_narrative(model::VARModel, restrictions::SVARRestrictions, horizon::Int; kwargs...) =
     identify_arias(model, restrictions, horizon; kwargs...)
 
-"""Weighted identified-set bounds from an `AriasSVARResult` (Kish-weighted quantiles)."""
+"""
+    irf_bounds(r::AriasSVARResult{T}; quantiles=[0.16, 0.84]) -> Tuple{Array{T,3},Array{T,3}}
+
+Compute pointwise importance-weighted identified-set quantile bounds from an
+[`AriasSVARResult`](@ref).
+
+# Arguments
+- `r::AriasSVARResult{T}`: importance-sampled Arias identification result.
+
+# Keyword Arguments
+- `quantiles=[0.16, 0.84]`: two-element `[lower, upper]` quantile levels in `(0, 1)`.
+
+# Returns
+- `(lower, upper)`: pair of `(horizon × n × n)` arrays giving the lower and upper quantile bands.
+"""
 function irf_bounds(r::AriasSVARResult{T}; quantiles=[0.16, 0.84]) where {T<:AbstractFloat}
     qv = Float64[quantiles[1], quantiles[2]]
     pct = irf_percentiles(r; quantiles=qv)
     (pct[:, :, :, 1], pct[:, :, :, 2])
 end
 
-"""Compute weighted IRF percentiles from AriasSVARResult."""
+"""
+    irf_percentiles(result::AriasSVARResult{T};
+                    quantiles::Vector{Float64}=[0.16, 0.5, 0.84]) -> Array{T,4}
+
+Compute pointwise importance-weighted impulse-response percentiles across accepted
+draws in an [`AriasSVARResult`](@ref).
+
+# Arguments
+- `result::AriasSVARResult{T}`: importance-sampled Arias identification result.
+
+# Keyword Arguments
+- `quantiles::Vector{Float64}=[0.16, 0.5, 0.84]`: quantile probability levels in `(0, 1)`.
+
+# Returns
+- `Array{T,4}`: `(horizon × n × n × length(quantiles))` array of weighted IRF percentiles.
+"""
 function irf_percentiles(result::AriasSVARResult{T}; quantiles::Vector{Float64}=[0.16, 0.5, 0.84]) where {T}
     _irf_percentiles_from_draws(result.irf_draws, result.weights, quantiles; uniform_unweighted=false)
 end
 
-"""Compute weighted mean IRF from AriasSVARResult."""
+"""
+    irf_mean(result::AriasSVARResult{T}) -> Array{T,3}
+
+Compute the pointwise importance-weighted mean impulse response function across
+accepted draws in an [`AriasSVARResult`](@ref).
+
+# Arguments
+- `result::AriasSVARResult{T}`: importance-sampled Arias identification result.
+
+# Returns
+- `Array{T,3}`: `(horizon × n × n)` array of weighted mean impulse responses.
+"""
 function irf_mean(result::AriasSVARResult{T}) where {T}
     n_draws, horizon, n_vars, n_shocks = size(result.irf_draws)
     mean_irf = zeros(T, horizon, n_vars, n_shocks)

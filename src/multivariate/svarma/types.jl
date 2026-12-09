@@ -162,7 +162,7 @@ where:
 - `C` is the ``n \\times n`` nonsingular instantaneous structural impact matrix
 - `\\eta_t` is the ``n \\times 1`` vector of independent unit-variance structural shocks
 
-Fields:
+# Fields
 - `Y::Matrix{T}` — observed sample (`T_obs × n`)
 - `p::Int` — autoregressive lag order
 - `q::Int` — moving-average lag order

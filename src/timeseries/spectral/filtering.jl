@@ -37,7 +37,7 @@ and zeroes everything else. Implements via FFT → zero outside band → IFFT.
 [`BandpassFilterResult{T}`](@ref) with `.cycle` (bandpass-filtered series) and
 `.trend` (`y - cycle`).
 
-# Example
+# Examples
 ```julia
 # Extract business-cycle frequencies (6-32 quarters)
 res = filter_bandpass(gdp, 2π/32, 2π/6)
@@ -86,16 +86,18 @@ filter_bandpass(y::AbstractVector{<:Real}, f_low::Real, f_high::Real) =
 Compute the frequency response (gain and phase) of a time-series filter.
 
 # Arguments
-- `filter` — filter type: `:hp`, `:bk`, or `:hamilton`
-- `lambda` — HP filter smoothing parameter (default: 1600 for quarterly)
-- `K` — Baxter-King half-window length (default: 12)
-- `h` — Hamilton filter horizon (default: 8)
-- `n_freq` — number of frequency grid points (default: 256)
+- `filter::Symbol` — filter type: `:hp`, `:baxter_king`, or `:hamilton`
+
+# Keyword Arguments
+- `lambda::Real=1600` — HP filter smoothing parameter (quarterly default)
+- `K::Int=12` — Baxter-King half-window length
+- `h::Int=8` — Hamilton filter horizon
+- `n_freq::Int=256` — number of frequency grid points
 
 # Returns
 `TransferFunctionResult` with gain and phase at each frequency.
 
-# Example
+# Examples
 ```julia
 tf = transfer_function(:hp, lambda=1600)
 tf.gain   # HP filter gain at each frequency

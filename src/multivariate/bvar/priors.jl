@@ -117,7 +117,16 @@ end
 """
     log_marginal_likelihood(Y, p, hyper) -> T
 
-Closed-form log marginal likelihood for BVAR with Minnesota prior.
+Compute the closed-form Normal-Inverse-Wishart log marginal likelihood for a BVAR with
+Minnesota dummy-observation prior.
+
+# Arguments
+- `Y::AbstractMatrix{T}`: `T_obs × n` time-series data matrix.
+- `p::Int`: VAR lag order.
+- `hyper::MinnesotaHyperparameters`: Minnesota prior hyperparameters.
+
+# Returns
+- `T`: Exact log marginal likelihood including multivariate gamma and normalizing constants.
 """
 function log_marginal_likelihood(Y::AbstractMatrix{T}, p::Int, hyper::MinnesotaHyperparameters) where {T<:AbstractFloat}
     n = size(Y, 2)
@@ -163,7 +172,23 @@ end
 # Hyperparameter Optimization
 # =============================================================================
 
-"""Optimize tau via grid search on marginal likelihood."""
+"""
+    optimize_hyperparameters(Y, p; grid_size=20, tau_range=(0.01, 10.0)) -> MinnesotaHyperparameters
+
+Select the overall Minnesota prior tightness `tau` via one-dimensional grid search maximizing
+[`log_marginal_likelihood`](@ref).
+
+# Arguments
+- `Y::AbstractMatrix{T}`: `T_obs × n` time-series data matrix.
+- `p::Int`: VAR lag order.
+
+# Keyword Arguments
+- `grid_size::Int=20`: Number of evenly spaced candidate points in `tau_range`.
+- `tau_range::Tuple{Real,Real}=(0.01, 10.0)`: Lower and upper bounds for the `tau` search grid.
+
+# Returns
+- `MinnesotaHyperparameters`: Hyperparameter object with the grid-optimal `tau` and default remaining parameters.
+"""
 function optimize_hyperparameters(Y::AbstractMatrix{T}, p::Int;
     grid_size::Int=20, tau_range::Tuple{Real,Real}=(0.01, 10.0)
 ) where {T<:AbstractFloat}
@@ -179,7 +204,27 @@ end
 
 @float_fallback optimize_hyperparameters Y
 
-"""Full grid search over tau, lambda, mu."""
+"""
+    optimize_hyperparameters_full(Y, p; tau_grid=range(T(0.1), T(5.0), length=10),
+                                  lambda_grid=T.([1.0, 5.0, 10.0]),
+                                  mu_grid=T.([1.0, 2.0, 5.0])) -> (MinnesotaHyperparameters, T)
+
+Perform a three-dimensional grid search over the Minnesota overall tightness `tau`,
+sum-of-coefficients tightness `lambda`, and dummy-initial-observation tightness `mu`
+maximizing [`log_marginal_likelihood`](@ref).
+
+# Arguments
+- `Y::AbstractMatrix{T}`: `T_obs × n` time-series data matrix.
+- `p::Int`: VAR lag order.
+
+# Keyword Arguments
+- `tau_grid=range(T(0.1), T(5.0), length=10)`: Candidate grid for overall tightness `tau`.
+- `lambda_grid=T.([1.0, 5.0, 10.0])`: Candidate grid for sum-of-coefficients tightness `lambda`.
+- `mu_grid=T.([1.0, 2.0, 5.0])`: Candidate grid for initial-observation tightness `mu`.
+
+# Returns
+- `(best_hyper::MinnesotaHyperparameters, best_ml::T)`: Grid-optimal hyperparameters and corresponding log marginal likelihood.
+"""
 function optimize_hyperparameters_full(Y::AbstractMatrix{T}, p::Int;
     tau_grid=range(T(0.1), T(5.0), length=10),
     lambda_grid=T.([1.0, 5.0, 10.0]),

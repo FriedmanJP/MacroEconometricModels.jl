@@ -43,7 +43,7 @@ At each iteration, the cycle is decomposed again and the newly estimated
 # Arguments
 - `y::AbstractVector`: Time series data (length ≥ 3)
 
-# Keywords
+# Keyword Arguments
 - `lambda::Real=1600.0`: HP smoothing parameter
 - `stopping::Symbol=:bic`: Stopping criterion (`:adf`, `:bic`, or `:fixed`)
 - `max_iter::Int=100`: Maximum number of boosting iterations

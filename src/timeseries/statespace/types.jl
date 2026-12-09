@@ -33,7 +33,9 @@ observation offset `d` passed straight through.
 A user-specified linear-Gaussian state-space model together with (optionally) the
 Kalman filter / RTS smoother output and prediction-error-decomposition MLE results.
 
-# System fields
+# Fields
+
+**System matrices & initialization**
 - `Z::Matrix{T}`      — observation matrix (`n_obs × n_state`)
 - `H::Matrix{T}`      — observation-noise covariance (`n_obs × n_obs`)
 - `Tt::Matrix{T}`     — state-transition matrix (`n_state × n_state`)
@@ -46,7 +48,7 @@ Kalman filter / RTS smoother output and prediction-error-decomposition MLE resul
 - `P1::Matrix{T}`     — initial state covariance (`n_state × n_state`)
 - `init_mode::Symbol` — kernel initialization mode (`:diffuse`/`:kappa`/`:stationary`/`:explicit`)
 
-# Data & fit fields (empty when the model is an unfitted spec)
+**Data & fit output (empty when the model is an unfitted spec)**
 - `y::Matrix{T}`               — data (`T_obs × n_obs`, rows = time; `NaN` = missing)
 - `filtered_state::Matrix{T}`  — `aₜ|ₜ` (`T_obs × n_state`)
 - `filtered_cov::Array{T,3}`   — `Pₜ|ₜ` (`n_state × n_state × T_obs`)
@@ -61,7 +63,7 @@ Kalman filter / RTS smoother output and prediction-error-decomposition MLE resul
 - `converged::Bool`            — optimizer convergence flag
 - `method::Symbol`             — `:mle` (parametric fit) / `:filter` (fixed-matrix run) / `:spec`
 
-# Dimensions
+**Dimensions**
 - `n_obs::Int`, `n_state::Int`, `T_obs::Int`
 """
 struct StateSpaceModel{T<:AbstractFloat} <: AbstractStateSpaceModel{T}

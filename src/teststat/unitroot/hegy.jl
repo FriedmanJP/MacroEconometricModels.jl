@@ -125,7 +125,7 @@ function _wald_F(beta::AbstractVector{T}, covb::AbstractMatrix{T},
 end
 
 """
-    hegy_test(y; frequency=4, deterministic=:const_trend_seas, lags=:auto) -> HEGYResult
+    test_hegy(y; frequency=4, trend=:const_trend_seas, lags=:auto) -> HEGYResult
 
 HEGY seasonal unit-root test — quarterly (`frequency=4`, Hylleberg-Engle-Granger-
 Yoo 1990) or monthly (`frequency=12`, Beaulieu-Miron 1993).
@@ -142,16 +142,15 @@ deterministics, and `p` augmenting lags of `Δ_s y`. Reports:
   frequencies and over all frequencies.
 
 # Arguments
-- `y`: seasonal time series (already ordered, no missing seasons).
-- `frequency`: `4` (quarterly) or `12` (monthly). Other values throw.
-- `deterministic`: `:none`, `:const`, `:const_seas`, `:const_trend`, or
-  `:const_trend_seas` (default).
-- `lags`: number of augmenting lags of `Δ_s y`, or `:auto` for AIC selection up
-  to `⌊12(T/100)^{1/4}⌋`.
+- `y::AbstractVector`: Seasonal time series (already ordered, no missing seasons).
+
+# Keyword Arguments
+- `frequency::Int=4`: Data periodicity — `4` (quarterly) or `12` (monthly). Other values throw.
+- `trend::Symbol=:const_trend_seas`: Deterministic specification — `:none`, `:constant`, `:const_seas`, `:const_trend`, or `:const_trend_seas`.
+- `lags::Union{Int,Symbol}=:auto`: Number of augmenting lags of `Δ_s y`, or `:auto` for AIC selection up to `⌊12(T/100)^{1/4}⌋`.
 
 Critical values are the published HEGY (1990) / Beaulieu-Miron (1993) tables
-(see `critical_values.jl`; Díaz-Emparanza 2014 response surfaces are a SHOULD-
-have refinement not implemented here).
+(see `critical_values.jl`).
 
 # References
 - Hylleberg, S., Engle, R. F., Granger, C. W. J., & Yoo, B. S. (1990). Seasonal

@@ -23,7 +23,7 @@ References:
 # =============================================================================
 
 """
-    panic_test(X::AbstractMatrix{T}; r=:auto, method=:pooled) -> PANICResult{T}
+    test_panic(X::AbstractMatrix{T}; r=:auto, method=:pooled) -> PANICResult{T}
 
 Bai-Ng (2004, 2010) PANIC panel unit root test.
 
@@ -41,10 +41,10 @@ via PCA, then tests each component for unit roots.
 `PANICResult{T}` with factor ADF statistics, individual unit statistics,
 and pooled test statistic.
 
-# Example
+# Examples
 ```julia
 X = randn(100, 20)
-result = panic_test(X; r=1)
+result = test_panic(X; r=1)
 result.pooled_pvalue  # p-value for pooled idiosyncratic unit root test
 ```
 

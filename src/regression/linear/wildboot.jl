@@ -54,6 +54,7 @@ obtained by inverting the test.
 - `weighttype::Symbol` — `:rademacher` or `:webb`
 - `imposenull::Bool` — whether the null was imposed (WCR) or not (WCU)
 - `enumerated::Bool` — whether all ``2^G`` Rademacher sign vectors were enumerated exactly
+- `manifest::Union{ReproManifest,Nothing}` — optional reproducibility manifest (`nothing` by default; accepted as keyword `manifest=nothing` by the convenience constructor)
 """
 struct WildClusterBootstrap{T<:AbstractFloat}
     coefname::String
@@ -384,7 +385,7 @@ so the test carries no bootstrap simulation error at all.
 - `coefficient` — the coefficient to test: a column index, name `String`, or `Symbol`
 - `null_value::Real=0.0` — the hypothesized value `r` in `H₀: βⱼ = r`
 
-# Keywords
+# Keyword Arguments
 - `clusters::AbstractVector` — cluster assignment per observation. Required for `RegModel`;
   defaults to the panel entity ids for `PanelRegModel`
 - `n_boot::Int=999` — bootstrap replications (ignored when the sign space is enumerated)

@@ -67,66 +67,43 @@ end
 # =============================================================================
 
 """
-    irf(model, horizon; method=:cholesky, ci_type=:none, reps=200, conf_level=DEFAULT_CI_MACRO, ...)
+    irf(model::VARModel, horizon; method=:cholesky, ci_method=:none, n_boot=200,
+        conf_level=DEFAULT_CI_MACRO, ...) -> ImpulseResponse
 
-Compute IRFs with optional confidence intervals.
+Compute impulse response functions (IRFs) with optional confidence intervals.
 
-# Methods
-`:cholesky`, `:sign`, `:narrative`, `:long_run`, `:proxy`, `:ab`, `:max_share`, `:svec`,
-`:fastica`, `:jade`, `:sobi`, `:dcov`, `:hsic`,
-`:student_t`, `:mixture_normal`, `:pml`, `:skew_normal`, `:nongaussian_ml`,
-`:markov_switching`, `:garch`, `:smooth_transition`, `:external_volatility`
+# Arguments
+- `model::VARModel{T}`: Estimated VAR model.
+- `horizon::Int`: Maximum impulse response horizon.
 
-Note: `:smooth_transition` requires `transition_var` kwarg.
-      `:external_volatility` requires `regime_indicator` kwarg.
-      `:proxy` requires `instruments` (length `T` or `T_eff`) and is partial
-      when `k < n`. Default `normalize=:unit_effect`. With `ci_type=:bootstrap`,
-      jointly resamples `(u_t, z_t)` and rewrites `bootstrap=:iid` to `:block`
-      (Jentsch & Lunsford 2019); the reproducibility manifest records `:block`.
-      `:ab` requires `pattern::SVARPattern` (Amisano–Giannini AB-model ML).
-      `:max_share` requires `target` (variable index or name) and is partial;
-      pass `horizons` (time domain, default `0:20`) or `band=(ω₁, ω₂)`.
-      `:svec` is the structural-VECM route (`identify_svec`); call it on a
-      `VECMModel` via `irf(vecm; method=:svec)` or `method=:long_run`.
-      `normalize=:unit_variance` (default) leaves the identified rotation
-      unchanged. `normalize=:unit_effect` scales the shock so the impact on
-      `shock_size = (variable => value)` equals `value` (`variable` is an index
-      or name). Bands and FEVD that share `Q` are rescaled the same way.
+# Keyword Arguments
+- `method::Symbol=:cholesky`: Identification method (`:cholesky`, `:sign`, `:narrative`, `:long_run`, `:proxy`, `:ab`, `:max_share`, `:svec`, `:arias`, `:fastica`, `:jade`, `:sobi`, `:dcov`, `:hsic`, `:student_t`, `:mixture_normal`, `:pml`, `:skew_normal`, `:nongaussian_ml`, `:markov_switching`, `:garch`, `:smooth_transition`, or `:external_volatility`).
+- `check_func=nothing`: Sign restriction predicate required for `:sign` or `:narrative`.
+- `narrative_check=nothing`: Narrative restriction predicate required for `:narrative`.
+- `ci_method::Symbol=:none`: Confidence interval method (`:none`, `:bootstrap`, `:theoretical`, or automatic `:identified_set` for `:sign`/`:narrative`).
+- `n_boot::Int=200`: Number of bootstrap replications when `ci_method=:bootstrap`.
+- `conf_level::Real=DEFAULT_CI_MACRO`: Nominal confidence interval level (default `0.68`).
+- `stationary_only::Bool=false`: Reject and redraw bootstrap replications whose companion matrix has `|λmax| ≥ 1`.
+- `bootstrap::Symbol=:iid`: Residual resampling scheme (`:iid`, `:wild` Gonçalves & Kilian 2004, or `:block` Brüggemann et al. 2016).
+- `block_length::Int=0`: Moving-block length for `bootstrap=:block` (`0` selects `⌈T^{1/3}⌉`).
+- `wild_dist::Symbol=:rademacher`: Wild bootstrap weight distribution (`:rademacher` or `:mammen`).
+- `bias_correct::Bool=false`: Enable Kilian (1998) bootstrap-after-bootstrap small-sample bias correction.
+- `bias_reps::Int=0`: Inner bootstrap replications for bias correction (`0` defaults to `n_boot`).
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: Optional labels for the structural shocks.
+- `transition_var::Union{Nothing,AbstractVector}=nothing`: Transition variable required for `method=:smooth_transition`.
+- `regime_indicator::Union{Nothing,AbstractVector{Int}}=nothing`: Regime indicator required for `method=:external_volatility`.
+- `restrictions=nothing`: Structured zero/sign restrictions (`SVARRestrictions`) for `method=:arias`.
+- `max_draws::Int=1000`: Maximum Haar rotation draws for `:sign`/`:narrative` (forwarded to `compute_Q`).
+- `set_inference::Symbol=:none`: Pass `:bootstrap_x_rotations` to opt into bootstrap-by-rotation bands when `ci_method=:bootstrap` under `:sign`/`:narrative`.
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator for bootstrap and rotation draws.
+- `normalize::Union{Nothing,Symbol}=nothing`: Shock normalization (`:unit_variance` default, or `:unit_effect` scaling the impact on `shock_size`).
+- `shock_size::Union{Nothing,Pair}=nothing`: Target `(variable => value)` impact scale when `normalize=:unit_effect`.
 
-# CI types
-- `:none`
-- `:bootstrap` --- residual (recursive-design) bootstrap: resamples the estimated residuals,
-  regenerates data from `B`, and re-estimates the VAR per replication. With
-  `stationary_only=true`, draws whose companion matrix has `|λmax| ≥ 1` are rejected and
-  redrawn. For `:sign`/`:narrative` this mixes Haar rotations with sampling uncertainty
-  and throws unless `set_inference=:bootstrap_x_rotations`.
-- `:theoretical` --- asymptotic (delta-method) confidence intervals. Throws for
-  `:sign`/`:narrative`: identified-set methods do not have theoretical residual-free
-  coefficient bands; use the default identified-set bands or
-  `set_inference=:bootstrap_x_rotations`.
-- `:identified_set` --- returned automatically for `:sign`/`:narrative`: pointwise median
-  over accepted Haar rotations, with quantile bands over that set.
-
-# Set-ID options (SID-05)
-- `max_draws::Int=1000` --- Haar draws for `:sign`/`:narrative` (forwarded to `compute_Q`).
-- `set_inference::Symbol=:none` --- pass `:bootstrap_x_rotations` to opt into
-  bootstrap×rotation bands with `ci_method=:bootstrap`.
-
-# Bootstrap options
-- `bootstrap::Symbol=:iid` --- residual resampling scheme. `:iid` resamples rows with
-  replacement (the historical default); `:wild` multiplies each residual ROW by one scalar
-  draw, preserving the contemporaneous cross-equation covariance while randomising the
-  conditional variance (Gonçalves & Kilian 2004); `:block` concatenates contiguous blocks,
-  retaining serial dependence (Brüggemann et al. 2016).
-- `block_length::Int=0` --- moving-block length; `0` selects `⌈T^{1/3}⌉`.
-- `wild_dist::Symbol=:rademacher` --- `:rademacher` (±1) or `:mammen` (matches the third
-  moment as well).
-- `bias_correct::Bool=false` --- Kilian (1998) bootstrap-after-bootstrap. An inner bootstrap
-  estimates the small-sample bias `Ψ = E[B*] − B̂`; the DGP is re-centred at `B̂ − δΨ` with
-  Kilian's stationarity shrinkage, each outer draw is corrected by the same `Ψ` before its
-  IRF is computed, **and the reported point IRF is computed from the bias-corrected
-  coefficients** (`B̂ − δΨ`). Off by default, so existing bands/points are unchanged.
-- `bias_reps::Int=0` --- replications for the inner bias bootstrap (defaults to `n_boot`).
+Note: `:proxy` requires `instruments` (length `T` or `T_eff`) and is partial when `k < n`
+(with `ci_method=:bootstrap`, jointly resamples `(u_t, z_t)` using `:block`, Jentsch & Lunsford 2019);
+`:ab` requires `pattern::SVARPattern`; `:max_share` requires `target` and `horizons` (default `0:20`) or `band=(ω₁, ω₂)`;
+`:svec` is the structural-VECM route (`identify_svec`).
 """
 function irf(model::VARModel{T}, horizon::Int;
     method::Symbol=:cholesky, check_func=nothing, narrative_check=nothing,
@@ -604,25 +581,33 @@ end
 # =============================================================================
 
 """
-    irf(post::BVARPosterior, horizon; method=:cholesky, quantiles=[0.16, 0.5, 0.84], point_estimate=:mean, ...)
+    irf(post::BVARPosterior, horizon; method=:cholesky, data=Matrix{Float64}(undef, 0, 0),
+        quantiles=[0.16, 0.5, 0.84], point_estimate=:mean, ...) -> BayesianImpulseResponse
 
 Compute Bayesian IRFs from posterior draws with posterior quantiles.
 Uses posterior mean as central tendency by default (pass `point_estimate=:median` for median).
 
-# Methods
-`:cholesky`, `:sign`, `:narrative`, `:long_run`, `:proxy`, `:ab`,
-`:fastica`, `:jade`, `:sobi`, `:dcov`, `:hsic`,
-`:student_t`, `:mixture_normal`, `:pml`, `:skew_normal`, `:nongaussian_ml`,
-`:markov_switching`, `:garch`, `:smooth_transition`, `:external_volatility`
+# Arguments
+- `post::BVARPosterior`: Posterior draws from [`estimate_bvar`](@ref).
+- `horizon::Int`: Maximum impulse response horizon.
 
-Note: `:smooth_transition` requires `transition_var` kwarg.
-      `:external_volatility` requires `regime_indicator` kwarg.
-      `:proxy` requires `instruments` and is partial when `k < n`.
+# Keyword Arguments
+- `method::Symbol=:cholesky`: Identification method (`:cholesky`, `:sign`, `:narrative`, `:long_run`, `:proxy`, `:ab`, `:arias`, `:fastica`, `:jade`, `:sobi`, `:dcov`, `:hsic`, `:student_t`, `:mixture_normal`, `:pml`, `:skew_normal`, `:nongaussian_ml`, `:markov_switching`, `:garch`, `:smooth_transition`, or `:external_volatility`).
+- `data::AbstractMatrix=Matrix{Float64}(undef, 0, 0)`: Optional override data matrix (defaults to `post.data`).
+- `check_func=nothing`: Sign restriction predicate for `:sign` or `:narrative`.
+- `narrative_check=nothing`: Narrative restriction predicate for `:narrative`.
+- `quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]`: Posterior quantile levels for credible bands.
+- `threaded::Bool=true`: Parallelize across posterior draws when `Threads.nthreads() > 1`.
+- `point_estimate::Symbol=:mean`: Central tendency summary (`:mean` or `:median`).
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: Optional labels for structural shocks.
+- `max_draws::Int=1000`: Maximum Haar rotation draws for set-identified methods.
+- `transition_var::Union{Nothing,AbstractVector}=nothing`: Transition variable required for `method=:smooth_transition`.
+- `regime_indicator::Union{Nothing,AbstractVector{Int}}=nothing`: Regime indicator required for `method=:external_volatility`.
+- `restrictions=nothing`: Structured zero/sign restrictions (`SVARRestrictions`) for `method=:arias`.
+- `normalize::Union{Nothing,Symbol}=nothing`: Shock normalization (`:unit_variance` or `:unit_effect`).
+- `shock_size::Union{Nothing,Pair}=nothing`: Target `(variable => value)` impact scale when `normalize=:unit_effect`.
 
 Uses `process_posterior_samples` and `compute_posterior_quantiles` from bayesian_utils.jl.
-Set `threaded=true` (default) to parallelize across posterior draws when `Threads.nthreads() > 1`
-(pair with `BLAS.set_num_threads(1)` / `OPENBLAS_NUM_THREADS=1` for optimal small-matrix scaling;
-single-thread BLAS is also scoped automatically during parallel draw processing).
 """
 function irf(post::BVARPosterior, horizon::Int;
     method::Symbol=:cholesky, data::AbstractMatrix=Matrix{Float64}(undef, 0, 0),
@@ -688,11 +673,17 @@ function irf(post::BVARPosterior, horizon::Int;
                                 n_req, samples, n_req - samples)
 end
 
-"""IRF view of a [`BayesianSetIdentifiedSVAR`](@ref).
+"""
+    irf(r::BayesianSetIdentifiedSVAR; quantiles=[0.16, 0.5, 0.84]) -> BayesianImpulseResponse
+
+IRF view of a [`BayesianSetIdentifiedSVAR`](@ref).
 
 Quantiles are always recomputed from draws and importance weights (same as
 [`fevd`](@ref)), so requested levels are honored even when they differ from the
-stored `irf_quantiles` (default `[0.16, 0.5, 0.84]`).
+stored `irf_quantiles`.
+
+# Keyword Arguments
+- `quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]`: Credible-band quantile levels.
 """
 function irf(r::BayesianSetIdentifiedSVAR{T}; quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]) where {T<:AbstractFloat}
     H = size(r.irf_draws, 2)

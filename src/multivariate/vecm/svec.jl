@@ -252,8 +252,9 @@ end
 # =============================================================================
 
 """
-    identify_svec(vecm; long_run_zeros=nothing, short_run_zeros=nothing,
-                  pattern=nothing) -> SVECResult
+    identify_svec(vecm; shock_names=nothing, long_run_zeros=nothing, short_run_zeros=nothing,
+                  pattern=nothing, n_starts=5, max_iter=400, rng=Random.default_rng(),
+                  seed=nothing) -> SVECResult
 
 Identify a structural VECM (King, Plosser, Stock and Watson 1991; Lütkepohl
 2005, §9.3). With cointegrating rank ``r`` there are ``n-r`` permanent and
@@ -274,6 +275,22 @@ finite number = fixed) or by a full [`SVARPattern`](@ref) and estimated by
 and ``Ξ B_0``). The two numerical routes need not match. User zeros are merged
 with the KPSW transitory-zero columns of ``Ξ B_0``; a complete `pattern` that
 already encodes those columns is left unchanged.
+
+# Arguments
+- `vecm::VECMModel{T}`: Estimated Vector Error Correction Model.
+
+# Keyword Arguments
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: Optional labels for the `n` structural shocks (defaults to permanent/transitory labels).
+- `long_run_zeros=nothing`: Optional `n × n` matrix of long-run impact restrictions on ``\\Xi B_0`` (`NaN` = free, finite value = fixed).
+- `short_run_zeros=nothing`: Optional `n × n` matrix of contemporaneous impact restrictions on ``B_0`` (`NaN` = free, finite value = fixed).
+- `pattern=nothing`: Optional full [`SVARPattern`](@ref) overriding `long_run_zeros`/`short_run_zeros`.
+- `n_starts::Int=5`: Multi-start random initializations for numerical B-model ML estimation.
+- `max_iter::Int=400`: Maximum optimizer iterations per start.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator for multi-start initialization.
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`.
+
+# Returns
+- `SVECResult{T}`: Identified structural impact matrix `B0`, orthogonal rotation `Q`, long-run matrix `Xi`, and metadata.
 """
 function identify_svec(vecm::VECMModel{T};
                        shock_names::Union{Nothing,Vector{String}}=nothing,
@@ -383,13 +400,16 @@ end
 
 Decompose the VECM levels into permanent and transitory components.
 
-- `:gonzalo_ng` (Gonzalo and Ng 2001):
-  ``P_t = β_⊥ (α_⊥' β_⊥)^{-1} α_⊥' y_t``, ``T_t = y_t - P_t``.
-  The two components sum to the data; ``T_t`` is a linear combination of the
-  cointegrating relations and is stationary.
-- `:kpsw`: Beveridge–Nelson common trends ``Ξ \\sum_{s} u_s``.
+# Arguments
+- `vecm::VECMModel{T}`: Estimated Vector Error Correction Model.
 
-Returns `(permanent, transitory, method, n_permanent)` with `T_obs × n` matrices.
+# Keyword Arguments
+- `method::Symbol=:gonzalo_ng`: Decomposition method:
+  - `:gonzalo_ng` (Gonzalo & Ng 2001): ``P_t = \\beta_\\perp (\\alpha_\\perp' \\beta_\\perp)^{-1} \\alpha_\\perp' y_t``, ``T_t = y_t - P_t`` (components sum to `vecm.Y`, and ``T_t`` is stationary).
+  - `:kpsw`: Beveridge–Nelson common trends ``\\Xi \\sum_s u_s``.
+
+# Returns
+- `NamedTuple`: `(permanent, transitory, method, n_permanent)` containing `T_obs × n` permanent and transitory matrices.
 """
 function permanent_transitory(vecm::VECMModel{T};
                               method::Symbol=:gonzalo_ng) where {T<:AbstractFloat}

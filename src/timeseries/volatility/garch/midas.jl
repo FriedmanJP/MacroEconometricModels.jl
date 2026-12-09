@@ -180,7 +180,7 @@ end
 # =============================================================================
 
 """
-    estimate_garch_midas(r, x_lf; K=12, m, rv=:macro, span=:fixed) -> GARCHMIDASModel
+    estimate_garch_midas(r, x_lf; K=12, m, rv=:macro, span=:fixed, max_iter=1000) -> GARCHMIDASModel
 
 Estimate a GARCH-MIDAS model (Engle, Ghysels & Sohn 2013) by Gaussian QMLE.
 
@@ -193,13 +193,14 @@ GARCH(1,1) `g` on the τ-standardized return and a long-run MIDAS component
 - `x_lf`: low-frequency driver, one value per block (`rv=:macro`). Ignored — pass
   `Float64[]` — for `rv=:realized`.
 
-# Keywords
-- `K`: number of MIDAS lags (default 12).
-- `m`: high-to-low frequency ratio, i.e. HF observations per LF block (required).
-- `rv`: `:macro` (exogenous `x_lf`) or `:realized` (realized variance from `r`).
-- `span`: `:fixed` (calendar-block τ) or `:rolling` (rolling-RV τ, `rv` ignored).
+# Keyword Arguments
+- `K::Int=12`: number of MIDAS lags.
+- `m::Int`: high-to-low frequency ratio, i.e. HF observations per LF block (required).
+- `rv::Symbol=:macro`: `:macro` (exogenous `x_lf`) or `:realized` (realized variance from `r`).
+- `span::Symbol=:fixed`: `:fixed` (calendar-block τ) or `:rolling` (rolling-RV τ, `rv` ignored).
+- `max_iter::Int=1000`: maximum optimizer iterations.
 
-# Example
+# Examples
 ```julia
 m = estimate_garch_midas(r, x_lf; K=12, m=22)
 report(m)
@@ -281,7 +282,7 @@ end
 
 # convenience: realized-variance driver (no exogenous x_lf needed)
 """
-    estimate_garch_midas(r; K=12, m, rv=:realized, span=:fixed) -> GARCHMIDASModel
+    estimate_garch_midas(r; K=12, m, rv=:realized, span=:fixed, max_iter=1000) -> GARCHMIDASModel
 
 Convenience method with the long-run component driven by realized variance
 computed from `r` itself (no exogenous low-frequency series).

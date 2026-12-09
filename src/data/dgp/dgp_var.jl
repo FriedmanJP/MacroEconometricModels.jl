@@ -15,19 +15,26 @@
 const _DGP_VAR_B0 = [1.0 0.0 0.0; 0.5 1.0 0.0; 0.3 0.2 1.0]
 
 """
-    dgp_var(rng; A, B0, Sigma, c, T, burn) -> NamedTuple
+    dgp_var(rng=Random.default_rng();
+            A=[0.5 0.1 0.0; 0.2 0.4 0.1; 0.0 0.1 0.3],
+            B0=nothing, Sigma=nothing, c=nothing, T=500, burn=200,
+            seed=nothing) -> NamedTuple
 
-Stationary VAR(p): `Y_t = c + A_1 Y_{t-1} + … + A_p Y_{t-p} + u_t`,
-`u_t = B0 * ε_t`, `ε_t ~ N(0, I)`.
+Simulate a stationary Gaussian VAR(p):
+``Y_t = c + A_1 Y_{t-1} + \\dots + A_p Y_{t-p} + B_0 \\varepsilon_t``,
+with ``\\varepsilon_t \\sim \\mathcal{N}(0, I_n)``.
 
-- `A`: coefficient matrix (VAR(1)) or vector of `p` matrices. Default is the
-  DGP-02 reference design with non-diagonal dynamics and a non-identity impact
-  matrix, so shock orderings and rotations matter.
-- `B0` / `Sigma`: impact matrix (default lower-triangular) or error
-  covariance (`Sigma = B0 * B0'`). Pass exactly one: `Sigma` alone takes the
-  lower Cholesky factor; passing both throws.
-- Returns `(Y, eps, A, Sigma, B0, c)`: the `T×n` sample (post-burn-in), the
-  `T×n` structural shocks, the coefficient list, `Sigma`, `B0`, intercept.
+# Keyword Arguments
+- `A=[0.5 0.1 0.0; 0.2 0.4 0.1; 0.0 0.1 0.3]`: ``n \\times n`` VAR(1) matrix or vector of `p` lag matrices.
+- `B0=nothing`: ``n \\times n`` structural impact matrix (mutually exclusive with `Sigma`; defaults to lower-triangular reference matrix).
+- `Sigma=nothing`: ``n \\times n`` reduced-form error covariance whose lower Cholesky factor sets `B0` (mutually exclusive with `B0`).
+- `c=nothing`: length-``n`` intercept vector (defaults to zeros).
+- `T::Int=500`: retained sample length after burn-in.
+- `burn::Int=200`: number of burn-in observations discarded.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
+
+# Returns
+- `NamedTuple`: `(Y, eps, A, Sigma, B0, c)`.
 """
 function dgp_var(rng::AbstractRNG=Random.default_rng();
                  A=[0.5 0.1 0.0; 0.2 0.4 0.1; 0.0 0.1 0.3],
@@ -63,10 +70,17 @@ function dgp_var(rng::AbstractRNG=Random.default_rng();
 end
 
 """
-    true_lyapunov_gamma0(A, Sigma) -> Matrix
+    true_lyapunov_gamma0(A, Sigma) -> Matrix{Float64}
 
-Stationary covariance `Γ₀` of a VAR(1) with coefficient `A` and innovation
-covariance `Sigma`: `vec(Γ₀) = (I − A⊗A)⁻¹ vec(Sigma)`.
+Solve the discrete-time Lyapunov equation for the exact stationary covariance ``\\Gamma_0``
+of a VAR(1) via ``\\operatorname{vec}(\\Gamma_0) = (I - A \\otimes A)^{-1} \\operatorname{vec}(\\Sigma)``.
+
+# Arguments
+- `A::AbstractMatrix`: ``k \\times k`` stable autoregressive companion matrix.
+- `Sigma::AbstractMatrix`: ``k \\times k`` innovation covariance matrix.
+
+# Returns
+- `Matrix{Float64}`: ``k \\times k`` unconditional covariance matrix ``\\Gamma_0``.
 """
 function true_lyapunov_gamma0(A::AbstractMatrix, Sigma::AbstractMatrix)
     k = size(A, 1)

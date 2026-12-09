@@ -208,9 +208,10 @@ end
 # =============================================================================
 
 """
-    estimate_robust(y, X; psi=:huber, method=:m, k=nothing, maxiter=50, tol=1e-6,
-                    scale_update=:mad, rng=Random.default_rng(),
-                    n_resample=500, varnames=nothing) -> RobustRegModel{T}
+    estimate_robust(y, X; psi=:huber, method=:m, k=nothing, max_iter=50,
+                    tol=max(T(1e-6), default_abstol(T)), scale_update=:mad,
+                    rng=Random.default_rng(), seed=nothing, n_resample=500,
+                    varnames=nothing, depvar="y") -> RobustRegModel{T}
 
 Fit an outlier-resistant linear regression by M- or MM-estimation.
 
@@ -218,18 +219,22 @@ Fit an outlier-resistant linear regression by M- or MM-estimation.
 
 # Arguments
 - `y::AbstractVector`, `X::AbstractMatrix` — response and regressors (`n × k`).
-- `psi::Symbol` — influence function: `:huber` (default) or `:bisquare` (Tukey biweight).
+
+# Keyword Arguments
+- `psi::Symbol=:huber` — influence function: `:huber` (default) or `:bisquare` (Tukey biweight).
   Forced to `:bisquare` when `method = :mm`.
-- `method::Symbol` — `:m` (M-estimation, default) or `:mm` (Yohai MM-estimation).
-- `k::Union{Nothing,Real}` — ψ tuning constant. Defaults to `1.345` (Huber, 95% Gaussian
+- `method::Symbol=:m` — `:m` (M-estimation, default) or `:mm` (Yohai MM-estimation).
+- `k::Union{Nothing,Real}=nothing` — ψ tuning constant. Defaults to `1.345` (Huber, 95% Gaussian
   efficiency) or `4.685` (bisquare, ≈95% efficiency). Do not change silently.
-- `maxiter::Int`, `tol::Real` — IRLS iteration cap and residual-convergence tolerance.
-- `scale_update::Symbol` — `:mad` (default; normalized MAD each iteration) or `:proposal2`
+- `max_iter::Int=50` — maximum IRLS iterations.
+- `tol::Real=max(T(1e-6), default_abstol(T))` — IRLS residual-convergence tolerance.
+- `scale_update::Symbol=:mad` — `:mad` (default; normalized MAD each iteration) or `:proposal2`
   (Huber Proposal-2 joint scale updating). M-estimation only.
-- `rng::Random.AbstractRNG` — RNG seeding the MM fast-S subsampling (reproducible).
-- `n_resample::Int` — number of fast-S random p-subsets (MM only).
-- `varnames::Union{Nothing,Vector{String}}` — coefficient names.
-- `depvar::String` — dependent variable name (default `"y"`).
+- `rng::Random.AbstractRNG=Random.default_rng()` — RNG seeding the MM fast-S subsampling (reproducible).
+- `seed::Union{Integer,Nothing}=nothing` — optional integer seed overriding `rng`.
+- `n_resample::Int=500` — number of fast-S random p-subsets (MM only).
+- `varnames::Union{Nothing,Vector{String}}=nothing` — coefficient names.
+- `depvar::String="y"` — dependent variable name.
 
 # Estimation
 M-estimation runs IRLS: at each step form scaled residuals `uᵢ = rᵢ/ŝ` (ŝ = normalized

@@ -464,6 +464,9 @@ where:
 - ``R_{\\beta}`` is a full row-rank ``q \\times n(n-1)`` restriction matrix for ``n`` variables and ``q`` restrictions
 - ``\\beta = \\operatorname{vecd}^0(B)`` stacks the off-diagonal entries of ``B \\in \\mathcal{B}`` in column-major order
 - ``r_{\\beta}`` is the length-``q`` target vector
+
+# Keyword Arguments
+- `ordering::Union{Nothing,Symbol,AbstractVector{Int}}=nothing`: optional shock permutation (`Vector{Int}` of length `n`, `:best_match` to select the closest ordering automatically, or `nothing` for `1:n`).
 """
 function impact_linear_hypothesis(R_beta::AbstractMatrix{<:Real},
                                   r_beta::AbstractVector{<:Real}=zeros(Float64, size(R_beta, 1));
@@ -513,6 +516,9 @@ where:
 - ``A_1, \\dots, A_p`` are the VAR(``p``) reduced-form lag coefficient matrices extracted from ``\\pi``
 - ``B(\\beta) \\in \\mathcal{B}`` is the unit-diagonal structural impact matrix
 - ``\\iota_{i_k}`` and ``\\iota_{\\pi(j_k)}`` are standard basis vectors in ``\\mathbb{R}^n`` for response variable ``i_k`` and ordered shock ``\\pi(j_k)``
+
+# Keyword Arguments
+- `ordering::Union{Nothing,Symbol,AbstractVector{Int}}=nothing`: optional shock permutation (`Vector{Int}` of length `n`, `:best_match` to select the closest ordering automatically, or `nothing` for `1:n`).
 """
 function long_run_hypothesis(n::Int, zeros_idx::AbstractVector{<:Tuple{Int,Int}};
                              ordering::Union{Nothing,Symbol,AbstractVector{Int}}=nothing)
@@ -609,6 +615,11 @@ end
 Combine multiple structural SVAR hypothesis specifications (e.g., short-run impact +
 Blanchard–Quah long-run + horizon IRF restrictions as in Bjørnland & Leitemo 2009),
 verifying that the combined restriction Jacobian has full row rank.
+
+# Keyword Arguments
+- `short_run=nothing`: optional short-run impact hypothesis specification (`recursiveness_hypothesis`, `impact_zero_hypothesis`, or `impact_linear_hypothesis`).
+- `long_run=nothing`: optional long-run hypothesis specification (`long_run_hypothesis`).
+- `horizon=nothing`: optional finite-horizon IRF hypothesis specification (`horizon_irf_hypothesis`).
 """
 function mixed_svar_hypothesis(specs::AbstractVector)
     isempty(specs) && throw(ArgumentError("specs must be non-empty"))
@@ -685,6 +696,9 @@ restrictions differentiated via `ForwardDiff.jacobian`.
 `g_func` may accept either the full stacked parameter vector `theta = [π; β; σ; λ]`
 (`g_func(theta)`) or the reduced-form and off-diagonal structural blocks `(pi, beta)`
 (`g_func(pi, beta)`). Scalar returns are automatically wrapped when `q_df == 1`.
+
+# Keyword Arguments
+- `description::String="Custom nonlinear SVAR restriction"`: human-readable label displayed in hypothesis test reports.
 """
 function nonlinear_svar_hypothesis(g_func::Function, q_df::Int;
                                    description::String="Custom nonlinear SVAR restriction")
@@ -1613,6 +1627,9 @@ standardized structural shocks ``\\hat{z}_t`` from `res`:
 - Pairwise shock and squared-shock correlation matrices plus a joint squared cross-moment
   independence test
 - `weak_id_warning`: flagged `true` when `n ≥ 2` and `≥ 2` shocks fail to reject Gaussianity at 5%
+
+# Keyword Arguments
+- `lags::Int=4`: maximum lag order used for the univariate Ljung–Box and multivariate Portmanteau autocorrelation tests.
 """
 function diagnose_nongaussian_svar(res::LMSSVARResult{T}; lags::Int=4) where {T<:AbstractFloat}
     lags >= 1 || throw(ArgumentError("lags must be ≥ 1, got $lags"))

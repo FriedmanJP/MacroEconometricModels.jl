@@ -637,7 +637,7 @@ Throws `ArgumentError` if ``\\lambda < \\lambda_{\\min} = (n + k + 1) / T_{\\tex
 - `lambda::Real`: DSGE prior weight (finite ``\\ge \\lambda_{\\min}`` or `Inf`)
 - `T_obs::Int`: effective VAR sample size ``T_{\\text{eff}}``
 
-# Keywords
+# Keyword Arguments
 - `observables=nothing`: subset of observables (`Symbol`, `String`, or integer indices; `nothing` keeps defaults)
 - `include_intercept::Bool=true`: prepend a constant column matching `construct_var_matrices`
 - `measurement_jitter::Real=1e-8`: minimal diagonal regularization added to `Sigma_u_star` only when `n > m` or singular
@@ -726,6 +726,11 @@ where:
 
 When `isinf(lambda)`, returns the exact Gaussian VAR(``p``) log-likelihood evaluated at ``(\\Phi^*, \\Sigma_u^*)``.
 
+# Keyword Arguments
+- `observables=nothing`: subset of observables (`Symbol`, `String`, or integer indices; `nothing` keeps defaults).
+- `include_intercept::Bool=true`: prepend a constant column matching `construct_var_matrices`.
+- `measurement_jitter::Real=1e-8`: minimal diagonal regularization added to `Sigma_u_star` only when `n > m` or singular.
+
 # References
 - Del Negro, M., & Schorfheide, F. (2004). Priors from General Equilibrium Models for VARs.
   *International Economic Review*, 45(2), 643–673.
@@ -795,7 +800,7 @@ where:
 - `Y::AbstractMatrix`: `T_raw × n` data matrix
 - `p::Int`: VAR lag order
 
-# Keywords
+# Keyword Arguments
 - `lambda_grid=nothing`: optional vector of candidate ``\\lambda`` values (defaults to a multi-scale grid from ``\\lambda_{\\min}`` to `50.0`)
 - `observables=nothing`: observable subset selector
 - `refine::Bool=true`: refine around the best finite grid point using `Optim.optimize(..., Optim.Brent())`
@@ -958,23 +963,22 @@ where:
    `:rwmh` or `:smc`, then draws conditional ``(\\Phi^{(s)}, \\Sigma_u^{(s)}, B_0^{(s)})`` for
    each posterior parameter draw ``\\theta^{(s)}``.
 
-# Keywords (Fixed-``\\theta``)
-- `lambda::Union{Symbol,Real}=:auto`: DSGE prior weight (`:auto` runs [`select_dsge_var_lambda`](@ref), or supply a finite ``\\lambda \\ge \\lambda_{\\min}`` or `Inf`)
+# Keyword Arguments
+- `lambda::Union{Symbol,Real}=:auto`: DSGE prior weight (`:auto` runs [`select_dsge_var_lambda`](@ref) in fixed-``\\theta`` mode; defaults to `1.0` in joint mode; accepts finite ``\\lambda \\ge \\lambda_{\\min}`` or `Inf`)
 - `observables=nothing`: observable subset selector
 - `include_intercept::Bool=true`: include constant intercept column matching `construct_var_matrices`
 - `measurement_jitter::Real=1e-8`: minimal regularization added to `Sigma_u_star` only if `n > m` or singular
-- `n_draws::Int=1000`: number of posterior draws
+- `n_draws::Int=1000`: number of posterior draws (defaults to `400` in joint mode)
 - `rng::AbstractRNG=Random.default_rng()`: random number generator
 - `seed::Union{Integer,Nothing}=nothing`: optional RNG seed recorded in `manifest`
-
-# Additional Keywords (Joint ``(\\theta, \\Phi, \\Sigma_u)`` on `_CompiledSpec`)
-- `priors::Union{DSGEPrior,Dict}`: prior specification over estimated DSGE parameters
-- `method::Symbol=:rwmh`: posterior sampler over ``\\theta`` (`:rwmh` or `:smc`)
-- `burnin::Int=150`: burn-in draws discarded by `:rwmh`
-- `n_particles::Int=150`: SMC particle count for `method=:smc`
-- `step_scale::Real=0.05`: proposal step scale in unconstrained parameter space for `:rwmh`
-- `solver::Symbol=:gensys`: DSGE linear rational-expectations solver (`:gensys`, `:blanchard_kahn`, `:klein`, etc.)
-- `solver_kwargs::NamedTuple=NamedTuple()`: keyword arguments forwarded to `solve`
+- `threaded::Bool=true`: enable multithreaded posterior draw evaluation
+- `priors::Union{DSGEPrior,Dict}`: prior specification over estimated DSGE parameters (joint `_CompiledSpec` mode)
+- `method::Symbol=:rwmh`: posterior sampler over ``\\theta`` (`:rwmh` or `:smc`, joint mode)
+- `burnin::Int=150`: burn-in draws discarded by `:rwmh` (joint mode)
+- `n_particles::Int=150`: SMC particle count for `method=:smc` (joint mode)
+- `step_scale::Real=0.05`: proposal step scale in unconstrained parameter space for `:rwmh` (joint mode)
+- `solver::Symbol=:gensys`: DSGE linear rational-expectations solver (`:gensys`, `:blanchard_kahn`, `:klein`, etc.; joint mode)
+- `solver_kwargs::NamedTuple=NamedTuple()`: keyword arguments forwarded to `solve` (joint mode)
 
 # References
 - Del Negro, M., & Schorfheide, F. (2004). Priors from General Equilibrium Models for VARs.
@@ -1677,6 +1681,16 @@ end
 
 has_uncertainty(post::DSGEVARPosterior) = !isinf(post.lambda) && post.n_draws > 1
 
+"""
+    uncertainty_bounds(post::DSGEVARPosterior{T}; conf_level::Real=DEFAULT_CI_MACRO) -> Union{Nothing,Tuple{Matrix{T},Matrix{T}}}
+
+Compute equal-tailed posterior credible-interval bounds `(lower, upper)` for the VAR
+coefficient matrix draws in a [`DSGEVARPosterior`](@ref), or `nothing` when uncertainty
+is unavailable.
+
+# Keyword Arguments
+- `conf_level::Real=DEFAULT_CI_MACRO`: credible-interval coverage level in `(0, 1)`.
+"""
 function uncertainty_bounds(post::DSGEVARPosterior{T};
                             conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
     lv = _validate_conf_level(conf_level)
@@ -1693,11 +1707,29 @@ function uncertainty_bounds(post::DSGEVARPosterior{T};
     return (lo, hi)
 end
 
+"""
+    posterior_mean_model(post::DSGEVARPosterior{T}; data::AbstractMatrix=Matrix{T}(undef, 0, 0)) -> VARModel{T}
+
+Construct a point-estimate [`VARModel`](@ref) evaluated at the posterior mean of a
+[`DSGEVARPosterior`](@ref).
+
+# Keyword Arguments
+- `data::AbstractMatrix=Matrix{T}(undef, 0, 0)`: optional observation matrix overriding `post.data`.
+"""
 function posterior_mean_model(post::DSGEVARPosterior{T};
                               data::AbstractMatrix=Matrix{T}(undef, 0, 0)) where {T<:AbstractFloat}
     return posterior_mean_model(_to_bvar_posterior(post); data=data)
 end
 
+"""
+    posterior_median_model(post::DSGEVARPosterior{T}; data::AbstractMatrix=Matrix{T}(undef, 0, 0)) -> VARModel{T}
+
+Construct a point-estimate [`VARModel`](@ref) evaluated at the posterior median of a
+[`DSGEVARPosterior`](@ref).
+
+# Keyword Arguments
+- `data::AbstractMatrix=Matrix{T}(undef, 0, 0)`: optional observation matrix overriding `post.data`.
+"""
 function posterior_median_model(post::DSGEVARPosterior{T};
                                 data::AbstractMatrix=Matrix{T}(undef, 0, 0)) where {T<:AbstractFloat}
     return posterior_median_model(_to_bvar_posterior(post); data=data)
@@ -1717,7 +1749,7 @@ end
 
 """
     irf(post::DSGEVARPosterior, horizon::Int;
-        method::Symbol=:dsge_qr, quantiles::Vector{<:Real}=[0.16, 0.5, 0.84],
+        method::Symbol=:dsge_qr, quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO,
         central::Symbol=:mean, shock_names=nothing, threaded::Bool=true,
         normalize=nothing, shock_size=nothing, kwargs...) -> BayesianImpulseResponse
 
@@ -1726,6 +1758,15 @@ Compute Bayesian impulse response functions from a [`DSGEVARPosterior`](@ref).
 When `method === :dsge_qr` (default), uses the stored DSGE-VAR QR-rotated structural impact
 draws `post.B0_draws` directly. For any other identification scheme (`:cholesky`, `:sign`,
 `:long_run`, `:arias`, etc.), delegates to [`BVARPosterior`](@ref).
+
+# Keyword Arguments
+- `method::Symbol=:dsge_qr`: structural identification scheme (`:dsge_qr` or any [`BVARPosterior`](@ref) scheme).
+- `quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO`: posterior quantiles computed across draws.
+- `central::Symbol=:mean`: central tendency summary (`:mean` or `:median`).
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: optional custom structural shock labels.
+- `threaded::Bool=true`: enable multithreaded evaluation across posterior draws.
+- `normalize::Union{Nothing,Symbol}=nothing`: optional unit-effect normalization mode.
+- `shock_size::Union{Nothing,Pair}=nothing`: optional shock scaling specification when normalizing.
 """
 function irf(post::DSGEVARPosterior{T}, horizon::Int;
              method::Symbol=:dsge_qr,
@@ -1808,7 +1849,7 @@ end
 
 """
     fevd(post::DSGEVARPosterior, horizon::Int;
-         method::Symbol=:dsge_qr, quantiles::Vector{<:Real}=[0.16, 0.5, 0.84],
+         method::Symbol=:dsge_qr, quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO,
          central::Symbol=:mean, shock_names=nothing,
          threaded::Bool=true, kwargs...) -> BayesianFEVD
 
@@ -1816,6 +1857,13 @@ Compute Bayesian forecast error variance decomposition from a [`DSGEVARPosterior
 
 When `method === :dsge_qr` (default), accumulates forecast error variances from `post.B0_draws`.
 For any other identification method, delegates to [`BVARPosterior`](@ref).
+
+# Keyword Arguments
+- `method::Symbol=:dsge_qr`: structural identification scheme (`:dsge_qr` or any [`BVARPosterior`](@ref) scheme).
+- `quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO`: posterior quantiles computed across draws.
+- `central::Symbol=:mean`: central tendency summary (`:mean` or `:median`).
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: optional custom structural shock labels.
+- `threaded::Bool=true`: enable multithreaded evaluation across posterior draws.
 """
 function fevd(post::DSGEVARPosterior{T}, horizon::Int;
               method::Symbol=:dsge_qr,
@@ -1889,14 +1937,26 @@ end
 
 """
     historical_decomposition(post::DSGEVARPosterior, horizon::Int=0;
-                             method::Symbol=..., quantiles=[0.16, 0.5, 0.84],
+                             method::Symbol=..., data=Matrix{T}(undef, 0, 0),
+                             quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO,
                              central::Symbol=:mean, shock_names=nothing,
-                             seed=nothing, threaded::Bool=true, kwargs...) -> BayesianHistoricalDecomposition
+                             seed=nothing, rng=Random.default_rng(),
+                             threaded::Bool=true, kwargs...) -> BayesianHistoricalDecomposition
 
 Compute Bayesian historical decomposition from a [`DSGEVARPosterior`](@ref).
 
 Uses `post.B0_draws` when `method === :dsge_qr` (default when `n_shocks == n`) and delegates
 to [`BVARPosterior`](@ref) for any other identification method.
+
+# Keyword Arguments
+- `method::Symbol`: structural identification scheme (defaults to `:dsge_qr` when square, otherwise `:cholesky`).
+- `data::AbstractMatrix=Matrix{T}(undef, 0, 0)`: optional observation matrix overriding `post.data`.
+- `quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO`: posterior quantiles computed across draws.
+- `central::Symbol=:mean`: central tendency summary (`:mean` or `:median`).
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: optional custom structural shock labels.
+- `seed::Union{Integer,Nothing}=nothing`: optional RNG seed recorded in the result manifest.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator forwarded when delegating.
+- `threaded::Bool=true`: enable multithreaded draw evaluation.
 """
 function historical_decomposition(
     post::DSGEVARPosterior{T},
@@ -2049,6 +2109,14 @@ end
 
 Compute out-of-sample forecasts with posterior credible intervals (default 68%) from a
 [`DSGEVARPosterior`](@ref) by delegating to [`BVARPosterior`](@ref).
+
+# Keyword Arguments
+- `n_draws::Union{Nothing,Int}=nothing`: optional number of posterior draws to simulate (`nothing` uses all stored draws).
+- `conf_level::Real=DEFAULT_CI_MACRO`: credible-interval coverage level in `(0, 1)`.
+- `central::Symbol=:mean`: central forecast summary (`:mean` or `:median`).
+- `store_draws::Bool=false`: whether to retain full simulated forecast paths.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for forecast shock simulation.
+- `seed::Union{Integer,Nothing}=nothing`: optional RNG seed for reproducible forecast simulation.
 """
 function forecast(post::DSGEVARPosterior{T}, h::Int;
                   n_draws::Union{Nothing,Int}=nothing,
@@ -2315,6 +2383,10 @@ Base.show(io::IO, post::DSGEVARPosterior) = _show_dsge_var_posterior(io, post)
 Print a comprehensive summary of a [`DSGEVARPosterior`](@ref), including DSGE structural
 parameter summaries (in joint mode), per-equation VAR coefficient posteriors, posterior mean
 innovation covariance ``\\Sigma_u``, and posterior mean DSGE-QR structural impact matrix ``B_0``.
+
+# Keyword Arguments
+- `repro::Bool=false`: include extended reproducibility manifest metadata in the footer.
+- `conf_level::Real=DEFAULT_CI_MACRO`: credible-interval coverage level in `(0, 1)` for displayed tables.
 """
 function report(io::IO, post::DSGEVARPosterior{T};
                 repro::Bool=false,

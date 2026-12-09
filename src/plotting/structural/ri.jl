@@ -280,6 +280,17 @@ end
 Visualize a steady-state LQG Rational Inattention Kalman solution (`SimsKalmanSolution`).
 `view` selects `:irf_by_capacity` (default, warm-started & honoring `prob.units`),
 `:fevd`, `:water_filling`, or `:gains`.
+
+# Keyword Arguments
+- `view::Symbol=:irf_by_capacity`: chart view (`:irf_by_capacity`, `:fevd`, `:water_filling`, or `:gains`).
+- `capacities::AbstractVector{<:Real}=[0.25, 1.0, Inf]`: sequence of information capacities
+  (in `prob.units`) overlaid in `view=:irf_by_capacity`.
+- `horizon::Int=20`: impulse-response or FEVD horizon (`>= 1`).
+- `var::Union{Int,String,Nothing}=nothing`: optional single action/variable selector.
+- `shock::Union{Int,String,Nothing}=nothing`: optional single structural shock selector.
+- `ncols::Int=0`: panel grid column count (`0` for automatic layout).
+- `title::String=""`: optional figure title override.
+- `save_path::Union{String,Nothing}=nothing`: optional output file path for [`save_plot`](@ref).
 """
 function plot_result(sol::SimsKalmanSolution{T};
                      view::Symbol=:irf_by_capacity,

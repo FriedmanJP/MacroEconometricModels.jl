@@ -13,7 +13,7 @@ Fourier ADF and Fourier KPSS unit root tests with flexible Fourier form.
 # =============================================================================
 
 """
-    fourier_adf_test(y; regression=:constant, fmax=3, lags=:aic, max_lags=nothing, trim=0.15) -> FourierADFResult
+    test_fourier_adf(y; trend=:constant, fmax=3, lags=:aic, max_lags=nothing, trim=0.15) -> FourierADFResult
 
 Fourier ADF unit root test with flexible Fourier form (Enders & Lee 2012).
 
@@ -21,12 +21,14 @@ Tests H0: unit root against H1: stationary with smooth structural breaks
 captured by low-frequency Fourier components.
 
 # Arguments
-- `y`: Time series vector
-- `regression`: `:constant` or `:trend`
-- `fmax`: Maximum Fourier frequency (default 3, max 5)
-- `lags`: Number of augmenting lags, or `:aic`/`:bic` for automatic selection
-- `max_lags`: Maximum lags for IC selection (default: floor(12*(T/100)^0.25))
-- `trim`: Trimming fraction (default 0.15)
+- `y::AbstractVector`: Time series vector
+
+# Keyword Arguments
+- `trend::Symbol=:constant`: Deterministic specification (`:constant` or `:trend`)
+- `fmax::Int=3`: Maximum Fourier frequency (1 to 5)
+- `lags::Union{Int,Symbol}=:aic`: Number of augmenting lags, or `:aic`/`:bic` for automatic selection
+- `max_lags::Union{Int,Nothing}=nothing`: Maximum lags for IC selection (default `floor(12*(T/100)^0.25)`)
+- `trim::Real=0.15`: Trimming fraction in `(0, 0.5)`
 
 # References
 - Enders, W., & Lee, J. (2012). A unit root test using a Fourier series to
@@ -201,17 +203,19 @@ end
 # =============================================================================
 
 """
-    fourier_kpss_test(y; regression=:constant, fmax=3, bandwidth=nothing) -> FourierKPSSResult
+    test_fourier_kpss(y; trend=:constant, fmax=3, bandwidth=nothing) -> FourierKPSSResult
 
 Fourier KPSS stationarity test (Becker, Enders & Lee 2006).
 
 Tests H0: stationary (with Fourier terms) against H1: unit root.
 
 # Arguments
-- `y`: Time series vector
-- `regression`: `:constant` or `:trend`
-- `fmax`: Maximum Fourier frequency (default 3, max 3 for KPSS tables)
-- `bandwidth`: Bartlett kernel bandwidth (default: Newey-West)
+- `y::AbstractVector`: Time series vector
+
+# Keyword Arguments
+- `trend::Symbol=:constant`: Deterministic specification (`:constant` or `:trend`)
+- `fmax::Int=3`: Maximum Fourier frequency (up to 3 for KPSS tables)
+- `bandwidth::Union{Int,Nothing}=nothing`: Bartlett kernel bandwidth (default: Newey-West rule)
 
 # References
 - Becker, R., Enders, W., & Lee, J. (2006). A stationarity test in the presence

@@ -192,6 +192,11 @@ end
 Construct a linear-Gaussian [`StateSpaceModel`](@ref) over the joint
 ``(x_t, \\hat{x}_{t|t})`` state-and-belief vector driven by orthogonal
 fundamental and RI processing-noise shocks.
+
+# Keyword Arguments
+- `observables::Symbol=:all`: observable selection mode (`:all`, `:actions`, `:states`, or `:beliefs`).
+- `init_mode::Union{Nothing,Symbol}=nothing`: state initialization mode forwarded to [`StateSpaceModel`](@ref) (`nothing` auto-selects stationary vs diffuse initialization).
+- `kappa::Real=1e6`: diffuse prior variance multiplier used when nonstationary modes require diffuse initialization.
 """
 function to_state_space(
     sol::SimsKalmanSolution{T};
@@ -257,11 +262,15 @@ end
 # =============================================================================
 
 """
-    irf(sol::SimsKalmanSolution{T}, H::Int=20; observables=:all, ci_type=:none) -> ImpulseResponse{T}
-    irf(r::MultiBlockRISolution{T}, H::Int=size(r.price_irfs[1], 1); observables=:all, ci_type=:none) -> ImpulseResponse{T}
+    irf(sol::SimsKalmanSolution{T}, H::Int=20; observables=:all, ci_method=:none) -> ImpulseResponse{T}
+    irf(r::MultiBlockRISolution{T}, H::Int=size(r.price_irfs[1], 1); observables=:all, ci_method=:none) -> ImpulseResponse{T}
 
 Compute analytical impulse response functions from the joint `(x_t, x̂_{t|t})`
 state-space representation of a steady-state or multi-block RI solution.
+
+# Keyword Arguments
+- `observables::Symbol=:all`: observable selection mode passed to [`to_abcd`](@ref).
+- `ci_method::Symbol=:none`: confidence-interval metadata label stored in the returned [`ImpulseResponse`](@ref).
 """
 function irf(
     sol::SimsKalmanSolution{T},
@@ -291,6 +300,9 @@ end
 
 Compute the analytical forecast error variance decomposition partitioning
 variance between fundamental shocks and endogenous RI processing noise.
+
+# Keyword Arguments
+- `observables::Symbol=:actions`: observable selection mode passed to [`irf`](@ref).
 """
 function fevd(
     sol::SimsKalmanSolution{T},
@@ -325,6 +337,13 @@ end
 
 Simulate `T_sim` periods of `(states, beliefs, signals, actions, fundamental_shocks, ri_noise)`
 from a steady-state [`SimsKalmanSolution`](@ref).
+
+# Keyword Arguments
+- `burn::Int=100`: number of initial burn-in periods discarded before recording `T_sim` periods.
+- `x0::Union{Nothing,AbstractVector{<:Real}}=nothing`: optional length-`n` initial fundamental state vector (`nothing` starts at zeros).
+- `xhat0::Union{Nothing,AbstractVector{<:Real}}=nothing`: optional length-`n` initial posterior belief vector (`nothing` starts at zeros).
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for fundamental and RI noise draws.
+- `seed::Union{Integer,Nothing}=nothing`: optional RNG seed for reproducible simulation.
 """
 function simulate(
     sol::SimsKalmanSolution{T},
@@ -426,6 +445,11 @@ Simulate `T_sim` periods across all ``K`` independent blocks of a
 [`MultiBlockRISolution`](@ref), returning horizontally stacked
 `(states, beliefs, signals, actions, fundamental_shocks, ri_noise)` plus
 per-block results in `blocks::Dict{Symbol,NamedTuple}`.
+
+# Keyword Arguments
+- `burn::Int=100`: number of initial burn-in periods discarded per block.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator used to seed per-block simulations.
+- `seed::Union{Integer,Nothing}=nothing`: optional RNG seed for reproducible simulation.
 """
 function simulate(
     r::MultiBlockRISolution{T},
@@ -462,6 +486,12 @@ end
 Simulate a realization of states, posterior beliefs, time-varying endogenous
 signals, optimal actions, fundamental shocks, and RI processing noise along an
 Afrouzi–Yang (2021) [`DynamicRISolution`](@ref) transition path (`t = 1:sol.T_path`).
+
+# Keyword Arguments
+- `x0::Union{Nothing,AbstractVector{<:Real}}=nothing`: optional length-`n` initial fundamental state vector.
+- `xhat0::Union{Nothing,AbstractVector{<:Real}}=nothing`: optional length-`n` initial posterior belief vector.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for shock and signal-noise simulation.
+- `seed::Union{Integer,Nothing}=nothing`: optional RNG seed for reproducible simulation.
 """
 function simulate(
     sol::DynamicRISolution{T};

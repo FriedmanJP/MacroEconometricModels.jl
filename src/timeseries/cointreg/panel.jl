@@ -101,9 +101,9 @@ end
 # =============================================================================
 
 """
-    estimate_xtcointreg(pd::PanelData, y, xs...; method=:fmols, pooling=:group,
-                        trend=:const, kernel=:bartlett, bandwidth=:andrews,
-                        leads=:auto, lags=:auto, ic=:aic, dols_se=:lrv)
+    estimate_panel_cointreg(pd::PanelData, y, xs...; method=:fmols, pooling=:group,
+                            trend=:const, kernel=:bartlett, bandwidth=:andrews,
+                            leads=:auto, lags=:auto, ic=:aic, dols_se=:lrv)
         -> PanelCointRegModel
 
 Panel cointegrating regression of `y` on the `I(1)` regressors `xs` across the `N` units of
@@ -113,18 +113,20 @@ a [`PanelData`](@ref). Each unit is estimated by the single-equation
 
 A long-format method is also available:
 
-    estimate_xtcointreg(y::AbstractVector, X::AbstractVecOrMat,
-                        id::AbstractVector, time::AbstractVector; kwargs...)
+    estimate_panel_cointreg(y::AbstractVector, X::AbstractVecOrMat,
+                            id::AbstractVector, time::AbstractVector;
+                            xnames=nothing, kwargs...)
 
-# Keywords
-- `method`: `:fmols` (Phillips–Hansen fully-modified OLS, default) or `:dols` (dynamic OLS).
-- `pooling`: `:group` (group-mean / between-dimension, Pedroni 2001, default) or `:pooled`
+# Keyword Arguments
+- `method::Symbol=:fmols`: `:fmols` (Phillips–Hansen fully-modified OLS, default) or `:dols` (dynamic OLS).
+- `pooling::Symbol=:group`: `:group` (group-mean / between-dimension, Pedroni 2001, default) or `:pooled`
   (within-dimension — Pedroni 2000 FMOLS / Kao–Chiang 2000 DOLS).
-- `trend`: per-unit deterministics — `:none`, `:const` (default), or `:linear`.
-- `kernel`, `bandwidth`: HAC kernel / bandwidth forwarded to the per-unit long-run
+- `trend::Symbol=:const`: per-unit deterministics — `:none`, `:const` (default), or `:linear`.
+- `kernel::Symbol=:bartlett`, `bandwidth=:andrews`: HAC kernel / bandwidth forwarded to the per-unit long-run
   covariances (see [`estimate_cointreg`](@ref)).
-- `leads`, `lags`, `ic`: DOLS lead/lag order (per unit; `:auto` selects by `ic`).
-- `dols_se`: per-unit DOLS standard errors (`:lrv` default or `:robust`).
+- `leads=:auto`, `lags=:auto`, `ic::Symbol=:aic`: DOLS lead/lag order (per unit; `:auto` selects by `ic`).
+- `dols_se::Symbol=:lrv`: per-unit DOLS standard errors (`:lrv` default or `:robust`).
+- `xnames::Union{Nothing,Vector{String}}=nothing`: optional regressor labels for the long-format `(y, X, id, time)` method.
 
 # Group-mean vs pooled
 `:group` reports `β̄ = N⁻¹ Σᵢ β̂ᵢ` over the full per-unit coefficient vector
@@ -135,7 +137,7 @@ unit-specific short-run dynamics) partialled out.
 # Examples
 ```julia
 pd = xtset(df, :country, :year)
-m  = estimate_xtcointreg(pd, :lc, :ly; method=:fmols, pooling=:group)
+m  = estimate_panel_cointreg(pd, :lc, :ly; method=:fmols, pooling=:group)
 report(m)
 coef(m)
 ```

@@ -28,9 +28,9 @@ Each weight reflects the subsample size and variance of treatment within the com
 # Returns
 `BaconDecomposition{T}` with estimates, weights, and comparison types.
 
-# Reference
-Goodman-Bacon, A. (2021). "Difference-in-Differences with Variation in Treatment Timing."
-*JoE* 225(2), 254-277.
+# References
+- Goodman-Bacon, A. (2021). "Difference-in-Differences with Variation in Treatment Timing."
+  *JoE* 225(2), 254-277.
 """
 function bacon_decomposition(pd::PanelData{T}, outcome::Union{String,Symbol},
                              treatment::Union{String,Symbol}) where {T<:AbstractFloat}
@@ -377,7 +377,7 @@ end
 # =============================================================================
 
 """
-    negative_weight_check(pd::PanelData{T}, treatment::Union{String,Symbol}) where {T}
+    test_negative_weights(pd::PanelData{T}, treatment::Union{String,Symbol}) where {T} -> NegativeWeightResult{T}
 
 de Chaisemartin & D'Haultfoeuille (2020) negative weight diagnostic.
 
@@ -388,8 +388,8 @@ all underlying ATT(g,t).
 # Returns
 `NegativeWeightResult{T}`.
 
-# Reference
-de Chaisemartin, C. & D'Haultfoeuille, X. (2020). *AER* 110(9), 2964-2996.
+# References
+- de Chaisemartin, C. & D'Haultfoeuille, X. (2020). *AER* 110(9), 2964-2996.
 """
 function test_negative_weights(pd::PanelData{T}, treatment::Union{String,Symbol}) where {T<:AbstractFloat}
     treat_col = _resolve_varindex(pd, treatment)

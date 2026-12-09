@@ -10,24 +10,26 @@ KPSS stationarity test.
 
 
 """
-    kpss_test(y; regression=:constant, bandwidth=:auto) -> KPSSResult
+    test_kpss(y; trend=:constant, bandwidth=:auto) -> KPSSResult
 
 Kwiatkowski-Phillips-Schmidt-Shin test for stationarity.
 
 Tests H₀: y is stationary against H₁: y has a unit root.
 
 # Arguments
-- `y`: Time series vector
-- `regression`: :constant (level stationarity) or :trend (trend stationarity)
-- `bandwidth`: Bartlett kernel bandwidth, or :auto for Newey-West selection
+- `y::AbstractVector`: Time series vector
+
+# Keyword Arguments
+- `trend::Symbol=:constant`: Deterministic specification — `:constant` (level stationarity) or `:trend` (trend stationarity)
+- `bandwidth::Union{Int,Symbol}=:auto`: Bartlett kernel bandwidth, or `:auto` for Newey-West selection
 
 # Returns
 `KPSSResult` containing test statistic, p-value, critical values, etc.
 
-# Example
+# Examples
 ```julia
 y = randn(200)  # Stationary series
-result = kpss_test(y)
+result = test_kpss(y)
 result.pvalue > 0.05  # Should fail to reject H₀ (stationarity)
 ```
 

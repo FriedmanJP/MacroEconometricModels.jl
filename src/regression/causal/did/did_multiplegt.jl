@@ -10,8 +10,8 @@ de Chaisemartin & D'Haultfoeuille (2020) `did_multiplegt` estimator for staggere
 For binary absorbing treatment, computes cohort-specific DiD effects and aggregates
 with cohort-size weights. SEs via unit-level block bootstrap.
 
-# Reference
-de Chaisemartin, C. & D'Haultfoeuille, X. (2020). *AER* 110(9), 2964-2996.
+# References
+- de Chaisemartin, C. & D'Haultfoeuille, X. (2020). *AER* 110(9), 2964-2996.
 """
 
 
@@ -183,8 +183,8 @@ binary absorbing treatment.
 # Returns
 `DIDResult{T}` with event-study ATTs, bootstrap SEs, and CIs.
 
-# Reference
-de Chaisemartin, C. & D'Haultfoeuille, X. (2020). *AER* 110(9), 2964-2996.
+# References
+- de Chaisemartin, C. & D'Haultfoeuille, X. (2020). *AER* 110(9), 2964-2996.
 """
 function _estimate_did_multiplegt(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
                                    leads::Int=0, horizon::Int=5,

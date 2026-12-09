@@ -20,10 +20,20 @@ grammar.
 # =============================================================================
 
 """
-    RouwenhorstProcess{T} <: AbstractStochasticProcess
+    RouwenhorstProcess{T<:AbstractFloat} <: AbstractStochasticProcess
 
 Rouwenhorst (1995) finite-state Markov approximation of an AR(1) idiosyncratic
 process with optional unit-mean lognormal normalization.
+
+# Fields
+- `rho::T`: AR(1) persistence parameter satisfying `abs(rho) < 1`.
+- `sigma::T`: standard deviation parameter (`sigma > 0`), interpreted according to `sigma_is`.
+- `n::Int`: number of discrete Markov states (`n >= 2`).
+- `sigma_is::Symbol`: whether `sigma` specifies `:unconditional` or `:innovation` standard deviation.
+- `normalize_mean::Bool`: if `true`, scales exponentiated states so the stationary mean equals `1`.
+
+# See Also
+[`Rouwenhorst`](@ref), [`TauchenProcess`](@ref), [`discretize_process`](@ref)
 """
 struct RouwenhorstProcess{T<:AbstractFloat} <: AbstractStochasticProcess
     rho::T
@@ -47,7 +57,32 @@ end
     Rouwenhorst(rho, sigma, n; sigma_is=:unconditional, normalize_mean=true) -> RouwenhorstProcess
     Rouwenhorst(; rho=0.966, sigma=0.5, n=7, sigma_is=:unconditional, normalize_mean=true) -> RouwenhorstProcess
 
-Construct a pure-data [`RouwenhorstProcess`](@ref) for use in `@agent @shocks`.
+Construct a pure-data [`RouwenhorstProcess`](@ref) specification for use in
+[`@agent`](@ref) `@shocks` declarations.
+
+# Arguments
+- `rho::Real`: AR(1) persistence parameter (`abs(rho) < 1`).
+- `sigma::Real`: positive standard deviation (`sigma > 0`).
+- `n::Int`: number of discrete Markov grid states (`n >= 2`).
+
+# Keyword Arguments
+- `rho::Real=0.966`: AR(1) persistence parameter in the all-keyword constructor.
+- `sigma::Real=0.5`: standard deviation parameter in the all-keyword constructor.
+- `n::Int=7`: number of discrete Markov states in the all-keyword constructor.
+- `sigma_is::Symbol=:unconditional`: interprets `sigma` as `:unconditional` or `:innovation` standard deviation.
+- `normalize_mean::Bool=true`: if `true`, normalizes the exponentiated state grid to unit stationary mean.
+
+# Returns
+- `RouwenhorstProcess{T}`: validated Markov discretization descriptor.
+
+# Throws
+- `ArgumentError`: if `abs(rho) >= 1`, `sigma <= 0`, `n < 2`, or `sigma_is` is unrecognized.
+
+# References
+- Rouwenhorst, K. G. (1995). Asset Pricing Implications of Equilibrium Business Cycle Models. In *Frontiers of Business Cycle Research*, 294–330.
+
+# See Also
+[`RouwenhorstProcess`](@ref), [`Tauchen`](@ref), [`discretize_process`](@ref)
 """
 function Rouwenhorst(rho::Real, sigma::Real, n::Int;
                      sigma_is::Symbol=:unconditional,
@@ -63,10 +98,21 @@ function Rouwenhorst(; rho::Real=0.966, sigma::Real=0.5, n::Int=7,
 end
 
 """
-    TauchenProcess{T} <: AbstractStochasticProcess
+    TauchenProcess{T<:AbstractFloat} <: AbstractStochasticProcess
 
 Tauchen (1986) finite-state Markov approximation of an AR(1) idiosyncratic
 process with optional unit-mean lognormal normalization.
+
+# Fields
+- `rho::T`: AR(1) persistence parameter satisfying `abs(rho) < 1`.
+- `sigma::T`: standard deviation parameter (`sigma > 0`), interpreted according to `sigma_is`.
+- `n::Int`: number of discrete Markov states (`n >= 2`).
+- `m::T`: grid half-width measured in unconditional standard deviations (`m > 0`).
+- `sigma_is::Symbol`: whether `sigma` specifies `:unconditional` or `:innovation` standard deviation.
+- `normalize_mean::Bool`: if `true`, scales exponentiated states so the stationary mean equals `1`.
+
+# See Also
+[`Tauchen`](@ref), [`RouwenhorstProcess`](@ref), [`discretize_process`](@ref)
 """
 struct TauchenProcess{T<:AbstractFloat} <: AbstractStochasticProcess
     rho::T
@@ -92,7 +138,33 @@ end
     Tauchen(rho, sigma, n; m=3.0, sigma_is=:unconditional, normalize_mean=true) -> TauchenProcess
     Tauchen(; rho=0.95, sigma=0.2, n=7, m=3.0, sigma_is=:unconditional, normalize_mean=true) -> TauchenProcess
 
-Construct a pure-data [`TauchenProcess`](@ref) for use in `@agent @shocks`.
+Construct a pure-data [`TauchenProcess`](@ref) specification for use in
+[`@agent`](@ref) `@shocks` declarations.
+
+# Arguments
+- `rho::Real`: AR(1) persistence parameter (`abs(rho) < 1`).
+- `sigma::Real`: positive standard deviation (`sigma > 0`).
+- `n::Int`: number of discrete Markov grid states (`n >= 2`).
+
+# Keyword Arguments
+- `rho::Real=0.95`: AR(1) persistence parameter in the all-keyword constructor.
+- `sigma::Real=0.2`: standard deviation parameter in the all-keyword constructor.
+- `n::Int=7`: number of discrete Markov states in the all-keyword constructor.
+- `m::Real=3.0`: grid half-width in unconditional standard deviations (`m > 0`).
+- `sigma_is::Symbol=:unconditional`: interprets `sigma` as `:unconditional` or `:innovation` standard deviation.
+- `normalize_mean::Bool=true`: if `true`, normalizes the exponentiated state grid to unit stationary mean.
+
+# Returns
+- `TauchenProcess{T}`: validated Markov discretization descriptor.
+
+# Throws
+- `ArgumentError`: if `abs(rho) >= 1`, `sigma <= 0`, `n < 2`, `m <= 0`, or `sigma_is` is unrecognized.
+
+# References
+- Tauchen, G. (1986). Finite State Markov-Chain Approximations to Univariate and Vector Autoregressions. *Economics Letters*, 20(2), 177–181.
+
+# See Also
+[`TauchenProcess`](@ref), [`Rouwenhorst`](@ref), [`discretize_process`](@ref)
 """
 function Tauchen(rho::Real, sigma::Real, n::Int;
                  m::Real=3.0,
@@ -110,10 +182,21 @@ function Tauchen(; rho::Real=0.95, sigma::Real=0.2, n::Int=7,
 end
 
 """
-    PoissonJump{T} <: AbstractStochasticProcess
+    PoissonJump{T<:AbstractFloat} <: AbstractStochasticProcess
 
 Continuous-time Poisson jump idiosyncratic productivity process with discrete
 levels `states` and switching intensities `rates`.
+
+# Fields
+- `states::Vector{T}`: discrete productivity levels (at least 2 states).
+- `rates::Vector{T}`: finite non-negative Poisson switching intensities of the same length as `states`.
+
+# Constructors
+- `PoissonJump(states, rates)`: converts and validates state and intensity vectors.
+- `PoissonJump(; states=[0.1, 0.2], rates=[0.5, 0.5])`: keyword constructor with two-state defaults.
+
+# See Also
+[`AbstractStochasticProcess`](@ref), [`discretize_process`](@ref), [`ContinuousTimeAgentBlock`](@ref)
 """
 struct PoissonJump{T<:AbstractFloat} <: AbstractStochasticProcess
     states::Vector{T}
@@ -139,10 +222,21 @@ PoissonJump(; states::AbstractVector{<:Real}=[0.1, 0.2],
             rates::AbstractVector{<:Real}=[0.5, 0.5]) = PoissonJump(states, rates)
 
 """
-    DiscreteMarkov{T} <: AbstractStochasticProcess
+    DiscreteMarkov{T<:AbstractFloat} <: AbstractStochasticProcess
 
 Explicit finite-state discrete-time Markov chain with state levels `states`,
-row-stochastic `transition` matrix, and `stationary_dist`.
+row-stochastic `transition` matrix, and stationary distribution `stationary_dist`.
+
+# Fields
+- `states::Vector{T}`: non-empty vector of discrete state values of length `n`.
+- `transition::Matrix{T}`: `n × n` row-stochastic Markov transition matrix.
+- `stationary_dist::Vector{T}`: length-`n` stationary probability vector.
+
+# Constructors
+- `DiscreteMarkov(states, transition; stationary_dist=nothing)`: computes the stationary distribution by power iteration when `stationary_dist=nothing`.
+
+# See Also
+[`AbstractStochasticProcess`](@ref), [`RouwenhorstProcess`](@ref), [`discretize_process`](@ref)
 """
 struct DiscreteMarkov{T<:AbstractFloat} <: AbstractStochasticProcess
     states::Vector{T}
@@ -185,9 +279,22 @@ function DiscreteMarkov(states::AbstractVector{<:Real},
 end
 
 """
-    UniformProcess{T} <: AbstractStochasticProcess
+    UniformProcess{T<:AbstractFloat} <: AbstractStochasticProcess
+    UniformProcess(low::Real, high::Real; n::Int=5) -> UniformProcess
 
-I.i.d. uniform idiosyncratic draw on `[low, high]` (e.g., fixed adjustment costs).
+I.i.d. uniform idiosyncratic draw on `[low, high]` discretized on `n` equally
+weighted nodes (e.g., fixed adjustment costs in lumpy-investment models).
+
+# Fields
+- `low::T`: lower bound of the uniform support.
+- `high::T`: upper bound of the uniform support (`high >= low`).
+- `n::Int`: number of discrete quadrature nodes (`n >= 1`).
+
+# Keyword Arguments
+- `n::Int=5`: number of discrete quadrature nodes used by `UniformProcess(low, high; n=5)`.
+
+# See Also
+[`AbstractStochasticProcess`](@ref), [`discretize_process`](@ref), [`LumpyFirmAgentBlock`](@ref)
 """
 struct UniformProcess{T<:AbstractFloat} <: AbstractStochasticProcess
     low::T
@@ -234,7 +341,14 @@ end
 """
     DoubleExpGrid(n::Int) <: AbstractGrid
 
-Double-exponential grid clustering points near the lower bound.
+Double-exponential 1D state-space grid clustering nodes densely near the lower
+bound (e.g., near a borrowing constraint).
+
+# Fields
+- `n::Int`: number of grid points (`n >= 2`).
+
+# See Also
+[`AbstractGrid`](@ref), [`build_grid`](@ref), [`GeometricGrid`](@ref), [`PowerGrid`](@ref)
 """
 struct DoubleExpGrid <: AbstractGrid
     n::Int
@@ -247,7 +361,14 @@ end
 """
     GeometricGrid(n::Int) <: AbstractGrid
 
-Pivot-geometric grid concentrating resolution near the borrowing constraint.
+Pivot-geometric 1D state-space grid concentrating resolution near the lower
+bound while covering large upper tails.
+
+# Fields
+- `n::Int`: number of grid points (`n >= 2`).
+
+# See Also
+[`AbstractGrid`](@ref), [`build_grid`](@ref), [`DoubleExpGrid`](@ref), [`PowerGrid`](@ref)
 """
 struct GeometricGrid <: AbstractGrid
     n::Int
@@ -260,7 +381,13 @@ end
 """
     UniformGrid(n::Int) <: AbstractGrid
 
-Uniformly spaced state-space grid.
+Uniformly spaced 1D state-space discretization grid.
+
+# Fields
+- `n::Int`: number of grid points (`n >= 2`).
+
+# See Also
+[`AbstractGrid`](@ref), [`build_grid`](@ref), [`DoubleExpGrid`](@ref), [`PowerGrid`](@ref)
 """
 struct UniformGrid <: AbstractGrid
     n::Int
@@ -273,7 +400,15 @@ end
 """
     PowerGrid(n::Int, curvature::Float64=2.0) <: AbstractGrid
 
-Power-spaced grid ``a_i = \\underline{a} + (\\bar{a} - \\underline{a}) ((i-1)/(n-1))^p``.
+Power-spaced 1D state-space grid with nodes
+``a_i = \\underline{a} + (\\bar{a} - \\underline{a}) ((i - 1) / (n - 1))^p``.
+
+# Fields
+- `n::Int`: number of grid points (`n >= 2`).
+- `curvature::Float64`: positive grid-clustering exponent ``p > 0`` (`1.0` yields uniform spacing; larger values cluster points near ``\\underline{a}``).
+
+# See Also
+[`AbstractGrid`](@ref), [`build_grid`](@ref), [`DoubleExpGrid`](@ref), [`UniformGrid`](@ref)
 """
 struct PowerGrid <: AbstractGrid
     n::Int
@@ -289,7 +424,23 @@ end
     build_grid(g::AbstractGrid, lb::Real, ub::Real) -> Vector{Float64}
     build_grid(kind::Symbol, lb::Real, ub::Real, n::Int) -> Vector{Float64}
 
-Construct sorted 1D state grid nodes over `[lb, ub]`.
+Construct sorted 1D state-space grid nodes spanning `[lb, ub]`.
+
+# Arguments
+- `g::AbstractGrid`: concrete grid specification ([`DoubleExpGrid`](@ref), [`GeometricGrid`](@ref), [`UniformGrid`](@ref), [`PowerGrid`](@ref), or a user subtype).
+- `kind::Symbol`: shorthand grid kind (`:double_exp`, `:geometric`, `:linear`, `:uniform`, or `:power`) for the symbol-dispatch method.
+- `lb::Real`: lower grid endpoint.
+- `ub::Real`: upper grid endpoint.
+- `n::Int`: number of grid points (`n >= 2`) for the symbol-dispatch method.
+
+# Returns
+- `Vector{Float64}`: sorted vector of grid nodes starting at `lb` and ending at `ub`.
+
+# Throws
+- `ArgumentError`: if `kind` is not a recognized grid symbol or `n < 2`.
+
+# See Also
+[`AbstractGrid`](@ref), [`DoubleExpGrid`](@ref), [`GeometricGrid`](@ref), [`UniformGrid`](@ref), [`PowerGrid`](@ref)
 """
 function build_grid(g::UniformGrid, lb::Real, ub::Real)
     return collect(range(Float64(lb), Float64(ub); length=g.n))

@@ -17,6 +17,21 @@ Continuous-time HJB-KFE and overlapping-generations presets
 
 Continuous-time one-asset Aiyagari economy solved by implicit upwind HJB-KFE
 (Achdou et al. 2022), composed with the shared Cobb–Douglas production block.
+
+# Keyword Arguments
+- `alpha::Real=0.36`: capital share.
+- `rho::Real=0.05`: household discount rate.
+- `sigma::Real=2.0`: CRRA risk aversion.
+- `delta::Real=0.05`: capital depreciation rate.
+- `Z::Real=1.0`: steady-state aggregate TFP level.
+- `z::AbstractVector=[0.1, 0.2]`: two-state Poisson labor productivity levels.
+- `lambda::AbstractVector=[0.5, 0.5]`: two-state Poisson switching intensities.
+- `a_min::Real=0.0`: lower borrowing limit on wealth.
+- `a_max::Real=30.0`: upper bound of the wealth grid.
+- `I::Int=500`: number of wealth grid points.
+- `dt::Real=0.25`: time step used for continuous-time transition linearization.
+- `info::AbstractInformationStructure=FullInformation()`: household expectation / information-friction structure.
+- `block_only::Bool=false`: return only the [`ContinuousTimeAgentBlock`](@ref) instead of the composed [`Economy`](@ref).
 """
 function continuous_aiyagari(; alpha::Real=0.36, rho::Real=0.05, sigma::Real=2.0,
                              delta::Real=0.05, Z::Real=1.0,
@@ -64,6 +79,32 @@ end
 
 Continuous-time two-asset HANK economy (Kaplan, Moll & Violante 2018; Achdou et
 al. 2022) with liquid/illiquid wealth and kinked or quadratic adjustment costs.
+
+# Keyword Arguments
+- `sigma::Real=2.0`: CRRA risk aversion.
+- `rho::Real=0.06`: household discount rate.
+- `r_a::Real=0.05`: initial illiquid asset return.
+- `r_b::Real=0.02`: initial liquid asset return.
+- `chi::Real=2.0`: quadratic adjustment-cost scale (`cost === :quadratic`).
+- `w::Real=1.0`: initial wage rate.
+- `z::AbstractVector=[0.8, 1.2]`: two-state Poisson labor productivity levels.
+- `lambda::AbstractVector=[0.5, 0.5]`: two-state Poisson switching intensities.
+- `b_max::Real=20.0`: upper bound of the liquid asset grid.
+- `a_max::Real=20.0`: upper bound of the illiquid asset grid.
+- `Ib::Int=40`: number of liquid asset grid points.
+- `Ia::Int=40`: number of illiquid asset grid points.
+- `cost::Symbol=:kinked`: adjustment-cost specification (`:kinked` or `:quadratic`).
+- `chi0::Real=0.04383`: linear kinked adjustment-cost parameter.
+- `chi1::Real=0.48236`: convex kinked adjustment-cost scale parameter.
+- `chi2::Real=0.40176`: convex kinked adjustment-cost exponent parameter.
+- `a_kink::Real=0.0219`: illiquid-asset regularization offset in the kinked cost.
+- `alpha::Real=0.36`: capital share.
+- `delta::Real=0.05`: capital depreciation rate.
+- `Z::Real=1.0`: steady-state aggregate TFP level.
+- `B_supply::Real=1.0`: net supply of liquid government bonds.
+- `dt::Real=0.25`: time step used for continuous-time transition dynamics.
+- `info::AbstractInformationStructure=FullInformation()`: household information structure.
+- `block_only::Bool=false`: return only the [`ContinuousTimeAgentBlock`](@ref) instead of the composed [`Economy`](@ref).
 """
 function kmv_two_asset(; sigma::Real=2.0, rho::Real=0.06, r_a::Real=0.05,
                        r_b::Real=0.02, chi::Real=2.0, w::Real=1.0,
@@ -111,6 +152,16 @@ end
 Blanchard (1985) perpetual-youth overlapping-generations economy compiled
 natively onto the v2.0 `EquationBlock` / `Economy` IR, reproducing the exact
 stationary equilibrium and saddle-path eigenvalue of `BlanchardOLG`.
+
+# Keyword Arguments
+- `alpha::Real=0.36`: capital share in `(0, 1)`.
+- `beta::Real=0.96`: subjective discount factor in `(0, 1)`.
+- `delta::Real=0.08`: capital depreciation rate.
+- `gamma::Real=0.98`: per-period survival probability in `(0, 1]` (`1` gives the Ramsey limit).
+- `Z::Real=1.0`: steady-state TFP level.
+- `b::Real=0.0`: steady-state government debt stock.
+- `rho_z::Real=0.95`: AR(1) persistence of the log-TFP shock.
+- `sigma_z::Real=0.01`: standard deviation of the TFP innovation.
 """
 function blanchard_olg(; alpha::Real=0.36, beta::Real=0.96, delta::Real=0.08,
                        gamma::Real=0.98, Z::Real=1.0, b::Real=0.0,
@@ -155,6 +206,27 @@ end
 
 Finite-age Auerbach–Kotlikoff / İmrohoroğlu–İmrohoroğlu–Joines life-cycle OLG
 economy composed with the shared Cobb–Douglas production block.
+
+# Keyword Arguments
+- `J::Int=60`: maximum household lifespan in periods.
+- `J_retire::Int=45`: first retirement age.
+- `survival=0.99`: scalar or length-`J` survival probability vector.
+- `earnings=nothing`: optional length-`J` deterministic age-earnings profile (`nothing` uses the default hump profile).
+- `income=nothing`: optional [`IncomeProcess`](@ref) in levels (`nothing` uses `lifecycle_income(0.95, 0.2, 5)`).
+- `a_max::Real=60.0`: upper bound of the asset grid.
+- `n_a::Int=200`: number of asset grid points.
+- `beta::Real=0.97`: subjective discount factor.
+- `sigma::Real=2.0`: CRRA risk aversion.
+- `alpha::Real=0.36`: capital share.
+- `delta::Real=0.06`: capital depreciation rate.
+- `Z::Real=1.0`: steady-state TFP level.
+- `n_pop::Real=0.0`: population growth rate.
+- `replacement::Real=0.4`: pay-as-you-go pension replacement ratio.
+- `credit_limit::Real=0.0`: lower asset borrowing limit.
+- `annuities::Bool=true`: actuarially fair annuities (`true`) or lump-sum accidental bequest rebates (`false`).
+- `grid_type::Symbol=:double_exp`: asset grid spacing passed to [`HAGrid`](@ref).
+- `info::AbstractInformationStructure=FullInformation()`: household information structure.
+- `block_only::Bool=false`: return only the [`LifeCycleAgentBlock`](@ref) instead of the composed [`Economy`](@ref).
 """
 function lifecycle_olg(; J::Int=60, J_retire::Int=45, survival=0.99,
                        earnings=nothing, income=nothing, a_max::Real=60.0,

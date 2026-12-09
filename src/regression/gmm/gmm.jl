@@ -25,18 +25,33 @@ References:
 # GMM Types
 # =============================================================================
 
-"""Abstract supertype for GMM models."""
+"""
+    AbstractGMMModel <: StatsAPI.StatisticalModel
+
+Abstract supertype for Generalized Method of Moments (GMM) and Simulated Method of
+Moments (SMM) estimation results.
+
+# See Also
+[`GMMModel`](@ref), [`SMMModel`](@ref), [`estimate_gmm`](@ref)
+"""
 abstract type AbstractGMMModel <: StatsAPI.StatisticalModel end
 
 """
-    GMMWeighting{T} <: Any
+    GMMWeighting{T<:AbstractFloat}
+    GMMWeighting(; method=:two_step, max_iter=100, tol=default_abstol(Float64))
 
-GMM weighting matrix specification.
+GMM weighting matrix specification controlling one-step, two-step, iterated, or
+continuously updated (CUE) estimation.
 
-Fields:
-- method: Weighting method (:identity, :optimal, :two_step, :iterated, :cue)
-- max_iter: Maximum iterations for iterated/CUE GMM
-- tol: Convergence tolerance
+# Fields
+- `method::Symbol`: weighting method (`:identity`, `:optimal`, `:two_step`, `:iterated`, or `:cue`).
+- `max_iter::Int`: maximum iterations for iterated or CUE GMM.
+- `tol::T`: convergence tolerance.
+
+# Keyword Arguments
+- `method::Symbol=:two_step`: weighting method for the convenience constructor.
+- `max_iter::Int=100`: maximum iteration count (`>= 1`).
+- `tol::Real=default_abstol(Float64)`: positive convergence tolerance.
 """
 struct GMMWeighting{T<:AbstractFloat}
     method::Symbol
@@ -58,27 +73,25 @@ GMMWeighting(; method::Symbol=:two_step, max_iter::Int=100, tol::Real=default_ab
     GMMWeighting{Float64}(method, max_iter, Float64(tol))
 
 """
-    GMMModel{T} <: AbstractGMMModel
+    GMMModel{T<:AbstractFloat} <: AbstractGMMModel
 
-Generalized Method of Moments estimator.
+Generalized Method of Moments estimation result minimizing ``g(\\theta)' W g(\\theta)``
+where ``g(\\theta) = \\frac{1}{n} \\sum_{i=1}^n g_i(\\theta)``.
 
-Minimizes: g(θ)'W g(θ) where g(θ) = (1/n) Σᵢ gᵢ(θ)
-
-Fields:
-- theta: Parameter estimates
-- vcov: Asymptotic covariance matrix
-- n_moments: Number of moment conditions
-- n_params: Number of parameters
-- n_obs: Number of observations
-- weighting: Weighting specification
-- W: Final weighting matrix
-- g_bar: Sample moment vector at solution
-- J_stat: Hansen's J-test statistic
-- J_pvalue: p-value for J-test
-- converged: Convergence flag
-- iterations: Number of iterations
-- first_stage_F: Minimum excluded-instrument partial first-stage F when
-  `X`/`Z` were supplied to `estimate_gmm` (IV-GMM); `NaN` otherwise
+# Fields
+- `theta::Vector{T}`: estimated parameter vector.
+- `vcov::Matrix{T}`: asymptotic covariance matrix of `theta`.
+- `n_moments::Int`: number of moment conditions.
+- `n_params::Int`: number of estimated parameters.
+- `n_obs::Int`: number of observations.
+- `weighting::GMMWeighting{T}`: weighting matrix specification.
+- `W::Matrix{T}`: final weighting matrix.
+- `g_bar::Vector{T}`: sample mean moment vector evaluated at `theta`.
+- `J_stat::T`: Hansen overidentification J-test statistic.
+- `J_pvalue::T`: p-value for Hansen's J-test.
+- `converged::Bool`: optimizer convergence indicator.
+- `iterations::Int`: number of iterations completed.
+- `first_stage_F::T`: minimum excluded-instrument partial first-stage F-statistic when `X` and `Z` are supplied to [`estimate_gmm`](@ref); `NaN` otherwise.
 """
 struct GMMModel{T<:AbstractFloat} <: AbstractGMMModel
     theta::Vector{T}
@@ -190,15 +203,18 @@ end
 """
     numerical_gradient(f::Function, x::AbstractVector{T}; step::T=T(1e-7)) -> Matrix{T}
 
-Compute numerical gradient (Jacobian) of function f at point x using central differences.
+Compute the numerical Jacobian of vector-valued function `f` at `x` using central finite
+differences.
 
-Arguments:
-- f: Function that takes vector x and returns vector (moment conditions)
-- x: Point at which to evaluate gradient
-- step: Step size for finite differences
+# Arguments
+- `f::Function`: function mapping parameter vector `x` to a moment vector.
+- `x::AbstractVector{T}`: evaluation point.
 
-Returns:
-- Jacobian matrix (n_moments × n_params)
+# Keyword Arguments
+- `step::T=T(1e-7)`: central finite-difference step size.
+
+# Returns
+- `Matrix{T}`: ``n_{\\text{moments}} \\times n_{\\text{params}}`` Jacobian matrix.
 """
 function numerical_gradient(f::Function, x::AbstractVector{T}; step::T=T(1e-7)) where {T<:AbstractFloat}
     n = length(x)
@@ -254,7 +270,15 @@ end
 """
     identity_weighting(n_moments::Int, ::Type{T}=Float64) -> Matrix{T}
 
-Identity weighting matrix (one-step GMM).
+Construct an ``n_{\\text{moments}} \\times n_{\\text{moments}}`` identity weighting matrix
+for one-step GMM estimation.
+
+# Arguments
+- `n_moments::Int`: number of moment conditions.
+- `T::Type{<:AbstractFloat}=Float64`: element floating-point type.
+
+# Returns
+- `Matrix{T}`: identity matrix of size `(n_moments, n_moments)`.
 """
 function identity_weighting(n_moments::Int, ::Type{T}=Float64) where {T<:AbstractFloat}
     Matrix{T}(I, n_moments, n_moments)
@@ -264,20 +288,21 @@ end
     optimal_weighting_matrix(moment_fn::Function, theta::AbstractVector{T}, data;
                              hac::Bool=true, bandwidth::Int=0) -> Matrix{T}
 
-Compute optimal GMM weighting matrix: W = inv(Var(g)).
+Compute the optimal GMM weighting matrix ``W = \\hat{\\Omega}^{-1}`` from demeaned
+per-observation moment conditions, using Newey–West HAC covariance when `hac=true`
+and i.i.d. sample covariance otherwise.
 
-For i.i.d. data: W = inv((1/n) Σᵢ gᵢ gᵢ')
-For time series: Uses HAC estimation with Newey-West kernel.
+# Arguments
+- `moment_fn::Function`: moment function `(theta, data) -> Matrix` of size ``n \\times q``.
+- `theta::AbstractVector{T}`: current parameter vector.
+- `data`: data object passed to `moment_fn`.
 
-Arguments:
-- moment_fn: Moment function
-- theta: Current parameter estimate
-- data: Data
-- hac: Use HAC correction for serial correlation
-- bandwidth: HAC bandwidth (0 = automatic)
+# Keyword Arguments
+- `hac::Bool=true`: apply Bartlett-kernel HAC covariance estimation for serial correlation.
+- `bandwidth::Int=0`: HAC lag truncation bandwidth (`0` selects Andrews automatic bandwidth).
 
-Returns:
-- Optimal weighting matrix (q × q)
+# Returns
+- `Matrix{T}`: ``q \\times q`` symmetric positive-definite optimal weighting matrix.
 """
 function optimal_weighting_matrix(moment_fn::Function, theta::AbstractVector{T}, data;
                                   hac::Bool=true, bandwidth::Int=0) where {T<:AbstractFloat}
@@ -472,34 +497,31 @@ end
 """
     estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
                  weighting::Symbol=:two_step, max_iter::Int=100,
-                 tol::T=T(1e-8), hac::Bool=true, bandwidth::Int=0,
+                 tol::Real=default_abstol(T), hac::Bool=true, bandwidth::Int=0,
                  bounds::Union{Nothing,ParameterTransform}=nothing,
                  X=nothing, Z=nothing, endogenous=nothing) -> GMMModel{T}
 
-Estimate parameters via Generalized Method of Moments.
+Estimate parameters via Generalized Method of Moments, minimizing
+``Q(\\theta) = g(\\theta)' W g(\\theta)`` where ``g(\\theta) = \\frac{1}{n} \\sum_{i=1}^n g_i(\\theta)``.
 
-Minimizes: Q(θ) = g(θ)'W g(θ) where g(θ) = (1/n) Σᵢ gᵢ(θ)
+# Arguments
+- `moment_fn::Function`: function `(theta, data) -> Matrix` returning ``n \\times q`` moment contributions.
+- `theta0::AbstractVector{T}`: initial parameter vector.
+- `data`: data passed to `moment_fn`.
 
-Arguments:
-- moment_fn: Function (theta, data) -> Matrix of moment conditions (n × q)
-- theta0: Initial parameter guess
-- data: Data passed to moment function
-- weighting: Weighting method (:identity, :optimal, :two_step, :iterated, :cue)
-- max_iter: Maximum iterations for optimization and/or iterated GMM
-- tol: Convergence tolerance
-- hac: Use HAC correction for optimal weighting
-- bandwidth: HAC bandwidth (0 = automatic)
-- bounds: Parameter bounds via `ParameterTransform` (default: nothing = unconstrained).
-  When provided, optimization is performed in unconstrained space via bijective transforms,
-  and standard errors are corrected via the delta method.
-- X, Z: Optional IV design (`n × k` regressors, `n × m` instruments). When both
-  are supplied, `first_stage_F` is the minimum excluded-instrument partial F
-  (Stock & Yogo 2005) and is printed by `report` / `gmm_summary`.
-- endogenous: Column indices of `X` treated as endogenous (default: every
-  non-constant column).
+# Keyword Arguments
+- `weighting::Symbol=:two_step`: weighting method (`:identity`, `:optimal`, `:two_step`, `:iterated`, or `:cue`).
+- `max_iter::Int=100`: maximum iterations for optimization and iterated GMM updates.
+- `tol::Real=default_abstol(T)`: convergence tolerance.
+- `hac::Bool=true`: use HAC covariance estimation for the optimal weighting matrix.
+- `bandwidth::Int=0`: HAC bandwidth (`0` selects Andrews automatic bandwidth).
+- `bounds::Union{Nothing,ParameterTransform}=nothing`: optional parameter bounds via [`ParameterTransform`](@ref); optimization runs in unconstrained space with delta-method standard errors.
+- `X=nothing`: optional ``n \\times k`` regressor matrix for Stock–Yogo first-stage F diagnostics.
+- `Z=nothing`: optional ``n \\times m`` instrument matrix paired with `X` for first-stage F diagnostics.
+- `endogenous=nothing`: column indices of `X` treated as endogenous (defaults to all non-constant columns).
 
-Returns:
-- GMMModel with estimates, covariance, and J-test results
+# Returns
+- `GMMModel{T}`: estimation result with parameter estimates, asymptotic covariance, and Hansen J-test statistics.
 """
 function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
                       weighting::Symbol=:two_step, max_iter::Int=100,
@@ -772,7 +794,14 @@ end
 """
     gmm_summary(model::GMMModel{T}) -> NamedTuple
 
-Summary statistics for GMM estimation.
+Compute parameter standard errors, z-statistics, two-sided p-values, and Hansen J-test
+diagnostics from an estimated [`GMMModel`](@ref).
+
+# Arguments
+- `model::GMMModel{T}`: estimated GMM model.
+
+# Returns
+- `NamedTuple`: `(theta, se, t_stats, p_values, n_moments, n_params, n_obs, weighting, converged, iterations, j_test, first_stage_F)`.
 """
 function gmm_summary(model::GMMModel{T}) where {T<:AbstractFloat}
     se = sqrt.(diag(model.vcov))

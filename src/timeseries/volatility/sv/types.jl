@@ -133,6 +133,20 @@ function Base.show(io::IO, m::SVModel{T}; conf_level::Real=DEFAULT_CI_MACRO) whe
     _manifest_footer(io, m.manifest)
 end
 
+"""
+    report([io::IO,] m::SVModel; conf_level=DEFAULT_CI_MACRO, repro=false)
+
+Print a posterior summary table for a fitted [`SVModel`](@ref), including model
+specification, persistence, unconditional variance, and posterior parameter quantiles.
+
+# Arguments
+- `io::IO`: Optional output stream (defaults to `stdout`).
+- `m::SVModel`: Fitted stochastic volatility model.
+
+# Keyword Arguments
+- `conf_level::Real=DEFAULT_CI_MACRO`: Credible interval coverage level (default `0.68`).
+- `repro::Bool=false`: Include reproducibility manifest footer when `true`.
+"""
 report(io::IO, m::SVModel; conf_level::Real=DEFAULT_CI_MACRO, repro::Bool=false) =
     (show(IOContext(io, :repro => repro), m; conf_level=conf_level); nothing)
 report(m::SVModel; conf_level::Real=DEFAULT_CI_MACRO, repro::Bool=false) =

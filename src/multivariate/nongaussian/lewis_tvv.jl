@@ -30,7 +30,7 @@ References:
 
 Result from Lewis (2021) TVV-ID estimation.
 
-Fields:
+# Fields
 - `B0::Matrix{T}` — structural impact matrix (n × n)
 - `Q::Matrix{T}` — rotation matrix (`B₀ = L Q`)
 - `theta::Vector{T}` — Givens angles
@@ -171,13 +171,11 @@ end
 # =============================================================================
 
 """
-    identify_lewis_tvv(model::VARModel; K=5, lags=1:K, weighting=:two_step,
-                       hac=true, bandwidth=0, n_starts=10, max_iter=100,
-                       tol=1e-8, rng=Random.default_rng()) -> LewisTVVResult
-
-`J_pvalue` is `NaN` under `weighting=:one_step`: identity weighting is
-inefficient, so Hansen's χ² limit fails and the GMM kernel reports no
-p-value (same convention as `estimate_gmm`).
+    identify_lewis_tvv(model::VARModel; K::Int=5, lags=collect(1:K),
+                       weighting::Symbol=:two_step, hac::Bool=true,
+                       bandwidth::Int=0, n_starts::Int=10, max_iter::Int=100,
+                       tol::T=default_abstol(T), rng::AbstractRNG=Random.default_rng(),
+                       seed::Union{Integer,Nothing}=nothing) -> LewisTVVResult
 
 Identify `B₀ = L Q(θ)` from time-varying volatility (Lewis 2021) without
 assuming any variance law.
@@ -189,11 +187,27 @@ estimated through the `estimate_gmm` kernel (`:one_step` → identity weighting,
 so estimation multi-starts (`n_starts`, first start at `θ = 0`) and keeps the
 lowest J-statistic. `lags` overrides `K` when given explicitly.
 
+`J_pvalue` is `NaN` under `weighting=:one_step`: identity weighting is
+inefficient, so Hansen's χ² limit fails and the GMM kernel reports no
+p-value (same convention as `estimate_gmm`).
+
 `weak_id` is true when squared whitened residuals show no serial dependence at
 the requested lags — the estimate is then untrustworthy (proportional or
 homoskedastic variances carry no identifying information). This flag, not
 `converged` (which reports optimizer convergence only), is the identification
 check. Always inspect it.
+
+# Keyword Arguments
+- `K::Int=5`: default maximum autocovariance lag when `lags` is not provided explicitly.
+- `lags::AbstractVector{<:Integer}=collect(1:K)`: non-negative lags included in the TVV moment block.
+- `weighting::Symbol=:two_step`: GMM weighting scheme (`:one_step`, `:two_step`, or `:cue`).
+- `hac::Bool=true`: use Newey–West HAC weighting matrix in GMM estimation.
+- `bandwidth::Int=0`: HAC truncation lag (`0` selects automatic bandwidth).
+- `n_starts::Int=10`: number of Givens-angle multi-start initializations.
+- `max_iter::Int=100`: maximum GMM optimization iterations per start.
+- `tol::T=default_abstol(T)`: convergence tolerance for the GMM optimizer.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for multi-start initialization.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
 
 # Examples
 ```julia

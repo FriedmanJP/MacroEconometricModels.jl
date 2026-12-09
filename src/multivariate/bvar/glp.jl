@@ -203,13 +203,13 @@ points because the marginal-likelihood surface is not concave in the hyperparame
 `converged` is `true` only when the optimizer converged **and** no hyperparameter sits on a
 bound.
 
-# Keywords
-- `decay::Real=0.5` / `omega::Real=1.0` — held fixed (GLP fix the lag decay rather than
-  estimate it); pass different values to shift them
-- `starts::Int=4` — dispersed restarts of the optimizer
-- `max_iter::Int=500` — iterations per restart
-- `f_reltol::Real=1e-8` — relative objective tolerance
-- `verbose::Bool=true` — warn on non-convergence
+# Keyword Arguments
+- `decay::Real=0.5`: Lag decay exponent held fixed during GLP optimization.
+- `omega::Real=1.0`: Cross-variable shrinkage scaling held fixed during GLP optimization.
+- `starts::Int=4`: Dispersed restarts of the optimizer.
+- `max_iter::Int=500`: Iterations per restart.
+- `f_reltol::Real=1e-8`: Relative objective tolerance.
+- `verbose::Bool=true`: Warn on non-convergence.
 
 # Returns
 [`GLPHyperparameters`](@ref).

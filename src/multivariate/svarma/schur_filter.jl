@@ -281,7 +281,12 @@ where:
 - `C` is the ``n \\times n`` structural impact matrix
 - `\\lambda_j` are the eigenvalues of the MA companion matrix ``F_{\\text{ma}}``
 
-Returns a `NamedTuple` `(shocks, errors, residuals, log_jacobian, log_det_C, log_det_T22, eigenvalues, n_fundamental, n_nonfundamental)`.
+# Keyword Arguments
+- `mu=nothing`: optional length-`n` intercept vector for the 4-argument `(Y, Phi, Theta, C)` method (defaults to zeros).
+- `tol::Real=1e-8`: tolerance for detecting eigenvalues on or near the unit circle in the real Schur decomposition.
+
+# Returns
+- `NamedTuple`: `(shocks, errors, residuals, log_jacobian, log_det_C, log_det_T22, eigenvalues, n_fundamental, n_nonfundamental)`.
 """
 function ssvarma_filter_shocks(U::AbstractMatrix, Theta, C::AbstractMatrix; tol::Real=1e-8)
     n = size(U, 2)

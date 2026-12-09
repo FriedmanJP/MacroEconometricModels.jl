@@ -30,7 +30,17 @@ References:
 # Abstract Types
 # =============================================================================
 
-"""Abstract supertype for covariance estimators."""
+"""
+    AbstractCovarianceEstimator
+
+Abstract supertype for robust regression covariance matrix estimators.
+
+Concrete subtypes configure heteroskedasticity-consistent, autocorrelation-robust (HAC),
+and spatial-panel covariance computations dispatched through [`robust_vcov`](@ref).
+
+# See Also
+[`NeweyWestEstimator`](@ref), [`WhiteEstimator`](@ref), [`DriscollKraayEstimator`](@ref), [`robust_vcov`](@ref)
+"""
 abstract type AbstractCovarianceEstimator end
 
 # =============================================================================
@@ -40,12 +50,18 @@ abstract type AbstractCovarianceEstimator end
 """
     NeweyWestEstimator <: AbstractCovarianceEstimator
 
-Newey-West HAC covariance estimator configuration.
+Newey–West HAC covariance estimator configuration.
 
-Fields:
-- `bandwidth::Int`: Truncation lag (0 = automatic via Andrews 1991 plug-in)
-- `kernel::Symbol`: Kernel function (`:bartlett`, `:parzen`, `:quadratic_spectral`, `:tukey_hanning`)
-- `prewhiten::Bool`: Use Andrews–Monahan (1992) AR(1)/VAR(1) prewhitening
+# Fields
+- `bandwidth::Int`: truncation lag (`0` selects the automatic Andrews 1991 plug-in bandwidth).
+- `kernel::Symbol`: kernel function (`:bartlett`, `:parzen`, `:quadratic_spectral`, or `:tukey_hanning`).
+- `prewhiten::Bool`: whether to apply Andrews–Monahan (1992) AR(1)/VAR(1) prewhitening.
+
+# Constructors
+- `NeweyWestEstimator(; bandwidth::Int=0, kernel::Symbol=:bartlett, prewhiten::Bool=false)`
+
+# See Also
+[`newey_west`](@ref), [`robust_vcov`](@ref), [`AbstractCovarianceEstimator`](@ref)
 """
 struct NeweyWestEstimator <: AbstractCovarianceEstimator
     bandwidth::Int
@@ -77,11 +93,17 @@ NeweyWestEstimator(bandwidth::Int, kernel::Symbol; prewhiten::Bool=false) =
 """
     WhiteEstimator <: AbstractCovarianceEstimator
 
-White heteroscedasticity-robust covariance estimator (`:hc0`, `:hc1`, `:hc2`, `:hc3`).
-Does not correct for serial correlation.
+White heteroskedasticity-consistent covariance estimator configuration (`:hc0`, `:hc1`,
+`:hc2`, or `:hc3`). Does not adjust for serial correlation.
 
-Fields:
-- `variant::Symbol`: Heteroscedasticity-consistent variant (`:hc0`, `:hc1`, `:hc2`, `:hc3`; default `:hc0`).
+# Fields
+- `variant::Symbol`: heteroskedasticity-consistent weighting variant (`:hc0`, `:hc1`, `:hc2`, or `:hc3`; default `:hc0`).
+
+# Constructors
+- `WhiteEstimator(; variant::Symbol=:hc0)`
+
+# See Also
+[`white_vcov`](@ref), [`robust_vcov`](@ref), [`AbstractCovarianceEstimator`](@ref)
 """
 struct WhiteEstimator <: AbstractCovarianceEstimator
     variant::Symbol
@@ -98,11 +120,18 @@ WhiteEstimator(; variant::Symbol=:hc0) = WhiteEstimator(variant)
 """
     DriscollKraayEstimator <: AbstractCovarianceEstimator
 
-Driscoll-Kraay standard errors for panel data with cross-sectional dependence.
+Driscoll–Kraay covariance estimator configuration for panel data with cross-sectional and
+temporal dependence.
 
-Fields:
-- `bandwidth::Int`: Truncation lag (0 = automatic via Andrews 1991 plug-in)
-- `kernel::Symbol`: Kernel function (`:bartlett`, `:parzen`, `:quadratic_spectral`, `:tukey_hanning`)
+# Fields
+- `bandwidth::Int`: truncation lag (`0` selects the automatic Andrews 1991 plug-in bandwidth).
+- `kernel::Symbol`: kernel function (`:bartlett`, `:parzen`, `:quadratic_spectral`, or `:tukey_hanning`).
+
+# Constructors
+- `DriscollKraayEstimator(; bandwidth::Int=0, kernel::Symbol=:bartlett)`
+
+# See Also
+[`driscoll_kraay`](@ref), [`robust_vcov`](@ref), [`AbstractCovarianceEstimator`](@ref)
 """
 struct DriscollKraayEstimator <: AbstractCovarianceEstimator
     bandwidth::Int
@@ -309,21 +338,28 @@ end
     optimal_bandwidth_nw94(U::AbstractVecOrMat{T}; kernel::Symbol=:bartlett,
                            prewhiten::Bool=false) -> Int
 
-Newey & West (1994) automatic bandwidth selection (the data-dependent nonparametric
-plug-in, distinct from the Andrews (1991) parametric AR(1) plug-in in
-`optimal_bandwidth_andrews`). Multivariate input is aggregated to a scalar series by equal
-weights `h_t = Σᵢ Uₜᵢ` (the `sandwich::bwNeweyWest` convention with unit weights).
+Compute the Newey & West (1994) data-dependent nonparametric plug-in bandwidth for HAC
+estimation (distinct from the parametric AR(1) plug-in in [`optimal_bandwidth_andrews`](@ref)).
 
-Procedure: a pilot lag `n = ⌊c·(T/100)^{mrate}⌋` (c = 4, or 3 when `prewhiten=true`), the
-weighted autocovariance sums `s0 = g_0 + 2*sum(sigma_j)`, `sq = 2*sum(j^q * sigma_j)`, then
+Multivariate inputs are aggregated to a scalar series by equal weights
+``h_t = \\sum_i U_{ti}``. Uses a pilot lag ``n = \\lfloor c (T/100)^{m} \\rfloor``
+(``c = 4``, or ``3`` when `prewhiten=true`), weighted autocovariance sums
+``s^{(0)} = \\gamma_0 + 2 \\sum_j \\sigma_j`` and
+``s^{(q)} = 2 \\sum_j j^q \\sigma_j``, and kernel-specific constants
+``b = \\gamma ((s^{(q)} / s^{(0)})^2 T)^{1/(2q+1)}`` rounded to an integer truncation lag.
 
-    b = γ · ((s^{(q)}/s^{(0)})² · T)^{1/(2q+1)}
+# Arguments
+- `U::AbstractVecOrMat{T}`: vector or `T × k` matrix of score or residual series.
 
-with kernel-specific `(γ, q, mrate)`: Bartlett `(1.1447, 1, 2/9)`, Parzen `(2.6614, 2, 4/25)`,
-quadratic-spectral `(1.3221, 2, 2/25)`, Tukey–Hanning `(1.7462, 2, 1/5)`. Returned rounded to
-an integer truncation lag for use with `kernel_weight`.
+# Keyword Arguments
+- `kernel::Symbol=:bartlett`: kernel weighting scheme (`:bartlett`, `:parzen`, `:quadratic_spectral`/`:qs`, or `:tukey_hanning`).
+- `prewhiten::Bool=false`: whether `U` has been VAR(1)-prewhitened (adjusts the pilot lag constant from `4` to `3`).
 
-Reference: Newey, W.K. and West, K.D. (1994), *Review of Economic Studies* 61(4):631–653.
+# Returns
+- `Int`: non-negative integer truncation lag for use with [`lrvar`](@ref).
+
+# References
+- Newey, W. K., & West, K. D. (1994). Automatic Lag Selection in Covariance Matrix Estimation. *Review of Economic Studies*, 61(4), 631–653.
 """
 function optimal_bandwidth_nw94(U::AbstractMatrix{T}; kernel::Symbol=:bartlett,
                                 prewhiten::Bool=false) where {T<:AbstractFloat}
@@ -712,7 +748,20 @@ end
     robust_vcov(X::AbstractMatrix{T}, residuals::AbstractVecOrMat{T},
                 estimator::AbstractCovarianceEstimator) -> Matrix{T}
 
-Dispatch to appropriate covariance estimator based on estimator type.
+Compute a robust parameter covariance matrix by dispatching on the concrete
+[`AbstractCovarianceEstimator`](@ref) configuration.
+
+# Arguments
+- `X::AbstractMatrix{T}`: `T × k` regression design matrix.
+- `residuals::AbstractVecOrMat{T}`: length-`T` residual vector or `T × m` multivariate residual matrix.
+- `estimator::AbstractCovarianceEstimator`: estimator specification (`NeweyWestEstimator`,
+  `WhiteEstimator`, or `DriscollKraayEstimator`).
+
+# Returns
+- `Matrix{T}`: estimated parameter covariance matrix.
+
+# See Also
+[`newey_west`](@ref), [`white_vcov`](@ref), [`driscoll_kraay`](@ref), [`AbstractCovarianceEstimator`](@ref)
 """
 function robust_vcov(X::AbstractMatrix{T}, residuals::AbstractVector{T},
                      estimator::NeweyWestEstimator) where {T<:AbstractFloat}
@@ -758,7 +807,7 @@ Pre-compute (X'X)^{-1} for use with covariance estimators.
 When calling `newey_west`, `white_vcov`, or `driscoll_kraay` multiple times with
 the same design matrix X, pre-computing XtX_inv avoids redundant matrix inversions.
 
-# Example
+# Examples
 ```julia
 X = randn(100, 5)
 XtX_inv = precompute_XtX_inv(X)
@@ -794,7 +843,7 @@ const _COV_REGISTRY = Dict{Symbol, Type}(
 
 Register a custom covariance estimator type for use in LP and other estimators.
 
-# Example
+# Examples
 ```julia
 struct MyCovEstimator <: AbstractCovarianceEstimator end
 register_cov_estimator!(:my_cov, MyCovEstimator)

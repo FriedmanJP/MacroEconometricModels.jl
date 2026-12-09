@@ -67,9 +67,19 @@ end
     estimate_lp_gmm(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
                     lags::Int=4, weighting::Symbol=:two_step) -> Vector{GMMModel{T}}
 
-Estimate Local Projection via GMM.
+Estimate horizon-by-horizon Local Projections via Generalized Method of Moments (GMM).
 
-Returns a GMMModel for each horizon.
+# Arguments
+- `Y::AbstractMatrix{T}`: `T_obs × n` multivariate time-series matrix.
+- `shock_var::Int`: Column index of the shock variable in `Y`.
+- `horizon::Int`: Maximum impulse response horizon (`h = 0, ..., horizon`).
+
+# Keyword Arguments
+- `lags::Int=4`: Number of control lags included in the orthogonality conditions.
+- `weighting::Symbol=:two_step`: GMM weighting matrix scheme passed to [`estimate_gmm`](@ref) (e.g., `:two_step`, `:iterated`, or `:identity`).
+
+# Returns
+- `Vector{GMMModel{T}}`: Vector of length `horizon + 1` containing one estimated [`GMMModel`](@ref) per horizon.
 """
 function estimate_lp_gmm(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
                          lags::Int=4, weighting::Symbol=:two_step) where {T<:AbstractFloat}

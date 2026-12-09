@@ -35,7 +35,23 @@ Implements:
     RIDiscreteChoiceSolution{T<:AbstractFloat}
 
 Solution to the Matějka–McKay (2015) / Caplin–Dean–Leahy (2019) discrete-choice
-Rational Inattention problem for a `J × S` payoff matrix `U` and prior `μ ∈ Δ^{S-1}`.
+Rational Inattention problem for a ``J \\times S`` payoff matrix `U` and prior
+``\\mu \\in \\Delta^{S-1}``.
+
+# Fields
+- `payoffs::Matrix{T}`: ``J \\times S`` state-contingent payoff matrix.
+- `prior::Vector{T}`: length-``S`` prior state probability vector.
+- `cond_probs::Matrix{T}`: ``J \\times S`` optimal state-conditional choice probabilities ``P(a = j \\mid s)``.
+- `uncond_probs::Vector{T}`: length-``J`` unconditional choice probabilities ``P(a = j)``.
+- `consideration_set::Vector{Int}`: indices of actively chosen alternatives (positive unconditional probability).
+- `kkt_multipliers::Vector{T}`: length-``J`` KKT optimality multipliers.
+- `omega::T`: marginal attention shadow cost (in nats).
+- `mutual_info_bits::T`: mutual information ``I(A; S)`` in bits.
+- `mutual_info_nats::T`: mutual information ``I(A; S)`` in nats.
+- `expected_utility::T`: gross expected payoff under the optimal choice rule.
+- `net_welfare::T`: net expected welfare ``\\mathbb{E}[u] - \\omega I(A; S)``.
+- `converged::Bool`: Blahut–Arimoto convergence flag.
+- `iterations::Int`: number of solver iterations completed.
 """
 struct RIDiscreteChoiceSolution{T<:AbstractFloat}
     payoffs::Matrix{T}
@@ -58,6 +74,13 @@ end
 
 Diagnostic comparing base-menu and expanded-menu RI discrete-choice solutions
 to quantify violations of Independence of Irrelevant Alternatives (IIA).
+
+# Fields
+- `base_solution::RIDiscreteChoiceSolution{T}`: optimal RI solution on the base ``J``-alternative menu.
+- `expanded_solution::RIDiscreteChoiceSolution{T}`: optimal RI solution after adding the new alternative.
+- `uncond_odds_ratio_shift::Matrix{T}`: ``J \\times J`` matrix of unconditional odds-ratio changes among base alternatives.
+- `cond_odds_ratio_max_diff::T`: maximum absolute shift in state-conditional odds ratios across states and pairs.
+- `max_iia_violation::T`: overall maximum IIA violation magnitude.
 """
 struct RIIIADiagnostic{T<:AbstractFloat}
     base_solution::RIDiscreteChoiceSolution{T}
@@ -72,6 +95,31 @@ end
 
 Econometric Rational Inattention discrete-choice model estimated by maximum
 likelihood across `M` choice environments.
+
+# Fields
+- `choices::Vector{Int}`: observed alternative indices in `1:J`.
+- `menu_attributes::Array{T,4}`: ``J \\times S \\times K \\times M`` array of state-contingent alternative attributes.
+- `base_payoff::Union{Nothing,Array{T,3}}`: optional known ``J \\times S \\times M`` base payoff tensor.
+- `normalize::Symbol`: scale normalization (`:none`, `:omega_one`, or `:first_coef`).
+- `env_id::Vector{Int}`: environment index in `1:M` for each observation.
+- `state_id::Union{Nothing,Vector{Int}}`: optional observed state index in `1:S` per observation.
+- `priors::Matrix{T}`: ``S \\times M`` matrix of environment state priors.
+- `beta::Vector{T}`: estimated preference parameter vector of length `K`.
+- `omega::T`: estimated attention shadow cost (in nats).
+- `vcov_mat::Matrix{T}`: asymptotic covariance matrix of free parameters.
+- `solutions::Vector{RIDiscreteChoiceSolution{T}}`: environment-level RI choice solutions at the MLE.
+- `loglik::T`: maximized RI logit log-likelihood.
+- `loglik_mnl::T`: nested standard multinomial logit log-likelihood benchmark.
+- `lr_vs_mnl::T`: likelihood-ratio statistic comparing RI logit against MNL.
+- `lr_pval::T`: p-value of `lr_vs_mnl`.
+- `aic::T`: Akaike Information Criterion.
+- `bic::T`: Bayesian Information Criterion.
+- `pseudo_r2::T`: McFadden pseudo-``R^2``.
+- `cov_type::Symbol`: covariance estimator (`:hessian`, `:sandwich`, or `:robust`).
+- `varnames::Vector{String}`: attribute names.
+- `converged::Bool`: optimizer convergence flag.
+- `iterations::Int`: optimizer iterations completed.
+- `n_obs::Int`: total number of choice observations.
 """
 struct RILogitModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     choices::Vector{Int}
@@ -773,8 +821,16 @@ Caplin, Dean & Leahy 2019) given `J × S` payoff matrix `U` and prior `mu`.
 
 Accepts a [`Shannon`](@ref) channel directly or mutually exclusive `omega` / `capacity`
 keywords (including boundary values `0.0` and `Inf`), with consistent `:bits`/`:nats`
-unit conversion on both capacity and cost (`ω_bit = ω_nat * ln 2`) and internal
-`Float32 -> Float64` promotion.
+unit conversion on both capacity and cost (``\\omega_{\\text{bit}} = \\omega_{\\text{nat}} \\ln 2``)
+and internal `Float32 -> Float64` promotion.
+
+# Keyword Arguments
+- `channel::Union{Nothing,Shannon}=nothing`: optional [`Shannon`](@ref) channel specification (mutually exclusive with `omega` and `capacity`).
+- `omega=nothing`: marginal information shadow cost (mutually exclusive with `channel` and `capacity`).
+- `capacity=nothing`: Shannon mutual-information capacity constraint (mutually exclusive with `channel` and `omega`).
+- `units::Union{Nothing,Symbol}=nothing`: information units (`:bits` or `:nats`; defaults to `channel.units`, `:nats` for `omega`, or `:bits` for `capacity`).
+- `tol::Real=1e-12`: Blahut–Arimoto convergence tolerance.
+- `max_iter::Int=5000`: maximum Blahut–Arimoto iterations.
 """
 function solve_ri_discrete(U::AbstractMatrix, mu::AbstractVector;
                            channel::Union{Nothing,Shannon}=nothing,
@@ -906,6 +962,13 @@ solve_ri_discrete(U::AbstractMatrix, mu::AbstractVector, ch::Shannon;
 Diagnose violations of Independence of Irrelevant Alternatives (IIA) in
 Rational Inattention discrete choice when adding a new alternative with
 state-contingent payoffs `new_option_payoffs` (Matějka & McKay 2015, §II).
+
+# Keyword Arguments
+- `channel::Union{Nothing,Shannon}=nothing`: optional [`Shannon`](@ref) channel specification.
+- `omega=nothing`: marginal attention shadow cost (mutually exclusive with `channel` and `capacity`).
+- `capacity=nothing`: information capacity constraint (mutually exclusive with `channel` and `omega`).
+- `units::Union{Nothing,Symbol}=nothing`: information units (`:bits` or `:nats`).
+- `tol::Real=1e-12`: solver convergence tolerance passed to [`solve_ri_discrete`](@ref).
 """
 function test_ri_iia(U::AbstractMatrix, mu::AbstractVector,
                      new_option_payoffs::AbstractVector;
@@ -1373,6 +1436,21 @@ Estimate a Rational Inattention (RI) discrete-choice model (Matějka & McKay 201
 across `M` environments by maximum likelihood using `src/math/optimize.jl` with
 `ForwardDiff` implicit differentiation through [`solve_ri_discrete`](@ref) and
 internal `Float32 -> Float64` promotion.
+
+# Arguments
+- `choices::AbstractVector{<:Integer}`: observed alternative indices in `1:J`.
+- `menu_attributes::AbstractArray{<:Real,4}`: ``J \\times S \\times K \\times M`` attribute array.
+- `env_id::AbstractVector{<:Integer}`: environment index in `1:M` for each observation.
+
+# Keyword Arguments
+- `state_id::Union{Nothing,AbstractVector{<:Integer}}=nothing`: optional observed state indices in `1:S` (enables conditional-choice likelihood).
+- `priors::Union{Nothing,Symbol,AbstractMatrix}=nothing`: ``S \\times M`` prior matrix, `:uniform`, `:empirical`, or `nothing`.
+- `base_payoff::Union{Nothing,AbstractArray{<:Real,3}}=nothing`: optional fixed ``J \\times S \\times M`` base payoff tensor (identifies `omega` directly).
+- `normalize::Symbol=(base_payoff === nothing ? :omega_one : :none)`: scale normalization (`:none`, `:omega_one`, or `:first_coef`).
+- `cov_type::Symbol=:hessian`: covariance estimator (`:hessian`, `:sandwich`, or `:robust`).
+- `varnames::Union{Nothing,Vector{String}}=nothing`: display names for the `K` menu attributes.
+- `tol::Real=1e-10`: optimizer convergence tolerance.
+- `max_iter::Int=400`: maximum optimizer iterations.
 """
 function estimate_ri_logit(choices::AbstractVector{<:Integer},
                            menu_attributes::AbstractArray{<:Real,4},

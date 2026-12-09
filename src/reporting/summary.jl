@@ -26,9 +26,21 @@ Also provides common interface methods for all analysis results:
 """
     point_estimate(result::AbstractAnalysisResult)
 
-Get the point estimate from an analysis result.
+Return the primary point estimate array or scalar from an analysis result.
 
-Returns the main values/estimates (IRF values, FEVD proportions, HD contributions).
+# Arguments
+- `result::AbstractAnalysisResult`: fitted impulse response, FEVD, historical decomposition,
+  forecast, filter, or structural analysis result.
+
+# Returns
+- Primary array or matrix of point estimates (for example IRF values, FEVD shares, or
+  historical decomposition contributions).
+
+# Throws
+- `ArgumentError`: if `point_estimate` is not implemented for `typeof(result)`.
+
+# See Also
+[`has_uncertainty`](@ref), [`uncertainty_bounds`](@ref)
 """
 point_estimate(r::AbstractAnalysisResult) = throw(ArgumentError(
     "point_estimate: not implemented for result type $(typeof(r))."))
@@ -36,14 +48,40 @@ point_estimate(r::AbstractAnalysisResult) = throw(ArgumentError(
 """
     has_uncertainty(result::AbstractAnalysisResult) -> Bool
 
-Check if the result includes uncertainty quantification (confidence intervals or posterior quantiles).
+Check whether an analysis result includes uncertainty quantification such as confidence
+intervals or posterior credible bands.
+
+# Arguments
+- `result::AbstractAnalysisResult`: fitted analysis or forecast result to inspect.
+
+# Returns
+- `Bool`: `true` if uncertainty bounds are stored or computable on `result`, `false` otherwise.
+
+# See Also
+[`uncertainty_bounds`](@ref), [`point_estimate`](@ref)
 """
 has_uncertainty(r::AbstractAnalysisResult) = false
 
 """
-    uncertainty_bounds(result::AbstractAnalysisResult) -> Union{Nothing, Tuple}
+    uncertainty_bounds(result::AbstractAnalysisResult; conf_level=DEFAULT_CI_MACRO) -> Union{Nothing, Tuple}
 
-Get uncertainty bounds (lower, upper) if available, otherwise nothing.
+Return the `(lower, upper)` uncertainty bounds of an analysis result if available, or
+`nothing` when the result carries no uncertainty quantification.
+
+# Arguments
+- `result::AbstractAnalysisResult`: fitted analysis, posterior, or forecast result.
+
+# Keyword Arguments
+- `conf_level::Real=DEFAULT_CI_MACRO`: confidence or credible interval level in `(0, 1)`
+  used by posterior result methods that compute interval bounds on demand (such as
+  `DSGEVARPosterior`).
+
+# Returns
+- `Union{Nothing, Tuple}`: `(lower, upper)` bound arrays matching the shape of
+  [`point_estimate`](@ref), or `nothing` when [`has_uncertainty`](@ref) is `false`.
+
+# See Also
+[`has_uncertainty`](@ref), [`point_estimate`](@ref)
 """
 uncertainty_bounds(r::AbstractAnalysisResult) = nothing
 
@@ -414,11 +452,37 @@ uncertainty_bounds(::ForecastSufficiency) = nothing
 # =============================================================================
 
 """
+    report([io::IO=stdout], result; conf_level=DEFAULT_CI_MACRO, repro=false, ...)
     report(model::VARModel; conf_level=DEFAULT_CI_MACRO)
 
-Print comprehensive VAR model summary including specification, per-equation
-coefficient estimates with standard errors and significance, information
-criteria, residual covariance, and stationarity check.
+Print a publication-quality summary table for an estimated model or analysis result.
+
+For a `VARModel`, prints the model specification, per-equation coefficient estimates with
+standard errors and significance indicators, information criteria, residual covariance,
+and stationarity diagnostics. Dispatches across all model, forecast, test, structural,
+and decomposition result types.
+
+# Arguments
+- `io::IO=stdout`: optional output stream (defaults to `stdout`).
+- `model::VARModel` (or any supported result): fitted model, posterior, test, or analysis
+  result to summarize.
+
+# Keyword Arguments
+- `conf_level::Real=DEFAULT_CI_MACRO`: confidence or credible interval level in `(0, 1)`
+  (defaults to `DEFAULT_CI_MACRO` for macro and Bayesian models, `DEFAULT_CI_MICRO` for
+  microeconometric and panel models, or the stored `result.conf_level` where applicable).
+- `repro::Bool=false`: when `true`, append a reproducibility footer recording the
+  [`ReproManifest`](@ref) on supported stochastic, bootstrap, and Bayesian results.
+- `max_rows::Int=25`: maximum number of ranked rows displayed for multi-row search tables
+  such as `ObservableSearchResult`.
+- `prior::AbstractVector{<:Real}=fill(1 / length(members), length(members))`: prior model
+  weights used when summarizing a vector of `ModelBankMember` objects.
+
+# Returns
+- `Nothing`: formats and prints the summary tables to `io`.
+
+# See Also
+[`coef_table`](@ref), [`long_table`](@ref), [`set_display_backend`](@ref)
 """
 report(model::VARModel; conf_level::Real=DEFAULT_CI_MACRO) =
     report(stdout, model; conf_level=conf_level)

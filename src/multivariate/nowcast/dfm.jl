@@ -36,6 +36,7 @@ are quarterly variables (observed every 3rd month, NaN otherwise).
 - `blocks::Union{Matrix{Int},Nothing}=nothing` — block structure (N × n_blocks)
 - `max_iter::Int=100` — maximum EM iterations
 - `tol::Union{Nothing,Real}=nothing` — convergence threshold (relative log-likelihood change; default `1e-4`)
+- `dates::Union{Nothing,Vector{String}}=nothing` — optional observation date labels attached to the returned result
 
 # Returns
 `NowcastDFM{T}` with smoothed data, factors, and state-space parameters.

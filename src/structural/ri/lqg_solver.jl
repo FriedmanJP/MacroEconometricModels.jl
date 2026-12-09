@@ -676,6 +676,12 @@ Supports boundary values (`capacity = 0.0`, `capacity = Inf`, `omega = 0.0`,
 `omega = Inf`), consistent `:bits`/`:nats` conversion on both capacity and cost,
 and optional `warm_state` (either a previous [`SimsKalmanSolution`](@ref) or a
 `(Sigma_post, Xi[, L_star])` tuple).
+
+# Keyword Arguments
+- `method::Symbol=:water_filling`: LQG RI solver algorithm (`:water_filling` or `:logdet_barrier`).
+- `tol::Real=1e-11`: convergence tolerance for the fixed-point Riccati / water-filling iteration.
+- `max_iter::Int=2000`: maximum number of solver iterations.
+- `warm_state=nothing`: optional warm-start state (`SimsKalmanSolution` or `(Sigma_post, Xi[, L_star])` tuple).
 """
 function solve_ri_kalman(
     prob::RationalInattentionProblem{T};

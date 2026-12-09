@@ -45,9 +45,17 @@ ParameterTransform(lower::AbstractVector{<:Real}, upper::AbstractVector{<:Real})
     end
 
 """
-    to_unconstrained(pt::ParameterTransform, theta::AbstractVector) -> Vector
+    to_unconstrained(pt::ParameterTransform{T}, theta::AbstractVector) -> Vector{T}
 
-Map parameters from constrained (model) space to unconstrained (optimizer) space.
+Map bounded model parameters `theta` from constrained space to unconstrained optimizer
+space using identity, shifted-log, or logit bijections determined by `pt.lower` and `pt.upper`.
+
+# Arguments
+- `pt::ParameterTransform{T}`: parameter bound specification.
+- `theta::AbstractVector`: parameter vector in constrained model space.
+
+# Returns
+- `Vector{T}`: transformed unconstrained parameter vector `phi`.
 """
 function to_unconstrained(pt::ParameterTransform{T}, theta::AbstractVector) where {T}
     phi = similar(theta, T)
@@ -77,9 +85,17 @@ function to_unconstrained(pt::ParameterTransform{T}, theta::AbstractVector) wher
 end
 
 """
-    to_constrained(pt::ParameterTransform, phi::AbstractVector) -> Vector
+    to_constrained(pt::ParameterTransform{T}, phi::AbstractVector) -> Vector{T}
 
-Map parameters from unconstrained (optimizer) space to constrained (model) space.
+Map unconstrained optimizer parameters `phi` back to constrained model space via the
+inverse of [`to_unconstrained`](@ref) (identity, exponential, or logistic maps).
+
+# Arguments
+- `pt::ParameterTransform{T}`: parameter bound specification.
+- `phi::AbstractVector`: unconstrained parameter vector.
+
+# Returns
+- `Vector{T}`: parameter vector `theta` respecting `(pt.lower, pt.upper)`.
 """
 function to_constrained(pt::ParameterTransform{T}, phi::AbstractVector) where {T}
     theta = similar(phi, T)
@@ -141,10 +157,17 @@ function log_jacobian(pt::ParameterTransform{T}, phi::AbstractVector) where {T<:
 end
 
 """
-    transform_jacobian(pt::ParameterTransform, phi::AbstractVector) -> Matrix
+    transform_jacobian(pt::ParameterTransform{T}, phi::AbstractVector) -> Matrix{T}
 
-Diagonal Jacobian ∂θ/∂φ of the inverse transform (unconstrained → constrained).
-Used for delta method SE correction.
+Compute the diagonal Jacobian matrix ``\\partial\\theta / \\partial\\phi`` of the inverse
+transformation [`to_constrained`](@ref) at `phi` for delta-method covariance mapping.
+
+# Arguments
+- `pt::ParameterTransform{T}`: parameter bound specification.
+- `phi::AbstractVector`: unconstrained parameter vector.
+
+# Returns
+- `Matrix{T}`: ``k \\times k`` diagonal Jacobian matrix.
 """
 function transform_jacobian(pt::ParameterTransform{T}, phi::AbstractVector) where {T}
     n = length(phi)

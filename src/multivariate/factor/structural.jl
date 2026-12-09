@@ -52,6 +52,12 @@ Structural Dynamic Factor Model combining GDFM with structural identification.
 - `units::Symbol`: `:raw` or `:standardized` IRF units
 - `identified_set::Union{Nothing,SignIdentifiedSet{T}}`: Accepted panel (or factor) IRFs when `store_all=true`
 - `acceptance_rate::T`: Fraction of Haar draws accepted under `:sign` (1 for Cholesky)
+- `id_order::Vector{Int}`: Variable ordering indices used for recursive/block identification.
+- `lag_criterion::Symbol`: Criterion used to select `p_var` (`:fixed`, `:aic`, `:bic`, or `:hqic`).
+- `max_eigenvalue_modulus::T`: Maximum eigenvalue modulus of the factor-VAR companion matrix.
+- `instrument::Union{Nothing,Vector{T}}`: External instrument vector when `identification=:proxy`, otherwise `nothing`.
+- `first_stage_F::T`: First-stage F-statistic for external instrument relevance under `identification=:proxy` (`NaN` otherwise).
+- `manifest::Union{ReproManifest,Nothing}=nothing`: Optional reproducibility manifest (also accepted as a keyword argument in the convenience constructor).
 """
 struct StructuralDFM{T<:AbstractFloat} <: AbstractFactorModel
     gdfm::GeneralizedDynamicFactorModel{T}
@@ -165,12 +171,13 @@ Forni–Hallin–Lippi–Zaffaroni (2015, 2017) block-VAR identification.
 - `identification::Symbol=:cholesky`: Identification method (`:cholesky`, `:sign`,
   `:long_run`, `:proxy`, `:narrative`, ICA/ML/heteroskedastic `compute_Q` methods
   including `:lewis_tvv`/`:sv_em`/`:gmm_moments`, `:arias`, `:uhlig`)
-- `p::Union{Int,Symbol}=1`: VAR lag order, or `:aic`/`:bic`/`:hq` over `1:p_max`
-- `p_max::Int=8`: Grid upper bound when `p` is a criterion
+- `p::Union{Int,Symbol}=:auto`: VAR lag order (`:auto` resolves to `1` for `:fglr` and `:bic` with `p_max=5` for `:fhlz`), or `:aic`/`:bic`/`:hq` over `1:p_max`
+- `p_max::Union{Nothing,Int}=nothing`: Grid upper bound when `p` is a criterion (`8` for `:fglr`, `5` for `:fhlz`)
 - `check_stability::Bool=true`: Warn when the factor-VAR companion modulus is ≥ 1
 - `H::Int=40`: IRF horizon
 - `r::Int=0`: Static factors (0 = `q`; must satisfy `r ≥ q`)
 - `method::Symbol=:fglr`: `:fglr` or `:fhlz`
+- `n_perm::Int=30`: Number of cross-sectional permutations when `method=:fhlz`
 - `order::Union{Nothing,Vector{Int}}=nothing`: Observable indices for Cholesky (`:fglr`; default `1:q`)
 - `units::Symbol=:raw`: `:raw` (original units) or `:standardized`
 - `sign_check::Union{Nothing,Function}=nothing`: Predicate on the IRF array (`H×N×q` panel under `restriction_space=:panel`, `H×r×q` factors under `:factor`)
@@ -178,6 +185,12 @@ Forni–Hallin–Lippi–Zaffaroni (2015, 2017) block-VAR identification.
 - `restriction_space::Symbol=:panel`: `:panel` (observables) or `:factor` (static / GDFM factors)
 - `store_all::Bool=false`: Keep the full accepted set as `identified_set` (`SignIdentifiedSet`)
 - `max_draws::Int=1000`: Maximum draws for sign restriction search
+- `narrative_check::Union{Nothing,Function}=nothing`: Narrative restriction predicate required when `identification=:narrative`
+- `target_vars::Union{Nothing,Vector{Int},Vector{<:AbstractString}}=nothing`: Subset of target variables for `:max_share` or targeted identification
+- `target::Union{Nothing,Int,AbstractString}=nothing`: Single target variable index or name for `:max_share` or `:proxy` identification
+- `restrictions::Union{Nothing,SVARRestrictions}=nothing`: Structured zero/sign restrictions for `:arias` or `:uhlig` identification
+- `transition_var::Union{Nothing,AbstractVector}=nothing`: Transition variable for `identification=:smooth_transition`
+- `regime_indicator::Union{Nothing,AbstractVector{Int}}=nothing`: Regime indicator vector for `identification=:external_volatility`
 - `standardize::Bool=true`: Standardize data for PCA / GDFM
 - `bandwidth::Int=0`: GDFM kernel bandwidth (0 = automatic)
 - `kernel::Symbol=:bartlett`: GDFM spectral kernel
@@ -185,12 +198,15 @@ Forni–Hallin–Lippi–Zaffaroni (2015, 2017) block-VAR identification.
 - `varnames::Union{Nothing,Vector{String}}=nothing`: Panel variable names (length N)
 - `shock_names::Union{Nothing,Vector{String}}=nothing`: Structural shock names (length q)
 - `rng::AbstractRNG=Random.default_rng()`: RNG for sign-restriction search
-- `id_kwargs::NamedTuple`: Extra keywords forwarded to `compute_Q` for statistical-ID methods
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`
+- `instrument::Union{Nothing,AbstractVector}=nothing`: External instrument vector required when `identification=:proxy`
+- `normalize::Union{Nothing,Tuple}=nothing`: Optional `(var, scale)` normalization tuple for identified impulse responses
+- `id_kwargs::NamedTuple=NamedTuple()`: Extra keywords forwarded to `compute_Q` for statistical-ID methods
 
 # Returns
 `StructuralDFM{T}` with identified factor IRFs mapped to all N panel variables.
 
-# Example
+# Examples
 ```julia
 X = randn(200, 50)
 sdfm = estimate_structural_dfm(X, 3; identification=:cholesky, p=2, H=20)
@@ -265,6 +281,11 @@ end
 Select `q` with [`select_gdfm_factors`](@ref) (`:hallin_liska`), [`bai_ng_q`](@ref)
 (`:bai_ng`), or [`amengual_watson_q`](@ref) (`:amengual_watson`), then estimate
 as usual. `r` defaults to `max(q, r)` after selection.
+
+# Keyword Arguments
+- `q_method::Symbol=:hallin_liska`: Criterion used to select the dynamic factor count (`:hallin_liska`, `:bai_ng`, or `:amengual_watson`).
+- `q_max::Int=8`: Maximum candidate number of dynamic factors.
+- `kwargs...`: Additional arguments forwarded to `estimate_structural_dfm(X, q; ...)`.
 """
 function estimate_structural_dfm(X::AbstractMatrix{T}, q::Symbol;
     q_method::Symbol=:hallin_liska,

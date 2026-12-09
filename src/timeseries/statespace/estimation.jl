@@ -123,6 +123,15 @@ convenience wrappers pass `exp` to show natural variances). `y` may be an
 
 Filter and smooth a fixed-matrix spec (no optimization); `loglik` is the evaluated
 prediction-error-decomposition log-likelihood.
+
+# Keyword Arguments
+- `init_mode::Symbol=:kappa`: State initialization mode (`:kappa`, `:diffuse`, `:stationary`, or `:explicit`).
+- `kappa::Real=1e6`: Diffuse variance scale used when `init_mode=:kappa`.
+- `param_names=nothing`: Optional parameter labels for `theta`.
+- `theta_transform=identity`: Transformation applied to `θ̂` before display in `report()`.
+- `display_names=nothing`: Optional display labels overriding `param_names` in `report()`.
+- `max_iter::Int=1000`: Maximum L-BFGS optimization iterations.
+- `tol::Union{Nothing,Real}=nothing`: Gradient convergence tolerance (`nothing` uses `default_abstol(T)`).
 """
 function estimate_statespace(y, build::Function, θ0::AbstractVector;
                              init_mode::Symbol=:kappa, kappa::Real=1e6,
@@ -173,6 +182,10 @@ Fit the local-level (random-walk-plus-noise) model
 by prediction-error-decomposition MLE. `report()` displays σ̂²_ε and σ̂²_η. For the Nile
 series (`load_example(:nile)`) this recovers σ̂²_ε ≈ 15099, σ̂²_η ≈ 1469.1
 (Durbin & Koopman 2012, §2).
+
+# Keyword Arguments
+- `init_mode::Symbol=:kappa`: State initialization mode (`:kappa`, `:diffuse`, `:stationary`, or `:explicit`).
+- `kappa::Real=1e6`: Diffuse variance scale used when `init_mode=:kappa`.
 """
 function estimate_local_level(y; init_mode::Symbol=:kappa, kappa::Real=1e6)
     ydat = _ss_data(y)
@@ -193,6 +206,10 @@ Fit the local-linear-trend (integrated random walk with drift) structural model
 
 with `εₜ ~ N(0,σ²_ε)`, `ξₜ ~ N(0,σ²_ξ)` (level), `ζₜ ~ N(0,σ²_ζ)` (slope). `report()`
 displays σ̂²_ε, σ̂²_ξ, σ̂²_ζ. The state is `[μₜ, βₜ]`.
+
+# Keyword Arguments
+- `init_mode::Symbol=:kappa`: State initialization mode (`:kappa`, `:diffuse`, `:stationary`, or `:explicit`).
+- `kappa::Real=1e6`: Diffuse variance scale used when `init_mode=:kappa`.
 """
 function estimate_local_linear_trend(y; init_mode::Symbol=:kappa, kappa::Real=1e6)
     ydat = _ss_data(y)
@@ -219,6 +236,13 @@ row; the coefficient path `βₜ` is recovered as the smoothed state. When
 `include_intercept=true` a leading column of ones is prepended to `X`. Hyper-parameters
 (`σ²_ε` and the diagonal `σ²_η` per coefficient) are estimated by MLE; `report()` displays
 them. The smoothed coefficient paths are in `smoothed_state` (columns follow `X`'s columns).
+
+# Keyword Arguments
+- `include_intercept::Bool=true`: Prepend a column of ones to `X` for a time-varying intercept.
+- `init_mode::Symbol=:kappa`: State initialization mode (`:kappa`, `:diffuse`, `:stationary`, or `:explicit`).
+- `kappa::Real=1e6`: Diffuse variance scale used when `init_mode=:kappa`.
+- `max_iter::Int=1000`: Maximum L-BFGS optimization iterations.
+- `tol::Real=default_abstol(Float64)`: Gradient convergence tolerance.
 """
 function estimate_tvp_reg(y, X::AbstractMatrix; include_intercept::Bool=true,
                           init_mode::Symbol=:kappa, kappa::Real=1e6,

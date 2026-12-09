@@ -60,6 +60,11 @@ until margin residuals fall below `tol`. Zero cells in `A0` stay zero
 (structure-preserving). Requires ``\\sum u = \\sum v`` (up to `tol`) and
 non-negative `A0`, `u`, `v`.
 
+# Keyword Arguments
+- `tol::Union{Nothing,Real}=nothing`: convergence tolerance on row and column margin
+  residuals (defaults to `1e-10` for `Float64`, or `default_abstol(T)` otherwise).
+- `max_iter::Integer=1000`: maximum number of alternating row/column scaling iterations.
+
 # Orientation
 Generic flow-matrix operator; no IO orientation is implied. For intermediate
 flows of an [`IOData`](@ref), see [`io_balance`](@ref).
@@ -160,6 +165,11 @@ and the analogous column update. Zeros in `A0` remain zero. Requires
 ``\\sum u = \\sum v``.
 
 When `A0 ≥ 0`, GRAS reduces to (a reparameterization of) classical RAS.
+
+# Keyword Arguments
+- `tol::Union{Nothing,Real}=nothing`: convergence tolerance on row and column margin
+  residuals (defaults to `1e-10` for `Float64`, or `default_abstol(T)` otherwise).
+- `max_iter::Integer=1000`: maximum number of alternating row/column scaling iterations.
 
 # Orientation
 Generic flow-matrix operator. For intermediate flows of an [`IOData`](@ref),

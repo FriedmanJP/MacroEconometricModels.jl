@@ -72,7 +72,7 @@ using the Kalman smoother to extract smoothed shocks and the structural MA repre
 - `shocks`: T_obs × n_shocks smoothed structural shocks
 - `method`: `:dsge_linear`
 
-# Example
+# Examples
 ```julia
 econ = @model HDExample begin
     @parameters rho = 0.8
@@ -216,8 +216,10 @@ end
                               observables::Vector{Symbol};
                               states::Symbol=:observables,
                               measurement_error=nothing,
-                              N::Int=1000, N_back::Int=100,
-                              rng::AbstractRNG=Random.default_rng()) where {T}
+                              n_particles::Int=1000, n_back::Int=100,
+                              rng::AbstractRNG=Random.default_rng(),
+                              seed::Union{Integer,Nothing}=nothing,
+                              threaded::Bool=true) -> HistoricalDecomposition{T}
 
 Compute historical decomposition for a nonlinear (higher-order perturbation) DSGE model.
 
@@ -232,11 +234,12 @@ Contribution of shock j = baseline - counterfactual_without_j.
 
 # Keyword Arguments
 - `states::Symbol=:observables`: Decompose `:observables` (default) or `:all` states
-- `measurement_error`: Vector of measurement error std devs, `:auto` (per-observable,
+- `measurement_error=nothing`: Vector of measurement error std devs, `:auto` (per-observable,
   10% of each series' variance), or `nothing` for zero ME (requires `n_obs ≤ n_shocks`)
 - `n_particles::Int=1000`: Number of forward particles for the smoother
 - `n_back::Int=100`: Number of backward trajectories for the smoother
-- `rng::AbstractRNG`: Random number generator
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`
 - `threaded::Bool=true`: Parallelize the backward simulation pass of the particle smoother
 
 # Returns
@@ -399,6 +402,7 @@ computes the historical decomposition. Reports pointwise posterior mean and quan
   with thread-count-invariant per-draw RNG streams (produces bit-identical output to
   `threaded=false`)
 - `rng::AbstractRNG=Random.default_rng()`: Random number generator for nonlinear particle smoother draws
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`
 
 # Returns
 - If `mode_only=true`: `HistoricalDecomposition{T}` with `method=:dsge_bayes_mode`

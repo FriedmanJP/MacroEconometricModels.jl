@@ -262,24 +262,27 @@ function _arfima_negloglik(pv::Vector{T}, y::Vector{T}, p::Int, q::Int,
 end
 
 """
-    estimate_arfima(y, p, q; method=:css, d0=nothing, trunc=200, max_iter=500) -> ARFIMAModel
+    estimate_arfima(y, p, q; method=:css, d0=nothing, trunc_lag=200, max_iter=500, dates=nothing) -> ARFIMAModel
 
 Estimate an ARFIMA(p,d,q) model with fractional integration order d ∈ (−0.5, 0.5).
 
 # Arguments
 - `y`: Time series vector.
 - `p`, `q`: AR and MA orders.
-- `method`: `:css` (conditional sum of squares, default) or `:mle` (exact Gaussian
+
+# Keyword Arguments
+- `method::Symbol=:css`: `:css` (conditional sum of squares, default) or `:mle` (exact Gaussian
   ML via Durbin–Levinson; O(T²)).
-- `d0`: Optional starting value for d (default: a GPH pre-estimate).
-- `trunc`: ψ-weight truncation for the exact-ML autocovariances (ignored by `:css`).
-- `max_iter`: Maximum optimizer iterations.
+- `d0::Union{Nothing,Real}=nothing`: Optional starting value for `d` (default: a GPH pre-estimate).
+- `trunc_lag::Int=200`: ψ-weight truncation lag for the exact-ML autocovariances (ignored by `:css`).
+- `max_iter::Int=500`: Maximum optimizer iterations.
+- `dates::Union{Nothing,Vector{String}}=nothing`: Optional date labels matching `length(y)`.
 
 # Returns
 `ARFIMAModel` with the fractional order `d`, its standard error `d_se`, the ARMA
 coefficients, and standard diagnostics.
 
-# Example
+# Examples
 ```julia
 y = load_example(:nile).data[:, 1]
 m = estimate_arfima(y, 0, 0; method=:css)
@@ -454,12 +457,25 @@ test_gph(y::AbstractVector; kwargs...) = test_gph(Float64.(y); kwargs...)
 """
     test_local_whittle(y; m=:default, max_iter=1000) -> LocalWhittleResult
 
-Robinson (1995) semiparametric (local Whittle) estimator & test of d. Minimizes
+Robinson (1995) semiparametric (local Whittle) estimator & test of `d`. Minimizes
 
     R(d) = log( m⁻¹ Σ_{j=1}^m λ_j^{2d} I(λ_j) ) − 2d·m⁻¹ Σ_{j=1}^m log λ_j
 
 over the first `m` Fourier frequencies (default m = ⌊√T⌋) via a bounded 1-D search.
 Asymptotic SE = 1/(2√m). Tests H₀: d = 0 with a two-sided normal z.
+
+# Arguments
+- `y::AbstractVector`: Univariate time series vector (length ≥ 8).
+
+# Keyword Arguments
+- `m::Union{Symbol,Int}=:default`: Number of lowest Fourier frequencies (`:default` uses `floor(Int, sqrt(length(y)))`).
+- `max_iter::Int=1000`: Maximum iterations for the 1-D bounded minimizer.
+
+# Returns
+- [`LocalWhittleResult`](@ref): Semiparametric estimate `d`, asymptotic SE, z-statistic, p-value, and minimized objective.
+
+# References
+- Robinson, P. M. (1995). Gaussian Semiparametric Estimation of Long Range Dependence. *Annals of Statistics*, 23(5), 1630–1661.
 """
 function test_local_whittle(y::AbstractVector{T}; m::Union{Symbol,Int}=:default,
                             max_iter::Int=1000) where {T<:AbstractFloat}

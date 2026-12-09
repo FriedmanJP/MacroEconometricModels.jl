@@ -546,14 +546,16 @@ where:
 - ``\\hat{\\Sigma}_{WW}^{-1} W_t \\hat{u}_t`` captures first-step estimation uncertainty.
 
 # Arguments
-- `model`: estimated `VARModel`, `SVARMAModel`, or `AbstractARIMAModel`
-- `max_lag::Int=6`: maximum past lag ``k`` tested
-- `moments::Vector{Symbol}=[:skew, :kurt]`: subset of `[:skew, :kurt]`
-- `n_boot::Int=499`: number of bootstrap replications
-- `rng::AbstractRNG=Random.default_rng()`: random number generator
-- `seed::Union{Integer,Nothing}=nothing`: optional random seed
+- `model`: estimated `VARModel`, `SVARMAModel`, or `AbstractARIMAModel`.
 
-# Example
+# Keyword Arguments
+- `max_lag::Int=6`: maximum past lag ``k`` tested.
+- `moments::Vector{Symbol}=[:skew, :kurt]`: subset of `[:skew, :kurt]`.
+- `n_boot::Int=499`: number of bootstrap replications.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator.
+- `seed::Union{Integer,Nothing}=nothing`: optional random seed.
+
+# Examples
 ```julia
 sim = dgp_ssvarma(; T=400, Theta=[-0.5 0.0; 1.0 -2.0], dist=:mixture_normal_asym, seed=1)
 var_fit = estimate_var(sim.Y, 4)
@@ -717,12 +719,14 @@ where:
 - Rejection (``p < 0.05``) implies the VAR omits state information needed for fundamentalness.
 
 # Arguments
-- `model_or_shocks`: `VARModel`, `SVARMAModel`, `AbstractNonGaussianSVAR`, or `AbstractMatrix`
-- `X_panel`: `T × N` macroeconomic panel matrix or pre-estimated `FactorModel`
-- `r_max::Int=4`: maximum number of principal components to test
-- `p_f::Int=4`: number of factor lags in the orthogonality regression
+- `model_or_shocks`: `VARModel`, `SVARMAModel`, `AbstractNonGaussianSVAR`, or `AbstractMatrix`.
+- `X_panel`: `T × N` macroeconomic panel matrix or pre-estimated `FactorModel`.
 
-# Example
+# Keyword Arguments
+- `r_max::Int=4`: maximum number of principal components to test.
+- `p_f::Int=4`: number of factor lags in the orthogonality regression.
+
+# Examples
 ```julia
 sim = dgp_var(; T=250, n=2, seed=1)
 m = estimate_var(sim.Y, 2)

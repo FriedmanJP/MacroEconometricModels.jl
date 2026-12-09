@@ -136,12 +136,20 @@ test_ljung_box(y::AbstractVector{<:Real}; kwargs...) = test_ljung_box(Float64.(y
 # =============================================================================
 
 """
-    test_box_pierce(y::AbstractVector; lags::Int=0, fitdf::Int=0) -> BoxPierceResult
+    test_box_pierce(y::AbstractVector; lags=0, fitdf=0) -> BoxPierceResult
 
-Box-Pierce Q₀ test for serial correlation. Simpler (unweighted) version of Ljung-Box.
+Box-Pierce ``Q_0`` portmanteau test for serial correlation; simpler (unweighted)
+variant of [`test_ljung_box`](@ref).
 
 # Arguments
-Same as `ljung_box_test`.
+- `y::AbstractVector`: Time series or residual vector
+
+# Keyword Arguments
+- `lags::Int=0`: Maximum autocorrelation lag to include (`0` uses `min(n - 1, round(Int, 10 * log10(n)))`)
+- `fitdf::Int=0`: Degrees of freedom consumed by an estimated ARMA/VAR model (subtracted from `lags`)
+
+# Returns
+- `BoxPierceResult{T}`: Portmanteau statistic ``Q_0``, asymptotic ``\\chi^2`` p-value, degrees of freedom, lag count, and sample size
 """
 function test_box_pierce(y::AbstractVector{T}; lags::Int=0, fitdf::Int=0) where {T<:AbstractFloat}
     n = length(y)

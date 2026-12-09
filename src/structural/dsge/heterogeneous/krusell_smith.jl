@@ -806,7 +806,7 @@ end
 
 """
     test_den_haan(ks::KrusellSmithSolution; T_sim=10000, burnin=1000,
-                  rho_z=0.95, sigma_z=0.007, seed=98765) → DenHaanAccuracy
+                  rho_z=0.95, sigma_z=0.007, seed=nothing, rng=nothing) -> DenHaanAccuracy
 
 Den Haan (2010) accuracy test for a Krusell-Smith solution. Simulates the aggregate two
 ways under the same shock path: a **reference** path from the explicit cross-sectional
@@ -825,10 +825,25 @@ Covers the capital models (`_hh(spec).model == :aiyagari`) — both `:krusell_sm
 `:one_asset_hank`, the setting of Den Haan (2010). For a Huggett solution the cleared
 aggregate is the risk-free rate (the bond is in zero net supply), which is driven by the
 wealth distribution rather than the shock alone; a robust rate-accuracy test there requires
-a distribution-augmented PLM and is out of scope, so `den_haan_test` raises an informative
+a distribution-augmented PLM and is out of scope, so `test_den_haan` raises an informative
 error for `:huggett`.
 
-See also [`test_den_haan(::HADSGESolution)`](@ref) for SSJ/Reiter solutions.
+# Arguments
+- `ks::KrusellSmithSolution{T}`: Krusell-Smith solution with a `z`-augmented PLM for `:K`.
+
+# Keyword Arguments
+- `T_sim::Int=10000`: total simulation length (must exceed `burnin + 10`).
+- `burnin::Int=1000`: initial burn-in periods discarded before computing errors.
+- `rho_z::Real=0.95`: AR(1) persistence of the aggregate TFP shock.
+- `sigma_z::Real=0.007`: innovation standard deviation of the aggregate TFP shock.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed (`Xoshiro(seed)`); when both `seed` and `rng` are `nothing`, defaults to `Xoshiro(98765)`.
+- `rng::Union{Random.AbstractRNG,Nothing}=nothing`: optional random number generator (ignored if `seed` is provided).
+
+# Returns
+- `DenHaanAccuracy{T}`: maximum and mean percentage forecast errors and reference vs. PLM volatility comparison.
+
+# See Also
+[`test_den_haan(::HADSGESolution)`](@ref)
 
 # References
 - den Haan, W. J. (2010). Assessing the accuracy of the aggregate law of motion in models
@@ -895,6 +910,15 @@ aggregate capital, and for `:reiter` capital and TFP are explicit states at redu
     Treat this as a **relative** diagnostic — same model, same `sigma_z`, same `T_sim`, same
     seed, comparing a solution against itself under different settings — not as an absolute
     accuracy certificate. Why the two linearizations disagree so much is unresolved.
+
+# Keyword Arguments
+- `T_sim::Int=2000`: total evaluation simulation length (must exceed `burnin + 10`).
+- `burnin::Int=200`: initial burn-in periods discarded before computing errors.
+- `T_fit::Int=4000`: simulation length used to fit the implied two-state aggregate PLM.
+- `rho_z::Real=0.95`: AR(1) persistence of the aggregate TFP shock.
+- `sigma_z::Real=0.007`: innovation standard deviation of the aggregate TFP shock.
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed (`Xoshiro(seed)`); when both `seed` and `rng` are `nothing`, defaults to `Xoshiro(98765)`.
+- `rng::Union{Random.AbstractRNG,Nothing}=nothing`: optional random number generator (ignored if `seed` is provided).
 
 # References
 - den Haan, W. J. (2010). Assessing the accuracy of the aggregate law of motion in models

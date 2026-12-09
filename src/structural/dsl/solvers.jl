@@ -33,12 +33,27 @@ end
 # =============================================================================
 
 """
-    shock_covariance(econ::Economy; θ_free=nothing) -> (Sigma::Matrix{Float64}, L::Matrix{Float64})
+    shock_covariance(econ::Economy; θ_free=nothing) -> NamedTuple{(:Sigma, :L), Tuple{Matrix{Float64}, Matrix{Float64}}}
 
 Evaluate the structural shock covariance matrix ``\\Sigma_\\varepsilon(\\theta)``
-and its lower-triangular (or symmetric PSD) square-root factor ``L_\\varepsilon``
-satisfying ``L_\\varepsilon L_\\varepsilon' = \\Sigma_\\varepsilon`` from `@shocks`
-standard deviations and `corr(ε1, ε2)` declarations.
+and its lower-triangular (or symmetric positive-semidefinite) square-root factor
+``L_\\varepsilon`` satisfying ``L_\\varepsilon L_\\varepsilon' = \\Sigma_\\varepsilon``
+from `@shocks` standard deviations and `corr(ε1, ε2)` declarations.
+
+# Arguments
+- `econ::Economy`: structural economy whose compiled shock declarations are evaluated.
+
+# Keyword Arguments
+- `θ_free::Union{Nothing,AbstractVector{<:Real}}=nothing`: optional vector of free parameter values overriding baseline values when evaluating parameter-linked shock standard deviations or correlations.
+
+# Returns
+- `NamedTuple{(:Sigma, :L)}`: shock covariance matrix `Sigma` and square-root factor `L` (`0 × 0` matrices when the economy has no shocks).
+
+# Throws
+- `ArgumentError`: if any shock standard deviation is negative, any correlation lies outside `[-1, 1]`, or `Sigma` is not positive semidefinite.
+
+# See Also
+[`ShockDecl`](@ref), [`linearize`](@ref), [`Economy`](@ref)
 """
 function shock_covariance(
     econ::Economy;
@@ -96,12 +111,23 @@ end
 # =============================================================================
 
 """
-    EconomySteadyState{T<:AbstractFloat}
+    EconomySteadyState{T<:AbstractFloat, E<:Economy} <: AbstractSteadyState
 
 Deterministic steady-state equilibrium of an [`Economy`](@ref), carrying both
 the full solver-scale steady state `values` (including compiler auxiliaries and
 log-transformed coordinates) and user-level `original` variable values alongside
 any `@calibrate`-solved free parameter values `params`.
+
+# Fields
+- `values::Vector{T}`: full solver-scale steady-state vector aligned with `CompiledEconomy.endog`.
+- `original::Vector{T}`: natural-level steady-state values for user-declared non-auxiliary variables (`CompiledEconomy.original_endog`).
+- `params::Vector{T}`: free parameter vector at steady state (including any `@calibrate`-solved parameters).
+- `residual_norm::T`: sup-norm of the steady-state residual system at convergence.
+- `converged::Bool`: `true` if the steady-state solver converged within tolerance.
+- `economy::E`: reference to the parent [`Economy`](@ref).
+
+# See Also
+[`steady_state`](@ref), [`steady_state_sensitivity`](@ref), [`MultiBlockSteadyState`](@ref)
 """
 struct EconomySteadyState{T<:AbstractFloat, E<:Economy} <: AbstractSteadyState
     values::Vector{T}
@@ -833,6 +859,18 @@ end
 Linearize `econ` around its steady state in a single `ForwardDiff` pass over
 its compiled [`TapeKernel`](@ref), propagating non-unit and correlated
 `@shocks` covariance ``\\Sigma_\\varepsilon`` into `Psi`.
+
+# Arguments
+- `econ::Economy`: structural economy to linearize.
+
+# Keyword Arguments
+- `ss::Union{Nothing,EconomySteadyState}=nothing`: optional precomputed [`EconomySteadyState`](@ref); solved automatically via [`steady_state`](@ref) when `nothing`.
+
+# Returns
+- `LinearDSGE{Float64}`: canonical linear rational-expectations system ``\\Gamma_0 y_t = \\Gamma_1 y_{t-1} + C + \\Psi \\varepsilon_t + \\Pi \\eta_t``.
+
+# See Also
+[`steady_state`](@ref), [`shock_covariance`](@ref), [`Perturbation`](@ref)
 """
 function linearize(econ::Economy; ss::Union{Nothing,EconomySteadyState}=nothing)
     return first(_linearize_with_lead(econ; ss=ss))
@@ -877,10 +915,26 @@ end
 
 Automatically extract LQG Rational Inattention matrices
 `(A, B_u, B, Q_x, N_xu, R_u, H, M, beta)` via exact `ForwardDiff` Jacobians and
-Hessians at steady state from an `@model` containing either:
-1. `@optimize` with `@information Shannon(...)` (solving the exact Miao–Wu–Young
-   2022 Theorem 1 control DARE separation principle whenever `B_u ≠ 0`), or
+Hessians at steady state from an [`@model`](@ref) containing either:
+1. `@optimize` with `@information Shannon(...)` (solving the exact
+   Miao–Wu–Young 2022 Theorem 1 control DARE separation principle whenever
+   ``B_u \\neq 0``), or
 2. multi-block `@information :name begin channel = Shannon(...); ... end`.
+
+# Arguments
+- `econ::Economy`: structural economy carrying a [`Shannon`](@ref) rational inattention specification.
+
+# Keyword Arguments
+- `ss::Union{Nothing,EconomySteadyState}=nothing`: optional precomputed [`EconomySteadyState`](@ref); solved automatically when `nothing`.
+
+# Returns
+- `NamedTuple`: extracted single-block (`kind = :single_lqg`) or multi-block (`kind = :multiblock`) LQG rational inattention specification.
+
+# Throws
+- `SpecificationError`: if no valid [`Shannon`](@ref) information structure or matching state equations are found.
+
+# See Also
+[`RationalInattention`](@ref), [`HasRationalInattention`](@ref), [`steady_state`](@ref)
 """
 function extract_lqg_ri(
     econ::Economy;
@@ -1055,6 +1109,35 @@ end
 # Unified Solver Verbs on Economy: solve, transition, occbin_solve, vfi_solver
 # =============================================================================
 
+"""
+    solve(econ::Economy;
+          method=:auto, order=1, ss=nothing,
+          strategic_complementarity=0.85, horizon=40, kwargs...)
+
+Solve a structural [`Economy`](@ref) using automatic dispatch across
+multi-block DAGs, LQG rational inattention, local perturbation (`:gensys`,
+`:klein`, `:blanchard_kahn`, `:perturbation`), and global nonlinear solvers
+(`:projection`, `:pfi`, `:vfi`).
+
+# Arguments
+- `econ::Economy`: assembled single-block or multi-block macroeconomic model.
+
+# Keyword Arguments
+- `method::Symbol=:auto`: solver backend selector (`:auto`, `:gensys`, `:klein`, `:blanchard_kahn`, `:perturbation`, `:projection`, `:pfi`, `:vfi`, `:ri`, or `:ssj`).
+- `order::Int=1`: perturbation approximation order (`1`, `2`, or `3`); when `method === :auto` and `order > 1`, dispatches to `:perturbation`.
+- `ss=nothing`: optional precomputed [`EconomySteadyState`](@ref) or [`MultiBlockSteadyState`](@ref); computed automatically when `nothing`.
+- `strategic_complementarity::Real=0.85`: general-equilibrium strategic complementarity parameter for multi-block LQG rational inattention models.
+- `horizon::Int=40`: impulse-response horizon passed to multi-block rational inattention solvers.
+
+# Returns
+- Solution container matching the selected backend (`DSGESolution`, `PerturbationSolution`, `ProjectionSolution`, `VFISolution`, `SSJEconomySolution`, `SimsKalmanSolution`, or `MultiBlockRISolution`).
+
+# Throws
+- `SpecificationError`: if a multi-block rational inattention specification has fewer than 2 blocks or the economy lacks required solver capabilities.
+
+# See Also
+[`steady_state`](@ref), [`transition`](@ref), [`Perturbation`](@ref), [`SSJ`](@ref), [`RationalInattention`](@ref)
+"""
 function solve(
     econ::Economy;
     method::Symbol=:auto,
@@ -1108,11 +1191,32 @@ function solve(
 end
 
 """
-    transition(econ::Economy, shock_path; n_periods=..., ss=nothing, solver=nothing, kwargs...) -> PerfectForesightPath
+    transition(econ::Economy, shock_path;
+               ss=nothing, n_periods=size(shock_path, 1), solver=nothing, kwargs...)
 
-Compute a deterministic perfect-foresight transition path of `econ`,
-automatically enforcing all unified `@constraints` (box bounds with parameter
-expressions, nonlinear inequalities via `MadNLPCore`, and complementarity bounds).
+Compute a deterministic perfect-foresight or MIT-shock transition path of
+`econ`, automatically enforcing all unified `@constraints` (box bounds with
+parameter expressions, nonlinear inequalities, and complementarity bounds).
+
+# Arguments
+- `econ::Economy`: single-block or multi-block macroeconomic model.
+- `shock_path::AbstractVecOrMat{<:Real}`: exogenous shock sequence (`T` vector or `T × n_shocks` matrix).
+
+# Keyword Arguments
+- `ss=nothing`: optional precomputed [`EconomySteadyState`](@ref) or [`MultiBlockSteadyState`](@ref); solved automatically when `nothing`.
+- `n_periods::Int=size(shock_path, 1)`: number of transition periods (defaults to `100` on `RationalInattentionProblem` dispatches).
+- `solver::Union{Nothing,Symbol}=nothing`: nonlinear perfect-foresight backend selector forwarded to `perfect_foresight`.
+- `omega_path=nothing`: time-varying shadow-cost path on `RationalInattentionProblem` dispatches.
+- `capacity_path=nothing`: time-varying information-capacity path on `RationalInattentionProblem` dispatches.
+- `tol::Real=1e-10`: convergence tolerance forwarded via `kwargs...` to iterative transition solvers (including `RationalInattentionProblem` dispatches).
+- `max_iter::Int=500`: maximum iteration count forwarded via `kwargs...` to iterative transition solvers (including `RationalInattentionProblem` dispatches).
+- `damping::Real=0.7`: relaxation weight in `(0, 1]` forwarded via `kwargs...` to iterative transition solvers (including `RationalInattentionProblem` dispatches).
+
+# Returns
+- `PerfectForesightPath` or [`EconomyTransition`](@ref) (or `DynamicRISolution` for `RationalInattentionProblem` dispatches).
+
+# See Also
+[`EconomyTransition`](@ref), [`steady_state`](@ref), [`solve`](@ref)
 """
 function transition(
     econ::Economy,
@@ -1135,6 +1239,33 @@ function transition(
                              constraints=cons, solver=solver, kwargs...)
 end
 
+"""
+    occbin_solve(econ::Economy, shock_path::AbstractVecOrMat{<:Real};
+                 ss=nothing, n_periods=size(shock_path, 1), max_iter=100, kwargs...)
+    occbin_solve(econ::Economy, constraint, [alt_econ]; ss=nothing, kwargs...)
+
+Solve a piecewise-linear occasionally binding constraint (OccBin) transition
+for an [`Economy`](@ref), lowering unified `@constraints` or explicit
+`OccBinConstraint` / `Expr` specifications onto the compiled model.
+
+# Arguments
+- `econ::Economy`: baseline structural economy.
+- `shock_path::AbstractVecOrMat{<:Real}`: exogenous shock path (`T` vector or `T × n_shocks` matrix) when inferring constraints from `@constraints`.
+
+# Keyword Arguments
+- `ss=nothing`: optional precomputed [`EconomySteadyState`](@ref) or [`MultiBlockSteadyState`](@ref); computed automatically when `nothing`.
+- `n_periods::Int=size(shock_path, 1)`: simulation horizon in periods.
+- `max_iter::Int=100`: maximum OccBin regime-guessing iterations.
+
+# Returns
+- `OccBinSolution` (or `EconomyTransition` for multi-block heterogeneous-agent DAG economies).
+
+# Throws
+- `SpecificationError`: if `econ` has no complementarity or box constraints in `@constraints` when called with `shock_path`.
+
+# See Also
+[`transition`](@ref), [`steady_state`](@ref), [`ConstraintIR`](@ref)
+"""
 function occbin_solve(
     econ::Economy,
     shock_path::AbstractVecOrMat{<:Real};
@@ -1188,6 +1319,37 @@ function occbin_solve(
     return occbin_solve(spec, ob_cons[1], ob_cons[2]; shock_path=sp, n_periods=n_periods, max_iter=max_iter)
 end
 
+"""
+    vfi_solver(econ::Economy;
+               ss=nothing, utility=nothing, beta=nothing, consumption=nothing,
+               controls=nothing, transition=nothing, constraints=nothing, kwargs...)
+
+Solve an [`Economy`](@ref) globally via Bellman Value Function Iteration,
+automatically lowering `@optimize` objectives, discount factors, controls,
+direct Bellman transitions, and `@constraints` into zero-`eval` kernels when
+omitted.
+
+# Arguments
+- `econ::Economy`: structural economy (carrying `@optimize` or explicit `utility` and `beta` overrides).
+
+# Keyword Arguments
+- `ss::Union{Nothing,EconomySteadyState}=nothing`: optional precomputed [`EconomySteadyState`](@ref); computed automatically when `nothing`.
+- `utility=nothing`: optional reward function `(y, y_lag, ε, θ) -> Real` overriding `@optimize` flow utility.
+- `beta=nothing`: optional scalar discount factor overriding `@optimize` discount expression.
+- `consumption=nothing`: optional consumption variable symbol forwarded to the core VFI solver.
+- `controls=nothing`: optional vector of control variable symbols overriding `@optimize` choices.
+- `transition=nothing`: optional direct state-transition callable `(x, a, ε, θ) -> x_next`.
+- `constraints=nothing`: optional constraint list overriding compiled `@constraints`.
+
+# Returns
+- `VFISolution`: global value-function and policy-function solution.
+
+# Throws
+- `ArgumentError`: if neither `@optimize` nor explicit `utility` / `beta` keywords are supplied.
+
+# See Also
+[`VFI`](@ref), [`steady_state`](@ref), [`OptimizeIR`](@ref)
+"""
 function vfi_solver(
     econ::Economy;
     ss::Union{Nothing,EconomySteadyState}=nothing,
@@ -1339,18 +1501,109 @@ estimate_dsge_var(ss::EconomySteadyState, args...; kwargs...) =
 select_dsge_var_lambda(ss::EconomySteadyState, args...; kwargs...) =
     select_dsge_var_lambda(ss.economy, args...; kwargs...)
 
+"""
+    parse_constraint(expr::Expr, econ::Economy; ss=nothing) -> OccBinConstraint
+
+Parse a Julia inequality expression into an `OccBinConstraint` bound to the
+compiled variable ordering of [`Economy`](@ref) `econ`.
+
+# Arguments
+- `expr::Expr`: inequality expression referencing a model variable (e.g., `:(i[t] >= 0)`).
+- `econ::Economy`: structural economy supplying variable indices and steady state.
+
+# Keyword Arguments
+- `ss::Union{Nothing,EconomySteadyState}=nothing`: optional precomputed [`EconomySteadyState`](@ref) used when compiling the specification.
+
+# Returns
+- `OccBinConstraint`: parsed constraint ready for `occbin_solve` and `occbin_irf`.
+
+# See Also
+[`Economy`](@ref), [`EconomySteadyState`](@ref)
+"""
 parse_constraint(expr::Expr, econ::Economy; ss::Union{Nothing,EconomySteadyState}=nothing) =
     parse_constraint(expr, _economy_to_compiled_spec(econ, ss))
 
+"""
+    perturbation_solver(econ::Economy; ss=nothing, kwargs...)
+
+Compute a local higher-order perturbation approximation of [`Economy`](@ref)
+`econ` around its steady state.
+
+# Arguments
+- `econ::Economy`: structural economy to perturb.
+
+# Keyword Arguments
+- `ss::Union{Nothing,EconomySteadyState}=nothing`: optional precomputed [`EconomySteadyState`](@ref); solved automatically when `nothing`.
+
+# Returns
+- `PerturbationSolution`: first-, second-, or third-order state-space perturbation solution.
+
+# See Also
+[`Perturbation`](@ref), [`linearize`](@ref), [`steady_state`](@ref)
+"""
 perturbation_solver(econ::Economy; ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
     perturbation_solver(_economy_to_compiled_spec(econ, ss); kwargs...)
 
+"""
+    collocation_solver(econ::Economy; ss=nothing, kwargs...)
+
+Solve [`Economy`](@ref) `econ` globally via Chebyshev projection collocation.
+
+# Arguments
+- `econ::Economy`: structural economy to solve.
+
+# Keyword Arguments
+- `ss::Union{Nothing,EconomySteadyState}=nothing`: optional precomputed [`EconomySteadyState`](@ref); solved automatically when `nothing`.
+
+# Returns
+- `ProjectionSolution`: global collocation policy approximation.
+
+# See Also
+[`Projection`](@ref), [`steady_state`](@ref)
+"""
 collocation_solver(econ::Economy; ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
     collocation_solver(_economy_to_compiled_spec(econ, ss); kwargs...)
 
+"""
+    pfi_solver(econ::Economy; ss=nothing, kwargs...)
+
+Solve [`Economy`](@ref) `econ` globally via Policy Function Iteration (time
+iteration).
+
+# Arguments
+- `econ::Economy`: structural economy to solve.
+
+# Keyword Arguments
+- `ss::Union{Nothing,EconomySteadyState}=nothing`: optional precomputed [`EconomySteadyState`](@ref); solved automatically when `nothing`.
+
+# Returns
+- `ProjectionSolution`: converged global policy-function approximation.
+
+# See Also
+[`PFI`](@ref), [`steady_state`](@ref)
+"""
 pfi_solver(econ::Economy; ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
     pfi_solver(_economy_to_compiled_spec(econ, ss); kwargs...)
 
+"""
+    perfect_foresight(econ::Economy; ss=nothing, constraints=nothing, kwargs...)
+
+Compute a deterministic nonlinear perfect-foresight path for [`Economy`](@ref)
+`econ`, automatically lowering unified `@constraints` when `constraints=nothing`.
+
+# Arguments
+- `econ::Economy`: structural economy to simulate.
+
+# Keyword Arguments
+- `ss::Union{Nothing,EconomySteadyState}=nothing`: optional precomputed [`EconomySteadyState`](@ref); solved automatically when `nothing`.
+- `constraints=nothing`: optional constraint list overriding compiled `@constraints`.
+
+# Returns
+- `PerfectForesightPath`: deterministic equilibrium trajectory and convergence diagnostics.
+
+# See Also
+[`transition`](@ref), [`steady_state`](@ref)
+"""
 function perfect_foresight(
     econ::Economy;
     ss::Union{Nothing,EconomySteadyState}=nothing,
@@ -1391,6 +1644,33 @@ occbin_solve(econ::Economy, constraint::OccBinConstraint;
              ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
     occbin_solve(_economy_to_compiled_spec(econ, ss), constraint; kwargs...)
 
+"""
+    occbin_solve(econ::Economy, shock_path::AbstractVecOrMat{<:Real};
+                 ss=nothing, n_periods=size(shock_path, 1), max_iter=100, kwargs...)
+    occbin_solve(econ::Economy, constraint, [alt_econ]; ss=nothing, kwargs...)
+
+Solve a piecewise-linear occasionally binding constraint (OccBin) transition
+for an [`Economy`](@ref), lowering unified `@constraints` or explicit
+`OccBinConstraint` / `Expr` specifications onto the compiled model.
+
+# Arguments
+- `econ::Economy`: baseline structural economy.
+- `shock_path::AbstractVecOrMat{<:Real}`: exogenous shock path (`T` vector or `T × n_shocks` matrix) when inferring constraints from `@constraints`.
+
+# Keyword Arguments
+- `ss=nothing`: optional precomputed [`EconomySteadyState`](@ref) or [`MultiBlockSteadyState`](@ref); computed automatically when `nothing`.
+- `n_periods::Int=size(shock_path, 1)`: simulation horizon in periods.
+- `max_iter::Int=100`: maximum OccBin regime-guessing iterations.
+
+# Returns
+- `OccBinSolution` (or `EconomyTransition` for multi-block heterogeneous-agent DAG economies).
+
+# Throws
+- `SpecificationError`: if `econ` has no complementarity or box constraints in `@constraints` when called with `shock_path`.
+
+# See Also
+[`transition`](@ref), [`steady_state`](@ref), [`ConstraintIR`](@ref)
+"""
 function occbin_solve(econ::Economy, constraint::OccBinConstraint, alt_econ::Economy;
                       ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...)
     ss_use = ss === nothing ? steady_state(econ) : ss
@@ -1406,6 +1686,33 @@ occbin_solve(econ::Economy, expr::Expr;
              ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
     occbin_solve(_economy_to_compiled_spec(econ, ss), expr; kwargs...)
 
+"""
+    occbin_solve(econ::Economy, shock_path::AbstractVecOrMat{<:Real};
+                 ss=nothing, n_periods=size(shock_path, 1), max_iter=100, kwargs...)
+    occbin_solve(econ::Economy, constraint, [alt_econ]; ss=nothing, kwargs...)
+
+Solve a piecewise-linear occasionally binding constraint (OccBin) transition
+for an [`Economy`](@ref), lowering unified `@constraints` or explicit
+`OccBinConstraint` / `Expr` specifications onto the compiled model.
+
+# Arguments
+- `econ::Economy`: baseline structural economy.
+- `shock_path::AbstractVecOrMat{<:Real}`: exogenous shock path (`T` vector or `T × n_shocks` matrix) when inferring constraints from `@constraints`.
+
+# Keyword Arguments
+- `ss=nothing`: optional precomputed [`EconomySteadyState`](@ref) or [`MultiBlockSteadyState`](@ref); computed automatically when `nothing`.
+- `n_periods::Int=size(shock_path, 1)`: simulation horizon in periods.
+- `max_iter::Int=100`: maximum OccBin regime-guessing iterations.
+
+# Returns
+- `OccBinSolution` (or `EconomyTransition` for multi-block heterogeneous-agent DAG economies).
+
+# Throws
+- `SpecificationError`: if `econ` has no complementarity or box constraints in `@constraints` when called with `shock_path`.
+
+# See Also
+[`transition`](@ref), [`steady_state`](@ref), [`ConstraintIR`](@ref)
+"""
 function occbin_solve(econ::Economy, expr::Expr, alt_econ::Economy;
                       ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...)
     ss_use = ss === nothing ? steady_state(econ) : ss
@@ -1417,6 +1724,33 @@ occbin_solve(econ::Economy, c1::OccBinConstraint, c2::OccBinConstraint;
              ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
     occbin_solve(_economy_to_compiled_spec(econ, ss), c1, c2; kwargs...)
 
+"""
+    occbin_solve(econ::Economy, shock_path::AbstractVecOrMat{<:Real};
+                 ss=nothing, n_periods=size(shock_path, 1), max_iter=100, kwargs...)
+    occbin_solve(econ::Economy, constraint, [alt_econ]; ss=nothing, kwargs...)
+
+Solve a piecewise-linear occasionally binding constraint (OccBin) transition
+for an [`Economy`](@ref), lowering unified `@constraints` or explicit
+`OccBinConstraint` / `Expr` specifications onto the compiled model.
+
+# Arguments
+- `econ::Economy`: baseline structural economy.
+- `shock_path::AbstractVecOrMat{<:Real}`: exogenous shock path (`T` vector or `T × n_shocks` matrix) when inferring constraints from `@constraints`.
+
+# Keyword Arguments
+- `ss=nothing`: optional precomputed [`EconomySteadyState`](@ref) or [`MultiBlockSteadyState`](@ref); computed automatically when `nothing`.
+- `n_periods::Int=size(shock_path, 1)`: simulation horizon in periods.
+- `max_iter::Int=100`: maximum OccBin regime-guessing iterations.
+
+# Returns
+- `OccBinSolution` (or `EconomyTransition` for multi-block heterogeneous-agent DAG economies).
+
+# Throws
+- `SpecificationError`: if `econ` has no complementarity or box constraints in `@constraints` when called with `shock_path`.
+
+# See Also
+[`transition`](@ref), [`steady_state`](@ref), [`ConstraintIR`](@ref)
+"""
 function occbin_solve(econ::Economy, c1::OccBinConstraint, c2::OccBinConstraint,
                       alt_econs::Dict;
                       ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...)
@@ -1432,6 +1766,28 @@ occbin_solve(econ::Economy, e1::Expr, e2::Expr;
              ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
     occbin_solve(_economy_to_compiled_spec(econ, ss), e1, e2; kwargs...)
 
+"""
+    occbin_irf(econ::Economy, constraint::OccBinConstraint, shock, horizon::Int; ss=nothing, kwargs...)
+    occbin_irf(econ::Economy, c1::OccBinConstraint, c2::OccBinConstraint, shock, horizon::Int; ss=nothing, kwargs...)
+
+Compute piecewise-linear OccBin impulse responses of [`Economy`](@ref) `econ`
+under one or two occasionally binding constraints.
+
+# Arguments
+- `econ::Economy`: structural economy.
+- `constraint` (or `c1`, `c2`): one or two `OccBinConstraint` specifications.
+- `shock::Union{Int,Symbol,String}`: shock index or identifier.
+- `horizon::Int`: impulse-response horizon in periods.
+
+# Keyword Arguments
+- `ss::Union{Nothing,EconomySteadyState}=nothing`: optional precomputed [`EconomySteadyState`](@ref); solved automatically when `nothing`.
+
+# Returns
+- `OccBinIRF`: linear and piecewise-linear impulse response paths.
+
+# See Also
+[`occbin_solve`](@ref), [`steady_state`](@ref)
+"""
 occbin_irf(econ::Economy, constraint::OccBinConstraint, shock::Union{Int,Symbol,String}, horizon::Int;
            ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
     occbin_irf(_economy_to_compiled_spec(econ, ss), constraint, shock, horizon; kwargs...)
@@ -1440,6 +1796,25 @@ occbin_irf(econ::Economy, c1::OccBinConstraint, c2::OccBinConstraint, shock::Uni
            ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
     occbin_irf(_economy_to_compiled_spec(econ, ss), c1, c2, shock, horizon; kwargs...)
 
+"""
+    determinacy_region(econ::Economy, theta_base=nothing; ss=nothing, kwargs...)
+
+Map Blanchard–Kahn determinacy, indeterminacy, and instability regions over a
+parameter grid for [`Economy`](@ref) `econ`.
+
+# Arguments
+- `econ::Economy`: structural economy to analyze.
+- `theta_base::Union{Nothing,AbstractDict{Symbol,<:Real}}=nothing`: optional baseline parameter values (`nothing` uses compiled economy defaults).
+
+# Keyword Arguments
+- `ss::Union{Nothing,EconomySteadyState}=nothing`: optional precomputed [`EconomySteadyState`](@ref); solved automatically when `nothing`.
+
+# Returns
+- `DeterminacyRegion`: gridded stability classifications across the swept parameter axes.
+
+# See Also
+[`linearize`](@ref), [`steady_state`](@ref)
+"""
 function determinacy_region(
     econ::Economy,
     theta_base::Union{Nothing,AbstractDict{Symbol,<:Real}}=nothing;
@@ -1450,10 +1825,48 @@ function determinacy_region(
     return determinacy_region(spec, theta_base === nothing ? spec.param_values : theta_base; kwargs...)
 end
 
+"""
+    blanchard_kahn(ld::LinearDSGE, econ::Economy; ss=nothing, kwargs...)
+
+Solve a linearized [`Economy`](@ref) using the Blanchard–Kahn (1980)
+eigendecomposition method.
+
+# Arguments
+- `ld::LinearDSGE`: linearized structural system from [`linearize`](@ref).
+- `econ::Economy`: parent structural economy.
+
+# Keyword Arguments
+- `ss::Union{Nothing,EconomySteadyState}=nothing`: optional precomputed [`EconomySteadyState`](@ref); solved automatically when `nothing`.
+
+# Returns
+- `DSGESolution`: first-order rational-expectations state-space solution.
+
+# See Also
+[`linearize`](@ref), [`klein`](@ref), [`Perturbation`](@ref)
+"""
 blanchard_kahn(ld::LinearDSGE, econ::Economy;
                ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
     blanchard_kahn(ld, _economy_to_compiled_spec(econ, ss); kwargs...)
 
+"""
+    klein(ld::LinearDSGE, econ::Economy; ss=nothing, kwargs...)
+
+Solve a linearized [`Economy`](@ref) using Klein's (2000) generalized Schur
+(QZ) decomposition method.
+
+# Arguments
+- `ld::LinearDSGE`: linearized structural system from [`linearize`](@ref).
+- `econ::Economy`: parent structural economy.
+
+# Keyword Arguments
+- `ss::Union{Nothing,EconomySteadyState}=nothing`: optional precomputed [`EconomySteadyState`](@ref); solved automatically when `nothing`.
+
+# Returns
+- `DSGESolution`: first-order rational-expectations state-space solution.
+
+# See Also
+[`linearize`](@ref), [`blanchard_kahn`](@ref), [`Perturbation`](@ref)
+"""
 klein(ld::LinearDSGE, econ::Economy;
       ss::Union{Nothing,EconomySteadyState}=nothing, kwargs...) =
     klein(ld, _economy_to_compiled_spec(econ, ss); kwargs...)

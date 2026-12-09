@@ -68,6 +68,10 @@ optimal state estimates conditional on the full sample.
 # Arguments
 - `ss` — [`DSGEStateSpace`](@ref) with transition/observation matrices (or a [`DSGESolution`](@ref) with `observables`)
 - `data` — `T_obs × n_obs` matrix of observables (each row is one time period; deviations from steady state when passing `DSGEStateSpace`, levels when passing `DSGESolution`)
+- `observables::Vector{Symbol}` — endogenous variable names observed in `data` (for the `DSGESolution` method)
+
+# Keyword Arguments
+- `measurement_error=nothing`: optional measurement-error specification (scalar standard deviation, vector, covariance matrix, or `nothing` for zero measurement error; used by the `DSGESolution` method).
 
 # Returns
 A [`KalmanSmootherResult`](@ref) containing smoothed states, covariances, shocks,

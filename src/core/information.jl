@@ -38,14 +38,26 @@ abstract type AbstractInformationStructure end
     AbstractInformationCost
 
 Abstract supertype for information-cost functionals used by rational inattention
-channels (default: [`ShannonEntropy`](@ref)).
+channels.
+
+Subtypes define the divergence or mutual-information penalty evaluated when solving
+optimal attention allocation problems (default: [`ShannonEntropy`](@ref)).
+
+# See Also
+[`ShannonEntropy`](@ref), [`Shannon`](@ref), [`AbstractInformationStructure`](@ref)
 """
 abstract type AbstractInformationCost end
 
 """
     ShannonEntropy <: AbstractInformationCost
 
-Shannon mutual-information cost functional ``I(X; S)``.
+Shannon mutual-information cost functional ``I(X; S)`` for rational inattention models.
+
+Used as the default `cost_fn` in [`Shannon`](@ref) information structures to measure
+expected entropy reduction between prior and posterior beliefs.
+
+# See Also
+[`AbstractInformationCost`](@ref), [`Shannon`](@ref)
 """
 struct ShannonEntropy <: AbstractInformationCost end
 
@@ -56,8 +68,14 @@ struct ShannonEntropy <: AbstractInformationCost end
 """
     FullInformation <: AbstractInformationStructure
 
-Full-information rational expectations (FIRE): agents observe all states and
-realized shocks without friction.
+Full-information rational expectations (FIRE) benchmark in which agents observe all
+state variables and realized shocks without processing friction.
+
+Acts as the identity operator under [`apply_information`](@ref) and the default
+information structure for structural model blocks.
+
+# See Also
+[`AbstractInformationStructure`](@ref), [`Shannon`](@ref), [`StickyInformation`](@ref), [`apply_information`](@ref)
 """
 struct FullInformation <: AbstractInformationStructure end
 
@@ -210,6 +228,8 @@ CognitiveDiscounting(; m::Real=0.85, noise::Symbol=:common) =
 
 """
     NoisyChannel{T<:AbstractFloat} <: AbstractInformationStructure
+    NoisyChannel(H, Sigma_v; noise=:idiosyncratic)
+    NoisyChannel(; precision=1.0, noise=:idiosyncratic)
 
 Exogenous linear-Gaussian noisy signal channel ``s_t = H x_t + v_t``,
 ``v_t \\sim \\mathcal{N}(0, \\Sigma_v)``.
@@ -218,6 +238,14 @@ Exogenous linear-Gaussian noisy signal channel ``s_t = H x_t + v_t``,
 - `H::Matrix{T}`: ``k \\times n`` signal loading matrix.
 - `Sigma_v::Matrix{T}`: ``k \\times k`` signal noise covariance matrix.
 - `noise::Symbol`: `:idiosyncratic` (default) or `:common`.
+
+# Keyword Arguments
+- `precision::Real=1.0`: scalar signal precision ``\\tau > 0`` for the convenience
+  1-dimensional constructor (`H = [1;;]`, `Sigma_v = [1/precision;;]`).
+- `noise::Symbol=:idiosyncratic`: noise correlation mode (`:idiosyncratic` or `:common`).
+
+# See Also
+[`AbstractInformationStructure`](@ref), [`Shannon`](@ref), [`apply_information`](@ref)
 """
 struct NoisyChannel{T<:AbstractFloat} <: AbstractInformationStructure
     H::Matrix{T}
@@ -323,7 +351,18 @@ end
 """
     information_noise(s::AbstractInformationStructure) -> Symbol
 
-Return the noise correlation mode (`:common` or `:idiosyncratic`) for `s`.
+Return the noise correlation mode (`:common` or `:idiosyncratic`) configured on an
+information structure `s`.
+
+# Arguments
+- `s::AbstractInformationStructure`: information-friction specification (`FullInformation`,
+  `Shannon`, `StickyInformation`, `CognitiveDiscounting`, or `NoisyChannel`).
+
+# Returns
+- `Symbol`: `:common` for aggregate/common signal noise or `:idiosyncratic` for agent-specific noise.
+
+# See Also
+[`AbstractInformationStructure`](@ref), [`Shannon`](@ref), [`NoisyChannel`](@ref)
 """
 information_noise(::AbstractInformationStructure) = :common
 information_noise(::FullInformation) = :common
@@ -362,11 +401,26 @@ end
 """
     apply_information(J::AbstractMatrix, info::AbstractInformationStructure) -> Matrix
     apply_information(J::AbstractMatrix, sol::SimsKalmanSolution) -> Matrix
+    apply_information(J::AbstractMatrix, sol::MultiBlockRISolution; block=1) -> Matrix
 
 Apply a sequence-space information-friction operator (`FullInformation`,
-`CognitiveDiscounting`, `StickyInformation`, `Shannon`, `NoisyChannel`, or a
-solved `SimsKalmanSolution`) to a square ``T \\times T`` rational-expectations
-sequence-space Jacobian ``J`` in ``O(T^2)`` time.
+`CognitiveDiscounting`, `StickyInformation`, `Shannon`, `NoisyChannel`,
+`SimsKalmanSolution`, or `MultiBlockRISolution`) to a square ``T \\times T``
+rational-expectations sequence-space Jacobian ``J`` in ``O(T^2)`` time.
+
+# Arguments
+- `J::AbstractMatrix`: square ``T \\times T`` sequence-space Jacobian matrix.
+- `info` / `sol`: information structure or solved rational-inattention operator.
+
+# Keyword Arguments
+- `block::Union{Int,Symbol}=1`: block index or block name selecting which agent block's
+  operator to apply when dispatching on a `MultiBlockRISolution`.
+
+# Returns
+- `Matrix`: attenuated ``T \\times T`` sequence-space Jacobian under the specified information friction.
+
+# See Also
+[`with_information`](@ref), [`AbstractInformationStructure`](@ref)
 """
 function apply_information end
 

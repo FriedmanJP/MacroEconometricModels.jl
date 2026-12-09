@@ -235,14 +235,32 @@ function _kt_default_grid(prod::IncomeProcess{T}, alpha, nu, delta, beta, gamma,
 end
 
 """
-    khan_thomas_example(; n_k=16, n_eps=3, kwargs...) → FirmSystem{Float64}
+    khan_thomas_example(; n_k=16, n_eps=3, kwargs...) -> FirmSystem{Float64}
 
-Coarse-grid Khan–Thomas (2008) plant population. Table 1 parameters are the
-defaults; `n_k` / `n_eps` default to a CI-friendly grid, not the paper's
-15-state idiosyncratic chain.
+Construct a coarse-grid Khan–Thomas (2008) plant population with Table 1 default
+parameters. The capital grid is built around the frictionless targets at the
+representative-household wage unless `k_grid` is provided.
 
-Pass `xi_bar` / `b` / `n_k` to refine. The capital grid is built around the
-frictionless targets at the representative-household wage.
+# Keyword Arguments
+- `n_k::Int=16`: number of capital grid nodes (ignored when `k_grid` is supplied).
+- `n_eps::Int=3`: number of Rouwenhorst idiosyncratic productivity states.
+- `alpha::Real=0.256`: capital share in plant production ``z \\varepsilon k^\\alpha n^\\nu``.
+- `nu::Real=0.640`: labor share in plant production (`alpha + nu < 1`).
+- `delta::Real=0.069`: capital depreciation rate.
+- `beta::Real=0.977`: discount factor.
+- `gamma::Real=1.016`: balanced-growth-path gross growth factor.
+- `xi_bar::Real=0.0083`: upper support of stochastic fixed adjustment cost ``\\xi \\sim U[0, \\bar{\\xi}]``.
+- `b::Real=0.011`: costless investment-rate exemption band ``|i/k| \\le b``.
+- `phi::Real=2.400`: Hansen–Rogerson representative-household leisure weight.
+- `rho_z::Real=0.859`: persistence of aggregate log-TFP AR(1).
+- `sigma_z::Real=0.014`: innovation standard deviation of aggregate log-TFP.
+- `rho_e::Real=0.859`: persistence of idiosyncratic plant log-productivity AR(1).
+- `sigma_e::Real=0.022`: innovation standard deviation of idiosyncratic plant log-productivity.
+- `Z::Real=1.0`: steady-state aggregate TFP level.
+- `k_grid::Union{Nothing,AbstractVector}=nothing`: optional custom ascending capital grid (auto-built when `nothing`).
+
+# Returns
+- `FirmSystem{Float64}`: calibrated heterogeneous plant population.
 """
 function khan_thomas_example(; n_k::Int=16, n_eps::Int=3,
                              alpha::Real=_KT_ALPHA, nu::Real=_KT_NU,
@@ -569,10 +587,33 @@ end
 # =============================================================================
 
 """
-    KhanThomasSteadyState{T}
+    KhanThomasSteadyState{T<:AbstractFloat} <: AbstractSteadyState
 
-Stationary equilibrium of a [`FirmSystem`](@ref). Prices `(w, p)` iterate the
-representative household FOC `w = φ C` at `p = 1`. `method === :steady_state`.
+Stationary general equilibrium of a [`FirmSystem`](@ref) closed by a representative
+Hansen–Rogerson household (`w = φ C` at numeraire price `p = 1`).
+
+# Fields
+- `firm::FirmSystem{T}`: plant population specification.
+- `w::T`: market-clearing steady-state wage.
+- `p::T`: output price numeraire.
+- `K::T`: aggregate capital stock.
+- `N::T`: aggregate labor demand.
+- `Y::T`: aggregate output.
+- `I::T`: aggregate investment.
+- `C::T`: aggregate consumption (`Y - I`).
+- `inaction::T`: stationary share of plants in the costless-investment inaction region.
+- `distribution::Matrix{T}`: `n_k × n_e` stationary cross-sectional distribution over `(k, ε)`.
+- `value::Matrix{T}`: `n_k × n_e` converged plant value function.
+- `k_star::Vector{T}`: length-`n_e` unconstrained target capital policy per productivity state.
+- `k_constrained::Matrix{T}`: `n_k × n_e` inaction-band constrained capital policy.
+- `adj_prob::Matrix{T}`: `n_k × n_e` probability of paying the fixed adjustment cost.
+- `labor::Matrix{T}`: `n_k × n_e` static plant labor demand.
+- `converged::Bool`: `true` if both outer wage clearing and inner VFI converged.
+- `iterations::Int`: number of outer wage iterations performed.
+- `method::Symbol`: solution tag (`:steady_state`).
+
+# See Also
+[`FirmSystem`](@ref), [`khan_thomas_steady_state`](@ref), [`KhanThomasTransition`](@ref)
 """
 struct KhanThomasSteadyState{T<:AbstractFloat} <: AbstractSteadyState
     firm::FirmSystem{T}
@@ -596,9 +637,24 @@ struct KhanThomasSteadyState{T<:AbstractFloat} <: AbstractSteadyState
 end
 
 """
-    KhanThomasTransition{T}
+    KhanThomasTransition{T<:AbstractFloat}
 
-Perfect-foresight MIT path of a Khan–Thomas economy. `method === :mit`.
+Perfect-foresight MIT transition path of a Khan–Thomas heterogeneous-firm economy.
+
+# Fields
+- `Z::Vector{T}`: exogenous aggregate TFP path.
+- `Y::Vector{T}`: aggregate output path.
+- `I::Vector{T}`: aggregate investment path.
+- `K::Vector{T}`: predetermined aggregate capital path.
+- `N::Vector{T}`: aggregate labor path.
+- `C::Vector{T}`: aggregate consumption path.
+- `w::Vector{T}`: wage path along the transition.
+- `ss::KhanThomasSteadyState{T}`: terminal/initial stationary equilibrium.
+- `method::Symbol`: solution tag (`:mit`).
+- `converged::Bool`: `true` if all aggregate paths remained finite.
+
+# See Also
+[`khan_thomas_mit`](@ref), [`KhanThomasSteadyState`](@ref)
 """
 struct KhanThomasTransition{T<:AbstractFloat}
     Z::Vector{T}
@@ -636,13 +692,17 @@ Compute the stationary GE of a Khan–Thomas plant population plus a
 representative household. Does **not** call `_hh` or any
 [`HouseholdSystem`](@ref) solver.
 
-# Keywords
-- `w0` — initial wage (default: frictionless GE wage)
-- `p` — output price numeraire (default 1)
-- `tol` — outer `|w − φ C|` tolerance
-- `max_iter` — outer wage iterations
-- `damping` — relaxation on the wage update
-- `hh_solver` — ignored (accepted so household kwargs cannot silently reroute)
+# Keyword Arguments
+- `w0::Union{Nothing,Real}=nothing`: initial wage guess (defaults to the frictionless GE wage).
+- `p::Real=1`: output price numeraire.
+- `z::Union{Nothing,Real}=nothing`: aggregate TFP level (defaults to `fs.Z`).
+- `tol::Real=1e-5`: outer `|w - φ C|` market-clearing tolerance.
+- `max_iter::Int=16`: maximum outer wage iterations.
+- `damping::Real=0.5`: relaxation weight on the wage update.
+- `vfi_tol::Real=1e-6`: inner plant VFI convergence tolerance.
+- `vfi_max_iter::Int=200`: maximum inner plant VFI iterations.
+- `howard_steps::Int=15`: Howard policy-improvement steps per VFI sweep.
+- `hh_solver=nothing`: must remain `nothing` (accepted only to reject household solver kwargs explicitly).
 """
 function khan_thomas_steady_state(fs::FirmSystem{T};
                                   w0::Union{Nothing,Real}=nothing,
@@ -705,13 +765,30 @@ function khan_thomas_steady_state(fs::FirmSystem{T};
 end
 
 """
-    khan_thomas_mit(ss, Z_path; prices=:ss) → KhanThomasTransition
+    khan_thomas_mit(ss::KhanThomasSteadyState{T}, Z_path::AbstractVector;
+                    prices=:ss, vfi_tol=1e-6, vfi_max_iter=1, howard_steps=0,
+                    max_iter=16, tol=1e-4, damping=0.5) -> KhanThomasTransition{T}
 
-Perfect-foresight MIT transition (`method = :mit`). Each date applies the
-Bellman operator once with ``V_{t+1}`` as continuation (`max_iter=1`,
-`howard_steps=0`). `K` is predetermined.
-`prices = :ss` holds `(w, p)` at the stationary equilibrium.
-`prices = :ge` iterates the wage path until `w_t ≈ φ C_t`.
+Compute a perfect-foresight MIT transition path (`method = :mit`) for a Khan–Thomas economy.
+
+Each date applies the Bellman operator once with ``V_{t+1}`` as continuation value,
+and aggregate capital `K` is predetermined.
+
+# Arguments
+- `ss::KhanThomasSteadyState{T}`: stationary equilibrium serving as initial and terminal condition.
+- `Z_path::AbstractVector`: positive aggregate TFP path of length `>= 2`.
+
+# Keyword Arguments
+- `prices::Symbol=:ss`: `:ss` holds `(w, p)` at steady state; `:ge` iterates the wage path until `w_t ≈ φ C_t`.
+- `vfi_tol::Real=1e-6`: tolerance passed to the one-step backward Bellman evaluation.
+- `vfi_max_iter::Int=1`: backward Bellman iteration count per period (kept at `1` for transition stepping).
+- `howard_steps::Int=0`: Howard steps per backward period (kept at `0` for transition stepping).
+- `max_iter::Int=16`: maximum outer wage-path iterations when `prices === :ge`.
+- `tol::Real=1e-4`: sup-norm wage-path convergence tolerance when `prices === :ge`.
+- `damping::Real=0.5`: relaxation weight on wage-path updates when `prices === :ge`.
+
+# Returns
+- `KhanThomasTransition{T}`: aggregate transition paths and convergence flag.
 """
 function khan_thomas_mit(ss::KhanThomasSteadyState{T}, Z_path::AbstractVector;
                          prices::Symbol=:ss,
@@ -783,10 +860,23 @@ function khan_thomas_mit(ss::KhanThomasSteadyState{T}, Z_path::AbstractVector;
 end
 
 """
-    irf(ss::KhanThomasSteadyState, horizon; shock_size=0.01, persist=fs.rho_z)
+    irf(ss::KhanThomasSteadyState{T}, horizon::Int; shock_size=0.01,
+        persist=nothing, prices=:ss, kwargs...) -> ImpulseResponse{T}
 
-MIT impulse response of `Y, I, K, N, C, Z` to aggregate TFP (`method = :mit`).
-Deviations from the Khan–Thomas stationary equilibrium.
+Compute MIT impulse responses of `Y, I, K, N, C, Z` to an aggregate TFP shock in
+deviations from the Khan–Thomas stationary equilibrium.
+
+# Arguments
+- `ss::KhanThomasSteadyState{T}`: stationary Khan–Thomas equilibrium.
+- `horizon::Int`: impulse-response horizon (`horizon >= 2`).
+
+# Keyword Arguments
+- `shock_size::Real=0.01`: initial relative TFP shock size.
+- `persist::Union{Nothing,Real}=nothing`: AR(1) persistence of the TFP shock path (defaults to `ss.firm.rho_z`).
+- `prices::Symbol=:ss`: pricing mode forwarded to [`khan_thomas_mit`](@ref) (`:ss` or `:ge`).
+
+# Returns
+- `ImpulseResponse{T}`: deviations of `(Y, I, K, N, C, Z)` from steady state.
 """
 function irf(ss::KhanThomasSteadyState{T}, horizon::Int;
              shock_size::Real=T(0.01), persist::Union{Nothing,Real}=nothing,

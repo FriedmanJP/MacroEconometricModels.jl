@@ -17,7 +17,17 @@ where Θ_s = Φ_s * P (structural MA coefficients) and P = L * Q (impact matrix)
 # Abstract Type
 # =============================================================================
 
-"""Abstract supertype for historical decomposition results."""
+"""
+    AbstractHistoricalDecomposition <: AbstractAnalysisResult
+
+Abstract supertype for frequentist and Bayesian historical decomposition results.
+
+Concrete subtypes store shock-by-shock historical contributions, initial condition components,
+actual observed series, and metadata for verification and reporting.
+
+# See Also
+[`HistoricalDecomposition`](@ref), [`BayesianHistoricalDecomposition`](@ref), [`historical_decomposition`](@ref)
+"""
 abstract type AbstractHistoricalDecomposition <: AbstractAnalysisResult end
 
 # =============================================================================
@@ -27,18 +37,20 @@ abstract type AbstractHistoricalDecomposition <: AbstractAnalysisResult end
 """
     HistoricalDecomposition{T} <: AbstractHistoricalDecomposition
 
-Frequentist historical decomposition result.
+Frequentist historical decomposition result separating each observed series into
+structural shock contributions and initial-condition dynamics.
 
-Fields:
-- `contributions`: Shock contributions (T_eff × n_vars × n_shocks)
-- `initial_conditions`: Initial condition component (T_eff × n_vars)
-- `actual`: Actual data values (T_eff × n_vars)
-- `shocks`: Structural shocks (T_eff × n_shocks)
-- `T_eff`: Effective number of time periods
-- `variables`: Variable names
-- `shock_names`: Shock names
-- `method`: Identification method used
-- `n_effective`: Accepted rotations used for a set-ID summary (`method=:sign`/`:narrative`); `0` means untracked (point-ID)
+# Fields
+- `contributions::Array{T,3}`: Shock contributions (`T_eff × n_vars × n_shocks`).
+- `initial_conditions::Matrix{T}`: Initial condition component (`T_eff × n_vars`).
+- `actual::Matrix{T}`: Actual observed data values (`T_eff × n_vars`).
+- `shocks::Matrix{T}`: Identified structural shocks (`T_eff × n_shocks`).
+- `T_eff::Int`: Effective number of time periods.
+- `variables::Vector{String}`: Variable names.
+- `shock_names::Vector{String}`: Structural shock names.
+- `method::Symbol`: Identification method used.
+- `n_effective::Int`: Accepted rotations used for a set-ID summary (`method=:sign`/`:narrative`); `0` for point-ID methods.
+- `dates::Union{Nothing,Vector{String}}=nothing`: Optional observation date labels (also accepted as a keyword argument in the convenience constructor).
 """
 struct HistoricalDecomposition{T<:AbstractFloat} <: AbstractHistoricalDecomposition
     contributions::Array{T,3}      # T_eff × n_vars × n_shocks
@@ -61,20 +73,25 @@ HistoricalDecomposition{T}(contributions, initial_conditions, actual, shocks, T_
 """
     BayesianHistoricalDecomposition{T} <: AbstractHistoricalDecomposition
 
-Bayesian historical decomposition with posterior quantiles.
+Bayesian historical decomposition with posterior quantiles and point estimates across draws.
 
-Fields:
-- `quantiles`: Contribution quantiles (T_eff × n_vars × n_shocks × n_quantiles)
-- `point_estimate`: Mean contributions (T_eff × n_vars × n_shocks)
-- `initial_quantiles`: Initial condition quantiles (T_eff × n_vars × n_quantiles)
-- `initial_point_estimate`: Mean initial conditions (T_eff × n_vars)
-- `shocks_point_estimate`: Mean structural shocks (T_eff × n_shocks)
-- `actual`: Actual data values (T_eff × n_vars)
-- `T_eff`: Effective number of time periods
-- `variables`: Variable names
-- `shock_names`: Shock names
-- `quantile_levels`: Quantile levels (e.g., [0.16, 0.5, 0.84])
-- `method`: Identification method used
+# Fields
+- `quantiles::Array{T,4}`: Contribution quantiles (`T_eff × n_vars × n_shocks × n_quantiles`).
+- `point_estimate::Array{T,3}`: Posterior point-estimate contributions (`T_eff × n_vars × n_shocks`).
+- `initial_quantiles::Array{T,3}`: Initial condition quantiles (`T_eff × n_vars × n_quantiles`).
+- `initial_point_estimate::Matrix{T}`: Posterior point-estimate initial conditions (`T_eff × n_vars`).
+- `shocks_point_estimate::Matrix{T}`: Posterior point-estimate structural shocks (`T_eff × n_shocks`).
+- `actual::Matrix{T}`: Actual observed data values (`T_eff × n_vars`).
+- `T_eff::Int`: Effective number of time periods.
+- `variables::Vector{String}`: Variable names.
+- `shock_names::Vector{String}`: Structural shock names.
+- `quantile_levels::Vector{T}`: Quantile levels (e.g., `[0.16, 0.5, 0.84]`).
+- `method::Symbol`: Identification method used.
+- `n_requested::Int`: Number of posterior or rotation draws requested.
+- `n_effective::Int`: Number of usable draws retained after stationarity and identification filtering.
+- `n_failed::Int`: Number of dropped draws.
+- `dates::Union{Nothing,Vector{String}}=nothing`: Optional observation date labels (also accepted as a keyword argument in the convenience constructor).
+- `manifest::Union{ReproManifest,Nothing}=nothing`: Optional reproducibility manifest (also accepted as a keyword argument in the convenience constructor).
 """
 struct BayesianHistoricalDecomposition{T<:AbstractFloat} <: AbstractHistoricalDecomposition
     quantiles::Array{T,4}           # T_eff × n_vars × n_shocks × n_quantiles
@@ -202,8 +219,14 @@ Decomposes observed data into contributions from each structural shock plus init
 - `check_func=nothing`: Sign restriction check function (for method=:sign or :narrative)
 - `narrative_check=nothing`: Narrative restriction check function (for method=:narrative)
 - `max_draws::Int=1000`: Maximum draws for sign/narrative identification
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: Optional labels for structural shocks
 - `transition_var=nothing`: Transition variable (for method=:smooth_transition)
 - `regime_indicator=nothing`: Regime indicator (for method=:external_volatility)
+- `restrictions=nothing`: Structured zero/sign restrictions (`SVARRestrictions`) for `method=:arias`
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator for stochastic identification
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`
+- `normalize::Union{Nothing,Symbol}=nothing`: Shock normalization (`:unit_variance` or `:unit_effect`)
+- `shock_size::Union{Nothing,Pair}=nothing`: Target `(variable => value)` impact scale when `normalize=:unit_effect`
 - `instruments`: Instrument vector/matrix for `method=:proxy` (length `T` or `T_eff`)
 - `pattern`: `SVARPattern` for `method=:ab`
 - `target`: Variable index or name for `method=:max_share`
@@ -236,7 +259,7 @@ the pointwise-median HD is not required (Fry & Pagan 2011).
 - `shocks`: Structural shocks
 - `n_effective`: Accepted rotations for `:sign`/`:narrative` (0 otherwise)
 
-# Example
+# Examples
 ```julia
 model = estimate_var(Y, 2)
 hd = historical_decomposition(model, size(Y, 1) - 2)
@@ -433,11 +456,19 @@ Compute Bayesian historical decomposition from posterior draws with posterior qu
 - `data::AbstractMatrix`: Override data matrix (defaults to `post.data`)
 - `method::Symbol=:cholesky`: Identification method
 - `quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]`: Posterior quantile levels
+- `point_estimate::Symbol=:mean`: Central tendency summary (`:mean` or `:median`)
 - `check_func=nothing`: Sign restriction check function
 - `narrative_check=nothing`: Narrative restriction check function
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: Optional labels for structural shocks
 - `max_draws::Int=1000`: Maximum draws for sign/narrative identification
 - `transition_var=nothing`: Transition variable (for method=:smooth_transition)
 - `regime_indicator=nothing`: Regime indicator (for method=:external_volatility)
+- `restrictions=nothing`: Structured zero/sign restrictions (`SVARRestrictions`)
+- `normalize::Union{Nothing,Symbol}=nothing`: Shock normalization (`:unit_variance` or `:unit_effect`)
+- `shock_size::Union{Nothing,Pair}=nothing`: Target `(variable => value)` impact scale when `normalize=:unit_effect`
+- `threaded::Bool=true`: Parallelize across posterior draws
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator for stochastic identification
 - `instruments`: Instrument vector/matrix for `method=:proxy`
 
 # Methods
@@ -457,7 +488,7 @@ Note: `:smooth_transition` requires `transition_var` kwarg.
 # Returns
 `BayesianHistoricalDecomposition` with posterior quantiles and means.
 
-# Example
+# Examples
 ```julia
 post = estimate_bvar(Y, 2; n_draws=500)
 hd = historical_decomposition(post, 198)
@@ -667,11 +698,15 @@ Compute historical decomposition using Arias et al. (2018) identification with i
 - `n_draws::Int=1000`: Number of accepted draws
 - `n_rotations::Int=1000`: Maximum rotation attempts per draw
 - `quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]`: Quantile levels for weighted quantiles
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: Optional labels for structural shocks
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator for Haar draws
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`
+- `n_narrative_sims::Int=1000`: Monte Carlo simulations used to evaluate narrative importance weights
 
 # Returns
 `BayesianHistoricalDecomposition` with weighted posterior quantiles and means.
 
-# Example
+# Examples
 ```julia
 r = SVARRestrictions(3; signs=[sign_restriction(1, 1, :positive)])
 hd = historical_decomposition(model, r, 198; n_draws=500)
@@ -887,7 +922,7 @@ Get contribution time series for specific variable and shock.
 - `var`: Variable index (Int) or name (String)
 - `shock`: Shock index (Int) or name (String)
 
-# Example
+# Examples
 ```julia
 contrib_y1_s1 = contribution(hd, 1, 1)  # Contribution of shock 1 to variable 1
 contrib_y1_s1 = contribution(hd, "Var 1", "Shock 1")
@@ -949,7 +984,15 @@ end
 """
     total_shock_contribution(hd::AbstractHistoricalDecomposition, var) -> Vector
 
-Get total contribution from all shocks to a variable over time.
+Compute the sum of historical contributions from all structural shocks to a target variable
+at each effective sample period.
+
+# Arguments
+- `hd::AbstractHistoricalDecomposition`: Frequentist or Bayesian historical decomposition result.
+- `var::Union{Int,String}`: Variable index or variable name in `hd.variables`.
+
+# Returns
+- `Vector{T}`: Length-`T_eff` vector equal to the sum of all shock contributions (posterior point estimates for [`BayesianHistoricalDecomposition`](@ref)).
 """
 function total_shock_contribution(hd::HistoricalDecomposition{T}, var::Int) where {T}
     1 <= var <= length(hd.variables) || throw(ArgumentError(
@@ -978,9 +1021,19 @@ end
 """
     verify_decomposition(hd::HistoricalDecomposition; tol=1e-10) -> Bool
 
-Verify that contributions + initial_conditions ≈ actual.
+Verify that the sum of shock contributions plus initial conditions matches the actual series
+within tolerance `tol` across all variables and periods.
 
-# Example
+# Arguments
+- `hd::HistoricalDecomposition{T}`: Frequentist historical decomposition result.
+
+# Keyword Arguments
+- `tol::T=T(1e-10)`: Maximum absolute reconstruction discrepancy permitted (`T(1e-6)` for [`BayesianHistoricalDecomposition`](@ref)).
+
+# Returns
+- `Bool`: `true` if every variable satisfies `maximum(abs.(reconstructed .- actual)) <= tol`.
+
+# Examples
 ```julia
 hd = historical_decomposition(model, horizon)
 @assert verify_decomposition(hd) "Decomposition identity failed"

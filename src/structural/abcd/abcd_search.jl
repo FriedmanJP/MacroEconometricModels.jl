@@ -195,9 +195,16 @@ function Base.show(io::IO, res::ObservableSearchResult{T}) where {T}
 end
 
 """
-    report([io::IO], res::ObservableSearchResult; max_rows=25)
+    report([io::IO], res::ObservableSearchResult; max_rows::Int=25)
 
 Print the summary and ranked candidate observable table of an [`ObservableSearchResult`](@ref).
+
+# Arguments
+- `io::IO=stdout`: destination output stream.
+- `res::ObservableSearchResult`: observable-set invertibility search result.
+
+# Keyword Arguments
+- `max_rows::Int=25`: maximum number of ranked candidate observable subsets printed.
 """
 function report(io::IO, res::ObservableSearchResult{T}; max_rows::Int=25) where {T}
     show(io, res)

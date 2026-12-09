@@ -127,7 +127,7 @@ Plot a discrete-continuous EGM solution (Iskhakov, Jørgensen, Rust & Schjerning
 
 Unknown `view` throws an `ArgumentError` listing the valid views (plotrule C5).
 
-# Keyword arguments
+# Keyword Arguments
 - `period::Int=1` — stored period for `:policy` (`1:sol.n_periods`).
 - `income::Int=1` — income-state index for `:policy`.
 - `max_points::Int=200` — cash-on-hand knot cap for `:policy` (C7-surfaced).

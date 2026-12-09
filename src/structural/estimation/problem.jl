@@ -21,8 +21,14 @@ RI joint estimation integration, and unified empirical verbs (`estimate`,
 """
     MLE(; optimizer=:lbfgs, transform=true, f_reltol=1e-8, max_iter=500) <: AbstractEstimator
 
-Maximum-likelihood / posterior-mode estimator using exact `ForwardDiff`
+Maximum-likelihood and posterior-mode estimator using exact `ForwardDiff`
 gradients where available.
+
+# Fields
+- `optimizer::Symbol`: numerical optimization algorithm (`:lbfgs`, `:bfgs`, or `:nelder_mead`; default `:lbfgs`).
+- `transform::Bool`: optimize in unconstrained transformed parameter space (default `true`).
+- `f_reltol::Float64`: relative objective-change convergence tolerance (default `1e-8`).
+- `max_iter::Int`: maximum number of optimizer iterations (default `500`).
 """
 struct MLE <: AbstractEstimator
     optimizer::Symbol
@@ -45,6 +51,14 @@ end
           max_stages=500, min_dphi=1e-10) <: AbstractEstimator
 
 Herbst & Schorfheide (2014) tempered Sequential Monte Carlo estimator.
+
+# Fields
+- `n_smc::Int`: number of SMC parameter particles (default `500`).
+- `n_mh_steps::Int`: Metropolis-Hastings mutation steps per tempering stage (default `1`).
+- `ess_target::Float64`: adaptive tempering target ESS fraction in `(0, 1)` (default `0.5`).
+- `n_blocks::Int`: number of randomized parameter blocks per mutation step (default `1`).
+- `max_stages::Int`: maximum number of tempering stages (default `500`).
+- `min_dphi::Float64`: minimum tempering increment before forcing progression (default `1e-10`).
 """
 struct SMC <: AbstractEstimator
     n_smc::Int
@@ -70,6 +84,17 @@ end
            min_dphi=1e-10) <: AbstractEstimator
 
 Chopin, Jacob & Papaspiliopoulos (2013) SMC² estimator for nonlinear models.
+
+# Fields
+- `n_smc::Int`: number of outer parameter particles (default `200`).
+- `n_particles::Int`: number of inner state particles per parameter particle (default `200`).
+- `n_mh_steps::Int`: PMMH rejuvenation steps per stage (default `1`).
+- `ess_target::Float64`: target effective sample size fraction in `(0, 1)` (default `0.5`).
+- `n_blocks::Int`: number of parameter mutation blocks (default `1`).
+- `delayed_acceptance::Bool`: enable cheap-likelihood delayed-acceptance screening (default `false`).
+- `n_screen::Union{Nothing,Int}`: optional inner particle count used during delayed-acceptance screening (default `nothing`).
+- `max_stages::Int`: maximum number of tempering stages (default `500`).
+- `min_dphi::Float64`: minimum tempering increment (default `1e-10`).
 """
 struct SMC2 <: AbstractEstimator
     n_smc::Int
@@ -103,6 +128,16 @@ end
            transform=true) <: AbstractEstimator
 
 Adaptive Random-Walk Metropolis-Hastings Bayesian estimator.
+
+# Fields
+- `n_draws::Int`: total MCMC draws per chain (default `2000`).
+- `burnin::Int`: initial burn-in draws discarded per chain (default `500`).
+- `n_chains::Int`: number of parallel MCMC chains (default `1`).
+- `keep_burnin::Bool`: retain burn-in draws in the returned posterior (default `false`).
+- `proposal::Symbol`: proposal covariance strategy (`:adaptive` or `:mode`; default `:adaptive`).
+- `proposal_scale::Float64`: proposal step-size scaling factor (default `0.05`).
+- `adapt_interval::Int`: iteration interval for proposal covariance adaptation (default `100`).
+- `transform::Bool`: sample in unconstrained transformed parameter space (default `true`).
 """
 struct RWMH <: AbstractEstimator
     n_draws::Int
@@ -135,8 +170,19 @@ end
               measurement_jitter=1e-8, n_draws=400, burnin=150,
               n_particles=150, step_scale=0.05) <: AbstractEstimator
 
-Del Negro & Schorfheide (2004) Bayesian DSGE-VAR(λ) estimator supporting both
+Del Negro & Schorfheide (2004) Bayesian DSGE-VAR(``\\lambda``) estimator supporting both
 representative-agent and heterogeneous-agent structural models.
+
+# Fields
+- `p::Int`: VAR lag order (default `4`).
+- `lambda::Union{Symbol,Float64}`: DSGE prior weight (`:auto`, finite positive real, or `Inf`; default `1.0`).
+- `method::Symbol`: structural parameter posterior sampler (`:rwmh` or `:smc`; default `:rwmh`).
+- `include_intercept::Bool`: include a constant intercept in the VAR design matrix (default `true`).
+- `measurement_jitter::Float64`: diagonal regularization for singular innovation covariances (default `1e-8`).
+- `n_draws::Int`: number of posterior draws (default `400`).
+- `burnin::Int`: RWMH burn-in draws discarded (default `150`).
+- `n_particles::Int`: SMC particle count when `method === :smc` (default `150`).
+- `step_scale::Float64`: RWMH proposal scale in unconstrained space (default `0.05`).
 """
 struct DSGEVAR <: AbstractEstimator
     p::Int
@@ -167,6 +213,12 @@ end
 
 Impulse-response matching estimator minimizing weighted quadratic distance
 between structural and empirical IRFs.
+
+# Fields
+- `horizon::Int`: impulse-response matching horizon (default `20`).
+- `weighting::Symbol`: weighting matrix scheme (`:identity`, `:diagonal`, or `:optimal`; default `:diagonal`).
+- `optimizer::Symbol`: numerical optimization algorithm (default `:lbfgs`).
+- `max_iter::Int`: maximum number of optimizer iterations (default `500`).
 """
 struct IRFMatching <: AbstractEstimator
     horizon::Int
@@ -188,6 +240,14 @@ end
           optimizer=:nelder_mead, max_iter=500) <: AbstractEstimator
 
 Simulated Method of Moments estimator for structural economies.
+
+# Fields
+- `n_sim::Int`: number of simulated paths averaged per objective evaluation (default `5`).
+- `T_sim::Int`: length of each simulated time series (default `500`).
+- `n_lags::Int`: number of autocovariance lags included in default moment targets (default `2`).
+- `weighting::Symbol`: GMM weighting strategy (default `:two_step`).
+- `optimizer::Symbol`: numerical optimization algorithm (default `:nelder_mead`).
+- `max_iter::Int`: maximum number of optimizer iterations (default `500`).
 """
 struct SMM <: AbstractEstimator
     n_sim::Int
@@ -211,8 +271,14 @@ end
     AnalyticalGMM(; n_lags=2, weighting=:identity, optimizer=:lbfgs,
                     max_iter=500) <: AbstractEstimator
 
-Analytical autocovariance GMM estimator (exact Lyapunov moments, zero
-simulation noise).
+Analytical autocovariance GMM estimator using exact Lyapunov moments with zero
+simulation noise.
+
+# Fields
+- `n_lags::Int`: number of autocovariance lags included in the analytical moment vector (default `2`).
+- `weighting::Symbol`: GMM weighting matrix choice (default `:identity`).
+- `optimizer::Symbol`: numerical optimization algorithm (default `:lbfgs`).
+- `max_iter::Int`: maximum number of optimizer iterations (default `500`).
 """
 struct AnalyticalGMM <: AbstractEstimator
     n_lags::Int
@@ -237,6 +303,11 @@ end
 Convert a canonical [`ABCDSystem`](@ref) (`x_{t+1} = A x_t + B ε_t`,
 `y_t = C x_t + D ε_t`) into an exact [`DSGEStateSpace`](@ref), preserving
 contemporaneous shock feed-through `D` via state augmentation when `!all(iszero, D)`.
+
+# Keyword Arguments
+- `d::Union{Nothing,AbstractVector{<:Real}}=nothing`: optional observation intercept vector (defaults to zeros).
+- `H::Union{Nothing,AbstractMatrix{<:Real}}=nothing`: optional measurement-error covariance matrix (defaults to zeros).
+- `Q::Union{Nothing,AbstractMatrix{<:Real}}=nothing`: optional structural shock covariance matrix (defaults to identity).
 """
 function to_dsge_state_space(abcd::ABCDSystem{T};
                              d::Union{Nothing,AbstractVector{<:Real}}=nothing,
@@ -371,6 +442,22 @@ metadata, solver configuration, and static parameter partition
 Swapping observables, measurement errors, or priors creates a new
 `EstimationProblem` while reusing the exact same structural `Economy` object
 with **zero mutation or recompilation**.
+
+# Fields
+- `model::M`: structural model (`Economy`, `_CompiledSpec`, or `RationalInattentionProblem`).
+- `observation::O`: pure-data [`ObservationModel`](@ref) mapping model variables to data.
+- `data::Matrix{T}`: oriented and prefiltered observation matrix (`n_obs × T_obs`).
+- `raw_data::Any`: original unbound `TimeSeriesData` or `AbstractMatrix`.
+- `dates::Any`: date vector extracted from `TimeSeriesData` (or `nothing`).
+- `priors::P`: [`PriorSpec`](@ref) over estimated parameters (or `nothing` for MLE/GMM).
+- `moments::Any`: optional custom moment function or target moment specification.
+- `prefilter::Union{Nothing,PrefilterSpec{T}}`: prefilter inversion metadata (or `nothing`).
+- `solver::S`: structural solver configuration (`Perturbation`, `SSJ`, `RationalInattention`, etc.).
+- `theta0::Vector{T}`: initial parameter vector aligned with `param_names`.
+- `param_names::Vector{Symbol}`: ordered estimated parameter names.
+- `partition::NamedTuple`: static parameter index partition `(ss_idx, dyn_idx, shock_idx, obs_idx)`.
+- `ri_param_builder::Any`: optional callable mapping extra parameters to a [`RationalInattentionProblem`](@ref).
+- `ri_estimate_param::Symbol`: rational-inattention attention parameter being estimated (`:capacity` or `:omega`).
 """
 struct EstimationProblem{T<:AbstractFloat, M, O<:ObservationModel, P, S}
     model::M
@@ -515,11 +602,23 @@ end
     EstimationProblem(model, obs, data;
                       priors=nothing, moments=nothing, prefilter=nothing,
                       hp_lambda=1600.0, solver=nothing, theta0=nothing,
-                      param_names=nothing, ri_param_builder=nothing,
-                      ri_estimate_param=:capacity) -> EstimationProblem
+                      param_names=nothing, measurement_error=nothing,
+                      ri_param_builder=nothing, ri_estimate_param=:capacity) -> EstimationProblem
 
 Construct a unified [`EstimationProblem`](@ref) without mutating or recompiling
 `model`.
+
+# Keyword Arguments
+- `priors=nothing`: prior specification (`PriorSpec`, `DSGEPrior`, or `Dict`) for Bayesian estimation.
+- `moments=nothing`: optional custom moment function or empirical moment targets for GMM/SMM/IRF matching.
+- `prefilter::Union{Nothing,Symbol}=nothing`: data prefilter overriding `obs.prefilter` (`nothing` uses `obs.prefilter`).
+- `hp_lambda::Real=1600.0`: Hodrick-Prescott smoothing parameter when `prefilter === :hp`.
+- `solver=nothing`: structural solver (`nothing` selects a model-appropriate default).
+- `theta0=nothing`: optional initial parameter vector (defaults to model/prior starting values).
+- `param_names::Union{Nothing,AbstractVector{Symbol}}=nothing`: ordered estimated parameter names (`nothing` infers from `priors` or `model`).
+- `measurement_error=nothing`: measurement-error specification when `obs` is passed as observable symbol(s).
+- `ri_param_builder=nothing`: optional builder `theta_extra -> RationalInattentionProblem` for joint RI parameter estimation.
+- `ri_estimate_param::Symbol=:capacity`: RI attention parameter updated during estimation (`:capacity` or `:omega`).
 """
 function EstimationProblem(model, obs, data;
                            priors=nothing,
@@ -866,6 +965,14 @@ Thread-safe callable likelihood evaluator `ll(θ) -> log p(Y | θ)` wiring
 - Warm-starts steady states from the last converged solution when `θ_ss` moves.
 - Uses exact `ForwardDiff` AD via `_economy_ad_base_ss` +
   `_kalman_loglikelihood_generic` whenever `θ` is a `Vector{<:ForwardDiff.Dual}`!
+
+# Fields
+- `prob::P`: underlying [`EstimationProblem`](@ref).
+- `cache::Base.Lockable{_PartitionCache,ReentrantLock}`: thread-safe partition cache storing last steady state and dynamic solution.
+- `ss_solves::Threads.Atomic{Int}`: cumulative count of steady-state solves performed.
+- `dyn_solves::Threads.Atomic{Int}`: cumulative count of dynamic RE/SSJ/RI solves performed.
+- `total_evals::Threads.Atomic{Int}`: total number of likelihood evaluations performed.
+- `failures::Threads.Atomic{Int}`: count of failed or non-finite likelihood evaluations.
 """
 struct PartitionedLikelihood{P<:EstimationProblem}
     prob::P
@@ -1210,6 +1317,12 @@ end
 Compute the posterior mode (or MLE when `prob.priors === nothing`) and exact
 Laplace Hessian on `prob`, using `ForwardDiff` gradients through the compiled
 `TapeKernel` + implicit RE differentiation when available.
+
+# Keyword Arguments
+- `optimizer::Symbol=:lbfgs`: optimization algorithm (`:lbfgs`, `:bfgs`, or `:nelder_mead`).
+- `transform::Bool=true`: optimize in unconstrained transformed parameter space.
+- `f_reltol::Real=1e-8`: relative objective convergence tolerance.
+- `max_iter::Int=500`: maximum optimizer iterations.
 """
 function estimate_mode(prob::EstimationProblem;
                         optimizer::Symbol=:lbfgs,
@@ -2002,6 +2115,10 @@ end
 
 Check fundamentalness / poor man's invertibility (Fernández-Villaverde et al.
 2007) on `prob` at parameter vector `theta`.
+
+# Keyword Arguments
+- `theta::AbstractVector{<:Real}=prob.theta0`: parameter vector at which the model is solved and converted via [`to_abcd`](@ref).
+- `kwargs...`: additional keywords forwarded to [`check_invertibility`](@ref) on [`ABCDSystem`](@ref).
 """
 function check_invertibility(prob::EstimationProblem;
                              theta::AbstractVector{<:Real}=prob.theta0,
@@ -2035,10 +2152,13 @@ function smoother(prob::EstimationProblem; theta::AbstractVector{<:Real}=prob.th
 end
 
 """
-    historical_decomposition(prob::EstimationProblem; theta=prob.theta0)
+    historical_decomposition(prob::EstimationProblem; theta=prob.theta0) -> HistoricalDecomposition{Float64}
 
 Compute the structural shock historical decomposition of `prob.data` under
 `prob.model` and `prob.observation` at `theta` (works for RA, HA, and RI).
+
+# Keyword Arguments
+- `theta::AbstractVector{<:Real}=prob.theta0`: parameter vector at which the state-space model is evaluated.
 """
 function historical_decomposition(prob::EstimationProblem;
                                   theta::AbstractVector{<:Real}=prob.theta0)
@@ -2081,12 +2201,19 @@ end
 
 """
     posterior_predictive(result::BayesianDSGE{T}; n_draws=100, h=0,
-                         quantiles=DEFAULT_QUANTILES_MACRO,
-                         rng=Random.default_rng()) -> NamedTuple
+                         quantiles=T.(DEFAULT_QUANTILES_MACRO),
+                         rng=Random.default_rng(), seed=nothing) -> NamedTuple
 
 Draw posterior predictive observable paths (in-sample when `h == 0`, or
 `h`-step ahead), automatically restoring observation trends and inverting any
 `result.prefilter` onto the raw observed scale.
+
+# Keyword Arguments
+- `n_draws::Int=100`: number of posterior parameter draws sampled to form predictive paths.
+- `h::Int=0`: simulation horizon (`0` matches the stored sample length `size(result.data, 2)`).
+- `quantiles::Vector{<:Real}=T.(DEFAULT_QUANTILES_MACRO)`: predictive quantile levels reported across draws.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for draw and shock simulation.
+- `seed::Union{Integer,Nothing}=nothing`: optional RNG seed for reproducible predictive simulation.
 """
 function posterior_predictive(result::BayesianDSGE{T};
                               n_draws::Int=100,
@@ -2162,12 +2289,18 @@ end
 
 """
     forecast(result::BayesianDSGE{T}, h::Int;
-             quantiles=DEFAULT_QUANTILES_MACRO,
-             n_draws=200, rng=Random.default_rng()) -> NamedTuple
+             quantiles=T.(DEFAULT_QUANTILES_MACRO),
+             n_draws=200, rng=Random.default_rng(), seed=nothing) -> NamedTuple
 
 Compute `h`-step ahead forecasts from `result` starting at the Kalman-smoothed
 terminal state, automatically adding back `result.trends` and inverting
-`result.prefilter` onto the raw observed scale (`#1000`).
+`result.prefilter` onto the raw observed scale.
+
+# Keyword Arguments
+- `quantiles::Vector{<:Real}=T.(DEFAULT_QUANTILES_MACRO)`: forecast fan quantile levels.
+- `n_draws::Int=200`: number of Monte Carlo shock trajectories simulated for forecast quantiles.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for forecast simulation.
+- `seed::Union{Integer,Nothing}=nothing`: optional RNG seed for reproducible forecast simulation.
 """
 function forecast(result::BayesianDSGE{T}, h::Int;
                   quantiles::Vector{<:Real}=T.(DEFAULT_QUANTILES_MACRO),
@@ -2262,6 +2395,9 @@ slope `β_CG`:
 - `StickyInformation(λ)`: `(1 - λ) / λ`
 - `SimsKalmanSolution`: exact multivariate RI population slope (delegates to
   existing `implied_cg_slope(::SimsKalmanSolution)`).
+
+# Keyword Arguments
+- `info::AbstractInformationStructure=FullInformation()`: information-friction structure applied to evaluate the implied Coibion–Gorodnichenko slope.
 """
 function implied_cg_slope(sol::AbstractStructuralSolution;
                           info::AbstractInformationStructure=FullInformation())

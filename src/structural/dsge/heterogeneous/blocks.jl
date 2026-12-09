@@ -70,7 +70,17 @@ a (possibly banded) Toeplitz matrix — no simulation required.
 Use `SimpleBlock` for production functions, Taylor rules, market-clearing
 residuals, budget identities, and any other equation-representable relation.
 
-# Constructor
+# Fields
+- `name::Symbol`: block label used in displays and error messages.
+- `inputs::Vector{Symbol}`: input variable names.
+- `outputs::Vector{Symbol}`: output variable names produced by this block.
+- `lags::Dict{Symbol,Vector{Int}}`: lead/lag offsets per input (`l > 0` for lag ``I_{t-l}``, `l < 0` for lead ``I_{t+|l|}``).
+- `f::F`: generic evaluation function `f(x::AbstractVector) -> AbstractVector`.
+- `ss_inputs::Dict{Symbol,T}`: steady-state level of every input.
+- `ss_outputs::Dict{Symbol,T}`: steady-state level of every output computed at construction.
+- `arg_order::Vector{Tuple{Symbol,Int}}`: ordered `(input, lag)` pairs passed to `f`.
+
+# Constructors / Accessors
 
     SimpleBlock(f; inputs, outputs, ss_inputs, lags=Dict(), name=:simple)
 
@@ -85,12 +95,12 @@ residuals, budget identities, and any other equation-representable relation.
 - `lags::Dict{Symbol,Vector{Int}}` — lead/lag structure. `l > 0` means `I_{t-l}`
   (a lag), `l < 0` means `I_{t+|l|}` (a lead). Inputs absent from `lags` enter
   contemporaneously (`[0]`). An input may enter at several leads/lags.
-- `name::Symbol` — block label used in displays and error messages.
+- `name::Symbol=:simple` — block label used in displays and error messages.
 
 Steady-state outputs are computed at construction by evaluating `f` at
 `ss_inputs`; they are available as `block.ss_outputs`.
 
-# Example — Cobb-Douglas firm (Krusell-Smith)
+# Examples
 
 ```julia
 firm = SimpleBlock(
@@ -198,22 +208,35 @@ for `t < s`. Its nonlinear evaluation along an input path is a backward pass of 
 endogenous grid method from the terminal steady state followed by a forward pass
 of the Young (2010) histogram from the initial stationary distribution.
 
+# Fields
+- `name::Symbol`: block label used in DAG displays and error messages.
+- `inputs::Vector{Symbol}`: price inputs the household responds to.
+- `outputs::Vector{Symbol}`: aggregate outcomes produced by the block.
+- `steady_state::HASteadyState{T}`: stationary heterogeneous-agent equilibrium.
+- `individual::IndividualProblem{T}`: individual household Bellman/EGM problem.
+- `grid::HAGrid{T}`: asset and income state grid.
+- `income::IncomeProcess{T}`: idiosyncratic income Markov process.
+- `dx::T`: finite-difference step used in fake-news backward differentiation.
+- `ss_inputs::Dict{Symbol,T}`: steady-state levels of `inputs`.
+- `ss_outputs::Dict{Symbol,T}`: steady-state levels of `outputs`.
+
 # Constructors
 
-    HetBlock(spec::_CompiledSpec, ss::HASteadyState; inputs, outputs, name=:household, dx=1e-4)
-    HetBlock(ss::HASteadyState, individual, grid, income; inputs, outputs, name=:household, dx=1e-4)
+    HetBlock(spec::_CompiledSpec, ss::HASteadyState; inputs=[:r, :w], outputs=[:A], name=:household, dx=1e-4)
+    HetBlock(ss::HASteadyState, individual, grid, income; inputs=[:r, :w], outputs=[:A], name=:household, dx=1e-4)
 
 Non-household populations (`LifeCycleAgentBlock`, `ContinuousTimeAgentBlock`)
 construct a [`MitBlock`](@ref) from the same `HetBlock(econ, ss)` call.
-`DCEGMAgentBlock` is rejected (G-11: discrete-choice kinks).
+`DCEGMAgentBlock` is rejected (discrete-choice kinks).
 
-- `inputs::Vector{Symbol}` — prices the household responds to; each must be a key
-  of `ss.prices` (default `[:r, :w]`).
-- `outputs::Vector{Symbol}` — aggregates the block produces. Asset aggregates
+- `inputs::Vector{Symbol}=[:r, :w]` — prices the household responds to; each must be a key
+  of `ss.prices`.
+- `outputs::Vector{Symbol}=[:A]` — aggregates the block produces. Asset aggregates
   (`:A`, `:K`, `:B`, `:assets`, `:a`, `:savings`) aggregate the savings policy;
   consumption aggregates (`:C`, `:c`, `:consumption`) aggregate the consumption
   policy. Any other name is rejected rather than silently treated as an asset.
-- `dx::Real` — finite-difference step used inside the fake-news backward pass.
+- `name::Symbol=:household` — block label used in DAG displays and diagnostics.
+- `dx::Real=1e-4` — finite-difference step used inside the fake-news backward pass.
   The default `1e-4` matches `_ssj_jacobian`. Benchmarked against a converged
   central finite difference of the *nonlinear* transition path on Krusell-Smith,
   the resulting Jacobian is accurate to about `8e-5` in relative terms at
@@ -309,15 +332,28 @@ The first-order Jacobian is a one-sided finite difference of that PE path.
 `DCEGMAgentBlock` / `DCEGMProblem` is not accepted — discrete-choice kinks make a sequence-space
 Jacobian ill-defined (G-11); use [`dcegm_mit`](@ref).
 
+# Fields
+- `name::Symbol`: block label used in DAG displays and error messages.
+- `inputs::Vector{Symbol}`: aggregate price inputs (`:r` and/or `:w`).
+- `outputs::Vector{Symbol}`: aggregate asset or consumption outputs.
+- `dx::T`: one-sided finite-difference step size used to compute the PE Jacobian.
+- `ss_inputs::Dict{Symbol,T}`: steady-state levels of `inputs`.
+- `ss_outputs::Dict{Symbol,T}`: steady-state levels of `outputs`.
+- `evaluate::E`: callable `(price_paths, T_horizon) -> Dict{Symbol,Vector{T}}` evaluating the nonlinear PE path.
+
 # Constructors
 
+    MitBlock(evaluate, ::Type{T}; inputs, outputs, ss_inputs, ss_outputs=nothing, name=:mit, dx=1e-4)
     MitBlock(spec::_CompiledSpec, ss::LifeCycleSteadyState; inputs, outputs, name, dx)
     MitBlock(spec::_CompiledSpec, ss::CTSteadyState; inputs, outputs, name, dx, dt)
     HetBlock(spec, ss)   # same, when `ss` is a life-cycle or CT steady state
 
-`inputs` default to `[:r, :w]`. `outputs` are the same asset / consumption
-names as [`HetBlock`](@ref) (`:A`/`:K`/`:C`, …). Labor aggregates are not
-produced (both families have exogenous labor).
+- `inputs::AbstractVector{Symbol}`: price inputs (typically `[:r, :w]`).
+- `outputs::AbstractVector{Symbol}`: asset or consumption aggregates (`:A`/`:K`/`:C`, …; labor aggregates are not produced).
+- `ss_inputs::AbstractDict{Symbol,T}`: steady-state levels of `inputs`.
+- `ss_outputs::Union{Nothing,AbstractDict{Symbol,T}}=nothing`: optional steady-state output levels (inferred by evaluating `evaluate` at steady state when `nothing`).
+- `name::Symbol=:mit`: block label.
+- `dx::Real=1e-4`: finite-difference step for the one-sided PE Jacobian.
 """
 struct MitBlock{T<:AbstractFloat,E} <: AbstractSSJBlock
     name::Symbol
@@ -419,7 +455,7 @@ end
 A directed acyclic graph of sequence-space blocks, produced by
 [`combine_blocks`](@ref).
 
-Fields:
+# Fields
 - `name::Symbol` — model label
 - `blocks::Vector{AbstractSSJBlock}` — blocks in **topological order**
 - `exogenous::Vector{Symbol}` — variables no block produces (unknowns, shocks,
@@ -482,6 +518,10 @@ involved — in the sequence-space method a feedback loop is closed through
 *unknowns*, which are exogenous to the DAG and solved for by
 [`ssj_jacobian`](@ref)/[`ssj_irf`](@ref), so the block graph itself must be acyclic.
 
+# Keyword Arguments
+- `name::Symbol=:ssj_model`: model name stored on the returned [`SSJModel`](@ref).
+- `ss_tol::Real=1e-6`: relative tolerance for cross-block steady-state consistency warnings.
+
 # Consistency checks
 - Two blocks producing the same variable is an error (the DAG would be ambiguous).
 - Where a block consumes a variable another block produces, the two steady-state
@@ -489,7 +529,7 @@ involved — in the sequence-space method a feedback loop is closed through
   warning naming the variable and both values. An inconsistent steady state
   silently invalidates every Jacobian built on it, so this check is on by default.
 
-# Example
+# Examples
 
 ```julia
 model = combine_blocks(firm, household, mkt_clearing; name=:krusell_smith)
@@ -836,7 +876,7 @@ end
 General-equilibrium sequence-space Jacobian of an [`SSJModel`](@ref), produced by
 [`ssj_jacobian`](@ref).
 
-Fields:
+# Fields
 - `model::SSJModel{T}` — the DAG
 - `unknowns::Vector{Symbol}` / `targets::Vector{Symbol}` / `shocks::Vector{Symbol}`
 - `T_horizon::Int` — truncation horizon
@@ -894,7 +934,7 @@ once and reused by [`ssj_irf`](@ref).
 # Returns
 [`SSJGEJacobian{T}`](@ref).
 
-# Example
+# Examples
 
 ```julia
 gej = ssj_jacobian(model; unknowns=[:K], targets=[:asset_mkt], shocks=[:Z],
@@ -1000,7 +1040,7 @@ end
 Impulse response of an [`SSJModel`](@ref) to an aggregate shock, produced by
 [`ssj_irf`](@ref).
 
-Fields:
+# Fields
 - `paths::Dict{Symbol,Vector{T}}` — total deviation from steady state of every
   variable in the DAG (first order if `order == 1`, first plus second order if
   `order == 2`)
@@ -1113,7 +1153,7 @@ fake-news Jacobian.
 # Returns
 [`SSJImpulseResponse{T}`](@ref).
 
-# Example
+# Examples
 
 ```julia
 dZ = Dict(:Z => [0.01 * 0.9^(t - 1) for t in 1:100])

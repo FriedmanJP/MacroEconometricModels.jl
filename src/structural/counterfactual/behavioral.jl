@@ -158,6 +158,7 @@ and generates hump-shaped macroeconomic impulse responses.
 # Keyword Arguments
 - `mode::Symbol=:gain`: parameterization mode (`:gain` or `:capacity`).
 - `rho_news::Real=0.8`: anticipation news-persistence factor in ``[0, 1]`` (`rho_news = 1.0` nests sticky expectations with ``\\theta = 1 - G``).
+- `units::Symbol=:bits`: information units when `mode === :capacity` (`:bits` or `:nats`).
 """
 function rational_inattention_jacobian(
     J::AbstractMatrix{T},
@@ -298,6 +299,20 @@ function apply_information(J::AbstractMatrix{T}, sol::SimsKalmanSolution) where 
     return rational_inattention_jacobian(J, G; mode=:gain, rho_news=T(0.8))
 end
 
+"""
+    apply_information(J::AbstractMatrix{T}, sol::MultiBlockRISolution;
+                      block::Union{Int,Symbol}=1) -> Matrix{T}
+
+Apply the rational-inattention Jacobian operator derived from a selected block of a
+[`MultiBlockRISolution`](@ref) to a square sequence-space Jacobian `J`.
+
+# Arguments
+- `J::AbstractMatrix{T}`: square ``T \\times T`` rational-expectations sequence-space Jacobian.
+- `sol::MultiBlockRISolution`: solved multi-block rational inattention equilibrium.
+
+# Keyword Arguments
+- `block::Union{Int,Symbol}=1`: block index or block name selecting which agent block's attention solution is applied.
+"""
 function apply_information(J::AbstractMatrix{T}, sol::MultiBlockRISolution;
                            block::Union{Int,Symbol}=1) where {T<:AbstractFloat}
     idx = block isa Int ? block : findfirst(==(block), sol.block_names)
@@ -342,12 +357,23 @@ function _apply_behavioral_op(
 end
 
 """
-    apply_behavioral(ce::PolicyCausalEffects; m=1.0, theta=0.0, ri_gain=nothing, ri_rho=0.8) -> PolicyCausalEffects
+    apply_behavioral(ce::PolicyCausalEffects; m::Real=1.0, theta::Real=0.0,
+                     ri_gain::Union{Real,Nothing}=nothing, ri_rho::Real=0.8) -> PolicyCausalEffects
     apply_behavioral(ce::PolicyCausalEffects, info::Union{AbstractInformationStructure,SimsKalmanSolution,MultiBlockRISolution}) -> PolicyCausalEffects
 
 Apply sequence-space information frictions via [`apply_information`](@ref) to
 every block (and draw) of a **square** model-implied [`PolicyCausalEffects`](@ref)
 container.
+
+# Arguments
+- `ce::PolicyCausalEffects`: square model-implied causal effects container.
+- `info`: optional information structure or solved rational-inattention object applied directly.
+
+# Keyword Arguments
+- `m::Real=1.0`: cognitive discounting parameter in `[0, 1]` (`1.0` disables discounting).
+- `theta::Real=0.0`: sticky-expectations non-updating probability in `[0, 1]` (`0.0` disables stickiness).
+- `ri_gain::Union{Real,Nothing}=nothing`: optional rational-inattention Kalman gain in `[0, 1]` (`nothing` skips the RI operator).
+- `ri_rho::Real=0.8`: anticipation news-persistence parameter in `[0, 1]` used when `ri_gain !== nothing`.
 """
 function apply_behavioral(
     ce::PolicyCausalEffects{T};

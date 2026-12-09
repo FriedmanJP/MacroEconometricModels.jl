@@ -1,6 +1,6 @@
-# [Utilities & Display API](@id api_utilities)
+# [Core Infrastructure API](@id api_core)
 
-HAC and robust covariance estimators, the long-run-variance toolkit, output and display infrastructure, bibliographic references, logging, reproducibility manifests, model serialization, and low-level numerical utilities.
+Core abstract hierarchies, `MacroModelError` diagnostic exceptions, `ScopedValue` logging controls, `StatsAPI` conformance, JLD2 v2 serialization, `ReproManifest` v2 provenance, and `AbstractInformationStructure` primitives. See [Serialization v2 & Reproducibility](@ref serialization_repro) and [Diagnostics, Logging & Math](@ref diagnostics_math) for guides and examples.
 
 ## Exported Public API
 
@@ -32,24 +32,16 @@ Pages   = [
     "src/core/types.jl",
     "src/core/utils.jl",
     "src/license_notices.jl",
-    "src/math/includes.jl",
-    "src/math/kalman.jl",
-    "src/math/kalman_kernel.jl",
-    "src/math/nonlinear_solve.jl",
-    "src/math/optimize.jl",
-    "src/math/quadrature.jl",
-    "src/math/ri_utils.jl",
-    "src/reporting/display.jl",
-    "src/reporting/includes.jl",
-    "src/reporting/summary.jl",
-    "src/reporting/summary_display.jl",
-    "src/reporting/summary_nowcast.jl",
-    "src/reporting/summary_refs.jl",
-    "src/reporting/tables_core.jl",
-    "src/reporting/tables_reg.jl",
-    "src/reporting/tables_ts.jl",
-    "src/reporting/tables_v2.jl",
 ]
 Order   = [:module, :constant, :type, :function, :macro]
 Private = false
+```
+
+## Module-Public API
+
+Non-exported `public` bindings declared in `MacroEconometricModels` for the `core` pillar (accessible via qualified `MacroEconometricModels.<name>`):
+
+```@docs
+MacroEconometricModels.serial_fields
+MacroEconometricModels.serial_construct
 ```

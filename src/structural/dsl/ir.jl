@@ -52,18 +52,16 @@ end
 """
     SymExpr(kind::Symbol, val::Any, args::Vector{SymExpr})
 
-Pure-data, immutable symbolic expression tree used across the compiler passes,
+Pure-data, immutable symbolic expression tree used across compiler passes,
 symbolic FOC differentiation, and zero-`eval` [`TapeKernel`](@ref) lowering.
 
-# Canonical Node Kinds
-- `:const` — numeric literal (`val::Float64`)
-- `:var` — resolved time-indexed endogenous variable (`val::Tuple{Symbol,Int}`)
-- `:shock` — resolved time-indexed exogenous shock (`val::Tuple{Symbol,Int}`)
-- `:param` — resolved parameter reference (`val::Symbol`)
-- `:ident` — unresolved bare identifier prior to `ScopePortCheckPass` (`val::Symbol`)
-- `:ref` — unresolved time-indexed reference prior to `ScopePortCheckPass` (`val::Tuple{Symbol,Int}`)
-- `:call` — pure mathematical operator/function call (`val::Symbol`, children in `args`)
-- `:expect` — explicit expectation operator (`val::ExpectationNode`, `args = [inner]`)
+# Fields
+- `kind::Symbol`: canonical node tag in `{:const, :var, :shock, :param, :ident, :ref, :call, :expect}`.
+- `val::Any`: node payload (`Float64` for `:const`, `Tuple{Symbol,Int}` for `:var`/`:shock`/`:ref`, `Symbol` for `:param`/`:ident`/`:call`, or [`ExpectationNode`](@ref) for `:expect`).
+- `args::Vector{SymExpr}`: child operand subexpressions (empty for leaf nodes, operator arguments for `:call`, `[inner]` for `:expect`).
+
+# See Also
+[`ExpectationNode`](@ref), [`parse_symexpr`](@ref), [`to_expr`](@ref), [`sym_diff`](@ref)
 """
 struct SymExpr
     kind::Symbol
@@ -74,7 +72,16 @@ end
 """
     sym_const(x::Real) -> SymExpr
 
-Construct a numeric constant [`SymExpr`](@ref).
+Construct a numeric constant [`SymExpr`](@ref) leaf node.
+
+# Arguments
+- `x::Real`: numeric literal converted to `Float64`.
+
+# Returns
+- `SymExpr`: `:const` expression node storing `Float64(x)`.
+
+# See Also
+[`SymExpr`](@ref), [`sym_param`](@ref), [`sym_call`](@ref)
 """
 sym_const(x::Real) = SymExpr(:const, Float64(x), SymExpr[])
 
@@ -82,6 +89,16 @@ sym_const(x::Real) = SymExpr(:const, Float64(x), SymExpr[])
     sym_var(name::Symbol, offset::Int=0) -> SymExpr
 
 Construct a resolved endogenous variable reference `name[t + offset]`.
+
+# Arguments
+- `name::Symbol`: declared endogenous variable identifier.
+- `offset::Int=0`: integer time lead/lag offset relative to period `t` (`-1` for lag, `0` for contemporaneous, `+1` for lead).
+
+# Returns
+- `SymExpr`: `:var` expression node storing `(name, offset)`.
+
+# See Also
+[`SymExpr`](@ref), [`sym_ref`](@ref), [`sym_shock`](@ref)
 """
 sym_var(name::Symbol, offset::Int=0) = SymExpr(:var, (name, offset), SymExpr[])
 
@@ -89,34 +106,85 @@ sym_var(name::Symbol, offset::Int=0) = SymExpr(:var, (name, offset), SymExpr[])
     sym_shock(name::Symbol, offset::Int=0) -> SymExpr
 
 Construct a resolved exogenous shock reference `name[t + offset]`.
+
+# Arguments
+- `name::Symbol`: declared exogenous shock identifier.
+- `offset::Int=0`: integer time offset relative to period `t`.
+
+# Returns
+- `SymExpr`: `:shock` expression node storing `(name, offset)`.
+
+# See Also
+[`SymExpr`](@ref), [`sym_var`](@ref), [`ShockDecl`](@ref)
 """
 sym_shock(name::Symbol, offset::Int=0) = SymExpr(:shock, (name, offset), SymExpr[])
 
 """
     sym_param(name::Symbol) -> SymExpr
 
-Construct a resolved parameter reference `name`.
+Construct a resolved parameter reference [`SymExpr`](@ref).
+
+# Arguments
+- `name::Symbol`: declared free or derived parameter identifier.
+
+# Returns
+- `SymExpr`: `:param` expression node storing `name`.
+
+# See Also
+[`SymExpr`](@ref), [`ParameterDecl`](@ref), [`sym_ident`](@ref)
 """
 sym_param(name::Symbol) = SymExpr(:param, name, SymExpr[])
 
 """
     sym_ident(name::Symbol) -> SymExpr
 
-Construct an unresolved bare identifier `name`.
+Construct an unresolved bare identifier [`SymExpr`](@ref) prior to scope
+resolution in [`ScopePortCheckPass`](@ref).
+
+# Arguments
+- `name::Symbol`: bare identifier symbol.
+
+# Returns
+- `SymExpr`: `:ident` expression node storing `name`.
+
+# See Also
+[`SymExpr`](@ref), [`sym_param`](@ref), [`ScopePortCheckPass`](@ref)
 """
 sym_ident(name::Symbol) = SymExpr(:ident, name, SymExpr[])
 
 """
     sym_ref(name::Symbol, offset::Int=0) -> SymExpr
 
-Construct an unresolved time-indexed reference `name[t + offset]`.
+Construct an unresolved time-indexed variable or shock reference
+`name[t + offset]` prior to [`ScopePortCheckPass`](@ref).
+
+# Arguments
+- `name::Symbol`: referenced variable or shock identifier.
+- `offset::Int=0`: integer time lead/lag offset relative to period `t`.
+
+# Returns
+- `SymExpr`: `:ref` expression node storing `(name, offset)`.
+
+# See Also
+[`SymExpr`](@ref), [`sym_var`](@ref), [`sym_shock`](@ref)
 """
 sym_ref(name::Symbol, offset::Int=0) = SymExpr(:ref, (name, offset), SymExpr[])
 
 """
     sym_call(op::Symbol, args::SymExpr...) -> SymExpr
+    sym_call(op::Symbol, args::Vector{SymExpr}) -> SymExpr
 
-Construct a pure mathematical function/operator call node.
+Construct a pure mathematical function or operator call node in [`SymExpr`](@ref).
+
+# Arguments
+- `op::Symbol`: operator or elementary function symbol (e.g., `:+`, `:-`, `:*`, `:/`, `:^`, `:exp`, `:log`).
+- `args`: one or more child [`SymExpr`](@ref) operands (passed variadically or as a `Vector{SymExpr}`).
+
+# Returns
+- `SymExpr`: `:call` expression node applying `op` to `args`.
+
+# See Also
+[`SymExpr`](@ref), [`sym_const`](@ref), [`sym_diff`](@ref)
 """
 sym_call(op::Symbol, args::SymExpr...) = SymExpr(:call, op, SymExpr[args...])
 sym_call(op::Symbol, args::Vector{SymExpr}) = SymExpr(:call, op, args)
@@ -125,7 +193,26 @@ sym_call(op::Symbol, args::Vector{SymExpr}) = SymExpr(:call, op, args)
     sym_expect(inner::SymExpr; info::Symbol=:full, vintage::Int=0, mode::Symbol=:default) -> SymExpr
     sym_expect(inner::SymExpr, node::ExpectationNode) -> SymExpr
 
-Construct an explicit expectation node `𝔼[inner | ...]`.
+Construct an explicit conditional expectation node ``\\mathbb{E}[\\text{inner} \\mid \\cdot]``
+in [`SymExpr`](@ref).
+
+# Arguments
+- `inner::SymExpr`: symbolic expression inside the expectation operator.
+- `node::ExpectationNode`: preconstructed [`ExpectationNode`](@ref) metadata (for the two-argument method).
+
+# Keyword Arguments
+- `info::Symbol=:full`: information structure name (`:full` for full-information rational expectations, or a declared [`InformationDecl`](@ref) name).
+- `vintage::Int=0`: conditioning information timing offset (`<= 0`; `0` for date `t`, `-k` for lagged information set `t - k`).
+- `mode::Symbol=:default`: expectation aggregation mode (`:default`, `:consensus`, or `:individual`).
+
+# Returns
+- `SymExpr`: `:expect` expression node wrapping `inner`.
+
+# Throws
+- `SpecificationError`: if `vintage > 0` or `mode` is not in `(:default, :consensus, :individual)`.
+
+# See Also
+[`ExpectationNode`](@ref), [`ExpectationLiftPass`](@ref), [`InformationDecl`](@ref)
 """
 sym_expect(inner::SymExpr; info::Symbol=:full, vintage::Int=0, mode::Symbol=:default) =
     SymExpr(:expect, ExpectationNode(info, vintage, mode), SymExpr[inner])
@@ -366,7 +453,20 @@ end
 """
     to_expr(se::SymExpr) -> Any
 
-Convert a [`SymExpr`](@ref) back into a standard Julia expression.
+Convert a pure-data [`SymExpr`](@ref) back into a standard Julia expression
+(`Float64`, `Symbol`, or `Expr`) for display, inspection, or round-trip parsing.
+
+# Arguments
+- `se::SymExpr`: symbolic expression tree to render.
+
+# Returns
+- `Any`: equivalent Julia literal, symbol, or AST `Expr`.
+
+# Throws
+- `SpecificationError`: if `se.kind` is not a recognized canonical node kind.
+
+# See Also
+[`SymExpr`](@ref), [`parse_symexpr`](@ref)
 """
 function to_expr(se::SymExpr)
     k = se.kind
@@ -410,7 +510,18 @@ Base.show(io::IO, se::SymExpr) = print(io, to_expr(se))
 Pure-data parameter declaration inside [`BlockIR`](@ref) / [`EconomyIR`](@ref).
 
 Supports free parameters (`derived_expr === nothing`) and derived DAG parameters
-(`derived_expr isa SymExpr`, e.g. `r_ss := 1 / β - 1 + δ`).
+(`derived_expr isa SymExpr`, e.g., `r_ss := 1 / β - 1 + δ`).
+
+# Fields
+- `name::Symbol`: parameter identifier.
+- `value::Float64`: baseline numerical value (`NaN` for purely derived parameters prior to evaluation).
+- `bounds::Tuple{Float64,Float64}`: lower and upper admissibility bounds `(lb, ub)` with `lb <= ub`.
+- `derived_expr::Union{Nothing,SymExpr}`: symbolic defining expression for derived parameters (`nothing` for free parameters).
+- `role::Symbol`: parameter role in `{:free, :derived, :calibrated, :information, :shock}`.
+- `description::String`: optional human-readable description.
+
+# See Also
+[`ParameterPartition`](@ref), [`BlockIR`](@ref), [`EconomyIR`](@ref)
 """
 struct ParameterDecl
     name::Symbol
@@ -447,9 +558,22 @@ end
 """
     VariableDecl
 
-Pure-data endogenous variable declaration inside [`BlockIR`](@ref) / [`EconomyIR`](@ref).
+Pure-data endogenous variable declaration inside [`BlockIR`](@ref) /
+[`EconomyIR`](@ref).
 
-Set `scale = :log` for automatic log-level substitution ``x_t \\mapsto \\exp(\\tilde{x}_t)``.
+Set `scale = :log` for automatic log-level substitution
+``x_t \\mapsto \\exp(\\tilde{x}_t)`` during [`LogScaleTransformPass`](@ref).
+
+# Fields
+- `name::Symbol`: endogenous variable identifier.
+- `bounds::Tuple{Float64,Float64}`: lower and upper domain bounds `(lb, ub)` with `lb <= ub`.
+- `scale::Symbol`: variable representation (`:level` or `:log`).
+- `init::Float64`: optional steady-state initial guess (`NaN` if unspecified).
+- `auxiliary::Bool`: `true` for compiler-generated auxiliary lag/lead/expectation variables.
+- `description::String`: optional human-readable description.
+
+# See Also
+[`LogScaleTransformPass`](@ref), [`BlockIR`](@ref), [`EconomyIR`](@ref)
 """
 struct VariableDecl
     name::Symbol
@@ -485,8 +609,19 @@ end
 """
     ShockDecl
 
-Pure-data exogenous shock declaration with standard deviation (literal or linked
-to a parameter `std_param`) and distribution tag.
+Pure-data exogenous shock declaration inside [`BlockIR`](@ref) /
+[`EconomyIR`](@ref) with literal or parameter-linked standard deviation and
+distribution tag.
+
+# Fields
+- `name::Symbol`: exogenous shock identifier.
+- `std::Float64`: baseline non-negative shock standard deviation.
+- `distribution::Symbol`: shock distribution tag (e.g., `:Normal`).
+- `std_param::Union{Nothing,Symbol}`: optional parameter symbol dynamically supplying the shock standard deviation (`nothing` when fixed to `std`).
+- `description::String`: optional human-readable description.
+
+# See Also
+[`shock_covariance`](@ref), [`BlockIR`](@ref), [`EconomyIR`](@ref)
 """
 struct ShockDecl
     name::Symbol
@@ -511,14 +646,35 @@ end
 
 """
     InformationDecl
+    InformationDecl(name::Symbol, structure::AbstractInformationStructure; param_bindings=Pair{Symbol,SymExpr}[], noise=information_noise(structure), discount=nothing, blocks=Pair{Symbol,SymExpr}[])
+    InformationDecl(name::Symbol, kind::Symbol; structure=nothing, param_bindings=Pair{Symbol,SymExpr}[], noise=..., discount=nothing, blocks=Pair{Symbol,SymExpr}[])
 
-Pure-data declaration of an agent/block information structure inside
+Pure-data declaration of an agent or block information structure inside
 [`BlockIR`](@ref) / [`EconomyIR`](@ref).
 
-Stores either a concrete [`AbstractInformationStructure`](@ref) (`structure`)
-and/or symbolic parameter bindings (`param_bindings`, e.g. `:capacity => sym_param(:κ)`)
+Stores a concrete [`AbstractInformationStructure`](@ref) (`structure`) and/or
+symbolic parameter bindings (`param_bindings`, e.g., `:capacity => sym_param(:κ)`)
 so estimation pipelines can update information friction parameters dynamically
 without recompiling the IR and classify them strictly into `θ_dyn`.
+
+# Fields
+- `name::Symbol`: unique information-set identifier referenced by `𝔼[... | :name]`.
+- `kind::Symbol`: information structure tag (`:full`, `:shannon`, `:sticky`, `:cognitive`, `:noisy`, or `:custom`).
+- `structure::Union{Nothing,AbstractInformationStructure}`: concrete information structure instance when constructed directly (`nothing` for purely symbolic declarations).
+- `param_bindings::Vector{Pair{Symbol,SymExpr}}`: symbolic bindings from channel attributes to model parameters or expressions.
+- `noise::Symbol`: noise correlation convention (`:common` or `:idiosyncratic`).
+- `discount::Union{Nothing,SymExpr}`: optional symbolic discount factor expression for dynamic rational inattention problems.
+- `blocks::Vector{Pair{Symbol,SymExpr}}`: optional multi-block attention weight specifications pairing block names with symbolic weights.
+
+# Keyword Arguments
+- `structure::Union{Nothing,AbstractInformationStructure}=nothing`: optional concrete information structure when constructing from `kind::Symbol`.
+- `param_bindings::Vector{Pair{Symbol,SymExpr}}=Pair{Symbol,SymExpr}[]`: symbolic parameter bindings for dynamic updates.
+- `noise::Symbol=information_noise(structure)`: noise mode (`:common` or `:idiosyncratic`; defaults to `:common` when `structure === nothing`).
+- `discount::Union{Nothing,SymExpr}=nothing`: optional symbolic discount factor for LQG rational inattention.
+- `blocks::Vector{Pair{Symbol,SymExpr}}=Pair{Symbol,SymExpr}[]`: optional multi-block attention allocation weights.
+
+# See Also
+[`ExpectationNode`](@ref), [`ExpectationLiftPass`](@ref), [`HasInformationFriction`](@ref)
 """
 struct InformationDecl
     name::Symbol
@@ -584,8 +740,20 @@ end
 """
     EquationIR
 
-Pure-data structural equation `lhs = rhs` with a stable `label`, optional
-`defines` variable, `auxiliary` flag, and optional alternate regime pairs.
+Pure-data structural equation ``\\text{lhs} = \\text{rhs}`` inside
+[`BlockIR`](@ref) with a stable label, optional defined variable, auxiliary
+flag, and optional alternate regime specifications.
+
+# Fields
+- `label::Symbol`: stable equation identifier used in diagnostics and complementarity targeting.
+- `lhs::SymExpr`: left-hand-side symbolic expression.
+- `rhs::SymExpr`: right-hand-side symbolic expression.
+- `defines::Union{Nothing,Symbol}`: optional contemporaneous variable symbol explicitly defined by the equation (`nothing` if implicit).
+- `auxiliary::Bool`: `true` if synthesized by a compiler pass (e.g., lag/lead augmentation or expectation lifting).
+- `regimes::Vector{Pair{Symbol,Tuple{SymExpr,SymExpr}}}`: optional alternate regime `(lhs, rhs)` pairs keyed by regime name.
+
+# See Also
+[`SymExpr`](@ref), [`BlockIR`](@ref), [`ConstraintIR`](@ref)
 """
 struct EquationIR
     label::Symbol
@@ -624,8 +792,20 @@ end
     ConstraintIR
 
 Pure-data unified constraint representation supporting box bounds (`:box`),
-nonlinear inequalities (`:inequality`), and named complementarity conditions
-(`:complementarity`, pairing `lhs op rhs` with `target_eq`).
+nonlinear inequalities (`:inequality`), equalities (`:equality`), and named
+complementarity conditions (`:complementarity`, pairing `lhs op rhs` with
+`target_eq`).
+
+# Fields
+- `label::Symbol`: unique constraint identifier.
+- `kind::Symbol`: constraint category in `{:box, :inequality, :complementarity, :equality}`.
+- `lhs::SymExpr`: left-hand-side symbolic expression.
+- `op::Symbol`: relational operator in `{:<=, :>=, :(==)}`.
+- `rhs::SymExpr`: right-hand-side symbolic expression.
+- `target_eq::Union{Nothing,Symbol}`: label of the structural equation relaxed when a `:complementarity` constraint binds (`nothing` otherwise).
+
+# See Also
+[`EquationIR`](@ref), [`BlockIR`](@ref), [`EconomyIR`](@ref)
 """
 struct ConstraintIR
     label::Symbol
@@ -659,7 +839,15 @@ end
 """
     CalibrationTargetIR(expr::SymExpr, param::Symbol)
 
-Pure-data steady-state calibration target solving `expr == 0` for `param`.
+Pure-data steady-state calibration target solving `expr == 0` for `param`
+during [`steady_state`](@ref).
+
+# Fields
+- `expr::SymExpr`: symbolic residual expression evaluated at steady state.
+- `param::Symbol`: parameter identifier solved jointly with steady-state variables to zero `expr`.
+
+# See Also
+[`ParameterDecl`](@ref), [`steady_state`](@ref), [`EconomyIR`](@ref)
 """
 struct CalibrationTargetIR
     expr::SymExpr
@@ -673,7 +861,19 @@ Base.:(==)(a::CalibrationTargetIR, b::CalibrationTargetIR) =
     OptimizeIR
 
 Pure-data representation of an intertemporal optimization problem (`@optimize`)
-for automatic symbolic FOC derivation and direct Bellman/LQG lowering.
+for automatic symbolic first-order condition derivation via
+[`OptimizeFOCPass`](@ref) and direct Bellman or LQG rational-inattention
+lowering.
+
+# Fields
+- `discount::SymExpr`: symbolic intertemporal discount factor expression.
+- `flow::SymExpr`: symbolic per-period objective (utility or profit) expression.
+- `choices::Vector{Symbol}`: endogenous control variable symbols chosen by the optimizer.
+- `constraints::Vector{ConstraintIR}`: equality or inequality constraints attached to the optimization problem.
+- `info::Union{Nothing,Symbol}`: optional [`InformationDecl`](@ref) name conditioning expectations in the objective (`nothing` for full information).
+
+# See Also
+[`OptimizeFOCPass`](@ref), [`BlockIR`](@ref), [`extract_lqg_ri`](@ref)
 """
 struct OptimizeIR
     discount::SymExpr
@@ -702,8 +902,22 @@ end
 """
     AgentStateDecl
 
-Pure-data state-variable specification inside [`AgentBlockIR`](@ref) covering
-both continuous states on discretized grids and discrete choice/regime states.
+Pure-data idiosyncratic state-variable specification inside
+[`AgentBlockIR`](@ref) covering both continuous states on discretized grids and
+discrete choice or regime states.
+
+# Fields
+- `name::Symbol`: idiosyncratic state identifier.
+- `bounds::Tuple{Float64,Float64}`: continuous state domain `(lb, ub)`.
+- `grid::Symbol`: discretization grid kind (`:double_exp`, `:geometric`, `:uniform`, `:power`, or `:custom`).
+- `n_points::Int`: number of grid nodes along this state dimension.
+- `discrete::Bool`: `true` for discrete choice/regime states, `false` for continuous states.
+- `values::Vector{Symbol}`: enumerated regime symbols when `discrete == true`.
+- `absorbing::Vector{Symbol}`: subset of `values` representing absorbing discrete states (e.g., `:retire`).
+- `taste_scale::Float64`: extreme-value taste-shock scale parameter for discrete-continuous choice smoothing.
+
+# See Also
+[`AgentBlockIR`](@ref), [`@agent`](@ref), [`build_grid`](@ref)
 """
 struct AgentStateDecl
     name::Symbol
@@ -740,7 +954,25 @@ end
 """
     BlockIR
 
-Pure-data intermediate representation of a single aggregate structural block.
+Pure-data intermediate representation of a single aggregate structural block
+produced by [`@block`](@ref), [`@model`](@ref), or [`EquationBlock`](@ref).
+
+# Fields
+- `name::Symbol`: unique block identifier.
+- `inputs::Vector{Symbol}`: aggregate input port symbols consumed from upstream blocks.
+- `outputs::Vector{Symbol}`: aggregate output port symbols exported to downstream blocks.
+- `parameters::Vector{ParameterDecl}`: declared free and derived parameters owned by the block.
+- `variables::Vector{VariableDecl}`: declared endogenous variables owned by the block.
+- `shocks::Vector{ShockDecl}`: declared exogenous shocks owned by the block.
+- `information::Vector{InformationDecl}`: information structures declared within the block.
+- `equations::Vector{EquationIR}`: structural equilibrium equations.
+- `constraints::Vector{ConstraintIR}`: box, inequality, equality, and complementarity constraints.
+- `steady_state_exprs::Vector{Pair{Symbol,SymExpr}}`: optional analytical steady-state override formulas keyed by variable symbol.
+- `calibrations::Vector{CalibrationTargetIR}`: steady-state parameter calibration targets.
+- `optimize::Union{Nothing,OptimizeIR}`: optional `@optimize` specification lowered by [`OptimizeFOCPass`](@ref).
+
+# See Also
+[`EquationBlock`](@ref), [`EconomyIR`](@ref), [`@block`](@ref)
 """
 struct BlockIR
     name::Symbol
@@ -789,7 +1021,31 @@ end
 
 Pure-data intermediate representation of a heterogeneous-agent population block
 (discrete infinite-horizon, finite-age OLG, continuous-time HJB-KFE, or
-discrete-continuous choice).
+discrete-continuous choice) produced by [`@agent`](@ref).
+
+# Fields
+- `name::Symbol`: unique agent block identifier.
+- `clock::Symbol`: time formulation (`:discrete` or `:continuous`).
+- `horizon::Symbol`: agent lifetime horizon (`:infinite` or `:finite`).
+- `ages::Union{Nothing,UnitRange{Int}}`: finite life-cycle age range `1:J` when `horizon === :finite` (`nothing` otherwise).
+- `inputs::Vector{Symbol}`: aggregate price or policy input port symbols.
+- `outputs::Vector{Symbol}`: aggregate cross-sectional output port symbols.
+- `parameters::Vector{ParameterDecl}`: agent-level parameters.
+- `states::Vector{AgentStateDecl}`: idiosyncratic continuous and discrete state declarations.
+- `shocks::Vector{ShockDecl}`: idiosyncratic shock declarations.
+- `controls::Vector{Symbol}`: agent control variable symbols (e.g., `:c`, `:a_next`, `:l`).
+- `discount::Union{Nothing,SymExpr}`: symbolic discount factor or discount rate expression.
+- `flow::Union{Nothing,SymExpr}`: symbolic per-period flow utility or payoff expression.
+- `transitions::Vector{Pair{Symbol,SymExpr}}`: state transition or continuous-time drift laws keyed by state symbol.
+- `terminal::Union{Nothing,SymExpr}`: optional terminal value/bequest expression for finite-horizon agents.
+- `constraints::Vector{ConstraintIR}`: individual budget, borrowing, or adjustment constraints.
+- `aggregates::Vector{Pair{Symbol,SymExpr}}`: cross-sectional aggregation definitions mapping output ports to individual expressions.
+- `information::Union{Nothing,InformationDecl}`: optional pre-GE information structure attached to the agent block.
+- `demographics::Vector{Pair{Symbol,Any}}`: finite-horizon demographic settings (survival probabilities, earnings profiles, retirement age).
+- `processes::Vector{Pair{Symbol,Any}}`: [`AbstractStochasticProcess`](@ref) descriptors bound to idiosyncratic shocks.
+
+# See Also
+[`AgentBlock`](@ref), [`@agent`](@ref), [`AgentStateDecl`](@ref), [`EconomyIR`](@ref)
 """
 struct AgentBlockIR
     name::Symbol
@@ -862,6 +1118,23 @@ Top-level pure-data intermediate representation of a complete macroeconomic
 model combining zero or more [`BlockIR`](@ref)s and [`AgentBlockIR`](@ref)s
 with shared parameters, variables, shocks, shock correlations, information
 structures, constraints, steady-state overrides, and calibrations.
+
+# Fields
+- `name::Symbol`: economy identifier.
+- `blocks::Vector{BlockIR}`: constituent aggregate equation blocks.
+- `agents::Vector{AgentBlockIR}`: constituent heterogeneous-agent blocks.
+- `parameters::Vector{ParameterDecl}`: unified free and derived parameter declarations across the economy.
+- `variables::Vector{VariableDecl}`: endogenous variable declarations across the economy.
+- `shocks::Vector{ShockDecl}`: exogenous shock declarations across the economy.
+- `shock_correlations::Vector{Tuple{Symbol,Symbol,Any}}`: pairwise off-diagonal shock correlation specifications `(shock_i, shock_j, corr_or_param)`.
+- `information::Vector{InformationDecl}`: economy-wide and block-level information structure declarations.
+- `constraints::Vector{ConstraintIR}`: unified box, inequality, equality, and complementarity constraints.
+- `steady_state_exprs::Vector{Pair{Symbol,SymExpr}}`: analytical steady-state override formulas keyed by variable symbol.
+- `calibrations::Vector{CalibrationTargetIR}`: steady-state parameter calibration targets.
+- `metadata::Vector{Pair{Symbol,Any}}`: auxiliary key-value metadata (e.g., GE `unknowns`, `targets`, `shocks`, or shock persistence defaults).
+
+# See Also
+[`Economy`](@ref), [`CompiledEconomy`](@ref), [`compile`](@ref), [`BlockIR`](@ref), [`AgentBlockIR`](@ref)
 """
 struct EconomyIR
     name::Symbol
@@ -1074,11 +1347,31 @@ function _norm_calibrations(items)
 end
 
 """
-    EquationBlock <: AbstractBlock
+    EquationBlock(ir::BlockIR) <: AbstractBlock
+    EquationBlock(name::Symbol; inputs=Symbol[], outputs=Symbol[], params=ParameterDecl[], variables=VariableDecl[], shocks=ShockDecl[], information=InformationDecl[], equations=EquationIR[], constraints=ConstraintIR[], steady_state=Pair{Symbol,SymExpr}[], calibrations=CalibrationTargetIR[], optimize=nothing) -> EquationBlock
 
 Programmatic dual-surface wrapper around [`BlockIR`](@ref), enabling both
-macro-constructed and loop-constructed (`for i in 1:N`) aggregate blocks on the
-exact same Tier 1 IR.
+macro-constructed and loop-constructed aggregate blocks on the exact same
+pure-data IR.
+
+# Fields
+- `ir::BlockIR`: underlying pure-data [`BlockIR`](@ref) specification.
+
+# Keyword Arguments
+- `inputs::AbstractVector{Symbol}=Symbol[]`: aggregate input port symbols consumed from upstream blocks.
+- `outputs::AbstractVector{Symbol}=Symbol[]`: aggregate output port symbols exposed to downstream blocks.
+- `params=ParameterDecl[]`: parameter declarations (`ParameterDecl` or `:name => value/expr` pairs).
+- `variables=VariableDecl[]`: endogenous variable declarations (`VariableDecl`, `:name`, or `(:name, :log)`).
+- `shocks=ShockDecl[]`: exogenous shock declarations (`ShockDecl`, `:name`, `:name => std`, or `:name => :std_param`).
+- `information=InformationDecl[]`: information structures (`AbstractInformationStructure`, `InformationDecl`, or `:name => structure` pairs).
+- `equations=EquationIR[]`: structural equations (`EquationIR`, `:label => expr`, `Expr`, or `SymExpr`).
+- `constraints::AbstractVector{ConstraintIR}=ConstraintIR[]`: block constraints.
+- `steady_state=Pair{Symbol,SymExpr}[]`: analytical steady-state override `:var => expr` pairs.
+- `calibrations=CalibrationTargetIR[]`: calibration targets (`CalibrationTargetIR` or `:(lhs = rhs) => :param`).
+- `optimize::Union{Nothing,OptimizeIR}=nothing`: optional intertemporal [`OptimizeIR`](@ref) specification.
+
+# See Also
+[`BlockIR`](@ref), [`@block`](@ref), [`Economy`](@ref)
 """
 struct EquationBlock <: AbstractBlock
     ir::BlockIR
@@ -1138,9 +1431,17 @@ function block_capabilities(b::EquationBlock)
 end
 
 """
-    AgentBlock <: AbstractAgentBlock
+    AgentBlock(ir::AgentBlockIR) <: AbstractAgentBlock
 
-Programmatic dual-surface wrapper around [`AgentBlockIR`](@ref).
+Programmatic dual-surface wrapper around [`AgentBlockIR`](@ref) implementing
+the [`AbstractAgentBlock`](@ref) protocol for heterogeneous-agent populations
+declared with [`@agent`](@ref).
+
+# Fields
+- `ir::AgentBlockIR`: underlying pure-data [`AgentBlockIR`](@ref) specification.
+
+# See Also
+[`AgentBlockIR`](@ref), [`@agent`](@ref), [`AbstractAgentBlock`](@ref), [`Economy`](@ref)
 """
 struct AgentBlock <: AbstractAgentBlock
     ir::AgentBlockIR

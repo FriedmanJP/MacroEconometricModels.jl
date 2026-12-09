@@ -115,7 +115,7 @@ end
 
 """
     estimate_midas(y_lf, X_hf; m, K, weights=:expalmon, p_ar=0, poly_degree=2,
-                   h=1, max_iter=500) -> MIDASModel{T}
+                   h=1, max_iter=500, dates=nothing) -> MIDASModel{T}
 
 Estimate a (restricted) MIDAS / ADL-MIDAS regression of the low-frequency target
 `y_lf` on `K` high-frequency lags of the single indicator `X_hf`, aggregated
@@ -126,15 +126,16 @@ through the weight function `weights`.
 - `X_hf::AbstractVector` — high-frequency indicator (chronological; the last obs
   aligns to the last target period). Multi-indicator MIDAS is future work.
 
-# Keywords
+# Keyword Arguments
 - `m::Int` — high/low frequency ratio (3 = monthly→quarterly, ≈66 = daily→quarterly).
 - `K::Int` — number of high-frequency lags.
-- `weights::Symbol` — `:expalmon` (default), `:beta2`, `:beta3`, `:almon`, `:umidas`.
-- `p_ar::Int` — autoregressive lags of the target (ADL-MIDAS).
-- `poly_degree::Int` — polynomial degree for `:almon`.
-- `h::Int` — direct multi-step horizon: regress `y_{t+h-1}` on HF lags dated `t`
+- `weights::Symbol=:expalmon` — `:expalmon` (default), `:beta2`, `:beta3`, `:almon`, `:umidas`.
+- `p_ar::Int=0` — autoregressive lags of the target (ADL-MIDAS).
+- `poly_degree::Int=2` — polynomial degree for `:almon`.
+- `h::Int=1` — direct multi-step horizon: regress `y_{t+h-1}` on HF lags dated `t`
   (`h=1` = nowcast of `y_t`).
-- `max_iter::Int` — LBFGS iteration cap per start.
+- `max_iter::Int=500` — LBFGS iteration cap per start.
+- `dates::Union{Nothing,Vector{String}}=nothing` — optional date labels aligned with `y_lf`.
 
 # Method
 Restricted MIDAS is nonlinear least squares: the linear coefficients `(β₀,β₁,ρ)`

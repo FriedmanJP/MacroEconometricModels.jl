@@ -32,35 +32,36 @@
 """
     ReproManifest
 
-Provenance record attached to a randomized result (Reproducibility v2). Captures
-everything needed to verify and audit how a published number was produced.
+Provenance record attached to a randomized result. Captures the RNG state, compute
+environment, package versions, git state, hashes, and primitive call settings needed to
+verify and audit how a published number was produced.
 
-Fields:
-- `seed::Union{Int,Nothing}` — canonical RNG seed actually used (`nothing` when
-  the caller passed an `rng` directly rather than an explicit `seed`).
-- `rng_type::String` — concrete RNG type name (e.g. `"Xoshiro"`, `"TaskLocalRNG"`).
-- `n_threads::Int` — `Threads.nthreads()` at compute time.
-- `blas_config::String` — active BLAS/LAPACK backend configuration (`BLAS.get_config()`).
-- `blas_threads::Int` — `BLAS.get_num_threads()` at compute time.
-- `julia_version::String`, `package_version::String` — Julia and
-  `MacroEconometricModels` versions.
-- `dependency_versions::Dict{String,String}` — auto-discovered versions of active
-  package `[deps]`.
-- `os::String`, `machine::String` — `Sys.KERNEL` and `Sys.MACHINE`.
-- `timestamp::String` — UTC ISO-8601 capture time.
-- `git_sha::String`, `git_dirty::Bool` — package git commit and dirty-tree flag
-  (`"unknown"`/`false` outside a git checkout).
-- `data_sha256::Union{String,Nothing}` — optional canonical SHA-256 hex digest of
-  the input data or source model used to produce the result.
-- `spec_sha256::Union{String,Nothing}` — optional canonical SHA-256 hex digest of
-  the model specification or prior configuration.
-- `settings::Dict{String,Any}` — primitive-only call parameters needed to re-run
-  (scalars, strings, symbols, booleans, small 1-D primitive vectors/tuples, and
-  shallow primitive dicts; matrices, data containers, and model structs are banned).
+# Fields
+- `seed::Union{Int,Nothing}`: canonical RNG seed actually used (`nothing` when the caller
+  passed an `rng` directly rather than an explicit `seed`).
+- `rng_type::String`: concrete RNG type name (e.g. `"Xoshiro"`, `"TaskLocalRNG"`).
+- `n_threads::Int`: `Threads.nthreads()` at compute time.
+- `blas_config::String`: active BLAS/LAPACK backend configuration (`BLAS.get_config()`).
+- `blas_threads::Int`: `BLAS.get_num_threads()` at compute time.
+- `julia_version::String`: Julia runtime version string.
+- `package_version::String`: `MacroEconometricModels` package version string.
+- `dependency_versions::Dict{String,String}`: auto-discovered versions of active package `[deps]`.
+- `os::String`: operating system kernel (`Sys.KERNEL`).
+- `machine::String`: host machine architecture (`Sys.MACHINE`).
+- `timestamp::String`: UTC ISO-8601 capture timestamp.
+- `git_sha::String`: package git commit SHA (`"unknown"` outside a git checkout).
+- `git_dirty::Bool`: whether the package working tree had uncommitted modifications.
+- `data_sha256::Union{String,Nothing}`: optional canonical SHA-256 hex digest of the input
+  data or source model.
+- `spec_sha256::Union{String,Nothing}`: optional canonical SHA-256 hex digest of the model
+  specification or prior configuration.
+- `settings::Dict{String,Any}`: primitive-only call parameters needed to re-run
+  (scalars, strings, symbols, booleans, small 1-D primitive vectors/tuples, and shallow
+  primitive dicts).
 
-Construct with [`capture_manifest`](@ref); inspect with [`manifest`](@ref),
-[`has_manifest`](@ref), [`export_manifest`](@ref), [`diff_manifests`](@ref), and
-[`repro_script`](@ref); verify bit-for-bit with [`reproduce`](@ref).
+# See Also
+[`capture_manifest`](@ref), [`manifest`](@ref), [`has_manifest`](@ref),
+[`export_manifest`](@ref), [`diff_manifests`](@ref), [`repro_script`](@ref), [`reproduce`](@ref)
 """
 struct ReproManifest
     seed::Union{Int,Nothing}
@@ -454,8 +455,17 @@ end
 """
     manifest(x) -> Union{ReproManifest,Nothing}
 
-Return the [`ReproManifest`](@ref) attached to `x`, or `nothing` if `x` carries
-none. If `x` is already a `ReproManifest`, returns `x`.
+Return the [`ReproManifest`](@ref) attached to `x`, or `nothing` if `x` carries none.
+When `x` is already a `ReproManifest`, returns `x` directly.
+
+# Arguments
+- `x`: any model, result object, or [`ReproManifest`](@ref).
+
+# Returns
+- `Union{ReproManifest,Nothing}`: attached provenance manifest or `nothing`.
+
+# See Also
+[`has_manifest`](@ref), [`ReproManifest`](@ref), [`diff_manifests`](@ref)
 """
 manifest(m::ReproManifest) = m
 manifest(x) = hasfield(typeof(x), :manifest) ? getfield(x, :manifest) : nothing
@@ -463,7 +473,16 @@ manifest(x) = hasfield(typeof(x), :manifest) ? getfield(x, :manifest) : nothing
 """
     has_manifest(x) -> Bool
 
-Return `true` if `x` carries an attached [`ReproManifest`](@ref).
+Check whether `x` carries an attached [`ReproManifest`](@ref).
+
+# Arguments
+- `x`: any model or analysis result object.
+
+# Returns
+- `Bool`: `true` if `manifest(x)` is a `ReproManifest`, `false` otherwise.
+
+# See Also
+[`manifest`](@ref), [`ReproManifest`](@ref)
 """
 has_manifest(x) = manifest(x) isa ReproManifest
 
@@ -754,10 +773,27 @@ end
 """
     diff_manifests(m1, m2; include_timestamp::Bool=false) -> Dict{String,Tuple{Any,Any}}
 
-Compare two [`ReproManifest`](@ref) records (or manifest-bearing results) and
-return a dictionary mapping each differing field or nested key (`"settings.<k>"`,
-`"dependency_versions.<pkg>"`) to `(left_value, right_value)`. Returns an empty
-dictionary when the manifests match.
+Compare two [`ReproManifest`](@ref) records (or manifest-bearing results) and return a
+dictionary mapping each differing field or nested key (`"settings.<k>"`,
+`"dependency_versions.<pkg>"`) to `(left_value, right_value)`.
+
+# Arguments
+- `m1`: first [`ReproManifest`](@ref) or manifest-bearing result object.
+- `m2`: second [`ReproManifest`](@ref) or manifest-bearing result object.
+
+# Keyword Arguments
+- `include_timestamp::Bool=false`: when `true`, include differences in the UTC
+  `timestamp` field in the returned diff dictionary.
+
+# Returns
+- `Dict{String,Tuple{Any,Any}}`: differing entries mapped to `(left_value, right_value)`,
+  or an empty dictionary when the manifests match.
+
+# Throws
+- `ArgumentError`: if either argument does not carry a `ReproManifest`.
+
+# See Also
+[`ReproManifest`](@ref), [`manifest`](@ref), [`reproduce`](@ref)
 """
 function diff_manifests(x1, x2; include_timestamp::Bool=false)
     m1 = manifest(x1)
@@ -827,7 +863,21 @@ end
 # reproduce() — re-run a randomized result and compare bit-for-bit
 # ─────────────────────────────────────────────────────────────────────────────
 
-"""Per-field comparison of an original result field against its recomputation."""
+"""
+    ReproFieldDiff
+
+Per-field comparison record comparing an original result field against its recomputation
+during [`reproduce`](@ref).
+
+# Fields
+- `name::String`: field name inspected on the result struct.
+- `matched::Bool`: `true` if the recomputed field equals the original field (`isequal`).
+- `max_abs_diff::Float64`: maximum elementwise absolute difference (`NaN` for non-numeric
+  or shape-mismatched fields).
+
+# See Also
+[`ReproReport`](@ref), [`reproduce`](@ref)
+"""
 struct ReproFieldDiff
     name::String
     matched::Bool
@@ -837,10 +887,20 @@ end
 """
     ReproReport
 
-Result of [`reproduce`](@ref). `matched` is `true`/`false` when a recomputation
-ran, or `missing` when reproduction could not be attempted (no manifest, no
-recorded seed, or a source object was required). `fields` holds the per-field
-comparison; `note` explains a mismatch or a thread-count caveat.
+Verification report returned by [`reproduce`](@ref) after re-running a randomized result
+from its [`ReproManifest`](@ref) and comparing outputs field by field.
+
+# Fields
+- `matched::Union{Bool,Missing}`: `true` or `false` when recomputation ran, or `missing`
+  when reproduction could not be attempted (no manifest, no recorded seed, or missing source object).
+- `fields::Vector{ReproFieldDiff}`: per-field equality and numerical discrepancy records.
+- `seed::Union{Int,Nothing}`: recorded RNG seed used for recomputation, if any.
+- `threads_captured::Int`: thread count recorded when the original result was computed.
+- `threads_current::Int`: current `Threads.nthreads()` during verification.
+- `note::String`: explanatory message describing a mismatch, skipped check, or thread-count caveat.
+
+# See Also
+[`ReproFieldDiff`](@ref), [`ReproManifest`](@ref), [`reproduce`](@ref)
 """
 struct ReproReport
     matched::Union{Bool,Missing}

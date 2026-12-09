@@ -533,10 +533,25 @@ function _vfi_uniform_tensor(bounds::AbstractMatrix{T}, n_grid::Int) where {T}
 end
 
 """
-    evaluate_value(sol::ProjectionSolution, x_state) -> T
+    evaluate_value(sol::ProjectionSolution{T}, x_state::AbstractVector) -> T
 
 Evaluate the stored Bellman value function at a state vector of levels.
-Requires `sol.method === :vfi` with a nonempty `value_fn`.
+
+Requires a value-function iteration solution (`sol.method === :vfi`) with a non-empty `value_fn`,
+supporting both tensor-product multilinear interpolation and Smolyak sparse-grid evaluation.
+
+# Arguments
+- `sol::ProjectionSolution{T}`: VFI solution containing stored value function values or Smolyak coefficients.
+- `x_state::AbstractVector`: state vector in levels of length `nstates(sol)`.
+
+# Returns
+- `T`: interpolated Bellman value ``V(x_{\\text{state}})``.
+
+# Throws
+- `ArgumentError`: if `sol.value_fn` is empty, `length(x_state) != nstates(sol)`, or Smolyak coefficients are missing.
+
+# See Also
+[`vfi_solver`](@ref), [`ProjectionSolution`](@ref), [`evaluate_policy`](@ref)
 """
 function evaluate_value(sol::ProjectionSolution{T}, x_state::AbstractVector) where {T}
     isempty(sol.value_fn) && throw(ArgumentError(

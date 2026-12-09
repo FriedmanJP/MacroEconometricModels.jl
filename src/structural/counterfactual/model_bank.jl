@@ -91,6 +91,19 @@ Estimate one model-bank member by limited-information IRF matching (CMW §4):
 - `T_store > 0` truncates the stored posterior menus to a `T_store×T_store`
   horizon (memory honesty: a 1000-draw 3-variable 200×200 bank is ≈ 1 GB in
   Float64); `0` keeps the full menu horizon.
+
+# Keyword Arguments
+- `name::AbstractString="model"`: descriptive label stored on the returned [`ModelBankMember`](@ref).
+- `H_news::Int=25`: number of leading policy-news columns used in the restricted GLS IRF match.
+- `n_adapt::Int=20_000`: number of adaptive RWMH iterations used to tune the proposal covariance.
+- `burnin::Int=10_000`: number of frozen-proposal burn-in draws discarded before sampling.
+- `n_keep::Int=20_000`: number of post-burn-in RWMH draws generated before thinning.
+- `thin::Int=20`: thinning stride applied to post-burn-in draws.
+- `init::Union{Nothing,AbstractVector{<:Real}}=nothing`: optional starting parameter vector (`nothing` starts at prior medians).
+- `proposal_scale::Real=0.36`: scaling multiplier applied to the adapted proposal covariance.
+- `T_store::Int=0`: horizon truncation applied to stored posterior menus (`0` retains the full horizon).
+- `seed::Union{Integer,Nothing}=nothing`: optional RNG seed recorded in `manifest`.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for the RWMH sampler.
 """
 function estimate_irf_matching(menu_builder::Function, target::NamedTuple,
                    priors::AbstractVector{<:Distribution},
@@ -231,10 +244,20 @@ function _bank_truncate(ce::PolicyCausalEffects{T}, T_store::Int) where {T<:Abst
 end
 
 """
-    posterior_model_probs(members; prior=fill(1/n, n)) -> Vector{Float64}
+    posterior_model_probs(members; prior=fill(1/length(members), length(members))) -> Vector{Float64}
 
-Posterior model probabilities `p(M_j|θ̂) ∝ exp(log_marglik_j)·prior_j`,
-normalized with a log-sum-exp (CMW `get_posterior_probs.m`).
+Compute normalized posterior model probabilities across a bank of estimated
+[`ModelBankMember`](@ref)s using a numerically stable log-sum-exp over
+`log_marglik_j + log(prior_j)`.
+
+# Arguments
+- `members::AbstractVector{<:ModelBankMember}`: non-empty vector of estimated model-bank members.
+
+# Keyword Arguments
+- `prior::AbstractVector{<:Real}=fill(1 / length(members), length(members))`: nonnegative prior model weights with positive sum.
+
+# Returns
+- `Vector{Float64}`: posterior probabilities summing to `1`.
 """
 function posterior_model_probs(members::AbstractVector{<:ModelBankMember};
                                prior::AbstractVector{<:Real}=fill(1 / length(members), length(members)))
@@ -262,6 +285,12 @@ from the member's kept draws — and stack the sampled menus into a pooled
 `PolicyCausalEffects` (`source = :pooled`; point = element-wise median over
 the pooled draws). `subset` restricts pooling to a member subset with
 renormalized probabilities (CMW's RE-only/behavioral-only variants).
+
+# Keyword Arguments
+- `n_pool::Int=1000`: total number of pooled model-parameter draws sampled from the bank.
+- `subset::Union{Nothing,AbstractVector{Int}}=nothing`: optional member indices restricting pooling to a subset of models.
+- `seed::Union{Integer,Nothing}=nothing`: optional RNG seed for reproducible model-bank sampling.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for model and draw selection.
 """
 function model_average(members::AbstractVector{<:ModelBankMember},
                        probs::AbstractVector{<:Real};
