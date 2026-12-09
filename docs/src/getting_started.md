@@ -1,148 +1,162 @@
-# [Installation & First Model](@id getting_started_page)
+# [Installation & First Workflow](@id getting_started)
 
-This page takes you from a clean Julia installation to an estimated vector autoregression with identified impulse responses. Every example runs against the built-in FRED-MD panel, so no downloads, API keys, or external files are involved. When the workflow is clear, [Choosing a Method](@ref method_guide_page) routes you to the estimator your research question actually calls for.
+This guide takes you from a clean Julia installation through a complete empirical macro workflow: loading the bundled US monthly **FRED-MD** panel, transforming series to stationarity, selecting the lag length, estimating a vector autoregression (VAR), tracing identified impulse responses and forecast error variance decompositions, inspecting `StatsAPI.coeftable` and `Tables.jl` outputs, and saving publication-ready plots. Every example runs locally against built-in data with no downloads or API keys.
 
-MacroEconometricModels.jl requires **Julia 1.10 or newer**. A single `using MacroEconometricModels` brings every estimator, test, transformation, table, and plotting function into scope.
+## Installation & Requirements
 
-## Quick Start
-
-```@setup gs
-using MacroEconometricModels, Random
-Random.seed!(42)
-```
-
-**Recipe 1: Install the package and confirm the load**
-
-Install from the Julia General registry:
+**MacroEconometricModels.jl** requires **Julia `1.13` or newer**. Verify your Julia version (`VERSION >= v"1.13"`) and install from the Julia General registry:
 
 ```julia
 using Pkg
 Pkg.add("MacroEconometricModels")
 ```
 
-Load the package and check which version is active:
+From the Julia REPL package mode (`]`):
 
-```@example gs
-using MacroEconometricModels
-pkgversion(MacroEconometricModels)
+```text
+pkg> add MacroEconometricModels
 ```
 
-**Recipe 2: Estimate your first VAR**
+A single `using MacroEconometricModels` brings every estimator, filter, test, structural solver, reporting helper, and plotting method into scope. Initial precompilation runs once per package version; subsequent sessions load in seconds.
 
-A **vector autoregression** (Sims 1980) regresses each variable on lags of every variable in the system. FRED-MD (McCracken & Ng 2016) is the monthly US macro panel that ships with the package: `apply_tcode` applies each series' codebook transformation to stationarity, `fix` drops the leading rows that differencing fills with `NaN`, and `estimate_var` fits the system by equation-wise OLS:
+### Zero-`[weakdeps]` Core & Optional Extensions
+
+Every core econometric, time-series, multivariate, regression, panel, input-output, and structural solver works out of the box with **zero optional weak dependencies installed**. Specifically:
+
+- Nonlinear root-finding defaults to the built-in pure-Julia Powell Dogleg trust-region solver (with Moré column scaling and OpenBLAS column-pivoted QR Levenberg–Marquardt fallback).
+- Unconstrained and box-constrained estimation uses `Optim` and `NLopt`.
+- Constrained sparse interior-point nonlinear programs (such as constrained DSGE steady states and transitions with `solver=:madnlp`) use `MadNLPCore` with `SuiteSparse` UMFPACK.
+
+Five optional `[weakdeps]` package extensions activate automatically only when you install and import their trigger package(s) in your own Julia environment:
+
+| Trigger Package(s) | Extension Role | Activation Example |
+|---|---|---|
+| `NonlinearSolve` | Optional trust-region/Newton steady-state and perfect-foresight backend | `using NonlinearSolve; steady_state(econ; solver=:nonlinearsolve)` |
+| `JuMP` + `Ipopt` | Optional interior-point NLP backend for constrained DSGE equilibria | `using JuMP, Ipopt; steady_state(econ; solver=:ipopt)` |
+| `JuMP` + `PATHSolver` | Optional mixed-complementarity (MCP) backend for constrained DSGE equilibria | `using JuMP, PATHSolver; steady_state(econ; solver=:path)` |
+| `XLSX` | Direct Excel `.xlsx` ingestion for input-output tables | `using XLSX; parse_io("table.xlsx")` |
+| `ZipFile` | Direct `.zip` archive parsing for public multi-regional IO tables | `using ZipFile; parse_io("mrio.zip")` |
+
+None of these extensions are required for standard workflows; install an extension only when you explicitly request that backend or file format.
+
+## First Empirical Workflow: Monetary VAR on FRED-MD
+
+We construct a three-variable monthly US monetary VAR [sims1980](@cite) using the built-in **FRED-MD** database (`114` US federal public-domain monthly series, January 2026 vintage [mccracken_ng2016](@cite); the companion quarterly database **FRED-QD** ships with `226` US federal public-domain series).
+
+```@setup gs
+using MacroEconometricModels, Random
+rng = Xoshiro(42)
+```
+
+### Step 1: Load, Transform, and Clean the Panel
+
+`load_example(:fred_md)` returns a `TimeSeriesData` container carrying variable names, monthly frequency, date labels, and official FRED transformation codes. We select industrial production (`INDPRO`), consumer prices (`CPIAUCSL`), and the federal funds rate (`FEDFUNDS`), apply the codebook stationarity transforms with `apply_tcode`, drop leading `NaN` rows introduced by differencing via `fix`, and inspect summary statistics with `describe_data`:
 
 ```@example gs
 fred = load_example(:fred_md)
-d = fix(apply_tcode(fred[:, ["INDPRO", "CPIAUCSL", "FEDFUNDS"]]))
-model = estimate_var(d, 4)
-report(model)
-```
-
-`report` prints the specification, the per-equation fit statistics, a seven-column coefficient table with significance stars for each equation, the residual covariance and correlation matrices, and a stationarity check. Each equation describes how one variable responds to the recent history of the whole system: the `FEDFUNDS` equation is the estimated monetary policy rule. The largest companion eigenvalue is 0.70, comfortably inside the unit circle, so the system is stable and impulse responses converge.
-
-**Recipe 3: Identify shocks and trace impulse responses**
-
-Reduced-form coefficients are not shocks. Identification maps the estimated residuals into structural disturbances, and an **impulse response function** traces one structural shock through the system over time (Lutkepohl 2005). The recursive (Cholesky) scheme orders the variables so that each shock affects only itself and the variables below it on impact:
-
-```@example gs
-result = irf(model, 20; method=:cholesky, ci_method=:bootstrap, n_boot=50)
-report(result)
-```
-
-The horizon-``h`` entry of the `FEDFUNDS` block is the response of each variable to a one-standard-deviation monetary policy shock ``h`` months after impact; starred entries have bootstrap confidence intervals excluding zero. The impact response of `FEDFUNDS` to its own shock, 0.43, is the estimated standard deviation of that shock in percentage points. Responses decay within a year because the transformed series are growth rates and differences with little persistence. With this ordering the policy shock is the `FEDFUNDS` innovation orthogonal to contemporaneous output and prices.
-
-**Recipe 4: Stay inside the data containers**
-
-`apply_tcode` returns a `TimeSeriesData` that carries variable names, frequency, and transformation codes, and every estimator accepts it directly — no manual matrix extraction. Containers support direct 2D indexing `fred[rows, cols]` (e.g. `fred[end-99:end, ["INDPRO", "FEDFUNDS"]]`), preserving all metadata across row slices and column selections. `describe_data` summarizes it and `diagnose` reports `NaN`, `Inf`, and constant columns before you estimate anything:
-
-```@example gs
+raw  = fred[:, ["INDPRO", "CPIAUCSL", "FEDFUNDS"]]
+d    = fix(apply_tcode(raw))
 describe_data(d)
 ```
 
-The codebook assigns a different transformation to each series: `INDPRO` becomes a log difference (monthly output growth), `CPIAUCSL` a second log difference (the change in monthly inflation), and `FEDFUNDS` a first difference in percentage points. `inverse_tcode` maps forecasts back to levels. [Data Management](@ref data_page) covers the containers, all seven transformation codes, panel construction with `xtset`, and repair strategies in full.
+`apply_tcode` converts `INDPRO` to monthly log differences (output growth), `CPIAUCSL` to second log differences (change in monthly inflation), and `FEDFUNDS` to first differences in percentage points. Metadata travels automatically across 2D slicing, `apply_tcode`, `fix`, and every estimator—no manual matrix extraction is needed. Use `diagnose(raw)` to audit missing, non-finite, or constant columns prior to cleaning, and `inverse_tcode` to map transformed forecasts back to levels ([Data Containers](@ref data_containers), [Datasets & Transforms](@ref datasets_transforms)).
 
----
+### Step 2: Select Lag Order and Estimate the VAR
 
-## From Data to Results
+Choose the lag length ``p`` by Bayesian Information Criterion (`criterion=:bic`) over candidate orders `1:12`, fit the reduced-form VAR directly on `d`, and display the estimation summary via `report`:
 
-Every workflow in the package follows the same four stages. The functions differ by model family; the shape does not.
+```@example gs
+p     = select_lag_order(to_matrix(d), 12; criterion=:bic)
+model = estimate_var(d, p)
+report(model)
+```
 
-| Stage | Function | Page |
-|-------|----------|------|
-| Load and inspect | `load_example`, `describe_data`, `diagnose` | [Data Management](@ref data_page) |
-| Transform to stationarity | `apply_tcode`, `fix`, `apply_filter` | [Data Management](@ref data_page) |
-| Estimate | `estimate_var`, `estimate_bvar`, `estimate_lp`, ... | [Choosing a Method](@ref method_guide_page) |
-| Analyze and report | `irf`, `fevd`, `historical_decomposition`, `report`, `plot_result` | [Innovation Accounting](@ref innovation_accounting_page) |
+BIC selects ``p = 2`` lags across `797` effective monthly observations (always confirm the chosen lag is strictly interior to `max_p`). `report(model)` prints system-wide log-likelihood and information criteria, per-equation fit statistics, seven-column coefficient tables with `68%` macro default confidence intervals (`DEFAULT_CI_MACRO`), residual covariance and correlation matrices, and the companion-matrix stability test. The largest companion eigenvalue modulus is `0.4970 < 1`, confirming stationarity (`is_stationary(model) == true`) so multi-step impulse responses decay smoothly.
 
-Results render as interactive, self-contained D3.js documents:
+### Step 3: Identify Shocks and Compute Impulse Responses
+
+Reduced-form VAR residuals are contemporaneously correlated and lack structural interpretation [lutkepohl2005](@cite). Under recursive Cholesky identification (`method=:cholesky`), placing `FEDFUNDS` last restricts monetary policy shocks to affect industrial production and inflation only after one month while allowing policy to respond contemporaneously to both. We compute 20-month impulse responses with bootstrap intervals (`n_boot=20` for rapid execution here; increase to `500`–`1000` in empirical papers) using our seeded `rng`:
+
+```@example gs
+res_irf = irf(model, 20; method=:cholesky, ci_method=:bootstrap, n_boot=20, rng=rng)
+report(res_irf)
+```
+
+The horizon-``h`` entry of each block gives the response of every variable to a one-standard-deviation structural shock ``h`` months after impact, with stars marking bootstrap intervals excluding zero. The impact response of `FEDFUNDS` to its own shock (`0.4362` percentage points) equals the estimated standard deviation of the monetary innovation. For sign, Arias sign-and-zero, narrative, long-run, proxy, AB-model, or non-Gaussian/heteroskedastic identification, see [SVAR Identification](@ref svar_identification) and [Statistical Identification](@ref statistical_identification).
+
+### Step 4: Forecast Error Variance Decomposition
+
+Decompose each variable's multi-step forecast error variance across the three identified shocks via the pure generic `fevd`:
+
+```@example gs
+res_fevd = fevd(model, 20; method=:cholesky)
+report(res_fevd)
+```
+
+Shares sum to `100%` across every row and horizon. Own shocks account for `97.5%` of industrial production growth variance and `97.8%` of inflation-change variance at 20 months, whereas industrial production shocks explain `6.5%` of federal funds rate forecast variance from horizon 4 onward as policy reacts to real activity. See [Innovation Accounting](@ref innovation_accounting) for historical decompositions and Bayesian credible bands.
+
+### Step 5: Programmatic Access via `StatsAPI` and `Tables.jl`
+
+Every fitted estimator implements `StatsAPI.jl` (`coef`, `vcov`, `stderror`, `confint`, `residuals`, `fitted`, `predict`, `nobs`, `aic`, `bic`, `loglikelihood`). `coeftable(model)` returns a `ModelCoefTable` that prints neatly in the REPL and streams directly into any `Tables.jl` consumer (`DataFrame(coeftable(model))`, `write_csv`):
+
+```@example gs
+coeftable(model)
+```
+
+For tidy long-format exports of IRFs, FEVDs, historical decompositions, and forecasts, use `long_table(res_irf)` (0-based `0:H-1` horizons for IRFs, 1-based `1:H` for forecasts and FEVDs) and `write_csv`. Display backends switch between `:text`, `:latex`, and `:html` via `set_display_backend` or `with_display_backend`, and academic citations print via `refs(model; format=:bibtex)` ([Reporting & Tables](@ref reporting_tables)).
+
+## Visualization
+
+Pass any fitted model, IRF, FEVD, historical decomposition, forecast, filter, or diagnostic result to `plot_result`. The plotting engine produces self-contained interactive HTML documents alongside native pure-Julia static SVG (`render_svg`), PNG (`render_png`), and PDF (`render_pdf`) files via `save_plot`:
 
 ```julia
-plot_result(result)
+fig = plot_result(res_irf)
+save_plot(fig, "quickstart_irf.svg")   # supports .svg, .png, .pdf, and interactive .html
 ```
 
-![Quickstart irf](assets/plots/quickstart_irf.svg)
-![Quickstart irf (dark)](assets/plots/quickstart_irf_dark.svg)
+![Quickstart IRF](assets/plots/quickstart_irf.svg)
+![Quickstart IRF (dark)](assets/plots/quickstart_irf_dark.svg)
 
-`plot_result` returns a `PlotOutput` that displays inline in Pluto, Jupyter, and VS Code, and writes to disk with `save_plot(p, "irf.html")`. The file has no external dependencies. [Visualization](@ref plotting_page) lists every supported result type.
+`PlotOutput` renders inline in notebooks and editors and writes completely offline files with zero CDN or external runtime dependencies. See [Visualization](@ref visualization) for panel filtering, horizon/quantile options, and light/dark palettes.
 
----
+## Saving Results & Verifying Reproducibility
 
-## [Where to Go Next](@id getting_started_next)
+Persist fitted models, result structs, or named bundles in checksummed JLD2 v2 containers with `save_model` and `load_model`, and audit randomized inference bit-for-bit using `ReproManifest` v2 (`seed`, `manifest`, `reproduce`, `export_manifest`, `repro_script`):
 
-- [Choosing a Method](@ref method_guide_page) — decision tables mapping a research question to the right estimator and page
-- [Data Management](@ref data_page) — containers, transformations, validation, and panel operations
-- [VAR](@ref var_page) — the full VAR toolkit beyond this page: forecasting, conditional forecasts, stability
-- [Structural Identification](@ref structural_identification_page) — sign, narrative, long-run, and heteroskedasticity-based schemes
-- [Innovation Accounting](@ref innovation_accounting_page) — IRF, FEVD, and historical decomposition workflows
-- [Hypothesis Tests](@ref tests_page) — unit-root, cointegration, break, and diagnostic tests
-- [Notation](@ref notation) — the symbol dictionary used throughout the documentation
+```julia
+save_model(Dict("var" => model, "irf" => res_irf), "monetary_var.jld2"; note="FRED-MD VAR(2)")
+restored = load_model("monetary_var.jld2", "var")
 
----
-
-## Complete Example
-
-A four-variable monetary VAR, from raw vintage to a variance decomposition. The lag order is chosen by BIC rather than assumed, and the Cholesky ordering places the policy rate last so that the monetary shock is orthogonal to contemporaneous real activity, prices, and unemployment:
-
-```@example gs
-fred = load_example(:fred_md)
-d = fix(apply_tcode(fred[:, ["INDPRO", "CPIAUCSL", "UNRATE", "FEDFUNDS"]]))
-
-p = select_lag_order(to_matrix(d), 12; criterion=:bic)
-m = estimate_var(d, p)
-report(m)
+ir_seeded = irf(model, 20; method=:cholesky, ci_method=:bootstrap, n_boot=200, seed=42)
+reproduce(ir_seeded, model)   # bit-for-bit verification across thread counts
 ```
 
-BIC selects two lags out of a search range of twelve: once the transformation codes have rendered each series stationary, two months of own- and cross-dynamics absorb most of the predictable variation, and BIC's system-wide parameter penalty makes the remaining gains too expensive. Always check that the selected order is interior to the search range — a criterion that returns `max_p` itself means the range is too narrow. Decompose the forecast error variance over a two-year horizon:
+See [Serialization & Reproducibility](@ref serialization_repro) for bundle inspection (`model_info`, `list_bundle_keys`) and manifest diffs (`diff_manifests`).
 
-```@example gs
-vd = fevd(m, 24; method=:cholesky)
-report(vd)
-```
+## The Four-Stage Package Pattern
 
-Each row gives the share of one variable's ``h``-step forecast error variance attributable to each structural shock, and the shares sum to 100% across the row at every horizon. Own shocks dominate throughout: 94% for industrial production growth and 97% for the CPI series at two years. Unemployment is the exception — 36% of its forecast error traces to industrial production shocks even on impact, the Okun's-law link recovered without imposing it. The monetary shock's contribution to industrial production grows from zero on impact to 1.2% at two years, the delayed transmission of policy to real activity.
+Every workflow across the 11 pillars follows the same four stages:
 
----
+| Stage | Representative Functions | Manual Pages |
+|---|---|---|
+| Load & inspect | `load_example`, `TimeSeriesData`, `PanelData`, `CrossSectionData`, `IOData`, `describe_data`, `diagnose` | [Data Containers](@ref data_containers), [Datasets & Transforms](@ref datasets_transforms) |
+| Transform & test | `apply_tcode`, `fix`, `filter_hp`, `filter_x13`, `unit_root_summary`, `test_adf`, `test_johansen` | [Filters & Seasonal](@ref filters_seasonal), [Unit Root Tests](@ref unit_root) |
+| Estimate or solve | `estimate_var`, `estimate_bvar`, `estimate_lp`, `estimate_panel_reg`, `estimate_did`, `@model` + `solve`, `leontief` | [Choosing a Method](@ref choosing_a_model) |
+| Analyze, report & persist | `irf`, `fevd`, `historical_decomposition`, `forecast`, `report`, `coeftable`, `plot_result`, `save_model`, `reproduce` | [Innovation Accounting](@ref innovation_accounting), [Reporting & Tables](@ref reporting_tables), [Serialization & Reproducibility](@ref serialization_repro) |
 
 ## Common Pitfalls
 
-1. **Julia below 1.10.** Check with `VERSION` at the REPL. `Pkg.add` refuses to install the package on older releases, and the resolver reports an unsatisfiable `julia` compatibility bound rather than a missing package.
-
-2. **The first `using` is slow.** Precompilation runs once per package version and takes on the order of a minute. Every subsequent session loads in a few seconds. Do not interrupt the first load.
-
-3. **Data must be ``T \times n``.** Rows are time periods, columns are variables. A transposed matrix estimates a different model or throws a dimension error. Passing a `TimeSeriesData` removes the ambiguity entirely.
-
-4. **Raw FRED-MD levels are non-stationary.** Estimating a VAR on untransformed levels produces spurious dynamics and an unstable companion matrix. Always run `apply_tcode` first, or apply your own differencing.
-
-5. **Differencing leaves `NaN` in the first rows.** Estimators reject non-finite input. `fix(d)` drops those rows by listwise deletion; `fix(d; method=:interpolate)` fills interior gaps instead.
-
-6. **Cholesky identification depends on the ordering.** The recursive scheme is not invariant to the column order of the data. Order variables from slowest- to fastest-moving, and check the robustness of your conclusions against the schemes in [Structural Identification](@ref structural_identification_page).
-
-7. **Bootstrap bands are random.** Set `seed=` on `irf` (or seed the global RNG) when confidence intervals must be reproducible across sessions.
-
----
+1. **Julia version below `1.13`.** Check `VERSION` before installing; older Julia releases fail dependency resolution against `[compat] julia = "1.13"`.
+2. **Transposed matrices.** All matrix inputs are observation-major (``T \times n``: rows are periods or observations, columns are variables). Passing typed containers (`TimeSeriesData`, `PanelData`, `CrossSectionData`) prevents orientation bugs.
+3. **Fitting stationary models on raw levels.** Raw FRED-MD and FRED-QD levels contain unit roots and deterministic trends. Transform via `apply_tcode` (or screen with `unit_root_summary`) before fitting a stationary VAR, or adopt a cointegrated specification ([VECM & Panel VAR](@ref vecm_pvar)).
+4. **Unrepaired leading `NaN`s after differencing.** Estimators reject non-finite inputs with `DataValidationError`. Call `fix(d)` for listwise deletion or `fix(d; method=:interpolate)` for interior missing values.
+5. **Cholesky ordering sensitivity.** Recursive identification depends on variable order. Order slower-moving macroeconomic variables before fast-moving financial or policy instruments, and cross-check against sign, narrative, proxy, or statistical identification ([SVAR Identification](@ref svar_identification)).
+6. **Unseeded stochastic inference.** Always pass `seed=42` (or `rng = Xoshiro(42)`) to bootstrap, MCMC, SMC, and simulation routines so results attach a verifiable `ReproManifest` and reproduce identically across thread counts.
 
 ## References
 
-- Lutkepohl, Helmut. 2005. *New Introduction to Multiple Time Series Analysis*. Berlin: Springer. ISBN 978-3-540-40172-8.
-- McCracken, Michael W., and Serena Ng. 2016. "FRED-MD: A Monthly Database for Macroeconomic Research." *Journal of Business & Economic Statistics* 34 (4): 574--589. [https://doi.org/10.1080/07350015.2015.1086655](https://doi.org/10.1080/07350015.2015.1086655)
-- Sims, Christopher A. 1980. "Macroeconomics and Reality." *Econometrica* 48 (1): 1--48. [https://doi.org/10.2307/1912017](https://doi.org/10.2307/1912017)
+- [lutkepohl2005](@cite)
+- [mccracken_ng2016](@cite)
+- [sims1980](@cite)
+
+**See also**: [Choosing a Method](@ref choosing_a_model), [Upgrading to v2.0.0](@ref migration_v2), [Data Containers](@ref data_containers), [Datasets & Transforms](@ref datasets_transforms), [VAR & BVAR](@ref var_bvar), [SVAR Identification](@ref svar_identification), [Innovation Accounting](@ref innovation_accounting), [Reporting & Tables](@ref reporting_tables), [Visualization](@ref visualization), [Serialization & Reproducibility](@ref serialization_repro).

@@ -1,6 +1,6 @@
 # [Simulation API](@id api_simulation)
 
-Public data-generating processes for Monte Carlo experiments and estimator recovery checks. See [Simulation (DGPs)](@ref simulation_page) for the contract and examples.
+Public data-generating processes for Monte Carlo experiments and estimator recovery checks. See [Simulation (DGPs)](@ref simulation_dgp) for the contract and examples.
 
 ## Exported Public API
 

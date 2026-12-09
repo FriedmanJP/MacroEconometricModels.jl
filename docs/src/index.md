@@ -1,232 +1,145 @@
-# [MacroEconometricModels.jl](@id index_page)
+# [MacroEconometricModels.jl](@id home)
 
-*A comprehensive Julia package for macroeconometric research and analysis*
+*Pure-Julia macroeconometrics, time-series, regression, panel, input-output, and structural equilibrium modeling.*
 
-## Overview
+**MacroEconometricModels.jl** provides a unified, reproducible, high-performance framework for empirical and structural macroeconomics in Julia. A single `using MacroEconometricModels` brings all 11 pillars into scope: from typed data containers, hypothesis tests, and univariate filters through multivariate systems, structural identification, regression, panel, causal inference, input-output production networks, and domain-agnostic representative- and heterogeneous-agent equilibrium models to publication tables, static and interactive graphics, and versioned persistence.
 
-**MacroEconometricModels.jl** provides a unified, high-performance framework for estimating and analyzing macroeconometric models in Julia. The package implements state-of-the-art methods spanning the full empirical macro workflow: from unit root testing and trend-cycle decomposition, through univariate, multivariate, panel, and structural model estimation, to identification, nowcasting, forecast evaluation, and publication-quality output.
+- New to the package? Start with [Installation & First Workflow](@ref getting_started).
+- Know the empirical or theoretical question, not the function name? Use [Choosing a Method](@ref choosing_a_model).
+- Upgrading existing `v1.x` scripts? Read [Upgrading to v2.0.0](@ref migration_v2) and [Structural Macro v1 to v2 Migration Cookbook](@ref dsge_migration_v2).
 
-New users start at [Installation & First Model](@ref getting_started_page); readers who know the problem but not the method go to [Choosing a Method](@ref method_guide_page).
+## Eleven-Pillar Architecture
 
-### Key Features
+The `src/` codebase is organized into **11 domain pillars** with explicit module boundaries and one cross-pillar naming and dispatch grammar:
 
-**Univariate Models**
+| Pillar | Responsibility | Manual Pages |
+|---|---|---|
+| `core` | Abstract hierarchies, `MacroModelError` exceptions, `ScopedValue` logging, JLD2 v2 serialization, `ReproManifest` v2 provenance, `StatsAPI` conformance, `AbstractInformationStructure` | [Serialization & Reproducibility](@ref serialization_repro), [Diagnostics & Math](@ref diagnostics_math) |
+| `math` | Pure-Julia Kalman filter and RTS smoother, Dogleg trust-region root-finder, unified `Optim` facade, quadrature, HAC and long-run variance (`lrvar`, `lrcov`, `varhac`), RI linear algebra | [Diagnostics & Math](@ref diagnostics_math), [ARIMA & State-Space](@ref arima_statespace) |
+| `data` | Observation-major containers (`TimeSeriesData`, `PanelData`, `CrossSectionData`), validation (`diagnose`, `fix`), 7 FRED transforms, 13 bundled datasets, `dgp_*` simulators and `true_*` benchmarks | [Data Containers](@ref data_containers), [Datasets & Transforms](@ref datasets_transforms), [Simulation & DGPs](@ref simulation_dgp) |
+| `timeseries` | Trend-cycle filters and pure-Julia X-13ARIMA-SEATS, spectral analysis, ARIMA/SARIMA/ARFIMA/state-space/TVP, ARCH/GARCH/SV/GARCH-MIDAS, SETAR/STAR/Markov-switching, ARDL/NARDL/MIDAS/FMOLS-CCR-DOLS, forecast evaluation | [Filters & Seasonal](@ref filters_seasonal), [Spectral Analysis](@ref spectral), [ARIMA & State-Space](@ref arima_statespace), [Volatility Models](@ref volatility), [Nonlinear Time Series](@ref nonlinear_ts), [ARDL, MIDAS & Cointegrating Reg.](@ref ardl_midas_cointreg), [Forecast Evaluation](@ref forecast_evaluation) |
+| `multivariate` | VAR, QVAR, BVAR, TVP-VAR, MF-VAR, DSGE-VAR; VECM and Panel VAR; SVARMA; structural and statistical SVAR identification; generic `irf`/`fevd`/`historical_decomposition`/`forecast`/`nowcast`; Local Projections; static/dynamic/spectral/quantile Factors and FAVAR; mixed-frequency Nowcasting; MGARCH | [VAR & BVAR](@ref var_bvar), [VECM & Panel VAR](@ref vecm_pvar), [SVAR Identification](@ref svar_identification), [Statistical Identification](@ref statistical_identification), [Innovation Accounting](@ref innovation_accounting), [Local Projections](@ref local_projections), [Factor Models & FAVAR](@ref factor_favar), [Nowcasting](@ref nowcasting), [Multivariate GARCH](@ref mgarch) |
+| `regression` | OLS/WLS/IV/2SLS/SUR/3SLS, quantile, penalized, robust regression; binary/ordered/multinomial/RI discrete choice, Tobit, Heckman, Poisson, NegBin; panel FE/RE/FD/AB/BB/IV/logit/probit; DiD, event-study LP, LP-DiD, HonestDiD, RDD; GMM/SMM; KDE/kernel regression/LOWESS | [Linear, IV & Systems](@ref linear_iv_systems), [Discrete & Limited Dependent](@ref discrete_ldv), [Panel Models](@ref panel_models), [Causal Inference & DiD](@ref causal_inference), [GMM & SMM](@ref gmm_smm), [Nonparametric](@ref nonparametric) |
+| `teststat` | Verb-first `test_<name>` suite for unit roots, breaks, bubbles, cointegration, panel unit roots and cointegration, causality, normality, EDF, variance-ratio, LR/LM, ARCH-LM, and regression diagnostics | [Unit Root Tests](@ref unit_root), [Cointegration Tests](@ref cointegration_tests), [Structural Breaks](@ref structural_breaks), [Panel Tests](@ref panel_tests), [Specification & Diagnostics](@ref specification_diagnostics) |
+| `structural` | Domain-agnostic `@block`/`@model`/`@agent`/`Economy` DSL with zero-`eval` `TapeKernel` lowering; perturbation, global, constrained, and OccBin solvers; HA (SSJ, Reiter, Krusell–Smith, DCEGM, Winberry), OLG, and continuous-time HJB–KFE; `@observe`/`@priors`/`EstimationProblem` and ABCD invertibility; Rational Inattention; McKay–Wolf, Barnichon–Mesters OPP, and Caravello–McKay–Wolf policy counterfactuals | [Macro DSL & Economy IR](@ref dsl_overview), [Perturbation Solvers](@ref solvers_perturbation), [Global & Constrained Solvers](@ref solvers_global), [Heterogeneous Agents](@ref heterogeneous_agents), [OLG & Continuous Time](@ref olg_continuous_time), [Structural Estimation](@ref structural_estimation), [Rational Inattention](@ref rational_inattention), [Policy Counterfactuals](@ref policy_counterfactuals), [Extending Blocks](@ref extending_blocks), [Structural v1 to v2 Migration](@ref dsge_migration_v2) |
+| `io` | `IOData` container; Leontief and Ghosh models, multipliers, linkages, SDA, hypothetical extraction, RAS/GRAS balancing, environmental footprints; MRIO value-added trade accounting; Baqaee–Farhi nonlinear production networks; public MRIO loaders | [Classical & Environmental IO](@ref io_classical_env), [MRIO Trade Accounting](@ref io_mrio), [Baqaee–Farhi Networks](@ref io_baqaee_farhi), [IO Data & Loaders](@ref io_data) |
+| `reporting` | Symmetric `report([io], x)` across text, LaTeX, and HTML backends, universal `Tables.jl` sources, `long_table`, `write_csv`, `coef_table`, `StatsAPI.coeftable`, `point_estimate`/`uncertainty_bounds`, and `refs([io], x)` | [Reporting & Tables](@ref reporting_tables) |
+| `plotting` | Unified `plot_result` dispatch emitting self-contained interactive HTML and pure-Julia static SVG (`render_svg`), PNG (`render_png`), and PDF (`render_pdf`) via `save_plot` | [Visualization](@ref visualization) |
 
-- **Time Series Filters**: Hodrick-Prescott (1997), Hamilton (2018) regression, Beveridge-Nelson (1981), Baxter-King (1999) band-pass, and boosted HP (Phillips & Shi 2021) with unified `trend()`/`cycle()` accessors
-- **ARIMA**: AR, MA, ARMA, ARIMA estimation via OLS, CSS, MLE (Kalman filter), and CSS-MLE; automatic order selection (`auto_arima`); ARFIMA long-memory estimation; multi-step forecasting with confidence intervals
-- **State-Space Models**: User-specified linear-Gaussian systems with Kalman-MLE hyperparameter estimation, RTS smoothing, and forecasting; unobserved-components and structural time series (Harvey 1989); time-varying-parameter regression (Durbin & Koopman 2012)
-- **Volatility Models**: ARCH (Engle 1982), GARCH (Bollerslev 1986), EGARCH (Nelson 1991), GJR-GARCH (Glosten et al. 1993), IGARCH, Component GARCH (Engle & Lee 1999), APARCH, FIGARCH/FIEGARCH long memory, and GARCH-MIDAS (Engle, Ghysels & Sohn 2013) via MLE; multivariate CCC/DCC/BEKK; Stochastic Volatility via Kim-Shephard-Chib (1998) Gibbs sampler (basic, leverage, Student-t variants); news impact curves, ARCH-LM diagnostics, multi-step forecasting
-- **Nonlinear Time Series**: Threshold regression and SETAR with grid-search threshold estimation, STAR/LSTR smooth transition, and Markov-switching models; Hansen (1996) linearity test and Hansen (2000) threshold confidence intervals
-- **Nonparametric Regression and Density**: Kernel density with Silverman and Sheather-Jones (1991) bandwidths, Nadaraya-Watson and Fan-Gijbels local-linear regression, local polynomials, and Cleveland (1979) LOWESS
-- **Spectral Analysis**: Periodogram, Welch method, smoothed periodogram, AR spectral estimation; cross-spectrum with coherence, phase, gain functions; ACF/PACF/CCF with Ljung-Box/Box-Pierce/Durbin-Watson portmanteau tests
-- **X-13ARIMA-SEATS**: Pure-Julia seasonal adjustment via X-11 (Henderson trend filters, seasonal moving averages) and SEATS (Gomez & Maravall 1996) Wiener-Kolmogorov signal extraction; TRAMO-style automatic ARIMA identification; additive-outlier, level-shift, and temporary-change detection; trading-day and Easter calendar regressors; unified `trend()`/`cycle()`/`seasonal()`/`adjusted()` accessors
+## Capabilities by Research Domain
 
-**Multivariate Models**
+### Data Containers, Bundled Benchmarks & Simulators
 
-- **VAR**: OLS estimation with lag order selection (AIC, BIC, HQ), stability diagnostics, companion matrix; Quantile VAR (`estimate_qvar`) for distributional dynamics and tail impulse responses
-- **Structural SVARMA**: Gouriéroux, Monfort & Renne (2020) causal/non-causal and invertible/non-invertible structural VARMA estimation via PML and 2SLS-GMM (`estimate_ssvarma`), Schur filtering, polynomial root-flipping, and Blaschke representations (`blaschke_representations`)
-- **Bayesian VAR**: Conjugate Normal-Inverse-Wishart posterior with Minnesota prior; direct and Gibbs samplers; automatic hyperparameter optimization via marginal likelihood (Giannone, Lenza & Primiceri 2015); Del Negro & Schorfheide (2004) DSGE-VAR(``\lambda``) prior and marginal-likelihood profiling (`estimate_dsge_var`)
-- **VECM**: Johansen MLE and Engle-Granger two-step estimation for cointegrated systems; automatic rank selection; IRF/FEVD/HD via VAR conversion (`to_var`); VECM-specific forecasting; Granger causality (short-run, long-run, strong)
-- **ARDL and Bounds Testing**: ARDL and NARDL estimation with long-run multipliers, the conditional error-correction form, and the Pesaran-Shin-Smith (2001) bounds test; panel ARDL via pooled mean group
-- **Cointegrating Regression**: FMOLS (Phillips-Hansen 1990), CCR (Park 1992), and DOLS (Saikkonen 1991; Stock & Watson 1993) for single-equation and panel cointegrating vectors
-- **Systems of Equations**: Seemingly unrelated regressions and three-stage least squares
-- **Panel VAR**: GMM estimation via Arellano-Bond (1991) first-difference and Blundell-Bond (1998) system GMM; fixed-effects OLS; Windmeijer (2005) corrected standard errors; Hansen J-test, Andrews-Lu MMSC; OIRF, GIRF, FEVD; group-level bootstrap CIs; lag selection
-- **Local Projections**: Jorda (2005) with extensions for IV (Stock & Watson 2018), smooth LP (Barnichon & Brownlees 2019), state-dependence (Auerbach & Gorodnichenko 2013), propensity score weighting (Angrist et al. 2018), structural LP (Plagborg-Moller & Wolf 2021), LP forecasting, and LP-FEVD (Gorodnichenko & Lee 2019)
-- **Factor Models**: Static (PCA), dynamic (two-step/EM), generalized dynamic (spectral GDFM), FHLZ (2015, 2017) one-sided dynamic VAR, Barigozzi–Lippi–Luciani (2020) cointegrated ``I(1)`` GDFM, and Eichler–Motta–von Sachs (2011) time-varying GDFM; Bai–Ng, Hallin–Liška, Ahn–Horenstein, and Onatski rank selection; band-pass filtering, Eurocoin indicator, and ragged-edge nowcasting; Chen–Dolado–Gonzalo (2021) quantile factor models and interactive quantile panel fixed effects with distributional forecasting and Growth-at-Risk
-- **FAVAR**: Factor-augmented VAR via two-step (PCA + VAR), Bayesian Gibbs (Carter-Kohn smoother + NIW), and Ando–Tsay (2011) Quantile FAVAR (`estimate_qfavar`); `favar_panel_irf` and `qfavar_panel_irf` map factor IRFs to N observables via loadings
-- **Structural DFM**: Structural dynamic factor model wrapping GDFM + VAR for identified factor shocks
-- **GMM and SMM**: Flexible moment estimation with one-step, two-step, and iterated weighting; Hansen J-test; simulated method of moments
+- **Observation-major containers** (`TimeSeriesData`, `PanelData`, `CrossSectionData`, `IOData`) preserve variable names, dates, frequency, and transformation codes across 2D indexing, `apply_tcode`/`inverse_tcode`, `diagnose`/`fix`, `xtset`, and every estimation routine ([Data Containers](@ref data_containers)).
+- **13 built-in datasets** load via `load_example(...)` without downloads, including US federal public-domain subsets of **FRED-MD (`114` monthly series)** and **FRED-QD (`226` quarterly series)**, the Penn World Table (`CC-BY-4.0`), democracy and minimum-wage panels, US monetary-policy shocks, and textbook macro/micro/IO benchmarks ([Datasets & Transforms](@ref datasets_transforms)).
+- **Ground-truth simulators** (`dgp_*`) and analytical truth functions (`true_*`) support reproducible Monte Carlo recovery across VAR, SVARMA, ARIMA, VECM, GARCH/SV/MGARCH, factor/FAVAR, LP, panel, DiD, GMM, and DSGE workflows ([Simulation & DGPs](@ref simulation_dgp)).
 
-**Innovation Accounting**
+### Univariate Time Series & Forecast Evaluation
 
-- **IRF**: Impulse responses with bootstrap, theoretical, and Bayesian credible intervals
-- **FEVD**: Forecast error variance decomposition (frequentist and Bayesian)
-- **Historical Decomposition**: Decompose observed movements into structural shock contributions
-- **LP-FEVD**: R-squared, LP-A, and LP-B estimators (Gorodnichenko & Lee 2019)
+- **Filters and seasonal adjustment**: Hodrick–Prescott (`filter_hp`), Hamilton (`filter_hamilton`), Beveridge–Nelson (`filter_beveridge_nelson`), Baxter–King (`filter_baxter_king`), boosted HP (`filter_boosted_hp`), ideal band-pass (`filter_bandpass`), and pure-Julia X-13ARIMA-SEATS (`filter_x13`) with unified `trend`/`cycle`/`seasonal`/`adjusted` accessors ([Filters & Seasonal](@ref filters_seasonal)).
+- **Parametric mean, state-space, volatility & nonlinear models**: ARIMA/SARIMA/ARFIMA and linear-Gaussian state-space/TVP models ([ARIMA & State-Space](@ref arima_statespace)); ARCH, GARCH, EGARCH, GJR-GARCH, IGARCH, CGARCH, APARCH, FIGARCH/FIEGARCH, GARCH-MIDAS, and Gibbs-sampled Stochastic Volatility ([Volatility Models](@ref volatility)); Threshold/SETAR, STAR, and Markov-switching models ([Nonlinear Time Series](@ref nonlinear_ts)); spectral density, cross-spectrum, and portmanteau tests ([Spectral Analysis](@ref spectral)).
+- **Mixed-order cointegration, MIDAS & forecast evaluation**: ARDL/NARDL/PMG with bounds testing, MIDAS regressions, single-equation and panel FMOLS/CCR/DOLS ([ARDL, MIDAS & Cointegrating Reg.](@ref ardl_midas_cointreg)); accuracy scores, Diebold–Mariano, Clark–West, Mincer–Zarnowitz, encompassing tests, and forecast combination ([Forecast Evaluation](@ref forecast_evaluation)).
 
-**DSGE Models**
+### Multivariate Systems, Identification, Factors & Nowcasting
 
-- **Specification**: `@model`, `@block`, and `@agent` macros for domain-agnostic model specification with explicit expectations, analytical or numerical steady state, and zero-`eval` `TapeKernel` lowering
-- **Linear Solvers**: Gensys (Sims 2002), Blanchard-Kahn (1980), Klein (2000) with automatic eigenvalue decomposition
-- **Nonlinear Perturbation**: Second-order (Schmitt-Grohe & Uribe 2004) and third-order perturbation with Andreasen, Fernandez-Villaverde & Rubio-Ramirez (2018) pruned simulation; Kim et al. (2008) second-order pruning
-- **Global Methods**: Chebyshev collocation projection (tensor and Smolyak grids), policy function iteration, value function iteration (with Howard improvement steps and Anderson acceleration)
-- **Simulation and IRFs**: Stochastic simulation, pruned higher-order simulation, analytical and generalized IRFs, FEVD, Lyapunov-based unconditional moments
-- **GMM Estimation**: IRF matching, Euler equation GMM, Simulated Method of Moments, analytical GMM via Lyapunov equation
-- **Bayesian Estimation**: Sequential Monte Carlo (SMC with adaptive tempering), SMC-squared (SMC² with particle filter likelihood), random-walk Metropolis-Hastings; delayed acceptance for accelerated sampling; nonlinear particle filter for higher-order solutions; posterior mode and marginal likelihood, MCMC convergence diagnostics, and Iskrev identification tests
-- **Constraints**: Perfect foresight (Newton solver), OccBin occasionally binding constraints (Guerrieri & Iacoviello 2015), built-in constrained solvers (Optim.jl box constraints, NLopt.jl nonlinear inequalities, projected Newton, MadNLPCore sparse interior-point NLP) with optional Ipopt (NLP) and PATH (MCP) weak-dependency backends
-- **Heterogeneity and Continuous Time**: Heterogeneous agents via the sequence-space Jacobian (Auclert et al. 2021), Reiter (2009), and Krusell-Smith (1998); overlapping generations (Blanchard 1985 perpetual youth, Auerbach-Kotlikoff life cycle); continuous-time HJB / Kolmogorov-Forward solvers on sparse grids
-- **Invertibility, DSGE-VAR, and Rational Inattention**: Canonical `ABCDSystem` mapping (`abcd_representation`), Fernández-Villaverde et al. (2007) poor-man's invertibility and Komunjer–Ng zeros, Hansen–Sargent DARE innovations and shock recoverability diagnostics, Del Negro–Schorfheide (2004) DSGE-VAR(``\lambda``), Sims (2003) / Afrouzi–Yang (2021) / Maćkowiak–Wiederholt (2009) Gaussian LQG rational-inattention filters and attention allocation, and Matějka–McKay (2015) Shannon discrete choice
+- **VAR, Bayesian VAR, VECM & Panel VAR**: Frequentist VAR, Quantile VAR, conditional forecasts, Minnesota/GLP/TVP-SV/mixed-frequency BVAR, and Del Negro–Schorfheide DSGE-VAR ([VAR & BVAR](@ref var_bvar)); Johansen/Engle–Granger VECM, SVEC common-trends identification, and Arellano–Bond/Blundell–Bond GMM Panel VAR ([VECM & Panel VAR](@ref vecm_pvar)).
+- **Structural & statistical identification**: Economic schemes (Cholesky, sign, Arias sign-and-zero, Uhlig penalty, narrative, long-run, proxy SVAR, AB-model ML, max-share, robust Bayes) ([SVAR Identification](@ref svar_identification)) alongside statistical schemes (ICA, non-Gaussian ML/LMS, higher-moment GMM, Markov-switching/GARCH/smooth-transition/external-volatility, Lewis TVV, Bertsche–Braun SV-SVAR) and causal/non-causal, invertible/non-invertible structural SVARMA ([Statistical Identification](@ref statistical_identification)).
+- **Unified post-estimation, Local Projections, Factors, Nowcasting & MGARCH**: Pure generics `irf`, `fevd`, `historical_decomposition`, `forecast`, and `nowcast` ([Innovation Accounting](@ref innovation_accounting)); Jordà, IV, smooth, state-dependent, propensity, doubly robust, and structural Local Projections ([Local Projections](@ref local_projections)); static, dynamic, spectral GDFM/FHLZ/I(1)/TV-GDFM, quantile factor models, FAVAR/QFAVAR, and Growth-at-Risk ([Factor Models & FAVAR](@ref factor_favar)); DFM/BVAR/bridge mixed-frequency nowcasting and news decomposition ([Nowcasting](@ref nowcasting)); CCC, DCC, and BEKK multivariate GARCH ([Multivariate GARCH](@ref mgarch)).
 
-**Input-Output Analysis**
+### Regression, Panel, Causal Inference, GMM & Hypothesis Tests
 
-- **Container**: `IOData` stores intermediate flows, final demand, value added, gross output, sector and region labels, and satellite accounts, validating both accounting identities at construction
-- **Classical Analysis**: Leontief (1936) demand-driven and Ghosh (1958) supply-driven inverses, Type I and Type II multipliers, Rasmussen linkages and key sectors, structural decomposition, hypothetical extraction
-- **Environmental Extensions**: Stressor intensities, consumption-based emission multipliers, and footprints for any satellite account
-- **Production Networks**: Domar weights, Hulten's theorem, the second-order Baqaee & Farhi (2019) "beyond Hulten" decomposition, and network centralities
-- **Data Downloaders**: pymrio-style loaders for the major public multi-regional input-output databases
+- **Cross-section, panel & causal inference**: OLS/WLS/IV/2SLS/SUR/3SLS, quantile, ridge/lasso/elastic-net, robust M/MM ([Linear, IV & Systems](@ref linear_iv_systems)); binary, ordered, multinomial, and RI discrete choice, Tobit, Heckman, Poisson, and NegBin ([Discrete & Limited Dependent](@ref discrete_ldv)); panel FE/RE/FD/Between/CRE/AB/BB, panel IV, and panel discrete choice ([Panel Models](@ref panel_models)); staggered DiD (TWFE, Callaway–Sant'Anna, Sun–Abraham, BJS, dCDH, event-study LP, LP-DiD, HonestDiD) and RDD ([Causal Inference & DiD](@ref causal_inference)); GMM/SMM ([GMM & SMM](@ref gmm_smm)); KDE, kernel regression, and LOWESS ([Nonparametric](@ref nonparametric)).
+- **Verb-first `test_<name>` suite**: Unit roots and explosive bubbles ([Unit Root Tests](@ref unit_root)), system and residual cointegration ([Cointegration Tests](@ref cointegration_tests)), single, multiple, and factor structural breaks ([Structural Breaks](@ref structural_breaks)), first- and second-generation panel tests ([Panel Tests](@ref panel_tests)), and normality, EDF, Granger, LR/LM, ARCH, and regression diagnostics ([Specification & Diagnostics](@ref specification_diagnostics)).
 
-**Policy Counterfactuals**
+### Structural Macroeconomics, Input-Output & Infrastructure
 
-- **Rule Counterfactuals**: McKay & Wolf (2023) news-implemented rule changes and optimal-policy projections from estimated causal effects; peg/Taylor/NGDP/AIT templates; second-moment (Wold) counterfactuals; implementation-error honesty diagnostics throughout
-- **Optimal Policy Perturbations**: Barnichon & Mesters (2023) OPP statistic and optimality test from gap forecasts and policy-shock IRFs; two-source inference with 60/75/90% bands; ZLB and pre-commitment constraints via SLSQP; decision-date sequences with the time-consistency decomposition
-- **Model Bank**: Caravello, McKay & Wolf (2025) limited-information IRF matching with Geweke marginal likelihoods and posterior model averaging; DSGE news menus, one-asset HANK sequence-space menus, and Gabaix/sticky-expectations behavioral variants; historical counterfactuals from forecast revisions; spanning and forecast-sufficiency diagnostics
+- **Domain-agnostic equilibrium DSL & solvers**: `@block`, `@model`, `@agent`, and `Economy` compile closure-free IR into zero-`eval` `TapeKernel` bytecode ([Macro DSL & Economy IR](@ref dsl_overview)), serving linear and order 2–3 pruned perturbation ([Perturbation Solvers](@ref solvers_perturbation)), global collocation/PFI/VFI, perfect foresight, and OccBin ([Global & Constrained Solvers](@ref solvers_global)), heterogeneous agents via SSJ/Reiter/Krusell–Smith/DCEGM/Winberry ([Heterogeneous Agents](@ref heterogeneous_agents)), OLG and continuous-time HJB–KFE ([OLG & Continuous Time](@ref olg_continuous_time)), orthogonal `@observe`/`@priors`/`EstimationProblem` estimation and ABCD invertibility ([Structural Estimation](@ref structural_estimation)), Rational Inattention ([Rational Inattention](@ref rational_inattention)), policy counterfactuals and OPP ([Policy Counterfactuals](@ref policy_counterfactuals)), and user-defined blocks ([Extending Blocks](@ref extending_blocks)).
+- **Input-Output & production networks**: Leontief/Ghosh classical and environmental footprint accounting ([Classical & Environmental IO](@ref io_classical_env)), MRIO value-added trade decomposition ([MRIO Trade Accounting](@ref io_mrio)), Baqaee–Farhi nonlinear production networks and wedges ([Baqaee–Farhi Networks](@ref io_baqaee_farhi)), and public MRIO downloaders/parsers ([IO Data & Loaders](@ref io_data)).
+- **Reporting, graphics, persistence & math**: Symmetric `report`, `StatsAPI.coeftable`, `Tables.jl` sources, `long_table`, and `refs` ([Reporting & Tables](@ref reporting_tables)); native static SVG/PNG/PDF and interactive HTML plots ([Visualization](@ref visualization)); checksummed JLD2 v2 persistence and `ReproManifest` v2 audits ([Serialization & Reproducibility](@ref serialization_repro)); typed `MacroModelError` exceptions, `ScopedValue` logging, and HAC/LRV math kernels ([Diagnostics & Math](@ref diagnostics_math)).
 
-**Structural Identification**
+## Core Guarantees & Installation
 
-- Six schemes impose economic restrictions: Cholesky, sign restrictions, long-run (Blanchard-Quah), narrative restrictions (ADRR), Arias et al. (2018) sign-and-zero, and the Mountford-Uhlig (2009) penalty function
-- Proxy SVAR, AB-model ML, max-share / news-shock identification, and structural VECM (KPSW)
-- Fifteen further schemes exploit statistical structure instead, so the `method=` keyword accepts twenty-five symbols in total, every one of them returning the same result object
-- Non-Gaussian ICA: FastICA, JADE, SOBI, dCov, HSIC
-- Non-Gaussian ML: Student-t, mixture-normal, PML, skew-normal, plus the `:nongaussian_ml` dispatcher and Lanne–Meitz–Saikkonen (2017) 1/3-step ML; GMM from coskewness / cokurtosis including Lanne–Luoto (2021) moment selection; asymptotic delta-method and bootstrap inference for IRFs, FEVDs, and historical decompositions
-- Heteroskedasticity-based: Markov-switching, GARCH, smooth-transition, external volatility (K-regime joint ML)
-- Set-identified summaries (`median_target`, `modal_model`, `joint_band`) and Giacomini–Kitagawa robust Bayes
-- Identifiability diagnostics: gaussianity tests, independence tests, distinct-``\lambda`` Wald, label-stability, overidentification, structural hypothesis tests (`test_svar_hypothesis`), and SSVARMA fundamentalness tests (`test_fundamentalness`, `test_sufficient_information`)
+- **Minimum Julia version**: **Julia `1.13`** or newer (`Base.ScopedValues`, `:greedy` threading with thread-count-invariant `Xoshiro` sub-seeding, `Base.OncePerProcess`, `Base.Lockable`, and Julia `public` contracts).
+- **Zero-`[weakdeps]` core guarantee**: Every core econometric, time-series, multivariate, regression, panel, input-output, and structural solver works out of the box with **zero optional weak dependencies installed** (built-in pure-Julia Dogleg trust-region solver, `Optim`, `NLopt`, `MadNLPCore` + `SuiteSparse` UMFPACK).
+- **Optional `[weakdeps]` extensions**: `NonlinearSolve`, `JuMP` + `Ipopt`, `JuMP` + `PATHSolver`, `XLSX`, and `ZipFile` live strictly in `[weakdeps]` and activate only when explicitly imported. See [Installation & First Workflow](@ref getting_started).
 
-**Nowcasting**
-
-- **Dynamic Factor Model (DFM)**: EM algorithm with Kalman smoother for mixed-frequency data with arbitrary missing patterns (Banbura & Modugno 2014); Mariano-Murasawa temporal aggregation; block factor structure; AR(1)/IID idiosyncratic components
-- **Large Bayesian VAR**: GLP-style Normal-Inverse-Wishart prior with hyperparameter optimization via marginal likelihood (Cimadomo et al. 2022); Minnesota shrinkage with sum-of-coefficients and co-persistence priors
-- **Bridge Equations**: OLS bridge regressions combining pairs of monthly indicators via median (Banbura et al. 2023); transparent and fast baseline
-- **MIDAS**: Mixed-data-sampling regressions that keep every high-frequency observation under a parsimonious weighting function (Ghysels, Santa-Clara & Valkanov 2006)
-- **News Decomposition**: Attribute nowcast revisions to individual data releases via Kalman gain weights
-- **Panel Balancing**: `balance_panel()` fills NaN in `TimeSeriesData`/`PanelData` using DFM imputation
-
-**Forecast Evaluation**
-
-- Point-forecast accuracy scores, Diebold-Mariano and Harvey-Leybourne-Newbold equal-accuracy tests, forecast encompassing, and combination weights (Bates-Granger, inverse-MSE, regression-based); model-agnostic, consuming plain vectors of realizations and forecasts from any estimator
-
-**Cross-Sectional Models**
-
-- **Linear Regression**: OLS with HC0--HC3 robust and cluster-robust standard errors; Weighted Least Squares (WLS); IV/2SLS and k-class estimators with first-stage F-statistic and Sargan test; VIF multicollinearity diagnostics; penalized (ridge, lasso, elastic net) and robust (M, S, MM) estimators
-- **Binary Choice**: Logit and Probit MLE via IRLS; marginal effects (AME/MEM/MER) with delta-method SEs; `odds_ratio()`, `classification_table()`
-- **Ordered and Multinomial**: Ordered Logit/Probit MLE with cut-point estimation; Multinomial Logit MLE; Brant (1990) parallel regression test; Hausman-McFadden IIA test
-- **Limited Dependent and Count**: Tobit and Heckman selection models; Poisson and Negative-Binomial-2 regression with pseudo-ML sandwich standard errors, dispersion testing, and incidence-rate ratios
-
-**Panel Models**
-
-- **Panel Regression**: `estimate_xtreg` for FE/RE/FD/Between/CRE/Arellano-Bond/Blundell-Bond; `estimate_xtiv` for panel IV (FE-IV/RE-IV/FD-IV/Hausman-Taylor); `estimate_xtlogit`/`estimate_xtprobit` for panel discrete choice; PCSE and Prais-Winsten corrections; Hausman, Breusch-Pagan, Pesaran CD specification tests
-- **Difference-in-Differences**: Five estimators — TWFE, Callaway-Sant'Anna (2021), Sun-Abraham (2021), Borusyak-Jaravel-Spiess (2024), de Chaisemartin-D'Haultfoeuille (2020); Bacon (2021) decomposition; pretrend tests; negative weight diagnostics; HonestDiD (Rambachan & Roth 2023) sensitivity analysis
-- **Event Study LP**: Local projection event study with staggered treatment, cluster-robust SEs
-- **LP-DiD**: Dube, Girardi, Jorda & Taylor (2025) LP-DiD estimator with clean control samples, PMD, and IPW reweighting
-
-**Hypothesis Tests**
-
-- **Unit root**: ADF, KPSS, Phillips-Perron, Zivot-Andrews, Ng-Perron, Fourier ADF/KPSS (Enders & Lee 2012; Becker, Enders & Lee 2006), DF-GLS/ERS (Elliott, Rothenberg & Stock 1996), LM unit root with 0/1/2 breaks (Schmidt-Phillips 1992; Lee-Strazicich 2003, 2013), two-break ADF (Narayan & Popp 2010), HEGY seasonal unit root
-- **Cointegration**: Johansen trace and max-eigenvalue tests, Engle-Granger and Phillips-Ouliaris residual-based tests, Gregory-Hansen (1996) with regime shift, panel cointegration
-- **Structural breaks**: Andrews (1993) SupWald/SupLM/SupLR with 9 test variants; Bai-Perron (1998) multiple break detection via dynamic programming with BIC/LWZ/sequential selection; CUSUM and CUSUMSQ; factor break tests — Breitung-Eickmeier (2011), Chen-Dolado-Gonzalo (2014), Han-Inoue (2015)
-- **Panel unit root**: Bai-Ng (2004) PANIC with factor-adjusted pooled/individual tests; Pesaran (2007) CIPS with cross-sectional augmentation; Moon-Perron (2004) factor-adjusted t-statistics; first-generation Levin-Lin-Chu, Im-Pesaran-Shin, Breitung, and Fisher-type tests; Dumitrescu-Hurlin panel causality
-- **Bubbles and dependence**: SADF/GSADF right-tailed explosive-root tests, BDS independence, variance-ratio tests
-- **Granger causality**: pairwise Wald, block (multivariate), all-pairs matrix
-- **Model comparison**: likelihood ratio (LR) and Lagrange multiplier (LM/score) tests for nested models
-- **Normality and distribution**: Jarque-Bera, Mardia multivariate, Doornik-Hansen, Henze-Zirkler, Royston, and EDF goodness-of-fit tests; unified `normality_test_suite()`
-- **ARCH diagnostics**: ARCH-LM test, Ljung-Box on squared residuals
-- **Stationarity diagnostics**: `unit_root_summary()`, `test_all_variables()`
-- **Panel VAR specification**: Hansen J-test, Andrews-Lu MMSC, lag selection criteria
-
-**Visualization**
-
-- **D3.js Plotting**: Zero-dependency interactive visualization via D3.js v7, with a `plot_result` dispatch for every result type the package produces; IRF, FEVD, historical decomposition, filter output, forecasts, model diagnostics, DiD event studies, nowcast fan charts
-- **Output Formats**: Self-contained HTML files with Solarized Light/Dark themes; embeddable in documentation and presentations
-
-**Data Management**
-
-- **Typed Containers**: `TimeSeriesData`, `PanelData`, `CrossSectionData`, and `IOData` with metadata (frequency, variable names, transformation codes)
-- **Built-in Datasets**: Thirteen example datasets via `load_example()` — FRED-MD and FRED-QD (US federal public-domain subsets), the Penn World Table (CC-BY-4.0), the Acemoglu et al. (2019) democracy panel, the Callaway-Sant'Anna minimum-wage panel, the McKay-Wolf monetary-policy shocks panel, a textbook input-output table, and the canonical Nile, Mroz, Hamilton GNP, stack-loss, Grunfeld, and Danish money-demand series (see `DATA_LICENSES.md`)
-- **Validation**: `diagnose()` detects NaN/Inf/constant columns; `fix()` repairs via listwise deletion, interpolation, or mean imputation
-- **FRED Transforms**: `apply_tcode()` / `inverse_tcode()` implement all 7 FRED-MD transformation codes (McCracken & Ng 2016)
-- **Panel Support**: Stata-style `xtset()` for panel construction, `group_data()` for per-entity extraction
-- **Summary Statistics**: `describe_data()` with N, Mean, Std, Min, P25, Median, P75, Max, Skewness, Kurtosis
-- **Estimation Dispatch**: All estimation functions accept `TimeSeriesData` directly
-
-**Output, Reproducibility, and References**
-
-- Display backends: switchable text, LaTeX, and HTML table output via `set_display_backend()`
-- Publication-quality tables: `report()`, `table()`, `print_table()`, with Tables.jl integration for result types
-- Reproducibility: `ReproManifest` / `reproduce` and versioned `save_model` / `load_model`
-- Bibliographic references: `refs(model)` in AEA text, BibTeX, LaTeX, or HTML format
-
-## Installation
+Install from the Julia General registry:
 
 ```julia
 using Pkg
 Pkg.add("MacroEconometricModels")
 ```
 
-Or from the Julia REPL package mode:
+## Project Reference & License
 
-```
-] add MacroEconometricModels
-```
+- [Notation](@ref notation) — canonical mathematical symbols across all manual pages
+- [Bibliography](@ref bibliography) — complete academic reference list
+- [Changelog](@ref changelog) — version history and breaking changes
+- [How to Cite](@ref citation) — citation instructions and `refs(...)` usage
+- [API Reference](@ref api_page) — complete exported and `public` API reference across all 11 pillars
 
-## Package Structure
-
-The package is organized into the following modules:
-
-| Module | Description |
-|--------|-------------|
-| `data/` | Data containers, validation, FRED transforms, panel support, example datasets, summary statistics |
-| `core/` | Shared infrastructure: types, utilities, display backends, covariance estimators, identification dispatch |
-| `arima/` | ARIMA suite: types, Kalman filter, estimation (CSS/MLE), ARFIMA, forecasting, order selection |
-| `statespace/` | Linear-Gaussian state-space models: Kalman-MLE estimation, RTS smoothing, TVP regression |
-| `filters/` | Time series filters: HP, Hamilton, Beveridge-Nelson, Baxter-King, boosted HP |
-| `x13/` | X-13ARIMA-SEATS seasonal adjustment: X-11 decomposition, SEATS signal extraction, TRAMO auto-ARIMA, outlier detection, calendar effects |
-| `arch/` | ARCH(q) estimation via MLE, volatility forecasting |
-| `garch/` | GARCH family (GARCH, EGARCH, GJR, IGARCH, Component, APARCH, FIGARCH/FIEGARCH, GARCH-MIDAS) via MLE, news impact curves, forecasting |
-| `mgarch/` | Multivariate GARCH: CCC, DCC, and BEKK |
-| `sv/` | Stochastic Volatility via KSC (1998) Gibbs sampler, posterior predictive forecasts |
-| `nonlinear/` | Nonlinear time series: threshold/SETAR, STAR/LSTR, Markov-switching, linearity tests |
-| `nonparametric/` | Kernel density, Nadaraya-Watson and local-polynomial regression, LOWESS |
-| `spectral/` | Spectral analysis: periodogram, Welch, AR, cross-spectrum, ACF/PACF/CCF, portmanteau tests |
-| `reg/` | Cross-sectional regression: OLS, WLS, IV/2SLS, Logit, Probit, Ordered, Multinomial, count, Tobit/Heckman, penalized, robust, marginal effects |
-| `preg/` | Panel regression: FE/RE/FD/Between/CRE/AB/BB, Panel IV, Panel Logit/Probit, PCSE, specification tests |
-| `var/` | VAR and Quantile VAR estimation (OLS/IQR), structural identification, IRF, FEVD, historical decomposition |
-| `svarma/` | Structural VARMA: causal/non-causal and invertible/non-invertible PML/2SLS-GMM estimation, Schur filter, Blaschke transforms |
-| `vecm/` | VECM: Johansen MLE, Engle-Granger, cointegrating vectors, forecasting, Granger causality |
-| `bvar/` | Bayesian VAR: conjugate NIW posterior sampling, Minnesota prior, hyperparameter optimization |
-| `ardl/` | ARDL and NARDL, bounds testing, long-run multipliers, panel ARDL (pooled mean group) |
-| `cointreg/` | Cointegrating regression: FMOLS, CCR, DOLS for single equations and panels |
-| `system/` | Systems of equations: seemingly unrelated regressions and 3SLS |
-| `lp/` | Local Projections: core, IV, smooth, state-dependent, propensity, structural LP, forecast, LP-FEVD |
-| `factor/` | Static (PCA), dynamic (two-step/EM), generalized dynamic (FHLZ, ``I(1)``, TV-GDFM, Eurocoin), and quantile factor models with forecasting |
-| `favar/` | Factor-Augmented VAR: two-step (PCA + VAR), Bayesian Gibbs, and Quantile FAVAR estimation, panel IRFs |
-| `nongaussian/` | Statistical identification: non-Gaussian ICA, ML (including LMS), co-kurtosis GMM, heteroskedasticity schemes, identifiability and hypothesis tests |
-| `teststat/` | Statistical tests: unit root, cointegration, structural breaks, panel unit root, normality, Granger causality, bubbles, LR/LM, ARCH diagnostics |
-| `pvar/` | Panel VAR: types, transforms, instruments, estimation (GMM/FE-OLS), analysis, bootstrap, tests |
-| `did/` | Difference-in-Differences: TWFE, Callaway-Sant'Anna, Sun-Abraham, BJS, de Chaisemartin-D'Haultfoeuille; event study LP; LP-DiD |
-| `dsge/` | DSGE: specification, linearization, solvers (Gensys/BK/Klein/perturbation/projection/PFI/VFI), constraints, OccBin, HA, Bayesian estimation, ABCD invertibility, DSGE-VAR |
-| `ri/` | Rational Inattention: Sims LQG Kalman filter, Afrouzi-Yang dynamic transitions, Maćkowiak-Wiederholt attention, Matějka-McKay discrete choice |
-| `olg/` | Overlapping generations: perpetual-youth and life-cycle solvers |
-| `ct/` | Continuous-time heterogeneous agents: HJB and Kolmogorov-Forward solvers |
-| `io/` | Input-Output analysis: Leontief/Ghosh models, multipliers, linkages, SDA, extraction, environmental extensions, Baqaee-Farhi (2019), MRIO downloaders |
-| `counterfactual/` | Policy counterfactuals: McKay-Wolf rule counterfactuals and optimal policy, Barnichon-Mesters OPP (with ZLB constraints and sequences), Caravello-McKay-Wolf model bank, spanning and forecast-sufficiency diagnostics |
-| `gmm/` | Generalized Method of Moments and Simulated Method of Moments |
-| `midas/` | MIDAS mixed-frequency regression with restricted and unrestricted lag weighting |
-| `nowcast/` | Nowcasting: DFM (EM + Kalman), large BVAR, bridge equations, news decomposition |
-| `fceval/` | Forecast evaluation and combination: accuracy scores, equal-accuracy tests, combination weights |
-| `plotting/` | D3.js interactive visualization: plot dispatches across model families, Solarized Light/Dark themes |
-| `summary*.jl` | Publication-quality summary tables, display backends, and `refs()` bibliographic references |
-
-## Mathematical Notation
-
-The consistent notation dictionary used across every documentation page lives on a dedicated page:
-see [Notation](@ref notation).
-
-## References
-
-The complete, canonical bibliography — every work cited anywhere in the documentation, one entry per
-work, alphabetical by author — lives on a dedicated page: see [Bibliography](@ref bibliography).
-
-## License
-
-This package is released under the [GNU General Public License v3.0 (`GPL-3.0-only`)](https://www.gnu.org/licenses/gpl-3.0.en.html). The GPL warranty-disclaimer and redistribution-condition notices are available at the REPL via [`warranty`](@ref) and [`conditions`](@ref). Bundled example datasets and vendored third-party assets are distributed under their own licenses (see `DATA_LICENSES.md` and `THIRD_PARTY_LICENSES.md`).
-
-## Contributing
-
-Contributions are welcome! Please see the [GitHub repository](https://github.com/FriedmanJP/MacroEconometricModels.jl) for contribution guidelines.
+**MacroEconometricModels.jl** is released under the [GNU General Public License v3.0 (`GPL-3.0-only`)](https://www.gnu.org/licenses/gpl-3.0.en.html). Display the warranty disclaimer and redistribution terms at the REPL with `warranty()` and `conditions()`. Bundled datasets and vendored assets are documented in `DATA_LICENSES.md` and `THIRD_PARTY_LICENSES.md`.
 
 ## Contents
 
 ```@contents
-Pages = ["getting_started.md", "method_guide.md", "data.md", "filters.md", "x13.md", "spectral.md", "arima.md", "statespace.md", "volatility.md", "nonparametric.md", "manual.md", "bayesian.md", "vecm.md", "ardl.md", "cointreg.md", "lp.md", "factormodels.md", "favar.md", "nonlinear.md", "regression.md", "binary_choice.md", "ordered_multinomial.md", "panel_reg.md", "pvar.md", "did.md", "event_study.md", "gmm.md", "dsl_overview.md", "solvers_perturbation.md", "solvers_global.md", "heterogeneous_agents.md", "olg_continuous_time.md", "structural_estimation.md", "rational_inattention.md", "policy_counterfactuals.md", "extending_blocks.md", "dsge_migration_v2.md", "io.md", "io_classical.md", "io_environmental.md", "io_mrio.md", "io_baqaee_farhi.md", "io_download.md", "structural_identification.md", "id_proxy.md", "id_ab.md", "id_maxshare.md", "nongaussian.md", "id_nongaussian.md", "id_heteroskedastic.md", "id_testing.md", "innovation_accounting.md", "ia_irf.md", "ia_fevd.md", "ia_hd.md", "nowcast.md", "nowcast_dfm.md", "nowcast_bvar.md", "nowcast_bridge.md", "nowcast_news.md", "midas.md", "forecast_evaluation.md", "tests.md", "tests_unitroot.md", "tests_unitroot_advanced.md", "tests_cointegration.md", "tests_breaks.md", "tests_panel.md", "tests_diagnostics.md", "plotting.md", "notation.md", "bibliography.md", "changelog.md", "citation.md", "api.md", "api/data.md", "api/univariate.md", "api/multivariate.md", "api/cross_section.md", "api/panel.md", "api/dsge.md", "api/structural.md", "api/gmm.md", "api/tests.md", "api/nowcasting.md", "api/visualization.md", "api/utilities.md"]
+Pages = [
+    "getting_started.md",
+    "choosing_a_model.md",
+    "migration_v2.md",
+    "data_containers.md",
+    "datasets_transforms.md",
+    "simulation_dgp.md",
+    "filters_seasonal.md",
+    "spectral.md",
+    "arima_statespace.md",
+    "volatility.md",
+    "nonlinear_ts.md",
+    "ardl_midas_cointreg.md",
+    "forecast_evaluation.md",
+    "var_bvar.md",
+    "vecm_pvar.md",
+    "svar_identification.md",
+    "statistical_identification.md",
+    "innovation_accounting.md",
+    "local_projections.md",
+    "factor_favar.md",
+    "nowcasting.md",
+    "mgarch.md",
+    "linear_iv_systems.md",
+    "discrete_ldv.md",
+    "panel_models.md",
+    "causal_inference.md",
+    "gmm_smm.md",
+    "nonparametric.md",
+    "unit_root.md",
+    "cointegration_tests.md",
+    "structural_breaks.md",
+    "panel_tests.md",
+    "specification_diagnostics.md",
+    "dsl_overview.md",
+    "solvers_perturbation.md",
+    "solvers_global.md",
+    "heterogeneous_agents.md",
+    "olg_continuous_time.md",
+    "structural_estimation.md",
+    "rational_inattention.md",
+    "policy_counterfactuals.md",
+    "extending_blocks.md",
+    "dsge_migration_v2.md",
+    "io_classical_env.md",
+    "io_mrio.md",
+    "io_baqaee_farhi.md",
+    "io_data.md",
+    "reporting_tables.md",
+    "visualization.md",
+    "serialization_repro.md",
+    "diagnostics_math.md",
+    "notation.md",
+    "bibliography.md",
+    "changelog.md",
+    "citation.md",
+    "api.md",
+]
 Depth = 2
 ```

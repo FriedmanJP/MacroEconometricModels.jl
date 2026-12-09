@@ -1,6 +1,6 @@
 # [Nowcasting API](@id api_nowcasting)
 
-Mixed-frequency nowcasting via dynamic factor models, large Bayesian VARs, and bridge equations, plus the news decomposition that attributes a nowcast revision to individual data releases. See [Nowcasting](@ref nowcast_page) for theory and examples, and its children [DFM](@ref nowcast_dfm_page), [BVAR](@ref nowcast_bvar_page), [Bridge](@ref nowcast_bridge_page), and [News](@ref nowcast_news_page).
+Mixed-frequency nowcasting via dynamic factor models, large Bayesian VARs, and bridge equations, plus the news decomposition that attributes a nowcast revision to individual data releases. See [Nowcasting](@ref nowcasting) for theory and examples, and its children [DFM](@ref nowcasting), [BVAR](@ref nowcasting), [Bridge](@ref nowcasting), and [News](@ref nowcasting).
 
 ## Exported Public API
 

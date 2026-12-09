@@ -438,23 +438,18 @@ function _load_cached_page(cache_path::String)::Vector{CachedExampleOutput}
 end
 
 const _BC_HEAVY_PAGES = Set{String}([
-    "id_heteroskedastic.md", "structural_estimation.md", "solvers_global.md",
-    "heterogeneous_agents.md", "id_nongaussian.md", "nonlinear.md",
-    "tests_unitroot_advanced.md", "id_testing.md", "factormodels.md",
-    "nongaussian.md", "id_ab.md", "rational_inattention.md",
+    "statistical_identification.md", "nonlinear_ts.md", "svar_identification.md",
+    "discrete_ldv.md", "structural_estimation.md", "solvers_global.md",
+    "heterogeneous_agents.md", "rational_inattention.md", "policy_counterfactuals.md",
+    "factor_favar.md", "volatility.md",
 ])
 
-# Tight pure-Julia inner-loop pages (EGM, Young simulation, particle filter,
-# EM Kalman smoother, water-filling bisection) run 3-4.5x faster at -O2
-# (native pkgimage specialization) than at -O0, whereas ForwardDiff/Optim/macro
-# pages run 4-6x faster at -O0.
-const _BC_LOOP_PAGES = Set{String}([
-    "statespace.md", "policy_counterfactuals.md", "id_sv_svar.md", "volatility.md",
-])
+# All v2 manual pages run compact setups optimized for -O0 fast-JIT workers.
+const _BC_LOOP_PAGES = Set{String}()
 
 function warm_doc_cache!(;
     pages::Union{Nothing,Vector{String}}=nothing,
-    n_workers::Int=parse(Int, get(ENV, "DOCS_WORKERS", string(min(5, max(2, Sys.CPU_THREADS >= 8 ? 5 : Sys.CPU_THREADS))))),
+    n_workers::Int=parse(Int, get(ENV, "DOCS_WORKERS", string(min(4, max(2, Sys.CPU_THREADS >= 8 ? 4 : Sys.CPU_THREADS))))),
     force::Bool=false,
     verify_eval::Bool=false,
     strict_time::Bool=false,

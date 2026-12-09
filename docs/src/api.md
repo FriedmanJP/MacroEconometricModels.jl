@@ -62,7 +62,7 @@ Markdown.parse("```\n" * String(take!(_io)) * "```")
 
 ## Quick Reference Tables
 
-Typed data containers, built-in datasets (FRED-MD, FRED-QD, Penn World Table), and data cleaning utilities. See [Data Management](@ref data_page) for theory and examples.
+Typed data containers, built-in datasets (FRED-MD, FRED-QD, Penn World Table), and data cleaning utilities. See [Data Management](@ref data_containers) for theory and examples.
 
 ### Data Management
 
@@ -85,7 +85,7 @@ Typed data containers, built-in datasets (FRED-MD, FRED-QD, Penn World Table), a
 | `rename_vars!(d, old => new)` | Rename variables |
 | `load_example(:fred_md)` / `load_example(:fred_qd)` / `load_example(:pwt)` / `load_example(:ddcg)` / `load_example(:mpdta)` / `load_example(:wiot)` | Load built-in datasets: FRED-MD, FRED-QD, PWT, DDCG (Acemoglu et al. 2019 → `PanelData`), mpdta (Callaway & Sant'Anna 2021 → `PanelData`), WIOT (WIOD → `IOData`) |
 
-AR, MA, ARMA, and ARIMA model estimation with automatic order selection. See [ARIMA Models](@ref arima_page) for estimation methods, forecasting, and model selection.
+AR, MA, ARMA, and ARIMA model estimation with automatic order selection. See [ARIMA Models](@ref arima_statespace) for estimation methods, forecasting, and model selection.
 
 ### ARIMA Estimation Functions
 
@@ -102,7 +102,7 @@ AR, MA, ARMA, and ARIMA model estimation with automatic order selection. See [AR
 | `ic_table(y, max_p, max_q)` | Information criteria comparison table |
 | `ar_order(m)` / `ma_order(m)` / `diff_order(m)` | Extract fitted orders |
 
-Fractionally integrated ARMA and semiparametric estimation of the long-memory parameter ``d``. See [ARIMA Models](@ref arima_page).
+Fractionally integrated ARMA and semiparametric estimation of the long-memory parameter ``d``. See [ARIMA Models](@ref arima_statespace).
 
 ### Long-Memory Models
 
@@ -112,7 +112,7 @@ Fractionally integrated ARMA and semiparametric estimation of the long-memory pa
 | `gph_test(y; m)` | Geweke-Porter-Hudak log-periodogram regression |
 | `local_whittle(y; m)` | Local Whittle estimator of ``d`` |
 
-Linear Gaussian state-space models estimated by the Kalman filter and smoother. See [State-Space Models](@ref statespace_page) for the `a1`/`P1`/`init_mode` semantics.
+Linear Gaussian state-space models estimated by the Kalman filter and smoother. See [State-Space Models](@ref arima_statespace) for the `a1`/`P1`/`init_mode` semantics.
 
 ### State-Space Models
 
@@ -128,7 +128,7 @@ Linear Gaussian state-space models estimated by the Kalman filter and smoother. 
 | `solve_ri_transition(prob, Sigma_init; ...)` | Dynamic RI transition path (Afrouzi & Yang 2021) |
 | `to_statespace(sol)` / `to_abcd(sol)` | Joint `(x_t, x̂_{t\|t})` state-space and ABCD bridges for `SimsKalmanSolution` |
 
-Threshold, smooth-transition, and Markov-switching regression for univariate series. See [Nonlinear Time Series](@ref nonlinear_page).
+Threshold, smooth-transition, and Markov-switching regression for univariate series. See [Nonlinear Time Series](@ref nonlinear_ts).
 
 ### Nonlinear Time Series
 
@@ -141,7 +141,7 @@ Threshold, smooth-transition, and Markov-switching regression for univariate ser
 | `hansen_linearity_test(y, X, q; reps=1000)` | Hansen bootstrap test of linearity vs threshold |
 | `star_linearity_test(y, p; s, d=1)` | Luukkonen-Saikkonen-Terasvirta LM linearity test |
 
-Trend-cycle decomposition via HP, Hamilton, Beveridge-Nelson, Baxter-King, and boosted HP filters. See [Time Series Filters](@ref filters_page) for theory and comparisons.
+Trend-cycle decomposition via HP, Hamilton, Beveridge-Nelson, Baxter-King, and boosted HP filters. See [Time Series Filters](@ref filters_seasonal) for theory and comparisons.
 
 ### Time Series Filters
 
@@ -152,11 +152,11 @@ Trend-cycle decomposition via HP, Hamilton, Beveridge-Nelson, Baxter-King, and b
 | `beveridge_nelson(y; p=:auto, q=:auto)` | Beveridge-Nelson permanent/transitory decomposition |
 | `baxter_king(y; pl=6, pu=32, K=12)` | Baxter-King band-pass filter |
 | `boosted_hp(y; stopping=:BIC, lambda=1600.0)` | Boosted HP filter (Phillips & Shi 2021) |
-| `x13_filter(y; frequency=12, method=:seats)` | X-13ARIMA-SEATS seasonal adjustment (see [X-13ARIMA-SEATS](@ref x13_page)) |
+| `x13_filter(y; frequency=12, method=:seats)` | X-13ARIMA-SEATS seasonal adjustment (see [X-13ARIMA-SEATS](@ref filters_seasonal)) |
 | `trend(result)` | Extract trend component from filter result |
 | `cycle(result)` | Extract cyclical component from filter result |
 
-VAR, VECM, BVAR, Local Projections, Factor Models, and Panel VAR estimation. See [VAR](@ref var_page), [VECM](@ref vecm_page), [BVAR](@ref bvar_page), [LP](@ref lp_page), [Factor Models](@ref factor_page), and [Panel VAR](@ref pvar_page) for theory and examples.
+VAR, VECM, BVAR, Local Projections, Factor Models, and Panel VAR estimation. See [VAR](@ref var_bvar), [VECM](@ref vecm_pvar), [BVAR](@ref var_bvar), [LP](@ref local_projections), [Factor Models](@ref factor_favar), and [Panel VAR](@ref vecm_pvar) for theory and examples.
 
 ### Multivariate Estimation Functions
 
@@ -190,7 +190,7 @@ VAR, VECM, BVAR, Local Projections, Factor Models, and Panel VAR estimation. See
 | `granger_causality_vecm(vecm, cause, effect)` | VECM Granger causality test |
 | `forecast(vecm, h; ci_method=:none, ...)` | VECM forecast preserving cointegration |
 
-Single-equation dynamic models in levels: ARDL with the Pesaran-Shin-Smith bounds test, its asymmetric NARDL extension, and the panel pooled mean group estimator. See [ARDL](@ref ardl_page).
+Single-equation dynamic models in levels: ARDL with the Pesaran-Shin-Smith bounds test, its asymmetric NARDL extension, and the panel pooled mean group estimator. See [ARDL](@ref ardl_midas_cointreg).
 
 ### ARDL, NARDL, and PMG
 
@@ -202,7 +202,7 @@ Single-equation dynamic models in levels: ARDL with the Pesaran-Shin-Smith bound
 | `dynamic_multipliers(m, H; bootstrap=false)` | NARDL cumulative dynamic multipliers |
 | `estimate_pmg(pd, y, xs...; method=:pmg)` | Pooled mean group / mean group / dynamic FE panel ARDL |
 
-Single-equation cointegrating-vector estimators that correct the OLS second-order bias. See [Cointegrating Regression](@ref cointreg_page).
+Single-equation cointegrating-vector estimators that correct the OLS second-order bias. See [Cointegrating Regression](@ref ardl_midas_cointreg).
 
 ### Cointegrating Regression
 
@@ -211,7 +211,7 @@ Single-equation cointegrating-vector estimators that correct the OLS second-orde
 | `estimate_cointreg(y, X; method=:fmols)` | FMOLS, CCR, or DOLS cointegrating regression |
 | `estimate_xtcointreg(pd, y, xs...; pooling)` | Panel FMOLS/CCR/DOLS (grouped or pooled) |
 
-Seemingly unrelated regressions and three-stage least squares for systems of linear equations. See [VAR](@ref var_page) for the multivariate context.
+Seemingly unrelated regressions and three-stage least squares for systems of linear equations. See [VAR](@ref var_bvar) for the multivariate context.
 
 ### Systems of Equations
 
@@ -220,7 +220,7 @@ Seemingly unrelated regressions and three-stage least squares for systems of lin
 | `estimate_sur(eqs; iterate=false)` | Zellner SUR (feasible GLS, optionally iterated) |
 | `estimate_3sls(eqs, Z; instruments)` | Three-stage least squares for simultaneous systems |
 
-Bayesian VARs whose coefficients or volatilities move over time, and VARs mixing monthly and quarterly observables. See [BVAR](@ref bvar_page).
+Bayesian VARs whose coefficients or volatilities move over time, and VARs mixing monthly and quarterly observables. See [BVAR](@ref var_bvar).
 
 ### Time-Varying and Mixed-Frequency VAR
 
@@ -232,7 +232,7 @@ Bayesian VARs whose coefficients or volatilities move over time, and VARs mixing
 | `latent_path(post)` | Posterior paths of the latent high-frequency series |
 | `optimize_hyperparameters_glp(Y, p; ...)` | Giannone-Lenza-Primiceri hierarchical prior selection |
 
-Impulse response functions, forecast error variance decomposition, historical decomposition, six restriction-based identification schemes, proxy / AB-model / max-share / SVEC, Giacomini–Kitagawa robust Bayes, and 15 statistical identification methods (5 ICA, 4 non-Gaussian ML plus dispatcher, GMM, 4 heteroskedasticity). The `method=` keyword accepts twenty-five symbols. See [Innovation Accounting](@ref innovation_accounting_page), [Structural Identification](@ref structural_identification_page), and [Statistical Identification](@ref nongaussian_page).
+Impulse response functions, forecast error variance decomposition, historical decomposition, six restriction-based identification schemes, proxy / AB-model / max-share / SVEC, Giacomini–Kitagawa robust Bayes, and 15 statistical identification methods (5 ICA, 4 non-Gaussian ML plus dispatcher, GMM, 4 heteroskedasticity). The `method=` keyword accepts twenty-five symbols. See [Innovation Accounting](@ref innovation_accounting), [Structural Identification](@ref svar_identification), and [Statistical Identification](@ref statistical_identification).
 
 ### Structural Analysis Functions
 
@@ -285,7 +285,7 @@ Impulse response functions, forecast error variance decomposition, historical de
 | `contribution(hd, shock)` / `total_shock_contribution(hd)` | Per-shock and total contributions from a decomposition |
 | `verify_decomposition(hd)` | Check that the shock contributions reproduce the data |
 
-Direct multi-step forecasting from Local Projection models. See [Local Projections](@ref lp_page) for estimation details.
+Direct multi-step forecasting from Local Projection models. See [Local Projections](@ref local_projections) for estimation details.
 
 ### LP Forecasting Functions
 
@@ -294,7 +294,7 @@ Direct multi-step forecasting from Local Projection models. See [Local Projectio
 | `forecast(lp, shock_path; ...)` | Direct multi-step LP forecast |
 | `forecast(slp, shock_idx, shock_path; ...)` | Structural LP conditional forecast |
 
-Augmented Dickey-Fuller, KPSS, Phillips-Perron, Zivot-Andrews, Ng-Perron, and Johansen cointegration tests. See [Hypothesis Tests](@ref tests_page) for interpretation and examples.
+Augmented Dickey-Fuller, KPSS, Phillips-Perron, Zivot-Andrews, Ng-Perron, and Johansen cointegration tests. See [Hypothesis Tests](@ref unit_root) for interpretation and examples.
 
 ### Unit Root Test Functions
 
@@ -310,7 +310,7 @@ Augmented Dickey-Fuller, KPSS, Phillips-Perron, Zivot-Andrews, Ng-Perron, and Jo
 | `unit_root_summary(y; ...)` | Run multiple tests with summary |
 | `test_all_variables(Y; ...)` | Apply test to all columns |
 
-Likelihood ratio (LR) and Lagrange multiplier (LM/score) tests for comparing nested models across ARIMA, VAR, and GARCH families. See [Hypothesis Tests](@ref tests_page).
+Likelihood ratio (LR) and Lagrange multiplier (LM/score) tests for comparing nested models across ARIMA, VAR, and GARCH families. See [Hypothesis Tests](@ref unit_root).
 
 ### Model Comparison Tests
 
@@ -319,7 +319,7 @@ Likelihood ratio (LR) and Lagrange multiplier (LM/score) tests for comparing nes
 | `lr_test(m1, m2)` | Likelihood ratio test for nested models |
 | `lm_test(m1, m2)` | Lagrange multiplier (score) test for nested models |
 
-Pairwise and block Wald tests for Granger causality in VAR models. See [Hypothesis Tests](@ref tests_page) for details.
+Pairwise and block Wald tests for Granger causality in VAR models. See [Hypothesis Tests](@ref unit_root) for details.
 
 ### Granger Causality Tests
 
@@ -328,7 +328,7 @@ Pairwise and block Wald tests for Granger causality in VAR models. See [Hypothes
 | `granger_test(model, cause, effect)` | Pairwise or block Granger causality test |
 | `granger_test_all(model)` | All-pairs pairwise Granger causality matrix |
 
-Convenience functions for extracting impulse responses from fitted LP models. See [Local Projections](@ref lp_page).
+Convenience functions for extracting impulse responses from fitted LP models. See [Local Projections](@ref local_projections).
 
 ### LP IRF Extraction
 
@@ -341,7 +341,7 @@ Convenience functions for extracting impulse responses from fitted LP models. Se
 | `state_irf(model; ...)` | Extract state-dependent IRFs |
 | `propensity_irf(model; ...)` | Extract ATE impulse response |
 
-Static PCA, Dynamic Factor, and Generalized Dynamic Factor model estimation, forecasting, and selection criteria. See [Factor Models](@ref factor_page).
+Static PCA, Dynamic Factor, and Generalized Dynamic Factor model estimation, forecasting, and selection criteria. See [Factor Models](@ref factor_favar).
 
 ### Factor Model Functions
 
@@ -373,7 +373,7 @@ Static PCA, Dynamic Factor, and Generalized Dynamic Factor model estimation, for
 | `loglikelihood(dfm)` | Log-likelihood (DFM only) |
 | `aic(dfm)` / `bic(dfm)` | Information criteria (DFM only) |
 
-Bayesian prior optimization, instrument strength tests, and Panel VAR specification tests. See [BVAR](@ref bvar_page) and [Panel VAR](@ref pvar_page).
+Bayesian prior optimization, instrument strength tests, and Panel VAR specification tests. See [BVAR](@ref var_bvar) and [Panel VAR](@ref vecm_pvar).
 
 ### Diagnostic Functions
 
@@ -398,7 +398,7 @@ Bayesian prior optimization, instrument strength tests, and Panel VAR specificat
 | `j_test(model)` | Hansen J-test for GMM |
 | `gmm_summary(model)` | Summary statistics for GMM |
 
-Multivariate normality tests for VAR residuals. See [Statistical Identification](@ref nongaussian_page) for using these as pre-tests for ICA/ML identification.
+Multivariate normality tests for VAR residuals. See [Statistical Identification](@ref statistical_identification) for using these as pre-tests for ICA/ML identification.
 
 ### Normality Test Functions
 
@@ -410,7 +410,7 @@ Multivariate normality tests for VAR residuals. See [Statistical Identification]
 | `henze_zirkler_test(model)` | Henze-Zirkler characteristic function test |
 | `normality_test_suite(model)` | Run all normality tests |
 
-Diagnostic tests for non-Gaussian SVAR identification validity. See [Statistical Identification](@ref nongaussian_page).
+Diagnostic tests for non-Gaussian SVAR identification validity. See [Statistical Identification](@ref statistical_identification).
 
 ### Identifiability Test Functions
 
@@ -425,7 +425,7 @@ Diagnostic tests for non-Gaussian SVAR identification validity. See [Statistical
 | `test_identification_strength(model; ...)` | Deprecated wrapper; see `test_label_stability` / `test_lambda_distinct` / `test_gaussian_shock_count` |
 | `test_overidentification(model, result; ...)` | Nested LR / ``RVR'`` Wald overidentification test |
 
-ARCH, GARCH, EGARCH, GJR-GARCH, and Stochastic Volatility estimation, forecasting, and diagnostics. See [Volatility Models](@ref volatility_page).
+ARCH, GARCH, EGARCH, GJR-GARCH, and Stochastic Volatility estimation, forecasting, and diagnostics. See [Volatility Models](@ref volatility).
 
 ### Volatility Model Functions
 
@@ -462,7 +462,7 @@ ARCH, GARCH, EGARCH, GJR-GARCH, and Stochastic Volatility estimation, forecastin
 | `aic(m)` / `bic(m)` | Information criteria (ARCH/GARCH) |
 | `dof(m)` | Number of estimated parameters |
 
-Constant-correlation, dynamic-correlation, and BEKK models for the conditional covariance of a vector of returns. See [Volatility Models](@ref volatility_page).
+Constant-correlation, dynamic-correlation, and BEKK models for the conditional covariance of a vector of returns. See [Volatility Models](@ref volatility).
 
 ### Multivariate GARCH
 
@@ -473,7 +473,7 @@ Constant-correlation, dynamic-correlation, and BEKK models for the conditional c
 | `estimate_bekk(Y; kind=:scalar)` | BEKK (`:scalar` or `:diagonal`) |
 | `forecast(mgarch, h)` | Conditional covariance forecast |
 
-Regressions that mix a low-frequency dependent variable with high-frequency regressors through a parametric lag polynomial. See [MIDAS Regression](@ref midas_page).
+Regressions that mix a low-frequency dependent variable with high-frequency regressors through a parametric lag polynomial. See [MIDAS Regression](@ref ardl_midas_cointreg).
 
 ### MIDAS Regression
 
@@ -482,7 +482,7 @@ Regressions that mix a low-frequency dependent variable with high-frequency regr
 | `estimate_midas(y_lf, X_hf; m, K, weights=:expalmon)` | MIDAS regression with exponential-Almon or beta weights |
 | `midas_weights(m)` | Fitted high-frequency weighting curve |
 
-Accuracy metrics, equal-predictive-ability tests, and forecast combination. See [Forecast Evaluation](@ref forecast_evaluation_page).
+Accuracy metrics, equal-predictive-ability tests, and forecast combination. See [Forecast Evaluation](@ref forecast_evaluation).
 
 ### Forecast Evaluation
 
@@ -495,7 +495,7 @@ Accuracy metrics, equal-predictive-ability tests, and forecast combination. See 
 | `forecast_encompassing(actual, fc1, fc2)` | Forecast encompassing test |
 | `combine_forecasts(F, actual; method=:equal)` | Combine competing forecasts (equal, inverse-MSE, OLS weights) |
 
-Mixed-frequency nowcasting via DFM, BVAR, and bridge equations with news decomposition. See [Nowcasting](@ref nowcast_page) for theory and examples.
+Mixed-frequency nowcasting via DFM, BVAR, and bridge equations with news decomposition. See [Nowcasting](@ref nowcasting) for theory and examples.
 
 ### Nowcasting Functions
 
@@ -535,7 +535,7 @@ Publication-quality tables, display backend switching, and bibliographic referen
 | `refs(model; format=...)` | Bibliographic references |
 | `refs(io, :method; format=...)` | References by method name |
 
-Versioned JLD2 persistence for every registered result type. See [Data Management](@ref data_page) for bundles, `note=`, compression, and the executed-code caveat. Docstrings live on [Utilities & Display API](@ref api_utilities).
+Versioned JLD2 persistence for every registered result type. See [Data Management](@ref data_containers) for bundles, `note=`, compression, and the executed-code caveat. Docstrings live on [Utilities & Display API](@ref api_utilities).
 
 ### Persistence
 
@@ -857,7 +857,7 @@ Heterogeneous-agent (Reiter/SSJ/Krusell-Smith), continuous-time (HJB/KFE), and O
 | `physical_nodes(sol)` | Collocation nodes in physical state levels |
 | `max_euler_error(sol, grid)` | Maximum Euler equation error |
 
-OLS, WLS, IV/2SLS, logit, probit, ordered, and multinomial estimation for cross-sectional data. See [Linear Regression](@ref regression_page) and [Binary Choice](@ref binary_choice_page) for theory and examples.
+OLS, WLS, IV/2SLS, logit, probit, ordered, and multinomial estimation for cross-sectional data. See [Linear Regression](@ref linear_iv_systems) and [Binary Choice](@ref discrete_ldv) for theory and examples.
 
 ### Cross-Sectional Models
 
@@ -896,7 +896,7 @@ OLS, WLS, IV/2SLS, logit, probit, ordered, and multinomial estimation for cross-
 | `brant_test(m)` | Brant test for parallel regression |
 | `hausman_iia(m)` | Hausman test for IIA assumption |
 
-Penalized, robust, and limited-dependent-variable estimators for cross-sectional data. See [Linear Regression](@ref regression_page).
+Penalized, robust, and limited-dependent-variable estimators for cross-sectional data. See [Linear Regression](@ref linear_iv_systems).
 
 ### Penalized, Robust, and Limited-Dependent Regression
 
@@ -909,7 +909,7 @@ Penalized, robust, and limited-dependent-variable estimators for cross-sectional
 | `estimate_truncreg(y, X; lower, upper)` | Truncated regression |
 | `estimate_heckman(y, X, d, Z; method=:twostep)` | Heckman selection model |
 
-FE, RE, FD, Between, CRE, Arellano-Bond, and Blundell-Bond panel estimators. See [Panel Regression](@ref panel_reg_page) for theory and examples.
+FE, RE, FD, Between, CRE, Arellano-Bond, and Blundell-Bond panel estimators. See [Panel Regression](@ref panel_models) for theory and examples.
 
 ### Panel Regression
 
@@ -928,7 +928,7 @@ FE, RE, FD, Between, CRE, Arellano-Bond, and Blundell-Bond panel estimators. See
 | `modified_wald_test(m)` | Modified Wald heteroskedasticity test |
 | `f_test_fe(m)` | F-test for fixed effects |
 
-TWFE, Callaway-Sant'Anna, Sun-Abraham, BJS, and did_multiplegt estimators plus LP-DiD and diagnostics. See [DiD](@ref did_page) and [Event Study LP](@ref event_study_page) for theory and examples.
+TWFE, Callaway-Sant'Anna, Sun-Abraham, BJS, and did_multiplegt estimators plus LP-DiD and diagnostics. See [DiD](@ref causal_inference) and [Event Study LP](@ref causal_inference) for theory and examples.
 
 ### Difference-in-Differences
 
@@ -942,7 +942,7 @@ TWFE, Callaway-Sant'Anna, Sun-Abraham, BJS, and did_multiplegt estimators plus L
 | `negative_weight_check(pd, :y, :treat)` | Negative weight diagnostic |
 | `honest_did(result; ...)` | HonestDiD sensitivity analysis |
 
-Two-step or Bayesian Gibbs FAVAR with factor-to-observable IRF mapping. See [FAVAR](@ref favar_page) for theory and examples.
+Two-step or Bayesian Gibbs FAVAR with factor-to-observable IRF mapping. See [FAVAR](@ref factor_favar) for theory and examples.
 
 ### FAVAR
 
@@ -952,7 +952,7 @@ Two-step or Bayesian Gibbs FAVAR with factor-to-observable IRF mapping. See [FAV
 | `favar_panel_irf(favar, H)` | Map factor IRFs to N observables |
 | `favar_panel_forecast(favar, h)` | FAVAR multi-step forecasting |
 
-Structural DFM combining GDFM spectral estimation with structural VAR identification. See [Factor Models](@ref factor_page) for theory and examples.
+Structural DFM combining GDFM spectral estimation with structural VAR identification. See [Factor Models](@ref factor_favar) for theory and examples.
 
 ### Structural DFM
 
@@ -967,7 +967,7 @@ Structural DFM combining GDFM spectral estimation with structural VAR identifica
 | `historical_decomposition(sdfm)` | Panel HD from the stored rotation |
 | `historical_decomposition(gdfm)` | Dynamic-PC decomposition of the common component |
 
-Periodogram, Welch/Daniell/AR spectral density, cross-spectrum, coherence, and autocorrelation functions. See [Spectral Analysis](@ref spectral_page) for theory and examples, and [Model Diagnostics](@ref tests_diagnostics_page) for serial correlation tests.
+Periodogram, Welch/Daniell/AR spectral density, cross-spectrum, coherence, and autocorrelation functions. See [Spectral Analysis](@ref spectral) for theory and examples, and [Model Diagnostics](@ref specification_diagnostics) for serial correlation tests.
 
 ### Spectral Analysis
 
@@ -985,7 +985,7 @@ Periodogram, Welch/Daniell/AR spectral density, cross-spectrum, coherence, and a
 | `ideal_bandpass(y; pl, pu)` | Ideal bandpass filter |
 | `transfer_function(b, a; ...)` | Filter transfer function |
 
-Ljung-Box, Box-Pierce, and Durbin-Watson tests for autocorrelation and serial correlation. Their worked examples live on [Spectral Analysis](@ref spectral_page); see [Model Diagnostics](@ref tests_diagnostics_page) for the regression-residual diagnostics.
+Ljung-Box, Box-Pierce, and Durbin-Watson tests for autocorrelation and serial correlation. Their worked examples live on [Spectral Analysis](@ref spectral); see [Model Diagnostics](@ref specification_diagnostics) for the regression-residual diagnostics.
 
 ### Portmanteau and Serial Correlation Tests
 
@@ -997,7 +997,7 @@ Ljung-Box, Box-Pierce, and Durbin-Watson tests for autocorrelation and serial co
 | `bartlett_white_noise_test(y)` | Bartlett white noise test |
 | `fisher_test(y)` | Fisher exact periodogram test |
 
-Fourier ADF/KPSS, DF-GLS, LM unit root, two-break ADF, and Gregory-Hansen cointegration tests. See [Advanced Unit Root Tests](@ref tests_unitroot_advanced_page) for details.
+Fourier ADF/KPSS, DF-GLS, LM unit root, two-break ADF, and Gregory-Hansen cointegration tests. See [Advanced Unit Root Tests](@ref unit_root) for details.
 
 ### Advanced Unit Root Tests
 
@@ -1010,7 +1010,7 @@ Fourier ADF/KPSS, DF-GLS, LM unit root, two-break ADF, and Gregory-Hansen cointe
 | `adf_2break_test(y; ...)` | Two-break ADF test (Narayan & Popp 2010) |
 | `gregory_hansen_test(Y; ...)` | Gregory-Hansen cointegration test with break |
 
-Seasonal unit roots, explosive-bubble detection, nonlinearity, distributional comparison, and random-walk tests. See [Advanced Unit Root Tests](@ref tests_unitroot_advanced_page) and [Model Diagnostics](@ref tests_diagnostics_page).
+Seasonal unit roots, explosive-bubble detection, nonlinearity, distributional comparison, and random-walk tests. See [Advanced Unit Root Tests](@ref unit_root) and [Model Diagnostics](@ref specification_diagnostics).
 
 ### Higher-Moment, Bubble, and Distribution Tests
 
@@ -1026,7 +1026,7 @@ Seasonal unit roots, explosive-bubble detection, nonlinearity, distributional co
 | `equality_test(y, g; test)` / `anova_test(y, g)` / `ttest(x; mu)` | Group mean/variance equality tests |
 | `symmetry_test(m)` | Wald test of long-run symmetry in a fitted NARDL |
 
-Andrews SupWald/SupLM/SupLR, Bai-Perron multiple break detection, and factor structural break tests. See [Structural Breaks](@ref tests_breaks_page) for details.
+Andrews SupWald/SupLM/SupLR, Bai-Perron multiple break detection, and factor structural break tests. See [Structural Breaks](@ref structural_breaks) for details.
 
 ### Structural Break Tests
 
@@ -1036,7 +1036,7 @@ Andrews SupWald/SupLM/SupLR, Bai-Perron multiple break detection, and factor str
 | `bai_perron_test(y, X; ...)` | Bai-Perron (1998) multiple break detection |
 | `factor_break_test(X; ...)` | Factor structural break test |
 
-PANIC, Pesaran CIPS, and Moon-Perron panel unit root tests. See [Panel Tests](@ref tests_panel_page) for details.
+PANIC, Pesaran CIPS, and Moon-Perron panel unit root tests. See [Panel Tests](@ref panel_tests) for details.
 
 ### Panel Unit Root Tests
 
@@ -1062,7 +1062,7 @@ PANIC, Pesaran CIPS, and Moon-Perron panel unit root tests. See [Panel Tests](@r
 | `westerlund_test(pd, y, xs...; ...)` | Westerlund (2007) ECM test (Gt/Ga/Pt/Pa) |
 | `fisher_johansen_test(pd, ys...; ...)` | Fisher-type (Maddala-Wu/Choi) combined Johansen test |
 
-Leontief and Ghosh accounting, multipliers and linkages, structural decomposition, environmental extensions, MRIO trade accounting (KWW 2014), and the production-network approach of Baqaee & Farhi (2019). See [Input-Output Analysis](@ref io_page) for the hub and its child pages.
+Leontief and Ghosh accounting, multipliers and linkages, structural decomposition, environmental extensions, MRIO trade accounting (KWW 2014), and the production-network approach of Baqaee & Farhi (2019). See [Input-Output Analysis](@ref io_classical_env) for the hub and its child pages.
 
 ### Input-Output Analysis
 
@@ -1087,7 +1087,7 @@ Leontief and Ghosh accounting, multipliers and linkages, structural decompositio
 | `add_extension!(io, name, F; unit)` | Attach an environmental/satellite account |
 | `emission_multipliers(io, name)` / `footprint(io, name)` | Extension multipliers and consumption-based footprints |
 
-Downloaders and parsers for the public multi-region input-output databases. See [Downloading IO Data](@ref io_download_page).
+Downloaders and parsers for the public multi-region input-output databases. See [Downloading IO Data](@ref io_data).
 
 ### Input-Output Data Sources
 
@@ -1100,7 +1100,7 @@ Downloaders and parsers for the public multi-region input-output databases. See 
 | `parse_wiod(path; year, …)` | WIOD 2013 WIOT recipe → labeled multi-region `IOData` |
 | `io_file_digest(path)` | Content hash of a downloaded file |
 
-D3.js visualizations for every model family, plus backend and file-export helpers. See [Plotting](@ref plotting_page) for the gallery.
+D3.js visualizations for every model family, plus backend and file-export helpers. See [Plotting](@ref visualization) for the gallery.
 
 ### Visualization
 
@@ -1114,7 +1114,7 @@ D3.js visualizations for every model family, plus backend and file-export helper
 | `display_plot(p)` | Show a `PlotOutput` in the active display |
 | `with_display_backend(f, backend)` | Run `f()` with a scoped display backend |
 
-Within-group lag, lead, and differencing utilities for panel data construction. See [Data Management](@ref data_page) for details.
+Within-group lag, lead, and differencing utilities for panel data construction. See [Data Management](@ref data_containers) for details.
 
 ### Panel Data Utilities
 

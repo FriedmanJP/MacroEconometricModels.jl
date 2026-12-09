@@ -5810,6 +5810,71 @@ title = "A Method for Solving and Estimating Heterogeneous Agent Macro Models"
 volume = "9"
 year = 2018
 
+[references.borin_mancini2023]
+authors = "Borin, Alessandro and Mancini, Michele"
+doi = "10.1080/09535314.2022.2153221"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Economic Systems Research"
+pages = "586--613"
+publisher = ""
+title = "Measuring What Matters in Value-Added Trade"
+volume = "35"
+year = 2023
+
+[references.cattaneo_etal2024]
+authors = "Cattaneo, Matias D. and Crump, Richard K. and Farrell, Max H. and Feng, Yingjie"
+doi = "10.1257/aer.20221576"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "American Economic Review"
+pages = "1488--1514"
+publisher = ""
+title = "On Binscatter"
+volume = "114"
+year = 2024
+
+[references.golub_vanloan2013]
+authors = "Golub, Gene H. and Van Loan, Charles F."
+doi = ""
+entry_type = "book"
+isbn = ""
+issue = ""
+journal = ""
+pages = ""
+publisher = "Johns Hopkins University Press"
+title = "Matrix Computations"
+volume = ""
+year = 2013
+
+[references.nocedal_wright2006]
+authors = "Nocedal, Jorge and Wright, Stephen J."
+doi = ""
+entry_type = "book"
+isbn = ""
+issue = ""
+journal = ""
+pages = ""
+publisher = "Springer"
+title = "Numerical Optimization"
+volume = ""
+year = 2006
+
+[references.tufte2001]
+authors = "Tufte, Edward R."
+doi = ""
+entry_type = "book"
+isbn = ""
+issue = ""
+journal = ""
+pages = ""
+publisher = "Graphics Press"
+title = "The Visual Display of Quantitative Information"
+volume = ""
+year = 2001
+
 [type_refs]
 ABCDSystem = ["fernandez_villaverde_rubio_ramirez_sargent_watson2007"]
 ADFResult = ["dickey_fuller1979"]

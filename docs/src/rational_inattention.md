@@ -254,7 +254,7 @@ cg_res = test_coibion_gorodnichenko(x_s[21:end], 0.9 .* xb_s[20:end-1],
 report(cg_res)
 ```
 
-The estimated slope recovers the theoretical value ``\beta_{\text{CG}} = 1.0`` implied by ``\kappa = 0.5`` bits (`G = 0.5`) and rejects FIRE at conventional significance levels. For discrete-choice rational inattention under the generalized multinomial logit of Matějka & McKay [matejka_mckay2015](@cite), use [`solve_ri_discrete`](@ref), [`test_ri_iia`](@ref), and [`estimate_ri_logit`](@ref) documented on [Ordered & Multinomial Models](@ref ordered_multinomial_page).
+The estimated slope recovers the theoretical value ``\beta_{\text{CG}} = 1.0`` implied by ``\kappa = 0.5`` bits (`G = 0.5`) and rejects FIRE at conventional significance levels. For discrete-choice rational inattention under the generalized multinomial logit of Matějka & McKay [matejka_mckay2015](@cite), use [`solve_ri_discrete`](@ref), [`test_ri_iia`](@ref), and [`estimate_ri_logit`](@ref) documented on [Ordered & Multinomial Models](@ref discrete_ldv).
 
 ## Options
 

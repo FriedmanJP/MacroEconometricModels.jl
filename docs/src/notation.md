@@ -47,7 +47,7 @@ use.
 
 Every identification scheme reduces to choosing ``Q`` under a different constraint set; the scheme
 that supplies it never changes the downstream IRF, FEVD, or historical decomposition code. See
-[Structural Identification](@ref structural_identification_page).
+[Structural Identification](@ref svar_identification).
 
 ---
 

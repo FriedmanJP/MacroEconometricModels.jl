@@ -1,6 +1,6 @@
 # [Univariate Models API](@id api_univariate)
 
-Single-series models: time series filters, ARIMA and long-memory models, state-space models, the ARCH/GARCH/SV volatility family, spectral analysis, nonlinear time series, nonparametric regression, and MIDAS. See [Time Series Filters](@ref filters_page), [ARIMA Models](@ref arima_page), [State-Space Models](@ref statespace_page), [Volatility Models](@ref volatility_page), [Spectral Analysis](@ref spectral_page), [Nonlinear Time Series](@ref nonlinear_page), [Nonparametric Methods](@ref nonparametric_page), and [MIDAS Regression](@ref midas_page) for theory and examples.
+Single-series models: time series filters, ARIMA and long-memory models, state-space models, the ARCH/GARCH/SV volatility family, spectral analysis, nonlinear time series, nonparametric regression, and MIDAS. See [Time Series Filters](@ref filters_seasonal), [ARIMA Models](@ref arima_statespace), [State-Space Models](@ref arima_statespace), [Volatility Models](@ref volatility), [Spectral Analysis](@ref spectral), [Nonlinear Time Series](@ref nonlinear_ts), [Nonparametric Methods](@ref nonparametric), and [MIDAS Regression](@ref ardl_midas_cointreg) for theory and examples.
 
 ## X-13ARIMA-SEATS Submodule
 

@@ -1,6 +1,6 @@
 # [Cross-Sectional Models API](@id api_cross_section)
 
-Cross-sectional estimation — OLS/WLS, IV/2SLS, quantile regression, regression discontinuity, binary, ordered and multinomial choice, penalized and robust regression, limited-dependent and count models — together with the regression diagnostics and parameter-stability tests that accompany them. See [Linear Regression](@ref regression_page), [Binary Choice Models](@ref binary_choice_page), and [Ordered & Multinomial Models](@ref ordered_multinomial_page) for theory and examples.
+Cross-sectional estimation — OLS/WLS, IV/2SLS, quantile regression, regression discontinuity, binary, ordered and multinomial choice, penalized and robust regression, limited-dependent and count models — together with the regression diagnostics and parameter-stability tests that accompany them. See [Linear Regression](@ref linear_iv_systems), [Binary Choice Models](@ref discrete_ldv), and [Ordered & Multinomial Models](@ref discrete_ldv) for theory and examples.
 
 ## Exported Public API
 

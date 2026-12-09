@@ -1,6 +1,6 @@
 # [Visualization API](@id api_visualization)
 
-D3.js interactive plotting via the unified `plot_result` dispatch. See [Visualization](@ref plotting_page) for the dispatch catalog and worked examples, and [Utilities & Display API](@ref api_utilities) for the display-backend and table infrastructure.
+D3.js interactive plotting via the unified `plot_result` dispatch. See [Visualization](@ref visualization) for the dispatch catalog and worked examples, and [Utilities & Display API](@ref api_utilities) for the display-backend and table infrastructure.
 
 ## Exported Public API
 

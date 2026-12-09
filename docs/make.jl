@@ -68,55 +68,52 @@ makedocs(;
     ),
     pages=[
         "Home" => "index.md",
-        "Getting Started" => [
-            "Installation & First Model" => "getting_started.md",
-            "Choosing a Method" => "method_guide.md",
-            "Data Management" => "data.md",
-            "Simulation (DGPs)" => "simulation.md",
+        "I. Getting Started" => [
+            "Installation & First Workflow" => "getting_started.md",
+            "Choosing a Method" => "choosing_a_model.md",
+            "Upgrading to v2.0.0" => "migration_v2.md",
         ],
-        "Univariate Models" => [
-            "Filters & Decomposition" => [
-                "Time Series Filters" => "filters.md",
-                "X-13ARIMA-SEATS" => "x13.md",
-                "Spectral Analysis" => "spectral.md",
-                "Nonparametric Regression & Density" => "nonparametric.md",
-            ],
-            "Parametric Time Series" => [
-                "ARIMA" => "arima.md",
-                "State-Space Models" => "statespace.md",
-                "Volatility Models" => "volatility.md",
-            ],
+        "II. Data & Simulation" => [
+            "Data Containers & Tables" => "data_containers.md",
+            "Datasets & Transformations" => "datasets_transforms.md",
+            "Synthetic DGPs" => "simulation_dgp.md",
         ],
-        "Multivariate Models" => [
-            "Vector Autoregressions & Cointegration" => [
-                "VAR" => "manual.md",
-                "Bayesian VAR" => "bayesian.md",
-                "VECM" => "vecm.md",
-                "ARDL & Bounds Test" => "ardl.md",
-                "Cointegrating Regression" => "cointreg.md",
-            ],
-            "Local Projections & Factor Models" => [
-                "Local Projections" => "lp.md",
-                "Factor Models" => "factormodels.md",
-                "FAVAR" => "favar.md",
-            ],
+        "III. Univariate Time Series" => [
+            "Filters & Seasonal Adjustment" => "filters_seasonal.md",
+            "Spectral Analysis" => "spectral.md",
+            "ARIMA & State-Space" => "arima_statespace.md",
+            "Univariate Volatility & SV" => "volatility.md",
+            "Nonlinear Time Series" => "nonlinear_ts.md",
+            "ARDL, MIDAS & Cointegrating Reg" => "ardl_midas_cointreg.md",
+            "Forecast Evaluation" => "forecast_evaluation.md",
         ],
-        "Nonlinear Time Series" => [
-            "Threshold & SETAR" => "nonlinear.md",
+        "IV. Multivariate Time Series" => [
+            "VAR, BVAR, TVP & Quantile VAR" => "var_bvar.md",
+            "VECM & Panel VAR" => "vecm_pvar.md",
+            "SVAR Identification" => "svar_identification.md",
+            "Statistical & SVARMA Identification" => "statistical_identification.md",
+            "Innovation Accounting" => "innovation_accounting.md",
+            "Local Projections" => "local_projections.md",
+            "Factor Models & FAVAR" => "factor_favar.md",
+            "Mixed-Frequency Nowcasting" => "nowcasting.md",
+            "Multivariate GARCH" => "mgarch.md",
         ],
-        "Cross-Section Models" => [
-            "Linear & Quantile Regression" => "regression.md",
-            "Binary Choice Models" => "binary_choice.md",
-            "Ordered & Multinomial Choice" => "ordered_multinomial.md",
+        "V. Regression, Panel & Causal" => [
+            "Linear, IV, Quantile & Systems" => "linear_iv_systems.md",
+            "Discrete Choice, LDV & Count" => "discrete_ldv.md",
+            "Panel Regression" => "panel_models.md",
+            "DiD, Event Studies & RDD" => "causal_inference.md",
+            "GMM & SMM" => "gmm_smm.md",
+            "Binscatter & Nonparametrics" => "nonparametric.md",
         ],
-        "Panel Data Models" => [
-            "Panel Regression" => "panel_reg.md",
-            "Panel VAR" => "pvar.md",
-            "Difference-in-Differences" => "did.md",
-            "Event Studies" => "event_study.md",
+        "VI. Hypothesis Testing" => [
+            "Unit Root, Long Memory & Bubbles" => "unit_root.md",
+            "Cointegration Tests" => "cointegration_tests.md",
+            "Structural Break Tests" => "structural_breaks.md",
+            "Panel Tests" => "panel_tests.md",
+            "Specification Diagnostics" => "specification_diagnostics.md",
         ],
-        "GMM & SMM" => "gmm.md",
-        "Structural Macro Models" => [
+        "VII. Structural Macro Models" => [
             "Macro DSL & Economy IR" => "dsl_overview.md",
             "Perturbation & Linear Solvers" => "solvers_perturbation.md",
             "Global, Constrained & PF Solvers" => "solvers_global.md",
@@ -128,57 +125,18 @@ makedocs(;
             "Extending Blocks & Agents" => "extending_blocks.md",
             "v1 to v2 Migration Cookbook" => "dsge_migration_v2.md",
         ],
-        "Input-Output Analysis" => [
-            "Overview" => "io.md",
-            "Classical Analysis" => "io_classical.md",
-            "Environmental Extensions" => "io_environmental.md",
-            "MRIO Trade Accounting" => "io_mrio.md",
-            "Baqaee & Farhi (2019)" => "io_baqaee_farhi.md",
-            "Downloading Data" => "io_download.md",
+        "VIII. Input-Output Analysis" => [
+            "Classical, Regional & Environmental" => "io_classical_env.md",
+            "MRIO & GVC Accounting" => "io_mrio.md",
+            "Production Networks (Baqaee-Farhi)" => "io_baqaee_farhi.md",
+            "Official IO Data & Balancing" => "io_data.md",
         ],
-        "Structural Analysis" => [
-            "Structural Identification" => "structural_identification.md",
-            "Proxy SVAR" => "id_proxy.md",
-            "AB-Model SVAR" => "id_ab.md",
-            "Max-Share Identification" => "id_maxshare.md",
-            "Statistical Identification" => [
-                "Overview" => "nongaussian.md",
-                "Non-Gaussian Methods" => "id_nongaussian.md",
-                "Heteroskedasticity" => "id_heteroskedastic.md",
-                "Time-Varying Volatility" => "id_tvv.md",
-                "Stochastic Volatility SVAR" => "id_sv_svar.md",
-                "Testing" => "id_testing.md",
-            ],
-            "Innovation Accounting" => [
-                "Overview" => "innovation_accounting.md",
-                "Impulse Responses" => "ia_irf.md",
-                "Variance Decomposition" => "ia_fevd.md",
-                "Historical Decomposition" => "ia_hd.md",
-            ],
+        "IX. Reporting, Plotting & Core" => [
+            "Reporting, Tables & Citations" => "reporting_tables.md",
+            "Visualization & PX Export" => "visualization.md",
+            "Serialization v2 & Reproducibility" => "serialization_repro.md",
+            "Diagnostics, Logging & Math" => "diagnostics_math.md",
         ],
-        "Nowcasting" => [
-            "Overview" => "nowcast.md",
-            "DFM Nowcasting" => "nowcast_dfm.md",
-            "BVAR Nowcasting" => "nowcast_bvar.md",
-            "Bridge Equations" => "nowcast_bridge.md",
-            "News Decomposition" => "nowcast_news.md",
-            "MIDAS Regression" => "midas.md",
-        ],
-        "Forecast Evaluation" => "forecast_evaluation.md",
-        "Hypothesis Tests" => [
-            "Overview" => "tests.md",
-            "Unit Root & Cointegration" => [
-                "Unit Root & Cointegration" => "tests_unitroot.md",
-                "Advanced Unit Root" => "tests_unitroot_advanced.md",
-                "Residual-Based Cointegration" => "tests_cointegration.md",
-            ],
-            "Breaks & Diagnostics" => [
-                "Structural Breaks" => "tests_breaks.md",
-                "Panel Tests" => "tests_panel.md",
-                "Model Diagnostics" => "tests_diagnostics.md",
-            ],
-        ],
-        "Visualization" => "plotting.md",
         "Project" => [
             "Notation" => "notation.md",
             "Bibliography" => "bibliography.md",

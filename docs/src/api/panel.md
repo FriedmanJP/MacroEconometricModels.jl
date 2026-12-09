@@ -1,6 +1,6 @@
 # [Panel Models API](@id api_panel)
 
-Panel VAR, panel regression (FE/RE/FD/Between/CRE/AB/BB + IV + discrete choice), difference-in-differences, panel unit root and cointegration tests, and panel data utilities. See [Panel VAR](@ref pvar_page), [Panel Regression](@ref panel_reg_page), [Difference-in-Differences](@ref did_page), [Event Study LP](@ref event_study_page), and [Panel Tests](@ref tests_panel_page) for theory and examples.
+Panel VAR, panel regression (FE/RE/FD/Between/CRE/AB/BB + IV + discrete choice), difference-in-differences, panel unit root and cointegration tests, and panel data utilities. See [Panel VAR](@ref vecm_pvar), [Panel Regression](@ref panel_models), [Difference-in-Differences](@ref causal_inference), [Event Study LP](@ref causal_inference), and [Panel Tests](@ref panel_tests) for theory and examples.
 
 ## Exported Public API
 

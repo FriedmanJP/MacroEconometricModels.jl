@@ -1,6 +1,6 @@
 # [Multivariate Models API](@id api_multivariate)
 
-Multi-equation models: VAR, VECM, BVAR (including time-varying-parameter and mixed-frequency variants), Local Projections, factor models, FAVAR, and Structural DFM, plus innovation accounting (IRF/FEVD/historical decomposition), multivariate GARCH, cointegrating regression, systems of equations, and ARDL. See [VAR](@ref var_page), [VECM](@ref vecm_page), [BVAR](@ref bvar_page), [Local Projections](@ref lp_page), [Factor Models](@ref factor_page), [FAVAR](@ref favar_page), [ARDL](@ref ardl_page), and [Cointegrating Regression](@ref cointreg_page) for theory and examples.
+Multi-equation models: VAR, VECM, BVAR (including time-varying-parameter and mixed-frequency variants), Local Projections, factor models, FAVAR, and Structural DFM, plus innovation accounting (IRF/FEVD/historical decomposition), multivariate GARCH, cointegrating regression, systems of equations, and ARDL. See [VAR](@ref var_bvar), [VECM](@ref vecm_pvar), [BVAR](@ref var_bvar), [Local Projections](@ref local_projections), [Factor Models](@ref factor_favar), [FAVAR](@ref factor_favar), [ARDL](@ref ardl_midas_cointreg), and [Cointegrating Regression](@ref ardl_midas_cointreg) for theory and examples.
 
 ## Exported Public API
 

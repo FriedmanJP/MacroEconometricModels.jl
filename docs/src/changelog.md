@@ -1014,9 +1014,9 @@ are now full dependencies.
 
 Documentation content and architecture, plus test-suite quality. No public API changes.
 
-- New [Getting Started](@ref getting_started_page) tutorial and [Choosing a Method](@ref
-  method_guide_page) decision-table router.
-- New narrative pages: [GMM & SMM](@ref gmm_page), [Notation](@ref notation),
+- New [Getting Started](@ref getting_started) tutorial and [Choosing a Method](@ref
+  choosing_a_model) decision-table router.
+- New narrative pages: [GMM & SMM](@ref gmm_smm), [Notation](@ref notation),
   [Bibliography](@ref bibliography),
   [How to Cite](@ref citation), and this changelog.
 - API reference split into per-domain pages with an auto-generated type hierarchy; every exported
@@ -1071,7 +1071,7 @@ the affected methods.
 
 ## v0.6.0
 
-[Input-Output Analysis](@ref io_page) module (issue #374): the [`IOData`](@ref) container,
+[Input-Output Analysis](@ref io_classical_env) module (issue #374): the [`IOData`](@ref) container,
 Leontief/Ghosh models, multipliers/linkages/SDA/extraction, environmental extensions,
 Baqaee-Farhi (2019), and the pymrio-style MRIO downloaders.
 
@@ -1094,7 +1094,7 @@ Heterogeneous-agent DSGE and higher-order analysis.
 - Dynare replication suite (22 models); order ``\geq 2`` unconditional FEVD.
 - Pre-linearized models via `model(linear=true)`; [Perturbation & Linear Solvers](@ref solvers_perturbation) rewrite
   on a companion-QZ core.
-- [X-13ARIMA-SEATS](@ref x13_page) coverage.
+- [X-13ARIMA-SEATS](@ref filters_seasonal) coverage.
 
 ---
 

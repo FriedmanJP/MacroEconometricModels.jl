@@ -1,9 +1,9 @@
 # [Hypothesis Tests API](@id api_tests)
 
-Every hypothesis test in the package: unit root and cointegration, structural breaks, panel unit roots, model comparison, Granger causality, portmanteau serial correlation, and the higher-moment, bubble, and distribution tests. The [Hypothesis Tests](@ref tests_page) hub routes each family to the child page that interprets it.
+Every hypothesis test in the package: unit root and cointegration, structural breaks, panel unit roots, model comparison, Granger causality, portmanteau serial correlation, and the higher-moment, bubble, and distribution tests. The [Hypothesis Tests](@ref unit_root) hub routes each family to the child page that interprets it.
 
 !!! note "Where the worked examples live"
-    The portmanteau tests (`ljung_box_test`, `box_pierce_test`, `durbin_watson_test`) are demonstrated on [Spectral Analysis](@ref spectral_page), next to their frequency-domain counterparts. The regression specification tests (`chow_test`, `cusum_test`, `breusch_godfrey_test`, `reset_test`, `white_test`, `breusch_pagan_test`) are on [Linear Regression](@ref regression_page), since each takes a fitted `RegModel`.
+    The portmanteau tests (`ljung_box_test`, `box_pierce_test`, `durbin_watson_test`) are demonstrated on [Spectral Analysis](@ref spectral), next to their frequency-domain counterparts. The regression specification tests (`chow_test`, `cusum_test`, `breusch_godfrey_test`, `reset_test`, `white_test`, `breusch_pagan_test`) are on [Linear Regression](@ref linear_iv_systems), since each takes a fitted `RegModel`.
 
 ## Exported Public API
 

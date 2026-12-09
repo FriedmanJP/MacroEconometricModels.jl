@@ -1,355 +1,255 @@
-# [Nonparametric Regression & Density](@id nonparametric_page)
+# [Binscatter, Kernel & Series Nonparametrics](@id nonparametric)
 
-**MacroEconometricModels.jl** estimates distributions and conditional means without imposing a parametric form. Kernel density estimation reconstructs the shape of a sample — firm-growth rates, forecast errors, cross-sectional dispersion — from a smoothed sum of bumps centred at each observation. Nonparametric regression lets the data trace the shape of a conditional mean ``m(x) = E[y \mid x]``: Engel curves, Phillips-curve nonlinearities, or any relationship where a straight line is too rigid. These match EViews' kernel-fit and nonparametric-regression graphs.
+`MacroEconometricModels.jl` provides nonparametric estimation and visualization tools for conditional expectations and univariate distributions without imposing global parametric functional forms: canonical covariate-adjusted binscatter (`plot_result(...; view=:binscatter)`), univariate kernel density estimation ([`estimate_kde`](@ref)), Nadaraya–Watson and local-polynomial kernel regression ([`estimate_kernel_reg`](@ref)), Cleveland robust LOWESS smoothing ([`estimate_lowess`](@ref)), and clamped Cox–de Boor B-spline series bases ([`bspline_basis`](@ref)). All nonparametric estimators integrate directly with `report`, `refs`, and `plot_result`.
 
-- **Kernel density** — `kernel_density` estimates ``\hat f(x)`` with Gaussian, Epanechnikov, triangular, or uniform kernels and data-driven bandwidths: the Silverman rule of thumb (`bw.nrd0`) or the Sheather-Jones (1991) plug-in (`bw.SJ`)
-- **Kernel regression** — `kernel_reg` fits the Nadaraya-Watson local-constant estimator, the Fan-Gijbels local-linear estimator (with automatic boundary-bias correction), or a local polynomial of arbitrary degree, with leave-one-out cross-validated bandwidths and pointwise standard-error bands
-- **LOWESS** — `lowess` is Cleveland's (1979) robust locally-weighted scatterplot smoother: tricube-weighted local-linear fits with bisquare robustifying passes that discount outliers
+## Syntax
 
-`kernel_density` returns a [`KernelDensity`](@ref), `kernel_reg` a [`KernelRegression`](@ref), and `lowess` a [`LowessFit`](@ref). All three integrate with `report`, `refs`, and `plot_result`.
+```julia
+# 1. Canonical binscatter (CrossSectionData, PanelData, TimeSeriesData)
+p = plot_result(cs; view=:binscatter, x="schooling", y="wage",
+                controls=nothing, n_bins=0, fit=:ols, title="", ncols=0,
+                save_path=nothing)
+p = plot_result(pd; view=:binscatter, x="x", y="y",
+                controls=nothing, demean=:none, n_bins=0, fit=:ols)
 
-For parametric conditional means see [Linear Regression](@ref regression_page); for nonlinear *time series* models that estimate a transition function instead of fitting locally, see [Nonlinear Time Series](@ref nonlinear_page).
+# 2. Univariate kernel density estimation
+kd = estimate_kde(y; kernel=:gaussian, bw=:silverman, npoints=512, cut=3.0)
+# kernel ∈ {:gaussian, :epanechnikov, :triangular, :uniform}
+# bw     ∈ {:silverman, :sj} or positive Real
 
-```@setup np
-using MacroEconometricModels, Random, Statistics
-# A fixed-seed nonlinear relationship y = sin(x) + noise, plus a skewed sample.
-Random.seed!(20240717)
-x = sort(4π .* rand(200))
-y = sin.(x) .+ 0.3 .* randn(200)
-# A right-skewed sample for the density example.
-z = exp.(0.5 .* randn(400))
+# 3. Nadaraya–Watson & local-polynomial kernel regression
+kr = estimate_kernel_reg(y, x; method=:ll, degree=1, bw=:cv, kernel=:gaussian)
+# method ∈ {:nw, :ll, :lp}; bw ∈ {:cv, :rot} or positive Real
+
+# 4. Robust LOWESS scatterplot smoother
+lf = estimate_lowess(y, x; f=2//3, iter=3, delta=nothing)
+
+# 5. Clamped B-spline basis for series regression
+bs = bspline_basis(horizons, degree, n_interior_knots; T=Float64)
 ```
 
 ## Quick Start
 
-The examples use two synthetic samples: `z`, a lognormal draw of 400 observations standing in for a right-skewed cross-section, and the pair `(x, y)` of 200 observations from ``y = \sin(x) + 0.3\varepsilon`` on ``[0, 4\pi]``, a conditional mean no polynomial of low order can follow.
+```@setup np
+using MacroEconometricModels, Random, Statistics
+rng = Xoshiro(2026)
 
-**Recipe 1: Kernel density with a Silverman bandwidth**
+n_np = 160
+x_np = sort(4π .* rand(rng, n_np))
+y_np = sin.(x_np) .+ 0.3 .* randn(rng, n_np)
+z_np = exp.(0.5 .* randn(rng, 200))
 
-```@example np
-kd = estimate_kde(z)               # Gaussian kernel, bw.nrd0 rule
-report(kd)
+n_bs = 400
+x_bs = randn(rng, n_bs)
+w_bs = randn(rng, n_bs)
+y_bs = 0.7 .* x_bs .+ 0.4 .* w_bs .+ randn(rng, n_bs)
+cs_bs = CrossSectionData(hcat(x_bs, y_bs, w_bs); varnames=["schooling", "wage", "ability"])
 ```
 
-**Recipe 2: Sheather-Jones plug-in bandwidth**
+Estimate a univariate kernel density with the Sheather–Jones plug-in bandwidth ([`estimate_kde`](@ref)) on a right-skewed sample:
 
 ```@example np
-kd_sj = estimate_kde(z; kernel=:epanechnikov, bw=:sj)
+kd_sj = estimate_kde(z_np; kernel=:epanechnikov, bw=:sj)
 report(kd_sj)
 ```
 
-**Recipe 3: Local-linear regression with a CV bandwidth**
+Fit a local-linear regression with leave-one-out cross-validated bandwidth ([`estimate_kernel_reg`](@ref)) on a nonlinear conditional mean ``y = \sin(x) + 0.3\varepsilon``:
 
 ```@example np
-kr = estimate_kernel_reg(y, x; method=:ll, bw=:cv)
-report(kr)
+kr_ll = estimate_kernel_reg(y_np, x_np; method=:ll, bw=:cv)
+report(kr_ll)
 ```
 
-**Recipe 4: Robust LOWESS smoother**
+Apply Cleveland's robust LOWESS smoother ([`estimate_lowess`](@ref)) to the same noisy curve:
 
 ```@example np
-lf = estimate_lowess(y, x; f=0.3, iter=3)
+lf = estimate_lowess(y_np, x_np; f=0.25, iter=3)
 report(lf)
 ```
 
-**Recipe 5: Compare estimators against the known truth**
+## Specification & Usage
 
-```@example np
-kr_nw = estimate_kernel_reg(y, x; method=:nw, bw=:cv)
-kr_lp = estimate_kernel_reg(y, x; method=:lp, degree=2, bw=:cv)
+### Canonical Binscatter with Covariate Adjustment
 
-rmse(fit, xs) = round(sqrt(mean((fit .- sin.(xs)).^2)), digits=4)
-
-(local_linear = rmse(kr.fitted, kr.x),
- local_constant = rmse(kr_nw.fitted, kr_nw.x),
- local_quadratic = rmse(kr_lp.fitted, kr_lp.x),
- lowess = rmse(lf.fitted, lf.x))
-```
-
-```julia
-plot_result(kr)   # scatter of (x, y) with the fitted curve and SE band
-```
-
-The three kernel estimators land within ``0.015`` of each other in root mean squared error against the true ``\sin(x)`` — ``0.0960`` for local linear, ``0.0896`` for local constant, ``0.0813`` for local quadratic — while LOWESS at a ``0.3`` span is nearly three times worse at ``0.2468``. The span is doing the damage, not the method: ``f = 0.3`` puts 60 of 200 points in each window, far more smoothing than the cross-validated kernel bandwidths choose.
-
----
-
-## Kernel Density Estimation
-
-The kernel density estimator smooths the empirical distribution by placing a scaled kernel at each observation:
+Following the binscatter framework of [cattaneo_etal2024](@cite), `plot_result(data; view=:binscatter, ...)` summarizes large cross-sectional, panel, or time-series datasets by partitioning the residualized running covariate into ``J`` equal-count quantile bins and plotting conditional bin means ``(\bar{x}_j, \bar{y}_j)`` together with an optional linear or quadratic OLS overlay:
 
 ```math
-\hat f(x_0) = \frac{1}{n h} \sum_{i=1}^{n} K\!\left(\frac{x_0 - y_i}{h}\right)
+\tilde{y}_i = \hat{y}_i^{\perp W} + \bar{y}, \qquad \tilde{x}_i = \hat{x}_i^{\perp W} + \bar{x}, \qquad \bar{y}_j = \frac{1}{n_j} \sum_{i \in \mathcal{B}_j} \tilde{y}_i, \qquad \bar{x}_j = \frac{1}{n_j} \sum_{i \in \mathcal{B}_j} \tilde{x}_i
 ```
 
 where:
-- ``\hat f(x_0)`` is the estimated probability density at evaluation point ``x_0``
-- ``x_0`` is the evaluation point
-- ``y_i`` (for ``i = 1, \ldots, n``) are the observed sample data points
-- ``n`` is the sample size
-- ``h`` is the bandwidth (smoothing parameter) controlling the trade-off between bias and variance
-- ``K(\cdot)`` is a symmetric kernel density function scaled to unit variance (ensuring ``\int \hat f(x) \, dx = 1``)
+- ``\hat{y}_i^{\perp W}`` and ``\hat{x}_i^{\perp W}`` are Frisch–Waugh–Lovell residuals after projecting out `[1, controls]` (and optional unit means under `demean=:within` on a `PanelData`),
+- ``\bar{x}`` and ``\bar{y}`` restore the original variable scales so axis units remain directly interpretable,
+- ``\mathcal{B}_1, \dots, \mathcal{B}_J`` are ``J`` equal-count quantile bins ordered by ``\tilde{x}_i`` (`n_bins=0` uses the canonical ``J = 20`` bins).
 
-The bandwidth ``h`` dominates the estimate. Two data-driven rules are available. The **Silverman rule of thumb** — identical to R's `bw.nrd0` — is fast and reliable for roughly unimodal data:
+By the Frisch–Waugh–Lovell theorem, the linear overlay slope equals the multivariate OLS coefficient on `x` in `y ~ 1 + x + controls` (or within-group FE OLS when `demean=:within`). As shown in [cattaneo_etal2024](@cite), residualized binscatter matches the partially linear conditional expectation whenever the control effect is additive and linear; inspect `fit=:quadratic` or direct kernel regression when nonlinear interactions with controls are suspected:
+
+```@example np
+p_bs = plot_result(cs_bs; view=:binscatter, x="schooling", y="wage",
+                   controls=["ability"], n_bins=20, fit=:linear)
+m_fwl = estimate_reg(y_bs, hcat(ones(n_bs), x_bs, w_bs))
+(plot_type = typeof(p_bs),
+ fwl_slope = round(coef(m_fwl)[2]; digits=3),
+ n_obs = nobs(cs_bs))
+```
+
+![Covariate-adjusted canonical binscatter of wage on schooling controlling for ability](assets/plots/binscatter.svg)
+![Covariate-adjusted canonical binscatter of wage on schooling controlling for ability (dark)](assets/plots/binscatter_dark.svg)
+
+### Kernel Density Estimation
+
+[`estimate_kde`](@ref) evaluates the univariate kernel density on an equally spaced grid of `npoints` extending `cut * h` beyond the sample range:
 
 ```math
-h = 0.9 \cdot \min\!\left(\hat\sigma,\; \frac{\text{IQR}}{1.349}\right) \cdot n^{-1/5}
+\hat{f}(x_0) = \frac{1}{n h} \sum_{i=1}^{n} K\!\left(\frac{x_0 - y_i}{h}\right)
 ```
 
 where:
-- ``h`` is the Silverman rule-of-thumb bandwidth
-- ``\hat\sigma`` is the sample standard deviation
-- ``\text{IQR}`` is the sample interquartile range (with ``\text{IQR} / 1.349`` estimating the Gaussian standard deviation robustly against outliers)
-- ``n`` is the sample size
-
-The **Sheather-Jones plug-in** (`bw=:sj`, matching R's `bw.SJ`) targets the AMISE-optimal bandwidth by solving a fixed-point equation for ``h`` that estimates the integrated squared density derivative from a pilot bandwidth. It is more accurate for multimodal or heavy-tailed samples at higher computational cost: the functionals are evaluated by exact pairwise summation, so cost grows as ``O(n^2)`` per bandwidth trial.
-
-!!! note "Technical Note"
-    The Sheather-Jones solve-the-equation method brackets the root on ``[0.1\,h_{\max}, h_{\max}]`` around the Silverman scale and locates it by bisection, widening the bracket up to 99 times if the initial interval does not straddle the root. On flat or degenerate samples the pilot functional can turn non-positive; the estimator then warns and falls back to the Silverman rule rather than erroring.
+- ``\hat{f}(x_0)`` is the estimated density at grid point ``x_0``,
+- ``y_1, \dots, y_n`` are the observed sample points,
+- ``h > 0`` is the smoothing bandwidth selected by `:silverman` ([silverman1986](@cite)), `:sj` ([sheather_jones1991](@cite)), or a user scalar,
+- ``K(\cdot)`` is a symmetric unit-variance kernel density (`:gaussian`, `:epanechnikov`, `:triangular`, or `:uniform`), ensuring comparable smoothing scales across kernels and ``\int \hat{f}(x)\,dx = 1``.
 
 ```@example np
-kd_silverman = estimate_kde(z)
-kd_sj = estimate_kde(z; kernel=:gaussian, bw=:sj, npoints=512)
-
-(silverman = round(kd_silverman.bandwidth, digits=4),
- sheather_jones = round(kd_sj.bandwidth, digits=4),
- sj_peak_density = round(maximum(kd_sj.density), digits=4),
- sj_mode = round(kd_sj.x[argmax(kd_sj.density)], digits=4))
+kd_sil = estimate_kde(z_np; kernel=:gaussian, bw=:silverman)
+kd_sjg = estimate_kde(z_np; kernel=:gaussian, bw=:sj)
+(bw_silverman = round(kd_sil.bandwidth; digits=4),
+ bw_sj = round(kd_sjg.bandwidth; digits=4),
+ mode_sj = round(kd_sjg.x[argmax(kd_sjg.density)]; digits=4))
 ```
 
-The Sheather-Jones bandwidth of ``0.0869`` is 27 percent tighter than Silverman's ``0.1193``, the expected direction for a right-skewed sample: the rule of thumb keys off a global scale measure and oversmooths when the density is asymmetric. The tighter bandwidth places the mode at ``0.8649`` with density ``1.1662``. For a lognormal with ``\sigma = 0.5`` the true mode is ``e^{-0.25} \approx 0.7788``, so even the plug-in bandwidth leaves visible mode bias — the standard warning that kernel density estimates flatten and shift peaks.
+On the skewed lognormal sample, the Sheather–Jones solve-the-equation plug-in (`bw=:sj`) chooses a tighter bandwidth than Silverman's global scale rule (`bw=:silverman`), reducing mode flattening near the true mode ``e^{-0.25} \approx 0.7788``.
 
-The density is evaluated on an equally-spaced grid of `npoints`, extending `cut·h` beyond the data range on each side.
+### Local Polynomial Regression & LOWESS
+
+[`estimate_kernel_reg`](@ref) estimates ``m(x) = \mathbb{E}[y \mid x]`` at each sorted design point by weighted local least squares of order ``p`` ([nadaraya1964](@cite), [watson1964](@cite), [fan_gijbels1996](@cite)):
+
+```math
+\hat{m}(x_0) = e_1' \bigl(X_0' W_0 X_0\bigr)^{-1} X_0' W_0 y = \sum_{i=1}^{n} \ell_i(x_0)\, y_i
+```
+
+where:
+- ``e_1 = [1, 0, \dots, 0]'`` selects the local intercept at evaluation point ``x_0``,
+- ``X_0`` is the ``n \times (p+1)`` local Taylor design with ``i``-th row ``[1, x_i - x_0, \dots, (x_i - x_0)^p]``, where ``p = 0`` gives Nadaraya–Watson (`:nw`), ``p = 1`` gives local linear (`:ll`), and ``p = \text{degree}`` gives local polynomial (`:lp`),
+- ``W_0 = \operatorname{diag}\!\bigl(K((x_1 - x_0)/h), \dots, K((x_n - x_0)/h)\bigr)`` holds the kernel weights and ``\ell(x_0)`` is the resulting linear smoother weight vector.
+
+Compare local constant (`:nw`), local linear (`:ll`), local quadratic (`:lp`, `degree=2`), and robust LOWESS (`estimate_lowess`, [cleveland1979](@cite)) against the true ``\sin(x)`` curve:
+
+```@example np
+kr_nw  = estimate_kernel_reg(y_np, x_np; method=:nw, bw=:cv)
+kr_lp  = estimate_kernel_reg(y_np, x_np; method=:lp, degree=2, bw=:cv)
+kr_rot = estimate_kernel_reg(y_np, x_np; method=:ll, bw=:rot)
+rmse(fhat, xs) = round(sqrt(mean((fhat .- sin.(xs)) .^ 2)); digits=4)
+
+(rmse_nw = rmse(kr_nw.fitted, kr_nw.x),
+ rmse_ll_cv = rmse(kr_ll.fitted, kr_ll.x),
+ rmse_lp2 = rmse(kr_lp.fitted, kr_lp.x),
+ rmse_ll_rot = rmse(kr_rot.fitted, kr_rot.x),
+ rmse_lowess = rmse(lf.fitted, lf.x))
+```
+
+Leave-one-out cross-validation (`bw=:cv`) adapts to the curvature of ``\sin(x)`` and outperforms the density-based rule of thumb (`bw=:rot`), while `method=:ll` and `method=:lp` remove Nadaraya–Watson's boundary bias near the endpoints of the support.
+
+### B-Spline Basis & Series Regression
+
+For global series and sieve regression on an ordered grid or impulse-response horizon index, [`bspline_basis`](@ref) ([barnichon_brownlees2019](@cite)) constructs a clamped B-spline basis matrix ``B \in \mathbb{R}^{n \times K}`` with ``K = \text{n\_interior\_knots} + \text{degree} + 1`` basis functions summing identically to ``1`` across every row. Composing `bs.basis_matrix` directly with [`estimate_reg`](@ref) (or [`estimate_ridge`](@ref) for penalized splines) estimates series regressions with heteroskedasticity-robust standard errors:
+
+```@example np
+grid_h = collect(0:24)
+bs = bspline_basis(grid_h, 3, 4)
+y_ser = sin.(grid_h ./ 4.0) .+ 0.12 .* randn(rng, length(grid_h))
+m_ser = estimate_reg(y_ser, bs.basis_matrix; cov_type=:hc1)
+(n_basis = size(bs.basis_matrix, 2),
+ partition_of_unity = round(maximum(abs.(sum(bs.basis_matrix; dims=2) .- 1.0)); digits=12),
+ series_rmse = round(sqrt(mean((fitted(m_ser) .- sin.(grid_h ./ 4.0)) .^ 2)); digits=4))
+```
+
+For penalized B-spline local projections with cross-validated roughness penalties, see [Local Projections](@ref local_projections).
+
+## Options
+
+### Binscatter (`view=:binscatter`)
 
 | Keyword | Type | Default | Description |
 |---|---|---|---|
-| `kernel` | `Symbol` | `:gaussian` | `:gaussian`, `:epanechnikov`, `:triangular`, `:uniform` |
-| `bw` | `Symbol` or `Real` | `:silverman` | `:silverman` (`bw.nrd0`), `:sj` (`bw.SJ`), or a positive value |
-| `npoints` | `Int` | `512` | Number of grid points |
-| `cut` | `Real` | `3.0` | Grid extends `cut·h` beyond the data range |
+| `x` | `Union{String,Symbol,Int}` | `nothing` | Running covariate selector (required when `view=:binscatter`). |
+| `y` | `Union{String,Symbol,Int}` | `nothing` | Outcome variable selector (required when `view=:binscatter`). |
+| `controls` | `Union{AbstractVector,Nothing}` | `nothing` | Control variable selectors partialled out via Frisch–Waugh–Lovell before binning. |
+| `n_bins` | `Int` | `0` | Number of equal-count quantile bins (`0` defaults to `20`). |
+| `fit` | `Symbol` | `:ols` | Overlay curve on residualized data: `:ols`/`:linear`, `:quadratic`, or `:none`. |
+| `demean` | `Symbol` | `:none` | Panel fixed-effect transform (`PanelData` only): `:none` or `:within`. |
 
-**Return value (`KernelDensity{T}`):**
-
-| Field | Type | Description |
-|---|---|---|
-| `x` | `Vector{T}` | Grid abscissae |
-| `density` | `Vector{T}` | ``\hat f(x)`` on the grid |
-| `bandwidth` | `T` | Chosen bandwidth ``h`` |
-| `kernel` | `Symbol` | Kernel used |
-| `bw_method` | `Symbol` | `:silverman`, `:sj`, or `:user` |
-| `data` | `Vector{T}` | Original sample |
-| `nobs` | `Int` | Number of observations |
-
----
-
-## Kernel Regression
-
-Nonparametric regression estimates the conditional mean ``m(x) = E[y \mid x]`` by weighted least squares in a shrinking neighbourhood of each target point. The **Nadaraya-Watson** (local-constant) estimator is a kernel-weighted average:
-
-```math
-\hat m_{\text{NW}}(x_0) = \frac{\sum_{i=1}^n K\!\left(\frac{x_i - x_0}{h}\right) y_i}{\sum_{i=1}^n K\!\left(\frac{x_i - x_0}{h}\right)}
-```
-
-where:
-- ``\hat m_{\text{NW}}(x_0)`` is the Nadaraya-Watson kernel regression conditional mean estimate at point ``x_0``
-- ``x_0`` is the evaluation point
-- ``x_i`` and ``y_i`` (for ``i = 1, \ldots, n``) are the observed predictor and response pairs
-- ``h`` is the kernel bandwidth
-- ``K(\cdot)`` is the smoothing kernel function
-
-The **local-polynomial** estimator (Fan & Gijbels 1996) fits, at each ``x_0``, a weighted regression of ``y`` on the local design ``[1, (x_i - x_0), \dots, (x_i - x_0)^p]`` with kernel weights, and reports the intercept as the fit:
-
-```math
-\hat m(x_0) = e_1' (X_0' W_0 X_0)^{-1} X_0' W_0 y
-```
-
-where:
-- ``\hat m(x_0)`` is the local-polynomial regression estimate at evaluation point ``x_0``
-- ``e_1 = [1, 0, \ldots, 0]'`` is the first elementary basis vector selecting the local intercept
-- ``X_0`` is the ``n \times (p+1)`` local design matrix with ``i``-th row ``[1, (x_i - x_0), \ldots, (x_i - x_0)^p]``
-- ``p`` is the local-polynomial degree (``p = 0`` for Nadaraya-Watson `:nw`, ``p = 1`` for local linear `:ll`, or user-specified `:lp`)
-- ``W_0 = \operatorname{diag}\big(K((x_1 - x_0)/h), \ldots, K((x_n - x_0)/h)\big)`` is the ``n \times n`` diagonal matrix of kernel weights
-- ``y = [y_1, \ldots, y_n]'`` is the ``n \times 1`` vector of observed response variables
-- ``h`` is the kernel bandwidth
-
-The local-linear case (``p = 1``, `method=:ll`) carries automatic boundary-bias correction that Nadaraya-Watson lacks. When the local design is rank-deficient — too few points carry weight at a given ``x_0`` — the estimator silently falls back to the local-constant weights there.
-
-The bandwidth is selected by **leave-one-out cross-validation** (`bw=:cv`), minimising ``\sum_i (y_i - \hat m_{-i}(x_i))^2`` over a 30-point grid spanning ``0.25`` to ``3`` times the Silverman scale of ``x``, or set to that scale directly by the rule of thumb (`bw=:rot`). Pointwise standard errors use the effective-weight sandwich form ``\operatorname{Var}(\hat m(x_0)) = \hat\sigma^2 \, \lVert \ell(x_0) \rVert^2``, where ``\hat m(x_0) = \sum_i \ell_i(x_0) y_i`` and ``\hat\sigma^2`` is the residual variance on effective degrees of freedom ``n - \operatorname{tr}(H)``.
-
-```@example np
-kr = estimate_kernel_reg(y, x; method=:ll, bw=:cv, kernel=:gaussian)
-report(kr)
-```
-
-```julia
-plot_result(kr)
-```
-
-Cross-validation selects ``h = 0.3675``, under 3 percent of the ``4\pi \approx 12.57`` design range — narrow enough to follow two full periods of ``\sin(x)`` without flattening the turning points. The residual variance of ``0.0823`` recovers the ``0.3^2 = 0.09`` noise variance used to generate the data, slightly low because the fit absorbs part of the noise. The average pointwise standard error is ``0.0660``, but it ranges from ``0.0529`` in the interior to ``0.2039`` at the boundary: with no data on one side, the local fit extrapolates and the band widens fourfold. Read the band, not just the curve.
-
-```@example np
-kr_rot = estimate_kernel_reg(y, x; method=:ll, bw=:rot)
-
-(cv_bandwidth = round(kr.bandwidth, digits=4),
- rot_bandwidth = round(kr_rot.bandwidth, digits=4),
- cv_sigma2 = round(kr.sigma2, digits=4),
- rot_sigma2 = round(kr_rot.sigma2, digits=4))
-```
-
-The rule-of-thumb bandwidth is ``1.0656``, nearly three times the cross-validated value, and the cost is immediate: residual variance rises from ``0.0823`` to ``0.1530``, almost double the true noise level. A window that wide averages across a full half-period of the sine and flattens it. The rule of thumb is a *density* bandwidth applied to the design points, blind to the curvature of the conditional mean; cross-validation sees the curvature because it scores prediction error. Use `:rot` only as a starting value.
+### Kernel Density, Kernel Regression, LOWESS & B-Splines
 
 | Keyword | Type | Default | Description |
 |---|---|---|---|
-| `method` | `Symbol` | `:ll` | `:nw` (local constant), `:ll` (local linear), `:lp` (local polynomial) |
-| `degree` | `Int` | `1` | Local-polynomial degree; used only when `method=:lp` |
-| `bw` | `Symbol` or `Real` | `:cv` | `:cv` (leave-one-out), `:rot` (rule of thumb), or a positive value |
-| `kernel` | `Symbol` | `:gaussian` | Kernel for the local weights |
+| `kernel` | `Symbol` | `:gaussian` | Unit-variance kernel for `estimate_kde` and `estimate_kernel_reg`: `:gaussian`, `:epanechnikov`, `:triangular`, or `:uniform`. |
+| `bw` | `Union{Symbol,Real}` | `:silverman` (`:cv` in regression) | Bandwidth selector: `:silverman` / `:sj` (KDE), `:cv` / `:rot` (kernel regression), or positive numeric `h`. |
+| `npoints` | `Int` | `512` | Evaluation grid size in `estimate_kde`. |
+| `cut` | `Real` | `3.0` | Grid padding beyond `[min(y), max(y)]` in multiples of `h` in `estimate_kde`. |
+| `method` | `Symbol` | `:ll` | Local regression order in `estimate_kernel_reg`: `:nw` (degree 0), `:ll` (degree 1), or `:lp` (arbitrary `degree`). |
+| `degree` | `Int` | `1` | Local-polynomial degree when `method=:lp` (ignored for `:nw` and `:ll`). |
+| `f` | `Real` | `2//3` | LOWESS nearest-neighbor span fraction ``f \in (0, 1]`` in `estimate_lowess`. |
+| `iter` | `Int` | `3` | Number of bisquare robustifying reweighting passes in `estimate_lowess`. |
+| `delta` | `Union{Real,Nothing}` | `nothing` | LOWESS interpolation skip threshold (`nothing` sets `0.01 * (x_max - x_min)`). |
+| `T` | `Type{<:AbstractFloat}` | `Float64` | Floating-point element type of the basis matrix in `bspline_basis`. |
 
-**Return value (`KernelRegression{T}`):**
+## Stored Results
 
-| Field | Type | Description |
+| Result Type | Key Fields | Accessors & Verbs |
 |---|---|---|
-| `x` | `Vector{T}` | Sorted design points (the evaluation grid) |
-| `fitted` | `Vector{T}` | ``\hat m(x)`` at those points |
-| `se` | `Vector{T}` | Pointwise standard errors of ``\hat m`` |
-| `xdata` | `Vector{T}` | Original ``x``, sorted |
-| `ydata` | `Vector{T}` | Original ``y``, sorted by ``x`` |
-| `bandwidth` | `T` | Chosen bandwidth ``h`` |
-| `method` | `Symbol` | `:nw`, `:ll`, or `:lp` |
-| `degree` | `Int` | Local-polynomial degree actually used |
-| `kernel` | `Symbol` | Kernel used for the weights |
-| `bw_method` | `Symbol` | `:cv`, `:rot`, or `:user` |
-| `sigma2` | `T` | Residual variance ``\hat\sigma^2`` |
-| `nobs` | `Int` | Number of observations |
+| `KernelDensity{T}` | `x`, `density`, `bandwidth`, `kernel`, `bw_method`, `data`, `nobs` | `report`, `plot_result`, `refs` |
+| `KernelRegression{T}` | `x`, `fitted`, `se`, `xdata`, `ydata`, `bandwidth`, `method`, `degree`, `kernel`, `bw_method`, `sigma2`, `nobs` | `report`, `plot_result`, `refs` |
+| `LowessFit{T}` | `x`, `fitted`, `ydata`, `span`, `iter`, `nobs` | `report`, `plot_result`, `refs` |
+| `BSplineBasis{T}` | `degree`, `n_interior_knots`, `knots`, `basis_matrix`, `horizons` | Composable with `estimate_reg`, `estimate_ridge`, and `estimate_smooth_lp` |
 
----
+## Methods & Formulas
 
-## LOWESS
+### Unit-Variance Kernels, Bandwidth Selection & Local-Polynomial Variance
 
-LOWESS (Cleveland 1979) is a robust scatterplot smoother. At each point it fits a local linear regression to the nearest ``\lfloor f n \rfloor`` neighbours weighted by the tricube function
+All four kernels in `estimate_kde` and `estimate_kernel_reg` are scaled to unit variance (``\int u^2 K(u)\,du = 1``): Gaussian ``\phi(u)``, Epanechnikov on ``|u| < \sqrt{5}``, triangular on ``|u| < \sqrt{6}``, and uniform on ``|u| < \sqrt{3}``.
+- **Silverman rule of thumb**: ``h = 0.9 \min(\hat{\sigma}, \mathrm{IQR}/1.349)\, n^{-1/5}`` ([silverman1986](@cite)).
+- **Sheather–Jones plug-in (`bw=:sj`)**: solves ``(c_1 / \hat{\phi}_4(\alpha_2(h)))^{1/5} = h`` by bracketing and bisection using exact pairwise fourth- and sixth-derivative Gaussian functionals ``\hat{\phi}_4, \hat{\phi}_6`` ([sheather_jones1991](@cite)), warning and falling back to Silverman if the pilot functional is non-positive or cannot be bracketed.
+- **Leave-one-out CV & pointwise SEs**: `estimate_kernel_reg` evaluates 30 candidate bandwidths spanning ``[0.25\,h_{\mathrm{rot}}, 3.0\,h_{\mathrm{rot}}]`` using the exact smoother-diagonal shortcut and computes effective-weight sandwich standard errors:
 
 ```math
-w(d) = \left(1 - (d/d_{\max})^3\right)^3, \qquad d \le d_{\max}
+\mathrm{CV}(h) = \frac{1}{n} \sum_{i=1}^{n} \left(\frac{y_i - \hat{m}_h(x_i)}{1 - H_{ii}(h)}\right)^2, \qquad \widehat{\mathrm{Var}}\!\bigl(\hat{m}(x_0)\bigr) = \hat{\sigma}^2 \|\ell(x_0)\|_2^2, \qquad \hat{\sigma}^2 = \frac{\sum_{i=1}^n (y_i - \hat{m}_i)^2}{\max(n - \operatorname{tr}(H), 1)}
 ```
 
 where:
-- ``w(d)`` is the Cleveland (1979) tricube weight for an observation at distance ``d``
-- ``d = |x_i - x_0|`` is the Euclidean distance from predictor ``x_i`` to the evaluation target ``x_0``
-- ``d_{\max}`` is the distance from ``x_0`` to the farthest observation in the nearest-neighbor window determined by span ``f``
+- ``H_{ii}(h) = \ell_i(x_i)`` is the self-influence weight at sorted design point ``x_i``,
+- ``\operatorname{tr}(H) = \sum_{i=1}^n H_{ii}`` is the effective degrees of freedom of the linear smoother,
+- whenever fewer than ``p + 1`` points carry meaningful kernel weight at ``x_0``, the local-polynomial solve falls back gracefully to Nadaraya–Watson weights.
 
-After the initial fit, `iter` robustifying passes reweight each observation by the bisquare of its scaled residual, so outliers are progressively discounted. The span ``f`` (fraction of points per window) controls smoothness.
+### Tricube-Bisquare LOWESS & Cox–de Boor B-Splines
 
-!!! note "Technical Note"
-    The implementation is a port of R's `clowess`/`lowest` routines and matches `stats::lowess` to machine precision, including the tricube weights, the local-linear slope correction, the near-boundary tolerances, and the `delta` interpolation skip. `delta` avoids a local fit at abscissae within `delta` of the last computed point and linearly interpolates instead; the default of ``0.01 \cdot \text{range}(x)`` makes long runs of near-duplicate ``x`` cheap.
+[`estimate_lowess`](@ref) selects the ``\lfloor f n \rfloor`` nearest neighbors around each target abscissa, weights them by the tricube kernel ``w(d) = (1 - (d / d_{\max})^3)^3``, fits a weighted local line, and runs `iter` robustness passes multiplying tricube weights by the bisquare weight ``(1 - (|r_i| / (6\,\mathrm{median}|r|))^2)^2`` for ``|r_i| < 6\,\mathrm{median}|r|`` and ``0`` beyond ([cleveland1979](@cite)). Note that both `estimate_kernel_reg` and `estimate_lowess` return `x`, `fitted`, and `ydata` sorted in ascending order of `x`.
 
-```@example np
-lf = estimate_lowess(y, x; f=0.3, iter=3)
-report(lf)
+[`bspline_basis`](@ref) evaluates clamped knots (endpoint multiplicity ``p + 1`` with equally spaced interior knots) through exact Cox–de Boor recursion:
+
+```math
+B_{j,p}(x) = \frac{x - t_j}{t_{j+p} - t_j} B_{j,p-1}(x) + \frac{t_{j+p+1} - x}{t_{j+p+1} - t_{j+1}} B_{j+1,p-1}(x)
 ```
 
-```@example np
-lf_wide = estimate_lowess(y, x)              # default span f = 2/3
+where:
+- ``t_1 \le t_2 \le \dots \le t_{K+p+1}`` is the clamped knot vector stored in `BSplineBasis.knots`,
+- ``B_{j,0}(x) = \mathbf{1}\{t_j \le x < t_{j+1}\}`` (including the right boundary at ``t_{\mathrm{end}}``),
+- ``p`` is the spline degree (`degree=3` gives cubic B-splines).
 
-window(fit) = floor(Int, fit.span * fit.nobs)
+### Typed Error Diagnostics
 
-(narrow_window = window(lf),
- wide_window = window(lf_wide),
- narrow_rss = round(sum(abs2, lf.ydata .- lf.fitted), digits=2),
- wide_rss = round(sum(abs2, lf_wide.ydata .- lf_wide.fitted), digits=2))
-```
-
-```julia
-plot_result(lf)
-```
-
-The ``f = 0.3`` span puts 60 of the 200 observations in each window and leaves a residual sum of squares of ``26.42``; the default ``f = 2/3`` span uses 133 and more than doubles it to ``60.56``. On a sine wave with two full periods, two thirds of the sample spans more than a full period, so the local linear fit averages peaks against troughs — the classic oversmoothing failure. Nothing about the default is wrong; it is tuned for scatterplots with a monotone or gently curving mean, and this one is neither. Set `f` from the wiggliness you expect, and increase `iter` only when outliers are the concern.
-
-| Keyword | Type | Default | Description |
-|---|---|---|---|
-| `f` | `Real` | `2/3` | Span: fraction of points in each local window |
-| `iter` | `Int` | `3` | Number of bisquare robustifying passes |
-| `delta` | `Real` or `nothing` | `nothing` | Interpolation skip (defaults to ``0.01 \cdot \text{range}(x)``) |
-
-**Return value (`LowessFit{T}`):**
-
-| Field | Type | Description |
-|---|---|---|
-| `x` | `Vector{T}` | Sorted ``x`` |
-| `fitted` | `Vector{T}` | Smoothed ``\hat y``, sorted by ``x`` |
-| `ydata` | `Vector{T}` | Original ``y``, sorted by ``x`` |
-| `span` | `T` | Smoother span ``f`` |
-| `iter` | `Int` | Number of robustifying iterations |
-| `nobs` | `Int` | Number of observations |
-
----
-
-## Complete Example
-
-A full workflow: estimate the density of the response, fit both a local-linear regression and a robust LOWESS smoother, and compare what each recovers.
-
-```@example np
-# Density of the response variable with a Sheather-Jones bandwidth
-kd = estimate_kde(y; bw=:sj)
-report(kd)
-```
-
-```@example np
-# Local-linear regression, cross-validated bandwidth
-kr = estimate_kernel_reg(y, x; method=:ll, bw=:cv)
-report(kr)
-```
-
-```@example np
-# Robust LOWESS with a moderate span, scored against the same truth
-lf = estimate_lowess(y, x; f=0.3, iter=3)
-
-(kernel_bandwidth = round(kr.bandwidth, digits=4),
- kernel_rmse = round(sqrt(mean((kr.fitted .- sin.(kr.x)).^2)), digits=4),
- lowess_span = round(lf.span, digits=4),
- lowess_rmse = round(sqrt(mean((lf.fitted .- sin.(lf.x)).^2)), digits=4))
-```
-
-The density of ``y`` peaks at ``0.8309`` rather than at zero, the signature of a bimodal marginal: a sine wave spends most of its time near its extremes, so the unconditional distribution of ``y`` piles up near ``\pm 1`` even though ``E[y]`` is close to zero. This is why the marginal density and the conditional mean answer different questions and neither substitutes for the other. On the regression itself, the cross-validated kernel fit reaches RMSE ``0.0960`` against the true ``\sin(x)``, versus ``0.2468`` for LOWESS at a ``0.3`` span — the kernel estimator wins because CV tunes its bandwidth to the curvature while the LOWESS span was fixed by hand.
-
-```@example np
-# Bibliography for the methods a fitted object actually used
-refs(kr; format=:text)
-```
-
-`refs` prints the formatted bibliography to `stdout` and returns `nothing`, exactly as `report` does, so call it bare. Pass `format=:bibtex`, `:latex`, or `:html` for the other output styles, and `sprint(io -> refs(io, kr; format=:bibtex))` to capture the text as a `String`.
-
----
-
-## Common Pitfalls
-
-1. **Bandwidth dominates the estimate.** Too small a bandwidth produces a spiky, high-variance fit; too large oversmooths and washes out structure. Start from the data-driven default (`:silverman` for density, `:cv` for regression) and adjust deliberately.
-
-2. **The regression rule of thumb is a density bandwidth.** `bw=:rot` applies the Silverman rule to the design points ``x`` and never looks at ``y``, so it is blind to the curvature of the conditional mean. On the sine example it selects a bandwidth nearly three times the cross-validated one and nearly doubles the residual variance. Use `:cv` for regression.
-
-3. **Sheather-Jones on degenerate samples.** On flat or near-constant data the SJ pilot functional can turn non-positive, or the bracket can fail. The estimator warns and returns the Silverman bandwidth — read the warning rather than trusting the number blindly.
-
-4. **Nadaraya-Watson boundary bias.** The local-constant estimator is biased near the edges of the support. Prefer `method=:ll` (local linear), which corrects this automatically. Even so, standard errors widen sharply at the boundary — fourfold in the example above.
-
-5. **LOWESS span is a fraction, not a count.** `f` is the fraction of observations in each window (``0 < f \le 1``), not a bandwidth in ``x`` units. The default of ``2/3`` uses two-thirds of the sample per local fit, which oversmooths any mean that turns more than once.
-
-6. **Results are sorted by `x`.** `kernel_reg` and `lowess` sort the data internally; the returned `x`, `fitted`, `ydata` are in ascending-``x`` order, not the input order. Do not zip them back against the unsorted response.
-
----
+- `DimensionMismatch`: thrown by `estimate_kernel_reg` and `estimate_lowess` when `length(x) != length(y)`, or by `BSplineBasis` if `size(basis_matrix, 2) != n_interior_knots + degree + 1`.
+- `ArgumentError`: thrown for insufficient observations (`n < 2` for KDE/LOWESS/binscatter, `n < 3` for kernel regression), unknown `kernel`/`bw`/`method`/`fit`/`demean` symbols, non-positive numeric `bw`, `npoints < 2`, `degree < 0`, `iter < 0`, `n_bins < 1`, or missing `x`/`y` selectors in `view=:binscatter`.
 
 ## References
 
-- Cleveland, W. S. (1979). Robust Locally Weighted Regression and Smoothing Scatterplots.
-  *Journal of the American Statistical Association*, 74(368), 829--836. [DOI](https://doi.org/10.1080/01621459.1979.10481038)
+- [barnichon_brownlees2019](@cite)
+- [cattaneo_etal2024](@cite)
+- [cleveland1979](@cite)
+- [fan_gijbels1996](@cite)
+- [nadaraya1964](@cite)
+- [sheather_jones1991](@cite)
+- [silverman1986](@cite)
+- [watson1964](@cite)
 
-- Fan, J., & Gijbels, I. (1996). *Local Polynomial Modelling and Its Applications*. London: Chapman & Hall. ISBN 978-0-412-98321-4. [DOI](https://doi.org/10.1201/9780203748725)
-
-- Nadaraya, E. A. (1964). On Estimating Regression.
-  *Theory of Probability and Its Applications*, 9(1), 141--142. [DOI](https://doi.org/10.1137/1109020)
-
-- Sheather, S. J., & Jones, M. C. (1991). A Reliable Data-Based Bandwidth Selection Method for Kernel Density Estimation.
-  *Journal of the Royal Statistical Society, Series B*, 53(3), 683--690. [DOI](https://doi.org/10.1111/j.2517-6161.1991.tb01857.x)
-
-- Silverman, B. W. (1986). *Density Estimation for Statistics and Data Analysis*. London: Chapman & Hall. ISBN 978-0-412-24620-3. [DOI](https://doi.org/10.1201/9781315140919)
-
-- Watson, G. S. (1964). Smooth Regression Analysis.
-  *Sankhyā: The Indian Journal of Statistics, Series A*, 26(4), 359--372. (No DOI assigned.)
+**See also**: [Linear, IV & Systems Regression](@ref linear_iv_systems), [Difference-in-Differences, Event Studies & RDD](@ref causal_inference), [Local Projections](@ref local_projections), [Panel Regression Models](@ref panel_models), [Data Containers & Metadata](@ref data_containers), [Visualization](@ref visualization), [Reporting & Publication Tables](@ref reporting_tables), [API Reference](@ref api_page).

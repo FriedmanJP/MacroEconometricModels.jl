@@ -34,11 +34,9 @@ const LANDING_PAGES = Set(["index.md"])
 const GUIDE_PAGES = Set([
     "getting_started.md",
     "choosing_a_model.md",
-    "method_guide.md",
     "migration_v2.md",
     "dsge_migration_v2.md",
     "extending_blocks.md",
-    "dsge_extensibility.md",
     "notation.md",
     "bibliography.md",
     "changelog.md",
@@ -50,11 +48,8 @@ const MIGRATION_PAGES = Set(["migration_v2.md", "dsge_migration_v2.md", "changel
 const GRAMMAR_PAGES = Set(["dsl_overview.md"])
 const REFERENCE_PAGES = Set(["api.md"])
 
-# Legacy-only KWDEFAULT allowlist — NEVER consulted on rewritten v2 pages.
-const _LEGACY_KWDEFAULT_ALLOW = Set([
-    ("forecast_evaluation.md", "loss"),
-    ("io.md", "unit"),
-])
+# Legacy-only KWDEFAULT allowlist — emptied once all narrative pages are v2-rewritten.
+const _LEGACY_KWDEFAULT_ALLOW = Set{Tuple{String,String}}()
 
 function page_type(rel::String)
     startswith(rel, "api/") && return :reference

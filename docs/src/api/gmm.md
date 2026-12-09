@@ -1,6 +1,6 @@
 # [GMM & SMM API](@id api_gmm)
 
-Generalized Method of Moments and Simulated Method of Moments estimation. See [Generalized & Simulated Method of Moments](@ref gmm_page) for theory and examples.
+Generalized Method of Moments and Simulated Method of Moments estimation. See [Generalized & Simulated Method of Moments](@ref gmm_smm) for theory and examples.
 
 ## Exported Public API
 
