@@ -85,12 +85,12 @@ end
         data = randn(rng, 100, 2) .+ 3.0
         W = Matrix{Float64}(I, 2, 2)
 
-        obj = MacroEconometricModels.gmm_objective([3.0], moment_fn, data, W)
+        obj = MacroEconometricModels.gmm_objective(moment_fn, [3.0], data, W)
         @test obj >= 0.0  # Objective is non-negative
         @test obj < 1.0   # Should be close to zero at true value
 
         # At wrong parameter, objective should be larger
-        obj_wrong = MacroEconometricModels.gmm_objective([0.0], moment_fn, data, W)
+        obj_wrong = MacroEconometricModels.gmm_objective(moment_fn, [0.0], data, W)
         @test obj_wrong > obj
     end
 
@@ -257,7 +257,7 @@ end
         @test isapprox(result.theta[1], beta_true[1], atol=0.5)
     end
 
-    @testset "j_test" begin
+    @testset "test_hansen_j" begin
         rng = Random.Xoshiro(500)
         n = 500
 
@@ -278,11 +278,12 @@ end
         end
 
         result = estimate_gmm(moment_fn, [0.0], data; weighting=:two_step)
-        jt = MacroEconometricModels.j_test(result)
+        jt = MacroEconometricModels.test_hansen_j(result)
 
+        @test jt isa HansenJTestResult
         @test jt.df == 2
-        @test jt.J_stat >= 0
-        @test 0 <= jt.p_value <= 1
+        @test jt.statistic >= 0
+        @test 0 <= jt.pvalue <= 1
         @test jt.reject_05 isa Bool
 
         # Just-identified case: J-test not applicable
@@ -294,13 +295,13 @@ end
         end
         data_ji = hcat(y, X)
         result_ji = estimate_gmm(moment_fn_ji, [0.0], data_ji; weighting=:identity)
-        jt_ji = MacroEconometricModels.j_test(result_ji)
+        jt_ji = MacroEconometricModels.test_hansen_j(result_ji)
 
         @test jt_ji.df == 0
-        @test jt_ji.J_stat == 0.0
-        @test jt_ji.p_value == 1.0
+        @test jt_ji.statistic == 0.0
+        @test jt_ji.pvalue == 1.0
         @test jt_ji.reject_05 == false
-        @test haskey(jt_ji, :message)
+        @test hasproperty(jt_ji, :message)
     end
 
     @testset "gmm_summary" begin
@@ -333,7 +334,7 @@ end
         @test s.n_obs == n
         @test s.weighting == :two_step
         @test s.converged isa Bool
-        @test s.j_test isa NamedTuple
+        @test s.j_test isa HansenJTestResult
         @test isnan(s.first_stage_F)
     end
 
@@ -559,12 +560,12 @@ end
         end
 
         result = estimate_gmm(moment_fn, zeros(3), data; weighting=:two_step)
-        j = j_test(result)
-        @test j isa NamedTuple
-        @test haskey(j, :J_stat)
-        @test haskey(j, :p_value)
-        @test j.J_stat >= 0
-        @test 0 <= j.p_value <= 1
+        j = test_hansen_j(result)
+        @test j isa HansenJTestResult
+        @test hasproperty(j, :statistic)
+        @test hasproperty(j, :pvalue)
+        @test j.statistic >= 0
+        @test 0 <= j.pvalue <= 1
     end
 
     @testset "StatsAPI methods on GMMModel" begin
@@ -616,10 +617,10 @@ end
         @test r_id.J_stat >= 0 && isfinite(r_id.J_stat)
         @test isnan(r_id.J_pvalue)
 
-        jt = MacroEconometricModels.j_test(r_id)
-        @test isnan(jt.p_value)
+        jt = MacroEconometricModels.test_hansen_j(r_id)
+        @test isnan(jt.pvalue)
         @test jt.reject_05 == false
-        @test haskey(jt, :message) && occursin("identity", jt.message)
+        @test hasproperty(jt, :message) && occursin("identity", jt.message)
 
         io = IOBuffer()
         show(io, r_id)
@@ -697,23 +698,23 @@ end
                      N=1000, hetero=true, overid_k=2)
         res = estimate_gmm(moment_fn, [0.0, 0.0], hcat(dd.y, dd.X, dd.Z);
                            weighting=:two_step, hac=false)
-        jt = MacroEconometricModels.j_test(res)
+        jt = MacroEconometricModels.test_hansen_j(res)
         @test jt.df == 1
-        rej += jt.p_value < 0.05
+        rej += jt.pvalue < 0.05
     end
     @test rej / nreps <= (FAST ? 0.25 : 0.15)
 
     dd_bad = dgp_gmm(Random.Xoshiro(7); kind=:iv, beta=[1.0, 0.5],
                      N=1000, hetero=true, overid_k=2, invalid_k=1)
-    jt_bad = MacroEconometricModels.j_test(estimate_gmm(moment_fn, [0.0, 0.0],
+    jt_bad = MacroEconometricModels.test_hansen_j(estimate_gmm(moment_fn, [0.0, 0.0],
         hcat(dd_bad.y, dd_bad.X, dd_bad.Z); weighting=:two_step, hac=false))
-    @test jt_bad.p_value < 0.01
+    @test jt_bad.pvalue < 0.01
 
     # df tracks the instrument count: overid_k=4 → 5 moments − 2 params = 3.
     dd4 = dgp_gmm(Random.Xoshiro(7); kind=:iv, beta=[1.0, 0.5],
                   N=1000, hetero=true, overid_k=4)
     moment_fn5(theta, dd) = dd[:, 4:8] .* (dd[:, 1] - dd[:, 2:3] * theta)
-    jt4 = MacroEconometricModels.j_test(estimate_gmm(moment_fn5, [0.0, 0.0],
+    jt4 = MacroEconometricModels.test_hansen_j(estimate_gmm(moment_fn5, [0.0, 0.0],
         hcat(dd4.y, dd4.X, dd4.Z); weighting=:two_step, hac=false))
     @test jt4.df == 3
 end

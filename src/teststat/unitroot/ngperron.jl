@@ -36,11 +36,12 @@ result.MZt < result.critical_values[:MZt][5]
 - Ng, S., & Perron, P. (2001). Lag length selection and the construction of
   unit root tests with good size and power. Econometrica, 69(6), 1519-1554.
 """
-function ngperron_test(y::AbstractVector{T};
-                       regression::Symbol=:constant) where {T<:AbstractFloat}
+function test_ng_perron(y::AbstractVector{T};
+                        trend::Symbol=:constant) where {T<:AbstractFloat}
 
-    regression ∈ (:constant, :trend) ||
-        throw(ArgumentError("regression must be :constant or :trend"))
+    trend ∈ (:constant, :trend) ||
+        throw(ArgumentError("trend must be :constant or :trend; got :$trend"))
+    regression = trend
 
     n = length(y)
     n < 20 && throw(ArgumentError("Time series too short (n=$n), need at least 20 observations"))
@@ -122,4 +123,4 @@ function ngperron_test(y::AbstractVector{T};
     NgPerronResult(MZa, MZt, MSB, MPT, regression, cv, n)
 end
 
-ngperron_test(y::AbstractVector; kwargs...) = ngperron_test(Float64.(y); kwargs...)
+test_ng_perron(y::AbstractVector; kwargs...) = test_ng_perron(Float64.(y); kwargs...)

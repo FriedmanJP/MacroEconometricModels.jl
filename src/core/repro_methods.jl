@@ -515,7 +515,7 @@ function reproduce(::QFMLoadingConstancyTest)
 end
 
 function reproduce(::QuantileFactorPanelModel)
-    _needs_source_report("QuantileFactorPanelModel", "estimate_xtqreg_factors(pd, y, x; seed=N)")
+    _needs_source_report("QuantileFactorPanelModel", "estimate_panel_qfm(pd, y, x; seed=N)")
 end
 
 function reproduce(m::CointegratedGDFM)

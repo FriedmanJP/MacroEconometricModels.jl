@@ -307,60 +307,61 @@ export PANICResult, PesaranCIPSResult, MoonPerronResult
 export FactorBreakResult
 export FourierADFResult, FourierKPSSResult, DFGLSResult
 export LMUnitRootResult, ADF2BreakResult, GregoryHansenResult
+export ArellanoBondARTestResult, HansenJTestResult, BrantTestResult, HausmanIIAResult
 
 # Univariate unit root tests
-export adf_test, kpss_test, pp_test, za_test, ngperron_test
+export test_adf, test_kpss, test_pp, test_za, test_ng_perron
 
 # Multivariate cointegration test
-export johansen_test
+export test_johansen
 
 # Structural break tests
-export andrews_test, bai_perron_test
+export test_andrews, test_bai_perron
 
 # Panel unit root tests
-export panic_test, pesaran_cips_test, moon_perron_test, panel_unit_root_summary, PanelUnitRootSummary
+export test_panic, test_pesaran_cips, test_moon_perron, panel_unit_root_summary, PanelUnitRootSummary
 
 # First-generation panel unit root tests (EV-20, #428)
-export llc_test, ips_test, breitung_panel_test, fisher_panel_test, hadri_test
+export test_llc, test_ips, test_breitung, test_fisher_panel, test_hadri
 export LLCResult, IPSResult, BreitungPanelResult, FisherPanelResult, HadriResult
 
 # Panel cointegration tests (EV-21, #429)
-export pedroni_test, kao_test, westerlund_test, fisher_johansen_test
+export test_pedroni, test_kao, test_westerlund, test_fisher_johansen
 export PedroniResult, KaoResult, WesterlundResult, FisherJohansenResult
 # Dumitrescu-Hurlin panel Granger non-causality test (EV-24, #432)
-export dh_causality_test, DumitrescuHurlinResult
+export test_dh_causality, DumitrescuHurlinResult
 # EDF goodness-of-fit battery (EV-26, #434): KS/Lilliefors/CvM/AD/Watson
-export edf_test, EDFTestResult
+export test_edf, EDFTestResult
 # Equality-of-distribution + rank-correlation "Basic statistics" battery (EV-34, #442)
-export equality_test, cor_test, ttest, anova_test, EqualityTestResult, CorTestResult
+export test_equality, test_cor, test_t, test_anova, EqualityTestResult, CorTestResult
 
 # Factor model structural break tests
-export factor_break_test
+export test_factor_break
 
 # Extended unit root tests
-export fourier_adf_test, fourier_kpss_test, dfgls_test
-export lm_unitroot_test, adf_2break_test, gregory_hansen_test
-export sadf_test, gsadf_test, BubbleResult   # EV-30 (#438): explosive/bubble detection
+export test_fourier_adf, test_fourier_kpss, test_dfgls
+export test_lm_unitroot, test_adf_2break, test_gregory_hansen
+export test_sadf, test_gsadf, BubbleResult   # EV-30 (#438): explosive/bubble detection
 # Seasonal unit roots (HEGY) + ERS point-optimal test (EV-29, #437)
-export hegy_test, ers_test, HEGYResult, ERSResult
+export test_hegy, test_ers, HEGYResult, ERSResult
 
 # Residual-based / parameter-stability cointegration tests (EV-11, #419)
-export engle_granger_test, phillips_ouliaris_test, hansen_instability_test, park_added_test
+export test_engle_granger, test_phillips_ouliaris, test_hansen_instability, test_park_added
 export EngleGrangerResult, PhillipsOuliarisResult, HansenInstabilityResult, ParkAddedResult
 
 # Variance-ratio / random-walk tests (EV-27, #435)
-export variance_ratio_test, VarianceRatioResult
+export test_variance_ratio, VarianceRatioResult
 
 # Convenience functions
-export unit_root_summary, test_all_variables
+export unit_root_summary, test_all_variables, stationarity_summary
 
 # Model comparison tests
 export LRTestResult, LMTestResult
-export lr_test, lm_test
+export test_lr, test_lm
 
 # Granger causality tests
 export GrangerCausalityResult
-export granger_test, granger_test_all
+export test_granger, test_granger_all
 
 # VECM types
 export VECMModel, VECMForecast, VECMGrangerResult
@@ -526,7 +527,7 @@ export estimate_qvar, estimate_qfavar
 export QuantileFactorModel, QFMICResult, estimate_qfm, select_qfm_factors
 export QuantileFactorGrid, QFMSpanningResult, QFMLoadingConstancyTest
 export test_qfm_spanning, test_qfm_loading_constancy
-export QuantileFactorPanelModel, estimate_xtqreg_factors
+export QuantileFactorPanelModel, estimate_panel_qfm
 
 # =============================================================================
 # Exports - Utility Functions
@@ -563,7 +564,7 @@ export lrvar, lrcov, lrcov_oneside, varhac, optimal_bandwidth_nw94
 
 # Single-equation cointegrating regression (EV-10, #418): FMOLS/CCR/DOLS
 export estimate_cointreg, CointRegModel
-export estimate_xtcointreg, PanelCointRegModel   # EV-22 (#430): panel FMOLS/DOLS
+export estimate_panel_cointreg, PanelCointRegModel   # EV-22 (#430): panel FMOLS/DOLS
 
 # LP-IV (Stock & Watson 2018)
 export estimate_lp_iv
@@ -590,7 +591,7 @@ export estimate_doubly_robust_lp, propensity_diagnostics
 
 export estimate_gmm, gmm_objective, gmm_summary
 export optimal_weighting_matrix, identity_weighting
-export j_test, numerical_gradient
+export test_hansen_j, numerical_gradient
 export estimate_lp_gmm, lp_gmm_moments
 export linear_gmm_solve, gmm_sandwich_vcov, andrews_lu_mmsc
 export ParameterTransform, to_unconstrained, to_constrained, transform_jacobian, log_jacobian
@@ -610,7 +611,7 @@ export estimate_pvar, estimate_pvar_feols
 export check_stability
 
 # Specification tests
-export pvar_hansen_j, pvar_mmsc, select_pvar_lags, arellano_bond_ar_test
+export select_gmm_mmsc, select_pvar_lags, test_arellano_bond_ar
 
 # =============================================================================
 # Exports - Panel Regression
@@ -620,12 +621,12 @@ export pvar_hansen_j, pvar_mmsc, select_pvar_lags, arellano_bond_ar_test
 export PanelRegModel, PanelIVModel, PanelLogitModel, PanelProbitModel, PanelTestResult
 
 # Estimation
-export estimate_xtreg, estimate_xtiv, estimate_xtlogit, estimate_xtprobit
+export estimate_panel_reg, estimate_panel_iv, estimate_panel_logit, estimate_panel_probit
 export absorb_fe
 
 # Specification tests
-export hausman_test, breusch_pagan_test, f_test_fe
-export pesaran_cd_test, wooldridge_ar_test, modified_wald_test
+export test_hausman, test_breusch_pagan_lm, test_fixed_effects
+export test_pesaran_cd, test_wooldridge_ar, test_modified_wald
 
 # =============================================================================
 # Exports - Difference-in-Differences / Event Study
@@ -636,13 +637,13 @@ export DIDResult, EventStudyLP, LPDiDResult, BaconDecomposition
 export PretrendTestResult, NegativeWeightResult, HonestDiDResult
 
 # Estimation
-export estimate_did, estimate_event_study_lp, estimate_lp_did
+export estimate_did, estimate_did_event_study, estimate_did_lp
 
 # Sensitivity analysis
-export honest_did
+export sensitivity_honest_did
 
 # Diagnostics
-export bacon_decomposition, pretrend_test, negative_weight_check
+export bacon_decomposition, test_pretrend, test_negative_weights
 
 # =============================================================================
 # Exports - ARIMA Models
@@ -690,8 +691,8 @@ export SmoothTransitionSVARResult, ExternalVolatilitySVARResult
 export IdentifiabilityTestResult
 
 # Normality tests
-export jarque_bera_test, mardia_test, doornik_hansen_test
-export henze_zirkler_test, normality_test_suite
+export test_jarque_bera, test_mardia, test_doornik_hansen
+export test_henze_zirkler, normality_summary
 
 # ICA-based SVAR identification
 export identify_fastica, identify_jade, identify_sobi
@@ -744,7 +745,7 @@ export AbstractVolatilityModel
 # ARCH types and estimation
 export ARCHModel, VolatilityForecast
 export estimate_arch
-export arch_lm_test, ljung_box_squared
+export test_arch_lm, test_ljung_box_squared
 
 # GARCH types and estimation
 export GARCHModel, EGARCHModel, GJRGARCHModel
@@ -787,7 +788,7 @@ export estimate_ms, estimate_ms_ar
 # Exports — Nonparametric regression & density (EV-33, #441)
 # =============================================================================
 export KernelDensity, KernelRegression, LowessFit
-export kernel_density, kernel_reg, lowess
+export estimate_kde, estimate_kernel_reg, estimate_lowess
 
 # =============================================================================
 # Exports - Spectral Analysis & ACF/PACF
@@ -814,10 +815,10 @@ export filter_bandpass, BandpassFilterResult, transfer_function
 # Portmanteau & serial correlation tests
 export LjungBoxResult, BoxPierceResult, DurbinWatsonResult
 export FisherTestResult, BartlettWhiteNoiseResult
-export ljung_box_test, box_pierce_test, durbin_watson_test
+export test_ljung_box, test_box_pierce, test_durbin_watson
 export test_fisher, test_bartlett_white_noise
 # BDS independence test (EV-28, #436)
-export bds_test, BDSResult
+export test_bds, BDSResult
 
 # =============================================================================
 # Exports - Time Series Filters
@@ -908,7 +909,7 @@ export conley_se
 export estimate_qreg, QuantileRegModel
 export estimate_rdd, RDDResult
 export wild_cluster_bootstrap, WildClusterBootstrap
-export anderson_rubin_test, anderson_rubin_ci, AndersonRubinTest, AndersonRubinCI
+export test_anderson_rubin, anderson_rubin_ci, AndersonRubinTest, AndersonRubinCI
 
 # Penalized regression — EV-03 (#411)
 export PenalizedRegModel, estimate_ridge, estimate_lasso, estimate_elastic_net
@@ -924,7 +925,7 @@ export HeckmanModel, estimate_heckman
 
 # Count-data regression — EV-19 (#427)
 export PoissonModel, NegBinModel, DispersionTest,
-       estimate_poisson, estimate_nbreg, dispersion_test, incidence_rate_ratio
+       estimate_poisson, estimate_negbin, test_dispersion, incidence_rate_ratio
 
 # Robust regression (M / MM estimation) — EV-40 (#448)
 export RobustRegModel, estimate_robust
@@ -934,15 +935,13 @@ export estimate_sur, estimate_3sls, SURModel, ThreeSLSModel
 
 # Marginal effects, diagnostics, prediction
 export marginal_effects, odds_ratio, vif, classification_table, OddsRatio, MultinomialMarginalEffects
-export brant_test, hausman_iia
+export test_brant, test_hausman_iia
 
 # OLS residual diagnostics — EV-31 (#439)
-# Note: `breusch_pagan_test` is ALSO exported for PanelRegModel (src/preg, line ~821);
-# these are distinct methods on the same generic — do not deduplicate the symbol.
-export white_test, glejser_test, harvey_test, breusch_godfrey_test, reset_test, RegDiagnosticResult
+export test_white, test_breusch_pagan, test_glejser, test_harvey, test_breusch_godfrey, test_reset, RegDiagnosticResult
 
 # Stability & influence diagnostics — EV-32 (#440)
-export recursive_residuals, cusum_test, cusumsq_test, chow_test, influence_stats,
+export recursive_residuals, test_cusum, test_cusumsq, test_chow, influence_stats,
        StabilityResult, InfluenceStats
 
 # =============================================================================

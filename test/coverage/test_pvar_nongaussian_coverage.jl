@@ -182,7 +182,7 @@ end
 
     @testset "System GMM Hansen J-test" begin
         model = estimate_pvar(pd, 1; system_instruments=true, steps=:two_step)
-        j = pvar_hansen_j(model)
+        j = test_hansen_j(model)
         @test j isa PVARTestResult
         @test j.statistic >= 0
         @test 0 <= j.pvalue <= 1

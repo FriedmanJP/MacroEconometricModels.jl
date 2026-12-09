@@ -9,7 +9,7 @@ Andrews (1993) / Andrews-Ploberger (1994) structural break tests.
 """
 
 """
-    andrews_test(y, X; test=:supwald, trimming=0.15) -> AndrewsResult
+    test_andrews(y, X; test=:supwald, trimming=0.15) -> AndrewsResult
 
 Andrews (1993) / Andrews-Ploberger (1994) structural break test for a single
 unknown break point in a linear regression model y = X*beta + u.
@@ -34,7 +34,7 @@ full sequence of statistics across candidate break dates.
 X = hcat(ones(100), randn(100))
 y = X * [1.0, 2.0] + randn(100) * 0.5
 y[51:end] .+= X[51:end, 2] .* 3.0  # introduce break at t=50
-result = andrews_test(y, X; test=:supwald)
+result = test_andrews(y, X; test=:supwald)
 result.pvalue < 0.05  # should reject H0
 ```
 
@@ -46,7 +46,7 @@ result.pvalue < 0.05  # should reject H0
 - Hansen, B. E. (1997). Approximate asymptotic p values for structural-change
   tests. Journal of Business & Economic Statistics, 15(1), 60-67.
 """
-function andrews_test(y::AbstractVector{T}, X::AbstractMatrix{T};
+function test_andrews(y::AbstractVector{T}, X::AbstractMatrix{T};
                       test::Symbol=:supwald, trimming::Real=0.15,
                       dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
 
@@ -118,8 +118,8 @@ function andrews_test(y::AbstractVector{T}, X::AbstractMatrix{T};
 end
 
 # Float64 fallback for non-float inputs
-function andrews_test(y::AbstractVector, X::AbstractMatrix; kwargs...)
-    andrews_test(Float64.(y), Float64.(X); kwargs...)
+function test_andrews(y::AbstractVector, X::AbstractMatrix; kwargs...)
+    test_andrews(Float64.(y), Float64.(X); kwargs...)
 end
 
 # =============================================================================

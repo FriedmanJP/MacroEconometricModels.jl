@@ -103,7 +103,7 @@ end
 # =============================================================================
 
 """
-    lr_test(m1, m2) -> LRTestResult
+    test_lr(m1, m2) -> LRTestResult
 
 Likelihood ratio test for nested models.
 
@@ -124,10 +124,10 @@ degrees of freedom.
 ```julia
 ar2 = estimate_ar(y, 2; method=:mle)
 ar4 = estimate_ar(y, 4; method=:mle)
-result = lr_test(ar2, ar4)
+result = test_lr(ar2, ar4)
 ```
 """
-function lr_test(m1, m2)
+function test_lr(m1, m2)
     ll1, ll2 = loglikelihood(m1), loglikelihood(m2)
     d1, d2 = dof(m1), dof(m2)
     n1, n2 = nobs(m1), nobs(m2)
@@ -397,7 +397,7 @@ end
 # =============================================================================
 
 """
-    lm_test(m1, m2) -> LMTestResult
+    test_lm(m1, m2) -> LMTestResult
 
 Lagrange multiplier (score) test for nested models.
 
@@ -424,10 +424,10 @@ to model-family specific implementations for ARIMA, VAR, and volatility models.
 ```julia
 ar2 = estimate_ar(y, 2; method=:mle)
 ar4 = estimate_ar(y, 4; method=:mle)
-result = lm_test(ar2, ar4)
+result = test_lm(ar2, ar4)
 ```
 """
-function lm_test(m1, m2)
+function test_lm(m1, m2)
     d1, d2 = dof(m1), dof(m2)
     d1 == d2 && throw(ArgumentError("Models have the same number of parameters (dof=$d1); cannot determine nesting"))
 

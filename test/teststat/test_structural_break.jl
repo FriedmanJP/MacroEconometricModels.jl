@@ -216,7 +216,7 @@ end
         y = X * [1.0, 2.0] + randn(rng, T_obs) * 0.5
         y[51:end] .+= X[51:end, 2] .* 3.0  # break at t=50
 
-        result = andrews_test(y, X; test=:supwald, trimming=0.15)
+        result = test_andrews(y, X; test=:supwald, trimming=0.15)
         @test result isa AndrewsResult{Float64}
         @test result.test_type == :supwald
         @test result.nobs == T_obs
@@ -232,7 +232,7 @@ end
         T_obs = 200
         X = hcat(ones(T_obs), randn(rng, T_obs))
         y = X * [1.0, 2.0] + randn(rng, T_obs) * 0.5
-        result = andrews_test(y, X; test=:supwald)
+        result = test_andrews(y, X; test=:supwald)
         @test result isa AndrewsResult{Float64}
         @test result.pvalue >= 0.0
     end
@@ -242,7 +242,7 @@ end
         X = hcat(ones(T_obs), randn(rng, T_obs))
         y = X * [1.0, 2.0] + randn(rng, T_obs)
         for test_type in [:supwald, :suplr, :suplm, :expwald, :explr, :explm, :meanwald, :meanlr, :meanlm]
-            result = andrews_test(y, X; test=test_type)
+            result = test_andrews(y, X; test=test_type)
             @test result.test_type == test_type
             @test result.statistic >= 0
             @test 0.0 <= result.pvalue <= 1.0
@@ -250,12 +250,12 @@ end
     end
 
     @testset "Error handling" begin
-        @test_throws ArgumentError andrews_test(randn(Random.Xoshiro(11), 100), ones(100, 1); test=:invalid)
-        @test_throws ArgumentError andrews_test(randn(Random.Xoshiro(12), 10), ones(5, 1))
+        @test_throws ArgumentError test_andrews(randn(Random.Xoshiro(11), 100), ones(100, 1); test=:invalid)
+        @test_throws ArgumentError test_andrews(randn(Random.Xoshiro(12), 10), ones(5, 1))
     end
 
     @testset "Float64 fallback" begin
-        result = andrews_test(round.(Int, randn(Random.Xoshiro(13), 100) .* 10), round.(Int, randn(Random.Xoshiro(14), 100, 2) .* 10))
+        result = test_andrews(round.(Int, randn(Random.Xoshiro(13), 100) .* 10), round.(Int, randn(Random.Xoshiro(14), 100, 2) .* 10))
         @test result isa AndrewsResult{Float64}
     end
 end
@@ -271,7 +271,7 @@ end
         y[51:100] = X[51:100, :] * [3.0, -1.0] + randn(rng, 50) * 0.3
         y[101:150] = X[101:150, :] * [0.0, 4.0] + randn(rng, 50) * 0.3
 
-        result = bai_perron_test(y, X; max_breaks=3, trimming=0.15)
+        result = test_bai_perron(y, X; max_breaks=3, trimming=0.15)
         @test result isa BaiPerronResult{Float64}
         @test result.nobs == T_obs
         @test 1 <= result.n_breaks <= 3
@@ -286,13 +286,13 @@ end
         T_obs = 100
         X = ones(T_obs, 1)
         y = 2.0 .+ randn(rng, T_obs) * 0.5
-        result = bai_perron_test(y, X; max_breaks=3)
+        result = test_bai_perron(y, X; max_breaks=3)
         @test result isa BaiPerronResult{Float64}
         @test result.n_breaks >= 0
     end
 
     @testset "Float64 fallback" begin
-        result = bai_perron_test(round.(Int, randn(Random.Xoshiro(21), 100) .* 10), round.(Int, randn(Random.Xoshiro(22), 100, 1) .* 10))
+        result = test_bai_perron(round.(Int, randn(Random.Xoshiro(21), 100) .* 10), round.(Int, randn(Random.Xoshiro(22), 100, 1) .* 10))
         @test result isa BaiPerronResult{Float64}
     end
 
@@ -301,7 +301,7 @@ end
         T_obs = 100
         X = ones(T_obs, 1)
         y = vcat(fill(1.0, 50), fill(5.0, 50)) + randn(rng, T_obs) * 0.3
-        result = bai_perron_test(y, X; max_breaks=3, trimming=0.15)
+        result = test_bai_perron(y, X; max_breaks=3, trimming=0.15)
         @test result isa BaiPerronResult{Float64}
         @test result.n_breaks >= 1
         # Break should be near observation 50
@@ -315,15 +315,15 @@ end
         T_obs = 100
         X = ones(T_obs, 1)
         y = vcat(fill(2.0, 50), fill(4.0, 50)) + randn(rng, T_obs) * 0.5
-        result = bai_perron_test(y, X; max_breaks=3, criterion=:lwz)
+        result = test_bai_perron(y, X; max_breaks=3, criterion=:lwz)
         @test result isa BaiPerronResult{Float64}
         @test length(result.lwz_values) >= 2
     end
 
     @testset "Error handling" begin
-        @test_throws ArgumentError bai_perron_test(randn(Random.Xoshiro(23), 10), ones(10, 1))  # too short
-        @test_throws ArgumentError bai_perron_test(randn(Random.Xoshiro(24), 100), ones(50, 1))  # size mismatch
-        @test_throws ArgumentError bai_perron_test(randn(Random.Xoshiro(25), 100), ones(100, 1); criterion=:invalid)
+        @test_throws ArgumentError test_bai_perron(randn(Random.Xoshiro(23), 10), ones(10, 1))  # too short
+        @test_throws ArgumentError test_bai_perron(randn(Random.Xoshiro(24), 100), ones(50, 1))  # size mismatch
+        @test_throws ArgumentError test_bai_perron(randn(Random.Xoshiro(25), 100), ones(100, 1); criterion=:invalid)
     end
 
     @testset "Regime coefficients and SEs" begin
@@ -331,7 +331,7 @@ end
         T_obs = 120
         X = ones(T_obs, 1)
         y = vcat(fill(3.0, 60), fill(7.0, 60)) + randn(rng, T_obs) * 0.2
-        result = bai_perron_test(y, X; max_breaks=2, trimming=0.15)
+        result = test_bai_perron(y, X; max_breaks=2, trimming=0.15)
         @test result isa BaiPerronResult{Float64}
         # Each regime should have 1 coefficient (intercept only)
         for coefs in result.regime_coefs
@@ -348,7 +348,7 @@ end
         T_obs = 150
         X = ones(T_obs, 1)
         y = vcat(fill(1.0, 50), fill(4.0, 50), fill(2.0, 50)) + randn(rng, T_obs) * 0.3
-        result = bai_perron_test(y, X; max_breaks=4, trimming=0.15)
+        result = test_bai_perron(y, X; max_breaks=4, trimming=0.15)
         @test all(result.supf_stats .>= 0)
         @test all(0 .<= result.supf_pvalues .<= 1)
         if !isempty(result.sequential_stats)
@@ -362,7 +362,7 @@ end
         T_obs = 100
         X = ones(T_obs, 1)
         y = vcat(fill(2.0, 50), fill(5.0, 50)) + randn(rng, T_obs) * 0.5
-        result = bai_perron_test(y, X; max_breaks=2)
+        result = test_bai_perron(y, X; max_breaks=2)
         io = IOBuffer()
         show(io, result)
         output = String(take!(io))
@@ -376,7 +376,7 @@ end
         T_bp = 100
         X_bp = ones(T_bp, 1)
         y_bp = vcat(2.0 * ones(50), 5.0 * ones(50)) + 0.5 * randn(rng, T_bp)
-        result_bp = bai_perron_test(y_bp, X_bp; max_breaks=3)
+        result_bp = test_bai_perron(y_bp, X_bp; max_breaks=3)
         if result_bp.n_breaks > 0
             for (lo, hi) in result_bp.break_cis
                 @test lo >= 1
@@ -394,7 +394,7 @@ end
         # Panel with stable loadings
         T_obs, N = 100, 20
         X = randn(rng, T_obs, N)
-        result = factor_break_test(X, 2; method=:breitung_eickmeier)
+        result = test_factor_break(X, 2; method=:breitung_eickmeier)
         @test result isa FactorBreakResult{Float64}
         @test result.method == :breitung_eickmeier
         @test result.n_factors == 2
@@ -407,20 +407,20 @@ end
     @testset "FactorModel dispatch" begin
         X = randn(rng, 80, 15)
         fm = estimate_factors(X, 2)
-        result = factor_break_test(fm; method=:breitung_eickmeier)
+        result = test_factor_break(fm; method=:breitung_eickmeier)
         @test result isa FactorBreakResult{Float64}
     end
 
     @testset "Chen-Dolado-Gonzalo" begin
         X = randn(rng, 100, 20)
-        result = factor_break_test(X; method=:chen_dolado_gonzalo)
+        result = test_factor_break(X; method=:chen_dolado_gonzalo)
         @test result isa FactorBreakResult{Float64}
         @test result.method == :chen_dolado_gonzalo
     end
 
     @testset "Han-Inoue" begin
         X = randn(rng, 100, 20)
-        result = factor_break_test(X, 2; method=:han_inoue)
+        result = test_factor_break(X, 2; method=:han_inoue)
         @test result isa FactorBreakResult{Float64}
         @test result.method == :han_inoue
         @test result.break_date isa Int
@@ -433,20 +433,20 @@ end
 
         # Fixed default seed makes the simulated-null p-value reproducible (#605),
         # and the null controls (nsim/nboot/seed) are accepted
-        p1 = factor_break_test(X, 2; method=:han_inoue).pvalue
+        p1 = test_factor_break(X, 2; method=:han_inoue).pvalue
         @test p1 == result.pvalue
-        p_alt = factor_break_test(X, 2; method=:han_inoue,
+        p_alt = test_factor_break(X, 2; method=:han_inoue,
                                   nsim=500, nboot=999, seed=99).pvalue
         @test 0.0 < p_alt <= 1.0
     end
 
     @testset "Error handling" begin
-        @test_throws ArgumentError factor_break_test(randn(Random.Xoshiro(31), 10, 5), 2)  # too short
-        @test_throws ArgumentError factor_break_test(randn(Random.Xoshiro(32), 100, 20), 2; method=:invalid)
+        @test_throws ArgumentError test_factor_break(randn(Random.Xoshiro(31), 10, 5), 2)  # too short
+        @test_throws ArgumentError test_factor_break(randn(Random.Xoshiro(32), 100, 20), 2; method=:invalid)
     end
 
     @testset "Float64 fallback" begin
-        result = factor_break_test(round.(Int, randn(Random.Xoshiro(33), 80, 15) .* 10), 2)
+        result = test_factor_break(round.(Int, randn(Random.Xoshiro(33), 80, 15) .* 10), 2)
         @test result isa FactorBreakResult{Float64}
     end
 
@@ -484,7 +484,7 @@ end
         # Chen-Dolado-Gonzalo statistic rejected every stable panel (size 1.00), and
         # the Breitung-Eickmeier χ²(N·r) bar meant it rejected none even under a break.
         for method in (:breitung_eickmeier, :chen_dolado_gonzalo, :han_inoue)
-            n_rej = count(factor_break_test(X, 3; method=method).pvalue < 0.05
+            n_rej = count(test_factor_break(X, 3; method=method).pvalue < 0.05
                           for X in stable)
             @test n_rej <= 3
         end
@@ -492,7 +492,7 @@ end
         # Break at t = 150: the two pooled tests reject on every panel and date it
         # inside 10% of T; the regression-based CDG catches most panels.
         for method in (:breitung_eickmeier, :han_inoue)
-            results = [factor_break_test(X, 3; method=method) for X in broken]
+            results = [test_factor_break(X, 3; method=method) for X in broken]
             @test all(r -> r.pvalue < 0.05, results)
             @test all(r -> abs(r.break_date - 150) <= 30, results)
         end
@@ -504,24 +504,24 @@ end
         sparse_broken = [_break_panel(Random.Xoshiro(583_200 + s);
                                       brk=150, nb=6) for s in 1:4]
         for X in sparse_broken
-            res = factor_break_test(X, 3; method=:breitung_eickmeier)
+            res = test_factor_break(X, 3; method=:breitung_eickmeier)
             @test sort(partialsortperm(res.series_statistics, 1:6; rev=true)) == 1:6
         end
         # Both pooled tests compute the per-series statistics from the same
         # full-sample factor regression, so their diagnostics agree exactly
-        r_hi = factor_break_test(sparse_broken[1], 3; method=:han_inoue)
-        r_be = factor_break_test(sparse_broken[1], 3; method=:breitung_eickmeier)
+        r_hi = test_factor_break(sparse_broken[1], 3; method=:han_inoue)
+        r_be = test_factor_break(sparse_broken[1], 3; method=:breitung_eickmeier)
         @test r_hi.series_statistics ≈ r_be.series_statistics
         @test r_hi.series_break_dates == r_be.series_break_dates
-        cdg = [factor_break_test(X, 3; method=:chen_dolado_gonzalo) for X in broken]
+        cdg = [test_factor_break(X, 3; method=:chen_dolado_gonzalo) for X in broken]
         @test count(r -> r.pvalue < 0.05, cdg) >= 4
 
         # The pooled Breitung-Eickmeier p-value is reproducible (fixed default seed)
         # and a different simulation size / seed does not change the verdict.
-        p1 = factor_break_test(stable[1], 3; method=:breitung_eickmeier).pvalue
-        p2 = factor_break_test(stable[1], 3; method=:breitung_eickmeier).pvalue
+        p1 = test_factor_break(stable[1], 3; method=:breitung_eickmeier).pvalue
+        p2 = test_factor_break(stable[1], 3; method=:breitung_eickmeier).pvalue
         @test p1 == p2
-        p_alt = factor_break_test(stable[1], 3; method=:breitung_eickmeier,
+        p_alt = test_factor_break(stable[1], 3; method=:breitung_eickmeier,
                                   nsim=500, seed=99).pvalue
         @test (p_alt < 0.05) == (p1 < 0.05)
     end
@@ -537,7 +537,7 @@ end
         e = randn(rng, T_obs, N)
         X = F * Lambda' + e
 
-        result = panic_test(X; r=1, method=:pooled)
+        result = test_panic(X; r=1, method=:pooled)
         @test result isa PANICResult{Float64}
         @test result.n_factors == 1
         @test result.method == :pooled
@@ -550,14 +550,14 @@ end
 
     @testset "Auto factor selection" begin
         X = randn(rng, 80, 15)
-        result = panic_test(X; r=:auto)
+        result = test_panic(X; r=:auto)
         @test result isa PANICResult{Float64}
         @test result.n_factors >= 1
     end
 
     @testset "Individual method" begin
         X = randn(rng, 60, 10)
-        result = panic_test(X; r=1, method=:individual)
+        result = test_panic(X; r=1, method=:individual)
         @test result.method == :individual
         @test length(result.individual_pvalues) == 10
     end
@@ -566,14 +566,14 @@ end
         using DataFrames
         df = DataFrame(group=repeat(1:5, inner=20), time=repeat(1:20, 5), y=randn(rng, 100))
         pd = xtset(df, :group, :time)
-        result = panic_test(pd; r=1)
+        result = test_panic(pd; r=1)
         @test result isa PANICResult{Float64}
         @test result.n_units == 5
     end
 
     @testset "Error handling" begin
-        @test_throws ArgumentError panic_test(randn(Random.Xoshiro(41), 5, 2); r=1)
-        @test_throws ArgumentError panic_test(randn(Random.Xoshiro(42), 50, 3); r=0)
+        @test_throws ArgumentError test_panic(randn(Random.Xoshiro(41), 5, 2); r=1)
+        @test_throws ArgumentError test_panic(randn(Random.Xoshiro(42), 50, 3); r=0)
     end
 end
 
@@ -582,7 +582,7 @@ end
 
     @testset "Stationary panel" begin
         X = randn(rng, 50, 20)
-        result = pesaran_cips_test(X; lags=1, deterministic=:constant)
+        result = test_pesaran_cips(X; lags=1, trend=:constant)
         @test result isa PesaranCIPSResult{Float64}
         @test result.nobs == 50
         @test result.n_units == 20
@@ -593,14 +593,14 @@ end
     @testset "Deterministic variants" begin
         X = randn(rng, 50, 10)
         for det in [:none, :constant, :trend]
-            result = pesaran_cips_test(X; lags=1, deterministic=det)
+            result = test_pesaran_cips(X; lags=1, trend=det)
             @test result.deterministic == det
         end
     end
 
     @testset "Error handling" begin
-        @test_throws ArgumentError pesaran_cips_test(randn(Random.Xoshiro(51), 5, 2); lags=1)
-        @test_throws ArgumentError pesaran_cips_test(randn(Random.Xoshiro(52), 50, 3); deterministic=:invalid)
+        @test_throws ArgumentError test_pesaran_cips(randn(Random.Xoshiro(51), 5, 2); lags=1)
+        @test_throws ArgumentError test_pesaran_cips(randn(Random.Xoshiro(52), 50, 3); trend=:invalid)
     end
 end
 
@@ -609,7 +609,7 @@ end
 
     @testset "Basic test" begin
         X = randn(rng, 80, 15)
-        result = moon_perron_test(X; r=1)
+        result = test_moon_perron(X; r=1)
         @test result isa MoonPerronResult{Float64}
         @test result.n_factors == 1
         @test result.nobs == 80
@@ -620,12 +620,12 @@ end
 
     @testset "Auto factor selection" begin
         X = randn(rng, 60, 10)
-        result = moon_perron_test(X; r=:auto)
+        result = test_moon_perron(X; r=:auto)
         @test result isa MoonPerronResult{Float64}
     end
 
     @testset "Error handling" begin
-        @test_throws ArgumentError moon_perron_test(randn(Random.Xoshiro(61), 5, 2); r=1)
+        @test_throws ArgumentError test_moon_perron(randn(Random.Xoshiro(61), 5, 2); r=1)
     end
 end
 
@@ -668,13 +668,13 @@ end
         @test isnan(MEM._baiperron_pvalue(9.0, 4, 1, 0.25, :supf))
     end
 
-    @testset "bai_perron_test threads q = k" begin
+    @testset "test_bai_perron threads q = k" begin
         rng = Random.Xoshiro(18501)
         n = 200
         x = randn(rng, n)
         y = vcat(0.5 .+ 0.3 .* x[1:100], 2.5 .+ 0.3 .* x[101:200]) .+ 0.4 .* randn(rng, n)
         X = hcat(ones(n), x)   # k = q = 2
-        r = bai_perron_test(y, X; max_breaks=3)
+        r = test_bai_perron(y, X; max_breaks=3)
         # p-value of supF(1) equals the q=2 table lookup
         @test r.supf_pvalues[1] ≈
               MEM._baiperron_pvalue(r.supf_stats[1], 1, 2, 0.15, :supf) atol = 1e-12
@@ -682,6 +682,6 @@ end
 
         # q = k is genuinely threaded: 11 regressors exceed the tabulated range
         X11 = hcat(ones(n), randn(rng, n, 10))
-        @test_throws ArgumentError bai_perron_test(y, X11; max_breaks=1)
+        @test_throws ArgumentError test_bai_perron(y, X11; max_breaks=1)
     end
 end

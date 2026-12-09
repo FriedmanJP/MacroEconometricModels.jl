@@ -435,13 +435,14 @@ using LinearAlgebra, Statistics, Random, Distributions
         y, X = generate_mlogit_data(rng, n, beta_true)
 
         m = estimate_mlogit(y, X; varnames=["const", "x1", "x2"])
-        ht = hausman_iia(m; omit_category=4)
+        ht = test_hausman_iia(m; omit_category=4)
 
         # Check structure
-        @test haskey(ht, :statistic)
-        @test haskey(ht, :pvalue)
-        @test haskey(ht, :df)
-        @test haskey(ht, :omitted_category)
+        @test ht isa HausmanIIAResult
+        @test hasproperty(ht, :statistic)
+        @test hasproperty(ht, :pvalue)
+        @test hasproperty(ht, :df)
+        @test hasproperty(ht, :omitted_category)
 
         # Types
         @test ht.statistic isa Float64
@@ -472,17 +473,17 @@ using LinearAlgebra, Statistics, Random, Distributions
         m = estimate_mlogit(y, X; varnames=["const", "x1", "x2"])
 
         # Omit different categories
-        ht2 = hausman_iia(m; omit_category=2)
+        ht2 = test_hausman_iia(m; omit_category=2)
         @test ht2.statistic >= 0
         @test 0 <= ht2.pvalue <= 1
 
-        ht4 = hausman_iia(m; omit_category=4)
+        ht4 = test_hausman_iia(m; omit_category=4)
         @test ht4.statistic >= 0
         @test 0 <= ht4.pvalue <= 1
 
         # Invalid omit_category
-        @test_throws ArgumentError hausman_iia(m; omit_category=0)
-        @test_throws ArgumentError hausman_iia(m; omit_category=5)
+        @test_throws ArgumentError test_hausman_iia(m; omit_category=0)
+        @test_throws ArgumentError test_hausman_iia(m; omit_category=5)
     end
 
     # =========================================================================

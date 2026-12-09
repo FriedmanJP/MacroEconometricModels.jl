@@ -738,31 +738,57 @@ end
 # =============================================================================
 
 """
-    hausman_iia(m::MultinomialLogitModel{T}; omit_category::Int) -> NamedTuple
+    HausmanIIAResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
 
-Hausman-McFadden test of the Independence of Irrelevant Alternatives (IIA)
+Hausman–McFadden (1984) IIA test result for a [`MultinomialLogitModel`](@ref).
+
+# Fields
+- `statistic::T` — Hausman χ² test statistic
+- `pvalue::T` — χ²(df) p-value
+- `df::Int` — degrees of freedom
+- `omitted_category::Any` — category omitted in the restricted model
+"""
+struct HausmanIIAResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
+    statistic::T
+    pvalue::T
+    df::Int
+    omitted_category::Any
+end
+
+StatsAPI.pvalue(r::HausmanIIAResult) = r.pvalue
+
+function Base.show(io::IO, r::HausmanIIAResult{T}) where {T}
+    rows = Any[
+        "Chi-squared"      _fmt(r.statistic)
+        "p-value"          _format_pvalue(r.pvalue)
+        "df"               string(r.df)
+        "Omitted category" string(r.omitted_category)
+    ]
+    _pretty_table(io, rows; title="Hausman-McFadden IIA Test",
+                  column_labels=["Statistic", "Value"], alignment=[:l, :r])
+end
+
+report(r::HausmanIIAResult) = show(stdout, r)
+report(io::IO, r::HausmanIIAResult) = show(io, r)
+
+"""
+    test_hausman_iia(m::MultinomialLogitModel{T}; omit_category::Int) -> HausmanIIAResult{T}
+
+Hausman–McFadden test of the Independence of Irrelevant Alternatives (IIA)
 assumption for a multinomial logit model.
-
-Re-estimates the model excluding observations where y = omit_category,
-then compares coefficients for the remaining categories with the full model
-using a Hausman-type statistic.
 
 # Arguments
 - `m::MultinomialLogitModel{T}` -- estimated full multinomial logit model
-- `omit_category::Int` -- category to omit (1-based index into m.categories)
+- `omit_category::Int` -- category to omit (1-based index into `m.categories`)
 
 # Returns
-Named tuple with fields:
-- `statistic::T` -- Hausman test statistic
-- `pvalue::T` -- p-value (chi-squared)
-- `df::Int` -- degrees of freedom
-- `omitted_category` -- the omitted category label
+[`HausmanIIAResult`](@ref) (`<: StatsAPI.HypothesisTest`).
 
 # References
 - Hausman, J. & McFadden, D. (1984). Specification Tests for the Multinomial
   Logit Model. *Econometrica* 52(5), 1219-1240.
 """
-function hausman_iia(m::MultinomialLogitModel{T}; omit_category::Int) where {T<:AbstractFloat}
+function test_hausman_iia(m::MultinomialLogitModel{T}; omit_category::Int) where {T<:AbstractFloat}
     J = size(m.fitted, 2)
     K = size(m.X, 2)
 
@@ -896,6 +922,5 @@ function hausman_iia(m::MultinomialLogitModel{T}; omit_category::Int) where {T<:
     df_val = n_params
     pval = T(1 - cdf(Chisq(df_val), stat))
 
-    (statistic=stat, pvalue=pval, df=df_val,
-     omitted_category=m.categories[omit_category])
+    HausmanIIAResult{T}(stat, pval, df_val, m.categories[omit_category])
 end

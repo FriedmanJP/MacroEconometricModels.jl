@@ -134,21 +134,30 @@ res.pvalues                 # asymptotic (Gt, Ga, Pt, Pa)
 # References
 - Westerlund (2007), OBES 69(6); Persyn & Westerlund (2008), Stata Journal 8(2).
 """
-function westerlund_test(pd::PanelData{TT}, y::Symbol, xs::Symbol...;
+function test_westerlund(pd::PanelData{TT}, y::Union{Symbol,AbstractString},
+                         xs::Union{Symbol,AbstractString}...;
                          trend::Symbol=:constant,
-                         lags::Int=1, leads::Int=0, lrwindow::Int=2,
-                         bootstrap::Int=0,
+                         lags::Int=1, leads::Int=0, bandwidth::Int=2,
+                         n_boot::Int=0,
                          seed::Union{Integer,Nothing}=nothing,
-                         rng::Union{Random.AbstractRNG,Nothing}=nothing) where {TT}
+                         rng::Random.AbstractRNG=Random.default_rng()) where {TT}
     trend in (:none, :constant, :trend) || throw(ArgumentError(
         "trend must be :none, :constant, or :trend, got :$trend"))
-    isempty(xs) && throw(ArgumentError("westerlund_test needs at least one regressor"))
+    isempty(xs) && throw(ArgumentError("test_westerlund needs at least one regressor"))
     length(xs) <= 6 || throw(ArgumentError("Westerlund test supports at most 6 regressors"))
-    eff_seed = seed !== nothing ? Int(seed) : (rng !== nothing ? Int(rand(rng, UInt32)) : 20240716)
+    lags >= 0 || throw(ArgumentError("lags must be ≥ 0, got $lags"))
+    leads >= 0 || throw(ArgumentError("leads must be ≥ 0, got $leads"))
+    bandwidth >= 0 || throw(ArgumentError("bandwidth must be ≥ 0, got $bandwidth"))
+    n_boot >= 0 || throw(ArgumentError("n_boot must be ≥ 0, got $n_boot"))
+    eff_rng = _resolve_repro_rng(rng, seed)
+    eff_seed = seed !== nothing ? Int(seed) : Int(rand(eff_rng, UInt32))
     T = float(TT)
     Y, X = _panel_coint_data(pd, y, xs)
-    return _westerlund_core(Y, X, trend, lags, leads, lrwindow, bootstrap, eff_seed)
+    return _westerlund_core(Y, X, trend, lags, leads, bandwidth, n_boot, eff_seed)
 end
+
+test_westerlund(pd::PanelData, y::Union{Symbol,AbstractString}, xs::AbstractVector; kwargs...) =
+    test_westerlund(pd, y, xs...; kwargs...)
 
 function _westerlund_core(Y::Matrix{T}, X::Array{T,3}, trend::Symbol,
                           p::Int, q::Int, lrwindow::Int,

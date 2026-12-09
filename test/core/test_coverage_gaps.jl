@@ -31,80 +31,80 @@ using LinearAlgebra
     y_unit_root = cumsum(randn(rng, 200))
 
     @testset "ADF StatsAPI" begin
-        r = adf_test(y_stationary)
+        r = test_adf(y_stationary)
         @test StatsAPI.nobs(r) == r.nobs
         @test StatsAPI.nobs(r) > 0
         @test StatsAPI.pvalue(r) == r.pvalue
         @test 0.0 <= StatsAPI.pvalue(r) <= 1.0
 
-        # dof with :constant regression
-        r_const = adf_test(y_stationary; regression=:constant)
+        # dof with :constant trend
+        r_const = test_adf(y_stationary; trend=:constant)
         d = StatsAPI.dof(r_const)
         @test d == r_const.lags + 2
 
-        # dof with :none regression
-        r_none = adf_test(y_stationary; regression=:none)
+        # dof with :none trend
+        r_none = test_adf(y_stationary; trend=:none)
         d_none = StatsAPI.dof(r_none)
         @test d_none == r_none.lags + 1
 
-        # dof with :trend regression
-        r_trend = adf_test(y_stationary; regression=:trend)
+        # dof with :trend trend
+        r_trend = test_adf(y_stationary; trend=:trend)
         d_trend = StatsAPI.dof(r_trend)
         @test d_trend == r_trend.lags + 3
     end
 
     @testset "KPSS StatsAPI" begin
-        r = kpss_test(y_stationary)
+        r = test_kpss(y_stationary)
         @test StatsAPI.nobs(r) > 0
         @test StatsAPI.pvalue(r) == r.pvalue
 
         # dof with :constant
-        r_const = kpss_test(y_stationary; regression=:constant)
+        r_const = test_kpss(y_stationary; trend=:constant)
         @test StatsAPI.dof(r_const) == 1
 
         # dof with :trend
-        r_trend = kpss_test(y_stationary; regression=:trend)
+        r_trend = test_kpss(y_stationary; trend=:trend)
         @test StatsAPI.dof(r_trend) == 2
     end
 
     @testset "PP StatsAPI" begin
-        r = pp_test(y_stationary)
+        r = test_pp(y_stationary)
         @test StatsAPI.nobs(r) > 0
         @test StatsAPI.pvalue(r) == r.pvalue
 
         # dof with :constant
-        r_const = pp_test(y_stationary; regression=:constant)
+        r_const = test_pp(y_stationary; trend=:constant)
         @test StatsAPI.dof(r_const) == 2
 
         # dof with :none
-        r_none = pp_test(y_stationary; regression=:none)
+        r_none = test_pp(y_stationary; trend=:none)
         @test StatsAPI.dof(r_none) == 1
 
         # dof with :trend
-        r_trend = pp_test(y_stationary; regression=:trend)
+        r_trend = test_pp(y_stationary; trend=:trend)
         @test StatsAPI.dof(r_trend) == 3
     end
 
     @testset "ZA StatsAPI" begin
-        r = za_test(y_unit_root)
+        r = test_za(y_unit_root)
         @test StatsAPI.nobs(r) > 0
         @test StatsAPI.pvalue(r) == r.pvalue
 
         # dof with :constant
-        r_const = za_test(y_unit_root; regression=:constant)
+        r_const = test_za(y_unit_root; trend=:constant)
         @test StatsAPI.dof(r_const) == r_const.lags + 4
 
         # dof with :trend
-        r_trend = za_test(y_unit_root; regression=:trend)
+        r_trend = test_za(y_unit_root; trend=:trend)
         @test StatsAPI.dof(r_trend) == r_trend.lags + 4
 
         # dof with :both
-        r_both = za_test(y_unit_root; regression=:both)
+        r_both = test_za(y_unit_root; trend=:both)
         @test StatsAPI.dof(r_both) == r_both.lags + 5
     end
 
     @testset "NgPerron StatsAPI" begin
-        r = ngperron_test(y_stationary)
+        r = test_ng_perron(y_stationary)
         @test StatsAPI.nobs(r) > 0
 
         # pvalue calls _ngperron_pvalue
@@ -112,18 +112,18 @@ using LinearAlgebra
         @test 0.0 <= p <= 1.0
 
         # dof with :constant
-        r_const = ngperron_test(y_stationary; regression=:constant)
+        r_const = test_ng_perron(y_stationary; trend=:constant)
         @test StatsAPI.dof(r_const) == 1
 
         # dof with :trend
-        r_trend = ngperron_test(y_stationary; regression=:trend)
+        r_trend = test_ng_perron(y_stationary; trend=:trend)
         @test StatsAPI.dof(r_trend) == 2
     end
 
     @testset "Johansen StatsAPI" begin
         # Rank-1 cointegrated truth (DGP-02 #791) — not I(0) white noise.
         Y = dgp_vecm(rng; T=200).Y
-        r = johansen_test(Y, 2)
+        r = test_johansen(Y, 2)
         @test StatsAPI.nobs(r) > 0
         @test StatsAPI.dof(r) == 2  # r.lags
 
@@ -211,7 +211,7 @@ end
     )
 
     @test length(results) == 10
-    @test n_draws== 10
+    @test n_samples == 10
 end
 
 # =============================================================================

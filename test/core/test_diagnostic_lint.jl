@@ -185,9 +185,9 @@ const _DIAG_TRADEMARK_RE = r"\bStata\b(?!\s+Journal)|\bEViews\b|\bMATLAB\b|\bGre
         px1 = randn(rng, np); px2 = randn(rng, np)
         py = 0.5 .* ids .+ 1.2 .* px1 .- 0.8 .* px2 .+ 0.2 .* randn(rng, np)
         pd_col = xtset(DataFrame(id=ids, t=ts, y=py, x1=px1, x2=px2, x3=px1 .+ px2), :id, :t)
-        m_fe = @test_logs (:info, r"Note: .* omitted due to collinearity") estimate_xtreg(pd_col, :y, [:x1, :x2, :x3]; model=:fe)
+        m_fe = @test_logs (:info, r"Note: .* omitted due to collinearity") estimate_panel_reg(pd_col, :y, [:x1, :x2, :x3]; model=:fe)
         @test m_fe.omitted == [false, false, true]
-        @test_throws SingularSystemError estimate_xtreg(pd_col, :y, [:x1, :x2, :x3]; model=:fe, collinearity=:error)
+        @test_throws SingularSystemError estimate_panel_reg(pd_col, :y, [:x1, :x2, :x3]; model=:fe, collinearity=:error)
 
         tr_col = [ids[i] <= 5 ? 4.0 : 0.0 for i in 1:np]
         pd_did = xtset(DataFrame(id=ids, t=ts, y=py, tr=tr_col, tr_dup=2.0 .* tr_col), :id, :t)
@@ -203,9 +203,9 @@ const _DIAG_TRADEMARK_RE = r"\bStata\b(?!\s+Journal)|\bEViews\b|\bMATLAB\b|\bGre
 
         # 5. Constant-series unit-root DataValidationError
         cvec = ones(60)
-        @test_throws DataValidationError adf_test(cvec)
-        @test_throws DataValidationError pp_test(cvec)
-        @test_throws DataValidationError kpss_test(cvec)
+        @test_throws DataValidationError test_adf(cvec)
+        @test_throws DataValidationError test_pp(cvec)
+        @test_throws DataValidationError test_kpss(cvec)
 
         # 6. Recoverable draw classifier & concrete MacroModelError subtypes
         rde = _DIAG_MEM._is_recoverable_draw_error

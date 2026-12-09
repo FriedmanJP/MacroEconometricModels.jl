@@ -15,12 +15,12 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, StatsAPI
     Y = hcat(y, x)
 
     # model=:C fit computed once and shared (deterministic estimator)
-    gh_C = gregory_hansen_test(Y; model=:C)
+    gh_C = test_gregory_hansen(Y; trend=:const)
 
     @testset "Model C (level shift)" begin
         result = gh_C
         @test result isa GregoryHansenResult
-        @test result.model == :C
+        @test result.model == :const
         @test result.adf_break > 0
         # T159: signs only — the DGP has a SLOPE change, so level-shift-only :C is
         # misspecified and correctly fails to reject (−3.56 vs CV −4.61). :CS below
@@ -35,9 +35,9 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, StatsAPI
     end
 
     @testset "Model CS (regime shift)" begin
-        result = gregory_hansen_test(Y; model=:CS)
+        result = test_gregory_hansen(Y; trend=:regime_shift)
         @test result isa GregoryHansenResult
-        @test result.model == :CS
+        @test result.model == :regime_shift
         # T159: :CS matches the DGP (regime shift) ⇒ decisive rejection (ADF −11.3
         # vs CV −4.95; Za −178 vs CV −47) and all three break searches land within
         # ±10 of the true t=100 (observed 96/101/100; a broken search lands at the
@@ -51,22 +51,22 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, StatsAPI
     end
 
     @testset "Model CT (level + trend)" begin
-        result = gregory_hansen_test(Y; model=:CT)
+        result = test_gregory_hansen(Y; trend=:const_trend)
         @test result isa GregoryHansenResult
-        @test result.model == :CT
+        @test result.model == :const_trend
         # T159: sign pin only — :CT (no slope change) also misses the DGP's regime
         # shift and correctly fails to reject (−4.08 vs CV −4.99).
         @test isfinite(result.adf_statistic) && result.adf_statistic < 0
     end
 
     @testset "Fixed lags" begin
-        result = gregory_hansen_test(Y; model=:C, lags=2)
+        result = test_gregory_hansen(Y; trend=:const, lags=2)
         @test result isa GregoryHansenResult
         @test isfinite(result.adf_statistic) && result.adf_statistic < 0   # T159: sign pin (−2.68)
     end
 
     @testset "BIC lag selection" begin
-        result = gregory_hansen_test(Y; model=:C, lags=:bic)
+        result = test_gregory_hansen(Y; trend=:const, lags=:bic)
         @test result isa GregoryHansenResult
         @test isfinite(result.adf_statistic) && result.adf_statistic < 0   # T159: sign pin (−3.56)
     end
@@ -74,7 +74,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, StatsAPI
     @testset "Multiple regressors" begin
         x2 = cumsum(randn(rng, T_gh))
         Y3 = hcat(y, x, x2)
-        result = gregory_hansen_test(Y3; model=:C)
+        result = test_gregory_hansen(Y3; trend=:const)
         @test result isa GregoryHansenResult
         @test result.n_regressors == 2
     end
@@ -88,7 +88,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, StatsAPI
 
     @testset "Non-Float64 input" begin
         Y_int = hcat(round.(Int, y), round.(Int, x))
-        result = gregory_hansen_test(Y_int)
+        result = test_gregory_hansen(Y_int)
         @test result isa GregoryHansenResult{Float64}
     end
 
@@ -101,10 +101,10 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, StatsAPI
     end
 
     @testset "Error handling" begin
-        @test_throws ArgumentError gregory_hansen_test(randn(rng, 50, 1))
-        @test_throws ArgumentError gregory_hansen_test(Y; model=:invalid)
-        @test_throws ArgumentError gregory_hansen_test(randn(rng, 30, 2))
-        @test_throws DataValidationError gregory_hansen_test(ones(100, 2))
-        @test_throws DataValidationError gregory_hansen_test(hcat(y[1:100], ones(100)))
+        @test_throws ArgumentError test_gregory_hansen(randn(rng, 50, 1))
+        @test_throws ArgumentError test_gregory_hansen(Y; trend=:invalid)
+        @test_throws ArgumentError test_gregory_hansen(randn(rng, 30, 2))
+        @test_throws DataValidationError test_gregory_hansen(ones(100, 2))
+        @test_throws DataValidationError test_gregory_hansen(hcat(y[1:100], ones(100)))
     end
 end

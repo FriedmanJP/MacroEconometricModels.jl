@@ -97,7 +97,7 @@ function _v2_did_panel(; n_units=36, n_periods=16, seed=780)
     df = DataFrame(id=id, t=t, y=y, treat_time=treat_time, cohort=cohort)
     xtset(df, :id, :t; cohort=:cohort, frequency=Quarterly)
 end
-es = estimate_event_study_lp(_v2_did_panel(), :y, :treat_time, 3; leads=2, lags=1)
+es = estimate_did_event_study(_v2_did_panel(), :y, :treat_time; horizon=3, leads=2, lags=1)
 save_model(es, joinpath(_DIR, "did_event_study.jld2"))
 
 # ── OPP result ───────────────────────────────────────────────────────────────
@@ -114,8 +114,8 @@ opp_pt = opp(fc, ce, loss)
 save_model(opp_pt, joinpath(_DIR, "opp.jld2"))
 
 # ── teststat bundle ──────────────────────────────────────────────────────────
-adf = adf_test(ya; lags=1)
-kpss = kpss_test(ya)
+adf = test_adf(ya; lags=1)
+kpss = test_kpss(ya)
 save_model(Dict("adf" => adf, "kpss" => kpss), joinpath(_DIR, "teststat.jld2");
            note="v2 teststat")
 

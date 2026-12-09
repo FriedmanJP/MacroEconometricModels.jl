@@ -203,7 +203,7 @@ function _adf_pvalue(cyc::Vector{T}) where {T<:AbstractFloat}
     n < 5 && return one(T)  # too short to test
     lag_count = floor(Int, (n - 1)^(1//3))
     try
-        result = adf_test(cyc; regression=:trend, lags=lag_count)
+        result = test_adf(cyc; trend=:trend, lags=lag_count)
         return T(result.pvalue)
     catch
         return one(T)  # if test fails, assume non-stationary

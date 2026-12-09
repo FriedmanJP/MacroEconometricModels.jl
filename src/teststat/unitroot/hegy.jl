@@ -159,15 +159,16 @@ have refinement not implemented here).
 - Beaulieu, J. J., & Miron, J. A. (1993). Seasonal unit roots in aggregate U.S.
   data. Journal of Econometrics, 55(1-2), 305-328.
 """
-function hegy_test(y::AbstractVector{T};
+function test_hegy(y::AbstractVector{T};
                    frequency::Int=4,
-                   deterministic::Symbol=:const_trend_seas,
+                   trend::Symbol=:const_trend_seas,
                    lags::Union{Int,Symbol}=:auto) where {T<:AbstractFloat}
     frequency ∈ (4, 12) ||
         throw(ArgumentError("frequency must be 4 (quarterly) or 12 (monthly), got $frequency"))
-    deterministic ∈ (:none, :const, :const_seas, :const_trend, :const_trend_seas) ||
-        throw(ArgumentError("deterministic must be :none, :const, :const_seas, " *
-                            ":const_trend, or :const_trend_seas"))
+    trend ∈ (:none, :constant, :const_seas, :const_trend, :const_trend_seas) ||
+        throw(ArgumentError("trend must be :none, :constant, :const_seas, " *
+                            ":const_trend, or :const_trend_seas; got :$trend"))
+    deterministic = trend === :constant ? :const : trend
     s = frequency
     n = length(y)
     n < 3 * s + 5 &&
@@ -290,4 +291,4 @@ function hegy_test(y::AbstractVector{T};
                       pair_freqs, pair_F, pf_cv, F_seasonal, F_all, f.nrow)
 end
 
-hegy_test(y::AbstractVector; kwargs...) = hegy_test(Float64.(y); kwargs...)
+test_hegy(y::AbstractVector; kwargs...) = test_hegy(Float64.(y); kwargs...)

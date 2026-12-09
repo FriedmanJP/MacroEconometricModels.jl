@@ -6,7 +6,7 @@
 
 """
 Rank-correlation / association tests (EV-34, #442): Pearson, Spearman, and
-Kendall τ_a / τ_b, exposed through `cor_test(x, y; method=...)`.
+Kendall τ_a / τ_b, exposed through `test_cor(x, y; method=...)`.
 
 - **Pearson**: `r`, `t = r√((n−2)/(1−r²)) ~ t(n−2)`, two-sided; Fisher-z confidence
   interval `tanh(atanh(r) ± z_{α/2}/√(n−3))`.
@@ -150,7 +150,7 @@ end
 # =============================================================================
 
 """
-    cor_test(x, y; method=:pearson, alpha=0.05, conf_level=nothing) -> CorTestResult
+    test_cor(x, y; method=:pearson, alpha=0.05, conf_level=nothing) -> CorTestResult
 
 Test the null of no association (`H₀: coefficient = 0`) between paired series `x`
 and `y`. `method` ∈ {`:pearson`, `:spearman`, `:kendall`}.
@@ -167,11 +167,11 @@ by-group equality battery.
 
 # Examples
 ```julia
-cor_test(x, y; method=:pearson)
-cor_test(x, y; method=:kendall)   # reports τ_b
+test_cor(x, y; method=:pearson)
+test_cor(x, y; method=:kendall)   # reports τ_b
 ```
 """
-function cor_test(x::AbstractVector{<:Real}, y::AbstractVector{<:Real};
+function test_cor(x::AbstractVector{<:Real}, y::AbstractVector{<:Real};
                   method::Symbol=:pearson, alpha::Real=0.05,
                   conf_level::Union{Nothing,Real}=nothing)
     length(x) == length(y) || throw(ArgumentError("x and y must have equal length"))

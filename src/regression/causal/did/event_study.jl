@@ -48,13 +48,20 @@ and time-only FE. Already-treated observations are excluded from the sample.
 - Jordà, Ò. (2005). *AER* 95(1), 161-182.
 - Acemoglu, D. et al. (2019). *JPE* 127(1), 47-100.
 """
-function estimate_event_study_lp(pd::PanelData{T}, outcome::Union{String,Symbol},
-                                 treatment::Union{String,Symbol}, H::Int;
-                                 leads::Int=3, lags::Int=4,
-                                 covariates::Vector{String}=String[],
-                                 cluster::Symbol=:unit,
-                                 conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
+function estimate_did_event_study(pd::PanelData{T}, outcome::Union{String,Symbol},
+                                  treatment::Union{String,Symbol};
+                                  horizon::Int=5,
+                                  leads::Int=3, lags::Int=4,
+                                  covariates::AbstractVector=String[],
+                                  cluster::Symbol=:unit,
+                                  conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
     _validate_conf_level(conf_level)
+    horizon >= 0 || throw(ArgumentError("horizon must be non-negative, got $horizon"))
+    leads >= 0 || throw(ArgumentError("leads must be non-negative, got $leads"))
+    lags >= 0 || throw(ArgumentError("lags must be non-negative, got $lags"))
+    cluster in (:unit, :time, :twoway) ||
+        throw(ArgumentError("cluster must be :unit, :time, or :twoway, got :$cluster"))
+    H = horizon
     outcome_col = _resolve_varindex(pd, outcome)
     treat_col = _resolve_varindex(pd, treatment)
     cov_cols = [_resolve_varindex(pd, c) for c in covariates]

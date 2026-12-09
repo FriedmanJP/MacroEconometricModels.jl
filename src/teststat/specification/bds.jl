@@ -198,9 +198,9 @@ end
 # =============================================================================
 
 """
-    bds_test(y::AbstractVector; m=2:6, eps_frac=0.7, bootstrap=0, seed=1234) -> BDSResult
-    bds_test(model::AbstractARIMAModel; kwargs...)      # tests model residuals
-    bds_test(model::AbstractVolatilityModel; kwargs...) # tests standardized residuals
+    test_bds(y::AbstractVector; m=2:6, eps_frac=0.7, n_boot=0, seed=nothing, rng=Random.default_rng()) -> BDSResult
+    test_bds(model::AbstractARIMAModel; kwargs...)      # tests model residuals
+    test_bds(model::AbstractVolatilityModel; kwargs...) # tests standardized residuals
 
 Brock-Dechert-Scheinkman-LeBaron test for iid/independence of a series.
 
@@ -220,14 +220,15 @@ reported per `(m, ε)` cell. Large `|w_m|` rejects iid.
 - `eps_frac`: threshold multiplier(s) of the sample sd; `ε = eps_frac · std(y)`.
   Pass a `Real` (default `0.7`) or a vector (e.g. `[0.5, 1.0, 1.5, 2.0]`) for a
   multi-`ε` table.
-- `bootstrap`: number of permutation replications for an iid-null p-value
+- `n_boot`: number of permutation replications for an iid-null p-value
   (default `0` = asymptotic only; use `≥ 500` when requested). Each replication
   permutes `y` (destroying dependence under H₀) and recomputes `w_m`; the
   bootstrap p-value is the fraction of `|w*| ≥ |w_obs|`.
-- `seed`: RNG seed for the permutation bootstrap.
+- `seed`: optional integer seed for the permutation bootstrap.
+- `rng`: random number generator (default `Random.default_rng()`).
 
 A small-sample warning is emitted when `T < 200` (the asymptotic N(0,1) is then
-unreliable — prefer `bootstrap`).
+unreliable — prefer `n_boot`).
 
 # Model dispatches
 For `AbstractARIMAModel` the raw residuals are tested. For volatility models
@@ -237,24 +238,25 @@ model already removed.
 
 # Example
 ```julia
-r = bds_test(randn(500))
-r = bds_test(estimate_garch(returns, 1, 1))   # post-GARCH adequacy check
+r = test_bds(randn(500))
+r = test_bds(estimate_garch(returns, 1, 1))   # post-GARCH adequacy check
 ```
 
 # References
 - Brock, Dechert, Scheinkman & LeBaron (1996), Econometric Reviews 15(3).
 - Brock, Hsieh & LeBaron (1991), Nonlinear Dynamics, Chaos, and Instability.
 """
-function bds_test(y::AbstractVector{<:Real};
+function test_bds(y::AbstractVector{<:Real};
                   m=2:6, eps_frac::Union{Real,AbstractVector{<:Real}}=0.7,
-                  bootstrap::Int=0,
+                  n_boot::Int=0,
                   seed::Union{Integer,Nothing}=nothing,
-                  rng::Union{Random.AbstractRNG,Nothing}=nothing)
-    eff_seed = seed !== nothing ? Int(seed) : (rng !== nothing ? Int(rand(rng, UInt32)) : 1234)
+                  rng::AbstractRNG=Random.default_rng())
+    _rng = _resolve_repro_rng(rng, seed)
+    stored_seed = seed !== nothing ? Int(seed) : 0
     yv = float.(collect(y))
     T = eltype(yv)
     n = length(yv)
-    bootstrap >= 0 || throw(ArgumentError("bootstrap must be ≥ 0, got $bootstrap"))
+    n_boot >= 0 || throw(ArgumentError("n_boot must be ≥ 0, got $n_boot"))
 
     ms = collect(Int, m)
     ms = sort(unique(filter(mm -> mm >= 1, ms)))
@@ -276,25 +278,24 @@ function bds_test(y::AbstractVector{<:Real};
     pval = reshape(pval, size(W))
 
     boot_p = fill(T(NaN), size(W))
-    if bootstrap > 0
-        boot_p = _bds_bootstrap(yv, ms, epsvals, W, bootstrap, eff_seed, T)
+    if n_boot > 0
+        boot_p = _bds_bootstrap(yv, ms, epsvals, W, n_boot, _rng, T)
     end
 
     small = n < 200
     if small
         @warn "BDS test: T=$n < 200; the asymptotic N(0,1) approximation is " *
-              "unreliable — consider the permutation bootstrap (bootstrap=…)."
+              "unreliable — consider the permutation bootstrap (n_boot=…)."
     end
 
     return BDSResult{T}(ms, epsvals, fracs, sd, W, pval, boot_p, Cmat,
-                        n, small, bootstrap, eff_seed)
+                        n, small, n_boot, stored_seed)
 end
 
 """Permutation-bootstrap p-values under H₀ (iid). Permutes `y` each replication,
 recomputes `w_m`, and returns the fraction of `|w*| ≥ |w_obs|` per `(m, ε)`."""
 function _bds_bootstrap(y::AbstractVector{T}, ms::Vector{Int}, epsvals::Vector{T},
-                        Wobs::Matrix{T}, B::Int, seed::Int, ::Type{T}) where {T<:AbstractFloat}
-    rng = Random.Xoshiro(seed)
+                        Wobs::Matrix{T}, B::Int, rng::AbstractRNG, ::Type{T}) where {T<:AbstractFloat}
     n = length(y)
     absobs = abs.(Wobs)
     boot_seeds = rand(rng, UInt64, B)
@@ -326,8 +327,8 @@ end
 # --- Model dispatches ---
 
 """Test the residuals of a fitted ARIMA-family model for remaining dependence."""
-bds_test(model::AbstractARIMAModel; kwargs...) = bds_test(StatsAPI.residuals(model); kwargs...)
+test_bds(model::AbstractARIMAModel; kwargs...) = test_bds(StatsAPI.residuals(model); kwargs...)
 
 """Test the **standardized** residuals `εₜ/σ̂ₜ` of a fitted volatility model."""
-bds_test(model::AbstractVolatilityModel; kwargs...) =
-    bds_test(model.standardized_residuals; kwargs...)
+test_bds(model::AbstractVolatilityModel; kwargs...) =
+    test_bds(model.standardized_residuals; kwargs...)

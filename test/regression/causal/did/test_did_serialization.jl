@@ -104,7 +104,7 @@ end
             did2 = _assert_roundtrip(did)
             _assert_consumers(did, did2)
             @test isequal(DataFrame(did), DataFrame(did2))
-            @test pretrend_test(did2).statistic == pretrend_test(did).statistic
+            @test test_pretrend(did2).statistic == test_pretrend(did).statistic
         end
         if !FAST
             did_dcdh = estimate_did(pd, :y, :treat_time; method=:did_multiplegt,
@@ -119,7 +119,7 @@ end
 
     @testset "EventStudyLP nested PanelData + Vector{Matrix{T}}" begin
         @test _from_serializable_is_generic(EventStudyLP)
-        es = estimate_event_study_lp(pd, :y, :treat_time, _RSER07_H;
+        es = estimate_did_event_study(pd, :y, :treat_time; horizon=_RSER07_H,
                                      leads=_RSER07_LEADS, lags=1)
         @test es isa EventStudyLP{Float64}
         @test es.data isa PanelData{Float64}
@@ -141,8 +141,8 @@ end
         @test eltype(es2.vcov) === Matrix{Float64}
         @test es2.B isa Vector{Matrix{Float64}}
         @test es2.residuals_per_h isa Vector{Matrix{Float64}}
-        pt = pretrend_test(es)
-        pt2 = pretrend_test(es2)
+        pt = test_pretrend(es)
+        pt2 = test_pretrend(es2)
         @test _deep_equal(pt, pt2)
         if !FAST
             _assert_plot_style_equal(es, es2; style=:ribbon)
@@ -154,14 +154,14 @@ end
                 _assert_panel_meta(es.data, es3.data)
                 _assert_report_equal(es, es3)
                 _assert_plot_equal(es, es3)
-                @test _deep_equal(pretrend_test(es), pretrend_test(es3))
+                @test _deep_equal(test_pretrend(es), test_pretrend(es3))
             end
         end
     end
 
     @testset "LPDiDResult NamedTuple codec + nested PanelData" begin
         @test _from_serializable_is_generic(LPDiDResult)
-        r = estimate_lp_did(pd, :y, :treat, _RSER07_H; pre_window=_RSER07_LEADS, ylags=1,
+        r = estimate_did_lp(pd, :y, :treat; horizon=_RSER07_H, leads=_RSER07_LEADS, y_lags=1,
                             post_pooled=(0, _RSER07_H), pre_pooled=(1, _RSER07_LEADS))
         @test r isa LPDiDResult{Float64}
         @test r.pooled_post !== nothing
@@ -198,23 +198,23 @@ end
         @test _from_serializable_is_generic(PretrendTestResult)
         did = estimate_did(pd, :y, :treat_time; method=:twfe,
                            leads=_RSER07_LEADS, horizon=_RSER07_H)
-        pt = pretrend_test(did)
+        pt = test_pretrend(did)
         @test pt isa PretrendTestResult{Float64}
         pt2 = _assert_roundtrip(pt)
         _assert_consumers(pt, pt2)
-        es = estimate_event_study_lp(pd, :y, :treat_time, _RSER07_H;
+        es = estimate_did_event_study(pd, :y, :treat_time; horizon=_RSER07_H,
                                      leads=_RSER07_LEADS, lags=1)
-        pte = pretrend_test(es)
+        pte = test_pretrend(es)
         pte2 = _assert_roundtrip(pte)
         _assert_consumers(pte, pte2)
         if !FAST
-            @test _deep_equal(pte2, pretrend_test(_roundtrip(es)))
+            @test _deep_equal(pte2, test_pretrend(_roundtrip(es)))
         end
     end
 
     @testset "NegativeWeightResult Vector{Tuple}" begin
         @test _from_serializable_is_generic(NegativeWeightResult)
-        nw = negative_weight_check(pd, :treat_time)
+        nw = test_negative_weights(pd, :treat_time)
         @test nw isa NegativeWeightResult{Float64}
         @test nw.cohort_time_pairs isa Vector{<:Tuple}
         nw2 = _assert_roundtrip(nw)
@@ -230,12 +230,12 @@ end
                            method=FAST ? :twfe : :callaway_santanna,
                            leads=_RSER07_LEADS, horizon=_RSER07_H,
                            base_period=FAST ? :varying : :universal)
-        hd = honest_did(did; Mbar=1.0)
+        hd = sensitivity_honest_did(did; Mbar=1.0)
         @test hd isa HonestDiDResult{Float64}
         hd2 = _assert_roundtrip(hd)
         _assert_consumers(hd, hd2)
         if !FAST
-            let path = joinpath(mktempdir(), "honest_did.jld2")
+            let path = joinpath(mktempdir(), "sensitivity_honest_did.jld2")
                 save_model(hd, path)
                 hd3 = load_model(path)
                 @test hd3 isa HonestDiDResult{Float64}

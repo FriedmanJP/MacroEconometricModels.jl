@@ -23,8 +23,8 @@
 #       adjustment moments and Kao's (1999) closed-form standardization constants
 #       are transcribed from the source papers / the `pco` reference package and
 #       spot-checked against the hard-coded table.
-#   (3) Degenerate equivalence. `fisher_johansen_test` with N = 1 reproduces the
-#       single-unit `johansen_test` trace/max p-values EXACTLY (Maddala-Wu
+#   (3) Degenerate equivalence. `test_fisher_johansen` with N = 1 reproduces the
+#       single-unit `test_johansen` trace/max p-values EXACTLY (Maddala-Wu
 #       P_r = -2 ln p_{1,r}, whose χ²(2) upper tail is p_{1,r}; Choi
 #       Z_r = Φ⁻¹(p_{1,r})/√1, whose normal CDF is p_{1,r}).
 #   (4) Analytic DGP behaviour. A cointegrated panel rejects H0(no cointegration)
@@ -144,7 +144,7 @@ end
     @testset "Pedroni: p-values reconstruct from N(0,1), correct tails" begin
         rng = Xoshiro(2024)
         Y, X = _coint_dgp(rng, 60, 20)
-        r = pedroni_test(_mk_coint_panel(Y, X), :y, :x1; trend = :constant)
+        r = test_pedroni(_mk_coint_panel(Y, X), :y, :x1; trend = :constant)
         @test length(r.statistics) == 7
         @test r.names[1] == "panel-v"
         # SIGN TRAP: panel-v (index 1) is RIGHT-tailed.
@@ -163,7 +163,7 @@ end
     @testset "Kao: p-values reconstruct from N(0,1) (all left-tailed)" begin
         rng = Xoshiro(11)
         Y, X = _coint_dgp(rng, 60, 20)
-        r = kao_test(_mk_coint_panel(Y, X), :y, :x1)
+        r = test_kao(_mk_coint_panel(Y, X), :y, :x1)
         @test length(r.statistics) == 5
         @test r.names == ["DFrho", "DFt", "DFrho_star", "DFt_star", "ADF"]
         for s in 1:5
@@ -182,7 +182,7 @@ end
     @testset "Westerlund: p-values reconstruct from N(0,1) (all left-tailed)" begin
         rng = Xoshiro(101)
         Y, X = _coint_dgp(rng, 60, 20)
-        r = westerlund_test(_mk_coint_panel(Y, X), :y, :x1)
+        r = test_westerlund(_mk_coint_panel(Y, X), :y, :x1)
         @test r.names == ["Gt", "Ga", "Pt", "Pa"]
         for s in 1:4
             @test r.pvalues[s] ≈ cdf(Normal(), r.statistics[s]) rtol = 1e-12
@@ -194,16 +194,16 @@ end
     # =========================================================================
     # (3) Degenerate equivalence — Fisher-Johansen with N=1 ≡ single johansen.
     # =========================================================================
-    @testset "Fisher-Johansen N=1 ≡ single johansen_test (exact)" begin
+    @testset "Fisher-Johansen N=1 ≡ single test_johansen (exact)" begin
         rng = Xoshiro(7)
         Tobs = 80
         a = cumsum(randn(rng, Tobs))
         b = a .+ 0.5 .* randn(rng, Tobs)
         c = cumsum(randn(rng, Tobs))
         pd = xtset(DataFrame(id = fill(1, Tobs), t = 1:Tobs, a = a, b = b, c = c), :id, :t)
-        jt = johansen_test(hcat(a, b, c), 2; deterministic = :constant)
+        jt = test_johansen(hcat(a, b, c), 2; trend = :constant)
 
-        fj = fisher_johansen_test(pd, :a, :b, :c; lags = 2, deterministic = :constant, combine = :mw)
+        fj = test_fisher_johansen(pd, :a, :b, :c; lags = 2, trend = :constant, combine = :mw)
         @test fj.n_units == 1
         @test fj.n_series == 3
         # Maddala-Wu: ccdf(Chisq(2), -2 ln p_1) == p_1 exactly.
@@ -212,14 +212,14 @@ end
         @test fj.trace_statistics ≈ -2 .* log.(jt.trace_pvalues) rtol = 1e-9
 
         # Choi inverse-normal at N=1: cdf(Normal(), Φ⁻¹(p_1)) == p_1 exactly.
-        fjc = fisher_johansen_test(pd, :a, :b, :c; lags = 2, combine = :choi)
+        fjc = test_fisher_johansen(pd, :a, :b, :c; lags = 2, combine = :choi)
         @test fjc.trace_pvalues ≈ jt.trace_pvalues rtol = 1e-9
         @test fjc.max_pvalues ≈ jt.max_eigen_pvalues rtol = 1e-9
     end
 
     @testset "Fisher-Johansen: MW upper-tailed χ²(2N) reconstruction" begin
         rng = Xoshiro(303)
-        fj = fisher_johansen_test(_fj_panel(rng, 60, 12; coint = true), :a, :b; lags = 2)
+        fj = test_fisher_johansen(_fj_panel(rng, 60, 12; coint = true), :a, :b; lags = 2)
         N = fj.n_units
         for r in eachindex(fj.ranks)
             @test fj.trace_pvalues[r] ≈ ccdf(Chisq(2N), fj.trace_statistics[r]) rtol = 1e-12
@@ -236,17 +236,17 @@ end
         Yc, Xc = _coint_dgp(rng, 60, 20)
         pdc = _mk_coint_panel(Yc, Xc)
 
-        pc = pedroni_test(pdc, :y, :x1)
+        pc = test_pedroni(pdc, :y, :x1)
         # The workhorse group statistics reject strongly.
         @test pc.pvalues[4] < 0.01     # panel-ADF
         @test pc.pvalues[6] < 0.01     # group-t
         @test pc.pvalues[7] < 0.01     # group-ADF
 
-        kc = kao_test(pdc, :y, :x1)
+        kc = test_kao(pdc, :y, :x1)
         @test kc.pvalues[5] < 0.01     # ADF
         @test all(kc.pvalues .< 0.05)
 
-        wc = westerlund_test(pdc, :y, :x1)
+        wc = test_westerlund(pdc, :y, :x1)
         @test all(wc.pvalues .< 0.05)  # Gt, Ga, Pt, Pa
     end
 
@@ -259,23 +259,23 @@ end
         pdn = _mk_coint_panel(Yn, Xn)
 
         # Group statistics (most reliable finite-sample) do not reject.
-        pn = pedroni_test(pdn, :y, :x1)
+        pn = test_pedroni(pdn, :y, :x1)
         @test pn.pvalues[5] > 0.10     # group-ρ
         @test pn.pvalues[6] > 0.10     # group-t
         @test pn.pvalues[7] > 0.10     # group-ADF
 
-        kn = kao_test(pdn, :y, :x1)
+        kn = test_kao(pdn, :y, :x1)
         @test kn.pvalues[5] > 0.10     # ADF
 
-        wn = westerlund_test(pdn, :y, :x1)
+        wn = test_westerlund(pdn, :y, :x1)
         @test wn.pvalues[1] > 0.10     # Gt
         @test wn.pvalues[2] > 0.10     # Ga
 
         # Fisher-Johansen recovers rank 0 for independent walks, rank>=1 when
         # cointegrated.
         rng2 = Xoshiro(55)
-        @test fisher_johansen_test(_fj_panel(rng2, 60, 15; coint = false), :a, :b; lags = 2).rank == 0
-        @test fisher_johansen_test(_fj_panel(rng2, 60, 15; coint = true), :a, :b; lags = 2).rank >= 1
+        @test test_fisher_johansen(_fj_panel(rng2, 60, 15; coint = false), :a, :b; lags = 2).rank == 0
+        @test test_fisher_johansen(_fj_panel(rng2, 60, 15; coint = true), :a, :b; lags = 2).rank >= 1
     end
 
     # =========================================================================
@@ -286,13 +286,13 @@ end
         Yc, Xc = _coint_dgp(rng, 70, 15; k = 2, beta = [1.0, -0.5])
         pd = _mk_coint_panel(Yc, Xc)
         for tr in (:none, :constant, :trend)
-            r = pedroni_test(pd, :y, :x1, :x2; trend = tr)
+            r = test_pedroni(pd, :y, :x1, :x2; trend = tr)
             @test r.n_regressors == 2
             @test r.trend == tr
             @test r.pvalues[7] < 0.05          # group-ADF still rejects
         end
-        @test kao_test(pd, :y, :x1, :x2).n_regressors == 2
-        wr = westerlund_test(pd, :y, :x1, :x2; trend = :trend, lags = 1, leads = 1)
+        @test test_kao(pd, :y, :x1, :x2).n_regressors == 2
+        wr = test_westerlund(pd, :y, :x1, :x2; trend = :trend, lags = 1, leads = 1)
         @test wr.n_regressors == 2
         @test wr.leads == 1
     end
@@ -301,12 +301,12 @@ end
         rng = Xoshiro(909)
         Yc, Xc = _coint_dgp(rng, 50, 12)
         pd = _mk_coint_panel(Yc, Xc)
-        w1 = westerlund_test(pd, :y, :x1; bootstrap = 30, seed = 314)
-        w2 = westerlund_test(pd, :y, :x1; bootstrap = 30, seed = 314)
+        w1 = test_westerlund(pd, :y, :x1; n_boot = 30, seed = 314)
+        w2 = test_westerlund(pd, :y, :x1; n_boot = 30, seed = 314)
         @test w1.bootstrap_pvalues == w2.bootstrap_pvalues
         @test all(0 .< w1.bootstrap_pvalues .<= 1)
         # Different seed generally gives a (possibly) different draw but valid p.
-        w3 = westerlund_test(pd, :y, :x1; bootstrap = 30, seed = 271)
+        w3 = test_westerlund(pd, :y, :x1; n_boot = 30, seed = 271)
         @test all(0 .< w3.bootstrap_pvalues .<= 1)
     end
 
@@ -317,13 +317,13 @@ end
         rng = Xoshiro(5)
         Yc, Xc = _coint_dgp(rng, 55, 10)
         pd = _mk_coint_panel(Yc, Xc)
-        pr = pedroni_test(pd, :y, :x1)
+        pr = test_pedroni(pd, :y, :x1)
         @test StatsAPI.nobs(pr) == 55
         @test StatsAPI.dof(pr) == 10
         @test StatsAPI.pvalue(pr) == minimum(pr.pvalues)
-        kr = kao_test(pd, :y, :x1)
+        kr = test_kao(pd, :y, :x1)
         @test StatsAPI.pvalue(kr) == minimum(kr.pvalues)
-        fj = fisher_johansen_test(_fj_panel(rng, 55, 8; coint = true), :a, :b; lags = 2)
+        fj = test_fisher_johansen(_fj_panel(rng, 55, 8; coint = true), :a, :b; lags = 2)
         @test StatsAPI.dof(fj) == 2 * fj.n_units
         @test StatsAPI.pvalue(fj) == fj.trace_pvalues[1]
     end
@@ -332,10 +332,10 @@ end
         rng = Xoshiro(17)
         Yc, Xc = _coint_dgp(rng, 60, 12)
         pd = _mk_coint_panel(Yc, Xc)
-        pr = pedroni_test(pd, :y, :x1; lags = 3, adf_lags = 3)
+        pr = test_pedroni(pd, :y, :x1; bandwidth = 3, lags = 3)
         @test pr.bandwidth == 3
         @test pr.adf_lags == 3
-        kr = kao_test(pd, :y, :x1; lags = 2, kernel_lags = 4)
+        kr = test_kao(pd, :y, :x1; lags = 2, bandwidth = 4)
         @test kr.lags == 2
         @test kr.kernel_lags == 4
     end
@@ -344,22 +344,22 @@ end
         rng = Xoshiro(9)
         Yc, Xc = _coint_dgp(rng, 40, 6)
         pd = _mk_coint_panel(Yc, Xc)
-        @test_throws ArgumentError pedroni_test(pd, :y)                    # no regressor
-        @test_throws ArgumentError pedroni_test(pd, :y, :x1; trend = :bad)
-        @test_throws ArgumentError kao_test(pd, :y)
-        @test_throws ArgumentError westerlund_test(pd, :y)
-        @test_throws ArgumentError westerlund_test(pd, :y, :x1; trend = :bad)
-        @test_throws ArgumentError fisher_johansen_test(pd, :y)           # needs >=2 series
-        @test_throws ArgumentError fisher_johansen_test(pd, :y, :x1; combine = :bad)
-        @test_throws ArgumentError fisher_johansen_test(pd, :y, :x1; lags = 0)
+        @test_throws ArgumentError test_pedroni(pd, :y)                    # no regressor
+        @test_throws ArgumentError test_pedroni(pd, :y, :x1; trend = :bad)
+        @test_throws ArgumentError test_kao(pd, :y)
+        @test_throws ArgumentError test_westerlund(pd, :y)
+        @test_throws ArgumentError test_westerlund(pd, :y, :x1; trend = :bad)
+        @test_throws ArgumentError test_fisher_johansen(pd, :y)           # needs >=2 series
+        @test_throws ArgumentError test_fisher_johansen(pd, :y, :x1; combine = :bad)
+        @test_throws ArgumentError test_fisher_johansen(pd, :y, :x1; lags = 0)
     end
 
     @testset "show / refs render without error" begin
         rng = Xoshiro(21)
         Yc, Xc = _coint_dgp(rng, 50, 10)
         pd = _mk_coint_panel(Yc, Xc)
-        for r in (pedroni_test(pd, :y, :x1), kao_test(pd, :y, :x1),
-                  westerlund_test(pd, :y, :x1))
+        for r in (test_pedroni(pd, :y, :x1), test_kao(pd, :y, :x1),
+                  test_westerlund(pd, :y, :x1))
             io = IOBuffer()
             show(io, r)
             @test !isempty(String(take!(io)))
@@ -367,7 +367,7 @@ end
             refs(rio, r)
             @test !isempty(String(take!(rio)))
         end
-        fj = fisher_johansen_test(_fj_panel(rng, 50, 8; coint = true), :a, :b; lags = 2)
+        fj = test_fisher_johansen(_fj_panel(rng, 50, 8; coint = true), :a, :b; lags = 2)
         io = IOBuffer(); show(io, fj)
         @test occursin("Fisher", String(take!(io)))
     end

@@ -10,8 +10,8 @@
 #
 # Oracle discipline (R uroot/urca NOT installed in this environment, verified —
 # so they cannot be run live; Stata unavailable). Layered per the EV-29 spec:
-#   (1) ERS CROSS-IMPLEMENTATION (STRONGEST, fully in-env): ers_test(y).P_T MUST
-#       equal the already-validated dfgls_test(y).pt_statistic bit-for-bit,
+#   (1) ERS CROSS-IMPLEMENTATION (STRONGEST, fully in-env): test_ers(y).P_T MUST
+#       equal the already-validated test_dfgls(y).pt_statistic bit-for-bit,
 #       because both route through the shared _ers_pt_statistic helper. This is
 #       an exact identity, verifiable live here.
 #   (2) HEGY ANALYTIC PROPERTIES (seeded): a deterministic-seasonal-only series
@@ -73,15 +73,15 @@ end
             rng = Random.Xoshiro(seed)
             y = cumsum(randn(rng, 160)) .+ 0.2 .* (1:160)   # trending near-I(1)
 
-            e_c = ers_test(y; trend=false)
-            d_c = dfgls_test(y; regression=:constant)
+            e_c = test_ers(y; trend=:constant)
+            d_c = test_dfgls(y; trend=:constant)
             @test e_c isa ERSResult
             @test e_c.P_T == d_c.pt_statistic          # bit-for-bit identity
             @test e_c.critical_values == d_c.pt_critical_values
             @test e_c.regression == :constant
 
-            e_t = ers_test(y; trend=true)
-            d_t = dfgls_test(y; regression=:trend)
+            e_t = test_ers(y; trend=:trend)
+            d_t = test_dfgls(y; trend=:trend)
             @test e_t.P_T == d_t.pt_statistic          # bit-for-bit identity
             @test e_t.regression == :trend
         end
@@ -90,12 +90,12 @@ end
     @testset "ERS StatsAPI + display + refs" begin
         rng = Random.Xoshiro(5)
         y = cumsum(randn(rng, 120))
-        r = ers_test(y)
+        r = test_ers(y)
         @test StatsAPI.nobs(r) == 120
         @test StatsAPI.pvalue(r) == r.pvalue
         @test StatsAPI.dof(r) == 1
-        @test StatsAPI.dof(ers_test(y; trend=true)) == 2
-        @test r.P_T == dfgls_test(y; regression=:constant).pt_statistic   # T159: bit-for-bit identity (cf. L79)
+        @test StatsAPI.dof(test_ers(y; trend=:trend)) == 2
+        @test r.P_T == test_dfgls(y; trend=:constant).pt_statistic   # T159: bit-for-bit identity (cf. L79)
         @test haskey(r.critical_values, 5)
         # renders without error + unified RPT-04 invariants
         io = IOBuffer(); show(io, r); s = String(take!(io))
@@ -110,8 +110,8 @@ end
         @test occursin(">0.10", s_ers_no) && occursin("Fail to reject H₀ at 10% significance level", s_ers_no)
         io2 = IOBuffer(); refs(io2, r); @test occursin("Elliott", String(take!(io2)))
         # integer input path
-        @test ers_test(round.(Int, y .* 10)) isa ERSResult
-        @test_throws ArgumentError ers_test(randn(Random.Xoshiro(94), 10))
+        @test test_ers(round.(Int, y .* 10)) isa ERSResult
+        @test_throws ArgumentError test_ers(randn(Random.Xoshiro(94), 10))
     end
 
     # (2b) ERS point-optimal direction/size. With S(1) computed as the a=1 (unit-root)
@@ -124,14 +124,14 @@ end
         rng = Random.Xoshiro(303)
         y_st = zeros(400)
         for t in 2:400; y_st[t] = 0.4 * y_st[t-1] + randn(rng); end
-        r_st = ers_test(y_st)
+        r_st = test_ers(y_st)
         @test r_st.P_T < r_st.critical_values[5]
         # Random walk (unit-root null) ⇒ large P_T ⇒ fail to reject in the vast majority.
         rej = 0
         rng = Random.Xoshiro(404)
         for _ in 1:100
             yrw = cumsum(randn(rng, 200))
-            r = ers_test(yrw)
+            r = test_ers(yrw)
             r.P_T < r.critical_values[5] && (rej += 1)
         end
         @test rej <= 25          # empirical size under a permissive ceiling (nominal 5%)
@@ -159,7 +159,7 @@ end
         f00 = _ers_lrv(y .- Z * delta, n)                # same LRV the helper uses
         pt_manual = (Sa - alpha * S1) / f00
         @test _ers_pt_statistic(y, reg).pt_stat ≈ pt_manual rtol=1e-10
-        @test ers_test(y).P_T ≈ pt_manual rtol=1e-10
+        @test test_ers(y).P_T ≈ pt_manual rtol=1e-10
     end
 
     # =======================================================================
@@ -167,7 +167,7 @@ end
     # =======================================================================
     @testset "HEGY quarterly basic + fields" begin
         y = _seasonal_rw(200, 4; seed=11)
-        r = hegy_test(y; frequency=4)
+        r = test_hegy(y; frequency=4)
         @test r isa HEGYResult
         @test r.frequency == 4
         @test r.deterministic == :const_trend_seas
@@ -197,7 +197,7 @@ end
 
     @testset "HEGY quarterly: deterministic-seasonal REJECTS seasonal nulls" begin
         y = _det_seasonal(200, 4; seed=101)
-        r = hegy_test(y; frequency=4, deterministic=:const_trend_seas)
+        r = test_hegy(y; frequency=4, trend=:const_trend_seas)
         # No stochastic unit root anywhere ⇒ reject at every frequency.
         @test r.t_zero < r.t_zero_cv[5]                 # reject zero-freq root
         @test r.t_nyquist < r.t_nyquist_cv[5]           # reject Nyquist root
@@ -206,7 +206,7 @@ end
 
     @testset "HEGY quarterly: Δ₄-integrated FAILS TO REJECT seasonal nulls" begin
         y = _seasonal_rw(200, 4; seed=202)
-        r = hegy_test(y; frequency=4, deterministic=:const_trend_seas)
+        r = test_hegy(y; frequency=4, trend=:const_trend_seas)
         # Unit roots at all frequencies ⇒ fail to reject.
         @test r.t_zero > r.t_zero_cv[5]                 # fail at zero freq
         @test r.t_nyquist > r.t_nyquist_cv[5]           # fail at Nyquist
@@ -215,15 +215,15 @@ end
 
     @testset "HEGY quarterly deterministic cases + fixed lags" begin
         y = _seasonal_rw(200, 4; seed=303)
-        for det in (:none, :const, :const_seas, :const_trend, :const_trend_seas)
-            r = hegy_test(y; frequency=4, deterministic=det)
-            @test r.deterministic == det
+        for det in (:none, :constant, :const_seas, :const_trend, :const_trend_seas)
+            r = test_hegy(y; frequency=4, trend=det)
+            @test r.deterministic == (det === :constant ? :const : det)
             # T159: seasonal RW fails to reject under every deterministic spec.
             @test isfinite(r.t_zero) && r.t_zero > r.t_zero_cv[5]
         end
-        rL = hegy_test(y; frequency=4, lags=2)
+        rL = test_hegy(y; frequency=4, lags=2)
         @test rL.lags == 2
-        rB = hegy_test(y; frequency=4, lags=:bic)
+        rB = test_hegy(y; frequency=4, lags=:bic)
         @test rB.lags >= 0
     end
 
@@ -232,7 +232,7 @@ end
     # =======================================================================
     @testset "HEGY monthly basic + fields" begin
         y = _seasonal_rw(300, 12; seed=22)
-        r = hegy_test(y; frequency=12)
+        r = test_hegy(y; frequency=12)
         @test r isa HEGYResult
         @test r.frequency == 12
         @test length(r.pi_coefs) == 12                  # π₁..π₁₂ for monthly
@@ -249,7 +249,7 @@ end
 
     @testset "HEGY monthly: Δ₁₂-integrated FAILS TO REJECT seasonal nulls" begin
         y = _seasonal_rw(360, 12; seed=44)
-        r = hegy_test(y; frequency=12, deterministic=:const_trend_seas)
+        r = test_hegy(y; frequency=12, trend=:const_trend_seas)
         @test r.t_zero > r.t_zero_cv[5]
         @test r.t_nyquist > r.t_nyquist_cv[5]
         @test all(F -> F < r.pair_F_cv[5], r.pair_F)    # every pair fails to reject
@@ -257,7 +257,7 @@ end
 
     @testset "HEGY monthly: deterministic-seasonal REJECTS Nyquist + pairs" begin
         y = _det_seasonal(360, 12; seed=505)
-        r = hegy_test(y; frequency=12, deterministic=:const_trend_seas)
+        r = test_hegy(y; frequency=12, trend=:const_trend_seas)
         @test r.t_nyquist < r.t_nyquist_cv[5]
         @test all(F -> F > r.pair_F_cv[5], r.pair_F)
     end
@@ -267,10 +267,10 @@ end
     # =======================================================================
     @testset "HEGY error handling" begin
         y = _seasonal_rw(120, 4; seed=9)
-        @test_throws ArgumentError hegy_test(y; frequency=5)     # unsupported period
-        @test_throws ArgumentError hegy_test(y; frequency=4, deterministic=:bogus)
-        @test_throws ArgumentError hegy_test(randn(Random.Xoshiro(95), 10); frequency=4)  # too few obs
-        @test_throws DataValidationError hegy_test(ones(100))
-        @test_throws SingularSystemError hegy_test(repeat([1.0, 0.0, 0.0, 0.0], 25); lags=0)
+        @test_throws ArgumentError test_hegy(y; frequency=5)     # unsupported period
+        @test_throws ArgumentError test_hegy(y; frequency=4, trend=:bogus)
+        @test_throws ArgumentError test_hegy(randn(Random.Xoshiro(95), 10); frequency=4)  # too few obs
+        @test_throws DataValidationError test_hegy(ones(100))
+        @test_throws SingularSystemError test_hegy(repeat([1.0, 0.0, 0.0, 0.0], 25); lags=0)
     end
 end

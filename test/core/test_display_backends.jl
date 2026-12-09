@@ -121,7 +121,7 @@ end
 
     @testset "Unit root tests render in all backends" begin
         y = cumsum(randn(Random.Xoshiro(1472), 200))
-        adf = adf_test(y)
+        adf = test_adf(y)
         _with_each_backend() do be
             buf = IOBuffer()
             show(buf, adf)
@@ -187,9 +187,9 @@ end
     @testset "Unit root result show in all backends" begin
         rng = Random.Xoshiro(9902)
         y = randn(rng, 100)
-        adf_r = adf_test(y)
-        kpss_r = kpss_test(y)
-        pp_r = pp_test(y)
+        adf_r = test_adf(y)
+        kpss_r = test_kpss(y)
+        pp_r = test_pp(y)
         _with_each_backend() do be
             for r in [adf_r, kpss_r, pp_r]
                 buf = IOBuffer()
@@ -263,7 +263,7 @@ end
 
         # Unit root test refs
         y = cumsum(randn(rng, 200))
-        adf_r = adf_test(y)
+        adf_r = test_adf(y)
         io = IOBuffer(); refs(io, adf_r; format=:text)
         s = String(take!(io))
         @test occursin("Dickey", s)
@@ -710,7 +710,7 @@ end
 
 @testset "Display one-offs (T174)" begin
     # V09: the normality suite disambiguates its two Jarque–Bera rows
-    s = sprint(show, normality_test_suite(randn(Random.Xoshiro(3), 200, 3)))
+    s = sprint(show, normality_summary(randn(Random.Xoshiro(3), 200, 3)))
     @test occursin("Jarque–Bera (multivariate)", s)
     @test occursin("Jarque–Bera (component-wise)", s)
     @test !occursin("jarque_bera", s)

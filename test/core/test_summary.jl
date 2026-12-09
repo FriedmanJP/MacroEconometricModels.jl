@@ -432,7 +432,7 @@ import Tables
         @test true
 
         # --- Unit root test ---
-        adf_r = adf_test(cumsum(randn(rng, 200)))
+        adf_r = test_adf(cumsum(randn(rng, 200)))
         redirect_stdout(devnull) do
             report(adf_r)
         end
@@ -890,7 +890,7 @@ import Tables
         @test !isempty(r)
 
         # refs for unit root tests
-        adf_r = adf_test(randn(rng, 200))
+        adf_r = test_adf(randn(rng, 200))
         r = sprint(io -> refs(io, adf_r))
         @test r isa String
     end

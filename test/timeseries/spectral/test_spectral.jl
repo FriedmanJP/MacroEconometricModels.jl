@@ -196,21 +196,21 @@ end
     # White noise: high p-value (fail to reject H0: no autocorrelation)
     rng = Random.Xoshiro(8001)
     wn = randn(rng, 500)
-    lb = ljung_box_test(wn; lags=10)
+    lb = test_ljung_box(wn; lags=10)
     @test lb isa MacroEconometricModels.LjungBoxResult
     @test lb.pvalue > 0.01  # should generally not reject
 
     # AR(1): low p-value (reject H0)
     rng = Random.Xoshiro(8002)
     ar1 = dgp_arima(rng; phi=[0.8], T=500).y
-    lb2 = ljung_box_test(ar1; lags=10)
+    lb2 = test_ljung_box(ar1; lags=10)
     @test lb2.pvalue < 0.05
 end
 
 @testset "Box-Pierce test" begin
     rng = Random.Xoshiro(8003)
     wn = randn(rng, 500)
-    bp = box_pierce_test(wn; lags=10)
+    bp = test_box_pierce(wn; lags=10)
     @test bp isa MacroEconometricModels.BoxPierceResult
     @test bp.pvalue > 0.01
 end
@@ -219,7 +219,7 @@ end
     rng = Random.Xoshiro(8004)
     # iid residuals: DW near 2
     resid = randn(rng, 300)
-    dw = durbin_watson_test(resid)
+    dw = test_durbin_watson(resid)
     @test dw isa MacroEconometricModels.DurbinWatsonResult
     @test abs(dw.statistic - 2.0) < 0.5
     @test dw.pvalue > 0.01
@@ -381,17 +381,17 @@ end
     @test length(String(take!(io))) > 0
 
     # LjungBoxResult
-    lb = ljung_box_test(y; lags=5)
+    lb = test_ljung_box(y; lags=5)
     show(io, lb)
     @test length(String(take!(io))) > 0
 
     # BoxPierceResult
-    bp = box_pierce_test(y; lags=5)
+    bp = test_box_pierce(y; lags=5)
     show(io, bp)
     @test length(String(take!(io))) > 0
 
     # DurbinWatsonResult
-    dw = durbin_watson_test(y)
+    dw = test_durbin_watson(y)
     show(io, dw)
     @test length(String(take!(io))) > 0
 end
@@ -488,13 +488,13 @@ end
     r_bt = test_bartlett_white_noise(y32)
     @test r_bt isa MacroEconometricModels.BartlettWhiteNoiseResult{Float32}
 
-    r_lb = ljung_box_test(y32; lags=5)
+    r_lb = test_ljung_box(y32; lags=5)
     @test r_lb isa MacroEconometricModels.LjungBoxResult{Float32}
 
-    r_bp = box_pierce_test(y32; lags=5)
+    r_bp = test_box_pierce(y32; lags=5)
     @test r_bp isa MacroEconometricModels.BoxPierceResult{Float32}
 
-    r_dw = durbin_watson_test(y32)
+    r_dw = test_durbin_watson(y32)
     @test r_dw isa MacroEconometricModels.DurbinWatsonResult{Float32}
 
     # Integer vector should upcast to Float64 via the <:Real fallback
@@ -1029,19 +1029,19 @@ end
     @test occursin("Bartlett", s9)
 
     # Ljung-Box
-    lb = ljung_box_test(y; lags=5)
+    lb = test_ljung_box(y; lags=5)
     show(io, lb)
     s10 = String(take!(io))
     @test occursin("Ljung-Box", s10)
 
     # Box-Pierce
-    bp = box_pierce_test(y; lags=5)
+    bp = test_box_pierce(y; lags=5)
     show(io, bp)
     s11 = String(take!(io))
     @test occursin("Box-Pierce", s11)
 
     # Durbin-Watson
-    dw = durbin_watson_test(y)
+    dw = test_durbin_watson(y)
     show(io, dw)
     s12 = String(take!(io))
     @test occursin("Durbin-Watson", s12)
@@ -1054,7 +1054,7 @@ end
     ar_pos = zeros(n)
     ar_pos[1] = randn(rng)
     for t in 2:n; ar_pos[t] = 0.95 * ar_pos[t-1] + randn(rng); end
-    dw_pos = durbin_watson_test(ar_pos)
+    dw_pos = test_durbin_watson(ar_pos)
     io = IOBuffer()
     show(io, dw_pos)
     s = String(take!(io))
@@ -1064,7 +1064,7 @@ end
     ar_neg = zeros(n)
     ar_neg[1] = randn(rng)
     for t in 2:n; ar_neg[t] = -0.5 * ar_neg[t-1] + randn(rng); end
-    dw_neg = durbin_watson_test(ar_neg)
+    dw_neg = test_durbin_watson(ar_neg)
     show(io, dw_neg)
     s2 = String(take!(io))
     @test occursin("Negative autocorrelation", s2) || occursin("No strong evidence", s2)
@@ -1130,11 +1130,11 @@ end
     y_sin = [3.0 * sin(2π * 0.2 * t) + 0.2 * randn(rng) for t in 1:200]
 
     for obj in (
-        ljung_box_test(y_wn; lags=5),
-        ljung_box_test(y_ar; lags=5),
-        box_pierce_test(y_wn; lags=5),
-        box_pierce_test(y_ar; lags=5),
-        durbin_watson_test(y_wn),
+        test_ljung_box(y_wn; lags=5),
+        test_ljung_box(y_ar; lags=5),
+        test_box_pierce(y_wn; lags=5),
+        test_box_pierce(y_ar; lags=5),
+        test_durbin_watson(y_wn),
         test_fisher(y_sin),
         test_bartlett_white_noise(y_ar),
     )

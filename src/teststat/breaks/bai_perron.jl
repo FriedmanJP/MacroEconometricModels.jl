@@ -13,7 +13,7 @@ Bai-Perron (1998, 2003) multiple structural break test.
 # =============================================================================
 
 """
-    bai_perron_test(y, X; max_breaks=5, trimming=0.15, criterion=:bic,
+    test_bai_perron(y, X; max_breaks=5, trimming=0.15, criterion=:bic,
                     conf_level=DEFAULT_CI_MACRO) -> BaiPerronResult
 
 Bai-Perron (1998, 2003) test for multiple structural breaks in a linear regression.
@@ -40,7 +40,7 @@ sup-F and sequential test statistics, BIC/LWZ values, and confidence intervals.
 T = 200
 X = ones(T, 1)
 y = vcat(ones(100) * 2.0, ones(100) * 5.0) + randn(T) * 0.5
-result = bai_perron_test(y, X; max_breaks=3)
+result = test_bai_perron(y, X; max_breaks=3)
 result.n_breaks   # Should detect 1 break
 result.break_dates # Approximately [100]
 ```
@@ -51,7 +51,7 @@ result.break_dates # Approximately [100]
 - Bai, J., & Perron, P. (2003). Computation and analysis of multiple structural change
   models. Journal of Applied Econometrics, 18(1), 1-22.
 """
-function bai_perron_test(y::AbstractVector{T}, X::AbstractMatrix{T};
+function test_bai_perron(y::AbstractVector{T}, X::AbstractMatrix{T};
                          max_breaks::Int=5, trimming::Real=0.15,
                          criterion::Symbol=:bic,
                          conf_level::Real=DEFAULT_CI_MACRO,
@@ -254,8 +254,8 @@ function bai_perron_test(y::AbstractVector{T}, X::AbstractMatrix{T};
 end
 
 # Float64 fallback
-function bai_perron_test(y::AbstractVector, X::AbstractMatrix; kwargs...)
-    bai_perron_test(Float64.(y), Float64.(X); kwargs...)
+function test_bai_perron(y::AbstractVector, X::AbstractMatrix; kwargs...)
+    test_bai_perron(Float64.(y), Float64.(X); kwargs...)
 end
 
 # =============================================================================

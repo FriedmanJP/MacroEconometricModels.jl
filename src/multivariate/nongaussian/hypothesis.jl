@@ -1647,22 +1647,22 @@ function diagnose_nongaussian_svar(res::LMSSVARResult{T}; lags::Int=4) where {T<
         jb_stats[j] = jb
         jb_pvals[j] = T(ccdf(Chisq(2), Float64(jb)))
 
-        lb_l = ljung_box_test(s; lags=L)
+        lb_l = test_ljung_box(s; lags=L)
         lb_lev_s[j] = T(lb_l.statistic)
         lb_lev_p[j] = T(lb_l.pvalue)
 
-        lb_q = ljung_box_squared(s, L)
+        lb_q = test_ljung_box_squared(s; lags=L)
         lb_sq_s[j] = T(lb_q.statistic)
         lb_sq_p[j] = T(lb_q.pvalue)
 
-        lb_a = ljung_box_test(abs.(s); lags=L)
+        lb_a = test_ljung_box(abs.(s); lags=L)
         lb_abs_s[j] = T(lb_a.statistic)
         lb_abs_p[j] = T(lb_a.pvalue)
 
         s_bds = T_eff > 2500 ? @view(s[(end - 2499):end]) : s
         bds_res = _suppress_warnings() do
             try
-                bds_test(s_bds; m=[2], eps_frac=T(0.7))
+                test_bds(s_bds; m=[2], eps_frac=T(0.7))
             catch
                 nothing
             end
@@ -1680,7 +1680,7 @@ function diagnose_nongaussian_svar(res::LMSSVARResult{T}; lags::Int=4) where {T<
     n_gauss = count(p -> p >= T(0.05), jb_holm)
     weak_id = (n >= 2) && (n_gauss >= 2)
 
-    mv_jb = jarque_bera_test(Z; method=:multivariate)
+    mv_jb = test_jarque_bera(Z; method=:multivariate)
     pm_stat, pm_pval, pm_df = _lmshyp_multivariate_portmanteau(Z, L, res.var_ols.p)
 
     corr_mat = Matrix{T}(cor(Z))

@@ -22,7 +22,7 @@
 
 using Test
 using MacroEconometricModels
-using MacroEconometricModels: estimate_cointreg, estimate_xtcointreg,
+using MacroEconometricModels: estimate_cointreg, estimate_panel_cointreg,
                               PanelCointRegModel, CointRegModel
 using LinearAlgebra, Statistics, Random
 using DataFrames
@@ -93,7 +93,7 @@ end
         Tmat = hcat([S.coef(m) ./ S.stderror(m) for m in per]...)
         t_gm = vec(sum(Tmat; dims=2)) ./ sqrt(N)
 
-        m = estimate_xtcointreg(yv, xv, idv, tv; method=:fmols, pooling=:group,
+        m = estimate_panel_cointreg(yv, xv, idv, tv; method=:fmols, pooling=:group,
                                 trend=:const, bandwidth=bw)
         @test m isa PanelCointRegModel
         @test m.N == N
@@ -112,7 +112,7 @@ end
         Tmat = hcat([S.coef(m) ./ S.stderror(m) for m in per]...)
         t_gm = vec(sum(Tmat; dims=2)) ./ sqrt(N)
 
-        m = estimate_xtcointreg(yv, xv, idv, tv; method=:dols, pooling=:group,
+        m = estimate_panel_cointreg(yv, xv, idv, tv; method=:dols, pooling=:group,
                                 trend=:const, bandwidth=bw)
         @test S.coef(m) ≈ beta_bar rtol=0 atol=1e-12
         @test m.tstats ≈ t_gm rtol=0 atol=1e-10
@@ -130,7 +130,7 @@ end
 
         id1 = ones(Int, length(yi))
         t1 = collect(1:length(yi))
-        m = estimate_xtcointreg(yi, xi, id1, t1; method=:dols, pooling=:pooled,
+        m = estimate_panel_cointreg(yi, xi, id1, t1; method=:dols, pooling=:pooled,
                                 trend=:const, bandwidth=bw)
         @test m.N == 1
         @test length(S.coef(m)) == 1                       # pooled reports slope only
@@ -145,7 +145,7 @@ end
 
         id1 = ones(Int, length(yi))
         t1 = collect(1:length(yi))
-        m = estimate_xtcointreg(yi, xi, id1, t1; method=:fmols, pooling=:pooled,
+        m = estimate_panel_cointreg(yi, xi, id1, t1; method=:fmols, pooling=:pooled,
                                 trend=:const, bandwidth=bw)
         @test length(S.coef(m)) == 1
         @test S.coef(m)[1] ≈ slope_single rtol=0 atol=1e-10
@@ -156,7 +156,7 @@ end
     # Pooled estimators on the full panel — sanity + covariance structure
     # ---------------------------------------------------------------------
     @testset "pooled FMOLS on full panel" begin
-        m = estimate_xtcointreg(yv, xv, idv, tv; method=:fmols, pooling=:pooled,
+        m = estimate_panel_cointreg(yv, xv, idv, tv; method=:fmols, pooling=:pooled,
                                 trend=:const, bandwidth=bw)
         @test m.pooling == :pooled
         @test m.method == :fmols
@@ -170,7 +170,7 @@ end
     end
 
     @testset "pooled DOLS on full panel" begin
-        m = estimate_xtcointreg(yv, xv, idv, tv; method=:dols, pooling=:pooled,
+        m = estimate_panel_cointreg(yv, xv, idv, tv; method=:dols, pooling=:pooled,
                                 trend=:const, bandwidth=bw)
         @test length(S.coef(m)) == 1
         @test isapprox(S.coef(m)[1], 1.5; atol=0.1)
@@ -184,9 +184,9 @@ end
     @testset "PanelData dispatch ≡ long-format dispatch" begin
         df = DataFrame(country=idv, year=tv, ly=yv, lx=xv)
         pd = xtset(df, :country, :year)
-        mp = estimate_xtcointreg(pd, :ly, :lx; method=:fmols, pooling=:group,
+        mp = estimate_panel_cointreg(pd, :ly, :lx; method=:fmols, pooling=:group,
                                  trend=:const, bandwidth=bw)
-        ml = estimate_xtcointreg(yv, xv, idv, tv; method=:fmols, pooling=:group,
+        ml = estimate_panel_cointreg(yv, xv, idv, tv; method=:fmols, pooling=:group,
                                  trend=:const, bandwidth=bw)
         @test S.coef(mp) ≈ S.coef(ml) rtol=0 atol=1e-12
         @test mp.tstats ≈ ml.tstats rtol=0 atol=1e-10
@@ -197,7 +197,7 @@ end
     # Display / API smoke tests
     # ---------------------------------------------------------------------
     @testset "report / refs / show" begin
-        m = estimate_xtcointreg(yv, xv, idv, tv; method=:fmols, pooling=:group,
+        m = estimate_panel_cointreg(yv, xv, idv, tv; method=:fmols, pooling=:group,
                                 trend=:const, bandwidth=bw)
         io = IOBuffer()
         show(io, m)
@@ -220,9 +220,9 @@ end
     # Argument validation
     # ---------------------------------------------------------------------
     @testset "argument validation" begin
-        @test_throws ArgumentError estimate_xtcointreg(yv, xv, idv, tv; method=:bogus)
-        @test_throws ArgumentError estimate_xtcointreg(yv, xv, idv, tv; pooling=:bogus)
-        @test_throws ArgumentError estimate_xtcointreg(yv, xv, idv, tv; trend=:bogus)
+        @test_throws ArgumentError estimate_panel_cointreg(yv, xv, idv, tv; method=:bogus)
+        @test_throws ArgumentError estimate_panel_cointreg(yv, xv, idv, tv; pooling=:bogus)
+        @test_throws ArgumentError estimate_panel_cointreg(yv, xv, idv, tv; trend=:bogus)
     end
 
     # ---------------------------------------------------------------------
@@ -251,9 +251,9 @@ end
             append!(hy, (1.0 + 0.5 * i) .+ bi[i] .* x .+ u)
             append!(hx, x); append!(hi, fill(i, T)); append!(ht, 1:T)
         end
-        mg = estimate_xtcointreg(hy, hx, hi, ht; method=:fmols, pooling=:group,
+        mg = estimate_panel_cointreg(hy, hx, hi, ht; method=:fmols, pooling=:group,
                                  trend=:const, bandwidth=bw)
-        mp = estimate_xtcointreg(hy, hx, hi, ht; method=:fmols, pooling=:pooled,
+        mp = estimate_panel_cointreg(hy, hx, hi, ht; method=:fmols, pooling=:pooled,
                                  trend=:const, bandwidth=bw)
         @test S.coef(mg)[2] ≈ mean(bi) atol=0.1
         # variance weights ∝ s_i² put ≈ 2.10 on β: structural gap ≈ 0.27

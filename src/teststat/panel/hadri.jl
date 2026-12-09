@@ -50,12 +50,13 @@ result.pvalue          # small ⇒ reject stationarity (evidence of a unit root)
 # References
 - Hadri (2000). Econometrics Journal, 3(2), 148-161.
 """
-function hadri_test(X::AbstractMatrix{T};
-                    deterministic::Symbol=:constant,
+function test_hadri(X::AbstractMatrix{T};
+                    trend::Symbol=:constant,
                     hetero::Bool=true,
                     cs_demean::Bool=false) where {T<:AbstractFloat}
-    deterministic in (:constant, :trend) || throw(ArgumentError(
-        "Hadri deterministic must be :constant or :trend, got :$deterministic"))
+    trend in (:constant, :trend) || throw(ArgumentError(
+        "Hadri trend must be :constant or :trend, got :$trend"))
+    deterministic = trend
     Xw = cs_demean ? _cs_demean(X) : X
     T_obs, N = size(Xw)
     T_obs < 10 && throw(ArgumentError("Time dimension T=$T_obs too small for Hadri"))
@@ -100,5 +101,5 @@ function hadri_test(X::AbstractMatrix{T};
     HadriResult{T}(Z, pval, LM_bar, xi, zeta, hetero, deterministic, T_obs, N)
 end
 
-hadri_test(X::AbstractMatrix; kwargs...) = hadri_test(Float64.(X); kwargs...)
-hadri_test(pd::PanelData; kwargs...) = hadri_test(_panel_to_matrix(pd); kwargs...)
+test_hadri(X::AbstractMatrix; kwargs...) = test_hadri(Float64.(X); kwargs...)
+test_hadri(pd::PanelData; kwargs...) = test_hadri(_panel_to_matrix(pd); kwargs...)

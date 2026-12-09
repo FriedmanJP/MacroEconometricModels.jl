@@ -339,7 +339,7 @@ A rejection suggests violation of parallel trends.
 - `pre_se::Vector{T}` — SEs of pre-treatment coefficients
 - `test_type::Symbol` — :f_test or :wald
 """
-struct PretrendTestResult{T<:AbstractFloat}
+struct PretrendTestResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
     statistic::T
     pvalue::T
     df::Int
@@ -347,6 +347,7 @@ struct PretrendTestResult{T<:AbstractFloat}
     pre_se::Vector{T}
     test_type::Symbol
 end
+StatsAPI.pvalue(r::PretrendTestResult) = r.pvalue
 
 """
     NegativeWeightResult{T<:AbstractFloat}

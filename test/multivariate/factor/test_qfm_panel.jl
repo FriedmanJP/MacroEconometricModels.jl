@@ -57,7 +57,7 @@ const M_PAN = MacroEconometricModels
             ovb_err = maximum(abs.(StatsAPI.coef(qreg_pool)[2:3] .- beta0))
             @test ovb_err > 0.3
 
-            m = estimate_xtqreg_factors(pd, :y, [:x1, :x2], 1, tau; seed=42)
+            m = estimate_panel_qfm(pd, :y, [:x1, :x2], 1, tau; seed=42)
             @test m isa QuantileFactorPanelModel{Float64}
             @test m isa StatsAPI.RegressionModel
             @test m.converged
@@ -78,8 +78,8 @@ const M_PAN = MacroEconometricModels
         end
 
         # Raw matrix interface matches PanelData interface identically
-        m_pd = estimate_xtqreg_factors(pd, :y, [:x1, :x2], 1, 0.5; seed=42)
-        m_mat = estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.5; varnames=["x1", "x2"], seed=42)
+        m_pd = estimate_panel_qfm(pd, :y, [:x1, :x2], 1, 0.5; seed=42)
+        m_mat = estimate_panel_qfm(Y_mat, W_arr, 1, 0.5; varnames=["x1", "x2"], seed=42)
         @test StatsAPI.coef(m_pd) == StatsAPI.coef(m_mat)
         @test StatsAPI.vcov(m_pd) == StatsAPI.vcov(m_mat)
         @test m_pd.factors == m_mat.factors
@@ -95,7 +95,7 @@ const M_PAN = MacroEconometricModels
         W_het[:, :, 1] = 0.8 .* (l_mean * f_mean') .+ randn(rng, N, T_obs)
         Y_het = 2.0 .* W_het[:, :, 1] .+ (l_mean * f_mean') .+
                 0.4 .* (l_vol * f_vol') .* randn(rng, N, T_obs)
-        m_het_05 = estimate_xtqreg_factors(Y_het, W_het, 1, 0.5; seed=10)
+        m_het_05 = estimate_panel_qfm(Y_het, W_het, 1, 0.5; seed=10)
         @test abs(StatsAPI.coef(m_het_05)[1] - 2.0) < 0.05
     end
 
@@ -113,7 +113,7 @@ const M_PAN = MacroEconometricModels
         Y_mat = beta0[1] .* W_arr[:, :, 1] .+ beta0[2] .* W_arr[:, :, 2] .+
                 1.5 .* LF .+ 0.35 .* randn(rng, N, T_obs)
 
-        m_auto = estimate_xtqreg_factors(Y_mat, W_arr, :auto, 0.5; r_max=4, seed=11)
+        m_auto = estimate_panel_qfm(Y_mat, W_arr, :auto, 0.5; r_max=4, seed=11)
         @test m_auto.r == 2
         @test size(m_auto.factors) == (T_obs, 2)
         @test size(m_auto.loadings) == (N, 2)
@@ -140,7 +140,7 @@ const M_PAN = MacroEconometricModels
                           lf[i, t] + 0.4 * randn(rng)
         end
 
-        m_het = estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.5; slope=:heterogeneous, seed=21)
+        m_het = estimate_panel_qfm(Y_mat, W_arr, 1, 0.5; slope=:heterogeneous, seed=21)
         @test m_het.slope === :heterogeneous
         @test size(m_het.beta_i) == (N, p)
         @test m_het.beta ≈ vec(mean(m_het.beta_i; dims=1))
@@ -159,7 +159,7 @@ const M_PAN = MacroEconometricModels
         df_unb = df[.!((df.id .== 1) .& ((df.t .== 1) .| (df.t .== T_obs))), :]
         pd_unb = xtset(df_unb, :id, :t)
         @test !isbalanced(pd_unb)
-        m_unb = estimate_xtqreg_factors(pd_unb, :y, [:x1, :x2], 1, 0.5; seed=21)
+        m_unb = estimate_panel_qfm(pd_unb, :y, [:x1, :x2], 1, 0.5; seed=21)
         @test m_unb.n_units == N
         @test m_unb.n_periods == T_obs - 2
     end
@@ -176,13 +176,13 @@ const M_PAN = MacroEconometricModels
         Y_mat = beta0[1] .* W_arr[:, :, 1] .+ beta0[2] .* W_arr[:, :, 2] .+
                 (l0 * f0') .+ 0.4 .* randn(rng, N, T_obs)
 
-        m_asym = estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.5;
+        m_asym = estimate_panel_qfm(Y_mat, W_arr, 1, 0.5;
                                          varnames=["x1", "x2"], cov_type=:asymptotic, seed=31)
         n_b = FAST ? 29 : 49
-        m_boot_par = estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.5;
+        m_boot_par = estimate_panel_qfm(Y_mat, W_arr, 1, 0.5;
                                              varnames=["x1", "x2"], cov_type=:bootstrap,
                                              n_boot=n_b, threaded=true, seed=31)
-        m_boot_seq = estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.5;
+        m_boot_seq = estimate_panel_qfm(Y_mat, W_arr, 1, 0.5;
                                              varnames=["x1", "x2"], cov_type=:bootstrap,
                                              n_boot=n_b, threaded=false, seed=31)
 
@@ -250,33 +250,33 @@ const M_PAN = MacroEconometricModels
         # Float32 precision & Integer fallback
         Y32 = Float32.(Y_mat)
         W32 = Float32.(W_arr)
-        m32 = estimate_xtqreg_factors(Y32, W32, 1, 0.5f0; seed=32)
+        m32 = estimate_panel_qfm(Y32, W32, 1, 0.5f0; seed=32)
         @test m32 isa QuantileFactorPanelModel{Float32}
         @test eltype(m32.beta) === Float32
 
         Y_int = round.(Int, 10 .* Y_mat)
         W_int = round.(Int, 10 .* W_arr)
-        m_int = estimate_xtqreg_factors(Y_int, W_int, 1, 0.5; seed=1)
+        m_int = estimate_panel_qfm(Y_int, W_int, 1, 0.5; seed=1)
         @test m_int isa QuantileFactorPanelModel{Float64}
 
         # Validation errors
         pd_small = xtset(DataFrame(id=repeat(1:N, outer=T_obs), t=repeat(1:T_obs, inner=N),
                                    y=vec(Y_mat), x1=vec(W_arr[:, :, 1]), x2=vec(W_arr[:, :, 2])),
                          :id, :t)
-        @test_throws ArgumentError estimate_xtqreg_factors(pd_small, :missing_y, [:x1], 1, 0.5)
-        @test_throws ArgumentError estimate_xtqreg_factors(pd_small, :y, Symbol[], 1, 0.5)
-        @test_throws ArgumentError estimate_xtqreg_factors(pd_small, :y, [:x1, :missing_x], 1, 0.5)
-        @test_throws ArgumentError estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.0)
-        @test_throws ArgumentError estimate_xtqreg_factors(Y_mat, W_arr, 1, 1.0)
-        @test_throws ArgumentError estimate_xtqreg_factors(Y_mat, W_arr, 0, 0.5)
-        @test_throws ArgumentError estimate_xtqreg_factors(Y_mat, W_arr, N, 0.5)
-        @test_throws ArgumentError estimate_xtqreg_factors(Y_mat, W_arr, :bogus, 0.5)
-        @test_throws ArgumentError estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.5; slope=:bogus)
-        @test_throws ArgumentError estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.5; cov_type=:bogus)
-        @test_throws ArgumentError estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.5; n_boot=0)
-        @test_throws ArgumentError estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.5; tol=-1.0)
-        @test_throws ArgumentError estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.5; varnames=["only_one"])
-        @test_throws DimensionMismatch estimate_xtqreg_factors(Y_mat, zeros(N + 1, T_obs, p), 1, 0.5)
+        @test_throws ArgumentError estimate_panel_qfm(pd_small, :missing_y, [:x1], 1, 0.5)
+        @test_throws ArgumentError estimate_panel_qfm(pd_small, :y, Symbol[], 1, 0.5)
+        @test_throws ArgumentError estimate_panel_qfm(pd_small, :y, [:x1, :missing_x], 1, 0.5)
+        @test_throws ArgumentError estimate_panel_qfm(Y_mat, W_arr, 1, 0.0)
+        @test_throws ArgumentError estimate_panel_qfm(Y_mat, W_arr, 1, 1.0)
+        @test_throws ArgumentError estimate_panel_qfm(Y_mat, W_arr, 0, 0.5)
+        @test_throws ArgumentError estimate_panel_qfm(Y_mat, W_arr, N, 0.5)
+        @test_throws ArgumentError estimate_panel_qfm(Y_mat, W_arr, :bogus, 0.5)
+        @test_throws ArgumentError estimate_panel_qfm(Y_mat, W_arr, 1, 0.5; slope=:bogus)
+        @test_throws ArgumentError estimate_panel_qfm(Y_mat, W_arr, 1, 0.5; cov_type=:bogus)
+        @test_throws ArgumentError estimate_panel_qfm(Y_mat, W_arr, 1, 0.5; n_boot=0)
+        @test_throws ArgumentError estimate_panel_qfm(Y_mat, W_arr, 1, 0.5; tol=-1.0)
+        @test_throws ArgumentError estimate_panel_qfm(Y_mat, W_arr, 1, 0.5; varnames=["only_one"])
+        @test_throws DimensionMismatch estimate_panel_qfm(Y_mat, zeros(N + 1, T_obs, p), 1, 0.5)
         @test_throws DimensionMismatch StatsAPI.predict(m_asym, zeros(N, T_obs + 1, p))
         @test_throws DimensionMismatch StatsAPI.predict(m_asym, zeros(5, p + 1))
     end
@@ -288,7 +288,7 @@ const M_PAN = MacroEconometricModels
         Y_d = 1.2 .* W_d[:, :, 1] .+ randn(rng, N_d, T_d)
         local m_nc
         for _ in 1:5
-            m_nc = @test_logs (:warn, r"did not converge") match_mode=:any estimate_xtqreg_factors(
+            m_nc = @test_logs (:warn, r"did not converge") match_mode=:any estimate_panel_qfm(
                 Y_d, W_d, 1, 0.5; max_iter=1, tol=1e-12, bias_correct=false, threaded=false, seed=982)
             @test !m_nc.converged
             @test m_nc.iterations == 1

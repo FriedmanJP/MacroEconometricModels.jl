@@ -290,10 +290,10 @@ end
                 ds = dgp_cointreg(Xoshiro(seed); beta=[1.5], T=500,
                                   spurious=true)
                 ms = estimate_cointreg(ds.y, ds.X[:, 1]; method=:fmols, bandwidth=3)
-                adf_test(residuals(ms)).pvalue > 0.05 && (ns += 1)
+                test_adf(residuals(ms)).pvalue > 0.05 && (ns += 1)
                 dc = dgp_cointreg(Xoshiro(seed); beta=[1.5], T=500)
                 mc = estimate_cointreg(dc.y, dc.X[:, 1]; method=:fmols, bandwidth=3)
-                adf_test(residuals(mc)).pvalue < 0.05 && (nc += 1)
+                test_adf(residuals(mc)).pvalue < 0.05 && (nc += 1)
             end
             (ns, nc)
         end

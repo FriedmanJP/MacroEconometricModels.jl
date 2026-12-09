@@ -460,7 +460,7 @@ end
         rng = Random.Xoshiro(9051)
         y = randn(rng, 200)
         X = hcat(ones(200), randn(rng, 200))
-        ar = andrews_test(y, X; test=:supwald)
+        ar = test_andrews(y, X; test=:supwald)
         for fmt in (:text, :bibtex)
             r = sprint(io -> refs(io, ar; format=fmt))
             @test r isa String
@@ -472,7 +472,7 @@ end
         rng = Random.Xoshiro(9052)
         y = randn(rng, 200)
         X = hcat(ones(200), randn(rng, 200))
-        bp = bai_perron_test(y, X; max_breaks=2, trimming=0.15)
+        bp = test_bai_perron(y, X; max_breaks=2, trimming=0.15)
         r = sprint(io -> refs(io, bp))
         @test occursin("Bai", r)
     end
@@ -480,7 +480,7 @@ end
     @testset "refs.jl — PANICResult" begin
         rng = Random.Xoshiro(9053)
         X = randn(rng, 100, 10)
-        pr = panic_test(X; r=2)
+        pr = test_panic(X; r=2)
         for fmt in (:text, :html)
             r = sprint(io -> refs(io, pr; format=fmt))
             @test r isa String
@@ -491,7 +491,7 @@ end
     @testset "refs.jl — PesaranCIPSResult" begin
         rng = Random.Xoshiro(9054)
         X = randn(rng, 100, 10)
-        pc = pesaran_cips_test(X; lags=1)
+        pc = test_pesaran_cips(X; lags=1)
         r = sprint(io -> refs(io, pc))
         @test occursin("Pesaran", r)
     end
@@ -499,7 +499,7 @@ end
     @testset "refs.jl — MoonPerronResult" begin
         rng = Random.Xoshiro(9055)
         X = randn(rng, 100, 10)
-        mp = moon_perron_test(X; r=2)
+        mp = test_moon_perron(X; r=2)
         r = sprint(io -> refs(io, mp))
         @test occursin("Moon", r)
     end
@@ -507,7 +507,7 @@ end
     @testset "refs.jl — FactorBreakResult" begin
         rng = Random.Xoshiro(9056)
         X = randn(rng, 200, 20)
-        fb = factor_break_test(X, 3)
+        fb = test_factor_break(X, 3)
         for fmt in (:text, :latex, :bibtex, :html)
             r = sprint(io -> refs(io, fb; format=fmt))
             @test r isa String

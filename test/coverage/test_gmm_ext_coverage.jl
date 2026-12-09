@@ -197,10 +197,10 @@ end
             # J-test should be available for overidentified model.
             # Identity weighting: J is not χ²-distributed, so p_value is
             # deliberately NaN (source contract since DGP-08).
-            jt = j_test(result)
+            jt = test_hansen_j(result)
             @test jt.df == 1
-            @test jt.J_stat >= 0
-            @test isnan(jt.p_value)
+            @test jt.statistic >= 0
+            @test isnan(jt.pvalue)
             @test jt.reject_05 == false
             @test occursin("not χ²-distributed", jt.message)
         end

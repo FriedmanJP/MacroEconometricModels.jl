@@ -27,13 +27,15 @@ Tests H₀: no cointegration against H₁: cointegration with a structural break
 - Gregory, A. W., & Hansen, B. E. (1996). Residual-based tests for cointegration
   in models with regime shifts. Journal of Econometrics, 70(1), 99-126.
 """
-function gregory_hansen_test(Y::AbstractMatrix{T};
-                              model::Symbol=:C,
-                              lags::Union{Int,Symbol}=:aic,
-                              max_lags::Union{Int,Nothing}=nothing,
-                              trim::Real=0.15,
-                              dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
-    model ∈ (:C, :CT, :CS) || throw(ArgumentError("model must be :C, :CT, or :CS"))
+function test_gregory_hansen(Y::AbstractMatrix{T};
+                             trend::Symbol=:const,
+                             lags::Union{Int,Symbol}=:aic,
+                             max_lags::Union{Int,Nothing}=nothing,
+                             trim::Real=0.15,
+                             dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+    trend ∈ (:const, :const_trend, :regime_shift) ||
+        throw(ArgumentError("trend must be :const, :const_trend, or :regime_shift; got :$trend"))
+    cv_model = trend === :const ? :C : (trend === :const_trend ? :CT : :CS)
 
     n_obs, n_vars = size(Y)
     n_vars >= 2 || throw(ArgumentError("Need at least 2 columns (dependent + regressor)"))
@@ -62,11 +64,11 @@ function gregory_hansen_test(Y::AbstractMatrix{T};
     for tb in start_idx:end_idx
         DU = T.((1:n_obs) .> tb)
 
-        Z = if model == :C
+        Z = if trend == :const
             hcat(ones(T, n_obs), DU, X_regs)
-        elseif model == :CT
+        elseif trend == :const_trend
             hcat(ones(T, n_obs), T.(1:n_obs), DU, X_regs)
-        else  # :CS
+        else  # :regime_shift
             X_shift = X_regs .* DU
             hcat(ones(T, n_obs), DU, X_regs, X_shift)
         end
@@ -98,13 +100,13 @@ function gregory_hansen_test(Y::AbstractMatrix{T};
         cond=Inf))
 
     m_clamped = clamp(m, 1, 4)
-    cv_key = (model, m_clamped)
+    cv_key = (cv_model, m_clamped)
     if haskey(GREGORY_HANSEN_CV, cv_key)
         adf_cv = Dict{Int,T}(k => T(v) for (k, v) in GREGORY_HANSEN_CV[cv_key][:ADF])
         za_cv = Dict{Int,T}(k => T(v) for (k, v) in GREGORY_HANSEN_CV[cv_key][:Za])
     else
-        adf_cv = Dict{Int,T}(k => T(v) for (k, v) in GREGORY_HANSEN_CV[(model, 1)][:ADF])
-        za_cv = Dict{Int,T}(k => T(v) for (k, v) in GREGORY_HANSEN_CV[(model, 1)][:Za])
+        adf_cv = Dict{Int,T}(k => T(v) for (k, v) in GREGORY_HANSEN_CV[(cv_model, 1)][:ADF])
+        za_cv = Dict{Int,T}(k => T(v) for (k, v) in GREGORY_HANSEN_CV[(cv_model, 1)][:Za])
     end
 
     adf_pval = _gh_pvalue(min_adf, adf_cv)
@@ -113,7 +115,7 @@ function gregory_hansen_test(Y::AbstractMatrix{T};
 
     GregoryHansenResult{T}(min_adf, adf_pval, min_zt, zt_pval, min_za, za_pval,
                            best_adf_break, best_zt_break, best_za_break,
-                           model, m, adf_cv, za_cv, n_obs,
+                           trend, m, adf_cv, za_cv, n_obs,
                            dates === nothing ? nothing : copy(dates))
 end
 
@@ -212,4 +214,4 @@ function _gh_pvalue(stat::T, cv::Dict{Int,T}) where {T}
     end
 end
 
-gregory_hansen_test(Y::AbstractMatrix; kwargs...) = gregory_hansen_test(Float64.(Y); kwargs...)
+test_gregory_hansen(Y::AbstractMatrix; kwargs...) = test_gregory_hansen(Float64.(Y); kwargs...)

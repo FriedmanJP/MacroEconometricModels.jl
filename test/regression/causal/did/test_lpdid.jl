@@ -5,7 +5,7 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 # MacroEconometricModels.jl — LP-DiD Test Suite
-# Tests for: estimate_lp_did (absorbing, non-absorbing, PMD, reweighting, pooled),
+# Tests for: estimate_did_lp (absorbing, non-absorbing, PMD, reweighting, pooled),
 #            panel_lag/lead/diff, DDCG dataset, plotting, refs
 
 using Test, Random, Statistics, DataFrames
@@ -107,7 +107,7 @@ end
     @testset "Absorbing treatment" begin
         pd, te = _make_lpdid_panel(seed=100)
 
-        r = estimate_lp_did(pd, :y, :treat, 5; pre_window=3, ylags=2)
+        r = estimate_did_lp(pd, :y, :treat; horizon=5, leads=3, y_lags=2)
         @test r isa LPDiDResult{Float64}
         @test r.specification == :absorbing
         @test r.outcome_var == "y"
@@ -161,8 +161,8 @@ end
     @testset "String vs Symbol interface" begin
         pd, _ = _make_lpdid_panel(seed=101)
 
-        r_str = estimate_lp_did(pd, "y", "treat", 3; pre_window=2)
-        r_sym = estimate_lp_did(pd, :y, :treat, 3; pre_window=2)
+        r_str = estimate_did_lp(pd, "y", "treat"; horizon=3, leads=2)
+        r_sym = estimate_did_lp(pd, :y, :treat; horizon=3, leads=2)
 
         @test r_str isa LPDiDResult{Float64}
         @test r_sym isa LPDiDResult{Float64}
@@ -175,20 +175,20 @@ end
     @testset "Outcome lags and diff lags" begin
         pd, _ = _make_lpdid_panel(seed=102)
 
-        # ylags only
-        r1 = estimate_lp_did(pd, :y, :treat, 3; ylags=3)
+        # y_lags only
+        r1 = estimate_did_lp(pd, :y, :treat; horizon=3, y_lags=3)
         @test r1 isa LPDiDResult{Float64}
         @test r1.ylags == 3
         @test r1.dylags == 0
 
-        # dylags only
-        r2 = estimate_lp_did(pd, :y, :treat, 3; dylags=2)
+        # dy_lags only
+        r2 = estimate_did_lp(pd, :y, :treat; horizon=3, dy_lags=2)
         @test r2 isa LPDiDResult{Float64}
         @test r2.ylags == 0
         @test r2.dylags == 2
 
         # Both
-        r3 = estimate_lp_did(pd, :y, :treat, 3; ylags=1, dylags=1)
+        r3 = estimate_did_lp(pd, :y, :treat; horizon=3, y_lags=1, dy_lags=1)
         @test r3 isa LPDiDResult{Float64}
         @test r3.ylags == 1
         @test r3.dylags == 1
@@ -201,7 +201,7 @@ end
         pd, _ = _make_lpdid_panel(seed=103)
 
         for clust in (:unit, :time, :twoway)
-            r = estimate_lp_did(pd, :y, :treat, 3; cluster=clust)
+            r = estimate_did_lp(pd, :y, :treat; horizon=3, cluster=clust)
             @test r isa LPDiDResult{Float64}
             @test r.cluster == clust
             @test all(r.se .>= 0)
@@ -214,7 +214,7 @@ end
     @testset "Non-absorbing treatment" begin
         pd, _ = _make_lpdid_panel(seed=104)
 
-        r = estimate_lp_did(pd, :y, :treat, 3; nonabsorbing=5)
+        r = estimate_did_lp(pd, :y, :treat; horizon=3, treatment_type=:non_absorbing, stabilization_window=5)
         @test r isa LPDiDResult{Float64}
         @test r.specification == :nonabsorbing
     end
@@ -225,7 +225,7 @@ end
     @testset "One-off treatment" begin
         pd, _ = _make_lpdid_panel(seed=105)
 
-        r = estimate_lp_did(pd, :y, :treat, 3; nonabsorbing=3, oneoff=true)
+        r = estimate_did_lp(pd, :y, :treat; horizon=3, treatment_type=:one_off, stabilization_window=3)
         @test r isa LPDiDResult{Float64}
         @test r.specification == :oneoff
     end
@@ -237,15 +237,15 @@ end
         pd = _make_lpdid_staggered(seed=106)
 
         # Not-yet-treated
-        r_nyt = estimate_lp_did(pd, :y, :treat, 3; notyet=true)
+        r_nyt = estimate_did_lp(pd, :y, :treat; horizon=3, control_group=:not_yet_treated)
         @test r_nyt isa LPDiDResult{Float64}
 
         # Never-treated
-        r_nt = estimate_lp_did(pd, :y, :treat, 3; nevertreated=true)
+        r_nt = estimate_did_lp(pd, :y, :treat; horizon=3, control_group=:never_treated)
         @test r_nt isa LPDiDResult{Float64}
 
         # First-treat
-        r_ft = estimate_lp_did(pd, :y, :treat, 3; firsttreat=true)
+        r_ft = estimate_did_lp(pd, :y, :treat; horizon=3, first_treat_only=true)
         @test r_ft isa LPDiDResult{Float64}
     end
 
@@ -255,13 +255,13 @@ end
     @testset "PMD (pre-mean differencing)" begin
         pd, _ = _make_lpdid_panel(seed=107)
 
-        # pmd=:max
-        r_max = estimate_lp_did(pd, :y, :treat, 3; pmd=:max)
+        # pre_mean_diff=:max
+        r_max = estimate_did_lp(pd, :y, :treat; horizon=3, pre_mean_diff=:max)
         @test r_max isa LPDiDResult{Float64}
         @test r_max.pmd == :max
 
-        # pmd=integer
-        r_k = estimate_lp_did(pd, :y, :treat, 3; pmd=3)
+        # pre_mean_diff=integer
+        r_k = estimate_did_lp(pd, :y, :treat; horizon=3, pre_mean_diff=3)
         @test r_k isa LPDiDResult{Float64}
         @test r_k.pmd == 3
     end
@@ -272,7 +272,7 @@ end
     @testset "Nocomp restriction" begin
         pd, _ = _make_lpdid_panel(seed=108)
 
-        r = estimate_lp_did(pd, :y, :treat, 3; nocomp=true)
+        r = estimate_did_lp(pd, :y, :treat; horizon=3, balanced_composition=true)
         @test r isa LPDiDResult{Float64}
         @test r.nocomp == true
     end
@@ -283,7 +283,7 @@ end
     @testset "Reweighting" begin
         pd, _ = _make_lpdid_panel(seed=109)
 
-        r = estimate_lp_did(pd, :y, :treat, 3; reweight=true)
+        r = estimate_did_lp(pd, :y, :treat; horizon=3, reweight=true)
         @test r isa LPDiDResult{Float64}
         @test r.reweight == true
     end
@@ -295,7 +295,7 @@ end
         pd, te = _make_lpdid_panel(seed=110)
 
         # Post pooled
-        r = estimate_lp_did(pd, :y, :treat, 5; post_pooled=(0, 3))
+        r = estimate_did_lp(pd, :y, :treat; horizon=5, post_pooled=(0, 3))
         @test r isa LPDiDResult{Float64}
         @test r.pooled_post !== nothing
         @test haskey(r.pooled_post, :coef)
@@ -304,21 +304,21 @@ end
         @test r.pooled_post.coef > 0  # positive treatment effect
 
         # Pre pooled
-        r2 = estimate_lp_did(pd, :y, :treat, 5; pre_pooled=(1, 3))
+        r2 = estimate_did_lp(pd, :y, :treat; horizon=5, pre_pooled=(1, 3))
         @test r2 isa LPDiDResult{Float64}
         @test r2.pooled_pre !== nothing
 
         # Both
-        r3 = estimate_lp_did(pd, :y, :treat, 5; post_pooled=(0, 3), pre_pooled=(1, 3))
+        r3 = estimate_did_lp(pd, :y, :treat; horizon=5, post_pooled=(0, 3), pre_pooled=(1, 3))
         @test r3.pooled_post !== nothing
         @test r3.pooled_pre !== nothing
 
-        # only_event skips pooled
-        r4 = estimate_lp_did(pd, :y, :treat, 5; only_event=true, post_pooled=(0, 3))
+        # output=:event skips pooled
+        r4 = estimate_did_lp(pd, :y, :treat; horizon=5, output=:event, post_pooled=(0, 3))
         @test r4.pooled_post === nothing
 
-        # only_pooled skips event
-        r5 = estimate_lp_did(pd, :y, :treat, 5; only_pooled=true, post_pooled=(0, 3))
+        # output=:pooled skips event
+        r5 = estimate_did_lp(pd, :y, :treat; horizon=5, output=:pooled, post_pooled=(0, 3))
         @test r5 isa LPDiDResult{Float64}
         # All event-study coefficients should be zero (skipped)
         @test all(r5.coefficients .== 0.0)
@@ -330,16 +330,22 @@ end
     @testset "Input validation" begin
         pd, _ = _make_lpdid_panel(seed=111)
 
-        # Cannot combine notyet and nevertreated
-        @test_throws ArgumentError estimate_lp_did(pd, :y, :treat, 3;
-                                                    notyet=true, nevertreated=true)
+        # Invalid control_group
+        @test_throws ArgumentError estimate_did_lp(pd, :y, :treat; horizon=3,
+                                                    control_group=:invalid)
 
-        # oneoff requires nonabsorbing
-        @test_throws ArgumentError estimate_lp_did(pd, :y, :treat, 3; oneoff=true)
+        # one_off requires stabilization_window
+        @test_throws ArgumentError estimate_did_lp(pd, :y, :treat; horizon=3,
+                                                    treatment_type=:one_off)
 
-        # Cannot combine only_pooled and only_event
-        @test_throws ArgumentError estimate_lp_did(pd, :y, :treat, 3;
-                                                    only_pooled=true, only_event=true)
+        # Invalid output mode
+        @test_throws ArgumentError estimate_did_lp(pd, :y, :treat; horizon=3,
+                                                    output=:invalid)
+
+        # stabilization_window rejected for absorbing treatment
+        @test_throws ArgumentError estimate_did_lp(pd, :y, :treat; horizon=3,
+                                                    treatment_type=:absorbing,
+                                                    stabilization_window=3)
     end
 
     # =========================================================================
@@ -375,7 +381,7 @@ end
                                 n_units, 2, N_obs, true,
                                 ["Timing panel"], Dict{String,String}(), Symbol[])
 
-        r = estimate_lp_did(pd, :y, :treat_time, 5; pre_window=3)
+        r = estimate_did_lp(pd, :y, :treat_time; horizon=5, leads=3)
         @test r isa LPDiDResult{Float64}
         @test length(r.coefficients) > 0
     end
@@ -386,7 +392,7 @@ end
     @testset "Display" begin
         pd, _ = _make_lpdid_panel(seed=113)
 
-        r = estimate_lp_did(pd, :y, :treat, 3; pre_window=2, ylags=1)
+        r = estimate_did_lp(pd, :y, :treat; horizon=3, leads=2, y_lags=1)
 
         io = IOBuffer()
         show(io, r)
@@ -402,7 +408,7 @@ end
     @testset "Plotting" begin
         pd, _ = _make_lpdid_panel(seed=114)
 
-        r = estimate_lp_did(pd, :y, :treat, 3; pre_window=2)
+        r = estimate_did_lp(pd, :y, :treat; horizon=3, leads=2)
         p = plot_result(r)
         @test p isa PlotOutput
         @test occursin("LP-DiD", p.html)
@@ -414,7 +420,7 @@ end
     # =========================================================================
     @testset "References" begin
         pd, _ = _make_lpdid_panel(seed=115)
-        r = estimate_lp_did(pd, :y, :treat, 3)
+        r = estimate_did_lp(pd, :y, :treat; horizon=3)
 
         io = IOBuffer()
         refs(io, r)
@@ -476,7 +482,7 @@ end
         @test ddcg.T_obs > 5000
 
         # Should be able to run LP-DiD on it
-        r = estimate_lp_did(ddcg, :y, :dem, 5; pre_window=3, ylags=1)
+        r = estimate_did_lp(ddcg, :y, :dem; horizon=5, leads=3, y_lags=1)
         @test r isa LPDiDResult{Float64}
         @test length(r.coefficients) == 9  # -3 to 5
     end
@@ -487,7 +493,7 @@ end
     @testset "Staggered adoption" begin
         pd = _make_lpdid_staggered(seed=300)
 
-        r = estimate_lp_did(pd, :y, :treat, 5; pre_window=3, ylags=1)
+        r = estimate_did_lp(pd, :y, :treat; horizon=5, leads=3, y_lags=1)
         @test r isa LPDiDResult{Float64}
         @test length(r.coefficients) == 9
 
@@ -502,10 +508,11 @@ end
     @testset "Combined options" begin
         pd = _make_lpdid_staggered(seed=301)
 
-        # PMD + reweighting + nocomp + notyet
-        r = estimate_lp_did(pd, :y, :treat, 3;
-                             pmd=:max, reweight=true, nocomp=true, notyet=true,
-                             ylags=1, dylags=1)
+        # PMD + reweighting + balanced_composition + not_yet_treated
+        r = estimate_did_lp(pd, :y, :treat; horizon=3,
+                             pre_mean_diff=:max, reweight=true, balanced_composition=true,
+                             control_group=:not_yet_treated,
+                             y_lags=1, dy_lags=1)
         @test r isa LPDiDResult{Float64}
         @test r.pmd == :max
         @test r.reweight == true
@@ -528,8 +535,8 @@ end
         end
         pd = xtset(DataFrame(rows), :id, :t)
 
-        r_un = estimate_lp_did(pd, :y, :gcol, 0; pre_window=1, post_window=0, reweight=false)
-        r_rw = estimate_lp_did(pd, :y, :gcol, 0; pre_window=1, post_window=0, reweight=true)
+        r_un = estimate_did_lp(pd, :y, :gcol; horizon=0, leads=1, reweight=false)
+        r_rw = estimate_did_lp(pd, :y, :gcol; horizon=0, leads=1, reweight=true)
         h0 = findfirst(==(0), r_un.event_times)
 
         # Unweighted LP-DiD aggregates the two treatment periods with the

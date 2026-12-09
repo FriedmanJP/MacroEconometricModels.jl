@@ -137,11 +137,12 @@ alternative) and `nb1` tests `Var = (1+α)μ`. Each field is a `NamedTuple`
 `(alpha, se, t_stat, p_value)`. A significantly positive `α̂` rejects equidispersion in
 favour of overdispersion, i.e. prefer [`estimate_nbreg`](@ref) over [`estimate_poisson`](@ref).
 """
-struct DispersionTest{T<:AbstractFloat}
+struct DispersionTest{T<:AbstractFloat} <: StatsAPI.HypothesisTest
     nb2::NamedTuple{(:alpha, :se, :t_stat, :p_value),NTuple{4,T}}
     nb1::NamedTuple{(:alpha, :se, :t_stat, :p_value),NTuple{4,T}}
     n::Int
 end
+StatsAPI.pvalue(r::DispersionTest) = r.nb2.p_value
 
 # =============================================================================
 # Likelihood / deviance kernels
@@ -380,7 +381,7 @@ report(m)
 function estimate_poisson(y::AbstractVector{T}, X::AbstractMatrix{T};
                           offset::Union{Nothing,AbstractVector}=nothing,
                           exposure::Union{Nothing,AbstractVector}=nothing,
-                          cov_type::Symbol=:robust,
+                          cov_type::Symbol=:hc0,
                           varnames::Union{Nothing,Vector{String}}=nothing,
                           clusters::Union{Nothing,AbstractVector}=nothing,
                           max_iter::Int=100,
@@ -388,8 +389,8 @@ function estimate_poisson(y::AbstractVector{T}, X::AbstractMatrix{T};
                           depvar::String="y") where {T<:AbstractFloat}
     yv, Xm, off, vn, n, k = _count_prepare(y, X, offset, exposure, varnames)
 
-    cov_type in (:robust, :mle, :hc0, :hc1, :hc2, :hc3, :cluster) ||
-        throw(ArgumentError("cov_type must be :robust, :mle, :hc0, :hc1, :hc2, :hc3, or :cluster; got :$cov_type"))
+    cov_type in (:mle, :hc0, :hc1, :hc2, :hc3, :cluster) ||
+        throw(ArgumentError("cov_type must be :mle, :hc0, :hc1, :hc2, :hc3, or :cluster; got :$cov_type"))
     if cov_type == :cluster
         clusters === nothing && throw(ArgumentError("clusters required for :cluster cov_type"))
         length(clusters) == n || throw(ArgumentError("clusters must have length $n"))
@@ -415,10 +416,8 @@ function estimate_poisson(y::AbstractVector{T}, X::AbstractMatrix{T};
     vcov_mat = if cov_type == :mle
         info_inv
     else
-        # Score residuals y - μ with the IRLS weights: :robust is the HC0-form sandwich,
-        # which is exactly the GMT pseudo-ML variance.
-        ct = cov_type == :robust ? :hc0 : cov_type
-        _reg_vcov(Xm, yv .- mu, ct, info_inv; clusters=clusters, weights=w)
+        # Score residuals y - μ with the IRLS weights (GMT pseudo-ML sandwich)
+        _reg_vcov(Xm, yv .- mu, cov_type, info_inv; clusters=clusters, weights=w)
     end
 
     PoissonModel{T}(yv, Xm, beta, Matrix{T}(vcov_mat),
@@ -459,13 +458,13 @@ R's `MASS::glm.nb` reports `theta = 1/alpha`. Convert before comparing.
 - Cameron, A. C. & Trivedi, P. K. (1986). *Journal of Applied Econometrics* 1(1), 29-53.
 - Lawless, J. F. (1987). *Canadian Journal of Statistics* 15(3), 209-225.
 """
-function estimate_nbreg(y::AbstractVector{T}, X::AbstractMatrix{T};
-                        offset::Union{Nothing,AbstractVector}=nothing,
-                        exposure::Union{Nothing,AbstractVector}=nothing,
-                        varnames::Union{Nothing,Vector{String}}=nothing,
-                        max_iter::Int=1000,
-                        tol::Real=default_abstol(T),
-                        depvar::String="y") where {T<:AbstractFloat}
+function estimate_negbin(y::AbstractVector{T}, X::AbstractMatrix{T};
+                         offset::Union{Nothing,AbstractVector}=nothing,
+                         exposure::Union{Nothing,AbstractVector}=nothing,
+                         varnames::Union{Nothing,Vector{String}}=nothing,
+                         max_iter::Int=1000,
+                         tol::Real=default_abstol(T),
+                         depvar::String="y") where {T<:AbstractFloat}
     yv, Xm, off, vn, n, k = _count_prepare(y, X, offset, exposure, varnames)
     offv = off === nothing ? zeros(T, n) : off
 
@@ -482,7 +481,7 @@ function estimate_nbreg(y::AbstractVector{T}, X::AbstractMatrix{T};
     beta = Vector{T}(p̂[1:k])
     alpha = max(exp(p̂[k+1]), T(1e-10))
     converged = res.converged
-    converged || _warn_nonconvergence("estimate_nbreg", res.iterations, max_iter)
+    converged || _warn_nonconvergence("estimate_negbin", res.iterations, max_iter)
 
     # Covariance in (β, log α), then delta to (β, α): ∂α/∂logα = α.
     H = ForwardDiff.hessian(obj, p̂)
@@ -527,8 +526,8 @@ function estimate_nbreg(y::AbstractVector{T}, X::AbstractMatrix{T};
                    aic_val, bic_val, vn, converged, res.iterations, :mle, depvar)
 end
 
-estimate_nbreg(y::AbstractVector, X::AbstractMatrix; kwargs...) =
-    estimate_nbreg(Float64.(y), Float64.(X); kwargs...)
+estimate_negbin(y::AbstractVector, X::AbstractMatrix; kwargs...) =
+    estimate_negbin(Float64.(y), Float64.(X); kwargs...)
 
 """NegBin2 deviance `2Σ[y log(y/μ) - (y+θ) log((y+θ)/(μ+θ))]`, `θ = 1/α`."""
 function _nb2_deviance(y::Vector{T}, mu::Vector{T}, alpha::T) where {T<:AbstractFloat}
@@ -558,7 +557,7 @@ function _ct_moment_alpha(y::Vector{T}, mu::Vector{T}) where {T<:AbstractFloat}
 end
 
 """
-    dispersion_test(m::PoissonModel) -> DispersionTest{T}
+    test_dispersion(m::PoissonModel) -> DispersionTest{T}
 
 Cameron & Trivedi (1990) test of Poisson equidispersion against a specified
 overdispersion alternative, via the auxiliary OLS regression of
@@ -567,7 +566,7 @@ overdispersion alternative, via the auxiliary OLS regression of
 
 on a single regressor. Two alternatives are reported:
 
-- `nb2` — `z` on `μ̂` through the origin, testing `Var = μ + αμ²` (the [`estimate_nbreg`](@ref)
+- `nb2` — `z` on `μ̂` through the origin, testing `Var = μ + αμ²` (the [`estimate_negbin`](@ref)
   alternative).
 - `nb1` — `z` on a constant, testing `Var = (1+α)μ`.
 
@@ -582,7 +581,7 @@ ordinary (non-robust) OLS errors, matching the reference implementation.
 # References
 - Cameron, A. C. & Trivedi, P. K. (1990). *Journal of Econometrics* 46(3), 347-364.
 """
-function dispersion_test(m::PoissonModel{T}) where {T<:AbstractFloat}
+function test_dispersion(m::PoissonModel{T}) where {T<:AbstractFloat}
     y = m.y
     mu = m.fitted
     n = length(y)
@@ -851,7 +850,7 @@ function Base.show(io::IO, r::DispersionTest{T}) where {T}
     base_concl = _graded_test_conclusion(pvalue=r.nb2.p_value)
     concl = if r.nb2.p_value < T(0.10)
         r.nb2.alpha > zero(T) ?
-            string(base_concl, " — overdispersion detected; prefer estimate_nbreg") :
+            string(base_concl, " — overdispersion detected; prefer estimate_negbin") :
             string(base_concl, " — underdispersion detected")
     else
         string(base_concl, " — Poisson is adequate")

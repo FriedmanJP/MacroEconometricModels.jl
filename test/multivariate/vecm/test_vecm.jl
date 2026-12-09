@@ -145,7 +145,7 @@ _vecm_drift(rng::AbstractRNG, T::Int=400) =
         Y = _vecm_dgp(Xoshiro(42), 200)
 
         for det in (:none, :constant, :trend)
-            joh = johansen_test(Y, 2; deterministic=det)
+            joh = test_johansen(Y, 2; trend=det)
             m = estimate_vecm(Y, 2; rank=1, deterministic=det)
             @test m.deterministic == det
             @test m isa VECMModel{Float64}
@@ -158,7 +158,7 @@ _vecm_drift(rng::AbstractRNG, T::Int=400) =
         end
 
         for det in (:unrestricted_constant, :unrestricted_trend)
-            joh = johansen_test(Y, 2; deterministic=det)
+            joh = test_johansen(Y, 2; trend=det)
             m = estimate_vecm(Y, 2; rank=1, deterministic=det)
             @test m.deterministic == det
             @test m isa VECMModel{Float64}
@@ -790,7 +790,7 @@ end
         pt = permanent_transitory(vecm; method=:gonzalo_ng)
         @test pt.permanent + pt.transitory ≈ vecm.Y atol=1e-8
         for j in 1:3
-            adf = adf_test(pt.transitory[:, j])
+            adf = test_adf(pt.transitory[:, j])
             @test adf.pvalue < 0.05
         end
 

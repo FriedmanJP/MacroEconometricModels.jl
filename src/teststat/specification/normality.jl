@@ -180,8 +180,8 @@ end
 # =============================================================================
 
 """
-    jarque_bera_test(model::VARModel; method=:multivariate) -> NormalityTestResult
-    jarque_bera_test(U::AbstractMatrix; method=:multivariate)  -> NormalityTestResult
+    test_jarque_bera(model::VARModel; method=:multivariate) -> NormalityTestResult
+    test_jarque_bera(U::AbstractMatrix; method=:multivariate)  -> NormalityTestResult
 
 Multivariate Jarque-Bera test for normality of VAR residuals.
 
@@ -191,7 +191,7 @@ Methods:
 
 **Reference**: Jarque & Bera (1980), Lütkepohl (2005, §4.5)
 """
-function jarque_bera_test(U::AbstractMatrix{<:Real}; method::Symbol=:multivariate)
+function test_jarque_bera(U::AbstractMatrix{<:Real}; method::Symbol=:multivariate)
     Uf = Matrix{Float64}(U)
     T_obs, k = size(Uf)
     Sigma = cov(Uf)
@@ -228,8 +228,8 @@ function jarque_bera_test(U::AbstractMatrix{<:Real}; method::Symbol=:multivariat
     end
 end
 
-function jarque_bera_test(model::VARModel; method::Symbol=:multivariate)
-    jarque_bera_test(model.U; method=method)
+function test_jarque_bera(model::VARModel; method::Symbol=:multivariate)
+    test_jarque_bera(model.U; method=method)
 end
 
 # =============================================================================
@@ -237,8 +237,8 @@ end
 # =============================================================================
 
 """
-    mardia_test(model::VARModel; type=:both) -> NormalityTestResult
-    mardia_test(U::AbstractMatrix; type=:both) -> NormalityTestResult
+    test_mardia(model::VARModel; type=:both) -> NormalityTestResult
+    test_mardia(U::AbstractMatrix; type=:both) -> NormalityTestResult
 
 Mardia's tests for multivariate normality based on multivariate skewness and kurtosis.
 
@@ -251,7 +251,7 @@ Under H₀: T·b₁,ₖ/6 ~ χ²(k(k+1)(k+2)/6), (b₂,ₖ - k(k+2)) / √(8k(k+
 
 **Reference**: Mardia (1970)
 """
-function mardia_test(U::AbstractMatrix{<:Real}; type::Symbol=:both)
+function test_mardia(U::AbstractMatrix{<:Real}; type::Symbol=:both)
     Uf = Matrix{Float64}(U)
     T_obs, k = size(Uf)
     Sigma = cov(Uf)
@@ -283,8 +283,8 @@ function mardia_test(U::AbstractMatrix{<:Real}; type::Symbol=:both)
     end
 end
 
-function mardia_test(model::VARModel; type::Symbol=:both)
-    mardia_test(model.U; type=type)
+function test_mardia(model::VARModel; type::Symbol=:both)
+    test_mardia(model.U; type=type)
 end
 
 # =============================================================================
@@ -292,8 +292,8 @@ end
 # =============================================================================
 
 """
-    doornik_hansen_test(model::VARModel) -> NormalityTestResult
-    doornik_hansen_test(U::AbstractMatrix)  -> NormalityTestResult
+    test_doornik_hansen(model::VARModel) -> NormalityTestResult
+    test_doornik_hansen(U::AbstractMatrix)  -> NormalityTestResult
 
 Doornik-Hansen omnibus test for multivariate normality.
 
@@ -302,7 +302,7 @@ then sums z₁² + z₂² across components. Under H₀: DH ~ χ²(2k).
 
 **Reference**: Doornik & Hansen (2008)
 """
-function doornik_hansen_test(U::AbstractMatrix{<:Real})
+function test_doornik_hansen(U::AbstractMatrix{<:Real})
     Uf = Matrix{Float64}(U)
     T_obs, k = size(Uf)
     Sigma = cov(Uf)
@@ -329,8 +329,8 @@ function doornik_hansen_test(U::AbstractMatrix{<:Real})
                                   comp_stats, comp_pvals)
 end
 
-function doornik_hansen_test(model::VARModel)
-    doornik_hansen_test(model.U)
+function test_doornik_hansen(model::VARModel)
+    test_doornik_hansen(model.U)
 end
 
 # =============================================================================
@@ -338,8 +338,8 @@ end
 # =============================================================================
 
 """
-    henze_zirkler_test(model::VARModel) -> NormalityTestResult
-    henze_zirkler_test(U::AbstractMatrix)  -> NormalityTestResult
+    test_henze_zirkler(model::VARModel) -> NormalityTestResult
+    test_henze_zirkler(U::AbstractMatrix)  -> NormalityTestResult
 
 Henze-Zirkler test for multivariate normality based on the empirical characteristic function.
 
@@ -351,7 +351,7 @@ where ``D_{ij} = (z_i - z_j)'(z_i - z_j)`` and ``d_i = z_i' z_i``.
 
 **Reference**: Henze & Zirkler (1990)
 """
-function henze_zirkler_test(U::AbstractMatrix{<:Real})
+function test_henze_zirkler(U::AbstractMatrix{<:Real})
     Uf = Matrix{Float64}(U)
     T_obs, k = size(Uf)
     Sigma = cov(Uf)
@@ -405,8 +405,8 @@ function henze_zirkler_test(U::AbstractMatrix{<:Real})
     NormalityTestResult{Float64}(:henze_zirkler, HZ, pval, 0, k, T_obs, nothing, nothing)
 end
 
-function henze_zirkler_test(model::VARModel)
-    henze_zirkler_test(model.U)
+function test_henze_zirkler(model::VARModel)
+    test_henze_zirkler(model.U)
 end
 
 # =============================================================================
@@ -414,8 +414,8 @@ end
 # =============================================================================
 
 """
-    normality_test_suite(model::VARModel) -> NormalityTestSuite
-    normality_test_suite(U::AbstractMatrix)  -> NormalityTestSuite
+    normality_summary(model::VARModel) -> NormalityTestSuite
+    normality_summary(U::AbstractMatrix)  -> NormalityTestSuite
 
 Run all available multivariate normality tests and return a `NormalityTestSuite`.
 
@@ -428,23 +428,23 @@ Tests included:
 6. Doornik-Hansen
 7. Henze-Zirkler
 """
-function normality_test_suite(U::AbstractMatrix{<:Real})
+function normality_summary(U::AbstractMatrix{<:Real})
     Uf = Matrix{Float64}(U)
     T_obs, k = size(Uf)
 
     results = NormalityTestResult{Float64}[
-        jarque_bera_test(Uf; method=:multivariate),
-        jarque_bera_test(Uf; method=:component),
-        mardia_test(Uf; type=:skewness),
-        mardia_test(Uf; type=:kurtosis),
-        mardia_test(Uf; type=:both),
-        doornik_hansen_test(Uf),
-        henze_zirkler_test(Uf),
+        test_jarque_bera(Uf; method=:multivariate),
+        test_jarque_bera(Uf; method=:component),
+        test_mardia(Uf; type=:skewness),
+        test_mardia(Uf; type=:kurtosis),
+        test_mardia(Uf; type=:both),
+        test_doornik_hansen(Uf),
+        test_henze_zirkler(Uf),
     ]
 
     NormalityTestSuite{Float64}(results, Uf, k, T_obs)
 end
 
-function normality_test_suite(model::VARModel)
-    normality_test_suite(model.U)
+function normality_summary(model::VARModel)
+    normality_summary(model.U)
 end

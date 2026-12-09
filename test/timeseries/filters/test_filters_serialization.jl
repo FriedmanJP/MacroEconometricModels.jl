@@ -226,7 +226,7 @@ end
     @testset "KernelDensity" begin
         @test _from_serializable_is_generic(KernelDensity)
         xd = sin.(0.3 .* (1:60)) .+ 0.5 .* cos.(0.7 .* (1:60))
-        r = kernel_density(xd; bw=:silverman)
+        r = estimate_kde(xd; bw=:silverman)
         @test r isa KernelDensity{Float64}
         r2 = _assert_roundtrip(r)
         _assert_consumers(r, r2)
@@ -239,7 +239,7 @@ end
         @test _from_serializable_is_generic(KernelRegression)
         xr = (1:50) ./ 10
         yr = sin.(xr) .+ 0.2 .* sin.(11 .* (1:50))
-        r = kernel_reg(yr, xr; method=:ll, bw=:rot)
+        r = estimate_kernel_reg(yr, xr; method=:ll, bw=:rot)
         @test r isa KernelRegression{Float64}
         r2 = _assert_roundtrip(r)
         _assert_consumers(r, r2)
@@ -251,7 +251,7 @@ end
         @test _from_serializable_is_generic(LowessFit)
         xr = (1:50) ./ 10
         yr = sin.(xr) .+ 0.2 .* sin.(11 .* (1:50))
-        r = lowess(yr, xr; f=2 / 3, iter=3)
+        r = estimate_lowess(yr, xr; f=2 / 3, iter=3)
         @test r isa LowessFit{Float64}
         r2 = _assert_roundtrip(r)
         _assert_consumers(r, r2)

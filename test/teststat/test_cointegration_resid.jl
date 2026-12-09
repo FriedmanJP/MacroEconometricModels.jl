@@ -8,7 +8,7 @@
 # Engle–Granger, Phillips–Ouliaris (Ẑ_t, Ẑ_α), Hansen Lc, Park H(p,q).
 #
 # Oracles:
-#   (1) Cross-impl: engle_granger_test matches statsmodels.tsa.stattools.coint (v0.14.4) and
+#   (1) Cross-impl: test_engle_granger matches statsmodels.tsa.stattools.coint (v0.14.4) and
 #       _mackinnon_coint_pvalue matches statsmodels.tsa.adfvalues.mackinnonp to <1e-6.
 #   (2) Analytic behaviour: reject on cointegrated / spurious DGPs, fail-to-reject on
 #       independent random walks / stable cointegration, per each test's null.
@@ -60,8 +60,8 @@ end
         #   coint(y, x, trend='c', maxlag=1, autolag=None) -> (-7.184916, 0.0, ...)
         #   coint(y, x, trend='c', maxlag=0, autolag=None) -> (-7.831547, 0.0, ...)
         y, x = coint_pair(12345, 200)
-        r1 = engle_granger_test(y, x; trend=:constant, lags=1)
-        r0 = engle_granger_test(y, x; trend=:constant, lags=0)
+        r1 = test_engle_granger(y, x; trend=:constant, lags=1)
+        r0 = test_engle_granger(y, x; trend=:constant, lags=0)
         @test isapprox(r1.statistic, -7.184916; atol=1e-4)
         @test isapprox(r0.statistic, -7.831547; atol=1e-4)
         @test r1.pvalue < 1e-4
@@ -71,8 +71,8 @@ end
         # Independent random walks: statsmodels coint(y2,x2,'c',maxlag=1,autolag=None)
         #   -> (-1.755262, 0.651187, ...); maxlag=0 -> (-1.642108, 0.702794, ...)
         yi, xi = indep_pair(999, 200)
-        ri1 = engle_granger_test(yi, xi; trend=:constant, lags=1)
-        ri0 = engle_granger_test(yi, xi; trend=:constant, lags=0)
+        ri1 = test_engle_granger(yi, xi; trend=:constant, lags=1)
+        ri0 = test_engle_granger(yi, xi; trend=:constant, lags=0)
         @test isapprox(ri1.statistic, -1.755262; atol=1e-4)
         @test isapprox(ri1.pvalue, 0.651187; atol=1e-4)
         @test isapprox(ri0.statistic, -1.642108; atol=1e-4)
@@ -101,22 +101,22 @@ end
 
     @testset "Engle-Granger: analytic behaviour + interface" begin
         y, x = coint_pair(2024, 250)
-        rc = engle_granger_test(y, x)                    # default :aic
+        rc = test_engle_granger(y, x)                    # default :aic
         @test rc.pvalue < 0.05                           # cointegrated -> reject (high power)
         # Aggregate size: independent RWs reject well below the ~100% power on cointegration.
         n_rej = count(1:40) do s
             yy, xx = indep_pair(3000 + s, 200)
-            engle_granger_test(yy, xx).pvalue < 0.10
+            test_engle_granger(yy, xx).pvalue < 0.10
         end
         @test n_rej <= 12                                # empirical size near nominal, not 100%
         # Matrix convenience == vector call.
-        rm = engle_granger_test(hcat(y, x); lags=2)
-        rv = engle_granger_test(y, x; lags=2)
+        rm = test_engle_granger(hcat(y, x); lags=2)
+        rv = test_engle_granger(y, x; lags=2)
         @test rm.statistic == rv.statistic
         # trend variants and integer input promotion run.
-        @test engle_granger_test(y, x; trend=:none) isa EngleGrangerResult
-        @test engle_granger_test(y, x; trend=:trend) isa EngleGrangerResult
-        @test engle_granger_test(round.(Int, y), x) isa EngleGrangerResult
+        @test test_engle_granger(y, x; trend=:none) isa EngleGrangerResult
+        @test test_engle_granger(y, x; trend=:trend) isa EngleGrangerResult
+        @test test_engle_granger(round.(Int, y), x) isa EngleGrangerResult
         @test nobs(rc) == 250
         @test MEM.StatsAPI.pvalue(rc) == rc.pvalue
         @test occursin("Engle-Granger", sprint(show, rc))
@@ -125,7 +125,7 @@ end
 
     @testset "Phillips-Ouliaris: Ẑ_t / Ẑ_α behaviour" begin
         y, x = coint_pair(2024, 250)
-        pc = phillips_ouliaris_test(y, x)
+        pc = test_phillips_ouliaris(y, x)
         # Cointegrated: both statistics large-negative, both reject.
         @test pc.statistic < -3.0
         @test pc.z_alpha < -20.0
@@ -135,7 +135,7 @@ end
         n_zt = 0; n_za = 0
         for s in 1:40
             yy, xx = indep_pair(4000 + s, 200)
-            p = phillips_ouliaris_test(yy, xx)
+            p = test_phillips_ouliaris(yy, xx)
             p.pvalue < 0.10 && (n_zt += 1)
             p.z_alpha_pvalue < 0.10 && (n_za += 1)
         end
@@ -158,7 +158,7 @@ end
         # Stable cointegration (fixed β): Lc should NOT reject.
         y, x = coint_pair(4321, 300; beta=1.5)
         m_stable = estimate_cointreg(y, x; method=:fmols, trend=:const)
-        h_stable = hansen_instability_test(m_stable)
+        h_stable = test_hansen_instability(m_stable)
         @test h_stable.statistic >= 0.0
         @test h_stable.pvalue > 0.05                     # do not reject stability
 
@@ -169,7 +169,7 @@ end
         beta_t = vcat(fill(1.0, T ÷ 2), fill(3.0, T - T ÷ 2))
         yb = beta_t .* xb .+ e
         m_break = estimate_cointreg(yb, xb; method=:fmols, trend=:const)
-        h_break = hansen_instability_test(m_break)
+        h_break = test_hansen_instability(m_break)
         @test h_break.statistic > h_stable.statistic
         @test h_break.pvalue < 0.05                      # reject stability
 
@@ -183,14 +183,14 @@ end
         # Genuine cointegration: added superfluous trends are insignificant -> fail to reject.
         y, x = coint_pair(2024, 250)
         mc = estimate_cointreg(y, x; method=:fmols, trend=:const)
-        pk = park_added_test(mc; q_add=2)
+        pk = test_park_added(mc; q_add=2)
         @test pk.pvalue > 0.05
         @test pk.q_add == 2
 
         # Spurious regression: independent I(1) with divergent trend behaviour -> reject.
         yi, xi = indep_pair(31, 250)
         ms = estimate_cointreg(yi, xi; method=:fmols, trend=:const)
-        pks = park_added_test(ms; q_add=2)
+        pks = test_park_added(ms; q_add=2)
         @test pks.statistic > pk.statistic
 
         # Exact identity: p-value is the χ²(q_add) upper tail of the statistic.
@@ -201,7 +201,7 @@ end
         for s in 1:40
             yy, xx = indep_pair(1000 + s, 200)
             mm = estimate_cointreg(yy, xx; method=:fmols, trend=:const)
-            park_added_test(mm; q_add=2).pvalue < 0.10 && (n_reject += 1)
+            test_park_added(mm; q_add=2).pvalue < 0.10 && (n_reject += 1)
         end
         @test n_reject >= 8                              # spurious trends detected far above size
 
@@ -211,11 +211,11 @@ end
 
     @testset "Input validation" begin
         y, x = coint_pair(1, 100)
-        @test_throws DimensionMismatch engle_granger_test(y, x[1:50])
-        @test_throws ArgumentError phillips_ouliaris_test(reshape(y, :, 1))  # <2 cols
+        @test_throws DimensionMismatch test_engle_granger(y, x[1:50])
+        @test_throws ArgumentError test_phillips_ouliaris(reshape(y, :, 1))  # <2 cols
         short = randn(Random.Xoshiro(92), 10)
-        @test_throws ArgumentError engle_granger_test(short, randn(Random.Xoshiro(93), 10))  # too few obs
+        @test_throws ArgumentError test_engle_granger(short, randn(Random.Xoshiro(93), 10))  # too few obs
         mc = estimate_cointreg(y, x; method=:fmols, trend=:const)
-        @test_throws ArgumentError park_added_test(mc; q_add=0)
+        @test_throws ArgumentError test_park_added(mc; q_add=0)
     end
 end

@@ -159,13 +159,13 @@ Univariate kernel density estimate on an equally-spaced grid of `npoints`.
 Returns [`KernelDensity`](@ref). A direct `O(n·npoints)` evaluation is used
 (exact; FFTW binning is a possible optimisation for very large `n`).
 """
-function kernel_density(y::AbstractVector{<:Real}; kernel::Symbol=:gaussian,
-                        bw::Union{Symbol,Real}=:silverman, npoints::Int=512,
-                        cut::Real=3.0)
+function estimate_kde(y::AbstractVector{<:Real}; kernel::Symbol=:gaussian,
+                      bw::Union{Symbol,Real}=:silverman, npoints::Int=512,
+                      cut::Real=3.0)
     T = float(eltype(y)) <: AbstractFloat ? float(eltype(y)) : Float64
     data = collect(T, y)
     n = length(data)
-    n >= 2 || throw(ArgumentError("kernel_density requires at least 2 observations"))
+    n >= 2 || throw(ArgumentError("estimate_kde requires at least 2 observations"))
     npoints >= 2 || throw(ArgumentError("npoints must be ≥ 2"))
     # kernel validity check (throws on unknown)
     _np_kernel(zero(T), kernel)

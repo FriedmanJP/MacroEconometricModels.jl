@@ -37,8 +37,8 @@ genuine cointegration in favour of a spurious relationship.
 - Park, J. Y. (1990). Testing for unit roots and cointegration by adding superfluous
   regressors. CAE Working Paper, Cornell University. (See also Park 1992, *Econometrica*.)
 """
-function park_added_test(m::CointRegModel{T}; q_add::Int=2,
-                         kernel::Symbol=:bartlett, bandwidth=:nw) where {T<:AbstractFloat}
+function test_park_added(m::CointRegModel{T}; q_add::Int=2,
+                         kernel::Symbol=:bartlett, bandwidth=:auto) where {T<:AbstractFloat}
     q_add >= 1 || throw(ArgumentError("q_add must be ≥ 1; got $q_add"))
     regression = _coint_regression(m.trend)
     n = m.nobs
@@ -61,7 +61,7 @@ function park_added_test(m::CointRegModel{T}; q_add::Int=2,
     theta = ZtZinv * (Z' * m.y)
     resid_vec = m.y .- Z * theta
 
-    bw = bandwidth === :nw ? floor(Int, 4 * (n / 100)^0.25) : bandwidth
+    bw = (bandwidth === :auto || bandwidth === :nw) ? floor(Int, 4 * (n / 100)^0.25) : bandwidth
     omega2 = lrvar(resid_vec; kernel=kernel, bandwidth=bw, demean=false)
     omega2 > zero(T) || (omega2 = max(var(resid_vec), eps(T)))
 

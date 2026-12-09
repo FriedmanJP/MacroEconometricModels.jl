@@ -248,6 +248,10 @@ const _SERIALIZABLE_TYPES = Dict{String,Type}(
     "AndersonRubinCI"                   => AndersonRubinCI,
     "WildClusterBootstrap"              => WildClusterBootstrap,
     "PanelTestResult"                   => PanelTestResult,
+    "ArellanoBondARTestResult"          => ArellanoBondARTestResult,
+    "HansenJTestResult"                 => HansenJTestResult,
+    "BrantTestResult"                   => BrantTestResult,
+    "HausmanIIAResult"                  => HausmanIIAResult,
     # ── DiD / event study (RSER-07 / #780) ───────────────────────────────────
     "DIDResult"                         => DIDResult,
     "EventStudyLP"                      => EventStudyLP,

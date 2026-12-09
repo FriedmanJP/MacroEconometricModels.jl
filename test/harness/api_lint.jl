@@ -29,40 +29,9 @@ const _API_TRADEMARK_RE = r"\bStata\b(?!\s+Journal)|\bEViews\b|\bMATLAB\b|\bGret
 const _API06_PENDING_PLOT_LEVEL = Set([:plot_result])
 
 # --- Gate 2: Verb-first export naming ratchets ---
-const _API04_PENDING_TEST_SUFFIX = Set([
-    :adf_2break_test, :adf_test, :anderson_rubin_test, :andrews_test,
-    :anova_test, :arch_lm_test, :arellano_bond_ar_test, :bai_perron_test,
-    :bds_test, :box_pierce_test, :brant_test, :breitung_panel_test,
-    :breusch_godfrey_test, :breusch_pagan_test, :chow_test, :cor_test,
-    :cusum_test, :cusumsq_test, :dfgls_test, :dh_causality_test,
-    :dispersion_test, :doornik_hansen_test, :durbin_watson_test, :edf_test,
-    :engle_granger_test, :equality_test, :ers_test, :factor_break_test,
-    :fisher_johansen_test, :fisher_panel_test, :fourier_adf_test,
-    :fourier_kpss_test, :glejser_test, :granger_test, :gregory_hansen_test,
-    :gsadf_test, :hadri_test, :hansen_instability_test, :harvey_test,
-    :hausman_test, :hegy_test, :henze_zirkler_test, :ips_test, :j_test,
-    :jarque_bera_test, :johansen_test, :kao_test, :kpss_test,
-    :ljung_box_test, :llc_test, :lm_test, :lm_unitroot_test, :lr_test,
-    :mardia_test, :modified_wald_test, :moon_perron_test, :ngperron_test,
-    :panic_test, :park_added_test, :pedroni_test, :pesaran_cd_test,
-    :pesaran_cips_test, :phillips_ouliaris_test, :pp_test, :pretrend_test,
-    :reset_test, :sadf_test, :variance_ratio_test, :westerlund_test,
-    :white_test, :wooldridge_ar_test, :za_test,
-])
 const _API05_PENDING_TEST_SUFFIX = Set([:den_haan_test])
 
-const _API04_PENDING_XT = Set([
-    :estimate_xtcointreg, :estimate_xtiv, :estimate_xtlogit,
-    :estimate_xtprobit, :estimate_xtqreg_factors, :estimate_xtreg,
-])
-
 # --- Gate 3: Extended API-track banned kwargs ratchets ---
-const _API04_PENDING_EXT_KW = Set{Tuple{Symbol,Symbol}}([
-    (:gsadf_test, :adflag),
-    (:sadf_test, :adflag),
-    (:gsadf_test, :mc_reps),
-    (:sadf_test, :mc_reps),
-])
 const _API05_PENDING_EXT_KW = Set{Tuple{Symbol,Symbol}}([
     (:solve_ri_transition, :T_path),
     (:transition, :T_path),
@@ -154,10 +123,7 @@ end
     # =========================================================================
     @testset "Gate 2: Verb-first export naming (U1 ratchet)" begin
         found_test_suffix = Set(s for s in exp_funcs if endswith(string(s), "_test"))
-        pending_test_suffix = union(
-            _API04_PENDING_TEST_SUFFIX,
-            _API05_PENDING_TEST_SUFFIX,
-        )
+        pending_test_suffix = _API05_PENDING_TEST_SUFFIX
         @test isempty(setdiff(found_test_suffix, pending_test_suffix))
         @test isempty(setdiff(pending_test_suffix, found_test_suffix))
 
@@ -169,8 +135,7 @@ end
         @test isempty(found_bare_filters)
 
         found_xt = Set(s for s in exp_funcs if startswith(string(s), "estimate_xt"))
-        @test isempty(setdiff(found_xt, _API04_PENDING_XT))
-        @test isempty(setdiff(_API04_PENDING_XT, found_xt))
+        @test isempty(found_xt)
 
         bespoke_candidates = Set([
             :lp_irf, :lp_iv_irf, :smooth_lp_irf, :state_irf, :propensity_irf,
@@ -206,7 +171,6 @@ end
             end
         end
         pending_ext = union(
-            _API04_PENDING_EXT_KW,
             _API05_PENDING_EXT_KW,
             _API06_PENDING_EXT_KW,
         )

@@ -53,14 +53,18 @@ res.pvalues
 # References
 - Kao (1999), Journal of Econometrics 90(1).
 """
-function kao_test(pd::PanelData{TT}, y::Symbol, xs::Symbol...;
+function test_kao(pd::PanelData{TT}, y::Union{Symbol,AbstractString},
+                  xs::Union{Symbol,AbstractString}...;
                   lags::Union{Int,Symbol}=:auto,
-                  kernel_lags::Union{Int,Symbol}=:auto) where {TT}
-    isempty(xs) && throw(ArgumentError("kao_test needs at least one regressor"))
+                  bandwidth::Union{Int,Symbol}=:auto) where {TT}
+    isempty(xs) && throw(ArgumentError("test_kao needs at least one regressor"))
     T = float(TT)
     Y, X = _panel_coint_data(pd, y, xs)
-    return _kao_core(Y, X, lags, kernel_lags)
+    return _kao_core(Y, X, lags, bandwidth)
 end
+
+test_kao(pd::PanelData, y::Union{Symbol,AbstractString}, xs::AbstractVector; kwargs...) =
+    test_kao(pd, y, xs...; kwargs...)
 
 function _kao_core(Y::Matrix{T}, X::Array{T,3}, lags::Union{Int,Symbol},
                    kernel_lags::Union{Int,Symbol}) where {T<:AbstractFloat}

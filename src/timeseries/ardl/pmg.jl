@@ -512,7 +512,7 @@ reject supports the pooled (PMG) long-run vector.
 - Hausman, J. A. (1978). *Econometrica* 46(6), 1251–1271.
 - Pesaran, Shin & Smith (1999); Blackburne & Frank (2007).
 """
-function hausman_test(efficient::PMGModel{T}, consistent::PMGModel{T}) where {T}
+function test_hausman(efficient::PMGModel{T}, consistent::PMGModel{T}) where {T}
     consistent.method === :mg ||
         throw(ArgumentError("second argument must be the Mean Group model (:mg); got :$(consistent.method)"))
     length(efficient.theta) == length(consistent.theta) ||

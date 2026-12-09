@@ -814,7 +814,7 @@ function _qfm_pan_estimate(Y_mat::Matrix{T}, W_arr::Array{T,3},
     stderr = sqrt.(max.(diag(vcov_mat), zero(T)))
 
     converged || _warn_nonconvergence(
-        "estimate_xtqreg_factors", iters, max_iter; metric=obj)
+        "estimate_panel_qfm", iters, max_iter; metric=obj)
 
     model = QuantileFactorPanelModel{T}(
         beta, beta_i, vcov_mat, stderr, F_hat, L_hat,
@@ -904,19 +904,20 @@ report(m)
 - Chen, L., Dolado, J. J., & Gonzalo, J. (2021). Quantile factor models. *Econometrica*,
   89(2), 875–910.
 """
-function estimate_xtqreg_factors(pd::PanelData{T}, y::Symbol, x::AbstractVector{Symbol},
-                                 r::Union{Int,Symbol}=1, tau::Real=0.5;
-                                 varnames::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
-                                 kwargs...) where {T<:AbstractFloat}
-    Y_mat, W_arr, x_names = _qfm_pan_extract(pd, y, x)
+function estimate_panel_qfm(pd::PanelData{T}, y::Union{Symbol,AbstractString},
+                            x::AbstractVector,
+                            r::Union{Int,Symbol}=1, tau::Real=0.5;
+                            varnames::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
+                            kwargs...) where {T<:AbstractFloat}
+    Y_mat, W_arr, x_names = _qfm_pan_extract(pd, Symbol(y), Symbol[Symbol(v) for v in x])
     vnames = varnames === nothing ? x_names : String.(collect(varnames))
     return _qfm_pan_estimate(Y_mat, W_arr, r, tau; varnames=vnames, kwargs...)
 end
 
-function estimate_xtqreg_factors(Y_mat::AbstractMatrix{<:Real},
-                                 W_arr::AbstractArray{<:Real,3},
-                                 r::Union{Int,Symbol}=1, tau::Real=0.5;
-                                 kwargs...)
+function estimate_panel_qfm(Y_mat::AbstractMatrix{<:Real},
+                            W_arr::AbstractArray{<:Real,3},
+                            r::Union{Int,Symbol}=1, tau::Real=0.5;
+                            kwargs...)
     FP = float(promote_type(eltype(Y_mat), eltype(W_arr)))
     return _qfm_pan_estimate(Matrix{FP}(Y_mat), Array{FP,3}(W_arr), r, tau; kwargs...)
 end

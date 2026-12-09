@@ -141,7 +141,7 @@ const _MEM = MacroEconometricModels
         m_prb = estimate_probit(yb, X; varnames=["const", "x1", "x2"], depvar="yb")
         m_ml  = estimate_mlogit(y_ml, X; varnames=["const", "x1", "x2"])
         m_poi = estimate_poisson(yc, X; varnames=["const", "x1", "x2"])
-        m_nb  = estimate_nbreg(yc, X; varnames=["const", "x1", "x2"])
+        m_nb  = estimate_negbin(yc, X; varnames=["const", "x1", "x2"])
         m_tob = estimate_tobit(y_tob, X; varnames=["const", "x1", "x2"])
         m_qr  = estimate_qreg(y, X, 0.5; varnames=["const", "x1", "x2"])
         m_pen = estimate_ridge(y, X[:, 2:3]; varnames=["x1", "x2"])
@@ -156,9 +156,9 @@ const _MEM = MacroEconometricModels
             x2=X[:, 3],
         )
         pd = xtset(df_p, :id, :t)
-        m_xt  = estimate_xtreg(pd, :y, [:x1, :x2])
-        m_xtl = estimate_xtlogit(pd, :yb, [:x1, :x2])
-        m_xtp = estimate_xtprobit(pd, :yb, [:x1, :x2])
+        m_xt  = estimate_panel_reg(pd, :y, [:x1, :x2])
+        m_xtl = estimate_panel_logit(pd, :yb, [:x1, :x2])
+        m_xtp = estimate_panel_probit(pd, :yb, [:x1, :x2])
 
         # Systems (SUR)
         eq1 = (y, X[:, 1:2], ["c1", "x1"])

@@ -45,7 +45,7 @@ j = pvar_hansen_j(model)
 j.pvalue > 0.05  # fail to reject → instruments valid
 ```
 """
-function pvar_hansen_j(model::PVARModel{T}) where {T}
+function test_hansen_j(model::PVARModel{T}) where {T}
     model.method == :fe_ols && throw(ArgumentError("Hansen J-test not applicable to FE-OLS"))
 
     N = model.n_groups

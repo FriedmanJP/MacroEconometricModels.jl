@@ -145,8 +145,8 @@ end
     @test occursin("SMM", str)
 end
 
-@testset "SMMModel j_test" begin
-    # DGP-08 (#797): j_test COMPUTES the χ² tail from the stored J — it never
+@testset "SMMModel test_hansen_j" begin
+    # DGP-08 (#797): test_hansen_j COMPUTES the χ² tail from the stored J — it never
     # echoes a stored p-value (the old 0.47 fabrication is gone).
     # 1 - cdf(Chisq(3), 2.5) = 0.4753 (verified against Distributions).
     theta = [0.5, 0.3]
@@ -161,10 +161,11 @@ end
         theta, vcov_mat, n_moments, 2, 200, weighting, W, g_bar,
         2.5, 0.47, true, 10, 5
     )
-    jt = j_test(smm)
+    jt = test_hansen_j(smm)
+    @test jt isa HansenJTestResult
     @test jt.df == 3  # 5 moments - 2 params
-    @test jt.J_stat == 2.5
-    @test jt.p_value ≈ 0.4753 atol=1e-4
+    @test jt.statistic == 2.5
+    @test jt.pvalue ≈ 0.4753 atol=1e-4
 
     # Identity weighting: no valid χ² p-value (M-29 policy, mirrors GMMModel)
     weighting_id = MacroEconometricModels.GMMWeighting{Float64}(:identity, 100, 1e-8)
@@ -172,11 +173,11 @@ end
         theta, vcov_mat, n_moments, 2, 200, weighting_id, W, g_bar,
         2.5, NaN, true, 10, 5
     )
-    jt_id = j_test(smm_id)
-    @test jt_id.J_stat == 2.5
-    @test isnan(jt_id.p_value)
+    jt_id = test_hansen_j(smm_id)
+    @test jt_id.statistic == 2.5
+    @test isnan(jt_id.pvalue)
     @test jt_id.reject_05 == false
-    @test haskey(jt_id, :message)
+    @test hasproperty(jt_id, :message)
 
     # Just-identified case
     smm_just = MacroEconometricModels.SMMModel{Float64}(
@@ -184,9 +185,9 @@ end
         Matrix{Float64}(I, 2, 2), zeros(2),
         0.0, 1.0, true, 10, 5
     )
-    jt_just = j_test(smm_just)
+    jt_just = test_hansen_j(smm_just)
     @test jt_just.df == 0
-    @test jt_just.J_stat == 0.0
+    @test jt_just.statistic == 0.0
 end
 
 @testset "SMMModel is_overidentified and overid_df" begin
@@ -379,7 +380,7 @@ end
 @testset "estimate_smm with bounds" begin
     # References the shared bounded two-step fit (#318): the two_step-without-
     # contributions_fn fallback branch it used to exercise stays covered by the
-    # j_test and show/refs default-:two_step fits below.
+    # test_hansen_j and show/refs default-:two_step fits below.
     result = _shared_bounded_fit
     @test result.converged
     @test -1.0 < result.theta[1] < 1.0
@@ -415,10 +416,10 @@ end
     end
 end
 
-@testset "j_test on SMMModel from estimate_smm" begin
+@testset "test_hansen_j on SMMModel from estimate_smm" begin
     # DGP-08 (#797, :378): two-step WITHOUT contributions_fn falls back to
     # identity weighting (warns) — so the stored method is :identity and
-    # j_test reports the M-29 NaN policy, not a χ² p-value.
+    # test_hansen_j reports the M-29 NaN policy, not a χ² p-value.
     _suppress_warnings() do
         y = dgp_arima(Random.Xoshiro(42); phi=[0.7], sigma=0.5, T=300).y
         data = reshape(y, :, 1)
@@ -438,18 +439,18 @@ end
                               rng=Random.Xoshiro(55))
         # k=1 variable, lags=2: k*(k+1)/2 + k*lags = 1 + 2 = 3 moments, 2 params → overid
         @test result.weighting.method == :identity
-        jt = j_test(result)
+        jt = test_hansen_j(result)
         @test jt.df == result.n_moments - result.n_params
-        @test jt.J_stat >= 0
-        @test isnan(jt.p_value)
+        @test jt.statistic >= 0
+        @test isnan(jt.pvalue)
         @test jt.reject_05 == false
-        @test haskey(jt, :message)
+        @test hasproperty(jt, :message)
     end
 end
 
-@testset "j_test valid p-value on an efficient fitted model" begin
+@testset "test_hansen_j valid p-value on an efficient fitted model" begin
     # Companion to the fallback testset above: WITH contributions_fn the
-    # two-step fit is genuinely efficient, so j_test returns a computed χ²
+    # two-step fit is genuinely efficient, so test_hansen_j returns a computed χ²
     # p-value in [0, 1] (k=1, lags=2 → 3 moments, 2 params, df=1).
     _suppress_warnings() do
         y = dgp_arima(Random.Xoshiro(43); phi=[0.7], sigma=0.5, T=300).y
@@ -470,10 +471,10 @@ end
                               contributions_fn=d -> autocovariance_moment_contributions(d; lags=2),
                               rng=Random.Xoshiro(56))
         @test result.weighting.method == :two_step
-        jt = j_test(result)
+        jt = test_hansen_j(result)
         @test jt.df == 1
-        @test jt.J_stat >= 0
-        @test 0 <= jt.p_value <= 1
+        @test jt.statistic >= 0
+        @test 0 <= jt.pvalue <= 1
     end
 end
 

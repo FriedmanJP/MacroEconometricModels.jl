@@ -48,8 +48,8 @@ end
     @testset "End-to-end: :pcse runs, point estimates unchanged vs :ols" begin
         rng = Xoshiro(433)
         pd = _balanced_panel(rng, 10, 40)
-        m_ols = estimate_xtreg(pd, :y, [:x1, :x2]; cov_type=:ols)
-        m_pcse = estimate_xtreg(pd, :y, [:x1, :x2]; cov_type=:pcse)
+        m_ols = estimate_panel_reg(pd, :y, [:x1, :x2]; cov_type=:ols)
+        m_pcse = estimate_panel_reg(pd, :y, [:x1, :x2]; cov_type=:pcse)
 
         @test length(stderror(m_pcse)) == 2
         @test all(stderror(m_pcse) .> 0)
@@ -68,7 +68,7 @@ end
         rng = Xoshiro(7)
         N, T = 4, 12
         pd = _balanced_panel(rng, N, T; rho=0.0)
-        m = estimate_xtreg(pd, :y, [:x1, :x2]; cov_type=:pcse)
+        m = estimate_panel_reg(pd, :y, [:x1, :x2]; cov_type=:pcse)
 
         # Reconstruct within-demeaned design + residuals (FE, no intercept).
         y = pd.data[:, findfirst(==("y"), pd.varnames)]
@@ -110,8 +110,8 @@ end
         # so PCSE V → σ²(X'X)⁻¹ ≈ OLS V. Loose tolerance (σ² uses /T vs /(n-k)).
         rng = Xoshiro(2024)
         pd = _balanced_panel(rng, 6, 250; rho=0.0, sig=0.5)
-        m_ols = estimate_xtreg(pd, :y, [:x1, :x2]; cov_type=:ols)
-        m_pcse = estimate_xtreg(pd, :y, [:x1, :x2]; cov_type=:pcse)
+        m_ols = estimate_panel_reg(pd, :y, [:x1, :x2]; cov_type=:ols)
+        m_pcse = estimate_panel_reg(pd, :y, [:x1, :x2]; cov_type=:pcse)
         ratio = stderror(m_pcse) ./ stderror(m_ols)
         @test all(abs.(ratio .- 1) .< 0.15)
     end
@@ -198,21 +198,21 @@ end
     end
 
     # -------------------------------------------------------------------------
-    @testset "estimate_xtreg ar1=:common / :panel_specific run end-to-end" begin
+    @testset "estimate_panel_reg ar1=:common / :panel_specific run end-to-end" begin
         rng = Xoshiro(101)
         pd = _balanced_panel(rng, 10, 40; rho=0.5)
 
-        m_c = estimate_xtreg(pd, :y, [:x1, :x2]; cov_type=:pcse, ar1=:common)
+        m_c = estimate_panel_reg(pd, :y, [:x1, :x2]; cov_type=:pcse, ar1=:common)
         @test m_c.ar1_rho isa Real
         @test -1 < m_c.ar1_rho < 1
         @test all(stderror(m_c) .> 0)
 
-        m_ps = estimate_xtreg(pd, :y, [:x1, :x2]; cov_type=:pcse, ar1=:panel_specific)
+        m_ps = estimate_panel_reg(pd, :y, [:x1, :x2]; cov_type=:pcse, ar1=:panel_specific)
         @test m_ps.ar1_rho isa AbstractVector
         @test length(m_ps.ar1_rho) == 10
 
         # AR(1) FGLS changes the point estimates (unlike :pcse alone).
-        m_plain = estimate_xtreg(pd, :y, [:x1, :x2]; cov_type=:pcse, ar1=:none)
+        m_plain = estimate_panel_reg(pd, :y, [:x1, :x2]; cov_type=:pcse, ar1=:none)
         @test m_plain.ar1_rho === nothing
         @test !(coef(m_c) ≈ coef(m_plain))
 
@@ -221,7 +221,7 @@ end
         @test occursin("AR(1) rho", s)
 
         # ar1 rejected for unsupported models.
-        @test_throws ArgumentError estimate_xtreg(pd, :y, [:x1, :x2]; model=:fd, ar1=:common)
+        @test_throws ArgumentError estimate_panel_reg(pd, :y, [:x1, :x2]; model=:fd, ar1=:common)
     end
 
     # -------------------------------------------------------------------------
@@ -239,9 +239,9 @@ end
         df2 = df[.!drop, :]
         pd2 = xtset(df2, :id, :t)
 
-        m_cw = estimate_xtreg(pd2, :y, [:x1, :x2]; cov_type=:pcse, pcse_unbalanced=:casewise)
+        m_cw = estimate_panel_reg(pd2, :y, [:x1, :x2]; cov_type=:pcse, pcse_unbalanced=:casewise)
         @test all(stderror(m_cw) .> 0)
-        m_pw = estimate_xtreg(pd2, :y, [:x1, :x2]; cov_type=:pcse, pcse_unbalanced=:pairwise)
+        m_pw = estimate_panel_reg(pd2, :y, [:x1, :x2]; cov_type=:pcse, pcse_unbalanced=:pairwise)
         @test all(stderror(m_pw) .> 0)
     end
 

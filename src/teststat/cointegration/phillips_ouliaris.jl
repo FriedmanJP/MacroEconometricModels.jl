@@ -119,10 +119,10 @@ residual AR(1) root, producing the normalized-bias `Ẑ_α` and the `t`-ratio `�
 - Phillips, P. C. B. & Ouliaris, S. (1990). Asymptotic properties of residual based tests
   for cointegration. *Econometrica* 58(1), 165–193.
 """
-function phillips_ouliaris_test(y::AbstractVector{T}, X::AbstractMatrix{T};
+function test_phillips_ouliaris(y::AbstractVector{T}, X::AbstractMatrix{T};
                                 trend::Symbol=:constant,
                                 kernel::Symbol=:bartlett,
-                                bandwidth=:nw) where {T<:AbstractFloat}
+                                bandwidth=:auto) where {T<:AbstractFloat}
     n = length(y)
     size(X, 1) == n ||
         throw(DimensionMismatch("length(y)=$n must equal size(X,1)=$(size(X,1))"))
@@ -133,7 +133,8 @@ function phillips_ouliaris_test(y::AbstractVector{T}, X::AbstractMatrix{T};
     regression = _coint_regression(trend)
     resid_vec = _coint_levels_resid(y, X, regression)
 
-    zt, za, bw = _po_pp_stats(resid_vec; kernel=kernel, bandwidth=bandwidth)
+    bw_eff = bandwidth === :auto ? :nw : bandwidth
+    zt, za, bw = _po_pp_stats(resid_vec; kernel=kernel, bandwidth=bw_eff)
 
     N = k + 1
     zt_pval = _mackinnon_coint_pvalue(zt, regression, N)
@@ -143,17 +144,17 @@ function phillips_ouliaris_test(y::AbstractVector{T}, X::AbstractMatrix{T};
                                   k, N, n)
 end
 
-phillips_ouliaris_test(y::AbstractVector, X::AbstractVector; kwargs...) =
-    phillips_ouliaris_test(Float64.(y), reshape(Float64.(X), :, 1); kwargs...)
-phillips_ouliaris_test(y::AbstractVector, X::AbstractMatrix; kwargs...) =
-    phillips_ouliaris_test(Float64.(y), Float64.(X); kwargs...)
+test_phillips_ouliaris(y::AbstractVector, X::AbstractVector; kwargs...) =
+    test_phillips_ouliaris(Float64.(y), reshape(Float64.(X), :, 1); kwargs...)
+test_phillips_ouliaris(y::AbstractVector, X::AbstractMatrix; kwargs...) =
+    test_phillips_ouliaris(Float64.(y), Float64.(X); kwargs...)
 
 """
-    phillips_ouliaris_test(Y::AbstractMatrix; kwargs...)
+    test_phillips_ouliaris(Y::AbstractMatrix; kwargs...)
 
 Convenience: `Y[:,1]` dependent, `Y[:,2:end]` regressors.
 """
-function phillips_ouliaris_test(Y::AbstractMatrix; kwargs...)
+function test_phillips_ouliaris(Y::AbstractMatrix; kwargs...)
     size(Y, 2) >= 2 || throw(ArgumentError("Y needs ≥ 2 columns (dependent + regressor)"))
-    return phillips_ouliaris_test(Float64.(Y[:, 1]), Float64.(Y[:, 2:end]); kwargs...)
+    return test_phillips_ouliaris(Float64.(Y[:, 1]), Float64.(Y[:, 2:end]); kwargs...)
 end

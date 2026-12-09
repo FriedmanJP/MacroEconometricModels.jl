@@ -670,7 +670,7 @@ end
         # 1. QuantileRegModel
         Xq = hcat(ones(60), randn(rng, 60, 2))
         yq = Xq * [1.0, 0.5, -0.3] + 0.4 .* randn(rng, 60)
-        qreg = estimate_qreg(yq, Xq, [0.25, 0.5, 0.75]; cov_type=:boot, n_boot=15, seed=101)
+        qreg = estimate_qreg(yq, Xq, [0.25, 0.5, 0.75]; cov_type=:bootstrap, n_boot=15, seed=101)
         @test reproduce(qreg).matched === true
 
         # 2. RobustRegModel

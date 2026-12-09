@@ -41,16 +41,17 @@ result_ao = za_test(y; regression=:constant, outlier=:ao)
 - Zivot, E., & Andrews, D. W. K. (1992). Further evidence on the great crash,
   the oil-price shock, and the unit-root hypothesis. JBES, 10(3), 251-270.
 """
-function za_test(y::AbstractVector{T};
-                 regression::Symbol=:both,
+function test_za(y::AbstractVector{T};
+                 trend::Symbol=:both,
                  trim::Real=0.15,
                  lags::Union{Int,Symbol}=:aic,
                  max_lags::Union{Int,Nothing}=nothing,
                  outlier::Symbol=:io,
                  dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
 
-    regression ∈ (:constant, :trend, :both) ||
-        throw(ArgumentError("regression must be :constant, :trend, or :both"))
+    trend ∈ (:constant, :trend, :both) ||
+        throw(ArgumentError("trend must be :constant, :trend, or :both; got :$trend"))
+    regression = trend
     outlier ∈ (:io, :ao) ||
         throw(ArgumentError("outlier must be :io or :ao"))
     0 < trim < 0.5 || throw(ArgumentError("trim must be between 0 and 0.5"))
@@ -307,4 +308,4 @@ function _za_ao_at_break(y::AbstractVector{T}, dy::AbstractVector{T}, tb::Int, n
     return (best_stat, best_p)
 end
 
-za_test(y::AbstractVector; kwargs...) = za_test(Float64.(y); kwargs...)
+test_za(y::AbstractVector; kwargs...) = test_za(Float64.(y); kwargs...)

@@ -58,12 +58,13 @@ result.pvalue          # large ⇒ fail to reject the panel unit root
 # References
 - Breitung (2000). Advances in Econometrics, 15, 161-178.
 """
-function breitung_panel_test(X::AbstractMatrix{T};
-                             deterministic::Symbol=:constant,
-                             lags::Int=0,
-                             cs_demean::Bool=false) where {T<:AbstractFloat}
-    deterministic in (:none, :constant, :trend) || throw(ArgumentError(
-        "deterministic must be :none, :constant, or :trend, got :$deterministic"))
+function test_breitung(X::AbstractMatrix{T};
+                       trend::Symbol=:constant,
+                       lags::Int=0,
+                       cs_demean::Bool=false) where {T<:AbstractFloat}
+    trend in (:none, :constant, :trend) || throw(ArgumentError(
+        "trend must be :none, :constant, or :trend, got :$trend"))
+    deterministic = trend
     lags < 0 && throw(ArgumentError("lags must be ≥ 0, got $lags"))
     Xw = cs_demean ? _cs_demean(X) : X
     T_obs, N = size(Xw)
@@ -94,8 +95,8 @@ function breitung_panel_test(X::AbstractMatrix{T};
     BreitungPanelResult{T}(lambda, pval, p, deterministic, T_obs, N)
 end
 
-breitung_panel_test(X::AbstractMatrix; kwargs...) = breitung_panel_test(Float64.(X); kwargs...)
-breitung_panel_test(pd::PanelData; kwargs...) = breitung_panel_test(_panel_to_matrix(pd); kwargs...)
+test_breitung(X::AbstractMatrix; kwargs...) = test_breitung(Float64.(X); kwargs...)
+test_breitung(pd::PanelData; kwargs...) = test_breitung(_panel_to_matrix(pd); kwargs...)
 
 # --- Breitung without trend (:none / :constant) -----------------------------
 # Returns (numerator_i, denominator_i) or `nothing` if the unit is unusable.

@@ -144,25 +144,32 @@ coef(m)
 - Pedroni (2000), *Adv. in Econometrics* 15; Pedroni (2001), *REStat* 83(4).
 - Kao & Chiang (2000), *Adv. in Econometrics* 15; Mark & Sul (2003), *OBES* 65(5).
 """
-function estimate_xtcointreg(pd::PanelData, y::Union{Symbol,String},
-                             xs::Union{Symbol,String}...;
-                             method::Symbol=:fmols, pooling::Symbol=:group,
-                             trend::Symbol=:const, kernel::Symbol=:bartlett,
-                             bandwidth=:andrews, leads=:auto, lags=:auto,
-                             ic::Symbol=:aic, dols_se::Symbol=:lrv)
-    units, xnames = _xtcointreg_units_panel(pd, y, xs)
+function estimate_panel_cointreg(pd::PanelData, y::Union{Symbol,AbstractString},
+                                 xs::Union{Symbol,AbstractString}...;
+                                 method::Symbol=:fmols, pooling::Symbol=:group,
+                                 trend::Symbol=:const, kernel::Symbol=:bartlett,
+                                 bandwidth=:andrews, leads=:auto, lags=:auto,
+                                 ic::Symbol=:aic, dols_se::Symbol=:lrv)
+    y_norm = y isa Symbol ? y : String(y)
+    xs_norm = Tuple(x isa Symbol ? x : String(x) for x in xs)
+    units, xnames = _xtcointreg_units_panel(pd, y_norm, xs_norm)
     return _xtcointreg_core(units, xnames; method=method, pooling=pooling, trend=trend,
                             kernel=kernel, bandwidth=bandwidth, leads=leads, lags=lags,
                             ic=ic, dols_se=dols_se)
 end
 
-function estimate_xtcointreg(y::AbstractVector, X::AbstractVecOrMat,
-                             id::AbstractVector, time::AbstractVector;
-                             method::Symbol=:fmols, pooling::Symbol=:group,
-                             trend::Symbol=:const, kernel::Symbol=:bartlett,
-                             bandwidth=:andrews, leads=:auto, lags=:auto,
-                             ic::Symbol=:aic, dols_se::Symbol=:lrv,
-                             xnames::Union{Nothing,Vector{String}}=nothing)
+function estimate_panel_cointreg(pd::PanelData, y::Union{Symbol,AbstractString},
+                                 xs::AbstractVector; kwargs...)
+    return estimate_panel_cointreg(pd, y, xs...; kwargs...)
+end
+
+function estimate_panel_cointreg(y::AbstractVector, X::AbstractVecOrMat,
+                                 id::AbstractVector, time::AbstractVector;
+                                 method::Symbol=:fmols, pooling::Symbol=:group,
+                                 trend::Symbol=:const, kernel::Symbol=:bartlett,
+                                 bandwidth=:andrews, leads=:auto, lags=:auto,
+                                 ic::Symbol=:aic, dols_se::Symbol=:lrv,
+                                 xnames::Union{Nothing,Vector{String}}=nothing)
     Xm = X isa AbstractVector ? reshape(collect(X), :, 1) : Matrix(X)
     units, _ = _xtcointreg_units_long(y, Xm, id, time)
     names = xnames === nothing ? _cointreg_xnames(size(Xm, 2)) : xnames

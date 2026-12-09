@@ -43,7 +43,7 @@ function _build_parity_matrix()
     x_en = 0.6 .* z1 .+ 0.4 .* z2 .+ 0.5 .* u_iv .+ 0.3 .* randn(rng, n_piv)
     y_iv = a_i .+ 1.5 .* x_ex .+ 2.0 .* x_en .+ u_iv
     pd_iv = xtset(DataFrame(id=pid, t=pt, y=y_iv, x=x_ex, x_endog=x_en, z1=z1, z2=z2), :id, :t)
-    piv_m = estimate_xtiv(pd_iv, :y, [:x], [:x_endog]; instruments=[:z1, :z2], model=:fe)
+    piv_m = estimate_panel_iv(pd_iv, :y, [:x], [:x_endog], [:z1, :z2]; model=:fe)
 
     # 6: DIDResult
     did_m = _did_fixture()
@@ -81,10 +81,10 @@ function _build_parity_matrix()
     gmm_m = _gmm_fixture()
 
     # 16-19: Hypothesis & unit root tests (ADF, Johansen, Bubble, LLC)
-    adf_m = adf_test(make_random_walk(n=150, seed=93))
-    joh_m = johansen_test(make_cointegrated_data(T_obs=120, n=3, rank=1), 2)
-    bubble_m = sadf_test(cumsum(randn(rng, 80)); mc_reps=25, seed=94)
-    llc_m = llc_test(randn(rng, 40, 6))
+    adf_m = test_adf(make_random_walk(n=150, seed=93))
+    joh_m = test_johansen(make_cointegrated_data(T_obs=120, n=3, rank=1), 2)
+    bubble_m = test_sadf(cumsum(randn(rng, 80)); n_sim=25, seed=94)
+    llc_m = test_llc(randn(rng, 40, 6))
 
     # 20-21: Input-Output (IOData, LeontiefModel)
     io_m = load_example(:wiot)

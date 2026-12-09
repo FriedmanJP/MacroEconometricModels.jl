@@ -301,7 +301,7 @@ High p-value -> no evidence against parallel trends.
 # Returns
 `PretrendTestResult{T}` with F-statistic and p-value.
 """
-function pretrend_test(result::DIDResult{T}) where {T<:AbstractFloat}
+function test_pretrend(result::DIDResult{T}) where {T<:AbstractFloat}
     # Under :varying the e=−1 cell is an estimated adjacent-period placebo, so it belongs
     # in the pre-trend test; under :universal it is a structural zero and must be dropped.
     pre_mask = result.base_period == :varying ? result.event_times .< 0 :
@@ -317,7 +317,7 @@ function pretrend_test(result::DIDResult{T}) where {T<:AbstractFloat}
     _compute_pretrend_test(pre_coefs, pre_ses)
 end
 
-function pretrend_test(result::EventStudyLP{T}) where {T<:AbstractFloat}
+function test_pretrend(result::EventStudyLP{T}) where {T<:AbstractFloat}
     pre_mask = result.event_times .< 0 .&& result.event_times .!= result.reference_period
     pre_coefs = result.coefficients[pre_mask]
     pre_ses = result.se[pre_mask]
@@ -391,7 +391,7 @@ all underlying ATT(g,t).
 # Reference
 de Chaisemartin, C. & D'Haultfoeuille, X. (2020). *AER* 110(9), 2964-2996.
 """
-function negative_weight_check(pd::PanelData{T}, treatment::Union{String,Symbol}) where {T<:AbstractFloat}
+function test_negative_weights(pd::PanelData{T}, treatment::Union{String,Symbol}) where {T<:AbstractFloat}
     treat_col = _resolve_varindex(pd, treatment)
     timing = _extract_treatment_timing(pd, treat_col)
 

@@ -182,9 +182,8 @@ end
 # report an nR^2 chi-squared statistic and/or an F-form. Raw-data `(resid, X)`
 # convenience methods delegate to the same kernels.
 #
-# NAME-COLLISION NOTE: `breusch_pagan_test(::PanelRegModel)` in src/preg/tests.jl
-# is a *different* test (the random-effects LM test). The method below dispatches
-# on `RegModel`; the two coexist by argument type and must never be merged.
+# Note: The random-effects panel LM test is exported separately as
+# `test_breusch_pagan_lm(::PanelRegModel)` in `src/regression/panel/tests.jl`.
 
 """
     RegDiagnosticResult{T} <: StatsAPI.HypothesisTest
@@ -208,8 +207,8 @@ correlation, or functional form) on a fitted [`RegModel`](@ref).
 - `n::Int` — number of observations used in the auxiliary regression.
 
 # See also
-[`white_test`](@ref), [`breusch_pagan_test`](@ref), [`glejser_test`](@ref),
-[`harvey_test`](@ref), [`breusch_godfrey_test`](@ref), [`reset_test`](@ref).
+[`test_white`](@ref), [`test_breusch_pagan`](@ref), [`test_glejser`](@ref),
+[`test_harvey`](@ref), [`test_breusch_godfrey`](@ref), [`test_reset`](@ref).
 """
 struct RegDiagnosticResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
     test_name::String
@@ -281,8 +280,8 @@ end
 # =============================================================================
 
 """
-    white_test(m::RegModel; cross_terms=true) -> RegDiagnosticResult
-    white_test(resid, X; cross_terms=true) -> RegDiagnosticResult
+    test_white(m::RegModel; cross_terms=true) -> RegDiagnosticResult
+    test_white(resid, X; cross_terms=true) -> RegDiagnosticResult
 
 White's (1980) general test for heteroskedasticity. Regresses the squared OLS
 residuals on the original (non-intercept) regressors, their squares, and — when
@@ -304,7 +303,7 @@ H₀: homoskedasticity (error variance unrelated to the regressors).
 # References
 - White, H. (1980). *Econometrica* 48(4), 817–838.
 """
-function white_test(resid::AbstractVector{T}, X::AbstractMatrix{T};
+function test_white(resid::AbstractVector{T}, X::AbstractMatrix{T};
                     cross_terms::Bool=true) where {T<:AbstractFloat}
     ni = _nonintercept_cols(X)
     Z = Matrix{T}(X[:, ni])
@@ -332,16 +331,16 @@ function white_test(resid::AbstractVector{T}, X::AbstractMatrix{T};
                            h0, stat, pval, df, nothing, nothing, nothing, r2, n)
 end
 
-white_test(m::RegModel{T}; cross_terms::Bool=true) where {T<:AbstractFloat} =
-    white_test(m.residuals, m.X; cross_terms=cross_terms)
+test_white(m::RegModel{T}; cross_terms::Bool=true) where {T<:AbstractFloat} =
+    test_white(m.residuals, m.X; cross_terms=cross_terms)
 
 # =============================================================================
 # Breusch–Pagan (1979) / Koenker (1981) heteroskedasticity test
 # =============================================================================
 
 """
-    breusch_pagan_test(m::RegModel; studentized=true, het_regressors=nothing) -> RegDiagnosticResult
-    breusch_pagan_test(resid, X; studentized=true, het_regressors=nothing) -> RegDiagnosticResult
+    test_breusch_pagan(m::RegModel; studentized=true, het_regressors=nothing) -> RegDiagnosticResult
+    test_breusch_pagan(resid, X; studentized=true, het_regressors=nothing) -> RegDiagnosticResult
 
 Breusch–Pagan (1979) test for heteroskedasticity, defaulting to the Koenker
 (1981) studentized version. Regresses the squared residuals on `het_regressors`
@@ -353,11 +352,7 @@ Breusch–Pagan (1979) test for heteroskedasticity, defaulting to the Koenker
   explained sum of squares from regressing `resid²/σ̂²` (with `σ̂² = SSR/n`) on the
   regressors. Valid only under Gaussian errors.
 
-!!! note "Name collision"
-    A **different** `breusch_pagan_test(::PanelRegModel)` exists in
-    `src/preg/tests.jl` — the random-effects Lagrange-multiplier test. That
-    method dispatches on `PanelRegModel`; this one dispatches on `RegModel`. They
-    are distinct tests that share only a name. See also that method's docstring.
+See also [`test_breusch_pagan_lm`](@ref) for the panel random-effects LM test.
 
 H₀: homoskedasticity.
 
@@ -365,7 +360,7 @@ H₀: homoskedasticity.
 - Breusch, T. S. & Pagan, A. R. (1979). *Econometrica* 47(5), 1287–1294.
 - Koenker, R. (1981). *Journal of Econometrics* 17(1), 107–112.
 """
-function breusch_pagan_test(resid::AbstractVector{T}, X::AbstractMatrix{T};
+function test_breusch_pagan(resid::AbstractVector{T}, X::AbstractMatrix{T};
                             studentized::Bool=true,
                             het_regressors::Union{Nothing,AbstractMatrix}=nothing) where {T<:AbstractFloat}
     Z = het_regressors === nothing ? Matrix{T}(X[:, _nonintercept_cols(X)]) : Matrix{T}(het_regressors)
@@ -388,17 +383,17 @@ function breusch_pagan_test(resid::AbstractVector{T}, X::AbstractMatrix{T};
                            nothing, nothing, nothing, zero(T), n)
 end
 
-breusch_pagan_test(m::RegModel{T}; studentized::Bool=true,
+test_breusch_pagan(m::RegModel{T}; studentized::Bool=true,
                    het_regressors::Union{Nothing,AbstractMatrix}=nothing) where {T<:AbstractFloat} =
-    breusch_pagan_test(m.residuals, m.X; studentized=studentized, het_regressors=het_regressors)
+    test_breusch_pagan(m.residuals, m.X; studentized=studentized, het_regressors=het_regressors)
 
 # =============================================================================
 # Glejser (1969) heteroskedasticity test
 # =============================================================================
 
 """
-    glejser_test(m::RegModel) -> RegDiagnosticResult
-    glejser_test(resid, X) -> RegDiagnosticResult
+    test_glejser(m::RegModel) -> RegDiagnosticResult
+    test_glejser(resid, X) -> RegDiagnosticResult
 
 Glejser's (1969) test for heteroskedasticity: regress the absolute residuals
 `|resid|` on the (non-intercept) regressors and F-test the joint significance of
@@ -410,7 +405,7 @@ H₀: homoskedasticity (|resid| unrelated to the regressors).
 # References
 - Glejser, H. (1969). *JASA* 64(325), 316–323.
 """
-function glejser_test(resid::AbstractVector{T}, X::AbstractMatrix{T}) where {T<:AbstractFloat}
+function test_glejser(resid::AbstractVector{T}, X::AbstractMatrix{T}) where {T<:AbstractFloat}
     Z = Matrix{T}(X[:, _nonintercept_cols(X)])
     n = length(resid)
     dep = abs.(resid)
@@ -424,15 +419,15 @@ function glejser_test(resid::AbstractVector{T}, X::AbstractMatrix{T}) where {T<:
                            f, pval, (df1, df2), nothing, nothing, nothing, r2, n)
 end
 
-glejser_test(m::RegModel{T}) where {T<:AbstractFloat} = glejser_test(m.residuals, m.X)
+test_glejser(m::RegModel{T}) where {T<:AbstractFloat} = test_glejser(m.residuals, m.X)
 
 # =============================================================================
 # Harvey (1976) multiplicative-heteroskedasticity test
 # =============================================================================
 
 """
-    harvey_test(m::RegModel) -> RegDiagnosticResult
-    harvey_test(resid, X) -> RegDiagnosticResult
+    test_harvey(m::RegModel) -> RegDiagnosticResult
+    test_harvey(resid, X) -> RegDiagnosticResult
 
 Harvey's (1976) test for multiplicative heteroskedasticity: regress
 `log(resid²)` on the (non-intercept) regressors; the statistic is
@@ -443,7 +438,7 @@ H₀: homoskedasticity (`log(resid²)` unrelated to the regressors).
 # References
 - Harvey, A. C. (1976). *Econometrica* 44(3), 461–465.
 """
-function harvey_test(resid::AbstractVector{T}, X::AbstractMatrix{T}) where {T<:AbstractFloat}
+function test_harvey(resid::AbstractVector{T}, X::AbstractMatrix{T}) where {T<:AbstractFloat}
     Z = Matrix{T}(X[:, _nonintercept_cols(X)])
     n = length(resid)
     dep = log.(max.(resid .^ 2, T(1e-300)))       # guard log(0) for exact-zero residuals
@@ -454,15 +449,15 @@ function harvey_test(resid::AbstractVector{T}, X::AbstractMatrix{T}) where {T<:A
                            stat, pval, df, nothing, nothing, nothing, r2, n)
 end
 
-harvey_test(m::RegModel{T}) where {T<:AbstractFloat} = harvey_test(m.residuals, m.X)
+test_harvey(m::RegModel{T}) where {T<:AbstractFloat} = test_harvey(m.residuals, m.X)
 
 # =============================================================================
 # Breusch (1978) – Godfrey (1978) serial-correlation LM test
 # =============================================================================
 
 """
-    breusch_godfrey_test(m::RegModel; lags=1) -> RegDiagnosticResult
-    breusch_godfrey_test(resid, X; lags=1) -> RegDiagnosticResult
+    test_breusch_godfrey(m::RegModel; lags=1) -> RegDiagnosticResult
+    test_breusch_godfrey(resid, X; lags=1) -> RegDiagnosticResult
 
 Breusch (1978)–Godfrey (1978) Lagrange-multiplier test for serial correlation up
 to order `lags`. Regresses the residuals on the original regressors `X` **and**
@@ -479,7 +474,7 @@ H₀: no serial correlation up to order `lags`.
 - Breusch, T. S. (1978). *Australian Economic Papers* 17(31), 334–355.
 - Godfrey, L. G. (1978). *Econometrica* 46(6), 1293–1301.
 """
-function breusch_godfrey_test(resid::AbstractVector{T}, X::AbstractMatrix{T};
+function test_breusch_godfrey(resid::AbstractVector{T}, X::AbstractMatrix{T};
                               lags::Int=1) where {T<:AbstractFloat}
     lags >= 1 || throw(ArgumentError("lags must be ≥ 1 (got $lags)"))
     n = length(resid)
@@ -522,15 +517,15 @@ function breusch_godfrey_test(resid::AbstractVector{T}, X::AbstractMatrix{T};
                            stat, pval, df, fstat, fpval, (lags, df2), r2, n)
 end
 
-breusch_godfrey_test(m::RegModel{T}; lags::Int=1) where {T<:AbstractFloat} =
-    breusch_godfrey_test(m.residuals, m.X; lags=lags)
+test_breusch_godfrey(m::RegModel{T}; lags::Int=1) where {T<:AbstractFloat} =
+    test_breusch_godfrey(m.residuals, m.X; lags=lags)
 
 # =============================================================================
 # Ramsey (1969) RESET functional-form test
 # =============================================================================
 
 """
-    reset_test(m::RegModel; powers=2:4) -> RegDiagnosticResult
+    test_reset(m::RegModel; powers=2:4) -> RegDiagnosticResult
 
 Ramsey's (1969) RESET test for functional-form misspecification. Augments the
 original regression of `y` on `X` with powers `ŷ^2 … ŷ^k` of the **fitted
@@ -546,7 +541,7 @@ H₀: correct functional form (added power terms jointly zero).
 # References
 - Ramsey, J. B. (1969). *JRSS-B* 31(2), 350–371.
 """
-function reset_test(m::RegModel{T}; powers=2:4) where {T<:AbstractFloat}
+function test_reset(m::RegModel{T}; powers=2:4) where {T<:AbstractFloat}
     pw = collect(powers)
     all(p -> p >= 2, pw) || throw(ArgumentError("RESET powers must all be ≥ 2 (got $pw)"))
     y = m.y

@@ -239,7 +239,7 @@ function _panel_fixture()
                             gid, tid, nothing, ["g$i" for i in 1:N_g],
                             N_g, 3, n, true, ["panel fixture"],
                             Dict{String,String}(), Symbol[])
-    estimate_xtreg(pd, :y, [:x1, :x2])
+    estimate_panel_reg(pd, :y, [:x1, :x2])
 end
 
 function _did_fixture()
@@ -356,8 +356,8 @@ function build_display_fixtures()
     push!(fx, (name = "gmm",        obj = _gmm_fixture(),                                                     stars = true,  ref = false))
     push!(fx, (name = "panel_fe",   obj = _panel_fixture(),                                                   stars = true,  ref = false))
     push!(fx, (name = "did_es",     obj = _did_fixture(),                                                     stars = false, ref = true))
-    push!(fx, (name = "adf",        obj = adf_test(make_random_walk(n = 150, seed = 93)),                     stars = false, ref = false))
-    push!(fx, (name = "johansen",   obj = johansen_test(make_cointegrated_data(T_obs = 120, n = 3, rank = 1), 2), stars = false, ref = false))
+    push!(fx, (name = "adf",        obj = test_adf(make_random_walk(n = 150, seed = 93)),                     stars = false, ref = false))
+    push!(fx, (name = "johansen",   obj = test_johansen(make_cointegrated_data(T_obs = 120, n = 3, rank = 1), 2), stars = false, ref = false))
     push!(fx, (name = "factor",     obj = estimate_factors(make_factor_data(T = 100, N = 12, r = 3).X, 3),    stars = false, ref = false))
     push!(fx, (name = "lp",         obj = estimate_lp(make_var1_data(T = 120, n = 3), 1, 8),                  stars = false, ref = false))
     push!(fx, (name = "bvar_fcst",  obj = forecast(estimate_bvar(make_var1_data(T = 90, n = 2), 2; n_draws = 200), 4), stars = false, ref = false))
@@ -366,7 +366,7 @@ function build_display_fixtures()
     # decision boundary, and `randn`'s stream is not stable across Julia versions, so the
     # H₀-decision word flipped 1.10↔1.12 (a numerically-derived categorical the golden
     # canonicalizer cannot mask). A decisive fixture keeps every decision stable everywhere.
-    push!(fx, (name = "normality",  obj = normality_test_suite(randexp(Xoshiro(94), 200, 3)),        stars = false, ref = false))
+    push!(fx, (name = "normality",  obj = normality_summary(randexp(Xoshiro(94), 200, 3)),        stars = false, ref = false))
     push!(fx, (name = "dsge_est",   obj = _dsge_est_fixture(),                                                stars = false, ref = false))
     push!(fx, (name = "sdfm",       obj = _sdfm_fixture(),                                                    stars = false, ref = false))
     return fx

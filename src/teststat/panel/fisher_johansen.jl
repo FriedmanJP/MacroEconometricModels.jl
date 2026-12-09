@@ -52,14 +52,15 @@ res.trace_pvalues        # combined trace p-value per rank r = 0,1,2
 # References
 - Maddala & Wu (1999); Choi (2001); Johansen (1991).
 """
-function fisher_johansen_test(pd::PanelData{TT}, ys::Symbol...;
-                              deterministic::Symbol=:constant,
+function test_fisher_johansen(pd::PanelData{TT}, ys::Union{Symbol,AbstractString}...;
+                              trend::Symbol=:constant,
                               lags::Int=2, combine::Symbol=:mw) where {TT}
     length(ys) >= 2 || throw(ArgumentError(
-        "fisher_johansen_test needs at least 2 series, got $(length(ys))"))
+        "test_fisher_johansen needs at least 2 series, got $(length(ys))"))
     combine in (:mw, :choi) || throw(ArgumentError(
         "combine must be :mw or :choi, got :$combine"))
     lags >= 1 || throw(ArgumentError("lags must be ≥ 1, got $lags"))
+    deterministic = trend
     T = float(TT)
     ycols = Int[_panel_varindex(pd, y) for y in ys]
     n = length(ycols)
@@ -71,7 +72,7 @@ function fisher_johansen_test(pd::PanelData{TT}, ys::Symbol...;
         gd = group_data(pd, g)
         ord = sortperm(gd.time_index)
         Yg = T.(gd.data[ord, ycols])
-        jr = johansen_test(Yg, lags; deterministic=deterministic)
+        jr = test_johansen(Yg, lags; trend=deterministic)
         for r in 1:n
             trace_pv[g, r] = clamp(jr.trace_pvalues[r], T(1e-12), one(T) - T(1e-12))
             max_pv[g, r] = clamp(jr.max_eigen_pvalues[r], T(1e-12), one(T) - T(1e-12))
@@ -114,3 +115,6 @@ function _fisher_combine(pv::Matrix{T}, combine::Symbol) where {T<:AbstractFloat
     end
     (stat, p)
 end
+
+test_fisher_johansen(pd::PanelData, ys::AbstractVector; kwargs...) =
+    test_fisher_johansen(pd, ys...; kwargs...)

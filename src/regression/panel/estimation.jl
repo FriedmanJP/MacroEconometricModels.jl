@@ -221,15 +221,15 @@ end
 # =============================================================================
 
 """
-    estimate_xtreg(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{Symbol};
-                   model=:fe, twoway=false, cov_type=:cluster, bandwidth=nothing) -> PanelRegModel{T}
+    estimate_panel_reg(pd::PanelData{T}, depvar::Union{Symbol,AbstractString}, indepvars::AbstractVector;
+                       model=:fe, twoway=false, cov_type=:cluster, bandwidth=nothing) -> PanelRegModel{T}
 
 Estimate a linear panel regression model.
 
 # Arguments
-- `pd::PanelData{T}` — panel data container (created via `xtset`)
-- `depvar::Symbol` — dependent variable name
-- `indepvars::Vector{Symbol}` — independent variable names
+- `pd::PanelData{T}` — panel data container (created via `PanelData` or `xtset`)
+- `depvar::Union{Symbol,AbstractString}` — dependent variable name
+- `indepvars::AbstractVector` — independent variable names (`Symbol` or `String`)
 
 # Keyword Arguments
 - `model::Symbol` — `:fe`, `:re`, `:fd`, `:between`, `:cre`, `:ab` (Arellano-Bond),
@@ -273,14 +273,14 @@ df = DataFrame(id=repeat(1:50, inner=20), t=repeat(1:20, 50),
 df.y = repeat(randn(50), inner=20) .+ 1.5 .* df.x1 .- 0.8 .* df.x2 .+ 0.5 .* randn(1000)
 df.region = Float64.(rand(1:6, 1000))
 pd = xtset(df, :id, :t)
-m_fe = estimate_xtreg(pd, :y, [:x1, :x2])
-m_re = estimate_xtreg(pd, :y, [:x1, :x2]; model=:re)
-m_fd = estimate_xtreg(pd, :y, [:x1, :x2]; model=:fd)
-m_be = estimate_xtreg(pd, :y, [:x1, :x2]; model=:between)
-m_cre = estimate_xtreg(pd, :y, [:x1, :x2]; model=:cre)
+m_fe = estimate_panel_reg(pd, :y, [:x1, :x2])
+m_re = estimate_panel_reg(pd, :y, [:x1, :x2]; model=:re)
+m_fd = estimate_panel_reg(pd, :y, [:x1, :x2]; model=:fd)
+m_be = estimate_panel_reg(pd, :y, [:x1, :x2]; model=:between)
+m_cre = estimate_panel_reg(pd, :y, [:x1, :x2]; model=:cre)
 
 # High-dimensional fixed effects (entity × time × region), no dummies formed
-m_hdfe = estimate_xtreg(pd, :y, [:x1, :x2]; absorb=[:entity, :time, :region])
+m_hdfe = estimate_panel_reg(pd, :y, [:x1, :x2]; absorb=[:entity, :time, :region])
 ```
 
 # References
@@ -291,35 +291,39 @@ m_hdfe = estimate_xtreg(pd, :y, [:x1, :x2]; absorb=[:entity, :time, :region])
 - Guimarães, P. & Portugal, P. (2010). *The Stata Journal* 10(4), 628-649.
 - Correia, S. (2016). *A Feasible Estimator for Linear Models with Multi-Way Fixed Effects*.
 """
-function estimate_xtreg(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{Symbol};
-                        model::Symbol=:fe, twoway::Bool=false,
-                        absorb::Vector{Symbol}=Symbol[],
-                        hdfe_tol::Real=1e-8, hdfe_maxiter::Int=1000,
-                        hdfe_accel::Bool=true,
-                        collinearity::Symbol=:omit,
-                        drop_singletons::Bool=true,
-                        cov_type::Symbol=:cluster,
-                        bandwidth::Union{Nothing,Int}=nothing,
-                        pcse_unbalanced::Symbol=:casewise,
-                        ar1::Symbol=:none,
-                        # Instrument-proliferation controls (model=:ab / :bb only)
-                        collapse::Bool=false,
-                        min_lag_endo::Int=2,
-                        max_lag_endo::Int=99,
-                        pca_instruments::Bool=false,
-                        pca_max_components::Int=0) where {T<:AbstractFloat}
+function estimate_panel_reg(pd::PanelData{T}, depvar::Union{Symbol,AbstractString},
+                            indepvars::AbstractVector;
+                            model::Symbol=:fe, twoway::Bool=false,
+                            absorb::AbstractVector=Symbol[],
+                            hdfe_tol::Real=1e-8, hdfe_maxiter::Int=1000,
+                            hdfe_accel::Bool=true,
+                            collinearity::Symbol=:omit,
+                            drop_singletons::Bool=true,
+                            cov_type::Symbol=:cluster,
+                            bandwidth::Union{Nothing,Int}=nothing,
+                            pcse_unbalanced::Symbol=:casewise,
+                            ar1::Symbol=:none,
+                            # Instrument-proliferation controls (model=:ab / :bb only)
+                            collapse::Bool=false,
+                            min_lag_endo::Int=2,
+                            max_lag_endo::Int=99,
+                            pca_instruments::Bool=false,
+                            pca_max_components::Int=0) where {T<:AbstractFloat}
+    dep_sym = Symbol(depvar)
+    indep_syms = Symbol[Symbol(v) for v in indepvars]
+    absorb_syms = Symbol[Symbol(a) for a in absorb]
     model in (:fe, :re, :fd, :between, :cre, :ab, :bb) ||
         throw(ArgumentError("model must be :fe, :re, :fd, :between, :cre, :ab, or :bb; got :$model"))
     collinearity in (:omit, :error) ||
-        throw(ArgumentError("estimate_xtreg: collinearity must be :omit or :error, got :$collinearity."))
-    if !isempty(absorb)
+        throw(ArgumentError("estimate_panel_reg: collinearity must be :omit or :error, got :$collinearity."))
+    if !isempty(absorb_syms)
         model === :fe || throw(ArgumentError(
             "absorb= is supported only for model=:fe (the within estimator); got :$model"))
         twoway && throw(ArgumentError(
             "absorb= and twoway=true are mutually exclusive — pass absorb=[:entity, :time] " *
             "to absorb entity and time fixed effects"))
-        length(unique(absorb)) == length(absorb) || throw(ArgumentError(
-            "absorb contains duplicate dimensions: $absorb"))
+        length(unique(absorb_syms)) == length(absorb_syms) || throw(ArgumentError(
+            "absorb contains duplicate dimensions: $absorb_syms"))
     end
     cov_type in (:ols, :cluster, :twoway, :driscoll_kraay, :pcse) ||
         throw(ArgumentError("cov_type must be :ols, :cluster, :twoway, :driscoll_kraay, or :pcse; got :$cov_type"))
@@ -329,23 +333,23 @@ function estimate_xtreg(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{Symb
         throw(ArgumentError("ar1 must be :none, :common, or :panel_specific; got :$ar1"))
 
     # ---- Extract data columns ----
-    y_idx = findfirst(==(String(depvar)), pd.varnames)
-    y_idx === nothing && throw(ArgumentError("Variable :$depvar not found in panel data. Available: $(pd.varnames)"))
+    y_idx = findfirst(==(String(dep_sym)), pd.varnames)
+    y_idx === nothing && throw(ArgumentError("Variable :$dep_sym not found in panel data. Available: $(pd.varnames)"))
 
     x_idxs = Int[]
-    for v in indepvars
+    for v in indep_syms
         idx = findfirst(==(String(v)), pd.varnames)
         idx === nothing && throw(ArgumentError("Variable :$v not found in panel data. Available: $(pd.varnames)"))
         push!(x_idxs, idx)
     end
 
     # ---- Automatic listwise NaN exclusion (#980) ----
-    pd, _ = _panel_listwise_filter(pd, vcat([y_idx], x_idxs); caller="estimate_xtreg")
+    pd, _ = _panel_listwise_filter(pd, vcat([y_idx], x_idxs); caller="estimate_panel_reg")
 
     y = pd.data[:, y_idx]
     X = pd.data[:, x_idxs]
     n = length(y)
-    k = length(indepvars)
+    k = length(indep_syms)
 
     groups = pd.group_id
     time_ids = pd.time_id
@@ -372,47 +376,47 @@ function estimate_xtreg(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{Symb
     # dedicated two-way branch applies is the two-way within transformation only
     # on a BALANCED panel; on an unbalanced one it is simply a different (biased)
     # estimator. Sharing the path means one estimator with one set of numbers.
-    if model == :fe && (!isempty(absorb) || twoway)
-        dims = isempty(absorb) ? [:entity, :time] : absorb
+    if model == :fe && (!isempty(absorb_syms) || twoway)
+        dims = isempty(absorb_syms) ? [:entity, :time] : absorb_syms
         return _estimate_fe_hdfe(pd, y, X, groups, time_ids, unique_groups,
-                                 N, n, k, indepvars, dims, cov_type, bandwidth,
+                                 N, n, k, indep_syms, dims, cov_type, bandwidth,
                                  hdfe_tol, hdfe_maxiter, hdfe_accel;
                                  pcse_unbalanced=pcse_unbalanced, ar1_rho=ar1_rho,
                                  twoway=twoway, collinearity=collinearity,
                                  drop_singletons=drop_singletons,
-                                 depvar_name=string(depvar))
+                                 depvar_name=string(dep_sym))
     elseif model == :fe
         return _estimate_fe(pd, y, X, groups, time_ids, unique_groups, unique_times,
-                            N, n_times, n, k, indepvars, twoway, cov_type, bandwidth;
+                            N, n_times, n, k, indep_syms, twoway, cov_type, bandwidth;
                             pcse_unbalanced=pcse_unbalanced, ar1_rho=ar1_rho,
-                            collinearity=collinearity, depvar_name=string(depvar))
+                            collinearity=collinearity, depvar_name=string(dep_sym))
     elseif model == :re
         return _estimate_re(pd, y, X, groups, time_ids, unique_groups, unique_times,
-                            N, n_times, n, k, indepvars, cov_type, bandwidth;
+                            N, n_times, n, k, indep_syms, cov_type, bandwidth;
                             pcse_unbalanced=pcse_unbalanced, ar1_rho=ar1_rho,
-                            collinearity=collinearity, depvar_name=string(depvar))
+                            collinearity=collinearity, depvar_name=string(dep_sym))
     elseif model == :fd
         return _estimate_fd(pd, y, X, groups, time_ids, unique_groups,
-                            N, n, k, indepvars, cov_type, bandwidth;
+                            N, n, k, indep_syms, cov_type, bandwidth;
                             pcse_unbalanced=pcse_unbalanced,
-                            collinearity=collinearity, depvar_name=string(depvar))
+                            collinearity=collinearity, depvar_name=string(dep_sym))
     elseif model == :between
         return _estimate_between(pd, y, X, groups, time_ids, unique_groups,
-                                  N, n, k, indepvars, cov_type, bandwidth;
-                                  collinearity=collinearity, depvar_name=string(depvar))
+                                  N, n, k, indep_syms, cov_type, bandwidth;
+                                  collinearity=collinearity, depvar_name=string(dep_sym))
     elseif model == :cre
         return _estimate_cre(pd, y, X, groups, time_ids, unique_groups, unique_times,
-                             N, n_times, n, k, indepvars, cov_type, bandwidth;
+                             N, n_times, n, k, indep_syms, cov_type, bandwidth;
                              pcse_unbalanced=pcse_unbalanced, ar1_rho=ar1_rho,
-                             collinearity=collinearity, depvar_name=string(depvar))
+                             collinearity=collinearity, depvar_name=string(dep_sym))
     elseif model == :ab
-        return _estimate_ab(pd, depvar, indepvars, n, N, k;
+        return _estimate_ab(pd, dep_sym, indep_syms, n, N, k;
                             collapse=collapse, min_lag_endo=min_lag_endo,
                             max_lag_endo=max_lag_endo,
                             pca_instruments=pca_instruments,
                             pca_max_components=pca_max_components)
     elseif model == :bb
-        return _estimate_bb(pd, depvar, indepvars, n, N, k;
+        return _estimate_bb(pd, dep_sym, indep_syms, n, N, k;
                             collapse=collapse, min_lag_endo=min_lag_endo,
                             max_lag_endo=max_lag_endo,
                             pca_instruments=pca_instruments,
@@ -1399,7 +1403,7 @@ function _estimate_dynamic_panel(pd::PanelData{T}, depvar::Symbol, indepvars::Ve
         dependent_vars=[String(depvar)],
         exog_vars=String.(indepvars),
         transformation=:fd,
-        steps=:twostep,
+        steps=:two_step,
         system_instruments=system_instruments,
         collapse=collapse,
         min_lag_endo=min_lag_endo,
@@ -1449,12 +1453,12 @@ function _estimate_dynamic_panel(pd::PanelData{T}, depvar::Symbol, indepvars::Ve
     # Dynamic-panel diagnostics: Arellano-Bond AR(1)/AR(2) on the FD residuals + Hansen J.
     ar = _pvar_ar_stats(pd, depvar, indepvars, phi_row, 1, vcov_mat_dense)
     hj = try
-        pvar_hansen_j(m_pvar)
+        test_hansen_j(m_pvar)
     catch
         nothing
     end
     if m_pvar.n_instruments > N
-        @warn "estimate_xtreg ($method): instrument proliferation (n_instruments = $(m_pvar.n_instruments) > n_groups = $N; Roodman 2009). Over-fitting endogenous variables can bias estimates and weaken the Hansen J test; consider `collapse=true`, `max_lag_endo`, or `pca_instruments=true`."
+        @warn "estimate_panel_reg ($method): instrument proliferation (n_instruments = $(m_pvar.n_instruments) > n_groups = $N; Roodman 2009). Over-fitting endogenous variables can bias estimates and weaken the Hansen J test; consider `collapse=true`, `max_lag_endo`, or `pca_instruments=true`."
     end
     dynamic_diagnostics = (ar1=ar.m1, ar1_p=ar.p1, ar2=ar.m2, ar2_p=ar.p2,
                            hansen = hj === nothing ? T(NaN) : hj.statistic,

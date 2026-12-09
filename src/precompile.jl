@@ -53,12 +53,12 @@ using PrecompileTools: @setup_workload, @compile_workload
         estimate_bvar(Y, 2; n_draws=10, rng=rng)
         estimate_lp(Y, 1, 4)
         filter_hp(yv)
-        johansen_test(Y, 2)
+        test_johansen(Y, 2)
         estimate_garch(y_garch, 1, 1)
         estimate_logit(y_bin, X)
         estimate_iv(yv, X_iv, Z_iv; endogenous=[2])
         pd = xtset(df_panel, :id, :t)
-        estimate_xtreg(pd, :y, [:x])
+        estimate_panel_reg(pd, :y, [:x])
         solve(spec_pc)
     end
 end

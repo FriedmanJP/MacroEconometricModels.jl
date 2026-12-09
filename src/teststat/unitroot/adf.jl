@@ -37,13 +37,14 @@ result.pvalue > 0.05  # Should fail to reject H₀
 - MacKinnon, J. G. (2010). Critical values for cointegration tests.
   Queen's Economics Department Working Paper No. 1227.
 """
-function adf_test(y::AbstractVector{T};
+function test_adf(y::AbstractVector{T};
                   lags::Union{Int,Symbol}=:aic,
                   max_lags::Union{Int,Nothing}=nothing,
-                  regression::Symbol=:constant) where {T<:AbstractFloat}
+                  trend::Symbol=:constant) where {T<:AbstractFloat}
 
-    regression ∈ (:none, :constant, :trend) ||
-        throw(ArgumentError("regression must be :none, :constant, or :trend"))
+    trend ∈ (:none, :constant, :trend) ||
+        throw(ArgumentError("trend must be :none, :constant, or :trend; got :$trend"))
+    regression = trend
 
     n = length(y)
     n < 20 && throw(ArgumentError("Time series too short (n=$n), need at least 20 observations"))
@@ -99,4 +100,4 @@ function adf_test(y::AbstractVector{T};
 end
 
 # Float64 fallback
-adf_test(y::AbstractVector; kwargs...) = adf_test(Float64.(y); kwargs...)
+test_adf(y::AbstractVector; kwargs...) = test_adf(Float64.(y); kwargs...)

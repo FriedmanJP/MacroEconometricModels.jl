@@ -59,7 +59,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Distribut
 
         # Standardized one-step residuals ~ white noise (well-specified model).
         r = vec(m.std_residuals); r = r[.!isnan.(r)]
-        lb = ljung_box_test(r; lags=10)
+        lb = test_ljung_box(r; lags=10)
         @test lb.pvalue > 0.05
         # Standardized residuals have ~unit variance (drop the diffuse first obs).
         @test isapprox(std(r[2:end]), 1.0; atol=0.15)
@@ -111,7 +111,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Distribut
 
         # Well-specified: standardized residuals pass Ljung–Box.
         r = vec(m.std_residuals); r = r[.!isnan.(r)]
-        @test ljung_box_test(r; lags=10).pvalue > 0.05
+        @test test_ljung_box(r; lags=10).pvalue > 0.05
     end
 
     # ------------------------------------------------------------------

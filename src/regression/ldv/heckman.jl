@@ -66,7 +66,7 @@ end
 # =============================================================================
 
 """
-    estimate_heckman(y, X, d, Z; method=:twostep, outcome_names=nothing,
+    estimate_heckman(y, X, d, Z; method=:two_step, outcome_names=nothing,
                      select_names=nothing, maxiter=1000, tol=1e-10) -> HeckmanModel{T}
 
 Estimate a Heckman (1979) sample-selection model. `y` is the (full-length) outcome, observed
@@ -78,7 +78,7 @@ entirely in the column space of `X`, identification rests solely on the nonlinea
 Mills ratio and a warning is emitted.
 
 `method`:
-  * `:twostep` (default) — Heckit: probit selection (`estimate_probit`) → inverse-Mills-augmented
+  * `:two_step` (default) — Heckit: probit selection (`estimate_probit`) → inverse-Mills-augmented
     OLS, with the Greene corrected two-step covariance.
   * `:mle` — full-information bivariate-normal ML, started at the two-step estimates.
 
@@ -91,7 +91,7 @@ lwage = d[:, "lwage"]
 X = hcat(ones(753), d[:, "educ"], d[:, "exper"], d[:, "expersq"])
 Z = hcat(ones(753), d[:, "nwifeinc"], d[:, "educ"], d[:, "exper"],
          d[:, "expersq"], d[:, "age"], d[:, "kidslt6"], d[:, "kidsge6"])
-m = estimate_heckman(lwage, X, inlf, Z; method=:twostep)
+m = estimate_heckman(lwage, X, inlf, Z; method=:two_step)
 report(m)
 ```
 
@@ -101,13 +101,13 @@ report(m)
 """
 function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
                           d::AbstractVector, Z::AbstractMatrix{T};
-                          method::Symbol=:twostep,
+                          method::Symbol=:two_step,
                           outcome_names::Union{Nothing,Vector{String}}=nothing,
                           select_names::Union{Nothing,Vector{String}}=nothing,
                           max_iter::Int=1000, tol::Real=default_abstol(T),
                           depvar::String="y") where {T<:AbstractFloat}
-    method in (:twostep, :mle) ||
-        throw(ArgumentError("method must be :twostep or :mle; got :$method"))
+    method in (:two_step, :mle) ||
+        throw(ArgumentError("method must be :two_step or :mle; got :$method"))
     n = length(y)
     size(X, 1) == n || throw(ArgumentError("X must have $n rows (got $(size(X, 1)))"))
     size(Z, 1) == n || throw(ArgumentError("Z must have $n rows (got $(size(Z, 1)))"))
@@ -178,7 +178,7 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
     vcov_beta = Vfull[1:k, 1:k]
     λ_se = sqrt(max(Vfull[k+1, k+1], zero(T)))
 
-    if method === :twostep
+    if method === :two_step
         par = vcat(γ, β, log(σ), atanh(ρ))
         Zuns = Zm[dv .== zero(T), :]
         loglik = -_heckman_negll(par, Zs, Xs, ys, Zuns)
@@ -186,7 +186,7 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
         aic = -2 * loglik + 2 * T(npar)
         bic = -2 * loglik + log(T(n)) * T(npar)
         return HeckmanModel{T}(β, vcov_beta, on, γ, Vγ, sn, ρ, σ, λ,
-                               T(NaN), T(NaN), λ_se, mills_s, :twostep,
+                               T(NaN), T(NaN), λ_se, mills_s, :two_step,
                                loglik, aic, bic, n1, n, ys, Xs, true, depvar)
     end
 
@@ -290,8 +290,8 @@ _selection_stderror(m::HeckmanModel{T}) where {T} =
 
 function Base.show(io::IO, m::HeckmanModel{T};
                    conf_level::Real=DEFAULT_CI_MICRO) where {T}
-    meth = m.method === :twostep ? "Two-step (Heckit)" : "Maximum likelihood"
-    cov_str = m.method === :twostep ? "Greene two-step" : _label(:mle)
+    meth = m.method === :two_step ? "Two-step (Heckit)" : "Maximum likelihood"
+    cov_str = m.method === :two_step ? "Greene two-step" : _label(:mle)
     banner = m.converged ? nothing : "Warning: Optimization did not converge."
     df_m, w_stat, w_pval = _reg_wald_chi2(m.beta, vcov(m), m.X)
 

@@ -80,11 +80,11 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
                   panel_titles(plot_result(rd; conf_level=0.90).html))
         Xd = randn(200, 2)
         ed = randn(200)
-        for r in (white_test(ed, Xd), breusch_godfrey_test(ed, Xd))
+        for r in (test_white(ed, Xd), test_breusch_godfrey(ed, Xd))
             p = plot_result(r)
             check_plot(p); assert_all_json_valid(p)
         end
-        pw = plot_result(white_test(ed, Xd))
+        pw = plot_result(test_white(ed, Xd))
         @test any(t -> occursin("1/1 reject", t) || occursin("0/1 reject", t),
                   panel_titles(pw.html))
     end

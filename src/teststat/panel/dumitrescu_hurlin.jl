@@ -168,17 +168,23 @@ res.Ztilde, res.Ztilde_pvalue
 # References
 - Dumitrescu & Hurlin (2012), Economic Modelling 29(4).
 """
-function dh_causality_test(pd::PanelData{TT}, x::Symbol, y::Symbol;
-                           p::Int=1, bootstrap::Int=0,
+function test_dh_causality(pd::PanelData{TT}, cause::Union{Symbol,AbstractString},
+                           effect::Union{Symbol,AbstractString};
+                           lags::Int=1, n_boot::Int=0,
                            seed::Union{Integer,Nothing}=nothing,
-                           rng::Union{Random.AbstractRNG,Nothing}=nothing) where {TT}
-    eff_seed = seed !== nothing ? Int(seed) : (rng !== nothing ? Int(rand(rng, UInt32)) : 1234)
-    p >= 1 || throw(ArgumentError("lag order p must be ≥ 1, got $p"))
-    bootstrap >= 0 || throw(ArgumentError("bootstrap must be ≥ 0, got $bootstrap"))
+                           rng::Random.AbstractRNG=Random.default_rng()) where {TT}
+    eff_rng = _resolve_repro_rng(rng, seed)
+    eff_seed = seed !== nothing ? Int(seed) : Int(rand(eff_rng, UInt32))
+    lags >= 1 || throw(ArgumentError("lag order lags must be ≥ 1, got $lags"))
+    n_boot >= 0 || throw(ArgumentError("n_boot must be ≥ 0, got $n_boot"))
+    x = Symbol(cause)
+    y = Symbol(effect)
+    p = lags
+    bootstrap = n_boot
     T = float(TT)
     xc = _panel_varindex(pd, x)
     yc = _panel_varindex(pd, y)
-    xc == yc && throw(ArgumentError("x and y must be different variables"))
+    xc == yc && throw(ArgumentError("cause and effect must be different variables"))
     Nall = pd.n_groups
 
     yvecs = Vector{Vector{T}}(undef, Nall)
@@ -239,10 +245,7 @@ function dh_causality_test(pd::PanelData{TT}, x::Symbol, y::Symbol;
                                      eff_seed, boot_p, x, y)
 end
 
-# String-name convenience.
-function dh_causality_test(pd::PanelData, x::AbstractString, y::AbstractString; kwargs...)
-    dh_causality_test(pd, Symbol(x), Symbol(y); kwargs...)
-end
+# (Symbol and AbstractString handled uniformly above)
 
 # =============================================================================
 # Block bootstrap (CSD-robust p-value under H0)

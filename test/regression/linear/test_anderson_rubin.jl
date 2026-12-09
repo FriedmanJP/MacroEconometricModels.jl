@@ -55,7 +55,7 @@ end
     m = estimate_iv(y, X, Z; endogenous=[2], varnames=["const", "x"], cov_type=:ols)
 
     b0 = 1.0
-    ar = anderson_rubin_test(m, b0; cov_type=:ols)
+    ar = test_anderson_rubin(m, b0; cov_type=:ols)
     @test ar isa AndersonRubinTest{Float64}
     @test ar.df1 == 1                       # one excluded instrument
     @test ar.distribution === :F
@@ -82,33 +82,33 @@ end
     @test ar.p_value ≈ ccdf(FDist(q, n - size(Zfull, 2)), f_ref) rtol = 1e-9
 
     # The AR test does NOT reject at the true value and DOES at a distant one
-    @test anderson_rubin_test(m, 1.0; cov_type=:ols).p_value > 0.05
-    @test anderson_rubin_test(m, 5.0; cov_type=:ols).p_value < 0.01
+    @test test_anderson_rubin(m, 1.0; cov_type=:ols).p_value > 0.05
+    @test test_anderson_rubin(m, 5.0; cov_type=:ols).p_value < 0.01
 end
 
 @testset "robust and clustered AR variants" begin
     y, X, Z = _ar_sim_overid(400; pi1=0.5, seed=7)
     m = estimate_iv(y, X, Z; endogenous=[2], varnames=["const", "x"], cov_type=:hc1)
 
-    ar_r = anderson_rubin_test(m, 1.0)
+    ar_r = test_anderson_rubin(m, 1.0)
     @test ar_r.cov_type === :hc1
     @test ar_r.distribution === :chisq
     @test ar_r.df1 == 3                     # three excluded instruments
     @test ar_r.p_value > 0.05               # true value not rejected
 
-    ar_h = anderson_rubin_test(m, 1.0; cov_type=:ols)
+    ar_h = test_anderson_rubin(m, 1.0; cov_type=:ols)
     @test ar_h.distribution === :F
     # Under (near) homoskedasticity the robust and classical statistics are close
     @test ar_r.statistic ≈ ar_h.statistic rtol = 0.35
 
     cl = repeat(1:20, inner=20)
-    ar_c = anderson_rubin_test(m, 1.0; cov_type=:cluster, clusters=cl)
+    ar_c = test_anderson_rubin(m, 1.0; cov_type=:cluster, clusters=cl)
     @test ar_c.cov_type === :cluster
     @test ar_c.distribution === :chisq
     @test isfinite(ar_c.statistic)
     @test ar_c.statistic >= 0  # T159: χ² statistic (exact, by construction)
-    @test_throws ArgumentError anderson_rubin_test(m, 1.0; cov_type=:cluster)
-    @test_throws ArgumentError anderson_rubin_test(m, 1.0; cov_type=:cluster,
+    @test_throws ArgumentError test_anderson_rubin(m, 1.0; cov_type=:cluster)
+    @test_throws ArgumentError test_anderson_rubin(m, 1.0; cov_type=:cluster,
                                                    clusters=cl[1:10])
 end
 
@@ -116,17 +116,17 @@ end
     y, X, Z = _ar_sim(200; pi1=0.8, seed=3)
     m = estimate_iv(y, X, Z; endogenous=[2], varnames=["const", "x"])
 
-    @test_throws ArgumentError anderson_rubin_test(m, [1.0, 2.0])
-    @test_throws ArgumentError anderson_rubin_test(m, 1.0; cov_type=:bogus)
+    @test_throws ArgumentError test_anderson_rubin(m, [1.0, 2.0])
+    @test_throws ArgumentError test_anderson_rubin(m, 1.0; cov_type=:bogus)
 
     # An OLS model carries no instruments
     m_ols = estimate_reg(y, X; varnames=["const", "x"])
-    @test_throws ArgumentError anderson_rubin_test(m_ols, 1.0)
+    @test_throws ArgumentError test_anderson_rubin(m_ols, 1.0)
 
-    out = sprint(show, anderson_rubin_test(m, 1.0))
+    out = sprint(show, test_anderson_rubin(m, 1.0))
     @test occursin("Anderson-Rubin", out)
     @test occursin("AR statistic", out)
-    @test report(anderson_rubin_test(m, 1.0)) === nothing
+    @test report(test_anderson_rubin(m, 1.0)) === nothing
 end
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -151,11 +151,11 @@ end
     @test lo < ci.estimate < hi
 
     # The endpoints are exactly where the AR statistic crosses its critical value
-    @test anderson_rubin_test(m, lo; cov_type=:ols).statistic ≈ ci.critical_value rtol = 1e-4
-    @test anderson_rubin_test(m, hi; cov_type=:ols).statistic ≈ ci.critical_value rtol = 1e-4
+    @test test_anderson_rubin(m, lo; cov_type=:ols).statistic ≈ ci.critical_value rtol = 1e-4
+    @test test_anderson_rubin(m, hi; cov_type=:ols).statistic ≈ ci.critical_value rtol = 1e-4
     # ... and interior points are accepted while exterior ones are rejected
-    @test anderson_rubin_test(m, ci.estimate; cov_type=:ols).statistic < ci.critical_value
-    @test anderson_rubin_test(m, hi + 0.1; cov_type=:ols).statistic > ci.critical_value
+    @test test_anderson_rubin(m, ci.estimate; cov_type=:ols).statistic < ci.critical_value
+    @test test_anderson_rubin(m, hi + 0.1; cov_type=:ols).statistic > ci.critical_value
 end
 
 @testset "weak instruments: the AR set is unbounded" begin
@@ -270,7 +270,7 @@ end
     ZZ = hcat(ones(n), Zx)
     mm = estimate_iv(yy, XX, ZZ; endogenous=[2, 3], varnames=["const", "x1", "x2"],
                      cov_type=:ols)
-    ar2 = anderson_rubin_test(mm, [1.0, 2.0]; cov_type=:ols)
+    ar2 = test_anderson_rubin(mm, [1.0, 2.0]; cov_type=:ols)
     @test ar2.df1 == 4
     @test ar2.p_value > 0.01
     @test_throws ArgumentError anderson_rubin_ci(mm)

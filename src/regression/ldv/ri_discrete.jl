@@ -1617,13 +1617,6 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
 end
 
 function estimate_ri_logit(choices::AbstractVector{<:Integer},
-                           env_id::AbstractVector{<:Integer},
-                           base_payoff::AbstractArray{<:Real,3};
-                           kwargs...)
-    estimate_ri_logit(choices, base_payoff, env_id; kwargs...)
-end
-
-function estimate_ri_logit(choices::AbstractVector{<:Integer},
                            base_payoff::AbstractArray{<:Real,3};
                            kwargs...)
     M = size(base_payoff, 3)

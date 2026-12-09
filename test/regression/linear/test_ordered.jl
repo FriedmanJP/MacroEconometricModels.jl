@@ -524,14 +524,15 @@ using LinearAlgebra, Statistics, Random, Distributions
         y, X = generate_ordered_data(rng, n, beta_true, cutpoints_true; link=:logit)
 
         m = estimate_ologit(y, X; varnames=["x1", "x2"])
-        bt = brant_test(m)
+        bt = test_brant(m)
 
         # Check structure
-        @test haskey(bt, :statistic)
-        @test haskey(bt, :pvalue)
-        @test haskey(bt, :df)
-        @test haskey(bt, :per_variable)
-        @test haskey(bt, :binary_coefs)
+        @test bt isa BrantTestResult
+        @test hasproperty(bt, :statistic)
+        @test hasproperty(bt, :pvalue)
+        @test hasproperty(bt, :df)
+        @test hasproperty(bt, :per_variable)
+        @test hasproperty(bt, :binary_coefs)
 
         # Types
         @test bt.statistic isa Float64
@@ -563,7 +564,7 @@ using LinearAlgebra, Statistics, Random, Distributions
         y, X = generate_ordered_data(rng, n, beta_true, cutpoints_true; link=:logit)
 
         m = estimate_ologit(y, X)
-        bt = brant_test(m)
+        bt = test_brant(m)
 
         # Should not reject at 0.01 level (proportional odds holds)
         @test bt.pvalue > 0.01
@@ -595,7 +596,7 @@ using LinearAlgebra, Statistics, Random, Distributions
         end
 
         m = estimate_ologit(y, X)
-        bt = brant_test(m)
+        bt = test_brant(m)
 
         # Should reject at 0.05 level
         @test bt.pvalue < 0.05
@@ -608,8 +609,8 @@ using LinearAlgebra, Statistics, Random, Distributions
         rng = Xoshiro(8080)
         y, X = generate_ordered_data(rng, 1500, [1.0, -0.5], [0.0, 1.5]; link=:logit)
 
-        bt = brant_test(estimate_ologit(y, X; varnames=["x1", "x2"]))
-        bt_shift = brant_test(estimate_ologit(y, X .+ 5; varnames=["x1", "x2"]))
+        bt = test_brant(estimate_ologit(y, X; varnames=["x1", "x2"]))
+        bt_shift = test_brant(estimate_ologit(y, X .+ 5; varnames=["x1", "x2"]))
 
         @test isapprox(bt.statistic, bt_shift.statistic; rtol=1e-6)
         @test isapprox(bt.pvalue, bt_shift.pvalue; rtol=1e-6)

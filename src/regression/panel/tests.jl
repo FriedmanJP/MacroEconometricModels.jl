@@ -32,7 +32,7 @@ function _hausman_quadratic_form(db::AbstractVector{T}, dV::AbstractMatrix{T}) w
 end
 
 """
-    hausman_test(fe::PanelRegModel, re::PanelRegModel) -> PanelTestResult{T}
+    test_hausman(fe::PanelRegModel, re::PanelRegModel) -> PanelTestResult{T}
 
 Hausman specification test for fixed vs random effects.
 
@@ -52,7 +52,7 @@ on the common slope coefficients (intercept excluded from RE).
 # References
 - Hausman, J. A. (1978). *Econometrica* 46(6), 1251-1271.
 """
-function hausman_test(fe::PanelRegModel{T}, re::PanelRegModel{T}) where {T}
+function test_hausman(fe::PanelRegModel{T}, re::PanelRegModel{T}) where {T}
     fe.method == :fe || throw(ArgumentError("First argument must be a FE model (got :$(fe.method))"))
     re.method == :re || throw(ArgumentError("Second argument must be a RE model (got :$(re.method))"))
 
@@ -146,7 +146,7 @@ end
 # =============================================================================
 
 """
-    breusch_pagan_test(re::PanelRegModel) -> PanelTestResult{T}
+    test_breusch_pagan_lm(re::PanelRegModel) -> PanelTestResult{T}
 
 Breusch-Pagan Lagrange multiplier test for random effects.
 
@@ -164,7 +164,7 @@ LM = (nT / (2(T-1))) * [sum_i (sum_t e_it)^2 / (sum_i sum_t e_it^2) - 1]^2
 # References
 - Breusch, T. S. & Pagan, A. R. (1980). *Review of Economic Studies* 47(1), 239-253.
 """
-function breusch_pagan_test(re::PanelRegModel{T}) where {T}
+function test_breusch_pagan_lm(re::PanelRegModel{T}) where {T}
     re.method == :re || throw(ArgumentError("Model must be RE (got :$(re.method))"))
 
     pd = re.data
@@ -210,7 +210,7 @@ end
 # =============================================================================
 
 """
-    f_test_fe(fe::PanelRegModel) -> PanelTestResult{T}
+    test_fixed_effects(fe::PanelRegModel) -> PanelTestResult{T}
 
 F-test for joint significance of all entity fixed effects.
 
@@ -228,7 +228,7 @@ F = ((SSR_pooled - SSR_FE) / (N-1)) / (SSR_FE / (NT - N - K))
 # References
 - Baltagi, B. H. (2021). *Econometric Analysis of Panel Data*. 6th ed. Springer. Ch. 4.
 """
-function f_test_fe(fe::PanelRegModel{T}) where {T}
+function test_fixed_effects(fe::PanelRegModel{T}) where {T}
     fe.method == :fe || throw(ArgumentError("Model must be FE (got :$(fe.method))"))
 
     pd = fe.data
@@ -271,7 +271,7 @@ end
 # =============================================================================
 
 """
-    pesaran_cd_test(m::PanelRegModel) -> PanelTestResult{T}
+    test_pesaran_cd(m::PanelRegModel) -> PanelTestResult{T}
 
 Pesaran CD test for cross-sectional dependence in panel residuals.
 
@@ -293,7 +293,7 @@ their overlapping time periods.
 - Pesaran, M. H. (2004). *Cambridge Working Papers in Economics* No. 0435.
 - Pesaran, M. H. (2015). *Econometrica* 83(4), 1481-1507.
 """
-function pesaran_cd_test(m::PanelRegModel{T}) where {T}
+function test_pesaran_cd(m::PanelRegModel{T}) where {T}
     pd = m.data
     groups = pd.group_id
     time_ids = pd.time_id
@@ -351,7 +351,7 @@ end
 # =============================================================================
 
 """
-    wooldridge_ar_test(fe::PanelRegModel) -> PanelTestResult{T}
+    test_wooldridge_ar(fe::PanelRegModel) -> PanelTestResult{T}
 
 Wooldridge test for first-order serial correlation in FE panel residuals.
 
@@ -374,7 +374,7 @@ Procedure:
 - Wooldridge, J. M. (2002). *Econometric Analysis of Cross Section and Panel Data*. MIT Press. Ch. 10.
 - Drukker, D. M. (2003). *Stata Journal* 3(2), 168-177.
 """
-function wooldridge_ar_test(fe::PanelRegModel{T}) where {T}
+function test_wooldridge_ar(fe::PanelRegModel{T}) where {T}
     fe.method == :fe || throw(ArgumentError("Model must be FE (got :$(fe.method))"))
 
     pd = fe.data
@@ -458,7 +458,7 @@ end
 # =============================================================================
 
 """
-    modified_wald_test(fe::PanelRegModel) -> PanelTestResult{T}
+    test_modified_wald(fe::PanelRegModel) -> PanelTestResult{T}
 
 Modified Wald test for groupwise heteroskedasticity in FE panel residuals.
 
@@ -477,7 +477,7 @@ W = sum_i (sigma_i^2 - sigma^2)^2 / (2 * sigma_i^4 / T_i)
 - Greene, W. H. (2018). *Econometric Analysis*. 8th ed. Pearson. Ch. 9.
 - Baum, C. F. (2001). *Stata Journal* 1(1), 101-104.
 """
-function modified_wald_test(fe::PanelRegModel{T}) where {T}
+function test_modified_wald(fe::PanelRegModel{T}) where {T}
     fe.method == :fe || throw(ArgumentError("Model must be FE (got :$(fe.method))"))
 
     pd = fe.data

@@ -9,6 +9,24 @@ Lag order selection for Panel VAR via Andrews-Lu MMSC criteria.
 """
 
 """
+    select_gmm_mmsc(model::PVARModel{T}; hq_criterion::Real=2.1) -> NamedTuple
+
+Andrews-Lu (2001) Model and Moment Selection Criteria based on Hansen J-statistic.
+
+MMSC_BIC  = J - (c - b) × log(n)
+MMSC_AIC  = J - (c - b) × 2
+MMSC_HQIC = J - Q(c - b) × log(log(n))
+
+Lower values are preferred.
+"""
+function select_gmm_mmsc(model::PVARModel{T}; hq_criterion::Real=2.1) where {T}
+    j = test_hansen_j(model)
+    K = size(model.Phi, 2)
+    andrews_lu_mmsc(j.statistic, model.n_instruments, K, model.n_obs;
+                    hq_criterion=hq_criterion)
+end
+
+"""
     select_pvar_lags(d::PanelData{T}, max_p::Int; kwargs...) -> NamedTuple
 
 Select optimal PVAR lag order by estimating models for p = 1, ..., max_p
@@ -40,7 +58,7 @@ function select_pvar_lags(d::PanelData{T}, max_p::Int;
         try
             m = estimate_pvar(d, p_try; dependent_vars=dependent_vars, kwargs...)
             models[p_try] = m
-            mmsc = pvar_mmsc(m)
+            mmsc = select_gmm_mmsc(m)
             criteria[p_try, 1] = mmsc.bic
             criteria[p_try, 2] = mmsc.aic
             criteria[p_try, 3] = mmsc.hqic

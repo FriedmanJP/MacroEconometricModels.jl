@@ -31,30 +31,30 @@ summary.conclusion  # Overall conclusion
 """
 function unit_root_summary(y::AbstractVector{T};
                            tests::Vector{Symbol}=[:adf, :kpss, :pp],
-                           regression::Symbol=:constant) where {T<:AbstractFloat}
+                           trend::Symbol=:constant) where {T<:AbstractFloat}
 
     results = Dict{Symbol,AbstractUnitRootTest}()
 
     for test in tests
         if test == :adf
-            results[:adf] = adf_test(y; regression=regression)
+            results[:adf] = test_adf(y; trend=trend)
         elseif test == :kpss
-            reg = regression == :none ? :constant : regression
-            results[:kpss] = kpss_test(y; regression=reg)
+            reg = trend == :none ? :constant : trend
+            results[:kpss] = test_kpss(y; trend=reg)
         elseif test == :pp
-            results[:pp] = pp_test(y; regression=regression)
+            results[:pp] = test_pp(y; trend=trend)
         elseif test == :za
-            reg = regression == :none ? :constant : regression
-            results[:za] = za_test(y; regression=reg)
-        elseif test == :ngperron
-            reg = regression == :none ? :constant : regression
-            results[:ngperron] = ngperron_test(y; regression=reg)
+            reg = trend == :none ? :constant : trend
+            results[:za] = test_za(y; trend=reg)
+        elseif test == :ng_perron || test == :ngperron
+            reg = trend == :none ? :constant : trend
+            results[test] = test_ng_perron(y; trend=reg)
         elseif test == :fourier_adf
-            reg = regression == :none ? :constant : regression
-            results[:fourier_adf] = fourier_adf_test(y; regression=reg)
+            reg = trend == :none ? :constant : trend
+            results[:fourier_adf] = test_fourier_adf(y; trend=reg)
         elseif test == :dfgls
-            reg = regression == :none ? :constant : regression
-            results[:dfgls] = dfgls_test(y; regression=reg)
+            reg = trend == :none ? :constant : trend
+            results[:dfgls] = test_dfgls(y; trend=reg)
         end
     end
 
@@ -133,23 +133,23 @@ function test_all_variables(Y::AbstractMatrix{T};
     results = Vector{AbstractUnitRootTest}(undef, n)
 
     test_func = if test == :adf
-        adf_test
+        test_adf
     elseif test == :kpss
-        kpss_test
+        test_kpss
     elseif test == :pp
-        pp_test
+        test_pp
     elseif test == :za
-        za_test
-    elseif test == :ngperron
-        ngperron_test
+        test_za
+    elseif test == :ng_perron || test == :ngperron
+        test_ng_perron
     elseif test == :fourier_adf
-        fourier_adf_test
+        test_fourier_adf
     elseif test == :dfgls
-        dfgls_test
+        test_dfgls
     elseif test == :lm_unitroot
-        lm_unitroot_test
+        test_lm_unitroot
     else
-        throw(ArgumentError("Unknown test: $test. Use :adf, :kpss, :pp, :za, :ngperron, :fourier_adf, :dfgls, or :lm_unitroot"))
+        throw(ArgumentError("Unknown test: $test. Use :adf, :kpss, :pp, :za, :ng_perron, :fourier_adf, :dfgls, or :lm_unitroot"))
     end
 
     for i in 1:n

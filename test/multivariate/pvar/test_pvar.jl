@@ -461,7 +461,7 @@ end
     model = estimate_pvar(dgp.pd, 1; steps=:two_step)
 
     @testset "Hansen J-test" begin
-        j = pvar_hansen_j(model)
+        j = test_hansen_j(model)
         @test j isa PVARTestResult
         @test j.statistic >= 0
         @test 0 <= j.pvalue <= 1
@@ -481,7 +481,7 @@ end
                 dd = _make_panel_dgp(N=200, T_total=25, m=2, p=1,
                                      rng=Xoshiro(300 + seed))
                 mm = estimate_pvar(dd.pd, 1; steps=:two_step, collapse=true)
-                pvar_hansen_j(mm).pvalue < 0.05 && (n += 1)
+                test_hansen_j(mm).pvalue < 0.05 && (n += 1)
             end
             n
         end
@@ -498,7 +498,7 @@ end
                                      rng=Xoshiro(400 + seed))
                 mm = estimate_pvar(dd.pd, 1; steps=:two_step, collapse=true,
                                    min_lag_endo=1)
-                pvar_hansen_j(mm).pvalue < 0.05 && (n += 1)
+                test_hansen_j(mm).pvalue < 0.05 && (n += 1)
             end
             n
         end
@@ -507,18 +507,18 @@ end
 
     @testset "Hansen J not for FE-OLS" begin
         model2 = estimate_pvar_feols(dgp.pd, 1)
-        @test_throws ArgumentError pvar_hansen_j(model2)
+        @test_throws ArgumentError test_hansen_j(model2)
     end
 
     @testset "MMSC" begin
-        mmsc = pvar_mmsc(model)
+        mmsc = select_gmm_mmsc(model)
         @test haskey(mmsc, :bic)
         @test haskey(mmsc, :aic)
         @test haskey(mmsc, :hqic)
         @test isfinite(mmsc.bic)
         @test isfinite(mmsc.aic)
         # T159: Andrews-Lu MMSC identities (J − excess·penalty; bit-exact wiring check).
-        J_t159 = pvar_hansen_j(model)
+        J_t159 = test_hansen_j(model)
         @test mmsc.bic == J_t159.statistic - (model.n_instruments - size(model.Phi, 2)) * log(model.n_obs)
         @test mmsc.aic == J_t159.statistic - (model.n_instruments - size(model.Phi, 2)) * 2
     end
@@ -617,7 +617,7 @@ end
         refs(io, stab)
         @test occursin("Holtz-Eakin", String(take!(io)))
 
-        j = pvar_hansen_j(model)
+        j = test_hansen_j(model)
         io2 = IOBuffer()
         refs(io2, j)
         @test occursin("Hansen", String(take!(io2)))
@@ -660,7 +660,7 @@ end
 
     @testset "show PVARTestResult" begin
         model = estimate_pvar(dgp.pd, 1; steps=:two_step)
-        j = pvar_hansen_j(model)
+        j = test_hansen_j(model)
         io = IOBuffer()
         show(io, j)
         s = String(take!(io))

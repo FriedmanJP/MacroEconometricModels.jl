@@ -108,7 +108,7 @@ end
         @test all(pmg.phi_i .< 0)                    # stable error-correction
         @test all(mg.phi_i .< 0)
         @test pmg.n_nonconv == 0
-        h = hausman_test(pmg, mg)
+        h = test_hausman(pmg, mg)
         @test h isa MacroEconometricModels.PanelTestResult
         @test h.pvalue > 0.05                        # long-run homogeneity not rejected
         @test h.statistic ≥ 0                        # V_MG − V_PMG PSD here
@@ -129,7 +129,7 @@ end
                             xnames=["x"])
         mgh = estimate_pmg(dh.Y, Xh, dh.id, tmh; p=1, q=1, method=:mg,
                            xnames=["x"])
-        h = hausman_test(pmgh, mgh)
+        h = test_hausman(pmgh, mgh)
         @test h.pvalue < 0.05
         # MG stays consistent for the mean long-run under heterogeneity.
         @test mgh.theta[1] ≈ mean(dh.theta_i) atol=0.2
@@ -141,7 +141,7 @@ end
         @test all(dfe.phi_i .== dfe.phi)             # common speed
         @test dfe.theta_se[1] > 0
         # Hausman DFE-vs-MG runs (sign not asserted — finite-sample dV may be non-PSD).
-        h2 = hausman_test(dfe, mg)
+        h2 = test_hausman(dfe, mg)
         # T159: kept — dV may be non-PSD (sign unassertable per comment); [0,1] pvalue below completes it.
         @test isfinite(h2.statistic)
         @test 0.0 ≤ h2.pvalue ≤ 1.0
@@ -223,7 +223,7 @@ end
     @testset "argument validation" begin
         @test_throws ArgumentError estimate_pmg(yv, Xv, id, tm; method=:bad, xnames=["x"])
         @test_throws ArgumentError estimate_pmg(yv, Xv, id, tm; p=0, xnames=["x"])
-        @test_throws ArgumentError hausman_test(pmg, dfe)   # second must be :mg
+        @test_throws ArgumentError test_hausman(pmg, dfe)   # second must be :mg
         df = DataFrame(id=id, time=tm, y=yv, x=Xv[:, 1])
         pd = xtset(df, :id, :time)
         @test_throws ArgumentError estimate_pmg(pd, :nope, :x)

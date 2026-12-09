@@ -52,7 +52,7 @@ result.pooled_pvalue  # p-value for pooled idiosyncratic unit root test
 - Bai, J., & Ng, S. (2004). Econometrica, 72(4), 1127-1177.
 - Bai, J., & Ng, S. (2010). Econometric Theory, 26(4), 1088-1114.
 """
-function panic_test(X::AbstractMatrix{T};
+function test_panic(X::AbstractMatrix{T};
                     r::Union{Int,Symbol}=:auto,
                     method::Symbol=:pooled) where {T<:AbstractFloat}
     T_obs, N = size(X)
@@ -108,7 +108,7 @@ function panic_test(X::AbstractMatrix{T};
     factor_adf_stats = Vector{T}(undef, n_factors)
     factor_adf_pvals = Vector{T}(undef, n_factors)
     for j in 1:n_factors
-        adf_result = adf_test(F_hat[:, j]; regression=:none, lags=0)
+        adf_result = test_adf(F_hat[:, j]; trend=:none, lags=0)
         factor_adf_stats[j] = adf_result.statistic
         factor_adf_pvals[j] = adf_result.pvalue
     end
@@ -117,7 +117,7 @@ function panic_test(X::AbstractMatrix{T};
     individual_stats = Vector{T}(undef, N)
     individual_pvals = Vector{T}(undef, N)
     for i in 1:N
-        adf_result = adf_test(e_hat[:, i]; regression=:none, lags=0)
+        adf_result = test_adf(e_hat[:, i]; trend=:none, lags=0)
         individual_stats[i] = adf_result.statistic
         individual_pvals[i] = adf_result.pvalue
     end
@@ -149,12 +149,12 @@ function panic_test(X::AbstractMatrix{T};
 end
 
 # Float64 fallback for non-float matrices
-panic_test(X::AbstractMatrix; kwargs...) = panic_test(Float64.(X); kwargs...)
+test_panic(X::AbstractMatrix; kwargs...) = test_panic(Float64.(X); kwargs...)
 
 # PanelData dispatch
-function panic_test(pd::PanelData; kwargs...)
+function test_panic(pd::PanelData; kwargs...)
     X = _panel_to_matrix(pd)
-    panic_test(X; kwargs...)
+    test_panic(X; kwargs...)
 end
 
 # =============================================================================

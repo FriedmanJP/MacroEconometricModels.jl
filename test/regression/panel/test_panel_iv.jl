@@ -28,10 +28,10 @@ using Test, MacroEconometricModels, DataFrames, Distributions, Random, LinearAlg
     end
 
     # =================================================================
-    @testset "estimate_xtiv - FE-IV" begin
+    @testset "estimate_panel_iv - FE-IV" begin
         pd, beta_x, beta_endog = make_iv_panel(N=50, Ti=20, seed=123)
 
-        m = estimate_xtiv(pd, :y, [:x], [:x_endog]; instruments=[:z1, :z2], model=:fe)
+        m = estimate_panel_iv(pd, :y, [:x], [:x_endog], [:z1, :z2]; model=:fe)
 
         @test m isa PanelIVModel{Float64}
         @test m.method == :fe_iv
@@ -58,10 +58,10 @@ using Test, MacroEconometricModels, DataFrames, Distributions, Random, LinearAlg
     end
 
     # =================================================================
-    @testset "estimate_xtiv - FD-IV" begin
+    @testset "estimate_panel_iv - FD-IV" begin
         pd, beta_x, beta_endog = make_iv_panel(N=50, Ti=20, seed=456)
 
-        m = estimate_xtiv(pd, :y, [:x], [:x_endog]; instruments=[:z1, :z2], model=:fd)
+        m = estimate_panel_iv(pd, :y, [:x], [:x_endog], [:z1, :z2]; model=:fd)
 
         @test m isa PanelIVModel{Float64}
         @test m.method == :fd_iv
@@ -79,7 +79,7 @@ using Test, MacroEconometricModels, DataFrames, Distributions, Random, LinearAlg
     end
 
     # =================================================================
-    @testset "estimate_xtiv - RE-IV (EC2SLS)" begin
+    @testset "estimate_panel_iv - RE-IV (EC2SLS)" begin
         rng = Random.Xoshiro(789)
         N, Ti = 60, 15
         n = N * Ti
@@ -99,7 +99,7 @@ using Test, MacroEconometricModels, DataFrames, Distributions, Random, LinearAlg
         df = DataFrame(id=id, t=t, y=y, x=x_exog, x_endog=x_endog, z1=z1, z2=z2)
         pd = xtset(df, :id, :t)
 
-        m = estimate_xtiv(pd, :y, [:x], [:x_endog]; instruments=[:z1, :z2], model=:re)
+        m = estimate_panel_iv(pd, :y, [:x], [:x_endog], [:z1, :z2]; model=:re)
 
         @test m isa PanelIVModel{Float64}
         @test m.method == :re_iv
@@ -116,7 +116,7 @@ using Test, MacroEconometricModels, DataFrames, Distributions, Random, LinearAlg
     end
 
     # =================================================================
-    @testset "estimate_xtiv - Hausman-Taylor" begin
+    @testset "estimate_panel_iv - Hausman-Taylor" begin
         rng = Random.Xoshiro(101)
         N, Ti = 200, 20
         n = N * Ti
@@ -152,7 +152,7 @@ using Test, MacroEconometricModels, DataFrames, Distributions, Random, LinearAlg
                         w_ti_exog=w_ti_exog, w_ti_endog=w_ti_endog)
         pd = xtset(df, :id, :t)
 
-        m = estimate_xtiv(pd, :y, [:x_tv_exog1, :x_tv_exog2], [:x_tv_endog];
+        m = estimate_panel_iv(pd, :y, [:x_tv_exog1, :x_tv_exog2], [:x_tv_endog];
                           model=:hausman_taylor,
                           time_invariant_exog=[:w_ti_exog],
                           time_invariant_endog=[:w_ti_endog])
@@ -180,7 +180,7 @@ using Test, MacroEconometricModels, DataFrames, Distributions, Random, LinearAlg
     # =================================================================
     @testset "Panel IV - StatsAPI interface" begin
         pd, _, _ = make_iv_panel(N=30, Ti=10, seed=999)
-        m = estimate_xtiv(pd, :y, [:x], [:x_endog]; instruments=[:z1, :z2], model=:fe)
+        m = estimate_panel_iv(pd, :y, [:x], [:x_endog], [:z1, :z2]; model=:fe)
 
         @test length(coef(m)) == 2
         @test size(vcov(m)) == (2, 2)
@@ -204,7 +204,7 @@ using Test, MacroEconometricModels, DataFrames, Distributions, Random, LinearAlg
     # =================================================================
     @testset "Panel IV - display" begin
         pd, _, _ = make_iv_panel(N=30, Ti=10, seed=777)
-        m = estimate_xtiv(pd, :y, [:x], [:x_endog]; instruments=[:z1, :z2], model=:fe)
+        m = estimate_panel_iv(pd, :y, [:x], [:x_endog], [:z1, :z2]; model=:fe)
 
         io = IOBuffer()
         show(io, m)
@@ -220,20 +220,20 @@ using Test, MacroEconometricModels, DataFrames, Distributions, Random, LinearAlg
         pd, _, _ = make_iv_panel(N=20, Ti=10, seed=111)
 
         # Bad model
-        @test_throws ArgumentError estimate_xtiv(pd, :y, [:x], [:x_endog];
-                                                  instruments=[:z1], model=:bad)
+        @test_throws ArgumentError estimate_panel_iv(pd, :y, [:x], [:x_endog],
+                                                  [:z1]; model=:bad)
 
         # Missing instruments for non-HT model
-        @test_throws ArgumentError estimate_xtiv(pd, :y, [:x], [:x_endog];
-                                                  instruments=Symbol[], model=:fe)
+        @test_throws ArgumentError estimate_panel_iv(pd, :y, [:x], [:x_endog],
+                                                  Symbol[]; model=:fe)
 
         # Missing endogenous
-        @test_throws ArgumentError estimate_xtiv(pd, :y, [:x], Symbol[];
-                                                  instruments=[:z1], model=:fe)
+        @test_throws ArgumentError estimate_panel_iv(pd, :y, [:x], Symbol[],
+                                                  [:z1]; model=:fe)
 
         # Variable not in panel
-        @test_throws ArgumentError estimate_xtiv(pd, :y, [:nonexistent], [:x_endog];
-                                                  instruments=[:z1], model=:fe)
+        @test_throws ArgumentError estimate_panel_iv(pd, :y, [:nonexistent], [:x_endog],
+                                                  [:z1]; model=:fe)
     end
 
     # =================================================================
@@ -241,7 +241,7 @@ using Test, MacroEconometricModels, DataFrames, Distributions, Random, LinearAlg
         pd, _, _ = make_iv_panel(N=40, Ti=15, seed=222)
 
         # 1 instrument, 1 endogenous: exactly identified => no Sargan
-        m = estimate_xtiv(pd, :y, [:x], [:x_endog]; instruments=[:z1], model=:fe)
+        m = estimate_panel_iv(pd, :y, [:x], [:x_endog], [:z1]; model=:fe)
         @test m.sargan_stat === nothing
         @test m.sargan_pval === nothing
         @test m.first_stage_f > 0.0
@@ -251,9 +251,9 @@ using Test, MacroEconometricModels, DataFrames, Distributions, Random, LinearAlg
     @testset "Panel IV - cov_type options" begin
         pd, _, _ = make_iv_panel(N=30, Ti=10, seed=333)
 
-        m_ols = estimate_xtiv(pd, :y, [:x], [:x_endog]; instruments=[:z1, :z2],
+        m_ols = estimate_panel_iv(pd, :y, [:x], [:x_endog], [:z1, :z2];
                                model=:fe, cov_type=:ols)
-        m_cl = estimate_xtiv(pd, :y, [:x], [:x_endog]; instruments=[:z1, :z2],
+        m_cl = estimate_panel_iv(pd, :y, [:x], [:x_endog], [:z1, :z2];
                               model=:fe, cov_type=:cluster)
 
         @test m_ols isa PanelIVModel{Float64}
@@ -266,9 +266,9 @@ using Test, MacroEconometricModels, DataFrames, Distributions, Random, LinearAlg
     # =================================================================
     @testset "Panel IV overid: Hansen J under cluster weighting (T076)" begin
         pd, _, _ = make_iv_panel(N=60, Ti=20, seed=909)
-        m_cl  = estimate_xtiv(pd, :y, [:x], [:x_endog]; instruments=[:z1, :z2],
+        m_cl  = estimate_panel_iv(pd, :y, [:x], [:x_endog], [:z1, :z2];
                               model=:fe, cov_type=:cluster)
-        m_ols = estimate_xtiv(pd, :y, [:x], [:x_endog]; instruments=[:z1, :z2],
+        m_ols = estimate_panel_iv(pd, :y, [:x], [:x_endog], [:z1, :z2];
                               model=:fe, cov_type=:ols)
         @test m_cl.sargan_stat !== nothing
         # clustered Hansen J differs from the homoskedastic Sargan
@@ -286,12 +286,12 @@ using Test, MacroEconometricModels, DataFrames, Distributions, Random, LinearAlg
         @test isapprox(j_panel, j_hc0; atol=1e-6)
 
         # exactly-identified ⇒ (nothing, nothing) under cluster too
-        m_x = estimate_xtiv(pd, :y, [:x], [:x_endog]; instruments=[:z1],
+        m_x = estimate_panel_iv(pd, :y, [:x], [:x_endog], [:z1];
                             model=:fe, cov_type=:cluster)
         @test m_x.sargan_stat === nothing
     end
 
-    @testset "DIAG-05 (#982) weak-IV warning in estimate_xtiv" begin
+    @testset "DIAG-05 (#982) weak-IV warning in estimate_panel_iv" begin
         rng = Random.Xoshiro(9822)
         N, Ti = 25, 10
         n = N * Ti
@@ -303,12 +303,12 @@ using Test, MacroEconometricModels, DataFrames, Distributions, Random, LinearAlg
         y = repeat(randn(rng, N), inner=Ti) .+ 1.0 .* x_ex .+ 0.5 .* x_en .+ randn(rng, n)
         pd_w = xtset(DataFrame(id=id, t=t, y=y, x=x_ex, x_endog=x_en, z=z_uncorr), :id, :t)
 
-        m_fe = @test_logs (:warn, r"weak instruments"i) match_mode=:any estimate_xtiv(
-            pd_w, :y, [:x], [:x_endog]; instruments=[:z], model=:fe)
+        m_fe = @test_logs (:warn, r"weak instruments"i) match_mode=:any estimate_panel_iv(
+            pd_w, :y, [:x], [:x_endog], [:z]; model=:fe)
         @test m_fe.first_stage_f < 10.0
 
-        m_re = @test_logs (:warn, r"weak instruments"i) match_mode=:any estimate_xtiv(
-            pd_w, :y, [:x], [:x_endog]; instruments=[:z], model=:re)
+        m_re = @test_logs (:warn, r"weak instruments"i) match_mode=:any estimate_panel_iv(
+            pd_w, :y, [:x], [:x_endog], [:z]; model=:re)
         @test m_re.first_stage_f < 10.0
     end
 
@@ -323,7 +323,7 @@ using Test, MacroEconometricModels, DataFrames, Distributions, Random, LinearAlg
         lwage = repeat(randn(rng, N), inner=Ti) .+ 1.2 .* x .+ 1.5 .* x_endog .+ u
         pd = xtset(DataFrame(id=id, t=t, lwage=lwage, x=x, x_endog=x_endog, z1=z1, z2=z2), :id, :t)
 
-        m = estimate_xtiv(pd, :lwage, [:x], [:x_endog]; instruments=[:z1, :z2], model=:fe)
+        m = estimate_panel_iv(pd, :lwage, [:x], [:x_endog], [:z1, :z2]; model=:fe)
         @test m.depvar == "lwage"
 
         s = sprint(show, m)

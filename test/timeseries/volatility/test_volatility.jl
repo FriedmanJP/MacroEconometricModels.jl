@@ -385,7 +385,7 @@ end
     @testset "ARCH-LM on white noise" begin
         rng = Xoshiro(606)
         y_wn = randn(rng, 500)
-        result = arch_lm_test(y_wn, 5)
+        result = test_arch_lm(y_wn, 5)
         @test result.pvalue > 0.01  # White noise should not reject
         @test result.q == 5
         @test result.statistic >= 0
@@ -395,7 +395,7 @@ end
         rng = Xoshiro(607)
         y_arch = dgp_garch_family(rng; kind=:arch, omega=0.1, alpha=0.5,
                                   T=1000).y
-        result = arch_lm_test(y_arch, 5)
+        result = test_arch_lm(y_arch, 5)
         @test result.pvalue < 0.05  # Should detect ARCH effects
     end
 
@@ -404,23 +404,23 @@ end
         y = dgp_garch_family(rng; kind=:arch, omega=0.1, alpha=0.3,
                              T=500).y
         m = estimate_arch(y, 1)
-        result = arch_lm_test(m, 5)
+        result = test_arch_lm(m, 5)
         # After fitting ARCH, standardized residuals should have less ARCH effect
         @test result.statistic >= 0
         @test 0 <= result.pvalue <= 1
     end
 
     @testset "ARCH-LM validation" begin
-        @test_throws ArgumentError arch_lm_test(randn(Xoshiro(13), 5), 10)  # Too few obs
-        @test_throws ArgumentError arch_lm_test(randn(Xoshiro(14), 100), 0)  # q < 1
+        @test_throws ArgumentError test_arch_lm(randn(Xoshiro(13), 5), 10)  # Too few obs
+        @test_throws ArgumentError test_arch_lm(randn(Xoshiro(14), 100), 0)  # q < 1
     end
 
     @testset "Ljung-Box squared" begin
         rng = Xoshiro(609)
         y_wn = randn(rng, 500)
-        result = ljung_box_squared(y_wn, 10)
+        result = test_ljung_box_squared(y_wn; lags=10)
         @test result.pvalue > 0.01  # No correlation in squared white noise
-        @test result.K == 10
+        @test result.lags == 10
         @test result.statistic >= 0
     end
 
@@ -429,7 +429,7 @@ end
         y = dgp_garch_family(rng; kind=:arch, omega=0.1, alpha=0.5,
                              T=1000).y
         z = y ./ std(y)
-        result = ljung_box_squared(z, 10)
+        result = test_ljung_box_squared(z; lags=10)
         @test result.pvalue < 0.05  # Should detect serial correlation in z²
     end
 
@@ -438,7 +438,7 @@ end
         y = dgp_garch_family(rng; kind=:garch, omega=0.01, alpha=0.05,
                              beta=0.90, T=500).y
         m = estimate_garch(y, 1, 1)
-        result = ljung_box_squared(m, 10)
+        result = test_ljung_box_squared(m; lags=10)
         @test result.statistic >= 0
         @test 0 <= result.pvalue <= 1
     end

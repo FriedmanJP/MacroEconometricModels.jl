@@ -980,7 +980,9 @@ Named tuple with fields:
 - Cameron, A. C. & Trivedi, P. K. (2005). *Microeconometrics*. Cambridge University Press, ch. 15.
 - Greene, W. H. (2012). *Econometric Analysis*. 7th ed. Prentice Hall.
 """
-function marginal_effects(m::OrderedLogitModel{T}) where {T<:AbstractFloat}
+function marginal_effects(m::OrderedLogitModel{T};
+                          conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
+    _validate_conf_level(conf_level)
     _ordered_marginal_effects(m, _logistic_pdf)
 end
 
@@ -996,7 +998,9 @@ standard normal PDF.
 - Cameron, A. C. & Trivedi, P. K. (2005). *Microeconometrics*. Cambridge University Press, ch. 15.
 - Greene, W. H. (2012). *Econometric Analysis*. 7th ed. Prentice Hall.
 """
-function marginal_effects(m::OrderedProbitModel{T}) where {T<:AbstractFloat}
+function marginal_effects(m::OrderedProbitModel{T};
+                          conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
+    _validate_conf_level(conf_level)
     _ordered_marginal_effects(m, _normal_pdf)
 end
 
@@ -1061,41 +1065,51 @@ end
 # =============================================================================
 
 """
-    brant_test(m::OrderedLogitModel{T}) -> NamedTuple
+    BrantTestResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
 
-Brant test of the proportional odds (parallel regression) assumption for
-an ordered logit model (Brant 1990).
+Brant (1990) parallel-regression test result for an [`OrderedLogitModel`](@ref).
 
-For each cutpoint j = 1,...,J-1, fits a binary logit (y ≤ j vs y > j).
-Under H0 (proportional odds) the binary-logit slope vectors are equal:
+# Fields
+- `statistic::T` — omnibus Wald χ² statistic
+- `pvalue::T` — omnibus χ²(df) p-value
+- `df::Int` — omnibus degrees of freedom (`K * (J - 2)`)
+- `per_variable::Vector{T}` — per-variable parallel-regression p-values
+- `binary_coefs::Matrix{T}` — `K × (J - 1)` binary logit slope estimates
+"""
+struct BrantTestResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
+    statistic::T
+    pvalue::T
+    df::Int
+    per_variable::Vector{T}
+    binary_coefs::Matrix{T}
+end
 
-    β̂₁ = β̂₂ = ⋯ = β̂_{J−1}
+StatsAPI.pvalue(r::BrantTestResult) = r.pvalue
 
-Contrasts are formed against the last binary logit,
+function Base.show(io::IO, r::BrantTestResult{T}) where {T}
+    rows = Any[
+        "Chi-squared" _fmt(r.statistic)
+        "p-value"     _format_pvalue(r.pvalue)
+        "df"          string(r.df)
+    ]
+    _pretty_table(io, rows; title="Brant Parallel-Regression Test",
+                  column_labels=["Statistic", "Value"], alignment=[:l, :r])
+end
 
-    d_j = β̂_j − β̂_{J−1},  j = 1,…,J−2
+report(r::BrantTestResult) = show(stdout, r)
+report(io::IO, r::BrantTestResult) = show(io, r)
 
-with the **joint** score covariance of the binary logits (shared sample —
-not the independence approximation). Overall Wald χ² has K·(J−2) degrees of
-freedom; per-variable tests have (J−2) df each.
+"""
+    test_brant(m::OrderedLogitModel{T}) -> BrantTestResult{T}
 
-Note: the binary slopes are **not** compared to the pooled ordered-logit
-`m.beta` — under H0 the binary MLEs need not equal the ologit MLE (different
-likelihoods), only each other.
-
-# Returns
-Named tuple with fields:
-- `statistic::T` -- overall Wald test statistic
-- `pvalue::T` -- overall p-value (chi-squared)
-- `df::Int` -- degrees of freedom K*(J-2)
-- `per_variable::Vector{T}` -- per-variable p-values (length K)
-- `binary_coefs::Matrix{T}` -- K x (J-1) matrix of binary logit coefficients
+Brant (1990) test of the proportional odds (parallel regression) assumption
+for an ordered logit model.
 
 # References
 - Brant, R. (1990). Assessing proportionality in the proportional odds model
   for ordinal logistic regression. *Biometrics* 46, 1171-1178.
 """
-function brant_test(m::OrderedLogitModel{T}) where {T<:AbstractFloat}
+function test_brant(m::OrderedLogitModel{T}) where {T<:AbstractFloat}
     n = length(m.y)
     K = length(m.beta)
     J = length(m.cutpoints) + 1
@@ -1186,6 +1200,6 @@ function brant_test(m::OrderedLogitModel{T}) where {T<:AbstractFloat}
         per_var_pvals[k] = T(1 - cdf(Chisq(df_per_var), stat_k))
     end
 
-    (statistic=stat_overall, pvalue=pval_overall, df=df_overall,
-     per_variable=per_var_pvals, binary_coefs=binary_coefs)
+    BrantTestResult{T}(stat_overall, pval_overall, df_overall,
+                       per_var_pvals, binary_coefs)
 end

@@ -73,10 +73,10 @@ end
 
     @testset "Two-step Heckit — oracle match (Wooldridge Ex 17.5)" begin
         s = _mroz_design()
-        m = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:twostep,
+        m = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:two_step,
                              outcome_names=s.on, select_names=s.sn)
         @test m isa HeckmanModel
-        @test m.method === :twostep
+        @test m.method === :two_step
         @test m.n_selected == 428
         @test m.n_total == 753
         # Selection (probit) coefficients.
@@ -91,7 +91,7 @@ end
 
     @testset "sigma^2 / rho closed-form recovery" begin
         s = _mroz_design()
-        m = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:twostep)
+        m = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:two_step)
         # Reconstruct sigma^2 = e'e/n_sel + mean(delta)*beta_lambda^2, rho = beta_lambda/sigma
         # independently from the fitted Mills ratio and outcome regression.
         sel = findall(==(1.0), s.inlf)
@@ -112,7 +112,7 @@ end
 
     @testset "Greene corrected covariance ≠ naive OLS, and is PD" begin
         s = _mroz_design()
-        m = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:twostep)
+        m = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:two_step)
         # Greene-corrected covariance must be symmetric PD.
         V = m.vcov_beta
         @test issymmetric(Symmetric(V))
@@ -132,7 +132,7 @@ end
 
     @testset "Two-step λ t-test — H0: no selection" begin
         s = _mroz_design()
-        m = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:twostep)
+        m = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:two_step)
         tstat = m.lambda / m.lambda_se
         # On Mroz the selection term is small and insignificant (rho ≈ 0.05):
         # positive point estimate, |t| well under 1 (H0 not rejected).
@@ -142,7 +142,7 @@ end
 
     @testset "FIML MLE — improves the two-step and matches its own optimum" begin
         s = _mroz_design()
-        mt = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:twostep)
+        mt = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:two_step)
         mm = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:mle)
         @test mm.method === :mle
         @test mm.converged
@@ -186,7 +186,7 @@ end
         @test mm.sigma ≈ sig_true atol=0.08
         @test mm.beta ≈ bet atol=0.08
         # Two-step recovers the same neighborhood.
-        mt = estimate_heckman(y, X, d, Z; method=:twostep)
+        mt = estimate_heckman(y, X, d, Z; method=:two_step)
         @test mt.rho ≈ rho_true atol=0.12
         @test mt.beta ≈ bet atol=0.1
     end
@@ -195,15 +195,15 @@ end
         s = _mroz_design()
         # Z == X (up to intercept) ⇒ no exclusion restriction ⇒ @warn.
         @test_logs (:warn, r"no exclusion restriction") match_mode=:any estimate_heckman(
-            s.lwage, s.X, s.inlf, s.X; method=:twostep)
+            s.lwage, s.X, s.inlf, s.X; method=:two_step)
         # A genuine exclusion (Z ⊋ X) must NOT warn about exclusion.
         @test_logs min_level=Logging.Warn estimate_heckman(
-            s.lwage, s.X, s.inlf, s.Z; method=:twostep)
+            s.lwage, s.X, s.inlf, s.Z; method=:two_step)
     end
 
     @testset "report / refs / StatsAPI" begin
         s = _mroz_design()
-        m = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:twostep,
+        m = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:two_step,
                              outcome_names=s.on, select_names=s.sn)
         io = IOBuffer(); show(io, m); str = String(take!(io))
         @test occursin("Heckman Selection Model", str)
@@ -238,7 +238,7 @@ end
         @test_throws ArgumentError estimate_heckman(s.lwage, s.X[1:100, :], s.inlf, s.Z)
         # Int selection indicator (Float fallback path).
         di = Int.(s.inlf)
-        m = estimate_heckman(s.lwage, s.X, di, s.Z; method=:twostep)
+        m = estimate_heckman(s.lwage, s.X, di, s.Z; method=:two_step)
         @test m.beta ≈ HECK_BETA atol=1e-4
     end
 end

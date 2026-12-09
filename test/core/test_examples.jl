@@ -437,10 +437,10 @@ using StatsAPI
         @test all(se .> 0)
 
         # J-test
-        j_result = j_test(gmm_result)
-        @test j_result.J_stat >= 0
+        j_result = test_hansen_j(gmm_result)
+        @test j_result.statistic >= 0
         @test j_result.df >= 0
-        @test 0 <= j_result.p_value <= 1
+        @test 0 <= j_result.pvalue <= 1
     end
 
     # =========================================================================

@@ -22,7 +22,7 @@ using Test, MacroEconometricModels, Random, StatsAPI
     for t in 1:200; y_smooth[t] = 2.0 * sin(2pi * t / 200) + randn(rng); end
 
     @testset "Fourier ADF Test" begin
-        result = fourier_adf_test(y_stat; regression=:constant)
+        result = test_fourier_adf(y_stat; trend=:constant)
         @test result isa FourierADFResult
         @test result.frequency >= 1
         @test result.lags >= 0
@@ -38,46 +38,46 @@ using Test, MacroEconometricModels, Random, StatsAPI
         @test isfinite(result.f_pvalue) && 0 <= result.f_pvalue <= 1  # T159: (see note above)
         @test result.regression == :constant
 
-        result_t = fourier_adf_test(y_rw; regression=:trend)
+        result_t = test_fourier_adf(y_rw; trend=:trend)
         @test result_t isa FourierADFResult
         @test result_t.regression == :trend
 
         # T159: designed comparisons (same :constant spec) — stationary tau is more
         # negative (−3.77 vs −1.86); the sinusoidal DGP yields a far more
         # significant Fourier F (p-values are cross-spec comparable: 0.001 vs 0.2).
-        result_rw_c = fourier_adf_test(y_rw; regression=:constant)
+        result_rw_c = test_fourier_adf(y_rw; trend=:constant)
         @test result.statistic < result_rw_c.statistic
-        result_smooth = fourier_adf_test(y_smooth)
+        result_smooth = test_fourier_adf(y_smooth)
         @test result_smooth.f_pvalue < result.f_pvalue
 
-        result_f2 = fourier_adf_test(y_smooth; fmax=2)
+        result_f2 = test_fourier_adf(y_smooth; fmax=2)
         @test result_f2.frequency <= 2
 
         # Fixed lags
-        result_fixed = fourier_adf_test(y_stat; lags=2)
+        result_fixed = test_fourier_adf(y_stat; lags=2)
         @test result_fixed.lags == 2
 
         # BIC selection
-        result_bic = fourier_adf_test(y_stat; lags=:bic)
+        result_bic = test_fourier_adf(y_stat; lags=:bic)
         @test result_bic.lags >= 0
 
         # Integer input fallback
-        result_int = fourier_adf_test(round.(Int, y_stat * 10))
+        result_int = test_fourier_adf(round.(Int, y_stat * 10))
         @test result_int isa FourierADFResult
 
         # Too short
-        @test_throws ArgumentError fourier_adf_test(randn(rng, 30))
+        @test_throws ArgumentError test_fourier_adf(randn(rng, 30))
 
         # Invalid regression
-        @test_throws ArgumentError fourier_adf_test(y_stat; regression=:none)
+        @test_throws ArgumentError test_fourier_adf(y_stat; trend=:none)
 
         # Invalid fmax
-        @test_throws ArgumentError fourier_adf_test(y_stat; fmax=0)
-        @test_throws ArgumentError fourier_adf_test(y_stat; fmax=6)
+        @test_throws ArgumentError test_fourier_adf(y_stat; fmax=0)
+        @test_throws ArgumentError test_fourier_adf(y_stat; fmax=6)
 
         # Constant series & singular regression
-        @test_throws DataValidationError fourier_adf_test(ones(100))
-        @test_throws SingularSystemError fourier_adf_test(vcat(ones(49), 2.0); lags=0)
+        @test_throws DataValidationError test_fourier_adf(ones(100))
+        @test_throws SingularSystemError test_fourier_adf(vcat(ones(49), 2.0); lags=0)
 
         # StatsAPI interface
         @test StatsAPI.nobs(result) == result.nobs
@@ -85,7 +85,7 @@ using Test, MacroEconometricModels, Random, StatsAPI
     end
 
     @testset "Fourier KPSS Test" begin
-        result = fourier_kpss_test(y_stat; regression=:constant)
+        result = test_fourier_kpss(y_stat; trend=:constant)
         @test result isa FourierKPSSResult
         @test result.frequency >= 1
         @test result.bandwidth > 0
@@ -96,36 +96,36 @@ using Test, MacroEconometricModels, Random, StatsAPI
         @test isfinite(result.pvalue) && 0 <= result.pvalue <= 1  # T159: (see note above)
         @test isfinite(result.f_pvalue) && 0 <= result.f_pvalue <= 1  # T159: (see note above)
         @test result.regression == :constant
-        result_rw_c = fourier_kpss_test(y_rw; regression=:constant)
+        result_rw_c = test_fourier_kpss(y_rw; trend=:constant)
         @test result.statistic < result_rw_c.statistic
         @test haskey(result.critical_values, 1)
         @test haskey(result.critical_values, 5)
         @test haskey(result.critical_values, 10)
 
-        result_t = fourier_kpss_test(y_rw; regression=:trend)
+        result_t = test_fourier_kpss(y_rw; trend=:trend)
         @test result_t isa FourierKPSSResult
         @test result_t.regression == :trend
 
         # Custom bandwidth
-        result_bw = fourier_kpss_test(y_stat; bandwidth=5)
+        result_bw = test_fourier_kpss(y_stat; bandwidth=5)
         @test result_bw.bandwidth == 5
 
         # Smooth series
-        result_smooth = fourier_kpss_test(y_smooth)
+        result_smooth = test_fourier_kpss(y_smooth)
         @test result_smooth isa FourierKPSSResult
 
         # Integer input fallback
-        result_int = fourier_kpss_test(round.(Int, y_stat * 10))
+        result_int = test_fourier_kpss(round.(Int, y_stat * 10))
         @test result_int isa FourierKPSSResult
 
         # Too short
-        @test_throws ArgumentError fourier_kpss_test(randn(rng, 30))
+        @test_throws ArgumentError test_fourier_kpss(randn(rng, 30))
 
         # Invalid regression
-        @test_throws ArgumentError fourier_kpss_test(y_stat; regression=:none)
+        @test_throws ArgumentError test_fourier_kpss(y_stat; trend=:none)
 
         # Constant series
-        @test_throws DataValidationError fourier_kpss_test(ones(100))
+        @test_throws DataValidationError test_fourier_kpss(ones(100))
 
         # StatsAPI interface
         @test StatsAPI.nobs(result) == result.nobs

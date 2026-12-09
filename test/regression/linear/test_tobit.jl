@@ -199,9 +199,9 @@ end
         z = (X * m.beta) ./ σ                       # left-censoring at 0 ⇒ z = x'β/σ
         N = Normal()
 
-        me_u = marginal_effects(m; which = :unconditional)
-        me_p = marginal_effects(m; which = :probability)
-        me_c = marginal_effects(m; which = :conditional)
+        me_u = marginal_effects(m; target = :unconditional)
+        me_p = marginal_effects(m; target = :probability)
+        me_c = marginal_effects(m; target = :conditional)
 
         # Intercept row carries no marginal effect.
         @test isnan(me_u.effects[1]) && isnan(me_p.effects[1]) && isnan(me_c.effects[1])
@@ -250,7 +250,7 @@ end
         # truncated regression rejects points outside the truncation region.
         @test_throws ArgumentError estimate_truncreg(d.y, X; lower = 0.0)            # y contains 0s
         m = estimate_tobit(d.y, X; lower = 0.0)
-        @test_throws ArgumentError marginal_effects(m; which = :bogus)
+        @test_throws ArgumentError marginal_effects(m; target = :bogus)
     end
 
     # -------------------------------------------------------------------------

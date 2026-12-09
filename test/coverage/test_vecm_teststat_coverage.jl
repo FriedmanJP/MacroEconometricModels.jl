@@ -121,12 +121,12 @@ Random.seed!(9001)
         y = cumsum(randn(Random.Xoshiro(99), 200))
 
         # When regression=:none, ZA and NgPerron should remap to :constant
-        result = unit_root_summary(y; tests=[:adf, :kpss, :za, :ngperron], regression=:none)
+        result = unit_root_summary(y; tests=[:adf, :kpss, :za, :ng_perron], trend=:none)
         @test haskey(result.results, :za)
-        @test haskey(result.results, :ngperron)
+        @test haskey(result.results, :ng_perron)
         # ZA and NgPerron should use :constant instead of :none
         @test result.results[:za].regression == :constant
-        @test result.results[:ngperron].regression == :constant
+        @test result.results[:ng_perron].regression == :constant
     end
 
     # =========================================================================
@@ -135,7 +135,7 @@ Random.seed!(9001)
 
     @testset "ADF test with :hqic lag selection criterion" begin
         y = cumsum(randn(Random.Xoshiro(111), 200))
-        result = adf_test(y; lags=:hqic)
+        result = test_adf(y; lags=:hqic)
         @test result isa MacroEconometricModels.ADFResult
         @test result.lags >= 0
         @test result.pvalue >= 0.0
@@ -172,7 +172,7 @@ Random.seed!(9001)
     @testset "ZA show: fail-to-reject (unit root series)" begin
         # A unit root series should cause ZA to fail to reject
         y = cumsum(randn(Random.Xoshiro(444), 200))
-        result = za_test(y; regression=:constant)
+        result = test_za(y; trend=:constant)
         s = sprint(show, result)
         @test occursin("Zivot-Andrews", s)
         # For a unit root series, should fail to reject
@@ -185,7 +185,7 @@ Random.seed!(9001)
     @testset "KPSS show: <0.01 p-value (unit root series)" begin
         # Use long deterministic trend — always produces KPSS stat > 1% CV
         y = cumsum(ones(300))
-        result = kpss_test(y; regression=:constant)
+        result = test_kpss(y; trend=:constant)
         s = sprint(show, result)
         @test occursin("KPSS", s)
         # For a strong trend, p-value should be ≤ 0.01
@@ -197,7 +197,7 @@ Random.seed!(9001)
         # Independent random walks — expect rank=0
         rng = Random.Xoshiro(666)
         Y = cumsum(randn(rng, 200, 3), dims=1)
-        joh = johansen_test(Y, 2)
+        joh = test_johansen(Y, 2)
 
         s = sprint(show, joh)
         @test occursin("Johansen", s)
@@ -209,7 +209,7 @@ Random.seed!(9001)
         # Stationary data should yield rank=n (full rank)
         rng = Random.Xoshiro(777)
         Y = randn(rng, 200, 2)  # Stationary
-        joh = johansen_test(Y, 2)
+        joh = test_johansen(Y, 2)
 
         s = sprint(show, joh)
         @test occursin("Johansen", s)
@@ -218,7 +218,7 @@ Random.seed!(9001)
 
     @testset "NgPerron show: fail-to-reject (unit root series)" begin
         y = cumsum(randn(Random.Xoshiro(888), 200))
-        result = ngperron_test(y; regression=:constant)
+        result = test_ng_perron(y; trend=:constant)
         s = sprint(show, result)
         @test occursin("Ng-Perron", s)
         # For a unit root series, should mostly fail to reject
@@ -231,7 +231,7 @@ Random.seed!(9001)
         rng = Random.Xoshiro(999)
         Y = randn(rng, 200, 4)
         m = estimate_var(Y, 3)
-        sr = is_stationary(m)
+        sr = stationarity_summary(m)
 
         @test length(sr.eigenvalues) == 12  # 4*3 = 12
 
@@ -246,7 +246,7 @@ Random.seed!(9001)
         rng = Random.Xoshiro(1010)
         Y = randn(rng, 200, 3)
         m = estimate_var(Y, 2)
-        sr = is_stationary(m)
+        sr = stationarity_summary(m)
 
         s = sprint(show, sr)
         @test occursin("Eigenvalue", s)

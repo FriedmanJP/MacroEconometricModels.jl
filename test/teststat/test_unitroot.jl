@@ -47,7 +47,7 @@ using Statistics
     @testset "ADF Test" begin
         # Test with stationary series - should reject unit root
         y_stationary = generate_stationary(200; rho=0.5)
-        result_stat = adf_test(y_stationary; regression=:constant)
+        result_stat = test_adf(y_stationary; trend=:constant)
 
         @test result_stat isa ADFResult
         @test hasfield(ADFResult, :statistic)
@@ -69,37 +69,37 @@ using Statistics
 
         # Test with random walk - should fail to reject unit root
         y_rw = generate_random_walk(200)
-        result_rw = adf_test(y_rw; regression=:constant)
+        result_rw = test_adf(y_rw; trend=:constant)
 
         @test result_rw isa ADFResult
         # P-value should generally be high for unit root series (fail to reject)
         @test result_rw.pvalue > 0.01
 
         # Test different regression specifications
-        result_none = adf_test(y_rw; regression=:none)
+        result_none = test_adf(y_rw; trend=:none)
         @test result_none.regression == :none
 
-        result_trend = adf_test(y_rw; regression=:trend)
+        result_trend = test_adf(y_rw; trend=:trend)
         @test result_trend.regression == :trend
 
         # Test automatic lag selection
-        result_aic = adf_test(y_stationary; lags=:aic)
+        result_aic = test_adf(y_stationary; lags=:aic)
         @test result_aic.lags >= 0
 
-        result_bic = adf_test(y_stationary; lags=:bic)
+        result_bic = test_adf(y_stationary; lags=:bic)
         @test result_bic.lags >= 0
 
         # Test with fixed lags
-        result_fixed = adf_test(y_stationary; lags=2)
+        result_fixed = test_adf(y_stationary; lags=2)
         @test result_fixed.lags == 2
 
         # Test error handling
-        @test_throws ArgumentError adf_test(randn(Random.Xoshiro(71), 10); regression=:invalid)
-        @test_throws ArgumentError adf_test(randn(Random.Xoshiro(72), 5))  # Too short
+        @test_throws ArgumentError test_adf(randn(Random.Xoshiro(71), 10); trend=:invalid)
+        @test_throws ArgumentError test_adf(randn(Random.Xoshiro(72), 5))  # Too short
 
         # Test type conversion (Integer input)
         y_int = round.(Int, y_stationary * 10)
-        result_int = adf_test(y_int)
+        result_int = test_adf(y_int)
         @test result_int isa ADFResult
 
         # Critical values should differ when lag count changes (Cheung & Lai 1995)
@@ -196,7 +196,7 @@ using Statistics
     @testset "KPSS Test" begin
         # Test with stationary series - should fail to reject stationarity
         y_stationary = generate_stationary(200; rho=0.3)
-        result_stat = kpss_test(y_stationary; regression=:constant)
+        result_stat = test_kpss(y_stationary; trend=:constant)
 
         @test result_stat isa KPSSResult
         @test hasfield(KPSSResult, :statistic)
@@ -213,7 +213,7 @@ using Statistics
 
         # Test with random walk - should reject stationarity
         y_rw = generate_random_walk(200)
-        result_rw = kpss_test(y_rw; regression=:constant)
+        result_rw = test_kpss(y_rw; trend=:constant)
 
         @test result_rw isa KPSSResult
         # P-value should be low for unit root series (reject stationarity)
@@ -221,16 +221,16 @@ using Statistics
 
         # Test trend stationarity
         y_trend = generate_trend_stationary(200)
-        result_trend = kpss_test(y_trend; regression=:trend)
+        result_trend = test_kpss(y_trend; trend=:trend)
         @test result_trend.regression == :trend
 
         # Test with fixed bandwidth
-        result_bw = kpss_test(y_stationary; bandwidth=5)
+        result_bw = test_kpss(y_stationary; bandwidth=5)
         @test result_bw.bandwidth == 5
 
         # Test error handling
-        @test_throws ArgumentError kpss_test(randn(Random.Xoshiro(73), 100); regression=:none)  # Invalid regression
-        @test_throws ArgumentError kpss_test(randn(Random.Xoshiro(74), 5))  # Too short
+        @test_throws ArgumentError test_kpss(randn(Random.Xoshiro(73), 100); trend=:none)  # Invalid regression
+        @test_throws ArgumentError test_kpss(randn(Random.Xoshiro(74), 5))  # Too short
     end
 
     # ==========================================================================
@@ -239,7 +239,7 @@ using Statistics
 
     @testset "Phillips-Perron Test" begin
         y_stationary = generate_stationary(200; rho=0.5)
-        result_stat = pp_test(y_stationary; regression=:constant)
+        result_stat = test_pp(y_stationary; trend=:constant)
 
         @test result_stat isa PPResult
         @test hasfield(PPResult, :statistic)
@@ -251,18 +251,18 @@ using Statistics
 
         # Test with random walk
         y_rw = generate_random_walk(200)
-        result_rw = pp_test(y_rw; regression=:constant)
+        result_rw = test_pp(y_rw; trend=:constant)
         @test result_rw isa PPResult
 
         # Test different regression specifications
-        result_none = pp_test(y_rw; regression=:none)
+        result_none = test_pp(y_rw; trend=:none)
         @test result_none.regression == :none
 
-        result_trend = pp_test(y_rw; regression=:trend)
+        result_trend = test_pp(y_rw; trend=:trend)
         @test result_trend.regression == :trend
 
         # Test with fixed bandwidth
-        result_bw = pp_test(y_stationary; bandwidth=10)
+        result_bw = test_pp(y_stationary; bandwidth=10)
         @test result_bw.bandwidth == 10
     end
 
@@ -276,7 +276,7 @@ using Statistics
         n = 150
         y_break = vcat(randn(rng, 75), randn(rng, 75) .+ 3.0)  # Level shift at t=75
 
-        result = za_test(y_break; regression=:constant)
+        result = test_za(y_break; trend=:constant)
 
         @test result isa ZAResult
         @test hasfield(ZAResult, :statistic)
@@ -288,36 +288,36 @@ using Statistics
         @test result.break_index > 0
 
         # Test different break specifications
-        result_trend = za_test(y_break; regression=:trend)
+        result_trend = test_za(y_break; trend=:trend)
         @test result_trend.regression == :trend
 
-        result_both = za_test(y_break; regression=:both)
+        result_both = test_za(y_break; trend=:both)
         @test result_both.regression == :both
 
         # Test with different trimming
-        result_trim = za_test(y_break; trim=0.10)
+        result_trim = test_za(y_break; trim=0.10)
         @test result_trim isa ZAResult
 
         # Test error handling
-        @test_throws ArgumentError za_test(randn(Random.Xoshiro(75), 30))  # Too short
-        @test_throws ArgumentError za_test(randn(Random.Xoshiro(76), 100); trim=0.6)  # Invalid trim
+        @test_throws ArgumentError test_za(randn(Random.Xoshiro(75), 30))  # Too short
+        @test_throws ArgumentError test_za(randn(Random.Xoshiro(76), 100); trim=0.6)  # Invalid trim
 
         # Test that AIC lag selection actually varies (not hardcoded)
-        result_aic = za_test(y_break; regression=:constant, lags=:aic)
+        result_aic = test_za(y_break; trend=:constant, lags=:aic)
         @test result_aic isa ZAResult
         @test result_aic.lags >= 0
 
         # Test AO model
-        result_ao = za_test(y_break; regression=:constant, outlier=:ao)
+        result_ao = test_za(y_break; trend=:constant, outlier=:ao)
         @test result_ao isa ZAResult
         @test result_ao.break_index > 0
 
         # Test IO and AO give different results
-        result_io = za_test(y_break; regression=:constant, outlier=:io)
+        result_io = test_za(y_break; trend=:constant, outlier=:io)
         @test result_io.statistic != result_ao.statistic || result_io.break_index != result_ao.break_index
 
         # Test invalid outlier argument
-        @test_throws ArgumentError za_test(y_break; outlier=:invalid)
+        @test_throws ArgumentError test_za(y_break; outlier=:invalid)
     end
 
     # ==========================================================================
@@ -326,7 +326,7 @@ using Statistics
 
     @testset "Ng-Perron Test" begin
         y_stationary = generate_stationary(150; rho=0.5)
-        result = ngperron_test(y_stationary; regression=:constant)
+        result = test_ng_perron(y_stationary; trend=:constant)
 
         @test result isa NgPerronResult
         @test hasfield(NgPerronResult, :MZa)
@@ -347,12 +347,12 @@ using Statistics
         @test haskey(result.critical_values, :MPT)
 
         # Test with trend
-        result_trend = ngperron_test(y_stationary; regression=:trend)
+        result_trend = test_ng_perron(y_stationary; trend=:trend)
         @test result_trend.regression == :trend
 
         # Test with random walk — should fail to reject (MZa near zero)
         y_rw = generate_random_walk(150)
-        result_rw = ngperron_test(y_rw)
+        result_rw = test_ng_perron(y_rw)
         @test result_rw isa NgPerronResult
         # MZa should not be strongly negative for a unit root process
         @test result_rw.MZa > result_rw.critical_values[:MZa][1]  # above 1% CV
@@ -370,9 +370,9 @@ using Statistics
         y_ar_np = zeros(200)
         y_ar_np[1] = randn(rng)
         for t in 2:200; y_ar_np[t] = 0.3 * y_ar_np[t-1] + randn(rng); end
-        result_ar_np = ngperron_test(y_ar_np; regression=:trend)
+        result_ar_np = test_ng_perron(y_ar_np; trend=:trend)
         y_rw_np = cumsum(randn(rng, 200))
-        result_rw_np = ngperron_test(y_rw_np; regression=:trend)
+        result_rw_np = test_ng_perron(y_rw_np; trend=:trend)
         @test result_ar_np.MZt < result_rw_np.MZt  # stationary should be more negative
     end
 
@@ -394,7 +394,7 @@ using Statistics
         Y[:, 2] = 0.8 * trend + 0.3 * randn(rng, T)
         Y[:, 3] = randn(rng, T)  # Stationary, not cointegrated
 
-        result = johansen_test(Y, 2; deterministic=:constant)
+        result = test_johansen(Y, 2; trend=:constant)
 
         @test result isa JohansenResult
         @test hasfield(JohansenResult, :trace_stats)
@@ -427,11 +427,11 @@ using Statistics
         end
 
         # Test different deterministic specifications
-        result_none = johansen_test(Y, 2; deterministic=:none)
+        result_none = test_johansen(Y, 2; trend=:none)
         @test result_none.deterministic == :none
         @test length(result_none.eigenvalues) == n
 
-        result_trend = johansen_test(Y, 2; deterministic=:trend)
+        result_trend = test_johansen(Y, 2; trend=:trend)
         @test result_trend.deterministic == :trend
         @test length(result_trend.eigenvalues) == n
 
@@ -440,14 +440,14 @@ using Statistics
         @test result_trend.critical_values_trace[1, 2] != result.critical_values_trace[1, 2]
 
         # Test error handling
-        @test_throws ArgumentError johansen_test(Y, 0)  # Invalid lags
-        @test_throws ArgumentError johansen_test(randn(Random.Xoshiro(77), 10, 3), 2)  # Too few obs
+        @test_throws ArgumentError test_johansen(Y, 0)  # Invalid lags
+        @test_throws ArgumentError test_johansen(randn(Random.Xoshiro(77), 10, 3), 2)  # Too few obs
 
         # Test Case 4 (:trend) runs without error and produces valid results
         rng = Random.Xoshiro(7744)
         Y_coint = hcat(cumsum(randn(rng, 200)), cumsum(randn(rng, 200)))
         Y_coint[:, 2] = Y_coint[:, 1] + 0.1 * randn(rng, 200)
-        result_trend4 = johansen_test(Y_coint, 2; deterministic=:trend)
+        result_trend4 = test_johansen(Y_coint, 2; trend=:trend)
         @test result_trend4 isa JohansenResult
         @test result_trend4.deterministic == :trend
         @test length(result_trend4.trace_stats) == 2
@@ -467,7 +467,7 @@ using Statistics
         rng = Xoshiro(11)
         tr = cumsum(randn(rng, 300, 1); dims=1)          # one common stochastic trend
         Y = hcat(tr, tr .+ 0.1 .* randn(rng, 300), tr .+ 0.1 .* randn(rng, 300))
-        res = johansen_test(Y, 2)
+        res = test_johansen(Y, 2)
         # rank == number of LEADING trace rejections (self-consistent with the decision
         # column). The old code set rank = r (one too low) on rejection of H0: rank ≤ r.
         expected = 0
@@ -476,7 +476,7 @@ using Statistics
         end
         @test res.rank == expected
         @test res.rank >= 1                              # genuine common-trend system
-        # VECM auto-selector agrees with johansen_test on identical data (deduped selector)
+        # VECM auto-selector agrees with test_johansen on identical data (deduped selector)
         m = estimate_vecm(Y, 2; rank=:auto)
         @test m.johansen_result.rank == res.rank
     end
@@ -498,9 +498,11 @@ using Statistics
         end
 
         model_stat = estimate_var(Y, 1; check_stability=false)
-        result = is_stationary(model_stat)
+        result = stationarity_summary(model_stat)
 
         @test result isa VARStationarityResult
+        @test is_stationary(model_stat) isa Bool
+        @test is_stationary(model_stat) == result.is_stationary
         @test hasfield(VARStationarityResult, :is_stationary)
         @test hasfield(VARStationarityResult, :eigenvalues)
         @test hasfield(VARStationarityResult, :max_modulus)
@@ -517,8 +519,9 @@ using Statistics
         # Test with non-stationary data (random walk)
         Y_rw = cumsum(randn(rng, T, n), dims=1)
         model_rw = estimate_var(Y_rw, 1; check_stability=false)
-        result_rw = is_stationary(model_rw)
+        result_rw = stationarity_summary(model_rw)
         @test result_rw isa VARStationarityResult
+        @test is_stationary(model_rw) == result_rw.is_stationary
         # Random walk should have max modulus close to or > 1
         @test result_rw.max_modulus > 0.5
     end
@@ -589,29 +592,29 @@ using Statistics
         y = generate_stationary(100)
 
         # Test that show methods don't error
-        result_adf = adf_test(y)
+        result_adf = test_adf(y)
         @test sprint(show, result_adf) isa String
 
-        result_kpss = kpss_test(y)
+        result_kpss = test_kpss(y)
         @test sprint(show, result_kpss) isa String
 
-        result_pp = pp_test(y)
+        result_pp = test_pp(y)
         @test sprint(show, result_pp) isa String
 
         y_long = generate_stationary(150)
-        result_za = za_test(y_long)
+        result_za = test_za(y_long)
         @test sprint(show, result_za) isa String
 
-        result_np = ngperron_test(y)
+        result_np = test_ng_perron(y)
         @test sprint(show, result_np) isa String
 
         rng = Random.Xoshiro(15002)
         Y = randn(rng, 150, 3)
-        result_joh = johansen_test(Y, 2)
+        result_joh = test_johansen(Y, 2)
         @test sprint(show, result_joh) isa String
 
         model = estimate_var(randn(rng, 100, 2), 1; check_stability=false)
-        result_stat = is_stationary(model)
+        result_stat = stationarity_summary(model)
         @test sprint(show, result_stat) isa String
     end
 
@@ -622,21 +625,21 @@ using Statistics
     @testset "Critical Values" begin
         # ADF critical values should be ordered: cv[1] < cv[5] < cv[10] (more negative = more stringent)
         y = randn(Random.Xoshiro(15003), 100)
-        result = adf_test(y)
+        result = test_adf(y)
         @test result.critical_values[1] < result.critical_values[5] < result.critical_values[10]
 
         # KPSS critical values should be ordered: cv[1] > cv[5] > cv[10]
-        result_kpss = kpss_test(y)
+        result_kpss = test_kpss(y)
         @test result_kpss.critical_values[1] > result_kpss.critical_values[5] > result_kpss.critical_values[10]
 
         # PP critical values (same ordering as ADF)
-        result_pp = pp_test(y)
+        result_pp = test_pp(y)
         @test result_pp.critical_values[1] < result_pp.critical_values[5] < result_pp.critical_values[10]
     end
 
     @testset "PP with trend" begin
         y = randn(Random.Xoshiro(15004), 100)
-        result = pp_test(y; regression=:trend)
+        result = test_pp(y; trend=:trend)
         @test result isa MacroEconometricModels.PPResult
         # T159: white noise rejects decisively (−9.36 vs CV −3.45).
         @test isfinite(result.statistic) && result.statistic < result.critical_values[5]
@@ -645,7 +648,7 @@ using Statistics
 
     @testset "Ng-Perron with trend" begin
         y = randn(Random.Xoshiro(15005), 100)
-        result = ngperron_test(y; regression=:trend)
+        result = test_ng_perron(y; trend=:trend)
         @test result isa MacroEconometricModels.NgPerronResult
         # T159: signs only — MZa/MZt are (ρ̂−1)-forms (negative here), MSB/MPT are
         # ratios (> 0). No rejection pins: with trend + MAIC on n=100 this seed
@@ -658,7 +661,7 @@ using Statistics
 
     @testset "ZA with both regression" begin
         y = cumsum(randn(Random.Xoshiro(15006), 100))
-        result = za_test(y; regression=:both)
+        result = test_za(y; trend=:both)
         @test result isa MacroEconometricModels.ZAResult
         @test result.regression == :both
         @test 1 <= result.break_index <= 100
@@ -740,13 +743,13 @@ end
         @test MEMp(1e6, 2, :constant, :trace) < 1e-10
     end
 
-    @testset "johansen_test p-values are Doornik-based" begin
+    @testset "test_johansen p-values are Doornik-based" begin
         rng = Random.Xoshiro(17701)
         Tn = 200
         x = cumsum(randn(rng, Tn))
         Y = hcat(x .+ 0.2 .* randn(rng, Tn), x .+ 0.2 .* randn(rng, Tn),
                  cumsum(randn(rng, Tn)))
-        res = johansen_test(Y, 2; deterministic=:constant)
+        res = test_johansen(Y, 2; trend=:constant)
         # p-values match the surface applied to the reported statistics
         for r in 1:3
             m = 3 - (r - 1)
@@ -770,29 +773,29 @@ end
 
     @testset "Constant series (ones(100)) throws DataValidationError across all 11 tests" begin
         c100 = ones(100)
-        @test_throws DataValidationError adf_test(c100)
-        @test_throws DataValidationError pp_test(c100)
-        @test_throws DataValidationError dfgls_test(c100)
-        @test_throws DataValidationError za_test(c100)
-        @test_throws DataValidationError kpss_test(c100)
-        @test_throws DataValidationError adf_2break_test(c100)
-        @test_throws DataValidationError fourier_adf_test(c100)
-        @test_throws DataValidationError fourier_kpss_test(c100)
-        @test_throws DataValidationError gregory_hansen_test(ones(100, 2))
-        @test_throws DataValidationError hegy_test(c100)
-        @test_throws DataValidationError lm_unitroot_test(c100)
-        @test_throws DataValidationError ers_test(c100)
+        @test_throws DataValidationError test_adf(c100)
+        @test_throws DataValidationError test_pp(c100)
+        @test_throws DataValidationError test_dfgls(c100)
+        @test_throws DataValidationError test_za(c100)
+        @test_throws DataValidationError test_kpss(c100)
+        @test_throws DataValidationError test_adf_2break(c100)
+        @test_throws DataValidationError test_fourier_adf(c100)
+        @test_throws DataValidationError test_fourier_kpss(c100)
+        @test_throws DataValidationError test_gregory_hansen(ones(100, 2))
+        @test_throws DataValidationError test_hegy(c100)
+        @test_throws DataValidationError test_lm_unitroot(c100)
+        @test_throws DataValidationError test_ers(c100)
     end
 
     @testset "NaN/Inf validation throws DataValidationError" begin
         y_nan = randn(rng, 100)
         y_nan[10] = NaN
-        @test_throws DataValidationError adf_test(y_nan)
-        @test_throws DataValidationError pp_test(y_nan)
-        @test_throws DataValidationError kpss_test(y_nan)
+        @test_throws DataValidationError test_adf(y_nan)
+        @test_throws DataValidationError test_pp(y_nan)
+        @test_throws DataValidationError test_kpss(y_nan)
         Y_inf = randn(rng, 100, 3)
         Y_inf[5, 2] = Inf
-        @test_throws DataValidationError johansen_test(Y_inf, 2)
+        @test_throws DataValidationError test_johansen(Y_inf, 2)
     end
 
     @testset "Johansen exact column identity throws SingularSystemError with cond" begin
@@ -800,7 +803,7 @@ end
         Y_id[:, 3] = Y_id[:, 1] + Y_id[:, 2]
         for (p, det) in ((2, :constant), (1, :none), (2, :unrestricted_trend))
             err = try
-                johansen_test(Y_id, p; deterministic=det)
+                test_johansen(Y_id, p; trend=det)
                 nothing
             catch e
                 e
@@ -812,7 +815,7 @@ end
         Y_const_col = randn(rng, 100, 3)
         Y_const_col[:, 3] .= 4.0
         err_c = try
-            johansen_test(Y_const_col, 2; deterministic=:none)
+            test_johansen(Y_const_col, 2; trend=:none)
             nothing
         catch e
             e
@@ -828,13 +831,13 @@ end
         y_per4 = repeat([1.0, 0.0, 0.0, 0.0], 25)
 
         for fn in (
-            () -> adf_test(y_zero_step; regression=:none, lags=0),
-            () -> adf_test(y_step; regression=:constant, lags=0),
-            () -> adf_test(y_per2; lags=2),
-            () -> pp_test(y_step; regression=:constant),
-            () -> pp_test(y_zero_step; regression=:none),
-            () -> fourier_adf_test(y_step; lags=0),
-            () -> hegy_test(y_per4; lags=0),
+            () -> test_adf(y_zero_step; trend=:none, lags=0),
+            () -> test_adf(y_step; trend=:constant, lags=0),
+            () -> test_adf(y_per2; lags=2),
+            () -> test_pp(y_step; trend=:constant),
+            () -> test_pp(y_zero_step; trend=:none),
+            () -> test_fourier_adf(y_step; lags=0),
+            () -> test_hegy(y_per4; lags=0),
             () -> MacroEconometricModels._guarded_qr_ols(hcat(ones(25), ones(25)), randn(rng, 25), "test"),
             () -> MacroEconometricModels._guarded_qr_ols(zeros(25, 2), randn(rng, 25), "test"),
             () -> MacroEconometricModels._singular_guard(() -> [1.0 1.0; 1.0 1.0] \ [1.0, 2.0], [1.0 1.0; 1.0 1.0], "adf_select_lags", "singular"),
@@ -896,37 +899,37 @@ end
         )
 
         objs = Any[
-            adf_test(y_stat),
-            kpss_test(y_rw),
-            pp_test(y_stat),
-            za_test(y_stat),
-            ngperron_test(y_stat),
-            johansen_test(Y_mv, 2),
-            fourier_adf_test(y_stat),
-            fourier_kpss_test(y_rw),
-            dfgls_test(y_stat),
-            lm_unitroot_test(y_stat; breaks=1),
-            adf_2break_test(y_stat),
-            gregory_hansen_test(hcat(y_c2, y_c1)),
-            llc_test(X_panel),
-            ips_test(X_panel),
-            breitung_panel_test(X_panel),
-            fisher_panel_test(X_panel),
-            hadri_test(X_panel),
-            pedroni_test(pd_pc, :y, :x),
-            kao_test(pd_pc, :y, :x),
-            westerlund_test(pd_pc, :y, :x),
-            fisher_johansen_test(pd_pc, :y, :x; lags=1),
-            engle_granger_test(y_c2, y_c1),
-            phillips_ouliaris_test(y_c2, y_c1),
-            hansen_instability_test(cm),
-            park_added_test(cm; q_add=2),
-            edf_test(randn(rng, 80); dist=:normal, test=:ad, params=:estimate),
-            ttest(randn(rng, 40), randn(rng, 40)),
-            cor_test(randn(rng, 40), randn(rng, 40)),
-            variance_ratio_test(y_rw; q=[2, 4]),
-            bds_test(randn(rng, 100)),
-            ers_test(y_stat),
+            test_adf(y_stat),
+            test_kpss(y_rw),
+            test_pp(y_stat),
+            test_za(y_stat),
+            test_ng_perron(y_stat),
+            test_johansen(Y_mv, 2),
+            test_fourier_adf(y_stat),
+            test_fourier_kpss(y_rw),
+            test_dfgls(y_stat),
+            test_lm_unitroot(y_stat; breaks=1),
+            test_adf_2break(y_stat),
+            test_gregory_hansen(hcat(y_c2, y_c1)),
+            test_llc(X_panel),
+            test_ips(X_panel),
+            test_breitung(X_panel),
+            test_fisher_panel(X_panel),
+            test_hadri(X_panel),
+            test_pedroni(pd_pc, :y, :x),
+            test_kao(pd_pc, :y, :x),
+            test_westerlund(pd_pc, :y, :x),
+            test_fisher_johansen(pd_pc, :y, :x; lags=1),
+            test_engle_granger(y_c2, y_c1),
+            test_phillips_ouliaris(y_c2, y_c1),
+            test_hansen_instability(cm),
+            test_park_added(cm; q_add=2),
+            test_edf(randn(rng, 80); dist=:normal, test=:ad, params=:estimate),
+            test_t(randn(rng, 40), randn(rng, 40)),
+            test_cor(randn(rng, 40), randn(rng, 40)),
+            test_variance_ratio(y_rw; q=[2, 4]),
+            test_bds(randn(rng, 100)),
+            test_ers(y_stat),
         ]
 
         for obj in objs
@@ -941,7 +944,7 @@ end
         end
 
         # 3. Johansen 1% | 5% | 10% CV columns exposed on both Trace and Max Eigenvalue tables
-        sj = sprint(show, johansen_test(Y_mv, 2))
+        sj = sprint(show, test_johansen(Y_mv, 2))
         @test occursin("1% CV", sj) && occursin("5% CV", sj) && occursin("10% CV", sj)
         for line in filter(l -> occursin("1% CV", l), split(sj, '\n'))
             i1 = first(findfirst("1% CV", line))
@@ -980,7 +983,7 @@ end
         @test occursin("Fail to reject H₀ at 10% significance level", s_kpss_lo)
 
         # 6. Backend parity (:text, :latex, :html) on representative tests
-        for obj in (adf_test(y_stat), kpss_test(y_rw), johansen_test(Y_mv, 2), llc_test(X_panel), hadri_test(X_panel))
+        for obj in (test_adf(y_stat), test_kpss(y_rw), test_johansen(Y_mv, 2), test_llc(X_panel), test_hadri(X_panel))
             for be in (:text, :latex, :html)
                 out = with_display_backend(be) do
                     sprint(show, obj)

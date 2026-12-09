@@ -71,8 +71,8 @@ end
         #   X <- model.matrix(mp); mu <- fitted(mp)
         #   A <- t(X)%*%(X*mu); B <- t(X)%*%(X*(y-mu)^2); Ai <- solve(A)
         #   sqrt(diag(Ai %*% B %*% Ai))
-        mr = estimate_poisson(D.y_pois, D.X; varnames=VN)      # :robust is the default
-        @test mr.cov_type == :robust
+        mr = estimate_poisson(D.y_pois, D.X; varnames=VN)      # :hc0 is the default
+        @test mr.cov_type == :hc0
         @test isapprox(stderror(mr), [0.0494848497, 0.0400881259, 0.0860413529]; rtol=1e-8)
 
         # Same meat, HC1 finite-sample scaling n/(n-k).
@@ -99,7 +99,7 @@ end
 
     @testset "R oracle — NegBin2 (MASS::glm.nb, R 4.5.0)" begin
         # MASS::glm.nb(y_nb ~ x1 + x2)
-        m = estimate_nbreg(D.y_nb, D.X; varnames=VN)
+        m = estimate_negbin(D.y_nb, D.X; varnames=VN)
 
         @test isapprox(coef(m), [0.6067325634, 0.6953706931, -0.4575861023]; rtol=1e-7)
         # R reports theta = 1/alpha.
@@ -142,7 +142,7 @@ end
         @test isapprox(coef(m), [0.6073515832, 0.6972867334, -0.4599179412]; rtol=1e-7)
         @test isapprox(loglikelihood(m), -738.4963897233; rtol=1e-9)
 
-        dt = dispersion_test(m)
+        dt = test_dispersion(m)
         @test isapprox(dt.nb2.alpha, 0.3947902689; rtol=1e-8)
         @test isapprox(dt.nb2.t_stat, 4.9326118377; rtol=1e-8)
         @test isapprox(dt.nb1.alpha, 0.9779036795; rtol=1e-8)
@@ -153,7 +153,7 @@ end
         @test dt.nb2.alpha > 0
 
         # On the genuinely equidispersed series the test does not fire.
-        dt0 = dispersion_test(estimate_poisson(D.y_pois, D.X))
+        dt0 = test_dispersion(estimate_poisson(D.y_pois, D.X))
         @test dt0.nb2.p_value > 0.05
         @test abs(dt0.nb2.alpha) < 0.1
     end
@@ -184,7 +184,7 @@ end
         @test !occursin("Odds Ratio", sprint(show, irr))
 
         # NegBin2 has the same conditional mean, so the same AME formula applies.
-        mn = estimate_nbreg(D.y_nb, D.X; varnames=VN)
+        mn = estimate_negbin(D.y_nb, D.X; varnames=VN)
         men = marginal_effects(mn)
         @test isapprox(men.effects[2], mean(mn.fitted) * coef(mn)[2]; rtol=1e-9)
         @test all(isfinite, men.se[2:3])
@@ -211,7 +211,7 @@ end
         end
         # Holds for NegBin2 too: its intercept score is sum((y-mu)/(1+alpha*mu)),
         # which is NOT the same identity, so this one is checked directly.
-        mn = estimate_nbreg(D.y_nb, D.X)
+        mn = estimate_negbin(D.y_nb, D.X)
         w = 1 ./ (1 .+ mn.alpha .* mn.fitted)
         @test abs(sum((mn.y .- mn.fitted) .* w)) < 1e-5
     end
@@ -248,7 +248,7 @@ end
     # =========================================================================
     @testset "NegBin2 collapses to Poisson on equidispersed data" begin
         # MASS::glm.nb(y_pois ~ x1 + x2): theta = 312.88, i.e. alpha = 0.0031961
-        mn = estimate_nbreg(D.y_pois, D.X; varnames=VN)
+        mn = estimate_negbin(D.y_pois, D.X; varnames=VN)
         mp = estimate_poisson(D.y_pois, D.X; varnames=VN, cov_type=:mle)
         @test mn.alpha < 0.02
         @test isapprox(coef(mn), [0.4855665908, 0.5982314136, -0.3420423567]; rtol=1e-6)
@@ -269,8 +269,8 @@ end
         @test isapprox(r_od, [0.066795507561, 0.052226907658, 0.116293872206]; rtol=1e-7)
         @test isapprox(m_od, [0.047760471605, 0.038208564526, 0.079747232295]; rtol=1e-4)
         @test all(r_od .> 1.3 .* m_od)      # ~40% wider
-        # ... which is exactly why :robust is the default.
-        @test estimate_poisson(D.y_nb, D.X).cov_type == :robust
+        # ... which is exactly why :hc0 is the default.
+        @test estimate_poisson(D.y_nb, D.X).cov_type == :hc0
     end
 
     @testset "cluster-robust errors are available and differ from :robust" begin
@@ -302,8 +302,8 @@ end
         X = D.X
         @test_throws ArgumentError estimate_poisson([1.0, 2.0, -1.0], ones(3, 1))
         @test_throws ArgumentError estimate_poisson([1.0, 2.5, 3.0], ones(3, 1))
-        @test_throws ArgumentError estimate_nbreg([1.0, 2.0, -3.0], ones(3, 1))
-        @test_throws ArgumentError estimate_nbreg([0.5, 1.0, 2.0], ones(3, 1))
+        @test_throws ArgumentError estimate_negbin([1.0, 2.0, -3.0], ones(3, 1))
+        @test_throws ArgumentError estimate_negbin([0.5, 1.0, 2.0], ones(3, 1))
         # both offset and exposure
         @test_throws ArgumentError estimate_poisson(D.y_pois, X;
                                                     offset=zeros(D.n), exposure=ones(D.n))
@@ -329,7 +329,7 @@ end
     # =========================================================================
     @testset "StatsAPI surface" begin
         m = estimate_poisson(D.y_pois, D.X; varnames=VN, cov_type=:mle)
-        mn = estimate_nbreg(D.y_nb, D.X; varnames=VN)
+        mn = estimate_negbin(D.y_nb, D.X; varnames=VN)
 
         @test nobs(m) == D.n
         @test dof(m) == 3
@@ -361,8 +361,8 @@ end
 
     @testset "display and refs" begin
         m = estimate_poisson(D.y_pois, D.X; varnames=VN)
-        mn = estimate_nbreg(D.y_nb, D.X; varnames=VN)
-        dt = dispersion_test(estimate_poisson(D.y_nb, D.X))
+        mn = estimate_negbin(D.y_nb, D.X; varnames=VN)
+        dt = test_dispersion(estimate_poisson(D.y_nb, D.X))
 
         for (obj, needle) in ((m, "Poisson"), (mn, "Negative Binomial"),
                               (dt, "Overdispersion"))
@@ -373,11 +373,11 @@ end
         end
 
         io = IOBuffer(); show(io, m); s = String(take!(io))
-        @test occursin("Robust (QMLE)", s)          # cov_type via _label, not the raw symbol
+        @test occursin("HC0 (robust)", s)          # cov_type via _label, not the raw symbol
         io = IOBuffer(); show(io, mn); s = String(take!(io))
         @test occursin("alpha", s)
         io = IOBuffer(); show(io, dt); s = String(take!(io))
-        @test occursin("estimate_nbreg", s)         # the verdict names the remedy
+        @test occursin("estimate_negbin", s)         # the verdict names the remedy
 
         io = IOBuffer(); refs(io, m); @test !isempty(String(take!(io)))
         io = IOBuffer(); refs(io, mn); @test !isempty(String(take!(io)))

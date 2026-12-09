@@ -56,30 +56,60 @@ and time-only fixed effects (long differencing absorbs unit FE).
 - Dube, A., Girardi, D., Jordà, Ò. & Taylor, A.M. (2025). *JAE*.
 - Acemoglu, D. et al. (2019). *JPE* 127(1), 47-100.
 """
-function estimate_lp_did(pd::PanelData{T}, outcome::Union{String,Symbol},
-                         treatment::Union{String,Symbol}, H::Int;
-                         pre_window::Int=3,
-                         post_window::Int=H,
-                         ylags::Int=0,
-                         dylags::Int=0,
-                         covariates::Vector{String}=String[],
-                         nonabsorbing::Union{Nothing,Int}=nothing,
-                         notyet::Bool=false,
-                         nevertreated::Bool=false,
-                         firsttreat::Bool=false,
-                         oneoff::Bool=false,
-                         pmd::Union{Nothing,Symbol,Int}=nothing,
+function estimate_did_lp(pd::PanelData{T}, outcome::Union{String,Symbol},
+                         treatment::Union{String,Symbol};
+                         horizon::Int=5,
+                         leads::Int=3,
+                         y_lags::Int=0,
+                         dy_lags::Int=0,
+                         covariates::AbstractVector=String[],
+                         control_group::Symbol=:all,
+                         treatment_type::Symbol=:absorbing,
+                         stabilization_window::Union{Nothing,Int}=nothing,
+                         first_treat_only::Bool=false,
+                         pre_mean_diff::Union{Nothing,Symbol,Int}=nothing,
                          reweight::Bool=false,
-                         nocomp::Bool=false,
+                         balanced_composition::Bool=false,
                          cluster::Symbol=:unit,
-                         conf_level::Real=DEFAULT_CI_MACRO,
-                         only_pooled::Bool=false,
-                         only_event::Bool=false,
+                         conf_level::Real=DEFAULT_CI_MICRO,
+                         output::Symbol=:both,
                          post_pooled::Union{Nothing,Tuple{Int,Int}}=nothing,
                          pre_pooled::Union{Nothing,Tuple{Int,Int}}=nothing,
                          ) where {T<:AbstractFloat}
     _validate_conf_level(conf_level)
-    _validate_lpdid_inputs(nonabsorbing, notyet, nevertreated, oneoff, only_pooled, only_event)
+    horizon >= 0 || throw(ArgumentError("horizon must be non-negative, got $horizon"))
+    leads >= 0 || throw(ArgumentError("leads must be non-negative, got $leads"))
+    y_lags >= 0 || throw(ArgumentError("y_lags must be non-negative, got $y_lags"))
+    dy_lags >= 0 || throw(ArgumentError("dy_lags must be non-negative, got $dy_lags"))
+    control_group in (:all, :never_treated, :not_yet_treated) ||
+        throw(ArgumentError("control_group must be :all, :never_treated, or :not_yet_treated; got :$control_group"))
+    treatment_type in (:absorbing, :non_absorbing, :one_off) ||
+        throw(ArgumentError("treatment_type must be :absorbing, :non_absorbing, or :one_off; got :$treatment_type"))
+    output in (:both, :event, :pooled) ||
+        throw(ArgumentError("output must be :both, :event, or :pooled; got :$output"))
+    cluster in (:unit, :time, :twoway) ||
+        throw(ArgumentError("cluster must be :unit, :time, or :twoway; got :$cluster"))
+    if treatment_type === :absorbing
+        stabilization_window !== nothing &&
+            throw(ArgumentError("stabilization_window is only valid for treatment_type=:non_absorbing or :one_off"))
+    else
+        (stabilization_window === nothing || stabilization_window < 1) &&
+            throw(ArgumentError("treatment_type=:$treatment_type requires stabilization_window >= 1"))
+    end
+
+    pre_window = leads
+    post_window = horizon
+    ylags = y_lags
+    dylags = dy_lags
+    nonabsorbing = stabilization_window
+    notyet = control_group === :not_yet_treated
+    nevertreated = control_group === :never_treated
+    firsttreat = first_treat_only
+    oneoff = treatment_type === :one_off
+    pmd = pre_mean_diff
+    nocomp = balanced_composition
+    only_pooled = output === :pooled
+    only_event = output === :event
 
     outcome_col = _resolve_varindex(pd, outcome)
     treat_col = _resolve_varindex(pd, treatment)

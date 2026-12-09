@@ -15,7 +15,7 @@
 #       and Formulas; the Hadri (ξ,ζ²) are exact rationals from Hadri (2000).
 #       We spot-assert these against the published papers.
 #   (2) Analytic/degenerate properties. Fisher with N=1 reduces EXACTLY to the
-#       single-series adf_test/pp_test p-value (via the same MacKinnon path);
+#       single-series test_adf/test_pp p-value (via the same MacKinnon path);
 #       a stationary panel rejects and a random-walk panel fails to reject the
 #       unit-root null (LLC/IPS/Breitung/Fisher left-tailed), while Hadri — whose
 #       null is STATIONARITY — flips: it rejects a random walk and fails to
@@ -76,10 +76,10 @@ _stat_panel(rng, T=60, N=20) = randn(rng, T, N)
         # --- Hadri (2000) exact standardization constants (ξ, ζ²) ---
         # constant: (1/6, 1/45); trend: (1/15, 11/6300). Assert via a fitted result.
         rng = Xoshiro(11)
-        hc = hadri_test(_rw_panel(rng), deterministic = :constant)
+        hc = test_hadri(_rw_panel(rng), trend = :constant)
         @test hc.xi == 1 / 6
         @test hc.zeta ≈ sqrt(1 / 45) atol = 1e-14
-        ht = hadri_test(_rw_panel(rng), deterministic = :trend)
+        ht = test_hadri(_rw_panel(rng), trend = :trend)
         @test ht.xi == 1 / 15
         @test ht.zeta ≈ sqrt(11 / 6300) atol = 1e-14
     end
@@ -89,16 +89,16 @@ _stat_panel(rng, T=60, N=20) = randn(rng, T, N)
         y = cumsum(randn(rng, 80))
         X1 = reshape(y, :, 1)
         # Maddala-Wu P = -2 ln(p_1); its χ²(2) upper tail equals p_1 exactly.
-        fa = fisher_panel_test(X1; base = :adf, combine = :mw)
+        fa = test_fisher_panel(X1; base = :adf, combine = :mw)
         @test fa.n_units == 1
-        @test fa.pvalue ≈ adf_test(y).pvalue rtol = 1e-10
-        @test fa.individual_pvalues[1] ≈ adf_test(y).pvalue rtol = 1e-12
+        @test fa.pvalue ≈ test_adf(y).pvalue rtol = 1e-10
+        @test fa.individual_pvalues[1] ≈ test_adf(y).pvalue rtol = 1e-12
         # Same identity with the Phillips-Perron base.
-        fp = fisher_panel_test(X1; base = :pp, combine = :mw)
-        @test fp.pvalue ≈ pp_test(y).pvalue rtol = 1e-10
+        fp = test_fisher_panel(X1; base = :pp, combine = :mw)
+        @test fp.pvalue ≈ test_pp(y).pvalue rtol = 1e-10
         # Different determinstic term flows through to the per-unit ADF.
-        ft = fisher_panel_test(X1; base = :adf, combine = :mw, deterministic = :trend)
-        @test ft.pvalue ≈ adf_test(y; regression = :trend).pvalue rtol = 1e-10
+        ft = test_fisher_panel(X1; base = :adf, combine = :mw, trend = :trend)
+        @test ft.pvalue ≈ test_adf(y; trend = :trend).pvalue rtol = 1e-10
     end
 
     @testset "Degenerate: stationary rejects, random walk does not (correct tails)" begin
@@ -110,7 +110,7 @@ _stat_panel(rng, T=60, N=20) = randn(rng, T, N)
         Xst = readdlm(joinpath(@__DIR__, "data", "firstgen_deg_st.csv"), ',', Float64)
 
         # Unit-root-null tests: left-tailed. Stationary ⇒ very negative ⇒ reject.
-        for f in (llc_test, ips_test, breitung_panel_test)
+        for f in (test_llc, test_ips, test_breitung)
             rst = f(Xst)
             rrw = f(Xrw)
             @test rst.statistic < rrw.statistic          # stationary more negative
@@ -118,26 +118,26 @@ _stat_panel(rng, T=60, N=20) = randn(rng, T, N)
             @test rrw.pvalue > 0.10                       # fail to reject
         end
         # Fisher (Maddala-Wu P): upper-tailed χ². Stationary ⇒ large P ⇒ reject.
-        fst = fisher_panel_test(Xst; combine = :mw)
-        frw = fisher_panel_test(Xrw; combine = :mw)
+        fst = test_fisher_panel(Xst; combine = :mw)
+        frw = test_fisher_panel(Xrw; combine = :mw)
         @test fst.P > frw.P
         @test fst.pvalue < 0.05
         @test frw.pvalue > 0.10
         # Choi Z is left-tailed and must agree on direction.
         @test fst.Z < frw.Z
-        @test fisher_panel_test(Xst; combine = :choi).pvalue < 0.05
+        @test test_fisher_panel(Xst; combine = :choi).pvalue < 0.05
 
         # Hadri: STATIONARITY null, RIGHT-tailed. Random walk ⇒ reject; stationary ⇒ not.
         # Hadri is well-known for mild finite-sample over-rejection (~7% at 5%), so a
         # single stationary draw is a fragile "fail to reject" oracle; check the
         # rejection RATE over several draws instead (robust + honest).
-        hrw = hadri_test(Xrw)
+        hrw = test_hadri(Xrw)
         @test hrw.pvalue < 0.05                            # reject stationarity for a random walk
         @test hrw.statistic > 5.0                          # RW pushes Z strongly positive
         # Distributional rejection-rate check (not an oracle): its own rng.
         rng = Xoshiro(7)
         n_rej_stat = count(1:12) do _
-            hadri_test(_stat_panel(rng)).pvalue < 0.05
+            test_hadri(_stat_panel(rng)).pvalue < 0.05
         end
         @test n_rej_stat <= 3                              # mostly fails to reject stationarity
     end
@@ -148,13 +148,13 @@ _stat_panel(rng, T=60, N=20) = randn(rng, T, N)
         reps = 120
         rng = Xoshiro(99)
         for (f, gen, det) in (
-            (llc_test, _rw_panel, :constant),
-            (ips_test, _rw_panel, :constant),
-            (breitung_panel_test, _rw_panel, :constant),
+            (test_llc, _rw_panel, :constant),
+            (test_ips, _rw_panel, :constant),
+            (test_breitung, _rw_panel, :constant),
         )
             s = Float64[]
             for _ in 1:reps
-                push!(s, f(gen(rng, 60, 15); deterministic = det).statistic)
+                push!(s, f(gen(rng, 60, 15); trend = det).statistic)
             end
             @test abs(mean(s)) < 0.8          # LLC has a known small finite-T bias
             @test 0.7 < std(s) < 1.4
@@ -162,7 +162,7 @@ _stat_panel(rng, T=60, N=20) = randn(rng, T, N)
         # Hadri null = stationarity ⇒ generate stationary panels.
         sh = Float64[]
         for _ in 1:reps
-            sh = push!(sh, hadri_test(_stat_panel(rng, 80, 15)).statistic)
+            sh = push!(sh, test_hadri(_stat_panel(rng, 80, 15)).statistic)
         end
         @test abs(mean(sh)) < 0.6
         @test 0.6 < std(sh) < 1.4
@@ -171,14 +171,14 @@ _stat_panel(rng, T=60, N=20) = randn(rng, T, N)
     @testset "Trend specification runs and rejects stationary" begin
         rng = Xoshiro(55)
         Xst = _stat_panel(rng, 70, 18)
-        @test llc_test(Xst; deterministic = :trend).pvalue < 0.05
-        @test ips_test(Xst; deterministic = :trend).pvalue < 0.05
-        @test breitung_panel_test(Xst; deterministic = :trend).pvalue < 0.05
-        @test hadri_test(_rw_panel(rng, 70, 18); deterministic = :trend).pvalue < 0.05
+        @test test_llc(Xst; trend = :trend).pvalue < 0.05
+        @test test_ips(Xst; trend = :trend).pvalue < 0.05
+        @test test_breitung(Xst; trend = :trend).pvalue < 0.05
+        @test test_hadri(_rw_panel(rng, 70, 18); trend = :trend).pvalue < 0.05
         # :none deterministic for LLC/Breitung/Fisher.
-        @test llc_test(Xst; deterministic = :none).pvalue < 0.05
-        @test breitung_panel_test(Xst; deterministic = :none).pvalue < 0.05
-        @test fisher_panel_test(Xst; deterministic = :none).pvalue < 0.05
+        @test test_llc(Xst; trend = :none).pvalue < 0.05
+        @test test_breitung(Xst; trend = :none).pvalue < 0.05
+        @test test_fisher_panel(Xst; trend = :none).pvalue < 0.05
     end
 
     @testset "Lag augmentation and prewhitening" begin
@@ -192,14 +192,14 @@ _stat_panel(rng, T=60, N=20) = randn(rng, T, N)
                 X[t, i] = 0.3 * X[t-1, i] + e[t] + 0.4 * e[t-1]
             end
         end
-        @test ips_test(X; lags = 2).pvalue < 0.05
-        @test llc_test(X; lags = 2).pvalue < 0.05
-        @test breitung_panel_test(X; lags = 2).pvalue < 0.05
+        @test test_ips(X; lags = 2).pvalue < 0.05
+        @test test_llc(X; lags = 2).pvalue < 0.05
+        @test test_breitung(X; lags = 2).pvalue < 0.05
         # :auto per-unit lag selection populates a per-unit lag vector.
-        ri = ips_test(X; lags = :auto)
+        ri = test_ips(X; lags = :auto)
         @test length(ri.lags) == N
         @test all(ri.lags .>= 0)
-        rl = llc_test(X; lags = :auto)
+        rl = test_llc(X; lags = :auto)
         @test length(rl.lags) == N
     end
 
@@ -209,8 +209,8 @@ _stat_panel(rng, T=60, N=20) = randn(rng, T, N)
         T, N = 60, 20
         f = cumsum(randn(rng, T))
         X = f .+ randn(rng, T, N)
-        r0 = ips_test(X; cs_demean = false)
-        r1 = ips_test(X; cs_demean = true)
+        r0 = test_ips(X; cs_demean = false)
+        r1 = test_ips(X; cs_demean = true)
         @test r0.statistic != r1.statistic         # demeaning changes the statistic
         # T159: demeaning strips the common stochastic trend ⇒ the left-tailed IPS
         # stat shifts decisively toward rejection (−29.05 vs −0.63) and rejects.
@@ -218,8 +218,8 @@ _stat_panel(rng, T=60, N=20) = randn(rng, T, N)
         @test r1.pvalue < 0.05
         # T159: Hadri (H0: stationarity) mirrors it — 129.9/p≈0 without demeaning
         # (rejects) vs −0.96/p=0.83 with it (fails to reject).
-        h0 = hadri_test(X; cs_demean = false)
-        h1 = hadri_test(X; cs_demean = true)
+        h0 = test_hadri(X; cs_demean = false)
+        h1 = test_hadri(X; cs_demean = true)
         @test h1.statistic < h0.statistic
         @test h0.pvalue < 0.05 && h1.pvalue > 0.05
     end
@@ -234,18 +234,18 @@ _stat_panel(rng, T=60, N=20) = randn(rng, T, N)
         yy = vec(Xst)                              # column-major: unit-major stacking
         df = MacroEconometricModels.DataFrames.DataFrame(id = ids, time = times, y = yy)
         pd = xtset(df, :id, :time)
-        rm = llc_test(pd)
-        rd = llc_test(Xst)
+        rm = test_llc(pd)
+        rd = test_llc(Xst)
         @test rm.statistic ≈ rd.statistic rtol = 1e-8
-        @test ips_test(pd).n_units == N
-        @test hadri_test(pd) isa HadriResult
+        @test test_ips(pd).n_units == N
+        @test test_hadri(pd) isa HadriResult
     end
 
     @testset "Result types, StatsAPI, show, refs" begin
         rng = Xoshiro(1234)
         X = _stat_panel(rng)
-        rl = llc_test(X); ri = ips_test(X); rb = breitung_panel_test(X)
-        rf = fisher_panel_test(X); rh = hadri_test(X)
+        rl = test_llc(X); ri = test_ips(X); rb = test_breitung(X)
+        rf = test_fisher_panel(X); rh = test_hadri(X)
         @test rl isa LLCResult{Float64} && rl isa MacroEconometricModels.AbstractUnitRootTest
         @test ri isa IPSResult{Float64}
         @test rb isa BreitungPanelResult{Float64}
@@ -270,7 +270,7 @@ _stat_panel(rng, T=60, N=20) = randn(rng, T, N)
         @test isfinite(rf.Pm) && rf.Pm > 0  # T159: (see note above)
         @test length(rf.individual_pvalues) == 20
         # Float32 input converts and runs.
-        @test llc_test(Float32.(X)) isa LLCResult{Float32}
+        @test test_llc(Float32.(X)) isa LLCResult{Float32}
     end
 
     @testset "panel_unit_root_summary runs all eight tests" begin
@@ -296,12 +296,12 @@ _stat_panel(rng, T=60, N=20) = randn(rng, T, N)
 
     @testset "Input validation" begin
         rng = Xoshiro(1)
-        @test_throws ArgumentError llc_test(randn(rng, 60, 20); deterministic = :bogus)
-        @test_throws ArgumentError ips_test(randn(rng, 60, 20); deterministic = :none)  # IPS: no :none moments
-        @test_throws ArgumentError hadri_test(randn(rng, 60, 20); deterministic = :none)
-        @test_throws ArgumentError ips_test(randn(rng, 10, 20))                          # T too small
-        @test_throws ArgumentError llc_test(randn(rng, 60, 1))                           # N too small
-        @test_throws ArgumentError fisher_panel_test(randn(rng, 60, 20); base = :bogus)
-        @test_throws ArgumentError fisher_panel_test(randn(rng, 60, 20); combine = :bogus)
+        @test_throws ArgumentError test_llc(randn(rng, 60, 20); trend = :bogus)
+        @test_throws ArgumentError test_ips(randn(rng, 60, 20); trend = :none)  # IPS: no :none moments
+        @test_throws ArgumentError test_hadri(randn(rng, 60, 20); trend = :none)
+        @test_throws ArgumentError test_ips(randn(rng, 10, 20))                          # T too small
+        @test_throws ArgumentError test_llc(randn(rng, 60, 1))                           # N too small
+        @test_throws ArgumentError test_fisher_panel(randn(rng, 60, 20); base = :bogus)
+        @test_throws ArgumentError test_fisher_panel(randn(rng, 60, 20); combine = :bogus)
     end
 end

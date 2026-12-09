@@ -70,10 +70,10 @@ const _suppress_warnings = M._suppress_warnings
         lp = estimate_lp(ts, 1, 4)
         @test lp isa M.LPModel
 
-        # johansen_test dispatch
+        # test_johansen dispatch
         coint = make_cointegrated_data(; T_obs=200, n=3, rank=1, seed=7002)
         ts_coint = TimeSeriesData(coint)
-        jt = johansen_test(ts_coint, 2)
+        jt = test_johansen(ts_coint, 2)
         @test jt isa M.JohansenResult
     end
 
@@ -105,15 +105,15 @@ const _suppress_warnings = M._suppress_warnings
         @test bhp isa M.BoostedHPFilterResult
 
         # Unit root tests
-        adf = adf_test(ts1)
+        adf = test_adf(ts1)
         @test adf isa M.ADFResult
-        kp = kpss_test(ts1)
+        kp = test_kpss(ts1)
         @test kp isa M.KPSSResult
-        pp = pp_test(ts1)
+        pp = test_pp(ts1)
         @test pp isa M.PPResult
-        za = za_test(ts1)
+        za = test_za(ts1)
         @test za isa M.ZAResult
-        ng = ngperron_test(ts1)
+        ng = test_ng_perron(ts1)
         @test ng isa M.NgPerronResult
     end
 
@@ -941,9 +941,9 @@ const _suppress_warnings = M._suppress_warnings
     end
 
     # =========================================================================
-    # 8. src/did/event_study.jl — estimate_lp_did and estimate_event_study_lp
+    # 8. src/did/event_study.jl — estimate_did_lp and estimate_did_event_study
     # =========================================================================
-    @testset "event_study.jl — estimate_event_study_lp with covariates" begin
+    @testset "event_study.jl — estimate_did_event_study with covariates" begin
         rng = Random.Xoshiro(7070)
         n_units, n_periods = 30, 20
         treat_times = zeros(Int, n_units)
@@ -980,14 +980,14 @@ const _suppress_warnings = M._suppress_warnings
                                 ["test"], Dict{String,String}(), Symbol[])
 
         # Standard event study LP
-        eslp = estimate_event_study_lp(pd, "outcome", "treat_time", 5;
+        eslp = estimate_did_event_study(pd, "outcome", "treat_time"; horizon=5,
                                         leads=2, lags=2, cluster=:unit)
         @test eslp isa M.EventStudyLP{Float64}
         @test eslp.clean_controls == false
         @test length(eslp.coefficients) == length(eslp.event_times)
 
         # With covariates
-        eslp_cov = estimate_event_study_lp(pd, "outcome", "treat_time", 5;
+        eslp_cov = estimate_did_event_study(pd, "outcome", "treat_time"; horizon=5,
                                             leads=2, lags=2,
                                             covariates=["covariate"],
                                             cluster=:unit)
@@ -995,7 +995,7 @@ const _suppress_warnings = M._suppress_warnings
         @test length(eslp_cov.coefficients) > 0
     end
 
-    @testset "event_study.jl — estimate_lp_did with clean controls" begin
+    @testset "event_study.jl — estimate_did_lp with clean controls" begin
         rng = Random.Xoshiro(7071)
         n_units, n_periods = 30, 20
         treat_times = zeros(Int, n_units)
@@ -1030,14 +1030,14 @@ const _suppress_warnings = M._suppress_warnings
                                 [""], Dict{String,String}(), Symbol[])
 
         # LP-DiD with clean controls
-        lpdid = estimate_lp_did(pd, "outcome", "treat_time", 5;
-                                 pre_window=2, post_window=2, cluster=:unit)
+        lpdid = estimate_did_lp(pd, "outcome", "treat_time"; horizon=5,
+                                 leads=2, cluster=:unit)
         @test lpdid isa M.LPDiDResult{Float64}
         @test all(lpdid.se .>= 0)
 
         # LP-DiD with covariates
-        lpdid_cov = estimate_lp_did(pd, "outcome", "treat_time", 5;
-                                     pre_window=2, post_window=2,
+        lpdid_cov = estimate_did_lp(pd, "outcome", "treat_time"; horizon=5,
+                                     leads=2,
                                      covariates=["cov"],
                                      cluster=:unit)
         @test lpdid_cov isa M.LPDiDResult{Float64}

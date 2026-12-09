@@ -32,13 +32,14 @@ captured by low-frequency Fourier components.
 - Enders, W., & Lee, J. (2012). A unit root test using a Fourier series to
   approximate smooth breaks. Oxford Bulletin of Economics and Statistics, 74(4), 574-599.
 """
-function fourier_adf_test(y::AbstractVector{T};
-                           regression::Symbol=:constant,
-                           fmax::Int=3,
-                           lags::Union{Int,Symbol}=:aic,
-                           max_lags::Union{Int,Nothing}=nothing,
-                           trim::Real=0.15) where {T<:AbstractFloat}
-    regression in (:constant, :trend) || throw(ArgumentError("regression must be :constant or :trend"))
+function test_fourier_adf(y::AbstractVector{T};
+                          trend::Symbol=:constant,
+                          fmax::Int=3,
+                          lags::Union{Int,Symbol}=:aic,
+                          max_lags::Union{Int,Nothing}=nothing,
+                          trim::Real=0.15) where {T<:AbstractFloat}
+    trend in (:constant, :trend) || throw(ArgumentError("trend must be :constant or :trend; got :$trend"))
+    regression = trend
     1 <= fmax <= 5 || throw(ArgumentError("fmax must be between 1 and 5"))
     # `trim` is accepted for API symmetry with break-search tests but is unused:
     # Fourier-ADF selects frequency by min SSR over the full sample (Enders-Lee).
@@ -216,11 +217,12 @@ Tests H0: stationary (with Fourier terms) against H1: unit root.
 - Becker, R., Enders, W., & Lee, J. (2006). A stationarity test in the presence
   of an unknown number of smooth breaks. Journal of Time Series Analysis, 27(3), 381-409.
 """
-function fourier_kpss_test(y::AbstractVector{T};
-                            regression::Symbol=:constant,
-                            fmax::Int=3,
-                            bandwidth::Union{Int,Nothing}=nothing) where {T<:AbstractFloat}
-    regression in (:constant, :trend) || throw(ArgumentError("regression must be :constant or :trend"))
+function test_fourier_kpss(y::AbstractVector{T};
+                           trend::Symbol=:constant,
+                           fmax::Int=3,
+                           bandwidth::Union{Int,Nothing}=nothing) where {T<:AbstractFloat}
+    trend in (:constant, :trend) || throw(ArgumentError("trend must be :constant or :trend; got :$trend"))
+    regression = trend
 
     n = length(y)
     n < 50 && throw(ArgumentError("Need at least 50 observations, got $n"))
@@ -331,5 +333,5 @@ end
 # Float64 Fallbacks
 # =============================================================================
 
-fourier_adf_test(y::AbstractVector; kwargs...) = fourier_adf_test(Float64.(y); kwargs...)
-fourier_kpss_test(y::AbstractVector; kwargs...) = fourier_kpss_test(Float64.(y); kwargs...)
+test_fourier_adf(y::AbstractVector; kwargs...) = test_fourier_adf(Float64.(y); kwargs...)
+test_fourier_kpss(y::AbstractVector; kwargs...) = test_fourier_kpss(Float64.(y); kwargs...)

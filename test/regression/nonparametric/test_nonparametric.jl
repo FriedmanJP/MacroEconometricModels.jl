@@ -27,7 +27,7 @@ _yr() = sin.((1:50) ./ 10) .+ 0.2 .* sin.(11 .* (1:50))
 
     @testset "Bandwidth — Silverman vs R bw.nrd0" begin
         xd = _xd()
-        kd = kernel_density(xd; bw=:silverman)
+        kd = estimate_kde(xd; bw=:silverman)
         # R:  bw.nrd0(sin(0.3*(1:60)) + 0.5*cos(0.7*(1:60)))  ==  0.322083679465445
         @test kd.bandwidth ≈ 0.322083679465445 rtol = 1e-10
         @test kd.bw_method === :silverman
@@ -38,35 +38,35 @@ _yr() = sin.((1:50) ./ 10) .+ 0.2 .* sin.(11 .* (1:50))
 
     @testset "Bandwidth — Sheather–Jones vs R bw.SJ" begin
         xd = _xd()
-        kd = kernel_density(xd; bw=:sj)
+        kd = estimate_kde(xd; bw=:sj)
         # R:  bw.SJ(sin(0.3*(1:60)) + 0.5*cos(0.7*(1:60)), method="ste")  ==  0.412762995192446
         # (R bins onto 1000 cells + uniroot tol; here exact pairwise φ4/φ6 + tight
         #  bisection — agreement to < 3e-3 absolute.)
         @test kd.bandwidth ≈ 0.412762995192446 atol = 3e-3
         @test kd.bw_method === :sj
         # SJ bandwidth is wider than Silverman for this heavily-structured sample
-        @test kd.bandwidth > kernel_density(xd; bw=:silverman).bandwidth
+        @test kd.bandwidth > estimate_kde(xd; bw=:silverman).bandwidth
     end
 
     @testset "Kernel density — integrates to ~1 (trapezoid)" begin
         yr = _yr()
         for k in (:gaussian, :epanechnikov, :triangular, :uniform)
-            kd = kernel_density(yr; kernel=k, npoints=2000)
+            kd = estimate_kde(yr; kernel=k, npoints=2000)
             dx = kd.x[2] - kd.x[1]
             integ = sum(kd.density) * dx - 0.5 * (kd.density[1] + kd.density[end]) * dx
             @test integ ≈ 1.0 atol = 2e-3
             @test all(kd.density .>= 0)
         end
         # numeric bandwidth path
-        kd = kernel_density(yr; bw=0.4)
+        kd = estimate_kde(yr; bw=0.4)
         @test kd.bandwidth == 0.4
         @test kd.bw_method === :user
     end
 
     @testset "LOWESS — vs R stats::lowess" begin
         xr = _xr(); yr = _yr()
-        lf = lowess(yr, xr; f=2/3, iter=3)
-        # R:  lowess(x=(1:50)/10, y=sin((1:50)/10)+0.2*sin(11*(1:50)), f=2/3, iter=3)$y
+        lf = estimate_lowess(yr, xr; f=2/3, iter=3)
+        # R:  estimate_lowess(x=(1:50)/10, y=sin((1:50)/10)+0.2*sin(11*(1:50)), f=2/3, iter=3)$y
         # (values sorted by x; a few probe points hard-coded)
         R_y = Dict(
             1  => 0.443150123025807,
@@ -84,7 +84,7 @@ _yr() = sin.((1:50) ./ 10) .+ 0.2 .* sin.(11 .* (1:50))
         @test lf.iter == 3
         # unsorted input is sorted internally and gives the same fit
         perm = shuffle(Xoshiro(7), 1:50)
-        lf2 = lowess(yr[perm], xr[perm]; f=2/3, iter=3)
+        lf2 = estimate_lowess(yr[perm], xr[perm]; f=2/3, iter=3)
         @test lf2.fitted ≈ lf.fitted atol = 1e-10
     end
 
@@ -104,33 +104,33 @@ _yr() = sin.((1:50) ./ 10) .+ 0.2 .* sin.(11 .* (1:50))
         end
     end
 
-    @testset "kernel_reg — huge bandwidth ⇒ global mean" begin
+    @testset "estimate_kernel_reg — huge bandwidth ⇒ global mean" begin
         xr = _xr(); yr = _yr()
-        kr = kernel_reg(yr, xr; method=:nw, bw=1e6)
+        kr = estimate_kernel_reg(yr, xr; method=:nw, bw=1e6)
         @test all(f -> isapprox(f, mean(yr); atol=1e-6), kr.fitted)
     end
 
-    @testset "kernel_reg — tiny bandwidth ⇒ interpolates design points" begin
+    @testset "estimate_kernel_reg — tiny bandwidth ⇒ interpolates design points" begin
         xr = _xr(); yr = _yr()
         for m in (:nw, :ll)
-            kr = kernel_reg(yr, xr; method=m, bw=1e-3)
+            kr = estimate_kernel_reg(yr, xr; method=m, bw=1e-3)
             @test maximum(abs.(kr.fitted .- kr.ydata)) < 1e-8
         end
         # local polynomial degree 2 also interpolates at a tiny bandwidth
-        krp = kernel_reg(yr, xr; method=:lp, degree=2, bw=1e-3)
+        krp = estimate_kernel_reg(yr, xr; method=:lp, degree=2, bw=1e-3)
         @test maximum(abs.(krp.fitted .- krp.ydata)) < 1e-8
     end
 
-    @testset "kernel_reg — CV bandwidth & sandwich bands" begin
+    @testset "estimate_kernel_reg — CV bandwidth & sandwich bands" begin
         xr = _xr(); yr = _yr()
-        kr = kernel_reg(yr, xr; method=:ll, bw=:cv)
+        kr = estimate_kernel_reg(yr, xr; method=:ll, bw=:cv)
         @test kr.bw_method === :cv
         @test kr.bandwidth > 0
         @test length(kr.se) == 50
         @test all(kr.se .>= 0)
         @test kr.sigma2 > 0
         # rule-of-thumb path
-        krr = kernel_reg(yr, xr; method=:nw, bw=:rot)
+        krr = estimate_kernel_reg(yr, xr; method=:nw, bw=:rot)
         @test krr.bw_method === :rot
         @test krr.bandwidth ≈ _NP._bw_silverman(collect(Float64, xr)) rtol = 1e-12
         # sorted design points
@@ -139,21 +139,21 @@ _yr() = sin.((1:50) ./ 10) .+ 0.2 .* sin.(11 .* (1:50))
 
     @testset "Error handling & argument validation" begin
         xr = _xr(); yr = _yr()
-        @test_throws ArgumentError kernel_density(yr; kernel=:bogus)
-        @test_throws ArgumentError kernel_density(yr; bw=:bogus)
-        @test_throws ArgumentError kernel_density(yr; bw=-1.0)
-        @test_throws ArgumentError kernel_density([1.0])            # < 2 obs
-        @test_throws ArgumentError kernel_reg(yr, xr; method=:bogus)
-        @test_throws ArgumentError kernel_reg(yr, xr; bw=:bogus)
-        @test_throws DimensionMismatch kernel_reg(yr, xr[1:49])
-        @test_throws DimensionMismatch lowess(yr, xr[1:49])
+        @test_throws ArgumentError estimate_kde(yr; kernel=:bogus)
+        @test_throws ArgumentError estimate_kde(yr; bw=:bogus)
+        @test_throws ArgumentError estimate_kde(yr; bw=-1.0)
+        @test_throws ArgumentError estimate_kde([1.0])            # < 2 obs
+        @test_throws ArgumentError estimate_kernel_reg(yr, xr; method=:bogus)
+        @test_throws ArgumentError estimate_kernel_reg(yr, xr; bw=:bogus)
+        @test_throws DimensionMismatch estimate_kernel_reg(yr, xr[1:49])
+        @test_throws DimensionMismatch estimate_lowess(yr, xr[1:49])
     end
 
     @testset "Display / report / refs render" begin
         xr = _xr(); yr = _yr()
-        kd = kernel_density(yr; bw=:sj)
-        kr = kernel_reg(yr, xr; method=:ll, bw=0.4)
-        lf = lowess(yr, xr)
+        kd = estimate_kde(yr; bw=:sj)
+        kr = estimate_kernel_reg(yr, xr; method=:ll, bw=0.4)
+        lf = estimate_lowess(yr, xr)
         for obj in (kd, kr, lf)
             s = sprint(show, obj)
             @test !isempty(s)
@@ -170,9 +170,9 @@ _yr() = sin.((1:50) ./ 10) .+ 0.2 .* sin.(11 .* (1:50))
 
     @testset "plot_result — scatter + fit charts" begin
         xr = _xr(); yr = _yr()
-        p1 = plot_result(kernel_density(yr))
-        p2 = plot_result(kernel_reg(yr, xr; method=:ll, bw=0.4))
-        p3 = plot_result(lowess(yr, xr))
+        p1 = plot_result(estimate_kde(yr))
+        p2 = plot_result(estimate_kernel_reg(yr, xr; method=:ll, bw=0.4))
+        p3 = plot_result(estimate_lowess(yr, xr))
         for p in (p1, p2, p3)
             @test p isa MacroEconometricModels.PlotOutput
             @test occursin("svg", p.html)
@@ -181,7 +181,7 @@ _yr() = sin.((1:50) ./ 10) .+ 0.2 .* sin.(11 .* (1:50))
         @test occursin("circle", p2.html)
         @test occursin("path", p2.html)
         # band toggle
-        p2nb = plot_result(kernel_reg(yr, xr; method=:ll, bw=0.4); bands=false)
+        p2nb = plot_result(estimate_kernel_reg(yr, xr; method=:ll, bw=0.4); bands=false)
         @test p2nb isa MacroEconometricModels.PlotOutput
     end
 end

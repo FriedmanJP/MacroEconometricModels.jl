@@ -146,7 +146,7 @@ end
         for s in 1:nseed
             rng = Random.Xoshiro(3000 + s)
             y = randn(rng, 400)
-            r = bds_test(y; m=2, eps_frac=1.0)          # T≥200 ⇒ no warning
+            r = test_bds(y; m=2, eps_frac=1.0)          # T≥200 ⇒ no warning
             w = r.statistic[1, 1]
             push!(ws, w)
             (r.pvalue[1, 1] < 0.05) && (nreject += 1)
@@ -177,7 +177,7 @@ end
             rng = Random.Xoshiro(700 + s)
             y0 = 0.05 + 0.9 * rand(rng)
             y = logistic(500, y0)
-            r = bds_test(y; m=2:3, eps_frac=0.7)
+            r = test_bds(y; m=2:3, eps_frac=0.7)
             # Chaos ⇒ huge positive statistic, p ≈ 0 for both m.
             if all(w -> abs(w) > 5, r.statistic) && all(p -> p < 1e-4, r.pvalue)
                 nreject += 1
@@ -192,7 +192,7 @@ end
     @testset "API, table shape, StatsAPI, show, refs" begin
         rng = Random.Xoshiro(1)
         y = randn(rng, 300)
-        r = bds_test(y; m=2:4, eps_frac=[0.5, 1.0, 1.5])
+        r = test_bds(y; m=2:4, eps_frac=[0.5, 1.0, 1.5])
         @test r isa BDSResult
         @test r.m == [2, 3, 4]
         @test size(r.statistic) == (3, 3)
@@ -230,13 +230,13 @@ end
         y = randn(rng, 80)
         local r
         @test_logs (:warn,) match_mode=:any begin
-            r = bds_test(y; m=2, eps_frac=1.0)
+            r = test_bds(y; m=2, eps_frac=1.0)
         end
         @test r.small_sample
         # Bootstrap under iid: p-value is a valid fraction; iid ⇒ not tiny.
         rng = Random.Xoshiro(6)
         yb = randn(rng, 150)
-        rb = bds_test(yb; m=2, eps_frac=1.0, bootstrap=300, seed=99)
+        rb = test_bds(yb; m=2, eps_frac=1.0, n_boot=300, seed=99)
         @test rb.bootstrap == 300
         @test isfinite(rb.boot_pvalue[1, 1])   # T159: kept — subsumed by the [0,1] pin below.
         @test 0 <= rb.boot_pvalue[1, 1] <= 1
@@ -247,7 +247,7 @@ end
             for t in 2:T; y[t] = 4 * y[t-1] * (1 - y[t-1]); end
             return y
         end
-        rc = bds_test(logistic(300, 0.31); m=2, eps_frac=0.7, bootstrap=300, seed=7)
+        rc = test_bds(logistic(300, 0.31); m=2, eps_frac=0.7, n_boot=300, seed=7)
         @test rc.boot_pvalue[1, 1] < 0.05
     end
 
@@ -259,7 +259,7 @@ end
         rng = Random.Xoshiro(20)
         y = randn(rng, 400)
         ar = estimate_ar(y, 1)
-        r_arima = bds_test(ar; m=2, eps_frac=1.0)
+        r_arima = test_bds(ar; m=2, eps_frac=1.0)
         @test r_arima isa BDSResult
         @test r_arima.nobs == length(StatsAPI.residuals(ar))
         # T159: AR(1) residuals on white noise are ≈ iid ⇒ |W| small (−1.01 here)
@@ -277,11 +277,11 @@ end
             ret[t] = sqrt(h[t]) * e[t]
         end
         g = estimate_garch(ret, 1, 1)
-        r_g = bds_test(g; m=2, eps_frac=1.0)
+        r_g = test_bds(g; m=2, eps_frac=1.0)
         @test r_g isa BDSResult
         @test r_g.nobs == length(g.standardized_residuals)
         # Confirm it really used standardized residuals, not raw returns.
-        r_std = bds_test(g.standardized_residuals; m=2, eps_frac=1.0)
+        r_std = test_bds(g.standardized_residuals; m=2, eps_frac=1.0)
         @test r_g.statistic ≈ r_std.statistic
     end
 
@@ -292,17 +292,17 @@ end
         rng = Random.Xoshiro(9)
         y = randn(rng, 250)
         # Very large ε ⇒ Θ all-ones ⇒ degenerate variance ⇒ NaN statistic.
-        r = bds_test(y; m=2, eps_frac=1e6)
+        r = test_bds(y; m=2, eps_frac=1e6)
         @test isnan(r.statistic[1, 1])
         @test isnan(r.pvalue[1, 1])
         # Zero-variance series errors.
-        @test_throws ArgumentError bds_test(fill(3.0, 50))
+        @test_throws ArgumentError test_bds(fill(3.0, 50))
         # Too-short series errors.
-        @test_throws ArgumentError bds_test([1.0, 2.0]; m=5)
+        @test_throws ArgumentError test_bds([1.0, 2.0]; m=5)
         # Negative bootstrap errors.
-        @test_throws ArgumentError bds_test(y; bootstrap=-1)
+        @test_throws ArgumentError test_bds(y; n_boot=-1)
         # AbstractVector{<:Real} conversion (Int input works).
-        ri = bds_test(collect(1:300) .+ 0; m=2, eps_frac=1.0)
+        ri = test_bds(collect(1:300) .+ 0; m=2, eps_frac=1.0)
         @test ri isa BDSResult
     end
 end

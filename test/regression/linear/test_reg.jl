@@ -1927,7 +1927,7 @@ end
 
         d = CrossSectionData(df)
 
-        m = estimate_iv(d, :y, [:x_endog], [:z1, :z2]; endogenous=[:x_endog])
+        m = estimate_iv(d, :y, Symbol[], [:x_endog], [:z1, :z2])
         @test m isa RegModel
         @test m.method == :iv
         @test length(coef(m)) == 2
@@ -2050,8 +2050,8 @@ end
         y = X * [1.0, 2.0] .+ randn(rng, n)
         theory = sqrt(pi / 2) / sqrt(n)
         m_iid = estimate_qreg(y, X, 0.5; cov_type=:iid)
-        m_rob = estimate_qreg(y, X, 0.5; cov_type=:robust)
-        m_bt = estimate_qreg(y, X, 0.5; cov_type=:boot, n_boot=120,
+        m_rob = estimate_qreg(y, X, 0.5; cov_type=:sandwich)
+        m_bt = estimate_qreg(y, X, 0.5; cov_type=:bootstrap, n_boot=120,
                              rng=Random.Xoshiro(5))
         for m in (m_iid, m_rob, m_bt)
             @test vec(m.stderr)[2] ≈ theory rtol = 0.25
@@ -2064,7 +2064,7 @@ end
             @test all(isfinite, m.stderr)
         end
         @test m_iid.se_type === :iid
-        @test m_bt.se_type === :boot
+        @test m_bt.se_type === :bootstrap
         # covariance is symmetric PSD
         for m in (m_iid, m_rob, m_bt)
             V = m.vcov_mats[1]
@@ -2126,7 +2126,7 @@ end
         @test_throws ArgumentError estimate_qreg(y, X, [0.5, 1.5])
         @test_throws ArgumentError estimate_qreg(y, X, Float64[])
         @test_throws ArgumentError estimate_qreg(y, X, 0.5; cov_type=:bogus)
-        @test_throws ArgumentError estimate_qreg(y, X, 0.5; cov_type=:boot, n_boot=0)
+        @test_throws ArgumentError estimate_qreg(y, X, 0.5; cov_type=:bootstrap, n_boot=0)
         @test_throws ArgumentError estimate_qreg(y, X[1:10, :], 0.5)
         @test_throws ArgumentError estimate_qreg(y, X, 0.5; varnames=["only_one"])
         # Integer inputs are converted internally
@@ -2323,7 +2323,7 @@ end
         y = X * [1.0, 2.0, -0.75] .+ randn(rng, n)
         taus = [0.25, 0.50, 0.75]
 
-        for se_type in (:iid, :robust)
+        for se_type in (:iid, :sandwich)
             m_ipm = estimate_qreg(y, X, taus; cov_type=se_type, solver=:ipm)
             m_irls = estimate_qreg(y, X, taus; cov_type=se_type, solver=:irls)
             @test m_ipm.stderr ≈ m_irls.stderr rtol = 1e-5
@@ -2332,14 +2332,14 @@ end
             end
         end
 
-        m_bt_ipm = estimate_qreg(y, X, taus; cov_type=:boot, n_boot=200, seed=883, solver=:ipm)
-        m_bt_irls = estimate_qreg(y, X, taus; cov_type=:boot, n_boot=200, seed=883, solver=:irls)
+        m_bt_ipm = estimate_qreg(y, X, taus; cov_type=:bootstrap, n_boot=200, seed=883, solver=:ipm)
+        m_bt_irls = estimate_qreg(y, X, taus; cov_type=:bootstrap, n_boot=200, seed=883, solver=:irls)
         @test m_bt_ipm.stderr ≈ m_bt_irls.stderr rtol = 0.12
         for j in eachindex(taus)
             @test m_bt_ipm.vcov_mats[j] ≈ m_bt_irls.vcov_mats[j] rtol = 0.22
         end
 
-        m_bt_rep = estimate_qreg(y, X, taus; cov_type=:boot, n_boot=200, seed=883, solver=:ipm)
+        m_bt_rep = estimate_qreg(y, X, taus; cov_type=:bootstrap, n_boot=200, seed=883, solver=:ipm)
         @test m_bt_ipm.stderr == m_bt_rep.stderr
         @test m_bt_ipm.vcov_mats == m_bt_rep.vcov_mats
     end
@@ -2363,7 +2363,7 @@ end
 
         for (X_deg, base) in ((X_dup, m_base1), (X_lin, m_base2),
                               (X_nz, m_base1), (X_zero, m_base1))
-            for se_type in (:iid, :robust)
+            for se_type in (:iid, :sandwich)
                 m_deg = estimate_qreg(y, X_deg, 0.5; cov_type=se_type, solver=:ipm)
                 @test all(isfinite, coef(m_deg))
                 @test all(isfinite, stderror(m_deg))
@@ -2441,7 +2441,7 @@ end
         rng = Random.Xoshiro(8837)
         X32 = Float32.(hcat(ones(100), randn(rng, 100, 2)))
         y32 = Float32.(X32 * Float32[1.0, 2.0, -0.5] .+ randn(rng, 100))
-        for se_type in (:iid, :robust, :boot)
+        for se_type in (:iid, :sandwich, :bootstrap)
             m32 = estimate_qreg(y32, X32, 0.5f0; cov_type=se_type, n_boot=40, seed=883, solver=:ipm)
             @test m32 isa QuantileRegModel{Float32}
             @test all(m32.converged)
@@ -2775,7 +2775,7 @@ end
         df_iv = DataFrames.DataFrame(lwage=1.0 .+ 1.2 .* x_end .+ 0.3 .* randn(rng, n),
                                      x_end=x_end, educ=x1, z1=z1, z2=z2)
         d_iv = CrossSectionData(df_iv)
-        m_iv_cs = estimate_iv(d_iv, :lwage, [:educ, :x_end], [:z1, :z2]; endogenous=[:x_end])
+        m_iv_cs = estimate_iv(d_iv, :lwage, [:educ], [:x_end], [:z1, :z2])
         @test m_iv_cs.depvar == "lwage"
         s_iv = sprint(show, m_iv_cs)
         @test occursin("lwage", s_iv)
@@ -2846,7 +2846,7 @@ end
         @test occursin("IRR", s_irr) && occursin("90% CI Low", s_irr) && occursin("P>|z|", s_irr)
         @test !occursin("Odds Ratio", s_irr)
 
-        m_nb = estimate_nbreg(yc, X; varnames=["const", "x1", "x2"], depvar="patents")
+        m_nb = estimate_negbin(yc, X; varnames=["const", "x1", "x2"], depvar="patents")
         @test m_nb.depvar == "patents"
         s_nb = sprint(show, m_nb)
         @test occursin("patents", s_nb) && occursin("LR χ²(2)", s_nb)

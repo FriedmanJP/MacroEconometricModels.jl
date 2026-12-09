@@ -146,12 +146,13 @@ Reports DF-GLS τ statistic, ERS Pt statistic, and MGLS statistics.
 - Ng, S., & Perron, P. (2001). Lag length selection and the construction of
   unit root tests with good size and power. Econometrica, 69(6), 1519-1554.
 """
-function dfgls_test(y::AbstractVector{T};
-                     regression::Symbol=:constant,
-                     lags::Union{Int,Symbol}=:aic,
-                     max_lags::Union{Int,Nothing}=nothing) where {T<:AbstractFloat}
-    regression ∈ (:constant, :trend) ||
-        throw(ArgumentError("regression must be :constant or :trend"))
+function test_dfgls(y::AbstractVector{T};
+                    trend::Symbol=:constant,
+                    lags::Union{Int,Symbol}=:aic,
+                    max_lags::Union{Int,Nothing}=nothing) where {T<:AbstractFloat}
+    trend ∈ (:constant, :trend) ||
+        throw(ArgumentError("trend must be :constant or :trend; got :$trend"))
+    regression = trend
     n = length(y)
     n < 30 && throw(ArgumentError("Need at least 30 observations, got $n"))
     _validate_data(y, "y")
@@ -271,7 +272,7 @@ function dfgls_test(y::AbstractVector{T};
                 best_p, regression, cv, pt_cv, mgls_cv, nobs)
 end
 
-dfgls_test(y::AbstractVector; kwargs...) = dfgls_test(Float64.(y); kwargs...)
+test_dfgls(y::AbstractVector; kwargs...) = test_dfgls(Float64.(y); kwargs...)
 
 # =============================================================================
 # ERS point-optimal test (standalone) — EV-29 (#437)
@@ -299,12 +300,14 @@ Elliott et al. (1996, Table 1), hard-coded by `trend`.
 - Elliott, G., Rothenberg, T. J., & Stock, J. H. (1996). Efficient tests for an
   autoregressive unit root. Econometrica, 64(4), 813-836.
 """
-function ers_test(y::AbstractVector{T}; trend::Bool=false) where {T<:AbstractFloat}
+function test_ers(y::AbstractVector{T}; trend::Symbol=:constant) where {T<:AbstractFloat}
+    trend ∈ (:constant, :trend) ||
+        throw(ArgumentError("trend must be :constant or :trend; got :$trend"))
     n = length(y)
     n < 30 && throw(ArgumentError("Need at least 30 observations, got $n"))
     _validate_data(y, "y")
-    _validate_nonconstant_series(y, "ers_test")
-    regression = trend ? :trend : :constant
+    _validate_nonconstant_series(y, "test_ers")
+    regression = trend
 
     ers = _ers_pt_statistic(y, regression)
     pt_cv = _ers_pt_critical_values(regression, n, T)
@@ -313,4 +316,4 @@ function ers_test(y::AbstractVector{T}; trend::Bool=false) where {T<:AbstractFlo
     return ERSResult(ers.pt_stat, pval, regression, pt_cv, n)
 end
 
-ers_test(y::AbstractVector; kwargs...) = ers_test(Float64.(y); kwargs...)
+test_ers(y::AbstractVector; kwargs...) = test_ers(Float64.(y); kwargs...)

@@ -395,7 +395,7 @@ function _vecm_johansen_guarded(
     caller::AbstractString,
 ) where {T<:AbstractFloat}
     try
-        return johansen_test(Y, p; deterministic=det_sym, significance=significance)
+        return test_johansen(Y, p; trend=det_sym, alpha=significance)
     catch e
         if e isa LinearAlgebra.SingularException ||
            e isa LinearAlgebra.PosDefException ||

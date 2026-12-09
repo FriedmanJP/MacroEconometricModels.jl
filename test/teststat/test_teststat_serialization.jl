@@ -10,7 +10,7 @@ end
 
 @testset "RSER-02 JohansenResult serialization" begin
     Yci = cumsum(randn(Xoshiro(3), 100, 2); dims=1)
-    jr = johansen_test(Yci, 2)
+    jr = test_johansen(Yci, 2)
     jr2 = _assert_roundtrip(jr)
     _assert_report_equal(jr, jr2)
     _assert_plot_equal(jr, jr2)

@@ -99,25 +99,47 @@ function _pvar_ar_stats(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{Symb
 end
 
 """
-    arellano_bond_ar_test(m::PanelRegModel; order::Int=2) -> NamedTuple
+    ArellanoBondARTestResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
+
+Arellano–Bond (1991) serial-correlation test result for dynamic-panel GMM residuals.
+
+# Fields
+- `statistic::T` — asymptotically `N(0, 1)` m-statistic
+- `pvalue::T` — two-sided p-value
+- `order::Int` — tested autocorrelation order (`1` or `2`)
+"""
+struct ArellanoBondARTestResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
+    statistic::T
+    pvalue::T
+    order::Int
+end
+
+StatsAPI.pvalue(r::ArellanoBondARTestResult) = r.pvalue
+
+function Base.show(io::IO, r::ArellanoBondARTestResult{T}) where {T}
+    rows = Any[
+        "Order"       string(r.order)
+        "z-statistic" _fmt(r.statistic)
+        "p-value"     _format_pvalue(r.pvalue)
+    ]
+    _pretty_table(io, rows; title="Arellano-Bond AR($(r.order)) Serial Correlation Test",
+                  column_labels=["Statistic", "Value"], alignment=[:l, :r])
+end
+
+report(r::ArellanoBondARTestResult) = show(stdout, r)
+report(io::IO, r::ArellanoBondARTestResult) = show(io, r)
+
+"""
+    test_arellano_bond_ar(m::PanelRegModel; order::Int=2) -> ArellanoBondARTestResult
 
 Arellano-Bond (1991) test for `order`-th (1 or 2) order serial correlation in the
-first-differenced residuals of a dynamic-panel GMM model (`:ab`/`:bb`). Returns
-`(statistic, pvalue, order)`; the statistic is asymptotically N(0,1) under the null of no
-order-`order` serial correlation. A correctly specified model rejects at order 1 (Δε is
-MA(1)) but not at order 2.
-
-# Example
-```julia
-m = estimate_xtreg(pd, :y, :x; method=:ab)
-ar2 = arellano_bond_ar_test(m; order=2)   # expect ar2.pvalue > 0.05
-```
+first-differenced residuals of a dynamic-panel GMM model (`:ab`/`:bb`).
 """
-function arellano_bond_ar_test(m::PanelRegModel; order::Int=2)
+function test_arellano_bond_ar(m::PanelRegModel{T}; order::Int=2) where {T}
     d = m.dynamic_diagnostics
     d === nothing && throw(ArgumentError(
-        "arellano_bond_ar_test requires a dynamic-panel model (:ab/:bb); got :$(m.method)"))
-    order == 1 && return (statistic=d.ar1, pvalue=d.ar1_p, order=1)
-    order == 2 && return (statistic=d.ar2, pvalue=d.ar2_p, order=2)
-    throw(ArgumentError("order must be 1 or 2, got $order"))
+        "test_arellano_bond_ar requires a dynamic-panel model (:ab/:bb); got :$(m.method)"))
+    order == 1 && return ArellanoBondARTestResult{T}(T(d.ar1), T(d.ar1_p), 1)
+    order == 2 && return ArellanoBondARTestResult{T}(T(d.ar2), T(d.ar2_p), 2)
+    throw(ArgumentError("order must be 1 or 2; got $order"))
 end

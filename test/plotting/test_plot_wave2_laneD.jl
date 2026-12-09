@@ -359,7 +359,7 @@ end
 
         @testset "PanelReg / PanelIV coef (default) + diagnostics view" begin
             pd = _laneD_panel()
-            preg = estimate_xtreg(pd, :y, [:x1, :x2])
+            preg = estimate_panel_reg(pd, :y, [:x1, :x2])
             p = plot_result(preg)                                # view=:coef is the default
             check_plot(p); assert_all_json_valid(p)
             @test occursin("Panel Regression Coefficients", p.html)
@@ -372,7 +372,7 @@ end
             @test_throws ArgumentError plot_result(preg; view=:bogus)
             # hostile varname round-trips through the coef data literal
             pdh = _laneD_panel(varnames=(HOSTILE_NAME, "x2"))
-            assert_escapes(plot_result(estimate_xtreg(pdh, :y, [Symbol(HOSTILE_NAME), :x2])))
+            assert_escapes(plot_result(estimate_panel_reg(pdh, :y, [Symbol(HOSTILE_NAME), :x2])))
             # PanelIV — x2 endogenous, z the instrument
             rng2 = Xoshiro(31)
             Np, Tt = 8, 10
@@ -380,7 +380,7 @@ end
             dfi.x1 = randn(rng2, Np * Tt); dfi.z = randn(rng2, Np * Tt)
             dfi.x2 = 0.7 .* dfi.z .+ randn(rng2, Np * Tt)
             dfi.y = 0.5 .* dfi.x1 .+ 0.4 .* dfi.x2 .+ randn(rng2, Np * Tt)
-            piv = estimate_xtiv(xtset(dfi, :id, :time), :y, [:x1], [:x2]; instruments=[:z])
+            piv = estimate_panel_iv(xtset(dfi, :id, :time), :y, [:x1], [:x2], [:z])
             check_plot(plot_result(piv))                         # view=:coef default
             check_plot(plot_result(piv; view=:diagnostics))
             @test_throws ArgumentError plot_result(piv; view=:bogus)
@@ -505,7 +505,7 @@ end
             @test any(t -> occursin("Long-Run", t), panel_titles(plot_result(lr).html))
             yp = max.(0, round.(Int, 2 .+ X * [0.5, -0.3] .+ 0.5 .* randn(rng, n)))
             for p in (plot_result(estimate_poisson(yp, X)),
-                      plot_result(estimate_nbreg(yp, X)))
+                      plot_result(estimate_negbin(yp, X)))
                 check_plot(p)
                 assert_all_json_valid(p)
             end
@@ -522,14 +522,14 @@ end
             x1 = randn(rng, 120)
             yb = Int.(x1 .+ randn(rng, 120) .> 0)
             pd = xtset(DataFrame(id=ids, t=ts, x1=x1, y=yb), :id, :t)
-            for p in (plot_result(estimate_xtlogit(pd, :y, [:x1])),
-                      plot_result(estimate_xtprobit(pd, :y, [:x1])))
+            for p in (plot_result(estimate_panel_logit(pd, :y, [:x1])),
+                      plot_result(estimate_panel_probit(pd, :y, [:x1])))
                 check_plot(p)
                 assert_all_json_valid(p)
             end
             xc = cumsum(randn(rng, 60))
             id2 = repeat(1:3; inner=20); t2 = repeat(1:20; outer=3)
-            pc = estimate_xtcointreg(cumsum(randn(rng, 60)), cumsum(randn(rng, 60)),
+            pc = estimate_panel_cointreg(cumsum(randn(rng, 60)), cumsum(randn(rng, 60)),
                                      id2, t2)
             ppc = plot_result(pc)
             check_plot(ppc); assert_all_json_valid(ppc)

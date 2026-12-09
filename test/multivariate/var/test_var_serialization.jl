@@ -93,10 +93,10 @@ end
             end
         end
 
-        g = granger_test(m, 1, 2)
+        g = test_granger(m, 1, 2)
         _assert_consumers(g, _assert_roundtrip(g))
 
-        st = is_stationary(m)
+        st = stationarity_summary(m)
         @test st isa VARStationarityResult
         st2 = _assert_roundtrip(st)
         _assert_consumers(st, st2)
@@ -170,7 +170,7 @@ end
         stab = check_stability(pv)
         _assert_consumers(stab, _assert_roundtrip(stab))
 
-        j = pvar_hansen_j(pv)
+        j = test_hansen_j(pv)
         _assert_consumers(j, _assert_roundtrip(j))
         @test j.test_name == "Hansen J-test"
     end

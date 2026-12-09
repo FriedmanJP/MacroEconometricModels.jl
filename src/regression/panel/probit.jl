@@ -12,12 +12,12 @@ No FE probit (incidental parameters problem -- no conditioning trick for probit)
 
 
 # =============================================================================
-# estimate_xtprobit — Main Entry Point
+# estimate_panel_probit — Main Entry Point
 # =============================================================================
 
 """
-    estimate_xtprobit(pd, depvar, indepvars; model=:pooled, cov_type=:cluster,
-                      maxiter=200, tol=1e-8, n_quadrature=12) -> PanelProbitModel{T}
+    estimate_panel_probit(pd, depvar, indepvars; model=:pooled, cov_type=:cluster,
+                          max_iter=200, tol=1e-8, n_quadrature=12) -> PanelProbitModel{T}
 
 Estimate a panel probit regression model.
 
@@ -30,7 +30,7 @@ Estimate a panel probit regression model.
 - `model::Symbol` -- `:pooled`, `:re`, or `:cre` (default: `:pooled`).
   No `:fe` — the incidental parameters problem has no conditioning trick for probit.
 - `cov_type::Symbol` -- covariance type: `:ols`, `:cluster` (default)
-- `maxiter::Int` -- maximum iterations (default 200)
+- `max_iter::Int` -- maximum iterations (default 200)
 - `tol` -- convergence tolerance (default 1e-8)
 - `n_quadrature::Int` -- Gauss-Hermite quadrature points for RE/CRE (default 12)
 
@@ -45,36 +45,39 @@ df = DataFrame(id=repeat(1:50, inner=10), t=repeat(1:10, 50),
 p = cdf.(Normal(), 0.8 .* df.x1 .- 0.5 .* df.x2)
 df.y = Float64.(rand(500) .< p)
 pd = xtset(df, :id, :t)
-m = estimate_xtprobit(pd, :y, [:x1, :x2])
-m_re = estimate_xtprobit(pd, :y, [:x1, :x2]; model=:re)
+m = estimate_panel_probit(pd, :y, [:x1, :x2])
+m_re = estimate_panel_probit(pd, :y, [:x1, :x2]; model=:re)
 ```
 
 # References
 - Wooldridge, J. M. (2010). *Econometric Analysis of Cross Section and Panel Data*. 2nd ed. MIT Press.
 """
-function estimate_xtprobit(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{Symbol};
-                           model::Symbol=:pooled, cov_type::Symbol=:cluster,
-                           max_iter::Int=200, tol::Real=default_abstol(T),
-                           n_quadrature::Int=12) where {T<:AbstractFloat}
+function estimate_panel_probit(pd::PanelData{T}, depvar::Union{Symbol,AbstractString},
+                               indepvars::AbstractVector;
+                               model::Symbol=:pooled, cov_type::Symbol=:cluster,
+                               max_iter::Int=200, tol::Real=default_abstol(T),
+                               n_quadrature::Int=12) where {T<:AbstractFloat}
+    dep_sym = Symbol(depvar)
+    indep_syms = Symbol[Symbol(v) for v in indepvars]
     model in (:pooled, :re, :cre) ||
         throw(ArgumentError("model must be :pooled, :re, or :cre; got :$model (no FE probit — incidental parameters problem)"))
 
     # ---- Extract data columns ----
-    y_idx = findfirst(==(String(depvar)), pd.varnames)
-    y_idx === nothing && throw(ArgumentError("Variable :$depvar not found in panel data. Available: $(pd.varnames)"))
+    y_idx = findfirst(==(String(dep_sym)), pd.varnames)
+    y_idx === nothing && throw(ArgumentError("Variable :$dep_sym not found in panel data. Available: $(pd.varnames)"))
 
     x_idxs = Int[]
-    for v in indepvars
+    for v in indep_syms
         idx = findfirst(==(String(v)), pd.varnames)
         idx === nothing && throw(ArgumentError("Variable :$v not found in panel data. Available: $(pd.varnames)"))
         push!(x_idxs, idx)
     end
 
-    pd, _ = _panel_listwise_filter(pd, vcat([y_idx], x_idxs); caller="estimate_xtprobit")
+    pd, _ = _panel_listwise_filter(pd, vcat([y_idx], x_idxs); caller="estimate_panel_probit")
     y = pd.data[:, y_idx]
     X = pd.data[:, x_idxs]
     n = length(y)
-    k = length(indepvars)
+    k = length(indep_syms)
 
     all(yi -> yi == zero(T) || yi == one(T), y) ||
         throw(ArgumentError("Dependent variable must be binary (0/1)"))
@@ -84,11 +87,11 @@ function estimate_xtprobit(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{S
     N = length(unique_groups)
 
     if model == :pooled
-        return _xtprobit_pooled(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, max_iter, T(tol); depvar_name=string(depvar))
+        return _xtprobit_pooled(pd, y, X, groups, unique_groups, N, n, k, indep_syms, cov_type, max_iter, T(tol); depvar_name=string(dep_sym))
     elseif model == :re
-        return _xtprobit_re(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, max_iter, T(tol), n_quadrature; depvar_name=string(depvar))
+        return _xtprobit_re(pd, y, X, groups, unique_groups, N, n, k, indep_syms, cov_type, max_iter, T(tol), n_quadrature; depvar_name=string(dep_sym))
     elseif model == :cre
-        return _xtprobit_cre(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, max_iter, T(tol), n_quadrature; depvar_name=string(depvar))
+        return _xtprobit_cre(pd, y, X, groups, unique_groups, N, n, k, indep_syms, cov_type, max_iter, T(tol), n_quadrature; depvar_name=string(dep_sym))
     end
 end
 

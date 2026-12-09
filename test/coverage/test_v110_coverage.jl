@@ -133,7 +133,7 @@ const _cov_suppress = _COV_M._suppress_warnings
             w1 = randn(rng, N_p * T_p),
         )
         pd_q = xtset(df_p, :id, :t)
-        qpan_pd = estimate_xtqreg_factors(pd_q, :y, [:w1], 1, 0.5; max_iter=15, seed=11)
+        qpan_pd = estimate_panel_qfm(pd_q, :y, [:w1], 1, 0.5; max_iter=15, seed=11)
         @test qpan_pd isa QuantileFactorPanelModel
         @test coef(qpan_pd) == qpan_pd.beta
         @test StatsAPI.coefnames(qpan_pd) == qpan_pd.varnames

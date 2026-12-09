@@ -1466,22 +1466,22 @@ end
         check_plot(p_hp); assert_all_json_valid(p_hp)
         @test occursin("2007Q4", p_hp.html)
 
-        bub = sadf_test(ts1; mc_reps=49)
+        bub = test_sadf(ts1; n_sim=49)
         p_bub = plot_result(bub)
         check_plot(p_bub); assert_all_json_valid(p_bub)
         @test occursin("Q", p_bub.html)
 
-        za = za_test(ts1)
+        za = test_za(ts1)
         p_za = plot_result(za)
         check_plot(p_za); assert_all_json_valid(p_za)
         @test occursin("Q", p_za.html)
 
         X_bp = ones(T_cal, 1)
-        p_and = plot_result(andrews_test(ts1, X_bp))
+        p_and = plot_result(test_andrews(ts1, X_bp))
         check_plot(p_and); assert_all_json_valid(p_and)
         @test occursin("Q", p_and.html)
 
-        p_bp = plot_result(bai_perron_test(ts1, X_bp; max_breaks=2))
+        p_bp = plot_result(test_bai_perron(ts1, X_bp; max_breaks=2))
         check_plot(p_bp); assert_all_json_valid(p_bp)
         @test occursin("Q", p_bp.html)
 

@@ -128,14 +128,15 @@ result.pvalue                        # small ⇒ reject the panel unit root
 # References
 - Im, Pesaran & Shin (2003). Journal of Econometrics, 115(1), 53-74.
 """
-function ips_test(X::AbstractMatrix{T};
-                  deterministic::Symbol=:constant,
+function test_ips(X::AbstractMatrix{T};
+                  trend::Symbol=:constant,
                   lags::Union{Int,Symbol}=:auto,
                   max_lags::Union{Int,Nothing}=nothing,
                   criterion::Symbol=:aic,
                   cs_demean::Bool=false) where {T<:AbstractFloat}
-    deterministic in (:constant, :trend) || throw(ArgumentError(
-        "IPS deterministic must be :constant or :trend, got :$deterministic"))
+    trend in (:constant, :trend) || throw(ArgumentError(
+        "IPS trend must be :constant or :trend, got :$trend"))
+    deterministic = trend
     Xw = cs_demean ? _cs_demean(X) : X
     T_obs, N = size(Xw)
     T_obs < 20 && throw(ArgumentError(
@@ -151,9 +152,9 @@ function ips_test(X::AbstractMatrix{T};
     for i in 1:N
         y = collect(@view Xw[:, i])
         r = if lags === :auto
-            adf_test(y; lags=criterion, max_lags=mpx, regression=deterministic)
+            test_adf(y; lags=criterion, max_lags=mpx, trend=deterministic)
         else
-            adf_test(y; lags=lags::Int, regression=deterministic)
+            test_adf(y; lags=lags::Int, trend=deterministic)
         end
         t_i[i] = r.statistic
         p_i[i] = r.lags
@@ -170,5 +171,5 @@ function ips_test(X::AbstractMatrix{T};
     IPSResult{T}(W, pval, tbar, t_i, E_mean, V_mean, p_i, deterministic, T_obs, N)
 end
 
-ips_test(X::AbstractMatrix; kwargs...) = ips_test(Float64.(X); kwargs...)
-ips_test(pd::PanelData; kwargs...) = ips_test(_panel_to_matrix(pd); kwargs...)
+test_ips(X::AbstractMatrix; kwargs...) = test_ips(Float64.(X); kwargs...)
+test_ips(pd::PanelData; kwargs...) = test_ips(_panel_to_matrix(pd); kwargs...)

@@ -16,7 +16,7 @@ using Test, MacroEconometricModels, Random, StatsAPI
     y_break = vcat(randn(rng, 100), randn(rng, 100) .+ 3.0)
 
     @testset "No breaks" begin
-        result = lm_unitroot_test(y_stat; breaks=0)
+        result = test_lm_unitroot(y_stat; breaks=0)
         @test result isa LMUnitRootResult
         @test result.breaks == 0
         @test isempty(result.break_dates)
@@ -29,23 +29,23 @@ using Test, MacroEconometricModels, Random, StatsAPI
     end
 
     @testset "No breaks - regression options" begin
-        result_level = lm_unitroot_test(y_stat; breaks=0, regression=:level)
+        result_level = test_lm_unitroot(y_stat; breaks=0, trend=:level)
         @test result_level.regression == :level
 
-        result_both = lm_unitroot_test(y_stat; breaks=0, regression=:both)
+        result_both = test_lm_unitroot(y_stat; breaks=0, trend=:both)
         @test result_both.regression == :both
     end
 
     @testset "No breaks - power" begin
-        result_stat = lm_unitroot_test(y_stat; breaks=0)
+        result_stat = test_lm_unitroot(y_stat; breaks=0)
         @test result_stat.pvalue < 0.50
 
-        result_rw = lm_unitroot_test(y_rw; breaks=0)
+        result_rw = test_lm_unitroot(y_rw; breaks=0)
         @test result_rw.pvalue > 0.01
     end
 
     @testset "One break" begin
-        result = lm_unitroot_test(y_break; breaks=1, regression=:level)
+        result = test_lm_unitroot(y_break; breaks=1, trend=:level)
         @test result isa LMUnitRootResult
         @test result.breaks == 1
         @test length(result.break_dates) == 1
@@ -60,7 +60,7 @@ using Test, MacroEconometricModels, Random, StatsAPI
         @test haskey(result.critical_values, 5)
         @test haskey(result.critical_values, 10)
 
-        result_both = lm_unitroot_test(y_break; breaks=1, regression=:both)
+        result_both = test_lm_unitroot(y_break; breaks=1, trend=:both)
         @test result_both.breaks == 1
         @test result_both.regression == :both
     end
@@ -68,7 +68,7 @@ using Test, MacroEconometricModels, Random, StatsAPI
     @testset "Two breaks" begin
         y_2break = vcat(randn(rng, 70), randn(rng, 60) .+ 3.0, randn(rng, 70) .+ 1.0)
         y_2break_s = vcat(randn(rng, 25), randn(rng, 20) .+ 3.0, randn(rng, 25) .+ 1.0)
-        result = lm_unitroot_test(y_2break; breaks=2)
+        result = test_lm_unitroot(y_2break; breaks=2)
         @test result isa LMUnitRootResult
         @test result.breaks == 2
         @test length(result.break_dates) == 2
@@ -78,41 +78,41 @@ using Test, MacroEconometricModels, Random, StatsAPI
         # the 5% CV (−3.04 vs −3.67, low power), so rejection is not asserted.
         @test isfinite(result.statistic) && result.statistic < 0
 
-        result_both = lm_unitroot_test(y_2break_s; breaks=2, regression=:both)
+        result_both = test_lm_unitroot(y_2break_s; breaks=2, trend=:both)
         @test result_both.breaks == 2
     end
 
     @testset "Fixed lags" begin
-        result = lm_unitroot_test(y_stat; breaks=0, lags=2)
+        result = test_lm_unitroot(y_stat; breaks=0, lags=2)
         @test result.lags == 2
 
-        result1 = lm_unitroot_test(y_break; breaks=1, lags=1)
+        result1 = test_lm_unitroot(y_break; breaks=1, lags=1)
         @test result1.lags == 1
     end
 
     @testset "BIC lag selection" begin
-        result = lm_unitroot_test(y_stat; breaks=0, lags=:bic)
+        result = test_lm_unitroot(y_stat; breaks=0, lags=:bic)
         @test result isa LMUnitRootResult
         @test result.lags >= 0
     end
 
     @testset "StatsAPI interface" begin
-        result = lm_unitroot_test(y_stat; breaks=0)
+        result = test_lm_unitroot(y_stat; breaks=0)
         @test StatsAPI.nobs(result) == result.nobs
         @test StatsAPI.pvalue(result) == result.pvalue
         @test StatsAPI.dof(result) >= 0
     end
 
     @testset "Integer input" begin
-        result = lm_unitroot_test(round.(Int, y_stat * 10); breaks=0)
+        result = test_lm_unitroot(round.(Int, y_stat * 10); breaks=0)
         @test result isa LMUnitRootResult
     end
 
     @testset "Error handling" begin
-        @test_throws ArgumentError lm_unitroot_test(randn(rng, 10); breaks=0)
-        @test_throws ArgumentError lm_unitroot_test(y_stat; breaks=3)
-        @test_throws ArgumentError lm_unitroot_test(y_stat; breaks=0, regression=:trend)
-        @test_throws DataValidationError lm_unitroot_test(ones(100))
+        @test_throws ArgumentError test_lm_unitroot(randn(rng, 10); breaks=0)
+        @test_throws ArgumentError test_lm_unitroot(y_stat; breaks=3)
+        @test_throws ArgumentError test_lm_unitroot(y_stat; breaks=0, trend=:trend)
+        @test_throws DataValidationError test_lm_unitroot(ones(100))
     end
 
     # Issue #577: the shipped tables were computed for other statistics, leaving
@@ -171,10 +171,10 @@ using Test, MacroEconometricModels, Random, StatsAPI
             y_null = cumsum(randn(Xoshiro(577_001), 200))
             y_alt = randn(Xoshiro(577_002), 200)
             for breaks in 0:2, reg in (:level, :both)
-                r0 = lm_unitroot_test(y_null; breaks=breaks, regression=reg, lags=0)
+                r0 = test_lm_unitroot(y_null; breaks=breaks, trend=reg, lags=0)
                 @test r0.statistic > r0.critical_values[5]
                 @test r0.pvalue > 0.05
-                r1 = lm_unitroot_test(y_alt; breaks=breaks, regression=reg, lags=0)
+                r1 = test_lm_unitroot(y_alt; breaks=breaks, trend=reg, lags=0)
                 @test r1.statistic < r1.critical_values[5]
                 @test r1.pvalue < 0.05
             end

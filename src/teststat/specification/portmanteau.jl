@@ -91,7 +91,7 @@ StatsAPI.dof(r::BoxPierceResult) = r.df
 # =============================================================================
 
 """
-    ljung_box_test(y::AbstractVector; lags::Int=0, fitdf::Int=0) -> LjungBoxResult
+    test_ljung_box(y::AbstractVector; lags::Int=0, fitdf::Int=0) -> LjungBoxResult
 
 Ljung-Box Q test for serial correlation (H₀: no autocorrelation up to lag `lags`).
 
@@ -103,7 +103,7 @@ Ljung-Box Q test for serial correlation (H₀: no autocorrelation up to lag `lag
 # Returns
 `LjungBoxResult` with Q-statistic and p-value.
 """
-function ljung_box_test(y::AbstractVector{T}; lags::Int=0, fitdf::Int=0) where {T<:AbstractFloat}
+function test_ljung_box(y::AbstractVector{T}; lags::Int=0, fitdf::Int=0) where {T<:AbstractFloat}
     n = length(y)
     n < 3 && throw(ArgumentError("Need at least 3 observations"))
 
@@ -129,21 +129,21 @@ function ljung_box_test(y::AbstractVector{T}; lags::Int=0, fitdf::Int=0) where {
 end
 
 # Non-Float64 fallback
-ljung_box_test(y::AbstractVector{<:Real}; kwargs...) = ljung_box_test(Float64.(y); kwargs...)
+test_ljung_box(y::AbstractVector{<:Real}; kwargs...) = test_ljung_box(Float64.(y); kwargs...)
 
 # =============================================================================
 # Box-Pierce Q Test
 # =============================================================================
 
 """
-    box_pierce_test(y::AbstractVector; lags::Int=0, fitdf::Int=0) -> BoxPierceResult
+    test_box_pierce(y::AbstractVector; lags::Int=0, fitdf::Int=0) -> BoxPierceResult
 
 Box-Pierce Q₀ test for serial correlation. Simpler (unweighted) version of Ljung-Box.
 
 # Arguments
 Same as `ljung_box_test`.
 """
-function box_pierce_test(y::AbstractVector{T}; lags::Int=0, fitdf::Int=0) where {T<:AbstractFloat}
+function test_box_pierce(y::AbstractVector{T}; lags::Int=0, fitdf::Int=0) where {T<:AbstractFloat}
     n = length(y)
     n < 3 && throw(ArgumentError("Need at least 3 observations"))
 
@@ -168,14 +168,14 @@ function box_pierce_test(y::AbstractVector{T}; lags::Int=0, fitdf::Int=0) where 
 end
 
 # Non-Float64 fallback
-box_pierce_test(y::AbstractVector{<:Real}; kwargs...) = box_pierce_test(Float64.(y); kwargs...)
+test_box_pierce(y::AbstractVector{<:Real}; kwargs...) = test_box_pierce(Float64.(y); kwargs...)
 
 # =============================================================================
 # Durbin-Watson Test
 # =============================================================================
 
 """
-    durbin_watson_test(resid::AbstractVector) -> DurbinWatsonResult
+    test_durbin_watson(resid::AbstractVector) -> DurbinWatsonResult
 
 Durbin-Watson test for first-order autocorrelation in residuals.
 
@@ -188,7 +188,7 @@ near 0 indicates positive autocorrelation; near 4 indicates negative.
 # Returns
 `DurbinWatsonResult` with DW statistic and approximate p-value.
 """
-function durbin_watson_test(resid::AbstractVector{T}) where {T<:AbstractFloat}
+function test_durbin_watson(resid::AbstractVector{T}) where {T<:AbstractFloat}
     n = length(resid)
     n < 3 && throw(ArgumentError("Need at least 3 observations"))
 
@@ -205,4 +205,4 @@ function durbin_watson_test(resid::AbstractVector{T}) where {T<:AbstractFloat}
 end
 
 # Non-Float64 fallback
-durbin_watson_test(resid::AbstractVector{<:Real}) = durbin_watson_test(Float64.(resid))
+test_durbin_watson(resid::AbstractVector{<:Real}) = test_durbin_watson(Float64.(resid))

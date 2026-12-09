@@ -170,13 +170,13 @@ interpolates (default `0.01·range(x)`, as in R).
 
 Returns [`LowessFit`](@ref) with values sorted by `x`.
 """
-function lowess(y::AbstractVector{<:Real}, x::AbstractVector{<:Real};
-                f::Real=2//3, iter::Int=3, delta::Union{Real,Nothing}=nothing)
+function estimate_lowess(y::AbstractVector{<:Real}, x::AbstractVector{<:Real};
+                         f::Real=2//3, iter::Int=3, delta::Union{Real,Nothing}=nothing)
     length(x) == length(y) || throw(DimensionMismatch("x and y must have equal length"))
     T = promote_type(float(eltype(x)), float(eltype(y)))
     T = T <: AbstractFloat ? T : Float64
     n = length(x)
-    n >= 2 || throw(ArgumentError("lowess requires at least 2 observations"))
+    n >= 2 || throw(ArgumentError("estimate_lowess requires at least 2 observations"))
     iter >= 0 || throw(ArgumentError("iter must be ≥ 0"))
 
     perm = sortperm(x)

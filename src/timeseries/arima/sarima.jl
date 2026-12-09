@@ -606,7 +606,7 @@ test does not apply (`s ∉ {4, 12}` or fewer than `3s + 5` observations).
 """
 function _auto_seasonal_diff(y::Vector{T}, s::Int) where {T<:AbstractFloat}
     (s in (4, 12) && length(y) >= 3 * s + 5) || return 0
-    r = hegy_test(y; frequency=s)
+    r = test_hegy(y; frequency=s)
     seasonal_root = r.t_nyquist > r.t_nyquist_cv[5] || any(r.pair_F .< r.pair_F_cv[5])
     return seasonal_root ? 1 : 0
 end
@@ -620,5 +620,5 @@ short for the test (fewer than 10 observations).
 """
 function _auto_regular_diff(y::Vector{T}) where {T<:AbstractFloat}
     length(y) >= 10 || return 0
-    return kpss_test(y; regression=:constant).statistic > T(0.463) ? 1 : 0
+    return test_kpss(y; trend=:constant).statistic > T(0.463) ? 1 : 0
 end

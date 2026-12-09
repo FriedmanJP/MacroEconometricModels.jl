@@ -17,7 +17,7 @@ m2 = estimate_var(Y_gc, 2)
 # =============================================================================
 
 @testset "Pairwise Granger Test" begin
-    g = granger_test(m2, 1, 2)
+    g = test_granger(m2, 1, 2)
     @test g isa GrangerCausalityResult
     @test g.statistic >= 0
     @test 0 <= g.pvalue <= 1
@@ -34,7 +34,7 @@ m2 = estimate_var(Y_gc, 2)
     @test dof(g) == 2
 
     # Different variable pair
-    g2 = granger_test(m2, 3, 1)
+    g2 = test_granger(m2, 3, 1)
     @test g2 isa GrangerCausalityResult
     @test g2.cause == [3]
     @test g2.effect == 1
@@ -43,7 +43,7 @@ m2 = estimate_var(Y_gc, 2)
     # Test all pairs produce valid results
     for i in 1:3, j in 1:3
         i == j && continue
-        r = granger_test(m2, i, j)
+        r = test_granger(m2, i, j)
         @test r.statistic >= 0
         @test 0 <= r.pvalue <= 1
         @test r.df == 2
@@ -55,7 +55,7 @@ end
 # =============================================================================
 
 @testset "Block Granger Test" begin
-    g = granger_test(m2, [1, 2], 3)
+    g = test_granger(m2, [1, 2], 3)
     @test g isa GrangerCausalityResult
     @test g.statistic >= 0
     @test 0 <= g.pvalue <= 1
@@ -65,23 +65,23 @@ end
     @test g.test_type == :block
 
     # Single-element vector is pairwise
-    g_single = granger_test(m2, [1], 2)
+    g_single = test_granger(m2, [1], 2)
     @test g_single.test_type == :pairwise
     @test g_single.df == 2
     @test g_single.cause == [1]
 
     # Cause ordering is sorted
-    g_unordered = granger_test(m2, [3, 1], 2)
+    g_unordered = test_granger(m2, [3, 1], 2)
     @test g_unordered.cause == [1, 3]
     @test g_unordered.df == 4
 end
 
 # =============================================================================
-# granger_test_all
+# test_granger_all
 # =============================================================================
 
-@testset "granger_test_all" begin
-    results = granger_test_all(m2)
+@testset "test_granger_all" begin
+    results = test_granger_all(m2)
     @test size(results) == (3, 3)
 
     # Diagonal is nothing
@@ -105,7 +105,7 @@ end
     # Results should match individual pairwise tests
     for i in 1:3, j in 1:3
         i == j && continue
-        individual = granger_test(m2, j, i)
+        individual = test_granger(m2, j, i)
         @test results[i, j].statistic ≈ individual.statistic atol=1e-10
         @test results[i, j].pvalue ≈ individual.pvalue atol=1e-10
     end
@@ -117,25 +117,25 @@ end
 
 @testset "Granger Test Error Handling" begin
     # cause == effect
-    @test_throws ArgumentError granger_test(m2, 1, 1)
-    @test_throws ArgumentError granger_test(m2, [1, 2], 1)
+    @test_throws ArgumentError test_granger(m2, 1, 1)
+    @test_throws ArgumentError test_granger(m2, [1, 2], 1)
 
     # Out of range
-    @test_throws ArgumentError granger_test(m2, 0, 1)
-    @test_throws ArgumentError granger_test(m2, 4, 1)
-    @test_throws ArgumentError granger_test(m2, 1, 0)
-    @test_throws ArgumentError granger_test(m2, 1, 4)
-    @test_throws ArgumentError granger_test(m2, [0, 1], 2)
-    @test_throws ArgumentError granger_test(m2, [4], 2)
+    @test_throws ArgumentError test_granger(m2, 0, 1)
+    @test_throws ArgumentError test_granger(m2, 4, 1)
+    @test_throws ArgumentError test_granger(m2, 1, 0)
+    @test_throws ArgumentError test_granger(m2, 1, 4)
+    @test_throws ArgumentError test_granger(m2, [0, 1], 2)
+    @test_throws ArgumentError test_granger(m2, [4], 2)
 
     # Empty cause
-    @test_throws ArgumentError granger_test(m2, Int[], 1)
+    @test_throws ArgumentError test_granger(m2, Int[], 1)
 
     # Duplicate cause indices
-    @test_throws ArgumentError granger_test(m2, [1, 1], 2)
+    @test_throws ArgumentError test_granger(m2, [1, 1], 2)
 
     # Effect in cause set
-    @test_throws ArgumentError granger_test(m2, [1, 2], 2)
+    @test_throws ArgumentError test_granger(m2, [1, 2], 2)
 end
 
 # =============================================================================
@@ -147,13 +147,13 @@ end
     rng = Random.Xoshiro(999)
     Y1 = randn(rng, 100, 2)
     m1 = estimate_var(Y1, 1)
-    g1 = granger_test(m1, 1, 2)
+    g1 = test_granger(m1, 1, 2)
     @test g1.df == 1  # p = 1
     @test g1.statistic >= 0
     @test 0 <= g1.pvalue <= 1
 
     # 2-variable system
-    results_2var = granger_test_all(m1)
+    results_2var = test_granger_all(m1)
     @test size(results_2var) == (2, 2)
     @test results_2var[1, 1] === nothing
     @test results_2var[2, 2] === nothing
@@ -164,12 +164,12 @@ end
     rng = Random.Xoshiro(888)
     Y4 = randn(rng, 200, 3)
     m4 = estimate_var(Y4, 4)
-    g4 = granger_test(m4, 1, 2)
+    g4 = test_granger(m4, 1, 2)
     @test g4.df == 4
     @test g4.p == 4
 
     # Block test with all but effect
-    g_block = granger_test(m4, [1, 2], 3)
+    g_block = test_granger(m4, [1, 2], 3)
     @test g_block.df == 8  # 4 lags * 2 cause variables
 end
 
@@ -178,7 +178,7 @@ end
 # =============================================================================
 
 @testset "Granger Test Display" begin
-    g = granger_test(m2, 1, 2)
+    g = test_granger(m2, 1, 2)
     io = IOBuffer()
     show(io, g)
     output = String(take!(io))
@@ -189,7 +189,7 @@ end
     @test contains(output, "Variable 2")
 
     # Block test display
-    g_block = granger_test(m2, [1, 2], 3)
+    g_block = test_granger(m2, [1, 2], 3)
     io2 = IOBuffer()
     show(io2, g_block)
     output2 = String(take!(io2))
@@ -197,7 +197,7 @@ end
     @test contains(output2, "Variables [1, 2]")
 
     # All-pairs display
-    results = granger_test_all(m2)
+    results = test_granger_all(m2)
     io3 = IOBuffer()
     show(io3, MIME"text/plain"(), results)
     output3 = String(take!(io3))
@@ -210,7 +210,7 @@ end
 # =============================================================================
 
 @testset "Granger Test References" begin
-    g = granger_test(m2, 1, 2)
+    g = test_granger(m2, 1, 2)
     io = IOBuffer()
     refs(io, g)
     output = String(take!(io))

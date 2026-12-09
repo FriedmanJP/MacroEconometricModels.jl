@@ -240,7 +240,7 @@ Arguments:
 Returns:
 - GMM objective value
 """
-function gmm_objective(theta::AbstractVector{T}, moment_fn::Function, data,
+function gmm_objective(moment_fn::Function, theta::AbstractVector{T}, data,
                        W::AbstractMatrix{T}) where {T<:AbstractFloat}
     G = moment_fn(theta, data)  # n × q matrix
     g_bar = vec(mean(G, dims=1))  # Sample mean of moments
@@ -328,7 +328,7 @@ function minimize_gmm(moment_fn::Function, theta0::AbstractVector{T}, data,
                       W::AbstractMatrix{T}; max_iter::Int=100, tol::Real=default_abstol(T),
                       warn_nonconv::Bool=true) where {T<:AbstractFloat}
     tol_T = T(tol)
-    obj(t) = gmm_objective(t, moment_fn, data, W)
+    obj(t) = gmm_objective(moment_fn, t, data, W)
 
     # Primary: LBFGS
     result = _minimize_unconstrained(obj, theta0;
@@ -702,35 +702,71 @@ end
 # =============================================================================
 
 """
-    j_test(model::GMMModel{T}) -> NamedTuple
+    HansenJTestResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
+
+Hansen (1982) J-test result for overidentifying restrictions in GMM/SMM models.
+
+# Fields
+- `statistic::T` — Hansen J test statistic
+- `pvalue::T` — χ²(df) p-value (`NaN` under inefficient `:identity` weighting)
+- `df::Int` — overidentifying degrees of freedom (`n_moments - n_params`)
+- `reject_05::Bool` — whether H₀ is rejected at the 5% level
+- `message::String` — diagnostic note (empty when valid χ² inference applies)
+"""
+struct HansenJTestResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
+    statistic::T
+    pvalue::T
+    df::Int
+    reject_05::Bool
+    message::String
+end
+
+StatsAPI.pvalue(r::HansenJTestResult) = r.pvalue
+
+function Base.show(io::IO, r::HansenJTestResult{T}) where {T}
+    rows = Any[
+        "J-statistic" _fmt(r.statistic)
+        "p-value"     isnan(r.pvalue) ? "NaN" : _format_pvalue(r.pvalue)
+        "df"          string(r.df)
+        "Reject (5%)" r.reject_05 ? "Yes" : "No"
+    ]
+    if !isempty(r.message)
+        rows = vcat(rows, Any["Note" r.message])
+    end
+    _pretty_table(io, rows; title="Hansen J-Test for Overidentifying Restrictions",
+                  column_labels=["Statistic", "Value"], alignment=[:l, :r])
+end
+
+report(r::HansenJTestResult) = show(stdout, r)
+report(io::IO, r::HansenJTestResult) = show(io, r)
+
+"""
+    test_hansen_j(model::GMMModel{T}) -> HansenJTestResult{T}
 
 Hansen's J-test for overidentifying restrictions.
 
 H0: All moment conditions are valid (E[g(θ₀)] = 0)
 H1: Some moment conditions are violated
 
-Returns:
-- J_stat: Test statistic
-- p_value: p-value from chi-squared distribution
-- df: Degrees of freedom (n_moments - n_params)
-- reject_05: Whether to reject at 5% level
+# Returns
+[`HansenJTestResult`](@ref) (`<: StatsAPI.HypothesisTest`).
 """
-function j_test(model::GMMModel{T}) where {T<:AbstractFloat}
+function test_hansen_j(model::GMMModel{T}) where {T<:AbstractFloat}
     df = overid_df(model)
 
     if df <= 0
-        return (J_stat=zero(T), p_value=one(T), df=0, reject_05=false,
-                message="Model is just-identified, J-test not applicable")
+        return HansenJTestResult{T}(zero(T), one(T), 0, false,
+                "Model is just-identified, J-test not applicable")
     end
 
     if model.weighting.method == :identity
-        return (J_stat=model.J_stat, p_value=model.J_pvalue, df=df, reject_05=false,
-                message="J-statistic under identity weighting is not χ²-distributed; " *
-                        "p-value invalid — re-estimate with :two_step/:optimal weighting")
+        return HansenJTestResult{T}(model.J_stat, model.J_pvalue, df, false,
+                "J-statistic under identity weighting is not χ²-distributed; " *
+                "p-value invalid — re-estimate with :two_step/:optimal weighting")
     end
 
-    (J_stat=model.J_stat, p_value=model.J_pvalue, df=df,
-     reject_05=model.J_pvalue < T(0.05))
+    HansenJTestResult{T}(model.J_stat, model.J_pvalue, df,
+                         model.J_pvalue < T(0.05), "")
 end
 
 """
@@ -743,7 +779,7 @@ function gmm_summary(model::GMMModel{T}) where {T<:AbstractFloat}
     t_stats = model.theta ./ se
     p_values = 2 .* (1 .- cdf.(Normal(), abs.(t_stats)))
 
-    j_result = j_test(model)
+    j_result = test_hansen_j(model)
 
     (theta=model.theta, se=se, t_stats=t_stats, p_values=p_values,
      n_moments=model.n_moments, n_params=model.n_params, n_obs=model.n_obs,

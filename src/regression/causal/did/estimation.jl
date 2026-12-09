@@ -67,7 +67,7 @@ function estimate_did(pd::PanelData{T}, outcome::Union{String,Symbol},
                       treatment::Union{String,Symbol};
                       method::Symbol=:twfe,
                       leads::Int=0, horizon::Int=5,
-                      covariates::Vector{String}=String[],
+                      covariates::AbstractVector=String[],
                       control_group::Symbol=:never_treated,
                       cluster::Symbol=:unit,
                       conf_level::Real=DEFAULT_CI_MICRO,

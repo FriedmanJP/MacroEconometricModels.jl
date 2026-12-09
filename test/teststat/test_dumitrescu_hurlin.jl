@@ -77,7 +77,7 @@ end
         #        Zbar_p=3.149377e-03 Ztilde_p=1.316817e-02
         #   p=2: Wbar=3.7675389818 Zbar=2.4996776000 Ztilde=1.8508376452
         #        Zbar_p=6.215319e-03 Ztilde_p=3.209646e-02
-        r1 = dh_causality_test(pd, :x, :y; p = 1)
+        r1 = test_dh_causality(pd, :x, :y; lags = 1)
         @test isapprox(r1.Wbar,   2.3659047723; atol = 1e-8)
         @test isapprox(r1.Zbar,   2.7318095446; atol = 1e-8)
         @test isapprox(r1.Ztilde, 2.2212159842; atol = 1e-8)
@@ -85,7 +85,7 @@ end
         @test isapprox(r1.Ztilde_pvalue, 1.316817e-02; rtol = 1e-5)
         @test r1.N == 8 && r1.p == 1 && r1.nobs == 29 && r1.n_skipped == 0
 
-        r2 = dh_causality_test(pd, :x, :y; p = 2)
+        r2 = test_dh_causality(pd, :x, :y; lags = 2)
         @test isapprox(r2.Wbar,   3.7675389818; atol = 1e-8)
         @test isapprox(r2.Zbar,   2.4996776000; atol = 1e-8)
         @test isapprox(r2.Ztilde, 1.8508376452; atol = 1e-8)
@@ -119,7 +119,7 @@ end
             end
             df1 = DataFrame(id = ones(Int, T), time = 1:T, y = y, x = x)
             pd1 = xtset(df1, :id, :time)
-            r = dh_causality_test(pd1, :x, :y; p = p)
+            r = test_dh_causality(pd1, :x, :y; lags = p)
             F, m, k = _naive_dh_F(y, x, p)
             @test r.N == 1
             @test isapprox(r.W_i[1], p * F; rtol = 1e-9)   # χ²(p) = p·F
@@ -135,7 +135,7 @@ end
             y[t] = 0.3 * y[t-1] + 1.2 * x[t-1] + randn(rng)
         end
         pdc = xtset(DataFrame(id = ones(Int, T), time = 1:T, y = y, x = x), :id, :time)
-        rc = dh_causality_test(pdc, :x, :y; p = 1)
+        rc = test_dh_causality(pdc, :x, :y; lags = 1)
         @test rc.Ztilde_pvalue < 0.01          # reject non-causality
 
         # Independent series: x should NOT Granger-cause y.
@@ -145,7 +145,7 @@ end
             yi[t] = 0.3 * yi[t-1] + randn(rng)
         end
         pdi = xtset(DataFrame(id = ones(Int, T), time = 1:T, y = yi, x = xi), :id, :time)
-        ri = dh_causality_test(pdi, :x, :y; p = 1)
+        ri = test_dh_causality(pdi, :x, :y; lags = 1)
         @test ri.Ztilde_pvalue > 0.10          # fail to reject
     end
 
@@ -167,7 +167,7 @@ end
                 append!(ys, y); append!(xs, x)
             end
             pdm = xtset(DataFrame(id = ids, time = tt, y = ys, x = xs), :id, :time)
-            res = dh_causality_test(pdm, :x, :y; p = p)
+            res = test_dh_causality(pdm, :x, :y; lags = p)
             push!(zbars, res.Zbar)
             res.Zbar_pvalue   < 0.05 && (rejZbar += 1)
             res.Ztilde_pvalue < 0.05 && (rejZtil += 1)
@@ -181,7 +181,7 @@ end
     @testset "Power under a causal panel DGP" begin
         df = make_dh_panel()          # x → y in every unit
         pd = xtset(df, :id, :time)
-        r = dh_causality_test(pd, :x, :y; p = 1)
+        r = test_dh_causality(pd, :x, :y; lags = 1)
         @test r.Ztilde_pvalue < 0.05
         @test r.Zbar_pvalue   < 0.01
         @test r.Wbar > r.p            # W̄ above its null mean p
@@ -189,7 +189,7 @@ end
 
     @testset "Basic properties & guards" begin
         df = make_dh_panel(); pd = xtset(df, :id, :time)
-        r = dh_causality_test(pd, :x, :y; p = 2)
+        r = test_dh_causality(pd, :x, :y; lags = 2)
         for pv in (r.Zbar_pvalue, r.Ztilde_pvalue)
             @test 0.0 <= pv <= 1.0
             @test isfinite(pv)   # T159: kept — belt-and-braces; subsumed by the [0,1] range pin.
@@ -202,19 +202,19 @@ end
         @test isnan(r.bootstrap_pvalue)          # no bootstrap requested
 
         # p ≥ 1 required.
-        @test_throws ArgumentError dh_causality_test(pd, :x, :y; p = 0)
+        @test_throws ArgumentError test_dh_causality(pd, :x, :y; lags = 0)
         # Same variable both sides.
-        @test_throws ArgumentError dh_causality_test(pd, :x, :x; p = 1)
+        @test_throws ArgumentError test_dh_causality(pd, :x, :x; lags = 1)
 
         # T > 2p+5 guard: with T=30 and a large p every unit's effective sample
         # (T-p) falls below 2p+5 ⇒ errors (not NaN). Need T-p ≤ 2p+5 ⇒ p ≥ 8.33.
-        @test_throws ArgumentError dh_causality_test(pd, :x, :y; p = 9)
+        @test_throws ArgumentError test_dh_causality(pd, :x, :y; lags = 9)
     end
 
     @testset "Bootstrap reproducibility (seeded, CSD block bootstrap)" begin
         df = make_dh_panel(); pd = xtset(df, :id, :time)
-        b1 = dh_causality_test(pd, :x, :y; p = 1, bootstrap = 200, seed = 11)
-        b2 = dh_causality_test(pd, :x, :y; p = 1, bootstrap = 200, seed = 11)
+        b1 = test_dh_causality(pd, :x, :y; lags = 1, n_boot = 200, seed = 11)
+        b2 = test_dh_causality(pd, :x, :y; lags = 1, n_boot = 200, seed = 11)
         @test b1.bootstrap == 200 && b1.seed == 11
         @test isfinite(b1.bootstrap_pvalue)   # T159: kept — subsumed by the [0,1] pin below.
         @test 0.0 <= b1.bootstrap_pvalue <= 1.0
@@ -222,7 +222,7 @@ end
         # Strongly causal panel ⇒ small bootstrap p-value (reject H0).
         @test b1.bootstrap_pvalue < 0.10
         # Different seed generally changes the value (not asserted equal).
-        b3 = dh_causality_test(pd, :x, :y; p = 1, bootstrap = 200, seed = 77)
+        b3 = test_dh_causality(pd, :x, :y; lags = 1, n_boot = 200, seed = 77)
         @test 0.0 <= b3.bootstrap_pvalue <= 1.0
     end
 
@@ -232,7 +232,7 @@ end
         df = make_dh_panel()
         df2 = df[.!((df.id .== 1) .& (df.time .> 25)), :]     # unit 1 has T=25
         pd2 = xtset(df2, :id, :time)
-        r = dh_causality_test(pd2, :x, :y; p = 1)
+        r = test_dh_causality(pd2, :x, :y; lags = 1)
         @test r.N == 8
         @test r.Wbar > 0
         @test 0.0 <= r.Ztilde_pvalue <= 1.0
@@ -240,7 +240,7 @@ end
 
     @testset "String names, show, report, refs" begin
         df = make_dh_panel(); pd = xtset(df, :id, :time)
-        rs = dh_causality_test(pd, "x", "y"; p = 1)     # string dispatch
+        rs = test_dh_causality(pd, "x", "y"; lags = 1)     # string dispatch
         @test rs.cause == :x && rs.effect == :y
         io = IOBuffer(); show(io, rs)
         s = String(take!(io))

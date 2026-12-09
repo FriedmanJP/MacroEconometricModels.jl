@@ -100,14 +100,15 @@ result.pvalue      # large ⇒ fail to reject the panel unit root
 # References
 - Levin, Lin & Chu (2002). Journal of Econometrics, 108(1), 1-24.
 """
-function llc_test(X::AbstractMatrix{T};
-                  deterministic::Symbol=:constant,
+function test_llc(X::AbstractMatrix{T};
+                  trend::Symbol=:constant,
                   lags::Union{Int,Symbol}=:auto,
                   max_lags::Union{Int,Nothing}=nothing,
                   criterion::Symbol=:aic,
                   cs_demean::Bool=false) where {T<:AbstractFloat}
-    deterministic in (:none, :constant, :trend) || throw(ArgumentError(
-        "deterministic must be :none, :constant, or :trend, got :$deterministic"))
+    trend in (:none, :constant, :trend) || throw(ArgumentError(
+        "trend must be :none, :constant, or :trend, got :$trend"))
+    deterministic = trend
     Xw = cs_demean ? _cs_demean(X) : X
     T_obs, N = size(Xw)
     T_obs < 10 && throw(ArgumentError("Time dimension T=$T_obs too small for LLC"))
@@ -192,8 +193,8 @@ function llc_test(X::AbstractMatrix{T};
                  T(T_tilde), p_used, deterministic, T_obs, N)
 end
 
-llc_test(X::AbstractMatrix; kwargs...) = llc_test(Float64.(X); kwargs...)
-llc_test(pd::PanelData; kwargs...) = llc_test(_panel_to_matrix(pd); kwargs...)
+test_llc(X::AbstractMatrix; kwargs...) = test_llc(Float64.(X); kwargs...)
+test_llc(pd::PanelData; kwargs...) = test_llc(_panel_to_matrix(pd); kwargs...)
 
 # Deterministic block for the LLC auxiliary regressions.
 function _llc_det_block(::Type{T}, reg::Symbol, n::Int) where {T<:AbstractFloat}

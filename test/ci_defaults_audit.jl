@@ -304,8 +304,8 @@ const MEM = MacroEconometricModels
         # Bai-Perron break-date CI (macro 68% default, alpha=0.05 sequential test unchanged)
         y_bp = vcat(fill(1.0, 60), fill(5.0, 60)) .+ 0.4 .* randn(Xoshiro(94208), 120)
         X_bp = ones(120, 1)
-        bp68 = bai_perron_test(y_bp, X_bp; max_breaks=2)
-        bp95 = bai_perron_test(y_bp, X_bp; max_breaks=2, conf_level=0.95)
+        bp68 = test_bai_perron(y_bp, X_bp; max_breaks=2)
+        bp95 = test_bai_perron(y_bp, X_bp; max_breaks=2, conf_level=0.95)
         @test bp68.conf_level == 0.68
         @test bp95.conf_level == 0.95
         @test bp68.n_breaks == bp95.n_breaks
@@ -389,14 +389,16 @@ const MEM = MacroEconometricModels
                   (ci_did_90[nz, 2] .- ci_did_90[nz, 1]) .<
                   (ci_did_95[nz, 2] .- ci_did_95[nz, 1]))
 
-        lpdid_res = estimate_lp_did(pd, :y, :treat, 2; pre_window=2, post_window=2)
-        @test lpdid_res.conf_level == 0.68
-        @test default_ci_level(lpdid_res) == 0.68
-        @test occursin("68% CI Low", sprint(show, lpdid_res))
-        ci_lp_68 = confint(lpdid_res)
+        lpdid_res = estimate_did_lp(pd, :y, :treat; horizon=2, leads=2)
+        @test lpdid_res.conf_level == 0.90
+        @test default_ci_level(lpdid_res) == 0.90
+        @test occursin("90% CI Low", sprint(show, lpdid_res))
+        ci_lp_68 = confint(lpdid_res; level=0.68)
+        ci_lp_90 = confint(lpdid_res)
         ci_lp_95 = confint(lpdid_res; level=0.95)
         nz_lp = findall(>(0), lpdid_res.se)
         @test all((ci_lp_68[nz_lp, 2] .- ci_lp_68[nz_lp, 1]) .<
+                  (ci_lp_90[nz_lp, 2] .- ci_lp_90[nz_lp, 1]) .<
                   (ci_lp_95[nz_lp, 2] .- ci_lp_95[nz_lp, 1]))
     end
 
@@ -409,7 +411,7 @@ const MEM = MacroEconometricModels
         # KernelRegression (micro 90%)
         xk = sort(randn(rng, 50))
         yk = sin.(xk) .+ 0.3 .* randn(rng, 50)
-        kr = kernel_reg(yk, xk)
+        kr = estimate_kernel_reg(yk, xk)
         p_kr90 = plot_result(kr)
         p_kr95 = plot_result(kr; conf_level=0.95)
         @test occursin("90% CI", p_kr90.html)

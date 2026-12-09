@@ -9,8 +9,8 @@
 
 using Test
 using MacroEconometricModels
-using MacroEconometricModels: white_test, breusch_pagan_test, glejser_test,
-    harvey_test, breusch_godfrey_test, reset_test, RegDiagnosticResult,
+using MacroEconometricModels: test_white, test_breusch_pagan, test_glejser,
+    test_harvey, test_breusch_godfrey, test_reset, RegDiagnosticResult,
     _aux_centered_r2, _nonintercept_cols
 using LinearAlgebra, Statistics, Random, Distributions, DataFrames, DelimitedFiles
 
@@ -46,45 +46,45 @@ end
     # -------------------------------------------------------------------------
     @testset "R oracle (base lm, R 4.5.0)" begin
         # White w/ cross: lm(I(e^2) ~ x1+x2+I(x1^2)+I(x2^2)+I(x1*x2)); nR2, df=5
-        w = white_test(m; cross_terms = true)
+        w = test_white(m; cross_terms = true)
         @test w.df == 5
         @test isapprox(w.statistic, 34.5047242749; atol = 1e-4)
         @test isapprox(w.pvalue, 0.0000018889; atol = 1e-8)
 
         # White no cross: lm(I(e^2) ~ x1+x2+I(x1^2)+I(x2^2)); nR2, df=4
-        wn = white_test(m; cross_terms = false)
+        wn = test_white(m; cross_terms = false)
         @test wn.df == 4
         @test isapprox(wn.statistic, 26.8654212671; atol = 1e-4)
         @test isapprox(wn.pvalue, 0.0000211639; atol = 1e-8)
 
         # BP Koenker (studentized): lm(I(e^2) ~ x1+x2); nR2, df=2
         # == lmtest::bptest(m, studentize=TRUE)
-        bp = breusch_pagan_test(m; studentized = true)
+        bp = test_breusch_pagan(m; studentized = true)
         @test bp.df == 2
         @test isapprox(bp.statistic, 4.9787264064; atol = 1e-4)
         @test isapprox(bp.pvalue, 0.0829627802; atol = 1e-7)
 
         # BP original: 0.5*ESS from lm(e^2/sigma2 ~ x1+x2); df=2
-        bp0 = breusch_pagan_test(m; studentized = false)
+        bp0 = test_breusch_pagan(m; studentized = false)
         @test bp0.df == 2
         @test isapprox(bp0.statistic, 14.7454547128; atol = 1e-4)
         @test isapprox(bp0.pvalue, 0.0006281526; atol = 1e-7)
 
         # Glejser: F-test of lm(abs(e) ~ x1+x2); F(2,197)
-        g = glejser_test(m)
+        g = test_glejser(m)
         @test g.df == (2, 197)
         @test isapprox(g.statistic, 2.3840768340; atol = 1e-4)
         @test isapprox(g.pvalue, 0.0948287919; atol = 1e-6)
 
         # Harvey: lm(log(e^2) ~ x1+x2); nR2, df=2
-        h = harvey_test(m)
+        h = test_harvey(m)
         @test h.df == 2
         @test isapprox(h.statistic, 3.3420887286; atol = 1e-4)
         @test isapprox(h.pvalue, 0.1880505697; atol = 1e-6)
 
         # Breusch-Godfrey lags=2: lm(e ~ x1+x2+lag1+lag2), zero-padded; nR2 df=2
         # F-form: restricted lm(e~x1+x2) vs unrestricted; F(2,195)
-        bg = breusch_godfrey_test(m; lags = 2)
+        bg = test_breusch_godfrey(m; lags = 2)
         @test bg.df == 2
         @test isapprox(bg.statistic, 1.2121248188; atol = 1e-4)
         @test isapprox(bg.pvalue, 0.5454945801; atol = 1e-6)
@@ -94,7 +94,7 @@ end
 
         # RESET powers 2:4: lm(y ~ x1+x2+yhat^2+yhat^3+yhat^4); F(3,194)
         # == lmtest::resettest(m, power=2:4, type="fitted")
-        rs = reset_test(m; powers = 2:4)
+        rs = test_reset(m; powers = 2:4)
         @test rs.df == (3, 194)
         @test isapprox(rs.statistic, 0.3563047032; atol = 1e-4)
         @test isapprox(rs.pvalue, 0.7846299763; atol = 1e-6)
@@ -114,7 +114,7 @@ end
         ew = resid .^ 2 .- Aw * bw
         d = (resid .^ 2) .- mean(resid .^ 2)
         r2w = 1 - dot(ew, ew) / dot(d, d)
-        w = white_test(m; cross_terms = true)
+        w = test_white(m; cross_terms = true)
         @test isapprox(w.statistic, n * r2w; atol = 1e-8)
         @test isapprox(w.aux_r2, r2w; atol = 1e-10)
         @test w.df == size(Aw, 2) - 1        # aux regressors excluding constant
@@ -124,7 +124,7 @@ end
         bb = Ab \ (resid .^ 2)
         eb = resid .^ 2 .- Ab * bb
         r2b = 1 - dot(eb, eb) / dot(d, d)
-        bp = breusch_pagan_test(m; studentized = true)
+        bp = test_breusch_pagan(m; studentized = true)
         @test isapprox(bp.statistic, n * r2b; atol = 1e-8)
         @test bp.df == 2
 
@@ -134,14 +134,14 @@ end
         el = lg .- Ab * bl
         dl = lg .- mean(lg)
         r2h = 1 - dot(el, el) / dot(dl, dl)
-        h = harvey_test(m)
+        h = test_harvey(m)
         @test isapprox(h.statistic, n * r2h; atol = 1e-7)
         @test h.df == 2
 
         # BG df == lags; RESET df1 == length(powers).
-        @test breusch_godfrey_test(m; lags = 3).df == 3
-        @test reset_test(m; powers = 2:5).df[1] == 4
-        @test reset_test(m; powers = [2, 3]).df[1] == 2
+        @test test_breusch_godfrey(m; lags = 3).df == 3
+        @test test_reset(m; powers = 2:5).df[1] == 4
+        @test test_reset(m; powers = [2, 3]).df[1] == 2
     end
 
     @testset "chi-square vs F relationship (het aux F)" begin
@@ -161,15 +161,15 @@ end
     end
 
     # -------------------------------------------------------------------------
-    # 3. DISPATCH GUARD: panel breusch_pagan_test still works and coexists.
+    # 3. DISPATCH GUARD: test_breusch_pagan (RegModel) vs test_breusch_pagan_lm (PanelRegModel).
     # -------------------------------------------------------------------------
-    @testset "breusch_pagan_test dispatch (RegModel vs PanelRegModel)" begin
+    @testset "test_breusch_pagan vs test_breusch_pagan_lm" begin
         # RegModel method returns a RegDiagnosticResult (het test).
-        r = breusch_pagan_test(m)
+        r = test_breusch_pagan(m)
         @test r isa RegDiagnosticResult
         @test startswith(r.test_name, "Breusch-Pagan")
 
-        # Panel method still returns a PanelTestResult (RE LM test) — unshadowed.
+        # Panel method returns a PanelTestResult (RE LM test) under test_breusch_pagan_lm.
         rng = Xoshiro(7)
         Ng, Tp = 20, 6
         n = Ng * Tp
@@ -180,11 +180,10 @@ end
         yp = 1.0 .+ 0.5 .* xp .+ alpha[gid] .+ 0.3 .* randn(rng, n)
         df = DataFrame(id = gid, t = tid, y = yp, x = xp)
         pd = xtset(df, :id, :t)
-        re = estimate_xtreg(pd, :y, [:x]; model = :re)
-        pr = breusch_pagan_test(re)
+        re = estimate_panel_reg(pd, :y, [:x]; model = :re)
+        pr = test_breusch_pagan_lm(re)
         @test pr isa MacroEconometricModels.PanelTestResult
         @test startswith(pr.test_name, "Breusch-Pagan")
-        # Two distinct methods on the same generic.
         @test !(pr isa RegDiagnosticResult)
     end
 
@@ -201,10 +200,10 @@ end
             yc = 0.5 .+ 1.0 .* xa .- 0.5 .* xb .+ randn(rng, n)   # homoskedastic iid
             Xc = hcat(ones(n), xa, xb)
             mc = estimate_reg(yc, Xc)
-            white_test(mc).pvalue < 0.05 && (rej_white += 1)
-            breusch_pagan_test(mc).pvalue < 0.05 && (rej_bp += 1)
-            breusch_godfrey_test(mc; lags = 1).pvalue < 0.05 && (rej_bg += 1)
-            reset_test(mc).pvalue < 0.05 && (rej_reset += 1)
+            test_white(mc).pvalue < 0.05 && (rej_white += 1)
+            test_breusch_pagan(mc).pvalue < 0.05 && (rej_bp += 1)
+            test_breusch_godfrey(mc; lags = 1).pvalue < 0.05 && (rej_bg += 1)
+            test_reset(mc).pvalue < 0.05 && (rej_reset += 1)
         end
         # Nominal 5% — loose bands for MC noise.
         @test 0.01 < rej_white / reps < 0.12
@@ -227,10 +226,10 @@ end
             yc = 1.0 .+ xa .+ u
             Xc = hcat(ones(n), xa)
             mc = estimate_reg(yc, Xc)
-            white_test(mc).pvalue < 0.05 && (rej_white += 1)
-            breusch_pagan_test(mc).pvalue < 0.05 && (rej_bp += 1)
-            glejser_test(mc).pvalue < 0.05 && (rej_glej += 1)
-            harvey_test(mc).pvalue < 0.05 && (rej_harv += 1)
+            test_white(mc).pvalue < 0.05 && (rej_white += 1)
+            test_breusch_pagan(mc).pvalue < 0.05 && (rej_bp += 1)
+            test_glejser(mc).pvalue < 0.05 && (rej_glej += 1)
+            test_harvey(mc).pvalue < 0.05 && (rej_harv += 1)
 
             # Serially correlated errors (AR(1), rho=0.7) for BG power.
             e = zeros(n); e[1] = randn(rng)
@@ -239,7 +238,7 @@ end
             end
             ys = 1.0 .+ xa .+ e
             ms = estimate_reg(ys, Xc)
-            breusch_godfrey_test(ms; lags = 1).pvalue < 0.05 && (rej_bg += 1)
+            test_breusch_godfrey(ms; lags = 1).pvalue < 0.05 && (rej_bg += 1)
         end
         @test rej_white / reps > 0.7
         @test rej_bp / reps > 0.7
@@ -252,32 +251,32 @@ end
     # 5. Display / refs / raw-data methods / guards.
     # -------------------------------------------------------------------------
     @testset "display, refs, raw methods" begin
-        w = white_test(m)
+        w = test_white(m)
         io = IOBuffer(); show(io, w); s = String(take!(io))
         @test occursin("White test", s)
         @test occursin("H0", s) || occursin("Homoskedasticity", s)
         @test occursin("Conclusion", s)
 
-        bg = breusch_godfrey_test(m; lags = 2)
+        bg = test_breusch_godfrey(m; lags = 2)
         io = IOBuffer(); show(io, bg); s = String(take!(io))
         @test occursin("Breusch-Godfrey", s)
         @test occursin("F statistic", s)      # F-form row rendered
 
         rstr = sprint(io -> refs(io, w))
         @test occursin("White", rstr)
-        @test occursin("Breusch", sprint(io -> refs(io, breusch_pagan_test(m))))
-        @test occursin("Ramsey", sprint(io -> refs(io, reset_test(m))))
+        @test occursin("Breusch", sprint(io -> refs(io, test_breusch_pagan(m))))
+        @test occursin("Ramsey", sprint(io -> refs(io, test_reset(m))))
         @test occursin("Godfrey", sprint(io -> refs(io, bg)))
 
         # Raw-data (resid, X) methods agree with model methods.
-        wr = white_test(m.residuals, X)
+        wr = test_white(m.residuals, X)
         @test isapprox(wr.statistic, w.statistic; atol = 1e-10)
-        br = breusch_pagan_test(m.residuals, X)
-        @test isapprox(br.statistic, breusch_pagan_test(m).statistic; atol = 1e-10)
+        br = test_breusch_pagan(m.residuals, X)
+        @test isapprox(br.statistic, test_breusch_pagan(m).statistic; atol = 1e-10)
 
         # Guards.
-        @test_throws ArgumentError breusch_godfrey_test(m; lags = 0)
-        @test_throws ArgumentError reset_test(m; powers = 1:3)
+        @test_throws ArgumentError test_breusch_godfrey(m; lags = 0)
+        @test_throws ArgumentError test_reset(m; powers = 1:3)
     end
 
     # -------------------------------------------------------------------------
@@ -291,7 +290,7 @@ end
         yc = 1.0 .+ 0.5 .* d .+ xc .+ randn(rng, n)
         Xc = hcat(ones(n), d, xc)
         mc = estimate_reg(yc, Xc)
-        w = white_test(mc; cross_terms = true)
+        w = test_white(mc; cross_terms = true)
         # Full cross design would be d,xc,d²,xc²,d·xc = 5 terms, but d²==d is
         # dropped -> df reduced. Statistic finite and valid.
         # T159: kept — the ≥ 0 + df + pvalue pins below guard the White test.

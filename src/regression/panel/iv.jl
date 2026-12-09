@@ -779,29 +779,29 @@ function _estimate_hausman_taylor(pd::PanelData{T}, y::Vector{T},
 end
 
 # =============================================================================
-# Main API: estimate_xtiv
+# Main API: estimate_panel_iv
 # =============================================================================
 
 """
-    estimate_xtiv(pd::PanelData{T}, depvar::Symbol, exog::Vector{Symbol}, endog::Vector{Symbol};
-                  instruments::Vector{Symbol}, model::Symbol=:fe, cov_type::Symbol=:cluster,
-                  time_invariant_exog::Vector{Symbol}=Symbol[],
-                  time_invariant_endog::Vector{Symbol}=Symbol[]) -> PanelIVModel{T}
+    estimate_panel_iv(pd::PanelData{T}, depvar, exog, endog, instruments=Symbol[];
+                      model::Symbol=:fe, cov_type::Symbol=:cluster,
+                      time_invariant_exog=Symbol[],
+                      time_invariant_endog=Symbol[]) -> PanelIVModel{T}
 
 Estimate a panel instrumental-variables regression model.
 
 # Arguments
-- `pd::PanelData{T}` — panel data container (created via `xtset`)
-- `depvar::Symbol` — dependent variable name
-- `exog::Vector{Symbol}` — exogenous regressors (time-varying for Hausman-Taylor)
-- `endog::Vector{Symbol}` — endogenous regressors (time-varying for Hausman-Taylor)
+- `pd::PanelData{T}` — panel data container (created via `PanelData` or `xtset`)
+- `depvar` — dependent variable name (`Symbol` or `AbstractString`)
+- `exog` — exogenous regressors (time-varying for Hausman-Taylor)
+- `endog` — endogenous regressors (time-varying for Hausman-Taylor)
+- `instruments` — excluded instruments (default `Symbol[]` for Hausman-Taylor)
 
 # Keyword Arguments
-- `instruments::Vector{Symbol}` — excluded instruments
 - `model::Symbol` — `:fe` (FE-IV), `:re` (EC2SLS), `:fd` (FD-IV), `:hausman_taylor`
 - `cov_type::Symbol` — `:ols`, `:cluster` (default)
-- `time_invariant_exog::Vector{Symbol}` — time-invariant exogenous (Hausman-Taylor only)
-- `time_invariant_endog::Vector{Symbol}` — time-invariant endogenous (Hausman-Taylor only)
+- `time_invariant_exog` — time-invariant exogenous (Hausman-Taylor only)
+- `time_invariant_endog` — time-invariant endogenous (Hausman-Taylor only)
 
 # Returns
 `PanelIVModel{T}` with estimated coefficients, first-stage F, and Sargan test.
@@ -821,7 +821,7 @@ df = DataFrame(id=repeat(1:50, inner=20), t=repeat(1:20, 50),
 df.x_endog = 0.5 .* df.z .+ randn(1000)
 df.y = repeat(randn(50), inner=20) .+ 1.5 .* df.x .+ 2.0 .* df.x_endog .+ randn(1000)
 pd = xtset(df, :id, :t)
-m = estimate_xtiv(pd, :y, [:x], [:x_endog]; instruments=[:z])
+m = estimate_panel_iv(pd, :y, [:x], [:x_endog], [:z])
 ```
 
 # References
@@ -829,13 +829,19 @@ m = estimate_xtiv(pd, :y, [:x], [:x_endog]; instruments=[:z])
 - Hausman, J. A. & Taylor, W. E. (1981). *Econometrica* 49(6), 1377-1398.
 - Baltagi, B. H. (1981). *Econometrica* 49(4), 1049-1054. (EC2SLS)
 """
-function estimate_xtiv(pd::PanelData{T}, depvar::Symbol, exog::Vector{Symbol},
-                       endog::Vector{Symbol};
-                       instruments::Vector{Symbol}=Symbol[],
-                       model::Symbol=:fe,
-                       cov_type::Symbol=:cluster,
-                       time_invariant_exog::Vector{Symbol}=Symbol[],
-                       time_invariant_endog::Vector{Symbol}=Symbol[]) where {T<:AbstractFloat}
+function estimate_panel_iv(pd::PanelData{T}, depvar::Union{Symbol,AbstractString},
+                           exog::AbstractVector, endog::AbstractVector,
+                           instruments::AbstractVector=Symbol[];
+                           model::Symbol=:fe,
+                           cov_type::Symbol=:cluster,
+                           time_invariant_exog::AbstractVector=Symbol[],
+                           time_invariant_endog::AbstractVector=Symbol[]) where {T<:AbstractFloat}
+    dep_sym = Symbol(depvar)
+    exog_syms = Symbol[Symbol(v) for v in exog]
+    endog_syms = Symbol[Symbol(v) for v in endog]
+    inst_syms = Symbol[Symbol(v) for v in instruments]
+    ti_exog_syms = Symbol[Symbol(v) for v in time_invariant_exog]
+    ti_endog_syms = Symbol[Symbol(v) for v in time_invariant_endog]
 
     model in (:fe, :re, :fd, :hausman_taylor) ||
         throw(ArgumentError("model must be :fe, :re, :fd, or :hausman_taylor; got :$model"))
@@ -850,52 +856,52 @@ function estimate_xtiv(pd::PanelData{T}, depvar::Symbol, exog::Vector{Symbol},
     end
 
     if model == :hausman_taylor
-        needed_cols = Int[_resolve_col(depvar)]
-        for list in (exog, endog, time_invariant_exog, time_invariant_endog), v in list
+        needed_cols = Int[_resolve_col(dep_sym)]
+        for list in (exog_syms, endog_syms, ti_exog_syms, ti_endog_syms), v in list
             push!(needed_cols, _resolve_col(v))
         end
-        pd, _ = _panel_listwise_filter(pd, unique(needed_cols); caller="estimate_xtiv")
+        pd, _ = _panel_listwise_filter(pd, unique(needed_cols); caller="estimate_panel_iv")
         n = pd.T_obs
         groups = pd.group_id
         time_ids = pd.time_id
         unique_groups = sort(unique(groups))
         N = length(unique_groups)
-        y = pd.data[:, _resolve_col(depvar)]
-        X_tv_exog = length(exog) > 0 ? hcat([pd.data[:, _resolve_col(v)] for v in exog]...) : zeros(T, n, 0)
-        X_tv_endog = length(endog) > 0 ? hcat([pd.data[:, _resolve_col(v)] for v in endog]...) : zeros(T, n, 0)
-        X_ti_exog = length(time_invariant_exog) > 0 ? hcat([pd.data[:, _resolve_col(v)] for v in time_invariant_exog]...) : zeros(T, n, 0)
-        X_ti_endog = length(time_invariant_endog) > 0 ? hcat([pd.data[:, _resolve_col(v)] for v in time_invariant_endog]...) : zeros(T, n, 0)
+        y = pd.data[:, _resolve_col(dep_sym)]
+        X_tv_exog = length(exog_syms) > 0 ? hcat([pd.data[:, _resolve_col(v)] for v in exog_syms]...) : zeros(T, n, 0)
+        X_tv_endog = length(endog_syms) > 0 ? hcat([pd.data[:, _resolve_col(v)] for v in endog_syms]...) : zeros(T, n, 0)
+        X_ti_exog = length(ti_exog_syms) > 0 ? hcat([pd.data[:, _resolve_col(v)] for v in ti_exog_syms]...) : zeros(T, n, 0)
+        X_ti_endog = length(ti_endog_syms) > 0 ? hcat([pd.data[:, _resolve_col(v)] for v in ti_endog_syms]...) : zeros(T, n, 0)
 
         res = _estimate_hausman_taylor(pd, y, X_tv_exog, X_tv_endog,
                                        X_ti_exog, X_ti_endog,
                                        groups, time_ids, unique_groups,
-                                       N, n, exog, endog,
-                                       time_invariant_exog, time_invariant_endog,
-                                       cov_type; depvar_name=string(depvar))
+                                       N, n, exog_syms, endog_syms,
+                                       ti_exog_syms, ti_endog_syms,
+                                       cov_type; depvar_name=string(dep_sym))
         _warn_weak_panel_iv(res.first_stage_f, model)
         return res
     end
 
     # Standard IV models: need instruments
-    isempty(instruments) && throw(ArgumentError("instruments must be non-empty for IV estimation"))
-    isempty(endog) && throw(ArgumentError("endog must be non-empty for IV estimation"))
+    isempty(inst_syms) && throw(ArgumentError("instruments must be non-empty for IV estimation"))
+    isempty(endog_syms) && throw(ArgumentError("endog must be non-empty for IV estimation"))
 
-    needed_cols = Int[_resolve_col(depvar)]
-    for list in (exog, endog, instruments), v in list
+    needed_cols = Int[_resolve_col(dep_sym)]
+    for list in (exog_syms, endog_syms, inst_syms), v in list
         push!(needed_cols, _resolve_col(v))
     end
-    pd, _ = _panel_listwise_filter(pd, unique(needed_cols); caller="estimate_xtiv")
+    pd, _ = _panel_listwise_filter(pd, unique(needed_cols); caller="estimate_panel_iv")
 
-    y = pd.data[:, _resolve_col(depvar)]
+    y = pd.data[:, _resolve_col(dep_sym)]
     n = length(y)
     groups = pd.group_id
     time_ids = pd.time_id
     unique_groups = sort(unique(groups))
     N = length(unique_groups)
 
-    X_exog = length(exog) > 0 ? hcat([pd.data[:, _resolve_col(v)] for v in exog]...) : zeros(T, n, 0)
-    X_endog = hcat([pd.data[:, _resolve_col(v)] for v in endog]...)
-    Z_excl = hcat([pd.data[:, _resolve_col(v)] for v in instruments]...)
+    X_exog = length(exog_syms) > 0 ? hcat([pd.data[:, _resolve_col(v)] for v in exog_syms]...) : zeros(T, n, 0)
+    X_endog = hcat([pd.data[:, _resolve_col(v)] for v in endog_syms]...)
+    Z_excl = hcat([pd.data[:, _resolve_col(v)] for v in inst_syms]...)
 
     # Order condition
     size(Z_excl, 2) + size(X_exog, 2) >= size(X_exog, 2) + size(X_endog, 2) ||
@@ -904,15 +910,15 @@ function estimate_xtiv(pd::PanelData{T}, depvar::Symbol, exog::Vector{Symbol},
     res = if model == :fe
         _estimate_fe_iv(pd, y, X_exog, X_endog, Z_excl,
                         groups, time_ids, unique_groups, N, n,
-                        exog, endog, instruments, cov_type; depvar_name=string(depvar))
+                        exog_syms, endog_syms, inst_syms, cov_type; depvar_name=string(dep_sym))
     elseif model == :fd
         _estimate_fd_iv(pd, y, X_exog, X_endog, Z_excl,
                         groups, time_ids, unique_groups, N, n,
-                        exog, endog, instruments, cov_type; depvar_name=string(depvar))
+                        exog_syms, endog_syms, inst_syms, cov_type; depvar_name=string(dep_sym))
     else
         _estimate_re_iv(pd, y, X_exog, X_endog, Z_excl,
                         groups, time_ids, unique_groups, N, n,
-                        exog, endog, instruments, cov_type; depvar_name=string(depvar))
+                        exog_syms, endog_syms, inst_syms, cov_type; depvar_name=string(dep_sym))
     end
     _warn_weak_panel_iv(res.first_stage_f, model)
     return res

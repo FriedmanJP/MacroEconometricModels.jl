@@ -13,7 +13,7 @@ Diagnostic tests for ARCH/GARCH effects.
 # =============================================================================
 
 """
-    arch_lm_test(y_or_model, q=5)
+    test_arch_lm(y_or_model, q=5)
 
 ARCH-LM test for conditional heteroskedasticity (Engle 1982).
 
@@ -31,11 +31,11 @@ Named tuple `(statistic, pvalue, q)`.
 
 # Example
 ```julia
-result = arch_lm_test(randn(500), 5)
+result = test_arch_lm(randn(500), 5)
 println("p-value: ", result.pvalue)
 ```
 """
-function arch_lm_test(y::AbstractVector{T}, q::Int=5) where {T<:AbstractFloat}
+function test_arch_lm(y::AbstractVector{T}, q::Int=5) where {T<:AbstractFloat}
     q < 1 && throw(ArgumentError("Number of lags q must be ≥ 1"))
     n = length(y)
     n < q + 2 && throw(ArgumentError("Need at least q+2 observations"))
@@ -44,7 +44,7 @@ function arch_lm_test(y::AbstractVector{T}, q::Int=5) where {T<:AbstractFloat}
     _arch_lm_core(eps_sq, q)
 end
 
-function arch_lm_test(m::AbstractVolatilityModel, q::Int=5)
+function test_arch_lm(m::AbstractVolatilityModel, q::Int=5)
     _arch_lm_core(m.standardized_residuals .^ 2, q)
 end
 
@@ -86,52 +86,52 @@ function _arch_lm_core(eps_sq::Vector{T}, q::Int) where {T}
     (statistic=statistic, pvalue=pvalue, q=q)
 end
 
-arch_lm_test(y::AbstractVector, q::Int=5) = arch_lm_test(Float64.(y), q)
+test_arch_lm(y::AbstractVector, q::Int=5) = test_arch_lm(Float64.(y), q)
 
 # =============================================================================
 # Ljung-Box Test on Squared Residuals
 # =============================================================================
 
 """
-    ljung_box_squared(z_or_model, K=10)
+    test_ljung_box_squared(z_or_model; lags::Int=10)
 
 Ljung-Box test on squared (standardized) residuals.
 
 H₀: No serial correlation in z²ₜ
 H₁: Serial correlation present in z²ₜ
 
-Test statistic: Q = n(n+2) Σₖ ρ̂²ₖ/(n-k), distributed χ²(K).
+Test statistic: Q = n(n+2) Σₖ ρ̂²ₖ/(n-k), distributed χ²(lags).
 
 # Arguments
 - `z_or_model`: Standardized residuals vector or AbstractVolatilityModel
-- `K`: Number of lags (default 10)
+- `lags`: Number of lags (default 10)
 
 # Returns
-Named tuple `(statistic, pvalue, K)`.
+Named tuple `(statistic, pvalue, lags)`.
 """
-function ljung_box_squared(z::AbstractVector{T}, K::Int=10) where {T<:AbstractFloat}
-    K < 1 && throw(ArgumentError("Number of lags K must be ≥ 1"))
+function test_ljung_box_squared(z::AbstractVector{T}; lags::Int=10) where {T<:AbstractFloat}
+    lags < 1 && throw(ArgumentError("Number of lags must be ≥ 1, got $lags"))
     n = length(z)
-    n < K + 2 && throw(ArgumentError("Need at least K+2 observations"))
+    n < lags + 2 && throw(ArgumentError("Need at least lags+2 observations"))
 
     z_sq = z .^ 2
     z_sq_centered = z_sq .- mean(z_sq)
     gamma0 = sum(abs2, z_sq_centered) / n
 
     Q = zero(T)
-    for k in 1:K
+    for k in 1:lags
         rho_k = sum(z_sq_centered[1:n-k] .* z_sq_centered[k+1:n]) / (n * gamma0)
         Q += rho_k^2 / (n - k)
     end
     Q *= T(n) * T(n + 2)
 
-    pvalue = one(T) - cdf(Chisq(K), Q)
+    pvalue = one(T) - cdf(Chisq(lags), Q)
 
-    (statistic=Q, pvalue=pvalue, K=K)
+    (statistic=Q, pvalue=pvalue, lags=lags)
 end
 
-function ljung_box_squared(m::AbstractVolatilityModel, K::Int=10)
-    ljung_box_squared(m.standardized_residuals, K)
+function test_ljung_box_squared(m::AbstractVolatilityModel; lags::Int=10)
+    test_ljung_box_squared(m.standardized_residuals; lags=lags)
 end
 
-ljung_box_squared(z::AbstractVector, K::Int=10) = ljung_box_squared(Float64.(z), K)
+test_ljung_box_squared(z::AbstractVector; lags::Int=10) = test_ljung_box_squared(Float64.(z); lags=lags)

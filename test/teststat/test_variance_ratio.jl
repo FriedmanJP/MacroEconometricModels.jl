@@ -76,7 +76,7 @@ _pop_vr(ρ::Function, q::Int) = 1 + 2 * sum((1 - k / q) * ρ(k) for k in 1:(q-1)
     @testset "hand-recomputation matches module (independent)" begin
         rng = Xoshiro(4242)
         y = cumsum(0.3 .+ randn(rng, 250))          # drifting level series
-        r = variance_ratio_test(y; q=[2, 3, 5, 10])
+        r = test_variance_ratio(y; q=[2, 3, 5, 10])
         @test r.nobs == length(y)
         for (i, q) in enumerate(r.q)
             ref = _ref_vr(y, q)
@@ -95,7 +95,7 @@ _pop_vr(ρ::Function, q::Int) = 1 + 2 * sum((1 - k / q) * ρ(k) for k in 1:(q-1)
     @testset "random walk: VR(q)≈1, no rejection" begin
         rng = Xoshiro(12345)
         y = cumsum(randn(rng, 6000))                # T ≥ 5000 random walk
-        r = variance_ratio_test(y; q=[2, 4, 8, 16])
+        r = test_variance_ratio(y; q=[2, 4, 8, 16])
         for v in r.vr
             @test abs(v - 1) < 0.08                 # loose band
         end
@@ -117,7 +117,7 @@ _pop_vr(ρ::Function, q::Int) = 1 + 2 * sum((1 - k / q) * ρ(k) for k in 1:(q-1)
         for t in 2:T
             z[t] = 0.5 * z[t-1] + randn(rng)
         end
-        r = variance_ratio_test(z; q=[2, 4, 8, 16])
+        r = test_variance_ratio(z; q=[2, 4, 8, 16])
         @test any(abs.(r.z_star) .> 3)              # strong per-q rejection
         @test r.cd_star_pvalue < 0.01               # joint robust test rejects
         # a stationary (mean-reverting) level pushes VR below 1
@@ -137,7 +137,7 @@ _pop_vr(ρ::Function, q::Int) = 1 + 2 * sum((1 - k / q) * ρ(k) for k in 1:(q-1)
             x[t] = φ * x[t-1] + randn(rng)
         end
         y = cumsum(x)                               # level series fed to the test
-        r = variance_ratio_test(y; q=[2, 4, 8])
+        r = test_variance_ratio(y; q=[2, 4, 8])
         ρ(k) = φ^k
         for (i, q) in enumerate(r.q)
             pop = _pop_vr(ρ, q)                      # CLM (1997) eq. 2.4.19
@@ -154,7 +154,7 @@ _pop_vr(ρ::Function, q::Int) = 1 + 2 * sum((1 - k / q) * ρ(k) for k in 1:(q-1)
         rng = Xoshiro(77)
         y = cumsum(randn(rng, 800))
         qv = [2, 4, 8, 16]
-        r = variance_ratio_test(y; q=qv)
+        r = test_variance_ratio(y; q=qv)
         m = length(qv)
         # homoskedastic branch
         cd = r.cd_stat
@@ -178,14 +178,14 @@ _pop_vr(ρ::Function, q::Int) = 1 + 2 * sum((1 - k / q) * ρ(k) for k in 1:(q-1)
     @testset "per-q asymptotic p-values (two-sided normal)" begin
         rng = Xoshiro(31)
         y = cumsum(randn(rng, 600))
-        r = variance_ratio_test(y; q=[2, 4, 8])
+        r = test_variance_ratio(y; q=[2, 4, 8])
         for i in eachindex(r.q)
             @test r.z_pvalue[i] ≈ 2 * ccdf(Normal(), abs(r.z[i])) atol = 1e-12
             @test r.z_star_pvalue[i] ≈ 2 * ccdf(Normal(), abs(r.z_star[i])) atol = 1e-12
         end
         # primary pvalue() is the robust Chow-Denning by default
         @test MEM.StatsAPI.pvalue(r) == r.cd_star_pvalue
-        r_homo = variance_ratio_test(y; q=[2, 4, 8], robust=false)
+        r_homo = test_variance_ratio(y; q=[2, 4, 8], robust=false)
         @test MEM.StatsAPI.pvalue(r_homo) == r_homo.cd_pvalue
         @test MEM.StatsAPI.nobs(r) == length(y)
         @test MEM.StatsAPI.dof(r) == length(r.q)
@@ -203,7 +203,7 @@ _pop_vr(ρ::Function, q::Int) = 1 + 2 * sum((1 - k / q) * ρ(k) for k in 1:(q-1)
             x[t] = 0.35 * x[t-1] + randn(rng)
         end
         y = cumsum(x)
-        r = variance_ratio_test(y; q=[2, 4, 8], method=:wright)
+        r = test_variance_ratio(y; q=[2, 4, 8], method=:wright)
         @test r.wright
         @test length(r.R1) == 3 && length(r.R2) == 3 && length(r.S1) == 3
         @test all(0 .< r.R1_pvalue .<= 1)
@@ -222,12 +222,12 @@ _pop_vr(ρ::Function, q::Int) = 1 + 2 * sum((1 - k / q) * ρ(k) for k in 1:(q-1)
         @test length(MEM._WRIGHT_NULL_CACHE) <= MEM._WRIGHT_CACHE_CAP
 
         # Re-running the whole test is reproducible (deterministic seeds)
-        r_again = variance_ratio_test(y; q=[2, 4, 8], method=:wright)
+        r_again = test_variance_ratio(y; q=[2, 4, 8], method=:wright)
         @test r_again.R1_pvalue == r.R1_pvalue
         @test r_again.S1_pvalue == r.S1_pvalue
 
         # default method omits Wright stats
-        r_lm = variance_ratio_test(y; q=[2, 4, 8])
+        r_lm = test_variance_ratio(y; q=[2, 4, 8])
         @test !r_lm.wright
         @test isempty(r_lm.R1)
     end
@@ -237,7 +237,7 @@ _pop_vr(ρ::Function, q::Int) = 1 + 2 * sum((1 - k / q) * ρ(k) for k in 1:(q-1)
     @testset "Wright null calibration on a random walk" begin
         rng = Xoshiro(8)
         y = cumsum(randn(rng, 1500))
-        r = variance_ratio_test(y; q=[2, 4], method=:wright)
+        r = test_variance_ratio(y; q=[2, 4], method=:wright)
         @test all(r.R1_pvalue .> 0.05)
         @test all(r.S1_pvalue .> 0.05)
     end
@@ -248,8 +248,8 @@ _pop_vr(ρ::Function, q::Int) = 1 + 2 * sum((1 - k / q) * ρ(k) for k in 1:(q-1)
     @testset "Kim wild bootstrap p-values (reproducible)" begin
         rng = Xoshiro(61)
         y = cumsum(randn(rng, 500))
-        r1 = variance_ratio_test(y; q=[2, 4, 8], bootstrap=299, seed=2024)
-        r2 = variance_ratio_test(y; q=[2, 4, 8], bootstrap=299, seed=2024)
+        r1 = test_variance_ratio(y; q=[2, 4, 8], n_boot=299, seed=2024)
+        r2 = test_variance_ratio(y; q=[2, 4, 8], n_boot=299, seed=2024)
         @test r1.bootstrap == 299
         @test length(r1.z_star_boot_pvalue) == 3
         @test all(0 .< r1.z_star_boot_pvalue .<= 1)
@@ -258,16 +258,16 @@ _pop_vr(ρ::Function, q::Int) = 1 + 2 * sum((1 - k / q) * ρ(k) for k in 1:(q-1)
         @test r1.z_star_boot_pvalue == r2.z_star_boot_pvalue
         @test r1.cd_boot_pvalue == r2.cd_boot_pvalue
         # different seed ⇒ generally different p-values
-        r3 = variance_ratio_test(y; q=[2, 4, 8], bootstrap=299, seed=7)
+        r3 = test_variance_ratio(y; q=[2, 4, 8], n_boot=299, seed=7)
         @test r3.cd_boot_pvalue != r1.cd_boot_pvalue
         # normal weights also run
-        rn = variance_ratio_test(y; q=[2, 4], bootstrap=199, boot_weights=:normal, seed=1)
+        rn = test_variance_ratio(y; q=[2, 4], n_boot=199, boot_weights=:normal, seed=1)
         @test 0 < rn.cd_boot_pvalue <= 1
 
         # Power: AR(1) level ⇒ wild-bootstrap Chow-Denning rejects
         rng = Xoshiro(3)
         z = zeros(2000); for t in 2:2000; z[t] = 0.5 * z[t-1] + randn(rng); end
-        rar = variance_ratio_test(z; q=[2, 4, 8, 16], bootstrap=299, seed=11)
+        rar = test_variance_ratio(z; q=[2, 4, 8, 16], n_boot=299, seed=11)
         @test rar.cd_boot_pvalue < 0.05
     end
 
@@ -276,14 +276,14 @@ _pop_vr(ρ::Function, q::Int) = 1 + 2 * sum((1 - k / q) * ρ(k) for k in 1:(q-1)
     # ------------------------------------------------------------------------
     @testset "argument validation" begin
         y = cumsum(randn(Xoshiro(1), 100))
-        @test_throws ArgumentError variance_ratio_test(y; q=[1, 2])          # q ≥ 2
-        @test_throws ArgumentError variance_ratio_test(y; q=[2, 200])        # q < N
-        @test_throws ArgumentError variance_ratio_test(y; method=:bogus)
-        @test_throws ArgumentError variance_ratio_test(y; boot_weights=:x)
-        @test_throws ArgumentError variance_ratio_test(y; bootstrap=-1)
-        @test_throws ArgumentError variance_ratio_test([1.0, 2.0])           # too few obs
+        @test_throws ArgumentError test_variance_ratio(y; q=[1, 2])          # q ≥ 2
+        @test_throws ArgumentError test_variance_ratio(y; q=[2, 200])        # q < N
+        @test_throws ArgumentError test_variance_ratio(y; method=:bogus)
+        @test_throws ArgumentError test_variance_ratio(y; boot_weights=:x)
+        @test_throws ArgumentError test_variance_ratio(y; n_boot=-1)
+        @test_throws ArgumentError test_variance_ratio([1.0, 2.0])           # too few obs
         # accepts integer / range inputs and non-Float vectors
-        r = variance_ratio_test(collect(1:120) .+ 0.0; q=2:2:8)
+        r = test_variance_ratio(collect(1:120) .+ 0.0; q=2:2:8)
         @test r.q == [2, 4, 6, 8]
     end
 
@@ -293,7 +293,7 @@ _pop_vr(ρ::Function, q::Int) = 1 + 2 * sum((1 - k / q) * ρ(k) for k in 1:(q-1)
     @testset "show / report / refs render" begin
         rng = Xoshiro(2)
         y = cumsum(randn(rng, 400))
-        r = variance_ratio_test(y; q=[2, 4, 8], method=:wright, bootstrap=99)
+        r = test_variance_ratio(y; q=[2, 4, 8], method=:wright, n_boot=99)
         s = sprint(show, r)
         @test occursin("Variance-Ratio", s)
         @test occursin("Chow-Denning", s)

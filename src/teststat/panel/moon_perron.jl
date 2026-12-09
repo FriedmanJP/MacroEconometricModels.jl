@@ -49,7 +49,7 @@ result.pvalue_b  # p-value for t_b^* statistic
 # References
 - Moon, H. R., & Perron, B. (2004). Journal of Econometrics, 122(1), 81-126.
 """
-function moon_perron_test(X::AbstractMatrix{T};
+function test_moon_perron(X::AbstractMatrix{T};
                           r::Union{Int,Symbol}=:auto) where {T<:AbstractFloat}
     T_obs, N = size(X)
 
@@ -159,12 +159,12 @@ function moon_perron_test(X::AbstractMatrix{T};
 end
 
 # Float64 fallback
-moon_perron_test(X::AbstractMatrix; kwargs...) = moon_perron_test(Float64.(X); kwargs...)
+test_moon_perron(X::AbstractMatrix; kwargs...) = test_moon_perron(Float64.(X); kwargs...)
 
 # PanelData dispatch
-function moon_perron_test(pd::PanelData; kwargs...)
+function test_moon_perron(pd::PanelData; kwargs...)
     X = _panel_to_matrix(pd)
-    moon_perron_test(X; kwargs...)
+    test_moon_perron(X; kwargs...)
 end
 
 # =============================================================================
@@ -244,42 +244,42 @@ function _build_panel_unit_root_summary(X::AbstractMatrix; r::Union{Int,Symbol}=
     llc = nothing; ips = nothing; breit = nothing; fish = nothing; had = nothing
     errors = String[]
     try
-        panic = panic_test(X; r=r, method=:pooled)
+        panic = test_panic(X; r=r, method=:pooled)
     catch e
         push!(errors, "PANIC test failed: " * sprint(showerror, e))
     end
     try
-        cips = pesaran_cips_test(X; lags=lags, deterministic=:constant)
+        cips = test_pesaran_cips(X; lags=lags, trend=:constant)
     catch e
         push!(errors, "Pesaran CIPS test failed: " * sprint(showerror, e))
     end
     try
-        mp = moon_perron_test(X; r=r)
+        mp = test_moon_perron(X; r=r)
     catch e
         push!(errors, "Moon-Perron test failed: " * sprint(showerror, e))
     end
     try
-        llc = llc_test(X; lags=lags, deterministic=:constant)
+        llc = test_llc(X; lags=lags, trend=:constant)
     catch e
         push!(errors, "Levin-Lin-Chu test failed: " * sprint(showerror, e))
     end
     try
-        ips = ips_test(X; lags=lags, deterministic=:constant)
+        ips = test_ips(X; lags=lags, trend=:constant)
     catch e
         push!(errors, "Im-Pesaran-Shin test failed: " * sprint(showerror, e))
     end
     try
-        breit = breitung_panel_test(X; deterministic=:constant)
+        breit = test_breitung(X; trend=:constant)
     catch e
         push!(errors, "Breitung test failed: " * sprint(showerror, e))
     end
     try
-        fish = fisher_panel_test(X; base=:adf, combine=:mw, lags=lags, deterministic=:constant)
+        fish = test_fisher_panel(X; base=:adf, combine=:mw, lags=lags, trend=:constant)
     catch e
         push!(errors, "Fisher test failed: " * sprint(showerror, e))
     end
     try
-        had = hadri_test(X; deterministic=:constant)
+        had = test_hadri(X; trend=:constant)
     catch e
         push!(errors, "Hadri test failed: " * sprint(showerror, e))
     end

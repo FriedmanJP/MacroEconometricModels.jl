@@ -258,7 +258,7 @@ using DataFrames, Statistics
 
         for test_type in (:supwald, :suplr, :suplm, :expwald, :explr, :explm,
                           :meanwald, :meanlr, :meanlm)
-            result = andrews_test(y, X; test=test_type, trimming=0.15)
+            result = test_andrews(y, X; test=test_type, trimming=0.15)
             @test result isa AndrewsResult{Float64}
             @test result.test_type == test_type
             @test result.statistic >= 0 || result.test_type in (:explr, :explm, :expwald)
@@ -275,7 +275,7 @@ using DataFrames, Statistics
         rng = Random.Xoshiro(6666)
         y_int = round.(Int, randn(rng, 100) .* 10)
         X_int = round.(Int, hcat(ones(100), randn(rng, 100)) .* 10)
-        result = andrews_test(y_int, X_int; test=:supwald)
+        result = test_andrews(y_int, X_int; test=:supwald)
         @test result isa AndrewsResult{Float64}
     end
 
@@ -286,26 +286,26 @@ using DataFrames, Statistics
         y = X * [1.0, 2.0] + randn(rng, T_obs) * 0.3
         y[76:end] .+= X[76:end, 2] .* 5.0  # large break at t=75
 
-        result = andrews_test(y, X; test=:supwald)
+        result = test_andrews(y, X; test=:supwald)
         @test result.pvalue < 0.10
 
-        result_lr = andrews_test(y, X; test=:suplr)
+        result_lr = test_andrews(y, X; test=:suplr)
         @test result_lr.pvalue < 0.10
     end
 
     @testset "Andrews test: error handling" begin
         # Invalid test type
-        @test_throws ArgumentError andrews_test(randn(Random.Xoshiro(1453), 100), ones(100, 1); test=:invalid)
+        @test_throws ArgumentError test_andrews(randn(Random.Xoshiro(1453), 100), ones(100, 1); test=:invalid)
 
         # Dimension mismatch
-        @test_throws ArgumentError andrews_test(randn(Random.Xoshiro(1454), 100), ones(50, 1))
+        @test_throws ArgumentError test_andrews(randn(Random.Xoshiro(1454), 100), ones(50, 1))
 
         # Too short series
-        @test_throws ArgumentError andrews_test(randn(Random.Xoshiro(1455), 10), ones(10, 1))
+        @test_throws ArgumentError test_andrews(randn(Random.Xoshiro(1455), 10), ones(10, 1))
 
         # Invalid trimming
-        @test_throws ArgumentError andrews_test(randn(Random.Xoshiro(1456), 100), ones(100, 1); trimming=0.6)
-        @test_throws ArgumentError andrews_test(randn(Random.Xoshiro(1457), 100), ones(100, 1); trimming=-0.1)
+        @test_throws ArgumentError test_andrews(randn(Random.Xoshiro(1456), 100), ones(100, 1); trimming=0.6)
+        @test_throws ArgumentError test_andrews(randn(Random.Xoshiro(1457), 100), ones(100, 1); trimming=-0.1)
     end
 
     @testset "Andrews show method: reject and fail-to-reject" begin
@@ -316,7 +316,7 @@ using DataFrames, Statistics
         # Strong break: should reject
         y_break = X * [1.0, 2.0] + randn(rng, T_obs) * 0.3
         y_break[76:end] .+= X[76:end, 2] .* 5.0
-        result_rej = andrews_test(y_break, X; test=:supwald)
+        result_rej = test_andrews(y_break, X; test=:supwald)
         io = IOBuffer()
         show(io, result_rej)
         s = String(take!(io))
@@ -327,7 +327,7 @@ using DataFrames, Statistics
 
         # No break: should fail to reject
         y_stable = X * [1.0, 2.0] + randn(Random.Xoshiro(9999), T_obs) * 2.0
-        result_norej = andrews_test(y_stable, X; test=:supwald)
+        result_norej = test_andrews(y_stable, X; test=:supwald)
         io2 = IOBuffer()
         show(io2, result_norej)
         s2 = String(take!(io2))
@@ -335,7 +335,7 @@ using DataFrames, Statistics
 
         # Show different test types
         for tt in (:suplr, :explr, :meanlm)
-            r = andrews_test(y_stable, X; test=tt)
+            r = test_andrews(y_stable, X; test=tt)
             io3 = IOBuffer()
             show(io3, r)
             s3 = String(take!(io3))
@@ -418,10 +418,10 @@ using DataFrames, Statistics
     #                    internal p-value functions, show
     # =========================================================================
 
-    @testset "factor_break_test: breitung_eickmeier" begin
+    @testset "test_factor_break: breitung_eickmeier" begin
         rng = Random.Xoshiro(3001)
         X = randn(rng, 100, 25)
-        result = factor_break_test(X, 2; method=:breitung_eickmeier)
+        result = test_factor_break(X, 2; method=:breitung_eickmeier)
         @test result isa FactorBreakResult{Float64}
         @test result.method == :breitung_eickmeier
         @test result.n_factors == 2
@@ -429,67 +429,67 @@ using DataFrames, Statistics
         @test result.break_date isa Int
     end
 
-    @testset "factor_break_test: chen_dolado_gonzalo" begin
+    @testset "test_factor_break: chen_dolado_gonzalo" begin
         rng = Random.Xoshiro(3002)
         X = randn(rng, 100, 25)
         # Matrix-only dispatch (no r)
-        result = factor_break_test(X; method=:chen_dolado_gonzalo)
+        result = test_factor_break(X; method=:chen_dolado_gonzalo)
         @test result isa FactorBreakResult{Float64}
         @test result.method == :chen_dolado_gonzalo
 
         # With r provided (goes through the (X, r) method)
-        result2 = factor_break_test(X, 3; method=:chen_dolado_gonzalo)
+        result2 = test_factor_break(X, 3; method=:chen_dolado_gonzalo)
         @test result2 isa FactorBreakResult{Float64}
         @test result2.method == :chen_dolado_gonzalo
     end
 
-    @testset "factor_break_test: han_inoue" begin
+    @testset "test_factor_break: han_inoue" begin
         rng = Random.Xoshiro(3003)
         X = randn(rng, 100, 25)
-        result = factor_break_test(X, 2; method=:han_inoue)
+        result = test_factor_break(X, 2; method=:han_inoue)
         @test result isa FactorBreakResult{Float64}
         @test result.method == :han_inoue
         @test result.break_date isa Int
         @test 0.0 <= result.pvalue <= 1.0
     end
 
-    @testset "factor_break_test: FactorModel dispatch" begin
+    @testset "test_factor_break: FactorModel dispatch" begin
         rng = Random.Xoshiro(3004)
         X = randn(rng, 100, 20)
         fm = estimate_factors(X, 2)
 
         for method in (:breitung_eickmeier, :han_inoue)
-            result = factor_break_test(fm; method=method)
+            result = test_factor_break(fm; method=method)
             @test result isa FactorBreakResult{Float64}
             @test result.method == method
         end
     end
 
-    @testset "factor_break_test: Float64 fallback (with r)" begin
+    @testset "test_factor_break: Float64 fallback (with r)" begin
         X_int = round.(Int, randn(Random.Xoshiro(3005), 80, 20) .* 10)
-        result = factor_break_test(X_int, 2; method=:breitung_eickmeier)
+        result = test_factor_break(X_int, 2; method=:breitung_eickmeier)
         @test result isa FactorBreakResult{Float64}
     end
 
-    @testset "factor_break_test: Float64 fallback (no r)" begin
+    @testset "test_factor_break: Float64 fallback (no r)" begin
         X_int = round.(Int, randn(Random.Xoshiro(3006), 80, 20) .* 10)
-        result = factor_break_test(X_int; method=:chen_dolado_gonzalo)
+        result = test_factor_break(X_int; method=:chen_dolado_gonzalo)
         @test result isa FactorBreakResult{Float64}
     end
 
-    @testset "factor_break_test: matrix-only dispatch error for methods needing r" begin
+    @testset "test_factor_break: matrix-only dispatch error for methods needing r" begin
         X = randn(Random.Xoshiro(3007), 100, 20)
-        @test_throws ArgumentError factor_break_test(X; method=:breitung_eickmeier)
-        @test_throws ArgumentError factor_break_test(X; method=:han_inoue)
+        @test_throws ArgumentError test_factor_break(X; method=:breitung_eickmeier)
+        @test_throws ArgumentError test_factor_break(X; method=:han_inoue)
     end
 
-    @testset "factor_break_test: error handling" begin
+    @testset "test_factor_break: error handling" begin
         # Too short
-        @test_throws ArgumentError factor_break_test(randn(Random.Xoshiro(1458), 10, 5), 2)
+        @test_throws ArgumentError test_factor_break(randn(Random.Xoshiro(1458), 10, 5), 2)
         # Invalid method (with r)
-        @test_throws ArgumentError factor_break_test(randn(Random.Xoshiro(1459), 100, 20), 2; method=:invalid)
+        @test_throws ArgumentError test_factor_break(randn(Random.Xoshiro(1459), 100, 20), 2; method=:invalid)
         # Invalid method (no r)
-        @test_throws ArgumentError factor_break_test(randn(Random.Xoshiro(1460), 100, 20); method=:invalid)
+        @test_throws ArgumentError test_factor_break(randn(Random.Xoshiro(1460), 100, 20); method=:invalid)
     end
 
     @testset "_be_sup_lm_path / _be_null_pool / _be_pooled_pvalue" begin
@@ -578,12 +578,12 @@ using DataFrames, Statistics
         @test 1 <= r_sel <= 3
     end
 
-    @testset "factor_break_test show: all 3 conclusion branches" begin
+    @testset "test_factor_break show: all 3 conclusion branches" begin
         rng = Random.Xoshiro(3011)
         X = randn(rng, 100, 25)
 
         # Show with break_date (breitung_eickmeier)
-        result_be = factor_break_test(X, 2; method=:breitung_eickmeier)
+        result_be = test_factor_break(X, 2; method=:breitung_eickmeier)
         io = IOBuffer()
         show(io, result_be)
         s = String(take!(io))
@@ -592,14 +592,14 @@ using DataFrames, Statistics
         @test occursin("Break date", s) || occursin("Fail to reject", s)
 
         # Show with chen_dolado_gonzalo
-        result_cdg = factor_break_test(X; method=:chen_dolado_gonzalo)
+        result_cdg = test_factor_break(X; method=:chen_dolado_gonzalo)
         io2 = IOBuffer()
         show(io2, result_cdg)
         s2 = String(take!(io2))
         @test occursin("Chen-Dolado-Gonzalo", s2)
 
         # Show with han_inoue — pooled tests list the largest per-series statistics (#606)
-        result_hi = factor_break_test(X, 2; method=:han_inoue)
+        result_hi = test_factor_break(X, 2; method=:han_inoue)
         io3 = IOBuffer()
         show(io3, result_hi)
         s3 = String(take!(io3))
@@ -631,29 +631,29 @@ using DataFrames, Statistics
     # moon_perron.jl — Float64 fallback, PanelData dispatch, show branches
     # =========================================================================
 
-    @testset "moon_perron_test: basic with different r values" begin
+    @testset "test_moon_perron: basic with different r values" begin
         rng = Random.Xoshiro(4001)
         X = randn(rng, 80, 15)
 
-        result1 = moon_perron_test(X; r=1)
+        result1 = test_moon_perron(X; r=1)
         @test result1 isa MoonPerronResult{Float64}
         @test result1.n_factors == 1
 
-        result2 = moon_perron_test(X; r=2)
+        result2 = test_moon_perron(X; r=2)
         @test result2.n_factors == 2
 
         # Auto factor selection
-        result_auto = moon_perron_test(X; r=:auto)
+        result_auto = test_moon_perron(X; r=:auto)
         @test result_auto.n_factors >= 1
     end
 
-    @testset "moon_perron_test: Float64 fallback" begin
+    @testset "test_moon_perron: Float64 fallback" begin
         X_int = round.(Int, randn(Random.Xoshiro(4002), 80, 15) .* 10)
-        result = moon_perron_test(X_int; r=1)
+        result = test_moon_perron(X_int; r=1)
         @test result isa MoonPerronResult{Float64}
     end
 
-    @testset "moon_perron_test: PanelData dispatch" begin
+    @testset "test_moon_perron: PanelData dispatch" begin
         rng = Random.Xoshiro(4003)
         df = DataFrame(
             group = repeat(1:10, inner=30),
@@ -661,25 +661,25 @@ using DataFrames, Statistics
             y = randn(rng, 300)
         )
         pd = xtset(df, :group, :time)
-        result = moon_perron_test(pd; r=1)
+        result = test_moon_perron(pd; r=1)
         @test result isa MoonPerronResult{Float64}
         @test result.n_units == 10
     end
 
-    @testset "moon_perron_test: error handling" begin
+    @testset "test_moon_perron: error handling" begin
         # Too short time dimension
-        @test_throws ArgumentError moon_perron_test(randn(Random.Xoshiro(1461), 5, 3); r=1)
+        @test_throws ArgumentError test_moon_perron(randn(Random.Xoshiro(1461), 5, 3); r=1)
         # r < 1
-        @test_throws ArgumentError moon_perron_test(randn(Random.Xoshiro(1462), 80, 15); r=0)
+        @test_throws ArgumentError test_moon_perron(randn(Random.Xoshiro(1462), 80, 15); r=0)
         # r too large
-        @test_throws ArgumentError moon_perron_test(randn(Random.Xoshiro(1463), 80, 15); r=100)
+        @test_throws ArgumentError test_moon_perron(randn(Random.Xoshiro(1463), 80, 15); r=100)
     end
 
-    @testset "moon_perron_test show: all 3 conclusion branches" begin
+    @testset "test_moon_perron show: all 3 conclusion branches" begin
         # Branch 1: both reject (stationary panel data)
         rng = Random.Xoshiro(4010)
         X_stat = randn(rng, 100, 20)  # stationary → both should reject
-        result_both = moon_perron_test(X_stat; r=1)
+        result_both = test_moon_perron(X_stat; r=1)
         io = IOBuffer()
         show(io, result_both)
         s = String(take!(io))
@@ -706,7 +706,7 @@ using DataFrames, Statistics
     # panic.jl — Float64 fallback, _panel_to_matrix, show, method=:individual
     # =========================================================================
 
-    @testset "panic_test: pooled and individual methods" begin
+    @testset "test_panic: pooled and individual methods" begin
         rng = Random.Xoshiro(5001)
         # Create data with a common factor
         T_obs, N = 80, 15
@@ -715,7 +715,7 @@ using DataFrames, Statistics
         e = randn(rng, T_obs, N)
         X = F * Lambda' + e
 
-        result_p = panic_test(X; r=1, method=:pooled)
+        result_p = test_panic(X; r=1, method=:pooled)
         @test result_p isa PANICResult{Float64}
         @test result_p.method == :pooled
         @test result_p.n_factors == 1
@@ -724,26 +724,26 @@ using DataFrames, Statistics
         @test length(result_p.individual_stats) == N
         @test 0.0 <= result_p.pooled_pvalue <= 1.0
 
-        result_i = panic_test(X; r=1, method=:individual)
+        result_i = test_panic(X; r=1, method=:individual)
         @test result_i.method == :individual
         @test length(result_i.individual_pvalues) == N
     end
 
-    @testset "panic_test: auto factor selection" begin
+    @testset "test_panic: auto factor selection" begin
         rng = Random.Xoshiro(5002)
         X = randn(rng, 80, 15)
-        result = panic_test(X; r=:auto, method=:pooled)
+        result = test_panic(X; r=:auto, method=:pooled)
         @test result isa PANICResult{Float64}
         @test result.n_factors >= 1
     end
 
-    @testset "panic_test: Float64 fallback" begin
+    @testset "test_panic: Float64 fallback" begin
         X_int = round.(Int, randn(Random.Xoshiro(5003), 80, 15) .* 10)
-        result = panic_test(X_int; r=1)
+        result = test_panic(X_int; r=1)
         @test result isa PANICResult{Float64}
     end
 
-    @testset "panic_test: PanelData dispatch" begin
+    @testset "test_panic: PanelData dispatch" begin
         rng = Random.Xoshiro(5004)
         df = DataFrame(
             group = repeat(1:8, inner=25),
@@ -751,28 +751,28 @@ using DataFrames, Statistics
             y = randn(rng, 200)
         )
         pd = xtset(df, :group, :time)
-        result = panic_test(pd; r=1)
+        result = test_panic(pd; r=1)
         @test result isa PANICResult{Float64}
         @test result.n_units == 8
     end
 
-    @testset "panic_test: error handling" begin
+    @testset "test_panic: error handling" begin
         # Too short
-        @test_throws ArgumentError panic_test(randn(Random.Xoshiro(1465), 5, 3); r=1)
+        @test_throws ArgumentError test_panic(randn(Random.Xoshiro(1465), 5, 3); r=1)
         # Invalid method
-        @test_throws ArgumentError panic_test(randn(Random.Xoshiro(1466), 80, 15); r=1, method=:invalid)
+        @test_throws ArgumentError test_panic(randn(Random.Xoshiro(1466), 80, 15); r=1, method=:invalid)
         # r < 1
-        @test_throws ArgumentError panic_test(randn(Random.Xoshiro(1467), 80, 15); r=0)
+        @test_throws ArgumentError test_panic(randn(Random.Xoshiro(1467), 80, 15); r=0)
         # r too large
-        @test_throws ArgumentError panic_test(randn(Random.Xoshiro(1468), 80, 15); r=100)
+        @test_throws ArgumentError test_panic(randn(Random.Xoshiro(1468), 80, 15); r=100)
     end
 
-    @testset "panic_test show: reject and fail-to-reject" begin
+    @testset "test_panic show: reject and fail-to-reject" begin
         rng = Random.Xoshiro(5010)
 
         # Stationary panel → should reject H0
         X_stat = randn(rng, 100, 20)
-        result_rej = panic_test(X_stat; r=1, method=:pooled)
+        result_rej = test_panic(X_stat; r=1, method=:pooled)
         io = IOBuffer()
         show(io, result_rej)
         s = String(take!(io))
@@ -783,21 +783,21 @@ using DataFrames, Statistics
 
         # Unit root panel → should fail to reject
         X_ur = cumsum(randn(Random.Xoshiro(5011), 100, 20), dims=1)
-        result_norej = panic_test(X_ur; r=1, method=:pooled)
+        result_norej = test_panic(X_ur; r=1, method=:pooled)
         io2 = IOBuffer()
         show(io2, result_norej)
         s2 = String(take!(io2))
         @test occursin("PANIC", s2)
 
         # Individual method show
-        result_ind = panic_test(X_stat; r=1, method=:individual)
+        result_ind = test_panic(X_stat; r=1, method=:individual)
         io3 = IOBuffer()
         show(io3, result_ind)
         s3 = String(take!(io3))
         @test occursin("Individual", s3)
 
         # Multiple factors show
-        result_multi = panic_test(X_stat; r=3, method=:pooled)
+        result_multi = test_panic(X_stat; r=3, method=:pooled)
         io4 = IOBuffer()
         show(io4, result_multi)
         s4 = String(take!(io4))
@@ -839,12 +839,12 @@ using DataFrames, Statistics
     #                    _nearest_val, show
     # =========================================================================
 
-    @testset "pesaran_cips_test: all deterministic variants" begin
+    @testset "test_pesaran_cips: all deterministic variants" begin
         rng = Random.Xoshiro(6001)
         X = randn(rng, 60, 15)
 
         for det in (:none, :constant, :trend)
-            result = pesaran_cips_test(X; lags=1, deterministic=det)
+            result = test_pesaran_cips(X; lags=1, trend=det)
             @test result isa PesaranCIPSResult{Float64}
             @test result.deterministic == det
             @test result.lags == 1
@@ -856,22 +856,22 @@ using DataFrames, Statistics
         end
     end
 
-    @testset "pesaran_cips_test: auto lags" begin
+    @testset "test_pesaran_cips: auto lags" begin
         rng = Random.Xoshiro(6002)
         X = randn(rng, 60, 15)
-        result = pesaran_cips_test(X; lags=:auto, deterministic=:constant)
+        result = test_pesaran_cips(X; lags=:auto, trend=:constant)
         @test result isa PesaranCIPSResult{Float64}
         expected_lags = max(1, floor(Int, 60^(1/3)))
         @test result.lags == expected_lags
     end
 
-    @testset "pesaran_cips_test: Float64 fallback" begin
+    @testset "test_pesaran_cips: Float64 fallback" begin
         X_int = round.(Int, randn(Random.Xoshiro(6003), 60, 15) .* 10)
-        result = pesaran_cips_test(X_int; lags=1)
+        result = test_pesaran_cips(X_int; lags=1)
         @test result isa PesaranCIPSResult{Float64}
     end
 
-    @testset "pesaran_cips_test: PanelData dispatch" begin
+    @testset "test_pesaran_cips: PanelData dispatch" begin
         rng = Random.Xoshiro(6004)
         df = DataFrame(
             group = repeat(1:10, inner=30),
@@ -879,16 +879,16 @@ using DataFrames, Statistics
             y = randn(rng, 300)
         )
         pd = xtset(df, :group, :time)
-        result = pesaran_cips_test(pd; lags=1, deterministic=:constant)
+        result = test_pesaran_cips(pd; lags=1, trend=:constant)
         @test result isa PesaranCIPSResult{Float64}
         @test result.n_units == 10
     end
 
-    @testset "pesaran_cips_test: error handling" begin
+    @testset "test_pesaran_cips: error handling" begin
         # Too short
-        @test_throws ArgumentError pesaran_cips_test(randn(Random.Xoshiro(1469), 5, 3); lags=1)
+        @test_throws ArgumentError test_pesaran_cips(randn(Random.Xoshiro(1469), 5, 3); lags=1)
         # Invalid deterministic
-        @test_throws ArgumentError pesaran_cips_test(randn(Random.Xoshiro(1470), 50, 10); deterministic=:invalid)
+        @test_throws ArgumentError test_pesaran_cips(randn(Random.Xoshiro(1470), 50, 10); trend=:invalid)
     end
 
     @testset "_nearest_val" begin
@@ -947,12 +947,12 @@ using DataFrames, Statistics
         @test pval_nn == 0.001
     end
 
-    @testset "pesaran_cips_test show" begin
+    @testset "test_pesaran_cips show" begin
         rng = Random.Xoshiro(6010)
 
         # Stationary panel → should reject
         X_stat = randn(rng, 60, 15)
-        result = pesaran_cips_test(X_stat; lags=1, deterministic=:constant)
+        result = test_pesaran_cips(X_stat; lags=1, trend=:constant)
         io = IOBuffer()
         show(io, result)
         s = String(take!(io))
@@ -962,14 +962,14 @@ using DataFrames, Statistics
         @test occursin("Constant", s)
 
         # With :trend
-        result_trend = pesaran_cips_test(X_stat; lags=1, deterministic=:trend)
+        result_trend = test_pesaran_cips(X_stat; lags=1, trend=:trend)
         io2 = IOBuffer()
         show(io2, result_trend)
         s2 = String(take!(io2))
         @test occursin("Constant + Trend", s2) || occursin("Trend", s2)
 
         # With :none
-        result_none = pesaran_cips_test(X_stat; lags=1, deterministic=:none)
+        result_none = test_pesaran_cips(X_stat; lags=1, trend=:none)
         io3 = IOBuffer()
         show(io3, result_none)
         s3 = String(take!(io3))
@@ -977,7 +977,7 @@ using DataFrames, Statistics
 
         # Unit root panel → fail to reject
         X_ur = cumsum(randn(Random.Xoshiro(6011), 60, 15), dims=1)
-        result_ur = pesaran_cips_test(X_ur; lags=1, deterministic=:constant)
+        result_ur = test_pesaran_cips(X_ur; lags=1, trend=:constant)
         io4 = IOBuffer()
         show(io4, result_ur)
         s4 = String(take!(io4))

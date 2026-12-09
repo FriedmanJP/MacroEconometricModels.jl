@@ -105,7 +105,7 @@ end
         yh = ifelse.(d .== 1, ystar, NaN)
         Xh = hcat(ones(n), x)
         Zh = hcat(ones(n), z, x)
-        m = estimate_heckman(yh, Xh, d, Zh; method=:twostep,
+        m = estimate_heckman(yh, Xh, d, Zh; method=:two_step,
                              outcome_names=["const", "x"],
                              select_names=["const", "z", "x"])
         @test _from_serializable_is_generic(HeckmanModel)
@@ -154,14 +154,14 @@ end
         @test predict(mp2, Xc) == predict(mp, Xc)
         @test _deep_equal(marginal_effects(mp), marginal_effects(mp2))
 
-        mnb = estimate_nbreg(d[:, 2], Xc; varnames=vn_c)
+        mnb = estimate_negbin(d[:, 2], Xc; varnames=vn_c)
         @test _from_serializable_is_generic(NegBinModel)
         mnb2 = _assert_roundtrip(mnb)
         _assert_consumers(mnb, mnb2)
         _assert_statsapi(mnb, mnb2)
         @test predict(mnb2, Xc) == predict(mnb, Xc)
 
-        dt = dispersion_test(mp)
+        dt = test_dispersion(mp)
         @test _from_serializable_is_generic(DispersionTest)
         payload = _MEM._to_serializable(dt)
         @test payload["nb2"] isa AbstractDict
@@ -303,26 +303,26 @@ end
         inf2 = _assert_roundtrip(inf)
         _assert_consumers(inf, inf2)
 
-        st = cusum_test(ols)
+        st = test_cusum(ols)
         @test _from_serializable_is_generic(StabilityResult)
         @test st.first_crossing === nothing || st.first_crossing isa Int
         st2 = _assert_roundtrip(st)
         _assert_consumers(st, st2)
 
-        w = white_test(ols)
+        w = test_white(ols)
         @test _from_serializable_is_generic(RegDiagnosticResult)
         @test w.df isa Int
         @test w.f_stat === nothing
         w2 = _assert_roundtrip(w)
         _assert_consumers(w, w2)
 
-        rs = reset_test(ols)
+        rs = test_reset(ols)
         @test rs.df isa Tuple
         rs2 = _assert_roundtrip(rs)
         _assert_consumers(rs, rs2)
         @test rs2.df isa NTuple{2,Int}
 
-        bg = breusch_godfrey_test(ols; lags=1)
+        bg = test_breusch_godfrey(ols; lags=1)
         bg2 = _assert_roundtrip(bg)
         _assert_consumers(bg, bg2)
         @test bg2.f_df isa NTuple{2,Int}
@@ -339,7 +339,7 @@ end
         Xiv = hcat(ones(n), xen)
         Ziv = hcat(ones(n), z)
         iv = estimate_iv(yiv, Xiv, Ziv; endogenous=[2], varnames=["const", "x"], cov_type=:ols)
-        ar = anderson_rubin_test(iv, 1.0; cov_type=:ols)
+        ar = test_anderson_rubin(iv, 1.0; cov_type=:ols)
         @test _from_serializable_is_generic(AndersonRubinTest)
         ar2 = _assert_roundtrip(ar)
         _assert_consumers(ar, ar2)
@@ -395,16 +395,16 @@ end
         yp = alpha .+ 2.0 .* x1 .- 1.0 .* x2 .+ 0.3 .* randn(rng, n)
         df = DataFrame(id=ids, t=ts, x1=x1, x2=x2, y=yp)
         pd = xtset(df, :id, :t)
-        fe = estimate_xtreg(pd, :y, [:x1, :x2]; model=:fe)
-        re = estimate_xtreg(pd, :y, [:x1, :x2]; model=:re)
-        ht = hausman_test(fe, re)
+        fe = estimate_panel_reg(pd, :y, [:x1, :x2]; model=:fe)
+        re = estimate_panel_reg(pd, :y, [:x1, :x2]; model=:re)
+        ht = test_hausman(fe, re)
         @test _from_serializable_is_generic(PanelTestResult)
         @test ht.df isa Int
         ht2 = _assert_roundtrip(ht)
         _assert_consumers(ht, ht2)
         @test ht2.df isa Int
 
-        ft = f_test_fe(fe)
+        ft = test_fixed_effects(fe)
         @test ft.df isa Tuple
         ft2 = _assert_roundtrip(ft)
         _assert_consumers(ft, ft2)

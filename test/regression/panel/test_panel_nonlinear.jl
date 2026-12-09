@@ -1,7 +1,7 @@
 using Test, MacroEconometricModels, DataFrames, Distributions, Random, Statistics, LinearAlgebra
 using StatsAPI: coef, vcov, predict, nobs, stderror, confint, loglikelihood, aic, bic, dof, islinear
 
-@testset "estimate_xtlogit -- pooled" begin
+@testset "estimate_panel_logit -- pooled" begin
     rng = Random.Xoshiro(1234)
     N_g = 50; T_p = 10; n = N_g * T_p
     ids = repeat(1:N_g, inner=T_p)
@@ -17,7 +17,7 @@ using StatsAPI: coef, vcov, predict, nobs, stderror, confint, loglikelihood, aic
     df = DataFrame(id=ids, t=ts, x1=x1, x2=x2, y=y)
     pd = xtset(df, :id, :t)
 
-    m = estimate_xtlogit(pd, :y, [:x1, :x2])
+    m = estimate_panel_logit(pd, :y, [:x1, :x2])
 
     @test m isa PanelLogitModel{Float64}
     @test m.method == :pooled
@@ -45,7 +45,7 @@ using StatsAPI: coef, vcov, predict, nobs, stderror, confint, loglikelihood, aic
     @test bic(m) > 0
 end
 
-@testset "estimate_xtlogit -- FE (conditional)" begin
+@testset "estimate_panel_logit -- FE (conditional)" begin
     rng = Random.Xoshiro(5678)
     N_g = 100; T_p = 10; n = N_g * T_p
     ids = repeat(1:N_g, inner=T_p)
@@ -62,7 +62,7 @@ end
     df = DataFrame(id=ids, t=ts, x1=x1, x2=x2, y=y)
     pd = xtset(df, :id, :t)
 
-    m = estimate_xtlogit(pd, :y, [:x1, :x2]; model=:fe)
+    m = estimate_panel_logit(pd, :y, [:x1, :x2]; model=:fe)
 
     @test m isa PanelLogitModel{Float64}
     @test m.method == :fe
@@ -116,8 +116,8 @@ end
     x1 = randn(rng, nn)
     alpha = repeat(randn(rng, N_g), inner=T_p)
     y = Float64.(rand(rng, nn) .< 1.0 ./ (1.0 .+ exp.(-(alpha .+ 0.7 .* x1))))
-    m1 = estimate_xtlogit(xtset(DataFrame(id=ids, t=ts, x1=x1, y=y), :id, :t), :y, [:x1]; model=:fe)
-    m2 = estimate_xtlogit(xtset(DataFrame(id=ids, t=ts, x1=50.0 .* x1, y=y), :id, :t), :y, [:x1]; model=:fe)
+    m1 = estimate_panel_logit(xtset(DataFrame(id=ids, t=ts, x1=x1, y=y), :id, :t), :y, [:x1]; model=:fe)
+    m2 = estimate_panel_logit(xtset(DataFrame(id=ids, t=ts, x1=50.0 .* x1, y=y), :id, :t), :y, [:x1]; model=:fe)
     # T159: kept — the scale-invariance + ll ≈ below guard rescaling.
     @test all(isfinite, coef(m2))
     @test isapprox(coef(m2)[1], coef(m1)[1] / 50.0; rtol=1e-4)
@@ -135,7 +135,7 @@ end
     x1 = randn(rng, nn); alpha = repeat(randn(rng, N) .* 1.0, inner=Tp)
     y = Float64.(rand(rng, nn) .< 1.0 ./ (1.0 .+ exp.(-(alpha .+ 0.7 .* x1))))
     pd = xtset(DataFrame(id=ids, t=ts, x1=x1, y=y), :id, :t)
-    m = estimate_xtlogit(pd, :y, [:x1]; model=:re)
+    m = estimate_panel_logit(pd, :y, [:x1]; model=:re)
     @test m.converged
     @test all(stderror(m) .> 0)
 
@@ -162,7 +162,7 @@ end
     @test abs(ll_fix12 - ll_ref) > 10 * abs(ll_agh12 - ll_ref)     # AGH substantially beats fixed GH
 
     # CRE analog: honest convergence, finite SEs, loglik recomputed at the optimum (not stale)
-    mc = estimate_xtlogit(pd, :y, [:x1]; model=:cre)
+    mc = estimate_panel_logit(pd, :y, [:x1]; model=:cre)
     @test mc.converged
     @test all(stderror(mc) .> 0)
     @test loglikelihood(mc) < 0  # T159: logit ll = Σ log p < 0 strictly (exact)
@@ -212,13 +212,13 @@ end
     dfd = dfd[.!isnan.(dfd.y) .& .!isnan.(dfd.dem), :]
     dfd.lngdppc = dfd.y ./ 100
     pd_ddcg = xtset(dfd, :country, :year)
-    m_re = estimate_xtlogit(pd_ddcg, :dem, [:lngdppc]; model=:re, tol=1e-12)
+    m_re = estimate_panel_logit(pd_ddcg, :dem, [:lngdppc]; model=:re, tol=1e-12)
     @test m_re.converged
     @test loglikelihood(m_re) < 0  # T159: logit ll = Σ log p < 0 strictly (exact)
     @test m_re.sigma_u > 0
 end
 
-@testset "estimate_xtlogit -- RE" begin
+@testset "estimate_panel_logit -- RE" begin
     rng = Random.Xoshiro(9012)
     N_g = 50; T_p = 10; n = N_g * T_p
     ids = repeat(1:N_g, inner=T_p)
@@ -234,7 +234,7 @@ end
     df = DataFrame(id=ids, t=ts, x1=x1, y=y)
     pd = xtset(df, :id, :t)
 
-    m = estimate_xtlogit(pd, :y, [:x1]; model=:re, max_iter=300)
+    m = estimate_panel_logit(pd, :y, [:x1]; model=:re, max_iter=300)
 
     @test m isa PanelLogitModel{Float64}
     @test m.method == :re
@@ -262,7 +262,7 @@ end
     @test m.n_groups == N_g
 end
 
-@testset "estimate_xtlogit -- CRE" begin
+@testset "estimate_panel_logit -- CRE" begin
     rng = Random.Xoshiro(3456)
     N_g = 50; T_p = 10; n = N_g * T_p
     ids = repeat(1:N_g, inner=T_p)
@@ -277,7 +277,7 @@ end
     df = DataFrame(id=ids, t=ts, x1=x1, y=y)
     pd = xtset(df, :id, :t)
 
-    m = estimate_xtlogit(pd, :y, [:x1]; model=:cre, max_iter=300)
+    m = estimate_panel_logit(pd, :y, [:x1]; model=:cre, max_iter=300)
 
     @test m isa PanelLogitModel{Float64}
     @test m.method == :cre
@@ -294,7 +294,7 @@ end
     @test m.sigma_u >= 0
 end
 
-@testset "estimate_xtprobit -- pooled" begin
+@testset "estimate_panel_probit -- pooled" begin
     rng = Random.Xoshiro(7890)
     N_g = 50; T_p = 10; n = N_g * T_p
     ids = repeat(1:N_g, inner=T_p)
@@ -310,7 +310,7 @@ end
     df = DataFrame(id=ids, t=ts, x1=x1, x2=x2, y=y)
     pd = xtset(df, :id, :t)
 
-    m = estimate_xtprobit(pd, :y, [:x1, :x2])
+    m = estimate_panel_probit(pd, :y, [:x1, :x2])
 
     @test m isa PanelProbitModel{Float64}
     @test m.method == :pooled
@@ -325,7 +325,7 @@ end
     @test all(se .> 0)
 end
 
-@testset "estimate_xtprobit -- RE" begin
+@testset "estimate_panel_probit -- RE" begin
     rng = Random.Xoshiro(1122)
     N_g = 50; T_p = 10; n = N_g * T_p
     ids = repeat(1:N_g, inner=T_p)
@@ -341,7 +341,7 @@ end
     df = DataFrame(id=ids, t=ts, x1=x1, y=y)
     pd = xtset(df, :id, :t)
 
-    m = estimate_xtprobit(pd, :y, [:x1]; model=:re, max_iter=300)
+    m = estimate_panel_probit(pd, :y, [:x1]; model=:re, max_iter=300)
 
     @test m isa PanelProbitModel{Float64}
     @test m.method == :re
@@ -360,7 +360,7 @@ end
     @test all(se .> 0)
 end
 
-@testset "estimate_xtprobit -- FE throws" begin
+@testset "estimate_panel_probit -- FE throws" begin
     rng = Random.Xoshiro(3344)
     N_g = 10; T_p = 5; n = N_g * T_p
     ids = repeat(1:N_g, inner=T_p)
@@ -370,7 +370,7 @@ end
     df = DataFrame(id=ids, t=ts, x1=x1, y=y)
     pd = xtset(df, :id, :t)
 
-    @test_throws ArgumentError estimate_xtprobit(pd, :y, [:x1]; model=:fe)
+    @test_throws ArgumentError estimate_panel_probit(pd, :y, [:x1]; model=:fe)
 end
 
 @testset "Panel nonlinear -- StatsAPI" begin
@@ -386,7 +386,7 @@ end
     df = DataFrame(id=ids, t=ts, x1=x1, y=y)
     pd = xtset(df, :id, :t)
 
-    m = estimate_xtlogit(pd, :y, [:x1])
+    m = estimate_panel_logit(pd, :y, [:x1])
 
     # StatsAPI interface
     @test length(coef(m)) == 2
@@ -424,7 +424,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, x2=x2, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtlogit(pd, :y, [:x1, :x2])
+        m = estimate_panel_logit(pd, :y, [:x1, :x2])
 
         me = marginal_effects(m)
         @test me isa MarginalEffects{Float64}
@@ -452,7 +452,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtlogit(pd, :y, [:x1]; model=:re, max_iter=300)
+        m = estimate_panel_logit(pd, :y, [:x1]; model=:re, max_iter=300)
 
         me = marginal_effects(m)
         @test me isa MarginalEffects{Float64}
@@ -479,7 +479,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, x2=x2, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtlogit(pd, :y, [:x1, :x2]; model=:fe)
+        m = estimate_panel_logit(pd, :y, [:x1, :x2]; model=:fe)
 
         me = marginal_effects(m)
         @test me isa MarginalEffects{Float64}
@@ -503,7 +503,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, x2=x2, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtprobit(pd, :y, [:x1, :x2])
+        m = estimate_panel_probit(pd, :y, [:x1, :x2])
 
         me = marginal_effects(m)
         @test me isa MarginalEffects{Float64}
@@ -528,7 +528,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtlogit(pd, :y, [:x1]; model=:cre, max_iter=300)
+        m = estimate_panel_logit(pd, :y, [:x1]; model=:cre, max_iter=300)
 
         me = marginal_effects(m)
         @test me isa MarginalEffects{Float64}
@@ -550,8 +550,8 @@ end
     df = DataFrame(id=ids, t=ts, x1=x1, y=y)
     pd = xtset(df, :id, :t)
 
-    m_logit = estimate_xtlogit(pd, :y, [:x1])
-    m_probit = estimate_xtprobit(pd, :y, [:x1])
+    m_logit = estimate_panel_logit(pd, :y, [:x1])
+    m_probit = estimate_panel_probit(pd, :y, [:x1])
 
     # show() should work without error
     io = IOBuffer()
@@ -581,7 +581,7 @@ end
     pd = xtset(df, :id, :t)
 
     err = try
-        estimate_xtprobit(pd, :y, [:x1]; model=:fe)
+        estimate_panel_probit(pd, :y, [:x1]; model=:fe)
         nothing
     catch e
         e
@@ -603,13 +603,13 @@ end
     alpha = repeat(randn(rng, N_g), inner=T_p)
     y = Float64.(rand(rng, n) .< 1 ./ (1 .+ exp.(-(0.9 .* x1 .+ alpha))))
     pd = xtset(DataFrame(id=ids, t=ts, x1=x1, y=y), :id, :t)
-    m = estimate_xtlogit(pd, :y, [:x1]; model=:fe)
+    m = estimate_panel_logit(pd, :y, [:x1]; model=:fe)
 
     # The conditional likelihood conditions the group level away, so shifting the
     # regressor within every group must leave BOTH the estimate and its SE alone.
     # The independent-Bernoulli Hessian used previously scaled with the level of x.
     pd_shift = xtset(DataFrame(id=ids, t=ts, x1=x1 .+ 8.0, y=y), :id, :t)
-    m_shift = estimate_xtlogit(pd_shift, :y, [:x1]; model=:fe)
+    m_shift = estimate_panel_logit(pd_shift, :y, [:x1]; model=:fe)
     @test isapprox(coef(m), coef(m_shift); atol=1e-6)
     @test isapprox(stderror(m), stderror(m_shift); rtol=1e-4)
 
@@ -621,7 +621,7 @@ end
     # Model-based SEs come from the conditional information; :cluster sandwiches it
     # with the per-group score meat, and the recorded cov_type is the one used.
     @test m.cov_type == :cluster                       # default
-    m_ml = estimate_xtlogit(pd, :y, [:x1]; model=:fe, cov_type=:ols)
+    m_ml = estimate_panel_logit(pd, :y, [:x1]; model=:fe, cov_type=:ols)
     @test m_ml.cov_type == :ols
     @test coef(m_ml) ≈ coef(m)
     @test stderror(m_ml)[1] > 0
@@ -642,14 +642,14 @@ end
     y = Float64.(rand(rng, n) .< 1 ./ (1 .+ exp.(-(0.8 .* x1 .+ alpha))))
     pd = xtset(DataFrame(id=ids, t=ts, x1=x1, y=y), :id, :t)
 
-    m_cl = estimate_xtlogit(pd, :y, [:x1]; model=:re, cov_type=:cluster)
-    m_ml = estimate_xtlogit(pd, :y, [:x1]; model=:re, cov_type=:ols)
+    m_cl = estimate_panel_logit(pd, :y, [:x1]; model=:re, cov_type=:cluster)
+    m_ml = estimate_panel_logit(pd, :y, [:x1]; model=:re, cov_type=:ols)
     # Correction is G/(G-1)·(n-1)/(n-k) with k = length([β; log σ_u]); it only
     # scales the meat, so the sandwich stays distinct from the pure information
     @test all(stderror(m_cl) .> 0)
     @test stderror(m_cl) != stderror(m_ml)
 
-    m_probit = estimate_xtprobit(pd, :y, [:x1]; model=:re, cov_type=:cluster)
+    m_probit = estimate_panel_probit(pd, :y, [:x1]; model=:re, cov_type=:cluster)
     @test all(stderror(m_probit) .> 0)
 end
 
@@ -687,7 +687,7 @@ end
     dfd = dfd[.!isnan.(dfd.y) .& .!isnan.(dfd.dem), :]
     dfd.lngdppc = dfd.y ./ 100
     pd2 = xtset(dfd, :country, :year)
-    m = estimate_xtlogit(pd2, :dem, [:lngdppc]; model=:re)
+    m = estimate_panel_logit(pd2, :dem, [:lngdppc]; model=:re)
     se = stderror(m)
     se_bound = 1 / sqrt(sum(abs2, dfd.lngdppc) / 4)
     @test m.converged
@@ -710,8 +710,8 @@ end
     pd = xtset(df, :id, :t)
 
     # Pooled logit (:cluster => Wald χ²) and (:ols => LR χ²)
-    m_log_cl = estimate_xtlogit(pd, :adopted, [:x1]; model=:pooled, cov_type=:cluster)
-    m_log_ols = estimate_xtlogit(pd, :adopted, [:x1]; model=:pooled, cov_type=:ols)
+    m_log_cl = estimate_panel_logit(pd, :adopted, [:x1]; model=:pooled, cov_type=:cluster)
+    m_log_ols = estimate_panel_logit(pd, :adopted, [:x1]; model=:pooled, cov_type=:ols)
     @test m_log_cl.depvar == "adopted"
     @test m_log_ols.depvar == "adopted"
 
@@ -740,7 +740,7 @@ end
     @test occursin("95% CI High", s_log_95)
 
     # Probit with custom depvar + conf_level forwarding + non-convergence warning banner
-    m_prob = estimate_xtprobit(pd, :adopted, [:x1]; model=:pooled, cov_type=:cluster)
+    m_prob = estimate_panel_probit(pd, :adopted, [:x1]; model=:pooled, cov_type=:cluster)
     @test m_prob.depvar == "adopted"
     io_pr = IOBuffer()
     report(io_pr, m_prob; conf_level=0.95)
@@ -753,14 +753,14 @@ end
     @test occursin("95% CI Low", s_pr_95)
 
     # Non-convergence banner warning + _yesno "No"
-    m_nc_log = @test_logs (:warn, r"did not converge") match_mode=:any estimate_xtlogit(
+    m_nc_log = @test_logs (:warn, r"did not converge") match_mode=:any estimate_panel_logit(
         pd, :adopted, [:x1]; model=:pooled, max_iter=1, tol=1e-15)
     @test !m_nc_log.converged
     s_nc_log = sprint(show, m_nc_log)
     @test occursin("Warning: Convergence not achieved", s_nc_log)
     @test occursin("No", s_nc_log)
 
-    m_nc_pr = @test_logs (:warn, r"did not converge") match_mode=:any estimate_xtprobit(
+    m_nc_pr = @test_logs (:warn, r"did not converge") match_mode=:any estimate_panel_probit(
         pd, :adopted, [:x1]; model=:pooled, max_iter=1, tol=1e-15)
     @test !m_nc_pr.converged
     s_nc_pr = sprint(show, m_nc_pr)

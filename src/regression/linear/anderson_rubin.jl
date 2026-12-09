@@ -45,7 +45,7 @@ Anderson-Rubin test of `H₀: β_endog = β₀`, valid under arbitrarily weak in
 - `cov_type::Symbol` — covariance used to weight the statistic
 - `endog_names::Vector{String}` — names of the endogenous regressors
 """
-struct AndersonRubinTest{T<:AbstractFloat}
+struct AndersonRubinTest{T<:AbstractFloat} <: StatsAPI.HypothesisTest
     beta0::Vector{T}
     statistic::T
     p_value::T
@@ -55,6 +55,8 @@ struct AndersonRubinTest{T<:AbstractFloat}
     cov_type::Symbol
     endog_names::Vector{String}
 end
+
+StatsAPI.pvalue(r::AndersonRubinTest) = r.p_value
 
 function Base.show(io::IO, t::AndersonRubinTest{T}) where {T}
     dist = t.distribution === :F ? "F($(t.df1), $(t.df2))" : "χ²($(t.df1))/$(t.df1)"
@@ -329,7 +331,7 @@ Wald test.
 # References
 - Anderson, T. W. & Rubin, H. (1949). *Annals of Mathematical Statistics*, 20(1), 46-63.
 """
-function anderson_rubin_test(model, beta0;
+function test_anderson_rubin(model, beta0;
                              cov_type::Union{Nothing,Symbol}=nothing,
                              clusters::Union{Nothing,AbstractVector}=nothing)
     y, X, Z, endog, model_cov, varnames = _ar_unpack(model)

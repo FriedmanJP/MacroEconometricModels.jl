@@ -36,12 +36,13 @@ result.pvalue > 0.05  # Should fail to reject H₀ (stationarity)
   the null hypothesis of stationarity against the alternative of a unit root.
   Journal of Econometrics, 54(1-3), 159-178.
 """
-function kpss_test(y::AbstractVector{T};
-                   regression::Symbol=:constant,
+function test_kpss(y::AbstractVector{T};
+                   trend::Symbol=:constant,
                    bandwidth::Union{Int,Symbol}=:auto) where {T<:AbstractFloat}
 
-    regression ∈ (:constant, :trend) ||
-        throw(ArgumentError("regression must be :constant or :trend"))
+    trend ∈ (:constant, :trend) ||
+        throw(ArgumentError("trend must be :constant or :trend; got :$trend"))
+    regression = trend
 
     n = length(y)
     n < 10 && throw(ArgumentError("Time series too short (n=$n), need at least 10 observations"))
@@ -78,4 +79,4 @@ function kpss_test(y::AbstractVector{T};
     KPSSResult(stat, pval, regression, cv, bw, n)
 end
 
-kpss_test(y::AbstractVector; kwargs...) = kpss_test(Float64.(y); kwargs...)
+test_kpss(y::AbstractVector; kwargs...) = test_kpss(Float64.(y); kwargs...)

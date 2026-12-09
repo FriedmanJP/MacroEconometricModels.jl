@@ -272,18 +272,19 @@ r.vr, r.cd_star_stat, r.cd_star_pvalue
 - Chow & Denning (1993), Journal of Econometrics 58(3).
 - Wright (2000), JBES 18(1); Kim (2006), Economics Letters 92(1).
 """
-function variance_ratio_test(y::AbstractVector;
+function test_variance_ratio(y::AbstractVector;
                              q=[2, 4, 8, 16], method::Symbol=:lomackinlay,
-                             bootstrap::Int=0, robust::Bool=true,
+                             n_boot::Int=0, robust::Bool=true,
                              boot_weights::Symbol=:rademacher,
                              seed::Union{Integer,Nothing}=nothing,
-                             rng::Union{Random.AbstractRNG,Nothing}=nothing)
-    eff_seed = seed !== nothing ? Int(seed) : (rng !== nothing ? Int(rand(rng, UInt32)) : 1234)
+                             rng::Random.AbstractRNG=Random.default_rng())
+    eff_rng = _resolve_repro_rng(rng, seed)
+    eff_seed = seed !== nothing ? Int(seed) : Int(rand(eff_rng, UInt32))
     method in (:lomackinlay, :wright) ||
         throw(ArgumentError("method must be :lomackinlay or :wright, got :$method"))
     boot_weights in (:rademacher, :normal) ||
         throw(ArgumentError("boot_weights must be :rademacher or :normal, got :$boot_weights"))
-    bootstrap >= 0 || throw(ArgumentError("bootstrap must be ≥ 0, got $bootstrap"))
+    n_boot >= 0 || throw(ArgumentError("n_boot must be ≥ 0, got $n_boot"))
     yv = float.(collect(y))
     T = eltype(yv)
     nlev = length(yv)
@@ -340,14 +341,14 @@ function variance_ratio_test(y::AbstractVector;
     # Kim (2006) wild bootstrap (optional).
     zstar_boot_p = T[]
     cd_boot_p = T(NaN)
-    if bootstrap > 0
-        zstar_boot_p, cd_boot_p = _kim_bootstrap(x, qvec, bootstrap, boot_weights, eff_seed)
+    if n_boot > 0
+        zstar_boot_p, cd_boot_p = _kim_bootstrap(x, qvec, n_boot, boot_weights, eff_seed)
     end
 
     return VarianceRatioResult{T}(qvec, vr, z, zstar, z_pvalue, zstar_pvalue,
                                   cd, cd_pvalue, cd_star, cd_star_pvalue,
                                   method, robust, do_wright,
                                   R1, R2, S1, R1p, R2p, S1p,
-                                  bootstrap, boot_weights, eff_seed,
+                                  n_boot, boot_weights, eff_seed,
                                   zstar_boot_p, cd_boot_p, nlev)
 end

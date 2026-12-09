@@ -175,7 +175,7 @@ end
             append!(xp, xx); append!(yp, 1.5 .* xx .+ randn(Xoshiro(200 + gg), 30))
         end
         dfCI.y = yp; dfCI.x = xp
-        _cover(estimate_xtcointreg(xtset(dfCI, :g, :t), :y, :x; method=:fmols))
+        _cover(estimate_panel_cointreg(xtset(dfCI, :g, :t), :y, :x; method=:fmols))
     end
 
     @testset "volatility" begin
@@ -399,9 +399,9 @@ end
             delete!(c["payload"], "boot_irf")
             @test_throws _MEM.SerializationError _MEM._reconstruct_from_container(c)
         end
-        _cover(estimate_xtreg(pdP, :y, [:x1, :x2]; model=:fe))
+        _cover(estimate_panel_reg(pdP, :y, [:x1, :x2]; model=:fe))
         # HDFE fit (T272, #371): carries a NamedTuple `hdfe` field
-        m_hdfe = estimate_xtreg(pdP, :y, [:x1, :x2]; absorb=[:entity, :time])
+        m_hdfe = estimate_panel_reg(pdP, :y, [:x1, :x2]; absorb=[:entity, :time])
         _cover(m_hdfe)
         let pth = joinpath(mktempdir(), "hdfe.jld2")
             save_model(m_hdfe, pth)
@@ -412,9 +412,14 @@ end
             @test back.hdfe.converged
             @test dof_residual(back) == dof_residual(m_hdfe)
         end
-        _cover(estimate_xtiv(pdP, :y, [:x1], [:xen]; instruments=[:z1, :z2], model=:fe))
-        _cover(estimate_xtlogit(pdP, :yb, [:x1, :x2]))
-        _cover(estimate_xtprobit(pdP, :yb, [:x1, :x2]))
+        _cover(estimate_panel_iv(pdP, :y, [:x1], [:xen], [:z1, :z2]; model=:fe))
+        _cover(estimate_panel_logit(pdP, :yb, [:x1, :x2]))
+        _cover(estimate_panel_probit(pdP, :yb, [:x1, :x2]))
+        # API-04 (#1026): newly-typed hypothesis test results
+        _cover(ArellanoBondARTestResult{Float64}(-0.5, 0.617, 2))
+        _cover(HansenJTestResult{Float64}(1.25, 0.535, 2, false, ""))
+        _cover(BrantTestResult{Float64}(2.1, 0.35, 2, [0.32], ones(1, 2)))
+        _cover(HausmanIIAResult{Float64}(0.8, 0.67, 2, 3))
     end
 
     @testset "DSER-14 save_model compress= shrinks a VARModel and reloads" begin
@@ -1180,7 +1185,7 @@ end
     # QFM-06: QuantileFactorPanelModel
     Y_qp = randn(Xoshiro(888), 15, 25)
     W_qp = randn(Xoshiro(8881), 15, 25, 2)
-    m_qp = estimate_xtqreg_factors(Y_qp, W_qp, 1, 0.5; max_iter=20, seed=3)
+    m_qp = estimate_panel_qfm(Y_qp, W_qp, 1, 0.5; max_iter=20, seed=3)
     @test m_qp isa QuantileFactorPanelModel
     m_qp2 = _cover(m_qp)
     @test m_qp2.beta == m_qp.beta && m_qp2.tau == m_qp.tau

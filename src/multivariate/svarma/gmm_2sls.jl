@@ -529,7 +529,7 @@ function _svarma_gmm_kde_loglik(shocks::Matrix{T}, log_jac::T) where {T<:Abstrac
     kdes = Vector{KernelDensity{T}}(undef, n)
     for j in 1:n
         s = @view shocks[:, j]
-        kd = kernel_density(s)
+        kd = estimate_kde(s)
         kdes[j] = kd
         gx = kd.x
         gf = kd.density

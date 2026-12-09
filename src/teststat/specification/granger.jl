@@ -63,7 +63,7 @@ StatsAPI.dof(r::GrangerCausalityResult) = r.df
 # =============================================================================
 
 """
-    granger_test(model::VARModel, cause::Int, effect::Int) -> GrangerCausalityResult
+    test_granger(model::VARModel, cause::Int, effect::Int) -> GrangerCausalityResult
 
 Test whether variable `cause` Granger-causes variable `effect` in a VAR model.
 
@@ -84,10 +84,10 @@ Uses a Wald χ² test with df = p (number of lags).
 ```julia
 Y = randn(200, 3)
 m = estimate_var(Y, 2)
-g = granger_test(m, 1, 2)  # does variable 1 Granger-cause variable 2?
+g = test_granger(m, 1, 2)  # does variable 1 Granger-cause variable 2?
 ```
 """
-function granger_test(model::VARModel{T}, cause::Int, effect::Int) where {T}
+function test_granger(model::VARModel{T}, cause::Int, effect::Int) where {T}
     n = nvars(model)
     p = model.p
 
@@ -95,7 +95,7 @@ function granger_test(model::VARModel{T}, cause::Int, effect::Int) where {T}
     (1 <= effect <= n) || throw(ArgumentError("effect must be in 1:$n, got $effect"))
     cause == effect && throw(ArgumentError("cause and effect must be different variables"))
 
-    granger_test(model, [cause], effect)
+    test_granger(model, [cause], effect)
 end
 
 # =============================================================================
@@ -103,7 +103,7 @@ end
 # =============================================================================
 
 """
-    granger_test(model::VARModel, cause::Vector{Int}, effect::Int) -> GrangerCausalityResult
+    test_granger(model::VARModel, cause::Vector{Int}, effect::Int) -> GrangerCausalityResult
 
 Test whether a group of variables `cause` jointly Granger-cause variable `effect`.
 
@@ -124,10 +124,10 @@ Uses a Wald χ² test with df = p × length(cause).
 ```julia
 Y = randn(200, 4)
 m = estimate_var(Y, 2)
-g = granger_test(m, [1, 2], 3)  # do variables 1 and 2 jointly Granger-cause variable 3?
+g = test_granger(m, [1, 2], 3)  # do variables 1 and 2 jointly Granger-cause variable 3?
 ```
 """
-function granger_test(model::VARModel{T}, cause::Vector{Int}, effect::Int) where {T}
+function test_granger(model::VARModel{T}, cause::Vector{Int}, effect::Int) where {T}
     n = nvars(model)
     p = model.p
 
@@ -181,7 +181,7 @@ end
 # =============================================================================
 
 """
-    granger_test_all(model::VARModel) -> Matrix{Union{GrangerCausalityResult, Nothing}}
+    test_granger_all(model::VARModel) -> Matrix{Union{GrangerCausalityResult, Nothing}}
 
 Compute pairwise Granger causality tests for all variable pairs in a VAR model.
 
@@ -198,11 +198,11 @@ n×n matrix of [`GrangerCausalityResult`](@ref) (or `nothing` on diagonal).
 ```julia
 Y = randn(200, 3)
 m = estimate_var(Y, 2)
-results = granger_test_all(m)
+results = test_granger_all(m)
 results[2, 1]  # does variable 1 Granger-cause variable 2?
 ```
 """
-function granger_test_all(model::VARModel{T}) where {T}
+function test_granger_all(model::VARModel{T}) where {T}
     n = nvars(model)
     results = Matrix{Union{GrangerCausalityResult{T}, Nothing}}(nothing, n, n)
 

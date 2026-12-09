@@ -10,8 +10,8 @@
 
 using Test
 using MacroEconometricModels
-using MacroEconometricModels: recursive_residuals, cusum_test, cusumsq_test,
-    chow_test, influence_stats, StabilityResult, InfluenceStats,
+using MacroEconometricModels: recursive_residuals, test_cusum, test_cusumsq,
+    test_chow, influence_stats, StabilityResult, InfluenceStats,
     _recursive_residuals, _cusum_a, _cusumsq_c0, refs
 using LinearAlgebra, Statistics, Random, Distributions, DelimitedFiles
 
@@ -82,7 +82,7 @@ end
     # 3. CUSUM test — stable DGP stays inside the Brown-Durbin-Evans 5% band.
     # -------------------------------------------------------------------------
     @testset "CUSUM (stable, within bounds)" begin
-        r = cusum_test(m)
+        r = test_cusum(m)
         @test r isa StabilityResult
         @test r.kind == :cusum
         @test length(r.stat_path) == n - k
@@ -104,7 +104,7 @@ end
     #    statsmodels: n=(60-3)/2-1=27.5; c0(5%) = 0.2284688685.
     # -------------------------------------------------------------------------
     @testset "CUSUMSQ (Edgerton-Wells c0, stable)" begin
-        r = cusumsq_test(m)
+        r = test_cusumsq(m)
         @test r.kind == :cusumsq
         @test isapprox(_cusumsq_c0(n - k, 0.05), 0.2284688685; atol = 1e-9)
         @test isapprox(_cusumsq_c0(n - k, 0.10), 0.2039217452; atol = 1e-9)
@@ -126,7 +126,7 @@ end
     @testset "Chow breakpoint F (analytic)" begin
         ssr(yy, XX) = (b = XX \ yy; r = yy .- XX * b; dot(r, r))
         bpt = 30
-        ct = chow_test(m, bpt; type = :breakpoint)
+        ct = test_chow(m, bpt; type = :breakpoint)
         ssr_r = ssr(y, X)
         ssr_u = ssr(y[1:bpt], X[1:bpt, :]) + ssr(y[bpt+1:end], X[bpt+1:end, :])
         F_manual = ((ssr_r - ssr_u) / k) / (ssr_u / (n - 2k))
@@ -138,13 +138,13 @@ end
         # Induced coefficient break mid-sample ⇒ reject.
         yb = copy(y); yb[31:end] .+= 4.0
         mb = estimate_reg(yb, X; varnames = ["const", "x1", "x2"])
-        ctb = chow_test(mb, 30; type = :breakpoint)
+        ctb = test_chow(mb, 30; type = :breakpoint)
         @test ctb.pvalue < 1e-6
     end
 
     @testset "Chow multiple breaks" begin
         ssr(yy, XX) = (b = XX \ yy; r = yy .- XX * b; dot(r, r))
-        ct = chow_test(m, [20, 40]; type = :breakpoint)
+        ct = test_chow(m, [20, 40]; type = :breakpoint)
         ssr_u = ssr(y[1:20], X[1:20, :]) + ssr(y[21:40], X[21:40, :]) +
                 ssr(y[41:end], X[41:end, :])
         ssr_r = ssr(y, X)
@@ -158,22 +158,22 @@ end
     @testset "Chow forecast (predictive failure)" begin
         ssr(yy, XX) = (b = XX \ yy; r = yy .- XX * b; dot(r, r))
         n1 = 45
-        cf = chow_test(m, n1; type = :forecast)
+        cf = test_chow(m, n1; type = :forecast)
         n2 = n - n1
         ssr_r = ssr(y, X); ssr1 = ssr(y[1:n1], X[1:n1, :])
         F_manual = ((ssr_r - ssr1) / n2) / (ssr1 / (n1 - k))
         @test cf.df == (n2, n1 - k)                      # (15, 42)
         @test isapprox(cf.statistic, F_manual; atol = 1e-9)
         # forecast test refuses a vector of breaks.
-        @test_throws ArgumentError chow_test(m, [10, 20]; type = :forecast)
+        @test_throws ArgumentError test_chow(m, [10, 20]; type = :forecast)
     end
 
     @testset "Chow argument guards" begin
-        @test_throws ArgumentError chow_test(m, 0; type = :breakpoint)
-        @test_throws ArgumentError chow_test(m, n; type = :breakpoint)
-        @test_throws ArgumentError chow_test(m, 30; type = :bogus)
+        @test_throws ArgumentError test_chow(m, 0; type = :breakpoint)
+        @test_throws ArgumentError test_chow(m, n; type = :breakpoint)
+        @test_throws ArgumentError test_chow(m, 30; type = :bogus)
         # a segment shorter than k obs is rejected for :breakpoint.
-        @test_throws ArgumentError chow_test(m, 1; type = :breakpoint)
+        @test_throws ArgumentError test_chow(m, 1; type = :breakpoint)
     end
 
     # -------------------------------------------------------------------------
@@ -256,12 +256,12 @@ end
         yb[61:end] .+= 3.0                   # coefficient/mean break at t=60
         Xb = hcat(ones(nn), x1)
         mb = estimate_reg(yb, Xb; varnames = ["const", "x1"])
-        r = cusum_test(mb)
+        r = test_cusum(mb)
         @test r.crossed
         @test r.first_crossing !== nothing
         @test r.first_crossing > 60          # crossing appears after the break
         # CUSUMSQ (variance-shift sensitive) also reacts to the break.
-        rsq = cusumsq_test(mb)
+        rsq = test_cusumsq(mb)
         @test rsq.crossed
     end
 
@@ -269,10 +269,10 @@ end
     # 9. Display, plotting, refs.
     # -------------------------------------------------------------------------
     @testset "display / plot / refs" begin
-        r = cusum_test(m)
-        rsq = cusumsq_test(m)
+        r = test_cusum(m)
+        rsq = test_cusumsq(m)
         inf = influence_stats(m)
-        ct = chow_test(m, 30)
+        ct = test_chow(m, 30)
 
         for obj in (r, rsq, inf, ct)
             io = IOBuffer(); show(io, obj); s = String(take!(io))
@@ -290,7 +290,7 @@ end
             io = IOBuffer(); refs(io, obj); s = String(take!(io))
             @test !isempty(s)
         end
-        io = IOBuffer(); refs(io, :chow_test); @test !isempty(String(take!(io)))
+        io = IOBuffer(); refs(io, :test_chow); @test !isempty(String(take!(io)))
         # A Chow-test RegDiagnosticResult must resolve to Chow (1960), NOT fall
         # through to the heteroskedasticity/serial-correlation reference list.
         io = IOBuffer(); refs(io, ct); s = String(take!(io))

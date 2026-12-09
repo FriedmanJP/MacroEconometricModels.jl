@@ -1354,10 +1354,10 @@ using Test
             @test result isa HPFilterResult
         end
 
-        @testset "adf_test dispatch" begin
+        @testset "test_adf dispatch" begin
             rng = Xoshiro(42)
             d = TimeSeriesData(randn(rng, 100); varname="y")
-            result = adf_test(d)
+            result = test_adf(d)
             @test result isa ADFResult
         end
     end
@@ -2456,10 +2456,10 @@ using Test
             @test bv.varnames == ["GDP", "CPI"]
 
             ts1 = TimeSeriesData(randn(rng, 120); varname="r", dates=collect(1:120) .|> string)
-            @test dfgls_test(ts1) isa DFGLSResult
-            @test ljung_box_test(ts1) isa LjungBoxResult
-            @test ers_test(ts1) isa ERSResult
-            @test jarque_bera_test(ts) isa NormalityTestResult
+            @test test_dfgls(ts1) isa DFGLSResult
+            @test test_ljung_box(ts1) isa LjungBoxResult
+            @test test_ers(ts1) isa ERSResult
+            @test test_jarque_bera(ts) isa NormalityTestResult
 
             N = 120
             X = randn(rng, N, 2)

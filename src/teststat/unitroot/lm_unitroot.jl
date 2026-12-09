@@ -52,14 +52,15 @@ is calibrated for `lags = 0` at the default trimming.
 - Lee, J., & Strazicich, M. C. (2013). Minimum LM unit root test with one
   structural break. Economics Bulletin, 33(4), 2483-2492.
 """
-function lm_unitroot_test(y::AbstractVector{T};
-                           breaks::Int=0,
-                           regression::Symbol=:level,
-                           lags::Union{Int,Symbol}=:aic,
-                           max_lags::Union{Int,Nothing}=nothing,
-                           trim::Real=0.15) where {T<:AbstractFloat}
+function test_lm_unitroot(y::AbstractVector{T};
+                          breaks::Int=0,
+                          trend::Symbol=:level,
+                          lags::Union{Int,Symbol}=:aic,
+                          max_lags::Union{Int,Nothing}=nothing,
+                          trim::Real=0.15) where {T<:AbstractFloat}
     0 <= breaks <= 2 || throw(ArgumentError("breaks must be 0, 1, or 2"))
-    regression ∈ (:level, :both) || throw(ArgumentError("regression must be :level or :both"))
+    trend ∈ (:level, :both) || throw(ArgumentError("trend must be :level or :both; got :$trend"))
+    regression = trend
 
     n = length(y)
     n < 50 && throw(ArgumentError("Need at least 50 observations, got $n"))
@@ -291,4 +292,4 @@ function _lm_unitroot_2break(y::AbstractVector{T}, n::Int, max_p::Int,
                      [T(best_tb1)/n, T(best_tb2)/n], best_lags, regression, cv, nobs)
 end
 
-lm_unitroot_test(y::AbstractVector; kwargs...) = lm_unitroot_test(Float64.(y); kwargs...)
+test_lm_unitroot(y::AbstractVector; kwargs...) = test_lm_unitroot(Float64.(y); kwargs...)

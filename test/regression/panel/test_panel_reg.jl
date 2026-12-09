@@ -15,7 +15,7 @@ using LinearAlgebra
 
     df = DataFrame(id=ids, t=ts, x1=x1, x2=x2, y=y)
     pd = xtset(df, :id, :t)
-    m = estimate_xtreg(pd, :y, [:x1, :x2])
+    m = estimate_panel_reg(pd, :y, [:x1, :x2])
 
     # Extract internals for covariance testing
     X_dm = m.X  # stored X is original, but we can test via the model
@@ -28,7 +28,7 @@ using LinearAlgebra
     end
 
     @testset "Two-way cluster SEs" begin
-        m2 = estimate_xtreg(pd, :y, [:x1, :x2]; cov_type=:twoway)
+        m2 = estimate_panel_reg(pd, :y, [:x1, :x2]; cov_type=:twoway)
         se2 = stderror(m2)
         @test length(se2) == 2
         @test all(se2 .> 0)
@@ -37,22 +37,22 @@ using LinearAlgebra
     end
 
     @testset "Driscoll-Kraay SEs" begin
-        m3 = estimate_xtreg(pd, :y, [:x1, :x2]; cov_type=:driscoll_kraay)
+        m3 = estimate_panel_reg(pd, :y, [:x1, :x2]; cov_type=:driscoll_kraay)
         se3 = stderror(m3)
         @test length(se3) == 2
         @test all(se3 .> 0)
     end
 
     @testset "OLS SEs" begin
-        m4 = estimate_xtreg(pd, :y, [:x1, :x2]; cov_type=:ols)
+        m4 = estimate_panel_reg(pd, :y, [:x1, :x2]; cov_type=:ols)
         se4 = stderror(m4)
         @test length(se4) == 2
         @test all(se4 .> 0)
     end
 
     @testset "Cluster vs classical SEs differ" begin
-        m_ols = estimate_xtreg(pd, :y, [:x1, :x2]; cov_type=:ols)
-        m_clust = estimate_xtreg(pd, :y, [:x1, :x2]; cov_type=:cluster)
+        m_ols = estimate_panel_reg(pd, :y, [:x1, :x2]; cov_type=:ols)
+        m_clust = estimate_panel_reg(pd, :y, [:x1, :x2]; cov_type=:cluster)
         se_ols = stderror(m_ols)
         se_clust = stderror(m_clust)
         # Clustered SEs should generally be larger with group effects
@@ -60,7 +60,7 @@ using LinearAlgebra
     end
 end
 
-@testset "estimate_xtreg - Fixed Effects" begin
+@testset "estimate_panel_reg - Fixed Effects" begin
     @testset "Coefficient recovery with entity FE" begin
         rng = Random.Xoshiro(123)
         N_g = 50; T_p = 20; n = N_g * T_p
@@ -75,7 +75,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, x2=x2, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtreg(pd, :y, [:x1, :x2])
+        m = estimate_panel_reg(pd, :y, [:x1, :x2])
 
         # Coefficients should be close to true values
         @test abs(coef(m)[1] - 1.5) < 0.1
@@ -104,7 +104,7 @@ end
         y = 1.0 .* x .+ alpha .+ 0.3 .* randn(rng, n)
         df = DataFrame(id=ids, t=ts, x=x, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtreg(pd, :y, [:x])
+        m = estimate_panel_reg(pd, :y, [:x])
         # between/overall R² must NOT be trivially 1.0 (the α_i-absorption bug set it =1)
         @test 0 < m.r2_between < 1 - 1e-6
         @test 0 < m.r2_overall < 1 - 1e-6
@@ -130,7 +130,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, x2=x2, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtreg(pd, :y, [:x1, :x2]; twoway=true)
+        m = estimate_panel_reg(pd, :y, [:x1, :x2]; twoway=true)
 
         # Coefficients should be close to true values
         @test abs(coef(m)[1] - 2.0) < 0.15
@@ -150,7 +150,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtreg(pd, :y, [:x1])
+        m = estimate_panel_reg(pd, :y, [:x1])
 
         @test length(coef(m)) == 1
         @test size(vcov(m)) == (1, 1)
@@ -178,7 +178,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtreg(pd, :y, [:x1])
+        m = estimate_panel_reg(pd, :y, [:x1])
 
         io = IOBuffer()
         show(io, m)
@@ -201,7 +201,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtreg(pd, :y, [:x1])
+        m = estimate_panel_reg(pd, :y, [:x1])
 
         @test m.sigma_e > 0
         @test m.sigma_u > 0
@@ -222,14 +222,14 @@ end
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
 
-        @test_throws ArgumentError estimate_xtreg(pd, :y, [:x1]; model=:pooled)
-        @test_throws ArgumentError estimate_xtreg(pd, :y, [:x1]; cov_type=:invalid)
-        @test_throws ArgumentError estimate_xtreg(pd, :nonexistent, [:x1])
-        @test_throws ArgumentError estimate_xtreg(pd, :y, [:nonexistent])
+        @test_throws ArgumentError estimate_panel_reg(pd, :y, [:x1]; model=:pooled)
+        @test_throws ArgumentError estimate_panel_reg(pd, :y, [:x1]; cov_type=:invalid)
+        @test_throws ArgumentError estimate_panel_reg(pd, :nonexistent, [:x1])
+        @test_throws ArgumentError estimate_panel_reg(pd, :y, [:nonexistent])
     end
 end
 
-@testset "estimate_xtreg — Random Effects" begin
+@testset "estimate_panel_reg — Random Effects" begin
     @testset "Coefficient recovery" begin
         # N=50, T=20, uncorrelated alpha_i with X
         rng = Random.Xoshiro(5001)
@@ -246,7 +246,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, x2=x2, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtreg(pd, :y, [:x1, :x2]; model=:re)
+        m = estimate_panel_reg(pd, :y, [:x1, :x2]; model=:re)
 
         @test m.method == :re
         @test abs(coef(m)[1] - 1.5) < 0.15
@@ -268,7 +268,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtreg(pd, :y, [:x1]; model=:re)
+        m = estimate_panel_reg(pd, :y, [:x1]; model=:re)
 
         @test m.sigma_u > 0
         @test m.sigma_e > 0
@@ -290,7 +290,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtreg(pd, :y, [:x1]; model=:re)
+        m = estimate_panel_reg(pd, :y, [:x1]; model=:re)
 
         @test 0 <= m.r2_within <= 1
         @test 0 <= m.r2_between <= 1
@@ -308,7 +308,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtreg(pd, :y, [:x1]; model=:re)
+        m = estimate_panel_reg(pd, :y, [:x1]; model=:re)
 
         io = IOBuffer()
         show(io, m)
@@ -318,7 +318,7 @@ end
     end
 end
 
-@testset "estimate_xtreg — First Differences" begin
+@testset "estimate_panel_reg — First Differences" begin
     @testset "Coefficient recovery" begin
         rng = Random.Xoshiro(6001)
         N_g = 50; T_p = 20; n = N_g * T_p
@@ -334,7 +334,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, x2=x2, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtreg(pd, :y, [:x1, :x2]; model=:fd)
+        m = estimate_panel_reg(pd, :y, [:x1, :x2]; model=:fd)
 
         @test m.method == :fd
         @test abs(coef(m)[1] - 1.5) < 0.2
@@ -357,7 +357,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtreg(pd, :y, [:x1]; model=:fd)
+        m = estimate_panel_reg(pd, :y, [:x1]; model=:fd)
 
         # Should have N_g * 3 obs (only consecutive: 1->2, 2->3, 5->6)
         @test nobs(m) == N_g * 3
@@ -375,7 +375,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtreg(pd, :y, [:x1]; model=:fd)
+        m = estimate_panel_reg(pd, :y, [:x1]; model=:fd)
 
         io = IOBuffer()
         show(io, m)
@@ -384,7 +384,7 @@ end
     end
 end
 
-@testset "estimate_xtreg — Between" begin
+@testset "estimate_panel_reg — Between" begin
     @testset "Coefficient recovery" begin
         # Between variation: time-invariant component drives identification
         rng = Random.Xoshiro(7001)
@@ -404,7 +404,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, x2=x2, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtreg(pd, :y, [:x1, :x2]; model=:between)
+        m = estimate_panel_reg(pd, :y, [:x1, :x2]; model=:between)
 
         @test m.method == :between
         @test abs(coef(m)[1] - 2.0) < 0.3
@@ -426,7 +426,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtreg(pd, :y, [:x1]; model=:between)
+        m = estimate_panel_reg(pd, :y, [:x1]; model=:between)
 
         @test m.r2_between > 0.5
     end
@@ -441,7 +441,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtreg(pd, :y, [:x1]; model=:between)
+        m = estimate_panel_reg(pd, :y, [:x1]; model=:between)
 
         io = IOBuffer()
         show(io, m)
@@ -450,7 +450,7 @@ end
     end
 end
 
-@testset "estimate_xtreg — CRE (Mundlak)" begin
+@testset "estimate_panel_reg — CRE (Mundlak)" begin
     @testset "CRE slopes approximate FE slopes" begin
         rng = Random.Xoshiro(8001)
         N_g = 50; T_p = 20; n = N_g * T_p
@@ -468,8 +468,8 @@ end
         df = DataFrame(id=ids, t=ts, x1=x1, x2=x2, y=y)
         pd = xtset(df, :id, :t)
 
-        m_fe = estimate_xtreg(pd, :y, [:x1, :x2]; model=:fe)
-        m_cre = estimate_xtreg(pd, :y, [:x1, :x2]; model=:cre)
+        m_fe = estimate_panel_reg(pd, :y, [:x1, :x2]; model=:fe)
+        m_cre = estimate_panel_reg(pd, :y, [:x1, :x2]; model=:cre)
 
         @test m_cre.method == :cre
         # CRE original slopes should approximate FE slopes
@@ -489,7 +489,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, x2=x2, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtreg(pd, :y, [:x1, :x2]; model=:cre)
+        m = estimate_panel_reg(pd, :y, [:x1, :x2]; model=:cre)
 
         @test length(m.varnames) == 4
         @test m.varnames == ["x1", "x2", "x1_mean", "x2_mean"]
@@ -507,7 +507,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtreg(pd, :y, [:x1]; model=:cre)
+        m = estimate_panel_reg(pd, :y, [:x1]; model=:cre)
 
         @test m.theta !== nothing
         @test m.theta > 0
@@ -527,7 +527,7 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_xtreg(pd, :y, [:x1]; model=:cre)
+        m = estimate_panel_reg(pd, :y, [:x1]; model=:cre)
 
         io = IOBuffer()
         show(io, m)
@@ -537,7 +537,7 @@ end
     end
 end
 
-@testset "estimate_xtreg -- Arellano-Bond" begin
+@testset "estimate_panel_reg -- Arellano-Bond" begin
     rng = Random.Xoshiro(9001)
     N_g = 100; T_p = 20; n = N_g * T_p
 
@@ -559,7 +559,7 @@ end
     df = DataFrame(id=ids, t=ts, x=x, y=y)
     pd = xtset(df, :id, :t)
 
-    m = estimate_xtreg(pd, :y, [:x]; model=:ab)
+    m = estimate_panel_reg(pd, :y, [:x]; model=:ab)
     @test m isa PanelRegModel{Float64}
     @test m.method == :ab
     @test length(coef(m)) >= 2  # L.y + x
@@ -588,9 +588,9 @@ end
     @test abs(d.ar1) > 2
     @test d.ar2_p > 0.05          # zero lag-2 autocovariance ⇒ do NOT reject
     @test abs(d.ar2) < 2.5
-    ar2 = arellano_bond_ar_test(m; order=2)
+    ar2 = test_arellano_bond_ar(m; order=2)
     @test ar2.statistic == d.ar2 && ar2.pvalue == d.ar2_p
-    @test arellano_bond_ar_test(m; order=1).statistic == d.ar1
+    @test test_arellano_bond_ar(m; order=1).statistic == d.ar1
 
     # (T083) Hansen J overidentification
     @test d.hansen_df == d.n_instruments - length(coef(m))
@@ -604,7 +604,7 @@ end
     @test occursin("Hansen", s)
 end
 
-@testset "estimate_xtreg -- Blundell-Bond" begin
+@testset "estimate_panel_reg -- Blundell-Bond" begin
     rng = Random.Xoshiro(9002)
     N_g = 100; T_p = 20; n = N_g * T_p
 
@@ -625,7 +625,7 @@ end
     df = DataFrame(id=ids, t=ts, x=x, y=y)
     pd = xtset(df, :id, :t)
 
-    m = estimate_xtreg(pd, :y, [:x]; model=:bb)
+    m = estimate_panel_reg(pd, :y, [:x]; model=:bb)
     @test m isa PanelRegModel{Float64}
     @test m.method == :bb
     @test length(coef(m)) >= 2
@@ -697,10 +697,10 @@ end
         pd = xtset(df, :id, :t)
 
         # Default cov_type=:cluster is silently classical -> now warns
-        m_warn = @test_logs (:warn, r"between estimator uses classical") estimate_xtreg(
+        m_warn = @test_logs (:warn, r"between estimator uses classical") estimate_panel_reg(
             pd, :y, [:x1]; model=:between)
         # Explicit :ols does not warn
-        m_ols = @test_logs estimate_xtreg(pd, :y, [:x1]; model=:between, cov_type=:ols)
+        m_ols = @test_logs estimate_panel_reg(pd, :y, [:x1]; model=:between, cov_type=:ols)
         # Both return the same (classical) covariance
         @test vcov(m_warn) ≈ vcov(m_ols) atol = 1e-12
     end
@@ -720,7 +720,7 @@ end
         @test gmap[g] == findall(==(g), ids)  # exact: ascending order preserved
     end
 
-    # End-to-end: FE via estimate_xtreg equals a manual findall-based within-demean OLS
+    # End-to-end: FE via estimate_panel_reg equals a manual findall-based within-demean OLS
     N_g = 15; T_p = 8; n = N_g * T_p
     groups = repeat(1:N_g, inner=T_p)
     ts = repeat(1:T_p, N_g)
@@ -728,7 +728,7 @@ end
     y = repeat(randn(rng, N_g), inner=T_p) .+ 1.3 .* x1 .+ 0.4 .* randn(rng, n)
     df = DataFrame(id=groups, t=ts, x1=x1, y=y)
     pd = xtset(df, :id, :t)
-    m_fe = estimate_xtreg(pd, :y, [:x1]; model=:fe, cov_type=:ols)
+    m_fe = estimate_panel_reg(pd, :y, [:x1]; model=:fe, cov_type=:ols)
 
     # manual pre-change algorithm (findall per group)
     y_dm = similar(y); x_dm = similar(x1)
@@ -766,8 +766,8 @@ end
     pd = xtset(df, :id, :t)
 
     @testset "one-way absorption == existing one-way FE" begin
-        m_fe = estimate_xtreg(pd, :y, [:x1, :x2])
-        m_ab = estimate_xtreg(pd, :y, [:x1, :x2]; absorb=[:entity])
+        m_fe = estimate_panel_reg(pd, :y, [:x1, :x2])
+        m_ab = estimate_panel_reg(pd, :y, [:x1, :x2]; absorb=[:entity])
 
         # Coefficients, SEs, variance components and dof must all match the
         # dedicated within path — absorbing entity IS the within transformation.
@@ -787,8 +787,8 @@ end
     end
 
     @testset "two-way absorption == twoway=true (balanced)" begin
-        m_tw = estimate_xtreg(pd, :y, [:x1, :x2]; twoway=true)
-        m_a2 = estimate_xtreg(pd, :y, [:x1, :x2]; absorb=[:entity, :time])
+        m_tw = estimate_panel_reg(pd, :y, [:x1, :x2]; twoway=true)
+        m_a2 = estimate_panel_reg(pd, :y, [:x1, :x2]; absorb=[:entity, :time])
 
         @test coef(m_a2) ≈ coef(m_tw) atol = 1e-12
         @test m_a2.sigma_e ≈ m_tw.sigma_e atol = 1e-12
@@ -895,8 +895,8 @@ end
         Du = hcat(_dumm(dfu.id, Ng), _dumm(dfu.t, Tp))
         b_dummy = (pinv(hcat(Xu, Du)) * yu)[1:2]
 
-        mu_ab = estimate_xtreg(pdu, :y, [:x1, :x2]; absorb=[:entity, :time])
-        mu_tw = estimate_xtreg(pdu, :y, [:x1, :x2]; twoway=true)
+        mu_ab = estimate_panel_reg(pdu, :y, [:x1, :x2]; absorb=[:entity, :time])
+        mu_tw = estimate_panel_reg(pdu, :y, [:x1, :x2]; twoway=true)
 
         @test coef(mu_ab) ≈ b_dummy atol = 1e-10
         @test coef(mu_tw) ≈ b_dummy atol = 1e-10          # was off by 2.1e-3
@@ -940,16 +940,16 @@ end
     end
 
     @testset "nested-in-cluster dof accounting" begin
-        m_nested = estimate_xtreg(pd, :y, [:x1, :x2]; absorb=[:entity, :ind])
+        m_nested = estimate_panel_reg(pd, :y, [:x1, :x2]; absorb=[:entity, :ind])
         # `ind` is a coarsening of `entity`: given entity FE it adds no free
         # parameters, and the components count detects that automatically.
         @test m_nested.hdfe.n_levels == [Ng, 5]
         @test m_nested.hdfe.marginal == [Ng, 0]
         @test m_nested.hdfe.n_absorbed == Ng
         @test m_nested.hdfe.n_absorbed_cluster == 0
-        @test coef(m_nested) ≈ coef(estimate_xtreg(pd, :y, [:x1, :x2]; absorb=[:entity])) atol = 1e-12
+        @test coef(m_nested) ≈ coef(estimate_panel_reg(pd, :y, [:x1, :x2]; absorb=[:entity])) atol = 1e-12
 
-        m_free = estimate_xtreg(pd, :y, [:x1, :x2]; absorb=[:entity, :shock])
+        m_free = estimate_panel_reg(pd, :y, [:x1, :x2]; absorb=[:entity, :shock])
         @test m_free.hdfe.n_levels == [Ng, 3]
         @test m_free.hdfe.marginal == [Ng, 2]
         @test m_free.hdfe.n_absorbed == Ng + 2
@@ -1002,11 +1002,11 @@ end
     end
 
     @testset "errors and edge cases" begin
-        @test_throws ArgumentError estimate_xtreg(pd, :y, [:x1]; model=:re, absorb=[:entity])
-        @test_throws ArgumentError estimate_xtreg(pd, :y, [:x1]; twoway=true, absorb=[:entity])
-        @test_throws ArgumentError estimate_xtreg(pd, :y, [:x1]; absorb=[:entity, :entity])
-        @test_throws ArgumentError estimate_xtreg(pd, :y, [:x1]; absorb=[:not_a_column])
-        @test_throws ArgumentError estimate_xtreg(pd, :y, [:x1]; absorb=[:cohort])
+        @test_throws ArgumentError estimate_panel_reg(pd, :y, [:x1]; model=:re, absorb=[:entity])
+        @test_throws ArgumentError estimate_panel_reg(pd, :y, [:x1]; twoway=true, absorb=[:entity])
+        @test_throws ArgumentError estimate_panel_reg(pd, :y, [:x1]; absorb=[:entity, :entity])
+        @test_throws ArgumentError estimate_panel_reg(pd, :y, [:x1]; absorb=[:not_a_column])
+        @test_throws ArgumentError estimate_panel_reg(pd, :y, [:x1]; absorb=[:cohort])
         @test_throws ArgumentError absorb_fe(y, hcat(x1), Vector{Int}[])
         @test_throws DimensionMismatch absorb_fe(y, hcat(x1), [ids[1:10]])
         @test_throws DimensionMismatch absorb_fe(y, hcat(x1)[1:10, :], [ids])
@@ -1019,7 +1019,7 @@ end
         df_nan = copy(df)
         df_nan.bad = fill(1.0, n)
         df_nan.bad[3] = NaN
-        @test_throws ArgumentError estimate_xtreg(xtset(df_nan, :id, :t), :y, [:x1];
+        @test_throws ArgumentError estimate_panel_reg(xtset(df_nan, :id, :t), :y, [:x1];
                                                   absorb=[:entity, :bad])
 
         # Reserved index aliases all resolve.
@@ -1032,7 +1032,7 @@ end
     end
 
     @testset "display and downstream integration" begin
-        m_hd = estimate_xtreg(pd, :y, [:x1, :x2]; absorb=[:entity, :time])
+        m_hd = estimate_panel_reg(pd, :y, [:x1, :x2]; absorb=[:entity, :time])
         buf = IOBuffer()
         show(buf, m_hd)
         out = String(take!(buf))
@@ -1043,16 +1043,16 @@ end
 
         # A non-HDFE fit's display is untouched (golden safety).
         buf2 = IOBuffer()
-        show(buf2, estimate_xtreg(pd, :y, [:x1, :x2]))
+        show(buf2, estimate_panel_reg(pd, :y, [:x1, :x2]))
         out2 = String(take!(buf2))
         @test !occursin("HDFE", out2)
         @test !occursin("Absorbed FE", out2)
 
         # Wild cluster bootstrap (T243) re-absorbs with the fit's own dimensions:
         # absorb=[:entity] must reproduce the plain-FE bootstrap exactly.
-        wb_plain = wild_cluster_bootstrap(estimate_xtreg(pd, :y, [:x1, :x2]), :x1;
+        wb_plain = wild_cluster_bootstrap(estimate_panel_reg(pd, :y, [:x1, :x2]), :x1;
                                           n_boot=99, rng=Random.Xoshiro(5))
-        wb_abs = wild_cluster_bootstrap(estimate_xtreg(pd, :y, [:x1, :x2]; absorb=[:entity]),
+        wb_abs = wild_cluster_bootstrap(estimate_panel_reg(pd, :y, [:x1, :x2]; absorb=[:entity]),
                                         :x1; n_boot=99, rng=Random.Xoshiro(5))
         @test wb_abs.t_stat ≈ wb_plain.t_stat atol = 1e-10
         @test wb_abs.p_value == wb_plain.p_value
@@ -1064,7 +1064,7 @@ end
 
         # The absorption settings travel with the fit, so a deliberately
         # un-accelerated fit bootstraps against its own design, not a re-tuned one.
-        m_noaccel = estimate_xtreg(pd, :y, [:x1, :x2]; absorb=[:entity, :time],
+        m_noaccel = estimate_panel_reg(pd, :y, [:x1, :x2]; absorb=[:entity, :time],
                                    hdfe_accel=false)
         @test m_noaccel.hdfe.accel == false
         @test coef(m_noaccel) ≈ coef(m_hd) atol = 1e-9
@@ -1100,7 +1100,7 @@ end
                     :pcse => "Panel-corrected (Beck–Katz)")
 
     for (ct, label) in expected
-        m = estimate_xtreg(pd, :y, [:x, :w]; model=:fe, cov_type=ct)
+        m = estimate_panel_reg(pd, :y, [:x, :w]; model=:fe, cov_type=ct)
         line = covline(m)
         @test occursin(label, line)
         # the raw symbol must not survive anywhere on the row
@@ -1109,7 +1109,7 @@ end
 
     # PanelIVModel is the second site the defect lived at.
     for ct in (:cluster, :twoway, :driscoll_kraay)
-        m = estimate_xtiv(pd, :y, [:x], [:w]; instruments=[:z], model=:fe, cov_type=ct)
+        m = estimate_panel_iv(pd, :y, [:x], [:w], [:z]; model=:fe, cov_type=ct)
         line = covline(m)
         @test occursin(expected[ct], line)
         @test !occursin(Regex("\\b" * String(ct) * "\\b"), line)
@@ -1134,27 +1134,27 @@ end
     df = DataFrame(id=ids, t=ts, y=y, x1=x1, x2=x2, x3=x3)
     pd = xtset(df, :id, :t)
 
-    m_ref = estimate_xtreg(pd, :y, [:x1, :x2]; model=:fe)
-    m_col = estimate_xtreg(pd, :y, [:x1, :x2, :x3]; model=:fe)
+    m_ref = estimate_panel_reg(pd, :y, [:x1, :x2]; model=:fe)
+    m_col = estimate_panel_reg(pd, :y, [:x1, :x2, :x3]; model=:fe)
     @test m_col.omitted == [false, false, true]
     @test coef(m_col)[3] == 0.0
     @test stderror(m_col)[3] == 0.0
     @test coef(m_col)[1:2] ≈ coef(m_ref) atol = 1e-12
     @test stderror(m_col)[1:2] ≈ stderror(m_ref) atol = 1e-12
-    @test_throws SingularSystemError estimate_xtreg(pd, :y, [:x1, :x2, :x3]; model=:fe, collinearity=:error)
+    @test_throws SingularSystemError estimate_panel_reg(pd, :y, [:x1, :x2, :x3]; model=:fe, collinearity=:error)
 
     # Panel listwise filter handles missing values cleanly
     df_miss = DataFrame(id=ids, t=ts, y=Vector{Union{Float64,Missing}}(y), x1=Vector{Union{Float64,Missing}}(x1), x2=x2)
     df_miss.y[1] = missing
     df_miss.x1[5] = missing
     pd_miss = xtset(df_miss, :id, :t)
-    m_miss = estimate_xtreg(pd_miss, :y, [:x1, :x2]; model=:fe)
+    m_miss = estimate_panel_reg(pd_miss, :y, [:x1, :x2]; model=:fe)
     @test all(isfinite, coef(m_miss))
     @test m_miss.n_obs == n - 2
 
     df_all_miss = DataFrame(id=ids, t=ts, y=Vector{Union{Float64,Missing}}(fill(missing, n)), x1=x1)
     pd_all_miss = xtset(df_all_miss, :id, :t)
-    @test_throws DataValidationError estimate_xtreg(pd_all_miss, :y, [:x1]; model=:fe)
+    @test_throws DataValidationError estimate_panel_reg(pd_all_miss, :y, [:x1]; model=:fe)
 
     # Multi-way FE iterative singleton dropping matches non-singleton reference + explicit dummy OLS
     rows_kept = [(g, t) for g in 1:5 for t in 1:4]
@@ -1167,8 +1167,8 @@ end
     pd_s = xtset(DataFrame(id=id_s, t=t_s, y=ys, x1=xs1, x2=xs2), :id, :t)
     pd_kept = xtset(DataFrame(id=id_s[1:length(rows_kept)], t=t_s[1:length(rows_kept)],
                               y=ys[1:length(rows_kept)], x1=xs1[1:length(rows_kept)], x2=xs2[1:length(rows_kept)]), :id, :t)
-    m_s = estimate_xtreg(pd_s, :y, [:x1, :x2]; absorb=[:entity, :time], drop_singletons=true, cov_type=:cluster)
-    m_kept = estimate_xtreg(pd_kept, :y, [:x1, :x2]; absorb=[:entity, :time], drop_singletons=true, cov_type=:cluster)
+    m_s = estimate_panel_reg(pd_s, :y, [:x1, :x2]; absorb=[:entity, :time], drop_singletons=true, cov_type=:cluster)
+    m_kept = estimate_panel_reg(pd_kept, :y, [:x1, :x2]; absorb=[:entity, :time], drop_singletons=true, cov_type=:cluster)
     @test m_s.n_obs == length(rows_kept)
     @test m_s.n_groups == 5
     @test coef(m_s) ≈ coef(m_kept) atol = 1e-12
@@ -1181,7 +1181,7 @@ end
     D_g = [Float64(id_s[i] == g) for i in 1:nk, g in 1:5]
     D_t = [Float64(t_s[i] == t) for i in 1:nk, t in 2:4]
     X_dum = hcat(xs1[1:nk], xs2[1:nk], D_g, D_t)
-    m_tw = estimate_xtreg(pd_kept, :y, [:x1, :x2]; model=:fe, twoway=true, cov_type=:cluster)
+    m_tw = estimate_panel_reg(pd_kept, :y, [:x1, :x2]; model=:fe, twoway=true, cov_type=:cluster)
     @test coef(m_s) ≈ coef(m_tw) atol = 1e-10
     @test stderror(m_s) ≈ stderror(m_tw) atol = 1e-10
     m_ols_cl = estimate_reg(ys[1:nk], X_dum; cov_type=:cluster, clusters=id_s[1:nk])
@@ -1195,8 +1195,8 @@ end
     x_end = 0.5 .* x1 .+ randn(rng, n)
     df_iv = DataFrame(id=ids, t=ts, y=y, x1=x1, x_end=x_end, z_zero=z_zero)
     pd_iv = xtset(df_iv, :id, :t)
-    @test_throws IdentificationError estimate_xtiv(pd_iv, :y, [:x1], [:x_end]; instruments=[:z_zero], model=:fe)
-    @test_throws IdentificationError estimate_xtiv(pd_iv, :y, [:x1], [:x_end]; instruments=[:z_zero], model=:re)
+    @test_throws IdentificationError estimate_panel_iv(pd_iv, :y, [:x1], [:x_end], [:z_zero]; model=:fe)
+    @test_throws IdentificationError estimate_panel_iv(pd_iv, :y, [:x1], [:x_end], [:z_zero]; model=:re)
 end
 
 @testset "DIAG-05 (#982) HDFE non-convergence & AB/BB instrument proliferation warnings" begin
@@ -1223,13 +1223,13 @@ end
         end
     end
     pd_p = xtset(DataFrame(id=ids_p, t=ts_p, x=xp, y=yp), :id, :t)
-    m_ab = @test_logs (:warn, r"instrument proliferation") match_mode=:any estimate_xtreg(
+    m_ab = @test_logs (:warn, r"instrument proliferation") match_mode=:any estimate_panel_reg(
         pd_p, :y, [:x]; model=:ab)
     @test m_ab.dynamic_diagnostics.n_instruments > m_ab.n_groups
 
     # Collapsing instruments keeps n_instruments <= n_groups and avoids proliferation warning
     logs_col, m_ab_col = Test.collect_test_logs() do
-        estimate_xtreg(pd_p, :y, [:x]; model=:ab, collapse=true)
+        estimate_panel_reg(pd_p, :y, [:x]; model=:ab, collapse=true)
     end
     @test m_ab_col.dynamic_diagnostics.n_instruments <= m_ab_col.n_groups
     @test !any(r -> r.level >= Test.Logging.Warn && occursin("instrument proliferation", string(r.message)), logs_col)
@@ -1250,7 +1250,7 @@ end
     df = df[1:(end - 1), :]
     pd = xtset(df, :id, :t)
 
-    m_fe = estimate_xtreg(pd, :wage, [:x1, :x2]; model=:fe)
+    m_fe = estimate_panel_reg(pd, :wage, [:x1, :x2]; model=:fe)
     @test m_fe.depvar == "wage"
 
     io = IOBuffer()
@@ -1294,7 +1294,7 @@ end
     end
 
     # HDFE uses Yes/No via _yesno (no "yes"/"NO")
-    m_hdfe = estimate_xtreg(pd, :wage, [:x1, :x2]; absorb=[:entity, :time])
+    m_hdfe = estimate_panel_reg(pd, :wage, [:x1, :x2]; absorb=[:entity, :time])
     @test m_hdfe.depvar == "wage"
     s_hd = sprint(show, m_hdfe)
     @test occursin("MAP converged", s_hd)

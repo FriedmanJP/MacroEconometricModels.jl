@@ -10,7 +10,7 @@
 # unavailable). We therefore validate with:
 #   (1) IN-ENV IDENTITY oracle (PRIMARY): the full-sample ADF window statistic
 #       ADF(1,T; p=0, const) computed by the sup-ADF kernel must EXACTLY equal
-#       the already-validated `adf_test(y; lags=0, regression=:constant)`
+#       the already-validated `test_adf(y; lags=0, regression=:constant)`
 #       statistic — an independent, live cross-implementation inside the repo.
 #   (2) INDEPENDENT hand-recomputation of the ADF-window t-stat by a plain OLS
 #       coded inline in this test.
@@ -63,23 +63,23 @@ end
     y_rw = vec(readdlm(joinpath(@__DIR__, "data", "bubble_yrw.csv"), ',', Float64))
 
     @testset "in-env identity + hand-recomputation oracle" begin
-        s = sadf_test(y_rw; mc_reps=99, seed=777)
-        # (1) full-sample ADF window == already-validated adf_test(lags=0)
+        s = test_sadf(y_rw; n_sim=99, seed=777)
+        # (1) full-sample ADF window == already-validated test_adf(lags=0)
         adf_full = s.bsadf[end]                        # ADF(1,T; p=0, const)
-        a = adf_test(y_rw; lags=0, regression=:constant)
+        a = test_adf(y_rw; lags=0, trend=:constant)
         @test isapprox(adf_full, a.statistic; atol=1e-8)
         # (2) independent OLS hand-recomputation of the same window statistic
         @test isapprox(adf_full, _ref_adf_tstat(y_rw, 0); atol=1e-8)
         # A short interior window ADF(51,80) hand-recomputation
-        s2 = sadf_test(y_rw; r0=0.30, mc_reps=50, seed=1)  # ensures 30-obs window in seq
+        s2 = test_sadf(y_rw; r0=0.30, n_sim=50, seed=1)  # ensures 30-obs window in seq
         # recompute an interior fixed-start window ADF(1,60)
         @test isapprox(_ref_adf_tstat(y_rw[1:60], 0),
-                       sadf_test(y_rw; mc_reps=20, seed=1).bsadf[60 - 19 + 1]; atol=1e-8)
+                       test_sadf(y_rw; n_sim=20, seed=1).bsadf[60 - 19 + 1]; atol=1e-8)
     end
 
     @testset "GSADF ≥ SADF (double-sup dominance)" begin
-        s = sadf_test(y_rw; mc_reps=99, seed=777)
-        g = gsadf_test(y_rw; mc_reps=99, seed=777)
+        s = test_sadf(y_rw; n_sim=99, seed=777)
+        g = test_gsadf(y_rw; n_sim=99, seed=777)
         # GSADF sup over both endpoints ≥ fixed-start SADF sup
         @test g.statistic >= s.statistic - 1e-10
     end
@@ -88,8 +88,8 @@ end
         # Hard-coded from THIS implementation on the fixed seed above (see header:
         # no live R `exuber::radf(y, minw=19)` run is available in this env).
         # R call that WOULD produce the analogue: exuber::radf(y, minw = 19).
-        s = sadf_test(y_rw; mc_reps=299, seed=777)
-        g = gsadf_test(y_rw; mc_reps=299, seed=777)
+        s = test_sadf(y_rw; n_sim=299, seed=777)
+        g = test_gsadf(y_rw; n_sim=299, seed=777)
         @test isapprox(s.statistic, 0.5708301611; atol=1e-6)
         @test isapprox(g.statistic, 0.8105936338; atol=1e-6)
         @test s.r0 ≈ 0.19 atol=1e-9              # auto rule 0.01 + 1.8/√100
@@ -97,7 +97,7 @@ end
     end
 
     @testset "seeded MC critical-value reproduction + published band" begin
-        g = gsadf_test(y_rw; mc_reps=299, seed=777)
+        g = test_gsadf(y_rw; n_sim=299, seed=777)
         # (5) seeded-MC anchor: deterministic given mc_reps + seed. Loose tol.
         @test isapprox(g.critical_values[5], 1.972; atol=0.15)
         # CV ordering: 90% < 95% < 99%
@@ -111,14 +111,14 @@ end
     end
 
     @testset "right-tailed inference (reject for LARGE stats)" begin
-        g = gsadf_test(y_rw; mc_reps=299, seed=777)
+        g = test_gsadf(y_rw; n_sim=299, seed=777)
         # random walk: statistic below the 90% upper CV ⇒ fail to reject
         @test g.statistic < g.critical_values[10]
         @test g.pvalue > 0.10
         # p-value is a right-tail area: monotone — a huge stat gives tiny p
         y_expl = copy(y_rw)
         for t in 40:70; y_expl[t] = 1.06 * y_expl[t-1]; end
-        ge = gsadf_test(y_expl; mc_reps=299, seed=777)
+        ge = test_gsadf(y_expl; n_sim=299, seed=777)
         @test ge.statistic > ge.critical_values[1]   # reject at 1%
         @test ge.pvalue < 0.05
         @test ge.pvalue <= g.pvalue                  # larger stat ⇒ smaller right-tail p
@@ -143,7 +143,7 @@ end
         seeds = (2024, 7, 55, 101, 3, 1)
         for sd in seeds
             yb = make_bubble(sd)
-            g = gsadf_test(yb; mc_reps=199, seed=99)
+            g = test_gsadf(yb; n_sim=199, seed=99)
             # at least one stamped episode overlapping the true window [50,90]
             if any(ep -> ep[1] <= 90 && ep[2] >= 50, g.episodes)
                 found += 1
@@ -151,7 +151,7 @@ end
         end
         @test found >= length(seeds) - 1             # loose overlap across seeds
         # episodes are index pairs into y (start ≤ end, within [1,T])
-        g = gsadf_test(make_bubble(2024); mc_reps=199, seed=99)
+        g = test_gsadf(make_bubble(2024); n_sim=199, seed=99)
         @test !isempty(g.episodes)
         for (s0, e0) in g.episodes
             @test 1 <= s0 <= e0 <= 150
@@ -160,13 +160,13 @@ end
     end
 
     @testset "pure random walk yields no episode w.h.p." begin
-        # mc_reps=499 stabilizes the per-endpoint cv_seq quantiles (149 reps
+        # n_sim=499 stabilizes the per-endpoint cv_seq quantiles (149 reps
         # left 4–7 of 10 clean across null seeds — MC noise, not size); seed
         # 25 realizes 9 of 10 clean.
         noep = 0
         for sd in 1:10
             yr = cumsum(randn(Xoshiro(3000 + sd), 120))
-            r = gsadf_test(yr; mc_reps=499, seed=25)
+            r = test_gsadf(yr; n_sim=499, seed=25)
             isempty(r.episodes) && (noep += 1)
         end
         @test noep >= 8                              # ≥80% clean under the null
@@ -177,7 +177,7 @@ end
         # not version-stable). Equivalent to the MT(2024) recursion with an
         # explosive AR root (1.05) over 50 ≤ t ≤ 75.
         yb = vec(readdlm(joinpath(@__DIR__, "data", "bubble_yb.csv"), ',', Float64))
-        gw = gsadf_test(yb; mc_reps=199, seed=99, cv=:wildboot)
+        gw = test_gsadf(yb; n_sim=199, seed=99, cv=:wildboot)
         @test gw.cv_method == :wildboot
         # T159: right-tailed sup-ADF critical values are positive (2.52 here).
         @test isfinite(gw.critical_values[5]) && gw.critical_values[5] > 0
@@ -186,14 +186,14 @@ end
     end
 
     @testset "adflag augmenting lags" begin
-        g0 = gsadf_test(y_rw; adflag=0, mc_reps=99, seed=5)
-        g2 = gsadf_test(y_rw; adflag=2, mc_reps=99, seed=5)
+        g0 = test_gsadf(y_rw; lags=0, n_sim=99, seed=5)
+        g2 = test_gsadf(y_rw; lags=2, n_sim=99, seed=5)
         @test g0.adflag == 0 && g2.adflag == 2
         # T159: GSADF sups over (start,end) ⊃ SADF's (0,end) ⇒ GSADF ≥ SADF on
         # identical data/settings — an exact structural pin (an inverted sup would
         # break it). Holds per augmentation lag.
-        s0 = sadf_test(y_rw; adflag=0, mc_reps=99, seed=5)
-        s2 = sadf_test(y_rw; adflag=2, mc_reps=99, seed=5)
+        s0 = test_sadf(y_rw; lags=0, n_sim=99, seed=5)
+        s2 = test_sadf(y_rw; lags=2, n_sim=99, seed=5)
         @test g0.statistic >= s0.statistic
         @test g2.statistic >= s2.statistic
         @test isfinite(g2.statistic)  # T159: kept (GSADF ≥ SADF ordering above is the pin)
@@ -202,16 +202,16 @@ end
 
     @testset "CV caching (asymptotic) is keyed and reused" begin
         empty!(MacroEconometricModels._BUBBLE_CV_CACHE)
-        g1 = gsadf_test(y_rw; mc_reps=99, seed=777)
+        g1 = test_gsadf(y_rw; n_sim=99, seed=777)
         n_after_first = length(MacroEconometricModels._BUBBLE_CV_CACHE)
         @test n_after_first >= 1
-        g2 = gsadf_test(y_rw; mc_reps=99, seed=777)  # identical key ⇒ cache hit
+        g2 = test_gsadf(y_rw; n_sim=99, seed=777)  # identical key ⇒ cache hit
         @test g1.critical_values[5] == g2.critical_values[5]
         @test length(MacroEconometricModels._BUBBLE_CV_CACHE) == n_after_first
     end
 
     @testset "display / refs / plot render" begin
-        g = gsadf_test(y_rw; mc_reps=99, seed=777)
+        g = test_gsadf(y_rw; n_sim=99, seed=777)
         buf = IOBuffer(); show(buf, g); str = String(take!(buf))
         @test occursin("GSADF", str)
         @test occursin("Critical", str)
@@ -239,15 +239,15 @@ end
         rbuf = IOBuffer(); refs(rbuf, g); @test occursin("Phillips", String(take!(rbuf)))
         p = plot_result(g)
         @test p isa PlotOutput
-        s = sadf_test(y_rw; mc_reps=99, seed=777)
+        s = test_sadf(y_rw; n_sim=99, seed=777)
         sbuf = IOBuffer(); show(sbuf, s); @test occursin("SADF", String(take!(sbuf)))
         @test plot_result(s) isa PlotOutput
     end
 
     @testset "argument validation" begin
-        @test_throws ArgumentError sadf_test(randn(Random.Xoshiro(91), 10))  # T too small
-        @test_throws ArgumentError gsadf_test(y_rw; cv=:bogus)
-        @test_throws ArgumentError gsadf_test(y_rw; adflag=-1)
-        @test_throws ArgumentError gsadf_test(y_rw; r0=1.5)
+        @test_throws ArgumentError test_sadf(randn(Random.Xoshiro(91), 10))  # T too small
+        @test_throws ArgumentError test_gsadf(y_rw; cv=:bogus)
+        @test_throws ArgumentError test_gsadf(y_rw; lags=-1)
+        @test_throws ArgumentError test_gsadf(y_rw; r0=1.5)
     end
 end

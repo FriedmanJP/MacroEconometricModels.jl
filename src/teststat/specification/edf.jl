@@ -7,7 +7,7 @@
 """
 Empirical-distribution-function (EDF) goodness-of-fit battery (EV-26, #434).
 
-`edf_test(y; dist, test, params)` runs the Kolmogorov–Smirnov / Lilliefors /
+`test_edf(y; dist, test, params)` runs the Kolmogorov–Smirnov / Lilliefors /
 Cramér–von Mises (W²) / Anderson–Darling (A²) / Watson (U²) statistics against a
 specified or ML-estimated continuous distribution (empirical distribution
 goodness-of-fit tests).
@@ -443,7 +443,7 @@ end
 # =============================================================================
 
 """
-    edf_test(y; dist=:normal, test=:ad, params=:estimate, theta=nothing) -> EDFTestResult
+    test_edf(y; dist=:normal, test=:ad, params=:estimate, theta=nothing) -> EDFTestResult
 
 Empirical-distribution-function goodness-of-fit test.
 
@@ -476,8 +476,8 @@ in the ADF style via `report`/`show`.
 ```julia
 using Random
 y = randn(Xoshiro(1), 200)
-edf_test(y; dist=:normal, test=:ad, params=:estimate)
-edf_test(y; dist=:normal, test=:ks, params=:specified, theta=(0.0, 1.0))
+test_edf(y; dist=:normal, test=:ad, params=:estimate)
+test_edf(y; dist=:normal, test=:ks, params=:specified, theta=(0.0, 1.0))
 ```
 
 # References
@@ -485,7 +485,7 @@ edf_test(y; dist=:normal, test=:ks, params=:specified, theta=(0.0, 1.0))
 - Anderson & Darling (1954); Lilliefors (1967); Dallal & Wilkinson (1986);
   Marsaglia, Tsang & Wang (2003).
 """
-function edf_test(y::AbstractVector{T};
+function test_edf(y::AbstractVector{T};
                   dist::Symbol = :normal,
                   test::Symbol = :ad,
                   params::Symbol = :estimate,
@@ -529,7 +529,7 @@ function edf_test(y::AbstractVector{T};
 end
 
 # Float fallback: accept integer/other real vectors.
-edf_test(y::AbstractVector; kwargs...) = edf_test(float.(collect(y)); kwargs...)
+test_edf(y::AbstractVector; kwargs...) = test_edf(float.(collect(y)); kwargs...)
 
 # Small shim so the specified branch can read parameters uniformly.
 params_of(d::Distribution) = params(d)

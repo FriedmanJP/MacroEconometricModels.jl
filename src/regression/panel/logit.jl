@@ -15,8 +15,8 @@ random effects (Gauss-Hermite quadrature), and correlated random effects (Mundla
 # =============================================================================
 
 """
-    estimate_xtlogit(pd, depvar, indepvars; model=:pooled, cov_type=:cluster,
-                     maxiter=2000, tol=1e-8, n_quadrature=12) -> PanelLogitModel{T}
+    estimate_panel_logit(pd, depvar, indepvars; model=:pooled, cov_type=:cluster,
+                         max_iter=2000, tol=1e-8, n_quadrature=12) -> PanelLogitModel{T}
 
 Estimate a panel logistic regression model.
 
@@ -28,7 +28,7 @@ Estimate a panel logistic regression model.
 # Keyword Arguments
 - `model::Symbol` -- `:pooled`, `:fe`, `:re`, or `:cre` (default: `:pooled`)
 - `cov_type::Symbol` -- covariance type: `:ols`, `:cluster` (default)
-- `maxiter::Int` -- maximum iterations (default 2000; FE conditional logit often needs 1000+)
+- `max_iter::Int` -- maximum iterations (default 2000; FE conditional logit often needs 1000+)
 - `tol` -- convergence tolerance (default 1e-8). Under `model=:fe` it is applied to the
   sup-norm of the conditional score, floored at `1e-5`; standard errors come from the
   conditional information (`:ols`) or its entity-clustered sandwich (`:cluster`)
@@ -44,38 +44,41 @@ df = DataFrame(id=repeat(1:50, inner=10), t=repeat(1:10, 50),
                x1=randn(500), x2=randn(500))
 df.y = Float64.(rand(500) .< 1 ./ (1 .+ exp.(-1.0 .* df.x1 .+ 0.5 .* df.x2)))
 pd = xtset(df, :id, :t)
-m = estimate_xtlogit(pd, :y, [:x1, :x2])
-m_fe = estimate_xtlogit(pd, :y, [:x1, :x2]; model=:fe)
-m_re = estimate_xtlogit(pd, :y, [:x1, :x2]; model=:re)
+m = estimate_panel_logit(pd, :y, [:x1, :x2])
+m_fe = estimate_panel_logit(pd, :y, [:x1, :x2]; model=:fe)
+m_re = estimate_panel_logit(pd, :y, [:x1, :x2]; model=:re)
 ```
 
 # References
 - Chamberlain, G. (1980). *Review of Economic Studies* 47(1), 225-238.
 - Wooldridge, J. M. (2010). *Econometric Analysis of Cross Section and Panel Data*. 2nd ed. MIT Press.
 """
-function estimate_xtlogit(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{Symbol};
-                          model::Symbol=:pooled, cov_type::Symbol=:cluster,
-                          max_iter::Int=2000, tol::Real=default_abstol(T),
-                          n_quadrature::Int=12) where {T<:AbstractFloat}
+function estimate_panel_logit(pd::PanelData{T}, depvar::Union{Symbol,AbstractString},
+                              indepvars::AbstractVector;
+                              model::Symbol=:pooled, cov_type::Symbol=:cluster,
+                              max_iter::Int=2000, tol::Real=default_abstol(T),
+                              n_quadrature::Int=12) where {T<:AbstractFloat}
+    dep_sym = Symbol(depvar)
+    indep_syms = Symbol[Symbol(v) for v in indepvars]
     model in (:pooled, :fe, :re, :cre) ||
         throw(ArgumentError("model must be :pooled, :fe, :re, or :cre; got :$model"))
 
     # ---- Extract data columns ----
-    y_idx = findfirst(==(String(depvar)), pd.varnames)
-    y_idx === nothing && throw(ArgumentError("Variable :$depvar not found in panel data. Available: $(pd.varnames)"))
+    y_idx = findfirst(==(String(dep_sym)), pd.varnames)
+    y_idx === nothing && throw(ArgumentError("Variable :$dep_sym not found in panel data. Available: $(pd.varnames)"))
 
     x_idxs = Int[]
-    for v in indepvars
+    for v in indep_syms
         idx = findfirst(==(String(v)), pd.varnames)
         idx === nothing && throw(ArgumentError("Variable :$v not found in panel data. Available: $(pd.varnames)"))
         push!(x_idxs, idx)
     end
 
-    pd, _ = _panel_listwise_filter(pd, vcat([y_idx], x_idxs); caller="estimate_xtlogit")
+    pd, _ = _panel_listwise_filter(pd, vcat([y_idx], x_idxs); caller="estimate_panel_logit")
     y = pd.data[:, y_idx]
     X = pd.data[:, x_idxs]
     n = length(y)
-    k = length(indepvars)
+    k = length(indep_syms)
 
     # Validate binary
     all(yi -> yi == zero(T) || yi == one(T), y) ||
@@ -86,14 +89,14 @@ function estimate_xtlogit(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{Sy
     N = length(unique_groups)
 
     if model == :pooled
-        return _xtlogit_pooled(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, max_iter, T(tol); depvar_name=string(depvar))
+        return _xtlogit_pooled(pd, y, X, groups, unique_groups, N, n, k, indep_syms, cov_type, max_iter, T(tol); depvar_name=string(dep_sym))
     elseif model == :fe
-        return _xtlogit_fe(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type,
-                           max_iter, T(tol); depvar_name=string(depvar))
+        return _xtlogit_fe(pd, y, X, groups, unique_groups, N, n, k, indep_syms, cov_type,
+                           max_iter, T(tol); depvar_name=string(dep_sym))
     elseif model == :re
-        return _xtlogit_re(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, max_iter, T(tol), n_quadrature; depvar_name=string(depvar))
+        return _xtlogit_re(pd, y, X, groups, unique_groups, N, n, k, indep_syms, cov_type, max_iter, T(tol), n_quadrature; depvar_name=string(dep_sym))
     elseif model == :cre
-        return _xtlogit_cre(pd, y, X, groups, unique_groups, N, n, k, indepvars, cov_type, max_iter, T(tol), n_quadrature; depvar_name=string(depvar))
+        return _xtlogit_cre(pd, y, X, groups, unique_groups, N, n, k, indep_syms, cov_type, max_iter, T(tol), n_quadrature; depvar_name=string(dep_sym))
     end
 end
 

@@ -21,14 +21,14 @@ using Logging: with_logger
         df = DataFrame(id=ids, t=ts, x1=x1, x2=x2, y=y)
         pd = xtset(df, :id, :t)
 
-        fe = estimate_xtreg(pd, :y, [:x1, :x2]; model=:fe)
-        re = estimate_xtreg(pd, :y, [:x1, :x2]; model=:re)
+        fe = estimate_panel_reg(pd, :y, [:x1, :x2]; model=:fe)
+        re = estimate_panel_reg(pd, :y, [:x1, :x2]; model=:re)
 
         # On this finite sample V_FE − V_RE is INDEFINITE. The corrected test reports the
         # (genuinely negative) generalized-inverse statistic with df = rank(dV) < k and does
         # NOT spuriously reject — the old abs()+df=k reported this as a significant rejection.
         tl = Test.TestLogger(respect_maxlog=false)
-        ht = with_logger(() -> hausman_test(fe, re), tl)
+        ht = with_logger(() -> test_hausman(fe, re), tl)
         @test ht isa PanelTestResult{Float64}
         @test ht.statistic < 0                    # negative form no longer masked by abs()
         @test ht.df == 1                          # rank(dV) < k = 2
@@ -42,7 +42,7 @@ using Logging: with_logger
         @test length(String(take!(io))) > 0
 
         # Error: wrong model types
-        @test_throws ArgumentError hausman_test(re, fe)
+        @test_throws ArgumentError test_hausman(re, fe)
     end
 
     @testset "Hausman generalized-inverse numerics (T085)" begin
@@ -78,8 +78,8 @@ using Logging: with_logger
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
 
-        re = estimate_xtreg(pd, :y, [:x1]; model=:re)
-        bp = breusch_pagan_test(re)
+        re = estimate_panel_reg(pd, :y, [:x1]; model=:re)
+        bp = test_breusch_pagan_lm(re)
 
         @test bp isa PanelTestResult{Float64}
         @test bp.statistic > 0
@@ -87,8 +87,8 @@ using Logging: with_logger
         @test bp.pvalue < 0.05  # should reject: RE needed
 
         # Error: wrong model type
-        fe = estimate_xtreg(pd, :y, [:x1]; model=:fe)
-        @test_throws ArgumentError breusch_pagan_test(fe)
+        fe = estimate_panel_reg(pd, :y, [:x1]; model=:fe)
+        @test_throws ArgumentError test_breusch_pagan_lm(fe)
     end
 
     # =========================================================================
@@ -109,8 +109,8 @@ using Logging: with_logger
         df = DataFrame(id=ids, t=ts, x1=x1, x2=x2, y=y)
         pd = xtset(df, :id, :t)
 
-        fe = estimate_xtreg(pd, :y, [:x1, :x2]; model=:fe)
-        ft = f_test_fe(fe)
+        fe = estimate_panel_reg(pd, :y, [:x1, :x2]; model=:fe)
+        ft = test_fixed_effects(fe)
 
         @test ft isa PanelTestResult{Float64}
         @test ft.statistic > 0
@@ -118,8 +118,8 @@ using Logging: with_logger
         @test ft.pvalue < 0.05  # should reject: entity effects present
 
         # Error: wrong model type
-        re = estimate_xtreg(pd, :y, [:x1, :x2]; model=:re)
-        @test_throws ArgumentError f_test_fe(re)
+        re = estimate_panel_reg(pd, :y, [:x1, :x2]; model=:re)
+        @test_throws ArgumentError test_fixed_effects(re)
     end
 
     # =========================================================================
@@ -140,16 +140,16 @@ using Logging: with_logger
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
 
-        fe = estimate_xtreg(pd, :y, [:x1]; model=:fe)
-        cd = pesaran_cd_test(fe)
+        fe = estimate_panel_reg(pd, :y, [:x1]; model=:fe)
+        cd = test_pesaran_cd(fe)
 
         @test cd isa PanelTestResult{Float64}
         @test cd.df == 1
         @test cd.pvalue < 0.05  # should reject: cross-sectional dependence
 
         # Also works with RE
-        re = estimate_xtreg(pd, :y, [:x1]; model=:re)
-        cd_re = pesaran_cd_test(re)
+        re = estimate_panel_reg(pd, :y, [:x1]; model=:re)
+        cd_re = test_pesaran_cd(re)
         @test cd_re isa PanelTestResult{Float64}
     end
 
@@ -180,8 +180,8 @@ using Logging: with_logger
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
 
-        fe = estimate_xtreg(pd, :y, [:x1]; model=:fe)
-        wt = wooldridge_ar_test(fe)
+        fe = estimate_panel_reg(pd, :y, [:x1]; model=:fe)
+        wt = test_wooldridge_ar(fe)
 
         @test wt isa PanelTestResult{Float64}
         @test wt.statistic > 0
@@ -189,8 +189,8 @@ using Logging: with_logger
         @test wt.pvalue < 0.05  # should reject: serial correlation present
 
         # Error: wrong model type
-        re = estimate_xtreg(pd, :y, [:x1]; model=:re)
-        @test_throws ArgumentError wooldridge_ar_test(re)
+        re = estimate_panel_reg(pd, :y, [:x1]; model=:re)
+        @test_throws ArgumentError test_wooldridge_ar(re)
     end
 
     # =========================================================================
@@ -213,8 +213,8 @@ using Logging: with_logger
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
 
-        fe = estimate_xtreg(pd, :y, [:x1]; model=:fe)
-        mw = modified_wald_test(fe)
+        fe = estimate_panel_reg(pd, :y, [:x1]; model=:fe)
+        mw = test_modified_wald(fe)
 
         @test mw isa PanelTestResult{Float64}
         @test mw.statistic > 0
@@ -222,8 +222,8 @@ using Logging: with_logger
         @test mw.pvalue < 0.05  # should reject: groupwise heteroskedasticity
 
         # Error: wrong model type
-        re = estimate_xtreg(pd, :y, [:x1]; model=:re)
-        @test_throws ArgumentError modified_wald_test(re)
+        re = estimate_panel_reg(pd, :y, [:x1]; model=:re)
+        @test_throws ArgumentError test_modified_wald(re)
     end
 
     # =========================================================================
@@ -242,19 +242,19 @@ using Logging: with_logger
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
 
-        fe = estimate_xtreg(pd, :y, [:x1]; model=:fe)
-        re = estimate_xtreg(pd, :y, [:x1]; model=:re)
+        fe = estimate_panel_reg(pd, :y, [:x1]; model=:fe)
+        re = estimate_panel_reg(pd, :y, [:x1]; model=:re)
 
         # Hausman: should NOT reject (RE is consistent when no correlation)
-        ht = hausman_test(fe, re)
+        ht = test_hausman(fe, re)
         @test ht.pvalue > 0.01
 
         # F-test FE: no entity effects -> should generally NOT reject
-        ft = f_test_fe(fe)
+        ft = test_fixed_effects(fe)
         @test ft.pvalue > 0.01
 
         # Pesaran CD: iid errors -> should NOT reject
-        cd = pesaran_cd_test(fe)
+        cd = test_pesaran_cd(fe)
         @test cd.pvalue > 0.01
     end
 end

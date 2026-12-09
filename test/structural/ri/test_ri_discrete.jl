@@ -278,14 +278,12 @@ using LinearAlgebra, Statistics, Random, Distributions, StatsAPI, ForwardDiff, T
         end
 
         m1 = estimate_ri_logit(choices, base_payoff, env_id; state_id=state_id)
-        m2 = estimate_ri_logit(choices, env_id, base_payoff; state_id=state_id)
         @test m1.converged
         @test isempty(m1.beta)
         @test length(coef(m1)) == 1
         @test dof(m1) == 1
         @test size(vcov(m1)) == (1, 1)
         @test abs(m1.omega - omega0) <= 2.0 * stderror(m1)[1]
-        @test coef(m2) ≈ coef(m1)
 
         # Single-environment 2-arg call
         bp1 = base_payoff[:, :, 1:1]

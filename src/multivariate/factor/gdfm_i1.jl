@@ -409,7 +409,7 @@ function _gdfmi1_detect_n_permanent(
     p_joh = clamp(p_max_use, 1, 2)
     if T_obs >= q + p_joh + 12
         try
-            joh = johansen_test(F_scaled, p_joh; deterministic=:constant, significance=0.05)
+            joh = test_johansen(F_scaled, p_joh; trend=:constant, alpha=0.05)
             return clamp(q - joh.rank, 1, q)
         catch e
             (e isa MacroModelError || e isa LinearAlgebra.SingularException ||

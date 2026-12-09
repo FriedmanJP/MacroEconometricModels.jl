@@ -205,10 +205,11 @@ trace and maximum eigenvalue tests.
 `JohansenResult` containing trace and max-eigenvalue statistics, cointegrating
 vectors, adjustment coefficients, and estimated rank.
 """
-function johansen_test(Y::AbstractMatrix{T}, p::Int;
-                       deterministic::Union{Symbol,Int}=:constant,
-                       significance::Real=0.05) where {T<:AbstractFloat}
-    case, det_sym = _parse_deterministic(deterministic)
+function test_johansen(Y::AbstractMatrix{T}, p::Int;
+                       trend::Union{Symbol,Int}=:constant,
+                       alpha::Real=0.05) where {T<:AbstractFloat}
+    case, det_sym = _parse_deterministic(trend)
+    significance = alpha
 
     T_obs, n = size(Y)
     T_obs < n + p + 10 && throw(ArgumentError(
@@ -332,7 +333,7 @@ function johansen_test(Y::AbstractMatrix{T}, p::Int;
     )
 end
 
-johansen_test(Y::AbstractMatrix, p::Int; kwargs...) = johansen_test(Float64.(Y), p; kwargs...)
+test_johansen(Y::AbstractMatrix, p::Int; kwargs...) = test_johansen(Float64.(Y), p; kwargs...)
 
 # Estimated cointegration rank = number of leading trace-test rejections (B1/T171).
 # Rejecting H₀: rank ≤ r (trace stat > CV) implies rank ≥ r+1. Single source shared by

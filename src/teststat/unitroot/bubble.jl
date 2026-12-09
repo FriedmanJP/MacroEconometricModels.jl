@@ -159,8 +159,8 @@ end
 # Fetch (from cache when analytic) the simulated null arrays.
 function _bubble_null_arrays(kind::Symbol, Tn::Int, swindow0::Int, p::Int,
                              mc_reps::Int, seed::Int, cv_method::Symbol,
-                             y_sample::Vector{Float64})
-    if cv_method == :asymptotic
+                             y_sample::Vector{Float64}; cache::Bool=true)
+    if cv_method == :asymptotic && cache
         key = (kind, Tn, swindow0, p, cv_method, mc_reps, seed)
         cached = get(_BUBBLE_CV_CACHE, key, nothing)
         cached !== nothing && return cached
@@ -171,6 +171,9 @@ function _bubble_null_arrays(kind::Symbol, Tn::Int, swindow0::Int, p::Int,
         end
         _BUBBLE_CV_CACHE[key] = arrays
         return arrays
+    elseif cv_method == :asymptotic
+        return _simulate_bubble_null(kind, Tn, swindow0, p, mc_reps, seed;
+                                     cv_method=:asymptotic)
     else
         # Wild bootstrap depends on the sample residuals — never cached.
         return _simulate_bubble_null(kind, Tn, swindow0, p, mc_reps, seed;
@@ -213,11 +216,12 @@ end
 # Shared core: `kind ∈ (:sadf, :gsadf)`.
 # -----------------------------------------------------------------------------
 function _bubble_core(y::AbstractVector{T}, kind::Symbol;
-                      r0::Union{Symbol,Real}=:auto, adflag::Int=0,
-                      mc_reps::Int=999, cv::Symbol=:asymptotic,
-                      seed::Int=20240716,
+                      r0::Union{Symbol,Real}=:auto, lags::Int=0,
+                      n_sim::Int=999, cv::Symbol=:asymptotic,
+                      seed::Int=20240716, cache::Bool=true,
                       dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
-    adflag >= 0 || throw(ArgumentError("adflag must be ≥ 0"))
+    lags >= 0 || throw(ArgumentError("lags must be ≥ 0, got $lags"))
+    n_sim >= 1 || throw(ArgumentError("n_sim must be ≥ 1, got $n_sim"))
     cv ∈ (:asymptotic, :wildboot) ||
         throw(ArgumentError("cv must be :asymptotic or :wildboot"))
     Tn = length(y)
@@ -225,19 +229,19 @@ function _bubble_core(y::AbstractVector{T}, kind::Symbol;
 
     r0f = r0 === :auto ? T(0.01) + T(1.8) / sqrt(T(Tn)) : T(r0)
     (zero(T) < r0f < one(T)) || throw(ArgumentError("r0 must lie in (0,1), got $r0f"))
-    swindow0 = max(adflag + 5, floor(Int, r0f * Tn))
+    swindow0 = max(lags + 5, floor(Int, r0f * Tn))
     swindow0 <= Tn || throw(ArgumentError("minimum window exceeds sample length"))
 
     # Sample BSADF / ADF0 sequences and sup statistics.
-    bsadf_seq, adf0_seq = _bsadf_sequences(y, swindow0, adflag)
+    bsadf_seq, adf0_seq = _bsadf_sequences(y, swindow0, lags)
     r2_index = collect(swindow0:Tn)
     stat = kind == :sadf ? maximum(adf0_seq) : maximum(bsadf_seq)
     seq_for_stamp = kind == :sadf ? adf0_seq : bsadf_seq
 
     # Null simulation → sup CVs, per-r2 CV sequence, p-value.
     y64 = Vector{Float64}(collect(float.(y)))
-    sup_stats, bsadf_mat, adf0_mat = _bubble_null_arrays(kind, Tn, swindow0, adflag,
-                                                         mc_reps, seed, cv, y64)
+    sup_stats, bsadf_mat, adf0_mat = _bubble_null_arrays(kind, Tn, swindow0, lags,
+                                                         n_sim, seed, cv, y64; cache=cache)
     cvals = Dict{Int,T}(
         10 => T(quantile(sup_stats, 0.90)),
         5  => T(quantile(sup_stats, 0.95)),
@@ -252,74 +256,45 @@ function _bubble_core(y::AbstractVector{T}, kind::Symbol;
     @inbounds for j in 1:m
         cv_seq[j] = T(quantile(view(stamp_mat, :, j), 0.95))
     end
-    pval = T(count(>=(Float64(stat)), sup_stats) / mc_reps)
+    pval = T(count(>=(Float64(stat)), sup_stats) / n_sim)
 
     episodes = _date_stamp(seq_for_stamp, cv_seq, r2_index, Tn)
 
     return BubbleResult{T}(kind, stat, pval, cvals, seq_for_stamp, cv_seq,
-                           r2_index, episodes, r0f, adflag, cv, mc_reps, Tn,
+                           r2_index, episodes, r0f, lags, cv, n_sim, Tn,
                            dates === nothing ? nothing : copy(dates))
 end
 
 """
-    sadf_test(y; r0=:auto, adflag=0, mc_reps=999, cv=:asymptotic, seed=20240716) -> BubbleResult
+    test_sadf(y; r0=:auto, lags=0, n_sim=999, cv=:asymptotic,
+              seed=nothing, rng=Random.default_rng(), dates=nothing) -> BubbleResult
 
 Supremum Augmented Dickey-Fuller (SADF) test for explosive / rational-bubble
 behaviour (Phillips, Wu & Yu 2011).
-
-Fits a fixed-start, forward-expanding sequence of right-tailed ADF regressions
-`ADF₀^{r₂}` (a constant plus `adflag` augmenting lags) over end fractions
-`r₂ ∈ [r₀, 1]` and reports `SADF = sup_{r₂} ADF₀^{r₂}`. The unit-root null is
-rejected in favour of a mildly explosive root for **large** statistics, using
-**upper** simulated critical values.
-
-# Arguments
-- `y`: time series (levels — e.g. a price or price-dividend ratio).
-- `r0`: minimum window fraction; `:auto` ⇒ `0.01 + 1.8/√T` (the PSY rule).
-- `adflag`: number of augmenting lags in each window ADF regression.
-- `mc_reps`: null Monte-Carlo replications for the critical values.
-- `cv`: `:asymptotic` (PSY driftless random walk) or `:wildboot`
-  (Phillips-Shi 2020 wild bootstrap on the sample's ADF residuals).
-- `seed`: RNG seed (per-draw seeded; reproducible and thread-order independent).
-
-Returns a [`BubbleResult`](@ref) whose `bsadf` field holds the fixed-start
-sequence used for date-stamping.
 
 # References
 - Phillips, P. C. B., Wu, Y., & Yu, J. (2011). Explosive behavior in the 1990s
   Nasdaq: When did exuberance escalate asset values? *International Economic
   Review*, 52(1), 201-226.
 """
-function sadf_test(y::AbstractVector{T}; r0::Union{Symbol,Real}=:auto,
-                   adflag::Int=0, mc_reps::Int=999, cv::Symbol=:asymptotic,
+function test_sadf(y::AbstractVector{T}; r0::Union{Symbol,Real}=:auto,
+                   lags::Int=0, n_sim::Int=999, cv::Symbol=:asymptotic,
                    seed::Union{Integer,Nothing}=nothing,
-                   rng::Union{Random.AbstractRNG,Nothing}=nothing,
+                   rng::Random.AbstractRNG=Random.default_rng(),
                    dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
-    eff_seed = seed !== nothing ? Int(seed) : (rng !== nothing ? Int(rand(rng, UInt32)) : 20240716)
-    _bubble_core(y, :sadf; r0=r0, adflag=adflag, mc_reps=mc_reps, cv=cv, seed=eff_seed, dates=dates)
+    eff_rng = _resolve_repro_rng(rng, seed)
+    eff_seed = seed !== nothing ? Int(seed) : Int(rand(eff_rng, UInt32))
+    _bubble_core(y, :sadf; r0=r0, lags=lags, n_sim=n_sim, cv=cv,
+                 seed=eff_seed, cache=(seed !== nothing), dates=dates)
 end
-sadf_test(y::AbstractVector; kwargs...) = sadf_test(float.(collect(y)); kwargs...)
+test_sadf(y::AbstractVector; kwargs...) = test_sadf(float.(collect(y)); kwargs...)
 
 """
-    gsadf_test(y; r0=:auto, adflag=0, mc_reps=999, cv=:asymptotic, seed=20240716) -> BubbleResult
+    test_gsadf(y; r0=:auto, lags=0, n_sim=999, cv=:asymptotic,
+               seed=nothing, rng=Random.default_rng(), dates=nothing) -> BubbleResult
 
 Generalized supremum ADF (GSADF) test with backward sup-ADF (BSADF)
 date-stamping (Phillips, Shi & Yu 2015).
-
-Floats **both** window endpoints: for each end fraction `r₂` it takes the
-backward sup `BSADF(r₂) = sup_{r₁ ∈ [0, r₂−r₀]} ADF_{r₁}^{r₂}`, and reports
-`GSADF = sup_{r₂} BSADF(r₂)`. The full `BSADF(r₂)` sequence is compared against
-its 95% critical-value *sequence* to stamp bubble origination/termination dates
-(with the PSY `log(T)` minimum-duration rule). Right-tailed, upper CVs.
-
-# Arguments
-See [`sadf_test`](@ref) — identical signature. `gsadf_test` is the recommended
-real-time exuberance monitor because the double sup detects periodically
-collapsing bubbles that the fixed-start SADF misses.
-
-Returns a [`BubbleResult`](@ref) exposing the sup statistic, its CVs and
-p-value, the `BSADF` sequence, the per-`r₂` CV sequence, and the stamped
-`episodes` (index pairs into `y`).
 
 # References
 - Phillips, P. C. B., Shi, S., & Yu, J. (2015). Testing for multiple bubbles:
@@ -328,12 +303,14 @@ p-value, the `BSADF` sequence, the per-`r₂` CV sequence, and the stamped
 - Phillips, P. C. B., & Shi, S. (2020). Real-time monitoring of asset markets:
   Bubbles and crises. In *Handbook of Statistics* 42, 61-80 (wild bootstrap).
 """
-function gsadf_test(y::AbstractVector{T}; r0::Union{Symbol,Real}=:auto,
-                    adflag::Int=0, mc_reps::Int=999, cv::Symbol=:asymptotic,
+function test_gsadf(y::AbstractVector{T}; r0::Union{Symbol,Real}=:auto,
+                    lags::Int=0, n_sim::Int=999, cv::Symbol=:asymptotic,
                     seed::Union{Integer,Nothing}=nothing,
-                    rng::Union{Random.AbstractRNG,Nothing}=nothing,
+                    rng::Random.AbstractRNG=Random.default_rng(),
                     dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
-    eff_seed = seed !== nothing ? Int(seed) : (rng !== nothing ? Int(rand(rng, UInt32)) : 20240716)
-    _bubble_core(y, :gsadf; r0=r0, adflag=adflag, mc_reps=mc_reps, cv=cv, seed=eff_seed, dates=dates)
+    eff_rng = _resolve_repro_rng(rng, seed)
+    eff_seed = seed !== nothing ? Int(seed) : Int(rand(eff_rng, UInt32))
+    _bubble_core(y, :gsadf; r0=r0, lags=lags, n_sim=n_sim, cv=cv,
+                 seed=eff_seed, cache=(seed !== nothing), dates=dates)
 end
-gsadf_test(y::AbstractVector; kwargs...) = gsadf_test(float.(collect(y)); kwargs...)
+test_gsadf(y::AbstractVector; kwargs...) = test_gsadf(float.(collect(y)); kwargs...)

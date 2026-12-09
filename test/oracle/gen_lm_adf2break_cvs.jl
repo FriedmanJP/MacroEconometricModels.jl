@@ -8,8 +8,8 @@
 # Critical-value generator for the break-search unit-root tests (issue #577)
 # =============================================================================
 #
-# `lm_unitroot_test` (Schmidt-Phillips / Lee-Strazicich min-LM) and
-# `adf_2break_test` (two-break ADF) were shipped with published critical values
+# `test_lm_unitroot` (Schmidt-Phillips / Lee-Strazicich min-LM) and
+# `test_adf_2break` (two-break ADF) were shipped with published critical values
 # that do not correspond to the statistics this package actually computes: the
 # min-LM detrending was rewritten to the differenced-regression form, the
 # two-break ADF is an additive-outlier (Lumsdaine-Popp/Perron) regression rather
@@ -44,7 +44,7 @@
 # interrupted resumes by re-running only the missing cells.
 #
 # The `validate` entry point is the important one: the fast kernels below must
-# reproduce `lm_unitroot_test` / `adf_2break_test` to floating-point accuracy,
+# reproduce `test_lm_unitroot` / `test_adf_2break` to floating-point accuracy,
 # otherwise the tables would be calibrated for a different statistic.
 
 using LinearAlgebra, Statistics, Random, Printf
@@ -75,7 +75,7 @@ const QUANTILES = (0.01, 0.025, 0.05, 0.10)
     lm_min_stat(y, breaks, regression; trim=0.15) -> Float64
 
 Minimised LM t-statistic, identical to
-`lm_unitroot_test(y; breaks, regression, lags=0, trim).statistic`.
+`test_lm_unitroot(y; breaks, regression, lags=0, trim).statistic`.
 """
 function lm_min_stat(y::Vector{Float64}, breaks::Int, regression::Symbol; trim::Float64=0.15)
     n = length(y)
@@ -283,7 +283,7 @@ end
     adf2break_min_stat(y, model; trim=0.10) -> Float64
 
 Minimised two-break ADF t-statistic, identical to
-`adf_2break_test(y; model, lags=0, trim).statistic`.
+`test_adf_2break(y; model, lags=0, trim).statistic`.
 """
 function adf2break_min_stat(y::Vector{Float64}, model::Symbol; trim::Float64=0.10)
     n = length(y)
@@ -487,17 +487,17 @@ end
 function validate(; nseries::Int=6, Ts=(60, 100, 150))
     @eval Main using MacroEconometricModels
     # Resolve the public functions AFTER the `using` above lands in a newer world
-    # age — a bare `Main.lm_unitroot_test` in this function body is looked up at
+    # age — a bare `Main.test_lm_unitroot` in this function body is looked up at
     # the function's own (older) world and throws UndefVarError.
-    lm_f = Base.invokelatest(getglobal, Main, :lm_unitroot_test)
-    adf_f = Base.invokelatest(getglobal, Main, :adf_2break_test)
+    lm_f = Base.invokelatest(getglobal, Main, :test_lm_unitroot)
+    adf_f = Base.invokelatest(getglobal, Main, :test_adf_2break)
     worst = 0.0
     for T in Ts, s in 1:nseries
         rng = MersenneTwister(4242 + 31 * T + s)
         y = randomwalk(rng, T)
         for (breaks, reg) in LM_CASES
             ref = Base.invokelatest(lm_f, y; breaks=breaks,
-                                    regression=reg, lags=0).statistic
+                                    trend=reg, lags=0).statistic
             got = lm_min_stat(y, breaks, reg)
             d = abs(ref - got) / max(1.0, abs(ref))
             d > worst && (worst = d)
@@ -505,7 +505,7 @@ function validate(; nseries::Int=6, Ts=(60, 100, 150))
                                 T, s, breaks, reg, ref, got)
         end
         for model in (:level, :both)
-            ref = Base.invokelatest(adf_f, y; model=model, lags=0).statistic
+            ref = Base.invokelatest(adf_f, y; trend=model, lags=0).statistic
             got = adf2break_min_stat(y, model)
             d = abs(ref - got) / max(1.0, abs(ref))
             d > worst && (worst = d)

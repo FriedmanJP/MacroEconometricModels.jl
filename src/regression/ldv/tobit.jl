@@ -533,32 +533,49 @@ function _tobit_ame(theta::AbstractVector{S}, X::Matrix{T}, L::T, U::T,
 end
 
 """
-    marginal_effects(m::TobitModel; which=:unconditional, conf_level=DEFAULT_CI_MICRO) -> MarginalEffects{T}
+    marginal_effects(m::TobitModel; type=:ame, target=:unconditional,
+                     at=nothing, conf_level=DEFAULT_CI_MICRO) -> MarginalEffects{T}
 
-Average marginal effects for a Tobit model via the McDonald–Moffitt (1980) decomposition, with
+Marginal effects for a Tobit model via the McDonald–Moffitt (1980) decomposition, with
 delta-method standard errors (Jacobian through `(β, σ)` by forward-mode autodiff).
 
-`which` selects the effect:
-- `:unconditional` (default) — `∂E[y]/∂xⱼ = β̄ⱼ · mean_i[Φ(bᵢ) − Φ(aᵢ)]`, the total effect on
-  the observed (censored) outcome. For classic left-censoring at 0 this is `Φ(x'β/σ)·βⱼ`.
-- `:conditional` — `∂E[y | lower<y<upper]/∂xⱼ`, the effect on the uncensored subpopulation mean.
-- `:probability` — `∂P(lower<y<upper)/∂xⱼ = (1/σ)[φ(aᵢ)−φ(bᵢ)]·βⱼ`; for left-censoring at 0,
-  `(1/σ)φ(x'β/σ)·βⱼ`.
-
-with `aᵢ=(lower−x'ᵢβ)/σ`, `bᵢ=(upper−x'ᵢβ)/σ`. Intercept rows carry `NaN` (no marginal effect).
+# Keywords
+- `type::Symbol = :ame` — `:ame` (average marginal effect), `:mem` (at sample means), or
+  `:mer` (at representative values supplied in `at::Dict`).
+- `target::Symbol = :unconditional` — `:unconditional` (`∂E[y]/∂xⱼ`), `:conditional`
+  (`∂E[y | lower < y < upper]/∂xⱼ`), or `:probability` (`∂P(lower < y < upper)/∂xⱼ`).
+- `at::Union{Nothing,Dict} = nothing` — variable-name or column-index overrides for `type=:mer`.
+- `conf_level::Real = DEFAULT_CI_MICRO` — confidence level in `(0, 1)`.
 
 # References
 - McDonald, J. F. & Moffitt, R. A. (1980). *Review of Economics and Statistics* 62(2), 318-321.
 - Greene, W. H. (2018). *Econometric Analysis*, 8th ed. Pearson, ch. 19.
 """
-function marginal_effects(m::TobitModel{T}; which::Symbol=:unconditional,
+function marginal_effects(m::TobitModel{T}; type::Symbol=:ame,
+                          target::Symbol=:unconditional,
+                          at::Union{Nothing,Dict}=nothing,
                           conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
     lv = _validate_conf_level(conf_level)
-    which in (:unconditional, :conditional, :probability) ||
-        throw(ArgumentError("which must be :unconditional, :conditional, or :probability; got :$which"))
+    type in (:ame, :mem, :mer) ||
+        throw(ArgumentError("type must be :ame, :mem, or :mer; got :$type"))
+    target in (:unconditional, :conditional, :probability) ||
+        throw(ArgumentError("target must be :unconditional, :conditional, or :probability; got :$target"))
     k = length(m.beta)
+    X_eval = if type === :ame
+        m.X
+    else
+        xbar = Matrix{T}(mean(m.X; dims=1))
+        if type === :mer && at !== nothing
+            for (key, val) in at
+                idx = key isa Integer ? Int(key) : findfirst(==(string(key)), m.varnames)
+                idx === nothing && throw(ArgumentError("Variable $key not found in model varnames $(m.varnames)"))
+                xbar[1, idx] = T(val)
+            end
+        end
+        xbar
+    end
     theta = vcat(m.beta, m.sigma)
-    g = θ -> _tobit_ame(θ, m.X, m.lower, m.upper, which)
+    g = θ -> _tobit_ame(θ, X_eval, m.lower, m.upper, target)
     me = g(theta)
     G = ForwardDiff.jacobian(g, theta)            # k × (k+1)
     var_me = G * m.vcov_mat * G'
@@ -581,7 +598,7 @@ function marginal_effects(m::TobitModel{T}; which::Symbol=:unconditional,
         end
     end
     MarginalEffects{T}(me, se, z_stat, p_values, ci_lower, ci_upper,
-                       copy(m.varnames), :ame, T(lv))
+                       copy(m.varnames), type, T(lv))
 end
 
 # =============================================================================

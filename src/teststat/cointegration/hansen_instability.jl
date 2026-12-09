@@ -18,7 +18,7 @@ variance `ω̂²_{u·v}`.
 # =============================================================================
 
 """
-    hansen_instability_test(m::CointRegModel) -> HansenInstabilityResult
+    test_hansen_instability(m::CointRegModel) -> HansenInstabilityResult
 
 Hansen (1992) `L_c` test for parameter stability of the cointegrating regression `m`.
 
@@ -36,7 +36,7 @@ case and `k` (number of `I(1)` regressors); the reported p-value brackets the 1/
 - Hansen, B. E. (1992). Tests for parameter instability in regressions with I(1) processes.
   *Journal of Business & Economic Statistics* 10(3), 321–335.
 """
-function hansen_instability_test(m::CointRegModel{T}) where {T<:AbstractFloat}
+function test_hansen_instability(m::CointRegModel{T}) where {T<:AbstractFloat}
     regression = _coint_regression(m.trend)
     n = m.nobs
     D = _coint_deterministics(n, regression, T)

@@ -400,7 +400,7 @@ Armstrong-Kolesár FLCI, matching the R package's `findOptimalFLCI`.
 - Rambachan, A. & Roth, J. (2023). *Review of Economic Studies* 90(5), 2555-2591.
 - Armstrong, T. & Kolesár, M. (2018). *Econometrica* 86(2), 655-683.
 """
-function honest_did(betahat::AbstractVector{<:Real}, sigma::AbstractMatrix{<:Real};
+function sensitivity_honest_did(betahat::AbstractVector{<:Real}, sigma::AbstractMatrix{<:Real};
                     num_pre::Int, num_post::Int,
                     restriction::Symbol=:rm,
                     Mbar::Real=1.0, M::Real=0.0,
@@ -500,7 +500,7 @@ function _honest_did_eventstudy(att::Vector{T}, se::Vector{T}, event_times::Vect
     breakdown = T(Inf)
 
     for k in 1:q
-        res = honest_did(betahat, sigma; num_pre=p, num_post=q,
+        res = sensitivity_honest_did(betahat, sigma; num_pre=p, num_post=q,
                          restriction=restriction, Mbar=Mbar, M=M,
                          l_vec=_basis_vector(k, q, T), conf_level=conf_level)
         robust_lo[k] = res.ci_lower
@@ -548,7 +548,7 @@ h = honest_did(did; restriction=:rm, Mbar=1.0)
 h.breakdown_value  # smallest Mbar that overturns significance
 ```
 """
-function honest_did(result::DIDResult{T}; restriction::Symbol=:rm,
+function sensitivity_honest_did(result::DIDResult{T}; restriction::Symbol=:rm,
                     Mbar::Real=1.0, M::Real=0.0,
                     conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
     _validate_conf_level(conf_level)
@@ -574,7 +574,7 @@ Rambachan-Roth (2023) sensitivity analysis for an event-study LP result. The
 cross-horizon covariance is not stored for LP event studies, so a diagonal
 covariance from the per-horizon standard errors is used (with a warning).
 """
-function honest_did(result::EventStudyLP{T}; restriction::Symbol=:rm,
+function sensitivity_honest_did(result::EventStudyLP{T}; restriction::Symbol=:rm,
                     Mbar::Real=1.0, M::Real=0.0,
                     conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
     _validate_conf_level(conf_level)

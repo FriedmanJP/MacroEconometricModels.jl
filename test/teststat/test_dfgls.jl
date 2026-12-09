@@ -15,7 +15,7 @@ using Test, MacroEconometricModels, Random, StatsAPI
     y_rw = cumsum(randn(rng, 200))
 
     @testset "Basic functionality" begin
-        result = dfgls_test(y_stat; regression=:constant)
+        result = test_dfgls(y_stat; trend=:constant)
         @test result isa DFGLSResult
         @test result.lags >= 0
         @test result.regression == :constant
@@ -26,16 +26,16 @@ using Test, MacroEconometricModels, Random, StatsAPI
         @test isfinite(result.MZt) && result.MZt < 0  # T159: (see note above)
         @test haskey(result.critical_values, 5)
 
-        result_t = dfgls_test(y_rw; regression=:trend)
+        result_t = test_dfgls(y_rw; trend=:trend)
         @test result_t isa DFGLSResult
         @test result_t.regression == :trend
     end
 
     @testset "Power comparison" begin
-        result_stat = dfgls_test(y_stat; regression=:constant)
+        result_stat = test_dfgls(y_stat; trend=:constant)
         @test result_stat.pvalue < 0.50
 
-        result_rw = dfgls_test(y_rw; regression=:constant)
+        result_rw = test_dfgls(y_rw; trend=:constant)
         @test result_rw.pvalue > 0.01
 
         # T159: designed stationary-vs-RW orderings — stationary data looks more
@@ -50,29 +50,29 @@ using Test, MacroEconometricModels, Random, StatsAPI
     end
 
     @testset "Fixed lags" begin
-        result = dfgls_test(y_stat; lags=4)
+        result = test_dfgls(y_stat; lags=4)
         @test result.lags == 4
     end
 
     @testset "BIC lag selection" begin
-        result = dfgls_test(y_stat; lags=:bic)
+        result = test_dfgls(y_stat; lags=:bic)
         @test result isa DFGLSResult
         @test result.lags >= 0
     end
 
     @testset "ERS Pt statistic" begin
-        result = dfgls_test(y_stat; regression=:constant)
+        result = test_dfgls(y_stat; trend=:constant)
         # T159: Pt is a variance ratio (> 0); pt_pvalue is a probability (already strong).
         @test isfinite(result.pt_statistic) && result.pt_statistic > 0
         @test isfinite(result.pt_pvalue) && 0 <= result.pt_pvalue <= 1
         @test haskey(result.pt_critical_values, 5)
 
-        result_t = dfgls_test(y_stat; regression=:trend)
+        result_t = test_dfgls(y_stat; trend=:trend)
         @test isfinite(result_t.pt_statistic) && result_t.pt_statistic > 0  # T159: variance ratio (see above)
     end
 
     @testset "MGLS statistics" begin
-        result = dfgls_test(y_stat; regression=:constant)
+        result = test_dfgls(y_stat; trend=:constant)
         # T159: MZa/MZt are (ρ̂−1)-forms (negative here); MSB/MPT are ratios (> 0).
         # Cross-DGP orderings live in "Power comparison" above.
         @test isfinite(result.MZa) && result.MZa < 0
@@ -87,21 +87,21 @@ using Test, MacroEconometricModels, Random, StatsAPI
     end
 
     @testset "StatsAPI interface" begin
-        result = dfgls_test(y_stat)
+        result = test_dfgls(y_stat)
         @test StatsAPI.nobs(result) == result.nobs
         @test StatsAPI.pvalue(result) == result.pvalue
         @test StatsAPI.dof(result) >= 1
     end
 
     @testset "Integer input" begin
-        result = dfgls_test(round.(Int, y_stat * 10))
+        result = test_dfgls(round.(Int, y_stat * 10))
         @test result isa DFGLSResult
     end
 
     @testset "Error handling" begin
-        @test_throws ArgumentError dfgls_test(randn(rng, 10))
-        @test_throws ArgumentError dfgls_test(y_stat; regression=:none)
-        @test_throws DataValidationError dfgls_test(ones(100))
-        @test_throws DataValidationError ers_test(ones(100))
+        @test_throws ArgumentError test_dfgls(randn(rng, 10))
+        @test_throws ArgumentError test_dfgls(y_stat; trend=:none)
+        @test_throws DataValidationError test_dfgls(ones(100))
+        @test_throws DataValidationError test_ers(ones(100))
     end
 end

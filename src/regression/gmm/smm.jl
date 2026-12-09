@@ -147,7 +147,7 @@ end
 # =============================================================================
 
 """
-    j_test(m::SMMModel{T}) -> NamedTuple
+    test_hansen_j(m::SMMModel{T}) -> HansenJTestResult{T}
 
 Hansen's J-test for overidentifying restrictions on an SMM model.
 
@@ -158,27 +158,24 @@ The p-value is COMPUTED here from the stored J statistic
 (`1 - cdf(Chisq(df), J)`), never echoed: `estimate_smm` stores `NaN`
 (and records `:identity` weighting) whenever `W` is not efficient, and
 under `:identity` no valid χ² p-value exists (same M-29 policy as
-`j_test(::GMMModel)`).
+`test_hansen_j(::GMMModel)`).
 
-Returns:
-- J_stat: Test statistic
-- p_value: p-value from chi-squared distribution (NaN under :identity)
-- df: Degrees of freedom (n_moments - n_params)
-- reject_05: Whether to reject at 5% level
+# Returns
+[`HansenJTestResult`](@ref) (`<: StatsAPI.HypothesisTest`).
 """
-function j_test(m::SMMModel{T}) where {T}
+function test_hansen_j(m::SMMModel{T}) where {T}
     df = overid_df(m)
     if df <= 0
-        return (J_stat=zero(T), p_value=one(T), df=0, reject_05=false,
-                message="Model is just-identified, J-test not applicable")
+        return HansenJTestResult{T}(zero(T), one(T), 0, false,
+                "Model is just-identified, J-test not applicable")
     end
     if m.weighting.method == :identity
-        return (J_stat=m.J_stat, p_value=T(NaN), df=df, reject_05=false,
-                message="J-statistic under identity weighting is not χ²-distributed; " *
-                        "p-value invalid — re-estimate with efficient weighting")
+        return HansenJTestResult{T}(m.J_stat, T(NaN), df, false,
+                "J-statistic under identity weighting is not χ²-distributed; " *
+                "p-value invalid — re-estimate with efficient weighting")
     end
     pv = T(1 - cdf(Chisq(df), m.J_stat))
-    (J_stat=m.J_stat, p_value=pv, df=df, reject_05=pv < T(0.05))
+    HansenJTestResult{T}(m.J_stat, pv, df, pv < T(0.05), "")
 end
 
 # =============================================================================

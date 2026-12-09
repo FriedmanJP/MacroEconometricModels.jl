@@ -834,8 +834,8 @@ function estimate_qreg(y::AbstractVector{T}, X::AbstractMatrix{T},
     k = size(X, 2)
     size(X, 1) == n || throw(ArgumentError("X must have $n rows (got $(size(X, 1)))"))
     n > k || throw(ArgumentError("Need n > k (n=$n, k=$k)"))
-    cov_type in (:iid, :robust, :boot) ||
-        throw(ArgumentError("cov_type must be :iid, :robust, or :boot; got :$cov_type"))
+    cov_type in (:iid, :sandwich, :bootstrap) ||
+        throw(ArgumentError("cov_type must be :iid, :sandwich, or :bootstrap; got :$cov_type"))
     solver in (:ipm, :irls) ||
         throw(ArgumentError("solver must be :ipm or :irls; got :$solver"))
     n_boot > 0 || throw(ArgumentError("n_boot must be positive, got $n_boot"))
@@ -888,7 +888,7 @@ function estimate_qreg(y::AbstractVector{T}, X::AbstractMatrix{T},
         v0 = _check_loss(r0, t)
         pr2[j] = v0 > zero(T) ? one(T) - obj[j] / v0 : zero(T)
 
-        V = if cov_type === :boot
+        V = if cov_type === :bootstrap
             _qreg_boot_vcov(Xm, yv, t, n_boot, rng; solver=solver)
         else
             _qreg_vcov(Xm, r, t, cov_type; alpha=alpha_val)
@@ -1051,7 +1051,7 @@ function report(io::IO, m::QuantileRegModel{T};
                 repro::Bool=false) where {T}
     n, k = size(m.X)
     se_label = m.se_type === :iid ? "Sparsity (i.i.d.)" :
-               m.se_type === :robust ? "Powell kernel (robust)" : "xy-pair bootstrap"
+               m.se_type === :sandwich ? "Powell kernel (sandwich)" : "xy-pair bootstrap"
     banner = all(m.converged) ? nothing :
         "WARNING: Quantile regression did not converge at tau = " *
         join(string.(round.(m.taus[.!m.converged]; digits=3)), ", ") * "."

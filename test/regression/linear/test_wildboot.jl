@@ -296,7 +296,7 @@ end
     y, X, cl = _wcb_sim(6, 30; beta=0.3, seed=41)
     df = DataFrame(id=cl, t=repeat(1:30, outer=6), y=y, x=X[:, 2])
     pd = xtset(df, :id, :t)
-    pm = estimate_xtreg(pd, :y, [:x])
+    pm = estimate_panel_reg(pd, :y, [:x])
 
     bp = wild_cluster_bootstrap(pm, "x", 0.0; ci=false, rng=Random.Xoshiro(1))
     @test bp.n_clusters == 6
@@ -313,7 +313,7 @@ end
     @test bp.p_value ≈ manual.p_value atol = 1e-12
 
     # Non-FE panel estimators are rejected with a message naming the supported case
-    pm_re = estimate_xtreg(pd, :y, [:x]; model=:re)
+    pm_re = estimate_panel_reg(pd, :y, [:x]; model=:re)
     err = try
         wild_cluster_bootstrap(pm_re, "x", 0.0)
         nothing

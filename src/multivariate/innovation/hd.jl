@@ -516,7 +516,7 @@ function historical_decomposition(post::BVARPosterior, horizon::Int=0;
         local_rng = Random.Xoshiro(seeds[s])
         m = parameters_to_model(b_vecs[s, :], sigmas[s, :], p, n, use_data;
                                 varnames=post.varnames)
-        if !is_stationary(m).is_stationary
+        if !is_stationary(m)
             statuses[s] = Int8(1)
             return nothing
         end

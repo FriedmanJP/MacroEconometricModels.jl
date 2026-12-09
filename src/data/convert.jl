@@ -313,8 +313,8 @@ estimate_propensity_lp(d::TimeSeriesData, treatment::AbstractVector,
                            varnames=d.varnames, kwargs...)
 
 # Johansen test
-johansen_test(d::TimeSeriesData, p::Int; kwargs...) =
-    johansen_test(to_matrix(d), p; kwargs...)
+test_johansen(d::TimeSeriesData, p::Int; kwargs...) =
+    test_johansen(to_matrix(d), p; kwargs...)
 
 # =============================================================================
 # Univariate dispatch wrappers (TimeSeriesData → Vector)
@@ -453,57 +453,57 @@ filter_bandpass(d::TimeSeriesData, f_low::Real, f_high::Real; kwargs...) =
     filter_bandpass(to_vector(d), f_low, f_high; kwargs...)
 
 # Unit root & structural break tests
-adf_test(d::TimeSeriesData; kwargs...) =
-    adf_test(to_vector(d); kwargs...)
+test_adf(d::TimeSeriesData; kwargs...) =
+    test_adf(to_vector(d); kwargs...)
 
-kpss_test(d::TimeSeriesData; kwargs...) =
-    kpss_test(to_vector(d); kwargs...)
+test_kpss(d::TimeSeriesData; kwargs...) =
+    test_kpss(to_vector(d); kwargs...)
 
-pp_test(d::TimeSeriesData; kwargs...) =
-    pp_test(to_vector(d); kwargs...)
+test_pp(d::TimeSeriesData; kwargs...) =
+    test_pp(to_vector(d); kwargs...)
 
-za_test(d::TimeSeriesData; kwargs...) =
-    za_test(to_vector(d); dates=_ts_dates(d), kwargs...)
+test_za(d::TimeSeriesData; kwargs...) =
+    test_za(to_vector(d); dates=_ts_dates(d), kwargs...)
 
-ngperron_test(d::TimeSeriesData; kwargs...) =
-    ngperron_test(to_vector(d); kwargs...)
+test_ng_perron(d::TimeSeriesData; kwargs...) =
+    test_ng_perron(to_vector(d); kwargs...)
 
-sadf_test(d::TimeSeriesData; kwargs...) =
-    sadf_test(to_vector(d); dates=_ts_dates(d), kwargs...)
+test_sadf(d::TimeSeriesData; kwargs...) =
+    test_sadf(to_vector(d); dates=_ts_dates(d), kwargs...)
 
-gsadf_test(d::TimeSeriesData; kwargs...) =
-    gsadf_test(to_vector(d); dates=_ts_dates(d), kwargs...)
+test_gsadf(d::TimeSeriesData; kwargs...) =
+    test_gsadf(to_vector(d); dates=_ts_dates(d), kwargs...)
 
-adf_2break_test(d::TimeSeriesData; kwargs...) =
-    adf_2break_test(to_vector(d); dates=_ts_dates(d), kwargs...)
+test_adf_2break(d::TimeSeriesData; kwargs...) =
+    test_adf_2break(to_vector(d); dates=_ts_dates(d), kwargs...)
 
-gregory_hansen_test(d::TimeSeriesData; kwargs...) =
-    gregory_hansen_test(to_matrix(d); dates=_ts_dates(d), kwargs...)
+test_gregory_hansen(d::TimeSeriesData; kwargs...) =
+    test_gregory_hansen(to_matrix(d); dates=_ts_dates(d), kwargs...)
 
-andrews_test(d::TimeSeriesData, X::AbstractMatrix; kwargs...) =
-    andrews_test(to_vector(d), X; dates=_ts_dates(d), kwargs...)
+test_andrews(d::TimeSeriesData, X::AbstractMatrix; kwargs...) =
+    test_andrews(to_vector(d), X; dates=_ts_dates(d), kwargs...)
 
-andrews_test(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
-    andrews_test(to_vector(y), to_matrix(X); dates=_ts_dates(y), kwargs...)
+test_andrews(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
+    test_andrews(to_vector(y), to_matrix(X); dates=_ts_dates(y), kwargs...)
 
-bai_perron_test(d::TimeSeriesData, X::AbstractMatrix; kwargs...) =
-    bai_perron_test(to_vector(d), X; dates=_ts_dates(d), kwargs...)
+test_bai_perron(d::TimeSeriesData, X::AbstractMatrix; kwargs...) =
+    test_bai_perron(to_vector(d), X; dates=_ts_dates(d), kwargs...)
 
-bai_perron_test(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
-    bai_perron_test(to_vector(y), to_matrix(X); dates=_ts_dates(y), kwargs...)
+test_bai_perron(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
+    test_bai_perron(to_vector(y), to_matrix(X); dates=_ts_dates(y), kwargs...)
 
-# Additional univariate & multivariate raw-data tests (INFRA-03 / #1010, API-02 / #1024)
+# Additional univariate & multivariate raw-data tests (INFRA-03 / #1010, API-02 / #1024, API-04 / #1026)
 for fn in (
-    :test_bartlett_white_noise, :bds_test, :box_pierce_test, :dfgls_test,
-    :durbin_watson_test, :edf_test, :ers_test, :test_fisher,
-    :fourier_adf_test, :fourier_kpss_test, :test_gph, :test_local_whittle,
-    :hegy_test, :ljung_box_test, :lm_unitroot_test, :test_sign_bias,
-    :variance_ratio_test,
+    :test_bartlett_white_noise, :test_bds, :test_box_pierce, :test_dfgls,
+    :test_durbin_watson, :test_edf, :test_ers, :test_fisher,
+    :test_fourier_adf, :test_fourier_kpss, :test_gph, :test_local_whittle,
+    :test_hegy, :test_ljung_box, :test_ljung_box_squared, :test_lm_unitroot,
+    :test_sign_bias, :test_variance_ratio,
 )
     @eval $fn(d::TimeSeriesData; kwargs...) = $fn(to_vector(d); kwargs...)
 end
 
-arch_lm_test(d::TimeSeriesData, q::Int=5) = arch_lm_test(to_vector(d), q)
+test_arch_lm(d::TimeSeriesData, q::Int=5) = test_arch_lm(to_vector(d), q)
 test_star_linearity(d::TimeSeriesData, p::Int; kwargs...) =
     test_star_linearity(to_vector(d), p; kwargs...)
 test_hansen_linearity(y::TimeSeriesData, X::AbstractMatrix, q::AbstractVector; kwargs...) =
@@ -511,28 +511,28 @@ test_hansen_linearity(y::TimeSeriesData, X::AbstractMatrix, q::AbstractVector; k
 test_hansen_linearity(y::TimeSeriesData, X::TimeSeriesData, q::TimeSeriesData; kwargs...) =
     test_hansen_linearity(to_vector(y), to_matrix(X), to_vector(q); kwargs...)
 
-for fn in (:doornik_hansen_test, :henze_zirkler_test, :jarque_bera_test, :mardia_test)
+for fn in (:test_doornik_hansen, :test_henze_zirkler, :test_jarque_bera, :test_mardia)
     @eval $fn(d::TimeSeriesData; kwargs...) = $fn(to_matrix(d); kwargs...)
 end
 
-factor_break_test(d::TimeSeriesData, r::Int; kwargs...) =
-    factor_break_test(to_matrix(d), r; kwargs...)
-factor_break_test(d::TimeSeriesData; kwargs...) =
-    factor_break_test(to_matrix(d); kwargs...)
+test_factor_break(d::TimeSeriesData, r::Int; kwargs...) =
+    test_factor_break(to_matrix(d), r; kwargs...)
+test_factor_break(d::TimeSeriesData; kwargs...) =
+    test_factor_break(to_matrix(d); kwargs...)
 
-engle_granger_test(d::TimeSeriesData; kwargs...) =
-    engle_granger_test(to_matrix(d); kwargs...)
-engle_granger_test(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
-    engle_granger_test(to_vector(y), to_matrix(X); kwargs...)
-engle_granger_test(y::TimeSeriesData, X::AbstractVecOrMat; kwargs...) =
-    engle_granger_test(to_vector(y), X; kwargs...)
+test_engle_granger(d::TimeSeriesData; kwargs...) =
+    test_engle_granger(to_matrix(d); kwargs...)
+test_engle_granger(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
+    test_engle_granger(to_vector(y), to_matrix(X); kwargs...)
+test_engle_granger(y::TimeSeriesData, X::AbstractVecOrMat; kwargs...) =
+    test_engle_granger(to_vector(y), X; kwargs...)
 
-phillips_ouliaris_test(d::TimeSeriesData; kwargs...) =
-    phillips_ouliaris_test(to_matrix(d); kwargs...)
-phillips_ouliaris_test(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
-    phillips_ouliaris_test(to_vector(y), to_matrix(X); kwargs...)
-phillips_ouliaris_test(y::TimeSeriesData, X::AbstractVecOrMat; kwargs...) =
-    phillips_ouliaris_test(to_vector(y), X; kwargs...)
+test_phillips_ouliaris(d::TimeSeriesData; kwargs...) =
+    test_phillips_ouliaris(to_matrix(d); kwargs...)
+test_phillips_ouliaris(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
+    test_phillips_ouliaris(to_vector(y), to_matrix(X); kwargs...)
+test_phillips_ouliaris(y::TimeSeriesData, X::AbstractVecOrMat; kwargs...) =
+    test_phillips_ouliaris(to_vector(y), X; kwargs...)
 
 # =============================================================================
 # Nowcast dispatch wrappers (TimeSeriesData → Matrix)
@@ -619,7 +619,7 @@ end
 
 for fn in (
     :estimate_reg, :estimate_logit, :estimate_probit, :estimate_mlogit,
-    :estimate_poisson, :estimate_nbreg, :estimate_tobit, :estimate_truncreg,
+    :estimate_poisson, :estimate_negbin, :estimate_tobit, :estimate_truncreg,
 )
     @eval function $fn(d::CrossSectionData{T}, depvar::_CSColSel,
                        indepvars::Union{_CSColSel,AbstractVector};
@@ -659,20 +659,17 @@ end
 
 """
     estimate_robust(d::CrossSectionData, depvar, indepvars;
-                    intercept=true, add_intercept=nothing, kwargs...) -> RobustRegModel
+                    intercept=true, kwargs...) -> RobustRegModel
 
 Fit robust regression from a [`CrossSectionData`](@ref) container, selecting response
 column `depvar` and regressor columns `indepvars` by `Symbol`, `String`, or integer index.
-An intercept column is prepended when `intercept=true` (legacy keyword `add_intercept` is
-also honored if supplied).
+An intercept column is prepended when `intercept=true`.
 """
 function estimate_robust(d::CrossSectionData{T}, depvar::_CSColSel,
                          indepvars::Union{_CSColSel,AbstractVector};
                          intercept::Bool=true,
-                         add_intercept::Union{Bool,Nothing}=nothing,
                          kwargs...) where {T}
-    use_int = add_intercept === nothing ? intercept : add_intercept
-    y, X, vnames, depname = _cs_extract_yX(d, depvar, indepvars; intercept=use_int)
+    y, X, vnames, depname = _cs_extract_yX(d, depvar, indepvars; intercept=intercept)
     return estimate_robust(y, X; varnames=vnames, depvar=depname, kwargs...)
 end
 
@@ -687,16 +684,17 @@ function estimate_propensity_score(d::CrossSectionData{T}, treatment::_CSColSel,
 end
 
 function estimate_iv(d::CrossSectionData{T}, depvar::_CSColSel,
-                     indepvars::AbstractVector, instruments::AbstractVector;
-                     endogenous::AbstractVector,
+                     exog::AbstractVector,
+                     endog::AbstractVector,
+                     instruments::AbstractVector;
                      intercept::Bool=true, kwargs...) where {T}
     yi = _cs_col_index(d, depvar)
     y = Vector{T}(d.data[:, yi])
-    X_cols = _cs_col_indices(d, indepvars)
-    endog_cols = _cs_col_indices(d, endogenous)
+    exog_cols = isempty(exog) ? Int[] : _cs_col_indices(d, exog)
+    endog_cols = _cs_col_indices(d, endog)
     iv_cols = _cs_col_indices(d, instruments)
 
-    exog_cols = [c for c in X_cols if !(c in endog_cols)]
+    X_cols = vcat(exog_cols, endog_cols)
     all_iv_cols = vcat(exog_cols, iv_cols)
 
     Xcore = Matrix{T}(d.data[:, X_cols])
@@ -714,13 +712,7 @@ function estimate_iv(d::CrossSectionData{T}, depvar::_CSColSel,
         offset = 0
     end
 
-    endog_idx = Int[]
-    for ec in endog_cols
-        pos = findfirst(==(ec), X_cols)
-        pos === nothing && throw(ArgumentError(
-            "Endogenous variable '$(d.varnames[ec])' not found in indepvars"))
-        push!(endog_idx, pos + offset)
-    end
+    endog_idx = collect((offset + length(exog_cols) + 1):(offset + length(X_cols)))
     return estimate_iv(y, X, Z; endogenous=endog_idx, varnames=names,
                        depvar=d.varnames[yi], kwargs...)
 end

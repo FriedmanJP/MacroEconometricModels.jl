@@ -316,7 +316,7 @@ function _select_d_heuristic(y::Vector{T}, max_d::Int) where {T<:AbstractFloat}
     for d in 0:(max_d - 1)
         length(y_curr) < 20 && return d          # too short for a reliable ADF test
         has_unit_root = try
-            adf_test(y_curr; regression=:constant).pvalue > T(0.05)
+            test_adf(y_curr; trend=:constant).pvalue > T(0.05)
         catch
             # Degenerate series → variance rule: a unit root shrinks the variance.
             var(diff(y_curr)) < T(0.9) * var(y_curr)

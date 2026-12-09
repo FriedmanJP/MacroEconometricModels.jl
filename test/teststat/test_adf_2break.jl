@@ -13,7 +13,7 @@ using Test, MacroEconometricModels, Random, StatsAPI
     y_short = vcat(randn(rng, 30), randn(rng, 25) .+ 3.0, randn(rng, 25) .+ 1.0)
 
     # full-T anchor computed once and shared (deterministic estimator)
-    result_A = adf_2break_test(y_2break; model=:level)
+    result_A = test_adf_2break(y_2break; trend=:level)
 
     @testset "Model A (level shifts)" begin
         result = result_A
@@ -34,7 +34,7 @@ using Test, MacroEconometricModels, Random, StatsAPI
     end
 
     @testset "Model C (level + trend)" begin
-        result = adf_2break_test(y_short; model=:both, lags=1)
+        result = test_adf_2break(y_short; trend=:both, lags=1)
         @test result isa ADF2BreakResult
         @test result.model == :both
         @test result.break1 < result.break2
@@ -47,19 +47,19 @@ using Test, MacroEconometricModels, Random, StatsAPI
     end
 
     @testset "Parameters" begin
-        result = adf_2break_test(y_short; lags=2)
+        result = test_adf_2break(y_short; lags=2)
         @test result.lags == 2
 
-        result_aic = adf_2break_test(y_short; lags=:aic)
+        result_aic = test_adf_2break(y_short; lags=:aic)
         @test result_aic.lags >= 0
 
-        result_bic = adf_2break_test(y_short; lags=:bic)
+        result_bic = test_adf_2break(y_short; lags=:bic)
         @test result_bic.lags >= 0
 
-        result_trim = adf_2break_test(y_short; trim=0.15, lags=1)
+        result_trim = test_adf_2break(y_short; trim=0.15, lags=1)
         @test isfinite(result_trim.statistic) && result_trim.statistic < result_trim.critical_values[5]   # T159: rejects (−7.62 vs −5.84)
 
-        result_maxlags = adf_2break_test(y_short; max_lags=4)
+        result_maxlags = test_adf_2break(y_short; max_lags=4)
         @test result_maxlags.lags <= 4
     end
 
@@ -72,14 +72,14 @@ using Test, MacroEconometricModels, Random, StatsAPI
 
     @testset "Float type promotion" begin
         y_int = round.(Int, y_short .* 10)
-        result = adf_2break_test(y_int; lags=1)
+        result = test_adf_2break(y_int; lags=1)
         @test result isa ADF2BreakResult{Float64}
     end
 
     @testset "Error handling" begin
-        @test_throws ArgumentError adf_2break_test(randn(rng, 30))
-        @test_throws ArgumentError adf_2break_test(y_2break; model=:invalid)
-        @test_throws DataValidationError adf_2break_test(ones(100))
+        @test_throws ArgumentError test_adf_2break(randn(rng, 30))
+        @test_throws ArgumentError test_adf_2break(y_2break; trend=:invalid)
+        @test_throws DataValidationError test_adf_2break(ones(100))
     end
 
     # Issue #577: the Narayan-Popp tables do not describe this additive-outlier
@@ -112,10 +112,10 @@ using Test, MacroEconometricModels, Random, StatsAPI
         y_null = cumsum(randn(Xoshiro(577_001), 200))
         y_alt = randn(Xoshiro(577_002), 200)
         for model in (:level, :both)
-            r0 = adf_2break_test(y_null; model=model, lags=0)
+            r0 = test_adf_2break(y_null; trend=model, lags=0)
             @test r0.statistic > r0.critical_values[5]
             @test r0.pvalue > 0.05
-            r1 = adf_2break_test(y_alt; model=model, lags=0)
+            r1 = test_adf_2break(y_alt; trend=model, lags=0)
             @test r1.statistic < r1.critical_values[5]
             @test r1.pvalue < 0.05
         end

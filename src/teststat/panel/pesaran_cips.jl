@@ -48,16 +48,17 @@ result.pvalue  # p-value for panel unit root test
 # References
 - Pesaran, M. H. (2007). Journal of Applied Econometrics, 22(2), 265-312.
 """
-function pesaran_cips_test(X::AbstractMatrix{T};
+function test_pesaran_cips(X::AbstractMatrix{T};
                            lags::Union{Int,Symbol}=:auto,
-                           deterministic::Symbol=:constant) where {T<:AbstractFloat}
+                           trend::Symbol=:constant) where {T<:AbstractFloat}
     T_obs, N = size(X)
 
     # Validate inputs
     T_obs < 20 && throw(ArgumentError(
         "Time dimension T=$T_obs too small; need at least 20 observations"))
-    deterministic in (:none, :constant, :trend) || throw(ArgumentError(
-        "deterministic must be :none, :constant, or :trend, got :$deterministic"))
+    trend in (:none, :constant, :trend) || throw(ArgumentError(
+        "trend must be :none, :constant, or :trend, got :$trend"))
+    deterministic = trend
 
     # Determine lag length
     p = if lags === :auto
@@ -163,12 +164,12 @@ function pesaran_cips_test(X::AbstractMatrix{T};
 end
 
 # Float64 fallback
-pesaran_cips_test(X::AbstractMatrix; kwargs...) = pesaran_cips_test(Float64.(X); kwargs...)
+test_pesaran_cips(X::AbstractMatrix; kwargs...) = test_pesaran_cips(Float64.(X); kwargs...)
 
 # PanelData dispatch
-function pesaran_cips_test(pd::PanelData; kwargs...)
+function test_pesaran_cips(pd::PanelData; kwargs...)
     X = _panel_to_matrix(pd)
-    pesaran_cips_test(X; kwargs...)
+    test_pesaran_cips(X; kwargs...)
 end
 
 # =============================================================================

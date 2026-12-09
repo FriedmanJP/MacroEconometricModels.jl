@@ -61,17 +61,18 @@ result.pvalue        # small ⇒ reject the panel unit root
 # References
 - Maddala & Wu (1999); Choi (2001).
 """
-function fisher_panel_test(X::AbstractMatrix{T};
+function test_fisher_panel(X::AbstractMatrix{T};
                            base::Symbol=:adf,
                            combine::Symbol=:mw,
                            lags::Union{Int,Symbol}=:auto,
-                           deterministic::Symbol=:constant,
+                           trend::Symbol=:constant,
                            cs_demean::Bool=false) where {T<:AbstractFloat}
     base in (:adf, :pp) || throw(ArgumentError("base must be :adf or :pp, got :$base"))
     combine in (:mw, :choi, :logit, :pm) || throw(ArgumentError(
         "combine must be :mw, :choi, :logit, or :pm, got :$combine"))
-    deterministic in (:none, :constant, :trend) || throw(ArgumentError(
-        "deterministic must be :none, :constant, or :trend, got :$deterministic"))
+    trend in (:none, :constant, :trend) || throw(ArgumentError(
+        "trend must be :none, :constant, or :trend, got :$trend"))
+    deterministic = trend
     Xw = cs_demean ? _cs_demean(X) : X
     T_obs, N = size(Xw)
     T_obs < 20 && throw(ArgumentError(
@@ -83,8 +84,8 @@ function fisher_panel_test(X::AbstractMatrix{T};
     for i in 1:N
         y = collect(@view Xw[:, i])
         r = base === :adf ?
-            adf_test(y; lags=lags_adf, regression=deterministic) :
-            pp_test(y; regression=deterministic)
+            test_adf(y; lags=lags_adf, trend=deterministic) :
+            test_pp(y; trend=deterministic)
         # Guard the log/Φ⁻¹ transforms against exact 0/1 p-values.
         pv[i] = clamp(r.pvalue, T(1e-12), one(T) - T(1e-12))
     end
@@ -113,5 +114,5 @@ function fisher_panel_test(X::AbstractMatrix{T};
                          pv, base, combine, T_obs, N)
 end
 
-fisher_panel_test(X::AbstractMatrix; kwargs...) = fisher_panel_test(Float64.(X); kwargs...)
-fisher_panel_test(pd::PanelData; kwargs...) = fisher_panel_test(_panel_to_matrix(pd); kwargs...)
+test_fisher_panel(X::AbstractMatrix; kwargs...) = test_fisher_panel(Float64.(X); kwargs...)
+test_fisher_panel(pd::PanelData; kwargs...) = test_fisher_panel(_panel_to_matrix(pd); kwargs...)

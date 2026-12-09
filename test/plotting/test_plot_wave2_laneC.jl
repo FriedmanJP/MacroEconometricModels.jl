@@ -258,7 +258,7 @@ end
                       panel_titles(plot_result(kpss).html))
             # integration: real estimators render
             y = randn(Xoshiro(841), 200)
-            for r in (adf_test(y), kpss_test(y), pp_test(y), ers_test(y))
+            for r in (test_adf(y), test_kpss(y), test_pp(y), test_ers(y))
                 check_plot(plot_result(r))
             end
         end
@@ -306,11 +306,11 @@ end
                       panel_titles(plot_result(fp; level=1).html))
             # integration: real estimators render
             y = randn(Xoshiro(842), 200)
-            check_plot(plot_result(ngperron_test(y)))
-            check_plot(plot_result(hegy_test(y)))
+            check_plot(plot_result(test_ng_perron(y)))
+            check_plot(plot_result(test_hegy(y)))
             X = randn(Xoshiro(843), 60, 3)
-            for r in (llc_test(X), ips_test(X), breitung_panel_test(X),
-                      fisher_panel_test(X), hadri_test(X))
+            for r in (test_llc(X), test_ips(X), test_breitung(X),
+                      test_fisher_panel(X), test_hadri(X))
                 check_plot(plot_result(r))
             end
         end
@@ -370,15 +370,15 @@ end
                       panel_titles(plot_result(pk).html))
             # integration: matrix/vector estimators render
             Xp = randn(Xoshiro(844), 60, 5)
-            for r in (moon_perron_test(Xp), panic_test(Xp), pesaran_cips_test(Xp))
+            for r in (test_moon_perron(Xp), test_panic(Xp), test_pesaran_cips(Xp))
                 check_plot(plot_result(r))
             end
             xc = cumsum(randn(Xoshiro(845), 100))
             Xc = hcat(xc, cumsum(randn(Xoshiro(846), 100)))
             yc = 1.5 .* xc .+ randn(Xoshiro(847), 100)
-            check_plot(plot_result(engle_granger_test(yc, Xc)))
-            check_plot(plot_result(phillips_ouliaris_test(yc, Xc)))
-            check_plot(plot_result(park_added_test(estimate_cointreg(yc, xc))))
+            check_plot(plot_result(test_engle_granger(yc, Xc)))
+            check_plot(plot_result(test_phillips_ouliaris(yc, Xc)))
+            check_plot(plot_result(test_park_added(estimate_cointreg(yc, xc))))
         end
 
         @testset "Portmanteau + causality bars (#841 PR4)" begin
@@ -424,14 +424,14 @@ end
                       panel_titles(plot_result(vg).html))
             # integration: series tests render
             y = randn(Xoshiro(848), 200)
-            for r in (ljung_box_test(y; lags=5), box_pierce_test(y; lags=5),
-                      durbin_watson_test(y), bds_test(y), variance_ratio_test(y))
+            for r in (test_ljung_box(y; lags=5), test_box_pierce(y; lags=5),
+                      test_durbin_watson(y), test_bds(y), test_variance_ratio(y))
                 check_plot(plot_result(r))
             end
             # integration: VAR/VECM causality renders
             Y = randn(Xoshiro(849), 100, 3)
             m = estimate_var(Y, 2)
-            check_plot(plot_result(granger_test(m, 2, 1)))
+            check_plot(plot_result(test_granger(m, 2, 1)))
             v = estimate_vecm(Y, 2; rank=1)
             check_plot(plot_result(test_granger(v, 2, 1)))
         end
@@ -485,14 +485,14 @@ end
             ya = randn(Xoshiro(850), 200)
             a2 = estimate_ar(ya, 2; method=:mle)
             a4 = estimate_ar(ya, 4; method=:mle)
-            check_plot(plot_result(lr_test(a2, a4)))
-            check_plot(plot_result(lm_test(a2, a4)))
-            check_plot(plot_result(equality_test(ya, repeat([1, 2, 3, 4]; inner=50); test=:anova)))
-            check_plot(plot_result(jarque_bera_test(reshape(ya, 200, 1))))
+            check_plot(plot_result(test_lr(a2, a4)))
+            check_plot(plot_result(test_lm(a2, a4)))
+            check_plot(plot_result(test_equality(ya, repeat([1, 2, 3, 4]; inner=50); test=:anova)))
+            check_plot(plot_result(test_jarque_bera(reshape(ya, 200, 1))))
             xc = cumsum(randn(Xoshiro(851), 100))
             yc = 1.5 .* xc .+ randn(Xoshiro(852), 100)
-            check_plot(plot_result(hansen_instability_test(estimate_cointreg(yc, xc))))
-            check_plot(plot_result(is_stationary(estimate_var(randn(Xoshiro(853), 100, 2), 1))))
+            check_plot(plot_result(test_hansen_instability(estimate_cointreg(yc, xc))))
+            check_plot(plot_result(stationarity_summary(estimate_var(randn(Xoshiro(853), 100, 2), 1))))
             dk = load_example(:denmark)
             dky = Matrix(dk[:, ["LRM", "LRY", "IBO", "IDE"]])
             vm = estimate_vecm(dky, 2; rank=1, deterministic=:constant,

@@ -75,11 +75,11 @@ function _sel_passes_diag(resid::Vector{T}, X::Matrix{T}, cols::Vector{Int},
     # Breusch–Godfrey serial-correlation LM (consumes EV-31's implementation).
     bg_ok = true
     if bg_lags >= 1 && bg_lags < n
-        bg = breusch_godfrey_test(resid, X[:, cols]; lags=bg_lags)
+        bg = test_breusch_godfrey(resid, X[:, cols]; lags=bg_lags)
         bg_ok = bg.pvalue > T(level)
     end
     # Jarque–Bera normality on the residual series (teststat/normality.jl).
-    jb = jarque_bera_test(reshape(resid, :, 1); method=:component)
+    jb = test_jarque_bera(reshape(resid, :, 1); method=:component)
     jb_ok = jb.pvalue > level
     bg_ok && jb_ok
 end

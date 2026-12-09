@@ -82,11 +82,11 @@ tests. Returns `Y::Matrix{T}` (`T×N`) and `X::Array{T,3}` (`T×N×k`), with uni
 ordered by group id and observations sorted by time within each group. Errors on
 an unbalanced panel (the residual/ECM statistics assume common `T`).
 """
-function _panel_coint_data(pd::PanelData{T}, y::Union{Symbol,String},
+function _panel_coint_data(pd::PanelData{T}, y::Union{Symbol,AbstractString},
                            xs::Tuple) where {T<:AbstractFloat}
     isempty(xs) && throw(ArgumentError("At least one regressor is required"))
-    yc = _panel_varindex(pd, y)
-    xcs = Int[_panel_varindex(pd, x) for x in xs]
+    yc = _panel_varindex(pd, y isa Symbol ? y : String(y))
+    xcs = Int[_panel_varindex(pd, x isa Symbol ? x : String(x)) for x in xs]
     k = length(xcs)
     N = pd.n_groups
     Ycols = Vector{Vector{T}}(undef, N)
@@ -259,26 +259,30 @@ res.pvalues        # one per statistic
 # References
 - Pedroni (1999), OBES 61(S1); Pedroni (2004), Econometric Theory 20(3).
 """
-function pedroni_test(pd::PanelData{TT}, y::Symbol, xs::Symbol...;
+function test_pedroni(pd::PanelData{TT}, y::Union{Symbol,AbstractString},
+                      xs::Union{Symbol,AbstractString}...;
                       trend::Symbol=:constant,
-                      lags::Union{Int,Symbol}=:auto,
-                      adf_lags::Int=2) where {TT}
+                      bandwidth::Union{Int,Symbol}=:auto,
+                      lags::Int=2) where {TT}
     trend in (:none, :constant, :trend) || throw(ArgumentError(
         "trend must be :none, :constant, or :trend, got :$trend"))
-    isempty(xs) && throw(ArgumentError("pedroni_test needs at least one regressor"))
+    isempty(xs) && throw(ArgumentError("test_pedroni needs at least one regressor"))
     T = float(TT)
     Y, X = _panel_coint_data(pd, y, xs)
-    return _pedroni_core(Y, X, trend, lags, adf_lags)
+    return _pedroni_core(Y, X, trend, bandwidth, lags)
 end
 
+test_pedroni(pd::PanelData, y::Union{Symbol,AbstractString}, xs::AbstractVector; kwargs...) =
+    test_pedroni(pd, y, xs...; kwargs...)
+
 function _pedroni_core(Y::Matrix{T}, X::Array{T,3}, trend::Symbol,
-                       lags::Union{Int,Symbol}, adf_lags::Int) where {T<:AbstractFloat}
+                       bandwidth::Union{Int,Symbol}, adf_lags::Int) where {T<:AbstractFloat}
     Tobs, N = size(Y)
     k = size(X, 3)
     N < 2 && throw(ArgumentError("Pedroni test needs at least N=2 units, got N=$N"))
-    adf_lags < 2 && throw(ArgumentError("adf_lags must be ≥ 2, got $adf_lags"))
+    adf_lags < 2 && throw(ArgumentError("lags must be ≥ 2, got $adf_lags"))
 
-    nw = lags === :auto ? max(1, round(Int, 4 * (Tobs / 100)^(2/9))) : (lags::Int)
+    nw = bandwidth === :auto ? max(1, round(Int, 4 * (Tobs / 100)^(2/9))) : (bandwidth::Int)
 
     # Per-unit residuals and building blocks.
     e = Matrix{T}(undef, Tobs, N)              # cointegrating-regression residuals

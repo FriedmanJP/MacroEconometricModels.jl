@@ -122,14 +122,14 @@ Pointwise standard errors use the effective-weight sandwich form
 variance on effective degrees of freedom. Returns [`KernelRegression`](@ref);
 the fit is evaluated at the sorted design points.
 """
-function kernel_reg(y::AbstractVector{<:Real}, x::AbstractVector{<:Real};
-                    method::Symbol=:ll, degree::Int=1,
-                    bw::Union{Symbol,Real}=:cv, kernel::Symbol=:gaussian)
+function estimate_kernel_reg(y::AbstractVector{<:Real}, x::AbstractVector{<:Real};
+                             method::Symbol=:ll, degree::Int=1,
+                             bw::Union{Symbol,Real}=:cv, kernel::Symbol=:gaussian)
     length(x) == length(y) || throw(DimensionMismatch("x and y must have equal length"))
     T = promote_type(float(eltype(x)), float(eltype(y)))
     T = T <: AbstractFloat ? T : Float64
     n = length(x)
-    n >= 3 || throw(ArgumentError("kernel_reg requires at least 3 observations"))
+    n >= 3 || throw(ArgumentError("estimate_kernel_reg requires at least 3 observations"))
     _np_kernel(zero(T), kernel)  # validate kernel
 
     deg = method === :nw ? 0 : (method === :ll ? 1 : degree)

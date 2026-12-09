@@ -502,7 +502,7 @@ using Random
         @test isapprox(model.theta[2], 2.0, atol=0.5)
 
         # J-test (just identified, so J should be 0)
-        j_result = j_test(model)
+        j_result = test_hansen_j(model)
         @test j_result.df == 0  # Just identified
 
         # GMM summary

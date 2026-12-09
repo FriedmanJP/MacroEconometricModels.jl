@@ -97,7 +97,7 @@ end
 # =============================================================================
 
 """
-    engle_granger_test(y, X; trend=:constant, lags=:aic, max_lags=nothing) -> EngleGrangerResult
+    test_engle_granger(y, X; trend=:constant, lags=:aic, max_lags=nothing) -> EngleGrangerResult
 
 Engle–Granger (1987) two-step residual-based test for **no cointegration** between the
 `I(1)` dependent variable `y` and the `I(1)` regressor matrix `X`.
@@ -130,7 +130,7 @@ a statistic below the critical values rejects `H₀` in favour of cointegration.
   representation, estimation, and testing. *Econometrica* 55(2), 251–276.
 - MacKinnon, J. G. (2010). Critical values for cointegration tests. Queen's Univ. WP 1227.
 """
-function engle_granger_test(y::AbstractVector{T}, X::AbstractMatrix{T};
+function test_engle_granger(y::AbstractVector{T}, X::AbstractMatrix{T};
                             trend::Symbol=:constant,
                             lags::Union{Int,Symbol}=:aic,
                             max_lags::Union{Int,Nothing}=nothing) where {T<:AbstractFloat}
@@ -153,17 +153,17 @@ function engle_granger_test(y::AbstractVector{T}, X::AbstractMatrix{T};
     return EngleGrangerResult(adf_stat, pval, best_p, regression, k, N, n)
 end
 
-engle_granger_test(y::AbstractVector, X::AbstractVector; kwargs...) =
-    engle_granger_test(Float64.(y), reshape(Float64.(X), :, 1); kwargs...)
-engle_granger_test(y::AbstractVector, X::AbstractMatrix; kwargs...) =
-    engle_granger_test(Float64.(y), Float64.(X); kwargs...)
+test_engle_granger(y::AbstractVector, X::AbstractVector; kwargs...) =
+    test_engle_granger(Float64.(y), reshape(Float64.(X), :, 1); kwargs...)
+test_engle_granger(y::AbstractVector, X::AbstractMatrix; kwargs...) =
+    test_engle_granger(Float64.(y), Float64.(X); kwargs...)
 
 """
-    engle_granger_test(Y::AbstractMatrix; kwargs...)
+    test_engle_granger(Y::AbstractMatrix; kwargs...)
 
 Convenience: `Y[:,1]` is the dependent variable, `Y[:,2:end]` the regressors.
 """
-function engle_granger_test(Y::AbstractMatrix; kwargs...)
+function test_engle_granger(Y::AbstractMatrix; kwargs...)
     size(Y, 2) >= 2 || throw(ArgumentError("Y needs ≥ 2 columns (dependent + regressor)"))
-    return engle_granger_test(Float64.(Y[:, 1]), Float64.(Y[:, 2:end]); kwargs...)
+    return test_engle_granger(Float64.(Y[:, 1]), Float64.(Y[:, 2:end]); kwargs...)
 end

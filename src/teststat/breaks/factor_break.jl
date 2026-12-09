@@ -33,9 +33,9 @@ References:
 # =============================================================================
 
 """
-    factor_break_test(X, r; method=:breitung_eickmeier) -> FactorBreakResult
-    factor_break_test(fm::FactorModel; method=:breitung_eickmeier) -> FactorBreakResult
-    factor_break_test(X; method=:chen_dolado_gonzalo) -> FactorBreakResult
+    test_factor_break(X, r; method=:breitung_eickmeier) -> FactorBreakResult
+    test_factor_break(fm::FactorModel; method=:breitung_eickmeier) -> FactorBreakResult
+    test_factor_break(X; method=:chen_dolado_gonzalo) -> FactorBreakResult
 
 Test for structural breaks in factor models.
 
@@ -69,18 +69,18 @@ because loading breaks are only identified relative to the factor normalization.
 # Examples
 ```julia
 X = randn(200, 50)
-result = factor_break_test(X, 3; method=:breitung_eickmeier)
+result = test_factor_break(X, 3; method=:breitung_eickmeier)
 result.pvalue < 0.05 && println("Reject loading stability at 5%")
 
 # Using FactorModel dispatch
 fm = estimate_factors(X, 3)
-result = factor_break_test(fm; method=:han_inoue)
+result = test_factor_break(fm; method=:han_inoue)
 
 # Chen-Dolado-Gonzalo does not require r
-result = factor_break_test(X; method=:chen_dolado_gonzalo)
+result = test_factor_break(X; method=:chen_dolado_gonzalo)
 ```
 """
-function factor_break_test(X::AbstractMatrix{T}, r::Int;
+function test_factor_break(X::AbstractMatrix{T}, r::Int;
                            method::Symbol=:breitung_eickmeier,
                            kwargs...) where {T<:AbstractFloat}
     method ∈ (:breitung_eickmeier, :chen_dolado_gonzalo, :han_inoue) ||
@@ -99,20 +99,20 @@ function factor_break_test(X::AbstractMatrix{T}, r::Int;
 end
 
 # FactorModel dispatch
-function factor_break_test(fm::FactorModel{T};
+function test_factor_break(fm::FactorModel{T};
                            method::Symbol=:breitung_eickmeier,
                            kwargs...) where {T<:AbstractFloat}
-    factor_break_test(fm.X, fm.r; method=method, kwargs...)
+    test_factor_break(fm.X, fm.r; method=method, kwargs...)
 end
 
 # Matrix-only dispatch (default to chen_dolado_gonzalo which doesn't need r)
-function factor_break_test(X::AbstractMatrix{T};
+function test_factor_break(X::AbstractMatrix{T};
                            method::Symbol=:chen_dolado_gonzalo) where {T<:AbstractFloat}
     method ∈ (:breitung_eickmeier, :chen_dolado_gonzalo, :han_inoue) ||
         throw(ArgumentError("method must be :breitung_eickmeier, :chen_dolado_gonzalo, or :han_inoue; got :$method"))
 
     if method ∈ (:breitung_eickmeier, :han_inoue)
-        throw(ArgumentError("Method :$method requires the number of factors r. Use factor_break_test(X, r; method=:$method)"))
+        throw(ArgumentError("Method :$method requires the number of factors r. Use test_factor_break(X, r; method=:$method)"))
     end
 
     T_obs, N = size(X)
@@ -122,10 +122,10 @@ function factor_break_test(X::AbstractMatrix{T};
 end
 
 # Float64 fallbacks
-factor_break_test(X::AbstractMatrix, r::Int; kwargs...) =
-    factor_break_test(Float64.(X), r; kwargs...)
-factor_break_test(X::AbstractMatrix; kwargs...) =
-    factor_break_test(Float64.(X); kwargs...)
+test_factor_break(X::AbstractMatrix, r::Int; kwargs...) =
+    test_factor_break(Float64.(X), r; kwargs...)
+test_factor_break(X::AbstractMatrix; kwargs...) =
+    test_factor_break(Float64.(X); kwargs...)
 
 # =============================================================================
 # Breitung-Eickmeier (2011) — Pooled per-series loading-stability LM test

@@ -5,8 +5,8 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 # MacroEconometricModels.jl — Difference-in-Differences Test Suite
-# Tests for: estimate_did (TWFE, CS), estimate_event_study_lp, estimate_lp_did,
-#            bacon_decomposition, pretrend_test, negative_weight_check, plotting, refs
+# Tests for: estimate_did (TWFE, CS), estimate_did_event_study, estimate_did_lp,
+#            bacon_decomposition, test_pretrend, test_negative_weights, plotting, refs
 
 using Test, Random, Statistics, LinearAlgebra, DataFrames
 using MacroEconometricModels
@@ -294,7 +294,7 @@ const _MPDTA = load_example(:mpdta)
     @testset "Event Study LP" begin
         pd, te = _make_did_panel(seed=400, n_units=60, n_periods=25)
 
-        eslp = estimate_event_study_lp(pd, "outcome", "treat_time", 5;
+        eslp = estimate_did_event_study(pd, "outcome", "treat_time"; horizon=5,
                                         leads=3, lags=2, cluster=:unit)
 
         @test eslp isa EventStudyLP{Float64}
@@ -347,8 +347,8 @@ const _MPDTA = load_example(:mpdta)
     @testset "LP-DiD" begin
         pd, te = _make_did_panel(seed=500, n_units=60, n_periods=25)
 
-        lpdid = estimate_lp_did(pd, "outcome", "treat_time", 5;
-                                 pre_window=3, ylags=2, cluster=:unit)
+        lpdid = estimate_did_lp(pd, "outcome", "treat_time"; horizon=5,
+                                 leads=3, y_lags=2, cluster=:unit)
 
         @test lpdid isa LPDiDResult{Float64}
         @test lpdid.specification == :absorbing
@@ -426,7 +426,7 @@ const _MPDTA = load_example(:mpdta)
         # Test on DIDResult
         did = estimate_did(pd, "outcome", "treat_time";
                            method=:twfe, leads=4, horizon=5)
-        pt_did = pretrend_test(did)
+        pt_did = test_pretrend(did)
 
         @test pt_did isa PretrendTestResult{Float64}
         @test pt_did.statistic >= 0
@@ -446,9 +446,9 @@ const _MPDTA = load_example(:mpdta)
         @test occursin("Pre-Trend Test", s)
 
         # Test on EventStudyLP
-        eslp = estimate_event_study_lp(pd, "outcome", "treat_time", 5;
+        eslp = estimate_did_event_study(pd, "outcome", "treat_time"; horizon=5,
                                         leads=4, lags=2)
-        pt_lp = pretrend_test(eslp)
+        pt_lp = test_pretrend(eslp)
 
         @test pt_lp isa PretrendTestResult{Float64}
         @test pt_lp.statistic >= 0
@@ -461,7 +461,7 @@ const _MPDTA = load_example(:mpdta)
     @testset "Negative weight check" begin
         pd, te = _make_did_panel(seed=800)
 
-        nw = negative_weight_check(pd, "treat_time")
+        nw = test_negative_weights(pd, "treat_time")
 
         @test nw isa NegativeWeightResult{Float64}
         @test nw.has_negative_weights isa Bool
@@ -501,7 +501,7 @@ const _MPDTA = load_example(:mpdta)
 
         # LP clustering
         for clust in (:unit, :time, :twoway)
-            eslp = estimate_event_study_lp(pd, "outcome", "treat_time", 3;
+            eslp = estimate_did_event_study(pd, "outcome", "treat_time"; horizon=3,
                                             leads=2, lags=2, cluster=clust)
             @test eslp isa EventStudyLP{Float64}
             @test eslp.cluster == clust
@@ -523,15 +523,15 @@ const _MPDTA = load_example(:mpdta)
         @test occursin("d3", p_did.html)
 
         # EventStudyLP plot
-        eslp = estimate_event_study_lp(pd, "outcome", "treat_time", 5;
+        eslp = estimate_did_event_study(pd, "outcome", "treat_time"; horizon=5,
                                         leads=3, lags=2)
         p_eslp = plot_result(eslp)
         @test p_eslp isa PlotOutput
         @test occursin("Event Study LP", p_eslp.html)
 
         # LP-DiD plot
-        lpdid = estimate_lp_did(pd, "outcome", "treat_time", 5;
-                                 pre_window=3, ylags=2)
+        lpdid = estimate_did_lp(pd, "outcome", "treat_time"; horizon=5,
+                                 leads=3, y_lags=2)
         p_lpdid = plot_result(lpdid)
         @test p_lpdid isa PlotOutput
         @test occursin("LP-DiD", p_lpdid.html)
@@ -543,11 +543,11 @@ const _MPDTA = load_example(:mpdta)
         @test occursin("Bacon", p_bd.html)
 
         # NegativeWeight + Pretrend plots (#841 PR7)
-        nw = negative_weight_check(pd, "treat_time")
+        nw = test_negative_weights(pd, "treat_time")
         p_nw = plot_result(nw)
         @test p_nw isa PlotOutput
         @test occursin("negative", p_nw.html)
-        ptr = pretrend_test(did)
+        ptr = test_pretrend(did)
         p_ptr = plot_result(ptr)
         @test p_ptr isa PlotOutput
         @test occursin("Pretrend", p_ptr.html)
@@ -565,7 +565,7 @@ const _MPDTA = load_example(:mpdta)
         s = String(take!(io))
         @test occursin("Callaway", s) || occursin("Goodman-Bacon", s)
 
-        eslp = estimate_event_study_lp(pd, "outcome", "treat_time", 3; leads=2, lags=2)
+        eslp = estimate_did_event_study(pd, "outcome", "treat_time"; horizon=3, leads=2, lags=2)
         io2 = IOBuffer()
         refs(io2, eslp)
         s2 = String(take!(io2))
@@ -673,18 +673,18 @@ const _MPDTA = load_example(:mpdta)
                                method=:twfe, leads=2, horizon=3)
         @test did_sym isa DIDResult{Float64}
 
-        eslp_sym = estimate_event_study_lp(pd, :outcome, :treat_time, 3;
+        eslp_sym = estimate_did_event_study(pd, :outcome, :treat_time; horizon=3,
                                             leads=2, lags=2)
         @test eslp_sym isa EventStudyLP{Float64}
 
-        lpdid_sym = estimate_lp_did(pd, :outcome, :treat_time, 3;
-                                     pre_window=2, ylags=2)
+        lpdid_sym = estimate_did_lp(pd, :outcome, :treat_time; horizon=3,
+                                     leads=2, y_lags=2)
         @test lpdid_sym isa LPDiDResult{Float64}
 
         bd_sym = bacon_decomposition(pd, :outcome, :treat_time)
         @test bd_sym isa BaconDecomposition{Float64}
 
-        nw_sym = negative_weight_check(pd, :treat_time)
+        nw_sym = test_negative_weights(pd, :treat_time)
         @test nw_sym isa NegativeWeightResult{Float64}
     end
 
@@ -697,7 +697,7 @@ const _MPDTA = load_example(:mpdta)
         # With zero leads: no pre-treatment periods to test
         did_no_pre = estimate_did(pd, "outcome", "treat_time";
                                   method=:twfe, leads=0, horizon=3)
-        pt_no_pre = pretrend_test(did_no_pre)
+        pt_no_pre = test_pretrend(did_no_pre)
         @test pt_no_pre isa PretrendTestResult{Float64}
         # With no pre-periods, should return trivial result
         @test pt_no_pre.df == 0 || length(pt_no_pre.pre_coefficients) == 0
@@ -940,7 +940,7 @@ const _MPDTA = load_example(:mpdta)
         @test all(isfinite, bjs1.se)
         @test bjs1.se[findfirst(==(0), bjs1.event_times)] > 0
         # T159: BJS imputes post-treatment obs only, so pre-period placebos are
-        # mechanical att=0/se=0 (pretrend_test on BJS is vacuous, p=1.0) — SA/CS
+        # mechanical att=0/se=0 (test_pretrend on BJS is vacuous, p=1.0) — SA/CS
         # estimate genuine placebos. Locked as broken pending imputation of
         # pre-treatment obs of treated units.
         pre_mask_bjs = (bjs1.event_times .< 0) .& (bjs1.event_times .!= bjs1.reference_period)
@@ -1100,7 +1100,7 @@ const _MPDTA = load_example(:mpdta)
         # Test with DIDResult (default restriction = :rm)
         did = estimate_did(pd, "outcome", "treat_time";
                            method=:callaway_santanna, leads=3, horizon=5)
-        hd = honest_did(did; Mbar=1.0, conf_level=0.95)
+        hd = sensitivity_honest_did(did; Mbar=1.0, conf_level=0.95)
 
         @test hd isa HonestDiDResult{Float64}
         @test hd.Mbar == 1.0
@@ -1128,19 +1128,19 @@ const _MPDTA = load_example(:mpdta)
                   hd.original_ci_upper .- hd.original_ci_lower .- 1e-10)
 
         # With Mbar=0 the Delta^RM robust CI collapses to the conventional CI
-        hd0 = honest_did(did; restriction=:rm, Mbar=0.0)
+        hd0 = sensitivity_honest_did(did; restriction=:rm, Mbar=0.0)
         for i in 1:length(hd0.post_event_times)
             @test isapprox(hd0.robust_ci_lower[i], hd0.original_ci_lower[i]; atol=1e-10)
             @test isapprox(hd0.robust_ci_upper[i], hd0.original_ci_upper[i]; atol=1e-10)
         end
 
         # Nesting: robust CIs widen with Mbar
-        hd2 = honest_did(did; restriction=:rm, Mbar=2.0)
+        hd2 = sensitivity_honest_did(did; restriction=:rm, Mbar=2.0)
         @test all(hd2.robust_ci_lower .<= hd.robust_ci_lower .+ 1e-10)
         @test all(hd2.robust_ci_upper .>= hd.robust_ci_upper .- 1e-10)
 
         # Delta^SD FLCI path on the same result
-        hd_sd = honest_did(did; restriction=:sd, M=0.01)
+        hd_sd = sensitivity_honest_did(did; restriction=:sd, M=0.01)
         @test hd_sd.restriction == :sd
         @test hd_sd.method == :flci
         @test hd_sd.M == 0.01
@@ -1168,9 +1168,9 @@ const _MPDTA = load_example(:mpdta)
     @testset "HonestDiD with EventStudyLP" begin
         pd, te = _make_did_panel(seed=2500, n_units=60, n_periods=25)
 
-        eslp = estimate_event_study_lp(pd, "outcome", "treat_time", 5;
+        eslp = estimate_did_event_study(pd, "outcome", "treat_time"; horizon=5,
                                         leads=3, lags=2)
-        hd_lp = honest_did(eslp; Mbar=0.5)
+        hd_lp = sensitivity_honest_did(eslp; Mbar=0.5)
 
         @test hd_lp isa HonestDiDResult{Float64}
         @test hd_lp.Mbar == 0.5
@@ -1211,7 +1211,7 @@ const _MPDTA = load_example(:mpdta)
             kwargs = meth == :did_multiplegt ? (; n_boot=10, rng=Xoshiro(1234)) : (;)
             did = estimate_did(pd, "outcome", "treat_time";
                                method=meth, leads=3, horizon=5, kwargs...)
-            pt = pretrend_test(did)
+            pt = test_pretrend(did)
             @test pt isa PretrendTestResult{Float64}
             @test pt.statistic >= 0
             @test 0 <= pt.pvalue <= 1
@@ -1247,7 +1247,7 @@ const _MPDTA = load_example(:mpdta)
         @test occursin("dCDH", p_dcdh.html)
 
         # HonestDiD plot
-        hd = honest_did(sa; Mbar=1.0)
+        hd = sensitivity_honest_did(sa; Mbar=1.0)
         p_hd = plot_result(hd)
         @test p_hd isa PlotOutput
         @test occursin("Honest DiD", p_hd.html)
@@ -1262,7 +1262,7 @@ const _MPDTA = load_example(:mpdta)
         # HonestDiDResult refs
         sa = estimate_did(pd, "outcome", "treat_time";
                           method=:sun_abraham, leads=2, horizon=3)
-        hd = honest_did(sa; Mbar=1.0)
+        hd = sensitivity_honest_did(sa; Mbar=1.0)
         io = IOBuffer()
         refs(io, hd)
         s = String(take!(io))
@@ -1384,18 +1384,18 @@ const _MPDTA = load_example(:mpdta)
         @test did_dcdh isa DIDResult{Float64}
 
         # Event study LP
-        eslp = estimate_event_study_lp(pd_c, "y", "tt", 3; leads=2)
+        eslp = estimate_did_event_study(pd_c, "y", "tt"; horizon=3, leads=2)
         @test eslp isa EventStudyLP{Float64}
 
         # LP-DiD
-        lpdid = estimate_lp_did(pd_c, "y", "tt", 3)
+        lpdid = estimate_did_lp(pd_c, "y", "tt"; horizon=3)
         @test lpdid isa LPDiDResult{Float64}
 
         # Diagnostics
         bacon = bacon_decomposition(pd_c, "y", "tt")
         @test bacon isa BaconDecomposition{Float64}
 
-        nw = negative_weight_check(pd_c, "tt")
+        nw = test_negative_weights(pd_c, "tt")
         @test nw isa NegativeWeightResult{Float64}
 
         # show with cohort info
@@ -1545,7 +1545,7 @@ const _MPDTA = load_example(:mpdta)
         @test stderror(did)[em1_idx] > 0.0
         @test did.base_period == :varying
         # ... and it enters the pre-trend test rather than being dropped
-        @test pretrend_test(did).df == count(<(0), did.event_times)
+        @test test_pretrend(did).df == count(<(0), did.event_times)
 
         # :universal — e=-1 IS the base period, so the cell is a structural zero
         did_u = estimate_did(pd, "lemp", "first_treat";
@@ -1556,7 +1556,7 @@ const _MPDTA = load_example(:mpdta)
         @test did_u.base_period == :universal
         @test coef(did_u)[em1_idx] == 0.0
         @test stderror(did_u)[em1_idx] == 0.0
-        @test pretrend_test(did_u).df == count(<(0), did_u.event_times) - 1
+        @test test_pretrend(did_u).df == count(<(0), did_u.event_times) - 1
     end
 
     @testset "CS base_period validation" begin
@@ -1566,7 +1566,7 @@ const _MPDTA = load_example(:mpdta)
                                                 base_period=:invalid)
     end
 
-    @testset "honest_did excludes e=-1 under :varying and says so (#599)" begin
+    @testset "sensitivity_honest_did excludes e=-1 under :varying and says so (#599)" begin
         pd = _MPDTA
         did_v = estimate_did(pd, "lemp", "first_treat"; method=:callaway_santanna,
                              leads=3, horizon=3, control_group=:never_treated,
@@ -1577,8 +1577,8 @@ const _MPDTA = load_example(:mpdta)
 
         # RR normalizes every pre-period against ONE reference; a varying base does not
         # provide one, so e=-1 is excluded — but the user must be told, because
-        # pretrend_test keeps it and the two then disagree on the pre-period set.
-        hv = @test_logs (:warn, r"base_period=:varying") match_mode = :any honest_did(
+        # test_pretrend keeps it and the two then disagree on the pre-period set.
+        hv = @test_logs (:warn, r"base_period=:varying") match_mode = :any sensitivity_honest_did(
             did_v; restriction=:rm, Mbar=1.0)
         @test all(isfinite, hv.robust_ci_lower) && all(isfinite, hv.robust_ci_upper)
         # T159: robust CI contains the post ATTs and nests the conventional CI
@@ -1592,14 +1592,14 @@ const _MPDTA = load_example(:mpdta)
         p_v = assemble(did_v.att, did_v.se, did_v.event_times,
                        did_v.reference_period, did_v.att_vcov)[3]
         @test p_v == count(<(0), did_v.event_times) - 1
-        @test pretrend_test(did_v).df == count(<(0), did_v.event_times)
-        @test p_v == pretrend_test(did_v).df - 1            # the documented disagreement
+        @test test_pretrend(did_v).df == count(<(0), did_v.event_times)
+        @test p_v == test_pretrend(did_v).df - 1            # the documented disagreement
 
         # :universal has a common normalization: no warning, and the two agree.
-        hu = honest_did(did_u; restriction=:rm, Mbar=1.0)
+        hu = sensitivity_honest_did(did_u; restriction=:rm, Mbar=1.0)
         p_u = assemble(did_u.att, did_u.se, did_u.event_times,
                        did_u.reference_period, did_u.att_vcov)[3]
-        @test p_u == pretrend_test(did_u).df
+        @test p_u == test_pretrend(did_u).df
         @test all(isfinite, hu.robust_ci_lower) && all(isfinite, hu.robust_ci_upper)
         # T159: robust CI contains the post ATTs and nests the conventional CI
         # (mpdta real data, verified empirically; mirrors the HonestDiD testset).
@@ -1632,7 +1632,7 @@ const _MPDTA = load_example(:mpdta)
         @test any(abs.(Vpost .- Diagonal(diag(Vpost))) .> 1e-8)
 
         # ----- Pre-trend joint Wald uses the full covariance b' V_pre⁻¹ b -----
-        pt = pretrend_test(did)
+        pt = test_pretrend(did)
         @test pt.test_type == :wald
         # T159: kept — the exact Wald reconstruction below fails on any non-finite
         # value; this pre-guards the reference comparison.
@@ -1670,7 +1670,7 @@ const _MPDTA = load_example(:mpdta)
                                 nothing, :universal, fill(false, 5), "y", nothing)
         @test r0.att_vcov === nothing                                       # outer ctor default
         @test vcov(r0) === nothing
-        pt0 = pretrend_test(r0)
+        pt0 = test_pretrend(r0)
         @test pt0.test_type == :wald
         @test pt0.df == 2
         @test isapprox(pt0.statistic, (0.3 / 0.1)^2 + (0.2 / 0.15)^2; atol=1e-10)
@@ -1739,7 +1739,7 @@ const _MPDTA = load_example(:mpdta)
                              0.02 => (-0.1018395313, 0.3270227396),
                              0.05 => (-0.1778374773, 0.3638093457))
             for (M, (lb, ub)) in r_flci_e1
-                r = honest_did(betahat, sigma; num_pre=3, num_post=3,
+                r = sensitivity_honest_did(betahat, sigma; num_pre=3, num_post=3,
                                restriction=:sd, M=M, conf_level=0.95)
                 @test r.ci_lower ≈ lb atol = 5e-3
                 @test r.ci_upper ≈ ub atol = 5e-3
@@ -1748,16 +1748,16 @@ const _MPDTA = load_example(:mpdta)
             r_flci_e2 = Dict(0.0  => (0.0073599200, 0.4847787921),
                              0.02 => (-0.0655127233, 0.5344024372))
             for (M, (lb, ub)) in r_flci_e2
-                r = honest_did(betahat, sigma; num_pre=3, num_post=3,
+                r = sensitivity_honest_did(betahat, sigma; num_pre=3, num_post=3,
                                restriction=:sd, M=M, l_vec=[0.0, 1.0, 0.0],
                                conf_level=0.95)
                 @test r.ci_lower ≈ lb atol = 5e-3
                 @test r.ci_upper ≈ ub atol = 5e-3
             end
             # FLCI half-length is nondecreasing in M
-            hls = [honest_did(betahat, sigma; num_pre=3, num_post=3,
+            hls = [sensitivity_honest_did(betahat, sigma; num_pre=3, num_post=3,
                               restriction=:sd, M=M).ci_upper -
-                   honest_did(betahat, sigma; num_pre=3, num_post=3,
+                   sensitivity_honest_did(betahat, sigma; num_pre=3, num_post=3,
                               restriction=:sd, M=M).ci_lower for M in (0.0, 0.02, 0.05)]
             @test hls[1] <= hls[2] + 1e-8 && hls[2] <= hls[3] + 1e-8
         end
@@ -1779,7 +1779,7 @@ const _MPDTA = load_example(:mpdta)
         end
 
         @testset "Conventional CI matches R constructOriginalCS" begin
-            r = honest_did(betahat, sigma; num_pre=3, num_post=3, restriction=:rm, Mbar=1.0, conf_level=0.95)
+            r = sensitivity_honest_did(betahat, sigma; num_pre=3, num_post=3, restriction=:rm, Mbar=1.0, conf_level=0.95)
             @test r.original_ci_lower ≈ -0.0459963985 atol = 1e-8
             @test r.original_ci_upper ≈ 0.3459963985 atol = 1e-8
             # The delta-CI interim must CONTAIN the identified set
@@ -1787,8 +1787,8 @@ const _MPDTA = load_example(:mpdta)
             idlb, idub = MEM._deltarm_identified_set(betahat, 3, 3; Mbar=1.0)
             @test r.ci_lower <= idlb && r.ci_upper >= idub
             # Default conf_level is 0.90 (DEFAULT_CI_MICRO)
-            r90 = honest_did(betahat, sigma; num_pre=3, num_post=3, restriction=:rm, Mbar=1.0)
-            r90_explicit = honest_did(betahat, sigma; num_pre=3, num_post=3, restriction=:rm, Mbar=1.0, conf_level=0.90)
+            r90 = sensitivity_honest_did(betahat, sigma; num_pre=3, num_post=3, restriction=:rm, Mbar=1.0)
+            r90_explicit = sensitivity_honest_did(betahat, sigma; num_pre=3, num_post=3, restriction=:rm, Mbar=1.0, conf_level=0.90)
             @test r90.original_ci_lower ≈ r90_explicit.original_ci_lower atol = 1e-12
             @test r90.original_ci_upper ≈ r90_explicit.original_ci_upper atol = 1e-12
             @test r90.original_ci_lower > r.original_ci_lower
@@ -1799,9 +1799,9 @@ const _MPDTA = load_example(:mpdta)
             b2 = copy(betahat); b2[2] += 0.5
             for restriction in (:rm, :sd)
                 kw = restriction == :rm ? (Mbar=1.0,) : (M=0.02,)
-                r1 = honest_did(betahat, sigma; num_pre=3, num_post=3,
+                r1 = sensitivity_honest_did(betahat, sigma; num_pre=3, num_post=3,
                                 restriction=restriction, kw...)
-                r2 = honest_did(b2, sigma; num_pre=3, num_post=3,
+                r2 = sensitivity_honest_did(b2, sigma; num_pre=3, num_post=3,
                                 restriction=restriction, kw...)
                 @test !isapprox(r1.ci_lower, r2.ci_lower; atol=1e-6) ||
                       !isapprox(r1.ci_upper, r2.ci_upper; atol=1e-6)
@@ -1810,8 +1810,8 @@ const _MPDTA = load_example(:mpdta)
 
         @testset "Delta^RM scale covariance (Mbar dimensionless)" begin
             c = 3.0
-            r1 = honest_did(betahat, sigma; num_pre=3, num_post=3, restriction=:rm, Mbar=1.0)
-            r2 = honest_did(c .* betahat, c^2 .* sigma; num_pre=3, num_post=3,
+            r1 = sensitivity_honest_did(betahat, sigma; num_pre=3, num_post=3, restriction=:rm, Mbar=1.0)
+            r2 = sensitivity_honest_did(c .* betahat, c^2 .* sigma; num_pre=3, num_post=3,
                             restriction=:rm, Mbar=1.0)
             @test r2.ci_lower ≈ c * r1.ci_lower atol = 1e-8
             @test r2.ci_upper ≈ c * r1.ci_upper atol = 1e-8
@@ -1821,15 +1821,15 @@ const _MPDTA = load_example(:mpdta)
         @testset "Breakdown value brackets zero-crossing" begin
             # Fixture whose conventional CI excludes zero
             b_sig = [0.05, -0.10, 0.08, 0.5, 0.6, 0.7]
-            r = honest_did(b_sig, sigma; num_pre=3, num_post=3, restriction=:rm, Mbar=1.0)
+            r = sensitivity_honest_did(b_sig, sigma; num_pre=3, num_post=3, restriction=:rm, Mbar=1.0)
             bd = r.breakdown
             # T159: kept — the over/under bracketing below pins bd to ±1e-3 of the
             # true zero-crossing (a wrong-but-finite bd fails it); this pre-guards
             # the Mbar=bd±1e-3 constructions.
             @test bd > 0 && isfinite(bd)  # T159: (see bracketing note above)
-            r_over = honest_did(b_sig, sigma; num_pre=3, num_post=3,
+            r_over = sensitivity_honest_did(b_sig, sigma; num_pre=3, num_post=3,
                                 restriction=:rm, Mbar=bd + 1e-3)
-            r_under = honest_did(b_sig, sigma; num_pre=3, num_post=3,
+            r_under = sensitivity_honest_did(b_sig, sigma; num_pre=3, num_post=3,
                                  restriction=:rm, Mbar=max(bd - 1e-3, 0.0))
             @test r_over.ci_lower <= 0.0 <= r_over.ci_upper
             @test !(r_under.ci_lower <= 0.0 <= r_under.ci_upper)
@@ -1842,10 +1842,10 @@ const _MPDTA = load_example(:mpdta)
         end
 
         @testset "Input validation" begin
-            @test_throws ArgumentError honest_did(betahat, sigma; num_pre=3, num_post=3,
+            @test_throws ArgumentError sensitivity_honest_did(betahat, sigma; num_pre=3, num_post=3,
                                                   restriction=:bogus)
-            @test_throws ArgumentError honest_did(betahat[1:5], sigma; num_pre=3, num_post=3)
-            @test_throws ArgumentError honest_did(betahat, sigma; num_pre=0, num_post=6)
+            @test_throws ArgumentError sensitivity_honest_did(betahat[1:5], sigma; num_pre=3, num_post=3)
+            @test_throws ArgumentError sensitivity_honest_did(betahat, sigma; num_pre=0, num_post=6)
         end
     end
 
@@ -1951,13 +1951,13 @@ const _MPDTA = load_example(:mpdta)
         end
 
         # EventStudyLP and LPDiDResult headers
-        eslp = estimate_event_study_lp(pd, "outcome", "treat_time", 3; leads=2, lags=1)
+        eslp = estimate_did_event_study(pd, "outcome", "treat_time"; horizon=3, leads=2, lags=1)
         s_es = sprint(show, eslp)
         @test occursin("Dependent variable", s_es)
         @test occursin("Clean controls", s_es)
         @test occursin("No", s_es)
 
-        lpd = estimate_lp_did(pd, "outcome", "treat_time", 3; pre_window=2, ylags=1)
+        lpd = estimate_did_lp(pd, "outcome", "treat_time"; horizon=3, leads=2, y_lags=1)
         s_lp = sprint(show, lpd)
         @test occursin("Dependent variable", s_lp)
         @test occursin("Reweighted (IPW)", s_lp)

@@ -687,7 +687,7 @@ function report(io::IO, ss::StateSpaceModel{T}) where {T}
     r = vec(ss.std_residuals)
     r = r[.!isnan.(r)]
     if length(r) > 8
-        lb = ljung_box_test(r; lags=min(10, length(r) ÷ 2))
+        lb = test_ljung_box(r; lags=min(10, length(r) ÷ 2))
         diag = Any[
             "Lags"        lb.lags;
             "Q statistic" _fmt(lb.statistic; digits=3);

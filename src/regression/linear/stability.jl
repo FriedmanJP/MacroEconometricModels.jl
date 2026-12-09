@@ -129,7 +129,7 @@ sup-Wald test see [`andrews_test`](@ref).
 # References
 - Brown, R. L., Durbin, J. & Evans, J. M. (1975). *JRSS-B* 37(2), 149–192.
 """
-function cusum_test(m::RegModel{T}; alpha::Real=0.05) where {T<:AbstractFloat}
+function test_cusum(m::RegModel{T}; alpha::Real=0.05) where {T<:AbstractFloat}
     w = _recursive_residuals(m.y, m.X)
     n = length(m.y)
     k = size(m.X, 2)
@@ -214,7 +214,7 @@ the drift-sensitive [`cusum_test`](@ref).
 - Brown, R. L., Durbin, J. & Evans, J. M. (1975). *JRSS-B* 37(2), 149–192.
 - Edgerton, D. & Wells, C. (1994). *Oxford Bull. Econ. Stat.* 56(3), 355–365.
 """
-function cusumsq_test(m::RegModel{T}; alpha::Real=0.05) where {T<:AbstractFloat}
+function test_cusumsq(m::RegModel{T}; alpha::Real=0.05) where {T<:AbstractFloat}
     w = _recursive_residuals(m.y, m.X)
     n = length(m.y)
     k = size(m.X, 2)
@@ -277,7 +277,7 @@ which searches over candidate break points instead of testing a pre-specified on
 # References
 - Chow, G. C. (1960). *Econometrica* 28(3), 591–605.
 """
-function chow_test(m::RegModel{T}, break_index::Union{Integer,AbstractVector{<:Integer}};
+function test_chow(m::RegModel{T}, break_index::Union{Integer,AbstractVector{<:Integer}};
                    type::Symbol=:breakpoint, alpha::Real=0.05) where {T<:AbstractFloat}
     y = m.y
     X = Matrix{T}(m.X)

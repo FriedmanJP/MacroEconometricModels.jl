@@ -7,7 +7,7 @@
 """
 Equality-of-distribution "Basic statistics" battery (EV-34, #442) — grouped
 location and scale tests by classification, plus convenience wrappers,
-exposed through `equality_test(y, g; test=...)`.
+exposed through `test_equality(y, g; test=...)`.
 
 **Location** (`H₀`: equal centers/distributions across groups):
 - `:t` one-/two-sample t (pooled or Welch/Satterthwaite; `equal_var` toggles);
@@ -421,7 +421,7 @@ end
 const _TWO_GROUP_TESTS = (:t, :ttest, :mann_whitney, :wilcoxon, :f, :siegel_tukey)
 
 """
-    equality_test(y, g; test::Symbol, equal_var=true, mu=0.0, alpha=0.05) -> EqualityTestResult
+    test_equality(y, g; test::Symbol, equal_var=true, mu=0.0, alpha=0.05) -> EqualityTestResult
 
 Group the response `y` by the distinct values of the classifier `g` and run the
 requested equality-of-distribution test.
@@ -443,12 +443,12 @@ symbols. See also [`ttest`](@ref), [`anova_test`](@ref), [`cor_test`](@ref).
 
 # Examples
 ```julia
-equality_test(y, g; test=:kruskal_wallis)
-equality_test(y, g; test=:t, equal_var=false)   # Welch
-equality_test(y, g; test=:brown_forsythe)
+test_equality(y, g; test=:kruskal_wallis)
+test_equality(y, g; test=:t, equal_var=false)   # Welch
+test_equality(y, g; test=:brown_forsythe)
 ```
 """
-function equality_test(y::AbstractVector{<:Real}, g::AbstractVector;
+function test_equality(y::AbstractVector{<:Real}, g::AbstractVector;
                        test::Symbol, equal_var::Bool=true, mu::Real=0.0, alpha::Real=0.05)
     labels, groups = _split_groups(y, g)
     k = length(groups)
@@ -494,62 +494,62 @@ end
 # =============================================================================
 
 """
-    ttest(x; mu=0.0)              -> EqualityTestResult    # one-sample
-    ttest(x, y; paired=false, equal_var=true) -> EqualityTestResult
+    test_t(x; mu=0.0)              -> EqualityTestResult    # one-sample
+    test_t(x, y; paired=false, equal_var=true) -> EqualityTestResult
 
 Student's t-test. One-sample tests `H₀: mean(x) = μ₀`; the two-argument form runs
 a paired (`paired=true`) or two-sample (pooled `equal_var=true`, Welch otherwise)
 test. See also [`equality_test`](@ref).
 """
-function ttest(x::AbstractVector{<:Real}; mu::Real=0.0)
+function test_t(x::AbstractVector{<:Real}; mu::Real=0.0)
     xf = float.(collect(x))
     _one_sample_t(xf, Float64(mu))
 end
 
-function ttest(x::AbstractVector{<:Real}, y::AbstractVector{<:Real};
+function test_t(x::AbstractVector{<:Real}, y::AbstractVector{<:Real};
                paired::Bool=false, equal_var::Bool=true)
     xf = float.(collect(x)); yf = float.(collect(y))
     paired ? _paired_t(xf, yf) : _two_sample_t(xf, yf, equal_var)
 end
 
 """
-    anova_test(y, g; equal_var=true) -> EqualityTestResult
+    test_anova(y, g; equal_var=true) -> EqualityTestResult
 
 One-way ANOVA of `y` across the groups defined by `g`: the classic
 equal-variance F when `equal_var=true`, else Welch's unequal-variance F.
 """
-function anova_test(y::AbstractVector{<:Real}, g::AbstractVector; equal_var::Bool=true)
-    equality_test(y, g; test=:anova, equal_var=equal_var)
+function test_anova(y::AbstractVector{<:Real}, g::AbstractVector; equal_var::Bool=true)
+    test_equality(y, g; test=:anova, equal_var=equal_var)
 end
 
 # =============================================================================
 # CrossSectionData / PanelData convenience methods (pull columns by symbol)
 # =============================================================================
 
-function equality_test(d::CrossSectionData, response::Symbol, class::Symbol; kwargs...)
+function test_equality(d::CrossSectionData, response::Symbol, class::Symbol; kwargs...)
     yi = findfirst(==(String(response)), d.varnames)
     yi === nothing && throw(ArgumentError("Variable '$(response)' not found. Available: $(d.varnames)"))
     gi = findfirst(==(String(class)), d.varnames)
     gi === nothing && throw(ArgumentError("Variable '$(class)' not found. Available: $(d.varnames)"))
-    equality_test(d.data[:, yi], d.data[:, gi]; kwargs...)
+    test_equality(d.data[:, yi], d.data[:, gi]; kwargs...)
 end
 
-function equality_test(d::PanelData, response::Symbol, class::Symbol; kwargs...)
+function test_equality(d::PanelData, response::Symbol, class::Symbol; kwargs...)
     yi = _panel_varindex(d, response)
     gi = _panel_varindex(d, class)
-    equality_test(d.data[:, yi], d.data[:, gi]; kwargs...)
+    test_equality(d.data[:, yi], d.data[:, gi]; kwargs...)
 end
 
-function cor_test(d::CrossSectionData, x::Symbol, y::Symbol; kwargs...)
+function test_cor(d::CrossSectionData, x::Symbol, y::Symbol; kwargs...)
     xi = findfirst(==(String(x)), d.varnames)
     xi === nothing && throw(ArgumentError("Variable '$(x)' not found. Available: $(d.varnames)"))
     yi = findfirst(==(String(y)), d.varnames)
     yi === nothing && throw(ArgumentError("Variable '$(y)' not found. Available: $(d.varnames)"))
-    cor_test(d.data[:, xi], d.data[:, yi]; kwargs...)
+    test_cor(d.data[:, xi], d.data[:, yi]; kwargs...)
 end
 
-function cor_test(d::PanelData, x::Symbol, y::Symbol; kwargs...)
+function test_cor(d::PanelData, x::Symbol, y::Symbol; kwargs...)
     xi = _panel_varindex(d, x)
     yi = _panel_varindex(d, y)
-    cor_test(d.data[:, xi], d.data[:, yi]; kwargs...)
+    test_cor(d.data[:, xi], d.data[:, yi]; kwargs...)
 end

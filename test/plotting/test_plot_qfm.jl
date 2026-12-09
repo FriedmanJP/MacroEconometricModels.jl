@@ -206,9 +206,9 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
         W_arr[:, :, 2] = 0.3 .* lf .+ randn(rng, N_p, T_p)
         Y_mat = 1.2 .* W_arr[:, :, 1] .- 0.6 .* W_arr[:, :, 2] .+ lf .+ 0.4 .* randn(rng, N_p, T_p)
 
-        m_hom = estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.5;
+        m_hom = estimate_panel_qfm(Y_mat, W_arr, 1, 0.5;
                                         varnames=[HOSTILE_NAME, "x2"], seed=61)
-        m_het = estimate_xtqreg_factors(Y_mat, W_arr, 1, 0.5;
+        m_het = estimate_panel_qfm(Y_mat, W_arr, 1, 0.5;
                                         slope=:heterogeneous, varnames=["x1", "x2"], seed=61)
 
         for mod in (m_hom, m_het), v in (:coef, :factors, :loadings)

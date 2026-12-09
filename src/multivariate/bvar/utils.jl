@@ -148,7 +148,7 @@ function process_posterior_samples(post::BVARPosterior, compute_func::Function;
             Threads.@threads :dynamic for s in 1:samples
                 local_rng = Random.Xoshiro(seeds[s])
                 m = parameters_to_model(b_vecs[s, :], sigmas[s, :], p, n, use_data)
-                if !is_stationary(m).is_stationary
+                if !is_stationary(m)
                     statuses[s] = Int8(1)
                     continue
                 end
@@ -170,7 +170,7 @@ function process_posterior_samples(post::BVARPosterior, compute_func::Function;
         for s in 1:samples
             local_rng = Random.Xoshiro(seeds[s])
             m = parameters_to_model(b_vecs[s, :], sigmas[s, :], p, n, use_data)
-            if !is_stationary(m).is_stationary
+            if !is_stationary(m)
                 statuses[s] = Int8(1)
                 continue
             end

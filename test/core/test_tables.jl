@@ -264,7 +264,7 @@ end
             ["term", "estimate", "std_error", "stat", "p_value", "ci_lower", "ci_upper"]
         @test df.estimate ≈ coef(mp)
         @test df.std_error ≈ stderror(mp)
-        mn = estimate_nbreg(d[:, 2], X; varnames=VN)
+        mn = estimate_negbin(d[:, 2], X; varnames=VN)
         dn = DataFrame(mn)
         @test names(dn) == [
             "block", "term", "estimate", "std_error",
@@ -578,9 +578,9 @@ end
         rng = Xoshiro(26)
         y = randn(rng, 200)
         ur_cases = (
-            (adf_test(y), "ADF"),
-            (kpss_test(y), "KPSS"),
-            (pp_test(y), "Phillips-Perron"),
+            (test_adf(y), "ADF"),
+            (test_kpss(y), "KPSS"),
+            (test_pp(y), "Phillips-Perron"),
         )
         for (res, label) in ur_cases
             df = DataFrame(res)
@@ -652,14 +652,14 @@ end
         MEM = MacroEconometricModels
         rng = Xoshiro(27)
         y = randn(rng, 200)
-        @test DataFrame(ljung_box_test(y)).test == ["Ljung-Box"]
-        @test DataFrame(box_pierce_test(y)).test == ["Box-Pierce"]
-        @test DataFrame(durbin_watson_test(y)).test == ["Durbin-Watson"]
+        @test DataFrame(test_ljung_box(y)).test == ["Ljung-Box"]
+        @test DataFrame(test_box_pierce(y)).test == ["Box-Pierce"]
+        @test DataFrame(test_durbin_watson(y)).test == ["Durbin-Watson"]
         @test DataFrame(test_fisher(y)).test == ["Fisher periodicity"]
         @test isfinite(DataFrame(test_fisher(y)).peak_freq[1])
         @test DataFrame(test_bartlett_white_noise(y)).test == ["Bartlett white noise"]
         vm = estimate_var(randn(rng, 60, 2), 1)
-        g = granger_test(vm, 1, 2)
+        g = test_granger(vm, 1, 2)
         dg = DataFrame(g)
         @test dg.cause == ["1"] && dg.effect == [2]
         lrt = MEM.LRTestResult{Float64}(5.0, 0.08, 2, -100.0, -97.5, 3, 5, 100, 100)
@@ -700,11 +700,11 @@ end
             ismissing(de2.cv_5pct[1])
         y = randn(rng, 100)
         g = vcat(fill(1, 50), fill(2, 50))
-        @test DataFrame(equality_test(y, g; test=:t)).test == ["Two-Sample t-Test (pooled)"]
-        @test DataFrame(cor_test(y, randn(rng, 100))).test == ["Correlation (Pearson)"]
-        @test isfinite(DataFrame(cor_test(y, randn(rng, 100))).ci_lower[1])
+        @test DataFrame(test_equality(y, g; test=:t)).test == ["Two-Sample t-Test (pooled)"]
+        @test DataFrame(test_cor(y, randn(rng, 100))).test == ["Correlation (Pearson)"]
+        @test isfinite(DataFrame(test_cor(y, randn(rng, 100))).ci_lower[1])
         X = hcat(ones(100), randn(rng, 100, 2))
-        w = white_test(randn(rng, 100), X)
+        w = test_white(randn(rng, 100), X)
         dw = DataFrame(w)
         @test dw.aux_r2[1] >= 0.0
         dm = test_diebold_mariano(randn(rng, 100), randn(rng, 100))
@@ -899,7 +899,7 @@ end
         MEM = MacroEconometricModels
         rng = Xoshiro(29)
         U = randn(rng, 200, 3)
-        suite = normality_test_suite(U)
+        suite = normality_summary(U)
         ds = DataFrame(suite)
         @test nrow(ds) == length(suite.results)
         @test ds.test == MEM._normality_test_label.(suite.results)
@@ -914,7 +914,7 @@ end
         @test dsum.decision == ["reject", "reject"]
         X = hcat(ones(80), randn(rng, 80, 2))
         m = estimate_reg(randn(rng, 80), X)
-        cu = cusum_test(m)
+        cu = test_cusum(m)
         dcu = DataFrame(cu)
         @test names(dcu) == ["period", "kind", "stat", "upper", "lower", "breached"]
         @test dcu.period == cu.tindex
@@ -922,7 +922,7 @@ end
             [!(lo <= s <= up) for (s, lo, up) in zip(cu.stat_path, cu.lower, cu.upper)]
         @test cu.crossed == any(dcu.breached)
         vm = estimate_var(randn(rng, 80, 2), 1)
-        st = is_stationary(vm)
+        st = stationarity_summary(vm)
         dst = DataFrame(st)
         @test nrow(dst) == length(st.eigenvalues)
         @test dst.modulus ≈ abs.(st.eigenvalues)
@@ -1068,7 +1068,7 @@ end
         qfm_const = test_qfm_loading_constancy(qfm_grid, 0.25, 0.75; n_boot=5, seed=11)
         Y_qp = randn(rng, 12, 15)
         W_qp = randn(rng, 12, 15, 1)
-        qpan = estimate_xtqreg_factors(Y_qp, W_qp, 1, 0.5; max_iter=15, seed=11)
+        qpan = estimate_panel_qfm(Y_qp, W_qp, 1, 0.5; max_iter=15, seed=11)
         gar = growth_at_risk(qfm_grid, 1, 1; density=:normal, seed=11)
 
         Y_qv = randn(rng, 80, 2)
@@ -1277,7 +1277,7 @@ end
         bv = estimate_bvar(Y, 1; n_draws=20, rng=rng)
         lp = estimate_lp(Y, 1, 4)
         fm = estimate_factors(Y, 2)
-        kd = kernel_density(Y[:, 1])
+        kd = estimate_kde(Y[:, 1])
         rob = estimate_robust(Y[:, 1], hcat(ones(100), Y[:, 2:3]))
         for obj in (ir, fv, fc, hp, ac, sd, ar, gm, bv, lp, fm, kd, rob)
             @test Tables.istable(typeof(obj))

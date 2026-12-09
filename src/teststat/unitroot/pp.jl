@@ -35,12 +35,13 @@ result.pvalue > 0.05  # Should fail to reject H₀
 - Phillips, P. C., & Perron, P. (1988). Testing for a unit root in time
   series regression. Biometrika, 75(2), 335-346.
 """
-function pp_test(y::AbstractVector{T};
-                 regression::Symbol=:constant,
+function test_pp(y::AbstractVector{T};
+                 trend::Symbol=:constant,
                  bandwidth::Union{Int,Symbol}=:auto) where {T<:AbstractFloat}
 
-    regression ∈ (:none, :constant, :trend) ||
-        throw(ArgumentError("regression must be :none, :constant, or :trend"))
+    trend ∈ (:none, :constant, :trend) ||
+        throw(ArgumentError("trend must be :none, :constant, or :trend; got :$trend"))
+    regression = trend
 
     n = length(y)
     n < 20 && throw(ArgumentError("Time series too short (n=$n), need at least 20 observations"))
@@ -103,4 +104,4 @@ function pp_test(y::AbstractVector{T};
     PPResult(stat, pval, regression, cv, bw, nobs)
 end
 
-pp_test(y::AbstractVector; kwargs...) = pp_test(Float64.(y); kwargs...)
+test_pp(y::AbstractVector; kwargs...) = test_pp(Float64.(y); kwargs...)

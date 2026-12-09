@@ -42,13 +42,14 @@ deterministic search design: `trim = 0.10` and no lag augmentation.
 - Lumsdaine, R. L., & Papell, D. H. (1997). Multiple trend breaks and the
   unit-root hypothesis. Review of Economics and Statistics, 79(2), 212-218.
 """
-function adf_2break_test(y::AbstractVector{T};
-                          model::Symbol=:level,
-                          lags::Union{Int,Symbol}=:aic,
-                          max_lags::Union{Int,Nothing}=nothing,
-                          trim::Real=0.10,
-                          dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
-    model in (:level, :both) || throw(ArgumentError("model must be :level or :both"))
+function test_adf_2break(y::AbstractVector{T};
+                         trend::Symbol=:level,
+                         lags::Union{Int,Symbol}=:aic,
+                         max_lags::Union{Int,Nothing}=nothing,
+                         trim::Real=0.10,
+                         dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+    trend in (:level, :both) || throw(ArgumentError("trend must be :level or :both; got :$trend"))
+    model = trend
 
     n = length(y)
     n < 50 && throw(ArgumentError("Need at least 50 observations, got $n"))
@@ -170,4 +171,4 @@ function _adf_2break_at(y::AbstractVector{T}, dy::AbstractVector{T}, tb1::Int, t
     return (best_stat, best_p)
 end
 
-adf_2break_test(y::AbstractVector; kwargs...) = adf_2break_test(Float64.(y); kwargs...)
+test_adf_2break(y::AbstractVector; kwargs...) = test_adf_2break(Float64.(y); kwargs...)
