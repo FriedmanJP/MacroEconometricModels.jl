@@ -102,15 +102,16 @@ function _unitroot_bar_plot(prefix::String, stat_label::AbstractString,
                              stat::Real, cv::AbstractDict, left::Bool,
                              ftitle::String, ptitle::String;
                              title::String="",
-                             save_path::Union{String,Nothing}=nothing,
-                             level::Int=5)
+                             save_path::Union{AbstractString,Nothing}=nothing,
+                             alpha::Real=0.05)
+    a = _validate_plot_alpha(alpha)
     id = _next_plot_id(prefix)
     js = _teststat_bar_panel(id, stat_label, stat, cv)
-    c = _cv_at(cv, level)
+    c = _cv_at(cv, a)
     rej = c === nothing ? "n/a" :
         ((left ? stat < c : stat > c) ? "reject H₀" : "fail to reject H₀")
     ft = isempty(title) ? ftitle : title
-    p = _make_plot([_PanelSpec(id, "$(ptitle) — $(level)%: $(rej)", js)]; title=ft)
+    p = _make_plot([_PanelSpec(id, "$(ptitle) — $(_alpha_label(a)): $(rej)", js)]; title=ft)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -125,11 +126,11 @@ the reject decision at the `level`% CV (default 5).
 """
 function plot_result(r::ADFResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _unitroot_bar_plot("adf", "ADF statistic", r.statistic, r.critical_values, true,
         "Augmented Dickey–Fuller Unit-Root Test",
         "lags=$(r.lags), $(r.regression)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -142,11 +143,11 @@ the reject decision at the `level`% CV (default 5).
 """
 function plot_result(r::KPSSResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _unitroot_bar_plot("kpss", "KPSS statistic", r.statistic, r.critical_values, false,
         "KPSS Stationarity Test",
         "bandwidth=$(r.bandwidth), $(r.regression)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -159,11 +160,11 @@ the reject decision at the `level`% CV (default 5).
 """
 function plot_result(r::PPResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _unitroot_bar_plot("pp", "PP statistic", r.statistic, r.critical_values, true,
         "Phillips–Perron Unit-Root Test",
         "bandwidth=$(r.bandwidth), $(r.regression)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -176,11 +177,11 @@ reject decision at the `level`% CV (default 5).
 """
 function plot_result(r::ERSResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _unitroot_bar_plot("ers", "ERS P_T statistic", r.P_T, r.critical_values, true,
         "ERS Point-Optimal Unit-Root Test",
         "$(r.regression)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 # =============================================================================
@@ -193,9 +194,9 @@ end
 function _normal_bar_plot(prefix::String, stat_label::AbstractString, stat::Real,
                            left::Bool, ftitle::String, ptitle::String;
                            title::String="",
-                           save_path::Union{String,Nothing}=nothing,
-                           level::Int=5)
-    q = level == 1 ? 0.01 : level == 10 ? 0.10 : 0.05
+                           save_path::Union{AbstractString,Nothing}=nothing,
+                           alpha::Real=0.05)
+    q = _validate_plot_alpha(alpha)
     cv = Dict(1 => quantile(Normal(), left ? 0.01 : 0.99),
               5 => quantile(Normal(), left ? 0.05 : 0.95),
               10 => quantile(Normal(), left ? 0.10 : 0.90))
@@ -204,7 +205,7 @@ function _normal_bar_plot(prefix::String, stat_label::AbstractString, stat::Real
     z = quantile(Normal(), left ? q : 1 - q)
     rej = (left ? stat < z : stat > z) ? "reject H₀" : "fail to reject H₀"
     ft = isempty(title) ? ftitle : title
-    p = _make_plot([_PanelSpec(id, "$(ptitle) — $(level)%: $(rej)", js)]; title=ft)
+    p = _make_plot([_PanelSpec(id, "$(ptitle) — $(_alpha_label(q)): $(rej)", js)]; title=ft)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -218,20 +219,22 @@ all four reject the unit root below their CV). The regression specification is
 stated in the subtitle alongside the count of rejections.
 """
 function plot_result(r::NgPerronResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing,
+                     alpha::Real=0.05) where {T}
+    a = _validate_plot_alpha(alpha)
+    albl = _alpha_label(a)
     id = _next_plot_id("ngp")
     labels = ["MZa", "MZt", "MSB", "MPT"]
     stats = [r.MZa, r.MZt, r.MSB, r.MPT]
-    cvs = [_cv_at(r.critical_values[k], level) for k in (:MZa, :MZt, :MSB, :MPT)]
+    cvs = [_cv_at(r.critical_values[k], a) for k in (:MZa, :MZt, :MSB, :MPT)]
     data_json = _grouped_stat_cv_json(labels, stats, cvs)
-    s_json = _series_json(["Statistic", "$(level)% CV"], [_PLOT_SERIES[1], _PLOT_ALERT];
+    s_json = _series_json(["Statistic", "$(albl) CV"], [_PLOT_SERIES[1], _PLOT_ALERT];
                           keys=["stat", "cv"])
     js = _render_bar_js(id, data_json, s_json; mode="grouped", orientation="v",
                         xlabel="Statistic", ylabel="Value")
     nrej = count(i -> cvs[i] !== nothing && stats[i] < cvs[i], eachindex(stats))
     isempty(title) && (title = "Ng–Perron Unit-Root Tests")
-    ptitle = "$(r.regression) — $(nrej)/4 reject H₀ at $(level)%"
+    ptitle = "$(r.regression) — $(nrej)/4 reject H₀ at $(albl)"
     p = _make_plot([_PanelSpec(id, ptitle, js)]; title=title)
     save_path !== nothing && save_plot(p, save_path)
     p
@@ -247,26 +250,28 @@ and `F_all` values carry no stored CVs, so they are reported in the subtitle,
 not drawn.
 """
 function plot_result(r::HEGYResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing,
+                     alpha::Real=0.05) where {T}
+    a = _validate_plot_alpha(alpha)
+    albl = _alpha_label(a)
     id1 = _next_plot_id("hegy_t")
     tstats = [r.t_zero, r.t_nyquist]
-    tcvs = [_cv_at(r.t_zero_cv, level), _cv_at(r.t_nyquist_cv, level)]
+    tcvs = [_cv_at(r.t_zero_cv, a), _cv_at(r.t_nyquist_cv, a)]
     js1 = _render_bar_js(id1,
         _grouped_stat_cv_json(["t(π₁) zero", "t(π₂) Nyquist"], tstats, tcvs),
-        _series_json(["Statistic", "$(level)% CV"], [_PLOT_SERIES[1], _PLOT_ALERT];
+        _series_json(["Statistic", "$(albl) CV"], [_PLOT_SERIES[1], _PLOT_ALERT];
                      keys=["stat", "cv"]);
         mode="grouped", orientation="v", xlabel="Frequency", ylabel="t-statistic")
     id2 = _next_plot_id("hegy_f")
     flabels = ["F(ω=$(_fmt(w; digits=3)))" for w in r.pair_freqs]
-    fcvs = [_cv_at(r.pair_F_cv, level) for _ in r.pair_F]
+    fcvs = [_cv_at(r.pair_F_cv, a) for _ in r.pair_F]
     js2 = _render_bar_js(id2,
         _grouped_stat_cv_json(flabels, collect(r.pair_F), fcvs),
-        _series_json(["Statistic", "$(level)% CV"], [_PLOT_SERIES[1], _PLOT_ALERT];
+        _series_json(["Statistic", "$(albl) CV"], [_PLOT_SERIES[1], _PLOT_ALERT];
                      keys=["stat", "cv"]);
         mode="grouped", orientation="v", xlabel="Harmonic pair", ylabel="F-statistic")
     isempty(title) && (title = "HEGY Seasonal Unit-Root Test")
-    ptitle1 = "t-stats vs $(level)% CVs (left-tailed)"
+    ptitle1 = "t-stats vs $(albl) CVs (left-tailed)"
     ptitle2 = "F_seasonal=$(_fmt(r.F_seasonal; digits=3)), " *
               "F_all=$(_fmt(r.F_all; digits=3)) (no stored CVs)"
     p = _make_plot([_PanelSpec(id1, ptitle1, js1),
@@ -285,11 +290,11 @@ subtitle alongside the reject decision at the `level`% CV (default 5).
 """
 function plot_result(r::LLCResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _normal_bar_plot("llc", "LLC t* statistic", r.statistic, true,
         "Levin–Lin–Chu Panel Unit-Root Test",
         "$(r.deterministic), N=$(r.n_units)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -302,11 +307,11 @@ alongside the reject decision at the `level`% CV (default 5).
 """
 function plot_result(r::IPSResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _normal_bar_plot("ips", "IPS W_tbar statistic", r.statistic, true,
         "Im–Pesaran–Shin Panel Unit-Root Test",
         "tbar=$(_fmt(r.tbar; digits=3)), N=$(r.n_units)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -319,11 +324,11 @@ reject decision at the `level`% CV (default 5).
 """
 function plot_result(r::BreitungPanelResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _normal_bar_plot("breitung", "Breitung λ statistic", r.statistic, true,
         "Breitung Panel Unit-Root Test",
         "$(r.deterministic), N=$(r.n_units)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -336,9 +341,9 @@ combination lives on its own statistic scale, so p-values — uniform on [0,1]
 stated in the subtitle alongside the rejection count.
 """
 function plot_result(r::FisherPanelResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
-    α = level == 1 ? 0.01 : level == 10 ? 0.10 : 0.05
+                     save_path::Union{AbstractString,Nothing}=nothing,
+                     alpha::Real=0.05) where {T}
+    α = _validate_plot_alpha(alpha)
     id = _next_plot_id("fisherp")
     labels = ["P (MW)", "Z (Choi)", "L* (logit)", "Pm"]
     pvs = [r.P_pvalue, r.Z_pvalue, r.Lstar_pvalue, r.Pm_pvalue]
@@ -349,7 +354,7 @@ function plot_result(r::FisherPanelResult{T}; title::String="",
                         xlabel="Combination", ylabel="p-value")
     nrej = count(pv -> pv < α, pvs)
     isempty(title) && (title = "Fisher-Type Panel Unit-Root Test")
-    ptitle = "base=$(r.base), combine=$(r.combine) — $(nrej)/4 reject at $(level)%"
+    ptitle = "base=$(r.base), combine=$(r.combine) — $(nrej)/4 reject at $(_alpha_label(α))"
     p = _make_plot([_PanelSpec(id, ptitle, js)]; title=title)
     save_path !== nothing && save_plot(p, save_path)
     p
@@ -365,11 +370,11 @@ in the subtitle alongside the reject decision at the `level`% CV (default 5).
 """
 function plot_result(r::HadriResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _normal_bar_plot("hadri", "Hadri Z statistic", r.statistic, false,
         "Hadri Panel Stationarity Test",
         "LM̄=$(_fmt(r.LM; digits=3)), $(r.deterministic)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 # =============================================================================
@@ -383,20 +388,21 @@ function _grouped_normal_plot(prefix::String, labels::AbstractVector,
                                stats::AbstractVector, right::AbstractVector{Bool},
                                ftitle::String, ptitle::String;
                                title::String="",
-                               save_path::Union{String,Nothing}=nothing,
-                               level::Int=5)
-    α = level == 1 ? 0.01 : level == 10 ? 0.10 : 0.05
+                               save_path::Union{AbstractString,Nothing}=nothing,
+                               alpha::Real=0.05)
+    α = _validate_plot_alpha(alpha)
+    albl = _alpha_label(α)
     cvs = [r ? quantile(Normal(), 1 - α) : quantile(Normal(), α) for r in right]
     id = _next_plot_id(prefix)
     js = _render_bar_js(id,
         _grouped_stat_cv_json(labels, stats, cvs),
-        _series_json(["Statistic", "$(level)% CV"], [_PLOT_SERIES[1], _PLOT_ALERT];
+        _series_json(["Statistic", "$(albl) CV"], [_PLOT_SERIES[1], _PLOT_ALERT];
                      keys=["stat", "cv"]);
         mode="grouped", orientation="v", xlabel="Statistic", ylabel="Value")
     nrej = count(i -> right[i] ? stats[i] > cvs[i] : stats[i] < cvs[i],
                  eachindex(stats))
     ft = isempty(title) ? ftitle : title
-    p = _make_plot([_PanelSpec(id, "$(ptitle) — $(nrej)/$(length(stats)) reject H₀ at $(level)%", js)];
+    p = _make_plot([_PanelSpec(id, "$(ptitle) — $(nrej)/$(length(stats)) reject H₀ at $(albl)", js)];
                    title=ft)
     save_path !== nothing && save_plot(p, save_path)
     p
@@ -408,9 +414,9 @@ end
 function _pvalue_bar_plot(prefix::String, labels::AbstractVector,
                            pvalues::AbstractVector, ftitle::String, ptitle::String;
                            title::String="",
-                           save_path::Union{String,Nothing}=nothing,
-                           level::Int=5)
-    α = level == 1 ? 0.01 : level == 10 ? 0.10 : 0.05
+                           save_path::Union{AbstractString,Nothing}=nothing,
+                           alpha::Real=0.05)
+    α = _validate_plot_alpha(alpha)
     id = _next_plot_id(prefix)
     js = _render_bar_js(id,
         _grouped_stat_cv_json(labels, pvalues, fill(α, length(pvalues))),
@@ -419,7 +425,7 @@ function _pvalue_bar_plot(prefix::String, labels::AbstractVector,
         mode="grouped", orientation="h", xlabel="p-value", ylabel="")
     nrej = count(pv -> pv < α, pvalues)
     ft = isempty(title) ? ftitle : title
-    p = _make_plot([_PanelSpec(id, "$(ptitle) — $(nrej)/$(length(pvalues)) reject at $(level)%", js)];
+    p = _make_plot([_PanelSpec(id, "$(ptitle) — $(nrej)/$(length(pvalues)) reject at $(_alpha_label(α))", js)];
                    title=ft)
     save_path !== nothing && save_plot(p, save_path)
     p
@@ -435,11 +441,11 @@ alongside the rejection count at the `level`% CV (default 5).
 """
 function plot_result(r::MoonPerronResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _grouped_normal_plot("moonperron", ["t_a*", "t_b*"],
         [r.t_a_statistic, r.t_b_statistic], [false, false],
         "Moon–Perron Panel Unit-Root Test", "factors=$(r.n_factors), N=$(r.n_units)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -452,7 +458,7 @@ alongside the rejection count.
 """
 function plot_result(r::PANICResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     nshow = min(length(r.individual_pvalues), 11)
     labels = vcat(["pooled"], ["unit $i" for i in 1:nshow])
     pvs = vcat([r.pooled_pvalue], r.individual_pvalues[1:nshow])
@@ -460,7 +466,7 @@ function plot_result(r::PANICResult{T}; title::String="",
         " (showing $(nshow) of $(length(r.individual_pvalues)) units)" : ""
     _pvalue_bar_plot("panic", labels, pvs, "PANIC Panel Unit-Root Test",
         "$(r.method), factors=$(r.n_factors)$(capnote)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -473,12 +479,12 @@ decision at the `level`% CV (default 5).
 """
 function plot_result(r::PesaranCIPSResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _unitroot_bar_plot("cips", "CIPS statistic", r.cips_statistic,
         r.critical_values, true,
         "Pesaran CIPS Panel Unit-Root Test",
         "lags=$(r.lags), $(r.deterministic), N=$(r.n_units)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -491,11 +497,11 @@ count at the `level`% CV (default 5).
 """
 function plot_result(r::KaoResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _grouped_normal_plot("kao", r.names, collect(r.statistics),
         fill(false, length(r.statistics)),
         "Kao Panel Cointegration Test", "ρ̂=$(_fmt(r.rho; digits=3)), N=$(r.n_units)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -509,12 +515,12 @@ the `level`% CV (default 5).
 """
 function plot_result(r::PedroniResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     right = [nm == "panel-v" for nm in r.names]
     _grouped_normal_plot("pedroni", r.names, collect(r.statistics), right,
         "Pedroni Panel Cointegration Test",
         "$(r.trend), N=$(r.n_units) (panel-v right-tailed)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -527,12 +533,12 @@ CV (default 5).
 """
 function plot_result(r::WesterlundResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _grouped_normal_plot("westerlund", r.names, collect(r.statistics),
         fill(false, length(r.statistics)),
         "Westerlund Panel Cointegration Test",
         "$(r.trend), bootstrap=$(r.bootstrap), N=$(r.n_units)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -546,11 +552,11 @@ subtitle alongside the statistic value.
 """
 function plot_result(r::EngleGrangerResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _pvalue_bar_plot("englegranger", ["residual ADF"], [r.pvalue],
         "Engle–Granger Cointegration Test",
         "t=$(_fmt(r.statistic; digits=3)), lags=$(r.lags), k=$(r.k), $(r.regression)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -563,12 +569,12 @@ are stated in the subtitle.
 """
 function plot_result(r::PhillipsOuliarisResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _pvalue_bar_plot("phillipsouliaris", ["Ẑ_t", "Ẑ_α"], [r.pvalue, r.z_alpha_pvalue],
         "Phillips–Ouliaris Cointegration Test",
         "Ẑ_t=$(_fmt(r.statistic; digits=3)), Ẑ_α=$(_fmt(r.z_alpha; digits=3)), " *
         "$(r.kernel), bw=$(_fmt(r.bandwidth; digits=3))";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -580,11 +586,11 @@ The statistic value and trend orders are stated in the subtitle.
 """
 function plot_result(r::ParkAddedResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _pvalue_bar_plot("parkadded", ["H(p,q)"], [r.pvalue],
         "Park Added-Trends Cointegration Test",
         "H=$(_fmt(r.statistic; digits=3)), q_add=$(r.q_add), p=$(r.base_order)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 # =============================================================================
@@ -597,18 +603,18 @@ end
 function _chisq_bar_plot(prefix::String, stat_label::AbstractString, stat::Real,
                            df::Int, ftitle::String, ptitle::String;
                            title::String="",
-                           save_path::Union{String,Nothing}=nothing,
-                           level::Int=5)
+                           save_path::Union{AbstractString,Nothing}=nothing,
+                           alpha::Real=0.05)
+    α = _validate_plot_alpha(alpha)
     cv = Dict(1 => quantile(Chisq(df), 0.99),
               5 => quantile(Chisq(df), 0.95),
               10 => quantile(Chisq(df), 0.90))
     id = _next_plot_id(prefix)
     js = _teststat_bar_panel(id, stat_label, stat, cv)
-    α = level == 1 ? 0.01 : level == 10 ? 0.10 : 0.05
     c = quantile(Chisq(df), 1 - α)
     rej = stat > c ? "reject H₀" : "fail to reject H₀"
     ft = isempty(title) ? ftitle : title
-    p = _make_plot([_PanelSpec(id, "$(ptitle) — $(level)%: $(rej)", js)]; title=ft)
+    p = _make_plot([_PanelSpec(id, "$(ptitle) — $(_alpha_label(α)): $(rej)", js)]; title=ft)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -623,10 +629,10 @@ freedom are stated in the subtitle alongside the reject decision at the
 """
 function plot_result(r::LjungBoxResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _chisq_bar_plot("ljungbox", "LB Q statistic", r.statistic, r.df,
         "Ljung–Box Portmanteau Test", "lags=$(r.lags), df=$(r.df)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -638,10 +644,10 @@ alongside the reject decision at the `level`% CV (default 5).
 """
 function plot_result(r::BoxPierceResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _chisq_bar_plot("boxpierce", "BP Q statistic", r.statistic, r.df,
         "Box–Pierce Portmanteau Test", "lags=$(r.lags), df=$(r.df)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -654,11 +660,11 @@ under H₀) and sample size are stated in the subtitle.
 """
 function plot_result(r::DurbinWatsonResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _pvalue_bar_plot("durbinwatson", ["DW"], [r.pvalue],
         "Durbin–Watson Autocorrelation Test",
         "DW=$(_fmt(r.statistic; digits=3)) (≈2 under H₀), n=$(r.nobs)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -672,7 +678,7 @@ subtitle when set.
 """
 function plot_result(r::BDSResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     cells = [(i, j) for i in eachindex(r.m) for j in eachindex(r.eps)]
     nshow = min(length(cells), 12)
     labels = ["m=$(r.m[i]),ε=$(_fmt(r.eps[j]; digits=3))" for (i, j) in cells[1:nshow]]
@@ -682,7 +688,7 @@ function plot_result(r::BDSResult{T}; title::String="",
     smallnote = r.small_sample ? "; T<200: asymptotic p-values unreliable" : ""
     _pvalue_bar_plot("bds", labels, pvs, "BDS Independence Test",
         "n=$(r.nobs)$(capnote)$(smallnote)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -697,7 +703,7 @@ flags are stated in the subtitle.
 """
 function plot_result(r::VarianceRatioResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     qpvs = r.robust ? r.z_star_pvalue : r.z_pvalue
     cd = r.robust ? r.cd_star_pvalue : r.cd_pvalue
     labels = vcat(["VR($(q))" for q in r.q], ["CD joint"])
@@ -706,7 +712,7 @@ function plot_result(r::VarianceRatioResult{T}; title::String="",
     wnote = r.wright ? ", Wright R/S" : ""
     _pvalue_bar_plot("varianceratio", labels, pvs, "Variance-Ratio Random-Walk Test",
         "$(branch)$(wnote), n=$(r.nobs)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -719,11 +725,11 @@ at the `level`% CV (default 5).
 """
 function plot_result(r::GrangerCausalityResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _chisq_bar_plot("granger", "Wald χ² statistic", r.statistic, r.df,
         "Granger Causality Test",
         "var $(r.cause) → var $(r.effect), p=$(r.p), $(r.test_type)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -735,9 +741,10 @@ Causing/effect variables are stated in the subtitle alongside the rejection
 count.
 """
 function plot_result(r::VECMGrangerResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
-    α = level == 1 ? 0.01 : level == 10 ? 0.10 : 0.05
+                     save_path::Union{AbstractString,Nothing}=nothing,
+                     alpha::Real=0.05) where {T}
+    α = _validate_plot_alpha(alpha)
+    albl = _alpha_label(α)
     labels = ["Short-run (Γ)", "Long-run (α)", "Strong (joint)"]
     stats = [r.short_run_stat, r.long_run_stat, r.strong_stat]
     dfs = [r.short_run_df, r.long_run_df, r.strong_df]
@@ -745,13 +752,13 @@ function plot_result(r::VECMGrangerResult{T}; title::String="",
     id = _next_plot_id("vecmgranger")
     js = _render_bar_js(id,
         _grouped_stat_cv_json(labels, stats, cvs),
-        _series_json(["Statistic", "$(level)% CV"], [_PLOT_SERIES[1], _PLOT_ALERT];
+        _series_json(["Statistic", "$(albl) CV"], [_PLOT_SERIES[1], _PLOT_ALERT];
                      keys=["stat", "cv"]);
         mode="grouped", orientation="v", xlabel="Test", ylabel="Wald χ²")
     nrej = count(i -> stats[i] > cvs[i], eachindex(stats))
     isempty(title) && (title = "VECM Granger Causality Test")
     ptitle = "var $(r.cause_var) → var $(r.effect_var) — " *
-             "$(nrej)/3 reject H₀ at $(level)%"
+             "$(nrej)/3 reject H₀ at $(albl)"
     p = _make_plot([_PanelSpec(id, ptitle, js)]; title=title)
     save_path !== nothing && save_plot(p, save_path)
     p
@@ -771,10 +778,10 @@ CV (default 5).
 """
 function plot_result(r::LMTestResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _chisq_bar_plot("lmtest", "LM statistic", r.statistic, r.df,
         "LM Specification Test", "‖s‖=$(_fmt(r.score_norm; digits=3)), n=$(r.nobs)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -786,11 +793,11 @@ subtitle alongside the reject decision at the `level`% CV (default 5).
 """
 function plot_result(r::LRTestResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _chisq_bar_plot("lrtest", "LR statistic", r.statistic, r.df,
         "LR Specification Test",
         "dof $(r.dof_restricted)→$(r.dof_unrestricted), n=$(r.nobs_unrestricted)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -803,11 +810,11 @@ count are stated in the subtitle.
 """
 function plot_result(r::EqualityTestResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _pvalue_bar_plot("equality", [String(r.test_name)], [r.pvalue],
         "Equality-of-Distribution Test",
         "$(r.test_name) ($(r.detail)), $(r.n_groups) groups";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -821,12 +828,12 @@ alongside the statistic value.
 """
 function plot_result(r::HansenInstabilityResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _pvalue_bar_plot("hanseninst", ["L_c"], [r.pvalue],
         "Hansen Instability Test",
         "L_c=$(_fmt(r.statistic; digits=3)), $(r.regression)/$(r.trend), " *
         "params=$(r.nparam), k=$(r.k)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -839,7 +846,7 @@ stated in the subtitle.
 """
 function plot_result(r::NormalityTestResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     labels = ["overall"]
     pvs = [r.pvalue]
     if r.component_pvalues !== nothing
@@ -848,7 +855,7 @@ function plot_result(r::NormalityTestResult{T}; title::String="",
     end
     _pvalue_bar_plot("normality", labels, pvs, "Multivariate Normality Test",
         "$(r.test_name), df=$(r.df), vars=$(r.n_vars)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -861,12 +868,12 @@ are stated in the subtitle.
 """
 function plot_result(r::FactorBreakResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     bd = r.break_date === nothing ? "none" : string(r.break_date)
     _pvalue_bar_plot("factorbreak", ["sup"], [r.pvalue],
         "Factor-Model Break Test",
         "$(r.method), break=$(bd), factors=$(r.n_factors), n=$(r.nobs)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -879,10 +886,10 @@ the subtitle.
 """
 function plot_result(r::PanelTestResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _pvalue_bar_plot("paneltest", [r.test_name], [r.pvalue],
         "Panel Specification Test", r.description;
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -895,11 +902,11 @@ decision at the `level`% CV (default 5).
 """
 function plot_result(r::PVARTestResult{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _chisq_bar_plot("pvartest", "J statistic", r.statistic, r.df,
         "Panel-VAR Specification Test",
         "$(r.test_name): $(r.n_instruments) instruments, $(r.n_params) params";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """
@@ -912,10 +919,10 @@ decision at the `level`% CV (default 5).
 """
 function plot_result(r::VECMRestrictionTest{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     alpha::Real=0.05) where {T}
     _chisq_bar_plot("vecmrestr", "LR statistic", r.lr_stat, r.df,
         "VECM Restriction Test", "$(r.kind), rank=$(r.rank)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 """

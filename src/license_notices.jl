@@ -9,13 +9,13 @@
 # =============================================================================
 
 """
-    warranty()
+    warranty([io::IO=stdout])
 
 Display the GPL-3.0 Disclaimer of Warranty and Limitation of Liability
 (Sections 15-16 of the GNU General Public License).
 """
-function warranty()
-    println("""
+function warranty(io::IO=stdout)
+    println(io, """
   15. Disclaimer of Warranty.
 
   THERE IS NO WARRANTY FOR THE PROGRAM, TO THE EXTENT PERMITTED BY
@@ -42,13 +42,13 @@ SUCH DAMAGES.""")
 end
 
 """
-    conditions()
+    conditions([io::IO=stdout])
 
 Display the GPL-3.0 conditions for conveying copies and modified versions
 (Sections 4-5 of the GNU General Public License).
 """
-function conditions()
-    println("""
+function conditions(io::IO=stdout)
+    println(io, """
   4. Conveying Verbatim Copies.
 
   You may convey verbatim copies of the Program's source code as you

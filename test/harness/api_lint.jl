@@ -4,15 +4,9 @@
 # This file is part of MacroEconometricModels.jl.
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
-# API-01 (#1023): Automated method-table, export-surface, type-hierarchy, and
-# module-boundary linter enforcing `docs/apirule.md` (Universal Laws U1–U5 and
-# all 11 Pillar Constitutions).
-#
-# Pre-overhaul violations scheduled for Waves 23–27 (`API-02`..`API-06`) are
-# tracked in bidirectional wave-bucketed ratchet sets (`_API0x_PENDING_*`):
-#   1. `unexpected = setdiff(found, pending)` must be empty (blocks regressions).
-#   2. `stale = setdiff(pending, found)` must be empty (forces each wave to
-#      shrink and delete its bucket as items land).
+# API-01 (#1023) .. API-06 (#1028): Automated method-table, export-surface,
+# type-hierarchy, and module-boundary linter enforcing `docs/apirule.md`
+# (Universal Laws U1–U5 and all 11 Pillar Constitutions) at zero allowlist.
 
 using Test
 using MacroEconometricModels
@@ -20,23 +14,6 @@ using MacroEconometricModels
 const _API_MEM = MacroEconometricModels
 
 const _API_TRADEMARK_RE = r"\bStata\b(?!\s+Journal)|\bEViews\b|\bMATLAB\b|\bGretl\b|\bOxMetrics\b|\bSPSS\b|\bMicrofit\b|\bPcGive\b|\bMinitab\b|\bSHAZAM\b|\bLIMDEP\b|\bNLOGIT\b"i
-
-# =============================================================================
-# Bidirectional Wave-Bucketed Ratchet Sets (emptied across API-02..API-06)
-# =============================================================================
-
-# --- Gate 1: plot_result `level=` ratcheted until API-06 (#1028) ---
-const _API06_PENDING_PLOT_LEVEL = Set([:plot_result])
-
-# --- Gate 3: Extended API-track banned kwargs ratchets ---
-const _API06_PENDING_EXT_KW = Set{Tuple{Symbol,Symbol}}([
-    (:plot_result, :shock_index),
-])
-
-# --- Gate 7: Plotting module boundary constructor ratchets ---
-const _API06_PENDING_PLOT_CONSTRUCTORS = Set([
-    "src/plotting/engine/models_ts.jl",
-])
 
 function _api_base_type(t)
     u = Base.unwrap_unionall(t)
@@ -69,7 +46,7 @@ end
             :n_samples, :nreps, :reps, :thresh, :quiet,
             :n_burn, :T_burn, :ci_level, :se,
         ])
-        level_allowed = union(Set([:confint, :coeftable]), _API06_PENDING_PLOT_LEVEL)
+        level_allowed = Set([:confint, :coeftable])
 
         offenders = String[]
         for mod in (_API_MEM, _API_MEM.X13)
@@ -140,9 +117,7 @@ end
                 end
             end
         end
-        pending_ext = _API06_PENDING_EXT_KW
-        @test isempty(setdiff(found_ext, pending_ext))
-        @test isempty(setdiff(pending_ext, found_ext))
+        @test isempty(found_ext)
     end
 
     # =========================================================================
@@ -198,6 +173,18 @@ end
             end
         end
         @test isempty(asym)
+
+        # Manifest-bearing structs with report(io, x) must expose repro=...
+        missing_repro = String[]
+        for (T, k2) in rep_2
+            T isa DataType || continue
+            isconcretetype(T) || continue
+            :manifest in fieldnames(T) || continue
+            if !(:repro in k2 || :kwargs in k2)
+                push!(missing_repro, string(T))
+            end
+        end
+        @test isempty(missing_repro)
     end
 
     # =========================================================================
@@ -237,8 +224,7 @@ end
                 end
             end
         end
-        @test isempty(setdiff(found_files, _API06_PENDING_PLOT_CONSTRUCTORS))
-        @test isempty(setdiff(_API06_PENDING_PLOT_CONSTRUCTORS, found_files))
+        @test isempty(found_files)
     end
 
     # =========================================================================

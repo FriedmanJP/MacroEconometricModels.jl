@@ -53,11 +53,11 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
         fm = estimate_dynamic_factors(randn(200, 20), 2, 1)
         fc = forecast(fm, 10)
         check_plot(plot_result(fc)); assert_all_json_valid(plot_result(fc))
-        check_plot(plot_result(fc; type=:observable, var=1))
-        p = plot_result(fc; type=:factor)
+        check_plot(plot_result(fc; view=:observable, var=1))
+        p = plot_result(fc; view=:factor)
         check_plot(p)
         @test occursin("Factor", p.html)
-        @test_throws ArgumentError plot_result(fc; type=:bogus)
+        @test_throws ArgumentError plot_result(fc; view=:bogus)
     end
 
     @testset "LPForecast" begin

@@ -289,9 +289,9 @@ end
     # =========================================================================
     # Plotting: path and CV views produce PlotOutput; bad view errors.
     # =========================================================================
-    @testset "plot_result path & cv" begin
+    @testset "plot_result paths & cv" begin
         m = estimate_lasso(y, X; cv=:kfold, nfolds=5, seed=1)
-        pp = plot_result(m; view=:path)
+        pp = plot_result(m; view=:paths)
         @test pp isa MacroEconometricModels.PlotOutput
         @test occursin("svg", lowercase(pp.html)) || occursin("d3", lowercase(pp.html))
         pc = plot_result(m; view=:cv)

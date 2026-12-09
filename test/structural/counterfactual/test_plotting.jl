@@ -118,7 +118,7 @@ end
         @test p isa PlotOutput
         check_plot(p)
         @test occursin("Std. dev.", p.html)
-        p2 = plot_result(cm; view=:corr)
+        p2 = plot_result(cm; view=:correlations)
         @test occursin("Baseline correlations", p2.html)
         @test occursin("Counterfactual correlations", p2.html)
     end

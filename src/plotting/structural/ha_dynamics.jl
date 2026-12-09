@@ -60,7 +60,7 @@ end
 
 """
     plot_result(sol::HADSGESolution; view=:distribution_dynamics, horizon=40,
-                shock_index=1, shock_size=1.0, max_bins=40, title="", save_path=nothing)
+                shock=nothing, shock_size=1.0, n_bins=40, title="", save_path=nothing)
 
 Plot the dynamic response of a linearized heterogeneous-agent DSGE solution to an
 aggregate shock. Calls the existing analysis functions (`distribution_irf`,
@@ -81,19 +81,22 @@ aggregate shock. Calls the existing analysis functions (`distribution_irf`,
 
 # Keyword arguments
 - `horizon::Int=40` — number of periods to track after the shock.
-- `shock_index::Int=1` / `shock_size::Real=1.0` — which aggregate shock and its size.
-- `max_bins::Int=40` — asset-axis bin cap for the distribution heatmap (C7-surfaced).
+- `shock::Union{Int,Symbol,String,Nothing}=nothing` / `shock_size::Real=1.0` — which aggregate shock (`nothing` defaults to shock `1`) and its size.
+- `n_bins::Int=40` — asset-axis bin cap for the distribution heatmap (C7-surfaced).
 """
 function plot_result(sol::HADSGESolution{T};
                      view::Symbol=:distribution_dynamics,
-                     horizon::Int=40, shock_index::Int=1, shock_size::Real=1.0,
-                     max_bins::Int=40, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     horizon::Int=40,
+                     shock::Union{Int,Symbol,String,Nothing}=nothing,
+                     shock_size::Real=1.0,
+                     n_bins::Int=40, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    shock_sel = shock === nothing ? 1 : shock
     if view === :distribution_dynamics || view === :distribution
-        p = _plot_ha_dist_dynamics(sol; horizon=horizon, shock_index=shock_index,
-                                   shock_size=shock_size, max_bins=max_bins, title=title)
+        p = _plot_ha_dist_dynamics(sol; horizon=horizon, shock=shock_sel,
+                                   shock_size=shock_size, n_bins=n_bins, title=title)
     elseif view === :inequality
-        p = _plot_ha_inequality(sol; horizon=horizon, shock_index=shock_index,
+        p = _plot_ha_inequality(sol; horizon=horizon, shock=shock_sel,
                                 shock_size=shock_size, title=title)
     else
         throw(ArgumentError("Unknown view: :$view. Use :distribution_dynamics " *
@@ -104,20 +107,21 @@ function plot_result(sol::HADSGESolution{T};
 end
 
 """Asset × horizon heatmap of distribution deviations (marginalized over income)."""
-function _plot_ha_dist_dynamics(sol::HADSGESolution{T}; horizon::Int, shock_index::Int,
-                                shock_size::Real, max_bins::Int, title::String) where {T}
+function _plot_ha_dist_dynamics(sol::HADSGESolution{T}; horizon::Int,
+                                shock::Union{Int,Symbol,String},
+                                shock_size::Real, n_bins::Int, title::String) where {T}
     # `distribution_irf` itself re-raises for :ssj; guard here too so the view route
     # errors before building anything (plotrule C5, same message).
     sol.method === :ssj && throw(ArgumentError("distribution IRFs are unavailable for method=:ssj " *
         "(the Ho-Kalman realization has no distribution basis); use method=:reiter."))
 
-    dirf = distribution_irf(sol, horizon; shock=shock_index, shock_size=shock_size)
+    dirf = distribution_irf(sol, horizon; shock=shock, shock_size=shock_size)
     n_a, n_e, H = size(dirf)
     # Marginalize over income states → (n_a × H) signed deviations.
     marg = dropdims(sum(dirf; dims=2); dims=2)
 
     a_grid = sol.steady_state.grid.grids[1]
-    labels_asc, binned = _ha_bin_rows(marg, a_grid, max_bins)   # (nbins × H)
+    labels_asc, binned = _ha_bin_rows(marg, a_grid, n_bins)     # (nbins × H)
     nbins = length(labels_asc)
     row_labels = reverse(labels_asc)                            # high asset at top
     col_labels = String[string(h - 1) for h in 1:H]             # horizon 0..H-1
@@ -136,18 +140,19 @@ function _plot_ha_dist_dynamics(sol::HADSGESolution{T}; horizon::Int, shock_inde
     ptitle = _cap_title("Distribution response (deviation from SS)", nbins, n_a)
     p1 = _PanelSpec(id, ptitle, js)
 
-    isempty(title) && (title = "Wealth Distribution Dynamics (shock $(shock_index), " *
+    isempty(title) && (title = "Wealth Distribution Dynamics (shock $(shock), " *
         "$(_fmt(float(shock_size); digits=2))σ)")
     _make_plot([p1]; title=title, ncols=1)
 end
 
 """Gini (top panel) + p10…p90 wealth-percentile (bottom panel) response paths."""
-function _plot_ha_inequality(sol::HADSGESolution{T}; horizon::Int, shock_index::Int,
+function _plot_ha_inequality(sol::HADSGESolution{T}; horizon::Int,
+                             shock::Union{Int,Symbol,String},
                              shock_size::Real, title::String) where {T}
     sol.method === :ssj && throw(ArgumentError("distribution IRFs are unavailable for method=:ssj " *
         "(the Ho-Kalman realization has no distribution basis); use method=:reiter."))
 
-    ineq = inequality_irf(sol, horizon; shock=shock_index, shock_size=shock_size)
+    ineq = inequality_irf(sol, horizon; shock=shock, shock_size=shock_size)
     H = length(ineq[:gini])
     xs = collect(0:(H - 1))                                     # IRF horizon starts at 0
     panels = _PanelSpec[]
@@ -180,7 +185,7 @@ function _plot_ha_inequality(sol::HADSGESolution{T}; horizon::Int, shock_index::
                           integer_x=true, xlabel="Horizon", ylabel="Wealth percentile")
     push!(panels, _PanelSpec(id2, "Wealth Percentile Responses", js2))
 
-    isempty(title) && (title = "Inequality Dynamics (shock $(shock_index), " *
+    isempty(title) && (title = "Inequality Dynamics (shock $(shock), " *
         "$(_fmt(float(shock_size); digits=2))σ)")
     _make_plot(panels; title=title, ncols=1)
 end

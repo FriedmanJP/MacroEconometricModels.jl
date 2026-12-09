@@ -42,8 +42,8 @@ _laneB_first_data_len(html::AbstractString) = length(_laneB_first_data(html))
         @test "Actual" in series_names(pf.html)
         @test "Fitted" in series_names(pf.html)
 
-        # :resid — ACF + PACF, two panels
-        pr = plot_result(m; view=:resid)
+        # :acf — ACF + PACF, two panels
+        pr = plot_result(m; view=:acf)
         check_plot(pr)
         assert_all_json_valid(pr)
         @test any(t -> occursin("ACF", t), panel_titles(pr.html))

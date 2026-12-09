@@ -208,7 +208,7 @@ end
 
         # :distribution_dynamics — asset × horizon heatmap of signed deviations,
         # diverging scale, mass-conserving bin-aggregation with a visible cap.
-        p = plot_result(sol; horizon=12, max_bins=40)
+        p = plot_result(sol; horizon=12, n_bins=40)
         check_plot(p); assert_all_json_valid(p)
         @test occursin("scaleType = \"diverging\"", p.html)  # signed deviations
         @test occursin("legend-gradient", p.html)            # heatmap color legend

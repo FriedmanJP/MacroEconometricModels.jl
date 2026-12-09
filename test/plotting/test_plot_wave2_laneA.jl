@@ -26,7 +26,7 @@ const MEM = MacroEconometricModels
                        varnames=["GDP", "CPI", "RATE", "UNEMP"])
 
     @testset "view dispatch + default" begin
-        for v in (:line, :hist, :density, :corr, :growth)
+        for v in (:line, :hist, :density, :correlations, :growth)
             p = plot_result(d; view=v)
             check_plot(p); assert_all_json_valid(p)
         end
@@ -64,8 +64,8 @@ const MEM = MacroEconometricModels
         @test _regions_json(nothing) == "[]"
     end
 
-    @testset "corr symmetric [-1,1] diverging + legend (PLT-15)" begin
-        p = plot_result(d; view=:corr)
+    @testset "correlations symmetric [-1,1] diverging + legend (PLT-15)" begin
+        p = plot_result(d; view=:correlations)
         check_plot(p); assert_all_json_valid(p)
         @test occursin("gradient", p.html) || occursin("legend", p.html)
         # symmetric domain fed as [-1,1]
@@ -108,7 +108,7 @@ const MEM = MacroEconometricModels
         assert_escapes(p)
         ph = plot_result(de; view=:hist)
         assert_escapes(ph)
-        pc = plot_result(de; view=:corr)
+        pc = plot_result(de; view=:correlations)
         assert_escapes(pc)
     end
 
@@ -209,7 +209,7 @@ end
     cs = CrossSectionData(randn(200, 4); varnames=["a", "b", "c", "d"])
 
     @testset "view dispatch + default :hist" begin
-        for v in (:hist, :density, :corr, :pairs)
+        for v in (:hist, :density, :correlations, :pairs)
             p = plot_result(cs; view=v)
             check_plot(p); assert_all_json_valid(p)
         end
@@ -234,7 +234,7 @@ end
         csn.data[7, 1] = NaN
         p = plot_result(csn; view=:scatter, vars=["a", "b"])
         assert_nan_becomes_null(p)
-        pc = plot_result(cs; view=:corr)
+        pc = plot_result(cs; view=:correlations)
         @test occursin("gradient", pc.html) || occursin("legend", pc.html)
     end
 
@@ -250,7 +250,7 @@ end
         cse = CrossSectionData(randn(60, 2); varnames=[HOSTILE_NAME, "y"])
         assert_escapes(plot_result(cse; view=:hist))
         assert_escapes(plot_result(cse; view=:scatter, vars=[HOSTILE_NAME, "y"]))
-        assert_escapes(plot_result(cse; view=:corr))
+        assert_escapes(plot_result(cse; view=:correlations))
     end
 
     @testset "save_path DOCTYPE (C8)" begin

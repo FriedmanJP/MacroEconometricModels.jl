@@ -766,5 +766,5 @@ function Base.show(io::IO, prob::MultiBlockRIProblem{T}) where {T}
     return nothing
 end
 
-report(io::IO, prob::MultiBlockRIProblem) = show(io, prob)
-report(prob::MultiBlockRIProblem) = show(stdout, prob)
+report(io::IO, prob::MultiBlockRIProblem) = (show(io, prob); nothing)
+report(prob::MultiBlockRIProblem) = report(stdout, prob)

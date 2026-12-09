@@ -135,33 +135,34 @@ end
 # =============================================================================
 
 """
-    plot_result(r::KalmanSmootherResult; varnames, data=nothing, var=nothing,
+    plot_result(r::KalmanSmootherResult; var_labels, data=nothing, var=nothing,
                 conf_level=DEFAULT_CI_MACRO, max_panels=12, ncols=0, title="",
                 save_path=nothing)
 
 Smoothed-state plot: per state, the smoothed mean with a `conf_level` (`±z·√diag(covariance)`,
 default `0.68`, `DEFAULT_CI_MACRO`) band, optionally overlaying the observed `data`. The struct
-carries no names, so `varnames` is **required** and must have length `size(smoothed_states, 1)` —
+carries no names, so `var_labels` is **required** and must have length `size(smoothed_states, 1)` —
 otherwise an `ArgumentError` is thrown. `data` (when supplied) must be `T_obs × n` or
 `n × T_obs`; a mismatched shape throws (plotrule Robustness). `var` selects one state
-by `Int` or name; otherwise up to `max_panels` states are drawn (cap noted, C7).
+by `Int`, `Symbol`, or name; otherwise up to `max_panels` states are drawn (cap noted, C7).
 """
 function plot_result(r::KalmanSmootherResult{T};
-                     varnames::Union{Nothing,Vector{String}}=nothing,
+                     var_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
                      data::Union{Nothing,AbstractMatrix}=nothing,
-                     var::Union{Int,String,Nothing}=nothing,
+                     var::Union{Int,String,Symbol,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MACRO,
                      max_panels::Int=12, ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     lv = _validate_conf_level(conf_level)
     z = _conf_z(lv)
     pct = _ci_pct(lv)
     n, Tn = size(r.smoothed_states)
-    varnames === nothing && throw(ArgumentError(
-        "varnames is required — KalmanSmootherResult stores no variable names " *
-        "(pass varnames::Vector{String} of length $n)"))
-    length(varnames) == n || throw(ArgumentError(
-        "varnames has length $(length(varnames)); expected $n (= number of states)"))
+    var_labels === nothing && throw(ArgumentError(
+        "var_labels is required — KalmanSmootherResult stores no variable names " *
+        "(pass var_labels::Vector{String} of length $n)"))
+    vnames = String.(var_labels)
+    length(vnames) == n || throw(ArgumentError(
+        "var_labels has length $(length(vnames)); expected $n (= number of states)"))
     obs_mat = nothing
     if data !== nothing
         if size(data) == (Tn, n)
@@ -172,7 +173,7 @@ function plot_result(r::KalmanSmootherResult{T};
             throw(ArgumentError("data has size $(size(data)); expected ($Tn, $n) or ($n, $Tn)"))
         end
     end
-    idx, note = _dsge_extra_indices(var, varnames, max_panels)
+    idx, note = _dsge_extra_indices(var, vnames, max_panels)
     panels = _PanelSpec[]
     for j in idx
         id = _next_plot_id("ks_state")
@@ -187,8 +188,8 @@ function plot_result(r::KalmanSmootherResult{T};
         bands = "[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"color\":$(_json(band_color))," *
                 "\"alpha\":$(_json(_PLOT_CI_ALPHA)),\"name\":\"$(pct)% CI\"}]"
         js = _render_line_js(id, data_json, series_json; bands_json=bands, integer_x=true,
-                             xlabel="Period", ylabel=varnames[j])
-        push!(panels, _PanelSpec(id, varnames[j], js))
+                             xlabel="Period", ylabel=vnames[j])
+        push!(panels, _PanelSpec(id, vnames[j], js))
     end
     ftitle = isempty(title) ? "Kalman-Smoothed States ($(pct)% CI)" : title
     p = _make_plot(panels; title=ftitle, ncols=ncols, note=note)

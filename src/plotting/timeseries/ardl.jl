@@ -80,13 +80,13 @@ for a fast preview; pass `bootstrap=true` (and an `rng`) for percentile bands.
 - `view=:diagnostics` — the shared four-panel residual diagnostics of the underlying
   ARDL fit (PLT-24).
 """
-function plot_result(m::NARDLModel{T}; view::Symbol=:multipliers, H::Int=24,
-                     bootstrap::Bool=false, acf_lags::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing, kwargs...) where {T}
+function plot_result(m::NARDLModel{T}; view::Symbol=:multipliers, horizon::Int=24,
+                     bootstrap::Bool=false, lags::Int=0, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing, kwargs...) where {T}
     if view === :diagnostics
         resid = Float64[Float64(v) for v in residuals(m.ardl)]
         fitted = Float64[Float64(v) for v in m.ardl.fitted]
-        panels = _residual_diagnostics_panels(resid, fitted; varname=m.yname, acf_lags=acf_lags)
+        panels = _residual_diagnostics_panels(resid, fitted; varname=m.yname, acf_lags=lags)
         isempty(title) && (title = "NARDL Residual Diagnostics")
         p = _make_plot(panels; title=title, ncols=2)
         save_path !== nothing && save_plot(p, save_path)
@@ -94,7 +94,7 @@ function plot_result(m::NARDLModel{T}; view::Symbol=:multipliers, H::Int=24,
     end
     view == :multipliers ||
         throw(ArgumentError("view must be :multipliers or :diagnostics for NARDLModel; got :$view"))
-    mm = dynamic_multipliers(m, H; bootstrap=bootstrap, kwargs...)
+    mm = dynamic_multipliers(m, horizon; bootstrap=bootstrap, kwargs...)
     plot_result(mm; view=:multipliers, title=title, save_path=save_path)
 end
 
@@ -187,8 +187,8 @@ dynamic multipliers) symmetry share the figure; positive/negative long-run
 multipliers are stated in the subtitle alongside the rejection count.
 """
 function plot_result(s::NARDLSymmetryTest{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing,
+                     alpha::Real=0.05) where {T}
     labels = String[]
     pvs = T[]
     for (i, nm) in enumerate(s.reg_names)
@@ -201,5 +201,5 @@ function plot_result(s::NARDLSymmetryTest{T}; title::String="",
                for (i, nm) in enumerate(s.reg_names)], ", ")
     _pvalue_bar_plot("nardlsym", labels, pvs, "NARDL Symmetry Tests",
         "θ⁺/θ⁻: $(th)";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end

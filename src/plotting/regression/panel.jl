@@ -58,7 +58,7 @@ end
 
 """
     plot_result(d::PanelData; view=:lines, vars=nothing, dates=nothing, max_vars=6,
-                max_groups=0, qs=[0.1,0.25,0.5,0.75,0.9], highlight=nothing,
+                max_groups=0, quantiles=[0.1,0.25,0.5,0.75,0.9], highlight=nothing,
                 demean=:none, x=nothing, y=nothing, n_bins=0, controls=nothing,
                 fit=:ols, ncols=0, title="", save_path=nothing)
 
@@ -67,7 +67,7 @@ Multi-view plot of a panel container. Unknown `view` throws (plotrule C5).
 - `:lines` (default) — one panel per variable, a line per group (cap `max_groups`,
   default 10). `dates` (parallel to the sorted unique times) labels the x-axis (PLT-08).
 - `:quantiles` — the cross-sectional quantile fan over time: for each variable a
-  nested fan of the cross-group quantiles `qs` (median + IQR + outer band) with
+  nested fan of the cross-group `quantiles` (median + IQR + outer band) with
   legend-labelled bands (PLT-16). The x values are the panel `time_id`s.
 - `:spaghetti` — one thin line per group; `highlight=` (group ids or names) draws the
   named unit(s) in palette color, all others in neutral grey (cap `max_groups`,
@@ -80,21 +80,21 @@ Multi-view plot of a panel container. Unknown `view` throws (plotrule C5).
 - `:binscatter` — quantile-binned means of `y` on `x` (see the binscatter docstring);
   `demean=:within` bins within-group.
 
-`vars`/`highlight` accept names or indices; bad input throws (plotrule C3).
+`vars`/`highlight` accept names, symbols, or indices; bad input throws (plotrule C3).
 `save_path` writes the HTML and returns the `PlotOutput` (plotrule C8).
 """
 function plot_result(d::PanelData{T};
                      view::Symbol=:lines,
-                     vars::Union{Vector,Nothing}=nothing,
+                     vars::Union{AbstractVector,Nothing}=nothing,
                      dates::Union{Vector{String},Nothing}=nothing,
                      max_vars::Int=6, max_groups::Int=0,
-                     qs::Vector{Float64}=[0.1, 0.25, 0.5, 0.75, 0.9],
-                     highlight::Union{Vector,Nothing}=nothing,
+                     quantiles::AbstractVector{<:Real}=[0.1, 0.25, 0.5, 0.75, 0.9],
+                     highlight::Union{AbstractVector,Nothing}=nothing,
                      demean::Symbol=:none,
                      x=nothing, y=nothing, n_bins::Int=0,
-                     controls::Union{Vector,Nothing}=nothing, fit::Symbol=:ols,
+                     controls::Union{AbstractVector,Nothing}=nothing, fit::Symbol=:ols,
                      ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view in _PANEL_VIEWS || throw(ArgumentError(
         "view=:$view not supported for PanelData; valid: $(collect(_PANEL_VIEWS))"))
 
@@ -106,7 +106,7 @@ function plot_result(d::PanelData{T};
     elseif view === :scatter
         return _panel_scatter(d, vars, demean, fit, ncols, title, save_path)
     elseif view === :quantiles
-        return _panel_quantiles(d, vars, qs, max_vars, ncols, title, save_path)
+        return _panel_quantiles(d, vars, Float64.(quantiles), max_vars, ncols, title, save_path)
     elseif view === :spaghetti
         return _panel_spaghetti(d, vars, highlight, dates,
                                 _panel_max_groups(view, max_groups),
@@ -184,7 +184,7 @@ end
 # -----------------------------------------------------------------------------
 function _panel_quantiles(d::PanelData{T}, vars, qs::Vector{Float64}, max_vars::Int,
                           ncols::Int, title::String, save_path) where {T}
-    all(q -> 0 <= q <= 1, qs) || throw(ArgumentError("qs must lie in [0,1]"))
+    all(q -> 0 <= q <= 1, qs) || throw(ArgumentError("quantiles must lie in [0,1]"))
     n_vars_shown = min(d.n_vars, max_vars)
     var_idxs = vars === nothing ? collect(1:n_vars_shown) : _resolve_vars(vars, d.varnames)
 

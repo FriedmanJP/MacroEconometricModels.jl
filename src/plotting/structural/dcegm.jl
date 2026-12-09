@@ -130,18 +130,18 @@ Unknown `view` throws an `ArgumentError` listing the valid views (plotrule C5).
 # Keyword arguments
 - `period::Int=1` — stored period for `:policy` (`1:sol.n_periods`).
 - `income::Int=1` — income-state index for `:policy`.
-- `max_pts::Int=200` — cash-on-hand knot cap for `:policy` (C7-surfaced).
+- `max_points::Int=200` — cash-on-hand knot cap for `:policy` (C7-surfaced).
 """
 function plot_result(sol::DCEGMSolution{T};
                      view::Symbol=:policy,
                      period::Int=1,
                      income::Int=1,
-                     max_pts::Int=200,
+                     max_points::Int=200,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :policy
         p = _plot_dcegm_policy(sol; period=period, income=income,
-                               max_pts=max_pts, title=title)
+                               max_pts=max_points, title=title)
     elseif view === :threshold
         p = _plot_dcegm_threshold(sol; title=title)
     else
@@ -316,17 +316,17 @@ function plot_result(d::DCEGMDistribution{T}; view::Symbol=:aggregates,
 end
 
 """
-    plot_result(eq::DCEGMEquilibrium; view=:default, title="", save_path=nothing)
+    plot_result(eq::DCEGMEquilibrium; view=:overview, title="", save_path=nothing)
 
 Plot a stationary DCEGM general equilibrium ([`DCEGMEquilibrium`](@ref)):
-- `:default`: terminal wealth distribution + capital market balance bar summary.
+- `:overview` (default): terminal wealth distribution + capital market balance bar summary.
 - `:policy`: delegates to `eq.solution`.
 - `:distribution`: delegates to `eq.distribution`.
 """
-function plot_result(eq::DCEGMEquilibrium{T}; view::Symbol=:default, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
-    view in (:default, :policy, :distribution) ||
-        throw(ArgumentError("view must be :default, :policy, or :distribution, got :$view"))
+function plot_result(eq::DCEGMEquilibrium{T}; view::Symbol=:overview, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    view in (:overview, :policy, :distribution) ||
+        throw(ArgumentError("view must be :overview, :policy, or :distribution, got :$view"))
     if view === :policy
         return plot_result(eq.solution; title=title, save_path=save_path)
     elseif view === :distribution

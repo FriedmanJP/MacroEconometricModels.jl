@@ -503,12 +503,12 @@ using MacroEconometricModels
     @testset "refs cite FHLR/FGLR; report includes Factor VAR" begin
         X, q = make_sdfm_data(; q=2, N=8, T_obs=80)
         gdfm = estimate_gdfm(X, 2)
-        apa = sprint(io -> refs(io, gdfm; format=:apa))
+        apa = sprint(io -> refs(io, gdfm; format=:text))
         @test occursin("Forni", apa)
         @test occursin("2000", apa)
 
         sdfm = sdfm_legacy(gdfm; p=1, H=10)
-        sdfm_apa = sprint(io -> refs(io, sdfm; format=:apa))
+        sdfm_apa = sprint(io -> refs(io, sdfm; format=:text))
         @test occursin("Forni", sdfm_apa)
         @test occursin("2009", sdfm_apa)
         @test occursin("2005", sdfm_apa)
@@ -523,7 +523,7 @@ using MacroEconometricModels
                 :hallin_liska2007, :forni_gambetti2010, :stock_watson2005,
                 :stock_watson2016, :bai_ng2007, :amengual_watson2007]
         for k in keys
-            s = sprint(io -> refs(io, [k]; format=:apa))
+            s = sprint(io -> refs(io, [k]; format=:text))
             @test !isempty(strip(s))
         end
     end

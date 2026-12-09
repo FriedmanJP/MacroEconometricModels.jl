@@ -350,19 +350,19 @@ Plot an estimated [`FHLZModel`](@ref) (Forni–Hallin–Lippi–Zaffaroni 2015, 
 - `view::Symbol=:common`: View to render (`:common`, `:innovations`, `:factors`, or `:irf`)
 - `vars=1:min(4, size(m.X, 2))`: Variable indices or names for `:common` and `:irf`
 - `horizon::Int=min(20, size(m.impulse_filters, 1))`: Number of IRF lags (`1 ≤ horizon ≤ size(m.impulse_filters, 1)`)
-- `shock::Int=1`: Dynamic shock index for `:irf` (`1 ≤ shock ≤ m.q`)
+- `shock::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing`: Dynamic shock index/name(s) for `:irf` (`nothing` defaults to shock `1`)
 - `ncols::Int=0`: Grid column count (`0` = auto)
 - `title::String=""`: Custom figure title (`""` = auto-generated)
-- `save_path::Union{Nothing,String}=nothing`: Optional HTML output file path
+- `save_path::Union{AbstractString,Nothing}=nothing`: Optional HTML output file path
 """
 function plot_result(m::FHLZModel{T};
                      view::Symbol=:common,
                      vars=1:min(4, size(m.X, 2)),
                      horizon::Int=min(20, size(m.impulse_filters, 1)),
-                     shock::Int=1,
+                     shock::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{Nothing,String}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     T_obs, N = size(m.X)
     T_eff = size(m.common_component, 1)
     offset = T_obs - T_eff
@@ -406,14 +406,25 @@ function plot_result(m::FHLZModel{T};
                        note=_cap_note("innovations", n_show, m.q, ""))
     elseif view === :irf
         H_max = size(m.impulse_filters, 1)
-        (1 <= shock <= m.q) || throw(ArgumentError("shock $shock out of range 1:$(m.q)"))
+        snames = String["Shock $j" for j in 1:m.q]
+        shock_idxs = if shock === nothing
+            [1]
+        elseif shock isa AbstractVector
+            Int[_resolve_var(s, snames) for s in shock]
+        else
+            [_resolve_var(shock, snames)]
+        end
         (1 <= horizon <= H_max) || throw(ArgumentError("horizon $horizon out of range 1:$(H_max)"))
         var_idxs = _gdfm_resolve_vars(vars, m.varnames)
-        panels = _gdfm_irf_panels(
-            "fhlz_irf", @view(m.impulse_filters[1:horizon, :, shock]),
-            var_idxs, m.varnames, "Shock $shock",
-        )
-        ft = isempty(title) ? "FHLZ Impulse Filters — Shock $shock (h=0:$(horizon - 1))" : title
+        panels = _PanelSpec[]
+        for si in shock_idxs
+            append!(panels, _gdfm_irf_panels(
+                "fhlz_irf", @view(m.impulse_filters[1:horizon, :, si]),
+                var_idxs, m.varnames, snames[si],
+            ))
+        end
+        shk_lab = length(shock_idxs) == 1 ? snames[shock_idxs[1]] : "Shocks $(join(shock_idxs, ", "))"
+        ft = isempty(title) ? "FHLZ Impulse Filters — $(shk_lab) (h=0:$(horizon - 1))" : title
         p = _make_plot(panels; title=ft, ncols=ncols,
                        note=_cap_note("variables", length(var_idxs), N, "vars"))
     else
@@ -622,7 +633,7 @@ end
 
 """
     plot_result(r::SpectralFEVDResult; horizon=0, vars=nothing, max_vars=20,
-                mode=:stacked, ncols=0, title="", save_path=nothing) -> PlotOutput
+                view=:stacked, ncols=0, title="", save_path=nothing) -> PlotOutput
 
 Plot frequency-band forecast error variance decomposition [`SpectralFEVDResult`](@ref)
 as horizontal stacked or grouped bars of `r.shares` across panel variables and shocks
@@ -632,23 +643,23 @@ as horizontal stacked or grouped bars of `r.shares` across panel variables and s
 - `horizon::Int=0`: Must remain `0` (`SpectralFEVDResult` is frequency-band integrated)
 - `vars=nothing`: Optional variable indices or names (`nothing` selects up to `max_vars`)
 - `max_vars::Int=20`: Maximum number of variables shown when `vars === nothing`
-- `mode::Symbol=:stacked`: Bar layout (`:stacked` or `:grouped`)
+- `view::Symbol=:stacked`: Bar layout (`:stacked` or `:grouped`)
 - `ncols::Int=0`: Grid column count (`0` = auto)
 - `title::String=""`: Custom figure title (`""` = auto-generated)
-- `save_path::Union{Nothing,String}=nothing`: Optional HTML output file path
+- `save_path::Union{AbstractString,Nothing}=nothing`: Optional HTML output file path
 """
 function plot_result(r::SpectralFEVDResult{T};
                      horizon::Int=0,
                      vars=nothing,
                      max_vars::Int=20,
-                     mode::Symbol=:stacked,
+                     view::Symbol=:stacked,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{Nothing,String}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     horizon == 0 || throw(ArgumentError(
         "SpectralFEVDResult is frequency-band integrated and has no horizon dimension (leave horizon=0, got $horizon)"))
-    mode in (:stacked, :grouped) || throw(ArgumentError(
-        "mode must be :stacked or :grouped, got :$mode"))
+    view in (:stacked, :grouped) || throw(ArgumentError(
+        "view must be :stacked or :grouped, got :$view"))
 
     N, n_s = size(r.shares)
     sel = vars === nothing ? (1:min(max_vars, N)) : vars
@@ -661,7 +672,7 @@ function plot_result(r::SpectralFEVDResult{T};
     s_json = _series_json(r.shock_names, _colors_for(r.shock_names);
                           keys=["s$j" for j in 1:n_s])
     js = _render_bar_js(id, data_json, s_json;
-                        mode=String(mode), orientation="h",
+                        mode=String(view), orientation="h",
                         xlabel="Variance Share", ylabel="")
     band_str = "[$(_fmt(r.band[1]; digits=3)), $(_fmt(r.band[2]; digits=3))] rad"
     ptitle = _cap_title("Spectral FEVD Shares over $(band_str)", length(var_idxs), N)
@@ -687,22 +698,22 @@ Barigozzi–Hallin–Soccorsi–von Sachs 2021).
 - `:heatmap` (default) — two panels: sequential heatmap of the leading local dynamic
   eigenvalue `λ_1(u, θ)` across rescaled time `m.u_grid` and angular frequencies
   `m.frequencies`, plus a line panel of top local eigenvalues at `m.frequencies[freq_idx]`
-- `:variance` / `:connectedness` — time-varying systemic common-variance share path
+- `:connectedness` — time-varying systemic common-variance share path
   `m.variance_share_path` over `1:T_obs`
 
 # Keyword Arguments
-- `view::Symbol=:heatmap`: View to render (`:heatmap`, `:variance`, or `:connectedness`)
+- `view::Symbol=:heatmap`: View to render (`:heatmap` or `:connectedness`)
 - `freq_idx::Int=1`: Frequency index in `1:length(m.frequencies)` for the `:heatmap` slice panel
 - `ncols::Int=0`: Grid column count (`0` = auto)
 - `title::String=""`: Custom figure title (`""` = auto-generated)
-- `save_path::Union{Nothing,String}=nothing`: Optional HTML output file path
+- `save_path::Union{AbstractString,Nothing}=nothing`: Optional HTML output file path
 """
 function plot_result(m::TimeVaryingGDFM{T};
                      view::Symbol=:heatmap,
                      freq_idx::Int=1,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{Nothing,String}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     T_obs, N = size(m.X)
     n_freq = length(m.frequencies)
     (1 <= freq_idx <= n_freq) || throw(ArgumentError(
@@ -737,7 +748,7 @@ function plot_result(m::TimeVaryingGDFM{T};
 
         ft = isempty(title) ? "Time-Varying GDFM — Local Dynamic Spectrum (q=$(m.q))" : title
         p = _make_plot([p_hm, p_sl]; title=ft, ncols=ncols)
-    elseif view === :variance || view === :connectedness
+    elseif view === :connectedness
         xs = collect(1:T_obs)
         tot_share = vec(sum(m.variance_share_path; dims=2))
         id = _next_plot_id("tvgdfm_var")
@@ -765,7 +776,7 @@ function plot_result(m::TimeVaryingGDFM{T};
         note = m.q > 5 ? _cap_note("factors", n_fac_show, m.q, "") : ""
         p = _make_plot([_PanelSpec(id, ptitle, js)]; title=ft, ncols=ncols, note=note)
     else
-        throw(ArgumentError("Unknown view: :$view. Expected :heatmap, :variance, or :connectedness"))
+        throw(ArgumentError("Unknown view: :$view. Expected :heatmap or :connectedness"))
     end
 
     save_path !== nothing && save_plot(p, save_path)

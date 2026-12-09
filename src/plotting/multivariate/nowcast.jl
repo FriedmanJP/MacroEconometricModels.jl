@@ -13,52 +13,53 @@ plot_result methods for nowcasting types: NowcastResult, NowcastNews.
 # =============================================================================
 
 """
-    plot_result(nr::NowcastResult; view=:default, ncols=0, title="", save_path=nothing, ...)
+    plot_result(nr::NowcastResult; view=:overview, ncols=0, title="", save_path=nothing, ...)
 
 Plot nowcast result with multiple view options.
 
 # Views
-- `:default` — smoothed data for target variable with nowcast/forecast extension, plus DFM factor panels
+- `:overview` (default) — smoothed data for target variable with nowcast/forecast extension, plus DFM factor panels
 - `:heatmap` — z-score heatmap of all variables over recent periods
 - `:contributions` — stacked bar chart of factor/block contributions to nowcast (DFM only)
 
 # Keyword Arguments
-- `view::Symbol=:default` — plot view
+- `view::Symbol=:overview` — plot view
 - `ncols::Int=0` — number of columns in panel grid (0 = auto)
 - `title::String=""` — figure title (auto-generated if empty)
-- `save_path::Union{String,Nothing}=nothing` — save HTML to file
+- `save_path::Union{AbstractString,Nothing}=nothing` — save HTML to file
 - `groups::Union{Vector{Int},Nothing}=nothing` — group assignment per factor (heatmap/contributions)
 - `group_names::Union{Vector{String},Nothing}=nothing` — labels for groups (heatmap row prefixes; contributions legend)
-- `variable_names::Union{Vector{String},Nothing}=nothing` — labels for variables (`:default` panels and heatmap)
-- `dates::Union{Vector{String},Nothing}=nothing` — calendar/vintage labels for the heatmap columns (length ≥ T_obs)
-- `n_periods::Int=18` — number of recent periods to show (heatmap)
+- `var_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing` — labels for variables (`:overview` panels and heatmap)
+- `dates::Union{AbstractVector,Nothing}=nothing` — calendar/vintage labels for the heatmap columns (length ≥ T_obs)
+- `horizon::Int=18` — number of recent periods to show (heatmap)
 """
 function plot_result(nr::NowcastResult{T};
-                     view::Symbol=:default,
+                     view::Symbol=:overview,
                      ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      groups::Union{Vector{Int},Nothing}=nothing,
                      group_names::Union{Vector{String},Nothing}=nothing,
-                     variable_names::Union{Vector{String},Nothing}=nothing,
+                     var_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
                      dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
-                     n_periods::Int=18) where {T}
+                     horizon::Int=18) where {T}
     eff_dates = dates !== nothing ? String[String(d) for d in dates] : nr.dates
-    if view == :default
+    vnames = var_labels === nothing ? nothing : String.(var_labels)
+    if view == :overview
         p = _plot_nowcast_default(nr; ncols=ncols, title=title,
-                                  variable_names=variable_names,
+                                  variable_names=vnames,
                                   dates=eff_dates, shade=shade)
     elseif view == :heatmap
         p = _plot_nowcast_heatmap(nr; title=title, groups=groups,
                                   group_names=group_names,
-                                  variable_names=variable_names,
+                                  variable_names=vnames,
                                   dates=eff_dates,
-                                  n_periods=n_periods)
+                                  n_periods=horizon)
     elseif view == :contributions
         p = _plot_nowcast_contributions(nr; title=title, ncols=ncols,
                                         groups=groups, group_names=group_names)
     else
-        throw(ArgumentError("Unknown view: $view. Expected :default, :heatmap, or :contributions"))
+        throw(ArgumentError("Unknown view: $view. Expected :overview, :heatmap, or :contributions"))
     end
     save_path !== nothing && save_plot(p, save_path)
     p

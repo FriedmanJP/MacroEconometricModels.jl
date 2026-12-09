@@ -82,7 +82,7 @@ _resolve_category(category, nonbase_labels::Vector{String}) =
 # =============================================================================
 
 """
-    plot_result(m::PanelRegModel; view=:coef, acf_lags=0, title="", save_path=nothing,
+    plot_result(m::PanelRegModel; view=:coef, lags=0, title="", save_path=nothing,
                 conf_level=DEFAULT_CI_MICRO)
 
 `view=:coef` (default) draws a horizontal coefficient plot of the panel-regression
@@ -93,8 +93,8 @@ omitted. `view=:diagnostics` draws the shared four-panel residual diagnostics
 model's stored `residuals`/`fitted` (PLT-24). Unknown `view` throws an `ArgumentError`.
 """
 function plot_result(m::PanelRegModel{T};
-                     view::Symbol=:coef, acf_lags::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     view::Symbol=:coef, lags::Int=0, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
     if view === :coef
         z = _conf_z(conf_level)
@@ -103,7 +103,7 @@ function plot_result(m::PanelRegModel{T};
         ftitle = isempty(title) ? "Panel Regression Coefficients" : title
         p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     elseif view === :diagnostics
-        panels = _residual_diagnostics_panels(m.residuals, m.fitted; acf_lags=acf_lags)
+        panels = _residual_diagnostics_panels(m.residuals, m.fitted; acf_lags=lags)
         ftitle = isempty(title) ? "Panel Regression Residual Diagnostics ($(m.method))" : title
         p = _make_plot(panels; title=ftitle, ncols=2, profile=:cross_section)
     else
@@ -114,7 +114,7 @@ function plot_result(m::PanelRegModel{T};
 end
 
 """
-    plot_result(m::PanelIVModel; view=:coef, acf_lags=0, title="", save_path=nothing,
+    plot_result(m::PanelIVModel; view=:coef, lags=0, title="", save_path=nothing,
                 conf_level=DEFAULT_CI_MICRO)
 
 `view=:coef` (default) draws a horizontal coefficient plot of the panel-IV slopes
@@ -124,8 +124,8 @@ residual diagnostics from the model's stored `residuals`/`fitted` (PLT-24). Unkn
 `view` throws an `ArgumentError`.
 """
 function plot_result(m::PanelIVModel{T};
-                     view::Symbol=:coef, acf_lags::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     view::Symbol=:coef, lags::Int=0, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
     if view === :coef
         z = _conf_z(conf_level)
@@ -134,7 +134,7 @@ function plot_result(m::PanelIVModel{T};
         ftitle = isempty(title) ? "Panel IV Coefficients" : title
         p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     elseif view === :diagnostics
-        panels = _residual_diagnostics_panels(m.residuals, m.fitted; acf_lags=acf_lags)
+        panels = _residual_diagnostics_panels(m.residuals, m.fitted; acf_lags=lags)
         ftitle = isempty(title) ? "Panel IV Residual Diagnostics ($(m.method))" : title
         p = _make_plot(panels; title=ftitle, ncols=2, profile=:cross_section)
     else
@@ -282,23 +282,24 @@ end
 # =============================================================================
 
 """
-    plot_result(r::OddsRatio; title="", save_path=nothing, conf_level=r.conf_level)
+    plot_result(r::OddsRatio; title="", save_path=nothing, conf_level=nothing)
 
 Forest plot of logit odds ratios on a **log x-axis** with the reference line at **1**
 (not 0): `or` with log-scale intervals `exp(log(or) ± z·SE_log)` recomputed from the
-stored delta-method SEs at confidence level `conf_level` (default: the level stored
-in `r`, usually 0.90), intercept omitted. Uses the coef renderer's `logx=true` /
-`ref_value=1` options (plotrule A4).
+stored delta-method SEs at confidence level `conf_level` (default `nothing` uses the
+level stored in `r`, usually `0.90`), intercept omitted. Uses the coef renderer's
+`logx=true` / `ref_value=1` options (plotrule A4).
 """
 function plot_result(r::OddsRatio{T};
-                     title::String="", save_path::Union{String,Nothing}=nothing,
-                     conf_level::Real=r.conf_level) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing,
+                     conf_level::Union{Real,Nothing}=nothing) where {T}
     id = _next_plot_id("odds_forest")
-    z = _conf_z(conf_level)
+    lv = conf_level === nothing ? Float64(r.conf_level) : _validate_conf_level(conf_level)
+    z = _conf_z(lv)
     # At the stored level show the stored intervals exactly (preserving NaN →
     # null for directly-constructed results); recompute on the log scale only
     # when a different level is requested.
-    ci_lo, ci_hi = if Float64(conf_level) == Float64(r.conf_level)
+    ci_lo, ci_hi = if lv == Float64(r.conf_level)
         r.ci_lower, r.ci_upper
     else
         se_log = r.se ./ max.(r.or, eps(T))
@@ -308,7 +309,7 @@ function plot_result(r::OddsRatio{T};
     data_json = _coef_ci_json(r.varnames, r.or, ci_lo, ci_hi)
     js = _render_coef_plot_js(id, data_json; logx=true, ref_value=1,
                               xlabel="Odds ratio (log scale)", ylabel="")
-    panel = _PanelSpec(id, "$(r.title) ($(_ci_pct(conf_level))% CI, ref = 1)", js)
+    panel = _PanelSpec(id, "$(r.title) ($(_ci_pct(lv))% CI, ref = 1)", js)
     ftitle = isempty(title) ? r.title : title
     p = _make_plot([panel]; title=ftitle, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)

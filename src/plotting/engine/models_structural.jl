@@ -9,12 +9,12 @@
 # =============================================================================
 
 """
-    plot_result(ss::HASteadyState; view=:default, title="", save_path=nothing)
+    plot_result(ss::HASteadyState; view=:distribution, title="", save_path=nothing)
 
 Plot heterogeneous agent steady state results.
 
 # Views
-- `:default` / `:distribution` — Wealth distribution histogram (marginal over income)
+- `:distribution` (default) — Wealth distribution histogram (marginal over income)
 - `:lorenz` — Lorenz curve with 45-degree equality reference
 - `:policy` — Policy functions (consumption and savings by income state)
 
@@ -26,11 +26,11 @@ p = plot_result(ss; view=:policy)          # policy functions
 ```
 """
 function plot_result(ss::HASteadyState{T};
-                     view::Symbol=:default,
+                     view::Symbol=:distribution,
                      max_bars::Int=60, max_states::Int=length(_PLOT_SERIES),
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
-    if view == :default || view == :distribution
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    if view == :distribution
         p = _plot_ha_distribution(ss; title=title, max_bars=max_bars)
     elseif view == :lorenz
         p = _plot_ha_lorenz(ss; title=title)

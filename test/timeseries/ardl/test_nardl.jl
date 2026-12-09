@@ -282,7 +282,7 @@ using Test, MacroEconometricModels, StatsAPI, Random, LinearAlgebra, Statistics,
 
         p = plot_result(mm; view=:multipliers)
         @test p isa MacroEconometricModels.PlotOutput
-        p2 = plot_result(m; view=:multipliers, H=12, bootstrap=false)
+        p2 = plot_result(m; view=:multipliers, horizon=12, bootstrap=false)
         @test p2 isa MacroEconometricModels.PlotOutput
         @test_throws ArgumentError plot_result(mm; view=:bogus)
         @test_throws ArgumentError dynamic_multipliers(m, -1)

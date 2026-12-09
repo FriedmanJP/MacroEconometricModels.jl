@@ -33,17 +33,31 @@ _cap_note(kind::AbstractString, shown::Integer, total::Integer, kw::AbstractStri
     shown < total ? (isempty(kw) ? "Showing $(shown) of $(total) $(kind)." :
                                    "Showing $(shown) of $(total) $(kind) (raise with $(kw)=).") : ""
 
-"""Resolve a variable name or index to an integer index."""
-function _resolve_var(var::Union{Int,String,Nothing}, names::Vector{String}, default::Int=1)
+"""Resolve a variable name, symbol, or index to an integer index."""
+function _resolve_var(var::Union{Int,String,Symbol,Nothing}, names::Vector{String}, default::Int=1)
     var === nothing && return default
     if var isa Int
         (1 <= var <= length(names)) ||
             throw(ArgumentError("Index $var out of range 1:$(length(names))"))
         return var
     end
-    idx = findfirst(==(var), names)
-    idx === nothing && throw(ArgumentError("Variable '$var' not found. Available: $names"))
+    s = String(var)
+    idx = findfirst(==(s), names)
+    idx === nothing && throw(ArgumentError("Variable '$s' not found. Available: $names"))
     idx
+end
+
+function _validate_plot_alpha(alpha::Real)
+    (isfinite(alpha) && 0 < alpha < 1) ||
+        throw(ArgumentError("alpha must be in (0, 1), got $alpha"))
+    return Float64(alpha)
+end
+
+_alpha_pct_int(alpha::Real) = round(Int, 100 * _validate_plot_alpha(alpha))
+
+function _alpha_label(alpha::Real)
+    pct = 100 * _validate_plot_alpha(alpha)
+    return isapprox(pct, round(pct); atol=1e-9) ? "$(round(Int, pct))%" : "$(round(pct; sigdigits=3))%"
 end
 
 # =============================================================================

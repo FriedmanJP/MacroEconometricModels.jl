@@ -14,7 +14,7 @@ actual-vs-fitted (`:fit`).
 # =============================================================================
 
 """
-    plot_result(m::MIDASModel; view=:weights, title="", save_path=nothing)
+    plot_result(m::MIDASModel; view=:weights, lags=0, title="", save_path=nothing)
 
 Visualize a MIDAS regression.
 
@@ -23,8 +23,8 @@ Visualize a MIDAS regression.
 - `view=:diagnostics` — the shared four-panel residual diagnostics (PLT-24).
 """
 function plot_result(m::MIDASModel{T};
-                     view::Symbol=:weights, acf_lags::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     view::Symbol=:weights, lags::Int=0, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :weights
         p = _midas_weight_plot(m, title)
     elseif view === :fit
@@ -32,7 +32,7 @@ function plot_result(m::MIDASModel{T};
     elseif view === :diagnostics
         resid = Float64[Float64(v) for v in m.residuals]
         fitted = Float64[Float64(v) for v in m.fitted]
-        panels = _residual_diagnostics_panels(resid, fitted; acf_lags=acf_lags)
+        panels = _residual_diagnostics_panels(resid, fitted; acf_lags=lags)
         isempty(title) && (title = "MIDAS Residual Diagnostics")
         p = _make_plot(panels; title=title, ncols=2)
     else

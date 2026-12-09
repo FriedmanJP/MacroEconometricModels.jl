@@ -32,7 +32,7 @@ Resolve a `vars` selector (`nothing` = all, else a vector of `Int`/`String`) to
 column indices through `_resolve_var` (which bounds-checks and throws a friendly
 `ArgumentError`, plotrule C3). `nothing` returns every column.
 """
-function _resolve_vars(vars::Union{Vector,Nothing}, names::Vector{String})
+function _resolve_vars(vars::Union{AbstractVector,Nothing}, names::Vector{String})
     vars === nothing && return collect(1:length(names))
     Int[_resolve_var(v, names) for v in vars]
 end
@@ -167,7 +167,7 @@ the single panel's title instead (plotrule C7 "truncation visible in the output"
 Multi-panel figures keep the note in the figure footer as usual.
 """
 function _noted_plot(panels::Vector{_PanelSpec}, title::String, ncols::Int,
-                     note::String, save_path::Union{String,Nothing})
+                     note::String, save_path::Union{AbstractString,Nothing})
     # _make_plot now renders the figure note on single- and multi-panel figures
     # alike (C7), so no title-folding workaround is needed here.
     p = _make_plot(panels; title=title, ncols=ncols, note=note)
@@ -179,7 +179,7 @@ end
 # TimeSeriesData
 # =============================================================================
 
-const _TS_VIEWS = (:line, :scatter, :hist, :density, :corr, :growth, :binscatter)
+const _TS_VIEWS = (:line, :scatter, :hist, :density, :correlations, :growth, :binscatter)
 
 """
     plot_result(d::TimeSeriesData; view=:line, vars=nothing, ncols=0, title="",
@@ -193,11 +193,11 @@ unknown view throws an `ArgumentError` listing the valid set (plotrule C5).
   labels when `dates(d)` is populated (via `set_dates!`) and integer `time_index`
   otherwise (PLT-08). `shade=[(x0,x1), …]` draws shaded x-ranges (e.g. recession
   bands) in grey behind the series; coordinates are in `time_index` units.
-- `:scatter` — a two-variable scatter; pass `vars=[x, y]` (String or Int). `fit=:ols`
+- `:scatter` — a two-variable scatter; pass `vars=[x, y]` (String, Symbol, or Int). `fit=:ols`
   overlays the least-squares line, `fit=:none` suppresses it.
 - `:hist` / `:density` — one histogram per selected variable; `:density` adds a KDE
   curve. `n_bins=0` auto-selects (Freedman–Diaconis).
-- `:corr` — Pearson correlation heatmap over the selected variables on a symmetric
+- `:correlations` — Pearson correlation heatmap over the selected variables on a symmetric
   `[-1,1]` diverging scale with a color legend (≤12 variables, capped with a note).
 - `:growth` — apply the FRED transformation codes (default `d.tcode`, override with
   `tcodes`) then draw `:line`; the panel notes the transform and any log→difference
@@ -205,20 +205,20 @@ unknown view throws an `ArgumentError` listing the valid set (plotrule C5).
 - `:binscatter` — quantile-binned means of `y` against `x` (see the `plot_result`
   binscatter docstring); pass `x`, `y`, optional `controls`.
 
-`vars` accepts variable names or 1-based indices; bad input throws (plotrule C3).
+`vars` accepts variable names, symbols, or 1-based indices; bad input throws (plotrule C3).
 `save_path` also writes the HTML and returns the `PlotOutput` (plotrule C8).
 """
 function plot_result(d::TimeSeriesData{T};
                      view::Symbol=:line,
-                     vars::Union{Vector,Nothing}=nothing,
+                     vars::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
                      fit::Symbol=:ols, n_bins::Int=0,
                      bw::Real=0, n_grid::Int=200,
                      tcodes::Union{Vector{Int},Int,Nothing}=nothing,
                      x=nothing, y=nothing,
-                     controls::Union{Vector,Nothing}=nothing) where {T}
+                     controls::Union{AbstractVector,Nothing}=nothing) where {T}
     view in _TS_VIEWS || throw(ArgumentError(
         "view=:$view not supported for TimeSeriesData; valid: $(collect(_TS_VIEWS))"))
 
@@ -247,7 +247,7 @@ function plot_result(d::TimeSeriesData{T};
         isempty(title) && (title = view === :density ? "Densities" : "Distributions")
         note = _cap_note("variables", shown, total, "vars")
         return _noted_plot(panels, title, ncols, note, save_path)
-    elseif view === :corr
+    elseif view === :correlations
         idxs = _resolve_vars(vars, d.varnames)
         panel, shown, total = _corr_panel(d.data, idxs, d.varnames; id_prefix="ts")
         isempty(title) && (title = "Correlation Matrix")
@@ -279,8 +279,8 @@ The `:line`/`:growth` panel assembler: one date-axis line per selected variable,
 capped at 12 with a `C7` note, optional shaded x-regions. `subtitle_tcode` appends
 the per-variable FRED transform label to the panel title (used by `:growth`).
 """
-function _ts_line(d::TimeSeriesData{T}; vars::Union{Vector,Nothing},
-                  ncols::Int, title::String, save_path::Union{String,Nothing},
+function _ts_line(d::TimeSeriesData{T}; vars::Union{AbstractVector,Nothing},
+                  ncols::Int, title::String, save_path::Union{AbstractString,Nothing},
                   shade::Union{AbstractVector,Nothing}, note::String,
                   subtitle_tcode::Bool=false) where {T}
     idxs = _resolve_vars(vars, d.varnames)

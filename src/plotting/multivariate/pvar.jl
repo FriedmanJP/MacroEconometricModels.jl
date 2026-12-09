@@ -51,33 +51,38 @@ Plot Panel-VAR structural analysis. `view` selects the exhibit:
 - `:stability` — companion-eigenvalue unit-circle scatter.
 
 Kwargs:
-- `var` / `shock` — select one response / shock by `Int` **or** name (bounds-checked
+- `var` / `shock` — select one response / shock by `Int`, `Symbol`, **or** name (bounds-checked
   via `_resolve_var` on `m.varnames`). `shock` applies to `:oirf`/`:girf` only.
-- `H` — maximum horizon (`:oirf`/`:girf`/`:fevd`).
-- `ci` — the `pvar_bootstrap_irf` NamedTuple to draw bootstrap bands on
-  `:oirf`/`:girf`; `nothing` ⇒ no bands.
+- `horizon` — maximum horizon (`:oirf`/`:girf`/`:fevd`).
+- `show_bands` — `false` (default, point IRF), `true` (compute bootstrap CI via
+  `irf(m, horizon; method=view, ci_method=:bootstrap)`), or a precomputed
+  `ImpulseResponse` / `NamedTuple` with `lower`/`upper` fields.
 
 Unknown `view` throws an `ArgumentError` naming the four valid views.
 """
 function plot_result(m::PVARModel{T}; view::Symbol=:oirf,
-                     var::Union{Int,String,Nothing}=nothing,
-                     shock::Union{Int,String,Nothing}=nothing,
-                     H::Int=20, ci::Union{Nothing,ImpulseResponse,NamedTuple}=nothing,
+                     var::Union{Int,String,Symbol,Nothing}=nothing,
+                     shock::Union{Int,String,Symbol,Nothing}=nothing,
+                     horizon::Int=20,
+                     show_bands::Union{Bool,ImpulseResponse,NamedTuple}=false,
                      share_y::Symbol=:row, ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :oirf || view === :girf
-        r = if ci isa ImpulseResponse
-            ci
-        elseif ci isa NamedTuple
-            raw = view === :oirf ? _pvar_oirf(m, H) : _pvar_girf(m, H)
-            ImpulseResponse{T}(raw, convert(Array{T,3}, ci.lower), convert(Array{T,3}, ci.upper),
-                               H + 1, m.varnames, m.varnames, :bootstrap)
+        r = if show_bands isa ImpulseResponse
+            show_bands
+        elseif show_bands isa NamedTuple
+            raw = view === :oirf ? _pvar_oirf(m, horizon) : _pvar_girf(m, horizon)
+            ImpulseResponse{T}(raw, convert(Array{T,3}, show_bands.lower),
+                               convert(Array{T,3}, show_bands.upper),
+                               horizon + 1, m.varnames, m.varnames, :bootstrap)
+        elseif show_bands === true
+            irf(m, horizon; method=view, ci_method=:bootstrap)
         else
-            irf(m, H; method=view)
+            irf(m, horizon; method=view)
         end
         if isempty(title)
             flavor = view === :oirf ? "Orthogonalized" : "Generalized"
-            band = ci === nothing ? "" : " (bootstrap CI)"
+            band = show_bands === false ? "" : " (bootstrap CI)"
             title = "Panel VAR $(flavor) Impulse Responses$(band)"
         end
         return plot_result(r; var=var, shock=shock, share_y=share_y, ncols=ncols,
@@ -85,7 +90,7 @@ function plot_result(m::PVARModel{T}; view::Symbol=:oirf,
     elseif view === :fevd
         shock === nothing ||
             throw(ArgumentError("shock does not apply to view=:fevd (all shocks are stacked)"))
-        f = fevd(m, H)
+        f = fevd(m, horizon)
         vsel = var === nothing ? nothing : _resolve_var(var, m.varnames)
         isempty(title) && (title = "Panel VAR Forecast Error Variance Decomposition")
         return plot_result(f; var=vsel, ncols=ncols, title=title, save_path=save_path)

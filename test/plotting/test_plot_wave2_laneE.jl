@@ -322,7 +322,7 @@ end
             Yl = randn(150, 2)
             lp = estimate_lp(Yl, 1, 8; lags=2)
             check_plot(plot_result(lp))                 # :irf → LPImpulseResponse plot
-            check_plot(plot_result(lp; view=:diagnostics, h=3))
+            check_plot(plot_result(lp; view=:diagnostics, horizon=3))
             @test_throws ArgumentError plot_result(lp; view=:bogus)
 
             Z = randn(150, 1)

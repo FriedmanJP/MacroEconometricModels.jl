@@ -142,7 +142,7 @@ end
         lt = long_table(ir)
         @test names(lt) == ["horizon", "variable", "shock", "value", "lower", "upper"]
         @test nrow(lt) == 10 * 3 * 3
-        @test Set(lt.horizon) == Set(1:10)
+        @test Set(lt.horizon) == Set(0:9)
         # Bands present when ci_type != :none, else missing.
         if ir.ci_type == :none
             @test all(ismissing, lt.lower)
@@ -1182,6 +1182,11 @@ end
             @test ldf isa DataFrame
             @test nrow(ldf) >= 1
         end
+        # API-06 (#1028): GrowthAtRiskResult uses :time (not :period), QuantileImpulseResponse uses 0-based horizons
+        df_gar = long_table(gar)
+        @test "time" in names(df_gar)
+        @test !("period" in names(df_gar))
+        @test minimum(long_table(qr).horizon) == 0
     end
 
     # =========================================================================
@@ -1304,5 +1309,22 @@ end
         @test occursin("\"has \"\"quote\"\"\",3.5", txt)
         @test occursin("\"line1\nline2\",", txt)
         @test occursin("\"cr\rhere\",5.0", txt)
+    end
+
+    @testset "API-06 (#1028): 0-based IRF horizons, GrowthAtRisk :time, and new _tabular dispatches" begin
+        rng = Xoshiro(10281)
+        Y = randn(rng, 100, 3)
+        vm = estimate_var(Y, 1)
+
+        # ImpulseResponse: 0-based horizons 0:(H-1)
+        ir = irf(vm, 6; method=:cholesky)
+        @test Set(long_table(ir).horizon) == Set(0:5)
+
+        # StructuralLP: Tables.istable + long_table with 0-based horizons
+        slp = estimate_structural_lp(Y, 4; method=:cholesky, lags=1)
+        @test Tables.istable(slp)
+        df_slp = long_table(slp)
+        @test nrow(df_slp) > 0
+        @test minimum(df_slp.horizon) == 0
     end
 end

@@ -629,7 +629,7 @@ end
         pcap = plot_result(fm)                                    # default max_factors=5
         @test any(t -> occursin("Extracted Factors (5 of 12)", t), panel_titles(pcap.html))
         @test any(t -> occursin("Scree Plot (10 of 20)", t), panel_titles(pcap.html))
-        pall = plot_result(fm; max_factors=12, max_eig=20)        # raise → no cap suffix
+        pall = plot_result(fm; max_factors=12, max_eigs=20)        # raise → no cap suffix
         @test "Extracted Factors" in panel_titles(pall.html)
         @test "Scree Plot" in panel_titles(pall.html)
         check_plot(pall)
@@ -656,19 +656,19 @@ end
 
         # FactorForecast: synthetic names accepted + bounds-checked
         fcf = forecast(estimate_dynamic_factors(randn(200, 8), 2, 1), 6)
-        @test panel_titles(plot_result(fcf; type=:factor, var=1).html) ==
-              panel_titles(plot_result(fcf; type=:factor, var="Factor 1").html)
-        @test_throws ArgumentError plot_result(fcf; type=:factor, var=99)
-        @test_throws ArgumentError plot_result(fcf; type=:factor, var="Factor 99")
+        @test panel_titles(plot_result(fcf; view=:factor, var=1).html) ==
+              panel_titles(plot_result(fcf; view=:factor, var="Factor 1").html)
+        @test_throws ArgumentError plot_result(fcf; view=:factor, var=99)
+        @test_throws ArgumentError plot_result(fcf; view=:factor, var="Factor 99")
     end
 
     # -------------------------------------------------------------------------
-    # PLT-12 — view/type validation (C5), title formatting (C9), dup-key (A7)
+    # PLT-12 — view validation (C5), title formatting (C9), dup-key (A7)
     # -------------------------------------------------------------------------
     @testset "PLT-12 view validation + title _fmt + forecast bridge" begin
-        # FactorForecast type= validation
+        # FactorForecast view= validation
         fcf = forecast(estimate_dynamic_factors(randn(200, 6), 2, 1), 6)
-        @test_throws ArgumentError plot_result(fcf; type=:bogus)
+        @test_throws ArgumentError plot_result(fcf; view=:bogus)
 
         # numbers in titles via _fmt (rounded), never _json full precision (C9)
         bd = M.BaconDecomposition{Float64}(
@@ -1092,9 +1092,9 @@ end
         @test occursin("History", plot_result(lfc; history=randn(30, size(lfc.forecast, 2))).html)
 
         fm = estimate_dynamic_factors(randn(200, 6), 2, 1)
-        pf = plot_result(forecast(fm, 6); type=:observable, history=randn(50, 6))
+        pf = plot_result(forecast(fm, 6); view=:observable, history=randn(50, 6))
         @test occursin("History", pf.html)
-        @test_throws ArgumentError plot_result(forecast(fm, 6); type=:observable, history=randn(50, 3))
+        @test_throws ArgumentError plot_result(forecast(fm, 6); view=:observable, history=randn(50, 3))
     end
 
     @testset "PDES-01/02 bugfixes & dynamic dark palette (#963, #964)" begin

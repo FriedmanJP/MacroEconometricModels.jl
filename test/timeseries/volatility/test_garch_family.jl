@@ -328,9 +328,9 @@ end
             @test all(fc.ci_lower .<= fc.ci_upper)
         end
 
-        # CGARCH components view (area plot) + default view
+        # CGARCH components view (area plot) + volatility view
         @test plot_result(cg; view=:components) isa MEM.PlotOutput
-        @test plot_result(cg; view=:default) isa MEM.PlotOutput
+        @test plot_result(cg; view=:volatility) isa MEM.PlotOutput
         @test_throws ArgumentError plot_result(cg; view=:nope)
     end
 

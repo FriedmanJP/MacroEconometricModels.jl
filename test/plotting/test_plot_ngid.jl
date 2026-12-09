@@ -148,12 +148,12 @@ isdefined(Main, :check_plot) || include(joinpath(@__DIR__, "plot_test_helpers.jl
         # 2. LMSSVARResult{T}
         # ---------------------------------------------------------------------
         @testset "2. LMSSVARResult" begin
-            for vw in (:qq, :densities)
+            for vw in (:qq, :density)
                 p = plot_result(lms3; view=vw)
                 check_plot(p); assert_all_json_valid(p)
                 @test length(panel_titles(p.html)) == 3
             end
-            p_d1 = plot_result(lms3; view=:densities, shock=1)
+            p_d1 = plot_result(lms3; view=:density, shock=1)
             p_q2 = plot_result(lms3; view=:qq, shock="s2")
             check_plot(p_d1); assert_all_json_valid(p_d1)
             check_plot(p_q2); assert_all_json_valid(p_q2)
@@ -177,26 +177,26 @@ isdefined(Main, :check_plot) || include(joinpath(@__DIR__, "plot_test_helpers.jl
             raw_allnan = copy(raw_lms)
             raw_allnan[idx_sh] = fill(NaN, size(lms3.shocks))
             lms_allnan = LMSSVARResult{Float64}(raw_allnan...)
-            assert_nan_becomes_null(plot_result(lms_allnan; view=:densities))
+            assert_nan_becomes_null(plot_result(lms_allnan; view=:density))
 
             raw_esc = copy(raw_lms)
             raw_esc[idx_sn] = [HOSTILE_NAME, "s2", "s3"]
             lms_esc = LMSSVARResult{Float64}(raw_esc...)
             assert_escapes(plot_result(lms_esc; view=:qq))
-            assert_escapes(plot_result(lms_esc; view=:densities))
+            assert_escapes(plot_result(lms_esc; view=:density))
         end
 
         # ---------------------------------------------------------------------
         # 3. LanneLuotoGMMResult{T}
         # ---------------------------------------------------------------------
         @testset "3. LanneLuotoGMMResult" begin
-            for vw in (:qq, :densities)
+            for vw in (:qq, :density)
                 p = plot_result(res_ll; view=vw)
                 check_plot(p); assert_all_json_valid(p)
                 @test length(panel_titles(p.html)) == 2
             end
             p_q = plot_result(res_ll; view=:qq, shock="Policy")
-            p_d = plot_result(res_ll; view=:densities, shock=1)
+            p_d = plot_result(res_ll; view=:density, shock=1)
             check_plot(p_q); assert_all_json_valid(p_q)
             check_plot(p_d); assert_all_json_valid(p_d)
             @test "Histogram" in series_names(p_d.html)
@@ -217,7 +217,7 @@ isdefined(Main, :check_plot) || include(joinpath(@__DIR__, "plot_test_helpers.jl
             raw_esc[idx_sn] = [HOSTILE_NAME, "Policy"]
             ll_esc = LanneLuotoGMMResult{Float64}(raw_esc...)
             assert_escapes(plot_result(ll_esc; view=:qq))
-            assert_escapes(plot_result(ll_esc; view=:densities))
+            assert_escapes(plot_result(ll_esc; view=:density))
         end
 
         # ---------------------------------------------------------------------
@@ -227,12 +227,12 @@ isdefined(Main, :check_plot) || include(joinpath(@__DIR__, "plot_test_helpers.jl
             p = plot_result(diag3)
             check_plot(p); assert_all_json_valid(p)
             @test length(panel_titles(p.html)) == 3
-            for lvl in (1, 10)
-                pl = plot_result(diag3; level=lvl)
+            for a in (0.01, 0.10)
+                pl = plot_result(diag3; alpha=a)
                 check_plot(pl); assert_all_json_valid(pl)
             end
-            @test_throws ArgumentError plot_result(diag3; level=0)
-            @test_throws ArgumentError plot_result(diag3; level=100)
+            @test_throws ArgumentError plot_result(diag3; alpha=0.0)
+            @test_throws ArgumentError plot_result(diag3; alpha=1.0)
 
             raw_d = Any[getfield(diag3, f) for f in fieldnames(NonGaussianDiagnostics)]
             idx_bds = findfirst(==(:bds_pvals), fieldnames(NonGaussianDiagnostics))
@@ -260,10 +260,10 @@ isdefined(Main, :check_plot) || include(joinpath(@__DIR__, "plot_test_helpers.jl
                 check_plot(p); assert_all_json_valid(p)
                 @test length(panel_titles(p.html)) == 3
             end
-            pb = plot_result(ht_boot; level=1)
+            pb = plot_result(ht_boot; alpha=0.01)
             check_plot(pb); assert_all_json_valid(pb)
             @test occursin("Bootstrap", pb.html)
-            @test_throws ArgumentError plot_result(ht_wald; level=0)
+            @test_throws ArgumentError plot_result(ht_wald; alpha=0.0)
 
             # df == 1 finite-grid guard + NaN + escaping
             raw_h = Any[getfield(ht_boot, f) for f in fieldnames(SVARHypothesisTest)]
@@ -317,7 +317,7 @@ isdefined(Main, :check_plot) || include(joinpath(@__DIR__, "plot_test_helpers.jl
             check_plot(p); assert_all_json_valid(p)
             @test length(panel_titles(p.html)) == 3
             @test occursin("d3.format('d')", p.html)
-            @test_throws ArgumentError plot_result(res_fund; level=105)
+            @test_throws ArgumentError plot_result(res_fund; alpha=1.05)
 
             raw_f = Any[getfield(res_fund, f) for f in fieldnames(FundamentalnessTestResult)]
             idx_lp = findfirst(==(:lag_pvalues), fieldnames(FundamentalnessTestResult))
@@ -335,10 +335,10 @@ isdefined(Main, :check_plot) || include(joinpath(@__DIR__, "plot_test_helpers.jl
             @test length(panel_titles(p.html)) == 3
             @test "F-test p-value" in series_names(p.html)
             @test "HAC Wald p-value" in series_names(p.html)
-            @test_throws ArgumentError plot_result(res_suff; level=0)
+            @test_throws ArgumentError plot_result(res_suff; alpha=0.0)
 
             res_suff_1 = test_sufficient_information(var2_for_fund, X_panel; r_max=1, p_f=2)
-            p1 = plot_result(res_suff_1; level=10)
+            p1 = plot_result(res_suff_1; alpha=0.10)
             check_plot(p1); assert_all_json_valid(p1)
 
             raw_s = Any[getfield(res_suff, f) for f in fieldnames(SufficientInformationTestResult)]

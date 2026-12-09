@@ -261,6 +261,148 @@ function uncertainty_bounds(r::VBQuantileFAVARPosterior)
     return (r.loadings_mean[1], r.loadings_mean[end])
 end
 
+# --- AbstractForecastResult generic bridge (API-06 / #1028) ---
+
+point_estimate(f::AbstractForecastResult) = point_forecast(f)
+function has_uncertainty(f::AbstractForecastResult)
+    if (hasproperty(f, :ci_method) && getproperty(f, :ci_method) === :none) ||
+       (hasproperty(f, :ci_type) && getproperty(f, :ci_type) === :none)
+        return false
+    end
+    lo = lower_bound(f)
+    hi = upper_bound(f)
+    return lo !== nothing && hi !== nothing && !isempty(lo) && !isempty(hi)
+end
+function uncertainty_bounds(f::AbstractForecastResult)
+    has_uncertainty(f) || return nothing
+    return (lower_bound(f), upper_bound(f))
+end
+
+has_uncertainty(pf::PolicyForecast) = pf.draws !== nothing && !isempty(pf.draws) && size(pf.draws[1], 2) >= 2
+function uncertainty_bounds(pf::PolicyForecast{T}) where {T}
+    has_uncertainty(pf) || return nothing
+    H = pf.H
+    n_o = length(pf.draws)
+    lo = Matrix{T}(undef, H, n_o)
+    hi = Matrix{T}(undef, H, n_o)
+    @inbounds for o in 1:n_o
+        D = pf.draws[o]
+        for h in 1:H
+            row = @view D[h, :]
+            lo[h, o] = T(quantile(row, 0.16))
+            hi[h, o] = T(quantile(row, 0.84))
+        end
+    end
+    return (lo, hi)
+end
+
+# --- AbstractCounterfactual result interface (API-06 / #1028) ---
+
+point_estimate(r::PolicyCausalEffects) = r.Theta_x
+has_uncertainty(r::PolicyCausalEffects) = r.Theta_x_draws !== nothing && !isempty(r.Theta_x_draws) && size(r.Theta_x_draws[1], 3) >= 2
+function uncertainty_bounds(r::PolicyCausalEffects{T}) where {T}
+    has_uncertainty(r) || return nothing
+    lo = Matrix{T}[]
+    hi = Matrix{T}[]
+    for D in r.Theta_x_draws
+        l, u = _posterior_draw_bounds(D, 3)
+        push!(lo, l)
+        push!(hi, u)
+    end
+    return (lo, hi)
+end
+
+point_estimate(r::BaselinePath) = r.x
+has_uncertainty(r::BaselinePath) = r.x_draws !== nothing && !isempty(r.x_draws) && size(r.x_draws[1], 2) >= 2
+function uncertainty_bounds(r::BaselinePath{T}) where {T}
+    has_uncertainty(r) || return nothing
+    lo = Vector{T}[]
+    hi = Vector{T}[]
+    for D in r.x_draws
+        H = size(D, 1)
+        lv = Vector{T}(undef, H)
+        uv = Vector{T}(undef, H)
+        @inbounds for h in 1:H
+            row = @view D[h, :]
+            lv[h] = T(quantile(row, 0.16))
+            uv[h] = T(quantile(row, 0.84))
+        end
+        push!(lo, lv)
+        push!(hi, uv)
+    end
+    return (lo, hi)
+end
+
+point_estimate(r::WoldRepresentation) = r.Theta
+has_uncertainty(r::WoldRepresentation) = r.draws !== nothing && size(r.draws, 4) >= 2
+function uncertainty_bounds(r::WoldRepresentation{T}) where {T}
+    has_uncertainty(r) || return nothing
+    H, n1, n2, _ = size(r.draws)
+    lo = Array{T,3}(undef, H, n1, n2)
+    hi = Array{T,3}(undef, H, n1, n2)
+    @inbounds for k in 1:n2, j in 1:n1, h in 1:H
+        v = @view r.draws[h, j, k, :]
+        lo[h, j, k] = T(quantile(v, 0.16))
+        hi[h, j, k] = T(quantile(v, 0.84))
+    end
+    return (lo, hi)
+end
+
+point_estimate(r::PolicyCounterfactual) = r.x_cf
+has_uncertainty(r::PolicyCounterfactual) = r.x_bands !== nothing
+uncertainty_bounds(r::PolicyCounterfactual) =
+    r.x_bands === nothing ? nothing : ([b[:, 1] for b in r.x_bands], [b[:, end] for b in r.x_bands])
+
+point_estimate(r::CounterfactualMoments) = r.sd_cf
+has_uncertainty(r::CounterfactualMoments) = r.sd_cf_bands !== nothing
+uncertainty_bounds(r::CounterfactualMoments) =
+    r.sd_cf_bands === nothing ? nothing : (r.sd_cf_bands[:, 1], r.sd_cf_bands[:, end])
+
+point_estimate(r::OPPResult) = r.delta
+has_uncertainty(r::OPPResult) = r.bands !== nothing && !isempty(r.bands)
+function uncertainty_bounds(r::OPPResult)
+    has_uncertainty(r) || return nothing
+    b = r.bands[maximum(keys(r.bands))]
+    return (b[:, 1], b[:, 2])
+end
+
+point_estimate(r::OPPSequence) = r.delta
+has_uncertainty(r::OPPSequence) = r.bands !== nothing && !isempty(r.bands)
+function uncertainty_bounds(r::OPPSequence)
+    has_uncertainty(r) || return nothing
+    b = r.bands[maximum(keys(r.bands))]
+    return (b[:, 1, :], b[:, 2, :])
+end
+
+point_estimate(r::ModelBankMember) = vec(median(r.theta_draws; dims=1))
+has_uncertainty(r::ModelBankMember) = size(r.theta_draws, 1) >= 2
+function uncertainty_bounds(r::ModelBankMember{T}) where {T}
+    has_uncertainty(r) || return nothing
+    np = size(r.theta_draws, 2)
+    lo = Vector{T}(undef, np)
+    hi = Vector{T}(undef, np)
+    @inbounds for j in 1:np
+        col = @view r.theta_draws[:, j]
+        lo[j] = T(quantile(col, 0.16))
+        hi[j] = T(quantile(col, 0.84))
+    end
+    return (lo, hi)
+end
+
+point_estimate(r::CounterfactualHistory) = r.cf
+has_uncertainty(r::CounterfactualHistory) = r.cf_bands !== nothing
+uncertainty_bounds(r::CounterfactualHistory) =
+    r.cf_bands === nothing ? nothing : (r.cf_bands[:, :, 1], r.cf_bands[:, :, end])
+
+point_estimate(r::SpanningDiagnostic) = r.gap
+has_uncertainty(r::SpanningDiagnostic) = r.bands_gap !== nothing
+uncertainty_bounds(r::SpanningDiagnostic) =
+    r.bands_gap === nothing ? nothing : ([b[:, 1] for b in r.bands_gap], [b[:, end] for b in r.bands_gap])
+
+point_estimate(r::ForecastSufficiency) = r.one_step_ratio
+has_uncertainty(::ForecastSufficiency) = false
+uncertainty_bounds(::ForecastSufficiency) = nothing
+
 # =============================================================================
 # Table Formatting
 # =============================================================================

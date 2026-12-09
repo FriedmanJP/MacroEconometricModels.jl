@@ -597,7 +597,7 @@ end
 
             for p_out in (
                 plot_result(fit_qd; view=:qq),
-                plot_result(fit_qd; view=:densities),
+                plot_result(fit_qd; view=:density),
                 plot_result(ht_qd),
                 plot_result(diag_qd),
             )

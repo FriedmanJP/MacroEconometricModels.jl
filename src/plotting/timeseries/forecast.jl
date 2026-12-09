@@ -358,41 +358,41 @@ end
 # =============================================================================
 
 """
-    plot_result(fc::FactorForecast; type=:both, var=nothing, ncols=0, title="",
+    plot_result(fc::FactorForecast; view=:both, var=nothing, ncols=0, title="",
                 n_obs=6, dates=nothing, shade=nothing, save_path=nothing)
 
 Plot factor model forecast.
 
-- `type=:both`: plot factor forecasts and top observable forecasts (default)
-- `type=:factor`: plot factor forecasts only
-- `type=:observable`: plot observable forecasts only
-- `n_obs`: max number of observables to show when `type=:both` (default 6)
+- `view=:both`: plot factor forecasts and top observable forecasts (default)
+- `view=:factor`: plot factor forecasts only
+- `view=:observable`: plot observable forecasts only
+- `n_obs`: max number of observables to show when `view=:both` (default 6)
 - `history`/`n_history`: pre-sample context for the **observable** panels (a
   `T×n_observables` matrix, or a vector when a single observable is selected); the
   latent-factor panels have no observed history so they ignore it.
 - `var`: select a single panel by 1-based index (`Int`) or synthetic name
-  (`"Factor k"` / `"Observable k"`, `String`); resolved through `_resolve_var`
+  (`"Factor k"` / `"Observable k"`, `String`/`Symbol`); resolved through `_resolve_var`
   (out-of-range/unknown → `ArgumentError`). An `Int` selects the same index in
-  **both** the factor and observable loops under `type=:both`; select a single
-  `type` when addressing a panel by name.
+  **both** the factor and observable loops under `view=:both`; select a single
+  `view` when addressing a panel by name.
 """
 function plot_result(fc::FactorForecast{T};
-                     type::Symbol=:both, var::Union{Int,String,Nothing}=nothing,
+                     view::Symbol=:both, var::Union{Int,String,Symbol,Nothing}=nothing,
                      history::Union{AbstractVector,AbstractMatrix,Nothing}=nothing,
                      n_history::Int=50,
                      dates::Union{AbstractVector,Nothing}=nothing,
                      shade::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
                      n_obs::Int=6,
-                     save_path::Union{String,Nothing}=nothing) where {T}
-    type in (:factor, :observable, :both) ||
-        throw(ArgumentError("Unknown type: $type. Expected :factor, :observable, or :both"))
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    view in (:factor, :observable, :both) ||
+        throw(ArgumentError("Unknown view: $view. Expected :factor, :observable, or :both"))
     has_ci = fc.ci_method != :none
 
     panels = _PanelSpec[]
 
     # Factor panels (latent — no observed history)
-    if type == :factor || type == :both
+    if view == :factor || view == :both
         h_f, n_factors = size(fc.factors)
         if var !== nothing
             fvars = [_resolve_var(var, String["Factor $i" for i in 1:n_factors])]
@@ -412,11 +412,11 @@ function plot_result(fc::FactorForecast{T};
     end
 
     # Observable panels (carry optional history)
-    if type == :observable || type == :both
+    if view == :observable || view == :both
         h_o, n_obs_total = size(fc.observables)
         if var !== nothing
             ovars = [_resolve_var(var, String["Observable $i" for i in 1:n_obs_total])]
-        elseif type == :both
+        elseif view == :both
             ovars = 1:min(n_obs_total, n_obs)
         else
             ovars = 1:min(n_obs_total, 6)

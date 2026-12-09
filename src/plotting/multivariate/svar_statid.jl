@@ -143,18 +143,18 @@ end
 # =============================================================================
 
 """
-    plot_result(r::GARCHSVARResult; view=:variance, title="", save_path=nothing)
+    plot_result(r::GARCHSVARResult; view=:volatility, title="", save_path=nothing)
 
-GARCH-SVAR diagnostics. `view=:variance` (default) draws the per-shock conditional
+GARCH-SVAR diagnostics. `view=:volatility` (default) draws the per-shock conditional
 variances over time as overlaid lines; `view=:shocks` draws the recovered structural
 shocks. Unknown `view` throws an `ArgumentError`.
 """
 function plot_result(r::GARCHSVARResult{T};
-                     view::Symbol=:variance, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     view::Symbol=:volatility, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     n = size(r.B0, 1)
     names = _statid_shock_names(r)
-    if view === :variance
+    if view === :volatility
         id = _next_plot_id("garch_var")
         js = _statid_line_panel(id, r.cond_var, names; ylabel="Conditional variance")
         panel = _PanelSpec(id, "Conditional Variances", js)
@@ -165,7 +165,7 @@ function plot_result(r::GARCHSVARResult{T};
         panel = _PanelSpec(id, "Structural Shocks", js)
         ftitle = isempty(title) ? "GARCH-SVAR — structural shocks" : title
     else
-        throw(ArgumentError("Unknown view :$view. Valid views: :variance, :shocks"))
+        throw(ArgumentError("Unknown view :$view. Valid views: :volatility, :shocks"))
     end
     p = _make_plot([panel]; title=ftitle, ncols=1)
     save_path !== nothing && save_plot(p, save_path)
@@ -383,18 +383,18 @@ end
 # =============================================================================
 
 """
-    plot_result(r::SVSVARResult; view=:B, title="", save_path=nothing)
+    plot_result(r::SVSVARResult; view=:B0, title="", save_path=nothing)
 
-SV-SVAR diagnostics. `view=:B` (default) draws the structural impact matrix as a
+SV-SVAR diagnostics. `view=:B0` (default) draws the structural impact matrix as a
 diverging heatmap; `view=:volatility` draws the smoothed log-volatilities
 (`H_smooth`) as overlaid per-shock lines. Unknown `view` throws an
 `ArgumentError`.
 """
 function plot_result(r::SVSVARResult{T};
-                     view::Symbol=:B, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     view::Symbol=:B0, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     n = size(r.B, 1)
-    if view === :B
+    if view === :B0
         id = _next_plot_id("svsvar_b")
         js = _statid_heatmap_panel(id, r.B, r.varnames, r.shock_names;
                                    scale=:diverging, xlabel="Shock", ylabel="Variable",
@@ -408,7 +408,7 @@ function plot_result(r::SVSVARResult{T};
         panel = _PanelSpec(id, "Smoothed Log-Volatilities", js)
         ftitle = isempty(title) ? "SV-SVAR — smoothed log-volatilities" : title
     else
-        throw(ArgumentError("Unknown view :$view. Valid views: :B, :volatility"))
+        throw(ArgumentError("Unknown view :$view. Valid views: :B0, :volatility"))
     end
     p = _make_plot([panel]; title=ftitle, ncols=1)
     save_path !== nothing && save_plot(p, save_path)
@@ -467,13 +467,13 @@ end
 Max-share diagnostics. Views:
 
 - `:Q` (default) — rotation matrix as a diverging heatmap.
-- `:eigvals` — criterion eigenvalues as a one-column heatmap.
+- `:eigenvalues` — criterion eigenvalues as a one-column heatmap.
 
 Unknown `view` throws an `ArgumentError`.
 """
 function plot_result(r::MaxShareResult{T};
                      view::Symbol=:Q, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :Q
         id = _next_plot_id("maxshare_q")
         js = _statid_heatmap_panel(id, r.Q, r.varnames, r.shock_names;
@@ -481,7 +481,7 @@ function plot_result(r::MaxShareResult{T};
                                    tip_label="")
         panel = _PanelSpec(id, "Rotation (Q)", js)
         ftitle = isempty(title) ? "Max-share — rotation" : title
-    elseif view === :eigvals
+    elseif view === :eigenvalues
         id = _next_plot_id("maxshare_eig")
         n = length(r.eigvals)
         labels = ["λ$j" for j in 1:n]
@@ -492,7 +492,7 @@ function plot_result(r::MaxShareResult{T};
         panel = _PanelSpec(id, "Criterion eigenvalues", js)
         ftitle = isempty(title) ? "Max-share — eigenvalues" : title
     else
-        throw(ArgumentError("Unknown view :$view. Valid views: :Q, :eigvals"))
+        throw(ArgumentError("Unknown view :$view. Valid views: :Q, :eigenvalues"))
     end
     p = _make_plot([panel]; title=ftitle, ncols=1)
     save_path !== nothing && save_plot(p, save_path)
@@ -962,13 +962,13 @@ function plot_result(r::LMSSVARResult{T};
                      shock::Union{Int,String,Nothing}=nothing,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     p = if view === :qq
         _plot_lms_qq(r; shock=shock, title=title, ncols=ncols)
-    elseif view === :densities
+    elseif view === :density
         _plot_lms_densities(r; shock=shock, title=title, ncols=ncols)
     else
-        throw(ArgumentError("Unknown view :$view. Valid views: :qq, :densities"))
+        throw(ArgumentError("Unknown view :$view. Valid views: :qq, :density"))
     end
     save_path !== nothing && save_plot(p, save_path)
     p
@@ -1025,7 +1025,7 @@ Visualize structural shocks from Lanne–Luoto (2021) non-Gaussian GMM SVAR esti
 
 - `:qq` (default) — normal Q–Q scatter plots of structural shocks with a 45° reference
   line across shocks.
-- `:densities` — density-scaled shock histograms with empirical KDE overlays.
+- `:density` — density-scaled shock histograms with empirical KDE overlays.
 
 `shock` selects one shock by `Int` index or `String` name (`nothing` plots up to 12
 shocks). Unknown `view` throws `ArgumentError`.
@@ -1035,13 +1035,13 @@ function plot_result(r::LanneLuotoGMMResult{T};
                      shock::Union{Int,String,Nothing}=nothing,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     p = if view === :qq
         _plot_llgmm_qq(r; shock=shock, title=title, ncols=ncols)
-    elseif view === :densities
+    elseif view === :density
         _plot_llgmm_densities(r; shock=shock, title=title, ncols=ncols)
     else
-        throw(ArgumentError("Unknown view :$view. Valid views: :qq, :densities"))
+        throw(ArgumentError("Unknown view :$view. Valid views: :qq, :density"))
     end
     save_path !== nothing && save_plot(p, save_path)
     p
@@ -1066,23 +1066,23 @@ diagnostics as a three-panel figure:
    (Multivariate JB, Portmanteau `Q(lags)`, and cross-moment independence) against `α`.
 """
 function plot_result(d::NonGaussianDiagnostics{T};
-                     level::Int=5,
+                     alpha::Real=0.05,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
-    0 < level < 100 || throw(ArgumentError("level must be in (0, 100), got $level"))
-    alpha = level / 100.0
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    a = _validate_plot_alpha(alpha)
+    alpha = a
     n = length(d.shock_names)
     cap = 12
     shown = min(n, cap)
     snames = d.shock_names[1:shown]
 
-    # Panel 1: Jarque-Bera statistics vs level% chi-square critical value
+    # Panel 1: Jarque-Bera statistics vs alpha chi-square critical value
     jb_cats = vcat(snames, ["Multivariate JB"])
     jb_vals = vcat(Float64[Float64(d.jb_stats[i]) for i in 1:shown],
                    [Float64(d.multivariate_jb_stat)])
-    cv_uni = quantile(Chisq(2), 1.0 - alpha)
-    cv_mul = quantile(Chisq(max(2 * n, 1)), 1.0 - alpha)
+    cv_uni = quantile(Chisq(2), 1.0 - a)
+    cv_mul = quantile(Chisq(max(2 * n, 1)), 1.0 - a)
     jb_cvs = vcat(fill(cv_uni, shown), [cv_mul])
     rows1 = Vector{Pair{String,String}}[]
     for i in eachindex(jb_cats)
@@ -1090,7 +1090,7 @@ function plot_result(d::NonGaussianDiagnostics{T};
                       "stat" => _json(jb_vals[i]),
                       "cv" => _json(jb_cvs[i])])
     end
-    s1 = _series_json(["JB Statistic", "$(level)% χ² CV"],
+    s1 = _series_json(["JB Statistic", "$(_alpha_label(a)) χ² CV"],
                       [_PLOT_SERIES[1], _PLOT_ALERT]; keys=["stat", "cv"])
     id1 = _next_plot_id("ngdiag_jb")
     js1 = _render_bar_js(id1, _json_array_of_objects(rows1), s1;
@@ -1153,27 +1153,27 @@ end
 # =============================================================================
 
 """
-    plot_result(r::SVARHypothesisTest; level=5, ncols=0, title="",
+    plot_result(r::SVARHypothesisTest; alpha=0.05, ncols=0, title="",
                 save_path=nothing)
 
 Visualize a structural SVAR hypothesis test (`SVARHypothesisTest`) across three panels:
 
 1. Asymptotic ``\\chi^2(\\text{df})`` reference density with vertical markers at the
-   `level`% critical value and the observed test statistic.
+   `alpha` significance critical value and the observed test statistic.
 2. Observed test statistic compared against 1%, 5%, and 10% ``\\chi^2(\\text{df})``
    critical values.
-3. Asymptotic (and bootstrap, when `n_boot > 0`) p-values against `α = level/100`.
+3. Asymptotic (and bootstrap, when `n_boot > 0`) p-values against `alpha`.
 """
 function plot_result(r::SVARHypothesisTest{T};
-                     level::Int=5,
+                     alpha::Real=0.05,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
-    0 < level < 100 || throw(ArgumentError("level must be in (0, 100), got $level"))
-    alpha = level / 100.0
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    a = _validate_plot_alpha(alpha)
+    alpha = a
     df_eff = max(r.df, 1)
     d_chi = Chisq(df_eff)
-    cv_lvl = quantile(d_chi, 1.0 - alpha)
+    cv_lvl = quantile(d_chi, 1.0 - a)
     stat_f = Float64(r.statistic)
 
     # Panel 1: Chi-square reference PDF with observed stat & critical value markers
@@ -1195,7 +1195,7 @@ function plot_result(r::SVARHypothesisTest{T};
                           ref_lines_json="[" * join(refs1, ",") * "]",
                           xlabel="Test statistic", ylabel="Density")
     stat_s = isfinite(stat_f) ? _fmt(stat_f; digits=3) : "n/a"
-    p1 = _PanelSpec(id1, "χ²($(df_eff)) Reference (stat = $(stat_s), $(level)% CV = $(_fmt(cv_lvl; digits=3)))", js1)
+    p1 = _PanelSpec(id1, "χ²($(df_eff)) Reference (stat = $(stat_s), $(_alpha_label(a)) CV = $(_fmt(cv_lvl; digits=3)))", js1)
 
     # Panel 2: Statistic vs 1%/5%/10% critical values
     cats2 = ["Observed Stat", "10% CV", "5% CV", "1% CV"]
@@ -1366,12 +1366,12 @@ Visualize the Chen, Choi & Escanciano (2017) higher-moment fundamentalness test:
 3. Moment-category (`:skew`, `:kurt`) and omnibus bootstrap p-values compared with `α`.
 """
 function plot_result(r::FundamentalnessTestResult{T};
-                     level::Int=5,
+                     alpha::Real=0.05,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
-    0 < level < 100 || throw(ArgumentError("level must be in (0, 100), got $level"))
-    alpha = level / 100.0
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    a = _validate_plot_alpha(alpha)
+    alpha = a
     lags = collect(1:r.max_lag)
 
     # Panel 1: Per-lag statistics
@@ -1448,12 +1448,12 @@ counts ``r \\in 1\\dots r_{\\max}``:
 3. Newey–West HAC Wald ``\\chi^2`` statistics across `r_grid`.
 """
 function plot_result(r::SufficientInformationTestResult{T};
-                     level::Int=5,
+                     alpha::Real=0.05,
                      ncols::Int=0,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
-    0 < level < 100 || throw(ArgumentError("level must be in (0, 100), got $level"))
-    alpha = level / 100.0
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    a = _validate_plot_alpha(alpha)
+    alpha = a
     rg = r.r_grid
 
     # Panel 1: F & Wald p-values across r_grid with alpha and overall Holm pvalue refs

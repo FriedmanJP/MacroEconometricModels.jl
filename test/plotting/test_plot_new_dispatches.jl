@@ -252,7 +252,7 @@ end
             0.05, 0.79, 0.95, randn(rng, 200), 200, 12, :rademacher, true, false,
         )
         _check_pdes06_plot(plot_result(wcb); expect_single=true)
-        @test_throws ArgumentError plot_result(wcb; bins=0)
+        @test_throws ArgumentError plot_result(wcb; n_bins=0)
 
         ar_disc = AndersonRubinCI{Float64}(
             [(-0.5, 0.2), (0.8, 1.4)], false, false, true, 0.95, 3.84,

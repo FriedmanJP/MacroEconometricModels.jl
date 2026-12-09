@@ -170,16 +170,16 @@ function _format_ref_html(io::IO, r::_RefEntry)
 end
 
 function _format_ref(io::IO, r::_RefEntry, format::Symbol)
-    if format == :text || format == :apa || format == :plain
+    if format === :text
         _format_ref_text(io, r)
-    elseif format == :latex
+    elseif format === :latex
         _format_ref_latex(io, r)
-    elseif format == :bibtex
+    elseif format === :bibtex
         _format_ref_bibtex(io, r)
-    elseif format == :html
+    elseif format === :html
         _format_ref_html(io, r)
     else
-        throw(ArgumentError("Unknown format: $format. Use :text, :latex, :bibtex, :html, or :apa."))
+        throw(ArgumentError("Unknown format: :$format. Use :text, :latex, :html, or :bibtex."))
     end
 end
 
@@ -213,7 +213,8 @@ refs(:fastica; format=:latex)      # Hyvärinen (1999) as \\bibitem
 ```
 """
 function refs(io::IO, keys::Vector{Symbol}; format::Symbol=get_display_backend())
-    format = format == :bibtex ? :bibtex : format  # :bibtex is extra, not in display backend
+    format in (:text, :latex, :html, :bibtex) ||
+        throw(ArgumentError("Unknown format: :$format. Use :text, :latex, :html, or :bibtex."))
     for k in keys
         haskey(_REFERENCES, k) || throw(ArgumentError("Unknown reference key: $k"))
         _format_ref(io, _REFERENCES[k], format)

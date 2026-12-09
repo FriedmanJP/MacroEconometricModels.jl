@@ -113,12 +113,12 @@ views (plotrule form rules).
 Unknown `view` throws an `ArgumentError` listing the valid views (plotrule C5).
 """
 function plot_result(ss::CTSteadyState{T};
-                     view::Symbol=:distribution, max_bars::Int=60, max_pts::Int=80,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     view::Symbol=:distribution, max_bars::Int=60, max_points::Int=80,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :distribution
         p = _plot_ct_distribution(ss; max_bars=max_bars, title=title)
     elseif view === :policy
-        p = _plot_ct_policy(ss; max_pts=max_pts, title=title)
+        p = _plot_ct_policy(ss; max_pts=max_points, title=title)
     elseif view === :lorenz
         p = _plot_ct_lorenz(ss; title=title)
     else

@@ -1122,12 +1122,12 @@ import Tables
         report(buf, identify_sign(m, chk, 5; store_all=true, max_draws=200, rng=Xoshiro(753)))
         txt = String(take!(buf))
         @test occursin("Accepted", txt) || occursin("sign", lowercase(txt))
-        rfast = sprint(io -> refs(io, identify_fastica(m); format=:plain))
+        rfast = sprint(io -> refs(io, identify_fastica(m); format=:text))
         @test occursin("Hyvärinen", rfast) || occursin("Hyvarinen", rfast)
         @test !occursin("Lanne, Meitz", rfast)
-        rjade = sprint(io -> refs(io, identify_jade(m); format=:plain))
+        rjade = sprint(io -> refs(io, identify_jade(m); format=:text))
         @test occursin("Cardoso", rjade)
-        @test !isempty(sprint(io -> refs(io, :garch; format=:plain)))
+        @test !isempty(sprint(io -> refs(io, :garch; format=:text)))
     end
 
     @testset "SID-24 statistical report ends with B₀ _coef_table" begin
@@ -1273,6 +1273,67 @@ import Tables
             @test !occursin("═", s)
             be === :latex && @test occursin("\\begin{tabular}", s)
             be === :html && @test occursin("<table", s)
+        end
+    end
+
+    @testset "API-06 (#1028): Pillar 10 Reporting Contract" begin
+        rng = Xoshiro(10282)
+
+        # 1. refs() strict format validation (4 canonical formats only)
+        for fmt in (:text, :latex, :html, :bibtex)
+            s = sprint(io -> refs(io, :garch; format=fmt))
+            @test !isempty(strip(s))
+        end
+        for bad_fmt in (:apa, :plain, :bogus)
+            @test_throws ArgumentError refs(IOBuffer(), :garch; format=bad_fmt)
+        end
+
+        # 2. warranty(io) & conditions(io) write to IO and return nothing
+        io_w = IOBuffer()
+        @test warranty(io_w) === nothing
+        @test occursin("WARRANTY", uppercase(String(take!(io_w))))
+        io_c = IOBuffer()
+        @test conditions(io_c) === nothing
+        cond_txt = uppercase(String(take!(io_c)))
+        @test occursin("CONVEYING", cond_txt) && occursin("LICENSE", cond_txt)
+
+        # 3. 0-based IRF horizons in long_table
+        Y = randn(rng, 100, 2)
+        m_var = estimate_var(Y, 1)
+        ir = irf(m_var, 6)
+        @test Set(long_table(ir).horizon) == Set(0:5)
+        birf = BayesianImpulseResponse{Float64}(
+            zeros(6, 2, 2, 3), zeros(6, 2, 2), 6,
+            ["y1", "y2"], ["s1", "s2"], [0.16, 0.5, 0.84], nothing, 0, 0, 0,
+        )
+        @test Set(long_table(birf).horizon) == Set(0:5)
+
+        # 4. AbstractForecastResult point_estimate / has_uncertainty / uncertainty_bounds
+        fc_v = forecast(m_var, 4)
+        @test MacroEconometricModels.point_estimate(fc_v) == fc_v.forecast
+        @test MacroEconometricModels.has_uncertainty(fc_v) isa Bool
+        if MacroEconometricModels.has_uncertainty(fc_v)
+            b = MacroEconometricModels.uncertainty_bounds(fc_v)
+            @test b !== nothing && b[1] == fc_v.ci_lower && b[2] == fc_v.ci_upper
+        end
+
+        # 5. Counterfactual report(io, x; repro=true) + point_estimate/has_uncertainty/uncertainty_bounds
+        H = 6
+        ce = PolicyCausalEffects(outcomes=[:u], instruments=[:r],
+                                 Theta_x=[randn(rng, H, 2)], Theta_z=[randn(rng, H, 2)])
+        bp = MacroEconometricModels.BaselinePath{Float64}([:u], [:r], [randn(rng, H)], [zeros(H)],
+                                                          nothing, nothing, H, "base")
+        rule = inflation_target_rule(H; pi_var=:u, outcomes=[:u], instruments=[:r])
+        pc = MacroEconometricModels._suppress_warnings() do
+            counterfactual_rule(bp, ce, rule)
+        end
+        io_pc = IOBuffer()
+        @test report(io_pc, pc; repro=true) === nothing
+        @test !isempty(String(take!(io_pc)))
+        for obj in (ce, bp, pc)
+            @test MacroEconometricModels.point_estimate(obj) !== nothing
+            @test MacroEconometricModels.has_uncertainty(obj) == false
+            @test MacroEconometricModels.uncertainty_bounds(obj) === nothing
         end
     end
 

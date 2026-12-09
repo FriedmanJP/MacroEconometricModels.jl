@@ -28,11 +28,11 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
         @test occursin("Nowcast", p.html)
     end
 
-    @testset "NowcastResult view=:default with DFM factors" begin
+    @testset "NowcastResult view=:overview with DFM factors" begin
         nM, nQ = 4, 1
         Y = randn(Random.Xoshiro(70), 100, nM + nQ); Y[end, end] = NaN
         nr = nowcast(estimate_nowcast_dfm(Y, nM, nQ; r=2, p=1))
-        p = plot_result(nr; view=:default)
+        p = plot_result(nr; view=:overview)
         check_plot(p); assert_all_json_valid(p)
         @test occursin("Factor 1", p.html) && occursin("Factor 2", p.html)
     end

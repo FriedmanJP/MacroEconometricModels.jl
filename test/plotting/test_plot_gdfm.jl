@@ -193,7 +193,7 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
     @testset "SpectralFEVDResult plot_result" begin
         for res in (sfevd, sfevd_noid)
             for md in (:stacked, :grouped)
-                p = plot_result(res; mode=md)
+                p = plot_result(res; view=md)
                 check_plot(p); assert_all_json_valid(p)
             end
         end
@@ -201,7 +201,7 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
         p_cap = plot_result(sfevd; max_vars=5)
         @test occursin("Showing 5 of 12", p_cap.html)
         @test_throws ArgumentError plot_result(sfevd; horizon=4)
-        @test_throws ArgumentError plot_result(sfevd; mode=:pie)
+        @test_throws ArgumentError plot_result(sfevd; view=:pie)
 
         sfevd_nan = SpectralFEVDResult{Float64}(
             let sh = copy(sfevd.shares); sh[1, 1] = NaN; sh end,
@@ -222,10 +222,11 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
     # 6. TimeVaryingGDFM
     # =========================================================================
     @testset "TimeVaryingGDFM plot_result" begin
-        for v in (:heatmap, :variance, :connectedness)
+        for v in (:heatmap, :connectedness)
             p = plot_result(tv; view=v)
             check_plot(p); assert_all_json_valid(p)
         end
+        @test_throws ArgumentError plot_result(tv; view=:variance)
         p_hm = plot_result(tv; view=:heatmap, freq_idx=3, ncols=2, title="TV Heatmap")
         check_plot(p_hm); assert_all_json_valid(p_hm)
         @test occursin("scaleType = \"sequential\"", p_hm.html)

@@ -134,13 +134,13 @@ function plot_result(m::IOMultipliers; title::String="", save_path::Union{String
 end
 
 """
-    plot_result(lk::LinkageResult; title="Rasmussen linkages", save_path=nothing) -> PlotOutput
+    plot_result(lk::LinkageResult; title="", save_path=nothing) -> PlotOutput
 
 Scatter of Rasmussen power-of-dispersion (`U_i`) vs sensitivity-of-dispersion
 (`U_j`) with reference lines at 1, dividing sectors into the key-sector quadrants.
 """
-function plot_result(lk::LinkageResult; title::String="Rasmussen linkages",
-                     save_path::Union{String,Nothing}=nothing)
+function plot_result(lk::LinkageResult; title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing)
     id = _next_plot_id("io_rasmussen")
     rows = [Pair{String,String}["x" => _json(lk.Ui[i]), "y" => _json(lk.Uj[i]),
                                 "group" => _json(lk.sectors[i])]
@@ -159,20 +159,21 @@ function plot_result(lk::LinkageResult; title::String="Rasmussen linkages",
     js = _render_scatter_js(id, data_json, groups_json;
                             ref_lines_json=ref,
                             xlabel="U_i (backward)", ylabel="U_j (forward)")
+    fttl = isempty(title) ? "Rasmussen linkages" : title
     sub = "Backward (U_i) vs forward (U_j) dispersion indices ($(length(lk.sectors)) sectors)"
     panel = _PanelSpec(id, "", js)
-    p = _make_plot([panel]; title=title, subtitle=sub, ncols=1, profile=:cross_section)
+    p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
 
 """
-    plot_result(m::LeontiefModel; title="Leontief inverse", save_path=nothing) -> PlotOutput
+    plot_result(m::LeontiefModel; title="", save_path=nothing) -> PlotOutput
 
 Heatmap of the Leontief inverse matrix `L`.
 """
-function plot_result(m::LeontiefModel; title::String="Leontief inverse",
-                     save_path::Union{String,Nothing}=nothing)
+function plot_result(m::LeontiefModel; title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing)
     id = _next_plot_id("io_leontief")
     secs = m.io.sectors
     n = length(secs)
@@ -188,9 +189,10 @@ function plot_result(m::LeontiefModel; title::String="Leontief inverse",
     js = _render_heatmap_js(id, data_json, _json(secs), _json(secs);
                             xlabel="using sector", ylabel="supplying sector",
                             scale=:sequential, color_domain=[0.0, float(mx)])
+    fttl = isempty(title) ? "Leontief inverse" : title
     sub = "Direct & indirect output requirements (n = $(n) sectors)"
     panel = _PanelSpec(id, "", js)
-    p = _make_plot([panel]; title=title, subtitle=sub, ncols=1, profile=:cross_section)
+    p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)
     p
 end

@@ -436,12 +436,12 @@ const MEM = MacroEconometricModels
             randn(rng, 2, 20), cov3,
             -10.0,
         )
-        p_ks68 = plot_result(ks; varnames=["s1", "s2"])
-        p_ks95 = plot_result(ks; varnames=["s1", "s2"], conf_level=0.95)
+        p_ks68 = plot_result(ks; var_labels=["s1", "s2"])
+        p_ks95 = plot_result(ks; var_labels=["s1", "s2"], conf_level=0.95)
         @test occursin("68% CI", p_ks68.html)
         @test occursin("95% CI", p_ks95.html)
         @test !occursin("1.96", p_ks68.html)
-        @test_throws ArgumentError plot_result(ks; varnames=["s1", "s2"], conf_level=0.0)
+        @test_throws ArgumentError plot_result(ks; var_labels=["s1", "s2"], conf_level=0.0)
 
         # GDFMNowcastResult (macro 68%)
         nc = GDFMNowcastResult(

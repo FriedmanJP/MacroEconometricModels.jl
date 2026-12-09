@@ -160,16 +160,16 @@ end
             assert_nan_becomes_null(plot_result(_laneD_ms(nantrans=true); view=:transition))
         end
 
-        @testset "GARCH-SVAR variance / shocks" begin
+        @testset "GARCH-SVAR volatility / shocks" begin
             g = _laneD_garch()
-            pv = plot_result(g; view=:variance)
+            pv = plot_result(g; view=:volatility)
             check_plot(pv); assert_all_json_valid(pv)
             @test series_names(pv.html) == ["Shock 1", "Shock 2"]
             @test occursin("Conditional Variances", pv.html)
             ps = plot_result(g; view=:shocks)
             check_plot(ps)
             @test_throws ArgumentError plot_result(g; view=:bogus)
-            assert_nan_becomes_null(plot_result(_laneD_garch(nanvar=true); view=:variance))
+            assert_nan_becomes_null(plot_result(_laneD_garch(nanvar=true); view=:volatility))
         end
 
         @testset "SmoothTransition function + threshold vline + γ title" begin
@@ -236,23 +236,23 @@ end
             @test occursin("Showing 2 of 4 variables", p.html)  # cap note visible
         end
 
-        @testset "KalmanSmoother states + band + required varnames" begin
+        @testset "KalmanSmoother states + band + required var_labels" begin
             ks = _laneD_ks(ns=2, Tn=6)
-            p = plot_result(ks; varnames=["a", "b"])
+            p = plot_result(ks; var_labels=["a", "b"])
             check_plot(p); assert_all_json_valid(p)
             @test length(panel_titles(p.html)) == 2
             @test occursin("Smoothed States", p.html)
             @test occursin("\"lo_key\":\"lo\"", p.html)          # ±1.96 s.e. band
             # observed overlay
-            po = plot_result(ks; varnames=["a", "b"], data=randn(Xoshiro(1), 6, 2))
+            po = plot_result(ks; var_labels=["a", "b"], data=randn(Xoshiro(1), 6, 2))
             @test occursin("Observed", po.html)
             # required + validated kwargs
-            @test_throws ArgumentError plot_result(ks)                       # missing varnames
-            @test_throws ArgumentError plot_result(ks; varnames=["a"])       # wrong length
-            @test_throws ArgumentError plot_result(ks; varnames=["a", "b"], data=randn(3, 3))
+            @test_throws ArgumentError plot_result(ks)                       # missing var_labels
+            @test_throws ArgumentError plot_result(ks; var_labels=["a"])     # wrong length
+            @test_throws ArgumentError plot_result(ks; var_labels=["a", "b"], data=randn(3, 3))
             # var selection
-            @test length(panel_titles(plot_result(ks; varnames=["a", "b"], var="b").html)) == 1
-            assert_nan_becomes_null(plot_result(_laneD_ks(nancov=true); varnames=["a", "b"]))
+            @test length(panel_titles(plot_result(ks; var_labels=["a", "b"], var="b").html)) == 1
+            assert_nan_becomes_null(plot_result(_laneD_ks(nancov=true); var_labels=["a", "b"]))
         end
 
         @testset "DSGEEstimation parameter coef plot + J-test note" begin

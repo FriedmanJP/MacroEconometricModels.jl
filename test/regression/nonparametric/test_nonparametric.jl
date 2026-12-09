@@ -181,7 +181,7 @@ _yr() = sin.((1:50) ./ 10) .+ 0.2 .* sin.(11 .* (1:50))
         @test occursin("circle", p2.html)
         @test occursin("path", p2.html)
         # band toggle
-        p2nb = plot_result(estimate_kernel_reg(yr, xr; method=:ll, bw=0.4); bands=false)
+        p2nb = plot_result(estimate_kernel_reg(yr, xr; method=:ll, bw=0.4); show_bands=false)
         @test p2nb isa MacroEconometricModels.PlotOutput
     end
 end

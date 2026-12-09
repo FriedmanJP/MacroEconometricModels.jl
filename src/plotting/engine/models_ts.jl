@@ -108,23 +108,23 @@ end
 # =============================================================================
 
 """
-    plot_result(m::ARCHModel; view=:default, title="", save_path=nothing)
+    plot_result(m::ARCHModel; view=:volatility, title="", save_path=nothing)
 
 Plot ARCH model diagnostics.
 
-- `view=:default` — returns, conditional volatility, standardized residuals (3 panels).
+- `view=:volatility` (default) — returns, conditional volatility, standardized residuals (3 panels).
 - `view=:diagnostics` — the shared four-panel residual diagnostics on the standardized
   residuals (PLT-24).
 """
-function plot_result(m::ARCHModel{T}; view::Symbol=:default,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
-    if view === :default
+function plot_result(m::ARCHModel{T}; view::Symbol=:volatility,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    if view === :volatility
         return _plot_volatility_diagnostics(m.y, m.conditional_variance, "ARCH($(m.q))";
                                             title=title, save_path=save_path)
     elseif view === :diagnostics
         return _vol_diag_plot(m, "ARCH($(m.q))"; title=title, save_path=save_path)
     end
-    throw(ArgumentError("unknown view :$view for ARCHModel — use :default or :diagnostics"))
+    throw(ArgumentError("unknown view :$view for ARCHModel — use :volatility or :diagnostics"))
 end
 
 # =============================================================================
@@ -132,17 +132,17 @@ end
 # =============================================================================
 
 """
-    plot_result(m::GARCHModel; view=:default, title="", save_path=nothing)
+    plot_result(m::GARCHModel; view=:volatility, title="", save_path=nothing)
 
 Plot GARCH model diagnostics.
 
-- `view=:default` — returns, conditional volatility, standardized residuals.
+- `view=:volatility` (default) — returns, conditional volatility, standardized residuals.
 - `view=:diagnostics` — four-panel standardized-residual diagnostics (PLT-24).
 - `view=:news_impact` — the news-impact curve σ²ₜ(εₜ₋₁) with a vline at ε=0 (PLT-37).
 """
-function plot_result(m::GARCHModel{T}; view::Symbol=:default,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
-    if view === :default
+function plot_result(m::GARCHModel{T}; view::Symbol=:volatility,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    if view === :volatility
         return _plot_volatility_diagnostics(m.y, m.conditional_variance, "GARCH($(m.p),$(m.q))";
                                             title=title, save_path=save_path)
     elseif view === :diagnostics
@@ -150,7 +150,7 @@ function plot_result(m::GARCHModel{T}; view::Symbol=:default,
     elseif view === :news_impact
         return _news_impact_plot(m, "GARCH($(m.p),$(m.q))"; title=title, save_path=save_path)
     end
-    throw(ArgumentError("unknown view :$view for GARCHModel — use :default, :diagnostics, or :news_impact"))
+    throw(ArgumentError("unknown view :$view for GARCHModel — use :volatility, :diagnostics, or :news_impact"))
 end
 
 # =============================================================================
@@ -158,15 +158,15 @@ end
 # =============================================================================
 
 """
-    plot_result(m::EGARCHModel; view=:default, title="", save_path=nothing)
+    plot_result(m::EGARCHModel; view=:volatility, title="", save_path=nothing)
 
-Plot EGARCH model diagnostics. `view` ∈ (`:default`, `:diagnostics`, `:news_impact`) —
+Plot EGARCH model diagnostics. `view` ∈ (`:volatility`, `:diagnostics`, `:news_impact`) —
 the asymmetric news-impact curve (steeper negative-shock branch) is drawn by
 `view=:news_impact` (PLT-24/PLT-37).
 """
-function plot_result(m::EGARCHModel{T}; view::Symbol=:default,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
-    if view === :default
+function plot_result(m::EGARCHModel{T}; view::Symbol=:volatility,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    if view === :volatility
         return _plot_volatility_diagnostics(m.y, m.conditional_variance, "EGARCH($(m.p),$(m.q))";
                                             title=title, save_path=save_path)
     elseif view === :diagnostics
@@ -174,7 +174,7 @@ function plot_result(m::EGARCHModel{T}; view::Symbol=:default,
     elseif view === :news_impact
         return _news_impact_plot(m, "EGARCH($(m.p),$(m.q))"; title=title, save_path=save_path)
     end
-    throw(ArgumentError("unknown view :$view for EGARCHModel — use :default, :diagnostics, or :news_impact"))
+    throw(ArgumentError("unknown view :$view for EGARCHModel — use :volatility, :diagnostics, or :news_impact"))
 end
 
 # =============================================================================
@@ -182,14 +182,14 @@ end
 # =============================================================================
 
 """
-    plot_result(m::GJRGARCHModel; view=:default, title="", save_path=nothing)
+    plot_result(m::GJRGARCHModel; view=:volatility, title="", save_path=nothing)
 
-Plot GJR-GARCH model diagnostics. `view` ∈ (`:default`, `:diagnostics`, `:news_impact`)
+Plot GJR-GARCH model diagnostics. `view` ∈ (`:volatility`, `:diagnostics`, `:news_impact`)
 — the leverage asymmetry is visible in `view=:news_impact` (PLT-24/PLT-37).
 """
-function plot_result(m::GJRGARCHModel{T}; view::Symbol=:default,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
-    if view === :default
+function plot_result(m::GJRGARCHModel{T}; view::Symbol=:volatility,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    if view === :volatility
         return _plot_volatility_diagnostics(m.y, m.conditional_variance, "GJR-GARCH($(m.p),$(m.q))";
                                             title=title, save_path=save_path)
     elseif view === :diagnostics
@@ -197,7 +197,7 @@ function plot_result(m::GJRGARCHModel{T}; view::Symbol=:default,
     elseif view === :news_impact
         return _news_impact_plot(m, "GJR-GARCH($(m.p),$(m.q))"; title=title, save_path=save_path)
     end
-    throw(ArgumentError("unknown view :$view for GJRGARCHModel — use :default, :diagnostics, or :news_impact"))
+    throw(ArgumentError("unknown view :$view for GJRGARCHModel — use :volatility, :diagnostics, or :news_impact"))
 end
 
 # =============================================================================
@@ -205,35 +205,35 @@ end
 # =============================================================================
 
 """
-    plot_result(m::FIGARCHModel; view=:default, title="", save_path=nothing)
+    plot_result(m::FIGARCHModel; view=:volatility, title="", save_path=nothing)
 
-Plot FIGARCH conditional-volatility diagnostics. `view` ∈ (`:default`, `:diagnostics`).
+Plot FIGARCH conditional-volatility diagnostics. `view` ∈ (`:volatility`, `:diagnostics`).
 """
-function plot_result(m::FIGARCHModel{T}; view::Symbol=:default,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
-    if view === :default
+function plot_result(m::FIGARCHModel{T}; view::Symbol=:volatility,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    if view === :volatility
         return _plot_volatility_diagnostics(m.y, m.conditional_variance, "FIGARCH($(m.p),d,$(m.q))";
                                             title=title, save_path=save_path)
     elseif view === :diagnostics
         return _vol_diag_plot(m, "FIGARCH($(m.p),d,$(m.q))"; title=title, save_path=save_path)
     end
-    throw(ArgumentError("unknown view :$view for FIGARCHModel — use :default or :diagnostics"))
+    throw(ArgumentError("unknown view :$view for FIGARCHModel — use :volatility or :diagnostics"))
 end
 
 """
-    plot_result(m::FIEGARCHModel; view=:default, title="", save_path=nothing)
+    plot_result(m::FIEGARCHModel; view=:volatility, title="", save_path=nothing)
 
-Plot FIEGARCH conditional-volatility diagnostics. `view` ∈ (`:default`, `:diagnostics`).
+Plot FIEGARCH conditional-volatility diagnostics. `view` ∈ (`:volatility`, `:diagnostics`).
 """
-function plot_result(m::FIEGARCHModel{T}; view::Symbol=:default,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
-    if view === :default
+function plot_result(m::FIEGARCHModel{T}; view::Symbol=:volatility,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    if view === :volatility
         return _plot_volatility_diagnostics(m.y, m.conditional_variance, "FIEGARCH($(m.p),d,$(m.q))";
                                             title=title, save_path=save_path)
     elseif view === :diagnostics
         return _vol_diag_plot(m, "FIEGARCH($(m.p),d,$(m.q))"; title=title, save_path=save_path)
     end
-    throw(ArgumentError("unknown view :$view for FIEGARCHModel — use :default or :diagnostics"))
+    throw(ArgumentError("unknown view :$view for FIEGARCHModel — use :volatility or :diagnostics"))
 end
 
 # =============================================================================
@@ -241,14 +241,14 @@ end
 # =============================================================================
 
 """
-    plot_result(m::IGARCHModel; view=:default, title="", save_path=nothing)
+    plot_result(m::IGARCHModel; view=:volatility, title="", save_path=nothing)
 
-Plot IGARCH conditional-volatility diagnostics. `view` ∈ (`:default`, `:diagnostics`,
+Plot IGARCH conditional-volatility diagnostics. `view` ∈ (`:volatility`, `:diagnostics`,
 `:news_impact`) (PLT-24/PLT-37).
 """
-function plot_result(m::IGARCHModel{T}; view::Symbol=:default,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
-    if view === :default
+function plot_result(m::IGARCHModel{T}; view::Symbol=:volatility,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    if view === :volatility
         return _plot_volatility_diagnostics(m.y, m.conditional_variance, "IGARCH($(m.p),$(m.q))";
                                             title=title, save_path=save_path)
     elseif view === :diagnostics
@@ -256,19 +256,19 @@ function plot_result(m::IGARCHModel{T}; view::Symbol=:default,
     elseif view === :news_impact
         return _news_impact_plot(m, "IGARCH($(m.p),$(m.q))"; title=title, save_path=save_path)
     end
-    throw(ArgumentError("unknown view :$view for IGARCHModel — use :default, :diagnostics, or :news_impact"))
+    throw(ArgumentError("unknown view :$view for IGARCHModel — use :volatility, :diagnostics, or :news_impact"))
 end
 
 """
-    plot_result(m::APARCHModel; view=:default, title="", save_path=nothing)
+    plot_result(m::APARCHModel; view=:volatility, title="", save_path=nothing)
 
-Plot APARCH conditional-volatility diagnostics. `view` ∈ (`:default`, `:diagnostics`,
+Plot APARCH conditional-volatility diagnostics. `view` ∈ (`:volatility`, `:diagnostics`,
 `:news_impact`) — the power/asymmetry shape is visible in `view=:news_impact`
 (PLT-24/PLT-37).
 """
-function plot_result(m::APARCHModel{T}; view::Symbol=:default,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
-    if view === :default
+function plot_result(m::APARCHModel{T}; view::Symbol=:volatility,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    if view === :volatility
         return _plot_volatility_diagnostics(m.y, m.conditional_variance, "APARCH($(m.p),$(m.q))";
                                             title=title, save_path=save_path)
     elseif view === :diagnostics
@@ -276,7 +276,7 @@ function plot_result(m::APARCHModel{T}; view::Symbol=:default,
     elseif view === :news_impact
         return _news_impact_plot(m, "APARCH($(m.p),$(m.q))"; title=title, save_path=save_path)
     end
-    throw(ArgumentError("unknown view :$view for APARCHModel — use :default, :diagnostics, or :news_impact"))
+    throw(ArgumentError("unknown view :$view for APARCHModel — use :volatility, :diagnostics, or :news_impact"))
 end
 
 """
@@ -286,15 +286,15 @@ Plot a Component-GARCH(1,1) fit.
 
 - `view=:components` — permanent (`√q`) and transitory (`√max(σ²−q,0)`) volatility
   components over the sample.
-- `view=:default` — the standard 3-panel volatility diagnostic figure.
+- `view=:volatility` — the standard 3-panel volatility diagnostic figure.
 - `view=:diagnostics` — four-panel standardized-residual diagnostics (PLT-24).
 - `view=:news_impact` — the news-impact curve σ²ₜ(εₜ₋₁) (PLT-37).
 """
 function plot_result(m::CGARCHModel{T}; view::Symbol=:components,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :components
         p = _cgarch_components_plot(m, title)
-    elseif view === :default
+    elseif view === :volatility
         return _plot_volatility_diagnostics(m.y, m.conditional_variance, "Component-GARCH(1,1)";
                                              title=title, save_path=save_path)
     elseif view === :diagnostics
@@ -302,7 +302,7 @@ function plot_result(m::CGARCHModel{T}; view::Symbol=:components,
     elseif view === :news_impact
         return _news_impact_plot(m, "Component-GARCH(1,1)"; title=title, save_path=save_path)
     else
-        throw(ArgumentError("unknown view $view — use :components, :default, :diagnostics, or :news_impact"))
+        throw(ArgumentError("unknown view $view — use :components, :volatility, :diagnostics, or :news_impact"))
     end
     save_path !== nothing && save_plot(p, save_path)
     p
@@ -399,17 +399,17 @@ end
 # =============================================================================
 
 """
-    plot_result(m::SVModel; view=:default, title="", save_path=nothing)
+    plot_result(m::SVModel; view=:volatility, title="", save_path=nothing)
 
 Plot SV model diagnostics.
 
-- `view=:default` — returns, posterior volatility with credible band, standardized
+- `view=:volatility` (default) — returns, posterior volatility with credible band, standardized
   residuals (3 panels).
 - `view=:diagnostics` — four-panel residual diagnostics on the already-standardized
   residuals `zₜ = yₜ/√σ̄²ₜ` (PLT-24).
 """
-function plot_result(m::SVModel{T}; view::Symbol=:default,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+function plot_result(m::SVModel{T}; view::Symbol=:volatility,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :diagnostics
         sr = Float64[Float64(m.y[i]) / sqrt(max(Float64(m.volatility_mean[i]), 1e-12))
                      for i in eachindex(m.y)]
@@ -419,8 +419,8 @@ function plot_result(m::SVModel{T}; view::Symbol=:default,
         p = _make_plot(panels; title=title, ncols=2)
         save_path !== nothing && save_plot(p, save_path)
         return p
-    elseif view !== :default
-        throw(ArgumentError("unknown view :$view for SVModel — use :default or :diagnostics"))
+    elseif view !== :volatility
+        throw(ArgumentError("unknown view :$view for SVModel — use :volatility or :diagnostics"))
     end
     data_json = _sv_data_json(m.y, m.volatility_mean, m.volatility_quantiles,
                                m.quantile_levels)
@@ -465,20 +465,20 @@ end
 # =============================================================================
 
 """
-    plot_result(fm::FactorModel; title="", save_path=nothing)
+    plot_result(fm::FactorModel; max_factors=5, max_eigs=10, title="", save_path=nothing)
 
 Plot factor model: scree plot (eigenvalues) + extracted factor series.
 
 Caps (raise to show more; the drawn count appears in the panel title, plotrule C7):
-`max_factors=5` factor series, `max_eig=10` scree eigenvalues.
+`max_factors=5` factor series, `max_eigs=10` scree eigenvalues.
 """
 function plot_result(fm::FactorModel{T};
-                     max_factors::Int=5, max_eig::Int=10,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     max_factors::Int=5, max_eigs::Int=10,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     # Panel 1: Scree plot (eigenvalues as bar chart)
     id1 = _next_plot_id("fm_scree")
     n_e_total = length(fm.eigenvalues)
-    n_eig = min(n_e_total, max_eig)
+    n_eig = min(n_e_total, max_eigs)
     rows1 = Vector{Pair{String,String}}[]
     for i in 1:n_eig
         push!(rows1, ["x" => _json("PC $i"), "eig" => _json(fm.eigenvalues[i])])
@@ -513,20 +513,20 @@ end
 # =============================================================================
 
 """
-    plot_result(fm::DynamicFactorModel; title="", save_path=nothing)
+    plot_result(fm::DynamicFactorModel; max_factors=5, max_eigs=10, title="", save_path=nothing)
 
 Plot dynamic factor model: scree + factor series.
 
 Caps (raise to show more; the drawn count appears in the panel title, plotrule C7):
-`max_factors=5` factor series, `max_eig=10` scree eigenvalues.
+`max_factors=5` factor series, `max_eigs=10` scree eigenvalues.
 """
 function plot_result(fm::DynamicFactorModel{T};
-                     max_factors::Int=5, max_eig::Int=10,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     max_factors::Int=5, max_eigs::Int=10,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     # Panel 1: Scree
     id1 = _next_plot_id("dfm_scree")
     n_e_total = length(fm.eigenvalues)
-    n_eig = min(n_e_total, max_eig)
+    n_eig = min(n_e_total, max_eigs)
     rows1 = Vector{Pair{String,String}}[]
     for i in 1:n_eig
         push!(rows1, ["x" => _json("PC $i"), "eig" => _json(fm.eigenvalues[i])])
@@ -561,68 +561,7 @@ end
 
 # =============================================================================
 # OccBinIRF
-# Convenience constructors for OccBinIRF and OccBinSolution (mock & testing ergonomics)
-function OccBinIRF{T}(linear::AbstractMatrix, piecewise::AbstractMatrix,
-                      regime_history::AbstractVector, varnames::Vector{String},
-                      shock_name::String) where {T<:AbstractFloat}
-    rh = reshape(Int.(regime_history), :, 1)
-    return OccBinIRF{T}(Matrix{T}(linear), Matrix{T}(piecewise), rh,
-                        varnames, shock_name)
-end
-
-function OccBinIRF{T}(linear::AbstractMatrix, piecewise::AbstractMatrix,
-                      regime_history::AbstractVecOrMat,
-                      varnames::Vector{String}) where {T<:AbstractFloat}
-    rh = regime_history isa AbstractVector ?
-        reshape(Int.(regime_history), :, 1) : Matrix{Int}(regime_history)
-    return OccBinIRF{T}(Matrix{T}(linear), Matrix{T}(piecewise), rh,
-                        varnames, "shock")
-end
-
-function OccBinIRF(linear::AbstractMatrix{T}, piecewise::AbstractMatrix{T},
-                   regime_history::AbstractVecOrMat,
-                   varnames::Vector{String}) where {T<:AbstractFloat}
-    return OccBinIRF{T}(linear, piecewise, regime_history, varnames)
-end
-
-function OccBinIRF(linear::AbstractMatrix{T}, piecewise::AbstractMatrix{T},
-                   regime_history::AbstractVector, varnames::Vector{String},
-                   shock_name::String) where {T<:AbstractFloat}
-    return OccBinIRF{T}(linear, piecewise, regime_history, varnames, shock_name)
-end
-
-function OccBinSolution{T}(linear_path::AbstractMatrix, piecewise_path::AbstractMatrix,
-                           regime_history::AbstractVecOrMat,
-                           varnames::Vector{String}) where {T<:AbstractFloat}
-    rh = regime_history isa AbstractVector ?
-        reshape(Int.(regime_history), :, 1) : Matrix{Int}(regime_history)
-    n_vars = length(varnames)
-    syms = Symbol[Symbol(v) for v in varnames]
-    spec = _CompiledSpec{T,_NoAgents}(
-        syms, Symbol[], Symbol[], Dict{Symbol,T}(),
-        n_vars, 0, 0,
-        _NamedEquation[], Function[],
-        0, Int[],
-        syms, _NamedEquation[],
-        n_vars, 0,
-        false, 0, 0, false,
-        nothing, zeros(T, n_vars), varnames,
-        nothing, nothing, nothing, Symbol[],
-        NamedTuple(),
-        nothing, nothing, nothing,
-    )
-    return OccBinSolution{T}(
-        Matrix{T}(linear_path), Matrix{T}(piecewise_path), zeros(T, n_vars),
-        rh, true, 1, spec, varnames,
-        OccBinConstraint{T}[],
-    )
-end
-
-function OccBinSolution(linear_path::AbstractMatrix{T}, piecewise_path::AbstractMatrix{T},
-                        regime_history::AbstractVecOrMat,
-                        varnames::Vector{String}) where {T<:AbstractFloat}
-    return OccBinSolution{T}(linear_path, piecewise_path, regime_history, varnames)
-end
+# =============================================================================
 
 """
     plot_result(oirf::OccBinIRF; var=nothing, ncols=0, title="", save_path=nothing)

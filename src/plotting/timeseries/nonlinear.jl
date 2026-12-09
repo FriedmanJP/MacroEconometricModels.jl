@@ -26,7 +26,7 @@ end
 # =============================================================================
 
 """
-    plot_result(m::ThresholdModel; view=:regimes, title="", save_path=nothing)
+    plot_result(m::ThresholdModel; view=:regimes, lags=0, title="", save_path=nothing)
 
 Visualise a fitted [`ThresholdModel`](@ref).
 
@@ -36,14 +36,14 @@ Visualise a fitted [`ThresholdModel`](@ref).
   reference line marking the SSR-minimising γ̂.
 - `view=:diagnostics`: the shared four-panel residual diagnostics (PLT-24).
 """
-function plot_result(m::ThresholdModel{T}; view::Symbol=:regimes, acf_lags::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+function plot_result(m::ThresholdModel{T}; view::Symbol=:regimes, lags::Int=0,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :regimes
         p = _plot_threshold_regimes(m; title=title)
     elseif view === :ssr
         p = _plot_threshold_ssr(m; title=title)
     elseif view === :diagnostics
-        panels = _nl_diag_panels(m; acf_lags=acf_lags)
+        panels = _nl_diag_panels(m; acf_lags=lags)
         isempty(title) && (title = "Threshold Model Residual Diagnostics")
         p = _make_plot(panels; title=title, ncols=2)
     else
@@ -110,7 +110,7 @@ end
 # =============================================================================
 
 """
-    plot_result(m::STARModel; view=:transition, title="", save_path=nothing)
+    plot_result(m::STARModel; view=:transition, lags=0, title="", save_path=nothing)
 
 Visualise a fitted [`STARModel`](@ref).
 
@@ -120,14 +120,14 @@ Visualise a fitted [`STARModel`](@ref).
 - `view=:weights`: the transition weight `G` over the sample in time order.
 - `view=:diagnostics`: the shared four-panel residual diagnostics (PLT-24).
 """
-function plot_result(m::STARModel{T}; view::Symbol=:transition, acf_lags::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+function plot_result(m::STARModel{T}; view::Symbol=:transition, lags::Int=0,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :transition
         p = _plot_star_transition(m; title=title)
     elseif view === :weights
         p = _plot_star_weights(m; title=title)
     elseif view === :diagnostics
-        panels = _nl_diag_panels(m; acf_lags=acf_lags)
+        panels = _nl_diag_panels(m; acf_lags=lags)
         isempty(title) && (title = "STAR Model Residual Diagnostics")
         p = _make_plot(panels; title=title, ncols=2)
     else
@@ -178,7 +178,7 @@ end
 # =============================================================================
 
 """
-    plot_result(m::MSModel; view=:probabilities, title="", save_path=nothing)
+    plot_result(m::MSModel; view=:probabilities, lags=0, title="", save_path=nothing)
 
 Visualise a fitted [`MSModel`](@ref) (Markov-switching regression / MS-AR).
 
@@ -188,14 +188,14 @@ Visualise a fitted [`MSModel`](@ref) (Markov-switching regression / MS-AR).
 - `view=:filtered`: the same but for the filtered probabilities `Pr(sₜ=k | ℱₜ)`.
 - `view=:diagnostics`: the shared four-panel residual diagnostics (PLT-24).
 """
-function plot_result(m::MSModel{T}; view::Symbol=:probabilities, acf_lags::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+function plot_result(m::MSModel{T}; view::Symbol=:probabilities, lags::Int=0,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :probabilities
         p = _plot_ms_probs(m, m.smoothed_prob, "Smoothed"; title=title)
     elseif view === :filtered
         p = _plot_ms_probs(m, m.filtered_prob, "Filtered"; title=title)
     elseif view === :diagnostics
-        panels = _nl_diag_panels(m; acf_lags=acf_lags)
+        panels = _nl_diag_panels(m; acf_lags=lags)
         isempty(title) && (title = "Markov-Switching Residual Diagnostics")
         p = _make_plot(panels; title=title, ncols=2)
     else

@@ -783,7 +783,7 @@ uniform across result types.
 | ordered `marginal_effects` NamedTuple | `variable, category, estimate, std_error, ...` |
 | `QuantileImpulseResponse` | `horizon, variable, shock, tau, value, lower, upper` |
 | `QuantileFactorModel` / `QuantileFactorGrid` | `(tau), variable, factor, loading, std_error, pseudo_r2` |
-| `GrowthAtRiskResult` | `period, tau, fitted_quantile, gar, expected_shortfall, actual` |
+| `GrowthAtRiskResult` | `time, tau, fitted_quantile, gar, expected_shortfall, actual` |
 | `QuantileFAVAR` / `VBQuantileFAVARPosterior` | `tau, variable, component, estimate` |
 | `FHLZModel` / `CointegratedGDFM` | `horizon, variable, shock, value` |
 | `BandPassGDFMResult` / `TimeVaryingGDFM` | `time, variable/factor, ...` |
@@ -791,7 +791,8 @@ uniform across result types.
 | `DSGEVARIRFAudit` / `ShockRecoverabilityResult` | `horizon/lead, variable/shock, ...` |
 | `DynamicRISolution` / `RIDiscreteChoiceSolution` | `period/state, ..., value` |
 
-Horizons are 1-based (matching [`table`](@ref)). `lower`/`upper` are `missing` when the
+IRF horizons are 0-based (`0:H-1`); forecast and FEVD horizons are 1-based (`1:H`);
+time-indexed tables use column name `:time`. `lower`/`upper` are `missing` when the
 result carries no uncertainty bands (`ci_type == :none` / `ci_method == :none`). The
 result is a `DataFrame`, so it round-trips directly to CSV via [`write_csv`](@ref) or to
 any Tables.jl sink.
@@ -816,7 +817,7 @@ function long_table(irf::ImpulseResponse)
     lower = Union{Missing,Float64}[]
     upper = Union{Missing,Float64}[]
     for h in 1:H, v in 1:nv, s in 1:ns
-        push!(horizon, h)
+        push!(horizon, h - 1)
         push!(variable, irf.variables[v])
         push!(shock, irf.shocks[s])
         push!(value, irf.values[h, v, s])
@@ -838,7 +839,7 @@ function long_table(irf::BayesianImpulseResponse)
     lower = Union{Missing,Float64}[]
     upper = Union{Missing,Float64}[]
     for h in 1:H, v in 1:nv, s in 1:ns
-        push!(horizon, h)
+        push!(horizon, h - 1)
         push!(variable, irf.variables[v])
         push!(shock, irf.shocks[s])
         push!(value, irf.point_estimate[h, v, s])
@@ -1051,7 +1052,7 @@ function long_table(irf::QuantileImpulseResponse)
     horizon = Int[]; variable = String[]; shock = String[]; tau = Float64[]
     value = Float64[]; lower = Union{Missing,Float64}[]; upper = Union{Missing,Float64}[]
     for h in 1:H, v in 1:nv, s in 1:ns
-        push!(horizon, h); push!(variable, vn[v]); push!(shock, sn[s])
+        push!(horizon, h - 1); push!(variable, vn[v]); push!(shock, sn[s])
         push!(tau, Float64(irf.tau_profile[min(h, end)]))
         push!(value, Float64(irf.values[h, v, s]))
         push!(lower, has_ci ? Float64(irf.ci_lower[h, v, s]) : missing)
@@ -1079,16 +1080,16 @@ end
 function long_table(g::GrowthAtRiskResult)
     Teff, nq = size(g.fitted_quantiles)
     act = length(g.actual_target) == Teff ? g.actual_target : fill(NaN, Teff)
-    period = Int[]; tau = Float64[]; fitted_quantile = Float64[]
+    time = Int[]; tau = Float64[]; fitted_quantile = Float64[]
     gar = Float64[]; expected_shortfall = Float64[]; actual = Float64[]
     for q in 1:nq, t in 1:Teff
-        push!(period, t); push!(tau, Float64(g.taus[min(q, end)]))
+        push!(time, t); push!(tau, Float64(g.taus[min(q, end)]))
         push!(fitted_quantile, Float64(g.fitted_quantiles[t, q]))
         push!(gar, Float64(g.gar[t]))
         push!(expected_shortfall, Float64(g.expected_shortfall[t]))
         push!(actual, Float64(act[t]))
     end
-    return DataFrame(; period, tau, fitted_quantile, gar, expected_shortfall, actual)
+    return DataFrame(; time, tau, fitted_quantile, gar, expected_shortfall, actual)
 end
 
 function long_table(m::QuantileFAVAR)
@@ -1202,6 +1203,9 @@ _tabular(x::DSGEVARIRFAudit) = long_table(x)
 _tabular(x::ShockRecoverabilityResult) = long_table(x)
 _tabular(x::DynamicRISolution) = long_table(x)
 _tabular(x::RIDiscreteChoiceSolution) = long_table(x)
+_tabular(x::QuantileFAVAR) = long_table(x)
+_tabular(x::VBQuantileFAVARPosterior) = long_table(x)
+_tabular(x::StructuralLP) = long_table(x)
 
 _csv_cell(::Missing) = ""
 _csv_cell(::Nothing) = ""

@@ -14,27 +14,27 @@ plot_result methods for penalized regression (`PenalizedRegModel`): coefficient 
 # =============================================================================
 
 """
-    plot_result(m::PenalizedRegModel{T}; view=:path, title="", save_path=nothing, log_scale=true)
+    plot_result(m::PenalizedRegModel{T}; view=:paths, title="", save_path=nothing, log_scale=true)
 
 Visualize a penalized-regression fit.
 
-- `view=:path` — each regressor's natural-scale coefficient as a function of `log λ` (default;
-  `log_scale=false` for linear `λ`), with a dashed vertical marker at the selected `λ`
-  (the classic `glmnet` regularization path).
+- `view=:paths` (default) — each regressor's natural-scale coefficient as a function of `log λ`
+  (default; `log_scale=false` for linear `λ`), with a dashed vertical marker at the selected `λ`
+  (the classic regularization path).
 - `view=:cv` — the cross-validation mean-squared-error curve vs `log λ` (default;
   `log_scale=false` for linear `λ`), with dashed markers at `λ_min` and the 1-SE-rule `λ`
   (requires a CV-selected model).
 """
 function plot_result(m::PenalizedRegModel{T};
-                     view::Symbol=:path, title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     view::Symbol=:paths, title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      log_scale::Bool=true) where {T}
-    if view == :path
+    if view == :paths
         p = _plot_penalized_path(m; title=title, log_scale=log_scale)
     elseif view == :cv
         p = _plot_penalized_cv(m; title=title, log_scale=log_scale)
     else
-        throw(ArgumentError("view must be :path or :cv; got :$view"))
+        throw(ArgumentError("view must be :paths or :cv; got :$view"))
     end
     save_path !== nothing && save_plot(p, save_path)
     p

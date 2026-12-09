@@ -253,15 +253,17 @@ end
 # =============================================================================
 
 """
-    plot_result(slp::StructuralLP; kwargs...)
+    plot_result(slp::StructuralLP; title="", save_path=nothing, kwargs...)
 
-Plot structural LP impulse responses (delegates to ImpulseResponse plot).
+Plot structural LP impulse responses (delegates to `ImpulseResponse` plot).
 """
-function plot_result(slp::StructuralLP{T}; title::String="", kwargs...) where {T}
+function plot_result(slp::StructuralLP{T}; title::String="",
+                     save_path::Union{AbstractString,Nothing}=nothing,
+                     kwargs...) where {T}
     if isempty(title)
         title = "Structural LP IRF ($(slp.method))"
     end
-    return plot_result(slp.irf; title=title, kwargs...)
+    return plot_result(slp.irf; title=title, save_path=save_path, kwargs...)
 end
 
 # =============================================================================

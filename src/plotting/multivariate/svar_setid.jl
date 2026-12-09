@@ -98,28 +98,28 @@ end
 
 Draw the sign-/zero-restriction identified set. `view=:default` is the pointwise
 quantile fan (median line + nested envelope). `view=:joint` is the Inoue–Kilian
-joint band around the median-target IRF at credibility `level` (default 0.68;
-legend/title say e.g. "68% joint", not a pointwise 16–84% fan).
+joint band around the median-target IRF at credibility `conf_level` (default `0.68`,
+`DEFAULT_CI_MACRO`; legend/title say e.g. "68% joint", not a pointwise 16–84% fan).
 `view=:median_target` is the Fry–Pagan median-target rotation as a single line
-(no band). `var`/`shock` select one response/shock by `Int` or name; the
+(no band). `var`/`shock` select one response/shock by `Int`, `Symbol`, or name; the
 accepted-draw count is in the title (C7).
 """
 function plot_result(s::SignIdentifiedSet{T};
-                     var::Union{Int,String,AbstractVector,Nothing}=nothing,
-                     shock::Union{Int,String,AbstractVector,Nothing}=nothing,
+                     var::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
+                     shock::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
                      quantiles::AbstractVector{Float64}=[0.16, 0.5, 0.84],
                      share_y::Symbol=:row, ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing,
-                     view::Symbol=:default,
-                     level::Real=0.68) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing,
+                     view::Symbol=:fan,
+                     conf_level::Real=DEFAULT_CI_MACRO) where {T}
     view === :joint && return _plot_signset_joint(s; var=var, shock=shock, share_y=share_y, ncols=ncols,
                                                   title=title, save_path=save_path,
-                                                  level=level)
+                                                  conf_level=conf_level)
     view === :median_target && return _plot_signset_median_target(s; var=var, shock=shock,
                                                                   share_y=share_y, ncols=ncols, title=title,
                                                                   save_path=save_path)
-    view === :default || throw(ArgumentError(
-        "view must be :default, :joint, or :median_target; got :$view"))
+    view === :fan || throw(ArgumentError(
+        "view must be :fan, :joint, or :median_target; got :$view"))
     n_draws, horizon, n_vars, n_shocks = size(s.irf_draws)
     vars_to_plot = if var === nothing
         collect(1:n_vars)
@@ -183,7 +183,8 @@ end
 function _plot_signset_joint(s::SignIdentifiedSet{T};
                              var=nothing, shock=nothing, share_y::Symbol=:row, ncols::Int=0,
                              title::String="", save_path=nothing,
-                             level::Real=0.68) where {T}
+                             conf_level::Real=DEFAULT_CI_MACRO) where {T}
+    lv = _validate_conf_level(conf_level)
     _, horizon, n_vars, n_shocks = size(s.irf_draws)
     vars_to_plot = if var === nothing
         collect(1:n_vars)
@@ -199,9 +200,9 @@ function _plot_signset_joint(s::SignIdentifiedSet{T};
     else
         [_resolve_var(shock, s.shocks)]
     end
-    lo, hi = joint_band(s; conf_level=level)
+    lo, hi = joint_band(s; conf_level=lv)
     mt = median_target(s)
-    pct = round(Int, level * 100)
+    pct = round(Int, lv * 100)
     band_label = "$(pct)% joint"
     col_levels = [0.0, 1.0]
     if ncols <= 0
@@ -308,22 +309,21 @@ end
 
 """
     plot_result(r::AriasSVARResult; var=nothing, shock=nothing,
-                quantiles=[0.16, 0.5, 0.84], variables=nothing, shocks=nothing,
+                quantiles=[0.16, 0.5, 0.84], var_labels=nothing, shock_labels=nothing,
                 ncols=0, title="", save_path=nothing)
 
 Draw the Arias–Rubio-Ramírez–Waggoner (2018) identified set as a quantile fan per
 (response ← shock), built from the existing **weighted** helpers `irf_percentiles`
 (bands) and `irf_mean` (central line) — no quantile logic is re-implemented here (A5).
-The result carries no names, so `Var i`/`Shock j` are synthesized from
-`r.restrictions`; pass `variables=`/`shocks=` to override. `var`/`shock` select one
-response/shock by `Int` or (resolved) name; the draw count is in the title (C7).
+Pass `var_labels=`/`shock_labels=` to override stored labels. `var`/`shock` select one
+response/shock by `Int`, `Symbol`, or name; the draw count is in the title (C7).
 """
 function plot_result(r::BayesianSetIdentifiedSVAR{T};
-                     var::Union{Int,String,AbstractVector,Nothing}=nothing,
-                     shock::Union{Int,String,AbstractVector,Nothing}=nothing,
+                     var::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
+                     shock::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
                      quantiles::AbstractVector{Float64}=[0.16, 0.5, 0.84],
                      share_y::Symbol=:row, ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     t = isempty(title) ? "Bayesian Set-Identified IRF" : title
     return plot_result(irf(r; quantiles=quantiles); var=var, shock=shock,
                        share_y=share_y, ncols=ncols, title=t, save_path=save_path)
@@ -331,6 +331,7 @@ end
 
 """
     plot_result(r::RobustBayesResult; var=nothing, shock=nothing,
+                var_labels=nothing, shock_labels=nothing,
                 share_y=:row, ncols=0, title="", save_path=nothing)
 
 Giacomini–Kitagawa robust band versus the Haar single-prior comparison band
@@ -338,19 +339,19 @@ Giacomini–Kitagawa robust band versus the Haar single-prior comparison band
 set of posterior means as the central line.
 """
 function plot_result(r::RobustBayesResult{T};
-                     var::Union{Int,String,AbstractVector,Nothing}=nothing,
-                     shock::Union{Int,String,AbstractVector,Nothing}=nothing,
-                     variables::Union{Vector{String},Nothing}=nothing,
-                     shocks::Union{Vector{String},Nothing}=nothing,
+                     var::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
+                     shock::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
+                     var_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
+                     shock_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
                      share_y::Symbol=:row, ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     horizon, n_vars, n_shocks = size(r.lower)
-    varnames = variables === nothing ? r.varnames : variables
-    shocknames = shocks === nothing ? r.shock_names : shocks
+    varnames = var_labels === nothing ? r.varnames : String.(var_labels)
+    shocknames = shock_labels === nothing ? r.shock_names : String.(shock_labels)
     length(varnames) == n_vars || throw(ArgumentError(
-        "variables length ($(length(varnames))) must match n_vars ($n_vars)"))
+        "var_labels length ($(length(varnames))) must match n_vars ($n_vars)"))
     length(shocknames) == n_shocks || throw(ArgumentError(
-        "shocks length ($(length(shocknames))) must match n_shocks ($n_shocks)"))
+        "shock_labels length ($(length(shocknames))) must match n_shocks ($n_shocks)"))
 
     vars_to_plot = if var === nothing
         collect(1:n_vars)
@@ -419,20 +420,20 @@ function plot_result(r::RobustBayesResult{T};
 end
 
 function plot_result(r::AriasSVARResult{T};
-                     var::Union{Int,String,AbstractVector,Nothing}=nothing,
-                     shock::Union{Int,String,AbstractVector,Nothing}=nothing,
+                     var::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
+                     shock::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
                      quantiles::AbstractVector{Float64}=[0.16, 0.5, 0.84],
-                     variables::Union{Vector{String},Nothing}=nothing,
-                     shocks::Union{Vector{String},Nothing}=nothing,
+                     var_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
+                     shock_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
                      share_y::Symbol=:row, ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     n_draws, horizon, n_vars, n_shocks = size(r.irf_draws)
-    varnames = variables === nothing ? r.varnames : variables
-    shocknames = shocks === nothing ? r.shock_names : shocks
+    varnames = var_labels === nothing ? r.varnames : String.(var_labels)
+    shocknames = shock_labels === nothing ? r.shock_names : String.(shock_labels)
     length(varnames) == n_vars || throw(ArgumentError(
-        "variables length ($(length(varnames))) must match n_vars ($n_vars)"))
+        "var_labels length ($(length(varnames))) must match n_vars ($n_vars)"))
     length(shocknames) == n_shocks || throw(ArgumentError(
-        "shocks length ($(length(shocknames))) must match n_shocks ($n_shocks)"))
+        "shock_labels length ($(length(shocknames))) must match n_shocks ($n_shocks)"))
 
     vars_to_plot = if var === nothing
         collect(1:n_vars)
@@ -496,7 +497,7 @@ end
 
 """
     plot_result(r::UhligSVARResult; var=nothing, shock=nothing,
-                variables=nothing, shocks=nothing, share_y=:row, ncols=0, title="", save_path=nothing)
+                var_labels=nothing, shock_labels=nothing, share_y=:row, ncols=0, title="", save_path=nothing)
 
 Draw the Mountford–Uhlig penalty-optimal identification as a single IRF **line** per
 (response ← shock) — this is one rotation, not a set, so **no band** is drawn (scope
@@ -504,19 +505,19 @@ per the result type). Zero reference line, integer horizon ticks (x from 0).
 Convergence is noted in the figure title.
 """
 function plot_result(r::UhligSVARResult{T};
-                     var::Union{Int,String,AbstractVector,Nothing}=nothing,
-                     shock::Union{Int,String,AbstractVector,Nothing}=nothing,
-                     variables::Union{Vector{String},Nothing}=nothing,
-                     shocks::Union{Vector{String},Nothing}=nothing,
+                     var::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
+                     shock::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
+                     var_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
+                     shock_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
                      share_y::Symbol=:row, ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     horizon, n_vars, n_shocks = size(r.irf)
-    varnames = variables === nothing ? r.varnames : variables
-    shocknames = shocks === nothing ? r.shock_names : shocks
+    varnames = var_labels === nothing ? r.varnames : String.(var_labels)
+    shocknames = shock_labels === nothing ? r.shock_names : String.(shock_labels)
     length(varnames) == n_vars || throw(ArgumentError(
-        "variables length ($(length(varnames))) must match n_vars ($n_vars)"))
+        "var_labels length ($(length(varnames))) must match n_vars ($n_vars)"))
     length(shocknames) == n_shocks || throw(ArgumentError(
-        "shocks length ($(length(shocknames))) must match n_shocks ($n_shocks)"))
+        "shock_labels length ($(length(shocknames))) must match n_shocks ($n_shocks)"))
 
     vars_to_plot = if var === nothing
         collect(1:n_vars)

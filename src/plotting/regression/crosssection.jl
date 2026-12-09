@@ -16,7 +16,7 @@ No renderer is defined here (plotrule A1).
 # CrossSectionData
 # =============================================================================
 
-const _CS_VIEWS = (:hist, :density, :scatter, :corr, :pairs, :binscatter)
+const _CS_VIEWS = (:hist, :density, :scatter, :correlations, :pairs, :binscatter)
 
 """
     plot_result(d::CrossSectionData; view=:hist, vars=nothing, ncols=0, title="",
@@ -28,26 +28,26 @@ A distribution is the sensible default (no natural time axis).
 
 - `:hist` (default) / `:density` — one histogram per selected variable; `:density`
   adds a KDE curve. `n_bins=0` auto-selects (Freedman–Diaconis).
-- `:scatter` — a two-variable scatter (`vars=[x, y]`, String or Int); `fit=:ols`
+- `:scatter` — a two-variable scatter (`vars=[x, y]`, String, Symbol, or Int); `fit=:ols`
   overlays the least-squares line, `fit=:none` suppresses it.
-- `:corr` — Pearson correlation heatmap over the selected variables, symmetric
+- `:correlations` — Pearson correlation heatmap over the selected variables, symmetric
   `[-1,1]` diverging scale with a color legend (≤12 variables, capped with a note).
 - `:pairs` — scatter-matrix over ≤6 variables (excess folded with a title note):
   the diagonal is each variable's histogram, off-diagonal cells are pairwise scatters.
 - `:binscatter` — quantile-binned means of `y` on `x` (see the binscatter docstring).
 
-`vars` accepts names or 1-based indices; bad input throws (plotrule C3). `save_path`
+`vars` accepts names, symbols, or 1-based indices; bad input throws (plotrule C3). `save_path`
 writes the HTML and returns the `PlotOutput` (plotrule C8).
 """
 function plot_result(d::CrossSectionData{T};
                      view::Symbol=:hist,
-                     vars::Union{Vector,Nothing}=nothing,
+                     vars::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      fit::Symbol=:ols, n_bins::Int=0,
                      bw::Real=0, n_grid::Int=200,
                      x=nothing, y=nothing,
-                     controls::Union{Vector,Nothing}=nothing) where {T}
+                     controls::Union{AbstractVector,Nothing}=nothing) where {T}
     view in _CS_VIEWS || throw(ArgumentError(
         "view=:$view not supported for CrossSectionData; valid: $(collect(_CS_VIEWS))"))
 
@@ -76,7 +76,7 @@ function plot_result(d::CrossSectionData{T};
         p = _make_plot(panels; title=title, ncols=ncols, note=note, profile=:cross_section)
         save_path !== nothing && save_plot(p, save_path)
         return p
-    elseif view === :corr
+    elseif view === :correlations
         idxs = _resolve_vars(vars, d.varnames)
         panel, _, _ = _corr_panel(d.data, idxs, d.varnames; id_prefix="cs")
         isempty(title) && (title = "Correlation Matrix")

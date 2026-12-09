@@ -202,4 +202,26 @@ end
         """
         @test !isempty(_lint_rendered_plot(PlotOutput(bad_band)))
     end
+
+    @testset "API-06 (#1028) plot_result contract" begin
+        banned_plot_kws = Set([
+            :level, :acf_lags, :max_pts, :max_eig, :shock_index,
+            :variable_names, :varnames, :n_periods, :max_bins, :qs,
+            :ci, :H, :h, :mode, :type, :bins,
+        ])
+        bad_kw = String[]
+        missing_core = String[]
+        for m in methods(plot_result)
+            kws = Set(Symbol(replace(string(k), "..." => "")) for k in Base.kwarg_decl(m))
+            for b in banned_plot_kws
+                b in kws && push!(bad_kw, "$(m.file):$(m.line) -> :$b")
+            end
+            if !(:kwargs in kws)
+                (:title in kws && :save_path in kws) ||
+                    push!(missing_core, "$(m.file):$(m.line) missing title/save_path: $(sort(collect(kws)))")
+            end
+        end
+        @test isempty(bad_kw)
+        @test isempty(missing_core)
+    end
 end

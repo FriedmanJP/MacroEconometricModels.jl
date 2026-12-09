@@ -35,21 +35,21 @@ end
 # =============================================================================
 
 """
-    plot_result(m::VARModel; view=:diagnostics, eq=nothing, acf_lags=0, title="", save_path=nothing)
+    plot_result(m::VARModel; view=:diagnostics, eq=nothing, lags=0, title="", save_path=nothing)
 
 Four-panel residual diagnostics for one equation of a VAR (PLT-24): residual-vs-fitted,
 residual histogram + fitted normal, Normal Q-Q, and residual ACF. `eq` selects the
-equation by index or name (`nothing` ⇒ the first, with the count surfaced in a note, C7).
+equation by index, `Symbol`, or name (`nothing` ⇒ the first, with the count surfaced in a note, C7).
 """
 function plot_result(m::VARModel{T}; view::Symbol=:diagnostics,
-                     eq::Union{Int,String,Nothing}=nothing, acf_lags::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     eq::Union{Int,String,Symbol,Nothing}=nothing, lags::Int=0,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view === :diagnostics ||
         throw(ArgumentError("Unknown view :$view for VARModel; use :diagnostics."))
     n = length(m.varnames)
     eqi = _resolve_var(eq, m.varnames, 1)
     resid, fitted = _var_resid_fitted(m.Y, m.U, eqi)
-    panels = _residual_diagnostics_panels(resid, fitted; varname=m.varnames[eqi], acf_lags=acf_lags)
+    panels = _residual_diagnostics_panels(resid, fitted; varname=m.varnames[eqi], acf_lags=lags)
     note = eq === nothing ? _cap_note("equations", 1, n, "eq") : ""
     isempty(title) && (title = "VAR Residual Diagnostics — $(m.varnames[eqi])")
     p = _make_plot(panels; title=title, ncols=2, note=note)
@@ -62,20 +62,20 @@ end
 # =============================================================================
 
 """
-    plot_result(m::VECMModel; view=:diagnostics, eq=nothing, acf_lags=0, title="", save_path=nothing)
+    plot_result(m::VECMModel; view=:diagnostics, eq=nothing, lags=0, title="", save_path=nothing)
 
 Four-panel residual diagnostics for one equation of a VECM (PLT-24). `eq` selects the
-equation by index or name (`nothing` ⇒ the first, with the count surfaced in a note, C7).
+equation by index, `Symbol`, or name (`nothing` ⇒ the first, with the count surfaced in a note, C7).
 """
 function plot_result(m::VECMModel{T}; view::Symbol=:diagnostics,
-                     eq::Union{Int,String,Nothing}=nothing, acf_lags::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     eq::Union{Int,String,Symbol,Nothing}=nothing, lags::Int=0,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view === :diagnostics ||
         throw(ArgumentError("Unknown view :$view for VECMModel; use :diagnostics."))
     n = length(m.varnames)
     eqi = _resolve_var(eq, m.varnames, 1)
     resid, fitted = _var_resid_fitted(m.Y, m.U, eqi)
-    panels = _residual_diagnostics_panels(resid, fitted; varname=m.varnames[eqi], acf_lags=acf_lags)
+    panels = _residual_diagnostics_panels(resid, fitted; varname=m.varnames[eqi], acf_lags=lags)
     note = eq === nothing ? _cap_note("equations", 1, n, "eq") : ""
     isempty(title) && (title = "VECM Residual Diagnostics — $(m.varnames[eqi])")
     p = _make_plot(panels; title=title, ncols=2, note=note)

@@ -14,7 +14,7 @@ ProbitModel, MarginalEffects.
 # =============================================================================
 
 """
-    plot_result(m::RegModel{T}; view=:diagnostics, acf_lags=0, title="", save_path=nothing)
+    plot_result(m::RegModel{T}; view=:diagnostics, lags=0, title="", save_path=nothing)
 
 Plot OLS/WLS/IV regression residual diagnostics as the shared four-panel figure
 (PLT-24): residual-vs-fitted scatter, residual histogram + fitted-normal overlay,
@@ -22,13 +22,13 @@ Normal Q-Q (with an A4 45° `line_overlays_json` reference line — no scale-clo
 the residual ACF. All panels come from the single `_residual_diagnostics_panels`
 converter reused across every `residuals`-bearing family (A6).
 """
-function plot_result(m::RegModel{T}; view::Symbol=:diagnostics, acf_lags::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+function plot_result(m::RegModel{T}; view::Symbol=:diagnostics, lags::Int=0,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view === :diagnostics ||
         throw(ArgumentError("Unknown view :$view for RegModel; use :diagnostics."))
     resid = Float64[Float64(v) for v in m.residuals]
     fitted = Float64[Float64(v) for v in m.fitted]
-    panels = _residual_diagnostics_panels(resid, fitted; acf_lags=acf_lags)
+    panels = _residual_diagnostics_panels(resid, fitted; acf_lags=lags)
 
     if isempty(title)
         method_str = m.method == :ols ? "OLS" : m.method == :wls ? "WLS" : "IV/2SLS"
@@ -114,26 +114,26 @@ end
 # =============================================================================
 
 """
-    plot_result(m::LogitModel{T}; view=:default, title="", save_path=nothing, threshold=0.5, thresholds=nothing)
+    plot_result(m::LogitModel{T}; view=:probabilities, title="", save_path=nothing, threshold=0.5, thresholds=nothing)
 
 Plot logit model diagnostics.
 
 # Views
-- `:default` — sorted predicted probabilities by outcome + distribution by group
+- `:probabilities` — sorted predicted probabilities by outcome + distribution by group
 - `:classification` — confusion-style counts at `threshold` (default 0.5) and accuracy / sensitivity /
   specificity vs classification threshold (`thresholds` grid, default `range(0.05, 0.95; length=19)`)
 """
 function plot_result(m::LogitModel{T};
-                     view::Symbol=:default,
-                     title::String="", save_path::Union{String,Nothing}=nothing,
+                     view::Symbol=:probabilities,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing,
                      threshold::Real=0.5, thresholds=nothing) where {T}
     if view === :classification
         return _plot_binary_classification(m.y, m.fitted, "Logit"; title=title, save_path=save_path,
                                            threshold=threshold, thresholds=thresholds)
-    elseif view === :default
+    elseif view === :probabilities
         return _plot_binary_choice(m.y, m.fitted, "Logit"; title=title, save_path=save_path)
     else
-        throw(ArgumentError("Unknown view :$view for LogitModel; use :default or :classification"))
+        throw(ArgumentError("Unknown view :$view for LogitModel; use :probabilities or :classification"))
     end
 end
 
@@ -142,21 +142,21 @@ end
 # =============================================================================
 
 """
-    plot_result(m::ProbitModel{T}; view=:default, title="", save_path=nothing, threshold=0.5, thresholds=nothing)
+    plot_result(m::ProbitModel{T}; view=:probabilities, title="", save_path=nothing, threshold=0.5, thresholds=nothing)
 
 Plot probit model diagnostics. Same views as [`plot_result(::LogitModel)`](@ref).
 """
 function plot_result(m::ProbitModel{T};
-                     view::Symbol=:default,
-                     title::String="", save_path::Union{String,Nothing}=nothing,
+                     view::Symbol=:probabilities,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing,
                      threshold::Real=0.5, thresholds=nothing) where {T}
     if view === :classification
         return _plot_binary_classification(m.y, m.fitted, "Probit"; title=title, save_path=save_path,
                                            threshold=threshold, thresholds=thresholds)
-    elseif view === :default
+    elseif view === :probabilities
         return _plot_binary_choice(m.y, m.fitted, "Probit"; title=title, save_path=save_path)
     else
-        throw(ArgumentError("Unknown view :$view for ProbitModel; use :default or :classification"))
+        throw(ArgumentError("Unknown view :$view for ProbitModel; use :probabilities or :classification"))
     end
 end
 
@@ -475,15 +475,16 @@ kernel, polynomial order, and both-side sample sizes are stated in the panel
 subtitle (first-stage estimate appended for fuzzy designs).
 """
 function plot_result(r::RDDResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
-                     conf_level::Real=r.level) where {T}
-    z = _conf_z(conf_level)
+                     save_path::Union{AbstractString,Nothing}=nothing,
+                     conf_level::Union{Real,Nothing}=nothing) where {T}
+    lv = conf_level === nothing ? r.level : _validate_conf_level(conf_level)
+    z = _conf_z(lv)
     panel = _coef_panel("rdd_tau", ["Conventional", "Bias-corrected"],
                         [r.tau_conventional, r.tau_bias_corrected],
                         [r.se_conventional, r.se_robust];
                         z=z, ptitle="Treatment Effect (h=$(_fmt(r.h; digits=3)), " *
                         "b=$(_fmt(r.b; digits=3)), $(r.kernel), " *
-                        "n=$(r.n_left)+$(r.n_right), $(_ci_pct(conf_level))% CI)")
+                        "n=$(r.n_left)+$(r.n_right), $(_ci_pct(lv))% CI)")
     fs = r.first_stage === nothing ? "" : ", first-stage=$(_fmt(r.first_stage; digits=3))"
     ftitle = isempty(title) ?
         "RDD Treatment Effect (cutoff=$(_fmt(r.cutoff; digits=3))$(fs))" : title
@@ -502,8 +503,8 @@ are the comparable quantity. Test name, H₀, degrees of freedom, auxiliary R²,
 and sample size are stated in the subtitle.
 """
 function plot_result(r::RegDiagnosticResult{T}; title::String="",
-                     save_path::Union{String,Nothing}=nothing,
-                     level::Int=5) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing,
+                     alpha::Real=0.05) where {T}
     labels = ["χ²"]
     pvs = [r.pvalue]
     if r.f_pvalue !== nothing
@@ -514,7 +515,7 @@ function plot_result(r::RegDiagnosticResult{T}; title::String="",
     _pvalue_bar_plot("regdiag", labels, pvs, "Regression Diagnostic",
         "$(r.test_name): $(r.h0) (df=$(dfstr), aux-R²=$(_fmt(r.aux_r2; digits=3)), " *
         "n=$(r.n))";
-        title=title, save_path=save_path, level=level)
+        title=title, save_path=save_path, alpha=alpha)
 end
 
 # =============================================================================
@@ -522,16 +523,16 @@ end
 # =============================================================================
 
 """
-    plot_result(r::SelectionResult; view=:path, title="", save_path=nothing)
+    plot_result(r::SelectionResult; view=:paths, title="", save_path=nothing)
 
 Plot automated variable-selection diagnostics ([`SelectionResult`](@ref)):
-- `:path` (default): search criterion value across selection steps (falls back to `:final` if empty).
+- `:paths` (default): search criterion value across selection steps (falls back to `:final` if empty).
 - `:final`: delegates to the selected final `RegModel` plot.
 """
-function plot_result(r::SelectionResult{T}; view::Symbol=:path,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
-    view in (:path, :final) ||
-        throw(ArgumentError("view must be :path or :final, got :$view"))
+function plot_result(r::SelectionResult{T}; view::Symbol=:paths,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    view in (:paths, :final) ||
+        throw(ArgumentError("view must be :paths or :final, got :$view"))
     if view === :final || isempty(r.path)
         ft = isempty(title) ? "Selected Model ($(r.method))" : title
         return plot_result(r.final; title=ft, save_path=save_path)
@@ -557,17 +558,17 @@ function plot_result(r::SelectionResult{T}; view::Symbol=:path,
 end
 
 """
-    plot_result(r::WildClusterBootstrap; bins=30, title="", save_path=nothing)
+    plot_result(r::WildClusterBootstrap; n_bins=30, title="", save_path=nothing)
 
 Plot the wild-cluster bootstrap ``t``-statistic distribution ([`WildClusterBootstrap`](@ref))
 with observed `t_stat` and symmetric level-`r.level` empirical critical cutoffs.
 """
-function plot_result(r::WildClusterBootstrap{T}; bins::Int=30,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
-    bins >= 1 || throw(ArgumentError("bins must be >= 1, got $bins"))
+function plot_result(r::WildClusterBootstrap{T}; n_bins::Int=30,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    n_bins >= 1 || throw(ArgumentError("n_bins must be >= 1, got $n_bins"))
     tvals = Float64[Float64(v) for v in r.t_boot if isfinite(v)]
     isempty(tvals) && (tvals = Float64[Float64(r.t_stat)])
-    bins_json = _histogram_bins(tvals; n_bins=bins, density=false)
+    bins_json = _histogram_bins(tvals; n_bins=n_bins, density=false)
     crit = quantile(abs.(tvals), clamp(Float64(r.level), 0.5, 0.9999))
     refs = "[{\"value\":$(_json(Float64(r.t_stat))),\"axis\":\"x\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"\"}," *
            "{\"value\":$(_json(-crit)),\"axis\":\"x\",\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"5,3\"}," *

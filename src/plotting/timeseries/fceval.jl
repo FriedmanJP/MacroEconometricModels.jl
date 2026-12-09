@@ -338,44 +338,44 @@ function _lp_diag_plot(m, resid_obj, h::Int, resp_names, var, acf_lags, title, s
 end
 
 """
-    plot_result(m::LPModel; view=:irf, var=nothing, h=0, conf_level=DEFAULT_CI_MACRO, ncols=0,
-                title="", save_path=nothing)
+    plot_result(m::LPModel; view=:irf, var=nothing, horizon=0, conf_level=DEFAULT_CI_MACRO,
+                ncols=0, lags=0, title="", save_path=nothing)
 
 Plot a Local Projection. `view=:irf` (default) builds `irf(m)` (default 68% CI) and delegates to the
 `LPImpulseResponse` plot; `view=:diagnostics` draws the four-panel residual figure for
-horizon `h` and response variable `var` (PLT-24).
+horizon `horizon` and response variable `var` (PLT-24).
 """
 function plot_result(m::LPModel{T}; view::Symbol=:irf,
-                     var::Union{Int,String,Nothing}=nothing, h::Int=0,
-                     conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0, acf_lags::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     var::Union{Int,String,Symbol,Nothing}=nothing, horizon::Int=0,
+                     conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0, lags::Int=0,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :irf
         return plot_result(irf(m; conf_level=conf_level); var=var, ncols=ncols,
                            title=title, save_path=save_path)
     elseif view === :diagnostics
         resp_names = String[m.varnames[m.response_vars[j]] for j in 1:length(m.response_vars)]
-        return _lp_diag_plot(m, residuals(m, h), h, resp_names, var, acf_lags, title, save_path)
+        return _lp_diag_plot(m, residuals(m, horizon), horizon, resp_names, var, lags, title, save_path)
     end
     throw(ArgumentError("Unknown view :$view for LPModel; use :irf or :diagnostics."))
 end
 
 """
-    plot_result(m::LPIVModel; view=:irf, var=nothing, h=0, conf_level=DEFAULT_CI_MACRO, ncols=0,
-                title="", save_path=nothing)
+    plot_result(m::LPIVModel; view=:irf, var=nothing, horizon=0, conf_level=DEFAULT_CI_MACRO,
+                ncols=0, lags=0, title="", save_path=nothing)
 
 Plot an IV Local Projection. `view=:irf` (default) delegates to the `irf`
 `LPImpulseResponse` plot (default 68% CI); `view=:diagnostics` draws the residual figure (PLT-24).
 """
 function plot_result(m::LPIVModel{T}; view::Symbol=:irf,
-                     var::Union{Int,String,Nothing}=nothing, h::Int=0,
-                     conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0, acf_lags::Int=0,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     var::Union{Int,String,Symbol,Nothing}=nothing, horizon::Int=0,
+                     conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0, lags::Int=0,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :irf
         return plot_result(irf(m; conf_level=conf_level); var=var, ncols=ncols,
                            title=title, save_path=save_path)
     elseif view === :diagnostics
         resp_names = String[m.varnames[m.response_vars[j]] for j in 1:length(m.response_vars)]
-        return _lp_diag_plot(m, residuals(m), h, resp_names, var, acf_lags, title, save_path)
+        return _lp_diag_plot(m, residuals(m), horizon, resp_names, var, lags, title, save_path)
     end
     throw(ArgumentError("Unknown view :$view for LPIVModel; use :irf or :diagnostics."))
 end

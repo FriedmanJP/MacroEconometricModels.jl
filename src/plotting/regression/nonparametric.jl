@@ -59,29 +59,29 @@ function plot_result(r::KernelDensity{T}; title::String="",
 end
 
 """
-    plot_result(r::KernelRegression; bands=true, conf_level=DEFAULT_CI_MICRO,
+    plot_result(r::KernelRegression; show_bands=true, conf_level=DEFAULT_CI_MICRO,
                 title="", save_path=nothing)
 
 Plot the scatter of `(x, y)` with the nonparametric fit and (optionally) the
 pointwise `conf_level` (default `0.90`, `DEFAULT_CI_MICRO`) confidence band —
 the nonparametric-fit chart.
 """
-function plot_result(r::KernelRegression{T}; bands::Bool=true,
+function plot_result(r::KernelRegression{T}; show_bands::Bool=true,
                      conf_level::Real=DEFAULT_CI_MICRO, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     lv = _validate_conf_level(conf_level)
     z = _conf_z(lv)
     id = _next_plot_id("kreg")
     scatter_json = _np_scatter_json(r.xdata, r.ydata, "Data")
     groups = _series_json(["Data"], [_PLOT_SERIES[1]])
-    lo = bands ? (r.fitted .- z .* r.se) : nothing
-    hi = bands ? (r.fitted .+ z .* r.se) : nothing
+    lo = show_bands ? (r.fitted .- z .* r.se) : nothing
+    hi = show_bands ? (r.fitted .+ z .* r.se) : nothing
     fit_json = _np_fit_json(r.x, r.fitted, lo, hi)
-    curve = _np_curve_overlay_json(fit_json; color=_PLOT_SERIES[2], band=bands)
+    curve = _np_curve_overlay_json(fit_json; color=_PLOT_SERIES[2], band=show_bands)
     js = _render_scatter_js(id, scatter_json, groups;
                             curve_overlays_json=curve, xlabel="x", ylabel="y")
     mlab = get(_NP_METHOD_LABEL, r.method, string(r.method))
-    ci_note = bands ? ", $(_ci_pct(lv))% CI" : ""
+    ci_note = show_bands ? ", $(_ci_pct(lv))% CI" : ""
     panels = [_PanelSpec(id, "$mlab fit (h=$(_fmt(r.bandwidth))$(ci_note))", js)]
     if isempty(title)
         title = "Nonparametric Regression (n=$(r.nobs))"

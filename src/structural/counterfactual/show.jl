@@ -47,7 +47,7 @@ function report(io::IO, ce::PolicyCausalEffects{T}; repro::Bool=false) where {T}
     return nothing
 end
 
-function report(io::IO, pc::PolicyCounterfactual{T}) where {T}
+function report(io::IO, pc::PolicyCounterfactual{T}; repro::Bool=false) where {T}
     spec = Any["Rule / loss" pc.rule_name;
                "Horizon H" pc.H;
                "Draws used (failed)" "$(pc.n_draws_used) ($(pc.n_draws_failed))"]
@@ -182,7 +182,7 @@ function report(io::IO, sq::OPPSequence{T}; repro::Bool=false) where {T}
     return nothing
 end
 
-function report(io::IO, cm::CounterfactualMoments{T}) where {T}
+function report(io::IO, cm::CounterfactualMoments{T}; repro::Bool=false) where {T}
     n = length(cm.varnames)
     data = Matrix{Any}(undef, n, 4)
     for v in 1:n
@@ -234,7 +234,7 @@ function report(io::IO, sd::SpanningDiagnostic{T}; repro::Bool=false) where {T}
     return nothing
 end
 
-function report(io::IO, fs::ForecastSufficiency{T}) where {T}
+function report(io::IO, fs::ForecastSufficiency{T}; repro::Bool=false) where {T}
     spec = Any["Invertible (exact one-step)" _yesno(fs.invertible);
                "Max FEV ratio over h ≤ $(fs.H)" _fmt(maximum(fs.fev_ratio))]
     _pretty_table(io, spec; title="Forecast Sufficiency (invertibility laboratory)",
@@ -279,8 +279,9 @@ end
 
 CMW-style posterior model-probability table over a bank of members.
 """
-report(members::AbstractVector{<:ModelBankMember}; kwargs...) =
-    report(stdout, members; kwargs...)
+report(members::AbstractVector{<:ModelBankMember};
+       prior::AbstractVector{<:Real}=fill(1 / length(members), length(members))) =
+    report(stdout, members; prior=prior)
 function report(io::IO, members::AbstractVector{<:ModelBankMember};
                 prior::AbstractVector{<:Real}=fill(1 / length(members), length(members)))
     probs = posterior_model_probs(members; prior=prior)
@@ -296,7 +297,7 @@ function report(io::IO, members::AbstractVector{<:ModelBankMember};
     return nothing
 end
 
-function report(io::IO, ch::CounterfactualHistory{T}) where {T}
+function report(io::IO, ch::CounterfactualHistory{T}; repro::Bool=false) where {T}
     spec = Any["Policy" ch.policy_name;
                "Window" "$(first(ch.dates)) … $(last(ch.dates)) ($(length(ch.dates)) dates)";
                "Max per-date rel. residual" _fmt(maximum(ch.rel_residual; init=zero(T)));

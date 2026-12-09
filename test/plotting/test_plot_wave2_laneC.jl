@@ -47,36 +47,36 @@ end
 
         @testset "views render + JSON valid" begin
             for v in (:oirf, :girf, :fevd, :stability)
-                p = plot_result(mdl; view=v, H=6)
+                p = plot_result(mdl; view=v, horizon=6)
                 check_plot(p)
                 assert_all_json_valid(p)
             end
         end
 
         @testset "IRF form + auto title" begin
-            p = plot_result(mdl; view=:oirf, H=6)
+            p = plot_result(mdl; view=:oirf, horizon=6)
             @test occursin("Panel VAR Orthogonalized", p.html)
             # one panel per (response ← shock) = m*m
             @test length(panel_titles(p.html)) == mdl.m * mdl.m
-            g = plot_result(mdl; view=:girf, H=6)
+            g = plot_result(mdl; view=:girf, horizon=6)
             @test occursin("Generalized", g.html)
         end
 
         @testset "bootstrap CI bands" begin
             bs = irf(mdl, 6; method=:oirf, ci_method=:bootstrap, n_boot=20)
-            p = plot_result(mdl; view=:oirf, H=6, ci=bs)
+            p = plot_result(mdl; view=:oirf, horizon=6, show_bands=bs)
             check_plot(p)
             @test occursin("bootstrap CI", p.html)
             @test occursin("ci_lo", p.html)   # band keys present
         end
 
         @testset "var/shock selection Int + String" begin
-            p_i = plot_result(mdl; view=:oirf, H=6, var=1, shock=2)
-            p_s = plot_result(mdl; view=:oirf, H=6, var="y1", shock="y2")
+            p_i = plot_result(mdl; view=:oirf, horizon=6, var=1, shock=2)
+            p_s = plot_result(mdl; view=:oirf, horizon=6, var="y1", shock="y2")
             @test length(panel_titles(p_i.html)) == 1
             @test length(panel_titles(p_s.html)) == 1
             # FEVD by var name resolves through _resolve_var
-            pf = plot_result(mdl; view=:fevd, H=6, var="y2")
+            pf = plot_result(mdl; view=:fevd, horizon=6, var="y2")
             @test length(panel_titles(pf.html)) == 1
         end
 
@@ -109,18 +109,18 @@ end
             @test any(t -> occursin("|λ|", t), pt)
             # hostile variable names survive every sink
             mdl_h = estimate_pvar_feols(_lanec_panel(varnames=[HOSTILE_NAME, "y2"]), 1)
-            ph = plot_result(mdl_h; view=:oirf, H=5)
+            ph = plot_result(mdl_h; view=:oirf, horizon=5)
             assert_escapes(ph)
             # save_path writes a file and returns the PlotOutput
             tmp = tempname() * ".html"
-            p2 = plot_result(mdl; view=:oirf, H=5, save_path=tmp)
+            p2 = plot_result(mdl; view=:oirf, horizon=5, save_path=tmp)
             @test p2 isa PlotOutput
             @test isfile(tmp); rm(tmp; force=true)
         end
 
         @testset "1×1 PVAR + NaN eigenvalue" begin
             m1 = estimate_pvar_feols(_lanec_panel(m=1), 1)
-            check_plot(plot_result(m1; view=:oirf, H=5))
+            check_plot(plot_result(m1; view=:oirf, horizon=5))
             check_plot(plot_result(m1; view=:stability))
             # NaN eigenvalue → null in the scatter data
             s = PVARStability{Float64}([complex(NaN, NaN), complex(0.5, 0.0)],
@@ -246,11 +246,11 @@ end
                       panel_titles(plot_result(kpss).html))
             @test any(t -> occursin("5%: reject", t),
                       panel_titles(plot_result(ers).html))
-            # level selects the decision CV: ADF -3.5 rejects at 10% only
+            # alpha selects the decision CV: ADF -3.5 rejects at 10% only
             @test any(t -> occursin("1%: fail to reject", t),
-                      panel_titles(plot_result(adf; level=1).html))
+                      panel_titles(plot_result(adf; alpha=0.01).html))
             @test any(t -> occursin("10%: reject", t),
-                      panel_titles(plot_result(adf; level=10).html))
+                      panel_titles(plot_result(adf; alpha=0.10).html))
             # subtitles carry the distinguishing spec
             @test any(t -> occursin("lags=4", t),
                       panel_titles(plot_result(adf).html))
@@ -303,7 +303,7 @@ end
             @test any(t -> occursin("4/4 reject", t),
                       panel_titles(plot_result(fp).html))
             @test any(t -> occursin("1/4 reject", t),
-                      panel_titles(plot_result(fp; level=1).html))
+                      panel_titles(plot_result(fp; alpha=0.01).html))
             # integration: real estimators render
             y = randn(Xoshiro(842), 200)
             check_plot(plot_result(test_ng_perron(y)))
@@ -360,12 +360,12 @@ end
                       panel_titles(plot_result(pe).html))
             # Westerlund at 1%: only Pt/Pa clear -2.33
             @test any(t -> occursin("2/4 reject", t),
-                      panel_titles(plot_result(we; level=1).html))
+                      panel_titles(plot_result(we; alpha=0.01).html))
             # EG rejects at 5%; PO 2/2 at 10%; Park rejects at 5%
             @test any(t -> occursin("1/1 reject", t),
                       panel_titles(plot_result(eg).html))
             @test any(t -> occursin("2/2 reject", t),
-                      panel_titles(plot_result(po; level=10).html))
+                      panel_titles(plot_result(po; alpha=0.10).html))
             @test any(t -> occursin("1/1 reject", t),
                       panel_titles(plot_result(pk).html))
             # integration: matrix/vector estimators render
@@ -406,7 +406,7 @@ end
             @test any(t -> occursin("5%: reject", t),
                       panel_titles(plot_result(lb).html))
             @test any(t -> occursin("1%: fail to reject", t),
-                      panel_titles(plot_result(lb; level=1).html))
+                      panel_titles(plot_result(lb; alpha=0.01).html))
             @test any(t -> occursin("5%: fail to reject", t),
                       panel_titles(plot_result(bp).html))
             # DW subtitle carries the statistic; BDS 2/4 cells reject
@@ -458,7 +458,7 @@ end
             @test any(t -> occursin("5%: reject", t),
                       panel_titles(plot_result(lm).html))
             @test any(t -> occursin("1%: fail to reject", t),
-                      panel_titles(plot_result(lm; level=1).html))
+                      panel_titles(plot_result(lm; alpha=0.01).html))
             @test any(t -> occursin("5%: reject", t),
                       panel_titles(plot_result(lr).html))
             @test any(t -> occursin("5%: fail to reject", t),
@@ -553,10 +553,10 @@ end
             @test occursin("Mean", p.html)                    # central = weighted mean
             @test occursin("Var 1", p.html) && occursin("Shock 1", p.html)
             # override names + selection by name
-            po = plot_result(arias; variables=["a", "b"], shocks=["s1", "s2"], var="a", shock="s2")
+            po = plot_result(arias; var_labels=["a", "b"], shock_labels=["s1", "s2"], var="a", shock="s2")
             @test length(panel_titles(po.html)) == 1
             @test occursin("a ← s2", po.html)
-            @test_throws ArgumentError plot_result(arias; variables=["only1"])
+            @test_throws ArgumentError plot_result(arias; var_labels=["only1"])
         end
 
         @testset "Uhlig single rotation — line only, no band" begin
@@ -577,8 +577,8 @@ end
                                                w_unif, nd / 120, restr, Float64(nd), 1.0,
                                                ["Var 1", "Var 2"], ["Shock 1", "Shock 2"],
                                                0, 0, 0.0, 0.0)
-            assert_escapes(plot_result(arias_h; variables=[HOSTILE_NAME, "b"],
-                                       shocks=["s1", HOSTILE_NAME]))
+            assert_escapes(plot_result(arias_h; var_labels=[HOSTILE_NAME, "b"],
+                                       shock_labels=["s1", HOSTILE_NAME]))
             # NaN draw → null (SignIdentifiedSet pointwise-quantile path)
             dn = copy(draws); dn[1, 3, 1, 1] = NaN
             sis_n = SignIdentifiedSet{Float64}([randn(n, n) for _ in 1:nd], dn, nd, 120,
@@ -594,7 +594,7 @@ end
         end
 
         @testset "SID-17 view=:joint and view=:median_target" begin
-            p0 = plot_result(sis; view=:default)
+            p0 = plot_result(sis; view=:fan)
             check_plot(p0)
             pj = plot_result(sis; view=:joint)
             check_plot(pj); assert_all_json_valid(pj)
@@ -602,7 +602,7 @@ end
             @test occursin("68% joint", pj.html)
             @test !occursin("16–84%", pj.html)
             @test !occursin("16-84%", pj.html)
-            pj90 = plot_result(sis; view=:joint, level=0.90)
+            pj90 = plot_result(sis; view=:joint, conf_level=0.90)
             check_plot(pj90)
             @test occursin("90% joint", pj90.html)
             @test !occursin("16–84%", pj90.html)

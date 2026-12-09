@@ -61,7 +61,7 @@ Diagnostic plots for an ARIMA-family model. `view` selects:
 - `:fit` (default) — one-step fitted values overlaid on the actual series (two-line
   panel, integer observation axis; the integrated model is shown on its differenced
   scale, noted in the panel title).
-- `:resid` — residual ACF and PACF as two vertical-bar panels (`_render_vbar_js` +
+- `:acf` — residual ACF and PACF as two vertical-bar panels (`_render_vbar_js` +
   `acf`/`pacf`), lags from 1 with ±CI reference lines. `lags=0` (default) uses the
   automatic `max(1, min(24, T÷4))` rule; pass a positive `lags` to override.
 - `:roots` — inverse roots of the AR and MA polynomials on the complex plane with a
@@ -73,11 +73,11 @@ Diagnostic plots for an ARIMA-family model. `view` selects:
 Unknown `view` throws `ArgumentError`.
 """
 function plot_result(m::AbstractARIMAModel; view::Symbol=:fit, title::String="",
-                     ncols::Int=0, save_path::Union{String,Nothing}=nothing,
+                     ncols::Int=0, save_path::Union{AbstractString,Nothing}=nothing,
                      lags::Int=0)
     if view === :fit
         p = _plot_arima_fit(m; title=title, ncols=ncols)
-    elseif view === :resid
+    elseif view === :acf
         p = _plot_arima_resid(m; title=title, ncols=ncols, lags=lags)
     elseif view === :roots
         p = _plot_arima_roots(m; title=title, ncols=ncols)
@@ -86,7 +86,7 @@ function plot_result(m::AbstractARIMAModel; view::Symbol=:fit, title::String="",
         ft = isempty(title) ? "$(_arima_label(m)) — Residual Diagnostics" : title
         p = _make_plot(panels; title=ft, ncols=ncols)
     else
-        throw(ArgumentError("unknown view :$view; valid views: :fit, :resid, :roots, :diagnostics"))
+        throw(ArgumentError("unknown view :$view; valid views: :fit, :acf, :roots, :diagnostics"))
     end
     save_path !== nothing && save_plot(p, save_path)
     p

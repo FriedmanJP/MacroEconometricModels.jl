@@ -12,8 +12,29 @@ SpanningDiagnostic, CounterfactualHistory, ForecastSufficiency.
 
 const _CF_ZERO_REF = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
 
+function _resolve_cf_vars(vars::Union{AbstractVector,Nothing}, all_syms::Vector{Symbol})
+    vars === nothing && return all_syms
+    names = String.(all_syms)
+    out = Symbol[]
+    for v in vars
+        if v isa Integer
+            idx = _resolve_var(Int(v), names)
+            push!(out, all_syms[idx])
+        elseif v isa Symbol
+            v in all_syms || throw(ArgumentError("variable :$v not found among $all_syms"))
+            push!(out, v)
+        elseif v isa AbstractString
+            idx = _resolve_var(String(v), names)
+            push!(out, all_syms[idx])
+        else
+            throw(ArgumentError("unsupported variable selector $(repr(v)); expected Int, Symbol, or String"))
+        end
+    end
+    return out
+end
+
 """
-    plot_result(r::PolicyCounterfactual; vars=:all, ncols=0, title="",
+    plot_result(r::PolicyCounterfactual; vars=nothing, ncols=0, title="",
                 save_path=nothing, spanned_tol=0.05)
 
 Baseline (dashed) vs counterfactual (solid, with band when draws were
@@ -22,11 +43,11 @@ the shock span (`rel_residual > spanned_tol`) an implementation-error panel is
 appended automatically — the honesty signal is visual too.
 """
 function plot_result(r::PolicyCounterfactual{T};
-                     vars::Union{Symbol,Vector{Symbol}}=:all,
+                     vars::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing,
+                     save_path::Union{AbstractString,Nothing}=nothing,
                      spanned_tol::Real=0.05) where {T}
-    sel = vars === :all ? vcat(r.outcomes, r.instruments) : vars
+    sel = _resolve_cf_vars(vars, vcat(r.outcomes, r.instruments))
     panels = _PanelSpec[]
     for sym in sel
         i = findfirst(==(sym), r.outcomes)
@@ -82,7 +103,7 @@ paths when a recommendation is available).
 """
 function plot_result(r::OPPResult{T}; view::Symbol=:delta, ncols::Int=0,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view in (:delta, :paths) || throw(ArgumentError(
         "view: expected :delta or :paths, got :$view"))
     panels = _PanelSpec[]
@@ -143,72 +164,84 @@ function plot_result(r::OPPResult{T}; view::Symbol=:delta, ncols::Int=0,
 end
 
 """
-    plot_result(r::OPPSequence; view=:fan, shock=1, ncols=0, title="",
+    plot_result(r::OPPSequence; view=:fan, shock=nothing, ncols=0, title="",
                 save_path=nothing)
 
 `view = :fan`: median OPP over decision dates with nested credible fans
 (BM Fig.-1 style; requires simulated bands). `view = :decomposition`: δ vs
 the time-consistent δ with the news/preference/aging revision parts.
-`shock` selects the shock dimension.
+`shock` selects one or more shock dimensions (`Int`, `String`, `Symbol`,
+`AbstractVector`, or `nothing` for all shocks).
 """
-function plot_result(r::OPPSequence{T}; view::Symbol=:fan, shock::Int=1,
+function plot_result(r::OPPSequence{T}; view::Symbol=:fan,
+                     shock::Union{Int,String,Symbol,AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view in (:fan, :decomposition) || throw(ArgumentError(
         "view: expected :fan or :decomposition, got :$view"))
     n_s, n_d = size(r.delta)
-    1 <= shock <= n_s || throw(ArgumentError(
-        "shock: expected 1..$n_s, got $shock"))
+    slabels = String.(r.shock_labels)
+    shocks_to_plot = if shock === nothing
+        collect(1:n_s)
+    elseif shock isa AbstractVector
+        Int[_resolve_var(s, slabels) for s in shock]
+    else
+        [_resolve_var(shock, slabels)]
+    end
     ticks = _cf_tick_json(r.dates)
     panels = _PanelSpec[]
     if view == :fan
-        if r.bands === nothing
-            id = _next_plot_id("oppseq")
-            data = _keyed_rows_json(1:n_d, ["delta" => Vector{Float64}(r.delta[shock, :])])
-            s_json = _series_json(["δ"], [_PLOT_SERIES[1]]; keys=["delta"])
-            js = _render_line_js(id, data, s_json; ref_lines_json=_CF_ZERO_REF,
-                                 x_ticks_json=ticks, xlabel="Date", ylabel="δ")
-            push!(panels, _PanelSpec(id, r.shock_labels[shock], js))
-        else
-            lv = sort(collect(keys(r.bands)))
-            qlevels = vcat([(1 - l) / 2 for l in reverse(lv)], [(1 + l) / 2 for l in lv])
-            Q = Matrix{Float64}(undef, n_d, 2 * length(lv))
-            for (j, l) in enumerate(reverse(lv))
-                Q[:, j] = r.bands[l][shock, 1, :]
+        for s_idx in shocks_to_plot
+            if r.bands === nothing
+                id = _next_plot_id("oppseq")
+                data = _keyed_rows_json(1:n_d, ["delta" => Vector{Float64}(r.delta[s_idx, :])])
+                s_json = _series_json(["δ"], [_PLOT_SERIES[1]]; keys=["delta"])
+                js = _render_line_js(id, data, s_json; ref_lines_json=_CF_ZERO_REF,
+                                     x_ticks_json=ticks, xlabel="Date", ylabel="δ")
+                push!(panels, _PanelSpec(id, r.shock_labels[s_idx], js))
+            else
+                lv = sort(collect(keys(r.bands)))
+                qlevels = vcat([(1 - l) / 2 for l in reverse(lv)], [(1 + l) / 2 for l in lv])
+                Q = Matrix{Float64}(undef, n_d, 2 * length(lv))
+                for (j, l) in enumerate(reverse(lv))
+                    Q[:, j] = r.bands[l][s_idx, 1, :]
+                end
+                for (j, l) in enumerate(lv)
+                    Q[:, length(lv)+j] = r.bands[l][s_idx, 2, :]
+                end
+                id = _next_plot_id("oppseq")
+                data = _fan_data_json(Q, qlevels, Vector{Float64}(r.delta[s_idx, :]))
+                fan = _fan_bands_json(qlevels)
+                js = _render_fan_js(id, data, fan; median_key="med",
+                                    central_label="δ (median)",
+                                    ref_lines_json=_CF_ZERO_REF,
+                                    x_ticks_json=ticks, integer_x=(ticks == "null"),
+                                    xlabel="Date", ylabel="δ")
+                push!(panels, _PanelSpec(id,
+                    "$(r.shock_labels[s_idx]) — rejection at LOWER levels is the conservative choice", js))
             end
-            for (j, l) in enumerate(lv)
-                Q[:, length(lv)+j] = r.bands[l][shock, 2, :]
-            end
-            id = _next_plot_id("oppseq")
-            data = _fan_data_json(Q, qlevels, Vector{Float64}(r.delta[shock, :]))
-            fan = _fan_bands_json(qlevels)
-            js = _render_fan_js(id, data, fan; median_key="med",
-                                central_label="δ (median)",
-                                ref_lines_json=_CF_ZERO_REF,
-                                x_ticks_json=ticks, integer_x=(ticks == "null"),
-                                xlabel="Date", ylabel="δ")
-            push!(panels, _PanelSpec(id,
-                "$(r.shock_labels[shock]) — rejection at LOWER levels is the conservative choice", js))
         end
         isempty(title) && (title = "OPP sequence: $(r.loss_name)")
     else
-        id = _next_plot_id("oppseq")
-        data = _keyed_rows_json(1:n_d,
-                                ["delta" => Vector{Float64}(r.delta[shock, :]),
-                                 "tc" => Vector{Float64}(r.delta_tc[shock, :]),
-                                 "news" => Vector{Float64}(r.news_part[shock, :]),
-                                 "pref" => Vector{Float64}(r.pref_part[shock, :]),
-                                 "aging" => Vector{Float64}(r.aging_part[shock, :])])
-        s_json = _series_json(["δ", "δ (time-consistent)", "news", "preference", "aging"],
-                              [_PLOT_SERIES[mod1(i, length(_PLOT_SERIES))] for i in 1:5];
-                              keys=["delta", "tc", "news", "pref", "aging"],
-                              dash=["", "5,3", "2,2", "2,2", "2,2"])
-        js = _render_line_js(id, data, s_json; ref_lines_json=_CF_ZERO_REF,
-                             x_ticks_json=ticks, xlabel="Date", ylabel="δ")
-        push!(panels, _PanelSpec(id, "$(r.shock_labels[shock]) revision decomposition", js))
+        for s_idx in shocks_to_plot
+            id = _next_plot_id("oppseq")
+            data = _keyed_rows_json(1:n_d,
+                                    ["delta" => Vector{Float64}(r.delta[s_idx, :]),
+                                     "tc" => Vector{Float64}(r.delta_tc[s_idx, :]),
+                                     "news" => Vector{Float64}(r.news_part[s_idx, :]),
+                                     "pref" => Vector{Float64}(r.pref_part[s_idx, :]),
+                                     "aging" => Vector{Float64}(r.aging_part[s_idx, :])])
+            s_json = _series_json(["δ", "δ (time-consistent)", "news", "preference", "aging"],
+                                  [_PLOT_SERIES[mod1(i, length(_PLOT_SERIES))] for i in 1:5];
+                                  keys=["delta", "tc", "news", "pref", "aging"],
+                                  dash=["", "5,3", "2,2", "2,2", "2,2"])
+            js = _render_line_js(id, data, s_json; ref_lines_json=_CF_ZERO_REF,
+                                 x_ticks_json=ticks, xlabel="Date", ylabel="δ")
+            push!(panels, _PanelSpec(id, "$(r.shock_labels[s_idx]) revision decomposition", js))
+        end
         isempty(title) && (title = "OPP time-consistency decomposition: $(r.loss_name)")
     end
-    p = _make_plot(panels; title=title, ncols=ncols <= 0 ? 1 : ncols)
+    p = _make_plot(panels; title=title, ncols=ncols <= 0 ? min(2, length(panels)) : ncols)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -218,14 +251,14 @@ end
                 save_path=nothing)
 
 `view = :sd`: grouped bars of baseline vs counterfactual standard deviations
-(band whiskers reported in `report()` when present). `view = :corr`: baseline
+(band whiskers reported in `report()` when present). `view = :correlations`: baseline
 and counterfactual correlation heatmaps.
 """
 function plot_result(r::CounterfactualMoments{T}; view::Symbol=:sd, ncols::Int=0,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
-    view in (:sd, :corr) || throw(ArgumentError(
-        "view: expected :sd or :corr, got :$view"))
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    view in (:sd, :correlations) || throw(ArgumentError(
+        "view: expected :sd or :correlations, got :$view"))
     labels = String.(r.varnames)
     panels = _PanelSpec[]
     if view == :sd
@@ -262,7 +295,7 @@ counterfactual paths — the two lines the diagnostic is about. The figure
 title carries the loading gauge.
 """
 function plot_result(r::SpanningDiagnostic{T}; ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     panels = _PanelSpec[]
     for (i, sym) in enumerate(r.outcomes)
         id = _next_plot_id("cfspan")
@@ -287,17 +320,17 @@ function plot_result(r::SpanningDiagnostic{T}; ncols::Int=0, title::String="",
 end
 
 """
-    plot_result(r::CounterfactualHistory; vars=:all, ncols=0, title="",
+    plot_result(r::CounterfactualHistory; vars=nothing, ncols=0, title="",
                 save_path=nothing)
 
 Realized (solid) vs counterfactual (dashed, with band when draws were
 propagated) paths over the window's calendar labels.
 """
 function plot_result(r::CounterfactualHistory{T};
-                     vars::Union{Symbol,Vector{Symbol}}=:all,
+                     vars::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
-    sel = vars === :all ? r.varnames : vars
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
+    sel = _resolve_cf_vars(vars, r.varnames)
     ticks = _cf_tick_json(r.dates)
     n_d = length(r.dates)
     panels = _PanelSpec[]
@@ -336,7 +369,7 @@ Forecast-error-variance ratios (Wold / full information) over the horizon,
 one line per observable, with the sufficiency reference at 1.
 """
 function plot_result(r::ForecastSufficiency{T}; ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     id = _next_plot_id("cfsuff")
     n_obs = length(r.observables)
     cols = Pair{String,Vector{Float64}}["v$j" => Vector{Float64}(r.fev_ratio[:, j])
