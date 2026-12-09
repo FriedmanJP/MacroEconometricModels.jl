@@ -34,7 +34,7 @@ The examples use three FRED-MD series transformed by their published `tcode`: in
 ```@example lp
 # LP-IRF of a federal funds rate shock up to horizon 20
 lp = estimate_lp(Y, 3, 20; lags=4, cov_type=:newey_west, varnames=vnames)
-result = lp_irf(lp; conf_level=0.95)
+result = irf(lp; conf_level=0.95)
 report(result)
 ```
 
@@ -61,7 +61,7 @@ report(smooth_lp)
 
 ```@example lp
 # Cholesky ordering: output -> prices -> monetary policy
-slp = structural_lp(Y, 20; method=:cholesky, lags=4, varnames=vnames)
+slp = estimate_structural_lp(Y, 20; method=:cholesky, lags=4, varnames=vnames)
 report(slp)
 ```
 
@@ -69,9 +69,8 @@ report(slp)
 plot_result(slp)
 ```
 
-```@raw html
-<iframe src="../assets/plots/irf_structural_lp.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Irf structural lp](assets/plots/irf_structural_lp.svg)
+![Irf structural lp (dark)](assets/plots/irf_structural_lp_dark.svg)
 
 **Recipe 5: State-dependent LP (recession vs. expansion)**
 
@@ -89,7 +88,7 @@ report(slm)
 **Recipe 6: LP-FEVD with bias correction**
 
 ```@example lp
-lfevd = lp_fevd(slp, 20; method=:r2, bias_correct=true, n_boot=50,
+lfevd = fevd(slp, 20; method=:r2, bias_correct=true, n_boot=50,
                 rng=MersenneTwister(20260801))
 report(lfevd)
 ```
@@ -98,9 +97,8 @@ report(lfevd)
 plot_result(lfevd)
 ```
 
-```@raw html
-<iframe src="../assets/plots/fevd_lp.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Fevd lp](assets/plots/fevd_lp.svg)
+![Fevd lp (dark)](assets/plots/fevd_lp_dark.svg)
 
 ---
 
@@ -166,7 +164,7 @@ lp_model = estimate_lp(Y, 3, 20;       # shock_var=3 (FEDFUNDS)
 )
 
 # Extract IRF with confidence intervals
-irf_result = lp_irf(lp_model; conf_level=0.95)
+irf_result = irf(lp_model; conf_level=0.95)
 report(irf_result)
 ```
 
@@ -174,9 +172,8 @@ report(irf_result)
 plot_result(irf_result)
 ```
 
-```@raw html
-<iframe src="../assets/plots/irf_lp.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Irf lp](assets/plots/irf_lp.svg)
+![Irf lp (dark)](assets/plots/irf_lp_dark.svg)
 
 The `irf_result.values` matrix has dimension ``(H+1) \times n_{\text{resp}}``, where each row gives the response at a particular horizon. At ``h = 0`` the shock variable moves by ``1.000`` by construction, and the same-period response of industrial production is ``0.0201`` — significant at 5%, which is the recursive-ordering artefact of projecting on the *reduced-form* federal funds rate rather than on an identified monetary policy shock (the [Structural Local Projections](@ref) section fixes this). The funds rate response decays from ``0.92`` at ``h=1`` to ``0.26`` by ``h=8`` and is indistinguishable from zero thereafter. Standard errors in `irf_result.se` widen from ``0.0081`` at ``h=0`` to roughly ``0.006``–``0.010`` across horizons for `INDPRO` and much more sharply for the funds rate itself, because longer-horizon LP residuals are more strongly serially correlated and the effective sample shrinks by one observation per horizon — from 56 usable observations at ``h=0`` to 36 at ``h=20``.
 
@@ -198,7 +195,7 @@ The bootstrap is **fixed-design**: at each horizon the regressor matrix is held 
 ```@example lp
 # Bootstrap bands instead of HAC ones: the design is held fixed and only the errors
 # are resampled, which is what makes it valid for LP's MA(h)-correlated residuals.
-boot_result = lp_irf(lp_model; ci_type=:bootstrap, bootstrap=:wild, reps=500, seed=1)
+boot_result = irf(lp_model; ci_method=:bootstrap, bootstrap=:wild, n_boot=100, seed=1)
 (analytical_lower = round.(irf_result.ci_lower[1:4, 1], digits=4),
  bootstrap_lower  = round.(boot_result.ci_lower[1:4, 1], digits=4),
  values_identical = irf_result.values == boot_result.values)
@@ -314,7 +311,7 @@ lpiv_model = estimate_lp_iv(Y, 3, Z, 20;    # shock_var=3 (FEDFUNDS)
 )
 
 # Check first-stage strength
-weak_test = weak_instrument_test(lpiv_model; threshold=10.0)
+weak_test = test_weak_instruments(lpiv_model; threshold=10.0)
 (min_F = round(weak_test.min_F, digits=2), weak_horizons = weak_test.weak_horizons,
  passes = weak_test.passes_threshold)
 ```
@@ -412,7 +409,7 @@ Residualizing ``Z`` on the same controls the second stage conditions on matters:
 The page's LP-IV model is exactly identified — one instrument, zero overidentifying restrictions — so there is nothing to test, and the function says so rather than returning a number:
 
 ```@example lp
-exact = sargan_test(lpiv_model, 1)
+exact = test_sargan(lpiv_model, 1)
 (J_stat = exact.J_stat, df = exact.df, valid = exact.valid)
 ```
 
@@ -426,7 +423,7 @@ Z2 = hcat(Z, [0.0; diff(Y[:, 3])] .+ 1.5 * std(diff(Y[:, 3])) *
              randn(Random.MersenneTwister(8), size(Y, 1)))
 lpiv2 = estimate_lp_iv(Y, 3, Z2, 20; lags=4, cov_type=:newey_west, varnames=vnames)
 
-sargan_path = [sargan_test(lpiv2, h) for h in 0:6]
+sargan_path = [test_sargan(lpiv2, h) for h in 0:6]
 (J = round.([s.J_stat for s in sargan_path], digits=3),
  p = round.([s.p_value for s in sargan_path], digits=3),
  df = first(sargan_path).df)
@@ -653,8 +650,8 @@ The transition function puts 47.3% of the sample in the expansion regime, so bot
 
 ```@example lp
 # Extract regime-specific IRFs and test H0: β_E = β_R at each horizon
-irf_expansion = state_irf(state_model; regime=:expansion)
-irf_recession = state_irf(state_model; regime=:recession)
+irf_expansion = irf(state_model; regime=:expansion)
+irf_recession = irf(state_model; regime=:recession)
 diff_test = test_regime_difference(state_model)
 
 (t_stats_h0 = round.(diff_test.t_stats[1, :], digits=3),
@@ -680,9 +677,8 @@ diff_test = test_regime_difference(state_model)
 plot_result(state_model)
 ```
 
-```@raw html
-<iframe src="../assets/plots/state_lp.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![State lp](assets/plots/state_lp.svg)
+![State lp (dark)](assets/plots/state_lp_dark.svg)
 
 ### Return Values (`StateLPModel`)
 
@@ -781,7 +777,7 @@ ipw_model = estimate_propensity_lp(Y_trim, treatment, covariates, 20;
 )
 
 # Doubly robust estimation
-dr_model = doubly_robust_lp(Y_trim, treatment, covariates, 20;
+dr_model = estimate_doubly_robust_lp(Y_trim, treatment, covariates, 20;
     ps_method = :logit,
     trimming = (0.01, 0.99),
     lags = 4,
@@ -794,8 +790,8 @@ The treatment splits 59 observations into 15 treated and 44 control periods, and
 
 ```@example lp
 # ATE paths from both estimators, for the funds-rate response
-ate_irf = propensity_irf(ipw_model)
-dr_irf  = propensity_irf(dr_model)
+ate_irf = irf(ipw_model)
+dr_irf  = irf(dr_model)
 (ipw = round.(ate_irf.values[1:4, 3], digits=4),
  dr  = round.(dr_irf.values[1:4, 3], digits=4))
 ```
@@ -896,7 +892,7 @@ For a moment-based alternative to the OLS projection, [`estimate_lp_gmm`](@ref) 
 
 ```@example lp
 # Structural LP with Cholesky identification
-slp = structural_lp(Y, 20; method=:cholesky, lags=4, varnames=vnames)
+slp = estimate_structural_lp(Y, 20; method=:cholesky, lags=4, varnames=vnames)
 report(slp)
 ```
 
@@ -904,20 +900,16 @@ report(slp)
 plot_result(slp)
 ```
 
-```@raw html
-<iframe src="../assets/plots/irf_structural_lp.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
-
 The `slp.irf.values` array has shape ``H \times n \times n``, where `values[h, i, j]` gives the response of variable ``i`` to structural shock ``j`` at horizon ``h``. Under Cholesky identification with ordering [INDPRO, CPIAUCSL, FEDFUNDS], the monetary policy shock (shock 3) affects all variables contemporaneously, but the federal funds rate does not respond to output or price shocks within the period. The identified policy shock raises the funds rate by ``0.077`` at ``h=1`` and leaves output essentially untouched (``-0.0006``, against the ``0.020`` the reduced-form projection reported) — removing the endogenous policy response is precisely what the identification buys. Standard errors in `slp.se` come from the HAC-corrected LP regressions and tend to be wider than VAR-based IRF bands, reflecting the efficiency cost of LP's robustness.
 
 ```@example lp
 # With bootstrap confidence intervals
-slp_ci = structural_lp(Y, 20; method=:cholesky, ci_type=:bootstrap, reps=50,
+slp_ci = estimate_structural_lp(Y, 20; method=:cholesky, ci_method=:bootstrap, n_boot=50,
                        varnames=vnames, rng=MersenneTwister(1))
 
 # With sign restrictions: positive supply shock raises output and lowers prices
 check_fn(irf) = irf[1, 1, 1] > 0 && irf[1, 2, 1] < 0
-slp_sign = structural_lp(Y, 20; method=:sign, check_func=check_fn, varnames=vnames,
+slp_sign = estimate_structural_lp(Y, 20; method=:sign, check_func=check_fn, varnames=vnames,
                          rng=MersenneTwister(2))
 
 (cholesky_bootstrap_reps = slp_ci.n_effective,
@@ -1017,15 +1009,14 @@ report(fc)
 plot_result(fc)
 ```
 
-```@raw html
-<iframe src="../assets/plots/forecast_lp.html" width="100%" height="400" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Forecast lp](assets/plots/forecast_lp.svg)
+![Forecast lp (dark)](assets/plots/forecast_lp_dark.svg)
 
 The `fc.forecast` matrix has shape ``H \times n_{\text{resp}}``, where each row gives the point forecast at a given horizon. A sustained unit funds-rate shock produces a funds-rate path that starts at ``0.958`` and decays to roughly zero by ``h = 13``, while the output and price forecasts stay within ``\pm 0.02`` — the scale difference reflects the `tcode` transformations, since `FEDFUNDS` is in levels while the other two are differenced logs. Analytical CIs widen with the horizon because LP residual variance grows and the effective sample shrinks: the funds-rate standard error rises from ``0.125`` at ``h=1`` to ``0.306`` at ``h=2`` and stays in that range. Bootstrap CIs are more reliable at this sample size because they do not rely on the normal approximation.
 
 ```@example lp
 # Structural LP forecast driven by the identified monetary policy shock
-fc_struct = forecast(slp, 3, shock_path;  # shock_idx=3 (monetary policy)
+fc_struct = forecast(slp, 3, shock_path;  # shock=3 (monetary policy)
                      ci_method=:bootstrap, n_boot=50, rng=MersenneTwister(3))
 report(fc_struct)
 ```
@@ -1111,17 +1102,13 @@ LP-FEVD estimates can be biased in finite samples. Following Kilian (1998), the 
 ```@example lp
 # R²-based LP-FEVD with bias correction, on the Cholesky-identified structural LP
 # A seeded RNG keeps the bootstrap bias correction reproducible across builds.
-lfevd = lp_fevd(slp, 20; method=:r2, bias_correct=true, n_boot=50,
+lfevd = fevd(slp, 20; method=:r2, bias_correct=true, n_boot=50,
                 rng=MersenneTwister(20260801))
 report(lfevd)
 ```
 
 ```julia
 plot_result(lfevd)
-```
-
-```@raw html
-<iframe src="../assets/plots/fevd_lp.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
 ```
 
 Each variable's own shock dominates its forecast error at every horizon — 86.2%, 87.4%, and 88.8% at ``h=1``, still 75.5%, 84.9%, and 79.9% at ``h=20`` — which is the expected pattern under a Cholesky ordering on weakly-related monthly series. The monetary policy shock explains essentially none of the variance of `INDPRO` or `CPIAUCSL` at any horizon, while the price shock accounts for a growing share of funds-rate variance (3.5% at ``h=1``, 23.7% at ``h=12``), consistent with a policy rule that responds to inflation with a lag. Bootstrap standard errors in parentheses run 2-18 percentage points, so at 50 replications on 60 observations these shares are indicative rather than sharply estimated.
@@ -1210,19 +1197,19 @@ This example demonstrates a full LP workflow --- estimation, structural identifi
 ```@example lp
 # Step 1: Standard LP-IRF with Newey-West standard errors
 lp_full = estimate_lp(Y, 3, 20; lags=4, cov_type=:newey_west, varnames=vnames)
-irf_full = lp_irf(lp_full; conf_level=0.95)
+irf_full = irf(lp_full; conf_level=0.95)
 report(irf_full)
 ```
 
 ```@example lp
 # Step 2: Structural LP with Cholesky identification
-slp_full = structural_lp(Y, 20; method=:cholesky, lags=4, varnames=vnames)
+slp_full = estimate_structural_lp(Y, 20; method=:cholesky, lags=4, varnames=vnames)
 report(slp_full)
 ```
 
 ```@example lp
 # Step 3: LP-FEVD with bias correction
-lfevd_full = lp_fevd(slp_full, 20; method=:r2, bias_correct=true, n_boot=50,
+lfevd_full = fevd(slp_full, 20; method=:r2, bias_correct=true, n_boot=50,
                      rng=MersenneTwister(20260801))
 report(lfevd_full)
 ```
@@ -1239,22 +1226,6 @@ plot_result(irf_full)
 plot_result(slp_full)
 plot_result(lfevd_full)
 plot_result(fc_full)
-```
-
-```@raw html
-<iframe src="../assets/plots/irf_lp.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
-
-```@raw html
-<iframe src="../assets/plots/irf_structural_lp.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
-
-```@raw html
-<iframe src="../assets/plots/fevd_lp.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
-
-```@raw html
-<iframe src="../assets/plots/forecast_lp.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
 ```
 
 The `estimate_lp` call fits 21 horizon-specific OLS regressions (``h = 0, \ldots, 20``) with Newey-West HAC standard errors, producing the reduced-form IRF of a federal funds rate innovation on 56 effective observations at ``h = 0``, falling to 36 at ``h = 20``. The `structural_lp` call estimates a VAR(4) for Cholesky identification, recovers orthogonalized structural shocks, and re-estimates the LP regressions using each structural shock as the impulse variable; comparing its `INDPRO` impact response of ``-0.0006`` with the reduced-form ``0.0201`` shows how much of the raw correlation was the endogenous policy response. The LP-FEVD decomposes forecast error variance without the VMA representation, and its bias correction removes the entire raw share attributed to the policy shock at short horizons. The direct forecast projects each response variable forward from the LP coefficients under a one-period unit impulse, and its intervals widen with the horizon exactly as the shrinking effective sample implies.

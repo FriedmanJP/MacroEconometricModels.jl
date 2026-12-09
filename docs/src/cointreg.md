@@ -247,7 +247,7 @@ end
 
 ```@example cointreg
 pd = xtset(paneldf, :country, :year)
-mg = estimate_xtcointreg(pd, :ly, :lx; method=:fmols, pooling=:group, trend=:const)
+mg = estimate_panel_cointreg(pd, :ly, :lx; method=:fmols, pooling=:group, trend=:const)
 report(mg)
 ```
 
@@ -256,8 +256,8 @@ The group-mean slope is ``1.4870`` with a standard error of ``0.0154``, recoveri
 **Pooled FMOLS** reports the common slope only, with unit fixed effects removed:
 
 ```@example cointreg
-mp = estimate_xtcointreg(pd, :ly, :lx; method=:fmols, pooling=:pooled, trend=:const)
-mdp = estimate_xtcointreg(pd, :ly, :lx; method=:dols, pooling=:pooled, trend=:const)
+mp = estimate_panel_cointreg(pd, :ly, :lx; method=:fmols, pooling=:pooled, trend=:const)
+mdp = estimate_panel_cointreg(pd, :ly, :lx; method=:dols, pooling=:pooled, trend=:const)
 (pooled_fmols = round(coef(mp)[1], digits=4), pooled_dols = round(coef(mdp)[1], digits=4),
  group_mean = round(coef(mg)[end], digits=4))
 ```

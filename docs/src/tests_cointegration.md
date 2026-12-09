@@ -33,32 +33,32 @@ xn = cumsum(randn(T)); yn = cumsum(randn(T))
 
 ```@example coint
 # H0: no cointegration. A small p-value rejects in favour of cointegration.
-report(engle_granger_test(y, x; trend=:constant))
+report(test_engle_granger(y, x; trend=:constant))
 ```
 
 **Recipe 2: Phillips-Ouliaris ``\hat Z_t`` and ``\hat Z_\alpha``**
 
 ```@example coint
-report(phillips_ouliaris_test(y, x; trend=:constant))
+report(test_phillips_ouliaris(y, x; trend=:constant))
 ```
 
 **Recipe 3: Contrast with an independent random-walk pair**
 
 ```@example coint
-report(engle_granger_test(yn, xn))
+report(test_engle_granger(yn, xn))
 ```
 
 **Recipe 4: Hansen ``L_c`` stability test on a fitted regression**
 
 ```@example coint
 m = estimate_cointreg(y, x; method=:fmols, trend=:const)
-report(hansen_instability_test(m))
+report(test_hansen_instability(m))
 ```
 
 **Recipe 5: Park ``H(p,q)`` spurious-regression test**
 
 ```@example coint
-report(park_added_test(m; q_add=2))
+report(test_park_added(m; q_add=2))
 ```
 
 ---
@@ -79,14 +79,14 @@ where:
 The statistic is the ``t``-ratio on ``\rho``. Rejecting the residual unit root is evidence of cointegration. The stage-2 regression carries no intercept because the stage-1 residuals are orthogonal to the deterministics by construction.
 
 ```@example coint
-result = engle_granger_test(y, x; trend=:constant, lags=:aic)
+result = test_engle_granger(y, x; trend=:constant, lags=:aic)
 report(result)
 ```
 
 The ADF statistic is ``-9.770`` with a MacKinnon p-value below 0.001, so the residual unit root is decisively rejected and the pair is cointegrated — which is correct by construction, since the equation error was generated as a stationary AR(1). AIC selects zero augmenting lags, and ``N = k + 1 = 2`` identifies the surface used for the p-value. The independent pair tells the opposite story:
 
 ```@example coint
-null_result = engle_granger_test(yn, xn)
+null_result = test_engle_granger(yn, xn)
 (statistic = round(null_result.statistic, digits=3), pvalue = round(null_result.pvalue, digits=3))
 ```
 
@@ -136,7 +136,7 @@ where:
 ``\hat Z_t`` is the studentized statistic and shares the MacKinnon cointegration surface with Engle-Granger. ``\hat Z_\alpha`` is the normalized bias, which has no closed-form surface, so its p-value brackets Monte-Carlo critical values validated against the Phillips-Ouliaris (1990) tables. Both are left-tailed: large negative values reject no cointegration.
 
 ```@example coint
-result = phillips_ouliaris_test(y, x; trend=:constant, kernel=:bartlett)
+result = test_phillips_ouliaris(y, x; trend=:constant, kernel=:bartlett)
 report(result)
 ```
 
@@ -144,7 +144,7 @@ report(result)
 
 ```@example coint
 # The independent pair, for contrast
-spurious = phillips_ouliaris_test(yn, xn; trend=:constant)
+spurious = test_phillips_ouliaris(yn, xn; trend=:constant)
 (Z_t = round(spurious.statistic, digits=3), p_t = round(spurious.pvalue, digits=3),
  Z_alpha = round(spurious.z_alpha, digits=2), p_alpha = round(spurious.z_alpha_pvalue, digits=3))
 ```
@@ -192,15 +192,15 @@ where:
 
 ```@example coint
 m = estimate_cointreg(y, x; method=:fmols, trend=:const)
-report(hansen_instability_test(m))
+report(test_hansen_instability(m))
 ```
 
 ``L_c = 0.219`` with ``p = 0.309`` fails to reject, so the cointegrating relationship is stable — the right answer for a pair generated with a fixed slope of 2.0, which FMOLS recovers as 2.031. Compare the independent pair, where the "relationship" is spurious and its coefficients therefore wander:
 
 ```@example coint
 m_spurious = estimate_cointreg(yn, xn; method=:fmols, trend=:const)
-(Lc = round(hansen_instability_test(m_spurious).statistic, digits=3),
- pvalue = hansen_instability_test(m_spurious).pvalue)
+(Lc = round(test_hansen_instability(m_spurious).statistic, digits=3),
+ pvalue = test_hansen_instability(m_spurious).pvalue)
 ```
 
 ``L_c = 1.361`` rejects at 1%. This is what makes the Hansen test a useful complement: Engle-Granger and Phillips-Ouliaris both *failed to reject* on this pair, which is only weak evidence against cointegration, while Hansen *rejects* its own null, which is direct evidence for instability.
@@ -243,14 +243,14 @@ where:
 Unlike the other three tests, the null distribution here is standard, so the p-value is an exact ``\chi^2`` upper tail rather than a table lookup.
 
 ```@example coint
-report(park_added_test(m; q_add=2))
+report(test_park_added(m; q_add=2))
 ```
 
 ``H(0,2) = 2.875`` against a ``\chi^2(2)`` distribution gives ``p = 0.237``: the two superfluous trends are jointly insignificant, and genuine cointegration survives. The spurious pair behaves completely differently:
 
 ```@example coint
-(H = round(park_added_test(m_spurious; q_add=2).statistic, digits=2),
- pvalue = park_added_test(m_spurious; q_add=2).pvalue)
+(H = round(test_park_added(m_spurious; q_add=2).statistic, digits=2),
+ pvalue = test_park_added(m_spurious; q_add=2).pvalue)
 ```
 
 ``H = 82.64`` on 2 degrees of freedom is a p-value around ``10^{-18}``. The divergence is the whole point of the test: with I(1) errors the statistic is not bounded in probability, so the magnitude grows with the sample rather than settling into a ``\chi^2``. Read a very large ``H`` as "the errors are not I(0)", not as a calibrated significance level.
@@ -307,8 +307,8 @@ end
 yy = 3.0 .+ 1.2 .* xx .+ uu
 
 # ── Step 2: Both no-cointegration nulls ─────────────────────────
-eg = engle_granger_test(yy, xx; trend=:constant)
-po = phillips_ouliaris_test(yy, xx; trend=:constant)
+eg = test_engle_granger(yy, xx; trend=:constant)
+po = test_phillips_ouliaris(yy, xx; trend=:constant)
 report(eg)
 report(po)
 ```
@@ -321,8 +321,8 @@ report(cr)
 
 ```@example coint
 # ── Step 4: Both genuine-cointegration nulls ────────────────────
-lc = hansen_instability_test(cr)
-pk = park_added_test(cr; q_add=2)
+lc = test_hansen_instability(cr)
+pk = test_park_added(cr; q_add=2)
 report(lc)
 report(pk)
 ```
@@ -347,7 +347,7 @@ All four agree. Engle-Granger returns ``-6.314`` and Phillips-Ouliaris ``\hat Z_
 
 3. **The null direction differs between the two halves.** Engle-Granger and Phillips-Ouliaris test ``H_0``: *no* cointegration, so a small p-value means cointegration. Hansen and Park test ``H_0``: *genuine or stable* cointegration, so a small p-value means instability or spuriousness. Reading all four as "small p is good" inverts half the battery.
 
-4. **Ensure the inputs are I(1).** These tests assume each series has exactly one unit root. A stationary regressor makes the whole framework inapplicable, and an I(2) series invalidates the asymptotics. Pre-test with [`adf_test`](@ref) and [`kpss_test`](@ref), and see [ARDL & Bounds Testing](@ref ardl_page) when the integration orders are mixed.
+4. **Ensure the inputs are I(1).** These tests assume each series has exactly one unit root. A stationary regressor makes the whole framework inapplicable, and an I(2) series invalidates the asymptotics. Pre-test with [`test_adf`](@ref) and [`test_kpss`](@ref), and see [ARDL & Bounds Testing](@ref ardl_page) when the integration orders are mixed.
 
 5. **Kernel and bandwidth move the Phillips-Ouliaris and Park statistics.** Both depend on a HAC long-run variance. Their defaults use the fixed rule ``\lfloor 4(T/100)^{1/4} \rfloor`` rather than a data-dependent plug-in, which is conservative under strong residual persistence. Try `bandwidth=:andrews` as a robustness check, and be aware that the `bandwidth` field the Phillips-Ouliaris result reports still shows the fixed-rule value in that case.
 

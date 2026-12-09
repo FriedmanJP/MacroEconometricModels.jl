@@ -19,7 +19,7 @@ ss = ct_steady_state(m; tol=1e-5)
 report(ss)
 ```
 
-`solve(to_spec(m))` is the same stationary equilibrium: `to_spec` wraps the household as a [`ContinuousHouseholdSystem`](@ref) and `solve` dispatches to [`ct_steady_state`](@ref) (or [`ct_two_asset_ge`](@ref) for [`CTTwoAsset`](@ref)). `irf(m, horizon; ss=ss, shock_size=0.01)` wraps [`ct_mit_shock`](@ref) as an [`ImpulseResponse`](@ref) so `plot_result` works; two-asset models wrap [`ct_two_asset_mit`](@ref).
+`solve(to_spec(m))` is the same stationary equilibrium: `to_spec` wraps the household as a `ContinuousHouseholdSystem` and `solve` dispatches to [`ct_steady_state`](@ref) (or [`ct_two_asset_ge`](@ref) for [`CTTwoAsset`](@ref)). `irf(m, horizon; ss=ss, shock_size=0.01)` wraps [`ct_mit_shock`](@ref) as an [`ImpulseResponse`](@ref) so `plot_result` works; two-asset models wrap [`ct_two_asset_mit`](@ref).
 
 **Recipe 2: Incomplete markets depress the interest rate**
 
@@ -121,13 +121,11 @@ plot_result(ss; view=:distribution)
 plot_result(ss; view=:policy)
 ```
 
-```@raw html
-<iframe src="../assets/plots/ct_distribution.html" width="100%" height="440" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Ct distribution](assets/plots/ct_distribution.svg)
+![Ct distribution (dark)](assets/plots/ct_distribution_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/ct_policy.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Ct policy](assets/plots/ct_policy.svg)
+![Ct policy (dark)](assets/plots/ct_policy_dark.svg)
 
 ---
 
@@ -148,7 +146,7 @@ ss0 = ct_steady_state(m2; tol=1e-6)
 # Transitory 3% TFP shock, mean-reverting; horizon T = 30 (dt = 0.5).
 N = 60
 Z_shock = [m2.Z * (1 + 0.03 * exp(-0.4 * (n - 1) * 0.5)) for n in 1:(N+1)]
-tr = ct_mit_shock(m2, ss0, Z_shock; dt=0.5, max_iter=400, tol=1e-6, relax=0.3)
+tr = ct_mit_shock(m2, ss0, Z_shock; dt=0.5, max_iter=400, tol=1e-6, damping=0.3)
 (converged = tr.converged,
  r_on_impact = round(tr.r[1], digits=5),
  steady_r = round(ss0.r, digits=5),

@@ -19,7 +19,7 @@ References:
 
 Solve the discrete Lyapunov equation: `Sigma = G1 * Sigma * G1' + impact * impact'`.
 
-Uses `_dlyap`: the smart-doubling (squaring) iteration [`_dlyap_doubling`](@ref), with
+Uses `_dlyap`: the smart-doubling (squaring) iteration `_dlyap_doubling`, with
 its relative residual checked and the direct Bartels-Stewart / Barraud solver
 `_bartels_stewart_dlyap` taking over if doubling misses tolerance. Both are `O(n³)`-class
 and replace the dense `(I - G1 ⊗ G1)⁻¹` solve, which is `O(n⁶)` on an `n²×n²` system.

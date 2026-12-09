@@ -1914,8 +1914,9 @@ function posterior_predictive_check(result::BayesianDSGE{T};
                                     seed::Union{Nothing,Integer}=nothing,
                                     rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
+    spec = _as_compiled_spec(result.spec)
     observables = isempty(result.observables) ?
-        (result.spec.augmented ? copy(result.spec.original_endog) : copy(result.spec.endog)) :
+        (spec.augmented ? copy(spec.original_endog) : copy(spec.endog)) :
         result.observables
     if data === nothing
         isempty(result.data) &&
@@ -1936,7 +1937,7 @@ function posterior_predictive_check(result::BayesianDSGE{T};
     thetas = result.theta_draws[idx, :]
 
     stat_names, rep_mat, n_eff = _predictive_stats_loop(
-        result.spec, thetas, result.param_names, observables, T_obs, stats_fn,
+        spec, thetas, result.param_names, observables, T_obs, stats_fn,
         result.solver, result.solver_kwargs, rng; threaded=threaded)
 
     skipped = n_use - n_eff
@@ -2049,7 +2050,7 @@ function irf(result::BayesianDSGE{T}, horizon::Int;
              seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     q_vec = T.(_validate_quantiles(quantiles))
-    spec = result.spec
+    spec = _as_compiled_spec(result.spec)
     n_draws_total = size(result.theta_draws, 1)
     n_sim = min(n_draws, n_draws_total)
 
@@ -2143,7 +2144,7 @@ function fevd(result::BayesianDSGE{T}, horizon::Int;
               seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     q_vec = T.(_validate_quantiles(quantiles))
-    spec = result.spec
+    spec = _as_compiled_spec(result.spec)
     n_draws_total = size(result.theta_draws, 1)
     n_sim = min(n_draws, n_draws_total)
 
@@ -2240,7 +2241,7 @@ function simulate(result::BayesianDSGE{T}, T_periods::Int;
                    rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     _validate_quantiles(quantiles)
     rng = _resolve_repro_rng(rng, seed)
-    spec = result.spec
+    spec = _as_compiled_spec(result.spec)
     n_draws_total = size(result.theta_draws, 1)
     n_sim = min(n_draws, n_draws_total)
 

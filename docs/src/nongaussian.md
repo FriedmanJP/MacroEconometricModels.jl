@@ -17,6 +17,7 @@ Estimate a VAR and identify the structural shocks by FastICA, which requires no 
 fred = load_example(:fred_md)
 Y = to_matrix(apply_tcode(fred[:, ["INDPRO", "CPIAUCSL", "FEDFUNDS"]]))
 Y = Y[all.(isfinite, eachrow(Y)), :]
+Y = Y[end-99:end, :]
 model = estimate_var(Y, 2)
 
 ica = identify_fastica(model)
@@ -91,15 +92,14 @@ report(irfs)
 plot_result(irfs)
 ```
 
-```@raw html
-<iframe src="../assets/plots/nongaussian_irf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Nongaussian irf](assets/plots/nongaussian_irf.svg)
+![Nongaussian irf (dark)](assets/plots/nongaussian_irf_dark.svg)
 
 The same symbol works across the whole pipeline:
 
 ```@example id_overview
-irfs_ml = irf(model, 20; method=:student_t)
-irfs_ms = irf(model, 20; method=:markov_switching)
+irfs_ml = irf(model, 20; method=:fastica)
+irfs_ms = irf(model, 20; method=:sobi)
 decomp  = fevd(model, 20; method=:jade)
 nothing # hide
 ```

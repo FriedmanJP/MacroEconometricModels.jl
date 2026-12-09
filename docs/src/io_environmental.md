@@ -29,7 +29,7 @@ emission_multipliers(io, "CO2")
 **Recipe 3: The carbon footprint of final demand**
 
 ```@example io_environmental
-footprint(io, "CO2")
+io_footprint(io, "CO2")
 ```
 
 **Recipe 4: Attach a new satellite account**
@@ -44,7 +44,7 @@ intensities(io, "water")
 ```@example io_environmental
 add_extension!(io, "water_hh", [12.0 28.0]; stressors=["H2O"], unit=["Ml"],
                F_Y=reshape([5.0], 1, 1))       # households draw 5 Ml directly
-footprint(io, "water_hh").total
+io_footprint(io, "water_hh").total
 ```
 
 ---
@@ -160,7 +160,7 @@ where:
 - ``y = Y\mathbf{1}`` is total final demand by product
 
 ```@example io_environmental
-fp = footprint(io, "CO2")
+fp = io_footprint(io, "CO2")
 report(fp)
 ```
 
@@ -175,7 +175,7 @@ The footprint total of 400 kt equals the economy's direct emissions of 400 kt, a
 `F_Y` breaks the equality between production and consumption totals, because household fuel use is not produced by any sector in the table:
 
 ```@example io_environmental
-footprint(io, "water_hh").total
+io_footprint(io, "water_hh").total
 ```
 
 The water account's supply-chain footprint is 40 Ml and households draw a further 5 Ml directly from the mains, giving a consumption-based total of 45 Ml against 40 Ml of industrial abstraction. In an MRIO setting the same mechanism carries imported emissions, which is why footprints and territorial inventories diverge for open economies (Wiedmann & Lenzen 2018).
@@ -208,7 +208,7 @@ emission_multipliers(tbl, "energy")
 ```
 
 ```@example io_environmental
-fp_energy = footprint(tbl, "energy")
+fp_energy = io_footprint(tbl, "energy")
 report(fp_energy)
 ```
 
@@ -241,7 +241,6 @@ Agriculture uses 0.045 TJ per unit of gross output against manufacturing's 0.060
 7. **Account names are case-sensitive and exact.** `intensities(io, "co2")` throws even though `"CO2"` exists. The error lists the available names, which is the fastest way to find the right spelling.
 
 ---
-
 
 ## References
 

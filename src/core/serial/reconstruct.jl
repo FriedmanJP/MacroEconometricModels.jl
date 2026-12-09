@@ -22,7 +22,7 @@ for types that omit transient caches (such as `Economy`).
 - `Tuple{Vararg{Symbol}}`: Field names written into and read from the JLD2 payload group.
 
 # See Also
-[`serial_construct`](@ref), [`save_result`](@ref), [`load_result`](@ref)
+[`serial_construct`](@ref), [`save_model`](@ref), [`load_model`](@ref)
 """
 serial_fields(::Type{T}) where {T} = fieldnames(T)
 serial_fields(::Type{<:Economy}) = (:name, :blocks, :ir)
@@ -137,7 +137,7 @@ and optional `type_params` metadata stored in a JLD2 v2 container.
 - `T`: Reconstructed model or result instance.
 
 # See Also
-[`serial_fields`](@ref), [`load_result`](@ref)
+[`serial_fields`](@ref), [`load_model`](@ref)
 """
 serial_construct(::Type{T}, nt::NamedTuple; type_params=nothing) where {T} =
     _generic_construct(T, collect(Any, values(nt)); type_params=type_params)

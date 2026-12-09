@@ -4,50 +4,16 @@ Complete API documentation for forecast evaluation and combination tools in **Ma
 
 See [Forecast Evaluation & Combination](@ref forecast_evaluation_page) for theory, methodology, and runnable examples.
 
----
+## Exported Public API
 
-## Evaluation and Combination Result Types
-
-Result containers storing summary metrics, test statistics, p-values, regression estimates, and combination weights.
-
-```@docs
-ForecastEvaluation
-DMTestResult
-ClarkWestResult
-MincerZarnowitzResult
-ForecastEncompassingResult
-ForecastCombination
-```
-
----
-
-## Accuracy Evaluation
-
-Point forecast accuracy evaluation across multiple error metrics (RMSE, MAE, MAPE, MASE, Theil's U).
-
-```@docs
-forecast_evaluate
-```
-
----
-
-## Predictive Accuracy and Encompassing Tests
-
-Hypothesis tests for comparing competing forecasts: equal predictive accuracy for non-nested models (Diebold-Mariano) and nested models (Clark-West), regression-based unbiasedness (Mincer-Zarnowitz), and forecast encompassing.
-
-```@docs
-diebold_mariano
-clark_west
-mincer_zarnowitz
-forecast_encompassing
-```
-
----
-
-## Forecast Combination
-
-Algorithms for combining competing forecasts using equal weighting, inverse mean squared error, and constrained or unconstrained regression weights.
-
-```@docs
-combine_forecasts
+```@autodocs
+Modules = [MacroEconometricModels]
+Pages   = [
+    "src/timeseries/fceval/combine.jl",
+    "src/timeseries/fceval/metrics.jl",
+    "src/timeseries/fceval/tests.jl",
+    "src/timeseries/fceval/types.jl",
+]
+Order   = [:module, :constant, :type, :function, :macro]
+Private = false
 ```

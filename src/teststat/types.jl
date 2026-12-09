@@ -674,7 +674,7 @@ StatsAPI.pvalue(r::GregoryHansenResult) = r.adf_pvalue
 Levin-Lin-Chu (2002) pooled panel unit root test result (unit-root null).
 
 The bias-adjusted statistic `t*_δ` is asymptotically N(0,1); very negative
-values reject H0 (panel unit root). See [`llc_test`](@ref).
+values reject H0 (panel unit root). See [`test_llc`](@ref).
 
 Fields:
 - `statistic`: bias-adjusted `t*_δ` (N(0,1) under H0)
@@ -711,7 +711,7 @@ Im-Pesaran-Shin (2003) `W_tbar` panel unit root test result (unit-root null).
 
 Averages the per-unit ADF t-statistics and standardizes with the finite-sample
 moments of IPS (2003, Table 3). `W_tbar` is asymptotically N(0,1); very negative
-values reject H0. See [`ips_test`](@ref).
+values reject H0. See [`test_ips`](@ref).
 
 Fields:
 - `statistic`: standardized `W_tbar` (N(0,1) under H0)
@@ -746,7 +746,7 @@ The `λ` statistic uses a bias-free forward-orthogonal-deviations construction, 
 it needs no moment table — it is asymptotically N(0,1) under H0, with very
 negative values rejecting. Named `breitung_panel_test`/`BreitungPanelResult` to
 avoid collision with the unrelated Breitung-Eickmeier factor break test. See
-[`breitung_panel_test`](@ref).
+[`test_breitung`](@ref).
 
 Fields:
 - `statistic`: Breitung `λ` (N(0,1) under H0)
@@ -806,7 +806,7 @@ end
 
 Hadri (2000) LM panel STATIONARITY test result. Unlike the other four
 first-generation tests, H0 is *stationarity* (trend/level stationary) and the
-statistic is RIGHT-tailed: very positive `Z` rejects. See [`hadri_test`](@ref).
+statistic is RIGHT-tailed: very positive `Z` rejects. See [`test_hadri`](@ref).
 
 Fields:
 - `statistic`: standardized `Z = √N(LM̄ − ξ)/ζ` (N(0,1) under H0)
@@ -859,7 +859,7 @@ StatsAPI.pvalue(r::HadriResult) = r.pvalue
 
 Pedroni (1999, 2004) residual-based panel cointegration test result. Seven
 statistics; **`panel-v` (index 1) is right-tailed**, the other six are
-left-tailed. See [`pedroni_test`](@ref).
+left-tailed. See [`test_pedroni`](@ref).
 
 Fields:
 - `names`: the seven statistic names, in order
@@ -894,7 +894,7 @@ end
 
 Kao (1999) residual-based panel cointegration test result (homogeneous
 cointegrating vector). Five DF-type statistics, all N(0,1) and left-tailed. See
-[`kao_test`](@ref).
+[`test_kao`](@ref).
 
 Fields:
 - `names`: statistic names (`DFrho`, `DFt`, `DFrho_star`, `DFt_star`, `ADF`)
@@ -930,7 +930,7 @@ end
     WesterlundResult{T} <: AbstractUnitRootTest
 
 Westerlund (2007) ECM panel cointegration test result. Four statistics (`Gt`,
-`Ga`, `Pt`, `Pa`), all N(0,1) and left-tailed. See [`westerlund_test`](@ref).
+`Ga`, `Pt`, `Pa`), all N(0,1) and left-tailed. See [`test_westerlund`](@ref).
 
 Fields:
 - `names`: `["Gt", "Ga", "Pt", "Pa"]`
@@ -969,7 +969,7 @@ end
 
 Fisher-type (Maddala-Wu / Choi) combination of per-unit Johansen cointegration
 tests. Combined trace and max-eigenvalue statistics per rank hypothesis. See
-[`fisher_johansen_test`](@ref).
+[`test_fisher_johansen`](@ref).
 
 Fields:
 - `ranks`: rank hypotheses tested (`0, 1, …, n-1`)
@@ -1007,7 +1007,7 @@ end
     DumitrescuHurlinResult{T} <: AbstractUnitRootTest
 
 Result from the Dumitrescu-Hurlin (2012) heterogeneous-panel Granger
-non-causality test. See [`dh_causality_test`](@ref).
+non-causality test. See [`test_dh_causality`](@ref).
 
 Fields:
 - `Wbar`: average individual Wald statistic `W̄ = N⁻¹ Σ W_i` (χ²(p) convention)
@@ -1183,14 +1183,14 @@ StatsAPI.pvalue(r::DumitrescuHurlinResult) = r.Ztilde_pvalue
 # EDF goodness-of-fit battery (EV-26, #434)
 # KS / Lilliefors / Cramér–von Mises / Anderson–Darling / Watson against a
 # specified or ML-estimated continuous distribution. Right-tailed: large
-# statistic ⇒ reject the null of good fit. See [`edf_test`](@ref).
+# statistic ⇒ reject the null of good fit. See [`test_edf`](@ref).
 # =============================================================================
 
 """
     EDFTestResult{T} <: AbstractUnitRootTest
 
 Result from the empirical-distribution-function goodness-of-fit battery
-[`edf_test`](@ref). `H₀`: the data follow `dist`; `H₁`: they do not.
+[`test_edf`](@ref). `H₀`: the data follow `dist`; `H₁`: they do not.
 
 Fields:
 - `test`: EDF statistic — `:ks`, `:lilliefors`, `:cvm`, `:ad`, `:watson`
@@ -1232,7 +1232,7 @@ StatsAPI.pvalue(r::EDFTestResult) = r.pvalue
 """
     VarianceRatioResult{T} <: AbstractUnitRootTest
 
-Result from [`variance_ratio_test`](@ref): Lo–MacKinlay (1988) overlapping variance
+Result from [`test_variance_ratio`](@ref): Lo–MacKinlay (1988) overlapping variance
 ratios with Chow–Denning (1993) joint testing, optional Wright (2000) rank/sign
 statistics and Kim (2006) wild-bootstrap p-values. `H₀`: the level series is a
 random walk (`VR(q) = 1` ∀ `q`).
@@ -1422,8 +1422,8 @@ StatsAPI.pvalue(r::CorTestResult) = r.pvalue
 """
     BubbleResult{T} <: AbstractUnitRootTest
 
-Result of a sup-ADF explosive-behaviour test ([`sadf_test`](@ref) /
-[`gsadf_test`](@ref)). **Right-tailed**: reject the unit-root null for a large
+Result of a sup-ADF explosive-behaviour test ([`test_sadf`](@ref) /
+[`test_gsadf`](@ref)). **Right-tailed**: reject the unit-root null for a large
 statistic using upper simulated critical values.
 
 Fields:

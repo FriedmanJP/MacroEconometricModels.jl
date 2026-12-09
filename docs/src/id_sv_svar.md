@@ -12,7 +12,7 @@ For model-free volatility identification without a variance law, see [Time-Varyi
 ```@setup svsvar
 using MacroEconometricModels, Random, LinearAlgebra
 rng = Xoshiro(827)
-n, Tobs = 2, 800
+n, Tobs = 2, 400
 rhos, sigs = [0.97, 0.85], [0.25, 0.20]
 h = zeros(Tobs, n)
 for t in 2:Tobs, i in 1:n
@@ -35,7 +35,7 @@ model = estimate_var(Y, 1; varnames=["y1", "y2"])
 
 ```@example svsvar
 # Bertsche-Braun (2022) EM-2: rotation, slopes, and SV params jointly
-sv = identify_sv_svar(Y, 1; rng=Xoshiro(828))
+sv = identify_sv_svar(estimate_var(Y, 1); rng=Xoshiro(828))
 report(sv)
 ```
 
@@ -53,7 +53,7 @@ The SV block recovers the simulation persistence (``0.97`` and ``0.85``) and vol
 
 ```@example svsvar
 # Shock 2 stays homoskedastic: NaN SV entries, precision weight 1
-sp = identify_sv_svar(Y, 1; hetero=[true, false], rng=Xoshiro(829))
+sp = identify_sv_svar(estimate_var(Y, 1); hetero=[true, false], rng=Xoshiro(829))
 (sigmas = round.(sp.sigmas, digits=2), rhos = round.(sp.rhos, digits=2))
 ```
 

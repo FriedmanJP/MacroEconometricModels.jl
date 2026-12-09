@@ -44,7 +44,7 @@ report(r)
 **Recipe 3: Panel-wide impulse responses**
 
 ```@example favar
-r_panel = favar_panel_irf(favar, r)
+r_panel = irf(favar, 20; method=:cholesky, space=:panel)
 report(r_panel)
 ```
 
@@ -128,9 +128,8 @@ The two-step estimator exploits a convenient fact: principal components consiste
 plot_result(favar)
 ```
 
-```@raw html
-<iframe src="../assets/plots/favar_factors.html" width="100%" height="420" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Favar factors](assets/plots/favar_factors.svg)
+![Favar factors (dark)](assets/plots/favar_factors_dark.svg)
 
 The two slow-moving factors have very different amplitudes — the second varies about two and a half times as much as the first (standard deviations of 1.00 against 0.39), and all four extreme values fall between observations 20 and 24. Neither is dominated by a single spike, so both are common components rather than artefacts, and neither carries any funds-rate variation: step 2 has projected that out.
 
@@ -303,9 +302,8 @@ Plotting the mapped responses shows all seven series answering one shock, which 
 plot_result(r_panel; shock="FEDFUNDS")
 ```
 
-```@raw html
-<iframe src="../assets/plots/favar_panel_irf.html" width="100%" height="700" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Favar panel irf](assets/plots/favar_panel_irf.svg)
+![Favar panel irf (dark)](assets/plots/favar_panel_irf_dark.svg)
 
 The sign pattern at impact is the one theory asks for — activity and prices down, unemployment up, the whole yield curve up with the ten-year moving a fifth as much as the three-month — but no response is monotone. Most peak one period *after* impact (`CPIAUCSL` reaches ``-0.153`` at ``h = 1`` against ``-0.101`` on impact), and `M2SL` and `GS10` cross zero on the way down. All seven have decayed to under 15% of their impact magnitude by the end of the horizon. The bands are drawn flat at zero because the `irf` call above requested no confidence intervals; `ci_type=:bootstrap` fills them in, subject to the mapping caveat below.
 
@@ -334,7 +332,7 @@ The factor channel contributes exactly zero at impact: under the Cholesky orderi
 The Bayesian variant maps the posterior median and every quantile through both posterior mean loading matrices, ``\Lambda \hat F_h + \Lambda_y \hat Y^{key}_h``, so the factor channel and the direct policy channel are both live:
 
 ```@example favar
-birf_panel = favar_panel_irf(bfavar, birf)
+birf_panel = irf(bfavar, 20; space=:panel)
 report(birf_panel)
 ```
 
@@ -356,7 +354,7 @@ report(fc)
 `favar_panel_forecast` maps those forecasts to the full panel, taking key variables from their direct VAR path and reconstructing the rest as ``\Lambda \hat F_{T+h} + \Lambda_y \hat Y^{key}_{T+h}``:
 
 ```@example favar
-fc_panel = favar_panel_forecast(favar, fc)
+fc_panel = forecast(favar, fc)
 
 # Panel point forecasts: 6 horizons × 7 series, in panel_names order
 round.(fc_panel.forecast, digits=4)
@@ -402,7 +400,7 @@ favar_full = estimate_favar(X, [5], 2, 2; panel_varnames=panel_names)
 
 r_aug_full = irf(favar_full, 20; method=:cholesky)
 d_aug_full = fevd(favar_full, 20)
-r_panel_full = favar_panel_irf(favar_full, r_aug_full)
+r_panel_full = irf(favar_full, 20; space=:panel)
 
 hd_full = historical_decomposition(favar_full)
 report(hd_full)
@@ -429,23 +427,23 @@ Q_{\tau}\!\left(X_{it} \mid \tilde{F}_t(\tau), Y_t^{\text{key}}\right) = \lambda
 ```
 
 where:
-- ``Y_t \in \mathbb{R}^n`` collects observed variables (ordered recursively under [`QuantileVARModel`](@ref)) or augmented state variables ``[\tilde{F}_t(\tau)', Y_t^{\text{key}{}'}]'`` under [`QuantileFAVAR`](@ref) and [`VBQuantileFAVAR`](@ref),
+- ``Y_t \in \mathbb{R}^n`` collects observed variables (ordered recursively under [`QuantileVARModel`](@ref)) or augmented state variables ``[\tilde{F}_t(\tau)', Y_t^{\text{key}{}'}]'`` under [`QuantileFAVAR`](@ref) and `VBQuantileFAVAR`,
 - ``A_0(\tau)`` is the unit lower-triangular contemporaneous structural impact matrix estimated quantile-by-quantile via interior-point check-loss minimization,
-- ``A_{\ell}(\tau)`` are the structural lag matrices propagated horizon-by-horizon along `tau_profile` in [`qirf`](@ref) to form [`QuantileImpulseResponse`](@ref),
+- ``A_{\ell}(\tau)`` are the structural lag matrices propagated horizon-by-horizon along `tau_profile` in [`irf`](@ref) to form [`QuantileImpulseResponse`](@ref),
 - ``\tilde{F}_t(\tau) \in \mathbb{R}^r`` are quantile-specific latent factors (`method=:twostep` removes direct exposure to ``Y_t^{\text{key}}`` by quantile regression purging, while `method=:vb` estimates joint asymmetric-Laplace mean-field variational posteriors with anchor-series identification),
-- ``\lambda_i(\tau)`` and ``\lambda_{y,i}(\tau)`` map structural shocks and multi-step quantile forecasts across the entire ``N``-series panel in [`qfavar_panel_irf`](@ref) and [`qfavar_panel_forecast`](@ref) while preserving the exact unit-impact identity on `Y_key_indices`.
+- ``\lambda_i(\tau)`` and ``\lambda_{y,i}(\tau)`` map structural shocks and multi-step quantile forecasts across the entire ``N``-series panel in [`irf`](@ref) and [`forecast`](@ref) while preserving the exact unit-impact identity on `Y_key_indices`.
 
 [`estimate_qvar`](@ref) estimates the recursive structural QVAR across quantile levels `taus`, while [`estimate_qfavar`](@ref) wraps both `method=:twostep` and `method=:vb`. Panel quantile forecasts use Chernozhukov, Fernández-Val & Galichon (2010) monotone rearrangement when `rearrange=true`.
 
 ```@example favar
 qvar_m = estimate_qvar(X[:, [1, 2, 5]], 1, [0.10, 0.50, 0.90];
                        varnames=["INDPRO", "CPIAUCSL", "FEDFUNDS"], seed=42)
-qir_m = qirf(qvar_m, 8; shock=3, tau_profile=0.10, baseline_tau=0.50)
+qir_m = irf(qvar_m, 8; shock=3, tau_profile=0.10, baseline_tau=0.50)
 qfavar_vb = estimate_qfavar(X, [5], 1, 1, [0.10, 0.50, 0.90];
                             method=:vb, panel_varnames=panel_names,
                             vb_maxiter=40, n_draws=40, seed=42)
-qpir = qfavar_panel_irf(qfavar_vb, 8; shock=2, tau_profile=0.10, ci_type=:credible)
-qpfc = qfavar_panel_forecast(qfavar_vb, 4; rearrange=true)
+qpir = irf(qfavar_vb, 8; space=:panel, shock=2, tau_profile=0.10, ci_method=:credible)
+qpfc = forecast(qfavar_vb, 4; space=:panel, rearrange=true)
 report(qfavar_vb)
 (fedfunds_h0 = round(qpir.values[1, 5, 1]; digits=4),
  indpro_tail_h2 = round(qpir.values[3, 1, 1]; digits=4),

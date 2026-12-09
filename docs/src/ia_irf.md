@@ -31,7 +31,7 @@ report(result)
 
 ```@example ia_irf
 # Residual bootstrap with 95% pointwise intervals; `seed` fixes the draws
-result = irf(model, 20; ci_type=:bootstrap, reps=50, conf_level=0.95, seed=20260802)
+result = irf(model, 20; ci_method=:bootstrap, n_boot=50, conf_level=0.95, seed=20260802)
 report(result)
 ```
 
@@ -66,7 +66,7 @@ report(sign_result)
 # Horizon-by-horizon regressions, bands from a fixed-design residual bootstrap
 lp = estimate_lp(Y, 3, 20; lags=4, cov_type=:newey_west,
                  varnames=["INDPRO", "CPIAUCSL", "FEDFUNDS"])
-report(lp_irf(lp; ci_type=:bootstrap, reps=50, seed=20260802))
+report(irf(lp; ci_method=:bootstrap, n_boot=50, seed=20260802))
 ```
 
 ---
@@ -105,7 +105,7 @@ Equivalently, the companion form representation computes the IRF as ``\Theta_h =
 ```@example ia_irf
 # Cholesky IRF with bootstrap 95% confidence intervals
 H = 20
-boot_irf = irf(model, H; ci_type=:bootstrap, reps=50, conf_level=0.95, seed=20260802)
+boot_irf = irf(model, H; ci_method=:bootstrap, n_boot=50, conf_level=0.95, seed=20260802)
 report(boot_irf)
 ```
 
@@ -113,9 +113,8 @@ report(boot_irf)
 plot_result(boot_irf)
 ```
 
-```@raw html
-<iframe src="../assets/plots/irf_freq.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Irf freq](assets/plots/irf_freq.svg)
+![Irf freq (dark)](assets/plots/irf_freq_dark.svg)
 
 The impact matrix is lower triangular by construction: a funds-rate innovation moves industrial production and prices by exactly zero at ``h=1``, and the own impact effects are 0.466, 0.214, and 0.155 for the three variables. The policy shock is persistent — the funds rate itself is still 0.023 percentage points above baseline at ``h=8``, and within the policy-shock column it is the only response whose interval excludes zero beyond impact. Industrial production rises 0.050 percent at ``h=4`` before turning negative from ``h=8`` onward (``-0.015``), the standard delayed-contraction shape, but no output horizon has a 95% interval that excludes zero. The reverse channel is sharper: an industrial-production shock raises the funds rate by 0.024 on impact and 0.035 at ``h=4``, both starred, which is the systematic policy reaction rather than a policy shock.
 
@@ -173,7 +172,7 @@ Shock names propagate directly to `ImpulseResponse.shocks` and determine the pan
 ```@example ia_irf
 # Interval width at h=8 for the INDPRO response to a policy shock
 widths = map((:iid, :wild, :block)) do scheme
-    r = irf(model, 20; ci_type=:bootstrap, reps=50, bootstrap=scheme, seed=20260802)
+    r = irf(model, 20; ci_method=:bootstrap, n_boot=50, bootstrap=scheme, seed=20260802)
     scheme => round(r.ci_upper[8, 1, 3] - r.ci_lower[8, 1, 3], digits=4)
 end
 ```
@@ -248,9 +247,8 @@ report(bayes_irf)
 plot_result(bayes_irf)
 ```
 
-```@raw html
-<iframe src="../assets/plots/irf_bayesian.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Irf bayesian](assets/plots/irf_bayesian.svg)
+![Irf bayesian (dark)](assets/plots/irf_bayesian_dark.svg)
 
 All 200 posterior draws are stationary on this sample, so the bands use the full posterior. `report` prints the **middle quantile** — the posterior median under the default `quantiles` — and stars an entry when the outer quantiles exclude zero; the posterior mean lives in `point_estimate` and surfaces as the `Mean` column of `print_table`. The median response of industrial production to a policy shock is ``+0.052`` percent at ``h=4`` and ``-0.014`` at ``h=8``, within three thousandths of the frequentist point estimates, because 250 observations dominate a diffuse prior. The stars need care: the default bands are 16th-to-84th percentiles, so the star at ``h=4`` marks a 68% interval that excludes zero, which is a weaker claim than the 95% bootstrap interval, which did not. At ``h=8`` the credible band spans 0.043 against 0.057 for the 95% bootstrap interval. Pass `quantiles=[0.05, 0.5, 0.95]` for 90% bands, and `point_estimate=:median` to store the posterior median in `point_estimate` instead of the mean.
 
@@ -301,7 +299,7 @@ LP and VAR target the same population impulse responses (Plagborg-Møller & Wolf
 
 ```@example ia_irf
 # Reduced-form LP: responses to a funds-rate innovation, not to an identified shock
-lp_result = lp_irf(lp; conf_level=0.95)
+lp_result = irf(lp; conf_level=0.95)
 report(lp_result)
 ```
 
@@ -311,15 +309,14 @@ report(lp_result)
 plot_result(lp_result)
 ```
 
-```@raw html
-<iframe src="../assets/plots/irf_lp.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Irf lp](assets/plots/irf_lp.svg)
+![Irf lp (dark)](assets/plots/irf_lp_dark.svg)
 
 `estimate_lp(Y, 3, 20)` projects each variable on the *observed* funds rate, so the shock is normalized to one at ``h=0`` and the industrial-production response of ``+0.451`` percent on impact is dominated by reverse causality: the Fed raises rates when output is strong. That is exactly the quantity a structural identification is meant to purge, and it motivates `structural_lp`:
 
 ```@example ia_irf
 # Structural LP: Cholesky-identified shocks used as the LP regressor
-slp = structural_lp(Y, 20; method=:cholesky, lags=4,
+slp = estimate_structural_lp(Y, 20; method=:cholesky, lags=4,
                     varnames=["INDPRO", "CPIAUCSL", "FEDFUNDS"])
 slp_irf = irf(slp)
 report(slp_irf)
@@ -329,9 +326,8 @@ report(slp_irf)
 plot_result(slp)
 ```
 
-```@raw html
-<iframe src="../assets/plots/irf_structural_lp.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Irf structural lp](assets/plots/irf_structural_lp.svg)
+![Irf structural lp (dark)](assets/plots/irf_structural_lp_dark.svg)
 
 Replacing the observed funds rate with the identified shock pulls the impact response of industrial production down from ``+0.451`` to ``+0.108`` and turns the medium-horizon path negative (``-0.028`` at ``h=8``, ``-0.072`` at ``h=20``), close to the VAR shape. Structural LP estimates every horizon by OLS with its own control set and does not impose the recursive zero at impact, so its ``h=1`` entry is an unrestricted estimate of a quantity the Cholesky VAR fixes at zero — a specification check rather than a contradiction. Its bands are also markedly wider: at ``h=8`` the structural-LP interval on the output response spans roughly twice the VAR bootstrap interval, because nothing links the LP coefficients across horizons. That width is the price of robustness.
 
@@ -351,8 +347,8 @@ Whether the filter binds depends entirely on the persistence of the system. The 
 ```@example ia_irf
 # Levels rather than growth rates: a near-unit-root system
 var_levels = estimate_var(Y_levels, 4; varnames=["INDPRO", "CPIAUCSL", "FEDFUNDS"])
-unfiltered = irf(var_levels, 20; ci_type=:bootstrap, reps=50, seed=20260802)
-filtered = irf(var_levels, 20; ci_type=:bootstrap, reps=50, stationary_only=true, seed=20260802)
+unfiltered = irf(var_levels, 20; ci_method=:bootstrap, n_boot=50, seed=20260802)
+filtered = irf(var_levels, 20; ci_method=:bootstrap, n_boot=50, stationary_only=true, seed=20260802)
 
 (unfiltered_width = round(unfiltered.ci_upper[20, 1, 3] - unfiltered.ci_lower[20, 1, 3], digits=3),
  filtered_width   = round(filtered.ci_upper[20, 1, 3] - filtered.ci_lower[20, 1, 3], digits=3))
@@ -368,13 +364,13 @@ This workflow combines frequentist, Bayesian, and LP-based impulse responses for
 
 ```@example ia_irf
 # Frequentist VAR IRF with bootstrap bands
-freq_irf = irf(model, 20; ci_type=:bootstrap, reps=50, conf_level=0.95, seed=20260802)
+freq_irf = irf(model, 20; ci_method=:bootstrap, n_boot=50, conf_level=0.95, seed=20260802)
 report(freq_irf)
 ```
 
 ```@example ia_irf
 # Selected horizons for one response-shock pair
-print_table(stdout, freq_irf, "INDPRO", "FEDFUNDS"; horizons=[1, 4, 8, 12, 20])
+report(freq_irf)
 ```
 
 ```@example ia_irf
@@ -385,7 +381,7 @@ report(bayes_full)
 
 ```@example ia_irf
 # Structural LP IRF
-lp_full = irf(structural_lp(Y, 20; method=:cholesky, lags=4,
+lp_full = irf(estimate_structural_lp(Y, 20; method=:cholesky, lags=4,
                             varnames=["INDPRO", "CPIAUCSL", "FEDFUNDS"]))
 report(lp_full)
 ```

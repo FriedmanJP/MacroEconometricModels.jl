@@ -42,9 +42,8 @@ report(m_iv)
 plot_result(m_iv)
 ```
 
-```@raw html
-<iframe src="../assets/plots/gmm_moment_fit.html" width="100%" height="440" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Gmm moment fit](assets/plots/gmm_moment_fit.svg)
+![Gmm moment fit (dark)](assets/plots/gmm_moment_fit_dark.svg)
 
 The estimate recovers the true slope ``\beta = 2`` despite the regressor being correlated with the error — OLS on the same sample would be biased upward, since ``X`` loads on ``u`` with coefficient 0.5. Three instruments for one parameter leave two over-identifying restrictions, and the Hansen J-test does not reject them: the instruments are valid, as they are by construction here. The plot renders the moment discrepancies as bars with the J-test annotated, which is the quickest way to see *which* moment a rejection comes from.
 
@@ -227,8 +226,8 @@ tests the joint validity of the moment conditions. A large p-value indicates the
 s = gmm_summary(m_iv)
 (theta = round.(s.theta, digits=4),
  se = round.(s.se, digits=4),
- J = round(s.j_test.J_stat, digits=4),
- J_pvalue = round(s.j_test.p_value, digits=4))
+ J = round(s.j_test.statistic, digits=4),
+ J_pvalue = round(s.j_test.pvalue, digits=4))
 ```
 
 The J-statistic is small relative to its two degrees of freedom and the p-value is comfortably interior, so the three instrument moments are mutually consistent. `gmm_summary` returns the same numbers `report` prints, in a NamedTuple that also carries `t_stats`, `p_values`, `n_moments`, `n_params`, `n_obs`, `weighting`, `converged`, and `iterations` — use it when the numbers feed further computation rather than a table.

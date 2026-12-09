@@ -61,14 +61,14 @@ round.(me.effects, digits=4)   # rows = variables, columns = categories
 **Recipe 5: Brant test of proportional odds**
 
 ```@example ordmult
-bt = brant_test(m_ologit)
+bt = test_brant(m_ologit)
 (chi2 = round(bt.statistic, digits=3), df = bt.df, pvalue = round(bt.pvalue, digits=4))
 ```
 
 **Recipe 6: Hausman-McFadden IIA test**
 
 ```@example ordmult
-iia = hausman_iia(m_mlogit; omit_category=4)
+iia = test_hausman_iia(m_mlogit; omit_category=4)
 (chi2 = round(iia.statistic, digits=3), df = iia.df, pvalue = round(iia.pvalue, digits=4))
 ```
 
@@ -282,7 +282,7 @@ The **Brant test** examines the proportional-odds assumption behind ordered logi
 The overall statistic stacks the contrasts ``\hat\beta^{(j)} - \hat\beta^{(J-1)}`` for ``j = 1, \ldots, J-2`` and is ``\chi^2`` with ``K(J-2)`` degrees of freedom; the per-variable statistics use the same contrasts one coefficient at a time, with ``J-2`` degrees of freedom each.
 
 ```@example ordmult
-bt = brant_test(m_ologit)
+bt = test_brant(m_ologit)
 (statistic = round(bt.statistic, digits=3), df = bt.df, pvalue = round(bt.pvalue, digits=4))
 ```
 
@@ -320,8 +320,8 @@ Under IIA the restricted estimator stays consistent and the difference is noise;
 
 ```@example ordmult
 iia_tests = [(omitted = j,
-              statistic = round(hausman_iia(m_mlogit; omit_category=j).statistic, digits=3),
-              pvalue = round(hausman_iia(m_mlogit; omit_category=j).pvalue, digits=4))
+              statistic = round(test_hausman_iia(m_mlogit; omit_category=j).statistic, digits=3),
+              pvalue = round(test_hausman_iia(m_mlogit; omit_category=j).pvalue, digits=4))
              for j in 2:4]
 ```
 
@@ -409,17 +409,15 @@ plot_result(me_m)         # marginal-effect facets with delta-method whiskers
 
 The ordered figure separates the two parameter blocks because they live on different scales: the slopes measure how a regressor shifts the latent index, the cutpoints are positions *on* that index.
 
-```@raw html
-<iframe src="../assets/plots/ordered_coef.html" width="100%" height="520" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Ordered coef](assets/plots/ordered_coef.svg)
+![Ordered coef (dark)](assets/plots/ordered_coef_dark.svg)
 
 The preschool-child coefficient of ``-1.328`` sits far to the left of every other slope, on an interval — ``[-1.672, -0.985]`` — five times wider than the next widest. At the opposite extreme `nwifeinc` is the one slope whose interval nearly touches zero, reaching ``-0.003`` at its upper end. The cutpoint panel shows the three thresholds ordered and well separated at ``-1.303``, ``-0.196`` and 1.811, on intervals roughly 2.4 units wide: the four bands are distinguishable, but the thresholds themselves are the least precisely estimated parameters in the model.
 
 The multinomial figure draws one panel per alternative, each labelled with the band code and its base category:
 
-```@raw html
-<iframe src="../assets/plots/mlogit_coef.html" width="100%" height="620" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Mlogit coef](assets/plots/mlogit_coef.svg)
+![Mlogit coef (dark)](assets/plots/mlogit_coef_dark.svg)
 
 Reading a regressor across the three panels is the visual form of the parallel-regression question. Experience behaves exactly as the ordered model assumes, rising monotonically with the hours band (0.076, 0.137, 0.174), and schooling is flat across the three at 0.216 to 0.236 — a single common slope would lose nothing. Preschool children do not: the coefficient is ``-0.994`` for part-time work but ``-1.963`` for the 1000--1999 hour band and ``-1.813`` for full-time work, so the effect peaks in the middle of the ordering rather than growing with it. That non-monotonicity is what a single ordered slope cannot represent, and it is why the [Specification Tests](@ref specification-tests) above matter before the ordered fit is reported.
 
@@ -437,7 +435,7 @@ report(fit_o)
 
 ```@example ordmult
 # Step 2 — does the proportional-odds restriction hold?
-bt_full = brant_test(fit_o)
+bt_full = test_brant(fit_o)
 (overall_p = round(bt_full.pvalue, digits=4),
  worst_variable = onames[argmin(bt_full.per_variable)],
  worst_p = round(minimum(bt_full.per_variable), digits=4))
@@ -454,7 +452,7 @@ fit_m = estimate_mlogit(supply, Xm; varnames=mnames)
 
 ```@example ordmult
 # Step 4 — is the multinomial fit internally consistent?
-iia_4 = hausman_iia(fit_m; omit_category=4)
+iia_4 = test_hausman_iia(fit_m; omit_category=4)
 (statistic = round(iia_4.statistic, digits=3), pvalue = round(iia_4.pvalue, digits=4))
 ```
 
@@ -482,13 +480,13 @@ where:
 - ``\omega > 0`` is the marginal cost of information per nat (or pinned by a capacity target),
 - ``\mathcal{P}_j`` acts as an endogenous attention-driven intercept that shrinks to zero on inactive alternatives outside the optimal consideration set (Caplin, Dean & Leahy 2019), systematically breaking IIA.
 
-[`solve_ri_discrete`](@ref) solves the KKT fixed point globally using safeguarded SQUAREM Blahut–Arimoto updates polished with active-set Newton steps, [`ri_iia_diagnostic`](@ref) measures IIA breakdown under a menu expansion, and [`estimate_ri_logit`](@ref) fits ``(\beta, \omega)`` across ``M`` choice environments via maximum likelihood.
+[`solve_ri_discrete`](@ref) solves the KKT fixed point globally using safeguarded SQUAREM Blahut–Arimoto updates polished with active-set Newton steps, [`test_ri_iia`](@ref) measures IIA breakdown under a menu expansion, and [`estimate_ri_logit`](@ref) fits ``(\beta, \omega)`` across ``M`` choice environments via maximum likelihood.
 
 ```@example ordmult
 # Classic red-bus / blue-bus menu expansion violating IIA
 U_base = [1.0 0.0; 0.0 1.0]
 mu_ri = [0.5, 0.5]
-iia_ri = ri_iia_diagnostic(U_base, mu_ri, [0.0, 1.0]; omega=0.4)
+iia_ri = test_ri_iia(U_base, mu_ri, [0.0, 1.0]; omega=0.4)
 report(iia_ri)
 ```
 

@@ -46,7 +46,7 @@ H0 (panel unit root).
   `Δy` and the level are pre-filtered on `Δy_{t-1},…,Δy_{t-p}` to whiten serial
   correlation.
 - `cs_demean`: subtract the cross-sectional mean at each `t` (crude CSD mitigation;
-  prefer [`pesaran_cips_test`](@ref) for genuine CSD)
+  prefer [`test_pesaran_cips`](@ref) for genuine CSD)
 
 # Example
 ```julia

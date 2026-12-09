@@ -50,15 +50,14 @@ irfs = irf(vecm, 20; method=:cholesky)
 plot_result(irfs)
 ```
 
-```@raw html
-<iframe src="../assets/plots/vecm_irf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Vecm irf](assets/plots/vecm_irf.svg)
+![Vecm irf (dark)](assets/plots/vecm_irf_dark.svg)
 
 **Recipe 4: Forecast with bootstrap confidence intervals**
 
 ```@example vecm
 vecm = estimate_vecm(Y, 2; rank=1)
-fc = forecast(vecm, 10; ci_method=:bootstrap, reps=50, conf_level=0.95)
+fc = forecast(vecm, 10; ci_method=:bootstrap, n_boot=50, conf_level=0.95)
 report(fc)
 ```
 
@@ -66,7 +65,7 @@ report(fc)
 
 ```@example vecm
 vecm = estimate_vecm(Y, 2; rank=1)
-g = granger_causality_vecm(vecm, 1, 2)  # GDP -> Consumption
+g = test_granger(vecm, 1, 2)  # GDP -> Consumption
 report(g)
 ```
 
@@ -283,7 +282,7 @@ where:
 ```@example vecm
 vecm = estimate_vecm(Y, 2; rank=1)
 var_model = to_var(vecm)
-round(is_stationary(var_model).max_modulus, digits=4)
+round(stationarity_summary(var_model).max_modulus, digits=4)
 ```
 
 The converted VAR has a largest companion eigenvalue modulus of exactly 1.0, so `is_stationary` returns `false` --- as it must. A cointegrated system with ``r < n`` has ``n - r`` unit roots by construction, and the conversion preserves them. That is not a diagnostic failure here; it is the reason the model was specified as a VECM in the first place. The consequence is that the level VAR must not be used for anything requiring stationarity, such as unconditional-moment calculations or the stationarity-filtered bootstrap.
@@ -323,13 +322,8 @@ plot_result(decomp)
 plot_result(hd)
 ```
 
-```@raw html
-<iframe src="../assets/plots/vecm_irf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
-
-```@raw html
-<iframe src="../assets/plots/vecm_fevd.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Vecm fevd](assets/plots/vecm_fevd.svg)
+![Vecm fevd (dark)](assets/plots/vecm_fevd_dark.svg)
 
 Because the VAR is in levels, the impulse responses do not die out: the response of log GDP to its own shock is 0.0103 on impact and still 0.0114 at ``h = 20``, having settled onto a permanent level shift rather than returning to zero. That is the signature of the unit roots the cointegrated system carries. The variance decomposition reflects the same structure --- at ``h = 20`` GDP's forecast error variance is 94.7% own, 0.4% consumption and 4.9% investment, while investment is the most exposed variable at only 28.8% own. The historical decomposition identity holds across all 265 effective observations, which `verify_decomposition` confirms.
 
@@ -370,8 +364,8 @@ report(fc)
 
 ```@example vecm
 # Bootstrap resamples the residuals; simulation draws from N(0, Σ̂)
-fc_boot = forecast(vecm, 10; ci_method=:bootstrap, reps=50, conf_level=0.95)
-fc_sim  = forecast(vecm, 10; ci_method=:simulation, reps=50)
+fc_boot = forecast(vecm, 10; ci_method=:bootstrap, n_boot=50, conf_level=0.95)
+fc_sim  = forecast(vecm, 10; ci_method=:simulation, n_boot=50)
 
 # 95% band for log GDP at h = 10 under each scheme
 round.([fc_boot.ci_lower[10, 1] fc_boot.ci_upper[10, 1];
@@ -382,9 +376,8 @@ round.([fc_boot.ci_lower[10, 1] fc_boot.ci_upper[10, 1];
 plot_result(fc_boot)
 ```
 
-```@raw html
-<iframe src="../assets/plots/forecast_vecm.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Forecast vecm](assets/plots/forecast_vecm.svg)
+![Forecast vecm (dark)](assets/plots/forecast_vecm_dark.svg)
 
 Iterating in levels keeps the error-correction term active at every step, so the forecast path is pulled toward the long-run relation instead of drifting freely. From a final observation of ``\log \text{GDP} = 10.0869`` the model projects 10.0911 one quarter ahead and 10.1554 at ten, roughly 0.7% cumulative growth. The two interval schemes differ in what they resample: the bootstrap draws from the empirical residuals, simulation from ``N(0, \hat{\Sigma})``. At ``h = 10`` the bootstrap band spans ``[10.071, 10.261]`` and the simulation band ``[10.086, 10.236]``, so the bootstrap is about a quarter wider --- the empirical residuals carry non-Gaussian features that the covariance matrix alone does not reproduce. Both generate `reps` replicate paths and take pointwise quantiles, so both bands are themselves Monte Carlo estimates and shift a little from run to run at `reps=50`. The `differences` field carries the same path in first differences, seeded from the last observed level.
 
@@ -427,7 +420,7 @@ VECM Granger causality tests (Toda & Phillips 1993) decompose causal channels in
 vecm = estimate_vecm(Y, 2; rank=1)
 
 # Test: does GDP (var 1) Granger-cause Consumption (var 2)?
-g = granger_causality_vecm(vecm, 1, 2)
+g = test_granger(vecm, 1, 2)
 report(g)
 ```
 
@@ -648,7 +641,7 @@ This example demonstrates the full VECM workflow: cointegration testing, estimat
 
 ```@example vecm
 # Step 1: Test for cointegration
-joh = johansen_test(Y, 2)
+joh = test_johansen(Y, 2)
 report(joh)
 
 # Step 2: Estimate VECM with rank 1
@@ -659,11 +652,11 @@ report(vecm)
 irfs = irf(vecm, 20; method=:cholesky)
 
 # Step 4: Forecast with bootstrap CIs
-fc = forecast(vecm, 10; ci_method=:bootstrap, reps=50)
+fc = forecast(vecm, 10; ci_method=:bootstrap, n_boot=50)
 report(fc)
 
 # Step 5: Granger causality --- does GDP Granger-cause Consumption?
-g = granger_causality_vecm(vecm, 1, 2)
+g = test_granger(vecm, 1, 2)
 report(g)
 
 # Step 6: Convert to VAR for FEVD
@@ -676,10 +669,6 @@ report(decomp)
 plot_result(irfs)
 plot_result(fc)
 plot_result(decomp)
-```
-
-```@raw html
-<iframe src="../assets/plots/vecm_irf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
 ```
 
 The Johansen test rejects ``r_0 = 0`` and ``r_0 = 1`` but not ``r_0 = 2``, so the system carries two cointegrating relations and one common stochastic trend; the workflow then fixes ``r = 1`` for a single interpretable long-run relation between output, consumption and investment. A cointegrating relationship ``\beta'y_t \sim I(0)`` is what balanced-growth theory predicts for these three series. The adjustment coefficients ``\alpha = (-0.008, -0.016, 0.062)'`` show consumption contracting when the system sits above equilibrium, with investment doing most of the correcting in the opposite direction. The Granger test then separates the two channels: consumption's response to GDP works through error correction (``p = 0.025``) rather than through lagged differences (``p = 0.073``), a decomposition a standard VAR-based Granger test cannot deliver because it never sees the equilibrium term.

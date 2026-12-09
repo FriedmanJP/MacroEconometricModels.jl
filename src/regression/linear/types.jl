@@ -475,8 +475,8 @@ end
 
 Result of a recursive-residual parameter-stability test (Brown–Durbin–Evans 1975):
 the CUSUM (`:cusum`) or CUSUM-of-squares (`:cusumsq`) path together with its
-significance-band lines and a crossing flag. Produced by [`cusum_test`](@ref) and
-[`cusumsq_test`](@ref).
+significance-band lines and a crossing flag. Produced by [`test_cusum`](@ref) and
+[`test_cusumsq`](@ref).
 
 # Fields
 - `kind::Symbol` — `:cusum` or `:cusumsq`.

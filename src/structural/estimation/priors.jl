@@ -352,7 +352,7 @@ end
 """
     to_dsge_prior(ps::PriorSpec{T}) -> DSGEPrior{T}
 
-Convert an independent [`PriorSpec`](@ref) into a legacy [`DSGEPrior`](@ref)
+Convert an independent [`PriorSpec`](@ref) into a legacy [`PriorSpec`](@ref)
 (throwing an informative `ArgumentError` if multivariate joint priors are
 present; use `EstimationProblem` directly for joint priors).
 """

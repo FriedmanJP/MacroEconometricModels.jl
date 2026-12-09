@@ -26,7 +26,7 @@ Y[end, end] = NaN
 Estimate a two-factor dynamic factor model on a mixed-frequency FRED-MD panel --- four monthly indicators (`nM = 4`) and one quarterly target (`nQ = 1`) with a ragged edge in the most recent month --- and read off the current-quarter estimate:
 
 ```@example nc
-dfm = nowcast_dfm(Y, nM, nQ; r=2, p=1, idio=:ar1)
+dfm = estimate_nowcast_dfm(Y, nM, nQ; r=2, p=1, idio=:ar1)
 report(dfm)
 ```
 
@@ -130,21 +130,18 @@ plot_result(result; view=:heatmap,       # z-score heatmap with ragged edge
 plot_result(result; view=:contributions) # group contributions (DFM only)
 ```
 
-```@raw html
-<iframe src="../assets/plots/nowcast_result.html" width="100%" height="400" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Nowcast result](assets/plots/nowcast_result.svg)
+![Nowcast result (dark)](assets/plots/nowcast_result_dark.svg)
 
 The **heatmap view** computes z-scores for each variable and renders the last `n_periods` (default 18) as a color-coded matrix, labelling the rows with `variable_names`. Missing values appear in grey, revealing the ragged edge --- here the two months in every three for which the quarterly target is unobserved, plus the unpublished current quarter.
 
-```@raw html
-<iframe src="../assets/plots/nowcast_heatmap.html" width="100%" height="350" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Nowcast heatmap](assets/plots/nowcast_heatmap.svg)
+![Nowcast heatmap (dark)](assets/plots/nowcast_heatmap_dark.svg)
 
 The **contributions view** draws three stacked bars --- the target's sample mean, the factor contribution to the current-quarter nowcast, and the factor contribution to the one-quarter-ahead forecast --- with one stack segment per factor block. A single-block DFM like this one yields one segment; pass `groups` and `group_names` to split the factors into named blocks.
 
-```@raw html
-<iframe src="../assets/plots/nowcast_contributions.html" width="100%" height="350" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Nowcast contributions](assets/plots/nowcast_contributions.svg)
+![Nowcast contributions (dark)](assets/plots/nowcast_contributions_dark.svg)
 
 `NowcastNews` objects carry their own three views (`:releases`, `:groups`, `:individual`); see [News Decomposition](@ref nowcast_news_page).
 

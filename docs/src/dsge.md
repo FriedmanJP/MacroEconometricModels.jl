@@ -16,27 +16,34 @@ Random.seed!(42)
 Specify an RBC model, solve it with the default Gensys algorithm, and trace the impulse responses to a technology shock:
 
 ```@example dsge_overview
-spec = @dsge begin
-    parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.9, σ = 0.01
-    endogenous: Y, C, K, A
-    exogenous: ε_A
+spec = @model OverviewRBC begin
+    @parameters begin
+        β = 0.99
+        α = 0.36
+        δ = 0.025
+        ρ = 0.9
+        σ = 0.01
+    end
+    @variables Y, C, K, A
+    @shocks ε_A ~ Normal(0, σ)
 
-    Y[t] = A[t] * K[t-1]^α
-    C[t] + K[t] = Y[t] + (1 - δ) * K[t-1]
-    1 = β * (C[t] / C[t+1]) * (α * A[t+1] * K[t]^(α - 1) + 1 - δ)
-    A[t] = A[t-1]^ρ * exp(σ * ε_A[t])
+    @equations begin
+        :prod  => Y[t] = A[t] * K[t-1]^α
+        :res   => C[t] + K[t] = Y[t] + (1 - δ) * K[t-1]
+        :euler => 1 = β * 𝔼[(C[t] / C[t+1]) * (α * A[t+1] * K[t]^(α - 1) + 1 - δ)]
+        :tfp   => A[t] = A[t-1]^ρ * exp(ε_A[t])
+    end
 
-    steady_state = begin
-        A_ss = 1.0
-        K_ss = (α * β / (1 - β * (1 - δ)))^(1 / (1 - α))
-        Y_ss = K_ss^α
-        C_ss = Y_ss - δ * K_ss
-        [Y_ss, C_ss, K_ss, A_ss]
+    @steady_state begin
+        A = 1.0
+        K = (α * β / (1 - β * (1 - δ)))^(1 / (1 - α))
+        Y = K^α
+        C = Y - δ * K
     end
 end
-spec = compute_steady_state(spec)
+ss = steady_state(spec)
 
-sol = solve(spec)
+sol = solve(spec; ss=ss)
 result = irf(sol, 40)
 ```
 
@@ -44,9 +51,8 @@ result = irf(sol, 40)
 plot_result(result)
 ```
 
-```@raw html
-<iframe src="../assets/plots/dsge_irf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Dsge irf](assets/plots/dsge_irf.svg)
+![Dsge irf (dark)](assets/plots/dsge_irf_dark.svg)
 
 ---
 
@@ -107,16 +113,23 @@ The `@dsge` macro provides a domain-specific language for specifying DSGE models
 ### Syntax
 
 ```@example dsge_overview
-spec_demo = @dsge begin
-    parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.9, σ = 0.01
-    endogenous: Y, C, K, A
-    exogenous: ε_A
+spec_demo = @model DemoRBC begin
+    @parameters begin
+        β = 0.99
+        α = 0.36
+        δ = 0.025
+        ρ = 0.9
+        σ = 0.01
+    end
+    @variables Y, C, K, A
+    @shocks ε_A ~ Normal(0, σ)
 
-    # Equations (one per endogenous variable)
-    Y[t] = A[t] * K[t-1]^α
-    C[t] + K[t] = Y[t] + (1 - δ) * K[t-1]
-    1 = β * (C[t] / C[t+1]) * (α * A[t+1] * K[t]^(α - 1) + 1 - δ)
-    A[t] = A[t-1]^ρ * exp(σ * ε_A[t])
+    @equations begin
+        :prod  => Y[t] = A[t] * K[t-1]^α
+        :res   => C[t] + K[t] = Y[t] + (1 - δ) * K[t-1]
+        :euler => 1 = β * 𝔼[(C[t] / C[t+1]) * (α * A[t+1] * K[t]^(α - 1) + 1 - δ)]
+        :tfp   => A[t] = A[t-1]^ρ * exp(ε_A[t])
+    end
 end
 ```
 
@@ -213,8 +226,8 @@ where:
 `compute_steady_state` uses NonlinearSolve.jl to solve the system ``f(\bar{y}, \bar{y}, \bar{y}, 0, \theta) = 0``. The default algorithm is `TrustRegion()`, which is robust to poor starting points. Box constraints (e.g., non-negativity) are handled natively via NonlinearSolve's bounded problem formulation.
 
 ```@example dsge_overview
-spec = compute_steady_state(spec)
-report(spec)
+ss = steady_state(spec)
+ss
 ```
 
 The solver converges to the steady state from a default initial guess of ones. For models with multiple equilibria, providing a good starting point via `initial_guess` avoids convergence to an economically irrelevant solution.

@@ -10,7 +10,7 @@ Levin-Lin-Chu (2002) first-generation panel unit root test (unit-root null).
 Assumes cross-sectional independence and a common autoregressive parameter. The
 bias-adjusted pooled t-statistic `t*_δ` is asymptotically N(0,1). Route genuine
 cross-sectional dependence to the second-generation tests
-([`pesaran_cips_test`](@ref), [`panic_test`](@ref)) instead.
+([`test_pesaran_cips`](@ref), [`test_panic`](@ref)) instead.
 
 References:
 - Levin, A., Lin, C.-F., & Chu, C.-S. J. (2002). Unit root tests in panel data:
@@ -88,7 +88,7 @@ gives `t_δ`, adjusted to `t*_δ = (t_δ − N·T̃·S̄_N·se(δ̂)·μ*_T̃)/�
 - `criterion`: `:aic` (default), `:bic`, or `:hqic` for `:auto` selection
 - `cs_demean`: subtract the cross-sectional mean at each `t` before testing — a
   crude cross-sectional-dependence mitigation. This alters the null distribution;
-  for genuine CSD prefer [`pesaran_cips_test`](@ref) / [`panic_test`](@ref).
+  for genuine CSD prefer [`test_pesaran_cips`](@ref) / [`test_panic`](@ref).
 
 # Example
 ```julia

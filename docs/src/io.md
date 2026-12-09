@@ -20,7 +20,7 @@ using MacroEconometricModels
 
 ```@example io_hub
 io = load_example(:wiot)
-multipliers(io; kind=:output, type=:I)
+io_multipliers(io; kind=:output, closed=false)
 ```
 
 One additional unit of final demand for agricultural output raises gross output across the whole economy by 1.518 units: the one unit of agriculture itself plus 0.518 units of intermediate production pulled in along the supply chain. Manufacturing's multiplier is 1.452, so agriculture is the more input-intensive of the two sectors even though it is the smaller one. Everything else on the child pages builds on the same table and the same Leontief inverse.
@@ -164,7 +164,6 @@ technical_coefficients(io)
 Agriculture buys 0.15 units of agricultural output and 0.20 units of manufacturing output per unit of its own output; manufacturing buys 0.25 and 0.05. Column sums of 0.35 and 0.30 leave 65 and 70 percent of each sector's output as value added, which is what makes the column balance close.
 
 ---
-
 
 ## References
 

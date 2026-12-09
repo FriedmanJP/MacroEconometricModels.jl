@@ -50,21 +50,21 @@ pd_ddcg = xtset(df_ddcg, :country, :year)
 
 ```@example preg
 # PWT: log GDP per capita on human capital and log capital per worker
-m_fe = estimate_xtreg(pd_pwt, :lngdppc, [:hc, :lnk])
+m_fe = estimate_panel_reg(pd_pwt, :lngdppc, [:hc, :lnk])
 report(m_fe)
 ```
 
 **Recipe 2: Random effects**
 
 ```@example preg
-m_re = estimate_xtreg(pd_pwt, :lngdppc, [:hc, :lnk]; model=:re)
+m_re = estimate_panel_reg(pd_pwt, :lngdppc, [:hc, :lnk]; model=:re)
 report(m_re)
 ```
 
 **Recipe 3: Hausman test (FE vs RE)**
 
 ```@example preg
-ht = hausman_test(m_fe, m_re)
+ht = test_hausman(m_fe, m_re)
 report(ht)
 ```
 
@@ -82,7 +82,7 @@ u = randn(n)                                        # shared error component (en
 df_iv.x_endog = 0.5 .* df_iv.z .+ 0.4 .* df_iv.z2 .+ u .+ randn(n)
 df_iv.wage = alpha_i .+ 1.5 .* df_iv.x .+ 2.0 .* df_iv.x_endog .+ u .+ randn(n)
 pd_iv = xtset(df_iv, :id, :t)
-m_iv = estimate_xtiv(pd_iv, :wage, [:x], [:x_endog]; instruments=[:z, :z2])
+m_iv = estimate_panel_iv(pd_iv, :wage, [:x], [:x_endog], [:z, :z2])
 report(m_iv)
 ```
 
@@ -90,14 +90,14 @@ report(m_iv)
 
 ```@example preg
 # DDCG: democracy (0/1) on log GDP per capita — Lipset modernization hypothesis
-m_logit = estimate_xtlogit(pd_ddcg, :dem, [:lngdppc])
+m_logit = estimate_panel_logit(pd_ddcg, :dem, [:lngdppc])
 report(m_logit)
 ```
 
 **Recipe 6: Specification test battery**
 
 ```@example preg
-bp = breusch_pagan_test(m_re)
+bp = test_breusch_pagan_lm(m_re)
 report(bp)
 ```
 
@@ -123,7 +123,7 @@ The model reports three R-squared variants: **within** (variation within entitie
 
 ```@example preg
 # PWT: within-country variation in GDP per capita
-m_fe = estimate_xtreg(pd_pwt, :lngdppc, [:hc, :lnk]; cov_type=:cluster)
+m_fe = estimate_panel_reg(pd_pwt, :lngdppc, [:hc, :lnk]; cov_type=:cluster)
 report(m_fe)
 ```
 
@@ -132,7 +132,7 @@ Both elasticities are positive and precisely estimated: a one-unit rise in the h
 **Two-way fixed effects** absorb both entity and time effects:
 
 ```@example preg
-m_twoway = estimate_xtreg(pd_pwt, :lngdppc, [:hc, :lnk]; twoway=true)
+m_twoway = estimate_panel_reg(pd_pwt, :lngdppc, [:hc, :lnk]; twoway=true)
 report(m_twoway)
 ```
 
@@ -159,7 +159,7 @@ where:
 - ``T_i`` is the number of time periods observed for entity ``i``
 
 ```@example preg
-m_re = estimate_xtreg(pd_pwt, :lngdppc, [:hc, :lnk]; model=:re)
+m_re = estimate_panel_reg(pd_pwt, :lngdppc, [:hc, :lnk]; model=:re)
 report(m_re)
 ```
 
@@ -180,7 +180,7 @@ where:
 - ``\Delta e_{it} = e_{it} - e_{i,t-1}`` is the first-differenced idiosyncratic error term
 
 ```@example preg
-m_fd = estimate_xtreg(pd_pwt, :lngdppc, [:hc, :lnk]; model=:fd)
+m_fd = estimate_panel_reg(pd_pwt, :lngdppc, [:hc, :lnk]; model=:fd)
 report(m_fd)
 ```
 
@@ -202,7 +202,7 @@ where:
 - ``\bar{e}_i = \frac{1}{T_i} \sum_{t=1}^{T_i} e_{it}`` is the averaged idiosyncratic disturbance term
 
 ```@example preg
-m_be = estimate_xtreg(pd_pwt, :lngdppc, [:hc, :lnk]; model=:between, cov_type=:ols)
+m_be = estimate_panel_reg(pd_pwt, :lngdppc, [:hc, :lnk]; model=:between, cov_type=:ols)
 report(m_be)
 ```
 
@@ -226,7 +226,7 @@ where:
 - ``e_{it}`` is the idiosyncratic error term
 
 ```@example preg
-m_cre = estimate_xtreg(pd_pwt, :lngdppc, [:hc, :lnk]; model=:cre)
+m_cre = estimate_panel_reg(pd_pwt, :lngdppc, [:hc, :lnk]; model=:cre)
 report(m_cre)
 ```
 
@@ -266,7 +266,7 @@ OLS on the absorbed data is therefore the within-all-fixed-effects estimator, wi
 Dimension names resolve to panel variables, or to the reserved indices `:entity` (`:id`/`:unit`/`:group`), `:time` (`:period`), and `:cohort`:
 
 ```@example preg
-m_hdfe = estimate_xtreg(pd_pwt, :lngdppc, [:hc, :lnk]; absorb=[:entity, :time])
+m_hdfe = estimate_panel_reg(pd_pwt, :lngdppc, [:hc, :lnk]; absorb=[:entity, :time])
 report(m_hdfe)
 ```
 
@@ -283,7 +283,7 @@ df_pwt.income_group = [y0[c] <= cuts[1] ? 1.0 : y0[c] <= cuts[2] ? 2.0 : 3.0
 df_pwt.group_year = 10_000 .* df_pwt.income_group .+ df_pwt.year   # interacted dimension
 
 pd_gy = xtset(df_pwt, :country, :year)
-m_gy = estimate_xtreg(pd_gy, :lngdppc, [:hc, :lnk]; absorb=[:entity, :group_year])
+m_gy = estimate_panel_reg(pd_gy, :lngdppc, [:hc, :lnk]; absorb=[:entity, :group_year])
 report(m_gy)
 ```
 
@@ -333,7 +333,7 @@ end
 df_dyn = DataFrame(id=repeat(1:N_d, inner=T_d), t=repeat(1:T_d, N_d),
                    invest=invest, output=output, growth=growth)
 pd_dyn = xtset(df_dyn, :id, :t)
-m_ab = estimate_xtreg(pd_dyn, :growth, [:invest, :output]; model=:ab)
+m_ab = estimate_panel_reg(pd_dyn, :growth, [:invest, :output]; model=:ab)
 report(m_ab)
 ```
 
@@ -342,14 +342,14 @@ Arellano-Bond recovers the design closely: the autoregressive coefficient is 0.4
 **Blundell-Bond** (1998) adds the level equations back, instrumented by lagged **differences**. The extra moments matter when the autoregressive parameter approaches unity, where lagged levels become weak instruments for differences:
 
 ```@example preg
-m_bb = estimate_xtreg(pd_dyn, :growth, [:invest, :output]; model=:bb)
+m_bb = estimate_panel_reg(pd_dyn, :growth, [:invest, :output]; model=:bb)
 report(m_bb)
 ```
 
-Retrieve the AR tests programmatically with [`arellano_bond_ar_test`](@ref), which reads them off `m.dynamic_diagnostics`:
+Retrieve the AR tests programmatically with [`test_arellano_bond_ar`](@ref), which reads them off `m.dynamic_diagnostics`:
 
 ```@example preg
-arellano_bond_ar_test(m_ab; order=2)
+test_arellano_bond_ar(m_ab; order=2)
 ```
 
 The coefficient covariance (`vcov(m)`) is the full Windmeijer (2005) corrected GMM covariance, so joint Wald tests across coefficients use the cross-coefficient (off-diagonal) terms rather than the reported standard errors alone.
@@ -380,7 +380,7 @@ PWT has 38 countries but only 30 periods in which all of them are observed, so t
 casewise ``\hat{\Sigma}`` is rank-deficient and `:pairwise` is the right choice here:
 
 ```@example preg
-m_pcse = estimate_xtreg(pd_pwt, :lngdppc, [:hc, :lnk];
+m_pcse = estimate_panel_reg(pd_pwt, :lngdppc, [:hc, :lnk];
                         cov_type=:pcse, pcse_unbalanced=:pairwise)
 report(m_pcse)
 ```
@@ -401,7 +401,7 @@ weight silently reverts to Cochrane-Orcutt). Use `ar1=:common` for one pooled
 alone, the AR(1) FGLS **does** change the point estimates:
 
 ```@example preg
-m_ar1 = estimate_xtreg(pd_pwt, :lngdppc, [:hc, :lnk];
+m_ar1 = estimate_panel_reg(pd_pwt, :lngdppc, [:hc, :lnk];
                        cov_type=:pcse, pcse_unbalanced=:pairwise, ar1=:common)
 report(m_ar1)
 ```
@@ -506,7 +506,7 @@ The `estimate_xtiv` function handles endogeneity in panel data through four IV s
 The synthetic panel from Recipe 4 makes the problem concrete. There, `x_endog` and `wage` share the error component `u`, so plain fixed effects are inconsistent:
 
 ```@example preg
-m_naive = estimate_xtreg(pd_iv, :wage, [:x, :x_endog])
+m_naive = estimate_panel_reg(pd_iv, :wage, [:x, :x_endog])
 report(m_naive)
 ```
 
@@ -517,7 +517,7 @@ FE puts the coefficient on the endogenous regressor at 2.4157 against a true val
 Within-transform all variables, then apply 2SLS on the demeaned data:
 
 ```@example preg
-m_feiv = estimate_xtiv(pd_iv, :wage, [:x], [:x_endog]; instruments=[:z, :z2], model=:fe)
+m_feiv = estimate_panel_iv(pd_iv, :wage, [:x], [:x_endog], [:z, :z2]; model=:fe)
 report(m_feiv)
 ```
 
@@ -528,7 +528,7 @@ FE-IV returns 2.0372 for the endogenous coefficient and 1.5731 for the exogenous
 The Baltagi (1981) EC2SLS estimator quasi-demeans all variables, then uses ``[\tilde{Z}, \bar{Z}_i]`` as instruments:
 
 ```@example preg
-m_reiv = estimate_xtiv(pd_iv, :wage, [:x], [:x_endog]; instruments=[:z, :z2], model=:re)
+m_reiv = estimate_panel_iv(pd_iv, :wage, [:x], [:x_endog], [:z, :z2]; model=:re)
 report(m_reiv)
 ```
 
@@ -539,7 +539,7 @@ EC2SLS lands on essentially the same estimate (2.0293) with a marginally larger 
 First-difference all variables, then apply 2SLS:
 
 ```@example preg
-m_fdiv = estimate_xtiv(pd_iv, :wage, [:x], [:x_endog]; instruments=[:z, :z2], model=:fd)
+m_fdiv = estimate_panel_iv(pd_iv, :wage, [:x], [:x_endog], [:z, :z2]; model=:fd)
 report(m_fdiv)
 ```
 
@@ -582,7 +582,7 @@ df_ht.education = repeat(randn(N_ht), inner=T_ht)     # time-invariant endogenou
 alpha_ht = repeat(randn(N_ht) .+ 0.5 .* randn(N_ht), inner=T_ht)
 df_ht.earnings = alpha_ht .+ 1.5 .* df_ht.experience .+ 0.3 .* df_ht.region .+ 0.8 .* df_ht.education .+ randn(n_ht)
 pd_ht = xtset(df_ht, :id, :t)
-m_ht = estimate_xtiv(pd_ht, :earnings, [:experience], Symbol[];
+m_ht = estimate_panel_iv(pd_ht, :earnings, [:experience], Symbol[];
                       model=:hausman_taylor,
                       time_invariant_exog=[:region],
                       time_invariant_endog=[:education])
@@ -657,7 +657,7 @@ The `estimate_xtlogit` function estimates panel logistic regression with four me
 - **CRE**: Mundlak-style augmentation of the RE model with group means
 
 ```@example preg
-m_pooled = estimate_xtlogit(pd_ddcg, :dem, [:lngdppc])
+m_pooled = estimate_panel_logit(pd_ddcg, :dem, [:lngdppc])
 report(m_pooled)
 ```
 
@@ -665,7 +665,7 @@ Pooled logit puts the log-odds slope at 0.6879 with a cluster-robust standard er
 
 ```@example preg
 # FE conditional logit — within-country variation only
-m_fe_logit = estimate_xtlogit(pd_ddcg, :dem, [:lngdppc]; model=:fe)
+m_fe_logit = estimate_panel_logit(pd_ddcg, :dem, [:lngdppc]; model=:fe)
 report(m_fe_logit)
 ```
 
@@ -673,7 +673,7 @@ Conditioning on each country's number of democratic years drops the 87 countries
 
 ```@example preg
 # RE logit — integrates over country-level heterogeneity
-m_re_logit = estimate_xtlogit(pd_ddcg, :dem, [:lngdppc]; model=:re, tol=1e-12)
+m_re_logit = estimate_panel_logit(pd_ddcg, :dem, [:lngdppc]; model=:re, tol=1e-12)
 report(m_re_logit)
 ```
 
@@ -718,7 +718,7 @@ Random effects keeps all 175 countries and integrates over a normal country effe
 The `estimate_xtprobit` function supports pooled, RE, and CRE models. **No FE probit** is available because there is no conditioning trick analogous to the logit case — the incidental parameters problem biases FE probit coefficients (Wooldridge 2010, §15.8).
 
 ```@example preg
-m_probit = estimate_xtprobit(pd_ddcg, :dem, [:lngdppc])
+m_probit = estimate_panel_probit(pd_ddcg, :dem, [:lngdppc])
 report(m_probit)
 ```
 
@@ -771,9 +771,9 @@ Six specification tests help choose between estimators and diagnose violations o
 Tests whether the RE assumption ``E[\alpha_i \mid x_{it}] = 0`` holds (Hausman 1978). Rejection favors FE.
 
 ```@example preg
-m_fe2 = estimate_xtreg(pd_pwt, :lngdppc, [:hc, :lnk])
-m_re2 = estimate_xtreg(pd_pwt, :lngdppc, [:hc, :lnk]; model=:re)
-ht = hausman_test(m_fe2, m_re2)
+m_fe2 = estimate_panel_reg(pd_pwt, :lngdppc, [:hc, :lnk])
+m_re2 = estimate_panel_reg(pd_pwt, :lngdppc, [:hc, :lnk]; model=:re)
+ht = test_hausman(m_fe2, m_re2)
 report(ht)
 ```
 
@@ -789,7 +789,7 @@ indicates the asymptotic Hausman assumption is violated in the sample, not evide
 Tests for the presence of random effects: ``H_0: \sigma_u^2 = 0`` (Breusch & Pagan 1980). Rejection suggests pooled OLS is inefficient and RE or FE is preferred.
 
 ```@example preg
-bp = breusch_pagan_test(m_re2)
+bp = test_breusch_pagan_lm(m_re2)
 report(bp)
 ```
 
@@ -800,7 +800,7 @@ The LM statistic of 39791.76 against a ``\chi^2(1)`` rejects overwhelmingly, so 
 Tests joint significance of all entity fixed effects: ``H_0: \alpha_1 = \alpha_2 = \cdots = \alpha_N``.
 
 ```@example preg
-ft = f_test_fe(m_fe2)
+ft = test_fixed_effects(m_fe2)
 report(ft)
 ```
 
@@ -811,7 +811,7 @@ report(ft)
 Tests for cross-sectional dependence in panel residuals (Pesaran 2004). Under ``H_0``, residuals are uncorrelated across entities.
 
 ```@example preg
-cd = pesaran_cd_test(m_fe2)
+cd = test_pesaran_cd(m_fe2)
 report(cd)
 ```
 
@@ -822,7 +822,7 @@ The CD statistic of 19.87 is standard normal under the null and rejects decisive
 Tests for first-order serial correlation in first-differenced residuals (Wooldridge 2010). Under ``H_0``, no serial correlation.
 
 ```@example preg
-ar = wooldridge_ar_test(m_fe2)
+ar = test_wooldridge_ar(m_fe2)
 report(ar)
 ```
 
@@ -833,7 +833,7 @@ report(ar)
 Tests for groupwise heteroskedasticity: ``H_0: \sigma_i^2 = \sigma^2`` for all ``i`` (Greene 2012). Rejection suggests entity-specific error variances.
 
 ```@example preg
-mw = modified_wald_test(m_fe2)
+mw = test_modified_wald(m_fe2)
 report(mw)
 ```
 
@@ -868,7 +868,7 @@ The modified Wald statistic of 3331.65 on 38 degrees of freedom rejects a common
 
 ```@example preg
 # Driscoll-Kraay standard errors for PWT growth regression
-m_dk = estimate_xtreg(pd_pwt, :lngdppc, [:hc, :lnk]; cov_type=:driscoll_kraay)
+m_dk = estimate_panel_reg(pd_pwt, :lngdppc, [:hc, :lnk]; cov_type=:driscoll_kraay)
 report(m_dk)
 ```
 
@@ -881,9 +881,8 @@ plot_result(m_fe)
 plot_result(m_fe; view=:diagnostics)
 ```
 
-```@raw html
-<iframe src="../assets/plots/panel_reg_coef.html" width="100%" height="380" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Panel reg coef](assets/plots/panel_reg_coef.svg)
+![Panel reg coef (dark)](assets/plots/panel_reg_coef_dark.svg)
 
 The coefficient view omits the intercept — a within estimator's constant is an artefact of the demeaning, not a quantity to interpret — and draws each slope against a zero reference line. Both PWT slopes sit far from it: human capital at 0.417 on ``[0.286, 0.548]`` and capital per worker at 0.516 on ``[0.430, 0.602]``. The whiskers are ``\hat\beta \pm z_{0.95}\,\mathrm{SE}`` (``z_{0.95} \approx 1.645`` at the 90% default) taken from `vcov_mat`, so they inherit whichever covariance estimator the fit used — cluster-robust here, since that is the `estimate_xtreg` default. A figure drawn from the `cov_type=:driscoll_kraay` refit above puts the same two points on a visibly shorter whisker for capital per worker, whose standard error falls from 0.0521 to 0.0198.
 
@@ -895,40 +894,40 @@ A full panel analysis workflow using the Penn World Table: estimate, test, and t
 
 ```@example preg
 # Growth regression: log GDP per capita on human capital and capital deepening
-m_fe_full = estimate_xtreg(pd_pwt, :lngdppc, [:hc, :lnk])
-m_re_full = estimate_xtreg(pd_pwt, :lngdppc, [:hc, :lnk]; model=:re)
+m_fe_full = estimate_panel_reg(pd_pwt, :lngdppc, [:hc, :lnk])
+m_re_full = estimate_panel_reg(pd_pwt, :lngdppc, [:hc, :lnk]; model=:re)
 
 # Hausman test: FE vs RE
-ht = hausman_test(m_fe_full, m_re_full)
+ht = test_hausman(m_fe_full, m_re_full)
 report(ht)
 ```
 
 ```@example preg
 # Breusch-Pagan: test for random effects
-bp = breusch_pagan_test(m_re_full)
+bp = test_breusch_pagan_lm(m_re_full)
 report(bp)
 ```
 
 ```@example preg
 # Diagnostics on FE model
-cd = pesaran_cd_test(m_fe_full)
+cd = test_pesaran_cd(m_fe_full)
 report(cd)
 ```
 
 ```@example preg
-ar = wooldridge_ar_test(m_fe_full)
+ar = test_wooldridge_ar(m_fe_full)
 report(ar)
 ```
 
 ```@example preg
 # CRE as robustness check
-m_cre_full = estimate_xtreg(pd_pwt, :lngdppc, [:hc, :lnk]; model=:cre)
+m_cre_full = estimate_panel_reg(pd_pwt, :lngdppc, [:hc, :lnk]; model=:cre)
 report(m_cre_full)
 ```
 
 ```@example preg
 # Final specification: entity + time effects, cross-section-robust SEs
-m_final = estimate_xtreg(pd_pwt, :lngdppc, [:hc, :lnk];
+m_final = estimate_panel_reg(pd_pwt, :lngdppc, [:hc, :lnk];
                          absorb=[:entity, :time], cov_type=:driscoll_kraay)
 report(m_final)
 ```
@@ -950,7 +949,7 @@ where:
 - ``\beta(\tau) \in \mathbb{R}^p`` is the homogeneous (or unit-specific ``\beta_i(\tau)`` when `slope=:heterogeneous`) structural quantile slope vector,
 - ``\lambda_i(\tau)' f_t(\tau)`` captures ``r`` interactive latent factors normalized via Chen, Dolado & Gonzalo (2021) with rank ``r`` selected automatically when `r=:auto`.
 
-[`estimate_xtqreg_factors`](@ref) accepts either a balanced `PanelData` container via variable symbols or raw `(Y_mat, W_arr)` arrays and returns a [`QuantileFactorPanelModel`](@ref) implementing `StatsAPI.RegressionModel`.
+[`estimate_panel_qfm`](@ref) accepts either a balanced `PanelData` container via variable symbols or raw `(Y_mat, W_arr)` arrays and returns a [`QuantileFactorPanelModel`](@ref) implementing `StatsAPI.RegressionModel`.
 
 ```@example preg
 using DataFrames, Random
@@ -964,7 +963,7 @@ y_q = 1.5 .* x1_q .- 0.8 .* x2_q .+ lam_q * f_q' .+ 0.4 .* randn(rng_qf, Nq, Tq)
 df_q = DataFrame(id=repeat(1:Nq, outer=Tq), t=repeat(1:Tq, inner=Nq),
                  y=vec(y_q), x1=vec(x1_q), x2=vec(x2_q))
 pd_q = xtset(df_q, :id, :t)
-m_qfp = estimate_xtqreg_factors(pd_q, :y, [:x1, :x2], 1, 0.5; maxiter=30, seed=42)
+m_qfp = estimate_panel_qfm(pd_q, :y, [:x1, :x2], 1, 0.5; max_iter=30, seed=42)
 report(m_qfp)
 ```
 

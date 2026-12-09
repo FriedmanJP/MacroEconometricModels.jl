@@ -62,7 +62,7 @@ report(gjr)
 
 ```@example volatility
 # SV via Kim-Shephard-Chib (1998) Gibbs sampler
-sv = estimate_sv(ret; n_samples=2000, burnin=1000)
+sv = estimate_sv(ret; n_draws=200, burnin=100)
 report(sv)
 ```
 
@@ -70,11 +70,11 @@ report(sv)
 
 ```@example volatility
 # Raw growth rates: H₀ of no ARCH effects is rejected
-raw = arch_lm_test(ret, 5)
+raw = test_arch_lm(ret, 5)
 
 # GARCH standardized residuals: H₀ is no longer rejected
 garch = estimate_garch(ret, 1, 1)
-resid = arch_lm_test(garch, 5)
+resid = test_arch_lm(garch, 5)
 
 (raw_p = round(raw[2], digits=4), residual_p = round(resid[2], digits=4))
 ```
@@ -91,9 +91,8 @@ report(fc)
 plot_result(fc)
 ```
 
-```@raw html
-<iframe src="../assets/plots/forecast_volatility.html" width="100%" height="400" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Forecast volatility](assets/plots/forecast_volatility.svg)
+![Forecast volatility (dark)](assets/plots/forecast_volatility_dark.svg)
 
 ---
 
@@ -281,9 +280,8 @@ The symmetric GARCH assigns a ratio of exactly 1.000 to a ``-2\sigma`` shock aga
 plot_result(garch; view=:news_impact)
 ```
 
-```@raw html
-<iframe src="../assets/plots/news_impact_curve.html" width="100%" height="450" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![News impact curve](assets/plots/news_impact_curve.svg)
+![News impact curve (dark)](assets/plots/news_impact_curve_dark.svg)
 
 ### GARCH Diagnostic Visualization
 
@@ -294,15 +292,12 @@ garch = estimate_garch(ret, 1, 1)
 plot_result(garch)
 ```
 
-```@raw html
-<iframe src="../assets/plots/model_garch.html" width="100%" height="700" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Model garch](assets/plots/model_garch.svg)
+![Model garch (dark)](assets/plots/model_garch_dark.svg)
 
 The top panel shows the raw return series to identify volatility clusters visually. The middle panel plots the estimated conditional standard deviation ``\hat{\sigma}_t``, which spikes during turbulent periods. The bottom panel displays standardized residuals ``\hat{z}_t = \hat{\varepsilon}_t / \hat{\sigma}_t``; these should be approximately i.i.d. standard normal if the model is well-specified.
 
 ### GARCH-Family Return Values
-
-
 
 **GARCHModel Fields**
 
@@ -406,7 +401,7 @@ Note ``\pi(\nu-2)`` rather than ``\pi\nu`` — the Jacobian of the standardizati
 
 ```@example volatility
 mg_n = estimate_garch(ret, 1, 1)
-mg_t = estimate_garch(ret, 1, 1; dist=:student)
+mg_t = estimate_garch(ret, 1, 1; dist=:student_t)
 
 (loglik_normal = round(mg_n.loglik; digits=2),
  loglik_student = round(mg_t.loglik; digits=2),
@@ -472,7 +467,7 @@ for t in 1:nblk, i in 1:m_freq
 end
 
 # Fit GARCH-MIDAS with the macro driver
-gm = estimate_garch_midas(r, Xlf; K=K, m_freq=m_freq, rv=:macro, span=:fixed)
+gm = estimate_garch_midas(r, Xlf; K=K, m=m_freq, rv=:macro, span=:fixed)
 report(gm)
 ```
 
@@ -481,7 +476,7 @@ The estimator recovers the simulated short-run dynamics closely --- ``\hat\alpha
 The realized-variance variant needs no exogenous series --- the long-run driver is the block realized variance of the returns themselves:
 
 ```@example volatility
-gm_rv = estimate_garch_midas(r; K=K, m_freq=m_freq, rv=:realized)
+gm_rv = estimate_garch_midas(r; K=K, m=m_freq, rv=:realized)
 round(gm_rv.variance_ratio, digits=4)   # long-run share of total variance variation
 ```
 
@@ -498,7 +493,7 @@ Forecasts iterate the short-run ``g`` forward (mean-reverting to 1) while holdin
 
 ```@example volatility
 fc = forecast(gm, 10)
-round.(fc.total, digits=4)          # total variance path σ² = τ·g
+round.(fc.forecast, digits=4)          # total variance path σ² = τ·g
 ```
 
 The path rises from 0.271 to 0.328 over ten days as ``g`` reverts to its unit mean from below while ``\tau`` stays fixed; `forecast` also returns `long_run` and `short_run` so the two components can be plotted separately.
@@ -583,7 +578,7 @@ let
     global rets = r[burn+1:end]
 end
 
-m = estimate_figarch(rets; truncation=250)
+m = estimate_figarch(rets; trunc_lag=250)
 report(m)
 ```
 
@@ -604,7 +599,7 @@ where:
 - ``g(z_{t-1}) = \theta z_{t-1} + \gamma (|z_{t-1}| - \mathbb{E}|z|)`` is the asymmetric news impact function of standardized innovations ``z_{t-1}``
 
 ```@example volatility
-fim = estimate_fiegarch(rets; truncation=250)
+fim = estimate_fiegarch(rets; trunc_lag=250)
 round(fim.d, digits=4)               # estimated long-memory parameter d
 ```
 
@@ -760,7 +755,7 @@ The **Engle-Ng (1993) sign-bias test** regresses squared standardized residuals 
 
 ```@example volatility
 garch = estimate_garch(ret, 1, 1)
-sb = sign_bias_test(garch)
+sb = test_sign_bias(garch)
 (joint = round(sb.joint_statistic, digits=3),
  pvalue = round(sb.joint_pvalue, digits=4),
  sign_bias_t = round(sb.sign_bias_t, digits=3))
@@ -771,7 +766,7 @@ The joint statistic of 5.092 against ``\chi^2(3)`` gives ``p = 0.1652``, so the 
 The **Nyblom (1989) / Hansen (1992) test** checks parameter stability against a martingale-parameter alternative, returning per-parameter statistics ``L_k`` and the joint ``L_C`` with the Hansen (1992) critical values:
 
 ```@example volatility
-ny = nyblom_test(garch)
+ny = test_nyblom(garch)
 (joint = round(ny.joint, digits=4),
  cv_5pct = round(ny.cv_joint, digits=3),
  individual = round.(ny.individual, digits=3),
@@ -913,7 +908,7 @@ H  = covariances(dcc)     # n×n×T conditional covariances
 R  = correlations(dcc)    # n×n×T conditional correlations (constant broadcast for CCC/BEKK)
 V  = variances(dcc)       # T×n conditional variances (the diagonals)
 fc = forecast(dcc, 10)    # 10-step-ahead covariance forecast, n×n×10
-size(fc)
+size(fc.covariance)
 ```
 
 ```julia
@@ -1008,19 +1003,19 @@ The SV model is estimated via the Kim-Shephard-Chib (1998) Gibbs sampler with th
 
 ```@example volatility
 # Basic SV model
-sv = estimate_sv(ret; n_samples=2000, burnin=1000)
+sv = estimate_sv(ret; n_draws=200, burnin=100)
 report(sv)
 ```
 
 ```@example volatility
 # SV with leverage effect
-sv_lev = estimate_sv(ret; leverage=true, n_samples=2000, burnin=1000)
+sv_lev = estimate_sv(ret; leverage=true, n_draws=200, burnin=100)
 report(sv_lev)
 ```
 
 ```@example volatility
 # SV with Student-t errors
-sv_t = estimate_sv(ret; dist=:studentt, n_samples=2000, burnin=1000)
+sv_t = estimate_sv(ret; dist=:student_t, n_draws=200, burnin=100)
 report(sv_t)
 ```
 
@@ -1039,13 +1034,12 @@ The posterior mean of ``\varphi`` is ``\approx 0.90`` with a 68% credible interv
 The SV model visualization shows posterior volatility with quantile credible bands:
 
 ```julia
-sv = estimate_sv(ret; n_samples=2000, burnin=1000)
+sv = estimate_sv(ret; n_draws=200, burnin=100)
 plot_result(sv)
 ```
 
-```@raw html
-<iframe src="../assets/plots/model_sv.html" width="100%" height="400" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Model sv](assets/plots/model_sv.svg)
+![Model sv (dark)](assets/plots/model_sv_dark.svg)
 
 The plot displays the posterior mean of ``\exp(h_t)`` (the conditional standard deviation) with 68% credible bands (configurable via `quantile_levels`). Wider bands during turbulent periods reflect greater posterior uncertainty about the latent volatility state.
 
@@ -1088,11 +1082,11 @@ Under the null hypothesis of no ARCH effects, ``\text{LM} \sim \chi^2(q)``. Reje
 
 ```@example volatility
 # Test raw data for ARCH effects (H₀: no ARCH effects)
-stat, pval, q = arch_lm_test(ret, 5)
+stat, pval, q = test_arch_lm(ret, 5)
 
 # Test standardized residuals after fitting (should fail to reject)
 garch = estimate_garch(ret, 1, 1)
-stat_r, pval_r, q_r = arch_lm_test(garch, 5)
+stat_r, pval_r, q_r = test_arch_lm(garch, 5)
 ```
 
 A significant test on raw data (small p-value) confirms the need for volatility modeling. After fitting, the test on standardized residuals should fail to reject, confirming the model has adequately captured the variance dynamics.
@@ -1112,7 +1106,8 @@ where:
 
 ```@example volatility
 garch = estimate_garch(ret, 1, 1)
-stat, pval, K = ljung_box_squared(garch, 10)
+lb = test_ljung_box_squared(garch; lags=10)
+(stat = round(lb.statistic; digits=3), pval = round(lb.pvalue; digits=4), lags = lb.lags)
 ```
 
 Failure to reject indicates the model has adequately captured the variance dynamics. A significant result suggests the need for higher ARCH/GARCH orders or an alternative specification.
@@ -1139,7 +1134,7 @@ Confidence intervals are constructed by simulating ``n`` paths forward from the 
 
 ```@example volatility
 garch = estimate_garch(ret, 1, 1)
-fc = forecast(garch, 20; conf_level=0.95, n_sim=10000)
+fc = forecast(garch, 20; conf_level=0.95, n_sim=500)
 report(fc)
 ```
 
@@ -1150,7 +1145,7 @@ The forecast report displays a table of point forecasts, standard errors, and co
 For SV models, each posterior draw provides a full parameter vector ``(\mu, \varphi, \sigma_\eta)`` and the terminal log-volatility ``h_T``. The forecast simulates the log-volatility process forward from the last state for each draw, yielding a posterior predictive distribution of future volatility. The reported intervals are posterior predictive quantiles, not frequentist confidence intervals.
 
 ```@example volatility
-sv = estimate_sv(ret; n_samples=2000, burnin=1000)
+sv = estimate_sv(ret; n_draws=200, burnin=100)
 fc_sv = forecast(sv, 20; conf_level=0.95)
 report(fc_sv)
 ```
@@ -1161,10 +1156,6 @@ report(fc_sv)
 garch = estimate_garch(ret, 1, 1)
 fc = forecast(garch, 10)
 plot_result(fc; history=garch.conditional_variance)
-```
-
-```@raw html
-<iframe src="../assets/plots/forecast_volatility.html" width="100%" height="400" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
 ```
 
 The plot shows the conditional variance forecast (blue line) with confidence bands, optionally preceded by the in-sample conditional variance history. Forecasts fan out as the horizon increases, reflecting growing uncertainty, and converge toward the unconditional variance level.
@@ -1244,7 +1235,7 @@ This example estimates all three GARCH-family models on monthly consumer-goods i
 
 ```@example volatility
 # === Step 1: Test for ARCH effects ===
-stat, pval, q = arch_lm_test(ret, 5)
+stat, pval, q = test_arch_lm(ret, 5)
 
 # === Step 2: Estimate competing GARCH-family models ===
 garch  = estimate_garch(ret, 1, 1)
@@ -1275,9 +1266,9 @@ round(persistence(gjr), digits=4)
 
 ```@example volatility
 # === Step 4: Check residual diagnostics ===
-_, p_g, _ = arch_lm_test(garch, 5)
-_, p_e, _ = arch_lm_test(egarch, 5)
-_, p_j, _ = arch_lm_test(gjr, 5)
+_, p_g, _ = test_arch_lm(garch, 5)
+_, p_e, _ = test_arch_lm(egarch, 5)
+_, p_j, _ = test_arch_lm(gjr, 5)
 nothing  # hide
 ```
 
@@ -1291,22 +1282,14 @@ report(fc)
 plot_result(fc; history=garch.conditional_variance)
 ```
 
-```@raw html
-<iframe src="../assets/plots/forecast_volatility.html" width="100%" height="400" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
-
 ```@example volatility
 # === Step 6: Stochastic volatility for comparison ===
-sv = estimate_sv(ret; n_samples=2000, burnin=1000)
+sv = estimate_sv(ret; n_draws=200, burnin=100)
 report(sv)
 ```
 
 ```julia
 plot_result(sv)
-```
-
-```@raw html
-<iframe src="../assets/plots/model_sv.html" width="100%" height="400" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
 ```
 
 ```@example volatility

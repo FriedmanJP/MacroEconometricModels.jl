@@ -32,13 +32,13 @@ round(maximum(abs.(fit11.Sigma - sim11.Sigma)); digits=3)
 
 ```@example simulation
 est_irf = compute_irf(fit11, Matrix{Float64}(I, 3, 3), 11)
-round(maximum(abs.(est_irf - var_irf(sim11.A, sim11.B0, 10))); digits=3)
+round(maximum(abs.(est_irf - true_var_irf(sim11.A, sim11.B0, 10))); digits=3)
 ```
 
 **Recipe 3: Heavy-tailed volatility in one line**
 
 ```@example simulation
-g = dgp_garch_family(MersenneTwister(2); kind=:garch, innov=:t, T=500)
+g = dgp_garch_family(Xoshiro(2); kind=:garch, dist=:student_t, T=500)
 (size(g.y), round(mean(g.h); digits=3))
 ```
 
@@ -95,16 +95,16 @@ The sample has 100 rows and 3 columns. `dgp_var` returns `(Y, eps, A, Sigma, B0,
 big = dgp_var(MersenneTwister(12); T=500)
 m = estimate_var(big.Y, 1)
 Q0 = Matrix{Float64}(I, 3, 3)  # recursive ordering matches the triangular B0
-irf_err = maximum(abs.(compute_irf(m, Q0, 11) - var_irf(big.A, big.B0, 10)))
+irf_err = maximum(abs.(compute_irf(m, Q0, 11) - true_var_irf(big.A, big.B0, 10)))
 round(irf_err; digits=3)  # estimation error, shrinks with T
 ```
 
 OLS estimation followed by a recursive identification recovers the population IRF up to estimation error. `var_irf(A, B0, H)` returns the `(H+1)×n×n` structural moving-average array, `var_fevd(A, B0, H)` the variance-decomposition shares (rows sum to 1), `var_hd(A, B0, eps; c)` the `T×n×n` historical shock contributions, and `lyapunov_gamma0(A, Sigma)` the stationary covariance:
 
 ```@example simulation
-G0 = lyapunov_gamma0(big.A[1], big.Sigma)
-fevd = var_fevd(big.A, big.B0, 10)
-hd = var_hd(big.A, big.B0, big.eps; c=big.c)
+G0 = true_lyapunov_gamma0(big.A[1], big.Sigma)
+fevd = true_var_fevd(big.A, big.B0, 10)
+hd = true_var_hd(big.A, big.B0, big.eps; c=big.c)
 (size(G0), size(fevd), size(hd))
 ```
 
@@ -131,7 +131,7 @@ where:
 - ``\varepsilon_t`` are independent shocks, Gaussian or non-Gaussian
 
 ```@example simulation
-ng = dgp_nongaussian_var(MersenneTwister(21); dist=:t, T=500)
+ng = dgp_nongaussian_var(MersenneTwister(21); dist=:student_t, T=500)
 hs = dgp_heteroskedastic_var(MersenneTwister(22); kind=:markov, T=500)
 (size(ng.Y), ng.dist, size(hs.scales))  # ((500, 3), :t, (500, 3))
 ```
@@ -213,7 +213,7 @@ where:
 ```@example simulation
 sv = dgp_sv(MersenneTwister(51); T=500)
 mg = dgp_mgarch(MersenneTwister(52); kind=:dcc, T=300)
-md = dgp_midas(MersenneTwister(53); T_lf=100)
+md = dgp_midas(Xoshiro(53); T=100)
 (length(sv.y), size(mg.H), length(md.y))  # (500, (300, 2, 2), 100)
 ```
 
@@ -242,7 +242,7 @@ where:
 
 ```@example simulation
 mf = dgp_mixed_frequency_panel(MersenneTwister(62); T=120)
-agg = mm_aggregate(mf.F, mf.Lambda_Q)
+agg = true_mm_aggregate(mf.F, mf.Lambda_Q)
 (size(mf.Y), size(agg))  # ((120, 12), (120, 2))
 ```
 
@@ -251,9 +251,9 @@ agg = mm_aggregate(mf.F, mf.Lambda_Q)
 For quantile and infinite-dimensional factor extensions, [`dgp_quantile_factors`](@ref) generates heavy-tailed Student-t factor panels with separate location, scale, and asymmetry factors (yielding quantile-varying active rank ``r(\tau)``), [`dgp_qfavar`](@ref) generates tail-amplifying structural FAVAR systems matching the `Y_key` key-variable block, and [`dgp_infinite_gdfm`](@ref) generates rational MA(``\infty``) common components with optional I(1) cointegrated trends, analytical `irf_true`, and spectral density tensors.
 
 ```@example simulation
-qf = dgp_quantile_factors(MersenneTwister(63); T_obs=120, N=30)
-qfv = dgp_qfavar(MersenneTwister(64); T_obs=120, N=20)
-ig = dgp_infinite_gdfm(MersenneTwister(65); T_obs=120, N=20, q=2)
+qf = dgp_quantile_factors(MersenneTwister(63); T=120, N=30)
+qfv = dgp_qfavar(MersenneTwister(64); T=120, N=20)
+ig = dgp_infinite_gdfm(MersenneTwister(65); T=120, N=20, q=2)
 (qfm_ranks=(qf.true_r(0.5), qf.true_r(0.1)), qfavar_dims=size(qfv.X_panel), gdfm_irf=size(ig.irf_true))
 ```
 
@@ -277,7 +277,7 @@ where:
 
 ```@example simulation
 liv = dgp_lp_iv(MersenneTwister(71); T=300)
-ps = dgp_propensity(MersenneTwister(72); n=500)
+ps = dgp_propensity(Xoshiro(72); N=500)
 (size(liv.Y), size(liv.Z), round(ps.att; digits=2))
 ```
 
@@ -302,7 +302,7 @@ where:
 - ``x_{it}`` holds the regressors and ``\beta`` the slopes
 
 ```@example simulation
-cs = dgp_cross_section(MersenneTwister(81); kind=:ols, n=500)
+cs = dgp_cross_section(Xoshiro(81); kind=:ols, N=500)
 pn = dgp_panel(MersenneTwister(82); N=50, T=10)
 (size(cs.y), size(pn.df))  # ((500,), (500, 5))
 ```
@@ -354,7 +354,7 @@ where:
 - ``u`` is heteroskedastic, so two-step weighting matters
 
 ```@example simulation
-gm = dgp_gmm(MersenneTwister(101); kind=:iv, n=500)
+gm = dgp_gmm(Xoshiro(101); kind=:iv, N=500)
 pce = dgp_pce_draws(MersenneTwister(102), [1.0, 2.0, 3.0, 4.0]; n_draws=100)
 rng103 = MersenneTwister(103)
 obs = dgp_dsge_observed(rng103, randn(rng103, 100, 2); H=[0.1, 0.1])
@@ -386,9 +386,9 @@ where:
 
 ```@example simulation
 w = collect(range(0, pi; length=64))
-sp = arma_spectrum([0.7], Float64[], 1.0, w)
-cs2 = dgp_cross_section(MersenneTwister(111); kind=:logit, n=500)
-ame_err = maximum(abs.(logit_ame(cs2.X, cs2.beta) - cs2.ame))
+sp = true_arma_spectrum([0.7], Float64[], 1.0, w)
+cs2 = dgp_cross_section(Xoshiro(111); kind=:logit, N=500)
+ame_err = maximum(abs.(true_logit_ame(cs2.X, cs2.beta) - cs2.ame))
 (length(sp), round(ame_err; digits=12))  # analytic spectrum + exact AME match
 ```
 
@@ -456,7 +456,7 @@ A five-replication Monte Carlo over the VAR design: simulate, estimate by OLS, i
 mc = [begin
     s = dgp_var(MersenneTwister(1000 + r); T=200)
     e = estimate_var(s.Y, 1)
-    maximum(abs.(compute_irf(e, Matrix{Float64}(I, 3, 3), 6) - var_irf(s.A, s.B0, 5)))
+    maximum(abs.(compute_irf(e, Matrix{Float64}(I, 3, 3), 6) - true_var_irf(s.A, s.B0, 5)))
 end for r in 1:5]
 round.(mc; digits=3)  # five IRF recovery errors, all small
 ```

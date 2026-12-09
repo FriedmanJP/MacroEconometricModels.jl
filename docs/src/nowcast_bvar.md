@@ -30,14 +30,14 @@ The examples run on a FRED-MD panel in the standard mixed-frequency layout: four
 **Recipe 1: BVAR nowcast with data-driven hyperparameters**
 
 ```@example nc_bvar
-bvar = nowcast_bvar(Y, nM, nQ; lags=5)
+bvar = estimate_nowcast_bvar(Y, nM, nQ; lags=5)
 report(bvar)
 ```
 
 **Recipe 2: Different starting values for the hyperparameter search**
 
 ```@example nc_bvar
-bvar_alt = nowcast_bvar(Y, nM, nQ; lags=5, lambda0=0.5, theta0=1.0, miu0=1.0, alpha0=1.0)
+bvar_alt = estimate_nowcast_bvar(Y, nM, nQ; lags=5, lambda0=0.5, theta0=1.0, miu0=1.0, alpha0=1.0)
 (lambda=round(bvar_alt.lambda, digits=2), theta=round(bvar_alt.theta, digits=2),
  miu=round(bvar_alt.miu, digits=2), alpha=round(bvar_alt.alpha, digits=2),
  loglik=round(bvar_alt.loglik, digits=2), converged=bvar_alt.converged)
@@ -61,7 +61,7 @@ forecast(bvar, 6; target_var=N)
 ```@example nc_bvar
 ts = TimeSeriesData(Y; varnames=["INDPRO", "UNRATE", "CPI", "M2", "FEDFUNDS"],
                     frequency=Monthly)
-report(nowcast_bvar(ts, nM, nQ; lags=5))
+report(estimate_nowcast_bvar(ts, nM, nQ; lags=5))
 ```
 
 ---
@@ -124,7 +124,7 @@ Because the objective integrates the coefficients and ``\Sigma`` out instead of 
 
 ```@example nc_bvar
 map(2:5) do L
-    b = nowcast_bvar(Y, nM, nQ; lags=L)
+    b = estimate_nowcast_bvar(Y, nM, nQ; lags=L)
     (lags=L, loglik=round(b.loglik, digits=1), lambda=round(b.lambda, digits=1),
      optimum=b.converged ? "interior" : "boundary")
 end
@@ -138,7 +138,7 @@ The search can still terminate on the wall of the box. The `converged` field rec
     A value reported at 148.41 has hit ``e^{5}`` and one at 0.0067 has hit ``e^{-5}``: the objective was still improving when the search ran out of box, so the number is a truncation point, not an optimum. Every fit on this panel lands in the interior, but a flat objective on a short or near-collinear panel does reach the wall.
 
 ```@example nc_bvar
-bvar_short = nowcast_bvar(Y, nM, nQ; lags=3)
+bvar_short = estimate_nowcast_bvar(Y, nM, nQ; lags=3)
 report(bvar_short)
 ```
 
@@ -166,7 +166,7 @@ where:
 The prior mean is a random walk (1 on the own lag-1 coefficient, 0 elsewhere), the intercept prior is diffuse, and the sum-of-coefficients and co-persistence blocks carry over unchanged so that the two priors impose comparable long-run structure.
 
 ```@example nc_bvar
-bvar_lit = nowcast_bvar(Y, nM, nQ; lags=5, prior=:litterman)
+bvar_lit = estimate_nowcast_bvar(Y, nM, nQ; lags=5, prior=:litterman)
 report(bvar_lit)
 ```
 
@@ -260,7 +260,7 @@ The path oscillates — 0.0184, 0.0336, 0.0617 over the first three months — r
 
 ```@example nc_bvar
 # === Step 1: Estimate the BVAR ===
-bvar = nowcast_bvar(Y, nM, nQ; lags=5, max_iter=200)
+bvar = estimate_nowcast_bvar(Y, nM, nQ; lags=5, max_iter=200)
 report(bvar)
 ```
 
@@ -272,7 +272,7 @@ report(result)
 
 ```@example nc_bvar
 # === Step 3: Cross-check against the DFM on the same panel ===
-dfm = nowcast_dfm(Y, nM, nQ; r=2, p=1)
+dfm = estimate_nowcast_dfm(Y, nM, nQ; r=2, p=1)
 (bvar=round(nowcast(bvar).nowcast, digits=4),
  dfm=round(nowcast(dfm).nowcast, digits=4))
 ```

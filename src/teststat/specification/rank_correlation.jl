@@ -162,7 +162,7 @@ and `y`. `method` ∈ {`:pearson`, `:spearman`, `:kendall`}.
 - `:kendall` — τ_a and τ_b via the `O(n log n)` merge-sort concordance counter;
   exact null for small tie-free `n`, else the tie-adjusted normal approximation.
 
-Returns a [`CorTestResult`](@ref). See also [`equality_test`](@ref) for the
+Returns a [`CorTestResult`](@ref). See also [`test_equality`](@ref) for the
 by-group equality battery.
 
 # Examples

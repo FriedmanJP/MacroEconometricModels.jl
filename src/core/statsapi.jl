@@ -24,7 +24,7 @@
 """
     ModelCoefTable
 
-Structured coefficient table returned by [`StatsAPI.coeftable`](@ref). Implements
+Structured coefficient table returned by `StatsAPI.coeftable`. Implements
 the `Tables.jl` source interface (`DataFrame(coeftable(m))`) and pretty-prints
 via `PrettyTables`.
 

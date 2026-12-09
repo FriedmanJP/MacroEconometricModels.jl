@@ -80,7 +80,7 @@ PoissonModel{T}(y, X, beta, vcov_mat, residuals, fitted, offset, loglik, loglik_
     NegBinModel{T} <: StatsAPI.RegressionModel
 
 Negative-Binomial-2 regression: `E[y|x] = μ = exp(x'β + offset)`, `Var[y|x] = μ + αμ²`.
-See [`estimate_nbreg`](@ref).
+See [`estimate_negbin`](@ref).
 
 # Fields
 Mirror [`PoissonModel`](@ref), plus
@@ -130,12 +130,12 @@ NegBinModel{T}(y, X, beta, alpha, vcov_mat, alpha_se, residuals, fitted, offset,
 """
     DispersionTest{T}
 
-Cameron & Trivedi (1990) overdispersion test result. See [`dispersion_test`](@ref).
+Cameron & Trivedi (1990) overdispersion test result. See [`test_dispersion`](@ref).
 
 Carries both auxiliary-regression variants: `nb2` tests `Var = μ + αμ²` (the NegBin2
 alternative) and `nb1` tests `Var = (1+α)μ`. Each field is a `NamedTuple`
 `(alpha, se, t_stat, p_value)`. A significantly positive `α̂` rejects equidispersion in
-favour of overdispersion, i.e. prefer [`estimate_nbreg`](@ref) over [`estimate_poisson`](@ref).
+favour of overdispersion, i.e. prefer [`estimate_negbin`](@ref) over [`estimate_poisson`](@ref).
 """
 struct DispersionTest{T<:AbstractFloat} <: StatsAPI.HypothesisTest
     nb2::NamedTuple{(:alpha, :se, :t_stat, :p_value),NTuple{4,T}}
@@ -362,7 +362,7 @@ Other options: `:mle` (inverse information, R's `summary(glm(...))` errors), `:h
 
 # Returns
 [`PoissonModel`](@ref). See [`incidence_rate_ratio`](@ref), [`marginal_effects`](@ref) and
-[`dispersion_test`](@ref).
+[`test_dispersion`](@ref).
 
 # Examples
 ```julia

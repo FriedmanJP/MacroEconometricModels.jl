@@ -6,7 +6,7 @@
 
 """
 Fisher-type (Maddala-Wu 1999 / Choi 2001) combination of per-unit Johansen
-cointegration tests. Each unit's series are run through [`johansen_test`](@ref);
+cointegration tests. Each unit's series are run through [`test_johansen`](@ref);
 the trace (and max-eigenvalue) p-values at each rank hypothesis `r = 0,1,…` are
 combined across the `N` units:
 
@@ -36,7 +36,7 @@ panel of `n = length(ys)` I(1) series. Returns combined statistics for each rank
 hypothesis `r = 0 … n-1`.
 
 # Keyword Arguments
-- `deterministic`: passed to [`johansen_test`](@ref) — `:none`, `:constant`
+- `deterministic`: passed to [`test_johansen`](@ref) — `:none`, `:constant`
   (default), or `:trend`.
 - `lags`: VAR lag order `p` (≥ 1) for each per-unit Johansen test (default 2).
 - `combine`: `:mw` (Maddala-Wu χ², default) or `:choi` (inverse-normal Z) —

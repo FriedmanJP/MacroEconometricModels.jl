@@ -165,7 +165,7 @@ The i.i.d. residual bootstrap is invalid for proxy SVARs (Jentsch & Lunsford 201
 ir_mbb = irf(model, 8; method=:proxy, instruments=Z,
              normalize=:unit_effect, normalize_var=3,
              shock_names=["MP", "u2", "u3"],
-             ci_type=:bootstrap, bootstrap=:block, reps=50, seed=740)
+             ci_method=:bootstrap, bootstrap=:block, n_boot=50, seed=740)
 (impact_ffr = round(ir_mbb.values[1, 3, 1], digits=3),
  band = (round(ir_mbb.ci_lower[1, 1, 1], digits=3),
          round(ir_mbb.ci_upper[1, 1, 1], digits=3)))
@@ -182,7 +182,7 @@ The shipped `:mp_shocks` panel aligns Gertler–Karadi `mp1` with the quarterly 
 ```@example proxy
 proxy_ffr = identify_proxy(model, Z; normalize=:unit_effect, normalize_var=3)
 lpiv = estimate_lp_iv(Y, 3, Z, 0; lags=4, varnames=["ygap", "infl", "ffr"])
-lpir = lp_iv_irf(lpiv)
+lpir = irf(lpiv)
 (proxy_impact = round.(proxy_ffr.B0[:, 1], digits=3),
  lp_impact = round.(lpir.values[1, :], digits=3),
  F = round(proxy_ffr.first_stage_F, digits=1))

@@ -27,36 +27,36 @@ The examples use two synthetic samples: `z`, a lognormal draw of 400 observation
 **Recipe 1: Kernel density with a Silverman bandwidth**
 
 ```@example np
-kd = kernel_density(z)               # Gaussian kernel, bw.nrd0 rule
+kd = estimate_kde(z)               # Gaussian kernel, bw.nrd0 rule
 report(kd)
 ```
 
 **Recipe 2: Sheather-Jones plug-in bandwidth**
 
 ```@example np
-kd_sj = kernel_density(z; kernel=:epanechnikov, bw=:sj)
+kd_sj = estimate_kde(z; kernel=:epanechnikov, bw=:sj)
 report(kd_sj)
 ```
 
 **Recipe 3: Local-linear regression with a CV bandwidth**
 
 ```@example np
-kr = kernel_reg(y, x; method=:ll, bw=:cv)
+kr = estimate_kernel_reg(y, x; method=:ll, bw=:cv)
 report(kr)
 ```
 
 **Recipe 4: Robust LOWESS smoother**
 
 ```@example np
-lf = lowess(y, x; f=0.3, iter=3)
+lf = estimate_lowess(y, x; f=0.3, iter=3)
 report(lf)
 ```
 
 **Recipe 5: Compare estimators against the known truth**
 
 ```@example np
-kr_nw = kernel_reg(y, x; method=:nw, bw=:cv)
-kr_lp = kernel_reg(y, x; method=:lp, degree=2, bw=:cv)
+kr_nw = estimate_kernel_reg(y, x; method=:nw, bw=:cv)
+kr_lp = estimate_kernel_reg(y, x; method=:lp, degree=2, bw=:cv)
 
 rmse(fit, xs) = round(sqrt(mean((fit .- sin.(xs)).^2)), digits=4)
 
@@ -108,8 +108,8 @@ The **Sheather-Jones plug-in** (`bw=:sj`, matching R's `bw.SJ`) targets the AMIS
     The Sheather-Jones solve-the-equation method brackets the root on ``[0.1\,h_{\max}, h_{\max}]`` around the Silverman scale and locates it by bisection, widening the bracket up to 99 times if the initial interval does not straddle the root. On flat or degenerate samples the pilot functional can turn non-positive; the estimator then warns and falls back to the Silverman rule rather than erroring.
 
 ```@example np
-kd_silverman = kernel_density(z)
-kd_sj = kernel_density(z; kernel=:gaussian, bw=:sj, npoints=512)
+kd_silverman = estimate_kde(z)
+kd_sj = estimate_kde(z; kernel=:gaussian, bw=:sj, npoints=512)
 
 (silverman = round(kd_silverman.bandwidth, digits=4),
  sheather_jones = round(kd_sj.bandwidth, digits=4),
@@ -177,7 +177,7 @@ The local-linear case (``p = 1``, `method=:ll`) carries automatic boundary-bias 
 The bandwidth is selected by **leave-one-out cross-validation** (`bw=:cv`), minimising ``\sum_i (y_i - \hat m_{-i}(x_i))^2`` over a 30-point grid spanning ``0.25`` to ``3`` times the Silverman scale of ``x``, or set to that scale directly by the rule of thumb (`bw=:rot`). Pointwise standard errors use the effective-weight sandwich form ``\operatorname{Var}(\hat m(x_0)) = \hat\sigma^2 \, \lVert \ell(x_0) \rVert^2``, where ``\hat m(x_0) = \sum_i \ell_i(x_0) y_i`` and ``\hat\sigma^2`` is the residual variance on effective degrees of freedom ``n - \operatorname{tr}(H)``.
 
 ```@example np
-kr = kernel_reg(y, x; method=:ll, bw=:cv, kernel=:gaussian)
+kr = estimate_kernel_reg(y, x; method=:ll, bw=:cv, kernel=:gaussian)
 report(kr)
 ```
 
@@ -188,7 +188,7 @@ plot_result(kr)
 Cross-validation selects ``h = 0.3675``, under 3 percent of the ``4\pi \approx 12.57`` design range — narrow enough to follow two full periods of ``\sin(x)`` without flattening the turning points. The residual variance of ``0.0823`` recovers the ``0.3^2 = 0.09`` noise variance used to generate the data, slightly low because the fit absorbs part of the noise. The average pointwise standard error is ``0.0660``, but it ranges from ``0.0529`` in the interior to ``0.2039`` at the boundary: with no data on one side, the local fit extrapolates and the band widens fourfold. Read the band, not just the curve.
 
 ```@example np
-kr_rot = kernel_reg(y, x; method=:ll, bw=:rot)
+kr_rot = estimate_kernel_reg(y, x; method=:ll, bw=:rot)
 
 (cv_bandwidth = round(kr.bandwidth, digits=4),
  rot_bandwidth = round(kr_rot.bandwidth, digits=4),
@@ -243,12 +243,12 @@ After the initial fit, `iter` robustifying passes reweight each observation by t
     The implementation is a port of R's `clowess`/`lowest` routines and matches `stats::lowess` to machine precision, including the tricube weights, the local-linear slope correction, the near-boundary tolerances, and the `delta` interpolation skip. `delta` avoids a local fit at abscissae within `delta` of the last computed point and linearly interpolates instead; the default of ``0.01 \cdot \text{range}(x)`` makes long runs of near-duplicate ``x`` cheap.
 
 ```@example np
-lf = lowess(y, x; f=0.3, iter=3)
+lf = estimate_lowess(y, x; f=0.3, iter=3)
 report(lf)
 ```
 
 ```@example np
-lf_wide = lowess(y, x)              # default span f = 2/3
+lf_wide = estimate_lowess(y, x)              # default span f = 2/3
 
 window(fit) = floor(Int, fit.span * fit.nobs)
 
@@ -289,19 +289,19 @@ A full workflow: estimate the density of the response, fit both a local-linear r
 
 ```@example np
 # Density of the response variable with a Sheather-Jones bandwidth
-kd = kernel_density(y; bw=:sj)
+kd = estimate_kde(y; bw=:sj)
 report(kd)
 ```
 
 ```@example np
 # Local-linear regression, cross-validated bandwidth
-kr = kernel_reg(y, x; method=:ll, bw=:cv)
+kr = estimate_kernel_reg(y, x; method=:ll, bw=:cv)
 report(kr)
 ```
 
 ```@example np
 # Robust LOWESS with a moderate span, scored against the same truth
-lf = lowess(y, x; f=0.3, iter=3)
+lf = estimate_lowess(y, x; f=0.3, iter=3)
 
 (kernel_bandwidth = round(kr.bandwidth, digits=4),
  kernel_rmse = round(sqrt(mean((kr.fitted .- sin.(kr.x)).^2)), digits=4),

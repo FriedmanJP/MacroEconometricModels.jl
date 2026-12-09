@@ -371,7 +371,7 @@ subject to break, and the break date is the maximizer. With `r = 1` there are no
 other factors and the regression degenerates to a test for a mean shift in `F̂_1`.
 
 The p-value comes from the same Hansen (1997) sup-Wald tables used by
-[`andrews_test`](@ref) (`_andrews_pvalue`, `p = r`), the correct null reference for
+[`test_andrews`](@ref) (`_andrews_pvalue`, `p = r`), the correct null reference for
 a supremum over unknown break dates. The previous implementation compared a scaled
 maximum of eigenvalue-ratio *differences* — not a quadratic form — against
 `χ²(r_max)`, which rejected essentially always (issue #583).

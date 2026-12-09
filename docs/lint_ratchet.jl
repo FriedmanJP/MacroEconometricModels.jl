@@ -37,7 +37,6 @@ const _PENDING_NARRATIVE_REWRITE_PAGES = Set{String}([
     "favar.md",
     "filters.md",
     "forecast_evaluation.md",
-    "getting_started.md",
     "gmm.md",
     "ia_fevd.md",
     "ia_hd.md",

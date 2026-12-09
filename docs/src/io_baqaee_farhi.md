@@ -25,7 +25,8 @@ domar_weights(io)
 **Recipe 2: Local Hessian on an `IOData` table**
 
 ```@example io_baqaee_farhi
-bf = baqaee_farhi(io; theta=2.0, sigma=0.9)
+net = production_network(io; theta=2.0, sigma=0.9)
+bf = baqaee_farhi(net)
 report(bf)
 ```
 
@@ -47,7 +48,7 @@ report(eq)
 **Recipe 5: Shock curve — exact vs Hulten vs second-order**
 
 ```@example io_baqaee_farhi
-sc = bf_shock_curve(net, 1; range=(-0.3, 0.3), points=7)
+sc = bf_shock_curve(net, 1; range=(-0.3, 0.3), n_points=7)
 report(sc)
 ```
 
@@ -94,7 +95,7 @@ sum(domar_weights(io))
 Agriculture's weight of 0.488 and manufacturing's 0.976 say that a one percent productivity gain in manufacturing raises output twice as much as the same gain in agriculture, which is exactly the ratio of their sales. Their sum of 1.463 is the economy's gross output of 3000 over its GDP of 2050: the "intermediate-input multiplier" by which the network amplifies value added into sales. Hulten's theorem holds exactly by construction in this package's implementation, so `first_order` is a copy of `domar`:
 
 ```@example io_baqaee_farhi
-bf0 = baqaee_farhi(io)
+bf0 = baqaee_farhi(production_network(io))
 bf0.first_order == domar_weights(io)
 ```
 
@@ -102,7 +103,7 @@ bf0.first_order == domar_weights(io)
 
 ## The Second-Order "Beyond Hulten" Term (Legacy Scalar API)
 
-The legacy method `baqaee_farhi(io; theta, sigma)` returns a [`BaqaeeFarhiResult`](@ref) whose second-order term is the Hessian of log output in log productivities under one scalar production elasticity ``\theta`` and one consumption elasticity ``\sigma``. With the Cobb-Douglas default (`theta=sigma=1`) the Hessian is exactly zero and Hulten is exact.
+The legacy method `baqaee_farhi(io; theta, sigma)` returns a [`BFLocal`](@ref) whose second-order term is the Hessian of log output in log productivities under one scalar production elasticity ``\theta`` and one consumption elasticity ``\sigma``. With the Cobb-Douglas default (`theta=sigma=1`) the Hessian is exactly zero and Hulten is exact.
 
 ```math
 H_{jk} = (\theta - 1)\sum_{i=1}^{n} \lambda_i \operatorname{Cov}_{\Omega^{(i)}}\!\left(\Psi_{(j)}, \Psi_{(k)}\right)
@@ -122,17 +123,17 @@ where:
     are price-invariant, there is nothing to reallocate, and Hulten's theorem holds *globally*.
 
 ```@example io_baqaee_farhi
-baqaee_farhi(io).second_order
+baqaee_farhi(production_network(io)).second_order
 ```
 
 ```@example io_baqaee_farhi
-baqaee_farhi(io; theta=2.0).second_order
+baqaee_farhi(production_network(io; theta=2.0)).second_order
 ```
 
 With gross substitutes the diagonal is positive: log output is **convex** in sectoral productivity, and the economy substitutes away from a damaged sector. Complements reverse the sign:
 
 ```@example io_baqaee_farhi
-baqaee_farhi(io; theta=0.5).second_order
+baqaee_farhi(production_network(io; theta=0.5)).second_order
 ```
 
 ### Keyword Arguments (legacy)
@@ -142,7 +143,7 @@ baqaee_farhi(io; theta=0.5).second_order
 | `theta` | `Union{Real,Nothing}` | `nothing` | Elasticity of substitution across intermediate inputs; `nothing` is Cobb-Douglas, ``\theta = 1`` |
 | `sigma` | `Union{Real,Nothing}` | `nothing` | Elasticity of substitution in consumption; `nothing` is Cobb-Douglas, ``\sigma = 1`` |
 
-### Return Values ([`BaqaeeFarhiResult`](@ref))
+### Return Values ([`BFLocal`](@ref))
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -177,7 +178,6 @@ where:
 - ``\theta_i`` is the elasticity of substitution among inputs into node ``i``
 - ``\tilde\Omega_{ij}`` is the cost share of input ``j`` in node ``i``'s total input expenditures
 - node indices follow the 1-based convention: index 1 is the household (elasticity ``\sigma``), indices ``2, \ldots, M+1`` are producers, and indices ``M+2, \ldots, M+F+1`` are primary factors
-
 
 ### Nesting schemes
 
@@ -248,7 +248,7 @@ eq_cd = bf_equilibrium(net_cd; dlogA=[-0.50, 0.30])
 [`bf_shock_curve`](@ref) sweeps one sector's shock over a grid and returns exact ``\Delta\log Y``, the Hulten line, and the second-order Taylor curve. Under complements the exact path lies below the Hulten line for negative shocks (losses amplified) and below it for positive shocks (gains dampened) — the Baqaee–Farhi asymmetry.
 
 ```@example io_baqaee_farhi
-sc = bf_shock_curve(net, "Agriculture"; range=(-0.4, 0.4), points=9)
+sc = bf_shock_curve(net, "Agriculture"; range=(-0.4, 0.4), n_points=9)
 (sc.shocks[1], sc.exact[1], sc.hulten[1], sc.second_order[1])
 ```
 
@@ -256,9 +256,8 @@ sc = bf_shock_curve(net, "Agriculture"; range=(-0.4, 0.4), points=9)
 plot_result(sc)
 ```
 
-```@raw html
-<iframe src="../assets/plots/bf_shock_curve.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Bf shock curve](assets/plots/bf_shock_curve.svg)
+![Bf shock curve (dark)](assets/plots/bf_shock_curve_dark.svg)
 
 ### Keyword Arguments ([`bf_equilibrium`](@ref))
 
@@ -358,17 +357,15 @@ With a single factor, wages are pinned by the GDP numéraire at fixed supply, so
 plot_result(e)
 ```
 
-```@raw html
-<iframe src="../assets/plots/bf_elasticities.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Bf elasticities](assets/plots/bf_elasticities.svg)
+![Bf elasticities (dark)](assets/plots/bf_elasticities_dark.svg)
 
 ```julia
 plot_result(local_bf)
 ```
 
-```@raw html
-<iframe src="../assets/plots/bf_local.html" width="100%" height="420" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Bf local](assets/plots/bf_local.svg)
+![Bf local (dark)](assets/plots/bf_local_dark.svg)
 
 ---
 
@@ -426,7 +423,6 @@ where:
 - ``\Delta\text{Technology} = \tilde\lambda'\, d\log A`` is the direct Hulten technology contribution
 - ``\Delta\text{Allocative efficiency} = -(\tilde\lambda'\, d\log\mu + \tilde\Lambda'\, d\log\Lambda)`` is the welfare effect of resource reallocation across distorted sectors
 
-
 - **Technology**: holding the allocation of resources fixed, a productivity shock raises output in proportion to the producer's *cost-based* Domar weight.
 - **Allocative efficiency**: equilibrium reallocation of resources. For pure productivity shocks the sufficient statistic is ``-\tilde\Lambda' d\log\Lambda`` (a weighted change in revenue factor shares). Markup shocks add the direct term ``-\tilde\lambda' d\log\mu``.
 
@@ -450,17 +446,15 @@ decomp_μ = bf_wedge_decomp(net_w; dlogmu=[0.02, -0.01])
 plot_result(net_w)
 ```
 
-```@raw html
-<iframe src="../assets/plots/bf_network_wedges.html" width="100%" height="420" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Bf network wedges](assets/plots/bf_network_wedges.svg)
+![Bf network wedges (dark)](assets/plots/bf_network_wedges_dark.svg)
 
 ```julia
 plot_result(decomp)
 ```
 
-```@raw html
-<iframe src="../assets/plots/bf_wedge_decomp.html" width="100%" height="420" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Bf wedge decomp](assets/plots/bf_wedge_decomp.svg)
+![Bf wedge decomp (dark)](assets/plots/bf_wedge_decomp_dark.svg)
 
 ### Proposition 5: Harberger misallocation
 
@@ -494,9 +488,8 @@ report(m)
 plot_result(m)
 ```
 
-```@raw html
-<iframe src="../assets/plots/bf_misalloc.html" width="100%" height="420" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Bf misalloc](assets/plots/bf_misalloc.svg)
+![Bf misalloc (dark)](assets/plots/bf_misalloc_dark.svg)
 
 Agriculture's 25% markup and manufacturing's 10% markup cost 1.18% of log output (`distance = 0.0118`). The second-order Harberger term is 0.0130: close, but the markups are not small enough for the quadratic to be exact. The first-order term is zero because the Hessian is evaluated at the efficient point. The table is Cobb-Douglas, so ``H_A`` is zero while ``H_\mu`` is not: substitution across goods still reallocates the markup distortion. [`bf_wedge_quadratic`](@ref) computes ``v' H_\mu v`` without forming the ``n \times n`` matrix; use it when ``n > 500``.
 
@@ -541,7 +534,7 @@ where:
     internally and converts once from `IOData`.
 
 ```@example io_baqaee_farhi
-bf.upstreamness, bf.downstreamness
+ns = io_network_stats(io); (ns.upstreamness, ns.downstreamness)
 ```
 
 ---
@@ -568,7 +561,7 @@ eq_big = bf_equilibrium(net_cal; dlogA=dlogA)
 ```
 
 ```@example io_baqaee_farhi
-sc_ag = bf_shock_curve(net_cal, 1; range=(-0.3, 0.3), points=7)
+sc_ag = bf_shock_curve(net_cal, 1; range=(-0.3, 0.3), n_points=7)
 report(sc_ag)
 ```
 
@@ -607,7 +600,6 @@ Hulten prices a 20% agricultural loss at about 9.8% of aggregate output. The sec
 14. **``H_\mu`` is the Hessian of ``\log Y`` at the efficient point.** The Harberger *cost* is ``-\tfrac12 v' H_\mu v``. At ``\mu=1`` the first-order term is zero; that is why the leading cost of markups is second-order. Leontief ``\Rightarrow H_\mu = 0``. This is not `BFLocal.second_order` (that is ``H_A``). At `:observed`, ``H_\mu`` is local curvature at the distorted point, not the distance-to-frontier identity.
 
 ---
-
 
 ## References
 

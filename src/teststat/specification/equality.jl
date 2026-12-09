@@ -28,7 +28,7 @@ tie-corrected χ² form with factor `C = 1 − Σ(tⱼ³−tⱼ)/(N³−N)`.
 
 The grouped-data Levene / Brown–Forsythe tests here operate on **raw data split by
 a classifier**; the regression-residual heteroskedasticity variants live in the
-diagnostics module (EV-31). See also [`cor_test`](@ref) for the association tests.
+diagnostics module (EV-31). See also [`test_cor`](@ref) for the association tests.
 
 References:
 - Wilcoxon, F. (1945). "Individual Comparisons by Ranking Methods." Biometrics 1(6).
@@ -439,7 +439,7 @@ tie-free samples and otherwise the tie- and continuity-corrected normal
 approximation.
 
 Also dispatches on `CrossSectionData`/`PanelData` — see the method taking column
-symbols. See also [`ttest`](@ref), [`anova_test`](@ref), [`cor_test`](@ref).
+symbols. See also [`test_t`](@ref), [`test_anova`](@ref), [`test_cor`](@ref).
 
 # Examples
 ```julia
@@ -499,7 +499,7 @@ end
 
 Student's t-test. One-sample tests `H₀: mean(x) = μ₀`; the two-argument form runs
 a paired (`paired=true`) or two-sample (pooled `equal_var=true`, Welch otherwise)
-test. See also [`equality_test`](@ref).
+test. See also [`test_equality`](@ref).
 """
 function test_t(x::AbstractVector{<:Real}; mu::Real=0.0)
     xf = float.(collect(x))

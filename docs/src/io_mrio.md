@@ -47,14 +47,14 @@ export_decomposition(io, "A")
 **Recipe 4: Aggregate two regions into one**
 
 ```@example io_mrio
-aggregate(io; region_map=Dict("A" => "World", "B" => "World"))
+io_aggregate(io; region_map=Dict("A" => "World", "B" => "World"))
 ```
 
 **Recipe 5: Regional production vs consumption footprint**
 
 ```@example io_mrio
 add_extension!(io, "CO2", [10.0 0.0]; stressors=["CO2"], unit=["kt"])
-footprint(io, "CO2"; by=:region)
+io_footprint(io, "CO2"; by=:region)
 ```
 
 ---
@@ -135,7 +135,7 @@ gross_exports(io, "A")
 `aggregate` collapses an MRIO table over regions and/or sector types. Both maps are optional; unmapped labels keep their names. Satellite accounts are summed along the industry axis (and along destination-region final-demand blocks of `F_Y` when final demand is region-blocked).
 
 ```@example io_mrio
-world = aggregate(io; region_map=Dict("A" => "World", "B" => "World"))
+world = io_aggregate(io; region_map=Dict("A" => "World", "B" => "World"))
 report(world)
 ```
 
@@ -278,9 +278,8 @@ A's VAX ratio of ``20/70 \approx 0.29`` is far below its domestic-content share 
 plot_result(edA)
 ```
 
-```@raw html
-<iframe src="../assets/plots/io_kww_decomp.html" width="100%" height="420" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Io kww decomp](assets/plots/io_kww_decomp.svg)
+![Io kww decomp (dark)](assets/plots/io_kww_decomp_dark.svg)
 
 ---
 
@@ -300,7 +299,7 @@ where:
 - ``F_Y^{\cdot r}`` is direct stressor use in final demand of region ``r``
 
 ```@example io_mrio
-rfp = footprint(io, "CO2"; by=:region)
+rfp = io_footprint(io, "CO2"; by=:region)
 report(rfp)
 ```
 
@@ -324,9 +323,8 @@ Production-based emissions equal the columns of ``F`` summed within each region.
 plot_result(rfp)
 ```
 
-```@raw html
-<iframe src="../assets/plots/io_regional_footprint.html" width="100%" height="420" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Io regional footprint](assets/plots/io_regional_footprint.svg)
+![Io regional footprint (dark)](assets/plots/io_regional_footprint_dark.svg)
 
 ---
 
@@ -368,7 +366,7 @@ report(export_decomposition(tbl, "B"))
 
 ```@example io_mrio
 add_extension!(tbl, "CO2", [80.0 0.0]; stressors=["CO2"], unit=["kt"])
-report(footprint(tbl, "CO2"; by=:region))
+report(io_footprint(tbl, "CO2"; by=:region))
 ```
 
 A produces all 80 kt of CO₂ but consumes only the share embodied in its domestic final demand plus the re-imported final goods from B; B produces nothing yet bears a positive consumption footprint through the intermediates it processes and the finals it absorbs. The two consumption figures sum to 80, matching the global production inventory.
@@ -390,7 +388,6 @@ A produces all 80 kt of CO₂ but consumes only the share embodied in its domest
 6. **Regional footprints require the extension to be attached first.** `footprint(io, name; by=:region)` throws if `name` is missing from `io.extensions`, with the same message as the sector-level footprint.
 
 ---
-
 
 ## References
 

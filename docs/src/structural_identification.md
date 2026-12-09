@@ -27,7 +27,7 @@ post_rb = estimate_bvar(Y, 2; n_draws=100, seed=11)
 **Recipe 1: Recursive (Cholesky) IRFs with bootstrap bands**
 
 ```@example sid
-result = irf(model, 20; method=:cholesky, ci_type=:bootstrap, reps=50, seed=101)
+result = irf(model, 20; method=:cholesky, ci_method=:bootstrap, n_boot=50, seed=101)
 report(result)
 ```
 
@@ -36,8 +36,8 @@ report(result)
 ```@example sid
 # Contractionary monetary shock: FFR rises, output and prices fall on impact
 check = resp -> resp[1, 3, 3] > 0 && resp[1, 1, 3] < 0 && resp[1, 2, 3] < 0
-id_set = identify_sign(model, 20, check; max_draws=5000, store_all=true,
-                       rng=MersenneTwister(42))
+id_set = identify_sign(model, check, 20; max_draws=500, store_all=true,
+                       rng=Xoshiro(42))
 id_set
 ```
 
@@ -133,7 +133,7 @@ where:
 The ordering reflects economic assumptions about the speed of adjustment. Variables ordered first are the most exogenous --- they respond only to their own shocks on impact. In the standard monetary VAR ordering [output, prices, interest rate], the interest rate shock has no contemporaneous effect on output or prices, consistent with the information and implementation lags in monetary policy transmission (Christiano, Eichenbaum & Evans 1999).
 
 ```@example sid
-result = irf(model, 20; method=:cholesky, ci_type=:bootstrap, reps=50,
+result = irf(model, 20; method=:cholesky, ci_method=:bootstrap, n_boot=50,
              conf_level=0.90, seed=101)
 B0 = identify_cholesky(model)
 round.(B0, digits=5)
@@ -143,13 +143,12 @@ round.(B0, digits=5)
 plot_result(result)
 ```
 
-```@raw html
-<iframe src="../assets/plots/irf_freq.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Irf freq](assets/plots/irf_freq.svg)
+![Irf freq (dark)](assets/plots/irf_freq_dark.svg)
 
 The impact matrix is exactly lower triangular: the monetary shock moves the federal funds rate by ``0.105`` percentage points on impact while industrial production and prices are pinned at zero by construction. Reading down the first column, a one-standard-deviation output shock raises industrial production by ``0.0072`` log points (0.72 percent) and simultaneously raises the funds rate by ``0.019`` percentage points --- the systematic policy response, not a policy shock. Because the FRED-MD transformation codes put CPI in second log differences, the price entries are responses of monthly *inflation*, not of the price level. [`identify_cholesky`](@ref) returns this matrix directly, without running the IRF pipeline.
 
-Cholesky identification is exact (point identification). Different variable orderings produce different ``B_0`` and hence different IRFs --- there is no statistical test for the "correct" ordering. Economic theory must justify the assumed causal ordering. For AB-model maximum likelihood estimation, this recursive pattern is created using [`recursive_pattern`](@ref)`(n)` or its exported alias [`cholesky_pattern`](@ref)`(n)`.
+Cholesky identification is exact (point identification). Different variable orderings produce different ``B_0`` and hence different IRFs --- there is no statistical test for the "correct" ordering. Economic theory must justify the assumed causal ordering. For AB-model maximum likelihood estimation, this recursive pattern is created using [`recursive_pattern`](@ref)`(n)` or its exported alias `cholesky_pattern``(n)`.
 
 ---
 
@@ -181,7 +180,7 @@ check = resp -> resp[1, 3, 3] > 0 && resp[1, 1, 3] < 0 && resp[1, 2, 3] < 0
 
 result_sign = irf(model, 20; method=:sign, check_func=check, rng=MersenneTwister(3))
 (impact = round.(result_sign.values[1, :, 3], digits=4),
- ci_type = result_sign.ci_type,
+ ci_method= result_sign.ci_type,
  impact_68 = round.((result_sign.ci_lower[1, 1, 3], result_sign.ci_upper[1, 1, 3]), digits=4))
 ```
 
@@ -189,17 +188,16 @@ result_sign = irf(model, 20; method=:sign, check_func=check, rng=MersenneTwister
 plot_result(result_sign)
 ```
 
-```@raw html
-<iframe src="../assets/plots/irf_sign.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Irf sign](assets/plots/irf_sign.svg)
+![Irf sign (dark)](assets/plots/irf_sign_dark.svg)
 
 The reported path is the pointwise median of the identified set (`ci_type = :identified_set`): industrial production falls ``0.0037`` log points on impact against a ``0.0346`` percentage-point rise in the funds rate, with a 68% identified-set band (configurable via `conf_level`) that excludes zero. `max_draws` defaults to 1000. The pointwise median is a set summary, not an IRF --- no single admissible ``Q`` is required to match it at every horizon (Fry & Pagan 2011).
 
 With `store_all=true`, `identify_sign` returns a `SignIdentifiedSet` holding every accepted rotation and its IRFs:
 
 ```@example sid
-id_set = identify_sign(model, 20, check; max_draws=5000, store_all=true,
-                       rng=MersenneTwister(42))
+id_set = identify_sign(model, check, 20; max_draws=500, store_all=true,
+                       rng=Xoshiro(42))
 id_set
 ```
 
@@ -215,9 +213,8 @@ lower, upper = irf_bounds(id_set; quantiles=[0.16, 0.84])
 plot_result(id_set)
 ```
 
-```@raw html
-<iframe src="../assets/plots/svar_setid_band.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Svar setid band](assets/plots/svar_setid_band.svg)
+![Svar setid band (dark)](assets/plots/svar_setid_band_dark.svg)
 
 498 of 5000 rotations satisfy all three impact conditions, an acceptance rate of ``10.0\%``. Across that set the median impact response of industrial production is ``-0.0030`` log points with a 68% interval of ``[-0.0058, -0.0010]``, which excludes zero --- unsurprisingly, since the restriction imposes the negative sign directly. The response dies out quickly: by ``h = 6`` the median is ``-0.0001``. The width of that band is identification uncertainty alone; it carries no estimation uncertainty, because every rotation is applied to the same point estimate of ``(B, \Sigma)``. Pick a single admissible path with `median_target` (below) rather than treating this median as a structural IRF.
 
@@ -245,8 +242,8 @@ The pointwise median of a sign- or Arias-identified set need not equal the IRF o
 ```@example sid
 mt = median_target(id_set)
 mm = modal_model(id_set)
-jb_lo, jb_hi = joint_band(id_set; level=0.68)
-st_lo, st_hi = sup_t_band(id_set; level=0.68)
+jb_lo, jb_hi = joint_band(id_set; conf_level=0.68)
+st_lo, st_hi = sup_t_band(id_set; conf_level=0.68)
 (median_target_index = mt.index,
  modal_index = mm.index,
  impact_mt = round.(mt.irf[1, :, 3], digits=4),
@@ -257,9 +254,8 @@ st_lo, st_hi = sup_t_band(id_set; level=0.68)
 plot_result(id_set; view=:median_target)
 ```
 
-```@raw html
-<iframe src="../assets/plots/svar_median_target.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Svar median target](assets/plots/svar_median_target.svg)
+![Svar median target (dark)](assets/plots/svar_median_target_dark.svg)
 
 The median-target rotation is draw 312 of 498. Its impact on industrial production is ``-0.0030`` log points --- close to the pointwise median --- against a ``0.0541`` percentage-point rise in the funds rate. The modal draw is a different rotation (index 150). The 68% joint band for the output response on impact is ``[-0.0067, -0.0000]``, wider than the pointwise 68% interval because a path that stays inside the joint band at every ``(h,i,j)`` is a stricter requirement than a pointwise quantile. `plot_result(id_set; view=:median_target)` draws that single admissible IRF; `view=:joint` draws the joint band.
 
@@ -353,9 +349,8 @@ cum_own = [round(sum(result_lr.values[:, j, j]), digits=4) for j in 1:3]
 plot_result(result_lr)
 ```
 
-```@raw html
-<iframe src="../assets/plots/irf_longrun.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Irf longrun](assets/plots/irf_longrun.svg)
+![Irf longrun (dark)](assets/plots/irf_longrun_dark.svg)
 
 Every shock has a non-negative cumulative own effect over 40 months --- ``0.0051`` for the output shock, ``0.0013`` for the price shock, ``0.4971`` for the funds-rate shock --- confirming the normalization. On impact, industrial production moves ``0.0052`` log points to the first shock and ``-0.0033`` to the second, so the recursive long-run structure loads the durable output movement on the shock ordered first while leaving the remaining shocks free to move output transitorily. Compare this with the Cholesky column ordering above: the two schemes agree on the impact scale of the output shock but disagree entirely on which shock the interest rate belongs to.
 
@@ -392,7 +387,7 @@ The algorithm constructs ``Q`` column by column via QR decomposition in the null
 r_h = SVARRestrictions(3;
     signs = [sign_restriction(3, 1, :positive; horizons=0:2),
              sign_restriction(2, 1, :negative; horizons=0:2)])
-id_typed = identify_sign(model, 20, sign_check(r_h); max_draws=2000, store_all=true,
+id_typed = identify_sign(model, sign_check(r_h), 20; max_draws=500, store_all=true,
                          rng=MersenneTwister(21))
 (n_accepted = id_typed.n_accepted,
  rate = round(id_typed.acceptance_rate; digits=3))
@@ -464,8 +459,8 @@ where:
 ```@example sid
 rec = SVARRestrictions(3; zeros=[zero_restriction(2, 1), zero_restriction(3, 1),
                                  zero_restriction(3, 2)])
-st_rec = check_identification(rec, model)
-st_sign = check_identification(SVARRestrictions(3; signs=[sign_restriction(1, 1, :positive)]), 3)
+st_rec = check_identification(model, rec)
+st_sign = check_identification(3, SVARRestrictions(3; signs=[sign_restriction(1, 1, :positive)]))
 (recursive = (st_rec.status, st_rec.ranks),
  sign_only = st_sign.status)
 ```
@@ -551,7 +546,7 @@ Haar / uniform-on-``O(n)`` Bayesian inference is a **single-prior** procedure: t
 ``\kappa`` near 0 means the Haar interval is essentially prior-free; ``\kappa`` near 1 means it is prior-driven. The robust region is **not** expanded post-hoc to nest the Haar interval.
 
 ```@example sid
-r_gk = identify_robust_bayes(post_rb, signs_only, 12; level=0.68,
+r_gk = identify_robust_bayes(post_rb, signs_only, 12; conf_level=0.68,
                              solver=:draws, n_draws=50, n_rotations=50,
                              rng=MersenneTwister(11))
 report(r_gk)
@@ -567,9 +562,8 @@ report(r_gk)
 plot_result(r_gk)
 ```
 
-```@raw html
-<iframe src="../assets/plots/svar_robust_bayes.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Svar robust bayes](assets/plots/svar_robust_bayes.svg)
+![Svar robust bayes (dark)](assets/plots/svar_robust_bayes_dark.svg)
 
 On this 100-draw posterior ``\kappa = 0.31`` and the identified set is never empty. The Haar interval is about 30% narrower than the robust region because the uniform-on-``O(n)`` prior concentrates mass inside the identified set. Report both. `solver=:optimize` is the closed form for ``n = 2`` with linear-in-``Q`` restrictions; ``n = 3`` uses Haar draws of the identified-set bounds (`solver=:draws`).
 
@@ -678,14 +672,14 @@ This example identifies a contractionary monetary policy shock in the FRED-MD sy
 svar = estimate_var(Y, 2; varnames=["INDPRO", "CPIAUCSL", "FEDFUNDS"])
 
 # Recursive (Cholesky) identification of the monetary shock
-chol = irf(svar, 20; method=:cholesky, ci_type=:bootstrap, reps=50, seed=7)
+chol = irf(svar, 20; method=:cholesky, ci_method=:bootstrap, n_boot=50, seed=7)
 report(chol)
 ```
 
 ```@example sid
 # Sign-restricted identification: FFR up, INDPRO and CPI down on impact
-sign_set = identify_sign(svar, 20, check; max_draws=5000, store_all=true,
-                         rng=MersenneTwister(42))
+sign_set = identify_sign(svar, check, 20; max_draws=500, store_all=true,
+                         rng=Xoshiro(42))
 sign_med = irf_median(sign_set)
 
 (cholesky_impact = round(chol.values[1, 1, 3], digits=4),

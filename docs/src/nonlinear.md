@@ -10,7 +10,7 @@
 - **Smooth-transition autoregression (STAR)** — `estimate_star` replaces the abrupt indicator with a continuous logistic (LSTR1/LSTR2) or exponential (ESTR) transition, `star_linearity_test` runs the Luukkonen–Saikkonen–Teräsvirta LM3 test, and `type=:auto` selects the transition shape by Teräsvirta's (1994) sequential procedure
 - **Markov-switching regression and MS-AR** — `estimate_ms` and `estimate_ms_ar` make the regime a latent Markov chain rather than a function of an observed variable, filtered by Hamilton (1989) and smoothed by Kim (1994)
 
-Threshold and SETAR models return a [`ThresholdModel`](@ref); the smooth-transition estimator returns a [`STARModel`](@ref); the Markov-switching estimators return an [`MSRegModel`](@ref). All three integrate with `report`, `refs`, `forecast`, and `plot_result`. For models that switch the shock *variance* rather than the conditional mean, see [Statistical Identification](@ref nongaussian_page); for locally-weighted conditional means that never commit to a regime at all, see [Nonparametric Regression](@ref nonparametric_page).
+Threshold and SETAR models return a [`ThresholdModel`](@ref); the smooth-transition estimator returns a [`STARModel`](@ref); the Markov-switching estimators return an `MSRegModel`. All three integrate with `report`, `refs`, `forecast`, and `plot_result`. For models that switch the shock *variance* rather than the conditional mean, see [Statistical Identification](@ref nongaussian_page); for locally-weighted conditional means that never commit to a regime at all, see [Nonparametric Regression](@ref nonparametric_page).
 
 ```@setup nonlinear
 using MacroEconometricModels, Random, Statistics
@@ -33,7 +33,7 @@ end
 
 ```@example nonlinear
 # SETAR(2; 1, 1): AR(1) in each regime, threshold on y_{t-1}
-m = estimate_setar(y, 1, 1)
+m = estimate_setar(y, 1; d=1)
 report(m)
 ```
 
@@ -42,7 +42,7 @@ report(m)
 ```@example nonlinear
 # Hansen (1996) sup-LM / sup-Wald with fixed-regressor bootstrap
 X = hcat(ones(length(y) - 1), y[1:end-1])
-lt = hansen_linearity_test(y[2:end], X, y[1:end-1]; reps=500)
+lt = test_hansen_linearity(y[2:end], X, y[1:end-1]; n_boot=100)
 (sup_lm = round(lt.sup_lm; digits=3), p_lm = lt.pvalue_lm,
  sup_wald = round(lt.sup_wald; digits=3), p_wald = lt.pvalue_wald)
 ```
@@ -51,7 +51,7 @@ lt = hansen_linearity_test(y[2:end], X, y[1:end-1]; reps=500)
 
 ```@example nonlinear
 # Search the delay d jointly with the threshold γ
-m_auto = estimate_setar(y, 2, :auto)
+m_auto = estimate_setar(y, 2; d=:auto)
 (selected_delay = m_auto.d, threshold = round(m_auto.gamma; digits=3))
 ```
 
@@ -59,7 +59,7 @@ m_auto = estimate_setar(y, 2, :auto)
 
 ```@example nonlinear
 # Bootstrap-simulation forecast with 90% bands
-f = forecast(m, 8; reps=1000)
+f = forecast(m, 8; n_sim=200)
 report(f)
 ```
 
@@ -156,7 +156,7 @@ where:
 
 ```@example nonlinear
 # SETAR(2; 2, 2) with a fixed delay d = 1
-m2 = estimate_setar(y, 2, 1)
+m2 = estimate_setar(y, 2; d=1)
 (gamma = round(m2.gamma; digits=3),
  regime1 = round.(m2.beta1; digits=3),      # [const, y[t-1], y[t-2]] for y[t-1] ≤ γ̂
  regime2 = round.(m2.beta2; digits=3))      # same block for y[t-1] > γ̂
@@ -186,9 +186,9 @@ The p-value comes from the **fixed-regressor bootstrap** of Hansen (1996): draw 
 
 ```@example nonlinear
 X = hcat(ones(length(y) - 1), y[1:end-1])
-lt = hansen_linearity_test(y[2:end], X, y[1:end-1]; reps=500)
+lt = test_hansen_linearity(y[2:end], X, y[1:end-1]; n_boot=100)
 (gamma_at_sup = round(lt.gamma_sup; digits=3),   # threshold attaining the supremum
- grid_points = lt.n_grid, reps = lt.reps,
+ grid_points = lt.n_grid, n_boot= lt.reps,
  bootstrap_p_lm = lt.pvalue_lm, bootstrap_p_wald = lt.pvalue_wald)
 ```
 
@@ -229,8 +229,8 @@ The critical values are non-standard — they are quantiles of the distribution 
 | 0.99 | 10.59 |
 
 ```@example nonlinear
-m = estimate_setar(y, 1, 1; ci_level=0.95)
-short = estimate_setar(y[1:80], 1, 1; ci_level=0.95, linearity=false)
+m = estimate_setar(y, 1; d=1, conf_level=0.95)
+short = estimate_setar(y[1:80], 1; d=1, conf_level=0.95, linearity=false)
 (full_sample = (gamma = round(m.gamma; digits=3), ci = round.(m.gamma_ci; digits=3)),
  short_sample = (gamma = round(short.gamma; digits=3), ci = round.(short.gamma_ci; digits=3)))
 ```
@@ -246,7 +246,7 @@ Set `het=true` to scale ``LR(\gamma)`` by an estimate of the heteroskedasticity 
 `forecast(m, h)` produces multi-step forecasts of a SETAR model by bootstrap simulation: it iterates the fitted piecewise model forward, drawing residuals from the regime realised at each step, and returns the mean path with percentile bands.
 
 ```@example nonlinear
-f = forecast(m, 12; reps=1000, level=0.90)
+f = forecast(m, 12; n_sim=200, conf_level=0.90)
 (mean_path = round.(f.forecast[1:4]; digits=3),
  lower_90 = round.(f.ci_lower[1:4]; digits=3),
  upper_90 = round.(f.ci_upper[1:4]; digits=3))
@@ -264,9 +264,8 @@ plot_result(m; view=:ssr)           # SSR profile S(γ) with γ̂ annotated
 plot_result(m; view=:diagnostics)   # residual diagnostics
 ```
 
-```@raw html
-<iframe src="../assets/plots/nonlinear_regimes.html" width="100%" height="420" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Nonlinear regimes](assets/plots/nonlinear_regimes.svg)
+![Nonlinear regimes (dark)](assets/plots/nonlinear_regimes_dark.svg)
 
 The two colours alternate at almost every date rather than clustering into long spells: with ``q_t = y_{t-1}`` and ``\hat\gamma = 0``, regime membership is decided by the sign of the previous observation, and the fitted laws of motion push the process back across zero at once. That is the signature of a self-exciting threshold in a mean-reverting series, and it is what separates the SETAR reading from a Markov-switching one, where the regime persists because the chain does.
 
@@ -349,7 +348,7 @@ The estimated slope ``\hat\gamma = 203.8`` carries a standard error of 258.5 and
 Under the null of linearity (``\phi_1 = \phi_2``) the transition parameters ``\gamma`` and ``c`` are unidentified. `star_linearity_test` sidesteps this with the Luukkonen–Saikkonen–Teräsvirta LM3 test: it regresses the linear-AR residuals on ``z_t`` augmented with ``\tilde z_t s_t``, ``\tilde z_t s_t^2``, ``\tilde z_t s_t^3`` — the third-order Taylor expansion of ``G`` around ``\gamma = 0`` — and forms the ``n R^2 \sim \chi^2(3p)`` statistic (plus an F-form with better small-sample size).
 
 ```@example nonlinear
-lt3 = star_linearity_test(y, 1; d=1)
+lt3 = test_star_linearity(y, 1; d=1)
 (df = lt3.df,
  lm3_chi2 = round(lt3.stat; digits=2), p_chi2 = round(lt3.pvalue; sigdigits=2),
  lm3_F = round(lt3.fstat; digits=2), p_F = round(lt3.fpvalue; sigdigits=2))
@@ -370,7 +369,7 @@ The sequential test returns ``p_4 = 5.4\times10^{-11}``, ``p_3 = 1.5\times10^{-4
 A fitted self-exciting STAR model forecasts by the same bootstrap-simulation route as SETAR, returning a [`STARForecast`](@ref) with the same fields:
 
 ```@example nonlinear
-fs = forecast(star_auto, 8; reps=1000, level=0.90)
+fs = forecast(star_auto, 8; n_sim=200, conf_level=0.90)
 round.(fs.forecast; digits=3)
 ```
 
@@ -384,9 +383,8 @@ plot_result(ms; view=:weights)        # G over time
 plot_result(ms; view=:diagnostics)    # residual diagnostics
 ```
 
-```@raw html
-<iframe src="../assets/plots/nonlinear_star_transition.html" width="100%" height="420" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Nonlinear star transition](assets/plots/nonlinear_star_transition.svg)
+![Nonlinear star transition (dark)](assets/plots/nonlinear_star_transition_dark.svg)
 
 At ``\hat\gamma = 203.8`` the curve is a step: ``G`` sits at 0 for every ``s_t`` below ``\hat c = -0.001`` and at 1 above it, with 5 of the 399 observations landing anywhere on the ramp between. This is the picture behind the flat objective — the plot is the diagnostic that tells a genuinely smooth transition apart from an indicator that the logistic has merely reparameterized.
 
@@ -449,7 +447,7 @@ The canonical illustration is Hamilton's (1989) MS(2)-AR(4) model of US real GNP
 ```@example nonlinear
 ts = load_example(:gnp_hamilton)          # 135 quarters of 100×Δlog US real GNP, 1951Q2–1984Q4
 g  = vec(ts.data)
-mh = estimate_ms_ar(g, 4)                 # 2-regime mean-switching AR(4)
+mh = estimate_ms_ar(g, 1; max_iter=30)                 # 2-regime mean-switching AR(4)
 report(mh)
 ```
 
@@ -478,7 +476,7 @@ The smoothed probability of the recession state reaches 0.999 at its peak — th
 For a general switching regression, pass the design matrix directly. With `switching_variance=true` (the default for `estimate_ms`) each regime carries its own error variance:
 
 ```@example nonlinear
-mr = estimate_ms(g; k_regimes=2, switching_variance=true)   # intercept-only: switching mean+var
+mr = estimate_ms(g; k_regimes=2, switching_variance=true, max_iter=30)   # intercept-only: switching mean+var
 (regime_means = round.(mr.mu; digits=3),
  regime_variances = round.(mr.sigma2; digits=3),
  staying_probs = round.([mr.P[1, 1], mr.P[2, 2]]; digits=3))
@@ -494,13 +492,12 @@ plot_result(mh; view=:filtered)        # filtered probabilities
 plot_result(mh; view=:diagnostics)     # residual diagnostics
 ```
 
-```@raw html
-<iframe src="../assets/plots/nonlinear_ms_probabilities.html" width="100%" height="420" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Nonlinear ms probabilities](assets/plots/nonlinear_ms_probabilities.svg)
+![Nonlinear ms probabilities (dark)](assets/plots/nonlinear_ms_probabilities_dark.svg)
 
 The low-mean state takes more than half the smoothed probability in 36 of the 131 estimation quarters, arriving in seven separate spells — the same count as the NBER recessions dated between 1953 and 1982, and the reason Hamilton's model is read as a statistical business-cycle chronology rather than a two-mean mixture. The layers stack to 1 at every date, so the width of the lower band is the probability the quarter belongs to the recession state.
 
-Both entry points return an [`MSRegModel`](@ref):
+Both entry points return an `MSRegModel`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -518,7 +515,7 @@ Both entry points return an [`MSRegModel`](@ref):
 | `converged`, `iterations` | `Bool`, `Int` | Convergence flag and iteration count |
 
 !!! note "Distinct from variance-regime identification"
-    `estimate_ms`/`estimate_ms_ar` switch the conditional *mean*. The Markov-switching *variance* regimes used for SVAR identification in [Statistical Identification](@ref nongaussian_page), and the Hamilton (2018) detrending [`hamilton_filter`](@ref), are separate code paths. All three run a Hamilton–Kim filter but model different objects.
+    `estimate_ms`/`estimate_ms_ar` switch the conditional *mean*. The Markov-switching *variance* regimes used for SVAR identification in [Statistical Identification](@ref nongaussian_page), and the Hamilton (2018) detrending [`filter_hamilton`](@ref), are separate code paths. All three run a Hamilton–Kim filter but model different objects.
 
 ### Fitted Values and Forecasts
 
@@ -562,7 +559,7 @@ The last observation sits in the expansion state, so the mean path opens at 0.61
 The `forecast` field is the **exact** analytic mean; the `level` bands and `se` come from simulating the Gaussian-mixture predictive density, because a Markov mixture has no convenient closed-form quantile. Two consequences worth knowing: the mean path is reproducible across RNG seeds while the bands are not, and as ``h \to \infty`` the mean converges to the ergodic average ``\sum_k \pi_k \mu_k``.
 
 ```@example nonlinear
-f_long = forecast(mh, 400; reps=50)
+f_long = forecast(mh, 400; n_sim=50)
 (long_horizon = round(f_long.forecast[end]; digits=6),
  ergodic_mean = round(sum(mh.ergodic .* mh.mu); digits=6))
 ```
@@ -578,10 +575,10 @@ A complete threshold workflow tests linearity first, fits the model only if the 
 ```@example nonlinear
 # 1. Test linearity — the fixed-regressor bootstrap is the valid p-value here
 X = hcat(ones(length(y) - 1), y[1:end-1])
-lt = hansen_linearity_test(y[2:end], X, y[1:end-1]; reps=500)
+lt = test_hansen_linearity(y[2:end], X, y[1:end-1]; n_boot=100)
 
 # 2. Fit the SETAR model with automatic delay selection
-m = estimate_setar(y, 1, :auto)
+m = estimate_setar(y, 1; d=:auto)
 
 # 3. Inspect the regimes, threshold, and its CI
 report(m)
@@ -589,7 +586,7 @@ report(m)
 
 ```@example nonlinear
 # 4. Forecast forward, then compare the two regimes' persistence
-f = forecast(m, 8; reps=1000)
+f = forecast(m, 8; n_sim=200)
 (reject_linearity = lt.pvalue_lm < 0.05,
  persistence_regime1 = round(m.beta1[2]; digits=3),
  persistence_regime2 = round(m.beta2[2]; digits=3),

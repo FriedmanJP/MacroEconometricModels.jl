@@ -295,7 +295,7 @@ The interval uses normal quantiles rather than ``t``: at the default `level=0.68
 half-width is ``z_{0.84}\,\widehat{\text{se}} \approx 0.994\,\widehat{\text{se}}`` (pass `level=0.95` for ``1.96\,\widehat{\text{se}}``).
 
 ```@example midas
-fc = forecast(model, ip_new; level=0.68)
+fc = forecast(model, ip_new; conf_level=0.68)
 report(fc)
 ```
 
@@ -331,9 +331,8 @@ Check the `:weights` view first. A curve that has collapsed onto a single lag, o
 has run flat at ``\theta = 0``, signals that the profiled objective stalled on a ridge
 rather than that the data prefer a degenerate shape.
 
-```@raw html
-<iframe src="../assets/plots/midas_weights.html" width="100%" height="400" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Midas weights](assets/plots/midas_weights.svg)
+![Midas weights (dark)](assets/plots/midas_weights_dark.svg)
 
 The estimated exponential-Almon curve is single-peaked and interior: weight rises from
 0.011 on the most recent month to 0.410 at lag 3, then decays to 0.006 by lag 6. The
@@ -356,7 +355,7 @@ w = midas_weights(model)
 ```
 
 ```@example midas
-fc = forecast(model, reverse(ip_monthly[end-5:end]); level=0.95)
+fc = forecast(model, reverse(ip_monthly[end-5:end]); conf_level=0.95)
 report(fc)
 ```
 

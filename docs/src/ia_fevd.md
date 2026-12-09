@@ -49,16 +49,16 @@ report(bfevd)
 **Recipe 4: LP-based FEVD with bias correction**
 
 ```@example ia_fevd
-slp = structural_lp(Y, 20; method=:cholesky, lags=4,
+slp = estimate_structural_lp(Y, 20; method=:cholesky, lags=4,
                     varnames=["INDPRO", "CPIAUCSL", "FEDFUNDS"])
-lp_decomp = fevd(slp, 20; bias_correct=true, n_boot=50, rng=MersenneTwister(20260802))
+lp_decomp = fevd(slp, 20; bias_correct=true, n_boot=20, rng=MersenneTwister(20260802))
 report(lp_decomp)
 ```
 
 **Recipe 5: Table output at selected horizons**
 
 ```@example ia_fevd
-print_table(stdout, decomp, "INDPRO"; horizons=[1, 4, 8, 12, 20])
+report(decomp)
 ```
 
 ---
@@ -85,16 +85,15 @@ The decomposition satisfies three properties. It is **bounded**: ``0 \leq \text{
 
 ```@example ia_fevd
 # The funds-rate row of the decomposition reported above, at selected horizons
-print_table(stdout, decomp, "FEDFUNDS"; horizons=[1, 4, 8, 12, 20])
+report(decomp)
 ```
 
 ```julia
 plot_result(decomp)
 ```
 
-```@raw html
-<iframe src="../assets/plots/fevd_freq.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Fevd freq](assets/plots/fevd_freq.svg)
+![Fevd freq (dark)](assets/plots/fevd_freq_dark.svg)
 
 At ``h=1`` the recursive ordering fixes the answer: industrial production owes 100% of its one-month forecast error to its own shock, prices 99.6% to theirs, and the funds rate 97.2% to the policy shock. The interesting movement is off the diagonal at longer horizons. Monetary shocks explain 5.2% of industrial production's forecast error variance at ``h=20`` and price shocks 2.4%, so the vast majority of output variation over a 20-month window is not attributable to identified policy or price disturbances. The funds rate is the variable most explained by others: industrial-production shocks account for 17.8% of its forecast error variance at ``h=20``, up from 2.3% at impact. Read together, this is a systematic policy rule responding to real activity, not a large exogenous policy component.
 
@@ -189,9 +188,8 @@ report(bfevd)
 plot_result(bfevd)
 ```
 
-```@raw html
-<iframe src="../assets/plots/fevd_bayesian.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Fevd bayesian](assets/plots/fevd_bayesian.svg)
+![Fevd bayesian (dark)](assets/plots/fevd_bayesian_dark.svg)
 
 ```@example ia_fevd
 # Both are (variable, shock, horizon); quantiles adds the quantile last
@@ -258,9 +256,8 @@ report(lp_fevd_result)
 plot_result(lp_fevd_result)
 ```
 
-```@raw html
-<iframe src="../assets/plots/fevd_lp.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Fevd lp](assets/plots/fevd_lp.svg)
+![Fevd lp (dark)](assets/plots/fevd_lp_dark.svg)
 
 ```@example ia_fevd
 # Bias correction removes most of the raw share at every horizon

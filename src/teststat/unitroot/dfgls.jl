@@ -284,8 +284,8 @@ test_dfgls(y::AbstractVector; kwargs...) = test_dfgls(Float64.(y); kwargs...)
 Elliott-Rothenberg-Stock (1996) feasible **point-optimal** unit root test `P_T`.
 
 Tests H₀: unit root against H₁: stationary. Reuses the SAME GLS quasi-
-differencing and point-optimal statistic as [`dfgls_test`](@ref) via the shared
-internal helper [`_ers_pt_statistic`](@ref) — so
+differencing and point-optimal statistic as [`test_dfgls`](@ref) via the shared
+internal helper `_ers_pt_statistic` — so
 `ers_test(y; trend=false).P_T == dfgls_test(y; regression=:constant).pt_statistic`.
 The long-run variance `ω̂²` is the AR-spectral estimate of DF-GLS/Ng-Perron.
 

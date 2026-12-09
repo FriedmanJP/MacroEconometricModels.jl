@@ -32,7 +32,7 @@ meta = download_io(:oecd; storage_folder="mrio", version="v2023")
 folder = mktempdir()
 stub(url, dest; kwargs...) = (write(dest, "archive placeholder"); dest)
 
-meta = download_oecd(folder; version="v2016", years=[2000, 2001],
+meta = download_icio(folder; version="v2016", years=[2000, 2001],
                      fetch=stub, verify=false)
 meta.files
 ```
@@ -152,7 +152,7 @@ url = "https://www.oecd.org/sti/ind/ICIO2016_2000.zip"
 digest = io_file_digest(joinpath(folder, "ICIO_v2016_2000.zip"))
 
 MacroEconometricModels.IO_CHECKSUMS[url] = digest
-download_oecd(folder; version="v2016", years=[2000], fetch=stub, verify=true).files
+download_icio(folder; version="v2016", years=[2000], fetch=stub, verify=true).files
 ```
 
 ```@setup io_download
@@ -298,7 +298,7 @@ This example runs the acquisition pipeline end to end against a local fixture: f
 work = mktempdir()
 fetcher(url, dest; kwargs...) = (write(dest, "150,500,350\n200,100,1700\n"); dest)
 
-fetch_log = download_oecd(work; version="v2016", years=[2005], fetch=fetcher, verify=false)
+fetch_log = download_icio(work; version="v2016", years=[2005], fetch=fetcher, verify=false)
 fetch_log.files
 ```
 
@@ -307,7 +307,7 @@ archive = joinpath(work, "ICIO_v2016_2005.zip")
 src_url = first(fetch_log.files).first
 
 MacroEconometricModels.IO_CHECKSUMS[src_url] = io_file_digest(archive)
-download_oecd(work; version="v2016", years=[2005], fetch=fetcher, verify=true).source
+download_icio(work; version="v2016", years=[2005], fetch=fetcher, verify=true).source
 ```
 
 ```@example io_download
@@ -320,7 +320,7 @@ report(icio)
 ```
 
 ```@example io_download
-report(multipliers(icio; kind=:output, type=:I))
+report(io_multipliers(icio; kind=:output, closed=false))
 ```
 
 ```@setup io_download
@@ -354,7 +354,6 @@ The pipeline separates three concerns that are easy to conflate. Fetching produc
 10. **`parse_icio` / `parse_wiod` are layout-specific.** They expect the OECD ICIO `REGION_SECTOR` index and the WIOD 2013 four-row header, respectively. A hand-trimmed numeric block still goes through `parse_io`. For reduced WIOT fixtures, pass `last_interind_code=` (default `"c35"`).
 
 ---
-
 
 ## References
 

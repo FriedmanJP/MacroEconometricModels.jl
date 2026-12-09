@@ -33,14 +33,14 @@ df = DataFrame(
 )
 pd_sim = xtset(df, :group, :time)
 
-eslp = estimate_event_study_lp(pd_sim, :outcome, :treat, 5; leads=3, lags=2)
+eslp = estimate_did_event_study(pd_sim, :outcome, :treat; horizon=5, leads=3, lags=2)
 report(eslp)
 ```
 
 **Recipe 2: LP-DiD with absorbing treatment**
 
 ```@example event
-r_sim = estimate_lp_did(pd_sim, :outcome, :treat, 5; pre_window=3, ylags=2)
+r_sim = estimate_did_lp(pd_sim, :outcome, :treat; horizon=5, leads=3, y_lags=2)
 report(r_sim)
 ```
 
@@ -50,7 +50,7 @@ report(r_sim)
 # Democracy and GDP: Acemoglu et al. (2019). Democratic status reverses, so the
 # clean control sample must be non-absorbing.
 ddcg = load_example(:ddcg)
-r = estimate_lp_did(ddcg, :y, :dem, 10; pre_window=5, ylags=4, nonabsorbing=5)
+r = estimate_did_lp(ddcg, :y, :dem; horizon=10, leads=5, y_lags=4, treatment_type=:non_absorbing, stabilization_window=5)
 report(r)
 ```
 
@@ -61,8 +61,8 @@ plot_result(r; title="Democracy -> GDP (DDCG)")
 **Recipe 4: Pooled estimates**
 
 ```@example event
-r_pool = estimate_lp_did(ddcg, :y, :dem, 10;
-    pre_window=5, ylags=4, nonabsorbing=5,
+r_pool = estimate_did_lp(ddcg, :y, :dem; horizon=10,
+    leads=5, y_lags=4, treatment_type=:non_absorbing, stabilization_window=5,
     post_pooled=(0, 10),   # Average effect over h = 0,...,10
     pre_pooled=(1, 5)      # Pre-treatment placebo over h = -5,...,-1
 )
@@ -72,7 +72,7 @@ report(r_pool)
 **Recipe 5: Pre-trend test**
 
 ```@example event
-pt = pretrend_test(eslp)
+pt = test_pretrend(eslp)
 report(pt)
 ```
 
@@ -108,7 +108,7 @@ The reference period ``h = -1`` is normalized to zero.
 The standard estimator uses all switching (``\Delta D = 1``) and control (``D = 0``) observations at each horizon:
 
 ```@example event
-eslp = estimate_event_study_lp(pd_sim, :outcome, :treat, 5;
+eslp = estimate_did_event_study(pd_sim, :outcome, :treat; horizon=5,
     leads=3,             # Pre-treatment horizons K
     lags=2,              # Lagged outcome controls
     cluster=:unit,       # :unit, :time, or :twoway
@@ -130,9 +130,8 @@ The effective sample shrinks with the horizon — `eslp.T_eff` runs 650, 625, 60
 plot_result(eslp)
 ```
 
-```@raw html
-<iframe src="../assets/plots/eslp_event_study.html" style="width:100%;height:420px;border:1px solid #eee;border-radius:8px;" loading="lazy"></iframe>
-```
+![Eslp event study](assets/plots/eslp_event_study.svg)
+![Eslp event study (dark)](assets/plots/eslp_event_study_dark.svg)
 
 `estimate_event_study_lp` runs ``K + H + 1`` separate OLS regressions, one per event-time horizon, each with cluster-robust standard errors. The resulting coefficients ``\beta_h`` trace out the dynamic treatment effect path. Because the regressions are separate, the estimator stores no cross-horizon covariance, which is why `honest_did` falls back to a diagonal covariance on an `EventStudyLP` result.
 
@@ -186,8 +185,8 @@ Three CCS specifications match the Stata `lpdid` package.
 **Non-absorbing treatment**: treatment may reverse. A pair belongs to the CCS if no switches occurred in the stabilization window of ``L`` periods before ``t``. Democratic status in the DDCG panel reverses, so this is the correct specification for it:
 
 ```@example event
-r_abs = estimate_lp_did(ddcg, :y, :dem, 10; pre_window=5, ylags=4)
-r_non = estimate_lp_did(ddcg, :y, :dem, 10; pre_window=5, ylags=4, nonabsorbing=5)
+r_abs = estimate_did_lp(ddcg, :y, :dem; horizon=10, leads=5, y_lags=4)
+r_non = estimate_did_lp(ddcg, :y, :dem; horizon=10, leads=5, y_lags=4, treatment_type=:non_absorbing, stabilization_window=5)
 
 (absorbing    = round.(r_abs.coefficients[end-3:end], digits=3),
  nonabsorbing = round.(r_non.coefficients[end-3:end], digits=3))
@@ -204,7 +203,7 @@ The last four horizons differ substantially — 2.560, 3.959, 4.299 under the ab
 **One-off treatment**: treatment lasts exactly one period. Requires `nonabsorbing`:
 
 ```@example event
-r_oo = estimate_lp_did(ddcg, :y, :dem, 10; nonabsorbing=5, ylags=4, oneoff=true)
+r_oo = estimate_did_lp(ddcg, :y, :dem; horizon=10, treatment_type=:one_off, stabilization_window=5, y_lags=4)
 (specification = r_oo.specification, nobs = r_oo.nobs_per_horizon[1:4])
 ```
 
@@ -221,8 +220,8 @@ where:
 
 ```@example event
 # :max uses the cumulative pre-treatment mean; an integer uses a k-period window
-r_pmd = estimate_lp_did(ddcg, :y, :dem, 10;
-                        pre_window=5, ylags=4, nonabsorbing=5, pmd=:max)
+r_pmd = estimate_did_lp(ddcg, :y, :dem; horizon=10,
+                        leads=5, y_lags=4, treatment_type=:non_absorbing, stabilization_window=5, pre_mean_diff=:max)
 round.(r_pmd.coefficients[end-3:end], digits=3)
 ```
 
@@ -246,8 +245,8 @@ where:
 - ``p_t`` is the period-specific treatment propensity, the share of switchers among the observations that survive the clean control sample at that horizon
 
 ```@example event
-r_rw = estimate_lp_did(ddcg, :y, :dem, 10;
-                       pre_window=5, ylags=4, nonabsorbing=5, reweight=true)
+r_rw = estimate_did_lp(ddcg, :y, :dem; horizon=10,
+                       leads=5, y_lags=4, treatment_type=:non_absorbing, stabilization_window=5, reweight=true)
 (unweighted = round.(r_non.coefficients[end-3:end], digits=3),
  reweighted = round.(r_rw.coefficients[end-3:end], digits=3))
 ```
@@ -261,8 +260,8 @@ On DDCG the two answers separate at long horizons — 5.156 unweighted against 2
 Pooled regressions average the left-hand side over a window of horizons, producing a single average treatment effect and a single pre-treatment placebo:
 
 ```@example event
-r_pool = estimate_lp_did(ddcg, :y, :dem, 10;
-    pre_window=5, ylags=4, nonabsorbing=5,
+r_pool = estimate_did_lp(ddcg, :y, :dem; horizon=10,
+    leads=5, y_lags=4, treatment_type=:non_absorbing, stabilization_window=5,
     post_pooled=(0, 10),   # Average effect over h = 0,...,10
     pre_pooled=(1, 5)      # Pre-treatment placebo over h = -5,...,-1
 )
@@ -335,8 +334,8 @@ The built-in DDCG dataset contains 184 countries from 1960--2010 with log GDP pe
 The `dem` variable records democratic transitions (0 to 1) **and reversals** (1 to 0), which makes this a non-absorbing treatment setting: every example on this page passes `nonabsorbing=5`. Acemoglu et al. control for four lags of GDP, which is the `ylags=4` in the baseline specification. Extending the horizon to 25 years traces the full long-run path:
 
 ```@example event
-r_long = estimate_lp_did(ddcg, :y, :dem, 25;
-    pre_window=5, ylags=4, nonabsorbing=5, post_pooled=(0, 25))
+r_long = estimate_did_lp(ddcg, :y, :dem; horizon=25,
+    leads=5, y_lags=4, treatment_type=:non_absorbing, stabilization_window=5, post_pooled=(0, 25))
 (h10 = round(r_long.coefficients[findfirst(==(10), r_long.event_times)], digits=3),
  h25 = round(r_long.coefficients[end], digits=3),
  pooled = round(r_long.pooled_post.coef, digits=3),
@@ -381,8 +380,8 @@ Both estimators support three clustering options for standard error computation:
 - **`:twoway`** --- two-way clustering (Cameron, Gelbach & Miller 2011): ``V_{\text{twoway}} = V_{\text{unit}} + V_{\text{time}} - V_{\text{het}}``
 
 ```@example event
-r_tw = estimate_lp_did(ddcg, :y, :dem, 10;
-                       pre_window=5, ylags=4, nonabsorbing=5, cluster=:twoway)
+r_tw = estimate_did_lp(ddcg, :y, :dem; horizon=10,
+                       leads=5, y_lags=4, treatment_type=:non_absorbing, stabilization_window=5, cluster=:twoway)
 (unit_se    = round(r_non.se[end], digits=4),
  twoway_se  = round(r_tw.se[end], digits=4))
 ```
@@ -405,7 +404,7 @@ where:
 - ``\beta_k`` is the LP coefficient at event-time ``k``
 
 ```@example event
-pt = pretrend_test(eslp)
+pt = test_pretrend(eslp)
 report(pt)
 ```
 
@@ -424,7 +423,7 @@ The Wald statistic of 2.7246 on 2 degrees of freedom gives ``p = 0.2561``, so th
 Rambachan & Roth (2023) robust confidence intervals under bounded violations of parallel trends:
 
 ```@example event
-h = honest_did(eslp; Mbar=1.0)
+h = sensitivity_honest_did(eslp; Mbar=1.0)
 report(h)
 ```
 
@@ -434,9 +433,8 @@ Allowing post-treatment violations as large as the worst observed pre-trend wide
 plot_result(h)
 ```
 
-```@raw html
-<iframe src="../assets/plots/did_honest.html" style="width:100%;height:420px;border:1px solid #eee;border-radius:8px;" loading="lazy"></iframe>
-```
+![Did honest](assets/plots/did_honest.svg)
+![Did honest (dark)](assets/plots/did_honest_dark.svg)
 
 See [Difference-in-Differences](@ref did_page) for the full HonestDiD methodology, including the ``\Delta^{SD}`` smoothness restriction and the `bacon_decomposition` and `negative_weight_check` diagnostics.
 
@@ -451,20 +449,16 @@ p = plot_result(eslp)
 save_plot(p, "eslp_event_study.html")
 ```
 
-```@raw html
-<iframe src="../assets/plots/eslp_event_study.html" style="width:100%;height:420px;border:1px solid #eee;border-radius:8px;" loading="lazy"></iframe>
-```
-
 ---
 
 ## Complete Example
 
 ```@example event
 # LP-DiD: effect of democracy on log GDP per capita, Acemoglu et al. (2019) design
-r_full = estimate_lp_did(ddcg, :y, :dem, 25;
-    pre_window=5,
-    ylags=4,
-    nonabsorbing=5,        # democratic status reverses
+r_full = estimate_did_lp(ddcg, :y, :dem; horizon=25,
+    leads=5,
+    y_lags=4,
+    treatment_type=:non_absorbing, stabilization_window=5,        # democratic status reverses
     post_pooled=(0, 25),
     pre_pooled=(1, 5)
 )
@@ -473,8 +467,8 @@ report(r_full)
 
 ```@example event
 # Robustness: cumulative pre-treatment mean as the baseline
-r_pmd_full = estimate_lp_did(ddcg, :y, :dem, 25;
-    pre_window=5, ylags=4, nonabsorbing=5, pmd=:max)
+r_pmd_full = estimate_did_lp(ddcg, :y, :dem; horizon=25,
+    leads=5, y_lags=4, treatment_type=:non_absorbing, stabilization_window=5, pre_mean_diff=:max)
 
 (baseline_h25 = round(r_full.coefficients[end], digits=3),
  pmd_h25      = round(r_pmd_full.coefficients[end], digits=3))

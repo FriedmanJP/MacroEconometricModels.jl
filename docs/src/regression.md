@@ -943,7 +943,7 @@ report(ar_strong)
 A single hypothesized value can be tested directly with `anderson_rubin_test`, which also accepts several endogenous regressors at once:
 
 ```@example reg
-report(anderson_rubin_test(m_iv, 0.8; cov_type=:ols))
+report(test_anderson_rubin(m_iv, 0.8; cov_type=:ols))
 ```
 
 When the reported first-stage F falls below the Stock-Yogo 10% critical value, `report(model)` prints a note pointing at `anderson_rubin_ci` rather than leaving the Wald intervals to be read at face value.
@@ -1046,12 +1046,12 @@ After fitting an OLS model, a standard battery of residual diagnostics checks th
 
 | Function | Null hypothesis | Auxiliary regression | Statistic |
 |----------|-----------------|----------------------|-----------|
-| [`white_test`](@ref) | Homoskedasticity | ``\hat{u}^2`` on regressors, squares, cross-products | ``nR^2 \sim \chi^2`` |
-| [`breusch_pagan_test`](@ref) | Homoskedasticity | ``\hat{u}^2`` on regressors | ``nR^2 \sim \chi^2`` (Koenker) |
-| [`glejser_test`](@ref) | Homoskedasticity | ``\lvert\hat{u}\rvert`` on regressors | ``F`` |
-| [`harvey_test`](@ref) | Homoskedasticity | ``\log \hat{u}^2`` on regressors | ``nR^2 \sim \chi^2`` |
-| [`breusch_godfrey_test`](@ref) | No serial correlation | ``\hat{u}`` on regressors + lagged residuals | ``nR^2 \sim \chi^2(p)`` + F |
-| [`reset_test`](@ref) | Correct functional form | ``y`` on regressors + ``\hat{y}^2\dots\hat{y}^k`` | ``F`` |
+| [`test_white`](@ref) | Homoskedasticity | ``\hat{u}^2`` on regressors, squares, cross-products | ``nR^2 \sim \chi^2`` |
+| [`test_breusch_pagan`](@ref) | Homoskedasticity | ``\hat{u}^2`` on regressors | ``nR^2 \sim \chi^2`` (Koenker) |
+| [`test_glejser`](@ref) | Homoskedasticity | ``\lvert\hat{u}\rvert`` on regressors | ``F`` |
+| [`test_harvey`](@ref) | Homoskedasticity | ``\log \hat{u}^2`` on regressors | ``nR^2 \sim \chi^2`` |
+| [`test_breusch_godfrey`](@ref) | No serial correlation | ``\hat{u}`` on regressors + lagged residuals | ``nR^2 \sim \chi^2(p)`` + F |
+| [`test_reset`](@ref) | Correct functional form | ``y`` on regressors + ``\hat{y}^2\dots\hat{y}^k`` | ``F`` |
 
 Each test also accepts `(resid, X)` directly for a fit produced outside this package. Residual tests that are not specific to a linear regression — ARCH effects, normality, Granger causality, BDS independence — live on [Model Diagnostics](@ref tests_diagnostics_page).
 
@@ -1070,8 +1070,8 @@ u = (0.5 .+ 0.8 .* abs.(x1)) .* randn(n)
 y = 1.0 .+ 2.0 .* x1 .- 1.0 .* x2 .+ u
 m = estimate_reg(y, hcat(ones(n), x1, x2); varnames=["const", "x1", "x2"])
 
-report(white_test(m))
-report(breusch_pagan_test(m))          # RegModel ⇒ heteroskedasticity test
+report(test_white(m))
+report(test_breusch_pagan(m))          # RegModel ⇒ heteroskedasticity test
 ```
 
 Neither test rejects, on data that are genuinely heteroskedastic — White gives ``p = 0.095`` and Breusch–Pagan ``p = 0.854``. This is a power failure, not a false negative to shrug at. The error standard deviation here is ``0.5 + 0.8\lvert x_1 \rvert``, which is symmetric in ``x_1``, so a regression of ``\hat u^2`` on ``x_1`` in *levels* — which is all Breusch–Pagan runs — finds nothing. White's test adds squares and cross-products and so at least gets within reach of the 10% level. The lesson generalizes: these tests detect the variance patterns their auxiliary regression can span, and no others.
@@ -1079,8 +1079,8 @@ Neither test rejects, on data that are genuinely heteroskedastic — White gives
 Glejser and Harvey target specific variance forms — Glejser F-tests ``\lvert\hat{u}\rvert`` against the regressors, while Harvey regresses ``\log\hat{u}^2`` (multiplicative heteroskedasticity):
 
 ```@example reg
-report(glejser_test(m))
-report(harvey_test(m))
+report(test_glejser(m))
+report(test_harvey(m))
 ```
 
 The remedy is to give the auxiliary regression a regressor the variance is actually monotone in. Multiplicative heteroskedasticity, ``\sigma_i = \exp(0.4 x_1)``, is the case every one of these tests is built for:
@@ -1089,10 +1089,10 @@ The remedy is to give the auxiliary regression a regressor the variance is actua
 u_mono = exp.(0.4 .* x1) .* randn(n)                   # variance rises monotonically in x1
 m_mono = estimate_reg(1.0 .+ 2.0 .* x1 .- x2 .+ u_mono, hcat(ones(n), x1, x2);
                       varnames=["const", "x1", "x2"])
-(white = round(white_test(m_mono).pvalue; sigdigits=2),
- breusch_pagan = round(breusch_pagan_test(m_mono).pvalue; sigdigits=2),
- glejser = round(glejser_test(m_mono).pvalue; sigdigits=2),
- harvey = round(harvey_test(m_mono).pvalue; sigdigits=2))
+(white = round(test_white(m_mono).pvalue; sigdigits=2),
+ breusch_pagan = round(test_breusch_pagan(m_mono).pvalue; sigdigits=2),
+ glejser = round(test_glejser(m_mono).pvalue; sigdigits=2),
+ harvey = round(test_harvey(m_mono).pvalue; sigdigits=2))
 ```
 
 All four now reject decisively — ``p = 1.6\times10^{-6}`` (White), ``3.0\times10^{-7}`` (Breusch–Pagan), ``7.3\times10^{-9}`` (Glejser), ``9.1\times10^{-5}`` (Harvey). Nothing about the tests changed; only the variance function did. Glejser is the sharpest here because ``\lvert\hat u\rvert`` is close to linear in ``x_1`` under an exponential scale, and Harvey the least sharp because taking logs of ``\hat u^2`` amplifies the small residuals. When a heteroskedasticity test fails to reject, the first thing to ask is whether the auxiliary regression could have seen the pattern at all.
@@ -1102,7 +1102,7 @@ All four now reject decisively — ``p = 1.6\times10^{-6}`` (White), ``3.0\times
 The Breusch–Godfrey test regresses the residuals on the original regressors and `lags` lagged residuals (pre-sample lags zero-padded), reporting both the LM ``\chi^2(p)`` form and an F-form:
 
 ```@example reg
-report(breusch_godfrey_test(m; lags=2))
+report(test_breusch_godfrey(m; lags=2))
 ```
 
 ### Functional Form
@@ -1110,7 +1110,7 @@ report(breusch_godfrey_test(m; lags=2))
 Ramsey's RESET test augments the regression with powers of the **fitted values** ``\hat{y}^2,\dots,\hat{y}^k`` and F-tests that they are jointly zero. Rejection signals a misspecified functional form (e.g. an omitted nonlinearity):
 
 ```@example reg
-report(reset_test(m; powers=2:4))
+report(test_reset(m; powers=2:4))
 ```
 
 ---
@@ -1161,8 +1161,8 @@ where:
 and rejects stability when ``W_t`` crosses the pair of straight significance lines ``\pm a\sqrt{n-k}\,(1 + 2(t-k)/(n-k))``, with ``a = 0.948`` at the 5% level (Brown, Durbin & Evans 1975). CUSUM is sensitive to a gradual drift in the coefficients. The **CUSUM of squares** test uses the normalized cumulative sum of squared recursive residuals ``S_t = \sum_{j=k+1}^{t} w_j^2 / \sum_{j=k+1}^{n} w_j^2`` against the band ``(t-k)/(n-k) \pm c_0``, where ``c_0`` follows the Edgerton–Wells (1994) approximation; it targets a one-off shift in the error variance.
 
 ```@example reg
-report(cusum_test(m))
-report(cusumsq_test(m))
+report(test_cusum(m))
+report(test_cusumsq(m))
 ```
 
 Both return a [`StabilityResult`](@ref) carrying the statistic path, the upper/lower bound sequences, and a crossing flag. `plot_result` draws the path against its bounds:
@@ -1172,11 +1172,11 @@ plot_result(cusum_test(m))
 ```
 
 !!! note "Unknown break dates"
-    CUSUM and Chow tests presume you either monitor the whole path (CUSUM) or specify the break date (Chow). For an *unknown* break date, use [`andrews_test`](@ref) — the Quandt–Andrews sup-Wald test, which searches over candidate break points. This page does not duplicate it.
+    CUSUM and Chow tests presume you either monitor the whole path (CUSUM) or specify the break date (Chow). For an *unknown* break date, use [`test_andrews`](@ref) — the Quandt–Andrews sup-Wald test, which searches over candidate break points. This page does not duplicate it.
 
 ### Chow Breakpoint and Forecast Tests
 
-When the break date is known, [`chow_test`](@ref) tests coefficient equality across sub-samples. The **breakpoint** test splits the sample at the break and compares the pooled fit against segment-wise fits:
+When the break date is known, [`test_chow`](@ref) tests coefficient equality across sub-samples. The **breakpoint** test splits the sample at the break and compares the pooled fit against segment-wise fits:
 
 ```math
 F = \frac{(\text{SSR}_r - \text{SSR}_u)/k}{\text{SSR}_u/(n - 2k)} \sim F(k,\, n - 2k)
@@ -1195,8 +1195,8 @@ with ``\text{SSR}_u = \text{SSR}_1 + \text{SSR}_2`` the sum of the two sub-sampl
 # Engineer a mid-sample coefficient break, then test it at the known date.
 yb = copy(y); yb[101:end] .+= 3.0
 mb = estimate_reg(yb, hcat(ones(n), x1, x2); varnames=["const", "x1", "x2"])
-report(chow_test(mb, 100; type=:breakpoint))
-report(chow_test(mb, 150; type=:forecast))
+report(test_chow(mb, 100; type=:breakpoint))
+report(test_chow(mb, 150; type=:forecast))
 ```
 
 The breakpoint test returns ``F(3, 194) = 115.2`` and rejects overwhelmingly, which it should: the outcome was shifted by 3.0 from observation 101 onward and the test is evaluated at exactly that date. The forecast test, applied at observation 150 — inside the already-broken segment — gives ``F(50, 147) = 2.07`` and also rejects, but far less emphatically. The gap between the two ``F`` values is the cost of testing at the wrong date: the breakpoint test compares two internally homogeneous halves, while the forecast test treats a post-break window as if it should be predictable from a sample that already contains the break.
@@ -1256,7 +1256,7 @@ data = hcat(wage, educ, exper, z1, z2)
 d = CrossSectionData(data; varnames=["wage", "educ", "exper", "z1", "z2"])
 
 # Symbol-based IV: specify endogenous and instruments by name
-m = estimate_iv(d, :wage, [:educ, :exper], [:z1, :z2]; endogenous=[:educ])
+m = estimate_iv(d, :wage, [:exper], [:educ], [:z1, :z2])
 report(m)
 ```
 
@@ -1270,9 +1270,8 @@ csb = CrossSectionData(hcat(schooling, wage, ability);
 plot_result(csb; view=:binscatter, x="schooling", y="wage", controls=["ability"])
 ```
 
-```@raw html
-<iframe src="../assets/plots/binscatter.html" width="100%" height="440" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Binscatter](assets/plots/binscatter.svg)
+![Binscatter (dark)](assets/plots/binscatter_dark.svg)
 
 ---
 
@@ -1294,9 +1293,8 @@ p = plot_result(m)
 save_plot(p, "reg_ols_diagnostics.html")
 ```
 
-```@raw html
-<iframe src="../assets/plots/reg_ols_diagnostics.html" width="100%" height="520" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Reg ols diagnostics](assets/plots/reg_ols_diagnostics.svg)
+![Reg ols diagnostics (dark)](assets/plots/reg_ols_diagnostics_dark.svg)
 
 For IV models, the diagnostic plot includes the first-stage fit:
 
@@ -1317,9 +1315,8 @@ p = plot_result(m)
 save_plot(p, "reg_iv.html")
 ```
 
-```@raw html
-<iframe src="../assets/plots/reg_iv.html" width="100%" height="520" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Reg iv](assets/plots/reg_iv.svg)
+![Reg iv (dark)](assets/plots/reg_iv_dark.svg)
 
 ---
 
@@ -1515,7 +1512,7 @@ Roughly a third of the sample piles up at zero; OLS on `y_cens` would attenuate 
 - `:probability` — ``\partial P(L<y<U)/\partial x_j = \beta_j\,\phi(x_i'\beta/\sigma)/\sigma``, the effect on the probability of being uncensored.
 
 ```@example reg
-me = marginal_effects(tob; which=:unconditional)   # average marginal effects
+me = marginal_effects(tob; target=:unconditional)   # average marginal effects
 report(me)
 ```
 
@@ -1593,7 +1590,7 @@ Zh = hcat(ones(nm), mroz[:, "nwifeinc"], mroz[:, "educ"], mroz[:, "exper"],
           mroz[:, "expersq"], mroz[:, "age"], mroz[:, "kidslt6"], mroz[:, "kidsge6"])
 on = ["const", "educ", "exper", "expersq"]
 sn = ["const", "nwifeinc", "educ", "exper", "expersq", "age", "kidslt6", "kidsge6"]
-heck = estimate_heckman(lwage, Xh, inlf, Zh; method=:twostep,
+heck = estimate_heckman(lwage, Xh, inlf, Zh; method=:two_step,
                         outcome_names=on, select_names=sn)
 report(heck)
 ```
@@ -1661,13 +1658,13 @@ report(incidence_rate_ratio(pois))
 
 Each entry is ``e^{\beta_j}``: a one-unit rise in `x1` multiplies the expected count by 1.81, and switching `x2` on multiplies it by 0.81. The confidence intervals are formed on the log scale and then exponentiated, so they are asymmetric around the ratio and never cross zero. The table reuses the shared ratio renderer and is headed "Odds Ratios"; for a count model the quantity is an incidence-rate ratio.
 
-**Testing for overdispersion.** [`dispersion_test`](@ref) runs the Cameron & Trivedi (1990) auxiliary regression of ``z_i = [(y_i-\hat\mu_i)^2 - y_i]/\hat\mu_i`` on ``\hat\mu_i`` (the NB2 alternative ``\mathrm{Var} = \mu + \alpha\mu^2``) and on a constant (the NB1 alternative ``\mathrm{Var} = (1+\alpha)\mu``). A significantly positive ``\hat\alpha`` rejects equidispersion:
+**Testing for overdispersion.** [`test_dispersion`](@ref) runs the Cameron & Trivedi (1990) auxiliary regression of ``z_i = [(y_i-\hat\mu_i)^2 - y_i]/\hat\mu_i`` on ``\hat\mu_i`` (the NB2 alternative ``\mathrm{Var} = \mu + \alpha\mu^2``) and on a constant (the NB1 alternative ``\mathrm{Var} = (1+\alpha)\mu``). A significantly positive ``\hat\alpha`` rejects equidispersion:
 
 ```@example reg
 overdisp = 0.5
 y_od = Float64.(rand.(NegativeBinomial.(1 / overdisp, 1 ./ (1 .+ overdisp .* mu_true))))
 pois_od = estimate_poisson(y_od, Xc; varnames=["const", "x1", "x2"])
-report(dispersion_test(pois_od))
+report(test_dispersion(pois_od))
 ```
 
 The NB2 form estimates ``\hat\alpha = 0.418`` with a ``t`` of 7.29, and the NB1 form ``\hat\alpha = 0.614`` with a ``t`` of 3.99 — both reject equidispersion decisively. The NB2 estimate is close to the 0.5 used to generate the data, which is the alternative the NB2 auxiliary regression is designed for. The footer says so in words, which matters because rejecting here does not invalidate the Poisson point estimates; it invalidates the Poisson *information-matrix* standard errors.
@@ -1683,7 +1680,7 @@ se_mle = stderror(estimate_poisson(y_od, Xc; cov_type=:mle))
 
 The naive information-matrix errors are 0.052, 0.034, and 0.089; the QMLE sandwich gives 0.067, 0.084, and 0.119. The naive error on `x1` is 40% of the robust one — an understatement of 60%, which would turn a ``t`` of 12 into a ``t`` of 30 and shrink the confidence interval by more than half. This is why `cov_type` defaults to `:robust`: the point estimates survive overdispersion, the standard errors do not, and the failure is silent unless it is tested for.
 
-**Negative Binomial 2.** When the test fires, [`estimate_nbreg`](@ref) keeps the same mean but lets the variance grow quadratically:
+**Negative Binomial 2.** When the test fires, [`estimate_negbin`](@ref) keeps the same mean but lets the variance grow quadratically:
 
 ```math
 \mathbb{E}[y_i \mid x_i] = \mu_i = \exp(x_i'\beta), \qquad \mathrm{Var}[y_i \mid x_i] = \mu_i + \alpha\mu_i^2
@@ -1699,7 +1696,7 @@ where:
 ``\alpha`` is estimated jointly with ``\beta`` in the ``(\beta, \log\alpha)`` parameterization, so it is positive by construction, and is reported with its own delta-method standard error. ``\alpha \to 0`` is the Poisson limit.
 
 ```@example reg
-nb = estimate_nbreg(y_od, Xc; varnames=["const", "x1", "x2"])
+nb = estimate_negbin(y_od, Xc; varnames=["const", "x1", "x2"])
 report(nb)
 ```
 

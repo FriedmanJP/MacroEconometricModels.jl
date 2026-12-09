@@ -10,8 +10,8 @@ Random.seed!(42)
 fred = load_example(:fred_md)
 Y = to_matrix(apply_tcode(fred[:, ["INDPRO", "CPIAUCSL", "FEDFUNDS"]]))
 Y = Y[all.(isfinite, eachrow(Y)), :]
-Y = Y[end-119:end, :]
-model = estimate_var(Y, 2; varnames=["INDPRO", "CPIAUCSL", "FEDFUNDS"])
+Y = Y[end-79:end, :]
+model = estimate_var(Y, 1; varnames=["INDPRO", "CPIAUCSL", "FEDFUNDS"])
 ```
 
 ## Quick Start
@@ -19,14 +19,14 @@ model = estimate_var(Y, 2; varnames=["INDPRO", "CPIAUCSL", "FEDFUNDS"])
 **Recipe 1: Normality test suite on the residuals**
 
 ```@example id_test
-suite = normality_test_suite(model)
+suite = normality_summary(model)
 report(suite)
 ```
 
 **Recipe 2: Which variable drives the non-normality?**
 
 ```@example id_test
-jb_comp = jarque_bera_test(model; method=:component)
+jb_comp = test_jarque_bera(model; method=:component)
 round.(jb_comp.component_pvalues, digits=4)
 ```
 
@@ -48,7 +48,7 @@ report(lr)
 **Recipe 5: Are the shock labels stable?**
 
 ```@example id_test
-stab = test_label_stability(model; method=:fastica, n_bootstrap=50,
+stab = test_label_stability(model; method=:fastica, n_boot=19,
                             rng=MersenneTwister(7))
 report(stab)
 ```
@@ -75,12 +75,12 @@ where:
 The `:component` method instead applies univariate JB tests to each standardized residual and sums them, so `components` and `component_pvalues` pinpoint which variables drive the rejection.
 
 ```@example id_test
-jb = jarque_bera_test(model)
+jb = test_jarque_bera(model)
 report(jb)
 ```
 
 ```@example id_test
-jb_comp = jarque_bera_test(model; method=:component)
+jb_comp = test_jarque_bera(model; method=:component)
 (statistics = round.(jb_comp.components, digits=2),
  pvalues = round.(jb_comp.component_pvalues, digits=4))
 ```
@@ -106,7 +106,7 @@ where:
 `type=:skewness` and `type=:kurtosis` report those two statistics; `type=:both` (the default) sums the skewness statistic and the squared kurtosis ``z``, giving a ``\chi^2`` with one extra degree of freedom, and stores the two pieces in `components`.
 
 ```@example id_test
-mardia_kurt = mardia_test(model; type=:kurtosis)
+mardia_kurt = test_mardia(model; type=:kurtosis)
 report(mardia_kurt)
 ```
 
@@ -121,8 +121,8 @@ The kurtosis statistic is a standard normal deviate of ``31.4`` --- the residual
 The Doornik-Hansen (2008) omnibus test transforms each component's skewness and kurtosis with the Bowman-Shenton transformation and sums the squared transforms: ``DH = \sum_{j=1}^k (z_{1j}^2 + z_{2j}^2) \sim \chi^2(2k)``. The Henze-Zirkler (1990) test compares the empirical characteristic function against the Gaussian one and is consistent against all alternatives; its p-value comes from a log-normal approximation, and it reports `df = 0` because it is not a ``\chi^2`` test.
 
 ```@example id_test
-(doornik_hansen = round(doornik_hansen_test(model).statistic, digits=2),
- henze_zirkler = round(henze_zirkler_test(model).statistic, digits=4))
+(doornik_hansen = round(test_doornik_hansen(model).statistic, digits=2),
+ henze_zirkler = round(test_henze_zirkler(model).statistic, digits=4))
 ```
 
 ### Normality Test Suite
@@ -130,7 +130,7 @@ The Doornik-Hansen (2008) omnibus test transforms each component's skewness and 
 `normality_test_suite` runs all seven tests at once --- multivariate JB, component-wise JB, Mardia skewness, Mardia kurtosis, Mardia combined, Doornik-Hansen, and Henze-Zirkler --- and returns a `NormalityTestSuite` whose individual results are available as `suite.results[i]`.
 
 ```@example id_test
-suite = normality_test_suite(model)
+suite = normality_summary(model)
 report(suite)
 ```
 
@@ -270,7 +270,7 @@ where:
 
 ```@example id_test
 Random.seed!(20260831)
-ev = identify_external_volatility(model, vcat(fill(1, 59), fill(2, size(model.U, 1) - 59)))
+ev = identify_external_volatility(model, vcat(fill(1, size(model.U, 1) ÷ 2), fill(2, size(model.U, 1) - size(model.U, 1) ÷ 2)))
 wλ = test_lambda_distinct(ev; pairs=:all)
 (wald = round.(wλ.statistic, digits=2),
  p_bonferroni = round.(wλ.pvalue_bonferroni, digits=4))
@@ -311,7 +311,7 @@ The second-smallest JB statistic is ``505.1``, and every Holm-adjusted p-value i
 Column labels are identified only up to signed permutation. The label-stability diagnostic re-estimates the VAR on a residual bootstrap, re-identifies ``B_0``, and matches each bootstrap impact to the original with `_match_columns`. The statistic is the **fraction of replications whose permutation is the identity**; signs are allowed to flip. There is **no p-value** --- this is a match-score, not a hypothesis test.
 
 ```@example id_test
-stab = test_label_stability(model; method=:fastica, n_bootstrap=50,
+stab = test_label_stability(model; method=:fastica, n_boot=19,
                             rng=MersenneTwister(7))
 report(stab)
 ```
@@ -319,7 +319,7 @@ report(stab)
 ```@example id_test
 (match_fraction = round(stab.details[:match_fraction], digits=3),
  n_identity = stab.details[:n_identity],
- n_bootstrap = stab.details[:n_bootstrap])
+ n_boot = stab.details[:n_boot])
 ```
 
 The match fraction is ``0.44``, below one half, so the diagnostic classifies the labels as unstable --- FastICA's three columns on this sample are not a pinned-down assignment. There is no p-value to quote. Draws that fail to converge are dropped, so check `details[:n_bootstrap]` against the requested count. Re-run with `n_bootstrap=999` before treating a published labelling as stable.
@@ -383,7 +383,7 @@ The recursive upper-triangle zeros are extra relative to Student-t identificatio
 ICA cannot run that comparison. The call records the fallback and reports the label-stability match fraction with no p-value:
 
 ```@example id_test
-overid_ica = test_overidentification(model, ica; n_bootstrap=50, rng=MersenneTwister(5))
+overid_ica = test_overidentification(model, ica; n_boot=19, rng=MersenneTwister(5))
 (fallback = overid_ica.details[:fallback],
  match_fraction = round(overid_ica.details[:match_fraction], digits=3),
  pvalue = overid_ica.pvalue)
@@ -425,7 +425,7 @@ A full pre-flight check: residual normality, the parametric LR test, shock-level
 
 ```@example id_test
 # --- Step 1: Are the residuals non-normal at all? ---
-suite = normality_test_suite(model)
+suite = normality_summary(model)
 report(suite)
 ```
 
@@ -452,7 +452,7 @@ indep = test_shock_independence(ica; max_lag=10)
 
 ```@example id_test
 # --- Step 4: Label-stability of the ICA columns ---
-stab = test_label_stability(model; method=:fastica, n_bootstrap=50,
+stab = test_label_stability(model; method=:fastica, n_boot=19,
                             rng=MersenneTwister(7))
 (match_fraction = round(stab.details[:match_fraction], digits=3),
  labels_stable = stab.identified)

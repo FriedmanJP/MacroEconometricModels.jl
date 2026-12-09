@@ -16,7 +16,7 @@ For the full test battery and the tables that route a question to a test, see [H
 ```@setup test_ur_adv
 using MacroEconometricModels, Random
 fred = load_example(:fred_md)
-cpi  = filter(isfinite, fred[:, "CPIAUCSL"])[end-299:end]
+cpi  = filter(isfinite, fred[:, "CPIAUCSL"])[end-119:end]
 ```
 
 ## Quick Start
@@ -25,21 +25,21 @@ cpi  = filter(isfinite, fred[:, "CPIAUCSL"])[end-299:end]
 
 ```@example test_ur_adv
 # No break dates required — the sin/cos pair absorbs gradual change
-report(fourier_adf_test(cpi; regression=:constant, fmax=3))
+report(test_fourier_adf(cpi; trend=:constant, fmax=3))
 ```
 
 **Recipe 2: DF-GLS when the call is close**
 
 ```@example test_ur_adv
 # GLS detrending buys power against local alternatives
-report(dfgls_test(cpi; regression=:constant, lags=:aic))
+report(test_dfgls(cpi; trend=:constant, lags=:aic))
 ```
 
 **Recipe 3: Seasonal unit roots frequency by frequency**
 
 ```@example test_ur_adv
 # Is the zero-frequency root the only one? (CPIAUCSL is seasonally adjusted)
-report(hegy_test(cpi; frequency=12, deterministic=:const_trend_seas))
+report(test_hegy(cpi; frequency=12, trend=:const_trend_seas))
 ```
 
 **Recipe 4: LM unit root with two breaks**
@@ -47,13 +47,13 @@ report(hegy_test(cpi; frequency=12, deterministic=:const_trend_seas))
 ```@example test_ur_adv
 # Stationary AR(1) whose mean shifts at t = 101 and t = 201
 Random.seed!(5)
-u = zeros(300)
-for t in 2:300
+u = zeros(120)
+for t in 2:120
     u[t] = 0.5 * u[t-1] + randn()
 end
-ys = vcat(fill(0.0, 100), fill(4.0, 100), fill(1.0, 100)) .+ u
+ys = vcat(fill(0.0, 40), fill(4.0, 40), fill(1.0, 40)) .+ u
 
-report(lm_unitroot_test(ys; breaks=2, regression=:level))
+report(test_lm_unitroot(ys; breaks=2, trend=:level))
 ```
 
 **Recipe 5: GSADF for explosive-bubble detection**
@@ -67,7 +67,7 @@ for t in 2:160
 end
 
 # Right-tailed: reject the unit root for LARGE statistics
-report(gsadf_test(price; adflag=0, mc_reps=299))
+report(test_gsadf(price; lags=0, n_sim=49))
 ```
 
 ---
@@ -95,7 +95,7 @@ A joint ``F``-test of ``H_0: a_k = b_k = 0`` says whether the Fourier terms earn
     One Fourier frequency approximates a wide range of smooth changes — gradual level shifts, slow trend rotations, and several smooth breaks at once. Enders & Lee (2012) show ``k_{\max} = 3`` covers essentially every empirically relevant pattern. Both the ``\tau`` and ``F`` critical values are indexed by the selected ``k`` and by a sample-size bracket (``T \le 150``, ``151`` to ``349``, ``350`` to ``500``, above ``500``), so they tighten as ``k`` rises and the deterministic function grows more flexible.
 
 ```@example test_ur_adv
-result = fourier_adf_test(cpi; regression=:constant, fmax=3)
+result = test_fourier_adf(cpi; trend=:constant, fmax=3)
 report(result)
 ```
 
@@ -163,7 +163,7 @@ where:
 with the hypotheses ``H_0: \sigma_u^2 = 0`` (stationary around a smooth deterministic function) against ``H_1: \sigma_u^2 > 0`` (unit root), right-tailed like standard KPSS.
 
 ```@example test_ur_adv
-result = fourier_kpss_test(cpi; regression=:constant, fmax=3)
+result = test_fourier_kpss(cpi; trend=:constant, fmax=3)
 report(result)
 ```
 
@@ -244,10 +244,10 @@ where:
 which carries no intercept or trend, since GLS already removed them.
 
 !!! note "Technical Note"
-    The four ``M^{GLS}`` statistics returned here (``MZ_\alpha``, ``MZ_t``, ``MSB``, ``MP_T``) are computed from the same GLS-detrended series and the same AR spectral long-run variance that `ngperron_test` uses, so they agree with that function bit for bit on identical input. The `pt_statistic` field is likewise the ERS point-optimal ``P_t``, identical to what [`ers_test`](@ref) returns — one shared helper computes all three, so they cannot drift apart.
+    The four ``M^{GLS}`` statistics returned here (``MZ_\alpha``, ``MZ_t``, ``MSB``, ``MP_T``) are computed from the same GLS-detrended series and the same AR spectral long-run variance that `ngperron_test` uses, so they agree with that function bit for bit on identical input. The `pt_statistic` field is likewise the ERS point-optimal ``P_t``, identical to what [`test_ers`](@ref) returns — one shared helper computes all three, so they cannot drift apart.
 
 ```@example test_ur_adv
-result = dfgls_test(cpi; regression=:constant, lags=:aic)
+result = test_dfgls(cpi; trend=:constant, lags=:aic)
 report(result)
 ```
 
@@ -304,7 +304,7 @@ where:
 Small ``P_T`` rejects: the local-alternative model fits far better than the unit root model. Critical values are the Elliott, Rothenberg & Stock (1996, Table 1) values for the nearest tabulated sample size.
 
 ```@example test_ur_adv
-result = ers_test(cpi; trend=false)
+result = test_ers(cpi; trend=:constant)
 report(result)
 ```
 
@@ -313,7 +313,7 @@ report(result)
 The identity with `dfgls_test` is exact, not approximate:
 
 ```@example test_ur_adv
-ers_test(cpi; trend=false).P_T == dfgls_test(cpi; regression=:constant).pt_statistic
+test_ers(cpi; trend=:constant).P_T == test_dfgls(cpi; trend=:constant).pt_statistic
 ```
 
 ### Options
@@ -353,7 +353,7 @@ At every frequency ``H_0`` is that a unit root is present there. The zero and Ny
 
 ```@example test_ur_adv
 # CPIAUCSL is a seasonally adjusted monthly series
-result = hegy_test(cpi; frequency=12, deterministic=:const_trend_seas)
+result = test_hegy(cpi; frequency=12, trend=:const_trend_seas)
 report(result)
 ```
 
@@ -369,7 +369,7 @@ for t in 5:160
     yq[t] = yq[t-4] + randn()
 end
 
-result_q = hegy_test(yq; frequency=4)
+result_q = test_hegy(yq; frequency=4)
 report(result_q)
 ```
 
@@ -441,7 +441,7 @@ When the series is genuinely stationary around shifting means, the test rejects 
 
 ```@example test_ur_adv
 # The Recipe 4 series: stationary AR(1) with mean shifts at t = 101 and t = 201
-result = lm_unitroot_test(ys; breaks=2, regression=:level)
+result = test_lm_unitroot(ys; breaks=2, trend=:level)
 
 (statistic = round(result.statistic, digits=3), pvalue = result.pvalue,
  breaks = result.break_dates, cv5 = result.critical_values[5])
@@ -456,8 +456,8 @@ Matching `breaks` to the data matters more than it looks. Apply both the one-bre
 Random.seed!(202608)
 y = vcat(cumsum(randn(100)), 5.0 .+ cumsum(randn(100)))
 
-one_break = lm_unitroot_test(y; breaks=1, regression=:level)
-no_break  = lm_unitroot_test(y; breaks=0, regression=:level)
+one_break = test_lm_unitroot(y; breaks=1, trend=:level)
+no_break  = test_lm_unitroot(y; breaks=0, trend=:level)
 
 (with_break = (round(one_break.statistic, digits=3), one_break.critical_values[5]),
  without_break = (round(no_break.statistic, digits=3), no_break.critical_values[5]))
@@ -525,13 +525,13 @@ where:
 ```@example test_ur_adv
 # Stationary AR(1) with level shifts at t = 81 and t = 161
 Random.seed!(5)
-u = zeros(240)
-for t in 2:240
+u = zeros(120)
+for t in 2:120
     u[t] = 0.5 * u[t-1] + randn()
 end
-yb = vcat(fill(0.0, 80), fill(3.0, 80), fill(-2.0, 80)) .+ u
+yb = vcat(fill(0.0, 40), fill(3.0, 40), fill(-2.0, 40)) .+ u
 
-result = adf_2break_test(yb; model=:level, lags=:aic)
+result = test_adf_2break(yb; trend=:level, lags=:aic)
 report(result)
 ```
 
@@ -589,7 +589,7 @@ Date-stamping compares the whole ``\mathrm{BSADF}(r_2)`` sequence against its ow
 
 ```@example test_ur_adv
 # The Recipe 5 series: a random walk, an explosive run over [70, 110], then a collapse
-res = gsadf_test(price; adflag=0, mc_reps=299)
+res = test_gsadf(price; lags=0, n_sim=49)
 
 (statistic = round(res.statistic, digits=3), pvalue = round(res.pvalue, digits=4),
  cv95 = round(res.critical_values[5], digits=3), episodes = res.episodes)
@@ -600,7 +600,7 @@ GSADF returns 9.126 against a 95% critical value of 2.018 and a 99% value of 2.5
 The fixed-start `sadf_test` shares the interface exactly and stores the recursive-ADF sequence in place of the backward sup:
 
 ```@example test_ur_adv
-sres = sadf_test(price; adflag=0, mc_reps=299)
+sres = test_sadf(price; lags=0, n_sim=49)
 
 (sadf = round(sres.statistic, digits=3), cv95 = round(sres.critical_values[5], digits=3),
  episodes = sres.episodes)
@@ -614,9 +614,8 @@ The signature PSY chart plots the ``\mathrm{BSADF}(r_2)`` sequence against its 9
 plot_result(res)   # BSADF vs 95% CV, shaded bubble episodes
 ```
 
-```@raw html
-<iframe src="../assets/plots/bubble_monitor.html" width="100%" height="440" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Bubble monitor](assets/plots/bubble_monitor.svg)
+![Bubble monitor (dark)](assets/plots/bubble_monitor_dark.svg)
 
 The sequence begins at observation 24, the first ``r_2`` the minimum window admits, and stays below its critical-value line until observation 65. It peaks at 9.126 at observation 110 — the last period of the explosive segment, where the accumulated run is fully inside the window — and the shaded episode covers 65 to 154. Reading the chart rather than the scalar statistic is the point of the exercise: the peak locates the end of the explosive run, the shading brackets it, and the gap between the two lines outside the episode shows how far from exuberance the series otherwise is.
 
@@ -658,14 +657,14 @@ Every test on this page applied to one series, with the standard ADF as the base
 
 ```@example test_ur_adv
 # ── Step 1: Standard ADF as baseline ────────────────────────────
-adf = adf_test(cpi; lags=:aic, regression=:constant)
+adf = test_adf(cpi; lags=:aic, trend=:constant)
 report(adf)
 ```
 
 ```@example test_ur_adv
 # ── Step 2: Smooth breaks, both directions ──────────────────────
-fadf  = fourier_adf_test(cpi; regression=:constant, fmax=3)
-fkpss = fourier_kpss_test(cpi; regression=:constant, fmax=3)
+fadf  = test_fourier_adf(cpi; trend=:constant, fmax=3)
+fkpss = test_fourier_kpss(cpi; trend=:constant, fmax=3)
 
 (fourier_adf = round(fadf.statistic, digits=3), F = round(fadf.f_statistic, digits=3),
  fourier_kpss = round(fkpss.statistic, digits=3))
@@ -673,15 +672,15 @@ fkpss = fourier_kpss_test(cpi; regression=:constant, fmax=3)
 
 ```@example test_ur_adv
 # ── Step 3: Maximum power via GLS detrending ────────────────────
-dg = dfgls_test(cpi; regression=:constant, lags=:aic)
+dg = test_dfgls(cpi; trend=:constant, lags=:aic)
 (tau = round(dg.statistic, digits=3), Pt = round(dg.pt_statistic, digits=2),
  MZt = round(dg.MZt, digits=3))
 ```
 
 ```@example test_ur_adv
 # ── Step 4: Abrupt breaks, under H0 and under H1 ────────────────
-lm1  = lm_unitroot_test(cpi; breaks=1, regression=:level)
-adf2 = adf_2break_test(cpi; model=:level, lags=:aic)
+lm1  = test_lm_unitroot(cpi; breaks=1, trend=:level)
+adf2 = test_adf_2break(cpi; trend=:level, lags=:aic)
 
 (lm_stat = round(lm1.statistic, digits=3), lm_break = lm1.break_dates[1],
  np_stat = round(adf2.statistic, digits=3), np_breaks = (adf2.break1, adf2.break2))

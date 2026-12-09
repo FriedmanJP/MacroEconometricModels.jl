@@ -317,45 +317,36 @@ The examples below are produced by `docs/generate_plots.jl` — never hand-edite
 
 Impulse responses, variance decompositions, historical decompositions, trend-cycle filters, and forecast fans — the core exhibits, with confidence/credible bands and mandatory zero references.
 
-```@raw html
-<iframe src="../assets/plots/irf_freq.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Irf freq](assets/plots/irf_freq.svg)
+![Irf freq (dark)](assets/plots/irf_freq_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/fevd_freq.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Fevd freq](assets/plots/fevd_freq.svg)
+![Fevd freq (dark)](assets/plots/fevd_freq_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/hd_freq.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Hd freq](assets/plots/hd_freq.svg)
+![Hd freq (dark)](assets/plots/hd_freq_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/filter_hp.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Filter hp](assets/plots/filter_hp.svg)
+![Filter hp (dark)](assets/plots/filter_hp_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/forecast_var.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Forecast var](assets/plots/forecast_var.svg)
+![Forecast var (dark)](assets/plots/forecast_var_dark.svg)
 
 ### 2. Estimated models & the view API
 
 Volatility, factor, DSGE, input-output, and nonlinear models. The same result type exposes several exhibits through `view=`: a GARCH fit renders its `:default` diagnostics or its `:news_impact` curve; a Leontief inverse renders as a sequential single-hue heatmap with a color-scale legend.
 
-```@raw html
-<iframe src="../assets/plots/model_garch.html" width="100%" height="520" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Model garch](assets/plots/model_garch.svg)
+![Model garch (dark)](assets/plots/model_garch_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/news_impact_curve.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![News impact curve](assets/plots/news_impact_curve.svg)
+![News impact curve (dark)](assets/plots/news_impact_curve_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/leontief_heatmap.html" width="100%" height="480" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Leontief heatmap](assets/plots/leontief_heatmap.svg)
+![Leontief heatmap (dark)](assets/plots/leontief_heatmap_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/gmm_moment_fit.html" width="100%" height="440" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Gmm moment fit](assets/plots/gmm_moment_fit.svg)
+![Gmm moment fit (dark)](assets/plots/gmm_moment_fit_dark.svg)
 
 A fitted structural DFM exposes impact and FEVD views of the same identification; the GDFM plots the dynamic eigenvalues that justify ``q``.
 
@@ -365,125 +356,99 @@ plot_result(sdfm; view=:fevd)
 plot_result(gdfm; view=:eigenvalues)
 ```
 
-```@raw html
-<iframe src="../assets/plots/sdfm_impact.html" width="100%" height="480" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Sdfm impact](assets/plots/sdfm_impact.svg)
+![Sdfm impact (dark)](assets/plots/sdfm_impact_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/sdfm_fevd.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Sdfm fevd](assets/plots/sdfm_fevd.svg)
+![Sdfm fevd (dark)](assets/plots/sdfm_fevd_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/gdfm_eigenvalues.html" width="100%" height="440" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Gdfm eigenvalues](assets/plots/gdfm_eigenvalues.svg)
+![Gdfm eigenvalues (dark)](assets/plots/gdfm_eigenvalues_dark.svg)
 
 An occasionally-binding-constraint (OccBin) solution path shades the periods in which the constraint binds:
 
-```@raw html
-<iframe src="../assets/plots/occbin_solution.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Occbin solution](assets/plots/occbin_solution.svg)
+![Occbin solution (dark)](assets/plots/occbin_solution_dark.svg)
 
 ### 3. Data-analysis & cross-section
 
 Container-level exploration: time-series correlation heatmaps, panel small-multiples, and binscatters with within-group demeaning and controls.
 
-```@raw html
-<iframe src="../assets/plots/data_timeseries_corr.html" width="100%" height="480" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Data timeseries corr](assets/plots/data_timeseries_corr.svg)
+![Data timeseries corr (dark)](assets/plots/data_timeseries_corr_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/binscatter.html" width="100%" height="440" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Binscatter](assets/plots/binscatter.svg)
+![Binscatter (dark)](assets/plots/binscatter_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/data_panel.html" width="100%" height="480" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Data panel](assets/plots/data_panel.svg)
+![Data panel (dark)](assets/plots/data_panel_dark.svg)
 
 ### 4. Bayesian & residual diagnostics
 
 Model-adequacy screens and posterior diagnostics: the shared four-panel OLS residual figure, MCMC trace plots, and prior/posterior overlap identification screens.
 
-```@raw html
-<iframe src="../assets/plots/reg_ols_diagnostics.html" width="100%" height="520" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Reg ols diagnostics](assets/plots/reg_ols_diagnostics.svg)
+![Reg ols diagnostics (dark)](assets/plots/reg_ols_diagnostics_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/mcmc_trace.html" width="100%" height="480" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Mcmc trace](assets/plots/mcmc_trace.svg)
+![Mcmc trace (dark)](assets/plots/mcmc_trace_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/prior_posterior.html" width="100%" height="440" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Prior posterior](assets/plots/prior_posterior.svg)
+![Prior posterior (dark)](assets/plots/prior_posterior_dark.svg)
 
 A binary-choice fit gets its own two-panel adequacy screen: fitted probabilities sorted and split by the observed outcome, above their distribution by outcome group. Separation between the two colours is the visual counterpart of the classification table.
 
-```@raw html
-<iframe src="../assets/plots/reg_logit.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Reg logit](assets/plots/reg_logit.svg)
+![Reg logit (dark)](assets/plots/reg_logit_dark.svg)
 
 ### 5. Structural ID, HA/DSGE dynamics & tests
 
 Panel VAR structural analysis, set-identified and statistically-identified SVARs, heterogeneous-agent and continuous-time dynamics, and micro/forecast-evaluation exhibits.
 
-```@raw html
-<iframe src="../assets/plots/pvar_irf.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Pvar irf](assets/plots/pvar_irf.svg)
+![Pvar irf (dark)](assets/plots/pvar_irf_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/pvar_stability.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Pvar stability](assets/plots/pvar_stability.svg)
+![Pvar stability (dark)](assets/plots/pvar_stability_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/svar_setid_band.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Svar setid band](assets/plots/svar_setid_band.svg)
+![Svar setid band (dark)](assets/plots/svar_setid_band_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/ms_regime_probs.html" width="100%" height="440" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Ms regime probs](assets/plots/ms_regime_probs.svg)
+![Ms regime probs (dark)](assets/plots/ms_regime_probs_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/ha_distribution_dynamics.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Ha distribution dynamics](assets/plots/ha_distribution_dynamics.svg)
+![Ha distribution dynamics (dark)](assets/plots/ha_distribution_dynamics_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/ha_inequality.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Ha inequality](assets/plots/ha_inequality.svg)
+![Ha inequality (dark)](assets/plots/ha_inequality_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/ct_distribution.html" width="100%" height="440" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Ct distribution](assets/plots/ct_distribution.svg)
+![Ct distribution (dark)](assets/plots/ct_distribution_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/ct_policy.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Ct policy](assets/plots/ct_policy.svg)
+![Ct policy (dark)](assets/plots/ct_policy_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/micro_coef_forest.html" width="100%" height="440" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Micro coef forest](assets/plots/micro_coef_forest.svg)
+![Micro coef forest (dark)](assets/plots/micro_coef_forest_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/odds_ratio_forest.html" width="100%" height="440" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Odds ratio forest](assets/plots/odds_ratio_forest.svg)
+![Odds ratio forest (dark)](assets/plots/odds_ratio_forest_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/mincer_zarnowitz.html" width="100%" height="440" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Mincer zarnowitz](assets/plots/mincer_zarnowitz.svg)
+![Mincer zarnowitz (dark)](assets/plots/mincer_zarnowitz_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/state_lp.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![State lp](assets/plots/state_lp.svg)
+![State lp (dark)](assets/plots/state_lp_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/tvpvar_volatility.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Tvpvar volatility](assets/plots/tvpvar_volatility.svg)
+![Tvpvar volatility (dark)](assets/plots/tvpvar_volatility_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/qvar_coefficients.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Qvar coefficients](assets/plots/qvar_coefficients.svg)
+![Qvar coefficients (dark)](assets/plots/qvar_coefficients_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/anderson_rubin_ci.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Anderson rubin ci](assets/plots/anderson_rubin_ci.svg)
+![Anderson rubin ci (dark)](assets/plots/anderson_rubin_ci_dark.svg)
 
 ---
 
@@ -517,10 +482,6 @@ m = estimate_var(Y, 4)
 r = irf(m, 20; ci_type=:bootstrap, reps=500)
 p = plot_result(r)
 save_plot(p, "irf_freq.html")   # written to docs/src/assets/plots/
-```
-
-```@raw html
-<iframe src="../assets/plots/irf_freq.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
 ```
 
 ---

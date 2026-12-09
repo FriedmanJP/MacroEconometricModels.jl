@@ -5,7 +5,7 @@ The state-space module provides a general, user-specified linear-Gaussian state-
 The univariate siblings are [ARIMA Models](@ref arima_page), whose exact MLE runs through the same kernel, and [Volatility Models](@ref volatility_page).
 
 - **General system** — any single-block observation/state pair via [`StateSpaceModel`](@ref) and [`estimate_statespace`](@ref), with optional state-observation noise cross-covariance `G`.
-- **Convenience wrappers** — [`local_level`](@ref), [`local_linear_trend`](@ref), [`estimate_tvp_reg`](@ref).
+- **Convenience wrappers** — [`estimate_local_level`](@ref), [`estimate_local_linear_trend`](@ref), [`estimate_tvp_reg`](@ref).
 - **Steady-state & forecasting** — generalized Schur Riccati solver via [`steady_state_kalman`](@ref) / [`SteadyStateKalman`](@ref), standardized one-step residuals, filtered/smoothed states with variances, and multi-step [`forecast`](@ref).
 
 ## Quick Start
@@ -19,14 +19,14 @@ nile = load_example(:nile)
 **Recipe 1: Local-level (random walk + noise) on the Nile**
 
 ```@example ss
-m = local_level(nile)
+m = estimate_local_level(nile)
 report(m)
 ```
 
 **Recipe 2: Local linear trend**
 
 ```@example ss
-mt = local_linear_trend(nile)
+mt = estimate_local_linear_trend(nile)
 round.(mt.theta, digits=2)   # σ²_ε, σ²_ξ (level), σ²_ζ (slope)
 ```
 
@@ -122,10 +122,10 @@ where:
 - ``\varepsilon_t \sim N(0, \sigma^2_\varepsilon)`` is the Gaussian observation noise with variance ``\sigma^2_\varepsilon``
 - ``\eta_t \sim N(0, \sigma^2_\eta)`` is the Gaussian level innovation with variance ``\sigma^2_\eta``
 
-[`local_level`](@ref) estimates ``(\sigma^2_\varepsilon, \sigma^2_\eta)`` by MLE. The classic test case is the annual Nile river-flow series at Aswan, 1871–1970:
+[`estimate_local_level`](@ref) estimates ``(\sigma^2_\varepsilon, \sigma^2_\eta)`` by MLE. The classic test case is the annual Nile river-flow series at Aswan, 1871–1970:
 
 ```@example ss
-m = local_level(nile)
+m = estimate_local_level(nile)
 round.(m.theta, digits=1)
 ```
 
@@ -172,7 +172,7 @@ where:
 - ``[\mu_t, \beta_t]'`` is the bivariate latent state vector
 
 ```@example ss
-mt = local_linear_trend(nile)
+mt = estimate_local_linear_trend(nile)
 report(mt)
 ```
 
@@ -235,7 +235,7 @@ for t in 2:T; α[t] = φ * α[t-1] + randn(); end
 z = α .+ 0.5 .* randn(T)
 build = θ -> (Z = reshape([1.0], 1, 1), H = reshape([exp(θ[3])], 1, 1),
               T = reshape([tanh(θ[1])], 1, 1), Q = reshape([exp(θ[2])], 1, 1))
-m_ar = estimate_statespace(build, [0.3, 0.0, 0.0], z;
+m_ar = estimate_statespace(z, build, [0.3, 0.0, 0.0];
                            param_names = ["atanh(φ)", "logσ²_η", "logσ²_ε"])
 round(tanh(m_ar.theta[1]), digits=2)   # recovered persistence φ
 ```
@@ -332,10 +332,10 @@ report(ri_sol)
 
 ### Dynamic Transition Path and Joint State-Space Dynamics
 
-When initial uncertainty ``\Sigma_{1|0} = \Sigma_{\text{init}}`` sits away from the steady state (for instance after a regime shift or uncertainty shock), [`solve_ri_transition`](@ref) solves Afrouzi & Yang's (2021) dynamic forward–backward Information Euler system anchored at the terminal steady state, returning [`DynamicRISolution`](@ref). From the steady-state [`SimsKalmanSolution`](@ref), [`to_statespace`](@ref) and [`to_abcd`](@ref) build the joint ``2n``-dimensional state-space law of motion over true states ``x_t`` and rational expectations ``\hat{x}_{t|t}`` driven by orthogonal fundamental shocks ``w_t`` and endogenous processing noise ``\tilde{\psi}_t``, while [`irf`](@ref), [`fevd`](@ref), and [`simulate`](@ref) compute sluggish inertial action responses and the processing-noise variance share (Luo 2008).
+When initial uncertainty ``\Sigma_{1|0} = \Sigma_{\text{init}}`` sits away from the steady state (for instance after a regime shift or uncertainty shock), [`solve_ri_transition`](@ref) solves Afrouzi & Yang's (2021) dynamic forward–backward Information Euler system anchored at the terminal steady state, returning [`DynamicRISolution`](@ref). From the steady-state [`SimsKalmanSolution`](@ref), [`to_state_space`](@ref) and [`to_abcd`](@ref) build the joint ``2n``-dimensional state-space law of motion over true states ``x_t`` and rational expectations ``\hat{x}_{t|t}`` driven by orthogonal fundamental shocks ``w_t`` and endogenous processing noise ``\tilde{\psi}_t``, while [`irf`](@ref), [`fevd`](@ref), and [`simulate`](@ref) compute sluggish inertial action responses and the processing-noise variance share (Luo 2008).
 
 ```@example ss
-dyn_ri = solve_ri_transition(prob_ri, [0.8 0.0; 0.0 0.5]; T_path=40)
+dyn_ri = solve_ri_transition(prob_ri, [0.8 0.0; 0.0 0.5]; n_periods=40)
 report(dyn_ri)
 irf_ri = irf(ri_sol, 16; observables=:actions)
 fevd_ri = fevd(ri_sol, 16; observables=:actions)
@@ -349,7 +349,7 @@ m_shocks = size(prob_ri.B, 2)
 
 ### Empirical Estimation and Coibion–Gorodnichenko Diagnostics
 
-Given observed actions, states, or noisy survey aggregates, [`estimate_ri`](@ref) estimates Shannon channel capacity ``\kappa`` (or shadow cost ``\omega``) jointly with structural state-space parameters via state-space MLE (`method=:mle`, returning Hessian or sandwich standard errors and an exact FIRE likelihood-ratio test) or adaptive RWMH (`method=:bayes`), returning an [`RIEstimationResult`](@ref). To test rational-inattention information rigidity directly from forecast errors and revisions (Coibion & Gorodnichenko 2015), [`implied_cg_slope`](@ref) derives the population Kalman predictability slope and [`coibion_gorodnichenko_test`](@ref) runs the Newey–West HAC regression returning [`CGTestResult`](@ref):
+Given observed actions, states, or noisy survey aggregates, [`estimate_ri`](@ref) estimates Shannon channel capacity ``\kappa`` (or shadow cost ``\omega``) jointly with structural state-space parameters via state-space MLE (`method=:mle`, returning Hessian or sandwich standard errors and an exact FIRE likelihood-ratio test) or adaptive RWMH (`method=:bayes`), returning an [`RIEstimationResult`](@ref). To test rational-inattention information rigidity directly from forecast errors and revisions (Coibion & Gorodnichenko 2015), [`implied_cg_slope`](@ref) derives the population Kalman predictability slope and [`test_coibion_gorodnichenko`](@ref) runs the Newey–West HAC regression returning [`CGTestResult`](@ref):
 
 ```math
 y_{t+h} - \bar{F}_t y_{t+h} = \alpha + \beta_{\text{CG}} \bigl(\bar{F}_t y_{t+h} - \bar{F}_{t-1} y_{t+h}\bigr) + \varepsilon_{t+h}, \qquad \beta_{\text{CG}}^{\text{AR(1)}} = \frac{1 - G}{G}
@@ -370,7 +370,7 @@ cg_pop = implied_cg_slope(sol_1d)
 rng_cg = Random.Xoshiro(920)
 rev_cg = randn(rng_cg, 80)
 fe_cg = cg_pop .* rev_cg .+ 0.3 .* randn(rng_cg, 80)
-cg_res = coibion_gorodnichenko_test(fe_cg .+ rev_cg, rev_cg, zeros(80))
+cg_res = test_coibion_gorodnichenko(fe_cg .+ rev_cg, rev_cg, zeros(80))
 report(ri_est)
 (kappa_hat = round(ri_est.capacity; digits=3),
  cg_implied = round(cg_pop; digits=3),
@@ -394,7 +394,7 @@ where:
 ```@example ss
 agg_blk = (; rho=0.88, sigma=0.02, weight=1.0, beta=0.99)
 idio_blk = (; rho=0.75, sigma=0.10, weight=1.0, beta=0.99)
-mw_res = solve_mw_attention(agg_blk, idio_blk; capacity=2.0, strategic_complementarity=0.7, horizon=20)
+mw_res = solve_mw_attention(agg_blk, idio_blk; capacity=2.0, strategic_complementarity=0.7, horizon=12)
 report(mw_res)
 (kappa_agg = round(mw_res.kappa_agg; digits=3), kappa_idio = round(mw_res.kappa_idio; digits=3))
 ```
@@ -406,11 +406,11 @@ report(mw_res)
 Estimate the Nile local level, inspect residual diagnostics, and forecast five years ahead:
 
 ```@example ss
-m = local_level(nile)
+m = estimate_local_level(nile)
 
 # One-step standardized residuals should be white noise on a well-specified model.
 r = vec(m.std_residuals); r = r[.!isnan.(r)]
-lb = ljung_box_test(r; lags=10)
+lb = test_ljung_box(r; lags=10)
 round(lb.pvalue, digits=3)
 ```
 

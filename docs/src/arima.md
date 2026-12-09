@@ -62,7 +62,7 @@ report(arima)
 **Recipe 4: Automatic order selection via grid search**
 
 ```@example arima
-sel = select_arima_order(y, 4, 4)
+sel = select_arima_order(y, 2, 2)
 report(sel)
 ```
 
@@ -84,9 +84,8 @@ fc = forecast(ar, 20)
 p = plot_result(fc; history=y, n_history=30)
 ```
 
-```@raw html
-<iframe src="../assets/plots/forecast_ar.html" width="100%" height="400" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Forecast ar](assets/plots/forecast_ar.svg)
+![Forecast ar (dark)](assets/plots/forecast_ar_dark.svg)
 
 ---
 
@@ -580,9 +579,8 @@ report(fc)
 p = plot_result(fc; history=y, n_history=30)
 ```
 
-```@raw html
-<iframe src="../assets/plots/forecast_arma.html" width="100%" height="400" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Forecast arma](assets/plots/forecast_arma.svg)
+![Forecast arma (dark)](assets/plots/forecast_arma_dark.svg)
 
 The forecast fan widens with the horizon as cumulative ``\psi``-weight variance grows. For this ARMA(1,1) the one-step standard error is 0.00235, exactly ``\hat\sigma``, since ``\psi_0 = 1`` and no future shocks have accumulated. By ``h = 12`` it has risen to 0.00281 and is within a rounding of its limit, the unconditional standard deviation ``\hat\sigma\sqrt{(1 + 2\hat\phi_1\hat\theta_1 + \hat\theta_1^2)/(1 - \hat\phi_1^2)} = 0.00281``. Point forecasts converge to ``\hat c/(1-\hat\phi_1)`` over the same horizon, so the band is effectively at its stationary width after a year.
 
@@ -613,7 +611,7 @@ Choosing the AR and MA orders is a central step in the Box-Jenkins methodology. 
 
 ```@example arima
 # Search over p in {0,...,4}, q in {0,...,4}
-sel = select_arima_order(y, 4, 4)
+sel = select_arima_order(y, 2, 2)
 report(sel)
 ```
 
@@ -701,13 +699,13 @@ This example demonstrates the full Box-Jenkins workflow: unit root testing, orde
 
 ```@example arima
 # Step 1: Check for unit root — CPI inflation should be stationary
-adf_result = adf_test(y; lags=:aic, regression=:constant)
+adf_result = test_adf(y; lags=:aic, trend=:constant)
 report(adf_result)
 ```
 
 ```@example arima
 # Step 2: Select ARMA order via BIC grid search
-sel = select_arima_order(y, 4, 4)
+sel = select_arima_order(y, 2, 2)
 report(sel)
 ```
 
@@ -728,9 +726,8 @@ report(fc)
 p = plot_result(fc; history=y, n_history=50)
 ```
 
-```@raw html
-<iframe src="../assets/plots/forecast_arima.html" width="100%" height="400" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Forecast arima](assets/plots/forecast_arima.svg)
+![Forecast arima (dark)](assets/plots/forecast_arima_dark.svg)
 
 The ADF statistic of ``-5.48`` clears the 1% critical value of ``-3.49``, so CPI inflation is stationary and no differencing is required --- consistent with `auto_arima` choosing ``d = 1`` for the *level* series above. The BIC grid search then picks ARMA(0,1), the plain MA(1). Its 12-month forecast starts at 0.334% for the month ahead, where the MA term still carries information, and settles on the unconditional mean 0.287% from ``h = 2`` onward, because an MA(1) has no memory beyond one period. The standard error rises only from 0.236% to 0.275% across the same horizons: for a short-memory model almost all of the forecast uncertainty is present at the first step.
 
@@ -816,12 +813,12 @@ Two log-periodogram estimators estimate ``d`` *without* specifying the short-mem
 - `local_whittle(y; m)` --- the Robinson (1995) Gaussian semiparametric estimator, minimizing the local Whittle objective over the same frequency band.
 
 ```@example arima
-g = gph_test(flow)
+g = test_gph(flow)
 g
 ```
 
 ```@example arima
-lw = local_whittle(flow)
+lw = test_local_whittle(flow)
 lw
 ```
 

@@ -26,7 +26,7 @@ X = hcat(ones(200), randn(200))                  # intercept + one regressor
 y = X * [1.0, 2.0] + 0.5 * randn(200)
 y[101:end] .+= 3.0 .* X[101:end, 2]              # slope jumps from 2.0 to 5.0 at t = 100
 
-report(andrews_test(y, X; test=:supwald))
+report(test_andrews(y, X; test=:supwald))
 ```
 
 **Recipe 2: Bai-Perron search for multiple breaks**
@@ -36,7 +36,7 @@ Random.seed!(43)
 X_bp = ones(300, 1)                              # intercept-only regression
 y_bp = vcat(fill(2.0, 100), fill(5.0, 100), fill(1.0, 100)) + 0.5 * randn(300)
 
-report(bai_perron_test(y_bp, X_bp; max_breaks=5))
+report(test_bai_perron(y_bp, X_bp; max_breaks=5))
 ```
 
 **Recipe 3: Factor loading stability**
@@ -47,7 +47,7 @@ F = randn(200, 3)                                # 3 common factors
 Lambda = randn(60, 3)                            # stable loadings for 60 variables
 X_fac = F * Lambda' + 0.5 * randn(200, 60)
 
-report(factor_break_test(X_fac, 3; method=:han_inoue))
+report(test_factor_break(X_fac, 3; method=:han_inoue))
 ```
 
 **Recipe 4: Cointegration with a regime shift**
@@ -58,7 +58,7 @@ x_gh = cumsum(randn(200))                        # I(1) regressor
 y_gh = vcat(1.0 .+ 0.8 .* x_gh[1:100],           # slope and intercept both shift
             3.0 .+ 1.5 .* x_gh[101:end]) + 0.5 * randn(200)
 
-report(gregory_hansen_test(hcat(y_gh, x_gh); model=:CS))
+report(test_gregory_hansen(hcat(y_gh, x_gh); trend=:regime_shift))
 ```
 
 ---
@@ -148,7 +148,7 @@ X_a = hcat(ones(200), randn(200))
 y_a = vcat(X_a[1:100, :] * [1.0, 2.0],           # slope 2.0 for the first half
            X_a[101:end, :] * [1.0, 5.0]) + 0.5 * randn(200)
 
-report(andrews_test(y_a, X_a; test=:supwald))
+report(test_andrews(y_a, X_a; test=:supwald))
 ```
 
 The sup-Wald statistic of 1803.77 sits two orders of magnitude above the 1% critical value of 14.72, so the p-value hits its 0.005 floor and parameter constancy is rejected decisively. The estimated break at observation 100 --- a break fraction of exactly 0.5 --- recovers the true break date, and the 200-observation sample with a slope shift from 2.0 to 5.0 leaves no ambiguity about the split. This is the configuration the supremum functional is built for: one sharp, large change at a single date.
@@ -156,11 +156,11 @@ The sup-Wald statistic of 1803.77 sits two orders of magnitude above the 1% crit
 The exponential and mean functionals apply different weights to the same statistic sequence:
 
 ```@example test_breaks
-report(andrews_test(y_a, X_a; test=:expwald))
+report(test_andrews(y_a, X_a; test=:expwald))
 ```
 
 ```@example test_breaks
-report(andrews_test(y_a, X_a; test=:meanwald))
+report(test_andrews(y_a, X_a; test=:meanwald))
 ```
 
 Exp-Wald returns 896.94 against a 1% critical value of 5.01, and mean-Wald returns 411.73 against 7.58 --- both reject at the same 0.005 floor and both place the break at observation 100. The statistics are not comparable in level across functionals because each has its own null distribution; only the position relative to the matching critical values carries information. Agreement across all three functionals, as here, is the signature of a break sharp enough that the weighting scheme does not matter.
@@ -171,7 +171,7 @@ Under the null the test is correctly sized but not conservative, because the sup
 Random.seed!(102)
 X_0 = hcat(ones(200), randn(200))
 y_0 = X_0 * [1.0, 2.0] + 0.5 * randn(200)        # no break
-r_0 = andrews_test(y_0, X_0; test=:supwald)
+r_0 = test_andrews(y_0, X_0; test=:supwald)
 (statistic = round(r_0.statistic, digits=3),
  pvalue = round(r_0.pvalue, digits=3),
  break_index = r_0.break_index)
@@ -272,7 +272,7 @@ y_2 = vcat(X_2[1:100, :]   * [1.0,  2.0],        # regime 1
            X_2[101:200, :] * [3.0, -1.0],        # regime 2
            X_2[201:300, :] * [0.0,  4.0]) + 0.5 * randn(300)
 
-bp = bai_perron_test(y_2, X_2; max_breaks=5, criterion=:bic)
+bp = test_bai_perron(y_2, X_2; max_breaks=5, criterion=:bic)
 report(bp)
 ```
 
@@ -371,11 +371,11 @@ where:
 Pooling at a common date is what distinguishes Han-Inoue from Breitung-Eickmeier below, which sups each series at its own date: Han-Inoue concentrates power on an economy-wide break, and its estimated date is the single date the whole panel agrees on. At any fixed date each ``W_i(t)`` is approximately ``\chi^2(r)``, so the pooled path concentrates near ``Nr`` under the null and its supremum has no tabulated reference. The null distribution of ``W`` is therefore simulated conditional on the estimated factors, with the same machinery as Breitung-Eickmeier: per-series null statistic paths from ``N(0,1)`` series projected off ``\hat{F}``, resampled into panels of ``N`` and pooled, with `nsim`, `nboot`, and `seed` controlling the draws.
 
 ```@example test_breaks
-report(factor_break_test(X_stable, 3; method=:han_inoue))
+report(test_factor_break(X_stable, 3; method=:han_inoue))
 ```
 
 ```@example test_breaks
-report(factor_break_test(X_break, 3; method=:han_inoue))
+report(test_factor_break(X_break, 3; method=:han_inoue))
 ```
 
 On the stable panel the standardized statistic is ``-0.4777`` --- half a standard deviation *below* the simulated null mean --- with a p-value of 0.6712, so loading stability survives. On the broken panel the statistic is 453.2525 standard deviations above the null, the p-value hits the ``1/2001`` resampling floor of 0.0005, and the estimated break lands on observation 100, the true date. Note the break date of 52 reported on the stable panel --- meaningless, because the null was not rejected.
@@ -420,11 +420,11 @@ where ``\hat{\mu}`` and ``\hat{\sigma}`` are the mean and standard deviation of 
     The null reference draws `nsim` independent ``N(0,1)`` series of length ``T``, projects them off ``\hat{F}``, and runs them through the same statistic path, so it conditions on the estimated factors and on the trimmed grid actually in use. The p-value is the Monte Carlo upper tail of ``\sum_i M_i`` under resampling from that pool, which accommodates the right skewness a normal approximation to the sum would miss. `nsim`, `nboot`, and `seed` control the simulation; the fixed default seed makes the p-value reproducible across calls on the same data.
 
 ```@example test_breaks
-report(factor_break_test(X_stable, 3; method=:breitung_eickmeier))
+report(test_factor_break(X_stable, 3; method=:breitung_eickmeier))
 ```
 
 ```@example test_breaks
-report(factor_break_test(X_break, 3; method=:breitung_eickmeier))
+report(test_factor_break(X_break, 3; method=:breitung_eickmeier))
 ```
 
 On the stable panel the pooled statistic is 0.4886 --- half a standard deviation above the simulated null mean --- with a p-value of 0.3038. On the broken panel it is 280.9414, the p-value hits 0.0005, and the break is dated at observation 100, the true date. That 0.0005 is a floor, not a measurement: with `nboot = 2000` resampling draws the smallest attainable p-value is ``1/2001``. Because ``Z`` is standardized by the cross-section, the statistic is comparable across panels of different width, unlike the raw pooled sum.
@@ -433,7 +433,7 @@ The `FactorModel` dispatch reuses factors that have already been estimated:
 
 ```@example test_breaks
 fm = estimate_factors(X_break, 3)
-be = factor_break_test(fm; method=:breitung_eickmeier)
+be = test_factor_break(fm; method=:breitung_eickmeier)
 (statistic = round(be.statistic, digits=3),
  pvalue = round(be.pvalue, digits=4),
  break_date = be.break_date)
@@ -472,7 +472,7 @@ The p-value comes from the Andrews (1993)/Hansen (1997) sup-Wald tables with ``p
 Omitting ``r`` selects it by the Bai-Ng (2002) IC2 criterion over ``r \leq \min(\lfloor\sqrt{\min(T, N)}\rfloor, 10)``:
 
 ```@example test_breaks
-report(factor_break_test(X_break; method=:chen_dolado_gonzalo))
+report(test_factor_break(X_break; method=:chen_dolado_gonzalo))
 ```
 
 IC2 reads 7 factors off the broken panel --- more than the 3 that generated it, which is exactly the inflation the test exploits --- and the sup-LM statistic of 23.4356 rejects at 5% with the break dated at observation 100. On the stable panel the same call selects 5 factors and returns 10.0023 with a p-value of 0.3620.
@@ -480,7 +480,7 @@ IC2 reads 7 factors off the broken panel --- more than the 3 that generated it, 
 Supplying ``r`` is not automatically the stronger choice:
 
 ```@example test_breaks
-cdg_r3 = factor_break_test(X_break, 3; method=:chen_dolado_gonzalo)
+cdg_r3 = test_factor_break(X_break, 3; method=:chen_dolado_gonzalo)
 (statistic = round(cdg_r3.statistic, digits=3),
  pvalue = round(cdg_r3.pvalue, digits=4),
  break_date = cdg_r3.break_date)
@@ -589,7 +589,7 @@ x_c = cumsum(randn(250))                         # I(1) regressor
 y_c = vcat(2.0 .+ 1.0 .* x_c[1:120],             # intercept jumps 2.0 -> 5.0 at t = 120
            5.0 .+ 1.0 .* x_c[121:end]) + 0.3 * randn(250)
 
-report(gregory_hansen_test(hcat(y_c, x_c); model=:C))
+report(test_gregory_hansen(hcat(y_c, x_c); trend=:const))
 ```
 
 ADF\* of ``-16.70`` clears the 1% critical value of ``-5.13`` by a wide margin, so the null of no cointegration is rejected and the two series share a long-run relationship once the level shift is allowed. ADF\* and Zt\* both date the break at observation 121, one period after the true shift at 120, while Za\* --- built on the coefficient rather than the t-ratio --- settles on 119. Disagreement of one or two observations across the three statistics is normal and is a useful informal measure of how sharply the break is identified.
@@ -600,7 +600,7 @@ When the series genuinely do not cointegrate, the test says so:
 Random.seed!(106)
 x_i = cumsum(randn(250))                         # two independent random walks
 y_i = cumsum(randn(250))
-g_i = gregory_hansen_test(hcat(y_i, x_i); model=:C)
+g_i = test_gregory_hansen(hcat(y_i, x_i); trend=:const)
 (adf_statistic = round(g_i.adf_statistic, digits=3),
  adf_pvalue = round(g_i.adf_pvalue, digits=3),
  adf_break = g_i.adf_break)
@@ -658,13 +658,13 @@ g = filter(isfinite, to_vector(apply_tcode(fred_q[:, ["GDPC1"]])))   # log growt
 X_ar = hcat(ones(length(g) - 1), g[1:end-1])     # AR(1): intercept + one lag
 y_ar = g[2:end]
 
-report(andrews_test(y_ar, X_ar; test=:supwald))
+report(test_andrews(y_ar, X_ar; test=:supwald))
 ```
 
 The sup-Wald statistic of 18.19 exceeds the 1% critical value of 14.72, so the AR(1) coefficients are not constant over the 265 usable quarters, and the p-value hits the 0.005 floor. The peak sits at observation 200, roughly three-quarters of the way through the post-1959 sample. Andrews stops there: it tests for one break and reports where the evidence is strongest, without ruling out more.
 
 ```@example test_breaks
-bp_gdp = bai_perron_test(y_ar, X_ar; max_breaks=5)
+bp_gdp = test_bai_perron(y_ar, X_ar; max_breaks=5)
 report(bp_gdp)
 ```
 

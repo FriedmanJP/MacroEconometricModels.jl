@@ -56,7 +56,7 @@ report(bhd)
 
 ```@example ia_hd
 # LP-estimated IRFs as the structural MA coefficients
-slp = structural_lp(Y, 20; method=:cholesky, lags=4,
+slp = estimate_structural_lp(Y, 20; method=:cholesky, lags=4,
                     varnames=["INDPRO", "CPIAUCSL", "FEDFUNDS"])
 report(historical_decomposition(slp))
 ```
@@ -103,9 +103,8 @@ report(hd)
 plot_result(hd)
 ```
 
-```@raw html
-<iframe src="../assets/plots/hd_freq.html" width="100%" height="600" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Hd freq](assets/plots/hd_freq.svg)
+![Hd freq (dark)](assets/plots/hd_freq_dark.svg)
 
 The contribution summary reports the mean absolute contribution of each shock to each variable, which is a compact way to read the transmission matrix off the historical record. Industrial production is driven overwhelmingly by its own shock (mean absolute contribution 0.388 percent per month against 0.057 for price shocks and 0.085 for monetary shocks), and its total shock-driven component tracks the data almost exactly — the correlation with the actual series is 0.999, and the standard deviations are 0.507 against 0.510. The funds rate is the variable with the most cross-shock influence: output shocks contribute 0.071 on average against its own 0.139, the historical counterpart of the variance decomposition's finding that real activity explains a sixth of policy-rate variation.
 
@@ -114,7 +113,7 @@ The contribution summary reports the mean absolute contribution of each shock to
 monetary_to_output = contribution(hd, "INDPRO", "FEDFUNDS")
 total = total_shock_contribution(hd, "INDPRO")
 
-print_table(stdout, hd, 1; periods=(hd.T_eff-9):hd.T_eff)
+report(hd)
 ```
 
 Monetary shocks move industrial production by up to ``+0.271`` percent in a single month (period 11) and as much as ``-0.410`` percent (period 23), with a standard deviation of 0.109 — roughly a fifth of the total variation in monthly output growth. Over the final ten months of the sample the own shock dominates every period: at ``t=243`` an output shock of ``+0.442`` percent carries a realized growth rate of ``+0.532``, and at ``t=246`` an output shock of ``-0.438`` drags growth to ``-0.393``. The `Initial` column is flat at 0.220 across all ten periods, which is the deterministic mean growth implied by the intercept, not a pre-sample effect: whatever the initial conditions contributed has long since decayed.
@@ -179,9 +178,8 @@ report(bhd)
 plot_result(bhd)
 ```
 
-```@raw html
-<iframe src="../assets/plots/hd_bayesian.html" width="100%" height="600" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Hd bayesian](assets/plots/hd_bayesian.svg)
+![Hd bayesian (dark)](assets/plots/hd_bayesian_dark.svg)
 
 ```@example ia_hd
 # Posterior mean contribution and its 68% band at the largest positive episode
@@ -267,14 +265,14 @@ This workflow moves through the three innovation-accounting tools in the order a
 
 ```@example ia_hd
 # Step 1: how do variables respond to shocks?
-irfs = irf(model, 20; method=:cholesky, ci_type=:bootstrap, reps=50, seed=20260802)
+irfs = irf(model, 20; method=:cholesky, ci_method=:bootstrap, n_boot=50, seed=20260802)
 report(irfs)
 ```
 
 ```@example ia_hd
 # Step 2: which shocks matter on average?
 decomp = fevd(model, 20)
-print_table(stdout, decomp, "INDPRO"; horizons=[1, 4, 8, 12, 20])
+report(decomp)
 ```
 
 ```@example ia_hd
@@ -292,10 +290,6 @@ monetary = contribution(hd_full, "INDPRO", "FEDFUNDS")
 plot_result(irfs)
 plot_result(decomp)
 plot_result(hd_full)
-```
-
-```@raw html
-<iframe src="../assets/plots/hd_freq.html" width="100%" height="600" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
 ```
 
 The three tools agree and each adds something the others cannot. The IRF shows the transmission shape: a contractionary policy shock raises the funds rate 0.155 percentage points on impact and depresses output growth from ``h=8`` onward, though no output horizon is individually significant. The FEVD prices that channel at 5.2% of industrial production's 20-month forecast error variance — small, but not zero. The HD then names the months: monetary shocks moved output growth over a range of ``-0.410`` to ``+0.271`` percent, with a standard deviation 21% as large as output growth's own. A channel that is minor on average can still be decisive in a particular episode, and only the historical decomposition shows which one.

@@ -43,9 +43,8 @@ report(did_cs)
 plot_result(did_cs)
 ```
 
-```@raw html
-<iframe src="../assets/plots/did_event_study.html" style="width:100%;height:420px;border:1px solid #eee;border-radius:8px;" loading="lazy"></iframe>
-```
+![Did event study](assets/plots/did_event_study.svg)
+![Did event study (dark)](assets/plots/did_event_study_dark.svg)
 
 **Recipe 3: Sun-Abraham interaction-weighted estimator**
 
@@ -67,14 +66,13 @@ report(bd)
 plot_result(bd)
 ```
 
-```@raw html
-<iframe src="../assets/plots/did_bacon.html" style="width:100%;height:420px;border:1px solid #eee;border-radius:8px;" loading="lazy"></iframe>
-```
+![Did bacon](assets/plots/did_bacon.svg)
+![Did bacon (dark)](assets/plots/did_bacon_dark.svg)
 
 **Recipe 5: HonestDiD sensitivity analysis**
 
 ```@example did
-h = honest_did(did_cs; Mbar=1.0, conf_level=0.95)
+h = sensitivity_honest_did(did_cs; Mbar=1.0, conf_level=0.95)
 report(h)
 ```
 
@@ -82,9 +80,8 @@ report(h)
 plot_result(h)
 ```
 
-```@raw html
-<iframe src="../assets/plots/did_honest.html" style="width:100%;height:420px;border:1px solid #eee;border-radius:8px;" loading="lazy"></iframe>
-```
+![Did honest](assets/plots/did_honest.svg)
+![Did honest (dark)](assets/plots/did_honest_dark.svg)
 
 ---
 
@@ -379,10 +376,6 @@ Three cohorts generate nine 2x2 comparisons. The three clean treated-vs-untreate
 plot_result(bd)
 ```
 
-```@raw html
-<iframe src="../assets/plots/did_bacon.html" style="width:100%;height:420px;border:1px solid #eee;border-radius:8px;" loading="lazy"></iframe>
-```
-
 | Field | Type | Description |
 |-------|------|-------------|
 | `estimates` | `Vector{T}` | 2x2 DiD estimates |
@@ -411,7 +404,7 @@ where:
 - ``\beta_{-1}`` enters only under `base_period=:varying`, where it is estimated; under `:universal` it is the normalization and the null stops at ``\beta_{-2}``
 
 ```@example did
-pt = pretrend_test(did_cs)
+pt = test_pretrend(did_cs)
 report(pt)
 ```
 
@@ -434,7 +427,7 @@ The joint Wald statistic is 7.3418 on 3 degrees of freedom, ``p = 0.0618``, so t
 The de Chaisemartin & D'Haultfoeuille (2020) diagnostic checks whether the TWFE estimator assigns **negative weights** to some group-time ATTs:
 
 ```@example did
-nw = negative_weight_check(pd, "first_treat")
+nw = test_negative_weights(pd, "first_treat")
 (has_negative_weights = nw.has_negative_weights,
  n_negative           = nw.n_negative,
  total_negative_weight = round(nw.total_negative_weight, digits=4),
@@ -492,13 +485,13 @@ The **breakdown value** is the smallest bound (``\bar{M}^*`` or ``M^*``) at whic
     are written against that normalization. Under `base_period=:universal` the ``e=-1`` cell
     is a structural zero and dropping it is correct. Under `:varying` it is an *estimated*
     placebo against its own base ``g-2``, so there is no common normalization and
-    `honest_did` excludes it, with a warning. [`pretrend_test`](@ref pretrend_test) *does*
+    `honest_did` excludes it, with a warning. [`test_pretrend`](@ref) *does*
     include it — the two therefore run on different pre-period sets by design, and the
     sensitivity analysis uses one coefficient fewer than the pre-trend test reports. Re-run
     with `base_period=:universal` when the two need to agree.
 
 ```@example did
-h = honest_did(did_cs; restriction=:rm, Mbar=1.0, conf_level=0.95)
+h = sensitivity_honest_did(did_cs; restriction=:rm, Mbar=1.0, conf_level=0.95)
 report(h)
 ```
 
@@ -507,7 +500,7 @@ Allowing post-treatment trend violations as large as the worst observed pre-tren
 The smoothness restriction is selected with `restriction=:sd` and its bound `M`, which is in outcome units per period squared rather than dimensionless:
 
 ```@example did
-h_sd = honest_did(did_cs; restriction=:sd, M=0.01)
+h_sd = sensitivity_honest_did(did_cs; restriction=:sd, M=0.01)
 report(h_sd)
 ```
 
@@ -515,10 +508,6 @@ Bounding the *curvature* of the trend violation at 0.01 log points per period sq
 
 ```julia
 plot_result(h)
-```
-
-```@raw html
-<iframe src="../assets/plots/did_honest.html" style="width:100%;height:420px;border:1px solid #eee;border-radius:8px;" loading="lazy"></iframe>
 ```
 
 ### Keywords
@@ -564,28 +553,16 @@ All DiD result types support `plot_result` for interactive D3.js visualization. 
 plot_result(did_cs)
 ```
 
-```@raw html
-<iframe src="../assets/plots/did_event_study.html" style="width:100%;height:420px;border:1px solid #eee;border-radius:8px;" loading="lazy"></iframe>
-```
-
 ### Bacon Decomposition Plot
 
 ```julia
 plot_result(bd)
 ```
 
-```@raw html
-<iframe src="../assets/plots/did_bacon.html" style="width:100%;height:420px;border:1px solid #eee;border-radius:8px;" loading="lazy"></iframe>
-```
-
 ### HonestDiD Sensitivity Plot
 
 ```julia
 plot_result(h)
-```
-
-```@raw html
-<iframe src="../assets/plots/did_honest.html" style="width:100%;height:420px;border:1px solid #eee;border-radius:8px;" loading="lazy"></iframe>
 ```
 
 ---
@@ -641,13 +618,13 @@ report(did_cs_sim)
 
 ```@example did
 # Pre-trend test on the robust estimate
-pt_sim = pretrend_test(did_cs_sim)
+pt_sim = test_pretrend(did_cs_sim)
 report(pt_sim)
 ```
 
 ```@example did
 # How much parallel-trends violation can the result withstand?
-h_sim = honest_did(did_cs_sim; Mbar=1.0, conf_level=0.95)
+h_sim = sensitivity_honest_did(did_cs_sim; Mbar=1.0, conf_level=0.95)
 report(h_sim)
 ```
 
@@ -655,10 +632,6 @@ report(h_sim)
 plot_result(did_cs_sim)
 plot_result(bd_sim)
 plot_result(h_sim)
-```
-
-```@raw html
-<iframe src="../assets/plots/did_event_study.html" style="width:100%;height:420px;border:1px solid #eee;border-radius:8px;" loading="lazy"></iframe>
 ```
 
 The three robust estimators agree — 3.3365 for Callaway-Sant'Anna and Sun-Abraham, 3.3093 for BJS — while TWFE returns 1.0999, less than a third of the true average effect. The TWFE event-study path shows why the failure is not subtle: it reports pre-treatment coefficients of ``-1.2503`` and ``-1.2043``, large and precisely estimated, in a simulation where the untreated potential outcomes satisfy parallel trends by construction. Those "pre-trends" are an artifact of the late cohort being used as a control for the early one after its own treatment begins.

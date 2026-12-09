@@ -28,19 +28,19 @@ leontief_inverse(io)
 **Recipe 2: Type I output multipliers**
 
 ```@example io_classical
-multipliers(io; kind=:output, type=:I)
+io_multipliers(io; kind=:output, closed=false)
 ```
 
 **Recipe 3: Type II multipliers with induced household spending**
 
 ```@example io_classical
-multipliers(io; kind=:income, type=:II)
+io_multipliers(io; kind=:income, closed=true)
 ```
 
 **Recipe 4: Rasmussen linkages and key sectors**
 
 ```@example io_classical
-linkages(io)
+io_linkages(io)
 ```
 
 **Recipe 5: Hypothetical extraction of a sector**
@@ -103,9 +103,8 @@ report(m)
 plot_result(m)
 ```
 
-```@raw html
-<iframe src="../assets/plots/leontief_heatmap.html" width="100%" height="520" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Leontief heatmap](assets/plots/leontief_heatmap.svg)
+![Leontief heatmap (dark)](assets/plots/leontief_heatmap_dark.svg)
 
 The heatmap reads column-wise: each column is the total-requirements profile of one unit of final demand for that product, with the supplying sector on the vertical axis. Dark cells off the diagonal mark the strong bilateral dependencies that later become linkages and key sectors.
 
@@ -177,13 +176,13 @@ where:
 - ``c_j = \sum_s F_{sj}`` for `kind=:employment`, total jobs in sector ``j`` taken from the `employment` satellite account
 
 ```@example io_classical
-multipliers(io; kind=:output, type=:I)
+io_multipliers(io; kind=:output, closed=false)
 ```
 
 Agriculture's 1.518 and manufacturing's 1.452 are the column sums of ``L``. The gap is small here because both sectors buy a similar share of intermediates, but the ranking is what matters for policy: an extra unit of final demand placed with agriculture mobilizes 4.5 percent more gross output than the same unit placed with manufacturing.
 
 ```@example io_classical
-multipliers(io; kind=:employment, type=:I)
+io_multipliers(io; kind=:employment, closed=false)
 ```
 
 Agriculture supports 0.0429 thousand jobs per unit of final demand against manufacturing's 0.0323 — a 33 percent difference, far wider than the output ranking, because agriculture is the more labour-intensive sector (0.030 against 0.020 jobs per unit of gross output) *and* has the larger output multiplier.
@@ -212,11 +211,11 @@ where:
 Type II output multipliers are the column sums of the upper-left ``n \times n`` block of ``\bar{L}``; Type II income multipliers are row ``n+1``; Type II employment multipliers apply the jobs coefficients to that same block.
 
 ```@example io_classical
-multipliers(io; kind=:output, type=:II)
+io_multipliers(io; kind=:output, closed=true)
 ```
 
 ```@example io_classical
-multipliers(io; kind=:income, type=:II)
+io_multipliers(io; kind=:income, closed=true)
 ```
 
 Type II output multipliers of 3.55 and 4.09 are roughly 2.3 and 2.8 times their Type I counterparts: with 30 and 50 percent of output paid out as compensation and all of it respent, the induced consumption round dominates. The ranking also flips — manufacturing now leads, because it pays the higher wage share and therefore feeds more income back into the circular flow. The Type II income multipliers say the same thing in levels: one unit of final demand for manufacturing ultimately generates 1.804 units of household income against agriculture's 1.389.
@@ -241,9 +240,8 @@ Type II output multipliers of 3.55 and 4.09 are roughly 2.3 and 2.8 times their 
 plot_result(multipliers(io; kind=:output, type=:I))
 ```
 
-```@raw html
-<iframe src="../assets/plots/io_multipliers.html" width="100%" height="420" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Io multipliers](assets/plots/io_multipliers.svg)
+![Io multipliers (dark)](assets/plots/io_multipliers_dark.svg)
 
 ---
 
@@ -268,7 +266,7 @@ where:
 - ``n`` is the number of sectors, so both indices average to one across the table
 
 ```@example io_classical
-lk = linkages(io)
+lk = io_linkages(io)
 report(lk)
 ```
 
@@ -288,7 +286,7 @@ key_sectors(io)
 Switching the forward measure to the Chenery & Watanabe (1958) row sums of ``L`` narrows the gap, because that variant weights each sector by the size of its customers' final demand rather than by its own sales structure:
 
 ```@example io_classical
-linkages(io; forward=:leontief).Uj
+io_linkages(io; forward=:leontief).Uj
 ```
 
 `rasmussen(io)` is an alias for `linkages(io)` with the default settings.
@@ -297,9 +295,8 @@ linkages(io; forward=:leontief).Uj
 plot_result(lk)
 ```
 
-```@raw html
-<iframe src="../assets/plots/io_linkages.html" width="100%" height="420" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Io linkages](assets/plots/io_linkages.svg)
+![Io linkages (dark)](assets/plots/io_linkages_dark.svg)
 
 ### Keyword Arguments
 
@@ -430,7 +427,6 @@ where:
 - ``A_0 = P - N`` is the prior matrix split into positive elements ``P`` and absolute-negative elements ``N``
 - ``\hat{r} = \operatorname{diag}(r)`` and ``\hat{s} = \operatorname{diag}(s)`` are diagonal matrices of row and column scaling multipliers chosen so that ``X`` meets prescribed margins ``u`` and ``v``
 
-
 ```@example io_classical
 A0 = [2.0 1.0; 1.0 2.0]
 ras(A0, [4.0, 5.0], [3.0, 6.0])
@@ -444,7 +440,7 @@ gras([7.0 3.0 -2.0; 2.0 9.0 1.0], [8.0, 12.0], [6.0, 10.0, 4.0])
 `balance(io; method=:ras)` (or `:gras`) repairs the intermediate block of an `IOData` by targeting the margins implied by gross output and the held-fixed final-demand / value-added blocks. An already-balanced table is a fixed point.
 
 ```@example io_classical
-balance(io; method=:ras).Z
+io_balance(io; method=:ras).Z
 ```
 
 ### Keyword Arguments
@@ -563,13 +559,13 @@ where:
 - In a value table the base prices equal one: ``p = \mathbf{1}`` when ``v = \mathbf{1}'(I - A)``
 
 ```@example io_classical
-price_model(io; dva=Dict("Agriculture" => 0.10))
+io_price_model(io; dva=Dict("Agriculture" => 0.10))
 ```
 
 A 0.10 increase in agriculture's value-added coefficient raises agricultural prices by 0.1254 and manufacturing prices by 0.0330 — the full cost-push cascade through ``L'``. The same shock can be supplied as a length-``n`` vector or split across `dva` and `dtax`.
 
 ```@example io_classical
-price_model(io; dva=[0.05, 0.0], dtax=[0.05, 0.0]).dp
+io_price_model(io; dva=[0.05, 0.0], dtax=[0.05, 0.0]).dp
 ```
 
 !!! warning "Ghosh dual is descriptive"
@@ -600,9 +596,8 @@ price_model(io; dva=[0.05, 0.0], dtax=[0.05, 0.0]).dp
 plot_result(price_model(io; dva=Dict("Agriculture" => 0.10)))
 ```
 
-```@raw html
-<iframe src="../assets/plots/io_price_model.html" width="100%" height="420" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Io price model](assets/plots/io_price_model.svg)
+![Io price model (dark)](assets/plots/io_price_model_dark.svg)
 
 ---
 
@@ -622,19 +617,18 @@ where:
 - ``\text{impact}_i`` is the total impact on sector ``i``
 - ``h_i`` is the sectoral conversion intensity: ``h_i = 1`` for gross output (`kind=:output`), ``h_i = (\sum_v V_{vi})/x_i`` for value added (`kind=:va` / `:income`), or physical intensity for satellite accounts
 
-
 ```@example io_classical
-impact(io, Dict("Agriculture" => 1.0); kind=:output)
+io_impact(io, Dict("Agriculture" => 1.0); kind=:output)
 ```
 
 ```@example io_classical
-impact(io, [1.0, 0.0]; kind=:income).total
+io_impact(io, [1.0, 0.0]; kind=:income).total
 ```
 
 A unit of agricultural final demand raises economy-wide gross output by the Type I output multiplier 1.518 and generates exactly one unit of value added (the national-accounting identity). Type II closes the model with respect to households and adds the induced consumption round:
 
 ```@example io_classical
-impact(io, [1.0, 0.0]; kind=:output, type=:II).total
+io_impact(io, [1.0, 0.0]; kind=:output, closed=true).total
 ```
 
 ### Mixed Model (Miller & Blair ch. 13)
@@ -642,7 +636,7 @@ impact(io, [1.0, 0.0]; kind=:output, type=:II).total
 When some sectors' outputs are supply-constrained, pass them as exogenous via `fix`:
 
 ```@example io_classical
-impact(io, [10.0, 0.0]; kind=:output, fix=Dict("Manufacturing" => io.x[2]))
+io_impact(io, [10.0, 0.0]; kind=:output, fix=Dict("Manufacturing" => io.x[2]))
 ```
 
 Manufacturing output is held at its baseline; only agriculture expands. The residual final demand of the fixed sector is implied by the accounting identity rather than taken as given.
@@ -668,12 +662,11 @@ Manufacturing output is held at its baseline; only agriculture expands. The resi
 | `fixed` | `Vector{Int}` | Indices of output-exogenous sectors |
 
 ```julia
-plot_result(impact(io, Dict("Agriculture" => 1.0)))
+plot_result(io_impact(io, Dict("Agriculture" => 1.0)))
 ```
 
-```@raw html
-<iframe src="../assets/plots/io_impact.html" width="100%" height="420" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Io impact](assets/plots/io_impact.svg)
+![Io impact (dark)](assets/plots/io_impact_dark.svg)
 
 ---
 
@@ -694,7 +687,7 @@ where:
 - Upstreamness and downstreamness reuse the same row/column sums of ``L`` as `baqaee_farhi`
 
 ```@example io_classical
-ns = network_stats(io)
+ns = io_network_stats(io)
 report(ns)
 ```
 
@@ -727,9 +720,8 @@ On this two-sector table the Domar weights are ``(1000/2050,\,2000/2050) \approx
 plot_result(ns)
 ```
 
-```@raw html
-<iframe src="../assets/plots/io_network_stats.html" width="100%" height="420" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Io network stats](assets/plots/io_network_stats.svg)
+![Io network stats (dark)](assets/plots/io_network_stats_dark.svg)
 
 ---
 
@@ -744,15 +736,15 @@ report(lm)
 ```
 
 ```@example io_classical
-report(multipliers(io_09; kind=:output, type=:I))
+report(io_multipliers(io_09; kind=:output, closed=false))
 ```
 
 ```@example io_classical
-report(multipliers(io_09; kind=:employment, type=:I))
+report(io_multipliers(io_09; kind=:employment, closed=false))
 ```
 
 ```@example io_classical
-report(linkages(io_09))
+report(io_linkages(io_09))
 ```
 
 ```@example io_classical
@@ -760,15 +752,15 @@ report(hypothetical_extraction(io_09, "Manufacturing"))
 ```
 
 ```@example io_classical
-report(price_model(io_09; dva=Dict("Agriculture" => 0.10)))
+report(io_price_model(io_09; dva=Dict("Agriculture" => 0.10)))
 ```
 
 ```@example io_classical
-report(impact(io_09, Dict("Agriculture" => 1.0); kind=:output))
+report(io_impact(io_09, Dict("Agriculture" => 1.0); kind=:output))
 ```
 
 ```@example io_classical
-report(network_stats(io_09))
+report(io_network_stats(io_09))
 ```
 
 ```@example io_classical
@@ -781,10 +773,6 @@ report(sda(io_09, io_10))
 
 ```julia
 plot_result(lm)
-```
-
-```@raw html
-<iframe src="../assets/plots/leontief_heatmap.html" width="100%" height="520" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
 ```
 
 The four diagnostics agree on the economics but rank the sectors differently, which is the point of running all of them. Manufacturing is the larger sector and the bigger loss under extraction (2588.2 against 1210.5), but agriculture has the higher output multiplier (1.518 against 1.452), the higher employment multiplier (0.0429 against 0.0323), and the only key-sector classification. A demand stimulus therefore does more per unit placed with agriculture, while a supply disruption does more damage in manufacturing. The decomposition adds the dynamic layer: agriculture's technology-driven contraction of 192.5 units swamped its 182.5-unit demand gain, so its favourable multipliers did not translate into growth.
@@ -819,7 +807,6 @@ The four diagnostics agree on the economics but rank the sectors differently, wh
 
 ---
 
-
 ## References
 
 - Chenery, H. B., & Watanabe, T. (1958). International Comparisons of the Structure of Production.
@@ -842,7 +829,6 @@ The four diagnostics agree on the economics but rank the sectors differently, wh
 
 - Temurshoev, U., Miller, R. E., & Bouwmeester, M. C. (2013). A Note on the GRAS Method.
   *Economic Systems Research*, 25(3), 361--367. [DOI](https://doi.org/10.1080/09535314.2012.746645)
-
 
 - Gabaix, X. (2011). The Granular Origins of Aggregate Fluctuations.
   *Econometrica*, 79(3), 733--772. [DOI](https://doi.org/10.3982/ECTA8769)

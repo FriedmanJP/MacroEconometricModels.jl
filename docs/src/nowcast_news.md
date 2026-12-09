@@ -21,7 +21,7 @@ for t in 1:size(Y, 1)
 end
 Y[end, end] = NaN
 T_obs = size(Y, 1)
-dfm = nowcast_dfm(Y, nM, nQ; r=2, p=1, idio=:ar1)
+dfm = estimate_nowcast_dfm(Y, nM, nQ; r=2, p=1, idio=:ar1)
 ```
 
 The examples reuse the FRED-MD panel of the [DFM page](@ref nowcast_dfm_page) — four monthly indicators, one quarterly target — with `dfm` estimated on it. The old vintage is constructed by blanking the most recent month of the monthly indicators, so publishing them is the event whose effect is decomposed.
@@ -33,7 +33,7 @@ The examples reuse the FRED-MD panel of the [DFM page](@ref nowcast_dfm_page) �
 ```@example nc_news
 X_old = copy(Y)
 X_old[end, 1:3] .= NaN          # INDPRO, UNRATE and CPI not yet published
-news = nowcast_news(Y, X_old, dfm, T_obs; target_var=N)
+news = nowcast_news(dfm, X_old, Y, T_obs; target_var=N)
 report(news)
 ```
 
@@ -41,7 +41,7 @@ report(news)
 
 ```@example nc_news
 groups = [1, 1, 2, 2, 2]        # real activity, then nominal
-news_grp = nowcast_news(Y, X_old, dfm, T_obs; target_var=N,
+news_grp = nowcast_news(dfm, X_old, Y, T_obs; target_var=N,
                         groups=groups, group_names=["Real", "Nominal"])
 [g => round(v, digits=5) for (g, v) in zip(news_grp.group_names, news_grp.group_impacts)]
 ```
@@ -62,7 +62,7 @@ varnames = ["INDPRO", "UNRATE", "CPI", "M2"]
 map(1:4) do col
     vintage = copy(base)
     vintage[end, col] = Y[end, col]
-    step = nowcast_news(vintage, base, dfm, T_obs; target_var=N)
+    step = nowcast_news(dfm, base, vintage, T_obs; target_var=N)
     base[end, col] = Y[end, col]        # carry the release into the next vintage
     (release=varnames[col], nowcast=round(step.new_nowcast, digits=4),
      delta=round(step.new_nowcast - step.old_nowcast, digits=4))
@@ -111,7 +111,7 @@ Solving jointly is what makes the attribution well posed: the weights split shar
 ```@example nc_news
 X_old = copy(Y)
 X_old[end, 1:3] .= NaN
-news = nowcast_news(Y, X_old, dfm, T_obs; target_var=N)
+news = nowcast_news(dfm, X_old, Y, T_obs; target_var=N)
 report(news)
 ```
 
@@ -133,7 +133,6 @@ where:
 - ``\Delta_{\text{revision}}`` (``\texttt{impact\_revision}``) is the impact of historical revisions to previously observed data points
 - ``\Delta_{\text{re-estimation}}`` (``\texttt{impact\_reestimation}``) is the revision component arising from re-estimating state-space parameters on the new vintage
 
-
 !!! note "Revisions are not news"
     The Bańbura-Modugno weights are derived for cells that were *missing* in the old vintage, so they cannot price a cell that was already published and merely changed value. Such a cell is a **revision**, and `impact_revision` is the difference between the nowcast under the old vintage and the nowcast under the old vintage with the revised values patched in, with the DFM parameters held fixed. The news step then runs from that patched baseline, so the news weights only ever see genuinely new cells. A cell counts as revised when it moves by more than ``10^{-9}`` relative to its own magnitude, which keeps standardization round-trip noise from turning every observed cell into a revision.
 
@@ -142,7 +141,7 @@ A vintage that revises an already-published figure and releases nothing new isol
 ```@example nc_news
 X_revised = copy(Y)
 X_revised[end-1, 1] += 0.01     # industrial production revised up, nothing new published
-news_rev = nowcast_news(X_revised, Y, dfm, T_obs; target_var=N)
+news_rev = nowcast_news(dfm, Y, X_revised, T_obs; target_var=N)
 report(news_rev)
 ```
 
@@ -154,7 +153,7 @@ Passing `groups` aggregates the per-release impacts into sectors. The vector ass
 
 ```@example nc_news
 groups = [1, 1, 2, 2, 2]
-news_grp = nowcast_news(Y, X_old, dfm, T_obs; target_var=N,
+news_grp = nowcast_news(dfm, X_old, Y, T_obs; target_var=N,
                         groups=groups, group_names=["Real", "Nominal"])
 [g => round(v, digits=5) for (g, v) in zip(news_grp.group_names, news_grp.group_impacts)]
 ```
@@ -201,21 +200,18 @@ plot_result(news_grp; view=:individual)  # sorted by absolute impact
 
 The default `:releases` view draws one horizontal bar per element of ``\mathcal{J}``, labelled with the release identifier `Var{j}_t{t}`, against a zero line. The three monthly publications of the current quarter appear as `Var1_t60`, `Var2_t60` and `Var3_t60` — industrial production and CPI pushing the nowcast up, unemployment pulling it down:
 
-```@raw html
-<iframe src="../assets/plots/nowcast_news.html" width="100%" height="350" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Nowcast news](assets/plots/nowcast_news.svg)
+![Nowcast news (dark)](assets/plots/nowcast_news_dark.svg)
 
 The `:groups` view stacks each group's net contribution into a single revision bar, so the question "real or nominal?" is answered by which segment dominates:
 
-```@raw html
-<iframe src="../assets/plots/nowcast_news_groups.html" width="100%" height="350" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Nowcast news groups](assets/plots/nowcast_news_groups.svg)
+![Nowcast news groups (dark)](assets/plots/nowcast_news_groups_dark.svg)
 
 The `:individual` view drops the grouping and ranks releases by absolute impact, which is the view to reach for when the question is which single series moved the number:
 
-```@raw html
-<iframe src="../assets/plots/nowcast_news_individual.html" width="100%" height="350" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Nowcast news individual](assets/plots/nowcast_news_individual.svg)
+![Nowcast news individual (dark)](assets/plots/nowcast_news_individual_dark.svg)
 
 All three titles carry the old nowcast, the new nowcast and the revision, so a chart is self-contained when it is lifted into a briefing.
 
@@ -237,7 +233,7 @@ varnames = ["INDPRO", "UNRATE", "CPI", "M2"]
 map(1:4) do col
     vintage = copy(base)
     vintage[end, col] = Y[end, col]
-    step = nowcast_news(vintage, base, dfm, T_obs; target_var=N)
+    step = nowcast_news(dfm, base, vintage, T_obs; target_var=N)
     base[end, col] = Y[end, col]
     (release=varnames[col], old=round(step.old_nowcast, digits=4),
      new=round(step.new_nowcast, digits=4),
@@ -249,7 +245,7 @@ end
 # === Step 3: Decompose the same four releases jointly ===
 X_old4 = copy(Y)
 X_old4[end, 1:4] .= NaN
-news4 = nowcast_news(Y, X_old4, dfm, T_obs; target_var=N)
+news4 = nowcast_news(dfm, X_old4, Y, T_obs; target_var=N)
 report(news4)
 ```
 

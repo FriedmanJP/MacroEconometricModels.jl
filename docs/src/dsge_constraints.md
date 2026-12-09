@@ -2,7 +2,6 @@
 
 Standard linearized DSGE models assume all equilibrium conditions hold with equality at all times. Occasionally binding constraints --- such as the zero lower bound on nominal interest rates, borrowing limits, or irreversible investment --- require specialized solution methods. This page covers three approaches: deterministic perfect foresight with built-in constrained solvers (Optim.jl, NLopt.jl, MadNLPCore.jl), optional Ipopt (NLP) and PATH (MCP) weak-dependency backends, and the piecewise-linear OccBin algorithm (Guerrieri & Iacoviello 2015). For model specification and linearization, see [DSGE Models](@ref dsge_page). For first-order solvers, see [Linear Solvers](@ref dsge_linear).
 
-
 ```@setup dsge_constraints
 using MacroEconometricModels, Random, LinearAlgebra, Statistics
 Random.seed!(42)
@@ -13,22 +12,31 @@ Random.seed!(42)
 **Recipe 1: Perfect foresight path**
 
 ```@example dsge_constraints
-spec = @dsge begin
-    parameters: β = 0.99, σ_c = 1.0, κ = 0.024, ϕ_π = 1.5, ϕ_y = 0.125,
-                ρ_d = 0.9, σ_d = 0.01
-    endogenous: y, π, R, d
-    exogenous: ε_d
+spec = @model ConstraintsNK begin
+    @parameters begin
+        β = 0.99
+        σ_c = 1.0
+        κ = 0.024
+        ϕ_π = 1.5
+        ϕ_y = 0.125
+        ρ_d = 0.9
+        σ_d = 0.01
+    end
+    @variables y, π, R, d
+    @shocks ε_d ~ Normal(0, σ_d)
 
-    y[t] = y[t+1] - σ_c * (R[t] - π[t+1]) + d[t]
-    π[t] = β * π[t+1] + κ * y[t]
-    R[t] = ϕ_π * π[t] + ϕ_y * y[t]
-    d[t] = ρ_d * d[t-1] + σ_d * ε_d[t]
+    @equations begin
+        :is   => y[t] = 𝔼[y[t+1]] - σ_c * (R[t] - 𝔼[π[t+1]]) + d[t]
+        :nkpc => π[t] = β * 𝔼[π[t+1]] + κ * y[t]
+        :tr   => R[t] = ϕ_π * π[t] + ϕ_y * y[t]
+        :dem  => d[t] = ρ_d * d[t-1] + ε_d[t]
+    end
 end
-spec = compute_steady_state(spec)
+ss = steady_state(spec)
 
 shocks = zeros(100, 1)
 shocks[1, 1] = -3.0  # Large negative demand shock at period 1
-pf = perfect_foresight(spec; shock_path=shocks)
+pf = perfect_foresight(spec; ss=ss, shock_path=shocks)
 report(pf)
 ```
 
@@ -37,26 +45,40 @@ The three-standard-deviation demand shock knocks output 8.4% below steady state 
 **Recipe 2: OccBin borrowing constraint**
 
 ```@example dsge_constraints
-borrow_spec = @dsge begin
-    parameters: β = 20/21, R = 21/20, ρ = 0.9, σ = 0.05, M = 1.0
-    endogenous: b, c, y
-    exogenous: u
+borrow_spec = @model ConstraintsBorrow begin
+    @parameters begin
+        β = 20/21
+        R = 21/20
+        ρ = 0.9
+        σ = 0.05
+        M = 1.0
+    end
+    @variables b, c, y
+    @shocks u ~ Normal(0, σ)
 
-    # Savings optimality (substituted Euler, β*R = 1)
-    b[t] = (y[t+1] + b[t+1] + R * b[t-1] - y[t]) / (1 + R)
-    # Budget constraint
-    c[t] = y[t] + b[t] - R * b[t-1]
-    # Income process
-    y[t] = y[t-1]^ρ * exp(σ * u[t])
+    @equations begin
+        :borr => b[t] = (𝔼[y[t+1]] + 𝔼[b[t+1]] + R * b[t-1] - y[t]) / (1 + R)
+        :budg => c[t] = y[t] + b[t] - R * b[t-1]
+        :inc  => y[t] = y[t-1]^ρ * exp(u[t])
+    end
+
+    @steady_state begin
+        b = 0.0
+        c = 1.0
+        y = 1.0
+    end
+
+    @constraints begin
+        :borrow_cap => (b[t] <= M) ⟂ :borr
+    end
 end
-borrow_spec = compute_steady_state(borrow_spec;
-    method=:analytical, ss_fn = θ -> [0.0, 1.0, 1.0])
+borrow_ss = steady_state(borrow_spec)
 
 # Borrowing limit: debt cannot exceed M
 constraint = parse_constraint(:(b[t] <= 1.0), borrow_spec)
 borrow_shocks = zeros(60, 1)
 borrow_shocks[1, 1] = -40.0  # Large negative income shock
-occ_sol = occbin_solve(borrow_spec, constraint; shock_path=borrow_shocks)
+occ_sol = occbin_solve(borrow_ss, constraint; shock_path=borrow_shocks)
 report(occ_sol)
 ```
 
@@ -66,14 +88,13 @@ The regime sequence converges in two guess-and-verify passes, and the constraint
 plot_result(occ_sol)
 ```
 
-```@raw html
-<iframe src="../assets/plots/occbin_solution.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Occbin solution](assets/plots/occbin_solution.svg)
+![Occbin solution (dark)](assets/plots/occbin_solution_dark.svg)
 
 **Recipe 3: OccBin IRFs --- linear vs constrained**
 
 ```@example dsge_constraints
-occ_irf = occbin_irf(borrow_spec, constraint, 1, 40; magnitude=-40.0)
+occ_irf = occbin_irf(borrow_spec, constraint, 1, 40; shock_size=-40.0)
 report(occ_irf)
 ```
 
@@ -81,9 +102,8 @@ report(occ_irf)
 plot_result(occ_irf)
 ```
 
-```@raw html
-<iframe src="../assets/plots/occbin_irf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Occbin irf](assets/plots/occbin_irf.svg)
+![Occbin irf (dark)](assets/plots/occbin_irf_dark.svg)
 
 The constrained and unconstrained paths diverge by up to 12.14 over the 40-period horizon — an enormous gap, because the unconstrained household would borrow more than thirteen times the limit to smooth a shock this large. `magnitude` must be big enough to push the model into the binding regime: at ``-3.0`` standard deviations the desired asset position peaks just under the bound and the two paths coincide exactly.
 
@@ -108,10 +128,10 @@ The function `perfect_foresight` solves this system using [NonlinearSolve.jl](ht
 
 ```@example dsge_constraints
 # Direct call
-pf = perfect_foresight(spec; T_periods=100, shock_path=shocks)
+pf = perfect_foresight(spec; n_periods=100, shock_path=shocks)
 
 # Via unified solve interface
-pf = solve(spec; method=:perfect_foresight, T_periods=100, shock_path=shocks)
+pf = solve(spec; method=:perfect_foresight, n_periods=100, shock_path=shocks)
 nothing # hide
 ```
 
@@ -358,10 +378,6 @@ occ_irf = occbin_irf(borrow_spec, constraint, 1, 40; magnitude=-40.0)
 plot_result(occ_irf)
 ```
 
-```@raw html
-<iframe src="../assets/plots/occbin_irf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
-
 The `magnitude` keyword controls the shock size. It must be large enough to trigger the constraint --- small shocks produce identical linear and piecewise paths. The result contains both the unconstrained and constrained IRFs for direct comparison.
 
 For two-constraint IRFs:
@@ -373,7 +389,7 @@ occ_irf = occbin_irf(spec, zlb, borrow, 1, 40; magnitude=-3.0)
 Because `OccBinSolution` stores the constraints it was solved with, an existing solution can be turned into an IRF without re-specifying them:
 
 ```@example dsge_constraints
-oirf2 = irf(occ_sol, 40; shock_idx=1, magnitude=-40.0)
+oirf2 = irf(occ_sol, 40; shock=1, shock_size=-40.0)
 (horizon = size(oirf2.piecewise, 1), binding = sum(oirf2.regime_history .> 0))
 ```
 
@@ -414,31 +430,40 @@ This example builds a consumption-savings model with an occasionally binding bor
 ```@example dsge_constraints
 # Consumption-savings model with borrowing limit
 # β*R = 1 ensures a clean unconstrained steady state (b=0, c=1, y=1)
-bc_spec = @dsge begin
-    parameters: β = 20/21, R = 21/20, ρ = 0.9, σ = 0.05, M = 1.0
-    endogenous: b, c, y
-    exogenous: u
+bc_spec = @model ConstraintsBC begin
+    @parameters begin
+        β = 20/21
+        R = 21/20
+        ρ = 0.9
+        σ = 0.05
+        M = 1.0
+    end
+    @variables b, c, y
+    @shocks u ~ Normal(0, σ)
 
-    # Savings optimality: substituted Euler equation
-    # Derived from c[t] = c[t+1] (log utility, β*R = 1) + budget constraint
-    b[t] = (y[t+1] + b[t+1] + R * b[t-1] - y[t]) / (1 + R)
-    # Budget constraint (accounting identity — always holds)
-    c[t] = y[t] + b[t] - R * b[t-1]
-    # Income process (log AR(1))
-    y[t] = y[t-1]^ρ * exp(σ * u[t])
+    @equations begin
+        :borr => b[t] = (𝔼[y[t+1]] + 𝔼[b[t+1]] + R * b[t-1] - y[t]) / (1 + R)
+        :budg => c[t] = y[t] + b[t] - R * b[t-1]
+        :inc  => y[t] = y[t-1]^ρ * exp(u[t])
+    end
+
+    @steady_state begin
+        b = 0.0
+        c = 1.0
+        y = 1.0
+    end
 end
-bc_spec = compute_steady_state(bc_spec;
-    method=:analytical, ss_fn = θ -> [0.0, 1.0, 1.0])
+bc_ss = steady_state(bc_spec)
 
 # Unconstrained solution for comparison
-sol_unc = solve(bc_spec)
+sol_unc = solve(bc_spec; ss=bc_ss)
 irf_unc = irf(sol_unc, 40)
 
 # OccBin with borrowing limit: b <= M
 bc_constraint = parse_constraint(:(b[t] <= 1.0), bc_spec)
 
 # Large negative income shock pushes agent to borrowing limit
-bc_irf = occbin_irf(bc_spec, bc_constraint, 1, 40; magnitude=-40.0)
+bc_irf = occbin_irf(bc_ss, bc_constraint, 1, 40; shock_size=-40.0)
 
 (determinate = is_determined(sol_unc),
  max_gap = round(maximum(abs.(bc_irf.piecewise .- bc_irf.linear)); digits=4),
@@ -447,10 +472,6 @@ bc_irf = occbin_irf(bc_spec, bc_constraint, 1, 40; magnitude=-40.0)
 
 ```julia
 plot_result(bc_irf)
-```
-
-```@raw html
-<iframe src="../assets/plots/occbin_irf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
 ```
 
 The unconstrained model is determinate, and the two IRFs diverge by up to 12.14 across the 40-period horizon. The unconstrained agent smooths optimally, borrowing freely against future income and spreading the shock across many periods. Once borrowing hits ``b_t = M`` the savings optimality condition is replaced by the bound, the budget constraint alone determines consumption, and the full income shortfall lands on current consumption instead. The constraint binds in all 40 periods here, for the unit-root reason described above.

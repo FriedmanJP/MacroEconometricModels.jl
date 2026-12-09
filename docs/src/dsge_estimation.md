@@ -7,16 +7,25 @@ using MacroEconometricModels, Random, Distributions
 Random.seed!(42)
 # Small two-shock DSGE: one shock per endogenous variable, so a bivariate VAR on
 # the simulated data delivers IRF targets of exactly the model's dimensions.
-spec = @dsge begin
-    parameters: rho = 0.9, phi = 1.5, psi = 0.5
-    endogenous: y, i
-    exogenous: e_y, e_i
-    y[t] = rho * y[t-1] + e_y[t]
-    i[t] = phi * y[t] + psi * e_i[t]
+spec = @model EstTwoShock begin
+    @parameters begin
+        rho = 0.9
+        phi = 1.5
+        psi = 0.5
+    end
+    @variables y, i
+    @shocks begin
+        e_y ~ Normal(0, 1.0)
+        e_i ~ Normal(0, 1.0)
+    end
+    @equations begin
+        :y_eq => y[t] = rho * y[t-1] + e_y[t]
+        :i_eq => i[t] = phi * y[t] + psi * e_i[t]
+    end
 end
-spec = compute_steady_state(spec)
-sol = solve(spec; method=:gensys)
-Y_data = simulate(sol, 200)
+ss_est = steady_state(spec)
+sol = solve(spec; ss=ss_est, method=:gensys)
+Y_data = simulate(sol, 60)
 y_obs = Y_data[:, [1]]  # observed series for :y — data must be T × n_obs
 ```
 
@@ -35,17 +44,17 @@ report(est)
 ```@example dsge_estimation
 fit_smc = estimate_dsge_bayes(spec, y_obs, [0.9];
     priors=Dict(:rho => Beta(5, 2)),
-    method=:smc, observables=[:y], n_smc=50)
+    method=:smc, observables=[:y], n_particles=15)
 report(fit_smc)
 ```
 
 **Recipe 3: SMC``^2`` with particle filter**
 
 ```@example dsge_estimation
-fit_smc2 = estimate_dsge_bayes(spec, y_obs, [0.9];
+fit_smc2 = estimate_dsge_bayes(spec, y_obs[1:15, :], [0.9];
     priors=Dict(:rho => Beta(5, 2)),
     method=:smc2, observables=[:y], measurement_error=[0.1],
-    n_smc=15, n_particles=15, solver=:gensys)
+    n_particles=8, n_mh_steps=1, ess_target=0.5, solver=:gensys)
 report(fit_smc2)
 ```
 
@@ -61,9 +70,8 @@ report(birf)
 plot_result(birf)
 ```
 
-```@raw html
-<iframe src="../assets/plots/dsge_bayes_irf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Dsge bayes irf](assets/plots/dsge_bayes_irf.svg)
+![Dsge bayes irf (dark)](assets/plots/dsge_bayes_irf_dark.svg)
 
 **Recipe 5: Bayesian FEVD with credible bands**
 
@@ -78,7 +86,7 @@ report(bfevd)
 # Alternative model: a much flatter persistence prior
 fit_alt = estimate_dsge_bayes(spec, y_obs, [0.9];
     priors=Dict(:rho => Beta(2, 2)),
-    method=:smc, observables=[:y], n_smc=50)
+    method=:smc, observables=[:y], n_particles=15)
 round(bayes_factor(fit_smc, fit_alt); digits=2)
 ```
 
@@ -311,11 +319,11 @@ Published priors are almost always declared in Dynare's **(mean, std)** conventi
 | `uniform_pdf(...)` | `dynare_prior(:uniform, m, s)` or `; lower=a, upper=b` | `Uniform(a, b)` |
 
 ```@example dsge_estimation
-priors_dynare = Dict{Symbol,Distribution}(
-    :rho   => dynare_prior(:beta, 0.7, 0.1),
-    :sigma => dynare_prior(:inv_gamma, 0.02, 0.05))
-(rho_moments = round.((mean(priors_dynare[:rho]), std(priors_dynare[:rho])); digits=4),
- sigma_moments = round.((mean(priors_dynare[:sigma]), std(priors_dynare[:sigma])); digits=4))
+priors_ms = Dict{Symbol,Distribution}(
+    :rho   => BetaMS(0.7, 0.1),
+    :sigma => InvGamma1MS(0.02, 0.05))
+(rho_moments = round.((mean(priors_ms[:rho]), std(priors_ms[:rho])); digits=4),
+ sigma_moments = round.((mean(priors_ms[:sigma]), std(priors_ms[:sigma])); digits=4))
 ```
 
 Both distributions reproduce the requested Dynare moments exactly: the beta prior on persistence has mean 0.7 and standard deviation 0.1, and the inverse-gamma prior on the shock standard deviation has mean 0.02 and standard deviation 0.05. Without `dynare_prior` the second one is the classic porting bug — the same two numbers handed to `Distributions.InverseGamma` describe a distribution over the *variance* with entirely different moments.
@@ -356,7 +364,7 @@ The adaptive tempering schedule selects ``\phi_s`` to maintain the effective sam
 ```@example dsge_estimation
 result_smc = estimate_dsge_bayes(spec, y_obs, [0.9];
     priors=Dict(:rho => Beta(5, 2)),
-    method=:smc, observables=[:y], n_smc=50,
+    method=:smc, observables=[:y], n_particles=15,
     n_mh_steps=2, ess_target=0.6)
 report(result_smc)
 ```
@@ -384,11 +392,11 @@ where:
 - ``w_t^{(j)}`` is the unnormalized importance weight of particle ``j`` at time ``t``
 
 ```@example dsge_estimation
-# SMC² nests an inner particle filter (15 particles, 15 SMC draws for documentation build)
-fit_smc2 = estimate_dsge_bayes(spec, y_obs, [0.9];
+# SMC² nests an inner particle filter (8 particles for documentation build)
+fit_smc2 = estimate_dsge_bayes(spec, y_obs[1:15, :], [0.9];
     priors=Dict(:rho => Beta(5, 2)),
     method=:smc2, observables=[:y], measurement_error=[0.1],
-    n_smc=15, n_particles=15,
+    n_particles=8, n_mh_steps=1, ess_target=0.5,
     solver=:gensys)
 report(fit_smc2)
 ```
@@ -456,7 +464,7 @@ where:
 ```@example dsge_estimation
 result_mh = estimate_dsge_bayes(spec, y_obs, [0.9];
     priors=Dict(:rho => Beta(5, 2)),
-    method=:mh, observables=[:y],
+    method=:rwmh, observables=[:y],
     n_draws=50, burnin=25)
 report(result_mh)
 ```
@@ -497,7 +505,7 @@ where:
 - ``H = -\nabla_\theta^2 \big[\log \mathcal{L}(Y \mid \theta^*) + \log \pi(\theta^*)\big]`` is the negative Hessian matrix of the log posterior at the mode (Tierney & Kadane 1986)
 
 ```@example dsge_estimation
-pm = posterior_mode(spec, y_obs, [0.9];
+pm = estimate_mode(spec, y_obs, [0.9];
     priors=Dict(:rho => Beta(5, 2)), observables=[:y])
 pm
 ```
@@ -538,7 +546,7 @@ To seed RWMH from the mode, pass `proposal=:mode`: the chain starts at ``\theta^
 ```@example dsge_estimation
 result_mode_mh = estimate_dsge_bayes(spec, y_obs, [0.9];
     priors=Dict(:rho => Beta(5, 2)),
-    method=:mh, proposal=:mode, observables=[:y],
+    method=:rwmh, proposal=:mode, observables=[:y],
     n_draws=50, burnin=25)
 round(result_mode_mh.acceptance_rate; digits=2)
 ```
@@ -556,7 +564,7 @@ ml = marginal_likelihood(result_smc)
 For RWMH output, `bridge_sampling_ml` provides a marginal-likelihood estimate that is far more stable than harmonic-mean-style estimators (whose importance weights can have infinite variance). It fits a proposal density to the posterior draws in the prior-transformed unconstrained space and iterates the Meng & Wong (1996) optimal-bridge recursion to convergence (Gronau et al. 2017):
 
 ```@example dsge_estimation
-bml = bridge_sampling_ml(result_mode_mh)
+bml = marginal_likelihood(result_mode_mh; method=:bridge)
 ```
 
 The three estimators — SMC tempering path, bridge sampling on the RWMH chain, and the Laplace approximation at the mode — agree to within about half a nat on this model, as they should when the posterior is close to Gaussian and every estimator is consistent for the same quantity. Differences of that size are noise; the Kass & Raftery thresholds only start to bite at ``2 \cdot \log \text{BF} > 6``, i.e. three nats of log-ML difference.
@@ -610,7 +618,7 @@ y_level = y_obs .+ 1.0 .+ 0.02 .* collect(1.0:T_obs)
 
 res_trend = estimate_dsge_bayes(spec, y_level, [0.9];
     priors=Dict(:rho => Beta(5, 2)),
-    method=:smc, observables=[:y], n_smc=50,
+    method=:smc, observables=[:y], n_particles=15,
     observation_trends=Dict(:y => (constant=1.0, linear=0.02)))
 report(res_trend)
 ```
@@ -622,7 +630,7 @@ The same data through `prefilter=:linear_detrend` reaches the same place without
 ```@example dsge_estimation
 res_pf = estimate_dsge_bayes(spec, y_level, [0.9];
     priors=Dict(:rho => Beta(5, 2)),
-    method=:smc, observables=[:y], n_smc=50,
+    method=:smc, observables=[:y], n_particles=15,
     prefilter=:linear_detrend)
 round(res_pf.prefilter.slopes[1], digits=4)   # recovered drift ≈ 0.02
 ```
@@ -632,19 +640,29 @@ The applied transform is stored on the result as `res_pf.prefilter`, and [`inver
 To **estimate** the drift, declare a model parameter for it and name that parameter in the trend. It need not appear in any equation:
 
 ```@example dsge_estimation
-spec_g = @dsge begin
-    parameters: rho = 0.9, phi = 1.5, psi = 0.5, g = 0.0
-    endogenous: y, i
-    exogenous: e_y, e_i
-    y[t] = rho * y[t-1] + e_y[t]
-    i[t] = phi * y[t] + psi * e_i[t]
+spec_g = @model EstTrendTwoShock begin
+    @parameters begin
+        rho = 0.9
+        phi = 1.5
+        psi = 0.5
+        g = 0.0
+    end
+    @variables y, i
+    @shocks begin
+        e_y ~ Normal(0, 1.0)
+        e_i ~ Normal(0, 1.0)
+    end
+    @equations begin
+        :y_eq => y[t] = rho * y[t-1] + e_y[t]
+        :i_eq => i[t] = phi * y[t] + psi * e_i[t]
+    end
 end
-spec_g = compute_steady_state(spec_g)
 
 res_est = estimate_dsge_bayes(spec_g, y_level, Dict(:rho => 0.9, :g => 0.0);
     priors=Dict(:rho => Beta(5, 2), :g => Normal(0.0, 0.1)),
-    method=:mh, n_draws=2500, burnin=800, observables=[:y],
-    observation_trends=Dict(:y => (constant=1.0, linear=:g)))
+    method=:rwmh, n_draws=60, burnin=20, observables=[:y],
+    observation_trends=Dict(:y => (constant=1.0, linear=:g)),
+    rng=Xoshiro(42))
 report(res_est)
 ```
 
@@ -730,7 +748,7 @@ nothing # hide
 
 ```@example dsge_estimation
 # Posterior predictive simulation
-Y_pred = posterior_predictive(result_smc, 10; T_periods=50)
+Y_pred = posterior_predictive(result_smc, 10; n_periods=50)
 size(Y_pred)
 ```
 
@@ -758,7 +776,7 @@ With only 25 retained draws every diagnostic fails at once, which is exactly the
 `trace` and `acf` expose the raw per-parameter draw sequence and its autocorrelation function for plotting:
 
 ```@example dsge_estimation
-tr = trace(result_mode_mh, :rho)      # retained draw sequence
+tr = mcmc_trace(result_mode_mh, :rho)      # retained draw sequence
 length(tr)
 ```
 
@@ -805,14 +823,21 @@ Estimating a DSGE whose parameters are not identified by the chosen observables 
 
 ```@example dsge_estimation
 # a and b enter the model only as the product a·b — not separately identified
-spec_bad = @dsge begin
-    parameters: a = 0.5, b = 0.9, sigma = 0.5
-    endogenous: y
-    exogenous: e
-    y[t] = a * b * y[t-1] + sigma * e[t]
-    steady_state = [0.0]
+spec_bad = @model EstUnidentified begin
+    @parameters begin
+        a = 0.5
+        b = 0.9
+        sigma = 0.5
+    end
+    @variables y
+    @shocks e ~ Normal(0, sigma)
+    @equations begin
+        :ar => y[t] = a * b * y[t-1] + e[t]
+    end
+    @steady_state begin
+        y = 0.0
+    end
 end
-spec_bad = compute_steady_state(spec_bad)
 idd = identification_diagnostics(spec_bad, [:a, :b]; observables=[:y])
 idd
 ```
@@ -832,9 +857,8 @@ ppo
 plot_result(ppo)
 ```
 
-```@raw html
-<iframe src="../assets/plots/prior_posterior.html" width="100%" height="440" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Prior posterior](assets/plots/prior_posterior.svg)
+![Prior posterior (dark)](assets/plots/prior_posterior_dark.svg)
 
 An overlap near 0.3 means only about a third of the prior density is shared with the posterior — the data moved the persistence prior substantially, which is the healthy case, and the row is marked `ok`. Overlap at or above the 0.8 threshold is flagged and means the posterior is essentially reporting the prior back. `learning_rate_check` is the more expensive companion, since each subsample fraction triggers a fresh SMC run:
 
@@ -863,7 +887,7 @@ All three emit a warning naming the offending parameters when something looks un
 
 ```@example dsge_estimation
 ppr = prior_predictive(spec, Dict(:rho => Beta(5, 2));
-    n_draws=50, T_periods=100, observables=[:y])
+    n_draws=50, n_periods=100, observables=[:y])
 ppr
 ```
 
@@ -911,10 +935,6 @@ report(birf_smc)
 
 ```julia
 plot_result(birf_smc)
-```
-
-```@raw html
-<iframe src="../assets/plots/dsge_bayes_irf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
 ```
 
 The response of `y` to its own shock decays at the estimated persistence and the credible bands exclude zero out to a horizon where ``\rho^h`` is still economically meaningful — the starred entries in the table. The response of `i` is exactly ``\phi`` times the `y` response at every horizon, because `phi` is held at its calibrated value and only `rho` carries posterior uncertainty. The `e_i` shock moves `i` on impact and nothing thereafter, since it enters no state.
@@ -1011,22 +1031,29 @@ This example estimates the persistence of the RBC technology process by GMM and 
 
 ```@example dsge_estimation
 # 1. Specify the RBC model
-spec_rbc = @dsge begin
-    parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.9, σ = 0.01
-    endogenous: Y, C, K, A
-    exogenous: ε_A
+spec_rbc = @model EstRBC begin
+    @parameters begin
+        β = 0.99
+        α = 0.36
+        δ = 0.025
+        ρ = 0.9
+        σ = 0.01
+    end
+    @variables Y, C, K, A
+    @shocks ε_A ~ Normal(0, σ)
 
-    Y[t] = A[t] * K[t-1]^α
-    C[t] + K[t] = Y[t] + (1 - δ) * K[t-1]
-    1 = β * (C[t] / C[t+1]) * (α * A[t+1] * K[t]^(α - 1) + 1 - δ)
-    A[t] = A[t-1]^ρ * exp(σ * ε_A[t])
+    @equations begin
+        :prod  => Y[t] = A[t] * K[t-1]^α
+        :res   => C[t] + K[t] = Y[t] + (1 - δ) * K[t-1]
+        :euler => 1 = β * 𝔼[(C[t] / C[t+1]) * (α * A[t+1] * K[t]^(α - 1) + 1 - δ)]
+        :tfp   => A[t] = A[t-1]^ρ * exp(ε_A[t])
+    end
 
-    steady_state = begin
-        A_ss = 1.0
-        K_ss = (α * β / (1 - β * (1 - δ)))^(1 / (1 - α))
-        Y_ss = K_ss^α
-        C_ss = Y_ss - δ * K_ss
-        [Y_ss, C_ss, K_ss, A_ss]
+    @steady_state begin
+        A = 1.0
+        K = (α * β / (1 - β * (1 - δ)))^(1 / (1 - α))
+        Y = K^α
+        C = Y - δ * K
     end
 end
 
@@ -1054,22 +1081,18 @@ report(est_rbc)
 # 4. Bayesian: SMC on output alone (1 observable ≤ 1 shock ⇒ no measurement error)
 fit_rbc = estimate_dsge_bayes(spec_rbc, Y_rbc[:, [1]], [0.9];
     priors=Dict(:ρ => Beta(5, 2)),
-    method=:smc, observables=[:Y], n_smc=100)
+    method=:smc, observables=[:Y], n_particles=10)
 report(fit_rbc)
 ```
 
 ```@example dsge_estimation
 # 5. Propagate posterior uncertainty into impulse responses
-birf_rbc = irf(fit_rbc, 20; n_draws=20)
+birf_rbc = irf(fit_rbc, 20; n_draws=10)
 report(birf_rbc)
 ```
 
 ```julia
 plot_result(birf_rbc)
-```
-
-```@raw html
-<iframe src="../assets/plots/dsge_bayes_irf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
 ```
 
 The SMM point estimate and the SMC posterior mean both sit near the data-generating ``\rho = 0.9``, reached from opposite directions: SMM matches the variance and first two autocovariances of the technology process, while SMC evaluates the exact Kalman likelihood of output alone. SMM's over-identification test has three moments against one parameter and does not reject, confirming that an AR(1) with the estimated persistence reproduces those moments. The Bayesian impulse responses inherit the posterior spread of ``\rho``, and every band excludes zero over the horizon shown. Output jumps on impact and decays with the technology process, consumption rises for a couple of years as households smooth the windfall, and capital accumulates to a peak around three years out before depreciating back — the standard RBC propagation mechanism, now reported with parameter uncertainty attached.
@@ -1091,7 +1114,7 @@ where:
 - ``\lambda \ge \lambda_{\min}`` controls the dummy-observation sample size ``\lambda T`` assigned to the DSGE prior (`lambda = Inf` imposes the dogmatic DSGE restriction exactly, whereas smaller ``\lambda`` relaxes cross-equation restrictions toward the unrestricted data VAR),
 - ``(Y, X)`` are the actual estimation sample matrices of length ``T`` constructed with lag order ``p``.
 
-[`dsge_var_logml`](@ref) evaluates the exact closed-form Normal–Inverse-Wishart marginal data density ``p(Y \mid \theta, \lambda)``, while [`select_dsge_var_lambda`](@ref) traces the marginal-likelihood profile over ``\lambda`` in [`DSGEVARLambdaProfile`](@ref) and locates the Bayes-optimal weight ``\hat{\lambda}``. Calling [`estimate_dsge_var`](@ref) with a fixed solution draws conditional posteriors ``p(\Phi, \Sigma_u \mid Y, \theta, \lambda)`` directly into [`DSGEVARPosterior`](@ref), while passing a `ModelSpec` alongside parameter priors runs joint hierarchical ``(\theta, \Phi, \Sigma_u)`` sampling (`method=:rwmh` or `method=:smc`) and supports structural QR rotation via `irf(post, H; method=:dsge_qr)`.
+[`marginal_likelihood`](@ref) evaluates the exact closed-form Normal–Inverse-Wishart marginal data density ``p(Y \mid \theta, \lambda)``, while [`select_dsge_var_lambda`](@ref) traces the marginal-likelihood profile over ``\lambda`` in [`DSGEVARLambdaProfile`](@ref) and locates the Bayes-optimal weight ``\hat{\lambda}``. Calling [`estimate_dsge_var`](@ref) with a fixed solution draws conditional posteriors ``p(\Phi, \Sigma_u \mid Y, \theta, \lambda)`` directly into [`DSGEVARPosterior`](@ref), while passing a `ModelSpec` alongside parameter priors runs joint hierarchical ``(\theta, \Phi, \Sigma_u)`` sampling (`method=:rwmh` or `method=:smc`) and supports structural QR rotation via `irf(post, H; method=:dsge_qr)`.
 
 ```@example dsge_estimation
 dv_prior = dsge_var_prior(sol, 2, 1.5, size(Y_data, 1) - 2; observables=[:y, :i])

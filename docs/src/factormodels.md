@@ -36,14 +36,14 @@ report(fm)
 **Recipe 2: Select the number of factors**
 
 ```@example factor
-ic = ic_criteria(X, 10)
+ic = select_factors(X, 10)
 (IC1=ic.r_IC1, IC2=ic.r_IC2, IC3=ic.r_IC3)
 ```
 
 **Recipe 3: Dynamic factor model with VAR dynamics**
 
 ```@example factor
-dfm = estimate_dynamic_factors(X, 3, 1; method=:twostep, standardize=true)
+dfm = estimate_dynamic_factors(X, 3, 1; method=:two_step, standardize=true)
 report(dfm)
 ```
 
@@ -111,9 +111,8 @@ report(fm)
 plot_result(fm)
 ```
 
-```@raw html
-<iframe src="../assets/plots/model_factor_static.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Model factor static](assets/plots/model_factor_static.svg)
+![Model factor static (dark)](assets/plots/model_factor_static_dark.svg)
 
 Three factors account for 17.0%, 12.2%, and 9.2% of the total variance of the 114-series panel, 38.4% cumulatively. The spacing between the first three eigenvalues and the fourth (6.9%) is modest, which is typical of monthly growth-rate panels: FRED-MD co-movement is real but spread across several moderately sized factors rather than concentrated in one dominant cycle.
 
@@ -155,7 +154,7 @@ where:
 The selected ``\hat{r}`` minimizes ``IC_k(r)`` over ``r \in \{1, \ldots, r_{\max}\}``. All three criteria are consistent as ``N, T \to \infty``; IC2 performs best in the Bai & Ng Monte Carlo designs.
 
 ```@example factor
-ic = ic_criteria(X, 10)
+ic = select_factors(X, 10)
 (IC1=ic.r_IC1, IC2=ic.r_IC2, IC3=ic.r_IC3)
 ```
 
@@ -258,7 +257,7 @@ where:
 
 ```@example factor
 dfm = estimate_dynamic_factors(X, 3, 1;
-    method=:twostep,
+    method=:two_step,
     standardize=true,
     diagonal_idio=true    # diagonal idiosyncratic covariance
 )
@@ -309,7 +308,7 @@ EM converges in 35 sweeps and raises the log-likelihood from ``-8327.0`` to ``-8
 `ic_criteria_dynamic` searches the ``(r, p)`` grid, estimating a DFM at each node and scoring it with AIC and BIC from the state-space log-likelihood:
 
 ```@example factor
-ic_dyn = ic_criteria_dynamic(X, 5, 3; method=:twostep, standardize=true)
+ic_dyn = select_dynamic_factors(X, 5, 3; method=:two_step, standardize=true)
 
 (r_AIC=ic_dyn.r_AIC, p_AIC=ic_dyn.p_AIC, r_BIC=ic_dyn.r_BIC, p_BIC=ic_dyn.p_BIC)
 ```
@@ -388,9 +387,8 @@ report(fc)
 plot_result(fc)
 ```
 
-```@raw html
-<iframe src="../assets/plots/forecast_factor.html" width="100%" height="400" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Forecast factor](assets/plots/forecast_factor.svg)
+![Forecast factor (dark)](assets/plots/forecast_factor_dark.svg)
 
 Factor forecast standard errors widen with the horizon and then flatten: for this two-factor model they are 0.52 and 0.61 at ``h = 1`` and 0.83 and 0.86 by ``h = 10``. Because the factors are normalized to unit variance, a standard error of one *is* the unconditional standard deviation, so the bands are already three-quarters of the way to conveying no information at all — which is what weakly persistent monthly factors imply. Bootstrap intervals are preferred to theoretical ones whenever the innovations are visibly non-Gaussian, since they inherit the empirical residual distribution rather than assuming normality.
 
@@ -514,7 +512,7 @@ Two dynamic factors carry 28.7% and 15.0% of the average spectral mass (43.8% cu
     `ic_criteria_gdfm(X, max_q)` requires ``1 \leq \texttt{max\_q} \leq N``. The spectral density matrix is ``N \times N``, so there is no ``(N+1)``-th eigenvalue to rank; a larger `max_q` raises an `ArgumentError`. When the 90% threshold is never reached, `q_variance == max_q` and `boundary=true`, and the function warns.
 
 ```@example factor
-ic_gdfm = ic_criteria_gdfm(X, 5; kernel=:bartlett)
+ic_gdfm = select_gdfm_factors(X, 5; method=:eigenvalue_ratio, kernel=:bartlett)
 
 (q_ratio=ic_gdfm.q_ratio, q_variance=ic_gdfm.q_variance, boundary=ic_gdfm.boundary,
  ratios=round.(ic_gdfm.eigenvalue_ratios, digits=2),
@@ -526,7 +524,7 @@ The eigenvalue ratios are 1.91, 1.83, 1.23, 1.15, 1.15, so the ratio criterion s
 Hallin–Liška (2007) minimises ``IC(q; c) = \log\bigl((1/N)\sum_{j>q}\bar\lambda_j\bigr) + q\cdot c\cdot p(N,T)`` on a grid of ``c``, then reads ``S_c``, the standard deviation of ``\hat q_j(c)`` across nested sub-panels ``(N_j, T_j)``. The first ``S_c = 0`` plateau near ``c = 0`` is ``q_{\max}`` (no penalty) and is discarded; the estimate is the longest remaining constant-``q`` plateau.
 
 ```@example factor
-hl = hallin_liska(X, 5; c_grid=range(0, 3; length=40), subpanels=3)
+hl = select_gdfm_factors(X, 5; method=:hallin_liska, c_grid=range(0, 3; length=40), subpanels=3)
 (q=hl.q, interval=(round(hl.stability_interval[1]; digits=2),
                    round(hl.stability_interval[2]; digits=2)))
 ```
@@ -535,9 +533,9 @@ Bai–Ng (2007) fits a VAR on ``r`` static PCA factors and reads rank statistics
 
 ```@example factor
 bn = bai_ng_q(X, 4; p=1)
-aw = amengual_watson_q(X, 4, 1)
-oq = onatski_q_test(X, 0, 3)
-q_on, _ = onatski_q_select(X; k_max=5, alpha=0.05)
+aw = amengual_watson_q(X, 4; p=1)
+oq = test_onatski_q(X, 0, 3)
+q_on, _ = select_gdfm_factors(X, 5; method=:onatski, alpha=0.05)
 ah = ahn_horenstein(X, 6)
 oed = onatski_ed(X, 6)
 (q_D1=bn.q_D1, q_D2=bn.q_D2, q_AW=aw.q,
@@ -545,7 +543,7 @@ oed = onatski_ed(X, 6)
  q_onatski=q_on, r_ER=ah.r_er, r_GR=ah.r_gr, r_ED=oed.r_ed)
 ```
 
-For spectral dynamic rank testing, [`onatski_q_test`](@ref) implements Onatski (2009) using the maximum eigenvalue spacing ratio over disjoint Fourier-frequency blocks calibrated against exact complex Tracy–Widom ``TW_2`` quantiles, and [`onatski_q_select`](@ref) steps sequentially upward from ``k_0 = 0``. For static panels, [`ahn_horenstein`](@ref) computes the Ahn & Horenstein (2013) `ER` and `GR` criteria (including the mock zero-factor eigenvalue ``\hat\mu_0`` so factorless panels are identified as ``r = 0``), while [`onatski_ed`](@ref) implements Onatski's (2010) Edge Distribution (`ED`) iterative bulk-slope threshold estimator.
+For spectral dynamic rank testing, [`test_onatski_q`](@ref) implements Onatski (2009) using the maximum eigenvalue spacing ratio over disjoint Fourier-frequency blocks calibrated against exact complex Tracy–Widom ``TW_2`` quantiles, and [`select_gdfm_factors`](@ref) steps sequentially upward from ``k_0 = 0``. For static panels, [`ahn_horenstein`](@ref) computes the Ahn & Horenstein (2013) `ER` and `GR` criteria (including the mock zero-factor eigenvalue ``\hat\mu_0`` so factorless panels are identified as ``r = 0``), while [`onatski_ed`](@ref) implements Onatski's (2010) Edge Distribution (`ED`) iterative bulk-slope threshold estimator.
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -715,9 +713,8 @@ report(r20)
 plot_result(r20)
 ```
 
-```@raw html
-<iframe src="../assets/plots/sdfm_irf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Sdfm irf](assets/plots/sdfm_irf.svg)
+![Sdfm irf (dark)](assets/plots/sdfm_irf_dark.svg)
 
 The first structural shock moves `UNRATE` by ``-0.0481`` and `FEDFUNDS` by ``-0.0046`` on impact, against ``0.0069`` for `INDPRO` — the scale differences are units, not economics, since `INDPRO` enters as a monthly log difference and `FEDFUNDS` as a level difference in percentage points. `UNRATE`'s response is already ``-0.0001`` by ``h = 4`` and numerically negligible past that: with 60 observations of monthly growth rates the extracted static factors are close to serially uncorrelated and essentially all of the action is at impact.
 
@@ -800,7 +797,7 @@ sdfm_set = estimate_structural_dfm(X20, 2;
 rset = irf(sdfm_set, 12)
 i_ip = varindex(sdfm_set, "INDPRO")
 (n_accepted=sdfm_set.identified_set.n_accepted,
- ci_type=rset.ci_type,
+ ci_method=rset.ci_type,
  median=round(rset.values[1, i_ip, 1]; digits=4),
  lo=round(rset.ci_lower[1, i_ip, 1]; digits=4),
  hi=round(rset.ci_upper[1, i_ip, 1]; digits=4))
@@ -834,14 +831,14 @@ hd20 = historical_decomposition(sdfm20)
 
 ```@example factor
 # Form 1: convenience — recomputes factor IRFs from the VAR, so any horizon is available
-panel_irf = sdfm_panel_irf(sdfm20, 20)
+panel_irf = irf(sdfm20, 20; space=:panel)
 report(panel_irf)
 ```
 
 ```@example factor
 # Form 2: project an existing factor-space ImpulseResponse
 factor_irf = irf(sdfm20.factor_var, 20)
-panel_irf2 = sdfm_panel_irf(sdfm20, factor_irf)
+panel_irf2 = irf(sdfm20, factor_irf)
 size(panel_irf2.values)
 ```
 
@@ -849,15 +846,14 @@ size(panel_irf2.values)
 plot_result(panel_irf)
 ```
 
-```@raw html
-<iframe src="../assets/plots/sdfm_panel_irf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Sdfm panel irf](assets/plots/sdfm_panel_irf.svg)
+![Sdfm panel irf (dark)](assets/plots/sdfm_panel_irf_dark.svg)
 
 The first form recomputes the factor IRFs from the stored VAR coefficients and rotation, so horizons beyond the ``H`` used at estimation time are available. The second accepts any factor-space `ImpulseResponse` — from a custom identification, for instance — validates that it has exactly ``q`` variables and ``q`` shocks, and applies the same ``\Lambda`` projection. Point IRFs have `ci_type = :none`. Pass `ci_type=:bootstrap` to resample factor-VAR residuals (`:iid`, `:wild`, or `:block`), re-estimate the VAR and the rank-``q`` reduction, re-apply the stored identification, and take pointwise quantiles of the **panel** draws — never mapped interval endpoints. `sdfm_panel_irf(sdfm, irf(sdfm.factor_var, H; ci_type=:bootstrap))` pushes those factor draws through ``\Lambda`` and keeps `ci_type = :bootstrap`. Row labels come from `sdfm.varnames`, which defaults to `Var 1 … Var N` in column order of the matrix passed to `estimate_structural_dfm` when names are not supplied.
 
 ```@example factor
-ir_boot = irf(sdfm20, 8; ci_type=:bootstrap, reps=40, rng=MersenneTwister(20))
-(ci_type=ir_boot.ci_type, n_draws=size(ir_boot._draws, 1),
+ir_boot = irf(sdfm20, 8; ci_method=:bootstrap, n_boot=40, rng=MersenneTwister(20))
+(ci_method=ir_boot.ci_type, n_draws=size(ir_boot._draws, 1),
  lo=round(ir_boot.ci_lower[1, 1, 1]; digits=4),
  hi=round(ir_boot.ci_upper[1, 1, 1]; digits=4))
 ```
@@ -967,7 +963,7 @@ The full workflow: select the factor count, estimate static and dynamic models, 
 
 ```@example factor
 # Step 1: number of factors from the Bai-Ng criteria
-ic_full = ic_criteria(X, 10)
+ic_full = select_factors(X, 10)
 (IC1=ic_full.r_IC1, IC2=ic_full.r_IC2, IC3=ic_full.r_IC3)
 ```
 
@@ -979,7 +975,7 @@ report(fm_full)
 
 ```@example factor
 # Step 3: dynamic factor model with VAR(1) factor dynamics
-dfm_full = estimate_dynamic_factors(X, ic_full.r_IC2, 1; method=:twostep, standardize=true)
+dfm_full = estimate_dynamic_factors(X, ic_full.r_IC2, 1; method=:two_step, standardize=true)
 report(dfm_full)
 ```
 
@@ -998,10 +994,6 @@ report(fc_full)
 
 ```julia
 plot_result(fc_full)
-```
-
-```@raw html
-<iframe src="../assets/plots/forecast_factor.html" width="100%" height="400" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
 ```
 
 IC2 selects four factors, one more than the three used in the sections above, and the fourth factor lifts the panel-average ``R^2`` from 0.378 to 0.448. Static and dynamic estimates share the same PCA factors under `:twostep`, so their ``R^2`` values coincide exactly; the dynamic model adds the VAR(1) law of motion that the forecast needs. The factor VAR is stationary, so the 12-step forecast bands widen and then settle at the unconditional standard deviation instead of diverging.
@@ -1032,12 +1024,12 @@ report(qfm_med)
  upper_tail_r2 = round(mean(r2(qfm_tail)), digits=3))
 ```
 
-Passing `method=:smoothed_iqr` replaces the piecewise-linear check loss with a ``C^1`` convolution-smoothed surrogate (`kernel = :gaussian | :logistic | :epanechnikov`) minimized via `Optim.LBFGS()` with exact analytical gradients. Setting `se=:asymptotic` computes Chen, Dolado & Gonzalo (2021, Theorem 1) Powell/Hall–Sheather sandwich standard errors (with optional Newey–West HAC via `hac_bandwidth`), while `se=:bootstrap` draws wild multipliers and Procrustes-aligns each replicate. [`ic_criteria_qfm`](@ref) evaluates the rank-minimization estimator `r_rank` alongside Bai–Ng check-loss criteria `IC1`–`IC3`, and `estimate_qfm(X, :auto, tau)` automates rank selection.
+Passing `method=:smoothed_iqr` replaces the piecewise-linear check loss with a ``C^1`` convolution-smoothed surrogate (`kernel = :gaussian | :logistic | :epanechnikov`) minimized via `Optim.LBFGS()` with exact analytical gradients. Setting `se=:asymptotic` computes Chen, Dolado & Gonzalo (2021, Theorem 1) Powell/Hall–Sheather sandwich standard errors (with optional Newey–West HAC via `hac_bandwidth`), while `se=:bootstrap` draws wild multipliers and Procrustes-aligns each replicate. [`select_qfm_factors`](@ref) evaluates the rank-minimization estimator `r_rank` alongside Bai–Ng check-loss criteria `IC1`–`IC3`, and `estimate_qfm(X, :auto, tau)` automates rank selection.
 
 ```@example factor
 qfm_smooth = estimate_qfm(X, 2, 0.5; method=:smoothed_iqr, kernel=:gaussian,
-                          se=:asymptotic, standardize=true, seed=42)
-ic_q = ic_criteria_qfm(X, 4, 0.5; standardize=true, warn_boundary=false)
+                          cov_type=:asymptotic, standardize=true, seed=42)
+ic_q = select_qfm_factors(X, 4, 0.5; standardize=true, warn_boundary=false)
 (se_loading_11 = round(qfm_smooth.se_loadings[1, 1]; digits=4),
  r_rank = ic_q.r_rank, r_IC1 = ic_q.r_IC1)
 ```
@@ -1172,13 +1164,13 @@ where:
 - ``\chi_{it}^{\mathcal{B}}`` is the common component attributable to angular frequency band ``\mathcal{B}`` (e.g. periods between 6 and 32 quarters at ``[2\pi/32, 2\pi/6]``),
 - ``K_{i,\mathcal{B}}(k)`` is the band-pass filter weight vector derived from the dynamic common spectral loadings over half-width ``M``.
 
-[`bandpass_gdfm`](@ref) returns both two-sided and one-sided filtered components in [`BandPassGDFMResult`](@ref); [`eurocoin_indicator`](@ref) computes Altissimo et al.'s (2010) real-time contemporaneous linear projection indicator in [`EurocoinResult`](@ref); and [`spectral_fevd`](@ref) integrates structural spectral power over ``\mathcal{B}`` for any [`StructuralDFM`](@ref) (`:fglr`, `:gdfm_var`, or `:fhlz`), returning [`SpectralFEVDResult`](@ref).
+[`bandpass_gdfm`](@ref) returns both two-sided and one-sided filtered components in [`BandPassGDFMResult`](@ref); [`eurocoin_indicator`](@ref) computes Altissimo et al.'s (2010) real-time contemporaneous linear projection indicator in [`EurocoinResult`](@ref); and [`fevd`](@ref) integrates structural spectral power over ``\mathcal{B}`` for any [`StructuralDFM`](@ref) (`:fglr`, `:gdfm_var`, or `:fhlz`), returning [`SpectralFEVDResult`](@ref).
 
 ```@example factor
 gdfm_bp = estimate_gdfm(X_sub, 2; r=3, spectral=:lag_window, bandwidth=6)
 bp_res = bandpass_gdfm(gdfm_bp, (2π / 32, 2π / 6))
 ec_res = eurocoin_indicator(X_sub, X_sub[:, 1], 2; r=3, cutoff=π / 6)
-sfevd_res = spectral_fevd(sdfm_fhlz, (2π / 32, 2π / 6); include_idiosyncratic=true)
+sfevd_res = fevd(sdfm_fhlz, (2π / 32, 2π / 6); include_idiosyncratic=true)
 report(sfevd_res)
 (mean_bp_share = round(mean(bp_res.variance_share); digits=3),
  eurocoin_r2 = round(ec_res.r2; digits=3),
@@ -1214,7 +1206,7 @@ report(tv_res)
 
 ## Ragged-Edge EM-Spectral GDFM and Nowcasting
 
-Real-time macroeconomic panels routinely contain interior gaps and asynchronous end-of-sample releases ("ragged edges"). Passing `allow_missing=true` to [`estimate_gdfm`](@ref) or [`estimate_gdfm_fhlz`](@ref) warm-starts missing `NaN` cells via cross-sectional EM-PCA and iterates spectral common-component reconstruction until convergence (`em_max_iter`, `em_tol`), with optional stacked multi-lag one-sided projection via `n_lags_proj`. Given a fitted [`GeneralizedDynamicFactorModel`](@ref), [`nowcast_gdfm`](@ref) computes exact minimum-MSE Wiener–Kolmogorov projections (returning [`GDFMNowcastResult`](@ref)) at horizon ``h`` (`h = 0` nowcast, `h < 0` backcast, `h > 0` short-horizon forecast):
+Real-time macroeconomic panels routinely contain interior gaps and asynchronous end-of-sample releases ("ragged edges"). Passing `allow_missing=true` to [`estimate_gdfm`](@ref) or [`estimate_gdfm_fhlz`](@ref) warm-starts missing `NaN` cells via cross-sectional EM-PCA and iterates spectral common-component reconstruction until convergence (`em_max_iter`, `em_tol`), with optional stacked multi-lag one-sided projection via `n_lags_proj`. Given a fitted [`GeneralizedDynamicFactorModel`](@ref), [`nowcast`](@ref) computes exact minimum-MSE Wiener–Kolmogorov projections (returning [`GDFMNowcastResult`](@ref)) at horizon ``h`` (`h = 0` nowcast, `h < 0` backcast, `h > 0` short-horizon forecast):
 
 ```math
 \hat{\chi}_{T_r + h \mid T_r} = C_{\chi, \text{obs}}\, \Sigma_{\text{obs}, \text{obs}}^{-1}\, X_{\text{obs}}
@@ -1229,7 +1221,7 @@ where:
 X_rag = copy(X_sub)
 X_rag[end, 1:4] .= NaN
 gdfm_em = estimate_gdfm(X_rag, 2; r=3, allow_missing=true, em_max_iter=15)
-nc_res = nowcast_gdfm(gdfm_em, X_rag, 0; n_lags=2)
+nc_res = nowcast(gdfm_em, X_rag, 0; n_lags=2)
 report(nc_res)
 (nowcast_1_4 = round.(nc_res.nowcast[1:4]; digits=3),
  se_1_4 = round.(nc_res.se[1:4]; digits=3))

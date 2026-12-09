@@ -30,14 +30,14 @@ The examples run on a FRED-MD panel in the standard mixed-frequency layout: four
 **Recipe 1: Bridge nowcast with default lags**
 
 ```@example nc_bridge
-bridge = nowcast_bridge(Y, nM, nQ)
+bridge = estimate_nowcast_bridge(Y, nM, nQ)
 report(bridge)
 ```
 
 **Recipe 2: Richer lag structure**
 
 ```@example nc_bridge
-bridge_2 = nowcast_bridge(Y, nM, nQ; lagM=2, lagQ=1, lagY=2)
+bridge_2 = estimate_nowcast_bridge(Y, nM, nQ; lagM=2, lagQ=1, lagY=2)
 report(bridge_2)
 ```
 
@@ -61,7 +61,7 @@ report(nowcast(bridge))
 ```@example nc_bridge
 ts = TimeSeriesData(Y; varnames=["INDPRO", "UNRATE", "CPI", "M2", "FEDFUNDS"],
                     frequency=Monthly)
-report(nowcast(nowcast_bridge(ts, nM, nQ)))
+report(nowcast(estimate_nowcast_bridge(ts, nM, nQ)))
 ```
 
 ---
@@ -98,7 +98,7 @@ The monthly terms start at lag ``0``: the current quarter's own indicator values
 Each equation is estimated by OLS on the quarters where the target is observed, with a ``10^{-6}`` ridge on the normal equations to survive near-singular designs and a `robust_inv` fallback if that still fails. Quarters before ``\max(L_M, L_Q, L_Y) + 1`` cannot form a complete lag vector and are skipped; an equation with fewer than three usable quarters, or with fewer observations than coefficients, is abandoned and contributes `NaN` to every quarter rather than a spurious fit.
 
 ```@example nc_bridge
-bridge = nowcast_bridge(Y, nM, nQ; lagM=1, lagQ=1, lagY=1)
+bridge = estimate_nowcast_bridge(Y, nM, nQ; lagM=1, lagQ=1, lagY=1)
 (equations=bridge.n_equations, quarters=length(bridge.Y_nowcast),
  coef_counts=unique(length.(bridge.coefficients)),
  skipped_quarters=count(isnan, bridge.Y_nowcast))
@@ -126,7 +126,7 @@ All ten equations produce a current-quarter number, spanning 0.0082 to 0.0525 ar
 Lag structure moves the answer as much as indicator choice does:
 
 ```@example nc_bridge
-bridge_2 = nowcast_bridge(Y, nM, nQ; lagM=2, lagQ=1, lagY=2)
+bridge_2 = estimate_nowcast_bridge(Y, nM, nQ; lagM=2, lagQ=1, lagY=2)
 (lags_1=round(nowcast(bridge).nowcast, digits=4),
  lags_2=round(nowcast(bridge_2).nowcast, digits=4))
 ```
@@ -172,8 +172,8 @@ Going from one monthly and one autoregressive lag to two of each moves the nowca
 
 ```@example nc_bridge
 # === Step 1: Estimate under two lag structures ===
-bridge_1 = nowcast_bridge(Y, nM, nQ; lagM=1, lagQ=1, lagY=1)
-bridge_2 = nowcast_bridge(Y, nM, nQ; lagM=2, lagQ=1, lagY=2)
+bridge_1 = estimate_nowcast_bridge(Y, nM, nQ; lagM=1, lagQ=1, lagY=1)
+bridge_2 = estimate_nowcast_bridge(Y, nM, nQ; lagM=2, lagQ=1, lagY=2)
 report(bridge_1)
 ```
 
@@ -193,7 +193,7 @@ preds = bridge_1.Y_individual[q, :]
 
 ```@example nc_bridge
 # === Step 4: Cross-check against the DFM on the same panel ===
-dfm = nowcast_dfm(Y, nM, nQ; r=2, p=1, idio=:ar1)
+dfm = estimate_nowcast_dfm(Y, nM, nQ; r=2, p=1, idio=:ar1)
 (bridge=round(nowcast(bridge_1).nowcast, digits=4),
  dfm=round(nowcast(dfm).nowcast, digits=4))
 ```

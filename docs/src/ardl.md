@@ -55,7 +55,7 @@ lr = long_run(m)
 **Recipe 4: Test for a level relationship**
 
 ```@example ardl
-bt = bounds_test(m)
+bt = test_bounds(m)
 report(bt)
 ```
 
@@ -150,7 +150,7 @@ The conditional error-correction re-parameterisation writes the same fitted mode
     Both distributions are **non-standard** functionals of Brownian motion, so each statistic is compared **only** to the tabulated ``I(0)``/``I(1)`` bounds — never to an ``F`` or ``t`` p-value. Above the ``I(1)`` upper bound ⇒ a level relationship exists; below the ``I(0)`` lower bound ⇒ none; in between ⇒ inconclusive. `bounds_test` deliberately reports no p-value.
 
 ```@example ardl
-bt = bounds_test(m; level=0.05)
+bt = test_bounds(m; alpha=0.05)
 (F = round(bt.fstat, digits=2), F_bounds_5pct = (bt.f_lower[2], bt.f_upper[2]),
  t = round(bt.tstat, digits=2), t_bounds_5pct = (bt.t_lower[2], bt.t_upper[2]),
  decision_F = bt.f_decision, decision_t = bt.t_decision)
@@ -237,7 +237,7 @@ lr_nardl = long_run(nm)
 `symmetry_test` runs, per asymmetric regressor, a **long-run** symmetry Wald ``H_0:\theta^{+}=\theta^{-}`` (delta method) and a **short-run** symmetry Wald ``H_0:\sum_\ell\pi^{+}_\ell=\sum_\ell\pi^{-}_\ell`` on the ECM differenced-term coefficients. Each single-restriction statistic is a ``\chi^2(1)`` (equivalently ``F(1,n-K)``):
 
 ```@example ardl
-st = symmetry_test(nm)
+st = test_symmetry(nm)
 report(st)
 ```
 
@@ -246,7 +246,7 @@ Both restrictions are rejected decisively. The long-run Wald is enormous because
 `dynamic_multipliers(nm, H)` recursively iterates the estimated ARDL to a unit permanent shock in ``x^{+}`` (then ``x^{-}``), giving the cumulative dynamic multipliers ``m^{+}_h`` and ``m^{-}_h``, which converge to ``\theta^{+}`` and ``\theta^{-}``. Pointwise bands come from a recursive-design (condition-on-``x``) residual bootstrap:
 
 ```@example ardl
-mm = dynamic_multipliers(nm, 24; bootstrap=true, nreps=200, level=0.90,
+mm = dynamic_multipliers(nm, 24; bootstrap=true, n_boot=200, conf_level=0.90,
                          rng=MersenneTwister(1))
 report(mm)
 ```
@@ -349,7 +349,7 @@ All three estimators land within ``0.002`` of the true 1.5, which is what long-r
 The **Hausman test** compares the pooled estimator (efficient under long-run homogeneity) against the always-consistent Mean Group estimator. Failing to reject ``H_0`` supports pooling the long-run relationship:
 
 ```@example ardl
-h = hausman_test(pmg, mg)   # H0: long-run homogeneity ⇒ PMG efficient
+h = test_hausman(pmg, mg)   # H0: long-run homogeneity ⇒ PMG efficient
 report(h)
 ```
 
@@ -378,7 +378,7 @@ report(m_full)
 
 ```@example ardl
 # 2. Bounds test for a level relationship
-bt_full = bounds_test(m_full)
+bt_full = test_bounds(m_full)
 report(bt_full)
 ```
 

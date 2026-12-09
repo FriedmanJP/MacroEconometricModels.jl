@@ -81,7 +81,7 @@ end
     AndersonRubinCI{T}
 
 Anderson-Rubin confidence set for the coefficient on a single endogenous regressor,
-obtained by inverting [`anderson_rubin_test`](@ref) over a grid.
+obtained by inverting [`test_anderson_rubin`](@ref) over a grid.
 
 Unlike a Wald interval, an AR confidence set need not be a bounded interval. Under weak
 identification it can be **unbounded** on one or both sides, a **union** of disjoint
@@ -356,7 +356,7 @@ end
                       cov_type=model.cov_type, clusters=nothing) -> AndersonRubinCI
 
 Anderson-Rubin confidence set for the coefficient on a **single** endogenous regressor,
-obtained by inverting [`anderson_rubin_test`](@ref): the set of `β₀` the AR test does not
+obtained by inverting [`test_anderson_rubin`](@ref): the set of `β₀` the AR test does not
 reject at `level`.
 
 The set is **not forced to be an interval**. With weak instruments it is routinely
@@ -373,7 +373,7 @@ to search further. Component boundaries strictly inside the range are refined by
 - `n_grid::Int=1001` — grid points over the search range
 - `span::Real=20` — half-width of the default range, in 2SLS standard errors
 - `grid::AbstractVector` — explicit grid, overriding `span`/`n_grid`
-- `cov_type`, `clusters` — as in [`anderson_rubin_test`](@ref)
+- `cov_type`, `clusters` — as in [`test_anderson_rubin`](@ref)
 
 # Returns
 [`AndersonRubinCI`](@ref).

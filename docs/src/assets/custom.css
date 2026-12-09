@@ -558,3 +558,18 @@ html.theme--documenter-dark .select select {
 
 /* Tabs */
 html.theme--documenter-dark .tabs.is-boxed li.is-active a { background-color: #002b36; }
+
+/* Native PX light/dark SVG plot pairs (DOCS-02; refined in DOCS-03 C1) */
+img[src*="assets/plots/"] {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 1rem auto;
+}
+html:not(.theme--documenter-dark):not([data-theme="dark"]) img[src*="assets/plots/"][src$="_dark.svg"] {
+    display: none;
+}
+html.theme--documenter-dark img[src*="assets/plots/"]:not([src$="_dark.svg"]),
+html[data-theme="dark"] img[src*="assets/plots/"]:not([src$="_dark.svg"]) {
+    display: none;
+}

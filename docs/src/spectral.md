@@ -40,9 +40,8 @@ show(stdout, result)
 plot_result(result)
 ```
 
-```@raw html
-<iframe src="../assets/plots/spectral_acf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Spectral acf](assets/plots/spectral_acf.svg)
+![Spectral acf (dark)](assets/plots/spectral_acf_dark.svg)
 
 **Recipe 2: Spectral density (Welch)**
 
@@ -55,9 +54,8 @@ show(stdout, sd)
 plot_result(sd)
 ```
 
-```@raw html
-<iframe src="../assets/plots/spectral_density.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Spectral density](assets/plots/spectral_density.svg)
+![Spectral density (dark)](assets/plots/spectral_density_dark.svg)
 
 **Recipe 3: Cross-spectrum coherence**
 
@@ -70,22 +68,21 @@ show(stdout, cs)
 plot_result(cs)
 ```
 
-```@raw html
-<iframe src="../assets/plots/spectral_cross.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Spectral cross](assets/plots/spectral_cross.svg)
+![Spectral cross (dark)](assets/plots/spectral_cross_dark.svg)
 
 **Recipe 4: Ideal bandpass at business-cycle frequencies**
 
 ```@example spectral
 # Business cycle: 18–96 months (1.5–8 years)
-y_bc = ideal_bandpass(y, 2π/96, 2π/18)
-round(var(y_bc) / var(y), digits=4)
+y_bc = filter_bandpass(y, 2π/96, 2π/18)
+round(var(y_bc.cycle) / var(y), digits=4)
 ```
 
 **Recipe 5: Fisher test for hidden periodicities**
 
 ```@example spectral
-result = fisher_test(y)
+result = test_fisher(y)
 show(stdout, result)
 ```
 
@@ -100,9 +97,8 @@ show(stdout, tf_hp)
 plot_result(tf_hp)
 ```
 
-```@raw html
-<iframe src="../assets/plots/spectral_transfer.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Spectral transfer](assets/plots/spectral_transfer.svg)
+![Spectral transfer (dark)](assets/plots/spectral_transfer_dark.svg)
 
 ---
 
@@ -387,10 +383,6 @@ show(stdout, cs)
 plot_result(cs)
 ```
 
-```@raw html
-<iframe src="../assets/plots/spectral_cross.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
-
 ```@example spectral
 # Convenience accessors: each refits the cross-spectrum and returns (freq, values)
 freq, coh = coherence(y[1:n], y_cpi[1:n])
@@ -448,7 +440,7 @@ where:
 Under ``H_0`` (white noise), ``g`` has an exact distribution. A large ``g`` indicates a hidden periodicity at the peak frequency.
 
 ```@example spectral
-result = fisher_test(y)
+result = test_fisher(y)
 show(stdout, result)
 ```
 
@@ -472,7 +464,7 @@ where:
 The Kolmogorov-Smirnov statistic ``D`` measures the maximum departure from uniformity. Rejection indicates the series is not white noise.
 
 ```@example spectral
-result = bartlett_white_noise_test(y)
+result = test_bartlett_white_noise(y)
 show(stdout, result)
 ```
 
@@ -518,7 +510,7 @@ where:
 - ``\chi^2(h - p)`` is the asymptotic chi-squared null distribution with ``h - p`` degrees of freedom
 
 ```@example spectral
-result = ljung_box_test(y; lags=20, fitdf=0)
+result = test_ljung_box(y; lags=20, fitdf=0)
 show(stdout, result)
 ```
 
@@ -527,7 +519,7 @@ show(stdout, result)
 The original Box-Pierce test (Box & Pierce 1970) uses the simpler statistic ``Q_0 = n \sum \hat{\rho}_k^2``. The Ljung-Box modification is preferred for small samples.
 
 ```@example spectral
-result = box_pierce_test(y; lags=20)
+result = test_box_pierce(y; lags=20)
 show(stdout, result)
 ```
 
@@ -551,7 +543,7 @@ where:
 Values near 2 indicate no autocorrelation; values near 0 indicate positive autocorrelation; values near 4 indicate negative autocorrelation.
 
 ```@example spectral
-dw_result = durbin_watson_test(y)
+dw_result = test_durbin_watson(y)
 show(stdout, dw_result)
 ```
 
@@ -569,11 +561,11 @@ The **ideal bandpass filter** retains frequency components in ``[\omega_l, \omeg
     The ideal bandpass filter applies a sharp cutoff in the frequency domain, which produces ringing artifacts (Gibbs phenomenon) in the time domain. For applied work, the Baxter-King or HP filters provide smoother alternatives. The ideal bandpass is useful for quick exploratory analysis or when exact frequency isolation is needed.
 
 ```@example spectral
-y_bc = ideal_bandpass(y, 2π/96, 2π/18)   # business cycle: 18–96 months
-y_hf = ideal_bandpass(y, 2π/18, π)       # high frequency: under 18 months
+y_bc = filter_bandpass(y, 2π/96, 2π/18)   # business cycle: 18–96 months
+y_hf = filter_bandpass(y, 2π/18, π)       # high frequency: under 18 months
 
-(business_cycle_share = round(var(y_bc) / var(y), digits=4),
- high_frequency_share = round(var(y_hf) / var(y), digits=4))
+(business_cycle_share = round(var(y_bc.cycle) / var(y), digits=4),
+ high_frequency_share = round(var(y_hf.cycle) / var(y), digits=4))
 ```
 
 The two bands partition the variance almost exactly: ``4.4`` percent in the business-cycle band and ``95.5`` percent above it, summing to ``99.8`` percent with the remainder in the sub-96-month tail. The business-cycle share here (``0.0438``) is close to the ``0.0502`` that `band_power` reported from the Welch spectrum, and the difference is instructive — `band_power` integrates a smoothed 13-point estimate while `ideal_bandpass` partitions the raw Fourier coefficients exactly.
@@ -584,7 +576,7 @@ The two bands partition the variance almost exactly: ``4.4`` percent in the busi
 
 ```@example spectral
 tf_hp  = transfer_function(:hp; lambda=1600)
-tf_bk  = transfer_function(:bk; K=12)
+tf_bk  = transfer_function(:baxter_king; K=12)
 tf_ham = transfer_function(:hamilton; h=8)
 
 (hp_max_gain = round(maximum(tf_hp.gain), digits=4),
@@ -594,10 +586,6 @@ tf_ham = transfer_function(:hamilton; h=8)
 
 ```julia
 plot_result(tf_hp)
-```
-
-```@raw html
-<iframe src="../assets/plots/spectral_transfer.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
 ```
 
 The three maxima say what each filter does. The HP cyclical gain approaches ``1.0`` from below and never exceeds it — it is a genuine high-pass filter that only ever attenuates. The Baxter-King gain overshoots to ``1.0964`` inside its passband, the ripple that finite truncation at ``K = 12`` leaves behind. The Hamilton response reaches ``2.0``, meaning it *amplifies* frequencies whose period divides ``2h``: its transfer is ``1 - e^{-i\omega h}``, which doubles a component exactly out of phase over ``h`` periods. A filter with gain above one is not extracting a component of the data; it is manufacturing amplitude.
@@ -653,10 +641,6 @@ show(stdout, corr)
 plot_result(corr)
 ```
 
-```@raw html
-<iframe src="../assets/plots/spectral_acf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
-
 ```@example spectral
 # 2. Spectral density: Welch's method with a Hann window
 sd = spectral_density(y; method=:welch, window=:hann)
@@ -665,10 +649,6 @@ show(stdout, sd)
 
 ```julia
 plot_result(sd)
-```
-
-```@raw html
-<iframe src="../assets/plots/spectral_density.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
 ```
 
 ```@example spectral
@@ -690,9 +670,9 @@ cs = cross_spectrum(y[1:n], y_cpi[1:n])
 
 ```@example spectral
 # 5. White-noise diagnostics from both domains
-(fisher_p = round(fisher_test(y).pvalue, digits=4),
- bartlett_p = round(bartlett_white_noise_test(y).pvalue, digits=4),
- ljung_box_p = round(ljung_box_test(y; lags=20).pvalue, digits=4))
+(fisher_p = round(test_fisher(y).pvalue, digits=4),
+ bartlett_p = round(test_bartlett_white_noise(y).pvalue, digits=4),
+ ljung_box_p = round(test_ljung_box(y; lags=20).pvalue, digits=4))
 ```
 
 The five steps tell one story. The correlogram finds significant dependence concentrated at the first two lags and nothing beyond. The Welch spectrum places ``5.0`` percent of variance in the business-cycle band, ``28.5`` percent between 6 and 18 months, and ``65.7`` percent below 6 months — the tilt toward high frequencies that differencing guarantees. Coherence with the change in inflation peaks at ``0.744`` at an 8-month period, so whatever links output and prices operates at business-cycle rather than long-run horizons. All three white-noise tests fail to reject at the 5 percent level (``0.9787``, ``0.0669``, ``0.3178``), which is the correct reading: monthly output growth is close to, but not quite, unforecastable.

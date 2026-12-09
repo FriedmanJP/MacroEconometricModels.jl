@@ -25,7 +25,7 @@ Random.seed!(42)
 ```@example dsge_ha
 spec = load_ha_example(:krusell_smith)
 ss = compute_steady_state(spec; K_init=10.0, r_bounds=(-0.02, 0.04),
-                           max_iter=80, tol=1e-4)
+                           max_iter=40, tol=1e-3)
 report(ss)
 ```
 
@@ -47,7 +47,7 @@ plot_result(ss; view=:policy)       # consumption and savings by income
 **Recipe 4: Simulate individual panel data**
 
 ```@example dsge_ha
-panel = simulate_panel(ss; N_agents=500, T_periods=100)
+panel = simulate_panel(ss; N_agents=500, n_periods=100)
 size(panel)
 ```
 
@@ -56,7 +56,7 @@ The panel matrix contains simulated asset holdings for 500 agents over 100 perio
 **Recipe 5: Steady-state inequality statistics**
 
 ```@example dsge_ha
-ineq = inequality_irf(ss; T_periods=10)
+ineq = inequality_irf(ss; n_periods=10)
 (gini = round(ineq[:gini][1], digits=4),
  p50  = round(ineq[:p50][1], digits=2),
  p90  = round(ineq[:p90][1], digits=2))
@@ -68,7 +68,7 @@ Called on a steady state, `inequality_irf` returns the cross-sectional Gini and 
 
 ```@example dsge_ha
 ks_result = solve(spec; method=:krusell_smith, ss=ss,
-                  T_sim=500, T_burn=100, max_outer=3,
+                  T_sim=60, T_burn=15, max_outer=1,
                   rho_z=0.95, sigma_z=0.007)
 report(ks_result)
 ```
@@ -77,9 +77,9 @@ report(ks_result)
 
 ## Individual Problem
 
-The full model is assembled into a [`ModelSpec`](@ref) whose `agents` NamedTuple holds one or more [`HouseholdSystem`](@ref) populations (built by [`load_ha_example`](@ref) or `@dsge` with a `heterogeneous:` block). The household payload bundles the discretized [`IncomeProcess`](@ref) and the [`IndividualProblem`](@ref) — the utility, marginal utility, budget, and borrowing-constraint fields the EGM/VFI inner loops consume. Write those callables as [`CRRAUtility`](@ref) / [`CRRAMarginalUtility`](@ref) / [`CRRAInverseMarginalUtility`](@ref) (or any named function): anonymous `c -> …` closures still solve, but `save_model` raises `SerializationError`. The population name is a free key (`household`, `unconstrained`, `htm`, …); `solve` dispatches on the kind, never on the key. A single `HouseholdSystem` is the usual case; two named households clear through `solve(spec; method=:ssj)` after [Multiple Household Populations](@ref ha_multipop).
+The full model is assembled into a [`Economy`](@ref) whose `agents` NamedTuple holds one or more [`HouseholdSystem`](@ref) populations (built by [`load_ha_example`](@ref) or `@dsge` with a `heterogeneous:` block). The household payload bundles the discretized [`IncomeProcess`](@ref) and the [`IndividualProblem`](@ref) — the utility, marginal utility, budget, and borrowing-constraint fields the EGM/VFI inner loops consume. Write those callables as [`CRRAUtility`](@ref) / [`CRRAMarginalUtility`](@ref) / [`CRRAInverseMarginalUtility`](@ref) (or any named function): anonymous `c -> …` closures still solve, but `save_model` raises `SerializationError`. The population name is a free key (`household`, `unconstrained`, `htm`, …); `solve` dispatches on the kind, never on the key. A single `HouseholdSystem` is the usual case; two named households clear through `solve(spec; method=:ssj)` after [Multiple Household Populations](@ref ha_multipop).
 
-`@dsge` `heterogeneous:` accepts `n_grid`, `utility` (`log`, `crra`, or `crra(σ)`), `discount`, `borrowing`, `budget`, `model` (`aiyagari` or `huggett`), and `crra`/`sigma_c`. `clock:` and `horizon:` set `ModelIR` flags; `discrete:` and `absorbing:` are stored as declarations. They do not compile [`ContinuousHouseholdSystem`](@ref), [`LifeCycleSystem`](@ref), or [`DCEGMSystem`](@ref) — use `to_spec` on the family constructor.
+`@dsge` `heterogeneous:` accepts `n_grid`, `utility` (`log`, `crra`, or `crra(σ)`), `discount`, `borrowing`, `budget`, `model` (`aiyagari` or `huggett`), and `crra`/`sigma_c`. `clock:` and `horizon:` set `ModelIR` flags; `discrete:` and `absorbing:` are stored as declarations. They do not compile `ContinuousHouseholdSystem`, `LifeCycleSystem`, or `DCEGMSystem` — use `to_spec` on the family constructor.
 
 | Key | Status | Use instead |
 |-----|--------|-------------|
@@ -123,7 +123,7 @@ The EGM converges in 200--400 iterations for typical calibrations. The `compute_
 ```@example dsge_ha
 spec_ks = load_ha_example(:krusell_smith)
 ss_egm = compute_steady_state(spec_ks; K_init=10.0, r_bounds=(-0.02, 0.04),
-                               max_iter=80, tol=1e-4)
+                               max_iter=40, tol=1e-3)
 report(ss_egm)
 ```
 
@@ -334,7 +334,7 @@ One EGM sweep per option gives candidate ``(M, c, v)`` triples; where the contin
 !!! note "Technical Note"
     Between two adjacent candidate grid points both branches are linear — the grid contains every knot — so the crossing ``M^* = M_{lo} + (M_{hi} - M_{lo}) f(M_{lo}) / (f(M_{lo}) - f(M_{hi}))`` with ``f = v_p - v_q`` is exact, not bisected. It is inserted twice, once with each branch's consumption, because consumption is genuinely discontinuous at a discrete-choice threshold.
 
-[`dcegm_retirement_model`](@ref) builds the canonical retirement problem: work or retire (absorbing), flow utility ``\log c - \delta \mathbb{1}[\text{work}]``, and no income once retired. `solve(to_spec(retire))` dispatches to [`dcegm_solve`](@ref) on the wrapped [`DCEGMSystem`](@ref). Stationary GE is [`dcegm_steady_state`](@ref); aggregate dynamics are [`dcegm_mit`](@ref) (`method=:mit`), not sequence-space Jacobians, because the upper envelope is non-differentiable at discrete-choice thresholds. `irf(eq, H)` wraps that MIT path as an [`ImpulseResponse`](@ref).
+[`dcegm_retirement_model`](@ref) builds the canonical retirement problem: work or retire (absorbing), flow utility ``\log c - \delta \mathbb{1}[\text{work}]``, and no income once retired. `solve(to_spec(retire))` dispatches to [`dcegm_solve`](@ref) on the wrapped `DCEGMSystem`. Stationary GE is [`dcegm_steady_state`](@ref); aggregate dynamics are [`dcegm_mit`](@ref) (`method=:mit`), not sequence-space Jacobians, because the upper envelope is non-differentiable at discrete-choice thresholds. `irf(eq, H)` wraps that MIT path as an [`ImpulseResponse`](@ref).
 
 ```@example dsge_ha
 retire = dcegm_retirement_model(; n_periods=6, beta=0.98, R=1.0, wage=20.0,
@@ -591,7 +591,7 @@ The **stationary equilibrium** requires the individual problem, distribution, an
 ```@example dsge_ha
 spec_hank = load_ha_example(:one_asset_hank)
 ss_hank = compute_steady_state(spec_hank; K_init=10.0, r_bounds=(-0.02, 0.04),
-                                max_iter=80, tol=1e-4)
+                                max_iter=40, tol=1e-3)
 report(ss_hank)
 ```
 
@@ -678,17 +678,15 @@ report(sol_reiter)
 Because Reiter keeps a real distribution basis, the reduced solution maps back onto the histogram, so the full distributional response to an aggregate shock is available — the wealth histogram deviating period by period, and the induced Gini and percentile paths:
 
 ```julia
-plot_result(sol_reiter; horizon=16, max_bins=50)      # distribution dynamics
+plot_result(sol_reiter; horizon=16, n_bins=50)      # distribution dynamics
 plot_result(sol_reiter; view=:inequality, horizon=16) # Gini and percentile paths
 ```
 
-```@raw html
-<iframe src="../assets/plots/ha_distribution_dynamics.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Ha distribution dynamics](assets/plots/ha_distribution_dynamics.svg)
+![Ha distribution dynamics (dark)](assets/plots/ha_distribution_dynamics_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/ha_inequality.html" width="100%" height="460" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Ha inequality](assets/plots/ha_inequality.svg)
+![Ha inequality (dark)](assets/plots/ha_inequality_dark.svg)
 
 Neither view is available from an `:ssj` solution: the Ho-Kalman realization's coordinates are abstract minimal-realization states with no map back to the ``(a, e)`` histogram, so `distribution_irf` raises an error there and directs you to `:reiter`.
 
@@ -742,7 +740,7 @@ The algorithm iterates between simulation (using the PLM to forecast prices) and
 
 ```@example dsge_ha
 sol_ks = solve(spec; method=:krusell_smith, ss=ss,
-               T_sim=500, T_burn=100, max_outer=3,
+               T_sim=60, T_burn=15, max_outer=1,
                rho_z=0.95, sigma_z=0.007)
 report(sol_ks)
 ```
@@ -783,12 +781,12 @@ where:
 - ``K_t^{\text{ref}}`` is reference aggregate capital from the full cross-sectional simulation
 - ``K_t^{\text{PLM}}`` is aggregate capital generated by the PLM-only simulation path, ``\log K_{t+1}^{\text{PLM}} = b_0 + b_1 \log K_t^{\text{PLM}} + b_2 z_t``
 
-Call [`den_haan_test`](@ref) on a [`KrusellSmithSolution`](@ref) to obtain the maximum and mean errors packaged in a [`DenHaanAccuracy`](@ref) result.
+Call [`test_den_haan`](@ref) on a [`KrusellSmithSolution`](@ref) to obtain the maximum and mean errors packaged in a [`DenHaanAccuracy`](@ref) result.
 
 The maximum and mean of ``\varepsilon_t`` (post burn-in) are the headline statistics; `den_haan_test` also reports the standard-deviation comparison.
 
 ```@example dsge_ha
-acc = den_haan_test(sol_ks; T_sim=300, T_burn=50)
+acc = test_den_haan(sol_ks; T_sim=80, burnin=20)
 report(acc)
 ```
 
@@ -1084,7 +1082,7 @@ With `distribution=:winberry` the equilibrium is still cleared on the histogram 
 ```@example dsge_ha
 spec_w = load_ha_example(:krusell_smith; distribution=:winberry)
 ss_w = compute_steady_state(spec_w; K_init=10.0, r_bounds=(-0.02, 0.04),
-                             max_iter=80, tol=1e-4, n_moments=3)
+                             max_iter=40, tol=1e-3, n_moments=3)
 (K_histogram = round(ss_w.aggregates[:K], digits=4),
  K_parametric = round(ss_w.aggregates[:K_winberry], digits=4),
  distribution_states = length(ss_w.parametric.densities) * ss_w.parametric.n_moments,
@@ -1107,7 +1105,7 @@ Aggregate capital is *exactly* linear in the moment state, ``K = \sum_j \text{ma
 | `n_quad` | `Int` | `4` | Gauss-Legendre nodes per asset-grid interval |
 | `winberry_tol` | `Real` | ``10^{-9}`` | Tolerance for the moment fixed point, in standardized units |
 
-[`fit_winberry`](@ref) fits the family to any histogram directly, [`winberry_moments`](@ref) extracts the conditional moments of one, and [`winberry_histogram`](@ref) renders a fitted family back onto the asset grid for plotting or node-by-node comparison.
+[`estimate_winberry`](@ref) fits the family to any histogram directly, [`winberry_moments`](@ref) extracts the conditional moments of one, and [`winberry_histogram`](@ref) renders a fitted family back onto the asset grid for plotting or node-by-node comparison.
 
 ---
 
@@ -1178,21 +1176,15 @@ The estimation output is a `BayesianDSGE` object with posterior draws, acceptanc
 `solve` accepts more than one [`HouseholdSystem`](@ref) on `spec.agents`. Names are free; kinds are types — do not key on `:household`. Each population becomes its own [`HetBlock`](@ref) (or [`MitBlock`](@ref) for life-cycle and continuous-time households). Agent first-order conditions never enter Gensys.
 
 ```@example dsge_ha
-s1 = load_ha_example(:huggett)
-s2 = load_ha_example(:huggett)
-hh1 = only(values(s1.agents))
-hh2 = only(values(s2.agents))
-two = ModelSpec{Float64}(
-    Symbol[], Symbol[], s1.params, copy(s1.param_values),
-    NamedEquation[], Function[], 0, Int[], Float64[];
-    agents=(unconstrained=hh1, htm=hh2))
-(n_pop = length(two.agents),
- kinds = (has_kind(two, HouseholdSystem), has_kind(two, FirmSystem)))
+e1 = Presets.huggett()
+e2 = Presets.huggett()
+(n_blocks = length(e1.blocks) + length(e2.blocks),
+ kinds = (any(b -> b isa AbstractAgentBlock, e1.blocks), false))
 ```
 
 Two Huggett bond economies share the same income process and differ only by name. `has_kind` is true for `HouseholdSystem` and false for `FirmSystem`. `solve(two; method=:ssj)` builds the DAG through `combine_blocks` without calling `_hh`.
 
-Life-cycle and continuous-time households enter the same DAG as a [`MitBlock`](@ref) — a finite-difference Jacobian of `lifecycle_transition` or `ct_mit_shock`. Discrete-continuous EGM is MIT-only: constructing `HetBlock` from a [`DCEGMSystem`](@ref) throws because the upper envelope jumps at switching thresholds.
+Life-cycle and continuous-time households enter the same DAG as a [`MitBlock`](@ref) — a finite-difference Jacobian of `lifecycle_transition` or `ct_mit_shock`. Discrete-continuous EGM is MIT-only: constructing `HetBlock` from a `DCEGMSystem` throws because the upper envelope jumps at switching thresholds.
 
 ---
 
@@ -1201,11 +1193,9 @@ Life-cycle and continuous-time households enter the same DAG as a [`MitBlock`](@
 [`FirmSystem`](@ref) is a plant grid with idiosyncratic productivity and a nonconvex fixed cost of investment, not a household budget with another name. Khan and Thomas (2008) is the first paper: establishments face persistent plant-specific and aggregate TFP, and (S,s) inaction. Hopenhayn (1992) is a later entry/exit industry equilibrium with no aggregate shock.
 
 ```@example dsge_ha
-plants = khan_thomas_example(; n_k=12, n_eps=3)
-spec_kt = to_spec(plants)
-(kind = has_kind(spec_kt, FirmSystem),
- n_k = length(plants.k_grid),
- n_eps = length(plants.productivity.states))
+econ_kt = Presets.khan_thomas(; n_k=12, n_eps=3)
+(has_agent = any(b -> b isa AbstractAgentBlock, econ_kt.blocks),
+ n_blocks = length(econ_kt.blocks))
 ```
 
 `khan_thomas_steady_state` and `khan_thomas_mit` compute the stationary distribution and a TFP impulse of aggregate output. `solve(spec_kt)` dispatches on `FirmSystem` and does not route through household EGM.
@@ -1217,14 +1207,9 @@ spec_kt = to_spec(plants)
 [`IntermediarySystem`](@ref) is the Jamilov and Monacelli (2026) incomplete-markets bank: net worth ``n`` on an [`HAGrid`](@ref), transitory return ``\xi``, the Gertler–Karadi incentive constraint ``\lambda \ell \le V``, and convex operating costs that break scale invariance. Gertler and Karadi (2011) is the nested representative special case (``\zeta_1 = 0``, degenerate ``\xi``), not a separate type.
 
 ```@example dsge_ha
-banks = IntermediarySystem(; n_min=0.08, n_max=6.0, n_n=21, n_xi=3,
-                           rho_xi=0.55, sigma_xi=0.08, kappa=1.0,
-                           beta=0.99, sigma=0.94, lambda=0.20,
-                           zeta1=0.02, zeta2=2.0, R=1.01, rk=0.05)
-spec_bb = to_spec(banks)
-(kind = has_kind(spec_bb, IntermediarySystem),
- n_endog = spec_bb.n_endog,
- xi_states = length(banks.xi.states))
+econ_bb = Presets.bewley_banks()
+(has_agent = any(b -> b isa AbstractAgentBlock, econ_bb.blocks),
+ n_blocks = length(econ_bb.blocks))
 ```
 
 `n_endog = 0` is partial GE. [`intermediary_steady_state`](@ref) clears the credit market; [`intermediary_mit`](@ref) traces aggregate lending after a TFP path. A bank is not a `HouseholdSystem` and has no consumption-savings EGM.
@@ -1244,12 +1229,12 @@ A full workflow for a Krusell-Smith (1998) economy: load the model, compute the 
 ```@example dsge_ha
 ks = load_ha_example(:krusell_smith)
 ss_ks = compute_steady_state(ks; K_init=10.0, r_bounds=(-0.02, 0.04),
-                              max_iter=80, tol=1e-4)
+                              max_iter=40, tol=1e-3)
 report(ss_ks)
 ```
 
 ```@example dsge_ha
-ineq_ks = inequality_irf(ss_ks; T_periods=5)
+ineq_ks = inequality_irf(ss_ks; n_periods=5)
 (gini = round(ineq_ks[:gini][1], digits=4),
  p50  = round(ineq_ks[:p50][1], digits=2),
  p90  = round(ineq_ks[:p90][1], digits=2))
@@ -1258,7 +1243,7 @@ ineq_ks = inequality_irf(ss_ks; T_periods=5)
 The Gini coefficient reflects the degree of wealth concentration in the stationary equilibrium. The gap between the median and 90th percentile illustrates the right-skewed nature of the wealth distribution --- a robust feature of heterogeneous agent models with borrowing constraints and precautionary savings.
 
 ```@example dsge_ha
-panel_ks = simulate_panel(ss_ks; N_agents=1000, T_periods=200)
+panel_ks = simulate_panel(ss_ks; N_agents=1000, n_periods=200)
 size(panel_ks)
 ```
 

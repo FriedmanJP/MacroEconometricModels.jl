@@ -438,36 +438,32 @@ p = plot_result(m)
 save_plot(p, "reg_logit.html")
 ```
 
-```@raw html
-<iframe src="../assets/plots/reg_logit.html" style="width:100%;height:420px;border:none;"></iframe>
-```
+![Reg logit](assets/plots/reg_logit.svg)
+![Reg logit (dark)](assets/plots/reg_logit_dark.svg)
 
 ```julia
 p = plot_result(m_p)
 save_plot(p, "reg_probit.html")
 ```
 
-```@raw html
-<iframe src="../assets/plots/reg_probit.html" style="width:100%;height:420px;border:none;"></iframe>
-```
+![Reg probit](assets/plots/reg_probit.svg)
+![Reg probit (dark)](assets/plots/reg_probit_dark.svg)
 
 ```julia
 p = plot_result(marginal_effects(m))
 save_plot(p, "reg_marginal_effects.html")
 ```
 
-```@raw html
-<iframe src="../assets/plots/reg_marginal_effects.html" style="width:100%;height:380px;border:none;"></iframe>
-```
+![Reg marginal effects](assets/plots/reg_marginal_effects.svg)
+![Reg marginal effects (dark)](assets/plots/reg_marginal_effects_dark.svg)
 
 ```julia
 p = plot_result(odds_ratio(m))
 save_plot(p, "odds_ratio_forest.html")
 ```
 
-```@raw html
-<iframe src="../assets/plots/odds_ratio_forest.html" style="width:100%;height:440px;border:none;"></iframe>
-```
+![Odds ratio forest](assets/plots/odds_ratio_forest.svg)
+![Odds ratio forest (dark)](assets/plots/odds_ratio_forest_dark.svg)
 
 ---
 

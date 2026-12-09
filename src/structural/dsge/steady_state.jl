@@ -33,7 +33,7 @@ end
 
 Compute the deterministic steady state: f(y_ss, y_ss, y_ss, 0, θ) = 0.
 
-Returns a new [`_CompiledSpec`](@ref) with the `steady_state` field filled for
+Returns a new `_CompiledSpec` with the `steady_state` field filled for
 representative-agent residuals. Specs with a known agent kind dispatch to the
 family stationary solver (`HASteadyState`, `DCEGMSolution`,
 `LifeCycleSteadyState`, `CTSteadyState` / `CTTwoAssetGE`).

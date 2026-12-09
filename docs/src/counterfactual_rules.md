@@ -3,7 +3,7 @@
 This page documents the McKay & Wolf (2023) strand of the [Policy Counterfactuals](@ref counterfactual_page) module: given the causal effects of identified policy shocks and a baseline response to a non-policy disturbance — both estimated under the *prevailing* rule — construct the paths the economy would follow under an **alternative rule**, Lucas-robustly, without re-estimating anything.
 
 - Rule templates: peg, rate target, strict inflation/output-gap targeting, NGDP-level targeting, inertial Taylor rules, and a raw-matrix escape hatch
-- [`policy_counterfactual`](@ref) for rule counterfactuals, [`optimal_policy`](@ref)/[`optimal_rule`](@ref) for loss minimization
+- [`counterfactual_rule`](@ref) for rule counterfactuals, [`optimal_policy`](@ref)/[`optimal_rule`](@ref) for loss minimization
 - [`counterfactual_moments`](@ref) for "how volatile would the economy have been" questions
 
 ## Quick Start
@@ -11,13 +11,23 @@ This page documents the McKay & Wolf (2023) strand of the [Policy Counterfactual
 ```@setup cfmw
 using MacroEconometricModels, Random
 Random.seed!(42)
-spec = @dsge begin
-    parameters: β = 0.99, κ = 0.1, σ = 1.0, φπ = 1.5
-    endogenous: π, y, i
-    exogenous: eps_i, eps_d
-    π[t] = β * π[t+1] + κ * y[t]
-    y[t] = y[t+1] - σ * (i[t] - π[t+1]) + eps_d[t]
-    i[t] = φπ * π[t] + eps_i[t]
+spec = @model CFMWNK begin
+    @parameters begin
+        β = 0.99
+        κ = 0.1
+        σ = 1.0
+        φπ = 1.5
+    end
+    @variables π, y, i
+    @shocks begin
+        eps_i ~ Normal(0, 1.0)
+        eps_d ~ Normal(0, 1.0)
+    end
+    @equations begin
+        :nkpc => π[t] = β * 𝔼[π[t+1]] + κ * y[t]
+        :is   => y[t] = 𝔼[y[t+1]] - σ * (i[t] - 𝔼[π[t+1]]) + eps_d[t]
+        :tr   => i[t] = φπ * π[t] + eps_i[t]
+    end
 end
 H = 20
 ce = policy_news_matrix(spec, :eps_i, [:infl => :π, :ygap => :y], [:rate => :i]; H=H)
@@ -29,7 +39,7 @@ base = baseline_path(irf(solve(spec), H), "eps_d",
 
 ```@example cfmw
 rule = ngdp_rule(H)
-pc = policy_counterfactual(base, ce, rule)
+pc = counterfactual_rule(base, ce, rule)
 report(pc)
 ```
 
@@ -45,7 +55,7 @@ round.(po.nu[1:4], digits=4)
 
 ```@example cfmw
 rule_star = optimal_rule(ce, loss)
-pc_star = policy_counterfactual(base, ce, rule_star)
+pc_star = counterfactual_rule(base, ce, rule_star)
 maximum(abs.(pc_star.x_cf[1] - po.x_cf[1])) < 1e-8
 ```
 
@@ -134,9 +144,8 @@ The `tail_share` diagnostic warns when the VMA sum has not converged (persistent
 plot_result(cm)
 ```
 
-```@raw html
-<iframe src="../assets/plots/cf_moments.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Cf moments](assets/plots/cf_moments.svg)
+![Cf moments (dark)](assets/plots/cf_moments_dark.svg)
 
 ---
 
@@ -150,11 +159,11 @@ td = load_example(:mp_shocks)
 rows = findall(t -> all(isfinite, td.data[t, 1:3]), 1:size(td.data, 1))
 Y = td.data[rows, 1:3]                       # ygap, infl, ffr (1969Q1–2007Q4)
 m = estimate_var(Y, 4)
-ir = irf(m, 24; ci_type=:bootstrap, reps=50, rng=MersenneTwister(2))
+ir = irf(m, 24; ci_method=:bootstrap, n_boot=50, rng=MersenneTwister(2))
 Hc = 20
 ce_emp = policy_causal_effects(ir, [3], [:ygap => 1, :infl => 2], [:ffr => 3]; H=Hc)
 base_emp = baseline_path(ir, 1, [:ygap => 1, :infl => 2], [:ffr => 3]; H=Hc)
-pc_emp = policy_counterfactual(base_emp, ce_emp, ngdp_rule(Hc; pi_var=:infl, y_var=:ygap,
+pc_emp = counterfactual_rule(base_emp, ce_emp, ngdp_rule(Hc; pi_var=:infl, y_var=:ygap,
                                                            outcomes=[:ygap, :infl],
                                                            instruments=[:ffr]))
 report(pc_emp)

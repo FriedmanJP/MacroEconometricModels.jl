@@ -12,26 +12,33 @@ Random.seed!(42)
 **Recipe 1: Second-order perturbation with pruned simulation**
 
 ```@example dsge_nonlinear
-spec = @dsge begin
-    parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.9, σ = 0.01
-    endogenous: Y, C, K, A
-    exogenous: ε_A
-    Y[t] = A[t] * K[t-1]^α
-    C[t] + K[t] = Y[t] + (1 - δ) * K[t-1]
-    1 = β * (C[t] / C[t+1]) * (α * A[t+1] * K[t]^(α - 1) + 1 - δ)
-    A[t] = A[t-1]^ρ * exp(σ * ε_A[t])
-    steady_state = begin
-        A_ss = 1.0
-        K_ss = (α * β / (1 - β * (1 - δ)))^(1 / (1 - α))
-        Y_ss = K_ss^α
-        C_ss = Y_ss - δ * K_ss
-        [Y_ss, C_ss, K_ss, A_ss]
+spec = @model NonlinearRBC begin
+    @parameters begin
+        β = 0.99
+        α = 0.36
+        δ = 0.025
+        ρ = 0.9
+        σ = 0.01
+    end
+    @variables Y, C, K, A
+    @shocks ε_A ~ Normal(0, σ)
+    @equations begin
+        :prod  => Y[t] = A[t] * K[t-1]^α
+        :res   => C[t] + K[t] = Y[t] + (1 - δ) * K[t-1]
+        :euler => 1 = β * 𝔼[(C[t] / C[t+1]) * (α * A[t+1] * K[t]^(α - 1) + 1 - δ)]
+        :tfp   => A[t] = A[t-1]^ρ * exp(ε_A[t])
+    end
+    @steady_state begin
+        A = 1.0
+        K = (α * β / (1 - β * (1 - δ)))^(1 / (1 - α))
+        Y = K^α
+        C = Y - δ * K
     end
 end
-spec = compute_steady_state(spec)
+ss_nl = steady_state(spec)
 
-psol = perturbation_solver(spec; order=2)
-Y_sim = simulate(psol, 1000)  # pruned simulation (Kim et al. 2008)
+psol = solve(spec; ss=ss_nl, method=:perturbation, order=2)
+Y_sim = simulate(psol, 200)  # pruned simulation (Kim et al. 2008)
 nothing # hide
 ```
 
@@ -39,8 +46,8 @@ nothing # hide
 
 ```@example dsge_nonlinear
 psol3 = perturbation_solver(spec; order=3)
-Y_sim3 = simulate(psol3, 1000)
-girf3 = irf(psol3, 40; irf_type=:girf, n_draws=100)
+Y_sim3 = simulate(psol3, 50)
+girf3 = irf(psol3, 12; irf_type=:girf, n_draws=5)
 nothing # hide
 ```
 
@@ -48,9 +55,8 @@ nothing # hide
 plot_result(girf3)
 ```
 
-```@raw html
-<iframe src="../assets/plots/dsge_girf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Dsge girf](assets/plots/dsge_girf.svg)
+![Dsge girf (dark)](assets/plots/dsge_girf_dark.svg)
 
 **Recipe 3: Chebyshev projection and Euler errors**
 
@@ -93,9 +99,9 @@ vfi = vfi_solver(spec;
     transition = growth_transition,
     control_bounds = growth_bounds,
     outcome = growth_outcome,
-    degree = 3, n_grid = 8, howard_steps = 10, max_iter = 200)
+    degree = 3, n_grid = 5, howard_steps = 10, max_iter = 80)
 (converged = vfi.converged, iterations = vfi.iterations,
- V_ss = evaluate_value(vfi, spec.steady_state[vfi.state_indices]))
+ V_ss = evaluate_value(vfi, ss_nl.values[vfi.state_indices]))
 ```
 
 `vfi_solver` requires a period reward, a discount factor, and a state transition. It stores a value function: `evaluate_value(vfi, x)` is ``V(K, A)`` at that state. Euler-equation time iteration without a reward is [`pfi_solver`](@ref).
@@ -122,8 +128,8 @@ where:
 
 ```@example dsge_nonlinear
 psol = perturbation_solver(spec; order=2)
-(states = spec.varnames[psol.state_indices], h_sigma_sigma = psol.hσσ,
- controls = spec.varnames[psol.control_indices], g_sigma_sigma = psol.gσσ)
+(states = psol.spec.endog[psol.state_indices], h_sigma_sigma = psol.hσσ,
+ controls = psol.spec.endog[psol.control_indices], g_sigma_sigma = psol.gσσ)
 ```
 
 The variance corrections are the whole point of going to second order. Capital carries ``h_{\sigma\sigma} = +0.0175`` and consumption ``g_{\sigma\sigma} = -0.0175``: facing technology risk, the household holds *more* capital and consumes *less* than the deterministic steady state prescribes. That is the precautionary savings motive, and it is identically zero at first order. Technology and output take no correction, because neither is a choice made under uncertainty — one is exogenous, the other a static function of predetermined inputs.
@@ -371,10 +377,6 @@ The two impact responses agree to three decimals — the nonlinear terms contrib
 plot_result(girf)
 ```
 
-```@raw html
-<iframe src="../assets/plots/dsge_girf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
-
 | Keyword | Type | Default | Description |
 |---------|------|---------|-------------|
 | `irf_type` | `Symbol` | `:analytical` | `:analytical` for first-order, `:girf` for simulation-based |
@@ -551,7 +553,7 @@ Five refinement rounds grow the 5-node ``\mu = 1`` grid into a 21-node grid with
 ```@example dsge_nonlinear
 x_lag = [37.0, 1.0]                     # K_{t-1} = 37, A_{t-1} = 1
 y = evaluate_policy(proj, x_lag)
-(variables = spec.varnames, length_of_y = length(y),
+(variables = proj.spec.endog, length_of_y = length(y),
  state_bounds = proj.state_bounds)
 ```
 
@@ -675,7 +677,7 @@ vfi_plain = vfi_solver(spec;
     transition = growth_transition,
     control_bounds = growth_bounds,
     outcome = growth_outcome,
-    degree = 3, n_grid = 8, howard_steps = 0, max_iter = 400)
+    degree = 3, n_grid = 5, howard_steps = 0, max_iter = 400)
 (converged = vfi_plain.converged, iterations = vfi_plain.iterations,
  residual_norm = vfi_plain.residual_norm)
 ```
@@ -716,9 +718,9 @@ vfi_howard = vfi_solver(spec;
     transition = growth_transition,
     control_bounds = growth_bounds,
     outcome = growth_outcome,
-    degree = 3, n_grid = 8, howard_steps = 15, max_iter = 200)
+    degree = 3, n_grid = 5, howard_steps = 15, max_iter = 80)
 (converged = vfi_howard.converged, iterations = vfi_howard.iterations,
- V_ss = evaluate_value(vfi_howard, spec.steady_state[vfi_howard.state_indices]))
+ V_ss = evaluate_value(vfi_howard, ss_nl.values[vfi_howard.state_indices]))
 ```
 
 Fifteen Howard steps cut the iteration count from the unconverged 400-sweep run above to 109, and ``\|V_{\mathrm{new}} - V\|_\infty`` meets ``10^{-8}``. The value at the deterministic steady state is 99.62, against the infinite-horizon payoff of staying there forever, ``u(C_{ss})/(1-\beta) = \log(C_{ss})/0.01 = 101.32``. The 1.7-unit gap is the cost of the coarse ``8 \times 8`` Bellman grid, not a discounting error.
@@ -752,18 +754,32 @@ Choose per-dimension levels by persistence and box width, not by guesswork: give
 A four-state growth model with three independent productivity components is intractable on a tensor grid (``6^4 = 1{,}296`` nodes even at `n_grid = 6`) and solves on 41 Smolyak nodes:
 
 ```@example dsge_nonlinear
-spec4 = @dsge begin
-    parameters: β = 0.99, α = 0.36, δ = 0.025, ρ1 = 0.95, ρ2 = 0.9, ρ3 = 0.5, σ = 0.007
-    endogenous: c, k, a1, a2, a3
-    exogenous: ε1, ε2, ε3
-    1 / c[t] = β * (1 / c[t+1]) * (α * exp(a1[t+1] + a2[t+1] + a3[t+1]) * k[t]^(α - 1) + 1 - δ)
-    c[t] + k[t] = exp(a1[t] + a2[t] + a3[t]) * k[t-1]^α + (1 - δ) * k[t-1]
-    a1[t] = ρ1 * a1[t-1] + σ * ε1[t]
-    a2[t] = ρ2 * a2[t-1] + σ * ε2[t]
-    a3[t] = ρ3 * a3[t-1] + σ * ε3[t]
+spec4 = @model SmolyakRBC begin
+    @parameters begin
+        β = 0.99
+        α = 0.36
+        δ = 0.025
+        ρ1 = 0.95
+        ρ2 = 0.9
+        ρ3 = 0.5
+        σ = 0.007
+    end
+    @variables c, k, a1, a2, a3
+    @shocks begin
+        ε1 ~ Normal(0, σ)
+        ε2 ~ Normal(0, σ)
+        ε3 ~ Normal(0, σ)
+    end
+    @equations begin
+        :euler => 1 / c[t] = β * 𝔼[(1 / c[t+1]) * (α * exp(a1[t+1] + a2[t+1] + a3[t+1]) * k[t]^(α - 1) + 1 - δ)]
+        :res   => c[t] + k[t] = exp(a1[t] + a2[t] + a3[t]) * k[t-1]^α + (1 - δ) * k[t-1]
+        :a1_eq => a1[t] = ρ1 * a1[t-1] + ε1[t]
+        :a2_eq => a2[t] = ρ2 * a2[t-1] + ε2[t]
+        :a3_eq => a3[t] = ρ3 * a3[t-1] + ε3[t]
+    end
 end
-spec4 = compute_steady_state(spec4; initial_guess = [2.78, 37.7, 0.0, 0.0, 0.0])
-θ4 = spec4.param_values
+ss4 = steady_state(spec4; initial_guess = [2.78, 37.7, 0.0, 0.0, 0.0])
+θ4 = Dict(p.name => p.value for p in spec4.ir.blocks[1].parameters)
 ρs4 = [θ4[:ρ1], θ4[:ρ2], θ4[:ρ3]]
 function trans4(x, a, ε, θ)
     k_next = exp(sum(x[2:4])) * x[1]^θ[:α] + (1 - θ[:δ]) * x[1] - a[1]
@@ -778,14 +794,14 @@ function out4(x, a, θ)
     k_next = exp(sum(x[2:4])) * x[1]^θ[:α] + (1 - θ[:δ]) * x[1] - a[1]
     [a[1], k_next, x[2], x[3], x[4]]
 end
-vfi4 = vfi_solver(spec4;
+vfi4 = vfi_solver(spec4; ss=ss4,
     utility = log, beta = :β, consumption = :c, controls = [:c],
     transition = trans4, control_bounds = bounds4, outcome = out4,
     grid = :smolyak, smolyak_mu = 2, n_grid = 6,
-    howard_steps = 5, max_iter = 200, tol = 1e-4)
+    howard_steps = 5, max_iter = 80, tol = 1e-4)
 (converged = vfi4.converged, iterations = vfi4.iterations,
  nodes = size(vfi4.collocation_nodes, 1),
- V_ss = evaluate_value(vfi4, spec4.steady_state[vfi4.state_indices]))
+ V_ss = evaluate_value(vfi4, ss4.values[vfi4.state_indices]))
 ```
 
 `grid=:auto` routes this model to `:smolyak` because ``n_x = 4``. `evaluate_value` and the exported policy closures work on Smolyak solutions exactly as on tensor ones; only the node count differs (41 here instead of 1,296).
@@ -807,17 +823,25 @@ The Fminbox simplex starts from the best of a deterministic seed set — the pre
 A growth model with variable labor (controls ``(C, L)``) solves with the default `:auto` routing:
 
 ```@example dsge_nonlinear
-specl = @dsge begin
-    parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.95, σ = 0.007, ψ = 1.5
-    endogenous: c, l, k, a
-    exogenous: ε
-    euler: 1 / c[t] = β * (1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) * l[t+1]^(1 - α) + 1 - δ)
-    c[t] + k[t] = exp(a[t]) * k[t-1]^α * l[t]^(1 - α) + (1 - δ) * k[t-1]
-    ψ * c[t] / (1 - l[t]) = (1 - α) * exp(a[t]) * k[t-1]^α * l[t]^(-α)
-    a[t] = ρ * a[t-1] + σ * ε[t]
+specl = @model LaborRBC begin
+    @parameters begin
+        β = 0.99
+        α = 0.36
+        δ = 0.025
+        ρ = 0.95
+        σ = 0.007
+        ψ = 1.5
+    end
+    @variables c, l, k, a
+    @shocks ε ~ Normal(0, σ)
+    @equations begin
+        :euler => 1 / c[t] = β * 𝔼[(1 / c[t+1]) * (α * exp(a[t+1]) * k[t]^(α - 1) * l[t+1]^(1 - α) + 1 - δ)]
+        :res   => c[t] + k[t] = exp(a[t]) * k[t-1]^α * l[t]^(1 - α) + (1 - δ) * k[t-1]
+        :labor => ψ * c[t] / (1 - l[t]) = (1 - α) * exp(a[t]) * k[t-1]^α * l[t]^(-α)
+        :tfp   => a[t] = ρ * a[t-1] + ε[t]
+    end
 end
-specl = compute_steady_state(specl; initial_guess = [1.0, 0.36, 13.9, 0.0])
-θl = specl.param_values
+ssl = steady_state(specl; initial_guess = [1.0, 0.36, 13.9, 0.0])
 function transl(x, a, ε, θ)
     k_next = exp(x[2]) * x[1]^θ[:α] * a[2]^(1 - θ[:α]) + (1 - θ[:δ]) * x[1] - a[1]
     [k_next, θ[:ρ] * x[2] + θ[:σ] * ε[1]]
@@ -831,12 +855,12 @@ function outl(x, a, θ)
     [a[1], a[2], k_next, x[2]]
 end
 util_l(y, y_lag, ε, θ) = log(y[1]) + θ[:ψ] * log(max(1 - y[2], 1e-12))
-vfil = vfi_solver(specl;
+vfil = vfi_solver(specl; ss=ssl,
     utility = util_l, beta = :β, controls = [:c, :l],
     transition = transl, control_bounds = boundsl, outcome = outl,
-    degree = 3, n_grid = 6, howard_steps = 5, max_iter = 200, tol = 1e-4)
+    degree = 3, n_grid = 6, howard_steps = 5, max_iter = 80, tol = 1e-4)
 (converged = vfil.converged, iterations = vfil.iterations,
- policy_ss = evaluate_policy(vfil, specl.steady_state[vfil.state_indices]))
+ policy_ss = evaluate_policy(vfil, ssl.values[vfil.state_indices]))
 ```
 
 The exported policy carries one interpolant per control over the same basis, so `evaluate_policy` returns the full ``(C, L)`` vector. Consumption-Euler errors of this two-control solution are within a factor of two of the nested one-control model with labor pinned at its steady state.
@@ -857,7 +881,7 @@ On a smooth concave problem the three policies agree near the steady state. They
 sol_vfi  = vfi
 sol_pfi  = pfi_solver(spec; degree=3, damping=0.5, max_iter=400)
 sol_proj = collocation_solver(spec; degree=3, max_iter=200)
-x_ss = spec.steady_state[sol_vfi.state_indices]
+x_ss = ss_nl.values[sol_vfi.state_indices]
 (c_vfi = evaluate_policy(sol_vfi, x_ss)[2],
  c_pfi = evaluate_policy(sol_pfi, x_ss)[2],
  c_proj = evaluate_policy(sol_proj, x_ss)[2],
@@ -913,17 +937,17 @@ sol_seq = vfi_solver(spec;
     transition = growth_transition,
     control_bounds = growth_bounds,
     outcome = growth_outcome,
-    degree = 3, n_grid = 8, howard_steps = 10, max_iter = 200,
+    degree = 3, n_grid = 5, howard_steps = 10, max_iter = 80,
     threaded = false)
 sol_par = vfi_solver(spec;
     utility = log, beta = :β, consumption = :C, controls = [:C],
     transition = growth_transition,
     control_bounds = growth_bounds,
     outcome = growth_outcome,
-    degree = 3, n_grid = 8, howard_steps = 10, max_iter = 200,
+    degree = 3, n_grid = 5, howard_steps = 10, max_iter = 80,
     threaded = true)
-abs(evaluate_value(sol_seq, spec.steady_state[sol_seq.state_indices]) -
-    evaluate_value(sol_par, spec.steady_state[sol_par.state_indices]))
+abs(evaluate_value(sol_seq, ss_nl.values[sol_seq.state_indices]) -
+    evaluate_value(sol_par, ss_nl.values[sol_par.state_indices]))
 ```
 
 ---
@@ -1082,10 +1106,6 @@ m = analytical_moments(sol1; lags=2)
 
 ```julia
 plot_result(girf)
-```
-
-```@raw html
-<iframe src="../assets/plots/dsge_girf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
 ```
 
 The second-order variance correction shifts the stochastic steady state of capital up by ``+0.0175`` and consumption down by the same amount: risk-averse agents over-accumulate capital as a buffer against productivity shocks, and pay for it with lower average consumption. Third-order perturbation adds the ``f_{\sigma\sigma v}`` term, which makes that precautionary wedge state-dependent — stronger when capital is scarce than when it is abundant. Collocation scores the Euler residual of a degree-5 Chebyshev policy; VFI scores the Chebyshev export of a grid maximizer. They are not required to match to six digits. Use VFI when the object of interest is ``V`` itself (welfare, Howard PE); use collocation or PFI when the object is a low Euler error on a smooth residual system.

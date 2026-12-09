@@ -11,9 +11,9 @@ scored the same way.
 The suite provides:
 
 - **Accuracy metrics** --- ME, MAE, RMSE, MAPE, sMAPE, MASE, Theil's ``U_1``/``U_2``, and the Theil MSE bias/variance/covariance decomposition ([`forecast_evaluate`](@ref)).
-- **Equal-accuracy test** --- Diebold-Mariano (1995) with the Harvey-Leybourne-Newbold (1997) small-sample correction ([`diebold_mariano`](@ref)).
-- **Nested-model test** --- Clark-West (2007), the correct test when one model nests the other ([`clark_west`](@ref)).
-- **Efficiency and encompassing** --- the Mincer-Zarnowitz (1969) efficiency regression ([`mincer_zarnowitz`](@ref)) and the Harvey-Leybourne-Newbold (1998) encompassing test ([`forecast_encompassing`](@ref)).
+- **Equal-accuracy test** --- Diebold-Mariano (1995) with the Harvey-Leybourne-Newbold (1997) small-sample correction ([`test_diebold_mariano`](@ref)).
+- **Nested-model test** --- Clark-West (2007), the correct test when one model nests the other ([`test_clark_west`](@ref)).
+- **Efficiency and encompassing** --- the Mincer-Zarnowitz (1969) efficiency regression ([`test_mincer_zarnowitz`](@ref)) and the Harvey-Leybourne-Newbold (1998) encompassing test ([`test_encompassing`](@ref)).
 - **Combination** --- equal, Bates-Granger inverse-MSE, and Granger-Ramanathan constrained least-squares weights ([`combine_forecasts`](@ref)).
 
 ## Quick Start
@@ -56,14 +56,14 @@ report(ev)
 **Recipe 3: Test equal predictive accuracy**
 
 ```@example fceval
-dm = diebold_mariano(actual .- f_ar, actual .- f_rw; h=1, loss=:se)
+dm = test_diebold_mariano(actual .- f_ar, actual .- f_rw; h=1, loss=:se)
 report(dm)
 ```
 
 **Recipe 4: Combine the three forecasts**
 
 ```@example fceval
-comb = combine_forecasts(F, actual; method=:granger_ramanathan, model_names=models)
+comb = combine_forecasts(actual, F; method=:granger_ramanathan, model_names=models)
 report(comb)
 ```
 
@@ -140,7 +140,7 @@ not the same as being informative.
 
 ## Diebold-Mariano Test
 
-[`diebold_mariano`](@ref) tests the null of equal predictive accuracy between two
+[`test_diebold_mariano`](@ref) tests the null of equal predictive accuracy between two
 forecasts from their error series. With loss differential
 ``d_t = g(e_{1t}) - g(e_{2t})``,
 
@@ -167,7 +167,7 @@ and squared loss here is dominated by a handful of recession quarters that both 
 miss. Switching to absolute loss makes the same comparison decisive:
 
 ```@example fceval
-dm_ad = diebold_mariano(actual .- f_ar, actual .- f_rw; h=1, loss=:ad)
+dm_ad = test_diebold_mariano(actual .- f_ar, actual .- f_rw; h=1, loss=:ad)
 (statistic = round(dm_ad.statistic; digits=4), pvalue = round(dm_ad.pvalue; digits=4))
 ```
 
@@ -190,14 +190,14 @@ differential), `lrvar` (``\hat V``), `h`, `loss`, `hln`, `alternative`, `T_obs`.
 !!! warning "Nested models"
     The DM test is **invalid for nested models** --- under the null the loss differential
     is degenerate and the statistic is not asymptotically normal. Use
-    [`clark_west`](@ref) instead.
+    [`test_clark_west`](@ref) instead.
 
 ---
 
 ## Clark-West Test (Nested Models)
 
 When the small (restricted) model is nested in the big (unrestricted) one,
-[`clark_west`](@ref) forms the adjusted MSPE differential
+[`test_clark_west`](@ref) forms the adjusted MSPE differential
 
 ```math
 \hat f_t = e_{\text{small},t}^2
@@ -211,7 +211,6 @@ where:
 - ``\hat y_{\text{small},t}`` and ``\hat y_{\text{big},t}`` are the point forecasts from the small and big models, respectively
 - ``(\hat y_{\text{small},t} - \hat y_{\text{big},t})^2`` is the Clark-West adjustment term that offsets the upward bias in the larger model's sample MSPE under the null hypothesis
 
-
 and tests ``E[\hat f] \le 0`` --- the big model does not improve MSPE --- against the
 one-sided `greater` alternative, referencing the standard normal (Clark & West 2007). The
 third argument is the gap between the two point forecasts, not an error series.
@@ -220,7 +219,7 @@ The historical-mean forecast is a constant-only regression, so it is nested in t
 and this is exactly the comparison the DM test may not be used for:
 
 ```@example fceval
-cw = clark_west(actual .- f_mean, actual .- f_ar, f_mean .- f_ar; h=1)
+cw = test_clark_west(actual .- f_mean, actual .- f_ar, f_mean .- f_ar; h=1)
 report(cw)
 ```
 
@@ -243,13 +242,13 @@ under the null, and adding it back is what makes the test valid where DM is not.
 
 ## Efficiency & Encompassing
 
-[`mincer_zarnowitz`](@ref) runs the efficiency regression ``y_t = a + b\,\hat y_t + u_t``
+[`test_mincer_zarnowitz`](@ref) runs the efficiency regression ``y_t = a + b\,\hat y_t + u_t``
 and jointly tests ``(a,b) = (0,1)`` with a Newey-West HAC covariance at truncation lag
 `lags`. A weakly efficient forecast satisfies ``a = 0`` and ``b = 1``: it is unbiased and
 its variation is scaled correctly.
 
 ```@example fceval
-mz = mincer_zarnowitz(actual, f_ar; lags=4)
+mz = test_mincer_zarnowitz(actual, f_ar; lags=4)
 report(mz)
 ```
 
@@ -267,14 +266,14 @@ Newey-West covariance and reports ``\chi^2(2) = 8.98`` (``p = 0.011``) --- the s
 verdict, less sharply drawn. For quarterly one-step forecasts `lags=4` is the
 conventional choice.
 
-[`forecast_encompassing`](@ref) estimates
+[`test_encompassing`](@ref) estimates
 ``y_t = a + b_1 \hat y_{1t} + b_2 \hat y_{2t} + u_t`` and tests ``b_2 = 0`` (Harvey,
 Leybourne & Newbold 1998). Non-rejection means forecast 1 encompasses forecast 2 --- the
 second forecast adds no incremental information.
 
 ```@example fceval
-enc_ar = forecast_encompassing(actual, f_ar, f_rw; lags=4)   # does AR(2) encompass RW?
-enc_rw = forecast_encompassing(actual, f_rw, f_ar; lags=4)   # and the reverse?
+enc_ar = test_encompassing(actual, f_ar, f_rw; lags=4)   # does AR(2) encompass RW?
+enc_rw = test_encompassing(actual, f_rw, f_ar; lags=4)   # and the reverse?
 (ar_encompasses_rw = (b2 = round(enc_ar.b2; digits=4), p = round(enc_ar.pvalue; digits=4)),
  rw_encompasses_ar = (b2 = round(enc_rw.b2; digits=4), p = round(enc_rw.pvalue; digits=4)))
 ```
@@ -309,7 +308,7 @@ single series (Timmermann 2006):
 
 ```@example fceval
 schemes = map((:equal, :bates_granger, :granger_ramanathan)) do method
-    c = combine_forecasts(F, actual; method=method, model_names=models)
+    c = combine_forecasts(actual, F; method=method, model_names=models)
     (method = method, weights = round.(c.weights; digits=4),
      mse = round(mean(abs2, actual .- c.combined); digits=4))
 end
@@ -354,9 +353,8 @@ back sorted best-first, so the ranking is read off the order rather than reconst
 from bar heights: the AR(2) leads the race on RMSE at 0.5669, the historical mean
 follows at 0.6429, and the random walk trails at 0.6783.
 
-```@raw html
-<iframe src="../assets/plots/fceval_rmse.html" width="100%" height="400" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Fceval rmse](assets/plots/fceval_rmse.svg)
+![Fceval rmse (dark)](assets/plots/fceval_rmse_dark.svg)
 
 Without `metric` all eight measures share one linear axis, where MAPE at 134--163
 compresses MAE, RMSE and the Theil coefficients into the baseline. Draw the grouped view
@@ -372,8 +370,8 @@ stores no forecast or actual series, so there is no scatter to overlay.
 
 ```@example fceval
 # Score the three individual forecasts alongside two combinations of them
-ceq = combine_forecasts(F, actual; method=:equal, model_names=models)
-cgr = combine_forecasts(F, actual; method=:granger_ramanathan, model_names=models)
+ceq = combine_forecasts(actual, F; method=:equal, model_names=models)
+cgr = combine_forecasts(actual, F; method=:granger_ramanathan, model_names=models)
 
 ev_all = forecast_evaluate(actual, hcat(F, ceq.combined, cgr.combined);
                            model_names=vcat(models, ["Equal-weight", "Granger-Ramanathan"]))
@@ -382,7 +380,7 @@ report(ev_all)
 
 ```@example fceval
 # Is the Granger-Ramanathan combination significantly better than the AR(2) alone?
-dm_comb = diebold_mariano(actual .- cgr.combined, actual .- f_ar; h=1, loss=:se)
+dm_comb = test_diebold_mariano(actual .- cgr.combined, actual .- f_ar; h=1, loss=:se)
 report(dm_comb)
 ```
 
@@ -413,14 +411,14 @@ typeof(ev2)
 
 ## Common Pitfalls
 
-1. **Passing forecasts where errors are expected.** [`diebold_mariano`](@ref) and
-   [`clark_west`](@ref) take forecast **error** series (`actual .- forecast`), while
-   [`forecast_evaluate`](@ref), [`mincer_zarnowitz`](@ref), and
+1. **Passing forecasts where errors are expected.** [`test_diebold_mariano`](@ref) and
+   [`test_clark_west`](@ref) take forecast **error** series (`actual .- forecast`), while
+   [`forecast_evaluate`](@ref), [`test_mincer_zarnowitz`](@ref), and
    [`combine_forecasts`](@ref) take the forecasts themselves alongside `actual`. Both
    run without complaint on the wrong input.
 2. **Using DM on nested models.** The DM statistic is degenerate under the null when one
    model nests the other. A constant-only forecast against an AR, or an AR(1) against an
-   AR(2), needs [`clark_west`](@ref).
+   AR(2), needs [`test_clark_west`](@ref).
 3. **Forgetting the horizon.** For ``h``-step forecasts the loss differential is serially
    correlated up to lag ``h-1``; pass `h` so the HAC variance uses the right truncation
    lag. The default `h=1` assumes no autocorrelation.
@@ -439,7 +437,6 @@ typeof(ev2)
    by Hyndman & Koehler (2006).
 
 ---
-
 
 ## References
 

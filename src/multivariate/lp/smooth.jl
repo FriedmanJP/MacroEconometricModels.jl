@@ -97,7 +97,7 @@ end
 Estimate Smooth LP by a two-step "smooth-the-point-IRF" procedure (NOT the one-step
 Barnichon & Brownlees 2019 penalized regression): fit per-horizon LP point IRFs, then fit a
 penalized B-spline to them. Inference propagates the FULL cross-horizon covariance of the LP
-point IRFs (an overlapping-horizon HAC via [`_lp_shock_irf_covariance`](@ref)), not a
+point IRFs (an overlapping-horizon HAC via `_lp_shock_irf_covariance`), not a
 per-horizon diagonal, so the reported bands account for the strong correlation between
 overlapping LP horizons.
 """
@@ -290,7 +290,7 @@ end
                           k_folds::Int=5, kwargs...) -> T
 
 Select the optimal smoothing λ by k-fold cross-validation — the λ minimizing the held-out
-error from [`_smooth_lp_cv_errors`](@ref).
+error from `_smooth_lp_cv_errors`.
 """
 function cross_validate_lambda(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
                                lambda_grid::Vector{T}=T.(10.0 .^ (-4:0.5:2)),

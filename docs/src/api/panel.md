@@ -2,215 +2,58 @@
 
 Panel VAR, panel regression (FE/RE/FD/Between/CRE/AB/BB + IV + discrete choice), difference-in-differences, panel unit root and cointegration tests, and panel data utilities. See [Panel VAR](@ref pvar_page), [Panel Regression](@ref panel_reg_page), [Difference-in-Differences](@ref did_page), [Event Study LP](@ref event_study_page), and [Panel Tests](@ref tests_panel_page) for theory and examples.
 
----
+## Exported Public API
 
-## Panel VAR Types
-
-```@docs
-PVARModel
-PVARStability
-PVARTestResult
-```
-
----
-
-## Panel Regression Types
-
-```@docs
-PanelRegModel
-PanelIVModel
-PanelLogitModel
-PanelProbitModel
-QuantileFactorPanelModel
-```
-
----
-
-## Panel Test Result Types
-
-```@docs
-PanelTestResult
-PanelUnitRootSummary
-```
-
-### Panel Display
-
-```@docs
-report(::PanelRegModel)
-report(::PanelIVModel)
-report(::PanelLogitModel)
-report(::PanelProbitModel)
-report(::PanelTestResult)
-report(::QuantileFactorPanelModel)
-```
-
----
-
-## Difference-in-Differences Types
-
-```@docs
-DIDResult
-EventStudyLP
-BaconDecomposition
-PretrendTestResult
-NegativeWeightResult
-HonestDiDResult
-```
-
----
-
-## LP-DiD Types
-
-```@docs
-LPDiDResult
-```
-
----
-
-## Panel VAR
-
-### Estimation
-
-```@docs
-estimate_pvar
-estimate_pvar_feols
-```
-
-### Structural Analysis
-
-```@docs
-pvar_oirf
-pvar_girf
-pvar_fevd
-pvar_stability
-pvar_irf(::PVARModel{T}, ::Int) where {T}
-pvar_fevd_result(::PVARModel{T}, ::Int) where {T}
-```
-
-### Bootstrap
-
-```@docs
-pvar_bootstrap_irf
-```
-
-### Specification Tests
-
-```@docs
-pvar_hansen_j
-pvar_mmsc
-pvar_lag_selection
-arellano_bond_ar_test
-```
-
----
-
-## Panel Regression
-
-### Panel Linear Models
-
-```@docs
-estimate_xtreg
-absorb_fe
-```
-
-### Panel Instrumental Variables
-
-```@docs
-estimate_xtiv
-```
-
-### Panel Discrete Choice
-
-```@docs
-estimate_xtlogit
-estimate_xtprobit
-```
-
-### Panel Quantile Factors
-
-```@docs
-estimate_xtqreg_factors
-```
-
-### Panel Specification Tests
-
-`hausman_test` and `breusch_pagan_test` are also defined for other model families — the pooled-ARDL Hausman test in [Multivariate Models API](@ref api_multivariate) and the cross-sectional heteroskedasticity test in [Cross-Sectional Models API](@ref api_cross_section). The panel methods are the ones documented here.
-
-```@docs
-hausman_test(::PanelRegModel{T}, ::PanelRegModel{T}) where {T}
-breusch_pagan_test(::PanelRegModel{T}) where {T}
-pesaran_cd_test
-wooldridge_ar_test
-modified_wald_test
-f_test_fe
-```
-
----
-
-## Difference-in-Differences
-
-### Estimation
-
-```@docs
-estimate_did
-estimate_event_study_lp
-estimate_lp_did
-```
-
-### Diagnostics
-
-```@docs
-bacon_decomposition
-pretrend_test
-negative_weight_check
-```
-
-### Sensitivity Analysis
-
-```@docs
-honest_did
-```
-
----
-
-## Panel Unit Root Tests
-
-```@docs
-llc_test
-ips_test
-breitung_panel_test
-fisher_panel_test
-hadri_test
-panic_test
-pesaran_cips_test
-moon_perron_test
-panel_unit_root_summary
-```
-
----
-
-## Panel Cointegration Tests
-
-```@docs
-pedroni_test
-kao_test
-westerlund_test
-fisher_johansen_test
-PedroniResult
-KaoResult
-WesterlundResult
-FisherJohansenResult
-```
-
----
-
-## Panel Data Utilities
-
-```@docs
-panel_lag
-panel_lead
-panel_diff
-add_panel_lag
-add_panel_lead
-add_panel_diff
+```@autodocs
+Modules = [MacroEconometricModels]
+Pages   = [
+    "src/multivariate/pvar/analysis.jl",
+    "src/multivariate/pvar/bootstrap.jl",
+    "src/multivariate/pvar/estimation.jl",
+    "src/multivariate/pvar/instruments.jl",
+    "src/multivariate/pvar/selection.jl",
+    "src/multivariate/pvar/transforms.jl",
+    "src/multivariate/pvar/types.jl",
+    "src/regression/causal/did/bjs.jl",
+    "src/regression/causal/did/callaway_santanna.jl",
+    "src/regression/causal/did/cluster.jl",
+    "src/regression/causal/did/diagnostics.jl",
+    "src/regression/causal/did/did_multiplegt.jl",
+    "src/regression/causal/did/estimation.jl",
+    "src/regression/causal/did/event_study.jl",
+    "src/regression/causal/did/honest_did.jl",
+    "src/regression/causal/did/lpdid.jl",
+    "src/regression/causal/did/sun_abraham.jl",
+    "src/regression/causal/did/twfe.jl",
+    "src/regression/causal/did/types.jl",
+    "src/regression/panel/covariance.jl",
+    "src/regression/panel/display.jl",
+    "src/regression/panel/estimation.jl",
+    "src/regression/panel/hdfe.jl",
+    "src/regression/panel/iv.jl",
+    "src/regression/panel/logit.jl",
+    "src/regression/panel/margins.jl",
+    "src/regression/panel/prais.jl",
+    "src/regression/panel/predict.jl",
+    "src/regression/panel/probit.jl",
+    "src/regression/panel/tests.jl",
+    "src/regression/panel/types.jl",
+    "src/teststat/panel/breitung_panel.jl",
+    "src/teststat/panel/dumitrescu_hurlin.jl",
+    "src/teststat/panel/fisher_johansen.jl",
+    "src/teststat/panel/fisher_panel.jl",
+    "src/teststat/panel/hadri.jl",
+    "src/teststat/panel/ips.jl",
+    "src/teststat/panel/kao.jl",
+    "src/teststat/panel/llc.jl",
+    "src/teststat/panel/moon_perron.jl",
+    "src/teststat/panel/panic.jl",
+    "src/teststat/panel/pedroni.jl",
+    "src/teststat/panel/pesaran_cips.jl",
+    "src/teststat/panel/pvar_ar_test.jl",
+    "src/teststat/panel/pvar_hansen_j.jl",
+    "src/teststat/panel/westerlund.jl",
+]
+Order   = [:module, :constant, :type, :function, :macro]
+Private = false
 ```

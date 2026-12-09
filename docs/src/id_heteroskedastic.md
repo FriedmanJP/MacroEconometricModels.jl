@@ -15,8 +15,8 @@ Random.seed!(42)
 fred = load_example(:fred_md)
 Y = to_matrix(apply_tcode(fred[:, ["INDPRO", "CPIAUCSL", "FEDFUNDS"]]))
 Y = Y[all.(isfinite, eachrow(Y)), :]
-Y = Y[end-119:end, :]
-model = estimate_var(Y, 2; varnames=["INDPRO", "CPIAUCSL", "FEDFUNDS"])
+Y = Y[end-79:end, :]
+model = estimate_var(Y, 1; varnames=["INDPRO", "CPIAUCSL", "FEDFUNDS"])
 ```
 
 ## Quick Start
@@ -24,7 +24,7 @@ model = estimate_var(Y, 2; varnames=["INDPRO", "CPIAUCSL", "FEDFUNDS"])
 **Recipe 1: Markov-switching identification**
 
 ```@example id_het
-ms = identify_markov_switching(model; n_regimes=2)
+ms = identify_markov_switching(model; n_regimes=2, n_starts=1, max_iter=25)
 report(ms)
 ```
 
@@ -33,7 +33,7 @@ report(ms)
 ```@example id_het
 # Industrial production growth, lagged one month, drives the variance regime
 s = Y[2:end, 1]
-st = identify_smooth_transition(model, s)
+st = identify_smooth_transition(model, s; max_iter=20, tol=1e-4)
 (gamma = round(st.gamma, digits=1),
  threshold = round(st.threshold, digits=5),
  converged = st.converged)
@@ -131,7 +131,7 @@ The EM algorithm iterates:
     The transition-matrix update uses ``\xi_{t,t-1|T}(i,j) = \xi_{t|T}(j) \cdot P_{ij} \cdot \xi_{t-1|t-1}(i) / \xi_{t|t-1}(j)`` rather than the naive product of marginal smoothed probabilities. This accounts for serial dependence in the regime assignments and produces unbiased transition-matrix estimates.
 
 ```@example id_het
-ms = identify_markov_switching(model; n_regimes=2)
+ms = identify_markov_switching(model; n_regimes=2, n_starts=1, max_iter=25)
 report(ms)
 ```
 
@@ -145,9 +145,8 @@ report(ms)
 plot_result(ms; view=:regimes)
 ```
 
-```@raw html
-<iframe src="../assets/plots/ms_regime_probs.html" width="100%" height="440" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Ms regime probs](assets/plots/ms_regime_probs.svg)
+![Ms regime probs (dark)](assets/plots/ms_regime_probs_dark.svg)
 
 The EM algorithm converges in 15 iterations to two persistent regimes: staying probabilities of ``0.838`` and ``0.915`` imply expected durations of about 6 and 12 months. Relative to regime 1, all three shock variances are *lower* in regime 2 --- ``\Lambda_2 = (0.05, 0.13, 0.647)`` --- so regime 1 is the turbulent state and regime 2 the calm one. Identification rests on those three numbers being distinct. The closest pair is ``0.05`` against ``0.13`` (a factor of about 2.6); the third ratio, ``0.647``, is farther from both, so that column is the most sharply identified. Persistent regimes with well-separated ratios strengthen identification; `ms.regime_probs` shows when each state prevailed.
 
@@ -213,7 +212,7 @@ where:
 The estimator alternates between two blocks: with ``B_0`` fixed it fits a GARCH(1,1) to each structural shock; with the conditional variances fixed it re-optimizes the ``n(n-1)/2`` Givens angles that generate ``B_0``. Since ``|\det Q| = 1``, only the weighted residual sum ``\sum_t \sum_j \varepsilon_{j,t}^2 / h_{j,t}`` varies in that second block.
 
 ```@example id_het
-garch = identify_garch(model)
+garch = identify_garch(model; max_iter=20, tol=1e-4)
 report(garch)
 ```
 
@@ -265,7 +264,7 @@ When ``G = 0`` the covariance equals ``B_0 B_0'``; when ``G = 1`` it equals ``B_
 
 ```@example id_het
 s = Y[2:end, 1]
-st = identify_smooth_transition(model, s)
+st = identify_smooth_transition(model, s; max_iter=20, tol=1e-4)
 report(st)
 ```
 
@@ -346,7 +345,7 @@ This workflow identifies the monetary VAR from its volatility regimes, checks th
 
 ```@example id_het
 # --- Step 1: Estimate the regimes and inspect the identifying ratios ---
-ms = identify_markov_switching(model; n_regimes=2)
+ms = identify_markov_switching(model; n_regimes=2, n_starts=1, max_iter=25)
 (converged = ms.converged,
  transition = round.(ms.transition_matrix, digits=3),
  lambda_2 = round.(ms.Lambda[2], digits=3))

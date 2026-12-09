@@ -5,9 +5,9 @@ on:
     branches:
       - main
     tags: ['*']
-    paths-ignore: ['docs/**', '**.md', '.claude/**']
+    paths-ignore: ['docs/**', '**.md', '.claude/**', '.agents/**']
   pull_request:
-    paths-ignore: ['docs/**', '**.md', '.claude/**']
+    paths-ignore: ['docs/**', '**.md', '.claude/**', '.agents/**']
   schedule:
     - cron: '0 4 * * *'
   workflow_dispatch:
@@ -360,7 +360,7 @@ jobs:
             echo "::error::Forbidden proprietary MKL invocation found in src/, ext/, or test/ (#931)"
             exit 1
           fi
-          if git grep -n -E '(^|[^A-Za-z])GPL-3\.0-or-later' -- src/ ext/ test/ README.md CONTRIBUTING.md DATA_LICENSES.md THIRD_PARTY_LICENSES.md docs/src/index.md docs/src/citation.md; then
+          if git grep -n -E '(^|[^A-Za-z])GPL-3\.0-or-later' -- src/ ext/ test/ docs/ README.md CONTRIBUTING.md DATA_LICENSES.md THIRD_PARTY_LICENSES.md; then
             echo "::error::Stale GPL-3.0-or-later header found (package is GPL-3.0-only)"
             exit 1
           fi

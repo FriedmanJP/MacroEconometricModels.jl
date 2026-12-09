@@ -30,14 +30,14 @@ The examples run on a FRED-MD panel in the standard mixed-frequency layout: four
 **Recipe 1: Two-factor DFM with AR(1) idiosyncratic components**
 
 ```@example nc_dfm
-dfm = nowcast_dfm(Y, nM, nQ; r=2, p=1, idio=:ar1)
+dfm = estimate_nowcast_dfm(Y, nM, nQ; r=2, p=1, idio=:ar1)
 report(dfm)
 ```
 
 **Recipe 2: I.i.d. idiosyncratic components**
 
 ```@example nc_dfm
-dfm_iid = nowcast_dfm(Y, nM, nQ; r=2, p=1, idio=:iid)
+dfm_iid = estimate_nowcast_dfm(Y, nM, nQ; r=2, p=1, idio=:iid)
 report(dfm_iid)
 ```
 
@@ -45,7 +45,7 @@ report(dfm_iid)
 
 ```@example nc_dfm
 blocks = [1 0; 1 0; 0 1; 0 1; 1 1]
-dfm_block = nowcast_dfm(Y, nM, nQ; r=1, p=1, blocks=blocks)
+dfm_block = estimate_nowcast_dfm(Y, nM, nQ; r=1, p=1, blocks=blocks)
 report(dfm_block)
 ```
 
@@ -67,7 +67,7 @@ forecast(dfm, 6; target_var=N)
 ```@example nc_dfm
 ts = TimeSeriesData(Y; varnames=["INDPRO", "UNRATE", "CPI", "M2", "FEDFUNDS"],
                     frequency=Monthly)
-report(nowcast_dfm(ts, nM, nQ; r=2, p=1))
+report(estimate_nowcast_dfm(ts, nM, nQ; r=2, p=1))
 ```
 
 ---
@@ -141,13 +141,12 @@ where:
 - ``\ell^{(k-1)}`` is the log-likelihood evaluated at iteration ``k-1``
 - ``\text{thresh}`` is the relative convergence tolerance (keyword argument `thresh`, defaulting to ``10^{-4}``)
 
-
 !!! warning "`n_iter == max_iter` means the run did not converge"
     `n_iter` records the iteration the loop exited on. A converging run exits early, so `n_iter < max_iter`; a run that exhausts its budget reports `n_iter == max_iter` and returns whatever parameters it had reached. Compare the two before using the estimates.
 
 ```@example nc_dfm
-loose = nowcast_dfm(Y, nM, nQ; r=2, p=1, max_iter=100, thresh=1e-4)
-tight = nowcast_dfm(Y, nM, nQ; r=2, p=1, max_iter=200, thresh=1e-6)
+loose = estimate_nowcast_dfm(Y, nM, nQ; r=2, p=1, max_iter=100, tol=1e-4)
+tight = estimate_nowcast_dfm(Y, nM, nQ; r=2, p=1, max_iter=200, tol=1e-6)
 (loose = (iter=loose.n_iter, loglik=round(loose.loglik, digits=2)),
  tight = (iter=tight.n_iter, loglik=round(tight.loglik, digits=2)))
 ```
@@ -167,7 +166,7 @@ blocks = [1 0;    # INDPRO   → real
           0 1;    # CPI      → nominal
           0 1;    # M2       → nominal
           1 1]    # FEDFUNDS → both
-dfm_block = nowcast_dfm(Y, nM, nQ; r=1, p=1, blocks=blocks)
+dfm_block = estimate_nowcast_dfm(Y, nM, nQ; r=1, p=1, blocks=blocks)
 (blocks=size(dfm_block.blocks, 2), factors_per_block=dfm_block.r,
  iter=dfm_block.n_iter, loglik=round(dfm_block.loglik, digits=2))
 ```
@@ -252,7 +251,7 @@ Y_bal[end, 1:3] .= NaN          # three indicators not yet released
 
 ts_ragged = TimeSeriesData(Y_bal; varnames=["INDPRO", "UNRATE", "CPI", "M2", "FEDFUNDS"],
                            frequency=Monthly)
-ts_filled = balance_panel(ts_ragged; r=2, p=1)
+ts_filled = balance_series(ts_ragged; r=2, p=1)
 (missing_before=count(isnan, ts_ragged.data), missing_after=count(isnan, ts_filled.data),
  filled=round.(ts_filled.data[end, 1:3], digits=4))
 ```
@@ -271,7 +270,7 @@ The three unreleased values are reconstructed from the factors that the two rema
 
 ```@example nc_dfm
 # === Step 1: Estimate the DFM ===
-dfm = nowcast_dfm(Y, nM, nQ; r=2, p=1, idio=:ar1, max_iter=100, thresh=1e-4)
+dfm = estimate_nowcast_dfm(Y, nM, nQ; r=2, p=1, idio=:ar1, max_iter=100, tol=1e-4)
 report(dfm)
 ```
 
@@ -290,7 +289,7 @@ forecast(dfm, 6; target_var=N)
 # === Step 4: Attribute a revision to the three latest monthly releases ===
 X_old = copy(Y)
 X_old[end, 1:3] .= NaN          # vintage before INDPRO, UNRATE and CPI were published
-news = nowcast_news(Y, X_old, dfm, T_obs; target_var=N)
+news = nowcast_news(dfm, X_old, Y, T_obs; target_var=N)
 report(news)
 ```
 

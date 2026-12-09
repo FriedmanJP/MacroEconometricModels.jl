@@ -36,7 +36,7 @@ pd = xtset(_df, :id, :time)
 dep_vars = ["rgdpna", "emp", "hc"]
 
 # Arellano-Bond two-step GMM; collapse the instruments because N is only 38
-model = estimate_pvar(pd, 1; dependent_vars=dep_vars, steps=:twostep,
+model = estimate_pvar(pd, 1; dependent_vars=dep_vars, steps=:two_step,
                       collapse=true, max_lag_endo=6)
 report(model)
 ```
@@ -46,7 +46,7 @@ report(model)
 ```@example pvar
 # System GMM adds level equations instrumented by lagged differences
 model_sys = estimate_pvar(pd, 1; dependent_vars=dep_vars, system_instruments=true,
-                          steps=:twostep, collapse=true, max_lag_endo=6)
+                          steps=:two_step, collapse=true, max_lag_endo=6)
 report(model_sys)
 ```
 
@@ -62,13 +62,13 @@ report(model_fe)
 
 ```@example pvar
 # Hansen J-test for overidentifying restrictions
-j = pvar_hansen_j(model)
+j = test_hansen_j(model)
 report(j)
 ```
 
 ```@example pvar
 # Andrews-Lu MMSC across candidate lag orders
-sel = pvar_lag_selection(pd, 4; dependent_vars=dep_vars,
+sel = select_pvar_lags(pd, 4; dependent_vars=dep_vars,
                          collapse=true, max_lag_endo=6)
 (best_bic = sel.best_bic, best_aic = sel.best_aic, best_hqic = sel.best_hqic)
 ```
@@ -77,20 +77,19 @@ sel = pvar_lag_selection(pd, 4; dependent_vars=dep_vars,
 
 ```@example pvar
 # Orthogonalized IRFs and FEVD
-irfs = pvar_oirf(model, 10)
-decomp = pvar_fevd(model, 10)
+irfs = irf(model, 10)
+decomp = fevd(model, 10)
 
 # Impact matrix: rows are responses, columns are shocks
-round.(irfs[1, :, :], digits=4)
+round.(irfs.values[1, :, :], digits=4)
 ```
 
 ```julia
 plot_result(model; view=:oirf, H=10)
 ```
 
-```@raw html
-<iframe src="../assets/plots/pvar_irf.html" style="width:100%;height:420px;border:1px solid #eee;border-radius:8px;" loading="lazy"></iframe>
-```
+![Pvar irf](assets/plots/pvar_irf.svg)
+![Pvar irf (dark)](assets/plots/pvar_irf_dark.svg)
 
 ---
 
@@ -190,12 +189,12 @@ Lagged **levels** ``\mathbf{y}_{i,t-2}, \mathbf{y}_{i,t-3}, \ldots`` serve as in
 
 ```@example pvar
 # One-step GMM (heteroskedasticity-robust SEs)
-m1 = estimate_pvar(pd, 1; dependent_vars=dep_vars, steps=:onestep,
+m1 = estimate_pvar(pd, 1; dependent_vars=dep_vars, steps=:one_step,
                    collapse=true, max_lag_endo=6)
 
 # Forward orthogonal deviations (Arellano & Bover 1995)
 m3 = estimate_pvar(pd, 1; dependent_vars=dep_vars, transformation=:fod,
-                   steps=:twostep, collapse=true, max_lag_endo=6)
+                   steps=:two_step, collapse=true, max_lag_endo=6)
 
 (onestep = round(m1.Phi[1, 1], digits=4),
  twostep = round(model.Phi[1, 1], digits=4),
@@ -218,7 +217,7 @@ where:
 
 ```@example pvar
 m_sys = estimate_pvar(pd, 1; dependent_vars=dep_vars, system_instruments=true,
-                      steps=:twostep, collapse=true, max_lag_endo=6)
+                      steps=:two_step, collapse=true, max_lag_endo=6)
 report(m_sys)
 ```
 
@@ -297,7 +296,7 @@ When the number of instruments is large relative to ``N``, standard errors becom
 ```@example pvar
 # The moment count does not depend on `steps`, so compare with the cheap one-step fit
 counts = map(kw -> estimate_pvar(pd, 1; dependent_vars=dep_vars,
-                                 steps=:onestep, kw...).n_instruments,
+                                 steps=:one_step, kw...).n_instruments,
              [NamedTuple(),                            # defaults: every available lag
               (min_lag_endo=2, max_lag_endo=4),        # shallow lag window
               (collapse=true,),                        # one column per lag distance
@@ -337,7 +336,7 @@ where:
 `pvar_oirf` returns an ``(H+1) \times m \times m`` array indexed as `[horizon, response, shock]`:
 
 ```@example pvar
-irfs = pvar_oirf(model, 10)
+irfs = irf(model, 10).values
 round.(irfs[1, :, :], digits=4)     # impact matrix (h = 0)
 ```
 
@@ -360,7 +359,7 @@ where:
 - ``\sigma_{jj} = \Sigma[j,j]`` is the variance of the ``j``-th variable
 
 ```@example pvar
-girfs = pvar_girf(model, 10)
+girfs = irf(model, 10; method=:girf).values
 round.(girfs[1, :, :], digits=4)
 ```
 
@@ -381,8 +380,8 @@ where:
 Each row sums to 1 (100% of forecast error variance accounted for).
 
 ```@example pvar
-decomp = pvar_fevd(model, 10)
-round.(decomp[11, :, :], digits=4)   # horizon 10
+decomp = fevd(model, 10)
+round.(decomp.proportions[end, :, :], digits=4)   # horizon 10
 ```
 
 At a ten-year horizon GDP growth is 98.2% own-shock, human-capital growth 97.8% own-shock, and employment growth splits 51.8/48.1 between GDP shocks and its own. The employment row is the substantive result: half of the unpredictable variation in employment growth is attributable to output shocks, consistent with employment responding to demand rather than driving it. Because the responses die out so fast, the decomposition at ``h = 10`` is nearly identical to the one at ``h = 1``.
@@ -392,7 +391,7 @@ At a ten-year horizon GDP growth is 98.2% own-shock, human-capital growth 97.8% 
 The system is stable if all eigenvalues of the companion matrix lie inside the unit circle:
 
 ```@example pvar
-stab = pvar_stability(model)
+stab = check_stability(model)
 report(stab)
 ```
 
@@ -402,9 +401,8 @@ All three moduli — 0.2651, 0.2651, and 0.1585 — sit well inside the unit cir
 plot_result(model; view=:stability)
 ```
 
-```@raw html
-<iframe src="../assets/plots/pvar_stability.html" style="width:100%;height:420px;border:1px solid #eee;border-radius:8px;" loading="lazy"></iframe>
-```
+![Pvar stability](assets/plots/pvar_stability.svg)
+![Pvar stability (dark)](assets/plots/pvar_stability_dark.svg)
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -428,15 +426,15 @@ Group-level block bootstrap preserves the within-group time structure. For each 
 ```@example pvar
 Random.seed!(7)
 # n_draws=200 is fast for FE-OLS; use 500+ for publication
-boot = pvar_bootstrap_irf(model_fe, 10;
-    irf_type=:oirf,   # or :girf
-    n_draws=200,
-    ci=0.90
+boot = irf(model_fe, 10; ci_method=:bootstrap,
+    method=:oirf,       # or :girf
+    n_boot=100,
+    conf_level=0.90
 )
 
-(impact = round(boot.irf[1, 1, 1], digits=4),
- lower  = round(boot.lower[1, 1, 1], digits=4),
- upper  = round(boot.upper[1, 1, 1], digits=4))
+(impact = round(boot.values[1, 1, 1], digits=4),
+ lower  = round(boot.ci_lower[1, 1, 1], digits=4),
+ upper  = round(boot.ci_upper[1, 1, 1], digits=4))
 ```
 
 The own-impact response of GDP growth is 0.0308 with a 90% interval of ``[0.0281, 0.0338]``, comfortably away from zero and closely matching the 0.0314 the GMM fit reports. Because groups rather than observations are resampled, the interval accounts for arbitrary serial correlation within a country while treating countries as exchangeable. The percentile interval is not bias-corrected, so at horizons where the response is near zero the point estimate can fall outside the band — at ``h = 2`` the point estimate rounds to 0.0000 against an interval of ``[-0.0007, 0.0012]``, which is a statement about bootstrap skewness rather than about the data.
@@ -481,7 +479,7 @@ where:
 - ``c`` is the number of instruments and ``b`` is the number of estimated parameters
 
 ```@example pvar
-j = pvar_hansen_j(model)
+j = test_hansen_j(model)
 report(j)
 ```
 
@@ -516,7 +514,7 @@ where:
 Lower values are preferred. Unlike an ordinary information criterion these penalize *overidentification* rather than parameter count, so a specification with more valid instruments scores better at equal fit:
 
 ```@example pvar
-mmsc = pvar_mmsc(model)
+mmsc = select_gmm_mmsc(model)
 (bic = round(mmsc.bic, digits=3), aic = round(mmsc.aic, digits=3),
  hqic = round(mmsc.hqic, digits=3))
 ```
@@ -530,7 +528,7 @@ All three criteria are strongly negative because the overidentification term ``(
 The `pvar_lag_selection` function estimates a PVAR at each candidate lag order, computes the MMSC criteria for each, and reports the minimizing lag. Any keyword accepted by `estimate_pvar` is forwarded, so the instrument controls must be repeated here to keep the comparison meaningful:
 
 ```@example pvar
-sel = pvar_lag_selection(pd, 4; dependent_vars=dep_vars,
+sel = select_pvar_lags(pd, 4; dependent_vars=dep_vars,
                          collapse=true, max_lag_endo=6)
 sel.table
 ```
@@ -549,43 +547,43 @@ The returned named tuple carries `table` (the formatted comparison), `best_bic`,
 
 ```@example pvar
 # Lag selection across candidate orders
-sel = pvar_lag_selection(pd, 3; dependent_vars=dep_vars,
+sel = select_pvar_lags(pd, 3; dependent_vars=dep_vars,
                          collapse=true, max_lag_endo=6)
 sel.table
 ```
 
 ```@example pvar
 # Estimate at the selected lag via two-step FD-GMM
-model = estimate_pvar(pd, sel.best_bic; dependent_vars=dep_vars, steps=:twostep,
+model = estimate_pvar(pd, sel.best_bic; dependent_vars=dep_vars, steps=:two_step,
                       collapse=true, max_lag_endo=6)
 report(model)
 ```
 
 ```@example pvar
 # Instrument validity
-j = pvar_hansen_j(model)
+j = test_hansen_j(model)
 report(j)
 ```
 
 ```@example pvar
 # Stationarity of the estimated system
-stab = pvar_stability(model)
+stab = check_stability(model)
 report(stab)
 ```
 
 ```@example pvar
 # Structural analysis
-irfs = pvar_oirf(model, 10)
-decomp = pvar_fevd(model, 10)
-round.(decomp[11, :, :], digits=4)
+irfs = irf(model, 10).values
+decomp = fevd(model, 10)
+round.(decomp.proportions[end, :, :], digits=4)
 ```
 
 ```@example pvar
 # Bootstrap confidence intervals (FE-OLS: no instruments to re-build per draw)
 Random.seed!(7)
-boot = pvar_bootstrap_irf(model_fe, 10; n_draws=200, ci=0.90)
-(impact = round(boot.irf[1, 1, 1], digits=4),
- ci = (round(boot.lower[1, 1, 1], digits=4), round(boot.upper[1, 1, 1], digits=4)))
+boot = irf(model_fe, 10; ci_method=:bootstrap, n_boot=100, conf_level=0.90)
+(impact = round(boot.values[1, 1, 1], digits=4),
+ ci = (round(boot.ci_lower[1, 1, 1], digits=4), round(boot.ci_upper[1, 1, 1], digits=4)))
 ```
 
 ```@example pvar

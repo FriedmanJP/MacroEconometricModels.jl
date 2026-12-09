@@ -14,7 +14,7 @@ estimation, automatic model selection, outlier detection, X-11 moving-average
 filtering, and SEATS canonical ARIMA model-based decomposition.
 
 # See Also
-[`filter_x13`](@ref), [`X13FilterResult`](@ref)
+[`filter_x13`](@ref MacroEconometricModels.filter_x13), [`X13FilterResult`](@ref MacroEconometricModels.X13FilterResult)
 """
 module X13
 

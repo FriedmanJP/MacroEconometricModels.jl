@@ -161,7 +161,7 @@ prob_2 = RationalInattentionProblem(
     shock_names=["Demand", "Supply"],
 )
 sol_2 = solve_ri_kalman(prob_2)
-ss_2 = to_statespace(sol_2; observables=:actions)
+ss_2 = to_state_space(sol_2; observables=:actions)
 ssk_2 = steady_state_kalman(ss_2)
 sim_2 = simulate(sol_2, 200; burn=50, rng=rng_ri)
 (obs_dim=size(ss_2.Z), eigs=abs.(ssk_2.closed_loop_eigs),
@@ -200,7 +200,7 @@ From either low initial uncertainty (`0.2 * sol_ss.Sigma_prior`) or elevated pos
 ```@example ri
 prob_dyn = RationalInattentionProblem(A_2, B_2, H_2; omega=0.45)
 sol_dyn_ss = solve_ri_kalman(prob_dyn)
-dyn = solve_ri_transition(prob_dyn, 4.0 * sol_dyn_ss.Sigma_prior; T_path=80, tol=1e-9)
+dyn = solve_ri_transition(prob_dyn, 4.0 * sol_dyn_ss.Sigma_prior; n_periods=80, tol=1e-9)
 (converged=dyn.converged,
  cap_t1=dyn.capacity_bits_path[1],
  cap_end=dyn.capacity_bits_path[end],
@@ -263,7 +263,7 @@ noise_cg = randn(rng_ri, T_cg)
 f_now_cg = sim_est.beliefs[1:T_cg, 1]
 f_lag_cg = vcat(0.0, f_now_cg[1:end-1])
 realized_cg = f_now_cg .+ beta_theory .* (f_now_cg .- f_lag_cg) .+ 0.3 .* noise_cg
-cg_res = coibion_gorodnichenko_test(realized_cg, f_now_cg, f_lag_cg)
+cg_res = test_coibion_gorodnichenko(realized_cg, f_now_cg, f_lag_cg)
 (beta_theory=beta_theory, beta_hat=cg_res.beta_cg,
  implied_gain=cg_res.implied_gain, implied_cap=cg_res.implied_capacity)
 ```
@@ -351,7 +351,7 @@ When all alternatives are ex-ante symmetric under a uniform prior, $P(j) = 1/M$ 
 ```@example ri
 U_bb = [1.0 0.0; 0.0 1.0]
 mu_bb = [0.5, 0.5]
-diag_bb = ri_iia_diagnostic(U_bb, mu_bb, [0.0, 1.0]; omega=0.25, units=:nats)
+diag_bb = test_ri_iia(U_bb, mu_bb, [0.0, 1.0]; omega=0.25, units=:nats)
 (p_base=diag_bb.base_solution.uncond_probs,
  p_exp=diag_bb.expanded_solution.uncond_probs,
  odds_shift_car_red=diag_bb.uncond_odds_ratio_shift[1, 2],
@@ -418,7 +418,7 @@ sol_full = solve_ri_kalman(prob_full)
 prob_full_om = RationalInattentionProblem(
     prob_full.A, prob_full.B, prob_full.H; omega=sol_full.omega,
 )
-dyn_full = solve_ri_transition(prob_full_om, 0.25 * sol_full.Sigma_prior; T_path=90)
+dyn_full = solve_ri_transition(prob_full_om, 0.25 * sol_full.Sigma_prior; n_periods=90)
 
 # 3. Simulate data, recover capacity by MLE, and evaluate implied CG slope
 sim_full = simulate(sol_full, 200; burn=50, rng=rng_ri)

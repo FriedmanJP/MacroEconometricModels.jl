@@ -8,7 +8,7 @@
     Presets
 
 Modular library of canonical macroeconomic model archetypes built on the unified
-v2.0 [`Economy`](@ref) / [`AbstractAgentBlock`](@ref) / [`EquationBlock`](@ref)
+v2.0 [`Economy`](@ref) / [`AbstractAgentBlock`](@ref MacroEconometricModels.AbstractAgentBlock) / [`EquationBlock`](@ref)
 architecture with shared aggregate blocks and unified parameter storage.
 
 # Available Archetypes

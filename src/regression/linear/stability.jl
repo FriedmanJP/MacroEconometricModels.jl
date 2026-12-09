@@ -15,7 +15,7 @@ Parameter-stability and influence diagnostics for a fitted `RegModel` (EV-32, #4
 - Observation-level influence statistics (`influence_stats` → `InfluenceStats`):
   leverage, internally/externally studentized residuals, DFFITS, Cook's D, DFBETAS.
 
-For the *unknown* break-date sup-Wald problem use [`andrews_test`](@ref)
+For the *unknown* break-date sup-Wald problem use [`test_andrews`](@ref)
 (Quandt–Andrews), which this module cross-links rather than duplicates.
 """
 
@@ -80,7 +80,7 @@ which under a stable model is i.i.d. `N(0, σ²)`. Returns a vector of length `n
 full-sample OLS SSR — the basis of the CUSUM-of-squares test.
 
 The running `(X'X)⁻¹` and coefficient vector are updated by rank-one Sherman–Morrison
-formulae, not recomputed each step. See [`cusum_test`](@ref), [`cusumsq_test`](@ref).
+formulae, not recomputed each step. See [`test_cusum`](@ref), [`test_cusumsq`](@ref).
 
 # References
 - Brown, R. L., Durbin, J. & Evans, J. M. (1975). *JRSS-B* 37(2), 149–192.
@@ -123,8 +123,8 @@ with `a = 0.948` (5%), `1.143` (1%), or `0.850` (10%) from Brown, Durbin & Evans
 (1975, p. 154). The bounds are a **pair of straight lines in `t`**, not a flat band;
 `W_t` wandering outside them signals coefficient instability (typically a slow drift).
 
-For the CUSUM-of-squares variant see [`cusumsq_test`](@ref); for the unknown-break
-sup-Wald test see [`andrews_test`](@ref).
+For the CUSUM-of-squares variant see [`test_cusumsq`](@ref); for the unknown-break
+sup-Wald test see [`test_andrews`](@ref).
 
 # References
 - Brown, R. L., Durbin, J. & Evans, J. M. (1975). *JRSS-B* 37(2), 149–192.
@@ -208,7 +208,7 @@ c₀ = s₀/√m + s₁/m + s₂/m^{3/2},   m = (n−k)/2 − 1,
 
 (the same approximation used by statsmodels' `RecursiveLS`; scalars from Edgerton &
 Wells 1994, Table 1). CUSUMSQ is sensitive to a *one-off* variance shift, complementing
-the drift-sensitive [`cusum_test`](@ref).
+the drift-sensitive [`test_cusum`](@ref).
 
 # References
 - Brown, R. L., Durbin, J. & Evans, J. M. (1975). *JRSS-B* 37(2), 149–192.
@@ -271,7 +271,7 @@ the preceding segment.
   `F = [(SSR_r − SSR₁)/n₂] / [SSR₁/(n₁ − k)] ~ F(n₂, n₁ − k)`,
   valid (and the only option) when a segment is too short to estimate `k` coefficients.
 
-For an *unknown* break date, use [`andrews_test`](@ref) (Quandt–Andrews sup-Wald),
+For an *unknown* break date, use [`test_andrews`](@ref) (Quandt–Andrews sup-Wald),
 which searches over candidate break points instead of testing a pre-specified one.
 
 # References
@@ -359,7 +359,7 @@ Per observation `i` (with residual `r_i`, `σ̂ = √(SSR/(n−k))`, and hat dia
 (the BKW size-adjusted cutoffs). A leverage-1 point is guarded so its denominators do
 not blow up; it is still flagged in `high_leverage`.
 
-For the *unknown* break-date sup-Wald test see [`andrews_test`](@ref).
+For the *unknown* break-date sup-Wald test see [`test_andrews`](@ref).
 
 # References
 - Belsley, D. A., Kuh, E. & Welsch, R. E. (1980). *Regression Diagnostics*. Wiley.

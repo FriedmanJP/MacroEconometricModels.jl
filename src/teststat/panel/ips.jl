@@ -9,7 +9,7 @@ Im-Pesaran-Shin (2003) `W_tbar` first-generation panel unit root test.
 
 Averages per-unit ADF t-statistics and standardizes them with the finite-sample
 moments tabulated in IPS (2003, Table 3). Assumes cross-sectional independence;
-route genuine cross-sectional dependence to [`pesaran_cips_test`](@ref).
+route genuine cross-sectional dependence to [`test_pesaran_cips`](@ref).
 
 References:
 - Im, K. S., Pesaran, M. H., & Shin, Y. (2003). Testing for unit roots in
@@ -116,7 +116,7 @@ values reject H0 (all panels have a unit root).
   the last tabulated lag)
 - `max_lags`, `criterion`: control `:auto` selection (default `:aic`)
 - `cs_demean`: subtract the cross-sectional mean at each `t` (crude CSD mitigation;
-  prefer [`pesaran_cips_test`](@ref) for genuine CSD)
+  prefer [`test_pesaran_cips`](@ref) for genuine CSD)
 
 # Example
 ```julia

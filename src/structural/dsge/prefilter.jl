@@ -459,7 +459,7 @@ on perfectly well-specified inputs.
 
 Returns `(slope, tstat, trending)` where `trending` is `true` when `|t|` on the slope
 exceeds `tstat_threshold`. This is a cheap guidance heuristic, **not** a unit-root test
-— use [`adf_test`](@ref) for inference.
+— use [`test_adf`](@ref) for inference.
 """
 function detect_trend(y::AbstractVector{<:Real}; tstat_threshold::Real=4.0)
     T_obs = length(y)

@@ -30,8 +30,8 @@ References:
 Fisher-type combination panel unit root test. `X` is `T×N`; a `PanelData` method
 is also provided.
 
-Runs a per-unit unit-root test (`base = :adf` → [`adf_test`](@ref); `:pp` →
-[`pp_test`](@ref)), collects the p-values `pᵢ`, and combines them:
+Runs a per-unit unit-root test (`base = :adf` → [`test_adf`](@ref); `:pp` →
+[`test_pp`](@ref)), collects the p-values `pᵢ`, and combines them:
 
 - Maddala-Wu `P = −2 Σ ln pᵢ ~ χ²(2N)` — **upper-tailed** (large ⇒ reject)
 - Choi inverse-normal `Z = N^{-1/2} Σ Φ⁻¹(pᵢ) ~ N(0,1)` — lower-tailed

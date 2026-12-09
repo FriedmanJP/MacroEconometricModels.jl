@@ -54,16 +54,15 @@ Exactly one eigenvalue lies inside the unit circle, so the saddle path is locall
 **Recipe 5: `to_spec` and a TFP impulse response**
 
 ```@example olg
-m_tfp = BlanchardOLG(; gamma=0.98, beta=0.96)
-spec = to_spec(m_tfp; rho_z=0.9, sigma_z=0.01)
-sol_tfp = solve(spec)
+econ_tfp = Presets.blanchard_olg(; gamma=0.98, beta=0.96, rho_z=0.9, sigma_z=0.01)
+sol_tfp = solve(econ_tfp)
 resp = irf(sol_tfp, 20)
 (determined = is_determined(sol_tfp),
- z_impact = round(resp.values[1, 5, 1], digits=4),
+ z_impact = round(resp.values[1, end, 1], digits=4),
  k_peak = round(maximum(resp.values[:, 1, 1]), digits=4))
 ```
 
-`to_spec` wraps the aggregates as a residual-only [`ModelSpec`](@ref) with endogenous ``(k, C, r, w, Z)`` and shock `eps_Z`. `solve` uses Gensys; the unique stable root matches `blanchard_solve`, and `irf` traces a transitory TFP shock through capital.
+`to_spec` wraps the aggregates as a residual-only [`Economy`](@ref) with endogenous ``(k, C, r, w, Z)`` and shock `eps_Z`. `solve` uses Gensys; the unique stable root matches `blanchard_solve`, and `irf` traces a transitory TFP shock through capital.
 
 **Recipe 6: Optional NK block on the same spec**
 
@@ -72,7 +71,7 @@ nk = blanchard_nk_spec(BlanchardOLG(; gamma=0.98); rho_z=0.9, sigma_z=0.01)
 sol_nk = solve(nk)
 resp_nk = irf(sol_nk, 12)
 (determined = is_determined(sol_nk),
- endog = nk.endog,
+ endog = sol_nk.spec.endog,
  pi_impact = round(resp_nk.values[1, 6, 1], digits=5))
 ```
 
@@ -254,7 +253,7 @@ where:
 - ``R_j`` is the gross return on savings: ``(1+r)/s_j`` under actuarially fair annuities, ``1+r`` otherwise
 - ``\underline{a}`` is the credit limit; households may borrow during life but cannot die in debt
 
-The household problem is solved by **backward induction over age** — one endogenous-grid sweep per age, from ``J`` down to 1. This is a *finite sweep*, not a fixed point: age ``J`` is known because assets are exhausted, and every earlier age follows from the next. The only fixed point in the model is the market-clearing interest rate. `solve(to_spec(lc))` dispatches to [`lifecycle_steady_state`](@ref) on the wrapped [`LifeCycleSystem`](@ref).
+The household problem is solved by **backward induction over age** — one endogenous-grid sweep per age, from ``J`` down to 1. This is a *finite sweep*, not a fixed point: age ``J`` is known because assets are exhausted, and every earlier age follows from the next. The only fixed point in the model is the market-clearing interest rate. `solve(to_spec(lc))` dispatches to [`lifecycle_steady_state`](@ref) on the wrapped `LifeCycleSystem`.
 
 !!! warning "Income processes must be in levels"
     [`rouwenhorst`](@ref) and [`tauchen`](@ref) return the productivity grid in **logs**, symmetric about zero, so its mean is zero rather than one. Passing one straight in would zero out aggregate efficiency labor and every factor price. Use [`lifecycle_income`](@ref), which exponentiates and normalizes to unit mean; the constructor rejects any process with non-positive states.
@@ -333,11 +332,11 @@ With actuarially fair annuities survivors earn ``R_j = (1+r)/s_j``, so ``\beta s
 ```@example olg
 surv = lifecycle_survival(65)                       # Gompertz-Makeham mortality
 common = (J=65, J_retire=45, survival=surv, income=lifecycle_income(0.95, 0.2, 3),
-          a_max=60.0, n_a=110, beta=0.97, sigma=2.0, replacement=0.4)
+          a_max=60.0, n_a=50, beta=0.97, sigma=2.0, replacement=0.4)
 hump = lifecycle_steady_state(LifeCycleOLG(; common..., annuities=false);
-                              r_bounds=(-0.01, 0.20), tol=1e-6)
+                              r_bounds=(-0.01, 0.20), tol=1e-4)
 flat = lifecycle_steady_state(LifeCycleOLG(; common..., annuities=true);
-                              r_bounds=(-0.01, 0.20), tol=1e-6)
+                              r_bounds=(-0.01, 0.20), tol=1e-4)
 (hump_peak_age = argmax(hump.consumption_profile),
  flat_peak_age = argmax(flat.consumption_profile),
  bequest_transfer = round(hump.transfer, digits=4))

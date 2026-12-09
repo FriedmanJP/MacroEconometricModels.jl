@@ -12,22 +12,29 @@ Random.seed!(42)
 **Recipe 1: Solve with Gensys and check determinacy**
 
 ```@example dsge_linear
-spec = @dsge begin
-    parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.9, σ = 0.01
-    endogenous: Y, C, K, A
-    exogenous: ε_A
+spec = @model LinearRBC begin
+    @parameters begin
+        β = 0.99
+        α = 0.36
+        δ = 0.025
+        ρ = 0.9
+        σ = 0.01
+    end
+    @variables Y, C, K, A
+    @shocks ε_A ~ Normal(0, σ)
 
-    Y[t] = A[t] * K[t-1]^α
-    C[t] + K[t] = Y[t] + (1 - δ) * K[t-1]
-    1 = β * (C[t] / C[t+1]) * (α * A[t+1] * K[t]^(α - 1) + 1 - δ)
-    A[t] = A[t-1]^ρ * exp(σ * ε_A[t])
+    @equations begin
+        :prod  => Y[t] = A[t] * K[t-1]^α
+        :res   => C[t] + K[t] = Y[t] + (1 - δ) * K[t-1]
+        :euler => 1 = β * 𝔼[(C[t] / C[t+1]) * (α * A[t+1] * K[t]^(α - 1) + 1 - δ)]
+        :tfp   => A[t] = A[t-1]^ρ * exp(ε_A[t])
+    end
 
-    steady_state = begin
-        A_ss = 1.0
-        K_ss = (α * β / (1 - β * (1 - δ)))^(1 / (1 - α))
-        Y_ss = K_ss^α
-        C_ss = Y_ss - δ * K_ss
-        [Y_ss, C_ss, K_ss, A_ss]
+    @steady_state begin
+        A = 1.0
+        K = (α * β / (1 - β * (1 - δ)))^(1 / (1 - α))
+        Y = K^α
+        C = Y - δ * K
     end
 end
 
@@ -48,13 +55,11 @@ plot_result(result)
 plot_result(decomp)
 ```
 
-```@raw html
-<iframe src="../assets/plots/dsge_irf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Dsge irf](assets/plots/dsge_irf.svg)
+![Dsge irf (dark)](assets/plots/dsge_irf_dark.svg)
 
-```@raw html
-<iframe src="../assets/plots/dsge_fevd.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Dsge fevd](assets/plots/dsge_fevd.svg)
+![Dsge fevd (dark)](assets/plots/dsge_fevd_dark.svg)
 
 **Recipe 3: Unconditional moments via the Lyapunov equation**
 
@@ -68,18 +73,27 @@ The numbers are standard deviations in **levels**, not percentages: 0.1071 for o
 **Recipe 4: Map the determinacy region of a policy parameter**
 
 ```@example dsge_linear
-nk = @dsge begin
-    parameters: β = 0.99, σ_c = 1.0, κ = 0.3, φ_π = 1.5, φ_y = 0.5,
-                ρ_d = 0.8, σ_d = 0.01
-    endogenous: y, π, R, d
-    exogenous: ε_d
+nk = @model LinearNK begin
+    @parameters begin
+        β = 0.99
+        σ_c = 1.0
+        κ = 0.3
+        φ_π = 1.5
+        φ_y = 0.5
+        ρ_d = 0.8
+        σ_d = 0.01
+    end
+    @variables y, π, R, d
+    @shocks ε_d ~ Normal(0, σ_d)
 
-    y[t] = y[t+1] - (1 / σ_c) * (R[t] - π[t+1]) + d[t]
-    R[t] = φ_π * π[t] + φ_y * y[t]
-    π[t] = β * π[t+1] + κ * y[t]
-    d[t] = ρ_d * d[t-1] + σ_d * ε_d[t]
+    @equations begin
+        :is   => y[t] = 𝔼[y[t+1]] - (1 / σ_c) * (R[t] - 𝔼[π[t+1]]) + d[t]
+        :tr   => R[t] = φ_π * π[t] + φ_y * y[t]
+        :nkpc => π[t] = β * 𝔼[π[t+1]] + κ * y[t]
+        :dem  => d[t] = ρ_d * d[t-1] + ε_d[t]
+    end
 end
-nk = compute_steady_state(nk)
+nk_ss = steady_state(nk)
 
 dm = determinacy_region(nk; params=:φ_π, grids=range(0.0, 3.0; length=31))
 report(dm)
@@ -192,16 +206,25 @@ The RBC model is determinate: a unique bounded rational-expectations solution ex
 When `is_determined(sol)` returns `false`, `eu` localises the failure: `[1, 0]` means a continuum of bounded solutions (sunspots), `[0, 0]` means none exists. Violating the Taylor principle in the New Keynesian model of Recipe 4 produces the first case:
 
 ```@example dsge_linear
-nk_weak = @dsge begin
-    parameters: β = 0.99, σ_c = 1.0, κ = 0.3, φ_π = 0.5, φ_y = 0.5,
-                ρ_d = 0.8, σ_d = 0.01
-    endogenous: y, π, R, d
-    exogenous: ε_d
+nk_weak = @model LinearNKWeak begin
+    @parameters begin
+        β = 0.99
+        σ_c = 1.0
+        κ = 0.3
+        φ_π = 0.5
+        φ_y = 0.5
+        ρ_d = 0.8
+        σ_d = 0.01
+    end
+    @variables y, π, R, d
+    @shocks ε_d ~ Normal(0, σ_d)
 
-    y[t] = y[t+1] - (1 / σ_c) * (R[t] - π[t+1]) + d[t]
-    R[t] = φ_π * π[t] + φ_y * y[t]
-    π[t] = β * π[t+1] + κ * y[t]
-    d[t] = ρ_d * d[t-1] + σ_d * ε_d[t]
+    @equations begin
+        :is   => y[t] = 𝔼[y[t+1]] - (1 / σ_c) * (R[t] - 𝔼[π[t+1]]) + d[t]
+        :tr   => R[t] = φ_π * π[t] + φ_y * y[t]
+        :nkpc => π[t] = β * 𝔼[π[t+1]] + κ * y[t]
+        :dem  => d[t] = ρ_d * d[t-1] + ε_d[t]
+    end
 end
 
 sol_weak = solve(nk_weak; method=:gensys)
@@ -378,18 +401,18 @@ Accessor functions:
 Some medium- and large-scale DSGE models (e.g., Smets & Wouters 2007) ship with **pre-linearized equations** where all variables represent log-deviations from a balanced growth path. The `linear` keyword skips the automatic linearization step and passes the equations directly to the solver:
 
 ```@example dsge_linear
-spec_lin = MacroEconometricModels.ModelSpec{Float64}(
-    [:y, :r], [:eps],
-    [:rho_p, :phi_p],
-    Dict(:rho_p => 0.8, :phi_p => 1.5),
-    [:(0 + 0), :(0 + 0)],
-    [
-        (yt, yl, yle, eps, th) -> yt[1] - th[:rho_p] * yl[1] - eps[1],
-        (yt, yl, yle, eps, th) -> yt[2] - th[:phi_p] * yt[1]
-    ],
-    0, Int[], Float64[], nothing;
-    linear=true
-)
+spec_lin = @model DirectLinear linear=true begin
+    @parameters begin
+        rho_p = 0.8
+        phi_p = 1.5
+    end
+    @variables y, r
+    @shocks eps ~ Normal(0, 1.0)
+    @equations begin
+        :ar => y[t] = rho_p * y[t-1] + eps[t]
+        :tr => r[t] = phi_p * y[t]
+    end
+end
 sol_lin = solve(spec_lin; method=:gensys)
 (determined = is_determined(sol_lin), G1 = sol_lin.G1,
  impact = sol_lin.impact, C_sol = sol_lin.C_sol)
@@ -468,10 +491,6 @@ result = irf(sol, 40)
 plot_result(result)
 ```
 
-```@raw html
-<iframe src="../assets/plots/dsge_irf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
-
 The return type is `ImpulseResponse{T}` with field `.values` (``H \times n \times n_\varepsilon``), `.variables` (variable names), and `.shocks` (shock names). The result is directly compatible with `plot_result()` for interactive D3.js visualization.
 
 The one-standard-deviation technology innovation raises output by 0.037 on impact against a consumption response of only 0.006: the household saves almost the entire windfall, and capital rises by 0.031. Ten periods later the ranking has inverted — capital has accumulated to 0.169, five times its impact response, while the direct technology impulse has decayed to 0.004 under ``\rho = 0.9``. Output remains elevated at 0.020 not because technology is still high but because the capital stock built during the boom is still being worked off, which is the RBC propagation mechanism in its purest form.
@@ -500,10 +519,6 @@ round.(decomp.proportions[:, 1, 40]; digits=4)   # share of each variable's vari
 
 ```julia
 plot_result(decomp)
-```
-
-```@raw html
-<iframe src="../assets/plots/dsge_fevd.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
 ```
 
 The return type is `FEVD{T}` with fields `.decomposition` (raw cumulative squared IRFs) and `.proportions` (normalized shares). Compatible with `plot_result()`.
@@ -589,10 +604,10 @@ where:
 - ``w_t \in \mathbb{R}^m`` are the structural shocks (`nshocks`),
 - ``(A, B, C, D)`` determine the exact impact response ``D``, horizon-``h`` response ``C A^{h-2} B``, and invertibility (poor man's invertibility when ``A - B D^{-1} C`` has eigenvalues strictly inside the unit circle for a square system).
 
-[`abcd_representation`](@ref) builds an [`ABCDSystem`](@ref) uniformly across [`DSGESolution`](@ref), first-order [`PerturbationSolution`](@ref), [`HADSGESolution`](@ref), and [`StateSpaceModel`](@ref), providing unified [`nstates`](@ref), [`nobservables`](@ref), [`is_square`](@ref), [`is_stable`](@ref), [`irf`](@ref), [`fevd`](@ref), [`analytical_moments`](@ref), and [`report`](@ref).
+[`to_abcd`](@ref) builds an [`ABCDSystem`](@ref) uniformly across [`DSGESolution`](@ref), first-order [`PerturbationSolution`](@ref), [`HADSGESolution`](@ref), and [`StateSpaceModel`](@ref), providing unified [`nstates`](@ref), [`nobservables`](@ref), [`is_square`](@ref), [`is_stable`](@ref), [`irf`](@ref), [`fevd`](@ref), [`analytical_moments`](@ref), and [`report`](@ref).
 
 ```@example dsge_linear
-sys = abcd_representation(sol, [:Y, :C]; reduction=:minimal)
+sys = to_abcd(sol, [:Y, :C]; reduction=:minimal)
 report(sys)
 (n_states = nstates(sys),
  n_obs = nobservables(sys),
@@ -600,10 +615,10 @@ report(sys)
  irf_agree = maximum(abs, irf(sys, 10).values[:, :, :] .- irf(sol, 10).values[:, 1:2, :]))
 ```
 
-To test whether a VAR in ``y_t`` recovers the underlying structural shocks ``w_t``, [`poor_mans_invertibility`](@ref) evaluates the Fernández-Villaverde, Rubio-Ramírez, Sargent & Watson (2007) condition ``\max_i |\lambda_i(A - B D^{-1} C)| < 1`` for square systems (and Komunjer & Ng 2011 Rosenbrock transmission zeros when ``k > m`` or ``D`` is rank-deficient). When invertibility fails, [`innovations_representation`](@ref) solves the discrete algebraic Riccati equation (`_solve_dare`) for the Wold fundamental innovations system ``(\hat A = A, K, C, \Sigma_u)``, which converts directly back to a fundamental [`ABCDSystem`](@ref) via [`to_abcd`](@ref).
+To test whether a VAR in ``y_t`` recovers the underlying structural shocks ``w_t``, [`check_invertibility`](@ref) evaluates the Fernández-Villaverde, Rubio-Ramírez, Sargent & Watson (2007) condition ``\max_i |\lambda_i(A - B D^{-1} C)| < 1`` for square systems (and Komunjer & Ng 2011 Rosenbrock transmission zeros when ``k > m`` or ``D`` is rank-deficient). When invertibility fails, [`innovations_representation`](@ref) solves the discrete algebraic Riccati equation (`_solve_dare`) for the Wold fundamental innovations system ``(\hat A = A, K, C, \Sigma_u)``, which converts directly back to a fundamental [`ABCDSystem`](@ref) via [`to_abcd`](@ref).
 
 ```@example dsge_linear
-inv_res = poor_mans_invertibility(sys)
+inv_res = check_invertibility(sys)
 report(inv_res)
 innov = innovations_representation(sys)
 report(innov)
@@ -671,14 +686,6 @@ m = analytical_moments(sol_g; lags=2)
 ```julia
 plot_result(result)
 plot_result(decomp)
-```
-
-```@raw html
-<iframe src="../assets/plots/dsge_irf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
-
-```@raw html
-<iframe src="../assets/plots/dsge_fevd.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
 ```
 
 The three solvers agree to ``1.2 \times 10^{-12}``, the model is determinate, and the single technology shock accounts for the entire forecast error variance of output at every horizon. The simulation, IRF, FEVD, and moment functions all operate on the common `DSGESolution` type returned by any solver, so switching solver never requires touching downstream code.

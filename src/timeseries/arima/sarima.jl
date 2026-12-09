@@ -534,10 +534,10 @@ Differencing orders are chosen first and held fixed while the ARMA orders are se
 the Hyndman & Khandakar (2008) convention, since information criteria are not comparable
 across different differencing orders.
 
-`D` is selected by the [`hegy_test`](@ref) seasonal unit-root test (`D = 1` when a
+`D` is selected by the [`test_hegy`](@ref) seasonal unit-root test (`D = 1` when a
 seasonal unit root cannot be rejected at 5%), which requires `s ∈ {4, 12}` and at least
 `3s + 5` observations; outside that range `D` defaults to `0` and should be supplied
-explicitly. `d` is then selected by [`kpss_test`](@ref) on the seasonally differenced
+explicitly. `d` is then selected by [`test_kpss`](@ref) on the seasonally differenced
 series (`d = 1` when level stationarity is rejected at 5%). Both are capped at 1.
 
 The ARMA order search runs with `method=:css` for speed — the Hyndman–Khandakar

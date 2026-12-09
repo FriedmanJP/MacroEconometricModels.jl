@@ -37,13 +37,13 @@ size(X_i1)
 **Recipe 2: First-generation battery on the I(1) panel**
 
 ```@example test_panel
-report(llc_test(X_i1; deterministic=:constant))
+report(test_llc(X_i1; trend=:constant))
 ```
 
 **Recipe 3: The same test on the I(0) panel**
 
 ```@example test_panel
-report(ips_test(X_i0; deterministic=:constant))
+report(test_ips(X_i0; trend=:constant))
 ```
 
 **Recipe 4: Cross-sectionally augmented test for dependent panels**
@@ -54,7 +54,7 @@ f_common = cumsum(randn(100))                    # one I(1) common factor
 loadings = 0.5 .+ randn(30)                      # unit-specific loadings
 X_csd = f_common * loadings' + randn(100, 30)    # I(1) common + I(0) idiosyncratic
 
-report(pesaran_cips_test(X_csd; lags=1, deterministic=:constant))
+report(test_pesaran_cips(X_csd; lags=1, trend=:constant))
 ```
 
 **Recipe 5: Panel cointegration on a `PanelData`**
@@ -73,7 +73,7 @@ for i in 1:20
 end
 pd_coint = xtset(DataFrame(id = ids, t = yrs, y = yv, x1 = xv), :id, :t)
 
-report(kao_test(pd_coint, :y, :x1))
+report(test_kao(pd_coint, :y, :x1))
 ```
 
 ---
@@ -109,7 +109,7 @@ t^*_\delta = \frac{t_\delta - N\,\tilde T\,\bar S_N\,\operatorname{se}(\hat\delt
 where ``(\mu^*_{\tilde T},\,\sigma^*_{\tilde T})`` are interpolated in ``\tilde T = T - \bar p - 1`` from LLC (2002, Table 2).
 
 ```@example test_panel
-report(llc_test(X_i0; deterministic=:constant))
+report(test_llc(X_i0; trend=:constant))
 ```
 
 On the stationary panel the adjusted statistic is ``-30.14``, far below the 1% critical value of ``-2.326``, and the unit-root null is rejected at any conventional level. Compare that with the ``-0.096`` and p-value of 0.462 returned for `X_i1` in Recipe 2: the pooled regression finds no mean reversion in the random walks. The average lag order reported in the specification block records how much augmentation the per-unit information criterion chose, which matters because ``\tilde T`` and hence the adjustment moments depend on it.
@@ -131,7 +131,7 @@ where:
 The moments are interpolated linearly in ``T`` for each unit's own ``(\text{deterministic}, \text{lag})`` pair, so the lag column matters: `:auto` selects each unit's lag by information criterion and caps it at 8, the last tabulated value.
 
 ```@example test_panel
-report(ips_test(X_i1; deterministic=:constant))
+report(test_ips(X_i1; trend=:constant))
 ```
 
 ``W_{\bar t} = 0.284`` with a p-value of 0.612 leaves the unit-root null intact for the random-walk panel, matching LLC. The ``\bar t`` of ``-1.464`` reported above it is the raw average of the 20 individual ADF statistics, and reading it against a Dickey-Fuller table would be a mistake: its null distribution is not the single-series one, which is exactly why the finite-sample standardization is needed. On `X_i0` the same test returns ``-29.11`` (Recipe 3) --- the heterogeneous-root formulation costs nothing in power when the roots are in fact common.
@@ -141,7 +141,7 @@ report(ips_test(X_i1; deterministic=:constant))
 Breitung's (2000) pooled ``\lambda`` statistic uses a variance-ratio construction --- forward orthogonal deviations of the differences and detrending of the levels --- that is **bias-free by design**, so no finite-sample moment table is needed and ``\lambda \sim N(0,1)`` under the null. The public name `breitung_panel_test` avoids a collision with the unrelated Breitung-Eickmeier factor break test on [Structural Breaks](@ref tests_breaks_page).
 
 ```@example test_panel
-report(breitung_panel_test(X_i1; deterministic=:constant))
+report(test_breitung(X_i1; trend=:constant))
 ```
 
 ``\lambda = -0.347`` with a p-value of 0.364 agrees with LLC and IPS. Breitung's `lags` keyword defaults to `0`, an AR(1) assumption; with `lags > 0` both ``\Delta y`` and the level are pre-filtered on ``\Delta y_{t-1}, \ldots, \Delta y_{t-p}`` to whiten residual serial correlation. Because the statistic needs no bias-adjustment table, it degrades more gracefully than LLC when ``T`` is small.
@@ -164,7 +164,7 @@ where:
 All four combinations --- Maddala-Wu ``P`` (upper-tailed), Choi inverse-normal ``Z`` (lower-tailed), Choi logit ``L^*`` (lower-tailed), and Choi modified ``P_m`` (upper-tailed) --- are always computed; `combine` selects which one becomes the primary `statistic` and `pvalue`. With ``N = 1`` the test reduces exactly to the single-series `adf_test` p-value.
 
 ```@example test_panel
-report(fisher_panel_test(X_i1; base=:adf, combine=:mw))
+report(test_fisher_panel(X_i1; base=:adf, combine=:mw))
 ```
 
 ``P = 39.32`` against a ``\chi^2(40)`` reference gives a p-value of 0.501, and all four combinations agree. Reading them together is the point: ``P`` and ``P_m`` are upper-tailed while ``Z`` and ``L^*`` are lower-tailed, so a panel with strong evidence against the unit root drives ``P`` and ``P_m`` up while pushing ``Z`` and ``L^*`` down. On `X_i0` the same call returns ``P = 871.08``, and every combination rejects.
@@ -186,7 +186,7 @@ where:
 Because the null is stationarity, the test is **right-tailed**: very positive ``Z`` rejects. `hetero=true` (the default) gives each unit its own ``\hat\sigma_i^2``.
 
 ```@example test_panel
-report(hadri_test(X_i1; deterministic=:constant))
+report(test_hadri(X_i1; trend=:constant))
 ```
 
 ``Z = 75.27`` with a p-value below 0.001 rejects stationarity for the random-walk panel --- the mirror image of the non-rejections that LLC, IPS, Breitung, and Fisher returned on the same data. On `X_i0` Hadri gives ``Z = -0.326`` with a p-value of 0.628 and stationarity survives, again mirroring the other four. That agreement in *opposite directions* is the sanity check to run: when Hadri and the unit-root family point the same way, the panel is telling an inconsistent story and the deterministic specification is usually the culprit.
@@ -214,7 +214,7 @@ report(hadri_test(X_i1; deterministic=:constant))
 When units share common shocks, the first-generation tests break down. The panel built in Recipe 4 makes the failure concrete: an I(1) common factor drives every unit, but each unit's *idiosyncratic* component is stationary. The first-generation tests see only the composite series and report a unit root everywhere:
 
 ```@example test_panel
-naive = ips_test(X_csd; deterministic=:constant)
+naive = test_ips(X_csd; trend=:constant)
 (statistic = round(naive.statistic, digits=3), pvalue = round(naive.pvalue, digits=4))
 ```
 
@@ -251,7 +251,7 @@ Under ``H_0`` --- all idiosyncratic components have unit roots --- the individua
     In simulation on panels satisfying ``H_0`` exactly (I(1) factor, I(1) idiosyncratic components) the pooled ``P_a`` rejects at the nominal 5% level in every replication. The uniformity of ``p_i`` that ``P_a`` assumes does not survive PCA on the levels of the panel, so the pooled statistic is not size-correct. The reliable outputs are `factor_adf_stats` and `factor_adf_pvalues`, which say whether the *common* component is I(1), and the per-unit `individual_stats`. Take the panel-level decision from `pesaran_cips_test`.
 
 ```@example test_panel
-report(panic_test(X_csd; r=1))
+report(test_panic(X_csd; r=1))
 ```
 
 The factor ADF statistic of ``-0.583`` with a p-value of 0.873 correctly identifies the common component as I(1), which is the question the first-generation tests could not separate out. That is the decomposition PANIC exists to deliver: the non-stationarity in `X_csd` lives entirely in the common factor, and any cointegration or VAR analysis should be conducted on the defactored data. When `r=:auto`, the number of factors comes from the Bai-Ng (2002) IC2 criterion via `ic_criteria`, with ``r_{\max} = \min(10, \min(T,N)-1)``.
@@ -305,7 +305,7 @@ where:
 The truncation at ``\pm 6.19`` (Pesaran 2007) keeps the average's moments finite when an individual regression produces an extreme t-value. The test is left-tailed.
 
 ```@example test_panel
-report(pesaran_cips_test(X_csd; lags=1, deterministic=:constant))
+report(test_pesaran_cips(X_csd; lags=1, trend=:constant))
 ```
 
 CIPS of ``-6.138`` sits well below the 1% critical value of ``-2.25``, so the null of a panel unit root is rejected --- the correct answer for a panel whose idiosyncratic components are stationary, and the exact opposite of what the naive IPS test concluded on the same data. Critical values come from the Pesaran (2007) tables, looked up at the nearest tabulated ``N \in \{10, 20, 30, 50, 100\}`` and ``T \in \{20, 30, 50, 70, 100\}``; with ``N = 30`` and ``T = 100`` no rounding is needed here. The `individual_cadf_stats` field stores the un-truncated t-statistics, which is where to look when one unit drives the average.
@@ -347,7 +347,7 @@ Both are ``N(0,1)`` under ``H_0`` and left-tailed. Each unit's long-run variance
     In simulation under ``H_0`` the ``t_b^*`` statistic rejects far more often than its nominal size, while ``t_a^*`` almost never rejects even under a strongly stationary alternative. A split verdict is therefore the norm rather than a signal of ambiguous evidence. Use Moon-Perron alongside `pesaran_cips_test` rather than on its own.
 
 ```@example test_panel
-report(moon_perron_test(X_csd; r=1))
+report(test_moon_perron(X_csd; r=1))
 ```
 
 ``t_a^* = 4.330`` fails to reject while ``t_b^* = -21.084`` rejects below 0.001, which is the split the warning above describes. On this panel the ``t_b^*`` verdict happens to match the truth and the CIPS result, but the disagreement carries no information about the strength of the evidence. `r` behaves exactly as in PANIC: an integer fixes the number of factors, `:auto` selects it with the Bai-Ng IC2 criterion, and the result records `n_factors`, `t_a_statistic`, `t_b_statistic`, `pvalue_a`, `pvalue_b`, `nobs`, and `n_units`.
@@ -395,7 +395,7 @@ Pedroni, Kao, and Westerlund take a `PanelData`, a response symbol, and one or m
     **panel-v is right-tailed**: a large *positive* value rejects no-cointegration. The other six Pedroni statistics, and every Kao and Westerlund statistic, are left-tailed. The `report` output labels each row's tail, and reconstructing a p-value by hand means `ccdf(Normal(), z)` for panel-v against `cdf(Normal(), z)` for the rest.
 
 ```@example test_panel
-report(pedroni_test(pd_coint, :y, :x1; trend = :constant))
+report(test_pedroni(pd_coint, :y, :x1; trend = :constant))
 ```
 
 Six of the seven statistics reject decisively --- panel-rho at ``-19.39``, panel-t at ``-16.71``, group-t at ``-18.31``, and panel-ADF at ``-83.98`` --- which is the correct verdict for a panel that is cointegrated by construction. The exception is panel-v at ``-0.60`` with a p-value of 0.726, and it is the exception precisely because it is right-tailed: a variance-ratio statistic has low power against this alternative in short panels, and Pedroni (2004) recommends the group-ADF and panel-ADF statistics for ``T`` below about 100. Reading panel-v as a failure to cointegrate would be the sign error the warning above guards against.
@@ -407,7 +407,7 @@ The `trend` keyword selects the deterministic case of the cointegrating regressi
 `kao_test` assumes a *homogeneous* cointegrating vector. It within-demeans each unit, fits a single pooled slope, and applies five Dickey-Fuller-type statistics to the pooled residuals. All five are ``N(0,1)`` and left-tailed.
 
 ```@example test_panel
-report(kao_test(pd_coint, :y, :x1))
+report(test_kao(pd_coint, :y, :x1))
 ```
 
 The pooled residual autoregressive coefficient ``\hat{\rho} = 0.342`` is far from unity, and all five statistics reject: ``\text{DF}_\rho = -51.05``, ``\text{DF}_t = -20.49``, and the ADF form at ``-8.70``. `DFrho` and `DFt` assume strict exogeneity of the regressors, while `DFrho_star`, `DFt_star`, and `ADF` add an endogeneity correction built from the long-run conditional variance ``\hat{\omega}_\nu^2``; the near-identity of the corrected and uncorrected values here says the regressor is in fact close to strictly exogenous, as the design intends. Kao is the right choice when theory implies one common cointegrating vector, and it is more powerful than Pedroni in that case --- but badly misleading when the vector varies by unit.
@@ -419,7 +419,7 @@ The pooled residual autoregressive coefficient ``\hat{\rho} = 0.342`` is far fro
 `westerlund_test` estimates a per-unit error-correction model for ``\Delta y`` and tests the error-correction coefficient. The two **group-mean** statistics `Gt` and `Ga` average per-unit quantities and have the alternative "at least one unit is cointegrated"; the two **panel** statistics `Pt` and `Pa` pool a common coefficient and have the alternative "the panel as a whole is cointegrated". All four are left-tailed.
 
 ```@example test_panel
-report(westerlund_test(pd_coint, :y, :x1; trend = :constant, lags = 1, leads = 0))
+report(test_westerlund(pd_coint, :y, :x1; trend = :constant, lags = 1, leads = 0))
 ```
 
 All four statistics reject: ``G_t = -13.47``, ``G_a = -26.42``, ``P_t = -12.88``, and ``P_a = -32.16``. Because the group-mean and panel statistics test different alternatives, agreement between them means the error-correction mechanism is present broadly rather than in a few units --- the informative case is `Gt` rejecting while `Pt` does not, which points to cointegration concentrated in a subset of the panel. `lags` and `leads` set the short-run dynamics of the ECM (defaults 1 and 0) and `lrwindow` the Bartlett window (default 2).
@@ -441,7 +441,7 @@ for i in 1:12
 end
 pd_fj = xtset(DataFrame(id = ids_fj, t = yrs_fj, a = av, b = bv), :id, :t)
 
-report(fisher_johansen_test(pd_fj, :a, :b; lags = 2))
+report(test_fisher_johansen(pd_fj, :a, :b; lags = 2))
 ```
 
 The combined trace statistic for ``r \leq 0`` is 209.99 with a p-value below 0.001, so no cointegration is rejected; at ``r \leq 1`` the statistic falls to 35.53 with a p-value of 0.061, which does not reject at 5%. The estimated `rank` field is therefore 1 --- the first rank hypothesis the combined trace test fails to reject --- which matches the design. The max-eigenvalue column tells the same story, as it should for a two-series system where the two sequences differ only in how they accumulate the eigenvalues. `lags` defaults to 2 and `deterministic` to `:constant`, both passed through to each per-unit Johansen test.
@@ -492,7 +492,7 @@ for i in 1:20
 end
 pd_dh = xtset(DataFrame(id = ids_dh, time = tt, y = y_dh, x = x_dh), :id, :time)
 
-report(dh_causality_test(pd_dh, :x, :y; p = 2))
+report(test_dh_causality(pd_dh, :x, :y; lags= 2))
 ```
 
 The average Wald statistic is ``\bar{W} = 6.88`` against a null expectation of ``\mathbb{E}[W_i] = 2\times33/31 = 2.13`` at ``p = 2`` and an effective sample of 38, so both standardizations reject at any level: ``\bar{Z} = 10.92`` and ``\tilde{Z} = 9.36``. All 20 units were retained and none skipped, which the specification block reports. ``\tilde{Z}`` is the statistic to quote for finite panels; it needs an effective sample ``T_i > 2p + 5`` per unit, because ``\operatorname{Var}[W_i]`` is undefined below that, and units failing the guard are dropped and counted in `n_skipped`. The call errors only when no unit qualifies.
@@ -500,7 +500,7 @@ The average Wald statistic is ``\bar{W} = 6.88`` against a null expectation of `
 Cross-sectional dependence invalidates the asymptotic normal p-values. Passing `bootstrap` resamples time blocks of the restricted-model residuals jointly across units --- preserving the dependence under the non-causality null --- and returns a robust p-value on ``\bar{Z}``:
 
 ```@example test_panel
-dh_boot = dh_causality_test(pd_dh, :x, :y; p = 2, bootstrap = 199, seed = 20240816)
+dh_boot = test_dh_causality(pd_dh, :x, :y; lags= 2, n_boot= 199, seed = 20240816)
 (Zbar = round(dh_boot.Zbar, digits=3),
  asymptotic_pvalue = round(dh_boot.Zbar_pvalue, digits=4),
  bootstrap_pvalue = round(dh_boot.bootstrap_pvalue, digits=4))
@@ -537,7 +537,7 @@ df_pv.country = repeat(1:100, inner = 20)
 df_pv.year = repeat(1:20, outer = 100)
 pd_pvar = xtset(df_pv, :country, :year)
 
-pvar = estimate_pvar(pd_pvar, 2; steps = :twostep, collapse = true, max_lag_endo = 5)
+pvar = estimate_pvar(pd_pvar, 2; steps = :two_step, collapse = true, max_lag_endo = 5)
 nothing # hide
 ```
 
@@ -558,7 +558,7 @@ where:
 The statistic is computed equation by equation and the reported value is the average across the ``m`` equations. Under ``H_0`` --- all moment conditions valid --- it is ``\chi^2(q-k)``; rejection points to invalid instruments or a misspecified model.
 
 ```@example test_panel
-report(pvar_hansen_j(pvar))
+report(test_hansen_j(pvar))
 ```
 
 ``J = 4.53`` on 6 degrees of freedom gives a p-value of 0.605, so the overidentifying restrictions survive: 12 instruments against 6 parameters per equation, and the extra six moment conditions are consistent with the data. Collapsing the instrument matrix and capping the lag depth at 5 is what keeps the count at 12. Without those two keywords the same panel generates 510 instruments for 100 units, `estimate_pvar` warns about instrument proliferation, and the J-statistic degenerates to exactly the number of groups with a p-value pinned near 1 --- a non-rejection that carries no information.
@@ -591,7 +591,7 @@ where:
 Lower values are preferred, and the three differ only in how heavily they charge for an extra moment condition.
 
 ```@example test_panel
-mmsc = pvar_mmsc(pvar)
+mmsc = select_gmm_mmsc(pvar)
 (bic = round(mmsc.bic, digits=2), aic = round(mmsc.aic, digits=2), hqic = round(mmsc.hqic, digits=2))
 ```
 
@@ -602,7 +602,7 @@ For the PVAR(2) the three criteria are ``-40.10``, ``-7.47``, and ``-20.75``. Th
 `pvar_lag_selection` estimates Panel VARs for ``p = 1, \ldots, p_{\max}`` and compares them on all three MMSC criteria. Keyword arguments are forwarded to every `estimate_pvar` call, so the instrument settings must be repeated here.
 
 ```@example test_panel
-sel = pvar_lag_selection(pd_pvar, 4; collapse = true, max_lag_endo = 5)
+sel = select_pvar_lags(pd_pvar, 4; collapse = true, max_lag_endo = 5)
 (best_bic = sel.best_bic, best_aic = sel.best_aic, best_hqic = sel.best_hqic)
 ```
 
@@ -622,26 +622,26 @@ lam_ce = 0.5 .+ randn(25)
 X_ce = f_ce * lam_ce' + randn(80, 25)
 
 # Step 2 --- what a first-generation test concludes
-first_gen = llc_test(X_ce; deterministic=:constant)
+first_gen = test_llc(X_ce; trend=:constant)
 (statistic = round(first_gen.statistic, digits=3), pvalue = round(first_gen.pvalue, digits=4))
 ```
 
 ```@example test_panel
 # Step 3 --- PANIC separates the common component from the idiosyncratic one
-panic_ce = panic_test(X_ce; r=1)
+panic_ce = test_panic(X_ce; r=1)
 (factor_adf = round(panic_ce.factor_adf_stats[1], digits=3),
  factor_pvalue = round(panic_ce.factor_adf_pvalues[1], digits=4))
 ```
 
 ```@example test_panel
 # Step 4 --- the cross-sectionally augmented test decides
-report(pesaran_cips_test(X_ce; lags=1, deterministic=:constant))
+report(test_pesaran_cips(X_ce; lags=1, trend=:constant))
 ```
 
 ```@example test_panel
 # Step 5 --- Panel VAR diagnostics on the GMM specification
-j_ce = pvar_hansen_j(pvar)
-mmsc_ce = pvar_mmsc(pvar)
+j_ce = test_hansen_j(pvar)
+mmsc_ce = select_gmm_mmsc(pvar)
 (hansen = (statistic = round(j_ce.statistic, digits=3), pvalue = round(j_ce.pvalue, digits=4), df = j_ce.df),
  mmsc = (bic = round(mmsc_ce.bic, digits=2), aic = round(mmsc_ce.aic, digits=2), hqic = round(mmsc_ce.hqic, digits=2)))
 ```

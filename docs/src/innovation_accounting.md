@@ -19,7 +19,7 @@ model = estimate_var(Y, 2; varnames=["INDPRO", "CPIAUCSL", "FEDFUNDS"])
 Identify an estimated VAR recursively (INDPRO → CPIAUCSL → FEDFUNDS) and trace the impulse responses with bootstrap confidence intervals:
 
 ```@example ia
-irfs = irf(model, 20; ci_type=:bootstrap, reps=50)
+irfs = irf(model, 20; ci_method=:bootstrap, n_boot=50)
 report(irfs)
 ```
 

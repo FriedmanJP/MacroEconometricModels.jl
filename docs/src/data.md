@@ -653,7 +653,7 @@ report(estimate_ar(d_uni, 2))
 Industrial production growth is close to an AR(1): the first lag loads at 0.3028 with a t-ratio above 8, the second at ``-0.0656`` is marginal, and the model accounts for 8.5% of the monthly variance. A unit root test on the same container confirms the transformation did its job.
 
 ```@example data
-report(adf_test(d_uni))
+report(test_adf(d_uni))
 ```
 
 The ADF statistic of ``-12.42`` on 795 observations rejects the unit root null far beyond the 1% critical value of ``-3.433``. Code 5 delivered a stationary series, which is exactly what the VAR in Recipe 3 requires.
@@ -680,9 +680,8 @@ gm2 = TimeSeriesData(to_matrix(fred)[337:588, :];   # 1987:01-2007:12
 plot_result(gm2[:, ["INDPRO", "UNRATE", "CPIAUCSL"]])
 ```
 
-```@raw html
-<iframe src="../assets/plots/data_timeseries.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Data timeseries](assets/plots/data_timeseries.svg)
+![Data timeseries (dark)](assets/plots/data_timeseries_dark.svg)
 
 The `:corr` view replaces the panels with a Pearson correlation heatmap on a symmetric ``[-1, 1]`` diverging scale, capped at twelve variables. It answers the question that precedes every VAR ordering decision: which of these series actually move together once they are stationary?
 
@@ -691,9 +690,8 @@ cvars = ["INDPRO", "CPIAUCSL", "FEDFUNDS", "UNRATE", "M2SL", "GS10", "PAYEMS", "
 plot_result(fix(apply_tcode(gm2[:, cvars])); view=:corr)
 ```
 
-```@raw html
-<iframe src="../assets/plots/data_timeseries_corr.html" width="100%" height="480" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Data timeseries corr](assets/plots/data_timeseries_corr.svg)
+![Data timeseries corr (dark)](assets/plots/data_timeseries_corr_dark.svg)
 
 A `PanelData` draws one panel per variable with a line per group, capped at ten groups by default.
 
@@ -701,9 +699,8 @@ A `PanelData` draws one panel per variable with a line per group, capped at ten 
 plot_result(pwt; vars=["rgdpna", "pop", "emp", "hc"])
 ```
 
-```@raw html
-<iframe src="../assets/plots/data_panel.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Data panel](assets/plots/data_panel.svg)
+![Data panel (dark)](assets/plots/data_panel_dark.svg)
 
 The remaining views --- quantile fans, spaghetti plots with highlighted units, small-multiple grids, scatters with within- or between-group demeaning, and binscatters --- are catalogued with examples on the [Plotting](@ref plotting_page) page.
 
@@ -812,7 +809,7 @@ typeof(loaded["var"])
 A bootstrap IRF carries its own `ReproManifest`. Pass `seed=N` so `reproduce` can re-run after reload; the source VAR is an argument because the IRF does not store it.
 
 ```@example data
-ir = irf(model, 12; ci_type=:bootstrap, reps=50, seed=20260802)
+ir = irf(model, 12; ci_method=:bootstrap, n_boot=50, seed=20260802)
 ir_path = joinpath(mktempdir(), "irf.jld2")
 save_model(ir, ir_path)
 reproduce(load_model(ir_path), model)
@@ -821,24 +818,31 @@ reproduce(load_model(ir_path), model)
 The same path persists a solved DSGE. `irf` on the reloaded solution matches the original because residuals recompile from the stored `NamedEquation.expr`:
 
 ```@example data
-rbc_spec = @dsge begin
-    parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.9, σ = 0.01
-    endogenous: Y, C, K, A
-    exogenous: ε_A
-    Y[t] = A[t] * K[t-1]^α
-    C[t] + K[t] = Y[t] + (1 - δ) * K[t-1]
-    1 = β * (C[t] / C[t+1]) * (α * A[t+1] * K[t]^(α - 1) + 1 - δ)
-    A[t] = A[t-1]^ρ * exp(σ * ε_A[t])
-    steady_state = begin
-        A_ss = 1.0
-        K_ss = (α * β / (1 - β * (1 - δ)))^(1 / (1 - α))
-        Y_ss = K_ss^α
-        C_ss = Y_ss - δ * K_ss
-        [Y_ss, C_ss, K_ss, A_ss]
+rbc_spec = @model DataRBC begin
+    @parameters begin
+        β = 0.99
+        α = 0.36
+        δ = 0.025
+        ρ = 0.9
+        σ = 0.01
+    end
+    @variables Y, C, K, A
+    @shocks ε_A ~ Normal(0, σ)
+    @equations begin
+        :prod  => Y[t] = A[t] * K[t-1]^α
+        :res   => C[t] + K[t] = Y[t] + (1 - δ) * K[t-1]
+        :euler => 1 = β * 𝔼[(C[t] / C[t+1]) * (α * A[t+1] * K[t]^(α - 1) + 1 - δ)]
+        :tfp   => A[t] = A[t-1]^ρ * exp(ε_A[t])
+    end
+    @steady_state begin
+        A = 1.0
+        K = (α * β / (1 - β * (1 - δ)))^(1 / (1 - α))
+        Y = K^α
+        C = Y - δ * K
     end
 end
-rbc_spec = compute_steady_state(rbc_spec)
-rbc_sol = solve(rbc_spec)
+rbc_ss = steady_state(rbc_spec)
+rbc_sol = solve(rbc_spec; ss=rbc_ss)
 rbc_path = joinpath(mktempdir(), "rbc.jld2")
 save_model(rbc_sol, rbc_path)
 rbc_loaded = load_model(rbc_path)
@@ -869,7 +873,7 @@ Library diagnostics flow through the `Logging` standard library, and the package
 
 ```@example data
 using Logging
-with_min_level(Logging.Error) do
+with_log_level(Logging.Error) do
     estimate_var(to_matrix(d), 2)
 end
 nothing # hide
@@ -930,16 +934,15 @@ irfs = irf(model_ce, 20; method=:cholesky)
 plot_result(irfs)
 ```
 
-```@raw html
-<iframe src="../assets/plots/irf_freq.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Irf freq](assets/plots/irf_freq.svg)
+![Irf freq (dark)](assets/plots/irf_freq_dark.svg)
 
 ```@example data
 # Step 8: the same pipeline on panel data, one country at a time
 for country in ["USA", "GBR", "JPN"]
     gd = group_data(pwt, country)
     log_gdp = filter(isfinite, log.(gd[:, "rgdpna"]))
-    report(hp_filter(log_gdp))
+    report(filter_hp(log_gdp))
 end
 ```
 

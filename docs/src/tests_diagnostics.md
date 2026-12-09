@@ -38,20 +38,20 @@ show(stdout, is_stationary(m))
 **Recipe 2: Granger causality**
 
 ```@example test_diag
-report(granger_test(m, 3, 1))                  # does the funds rate cause output?
+report(test_granger(m, 3, 1))                  # does the funds rate cause output?
 ```
 
 **Recipe 3: Normality suite on the residuals**
 
 ```@example test_diag
-report(normality_test_suite(m))
+report(normality_summary(m))
 ```
 
 **Recipe 4: ARCH-LM test on a raw series**
 
 ```@example test_diag
 Random.seed!(7)
-arch_iid = arch_lm_test(randn(500), 5)
+arch_iid = test_arch_lm(randn(500), 5)
 (statistic = round(arch_iid.statistic, digits=4),
  pvalue = round(arch_iid.pvalue, digits=4),
  q = arch_iid.q)
@@ -60,7 +60,7 @@ arch_iid = arch_lm_test(randn(500), 5)
 **Recipe 5: Likelihood ratio test for lag order**
 
 ```@example test_diag
-report(lr_test(estimate_var(Y, 1), m))
+report(test_lr(estimate_var(Y, 1), m))
 ```
 
 ---
@@ -89,7 +89,7 @@ where:
 The stability condition is ``|\lambda_i(F)| < 1`` for every eigenvalue ``\lambda_i``.
 
 ```@example test_diag
-stat = is_stationary(m)
+stat = stationarity_summary(m)
 (is_stationary = stat.is_stationary,
  max_modulus = round(stat.max_modulus, digits=4),
  n_eigenvalues = length(stat.eigenvalues))
@@ -135,7 +135,7 @@ For a block test with ``m`` causing variables the degrees of freedom become ``p 
     Granger causality is a **predictive** concept, not a structural one. Variable ``j`` Granger-causes variable ``i`` when lags of ``j`` help forecast ``i`` beyond the information already in the lags of ``i`` and of every other variable in the VAR. Adding or removing a variable from the system can reverse the conclusion, which is precisely why it carries no structural content.
 
 ```@example test_diag
-report(granger_test(m, 3, 1))
+report(test_granger(m, 3, 1))
 ```
 
 The Wald statistic of 7.8995 on 2 degrees of freedom gives a p-value of 0.0193, so the federal funds rate Granger-causes industrial production growth at the 5% level: past policy rates carry information about future output growth beyond what output's own history supplies. The test says nothing about the sign or the transmission channel --- for that, identify the system and read the impulse responses.
@@ -143,7 +143,7 @@ The Wald statistic of 7.8995 on 2 degrees of freedom gives a p-value of 0.0193, 
 The block form tests several causing variables jointly:
 
 ```@example test_diag
-report(granger_test(m, [2, 3], 1))
+report(test_granger(m, [2, 3], 1))
 ```
 
 Adding inflation to the conditioning set raises the statistic to 19.5165 on 4 degrees of freedom, with a p-value below 0.001. The block test is not the sum of two pairwise tests: it accounts for the covariance between the two blocks of coefficients, so it can reject when neither variable rejects alone, or fail to reject when one does. Use it whenever the hypothesis concerns a group --- "do nominal variables help forecast real activity?" --- rather than a single series.
@@ -152,7 +152,7 @@ Adding inflation to the conditioning set raises the statistic to 19.5165 on 4 de
 
 ```@example test_diag
 names_var = ["INDPRO", "CPIAUCSL", "FEDFUNDS"]
-g_all = granger_test_all(m)
+g_all = test_granger_all(m)
 [(cause = names_var[j], effect = names_var[i],
   statistic = round(g_all[i, j].statistic, digits=3),
   pvalue = round(g_all[i, j].pvalue, digits=4))
@@ -194,7 +194,7 @@ where:
 - under ``H_0``, ``\lambda_{JB} \sim \chi^2(2k)``
 
 ```@example test_diag
-report(jarque_bera_test(m; method=:multivariate))
+report(test_jarque_bera(m; method=:multivariate))
 ```
 
 The statistic of 128189.37 on 6 degrees of freedom rejects normality at any level whatsoever. That is the normal state of affairs for monthly macroeconomic residuals: the funds-rate equation alone spans the 1980-82 Volcker episode and the 2008 collapse, and no two-moment family absorbs those. The practical consequence is documented in the pitfalls below --- it invalidates exact small-sample inference, not the coefficient estimates.
@@ -202,7 +202,7 @@ The statistic of 128189.37 on 6 degrees of freedom rejects normality at any leve
 The `:component` method runs univariate Jarque-Bera tests on each standardized residual and sums them, which localizes the failure:
 
 ```@example test_diag
-jb_comp = jarque_bera_test(m; method=:component)
+jb_comp = test_jarque_bera(m; method=:component)
 [(variable = v, statistic = round(s, digits=1), pvalue = round(p, digits=4))
  for (v, s, p) in zip(names_var, jb_comp.components, jb_comp.component_pvalues)]
 ```
@@ -218,11 +218,11 @@ Mardia's tests (Mardia 1970) assess multivariate normality through skewness and 
 - `:both` combines the two into a single ``\chi^2`` statistic
 
 ```@example test_diag
-report(mardia_test(m; type=:skewness))
+report(test_mardia(m; type=:skewness))
 ```
 
 ```@example test_diag
-report(mardia_test(m; type=:kurtosis))
+report(test_mardia(m; type=:kurtosis))
 ```
 
 Skewness gives 2135.38 on 10 degrees of freedom and kurtosis gives 275.01 as a standardized deviate; both reject overwhelmingly. Because the two have different null distributions their levels are not directly comparable, but the kurtosis statistic is a ``z``-score of 275 --- an unambiguous statement about tail thickness. That distinction matters operationally: heavy tails argue for robust or bootstrap standard errors, while asymmetry would argue for a transformation or an asymmetric error distribution.
@@ -244,7 +244,7 @@ where:
 The transformation improves finite-sample size relative to the raw Jarque-Bera statistic, which is why it is the default omnibus test in most modern software.
 
 ```@example test_diag
-report(doornik_hansen_test(m))
+report(test_doornik_hansen(m))
 ```
 
 The statistic of 120768.24 on 6 degrees of freedom rejects, marginally below the multivariate Jarque-Bera value of 128189.37 on the same residuals and the same degrees of freedom. The two agreeing this closely is the expected outcome in a sample of 797: the Bowman-Shenton transformation buys its size improvement in small samples, and there is nothing small about this one. The `components` and `component_pvalues` fields give the per-equation breakdown.
@@ -264,7 +264,7 @@ where:
 - the p-value uses a log-normal approximation under ``H_0``
 
 ```@example test_diag
-report(henze_zirkler_test(m))
+report(test_henze_zirkler(m))
 ```
 
 The statistic of 8.2093 rejects with a p-value below 0.001. Because it is consistent against every alternative, the interesting case for Henze-Zirkler is a rejection alongside a Mardia non-rejection --- non-normality in a shape the first four moments do not capture. Here all four tests agree, so the extra generality buys nothing beyond confirmation.
@@ -274,7 +274,7 @@ The statistic of 8.2093 rejects with a p-value below 0.001. Because it is consis
 `normality_test_suite` runs all seven tests --- multivariate Jarque-Bera, component-wise Jarque-Bera, Mardia skewness, Mardia kurtosis, Mardia combined, Doornik-Hansen, and Henze-Zirkler --- and returns a `NormalityTestSuite` with a consolidated display. It also accepts a raw residual matrix, so it works for any model whose residuals can be extracted.
 
 ```@example test_diag
-suite = normality_test_suite(m)
+suite = normality_summary(m)
 [(test = r.test_name, statistic = round(r.statistic, digits=2), pvalue = round(r.pvalue, digits=4))
  for r in suite.results]
 ```
@@ -338,7 +338,7 @@ for t in 2:600                                  # GARCH(1,1) with strong persist
     e[t] = sqrt(h[t]) * randn()
 end
 
-arch_raw = arch_lm_test(e, 5)
+arch_raw = test_arch_lm(e, 5)
 (statistic = round(arch_raw.statistic, digits=3), pvalue = round(arch_raw.pvalue, digits=6), q = arch_raw.q)
 ```
 
@@ -346,7 +346,7 @@ The statistic of 38.54 on 5 degrees of freedom gives a p-value of zero to six de
 
 ```@example test_diag
 g_e = estimate_garch(e)
-arch_std = arch_lm_test(g_e, 10)
+arch_std = test_arch_lm(g_e, 10)
 (statistic = round(arch_std.statistic, digits=3), pvalue = round(arch_std.pvalue, digits=4))
 ```
 
@@ -368,8 +368,8 @@ where:
 Like `arch_lm_test`, it returns a named tuple, here `(statistic, pvalue, K)`.
 
 ```@example test_diag
-lb_raw = ljung_box_squared(e, 10)
-lb_std = ljung_box_squared(g_e, 10)
+lb_raw = test_ljung_box_squared(e; lags=10)
+lb_std = test_ljung_box_squared(g_e; lags=10)
 (raw = (statistic = round(lb_raw.statistic, digits=3), pvalue = round(lb_raw.pvalue, digits=6)),
  standardized = (statistic = round(lb_std.statistic, digits=3), pvalue = round(lb_std.pvalue, digits=4)))
 ```
@@ -412,7 +412,7 @@ Under ``H_0`` the observations are i.i.d., and a large ``|w_m|`` rejects indepen
 
 ```@example test_diag
 Random.seed!(13)
-report(bds_test(randn(400); m=2:3, eps_frac=1.0))
+report(test_bds(randn(400); m=2:3, eps_frac=1.0))
 ```
 
 On 400 i.i.d. normal draws both statistics are small --- ``w_2 = -1.155`` and ``w_3 = -0.318``, with p-values of 0.248 and 0.750 --- and independence survives, as it must. The threshold ``\varepsilon`` is one sample standard deviation here, which is the middle of the range Brock et al. recommend; too small and the correlation integrals rest on too few close pairs, too large and every pair counts as close and the test loses power.
@@ -424,7 +424,7 @@ z_chaos = Vector{Float64}(undef, 400); z_chaos[1] = 0.3
 for t in 2:400
     z_chaos[t] = 4 * z_chaos[t-1] * (1 - z_chaos[t-1])     # logistic map
 end
-report(bds_test(z_chaos; m=2:3, eps_frac=0.7))
+report(test_bds(z_chaos; m=2:3, eps_frac=0.7))
 ```
 
 The logistic map is perfectly deterministic yet has essentially zero autocorrelation, so Ljung-Box would find nothing. BDS returns ``w_2 = 475.83`` and ``w_3 = 556.81``, both with p-values below machine precision, because the correlation integrals of a chaotic orbit are nothing like the ``C_1(\varepsilon)^m`` that independence implies. This is exactly the structure BDS exists to catch, and the reason to run it on residuals that have already passed the linear tests.
@@ -432,7 +432,7 @@ The logistic map is perfectly deterministic yet has essentially zero autocorrela
 For fitted models, pass the object: `bds_test(model)` tests ARIMA residuals, and for volatility models it tests the **standardized** residuals, since running it on raw returns would merely re-detect the clustering the model has removed.
 
 ```@example test_diag
-report(bds_test(g_e; m=2, eps_frac=[1.0, 1.5]))
+report(test_bds(g_e; m=2, eps_frac=[1.0, 1.5]))
 ```
 
 At ``\varepsilon = 1.0\,\text{sd}`` the statistic is 0.386 with a p-value of 0.700, and at ``1.5\,\text{sd}`` it is 0.280 with 0.780, so the fitted GARCH(1,1) leaves no detectable nonlinear structure. Passing a vector to `eps_frac` produces one row per threshold, which is how to check that a conclusion is not an artefact of a single bandwidth --- a rejection at one ``\varepsilon`` and not another usually means the sample is too short rather than that the truth changes with the threshold.
@@ -480,13 +480,13 @@ Anderson-Darling weights the tails most heavily and is the recommended default.
 Random.seed!(19)
 z_norm = rand(Normal(0.5, 2.0), 300)
 
-report(edf_test(z_norm; dist=:normal, test=:ad, params=:estimate))
+report(test_edf(z_norm; dist=:normal, test=:ad, params=:estimate))
 ```
 
 The modified Anderson-Darling statistic ``A^{2*} = 0.2671``, with mean and variance estimated from the data at 0.434 and 1.781, gives a p-value of 0.6875 against a 5% critical value of 0.787 --- normality is not rejected, the right answer for 300 Gaussian draws. The `case` label records Stephens Case 3, both parameters estimated, which is what selects those modified critical values; the unmodified `raw_statistic` of 0.2664 is reported alongside for reference. Testing the same series against a *fully specified* null takes the distribution-free route and gives a very different answer:
 
 ```@example test_diag
-report(edf_test(z_norm; dist=:normal, test=:ks, params=:specified, theta=(0.0, 1.0)))
+report(test_edf(z_norm; dist=:normal, test=:ks, params=:specified, theta=(0.0, 1.0)))
 ```
 
 The Kolmogorov-Smirnov statistic of 0.2370 against ``N(0,1)`` rejects with a p-value below 0.001, more than three times the 1% critical value of 0.094. That is correct: the data are ``N(0.5, 2.0)``, so the specified null has both the location and the scale wrong. The contrast between the two blocks is the whole point of the `params` keyword --- the first asks "is this Gaussian?", the second asks "is this *this particular* Gaussian?", and only the second can detect a calibration failure in a forecast distribution or a risk model.
@@ -496,7 +496,7 @@ Non-normal families are supported for the specified route, and for the estimated
 ```@example test_diag
 Random.seed!(20)
 d_exp = rand(Exponential(1.5), 200)
-r_exp = edf_test(d_exp; dist=:exponential, test=:ad, params=:specified, theta=(1.5,))
+r_exp = test_edf(d_exp; dist=:exponential, test=:ad, params=:specified, theta=(1.5,))
 (statistic = round(r_exp.statistic, digits=4), pvalue = round(r_exp.pvalue, digits=4), case = r_exp.case)
 ```
 
@@ -536,7 +536,7 @@ where:
 ```@example test_diag
 Random.seed!(16)
 rw = cumsum(randn(600))                          # a simulated random walk (level series)
-report(variance_ratio_test(rw; q=[2, 4, 8, 16]))
+report(test_variance_ratio(rw; q=[2, 4, 8, 16]))
 ```
 
 The ratios range from 1.045 to 1.231 and the joint test does not reject: the Chow-Denning statistic of 1.921 has a p-value of 0.202, so the random-walk null survives. This block is also the cleanest possible illustration of why the joint test exists. The individual ``Z^*(8) = 1.921`` carries a p-value of 0.0548 and picks up a significance star, and a reader scanning the four rows for the smallest p-value would report a near-rejection. The Chow-Denning statistic is the same 1.921 read against the studentized-maximum-modulus distribution instead of the normal, and once the search over four aggregations is priced in, the evidence disappears.
@@ -551,7 +551,7 @@ ar1 = zeros(800)
 for t in 2:800
     ar1[t] = 0.5 * ar1[t-1] + randn()            # mean-reverting level: not a random walk
 end
-vr_ar = variance_ratio_test(ar1; q=[2, 4, 8], method=:wright, bootstrap=299)
+vr_ar = test_variance_ratio(ar1; q=[2, 4, 8], method=:wright, n_boot=99)
 (vr = round.(vr_ar.vr, digits=3),
  cd_star = round(vr_ar.cd_star_stat, digits=3),
  cd_boot_p = round(vr_ar.cd_boot_pvalue, digits=4))
@@ -588,26 +588,26 @@ g3 = [7.0, 7.5, 6.9, 8.1, 7.3, 7.8]
 y_grp = vcat(g1, g2, g3)
 grp = vcat(fill(1, 6), fill(2, 5), fill(3, 6))
 
-report(anova_test(y_grp, grp))
+report(test_anova(y_grp, grp))
 ```
 
 The classic equal-variance ``F`` of 21.2302 on ``(2, 14)`` degrees of freedom gives a p-value below 0.001, so the three group means differ. `anova_test` is a thin wrapper for `equality_test(y, g; test=:anova)`; `equal_var=false` switches to Welch's unequal-variance ``F``, which is the safer default whenever the group variances are not known to match.
 
 ```@example test_diag
-report(equality_test(y_grp, grp; test=:kruskal_wallis))
+report(test_equality(y_grp, grp; test=:kruskal_wallis))
 ```
 
 The tie-corrected Kruskal-Wallis ``H`` of 12.1712 on 2 degrees of freedom gives 0.0023 and reaches the same conclusion without assuming normality. Agreement between the parametric and rank tests, as here, means the ANOVA rejection is not driven by an outlier or by skew --- the check worth running whenever a group has fewer than ten observations.
 
 ```@example test_diag
-report(equality_test(y_grp, grp; test=:brown_forsythe))
+report(test_equality(y_grp, grp; test=:brown_forsythe))
 ```
 
 Brown-Forsythe returns 0.0338 with a p-value of 0.9668, so the group dispersions are indistinguishable and the equal-variance ``F`` above was the right choice. Bartlett's test (`test=:bartlett`) is more powerful when the data really are normal but is notoriously sensitive to departures from it; Brown-Forsythe, centred at the group median, is the robust alternative and the one to reach for by default.
 
 ```@example test_diag
 y_12 = vcat(g1, g2); grp_12 = vcat(fill(1, 6), fill(2, 5))
-report(equality_test(y_12, grp_12; test=:mann_whitney))
+report(test_equality(y_12, grp_12; test=:mann_whitney))
 ```
 
 Restricted to the first two groups, the Mann-Whitney ``U`` of 3.0 gives a p-value of 0.0303 and rejects equality of distributions at 5%. With six and five observations and no ties, the exact null is used rather than the normal approximation, which matters at these sample sizes: the asymptotic p-value would overstate the significance. The two-sample, paired, variance-ratio, and Siegel-Tukey tests all require exactly two groups and raise an `ArgumentError` otherwise.
@@ -617,11 +617,11 @@ Association between two series is measured by `cor_test`, whose Kendall statisti
 ```@example test_diag
 x_cor = [10.0, 8, 13, 9, 11, 14, 6, 4, 12, 7, 5]
 z_cor = [8.04, 6.95, 7.58, 8.81, 8.33, 9.96, 7.24, 4.26, 10.84, 4.82, 5.68]
-report(cor_test(x_cor, z_cor; method=:pearson))
+report(test_cor(x_cor, z_cor; method=:pearson))
 ```
 
 ```@example test_diag
-report(cor_test(x_cor, z_cor; method=:kendall))
+report(test_cor(x_cor, z_cor; method=:kendall))
 ```
 
 Pearson gives ``r = 0.8164`` with ``t = 4.24``, a p-value of 0.0022, and a 95% interval of ``[0.424, 0.951]``; Kendall gives ``\tau_a = 0.6364`` with an exact p-value of 0.0057. Spearman (`method=:spearman`) sits between them. The three answer different questions --- Pearson measures linear association and assumes it, Spearman measures monotone association on ranks, Kendall measures the probability that two randomly chosen pairs are concordant --- so a large gap between Pearson and the rank measures signals nonlinearity or a single influential point, not a contradiction.
@@ -673,13 +673,13 @@ y_mc = cumsum(randn(200))
 ar2 = estimate_ar(diff(y_mc), 2; method=:mle)
 ar4 = estimate_ar(diff(y_mc), 4; method=:mle)
 
-report(lr_test(ar2, ar4))
+report(test_lr(ar2, ar4))
 ```
 
 The LR statistic of 7.2828 on 2 degrees of freedom gives a p-value of 0.0262, so the AR(2) is rejected against the AR(4) at the 5% level. The two maximized log-likelihoods, ``-279.41`` and ``-275.77``, differ by only 3.64 --- a reminder of how little separation a rejection at this level represents. The arguments may be passed in either order, since the function identifies the restricted model as the one with fewer parameters.
 
 ```@example test_diag
-report(lm_test(ar2, ar4))
+report(test_lm(ar2, ar4))
 ```
 
 The LM statistic of 7.7057 gives a p-value of 0.0212 and agrees with LR on the decision. It also exceeds the LR statistic of 7.2828, which the Berndt-Savin inequality would forbid in the linear model with normal errors; here the score and Hessian come from central differences of an ARMA likelihood, so a discrepancy of this size is a numerical-differentiation artefact rather than evidence about the models. When the two diverge materially, prefer LR, which uses both maximized likelihoods, over LM, which extrapolates from one.
@@ -687,7 +687,7 @@ The LM statistic of 7.7057 gives a p-value of 0.0212 and agrees with LR on the d
 `lr_test` handles the VAR case identically:
 
 ```@example test_diag
-report(lr_test(estimate_var(Y, 2), estimate_var(Y, 3)))
+report(test_lr(estimate_var(Y, 2), estimate_var(Y, 3)))
 ```
 
 The LR statistic of 42.8681 on 9 degrees of freedom rejects VAR(2) against VAR(3) with a p-value below 0.001, so the third lag carries information the first two do not. Sequential LR testing of this kind over-selects in large samples relative to BIC, because its critical value does not grow with ``T``; use it as a complement to the information criteria reported by `estimate_var`, not as a substitute.
@@ -731,13 +731,13 @@ show(stdout, is_stationary(m))
 u_std = [m.U[:, j] ./ std(m.U[:, j]) for j in 1:3]
 
 [(variable = v,
-  arch_lm_pvalue = round(arch_lm_test(u_std[j], 5).pvalue, digits=4),
-  bds_min_pvalue = round(minimum(bds_test(u_std[j]; m=2:3, eps_frac=1.0).pvalue), digits=4))
+  arch_lm_pvalue = round(test_arch_lm(u_std[j], 5).pvalue, digits=4),
+  bds_min_pvalue = round(minimum(test_bds(u_std[j]; m=2:3, eps_frac=1.0).pvalue), digits=4))
  for (j, v) in enumerate(names_var)]
 ```
 
 ```@example test_diag
-report(lr_test(m, estimate_var(Y, 3)))
+report(test_lr(m, estimate_var(Y, 3)))
 ```
 
 The VAR(2) is stable with a maximum companion modulus of 0.497, and the Granger screen above showed the funds rate predicting industrial production while industrial production does not predict inflation --- the asymmetry a monetary VAR is built to exploit. The residual diagnostics are the sobering part: all three equations reject no-ARCH and reject independence at any level, so the residuals are neither homoskedastic nor i.i.d. even though the conditional mean is correctly specified in the linear sense. Bootstrap or heteroskedasticity-robust inference is mandatory here, and the LR test's rejection of VAR(2) against VAR(3) at 42.87 should be read with that in mind, since the likelihood it maximizes assumes exactly the Gaussian homoskedastic errors the diagnostics have ruled out.

@@ -536,7 +536,7 @@ standard errors (with a warning).
     a structural zero and is correctly dropped. Under `:varying` it is an *estimated*
     adjacent-period placebo (each cell carries its own base period), so there is no common
     normalization and the RR transform does not apply to it unchanged — it is excluded here
-    and a warning is issued. [`pretrend_test`](@ref) *does* include it, so the two report
+    and a warning is issued. [`test_pretrend`](@ref) *does* include it, so the two report
     pre-period evidence on different coefficient sets by design. Re-run with
     `base_period=:universal` if you want the sensitivity analysis and the pre-trend test to
     use the same pre-periods.

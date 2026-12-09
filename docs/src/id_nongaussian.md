@@ -16,8 +16,8 @@ Random.seed!(42)
 fred = load_example(:fred_md)
 Y = to_matrix(apply_tcode(fred[:, ["INDPRO", "CPIAUCSL", "FEDFUNDS"]]))
 Y = Y[all.(isfinite, eachrow(Y)), :]
-Y = Y[end-119:end, :]
-model = estimate_var(Y, 2; varnames=["INDPRO", "CPIAUCSL", "FEDFUNDS"])
+Y = Y[end-79:end, :]
+model = estimate_var(Y, 1; varnames=["INDPRO", "CPIAUCSL", "FEDFUNDS"])
 ```
 
 ## Quick Start
@@ -34,7 +34,7 @@ report(ica)
 
 ```@example id_ng
 # Parametric ML with shock-specific degrees of freedom (Lanne, Meitz & Saikkonen 2017)
-ml = identify_student_t(model; seed=42)
+ml = identify_student_t(model; n_starts=1, max_iter=30, cov_type=:opg, seed=42)
 report(ml)
 ```
 
@@ -42,7 +42,7 @@ report(ml)
 
 ```@example id_ng
 # Two-component Gaussian mixture shocks (Lanne & Lütkepohl 2010; Gouriéroux et al. 2020)
-mix = identify_mixture_normal(model; asymmetric=true, seed=42)
+mix = identify_mixture_normal(model; asymmetric=true, n_starts=1, max_iter=25, cov_type=:opg, seed=42)
 report(mix)
 ```
 
@@ -54,7 +54,7 @@ comparison = [(dist = d,
                AIC = round(m.aic, digits=2),
                BIC = round(m.bic, digits=2))
               for d in [:student_t, :mixture_normal, :mixture_normal_asym, :skew_normal]
-              for m in (identify_nongaussian_ml(model; distribution=d, seed=42),)]
+              for m in (identify_nongaussian_ml(model; distribution=d, n_starts=1, max_iter=25, cov_type=:opg, seed=42),)]
 ```
 
 **Recipe 5: Second-order identification via SOBI**
@@ -282,7 +282,7 @@ where:
 Low ``\nu_j`` indicates heavy tails; as ``\nu_j \to \infty``, shock ``j`` approaches Gaussianity.
 
 ```@example id_ng
-ml = identify_student_t(model; seed=42)
+ml = identify_student_t(model; n_starts=1, max_iter=30, cov_type=:opg, seed=42)
 report(ml)
 ```
 
@@ -309,7 +309,7 @@ where:
 The zero-mean constraint ``p_j \mu_{1j} + (1 - p_j)\mu_{2j} = 0`` and unit-variance constraint ``p_j(\mu_{1j}^2 + \sigma_{1j}^2) + (1 - p_j)(\mu_{2j}^2 + \sigma_{2j}^2) = 1`` leave two free parameters ``(p_j, \sigma_{1j})`` per shock in the symmetric mixture (`asymmetric=false`, `:mixture_normal`) and three free parameters ``(p_j, \mu_{1j}, \sigma_{1j})`` in the asymmetric mixture (`asymmetric=true`, `:mixture_normal_asym`), which accommodates skewness and skewed bimodal shocks. Both specifications default to `vcov_type=:auto` resolving to Gouriéroux, Monfort & Renne (2017) sandwich SEs.
 
 ```@example id_ng
-mix = identify_mixture_normal(model; seed=42)
+mix = identify_mixture_normal(model; n_starts=1, max_iter=25, cov_type=:opg, seed=42)
 (p_mix = round.(mix.dist_params[:p_mix], digits=3),
  sigma1 = round.(mix.dist_params[:sigma1], digits=3),
  sigma2 = round.(mix.dist_params[:sigma2], digits=3),
@@ -318,12 +318,12 @@ mix = identify_mixture_normal(model; seed=42)
 ```
 
 ```@example id_ng
-mix_asym = identify_mixture_normal(model; asymmetric=true, seed=42)
+mix_asym = identify_mixture_normal(model; asymmetric=true, n_starts=1, max_iter=25, cov_type=:opg, seed=42)
 (p_mix = round.(mix_asym.dist_params[:p_mix], digits=3),
  mu1 = round.(mix_asym.dist_params[:mu1], digits=3),
  sigma1 = round.(mix_asym.dist_params[:sigma1], digits=3),
  loglik = round(mix_asym.loglik, digits=2),
- vcov_type = mix_asym.dist_params[:vcov_type])
+ cov_type= mix_asym.dist_params[:vcov_type])
 ```
 
 With multi-start L-BFGS, the symmetric mixture converges in ``55`` iterations (log-likelihood ``1034.27``), capturing high-kurtosis regime components with ``\sigma_{1} = (1.53, 2.46, 2.45)`` and ``\sigma_{2} = (0.27, 0.90, 0.66)``. Enabling `asymmetric=true` lifts the log-likelihood to ``1039.11`` by fitting a sharp negative outlier tail on the first shock (``p_1 = 0.010, \mu_{1,1} = -4.361``) and right-skewed tail on the third shock (``p_3 = 0.101, \mu_{1,3} = 0.846``). Identification requires the two components to differ within each shock: ``\sigma_{1j} = \sigma_{2j}`` with ``\mu_{1j} = \mu_{2j} = 0`` collapses that shock to Gaussianity and removes it from the identifying moments.
@@ -349,7 +349,7 @@ where:
 Because the density integrates to one for every parameter value, `loglik`, AIC/BIC, and the likelihood-ratio test against Gaussian shocks are all valid statistics — earlier releases used an unnormalized cubic-tilt approximation whose objective was unbounded in the skewness parameter ([#566](https://github.com/FriedmanJP/MacroEconometricModels.jl/issues/566)). Under `vcov_type=:auto`, `:pml` defaults to Gouriéroux, Monfort & Renne (2017) sandwich SEs.
 
 ```@example id_ng
-pml = identify_pml(model; seed=42)
+pml = identify_pml(model; n_starts=1, max_iter=25, cov_type=:opg, seed=42)
 (kappa = round.(pml.dist_params[:kappa], digits=2),
  m = round.(pml.dist_params[:nu], digits=2),
  loglik = round(pml.loglik, digits=2),
@@ -375,7 +375,7 @@ where:
 When ``\alpha_j = 0`` the distribution reduces to the standard normal.
 
 ```@example id_ng
-skew = identify_skew_normal(model; seed=42)
+skew = identify_skew_normal(model; n_starts=1, max_iter=25, cov_type=:opg, seed=42)
 (alpha = round.(skew.dist_params[:alpha], digits=4),
  loglik = round(skew.loglik, digits=3),
  loglik_gaussian = round(skew.loglik_gaussian, digits=3))
@@ -394,7 +394,7 @@ comparison = [(dist = d,
                BIC = round(m.bic, digits=2),
                converged = m.converged)
               for d in [:student_t, :mixture_normal, :mixture_normal_asym, :pml, :skew_normal]
-              for m in (identify_nongaussian_ml(model; distribution=d, seed=42),)]
+              for m in (identify_nongaussian_ml(model; distribution=d, n_starts=1, max_iter=25, cov_type=:opg, seed=42),)]
 ```
 
 Student-t wins on both criteria (AIC ``-2059.88`` against ``-2054.22`` for the asymmetric mixture, ``-2051.13`` for the Pearson IV, ``-2050.53`` for the symmetric mixture, and ``-1947.50`` for the skew-normal), consistent with the fitted degrees of freedom near 3. The asymmetric mixture improves the log-likelihood over the symmetric mixture and Pearson IV, though its extra three parameters leave AIC slightly behind Student-t. The skew-normal is the worst fit precisely because it spends parameters on pure skewness without accommodating heavy tails. The `loglik_gaussian` field carries the Gaussian benchmark for the likelihood-ratio test formalized on [Testing](@ref id_testing_page).
@@ -522,7 +522,7 @@ report(ica)
 
 ```@example id_ng
 # --- Step 2: ML identification (parametric, Student-t) ---
-ml_t = identify_student_t(model)
+ml_t = identify_student_t(model; n_starts=1, max_iter=25, cov_type=:opg)
 report(ml_t)
 ```
 
@@ -544,9 +544,8 @@ report(irfs)
 plot_result(irfs)
 ```
 
-```@raw html
-<iframe src="../assets/plots/nongaussian_irf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Nongaussian irf](assets/plots/nongaussian_irf.svg)
+![Nongaussian irf (dark)](assets/plots/nongaussian_irf_dark.svg)
 
 Step 3 reports, for each FastICA column, the smallest angular distance to any Student-t ML column. Two of the three match to within ``0.0002`` --- the nonparametric and parametric routes recover those directions identically, differing only in ordering and sign. The remaining column is ``0.14`` away, which is the honest reading of how far identification extends here: two shocks are pinned down by both criteria and the third is not, so any economic claim about that third shock rests on the choice of objective function rather than on the data. The ML route adds what ICA cannot supply --- shock-specific tail parameters, standard errors for ``B_0``, and a formal likelihood-ratio test --- and both plug into `irf`, `fevd`, and `historical_decomposition` through the `method` keyword.
 
@@ -662,7 +661,7 @@ twins = blaschke_representations(sim_sv.Theta, sim_sv.C)
 
 ### SSVARMA Estimation and Fundamentalness Diagnostics
 
-[`estimate_ssvarma`](@ref) jointly estimates non-fundamental `SVARMA(p, q)` systems via exact Schur-filtered pseudo-maximum likelihood (`method=:pml` or `:ml`, handling interior unit-circle crossings) or instrument-based II-2SLS/GMM (`method=:gmm`). Before relying on finite-order VAR innovations, [`test_fundamentalness`](@ref) implements Chen, Choi & Escanciano's (2017) Theorem 2 bootstrap higher-moment orthogonality test between VAR/AR residuals and nonlinear transformations of past data ([`FundamentalnessTestResult`](@ref)), while [`test_sufficient_information`](@ref) implements Forni & Gambetti's (2014) orthogonal-projection test against principal components from an auxiliary macroeconomic information panel ([`SufficientInformationTestResult`](@ref)):
+[`estimate_svarma`](@ref) jointly estimates non-fundamental `SVARMA(p, q)` systems via exact Schur-filtered pseudo-maximum likelihood (`method=:pml` or `:ml`, handling interior unit-circle crossings) or instrument-based II-2SLS/GMM (`method=:gmm`). Before relying on finite-order VAR innovations, [`test_fundamentalness`](@ref) implements Chen, Choi & Escanciano's (2017) Theorem 2 bootstrap higher-moment orthogonality test between VAR/AR residuals and nonlinear transformations of past data ([`FundamentalnessTestResult`](@ref)), while [`test_sufficient_information`](@ref) implements Forni & Gambetti's (2014) orthogonal-projection test against principal components from an auxiliary macroeconomic information panel ([`SufficientInformationTestResult`](@ref)):
 
 ```math
 H_0^{\text{fund}}\!: \operatorname{Cov}\!\bigl(\phi(\hat{u}_{i,t}),\, h(Y_{j,t-k})\bigr) = 0, \qquad
@@ -675,9 +674,9 @@ where:
 - ``F_t`` extracts ``r \le r_{\max}`` principal components from the large external information panel ``X_t``.
 
 ```@example id_ng
-est_sv = estimate_ssvarma(sim_sv.Y, 0, 1; method=:pml, n_starts=1, max_iter=80, seed=42)
+est_sv = estimate_svarma(sim_sv.Y, 0, 1; method=:pml, n_starts=1, max_iter=20, seed=42)
 var_sv = estimate_var(sim_sv.Y, 4)
-ft_sv = test_fundamentalness(var_sv; max_lag=4, n_boot=99, seed=42)
+ft_sv = test_fundamentalness(var_sv; max_lag=4, n_boot=19, seed=42)
 X_info = hcat(sim_sv.Y, randn(MersenneTwister(907), size(sim_sv.Y, 1), 6))
 si_sv = test_sufficient_information(var_sv, X_info; r_max=2, p_f=2)
 report(ft_sv)

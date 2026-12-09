@@ -130,9 +130,8 @@ where:
 plot_result(sq; view=:fan)     # BM Figure-1 style fans over decision dates
 ```
 
-```@raw html
-<iframe src="../assets/plots/cf_opp_sequence.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Cf opp sequence](assets/plots/cf_opp_sequence.svg)
+![Cf opp sequence (dark)](assets/plots/cf_opp_sequence_dark.svg)
 
 ---
 

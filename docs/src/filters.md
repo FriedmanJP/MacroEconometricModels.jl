@@ -25,7 +25,7 @@ The examples below filter the log of U.S. industrial production (`INDPRO` from F
 **Recipe 1: HP filter on monthly data**
 
 ```@example filters
-hp = hp_filter(y; lambda=129600.0)
+hp = filter_hp(y; lambda=129600.0)
 report(hp)
 ```
 
@@ -33,14 +33,14 @@ report(hp)
 
 ```@example filters
 # Monthly parameters: 2-year horizon (h=24), 12 monthly lags
-ham = hamilton_filter(y; h=24, p=12)
+ham = filter_hamilton(y; h=24, p=12)
 report(ham)
 ```
 
 **Recipe 3: Beveridge-Nelson decomposition**
 
 ```@example filters
-bn = beveridge_nelson(y)
+bn = filter_beveridge_nelson(y; p=1, q=0)
 report(bn)
 ```
 
@@ -48,14 +48,14 @@ report(bn)
 
 ```@example filters
 # Monthly business cycle band: 18–96 months (1.5–8 years), K=36
-bk = baxter_king(y; pl=18, pu=96, K=36)
+bk = filter_baxter_king(y; pl=18, pu=96, K=36)
 report(bk)
 ```
 
 **Recipe 5: Boosted HP with BIC stopping**
 
 ```@example filters
-bhp = boosted_hp(y; lambda=129600.0, stopping=:BIC)
+bhp = filter_boosted_hp(y; lambda=129600.0, stopping=:bic)
 report(bhp)
 ```
 
@@ -102,7 +102,7 @@ The smoothing parameter must match the data frequency. Ravn and Uhlig (2002) pro
 
 ```@example filters
 # Monthly smoothing parameter
-hp = hp_filter(y; lambda=129600.0)
+hp = filter_hp(y; lambda=129600.0)
 report(hp)
 ```
 
@@ -111,9 +111,8 @@ report(hp)
 p = plot_result(hp)
 ```
 
-```@raw html
-<iframe src="../assets/plots/filter_hp.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Filter hp](assets/plots/filter_hp.svg)
+![Filter hp (dark)](assets/plots/filter_hp_dark.svg)
 
 The HP trend tracks the low-frequency movements in log industrial production; its mean of ``4.1288`` corresponds to an index level of ``e^{4.1288} \approx 62`` averaged over the sample. The cycle standard deviation is ``0.0314``, so a typical HP business-cycle deviation is about 3.1 percent of trend output. Because the cycle is defined residually as ``y - \tau``, all variation the penalty declines to absorb — including high-frequency measurement noise — lands in the cycle.
 
@@ -157,7 +156,7 @@ The fitted values ``\hat{y}_{t+h}`` form the trend and the OLS residuals ``v_t``
 
 ```@example filters
 # Monthly parameters: 2-year horizon, 12 monthly lags
-ham = hamilton_filter(y; h=24, p=12)
+ham = filter_hamilton(y; h=24, p=12)
 report(ham)
 ```
 
@@ -171,9 +170,8 @@ round.(ham.beta, digits=4)
 p = plot_result(ham; original=y)
 ```
 
-```@raw html
-<iframe src="../assets/plots/filter_hamilton.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Filter hamilton](assets/plots/filter_hamilton.svg)
+![Filter hamilton (dark)](assets/plots/filter_hamilton_dark.svg)
 
 Of the 804 original observations, 769 survive the ``h + p - 1 = 35``-observation loss, leaving a valid range of ``36{:}804``. The regression loads on the current level (``1.2187``), the first lag (``-0.4626``), and the two lags closest to the one-year mark (``-0.3310`` and ``0.5673``); every intervening coefficient is below ``0.1`` in absolute value. The slope coefficients sum to ``0.92``, so the trend is a slightly shrunk projection of the level. The resulting cycle standard deviation, ``0.0609``, is nearly double the HP cycle: what the Hamilton filter calls "cycle" is everything unpredictable at a 24-month horizon, which includes medium-run variation the HP penalty assigns to trend. Hamilton (2018) shows this construction is robust to unit roots and structural breaks, making it the preferred choice when endpoint behavior matters.
 
@@ -231,13 +229,13 @@ where:
 
 ```@example filters
 # Automatic ARMA order selection for Δy
-bn = beveridge_nelson(y)
+bn = filter_beveridge_nelson(y; p=1, q=0)
 report(bn)
 ```
 
 ```@example filters
 # Manual ARMA order specification
-bn2 = beveridge_nelson(y; p=2, q=1)
+bn2 = filter_beveridge_nelson(y; p=2, q=1)
 report(bn2)
 ```
 
@@ -246,9 +244,8 @@ report(bn2)
 p = plot_result(bn)
 ```
 
-```@raw html
-<iframe src="../assets/plots/filter_bn.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Filter bn](assets/plots/filter_bn.svg)
+![Filter bn (dark)](assets/plots/filter_bn_dark.svg)
 
 Automatic selection lands on ARIMA(0,1,1) for log industrial production, with drift ``0.0019`` — average monthly growth of 0.19 percent, or 2.3 percent annualized. The long-run multiplier ``\psi(1) = 1.3070`` says a one-unit innovation ultimately shifts the level by 1.31 units, so the transitory dynamics *amplify* rather than damp the permanent effect. Forcing the richer ARMA(2,1) specification barely moves either quantity (``\psi(1) = 1.3388``), which is the usual sign that the MA(1) term already captures the short-run dynamics. The transitory standard deviation, ``0.0029``, is an order of magnitude below every other cycle on this page: under the BN definition almost all movement in industrial production is permanent.
 
@@ -261,7 +258,7 @@ The `:statespace` method estimates the correlated unobserved-components model of
 
 ```@example filters
 # Correlated UC model (Morley, Nelson & Zivot 2003)
-bn_ss = beveridge_nelson(y; method=:statespace, cycle_order=2)
+bn_ss = filter_beveridge_nelson(y; method=:statespace, cycle_order=2)
 report(bn_ss)
 ```
 
@@ -339,7 +336,7 @@ where:
 
 ```@example filters
 # Monthly business cycle band: 18–96 months (1.5–8 years), K=36
-bk = baxter_king(y; pl=18, pu=96, K=36)
+bk = filter_baxter_king(y; pl=18, pu=96, K=36)
 report(bk)
 ```
 
@@ -354,9 +351,8 @@ w[1] + 2 * sum(w[2:end])
 p = plot_result(bk; original=y)
 ```
 
-```@raw html
-<iframe src="../assets/plots/filter_bk.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Filter bk](assets/plots/filter_bk.svg)
+![Filter bk (dark)](assets/plots/filter_bk_dark.svg)
 
 The filter returns 732 of the 804 observations — ``2K = 72`` months, six years, are trimmed from the ends — over a valid range of ``37{:}768``. The weights sum to ``-4.2 \times 10^{-17}``, zero to machine precision, which is what allows a unit root process to pass through the filter as a stationary series without prior differencing. The extracted cycle has standard deviation ``0.0294``, just under the HP cycle's ``0.0314``: restricting attention to the 18--96 month band discards the high-frequency noise the HP residual retains, but the two agree closely on the business-cycle content itself.
 
@@ -416,7 +412,7 @@ Three stopping rules determine the number of iterations ``m^*``:
 
 ```@example filters
 # BIC stopping (default) with monthly lambda
-bhp = boosted_hp(y; lambda=129600.0, stopping=:BIC)
+bhp = filter_boosted_hp(y; lambda=129600.0, stopping=:bic)
 report(bhp)
 ```
 
@@ -425,9 +421,8 @@ report(bhp)
 p = plot_result(bhp)
 ```
 
-```@raw html
-<iframe src="../assets/plots/filter_boosted_hp.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Filter boosted hp](assets/plots/filter_boosted_hp.svg)
+![Filter boosted hp (dark)](assets/plots/filter_boosted_hp_dark.svg)
 
 BIC stopping runs 51 iterations before the information criterion turns up, driving the cycle standard deviation down to ``0.0151``, less than half the single-pass HP value of ``0.0314``. Each pass moves persistent variation out of the cycle and into the trend, so the boosted trend tracks the data more closely than the single-pass HP trend and bends to follow level shifts instead of smoothing through them. Mei, Phillips & Shi (2024) show the boosted HP filter encompasses the standard HP filter as the special case ``m^* = 1``.
 
@@ -436,10 +431,10 @@ BIC stopping runs 51 iterations before the information criterion turns up, drivi
 
 ```@example filters
 # ADF stopping — never rejects here, so it runs the full budget
-bhp_adf = boosted_hp(y; lambda=129600.0, stopping=:ADF, sig_p=0.05, max_iter=20)
+bhp_adf = filter_boosted_hp(y; lambda=129600.0, stopping=:adf, alpha=0.05, max_iter=20)
 
 # Fixed iterations for replication
-bhp_fixed = boosted_hp(y; lambda=129600.0, stopping=:fixed, max_iter=5)
+bhp_fixed = filter_boosted_hp(y; lambda=129600.0, stopping=:fixed, max_iter=5)
 
 (adf_iterations = bhp_adf.iterations,
  adf_last_pvalue = round(bhp_adf.adf_pvalues[end], digits=4),
@@ -491,11 +486,11 @@ For `BeveridgeNelsonResult`, `trend()` returns the permanent component and `cycl
 This example applies all five filters to log industrial production from FRED-MD and compares the extracted business cycles:
 
 ```@example filters
-hp  = hp_filter(y; lambda=129600.0)
-ham = hamilton_filter(y; h=24, p=12)
-bn  = beveridge_nelson(y)
-bk  = baxter_king(y; pl=18, pu=96, K=36)
-bhp = boosted_hp(y; lambda=129600.0, stopping=:BIC)
+hp  = filter_hp(y; lambda=129600.0)
+ham = filter_hamilton(y; h=24, p=12)
+bn  = filter_beveridge_nelson(y; p=1, q=0)
+bk  = filter_baxter_king(y; pl=18, pu=96, K=36)
+bhp = filter_boosted_hp(y; lambda=129600.0, stopping=:bic)
 
 report(bk)
 ```

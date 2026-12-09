@@ -45,7 +45,7 @@ report(model)
 Reduced-form coefficients are not shocks. Identification maps the estimated residuals into structural disturbances, and an **impulse response function** traces one structural shock through the system over time (Lutkepohl 2005). The recursive (Cholesky) scheme orders the variables so that each shock affects only itself and the variables below it on impact:
 
 ```@example gs
-result = irf(model, 20; method=:cholesky, ci_type=:bootstrap, reps=50)
+result = irf(model, 20; method=:cholesky, ci_method=:bootstrap, n_boot=50)
 report(result)
 ```
 
@@ -80,9 +80,8 @@ Results render as interactive, self-contained D3.js documents:
 plot_result(result)
 ```
 
-```@raw html
-<iframe src="../assets/plots/quickstart_irf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Quickstart irf](assets/plots/quickstart_irf.svg)
+![Quickstart irf (dark)](assets/plots/quickstart_irf_dark.svg)
 
 `plot_result` returns a `PlotOutput` that displays inline in Pluto, Jupyter, and VS Code, and writes to disk with `save_plot(p, "irf.html")`. The file has no external dependencies. [Visualization](@ref plotting_page) lists every supported result type.
 

@@ -2,44 +2,15 @@
 
 Generalized Method of Moments and Simulated Method of Moments estimation. See [Generalized & Simulated Method of Moments](@ref gmm_page) for theory and examples.
 
----
-
-## GMM Types
-
-```@docs
-AbstractGMMModel
-GMMModel
-SMMModel
-GMMWeighting
-```
-
----
-
-## GMM Estimation
-
-Objective, weighting matrices, the estimator itself, overidentification testing, and the linear-GMM and sandwich-covariance utilities.
+## Exported Public API
 
 ```@autodocs
 Modules = [MacroEconometricModels]
-Pages   = ["gmm/gmm.jl"]
-Order   = [:function]
+Pages   = [
+    "src/regression/gmm/gmm.jl",
+    "src/regression/gmm/smm.jl",
+    "src/regression/gmm/transforms.jl",
+]
+Order   = [:module, :constant, :type, :function, :macro]
 Private = false
-```
-
-### Simulated Method of Moments
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["gmm/smm.jl"]
-Order   = [:function]
-Private = false
-```
-
-### Parameter Transforms
-
-```@docs
-to_unconstrained
-to_constrained
-transform_jacobian
-log_jacobian
 ```

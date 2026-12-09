@@ -43,7 +43,7 @@ plot_result(ir_ab)
 **Recipe 3: Rank and order conditions**
 
 ```@example ab
-st = check_identification(pat, model; rng=MersenneTwister(15))
+st = check_identification(model, pat; rng=Xoshiro(15))
 report(st)
 ```
 
@@ -53,7 +53,7 @@ report(st)
 A_over = recursive_pattern(n).A
 A_over[3, 1] = 0          # extra contemporaneous zero
 pat_over = SVARPattern(A_over, recursive_pattern(n).B)
-st_over = check_identification(pat_over, n)
+st_over = check_identification(n, pat_over)
 svar_over = estimate_svar(model, pat_over; n_starts=2, rng=MersenneTwister(15))
 (status = st_over.status, lr_df = svar_over.lr_df,
  lr_stat = round(svar_over.lr_stat, digits=2),
@@ -145,7 +145,7 @@ Just-identified recursive and Blanchard–Quah patterns use the Cholesky and lon
 | `shock_names` | `Vector{String}` | Structural shock names |
 | `model` | `Union{Nothing, VARModel{T}}` | Underlying reduced-form VAR model |
 
-Convenience constructors: [`recursive_pattern`](@ref) (exported alias [`cholesky_pattern`](@ref)), [`blanchard_quah_pattern`](@ref), [`a_model_pattern`](@ref), [`b_model_pattern`](@ref), [`ab_model_pattern`](@ref).
+Convenience constructors: [`recursive_pattern`](@ref) (exported alias `cholesky_pattern`), [`blanchard_quah_pattern`](@ref), [`a_model_pattern`](@ref), [`b_model_pattern`](@ref), [`ab_model_pattern`](@ref).
 
 The reduced-form residual matrix ``\hat{U}`` used in estimation can be accessed via `model.U` or through the dynamic property alias `model.residuals`.
 

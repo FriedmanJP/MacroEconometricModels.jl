@@ -2,8 +2,8 @@
 
 This page documents the Caravello, McKay & Wolf (2025) strand of the [Policy Counterfactuals](@ref counterfactual_page) module — the answer to "(when) do we need structural models?" Model-implied news menus extrapolate beyond the empirical span; limited-information IRF matching disciplines them with data; posterior model probabilities and pooling make model uncertainty part of the bands; and two diagnostics measure exactly when any of this matters.
 
-- Model menus: [`policy_news_matrix`](@ref) (linear DSGE), [`policy_causal_effects`](@ref) on HA steady states, [`behavioral`](@ref) operators
-- [`irf_match`](@ref) limited-information estimation, [`posterior_model_probs`](@ref), [`model_average`](@ref)
+- Model menus: [`policy_news_matrix`](@ref) (linear DSGE), [`policy_causal_effects`](@ref) on HA steady states, [`apply_behavioral`](@ref) operators
+- [`estimate_irf_matching`](@ref) limited-information estimation, [`posterior_model_probs`](@ref), [`model_average`](@ref)
 - [`counterfactual_history`](@ref)/[`counterfactual_forecast`](@ref) via forecast revisions
 - [`spanning_diagnostic`](@ref) and [`forecast_sufficiency`](@ref)
 
@@ -12,13 +12,23 @@ This page documents the Caravello, McKay & Wolf (2025) strand of the [Policy Cou
 ```@setup cfbank
 using MacroEconometricModels, Random, Distributions, LinearAlgebra
 Random.seed!(42)
-spec = @dsge begin
-    parameters: β = 0.99, κ = 0.1, σ = 1.0, φπ = 1.5
-    endogenous: π, y, i
-    exogenous: eps_i, eps_d
-    π[t] = β * π[t+1] + κ * y[t]
-    y[t] = y[t+1] - σ * (i[t] - π[t+1]) + eps_d[t]
-    i[t] = φπ * π[t] + eps_i[t]
+spec = @model CFBankNK begin
+    @parameters begin
+        β = 0.99
+        κ = 0.1
+        σ = 1.0
+        φπ = 1.5
+    end
+    @variables π, y, i
+    @shocks begin
+        eps_i ~ Normal(0, 1.0)
+        eps_d ~ Normal(0, 1.0)
+    end
+    @equations begin
+        :nkpc => π[t] = β * 𝔼[π[t+1]] + κ * y[t]
+        :is   => y[t] = 𝔼[y[t+1]] - σ * (i[t] - 𝔼[π[t+1]]) + eps_d[t]
+        :tr   => i[t] = φπ * π[t] + eps_i[t]
+    end
 end
 H = 12
 ```
@@ -33,16 +43,16 @@ report(ce)
 **Recipe 2: a behavioral variant via cognitive discounting**
 
 ```@example cfbank
-ce_b = behavioral(ce; m=0.85)
+ce_b = apply_behavioral(ce; m=0.85)
 round.(ce_b.Theta_x[1][1:3, 3] ./ ce.Theta_x[1][1:3, 3], digits=3)
 ```
 
 **Recipe 3: HA sequence-space policy effects**
 
 ```@example cfbank
-ha = MacroEconometricModels._huggett_example(; credit_limit=-2.0, a_max=8.0, n_a=80)
+ha = MacroEconometricModels._huggett_example(; credit_limit=-2.0, a_max=8.0, n_a=30)
 ss = compute_steady_state(ha)
-ce_ha = policy_causal_effects(ha, ss; outcomes=[:cons => :C], H=8, T_horizon=60)
+ce_ha = policy_causal_effects(ha, ss; outcomes=[:cons => :C], H=8, T_horizon=30)
 report(ce_ha)
 ```
 
@@ -54,17 +64,17 @@ report(ce_ha)
 
 **Heterogeneous agents**: [`sequence_jacobian`](@ref) exposes the fake-news Jacobians ``J[t,s] = \partial O_t/\partial I_s`` (anticipation included: entries with ``t < s`` are nonzero), and [`policy_causal_effects`](@ref) on a `ModelSpec` with a `HouseholdSystem` builds rate-wedge menus under two closures — `:administered` (the rate follows the wedge; any one-asset model) and `:market` (`:huggett` only, where zero-net-supply general equilibrium offsets the wedge exactly).
 
-**Behavioral variants**: [`cognitive_discounting`](@ref) (Gabaix: news ``s`` periods ahead down-weighted by ``m^s``) and [`sticky_expectations`](@ref) (per-period update probability ``1-\theta``) act on sequence-space Jacobians; [`behavioral`](@ref) maps whole square containers. Apply them at the *block* level before general-equilibrium closure where possible — applying to a closed menu is an approximation, and thin empirical containers must never be behavioralized (they are data).
+**Behavioral variants**: [`cognitive_discounting`](@ref) (Gabaix: news ``s`` periods ahead down-weighted by ``m^s``) and [`sticky_expectations`](@ref) (per-period update probability ``1-\theta``) act on sequence-space Jacobians; [`apply_behavioral`](@ref) maps whole square containers. Apply them at the *block* level before general-equilibrium closure where possible — applying to a closed menu is an approximation, and thin empirical containers must never be behavioralized (they are data).
 
 ---
 
 ## Limited-Information IRF Matching
 
-[`irf_match`](@ref) estimates one bank member with the CMW quasi-likelihood: the model-implied target is the menu times a **restricted GLS best-fit news vector** (only the first `H_news` news columns per empirical shock dimension), evaluated against the [`stacked_irf_target`](@ref) with a CTW-damped covariance from [`ctw_covariance`](@ref). Non-diagonal weighting is load-bearing — a diagonal ``V`` makes posterior model probabilities artificially decisive.
+[`estimate_irf_matching`](@ref) estimates one bank member with the CMW quasi-likelihood: the model-implied target is the menu times a **restricted GLS best-fit news vector** (only the first `H_news` news columns per empirical shock dimension), evaluated against the [`stacked_irf_target`](@ref) with a CTW-damped covariance from [`ctw_covariance`](@ref). Non-diagonal weighting is load-bearing — a diagonal ``V`` makes posterior model probabilities artificially decisive.
 
 ```@example cfbank
 menu(psi) = policy_news_matrix(
-    MacroEconometricModels._respec(spec, merge(spec.param_values, Dict(:κ => psi[1]))),
+    update_params(spec; κ=psi[1]),
     :eps_i, [:infl => :π, :ygap => :y]; H=H)
 ce0 = menu([0.1])
 nu_true = [0.5, -0.2, 0.1]
@@ -74,8 +84,8 @@ V = ctw_covariance(V0, H; bandwidth=4).V
 index = vcat([(var=:infl, shock=1, h=h) for h in 1:H],
              [(var=:ygap, shock=1, h=h) for h in 1:H])
 target = (theta_hat=theta_hat, V_bar=V, index=index)
-member = irf_match(menu, target, [truncated(Normal(0.1, 0.05), 0.01, 0.5)], [:kappa];
-                   name="RE", H_news=3, n_adapt=200, n_burn=100, n_keep=400,
+member = estimate_irf_matching(menu, target, [truncated(Normal(0.1, 0.05), 0.01, 0.5)], [:kappa];
+                   name="RE", H_news=3, n_adapt=200, burnin=100, n_keep=400,
                    thin=4, proposal_scale=5.66, rng=MersenneTwister(1))
 report(member)
 ```
@@ -84,9 +94,9 @@ report(member)
     Rule-free IRF matching cannot identify policy-rule coefficients: the GLS news re-fit absorbs the closure rule exactly (this is rule immateriality at work). Estimate non-policy parameters — slopes, elasticities, behavioral frictions.
 
 ```@example cfbank
-member_b = irf_match(psi -> behavioral(menu(psi); m=0.3), target,
+member_b = estimate_irf_matching(psi -> apply_behavioral(menu(psi); m=0.3), target,
                      [truncated(Normal(0.1, 0.05), 0.01, 0.5)], [:kappa];
-                     name="behavioral", H_news=3, n_adapt=200, n_burn=100,
+                     name="behavioral", H_news=3, n_adapt=200, burnin=100,
                      n_keep=400, thin=4, proposal_scale=5.66,
                      rng=MersenneTwister(2))
 probs = posterior_model_probs([member, member_b])
@@ -140,9 +150,8 @@ sd = spanning_diagnostic(base, ce_thin, ce,
 report(sd)
 ```
 
-```@raw html
-<iframe src="../assets/plots/cf_spanning.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Cf spanning](assets/plots/cf_spanning.svg)
+![Cf spanning (dark)](assets/plots/cf_spanning_dark.svg)
 
 [`forecast_sufficiency`](@ref) is the population laboratory for the moments/history assumption: it compares the observables' own innovations-representation forecast-error variances against the full-information filter. Invertibility is sufficient, not necessary — badly non-invertible information sets pass when the observables forecast well.
 
@@ -151,9 +160,8 @@ fs = forecast_sufficiency(sol, [:π, :y]; H=24)
 report(fs)
 ```
 
-```@raw html
-<iframe src="../assets/plots/cf_sufficiency.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Cf sufficiency](assets/plots/cf_sufficiency.svg)
+![Cf sufficiency (dark)](assets/plots/cf_sufficiency_dark.svg)
 
 ---
 
@@ -165,7 +173,7 @@ The full CMW loop on the laboratory spec: estimate two bank members, pool them, 
 pooled = model_average([member, member_b], probs; n_pool=60,
                        rng=MersenneTwister(8))
 base_p = baseline_path(irf(sol, H), "eps_d", [:infl => "π", :ygap => "y"]; H=H)
-pc = policy_counterfactual(base_p, pooled,
+pc = counterfactual_rule(base_p, pooled,
                            inflation_target_rule(H; outcomes=[:infl, :ygap],
                                                  instruments=Symbol[]))
 report(pc)

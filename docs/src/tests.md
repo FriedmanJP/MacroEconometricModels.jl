@@ -18,7 +18,7 @@ Test a price level for a unit root with automatic lag selection:
 ```@example tests_overview
 fred = load_example(:fred_md)
 cpi = filter(isfinite, fred[:, "CPIAUCSL"])
-result = adf_test(cpi; lags=:aic, regression=:constant)
+result = test_adf(cpi; lags=:aic, trend=:constant)
 report(result)
 ```
 
@@ -124,7 +124,7 @@ All test result types implement the StatsAPI.jl interface, providing a uniform w
 ```@example tests_overview
 fred = load_example(:fred_md)
 cpi = filter(isfinite, fred[:, "CPIAUCSL"])
-result = adf_test(cpi; lags=:aic, regression=:constant)
+result = test_adf(cpi; lags=:aic, trend=:constant)
 
 # Uniform interface across all test types
 nobs(result)      # number of observations

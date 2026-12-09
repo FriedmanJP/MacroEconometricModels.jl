@@ -12,26 +12,33 @@ using MacroEconometricModels, Random, Distributions
 Random.seed!(42)
 
 # RBC model for all examples
-_spec_hd = @dsge begin
-    parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.9, σ = 0.01
-    endogenous: Y, C, K, A
-    exogenous: ε_A
+_spec_hd = @model HDRBC begin
+    @parameters begin
+        β = 0.99
+        α = 0.36
+        δ = 0.025
+        ρ = 0.9
+        σ = 0.01
+    end
+    @variables Y, C, K, A
+    @shocks ε_A ~ Normal(0, σ)
 
-    Y[t] = A[t] * K[t-1]^α
-    C[t] + K[t] = Y[t] + (1 - δ) * K[t-1]
-    1 = β * (C[t] / C[t+1]) * (α * A[t+1] * K[t]^(α - 1) + 1 - δ)
-    A[t] = A[t-1]^ρ * exp(σ * ε_A[t])
+    @equations begin
+        :prod  => Y[t] = A[t] * K[t-1]^α
+        :res   => C[t] + K[t] = Y[t] + (1 - δ) * K[t-1]
+        :euler => 1 = β * 𝔼[(C[t] / C[t+1]) * (α * A[t+1] * K[t]^(α - 1) + 1 - δ)]
+        :tfp   => A[t] = A[t-1]^ρ * exp(ε_A[t])
+    end
 
-    steady_state = begin
-        A_ss = 1.0
-        K_ss = (α * β / (1 - β * (1 - δ)))^(1 / (1 - α))
-        Y_ss = K_ss^α
-        C_ss = Y_ss - δ * K_ss
-        [Y_ss, C_ss, K_ss, A_ss]
+    @steady_state begin
+        A = 1.0
+        K = (α * β / (1 - β * (1 - δ)))^(1 / (1 - α))
+        Y = K^α
+        C = Y - δ * K
     end
 end
-_spec_hd = compute_steady_state(_spec_hd)
-_sol_hd = solve(_spec_hd)
+_ss_hd = steady_state(_spec_hd)
+_sol_hd = solve(_spec_hd; ss=_ss_hd)
 _data_hd = simulate(_sol_hd, 100)
 ```
 
@@ -64,9 +71,8 @@ verify_decomposition(hd)
 plot_result(hd)
 ```
 
-```@raw html
-<iframe src="../assets/plots/dsge_hd.html" width="100%" height="600" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Dsge hd](assets/plots/dsge_hd.svg)
+![Dsge hd (dark)](assets/plots/dsge_hd_dark.svg)
 
 ---
 
@@ -174,7 +180,7 @@ psol = perturbation_solver(_spec_hd; order=2)
 # measurement error keeps the observation covariance nonsingular)
 hd_nl = historical_decomposition(psol, _data_hd, [:Y, :A];
                                   measurement_error=[0.01, 0.01],
-                                  N=200, N_back=50, rng=Random.MersenneTwister(42))
+                                  n_particles=100, n_back=30, rng=Xoshiro(42))
 report(hd_nl)
 ```
 
@@ -211,7 +217,7 @@ Y_obs = Y_bayes[:, [1, 4]]  # observe Y and A
 # measurement error scaled to each series' variance
 bayes = estimate_dsge_bayes(_spec_hd, Y_obs, [0.9];
     priors=Dict(:ρ => Beta(5, 2)),
-    method=:mh, n_draws=200, burnin=100,
+    method=:rwmh, n_draws=200, burnin=100,
     observables=[:Y, :A], measurement_error=:auto)
 
 # Fast path: posterior mode only
@@ -267,11 +273,11 @@ Z, d, H = MacroEconometricModels._build_observation_equation(_spec_hd, observabl
 ss = MacroEconometricModels._build_state_space(_sol_hd, Z, d, H)
 
 # Data in deviations from steady state (n_obs × T_obs)
-data_dev = Matrix(_data_hd[:, [1, 4]]' .- _spec_hd.steady_state[[1, 4]])
+data_dev = _data_hd[:, [1, 4]] .- _sol_hd.spec.steady_state[[1, 4]]'
 
 # Run the RTS smoother
-smoother = dsge_smoother(ss, data_dev)
-smoother
+sm = smoother(ss, data_dev)
+sm
 ```
 
 The result carries the full filtering and smoothing output: `smoothed_states` and `smoothed_shocks` are what the linear decomposition consumes, while `log_likelihood` from the forward pass is the same quantity `estimate_dsge_bayes` maximizes. Reach for the standalone smoother when the smoothed shock series or the state covariances are the object of interest and the decomposition itself is not.
@@ -285,7 +291,7 @@ The smoother handles missing data (NaN entries) by reducing the observation dime
 nss = MacroEconometricModels._build_nonlinear_state_space(psol, Z, d, H)
 
 # Run the particle smoother
-psmoother = dsge_particle_smoother(nss, data_dev; N=200, N_back=50)
+psmoother = particle_smoother(nss, data_dev; n_particles=100, n_back=30)
 psmoother
 ```
 
@@ -312,22 +318,29 @@ This example builds a complete DSGE historical decomposition workflow: specify, 
 
 ```@example dsge_hd
 # Specify and solve an RBC model
-spec = @dsge begin
-    parameters: β = 0.99, α = 0.36, δ = 0.025, ρ = 0.9, σ = 0.01
-    endogenous: Y, C, K, A
-    exogenous: ε_A
+spec = @model HDSpecRBC begin
+    @parameters begin
+        β = 0.99
+        α = 0.36
+        δ = 0.025
+        ρ = 0.9
+        σ = 0.01
+    end
+    @variables Y, C, K, A
+    @shocks ε_A ~ Normal(0, σ)
 
-    Y[t] = A[t] * K[t-1]^α
-    C[t] + K[t] = Y[t] + (1 - δ) * K[t-1]
-    1 = β * (C[t] / C[t+1]) * (α * A[t+1] * K[t]^(α - 1) + 1 - δ)
-    A[t] = A[t-1]^ρ * exp(σ * ε_A[t])
+    @equations begin
+        :prod  => Y[t] = A[t] * K[t-1]^α
+        :res   => C[t] + K[t] = Y[t] + (1 - δ) * K[t-1]
+        :euler => 1 = β * 𝔼[(C[t] / C[t+1]) * (α * A[t+1] * K[t]^(α - 1) + 1 - δ)]
+        :tfp   => A[t] = A[t-1]^ρ * exp(ε_A[t])
+    end
 
-    steady_state = begin
-        A_ss = 1.0
-        K_ss = (α * β / (1 - β * (1 - δ)))^(1 / (1 - α))
-        Y_ss = K_ss^α
-        C_ss = Y_ss - δ * K_ss
-        [Y_ss, C_ss, K_ss, A_ss]
+    @steady_state begin
+        A = 1.0
+        K = (α * β / (1 - β * (1 - δ)))^(1 / (1 - α))
+        Y = K^α
+        C = Y - δ * K
     end
 end
 
@@ -354,10 +367,6 @@ contribution(hd_ce, "Y", "ε_A")[1:5]
 plot_result(hd_ce)
 ```
 
-```@raw html
-<iframe src="../assets/plots/dsge_hd.html" width="100%" height="600" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
-
 The stacked bar chart shows the technology shock's contribution to each variable over time. In this single-shock model, the shock explains all variation beyond initial conditions. The actual vs reconstructed line chart confirms the decomposition identity holds: the sum of shock contributions and initial conditions exactly recovers the observed data.
 
 ---
@@ -377,7 +386,6 @@ The stacked bar chart shows the technology shock's contribution to each variable
 6. **More observables than shocks requires measurement error.** With zero measurement error the model-implied observation covariance is singular whenever `n_obs > n_shocks`, and the smoother throws a `StochasticSingularityError`. Pass `measurement_error` as a vector of standard deviations (or `:auto` for 10% of each series' variance) or reduce the observable set.
 
 ---
-
 
 ## References
 

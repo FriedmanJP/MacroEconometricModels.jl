@@ -51,7 +51,7 @@ report(model)
 model = estimate_var(Y, 4)
 
 # Cholesky IRF with bootstrap confidence intervals
-result = irf(model, 20; method=:cholesky, ci_type=:bootstrap, reps=50)
+result = irf(model, 20; method=:cholesky, ci_method=:bootstrap, n_boot=50)
 report(result)
 ```
 
@@ -59,9 +59,8 @@ report(result)
 plot_result(result)
 ```
 
-```@raw html
-<iframe src="../assets/plots/quickstart_irf.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Quickstart irf](assets/plots/quickstart_irf.svg)
+![Quickstart irf (dark)](assets/plots/quickstart_irf_dark.svg)
 
 **Recipe 4: Sign restrictions**
 
@@ -78,9 +77,8 @@ report(result)
 plot_result(result)
 ```
 
-```@raw html
-<iframe src="../assets/plots/irf_sign.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Irf sign](assets/plots/irf_sign.svg)
+![Irf sign (dark)](assets/plots/irf_sign_dark.svg)
 
 **Recipe 5: Arias identification**
 
@@ -92,7 +90,7 @@ restrictions = SVARRestrictions(3;
     signs = [sign_restriction(3, 3, :positive),          # FFR rises
              sign_restriction(1, 1, :positive)]          # Output rises to demand shock
 )
-result = identify_arias(model_short, restrictions, 20; n_draws=500)
+result = identify_arias(model_short, restrictions, 20; n_draws=150)
 report(result)
 ```
 
@@ -320,7 +318,7 @@ The ordering reflects economic assumptions about the speed of adjustment. Variab
 model = estimate_var(Y, 4)
 
 # Cholesky IRF with bootstrap 90% CI
-result = irf(model, 20; method=:cholesky, ci_type=:bootstrap, reps=50, conf_level=0.90)
+result = irf(model, 20; method=:cholesky, ci_method=:bootstrap, n_boot=50, conf_level=0.90)
 report(result)
 ```
 
@@ -348,10 +346,10 @@ For alternative identification schemes:
 The residual bootstrap resamples rows i.i.d. by default, which is valid only under conditionally homoskedastic, serially independent errors. Two alternatives relax that, and Kilian's (1998) bias correction addresses the small-sample bias of the OLS coefficients:
 
 ```@example var
-iid   = irf(model, 20; ci_type=:bootstrap, reps=50, seed=1)
-wild  = irf(model, 20; ci_type=:bootstrap, reps=50, bootstrap=:wild, seed=1)
-block = irf(model, 20; ci_type=:bootstrap, reps=50, bootstrap=:block, block_length=8, seed=1)
-bc    = irf(model, 20; ci_type=:bootstrap, reps=50, bias_correct=true, seed=1)
+iid   = irf(model, 20; ci_method=:bootstrap, n_boot=50, seed=1)
+wild  = irf(model, 20; ci_method=:bootstrap, n_boot=50, bootstrap=:wild, seed=1)
+block = irf(model, 20; ci_method=:bootstrap, n_boot=50, bootstrap=:block, block_length=8, seed=1)
+bc    = irf(model, 20; ci_method=:bootstrap, n_boot=50, bias_correct=true, seed=1)
 
 # 90% band width for the output response to the policy shock at h = 3
 [w.ci_upper[3, 1, 3] - w.ci_lower[3, 1, 3] for w in (iid, wild, block, bc)]
@@ -382,9 +380,8 @@ At a common seed the four schemes disagree by about a quarter of the band width:
 plot_result(result)
 ```
 
-```@raw html
-<iframe src="../assets/plots/irf_freq.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Irf freq](assets/plots/irf_freq.svg)
+![Irf freq (dark)](assets/plots/irf_freq_dark.svg)
 
 ### Sign Restrictions
 
@@ -405,7 +402,7 @@ model = estimate_var(Y, 4)
 check = ir -> ir[1, 3, 3] > 0 && ir[1, 1, 3] < 0 && ir[1, 2, 3] < 0
 
 # Full identified set
-id_set = identify_sign(model, 20, check; max_draws=5000, store_all=true)
+id_set = identify_sign(model, check, 20; max_draws=500, store_all=true)
 id_set
 ```
 
@@ -420,9 +417,8 @@ round.([med[1, 1, 3] lower[1, 1, 3] upper[1, 1, 3]], digits=4)
 plot_result(id_set)
 ```
 
-```@raw html
-<iframe src="../assets/plots/svar_setid_band.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Svar setid band](assets/plots/svar_setid_band.svg)
+![Svar setid band (dark)](assets/plots/svar_setid_band_dark.svg)
 
 476 of 5000 rotations satisfy all three impact conditions, an acceptance rate of 9.5%. Across that set the median impact response of industrial production to the policy shock is ``-0.27`` percent, with a 68% interval of ``[-0.50, -0.08]`` that excludes zero --- unsurprising, since the sign restriction imposes the negative sign directly. The response decays quickly: by ``h = 6`` the median is ``-0.03`` percent. Rates below 1% suggest the restrictions are overly stringent or nearly contradictory; `irf_bounds` and `irf_median` summarize the set without collapsing it to a single rotation.
 
@@ -460,7 +456,7 @@ sign_check = ir -> ir[1, 3, 3] > 0 && ir[1, 1, 3] < 0
 # Narrative: monetary shock was positive at observation 20
 narrative_check = shocks -> shocks[20, 3] > 0
 
-Q, irfs, shocks = identify_narrative(model, 20, sign_check, narrative_check; max_draws=5000)
+Q, irfs, shocks = identify_narrative(model, sign_check, narrative_check, 20; max_draws=500)
 round.([shocks[20, 3] irfs[1, 3, 3] irfs[1, 1, 3]], digits=4)
 ```
 
@@ -494,9 +490,8 @@ round.([sum(result.values[:, 1, j]) for j in 1:3]', digits=4)
 plot_result(result)
 ```
 
-```@raw html
-<iframe src="../assets/plots/irf_longrun.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Irf longrun](assets/plots/irf_longrun.svg)
+![Irf longrun (dark)](assets/plots/irf_longrun_dark.svg)
 
 Because industrial production enters as a growth rate, the cumulative sum of its impulse response is the response of the *level*. The restriction shows up exactly there: the first shock moves the level of output permanently by 0.28 percent, while the second and third accumulate to zero to four decimal places. Shock 1 is the only one with a permanent effect on output, which is what the Blanchard-Quah triangularity of ``C(1)`` imposes.
 
@@ -523,7 +518,7 @@ restrictions = SVARRestrictions(3;
              sign_restriction(1, 1, :positive)]
 )
 
-result = identify_arias(model_short, restrictions, 20; n_draws=1000)
+result = identify_arias(model_short, restrictions, 20; n_draws=200)
 report(result)
 ```
 
@@ -731,7 +726,7 @@ V_nw = newey_west(X, residuals; bandwidth=0, kernel=:bartlett)
 V_w = white_vcov(X, residuals)
 
 # Automatic bandwidth selection
-bw = optimal_bandwidth_nw(residuals)
+bw = optimal_bandwidth_nw94(residuals)
 
 # Ratio of HAC to White standard errors, first equation
 round.((sqrt.(diag(V_nw)) ./ sqrt.(diag(V_w)))[1:7]', digits=3)
@@ -759,7 +754,7 @@ The default `:bootstrap` bands implement Kilian's (1998) bootstrap-B. Each repli
 
 ```@example var
 model = estimate_var(Y, 4; varnames=["INDPRO", "CPI", "FFR"])
-fc = forecast(model, 12; ci_method=:bootstrap, reps=50, conf_level=0.95)
+fc = forecast(model, 12; ci_method=:bootstrap, n_boot=50, conf_level=0.95)
 report(fc)
 ```
 
@@ -767,9 +762,8 @@ report(fc)
 plot_result(fc)
 ```
 
-```@raw html
-<iframe src="../assets/plots/forecast_var.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
+![Forecast var](assets/plots/forecast_var.svg)
+![Forecast var (dark)](assets/plots/forecast_var_dark.svg)
 
 The point forecast reverts to the unconditional mean within a few months: industrial production is projected at 0.12 percent one month ahead and 0.05 percent at twelve, and the funds rate moves from ``-0.06`` to ``+0.05`` percentage points. The bands widen with the horizon as the accumulating shock variance implies --- the 95% interval for the funds rate goes from ``[-0.22, 0.09]`` at ``h = 1`` to ``[-0.31, 0.40]`` at ``h = 12``, and for industrial production from ``[-0.61, 1.11]`` to ``[-1.91, 2.27]`` percent. Bootstrap-B bands widen faster than an analytic MSE band would, because re-estimating the VAR on every replication feeds coefficient uncertainty into the long horizons as well.
 
@@ -827,7 +821,7 @@ where:
 model = estimate_var(Y, 4; varnames=["INDPRO", "CPI", "FFR"])
 # Hold the policy rate at 2% for four quarters
 scenario = Dict(("FFR", h) => 2.0 for h in 1:4)
-cfc = conditional_forecast(model, scenario, 12; reps=200)
+cfc = conditional_forecast(model, scenario, 12; n_sim=200)
 report(cfc)
 ```
 
@@ -835,7 +829,7 @@ Each variable's table places the conditional path next to the unconditional one,
 
 ```@example var
 soft = [forecast_condition("FFR", h, 2.0; sd=0.25) for h in 1:4]
-cfc_soft = conditional_forecast(model, soft, 12; reps=200)
+cfc_soft = conditional_forecast(model, soft, 12; n_sim=200)
 round.(cfc_soft.forecast[1:4, 3], digits=3)   # shrunk toward 2.0, not pinned to it
 ```
 
@@ -902,16 +896,12 @@ stab
 ```@example var
 # Step 4: Cholesky IRF with bootstrap CI
 # Ordering: [INDPRO, CPI, FFR] — monetary policy shock is shock 3
-result = irf(model, 20; method=:cholesky, ci_type=:bootstrap, reps=50)
+result = irf(model, 20; method=:cholesky, ci_method=:bootstrap, n_boot=50)
 report(result)
 ```
 
 ```julia
 plot_result(result)
-```
-
-```@raw html
-<iframe src="../assets/plots/irf_freq.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
 ```
 
 ```@example var

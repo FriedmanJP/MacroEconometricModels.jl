@@ -27,16 +27,16 @@ rates  = rates[all.(isfinite, eachrow(rates)), :]
 
 ```@example test_ur
 # The consumer price level: ADF should fail to reject, KPSS should reject
-report(adf_test(cpi; lags=:aic, regression=:constant))
-report(kpss_test(cpi; regression=:constant))
+report(test_adf(cpi; lags=:aic, trend=:constant))
+report(test_kpss(cpi; trend=:constant))
 ```
 
 **Recipe 2: Confirm stationarity with the same pair**
 
 ```@example test_ur
 # The unemployment rate: ADF rejects the unit root, KPSS keeps stationarity
-report(adf_test(unrate; lags=:aic, regression=:constant))
-report(kpss_test(unrate; regression=:constant))
+report(test_adf(unrate; lags=:aic, trend=:constant))
+report(test_kpss(unrate; trend=:constant))
 ```
 
 **Recipe 3: Batch summary of several tests on one series**
@@ -60,7 +60,7 @@ results = test_all_variables(Y; test=:adf)
 
 ```@example test_ur
 # Ten-year and three-month Treasury yields: does the term spread mean-revert?
-report(johansen_test(rates, 2; deterministic=:constant))
+report(test_johansen(rates, 2; trend=:constant))
 ```
 
 ---
@@ -88,15 +88,15 @@ The hypotheses are ``H_0: \gamma = 0`` (unit root) against ``H_1: \gamma < 0`` (
 
 ```@example test_ur
 # The consumer price level, with the lag order chosen by AIC
-result = adf_test(cpi; lags=:aic, regression=:constant)
+result = test_adf(cpi; lags=:aic, trend=:constant)
 report(result)
 ```
 
 The statistic ``\tau = 2.151`` sits far above the 5% critical value of ``-2.847``, and the p-value rounds to 1.000: there is no evidence at all against a unit root in the price level. AIC selects 15 augmenting lags out of a maximum of 20, leaving 787 usable observations. This is the expected result — a price *level* is I(1), and inflation (its first difference) is the object that may be stationary. Compare the unemployment rate, which behaves differently:
 
 ```@example test_ur
-(τ = round(adf_test(unrate; lags=:aic, regression=:constant).statistic, digits=3),
- p = round(adf_test(unrate; lags=:aic, regression=:constant).pvalue, digits=4))
+(τ = round(test_adf(unrate; lags=:aic, trend=:constant).statistic, digits=3),
+ p = round(test_adf(unrate; lags=:aic, trend=:constant).pvalue, digits=4))
 ```
 
 Here ``\tau = -3.563`` with ``p = 0.0065``, rejecting the unit root at the 1% level.
@@ -158,11 +158,11 @@ Large partial sums indicate an accumulating (random-walk) component, so KPSS is 
 
 ```@example test_ur
 # The unemployment rate: a series that should pass a stationarity test
-result = kpss_test(unrate; regression=:constant)
+result = test_kpss(unrate; trend=:constant)
 report(result)
 
 # The price level, for contrast
-report(kpss_test(cpi; regression=:constant))
+report(test_kpss(cpi; trend=:constant))
 ```
 
 For the unemployment rate the statistic is 0.098, far below the 10% critical value of 0.347, so stationarity survives comfortably — the same verdict the ADF test reached from the opposite direction. For the price level the statistic is 0.482, above the 5% critical value of 0.463, so stationarity is rejected at 5%. Read together with Recipe 1, the price level lands squarely in the "unit root" cell of the decision matrix below and the unemployment rate in the "stationary" cell.
@@ -233,7 +233,7 @@ where:
 
 ```@example test_ur
 # The unemployment rate, measured in percent
-result = pp_test(unrate; regression=:constant)
+result = test_pp(unrate; trend=:constant)
 report(result)
 ```
 
@@ -287,7 +287,7 @@ where:
 
 ```@example test_ur
 # The price level, allowing a break in both intercept and trend
-result = za_test(cpi; regression=:both)
+result = test_za(cpi; trend=:both)
 report(result)
 ```
 
@@ -348,7 +348,7 @@ MZa, MZt, and MSB reject for **small** values; MPT rejects for **small** values 
 
 ```@example test_ur
 # The unemployment rate under GLS detrending
-result = ngperron_test(unrate; regression=:constant)
+result = test_ng_perron(unrate; trend=:constant)
 report(result)
 ```
 
@@ -480,7 +480,7 @@ where:
 
 ```@example test_ur
 # Ten-year and three-month Treasury yields, two lags in the VECM
-result = johansen_test(rates, 2; deterministic=:constant)
+result = test_johansen(rates, 2; trend=:constant)
 report(result)
 ```
 
@@ -553,26 +553,26 @@ screen = test_all_variables(Y; test=:adf)
 
 ```@example test_ur
 # ── Step 2: Confirm the two verdicts with KPSS ───────────────────
-report(kpss_test(cpi; regression=:constant))
-report(kpss_test(unrate; regression=:constant))
+report(test_kpss(cpi; trend=:constant))
+report(test_kpss(unrate; trend=:constant))
 ```
 
 ```@example test_ur
 # ── Step 3: Rule out a structural break as the cause ─────────────
-za = za_test(cpi; regression=:both)
+za = test_za(cpi; trend=:both)
 (statistic = round(za.statistic, digits=3), cv5 = za.critical_values[5],
  break_fraction = round(za.break_fraction, digits=3))
 ```
 
 ```@example test_ur
 # ── Step 4: GLS-detrended robustness check ───────────────────────
-np = ngperron_test(cpi; regression=:constant)
+np = test_ng_perron(cpi; trend=:constant)
 (MZt = round(np.MZt, digits=3), cv5 = np.critical_values[:MZt][5])
 ```
 
 ```@example test_ur
 # ── Step 5: Test the I(1) pair for cointegration ─────────────────
-joh = johansen_test(rates, 2; deterministic=:constant)
+joh = test_johansen(rates, 2; trend=:constant)
 
 joh.rank == 0 ? "No cointegration — VAR in first differences" :
 joh.rank == size(rates, 2) ? "Full rank — the series are stationary, use a VAR in levels" :

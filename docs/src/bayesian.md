@@ -59,9 +59,8 @@ report(birf)
 plot_result(birf)
 ```
 
-```@raw html
-<iframe src="../assets/plots/irf_bayesian.html" style="width:100%; height:520px; border:none;"></iframe>
-```
+![Irf bayesian](assets/plots/irf_bayesian.svg)
+![Irf bayesian (dark)](assets/plots/irf_bayesian_dark.svg)
 
 **Recipe 4: Bayesian FEVD and historical decomposition**
 
@@ -403,7 +402,7 @@ post_direct = estimate_bvar(Y, 2; n_draws=100, sampler=:direct,
 
 # Gibbs sampler (MCMC, for diagnostics)
 post_gibbs = estimate_bvar(Y, 2; n_draws=100, sampler=:gibbs,
-                           burnin=500, thin=2, prior=:minnesota,
+                           burnin=100, thin=2, prior=:minnesota,
                            varnames=["INDPRO", "CPI", "FFR"])
 report(post_direct)
 ```
@@ -412,9 +411,8 @@ report(post_direct)
 plot_result(post_direct; view=:trace, params=[1, 2, 3])
 ```
 
-```@raw html
-<iframe src="../assets/plots/mcmc_trace.html" style="width:100%; height:520px; border:none;"></iframe>
-```
+![Mcmc trace](assets/plots/mcmc_trace.svg)
+![Mcmc trace (dark)](assets/plots/mcmc_trace_dark.svg)
 
 The `:direct` sampler is typically 10--100x faster than Gibbs because it avoids iterative sampling; a 3-variable VAR(2) with `n_draws=1000` finishes in well under a second. Its trace plot is pure white noise by construction --- there is no chain, so there is nothing to converge. The Gibbs trace is the one worth inspecting, and close agreement between the two posterior summaries is the standard check that the sampler is correct. `plot_result` on a posterior also accepts `view=:density`, `:running`, and `:acf`.
 
@@ -465,9 +463,9 @@ report(mean_model)
 median_model = posterior_median_model(post)
 
 # Standard VAR tools work on the point estimate
-stab = is_stationary(mean_model)
+stab = stationarity_summary(mean_model)
 irfs_mean = irf(mean_model, 20; method=:cholesky)
-round.([stab.max_modulus is_stationary(median_model).max_modulus], digits=4)
+round.([stab.max_modulus stationarity_summary(median_model).max_modulus], digits=4)
 ```
 
 `posterior_mean_model` averages ``B`` and ``\Sigma`` element-wise across all draws; `posterior_median_model` takes the element-wise median, which is more robust to outlier draws. Both are stationary here, with largest companion eigenvalue moduli of 0.859 and 0.862 --- note that this is a property of the *averaged* coefficients and does not imply that individual draws are stationary, which is why the analysis functions still filter draw by draw. Because `BVARPosterior` stores the original data, residuals are reconstructed automatically for downstream analyses such as `historical_decomposition`.
@@ -487,10 +485,6 @@ report(birf_chol)
 
 ```julia
 plot_result(birf_chol)
-```
-
-```@raw html
-<iframe src="../assets/plots/irf_bayesian.html" style="width:100%; height:520px; border:none;"></iframe>
 ```
 
 The Cholesky ordering [INDPRO, CPI, FFR] identifies a monetary policy shock as the third orthogonalized innovation. Its impact effect on the funds rate is 0.149 percentage points with a 68% credible interval of ``[0.139, 0.162]``; the response of industrial production is exactly zero on impact, by construction, and reaches ``-0.047`` percent at ``h = 6`` with an interval of ``[-0.077, -0.018]`` that excludes zero. Unlike frequentist bootstrap bands, which resample around a fixed point estimate, these intervals integrate over the posterior of ``(B, \Sigma)`` directly.
@@ -565,9 +559,8 @@ report(bfevd_sec)
 plot_result(bfevd_sec)
 ```
 
-```@raw html
-<iframe src="../assets/plots/fevd_bayesian.html" style="width:100%; height:520px; border:none;"></iframe>
-```
+![Fevd bayesian](assets/plots/fevd_bayesian.svg)
+![Fevd bayesian (dark)](assets/plots/fevd_bayesian_dark.svg)
 
 At ``h = 1`` the monetary shock explains exactly none of the forecast error variance of industrial production --- the Cholesky ordering forbids a contemporaneous response, so the share is 0 with a degenerate ``[0, 0]`` interval. Transmission then works through lagged effects: by ``h = 20`` the shares are 89.0% own, 7.5% price and 3.5% monetary, and the credible interval on the monetary share, ``[0.011, 0.057]``, is wide enough to span a factor of five. That width is the honest summary of what 60 observations can say about a variance share twenty months out.
 
@@ -598,9 +591,8 @@ report(bhd_sec)
 plot_result(bhd_sec)
 ```
 
-```@raw html
-<iframe src="../assets/plots/hd_bayesian.html" style="width:100%; height:520px; border:none;"></iframe>
-```
+![Hd bayesian](assets/plots/hd_bayesian.svg)
+![Hd bayesian (dark)](assets/plots/hd_bayesian_dark.svg)
 
 The decomposition covers the 58 effective observations left after two lags, splitting each into a contribution from every structural shock plus the initial-condition path carried in `initial_point_estimate`. Reading it alongside the variance decomposition is the point: the FEVD says *on average* how much each shock matters, while the historical decomposition says *which* episodes each shock produced. Credible intervals on the contributions reflect posterior uncertainty in the VAR parameters and, under set identification, in the rotation as well.
 
@@ -636,9 +628,8 @@ report(fc_sec)
 plot_result(fc_sec)
 ```
 
-```@raw html
-<iframe src="../assets/plots/forecast_bvar.html" style="width:100%; height:520px; border:none;"></iframe>
-```
+![Forecast bvar](assets/plots/forecast_bvar.svg)
+![Forecast bvar (dark)](assets/plots/forecast_bvar_dark.svg)
 
 The intervals widen with the horizon because they carry two distinct sources of uncertainty: the posterior spread of ``(B, \Sigma)`` and the fresh ``N(0, \Sigma^{(s)})`` innovations drawn along each simulated path. For the funds rate the 90% band runs from ``[-0.31, 0.17]`` at ``h = 1`` to ``[-0.36, 0.44]`` at ``h = 12``, 66% wider. Industrial production widens by only 30% over the same range, because a stationary growth rate has a bounded forecast variance and almost all of its band comes from parameter uncertainty rather than from accumulating shocks. Non-stationary draws are filtered out before simulation, so explosive paths never enter the quantiles.
 
@@ -722,7 +713,7 @@ Priors are calibrated on a training sample in Primiceri's fashion: ``B_0\sim N(\
 
 ```@example bvar
 # Drifting coefficients and drifting volatilities
-tvp = estimate_tvpvar(Y, 1; n_draws=100, n_burn=100,
+tvp = estimate_tvpvar(Y, 1; n_draws=100, burnin=100,
                       varnames=["INDPRO", "CPI", "FFR"])
 report(tvp)
 ```
@@ -764,7 +755,7 @@ plot_result(late)
 `tvp=false` fixes ``B_t`` and ``a_t`` and leaves only the volatilities drifting — the Cogley & Sargent (2005) SV-BVAR. On homoskedastic data its coefficient posterior mean reproduces the conjugate BVAR's on the same estimation window:
 
 ```@example bvar
-sv_only = estimate_tvpvar(Y, 1; tvp=false, n_draws=100, n_burn=100,
+sv_only = estimate_tvpvar(Y, 1; tvp=false, n_draws=100, burnin=100,
                           varnames=["INDPRO", "CPI", "FFR"])
 sv_only.tvp, sv_only.sv
 ```
@@ -835,7 +826,7 @@ for t in 3:size(Y_m, 1)
 end
 
 mf = estimate_mfvar(mf_data, 1; low_freq=[3], aggregation=:flow, freq_ratio=3,
-                    n_draws=100, n_burn=100,
+                    n_draws=100, burnin=100,
                     varnames=["INDPRO", "CPI", "FFR"])
 report(mf)
 ```

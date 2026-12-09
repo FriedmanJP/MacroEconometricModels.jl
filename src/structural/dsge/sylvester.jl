@@ -376,7 +376,7 @@ end
     _dlyap(A, Qm; tol=1e-8, warn_label="") → Matrix
 
 Solve `P = A·P·A' + Q`, certifying the result: the doubling iteration
-[`_dlyap_doubling`](@ref) runs first, and `_bartels_stewart_dlyap` takes over when
+`_dlyap_doubling` runs first, and `_bartels_stewart_dlyap` takes over when
 doubling's relative residual misses `tol`.
 
 ## Why doubling leads
