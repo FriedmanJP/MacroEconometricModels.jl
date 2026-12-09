@@ -157,13 +157,18 @@ const _TEST01_PENDING_OVERSIZE_FILES = Set{String}()
             @test counts[s] >= 1
         end
 
-        @test ci_suite("structural/dsge/test_dsge_types_parser") == "dsge"
-        @test ci_suite("harness/test_contracts_structural_ra") == "serialization"
-        @test ci_suite("core/test_serialization") == "serialization"
-        @test ci_suite("multivariate/nongaussian/test_lms_svar") == "empirical2"
-        @test ci_suite("multivariate/factor/test_gdfm_estimation") == "serialization"
-        @test ci_suite("multivariate/svar/test_arias_sign_zero") == "serialization"
-        @test ci_suite("structural/ri/test_ri_kalman") == "empirical"
-        @test ci_suite("harness/api_lint") == "empirical"
+        @test ci_suite("structural/dsge/test_dsge_types_parser") == "structural-ra"
+        @test ci_suite("harness/test_contracts_structural_ra") == "structural-ra"
+        @test ci_suite("structural/ri/test_ri_kalman") == "structural-ra"
+        @test ci_suite("structural/dsge/test_ha_dcegm") == "structural-ha"
+        @test ci_suite("structural/dsge/test_bayes_pf_csmc") == "structural-ha"
+        @test ci_suite("harness/test_contracts_structural_ha") == "structural-ha"
+        @test ci_suite("plotting/test_plotrule_lint") == "structural-ha"
+        @test ci_suite("multivariate/nongaussian/test_lms_svar") == "multivariate"
+        @test ci_suite("multivariate/factor/test_gdfm_estimation") == "multivariate"
+        @test ci_suite("multivariate/svar/test_arias_sign_zero") == "multivariate"
+        @test ci_suite("harness/test_contracts_multivariate") == "multivariate"
+        @test ci_suite("core/test_serialization") == "econometrics"
+        @test ci_suite("harness/api_lint") == "econometrics"
     end
 end

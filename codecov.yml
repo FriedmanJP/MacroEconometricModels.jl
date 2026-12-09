@@ -3,10 +3,10 @@ coverage:
   round: down
   range: "70...100"
 
-  # Ubuntu stable runs full-sampling coverage across all 4 CI suites
-  # (dsge, empirical, empirical2, serialization) and uploads lcov.info only
-  # (disable_search: true, #995). Carryforward prevents a cancelled cell from
-  # dropping overall coverage. GitHub checks stay informational, target 95%.
+  # Ubuntu stable runs full coverage across all 4 balanced pillar shards
+  # (structural-ra, structural-ha, multivariate, econometrics) and uploads
+  # lcov.info only (disable_search: true, #995, #1022). Carryforward prevents
+  # a cancelled cell from dropping overall coverage. Target: 95%.
   status:
     project:
       default:
@@ -23,13 +23,13 @@ flag_management:
   default_rules:
     carryforward: true
   individual_flags:
-    - name: dsge
+    - name: structural-ra
       carryforward: true
-    - name: empirical
+    - name: structural-ha
       carryforward: true
-    - name: empirical2
+    - name: multivariate
       carryforward: true
-    - name: serialization
+    - name: econometrics
       carryforward: true
 
 comment:

@@ -10,8 +10,9 @@
 #   julia --project=. -e 'using Pkg; Pkg.test(; julia_args=["--check-bounds=yes"],
 #                                             test_args=["--unit"])'
 #
-# Flags: --unit | --slow | --fast | --suite=dsge|empirical|empirical2|serialization |
-#        --worker-threads=N | --jobs=N | --list | --verbose | --quickfail | [!]FILTER...
+# Flags: --unit | --slow | --slow-only |
+#        --suite=structural-ra|structural-ha|multivariate|econometrics |
+#        --worker-threads=N | --jobs=N|auto | --list | --verbose | --quickfail | [!]FILTER...
 
 using ParallelTestRunner
 using MacroEconometricModels
@@ -19,12 +20,15 @@ using MacroEconometricModels
 const TEST_ROOT = @__DIR__
 include(joinpath(TEST_ROOT, "harness", "tiers.jl"))
 
-const _args = parse_args(ARGS; custom=["unit", "slow", "fast", "suite", "worker-threads"])
+# Normalize `--jobs=auto` to PTR's default automatic job sizing (`default_njobs()`).
+const _raw_args = filter(!=("--jobs=auto"), ARGS)
+const _args = parse_args(_raw_args; custom=["unit", "slow", "slow-only", "suite", "worker-threads"])
 const _unit = _args.custom["unit"] !== nothing
 const _slow = _args.custom["slow"] !== nothing
-_unit && _slow && throw(ArgumentError("--unit and --slow are mutually exclusive"))
+const _slow_only = _args.custom["slow-only"] !== nothing
+count((_unit, _slow, _slow_only)) <= 1 || throw(ArgumentError(
+    "--unit, --slow, and --slow-only are mutually exclusive"))
 
-const _fast = _args.custom["fast"] !== nothing
 const _suite = let s = _args.custom["suite"]
     s === nothing ? nothing : something(s)
 end
@@ -39,7 +43,9 @@ if filter_tests!(testsuite, _args)
     # No explicit file filters: apply tier and CI-suite selection.
     for name in collect(keys(testsuite))
         tier = test_tier(name)
-        keep = _unit ? tier === :unit : _slow ? true : tier !== :slow
+        keep = _unit ? (tier === :unit) :
+               _slow_only ? (tier === :slow) :
+               _slow ? true : (tier !== :slow)
         keep &= _suite === nothing || ci_suite(name) == _suite
         keep || delete!(testsuite, name)
     end
@@ -53,7 +59,6 @@ init_code = quote
     using MacroEconometricModels
     using Main.TestFixtures
     using Main.TestContracts
-    const FAST = $_fast
     const TEST_ROOT = $TEST_ROOT
 end
 exeflags = ["--threads=$(_worker_threads)"]
@@ -61,10 +66,9 @@ test_worker(name, iwc) = name in ISOLATED_TESTS ?
     ParallelTestRunner.addworker(; init_worker_code=iwc, exeflags) : nothing
 
 println("MacroEconometricModels tests: ",
-        _unit ? "unit" : _slow ? "all+slow" : "unit+integration",
+        _unit ? "unit" : _slow_only ? "slow-only" : _slow ? "all+slow" : "unit+integration",
         _suite === nothing ? "" : ", suite=$(_suite)",
-        _fast ? ", FAST" : "", ", $(length(testsuite)) files, ",
-        "$(_worker_threads) threads/worker")
+        ", $(length(testsuite)) files, $(_worker_threads) threads/worker")
 
 runtests(MacroEconometricModels, _args; testsuite, init_code, init_worker_code,
          test_worker, exeflags, history_key=_suite)

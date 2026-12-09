@@ -8,8 +8,9 @@
 # (ParallelTestRunner). Plain definitions only; included by runtests.jl and by
 # harness/hygiene_lint.jl. See docs/testrule.md.
 
-# Directories that hold data and golden fixtures, not test files.
-const EXCLUDED_DIRS = ("fixtures", "fixtures_data")
+# Directories excluded from root test discovery (`test/ext/` has its own
+# isolated sub-project `test/ext/Project.toml`; `fixtures*` hold golden data).
+const EXCLUDED_DIRS = ("ext", "fixtures", "fixtures_data")
 
 # `test_*.jl` files that are only `include`d by another test file (not entry points).
 const INCLUDED_ONLY = Set{String}()
@@ -66,11 +67,8 @@ const SLOW_TESTS = Set([
     "multivariate/nongaussian/test_ng_lms_mc_slow",
 ])
 
-# Files that load optional packages or mutate process-global state: fresh worker each.
+# Files that mutate process-global state: fresh worker each.
 const ISOLATED_TESTS = Set([
-    "ext/test_constrained_ext",
-    "io/test_io_ext_parse",
-    "io/test_io_source_parse",
     "reporting/test_display_backends",
 ])
 
@@ -82,35 +80,25 @@ const ISOLATED_TESTS = Set([
 test_tier(name::AbstractString) =
     name in UNIT_TESTS ? :unit : name in SLOW_TESTS ? :slow : :integration
 
-const CI_SUITES = ("dsge", "empirical", "empirical2", "serialization")
-
-const _SERIALIZATION_EXTRA_TESTS = (
-    "multivariate/var/test_conditional_forecast",
-    "regression/panel/test_panel_nonlinear",
-)
+const CI_SUITES = ("structural-ra", "structural-ha", "multivariate", "econometrics")
 
 """
     ci_suite(name) -> String
 
-CI job partition (`--suite=dsge|empirical|empirical2|serialization`), first matching rule wins.
+Balanced pillar CI shard (`--suite=structural-ra|structural-ha|multivariate|econometrics`).
 """
 function ci_suite(name::AbstractString)
-    if endswith(name, "_serialization") || startswith(name, "harness/test_contracts") ||
-       name == "core/test_serialization" ||
-       startswith(name, "multivariate/bvar/") || startswith(name, "multivariate/svar/") ||
-       name in _SERIALIZATION_EXTRA_TESTS
-        return "serialization"
-    elseif startswith(name, "multivariate/factor/test_qfm") ||
-           startswith(name, "multivariate/favar/") ||
-           startswith(name, "multivariate/nongaussian/") ||
-           startswith(name, "multivariate/svarma/")
-        return "empirical2"
-    elseif startswith(name, "multivariate/factor/")
-        return "serialization"
-    elseif any(p -> startswith(name, p),
-               ("structural/dsge/", "structural/test_dsl", "ext/", "plotting/",
-                "multivariate/lp/", "multivariate/nowcast/", "regression/causal/"))
-        return "dsge"
+    if startswith(name, "structural/dsge/test_bayes_") ||
+       startswith(name, "structural/dsge/test_ha_") ||
+       name == "harness/test_contracts_structural_ha" ||
+       startswith(name, "plotting/")
+        return "structural-ha"
+    elseif startswith(name, "structural/") ||
+           name == "harness/test_contracts_structural_ra"
+        return "structural-ra"
+    elseif startswith(name, "multivariate/") ||
+           name == "harness/test_contracts_multivariate"
+        return "multivariate"
     end
-    return "empirical"
+    return "econometrics"
 end

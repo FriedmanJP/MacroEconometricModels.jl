@@ -388,11 +388,20 @@ end
     end
     spec = compute_steady_state(spec)
     constraints = [variable_bound(:y, lower=0.0)]
-    # Ipopt is an optional weakdep (#930): throws ArgumentError unless `import Ipopt` loaded
-    if !MacroEconometricModels._ipopt_available()
-        @test_throws ArgumentError compute_steady_state(spec;
-            constraints=constraints, solver=:ipopt)
-    end
+    # Core test suite runs with zero weakdeps installed (#1022): optional solver extensions
+    # must stay unloaded and throw actionable ArgumentErrors when explicitly requested.
+    @test !MacroEconometricModels._ipopt_available()
+    @test !MacroEconometricModels._path_available()
+    @test !MacroEconometricModels._nonlinearsolve_available()
+    @test_throws ArgumentError compute_steady_state(spec;
+        constraints=constraints, solver=:ipopt)
+    @test_throws ArgumentError compute_steady_state(spec;
+        constraints=constraints, solver=:path)
+    @test_throws ArgumentError compute_steady_state(spec;
+        constraints=constraints, solver=:nonlinearsolve)
+    @test !any(k -> k.name in ("Ipopt", "PATHSolver", "JuMP", "NonlinearSolve",
+                               "LinearSolve", "MKL_jll", "XLSX", "ZipFile"),
+               keys(Base.loaded_modules))
 end
 
 @testset "Solver auto-detection" begin
@@ -561,20 +570,8 @@ end
     @test upper[2] == 2.0
 end
 
-@testset "constraints.jl: _check_jump_loaded" begin
-    # Behavior depends on whether JuMP extension is loaded
-    if hasmethod(MacroEconometricModels._jump_compute_steady_state,
-                 Tuple{MacroEconometricModels._CompiledSpec, Vector})
-        # JuMP extension loaded (e.g., Pkg.test() environment) — should not throw
-        @test MacroEconometricModels._check_jump_loaded() === nothing
-    else
-        # No JuMP extension — should throw ArgumentError
-        @test_throws ArgumentError MacroEconometricModels._check_jump_loaded()
-    end
-end
-
-@testset "constraints.jl: _path_available" begin
-    # Should return a Bool (likely false without PATHSolver)
-    @test MacroEconometricModels._path_available() isa Bool
+@testset "constraints.jl: _check_jump_loaded & _path_available (zero-weakdep core, #1022)" begin
+    @test_throws ArgumentError MacroEconometricModels._check_jump_loaded()
+    @test MacroEconometricModels._path_available() === false
 end
 end

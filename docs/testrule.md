@@ -19,13 +19,14 @@ Julia `>= 1.13`). Static rules in this document are enforced automatically by
   constants, and bindings never leak across files.
 - **Shared sandbox prelude (`init_code`)**: Every sandbox receives
   `Test`, `Random`, `LinearAlgebra`, `Statistics`, `Distributions`, `DataFrames`,
-  `MacroEconometricModels`, `Main.TestFixtures`, `const FAST::Bool`, and
+  `MacroEconometricModels`, `Main.TestFixtures`, `Main.TestContracts`, and
   `const TEST_ROOT::String`.
-- **Dedicated isolated workers (`ISOLATED_TESTS`)**: Files that load optional
-  weakdeps (`ext/test_constrained_ext`, `io/test_io_ext_parse`,
-  `io/test_io_source_parse`) or toggle process-global display state
-  (`reporting/test_display_backends`) run on dedicated workers that are shut down
-  immediately after the file finishes.
+- **Dedicated isolated workers (`ISOLATED_TESTS`)**: Files that toggle
+  process-global display state (`reporting/test_display_backends`) run on
+  dedicated workers that are shut down immediately after the file finishes.
+  Optional `[weakdeps]` extension tests live in their own isolated sub-project
+  (`test/ext/Project.toml` + `test/ext/LocalPreferences.toml`) and never pollute
+  root `[targets].test`.
 - **Bounds-check & coverage propagation**: `--check-bounds=yes` and
   `Pkg.test(coverage=true)` propagate automatically from the parent Julia process
   to every worker via `Base.julia_cmd()`.
@@ -43,17 +44,19 @@ Always run local verification with `--check-bounds=yes` to match Ubuntu/macOS CI
 # Fast local TDD loop (:unit tier, < 60 s)
 julia --project=. -e 'using Pkg; Pkg.test(; julia_args=["--check-bounds=yes"], test_args=["--unit"])'
 
-# Full default suite (:unit + :integration, zero skips)
-julia --project=. -e 'using Pkg; Pkg.test(; julia_args=["--check-bounds=yes"], test_args=["--jobs=4"])'
+# Full default suite (:unit + :integration, zero skips, zero weakdeps)
+julia --project=. -e 'using Pkg; Pkg.test(; julia_args=["--check-bounds=yes"], test_args=["--jobs=auto"])'
 
-# Full suite including :slow studies
-julia --project=. -e 'using Pkg; Pkg.test(; julia_args=["--check-bounds=yes"], test_args=["--slow", "--jobs=4"])'
+# Full suite including :slow studies (or strictly :slow via --slow-only)
+julia --project=. -e 'using Pkg; Pkg.test(; julia_args=["--check-bounds=yes"], test_args=["--slow", "--jobs=auto"])'
+julia --project=. -e 'using Pkg; Pkg.test(; julia_args=["--check-bounds=yes"], test_args=["--slow-only", "--jobs=auto"])'
 
-# Reduced-sampling smoke mode (transitional --fast flag)
-julia --project=. -e 'using Pkg; Pkg.test(; julia_args=["--check-bounds=yes"], test_args=["--fast", "--jobs=4"])'
+# Specific balanced CI pillar shard (structural-ra | structural-ha | multivariate | econometrics)
+julia --project=. -e 'using Pkg; Pkg.test(; julia_args=["--check-bounds=yes"], test_args=["--suite=econometrics", "--jobs=auto"])'
 
-# Specific CI suite partition (dsge | empirical | empirical2 | serialization)
-julia --project=. -e 'using Pkg; Pkg.test(; julia_args=["--check-bounds=yes"], test_args=["--suite=empirical", "--jobs=4"])'
+# Isolated optional weakdep extensions (JuMP/Ipopt, PATHSolver, NonlinearSolve, XLSX, ZipFile)
+OPENBLAS_NUM_THREADS=1 julia --project=test/ext -e 'using Pkg; Pkg.instantiate()'
+OPENBLAS_NUM_THREADS=1 julia --project=test/ext --check-bounds=yes test/ext/runtests.jl
 
 # Single file or prefix filter (bypasses tier & suite filtering)
 julia --project=. -e 'using Pkg; Pkg.test(; julia_args=["--check-bounds=yes"], test_args=["core/test_kalman", "--jobs=1"])'
@@ -69,12 +72,12 @@ julia --project=. -e 'using Pkg; Pkg.test(; test_args=["--list"])'
 
 | Flag | Meaning |
 |---|---|
-| `--unit` | Run only `:unit` tier tests (`< 60 s` local TDD loop). Mutually exclusive with `--slow`. |
+| `--unit` | Run only `:unit` tier tests (`< 60 s` local TDD loop). Mutually exclusive with `--slow` and `--slow-only`. |
 | `--slow` | Run all tiers (`:unit` + `:integration` + `:slow`). |
-| `--fast` | Inject `const FAST = true` into sandboxes (transitional flag; removed in `TEST-03`/`TEST-04`). |
-| `--suite=<name>` | Filter to one CI partition: `dsge`, `empirical`, `empirical2`, or `serialization`. |
+| `--slow-only` | Run strictly `:slow` tier studies (used by nightly / pre-release CI). |
+| `--suite=<name>` | Filter to one balanced CI pillar shard: `structural-ra`, `structural-ha`, `multivariate`, or `econometrics`. |
 | `--worker-threads=N` | Override Julia thread count per worker process (default `2`). |
-| `--jobs=N` | Number of parallel worker processes (also configurable via `PTR_NUM_JOBS`). |
+| `--jobs=N\|auto` | Number of parallel worker processes (`auto` uses `ParallelTestRunner.default_njobs()`; also via `PTR_NUM_JOBS`). |
 | `--list` | Print all discovered tests alphabetically and exit. |
 | `--verbose` / `--quickfail` | Verbose worker output / stop immediately on first failure. |
 | `[!]PREFIX...` | Positional prefix include / `!` exclude filters (bypass tier & suite filters). |
@@ -91,7 +94,7 @@ julia --project=. test/data/dgp/test_dgp_lint.jl
 
 ## 3. Execution Tiers & Discovery (`test/harness/tiers.jl`)
 
-Discovery walks `test/`, skipping out-of-suite fixture directories (`fixtures/`,
+Discovery walks `test/`, skipping out-of-suite directories (`ext/`, `fixtures/`,
 `fixtures_data/`). Every `test_*.jl` file outside those directories plus
 `harness/*_lint.jl` and `harness/ci_defaults_audit.jl` is discovered automatically.
 
@@ -132,9 +135,11 @@ Discovery walks `test/`, skipping out-of-suite fixture directories (`fixtures/`,
    local deterministic RNG named literally `rng = Xoshiro(<seed>)` (required by
    `test/data/dgp/test_dgp_lint.jl`) and pass `rng` explicitly to all draws and
    estimators.
-6. **Zero Runtime `@eval using` / `@eval import`**: Optional test dependencies
-   must be imported at top level in files listed in `ISOLATED_TESTS` (and will move
-   to isolated `test/ext/Project.toml` in `TEST-05`).
+6. **Zero Runtime `@eval using` / `@eval import`**: Optional weakdep extension
+   tests live strictly in the isolated `test/ext/Project.toml` sub-project
+   (with `test/ext/LocalPreferences.toml` pinning `LinearSolve.LoadMKL_JLL = false`
+   and `FFTW.provider = "fftw"`). Root `[targets].test` stays strictly
+   `["Aqua", "ParallelTestRunner", "Test"]`.
 7. **Zero `BLAS.set_num_threads` Mutations**: Workers already pin single-threaded
    OpenBLAS. Only `structural/dsge/test_dsge_constraints.jl` is allowlisted to verify the
    `MadNLPCore` BLAS thread-preservation contract (`#944`) inside `try ... finally`.
@@ -150,15 +155,15 @@ Discovery walks `test/`, skipping out-of-suite fixture directories (`fixtures/`,
     `report()`/`show()`, `plot_result()`) belong in universal contract harnesses
     under `test/harness/` rather than duplicated per-model boilerplate files.
 
-### Hygiene Ratchets (Emptied in `TEST-04` / `#1021`)
+### Hygiene Ratchets (Emptied in `TEST-04` / `#1021`, `--fast` Retired in `TEST-05` / `#1022`)
 
 All three bidirectional ratchet sets inside `test/harness/hygiene_lint.jl`
 (`_TEST01_PENDING_SEED_FILES`, `_TEST01_PENDING_FAST_FILES`,
-`_TEST01_PENDING_OVERSIZE_FILES`) are now permanently empty (`Set{String}()`):
+`_TEST01_PENDING_OVERSIZE_FILES`) are permanently empty (`Set{String}()`):
 zero files across `test/` use `Random.seed!`, reference `FAST`, or exceed 800
-LOC. Any new violation fails `harness/hygiene_lint` immediately. The deprecated
-`--fast` CLI flag remains accepted as a no-op until CI workflows migrate in
-`TEST-05` (`#1022`).
+LOC, and the transitional `--fast` flag has been retired from `test/runtests.jl`
+and `.github/workflows/CI.yml`. Any new violation fails `harness/hygiene_lint`
+immediately.
 
 ---
 

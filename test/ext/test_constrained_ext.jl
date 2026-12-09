@@ -17,14 +17,11 @@ rng = Xoshiro(9006)
 
 const _suppress_warnings = MacroEconometricModels._suppress_warnings
 
-# Optional solver backends are test dependencies ([targets].test), loaded at top level.
+# Optional solver backends are pinned in isolated `test/ext/Project.toml` (#1022).
 import JuMP
 import Ipopt
 import PATHSolver
 import NonlinearSolve
-_jump_available = true
-_path_available = true
-_nlsolve_available = true
 
 function _ext_ar1(σ_val::Float64=0.01)
     econ = @model ConstrainedExtAR1 linear=true begin
@@ -38,9 +35,7 @@ function _ext_ar1(σ_val::Float64=0.01)
     return σ_val == 0.01 ? econ : update_params(econ, :σ => σ_val)
 end
 
-@testset "Constrained Extensions (JuMP/Ipopt/PATH)" begin
-
-if _jump_available
+@testset "Constrained Extensions (JuMP/Ipopt/PATH/NonlinearSolve)" begin
 
 @testset "Constrained Steady State (JuMP)" begin
     _suppress_warnings() do
@@ -215,10 +210,6 @@ end
     end
 end
 
-end # _jump_available
-
-if _path_available
-
 @testset "MCP Steady State (PATH)" begin
     _suppress_warnings() do
     econ = _ext_ar1(0.01)
@@ -357,10 +348,6 @@ end
     end
 end
 
-end # _path_available
-
-if _nlsolve_available
-
 @testset "NonlinearSolve Extension (#987)" begin
     @test MacroEconometricModels._nonlinearsolve_available()
 
@@ -406,7 +393,5 @@ if _nlsolve_available
         end
     end
 end
-
-end # _nlsolve_available
 
 end # Constrained Extensions
