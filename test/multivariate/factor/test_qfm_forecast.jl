@@ -59,7 +59,7 @@ const M_QF = MacroEconometricModels
         end
 
         # Moving-block bootstrap CIs + seed reproducibility
-        n_b = FAST ? 25 : 60
+        n_b = 60
         fc_b1 = forecast(qfm_raw, 4; p=1, ci_method=:bootstrap, conf_level=0.90, n_boot=n_b, seed=77)
         fc_b2 = forecast(qfm_raw, 4; p=1, ci_method=:bootstrap, conf_level=0.90, n_boot=n_b, seed=77)
         @test fc_b1.ci_method === :bootstrap
@@ -423,5 +423,22 @@ const M_QF = MacroEconometricModels
         @test_throws ArgumentError growth_at_risk(X, 1, 1; oos_split=T_obs)
         X_bad = randn(rng, T_obs - 2, N)
         @test_throws DimensionMismatch growth_at_risk(grid32, 1, 1; X=X_bad)
+    end
+
+    @testset "QFM Smoothed-IQR Forecast, Skewed-t Logpdf & GaR Density Options" begin
+        sim_qf = dgp_quantile_factors(Xoshiro(1101); T=70, N=10,
+                                      location_factors=1, scale_factors=1, asym_factors=1)
+        X_q = sim_qf.X
+        qfm_log = estimate_qfm(X_q, 2, 0.75; method=:smoothed_iqr, kernel=:logistic,
+                               cov_type=:asymptotic, max_iter=15, seed=11)
+        fc_q_th = forecast(qfm_log, 3; p=1, ci_method=:none)
+        fc_q_bt = forecast(qfm_log, 2; p=1, ci_method=:bootstrap, n_boot=6, seed=11)
+        @test fc_q_th isa FactorForecast && fc_q_bt isa FactorForecast
+
+        gar_emp = growth_at_risk(X_q, 1, 1; r=2, taus=[0.1, 0.5, 0.9], density=:none, seed=11)
+        gar_skt = growth_at_risk(X_q, 1, 1; r=2, taus=[0.05, 0.25, 0.5, 0.75, 0.95],
+                                 density=:skewed_t, oos_split=50, seed=11)
+        @test gar_emp isa GrowthAtRiskResult && gar_skt isa GrowthAtRiskResult
+        @test isfinite(M_QF._skewt_logpdf(0.1, 0.0, 1.0, -0.5, 5.0))
     end
 end

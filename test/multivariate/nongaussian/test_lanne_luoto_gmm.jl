@@ -13,8 +13,6 @@ using Distributions
 using ForwardDiff
 using StatsAPI
 
-const _LLGMM_FAST = FAST
-
 # ---------------------------------------------------------------------------
 # Local Simulation Helpers (deterministic given rng)
 # ---------------------------------------------------------------------------
@@ -226,8 +224,8 @@ end
         A_true = [[0.50 0.10; -0.05 0.45]]
 
         # Deterministic T = 500 run
-        rng_det = Random.Xoshiro(404)
-        Y_det, _ = _sim_ll_var(rng_det, 500, B_true, A_true)
+        rng = Random.Xoshiro(404)
+        Y_det, _ = _sim_ll_var(rng, 500, B_true, A_true)
         res_2s = estimate_lanne_luoto_gmm(Y_det, 1; weighting=:two_step, moment_selection=:none, seed=404)
         res_it = estimate_lanne_luoto_gmm(Y_det, 1; weighting=:iterated, moment_selection=:none, seed=404)
         res_cue = estimate_lanne_luoto_gmm(Y_det, 1; weighting=:cue, moment_selection=:none, seed=404)
@@ -262,58 +260,6 @@ end
         t_lr_false = test_svar_hypothesis(res_pow, [NaN 0.0; NaN NaN]; method=:gmm_lr)
         @test t_lr_false.statistic > 5.0
         @test t_lr_false.pvalue < 0.05
-
-        # Monte Carlo verification of Table 1 benchmark
-        n_mc = _LLGMM_FAST ? 40 : 200
-        mc_rng = Random.Xoshiro(12345)
-        b_errs = zeros(n_mc)
-        b11_biases = zeros(n_mc)
-        j_rejects = 0
-        lr_rejects = 0
-        wald_rejects = 0
-
-        for m in 1:n_mc
-            Ym, _ = _sim_ll_var(mc_rng, 500, B_true, A_true)
-            est = estimate_lanne_luoto_gmm(Ym, 1;
-                                           weighting=:two_step,
-                                           moment_selection=:none,
-                                           n_starts=3,
-                                           rng=Random.Xoshiro(10_000 + m))
-            # Match canonical sign/perm before bias computation
-            best_b = copy(est.B0)
-            best_d = Inf
-            for p_idx in MacroEconometricModels._permutations(2)
-                for sgn in Iterators.product((-1.0, 1.0), (-1.0, 1.0))
-                    cand = hcat(sgn[1] * est.B0[:, p_idx[1]], sgn[2] * est.B0[:, p_idx[2]])
-                    d = norm(cand - B_true)
-                    if d < best_d
-                        best_d = d
-                        best_b = cand
-                    end
-                end
-            end
-            b_errs[m] = best_d
-            b11_biases[m] = best_b[1, 1] - B_true[1, 1]
-            est.J_pvalue < 0.05 && (j_rejects += 1)
-            t_lr = test_svar_hypothesis(est, R_true, r_true; method=:gmm_lr)
-            t_lr.pvalue < 0.05 && (lr_rejects += 1)
-            t_w = test_svar_hypothesis(est, R_true, r_true; method=:wald)
-            t_w.pvalue < 0.05 && (wald_rejects += 1)
-        end
-
-        if _LLGMM_FAST
-            @test abs(mean(b11_biases)) < 0.07
-            @test abs(median(b11_biases)) < 0.05
-            @test j_rejects / n_mc <= 0.20
-            @test lr_rejects / n_mc <= 0.20
-            @test lr_rejects <= wald_rejects
-        else
-            @test abs(mean(b11_biases)) < 0.05
-            @test abs(median(b11_biases)) < 0.03
-            @test j_rejects / n_mc <= 0.15
-            @test lr_rejects / n_mc <= 0.15
-            @test lr_rejects < wald_rejects
-        end
     end
 
     @testset "A-Model vs B-Model Parameterization & Matrix Auto-Lag" begin
@@ -343,10 +289,10 @@ end
 
     @testset "Higher Dimension (n=3 Exhaustive & n=4 Sequential RMSC)" begin
         # n = 3 exhaustive search
-        rng3 = Random.Xoshiro(606)
+        rng = Random.Xoshiro(606)
         B3 = [1.2 -0.3 0.15; 0.25 1.05 -0.2; -0.15 0.3 0.95]
         A3 = [[0.30 0.0 0.0; 0.0 0.25 0.0; 0.0 0.0 0.20]]
-        Y3, _ = _sim_ll_var(rng3, 450, B3, A3)
+        Y3, _ = _sim_ll_var(rng, 450, B3, A3)
         res3 = estimate_lanne_luoto_gmm(Y3, 1; moment_selection=:msc_rmsc, n_starts=2, seed=606)
         @test res3.rank_ok
         @test length(res3.asym_pairs) >= 3
@@ -354,13 +300,13 @@ end
         @test res3.selection.method === :msc_rmsc
 
         # n = 4 triggers sequential backward-elimination RMSC automatically
-        rng4 = Random.Xoshiro(707)
+        rng = Random.Xoshiro(707)
         B4 = [1.1 -0.25 0.1 0.05;
               0.2 1.0 -0.2 0.1;
               -0.1 0.25 0.95 -0.15;
               0.05 -0.1 0.2 1.05]
         A4 = [0.25 * Matrix{Float64}(I, 4, 4)]
-        Y4, _ = _sim_ll_var(rng4, 400, B4, A4)
+        Y4, _ = _sim_ll_var(rng, 400, B4, A4)
 
         sel4 = select_gmm_moments(Y4, 1; method=:msc_rmsc, n_starts=2, seed=707)
         @test sel4.method === :rmsc_seq

@@ -33,7 +33,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
 
     @testset "Cholesky - Bootstrap CI" begin
         _suppress_warnings() do
-            irf_boot = irf(model, H; method=:cholesky, ci_method=:bootstrap, n_boot=(FAST ? 100 : 200), conf_level=0.90, seed=12346)
+            irf_boot = irf(model, H; method=:cholesky, ci_method=:bootstrap, n_boot=200, conf_level=0.90, seed=12346)
 
             @test irf_boot isa ImpulseResponse
             @test irf_boot.ci_type == :bootstrap
@@ -50,9 +50,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
 
     @testset "Cholesky - Theoretical CI" begin
         _suppress_warnings() do
-            # Full reps in FAST mode too: quantile asymmetry is 1/sqrt(reps)
-            # Monte Carlo noise, so the reduced FAST sampling cannot support
-            # this threshold.
+            # Full 500 draws: quantile asymmetry is 1/sqrt(reps) Monte Carlo noise.
             irf_theo = irf(model, H; method=:cholesky, ci_method=:theoretical, n_boot=500, conf_level=0.90, seed=12347)
 
             @test irf_theo isa ImpulseResponse
@@ -76,8 +74,8 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
 
     @testset "Cholesky - Theoretical vs Bootstrap consistency" begin
         _suppress_warnings() do
-            irf_boot = irf(model, H; method=:cholesky, ci_method=:bootstrap, n_boot=(FAST ? 200 : 500), conf_level=0.90, seed=12348)
-            irf_theo = irf(model, H; method=:cholesky, ci_method=:theoretical, n_boot=(FAST ? 200 : 500), conf_level=0.90, seed=12348)
+            irf_boot = irf(model, H; method=:cholesky, ci_method=:bootstrap, n_boot=500, conf_level=0.90, seed=12348)
+            irf_theo = irf(model, H; method=:cholesky, ci_method=:theoretical, n_boot=500, conf_level=0.90, seed=12348)
 
             # Point estimates should be identical (same model, same Q)
             @test irf_boot.values ≈ irf_theo.values
@@ -94,8 +92,8 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
     @testset "Cholesky - Confidence level affects width" begin
         _suppress_warnings() do
             # Common seed: same bootstrap draws, so the width ordering is exact.
-            irf_90 = irf(model, H; method=:cholesky, ci_method=:bootstrap, n_boot=(FAST ? 100 : 200), conf_level=0.90, seed=12349)
-            irf_68 = irf(model, H; method=:cholesky, ci_method=:bootstrap, n_boot=(FAST ? 100 : 200), conf_level=0.68, seed=12349)
+            irf_90 = irf(model, H; method=:cholesky, ci_method=:bootstrap, n_boot=200, conf_level=0.90, seed=12349)
+            irf_68 = irf(model, H; method=:cholesky, ci_method=:bootstrap, n_boot=200, conf_level=0.68, seed=12349)
 
             width_90 = mean(irf_90.ci_upper .- irf_90.ci_lower)
             width_68 = mean(irf_68.ci_upper .- irf_68.ci_lower)
@@ -118,7 +116,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
 
     @testset "Long-run - Bootstrap CI" begin
         _suppress_warnings() do
-            irf_lr = irf(model, H; method=:long_run, ci_method=:bootstrap, n_boot=(FAST ? 50 : 100), conf_level=0.90, seed=12350)
+            irf_lr = irf(model, H; method=:long_run, ci_method=:bootstrap, n_boot=100, conf_level=0.90, seed=12350)
 
             @test irf_lr isa ImpulseResponse
             @test size(irf_lr.values) == (H, n, n)
@@ -128,9 +126,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
 
     @testset "Long-run - Theoretical CI" begin
         _suppress_warnings() do
-            # 1500 draws (also in FAST mode): quantile asymmetry is Monte
-            # Carlo noise scaling as 1/sqrt(reps), so the reduced FAST
-            # sampling cannot support the 0.3 threshold.
+            # 1500 draws: quantile asymmetry is Monte Carlo noise scaling as 1/sqrt(reps).
             irf_lr_theo = irf(model, H; method=:long_run, ci_method=:theoretical, n_boot=1500, conf_level=0.90, seed=12351)
 
             @test irf_lr_theo isa ImpulseResponse
@@ -162,7 +158,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
             # Sign restriction: shock 1 has positive impact on variable 1 at horizon 1
             check_fn = irf_vals -> irf_vals[1, 1, 1] > 0
 
-            irf_sign = irf(model, H; method=:sign, ci_method=:bootstrap, n_boot=(FAST ? 20 : 50),
+            irf_sign = irf(model, H; method=:sign, ci_method=:bootstrap, n_boot=50,
                            conf_level=0.90, check_func=check_fn, seed=12352,
                            set_inference=:bootstrap_x_rotations)
 
@@ -175,7 +171,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
     @testset "Sign restrictions - Theoretical CI" begin
         check_fn = irf_vals -> irf_vals[1, 1, 1] > 0
         @test_throws ArgumentError irf(model, H; method=:sign, ci_method=:theoretical,
-                                       n_boot=(FAST ? 50 : 100), conf_level=0.90,
+                                       n_boot=100, conf_level=0.90,
                                        check_func=check_fn)
     end
 
@@ -188,7 +184,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
             # Non-Gaussian shocks: ICA has something to identify (DGP-02 #791).
             dng = dgp_nongaussian_var(Xoshiro(12354); T=T_obs)
             mng = estimate_var(dng.Y, p)
-            irf_ica = irf(mng, H; method=:fastica, ci_method=:bootstrap, n_boot=(FAST ? 20 : 50), conf_level=0.90, seed=12354)
+            irf_ica = irf(mng, H; method=:fastica, ci_method=:bootstrap, n_boot=50, conf_level=0.90, seed=12354)
 
             @test irf_ica isa ImpulseResponse
             @test size(irf_ica.values) == (H, n, n)
@@ -209,7 +205,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
             # Non-Gaussian shocks: JADE has something to identify (DGP-02 #791).
             dng = dgp_nongaussian_var(Xoshiro(12356); T=T_obs)
             mng = estimate_var(dng.Y, p)
-            irf_jade = irf(mng, H; method=:jade, ci_method=:bootstrap, n_boot=(FAST ? 20 : 50), conf_level=0.90, seed=12356)
+            irf_jade = irf(mng, H; method=:jade, ci_method=:bootstrap, n_boot=50, conf_level=0.90, seed=12356)
 
             @test irf_jade isa ImpulseResponse
             @test size(irf_jade.values) == (H, n, n)
@@ -245,7 +241,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
 
     @testset "Theoretical CI symmetry - $method" for method in [:cholesky, :long_run]
         _suppress_warnings() do
-            ir = irf(model, H; method=method, ci_method=:theoretical, n_boot=(FAST ? 300 : 500), conf_level=0.90, seed=12358 + (method === :cholesky ? 1 : 2))
+            ir = irf(model, H; method=method, ci_method=:theoretical, n_boot=500, conf_level=0.90, seed=12358 + (method === :cholesky ? 1 : 2))
             @test ir isa ImpulseResponse
 
             # Symmetry check
@@ -271,7 +267,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
     @testset "stationary_only - Bootstrap" begin
         _suppress_warnings() do
             # Standard model should have most draws stationary
-            irf_stat = irf(model, H; method=:cholesky, ci_method=:bootstrap, n_boot=(FAST ? 20 : 50),
+            irf_stat = irf(model, H; method=:cholesky, ci_method=:bootstrap, n_boot=50,
                            conf_level=0.90, stationary_only=true, seed=12361)
             @test irf_stat isa ImpulseResponse
             @test size(irf_stat.values) == (H, n, n)
@@ -285,7 +281,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
 
     @testset "stationary_only - Theoretical" begin
         _suppress_warnings() do
-            irf_stat_theo = irf(model, H; method=:cholesky, ci_method=:theoretical, n_boot=(FAST ? 20 : 50),
+            irf_stat_theo = irf(model, H; method=:cholesky, ci_method=:theoretical, n_boot=50,
                                 conf_level=0.90, stationary_only=true, seed=12362)
             @test irf_stat_theo isa ImpulseResponse
             @test all(irf_stat_theo.ci_lower .<= irf_stat_theo.ci_upper)
@@ -294,11 +290,11 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
 
     @testset "stationary_only=false is default" begin
         _suppress_warnings() do
-            irf_default = irf(model, H; method=:cholesky, ci_method=:bootstrap, n_boot=(FAST ? 20 : 50), conf_level=0.90, seed=12363)
+            irf_default = irf(model, H; method=:cholesky, ci_method=:bootstrap, n_boot=50, conf_level=0.90, seed=12363)
             @test irf_default isa ImpulseResponse
             # Default behavior should work as before
             @test irf_default._draws !== nothing
-            @test size(irf_default._draws, 1) == (FAST ? 20 : 50)
+            @test size(irf_default._draws, 1) == 50
         end
     end
 
@@ -308,7 +304,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
 
     @testset "Bayesian IRF - Credible Intervals" begin
         _suppress_warnings() do
-            post = estimate_bvar(Y, p; n_draws=(FAST ? 25 : 50), seed=12360)
+            post = estimate_bvar(Y, p; n_draws=50, seed=12360)
             irf_bayes = irf(post, H)
 
             @test size(irf_bayes.quantiles, 4) == 3  # [16th, 50th, 84th percentile]
@@ -328,7 +324,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         # {1, 4, 8}; theoretical conditions on Sigma-hat (draws only VAR
         # coefficients, so the impact row is degenerate) and covers {4, 8}.
         # Nominal 90% with 200 reps: MC se ≈ 0.02; [0.80, 0.97] is safe.
-        nrep = FAST ? 25 : 200
+        nrep = 200
         Hmc, Tmc = 8, 200
         hs_boot, hs_theo = [1, 4, 8], [4, 8]
         cover_boot = zeros(length(hs_boot))
@@ -374,7 +370,7 @@ end
     @test_throws ArgumentError irf(m, 5; method=:markov_switching, ci_method=:theoretical)
     @test_throws ArgumentError irf(m, 5; method=:narrative, ci_method=:theoretical,
                                    check_func=chk, narrative_check=_ -> true)
-    r = irf(m, 5; method=:cholesky, ci_method=:theoretical, n_boot=FAST ? 10 : 30)
+    r = irf(m, 5; method=:cholesky, ci_method=:theoretical, n_boot=30)
     @test r.ci_type === :theoretical
 end
 
@@ -391,7 +387,7 @@ end
 @testset "SID-04 FastICA bootstrap bands after matching" begin
     _suppress_warnings() do
         rng = Xoshiro(733)  # DGP-02: explicit rng
-        n, p, Tobs, H = 2, 1, FAST ? 200 : 300, 6
+        n, p, Tobs, H = 2, 1, 300, 6
         true_A = [0.5 0.1; 0.0 0.4]
         B0 = [1.0 0.3; 0.2 1.0]
         Y = zeros(Tobs, n)
@@ -399,7 +395,7 @@ end
             Y[t, :] = true_A * Y[t-1, :] + B0 * rand(rng, TDist(3), n)
         end
         m = estimate_var(Y, p)
-        reps = FAST ? 20 : 100
+        reps = 100
         ir_ica = irf(m, H; method=:fastica, ci_method=:bootstrap, n_boot=reps, seed=733)
         ir_chol = irf(m, H; method=:cholesky, ci_method=:bootstrap, n_boot=reps, seed=733)
         w_ica = mean(ir_ica.ci_upper[1, :, :] .- ir_ica.ci_lower[1, :, :])
@@ -410,4 +406,52 @@ end
         @test ir_ica.manifest !== nothing
         @test haskey(ir_ica.manifest.settings, "relabeled_fraction")
     end
+end
+
+@testset "IRF CI band width diagnostic" begin
+    rng = Random.Xoshiro(2024)
+
+    # Persistent 3-variable VAR(1) system
+    T_obs = 300
+    n = 3
+    A = [0.7 0.1 0.0;
+         0.1 0.6 0.1;
+         0.0 0.1 0.5]
+
+    Y = zeros(T_obs, n)
+    for t in 2:T_obs
+        Y[t, :] = A * Y[t-1, :] + randn(rng, n)
+    end
+
+    H = 30
+    n_boot = 150
+    n_bvar = 300
+
+    # VAR bootstrap CI
+    var_model = estimate_var(Y, 2)
+    var_irf = irf(var_model, H; method=:cholesky, ci_method=:bootstrap, n_boot=n_boot, rng=rng)
+    var_widths = var_irf.ci_upper .- var_irf.ci_lower
+    @test size(var_widths) == (H, n, n)
+    @test all(isfinite, var_widths)
+    @test all(>=(0.0), var_widths)
+    @test var_widths[1, 1, 1] > 0.0
+
+    # BVAR posterior CI
+    bvar_post = estimate_bvar(Y, 2; n_draws=n_bvar, rng=rng)
+    bvar_irf = irf(bvar_post, H; method=:cholesky)
+    bvar_widths = bvar_irf.quantiles[:, :, :, 3] .- bvar_irf.quantiles[:, :, :, 1]
+    @test size(bvar_widths) == (H, n, n)
+    @test all(isfinite, bvar_widths)
+    @test all(>=(0.0), bvar_widths)
+    @test bvar_widths[1, 1, 1] > 0.0
+
+    # LP (Newey-West CI with auto bandwidth + h+1 floor)
+    lp_model = estimate_lp(Y, 1, H; lags=2, cov_type=:newey_west)
+    lp_result = irf(lp_model; conf_level=0.95)
+    lp_widths = lp_result.ci_upper .- lp_result.ci_lower
+    @test size(lp_widths) == (H + 1, n)
+    @test all(isfinite, lp_widths)
+    @test all(>(0.0), lp_widths)
+    # Long-horizon LP CI bands should not collapse toward zero
+    @test lp_widths[end, 1] > 0.25 * lp_widths[1, 1]
 end

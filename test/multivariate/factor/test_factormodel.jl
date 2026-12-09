@@ -66,17 +66,15 @@ const _FM_A3 = [0.5 0.1 0.0; 0.05 0.5 0.1; 0.0 0.05 0.5]
     end
 
     @testset "PCA recovery on a dynamic-factor DGP (T=500)" begin
-        # DGP-06 (#795): the white-noise smoke test becomes a truth assertion —
-        # PCA recovers the loadings subspace of a VAR-factor DGP. Realized
-        # distance ≈ 0.06 at seed 7; the FAST bound is deliberately loose for
-        # cross-platform LAPACK variation, the full bound is the honest one.
+        # DGP-06 (#795): PCA recovers the loadings subspace of a VAR-factor DGP
+        # (realized distance ≈ 0.06 at seed 7).
         rng = Random.Xoshiro(7)
         T, N, r_true = 500, 30, 3
         d = dgp_dynamic_factors(rng; A=_FM_A3, N=N, T=T)
         model = estimate_factors(d.X, r_true)
         Xs = vec(std(d.X, dims=1))
         # The estimator works in standardized space: truth loadings are Λ/σ.
-        @test _subspace_dist(d.Lambda ./ Xs, model.loadings) < (FAST ? 0.3 : 0.15)
+        @test _subspace_dist(d.Lambda ./ Xs, model.loadings) < 0.15
     end
 
     @testset "Factor Model without Standardization" begin
@@ -328,6 +326,52 @@ const _FM_A3 = [0.5 0.1 0.0; 0.05 0.5 0.1; 0.0 0.05 0.5]
         @test ic.r_IC1 == rtrue
         @test ic.r_IC2 == rtrue
         @test ic.r_IC3 == rtrue
+    end
+
+    @testset "Factor Model Edge Cases" begin
+        rng = Xoshiro(12345)
+
+        @testset "Single Factor" begin
+            X = dgp_dynamic_factors(rng; A=[0.8;;], N=10, T=100).X
+            fm = estimate_factors(X, 1)
+            @test size(fm.factors, 2) == 1
+            @test fm.r == 1
+            r2_vals = fm_r2(fm)
+            @test all(r2_vals .>= 0.0)
+            @test all(r2_vals .<= 1.0)
+            @test 0.5 < sum(r2_vals) / length(r2_vals) < 0.9
+        end
+
+        @testset "Maximum Factors (r = min(T, N))" begin
+            X = dgp_dynamic_factors(rng; A=[0.8 0.1; 0.0 0.7], N=10, T=50).X
+            r_max = min(size(X)...)
+            fm_nearmax = estimate_factors(X, r_max - 1)
+            @test size(fm_nearmax.factors, 2) == r_max - 1
+            @test all(fm_r2(fm_nearmax) .> 0.8)
+        end
+
+        @testset "Factors Equal Variables" begin
+            X = dgp_dynamic_factors(rng; A=[0.8 0.1; 0.0 0.7], N=5, T=100).X
+            fm_full = estimate_factors(X, 5)
+            @test fm_full.r == 5
+            @test all(fm_r2(fm_full) .> 0.95)
+        end
+
+        @testset "Dynamic Factor Model Minimal Settings" begin
+            X = dgp_dynamic_factors(rng; A=[0.8;;], N=10, T=100).X
+            dfm = estimate_dynamic_factors(X, 1, 1)
+            @test dfm.r == 1 && dfm.p == 1
+            fc = forecast(dfm, 5)
+            @test size(fc.observables) == (5, 10)
+        end
+
+        @testset "GDFM with q=1" begin
+            X = dgp_dynamic_factors(rng; A=[0.8;;], N=10, T=100).X
+            gdfm = estimate_gdfm(X, 1)
+            @test gdfm.q == 1
+            shares = common_variance_share(gdfm)
+            @test all(shares .>= 0.0) && all(shares .<= 1.0)
+        end
     end
 
 end

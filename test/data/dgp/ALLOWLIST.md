@@ -29,7 +29,6 @@ both headings; a file on either list is exempt.
 - test/reporting/display/display_helpers.jl
 - test/reporting/display/test_display_goldens.jl
 - test/reporting/display/test_display_invariants.jl
-- test/data/test_data.jl
 - test/ext/test_constrained_ext.jl
 
 ## Grandfathered (pending per-module DGP migration — remove as DGP-02…18 land)

@@ -92,20 +92,22 @@ julia --project=. test/data/dgp/test_dgp_lint.jl
 ## 3. Execution Tiers & Discovery (`test/harness/tiers.jl`)
 
 Discovery walks `test/`, skipping out-of-suite directories (`oracle/`,
-`dynare_replication/`, `fixtures/`) and `INCLUDED_ONLY` sub-files (currently
-`multivariate/factor/test_sdfm_recovery`, which is included by
-`multivariate/factor/test_structural_dfm.jl`). Every `test_*.jl` file outside
-those directories plus `harness/*_lint.jl` and `harness/ci_defaults_audit.jl` is
-discovered automatically.
+`dynare_replication/`, `fixtures/`, `fixtures_data/`). Every `test_*.jl` file
+outside those directories plus `harness/*_lint.jl` and
+`harness/ci_defaults_audit.jl` is discovered automatically.
 
 - **`:unit`** (`< 60 s` wall time): Fast deterministic unit tests, IR/DSL checks,
   and all static lint gates (`harness/api_lint`, `harness/hygiene_lint`,
-  `core/test_keyword_lint`, `core/test_diagnostic_lint`,
-  `data/dgp/test_dgp_lint`, and fast core unit files).
+  `harness/test_contracts_smoke`, `core/test_keyword_lint`,
+  `core/test_diagnostic_lint`, `data/dgp/test_dgp_lint`, `core/test_exceptions`,
+  `core/test_logging`, `math/test_quadrature`, `structural/test_dsl_ir`).
 - **`:integration`** (default tier; mandatory PR CI): Every 11-pillar domain test,
-  estimation recovery check, and contract harness with zero skipped assertions.
+  estimation recovery check, promoted CSV oracle check (`test/fixtures_data/`),
+  and contract harness with zero skipped assertions.
 - **`:slow`** (`--slow`; nightly / pre-release): Heavy MCMC convergence diagnostics,
-  Monte Carlo power curves, and multi-minute numerical studies.
+  200-replication Monte Carlo size/power studies, and multi-minute numerical
+  studies (`multivariate/svar/test_svar_mc_slow`,
+  `multivariate/nongaussian/test_nongaussian_mc_slow`, etc.).
 
 ---
 

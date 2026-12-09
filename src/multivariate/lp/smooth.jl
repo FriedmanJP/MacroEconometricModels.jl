@@ -16,8 +16,10 @@ Evaluate B-spline basis function using Cox-de Boor recursion.
 """
 function bspline_basis_value(x::T, i::Int, degree::Int, knots::Vector{T}) where {T<:AbstractFloat}
     if degree == 0
-        return (i == length(knots) - 1 ? knots[i] <= x <= knots[i + 1] :
-                                          knots[i] <= x < knots[i + 1]) ? one(T) : zero(T)
+        in_half_open = knots[i] <= x < knots[i + 1]
+        at_right_edge = x == knots[end] && (knots[1] == knots[end] ? i == 1 :
+                        (knots[i] < knots[i + 1] && knots[i + 1] == knots[end]))
+        return (in_half_open || at_right_edge) ? one(T) : zero(T)
     end
 
     n = length(knots)

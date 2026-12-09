@@ -6,7 +6,7 @@
 
 # EV-25 (#433): Beck-Katz panel-corrected SE (PCSE) + Prais-Winsten AR(1) FGLS.
 #
-# Oracle discipline (Stata `xtpcse` / `plm` are NOT available in this environment):
+# Oracle discipline (external PCSE reference packages are NOT available in this environment):
 #   Layer 1 — analytic identity / limiting case (PRIMARY):
 #     * the time-by-time PCSE meat equals the block-Kronecker (Σ̂⊗I) sandwich,
 #       recomputed independently inside the test on a small balanced panel;
@@ -16,7 +16,7 @@
 #     AR(1) panel (ρ̂ ≈ true ρ), and the Prais-Winsten first-obs √(1-ρ̂²) weight is
 #     PRESENT (omitting it silently degrades to Cochrane-Orcutt).
 #   Layer 3 — self-consistency: :pcse point estimates == :ols point estimates.
-# No published `xtpcse` reference numerics are hard-coded (Stata unavailable here);
+# No published external reference numerics are hard-coded;
 # where such a value would go, the property/identity oracles above stand in.
 
 using Test, MacroEconometricModels, DataFrames, Random, Statistics, LinearAlgebra

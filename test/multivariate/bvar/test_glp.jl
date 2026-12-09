@@ -93,7 +93,7 @@ end
 # ─────────────────────────────────────────────────────────────────────────────
 
 @testset "joint optimization beats the tau-only grid and the defaults" begin
-    Y = _glp_sim(Random.Xoshiro(1), FAST ? 120 : 200)
+    Y = _glp_sim(Random.Xoshiro(1), 200)
     p = 2
     r = optimize_hyperparameters_glp(Y, p)
 

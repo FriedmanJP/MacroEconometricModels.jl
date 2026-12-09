@@ -289,25 +289,7 @@ end
             sh1 = MEM._lms_score_hessian(r1.theta, Y_eff, X, r1.distributions)
             @test maximum(abs, sh1.score) < 1e-6
 
-            # Lower VAR slope (A₁, A₂) RMSE vs OLS across Student-t(5) Monte Carlo draws
-            n_mc = FAST ? 3 : 6
-            rmse_ols = 0.0
-            rmse_3s = 0.0
-            rmse_ml = 0.0
-            for rep in 1:n_mc
-                s_rep = _simulate_var2_t5(Xoshiro(90220 + rep), 400)
-                m_rep = estimate_var(s_rep.Y, 2)
-                r3_rep = estimate_lms_svar(m_rep; distributions=:student_t, method=:three_step,
-                                           n_starts=3, seed=90230 + rep)
-                r1_rep = estimate_lms_svar(m_rep; distributions=:student_t, method=:full_ml,
-                                           n_starts=3, seed=90230 + rep)
-                slopes_true = s_rep.Pi_true[2:end, :]
-                rmse_ols += sum(abs2, m_rep.B[2:end, :] - slopes_true)
-                rmse_3s += sum(abs2, r3_rep.Pi[2:end, :] - slopes_true)
-                rmse_ml += sum(abs2, r1_rep.Pi[2:end, :] - slopes_true)
-            end
-            @test sqrt(rmse_3s / n_mc) < sqrt(rmse_ols / n_mc)
-            @test sqrt(rmse_ml / n_mc) < sqrt(rmse_ols / n_mc)
+            # Note: 6-rep VAR(2) slope RMSE Monte Carlo moved to test_ng_lms_mc_slow.jl (:slow tier).
 
             # :hessian / :sandwich / :opg SEs
             r_sand = estimate_lms_svar(m; distributions=:student_t, method=:three_step,

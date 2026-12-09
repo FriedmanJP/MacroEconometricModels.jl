@@ -346,7 +346,7 @@ end
     @test_throws ArgumentError irf(m, 5; method=:markov_switching, ci_method=:theoretical)
     @test_throws ArgumentError irf(m, 5; method=:narrative, ci_method=:theoretical,
                                    check_func=chk, narrative_check=_ -> true)
-    r = irf(m, 5; method=:cholesky, ci_method=:theoretical, n_boot=FAST ? 10 : 30)
+    r = irf(m, 5; method=:cholesky, ci_method=:theoretical, n_boot=30)
     @test r.ci_type === :theoretical
 end
 
@@ -442,15 +442,15 @@ end
     @test size(Qa) == (n, n)
 
     rng_u = Xoshiro(748)
-    uhlig_kw = (n_starts=FAST ? 3 : 8, n_refine=1, max_iter_coarse=80, max_iter_fine=200)
+    uhlig_kw = (n_starts=8, n_refine=1, max_iter_coarse=80, max_iter_fine=200)
     u = identify_uhlig(m, r, 5; rng=copy(rng_u), uhlig_kw...)
     ru = irf(m, 5; method=:uhlig, restrictions=r, rng=copy(rng_u), uhlig_kw...)
     @test ru.values ≈ u.irf
     @test ru.values[1, 1, 1] > 0
 
     # Same-count quantile levels must be recomputed, not reused from stored 16/50/84.
-    post = estimate_bvar(randn(rng, 80, 2), 1; n_draws=FAST ? 16 : 30, burnin=5)
-    ar = identify_arias_bayesian(post, r, 4; n_rotations=FAST ? 20 : 40,
+    post = estimate_bvar(randn(rng, 80, 2), 1; n_draws=30, burnin=5)
+    ar = identify_arias_bayesian(post, r, 4; n_rotations=40,
                                  rng=Xoshiro(748))
     ir_def = irf(ar)
     ir_wide = irf(ar; quantiles=[0.05, 0.5, 0.95])
@@ -628,7 +628,7 @@ end
 
 @testset "SID-20 unit-effect IRF and structural_shocks(model, Q)" begin
     rng = Xoshiro(749)  # DGP-02: explicit rng
-    Tobs = FAST ? 250 : 400
+    Tobs = 400
     n = 3
     Y = zeros(Tobs, n)
     A = 0.4 * Matrix{Float64}(I, n, n)
@@ -680,7 +680,7 @@ end
     @test sh_q ≈ MacroEconometricModels.structural_shocks(m, Q)
     @test size(sh_q) == (size(m.U, 1), n)
 
-    post = estimate_bvar(Y, 1; n_draws=FAST ? 12 : 24, burnin=4)
+    post = estimate_bvar(Y, 1; n_draws=24, burnin=4)
     bir = irf(post, 4; method=:cholesky, normalize=:unit_effect,
               shock_size=(1 => 0.25))
     @test bir isa BayesianImpulseResponse

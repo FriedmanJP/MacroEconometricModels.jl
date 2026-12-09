@@ -179,7 +179,7 @@ end
         @test lt.pvalue_lm > 0.05
 
         # Small Monte-Carlo: bootstrap p-values must not systematically over-reject.
-        MC = FAST ? 12 : 30
+        MC = 30
         rej10 = 0
         below = Float64[]
         for s in 1:MC

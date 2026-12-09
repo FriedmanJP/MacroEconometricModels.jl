@@ -41,10 +41,10 @@ rng = Xoshiro(42)  # DGP-03: explicit rng
 
     # 2. Test Estimation with Minnesota Prior
     _tprint("Estimating BVAR with Minnesota...")
-    post = estimate_bvar(Y, p; n_draws=(FAST ? 50 : 100), prior=:minnesota, hyper=hyper, rng=rng)
+    post = estimate_bvar(Y, p; n_draws=100, prior=:minnesota, hyper=hyper, rng=rng)
 
     @test post isa BVARPosterior
-    @test post.n_draws == (FAST ? 50 : 100)
+    @test post.n_draws == 100
     @test post.prior == :minnesota
 
     # Basic check: posterior mean should be somewhat reasonable (within bounds)
@@ -78,7 +78,7 @@ rng = Xoshiro(42)  # DGP-03: explicit rng
         @test best_hyper.mu in [1.0, 2.0]
 
         # Compare with single-parameter optimization
-        simple_hyper = optimize_hyperparameters(Y_full, p; grid_size=(FAST ? 3 : 5))
+        simple_hyper = optimize_hyperparameters(Y_full, p; grid_size=5)
         @test simple_hyper isa MinnesotaHyperparameters
 
         # Full optimization should find at least as good (or better) marginal likelihood
@@ -159,7 +159,7 @@ rng = Xoshiro(42)  # DGP-03: explicit rng
         rng = Xoshiro(4457)  # DGP-03: explicit rng
         # White-noise DGP (DGP-03 #792).
         Y_opt = dgp_var(rng; A=zeros(2, 2), B0=0.5 * Matrix{Float64}(I, 2, 2), T=80).Y
-        hyper_opt = optimize_hyperparameters(Y_opt, 1; grid_size=(FAST ? 2 : 3))
+        hyper_opt = optimize_hyperparameters(Y_opt, 1; grid_size=3)
         @test hyper_opt isa MinnesotaHyperparameters
         @test hyper_opt.tau > 0
         @test hyper_opt.decay > 0

@@ -13,14 +13,12 @@ using Statistics
 const MEM = MacroEconometricModels
 
 if !@isdefined(simulate_svar)
-    include(joinpath(TEST_ROOT, "multivariate", "var", "id_dgps.jl"))
+    include(joinpath(TEST_ROOT, "multivariate", "svar", "id_dgps.jl"))
 end
 
 
 @testset "Lewis TVV-ID (#824)" begin
-    # Full-T recovery testsets run only outside FAST (ubuntu-full gate): under
-    # macOS coverage instrumentation they cost ~10 min. All other testsets run
-    # everywhere as the FAST smoke.
+    # Full-T SV recovery tests live in test_nongaussian_mc_slow.jl (:slow tier).
 
     @testset "moments vanish at truth, not at random Q" begin
         _, _, B0t, Ut = MEM.simulate_tvv_dgp(Xoshiro(101), 2, 1, 10_000; kind=:sv)
@@ -33,43 +31,6 @@ end
         @test n0 < 0.5 * nr   # truth an order below a 40° rotation
         @test nr > 0.1        # wrong Q gives materially nonzero moments
         @test n0 < 0.5
-    end
-
-    if !FAST
-        @testset "recovers B on SV fixture (n=2)" begin
-            # Lewis-GMM moments vanish to first order at truth (fourth-order
-            # objective), so recovery is draw-sensitive; assert mean/max over draws.
-            qs = Float64[]
-            for s in (102, 202, 302)
-                Y, _, Q0t, _ = generate_sv_var(; n=2, Tobs=20000, rng=Xoshiro(s),
-                    rhos=[0.97, 0.85], sigmas=[0.25, 0.20])
-                m = MEM.estimate_var(Y, 1)
-                r = MEM.identify_lewis_tvv(m; rng=Xoshiro(s + 1))
-                push!(qs, MEM.q_distance(r.Q, Q0t))
-                @test r.weak_id == false
-            end
-            @test maximum(qs) < 0.4   # no breakdown on any draw
-            @test sum(qs) / length(qs) < 0.25
-            Y, _, _, _ = generate_sv_var(; n=2, Tobs=20000, rng=Xoshiro(102),
-                rhos=[0.97, 0.85], sigmas=[0.25, 0.20])
-            r = MEM.identify_lewis_tvv(MEM.estimate_var(Y, 1); rng=Xoshiro(103))
-            @test r.converged == true
-            @test occursin("Lewis", sprint(show, r))
-        end
-
-        @testset "recovers B on SV fixture (n=3)" begin
-            qs = Float64[]
-            for s in (104, 204, 304)
-                Y, _, Q0t, _ = generate_sv_var(; n=3, Tobs=40000, rng=Xoshiro(s),
-                    rhos=[0.98, 0.96, 0.94], sigmas=[0.22, 0.32, 0.38])
-                m = MEM.estimate_var(Y, 1)
-                r = MEM.identify_lewis_tvv(m; rng=Xoshiro(s + 1))
-                push!(qs, MEM.q_distance(r.Q, Q0t))
-                @test r.weak_id == false
-            end
-            @test maximum(qs) < 0.25
-            @test sum(qs) / length(qs) < 0.2
-        end
     end
 
     @testset "determinism" begin

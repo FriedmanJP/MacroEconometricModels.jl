@@ -9,90 +9,11 @@ using MacroEconometricModels
 using Random
 using LinearAlgebra
 using Statistics
+using Distributions
 
 const _suppress_warnings = MacroEconometricModels._suppress_warnings
 
 @testset "SMM Estimation" begin
-
-@testset "Parameter Transforms" begin
-    @testset "ParameterTransform construction" begin
-        pt = ParameterTransform([0.0, -Inf, 0.0], [1.0, Inf, Inf])
-        @test pt.lower == [0.0, -Inf, 0.0]
-        @test pt.upper == [1.0, Inf, Inf]
-    end
-
-    @testset "Identity transform (unbounded)" begin
-        pt = ParameterTransform([-Inf], [Inf])
-        @test to_unconstrained(pt, [2.5]) ≈ [2.5]
-        @test to_constrained(pt, [2.5]) ≈ [2.5]
-    end
-
-    @testset "Exp/log transform (lower bounded)" begin
-        pt = ParameterTransform([0.0], [Inf])
-        theta = [2.0]
-        phi = to_unconstrained(pt, theta)
-        @test phi ≈ [log(2.0)]
-        @test to_constrained(pt, phi) ≈ theta
-    end
-
-    @testset "Negative exp transform (upper bounded)" begin
-        pt = ParameterTransform([-Inf], [0.0])
-        theta = [-3.0]
-        phi = to_unconstrained(pt, theta)
-        @test to_constrained(pt, phi) ≈ theta atol=1e-10
-    end
-
-    @testset "Logistic transform (bounded interval)" begin
-        pt = ParameterTransform([0.0], [1.0])
-        theta = [0.5]
-        phi = to_unconstrained(pt, theta)
-        theta_back = to_constrained(pt, phi)
-        @test theta_back ≈ theta atol=1e-10
-        # Boundary behavior
-        @test to_constrained(pt, [-100.0])[1] >= 0.0
-        @test to_constrained(pt, [100.0])[1] <= 1.0
-        # Moderate values strictly inside bounds
-        @test to_constrained(pt, [-10.0])[1] > 0.0
-        @test to_constrained(pt, [10.0])[1] < 1.0
-    end
-
-    @testset "Round-trip multiple parameters" begin
-        pt = ParameterTransform([0.0, -1.0, 0.0, -Inf], [1.0, 1.0, Inf, Inf])
-        theta = [0.3, 0.0, 2.5, -1.0]
-        phi = to_unconstrained(pt, theta)
-        theta_back = to_constrained(pt, phi)
-        @test theta_back ≈ theta atol=1e-10
-    end
-
-    @testset "Jacobian diagonal" begin
-        pt = ParameterTransform([0.0, -Inf], [1.0, Inf])
-        phi = [0.0, 3.0]
-        J = transform_jacobian(pt, phi)
-        @test size(J) == (2, 2)
-        @test J[1, 2] == 0.0  # diagonal
-        @test J[2, 1] == 0.0
-        @test J[1, 1] > 0.0   # positive for logistic
-        @test J[2, 2] == 1.0  # identity for unbounded
-    end
-end
-
-@testset "GMM with Parameter Transforms" begin
-    rng = Random.Xoshiro(42)
-    true_mu = 0.7
-    data = true_mu .+ 0.1 .* randn(rng, 200, 1)
-
-    function mean_moments(theta, data)
-        data .- theta[1]
-    end
-
-    bounds = ParameterTransform([0.0], [1.0])
-    result = estimate_gmm(mean_moments, [0.5], data;
-                          weighting=:identity, bounds=bounds)
-    @test result.converged
-    @test abs(result.theta[1] - true_mu) < 0.05
-    @test result.theta[1] > 0.0
-    @test result.theta[1] < 1.0
-end
 
 @testset "autocovariance_moments" begin
     rng = Random.Xoshiro(123)
@@ -531,6 +452,92 @@ end
     refs(io, result)
     str = String(take!(io))
     @test occursin("Ruge-Murcia", str) || occursin("Lee", str) || occursin("Hansen", str)
+end
+
+
+@testset "SMM identity weighting coverage" begin
+    @testset "estimate_smm — identity weighting with overidentification" begin
+        # Exercises the weighting=:identity path with sandwich vcov computation
+        # (lines 463-467 in smm.jl) and ensures J-stat is computed correctly
+        _suppress_warnings() do
+            rng = Random.Xoshiro(9006)
+            true_rho = 0.7
+            true_sigma = 0.4
+            T_obs = 400
+            y = zeros(T_obs)
+            for t in 2:T_obs
+                y[t] = true_rho * y[t-1] + true_sigma * randn(rng)
+            end
+            data = reshape(y, :, 1)
+
+            function sim_ar1(theta, T_periods, burn; rng=Random.default_rng())
+                rho, sigma = theta
+                sim = zeros(T_periods + burn)
+                for t in 2:(T_periods + burn)
+                    sim[t] = rho * sim[t-1] + abs(sigma) * randn(rng)
+                end
+                reshape(sim[(burn+1):end], :, 1)
+            end
+
+            # Use 2 lags for overidentification: 1*(1+1)/2 + 1*2 = 3 moments for 2 params
+            result = estimate_smm(sim_ar1, d -> autocovariance_moments(d; lags=2),
+                                  [0.5, 0.3], data;
+                                  sim_ratio=3, burn=50, weighting=:identity,
+                                  max_iter=200,
+                                  rng=Random.Xoshiro(42))
+
+            @test result isa SMMModel{Float64}
+            @test result.weighting.method == :identity
+            @test result.n_moments == 3  # overidentified
+            @test result.n_params == 2
+            @test size(result.vcov) == (2, 2)
+            @test all(isfinite, result.vcov)
+            @test all(diag(result.vcov) .>= 0)  # T159: sandwich variances (exact, by construction)
+
+            # J-test should be available for overidentified model.
+            # Identity weighting: J is not χ²-distributed, so p_value is
+            # deliberately NaN (source contract since DGP-08).
+            jt = test_hansen_j(result)
+            @test jt.df == 1
+            @test jt.statistic >= 0
+            @test isnan(jt.pvalue)
+            @test jt.reject_05 == false
+            @test occursin("not χ²-distributed", jt.message)
+        end
+    end
+
+    @testset "estimate_smm — identity weighting just-identified" begin
+        # Just-identified identity weighting: sandwich formula with Omega computation
+        _suppress_warnings() do
+            rng = Random.Xoshiro(123)
+            y = zeros(300)
+            for t in 2:300
+                y[t] = 0.5 * y[t-1] + randn(rng)
+            end
+            data = reshape(y, :, 1)
+
+            function sim_fn(theta, T_periods, burn; rng=Random.default_rng())
+                rho = theta[1]
+                sim = zeros(T_periods + burn)
+                for t in 2:(T_periods + burn)
+                    sim[t] = rho * sim[t-1] + randn(rng)
+                end
+                reshape(sim[(burn+1):end], :, 1)
+            end
+
+            # 1 variable, 1 lag: k*(k+1)/2 + k*lags = 1 + 1 = 2 moments for 1 param
+            # This is overidentified (2 > 1), but identity weighting takes the sandwich path
+            result = estimate_smm(sim_fn, d -> autocovariance_moments(d; lags=1),
+                                  [0.3], data;
+                                  sim_ratio=3, burn=25, weighting=:identity,
+                                  max_iter=200,
+                                  rng=Random.Xoshiro(55))
+            @test result isa SMMModel{Float64}
+            @test result.weighting.method == :identity
+            @test all(isfinite, stderror(result))
+            @test all(stderror(result) .>= 0)  # T159: standard errors (exact, by construction)
+        end
+    end
 end
 
 end  # outer testset

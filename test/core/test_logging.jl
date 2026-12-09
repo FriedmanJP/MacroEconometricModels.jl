@@ -143,4 +143,20 @@ end
     @testset "with_log_level returns the wrapped computation's value" begin
         @test _MEM.with_log_level(() -> 42, Logging.Error) == 42
     end
+
+    @testset "_suppress_warnings surfaces @error, hides @warn/@info (#244)" begin
+        logger = Test.TestLogger()
+        Base.CoreLogging.with_logger(logger) do
+            _MEM._suppress_warnings() do
+                @warn "hidden warning"
+                @error "surfaced error"
+                @info "hidden info"
+            end
+        end
+        levels = [r.level for r in logger.logs]
+        @test Base.CoreLogging.Error in levels          # @error survives
+        @test !(Base.CoreLogging.Warn in levels)        # @warn suppressed
+        @test !(Base.CoreLogging.Info in levels)        # @info suppressed
+        @test any(r -> occursin("surfaced error", string(r.message)), logger.logs)
+    end
 end

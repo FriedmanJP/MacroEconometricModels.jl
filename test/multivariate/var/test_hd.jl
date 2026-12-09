@@ -207,7 +207,7 @@ using Random
         Y = d.Y
         T_eff = T_obs - p
 
-        post = estimate_bvar(Y, p; n_draws=(FAST ? 25 : 50))
+        post = estimate_bvar(Y, p; n_draws=50)
 
         hd = historical_decomposition(post, T_eff;
                                       data=Y, method=:cholesky,
@@ -255,7 +255,7 @@ using Random
         )
 
         hd = historical_decomposition(model, restrictions, T_eff;
-                                      n_draws=(FAST ? 10 : 20), n_rotations=(FAST ? 50 : 100),
+                                      n_draws=20, n_rotations=100,
                                       quantiles=[0.16, 0.5, 0.84])
 
         @test hd isa BayesianHistoricalDecomposition
@@ -533,7 +533,7 @@ using Random
         @test size(hda.contributions, 2) == 2
         hdu = historical_decomposition(m; method=:uhlig, restrictions=r,
                                        rng=Xoshiro(2),
-                                       n_starts=FAST ? 3 : 8, n_refine=1,
+                                       n_starts=8, n_refine=1,
                                        max_iter_coarse=80, max_iter_fine=200)
         @test hdu isa HistoricalDecomposition
         @test verify_decomposition(hdu)

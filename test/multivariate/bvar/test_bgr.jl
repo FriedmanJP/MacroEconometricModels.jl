@@ -33,7 +33,7 @@ using Random
 
     # 2. Test Optimization matching
     _tprint("Testing Optimization...")
-    best_hyper = optimize_hyperparameters(Y, p; grid_size=(FAST ? 5 : 10))
+    best_hyper = optimize_hyperparameters(Y, p; grid_size=10)
     _tprint("Optimal Tau: ", best_hyper.tau)
 
     @test best_hyper.tau > 0
@@ -71,7 +71,7 @@ end
     # Optimize Hyperparameters
     _tprint("Optimizing Hyperparameters for Large VAR...")
     # This might take a moment due to larger matrix inversions
-    @time best_hyper_large = optimize_hyperparameters(Y_large, p_large; grid_size=(FAST ? 5 : 10))
+    @time best_hyper_large = optimize_hyperparameters(Y_large, p_large; grid_size=10)
 
     _tprint("Optimal Tau (Large): ", best_hyper_large.tau)
 
@@ -94,6 +94,6 @@ end
     # the large grid optimum sits at the floor in both grid modes).
     Y_small = dgp_var(Xoshiro(1001); A=0.4 * Matrix{Float64}(I, 3, 3),
                       B0=0.5 * Matrix{Float64}(I, 3, 3), T=60).Y
-    best_hyper_small = optimize_hyperparameters(Y_small, 1; grid_size=(FAST ? 5 : 10))
+    best_hyper_small = optimize_hyperparameters(Y_small, 1; grid_size=10)
     @test best_hyper_large.tau < best_hyper_small.tau
 end

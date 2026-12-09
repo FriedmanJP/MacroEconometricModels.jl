@@ -176,7 +176,7 @@ end
 # ─────────────────────────────────────────────────────────────────────────────
 
 @testset "better size than the cluster-robust t with G=6" begin
-    nrep = FAST ? 60 : 200
+    nrep = 200
     rej_boot = 0
     rej_asy = 0
     for s in 1:nrep
@@ -191,8 +191,7 @@ end
     size_asy = rej_asy / nrep
 
     # The cluster-robust normal over-rejects at G=6 (Cameron-Gelbach-Miller);
-    # the wild cluster bootstrap is close to nominal. FAST nrep=60 can land
-    # exactly on 6/60 = 0.10, so the asymptotic check is closed on the left.
+    # the wild cluster bootstrap is close to nominal.
     @test size_asy >= 0.10
     @test size_boot < 0.10
     @test size_boot < size_asy

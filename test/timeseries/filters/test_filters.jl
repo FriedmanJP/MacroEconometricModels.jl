@@ -486,6 +486,25 @@ using SparseArrays
             @test_throws ArgumentError filter_boosted_hp(y; stopping=:invalid)
         end
 
+        @testset "ADF never rejects & zero-variance IC edge cases" begin
+            # Tiny alpha in (0, 1) makes rejection impossible on a strong random walk,
+            # exercising the max_iter fallback branch.
+            rng = Random.Xoshiro(42)
+            y_rw = cumsum(randn(rng, 200))
+            @test_throws ArgumentError filter_boosted_hp(y_rw; stopping=:adf, max_iter=3, alpha=0.0)
+            res_nr = filter_boosted_hp(y_rw; stopping=:adf, max_iter=3, alpha=1e-12)
+            @test res_nr isa MacroEconometricModels.BoostedHPFilterResult
+            @test res_nr.iterations == 3
+            @test length(res_nr.adf_pvalues) == 3
+            @test all(p -> p >= 0.0, res_nr.adf_pvalues)
+
+            # Constant series: var(cycle) = 0 triggers var_hp <= 0 -> Inf path in _phillips_shi_ic
+            y_const = fill(5.0, 100)
+            res_const = filter_boosted_hp(y_const; stopping=:bic)
+            @test res_const isa MacroEconometricModels.BoostedHPFilterResult
+            @test all(abs.(res_const.cycle) .< 1e-10)
+        end
+
         @testset "display" begin
             r = filter_boosted_hp(y; stopping=:fixed, max_iter=3)
             io = IOBuffer()

@@ -177,7 +177,7 @@ end
 end
 
 @testset "coverage: AR is correct where Wald under-covers" begin
-    nrep = FAST ? 80 : 300
+    nrep = 300
     beta_true = 1.0
     cov_ar = 0
     cov_wald = 0

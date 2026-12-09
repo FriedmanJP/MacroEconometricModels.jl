@@ -21,15 +21,11 @@
 #       MG between-unit variance on the homogeneous DGP (so V_MG − V_PMG is PSD and
 #       the Hausman quadratic form is well-defined / non-negative).
 #
-# NOTE on the Stata `xtpmg` oracle: the acceptance criterion suggests pinning
-#   . xtpmg d.y ..., lr(l.y l.x) ec(ec) replace pmg   (Blackburne–Frank 2007)
-#   . xtpmg ..., mg      // Mean Group
-#   . xtpmg ..., dfe     // Dynamic Fixed Effects
-#   . hausman pmg mg     // long-run homogeneity
-# Stata is NOT available in this environment, so — following the EV-08 precedent and
-# the project's oracle discipline (never fabricate reference numerics) — no `xtpmg`
-# output is hard-coded. The exact commands above are recorded for provenance; the
-# tests rest on the analytic identities (1)–(4), which pin the estimators uniquely.
+# NOTE on the external `xtpmg` oracle (Blackburne–Frank 2007): an external
+# reference implementation is NOT available in this environment, so — following
+# the EV-08 precedent and the project's oracle discipline (never fabricate
+# reference numerics) — no external output is hard-coded. The tests rest on the
+# analytic identities (1)–(4), which pin the estimators uniquely.
 
 using Test, MacroEconometricModels, Random, Statistics, LinearAlgebra, DataFrames
 

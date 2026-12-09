@@ -32,7 +32,7 @@ using LinearAlgebra, Statistics, Random, Distributions, DelimitedFiles
 # test/gen_ev_fixtures.jl) and loaded verbatim — reproducible on every Julia.
 # =============================================================================
 function _stab_oracle_dgp()
-    d = readdlm(joinpath(@__DIR__, "data", "reg_stab_oracle.csv"), ',', Float64)
+    d = readdlm(joinpath(TEST_ROOT, "fixtures_data", "regression", "reg_stab_oracle.csv"), ',', Float64)
     y = d[:, 1]
     X = hcat(ones(size(d, 1)), d[:, 2], d[:, 3])
     (y, X)

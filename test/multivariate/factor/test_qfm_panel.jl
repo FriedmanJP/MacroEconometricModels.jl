@@ -175,7 +175,7 @@ const M_PAN = MacroEconometricModels
 
         m_asym = estimate_panel_qfm(Y_mat, W_arr, 1, 0.5;
                                          varnames=["x1", "x2"], cov_type=:asymptotic, seed=31)
-        n_b = FAST ? 29 : 49
+        n_b = 49
         m_boot_par = estimate_panel_qfm(Y_mat, W_arr, 1, 0.5;
                                              varnames=["x1", "x2"], cov_type=:bootstrap,
                                              n_boot=n_b, threaded=true, seed=31)
@@ -295,5 +295,26 @@ const M_PAN = MacroEconometricModels
         @test occursin("WARNING", s_txt)
         @test occursin("did not converge", s_txt)
         @test occursin("WARNING", r_txt)
+    end
+
+    @testset "PanelData QFM Wrapper & StatsAPI Coverage" begin
+        rng = Xoshiro(11001)
+        N_p, T_p = 10, 15
+        df_p = DataFrame(
+            id = repeat(1:N_p, inner=T_p),
+            t = repeat(1:T_p, outer=N_p),
+            y = randn(rng, N_p * T_p),
+            w1 = randn(rng, N_p * T_p),
+        )
+        pd_q = xtset(df_p, :id, :t)
+        qpan_pd = M_PAN._suppress_warnings() do
+            estimate_panel_qfm(pd_q, :y, [:w1], 1, 0.5; max_iter=15, seed=11)
+        end
+        @test qpan_pd isa QuantileFactorPanelModel
+        @test coef(qpan_pd) == qpan_pd.beta
+        @test StatsAPI.coefnames(qpan_pd) == qpan_pd.varnames
+        @test nobs(qpan_pd) == N_p * T_p
+        @test !islinear(qpan_pd)
+        @test dof(qpan_pd) >= 1
     end
 end

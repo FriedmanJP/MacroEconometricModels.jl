@@ -28,7 +28,7 @@ using LinearAlgebra, Statistics, Random, Distributions, DataFrames, DelimitedFil
 # reproducible on every Julia version, not just the one that made the oracle.
 # =============================================================================
 function _diag_oracle_dgp()
-    d = readdlm(joinpath(@__DIR__, "data", "reg_diag_oracle.csv"), ',', Float64)
+    d = readdlm(joinpath(TEST_ROOT, "fixtures_data", "regression", "reg_diag_oracle.csv"), ',', Float64)
     y = d[:, 1]
     X = hcat(ones(size(d, 1)), d[:, 2], d[:, 3])
     (y, X)

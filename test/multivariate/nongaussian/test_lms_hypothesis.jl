@@ -343,64 +343,7 @@ end
         end
     end
 
-    @testset "4. Monte Carlo Size & Power (n=3, p=1, T=400, Student-t(5))" begin
-        _suppress_warnings() do
-            n_mc_h0 = FAST ? 10 : 30
-            n_mc_bq = FAST ? 8 : 20
-            n_mc_h1 = FAST ? 8 : 15
-            h_rec = recursiveness_hypothesis(3)
-            h_single = impact_zero_hypothesis(3, [(2, 3)])
-
-            rej_w = 0; rej_lr = 0; rej_lm = 0
-            rej_single = 0
-            for rep in 1:n_mc_h0
-                sim = _sim_lms_var1_t(Xoshiro(90340 + rep), 400)
-                fit = estimate_lms_svar(sim.Y, 1; distributions=:student_t,
-                                        method=:three_step, n_starts=1, seed=90440 + rep)
-                test_svar_hypothesis(fit, h_rec; method=:wald).pvalue < 0.05 && (rej_w += 1)
-                test_svar_hypothesis(fit, h_rec; method=:lr).pvalue   < 0.05 && (rej_lr += 1)
-                test_svar_hypothesis(fit, h_rec; method=:lm).pvalue   < 0.05 && (rej_lm += 1)
-                test_svar_hypothesis(fit, h_single; method=:wald).pvalue < 0.05 && (rej_single += 1)
-            end
-            size_cap = FAST ? 0.25 : 0.18
-            @test 0.0 <= rej_w / n_mc_h0 <= size_cap
-            @test 0.0 <= rej_lr / n_mc_h0 <= size_cap
-            @test 0.0 <= rej_lm / n_mc_h0 <= size_cap
-            @test 0.0 <= rej_single / n_mc_h0 <= size_cap
-
-            # Blanchard–Quah long-run H₀ size check at T = 400
-            B_nontri = [1.0 0.35 -0.20; -0.25 1.0 0.25; 0.15 -0.30 1.0]
-            Theta_LR = [1.6 0.0 0.0; -0.3 1.5 0.0; 0.2 -0.25 1.4]
-            A1_bq = Matrix{Float64}(I, 3, 3) - B_nontri * MEM.robust_inv(Theta_LR)
-            h_bq = long_run_hypothesis(3, [(1, 2)])
-            rej_bq_w = 0; rej_bq_lr = 0
-            for rep in 1:n_mc_bq
-                sim = _sim_lms_var1_t(Xoshiro(90540 + rep), 400; A1=A1_bq, B=B_nontri)
-                fit = estimate_lms_svar(sim.Y, 1; distributions=:student_t,
-                                        method=:full_ml, n_starts=1, seed=90640 + rep)
-                test_svar_hypothesis(fit, h_bq; method=:wald).pvalue < 0.05 && (rej_bq_w += 1)
-                test_svar_hypothesis(fit, h_bq; method=:lr).pvalue   < 0.05 && (rej_bq_lr += 1)
-            end
-            @test 0.0 <= rej_bq_w / n_mc_bq <= size_cap
-            @test 0.0 <= rej_bq_lr / n_mc_bq <= size_cap
-
-            # Power under H₁: B[1, 3] = -0.5
-            B_h1 = [1.0 0.0 -0.5; -0.35 1.0 0.0; 0.22 -0.30 1.0]
-            pow_w = 0; pow_lr = 0; pow_lm = 0
-            for rep in 1:n_mc_h1
-                sim = _sim_lms_var1_t(Xoshiro(90740 + rep), 400; B=B_h1)
-                fit = estimate_lms_svar(sim.Y, 1; distributions=:student_t,
-                                        method=:three_step, n_starts=1, seed=90840 + rep)
-                test_svar_hypothesis(fit, h_rec; method=:wald).pvalue < 0.05 && (pow_w += 1)
-                test_svar_hypothesis(fit, h_rec; method=:lr).pvalue   < 0.05 && (pow_lr += 1)
-                test_svar_hypothesis(fit, h_rec; method=:lm).pvalue   < 0.05 && (pow_lm += 1)
-            end
-            pow_floor = FAST ? 0.75 : 0.80
-            @test pow_w / n_mc_h1 >= pow_floor
-            @test pow_lr / n_mc_h1 >= pow_floor
-            @test pow_lm / n_mc_h1 >= pow_floor
-        end
-    end
+    # Note: 65-rep Monte Carlo size & power study moved to test_ng_lms_mc_slow.jl (:slow tier).
 
     @testset "5. Residual Bootstrap (:iid and :wild)" begin
         _suppress_warnings() do
@@ -569,7 +512,7 @@ end
             X_raw = to_matrix(qd_sub)
             keep = [all(isfinite, @view(X_raw[t, :])) for t in 1:size(X_raw, 1)]
             Y_all = Matrix{Float64}(X_raw[keep, :])
-            T_sub = FAST ? min(size(Y_all, 1), 120) : min(size(Y_all, 1), 180)
+            T_sub = min(size(Y_all, 1), 180)
             Y_qd = Y_all[(end - T_sub + 1):end, :]
 
             m_qd = estimate_var(Y_qd, 2; varnames=vars)

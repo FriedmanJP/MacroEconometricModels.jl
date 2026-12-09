@@ -51,7 +51,7 @@ const _CAT_REG_MLOGIT = Base.OncePerProcess() do
     estimate_mlogit(y, Xm; varnames=["const", "x1", "x2"])
 end
 const _CAT_REG_COUNT = Base.OncePerProcess() do
-    d = readdlm(joinpath(dirname(@__DIR__), "regression", "linear", "data", "count_oracle.csv"), ',', Float64)
+    d = readdlm(joinpath(dirname(@__DIR__), "fixtures_data", "regression", "count_oracle.csv"), ',', Float64)
     n = size(d, 1)
     Xc = hcat(ones(n), d[:, 4], d[:, 5])
     (y_pois=d[:, 1], y_nb=d[:, 2], X=Xc, vn=["const", "x1", "x2"])

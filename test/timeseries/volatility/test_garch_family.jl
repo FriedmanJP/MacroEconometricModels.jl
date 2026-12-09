@@ -47,19 +47,6 @@ const MEM = MacroEconometricModels
 
 # --- fixed-seed simulators -------------------------------------------------
 
-"Simulate a GARCH(1,1) return series (symmetric)."
-function _sim_garch11(n; omega=0.02, alpha=0.08, beta=0.90, mu=0.0, seed=20230815)
-    rng = Xoshiro(seed)
-    h = zeros(n); e = zeros(n)
-    h[1] = omega / (1 - alpha - beta)
-    e[1] = sqrt(h[1]) * randn(rng)
-    for t in 2:n
-        h[t] = omega + alpha * e[t-1]^2 + beta * h[t-1]
-        e[t] = sqrt(h[t]) * randn(rng)
-    end
-    e .+ mu
-end
-
 "Simulate a GJR-GARCH(1,1) return series (leverage γ>0)."
 function _sim_gjr11(n; omega=0.02, alpha=0.03, gamma=0.12, beta=0.88, seed=42)
     rng = Xoshiro(seed)
@@ -76,7 +63,7 @@ end
 
 @testset "GARCH Family (EV-15): IGARCH / Component-GARCH / APARCH" begin
 
-    y_sym = _sim_garch11(1500)
+    y_sym = simulate_garch11(; n=1500, omega=0.02, alpha1=0.08, beta1=0.90, seed=20230815)
     y_asy = _sim_gjr11(1800)
 
     # =====================================================================
@@ -258,8 +245,8 @@ end
         @test ny.joint < ny.cv_joint
 
         # variance break: concatenate low- and high-variance regimes
-        yb = vcat(_sim_garch11(700; omega=0.02, seed=1),
-                  3.0 .* _sim_garch11(700; omega=0.02, seed=2))
+        yb = vcat(simulate_garch11(; n=700, omega=0.02, alpha1=0.08, beta1=0.90, seed=1),
+                  3.0 .* simulate_garch11(; n=700, omega=0.02, alpha1=0.08, beta1=0.90, seed=2))
         gb = estimate_garch(yb, 1, 1)
         nyb = test_nyblom(gb)
         @test nyb.joint > ny.joint         # break inflates the statistic

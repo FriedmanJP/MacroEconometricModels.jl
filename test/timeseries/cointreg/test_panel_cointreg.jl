@@ -17,7 +17,7 @@
 #   (3) the reported group-mean t equals Σᵢ tᵢ / √N exactly, recomputed from the
 #       per-unit t-ratios tᵢ = coef_i / se_i.
 # The Pedroni (2000/2001) group-mean/pooled CONSTRUCTIONS are the reference; see
-# the type docstring for citations. No external Stata/R constants are hard-coded
+# the type docstring for citations. No external software constants are hard-coded
 # because the analytic identities pin the estimator to machine precision.
 
 using Test

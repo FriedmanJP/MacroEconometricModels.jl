@@ -342,6 +342,52 @@ function _estimate_bjs(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
         end
     end
 
+    # BJS (2024) §4.1 Eq. (8): pre-treatment placebo regression on untreated subsample Ω₀
+    # separated from post-treatment imputation so post-treatment efficiency and Prop.-6
+    # variance are unchanged while pre-period leads (e < 0, e != reference_period) receive
+    # genuine FWL placebo estimates and influence-function standard errors.
+    pre_eis = [ei for (ei, e) in enumerate(event_times_all) if e < 0 && e != reference_period]
+    act_eis = Int[]
+    G_pre_inv = Matrix{T}(undef, 0, 0)
+    sigma2_pre = zero(T)
+    if !isempty(pre_eis)
+        D_pre = zeros(T, n_ctrl, length(pre_eis))
+        @inbounds for o in 1:n_ctrl
+            gt = timing[control_g[o]]
+            gt == 0 && continue
+            ev = control_t[o] - gt
+            for (j, ei) in enumerate(pre_eis)
+                if ev == event_times_all[ei]
+                    D_pre[o, j] = one(T)
+                end
+            end
+        end
+        D_tilde = D_pre .- X0 * (Mpinv * (X0' * D_pre))
+        tol_col = T(100) * eps(T) * max(n_ctrl, 1)
+        act_cols = [j for j in 1:length(pre_eis) if sum(abs2, @view D_tilde[:, j]) > tol_col]
+        if !isempty(act_cols)
+            act_eis = pre_eis[act_cols]
+            D_act = D_tilde[:, act_cols]
+            G_pre_inv = Matrix{T}(robust_inv(Hermitian(D_act' * D_act); silent=true))
+            delta_pre = G_pre_inv * (D_act' * resid0)
+            att_agg[act_eis] .= delta_pre
+            e_pre = resid0 .- D_act * delta_pre
+            if use_cluster
+                S_pre = D_act * G_pre_inv
+                @inbounds for o in 1:n_ctrl
+                    ui = unit_idx[control_g[o]]
+                    eo = e_pre[o]
+                    for (j, ei) in enumerate(act_eis)
+                        Psi[ui, ei] += S_pre[o, j] * eo
+                    end
+                end
+            else
+                dof_pre = max(n_ctrl - (K_fe - 1) - length(act_eis), 1)
+                sigma2_pre = sum(abs2, e_pre) / dof_pre
+            end
+        end
+    end
+
     if use_cluster
         att_vcov = Psi' * Psi
     else
@@ -350,6 +396,9 @@ function _estimate_bjs(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
         att_vcov = sigma2 .* (We_mat' * (Mpinv * We_mat))
         for ei in 1:E
             Ne_vec[ei] > 0 && (att_vcov[ei, ei] += sigma2 / Ne_vec[ei])
+        end
+        if !isempty(act_eis)
+            att_vcov[act_eis, act_eis] .= sigma2_pre .* G_pre_inv
         end
     end
     att_vcov = (att_vcov .+ att_vcov') ./ 2         # symmetrize FP asymmetry

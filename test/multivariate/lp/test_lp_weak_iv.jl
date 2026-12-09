@@ -190,7 +190,7 @@ end
 end
 
 @testset "coverage under a weak instrument" begin
-    nrep = FAST ? 30 : 100
+    nrep = 100
     theta_true = 1.0
     cov_ar = 0
     cov_wald = 0

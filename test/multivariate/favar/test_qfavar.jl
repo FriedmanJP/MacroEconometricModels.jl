@@ -511,4 +511,13 @@ const M_QF = MacroEconometricModels
         @test sum(abs, ir10.values[2:4, 2:end, 1]) > sum(abs, ir50.values[2:4, 2:end, 1])
         @test sum(abs, ir10.values[2:4, 2:end, 1]) > sum(abs, ir90.values[2:4, 2:end, 1])
     end
+
+    @testset "QFAVAR Variational Bayes IRF & Forecast Coverage" begin
+        sim_qfv_p1 = dgp_qfavar(Xoshiro(1103); T=80, N=10, r=1, p=1, n_key=1)
+        qf_vb = estimate_qfavar(sim_qfv_p1.X_panel, [1], 1, 1, [0.25, 0.75];
+                                method=:vb, vb_maxiter=15, n_draws=12, seed=11)
+        qf_p_irf = irf(qf_vb, 4; ci_method=:credible)
+        qf_p_fc = forecast(qf_vb, 3)
+        @test qf_p_irf isa QuantileImpulseResponse && qf_p_fc isa NamedTuple
+    end
 end

@@ -1216,10 +1216,10 @@ function estimate_lms_svar(model::VARModel{T};
     err_slots = Vector{Any}(nothing, n_starts)
     _parallel_for(n_starts; greedy=true) do s
         local_rng = Random.Xoshiro(start_seeds[s])
-        beta0, log_sig0 = _lms_safe_project_init(cand_B0s[s], L_chol, local_rng)
-        lam_unc0 = _lms_default_lam_unc(dists, s, T)
+        beta0_s, log_sig0_s = _lms_safe_project_init(cand_B0s[s], L_chol, local_rng)
+        lam_unc0_s = _lms_default_lam_unc(dists, s, T)
         try
-            step2_slots[s] = _lms_optimize_gamma(pi_ls, beta0, log_sig0, lam_unc0, Y_eff, X, U_ls, dists;
+            step2_slots[s] = _lms_optimize_gamma(pi_ls, beta0_s, log_sig0_s, lam_unc0_s, Y_eff, X, U_ls, dists;
                                                  max_iter=max_iter, g_tol=tol_T)
         catch err
             _is_recoverable_draw_error(err) || (err_slots[s] = err)
@@ -1240,9 +1240,9 @@ function estimate_lms_svar(model::VARModel{T};
     end
 
     if best_step2 === nothing
-        beta0, log_sig0 = _lms_safe_project_init(L_chol, L_chol, rng)
-        lam_unc0 = _lms_default_lam_unc(dists, 1, T)
-        best_step2 = _lms_optimize_gamma(pi_ls, beta0, log_sig0, lam_unc0, Y_eff, X, U_ls, dists;
+        beta0_fb, log_sig0_fb = _lms_safe_project_init(L_chol, L_chol, rng)
+        lam_unc0_fb = _lms_default_lam_unc(dists, 1, T)
+        best_step2 = _lms_optimize_gamma(pi_ls, beta0_fb, log_sig0_fb, lam_unc0_fb, Y_eff, X, U_ls, dists;
                                          max_iter=max_iter, g_tol=tol_T)
     end
 

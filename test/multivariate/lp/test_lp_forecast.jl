@@ -74,7 +74,7 @@ using Statistics
     # =========================================================================
     @testset "Forecast with bootstrap CIs" begin
         shock_path = ones(H)
-        fc = forecast(lp, shock_path; ci_method=:bootstrap, n_boot=(FAST ? 50 : 100))
+        fc = forecast(lp, shock_path; ci_method=:bootstrap, n_boot=100)
 
         @test fc.ci_method == :bootstrap
         # T159: kept — the ordering below passes a −Inf lower bound, so finiteness is
@@ -142,7 +142,7 @@ using Statistics
         slp = estimate_structural_lp(Y, H; method=:cholesky, lags=4)
 
         shock_path = ones(H)
-        fc = forecast(slp, 1, shock_path; ci_method=:bootstrap, n_boot=(FAST ? 25 : 50))
+        fc = forecast(slp, 1, shock_path; ci_method=:bootstrap, n_boot=50)
 
         @test fc.ci_method == :bootstrap
         @test all(isfinite, fc.ci_lower)

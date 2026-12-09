@@ -150,13 +150,13 @@ end
     # True support: {1, 3, 6}. Seeded CV for reproducibility.
     # =========================================================================
     @testset "adaptive LASSO sparse support recovery" begin
-        Random.seed!(0)
+        rng = Xoshiro(7)
         # stronger-signal DGP so recovery is unambiguous
         nn, pp = 120, 10
         Xr = [sin(0.21i + 0.5j) + 0.4cos(0.13 * i * j) for i in 1:nn, j in 1:pp]
         bt = zeros(pp); bt[1] = 2.5; bt[3] = -3.0; bt[6] = 1.8
         yr = Xr * bt .+ [0.15 * sin(0.9i) for i in 1:nn]
-        m = estimate_lasso(yr, Xr; adaptive=true, cv=:kfold, nfolds=5, seed=7)
+        m = estimate_lasso(yr, Xr; adaptive=true, cv=:kfold, nfolds=5, rng=rng)
         true_support = Set([1, 3, 6])
         # all true predictors selected
         @test issubset(true_support, Set(m.active_set))

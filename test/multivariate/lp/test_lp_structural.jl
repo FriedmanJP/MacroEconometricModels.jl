@@ -106,7 +106,7 @@ using Statistics
     # =========================================================================
     @testset "structural_lp with bootstrap CIs" begin
         slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=4,
-                            ci_method=:bootstrap, n_boot=(FAST ? 20 : 50))
+                            ci_method=:bootstrap, n_boot=50)
 
         @test slp.irf.ci_type == :bootstrap
         @test size(slp.irf.ci_lower) == (8, n, n)
@@ -259,7 +259,7 @@ using Statistics
 
         # With bootstrap
         slp_ci = estimate_structural_lp(Y, 8; method=:cholesky, lags=4,
-                               ci_method=:bootstrap, n_boot=(FAST ? 15 : 30))
+                               ci_method=:bootstrap, n_boot=30)
         @test has_uncertainty(slp_ci) == true
         bounds_boot = uncertainty_bounds(slp_ci)
         @test bounds_boot isa Tuple

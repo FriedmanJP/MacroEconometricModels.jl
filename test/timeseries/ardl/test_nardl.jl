@@ -46,8 +46,8 @@ using Test, MacroEconometricModels, StatsAPI, Random, LinearAlgebra, Statistics,
         # The (seed,N)=(987654321,250; θp=1.2, θn=-0.7) series is the R oracle; it is
         # pinned to a committed fixture (test/gen_ev_fixtures.jl) because
         # MersenneTwister is not stable across Julia versions. Other seeds stay RNG.
-        f = joinpath(@__DIR__, "data", "nardl_$(seed)_$(N).csv")
-        if isfile(f) && φ == 0.35 && ψ == 0.25 && σ == 0.5
+        if seed == 987654321 && N == 250 && φ == 0.35 && ψ == 0.25 && σ == 0.5
+            f = joinpath(TEST_ROOT, "fixtures_data", "timeseries", "nardl_987654321_250.csv")
             d = readdlm(f, ',', Float64)
             return d[:, 1], d[:, 2]
         end

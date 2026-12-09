@@ -37,7 +37,7 @@ end
     fm = estimate_factors(X, r)
 
     for ci_method in (:none, :theoretical, :bootstrap)
-        fc = forecast(fm, 8; ci_method=ci_method, n_boot=(FAST ? 10 : 50))
+        fc = forecast(fm, 8; ci_method=ci_method, n_boot=50)
         @test fc isa FactorForecast{Float64}
         @test size(fc.factors) == (8, r)
         @test size(fc.observables) == (8, N)
@@ -58,7 +58,7 @@ end
     fm = estimate_factors(X, 2)
 
     for ci_method in (:theoretical, :bootstrap)
-        fc = forecast(fm, 6; ci_method=ci_method, n_boot=(FAST ? 10 : 50))
+        fc = forecast(fm, 6; ci_method=ci_method, n_boot=50)
         @test all(fc.factors_upper .>= fc.factors_lower)
         @test all(fc.observables_upper .>= fc.observables_lower)
         @test all(fc.factors_se .>= 0)
@@ -156,7 +156,7 @@ end
     dfm = estimate_dynamic_factors(X, r, p)
 
     for ci_method in (:none, :theoretical, :bootstrap, :simulation)
-        fc = forecast(dfm, 6; ci_method=ci_method, n_boot=(FAST ? 10 : 50))
+        fc = forecast(dfm, 6; ci_method=ci_method, n_boot=50)
         @test fc isa FactorForecast{Float64}
         @test size(fc.factors) == (6, r)
         @test size(fc.observables) == (6, N)
@@ -175,7 +175,7 @@ end
     dfm = estimate_dynamic_factors(X, r, p)
 
     for ci_method in (:theoretical, :bootstrap, :simulation)
-        fc = forecast(dfm, 8; ci_method=ci_method, n_boot=(FAST ? 10 : 50))
+        fc = forecast(dfm, 8; ci_method=ci_method, n_boot=50)
         @test all(fc.factors_upper .>= fc.factors_lower)
         @test all(fc.observables_upper .>= fc.observables_lower)
         @test all(fc.factors_se .>= 0)
@@ -253,7 +253,7 @@ end
     gdfm = estimate_gdfm(X, q)
 
     for ci_method in (:none, :theoretical, :bootstrap)
-        fc = forecast(gdfm, 6; ci_method=ci_method, n_boot=(FAST ? 10 : 50))
+        fc = forecast(gdfm, 6; ci_method=ci_method, n_boot=50)
         @test fc isa FactorForecast{Float64}
         @test size(fc.factors) == (6, q)
         @test size(fc.observables) == (6, N)
@@ -272,7 +272,7 @@ end
     gdfm = estimate_gdfm(X, q)
 
     for ci_method in (:theoretical, :bootstrap)
-        fc = forecast(gdfm, 8; ci_method=ci_method, n_boot=(FAST ? 10 : 50))
+        fc = forecast(gdfm, 8; ci_method=ci_method, n_boot=50)
         @test all(fc.factors_upper .>= fc.factors_lower)
         @test all(fc.observables_upper .>= fc.observables_lower)
         @test all(fc.factors_se .>= 0)
@@ -437,7 +437,7 @@ end
     rng = Random.Xoshiro(89302)
     d = dgp_dynamic_factors(rng; A=reshape([0.8], 1, 1), r=1, N=30, T=250, idio_sd=0.5)
     gdfm = estimate_gdfm(d.X, 1)
-    n_b = FAST ? 100 : 400
+    n_b = 400
 
     fc_b1 = forecast(gdfm, 12; method=:one_sided, ci_method=:bootstrap, n_boot=n_b, seed=893)
     fc_b2 = forecast(gdfm, 12; method=:one_sided, ci_method=:bootstrap, n_boot=n_b, seed=893)

@@ -24,8 +24,10 @@ const _TOL_MEM = MacroEconometricModels
 
     @test default_reltol(Float64) == sqrt(eps(Float64))
     @test default_reltol() == sqrt(eps(Float64))
+    @test default_reltol(0.5) == sqrt(eps(Float64))         # Float64 value dispatch
     @test default_reltol(Int) == sqrt(eps(Float64))
     @test default_reltol(Float32) == sqrt(eps(Float32))
+    @test default_reltol(0.5f0) == sqrt(eps(Float32))       # Float32 value dispatch
     @test default_reltol(Float32) > default_reltol(Float64)
 
     # --- Core math kernels converge cleanly under both Float64 and Float32 ---

@@ -47,10 +47,10 @@ using Statistics
 
     # =========================================================================
     @testset "R² estimator — with bootstrap" begin
-        f = fevd(slp, H; method=:r2, n_boot=(FAST ? 25 : 50), bias_correct=true, conf_level=0.90)
+        f = fevd(slp, H; method=:r2, n_boot=50, bias_correct=true, conf_level=0.90)
 
         @test f isa LPFEVD{Float64}
-        @test f.n_boot == (FAST ? 25 : 50)
+        @test f.n_boot == 50
         @test f.conf_level ≈ 0.90
         @test f.bias_correction == true
 
@@ -68,7 +68,7 @@ using Statistics
 
     # =========================================================================
     @testset "No bias correction with bootstrap" begin
-        f = fevd(slp, H; bias_correct=false, n_boot=(FAST ? 25 : 50))
+        f = fevd(slp, H; bias_correct=false, n_boot=50)
 
         @test f.bias_correction == false
         # bias_corrected should equal proportions when no correction
@@ -150,9 +150,9 @@ using Statistics
 
     # =========================================================================
     @testset "Bootstrap with explicit var_lags" begin
-        f = fevd(slp, 8; n_boot=(FAST ? 15 : 30), var_lags=2)
+        f = fevd(slp, 8; n_boot=30, var_lags=2)
 
-        @test f.n_boot == (FAST ? 15 : 30)
+        @test f.n_boot == 30
         @test all(0 .<= f.bias_corrected .<= 1)   # T159: corrected shares stay probabilities (mirrors R²-bootstrap)
         @test all(isfinite, f.bias_corrected)
         @test all(f.se .>= 0)                     # T159: (mirrors R²-bootstrap)
@@ -171,7 +171,7 @@ using Statistics
 
     # =========================================================================
     @testset "show method with bootstrap" begin
-        f = fevd(slp, H; n_boot=(FAST ? 15 : 30))
+        f = fevd(slp, H; n_boot=30)
         buf = IOBuffer()
         show(buf, f)
         output = String(take!(buf))
@@ -192,7 +192,7 @@ using Statistics
 
     # =========================================================================
     @testset "report and long_table with bootstrap CIs" begin
-        f = fevd(slp, H; n_boot=(FAST ? 15 : 30))
+        f = fevd(slp, H; n_boot=30)
         buf = IOBuffer()
         report(buf, f)
         output = String(take!(buf))
@@ -227,7 +227,7 @@ using Statistics
 
     # =========================================================================
     @testset "Confidence levels affect CI width" begin
-        nb = FAST ? 25 : 50
+        nb = 50
         # Same rng ⇒ identical bootstrap draws ⇒ the 0.8 fudge is unnecessary:
         # wider quantiles of the SAME distribution are wider, exactly.
         f_90 = fevd(slp, 8; n_boot=nb, conf_level=0.90, rng=Xoshiro(7))

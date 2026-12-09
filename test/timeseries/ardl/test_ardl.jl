@@ -22,12 +22,11 @@
 #       independent random walks ⇒ :not_cointegrated.
 #   All statistics are compared to the bounds only — never a p-value.
 #
-# NOTE on the Stata `ardl` oracle: the acceptance criterion suggests pinning
-# Stata `ardl y x` (Kripfganz–Schneider) coefficients. Stata is not available in
-# this environment, so rather than fabricate its output we rely on the analytic
-# long-run-recovery oracle (2) — the ARDL long-run estimator's fixed point IS the
-# cointegrating coefficient — plus the published PSS table spot-checks (1). The
-# Stata command that would reproduce this path is documented below for provenance.
+# NOTE on the external `ardl` oracle: rather than relying on an external
+# econometric package not available in this environment (or fabricating output),
+# we rely on the analytic long-run-recovery oracle (2) — the ARDL long-run
+# estimator's fixed point IS the cointegrating coefficient — plus the published
+# PSS table spot-checks (1) (Kripfganz–Schneider 2018).
 
 using Test, MacroEconometricModels, StatsAPI, Random, LinearAlgebra, Statistics
 

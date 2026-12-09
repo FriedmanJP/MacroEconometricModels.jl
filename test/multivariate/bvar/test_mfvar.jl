@@ -106,13 +106,13 @@ end
 # ─────────────────────────────────────────────────────────────────────────────
 
 @testset "the latent path reproduces the low-frequency observations exactly" begin
-    T_hf = FAST ? 90 : 150
+    T_hf = 150
     Z = _mf_sim(Random.Xoshiro(4), T_hf)
     for kind in (:flow, :average, :growth, :stock)
         m = 3
         data = _mf_blank(Z, 2, kind, m)
         post = estimate_mfvar(data, 1; low_freq=[2], aggregation=kind, freq_ratio=m,
-                              n_draws=FAST ? 40 : 80, burnin=FAST ? 40 : 80,
+                              n_draws=80, burnin=80,
                               rng=Random.Xoshiro(3))
         w = _M._mf_agg_weights(kind, m, Float64)
         mu, _ = latent_path(post)
@@ -149,11 +149,11 @@ end
 end
 
 @testset "the interpolated path tracks a known latent truth" begin
-    T_hf = FAST ? 150 : 240
+    T_hf = 240
     Z = _mf_sim(Random.Xoshiro(1), T_hf)
     data = _mf_blank(Z, 2, :flow, 3)
     post = estimate_mfvar(data, 1; low_freq=[2], aggregation=:flow, freq_ratio=3,
-                          n_draws=FAST ? 100 : 200, burnin=FAST ? 100 : 200,
+                          n_draws=200, burnin=200,
                           varnames=["m", "q"], rng=Random.Xoshiro(3))
 
     mu, qs = latent_path(post)
@@ -177,10 +177,10 @@ end
 # ─────────────────────────────────────────────────────────────────────────────
 
 @testset "no low-frequency series reduces to the conjugate BVAR" begin
-    Z = _mf_sim(Random.Xoshiro(9), FAST ? 120 : 180)
-    post = estimate_mfvar(Z, 1; n_draws=FAST ? 150 : 300, burnin=100,
+    Z = _mf_sim(Random.Xoshiro(9), 180)
+    post = estimate_mfvar(Z, 1; n_draws=300, burnin=100,
                           rng=Random.Xoshiro(9))
-    bv = estimate_bvar(Z, 1; n_draws=FAST ? 150 : 300, rng=Random.Xoshiro(9))
+    bv = estimate_bvar(Z, 1; n_draws=300, rng=Random.Xoshiro(9))
 
     @test isempty(post.low_freq)
     Bm = dropdims(mean(post.B_draws; dims=1); dims=1)

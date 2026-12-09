@@ -27,16 +27,13 @@ const _ALLOWED_TEST_ENV_KEYS = Set([
 ])
 
 # =============================================================================
-# Bidirectional ratchets — emptied by TEST-03 (#1020) and TEST-04 (#1021)
+# Bidirectional ratchets — Pillars 1-7 emptied in TEST-03 (#1020);
+# remaining Pillars 8-11 entries emptied in TEST-04 (#1021)
 # =============================================================================
 
 const _TEST01_PENDING_SEED_FILES = Set([
     "core/test_summary.jl",
-    "coverage/test_nowcast_coverage.jl",
-    "coverage/test_vecm_teststat_coverage.jl",
     "ext/test_constrained_ext.jl",
-    "multivariate/nongaussian/test_nongaussian_svar.jl",
-    "multivariate/var/test_id_recovery.jl",
     "plotting/test_plot_forecast_filters.jl",
     "plotting/test_plot_irf_fevd_hd.jl",
     "plotting/test_plot_models.jl",
@@ -45,99 +42,25 @@ const _TEST01_PENDING_SEED_FILES = Set([
     "plotting/test_plot_wave2_laneA.jl",
     "plotting/test_plot_wave2_laneB.jl",
     "plotting/test_plot_wave2_laneE.jl",
-    "regression/linear/test_penalized.jl",
     "reporting/display/display_helpers.jl",
     "structural/dsge/test_dsge.jl",
-    "timeseries/volatility/test_volatility.jl",
-    "timeseries/volatility/test_volatility_coverage.jl",
 ])
 
 const _TEST01_PENDING_FAST_FILES = Set([
-    "core/test_kalman.jl",
-    "coverage/test_data_types_coverage.jl",
     "coverage/test_display_coverage.jl",
     "coverage/test_dsge_bayes_coverage.jl",
-    "coverage/test_pvar_nongaussian_coverage.jl",
-    "multivariate/bvar/test_bayesian.jl",
-    "multivariate/bvar/test_bgr.jl",
-    "multivariate/bvar/test_glp.jl",
-    "multivariate/bvar/test_mfvar.jl",
-    "multivariate/bvar/test_minnesota.jl",
-    "multivariate/bvar/test_samplers.jl",
-    "multivariate/bvar/test_tvpvar.jl",
-    "multivariate/factor/test_factor_forecast.jl",
-    "multivariate/factor/test_factormodel.jl",
-    "multivariate/factor/test_favar.jl",
-    "multivariate/factor/test_gdfm.jl",
-    "multivariate/factor/test_qfm.jl",
-    "multivariate/factor/test_qfm_forecast.jl",
-    "multivariate/factor/test_qfm_panel.jl",
-    "multivariate/factor/test_sdfm_recovery.jl",
-    "multivariate/lp/test_lp_fevd.jl",
-    "multivariate/lp/test_lp_forecast.jl",
-    "multivariate/lp/test_lp_structural.jl",
-    "multivariate/lp/test_lp_weak_iv.jl",
-    "multivariate/nongaussian/test_lanne_luoto_gmm.jl",
-    "multivariate/nongaussian/test_lewis_tvv.jl",
-    "multivariate/nongaussian/test_lms_hypothesis.jl",
-    "multivariate/nongaussian/test_lms_svar.jl",
-    "multivariate/nongaussian/test_nongaussian_internals.jl",
-    "multivariate/nongaussian/test_nongaussian_svar.jl",
-    "multivariate/nongaussian/test_sv_svar.jl",
-    "multivariate/pvar/test_pvar.jl",
-    "multivariate/svarma/test_fundamentalness.jl",
-    "multivariate/svarma/test_ssvarma_estimation.jl",
-    "multivariate/var/test_ab.jl",
-    "multivariate/var/test_arias2018.jl",
-    "multivariate/var/test_fevd.jl",
-    "multivariate/var/test_hd.jl",
-    "multivariate/var/test_id_recovery.jl",
-    "multivariate/var/test_irf.jl",
-    "multivariate/var/test_irf_ci.jl",
-    "multivariate/var/test_irf_ci_bands.jl",
-    "multivariate/var/test_proxy.jl",
-    "multivariate/var/test_robust_bayes.jl",
-    "multivariate/var/test_uhlig.jl",
-    "regression/gmm/test_gmm.jl",
-    "regression/linear/test_anderson_rubin.jl",
-    "regression/linear/test_wildboot.jl",
     "structural/dsge/test_bayesian_dsge.jl",
     "structural/dsge/test_dsge.jl",
     "structural/dsge/test_ha_dsge.jl",
     "structural/dsge/test_ha_dsge_advanced.jl",
-    "timeseries/nonlinear/test_threshold.jl",
-    "timeseries/volatility/test_volatility.jl",
-    "timeseries/volatility/test_volatility_coverage.jl",
 ])
 
 const _TEST01_PENDING_OVERSIZE_FILES = Set([
-    "core/test_repro.jl",
     "core/test_summary.jl",
     "core/test_tables.jl",
-    "coverage/test_data_types_coverage.jl",
     "coverage/test_dsge_bayes_coverage.jl",
     "coverage/test_dsge_coverage.jl",
-    "coverage/test_teststat_break_panel_coverage.jl",
-    "data/test_data.jl",
-    "multivariate/bvar/test_bayesian.jl",
-    "multivariate/factor/test_favar.jl",
-    "multivariate/factor/test_gdfm.jl",
-    "multivariate/factor/test_qfm.jl",
-    "multivariate/factor/test_structural_dfm.jl",
-    "multivariate/lp/test_lp.jl",
-    "multivariate/nongaussian/test_nongaussian_internals.jl",
-    "multivariate/nongaussian/test_nongaussian_svar.jl",
-    "multivariate/nowcast/test_nowcast.jl",
-    "multivariate/pvar/test_pvar.jl",
-    "multivariate/var/test_arias2018.jl",
-    "multivariate/var/test_core_var.jl",
-    "multivariate/var/test_uhlig.jl",
-    "multivariate/vecm/test_vecm.jl",
     "plotting/test_plot_render.jl",
-    "regression/causal/did/test_did.jl",
-    "regression/gmm/test_gmm.jl",
-    "regression/linear/test_reg.jl",
-    "regression/panel/test_panel_reg.jl",
     "structural/dsge/test_abcd.jl",
     "structural/dsge/test_bayesian_dsge.jl",
     "structural/dsge/test_dsge.jl",
@@ -145,10 +68,6 @@ const _TEST01_PENDING_OVERSIZE_FILES = Set([
     "structural/dsge/test_ha_dsge_advanced.jl",
     "structural/ri/test_ri_kalman.jl",
     "structural/test_dsl_agents.jl",
-    "teststat/test_unitroot.jl",
-    "timeseries/arima/test_arima.jl",
-    "timeseries/spectral/test_spectral.jl",
-    "timeseries/volatility/test_volatility.jl",
 ])
 
 @testset "TEST-01 (#1018): Test Suite Hygiene & Isolation Lint Gate" begin
@@ -249,7 +168,9 @@ const _TEST01_PENDING_OVERSIZE_FILES = Set([
                        "harness/catalog_data_ts", "harness/catalog_multivariate",
                        "harness/catalog_reg_teststat_io", "harness/catalog_structural_dsl_ra",
                        "harness/catalog_structural_ha", "plotting/plot_test_helpers",
-                       "reporting/display/display_helpers")
+                       "reporting/display/display_helpers",
+                       "multivariate/svar/id_dgps",
+                       "regression/causal/did/did_helpers")
             @test !(helper in disc_keys)
         end
         for k in disc_keys
@@ -271,7 +192,8 @@ const _TEST01_PENDING_OVERSIZE_FILES = Set([
         @test ci_suite("harness/test_contracts_structural_ra") == "serialization"
         @test ci_suite("core/test_serialization") == "serialization"
         @test ci_suite("multivariate/nongaussian/test_lms_svar") == "empirical2"
-        @test ci_suite("multivariate/factor/test_gdfm") == "serialization"
+        @test ci_suite("multivariate/factor/test_gdfm_estimation") == "serialization"
+        @test ci_suite("multivariate/svar/test_arias_sign_zero") == "serialization"
         @test ci_suite("structural/ri/test_ri_kalman") == "empirical"
         @test ci_suite("harness/api_lint") == "empirical"
     end

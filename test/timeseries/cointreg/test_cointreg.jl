@@ -25,7 +25,7 @@ function coint_dgp(; seed::Int=20260716, T::Int=200, endog::Bool=true)
     # a committed fixture (test/gen_ev_fixtures.jl) because MersenneTwister is not
     # stable across Julia versions. The exogenous variant stays RNG-driven.
     if endog && seed == 20260716 && T == 200
-        d = readdlm(joinpath(@__DIR__, "data", "coint_dgp_endog.csv"), ',', Float64)
+        d = readdlm(joinpath(TEST_ROOT, "fixtures_data", "timeseries", "coint_dgp_endog.csv"), ',', Float64)
         return d[:, 1], d[:, 2]
     end
     rng = Xoshiro(seed)
@@ -170,7 +170,7 @@ end
         # assertion (atol 0.05) is seed-specific and MersenneTwister is not stable
         # across Julia versions. Equivalent to MersenneTwister(11), Tn=220 with
         # x1,x2 random walks and an AR(1) error uu.
-        dmr = readdlm(joinpath(@__DIR__, "data", "cointreg_multireg.csv"), ',', Float64)
+        dmr = readdlm(joinpath(TEST_ROOT, "fixtures_data", "timeseries", "cointreg_multireg.csv"), ',', Float64)
         Tn = size(dmr, 1)
         x1 = dmr[:, 1]; x2 = dmr[:, 2]; uu = dmr[:, 3]
         yy = 1.0 .+ 0.8 .* x1 .- 0.5 .* x2 .+ uu

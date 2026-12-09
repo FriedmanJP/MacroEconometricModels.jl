@@ -9,12 +9,10 @@
 # harness/hygiene_lint.jl. See docs/testrule.md.
 
 # Directories that hold data, oracles and replication scripts, not test files.
-const EXCLUDED_DIRS = ("oracle", "dynare_replication", "fixtures")
+const EXCLUDED_DIRS = ("oracle", "dynare_replication", "fixtures", "fixtures_data")
 
 # `test_*.jl` files that are only `include`d by another test file (not entry points).
-const INCLUDED_ONLY = Set([
-    "multivariate/factor/test_sdfm_recovery",   # included by test_structural_dfm.jl
-])
+const INCLUDED_ONLY = Set{String}()
 
 # Files run by default-named discovery: `test_*.jl` anywhere, plus harness lint gates.
 function _is_test_file(rel::AbstractString)
@@ -55,14 +53,17 @@ const UNIT_TESTS = Set([
     "core/test_diagnostic_lint",
     "data/dgp/test_dgp_lint",
     "core/test_exceptions",
-    "core/test_quadrature",
     "core/test_logging",
+    "math/test_quadrature",
     "structural/test_dsl_ir",
 ])
 
 # Heavy Monte Carlo / convergence studies (`--slow`, nightly / pre-release).
-# Empty until a heavy study is split out (TEST-03/04); `--slow` already selects the tier.
-const SLOW_TESTS = Set{String}()
+const SLOW_TESTS = Set([
+    "multivariate/svar/test_svar_mc_slow",
+    "multivariate/nongaussian/test_nongaussian_mc_slow",
+    "multivariate/nongaussian/test_ng_lms_mc_slow",
+])
 
 # Files that load optional packages or mutate process-global state: fresh worker each.
 const ISOLATED_TESTS = Set([
@@ -82,10 +83,8 @@ test_tier(name::AbstractString) =
 
 const CI_SUITES = ("dsge", "empirical", "empirical2", "serialization")
 
-const _SERIALIZATION_VAR_TESTS = (
-    "multivariate/var/test_arias2018", "multivariate/var/test_robust_bayes",
-    "multivariate/var/test_uhlig", "multivariate/var/test_svar_api",
-    "multivariate/var/test_ab", "multivariate/var/test_conditional_forecast",
+const _SERIALIZATION_EXTRA_TESTS = (
+    "multivariate/var/test_conditional_forecast",
     "regression/panel/test_panel_nonlinear",
 )
 
@@ -97,7 +96,8 @@ CI job partition (`--suite=dsge|empirical|empirical2|serialization`), first matc
 function ci_suite(name::AbstractString)
     if endswith(name, "_serialization") || startswith(name, "harness/test_contracts") ||
        name == "core/test_serialization" || startswith(name, "coverage/") ||
-       startswith(name, "multivariate/bvar/") || name in _SERIALIZATION_VAR_TESTS
+       startswith(name, "multivariate/bvar/") || startswith(name, "multivariate/svar/") ||
+       name in _SERIALIZATION_EXTRA_TESTS
         return "serialization"
     elseif startswith(name, "multivariate/factor/test_qfm") ||
            startswith(name, "multivariate/favar/") ||
@@ -108,7 +108,7 @@ function ci_suite(name::AbstractString)
         return "serialization"
     elseif any(p -> startswith(name, p),
                ("structural/dsge/", "structural/test_dsl", "ext/", "plotting/",
-                "multivariate/lp/", "multivariate/nowcast/", "regression/causal/did/"))
+                "multivariate/lp/", "multivariate/nowcast/", "regression/causal/"))
         return "dsge"
     end
     return "empirical"

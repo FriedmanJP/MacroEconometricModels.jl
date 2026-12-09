@@ -38,7 +38,7 @@ function _sel_dgp_sparse(; n=200, k=20, seed=42, active=[2, 5, 8, 11, 14], b=1.5
     # Julia versions (see test/gen_ev_fixtures.jl). Other seeds (the Monte-Carlo
     # retention-rate loop) stay RNG-driven — those assertions are distributional.
     if seed == 42 && n == 200 && k == 20 && active == [2, 5, 8, 11, 14] && b == 1.5
-        d = readdlm(joinpath(@__DIR__, "data", "reg_sel_sparse42.csv"), ',', Float64)
+        d = readdlm(joinpath(TEST_ROOT, "fixtures_data", "regression", "reg_sel_sparse42.csv"), ',', Float64)
         X = hcat(ones(size(d, 1)), d[:, 2:end])
         return (d[:, 1], X, active)
     end

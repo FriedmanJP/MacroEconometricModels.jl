@@ -70,21 +70,6 @@ function _sim_figarch(T::Int; omega=0.05, d=0.4, phi=0.2, beta=0.5,
     r[burn+1:end]
 end
 
-"""Simulate a GARCH(1,1) path."""
-function _sim_garch11(T::Int; omega=0.05, alpha=0.08, beta=0.9, burn=1500, seed=1)
-    rng = Xoshiro(seed)
-    n = T + burn
-    h = omega / (1 - alpha - beta)
-    r = zeros(n)
-    ep = 0.0
-    @inbounds for t in 1:n
-        h = omega + alpha * ep^2 + beta * h
-        r[t] = sqrt(h) * randn(rng)
-        ep = r[t]
-    end
-    r[burn+1:end]
-end
-
 """Simulate a FIEGARCH path from the truncated log-variance MA(∞)."""
 function _sim_fiegarch(T::Int; omega=-0.1, theta=-0.08, gamma=0.15, d=0.35,
                        phi=0.2, beta=0.4, K=1000, burn=2000, seed=1)
@@ -144,7 +129,7 @@ end
     # Oracle 2 — nested log-likelihood: FIGARCH(d→0) == GARCH(1,1)
     # =========================================================================
     @testset "d→0 loglik nests GARCH(1,1)" begin
-        r = _sim_garch11(3000; seed=3)
+        r = simulate_garch11(; n=3000, omega=0.05, alpha1=0.08, beta1=0.90, seed=3)
         gm = estimate_garch(r, 1, 1)
         α, β, ω, μ = gm.alpha[1], gm.beta[1], gm.omega, gm.mu
         K = length(r) - 1

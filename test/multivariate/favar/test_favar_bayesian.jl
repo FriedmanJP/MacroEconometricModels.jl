@@ -1,0 +1,226 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
+using Test
+using LinearAlgebra
+using Statistics
+using Random
+using MacroEconometricModels
+
+@testset "FAVAR — Bayesian Estimation, FFBS, Structural Analysis & Identification" begin
+
+    function make_favar_data(; T_obs=200, N=30, r_true=3, n_key=2, seed=42)
+        rng = Random.Xoshiro(seed)
+        A = r_true == 2 ? [0.7 0.1; 0.05 0.6] :
+            r_true == 3 ? [0.5 0.1 0.0; 0.05 0.5 0.1; 0.0 0.05 0.5] :
+            0.5 * Matrix{Float64}(I, r_true, r_true)
+        d = dgp_dynamic_factors(rng; A=A, N=N, T=T_obs, idio_sd=0.3)
+        return d.X, n_key
+    end
+
+    @testset "BayesianFAVARPosterior manual display & estimation dispatches" begin
+        rng = Xoshiro(7101)
+        T_obs, r, n_key, n_var, p, n_draws = 50, 2, 1, 3, 1, 10
+        k = 1 + n_var * p
+        bf_man = BayesianFAVARPosterior{Float64}(
+            randn(rng, n_draws, k, n_var),
+            randn(rng, n_draws, n_var, n_var),
+            randn(rng, n_draws, T_obs, r),
+            randn(rng, n_draws, 20, r),
+            randn(rng, n_draws, 20, n_key),
+            randn(rng, T_obs, 20),
+            ["X$i" for i in 1:20],
+            [1], r, n_key, n_var, p,
+            randn(rng, T_obs, n_var),
+            ["F1", "F2", "Y1"],
+        )
+        s_man = sprint(show, bf_man)
+        @test length(s_man) > 100 && occursin("Bayesian FAVAR", s_man) && occursin("Equation", s_man)
+
+        # Estimation dimensions
+        X, _ = make_favar_data(T_obs=150, N=20, r_true=2)
+        bf = estimate_favar(X, [1, 5], 2, 1; method=:bayesian, n_draws=50, burnin=20)
+        @test bf isa BayesianFAVARPosterior{Float64}
+        @test bf.n_factors == 2 && bf.n_key == 2 && bf.n == 4 && bf.p == 1
+        @test size(bf.B_draws) == (50, 5, 4) && size(bf.Sigma_draws) == (50, 4, 4)
+        @test size(bf.factor_draws) == (50, 150, 2) && size(bf.loadings_draws) == (50, 20, 2)
+        @test size(bf.X_panel) == (150, 20) && size(bf.data) == (150, 4)
+        @test length(bf.varnames) == 4 && length(bf.panel_varnames) == 20 && bf.Y_key_indices == [1, 5]
+
+        # Finite values, non-degeneracy, column indices, matrix Y_key, display, default burnin, _to_bvar_posterior
+        X15, _ = make_favar_data(T_obs=100, N=15)
+        bf15 = estimate_favar(X15, [1, 3], 2, 1; method=:bayesian, n_draws=30, burnin=10)
+        @test all(isfinite, bf15.B_draws) && all(isfinite, bf15.Sigma_draws)
+        @test all(isfinite, bf15.factor_draws) && all(isfinite, bf15.loadings_draws)
+        @test mean(var(bf15.B_draws; dims=1)) > 0 && mean(var(bf15.Sigma_draws; dims=1)) > 0
+        @test mean(var(bf15.factor_draws; dims=1)) > 0 && mean(var(bf15.loadings_draws; dims=1)) > 0
+
+        s_bf = sprint(show, bf15)
+        @test length(s_bf) > 100 && occursin("Bayesian FAVAR", s_bf) &&
+              occursin("Equation", s_bf) && occursin("Draws", s_bf)
+
+        post = MacroEconometricModels._to_bvar_posterior(bf15)
+        @test post isa BVARPosterior{Float64} && post.n_draws == 30 && post.p == 1 && post.n == 4
+        @test post.varnames == bf15.varnames && size(post.B_draws) == size(bf15.B_draws)
+        @test size(post.Sigma_draws) == size(bf15.Sigma_draws)
+
+        X20, _ = make_favar_data(T_obs=100, N=20)
+        bf_idx = estimate_favar(X20, [3, 10], 2, 1; method=:bayesian, n_draws=30, burnin=10)
+        @test bf_idx isa BayesianFAVARPosterior{Float64} && bf_idx.Y_key_indices == [3, 10] && bf_idx.n_key == 2
+        bf_mat = estimate_favar(X20, X20[:, [2, 7]], 2, 1; method=:bayesian, n_draws=30, burnin=10)
+        @test bf_mat isa BayesianFAVARPosterior{Float64} && bf_mat.n_factors == 2 && bf_mat.n_key == 2
+
+        bf_def = estimate_favar(X15, [1, 2], 2, 1; method=:bayesian, n_draws=30, burnin=0)
+        @test bf_def isa BayesianFAVARPosterior{Float64} && size(bf_def.B_draws, 1) == 30
+    end
+
+    @testset "Bayesian FAVAR draws (B,Σ) and FFBS factors (T093 #192)" begin
+        rng = Random.Xoshiro(11)
+        d = dgp_dynamic_factors(rng; A=[0.7 0.0; 0.0 0.7], N=12, T=120, idio_sd=0.5)
+        bf = estimate_favar(d.X, [1, 2], 2, 1; method=:bayesian, n_draws=120, burnin=80, seed=11)
+
+        @test mean(var(bf.B_draws; dims=1)) > 1e-3 && mean(var(bf.Sigma_draws; dims=1)) > 1e-6
+        @test all(isfinite, bf.B_draws) && all(isfinite, bf.Sigma_draws) && all(isfinite, bf.factor_draws)
+
+        acs = [cor(bf.factor_draws[s, 2:end, 1], bf.factor_draws[s, 1:end-1, 1])
+               for s in 1:size(bf.factor_draws, 1)]
+        @test mean(acs) > 0.4
+
+        # FFBS incorporates known per-t drift
+        Tt = 60
+        Fdraw = MacroEconometricModels._favar_ffbs(
+            zeros(Tt, 3), [1.0 0.0; 0.0 1.0; 0.5 0.5], [zeros(2, 2)],
+            Matrix(1e-4I, 2, 2), fill(1e6, 3), 2, 1, fill(2.0, Tt, 2), Random.Xoshiro(5))
+        @test mean(Fdraw) ≈ 2.0 atol=0.3
+    end
+
+    @testset "Bayesian FAVAR Structural Analysis (IRF, FEVD, Panel IRF)" begin
+        Xb, _ = make_favar_data(T_obs=150, N=20, r_true=2)
+        bfavar = estimate_favar(Xb, [1, 5], 2, 1; method=:bayesian, n_draws=60, burnin=20, seed=320)
+
+        irf_aug = irf(bfavar, 10)
+        @test irf_aug isa BayesianImpulseResponse{Float64} && irf_aug.horizon == 10
+        @test size(irf_aug.point_estimate) == (10, 4, 4)
+        @test length(irf_aug.variables) == 4 && length(irf_aug.shocks) == 4
+        @test all(isfinite, irf_aug.point_estimate)
+        for i in 1:4
+            @test irf_aug.point_estimate[1, i, i] > 0
+        end
+
+        fevd_result = fevd(bfavar, 10)
+        @test fevd_result isa BayesianFEVD{Float64} && fevd_result.horizon == 10
+        @test all(isfinite, fevd_result.point_estimate)
+        for h in 1:10, v in 1:4
+            @test sum(fevd_result.point_estimate[v, :, h]) ≈ 1.0 atol=1e-10
+        end
+
+        panel_irf = irf(bfavar, irf_aug)
+        @test panel_irf isa BayesianImpulseResponse{Float64}
+        @test size(panel_irf.point_estimate) == (10, 20, 4)
+        @test panel_irf.variables == bfavar.panel_varnames && all(isfinite, panel_irf.point_estimate)
+
+        # Key variable override
+        r, n_key = bfavar.n_factors, bfavar.n_key
+        n_aug = r + n_key
+        for (k_idx, panel_idx) in enumerate(bfavar.Y_key_indices)
+            var_idx = r + k_idx
+            for h in 1:10, j in 1:4
+                @test panel_irf.point_estimate[h, panel_idx, j] == irf_aug.point_estimate[h, var_idx, j]
+            end
+        end
+
+        # Non-key loadings mapping: Λ·factor_irf + Λ_y·y_irf (#525 -> #528)
+        Lambda_mean = dropdims(mean(bfavar.loadings_draws, dims=1), dims=1)
+        Lambda_y_mean = dropdims(mean(bfavar.lambda_y_draws, dims=1), dims=1)
+        key_set = Set(bfavar.Y_key_indices)
+        @test size(bfavar.lambda_y_draws) == (size(bfavar.loadings_draws, 1), 20, n_key)
+        for i in 1:20
+            i in key_set && continue
+            for h in 1:10, j in 1:4
+                expected = dot(Lambda_mean[i, :], irf_aug.point_estimate[h, 1:r, j]) +
+                           dot(Lambda_y_mean[i, :], irf_aug.point_estimate[h, (r+1):n_aug, j])
+                @test isapprox(panel_irf.point_estimate[h, i, j], expected; atol=1e-10)
+            end
+        end
+        nonkey = setdiff(1:20, collect(key_set))
+        @test any(abs.(Lambda_y_mean[nonkey, :]) .> 1e-3)
+    end
+
+    @testset "Bayesian FAVAR randn! shock buffers (#210 box D)" begin
+        for (shape, mk) in ((5, () -> Vector{Float64}(undef, 5)),
+                            ((4, 3), () -> Matrix{Float64}(undef, 4, 3)))
+            a = shape isa Tuple ? randn(Random.Xoshiro(9), Float64, shape...) :
+                                  randn(Random.Xoshiro(9), Float64, shape)
+            b = mk(); randn!(Random.Xoshiro(9), b)
+            @test a == b
+        end
+
+        ffbs_args = (zeros(40, 3), [1.0 0.0; 0.0 1.0; 0.5 0.5], [0.5 .* Matrix{Float64}(I, 2, 2)],
+                     Matrix(0.1I, 2, 2), fill(1.0, 3), 2, 1, fill(0.3, 40, 2))
+        F1 = MacroEconometricModels._favar_ffbs(ffbs_args..., Random.Xoshiro(123))
+        F2 = MacroEconometricModels._favar_ffbs(ffbs_args..., Random.Xoshiro(123))
+        @test F1 == F2 && all(isfinite, F1)
+
+        X = dgp_dynamic_factors(Random.Xoshiro(11); A=[0.7 0.0; 0.0 0.7], N=10, T=100, idio_sd=0.5).X
+        bf1 = estimate_favar(X, [1, 2], 2, 1; method=:bayesian, n_draws=40, burnin=25, seed=54321)
+        bf2 = estimate_favar(X, [1, 2], 2, 1; method=:bayesian, n_draws=40, burnin=25, seed=54321)
+        @test bf1.B_draws == bf2.B_draws && bf1.Sigma_draws == bf2.Sigma_draws
+        @test bf1.factor_draws == bf2.factor_draws && bf1.loadings_draws == bf2.loadings_draws
+        @test all(isfinite, bf1.B_draws) && all(isfinite, bf1.factor_draws)
+    end
+
+    @testset "#528 factor-scale identification" begin
+        T_obs, N, r, p = 60, 8, 2, 2
+        X = dgp_dynamic_factors(Random.Xoshiro(528); A=0.6 * Matrix{Float64}(I, r, r),
+                                N=N, T=T_obs, idio_sd=0.5).X
+        bf = estimate_favar(X, [5], r, p; method=:bayesian, n_draws=60, burnin=30, seed=528)
+
+        Ir = Matrix{Float64}(I, r, r)
+        @test maximum(maximum(abs, bf.loadings_draws[d, 1:r, 1:r] - Ir)
+                      for d in 1:size(bf.loadings_draws, 1)) == 0.0
+
+        B_mean = dropdims(mean(bf.B_draws; dims=1), dims=1)
+        @test all(isfinite, B_mean) && maximum(abs, B_mean) < 3.0
+
+        bf2 = estimate_favar(X, [1, 2], r, p; method=:bayesian, n_draws=30, burnin=15)
+        @test maximum(maximum(abs, bf2.loadings_draws[d, 3:4, 1:r] - Ir)
+                      for d in 1:size(bf2.loadings_draws, 1)) == 0.0
+
+        @test_throws ArgumentError estimate_favar(randn(Random.Xoshiro(528), 40, 3),
+                                                  [1, 2], 2, 1; method=:bayesian, n_draws=5, burnin=5)
+    end
+
+    @testset "Gibbs posterior-mean loadings vs truth on a BBE-structured DGP" begin
+        rng = Random.Xoshiro(909)
+        T_f, N, r = 300, 10, 2
+        F = zeros(T_f, r)
+        for t in 2:T_f
+            F[t, :] = 0.6 .* F[t-1, :] .+ randn(rng, r)
+        end
+        Yk = zeros(T_f)
+        for t in 2:T_f
+            Yk[t] = 0.5 * Yk[t-1] + randn(rng)
+        end
+        Lf = randn(rng, N - 1, r)
+        ly = zeros(N - 1); ly[4] = 3.0
+        Xobs = F * Lf' .+ Yk * ly' .+ 0.1 .* randn(rng, T_f, N - 1)
+        X = hcat(Yk, Xobs)
+        anchor = [2, 3]
+        nonkey = setdiff(1:N, [1])
+
+        bf = estimate_favar(X, [1], r, 1; method=:bayesian, n_draws=300, burnin=150, seed=77)
+        Lmean = dropdims(mean(bf.loadings_draws, dims=1), dims=1)
+        Lymean = dropdims(mean(bf.lambda_y_draws, dims=1), dims=1)
+
+        Xs = vec(std(X, dims=1))
+        Lam_s_rot = ((vcat(zeros(1, r), Lf) ./ Xs)) * inv(((vcat(zeros(1, r), Lf) ./ Xs))[anchor, :])
+        QA = Matrix(qr(Lam_s_rot[nonkey, :]).Q)
+        QB = Matrix(qr(Lmean[nonkey, :]).Q)
+        @test opnorm((I - QA * QA') * QB) < 0.1
+        @test abs(Lymean[5, 1] - ly[4] / Xs[5]) < 0.05
+        @test maximum(abs, Lymean[setdiff(nonkey, [5]), 1]) < 0.075
+    end
+end

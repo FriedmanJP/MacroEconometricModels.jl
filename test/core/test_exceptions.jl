@@ -119,3 +119,20 @@ end
     @test !bse(SpecificationError("bad spec"))
     @test !bse(DataValidationError("nan"))
 end
+
+@testset "typed exception showerror" begin
+    ce = MEM_EX.ConvergenceError("nope"; iters=3, residual=1.2)
+    ie = MEM_EX.IdentificationError("unid")
+    se = MEM_EX.SingularSystemError("sing"; cond=1e16)
+    xe = MEM_EX.SerializationError("bad file")
+    @test sprint(showerror, ce) == "ConvergenceError: nope (iters=3) (residual=1.2)"
+    @test sprint(showerror, ie) == "IdentificationError: unid"
+    @test occursin("cond≈", sprint(showerror, se))
+    @test sprint(showerror, xe) == "SerializationError: bad file"
+    @test MEM_EX._is_recoverable_draw_error(ce)
+    @test MEM_EX._is_recoverable_draw_error(ie)
+    @test MEM_EX._is_recoverable_draw_error(se)
+    @test MEM_EX._is_recoverable_draw_error(LinearAlgebra.SingularException(1))
+    @test MEM_EX._is_recoverable_draw_error(DomainError(0.0, "x"))
+    @test !MEM_EX._is_recoverable_draw_error(MethodError(sin, (1,)))
+end

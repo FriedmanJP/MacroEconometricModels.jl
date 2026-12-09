@@ -139,9 +139,9 @@ end
 # ─────────────────────────────────────────────────────────────────────────────
 
 @testset "constant-coefficient SV-BVAR matches OLS and the conjugate BVAR" begin
-    Y = _tvp_sim_const(Random.Xoshiro(1), FAST ? 300 : 600)
+    Y = _tvp_sim_const(Random.Xoshiro(1), 600)
     post = estimate_tvpvar(Y, 1; tvp=false, sv=true,
-                           n_draws=FAST ? 120 : 300, burnin=FAST ? 120 : 300,
+                           n_draws=300, burnin=300,
                            varnames=["y1", "y2"], rng=Random.Xoshiro(11))
 
     @test post isa TVPVARPosterior{Float64}
@@ -174,8 +174,8 @@ end
 end
 
 @testset "stochastic volatility tracks a known break" begin
-    Y = _tvp_sim_break(Random.Xoshiro(2), FAST ? 200 : 300; scale=3.0)
-    post = estimate_tvpvar(Y, 1; n_draws=FAST ? 120 : 250, burnin=FAST ? 120 : 250,
+    Y = _tvp_sim_break(Random.Xoshiro(2), 300; scale=3.0)
+    post = estimate_tvpvar(Y, 1; n_draws=250, burnin=250,
                            varnames=["y1", "y2"], rng=Random.Xoshiro(21))
     @test post.tvp && post.sv
 
@@ -190,15 +190,11 @@ end
     first_q = vec(mean(vol[1:(Te ÷ 4), :]; dims=1))
     last_q = vec(mean(vol[(3Te ÷ 4):end, :]; dims=1))
     # The DGP triples the shock standard deviations at the midpoint.
-    # FAST + Julia 1.12's RNG stream leaves the early path high (~1.25 vs
-    # 0.5); require a rise, and keep the 1.10-calibrated levels off FAST.
     ratio = last_q ./ first_q
     @test all(ratio .< 4.5)
-    @test all(last_q .> first_q .* (FAST ? 1.0 : 2.0))
-    if !FAST
-        @test first_q[1] ≈ 0.5 atol = 0.25
-        @test last_q[1] ≈ 1.5 atol = 0.6
-    end
+    @test all(last_q .> first_q .* 2.0)
+    @test first_q[1] ≈ 0.5 atol = 0.25
+    @test last_q[1] ≈ 1.5 atol = 0.6
 
     # volatility_path is exactly exp(H/2) averaged over draws
     @test vol ≈ dropdims(mean(exp.(post.H_draws ./ 2); dims=1); dims=1) atol = 1e-12
@@ -226,7 +222,7 @@ end
         Y[t, 1] = a11 * Y[t-1, 1] + 0.3 * randn(rng)
         Y[t, 2] = 0.3 * Y[t-1, 2] + 0.2 * Y[t-1, 1] + 0.3 * randn(rng)
     end
-    post = estimate_tvpvar(Y, 1; n_draws=FAST ? 100 : 250, burnin=FAST ? 100 : 250,
+    post = estimate_tvpvar(Y, 1; n_draws=250, burnin=250,
                            k_Q=0.05, rng=Random.Xoshiro(43))
     B = dropdims(mean(post.B_draws; dims=1); dims=1)      # T_eff × k
     Te = post.T_eff
@@ -239,8 +235,8 @@ end
 # ─────────────────────────────────────────────────────────────────────────────
 
 @testset "time-varying IRFs differ across dates and have usable bands" begin
-    Y = _tvp_sim_break(Random.Xoshiro(2), FAST ? 200 : 300; scale=3.0)
-    post = estimate_tvpvar(Y, 1; n_draws=FAST ? 100 : 200, burnin=FAST ? 100 : 200,
+    Y = _tvp_sim_break(Random.Xoshiro(2), 300; scale=3.0)
+    post = estimate_tvpvar(Y, 1; n_draws=200, burnin=200,
                            varnames=["y1", "y2"], rng=Random.Xoshiro(21))
 
     early = irf(post, 8; t=5, n_draws=100)
@@ -260,10 +256,8 @@ end
         @test r.n_effective + r.n_failed == r.n_requested
     end
 
-    # The volatility break makes the late impact response larger. FAST +
-    # Julia 1.12 only barely separates the two dates.
-    @test late.point_estimate[1, 1, 1] >
-          (FAST ? 1.0 : 2.0) * early.point_estimate[1, 1, 1]
+    # The volatility break makes the late impact response larger.
+    @test late.point_estimate[1, 1, 1] > 2.0 * early.point_estimate[1, 1, 1]
 
     # The impact matrix is lower triangular by construction (A_t recursive ordering),
     # so the first variable does not respond to the second shock on impact.

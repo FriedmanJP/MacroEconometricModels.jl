@@ -42,7 +42,7 @@ const _suppress_warnings = MEM._suppress_warnings
             # (a) Fundamental VAR(1) with t(5) shocks — size replication
             Phi_fund = [0.5 0.1; -0.1 0.4]
             C_id = [1.0 0.3; 0.2 0.9]
-            n_size = FAST ? 30 : 60
+            n_size = 60
             n_rej_size = 0
             for rep in 1:n_size
                 sim_f = dgp_ssvarma(; T=400, Phi=Phi_fund, Theta=zeros(2, 2, 0),
@@ -59,7 +59,7 @@ const _suppress_warnings = MEM._suppress_warnings
             # (b) Non-fundamental VMA(1) (Θ = [-0.5 0; 1 -2]) approximated by VAR(4) — power > 80%
             Theta_nf = [-0.5 0.0; 1.0 -2.0]
             C_nf = [1.0 0.4; 0.3 0.8]
-            n_pow = FAST ? 25 : 50
+            n_pow = 50
             n_rej_asym = 0
             n_rej_skew = 0
             for rep in 1:n_pow

@@ -41,7 +41,7 @@ using Random
 
     # 2. Bayesian FEVD
     _tprint("Testing Bayesian FEVD...")
-    post = estimate_bvar(Y, p; n_draws=(FAST ? 25 : 50))
+    post = estimate_bvar(Y, p; n_draws=50)
 
     # Compute Bayesian FEVD
     fevd_bayes = fevd(post, horizon; method=:cholesky)
@@ -191,7 +191,7 @@ end
     @test fa isa FEVD
     @test size(fa.proportions) == (2, 2, 5)
     fu = fevd(m, 5; method=:uhlig, restrictions=r, rng=Xoshiro(2),
-              n_starts=FAST ? 3 : 8, n_refine=1, max_iter_coarse=80, max_iter_fine=200)
+              n_starts=8, n_refine=1, max_iter_coarse=80, max_iter_fine=200)
     @test fu isa FEVD
     @test size(fu.proportions) == (2, 2, 5)
 end

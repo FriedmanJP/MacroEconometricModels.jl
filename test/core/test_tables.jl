@@ -254,7 +254,7 @@ end
 
     # ── TIDY coefficient families (v1.0.2, #853 series) ─────────────────────────
     @testset "DataFrame(PoissonModel/NegBinModel) (#854)" begin
-        csv_path = joinpath(TEST_ROOT, "regression", "linear", "data", "count_oracle.csv")
+        csv_path = joinpath(TEST_ROOT, "fixtures_data", "regression", "count_oracle.csv")
         d = readdlm(csv_path, ',', Float64)
         X = hcat(ones(size(d, 1)), d[:, 4], d[:, 5])
         VN = ["const", "x1", "x2"]

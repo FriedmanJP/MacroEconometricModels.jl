@@ -263,4 +263,17 @@ using Logging: with_logger
         cd = test_pesaran_cd(fe)
         @test cd.pvalue > 0.01
     end
+
+    @testset "xtprobit validation" begin
+        df = DataFrame(id=repeat(1:10, inner=4), t=repeat(1:4, 10),
+                       x=randn(Random.Xoshiro(1429), 40),
+                       y=Float64.(rand(Random.Xoshiro(1430), 40) .< 0.5))
+        pd = xtset(df, :id, :t)
+        @test_throws ArgumentError estimate_panel_probit(pd, :y, [:x]; model=:fe)
+        @test_throws ArgumentError estimate_panel_probit(pd, :missing, [:x])
+        @test_throws ArgumentError estimate_panel_probit(pd, :y, [:nope])
+        df.y[1] = 2.0
+        pd2 = xtset(df, :id, :t)
+        @test_throws ArgumentError estimate_panel_probit(pd2, :y, [:x])
+    end
 end

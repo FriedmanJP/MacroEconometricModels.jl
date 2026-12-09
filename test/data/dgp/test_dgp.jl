@@ -8,6 +8,7 @@
 # moments. Every tolerance carries a one-line rationale (the #258 rule).
 
 using Test
+using MacroEconometricModels
 using Random
 using LinearAlgebra
 using Statistics
@@ -339,5 +340,36 @@ using DataFrames  # nrow (no-op when fixtures.jl already loaded it)
         sp = true_arma_spectrum([2 * 0.9 * cos(2pi / 8), -0.9^2], Float64[], 1.0, fr)
         _, imax = findmax(sp)
         @test abs(fr[imax] - 2pi / 8) < 2pi / 256 * 2  # within 2 bins
+    end
+
+    @testset "v1.1.0 DGP variants (nu=Inf, p=2, SSVARMA dists)" begin
+        sim_qf_t = dgp_quantile_factors(Xoshiro(1101); T=70, N=10,
+                                        location_factors=1, scale_factors=1, asym_factors=1)
+        sim_qf_n = dgp_quantile_factors(Xoshiro(1102); T=60, N=10, nu=Inf)
+        @test size(sim_qf_t.X) == (70, 10)
+        @test size(sim_qf_n.X) == (60, 10)
+
+        sim_qfv_p1 = dgp_qfavar(Xoshiro(1103); T=80, N=10, r=1, p=1, n_key=1)
+        sim_qfv_p2 = dgp_qfavar(Xoshiro(1104); T=70, N=10, r=2, p=2, n_key=2, nu=Inf)
+        @test size(sim_qfv_p1.true_B(0.25)) == (3, 2)
+        @test size(sim_qfv_p2.true_qirf(0.25, 4)) == (4, 4, 4)
+
+        sim_gdfm = dgp_infinite_gdfm(Xoshiro(1105); T=80, N=10, q=2)
+        sim_gdfm_i1 = dgp_infinite_gdfm(Xoshiro(1106); T=80, N=10, q=2, n_permanent=1)
+        @test size(sim_gdfm.X) == (80, 10)
+        @test size(sim_gdfm_i1.X) == (80, 10)
+
+        sim_sv_t = dgp_ssvarma(Xoshiro(1107); T=90, Phi=[0.35 0.0; 0.0 0.30],
+                               Theta=zeros(2, 2, 0), C=[1.0 0.2; -0.15 0.9],
+                               dist=:student_t, nu=5.0)
+        sim_sv_ma = dgp_ssvarma(Xoshiro(1108); T=90, Phi=[0.35 0.0; 0.0 0.30],
+                                Theta=[-0.4 0.0; 0.0 0.3], C=[1.0 0.2; -0.15 0.9],
+                                dist=:mixture_normal_asym)
+        sim_sv_sn = dgp_ssvarma(Xoshiro(1109); T=90, Phi=nothing,
+                                Theta=[-0.5 0.0; 0.8 -1.6], C=[0.6 1.0; 0.8 0.4],
+                                dist=:skew_normal)
+        @test size(sim_sv_t.Y) == (90, 2)
+        @test size(sim_sv_ma.Y) == (90, 2)
+        @test size(sim_sv_sn.Y) == (90, 2)
     end
 end

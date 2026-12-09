@@ -13,7 +13,7 @@ using Statistics
 const MEM = MacroEconometricModels
 
 if !@isdefined(simulate_svar)
-    include(joinpath(TEST_ROOT, "multivariate", "var", "id_dgps.jl"))
+    include(joinpath(TEST_ROOT, "multivariate", "svar", "id_dgps.jl"))
 end
 
 _ar1_coef(x::AbstractVector) = cor(x[1:(end - 1)], x[2:end])

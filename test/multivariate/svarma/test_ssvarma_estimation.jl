@@ -56,7 +56,7 @@ const _suppress_warnings = MEM._suppress_warnings
 
     @testset "3. Univariate Non-Fundamental MA(1) Monte Carlo (GMR §5.1.1 Table 1)" begin
         _suppress_warnings() do
-            n_reps = FAST ? 8 : 20
+            n_reps = 20
             for (dist_sim, dist_est) in ((:student_t, :student_t),
                                          (:mixture_normal_asym, :mixture_normal_asym))
                 thetas_pml = Float64[]
@@ -139,7 +139,7 @@ const _suppress_warnings = MEM._suppress_warnings
             @test all(isfinite, m_gmm.se) && all(>=(0.0), m_gmm.se)
 
             # Parametric / residual bootstrap from the fitted SVARMA(1,1) model
-            n_boot = FAST ? 16 : 36
+            n_boot = 36
             T_eff = size(m_gmm.shocks, 1)
             boot_th = Vector{Float64}[]
             boot_coef = Vector{Float64}[]
@@ -164,7 +164,7 @@ const _suppress_warnings = MEM._suppress_warnings
                     push!(boot_coef, coef(gb.model))
                 end
             end
-            @test length(boot_th) >= (FAST ? 8 : 18)
+            @test length(boot_th) >= 18
             M_th = reduce(vcat, transpose.(boot_th))
             M_co = reduce(vcat, transpose.(boot_coef))
             boot_se_th = vec(std(M_th; dims=1))
@@ -254,12 +254,12 @@ const _suppress_warnings = MEM._suppress_warnings
             ts_gnp = load_example(:gnp_hamilton)
             Y_gnp = to_matrix(ts_gnp)
             est_gnp = estimate_svarma(Y_gnp, 2, 1; method=:pml, distribution=:student_t,
-                                       n_starts=(FAST ? 1 : 2), max_iter=(FAST ? 80 : 150),
+                                       n_starts=2, max_iter=150,
                                        varnames=["gnp_growth"], shock_names=["GNP shock"], seed=906701)
             @test est_gnp isa SVARMAModel{Float64}
             @test est_gnp.p == 2 && est_gnp.q == 1
             @test all(isfinite, est_gnp.C) && all(isfinite, est_gnp.Theta)
-            f_gnp = test_fundamentalness(est_gnp; max_lag=4, n_boot=(FAST ? 19 : 49), seed=906702)
+            f_gnp = test_fundamentalness(est_gnp; max_lag=4, n_boot=49, seed=906702)
             @test f_gnp isa FundamentalnessTestResult{Float64}
             @test 0.0 <= f_gnp.pvalue <= 1.0
             @test irf(est_gnp, 8) isa ImpulseResponse{Float64}
@@ -270,18 +270,28 @@ const _suppress_warnings = MEM._suppress_warnings
             X_raw = to_matrix(apply_tcode(qd[:, vars_bq]))
             keep = [all(isfinite, @view(X_raw[t, :])) for t in 1:size(X_raw, 1)]
             Y_all = Matrix{Float64}(X_raw[keep, :])
-            T_sub = FAST ? min(size(Y_all, 1), 110) : min(size(Y_all, 1), 150)
+            T_sub = min(size(Y_all, 1), 150)
             Y_bq = Y_all[(end - T_sub + 1):end, :]
             est_bq = estimate_svarma(Y_bq, 2, 1; method=:pml, distribution=:student_t,
-                                      n_starts=(FAST ? 1 : 2), max_iter=(FAST ? 80 : 120),
+                                      n_starts=2, max_iter=120,
                                       varnames=vars_bq, shock_names=["Supply", "Demand"], seed=906703)
             @test est_bq isa SVARMAModel{Float64}
             @test size(est_bq.C) == (2, 2)
             @test all(isfinite, est_bq.Theta)
-            f_bq = test_fundamentalness(est_bq; max_lag=4, n_boot=(FAST ? 19 : 49), seed=906704)
+            f_bq = test_fundamentalness(est_bq; max_lag=4, n_boot=49, seed=906704)
             @test f_bq isa FundamentalnessTestResult{Float64}
             @test 0.0 <= f_bq.pvalue <= 1.0
             @test irf(est_bq, 8) isa ImpulseResponse{Float64}
+
+            # (c) PML Pearson-IV with OPG SEs -> Blaschke, shock filter, fundamentalness pipeline
+            sim_sv_ma = dgp_ssvarma(Xoshiro(1108); T=90, Phi=[0.35 0.0; 0.0 0.30],
+                                    Theta=[-0.4 0.0; 0.0 0.3], C=[1.0 0.2; -0.15 0.9],
+                                    dist=:mixture_normal_asym)
+            m_sv = estimate_svarma(sim_sv_ma.Y, 1, 1; method=:pml, distribution=:pearson_iv,
+                                    cov_type=:opg, n_starts=1, max_iter=40, seed=11)
+            @test length(blaschke_representations(m_sv.Theta, m_sv.C)) >= 1
+            @test size(ssvarma_filter_shocks(m_sv).shocks) == (size(sim_sv_ma.Y, 1) - 1, 2)
+            @test test_fundamentalness(m_sv; max_lag=2, n_boot=9, seed=11) isa FundamentalnessTestResult
         end
     end
 
