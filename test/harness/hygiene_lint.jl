@@ -31,7 +31,6 @@ const _ALLOWED_TEST_ENV_KEYS = Set([
 # =============================================================================
 
 const _TEST01_PENDING_SEED_FILES = Set([
-    "core/test_serialization.jl",
     "core/test_summary.jl",
     "coverage/test_nowcast_coverage.jl",
     "coverage/test_vecm_teststat_coverage.jl",
@@ -99,15 +98,11 @@ const _TEST01_PENDING_FAST_FILES = Set([
     "multivariate/var/test_proxy.jl",
     "multivariate/var/test_robust_bayes.jl",
     "multivariate/var/test_uhlig.jl",
-    "multivariate/var/test_var_serialization.jl",
-    "regression/causal/did/test_did_serialization.jl",
     "regression/gmm/test_gmm.jl",
     "regression/linear/test_anderson_rubin.jl",
     "regression/linear/test_wildboot.jl",
-    "serialization_helpers.jl",
     "structural/dsge/test_bayesian_dsge.jl",
     "structural/dsge/test_dsge.jl",
-    "structural/dsge/test_dsge_serialization.jl",
     "structural/dsge/test_ha_dsge.jl",
     "structural/dsge/test_ha_dsge_advanced.jl",
     "timeseries/nonlinear/test_threshold.jl",
@@ -117,7 +112,6 @@ const _TEST01_PENDING_FAST_FILES = Set([
 
 const _TEST01_PENDING_OVERSIZE_FILES = Set([
     "core/test_repro.jl",
-    "core/test_serialization.jl",
     "core/test_summary.jl",
     "core/test_tables.jl",
     "coverage/test_data_types_coverage.jl",
@@ -147,7 +141,6 @@ const _TEST01_PENDING_OVERSIZE_FILES = Set([
     "structural/dsge/test_abcd.jl",
     "structural/dsge/test_bayesian_dsge.jl",
     "structural/dsge/test_dsge.jl",
-    "structural/dsge/test_dsge_serialization.jl",
     "structural/dsge/test_ha_dsge.jl",
     "structural/dsge/test_ha_dsge_advanced.jl",
     "structural/ri/test_ri_kalman.jl",
@@ -252,7 +245,10 @@ const _TEST01_PENDING_OVERSIZE_FILES = Set([
 
         # Helper/support files & excluded dirs are never discovered
         for helper in ("harness/fixtures", "harness/tiers", "harness/hygiene_scan",
-                       "serialization_helpers", "plotting/plot_test_helpers",
+                       "harness/contracts", "harness/contract_parsers",
+                       "harness/catalog_data_ts", "harness/catalog_multivariate",
+                       "harness/catalog_reg_teststat_io", "harness/catalog_structural_dsl_ra",
+                       "harness/catalog_structural_ha", "plotting/plot_test_helpers",
                        "reporting/display/display_helpers")
             @test !(helper in disc_keys)
         end
@@ -272,7 +268,8 @@ const _TEST01_PENDING_OVERSIZE_FILES = Set([
         end
 
         @test ci_suite("structural/dsge/test_dsge") == "dsge"
-        @test ci_suite("structural/dsge/test_dsge_serialization") == "serialization"
+        @test ci_suite("harness/test_contracts_structural_ra") == "serialization"
+        @test ci_suite("core/test_serialization") == "serialization"
         @test ci_suite("multivariate/nongaussian/test_lms_svar") == "empirical2"
         @test ci_suite("multivariate/factor/test_gdfm") == "serialization"
         @test ci_suite("structural/ri/test_ri_kalman") == "empirical"

@@ -219,7 +219,7 @@ end
 StatsAPI.vcov(m::ThresholdModel) = Matrix(Diagonal(stderror(m) .^ 2))
 
 function StatsAPI.stderror(m::STARModel{T}) where {T}
-    return vcat(m.se_phi1, m.se_phi2, T[m.se_gamma, m.se_c])
+    return vcat(m.se_phi1, m.se_phi2, T(m.se_gamma), m.se_c)
 end
 StatsAPI.vcov(m::STARModel) = Matrix(Diagonal(stderror(m) .^ 2))
 
@@ -378,6 +378,10 @@ StatsAPI.loglikelihood(m::SVARModel) = m.loglik
 StatsAPI.coef(m::FactorModel) = vec(m.loadings)
 StatsAPI.coef(m::DynamicFactorModel) = vec(m.loadings)
 StatsAPI.coef(m::GeneralizedDynamicFactorModel) = copy(m.variance_explained)
+StatsAPI.vcov(m::StructuralDFM) = vcov(m.factor_var)
+StatsAPI.stderror(m::StructuralDFM) = stderror(m.factor_var)
+StatsAPI.confint(m::StructuralDFM; level::Real=DEFAULT_CI_MACRO) = confint(m.factor_var; level=level)
+StatsAPI.coefnames(m::StructuralDFM) = coefnames(m.factor_var)
 StatsAPI.coef(m::QuantileFactorModel) = vec(m.loadings)
 StatsAPI.coef(m::NowcastDFM) = vec(m.C)
 StatsAPI.coef(m::NowcastBVAR) = vec(m.beta)
@@ -397,6 +401,22 @@ StatsAPI.nobs(m::LeontiefModel) = length(m.x)
 StatsAPI.coef(m::LeontiefModel) = vec(m.A)
 StatsAPI.nobs(m::GhoshModel) = length(m.x)
 StatsAPI.coef(m::GhoshModel) = vec(m.B)
+
+# --- Missing StatsAPI.islinear dispatches across fitted model types ---
+for MT in (
+    :PVARModel, :SVARModel, :DSGEVARPosterior, :FactorModel, :DynamicFactorModel,
+    :GeneralizedDynamicFactorModel, :StructuralDFM, :NowcastDFM, :NowcastBVAR,
+    :NowcastBridge, :DIDResult, :EventStudyLP, :LPDiDResult, :RDDResult,
+    :LeontiefModel, :GhoshModel,
+)
+    @eval StatsAPI.islinear(::$MT) = true
+end
+for MT in (
+    :ThresholdModel, :STARModel, :MSModel, :StateSpaceModel, :TVPVARPosterior,
+    :QuantileRegModel, :QuantileFactorModel, :QuantileFAVAR, :VBQuantileFAVARPosterior,
+)
+    @eval StatsAPI.islinear(::$MT) = false
+end
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 4. Universal StatsAPI.coefnames (strict length parity with coef(m))
@@ -542,7 +562,9 @@ end
 
 function StatsAPI.coefnames(m::STARModel)
     zn = _safe_labels(m.znames, length(m.phi1), "z")
-    return vcat(["lin:$z" for z in zn], ["nl:$z" for z in zn], ["gamma", "c"])
+    nc = length(m.c)
+    cn = nc == 1 ? ["c"] : ["c_$i" for i in 1:nc]
+    return vcat(["lin:$z" for z in zn], ["nl:$z" for z in zn], ["gamma"], cn)
 end
 
 function StatsAPI.coefnames(m::MSModel)

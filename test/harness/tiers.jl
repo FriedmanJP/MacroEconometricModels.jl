@@ -50,6 +50,7 @@ end
 const UNIT_TESTS = Set([
     "harness/api_lint",
     "harness/hygiene_lint",
+    "harness/test_contracts_smoke",
     "core/test_keyword_lint",
     "core/test_diagnostic_lint",
     "data/dgp/test_dgp_lint",
@@ -94,7 +95,8 @@ const _SERIALIZATION_VAR_TESTS = (
 CI job partition (`--suite=dsge|empirical|empirical2|serialization`), first matching rule wins.
 """
 function ci_suite(name::AbstractString)
-    if endswith(name, "_serialization") || startswith(name, "coverage/") ||
+    if endswith(name, "_serialization") || startswith(name, "harness/test_contracts") ||
+       name == "core/test_serialization" || startswith(name, "coverage/") ||
        startswith(name, "multivariate/bvar/") || name in _SERIALIZATION_VAR_TESTS
         return "serialization"
     elseif startswith(name, "multivariate/factor/test_qfm") ||

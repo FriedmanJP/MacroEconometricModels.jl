@@ -568,11 +568,13 @@ end
 function _coef_nt(m::STARModel; level::Real=default_ci_level(m))
     k = length(m.phi1)
     zn = _safe_labels(m.znames, k, "z")
-    block = vcat(fill("linear", k), fill("nonlinear", k), ["transition", "transition"])
-    names = vcat(zn, zn, ["gamma", "c"])
-    est = vcat(Float64.(m.phi1), Float64.(m.phi2), Float64[m.gamma, m.c])
-    se = vcat(Float64.(m.se_phi1), Float64.(m.se_phi2), Float64[m.se_gamma, m.se_c])
-    base = _coef_nt_simple(names, est, se, :t, max(m.n - 2 * k - 2, 1); level=level)
+    nc = length(m.c)
+    c_names = nc == 1 ? ["c"] : ["c_$i" for i in 1:nc]
+    block = vcat(fill("linear", k), fill("nonlinear", k), fill("transition", 1 + nc))
+    names = vcat(zn, zn, ["gamma"], c_names)
+    est = vcat(Float64.(m.phi1), Float64.(m.phi2), Float64(m.gamma), Float64.(m.c))
+    se = vcat(Float64.(m.se_phi1), Float64.(m.se_phi2), Float64(m.se_gamma), Float64.(m.se_c))
+    base = _coef_nt_simple(names, est, se, :t, max(m.n - 2 * k - 1 - nc, 1); level=level)
     return merge((block=block,), base)
 end
 
@@ -1161,12 +1163,33 @@ function _coef_nt(ss::EconomySteadyState)
 end
 
 function _coef_nt(sol::KrusellSmithSolution)
-    k = length(sol.plm_coefficients)
+    terms = String[]
+    ests = Float64[]
+    r2s = Float64[]
+    for k in sort!(collect(keys(sol.plm_coefficients)); by=string)
+        coefs = sol.plm_coefficients[k]
+        r2_k = Float64(get(sol.r_squared, k, NaN))
+        for (i, v) in enumerate(coefs)
+            push!(terms, "$(k)_plm_$i")
+            push!(ests, Float64(v))
+            push!(r2s, r2_k)
+        end
+    end
     return (
-        term=["plm_$i" for i in 1:k],
-        estimate=Float64.(collect(sol.plm_coefficients)),
-        r_squared=fill(Float64(sol.r_squared), k),
-        converged=fill(sol.converged, k),
+        term=terms,
+        estimate=ests,
+        r_squared=r2s,
+        converged=fill(sol.converged, length(terms)),
+    )
+end
+
+function _coef_nt(ss::StateSpaceModel)
+    n = length(ss.theta)
+    return (
+        term=StatsAPI.coefnames(ss),
+        estimate=Float64.(ss.theta),
+        loglik=fill(Float64(ss.loglik), n),
+        converged=fill(ss.converged, n),
     )
 end
 
@@ -1189,7 +1212,7 @@ const _V200_TABLE_TYPES = (
     ARModel, MAModel, ARMAModel, ARIMAModel, SARIMAModel, ARFIMAModel,
     ARCHModel, GARCHModel, EGARCHModel, GJRGARCHModel, IGARCHModel, APARCHModel,
     FIGARCHModel, FIEGARCHModel, CGARCHModel, GARCHMIDASModel, MGARCHModel, SVModel,
-    MSModel, STARModel, ThresholdModel,
+    MSModel, STARModel, ThresholdModel, StateSpaceModel,
     VECMModel, BVARPosterior, FAVARModel, BayesianFAVARPosterior, TVPVARPosterior, MFVARPosterior,
     PVARModel, FactorModel, DynamicFactorModel, GeneralizedDynamicFactorModel,
     LPModel, LPIVModel, SmoothLPModel, StateLPModel, PropensityLPModel, StructuralLP,

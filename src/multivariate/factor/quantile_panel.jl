@@ -1010,7 +1010,9 @@ end
 
 Tables.istable(::Type{<:QuantileFactorPanelModel}) = true
 Tables.columnaccess(::Type{<:QuantileFactorPanelModel}) = true
+Tables.rowaccess(::Type{<:QuantileFactorPanelModel}) = true
 Tables.columns(m::QuantileFactorPanelModel) = _qfm_pan_coef_nt(m)
+Tables.rows(m::QuantileFactorPanelModel) = Tables.rows(Tables.columns(m))
 Tables.schema(m::QuantileFactorPanelModel) = Tables.schema(_qfm_pan_coef_nt(m))
 
 # =============================================================================

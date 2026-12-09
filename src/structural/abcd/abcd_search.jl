@@ -128,7 +128,20 @@ is_invertible(r::ObservableSearchResult) = any(r.is_invertible)
 # =============================================================================
 
 Tables.istable(::Type{<:ObservableSearchResult}) = true
+Tables.columnaccess(::Type{<:ObservableSearchResult}) = true
 Tables.rowaccess(::Type{<:ObservableSearchResult}) = true
+
+function Tables.columns(r::ObservableSearchResult{T}) where {T}
+    return (
+        observables   = [copy(v) for v in r.observables],
+        is_invertible = copy(r.is_invertible),
+        rho           = copy(r.rho),
+        min_R2        = copy(r.min_R2),
+        mean_R2       = copy(r.mean_R2),
+        cond_D        = copy(r.cond_D),
+        status        = copy(r.status),
+    )
+end
 
 function Tables.schema(r::ObservableSearchResult{T}) where {T}
     return Tables.Schema(

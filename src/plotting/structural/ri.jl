@@ -514,8 +514,8 @@ function plot_result(r::CGTestResult{T};
         t_crit,
     )
     js = _render_coef_plot_js(id, data_json; ref_value=0, xlabel="Coefficient", ylabel="")
-    gain_str = _fmt(r.implied_gain; digits=3)
-    cap_str = isfinite(r.implied_capacity) ? "$(_fmt(r.implied_capacity; digits=3)) bits" : "NaN"
+    gain_str = isfinite(r.implied_gain) ? _fmt(r.implied_gain; digits=3) : "N/A"
+    cap_str = isfinite(r.implied_capacity) ? "$(_fmt(r.implied_capacity; digits=3)) bits" : "N/A"
     ptitle = "CG Regression Estimates ($(pct)% HAC CI; Ĝ = $(gain_str), κ̂ = $(cap_str), p = $(_format_pvalue(r.pvalue)))"
     ftitle = isempty(title) ? "Coibion–Gorodnichenko Information Rigidity Test" : title
     p = _make_plot([_PanelSpec(id, ptitle, js)]; title=ftitle, ncols=1)

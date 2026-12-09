@@ -31,26 +31,6 @@ both headings; a file on either list is exempt.
 - test/reporting/display/test_display_invariants.jl
 - test/data/test_data.jl
 - test/ext/test_constrained_ext.jl
-- test/serialization_helpers.jl
-- test/core/test_serialization.jl
-- test/multivariate/bvar/test_bvar_serialization.jl
-- test/multivariate/vecm/test_vecm_serialization.jl
-- test/multivariate/var/test_var_serialization.jl
-- test/multivariate/lp/test_lp_serialization.jl
-- test/regression/causal/did/test_did_serialization.jl
-- test/regression/gmm/test_gmm_serialization.jl
-- test/timeseries/midas/test_midas_serialization.jl
-- test/timeseries/fceval/test_fceval_serialization.jl
-- test/regression/linear/test_reg_serialization.jl
-- test/teststat/test_teststat_serialization.jl
-- test/timeseries/arima/test_arima_serialization.jl
-- test/regression/systems/test_system_serialization.jl
-- test/timeseries/volatility/test_volatility_serialization.jl
-- test/timeseries/filters/test_filters_serialization.jl
-- test/timeseries/nonlinear/test_nonlinear_serialization.jl
-- test/io/test_io_serialization.jl
-- test/structural/counterfactual/test_counterfactual_serialization.jl
-- test/structural/dsge/test_dsge_serialization.jl
 
 ## Grandfathered (pending per-module DGP migration — remove as DGP-02…18 land)
 

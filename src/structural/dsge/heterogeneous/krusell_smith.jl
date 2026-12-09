@@ -790,7 +790,7 @@ function reproduce(ks::KrusellSmithSolution)
     fresh = solve(ks.spec; method=:krusell_smith, ss=ks.steady_state,
                   seed=m.seed,
                   T_sim=Int(get(s, "T_sim", 11000)),
-                  burnin=Int(get(s, "burnin", get(s, "T_burn", 1000))),
+                  T_burn=Int(get(s, "T_burn", get(s, "burnin", 1000))),
                   max_outer=Int(get(s, "max_outer", 20)),
                   rho_z=get(s, "rho_z", 0.95),
                   sigma_z=get(s, "sigma_z", 0.007))

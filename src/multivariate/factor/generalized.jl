@@ -215,7 +215,7 @@ function Base.show(io::IO, m::GeneralizedDynamicFactorModel{T}) where {T}
         column_labels = ["Specification", ""],
         alignment = [:l, :r],
     )
-    n_show = min(m.r, 5)
+    n_show = min(length(m.variance_explained), 5)
     cum_var = cumsum(m.variance_explained)
     var_data = Matrix{Any}(undef, n_show, 3)
     for i in 1:n_show

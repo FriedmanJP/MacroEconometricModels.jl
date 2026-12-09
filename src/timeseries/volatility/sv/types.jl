@@ -81,6 +81,9 @@ StatsAPI.nobs(m::SVModel) = length(m.y)
 """Posterior mean coefficients `[μ, φ, σ_η]`."""
 StatsAPI.coef(m::SVModel) = [mean(m.mu_post), mean(m.phi_post), mean(m.sigma_eta_post)]
 
+"""Posterior standard deviations `[std(μ), std(φ), std(σ_η)]`."""
+StatsAPI.stderror(m::SVModel) = [std(m.mu_post), std(m.phi_post), std(m.sigma_eta_post)]
+
 """Standardized residuals ``y_t / \\sqrt{\\hat{\\sigma}^2_t}``."""
 StatsAPI.residuals(m::SVModel) = m.y ./ sqrt.(m.volatility_mean)
 

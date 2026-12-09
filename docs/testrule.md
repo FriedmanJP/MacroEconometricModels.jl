@@ -174,6 +174,61 @@ sandbox. Treat cached fixture returns as **read-only** (never mutate in place).
   `fixture_pwt()`.
 - **Worker-cached canonical models** (`Base.OncePerProcess`):
   `fixture_var()`, `fixture_bvar()`, `fixture_reg()`, `fixture_panel()`,
-  `FIXTURE_NK_ECON`, `fixture_dsge_nk()`.
-- **HA-DSGE fixtures**: Deferred to `TEST-02` (`#1019`) alongside the 6 universal
-  contract harnesses.
+  `FIXTURE_NK_ECON`, `fixture_dsge_nk()`, `fixture_ha_huggett()`, `fixture_ha_ss()`.
+- **Declarative contract catalog (`register_contract!`)**:
+  All 5 pillar catalogs (`catalog_data_ts.jl`, `catalog_multivariate.jl`,
+  `catalog_reg_teststat_io.jl`, `catalog_structural_dsl_ra.jl`,
+  `catalog_structural_ha.jl`) register lazy `ContractEntry` builders via
+  `register_contract!`, exposed through `all_contract_entries()` and
+  `contract_entries(pillars...)`.
+
+---
+
+## 6. Six Universal Parametric Contract Harnesses (`test/harness/contracts.jl`)
+
+`TestContracts` is loaded once per worker alongside `TestFixtures` and imported
+into every test sandbox (`using Main.TestContracts`). Rather than duplicating
+per-model boilerplate across 20+ domain `*_serialization.jl` files, every new
+exported model or result type registers a 1-line `register_contract!` entry in
+its pillar catalog, automatically running all applicable universal gates:
+
+1. **`contract_statsapi(m; check_decomp=:auto, atol=1e-5)`**:
+   Verifies `StatsAPI.isfitted`, `nobs > 0`, `coef`/`coefnames` dimension parity,
+   `islinear`, `vcov`/`stderror`/`confint` consistency, `ModelCoefTable` schema
+   & `Tables.istable`, `fitted`/`residuals`, and `fitted + residuals ≈ response`
+   for linear models with direct response decomposition.
+2. **`contract_tables(x; check_o1_schema=:auto)`**:
+   Verifies `Tables.istable`/`columnaccess`/`rowaccess`, `Tables.schema` column
+   parity (with `<= 512` B zero-recomputation allocation budget on data
+   containers & $O(1)$-schema models), `DataFrame(x)` materialization, row
+   iterator length, and RFC-4180 `write_csv` round-trip.
+3. **`contract_serialization_v2(x; mode=:standard, skip_fields=Symbol[], check_consumers=true)`**:
+   Verifies `_SERIALIZABLE_TYPES` registration (and exclusion disjointness),
+   generic struct construction, plain-payload & 64-hex `payload_sha256` header,
+   JLD2 v2 `save_model` -> `model_info` -> `load_model` recursive field equality,
+   and (under `mode=:full`) corrupt-payload `model_info` survival, SHA-256
+   tamper rejection, bundle `list_bundle_keys`/selective load, and post-load
+   consumer parity (`report`, `DataFrame`, `plot_result`, `predict`).
+4. **`contract_repro(x, sources...; check_reproduce=:auto, parallel_fn=nothing)`**:
+   Verifies `has_manifest`, trailing `:manifest` field, primitive-only
+   `ReproManifest.settings`, 64-hex SHA-256 hashes, TOML & strict-JSON
+   `export_manifest`, `diff_manifests`, `repro_script`, exact `reproduce`, and
+   `1T == NT` invariance via `_with_parallel_region`.
+5. **`contract_reporting(x; expect_table=:auto, check_stdout=true)`**:
+   Verifies 2-arg `report(io, x)`, zero `stdout` leakage (in-memory `Pipe` +
+   `@async read`), tri-backend `:text`/`:latex`/`:html` parity (trademark-clean,
+   no `-0.0`, balanced `<table>`/`</table>`, booktabs LaTeX rules), opt-in
+   `repro=true` manifest footer, and `coeftable` parity.
+6. **`contract_plotting(x; plot_kwargs...)`**:
+   Verifies `PlotOutput` HTML/fragment structure, offline self-containment (no
+   external `http(s)://` URLs), strict embedded JSON parsing across all data
+   literals, and pure-Julia `PX` `:default`/`:dark` SVG XML well-formedness —
+   100% in memory with zero temp-file churn.
+
+### 100% Registry Completeness Invariant
+
+Both `test/harness/test_contracts_smoke.jl` (`:unit` tier) and
+`test/core/test_serialization.jl` assert that the set of registered
+`serial=true` catalog entries equals `Set(keys(_SERIALIZABLE_TYPES))` (442/442)
+with zero duplicates, guaranteeing that no serializable type can ever be added
+without live contract coverage.

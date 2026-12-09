@@ -44,22 +44,27 @@ function assert_self_contained(html::AbstractString; allow::Vector{String}=Strin
 end
 
 """
-    check_plot(p; min_size=500, allow_urls=String[])
+    check_plot(p; min_size=500, allow_urls=String[], disk_check=false)
 
 Smoke + self-containment gate for a `PlotOutput`: it is a `PlotOutput`, is large
-enough, is a real document, builds an SVG at runtime, embeds no external resource,
-and — when saved — begins with `<!DOCTYPE html>` (Testing Rules 1, A12).
+enough, is a real document beginning with `<!DOCTYPE html>`, builds an SVG at
+runtime, and embeds no external resource (Testing Rules 1, A12). Runs 100% in
+memory by default; pass `disk_check=true` to also verify `save_plot` on disk.
 """
-function check_plot(p::PlotOutput; min_size::Int=500, allow_urls::Vector{String}=String[])
+function check_plot(p::PlotOutput; min_size::Int=500,
+                    allow_urls::Vector{String}=String[], disk_check::Bool=false)
     @test p isa PlotOutput
     @test length(p.html) >= min_size
-    @test occursin("<!DOCTYPE html>", p.html)
+    @test startswith(lstrip(p.html), "<!DOCTYPE html>")
     @test occursin("append('svg')", p.html)             # D3 builds the svg at runtime
     assert_self_contained(p.html; allow=allow_urls)
-    tmp = tempname() * ".html"
-    save_plot(p, tmp)
-    @test startswith(strip(read(tmp, String)), "<!DOCTYPE html>")
-    rm(tmp; force=true)
+    if disk_check
+        mktempdir() do dir
+            tmp = joinpath(dir, "plot.html")
+            save_plot(p, tmp)
+            @test startswith(lstrip(read(tmp, String)), "<!DOCTYPE html>")
+        end
+    end
     return p
 end
 

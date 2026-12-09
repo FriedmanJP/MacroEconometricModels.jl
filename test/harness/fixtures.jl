@@ -4,6 +4,8 @@
 # This file is part of MacroEconometricModels.jl.
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
+@isdefined(TestContracts) || include(joinpath(@__DIR__, "contracts.jl"))
+
 """
 Worker-level shared test fixtures for the MacroEconometricModels.jl test suite.
 
@@ -15,14 +17,19 @@ Cached values are treated as immutable: tests must not mutate them.
 """
 module TestFixtures
 
-using Random, LinearAlgebra, Statistics, Distributions, DataFrames
+using Random, LinearAlgebra, Statistics, Distributions, DataFrames, SparseArrays, DelimitedFiles
 using MacroEconometricModels
+import ..TestContracts: ContractEntry
+
+const _MEM = MacroEconometricModels
 
 export make_var1_data, make_ar1_data, make_random_walk, make_cointegrated_data,
        make_factor_data, simulate_arch1, simulate_garch11, _tprint,
        fixture_fred_md, fixture_fred_qd, fixture_pwt, fixture_dataset,
        fixture_var, fixture_bvar, fixture_reg, fixture_panel,
-       fixture_dsge_nk, FIXTURE_NK_ECON
+       fixture_dsge_nk, FIXTURE_NK_ECON,
+       fixture_ha_huggett, fixture_ha_ss,
+       register_contract!, all_contract_entries, contract_entries
 
 # Plain println (no IOError swallowing: a closed pipe is a real failure).
 _tprint(args...) = println(args...)
@@ -171,7 +178,7 @@ fixture_var() = _VAR()
 
 const _BVAR = Base.OncePerProcess() do
     estimate_bvar(make_var1_data(; T=120, n=3, seed=43), 2;
-                  n_draws=100, rng=Random.Xoshiro(4343))
+                  n_draws=100, seed=4343)
 end
 
 "Small Bayesian VAR(2) posterior (100 draws)."
@@ -222,5 +229,56 @@ end
 
 "First-order perturbation solution of the canonical NK model (`FIXTURE_NK_ECON`)."
 fixture_dsge_nk() = _DSGE_NK()
+
+const _HA_HUGGETT = Base.OncePerProcess() do
+    _MEM._huggett_example(; credit_limit=-2.0, a_max=8.0, n_a=30)
+end
+
+"Compact Huggett heterogeneous-agent model (`n_a=30`, built once per worker)."
+fixture_ha_huggett() = _HA_HUGGETT()
+
+const _HA_SS = Base.OncePerProcess() do
+    _MEM._suppress_warnings() do
+        compute_steady_state(fixture_ha_huggett(); max_iter=40, tol=1e-4, grid_check=:none)
+    end
+end
+
+"Steady state of `fixture_ha_huggett()` (built once per worker)."
+fixture_ha_ss() = _HA_SS()
+
+# =============================================================================
+# Declarative parametric contract catalog (TEST-02, #1019)
+# =============================================================================
+
+const _CONTRACT_ENTRIES = ContractEntry[]
+
+function register_contract!(pillar::Symbol, name::String, build::Function;
+                            serial::Bool=true, serial_mode::Symbol=:standard,
+                            skip_fields::Vector{Symbol}=Symbol[],
+                            statsapi::Union{Bool,Symbol}=:auto,
+                            check_decomp::Union{Bool,Symbol}=:auto,
+                            tables::Union{Bool,Symbol}=:auto,
+                            repro::Union{Bool,Symbol}=:auto,
+                            repro_sources::Function=() -> (),
+                            parallel_fn::Union{Nothing,Function}=nothing,
+                            reporting::Union{Bool,Symbol}=:auto,
+                            reporting_table::Union{Bool,Symbol}=:auto,
+                            plotting::Union{Bool,Symbol}=:auto,
+                            plot_kwargs::NamedTuple=(;))
+    push!(_CONTRACT_ENTRIES, ContractEntry(
+        pillar, name, build, serial, serial_mode, skip_fields,
+        statsapi, check_decomp, tables, repro, repro_sources, parallel_fn,
+        reporting, reporting_table, plotting, plot_kwargs))
+    return nothing
+end
+
+all_contract_entries() = _CONTRACT_ENTRIES
+contract_entries(pillars::Symbol...) = filter(e -> e.pillar in pillars, _CONTRACT_ENTRIES)
+
+include(joinpath(@__DIR__, "catalog_data_ts.jl"))
+include(joinpath(@__DIR__, "catalog_multivariate.jl"))
+include(joinpath(@__DIR__, "catalog_reg_teststat_io.jl"))
+include(joinpath(@__DIR__, "catalog_structural_dsl_ra.jl"))
+include(joinpath(@__DIR__, "catalog_structural_ha.jl"))
 
 end # module TestFixtures

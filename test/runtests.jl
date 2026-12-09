@@ -45,12 +45,14 @@ if filter_tests!(testsuite, _args)
     end
 end
 
+const _contracts_path = joinpath(TEST_ROOT, "harness", "contracts.jl")
 const _fixtures_path = joinpath(TEST_ROOT, "harness", "fixtures.jl")
-init_worker_code = :(include($_fixtures_path))
+init_worker_code = :(begin include($_contracts_path); include($_fixtures_path) end)
 init_code = quote
     using Test, Random, LinearAlgebra, Statistics, Distributions, DataFrames
     using MacroEconometricModels
     using Main.TestFixtures
+    using Main.TestContracts
     const FAST = $_fast
     const TEST_ROOT = $TEST_ROOT
 end
